@@ -78,6 +78,10 @@ WC.Send = function(msg, ...)
 end
 
 RegisterStateDriver = function() end
+ClearOverrideBindings = function() end
+SetOverrideBinding = function() end
+WC.AfterCombat = function(fn) if not InCombatLockdown() then fn() end end
+WC.Keys = function() end
 GetMoney = function() return 123456 end
 GetZoneText = function() return "Silithus" end
 GetSubZoneText = function() return "Cenarion Hold" end
@@ -624,9 +628,9 @@ OPENED_TAB = nil
 pad.cross()
 assert(OPENED_TAB and OPENED_TAB.kind == "counter" and OPENED_TAB.from.tab == "Chat")
 
--- 5. Combat lockdown, History, Mouse parity, Local Close, Per-conversation persistence
+-- 5. Combat browsing (stays entered, macros blocked), History, Mouse parity, Local Close, Per-conversation persistence
 COMBAT = true
-assert(not WC.Panel.Entered() and pad.crossButton() == nil)
+assert(WC.Panel.Entered() and pad.crossButton() == nil)
 COMBAT = false
 
 assert(WC.Panel.HistoryCount() >= 3)
@@ -760,10 +764,12 @@ def main():
     luagame.strict(lua)
     lua.execute(GAME)
     engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
-    child = re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine)
-    if not child:
-        sys.exit("WC.ChildFrame not found in Engine.lua")
-    lua.execute(child.group(0))
+    lua.execute("function WC.InCombat() return InCombatLockdown and InCombatLockdown() == true or false end")
+    for name in ("ChildFrame", "CombatOff"):
+        m = re.search(r"(?ms)^(\s*)function WC\.%s\(.*?^\1end$" % name, engine)
+        if not m:
+            sys.exit(f"WC.{name} not found in Engine.lua")
+        lua.execute(m.group(0))
     capabilities = engine[engine.index("local providers = kept"):engine.index("-- An addon's own saved table")]
     lua.execute("local kept = function() return {} end\n" + capabilities)
     lua.execute(SETUP)

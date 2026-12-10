@@ -38,12 +38,13 @@ local function newTranscript(...) return WC.Transcript.newTranscript(...) end
 -- (WC.Companion.AddTab), so a disabled addon has no tab, and Settings always last (the visual critique,
 -- 2026-12-04: the tools between the conversation and the settings).
 local TAB_NAMES = { "Chat", "Settings" }
--- name: the tab's label; fill(page): called once with the page's frame. A name added again (its
+-- name: the tab's label; fill(page): called once with the page's frame; opts: optional
+-- { combat = true } declaring that the tab stays available in combat. A name added again (its
 -- file run again: wow-companion dev-load) is the same tab with a new page, filled anew; the old page
 -- is hidden for good (frames cannot be destroyed)
-function WC.Companion.AddTab(name, fill)
-	if K.addTab then return K.addTab(name, fill) end
-	K.added[#K.added + 1] = { name = name, fill = fill }
+function WC.Companion.AddTab(name, fill, opts)
+	if K.addTab then return K.addTab(name, fill, opts) end
+	K.added[#K.added + 1] = { name = name, fill = fill, opts = opts }
 end
 -- The window's tabs by name, and links between them (the window design, section 1: a tool's row
 -- naming a thing opens the thing's Compendium page with the tool beneath it). A tab that shows pages
@@ -62,15 +63,23 @@ end
 function WC.Companion.Open(kind, arg, from)
 	if WC.Companion.CanOpen(kind, arg) then return K.openers[kind].fn(arg, from) end
 end
--- (K.showTab and K.addTab: set once the window is built)
+-- (K.showTab, K.canShowTab and K.addTab: set once the window is built)
 function WC.Companion.ShowTab(name)
-	if K.showTab and not InCombatLockdown() then return K.showTab(name) end
+	if K.canShowTab and not K.canShowTab(name) then return false end
+	if K.showTab then return K.showTab(name) end
+	return false
+end
+if WC.Pages and WC.Pages.SetCanShowTab then
+	WC.Pages.SetCanShowTab(function(name)
+		if K.canShowTab then return K.canShowTab(name) end
+		return not WC.InCombat()
+	end)
 end
 if WC.Pages and WC.Pages.SetShowTab then
 	WC.Pages.SetShowTab(function(name)
-		if K.showTab and not InCombatLockdown() then
-			K.showTab(name)
-			return true
+		if K.canShowTab and not K.canShowTab(name) then return false end
+		if K.showTab then
+			return K.showTab(name) == true
 		end
 		return false
 	end)
@@ -319,10 +328,34 @@ local function buildTabs(frame, messages)
 	band:SetFrameLevel(over)
 	-- every page but Chat stands in the page's room (placed below, once the room exists), its
 	-- header's words in a frame of its own over the band: p.host.head
+	local stopOwner
+	local combatAnchor = frame.combatAnchor
+	local function placeAnchor(x, to)
+		if not combatAnchor then return end
+		combatAnchor:ClearAllPoints()
+		if to then
+			combatAnchor:SetPoint("LEFT", to, "LEFT", x or 0, 0)
+		else
+			combatAnchor:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT")
+		end
+	end
 	local function page()
-		local p = CreateFrame("Frame", nil, frame)
+		local p = WC.ChildFrame("Frame", frame, true)
 		p:Hide()
-		p.host = { head = CreateFrame("Frame", nil, p) }
+		p.host = {
+			head = WC.ChildFrame("Frame", p, true),
+			stop = frame.combatStop,
+			setAnchor = function(x, to)
+				stopOwner = p
+				placeAnchor(x, to)
+			end,
+			clearAnchor = function()
+				if stopOwner == p then
+					stopOwner = nil
+					placeAnchor(0, nil)
+				end
+			end,
+		}
 		p.host.head:SetAllPoints(band)
 		p.host.head:SetFrameLevel(over)
 		return p
@@ -582,8 +615,7 @@ local function buildTabs(frame, messages)
 	end
 	local inCombat = false
 	local function fighting()
-		return inCombat or frame.inCombat or (InCombatLockdown and InCombatLockdown())
-			or (UnitAffectingCombat and UnitAffectingCombat("player"))
+		return inCombat or WC.InCombat() or (UnitAffectingCombat and UnitAffectingCombat("player"))
 	end
 	local function focusAsk(previous)
 		if fighting() or not (WC.Mouse() and box:IsVisible()) or IsModifierKeyDown() or WC.ConvMenu.Open() then return end
@@ -637,16 +669,15 @@ local function buildTabs(frame, messages)
 	askWell:RegisterEvent("PLAYER_REGEN_DISABLED")
 	askWell:RegisterEvent("PLAYER_REGEN_ENABLED")
 	-- the foot as tall as what it holds: the legend, or with the mouse the Chat tab's meters alone (the
-	-- other tabs' foot MOUSE_FOOT tall); the transcript down to it, or to the Ask line over it
+	-- other tabs' foot MOUSE_FOOT tall); the transcript down to it, or to the Ask line over it.
+	-- foot is a texture and askWell/chatWell are unprotected frames, so this runs in combat too.
 	function frame.placeRoom()
-		WC.AfterCombat(function()
-			local mouse, chat = WC.Mouse(), (frame.currentTab or 1) == 1
-			foot:SetHeight(mouse and not chat and MOUSE_FOOT or FOOT)
-			askWell:SetShown(mouse and chat)
-			askLine:Fit()
-			chatWell:SetPoint("BOTTOMRIGHT", footRule, "TOPRIGHT", 0, mouse and ASK_H or 0)
-			if WC.Panel and WC.Panel.PlaceRoom then WC.Panel.PlaceRoom(frame) end
-		end)
+		local mouse, chat = WC.Mouse(), (frame.currentTab or 1) == 1
+		foot:SetHeight(mouse and not chat and MOUSE_FOOT or FOOT)
+		askWell:SetShown(mouse and chat)
+		askLine:Fit()
+		chatWell:SetPoint("BOTTOMRIGHT", footRule, "TOPRIGHT", 0, mouse and ASK_H or 0)
+		if WC.Panel and WC.Panel.PlaceRoom then WC.Panel.PlaceRoom(frame) end
 	end
 
 	local requestBox = WC.Module("RequestBox")
@@ -722,23 +753,49 @@ local function buildTabs(frame, messages)
 	-- runs round the rim and the chosen tab as one outline (FocusArt.lua), and
 	-- the plaques stand in front of it. It draws nothing inside that outline,
 	-- so lying under the window hides none of it.
-	local names = {}
+	local names, tabCombat = {}, {}
+	local DIM_TAB = WC.Style.DIM_ALPHA or 0.45
+	function frame.TabCombat(id) return tabCombat[id] == true end
+	function frame.TabAvailable(id) return not WC.InCombat() or tabCombat[id] == true end
+	function frame.NextAvailableTab(from, dir)
+		local n = #names
+		if n == 0 then return 1 end
+		dir = dir < 0 and -1 or 1
+		for step = 1, n do
+			local idx = ((from - 1 + step * dir) % n) + 1
+			if frame.TabAvailable(idx) then return idx end
+		end
+		return 1
+	end
+	function frame.UpdateTabCombat()
+		for i, tab in ipairs(frame.Tabs or {}) do
+			local avail = frame.TabAvailable(i)
+			local chosen = i == frame.currentTab
+			tab:SetAlpha(avail and 1 or DIM_TAB)
+			if tab.Text then tab.Text:SetAlpha(avail and 1 or DIM_TAB) end
+			WC.Style.Inert(tab, chosen or not avail)
+		end
+	end
 	-- the tabs' names, a level over the NineSlice: the chosen tab's art there
 	-- covered its name (2026-12-02)
 	local words = CreateFrame("Frame", nil, frame)
 	words:SetAllPoints()
 	words:SetFrameLevel((frame.NineSlice or frame):GetFrameLevel() + 1)
-	local function makeTab(name)
+	local function makeTab(name, combat)
 		local i = #names + 1
-		-- protected, so secure code can bind the window's fight keys on it (WindowKeys.lua)
-		local made, tab = pcall(CreateFrame, "Button", nil, frame, "PanelTopTabButtonTemplate, SecureFrameTemplate")
+		local made, tab = pcall(WC.ChildFrame, "Button", frame, true, nil, "PanelTopTabButtonTemplate")
 		if not made or not tab then return end
+		-- WC.ChildFrame creates parentless, so mirror PanelTabButtonTemplate's parentArray="Tabs" here.
+		frame.Tabs = frame.Tabs or {}
+		local listed = false
+		for _, existing in ipairs(frame.Tabs) do if existing == tab then listed = true break end end
+		if not listed then frame.Tabs[#frame.Tabs + 1] = tab end
 		-- the template's art goes; ours is the plaque
 		for _, t in ipairs(tab.TabTextures or {}) do t:SetTexture(nil) end
 		tab.plaque = tab:CreateTexture(nil, "BACKGROUND")
 		tab.plaque:SetTexture(TAB_ART:format("Idle"))
 		-- placed and sized by layTabs, as is its chosen art below: shown when chosen, never
-		-- re-anchored then (SelectTab runs as a fight begins)
+		-- re-anchored then (SelectTab runs in combat too)
 		tab.joined = {}
 		for _, c in ipairs(CHOSEN) do
 			local t = (frame.NineSlice or frame):CreateTexture(nil, "OVERLAY")
@@ -747,18 +804,18 @@ local function buildTabs(frame, messages)
 			tab.joined[#tab.joined + 1] = t
 		end
 		-- under the mouse, the idle plaque added over itself, as Blizzard's tabs
-		-- light (the chosen tab is disabled, so never lit)
+		-- light (the chosen tab and combat-blocked tabs are inert, so never lit)
 		WC.Style.Hover(tab, tab.plaque, TAB_ART:format("Idle"), 0.4)
 		tab:SetNormalFontObject(TAB_FONT)
 		tab:SetHighlightFontObject(TAB_FONT_HL)
 		-- every tab is sized by layTabs, out of a fight: the template's resize on show and on a
-		-- display change goes, since sizing a protected tab is refused in a fight (the window
-		-- shown by secure code there, 2026-11-27)
+		-- display change goes
 		tab:SetScript("OnShow", nil)
 		tab:SetScript("OnEvent", nil)
 		tab:UnregisterAllEvents()
 		tab:SetSize(PLAQUE_W - TAB_GAP, TAB_H)
 		names[i] = name
+		tabCombat[i] = combat == true
 		tab:SetID(i)
 		tab:SetText(name)
 		-- the name's font string moves up a level; from here on it is the tab's one label, written
@@ -769,7 +826,6 @@ local function buildTabs(frame, messages)
 		if i == 1 then WC.Window.KeyGlyph(tab, "PADLSHOULDER"):SetPoint("RIGHT", tab, "LEFT", -KEY_GAP, 0) end
 		tab.keyNext = WC.Window.KeyGlyph(tab, "PADRSHOULDER")
 		tab.keyNext:SetPoint("LEFT", tab, "RIGHT", KEY_GAP, 0)
-		-- in a fight the window is the Chat tab alone
 		if i == 1 then
 			tab:HookScript("OnMouseDown", function(self, button)
 				self.askFrom = nil
@@ -779,9 +835,10 @@ local function buildTabs(frame, messages)
 			end)
 		end
 		tab:SetScript("OnClick", function(self)
-			if not InCombatLockdown() then
-				frame.SelectTab(self:GetID())
-				if self:GetID() == 1 then focusAsk(self.askFrom) end
+			local id = self:GetID()
+			if frame.TabAvailable(id) then
+				frame.SelectTab(id)
+				if id == 1 then focusAsk(self.askFrom) end
 			end
 			self.askFrom = nil
 		end)
@@ -835,20 +892,35 @@ local function buildTabs(frame, messages)
 		for i, tab in ipairs(frame.Tabs or {}) do tab.Text:SetText(names[i]) end
 	end
 	frame:HookScript("OnSizeChanged", function() layTabs() end)
-	for _, name in ipairs(TAB_NAMES) do makeTab(name) end
-	K.addTab = function(name, fill)
+	for idx, name in ipairs(TAB_NAMES) do makeTab(name, idx == 1) end
+	K.addTab = function(name, fill, opts)
+		if InCombatLockdown() then
+			for _, t in ipairs(K.added) do
+				if t.name == name then t.fill, t.opts = fill, opts return end
+			end
+			K.added[#K.added + 1] = { name = name, fill = fill, opts = opts }
+			WC.AfterCombat(function()
+				local pending = K.added
+				K.added = {}
+				for _, t in ipairs(pending) do K.addTab(t.name, t.fill, t.opts) end
+			end)
+			return
+		end
+		local combat = opts and opts.combat == true or false
 		local i
 		for at, n in ipairs(names) do if n == name then i = at end end
 		if i then
 			pages[i]:Hide()
+			tabCombat[i] = combat
 		else
-			i = makeTab(name)
+			i = makeTab(name, combat)
 			if not i then return end
-			-- Settings stays last: the new name and page go before it, the buttons (alike, protected and
+			-- Settings stays last: the new name and page go before it, the buttons (alike and
 			-- placed in order) stay, and every label is written again from names
 			local s = i - 1
 			pages[i] = pages[s]
 			names[i], names[s] = names[s], name
+			tabCombat[i], tabCombat[s] = tabCombat[s], combat
 			relabel()
 			if frame.currentTab == s then frame.currentTab = i end
 			i = s
@@ -860,23 +932,26 @@ local function buildTabs(frame, messages)
 		layTabs()
 		-- the new tab drawn as chosen or not
 		if frame.currentTab then frame.SelectTab(frame.currentTab) end
+		WC.RereadCursor(frame)
 	end
-	for _, t in ipairs(K.added) do K.addTab(t.name, t.fill) end
+	for _, t in ipairs(K.added) do K.addTab(t.name, t.fill, t.opts) end
 	K.added = {}
 
 	function frame.SelectTab(id)
 		id = ((id - 1) % #names) + 1
+		if not frame.TabAvailable(id) then id = frame.NextAvailableTab(id, 1) end
 		frame.currentTab = id
-		PanelTemplates_SetTab(frame, id)
+		frame.selectedTab = id
 		for i, tab in ipairs(frame.Tabs) do
 			local chosen = i == id
+			local avail = frame.TabAvailable(i)
 			tab:SetButtonState("NORMAL")
-			WC.Style.Inert(tab, chosen)
+			WC.Style.Inert(tab, chosen or not avail)
+			tab:SetAlpha(avail and 1 or DIM_TAB)
 			tab.plaque:SetShown(not chosen)
 			for _, t in ipairs(tab.joined) do t:SetShown(chosen) end
-			-- after PanelTemplates_SelectTab's own font and place: the name
-			-- centred in the face over the rim (the chosen tab's inside its rim)
-			tab:SetDisabledFontObject(TAB_FONT_LIT)
+			tab.Text:SetFontObject(chosen and TAB_FONT_LIT or TAB_FONT)
+			tab.Text:SetAlpha(avail and 1 or DIM_TAB)
 			-- every tab's name on one line, the chosen one's too (its face is taller: its name
 			-- stays on the row's baseline)
 			tab.Text:SetPoint("CENTER", tab, "CENTER", 0, WC.Style.Line(WC.Style.SIZE.row))
@@ -884,27 +959,71 @@ local function buildTabs(frame, messages)
 		end
 		WC.FocusArt.Dress(frame, frame.Tabs[id].plaque)
 		local chat = id == 1
-		messages.scroll:SetShown(chat)
-		for _, part in ipairs(frame.chatParts or {}) do part:SetShown(chat) end
+		-- Show the new tab's content and aim SmartNavigation's cursor BEFORE hiding the old tab's
+		-- page so leaving Settings at combat Activating never leaves SmartNavigation.currentButton
+		-- on a hidden row (QUEST_LOG_UPDATE world-map focus error, 2026-12-05).
+		if chat then
+			messages.scroll:SetShown(true)
+			for _, part in ipairs(frame.chatParts or {}) do part:SetShown(true) end
+		else
+			room:SetShown(true)
+			if pages[id] then
+				pages[id]:SetAlpha(1)
+				pages[id]:SetShown(true)
+			end
+		end
 		frame.placeRoom()
-		room:SetShown(not chat)
-		for i, p in pairs(pages) do p:SetShown(i == id) end
 		if WC.Panel and WC.Panel.OnTab then WC.Panel.OnTab(frame, id) end
-		-- Blizzard's cursor never stays on a button the switch just hid: with a hidden current
-		-- button, any QUEST_LOG_UPDATE focuses the world map, unopened or not (QuestMapFrame.lua's
-		-- full update), a Lua error and the controller's cursor suspended (2026-12-05)
 		WC.Window.RefreshPage(frame)
 		WC.Window.AimPage(frame)
+		if not chat then
+			messages.scroll:SetShown(false)
+			for _, part in ipairs(frame.chatParts or {}) do part:SetShown(false) end
+		else
+			local keepRoom = false
+			for i, p in pairs(pages) do
+				if i ~= id and p:IsShown() and WC.HoldsCursor and WC.HoldsCursor(p) then keepRoom = true end
+			end
+			if not keepRoom then room:SetShown(false) end
+		end
+		for i, p in pairs(pages) do
+			if i ~= id then
+				if p:IsShown() and WC.HoldsCursor and WC.HoldsCursor(p) then
+					-- Late lockdown beat AimCursor: keep the cursor's page visible (at alpha 0)
+					-- until the combat restriction lifts and AimCursor transfers SmartNavigation off it.
+					p:SetAlpha(0)
+					local defer = WC.AfterCursor or WC.AfterCombat
+					defer(function()
+						if WC.HoldsCursor(p) then WC.Window.AimPage(frame) end
+						p:SetAlpha(1)
+						if frame.currentTab ~= i and not WC.HoldsCursor(p) then
+							p:SetShown(false)
+							if frame.currentTab == 1 then room:SetShown(false) end
+						end
+					end)
+				else
+					p:SetAlpha(1)
+					p:SetShown(false)
+				end
+			end
+		end
 	end
 	frame.pages = pages
 	layTabs()
+	K.canShowTab = function(name)
+		for i, n in ipairs(names) do
+			if n == name then return frame.TabAvailable(i) end
+		end
+		return false
+	end
 	K.showTab = function(name)
 		for i, n in ipairs(names) do
-			if n == name then
+			if n == name and frame.TabAvailable(i) then
 				frame.SelectTab(i)
 				return true
 			end
 		end
+		return false
 	end
 	frame.SelectTab(1)
 end
@@ -976,6 +1095,25 @@ local function buildLog()
 	-- frame.CloseButton (SmartNavigation:AttemptClose), out of a fight (in one,
 	-- WindowKeys binds circle). The gamepad template hides it whenever the pad
 	-- comes on; the mouse still wants it, so it comes back.
+	-- Shared protected 1x1 focus stop for all combat-capable custom-cursor tabs (Compendium,
+	-- Errands, Counter). Anchored permanently out of combat to an unprotected marker frame so
+	-- hosted tabs move the cursor anchor freely across rows and tab switches during combat.
+	local stopMade, combatStop = pcall(CreateFrame, "Button", "WCWindowCombatStop", frame, "SecureFrameTemplate")
+	if not stopMade or not combatStop then combatStop = CreateFrame("Button", "WCWindowCombatStop", frame) end
+	combatStop:SetSize(1, 1)
+	combatStop:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT")
+	combatStop:EnableMouse(false)
+	WC.MarkFocusable(combatStop)
+	WC.HoldCursor(combatStop)
+	local combatAnchor = CreateFrame("Frame", nil, frame)
+	combatAnchor:SetSize(1, 1)
+	combatAnchor:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT")
+	combatAnchor:EnableMouse(false)
+	WC.MarkIgnored(combatAnchor)
+	WC.SetCursorAnchor(combatStop, 0, combatAnchor)
+	frame.combatStop = combatStop
+	frame.combatAnchor = combatAnchor
+
 	if frame.CloseButton then
 		local close = frame.CloseButton
 		close:SetSize(CLOSE, CLOSE)
@@ -987,21 +1125,67 @@ local function buildLog()
 		close:SetHighlightTexture(ART:format("Close", "Highlight"), "ADD")
 		close:SetScript("OnClick", function() WC.HidePanel(frame) end)
 		hooksecurefunc(close, "Hide", function(self) if not InCombatLockdown() then self:Show() end end)
+		-- Secure combat mouse close overlay over CloseButton: Blizzard's "visibility" state driver
+		-- automatically shows/hides it in [combat] so mouse clicks on X close securely in combat.
+		WC.AfterCombat(function()
+			local cMade, mouseClose = pcall(WC.ChildFrame, "Button", frame, true, "WCWindowMouseClose",
+				"SecureHandlerClickTemplate, SecureHandlerStateTemplate")
+			if cMade and mouseClose then
+				mouseClose:SetSize(CLOSE, CLOSE)
+				mouseClose:ClearAllPoints()
+				mouseClose:SetPoint("TOPRIGHT", -(RIM + CLOSE_PAD), -(RIM + BAND - CLOSE) / 2)
+				mouseClose:SetFrameLevel(close:GetFrameLevel() + 2)
+				mouseClose:SetNormalTexture(ART:format("Close", "Normal"))
+				mouseClose:SetPushedTexture(ART:format("Close", "Pushed"))
+				mouseClose:SetHighlightTexture(ART:format("Close", "Highlight"), "ADD")
+				mouseClose:SetAttribute("_onclick", [[ self:GetParent():Hide() ]])
+				RegisterStateDriver(mouseClose, "visibility", "[combat] show; hide")
+				WC.MarkIgnored(mouseClose)
+				frame.mouseClose = mouseClose
+			end
+		end)
 	end
 	-- the title bar is the drag handle, so a drag inside the transcript stays free
+	local dragging, sizing = false, false
+	local pendingStop, pendingSnap, pendingCover = false, false, false
+	local sizeBefore, cover
+	local function finishMoveOrSize()
+		if not (dragging or sizing or pendingStop) then return end
+		if dragging then pendingSnap = true end
+		if sizing then pendingCover = true end
+		if InCombatLockdown() then
+			pendingStop = true
+			WC.AfterCombat(finishMoveOrSize)
+			return
+		end
+		local doSnap, doCover = pendingSnap, pendingCover
+		dragging, sizing, sizeBefore = false, false, nil
+		pendingStop, pendingSnap, pendingCover = false, false, false
+		frame:StopMovingOrSizing()
+		if doSnap then
+			-- dropped on whole pixels, as the tabs are laid (a half-pixel window seams their art)
+			local left, top, p = frame:GetLeft(), frame:GetTop(), pixel(frame)
+			if left and top then
+				frame:ClearAllPoints()
+				frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", math.floor(left / p + 0.5) * p, math.floor(top / p + 0.5) * p)
+			end
+		end
+		if doCover and cover then cover() end
+	end
 	frame:SetMovable(true)
 	if bar then
 		bar:EnableMouse(true)
 		bar:RegisterForDrag("LeftButton")
-		bar:SetScript("OnDragStart", function() if not InCombatLockdown() and not least then frame:StartMoving() end end)
-		bar:SetScript("OnDragStop", function()
-			frame:StopMovingOrSizing()
-			-- dropped on whole pixels, as the tabs are laid (a half-pixel window seams their art)
-			local left, top, p = frame:GetLeft(), frame:GetTop(), pixel(frame)
-			if left and top and not InCombatLockdown() then
-				frame:ClearAllPoints()
-				frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", math.floor(left / p + 0.5) * p, math.floor(top / p + 0.5) * p)
+		bar:SetScript("OnDragStart", function()
+			if not WC.InCombat() and not InCombatLockdown() and not least then
+				dragging = true
+				frame:StartMoving()
 			end
+		end)
+		bar:SetScript("OnDragStop", function()
+			if not dragging then return end
+			pendingSnap = true
+			finishMoveOrSize()
 		end)
 	end
 
@@ -1040,9 +1224,7 @@ local function buildLog()
 	if frame.SetResizeBounds then
 		frame:SetResizeBounds(320, 180)
 	end
-	-- protected, so secure code can bind the window's fight keys on it (WindowKeys.lua)
-	local made, grip = pcall(CreateFrame, "Button", nil, frame, "SecureFrameTemplate")
-	if not made or not grip then grip = CreateFrame("Button", nil, frame) end
+	local grip = CreateFrame("Button", nil, frame)
 	frame.grip = grip
 	grip:SetSize(16, 16)
 	grip:SetPoint("BOTTOMRIGHT", -RIM, RIM)
@@ -1069,8 +1251,7 @@ local function buildLog()
 	-- click that did not resize steps through three sizes. A drag
 	-- also ends in a click, which is why the size at mouse-down is compared.
 	local SIZES = { { 560, 340 }, { 760, 520 }, { 980, 700 } }
-	local sizeBefore
-	local function cover()
+	cover = function()
 		if not least or InCombatLockdown() then return end
 		local k = frame:GetScale()
 		local minW, minH = math.max(320, math.ceil(least[1] / k)), math.max(180, math.ceil(least[2] / k))
@@ -1082,21 +1263,30 @@ local function buildLog()
 		frame:SetSize(nw, nh)
 	end
 	grip:SetScript("OnMouseDown", function()
-		if InCombatLockdown() then return end
+		if WC.InCombat() or InCombatLockdown() then return end
+		sizing = true
 		sizeBefore = frame:GetWidth() .. "x" .. frame:GetHeight()
 		frame:StartSizing("BOTTOMRIGHT")
 	end)
 	grip:SetScript("OnMouseUp", function()
-		frame:StopMovingOrSizing()
-		cover()
+		if not sizing then return end
+		pendingCover = true
+		finishMoveOrSize()
 	end)
 	grip:SetScript("OnClick", function()
+		if WC.InCombat() or InCombatLockdown() then
+			sizeBefore = nil
+			return
+		end
 		if sizeBefore and sizeBefore ~= frame:GetWidth() .. "x" .. frame:GetHeight() then
 			sizeBefore = nil
 			return
 		end
 		sizeBefore = nil
 		frame.CycleSize()
+	end)
+	WC.Module("WindowDrag"):On("COMBAT_CHANGED", function(inCombat)
+		if inCombat then finishMoveOrSize() end
 	end)
 	-- The corner grip steps the size for now; the Settings row sets the
 	-- default the window opens at, kept in WowCompanionAgentDB.windowSize

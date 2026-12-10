@@ -170,6 +170,11 @@ CHAT.jobsLegend = { foot = { SetShown = noop, SetWidth = noop },
 GetTime = function() return 1 end
 ClearOverrideBindings = function() BOUND = {} end
 SetOverrideBindingClick = function(_, _, k, v) BOUND[k] = v end
+WC.Keys = function(_, map)
+    if InCombatLockdown() then return end
+    ClearOverrideBindings()
+    for k, v in pairs(map or {}) do SetOverrideBindingClick(nil, true, k, v) end
+end
 WowCompanionAgentDB = {}
 local jobs = { { slot="one", id=1, state="running" }, { slot="two", id=2, state="running" },
                { slot="one", id=3, state="queued" } }

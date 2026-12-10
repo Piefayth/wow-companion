@@ -35,6 +35,7 @@ end
 local function buildLog(...) return WC.Window.buildLog(...) end
 local function logFrame()
 	if not K.logWindow then
+		if InCombatLockdown() then return nil end
 		K.logWindow = buildLog()
 		-- opening the window shows the conversation in view: its news is seen
 		K.logWindow:HookScript("OnShow", function()
@@ -53,7 +54,8 @@ local function reveal(frame)
 end
 
 local function showLine(who, text, continued, at, job)
-	logFrame().messages:Add(who, text, continued, at, job)
+	local frame = logFrame()
+	if frame then frame.messages:Add(who, text, continued, at, job) end
 end
 
 -- What each conversation is doing comes from the jobs (JobsModel.lua, Work):
@@ -137,16 +139,16 @@ renderPending = function()
 	if paintHook then paintHook() end
 	-- the board stands in for the chat while the chat is out of sight: the
 	-- window closed, or another tab up (a tab switch redraws it)
-	if not frame.boardFollowsTabs and frame.SelectTab then
+	if frame and not frame.boardFollowsTabs and frame.SelectTab then
 		frame.boardFollowsTabs = true
 		hooksecurefunc(frame, "SelectTab", function() K.renderPending() end)
 	end
-	local chatInView = WC.PanelShown(frame) and (frame.currentTab or 1) == 1
+	local chatInView = frame ~= nil and WC.PanelShown(frame) and (frame.currentTab or 1) == 1
 	if #lines > 0 then
 		if not chatInView then
 			-- the hint says how to open the window; with it open there is none
 			local key = WC.Link.TalkKey()
-			local hint = not WC.PanelShown(frame)
+			local hint = (not frame or not WC.PanelShown(frame))
 				and (key and ("tap %s to read"):format(WowCompanion_Glyph(key)) or "open the Companion window to read")
 			toastBoard(lines, hint or nil)
 		else
@@ -310,7 +312,9 @@ end
 
 local replayLog
 replayLog = WC.Perf.Wrap("Agent replay", function()
-	local messages = logFrame().messages
+	local frame = logFrame()
+	if not frame then return end
+	local messages = frame.messages
 	messages:Hold(true)
 	for _, entry in ipairs(WowCompanionAgentDB.log or {}) do
 		if (entry.slot or "") == K.viewSlot then
@@ -325,6 +329,7 @@ function WowCompanion_ViewSlot() return K.viewSlot end
 function WowCompanion_SetConversation(slot)
 	K.viewSlot = slot or ""
 	local frame = logFrame()
+	if not frame then return end
 	frame.selectAsk(K.viewSlot)
 	setUnread(K.viewSlot, false)
 	if WC.Panel and WC.Panel.OnConversation then WC.Panel.OnConversation(K.viewSlot) end
@@ -396,6 +401,7 @@ local function windowOpen()
 end
 local function toggleWindow()
 	local frame = logFrame()
+	if not frame then return end
 	if windowOpen() then
 		WowCompanion_HideWindow()
 	else
@@ -469,11 +475,17 @@ frame:SetScript("OnEvent", function(_, event, ...)
 	end
 	if event == "PLAYER_LOGIN" then
 		-- build the window and refill it before anything can write to it (the
-		-- mailbox's lines come at PLAYER_ENTERING_WORLD, WowCompanion_Link)
-		logFrame()
-		replayLog()
-		-- the list's news and the open conversation's context, as the reload left them
-		paintConversations()
+		-- mailbox's lines come at PLAYER_ENTERING_WORLD, WowCompanion_Link); if a
+		-- mid-fight reload enters PLAYER_LOGIN already under lockdown, defer protected
+		-- window and item-viewer construction until combat ends.
+		local function initWindow()
+			if not logFrame() then return end
+			replayLog()
+			paintConversations()
+			renderPending()
+		end
+		WC.AfterCombat(initWindow)
+		if WC.ItemView and WC.ItemView.Prepare then WC.AfterCombat(WC.ItemView.Prepare) end
 		WC.Link.SetUnread(unreadSet())
 		-- the last reply per conversation, as it stood when the reload saved
 		WC.Safely("the board's restore", function()

@@ -459,8 +459,9 @@ cancelKey:RegisterForClicks("AnyDown")
 cancelKey:SetScript("OnClick", function()
 	local w = WC.Companion.window()
 	if w and (w.currentTab or 1) == 1 and WC.IsFocused(w) and not WC.Mouse()
-		and not InCombatLockdown() and not WC.ConvMenu.Open() and not (WC.Panel and WC.Panel.Entered()) then cancel(newest()) end
+		and not WC.InCombat() and not WC.ConvMenu.Open() and not (WC.Panel and WC.Panel.Entered()) then cancel(newest()) end
 end)
+function WC.Jobs.CancelNewest() cancel(newest()) end
 function WC.Jobs.Sendable() return sendable() ~= nil end
 function WC.Jobs.SendNow()
 	local job = sendable()
@@ -485,6 +486,14 @@ local function inOrder(parts)
 	end)
 	return parts
 end
+-- Chat owns cross (into the panel, named by its title), Cancel and More while it has focus.
+local function chatParts(cross, cancel, menu)
+	local parts = {}
+	if cross then parts[#parts + 1] = { "PAD1", cross } end
+	if cancel then parts[#parts + 1] = { "PAD3", "Cancel" } end
+	if menu then parts[#parts + 1] = { "PAD4", "More" } end
+	return parts
+end
 keyOwner:SetScript("OnUpdate", function(_, dt)
 	elapsed = elapsed + dt
 	-- a tab change, or the page's keys reading differently (a row moved onto, a place entered),
@@ -492,7 +501,7 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 	local frame = WC.Companion.window()
 	local tab = frame and WC.PanelShown(frame) and frame.currentTab or 0
 	local keys = ""
-	if tab ~= 0 and not InCombatLockdown() then
+	if tab ~= 0 then
 		local said = {}
 		for i, pr in ipairs(WC.Window.KeyPrompts(frame)) do said[i] = pr[1] .. pr[2] end
 		keys = table.concat(said, "|")
@@ -500,15 +509,23 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 	if elapsed < 0.2 and tab == lastTab and keys == lastKeys then return end
 	lastTab, lastKeys = tab, keys
 	elapsed = 0
-	if InCombatLockdown() then
-		-- in a fight the window is the Chat tab's reading alone (WindowKeys.lua): the legend says
-		-- its keys, never the keys of the tab the fight found open
+	if WC.InCombat() then
+		-- Close drawer if controller focus left the window (matches out-of-combat behavior),
+		-- and render the active combat-capable tab's real prompts without touching override bindings
+		-- (focusBinder owns combat bindings). Circle is always Back in combat; Minus closes.
+		local anyTab = frame and (WC.Mouse() and frame:IsShown() or WC.IsFocused(frame)) or false
+		if WC.ConvMenu and WC.ConvMenu.Open() and not anyTab then WC.ConvMenu.Close() end
 		local legend = frame and tab ~= 0 and frame.jobsLegend
 		if legend then
 			local parts = {}
-			if not WC.Mouse() then
-				parts = WC.Window.KeyPrompts(frame)
-				parts[#parts + 1] = { "PAD2", "Close" }
+			if not WC.Mouse() and WC.IsFocused(frame) and not (WC.ConvMenu and WC.ConvMenu.Open()) then
+				local panelEntered = WC.Panel and WC.Panel.Entered()
+				local panelOpen = WC.Panel and WC.Panel.IsOpen()
+				if tab == 1 and not panelEntered then
+					local crossWord = panelOpen and WC.Panel.Title() or nil
+					parts = chatParts(crossWord, newest(), true)
+				end
+				for _, prompt in ipairs(WC.Window.KeyPrompts(frame)) do parts[#parts + 1] = prompt end
 				parts = inOrder(parts)
 			end
 			local meters = frame.usageMeters
@@ -521,14 +538,6 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 	end
 	keysTimed()
 end)
--- Chat owns cross (into the panel, named by its title), Cancel and More while it has focus.
-local function chatParts(cross, cancel, menu)
-	local parts = {}
-	if cross then parts[#parts + 1] = { "PAD1", cross } end
-	if cancel then parts[#parts + 1] = { "PAD3", "Cancel" } end
-	if menu then parts[#parts + 1] = { "PAD4", "More" } end
-	return parts
-end
 keysUpdate = function()
 	local window = WC.Companion.window()
 	local mouse = WC.Mouse()
@@ -580,19 +589,23 @@ keysUpdate = function()
 	local cancel = chat and newest()
 	local want = chat and ("chat" .. (cancel and "cancel" or ""))
 	if want ~= bound then
-		ClearOverrideBindings(keyOwner)
 		if chat then
-			SetOverrideBindingClick(keyOwner, true, "PAD4", WC.ConvMenu.BUTTON)
-			if cancel then SetOverrideBindingClick(keyOwner, true, "PAD3", "WCJobsCancelKey") end
+			local map = { PAD4 = WC.ConvMenu.BUTTON }
+			if cancel then map.PAD3 = "WCJobsCancelKey" end
+			WC.Keys("jobs", map)
+		else
+			WC.Keys("jobs", nil)
 		end
 		bound = want
 	end
 end
--- Combat leaves the window's secure reading keys in charge.
-keyOwner:RegisterEvent("PLAYER_REGEN_DISABLED")
-keyOwner:SetScript("OnEvent", function()
-	ClearOverrideBindings(keyOwner)
-	bound = nil
+-- Release out-of-combat Chat bindings at combat Activating (before lockdown); focusBinder takes over.
+WC.Module("JobsKeys"):On("COMBAT_CHANGED", function(inCombat)
+	if inCombat then
+		WC.Keys("jobs", nil)
+		bound = nil
+	end
+	lastKeys = nil
 end)
 
 -- a press being held on a tool page (ToolPage.lua's hold button: the bus's LEGEND_HOLD, its seconds;

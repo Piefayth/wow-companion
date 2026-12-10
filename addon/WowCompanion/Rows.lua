@@ -35,7 +35,7 @@ end
 
 local function step(dir)
 	local row = K.current
-	if row and row.rowStep and not InCombatLockdown() and not WC.Mouse() and row:IsVisible() and row:IsHighlightLocked() then row.rowStep(dir) end
+	if row and row.rowStep and not WC.InCombat() and not InCombatLockdown() and not WC.Mouse() and row:IsVisible() and row:IsHighlightLocked() then row.rowStep(dir) end
 end
 K.less = K.less or CreateFrame("Button", "WCRowLess", UIParent)
 K.less:SetScript("OnClick", function() step(-1) end)
@@ -44,13 +44,10 @@ K.more:SetScript("OnClick", function() step(1) end)
 
 local function bind(row)
 	if row == K.current then return end
+	if InCombatLockdown() then return end
 	K.current = row
 	if row and row.OnRowFocus then row.OnRowFocus() end
-	ClearOverrideBindings(K.keys)
-	if row then
-		SetOverrideBindingClick(K.keys, true, "PADDLEFT", "WCRowLess")
-		SetOverrideBindingClick(K.keys, true, "PADDRIGHT", "WCRowMore")
-	end
+	WC.Keys("rows", row and { PADDLEFT = "WCRowLess", PADDRIGHT = "WCRowMore" } or nil)
 end
 
 -- the cursor's row, else the one the mouse entered: entered, never where the
@@ -70,11 +67,15 @@ K.keys:SetScript("OnUpdate", function(_, elapsed)
 	K.since = 0
 	local row = focused()
 	light(row or WC.Mouse() and K.entered and K.entered:IsVisible() and K.entered or nil)
-	if not InCombatLockdown() then bind(row) end
+	if not WC.InCombat() and not InCombatLockdown() then bind(row) end
 end)
--- the bindings go before the lockdown takes them out of reach
-K.keys:RegisterEvent("PLAYER_REGEN_DISABLED")
-K.keys:SetScript("OnEvent", function() bind(nil) end)
+-- Release at Combat Activating (before lockdown); WCOverrideKeys clears securely on late lockdown too.
+WC.Module("Rows"):On("COMBAT_CHANGED", function(inCombat)
+	if inCombat then
+		K.current = nil
+		WC.Keys("rows", nil)
+	end
+end)
 
 function WC.RowStop(button, step, prompt)
 	button.rowStep, button.rowPrompt = step, prompt

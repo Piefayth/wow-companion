@@ -312,6 +312,12 @@ def test_style_typing_convmenu_and_bags_mode():
         LINKED = {}
         WC = { 
             Mouse = function() return mouse end,
+            AfterCombat = function(fn) fn() end,
+            Keys = function(_, map)
+                if InCombatLockdown() then return end
+                ClearOverrideBindings()
+                for k, v in pairs(map or {}) do SetOverrideBindingClick(nil, true, k, v) end
+            end,
             HasAtlas = function() return true end,
             MarkFocusable = function() end, MarkIgnored = function() end, RereadCursor = function() end,
             FadeStacked = function(t) return t end,
@@ -325,6 +331,7 @@ def test_style_typing_convmenu_and_bags_mode():
         SET_PAD = function(v) padEnabled = v end
         SimpleControllerBags = {}
     """)
+    luagame.gate(lua)
     lua.execute(open(os.path.join(CORE, "Background.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(AGENT, "ConvMenu.lua"), encoding="utf-8").read())
@@ -426,10 +433,10 @@ def test_static_invariants():
     wk = open(os.path.join(AGENT, "WindowKeys.lua"), encoding="utf-8").read()
     assert '"TAB"' not in wk
     jobs = open(os.path.join(AGENT, "Jobs.lua"), encoding="utf-8").read()
-    assert '{ "PAD2", "Close" }' in jobs
-    # Action 7: drag lock while least set, cover() on grip OnMouseUp
+    assert '{ "PAD2", "Close" }' not in jobs
+    # Action 7: drag lock while least set or in combat, cover() on grip OnMouseUp
     win = open(os.path.join(AGENT, "Window.lua"), encoding="utf-8").read()
-    assert 'if not InCombatLockdown() and not least then frame:StartMoving() end' in win
+    assert 'if not WC.InCombat() and not InCombatLockdown() and not least then' in win
     # Action 8: Typing checks cell visibility, ToolPage calls LetGo on INPUT_MODE
     typing = open(os.path.join(CORE, "Typing.lua"), encoding="utf-8").read()
     assert 'not t.cell or t.cell:IsVisible()' in typing

@@ -141,18 +141,68 @@ do
 	end
 	local bus = E.bus or CreateFrame("Frame")
 	E.bus = bus
+	E.inCombat = InCombatLockdown() and true or false
+	E.keyLayers = E.keyLayers or {}
+	local function setCombat(on, runWake)
+		on = on and true or false
+		if E.inCombat == on then
+			if runWake then wake() end
+			return
+		end
+		E.inCombat = on
+		if on then
+			for k in pairs(E.keyLayers) do E.keyLayers[k] = nil end
+			if E.keyOwner and not InCombatLockdown() then ClearOverrideBindings(E.keyOwner) end
+		elseif runWake then
+			wake()
+		end
+		if WC.Send then WC.Send("COMBAT_CHANGED", on) end
+	end
 	bus:RegisterEvent("PLAYER_LOGIN")
+	bus:RegisterEvent("PLAYER_REGEN_DISABLED")
 	bus:RegisterEvent("PLAYER_REGEN_ENABLED")
 	pcall(bus.RegisterEvent, bus, "ADDON_RESTRICTION_STATE_CHANGED")
 	bus:SetScript("OnEvent", function(_, event, ...)
 		if event == "PLAYER_LOGIN" then WC.StartSecureModules() end
-		if event == "PLAYER_REGEN_ENABLED" then wake() end
-		if event == "ADDON_RESTRICTION_STATE_CHANGED" then C_Timer.After(0, wake) end
+		if event == "PLAYER_REGEN_DISABLED" then setCombat(true) end
+		if event == "PLAYER_REGEN_ENABLED" then setCombat(false, true) end
+		if event == "ADDON_RESTRICTION_STATE_CHANGED" then
+			local kind, state = ...
+			local types, states = Enum.AddOnRestrictionType, Enum.AddOnRestrictionState
+			if types and states and kind == types.Combat then
+				if state == states.Activating then setCombat(true)
+				elseif state == states.Inactive and not InCombatLockdown() then setCombat(false) end
+			end
+			C_Timer.After(0, wake)
+		end
 		for owner, fn in pairs(events[event] or {}) do
 			local ok, err = WC.Perf.Call(labels[event][owner], fn, event, ...)
 			if not ok then geterrorhandler()(("%s %s: %s"):format(tostring(owner.name or owner), event, tostring(err))) end
 		end
 	end)
+
+	-- First-class combat state: flips true at ADDON_RESTRICTION_STATE_CHANGED (Combat, Activating),
+	-- while lockdown is not yet enforced so tabs/bindings/drags can leave cleanly, and false when
+	-- combat ends. Also honours InCombatLockdown() directly if already in a fight at load.
+	function WC.InCombat()
+		return E.inCombat == true or InCombatLockdown() == true
+	end
+	-- First-class combat availability check for any row, action, or menu entry: "Fight" or nil.
+	function WC.CombatOff(it)
+		if not (it and WC.InCombat()) then return nil end
+		if it.noCombat or it.secure or it.macro then return "Fight" end
+		local press = it.press
+		if press and (press.noCombat or press.secure or press.macro) then return "Fight" end
+		local go = it.go
+		if go and go.noCombat then return "Fight" end
+		return nil
+	end
+	-- Shared menu opener (registered by WowCompanion_Agent/ConvMenu.lua) so mouse menus can fall
+	-- back to our non-protected drawer in combat without Core depending on Agent.
+	function WC.SetMenu(fn) E.menu = fn end
+	function WC.ShowMenu(list, owner)
+		if E.menu then return E.menu(list, owner) end
+	end
 
 	-- What keeps code that is not the player's press from running now: a fight, or a restriction of
 	-- the game's, which outlasts the fight with secret values (five reads failed so out of combat
@@ -173,6 +223,47 @@ do
 	function WC.AfterCombat(fn, held)
 		held = held or InCombatLockdown
 		if held() then waiting[#waiting + 1] = { fn = fn, held = held } else fn() end
+	end
+
+	-- Single protected owner for all Companion out-of-combat override bindings (Rows, WindowKeys,
+	-- Jobs, ConvMenu). Layered so modules never clobber each other and one secure ClearBindings()
+	-- on fight entry or window close releases every ordinary override even if PLAYER_REGEN_DISABLED
+	-- arrives already locked.
+	local KEY_ORDER = { "rows", "window", "jobs", "menu" }
+	local function ensureKeyOwner()
+		if E.keyOwner then return E.keyOwner end
+		if InCombatLockdown() then return nil end
+		local ok, owner = pcall(CreateFrame, "Frame", "WCOverrideKeys", UIParent, "SecureHandlerStateTemplate")
+		if ok and owner then
+			owner:SetAttribute("_onstate-fight", [[
+				if newstate == "combat" then self:ClearBindings() end
+			]])
+			RegisterStateDriver(owner, "fight", "[combat] combat; free")
+			E.keyOwner = owner
+			return owner
+		end
+	end
+	WC.AfterCombat(ensureKeyOwner)
+	local function applyKeys()
+		local owner = ensureKeyOwner()
+		if not owner or InCombatLockdown() then return end
+		ClearOverrideBindings(owner)
+		if WC.InCombat() then return end
+		local merged = {}
+		for _, name in ipairs(KEY_ORDER) do
+			local map = E.keyLayers[name]
+			if map then
+				for k, target in pairs(map) do merged[k] = target end
+			end
+		end
+		for k, target in pairs(merged) do
+			SetOverrideBindingClick(owner, true, k, target)
+		end
+	end
+	function WC.KeyOwner() return ensureKeyOwner() end
+	function WC.Keys(layer, map)
+		E.keyLayers[layer] = map
+		applyKeys()
 	end
 
 	-- fn(...) caught, so the caller goes on; a failure goes to the game's error
@@ -365,6 +456,18 @@ do
 			SmartNavigation:SetTargetButtonForFrame(frame, nil)
 		end)
 	end
+	-- Whether SmartNavigation's current button lives inside ancestor (never hide an ancestor
+	-- while it holds the live cursor; wait for AimCursor to transfer after combat restriction lifts).
+	function WC.HoldsCursor(ancestor)
+		if not (ancestor and SmartNavigation) then return false end
+		local cur = SmartNavigation.GetCurrentButton and SmartNavigation:GetCurrentButton() or SmartNavigation.currentButton
+		while cur do
+			if cur == ancestor then return true end
+			cur = cur.GetParent and cur:GetParent() or nil
+		end
+		return false
+	end
+	function WC.AfterCursor(fn) return WC.AfterCombat(fn, fight) end
 
 	-- Our windows in a fight. SmartNavigation hooks the hide of every window it
 	-- has focused, and that hook is one of the wrapped calls: a window of ours

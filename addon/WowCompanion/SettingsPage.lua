@@ -854,8 +854,9 @@ if WC.Pages and WC.Pages.Register then
 			end
 			return { address = "settings:" .. matched, title = matched, tab = "Settings", lines = lines, items = items, hasLive = hasLive }
 		end,
-		canTab = function() return true end,
+		canTab = function() return not WC.InCombat() end,
 		openTab = function(parsed)
+			if WC.InCombat() then return false end
 			if not WC.Pages.ShowTab("Settings") then Page.Toggle(true) end
 			if parsed.arg then C_Timer.After(0, function() Page.ScrollTo(parsed.arg) end) end
 			return true
@@ -906,6 +907,7 @@ function Page.Toggle(open)
 		if not open then WC.HidePanel(K.window) end
 		return
 	end
+	if WC.InCombat() then return end
 	K.window = K.window or buildWindow()
 	Page.ShowIn(K.window.well)
 	WC.ShowPanel(K.window)

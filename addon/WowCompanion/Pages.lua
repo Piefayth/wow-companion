@@ -27,7 +27,13 @@ local K = WC.Kept("Core/Pages")
 K.providers = K.providers or {}
 
 function Pages.SetShowTab(fn) K.showTab = fn end
+function Pages.SetCanShowTab(fn) K.canShowTab = fn end
+function Pages.CanShowTab(name)
+	if K.canShowTab then return K.canShowTab(name) == true end
+	return true
+end
 function Pages.ShowTab(name)
+	if K.canShowTab and not K.canShowTab(name) then return false end
 	if K.showTab then return K.showTab(name) end
 	return false
 end
@@ -234,6 +240,7 @@ function Pages.CanOpenTab(addr)
 	local p = Pages.Parse(addr)
 	local prov = p and K.providers[p.domain]
 	if not (prov and prov.openTab) then return false end
+	if prov.tab and K.canShowTab and not K.canShowTab(prov.tab) then return false end
 	if prov.canTab then return prov.canTab(p) == true end
 	return true
 end
@@ -242,6 +249,7 @@ function Pages.OpenInTab(addr, from)
 	local p = Pages.Parse(addr)
 	local prov = p and K.providers[p.domain]
 	if not (prov and prov.openTab) then return false end
+	if prov.tab and K.canShowTab and not K.canShowTab(prov.tab) then return false end
 	if prov.canTab and not prov.canTab(p) then return false end
 	return prov.openTab(p, from)
 end

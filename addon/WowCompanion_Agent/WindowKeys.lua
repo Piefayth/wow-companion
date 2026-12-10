@@ -1,5 +1,9 @@
 -- The Companion window's pad, held only while the window has the controller's
--- focus. In a fight the window is the Chat tab alone, its keys the Chat tab's (below).
+-- focus. Combat-capable tabs (Chat, Compendium, Errands, Counter, Chat panel,
+-- and ConvMenu) stay navigable in combat via a fixed secure focus-driven binding
+-- table on FrameGlow; non-combat tabs (Settings) and combat-blocked actions dim
+-- and drop out of selection. Circle is always Back in combat; Minus tap closes
+-- the window on controller, and WCWindowMouseClose closes it on mouse.
 -- Out of a fight: L1 and R1 change tab, as Blizzard's tabbed windows do;
 -- a page may set page.pad for the rest (the Chat tab's is here):
 --   pad.step(dir)                  d-pad left and right
@@ -38,9 +42,19 @@ local held, spoiled, bound, scrolling
 local moving, moveWait -- the held move's { dx, dy }, seconds to its next step
 local hadFocus -- the window had the controller's focus at the last frame
 local DIM = 0.35 -- a key's glyph while the window does not have the pad
-local function glyphAlpha() return WC.Mouse() and 0 or bound and 1 or DIM end
-
 local function window() return WC.Companion.window() end
+local function built() return WC.Companion.built and WC.Companion.built() or nil end
+local function glyphAlpha()
+	local active = bound ~= nil
+	if not active and WC.InCombat() then
+		local w = built()
+		active = w ~= nil and WC.IsFocused(w)
+	end
+	return WC.Mouse() and 0 or active and 1 or DIM
+end
+local function clearHeld()
+	held, spoiled, scrolling, moving, moveWait = nil, nil, nil, nil, nil
+end
 local fade
 
 -- the conversation dir (1 or -1) on from the one in view, round the ends: the
@@ -76,8 +90,12 @@ local function page(w)
 end
 
 function WC.Window.RefreshPage(w)
-	local _, _, header = page(w)
+	local anchor, _, header = page(w)
 	local previous = w.activeHeader or w.convWell
+	-- Only clear held navigation when the active page or header actually changes, never on
+	-- same-page redraws (holding Down through Panel rows redraws the header each step).
+	if w.activePage ~= anchor or previous ~= header then clearHeld() end
+	w.activePage = anchor
 	if previous ~= header and previous then previous:Hide() end
 	if header then header:Show() end
 	w.activeHeader = header
@@ -95,7 +113,10 @@ end
 
 local function aim(w)
 	local _, pad = page(w)
-	WC.AimCursor(w, pad and pad.first and pad.first() or w.Tabs[w.currentTab])
+	-- Every combat-capable tab (Chat, Chat panel, Compendium, Errands, Counter) shares w.combatStop
+	-- so SmartNavigation never needs a wrapped cursor transfer across combat tab switches.
+	local target = pad and pad.first and pad.first() or (w.TabCombat and w.TabCombat(w.currentTab or 1) and w.combatStop) or w.Tabs[w.currentTab]
+	WC.AimCursor(w, target)
 	WC.FocusArt.Sync()
 end
 -- w: the window, given by its own tab switch (asking window() there rebuilt the window while it was
@@ -110,13 +131,16 @@ local function shoulder(name, key, dir)
 	b:RegisterForClicks("AnyDown", "AnyUp")
 	b:SetScript("OnClick", function(_, _, down)
 		if down then
+			local w = window()
+			if not (w and w:IsShown() and WC.IsFocused(w) and not WC.Mouse()) then return end
+			if WC.ConvMenu and WC.ConvMenu.Open() then return end
 			held, spoiled = key, othersDown(key)
 		elseif held == key then
 			local tap = not spoiled and not othersDown(key)
 			held = nil
 			local w = window()
-			if tap and w and WC.IsFocused(w) then
-				w.SelectTab(w.currentTab + dir)
+			if tap and w and w:IsShown() and WC.IsFocused(w) and not WC.Mouse() and not (WC.ConvMenu and WC.ConvMenu.Open()) then
+				w.SelectTab(w.NextAvailableTab(w.currentTab or 1, dir))
 			end
 		end
 	end)
@@ -152,12 +176,16 @@ pagePress("WCWindowTriangle", function(pad, anchor)
 end)
 -- The menu of the page in view, as triangle opens it: the Chat tab's (ConvMenu.lua)
 -- or the page's own. The mouse's way in: a right click on what it acts on (the
--- chat, a conversation, a list's row, Style.lua).
+-- chat, a conversation, a list's row, Style.lua). Works in combat too.
 function WC.Window.Menu()
 	local w = window()
-	if not w or InCombatLockdown() then return end
-	if (w.currentTab or 1) == 1 then return _G[WC.ConvMenu.BUTTON]:Click("LeftButton", true) end
-	_G.WCWindowTriangle:Click("LeftButton", true)
+	if not w then return end
+	local anchor, pad = page(w)
+	if pad == chat.pad then return _G[WC.ConvMenu.BUTTON]:Click("LeftButton", true) end
+	if pad and pad.menu then
+		local list = pad.menu()
+		if list and #list > 0 then WC.ConvMenu.Show(list, anchor) end
+	end
 end
 
 local function scrollKey(name, dir)
@@ -228,17 +256,17 @@ local AXES = { DIRPADHORIZONTAL = { "PADDLEFT", "PADDRIGHT" }, DIRPADVERTICAL = 
 local boundMap
 
 -- The d-pad is all the page's: the cursor cannot move, so it is not drawn
--- (FocusArt.lua)
+-- (FocusArt.lua). In combat, our fixed combat bindings own the d-pad while focused.
 function WC.Window.PointerIdle()
+	if WC.InCombat() then
+		local w = built()
+		return w ~= nil and WC.IsFocused(w)
+	end
 	return boundMap ~= nil and boundMap.DIRPADHORIZONTAL ~= nil and boundMap.DIRPADVERTICAL ~= nil
 end
 
 -- what bind set: key -> the action GetBindingAction(key, true) gives while it is ours
 local held_keys = {}
-local function set(key, button)
-	SetOverrideBindingClick(keys, true, key, button)
-	held_keys[key] = "CLICK " .. button .. ":LeftButton"
-end
 -- Blizzard's binding stack sets its keys again at its every change (the cursor's moves, a
 -- focus), over ours: circle and cross went back to Blizzard's close and press while the page
 -- held them (2026-12-02). So the keys are set again whenever one is not ours.
@@ -263,23 +291,28 @@ local function bind(map)
 	if want == bound and (not want or ours()) then return end
 	bound, boundMap = want, map
 	held_keys = {}
-	held, scrolling, moving = nil, nil, nil
+	clearHeld()
 	for _, g in ipairs(glyphs) do g:SetAlpha(glyphAlpha()) end
-	ClearOverrideBindings(keys)
 	WC.FocusArt.Sync()
-	if not map then return end
+	if not map then return WC.Keys("window", nil) end
 	-- L1 is the game's emulated Ctrl, so its press may arrive under either name
-	set("PADLSHOULDER", "WCWindowTabPrev")
-	set("CTRL-PADLSHOULDER", "WCWindowTabPrev")
-	set("PADRSHOULDER", "WCWindowTabNext")
+	local out = {
+		PADLSHOULDER = "WCWindowTabPrev",
+		["CTRL-PADLSHOULDER"] = "WCWindowTabPrev",
+		PADRSHOULDER = "WCWindowTabNext",
+	}
 	for key, target in pairs(map) do
 		if type(target) == "table" then
-			set(AXES[key][1], target[1])
-			set(AXES[key][2], target[2])
+			out[AXES[key][1]] = target[1]
+			out[AXES[key][2]] = target[2]
 		else
-			set(key, target)
+			out[key] = target
 		end
 	end
+	for key, button in pairs(out) do
+		held_keys[key] = "CLICK " .. button .. ":LeftButton"
+	end
+	WC.Keys("window", out)
 end
 
 -- The window sits back, partly see-through, while it does not have the controller's
@@ -300,7 +333,7 @@ function fade(dt)
 	-- not under the mouse: the pointer, hidden on the pad, still sits where it was left,
 	-- often on the window, so IsMouseOver held it full (2026-12-04). With the mouse and
 	-- keyboard it never fades: a mouse user may not want it (the player's word).
-	local full = WC.Mouse() or InCombatLockdown() or WC.IsFocused(w)
+	local full = WC.Mouse() or WC.InCombat() or WC.IsFocused(w)
 		or owns(w, GetCurrentKeyBoardFocus()) or (WC.ConvMenu and WC.ConvMenu.Open())
 	local want, now = full and 1 or FADED, w:GetAlpha()
 	if now == want then return end
@@ -316,94 +349,263 @@ function fade(dt)
 end
 
 keys:SetScript("OnUpdate", WC.Perf.Wrap("Window keys", function(_, dt)
-	if held and othersDown(held) then spoiled = true end
-	local pad = currentPad()
-	if scrolling and pad and pad.scroll then pad.scroll(scrolling * SCROLL_SPEED * dt) end
-	if moving and pad and pad.move then
-		moveWait = moveWait - dt
-		if moveWait <= 0 then
-			moveWait = MOVE_EVERY
-			pad.move(moving[1], moving[2])
+	local w = window()
+	local menuOpen = WC.ConvMenu and WC.ConvMenu.Open()
+	local focused = w and w:IsShown() and WC.IsFocused(w) and not WC.Mouse()
+	-- If controller focus left the window while the drawer is open (in combat too), close the
+	-- drawer and cancel any pending hold immediately so returning later cannot complete it.
+	if menuOpen and not WC.Mouse() and not focused then
+		WC.ConvMenu.Close()
+		menuOpen = false
+	end
+	local _, pad
+	if w then _, pad = page(w) end
+	if not focused or menuOpen then
+		clearHeld()
+	else
+		if held and othersDown(held) then spoiled = true end
+		if scrolling and pad and pad.scroll then pad.scroll(scrolling * SCROLL_SPEED * dt) end
+		if moving and pad and pad.move then
+			moveWait = moveWait - dt
+			if moveWait <= 0 then
+				moveWait = MOVE_EVERY
+				pad.move(moving[1], moving[2])
+			end
 		end
 	end
 	fade(dt)
-	if InCombatLockdown() then return end
-	local w = window()
-	local focused = w and WC.IsFocused(w)
+	if WC.InCombat() then
+		if focused ~= hadFocus then
+			hadFocus = focused
+			for _, g in ipairs(glyphs) do g:SetAlpha(glyphAlpha()) end
+			WC.FocusArt.Sync()
+		elseif focused then
+			WC.FocusArt.Sync()
+		end
+		return
+	end
 	-- the window come into the controller's focus: the cursor onto the page's first button
 	-- (Blizzard's own pick is the last button or the top left, a tab: a page's own keys then
 	-- answered while cross pressed the tab, 2026-12-02)
 	if focused and not hadFocus and pad and pad.first then aim(w) end
 	hadFocus = focused
-	if not focused or (WC.ConvMenu and WC.ConvMenu.Open()) then return bind(nil) end
+	if not focused or menuOpen then return bind(nil) end
 	bind(keyMap(pad))
 	-- the pointer held as the page has it, every frame: Blizzard colours it again by itself (a
 	-- spell cast changing), and it then stood lit at the page's left edge, pointing at nothing
 	WC.FocusArt.Sync()
 end))
 
--- In a fight the window is the Chat tab alone: minus shows and hides it
--- (Link.lua's talk button, through the fightTap frame ref), the other tabs are
--- dimmed and do nothing, and while the cursor is on one of its stops the d-pad
--- scrolls and changes conversation and circle closes. Override bindings are
--- refused to addon code then, so those keys are set by secure code: each stop is
--- protected and its OnEnter and OnLeave wrapped, the window owning the bindings
--- (measured 2026-11-27, docs/history.md: on unprotected stops nothing bound).
--- Every stop the cursor can reach in a fight is one of these: the tabs and the
--- corner grip; the close button (the template's, unprotected) is the mouse's alone.
--- Circle clicks a protected button of its own that hides the window: a wrapped
--- script runs in a fight only on a protected frame (SecureHandlers.lua,
--- IsWrapEligible), and the template's CloseButton is not one, so circle bound to it
--- did nothing in a fight (the player, 2026-12-05).
+-- Combat input dispatch: a single fixed binding table installed strictly by Blizzard's secure
+-- focus lifecycle (FrameGlow show/hide + [combat] state driver), never by hover wraps and never
+-- by insecure SetOverrideBindingClick. Each button checks live controller focus and routes to
+-- ConvMenu (when open) or the active combat-capable page's non-protected pad handlers. Circle is
+-- always Back in combat; Minus tap closes the window (WCTalkKey fightTap).
+local function fightActive()
+	local w = window()
+	if not (w and w:IsShown() and WC.IsFocused(w) and not WC.Mouse()) then return nil end
+	return w
+end
+local function fightDir(name, dx, dy)
+	local b = _G[name] or CreateFrame("Button", name, UIParent)
+	b:RegisterForClicks("AnyDown", "AnyUp")
+	b:SetScript("OnClick", function(_, _, down)
+		if not down then
+			if dy ~= 0 and scrolling == dy then scrolling = nil end
+			if moving and moving[1] == dx and moving[2] == dy then moving = nil end
+			return
+		end
+		local w = fightActive()
+		if not w then return clearHeld() end
+		if WC.ConvMenu and WC.ConvMenu.Open() then
+			clearHeld()
+			if dy ~= 0 then WC.ConvMenu.Step(dy)
+			else WC.ConvMenu.Close() end
+			return
+		end
+		local _, pad = page(w)
+		if not pad then return end
+		if pad.move then
+			moving, moveWait = { dx, dy }, MOVE_WAIT
+			pad.move(dx, dy)
+		elseif dy ~= 0 and pad.scroll then
+			scrolling = dy
+			pad.scroll(dy * SCROLL_TAP)
+		elseif dx ~= 0 and pad.step then
+			pad.step(dx)
+		end
+	end)
+end
+fightDir("WCWindowFightUp", 0, -1)
+fightDir("WCWindowFightDown", 0, 1)
+fightDir("WCWindowFightLeft", -1, 0)
+fightDir("WCWindowFightRight", 1, 0)
+
+do
+	local cross = _G.WCWindowFightCross or CreateFrame("Button", "WCWindowFightCross", UIParent)
+	cross:RegisterForClicks("AnyDown", "AnyUp")
+	cross:SetScript("OnClick", function(_, _, down)
+		local w = fightActive()
+		if not w then return end
+		if WC.ConvMenu and WC.ConvMenu.Open() then
+			WC.ConvMenu.PickCombat(down)
+			return
+		end
+		if not down then return end
+		local _, pad = page(w)
+		if not pad then return end
+		if pad.crossButton and pad.crossButton() then return end
+		if pad.cross and (pad ~= chat.pad or (WC.Panel and WC.Panel.IsOpen())) then pad.cross() end
+	end)
+	local back = _G.WCWindowFightBack or CreateFrame("Button", "WCWindowFightBack", UIParent)
+	back:RegisterForClicks("AnyDown")
+	back:SetScript("OnClick", function()
+		local w = fightActive()
+		if not w then return end
+		if WC.ConvMenu and WC.ConvMenu.Open() then return WC.ConvMenu.Close() end
+		local _, pad = page(w)
+		if pad and pad.circle then pad.circle() end
+	end)
+	local sq = _G.WCWindowFightSquare or CreateFrame("Button", "WCWindowFightSquare", UIParent)
+	sq:RegisterForClicks("AnyDown")
+	sq:SetScript("OnClick", function()
+		local w = fightActive()
+		if not w then return end
+		if WC.ConvMenu and WC.ConvMenu.Open() then return WC.ConvMenu.Close() end
+		local _, pad = page(w)
+		if pad == chat.pad then
+			if WC.Jobs and WC.Jobs.CancelNewest then WC.Jobs.CancelNewest() end
+			return
+		end
+		if pad and pad.square and (not pad.squareLabel or pad.squareLabel()) then pad.square() end
+	end)
+	local tri = _G.WCWindowFightTriangle or CreateFrame("Button", "WCWindowFightTriangle", UIParent)
+	tri:RegisterForClicks("AnyDown")
+	tri:SetScript("OnClick", function()
+		local w = fightActive()
+		if not w then return end
+		if WC.ConvMenu and WC.ConvMenu.Open() then return WC.ConvMenu.Close() end
+		local anchor, pad = page(w)
+		if pad == chat.pad then return _G[WC.ConvMenu.BUTTON]:Click("LeftButton", true) end
+		if pad and pad.menu then
+			local list = pad.menu()
+			if list and #list > 0 then WC.ConvMenu.Show(list, anchor) end
+		end
+	end)
+end
+
 local FIGHT_KEYS = {
-	{ "PADDUP", "WCWindowScrollUp" }, { "PADDDOWN", "WCWindowScrollDown" },
-	{ "PADDLEFT", "WCWindowViewPrev" }, { "PADDRIGHT", "WCWindowViewNext" },
-	{ "PAD2", "WCWindowFightClose" },
+	{ "PADDUP", "WCWindowFightUp" }, { "PADDDOWN", "WCWindowFightDown" },
+	{ "PADDLEFT", "WCWindowFightLeft" }, { "PADDRIGHT", "WCWindowFightRight" },
+	{ "PADLSHOULDER", "WCWindowTabPrev" }, { "CTRL-PADLSHOULDER", "WCWindowTabPrev" },
+	{ "PADRSHOULDER", "WCWindowTabNext" },
+	{ "PAD1", "WCWindowFightCross" }, { "PAD2", "WCWindowFightBack" },
+	{ "PAD3", "WCWindowFightSquare" }, { "PAD4", "WCWindowFightTriangle" },
 }
-local FIGHT_BIND, DIM_TAB = "", 0.4
+local FIGHT_BIND = ""
 for _, k in ipairs(FIGHT_KEYS) do
-	FIGHT_BIND = FIGHT_BIND .. ("control:SetBindingClick(true, %q, %q) "):format(k[1], k[2])
+	FIGHT_BIND = FIGHT_BIND .. ("owner:SetBindingClick(true, %q, %q) "):format(k[1], k[2])
 end
 function WC.Window.FightReady(w)
-	local close = CreateFrame("Button", "WCWindowFightClose", w, "SecureHandlerClickTemplate")
-	close:RegisterForClicks("AnyDown")
-	close:Hide()
-	close:SetAttribute("_onclick", [[ if PlayerInCombat() then self:GetParent():Hide() end ]])
 	if w.CloseButton then WC.MarkIgnored(w.CloseButton) end
-	local stops = {}
-	for _, tab in ipairs(w.Tabs) do stops[#stops + 1] = tab end
-	if w.grip and w.grip:IsProtected() then stops[#stops + 1] = w.grip end
-	for _, stop in ipairs(stops) do
-		SecureHandlerWrapScript(stop, "OnEnter", w, "if PlayerInCombat() then " .. FIGHT_BIND .. "end")
-		SecureHandlerWrapScript(stop, "OnLeave", w, [[ control:ClearBindings() ]])
+	-- Cancel held direction repeat and any open controller drawer synchronously on the focus-loss
+	-- event itself (FrameGlow OnHide, window OnHide, or Gamepad.RefreshFrameFocus), never a frame later.
+	local function onFocusLost()
+		clearHeld()
+		if WC.ConvMenu and WC.ConvMenu.Open() and not WC.Mouse() then
+			WC.ConvMenu.Close()
+		end
 	end
-	SecureHandlerSetFrameRef(WCTalkKey, "fightTap", w)
+	w:HookScript("OnHide", onFocusLost)
+	if w.FrameGlow then w.FrameGlow:HookScript("OnHide", onFocusLost) end
+	if EventRegistry and EventRegistry.RegisterCallback then
+		EventRegistry:RegisterCallback("Gamepad.RefreshFrameFocus", function()
+			if not (w:IsShown() and WC.IsFocused(w) and not WC.Mouse()) then onFocusLost() end
+		end, w)
+	end
+	WC.AfterCombat(function()
+		local glow = w.FrameGlow or w
+		local ordinary = WC.KeyOwner and WC.KeyOwner()
+		local made, binder = pcall(CreateFrame, "Frame", "WCWindowFightBinder", glow,
+			"SecureHandlerShowHideTemplate, SecureHandlerStateTemplate")
+		if made and binder then
+			SecureHandlerSetFrameRef(binder, "owner", w)
+			if ordinary then SecureHandlerSetFrameRef(binder, "ordinary", ordinary) end
+			binder:SetAttribute("_onshow", [[
+				local owner = self:GetFrameRef("owner")
+				local ordinary = self:GetFrameRef("ordinary")
+				if not owner then return end
+				if PlayerInCombat() then
+					if ordinary then ordinary:ClearBindings() end
+					owner:ClearBindings()
+					]] .. FIGHT_BIND .. [[
+				end
+			]])
+			binder:SetAttribute("_onhide", [[
+				local owner = self:GetFrameRef("owner")
+				local ordinary = self:GetFrameRef("ordinary")
+				if owner then owner:ClearBindings() end
+				if ordinary then ordinary:ClearBindings() end
+			]])
+			-- Clear the ordinary owner only on combat entry (never on "free", where an open
+			-- drawer or page may already have restored its out-of-combat bindings at regen).
+			binder:SetAttribute("_onstate-fight", [[
+				local owner = self:GetFrameRef("owner")
+				local ordinary = self:GetFrameRef("ordinary")
+				if not owner then return end
+				owner:ClearBindings()
+				if newstate == "combat" then
+					if ordinary then ordinary:ClearBindings() end
+					if self:IsVisible() then
+						]] .. FIGHT_BIND .. [[
+					end
+				end
+			]])
+			RegisterStateDriver(binder, "fight", "[combat] combat; free")
+			w.fightBinder = binder
+		end
+		if ordinary then SecureHandlerSetFrameRef(w, "ordinary", ordinary) end
+		SecureHandlerWrapScript(w, "OnHide", w, [[
+			local ordinary = self:GetFrameRef("ordinary")
+			if ordinary then ordinary:ClearBindings() end
+			self:ClearBindings()
+		]])
+		if WCTalkKey then SecureHandlerSetFrameRef(WCTalkKey, "fightTap", w) end
+	end)
 end
--- the out-of-fight bindings go before the lockdown takes them out of reach,
--- and the fight's are set for a cursor already on the window, which no OnEnter
--- will announce
-keys:RegisterEvent("PLAYER_REGEN_DISABLED")
-keys:RegisterEvent("PLAYER_REGEN_ENABLED")
-keys:SetScript("OnEvent", function(_, event)
-	local w = window()
-	if event == "PLAYER_REGEN_ENABLED" then
+
+local winKeysMod = WC.Module("WindowKeys")
+winKeysMod:On("INPUT_MODE", function()
+	clearHeld()
+	if WC.Mouse() and not InCombatLockdown() then
+		local w = built()
+		if w then ClearOverrideBindings(w) end
+	end
+	for _, g in ipairs(glyphs) do g:SetAlpha(glyphAlpha()) end
+end)
+winKeysMod:On("COMBAT_CHANGED", function(inCombat)
+	clearHeld()
+	local w = built()
+	if not inCombat then
 		if not w then return end
 		w.inCombat = false
-		ClearOverrideBindings(w)
-		for _, tab in ipairs(w.Tabs) do tab:SetAlpha(1) end
+		if not InCombatLockdown() then ClearOverrideBindings(w) end
+		w.UpdateTabCombat()
+		for _, g in ipairs(glyphs) do g:SetAlpha(glyphAlpha()) end
+		WC.FocusArt.Sync()
 		return
 	end
-	bind(nil)
+	bound, boundMap, held_keys = nil, nil, {}
+	WC.Keys("window", nil)
 	if not w then return end
 	w.inCombat = true
-	w.SelectTab(1)
-	for i, tab in ipairs(w.Tabs) do tab:SetAlpha(i == 1 and 1 or DIM_TAB) end
-	if not WC.IsFocused(w) then return end
-	for _, k in ipairs(FIGHT_KEYS) do SetOverrideBindingClick(w, true, k[1], k[2]) end
-end)
-
-WC.Module("WindowKeys"):On("INPUT_MODE", function()
+	if not w.TabAvailable(w.currentTab or 1) then
+		w.SelectTab(w.NextAvailableTab(w.currentTab or 1, 1))
+	else
+		w.UpdateTabCombat()
+	end
 	for _, g in ipairs(glyphs) do g:SetAlpha(glyphAlpha()) end
+	WC.FocusArt.Sync()
 end)
 
 -- the legend's prompts ({ key, words, hold }, Style.Legend) for what these keys do on the page in

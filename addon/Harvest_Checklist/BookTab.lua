@@ -940,21 +940,28 @@ local function rowOf(i) return UI.painted[i] end
 UI.DIM = { 0.55, 0.53, 0.5 }
 UI.UNSEEN = { 0.76, 0.73, 0.66 }
 -- Controller cross uses this bound action. Mouse users click a secure control on the named row.
-UI.press = CreateFrame("Button", "WCBookPress", UIParent, "SecureActionButtonTemplate")
-UI.press:RegisterForClicks("AnyDown")
-UI.press:SetAttribute("type", "macro")
-UI.press:Hide()
 local function padMacro()
 	if InCombatLockdown() or WC.Mouse() or not WC.IsFocused(bs.page) then return end
 	local it = nav:Top().place.kind ~= "map" and UI.items[UI.stops[UI.padStop()] or 0]
 	return it and it.secure or nil
 end
-UI.press:SetScript("PreClick", function(self)
-	if not InCombatLockdown() then self:SetAttribute("macrotext", padMacro()) end
+WC.AfterCombat(function()
+	UI.press = CreateFrame("Button", "WCBookPress", UIParent, "SecureActionButtonTemplate")
+	UI.press:RegisterForClicks("AnyDown")
+	UI.press:SetAttribute("type", "macro")
+	UI.press:Hide()
+	UI.press:SetScript("PreClick", function(self)
+		if not InCombatLockdown() then self:SetAttribute("macrotext", padMacro()) end
+	end)
+	UI.press:SetScript("PostClick", function(self)
+		if not InCombatLockdown() then self:SetAttribute("macrotext", nil) end
+	end)
 end)
-UI.press:SetScript("PostClick", function(self)
-	if not InCombatLockdown() then self:SetAttribute("macrotext", nil) end
-end)
+function UI.combatOff(it)
+	if not (it and WC.InCombat()) then return nil end
+	if it.box then return "Fight" end
+	return WC.CombatOff(it)
+end
 function UI.paintRow(b, it)
 	if it.wordsStale then UI.reword(it) end
 	local atlas = it.atlas and WC.HasAtlas(it.atlas) and it.atlas or nil
@@ -965,15 +972,18 @@ function UI.paintRow(b, it)
 	end
 	-- an unseen thing (other players' claims alone): its name a little greyer, its icon fainter
 	local unseen = (it.unseen or (it.e and it.e.unseen)) and true or false
-	local name, right = it.name or "", it.right or ""
-	local dim = it.dim and "dim" or unseen and "unseen" or "plain"
+	local fightOff = UI.combatOff(it)
+	local name, right = it.name or "", fightOff or it.right or ""
+	local dim = (it.dim or fightOff) and "dim" or unseen and "unseen" or "plain"
 	if b.shownName ~= name then b.shownName = name b.name:SetText(name) end
-	if it.placeholder then dim = "hint" end
+	if it.placeholder and not fightOff then dim = "hint" end
 	if b.shownDim ~= dim then
 		b.shownDim = dim
 		b.base = dim == "dim" and UI.DIM or dim == "unseen" and UI.UNSEEN or dim == "hint" and S.FIELD_HINT or S.PARCHMENT
 		UI.setLit(b, b.isLit)
 	end
+	local rowAlpha = fightOff and (S.DIM_ALPHA or 0.45) or 1
+	if b.shownRowAlpha ~= rowAlpha then b.shownRowAlpha = rowAlpha b:SetAlpha(rowAlpha) end
 	if b.shownUnseen ~= unseen then b.shownUnseen = unseen S.IconAlpha(b.icon, unseen and 0.6 or 1) end
 	if b.shownRight ~= right then b.shownRight = right b.right:SetText(right) end
 	b.dot:SetShown(it.mark and WC.HasAtlas(ART.mark) and not it.tile or false)
@@ -1581,9 +1591,10 @@ end
 -- Only an available primary command owns a navigation stop. A caption, icon or
 -- tooltip is content, not a command. here: the place shown's id, when the caller has it
 function UI.rowAction(it, here)
+	if UI.combatOff(it) then return false end
 	if it.box then return FX.canType() end
 	if it.go then return it.go.kind == "link" or it.go.id ~= (here or nav:Top().place.id) end
-	return it.act or (it.secure and not InCombatLockdown())
+	return it.act or (it.secure and not WC.InCombat())
 end
 
 -- the layout as numbers: each item's top, height and place (a heading's, a row's, a tile's on its
@@ -1699,7 +1710,7 @@ local function layRows()
 	local perLine = math.max(1, math.min(TILE.most, math.floor((W + TILE.gap) / (TILE.min + TILE.gap))))
 	local L = { items = UI.items, W = W, i = 0, y = 0, line = 0, tileCol = 0, tileLine = 0, perLine = perLine,
 		tileW = (W - (perLine - 1) * TILE.gap) / perLine, here = nav:Top().place.id, fonts = UI.fonts(),
-		cols = UI.layCols(UI.items, W), stops = {}, slots = {},
+		combat = WC.InCombat(), cols = UI.layCols(UI.items, W), stops = {}, slots = {},
 		slotOf = {}, lines = setmetatable({}, LINE), runs = {} }
 	useLay(L)
 	UI.kept[UI.items] = L
@@ -1826,7 +1837,8 @@ local function draw()
 	bs.listDirty = false
 	-- (the faces' fonts, which the interface's may change live, set every row's height)
 	local fonts = UI.fonts()
-	UI.relay = model.items ~= UI.laid or UI.content:GetWidth() ~= UI.laidW or fonts ~= UI.laidFonts
+	local combat = WC.InCombat()
+	UI.relay = model.items ~= UI.laid or UI.content:GetWidth() ~= UI.laidW or fonts ~= UI.laidFonts or combat ~= UI.laidCombat
 	-- rowSaid: what each entry's rows say now in the place shown (the record handler compares what
 	-- a record makes them say with this)
 	-- the trail in the window's header band: Home its name alone, every place inside behind the back arrow
@@ -1884,7 +1896,7 @@ local function draw()
 	-- only painted again, and a pop back to them their layout as it was kept
 	if UI.relay then
 		local k = UI.kept[model.items]
-		if k and k.W == UI.content:GetWidth() and k.fonts == fonts then
+		if k and k.W == UI.content:GetWidth() and k.fonts == fonts and k.combat == combat then
 			useLay(k)
 			UI.layTo(UI.vscroll + UI.viewH() + 1)
 			UI.vscroll = math.min(UI.vscroll, UI.most())
@@ -1892,7 +1904,7 @@ local function draw()
 		else
 			layRows()
 		end
-		UI.laid, UI.laidW, UI.laidFonts = model.items, UI.content:GetWidth(), fonts
+		UI.laid, UI.laidW, UI.laidFonts, UI.laidCombat = model.items, UI.content:GetWidth(), fonts, combat
 	else
 		UI.paint()
 	end
@@ -2065,6 +2077,9 @@ function UI.choose(i)
 	if not WC.Mouse() then inView(i) end
 	local b = rowOf(i)
 	if b then UI.setLit(b, true) end
+	if bs.page and bs.page:IsVisible() and bs.page.host and bs.page.host.setAnchor then
+		bs.page.host.setAnchor(10, b or UI.shift)
+	end
 	local ent = nav:Top()
 	local it = UI.items[UI.stops[i] or 0]
 	ent.cursor, ent.row = it and it.ident, i
@@ -2286,6 +2301,9 @@ function UI.padMenu()
 end
 function UI.showMore(owner, entries)
 	if #entries == 0 then return end
+	if WC.InCombat() and WC.ShowMenu then
+		return WC.ShowMenu(entries, owner)
+	end
 	MenuUtil.CreateContextMenu(owner, function(_, menu)
 		for _, entry in ipairs(entries) do menu:CreateButton(entry[1], entry[2]) end
 	end)
@@ -2565,21 +2583,28 @@ function UI.makeMouseControls()
 			local m,r=UI.pageMap()
 			if bs.page:IsVisible() and WC.Mouse() and ent==nav:Top() and m==map and (r and r.e and keyOf(r.e))==id then return r end
 		end
-		MenuUtil.CreateContextMenu(self,function(_,menu)
-			if UI.previewChartable then
-				for i,word in ipairs({"Map","Prices"}) do
-					menu:CreateButton(word,function()
-						if bs.page:IsVisible() and WC.Mouse() and nav:Top()==ent and UI.previewChartable then UI.previewMap=i==1; drawPreview() end
-					end)
-				end
+		local list = {}
+		if UI.previewChartable then
+			for i, word in ipairs({ "Map", "Prices" }) do
+				list[#list + 1] = { word, function()
+					if bs.page:IsVisible() and WC.Mouse() and nav:Top() == ent and UI.previewChartable then UI.previewMap = i == 1; drawPreview() end
+				end }
 			end
-			if map and not UI.expand:IsShown() then menu:CreateButton("Expand map",function()
-				local r=current(); if r then UI.openSubjectMap(map,r) end
-			end) end
-			if id and E.heatKey and not UI.heatControl:IsShown() then
-				local on = UI.heat
-				menu:CreateButton(on and "Hide heat" or "Show heat",function() if current() and E.heatKey and UI.heat==on then UI.toggleHeat() end end)
-			end
+		end
+		if map and not UI.expand:IsShown() then
+			list[#list + 1] = { "Expand map", function()
+				local r = current(); if r then UI.openSubjectMap(map, r) end
+			end }
+		end
+		if id and E.heatKey and not UI.heatControl:IsShown() then
+			local on = UI.heat
+			list[#list + 1] = { on and "Hide heat" or "Show heat", function() if current() and E.heatKey and UI.heat == on then UI.toggleHeat() end end }
+		end
+		if WC.InCombat() and WC.ShowMenu then
+			return #list > 0 and WC.ShowMenu(list, self)
+		end
+		MenuUtil.CreateContextMenu(self, function(_, menu)
+			for _, entry in ipairs(list) do menu:CreateButton(entry[1], entry[2]) end
 		end)
 	end)
 	UI.views:SetPoint("LEFT")
@@ -2811,13 +2836,27 @@ local function build(p)
 		button:SetScript("OnClick", function(self)
 			local ent = nav:Top()
 			if not WC.Mouse() or ent.place.kind ~= "chart" then return end
-			MenuUtil.CreateContextMenu(self, function(_, menu)
-				local both = not UI.chartRange:IsShown()
-				local function pick(house, value)
-					if ent ~= nav:Top() or not WC.Mouse() or not UI.chart:IsVisible() then return end
-					if house then ent.place.house, ent.read = value, nil else ent.range = value end
-					drawPreview()
+			local both = not UI.chartRange:IsShown()
+			local function pick(house, value)
+				if ent ~= nav:Top() or not WC.Mouse() or not UI.chart:IsVisible() then return end
+				if house then ent.place.house, ent.read = value, nil else ent.range = value end
+				drawPreview()
+			end
+			if WC.InCombat() and WC.ShowMenu then
+				local list = {}
+				if self == UI.chartHouse then
+					for _, h in ipairs(MK.houses()) do
+						list[#list + 1] = { h, function() pick(true, h) end }
+					end
 				end
+				if both or self == UI.chartRange then
+					for i, span in ipairs(UI.CHART_RANGES) do
+						list[#list + 1] = { span[2], function() pick(false, i) end }
+					end
+				end
+				return #list > 0 and WC.ShowMenu(list, self)
+			end
+			MenuUtil.CreateContextMenu(self, function(_, menu)
 				if self == UI.chartHouse then
 					if both then menu:CreateTitle("House") end
 					for _, h in ipairs(MK.houses()) do
@@ -2967,13 +3006,15 @@ local function build(p)
 		local hits = MP.hits(MP.point())
 		if MP.same(down, hits) then MP.click(ent, hits) end
 	end)
-	-- the page is one stop for Blizzard's cursor, walked by the page's own cursor: the page's
-	-- whole body, shown at every place (the rows column hides on the Map and the Chart, and a
-	-- hidden current button makes any QUEST_LOG_UPDATE focus the world map: a Lua error and the
-	-- controller's cursor suspended, 2026-12-05)
-	WC.MarkFocusable(UI.shift)
-	-- Blizzard's stays on this one stop, never up onto the tabs
-	WC.HoldCursor(UI.shift)
+	-- Hosted in the Companion window: yield focus stop to the shared protected combat stop so
+	-- SmartNavigation never sits on a hidden page across combat tab switches.
+	UI.stop = p.host and p.host.stop or UI.shift
+	if p.host and p.host.stop then
+		WC.MarkIgnored(UI.shift)
+	else
+		WC.MarkFocusable(UI.shift)
+		WC.HoldCursor(UI.shift)
+	end
 	-- the layout at every size (the design, section 6: rows = clamp(width x 0.55, 240, 340), the
 	-- preview the rest, its map the preview's width and the panel's height less its lines' room: a window onto the map's art at the art's own scale both ways, never the art stretched).
 	-- Home's rows hold its tiles, so its preview is the narrower side (UI.homeSplit); where there is
@@ -3187,12 +3228,12 @@ do
 		menu = UI.padMenu,
 		cross = function() UI.cross() end,
 		-- a row that is the player's press (it.secure): cross clicks the page's secure button
-		crossButton = function() return padMacro() and "WCBookPress" end,
+		crossButton = function() return UI.press and padMacro() and "WCBookPress" end,
 		square = GD.toggle,
 		squareLabel = function()
 			if not WC.Mouse() then return GD.label() end
 		end,
-		first = function() return UI.shift end,
+		first = function() return UI.stop end,
 		-- the legend's words (the controller's): cross names the row it goes into (or its action), circle
 		-- the place behind, the chips' Kind too
 		prompts = function()
@@ -3217,7 +3258,9 @@ do
 				if not it.box or FX.canType() then out[1] = { "PAD1", it.actWords or "Open" } end
 			elseif it and it.go then out[1] = { "PAD1", M.name(it.go) } end
 			local clears = UI.model and UI.model.clear
-			out[#out + 1] = { "PAD2", (clears and "Clear") or nav:BackName(M.name) or (FX.asked() and "Clear") or "Close" }
+			local backWord = (clears and "Clear") or nav:BackName(M.name) or (FX.asked() and "Clear")
+			if backWord then out[#out + 1] = { "PAD2", backWord }
+			elseif not WC.InCombat() then out[#out + 1] = { "PAD2", "Close" } end
 			if UI.model and UI.model.chips then out[#out + 1] = { "DIRPADHORIZONTAL", "Kind" }
 			elseif UI.previewChartable then out[#out + 1] = { "DIRPADHORIZONTAL", UI.previewMap and "Prices" or "Map" } end
 			return out
@@ -3298,6 +3341,7 @@ do
 		if moved then UI.retext(map, x, y) end
 	end))
 	p:HookScript("OnHide", function()
+		if p.host and p.host.clearAnchor then p.host.clearAnchor() end
 		MK.visit = nil
 		UI.hoverAt = nil
 		UI.rowTip(nil)
@@ -3306,6 +3350,7 @@ do
 		C.BookWork()
 	end)
 	p:HookScript("OnShow", function()
+		if p.host and p.host.setAnchor then p.host.setAnchor(10, rowOf(UI.sel) or UI.shift) end
 		C.Read()
 		-- a place that depends on where the player stands is sorted again as it is looked at anew
 		nav:Top().reorder = true
@@ -3320,6 +3365,14 @@ do
 	local function again() if p:IsVisible() then bs.listDirty = true end end
 	local bus = WC.Module("Compendium")
 	bus:On("INPUT_MODE", function() if p:IsVisible() then MP.stop(UI.mini); UI.lay(); draw() end end)
+	bus:On("COMBAT_CHANGED", function(inCombat)
+		if inCombat then FX.done(true) end
+		wipe(UI.kept)
+		if p:IsVisible() then
+			bs.listDirty = true
+			draw()
+		end
+	end)
 	for _, msg in ipairs({ "MARKET_SCAN", "AH_BOUGHT", "AUCTION_POSTED" }) do bus:On(msg, again) end
 	local changes = CreateFrame("Frame")
 	changes:RegisterEvent("AUCTION_HOUSE_SHOW")
@@ -3330,7 +3383,7 @@ do
 		if event == "AUCTION_HOUSE_CLOSED" then MK.visit = nil end
 		again()
 	end)
-end)
+end, { combat = true })
 	end
 end
 

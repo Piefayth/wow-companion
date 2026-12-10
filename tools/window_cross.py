@@ -31,15 +31,17 @@ BOUND = {}
 ClearOverrideBindings = function() BOUND = {} end
 SetOverrideBindingClick = function(_, _, key, button) BOUND[key] = button end
 GetBindingAction = function(key) return BOUND[key] and ("CLICK " .. BOUND[key] .. ":LeftButton") or "" end
+WC.Keys = function(_, map)
+	if InCombatLockdown and InCombatLockdown() then return end
+	ClearOverrideBindings()
+	for k, v in pairs(map or {}) do SetOverrideBindingClick(nil, true, k, v) end
+end
 """
 
 WALK = r"""
--- WindowKeys' frame: the one that binds each frame and hears a fight begin
-local KEYS
-for _, r in ipairs(REGIONS or FRAMES) do
-	if r.scripts.OnUpdate and r.events and r.events.PLAYER_REGEN_DISABLED then KEYS = r end
-end
-assert(KEYS, "WindowKeys' frame not found")
+-- WindowKeys' frame: the one that binds each frame
+local KEYS = WC.Kept and WC.Kept("Agent/WindowKeys").keys
+assert(KEYS and KEYS.scripts and KEYS.scripts.OnUpdate, "WindowKeys' frame not found")
 -- a frame passes: WindowKeys binds as the page in view says
 function CROSS_TICK() KEYS.scripts.OnUpdate(KEYS, 0.016) end
 local tick = CROSS_TICK

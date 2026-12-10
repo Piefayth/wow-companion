@@ -1373,6 +1373,7 @@ lost[#lost + 1] = begun()
 for _, r in ipairs(REGIONS) do
 	if r.events and r.events.PLAYER_REGEN_DISABLED and r.scripts.OnEvent then r.scripts.OnEvent(r, "PLAYER_REGEN_DISABLED") end
 end
+WC.Send("COMBAT_CHANGED", true)
 lost[#lost + 1] = tick(0.05)
 lost[#lost + 1] = tick(0.2)
 WCToolRelease("Auction")

@@ -2128,6 +2128,7 @@ local function dimCoins(text, gr, gg, gb)
 		("%%1:64:64:0:64:0:64:%d:%d:%d|t"):format(r, g, b)))
 end
 local DIM_ALPHA = 0.45
+Style.DIM_ALPHA = DIM_ALPHA
 local RULE_ALPHA, RULE_DIM_ALPHA = 0.14, 0.08
 local BAR_ALPHA, BAR_DIM_ALPHA = 0.28, 0.12
 -- Shared dim look for any Style.Icon texture: desaturated and dimmed with its hairline greyed in

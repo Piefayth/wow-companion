@@ -488,6 +488,7 @@ def main():
     lua.execute("""
         GetCursorPosition = function() return 0, 0 end
         SetOverrideBindingClick, ClearOverrideBindings = function() end, function() end
+        WC.Keys = function() end
         local make=WCConvMenu.CreateFontString
         function WCConvMenu:CreateFontString(...)
             local f=make(self,...); f.GetUnboundedStringWidth=f.GetStringWidth; return f
