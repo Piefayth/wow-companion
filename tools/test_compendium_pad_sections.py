@@ -53,8 +53,8 @@ end
 local initialChrome=chrome()
 for i=1,3 do
     tick()
-    assert(u.model.waiting and u.status:IsVisible() and #u.stops==0 and not lamp() and not crossWords())
-    p.pad.move(0,1); p.pad.crossDown(); c.BookRedraw()
+    assert(u.model.waiting and u.status:IsVisible() and #u.stops==0 and not lamp() and not crossWords() and not p.pad.crossButton())
+    p.pad.move(0,1); p.pad.cross(); c.BookRedraw()
     assert(n:Depth()==depth and u.vscroll==0 and chrome()==initialChrome)
 end
 places.work=release
@@ -98,7 +98,7 @@ local function walk(mode,heading)
         if i==enter then
             local scroll=u.vscroll
             c.BookRedraw(); check(i)
-            p.pad.crossDown()
+            p.pad.cross()
             assert(n:Depth()==depth+1 and n:Top().place.id==rows[i].go.id,"Cross opened wrong creature")
             tick();p.pad.circle();tick();check(i)
             assert(n:Depth()==depth and n:Top().filter=="all" and u.vscroll==scroll,"Back lost list position")

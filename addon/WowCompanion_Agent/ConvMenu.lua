@@ -1,5 +1,5 @@
 -- WowCompanion_Agent: the window's menu (WC.ConvMenu.Show). Triangle on the Chat
--- tab (WindowKeys.lua binds it) opens it for the conversation in view: Send queued
+-- tab (Jobs.lua binds it) opens it for the conversation in view: Send queued
 -- now when there is one, the links in view, Clear chat (its lines out of the
 -- window; the agent remembers them), Rename (Rename.lua), Compact (a /compact request: the
 -- companion's `compact` command) and Start over (its chat emptied and the agent forgets the
@@ -132,140 +132,95 @@ local function foot(on)
 	return on and FOOT or 0
 end
 menu.rows = menu.rows or {}
-local held, source
+local keys = _G.WCConvMenuKeys or CreateFrame("Frame", "WCConvMenuKeys", UIParent)
+local gatePress = WC.Press
+local held, source, release
 local function stopHold()
 	if held then held.charge:Set(nil) end
 	legend:Hold(nil)
-	held, source = nil, nil
+	held, source, release = nil, nil, nil
 end
 
 local function close()
 	stopHold()
 	catcher:Hide()
 	menu:Hide()
+	if not InCombatLockdown() then ClearOverrideBindings(keys) end
 end
 catcher:SetScript("OnMouseDown", close)
+menu:RegisterEvent("PLAYER_REGEN_DISABLED")
+menu:SetScript("OnEvent", close)
 
 -- an entry's `off()`: why it cannot be picked now (nil: it can), said greyed after its name
-local function offOf(entry)
-	if not entry then return nil end
-	local fight = WC.CombatOff(entry)
-	if fight then return fight end
-	return entry.off and entry.off() or nil
-end
-local function firstUsable()
-	for i, entry in ipairs(menu.list or {}) do
-		if not offOf(entry) then return i end
-	end
-	return nil
-end
+local function offOf(entry) return entry and entry.off and entry.off() end
 local function nameOf(entry)
 	local why = offOf(entry)
 	return why and ("|cff9d9d9d%s  %s|r"):format(entry[1], why) or entry[1]
 end
 local function paint()
 	stopHold()
-	if menu.sel and offOf(menu.list[menu.sel]) then menu.sel = firstUsable() end
-	local entry = menu.sel and menu.list[menu.sel]
-	local parts = { { "PAD2", "Back" } }
-	if entry and not offOf(entry) then
-		table.insert(parts, 1, { "PAD1", entry.hold and entry[1] or "Select", entry.hold ~= nil })
-	end
+	local entry = menu.list[menu.sel]
+	local parts = { { "PAD1", entry.hold and entry[1] or "Select", entry.hold ~= nil }, { "PAD2", "Back" } }
+	if offOf(entry) then table.remove(parts, 1) end
 	legendFoot:SetWidth(math.max(1, legend:Set(parts)))
 	for i, row in ipairs(menu.rows) do
-		local item = menu.list[i]
-		row:SetText(item and nameOf(item) or "")
-		row:SetShown(item ~= nil)
+		local entry = menu.list[i]
+		row:SetText(entry and nameOf(entry) or "")
+		row:SetShown(entry ~= nil)
 		row:SetTextColor(unpack(i == menu.sel and WC.Style.NAME_LIT or WC.Style.NAME))
 	end
-	if menu.sel and menu.rows[menu.sel] then
-		lit:ClearAllPoints()
-		lit:SetPoint("TOPLEFT", menu.rows[menu.sel], "TOPLEFT", -10 - PAD, 0)
-		lit:SetPoint("BOTTOMRIGHT", menu.rows[menu.sel], "BOTTOMRIGHT", PAD, 0)
-		lit:Show()
-	else
-		lit:Hide()
-	end
-end
-local function step(dir)
-	if not (menu:IsShown() and menu.list and #menu.list > 0) then return end
-	local n = #menu.list
-	local start = menu.sel or (dir > 0 and 0 or n + 1)
-	for offset = 1, n do
-		local idx = ((start - 1 + offset * dir) % n) + 1
-		if not offOf(menu.list[idx]) then
-			menu.sel = idx
-			paint()
-			return
-		end
-	end
-	menu.sel = nil
-	paint()
+	lit:ClearAllPoints()
+	lit:SetPoint("TOPLEFT", menu.rows[menu.sel], "TOPLEFT", -10 - PAD, 0)
+	lit:SetPoint("BOTTOMRIGHT", menu.rows[menu.sel], "BOTTOMRIGHT", PAD, 0)
 end
 
-local function padCrossDown()
-	local entry = menu.sel and menu.list[menu.sel]
-	if not entry or offOf(entry) then return nil end
-	if entry.hold then
-		local b = menu.hits[menu.sel]
-		if held then return nil end
-		held, source = b, "pad"
-		b.charge = b.charge or WC.Style.Charge(b)
-		b.charge:Set({ at = GetTime(), need = entry.hold })
-		legend:Hold(entry.hold)
-		return "armed"
-	end
-	if entry.secure then
-		if WC.InCombat() or InCombatLockdown() then return nil end
-		K.armedEntry = entry
-		return "armed"
-	end
-	close()
-	entry[2]()
-	return "plain"
+local function plainButton(name, fn)
+	local b = _G[name] or CreateFrame("Button", name, UIParent)
+	b:RegisterForClicks("AnyDown")
+	b:SetScript("OnClick", fn)
 end
-local function padCrossUp()
-	local entry = menu.sel and menu.list[menu.sel]
-	if held and source == "pad" then
-		local b = menu.hits[menu.sel]
-		local full = held == b and entry and not offOf(entry) and WC.Style.Held(b.charge.hold, GetTime())
-		stopHold()
-		if not full then return nil end
-		close()
-		if entry.secure then
-			if WC.InCombat() or InCombatLockdown() then return nil end
-			return { label = entry[1], press = entry[2] }
-		end
-		entry[2]()
-		return nil
-	end
-	local armed = K.armedEntry
-	K.armedEntry = nil
-	if not armed or armed ~= entry or offOf(entry) or WC.InCombat() or InCombatLockdown() then return nil end
-	close()
-	return { label = entry[1], press = entry[2] }
-end
-local function pickMouse(down)
-	local entry = menu.sel and menu.list[menu.sel]
+plainButton("WCConvMenuUp", function() menu.sel = menu.sel > 1 and menu.sel - 1 or #menu.list paint() end)
+plainButton("WCConvMenuDown", function() menu.sel = menu.sel < #menu.list and menu.sel + 1 or 1 paint() end)
+local function pick(input, down)
+	local entry = menu.list[menu.sel]
 	if not entry or offOf(entry) then return end
 	if entry.hold then
 		local b = menu.hits[menu.sel]
 		if down then
 			if held then return end
-			held, source = b, "mouse"
+			held, source = b, input
 			b.charge = b.charge or WC.Style.Charge(b)
 			b.charge:Set({ at = GetTime(), need = entry.hold })
 			legend:Hold(entry.hold)
 			return
 		end
-		if held ~= b or source ~= "mouse" then return end
+		if held ~= b or source ~= input then return end
 		local full = WC.Style.Held(b.charge.hold, GetTime())
 		stopHold()
 		if not full then return end
 	elseif not down then return end
 	close()
-	if not entry.secure then entry[2]() end
+	if entry.secure then
+		if input == "pad" and not WC.Mouse() and not InCombatLockdown() then release = entry end
+	else entry[2]() end
 end
+-- A protected menu action belongs to the bound cross button's release.
+function WCConvMenuRelease()
+	local entry = release
+	release = nil
+	if entry and not WC.Mouse() and not InCombatLockdown() then gatePress(entry[1], entry[2]) end
+end
+local pickButton = _G.WCConvMenuPick or CreateFrame("Button", "WCConvMenuPick", UIParent, "SecureActionButtonTemplate")
+pickButton:SetAttribute("type", "macro")
+pickButton:SetAttribute("macrotext", "/run WCConvMenuRelease()")
+pickButton:SetAttribute("useOnKeyDown", false)
+pickButton:RegisterForClicks("AnyDown", "AnyUp")
+pickButton:SetScript("PreClick", function(_, _, down)
+	release = nil
+	if menu:IsShown() and not WC.Mouse() and not InCombatLockdown() then pick("pad", down) end
+end)
+pickButton:SetScript("PostClick", function() release = nil end)
+plainButton("WCConvMenuBack", close)
 
 -- a row under the mouse is the one chosen; a click picks it, a right click
 -- closes. Taken by the mouse only with the keyboard and mouse: the pointer the
@@ -278,37 +233,31 @@ local function hit(i)
 	b:SetAllPoints(menu.rows[i])
 	b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	b:SetScript("OnEnter", function()
-		if menu.list[i] and not offOf(menu.list[i]) then
-			menu.sel = i
-			paint()
-		end
+		menu.sel = i
+		paint()
 	end)
 	b:SetScript("OnMouseDown", function(_, button)
-		if button == "LeftButton" and menu.list[i] and not offOf(menu.list[i]) and menu.list[i].hold then
-			menu.sel = i
-			paint()
-			pickMouse(true)
-		end
+		if button == "LeftButton" and menu.sel == i and menu.list[i].hold then pick("mouse", true) end
 	end)
 	b:SetScript("OnLeave", function() if held == b and source == "mouse" then stopHold() end end)
 	b:SetScript("OnClick", function(_, button)
 		if button == "RightButton" then return close() end
-		if not menu.list[i] or offOf(menu.list[i]) then return end
 		menu.sel = i
-		pickMouse(not menu.list[i].hold)
+		pick("mouse", not menu.list[i].hold)
 	end)
 end
 
 -- list: { { name, fn, off = why() }, ... }; the drawer level with `row`, the pad its own
--- until a pick or back. Works in combat too: combat-blocked entries dim and drop out of selection.
+-- until a pick or back
 local function show(list, row)
+	if InCombatLockdown() then return end
 	local mouse = WC.Mouse()
 	if mouse then
 		list = { unpack(list) }
 		list[#list + 1] = { "Close", function() end }
 	end
 	menu.list = list
-	menu.sel = firstUsable()
+	menu.sel = 1
 	for i = #menu.rows + 1, #menu.list do
 		local text = menu:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
 		text:SetHeight(ROW)
@@ -359,26 +308,31 @@ local function show(list, row)
 	end
 	paint()
 	menu:Show()
+	ClearOverrideBindings(keys)
+	if not mouse then
+		SetOverrideBindingClick(keys, true, "PADDUP", "WCConvMenuUp")
+		SetOverrideBindingClick(keys, true, "PADDDOWN", "WCConvMenuDown")
+		SetOverrideBindingClick(keys, true, "PAD1", "WCConvMenuPick")
+		for _, key in ipairs({ "PAD2", "PAD3", "PAD4", "PADDLEFT", "PADDRIGHT" }) do
+			SetOverrideBindingClick(keys, true, key, "WCConvMenuBack")
+		end
+	end
 end
 local bus = WC.Module("ConvMenu")
 bus:On("INPUT_MODE", function() if menu:IsShown() then close() end end)
 -- the companion heard or lost (Link's Status.lua): its entries greyed or not, in place
 bus:On("COMPANION_HEARD", function() if menu:IsShown() then paint() end end)
-bus:On("COMBAT_CHANGED", function()
-	stopHold()
-	K.armedEntry = nil
-	if menu:IsShown() then paint() end
-end)
 
--- the window closing takes the menu with it (kept hook for dev-load safety)
+-- the window closing takes the menu with it
 local function follow()
 	local frame = WC.Companion.built()
-	if frame then
-		WC.KeptHook(K, "winHide", frame, "OnHide", close)
+	if frame and not frame.convMenuFollows then
+		frame.convMenuFollows = true
+		frame:HookScript("OnHide", close)
 	end
 end
 
-local function openMore()
+plainButton("WCConvMore", function()
 	local frame = WC.Companion.window()
 	if not frame then return end
 	local slot = WowCompanion_ViewSlot()
@@ -386,7 +340,7 @@ local function openMore()
 	local list = {}
 	if WC.Jobs.Sendable() then list[1] = { "Send queued now", WC.Jobs.SendNow } end
 	local last = WC.Transcript.LastMessage and WC.Transcript.LastMessage(frame.messages)
-	if last then list[#list + 1] = { "Copy last message", function() WC.Transcript.CopyText(last) end, noCombat = true } end
+	if last then list[#list + 1] = { "Copy last message", function() WC.Transcript.CopyText(last) end } end
 	for _, entry in ipairs(WC.Transcript.LinksInView(frame.messages.scroll)) do list[#list + 1] = entry end
 	list[#list + 1] = { "Clear chat", function()
 		WC.Companion.clear(slot)
@@ -394,7 +348,7 @@ local function openMore()
 	end }
 	-- these are the companion's to do: greyed while it is not heard
 	if WC.Companion.CanRename() then
-		list[#list + 1] = { "Rename", function() WC.Companion.Rename(slot) end, noCombat = true, off = WC.Link.Unheard }
+		list[#list + 1] = { "Rename", function() WC.Companion.Rename(slot) end, off = WC.Link.Unheard }
 	end
 	list[#list + 1] = { "Compact", function()
 		WowCompanion_Strip.Command("compact " .. WC.Conversations.Wire(slot))
@@ -412,25 +366,11 @@ local function openMore()
 	end
 	follow()
 	show(list, frame.chatWell)
-end
+end)
 
 WC.ConvMenu = {
+	BUTTON = "WCConvMore",
 	Open = function() return menu:IsShown() end,
 	Close = close,
 	Show = function(list, row) follow() show(list, row) end,
-	More = openMore,
-	Step = step,
-	CrossDown = function()
-		if menu:IsShown() and not WC.Mouse() then return padCrossDown() end
-	end,
-	CrossUp = function()
-		if menu:IsShown() and not WC.Mouse() then return padCrossUp() end
-		stopHold()
-		K.armedEntry = nil
-	end,
-	CancelHold = function()
-		stopHold()
-		K.armedEntry = nil
-	end,
 }
-if WC.SetMenu then WC.SetMenu(WC.ConvMenu.Show) end

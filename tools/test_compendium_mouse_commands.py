@@ -17,7 +17,7 @@ local function frames()
         local due=TIMERS; TIMERS={}; for _,fn in ipairs(due) do fn() end
     end
 end
-local function nofoot() assert(#p.pad.prompts()==0 and not p.pad.squareLabel(),"mouse pad action leaked") end
+local function nofoot() assert(#p.pad.prompts()==0 and not p.pad.squareLabel() and not p.pad.crossButton(),"mouse pad action leaked") end
 local function fire(b,ev,...) b:GetScript(ev)(b,...) end
 local menu
 MenuUtil={CreateContextMenu=function(_,build)

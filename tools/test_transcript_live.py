@@ -80,7 +80,6 @@ local window = CreateFrame("Frame", "WowCompanionLog")
 local t = WC.Transcript.newTranscript(window)
 window.messages = t
 WC.Companion.window = function() return window end
-WC.Companion.built = function() return window end
 WC.Companion.compacting = function() return false end
 WC.Companion.engineLabel = function() return "Claude" end
 debugprofilestop = debugprofilestop or CPU_MS

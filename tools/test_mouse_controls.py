@@ -100,20 +100,11 @@ hooksecurefunc = function() end
 geterrorhandler = function() return function(e) error(e, 0) end end
 CreateColor = function() return {} end
 GetBindingAction = function() return "" end
-RegisterStateDriver = function() end
-ClearOverrideBindings = function() end
-SetOverrideBindingClick = function() end
 BUS = {}
 TAPS = 0
 WC = { 
 	Module = function() return { On = function(_, ev, fn) BUS[ev] = BUS[ev] or {} table.insert(BUS[ev], fn) end } end,
 	Send = function() end, HasAtlas = function() return true end, Mouse = function() return true end,
-	InCombat = function() return InCombatLockdown() end,
-	Keys = function(_, map)
-		if InCombatLockdown() then return end
-		ClearOverrideBindings()
-		for k, v in pairs(map or {}) do SetOverrideBindingClick(nil, true, k, v) end
-	end,
 	MarkFocusable = function() end, MarkIgnored = function(f) f.ignored = true end, RereadCursor = function() end,
 	Safely = function(_, fn, ...) return fn(...) end, AfterCombat = function(f) f() end,
 	Tap = { Fire = function() TAPS = TAPS + 1 end },
@@ -223,10 +214,9 @@ local setting
 for _, f in ipairs(FRAMES) do if f.rowStep then setting = f break end end
 assert(setting)
 local keys, changes, mouse, fight, locked = {}, 0, false, false, true
-local wasMouse, wasCombat, wasInCombat = WC.Mouse, InCombatLockdown, WC.InCombat
+local wasMouse, wasCombat = WC.Mouse, InCombatLockdown
 WC.Mouse = function() return mouse end
 InCombatLockdown = function() return fight end
-WC.InCombat = function() return fight end
 setting.IsVisible = function() return true end
 setting.IsHighlightLocked = function() return locked end
 setting.rowStep = function(dir) changes = changes + dir end
@@ -240,10 +230,8 @@ press("PADDRIGHT"); mouse = true; press("PADDRIGHT"); assert(changes == 1)
 tick(); assert(not next(keys))
 mouse = false; tick(); locked = false; press("PADDRIGHT"); assert(changes == 1)
 locked = true; fight = true; press("PADDRIGHT"); assert(changes == 1)
-fight = false
-for _, fn in ipairs(BUS.COMBAT_CHANGED or {}) do fn(true) end
-assert(not next(keys))
-WC.Mouse, InCombatLockdown, WC.InCombat = wasMouse, wasCombat, wasInCombat
+WCRowKeys:GetScript("OnEvent")(); assert(not next(keys))
+WC.Mouse, InCombatLockdown = wasMouse, wasCombat
 return out
 """
 
@@ -332,7 +320,6 @@ def main():
     if not child:
         sys.exit("WC.ChildFrame not found in Engine.lua")
     lua.execute(child.group(0))
-    luagame.gate(lua)
     for name in ("Style.lua", "ScrollBar.lua", "Rows.lua", "SettingsPage.lua"):
         lua.execute(open(os.path.join(CORE, name), encoding="utf-8").read())
     o = lua.execute(CHECK)

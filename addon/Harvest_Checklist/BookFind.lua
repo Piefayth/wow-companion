@@ -1919,12 +1919,12 @@ do
 	local function background(stop)
 		sliceEnd = stop
 		bs.frameNo = bs.frameNo + 1
-		if C.Ready() and not WC.InCombat() then prefetch() end
+		if C.Ready() then prefetch() end
 		if bs.page and bs.page:IsVisible() and bs.UI.pageWork then
 			bs.UI.pageWork()
 			return false -- shown, it works every frame the page is open
 		end
-		if not C.Ready() or WC.InCombat() then return true end -- the journal's end or combat end wakes it
+		if not C.Ready() then return true end -- the journal's end wakes it (C.OnSeen, below)
 		local log = C.LoadLog.warm
 		if log and not log.ended then log.frames = log.frames + 1 end
 		FX.claimWork()
@@ -1948,9 +1948,7 @@ do
 	-- first use, before other addons' work behind (the Counter's catalogue took more of the slices than
 	-- all of the Compendium's in the 20 s after a reload, tools/load_all.py, 2026-12-09)
 	function C.BookWork()
-		local shown = bs.page and bs.page:IsVisible() or false
-		if not C.Ready() and C.Read then C.Read() end
-		WC.Background(background, nil, C.Ready() and shown and C.BookFinding() or nil, shown)
+		WC.Background(background, nil, C.Ready() and bs.page and bs.page:IsVisible() and C.BookFinding() or nil)
 	end
 	local wake = CreateFrame("Frame")
 	wake:RegisterEvent("PLAYER_ENTERING_WORLD")

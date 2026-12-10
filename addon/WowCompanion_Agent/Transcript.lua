@@ -204,8 +204,7 @@ local function linkMenu(b)
 		else WC.Problem("The game has no link for that yet; try again in a moment.") end
 	end } }
 	if b.kind == "item" then
-		list[2] = { "Open in the item viewer", function() WowCompanion_ShowItem(b.link) end,
-			off = function() return WC.InCombat() and not (WC.ItemView and WC.ItemView.Ready()) and "Fight" or nil end }
+		list[2] = { "Open in the item viewer", function() WowCompanion_ShowItem(b.link) end }
 	end
 	WC.ConvMenu.Show(list, WC.Companion.window().chatWell)
 end
@@ -325,12 +324,9 @@ end
 makeCopyFrame()
 
 local function showCopy(text)
-	if not text or text == "" or WC.InCombat() then return end
+	if not text or text == "" then return end
 	copyText = text
 	local win = WC.Companion and WC.Companion.built and WC.Companion.built()
-	if win then
-		WC.KeptHook(WC.Kept("Agent/Transcript"), "copyWinHide", win, "OnHide", hideCopy)
-	end
 	copyFrame:ClearAllPoints()
 	if win and win:IsShown() then
 		copyFrame:SetPoint("CENTER", win, "CENTER", 0, 0)
@@ -342,9 +338,6 @@ local function showCopy(text)
 	copyBox:SetFocus()
 	copyBox:HighlightText()
 end
-WC.Module("TranscriptCopy"):On("COMBAT_CHANGED", function(inCombat)
-	if inCombat then hideCopy() end
-end)
 
 local function lastMessage(t)
 	if not t or not t.rows then return nil end

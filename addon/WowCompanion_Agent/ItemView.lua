@@ -7,7 +7,6 @@
 -- GameTooltip, a child of this window, so nothing of Blizzard's is shown or touched.
 local viewer
 local function buildViewer()
-	if WC.CursorLocked() then return nil end
 	local made, frame = pcall(CreateFrame, "Frame", "WowCompanionItemView", UIParent, "BackdropTemplate")
 	if not made or not frame then return nil end
 	frame:SetSize(340, 200)
@@ -102,12 +101,4 @@ function WowCompanion_ShowItem(what)
 	WC.ShowPanel(viewer)
 	return true
 end
-
-WC.ItemView = {
-	Ready = function() return viewer ~= nil end,
-	Prepare = function()
-		if not viewer and not InCombatLockdown() then viewer = buildViewer() end
-		return viewer ~= nil
-	end,
-}
 

@@ -33,17 +33,12 @@ WC.AuctionBuying.tool = tool
 local pad = PAGE.pad
 for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
 local function cross(seconds)
-	if pad.crossDown() ~= "armed" then return end
+	if pad.crossButton() ~= "WCToolHoldCounter" then return pad.cross() end
+	local hb = _G.WCToolHoldCounter
+	hb.scripts.PreClick(hb, "LeftButton", true)
 	NOW = NOW + (seconds or 0)
-	local res = pad.crossUp()
-	if res and res.press then WC.Press(res.label, res.press) end
-end
-local function pressKind()
-	local p = tool.PressOf(tool:InputRow())
-	if not p then return nil end
-	if p.hold then return "hold" end
-	if p.macro or p.secure then return "secure" end
-	return "plain"
+	hb.scripts.PreClick(hb, "LeftButton", false)
+	WCToolRelease("Counter")
 end
 local out = {}
 out.draw_rule = ""
@@ -235,7 +230,7 @@ out.all_call = TAKECALLS()
 fit()
 -- the errand's own button
 choose("errand:7")
-out.errand_button = pressKind()
+out.errand_button = pad.crossButton()
 -- the COD mail's row in Inbox: still opens to read and Return (not dim, a stop!) even with gold short
 GOLD = 100
 tool:Draw()
@@ -268,7 +263,7 @@ TAKECALLS()
 out.item_said = item("item:7").detail
 ANSWER = nil
 choose("end")
-out.end_words, out.end_button = prompt("PAD1"), pressKind()
+out.end_words, out.end_button = prompt("PAD1"), pad.crossButton()
 out.end_hold = item("end").press.hold
 item("end").press.fn(item("end"))
 out.end_call = TAKECALLS()
@@ -279,7 +274,7 @@ pad.circle()
 choose("mail:4:Trader Joe:Your belt")
 openLetter()
 choose("item:1")
-out.cod_words, out.cod_button = prompt("PAD1"), pressKind()
+out.cod_words, out.cod_button = prompt("PAD1"), pad.crossButton()
 GOLD = 100
 tool:Draw()
 out.cod_short = tool.PressOf(item("item:1")) == nil and tool.formList:RowOf("item:1").dim
@@ -464,7 +459,7 @@ tool:Edit(nil)
 fit()
 -- Send: on the secure button, its sum the postage (a COD's money is the receiver's to pay)
 choose("send")
-out.send_words, out.send_button, out.send_right = prompt("PAD1"), pressKind(), item("send").right
+out.send_words, out.send_button, out.send_right = prompt("PAD1"), pad.crossButton(), item("send").right
 item("send").press.fn(item("send"))
 out.send_call = TAKECALLS()
 -- leaving the page stops composing
@@ -757,16 +752,16 @@ def main():
          "MAIL=30 d|From=Bank Alt|gold|Money=300c|ATTACHED|Light Leather[5 900c]|Silk Gloves[1 180c]|Total=1080c|LETTER|for the auction house")
     want("beside Take all, what it takes and what it leaves", o["all_preview"],
          "TAKES|Heavy Leather[20 nil]|Stranglekelp[3 nil]|Light Leather[5 nil]|Silk Gloves[1 nil]|Money[nil 1345c]|LEAVES|Trader Joe[nil COD 500c]|Game Master[nil GM]")
-    want("an errand's cross is its own secure action", o["errand_button"], "secure")
+    want("an errand's cross is its own button", o["errand_button"], "WCToolCrossCounter")
     want("a COD mail in Inbox still opens to read/Return (not dim)", o["cod_dim"], False)
     want("a mail's page: its sender", o["mail_title"], "gold")
     want("its rows: money, each attachment, then its end", o["mail_rows"], "money,item:2[ATTACHED],item:7,end[MAIL]")
     want("money: Take", (o["money_words"], o["money_call"]), ("Take", "take gold money"))
     want("an attachment taken by its own cross", o["item_call"], "take gold 9997")
     want("a press that sent nothing says why on its row", o["item_said"], "Changed")
-    want("Return is held", (o["end_words"], o["end_button"], o["end_hold"]), ("Return", "hold", 0.8))
+    want("Return is held, on the hold button", (o["end_words"], o["end_button"], o["end_hold"]), ("Return", "WCToolHoldCounter", 0.8))
     want("Return pressed, back to the inbox", (o["end_call"], o["after_return"]), ("return gold", "inbox"))
-    want("a COD's attachment is paid by a held press", (o["cod_words"], o["cod_button"]), ("Pay 500c", "hold"))
+    want("a COD's attachment is paid by its press, on the secure button", (o["cod_words"], o["cod_button"]), ("Pay 500c", "WCToolHoldCounter"))
     want("a mail closed before the page's: the page follows its own up", o["followed"], "gold money,item:2[ATTACHED],item:7,end[MAIL]")
     want("the game closing the page's own mail closes it", o["closed_by_game"], "inbox")
     want("no press while the gold is short", o["cod_short"], True)
@@ -808,8 +803,8 @@ def main():
          ("slots:%d" % (1 + (o["a_line"] or 0)), "how"))
     want("COD with something attached", o["cod"], True)
     want("the amount set coin by coin", o["amount"], 1)
-    want("Send is the player's press, held, its sum the postage under COD",
-         (o["send_words"], o["send_button"], o["send_right"]), ("Send for 30c", "hold", "30c"))
+    want("Send is the player's press, held, on the secure button, its sum the postage under COD",
+         (o["send_words"], o["send_button"], o["send_right"]), ("Send for 30c", "WCToolHoldCounter", "30c"))
     want("Send sends the draft", o["send_call"], "send Crafter Two 1 cod")
     want("leaving the Send page stops composing", o["composing_after"], False)
     if o["fits"]:

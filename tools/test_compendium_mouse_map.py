@@ -79,13 +79,6 @@ assert(#menu==2 and #chosen==0,"overlap did not offer two distinct records")
 u.mapSet={u.mapSet[2]}
 menu[1].cb(); assert(#chosen==0,"stale menu picked removed record")
 menu[2].cb(); assert(#chosen==0 and ent.cursor=="npc:8","menu action chose wrong record")
-local drawerMenu
-WC.ShowMenu=function(list) drawerMenu=list end
-WC.InCombat=function() return true end
-menu=nil
-fire("OnMouseDown","LeftButton"); fire("OnMouseUp","LeftButton")
-assert(menu==nil and drawerMenu and #drawerMenu==2,"combat overlapping pins must use WC.ShowMenu, not MenuUtil")
-WC.InCombat=function() return false end
 e.marks={mark(b)}
 fire("OnMouseDown","LeftButton"); e.marks={mark(a)}; fire("OnMouseUp","LeftButton")
 assert(#chosen==0 and ent.cursor=="npc:8","refresh retargeted a click")

@@ -654,8 +654,7 @@ def setup(seed, plant=False, claims=False, chunks=None, packs=False, closed=0):
     g.TIPS = "whole" if plant else rnd.choice(TIP_SHAPES)
     lua.execute(SECRETS)
     engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
-    lua.execute("function WC.InCombat() return InCombatLockdown and InCombatLockdown() == true or false end\nWC.AfterCombat = WC.AfterCombat or function(fn) fn() end")
-    for name in ("ChildFrame", "ObjectiveName", "CombatOff"):
+    for name in ("ChildFrame", "ObjectiveName"):
         part = re.search(r"(?ms)^(\s*)function WC\.%s\(.*?^\1end$" % name, engine)
         lua.execute(part.group(0))
     lua.execute(open(os.path.join(CORE, "Background.lua"), encoding="utf-8").read())

@@ -1051,7 +1051,7 @@ if WC.Companion and WC.Companion.AddTab then
 				WC.Companion.ShowTab("Counter")
 			end)
 		end
-	end, { combat = true })
+	end)
 end
 
 -- the countdown: once a second while the Counter shows, the Scan row's words alone (and why it

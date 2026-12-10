@@ -156,7 +156,7 @@ def labels(src):
     of its own, drawn over the first: two names on one tab and a label that disagrees with the page
     shown (2026-12-04, 16ec288's swap)."""
     out = []
-    make = re.search(r"(?ms)local function makeTab\(name[^)]*\)\n(.*?)\n\tend\n", src)
+    make = re.search(r"(?ms)local function makeTab\(name\)\n(.*?)\n\tend\n", src)
     if not make:
         return ["makeTab not found"]
     body = make.group(1)
@@ -167,7 +167,7 @@ def labels(src):
         out.append("a tab's label set on the button after makeTab: %s" % m.group(0).strip())
     if not re.search(r"local function relabel\(\)\n\t\tfor i, tab in ipairs\(frame\.Tabs or \{\}\) do tab\.Text:SetText\(names\[i\]\) end", src):
         out.append("relabel, every label from names, is missing")
-    add = re.search(r"(?ms)addTab = function\(name, fill[^)]*\)\n(.*?)\n\tend\n", src)
+    add = re.search(r"(?ms)addTab = function\(name, fill\)\n(.*?)\n\tend\n", src)
     if not add or "relabel()" not in add.group(1):
         out.append("addTab must write the labels again from names after moving Settings last")
     return out
