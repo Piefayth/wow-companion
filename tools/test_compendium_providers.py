@@ -34,7 +34,6 @@ def main():
     lua.execute("""
         local c = HarvestChecklist
         local function npc(id)
-            c.Book.Claim(c.BookFacts(), "npc", id, c.Claims.Npc(id))
             return PROVIDED.compendium.thing("npc", id)
         end
         local pix = npc(227853)

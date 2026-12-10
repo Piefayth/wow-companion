@@ -27,6 +27,14 @@ local B = C.Book
 local R = C.Game
 
 local function book() return C.BookFacts() end
+-- A cold lookup can read a packed claim before the book's background index reaches it.
+local function entity(kind, id)
+	local b = book()
+	local e = (kind == "npc" and b.npcs or b.objects)[id]
+	if e then return e end
+	local claim = (kind == "npc" and C.Claims.Npc or C.Claims.Object)(id)
+	return claim and B.Claim(B.Facts(), kind, id, claim)
+end
 local function keyOf(e) return e.npc and ("npc:" .. e.npc) or ("object:" .. e.object) end
 
 -- where e stands on map: its spots (0-100), else the middle of its place; asks the solver for a
@@ -70,12 +78,12 @@ end
 
 WC.Provide("itemSource", "Compendium", {
 	npc = function(id)
-		local e = book().npcs[id]
+		local e = entity("npc", id)
 		if not e then return nil end
 		return { name = C.NpcLabel(id), faction = faction(e), spawns = spotsOf(e) }
 	end,
 	object = function(id)
-		local e = book().objects[id]
+		local e = entity("object", id)
 		if not e then return nil end
 		return { name = nameOf(e), spawns = spotsOf(e) }
 	end,
@@ -122,6 +130,15 @@ WC.Provide("itemSource", "Compendium", {
 				for _, it in ipairs(dt and dt[way[3]] or {}) do
 					if it.item == item then add({ type = way[2], npc = npc, drops = it.drops, quantity = it.qty,
 						of = dt[way[4]], denominator = way[4], sourceMaps = dt.maps, source = C.Claims.DropSource() }) end
+				end
+			end
+		end
+		for quest, rec in pairs(b.quests) do
+			for who, handin in pairs(rec.handin) do
+				for _, field in ipairs({ "rewards", "choices" }) do
+					local qty = handin[field] and handin[field][item]
+					if qty then add({ type = "reward", quest = quest, choice = field == "choices", quantity = qty,
+						character = who, at = handin.t, source = "Harvest reward window" }) end
 				end
 			end
 		end
@@ -358,8 +375,7 @@ WC.Provide("mapArt", "Compendium", {
 
 -- Structured Compendium read-only summary for Core/Agent panels (Harvest vs Claims kept apart).
 local function creatureSummary(id)
-	local b = book()
-	local e = b and b.npcs and b.npcs[id]
+	local e = entity("npc", id)
 	if not e then return nil end
 	local nav = worldNav()
 	local here = nav and hereOf(nav)
@@ -443,8 +459,7 @@ local function creatureSummary(id)
 end
 
 local function objectSummary(id)
-	local b = book()
-	local e = b and b.objects and b.objects[id]
+	local e = entity("object", id)
 	if not e then return nil end
 	local nav = worldNav()
 	local here = nav and hereOf(nav)
@@ -473,24 +488,27 @@ local function questSummary(id)
 	local givers, turnins, spots = {}, {}, {}
 	local who, offers = C.Sources.CharacterID(), {}
 	local q = C.Claims.Quest(id)
-	for _, t in ipairs({ b and b.npcs or {}, b and b.objects or {} }) do
+	local function location(list, role, kind, eid, e, claimed)
+		local name = e and nameOf(e) or (kind .. " " .. eid)
+		local spot = e and spotsOf(e)[1]
+		list[#list + 1] = { kind = kind, id = eid, name = name, spot = spot, claimed = claimed, unseen = not e or e.unseen == true }
+		if spot then spots[#spots + 1] = { map = spot.map, x = spot.x, y = spot.y, name = name, kind = kind, id = eid, role = role } end
+	end
+	for _, t in ipairs({ b.npcs, b.objects }) do
 		for _, e in pairs(t) do
-			local eid = e.npc or e.object
-			local ekind = e.npc and "npc" or "object"
-			local stated = e.offers and e.offers[id] and e.offers[id][who]
-			if stated then offers[#offers + 1] = { kind = ekind, id = eid, state = stated, at = e.offerAt[id][who] } end
-			local offers = (e.offers and e.offers[id]) or (e.claims and e.claims.offers and e.claims.offers[id])
-			local takes = B.Takes(e, id) or (e.claims and e.claims.takes and e.claims.takes[id])
-			if offers then
-				local sp = spotsOf(e)
-				givers[#givers + 1] = { kind = ekind, id = eid, name = nameOf(e), spot = sp[1], unseen = e.unseen == true }
-				if sp[1] then spots[#spots + 1] = { map = sp[1].map, x = sp[1].x, y = sp[1].y, name = nameOf(e), kind = ekind, id = eid, role = "Starts" } end
+			local eid, kind = e.npc or e.object, e.npc and "npc" or "object"
+			local states = e.offers[id] or {}
+			if states[who] then offers[#offers + 1] = { kind = kind, id = eid, state = states[who], at = e.offerAt[id][who] } end
+			for _, state in pairs(states) do
+				if state == "offer" then location(givers, "Starts", kind, eid, e, false) break end
 			end
-			if takes then
-				local sp = spotsOf(e)
-				turnins[#turnins + 1] = { kind = ekind, id = eid, name = nameOf(e), spot = sp[1], unseen = e.unseen == true }
-				if sp[1] then spots[#spots + 1] = { map = sp[1].map, x = sp[1].x, y = sp[1].y, name = nameOf(e), kind = ekind, id = eid, role = "Ends" } end
-			end
+			if B.Takes(e, id) then location(turnins, "Ends", kind, eid, e, false) end
+		end
+	end
+	for _, side in ipairs({ { givers, "Starts", q and q.givers }, { turnins, "Ends", q and q.enders } }) do
+		for _, ref in ipairs(side[3] or {}) do
+			local kind, eid = ref.npc and "npc" or "object", ref.npc or ref.object
+			location(side[1], side[2], kind, eid, entity(kind, eid), true)
 		end
 	end
 	return {
