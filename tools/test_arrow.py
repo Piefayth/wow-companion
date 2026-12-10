@@ -44,14 +44,12 @@ Random players, facings and aims, the arrow's one frame after each:
       a continent change wipe the way and replan with height.
   16. the ground under the player: a load queued whenever T.Locate says "unread" (a way shown or not), asked again
       while it stays so, never once it gives a why no load changes ("unreadable", "no map"), which the words say;
-      "Finding direction..." only with a job toward an answer queued; a replan answering with the hearth leaves no
-      route drawn (footing_and_drawn); on the shipped maps, the ground at leg 11 read by the arrow's own load,
-      read again after sixteen other reads pushed it out, and kept once read
-  16. the ground under the player: a load queued whenever T.Locate says "unread" (a way shown or not), asked again
-      while it stays so, never once it gives a why no load changes ("unreadable", "no map"), which the words say;
-      "Finding direction..." only with a job toward an answer queued; a replan answering with the hearth leaves no
-      route drawn (footing_and_drawn); on the shipped maps, the ground at leg 11 read by the arrow's own load,
-      read again after sixteen other reads pushed it out, and kept once read
+      "Finding direction..." only with a job toward an answer queued and never over a way shown (its words kept); a
+      replan answering with the hearth leaves no route drawn (footing_and_drawn); on the shipped maps, the ground at
+      leg 11 read by the arrow's own load, read again after sixteen other reads pushed it out, and kept once read
+  17. a way that begins with a jump, the player riding on: planned once, not again until they have moved as far as
+      could let walking catch up (the plan's rival), then switched to the walk just past where walking is the faster,
+      kept as they ride on along it (jump_first)
   15. on the shipped maps: the first way's frames and CPU across Orgrimmar, to Durotar's coast and to Thunder
       Bluff, standing and walking (Harvest's height the player's own); 60 frames walking a warm way at the
       Orgrimmar and Stormwind masters under 20 ms; Durotar's leg 11 walked, its needle blank at most 2 of 40 frames
@@ -1253,12 +1251,14 @@ def footing_and_drawn():
             end,
         }
         local a
-        -- a frame, then the runner: "Finding direction..." only with a job of the aim's toward an answer queued
+        -- a frame, then the runner: "Finding direction..." only with a job of the aim's toward an answer queued, and
+        -- never while a way is shown
         local function tick()
             ARROW_FRAME:OnUpdate(1/60)
             if words:GetText() == "Finding direction..." then
                 assert(a.footing or a.search or a.continue or a.compare or a.pending ~= nil or a.floorQuery,
                     "Finding direction... with nothing queued (why " .. tostring(a.why) .. ")")
+                assert(not a.way, "Finding direction... over a way shown")
             end
             RunJobs()
         end
@@ -1267,10 +1267,10 @@ def footing_and_drawn():
         for i = 1, 4 do tick() end
         assert(a.way and a.way.hx == 50 and ROUTES[#ROUTES].lines, "no way drawn")
         -- the ground let go under a way shown: loaded, and a load that ended with it still unread asked again
-        -- (past where the last point was held: STALE)
+        -- (past where the last point was held: STALE), the way's words kept meanwhile
         FOOT, p.north = "unread", 10
         for i = 1, 4 do tick() end
-        assert(words:GetText() == "Finding direction..." and reads >= 2, "an unread footing under a way was not asked again: " .. reads)
+        assert(words:GetText() == "50 yd" and reads >= 2, "an unread footing under a way was not asked again: " .. reads .. ", " .. words:GetText())
         READS = true
         for i = 1, 4 do tick() end
         assert(FOOT == nil and words:GetText():match("^40 yd"), "a read footing did not steer: " .. tostring(words:GetText()))
@@ -1302,6 +1302,85 @@ def footing_and_drawn():
         for i = 1, 4 do tick() end
         assert(a.way and a.way.walks == 0 and words:GetText() == "Cast Hearthstone", tostring(words:GetText()))
         assert(ROUTES[#ROUTES].lines == false, "the hearth left the replaced walk drawn")
+        PROVIDED.release()
+    """)
+
+
+def jump_first():
+    """A way that begins with a jump (the hearth), the player riding on toward the aim (the player in Silithus,
+    2026-12-10): moving never leaves it, so it is not planned again frame after frame ("lost route"); it is compared
+    again (planned from here) only once the player has moved as far as could let walking gain the seconds it was
+    behind (the plan's rival against its seconds), and switched to the walk once walking is the faster, never back while
+    they ride on along it; no frame says "Finding direction..." while a way is shown."""
+    lua = luagame.runtime()
+    game(lua)
+    lua.execute(open(ARROW, encoding="utf8").read())
+    lua.execute(r"""
+        local p = Player
+        p.cont, p.north, p.west, p.speed, p.run = 1, 0, 0, 12, 12
+        Maps[3000] = { name = "Far", cont = 1, north0 = 200, west0 = 0 }
+        ARROW_FRAME.IsVisible = ARROW_FRAME.IsShown
+        ARROW_FRAME.GetEffectiveAlpha = function(self) return self.alpha end
+        local words; for _, w in ipairs(Made) do if w.kind == "FontString" then words = w break end end
+        local goal = { x = 200, y = 0, c = 1 }
+        local here = { c = 1, a = 0, p = 0 }
+        local HEARTH = 10 -- seconds of the hearth's way: walking (at 12 yd a second) is the faster within 120 yd of the aim
+        PLANS = 0
+        WC.Travel = {
+            Data = { nodes = {} }, NO_FOOTING = "no mapped footing here", NO_WALK_MAP = "no walking map here",
+            Locate = function() return here end,
+            Load = function() return true end,
+            -- the walk's corridor: on the line from where it was planned to the aim
+            Steer = function(walk, at, x, y)
+                if y ~= 0 or x < walk.path[1].x - 1 or x > goal.x then return nil end
+                return goal.x, goal.y, goal.x - x, false, 2, 1
+            end,
+            -- the plan from where the player stands, answered three frames later: the faster of the hearth and the walk
+            Plan = function(from)
+                PLANS = PLANS + 1
+                local frames, walk = 0, (goal.x - from.x) / p.run
+                local path = { { x = from.x, y = from.y }, goal }
+                local job = {}
+                function job.Step()
+                    frames = frames + 1
+                    if frames < 3 then return false end
+                    if walk < HEARTH then
+                        job.legs = { { kind = "walk", to = goal, path = path, walk = { path = path } }, seconds = walk }
+                    else
+                        job.legs = { { kind = "jump", name = "Hearthstone", to = goal, seconds = HEARTH },
+                            { kind = "walk", to = goal, path = { goal, goal }, walk = {} }, seconds = HEARTH, rival = walk }
+                    end
+                    return true
+                end
+                return job
+            end,
+        }
+        local a
+        local function tick(step)
+            p.north = p.north + step
+            ARROW_FRAME:OnUpdate(1/60)
+            assert(not (a.way and words:GetText() == "Finding direction..."), "Finding direction... over a way shown at " .. p.north)
+            RunJobs()
+        end
+        PROVIDED.aim(3000, 0, 0, "Far")
+        for i = 1, 60 do local k, v = debug.getupvalue(WC.Arrow.Display, i); if k == "aim" then a = v; break end end
+        for i = 1, 6 do tick(0) end
+        assert(a.way and a.way.walks == 0 and words:GetText() == "Cast Hearthstone" and PLANS == 1, tostring(words:GetText()))
+        -- riding on (0.2 yd a frame) to 70 yd: the hearth stays, planned once only
+        while p.north < 70 do tick(0.2) end
+        assert(a.way.walks == 0 and PLANS == 1, "a hearth way was planned again while the player rode on: " .. PLANS)
+        -- on past where walking is the faster (80 yd): switched to the walk soon after, with a plan or two at the boundary
+        local switched
+        while p.north < 100 do
+            tick(0.2)
+            if not switched and a.way.walks > 0 then switched = p.north end
+        end
+        assert(switched and switched > 80 and switched < 82, "the walk was not taken at the boundary: " .. tostring(switched))
+        assert(PLANS <= 4, "planned " .. PLANS .. " times about the boundary")
+        local plans = PLANS
+        -- riding on along it: kept, never back to the hearth, nothing planned
+        while p.north < 180 do tick(0.2) end
+        assert(a.way.walks > 0 and PLANS == plans and words:GetText():match("^%d+ yd"), "the walk was not kept: " .. PLANS)
         PROVIDED.release()
     """)
 
@@ -1450,6 +1529,7 @@ def recovery_and_paint():
 
 if __name__ == "__main__":
     footing_and_drawn()
+    jump_first()
     recovery_and_paint()
     chart_replay()
     main()
