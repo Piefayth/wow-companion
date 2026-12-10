@@ -279,20 +279,21 @@ local function decode(A)
 		A.oc = A.oo + 2 * total
 		A.occ = A.oc + 2 * np
 		A.od = A.occ + 4 * A.nc
-		A.ec, A.oa = np + total, A.od + 10 * A.nd
-		A.ob = A.oa + 2 * A.ec
-		if A.ob > #b then return nil end
-		A.stage, A.at, A.f, A.k, A.k0, A.ei, A.bi = "polys", 1, 0, 0, 0, 0, 0
+		A.oj = A.od + 10 * A.nd
+		A.nj = (#b - A.oj) / 6
+		if A.nj ~= floor(A.nj) or A.nj < 0 then return nil end
+		A.stage, A.at, A.f, A.k, A.k0 = "polys", 1, 0, 0, 0
 		return true
 	end
 	if A.stage == "polys" then
-		-- DECODE vertices of polygons a slice, each polygon's edges joined as packed (pack.py's across and back: an
-		-- edge from the lower polygon of its two, both ways; an edge with none on the ADT's border is a seam's to be)
-		local np, edges = A.np, A.ec
-		local pn, pw, pv, nb, ne, bd, vx, vz = A.pn, A.pw, A.pv, A.nb, A.ne, A.bd, A.vx, A.vz
-		local f, k, ei, bi = A.f, A.k, A.ei, A.bi
-		local kat, fat, oat, oa, ob = A.ok, A.of, A.oo, A.oa, A.ob
+		-- DECODE vertices of polygons a slice, each polygon's edges listed by their first vertex (out, next: no table an
+		-- edge)
+		local np = A.np
+		local pn, pw, pv, f, k = A.pn, A.pw, A.pv, A.f, A.k
+		local kat, fat, oat = A.ok, A.of, A.oo
 		local total = A.others
+		local out, nxt = A.out, A.nxt
+		if not out then out, nxt = {}, {} A.out, A.nxt = out, nxt end
 		stop = np
 		for p = at, np do
 			if k - A.k0 >= DECODE then stop = p - 1 break end
@@ -309,15 +310,73 @@ local function decode(A)
 				pv[e + j] = v
 			end
 			A.pc[p] = planes(b, A.occ, A.nc, plane2(b, A.oc, np, p) + 1)
+		end
+		A.f, A.k, A.k0 = f, k, k
+		if stop < np then A.at = stop + 1 return true end
+		A.stage, A.at = "list", np
+		return true
+	end
+	if A.stage == "list" then
+		-- the edges listed from the last polygon back, so each vertex's list is in order of polygon and edge
+		local pn, pv, out, nxt, work = A.pn, A.pv, A.out, A.nxt, 0
+		local p = at
+		while p >= 1 do
+			if work >= DECODE then A.at = p return true end
+			local n, e = pn[p], (p - 1) * NVP
+			for j = n, 1, -1 do
+				local a = pv[e + j]
+				nxt[e + j], out[a] = out[a], e + j
+			end
+			work = work + n
+			p = p - 1
+		end
+		A.stage, A.at = "pair", 1
+		return true
+	end
+	if A.stage == "pair" then
+		-- pack.py's paired(): edge a -> c across the first edge c -> a; then the packed joins; an edge with none on the
+		-- ADT's border is a seam's to be
+		local np, pn, pv, nb, ne, out, nxt = A.np, A.pn, A.pv, A.nb, A.ne, A.out, A.nxt
+		local work = 0
+		stop = np
+		for p = at, np do
+			if work >= DECODE then stop = p - 1 break end
+			local n, e = pn[p], (p - 1) * NVP
+			work = work + n
 			for j = 1, n do
-				ei = ei + 1
-				local up = plane2(b, oa, edges, ei)
-				if up > 0 then
-					bi = bi + 1
-					local q, r = p + up, (byte(b, ob + bi) or NVP) + 1
-					if q > np or r > NVP then return nil end
-					nb[e + j], ne[e + j], nb[(q - 1) * NVP + r], ne[(q - 1) * NVP + r] = q, r, p, j
-				elseif not nb[e + j] then
+				local a, c = pv[e + j], pv[e + j % n + 1]
+				local x = out[c]
+				while x do
+					local q = floor((x - 1) / NVP) + 1
+					local r = x - (q - 1) * NVP
+					if pv[(q - 1) * NVP + r % pn[q] + 1] == a then
+						nb[e + j], ne[e + j] = q, r
+						break
+					end
+					x = nxt[x]
+				end
+			end
+		end
+		if stop < np then A.at = stop + 1 return true end
+		A.out, A.nxt = nil, nil
+		local o, k = A.oj, A.nj
+		for i = 1, k do
+			local p, j = plane2(b, o, k, i) + 1, byte(b, o + 2 * k + i) + 1
+			local q, r = plane2(b, o + 3 * k, k, i), byte(b, o + 5 * k + i) + 1
+			if p > np or j > pn[p] or q > np then return nil end
+			if q == 0 then q, r = nil, nil end
+			nb[(p - 1) * NVP + j], ne[(p - 1) * NVP + j] = q, r
+		end
+		A.stage, A.at = "open", 1
+		return true
+	end
+	if A.stage == "open" then
+		local np, pn, pv, nb, bd, vx, vz = A.np, A.pn, A.pv, A.nb, A.bd, A.vx, A.vz
+		stop = min(np, at + DECODE - 1)
+		for p = at, stop do
+			local n, e = pn[p], (p - 1) * NVP
+			for j = 1, n do
+				if not nb[e + j] then
 					local a, c = pv[e + j], pv[e + j % n + 1]
 					local ax, az, cx, cz = vx[a], vz[a], vx[c], vz[c]
 					if ax == cx and (ax == 0 or ax == CELLS) and az ~= cz then bd[e + j] = ax == 0 and 1 or 2
@@ -325,9 +384,7 @@ local function decode(A)
 				end
 			end
 		end
-		A.f, A.k, A.k0, A.ei, A.bi = f, k, k, ei, bi
 		if stop < np then A.at = stop + 1 return true end
-		if A.ob + bi ~= #b then return nil end
 		A.stage, A.at, A.d0, A.d1, A.poly = "drops", 1, {}, {}, 0
 		A.tx, A.tz, A.lx, A.lz, A.lk, A.lq, A.dj = {}, {}, {}, {}, {}, {}, {}
 		return true

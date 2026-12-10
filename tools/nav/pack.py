@@ -30,12 +30,12 @@ vertex (its winding kept), polygons ordered by that vertex, then by their others
               pieces of equal length), the landing cell's offset from the takeoff's cell (int16 as planes along vx, then
               along vz; the cells floor() of the takeoff point), the landing's polygon in the ADT holding that cell
               (uint16 as planes). The landing point is the middle of that cell.
-    across    a uint16 an edge, polygon by polygon and each polygon's edges in order, as planes: q - p where the
-              polygon across the edge in this ADT (mesh.py's nei, the weld's joins with Recast's) is q > p, else 0
-              (none, or q < p: given with q's)
-    back      a byte for each nonzero `across`: the edge of q that edge is (its number in q, from 0)
-So an edge is joined once, both ways, from the lower polygon; the bytes' end is back's. The seams to the next ADTs
-(mesh.py's rule) and where a point is (which polygons hold it) are not packed: Walk.lua finds them when it reads an ADT.
+    joins     the edges mesh.py's nei (Recast's and the weld's) joins otherwise than the shared-vertex rule (paired():
+              edge a -> c of a polygon is across the first edge c -> a by polygon and edge): k rows, k from the bytes
+              left (6 a row), as planes: polygon (uint16), edge (uint8), the polygon across + 1 (uint16, 0 none),
+              its edge (uint8)
+So the neighbours are mesh.py's exactly: Walk.lua applies the rule, then the rows. The seams to the next ADTs (mesh.py's
+rule) and where a point is (which polygons hold it) are not packed: Walk.lua finds them when it reads an ADT.
 The map's part: reach (a byte a component: 2 walked to from a fixed place, 1 by a drop only, 0 not), drops (pairs
 of uint32 as planes: a component a drop leaves, the one it lands in) and parts (a byte an ADT, 64 x ty + tx, its
 part, 0 none), each zlib then base64. Strings are zlib (C_EncodingUtil.DecompressString's) in base64
@@ -109,10 +109,9 @@ def tile_bytes(v, P, water, base, drops, comps, nei):
         parts += [planes(np.diff(d[:, 0], prepend=0) & 0xFFFF, 2), d[:, 1].astype(np.uint8).tobytes(),
                   d[:, 2].astype(np.uint8).tobytes(), planes(d[:, 3] & 0xFFFF, 2), planes(d[:, 4] & 0xFFFF, 2),
                   planes(d[:, 5], 2)]
-    on = np.arange(mesh.NVP)[None, :] < count[:, None]
-    q, r = nei[:, :, 0][on], nei[:, :, 1][on]
-    up = q > np.repeat(np.arange(len(P)), count)
-    parts += [planes(np.where(up, q - np.repeat(np.arange(len(P)), count), 0), 2), r[up].astype(np.uint8).tobytes()]
+    # the edges mesh.py joins otherwise than the shared-vertex rule does (the weld's, and Recast's few others)
+    p, j = np.nonzero(np.any(nei != paired(P), 2))
+    parts += [planes(p, 2), j.astype(np.uint8).tobytes(), planes(nei[p, j, 0] + 1, 2), (nei[p, j, 1] & 0xFF).astype(np.uint8).tobytes()]
     return b"".join(parts)
 
 
@@ -170,22 +169,32 @@ def unpack_tile(b):
         edge, slot, dx, dz = take(nd), take(nd), take(nd, 2), take(nd, 2)
         dx, dz = np.where(dx >= 32768, dx - 65536, dx), np.where(dz >= 32768, dz - 65536, dz)
         drops = np.stack([poly, edge, slot, dx, dz, take(nd, 2)], 1)
-    edges = int(count.sum())
-    across = take(edges, 2)
-    back = take(int((across > 0).sum()))
-    nei = np.full((int(npl), mesh.NVP, 2), -1, np.int64)
-    k = m = 0
-    for i in range(int(npl)):
-        for j in range(count[i]):
-            if across[k]:
-                q, r = i + int(across[k]), int(back[m])
-                m += 1
-                nei[i, j], nei[q, r] = (q, r), (i, j)
-            k += 1
+    nei = paired(P)
+    k = (len(b) - at) // 6
+    p, j, q, r = take(k, 2), take(k), take(k, 2) - 1, take(k)
+    nei[p, j] = np.stack([q, np.where(q < 0, -1, r)], 1)
     if at != len(b):
         raise ValueError("an ADT's bytes are not the shape its counts say")
     return dict(verts=np.stack([vx, vy, vz], 1), poly=P, water=(kinds & 4) > 0, comps=cu[local], base=base, drops=drops,
                 nei=nei)
+
+
+def paired(P):
+    """The shared-vertex rule on P (order()'s): edge a -> c of each polygon is across the first edge c -> a, in order
+    of polygon and edge (Recast's own adjacency, but for the few its contours split otherwise). (m, NVP, 2) as
+    across() gives it."""
+    count = (P >= 0).sum(1)
+    I, J = np.nonzero(np.arange(mesh.NVP)[None, :] < count[:, None])
+    a, c = P[I, J], P[I, (J + 1) % count[I]]
+    key = a * 65536 + c
+    o = np.lexsort((J, I, key))
+    ks = key[o]
+    at = np.searchsorted(ks, c * 65536 + a)
+    hit = (at < len(ks)) & (ks[np.minimum(at, len(ks) - 1)] == c * 65536 + a)
+    out = np.full((len(P), mesh.NVP, 2), -1, np.int64)
+    w = o[at[hit]]
+    out[I[hit], J[hit]] = np.stack([I[w], J[w]], 1)
+    return out
 
 
 def across(A, po, turn):
