@@ -42,6 +42,16 @@ Random players, facings and aims, the arrow's one frame after each:
       never counts as carried and keeps the shown way; moving with speed == 0 across consecutive frames (a boat
       or lift), a loading screen (LOADING_SCREEN_ENABLED / PLAYER_LEAVING_WORLD to LOADING_SCREEN_DISABLED) and
       a continent change wipe the way and replan with height.
+  16. the ground under the player: a load queued whenever T.Locate says "unread" (a way shown or not), asked again
+      while it stays so, never once it gives a why no load changes ("unreadable", "no map"), which the words say;
+      "Finding direction..." only with a job toward an answer queued; a replan answering with the hearth leaves no
+      route drawn (footing_and_drawn); on the shipped maps, the ground at leg 11 read by the arrow's own load,
+      read again after sixteen other reads pushed it out, and kept once read
+  16. the ground under the player: a load queued whenever T.Locate says "unread" (a way shown or not), asked again
+      while it stays so, never once it gives a why no load changes ("unreadable", "no map"), which the words say;
+      "Finding direction..." only with a job toward an answer queued; a replan answering with the hearth leaves no
+      route drawn (footing_and_drawn); on the shipped maps, the ground at leg 11 read by the arrow's own load,
+      read again after sixteen other reads pushed it out, and kept once read
   15. on the shipped maps: the first way's frames and CPU across Orgrimmar, to Durotar's coast and to Thunder
       Bluff, standing and walking (Harvest's height the player's own); 60 frames walking a warm way at the
       Orgrimmar and Stormwind masters under 20 ms; Durotar's leg 11 walked, its needle blank at most 2 of 40 frames
@@ -505,16 +515,46 @@ def walking_cost():
         end
         assert(a.way and a.way.hx and #a.way.path >= 12, a.way and #a.way.path)
         local leg11 = a.way.path[11]
-        while not T.Load(1, leg11.x, leg11.y) do end
-        collectgarbage()
-        local mem0 = collectgarbage("count")
-        -- (the player on the path, at its height there)
+        -- (the player on the path, at its height there: put there, its ground read by the arrow's own load)
         p.north, p.west, p.speed, p.z = leg11.x, leg11.y, 7, leg11.z
         a.way.k = 11
-        local blank = 0
-        for i=1,40 do
+        local function frame()
             if runner:IsShown() then runner:OnUpdate(1/60) end
             ARROW_FRAME:OnUpdate(1/60)
+        end
+        local function read(limit)
+            for i = 1, limit do
+                frame()
+                if a.at then return i end
+                assert(a.footing or a.search or a.continue, "no place on the way and nothing queued: " .. tostring(a.why))
+            end
+        end
+        assert(read(600), "the arrow never read the ground at leg 11")
+        -- the reads of others (sixteen ADTs: the Compendium's walks, the live Silithus case of 2026-12-10) push out the
+        -- ground under the player when the arrow keeps none (a.held, its last load's): the arrow reads it again
+        local d = T.WalkMaps(1)
+        local function churn()
+            local key, got = T.TileAt(leg11.x, leg11.y), 0
+            for k = key - 200, key + 200 do
+                if got == 16 then break end
+                if k ~= key and math.abs(k % 64 - key % 64) > 1 then
+                    local A repeat A = T.Mesh.adt(1, d, k, {}, true) until A ~= nil
+                    if A then got = got + 1 end
+                end
+            end
+            collectgarbage()
+        end
+        a.held = nil
+        churn()
+        assert(not T.Locate(1, p.north, p.west, p.z), "sixteen reads did not let the ground go")
+        assert(read(600), "the ground let go was never read again")
+        churn()
+        assert(T.Locate(1, p.north, p.west, p.z), "the ground the arrow read was let go")
+        collectgarbage()
+        local mem0 = collectgarbage("count")
+        local blank = 0
+        for i=1,40 do
+            frame()
             if not select(3, WC.Arrow.Display()) then blank = blank + 1 end
             -- walking where the needle points, at the height of the path's next point
             local _, n, w = WC.Arrow.At()
@@ -1167,6 +1207,105 @@ def chart_replay():
     charts(lua)
 
 
+def footing_and_drawn():
+    """The ground under the player and what the map draws, on stand-ins of Travel (Locate, Load, Steer, Plan):
+    whenever T.Locate says "unread" a load is queued (with a way shown and without one), asked again once a load
+    ended with the ground still unread, never once T.Locate gives a why no load changes, which the words say; and
+    whenever the words are "Finding direction..." a job toward an answer is queued. A replan answering with the
+    hearth leaves no route drawn."""
+    lua = luagame.runtime()
+    game(lua)
+    lua.execute(open(ARROW, encoding="utf8").read())
+    lua.execute(r"""
+        local p = Player
+        p.cont, p.north, p.west, p.speed, p.run = 1, 0, 0, 7, 7
+        Maps[3000] = { name = "Foot", cont = 1, north0 = 50, west0 = 0 }
+        ARROW_FRAME.IsVisible = ARROW_FRAME.IsShown
+        ARROW_FRAME.GetEffectiveAlpha = function(self) return self.alpha end
+        local words; for _, w in ipairs(Made) do if w.kind == "FontString" then words = w break end end
+        local goal = { x = 50, y = 0, c = 1 }
+        local here = { c = 1, a = 0, p = 0 }
+        -- FOOT: what T.Locate says (nil: the place); a load reads (READS: ends with the ground read) after three calls
+        local loads, reads, outcome = 0, 0, "walk"
+        FOOT, READS = nil, false
+        WC.Travel = {
+            Data = { nodes = {} }, NO_FOOTING = "no mapped footing here", NO_WALK_MAP = "no walking map here",
+            Locate = function() if FOOT then return nil, FOOT end return here end,
+            Load = function()
+                loads = loads + 1
+                if loads % 3 ~= 0 then return false end
+                reads = reads + 1
+                if READS then FOOT = nil end
+                return true
+            end,
+            Steer = function(walk, at, x, y)
+                if y ~= 0 or not walk.path then return nil end
+                return goal.x, goal.y, math.abs(goal.x - x), false, 2, 1
+            end,
+            Plan = function()
+                if outcome == "none" then return { Step = function() return true end, reason = WC.Travel.NO_FOOTING } end
+                if outcome == "hearth" then
+                    return { Step = function() return true end,
+                        legs = { { kind = "jump", name = "Hearthstone", to = goal, seconds = 10 } } }
+                end
+                local path = { { x = p.north, y = p.west }, goal }
+                return { Step = function() return true end, legs = { { kind = "walk", to = goal, path = path, walk = { path = path } } } }
+            end,
+        }
+        local a
+        -- a frame, then the runner: "Finding direction..." only with a job of the aim's toward an answer queued
+        local function tick()
+            ARROW_FRAME:OnUpdate(1/60)
+            if words:GetText() == "Finding direction..." then
+                assert(a.footing or a.search or a.continue or a.compare or a.pending ~= nil or a.floorQuery,
+                    "Finding direction... with nothing queued (why " .. tostring(a.why) .. ")")
+            end
+            RunJobs()
+        end
+        PROVIDED.aim(3000, 0, 0, "Foot")
+        for i = 1, 60 do local k, v = debug.getupvalue(WC.Arrow.Display, i); if k == "aim" then a = v; break end end
+        for i = 1, 4 do tick() end
+        assert(a.way and a.way.hx == 50 and ROUTES[#ROUTES].lines, "no way drawn")
+        -- the ground let go under a way shown: loaded, and a load that ended with it still unread asked again
+        -- (past where the last point was held: STALE)
+        FOOT, p.north = "unread", 10
+        for i = 1, 4 do tick() end
+        assert(words:GetText() == "Finding direction..." and reads >= 2, "an unread footing under a way was not asked again: " .. reads)
+        READS = true
+        for i = 1, 4 do tick() end
+        assert(FOOT == nil and words:GetText():match("^40 yd"), "a read footing did not steer: " .. tostring(words:GetText()))
+        -- no load changes it: the words say why, and nothing is asked again
+        FOOT, p.north = "unreadable", 25
+        local before = loads
+        for i = 1, 6 do tick() end
+        assert(loads == before and words:GetText() == "walking map unreadable here", words:GetText())
+        FOOT = "no map"
+        tick()
+        assert(loads == before and words:GetText() == "no walking map here", words:GetText())
+        -- with no way (no mapped footing): unread asked until read, then planned from it
+        FOOT, READS = nil, false
+        PROVIDED.release()
+        outcome = "none"
+        PROVIDED.aim(3000, 0, 0, "Foot")
+        for i = 1, 60 do local k, v = debug.getupvalue(WC.Arrow.Display, i); if k == "aim" then a = v; break end end
+        for i = 1, 4 do tick() end
+        assert(a.none == "no mapped footing here" and not a.way, tostring(a.none))
+        FOOT, reads = "unread", 0
+        for i = 1, 4 do tick() end
+        assert(reads >= 2, "an unread footing with no way was not asked again: " .. reads)
+        outcome, READS = "walk", true
+        for i = 1, 4 do tick() end
+        assert(FOOT == nil and a.way and ROUTES[#ROUTES].lines, "the footing read planned no way")
+        -- a replan answering with the hearth: the walk it replaces is no longer drawn
+        outcome = "hearth"
+        p.west = 5 -- off the corridor: planned again
+        for i = 1, 4 do tick() end
+        assert(a.way and a.way.walks == 0 and words:GetText() == "Cast Hearthstone", tostring(words:GetText()))
+        assert(ROUTES[#ROUTES].lines == false, "the hearth left the replaced walk drawn")
+        PROVIDED.release()
+    """)
+
+
 def recovery_and_paint():
     """Verify PLAYER_ENTERING_WORLD clears loading, moving 'no way' retries without stopping,
     aborted paint() retries on stationary frames, steering gaps detach line.from, and Errands/Route finish() skips dead errands."""
@@ -1310,6 +1449,7 @@ def recovery_and_paint():
 
 
 if __name__ == "__main__":
+    footing_and_drawn()
     recovery_and_paint()
     chart_replay()
     main()

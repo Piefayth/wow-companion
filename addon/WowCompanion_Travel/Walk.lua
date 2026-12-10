@@ -85,12 +85,15 @@
 --                          height where it left it (only a fall takes it to another floor, and then that height
 --                          finds none: "nowhere", and the next locate, with no was, the floor under it).
 --                          -> a place { c, a (ADT key), p (polygon), x, y } or nil, and why: "floors"
---                          (more than one, no height to choose by), "nowhere" (none within OFF), "unread"
---   T.Load(c, x, y)        one unit toward reading the ADT under world point x, y (a background job's: T.Locate never
---                          loads): true when read, or none, or it cannot be; false to ask again
+--                          (more than one, no height to choose by), "nowhere" (none within OFF), "unread" (not read
+--                          yet, or read and let go: T.Load reads it), "unreadable" (its bytes would not read), "no map"
+--                          (no walking map of c is installed, or it would not load)
+--   T.Load(c, x, y, hold)  one unit toward reading what T.Locate reads at world point x, y (a background job's: T.Locate
+--                          never loads), the ADTs kept in hold (the caller's table) while it is kept: true once T.Locate
+--                          there says something other than "unread", false to ask again
 --   T.Steer(walk, at, x, y, from)  the arrow's aim along a walk's corridor from world point x, y on place at
 --                          (T.Locate's): its header, at the function
---   T.Mesh                 the reader's own (an ADT read, a polygon's neighbours and drops), for tools/test_walkmaps.py
+--   T.Mesh                 the reader's own (an ADT read, a polygon's neighbours and drops), for tools/test_walkmaps.py and test_arrow.py
 --   T.CELL, T.CELLS        the Compendium's cell (4.17 yd) and an ADT's cells a side (128)
 local T = WC.Travel
 local byte = string.byte
@@ -867,13 +870,22 @@ local function byHeight(out, m, h)
 	return best
 end
 
--- the place a point stands on, from the ADTs given by get(key) -> A or not: the polygons it may be on, into out
--- (polygon, its key, x, y four a place; x, y snapped to the polygon off it): how many, or nil, why. A place that
--- names its polygon (a, p: ADT key and polygon, a point T.Approach found on it) stands on that one
+-- the point px, pz (cells) of an ADT in the cells of the one dx, dz over from it (dx along vx), where it is within OFF
+-- yards of that one: the ADTs a place off the mesh is looked for in (standing, T.Load)
+local function within(px, pz, dx, dz)
+	local r = OFF / CS
+	local qx, qz = px - dx * CELLS, pz - dz * CELLS
+	if qx >= -r and qx <= CELLS + r and qz >= -r and qz <= CELLS + r then return qx, qz end
+end
+-- the place a point stands on, from the ADTs given by get(key) -> A or not (adt()'s answers): the polygons it may be
+-- on, into out (polygon, its key, x, y four a place; x, y snapped to the polygon off it): how many, or nil, why
+-- ("nowhere", "unread", "unreadable"). A place that names its polygon (a, p: ADT key and polygon, a point
+-- T.Approach found on it) stands on that one
 local function standing(get, x, y, z, out, a, p, pace, useLoc)
+	local function failed(A) return A == "fail" and "unreadable" or A == false and "nowhere" or "unread" end
 	if a then
 		local A = get(a)
-		if not A then return nil, A == false and "nowhere" or "unread" end
+		if not A or A == "fail" then return nil, failed(A) end
 		out[1], out[2], out[3], out[4] = p, a, x, y
 		return 1
 	end
@@ -881,7 +893,7 @@ local function standing(get, x, y, z, out, a, p, pace, useLoc)
 	if tx < 0 or tx > 63 or ty < 0 or ty > 63 then return nil, "nowhere" end
 	local key = ty * 64 + tx
 	local A = get(key)
-	if not A then return nil, A == false and "nowhere" or "unread" end
+	if not A or A == "fail" then return nil, failed(A) end
 	local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
 	local cand = {}
 	local m = holding(A, px, pz, cand, pace, useLoc)
@@ -901,13 +913,13 @@ local function standing(get, x, y, z, out, a, p, pace, useLoc)
 	local r, best, bd = OFF / CS, nil, nil
 	for dx = -1, 1 do
 		for dz = -1, 1 do
-			local B = (dx == 0 and dz == 0) and A or nil
-			local qx, qz = px - dx * CELLS, pz - dz * CELLS
-			if not B and qx >= -r and qx <= CELLS + r and qz >= -r and qz <= CELLS + r then
+			local qx, qz = within(px, pz, dx, dz)
+			local B = qx and A
+			if B and (dx ~= 0 or dz ~= 0) then
 				local k = keyAt(tx - dx, ty - dz)
 				B = false
 				if k then B = get(k) end
-				if B == nil then return nil, "unread" end
+				if B == nil or B == "fail" then return nil, failed(B) end
 			end
 			if B then
 				local pn, pv, vx, vz = B.pn, B.pv, B.vx, B.vz
@@ -964,7 +976,7 @@ end
 
 function T.Locate(c, x, y, z, was)
 	local d = T.Maps[c]
-	if not d or not d.partOf then return nil, "unread" end
+	if not d or not d.partOf then return nil, none[c] and "no map" or "unread" end
 	local function get(key) return adt(c, d, key, nil) end
 	if was and was.c == c then
 		local A = adt(c, d, was.a, nil)
@@ -1002,15 +1014,27 @@ function T.Locate(c, x, y, z, was)
 	return { c = c, a = out[2], p = out[1], x = out[3], y = out[4] }
 end
 
--- one unit toward reading the ADT under world point x, y of map c (then among the KEEP read last, where T.Locate
--- finds it): true when it is read, or there is none or it cannot be; false to ask again
-function T.Load(c, x, y)
+-- one unit toward reading what T.Locate reads at world point x, y of map c (the ADT under it and those within OFF of
+-- it), each kept in hold while the caller keeps hold (other readers' reads never push it out): true once T.Locate
+-- there says something other than "unread"; false to ask again
+function T.Load(c, x, y, hold)
 	local d = T.WalkMaps(c)
 	if d == true then return false end
 	if not d then return true end
-	local key = keyAt(31 - floor(y / TILE), 31 - floor(x / TILE))
+	local tx, ty = 31 - floor(y / TILE), 31 - floor(x / TILE)
+	local key = keyAt(tx, ty)
 	if not key then return true end
-	return adt(c, d, key, {}) ~= nil
+	local A = adt(c, d, key, hold)
+	if A == nil then return false end
+	if not A or A == "fail" then return true end
+	local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
+	for dx = -1, 1 do
+		for dz = -1, 1 do
+			local k = (dx ~= 0 or dz ~= 0) and within(px, pz, dx, dz) and keyAt(tx - dx, ty - dz)
+			if k and adt(c, d, k, hold) == nil then return false end
+		end
+	end
+	return true
 end
 
 -- The ground as the Compendium asks it (T.TileAt, T.Reach, T.GroundRead) -----------------------------------------
@@ -2057,7 +2081,7 @@ end
 local function stepWalk(W, J)
 	local d = T.WalkMaps(W.inst)
 	while d == true do J.pace() d = T.WalkMaps(W.inst) end
-	if not d then W.job.reason = "no walking map here" return end
+	if not d then W.job.reason = T.NO_WALK_MAP return end
 	local inst, hold = W.inst, W.hold
 	W.inst4096 = inst * 4096
 	W.adtOf = function(key) return hold[W.inst4096 + key] end
@@ -2503,7 +2527,7 @@ T.Mesh = { adt = adt, neighbours = neighbours, dropsOf = dropsOf }
 
 -- Resolve a goal in component space before pricing a single walk: the pin when a walk from the start's components
 -- (by the places on the way: flights, transports) reaches one of its; else the nearest mapped point a walk reaches.
-T.NO_FOOTING = "no mapped footing here"
+T.NO_FOOTING, T.NO_WALK_MAP = "no mapped footing here", "no walking map here"
 -- the components a keyed place (a master's, a dock's, a jump's: Plan.lua's place(), its key its point and floor)
 -- stands on, read once a session: the maps do not change under it
 local standsOn = {}
@@ -2532,7 +2556,7 @@ function T.Approach(places, flights, memo)
 			return set, d
 		end
 		local src, startMap = surface(start)
-		if not next(src) then return nil, startMap and T.NO_FOOTING or "no walking map here" end
+		if not next(src) then return nil, startMap and T.NO_FOOTING or T.NO_WALK_MAP end
 		local target, d = surface(pin)
 		if not d then return nil, "no destination walking map" end
 		local function touches(a, b)

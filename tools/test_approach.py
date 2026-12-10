@@ -246,7 +246,8 @@ def shipped():
     steer = lua.eval("""function(known)
         local T = WC.Travel
         local x, y = 1670.7000732422, -4436.8999023438
-        while not T.Load(1, x, y) do end
+        local held = {}
+        while not T.Load(1, x, y, held) do end
         local at
         for z = -20, 80, 0.5 do local a = T.Locate(1, x, y, z) if a and a.p == 1891 then at = a break end end
         if not at then return "no floor 1891 there" end
@@ -264,7 +265,8 @@ def shipped():
     gate = lua.eval("""function()
         local T = WC.Travel
         local x, y = 1444.8, -4420
-        while not T.Load(1, x, y) do end
+        local held = {}
+        while not T.Load(1, x, y, held) do end
         local at = T.Locate(1, x, y, 25.2)
         local under = T.Locate(1, x, y, 9)
         if not (at and under and at.p ~= under.p) then return "no deck over the ground there" end
