@@ -131,7 +131,12 @@ local M = {
 	GetRegions = function() end,
 	CreateTexture = function(s, n) return frame("Texture", n, s) end,
 	CreateMaskTexture = function(s, n) return frame("MaskTexture", n, s) end,
-	CreateFontString = function(s, n) return frame("FontString", n, s) end,
+	CreateFontString = function(s, n, layer, tpl)
+		if n ~= nil and type(n) ~= "string" then error("bad argument #1 to 'CreateFontString' (string expected, got " .. type(n) .. ")", 2) end
+		if layer ~= nil and type(layer) ~= "string" then error("bad argument #2 to 'CreateFontString' (string expected, got " .. type(layer) .. ")", 2) end
+		if tpl ~= nil and type(tpl) ~= "string" then error("bad argument #3 to 'CreateFontString' (string expected, got " .. type(tpl) .. ")", 2) end
+		return frame("FontString", n, s)
+	end,
 	CreateLine = function(s, n) return frame("Line", n, s) end,
 	CreateAnimationGroup = function(s, n) return frame("AnimationGroup", n, s) end,
 	CreateAnimation = function(s, kind, n) return frame(kind or "Animation", n, s) end,

@@ -141,7 +141,13 @@ local methods = {
 	GetParent = function(s) return s.parent end, SetParent = function(s, p) s.parent = p end,
 	SetTexture = function(s, t) s.texture = t end, SetAtlas = function(s, a) s.atlas = a end,
 	SetColorTexture = function(s, r, g, b, a) s.colour = { r, g, b, a } end,
-	CreateTexture = function(s) return region(s, "Texture") end, CreateFontString = function(s) return region(s, "FontString") end,
+	CreateTexture = function(s) return region(s, "Texture") end,
+	CreateFontString = function(s, n, layer, tpl)
+		if n ~= nil and type(n) ~= "string" then error("bad argument #1 to 'CreateFontString' (string expected, got " .. type(n) .. ")", 2) end
+		if layer ~= nil and type(layer) ~= "string" then error("bad argument #2 to 'CreateFontString' (string expected, got " .. type(layer) .. ")", 2) end
+		if tpl ~= nil and type(tpl) ~= "string" then error("bad argument #3 to 'CreateFontString' (string expected, got " .. type(tpl) .. ")", 2) end
+		return region(s, "FontString")
+	end,
 	CreateLine = function(s) return region(s, "Line") end,
 	GetNormalTexture = function(s) return region(s) end, GetPushedTexture = function(s) return region(s) end,
 	GetHighlightTexture = function(s) return region(s) end, GetDisabledTexture = function(s) return region(s) end,

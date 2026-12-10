@@ -466,7 +466,12 @@ local methods = {
 		if on then s:Show() else s:Hide() end
 	end,
 	CreateTexture = function(s) return makeRegion(s, "Texture") end,
-	CreateFontString = function(s) return makeRegion(s, "FontString") end,
+	CreateFontString = function(s, n, layer, tpl)
+		if n ~= nil and type(n) ~= "string" then error("bad argument #1 to 'CreateFontString' (string expected, got " .. type(n) .. ")", 2) end
+		if layer ~= nil and type(layer) ~= "string" then error("bad argument #2 to 'CreateFontString' (string expected, got " .. type(layer) .. ")", 2) end
+		if tpl ~= nil and type(tpl) ~= "string" then error("bad argument #3 to 'CreateFontString' (string expected, got " .. type(tpl) .. ")", 2) end
+		return makeRegion(s, "FontString")
+	end,
 	CreateLine = function(s) return makeRegion(s, "Line") end,
 	SetScript = function(s, k, fn) s.scripts[k] = fn end,
 	GetScript = function(s, k) return s.scripts[k] end,
