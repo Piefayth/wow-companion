@@ -219,7 +219,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 				end
 				table.remove(open, wk)
 				if w.job.seconds then
-					reach(w.to + N, w.t + w.job.seconds, { kind = "walk", from = w.from, seconds = w.job.seconds, path = w.job.path })
+					reach(w.to + N, w.t + w.job.seconds, { kind = "walk", from = w.from, seconds = w.job.seconds, path = w.job.path, walk = w.job })
 				end
 			else
 				if not s then return true end
@@ -230,7 +230,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 					while j ~= 1 do
 						local l = leg[j]
 						table.insert(legs, 1, { kind = l.kind, to = places[placeOf(j)], node = l.node, name = l.name,
-							hops = l.hops, seconds = l.seconds, transport = l.transport, path = l.path, wait = l.wait, icon = l.icon })
+							hops = l.hops, seconds = l.seconds, transport = l.transport, path = l.path, walk = l.walk, wait = l.wait, icon = l.icon })
 						j = l.from
 					end
 					if places[GOAL].key ~= pin.key then legs[#legs+1] = {kind="bearing", to=pin}

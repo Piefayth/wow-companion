@@ -292,7 +292,8 @@ def read_out(path):
 
 
 def run(tris, area, liq, kind, floor, x0, y0):
-    """rcbake on one ADT's inputs (inputs()' shape; a test's own scene too): read_out's answer."""
+    """rcbake on one ADT's inputs (inputs()' shape; a test's own scene too): its Recast tiles (read_out's records,
+    a tile's bands merged)."""
     exe = compiler()
     tmp = os.path.join(TARGET, "tmp")
     os.makedirs(tmp, exist_ok=True)
@@ -307,11 +308,48 @@ def run(tris, area, liq, kind, floor, x0, y0):
             sys.stderr.write("".join("%s (ADT at %.0f, %.0f)\n" % (line, x0, y0) for line in ours))
         if done.returncode:
             raise RuntimeError("rcbake failed (%d) on the ADT at %.0f, %.0f" % (done.returncode, x0, y0))
-        return read_out(fout)
+        tiles = {}
+        for r in read_out(fout):
+            tiles.setdefault((r["iz"], r["ix"]), []).append(r)
+        return [merged(tiles[k]) for k in sorted(tiles)]
     finally:
         for f in (fin, fout):
             if os.path.exists(f):
                 os.remove(f)
+
+
+def merged(subs):
+    """rcbake's records of one Recast tile (one a band of its heights, rcbake.cpp) as one: the vertices' heights over
+    the lowest band's base (to a voxel: each band's base is its own), the polygons, neighbours and links renumbered."""
+    if len(subs) == 1:
+        return subs[0]
+    low = min(float(s["bmin"][1]) for s in subs)
+    verts, polys, areas, links = [], [], [], []
+    nv = npl = 0
+    for s in subs:
+        up = int(round((float(s["bmin"][1]) - low) / CH))
+        v = s["verts"].astype(np.int64)
+        v[:, 1] += up
+        P = s["polys"].astype(np.int64)
+        idx, nei = P[:, :NVP], P[:, NVP:]
+        idx = np.where(idx == 0xFFFF, idx, idx + nv)
+        nei = np.where((nei == 0xFFFF) | (nei & 0x8000 > 0), nei, nei + npl)
+        L = s["links"].astype(np.int64)
+        L[:, 0] += npl
+        L[:, 5] += up
+        L[:, 8] += up
+        verts.append(v)
+        polys.append(np.concatenate([idx, nei], 1))
+        areas.append(s["areas"])
+        links.append(L)
+        nv, npl = nv + len(v), npl + len(P)
+    if nv > 65535:
+        raise ValueError("more than 65535 vertices in a tile's bands")
+    bmin = subs[0]["bmin"].copy()
+    bmin[1] = low
+    return dict(ix=subs[0]["ix"], iz=subs[0]["iz"], bmin=bmin, verts=np.concatenate(verts).astype(np.uint16),
+                polys=np.concatenate(polys).astype(np.uint16), areas=np.concatenate(areas),
+                links=np.concatenate(links).astype(np.int32))
 
 
 def path(map_id, tx, ty):

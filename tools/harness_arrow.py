@@ -57,6 +57,7 @@ Player = { north = 0, west = 0, cont = 1, facing = 0, taxi = false }
 function UnitPosition() return Player.north, Player.west, 0, Player.cont end
 function GetPlayerFacing() return Player.facing end
 function UnitOnTaxi() return Player.taxi end
+function IsFalling() return Player.falling == true end
 function IsInInstance() return Player.instance ~= nil, Player.instance or "none" end
 Fight = false
 function InCombatLockdown() return Fight end

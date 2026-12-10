@@ -206,50 +206,6 @@ def lua_adt(lua, inst, key):
     return lua.execute(READ_ADT)(inst, key)
 
 
-def cells_of(A, polys=None):
-    """What T.GroundRead says of an ADT (mesh.Adt), worked out here: kinds, spread and floors (dict cell -> list)."""
-    surf = {}
-    kinds = np.zeros(128 * 128, np.uint8)
-    for p in range(A.m) if polys is None else polys:
-        n = A.count[p]
-        V = A.verts[A.poly[p, :n]].astype(np.float64)
-        sums = {}
-        a = V[0]
-        for t in range(1, n - 1):
-            b, c = V[t], V[t + 1]
-            den = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2])
-            if den == 0:
-                continue
-            xs = range(max(math.ceil((min(a[0], b[0], c[0]) - 1) / 2), 0), min(math.floor((max(a[0], b[0], c[0]) - 1) / 2), 511) + 1)
-            zs = range(max(math.ceil((min(a[2], b[2], c[2]) - 1) / 2), 0), min(math.floor((max(a[2], b[2], c[2]) - 1) / 2), 511) + 1)
-            for sx in xs:
-                X = 2 * sx + 1
-                for sz in zs:
-                    Z = 2 * sz + 1
-                    l1 = ((b[2] - c[2]) * (X - c[0]) + (c[0] - b[0]) * (Z - c[2])) / den
-                    l2 = ((c[2] - a[2]) * (X - c[0]) + (a[0] - c[0]) * (Z - c[2])) / den
-                    l3 = 1 - l1 - l2
-                    if l1 >= 0 and l2 >= 0 and l3 >= 0:
-                        cell = (sz // 4) * 128 + sx // 4
-                        s = sums.setdefault(cell, [0.0, 0])
-                        s[0] += (l1 * (A.base + a[1]) + l2 * (A.base + b[1]) + l3 * (A.base + c[1])) * mesh.CH
-                        s[1] += 1
-        water = A.area[p] == bake.A_WATER
-        for cell, (s, k) in sums.items():
-            surf.setdefault(cell, []).append(s / k)
-            if not water or not kinds[cell]:
-                kinds[cell] = 2 if water else 1
-    spread = np.zeros(128 * 128, np.uint8)
-    floors = {}
-    for cell, z in surf.items():
-        z.sort()
-        spread[cell] = min(255, math.floor(z[-1] - z[0]))
-        fl = [z[0]] + [z[i] for i in range(1, len(z)) if z[i] - z[i - 1] > 2]
-        if len(fl) > 1:
-            floors[cell] = fl
-    return kinds, spread, floors
-
-
 def ground_read(lua, inst, key, budget=None, reach=None):
     """T.GroundRead of an ADT through the Lua, in slices of budget more() askings when given: (kinds, spread, floors)."""
     f = lua.eval("""function(inst, key, budget, reach)
@@ -421,7 +377,7 @@ def bytes_cases(M_flat2, M_reach):
                 L.lz[k] != math.floor(tz) + dz + 0.5 or L.lq[k] != land + 1:
             good = False
     check("9 every drop: its takeoff where pack.takeoff puts it, its landing's cell and polygon", good)
-    want = cells_of(A)
+    want = mesh.cells(A)
     same_cells(want, ground_read(lua, 1, key), "9 T.GroundRead's kinds, spread and floors are the polygons'")
     got = ground_read(lua, 1, key, budget=3)
     same_cells(want, got, "9 ... read in slices (%d)" % got[3])
@@ -430,8 +386,8 @@ def bytes_cases(M_flat2, M_reach):
     handle = lua.eval("function() local r = WC.Travel.Reach(1, {}) while not r.Step() do end return r end")()
     walled = [p for p in range(A.m) if M.reach[M.comp[M.offset[0] + p]] == 0]
     reached = [p for p in range(A.m) if M.reach[M.comp[M.offset[0] + p]] > 0]
-    kinds, spread, floors = cells_of(A, reached)
-    kw = cells_of(A, walled)[0]
+    kinds, spread, floors = mesh.cells(A, reached)
+    kw = mesh.cells(A, walled)[0]
     kinds = np.where((kinds == 0) & (kw > 0), 3, kinds)
     same_cells((kinds, spread, floors), ground_read(lua, 1, key, reach=handle), "9 with reach: 3 where no walk gets to the cell")
     handle = lua.eval("function() local r = WC.Travel.Reach(1, { { x = 50, y = 200, z = 0 } }) while not r.Step() do end return r end")()

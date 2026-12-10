@@ -311,6 +311,68 @@ def landings(M, log):
     return np.array(out, np.float64).reshape(-1, 9)
 
 
+FLOOR = 2.0  # yards: a cell's surfaces closer than this are one floor (Walk.lua's FLOOR)
+
+
+def surfaces(A, polys=None):
+    """The Compendium's cells (128 an ADT a side, 8 cells of ours) as Walk.lua's T.GroundRead reads them: a polygon is
+    a surface of a cell when it holds one of the cell's 4 x 4 sample points (at the middles of every 2 cells), at its
+    height there (the triangle of its fan holding it), their mean. -> (cell I * 128 + J: I along x, J along y; z
+    yards; water), sorted by cell then z; of polys only when given."""
+    out = []
+    for p in range(A.m) if polys is None else polys:
+        n = A.count[p]
+        V = A.verts[A.poly[p, :n]].astype(np.float64)
+        sums = {}
+        a = V[0]
+        for t in range(1, n - 1):
+            b, c = V[t], V[t + 1]
+            den = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2])
+            if den == 0:
+                continue
+            xs = np.arange(max(math.ceil((min(a[0], b[0], c[0]) - 1) / 2), 0), min(math.floor((max(a[0], b[0], c[0]) - 1) / 2), 511) + 1)
+            zs = np.arange(max(math.ceil((min(a[2], b[2], c[2]) - 1) / 2), 0), min(math.floor((max(a[2], b[2], c[2]) - 1) / 2), 511) + 1)
+            if not len(xs) or not len(zs):
+                continue
+            sx, sz = np.meshgrid(xs, zs, indexing="ij")
+            X, Z = 2 * sx + 1.0, 2 * sz + 1.0
+            l1 = ((b[2] - c[2]) * (X - c[0]) + (c[0] - b[0]) * (Z - c[2])) / den
+            l2 = ((c[2] - a[2]) * (X - c[0]) + (a[0] - c[0]) * (Z - c[2])) / den
+            l3 = 1 - l1 - l2
+            ok = (l1 >= 0) & (l2 >= 0) & (l3 >= 0)
+            h = (l1 * (A.base + a[1]) + l2 * (A.base + b[1]) + l3 * (A.base + c[1])) * CH
+            for cell, z in zip(((sz // 4) * 128 + sx // 4)[ok].tolist(), h[ok].tolist()):
+                s = sums.setdefault(cell, [0.0, 0])
+                s[0] += z
+                s[1] += 1
+        water = bool(A.area[p] == bake.A_WATER)
+        out += [(cell, s / k, water) for cell, (s, k) in sums.items()]
+    out.sort()
+    if not out:
+        return np.zeros(0, np.int64), np.zeros(0), np.zeros(0, bool)
+    cell, z, water = zip(*out)
+    return np.array(cell, np.int64), np.array(z), np.array(water, bool)
+
+
+def cells(A, polys=None):
+    """T.GroundRead's kinds (1 ground, 2 water swum, 0 neither), spread (yards between a cell's highest and lowest
+    surface, at most 255) and floors ({cell: [z, ...]} where more than one: a floor begins where a surface is more
+    than FLOOR over the one under it) of A's surfaces (of polys only when given), cells I * 128 + J."""
+    cell, z, water = surfaces(A, polys)
+    kinds = np.zeros(128 * 128, np.uint8)
+    kinds[cell[water]] = 2
+    kinds[cell[~water]] = 1
+    spread = np.zeros(128 * 128, np.uint8)
+    floors = {}
+    for c in np.unique(cell):
+        zz = z[cell == c]
+        spread[c] = min(255, math.floor(zz[-1] - zz[0]))
+        fl = [zz[0]] + [zz[i] for i in range(1, len(zz)) if zz[i] - zz[i - 1] > FLOOR]
+        if len(fl) > 1:
+            floors[int(c)] = fl
+    return kinds, spread, floors
+
+
 def locate(M, x, y, z=None):
     """The global polygons standing at world point x, y: with z, the one whose height there is nearest within a
     climb; without, every one holding it."""

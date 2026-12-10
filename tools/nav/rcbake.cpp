@@ -11,7 +11,7 @@
 //          6 ints (tileCells border nvp mergeArea tilesPerSide spacingCells),
 //          int nTris, float[nTris*9], u8 area[nTris]        (0 none, 1 water swum, 2 ground)
 //          int nLiq,  float[nLiq*9],  u8 kind[nLiq], float floor[nLiq]   (liquid surfaces, for "sunk")
-// out.bin: per Recast tile (tilesPerSide^2, ix fastest): int ix, iz; float bmin[3]; int nverts, npolys, nvp;
+// out.bin: per Recast tile (tilesPerSide^2, ix fastest) and band of its heights (below): int ix, iz; float bmin[3]; int nverts, npolys, nvp;
 //          u16 verts[3n]; u16 polys[2*nvp*npolys]; u8 areas[npolys];
 //          int nlinks; per link 8 ints: poly, edge, slot, slots, angle (-2..2), take (voxels), landing cell x, z
 //          (the heightfield's, border included), landing y (voxels)
@@ -169,28 +169,37 @@ int main(int argc, char** argv) {
             bmin[2] = p.adtMinZ + iz * tileW - p.border * p.cs;
             bmax[0] = bmin[0] + W * p.cs;
             bmax[2] = bmin[2] + W * p.cs;
-            // the heightfield's heights: from the lowest walkable triangle to a body over the highest (what lies
+            // The heightfields' heights. A span holds only RC_SPAN_MAX_HEIGHT voxels and an ADT's models reach
+            // 2,400 yd: a heightfield goes from the lowest walkable triangle to a body over the highest (what lies
             // outside that decides nothing: no one stands under the lowest, and what is a body over the highest is
-            // no ceiling), since a span holds only RC_SPAN_MAX_HEIGHT voxels and an ADT's models reach 2,400 yd
+            // no ceiling), one for each band of walkable triangles more than a fall and a body apart (no fall, step
+            // or ceiling joins two such bands), each a record of its own.
             std::vector<int> pick;
-            float ylo = 1e30f, yhi = -1e30f;
+            std::vector<std::pair<float, float>> walk;
             for (int t = 0; t < nt; ++t) {
                 if (tb[t * 4 + 2] < bmin[0] || tb[t * 4 + 0] > bmax[0] || tb[t * 4 + 3] < bmin[2] || tb[t * 4 + 1] > bmax[2]) continue;
                 pick.push_back(t);
                 if (ta[t] == A_NONE) continue;
                 const float* v = &tv[(size_t)t * 9];
-                ylo = std::min({ylo, v[1], v[4], v[7]});
-                yhi = std::max({yhi, v[1], v[4], v[7]});
+                walk.push_back({std::min({v[1], v[4], v[7]}), std::max({v[1], v[4], v[7]})});
             }
-            fwrite(&ix, 4, 1, o); fwrite(&iz, 4, 1, o);
-            if (ylo > yhi) {
+            std::sort(walk.begin(), walk.end());
+            std::vector<std::pair<float, float>> bands;
+            for (const auto& w : walk) {
+                if (!bands.empty() && w.first <= bands.back().second + p.drop + p.height) bands.back().second = std::max(bands.back().second, w.second);
+                else bands.push_back(w);
+            }
+            if (bands.empty()) {
+                fwrite(&ix, 4, 1, o); fwrite(&iz, 4, 1, o);
                 float b3[3] = {bmin[0] + p.border * p.cs, 0, bmin[2] + p.border * p.cs};
                 int hdr[3] = {0, 0, p.nvp}, none = 0;
                 fwrite(b3, 4, 3, o); fwrite(hdr, 4, 3, o); fwrite(&none, 4, 1, o);
                 continue;
             }
-            bmin[1] = ylo - 2 * p.ch;
-            bmax[1] = yhi + p.height + 2 * p.ch;
+            for (const auto& band : bands) {
+            fwrite(&ix, 4, 1, o); fwrite(&iz, 4, 1, o);
+            bmin[1] = band.first - 2 * p.ch;
+            bmax[1] = band.second + p.height + 2 * p.ch;
             if (bmax[1] - bmin[1] > (RC_SPAN_MAX_HEIGHT - 1) * p.ch) {
                 fprintf(stderr, "rcbake: its walkable ground is %.0f yd tall, more than a span holds\n", bmax[1] - bmin[1]);
                 return 8;
@@ -391,6 +400,7 @@ int main(int argc, char** argv) {
             rcFreeContourSet(cset);
             rcFreeCompactHeightfield(chf);
             rcFreeHeightField(hf);
+            }
         }
     fclose(o);
     return 0;
