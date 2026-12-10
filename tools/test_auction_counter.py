@@ -3480,6 +3480,14 @@ def main():
         if got != expect:
             problems.append("%s: %r, wanted %r" % (name, got, expect))
 
+    # money: every coin under the largest there is stands, a coin of none "00"; none over it
+    coins = lua.execute(r'''local t = {}
+        for _, c in ipairs({ 60010, 13000, 900, 48, 0, 10304, 10000 }) do
+            t[#t + 1] = (STYLE_MONEY(c):gsub("|TInterface\\Common\\spacer[^|]*|t", ""):gsub("|TInterface\\MoneyFrame\\UI%-(%a)%a*Icon[^|]*|t", function(k) return k:lower() end))
+        end
+        return table.concat(t, ",")''')
+    want("money: a coin of none under the largest is 00, none over it", coins,
+         "6g 00s 10c,1g 30s 00c,9s 00c,48c,0c,1g 3s 4c,1g 00s 00c")
     for m in str(o["misfits"] or "").splitlines():
         problems.append("fit: " + m)
     want("the Counter's doors, in a visit's order, Errands last", o["counter"], "scan,selling,yours,bids,buying,inbox,send,errands")

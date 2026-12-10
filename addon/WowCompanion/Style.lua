@@ -1061,7 +1061,7 @@ function Style.ItemTip(link)
 	if type(level) == "number" and level > 0 then table.insert(said, 1, ("Item Level %d"):format(level)) end
 	lines.kind = #said > 0 and table.concat(said, "   ") or nil
 	lines.icon = (type(icon) == "number" or type(icon) == "string") and icon or nil
-	local coins = type(sell) == "number" and sell > 0 and tipText(select(2, pcall(C_CurrencyInfo.GetCoinTextureString, sell)))
+	local coins = type(sell) == "number" and sell > 0 and Style.Money(sell)
 	if coins then lines[#lines + 1] = { left = "Vendors for", right = coins } end
 	return lines
 end
@@ -1436,29 +1436,27 @@ end
 
 -- Money in columns: gold, silver and copper each in a field of its own, so prices set one under
 -- another on their right edge stand coin under coin (the game's own string let silver stand under
--- copper). Under a higher coin, silver and copper are fields two figures wide, an absent one left
--- blank; figures are set tabular (the face's "1" is narrower than its other figures: it is given
--- the difference). The blanks are Blizzard's transparent spacer as a texture in the text, which
--- takes the text's face's size as the coins do. Money among words (plain: "gain under 2s") has no
--- blank fields: they pushed the words off the values' edge.
+-- copper). Every coin under the largest one there is stands, a coin of none as "00" (the player,
+-- 2026-12-09: "9s" with a blank beside it, never; 6g 00s 10c, 9s 00c), and none over it (48c);
+-- under a higher coin silver and copper are fields two figures wide; figures are set tabular (the
+-- face's "1" is narrower than its other figures: it is given the difference), the room before a
+-- lone figure Blizzard's transparent spacer as a texture in the text. The one money of our pages,
+-- in columns and among words alike.
 do
 	local COIN = "|TInterface\\MoneyFrame\\UI-%sIcon:14:14:2:0|t"
-	local NO_COIN = "|TInterface\\Common\\spacer:14:14:2:0|t"
 	local function gap(w) return ("|TInterface\\Common\\spacer:1:%d|t"):format(w) end
 	local FIGURE, ONE = 8, gap(1) .. "1" .. gap(1) -- a figure's width as a texture in text; a "1" as wide
 	local function figures(n, field)
-		local said = tostring(n)
+		local said = n == 0 and field == 2 and "00" or tostring(n)
 		return gap(FIGURE):rep(math.max(0, field - #said)) .. (said:gsub("1", ONE))
 	end
-	function Style.Money(copper, plain)
-		copper = math.max(0, math.floor(copper))
+	function Style.Money(copper)
+		copper = math.max(0, math.floor(copper + 0.5))
 		local g, s, c = math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100
 		local out = {}
 		if g > 0 then out[#out + 1] = figures(g, 0) .. COIN:format("Gold") end
-		if s > 0 then out[#out + 1] = figures(s, g > 0 and 2 or 0) .. COIN:format("Silver")
-		elseif g > 0 and not plain then out[#out + 1] = gap(FIGURE):rep(2) .. NO_COIN end
-		if c > 0 or copper == 0 then out[#out + 1] = figures(c, (g > 0 or s > 0) and 2 or 0) .. COIN:format("Copper")
-		elseif not plain then out[#out + 1] = gap(FIGURE):rep(2) .. NO_COIN end
+		if g > 0 or s > 0 then out[#out + 1] = figures(s, g > 0 and 2 or 0) .. COIN:format("Silver") end
+		out[#out + 1] = figures(c, (g > 0 or s > 0) and 2 or 0) .. COIN:format("Copper")
 		return table.concat(out, " ")
 	end
 end

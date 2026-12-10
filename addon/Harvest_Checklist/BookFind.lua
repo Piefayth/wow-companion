@@ -1044,7 +1044,7 @@ local function day(t)
 	if not (t and t > 0) then return "" end
 	return date("%b ", t) .. tonumber(date("%d", t))
 end
-local function money(copper) return R.Coins(math.floor(copper + 0.5)) or "" end
+local money = WC.Style.Money
 local function pct(x) return x >= 0.1 and ("%.0f%%"):format(100 * x) or ("%.1f%%"):format(100 * x) end
 local function join(parts, sep)
 	local out = {}

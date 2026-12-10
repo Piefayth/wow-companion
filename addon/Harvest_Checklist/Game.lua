@@ -308,8 +308,6 @@ function R.CurrencyIcon(id)
 	local info = tab((ask(C_CurrencyInfo.GetCurrencyInfo, id)))
 	return info and known(info.iconFileID)
 end
--- copper as the game's coin text ("1|TInterface...|t 2..."); nil when refused
-function R.Coins(copper) return str((ask(C_CurrencyInfo.GetCoinTextureString, copper))) end
 function R.QuestTitle(q) return str((ask(C_QuestLog.GetTitleForQuestID, q))) end
 -- the game asked for the quest's data (QUEST_DATA_LOAD_RESULT tells when it comes)
 function R.LoadQuest(q) ask(C_QuestLog.RequestLoadQuestByID, q) end

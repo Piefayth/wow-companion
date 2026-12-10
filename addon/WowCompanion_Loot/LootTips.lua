@@ -13,7 +13,7 @@ local function creature(tooltip, data)
 	if kind ~= "Creature" then return end
 	local e = D.Mob(tonumber(id))
 	if e then
-		tooltip:AddLine(("Loot: %d kills, %s each"):format(e.kills, D.Money(e.worth)), 0.75, 0.68, 0.5)
+		tooltip:AddLine(("Loot: %d kills, %s each"):format(e.kills, WC.Style.Money(e.worth)), 0.75, 0.68, 0.5)
 		tooltip:Show()
 	end
 end
@@ -23,13 +23,13 @@ local function item(tooltip, data)
 	if not id or secret(id) then return end
 	local worth, basis = D.Opening(id)
 	if worth then
-		tooltip:AddLine(("Opened: %s on average (%s)"):format(D.Money(worth), basis), 0.75, 0.68, 0.5)
+		tooltip:AddLine(("Opened: %s on average (%s)"):format(WC.Style.Money(worth), basis), 0.75, 0.68, 0.5)
 		local p = WC.Use("price")
 		local sealed = p and p.auction and p.auction(id)
 		if sealed then
 			sealed = sealed * (1 - D.HOME_CUT)
 			local open = worth > sealed
-			tooltip:AddLine(("%s: %s sold unopened"):format(open and "Open it" or "Sell it unopened", D.Money(sealed)),
+			tooltip:AddLine(("%s: %s sold unopened"):format(open and "Open it" or "Sell it unopened", WC.Style.Money(sealed)),
 				open and 0.3 or 1, open and 1 or 0.6, open and 0.3 or 0.2)
 		end
 		tooltip:Show()
