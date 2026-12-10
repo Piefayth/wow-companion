@@ -531,6 +531,50 @@ local function zoneSummary(mapID)
 	}
 end
 
+-- Minimal standings and faction-payout join (Harvest/Character.lua's rep records + live C_Reputation + EG Link turn_ins/creatures.rep).
+local function standingsSummary(factionId)
+	local b = book()
+	local reps = b and b.reps or {}
+	local function forOne(fid)
+		local harvest = {}
+		for char, per in pairs(reps) do
+			if per[fid] then harvest[char] = per[fid] end
+		end
+		local live = R.FactionStanding and R.FactionStanding(fid) or nil
+		if not live and not next(harvest) then return nil end
+		return { faction = fid, name = (live and live.name) or R.FactionName(fid), live = live, harvest = harvest }
+	end
+	if factionId then return forOne(factionId) end
+	local seen, out = {}, {}
+	for _, per in pairs(reps) do
+		for fid in pairs(per) do
+			if not seen[fid] then
+				seen[fid] = true
+				out[fid] = forOne(fid)
+			end
+		end
+	end
+	return out
+end
+
+local function factionSummary(factionId)
+	local st = standingsSummary(factionId)
+	local fr = C.Claims and C.Claims.FactionRep and C.Claims.FactionRep(factionId)
+	if not (st or fr) then return nil end
+	local quests, creatures = {}, {}
+	for _, qid in ipairs(fr and fr.quests or {}) do
+		local ti = C.Claims.TurnIn and C.Claims.TurnIn(qid)
+		quests[#quests + 1] = { quest = qid, obs = ti and ti.obs or {}, rewards = ti and ti.rewards or {} }
+	end
+	for _, nid in ipairs(fr and fr.creatures or {}) do
+		local cp = C.Claims.CreaturePay and C.Claims.CreaturePay(nid)
+		creatures[#creatures + 1] = { npc = nid, rep = cp and cp.rep or {} }
+	end
+	return { kind = "faction", id = factionId, key = "faction:" .. factionId,
+		name = (st and st.name) or R.FactionName(factionId) or ("Faction " .. factionId),
+		standing = st, quests = quests, creatures = creatures }
+end
+
 WC.Provide("compendium", "Compendium", {
 	thing = function(kind, id)
 		local num = tonumber(id)
@@ -538,6 +582,7 @@ WC.Provide("compendium", "Compendium", {
 		if kind == "object" and num then return objectSummary(num) end
 		if kind == "quest" and num then return questSummary(num) end
 		if kind == "zone" and num then return zoneSummary(num) end
+		if kind == "faction" and num then return factionSummary(num) end
 		if kind == "item" and num then
 			local src = WC.Has("itemSource", "sources") and WC.Use("itemSource")
 			return {
@@ -566,6 +611,8 @@ WC.Provide("compendium", "Compendium", {
 		end
 		return facts
 	end,
+	standings = standingsSummary,
+	faction = function(id) return tonumber(id) and factionSummary(tonumber(id)) or nil end,
 }, { rank = 10 })
 
 -- Shared WC.Pages provider: renders Compendium's own BookModels places (things, zones, lists,

@@ -130,6 +130,16 @@ def creature_types():
     return {int(r["ID"]): r["Name_lang"] for r in gamedata.table("CreatureType")}
 
 
+def encounter_names():
+    """{ encounter ID: its English name }: the client's DungeonEncounter table"""
+    return {int(r["ID"]): r["Name_lang"] for r in gamedata.table("DungeonEncounter") if r.get("Name_lang")}
+
+
+def map_names():
+    """{ instance map ID: its English name }: the client's Map table"""
+    return {int(r["ID"]): r["MapName_lang"] for r in gamedata.table("Map") if r.get("MapName_lang")}
+
+
 NO_TYPE = 10  # the client's CreatureType "Not specified": a type that says nothing
 
 
@@ -184,6 +194,29 @@ def quest_xp():
     return out
 
 
+def quest_faction_reward():
+    """{ 1: positive tier amounts, 2: negative tier amounts }: the client's QuestFactionReward table"""
+    out = {}
+    for r in gamedata.table("QuestFactionReward"):
+        out[int(r["ID"])] = [int(r["Difficulty_%d" % i]) for i in range(10) if ("Difficulty_%d" % i) in r]
+    return out
+
+
+def rep_amount_of(tier, override, table):
+    """A quest cache reward reputation's numeric value: override/100 when explicit, else QuestFactionReward[tier]."""
+    if override is not None:
+        return int(round(override / 100.0))
+    if tier is None:
+        return ""
+    if tier == 0:
+        return 0
+    row = table.get(1 if tier > 0 else 2)
+    idx = abs(int(tier))
+    if row and 0 <= idx < len(row):
+        return row[idx]
+    return ""
+
+
 def xp_of(q, table):
     """A quest's experience: the client's QuestXP row for its level at its difficulty, times its
     multiplier (EG Link's DATASETS.md); "" when any of them is unknown (a level that scales, -1)"""
@@ -232,6 +265,16 @@ class Pack:
         self.trainer = {}
         self.flight = {}
         self.route = {}
+        self.quest_obj = {}
+        self.encounter = {}
+        self.roll = {}
+        self.hidden = {}
+        self.turn_in = {}
+        self.creature_pay = {}
+
+    def qo(self, i):
+        return self.quest_obj.setdefault(int(i), {"ticks": {}, "completed": None, "failed": None,
+                                                   "gossip": {}, "item_uses": {}, "startItem": None, "itemDrops": []})
 
     def build_index(self, b):
         if b not in self.builds:
@@ -275,6 +318,17 @@ class Pack:
                 r = self.o(i)
                 pts_add(r["near"], v.get("positions"))
                 self.stamp(r, bi, v.get("sources"))
+            for qid, hv in (d.get("hidden") or {}).items():
+                q = int(qid)
+                src = hv.get("sources", 0)
+                for kind in ("offers", "takes"):
+                    for inst, visits in (hv.get(kind) or {}).items():
+                        if not str(inst).isdigit():
+                            continue
+                        h = self.hidden.setdefault(int(inst), {"offers": {}, "takes": {}, "sources": 0})
+                        h[kind][q] = h[kind].get(q, 0) + visits
+                        h["build"] = bi
+                        h["sources"] = max(h["sources"], src)
         d = eglink.dataset(b, "creatures")
         if d:
             for i, v in (d.get("creatures") or {}).items():
@@ -287,6 +341,32 @@ class Pack:
                         r["react"][f[:1]] = rs[-1] if isinstance(rs, list) else rs
                 pts_add(r["died"], v.get("positions"))
                 self.stamp(r, bi, v.get("sources"))
+                if v.get("rep") or v.get("xp"):
+                    cp = self.creature_pay.setdefault(int(i), {"rep": {}, "xp": {}, "sources": 0})
+                    for rkey, facs in (v.get("rep") or {}).items():
+                        race, _, dip_part = rkey.partition("|diplomat:")
+                        dip = int(dip_part) if dip_part.isdigit() else 0
+                        for fid, chgs in (facs or {}).items():
+                            if not str(fid).isdigit():
+                                continue
+                            for chg, cnt in (chgs or {}).items():
+                                try:
+                                    cval = int(chg)
+                                except ValueError:
+                                    continue
+                                k = (clean(race), dip, int(fid), cval)
+                                cp["rep"][k] = cp["rep"].get(k, 0) + cnt
+                    for pair, xps in (v.get("xp") or {}).items():
+                        clvl, _, mlvl = pair.partition(":")
+                        if not (clvl.isdigit() and mlvl.isdigit()):
+                            continue
+                        for xval, cnt in (xps or {}).items():
+                            if not str(xval).isdigit():
+                                continue
+                            k = (int(clvl), int(mlvl), int(xval))
+                            cp["xp"][k] = cp["xp"].get(k, 0) + cnt
+                    cp["build"] = bi
+                    cp["sources"] = max(cp["sources"], v.get("sources") or 0)
         d = eglink.dataset(b, "creature_details.enUS")
         if d:
             for i, v in (d.get("creatures") or {}).items():
@@ -410,6 +490,45 @@ class Pack:
                     for f in ("deaths", "empty", "unknown"):
                         lq[f] += qv.get(f, 0)
                 l["build"], l["sources"] = bi, max(l.get("sources", 0), v.get("sources", 0))
+            for key, v in (d.get("rolls") or {}).items():
+                rl = self.roll.setdefault(key, {"kills": 0, "unconfirmed": 0, "items": {}, "sources": 0})
+                rl["kills"] += v.get("kills", 0)
+                rl["unconfirmed"] += v.get("unconfirmed", 0)
+                for it, iv in (v.get("items") or {}).items():
+                    if not str(it).isdigit():
+                        continue
+                    got = rl["items"].setdefault(int(it), [0, 0])
+                    got[0] += iv.get("drops", 0)
+                    got[1] += iv.get("quantity", 0)
+                rl["build"] = bi
+                rl["sources"] = max(rl["sources"], v.get("sources", 0))
+        d = eglink.dataset(b, "encounters")
+        if d:
+            for eid, ev in (d.get("encounters") or {}).items():
+                if not str(eid).isdigit():
+                    continue
+                e = self.encounter.setdefault(int(eid), {"map": None, "pulls": 0, "kills": 0, "runs": 0,
+                                                          "difficulties": {}, "bosses": set(), "sameRun": {},
+                                                          "pts": set(), "sources": 0})
+                if ev.get("map") is not None:
+                    e["map"] = int(ev["map"])
+                e["pulls"] += ev.get("pulls", 0)
+                e["kills"] += ev.get("kills", 0)
+                e["runs"] += ev.get("runs", 0)
+                for did, cnt in (ev.get("difficulties") or {}).items():
+                    if str(did).isdigit():
+                        e["difficulties"][int(did)] = e["difficulties"].get(int(did), 0) + cnt
+                for bid in ev.get("bosses") or []:
+                    e["bosses"].add(int(bid))
+                for oid, cnt in (ev.get("sameRun") or {}).items():
+                    if str(oid).isdigit():
+                        e["sameRun"][int(oid)] = e["sameRun"].get(int(oid), 0) + cnt
+                for p in ev.get("positions") or []:
+                    pm, px, py = p.get("map"), p.get("x"), p.get("y")
+                    if pm is not None and px is not None and py is not None:
+                        e["pts"].add((int(pm), int(p.get("uiMap") or 0), int(round(px)), int(round(py))))
+                e["build"] = bi
+                e["sources"] = max(e["sources"], ev.get("sources", 0))
         d = eglink.dataset(b, "quest_prerequisites")
         if d:
             for quest, before in observed_before(d["quests"]):
@@ -423,19 +542,134 @@ class Pack:
                 for k in ("title", "level", "minLevel", "zoneAreaId", "nextQuestId", "raceMask"):
                     if v.get(k) is not None:
                         q[k] = v[k]
-                q["obj"] = ";".join("%s,%s,%s" % (o.get("type", o.get("typeId", "")), o.get("objectId", ""),
-                                                  o.get("amount", "")) for o in v.get("objectives") or [])
+                q["obj"] = ";".join("%s,%s,%s,%s" % (o.get("type", o.get("typeId", "")), o.get("objectId", ""),
+                                                     o.get("amount", ""), o.get("id", "")) for o in v.get("objectives") or [])
                 rw = v.get("rewards") or {}
                 q["money"] = rw.get("money", "")
                 q["xpDifficulty"], q["xpMultiplier"] = rw.get("xpDifficulty"), rw.get("xpMultiplier")
                 q["items"] = ";".join("%d,%d" % (it["itemId"], it.get("count", 1)) for it in rw.get("items") or [])
                 q["choices"] = ";".join("%d,%d" % (it["itemId"], it.get("count", 1)) for it in rw.get("choices") or [])
                 q["build"] = bi
+                if v.get("startItemId") or v.get("itemDrops"):
+                    qo = self.qo(i)
+                    if v.get("startItemId"):
+                        qo["startItem"] = int(v["startItemId"])
+                    if v.get("itemDrops"):
+                        qo["itemDrops"] = [(int(it["itemId"]), int(it.get("count", 1))) for it in v["itemDrops"]]
+                    qo["build"] = bi
+                if rw.get("reputation"):
+                    ti = self.turn_in.setdefault(int(i), {"obs": {}, "rewards": [], "build": 0})
+                    ti["rewards"] = [(int(r["factionId"]), r.get("tier"), r.get("override"))
+                                     for r in rw["reputation"] if r.get("factionId")]
+                    ti["build"] = bi
+        d = eglink.dataset(b, "turn_ins")
+        if d:
+            for legacy, bucket in ((0, "quests"), (1, "withLegacy")):
+                for qid, obs_list in (d.get(bucket) or {}).items():
+                    if not str(qid).isdigit():
+                        continue
+                    ti = self.turn_in.setdefault(int(qid), {"obs": {}, "rewards": [], "build": 0})
+                    for obs in obs_list or []:
+                        rep_rows = []
+                        for r in obs.get("rep") or []:
+                            if not r.get("factionId"):
+                                continue
+                            rep_rows.append((int(r["factionId"]), r.get("change"), r.get("to"), r.get("bonus")))
+                        rep_rows.sort()
+                        key = (
+                            legacy,
+                            (obs.get("faction") or "")[:1],
+                            clean(obs.get("race") or ""),
+                            obs.get("level"),
+                            obs.get("xp"),
+                            obs.get("money"),
+                            1 if obs.get("maxLevel") else 0,
+                            1 if obs.get("xpDisabled") else 0,
+                            obs.get("diplomat") or 0,
+                            {"event": "e", "comparison": "c"}.get(obs.get("repFrom") or "", ""),
+                            tuple(rep_rows),
+                        )
+                        ti["obs"][key] = max(ti["obs"].get(key, 0), obs.get("sources") or 1)
+                    ti["build"] = bi
+        d = eglink.dataset(b, "objectives")
+        if d:
+            for qid, objs in (d.get("quests") or {}).items():
+                qo = self.qo(qid)
+                for oi, ov in (objs or {}).items():
+                    if not str(oi).isdigit():
+                        continue
+                    t = qo["ticks"].setdefault(int(oi), {"type": "", "required": "", "gains": 0, "pts": set(), "sources": 0})
+                    if ov.get("type"):
+                        t["type"] = ov["type"]
+                    if ov.get("required") is not None:
+                        t["required"] = ov["required"]
+                    t["gains"] += ov.get("gains", 0)
+                    pts_add(t["pts"], ov.get("positions"))
+                    t["sources"] = max(t["sources"], ov.get("sources", 0))
+                qo["build"] = bi
+            for qid, cv in (d.get("completed") or {}).items():
+                qo = self.qo(qid)
+                c = qo["completed"] or {"times": 0, "pts": set(), "sources": 0}
+                qo["completed"] = c
+                c["times"] += cv.get("times", 0)
+                pts_add(c["pts"], cv.get("positions"))
+                c["sources"] = max(c["sources"], cv.get("sources", 0))
+                qo["build"] = bi
+            for qid, fv in (d.get("failed") or {}).items():
+                qo = self.qo(qid)
+                f = qo["failed"] or {"times": 0, "sources": 0}
+                qo["failed"] = f
+                f["times"] += fv.get("times", 0)
+                f["sources"] = max(f["sources"], fv.get("sources", 0))
+                qo["build"] = bi
+            for qid, gs in (d.get("gossip") or {}).items():
+                qo = self.qo(qid)
+                for choice, gv in (gs or {}).items():
+                    actor, _, opt_part = choice.partition("|option:")
+                    side, _, aid = actor.partition(":")
+                    if side not in ("npc", "object") or not aid.isdigit():
+                        continue
+                    opt = opt_part if opt_part.isdigit() else ""
+                    g = qo["gossip"].setdefault((side[0], int(aid), opt), {"soon": 0, "before": 0, "sources": 0})
+                    g["soon"] += gv.get("soon", 0)
+                    g["before"] += gv.get("before", 0)
+                    g["sources"] = max(g["sources"], gv.get("sources", 0))
+                qo["build"] = bi
+        d = eglink.dataset(b, "item_uses")
+        if d:
+            for qid, items in (d.get("quests") or {}).items():
+                qo = self.qo(qid)
+                for it, iv in (items or {}).items():
+                    if not str(it).isdigit():
+                        continue
+                    u = qo["item_uses"].setdefault(int(it), {"spell": "", "uses": 0, "progressed": 0, "targets": {},
+                                                              "objs": {}, "pts": set(), "sources": 0})
+                    if iv.get("spellId"):
+                        u["spell"] = int(iv["spellId"])
+                    u["uses"] += iv.get("uses", 0)
+                    u["progressed"] += iv.get("progressed", 0)
+                    for tk, cnt in (iv.get("targets") or {}).items():
+                        if tk.startswith("npc:") and tk[4:].isdigit():
+                            ntk = "n" + tk[4:]
+                        elif tk.startswith("object:") and tk[7:].isdigit():
+                            ntk = "o" + tk[7:]
+                        elif tk in ("none", "other"):
+                            ntk = tk
+                        else:
+                            continue
+                        u["targets"][ntk] = u["targets"].get(ntk, 0) + cnt
+                    for oi, cnt in (iv.get("objectives") or {}).items():
+                        if str(oi).isdigit():
+                            u["objs"][int(oi)] = u["objs"].get(int(oi), 0) + cnt
+                    pts_add(u["pts"], iv.get("positions"))
+                    u["sources"] = max(u["sources"], iv.get("sources", 0))
+                qo["build"] = bi
 
     def records(self):
         """kind -> [(id, string)]"""
-        out = {"npc": [], "object": [], "quest": [], "vendor": [], "trainer": [], "loot": [], "lootOf": [], "flight": [], "route": [], "item": [],
-               "zoneQuests": [], "lootQuest": [], "also": sorted(self.also.items())}
+        out = {"npc": [], "object": [], "quest": [], "questObj": [], "vendor": [], "trainer": [], "loot": [], "lootOf": [], "flight": [], "route": [], "item": [],
+               "zoneQuests": [], "lootQuest": [], "encounter": [], "roll": [], "instance": [],
+               "turnIn": [], "creaturePay": [], "factionRep": [], "also": sorted(self.also.items())}
         # who gives and takes each quest, and what comes before it: the reverse of the NPCs' and
         # objects' own lists and of each quest's next
         givers, enders, prev = {}, {}, {}
@@ -479,7 +713,7 @@ class Pack:
             out["vendor"].append((i, "%s\t%s\t%s" % (v["rows"], v["build"], v["sources"])))
         for i, t in sorted(self.trainer.items()):
             out["trainer"].append((i, "%s\t%s\t%s" % (";".join(t["rows"][s] for s in sorted(t["rows"])), t["build"], t["sources"])))
-        # the items each quest asks for (its objectives of kind item)
+        # the items each quest asks for (its objectives of kind item, and its cache itemDrops)
         asked = {}
         for q, v in self.quest.items():
             for part in (v.get("obj") or "").split(";"):
@@ -487,6 +721,36 @@ class Pack:
                 oid = rest.partition(",")[0]
                 if kind == "item" and oid.isdigit():
                     asked.setdefault(q, set()).add(int(oid))
+        for q, qo in self.quest_obj.items():
+            for it, _ in qo["itemDrops"]:
+                asked.setdefault(q, set()).add(it)
+        for q, qo in sorted(self.quest_obj.items()):
+            if not (qo["startItem"] or qo["itemDrops"] or qo["ticks"] or qo["completed"] or qo["failed"]
+                    or qo["gossip"] or qo["item_uses"]):
+                continue
+            ticks = ";".join("%d,%s,%s,%d,%d" % (oi, clean(t["type"]), t["required"], t["gains"], t["sources"])
+                             for oi, t in sorted(qo["ticks"].items()))
+            tick_pts = ";".join("%d,%d,%d,%d" % (oi, m, x, y)
+                                for oi, t in sorted(qo["ticks"].items()) for m, x, y in sorted(t["pts"]))
+            comp = "%d,%d" % (qo["completed"]["times"], qo["completed"]["sources"]) if qo["completed"] else ""
+            comp_pts = pts_str(qo["completed"]["pts"]) if qo["completed"] else ""
+            fail = "%d,%d" % (qo["failed"]["times"], qo["failed"]["sources"]) if qo["failed"] else ""
+            gossip = ";".join("%s%d,%s,%d,%d,%d" % (sc, aid, opt, g["soon"], g["before"], g["sources"])
+                              for (sc, aid, opt), g in sorted(qo["gossip"].items()))
+            uses = ";".join("%d,%s,%d,%d,%d" % (it, u["spell"], u["uses"], u["progressed"], u["sources"])
+                            for it, u in sorted(qo["item_uses"].items()))
+            use_targets = ";".join("%d,%s,%d" % (it, tk, cnt)
+                                   for it, u in sorted(qo["item_uses"].items()) for tk, cnt in sorted(u["targets"].items()))
+            use_objs = ";".join("%d,%d,%d" % (it, oi, cnt)
+                                for it, u in sorted(qo["item_uses"].items()) for oi, cnt in sorted(u["objs"].items()))
+            use_pts = ";".join("%d,%d,%d,%d" % (it, m, x, y)
+                               for it, u in sorted(qo["item_uses"].items()) for m, x, y in sorted(u["pts"]))
+            out["questObj"].append((q, "\t".join([
+                str(qo["startItem"]) if qo["startItem"] else "",
+                ";".join("%d,%d" % (it, cnt) for it, cnt in sorted(qo["itemDrops"])),
+                ticks, tick_pts, comp, comp_pts, fail, gossip, uses, use_targets, use_objs, use_pts,
+                str(qo.get("build", "")),
+            ])))
         for key, l in sorted(self.loot.items()):
             looted = ";".join("%d,%d,%d" % (it, d, q) + (",%d,1" % s if f else (",%d" % s if s else "")) for it, (d, q, s, f) in sorted(l["items"].items()))
             # per quest: "quest:deaths,empty,unknown,windows:items" joined by "/"; only the quests that ask
@@ -558,6 +822,104 @@ class Pack:
         for m in sorted(on):
             out["zoneQuests"].append((m, ";".join(sorted(on[m], key=lambda s: int(s.split("@")[0])))))
         self.unlisted = none
+        enc_names, m_names = encounter_names(), map_names()
+        by_inst = {}
+        for eid, e in sorted(self.encounter.items()):
+            if e["map"] is not None:
+                by_inst.setdefault(e["map"], []).append(eid)
+            out["encounter"].append((eid, "\t".join([
+                clean(enc_names.get(eid, "")),
+                str(e["map"]) if e["map"] is not None else "",
+                "%d,%d,%d" % (e["pulls"], e["kills"], e["runs"]),
+                ";".join("%d,%d" % (d, c) for d, c in sorted(e["difficulties"].items())),
+                ";".join(map(str, sorted(e["bosses"]))),
+                ";".join("%d,%d" % (o, c) for o, c in sorted(e["sameRun"].items())),
+                ";".join("%d,%d,%d,%d" % t for t in sorted(e["pts"])),
+                str(e.get("build", "")),
+                str(e.get("sources", "")),
+            ])))
+        for key, rl in sorted(self.roll.items()):
+            items = ";".join("%d,%d,%d" % (it, d, q) for it, (d, q) in sorted(rl["items"].items()))
+            out["roll"].append((key, "%d,%d\t%s\t%s\t%s" % (rl["kills"], rl["unconfirmed"], items,
+                                                            rl.get("build", ""), rl.get("sources", ""))))
+        for inst in sorted(set(by_inst) | set(self.hidden)):
+            h = self.hidden.get(inst) or {"offers": {}, "takes": {}, "sources": 0}
+            encs = by_inst.get(inst, [])
+            bi = h.get("build", 0)
+            src = h.get("sources", 0)
+            for eid in encs:
+                bi = max(bi, self.encounter[eid].get("build", 0))
+                src = max(src, self.encounter[eid].get("sources", 0))
+            out["instance"].append((inst, "\t".join([
+                clean(m_names.get(inst, "")),
+                ";".join(map(str, sorted(encs))),
+                ";".join("%d,%d" % (q, v) for q, v in sorted(h["offers"].items())),
+                ";".join("%d,%d" % (q, v) for q, v in sorted(h["takes"].items())),
+                str(bi) if bi else "",
+                str(src) if src else "",
+            ])))
+        qfr = quest_faction_reward()
+        fac_q, fac_c = {}, {}
+        for qid, ti in sorted(self.turn_in.items()):
+            if not (ti["obs"] or ti["rewards"]):
+                continue
+            obs_rows, rep_rows = [], []
+            for idx, (key, src) in enumerate(sorted(ti["obs"].items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2], kv[0][3] or 0, kv[0][4] or 0, kv[0][5] or 0, kv[0][8], kv[0][9])), 1):
+                legacy, side, race, lvl, xp, money, maxl, xpdis, dip, rfrom, reps = key
+                obs_rows.append(",".join([
+                    str(idx), str(legacy), side, race,
+                    "" if lvl is None else str(lvl),
+                    "" if xp is None else str(xp),
+                    "" if money is None else str(money),
+                    "1" if maxl else "",
+                    "1" if xpdis else "",
+                    str(dip) if dip else "",
+                    rfrom,
+                    str(src),
+                ]))
+                for fid, chg, to, bonus in reps:
+                    fac_q.setdefault(fid, set()).add(qid)
+                    rep_rows.append(",".join([
+                        str(idx), str(fid),
+                        "" if chg is None else str(chg),
+                        "" if to is None else str(to),
+                        "" if bonus is None else str(bonus),
+                    ]))
+            rw_rows = []
+            for fid, tier, ovr in ti["rewards"]:
+                fac_q.setdefault(fid, set()).add(qid)
+                amt = rep_amount_of(tier, ovr, qfr)
+                rw_rows.append(",".join([
+                    str(fid),
+                    "" if tier is None else str(tier),
+                    "" if ovr is None else str(ovr),
+                    str(amt),
+                ]))
+            out["turnIn"].append((qid, "\t".join([
+                ";".join(obs_rows),
+                ";".join(rep_rows),
+                ";".join(rw_rows),
+                str(ti.get("build", "")),
+            ])))
+        for nid, cp in sorted(self.creature_pay.items()):
+            if not (cp["rep"] or cp["xp"]):
+                continue
+            r_rows = []
+            for (race, dip, fid, chg), cnt in sorted(cp["rep"].items()):
+                fac_c.setdefault(fid, set()).add(nid)
+                r_rows.append("%s,%s,%d,%d,%d" % (race, str(dip) if dip else "", fid, chg, cnt))
+            x_rows = ["%d,%d,%d,%d" % (cl, ml, xv, cnt) for (cl, ml, xv), cnt in sorted(cp["xp"].items())]
+            out["creaturePay"].append((nid, "\t".join([
+                ";".join(r_rows),
+                ";".join(x_rows),
+                str(cp.get("build", "")),
+                str(cp.get("sources", "")),
+            ])))
+        for fid in sorted(set(fac_q) | set(fac_c)):
+            out["factionRep"].append((fid, "%s\t%s" % (
+                ";".join(map(str, sorted(fac_q.get(fid, ())))),
+                ";".join(map(str, sorted(fac_c.get(fid, ())))),
+            )))
         return out
 
 
@@ -630,7 +992,7 @@ def main(argv):
     print("total %.0f KB in %s" % (total / 1024, OUT))
 
 
-COMBINED_FORM = 5  # what combined() keeps: a change makes a new cache
+COMBINED_FORM = 6  # what combined() keeps: a change makes a new cache
 
 
 def combined():

@@ -599,6 +599,21 @@ byKind.turnin = function(b, rec, time, character, kind)
 	if newer(qf.turnin[character], time) then qf.turnin[character] = { coin = rec.coin, xp = rec.xp, t = time } end
 	return "quest", rec.quest
 end
+-- Character reputation standings (Harvest/Character.lua's rep lines): b.reps[character][faction] =
+-- { reaction, standing, t, base } (newest timestamp wins per character and faction).
+byKind.rep = function(b, rec, time, character)
+	if type(rec.rows) ~= "table" then return nil end
+	b.reps = b.reps or {}
+	local per = b.reps[character] or {}
+	b.reps[character] = per
+	local base = rec.base == true
+	for _, row in ipairs(rec.rows) do
+		if row.faction and newer(per[row.faction], time) then
+			per[row.faction] = { reaction = row.reaction, standing = row.standing, t = time, base = base }
+		end
+	end
+	return nil
+end
 byKind.progress = function(b, rec, time, character, kind)
 	if not (rec.quest and rec.objective) then return nil end
 	local qf = questOf(b, rec.quest)

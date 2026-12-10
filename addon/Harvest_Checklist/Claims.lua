@@ -22,7 +22,10 @@
 --                       grid it was killed in, thousandths of the map), maps = { [map] = kills },
 --                       betaReports (ordered source-map counts without a position; not current locations), beta (its
 --                       corpses counted on the Forever beta), corpses (all its sources' corpses) }
---   Cl.Object(id), Cl.Quest(id), Cl.Vendor(id), Cl.Trainer(id), Cl.Flight(id)
+--   Cl.Object(id), Cl.Quest(id), Cl.QuestObjectives(id), Cl.Vendor(id), Cl.Trainer(id), Cl.Flight(id)
+--   Cl.Encounter(id), Cl.Roll(key), Cl.Instance(mapId)
+--   Cl.TurnIn(questId), Cl.CreaturePay(npcId), Cl.FactionRep(factionId)
+--   Cl.BossEncounters(npcId), Cl.EncounterRolls(encId), Cl.ItemRolls(itemId), Cl.HiddenQuest(questId)
 --   Cl.ItemName(id), Cl.ItemIds()   an item's name (WowCompanion_Items', through Sources); every item others' records name
 --   Cl.QuestsOn(map)    the quests whose log zone is on map (the pack's index, from the client's tables:
 --                       tools/data/eglink_pack.py's area_maps): { { quest, area } }, area the quest's
@@ -79,7 +82,8 @@ end
 -- the game's classification numbers (creature cache) as Harvest's words (UnitClassification's)
 local CLASS = { [0] = "normal", [1] = "elite", [2] = "rareelite", [3] = "worldboss", [4] = "rare", [5] = "trivial", [6] = "minus" }
 
-local cache = { also = {}, npc = {}, object = {}, quest = {}, vendor = {}, trainer = {}, loot = {}, item = {}, route = {}, mob = {}, lootQuest = {} }
+local cache = { also = {}, npc = {}, object = {}, quest = {}, questObj = {}, vendor = {}, trainer = {}, loot = {}, item = {}, route = {}, mob = {}, lootQuest = {},
+	encounter = {}, roll = {}, instance = {}, turnIn = {}, creaturePay = {}, factionRep = {} }
 local function cached(kind, id, parse, from, as)
 	local c = cache[as or kind][id]
 	if c ~= nil then return c or nil end
@@ -175,7 +179,7 @@ local function counted(f)
 end
 
 -- a quest: its title, levels, zone (an AreaTable ID), the quest after it and those before it, its
--- objectives ({ kind ("monster", "item", "object", ...), id, amount }), rewards (money, items,
+-- objectives ({ kind ("monster", "item", "object", ...), id, amount, objectiveId }), rewards (money, items,
 -- choices), who gives and who takes it (the records' NPCs and objects), the sides it is for, the races
 -- it is for (races: "*" every playable race, else { [race ID] = true }, the pack's from the client's
 -- ChrRaces; nil when none recorded; Cl.ForRace) and its experience (xp: the client's QuestXP at its
@@ -183,8 +187,10 @@ end
 function Cl.Quest(id)
 	return cached("quest", id, function(f)
 		local obj = {}
-		for kind, oid, amount in (f[7] or ""):gmatch("([^,;]*),([^,;]*),([^,;]*)") do
-			obj[#obj + 1] = { kind = kind, id = tonumber(oid), amount = tonumber(amount) }
+		for r in (f[7] or ""):gmatch("[^;]+") do
+			local p = {}
+			for v in (r .. ","):gmatch("([^,]*),") do p[#p + 1] = v end
+			obj[#obj + 1] = { kind = p[1] or "", id = num(p[2] or ""), amount = num(p[3] or ""), objectiveId = num(p[4] or "") }
 		end
 		local prev = {}
 		for q in (f[16] or ""):gmatch("%d+") do prev[#prev + 1] = tonumber(q) end
@@ -192,6 +198,110 @@ function Cl.Quest(id)
 			next = num(f[5]), objectives = obj, money = num(f[8]), items = counted(f[10]), choices = counted(f[11]),
 			side = f[12], build = num(f[13]), givers = things(f[14]), enders = things(f[15]), prev = prev,
 			races = (f[6] == "*" and "*") or (f[6] and f[6] ~= "" and set(f[6])) or nil, xp = num(f[9] or "") }
+	end)
+end
+-- What other players recorded advancing or ending quest id (EG Link's objectives, item_uses.quests,
+-- and the quest cache's startItemId and itemDrops): startItem, itemDrops ({ { item, count } }),
+-- ticks ({ [objIdx] = { idx, kind, required, gains, sources, points } }), completed ({ times,
+-- sources, points }), failed ({ times, sources }), gossip ({ { npc|object, option, soon, before,
+-- sources } }), itemUses ({ { item, spell, uses, progressed, sources, targets, objectives, points } }),
+-- and build.
+function Cl.QuestObjectives(id)
+	return cached("questObj", id, function(f)
+		local ticks = {}
+		local function tickOf(idx)
+			local t = ticks[idx]
+			if not t then
+				t = { idx = idx, gains = 0, sources = 0, points = {} }
+				ticks[idx] = t
+			end
+			return t
+		end
+		for r in (f[3] or ""):gmatch("[^;]+") do
+			local p = {}
+			for v in (r .. ","):gmatch("([^,]*),") do p[#p + 1] = v end
+			local idx = num(p[1] or "")
+			if idx then
+				local t = tickOf(idx)
+				t.kind = p[2] ~= "" and p[2] or nil
+				t.required = num(p[3] or "")
+				t.gains = num(p[4] or "") or 0
+				t.sources = num(p[5] or "") or 0
+			end
+		end
+		for idx, m, x, y in (f[4] or ""):gmatch("(%d+),(%d+),(%d+),(%d+)") do
+			local t = tickOf(tonumber(idx))
+			m = tonumber(m)
+			local l = t.points[m] or {}
+			t.points[m] = l
+			l[#l + 1] = { x = tonumber(x), y = tonumber(y) }
+		end
+		local completed
+		if f[5] and f[5] ~= "" then
+			local times, src = f[5]:match("^(%d+),(%d+)$")
+			if times then completed = { times = tonumber(times), sources = tonumber(src) or 0, points = points(f[6] or "") } end
+		end
+		local failed
+		if f[7] and f[7] ~= "" then
+			local times, src = f[7]:match("^(%d+),(%d+)$")
+			if times then failed = { times = tonumber(times), sources = tonumber(src) or 0 } end
+		end
+		local gossip = {}
+		for r in (f[8] or ""):gmatch("[^;]+") do
+			local p = {}
+			for v in (r .. ","):gmatch("([^,]*),") do p[#p + 1] = v end
+			local side, aid = (p[1] or ""):match("^(%a)(%d+)$")
+			if side and aid then
+				gossip[#gossip + 1] = { npc = side == "n" and tonumber(aid) or nil, object = side == "o" and tonumber(aid) or nil,
+					option = num(p[2] or ""), soon = num(p[3] or "") or 0, before = num(p[4] or "") or 0, sources = num(p[5] or "") or 0 }
+			end
+		end
+		local itemUses, byItem = {}, {}
+		local function useOf(it)
+			local u = byItem[it]
+			if not u then
+				u = { item = it, uses = 0, progressed = 0, sources = 0, targets = {}, objectives = {}, points = {} }
+				byItem[it] = u
+				itemUses[#itemUses + 1] = u
+			end
+			return u
+		end
+		for r in (f[9] or ""):gmatch("[^;]+") do
+			local p = {}
+			for v in (r .. ","):gmatch("([^,]*),") do p[#p + 1] = v end
+			local it = num(p[1] or "")
+			if it then
+				local u = useOf(it)
+				u.spell = num(p[2] or "")
+				u.uses = num(p[3] or "") or 0
+				u.progressed = num(p[4] or "") or 0
+				u.sources = num(p[5] or "") or 0
+			end
+		end
+		for r in (f[10] or ""):gmatch("[^;]+") do
+			local p = {}
+			for v in (r .. ","):gmatch("([^,]*),") do p[#p + 1] = v end
+			local it, tk, cnt = num(p[1] or ""), p[2] or "", num(p[3] or "")
+			if it and tk ~= "" and cnt then
+				local u = useOf(it)
+				local side, aid = tk:match("^([no])(%d+)$")
+				u.targets[#u.targets + 1] = { npc = side == "n" and tonumber(aid) or nil, object = side == "o" and tonumber(aid) or nil,
+					kind = not side and tk or nil, count = cnt }
+			end
+		end
+		for it, oi, cnt in (f[11] or ""):gmatch("(%d+),(%d+),(%d+)") do
+			local u = useOf(tonumber(it))
+			u.objectives[#u.objectives + 1] = { idx = tonumber(oi), count = tonumber(cnt) }
+		end
+		for it, m, x, y in (f[12] or ""):gmatch("(%d+),(%d+),(%d+),(%d+)") do
+			local u = useOf(tonumber(it))
+			m = tonumber(m)
+			local l = u.points[m] or {}
+			u.points[m] = l
+			l[#l + 1] = { x = tonumber(x), y = tonumber(y) }
+		end
+		return { startItem = num(f[1] or ""), itemDrops = counted(f[2]), ticks = ticks, completed = completed,
+			failed = failed, gossip = gossip, itemUses = itemUses, build = num(f[13] or "") }
 	end)
 end
 -- whether a quest (Cl.Quest's races) is for race (its ID); nil when either is unknown
@@ -413,6 +523,224 @@ end
 function Cl.Flight(id)
 	local d = data()
 	return d and d.flight[id] and tonumber(d.flight[id]) or nil
+end
+
+-- A boss encounter recorded from combat logs (EG Link's encounters, client DungeonEncounter name):
+-- { name, map (instance map ID), pulls, kills, runs, difficulties = { { id, pulls } },
+--   bosses = { npcId }, sameRun = { { encounter, runs } }, positions = { { map, uiMap, x, y } },
+--   build, sources }
+function Cl.Encounter(id)
+	return cached("encounter", id, function(f)
+		local pulls, kills, runs = (f[3] or ""):match("^(%d+),(%d+),(%d+)$")
+		local diffs, same, pts = {}, {}, {}
+		for did, cnt in (f[4] or ""):gmatch("(%d+),(%d+)") do
+			diffs[#diffs + 1] = { id = tonumber(did), pulls = tonumber(cnt) }
+		end
+		for oid, cnt in (f[6] or ""):gmatch("(%d+),(%d+)") do
+			same[#same + 1] = { encounter = tonumber(oid), runs = tonumber(cnt) }
+		end
+		for pm, um, x, y in (f[7] or ""):gmatch("(%-?%d+),(%-?%d+),(%-?%d+),(%-?%d+)") do
+			pts[#pts + 1] = { map = tonumber(pm), uiMap = tonumber(um), x = tonumber(x), y = tonumber(y) }
+		end
+		return { name = f[1] ~= "" and f[1] or nil, map = num(f[2] or ""),
+			pulls = tonumber(pulls) or 0, kills = tonumber(kills) or 0, runs = tonumber(runs) or 0,
+			difficulties = diffs, bosses = ids(f[5]), sameRun = same, positions = pts,
+			build = num(f[8] or ""), sources = num(f[9] or "") }
+	end)
+end
+
+-- Group-loot rolls for an encounter at a quality threshold (EG Link's loot.rolls):
+-- key "encounter:<id>|threshold:<quality>" -> { encounter, threshold, kills, unconfirmed,
+-- items = { { item, drops, quantity } }, build, sources }
+function Cl.Roll(key)
+	return cached("roll", key, function(f)
+		local kills, unconf = (f[1] or ""):match("^(%d+),(%d+)$")
+		local items = {}
+		for it, d, q in (f[2] or ""):gmatch("(%d+),(%d+),(%d+)") do
+			items[#items + 1] = { item = tonumber(it), drops = tonumber(d), quantity = tonumber(q) }
+		end
+		local eid, th = tostring(key):match("^encounter:(%d+)|threshold:(%d+)$")
+		return { encounter = tonumber(eid), threshold = tonumber(th),
+			kills = tonumber(kills) or 0, unconfirmed = tonumber(unconf) or 0,
+			items = items, build = num(f[3] or ""), sources = num(f[4] or "") }
+	end)
+end
+
+-- An instance's encounters and hidden-NPC quests (EG Link's encounters + npcs.hidden, client Map name):
+-- { name, encounters = { encId }, offers = { { quest, visits } }, takes = { { quest, visits } }, build, sources }
+function Cl.Instance(mapId)
+	return cached("instance", mapId, function(f)
+		local offers, takes = {}, {}
+		for q, v in (f[3] or ""):gmatch("(%d+),(%d+)") do offers[#offers + 1] = { quest = tonumber(q), visits = tonumber(v) } end
+		for q, v in (f[4] or ""):gmatch("(%d+),(%d+)") do takes[#takes + 1] = { quest = tonumber(q), visits = tonumber(v) } end
+		return { name = f[1] ~= "" and f[1] or nil, encounters = ids(f[2]), offers = offers, takes = takes,
+			build = num(f[5] or ""), sources = num(f[6] or "") }
+	end)
+end
+
+local bossEnc, encRolls, itemRolls, hiddenQ
+local function ensureBossIndex()
+	if bossEnc then return end
+	bossEnc = {}
+	local d = data()
+	for eid, s in pairs(d and d.encounter or {}) do
+		local f = fields(s)
+		for _, npc in ipairs(ids(f[5])) do
+			local l = bossEnc[npc] or {}
+			bossEnc[npc] = l
+			l[#l + 1] = eid
+		end
+	end
+	for _, l in pairs(bossEnc) do table.sort(l) end
+end
+function Cl.BossEncounters(npcId)
+	ensureBossIndex()
+	return bossEnc[npcId] or {}
+end
+
+local function ensureRollIndex()
+	if encRolls then return end
+	encRolls, itemRolls = {}, {}
+	local d = data()
+	for key, s in pairs(d and d.roll or {}) do
+		local eid = tonumber(tostring(key):match("^encounter:(%d+)|"))
+		if eid then
+			local l = encRolls[eid] or {}
+			encRolls[eid] = l
+			l[#l + 1] = key
+		end
+		local f = fields(s)
+		for it in (f[2] or ""):gmatch("(%d+),%d+,%d+") do
+			it = tonumber(it)
+			local l = itemRolls[it] or {}
+			itemRolls[it] = l
+			l[#l + 1] = key
+		end
+	end
+	for _, l in pairs(encRolls) do table.sort(l) end
+	for _, l in pairs(itemRolls) do table.sort(l) end
+end
+function Cl.EncounterRolls(encId)
+	ensureRollIndex()
+	return encRolls[encId] or {}
+end
+function Cl.ItemRolls(itemId)
+	ensureRollIndex()
+	return itemRolls[itemId] or {}
+end
+
+local function ensureHiddenIndex()
+	if hiddenQ then return end
+	hiddenQ = {}
+	local d = data()
+	for inst, s in pairs(d and d.instance or {}) do
+		local f = fields(s)
+		for q, v in (f[3] or ""):gmatch("(%d+),(%d+)") do
+			q = tonumber(q)
+			local h = hiddenQ[q] or { offers = {}, takes = {} }
+			hiddenQ[q] = h
+			h.offers[#h.offers + 1] = { instance = inst, visits = tonumber(v) }
+		end
+		for q, v in (f[4] or ""):gmatch("(%d+),(%d+)") do
+			q = tonumber(q)
+			local h = hiddenQ[q] or { offers = {}, takes = {} }
+			hiddenQ[q] = h
+			h.takes[#h.takes + 1] = { instance = inst, visits = tonumber(v) }
+		end
+	end
+	for _, h in pairs(hiddenQ) do
+		table.sort(h.offers, function(a, b) return a.instance < b.instance end)
+		table.sort(h.takes, function(a, b) return a.instance < b.instance end)
+	end
+end
+function Cl.HiddenQuest(questId)
+	ensureHiddenIndex()
+	return hiddenQ[questId]
+end
+
+-- Quest turn-in payouts (EG Link's turn_ins quests/withLegacy) and cache reward factions:
+-- { obs = { { idx, legacy, side, race, level, xp, money, maxLevel, xpDisabled, diplomat, repFrom,
+--   sources, rep = { { faction, change, to, bonus } } } },
+--   rewards = { { faction, tier, override, amount } }, build }
+function Cl.TurnIn(questId)
+	return cached("turnIn", questId, function(f)
+		local obs, byIdx = {}, {}
+		local function obsOf(idx)
+			local o = byIdx[idx]
+			if not o then
+				o = { idx = idx, rep = {} }
+				byIdx[idx] = o
+				obs[#obs + 1] = o
+			end
+			return o
+		end
+		for r in (f[1] or ""):gmatch("[^;]+") do
+			local p = {}
+			for v in (r .. ","):gmatch("([^,]*),") do p[#p + 1] = v end
+			local idx = num(p[1] or "")
+			if idx then
+				local o = obsOf(idx)
+				o.legacy = p[2] == "1"
+				o.side = p[3] ~= "" and p[3] or nil
+				o.race = p[4] ~= "" and p[4] or nil
+				o.level = num(p[5] or "")
+				o.xp = num(p[6] or "")
+				o.money = num(p[7] or "")
+				o.maxLevel = p[8] == "1"
+				o.xpDisabled = p[9] == "1"
+				o.diplomat = num(p[10] or "")
+				o.repFrom = p[11] == "e" and "event" or p[11] == "c" and "comparison" or nil
+				o.sources = num(p[12] or "") or 0
+			end
+		end
+		for r in (f[2] or ""):gmatch("[^;]+") do
+			local p = {}
+			for v in (r .. ","):gmatch("([^,]*),") do p[#p + 1] = v end
+			local idx, fid = num(p[1] or ""), num(p[2] or "")
+			if idx and fid then
+				local o = obsOf(idx)
+				o.rep[#o.rep + 1] = { faction = fid, change = num(p[3] or ""), to = num(p[4] or ""), bonus = num(p[5] or "") }
+			end
+		end
+		local rewards = {}
+		for r in (f[3] or ""):gmatch("[^;]+") do
+			local p = {}
+			for v in (r .. ","):gmatch("([^,]*),") do p[#p + 1] = v end
+			local fid = num(p[1] or "")
+			if fid then
+				rewards[#rewards + 1] = { faction = fid, tier = num(p[2] or ""), override = num(p[3] or ""), amount = num(p[4] or "") }
+			end
+		end
+		return { obs = obs, rewards = rewards, build = num(f[4] or "") }
+	end)
+end
+
+-- Creature kill reputation and XP payouts (EG Link's creatures.rep and creatures.xp):
+-- { rep = { { race, diplomat, faction, change, count } }, xp = { { charLevel, mobLevel, xp, count } }, build, sources }
+function Cl.CreaturePay(npcId)
+	return cached("creaturePay", npcId, function(f)
+		local rep, xp = {}, {}
+		for r in (f[1] or ""):gmatch("[^;]+") do
+			local p = {}
+			for v in (r .. ","):gmatch("([^,]*),") do p[#p + 1] = v end
+			local fid, chg, cnt = num(p[3] or ""), num(p[4] or ""), num(p[5] or "")
+			if fid and chg and cnt then
+				rep[#rep + 1] = { race = p[1] ~= "" and p[1] or nil, diplomat = num(p[2] or ""),
+					faction = fid, change = chg, count = cnt }
+			end
+		end
+		for cl, ml, xv, cnt in (f[2] or ""):gmatch("(%d+),(%d+),(%d+),(%d+)") do
+			xp[#xp + 1] = { charLevel = tonumber(cl), mobLevel = tonumber(ml), xp = tonumber(xv), count = tonumber(cnt) }
+		end
+		return { rep = rep, xp = xp, build = num(f[3] or ""), sources = num(f[4] or "") }
+	end)
+end
+
+-- Reverse index of quests and creatures paying reputation to factionId: { quests = { questId }, creatures = { npcId } }
+function Cl.FactionRep(factionId)
+	return cached("factionRep", factionId, function(f)
+		return { quests = ids(f[1]), creatures = ids(f[2]) }
+	end)
 end
 
 function Cl.Ids(kind)

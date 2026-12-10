@@ -25,6 +25,7 @@ CREDIT = ("Data from Efficient Games (https://efficient.games), licensed under C
 
 # the datasets the import reads, from every build of the live product
 DATASETS = ["vendors", "trainers", "npcs", "loot", "creatures", "flights", "turn_ins",
+            "objectives", "item_uses", "encounters",
             "creature_details.enUS", "object_details.enUS", "quests.enUS", "quest_prerequisites"]
 
 

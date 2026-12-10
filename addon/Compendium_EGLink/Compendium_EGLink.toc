@@ -8,6 +8,7 @@ Data.lua
 Data_npc1.lua
 Data_object1.lua
 Data_quest1.lua
+Data_questObj1.lua
 Data_vendor1.lua
 Data_trainer1.lua
 Data_loot1.lua
@@ -17,4 +18,10 @@ Data_route1.lua
 Data_item1.lua
 Data_zoneQuests1.lua
 Data_lootQuest1.lua
+Data_encounter1.lua
+Data_roll1.lua
+Data_instance1.lua
+Data_turnIn1.lua
+Data_creaturePay1.lua
+Data_factionRep1.lua
 Data_also1.lua
