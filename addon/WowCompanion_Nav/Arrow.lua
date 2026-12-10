@@ -18,13 +18,15 @@
 -- no longer anyone's.
 -- A plan proposes an itinerary (Plan.lua); its first walk is followed on the walking mesh every frame: where the
 -- player stands (Travel's T.Locate: the polygon kept from frame to frame and moved across its portals as they cross
--- them; a height asked of Harvest when floors lie over each other there) and the funnel from there along the walk's
+-- them; a height asked of Harvest when floors lie over each other there; the ground there read by a load of the arrow's
+-- own whenever T.Locate finds it unread, and kept) and the funnel from there along the walk's
 -- corridor (T.Steer): the needle turns to its first corner, the yards are along it and on along the path. Off the
 -- corridor (a polygon the walk does not cross) the itinerary is planned again, the last point held meanwhile while
 -- the player stays near where it was taken; falling (a drop leaves the mesh under them) plans nothing. A different
 -- sailing can challenge the itinerary; a changed flight chart, loading or being carried invalidates it. Only
 -- positively reachable flight nodes from the character's own master charts are known. On an unreachable pin the
 -- mapped edge comes first, then an unmapped bearing with no ETA.
+-- The map draws the way shown and nothing else: its walk's line, or none for a way with no walk first (the hearth).
 -- The Crown (the player's pick, 2026-12-05): inside a creature's area, a ring of twelve bars round the
 -- needle, each way's as the Compendium gives it (Places.lua's T.Crown through WC.Aim.Crown; the
 -- addon draws, never computes it): a bar as long (five steps) and as warm (WARMTH: cold slate blue,
@@ -624,12 +626,37 @@ end
 
 -- Where the player stands on the walking mesh: Travel's T.Locate (a frame's read, never a load), the polygon kept
 -- from frame to frame while it holds them or one across its portals does; a.why when none ("floors": more than one
--- and no height to choose by; "nowhere": off the mesh; "unread": its ADT not read yet)
+-- and no height to choose by; "nowhere": off the mesh; "unread": its ADT not read, footing() reads it; "unreadable",
+-- "no map": none can be read; nil with no place: Travel not loaded yet, nothing read)
 local function locate(a, c, x, y)
 	local T = WC.Travel
-	if not (T and T.Locate) then a.at, a.why = nil, "unread" return end
+	if not (T and T.Locate) then a.at, a.why = nil, nil return end
 	a.at, a.why = T.Locate(c, x, y, (x == a.zx and y == a.zy) and a.z or nil, a.at)
 	return a.at
+end
+-- the words while the needle has no place on the way, by locate's why
+local function footWords(why)
+	if why == "nowhere" then return WC.Travel.NO_FOOTING end
+	if why == "floors" then return "Need your floor" end
+	if why == "unreadable" then return "walking map unreadable here" end
+	if why == "no map" then return WC.Travel.NO_WALK_MAP end
+	return "Finding direction..."
+end
+-- The ground under the player read (T.Load) whenever T.Locate says it is not ("unread"): a job of its own (a.footing),
+-- queued again by the next frame that finds it ended and the ground still unread, so the ask lasts exactly as long as
+-- the job; what it read is kept in a.held until the next one ends, so no other reader's reads (the Compendium's walks)
+-- push the player's ground out. (Asked once a cell from the plan's own field, a way shown never asked at all and a
+-- load let go asked never again: "Finding direction..." with nothing queued, Silithus, 2026-12-10.)
+local function footing(a)
+	local hold = {}
+	background(a, "footing", function(_, pace)
+		while true do
+			local x, y, _, c = UnitPosition("player")
+			if not known(x, y, c) or WC.Travel.Load(c, x, y, hold) then break end
+			pace()
+		end
+		a.held = hold
+	end, true)
 end
 
 -- Single-flight floor request. A busy height reader hasn't accepted the request.
@@ -661,11 +688,18 @@ local function resolveFloor(a,c)
 	end
 end
 
+-- The way shown, and so what the map draws: a way with a walk draws its own line (paint, from the needle, replacing
+-- the last), any other (a hearth, none) leaves the map empty. (A replan that answered with the hearth left the way it
+-- replaced drawn, 2026-12-10.)
+local function show(a, way)
+	a.way, a.paint = way, nil
+	if not (way and way.walks > 0) then clearMap() end
+end
+
 local function reset(a)
-	a.way, a.search, a.pending, a.compare, a.continue, a.paint, a.bearing = nil,nil,nil,nil,nil,nil,nil
-	a.challenge,a.replan,a.retryWait,a.footTry = nil,nil,nil,nil
-	-- A replan keeps its way (and so its drawn route); only a way given up is wiped from the map.
-	clearMap()
+	show(a, nil)
+	a.search, a.pending, a.compare, a.continue, a.bearing = nil,nil,nil,nil,nil
+	a.challenge,a.replan,a.retryWait = nil,nil,nil
 end
 
 local function flightsChanged()
@@ -778,8 +812,9 @@ local function plan(a, height, reason)
 					local n,w,_,inst=UnitPosition("player")
 					local old=a.replan
 					if not a.way or old and old==a.way and known(n,w,inst) and inst==c and not target(old,n,w,locate(a,c,n,w)) then
-						a.paint,a.replan=nil,nil
-						a.way, a.none, a.retryWait = way, nil, nil
+						a.replan=nil
+						show(a, way)
+						a.none, a.retryWait = nil, nil
 						if WC.Rush then WC.Rush(false) end
 						a.hadWalk = true
 						if not done then background(a, "continue", search) end
@@ -977,7 +1012,7 @@ local function compare(a,way,candidate)
 		end
 		if a.pending ~= candidate or a.way ~= way then return end
 		a.pending = nil
-		if wins then a.way, a.paint = candidate, nil end
+		if wins then show(a, candidate) end
 	end)
 end
 
@@ -1124,6 +1159,7 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 	local waiting = aim.none and WC.Travel and aim.none == WC.Travel.NO_FOOTING
 	if not now then
 		locate(aim,cont,north,west)
+		if canRoute and aim.why == "unread" and not aim.footing then footing(aim) end
 		if (aim.way or waiting) and aim.why == "floors" then
 			if canRoute then resolveFloor(aim,cont) end
 		else aim.floorQuery,aim.floorWait=nil,nil end
@@ -1145,20 +1181,7 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 			elseif a.replan then reason="lost route"
 			elseif a.challenge then reason="compare trips"
 			elseif waiting then
-				if a.at then a.footTry=nil; reason="mapped footing"
-				elseif a.why=="unread" then
-					-- Unread is not unsupported. Load only the tile under the player on service,
-					-- at most once per cell so an unavailable walk part never spins per frame.
-					local tryKey = ("%d:%d:%d"):format(cont, math.floor(north / 32), math.floor(west / 32))
-					if a.footTry ~= tryKey then
-						a.footTry = tryKey
-						background(a,"search",function(_,pace)
-							local x,y,_,c=UnitPosition("player")
-							if not (known(x,y,c) and c==cont and WC.Travel and WC.Travel.Load) then return end
-							while not WC.Travel.Load(c,x,y) do pace() end
-						end,true)
-					end
-				end
+				if a.at then reason="mapped footing" end
 			elseif a.run~=run or a.swim~=swim then reason="speed"
 			elseif not way and a.none and a.x and (north~=a.x or west~=a.y) and (stopped or not a.retryWait) then
 				reason="position"
@@ -1179,10 +1202,7 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 	end
 	if aim.way or aim.none then aim.crossing = nil end
 	local none = aim.none
-	if waiting and none then
-		if aim.at or aim.why == "unread" then none=nil
-		elseif aim.why == "floors" then none="Need your floor" end
-	end
+	if waiting and none then none = not aim.at and aim.why ~= "unread" and footWords(aim.why) or nil end
 	local facing = GetPlayerFacing()
 	local to = aim.way
 	local hx,hy,left,mapK,fallback,kind
@@ -1217,7 +1237,7 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 			if to.line and to.line.from then to.line.from = false end
 			needle.Rest(here and cont==c)
 			crown:SetAlpha(0)
-			local why = aim.why == "nowhere" and WC.Travel.NO_FOOTING or aim.why == "floors" and "Need your floor" or "Finding direction..."
+			local why = footWords(aim.why)
 			if here and aim.steering then missing(aim.steering,to,north,west,cont,why,aim.steering.frames) end
 			-- (a way planned again waits for a fight's end: no background work runs in one)
 			say(why == "Finding direction..." and InCombatLockdown() and "Waiting for combat..." or why)
@@ -1355,7 +1375,7 @@ function WC.Arrow.Observation()
 	local issue
 	if not carried then
 		if a.none and not w and not a.bearing then issue=a.none
-		elseif w and not hand and (shown=="Finding direction..." or shown=="Need your floor" or WC.Travel and shown==WC.Travel.NO_FOOTING) then issue=shown
+		elseif w and not hand and shown==footWords(a.why) then issue=shown
 		elseif a.hadWalk and not w and not a.bearing and not a.crossing then issue="replanning" end
 	end
 	return id,label:GetText(),issue,g and g.blank or 0,
