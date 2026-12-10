@@ -3344,8 +3344,8 @@ local BUTTON_SLICES = { { 0, 28 }, { 28, 132 }, { 132, 160 } }
 function Style.Button(parent)
 	return Style.ButtonLook(WC.ChildFrame("Button", parent, false))
 end
--- Our button's look and manners on any button b (the window's foot's are secure ones, made before
--- the window): Style.Button's. b:SetLabel(text, also): as wide as its word, or as the wider of its
+-- Our button's look and manners on any button b (secure ones too, made before
+-- their window): Style.Button's. b:SetLabel(text, also): as wide as its word, or as the wider of its
 -- word and `also`, a word it changes to (Show heat, Hide heat: "a button can't change
 -- size when the text changes", the player, 2026-12-06).
 function Style.ButtonLook(b)

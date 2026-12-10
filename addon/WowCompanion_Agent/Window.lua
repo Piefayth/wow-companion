@@ -183,21 +183,6 @@ local BAND = 34 -- the band's foot, where the art's rule begins (28 inside the r
 local RULE_FOOT, FOOT = 37, 32
 local RULE_H, MOUSE_FOOT = RULE_FOOT - BAND, 7
 
--- The window's foot, with the keyboard and mouse: what the window offers to
--- press (WindowKeys.lua's foot) hangs below its bottom rim
--- on a drawer of the window's own make (tools/make_foot_art.py, Foot-*): the
--- rim runs on straight across it, the drawer's own rim bends up into it at
--- each side, inside it the header band's dark slate. Shown only while there is
--- something to press. Three pieces, each anchored to the next (placed apart, a
--- pixel column fell between): the joins reach FOOT_SIDE outside the drawer's
--- sides and FOOT_INNER inside them, and each runs from the rim's inner edge
--- (RIM over the window's bottom) to the drawer's foot, FOOT_DEPTH under it.
-local FOOT_ART = [[Interface\AddOns\WowCompanion_Agent\Art\Foot-%s-4]]
-local FOOT_DEPTH, FOOT_SIDE, FOOT_INNER = 44, 9, 11
-local FOOT_H = RIM + FOOT_DEPTH + 0.5 -- the art's height
--- the drawer's right side FOOT_RIGHT in from the window's, its buttons (ours: Style.ButtonLook,
--- 28 tall in a band of 38: 5 clear over and under, the room its glow under the pointer takes) FOOT_MARGIN in from its sides, FOOT_GAP apart
-local FOOT_RIGHT, FOOT_MARGIN, FOOT_GAP = 30, RIM + 8, 10
 -- The tabs (tools/make_tab_art.py), each on a plaque drawn PLAQUE_W wide and
 -- stretched to its tab's width and TAB_GAP, its top PLAQUE_UP above the window's
 -- top; the tab itself spans it but TAB_GAP / 2 at each side. An idle tab is a plaque behind the rim, its head IDLE_HEAD down the
@@ -953,10 +938,9 @@ local function buildLog()
 	-- the window's rim is the template's 500, so the bar showed over our pages and under our band,
 	-- cut in two; the player, 2026-12-05). Whole, it is under the window where they overlap.
 	frame:SetFrameLevel(LEVEL)
-	-- on screen with its tabs, the chosen one standing this far over the top,
-	-- and its foot, hanging this far under the bottom
+	-- on screen with its tabs, the chosen one standing this far over the top
 	frame:SetClampedToScreen(true)
-	frame:SetClampRectInsets(0, 0, RISE, -FOOT_DEPTH)
+	frame:SetClampRectInsets(0, 0, RISE, 0)
 	frame:Hide()
 	WC.Style.NoPortrait(frame)
 	-- our room takes the template's inset's place
@@ -1179,46 +1163,6 @@ end
 
 
 WC.Window = WC.Window or {}
--- The foot under window holding buttons (FootButtons, right to left), or
--- nothing: hidden. Out of combat only (its presses are secure).
-function WC.Window.Foot(window, buttons)
-	local foot = window.foot
-	if not foot then
-		local holder = window.NineSlice or window
-		foot = { pieces = {} }
-		for i, name in ipairs({ "Right", "Run", "Left" }) do
-			local t = WC.Style.Unsnapped(holder:CreateTexture(nil, "OVERLAY"))
-			t:SetTexture(FOOT_ART:format(name))
-			t:SetHeight(FOOT_H)
-			if i == 1 then
-				t:SetPoint("TOPRIGHT", window, "BOTTOMRIGHT", -FOOT_RIGHT + FOOT_SIDE, RIM)
-			else
-				t:SetPoint("TOPRIGHT", foot.pieces[i - 1], "TOPLEFT")
-			end
-			foot.pieces[i] = t
-		end
-		foot.pieces[1]:SetWidth(FOOT_INNER + FOOT_SIDE)
-		foot.pieces[3]:SetWidth(FOOT_SIDE + FOOT_INNER)
-		window.foot = foot
-	end
-	-- laid out again only when what it holds changes
-	local labels = {}
-	for i, b in ipairs(buttons) do labels[i] = tostring(b) .. (b:GetText() or "") end
-	local held = table.concat(labels, "\n")
-	if held == foot.held then return end
-	foot.held = held
-	local x = FOOT_RIGHT + FOOT_MARGIN
-	for i, b in ipairs(buttons) do
-		b:SetFrameLevel((window.NineSlice or window):GetFrameLevel() + 2)
-		b:ClearAllPoints()
-		b:SetPoint("RIGHT", window, "BOTTOMRIGHT", -x, -(FOOT_DEPTH - RIM) / 2)
-		x = x + b:GetWidth() + (i < #buttons and FOOT_GAP or 0)
-	end
-	local inner = x - FOOT_RIGHT + FOOT_MARGIN
-	foot.pieces[2]:SetWidth(math.max(1, inner - 2 * FOOT_INNER))
-	for _, t in ipairs(foot.pieces) do t:SetShown(#buttons > 0) end
-end
-
 WC.Window.buildLog = buildLog
 -- the middle of the foot's slate, for the legend (Jobs.lua)
 WC.Window.FOOT_MID = RIM + FOOT / 2

@@ -201,7 +201,7 @@ function WC.Window.KeyGlyph(parent, key)
 end
 
 -- The button each key clicks on the page in view, the one map the pad's bindings
--- and the foot's buttons are made from: key -> a button's name, or for a d-pad
+-- are made from: key -> a button's name, or for a d-pad
 -- axis { the earlier way's, the later way's } (left, right; up, down)
 local function keyMap(pad)
 	local map = {}

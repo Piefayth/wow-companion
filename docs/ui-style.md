@@ -33,8 +33,7 @@ the same shape, from top to bottom:
   (`Style.Spine`). A well's contents stand `Style.PANEL_PAD` in from each of its edges, never a
   remainder.
 - **Foot and legend.** Under the well is the one legend, which every tab's keys go to
-  (`Style.Legend`, laid by Jobs.lua). With the mouse there is no legend. The Chat tab's foot holds
-  the offered press (Offer.lua), and the drawer under the rim holds mouse buttons (`WC.Window.Foot`).
+  (`Style.Legend`, laid by Jobs.lua). With the mouse there is no legend.
 
 Every tool tab (Counter, Errands) is a `WC.ToolPage` (`addon/WowCompanion/ToolPage.lua`). Its
 mouse half is `ToolMouse.lua`. Look at an existing tab before you add anything:
@@ -222,8 +221,8 @@ Insecure code cannot cast, use, buy, post, send or reload. These are a press of 
   surface lies over the verb's button and acts on the click's release under the same terms.
   Everything that acts passes Core's gate (`WC.Press`, `WC.Pressing`, Engine.lua), so agent code
   can never act in the player's place.
-- **In the chat:** the agent's answer offers a button (`press`), and cross on focused Chat or the
-  foot's named button presses it (`Offer.lua`).
+- **In the chat:** what the agent leaves to press is its panel's (Panel.lua): an `actions` macro,
+  or the Reload UI a reload puts on top, pressed through `WCPanelPress` or the row's secure overlay.
 - Never add a second press path. Never offer a free act as a hold, and never offer a cost as a tap.
 - In a fight, macro presses grey with "Fight" because their text can only be set outside one.
 

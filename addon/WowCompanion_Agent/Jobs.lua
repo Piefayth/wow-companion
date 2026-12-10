@@ -567,7 +567,6 @@ keysUpdate = function()
 			for _, prompt in ipairs(WC.Window.KeyPrompts(window)) do parts[#parts + 1] = prompt end
 		end
 		parts = inOrder(parts)
-		WC.Window.Foot(window, {})
 		if mouse then parts = {} end
 		local legend = window.jobsLegend
 		local meters = window.usageMeters
