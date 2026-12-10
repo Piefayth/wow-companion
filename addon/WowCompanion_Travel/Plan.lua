@@ -5,9 +5,13 @@
 -- one has no at, nor does anything after it. Only docks supported by observed service
 -- for this faction participate; the vehicle path origin is never a boarding surface.
 -- Searches run in background slices and reuse fixed walks across both graphs and replans.
+-- A plan answers legs, with their score (legs.seconds) and the place they end at (legs.goal, its key); legs that begin
+-- with a jump are given, once known, legs.rival: the score of the fastest way to the same place that does not (nil:
+-- none), and legs.rivalTimed when that way holds a timed ride.
 -- A trace, when the caller gives one (a table, and the clock it is timed by: ms), is filled as the plan goes: stages (ms of each:
 -- "bound" the places' lower bounds, "approach" T.Approach, "walks" the walks' searches, "settle" the rest),
--- doing (the stage now), passes (the searches: a second over unmeasured crossings), walks ({ from, to (the
+-- doing (the stage now), passes (the searches: a second over unmeasured crossings, one without
+-- jumps for the rival), walks ({ from, to (the
 -- places' names: start, goal, entrance, near (the approach's point), n<node>, t<transport>.<stop>, j<jump>),
 -- yards (straight), cpu, slices, expanded, seconds or reason, kept (walked by an earlier plan) }) and, while the plan steps
 -- (T.Tracing), the walking maps' reads (Walk.lua: loads, inflates, their ms, decodeMs).
@@ -301,6 +305,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 						elseif elapsed then elapsed = elapsed + (l.seconds or 0) end
 						l.at = elapsed
 					end
+					legs.seconds, legs.goal = t, places[GOAL].key
 					job.legs = legs
 					settled()
 					return true
@@ -333,9 +338,11 @@ function T.Plan(from,to,now,knows,speeds,kept,side,jumps,trace,clock)
 	if trace then trace.stages, trace.walks = trace.stages or {}, trace.walks or {} end
 	clock = trace and clock
 	local tracing = clock and { trace = trace, clock = clock }
-	local function pass(all,gap) return search(from,to,now,knows,speeds,kept,side,all,gap,jumps,trace,clock) end
-	local current = pass(false)
+	local function pass(all,gap,js) return search(from,to,now,knows,speeds,kept,side,all,gap,js,trace,clock) end
+	local all, gap = false, nil -- the pass under way's
+	local current = pass(all, gap, jumps)
 	local job = {scheduled=current.scheduled}
+	local rivalling, scoredAll, scoredGap -- current is the pass without jumps (below); the pass job.legs came from
 	local function step(more)
 		local was = T.Tracing
 		T.Tracing = tracing
@@ -346,18 +353,36 @@ function T.Plan(from,to,now,knows,speeds,kept,side,jumps,trace,clock)
 	end
 	function job.Step(more)
 		if not step(more) then return false end
+		if rivalling then
+			local legs, rival = job.legs, current.legs
+			if rival and rival.goal == legs.goal then
+				legs.rival = rival.seconds
+				for _, l in ipairs(rival) do
+					if l.kind == "ride" and l.at then legs.rivalTimed = true end
+				end
+			end
+			return true
+		end
 		local legs = current.legs
-		if legs then job.legs = legs end
+		if legs then job.legs, scoredAll, scoredGap = legs, all, gap end
 		if current.unmeasured and not current.reason then
 			local last = legs and legs[#legs]
 			if not last or last.kind == "bearing" and not legs[#legs-1].to.closest then
 				local edge = last and legs[#legs-1].to
-				current = pass(true,edge and (edge.x-last.to.x)^2+(edge.y-last.to.y)^2)
+				all, gap = true, edge and (edge.x-last.to.x)^2+(edge.y-last.to.y)^2
+				current = pass(all,gap,jumps)
 				return false
 			end
 		end
 		if not job.legs then
 			job.reason = current.reason or (from.c ~= (D.entrances[to.c] or to).c and "no verified crossing route" or nil)
+			return true
+		end
+		-- a way that begins with a jump: the fastest way to the same place that does not, by the pass it came from (its
+		-- score, rival, against the jump's: the room the player has to move before it may win)
+		if job.legs[1].kind == "jump" then
+			rivalling, current = true, pass(scoredAll,scoredGap,nil)
+			return false
 		end
 		return true
 	end

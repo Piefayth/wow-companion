@@ -6,7 +6,8 @@ and the arrow; where the player stands (T.Locate) on a deck over the ground; and
   1. a cliff (the high ground x > 200, 12 yd over the low): down it one walk (its drop); up it, a walk to the mapped
      edge (the nearest point of the mesh a walk from the start reaches, worked out here over every polygon) and a
      bearing on; no map, no way; a known flight or a measured ride up it; a ride's stop on another map; the walks'
-     cache keyed by their ends; an unknown timetable or an ineligible service. The arrow: the needle at the edge, its
+     cache keyed by their ends; an unknown timetable or an ineligible service; a jump to the aim first while it is the
+     faster, the fastest way without it its rival. The arrow: the needle at the edge, its
      words, then the bearing at the edge, for 100 frames of walking past it planning nothing
   2. footing on a deck over the ground: off the mesh, "no mapped footing here"; an ADT not read yet is read in the
      background (never by a frame), not in a fight; two floors and no height, Harvest asked once and nothing planned
@@ -69,14 +70,22 @@ local T = WC.Travel
 local function place(x, y) return { c = 1, x = x, y = y } end
 local low, high = place(100, 100), place(300, 100)
 local memo, know = {}, false
-function route(a, b)
-    local j = T.Plan(a, b, 42, function() return know end, { run = 7, swim = 4.72 }, memo, "test")
+function route(a, b, jumps)
+    local j = T.Plan(a, b, 42, function() return know end, { run = 7, swim = 4.72 }, memo, "test", jumps)
     local k = 0
     repeat local done = j.Step(function() k = k + 1 return k % 9 ~= 0 end) until done
     return j.legs
 end
 local function walk(l) return #l == 1 and l[1].kind == "walk" end
 assert(walk(route(high, low)), "directed drop")
+-- a jump landing at the aim: its way first while faster than walking there, scored, with the walk's score its rival
+-- (what the arrow lets the player move before comparing again); walking first where that is the faster, no rival
+local hearth = { { name = "Hearthstone", c = 1, x = 180, y = 100, ready = 0, cast = 10 } }
+local walked, jumped = route(low, place(180, 100)), route(low, place(180, 100), hearth)
+assert(walk(walked) and walked.seconds > 10 and jumped[1].kind == "jump" and jumped.seconds == 10 + jumped[2].seconds
+    and jumped.rival == walked.seconds and not jumped.rivalTimed, "a jump's way and its rival")
+local near = route(low, place(130, 100), hearth)
+assert(walk(near) and near.seconds < 10 and near.rival == nil, "walking the faster")
 local up = route(low, high)
 assert(#up == 2 and up[2].kind == "bearing" and not up[2].at and up[1].to.x < 204, "disconnected goal")
 assert(math.abs(up[1].to.x - EDGE_X) < 1e-6 and math.abs(up[1].to.y - EDGE_Y) < 1e-6, "the mapped edge not the nearest reachable point")

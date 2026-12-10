@@ -33,7 +33,7 @@ WC.Travel=LAB_TRAVEL
 function trip()
  PROVIDED.aim(3000,0,0,'lap')
  assert(not socket:IsShown() and not select(3,WC.Arrow.Display()))
- state().way={k=1,ci=1,path={{x=0,y=0}},rest={0},water={0},c=1,walk={}}
+ state().way={k=1,ci=1,walks=1,legs={},path={{x=0,y=0}},rest={0},water={0},c=1,walk={}}
  state().hadWalk=true
 end
 function draw(b,f,dt)
@@ -198,8 +198,8 @@ PROVIDED.release()
 assert(clears == clearsBefore + 1, 'release did not clear minimap route')
 WC.Has, WC.Use, WC.Travel = origHas, origUse, nil
 """)
-# a way with no direction proven yet: "Finding direction..." while the looks can run; in a fight no
-# background work runs, so nothing looks until it ends (it said "Finding direction..." through it, 2026-12-09)
+# a way shown with no direction from where the player stands: its own words (its yards, here none), in a fight and out,
+# never "Finding direction..." over it (planned again every frame, it flashed so: Silithus, 2026-12-10)
 said = L.execute("""
 local words
 for _, m in pairs(Made) do if m.kind == "FontString" then words = words or m end end
@@ -215,8 +215,8 @@ end
 Fight = true
 return table.concat(out, " | ")
 """)
-assert said == "Waiting for combat... | Finding direction...", said
-print("PASS: minimap route stays visible during replan, stays attached (from=true), and advances/paints in combat; no direction yet says why.")
+assert said == "0 yd | 0 yd", said
+print("PASS: minimap route stays visible during replan, stays attached (from=true), and advances/paints in combat; no direction yet keeps the way's words.")
 
 if len(sys.argv)>1:
     with open(sys.argv[1],newline="",encoding="utf-8") as f: rows=list(csv.DictReader(f))
