@@ -484,7 +484,8 @@ local function thingMap(kind, id, requested)
 	return result
 end
 
-WC.Provide("compendium", "Compendium", {\n\tmap = thingMap,
+WC.Provide("compendium", "Compendium", {
+	map = thingMap,
 	thing = function(kind, id)
 		local num = tonumber(id)
 		if kind == "npc" and num then return creatureSummary(num) end
