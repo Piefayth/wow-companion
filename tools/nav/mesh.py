@@ -46,6 +46,7 @@ CELLS = 1024
 CLIMB = math.floor(bake.STEP / CH)  # voxels: Recast keeps whole voxels
 WALK, DROP = 2, 1
 GRID = 32  # cells a side of a locate bucket: 32 x 32 buckets an ADT
+LAND_REACH = bake.MAX_ERR  # cells: a landing off every polygon joins the nearest within this (contour simplification)
 
 
 class Adt:
@@ -269,7 +270,7 @@ def joined(subs, seeds, log=print):
 def landings(M, log):
     """Every drop resolved: rows (takeoff ADT index, polygon, edge, slot, slots, landing ADT index, polygon, x, z):
     the landing's x, z in its ADT's cells (float)."""
-    reach = bake.MAX_ERR
+    reach = LAND_REACH
     out, n = [], 0
     lost = 0
     for k in M.keys:
