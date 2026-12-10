@@ -260,25 +260,31 @@ impl Setup {
     /// into its own file when it changed.
     fn save(&mut self) {
         self.save_client();
-        let read = std::mem::take(&mut self.settings);
-        let mut file = Settings::load();
+        let read = self.settings.clone();
+        let mut changes = Vec::new();
         for (key, value) in self.fields() {
             if value.trim() != read.get(key).unwrap_or_default() {
-                file.set(key, value.trim());
+                changes.push((key, value.trim().to_owned()));
             }
         }
-        *self.report.lock().unwrap() = match file.save() {
-            Ok(path) => {
+        let modified = file_modified();
+        let result = Settings::update(|file| {
+            for (key, value) in changes { file.set(key, &value); }
+            Ok(())
+        });
+        let message = match result {
+            Ok(file) => {
+                for (key, field) in self.fields() {
+                    *field = file.get(key).unwrap_or_default().to_owned();
+                }
                 self.saved = true;
                 self.settings = file;
-                self.file_modified = file_modified();
-                format!("Saved to {}.", path.display())
+                self.file_modified = modified;
+                "Settings saved.".into()
             }
-            Err(err) => {
-                self.settings = read;
-                format!("Could not save: {err}")
-            }
+            Err(err) => format!("Could not save: {err}"),
         };
+        *self.report.lock().unwrap() = message;
     }
 
     /// The file changed outside this window: what it changed is shown as it
@@ -289,7 +295,10 @@ impl Setup {
             return;
         }
         self.file_modified = modified;
-        let file = Settings::load();
+        let file = match Settings::read() {
+            Ok(file) => file,
+            Err(err) => { *self.report.lock().unwrap() = format!("Could not read settings: {err}"); return; }
+        };
         let read = std::mem::replace(&mut self.settings, file.clone());
         let (mic, addons) = (self.mic.clone(), self.addons.clone());
         for (key, value) in self.fields() {

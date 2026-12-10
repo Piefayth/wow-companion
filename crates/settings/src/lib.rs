@@ -1,7 +1,7 @@
 //! This PC's settings: where the game is, which model, pad, buttons and mic.
 //!
 //! One file, `%LOCALAPPDATA%\wow-companion\settings.toml`, written by the setup
-//! window (`wow-companion-setup`) and read by `wow-companion run` and `doctor`.
+//! window and the in-game page through a locked read-modify-replace, and read by `wow-companion run` and `doctor`.
 //! Flat `key = "value"` lines, so it is plain to read and edit by hand; command-line
 //! options still win over it.
 //!
@@ -27,8 +27,9 @@ pub mod changes;
 pub mod platform;
 pub mod stream_model;
 
+use fs2::FileExt;
 use std::{
-    env, fs, io,
+    collections::BTreeMap, env, fs, io,
     path::{Path, PathBuf},
 };
 
@@ -114,7 +115,7 @@ pub const OPTIONS: &[&str] =
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
-    entries: Vec<(String, String)>,
+    entries: BTreeMap<String, String>,
 }
 
 impl Settings {
@@ -122,36 +123,40 @@ impl Settings {
         Some(dir()?.join("settings.toml"))
     }
 
-    /// The saved settings, or empty ones if there are none yet.
-    pub fn load() -> Self {
-        Self::path().and_then(|path| fs::read_to_string(path).ok()).map(|text| Self::parse(&text)).unwrap_or_default()
+    pub fn read() -> io::Result<Self> {
+        Self::read_at(&Self::path().ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))?)
     }
 
-    pub fn parse(text: &str) -> Self {
-        let mut settings = Self::default();
-        for line in text.lines() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            if let Some((key, value)) = line.split_once('=') {
-                let value = value.trim();
-                let value = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(value);
-                settings.set(key.trim(), &value.replace("\\\\", "\\").replace("\\\"", "\""));
-            }
+    fn read_at(path: &Path) -> io::Result<Self> {
+        match fs::read_to_string(path) {
+            Ok(text) => Self::parse(&text),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(err) => Err(err),
         }
-        settings
+    }
+
+    pub fn load() -> Self {
+        Self::read().unwrap_or_else(|err| {
+            eprintln!("could not read settings.toml: {err}");
+            Self::default()
+        })
+    }
+
+    pub fn parse(text: &str) -> io::Result<Self> {
+        toml::from_str(text).map(|entries| Self { entries })
+            .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
     }
 
     pub fn get(&self, key: &str) -> Option<&str> {
-        self.entries.iter().find(|(name, _)| name == key).map(|(_, value)| value.as_str()).filter(|v| !v.is_empty())
+        self.entries.get(key).map(String::as_str).filter(|v| !v.is_empty())
     }
 
     /// Set a key; an empty value removes it.
     pub fn set(&mut self, key: &str, value: &str) {
-        self.entries.retain(|(name, _)| name != key);
-        if !value.is_empty() {
-            self.entries.push((key.to_string(), value.to_string()));
+        if value.is_empty() {
+            self.entries.remove(key);
+        } else {
+            self.entries.insert(key.into(), value.into());
         }
     }
 
@@ -169,20 +174,48 @@ impl Settings {
         keys.extend(extra);
         for key in keys {
             if let Some(value) = self.get(key) {
-                out.push_str(&format!("{key} = \"{}\"\n", value.replace('\\', "\\\\").replace('"', "\\\"")));
+                let key = if key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-') && !key.is_empty() {
+                    key.to_owned()
+                } else {
+                    serde_json::to_string(key).unwrap()
+                };
+                out.push_str(&format!("{key} = {}\n", serde_json::to_string(value).unwrap()));
             }
         }
         out
     }
 
-    pub fn save(&self) -> io::Result<PathBuf> {
-        let path = Self::path().ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))?;
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        fs::write(&path, self.render())?;
-        Ok(path)
+    pub fn update(change: impl FnOnce(&mut Settings) -> io::Result<()>) -> io::Result<Self> {
+        Self::update_at(&made_dir()?.join("settings.toml"), change)
     }
+
+    fn update_at(path: &Path, change: impl FnOnce(&mut Settings) -> io::Result<()>) -> io::Result<Self> {
+        let _lock = lock_file(&path.with_extension("lock"))?;
+        let mut current = Self::read_at(path)?;
+        let before = current.clone();
+        change(&mut current)?;
+        if current != before || !path.try_exists()? {
+            replace_file(path, current.render().as_bytes())?;
+        }
+        Ok(current)
+    }
+}
+
+/// Keep the lock file in place so every process locks the same file object.
+pub(crate) fn lock_file(path: &Path) -> io::Result<fs::File> {
+    let file = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)?;
+    file.lock_exclusive()?;
+    Ok(file)
+}
+
+pub(crate) fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    let part = path.with_extension("part");
+    let mut file = fs::File::create(&part)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(part, path)
 }
 
 #[cfg(test)]
@@ -211,19 +244,42 @@ mod tests {
     }
 
     #[test]
+    fn overlapping_edits_merge_and_a_broken_file_is_preserved() {
+        let dir = env::temp_dir().join(format!("wc-settings-update-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.toml");
+        let start = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            for key in ["mic", "dev_load_main"] {
+                let (path, start) = (&path, &start);
+                scope.spawn(move || {
+                    start.wait();
+                    Settings::update_at(path, |file| { file.set(key, "on"); Ok(()) }).unwrap();
+                });
+            }
+        });
+        let saved = Settings::read_at(&path).unwrap();
+        assert_eq!((saved.get("mic"), saved.get("dev_load_main")), (Some("on"), Some("on")));
+        fs::write(&path, "broken file").unwrap();
+        assert!(Settings::update_at(&path, |_| Ok(())).is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), "broken file");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn round_trips_paths_and_options() {
         let mut settings = Settings::default();
         settings.set("addons", r"S:\World of Warcraft\_forever_\Interface\AddOns");
         settings.set("talk", "9:0x10 PADSOCIAL");
         settings.set("mic", "AirPods \"Max\"");
-        let again = Settings::parse(&settings.render());
+        let again = Settings::parse(&settings.render()).unwrap();
         assert_eq!(again, settings);
         assert_eq!(again.options(), vec!["talk=9:0x10 PADSOCIAL".to_string(), "mic=AirPods \"Max\"".to_string()]);
     }
 
     #[test]
     fn an_empty_value_removes_a_key() {
-        let mut settings = Settings::parse("mic = \"airpods\"\n");
+        let mut settings = Settings::parse("mic = \"airpods\"\n").unwrap();
         settings.set("mic", "");
         assert_eq!(settings.get("mic"), None);
     }

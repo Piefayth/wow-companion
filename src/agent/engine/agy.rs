@@ -567,9 +567,10 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             crate::runs::finished(job);
         }
         // a thinking round with changed appended setup must not poison the conversation's stamp
-        let mut settings = wow_companion_settings::Settings::load();
-        settings.set("dev_load_l2", "on");
-        settings.save().unwrap();
+        wow_companion_settings::Settings::update(|settings| {
+            settings.set("dev_load_l2", "on");
+            Ok(())
+        }).unwrap();
         l2.setup = "SETUP-CHANGED".into();
         let think = l2.start_thinking(220, "<companion>ponder</companion>").unwrap();
         assert_eq!(l2.finish(&think, |_| {}, || false).unwrap().unwrap().say, "hello");

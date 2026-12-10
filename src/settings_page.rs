@@ -295,7 +295,7 @@ mod tests {
         assert_eq!(named(&file, "l2"), "Three");
         assert_eq!(named(&file, "quick"), "Six");
         rename(&mut file, "name_l2", "  Trading \"| \"house\"\n").unwrap();
-        assert_eq!(named(&Settings::parse(&file.render()), "l2"), "Trading house");
+        assert_eq!(named(&Settings::parse(&file.render()).unwrap(), "l2"), "Trading house");
         rename(&mut file, "name_r1", "A name far too long for a tab").unwrap();
         assert_eq!(named(&file, "r1"), "A name far too l");
         assert!(rename(&mut file, "name_main", "trading HOUSE").is_err(), "another's name");
@@ -315,7 +315,7 @@ mod tests {
             let key = format!("dev_load_{}", voice::Slot::named(slot.key()));
             assert!(!dev_load(&file, slot.key()));
             set_conversation(&mut file, &key, "on").unwrap();
-            let saved = Settings::parse(&file.render());
+            let saved = Settings::parse(&file.render()).unwrap();
             for other in voice::Slot::CONVERSATIONS {
                 assert_eq!(dev_load(&saved, other.key()), slot == other);
             }
@@ -356,15 +356,13 @@ fn set_conversation(file: &mut Settings, key: &str, value: &str) -> Result<(), S
 pub(crate) fn set(key: &str, value: &str, engine_label: fn(&str) -> Option<&'static str>) -> Option<Msg> {
     let value = value.trim();
     if key.starts_with("name_") || key.starts_with("dev_load_") {
-        let mut file = Settings::load();
-        let saved = set_conversation(&mut file, key, value)
-            .and_then(|()| file.save().map_err(|err| format!("The settings file could not be written: {err}")));
+        let saved = Settings::update(|file| set_conversation(file, key, value).map_err(std::io::Error::other));
         return Some(match saved {
             Ok(_) => {
                 println!("  settings page: {key} = {value:?}");
                 current(engine_label)
             }
-            Err(why) => refuse("set", key, &why, engine_label),
+            Err(why) => refuse("set", key, &why.to_string(), engine_label),
         });
     }
     let running = now();
@@ -389,11 +387,8 @@ pub(crate) fn set(key: &str, value: &str, engine_label: fn(&str) -> Option<&'sta
 /// Write `key = value` and hand it to the voice loop, unless it already runs
 /// with it. The loop's taking it sends `status` again (heartbeat.rs).
 fn apply(key: &str, value: &str, running: Option<&str>) -> Result<(), String> {
-    let mut file = Settings::load();
-    if file.get(key) != Some(value) {
-        file.set(key, value);
-        file.save().map_err(|err| format!("The settings file could not be written: {err}"))?;
-    }
+    Settings::update(|file| { file.set(key, value); Ok(()) })
+        .map_err(|err| format!("The settings file could not be written: {err}"))?;
     if running == Some(value) {
         return Ok(());
     }
