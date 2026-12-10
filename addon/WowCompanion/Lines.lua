@@ -21,7 +21,6 @@ local LINE_PARTS = { "left", "right", "sum", "bar", "wash", "stripe", "mark", "v
 local function makeParts(parent)
 	local f = { left = S.Font(parent, S.FONT.row), right = S.Font(parent, S.FONT.row) }
 	f.left:SetJustifyH("LEFT")
-	f.right:SetJustifyH("RIGHT")
 	f.bar = parent:CreateTexture(nil, "BACKGROUND", nil, 3)
 	f.bar:SetColorTexture(1, 1, 1, 1)
 	f.wash = parent:CreateTexture(nil, "BACKGROUND", nil, 2)
@@ -159,6 +158,8 @@ function WC.Lines(parent)
 				pool[i] = f
 			end
 			hideParts(f)
+			f.right:SetWidth(0)
+			f.right:SetJustifyH("RIGHT")
 			local kind = l.kind
 			local h
 			if kind == "head" then
@@ -221,10 +222,12 @@ function WC.Lines(parent)
 				f.right:SetText(l.count or l.value or "")
 				local rw = l.count and (x0 + block - lead - priceW - 2)
 					or (l.value and l.value ~= "") and (f.right:GetStringWidth() + 14) or 0
+				local room = math.max(1, x0 + block - pad - lead)
+				local stacked = not tabled and not l.count and rw > 0 and wide(l.text) + rw > room
 				f.left:ClearAllPoints()
 				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", lead, y)
-				f.left:SetWidth(math.max(40, (l.cells and (l.text or "") ~= "") and (nameEnd - lead)
-					or ((rw > 0 and block or block) - (lead - x0) - rw - pad)))
+				f.left:SetWidth(math.max(1, (l.cells and (l.text or "") ~= "") and (nameEnd - lead)
+					or (stacked and room or room - rw)))
 				local wraps = l.wrap ~= false and (not cols or l.wrap == true)
 				f.left:SetWordWrap(wraps)
 				f.left:SetMaxLines(wraps and 0 or 1)
@@ -247,6 +250,14 @@ function WC.Lines(parent)
 					end
 				end
 				h = math.max(l.icon and 20 or 16, f.left:GetStringHeight())
+				if stacked then
+					f.right:ClearAllPoints()
+					f.right:SetPoint("TOPLEFT", parent, "TOPLEFT", lead, y - h)
+					f.right:SetJustifyH("LEFT")
+					f.right:SetWidth(room)
+					f.right:SetWordWrap(true)
+					h = h + f.right:GetStringHeight()
+				end
 				if type(l.progress) == "number" then
 					if not f.meter then
 						local host = WC.ChildFrame("Frame", parent, true)

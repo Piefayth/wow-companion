@@ -1,7 +1,4 @@
--- Live game-API value evaluator (WC.LiveValue): reads counts, gold, currencies, cooldowns,
--- auras, quests, skills, XP, reputation, distances, zone, prices, scan age, countdowns, equipped
--- slots and errands directly from WoW APIs and Core capabilities. Never invents numbers; unknown
--- values return "…" or "".
+-- Live panel readings from the client and installed capabilities.
 local S = WC.Style
 
 WC.LiveValue = WC.LiveValue or {}
@@ -247,15 +244,17 @@ function LV.Read(spec)
 
 	if kind == "price" then
 		local iid = tonumber(id)
-		local price = iid and WC.Has and WC.Has("price", "auction") and WC.Use("price").auction(iid)
-		return { label = itemLabel(iid, label), value = price and S.Money(price) or "…",
+		local mk = iid and WC.Has("market", "item") and WC.Use("market")
+		local item = mk and mk.item(iid, spec.house)
+		return { label = itemLabel(iid, label),
+			value = item and item.floor and S.Money(item.floor) or (item and item.taken and "No listings" or "No scan"),
 			icon = itemIcon(iid) }
 	end
 
 	if kind == "scan_age" then
 		local mk = WC.Has and WC.Has("market", "scanAge") and WC.Use("market")
 		local age = mk and mk.scanAge and mk.scanAge(spec.house)
-		return { label = label or "Last scan", value = age and S.Ago(age) or "…" }
+		return { label = label or "Last scan", value = age and S.Ago(age) or "No scan" }
 	end
 
 	if kind == "countdown" then

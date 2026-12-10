@@ -3181,12 +3181,10 @@ function M.questSections(q)
 	end
 	section("Quest", rows, "")
 	local gives, takes = {}, {}
-	for _, t in ipairs({ bs.book.npcs, bs.book.objects }) do
-		for _, e in pairs(t) do
-			local here = pmap and e.maps[pmap]
-			if e.offers[q] then gives[#gives + 1] = M.thingRow(e, here and pmap or nil, here and true or false, px, py) end
-			if e.handins[q] or B.Takes(e, q) then takes[#takes + 1] = M.thingRow(e, here and pmap or nil, here and true or false, px, py) end
-		end
+	for _, e in ipairs(FX.byQuest[q] or {}) do
+		local here = pmap and e.maps[pmap]
+		if e.offers[q] then gives[#gives + 1] = M.thingRow(e, here and pmap or nil, here and true or false, px, py) end
+		if B.Takes(e, q) then takes[#takes + 1] = M.thingRow(e, here and pmap or nil, here and true or false, px, py) end
 	end
 	table.sort(gives, byDistance)
 	table.sort(takes, byDistance)

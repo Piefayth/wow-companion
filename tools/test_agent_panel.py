@@ -159,7 +159,7 @@ local CAPS = {
 	},
 	market = {
 		house = function() return "Horde" end,
-		scanAge = function() return 900 end,
+		scanAge = function() return NOW - 900 end,
 		item = function(id)
 			if id == 8170 then
 				return { house = "Horde", taken = NOW - 900, floor = 1464, normal = 1653, sold = 1695,

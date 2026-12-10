@@ -1239,27 +1239,26 @@ end
 -- The same entries by the items they sell, teach or gave (an item's page's ways to get it walked every
 -- vendor's and trainer's rows of the book, 15 ms of each push into an item's page, 2026-12-09): an
 -- item's list holds every entry that ever named it, its readers ask the entry's own rows.
-FX.byMap, FX.byItem, FX.filed = {}, {}, {}
+FX.byMap, FX.byItem, FX.byQuest, FX.filed = {}, {}, {}, {}
 local function add(list, e)
 	if list[e] then return end
 	list[#list + 1], list[e] = e, true
 end
-local function fileItem(id, e)
-	local of = FX.byItem[id]
-	if not of then of = {} FX.byItem[id] = of end
+local function fileUnder(index, id, e)
+	local of = index[id]
+	if not of then of = {} index[id] = of end
 	add(of, e)
 end
 function FX.file(e)
 	FX.sourceRevision = (FX.sourceRevision or 0) + 1
 	add(FX.filed, e)
-	for m in pairs(e.maps) do
-		local on = FX.byMap[m]
-		if not on then on = {} FX.byMap[m] = on end
-		add(on, e)
+	for m in pairs(e.maps) do fileUnder(FX.byMap, m, e) end
+	for _, w in ipairs(e.vendor and e.vendor.rows or {}) do if w.item then fileUnder(FX.byItem, w.item, e) end end
+	for _, w in ipairs(e.trainer and e.trainer.rows or {}) do if w.item then fileUnder(FX.byItem, w.item, e) end end
+	for id in pairs(e.gave or {}) do fileUnder(FX.byItem, id, e) end
+	for _, quests in pairs({ e.offers, e.handins, e.claims and e.claims.offers, e.claims and e.claims.takes }) do
+		for id in pairs(quests) do fileUnder(FX.byQuest, id, e) end
 	end
-	for _, w in ipairs(e.vendor and e.vendor.rows or {}) do if w.item then fileItem(w.item, e) end end
-	for _, w in ipairs(e.trainer and e.trainer.rows or {}) do if w.item then fileItem(w.item, e) end end
-	for id in pairs(e.gave or {}) do fileItem(id, e) end
 	FX.recount(e)
 end
 
@@ -1396,7 +1395,7 @@ end
 -- entry first): a part waited on, so written first (Checklist.lua).
 C.Kept("book", function() return book end, function(b)
 	book, bs.book = b, b
-	FX.ans, FX.nearestMemo, FX.byMap, FX.byItem, FX.filed = {}, nil, {}, {}, {}
+	FX.ans, FX.nearestMemo, FX.byMap, FX.byItem, FX.byQuest, FX.filed = {}, nil, {}, {}, {}, {}
 	zc.n, zc.marks, zc.none, zc.of, zc.due, zc.di, zc.unsure, FX.zonesCaught = {}, {}, 0, {}, {}, 0, {}, false
 end, true)
 -- The places solved, kept too (the player, 2026-12-09: Nearby once worked right off a reload, from a

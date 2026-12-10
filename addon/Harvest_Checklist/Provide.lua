@@ -405,27 +405,22 @@ local function objectSummary(id)
 end
 
 local function questSummary(id)
-	local b = book()
 	local givers, turnins, spots = {}, {}, {}
-	local seenG, seenT = {}, {}
-	for _, t in ipairs({ b and b.npcs or {}, b and b.objects or {} }) do
-		for _, e in pairs(t) do
-			local eid = e.npc or e.object
-			local ekind = e.npc and "npc" or "object"
-			local offers = (e.offers and e.offers[id]) or (e.claims and e.claims.offers and e.claims.offers[id])
-			local takes = B.Takes(e, id) or (e.claims and e.claims.takes and e.claims.takes[id])
-			if offers and not seenG[ekind .. ":" .. eid] then
-				seenG[ekind .. ":" .. eid] = true
-				local sp = spotsOf(e)
-				givers[#givers + 1] = { kind = ekind, id = eid, name = nameOf(e), spot = sp[1], unseen = e.unseen == true }
-				if sp[1] then spots[#spots + 1] = { map = sp[1].map, x = sp[1].x, y = sp[1].y, name = nameOf(e), kind = ekind, id = eid, role = "Starts" } end
+	for _, e in ipairs(C.BookFind.byQuest[id] or {}) do
+		local claims = e.claims or {}
+		local gives = e.offers[id] or (claims.offers and claims.offers[id])
+		local takes = B.Takes(e, id) or (claims.takes and claims.takes[id])
+		if gives or takes then
+			local spot = spotsOf(e)[1]
+			local entry = { kind = e.npc and "npc" or "object", id = e.npc or e.object,
+				name = nameOf(e), spot = spot, unseen = e.unseen == true }
+			local function add(list, role)
+				list[#list + 1] = entry
+				if spot then spots[#spots + 1] = { map = spot.map, x = spot.x, y = spot.y,
+					name = entry.name, kind = entry.kind, id = entry.id, role = role } end
 			end
-			if takes and not seenT[ekind .. ":" .. eid] then
-				seenT[ekind .. ":" .. eid] = true
-				local sp = spotsOf(e)
-				turnins[#turnins + 1] = { kind = ekind, id = eid, name = nameOf(e), spot = sp[1], unseen = e.unseen == true }
-				if sp[1] then spots[#spots + 1] = { map = sp[1].map, x = sp[1].x, y = sp[1].y, name = nameOf(e), kind = ekind, id = eid, role = "Ends" } end
-			end
+			if gives then add(givers, "Starts") end
+			if takes then add(turnins, "Ends") end
 		end
 	end
 	return {
@@ -436,14 +431,11 @@ local function questSummary(id)
 end
 
 local function zoneSummary(mapID)
-	local b = book()
 	local count, seenCount = 0, 0
-	for _, t in ipairs({ b and b.npcs or {}, b and b.objects or {} }) do
-		for _, e in pairs(t) do
-			if e.maps and e.maps[mapID] then
-				count = count + 1
-				if not e.unseen then seenCount = seenCount + 1 end
-			end
+	for _, e in ipairs(C.BookFind.byMap[mapID] or {}) do
+		if e.maps[mapID] then
+			count = count + 1
+			if not e.unseen then seenCount = seenCount + 1 end
 		end
 	end
 	local walked = C.WalkedShare and C.WalkedShare(mapID) or nil
