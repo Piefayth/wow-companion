@@ -8,8 +8,9 @@
 --
 -- A module may ask for its table as its file runs, before this addon's saved variables are
 -- read (its ADDON_LOADED): the table it got is kept, and what was saved is put into it then.
-local asked = {} -- name -> the table handed out before the save was read
-local ready = false
+local K = WC.Kept("Agent/ModuleSaves") -- kept across this file's second run (Startup.lua's WC.Kept)
+K.asked = K.asked or {} -- name -> the table handed out before the save was read
+K.ready = K.ready or false
 
 local function fill(db, defaults)
 	for k, v in pairs(defaults or {}) do
@@ -19,9 +20,9 @@ local function fill(db, defaults)
 end
 
 function WC.Settings(name, defaults)
-	if not ready then
-		asked[name] = asked[name] or {}
-		return fill(asked[name], defaults)
+	if not K.ready then
+		K.asked[name] = K.asked[name] or {}
+		return fill(K.asked[name], defaults)
 	end
 	local db = WowCompanionModulesDB[name] or {}
 	WowCompanionModulesDB[name] = db
@@ -45,9 +46,11 @@ local function shrink()
 end
 WC.Saved("WowCompanion_Agent", "WowCompanionModulesDB", shrink)
 
-local loader = CreateFrame("Frame")
-loader:RegisterEvent("ADDON_LOADED")
-loader:SetScript("OnEvent", function(self, _, addon)
+if not K.loader then
+	K.loader = CreateFrame("Frame")
+	K.loader:RegisterEvent("ADDON_LOADED")
+end
+K.loader:SetScript("OnEvent", function(self, _, addon)
 	if addon ~= "WowCompanion_Agent" then return end
 	self:UnregisterEvent("ADDON_LOADED")
 	-- once: what Core's save held for the modules (via WC.LegacyMods) copied here, marked
@@ -67,10 +70,10 @@ loader:SetScript("OnEvent", function(self, _, addon)
 		end
 		WowCompanionModulesDB._moved = true
 	end
-	for name, db in pairs(asked) do
+	for name, db in pairs(K.asked) do
 		for k, v in pairs(WowCompanionModulesDB[name] or {}) do db[k] = v end
 		WowCompanionModulesDB[name] = db
 	end
-	asked = nil
-	ready = true
+	K.asked = nil
+	K.ready = true
 end)

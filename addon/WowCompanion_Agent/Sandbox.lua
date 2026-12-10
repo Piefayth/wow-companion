@@ -1,3 +1,4 @@
+-- dev-load: never (the sandbox: agent code's one environment and its refusals, two of them would run apart)
 -- WowCompanion_Agent: agent code (the `lua` and `module` steps) and the blocked-action
 -- notices. Its CreateFrame makes plain widget types only (secure templates on them allowed:
 -- modules made at login build secure handler frames): Blizzard's own frame types, its
