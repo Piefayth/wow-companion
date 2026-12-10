@@ -6,7 +6,7 @@ import luagame
 
 src = (Path(__file__).resolve().parents[1]/"addon/WowCompanion_Agent/Window.lua").read_text()
 start = src.index("frame.usageMeters = meters")
-chunk = src[src.index("local bars = {}", start):src.index("-- The transcript sits", start)]
+chunk = src[src.index("local bars = {}", start):src.index("-- The foot: the header band turned over", start)]
 lua = luagame.runtime(unpack_returned_tuples=False)
 lua.execute("""
 local function noop() end

@@ -25,9 +25,9 @@ for _,b in ipairs({u.chartHouse,u.chartRange}) do
 end
 ent.place.house,ent.range="Alliance",4
 u.shift:SetSize(270,160); u.lay()
-assert(u.chart:GetWidth()==258 and u.preview:IsShown() and u.chartHouse:IsVisible())
+assert(u.chart:GetWidth()==250 and u.preview:IsShown() and u.chartHouse:IsVisible())
 assert(not u.chartRange:IsVisible() and u.chartHouse.testLabel=="Filters")
-assert(u.chartHouse:GetWidth()+32<=258)
+assert(u.chartHouse:GetWidth()+32<=250)
 local choices
 MenuUtil = {CreateContextMenu=function(button,build)
     choices={}
