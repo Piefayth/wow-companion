@@ -7,16 +7,17 @@
         asked), and prints what they weigh; --measure prints what they would weigh and writes nothing. Each
         addon needs WowCompanion_Travel and is in the WowCompanion group.
 
-    tile_bytes(v, P, water, base, drops, comps, nei) -> an ADT's bytes before compression; read back whole by unpack_tile here, and in
-    game by Walk.lua alone (tools/test_walkmaps.py holds each to what was packed)
+    pack(M, K) -> the strings, with K landmarks' labels (bound.labels, MARKS unless given)
+    tile_bytes(v, P, water, base, drops, comps, nei, regs, seams, groups, K) -> an ADT's bytes before compression;
+    read back whole by unpack_tile(b, K) here, and in game by Walk.lua alone (tools/test_walkmaps.py holds each to
+    what was packed)
 
 An ADT's bytes (little endian; "planes": a field of n values w bytes wide written as its w byte planes, low first,
 which zlib does well on). Vertices are ordered along a Morton curve of (vx, vz), each polygon begins at its least
 vertex (its winding kept), polygons ordered by that vertex, then by their others: nearby things have nearby numbers.
-    nv, np    uint16 each: vertices, polygons
-    nd        uint32: drops
-    nc        uint16: components
+    nv, np, nc, nj, ns, ng  uint16 each: vertices, polygons, components, joins, seam rows, drop groups
     base      int32: the ADT's base height, voxels (bake.CH): a vertex is (base + vy) * CH yards high
+    nd        3 x uint32: the drops of each list (below)
     verts     vx, vz, vy (mesh.py's frame), each n x uint16 as planes, each the difference from the vertex before
               (mod 65536; the first from 0)
     kinds     np x uint8: the vertex count less 3 (bits 0-1), 4 when the polygon is water swum
@@ -24,21 +25,31 @@ vertex (its winding kept), polygons ordered by that vertex, then by their others
     others    the polygons' other vertices in order, each as uint16 planes, the difference from its own first
     comp      np x uint16 as planes: the polygon's component, an index into
     comps     nc x uint32 as planes: the map's component numbers
-    drops     sorted by takeoff polygon, edge, slot: the takeoff polygon (nd x uint16 as planes, the difference from
-              the drop before's), edge (uint8: from the polygon's vertex `edge` to the next), slot (uint8: the takeoff
-              is the middle of piece `slot` of the edge cut into ceil(its length in cells * 2 / SPACING cells)
-              pieces of equal length), the landing cell's offset from the takeoff's cell (int16 as planes along vx, then
-              along vz; the cells floor() of the takeoff point), the landing's polygon in the ADT holding that cell
-              (uint16 as planes). The landing point is the middle of that cell.
+    regions   np x uint16 as planes: the polygon's region in the ADT (bound.regions)
+    drops     three lists, each sorted by takeoff polygon, edge, slot: those landing in the takeoff's region, in another
+              region of the ADT, in another ADT; each the takeoff polygon (uint16 as planes, the difference from the
+              drop before's in its list), edge (uint8: from the polygon's vertex `edge` to the next), slot (uint8: the
+              takeoff is the middle of piece `slot` of the edge cut into ceil(its length in cells * 2 / SPACING
+              cells) pieces of equal length), the landing cell's offset from the takeoff's cell (int16 as planes along
+              vx, then along vz; the cells floor() of the takeoff point), the landing's polygon in the ADT holding
+              that cell (uint16 as planes). The landing point is the middle of that cell.
     joins     the edges mesh.py's nei (Recast's and the weld's) joins otherwise than the shared-vertex rule (paired():
-              edge a -> c of a polygon is across the first edge c -> a by polygon and edge): k rows, k from the bytes
-              left (6 a row), as planes: polygon (uint16), edge (uint8), the polygon across + 1 (uint16, 0 none),
-              its edge (uint8)
-So the neighbours are mesh.py's exactly: Walk.lua applies the rule, then the rows. The seams to the next ADTs (mesh.py's
-rule) and where a point is (which polygons hold it) are not packed: Walk.lua finds them when it reads an ADT.
+              edge a -> c of a polygon is across the first edge c -> a by polygon and edge): as planes, polygon
+              (uint16), edge (uint8), the polygon across + 1 (uint16, 0 none), its edge (uint8)
+    seams     the seams over the ADT's borders as this side has them (mesh.py's seam(), packed on both sides), sorted
+              by border, first column, polygon: border (uint8: 1 vx = 0, 2 vx = 1024, 3 vz = 0, 4 vz = 1024),
+              polygon (uint16 planes), edge (uint8), the overlap's first column (uint16 planes) and its columns
+              (uint8), the polygon across (uint16 planes); then each landmark's labels of the rows' crossing points
+              (bound.crossings of each row, in order), uint16 planes, each the difference from the one before
+    groups    the drops into other ADTs by takeoff polygon, edge and landing polygon (bound.py's drop groups), sorted:
+              polygon (uint16 planes, the difference from the row before's), edge (uint8), the landing ADT (uint8:
+              (its tx - this tx + 1) * 3 + its ty - this ty + 1), the landing polygon (uint16 planes), the group's arc
+              (uint8, yards); then each landmark's labels of the landing polygons, as the seams' labels
+So the neighbours are mesh.py's exactly: Walk.lua applies the rule, then the rows. Where a point is (which polygons hold
+it) is not packed: Walk.lua finds it when it locates a place on an ADT.
 The map's part: reach (a byte a component: 2 walked to from a fixed place, 1 by a drop only, 0 not), drops (pairs
 of uint32 as planes: a component a drop leaves, the one it lands in) and parts (a byte an ADT, 64 x ty + tx, its
-part, 0 none), each zlib then base64. Strings are zlib (C_EncodingUtil.DecompressString's) in base64
+part, 0 none), each zlib then base64, and marks (the landmarks the labels are of, K). Strings are zlib (C_EncodingUtil.DecompressString's) in base64
 (DecodeBase64's).
 """
 import base64

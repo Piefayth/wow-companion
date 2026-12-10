@@ -9,11 +9,12 @@
 -- The mesh. An ADT (tx, ty; key ty * 64 + tx; its least corner x0 = (31 - ty) * TILE, y0 = (31 - tx) * TILE) is
 -- 1024 cells of CS (0.52 yd) a side: convex polygons, each ground or water swum, over vertices (vx, vz cells
 -- along world y and x from the least corner; a height in voxels of CH). Two polygons of an ADT are joined across
--- an edge they share; across an ADT's border by a seam (pack.py's rule, the same as tools/nav/mesh.py's); a drop
+-- an edge they share; across an ADT's border by a seam (mesh.py's rule, packed on both sides); a drop
 -- leads one way from a ground polygon's open edge to the polygon it lands on. Polygons joined by edges and seams
 -- are a component; the map's part says which components a walk from a fixed place (the client's flight and
 -- transport nodes) gets to, and which a drop leads to from which.
---   T.Maps                 { [inst] = { reach, drops, parts, tiles } }: what the maps' addons fill
+--   T.Maps                 { [inst] = { reach, drops, parts, marks (the bound's landmarks), tiles } }: what the maps'
+--                          addons fill
 --   T.Game                 the game as the reader asks it: AddOnExists(name), LoadAddOn(name), Inflate(s)
 --                          (the bytes a string of zlib in base64 holds, nil when it does not), Fight();
 --                          tools/test_walkmaps.py stands in for it
@@ -59,7 +60,8 @@
 --     every CROSS yards, at the middles of its equal pieces; a drop's takeoff and landing are points too. From a
 --     point, every point of each polygon it is in costs the straight line (inside: polygons are convex) over the
 --     polygon's speed (run on ground, swim on water); a takeoff leads only to its landing, run over the flat. The
---     estimate is the straight line at the faster speed: consistent, so the goal's first pop is the fastest way over
+--     estimate is the bound (below, at "The bound": the landmarks' labels through the exits of a point's region, and
+--     the straight line), in yards over the faster speed: consistent, so the goal's first pop is the fastest way over
 --     that graph (job.searched its seconds, job.expanded the points expanded; the least f open is no bound on the
 --     straightened way's seconds, so the planner bounds a walk by its straight line alone).
 --     The way found is straightened: cut at its fixed points (the places, each takeoff and landing, each portal
@@ -68,8 +70,8 @@
 --     again, until nothing moves by MOVED yards or ROUNDS rounds. Its seconds are each leg's flat length over its
 --     stretch's speed, a drop's leg run: never more than the search's.
 --     Between two askings of more() a walk does one unit of work at most: a load, an ADT's string inflated, a slice
---     of its decoding (DECODE items), a seam stitched, 64 of the map's component drops, 64 relaxations of a point's
---     expansion, a slice of the straightening.
+--     of its decoding (DECODE items), 64 of the map's component drops, 64 relaxations of a point's expansion, 64 of a
+--     region's exits valued, a slice of the straightening.
 --   T.Locate(c, x, y, z, was)  the polygon a body at world point x, y stands on, among ADTs read already (never a
 --                          load: a frame's read): was (a place T.Locate gave) kept while it holds the point, or
 --                          left for a polygon across one of its portals that does; else of those holding it, with z
@@ -80,7 +82,7 @@
 --                          loads): true when read, or none, or it cannot be; false to ask again
 --   T.Steer(walk, at, x, y, from)  the arrow's aim along a walk's corridor from world point x, y on place at
 --                          (T.Locate's): its header, at the function
---   T.Mesh                 the reader's own (an ADT read, its seams stitched), for tools/test_walkmaps.py
+--   T.Mesh                 the reader's own (an ADT read, a polygon's neighbours and drops), for tools/test_walkmaps.py
 --   T.CELL, T.CELLS        the Compendium's cell (4.17 yd) and an ADT's cells a side (128)
 local T = WC.Travel
 local byte = string.byte
@@ -1222,7 +1224,7 @@ local function boxbox(a0, b0, a1, b1, x0, y0, x1, y1)
 	local dy = y0 > b1 and y0 - b1 or (b0 > y1 and b0 - y1 or 0)
 	return sqrt(dx * dx + dy * dy)
 end
--- the landmarks' bound from labels lab at base (+ 1 .. K)
+-- the landmarks' bound from labels lab at base (+ 1 .. the walk's K)
 local function piLab(W, lab, base)
 	local v, cp = 0, W.cp
 	for i = 1, W.K do
@@ -1252,7 +1254,7 @@ local function valued(W, A, r)
 	if not per then per = {} W.rx[A.id] = per end
 	local got = per[r]
 	if got then return got end
-	local list, K = A.exits[r] or NONE, W.K
+	local list, K = A.exits[r] or NONE, A.K
 	local vals, idx = {}, {}
 	for i = 1, #list, 6 do
 		local kind, ref = list[i + 4], list[i + 5]
@@ -1301,7 +1303,8 @@ local function estimate(W, n, row, o, get)
 	if kind == GOAL then return 0 end
 	local aux = row[o + AUX]
 	if kind == PORTAL and type(aux) == "table" then
-		v = piLab(W, W.adtOf(aux.a).slab, row[o + LB] * W.K)
+		local S = W.adtOf(aux.a)
+		v = piLab(W, S.slab, row[o + LB] * S.K)
 	else
 		local A = get(row[o + A1])
 		if not A then return h end
@@ -1681,7 +1684,7 @@ local function stepWalk(W, J)
 				local list = A.exits[r] or NONE
 				for m = 1, #list, 6 do
 					local kind, ref, L = list[m + 4], list[m + 5], nil
-					if kind == 1 then L = A.slab[ref * W.K + i] elseif kind == 2 then L = A.glab[ref.lab * W.K + i] end
+					if kind == 1 then L = A.slab[ref * A.K + i] elseif kind == 2 then L = A.glab[ref.lab * A.K + i] end
 					if L and L ~= UNREACHED then
 						if kind == 2 then L = L + ref.w end
 						for _, gp in ipairs(gps) do
