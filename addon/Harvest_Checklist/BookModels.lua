@@ -72,6 +72,16 @@ M.askedItems = bs.askedItems
 -- whether the book's things are all known: the journal read and other players' records applied (a list,
 -- a count or a section of the book's says nothing it would take back before then)
 function M.known() return C.Ready() and FX.claimsDone end
+-- a boss encounter's name: the packs', else the client's (Encounters.lua), else its bosses' (round
+-- R1's compare said "Encounter 236"), else its ID; every page that names one asks here
+function M.encounterName(id)
+	local enc = C.Claims.Encounter(id)
+	local name = enc and enc.name or C.Encounters[id]
+	if name then return name end
+	local said = {}
+	for _, npc in ipairs(enc and enc.bosses or {}) do said[#said + 1] = C.NpcLabel(npc) end
+	return #said > 0 and table.concat(said, ", ") or ("Encounter " .. id)
+end
 function M.standingWith(npc)
 	local e = npc and bs.book.npcs[npc]
 	return e and B.ReactionOf(e, me()) or nil
@@ -2618,7 +2628,7 @@ function M.sections(e)
 		table.sort(ds)
 		if #ds > 0 then rows[#rows + 1] = { key = "enc:difficulty", name = "Difficulty", right = table.concat(ds, ", ") } end
 		if f.size then rows[#rows + 1] = { key = "enc:size", name = "Group", right = tostring(f.size) } end
-		section((C.Encounters or {})[id] or "Encounter", nil, rows)
+		section(M.encounterName(id), nil, rows)
 	end
 	if e.npc then
 		local encRows = {}
@@ -2626,7 +2636,7 @@ function M.sections(e)
 			local enc = C.Claims.Encounter(eid)
 			if enc then
 				local inst = enc.map and C.Claims.Instance(enc.map)
-				local ename = enc.name or (C.Encounters or {})[eid] or ("Encounter " .. eid)
+				local ename = M.encounterName(eid)
 				local right = join({ inst and inst.name or nil, ("%d/%d kills"):format(enc.kills, enc.pulls) }, "  ")
 				encRows[#encRows + 1] = { key = "cenc:" .. eid, name = ename, right = right, atlas = ATLAS.creature,
 					go = P.thing("encounter:" .. eid) }
@@ -3199,7 +3209,7 @@ function M.claimItemSections(id, thingRow, pace)
 				if it.item == id and total > 0 then
 					if rl.build then builds[rl.build] = true end
 					local enc = C.Claims.Encounter(rl.encounter)
-					local ename = (enc and enc.name) or (C.Encounters or {})[rl.encounter] or ("Encounter " .. rl.encounter)
+					local ename = M.encounterName(rl.encounter)
 					local inst = enc and enc.map and C.Claims.Instance(enc.map)
 					local th = M.thresholdName(rl.threshold)
 					local row = { key = "croll:" .. rkey, name = ename, right = "", atlas = ATLAS.creature,
@@ -4140,7 +4150,7 @@ function M.instanceSections(mapId)
 		local rows = {}
 		for _, eid in ipairs(comp) do
 			local enc = C.Claims.Encounter(eid)
-			local ename = (enc and enc.name) or (C.Encounters or {})[eid] or ("Encounter " .. eid)
+			local ename = M.encounterName(eid)
 			local right = enc and ("%d/%d kills, %s"):format(enc.kills, enc.pulls, plural(enc.runs, "run", "runs")) or ""
 			rows[#rows + 1] = { key = "inst:enc:" .. eid, name = ename, right = right, atlas = ATLAS.creature,
 				go = P.thing("encounter:" .. eid) }
@@ -4209,8 +4219,7 @@ function M.encounterSections(encId)
 			table.sort(sorted, function(a, b) return a.runs > b.runs or (a.runs == b.runs and a.encounter < b.encounter) end)
 			local srows = {}
 			for _, sr in ipairs(sorted) do
-				local other = C.Claims.Encounter(sr.encounter)
-				local oname = (other and other.name) or (C.Encounters or {})[sr.encounter] or ("Encounter " .. sr.encounter)
+				local oname = M.encounterName(sr.encounter)
 				srows[#srows + 1] = { key = "enc:same:" .. sr.encounter, name = oname,
 					right = ("%d of %d runs"):format(sr.runs, enc.runs), atlas = ATLAS.creature,
 					go = P.thing("encounter:" .. sr.encounter) }
@@ -4327,8 +4336,7 @@ function M.thingName(key)
 		return (inst and inst.name) or ("Instance " .. id)
 	end
 	if side == "encounter" then
-		local enc = C.Claims.Encounter(id)
-		return (enc and enc.name) or (C.Encounters or {})[id] or ("Encounter " .. id)
+		return M.encounterName(id)
 	end
 	if side == "faction" then return R.FactionName(id) or ("Faction " .. id) end
 	if side == "recipe" then return C.Recipes[id][1] end

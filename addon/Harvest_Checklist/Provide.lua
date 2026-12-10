@@ -395,7 +395,7 @@ local function creatureSummary(id)
 				if not instPlace and pname then instPlace = pname end
 				if (enc.kills or 0) > encKills then encKills = enc.kills end
 				encounters[#encounters + 1] = {
-					id = eid, name = enc.name or (C.Encounters or {})[eid] or ("Encounter " .. eid),
+					id = eid, name = C.BookM.encounterName(eid),
 					map = enc.map, instance = pname, kills = enc.kills, pulls = enc.pulls, runs = enc.runs,
 				}
 			end
@@ -604,19 +604,18 @@ local function factionSummary(factionId)
 end
 
 local function encounterSummary(id)
-	local enc = C.Claims and C.Claims.Encounter and C.Claims.Encounter(id)
-	local name = (enc and enc.name) or (C.Encounters or {})[id]
-	if not (enc or name) then return nil end
-	local inst = enc and enc.map and C.Claims.Instance and C.Claims.Instance(enc.map)
+	local enc = C.Claims.Encounter(id)
+	if not enc then return nil end
+	local inst = enc.map and C.Claims.Instance(enc.map)
 	return {
 		kind = "encounter", id = id, key = "encounter:" .. id,
-		name = name or ("Encounter " .. id),
-		map = enc and enc.map or nil,
+		name = C.BookM.encounterName(id),
+		map = enc.map,
 		place = inst and inst.name or nil,
-		kills = enc and enc.kills or 0,
-		pulls = enc and enc.pulls or 0,
-		runs = enc and enc.runs or 0,
-		bosses = enc and enc.bosses or {},
+		kills = enc.kills or 0,
+		pulls = enc.pulls or 0,
+		runs = enc.runs or 0,
+		bosses = enc.bosses,
 	}
 end
 
