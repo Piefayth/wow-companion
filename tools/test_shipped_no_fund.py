@@ -5,18 +5,32 @@ is theirs, player/addons/WowCompanion_Fund, and the release is shared with other
 
 Every file packaging/shipped.ps1 ships (Get-ShippedFiles) is read for the word "fund" or "funds",
 in any case. The item names pack (addon/WowCompanion_Items/Data.lua) is the game's own words, an
-item among them "Stolen Funds", and is not read. This test is the developers': tools/ tests never
+item among them "Stolen Funds", and is not read. A string literal that is zlib in base64 (the walking maps'
+data, tools/nav/pack.py) is bytes, not words, and is not read either. This test is the developers': tools/ tests never
 ship."""
+import base64
+import binascii
 import os
 import re
 import subprocess
 import sys
+import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 GAME_WORDS = {"addon/WowCompanion_Items/Data.lua"}
 WORD = re.compile(r"\bfunds?\b", re.I)
+LITERAL = re.compile(r'"([A-Za-z0-9+/=]+)"')
+
+
+def bytes_literal(m):
+    """A literal that is zlib in base64 is taken out of the line: bytes, not words."""
+    try:
+        zlib.decompress(base64.b64decode(m.group(1), validate=True))
+    except (binascii.Error, zlib.error, ValueError):
+        return m.group(0)
+    return '""'
 
 
 def shipped():
@@ -37,7 +51,7 @@ def main():
         except (UnicodeDecodeError, FileNotFoundError):
             continue
         for n, line in enumerate(text.splitlines(), 1):
-            if WORD.search(line):
+            if WORD.search(line) and WORD.search(LITERAL.sub(bytes_literal, line)):
                 named.append(f"{path}:{n}: {line.strip()[:120]}")
     if named:
         sys.exit("shipped files name a fund:\n" + "\n".join(named))

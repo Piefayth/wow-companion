@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: WoW Companion: walking maps, Kalimdor, part 42
+## Notes: A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+## Group: WowCompanion
+## LoadOnDemand: 1
+## Dependencies: WowCompanion, WowCompanion_Travel
+## Author: WoW Companion
+
+Tiles.lua

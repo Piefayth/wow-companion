@@ -25,16 +25,20 @@ local socket=Made[#Made]
 local function state()
  for i=1,60 do local k,v=debug.getupvalue(WC.Arrow.Display,i);if k=='aim' then return v end end
 end
+-- the walking mesh's stand-in: one place everywhere; the corridor's point the one draw() gives the walk
+local here={c=1,a=0,p=0}
+LAB_TRAVEL={Locate=function() return here end,
+ Steer=function(walk) if walk.tx then return walk.tx,walk.ty,20,false,1,1 end end}
+WC.Travel=LAB_TRAVEL
 function trip()
  PROVIDED.aim(3000,0,0,'lap')
  assert(not socket:IsShown() and not select(3,WC.Arrow.Display()))
- state().way={k=1,path={{x=0,y=0}},c=1,ax=0,ay=0,left=0}
+ state().way={k=1,ci=1,path={{x=0,y=0}},rest={0},water={0},c=1,walk={}}
  state().hadWalk=true
 end
 function draw(b,f,dt)
  local w=state().way
- w.x,w.y=b and math.cos(b)*20,b and math.sin(b)*20
- w.hx,w.hy=w.x,w.y
+ w.walk={tx=b and math.cos(b)*20,ty=b and math.sin(b)*20}
  Player.facing=f;ARROW_FRAME:OnUpdate(dt)
  local _,m,a=WC.Arrow.Display()
  assert(m=='route' and (socket:IsShown()==(b==nil)) and ((a~=nil)==(b~=nil)))
@@ -70,7 +74,7 @@ trip()
 local a;for i=1,60 do local k,v=debug.getupvalue(WC.Arrow.Display,i);if k=='aim' then a=v;break end end
 a.want=nil;a.run=7;a.swim=4.72
 local tries,finish=0,nil
-WC.Travel={Foot=function(f,c,x,y,z) f.n=z and 1 or 2; f.o=z and 0 or false;return f.o end}
+WC.Travel={Locate=function(c,x,y,z) if z then return {c=c,a=0,p=0} end return nil,'floors' end,Steer=function(_,_,x,y) return x+10,y,10,false,1,1 end}
 Harvest={Height=function(cb)
  tries=tries+1
  if tries==1 then return false,'busy' end
@@ -78,10 +82,10 @@ Harvest={Height=function(cb)
 end}
 Fight=false
 for i=1,6 do ARROW_FRAME:OnUpdate(1/60) end
-assert(tries==2 and finish and a.way.ambiguous)
+assert(tries==2 and finish and a.why=='floors')
 finish(30)
 ARROW_FRAME:OnUpdate(1/60)
-assert(a.way.o==0 and not a.way.ambiguous and tries==2)
+assert(a.at and a.at.p==0 and not a.why and tries==2)
 Fight=true;WC.Travel=nil;Harvest=nil;PROVIDED.release()
 """)
 print("PASS: a busy height reader accepted one retry, no duplicate in-flight probe; ordinal zero recovered.")
@@ -92,17 +96,17 @@ trip()
 local a;for i=1,60 do local k,v=debug.getupvalue(WC.Arrow.Display,i);if k=='aim' then a=v;break end end
 a.want=nil;a.run=7;a.swim=4.72
 local calls,cb=0,nil
-WC.Travel={Foot=function(f,c,x,y,z) f.n=z and 1 or 2; f.o=z and 0 or false;return f.o end}
+WC.Travel={Locate=function(c,x,y,z) if z then return {c=c,a=0,p=0} end return nil,'floors' end,Steer=function(_,_,x,y) return x+10,y,10,false,1,1 end}
 Harvest={Height=function(fn) calls=calls+1; cb=fn; return true end}
 Fight=false
 ARROW_FRAME:OnUpdate(1/60)
-assert(calls==1 and cb and a.way.ambiguous)
+assert(calls==1 and cb and a.why=='floors')
 cb(nil) -- interrupted by combat / tracking change
 for i=1,20 do ARROW_FRAME:OnUpdate(1/60) end
 assert(calls==2 and cb,'cb(nil) wedged resolveFloor permanently')
 cb(25)
 ARROW_FRAME:OnUpdate(1/60)
-assert(a.way.o==0 and not a.way.ambiguous)
+assert(a.at and a.at.p==0 and not a.why)
 PROVIDED.release()
 
 -- 2. Transient non-busy rejection ("tracked.Corpse") does not wedge resolveFloor permanently
@@ -116,19 +120,19 @@ Harvest={Height=function(fn)
  cb=fn; return true
 end}
 ARROW_FRAME:OnUpdate(1/60)
-assert(calls==1 and a.way.ambiguous)
+assert(calls==1 and a.why=='floors')
 corpse=false
 for i=1,20 do ARROW_FRAME:OnUpdate(1/60) end
 assert(calls==2 and cb,'tracked.Corpse wedged resolveFloor permanently')
 cb(25)
 ARROW_FRAME:OnUpdate(1/60)
-assert(a.way.o==0 and not a.way.ambiguous)
+assert(a.at and a.at.p==0 and not a.why)
 PROVIDED.release()
 
 -- 3. Initial plan() retries instead of calling go(nil) when Harvest.Height is busy on ambiguous sample
 local planned=0
 WC.Travel={Data={nodes={}},
- Foot=function(f,c,x,y,z) f.c=c; f.n=z and 1 or 2; f.o=z and 0 or false; return f.o end,
+ Locate=function(c,x,y,z) if z then return {c=c,a=0,p=0} end return nil,'floors' end,
  Plan=function(from) planned=planned+1; assert(from.z==25,'planned blindly with nil height while busy'); return {Step=function() return true end} end}
 local busy=true; calls=0
 Harvest={Height=function(fn)
@@ -160,12 +164,22 @@ WC.Use = function(cap)
  return origUse(cap)
 end
 Fight = true
-WC.Travel = { SAMPLE = 1.0416666666666667 }
+-- the walking mesh's stand-in: one place everywhere; the corridor's next point the path's first a yard ahead
+local here = { c = 1, a = 0, p = 0 }
+WC.Travel = {
+ Locate = function() return here end,
+ Steer = function(walk, at, x, y)
+  for i = 2, #walk.path do
+   local p = walk.path[i]
+   if p.x > x + 1 then return p.x, p.y, math.sqrt((p.x - x) ^ 2 + (p.y - y) ^ 2), false, i, i end
+  end
+ end,
+}
 Player.north, Player.west, Player.cont = 0, 0, 1
 PROVIDED.aim(3000, 100, 0, 'combat-route')
 local a; for i=1,60 do local k,v=debug.getupvalue(WC.Arrow.Display,i); if k=='aim' then a=v; break end end
-a.way = { c = 1, k = 1, walks = 1, x = 20, y = 0, hx = 20, hy = 0, left = 80, ax = 0, ay = 0,
- path = { {x=0,y=0}, {x=20,y=0}, {x=60,y=0}, {x=100,y=0} },
+local path = { {x=0,y=0}, {x=20,y=0}, {x=60,y=0}, {x=100,y=0} }
+a.way = { c = 1, k = 1, ci = 1, walks = 1, hx = 20, hy = 0, left = 80, path = path, walk = { path = path },
  rest = { 100, 80, 40, 0 }, water = { 0, 0, 0, 0 }, legs = { { kind='walk', to={c=1,x=100,y=0} } } }
 a.hadWalk = true
 -- Move to first waypoint during combat: k must advance and route must paint synchronously with from=true

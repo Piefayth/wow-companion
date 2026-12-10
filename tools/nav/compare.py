@@ -1,11 +1,11 @@
-"""Our walking maps measured: against Polestar's, cell by cell, and against the ground the player walked.
+"""Our walking mesh measured: against Polestar's maps, cell by cell, and against the ground the player walked.
 
     python tools/guard.py tools/nav/compare.py polestar <map id> <x0> <y0> <x1> <y1> [--examples N]
     python tools/guard.py tools/nav/compare.py polestar zone <uiMapID> [--examples N] [--walked-to]
         every cell of the world box (yards; UnitPosition's frame; a zone map's own box, UiMapAssignment):
         ground or not in each, how many floors each counts, and the heights apart, with examples of
-        the disagreements as world points; ours is what a walk from a fixed place reaches, drops
-        included (--walked-to: without what only a drop reaches)
+        the disagreements as world points; ours is the Compendium's cells of the mesh (mesh.surfaces) a walk
+        from a fixed place reaches, drops included (--walked-to: without what only a drop reaches)
     python tools/guard.py tools/nav/compare.py walked <map id>
         every point of Harvest's journal on the map (on foot, with its height when it has one):
         whether a surface is under it, in ours and in Polestar's
@@ -19,8 +19,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import reach  # noqa: E402
-import surfaces  # noqa: E402
+import mesh  # noqa: E402  (imports guard)
 from geometry import TILE, UNIT, corner  # noqa: E402
 
 
@@ -28,7 +27,8 @@ def tile_of(x, y):
     return int(32 - y / TILE), int(32 - x / TILE)
 
 
-FLOOR = 2.0  # yards: a cell's surfaces closer than this are one floor (Walk.lua's FLOOR)
+FLOOR = mesh.FLOOR
+K, ZOFF = 16384.0, 6000.0  # a cell and a height as one sortable number: more than any height's span, and its offset
 
 
 def floors(cell, z):
@@ -38,18 +38,18 @@ def floors(cell, z):
     return new
 
 
-def ours(lv, tx, ty, need=reach.DROP):
-    """A tile of ours as Travel's T.GroundRead says it: kind (128,128), count of floors (128,128), and the
+def ours(M, tx, ty, need=mesh.DROP):
+    """An ADT of ours as Travel's T.GroundRead says it: kind (128,128), count of floors (128,128), and the
     surfaces' (cell, z); only what is reached at least as need says (0: everything)."""
-    t = lv.get((tx, ty))
+    A = M.adts.get((tx, ty))
     kind = np.zeros(128 * 128, np.uint8)
     count = np.zeros(128 * 128, np.int32)
-    if t is None:
+    if A is None or not A.m:
         return kind.reshape(128, 128), count.reshape(128, 128), np.zeros(0, np.int64), np.zeros(0)
-    keep = t["reach"] >= need
-    cell, z, k = t["cell"][keep].astype(np.int64), t["z"][keep], t["kind"][keep]
-    kind[cell[k == surfaces.WATER]] = 2
-    kind[cell[k == surfaces.GROUND]] = 1
+    reach = M.reach[M.comp[M.offset[M.index[tx, ty]] + np.arange(A.m)]]
+    cell, z, water = mesh.surfaces(A, np.flatnonzero(reach >= need))
+    kind[cell[water]] = 2
+    kind[cell[~water]] = 1
     np.add.at(count, cell[floors(cell, z)], 1)
     return kind.reshape(128, 128), count.reshape(128, 128), cell, z
 
@@ -69,23 +69,22 @@ def theirs(map_id, tx, ty):
     return kind, count.reshape(128, 128), cell, z
 
 
-def polestar(map_id, box, sub, examples, need):
-    lv, _ = reach.joined(map_id, sub)
+def polestar(map_id, box, examples, need):
+    M = mesh.join(map_id, log=lambda *_: None)
     x0, y0, x1, y1 = box
     (ta, tb), (tc, td) = tile_of(x1, y1), tile_of(x0, y0)
     agree = np.zeros((3, 3), np.int64)  # [theirs][ours]: 0 none, 1 ground, 2 water
     floor_counts = {}
     dz = []
     worst = []
-    why = {"ours has a surface there that no walk from a fixed place reaches": 0, "ours has none: the terrain is steeper than the game walks": 0,
-           "ours has none: something else": 0}
+    why = {"ours has a surface there that no walk from a fixed place reaches": 0, "ours has none": 0}
     for tx in range(min(ta, tc), max(ta, tc) + 1):
         for ty in range(min(tb, td), max(tb, td) + 1):
             cx, cy = corner(tx, ty)
             I, J = np.meshgrid(np.arange(128), np.arange(128), indexing="ij")
             wx, wy = cx - TILE + (I + 0.5) * UNIT, cy - TILE + (J + 0.5) * UNIT
             inside = (wx >= x0) & (wx < x1) & (wy >= y0) & (wy < y1)
-            kind, count, cell, z = ours(lv, tx, ty, need)
+            kind, count, cell, z = ours(M, tx, ty, need)
             tk, tcount, tcell, tz = theirs(map_id, tx, ty)
             np.add.at(agree, (tk[inside], kind[inside]), 1)
             both = inside & (tk > 0) & (kind > 0)
@@ -93,10 +92,10 @@ def polestar(map_id, box, sub, examples, need):
                 floor_counts[(min(int(a), 4), min(int(b), 4))] = floor_counts.get((min(int(a), 4), min(int(b), 4)), 0) + 1
             # heights: each of their surfaces to our nearest in the cell
             if len(tcell) and len(cell):
-                order = np.argsort(cell * surfaces.K + z + surfaces.ZOFF)
-                key = (cell * surfaces.K + z + surfaces.ZOFF)[order]
+                order = np.argsort(cell * K + z + ZOFF)
+                key = (cell * K + z + ZOFF)[order]
                 zs, cs = z[order], cell[order]
-                at = np.searchsorted(key, tcell * surfaces.K + tz + surfaces.ZOFF)
+                at = np.searchsorted(key, tcell * K + tz + ZOFF)
                 best = np.full(len(tcell), np.inf)
                 for off in (-1, 0):
                     j = np.clip(at + off, 0, len(key) - 1)
@@ -106,14 +105,9 @@ def polestar(map_id, box, sub, examples, need):
                 dz.append(best[ok])
             only = inside & (tk == 1) & (kind == 0)
             if only.any():
-                any_kind = ours(lv, tx, ty, 0)[0]
+                any_kind = ours(M, tx, ty, 0)[0]
                 why["ours has a surface there that no walk from a fixed place reaches"] += int((only & (any_kind > 0)).sum())
-                import build
-                tile = build.tile(map_id, tx, ty)
-                walk = surfaces.terrain(tile.quads, sub)[1] if tile else np.ones((128 * sub, 128 * sub), bool)
-                steep = walk.reshape(128, sub, 128, sub).mean((1, 3)) < 0.5
-                why["ours has none: the terrain is steeper than the game walks"] += int((only & (any_kind == 0) & steep).sum())
-                why["ours has none: something else"] += int((only & (any_kind == 0) & ~steep).sum())
+                why["ours has none"] += int((only & (any_kind == 0)).sum())
             for name, mask in (("theirs only", only), ("ours only", inside & (tk == 0) & (kind == 1))):
                 for i, j in zip(*np.nonzero(mask)):
                     worst.append((name, float(wx[i, j]), float(wy[i, j])))
@@ -143,9 +137,9 @@ def polestar(map_id, box, sub, examples, need):
         print("%s (%d cells), examples: %s" % (name, len(pts), "  ".join("(%.0f, %.0f)" % (pts[i][1], pts[i][2]) for i in pick)))
 
 
-def walked(map_id, sub):
+def walked(map_id):
     import walkedpath
-    lv, _ = reach.joined(map_id, sub)
+    M = mesh.join(map_id, log=lambda *_: None)
     pts = walkedpath.points(map_id)
     cache = {}
 
@@ -154,7 +148,7 @@ def walked(map_id, sub):
             if who == "theirs":
                 _, _, cell, z = theirs(map_id, tx, ty)
             else:
-                _, _, cell, z = ours(lv, tx, ty, {"ours": reach.DROP, "ours, walked to only": reach.WALK}[who])
+                _, _, cell, z = ours(M, tx, ty, {"ours": mesh.DROP, "ours, walked to only": mesh.WALK}[who])
             order = np.lexsort((z, cell))
             cache[who, tx, ty] = (cell[order], z[order])
         return cache[who, tx, ty]
@@ -196,21 +190,18 @@ def _around(tx, ty, I, J, r):
 
 if __name__ == "__main__":
     argv = sys.argv[1:]
-    sub, examples, need = surfaces.SUB, 8, reach.DROP
-    if "--sub" in argv:
-        sub = int(argv.pop(argv.index("--sub") + 1))
-        argv.remove("--sub")
+    examples, need = 8, mesh.DROP
     if "--examples" in argv:
         examples = int(argv.pop(argv.index("--examples") + 1))
         argv.remove("--examples")
     if "--walked-to" in argv:
-        need = reach.WALK
+        need = mesh.WALK
         argv.remove("--walked-to")
     if argv[0] == "polestar" and argv[1] == "zone":
         import gamedata
         a = next(r for r in gamedata.table("UiMapAssignment") if r["UiMapID"] == argv[2])
-        polestar(int(a["MapID"]), [float(a["Region_%d" % i]) for i in (0, 1, 3, 4)], sub, examples, need)
+        polestar(int(a["MapID"]), [float(a["Region_%d" % i]) for i in (0, 1, 3, 4)], examples, need)
     elif argv[0] == "polestar":
-        polestar(int(argv[1]), [float(v) for v in argv[2:6]], sub, examples, need)
+        polestar(int(argv[1]), [float(v) for v in argv[2:6]], examples, need)
     else:
-        walked(int(argv[1]), sub)
+        walked(int(argv[1]))

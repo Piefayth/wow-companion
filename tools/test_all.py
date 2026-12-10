@@ -52,9 +52,8 @@ DEFAULT_BUDGET_S = 10
 BUDGETS = {
     "test_checklist_window": 325,  # 46 random worlds, 24 loading orders, 4 workers
     "test_checklist": 135,  # 300 random runs of the grid, the records and the places' solver
-    "test_walkmaps": 140,  # 63 whole tiles built (surfaces.build, 0.6 s each), each held to its samples' own steps
-    "test_walk": 140,  # 53 whole tiles built and packed, walked under Lua, the arrow followed
-    "test_approach": 22,  # a cliff tile built and packed, its approach searched under Lua
+    "test_walkmaps": 16,  # 20 scenes baked by rcbake and packed (8x2 avoid landmarks: tools/nav/bound.py), read under Lua; the shipped maps' ADTs at random read (13.8 s measured 2026-12-10; was 17, 15.6 s in round 5)
+    "test_walk": 55,  # 30 scenes baked and walked under Lua against Dijkstra's, the arrow followed, the 41 walks on Kalimdor (41.9 s CPU measured 2026-12-10, the 41 walks 30.3 s of it; was 95, 91.5 s in round 5)
     "test_auction_counter": 50,
     "test_data_coverage": 45,
     "luarules": 20,

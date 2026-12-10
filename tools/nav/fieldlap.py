@@ -96,13 +96,13 @@ def main():
     fields=FIELDS
     if args.slope:
         sys.path.insert(0,str(Path(__file__).resolve().parent))
-        import build
+        import bake
         data=data[-1]
-        storage,_=build.setup(1)
+        storage,_=bake.setup(1)
         if storage.version.split('.')[-1]!=str(data['client']): sys.exit('Terrain build differs from the field run.')
         def gradient(n,w):
             size=1600/3
-            tile=build.tile(1,31-math.floor(w/size),31-math.floor(n/size))
+            tile=bake.tile(1,31-math.floor(w/size),31-math.floor(n/size))
             return terrain_gradient(n,w,tile.quads) if tile else None
         rows,summary=slope_report(data,gradient)
         fields=SLOPE_FIELDS
