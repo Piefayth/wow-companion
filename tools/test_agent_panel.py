@@ -69,6 +69,8 @@ WC.ItemName = function(id)
 	local names = { [8170] = "Rugged Leather", [14047] = "Runecloth", [3730] = "Big Bear Meat" }
 	return names[id] or ("Item " .. tostring(id))
 end
+WC.Item = function(id) return ({ [8170] = "Rugged Leather", [14047] = "Runecloth", [3730] = "Big Bear Meat" })[id] end
+WC.ITEM_WAIT, EMPTY = "...", "Empty"
 WC.HasAtlas = function() return true end
 WC.FadeStacked = function(t) return t end
 WC.Send = function(msg, ...)
@@ -476,7 +478,9 @@ assert(inventory[1].bags == 11 and inventory[1].bank == 7 and inventory[1].inbox
 assert(inventory[1].parcels[1].quantity == 4 and inventory[1].parcels[1].at == NOW - 30)
 assert(inventory[2].bags == 0 and inventory[2].bank == nil and inventory[2].inbox == nil)
 assert(WC.LiveValue.Read({ kind = "bank_count", id = 8170, need = 10 }).value == "7 / 10 · " .. WC.Style.Ago(NOW - 3600))
-assert(#WC.PanelBuild.Build({ sections = { { kind = "inventory", item = 8170 } } }).lines == 11)
+local held = WC.PanelBuild.Build({ sections = { { kind = "inventory", item = 8170 } } }).lines
+assert(#held == 1 and held[1].value == "A bags 11, A bank 7 · " .. WC.Style.Ago(NOW - 3600) .. ", A inbox 2 · " .. WC.Style.Ago(NOW - 120)
+	.. ", A mail from B 4 · " .. WC.Style.Ago(NOW - 30) .. " · 2 unread", "one line, nonzero places only, unread counted: " .. held[1].value)
 WC.Alts, WowCompanionAltsDB = nil, nil
 assert(WC.LiveValue.Held(8170).worn == 1)
 assert(WC.LiveValue.Read({ kind = "bag_count", id = 8170 }).value == "11")
@@ -586,7 +590,9 @@ WC.Link.Run({ kind = "panel", sections = {
 } })
 local cells = K.built.tableLines[1][2].cells
 assert(cells[1] == "11" and cells[2] == "0" and cells[3] == "50")
-assert(K.built.items[2].to == "equip:17" and K.ui.tables[2])
+local emptyHand
+for _, l in ipairs(K.built.lines) do if l.tips then emptyHand = l end end
+assert(emptyHand and emptyHand.tips[1].kind == EMPTY and #K.built.items == 1, "an empty worn slot is the slot's own empty tooltip, no door")
 WC.Link.Run({
 	kind = "panel",
 	title = "Farming Options",
@@ -971,56 +977,62 @@ do
 	local vp = WC.Pages.Parse(WORN_LINK)
 	assert(vp and vp.sub == "item" and vp.itemID == 252534 and vp.link == "item:252534:1885:0:0:0:0:-18:0", "Pages.Parse must preserve variant item link")
 
-	-- Single-slot shoulder comparison preserving worn variant/enchant + localized stat labels + resistance + red unmet req
+	-- the game's own comparison lines, as Blizzard's comparison tooltip gets them
+	local origCompare, origInstant = C_TooltipComparison, C_Item.GetItemInfoInstant
+	C_TooltipComparison = { GetItemComparisonDelta = function(new, worn)
+		local n, w = lookup(new.hyperlink), lookup(worn.hyperlink)
+		local out = {}
+		for _, k in ipairs({ "RESISTANCE0_NAME", "ITEM_MOD_STRENGTH_SHORT", "ITEM_MOD_STAMINA_SHORT" }) do
+			local d = (n.stats[k] or 0) - (w.stats[k] or 0)
+			if d ~= 0 then out[#out + 1] = ("|cff%s%+d %s|r"):format(d > 0 and "00ff00" or "ff0000", d, _G[k]) end
+		end
+		return out
+	end }
+	C_Item.GetItemInfoInstant = function(arg)
+		local rec = lookup(arg)
+		if rec then return tonumber(rec.info[2]:match("item:(%d+)")), rec.info[6], rec.info[7], rec.info[9] end
+	end
+	local function tipsOf(page)
+		local out = {}
+		for _, l in ipairs(page.lines) do if l.tips then out[#out + 1] = l end end
+		return out
+	end
+	local function says(lines, words)
+		for _, l in ipairs(lines) do if l.left == words then return l end end
+	end
+
+	-- Single-slot swap: what is worn beside what replaces it, each its own tooltip, the game's changes under them
 	local shPage = WC.PanelBuild.Build({ sections = { { kind = "compare", label = "Shoulders", current = { "equip:3" }, items = { "item:252536" } } } })
 	assert(shPage.items[1].to == "item:252534:1885:0:0:0:0:-18:0", "compare inspect door must preserve worn variant link, got " .. tostring(shPage.items[1].to))
-	assert(shPage.items[1].name == "Prowler's Leather Shoulders of the Bear", "variant name preserved")
-	assert(#shPage.tableLines == 2, "gear compare must produce overview + stats/delta tables")
-	local statRows = {}
-	for _, r in ipairs(shPage.tableLines[2]) do if r.text then statRows[r.text] = r.cells end end
-	assert(statRows["Rüstung"] and statRows["Rüstung"][1] == "104" and statRows["Rüstung"][2] == "169" and statRows["Rüstung"][3][1] == "+65",
-		"armor delta +65 using localized label")
-	assert(statRows["Ausdauer"] and statRows["Ausdauer"][1] == "14" and statRows["Ausdauer"][2] == "11" and statRows["Ausdauer"][3][1] == "-3",
-		"stamina delta reflects worn enchant variant (14 -> 11 = -3)")
-	assert(statRows["Feuerwiderstand"] and statRows["Feuerwiderstand"][3][1] == "+10", "fire resistance delta +10")
-	local sawEnchant, sawUnmet = false, false
-	for _, ln in ipairs(shPage.lines) do
-		if ln.value == "+7 Stamina (Enchant)" and ln.kind == "good" then sawEnchant = true end
-		if ln.value == "Requires Level 42" and ln.kind == "bad" then sawUnmet = true end
-	end
-	assert(sawEnchant and sawUnmet, "observed tooltip enchant and red requirement rows must surface")
+	assert(not shPage.tableLines and not shPage.waiting, "gear is drawn as tooltips, never a table")
+	local sh = tipsOf(shPage)
+	assert(#sh == 1, "one worn/new pair")
+	assert(sh[1].tips[1][1].left == "Prowler's Leather Shoulders of the Bear" and sh[1].tips[2][1].left == "Warden's Leather Shoulders", "worn left, new right, each by its own name")
+	assert(says(sh[1].tips[1], "+7 Stamina (Enchant)"), "the worn piece's enchant is its own tooltip's line")
+	assert(says(sh[1].tips[2], "Requires Level 42").red, "an unmet requirement stays the tooltip's red line")
+	assert(sh[1].deltaHead == ITEM_DELTA_DESCRIPTION and sh[1].deltas[1] == "|cff00ff00+65 Rüstung|r" and sh[1].deltas[2] == "|cffff0000-2 Stärke|r", "the game's own delta lines under the pair")
 
-	-- Multi-piece pair swap (replacing both weapons: Krol+Mirah -> Dal'Rend pair)
+	-- Both hands swapped: a pair per slot
 	local pairPage = WC.PanelBuild.Build({ sections = { {
 		kind = "compare", label = "Weapons",
 		current = { "equip:16", "equip:17" },
 		items = { "item:12940", "item:12939" },
 	} } })
-	assert(#pairPage.tableLines == 2, "pair swap produces overview + combined stats/delta")
-	local ov = pairPage.tableLines[1]
-	assert(ov[2].cells[2] == "80–149" and ov[2].cells[3] == "2.80s", "weapon damage and speed on overview")
-	local pStats = {}
-	for _, r in ipairs(pairPage.tableLines[2]) do if r.text then pStats[r.text] = r.cells end end
-	assert(pStats["Rüstung"] and pStats["Rüstung"][3][1] == "+100", "pair swap armor delta +100")
-	assert(pStats["Stärke"] and pStats["Stärke"][1] == "16" and pStats["Stärke"][2] == "4" and pStats["Stärke"][3][1] == "-12", "pair swap combined Strength delta 16 -> 4 = -12")
-	assert(pStats["Verteidigung"] and pStats["Verteidigung"][3][1] == "+7", "pair swap Defense +7")
-	local sawSetMove, sawSetBonus = false, false
-	for _, ln in ipairs(pairPage.lines) do
-		if ln.text == "Dal'Rend's Arms" and ln.value == "0/2 → 2/2" and ln.kind == "good" then sawSetMove = true end
-		if ln.text == "(2) Set: +50 Attack Power." then sawSetBonus = true end
-	end
-	assert(sawSetMove and sawSetBonus, "pair swap must show client set transition 0/2 -> 2/2 and set bonus line")
+	local pr = tipsOf(pairPage)
+	assert(#pr == 2 and pr[1].tips[1][1].left == "Krol Blade" and pr[2].tips[2][1].left == "Dal'Rend's Tribal Guardian", "a pair per slot")
+	assert(says(pr[1].tips[2], "(2) Set: +50 Attack Power."), "a set's bonus is the tooltip's own line")
 
-	-- Honest pending and empty slot states
+	-- Honest pending and empty states
 	equippedLinks[3] = nil
-	local pendPage = WC.PanelBuild.Build({ sections = { { kind = "compare", items = { "equip:3", "item:999999" } } } })
+	local pendPage = WC.PanelBuild.Build({ sections = { { kind = "compare", current = { "equip:3" }, items = { "item:999999" } } } })
+	local pd = tipsOf(pendPage)[1]
 	assert(pendPage.waiting == true and #asked > 0, "uncached item must request load and mark waiting")
-	assert(pendPage.tableLines[1][2].cells[1] == "Empty" and pendPage.tableLines[1][3].cells[1] == "Loading…",
-		"empty slot and loading item must be shown honestly")
+	assert(pd.tips[1].kind == EMPTY and pd.tips[2].kind == WC.ITEM_WAIT, "empty slot and loading item must be shown honestly")
 	-- an item the game cannot send (or left unanswered) ends, never pending for good
 	unserved["item:999999"] = true
-	local goneCompare = WC.PanelBuild.Build({ sections = { { kind = "compare", items = { "item:999999" } } } })
-	assert(not goneCompare.waiting and goneCompare.tableLines[1][2].cells[1] == "Not served", "an unserved item must say so")
+	local goneCompare = WC.PanelBuild.Build({ sections = { { kind = "compare", current = { "equip:3" }, items = { "item:999999" } } } })
+	assert(not goneCompare.waiting and tipsOf(goneCompare)[1].tips[2].kind == "Not served", "an unserved item must say so")
+	C_TooltipComparison, C_Item.GetItemInfoInstant = origCompare, origInstant
 
 	-- Restore stubs
 	GetInventoryItemID, GetInventoryItemLink = origEquipID, origEquipLink

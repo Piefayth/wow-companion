@@ -1,6 +1,7 @@
 -- Detail lines and striped tables (WC.Lines): one shared renderer for ToolPage's details pane
 -- and the Chat side panel. Draws headings (small gold capitals on a thin vine), key/value facts,
--- wrapped notes, icons, progress bars (Style.Bar), ladders with volume bars, and striped
+-- wrapped notes, icons, progress bars (Style.Bar), ladders with volume bars, items side by side
+-- as their tooltips (a line with tips = { left, right }: Style.ItemTip lines; heads, deltas), and striped
 -- multi-column tables inside Style.Container frames. Every lazily created frame uses WC.ChildFrame
 -- so drawing mid-fight never triggers SmartNavigation's parented-frame hook (docs/game-code-rules.md).
 --
@@ -15,6 +16,7 @@ local COL_GAP, TABLE_PAD = 18, 8
 local TABLE_AIR, TABLE_GAP = 5, 10
 local TABLE_PITCH = 16 + 2 * TABLE_AIR + 2
 local BAR_H, BAR_GAP = 10, 6
+local TIPS_GAP = 16
 
 local LINE_PARTS = { "left", "right", "sum", "bar", "wash", "stripe", "mark", "vine", "rule" }
 
@@ -44,6 +46,8 @@ end
 
 local function hideParts(f)
 	if f.loading then f.loading:Hide() end
+	for _, b in ipairs(f.tipBlocks or {}) do b:Hide() end
+	for _, w in ipairs(f.tipWords or {}) do w:Hide() end
 	if f.pick then f.pick:Hide() end
 	if f.meter then f.meter:Hide() end
 	for _, k in ipairs(LINE_PARTS) do f[k]:Hide() end
@@ -70,6 +74,52 @@ function WC.Lines(parent)
 	local function wideSmall(text)
 		probeSmall:SetText(text or "")
 		return probeSmall:GetStringWidth()
+	end
+
+	-- two items side by side as their own tooltips (Style.TipBlock), a caption over each column,
+	-- then lines under both (a comparison's changes, already in the game's words and colours)
+	local function layTips(f, l, x, y, block)
+		f.tipBlocks = f.tipBlocks or { S.TipBlock(parent), S.TipBlock(parent) }
+		f.tipWords = f.tipWords or {}
+		local colW = math.floor((block - TIPS_GAP) / 2)
+		local n = 0
+		local function say(text, face, at, top, w)
+			n = n + 1
+			local fs = f.tipWords[n] or S.Font(parent, face)
+			f.tipWords[n] = fs
+			fs:SetFontObject(face)
+			fs:ClearAllPoints()
+			fs:SetPoint("TOPLEFT", parent, "TOPLEFT", at, top)
+			fs:SetWidth(w)
+			fs:SetJustifyH("LEFT")
+			fs:SetWordWrap(true)
+			fs:SetText(text)
+			fs:SetTextColor(S.PARCHMENT[1], S.PARCHMENT[2], S.PARCHMENT[3])
+			fs:Show()
+			return math.ceil(fs:GetStringHeight())
+		end
+		local headH = 0
+		for c = 1, 2 do
+			local head = l.heads and l.heads[c]
+			if head and head ~= "" then
+				headH = math.max(headH, say(head, S.FONT.caption, x + (c - 1) * (colW + TIPS_GAP), y, colW) + 4)
+				f.tipWords[n]:SetTextColor(S.CAPTION[1], S.CAPTION[2], S.CAPTION[3], S.CAPTION[4])
+			end
+		end
+		local tall = 0
+		for c = 1, 2 do
+			local lines = l.tips[c] or {}
+			if #lines > 0 then
+				f.tipBlocks[c]:Set(lines, x + (c - 1) * (colW + TIPS_GAP), y - headH, colW)
+				tall = math.max(tall, S.TipHeight(lines, colW))
+			else
+				f.tipBlocks[c]:Hide()
+			end
+		end
+		local h = headH + tall
+		if l.deltaHead then h = h + TIPS_GAP + say(l.deltaHead, S.FONT.row, x, y - h - TIPS_GAP, block) end
+		for _, d in ipairs(l.deltas or {}) do h = h + 2 + say(d, S.FONT.row, x, y - h - 2, block) end
+		return h
 	end
 
 	function view:Hide()
@@ -163,7 +213,9 @@ function WC.Lines(parent)
 			f.right:SetJustifyH("RIGHT")
 			local kind = l.kind
 			local h
-			if l.loading then
+			if l.tips then
+				h = layTips(f, l, x0, y, block)
+			elseif l.loading then
 				f.loading = f.loading or S.Progress(parent)
 				f.loading:ClearAllPoints()
 				f.loading:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, y)
