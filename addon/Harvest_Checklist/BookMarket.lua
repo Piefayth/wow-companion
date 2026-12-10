@@ -260,7 +260,8 @@ end
 -- Harvest's records; else how long since this character last opened it
 function MK.bankAge()
 	local banked = bs.book.banked and bs.book.banked[me()]
-	if R.BankOpen() or not banked then return nil end
+	if R.BankOpen() then return nil, true end
+	if not banked then return nil end
 	return MK.ago(banked)
 end
 -- What is held is asked of the game once for the house's items (WC.LiveValue.HeldItems) and kept until the bags,

@@ -36,7 +36,7 @@ impl Engine for Codex {
         let instructions = turn.folder.join("instructions.md");
         let schema = turn.folder.join("reply.json");
         fs::write(&instructions, format!("{}\n\n{}", fs::read_to_string(turn.rules)?.trim_end(), fs::read_to_string(turn.appended)?))?;
-        fs::write(&schema, reply_schema()?.to_string())?;
+        fs::write(&schema, reply_schema().to_string())?;
 
         let mut cmd = Command::new(program);
         cmd.current_dir(wow_companion_settings::home())
@@ -80,7 +80,7 @@ impl Engine for Codex {
 
 /// Strict structured output requires every property of every object. Null represents an omitted
 /// optional value, which the companion's typed step readers already accept.
-fn reply_schema() -> io::Result<Value> {
+fn reply_schema() -> Value {
     fn stricten(node: &mut Value) {
         if let Some(obj) = node.as_object_mut() {
             if obj.get("type").and_then(Value::as_str) == Some("object") && obj.contains_key("properties") {
@@ -116,9 +116,9 @@ fn reply_schema() -> io::Result<Value> {
             }
         }
     }
-    let mut schema: Value = serde_json::from_str(&crate::agent::schema())?;
+    let mut schema = crate::agent::schema();
     stricten(&mut schema);
-    Ok(schema)
+    schema
 }
 
 #[derive(Default)]

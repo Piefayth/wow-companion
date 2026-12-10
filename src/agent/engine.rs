@@ -639,6 +639,14 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             .filter(|line| !line.trim().is_empty())
             .map(|line| {
                 let mut value: serde_json::Value = serde_json::from_str(line).unwrap();
+                let frames = value["stdin"].as_str().unwrap().lines()
+                    .map(serde_json::from_str::<serde_json::Value>).collect::<Result<Vec<_>, _>>().unwrap();
+                assert_eq!(frames.len(), 2);
+                assert_eq!(frames[0], serde_json::json!({"type":"control_request","request_id":"init",
+                    "request":{"subtype":"initialize","jsonSchema":crate::agent::schema()}}));
+                let user = &frames[1]["message"]["content"];
+                assert_eq!(frames[1], serde_json::json!({"type":"user","message":{"role":"user","content":user}}));
+                value["stdin"] = user.clone();
                 named(&mut value, &names);
                 value
             })

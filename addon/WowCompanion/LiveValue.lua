@@ -159,28 +159,73 @@ function LV.HeldItems(ids)
 	return out
 end
 
+-- Count omits zero holders and includes sent mail in its mail total. List supplies
+-- the observation dates. Each still-travelling parcel has its own send record.
+function LV.Inventory(id)
+	local alts = WC.Alts
+	local people = {}
+	if not (alts and alts.Count and alts.List) then return people end
+	local _, counts = alts.Count(id)
+	local byName = {}
+	for _, row in ipairs(counts) do byName[row.name] = row end
+	for _, person in ipairs(alts.List()) do
+		local row = byName[person.name] or {}
+		local chars = _G.WowCompanionAltsDB and _G.WowCompanionAltsDB.chars
+		local record = chars and chars[person.name]
+		local parcels, sent = {}, 0
+		for _, parcel in ipairs(record and record.transit or {}) do
+			local quantity = parcel.items[id]
+			if quantity then
+				parcels[#parcels + 1] = { quantity = quantity, at = parcel.at, from = parcel.from }
+				sent = sent + quantity
+			end
+		end
+		local live = person.me and LV.Held(id)
+		people[#people + 1] = { name = person.name, me = person.me, bags = live and live.bags or (person.seen and (row.bags or 0)),
+			bagsAt = not live and person.seen, bank = person.bankAt and (row.bank or 0), bankAt = person.bankAt,
+			inbox = record and person.mailAt and ((row.mail or 0) - sent), mailAt = person.mailAt,
+			parcels = record and parcels }
+	end
+	return people
+end
+
+local function countReading(spec)
+	local id = spec.id
+	local bank = spec.kind == "bank_count"
+	local have, age
+	if bank then
+		for _, person in ipairs(LV.Inventory(id)) do
+			if person.me then have, age = person.bank, person.bankAt and S.Ago(person.bankAt) break end
+		end
+		if have == nil and WC.Has and WC.Has("compendium", "bankAge") then
+			local comp = WC.Use("compendium")
+			local open
+			age, open = comp.bankAge()
+			if open or age then
+				local held = LV.Held(id)
+				have = held and held.bank
+			end
+		end
+	else
+		local held = LV.Held(id)
+		have = held and held.bags
+	end
+	local value, progress, done
+	if have ~= nil then
+		value, progress, done = countWithNeed(have, spec.need)
+		if age then value = value .. " · " .. age end
+	end
+	return { label = itemLabel(id, spec.label), value = value or "Not recorded", progress = progress,
+		done = done, tone = have == nil and "dim" or (done and "good"), icon = itemIcon(id) }
+end
+
 function LV.Read(spec)
 	if type(spec) ~= "table" then return { label = "", value = "" } end
 	local kind = spec.kind
 	local id = spec.id
 	local label = spec.label
 
-	if kind == "bag_count" or kind == "bank_count" then
-		local itemID = tonumber(id)
-		local held = LV.Held(itemID)
-		local have = held and held[kind == "bank_count" and "bank" or "bags"]
-		if have == nil then
-			return { label = itemLabel(itemID, label), value = "…", tone = "dim", icon = itemIcon(itemID) }
-		end
-		local val, prog, done = countWithNeed(have, spec.need)
-		if kind == "bank_count" and WC.Has and WC.Has("compendium", "bankAge") then
-			local comp = WC.Use("compendium")
-			local age = comp and comp.bankAge and comp.bankAge()
-			if age and age ~= "" then val = ("%s · %s"):format(val, age) end
-		end
-		return { label = itemLabel(itemID, label), value = val, progress = prog, done = done,
-			tone = done and "good" or nil, icon = itemIcon(itemID) }
-	end
+	if kind == "bag_count" or kind == "bank_count" then return countReading(spec) end
 
 	if kind == "gold" then
 		local copper = GetMoney and GetMoney() or 0

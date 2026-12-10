@@ -7,8 +7,8 @@ use serde_json::Value;
 
 use crate::message::Msg;
 
-/// Structured reply schema on one line for Windows CLI arguments.
-pub(super) fn schema() -> String {
+/// The response contract shared by all three engines.
+pub(super) fn schema() -> Value {
     serde_json::json!({
       "type": "object",
       "$defs": &*super::panel::DEFINITIONS,
@@ -43,7 +43,6 @@ pub(super) fn schema() -> String {
       "required": ["say", "steps"],
       "additionalProperties": false
     })
-    .to_string()
 }
 
 /// What the model decided, already checked against what the addon accepts.
@@ -74,7 +73,7 @@ pub(super) fn spoken(command: &Value) -> io::Result<Spoken> {
         None => &[],
         Some(other) => return Err(io::Error::other(format!("steps isn't a list: {other}"))),
     };
-    let mut built = steps.iter().map(step_inbox).collect::<io::Result<Vec<Msg>>>()?;
+    let mut built = steps.iter().enumerate().map(|(i, step)| step_inbox(step, i + 1)).collect::<io::Result<Vec<Msg>>>()?;
     let modules = steps
         .iter()
         .filter(|step| step.get("kind").and_then(Value::as_str) == Some("module"))

@@ -15,6 +15,14 @@ fn list(items: Value) -> Value {
     json!({"type":"array","items":items})
 }
 
+fn tagged(kinds: &[&str], mut props: Value, required: &[&str]) -> Value {
+    props["kind"] = json!({"type":"string","enum":kinds});
+    props["label"] = json!({"type":"string"});
+    let mut keys = vec!["kind"];
+    keys.extend_from_slice(required);
+    object(props, &keys)
+}
+
 pub(super) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
     let s = json!({"type":"string"});
     let i = json!({"type":"integer"});
@@ -24,16 +32,12 @@ pub(super) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
     let sections = list(reference("section"));
     let mut kinds = Vec::new();
     let mut section = |kind: &str, mut props: Value, required: &[&str]| {
-        props["kind"] = json!({"type":"string","enum":[kind]});
-        props["label"] = s.clone();
         for key in required {
             if props[*key]["type"] == "array" {
                 props[*key]["minItems"] = json!(1);
             }
         }
-        let mut keys = vec!["kind"];
-        keys.extend_from_slice(required);
-        kinds.push(object(props, &keys));
+        kinds.push(tagged(&[kind], props, required));
     };
     let place = object(json!({"to":s,"map":i,"x":n,"y":n,"name":s}), &[]);
     section("page", json!({"to":s,"part":s}), &["to"]);
@@ -42,6 +46,7 @@ pub(super) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
         json!({"map":i,"route":b,"marks":list(reference("mark")),"areas":list(reference("area"))}),
         &["map"],
     );
+    section("inventory", json!({"item":i}), &["item"]);
     section("chart", json!({"item":i,"span":s,"line":i,"house":s}), &["item"]);
     section("list", json!({"entries":list(reference("entry"))}), &["entries"]);
     section("compare", json!({"items":strings,"metrics":strings}), &["items"]);
@@ -58,9 +63,13 @@ pub(super) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
         "area":object(json!({"x":n,"y":n,"radius":n,"x0":n,"y0":n,"x1":n,"y1":n,"tone":s}),&[]),
         "entry":object(json!({"to":s,"map":i,"x":n,"y":n,"label":s,"note":s,"detail":s,"macro":s,"cost":b,"page":reference("page")}),&[]),
         "stop":object(json!({"to":s,"need":i,"map":i,"x":n,"y":n,"label":s,"note":s,"macro":s,"cost":b}),&[]),
-        "value":object(json!({"kind":{"type":"string","enum":["bag_count","bank_count","gold","currency","spell_cd","item_cd",
-            "aura","quest","skill","xp","reputation","distance","zone","price","scan_age","countdown","bag_free","equipped","errand"]},
-            "id":{"anyOf":[i,s]},"need":i,"target":i,"map":i,"x":n,"y":n,"house":s,"label":s}),&["kind"]),
+        "value":{"anyOf":[
+            tagged(&["bag_count","bank_count","currency","spell_cd","item_cd","aura","quest","reputation","equipped","errand","price"],
+                json!({"id":i,"need":i,"house":s}),&["id"]),
+            tagged(&["skill"],json!({"id":{"anyOf":[i,s]}}),&["id"]),
+            tagged(&["countdown"],json!({"target":i}),&["target"]),
+            tagged(&["xp","zone","bag_free","gold","distance","scan_age"],json!({"need":i,"id":i,"map":i,"x":n,"y":n,"house":s}),&[])
+        ]},
         "button":object(json!({"label":s,"detail":s,"macro":s,"cost":b,"times":i,"guide":reference("place"),"pin":reference("place"),"to":s,"open_tab":b}),&["label"]),
         "row":object(json!({"key":s,"value":s,"tone":s}),&["key","value"])
     })
@@ -70,7 +79,7 @@ type Result<T> = std::result::Result<T, String>;
 
 fn fields(mut msg: Msg, value: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) -> Result<Msg> {
     let obj = value.as_object().ok_or_else(|| format!("{path}: expected an object"))?;
-    for key in obj.keys().filter(|key| shape["properties"].get(key).is_none()) {
+    for key in obj.keys().filter(|key| !obj[*key].is_null() && shape["properties"].get(key).is_none()) {
         issues.push(format!("{path}.{key}: unrecognized field ignored"));
     }
     for key in shape["required"].as_array().into_iter().flatten().filter_map(Value::as_str) {
@@ -89,14 +98,12 @@ fn fields(mut msg: Msg, value: &Value, shape: &'static Value, path: &str, issues
 fn read(v: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) -> Result<Lua> {
     if let Some(name) = shape["$ref"].as_str().and_then(|s| s.strip_prefix("#/$defs/")) {
         let def = &DEFINITIONS[name];
-        if name == "section" {
+        if let Some(branches) = def["anyOf"].as_array() {
             let kind = &v["kind"];
-            let branch = def["anyOf"]
-                .as_array()
-                .unwrap()
+            let branch = branches
                 .iter()
-                .find(|s| !kind.is_null() && s["properties"]["kind"]["enum"][0] == *kind)
-                .ok_or_else(|| format!("{path}.kind: unknown or missing section kind {kind}"))?;
+                .find(|s| s["properties"]["kind"]["enum"].as_array().unwrap().contains(kind))
+                .ok_or_else(|| format!("{path}.kind: unknown or missing {name} kind {kind}"))?;
             return read(v, branch, path, issues);
         }
         let msg = fields(Msg::table(), v, def, path, issues)?;

@@ -429,19 +429,19 @@ local K = WC.Kept("Agent/Panel")
 WC.Link.Run({ kind = "panel", issues = { "steps[1].panel.sections[2].kind: required" } })
 assert(WC.Panel.Title() == "Rugged Leather" and LAST_RECORD[2]:find("sections[2]", 1, true))
 assert(WC.LiveValue.Read({ kind = "bag_count", id = 8170 }).value == "11", "bag_count excludes equipped copy in slot 16")
-assert(WC.LiveValue.Read({ kind = "bank_count", id = 8170 }).value == "13")
--- Harvest supplies the bank age. An unavailable bank cannot borrow the carried count.
-local compCap = WC.Use("compendium")
-compCap.bankAge = function() return "3 d ago" end
-assert(WC.LiveValue.Read({ kind = "bank_count", id = 8170 }).value == "13 · 3 d ago", "bank_count appends compendium bankAge")
-assert(WC.LiveValue.Read({ kind = "bank_count", id = 8170, need = 10 }).value == "13 / 10 · 3 d ago")
-compCap.bankAge = function() return nil end
-assert(WC.LiveValue.Read({ kind = "bank_count", id = 8170 }).value == "13", "bank_count omits age when open or unrecorded")
-compCap.bankAge = nil
-local itemCount = C_Item.GetItemCount
-C_Item.GetItemCount = function(id, bank) if not bank then return 12 end end
-assert(WC.LiveValue.Read({ kind = "bank_count", id = 8170 }).value == "…")
-C_Item.GetItemCount = itemCount
+assert(WC.LiveValue.Read({ kind = "bank_count", id = 8170 }).value == "Not recorded")
+WC.Alts = {
+	List = function() return { { name = "A", me = true, bankAt = NOW - 3600, mailAt = NOW - 120 }, { name = "B", seen = NOW } } end,
+	Count = function() return 13, { { name = "A", bank = 7, mail = 6 } } end,
+}
+WowCompanionAltsDB = { chars = { A = { transit = { { items = { [8170] = 4 }, at = NOW - 30, from = "B" } } }, B = {} } }
+local inventory = WC.LiveValue.Inventory(8170)
+assert(inventory[1].bags == 11 and inventory[1].bank == 7 and inventory[1].inbox == 2)
+assert(inventory[1].parcels[1].quantity == 4 and inventory[1].parcels[1].at == NOW - 30)
+assert(inventory[2].bags == 0 and inventory[2].bank == nil and inventory[2].inbox == nil)
+assert(WC.LiveValue.Read({ kind = "bank_count", id = 8170, need = 10 }).value == "7 / 10 · " .. WC.Style.Ago(NOW - 3600))
+assert(#WC.PanelBuild.Build({ sections = { { kind = "inventory", item = 8170 } } }).lines == 11)
+WC.Alts, WowCompanionAltsDB = nil, nil
 assert(WC.LiveValue.Held(8170).worn == 1)
 assert(WC.LiveValue.Read({ kind = "bag_count", id = 8170 }).value == "11")
 assert(WC.LiveValue.HeldItems({8170})[8170].bank == 13)
@@ -718,7 +718,8 @@ assert(not WC.Panel.IsOpen())
 
 C_AddOns.IsAddOnLoaded = function() return false end
 local spot = { map=1451, x=51, y=39 }
-local page = WC.PanelBuild.Build({ sections={{ type="actions", buttons={{guide=spot}, {pin=spot}} }} })
+local page = WC.PanelBuild.Build({ sections={{ kind="actions", buttons={{guide=spot}, {pin=spot}} }} })
+assert(#page.items == 2)
 for _, row in ipairs(page.items) do
 	assert(row.cant == "Unavailable" and not row.press, "an absent provider offered a coordinate action")
 end
@@ -764,6 +765,31 @@ pad.circle()
 
 assert(#ROW_PROBLEMS == 0, "a list drawn with rows that are not one each:\n" .. table.concat(ROW_PROBLEMS, "\n", 1, math.min(5, #ROW_PROBLEMS)))
 DRAWING = false
+-- A provider finishing above a selected door cannot move the cursor to another section.
+do
+	local real, ready = WC.Pages.Resolve, false
+	local row = { kind = "door", key = "source", name = "Source", to = "item:8170" }
+	local mark = { key = "source", x = 10, y = 20 }
+	local model = { items = {row}, map = {map = 1451, marks = {mark}} }
+	WC.Pages.Resolve = function(address, opts)
+		if address == "zone:1451" then return ready and model or { waiting = true } end
+		if address == "npc:11735" then return model end
+		return real(address, opts)
+	end
+	WC.Link.Run({ kind = "panel", sections = {{kind = "page", to = "zone:1451"}, {kind = "page", to = "npc:11735"}} })
+	WC.Panel.Enter()
+	assert(WC.Panel.Chosen().key == K.built.map.marks[1].key)
+	local chosen = WC.Panel.Chosen().ident
+	ready = true
+	WC.Panel.PlaceRoom(WINDOW)
+	assert(WC.Panel.Chosen().ident == chosen and K.built.items[2].ident == chosen)
+	assert(K.built.items[1].key == K.built.map.marks[1].key and K.built.items[2].key ~= K.built.map.marks[1].key)
+	pad.cross()
+	assert(K.built.address == "item:8170")
+	pad.circle()
+	assert(WC.Panel.Chosen().ident == chosen and row.key == "source" and mark.key == "source")
+	WC.Pages.Resolve = real
+end
 return "ok"
 """
 

@@ -10,6 +10,12 @@ local PB = WC.PanelBuild
 
 local SPAN_SEC = { ["24h"] = 86400, ["7d"] = 7 * 86400, ["30d"] = 30 * 86400, ["all"] = nil }
 
+local function shallow(source)
+	local copy = {}
+	for k, v in pairs(source) do copy[k] = v end
+	return copy
+end
+
 local function itemIcon(id)
 	return id and C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(id) or nil
 end
@@ -258,65 +264,34 @@ local function addPage(out, sec, isPrimary, viewKey)
 end
 
 local function addMap(out, sec)
-	local mapID = tonumber(sec.map)
-	if not mapID then return end
-	local isRoute = sec.route == true
-	local stops, marks, shapes = {}, {}, nil
+	local mapID = sec.map
+	local view = { map = mapID, stops = {}, marks = {}, areas = {} }
+	for _, area in ipairs(sec.areas or {}) do view.areas[#view.areas + 1] = area end
 	local comp = cap("compendium")
-	local firstRow = true
-	for i, k in ipairs(sec.marks or {}) do
-		local x, y, name, spot = k.x, k.y, k.label, nil
-		local targetAddr = k.to
-		local parsed = targetAddr and WC.Pages and WC.Pages.Parse and WC.Pages.Parse(targetAddr)
-		local shapedMoved = false
-		if parsed and parsed.domain == "compendium" and parsed.kind == "thing"
-			and (parsed.sub == "npc" or parsed.sub == "object") and tonumber(parsed.arg) then
-			local num = tonumber(parsed.arg)
-			local mapArt = cap("mapArt", "shapes")
-			local sh = mapArt and mapArt.shapes(parsed.sub, num, mapID)
-			if sh and sh.shapes and #sh.shapes > 0 then
-				shapes = shapes or {}
-				for _, s in ipairs(sh.shapes) do shapes[#shapes + 1] = s end
-				if sh.moved then shapedMoved = true end
-			end
-			if not x or not y then
-				local info = comp and comp.thing and comp.thing(parsed.sub, num)
-				name = name or (info and info.name)
-				for _, sp in ipairs(info and info.spots or {}) do
-					if sp.map == mapID then x, y = sp.x, sp.y break end
-				end
-				if not x and info and info.spots and info.spots[1] then
-					x, y = info.spots[1].x, info.spots[1].y
+	for i, mark in ipairs(sec.marks or {}) do
+		local key = "mapmark:" .. i
+		local parsed = mark.to and WC.Pages.Parse(mark.to)
+		local subject = not (mark.x and mark.y) and parsed and (parsed.sub == "npc" or parsed.sub == "object") and comp
+			and comp.map and comp.map(parsed.sub, tonumber(parsed.arg), mapID)
+		local name = mark.label or (subject and subject.name) or mark.to or ("Stop " .. i)
+		local spot = (mark.x and mark.y) and { map = mapID, x = mark.x, y = mark.y, name = name }
+		local atlas = parsed and parsed.sub == "object" and "vignetteloot" or "Waypoint-MapPin-Untracked"
+		if not spot and subject then
+			spot = subject.place
+			view.loading = subject.loading or view.loading
+			for _, area in ipairs(subject.areas or {}) do view.areas[#view.areas + 1] = area end
+			if not sec.route then
+				for _, pin in ipairs(subject.marks or {}) do
+					pin = shallow(pin)
+					pin.key, pin.label = key, name
+					view.marks[#view.marks + 1] = pin
 				end
 			end
 		elseif spot and not sec.route then
 			view.marks[#view.marks + 1] = { x = spot.x, y = spot.y, atlas = atlas, key = key, label = name }
 		end
-		name = name or targetAddr or ("Stop " .. i)
-		if x and y then
-			spot = { map = mapID, x = x, y = y, name = name }
-			out.placeSpot = out.placeSpot or spot
-			local key = "mapmark:" .. i
-			local isObj = parsed and parsed.sub == "object"
-			if isRoute then
-				stops[#stops + 1] = { n = i, x = x, y = y, chosen = i == 1, key = key, label = name }
-			elseif not shapedMoved then
-				marks[#marks + 1] = { x = x, y = y, atlas = isObj and "vignetteloot" or "Waypoint-MapPin-Untracked",
-					lit = i == 1, key = key, label = name }
-			end
-			local yd = yardsTo(mapID, x, y)
-			local row = {
-				kind = targetAddr and "door" or "thing",
-				key = key, name = isRoute and ("%d. %s"):format(i, name) or name,
-				detail = k.note or ("%.1f, %.1f"):format(x, y),
-				right = yd and S.Yards(math.floor(yd + 0.5)) or "",
-				icon = isObj and "vignetteloot" or "Waypoint-MapPin-Untracked", atlas = true,
-				to = targetAddr,
-				spot = spot, mapMarkKey = key,
-				square = WC.Aim.Guide("Panel", spot),
-			}
-			if firstRow then row.label, firstRow = sec.label or (isRoute and "ROUTE" or "MARKS"), false end
-			out.items[#out.items + 1] = row
+		if sec.route and spot then
+			view.stops[#view.stops + 1] = { n = i, x = spot.x, y = spot.y, key = key, label = name, chosen = i == 1 }
 		end
 		local yd = spot and yardsTo(mapID, spot.x, spot.y)
 		local detail = spot and (mark.note or ("%.1f, %.1f"):format(spot.x, spot.y))
@@ -326,12 +301,12 @@ local function addMap(out, sec)
 			label = i == 1 and (sec.label or (sec.route and "ROUTE" or "MARKS")) or nil,
 			name = sec.route and ("%d. %s"):format(i, name) or name, detail = detail,
 			right = yd and S.Yards(math.floor(yd + 0.5)) or "", icon = atlas, atlas = true,
-			spot = spot, mapMarkKey = key, square = spot and { words = "Guide me", fn = function() aimAt(spot) end },
+			spot = spot, mapMarkKey = key, square = WC.Aim.Guide("Panel", spot),
 		}
 		out.placeSpot = out.placeSpot or spot
 	end
-	out.map = { map = mapID, stops = stops, marks = marks, areas = sec.areas or {}, shapes = shapes }
-	out.hasLive = true
+	out.map, out.hasLive = view, true
+	if view.loading then out.waiting = true end
 end
 
 local function addChart(out, sec)
@@ -547,6 +522,33 @@ local function addPlan(out, sec)
 	out.hasLive = true
 end
 
+local function addInventory(out, sec)
+	local people = WC.LiveValue.Inventory(sec.item)
+	out.lines[#out.lines + 1] = { kind = "head", text = sec.label or WC.ItemName(sec.item) or ("Item " .. sec.item) }
+	local function line(label, n, at)
+		local value = n ~= nil and S.Count(n) or "Not recorded"
+		if n ~= nil and at then value = value .. " · " .. S.Ago(at) end
+		out.lines[#out.lines + 1] = { text = label, value = value }
+	end
+	if #people == 0 then
+		local held = WC.LiveValue.Held(sec.item)
+		line("Bags", held and held.bags)
+		out.lines[#out.lines + 1] = { text = "Account inventory", value = "No character records" }
+	end
+	for _, who in ipairs(people) do
+		out.lines[#out.lines + 1] = { kind = "head", text = who.name }
+		line("Bags", who.bags, who.bagsAt)
+		line("Bank", who.bank, who.bankAt)
+		line("Inbox", who.inbox, who.mailAt)
+		if not who.parcels or #who.parcels == 0 then
+			out.lines[#out.lines + 1] = { text = "In transit", value = "No recorded parcels" }
+		else
+			for _, parcel in ipairs(who.parcels) do line("Sent from " .. parcel.from, parcel.quantity, parcel.at) end
+		end
+	end
+	out.hasLive = true
+end
+
 local function addLive(out, sec)
 	if sec.label then out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper() } end
 	for _, v in ipairs(sec.values or {}) do
@@ -611,7 +613,7 @@ end
 
 -- The reload the player is asked for, a protected press (ReloadUI): an actions button as an agent
 -- would write it, at the top of the panel's root while opts.reload
-local RELOAD = { type = "actions", buttons = { { label = "Reload UI", macro = "/reload" } } }
+local RELOAD = { buttons = { { label = "Reload UI", macro = "/reload" } } }
 
 function PB.Build(spec, viewKey, opts)
 	opts = opts or {}
@@ -646,6 +648,7 @@ function PB.Build(spec, viewKey, opts)
 		end
 
 		for i, sec in ipairs(sections) do
+			local first, previousMap = #out.items + 1, out.map
 			local ty = sec.kind
 			if ty == "page" then addPage(out, sec, i == 1, nil)
 			elseif ty == "map" then addMap(out, sec)
@@ -653,9 +656,29 @@ function PB.Build(spec, viewKey, opts)
 			elseif ty == "list" then addList(out, sec)
 			elseif ty == "compare" then addCompare(out, sec)
 			elseif ty == "plan" then addPlan(out, sec)
+			elseif ty == "inventory" then addInventory(out, sec)
 			elseif ty == "live" then addLive(out, sec)
 			elseif ty == "actions" then addActions(out, sec, opts.openInTab)
 			elseif ty == "facts" then addFacts(out, sec) end
+			local prefix = i .. "/"
+			for j = first, #out.items do
+				local row = shallow(out.items[j])
+				if row.key then row.key = prefix .. row.key end
+				if row.mapMarkKey then row.mapMarkKey = prefix .. row.mapMarkKey end
+				out.items[j] = row
+			end
+			if out.map and out.map ~= previousMap then
+				local map = shallow(out.map)
+				for _, field in ipairs({ "marks", "stops" }) do
+					local points = {}
+					for j, point in ipairs(map[field] or {}) do
+						points[j] = shallow(point)
+						if point.key then points[j].key = prefix .. point.key end
+					end
+					map[field] = points
+				end
+				out.map = map
+			end
 		end
 	end
 

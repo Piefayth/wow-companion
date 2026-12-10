@@ -6,7 +6,7 @@
 //! already files. The cost is process startup per utterance: seconds, not
 //! milliseconds, so this is a deliberate trade, not an oversight.
 //!
-//! The answer is constrained by `--json-schema` to `say` plus steps, each one of
+//! The answer is constrained by the reply schema to `say` plus steps, each one of
 //! the shapes the addon's dispatch table accepts, and anything outside that is
 //! rejected here. One of those shapes is Lua: the agent may write code, which
 //! the addon runs in a sandboxed environment out of combat, with a taint check
@@ -318,8 +318,7 @@ fn command_of(claude: &std::path::Path, dir: &std::path::Path) -> io::Result<Com
     // the companion's own exe, for the strip reader the rules have the agent
     // start: this running copy, so a reader never locks the build itself
     let exe = std::env::current_exe()?;
-    // The hook commands repeat the executable path. Pass settings by file so a Windows
-    // npm shim has room for the reply schema on its command line.
+    // Keep the run’s hooks together beside its input.
     let settings = dir.join("hooks.json");
     std::fs::write(&settings, crate::hook::settings(&exe))?;
     claude.arg("--settings").arg(settings);
@@ -353,6 +352,15 @@ fn command_of(claude: &std::path::Path, dir: &std::path::Path) -> io::Result<Com
         // puts the latest sentence on the progress line
         .args(["--thinking-display", "summarized", "--include-partial-messages"]);
     Ok(claude)
+}
+
+/// Claude's stream initialization carries the schema on stdin, including through npm's
+/// Windows batch launcher, whose expanded command line is limited to 8,191 characters.
+fn claude_input(message: &str) -> String {
+    let initialize = serde_json::json!({"type":"control_request","request_id":"init",
+        "request":{"subtype":"initialize","jsonSchema":schema()}});
+    let user = serde_json::json!({"type":"user","message":{"role":"user","content":message}});
+    format!("{initialize}\n{user}\n")
 }
 
 /// `reflect <slot> <said> [thinking model] [turn model]`: a scan's request run by hand
@@ -460,12 +468,12 @@ impl Session {
             // streamed, so the player sees what it is doing; the last event is
             // the same result the plain json format would have printed
             .args(["--output-format", "stream-json", "--verbose"])
-            .args(["--json-schema", &schema()])
+            .args(["--input-format", "stream-json"])
             .args(["--model", model])
             .args(["--max-turns", TURNS])
             // who writes a journal entry (tools/journal.py)
             .env(ROUND_ENV, format!("turn {model}"));
-        crate::runs::start(job, &self.slot, round, false, claude, &message)
+        crate::runs::start(job, &self.slot, round, false, claude, &claude_input(&message))
     }
 
     /// The request as its conversation is told it: the character when it changed since
@@ -511,9 +519,9 @@ impl Session {
             .arg(appended_prompt(&self.slot, &self.slot, &self.setup)?)
             .args(["--effort", "high", "--model", model, "--max-turns", TURNS])
             .args(["--output-format", "stream-json", "--verbose"])
-            .args(["--json-schema", &schema()])
+            .args(["--input-format", "stream-json"])
             .env(ROUND_ENV, format!("thinking {model}"));
-        crate::runs::start(job, &self.slot, 0, true, claude, said)
+        crate::runs::start(job, &self.slot, 0, true, claude, &claude_input(said))
     }
 
     /// Follow the run to its answer, handing each thing the agent does to
@@ -608,10 +616,11 @@ mod tests {
         claude
             .arg("--system-prompt-file")
             .arg(r"C:\Users\A Player\AppData\Local\wow-companion\agent-prompt 100% & ^x!.md")
-            .args(["--json-schema", &super::schema()])
+            .args(["--input-format", "stream-json"])
             .args(["--model", "opus", "--tools", ""]);
         let sent: Vec<String> = claude.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
         let prompt = "Put \"Moonfire\" on the right bar.\nThen 100% of it & more ^ | <done>\n";
+        let prompt = super::claude_input(prompt);
         let mut child = claude
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())

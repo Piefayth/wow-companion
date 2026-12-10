@@ -23,8 +23,8 @@
    "--output-format",
    "stream-json",
    "--verbose",
-   "--json-schema",
-   "{\"additionalProperties\":false,\"properties\":{\"fresh\":{\"type\":\"boolean\"},\"look\":{\"type\":\"boolean\"},\"say\":{\"type\":\"string\"},\"steps\":{\"items\":{\"additionalProperties\":false,\"properties\":{\"body\":{\"type\":\"string\"},\"close\":{\"type\":\"boolean\"},\"code\":{\"type\":\"string\"},\"holds\":{\"type\":\"string\"},\"kind\":{\"enum\":[\"chat\",\"send\",\"macro\",\"reload\",\"bar\",\"lua\",\"module\",\"panel\"],\"type\":\"string\"},\"label\":{\"type\":\"string\"},\"name\":{\"type\":\"string\"},\"panel\":{\"type\":\"string\"},\"remove\":{\"type\":\"boolean\"},\"slot\":{\"type\":\"integer\"},\"text\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"},\"what\":{\"enum\":[\"spell\",\"macro\",\"item\",\"empty\"],\"type\":\"string\"}},\"required\":[\"kind\"],\"type\":\"object\"},\"type\":\"array\"}},\"required\":[\"say\",\"steps\"],\"type\":\"object\"}",
+   "--input-format",
+   "stream-json",
    "--model",
    "opus",
    "--max-turns",
@@ -69,8 +69,8 @@
    "--output-format",
    "stream-json",
    "--verbose",
-   "--json-schema",
-   "{\"additionalProperties\":false,\"properties\":{\"fresh\":{\"type\":\"boolean\"},\"look\":{\"type\":\"boolean\"},\"say\":{\"type\":\"string\"},\"steps\":{\"items\":{\"additionalProperties\":false,\"properties\":{\"body\":{\"type\":\"string\"},\"close\":{\"type\":\"boolean\"},\"code\":{\"type\":\"string\"},\"holds\":{\"type\":\"string\"},\"kind\":{\"enum\":[\"chat\",\"send\",\"macro\",\"reload\",\"bar\",\"lua\",\"module\",\"panel\"],\"type\":\"string\"},\"label\":{\"type\":\"string\"},\"name\":{\"type\":\"string\"},\"panel\":{\"type\":\"string\"},\"remove\":{\"type\":\"boolean\"},\"slot\":{\"type\":\"integer\"},\"text\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"},\"what\":{\"enum\":[\"spell\",\"macro\",\"item\",\"empty\"],\"type\":\"string\"}},\"required\":[\"kind\"],\"type\":\"object\"},\"type\":\"array\"}},\"required\":[\"say\",\"steps\"],\"type\":\"object\"}",
+   "--input-format",
+   "stream-json",
    "--model",
    "opus",
    "--max-turns",
@@ -117,8 +117,8 @@
    "--output-format",
    "stream-json",
    "--verbose",
-   "--json-schema",
-   "{\"additionalProperties\":false,\"properties\":{\"fresh\":{\"type\":\"boolean\"},\"look\":{\"type\":\"boolean\"},\"say\":{\"type\":\"string\"},\"steps\":{\"items\":{\"additionalProperties\":false,\"properties\":{\"body\":{\"type\":\"string\"},\"close\":{\"type\":\"boolean\"},\"code\":{\"type\":\"string\"},\"holds\":{\"type\":\"string\"},\"kind\":{\"enum\":[\"chat\",\"send\",\"macro\",\"reload\",\"bar\",\"lua\",\"module\",\"panel\"],\"type\":\"string\"},\"label\":{\"type\":\"string\"},\"name\":{\"type\":\"string\"},\"panel\":{\"type\":\"string\"},\"remove\":{\"type\":\"boolean\"},\"slot\":{\"type\":\"integer\"},\"text\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"},\"what\":{\"enum\":[\"spell\",\"macro\",\"item\",\"empty\"],\"type\":\"string\"}},\"required\":[\"kind\"],\"type\":\"object\"},\"type\":\"array\"}},\"required\":[\"say\",\"steps\"],\"type\":\"object\"}"
+   "--input-format",
+   "stream-json"
   ],
   "cwd": "<HOME>",
   "env": {
