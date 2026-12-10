@@ -33,7 +33,7 @@ Random players, facings and aims, the arrow's one frame after each:
   10. the way's corridor (Travel's T.Steer, stood in for): the needle at the funnel's first corner from where the
      player stands, the yards through it and on along the path; Harvest's height, when its fix gives one, the
      walk's start, nothing planned before it; past the corner, the corridor's next point; off the corridor,
-     planned again once, the last point held meanwhile near where it was taken; a drop: its top first, falling
+     planned again once, the last point held meanwhile; a drop: its top first, falling
      plans nothing, landed the aim
   12. a frame with nothing changed makes nothing (the collector stopped, the Lua heap after the frame what it
      was before) and formats no string; nor does a step on along the way (no background work, no new steering)
@@ -459,12 +459,20 @@ def walking_cost():
             local bgTurns, bgDone = 0, false
             WC.Background(function() bgTurns = bgTurns + 1; return bgDone end)
             p.speed = 7
+            local a
+            for i = 1, 80 do local k, v = debug.getupvalue(WC.Arrow.Display, i) if k == "aim" then a = v break end end
             for i=1, 60 do
                 local hit = ROUTES[#ROUTES].lines[1].pts[1]
                 local dx, dy = hit.x - p.north, hit.y - p.west
                 local d = math.sqrt(dx*dx + dy*dy)
                 local step = math.min(d, 7/60)
                 if d > 0 then p.north, p.west = p.north + step*dx/d, p.west + step*dy/d end
+                -- toward a drop's landing (the needle aims over the takeoff's edge at it): falling until there, as the
+                -- game's body would
+                local landing
+                for _, q in ipairs(a.way and a.way.path or {}) do if q.drop and q.x == hit.x and q.y == hit.y then landing = q end end
+                p.falling = landing ~= nil and step < d
+                if landing and not p.falling then p.z = landing.z or p.z end
                 local t = CPU_MS()
                 frame()
                 total = total + CPU_MS() - t
@@ -484,6 +492,7 @@ def walking_cost():
             frame()
             assert(ROUTES[#ROUTES].lines, dest.name .. ": stopping on own feet wiped the way")
             assert(#ROUTES == routesBefore, dest.name .. ": stopping on own feet redrew the way")
+            p.falling = false
             PROVIDED.release()
             started, finished = 0, 0
             return ms, total, count
@@ -1140,8 +1149,7 @@ def main():
     drawn = G.ROUTES[len(G.ROUTES)].lines
     if not drawn or [(p_.x, p_.y) for p_ in drawn[1].pts.values()] != [(-1100, 30)]:
         problems.append("11 past the corner, the way drawn from it: %s" % (drawn and [(p_.x, p_.y) for p_ in drawn[1].pts.values()]))
-    # off the corridor (Steer finds the player's polygon on none of it): planned again once, the last point held
-    # meanwhile while they stand near where it was taken
+    # off the corridor (Steer finds none of it in sight): planned again once, the last point held meanwhile
     p0 = G.PLANS
     lua.execute("STEER_FN = function() return nil end")
     G.Player.north = cx - 3
@@ -1267,7 +1275,7 @@ def footing_and_drawn():
         for i = 1, 4 do tick() end
         assert(a.way and a.way.hx == 50 and ROUTES[#ROUTES].lines, "no way drawn")
         -- the ground let go under a way shown: loaded, and a load that ended with it still unread asked again
-        -- (past where the last point was held: STALE), the way's words kept meanwhile
+        -- the way's words and its last point kept meanwhile
         FOOT, p.north = "unread", 10
         for i = 1, 4 do tick() end
         assert(words:GetText() == "50 yd" and reads >= 2, "an unread footing under a way was not asked again: " .. reads .. ", " .. words:GetText())

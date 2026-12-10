@@ -7,7 +7,8 @@ What the mesh guarantees, held on scenes:
   1. open ground: the way is one straight leg, its seconds its length at run speed
   2. a wall with a door: the way goes through the door, no leg into the wall further than the mesh's error (Recast's
      contour simplification, MAX_ERR cells, and the cell any solid it touches fills)
-  3. a ledge: down it by its drop (the landing under the takeoff); up it only by a ramp; with none, no way up
+  3. a ledge: down it by its drop (the landing under the takeoff), taken where the way crosses the takeoff's piece of
+     edge (a portal); up it only by a ramp; with none, no way up
   4. deep water: a straight swim at swim speed
   5. two ADTs: a walk over their seam (its certificate, seconds over the straight line's, printed: the corridor is the one
      the crossing points found, and the funnel straightens within it)
@@ -32,6 +33,8 @@ What the mesh guarantees, held on scenes:
      shipped Kalimdor mesh: each finishes but the known model disagreements (KNOWN), no slower than today's maps but
      those listed in SLOWER, each frame of 8 ms asked no more than FRAME of CPU, and the walk's certificate (seconds
      over the straight line at run speed) printed
+  15. sight (T.Sight, Detour's raycast): a wall's door seen through, the wall and a ledge's drop not; each of a walk's
+     legs in sight from just past its start; from anywhere before the wall the needle (T.Steer) at a point of the path in sight
 """
 import heapq
 import json
@@ -301,6 +304,13 @@ def cases():
     up = walk(lua, (200.0, 100.0, 0.0), (60.0, 100.0, h))
     check("3 a ledge: down it by its drop (%.1f s, straight %.1f s)" % (down["seconds"] or -1, straight((60, 100), (200, 100)) / RUN),
           down["seconds"] is not None and any(p[2] for p in down["pts"]) and down["seconds"] < straight((60, 100), (200, 100)) / RUN * 1.2)
+    # the drop taken where the straightened way crosses its takeoff's piece of edge (a portal), not at the piece's middle:
+    # no bend where it crosses (the start is square in front of the ledge, so the line to the landing crosses that piece)
+    k = next(i for i, p in enumerate(down["pts"]) if p[2])
+    s0, x0, l0 = down["pts"][k - 2], down["pts"][k - 1], down["pts"][k]
+    bend = (x0[0] - s0[0]) * (l0[1] - x0[1]) - (x0[1] - s0[1]) * (l0[0] - x0[0])
+    check("3 ... the drop taken where the way crosses its piece of the ledge: no bend there (%.2g)" % bend,
+          k >= 2 and abs(bend) < 1e-6 * straight(s0, x0) * straight(x0, l0) + 1e-9)
     check("3 ... up it only by the ramp", up["seconds"] is not None and not any(p[2] for p in up["pts"]) and
           max(p[1] for p in up["pts"]) >= 400)
     tris = ground(h, x1=108) + ground(0.0, x0=108) + wall(108, -20, TILE + 20, 0, h)
@@ -574,6 +584,59 @@ PROVIDED.aim(3000, 0, 0, "door")
           arrived and plans == 1 and blank == 0 and back == 0 and into == 0 and grew == 0)
 
 
+def sight():
+    """15: T.Sight and T.Steer's sight on scenes: a wall's door seen through and the wall not; a ledge's drop no
+    sight (one way, not a portal); each pair of a walk's points in a stretch in sight of each other (along a wall's
+    face too: the funnel's corners are its vertices); from anywhere before the wall, the needle at a point of the path
+    in sight, the yards no fewer than the straight line to the door's far side and on."""
+    door = tw.ground(0.0) + tw.slab(248, 252, -20, 300, 6, 0, under=False) + tw.slab(248, 252, 303, TILE + 20, 6, 0, under=False)
+    h = 8.0
+    ledge = tw.ground(h, x1=108) + tw.ground(0.0, x0=108) + tw.wall(108, -20, TILE + 20, 0, h)
+    got = {}
+    for name, tris in (("door", door), ("ledge", ledge)):
+        L = game(tw.one(tris), arrow=False)
+        L.execute("""
+local T = WC.Travel
+HOLD = {}
+function PLACE(x, y, z) while not T.Load(1, x, y, HOLD) do end return (T.Locate(1, x, y, z)) end
+function SIGHT(ax, ay, az, bx, by) return T.Sight(1, PLACE(ax, ay, az), ax, ay, bx, by) end
+function WALK(ax, ay, bx, by)
+    local job = T.Walk({ c = 1, x = ax, y = ay }, { c = 1, x = bx, y = by }, { run = 7, swim = 4.72 })
+    while not job.Step() do end
+    JOB = job
+    local pts = {}
+    for i, p in ipairs(job.path) do pts[i] = { p.x, p.y, p.drop and 1 or 0 } end
+    return pts
+end
+function STEER(x, y)
+    local cx, cy, yards = T.Steer(JOB, PLACE(x, y, 0), x, y, 1)
+    return cx, cy, yards
+end""")
+        got[name] = L.globals()
+    g = got["door"]
+    check("15 sight: not through a wall", not g.SIGHT(200.0, 100.0, None, 300.0, 100.0))
+    check("15 ... through its door", g.SIGHT(200.0, 301.5, None, 300.0, 301.5))
+    check("15 ... over open ground", g.SIGHT(200.0, 100.0, None, 230.0, 200.0))
+    pts = [tuple(p.values()) for p in g.WALK(200.0, 100.0, 300.0, 100.0).values()]
+    pairs = [(p, q) for p, q in zip(pts, pts[1:]) if not q[2]]
+    # (from a thousandth of the way along: a corner is a vertex, and which of the polygons round it a body stands on
+    # is the way it came, which a place asked cold does not know)
+    seen = [g.SIGHT(p[0] + (q[0] - p[0]) * 1e-3, p[1] + (q[1] - p[1]) * 1e-3, 0.0, q[0], q[1]) for p, q in pairs]
+    check("15 ... each of the walk's legs from its start in sight (%d of %d)" % (sum(seen), len(seen)), all(seen))
+    path = {(p[0], p[1]) for p in pts}
+    far = [p for p in pts if p[0] > 252]
+    bad = []
+    for x0 in (150.0, 200.0, 240.0):
+        for y0 in (20.0, 100.0, 200.0, 280.0, 320.0):
+            cx, cy, yards = g.STEER(x0, y0)
+            ok = cx is not None and (cx, cy) in path and g.SIGHT(x0, y0, 0.0, cx, cy) and yards >= straight((x0, y0), far[0]) - 1e-6
+            if not ok:
+                bad.append((x0, y0, cx, cy))
+    check("15 ... the needle from anywhere before the wall at a point of the path in sight (%s)" % (bad or "all 15"), not bad)
+    g = got["ledge"]
+    check("15 ... no sight down a ledge (its drop is one way)", not g.SIGHT(60.0, 100.0, h, 200.0, 100.0))
+
+
 def walks41():
     if not os.path.exists(WALKS):
         print("skip 14: no %s" % WALKS)
@@ -647,6 +710,7 @@ def main():
         cases()
         units()
         arrow()
+        sight()
     walks41()
     print("%d problems" % len(problems))
     return 1 if problems else 0

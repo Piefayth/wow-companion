@@ -27,7 +27,7 @@ local function state()
 end
 -- the walking mesh's stand-in: one place everywhere; the corridor's point the one draw() gives the walk
 local here={c=1,a=0,p=0}
-LAB_TRAVEL={Locate=function() return here end,
+LAB_TRAVEL={Locate=function() if FLOORS then return nil,'floors' end return here end,
  Steer=function(walk) if walk.tx then return walk.tx,walk.ty,20,false,1,1 end end}
 WC.Travel=LAB_TRAVEL
 function trip()
@@ -36,13 +36,21 @@ function trip()
  state().way={k=1,ci=1,walks=1,legs={},path={{x=0,y=0}},rest={0},water={0},c=1,walk={}}
  state().hadWalk=true
 end
+-- a frame with the corridor's point at bearing b (nil: none in sight), the player facing f: a way shown, the needle
+-- never the planning circle (the socket) over it, and pointing wherever the way has been steered
 function draw(b,f,dt)
  local w=state().way
  w.walk={tx=b and math.cos(b)*20,ty=b and math.sin(b)*20}
  Player.facing=f;ARROW_FRAME:OnUpdate(dt)
  local _,m,a=WC.Arrow.Display()
- assert(m=='route' and (socket:IsShown()==(b==nil)) and ((a~=nil)==(b~=nil)))
+ assert(m=='route' and not socket:IsShown() and (a~=nil or b==nil and not w.hx))
  return a
+end
+-- a frame with no floor to stand the player on: at rest under "Need your floor", the socket shown
+function floors(f,dt)
+ FLOORS=true;Player.facing=f;ARROW_FRAME:OnUpdate(dt);FLOORS=nil
+ local _,m,a=WC.Arrow.Display()
+ assert(m=='route' and socket:IsShown() and a==nil)
 end
 function replan()
  state().way=nil; ARROW_FRAME:OnUpdate(1/60)
@@ -62,13 +70,17 @@ for hz in (30,60,144):
         assert err<=prev_err+1e-9
         prev_err=err
     assert prev_err<1e-3
-    assert draw(None,1,dt) is None and abs(draw(.7,1,dt)+.3)<1e-10
+    # none in sight: the needle on the way's last point (bearing pi), the player turned to 1
+    assert abs(wrap(draw(None,1,dt)-(math.pi-1)))<1e-3
+    # no floor: at rest, and a fix after it shown at once
+    L.globals().floors(1,dt)
+    assert abs(draw(.7,1,dt)+.3)<1e-10
     assert abs(draw(.7,-2,dt)-2.7)<1e-10
     trip();draw(math.radians(179),0,dt)
     got=wrap(draw(math.radians(-179),0,dt))
     assert abs(wrap(math.radians(-179)-got))<math.radians(2)
     L.globals().replan()
-print("PASS: shortest arc, half-turn <=0.5s, immediate facing, no stale hand across floor loss/replan/re-aim.")
+print("PASS: shortest arc, half-turn <=0.5s, immediate facing, the way's last point held while none is in sight, no stale hand across floor loss/replan/re-aim.")
 L.execute("""
 trip()
 local a;for i=1,60 do local k,v=debug.getupvalue(WC.Arrow.Display,i);if k=='aim' then a=v;break end end
@@ -217,6 +229,67 @@ return table.concat(out, " | ")
 """)
 assert said == "0 yd | 0 yd", said
 print("PASS: minimap route stays visible during replan, stays attached (from=true), and advances/paints in combat; no direction yet keeps the way's words.")
+
+# A replan, every frame of it (the player, 2026-12-10: "no planning text appears now, the arrow still becomes the
+# planning circle in those same places"): the way steered, then none of it in sight from where the player stands
+# (planned again, the plan answering 20 slices later), then the new way. Every frame the way is shown, its words are
+# its yards and its needle points at a point of it (the one it steered to last, held while none is in sight), never
+# the socket; the new way's needle at its own point from the frame it is shown.
+looks = L.execute("""
+local words
+for _, m in pairs(Made) do if m.kind == "FontString" then words = words or m end end
+local function aimOf() for i=1,60 do local k,v=debug.getupvalue(WC.Arrow.Display,i);if k=='aim' then return v end end end
+local socket
+for _, m in ipairs(Made) do if rawget(m, "texture") == [[Interface\\Buttons\\UI-RadioButton]] then socket = m end end
+Fight = false
+Player.north, Player.west, Player.facing, Player.speed = 0, 0, 0, 7
+local T = LAB_TRAVEL
+WC.Travel = T
+T.Data = { nodes = {} }
+local plans = 0
+function T.Plan()
+	plans = plans + 1
+	local job, n = {}, 0
+	function job.Step()
+		n = n + 1
+		if n < 20 then return false end
+		local path = { { x = 0, y = 0 }, { x = -5, y = 15 } }
+		job.legs = { { kind = "walk", path = path, walk = { tx = -5, ty = 15 }, to = { c = 1, x = -5, y = 15 } } }
+		return true
+	end
+	return job
+end
+trip()
+local a = aimOf()
+a.want, a.run, a.swim = nil, 7, 4.72
+local old = a.way
+old.walk = { tx = 20, ty = 0 }
+local held, shownNew, frames = 0, nil, {}
+for f = 1, 60 do
+	if f == 10 then old.walk.tx = nil end -- none of the way in sight from here on
+	Player.north = Player.north + 0.1 -- (running on: each frame a new place)
+	ARROW_FRAME:OnUpdate(1/60)
+	local _, mode, angle = WC.Arrow.Display()
+	local o = select(5, WC.Arrow.Observation())
+	local w = a.way -- (the way the frame drew)
+	-- then each job one slice (the plan's search a step a slice)
+	local queued = Jobs
+	Jobs = {}
+	for _, j in ipairs(queued) do if not j(math.huge) then Jobs[#Jobs + 1] = j end end
+	assert(mode == "route" and w, "frame " .. f .. ": no way shown (" .. tostring(mode) .. ")")
+	assert(not socket:IsShown(), "frame " .. f .. ": the planning circle over the way")
+	assert(angle ~= nil, "frame " .. f .. ": no needle over the way")
+	assert(o[23] == w.hx and o[24] == w.hy, "frame " .. f .. ": the needle at a point not the way's")
+	assert(words:GetText():match("^%d+ yd"), "frame " .. f .. ": words " .. tostring(words:GetText()))
+	if w == old and f >= 10 then held = held + 1 end
+	if w ~= old and not shownNew then shownNew = f end
+end
+assert(plans == 1 and shownNew and held >= 10, ("plans %d, new way at frame %s, held %d"):format(plans, tostring(shownNew), held))
+PROVIDED.release()
+WC.Travel, Fight = LAB_TRAVEL, true
+return ("%d frames held, the new way from frame %d"):format(held, shownNew)
+""")
+print("PASS: a replan, every frame: the way's words and its needle at its point, never the planning circle (%s)." % looks)
 
 if len(sys.argv)>1:
     with open(sys.argv[1],newline="",encoding="utf-8") as f: rows=list(csv.DictReader(f))
