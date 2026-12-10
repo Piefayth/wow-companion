@@ -53,6 +53,8 @@ from scipy.sparse.csgraph import connected_components
 from geometry import MAGMA, UNIT, WATER as SWUM
 
 SUB = 4
+# HEIGHT, STEP, SWIM and DROP are not measured yet: starting values, each replaced by what play
+# measures (docs/PLAN.md, the player, 2026-12-09)
 SLOPE = 50.0   # degrees: the steepest ground walked
 HEIGHT = 1.9   # yards of room a body needs over its feet
 STEP = 1.6     # yards up a jump gets
