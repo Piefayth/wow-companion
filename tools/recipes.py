@@ -26,6 +26,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import compendium  # noqa: E402
 import game  # noqa: E402
 import gamedata  # noqa: E402
 import harvest  # noqa: E402
@@ -111,12 +112,45 @@ def crafts():
     return CRAFTS
 
 
+def prices(offer):
+    return ("copper by standing %s, Bartering rank/standing %s" %
+            (dict(offer.cost.items()), {rank: dict(cost.items()) for rank, cost in offer.bartered.items()}))
+
+
+def seller_terms(item):
+    cl = compendium.catalogue("item", "vendor", "trainer").Claims
+    source = cl.Item(item)
+    for npc in sorted(source.vendors.values() if source else ()):
+        v = cl.Vendor(npc)
+        for w in v.rows.values():
+            if w.item == item:
+                extra = [f"{c.n} x {'item' if c.item else 'currency'} {c.item or c.currency}" for c in w.costs.values()]
+                yield (f"EG Link seller NPC {npc}, build {cl.Source(v.build).build}: {w.key}, stack {w.stack}, "
+                       f"limited {w.limited}, maximum seen {w.stockMax}, {prices(w)}, additional costs {extra}")
+
+
 def learned(c, trainers):
     """How the craft is learned, from the tables and the trainers Harvest saw open."""
     out = []
     if c["used"]:
         out.append("by using item " + item_line(c["used"]))
-    out += ["taught by item " + item_line(i) for i in c["taught"]]
+    spell = int(c["spell"])
+    catalogue = compendium.recipe_catalogue()
+    patterns = set(map(int, c["taught"]))
+    patterns.update((catalogue.RecipePatterns[spell] or {}).values())
+    for item in sorted(patterns):
+        out.append("taught by item " + item_line(str(item)))
+        out.extend(seller_terms(item))
+    cl = compendium.catalogue("item", "vendor", "trainer").Claims
+    for npc in sorted((catalogue.RecipeTrainers[spell] or {}).values()):
+        offers = cl.Trainer(npc)
+        lessons = [w for w in offers.rows.values() if w.spell == spell] if offers else []
+        if not lessons:
+            out.append(f"Recorded teacher NPC {npc} (Compendium recipe index)")
+        for w in lessons:
+            out.append(f"EG Link trainer NPC {npc}, build {cl.Source(w.build or offers.build).build}: "
+                       f"service {spell}, level {w.level}, skill {w.skill}, rank {w.rank}, "
+                       f"abilities {list(w.abilities.values())}, profession {w.profession}, step {w.step}, {prices(w)}")
     for npc, rows in sorted(trainers.items()):
         r = rows.get(int(c["spell"]))
         if r:
@@ -170,7 +204,8 @@ def spells(what):
 
 def recipe(what):
     trainers = harvest.trainers(harvest.read())
-    for spell in spells(what):
+    skill = [spell for spell, c in crafts().items() if (c["skill"] or "").casefold() == what.casefold()]
+    for spell in skill or spells(what):
         c = crafts().get(spell)
         print(craft_text(c, trainers) if c else "== %s %s: no recipe line and no item makes anything with it"
               % (spell, gamedata.spell_names().get(spell, "?")))
@@ -191,6 +226,8 @@ def item(what):
     vendors = harvest.vendors(harvest.read())
     for i in map(str, itemdb.resolve(what)):
         print("== " + item_line(i))
+        for offer in seller_terms(int(i)):
+            print(offer)
         for item, r in itemdb.effects():
             if str(item) == i:
                 verb = "teaches" if r["TriggerType"] == "6" else "casts (trigger %s)" % r["TriggerType"]

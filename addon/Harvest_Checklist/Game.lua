@@ -254,7 +254,8 @@ function R.TaxiNodes(map)
 		local node = info and num(info.nodeID)
 		if node then
 			local hidden = bool(info.isUndiscovered)
-			out[node] = { name = str(info.name), known = hidden ~= nil and not hidden or nil }
+			out[node] = { name = str(info.name) }
+			if hidden ~= nil then out[node].known = not hidden end
 		end
 	end
 	return out
@@ -267,6 +268,16 @@ end
 function R.FactionName(id)
 	local data = tab((ask(C_Reputation and C_Reputation.GetFactionDataByID, id)))
 	return data and str(data.name)
+end
+-- this character's live standing with faction id (C_Reputation.GetFactionDataByID):
+-- { name, reaction, standing, min, max } or nil when unknown or hidden
+function R.FactionStanding(id)
+	local data = tab((ask(C_Reputation and C_Reputation.GetFactionDataByID, id)))
+	if not data then return nil end
+	local reaction, standing = num(data.reaction), num(data.currentStanding)
+	if not (reaction or standing) then return nil end
+	return { name = str(data.name), reaction = reaction, standing = standing,
+		min = num(data.currentReactionThreshold), max = num(data.nextReactionThreshold) }
 end
 -- a slash command's word as the game's client names it (SLASH_TARGET_EXACT1: "/targetexact"), nil when
 -- unknown
@@ -330,6 +341,15 @@ function R.QuestTitle(q) return str((ask(C_QuestLog.GetTitleForQuestID, q))) end
 -- the game asked for the quest's data (QUEST_DATA_LOAD_RESULT tells when it comes)
 function R.LoadQuest(q) ask(C_QuestLog.RequestLoadQuestByID, q) end
 -- this character's state of quest q: true, false, or nil when hidden
+function R.CurrentOffer(q)
+	if QuestFrameDetailPanel and QuestFrameDetailPanel:IsVisible() and num((ask(GetQuestID))) == q then return "detail" end
+	for _, row in ipairs(tab((ask(C_GossipInfo and C_GossipInfo.GetAvailableQuests))) or {}) do
+		if tab(row) and num(row.questID) == q then return "gossip" end
+	end
+	for i = 1, num((ask(GetNumAvailableQuests))) or 0 do
+		if num((select(5, ask(GetAvailableQuestInfo, i)))) == q then return "greeting" end
+	end
+end
 function R.QuestDone(q) return bool((ask(C_QuestLog.IsQuestFlaggedCompleted, q))) end
 function R.QuestReady(q) return bool((ask(C_QuestLog.ReadyForTurnIn, q))) end
 function R.OnQuest(q) return bool((ask(C_QuestLog.IsOnQuest, q))) end

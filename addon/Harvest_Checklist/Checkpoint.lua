@@ -26,7 +26,7 @@ local R = C.Game
 local K = {}
 C.Checkpoint = K
 
-K.FORMAT = 4
+K.FORMAT = 5 -- includes personal travel measurements
 local PAGE = 1024 -- fields a page holds, about (one page is one call of the client's to encode or decode)
 local INLINE = 256 -- fields of a table written whole in its holder's row, at most
 local SPLIT = 512 -- fields a row holds, at most

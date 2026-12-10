@@ -611,16 +611,21 @@ return function(a, b, path) local out = {} diff(a, b, path, out) return out end
 
 # which Claims function parses which table of the packs (an ID of it its argument)
 PARSER = {
-    "eglink:npc": "Npc", "eglink:object": "Object", "eglink:quest": "Quest", "eglink:vendor": "Vendor",
+    "eglink:npc": "Npc", "eglink:object": "Object", "eglink:quest": "Quest", "eglink:questObj": "QuestObjectives",
+    "eglink:encounter": "Encounter", "eglink:roll": "Roll", "eglink:instance": "Instance",
+    "eglink:turnIn": "TurnIn", "eglink:creaturePay": "CreaturePay", "eglink:factionRep": "FactionRep",
+    "eglink:vendor": "Vendor",
     "eglink:trainer": "Trainer", "eglink:loot": "Loot", "eglink:route": "Routes", "eglink:item": "Item",
     "eglink:flight": "Flight", "eglink:lootOf": "LootOf", "eglink:builds": "Source", "eglink:zoneQuests": "QuestsOn",
-    "eglink:lootQuest": "LootQuests",
+    "eglink:lootQuest": "LootQuests", "eglink:also": "AlsoDone",
     "droptables:mob": "Drops",
     "droptables:item": "Item",
 }
 # the Claims functions a consumer calls, each answer a proxy
-ANSWERS = ["Npc", "Object", "Quest", "Vendor", "Trainer", "Loot", "Drops", "Item", "Routes", "Master", "Flight", "LootOf",
-           "Source", "DropSource", "CREDITS", "QuestsOn", "ItemName", "ItemIds", "LootQuests"]
+ANSWERS = ["Npc", "Object", "Quest", "QuestObjectives", "Encounter", "Roll", "Instance",
+           "TurnIn", "CreaturePay", "FactionRep",
+           "Vendor", "Trainer", "Loot", "Drops", "Item", "Routes", "Master", "Flight", "LootOf",
+           "Source", "DropSource", "CREDITS", "QuestsOn", "ItemName", "ItemIds", "LootQuests", "AlsoDone"]
 
 
 def atom(shape):
@@ -793,7 +798,7 @@ for _, key in ipairs(SHOW) do
 		local e = side == "npc" and book.npcs[id] or side == "object" and book.objects[id]
 		if e then M.thingRow(e, MAP, true, 500, 500) end
 		if SRC and side == "item" then SRC.sources(id) end
-		if SRC and side == "npc" then SRC.npc(id) SRC.npcName(id) end
+		if SRC and side == "npc" then SRC.npc(id) SRC.npcName(id) PROVIDED.compendium.thing("npc", id) end
 		if SRC and side == "object" and SRC.object then SRC.object(id) end
 		UI.push(C.BookPlaces.thing(key))
 		frames(2)
@@ -870,10 +875,21 @@ def things(table, id, Cl):
     name = table.split(":")[1]
     if table.startswith("droptables:"):
         out.append(("npc:%s" if name == "mob" else "item:%s") % id)
-    elif name in ("npc", "vendor", "trainer", "flight"):
+    elif name in ("npc", "vendor", "trainer", "flight", "creaturePay"):
         out.append("npc:%s" % id)
-    elif name in ("object", "quest", "item"):
+    elif name in ("object", "quest", "item", "encounter", "instance"):
         out.append("%s:%s" % (name, id))
+    elif name in ("also", "questObj", "turnIn"):
+        out.append("quest:%s" % id)
+    elif name == "factionRep":
+        out.append("faction:%s" % id)
+    elif name == "roll":
+        m = re.match(r"encounter:(\d+)\|", str(id))
+        if m:
+            out.append("encounter:%s" % m.group(1))
+        rl = Cl.Roll(id)
+        for it in lua_list(rl["items"])[:3] if rl else []:
+            out.append("item:%s" % it["item"])
     elif name == "route":
         for node in [id]:
             master = Cl.Master(node)
