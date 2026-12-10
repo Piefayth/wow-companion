@@ -162,6 +162,8 @@ for the rest. Each step has a `kind`:
   (each with `to` or `sections`). Rejected sections appear by index in “steps run”.
   Addresses are the same keys the Companion tabs use: `item:<id>`, `npc:<id>`,
   `object:<id>`, `quest:<id>`, `recipe:<id>`, `zone:<mapID>`, `chart:<itemID>[:<house>]`,
+  `instance:<instance map ID>` (a dungeon or raid: its entrances, wings and bosses), `encounter:<id>`
+  (a boss encounter by the client's DungeonEncounter ID: its boss, kills and loot), `faction:<id>`,
   `compendium` (`compendium:nearby|todo|zones|recipes[:<line>]|pick:<need>|market|haul`),
   `errands`, `plan:<name>`, `errand:<id>`, `counter`
   (`counter:sell[:<id>]|buy[:<id>]|posts|bids|inbox|send`), `settings[:<section>]`,
