@@ -57,7 +57,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	local tool = { nav = WC.Nav.New(home), name = name, items = {}, PressOf = pressOf, CantOf = cantOf, IsDim = noStop }
 	tools[name] = tool
 	function tool:PadActive()
-		return not WC.Mouse() and not InCombatLockdown() and WC.IsFocused(p)
+		return not WC.Mouse() and WC.IsFocused(p)
 	end
 
 	-- the ground: one stone, the page's whole
@@ -1082,16 +1082,12 @@ function WC.ToolPage(p, home, name, messages, events)
 	end
 	WC.MarkIgnored(content)
 	p:HookScript("OnShow", function()
-		if p.host and p.host.setAnchor then p.host.setAnchor(10, spot)
-		elseif stop then WC.SetCursorAnchor(stop, 10, spot) end
+		if p.host and p.host.setAnchor then p.host.setAnchor(10, spot) end
 		tool:Draw()
 	end)
 	p:HookScript("OnSizeChanged", function() if tool.drawn then tool:Draw() end end)
 	p:HookScript("OnHide", function()
-		if not p:IsShown() then
-			if p.host and p.host.clearAnchor then p.host.clearAnchor()
-			elseif stop then WC.SetCursorAnchor(stop, 0, stop) end
-		end
+		if not p:IsShown() and p.host and p.host.clearAnchor then p.host.clearAnchor() end
 		tool:LetGo(nil)
 		tool.armedTap = nil
 		if tipRow() then GameTooltip:Hide() end
@@ -1167,11 +1163,17 @@ function WC.ToolPage(p, home, name, messages, events)
 					return { macro = press.macro }
 				end
 				if press.fn then
-					if WC.InCombat() or InCombatLockdown() then return nil end
-					return { label = "a row's press", press = function()
-						press.fn(it)
-						C_Timer.After(0.2, function() if scroll:IsVisible() then tool:Draw() end end)
-					end }
+					if press.secure then
+						if WC.InCombat() or InCombatLockdown() then return nil end
+						return { label = "a row's press", press = function()
+							press.fn(it)
+							C_Timer.After(0.2, function() if scroll:IsVisible() then tool:Draw() end end)
+						end }
+					end
+					if WC.InCombat() and press.noCombat then return nil end
+					press.fn(it)
+					C_Timer.After(0.2, function() if scroll:IsVisible() then tool:Draw() end end)
+					return nil
 				end
 				return nil
 			end

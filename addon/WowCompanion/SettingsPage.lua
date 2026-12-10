@@ -1011,6 +1011,7 @@ function Page.ShowIn(frame, host)
 	page:SetAllPoints()
 	if not page:IsShown() then makeRows() end -- while hidden, where making frames costs the cursor nothing
 	page:Show()
+	if host then Page.PadFocus(host) end
 end
 
 -- Its own window, a UI panel the controller's focus cycle reaches, in

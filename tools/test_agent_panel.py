@@ -238,6 +238,8 @@ WC.FocusArt = { Sync = function() end }
 ClearOverrideBindings = ClearOverrideBindings or function() end
 SetOverrideBindingClick = SetOverrideBindingClick or function() end
 GetBindingAction = GetBindingAction or function() return "" end
+SecureHandlerSetFrameRef = SecureHandlerSetFrameRef or function() end
+SecureHandlerWrapScript = SecureHandlerWrapScript or function() end
 WC.Perf = { Wrap = function(_, fn) return fn end, Trace = function() end, Describe = function() end }
 WC.IsFocused = function() return true end
 WC.Say = function() end

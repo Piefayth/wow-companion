@@ -3502,6 +3502,8 @@ def main():
                 "ClearOverrideBindings = ClearOverrideBindings or function() end "
                 "SetOverrideBindingClick = SetOverrideBindingClick or function() end "
                 "GetBindingAction = GetBindingAction or function() return '' end "
+                "SecureHandlerSetFrameRef = SecureHandlerSetFrameRef or function() end "
+                "SecureHandlerWrapScript = SecureHandlerWrapScript or function() end "
                 "WINDOW.currentTab, WINDOW.pages = 2, { [2] = PAGE } "
                 "WC.Companion.window = function() return WINDOW end "
                 "WC.Companion.built = function() return WINDOW end "

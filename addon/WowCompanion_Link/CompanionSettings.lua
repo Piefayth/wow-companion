@@ -80,8 +80,10 @@ local function cancelBind()
 	stopCapture()
 	refresh()
 end
-capture:RegisterEvent("PLAYER_REGEN_DISABLED")
-capture:SetScript("OnEvent", function() cancelBind() end)
+capture:UnregisterAllEvents()
+WC.Module("BindCapture"):On("COMBAT_CHANGED", function(inCombat)
+	if inCombat then cancelBind() end
+end)
 -- what WoW binds the button to, by Key Bindings' name, when that is not our talk tap
 local function takenBy(name)
 	local action = GetBindingAction(name)
@@ -89,7 +91,7 @@ local function takenBy(name)
 	return GetBindingName(action) or action
 end
 local function startBind(key)
-	if InCombatLockdown() then
+	if WC.InCombat() or InCombatLockdown() then
 		K.errors[key] = "Set buttons out of combat."
 		refresh()
 		return
@@ -291,7 +293,7 @@ bus:On("COMPANION_STATUS", function(inbox)
 	end
 	-- collecting: the press can be taken now
 	if K.bindKey and inbox.binding == K.capture then
-		if InCombatLockdown() then
+		if WC.InCombat() or InCombatLockdown() then
 			cancelBind()
 		else
 			K.waiting = true

@@ -69,6 +69,8 @@ local res = PAGE.pad.crossUp()
 if res and res.press then WC.Press(res.label, res.press) end
 assert(count == beforeFight, "fight interrupted a hold")
 fight = false
+t.chosen = "order"
+t:Draw()
 assert(PAGE.pad.crossDown() == "armed")
 clock = clock + 1
 GamepadMode.FrameControlsManager.isUIFocused = false
@@ -170,6 +172,8 @@ GetTime = function() return 1 end
 ClearOverrideBindings = function() BOUND = {} end
 SetOverrideBindingClick = function(_, _, k, v) BOUND[k] = v end
 GetBindingAction = function(k) return BOUND[k] and ("CLICK " .. BOUND[k] .. ":LeftButton") or "" end
+SecureHandlerSetFrameRef = SecureHandlerSetFrameRef or noop
+SecureHandlerWrapScript = SecureHandlerWrapScript or noop
 WowCompanionAgentDB = {}
 local jobs = { { slot="one", id=1, state="running" }, { slot="two", id=2, state="running" },
                { slot="one", id=3, state="queued" } }

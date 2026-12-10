@@ -324,14 +324,12 @@ local function makeCopyFrame()
 end
 makeCopyFrame()
 
-local copyWinHooked
 local function showCopy(text)
 	if not text or text == "" or WC.InCombat() then return end
 	copyText = text
 	local win = WC.Companion and WC.Companion.built and WC.Companion.built()
-	if win and not copyWinHooked then
-		copyWinHooked = true
-		win:HookScript("OnHide", hideCopy)
+	if win then
+		WC.KeptHook(WC.Kept("Agent/Transcript"), "copyWinHide", win, "OnHide", hideCopy)
 	end
 	copyFrame:ClearAllPoints()
 	if win and win:IsShown() then

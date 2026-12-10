@@ -33,6 +33,8 @@ BOUND = {}
 ClearOverrideBindings = function() BOUND = {} end
 SetOverrideBindingClick = function(_, _, key, button) BOUND[key] = button end
 GetBindingAction = function(key) return BOUND[key] and ("CLICK " .. BOUND[key] .. ":LeftButton") or "" end
+SecureHandlerSetFrameRef = SecureHandlerSetFrameRef or function() end
+SecureHandlerWrapScript = SecureHandlerWrapScript or function() end
 """
 
 WALK = r"""

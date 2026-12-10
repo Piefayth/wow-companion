@@ -473,7 +473,10 @@ function WC.Window.FightReady(w)
 		end
 		if state then
 			SecureHandlerSetFrameRef(state, "owner", w)
+			state:SetAttribute("mouse", WC.Mouse() and true or nil)
+			state:SetAttribute("paused", captureActive() and true or nil)
 			state:SetAttribute("_onshow", [[
+				if self:GetAttribute("mouse") or self:GetAttribute("paused") then return end
 				local owner = self:GetFrameRef("owner")
 				if owner then
 					owner:ClearBindings()
@@ -500,9 +503,13 @@ winKeysMod:On("INPUT_MODE", function()
 	if WC.ConvMenu and WC.ConvMenu.Open() then WC.ConvMenu.Close() end
 	local w = built()
 	if w and not InCombatLockdown() then
+		if w.windowState then w.windowState:SetAttribute("mouse", WC.Mouse() and true or nil) end
 		if WC.Mouse() then
 			-- Never call w:EndFocus() from insecure Lua (taints w.isFocused and breaks /wc mousepreview).
+			-- In real Mkb mode Blizzard's ResetVars() leaves FrameGlow shown while unfocused; hide the
+			-- stale glow directly (writes no Lua field on w) so a later StartFocus() fires _onshow.
 			clearBindings(w)
+			if not WC.mousePreview and w.FrameGlow then w.FrameGlow:Hide() end
 		elseif activeFocus(w) then
 			applyBindings(w)
 		end
@@ -515,6 +522,7 @@ winKeysMod:On("BIND_CAPTURE", function(active)
 	clearHeld()
 	local w = built()
 	if w and not InCombatLockdown() then
+		if w.windowState then w.windowState:SetAttribute("paused", captureActive() and true or nil) end
 		if captureActive() then clearBindings(w)
 		elseif activeFocus(w) then applyBindings(w) end
 	end
@@ -555,3 +563,7 @@ end
 
 -- A page's right-click (Style.List's onMenu): triangle, as the window opens it.
 WC.Module("WindowMenu"):On("PAGE_MENU", function() WC.Window.Menu() end)
+
+-- Re-bind focus-loss hooks, EventRegistry callback, and WCWindowState on live dev-load re-runs.
+local existing = built()
+if existing then WC.Window.FightReady(existing) end

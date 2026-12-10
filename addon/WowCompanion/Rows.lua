@@ -125,13 +125,3 @@ function WC.RowStop(button, rowStep, prompt)
 	WC.MarkFocusable(button)
 	return button
 end
-
-function WC.RowPrompt(window)
-	local row = K.current
-	if not (row and row.rowStep and window) or WC.Mouse() or inCompanion(row) then return end
-	local parent = row:GetParent()
-	while parent and parent ~= window do parent = parent:GetParent() end
-	if parent then
-		return { "DIRPADHORIZONTAL", row.rowPrompt or "Change" }
-	end
-end

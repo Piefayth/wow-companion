@@ -58,6 +58,7 @@ def test_rename_and_bind_combat():
             function f:SetScript(k, fn) self.scripts[k] = fn end
             function f:HookScript(k, fn) self.hooks[k] = self.hooks[k] or {}; table.insert(self.hooks[k], fn) end
             function f:RegisterEvent(e) self.events[e] = true end
+            function f:UnregisterAllEvents() self.events = {} end
             if name then _G[name] = f end
             return f
         end
@@ -76,6 +77,7 @@ def test_rename_and_bind_combat():
         ROWS = {}
         WC = { 
             Mouse = function() return true end,
+            InCombat = function() return InCombatLockdown() end,
             Companion = { built = function() return win end },
             SettingsPage = { Add = function(r) ROWS[#ROWS + 1] = r end, Refresh = function() end },
             Link = { Settings = function() return {} end, Binding = function(n) return n end },
@@ -102,13 +104,13 @@ def test_rename_and_bind_combat():
         WC.Companion.Rename("")
         assert(not WowCompanionRenameBox:IsShown())
 
-        -- Action 5: WCBindCapture combat teardown & SetPropagateKeyboardInput combat guard
+        -- Action 5: WCBindCapture combat teardown on COMBAT_CHANGED(true) & SetPropagateKeyboardInput combat guard
         InCombatLockdown = function() return false end
         local talk
         for _, r in ipairs(ROWS) do if r.label == "Talk button" then talk = r end end
         talk.onClick()
-        assert(WCBindCapture:IsShown() and WCBindCapture.events.PLAYER_REGEN_DISABLED)
-        WCBindCapture.scripts.OnEvent(WCBindCapture, "PLAYER_REGEN_DISABLED")
+        assert(WCBindCapture:IsShown() and BUS.COMBAT_CHANGED and #BUS.COMBAT_CHANGED > 0)
+        for _, fn in ipairs(BUS.COMBAT_CHANGED) do fn(true) end
         assert(not WCBindCapture:IsShown() and COMMANDS[#COMMANDS] == "bind talk 7.1 cancel")
         -- Late COMPANION_STATUS arriving in combat must cancel without SetPropagateKeyboardInput
         talk.onClick()
@@ -144,6 +146,7 @@ def test_standin_and_window_combat_lock():
             function f:SetScript(k, fn) self.scripts[k] = fn end
             function f:HookScript(k, fn) self.hooks[k] = self.hooks[k] or {}; table.insert(self.hooks[k], fn) end
             function f:RegisterEvent(e) self.events[e] = true end
+            function f:UnregisterAllEvents() self.events = {} end
             function f:UnregisterEvent(e) self.events[e] = nil end
             function f:CreateAnimationGroup()
                 local g = { target=nil, to=1 }

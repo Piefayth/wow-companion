@@ -1,5 +1,5 @@
 -- WowCompanion_Agent: the window's menu (WC.ConvMenu.Show). Triangle on the Chat
--- tab (Jobs.lua binds it) opens it for the conversation in view: Send queued
+-- tab (WindowKeys.lua binds it) opens it for the conversation in view: Send queued
 -- now when there is one, the links in view, Clear chat (its lines out of the
 -- window; the agent remembers them), Rename (Rename.lua), Compact (a /compact request: the
 -- companion's `compact` command) and Start over (its chat emptied and the agent forgets the

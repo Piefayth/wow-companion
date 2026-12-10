@@ -106,7 +106,7 @@ end
 -- as a tombstone (JobsModel.lua keeps the tries)
 local GREY, GOOD, BAD = "|cff9d9d9d", "|cff7fd27f", "|cffff7777"
 local function transcriptNow()
-	local frame = WC.Companion.window()
+	local frame = WC.Companion.built()
 	return frame and frame.messages
 end
 local function rowOf(job)
@@ -184,7 +184,7 @@ local pairsPool = {}
 
 
 refresh = function()
-	local frame = WC.Companion.window()
+	local frame = WC.Companion.built()
 	if not frame or not frame.messages then return end
 	local now = GetTime()
 	local view = WowCompanion_ViewSlot and WowCompanion_ViewSlot() or ""
@@ -429,13 +429,10 @@ end
 WC.Jobs.Model = getModel
 
 
--- Keys while the Chat tab has the controller's focus: square cancels the newest
--- message of the conversation in view, triangle opens the menu. Live only while the UI is
--- focused on our window (Blizzard's FrameControlsManager.isUIFocused and
--- focusedFrame, read, never set): the d-pad and face buttons belong to the
--- cursor then anyway, so nothing of the bars is taken. Set and cleared out of
--- combat only: in a fight the window is the Chat tab's reading alone (WindowKeys.lua).
--- None while the companion is not heard: nothing there would read the press.
+-- Chat's job actions and the window's controller legend: WindowKeys.lua binds the keys
+-- (square cancels the newest live message via CancelNewest/CancelLabel, triangle opens
+-- ConvMenu.More) in free play and combat alike; this file draws the footer legend from
+-- WC.Window.KeyPrompts(window) whenever the active tab or its prompts change.
 local function newest(state)
 	local view = WowCompanion_ViewSlot and WowCompanion_ViewSlot() or ""
 	if not getModel() or not model:Heard() then return end
@@ -483,7 +480,7 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 	elapsed = elapsed + dt
 	-- a tab change, or the page's keys reading differently (a row moved onto, a place entered),
 	-- redraws at once; otherwise five times a second
-	local frame = WC.Companion.built and WC.Companion.built() or WC.Companion.window()
+	local frame = WC.Companion.built()
 	local tab = frame and WC.PanelShown(frame) and frame.currentTab or 0
 	local keys = ""
 	if tab ~= 0 then
@@ -497,7 +494,7 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 	legendTimed()
 end)
 legendUpdate = function()
-	local window = WC.Companion.built and WC.Companion.built() or WC.Companion.window()
+	local window = WC.Companion.built()
 	if not window then return end
 	local mouse = WC.Mouse()
 	local anyTab = mouse and window:IsShown() or WC.IsFocused(window)
@@ -530,7 +527,7 @@ WC.Module("JobsKeys"):On("COMBAT_CHANGED", function() lastKeys = nil end)
 -- a press being held on a tool page or panel (the bus's LEGEND_HOLD, its seconds;
 -- nil at the release): the legend's press-and-hold ring fills meanwhile (Style.Legend's Hold)
 WC.Module("LegendHold"):On("LEGEND_HOLD", function(seconds)
-	local frame = WC.Companion.built and WC.Companion.built() or WC.Companion.window()
+	local frame = WC.Companion.built()
 	local legend = frame and frame.jobsLegend
 	if legend then legend.legend:Hold(seconds) end
 end)

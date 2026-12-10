@@ -149,6 +149,10 @@ do
 			return
 		end
 		E.inCombat = on
+		if on and WC.mousePreview then
+			WC.MousePreview(false)
+			if WC.Say then WC.Say("Companion: mouse preview off (a fight began)") end
+		end
 		if not on and runWake then wake() end
 		if WC.Send then WC.Send("COMBAT_CHANGED", on) end
 	end
@@ -272,34 +276,27 @@ do
 	end
 	local mode = E.mode or CreateFrame("Frame")
 	E.mode = mode
+	mode:UnregisterAllEvents()
 	mode:RegisterEvent("INPUT_DEVICE_INTERFACE_TRANSITION")
 	-- A look at mouse mode with the controller on (the player, 2026-12-08: they want to see mouse
 	-- mode in game, not offline drawings): WC.mousePreview, which WC.Mouse() honours, turned on and
 	-- off by /wc mousepreview (WowCompanion_Link). No key, never saved (a reload ends it), turned on
-	-- only out of a fight, and ended as one begins. The game's interface style is never set: the
-	-- controller's own pointer and focus stay Blizzard's. Known side effects while it is on: the Ask
-	-- box takes the keyboard on the Chat tab (Window.lua focusAsk), the pad glyphs go and the
-	-- controller's cursor lights no row (the mouse's selection does). The keyboard is let go as it
-	-- ends (its INPUT_MODE handler, and PLAYER_REGEN_DISABLED's in a fight).
+	-- only out of a fight, and ended as one begins (setCombat at Activating, before lockdown). The
+	-- game's interface style is never set: the controller's own pointer and focus stay Blizzard's.
+	-- Known side effects while it is on: the Ask box takes the keyboard on the Chat tab (Window.lua
+	-- focusAsk), the pad glyphs go and the controller's cursor lights no row (the mouse's selection
+	-- does). The keyboard is let go as it ends (its INPUT_MODE handler).
 	-- WC.MousePreview(on) -> whether it is now as asked
 	function WC.MousePreview(on)
 		on = on and true or nil
-		if on and InCombatLockdown() then return false end
+		if on and (WC.InCombat() or InCombatLockdown()) then return false end
 		if WC.mousePreview == on then return true end
 		local was = WC.Mouse()
 		WC.mousePreview = on
 		if WC.Mouse() ~= was then WC.Send("INPUT_MODE", WC.Mouse()) end
 		return true
 	end
-	mode:RegisterEvent("PLAYER_REGEN_DISABLED")
-	mode:SetScript("OnEvent", function(_, event)
-		if event == "PLAYER_REGEN_DISABLED" then
-			if WC.mousePreview then
-				WC.MousePreview(false)
-				if WC.Say then WC.Say("Companion: mouse preview off (a fight began)") end
-			end
-			return
-		end
+	mode:SetScript("OnEvent", function()
 		WC.Send("INPUT_MODE", WC.Mouse())
 	end)
 
@@ -409,6 +406,7 @@ do
 			SmartNavigation:SetTargetButtonForFrame(frame, nil)
 		end)
 	end
+	function WC.CursorLocked() return fight() and true or false end
 	function WC.AfterCursor(fn) return WC.AfterCombat(fn, fight) end
 
 	-- Our windows in a fight. SmartNavigation hooks the hide of every window it

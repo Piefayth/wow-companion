@@ -35,7 +35,7 @@ end
 local function buildLog(...) return WC.Window.buildLog(...) end
 local function logFrame()
 	if not K.logWindow then
-		if InCombatLockdown() then return nil end
+		if WC.CursorLocked() then return nil end
 		K.logWindow = buildLog()
 		-- opening the window shows the conversation in view: its news is seen
 		K.logWindow:HookScript("OnShow", function()
@@ -486,9 +486,8 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		end
 		-- Gate window + item viewer build on WC.AfterCursor (both lockdown and Combat restriction
 		-- clear) so SmartNavigation marks and WCWindowStop's permanent cursor anchor run synchronously.
-		local gate = WC.AfterCursor or WC.AfterCombat
-		gate(initWindow)
-		if WC.ItemView and WC.ItemView.Prepare then gate(WC.ItemView.Prepare) end
+		WC.AfterCursor(initWindow)
+		if WC.ItemView and WC.ItemView.Prepare then WC.AfterCursor(WC.ItemView.Prepare) end
 		WC.Link.SetUnread(unreadSet())
 		-- the last reply per conversation, as it stood when the reload saved
 		WC.Safely("the board's restore", function()

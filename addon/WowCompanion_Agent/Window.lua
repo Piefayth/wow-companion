@@ -54,7 +54,7 @@ end
 -- WC.Companion.Open(kind, arg, from) asks it (nil when it cannot open now or nothing opens that kind:
 -- the addon is not loaded); WC.Companion.CanOpen(kind, arg).
 -- from = { key, tab, trail = { crumbs }, back = fn }: the place the link came from, back puts it again.
--- WC.Companion.ShowTab(name) chooses a tab by its name (out of a fight: tabs change only then).
+-- WC.Companion.ShowTab(name) chooses an available tab by its name (refuses combat-off tabs in a fight).
 function WC.Companion.Opens(kind, fn, can) K.openers[kind] = { fn = fn, can = can } end
 function WC.Companion.CanOpen(kind, arg)
 	local o = K.openers[kind]
@@ -362,11 +362,12 @@ local function buildTabs(frame, messages)
 		p.host.head:SetFrameLevel(over)
 		return p
 	end
-	pages[2] = page()
+	local settingsPage = page()
+	pages[2] = settingsPage
 	-- Settings' header: the shared service indicators at the left, then the section the cursor is in
 	-- (SettingsPage.lua says it), "Settings" at rest (the player, 2026-12-05: fine there), where a
 	-- tool's page names its place; at its right, as a tool's state, whether the companion is heard from
-	local settingsHead = pages[2].host.head
+	local settingsHead = settingsPage.host.head
 	local settingsTitle = WC.Style.Font(settingsHead, WC.Style.FONT.title)
 	settingsTitle:SetWordWrap(false)
 	local settingsState = WC.Style.Font(settingsHead, WC.Style.FONT.row)
@@ -387,7 +388,7 @@ local function buildTabs(frame, messages)
 		end
 	end
 	settingsInd = WC.Style.HeadIndicators(settingsHead, laySettingsHead)
-	pages[2].headIndicators, pages[2].headTitle, pages[2].headState = settingsInd, settingsTitle, settingsState
+	settingsPage.headIndicators, settingsPage.headTitle, settingsPage.headState = settingsInd, settingsTitle, settingsState
 	WC.Module("SettingsHead"):On("SETTINGS_WHERE", function(section)
 		settingsTitle:SetText(section or "Settings")
 		laySettingsHead()
@@ -407,14 +408,17 @@ local function buildTabs(frame, messages)
 
 	-- Settings: Core's page (SettingsPage.lua), shown in this tab; dispatches through
 	-- WC.SettingsPage methods (never captured page locals) for dev-load re-run safety.
-	pages[2]:SetScript("OnShow", function(self) WC.SettingsPage.ShowIn(self, self.host) end)
-	pages[2]:SetScript("OnHide", function(self)
-		if not self:IsShown() then WC.SettingsPage.PadBlur() end
+	settingsPage:SetScript("OnShow", function(self) WC.SettingsPage.ShowIn(self, self.host) end)
+	settingsPage:SetScript("OnHide", function(self)
+		if not self:IsShown() then
+			WC.SettingsPage.PadBlur()
+			self.host.clearAnchor()
+		end
 	end)
-	pages[2].pad = {
+	settingsPage.pad = {
 		isSettings = true,
 		first = function() return frame.windowStop end,
-		move = function(dx, dy) WC.SettingsPage.PadMove(dx, dy, pages[2].host) end,
+		move = function(dx, dy) WC.SettingsPage.PadMove(dx, dy, settingsPage.host) end,
 		crossDown = function() return WC.SettingsPage.PadCrossDown() end,
 		prompts = function() return WC.SettingsPage.PadPrompts() end,
 	}
@@ -1082,8 +1086,6 @@ local function buildLog()
 		bar:SetFrameLevel((frame.NineSlice or frame):GetFrameLevel())
 	end
 	local least, own
-	-- our close button inside the header band's right end, centred in it; the
-	-- controller's back button (circle) closes a focused window by clicking its
 	-- Single permanent protected 1x1 focus stop for the entire Companion window across every
 	-- tab (Chat, Panel, Compendium, Errands, Counter, Settings). Anchored once at build time to
 	-- an unprotected marker frame so every tab moves the cursor anchor freely in combat too.
