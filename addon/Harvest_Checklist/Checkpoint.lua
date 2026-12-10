@@ -17,7 +17,8 @@
 -- It holds for the save's install, the game's build (the cells are on the game's map sizes) and FORMAT,
 -- the shape of what the fold keeps: raise FORMAT with any change to what a record folds into (Places'
 -- facts, Book's entries, the ground's cells) or to how it is written (3: 2's writer left out the rows
--- after a page's end that held only empty tables), and an older checkpoint is refused and the journal
+-- after a page's end that held only empty tables; 4: the path's squares hold their points by the
+-- holidays they were walked under), and an older checkpoint is refused and the journal
 -- folded whole once. A closed chunk never changes (Harvest's Journal.lua), so the chunks up to the cut are the
 -- checkpoint's.
 local C = HarvestChecklist
@@ -25,7 +26,7 @@ local R = C.Game
 local K = {}
 C.Checkpoint = K
 
-K.FORMAT = 3
+K.FORMAT = 4
 local PAGE = 1024 -- fields a page holds, about (one page is one call of the client's to encode or decode)
 local INLINE = 256 -- fields of a table written whole in its holder's row, at most
 local SPLIT = 512 -- fields a row holds, at most
