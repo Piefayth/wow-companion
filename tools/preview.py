@@ -37,6 +37,7 @@ import os
 import subprocess
 import sys
 import time
+import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402 (contained, as every tool that imports it)
@@ -79,8 +80,8 @@ CHECK = BUSY + r"""
 if time() > %(due)d then return end -- asked before a fight, run after it: nobody is looking
 local why = busy()
 if why then WowCompanion_Strip.Send("BUSY " .. why) return end
-WCPreview = WCPreview or {}
-if WCPreview.restore then WCPreview.restore() end
+if WCPreview and WCPreview.restore then WCPreview.restore() end
+WCPreview = { id = %(id)s }
 WCPreview.errorsAt = ScriptErrorsFrame and ScriptErrorsFrame.errorData and #ScriptErrorsFrame.errorData or 0
 WowCompanion_Strip.Send("FREE")
 """
@@ -90,8 +91,12 @@ if time() > %(due)d then return end
 local why = busy()
 if why then WowCompanion_Strip.Send("BUSY " .. why) return end
 local P = WCPreview
-local after, problems, token = {}, {}, {}
-P.token = token
+if not P or P.id ~= %(id)s then return end
+local after, problems = {}, {}
+local win, opening
+local function owns()
+	return win and opening and opening == win.opening and win:IsShown()
+end
 P.tab = WC.Companion.built() and WC.Companion.built().currentTab
 local roots = {}
 function P.Root()
@@ -103,23 +108,28 @@ function P.Root()
 end
 function P.Undo(fn) after[#after + 1] = fn end
 function P.restore()
-	if P.token ~= token then return end
-	P.token, P.restore = nil, nil
+	if not P.restore then return end
+	P.restore = nil
 	for i = #after, 1, -1 do pcall(after[i]) end
 	for _, f in ipairs(roots) do f:Hide() end
-	local win = WC.Companion.built()
-	if win and win:IsShown() then
+	if owns() then
 		local tab = P.tab and win.Tabs and win.Tabs[P.tab]
 		if tab and tab.Text then WC.Companion.ShowTab(tab.Text:GetText()) end
-		WC.Tap.Fire()
+		WC.HidePanel(win)
 	end
 end
-C_Timer.After(%(restore_s)d, function() if P.token == token and P.restore then P.restore() end end)
+C_Timer.After(%(restore_s)d, function() if P.restore then P.restore() end end)
 WC.Tap.Fire()
+win = WC.Companion.built()
+opening = win and win.opening
+P.window = win
+local function active()
+	if P.restore and owns() then return true end
+	WowCompanion_Strip.Send("BUSY preview window closed")
+end
 C_Timer.After(%(open_s)s, function()
-	P.window = WC.Companion.built()
+	if not active() then return end
 	WC.Companion.ShowTab(%(tab)s)
-	local win = P.window
 	if not (win and win:IsShown() and win.Tabs and win.Tabs[win.currentTab] and win.Tabs[win.currentTab].Text:GetText() == %(tab)s) then
 		problems[#problems + 1] = "the window did not open on " .. %(tab)s
 	end
@@ -129,6 +139,7 @@ C_Timer.After(%(open_s)s, function()
 	end)
 	if not ok then problems[#problems + 1] = "setup: " .. tostring(err) end
 	C_Timer.After(%(wait)s, function()
+		if not active() then return end
 		local l, t, r, b = win:GetLeft(), win:GetTop(), win:GetRight(), win:GetBottom()
 		for _, c in ipairs({ win:GetChildren() }) do
 			if c:IsShown() and c:GetLeft() then
@@ -148,7 +159,7 @@ RESTORE = r"""
 local P = WCPreview
 local errors = ScriptErrorsFrame and ScriptErrorsFrame.errorData or {}
 local from = P and P.errorsAt or #errors
-if P and P.restore then P.restore() end
+if P and P.id == PREVIEW_ID and P.restore then P.restore() end
 local out = { "RESTORED" }
 for i = from + 1, #errors do
 	local e = errors[i]
@@ -158,12 +169,12 @@ WowCompanion_Strip.Send(table.concat(out, "\n"):sub(1, 6000))
 """
 
 
-def check_lua():
-    return CHECK % {"due": int(time.time()) + ASK_S}
+def check_lua(run_id):
+    return CHECK % {"id": lua_string(run_id), "due": int(time.time()) + ASK_S}
 
 
-def open_lua(tab, setup, wait):
-    return OPEN % {"due": int(time.time()) + ASK_S, "restore_s": RESTORE_S, "open_s": OPEN_S, "tab": lua_string(tab),
+def open_lua(tab, setup, wait, run_id):
+    return OPEN % {"id": lua_string(run_id), "due": int(time.time()) + ASK_S, "restore_s": RESTORE_S, "open_s": OPEN_S, "tab": lua_string(tab),
                    "setup": setup or "", "wait": wait}
 
 
@@ -263,12 +274,13 @@ def main():
     args = ap.parse_args()
 
     setup = open(args.setup, encoding="utf-8").read() if args.setup else ""
-    if len(open_lua(args.tab, setup, args.wait)) > SEND_MOST:
-        sys.exit("too much for one send (%d characters of %d): a smaller setup" % (len(open_lua(args.tab, setup, args.wait)), SEND_MOST))
+    run_id = uuid.uuid4().hex
+    if len(open_lua(args.tab, setup, args.wait, run_id)) > SEND_MOST:
+        sys.exit("too much for one send (%d characters of %d): a smaller setup" % (len(open_lua(args.tab, setup, args.wait, run_id)), SEND_MOST))
 
     take_lock(args.name)
     try:
-        answer = send(check_lua(), ASK_S)
+        answer = send(check_lua(run_id), ASK_S)
         if answer != "FREE":
             sys.exit("nothing shown: " + answer.replace("BUSY ", ""))
         did = None
@@ -278,7 +290,7 @@ def main():
                 print(line)
             if did not in ("ran", "nothing"):
                 sys.exit("nothing shown: the worktree's files did not run")
-            answer = send(open_lua(args.tab, setup, args.wait), ASK_S)
+            answer = send(open_lua(args.tab, setup, args.wait, run_id), ASK_S)
             if answer.startswith(("BUSY", "WAITING")):
                 sys.exit("nothing shown: " + answer.replace("BUSY ", ""))
             head, _, problems = answer.partition("\n")
@@ -291,7 +303,7 @@ def main():
                 print("PROBLEM %s" % line)
         finally:
             # whatever the answer was, the game may be showing it: put back
-            restored = send(RESTORE, 20)
+            restored = send(RESTORE.replace("PREVIEW_ID", lua_string(run_id)), 20)
             if did == "ran":
                 put_back()
             errors = restored.splitlines()[1:] if restored.startswith("RESTORED") else ["(not put back: %s)" % restored]

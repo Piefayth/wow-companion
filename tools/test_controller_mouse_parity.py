@@ -232,7 +232,7 @@ def test_style_typing_convmenu_and_bags_mode():
         SetOverrideBindingClick = function() BIND_CALLS = BIND_CALLS + 1 end
         ClearOverrideBindings = function() end
         RegisterStateDriver = function() end
-        SecureHandlerSetFrameRef = function() end
+        SecureHandlerSetFrameRef = function(f, k, ref) f.attrs["ref-" .. k] = ref end
         SecureHandlerWrapScript = function() end
         SpellCanTargetItem = function() return false end
         hooksecurefunc = function() end
@@ -253,9 +253,10 @@ def test_style_typing_convmenu_and_bags_mode():
             GetParent = function(s) return s.parent end, SetParent = function(s, p) s.parent = p end,
             SetScript = function(s, k, fn) s.scripts[k] = fn end, GetScript = function(s, k) return s.scripts[k] end,
             HookScript = function(s, k, fn) s.hooks[k] = s.hooks[k] or {}; table.insert(s.hooks[k], fn) end,
-            RegisterEvent = function(s, e) s.events[e] = true end,
+            RegisterEvent = function(s, e) s.events[e] = true if e == "INPUT_DEVICE_INTERFACE_TRANSITION" then modeWatch = s end end,
             EnableMouse = function(s, on) s.mouse = on end,
             SetAttribute = function(s, k, v) s.attrs[k] = v end, GetAttribute = function(s, k) return s.attrs[k] end,
+            GetFrameRef = function(s, k) return s.attrs["ref-" .. k] end,
             SetText = function(s, t) s.text = t or "" end, GetText = function(s) return s.text end,
             GetStringWidth = function(s) return #s.text * 6 end,
             GetUnboundedStringWidth = function(s) return #s.text * 6 end,
@@ -368,6 +369,20 @@ def test_style_typing_convmenu_and_bags_mode():
         assert(SimpleControllerBagsRider:GetAttribute("padMode") == false)
         assert(ContainerFrameCombinedBags.alpha == 1, "Blizzard bags hidden in mouse mode")
         assert(SimpleControllerBagsRider:GetAttribute("_onshow"):find('GetAttribute("padMode")', 1, true))
+        local function edge(f, attr, name, value)
+            local fn = assert(loadstring(f:GetAttribute(attr)))
+            setfenv(fn, setmetatable({ self=f, name=name, value=value }, { __index=_G }))
+            fn()
+        end
+        SET_PAD(true)
+        modeWatch.scripts.OnEvent()
+        CharacterFrame:Hide()
+        SimpleControllerBagsPanelRider:Hide()
+        edge(SimpleControllerBagsRider, "_onshow")
+        SET_PAD(false)
+        modeWatch.scripts.OnEvent()
+        edge(SimpleControllerBagsClock, "_onattributechanged", "state-tick", 0)
+        assert(not bags:IsShown() and ContainerFrameCombinedBags:IsShown(), "mouse inherited a controller bag opening")
     """)
 
 
