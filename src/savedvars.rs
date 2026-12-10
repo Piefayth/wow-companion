@@ -16,7 +16,7 @@ pub(crate) fn globals(text: &str) -> Result<Vec<(String, Lua)>, String> {
     let mut rest = skip(text);
     while !rest.is_empty() {
         let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(rest.len());
-        if end == 0 {
+        if end == 0 || rest.as_bytes()[0].is_ascii_digit() {
             return Err(format!("not an assignment at {:?}", rest.chars().take(20).collect::<String>()));
         }
         let name = rest[..end].to_string();
@@ -72,6 +72,8 @@ impl Lua {
                     rest = skip(after);
                     if let Some(after_comma) = rest.strip_prefix(',').or_else(|| rest.strip_prefix(';')) {
                         rest = skip(after_comma);
+                    } else if !rest.is_empty() && !rest.starts_with('}') {
+                        return Err("missing table separator".into());
                     }
                 }
                 Ok((Lua::Table(entries), &rest[1..]))
@@ -118,7 +120,7 @@ impl Lua {
                 Err("a string is not closed".into())
             }
             _ => {
-                let end = text.find(|c: char| c == ',' || c == '}' || c == ']' || c.is_whitespace()).unwrap_or(text.len());
+                let end = text.find(|c: char| c == ',' || c == ';' || c == '}' || c == ']' || c.is_whitespace()).unwrap_or(text.len());
                 let word = &text[..end];
                 let value = match word {
                     "true" => Lua::Bool(true),

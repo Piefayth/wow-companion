@@ -26,3 +26,10 @@ except ValueError:
     pass
 else:
     raise AssertionError("Lua refuses a decimal escape above 255")
+
+for broken in ('{["gold"]=123,', '{["gold" = 123}', '{1 2}', '{1, junk}'):
+    try:
+        saves.lua_table(broken, 0)
+    except ValueError:
+        continue
+    raise AssertionError("accepted incomplete or malformed save: " + broken)
