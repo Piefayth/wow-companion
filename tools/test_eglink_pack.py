@@ -41,6 +41,8 @@ GAME = {
                  {"ID": "95", "PlayableRaceBit": "32", "Alliance": "0"}, {"ID": "96", "PlayableRaceBit": "33", "Alliance": "1"},
                  {"ID": "15", "PlayableRaceBit": "-1", "Alliance": "0"}, {"ID": "24", "PlayableRaceBit": "23", "Alliance": "2"}],
     "CreatureType": [{"ID": "1", "Name_lang": "Beast"}, {"ID": "7", "Name_lang": "Humanoid"}, {"ID": "10", "Name_lang": "Not specified"}],
+    "DungeonEncounter": [{"ID": "236", "Name_lang": "General Angerforge"}, {"ID": "237", "Name_lang": "Golem Lord Argelmach"}],
+    "Map": [{"ID": "230", "MapName_lang": "Blackrock Depths"}],
     "SkillLine": [], "SkillLineAbility": [],
     "QuestXP": [{"ID": "10", **{"Difficulty_%d" % i: str(100 * (i + 1)) for i in range(10)}}],
 }
@@ -185,6 +187,38 @@ def main():
         problems.append("questObj[29] = %r, want %r" % (qo29, want_qo))
     if "29:2,0,0,2:15884,2,2" not in dict(recs["lootQuest"]).get("npc:600|quest", ""):
         problems.append("lootQuest missed itemDrops item 15884: %r" % dict(recs["lootQuest"]).get("npc:600|quest"))
+    # Gap #6: encounters (client DungeonEncounter names, map, pulls/kills/runs, difficulties, bosses, sameRun, positions),
+    # loot.rolls by threshold, and npcs.hidden by instance
+    gap6_ds = {
+        "encounters": {"encounters": {
+            "236": {"name": "Wrong Locale Name", "map": 230, "pulls": 5, "kills": 4, "runs": 4,
+                    "difficulties": {"1": 5}, "bosses": [9033], "sameRun": {"237": 3},
+                    "positions": [{"map": 230, "uiMap": 0, "x": 712.4, "y": -248.6}], "sources": 2},
+            "237": {"name": "Golem", "map": 230, "pulls": 3, "kills": 3, "runs": 3,
+                    "difficulties": {"1": 3}, "bosses": [8983], "sameRun": {"236": 3}, "sources": 1},
+        }},
+        "loot": {"rolls": {
+            "encounter:236|threshold:2": {"kills": 2, "unconfirmed": 1, "sources": 2,
+                                          "items": {"11816": {"drops": 1, "quantity": 1}}},
+        }},
+        "npcs": {"hidden": {
+            "3802": {"takes": {"230": 2}, "sources": 2},
+            "4001": {"offers": {"230": 3}, "sources": 1},
+        }},
+    }
+    eglink_pack.eglink.dataset = lambda build, name: gap6_ds.get(name)
+    pack = eglink_pack.Pack()
+    pack.add("1.60.1.1")
+    recs = pack.records()
+    enc236 = dict(recs["encounter"]).get(236, "").split("\t")
+    if enc236 != ["General Angerforge", "230", "5,4,4", "1,5", "9033", "237,3", "230,0,712,-249", "1", "2"]:
+        problems.append("encounter[236] = %r" % enc236)
+    roll236 = dict(recs["roll"]).get("encounter:236|threshold:2", "").split("\t")
+    if roll236 != ["2,1", "11816,1,1", "1", "2"]:
+        problems.append("roll[236|2] = %r" % roll236)
+    inst230 = dict(recs["instance"]).get(230, "").split("\t")
+    if inst230 != ["Blackrock Depths", "236;237", "4001,3", "3802,2", "1", "2"]:
+        problems.append("instance[230] = %r" % inst230)
     for p in problems:
         print("FAIL", ascii(p))
     print("eglink pack: %d problems" % len(problems))

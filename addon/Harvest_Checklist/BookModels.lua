@@ -1662,11 +1662,12 @@ M.GET = {
 	{ way = "fish", one = "Fish it", list = "Fished in" },
 	{ way = "pick", one = "Pick pockets", list = "Pickpocketed from" },
 	{ way = "drop", single = "Drops from %s", many = "Drops from %d creatures", list = "Dropped by" },
+	{ way = "roll", single = "Rolled in %s", many = "Rolled in %d encounters", list = "Rolled in" },
 	{ way = "open", single = "Found in %s", many = "Found in %d objects", list = "Found in" },
 	{ way = "inside", one = "Inside", list = "Inside" },
 }
 M.GET_KEY = { sell = "getsell", mine = "getmine", herb = "getherb", skin = "getskin", fish = "getfish", pick = "getpick",
-	drop = "getdrop", open = "getopen", inside = "getin" }
+	drop = "getdrop", roll = "getroll", open = "getopen", inside = "getin" }
 M.GET_SIDE, M.GET_LIST = {}, { sell = "Sold by" }
 for way, side in pairs(M.GET_KEY) do M.GET_SIDE[side] = way end
 for _, g in ipairs(M.GET) do M.GET_LIST[g.way] = g.list end
@@ -1913,8 +1914,9 @@ function M.itemWayShort(id)
 	end
 	if ci and #ci.dropped > 0 then kinds.drop = true end
 	if ci and #ci.skinned > 0 then kinds.skin = true end
+	if #C.Claims.ItemRolls(id) > 0 then kinds.roll = true end
 	for _, w in ipairs({ { "mine", "mined" }, { "herb", "gathered" }, { "skin", "skinned" }, { "fish", "fished" }, { "pick", "pickpocketed" },
-		{ "drop", "drops" }, { "open", "found in objects" }, { "inside", "in containers" } }) do
+		{ "drop", "drops" }, { "roll", "group-loot roll" }, { "open", "found in objects" }, { "inside", "in containers" } }) do
 		if kinds[w[1]] then return w[2], false end
 	end
 	if f.looted then return "drops", false end
@@ -2537,6 +2539,20 @@ function M.sections(e)
 		if f.size then rows[#rows + 1] = { key = "enc:size", name = "Group", right = tostring(f.size) } end
 		section((C.Encounters or {})[id] or "Encounter", nil, rows)
 	end
+	if e.npc then
+		local encRows = {}
+		for _, eid in ipairs(C.Claims.BossEncounters(e.npc)) do
+			local enc = C.Claims.Encounter(eid)
+			if enc then
+				local inst = enc.map and C.Claims.Instance(enc.map)
+				local ename = enc.name or (C.Encounters or {})[eid] or ("Encounter " .. eid)
+				local right = join({ inst and inst.name or nil, ("%d/%d kills"):format(enc.kills, enc.pulls) }, "  ")
+				encRows[#encRows + 1] = { key = "cenc:" .. eid, name = ename, right = right, atlas = ATLAS.creature,
+					go = P.thing("encounter:" .. eid) }
+			end
+		end
+		section("Boss encounters" .. M.EG, nil, encRows)
+	end
 	rows = {}
 	for _, g in ipairs(gapsOf(e)) do rows[#rows + 1] = { key = "gap:" .. g.words, name = g.words, right = "?", aimHere = true } end
 	local looted = e.npc and select(4, M.killWorth(e.npc))
@@ -3083,6 +3099,29 @@ function M.claimItemSections(id, thingRow, pace)
 	end
 	table.sort(order)
 	for _, label in ipairs(order) do section(label, ways[label], { "Looted", "A kill", "Each", "Where" }, wayOf[label]) end
+	-- group-loot rolls for boss encounters (EG Link's loot.rolls by quality threshold: group-loot
+	-- observations, distinct from individual corpse windows)
+	local rollRows = {}
+	for _, rkey in ipairs(C.Claims.ItemRolls(id)) do
+		local rl = C.Claims.Roll(rkey)
+		if rl and rl.encounter then
+			local total = rl.kills + rl.unconfirmed
+			for _, it in ipairs(rl.items) do
+				if it.item == id and total > 0 then
+					if rl.build then builds[rl.build] = true end
+					local enc = C.Claims.Encounter(rl.encounter)
+					local ename = (enc and enc.name) or (C.Encounters or {})[rl.encounter] or ("Encounter " .. rl.encounter)
+					local inst = enc and enc.map and C.Claims.Instance(enc.map)
+					local th = M.thresholdName(rl.threshold)
+					local row = { key = "croll:" .. rkey, name = ename, right = "", atlas = ATLAS.creature,
+						go = P.thing("encounter:" .. rl.encounter), src = "encounter:" .. rl.encounter, n = it.drops, dim = true }
+					rollRows[#rollRows + 1] = M.valuesRow(row, { ("%d of %d"):format(it.drops, total), th,
+						M.each(it.drops, it.quantity), inst and inst.name or "" })
+				end
+			end
+		end
+	end
+	section("Rolled in (group loot)", rollRows, { "Rolled", "Threshold", "Each", "Instance" }, "roll")
 	-- a container's: what its windows held
 	local holds, held = M.claimLootSections("item", id, "Contains")
 	for _, s2 in ipairs(holds) do out[#out + 1] = s2 end
@@ -3481,7 +3520,10 @@ function M.mapSections(map)
 	end
 	section("Graveyards", rows, { "Choosable" })
 	rows = {}
-	for _, d in ipairs(M.entrancesOn(map)) do rows[#rows + 1] = place("map:door:" .. d.id, d.name or "A dungeon not named", d, {}) end
+	for _, d in ipairs(M.entrancesOn(map)) do
+		local go = C.Claims.Instance(d.id) and P.thing("instance:" .. d.id) or nil
+		rows[#rows + 1] = place("map:door:" .. d.id, d.name or "A dungeon not named", d, {}, go)
+	end
 	section("Dungeon entrances", rows, {})
 	return out
 end
@@ -3719,6 +3761,200 @@ function M.claimQuestSections(q, gives, takes)
 		others(c.givers, gives, "Given by")
 		others(c.enders, takes, "Handed in at")
 	end
+	local hq = C.Claims.HiddenQuest(q)
+	if hq then
+		local function addHidden(list, label, verb)
+			if #list == 0 then return end
+			local target
+			for _, s in ipairs(out) do if s.label == label then target = s break end end
+			if not target then
+				target = { label = label, right = "", rows = {} }
+				out[#out + 1] = target
+			end
+			for _, h in ipairs(list) do
+				local inst = C.Claims.Instance(h.instance)
+				local iname = (inst and inst.name) or ("Instance " .. h.instance)
+				target.rows[#target.rows + 1] = { key = "chidden:" .. label .. ":" .. h.instance,
+					name = ("%s (NPC hidden)"):format(iname),
+					right = ("%s, %s"):format(verb, plural(h.visits, "visit", "visits")),
+					atlas = "poi-town", go = P.thing("instance:" .. h.instance) }
+			end
+			target.right = tostring(#target.rows)
+		end
+		addHidden(hq.offers, "Given by", "offered inside")
+		addHidden(hq.takes, "Handed in at", "turned in inside")
+	end
+	return out
+end
+
+local THRESHOLD_FALLBACK = { [0] = "Poor+", [1] = "Common+", [2] = "Uncommon+", [3] = "Rare+", [4] = "Epic+", [5] = "Legendary+" }
+function M.thresholdName(q)
+	if not q then return "Group loot" end
+	local name = R.GameText("ITEM_QUALITY" .. q .. "_DESC")
+	return name and (name .. "+") or THRESHOLD_FALLBACK[q] or ("Quality %d+"):format(q)
+end
+
+-- Connected components of an instance's encounters under EG Link's sameRun co-occurrence graph:
+-- encounters fought in the same instance copy share a wing (e.g. Dire Maul, Scarlet Monastery).
+local function instanceWings(encIds)
+	local has, adj = {}, {}
+	for _, eid in ipairs(encIds) do has[eid], adj[eid] = true, {} end
+	for _, eid in ipairs(encIds) do
+		local enc = C.Claims.Encounter(eid)
+		for _, sr in ipairs(enc and enc.sameRun or {}) do
+			if has[sr.encounter] and sr.runs > 0 then
+				adj[eid][sr.encounter] = true
+				adj[sr.encounter][eid] = true
+			end
+		end
+	end
+	local seen, wings = {}, {}
+	for _, eid in ipairs(encIds) do
+		if not seen[eid] then
+			local comp, q, h = {}, { eid }, 1
+			seen[eid] = true
+			while h <= #q do
+				local cur = q[h]
+				h = h + 1
+				comp[#comp + 1] = cur
+				for nxt in pairs(adj[cur]) do
+					if not seen[nxt] then
+						seen[nxt] = true
+						q[#q + 1] = nxt
+					end
+				end
+			end
+			table.sort(comp)
+			wings[#wings + 1] = comp
+		end
+	end
+	return wings
+end
+
+-- An instance's page (instance:<mapId>): outside entrance (WowCompanion_Travel), bosses grouped into
+-- wings by sameRun co-occurrence, quests offered/turned in inside with NPC identity hidden, and provenance.
+function M.instanceSections(mapId)
+	local out = {}
+	local inst = C.Claims.Instance(mapId)
+	if not inst then return out end
+	local T = C.Sources.Travel()
+	local door = T and T.Data and T.Data.entrances and T.Data.entrances[mapId]
+	if door then
+		out[#out + 1] = { label = "Entrance", right = "", rows = {
+			{ key = "inst:door", name = door.name or inst.name or ("Instance " .. mapId),
+				right = ("outside entrance (world %.0f, %.0f)"):format(door.x or 0, door.y or 0), atlas = "poi-town" } } }
+	end
+	local wings = instanceWings(inst.encounters)
+	for wi, comp in ipairs(wings) do
+		local rows = {}
+		for _, eid in ipairs(comp) do
+			local enc = C.Claims.Encounter(eid)
+			local ename = (enc and enc.name) or (C.Encounters or {})[eid] or ("Encounter " .. eid)
+			local right = enc and ("%d/%d kills, %s"):format(enc.kills, enc.pulls, plural(enc.runs, "run", "runs")) or ""
+			rows[#rows + 1] = { key = "inst:enc:" .. eid, name = ename, right = right, atlas = ATLAS.creature,
+				go = P.thing("encounter:" .. eid) }
+		end
+		local label = #wings > 1 and ("Wing %d bosses"):format(wi) or "Bosses"
+		out[#out + 1] = { label = label, right = tostring(#rows), rows = rows }
+	end
+	local qrows = {}
+	for _, h in ipairs(inst.offers) do
+		qrows[#qrows + 1] = { key = "inst:off:" .. h.quest, name = questName(h.quest),
+			right = ("offered inside (%s)"):format(plural(h.visits, "visit", "visits")),
+			atlas = ART.quest, link = { quest = h.quest }, go = P.thing("quest:" .. h.quest) }
+	end
+	for _, h in ipairs(inst.takes) do
+		qrows[#qrows + 1] = { key = "inst:take:" .. h.quest, name = questName(h.quest),
+			right = ("turned in inside (%s)"):format(plural(h.visits, "visit", "visits")),
+			atlas = ART.ready, link = { quest = h.quest }, go = P.thing("quest:" .. h.quest) }
+	end
+	if #qrows > 0 then out[#out + 1] = { label = "Quests inside (NPC hidden)", right = tostring(#qrows), rows = qrows } end
+	local hrows = { { key = "inst:src", note = ("Instance encounters and hidden-NPC quests come from %s."):format(egWords(inst.build, inst.sources, "encounters")) },
+		{ key = "inst:credits", name = "Credits", right = "", go = P.thing("credits:1"), atlas = "poi-town" } }
+	out[#out + 1] = { label = "How we know", right = "", rows = hrows }
+	return out
+end
+
+-- A boss encounter's page (encounter:<encId>): instance link, pulls/kills/runs, difficulties, pull
+-- positions, boss creatures, co-occurring encounters (sameRun wing), rolled loot by quality threshold,
+-- and provenance.
+function M.encounterSections(encId)
+	local out = {}
+	local enc = C.Claims.Encounter(encId)
+	local rollKeys = C.Claims.EncounterRolls(encId)
+	if not (enc or #rollKeys > 0) then return out end
+	if enc then
+		local rows = {}
+		if enc.map then
+			local inst = C.Claims.Instance(enc.map)
+			rows[#rows + 1] = { key = "enc:inst", name = (inst and inst.name) or ("Instance " .. enc.map),
+				right = "instance", atlas = "poi-town", go = P.thing("instance:" .. enc.map) }
+		end
+		rows[#rows + 1] = { key = "enc:counts", name = "Combat log runs",
+			right = ("%d pulls, %d kills, %s"):format(enc.pulls, enc.kills, plural(enc.runs, "run", "runs")) }
+		if #enc.difficulties > 0 then
+			local ds = {}
+			for _, d in ipairs(enc.difficulties) do
+				local dname = R.DifficultyName(d.id) or ("Difficulty " .. d.id)
+				ds[#ds + 1] = ("%s (%d)"):format(dname, d.pulls)
+			end
+			rows[#rows + 1] = { key = "enc:diff", name = "Difficulties", right = table.concat(ds, ", ") }
+		end
+		if #enc.positions > 0 then
+			local p = enc.positions[1]
+			local place = p.uiMap and p.uiMap > 0 and zoneName(p.uiMap) or ("map " .. tostring(p.map))
+			rows[#rows + 1] = { key = "enc:pos", name = "Pull positions",
+				right = ("%s (%s: %d, %d)"):format(plural(#enc.positions, "spot", "spots"), place, p.x, p.y) }
+		end
+		out[#out + 1] = { label = "Encounter", right = "", rows = rows }
+		if #enc.bosses > 0 then
+			local brows = {}
+			for _, npc in ipairs(enc.bosses) do brows[#brows + 1] = M.claimThingRow({ npc = npc }) end
+			out[#out + 1] = { label = "Bosses", right = tostring(#brows), rows = brows }
+		end
+		if #enc.sameRun > 0 then
+			local sorted = {}
+			for _, sr in ipairs(enc.sameRun) do sorted[#sorted + 1] = sr end
+			table.sort(sorted, function(a, b) return a.runs > b.runs or (a.runs == b.runs and a.encounter < b.encounter) end)
+			local srows = {}
+			for _, sr in ipairs(sorted) do
+				local other = C.Claims.Encounter(sr.encounter)
+				local oname = (other and other.name) or (C.Encounters or {})[sr.encounter] or ("Encounter " .. sr.encounter)
+				srows[#srows + 1] = { key = "enc:same:" .. sr.encounter, name = oname,
+					right = ("%d of %d runs"):format(sr.runs, enc.runs), atlas = ATLAS.creature,
+					go = P.thing("encounter:" .. sr.encounter) }
+			end
+			out[#out + 1] = { label = "Same run (wing)", right = tostring(#srows), rows = srows }
+		end
+	end
+	local rollSrcs = {}
+	for _, rkey in ipairs(rollKeys) do
+		local rl = C.Claims.Roll(rkey)
+		if rl then
+			local total = rl.kills + rl.unconfirmed
+			local label = ("Rolled loot (%s)"):format(M.thresholdName(rl.threshold))
+			local sub = rl.unconfirmed > 0
+				and ("%d confirmed, %d unconfirmed"):format(rl.kills, rl.unconfirmed)
+				or plural(rl.kills, "kill", "kills")
+			local rrows = {}
+			local items = {}
+			for _, it in ipairs(rl.items) do items[#items + 1] = it end
+			table.sort(items, function(a, b) return a.drops > b.drops or (a.drops == b.drops and a.item < b.item) end)
+			for _, it in ipairs(items) do
+				rrows[#rrows + 1] = itemRow(it.item, "", { dim = true, key = "eroll:" .. rl.threshold .. ":" .. it.item,
+					cols = { total > 0 and ("%d of %d"):format(it.drops, total) or tostring(it.drops), M.each(it.drops, it.quantity) } })
+			end
+			if #rrows > 0 then
+				out[#out + 1] = { label = label, right = sub, cols = M.columns({ "Rolled", "Each" }, rrows), rows = rrows }
+			end
+			rollSrcs[#rollSrcs + 1] = egWords(rl.build, rl.sources, "loot")
+		end
+	end
+	local hrows = {}
+	if enc then hrows[#hrows + 1] = { key = "enc:how", note = ("Encounter combat-log counts come from %s."):format(egWords(enc.build, enc.sources, "encounters")) } end
+	for i, rs in ipairs(rollSrcs) do hrows[#hrows + 1] = { key = "enc:rhow:" .. i, note = ("Group-loot rolls come from %s."):format(rs) } end
+	hrows[#hrows + 1] = { key = "enc:credits", name = "Credits", right = "", go = P.thing("credits:1"), atlas = "poi-town" }
+	out[#out + 1] = { label = "How we know", right = "", rows = hrows }
 	return out
 end
 
@@ -3734,6 +3970,14 @@ function M.thingName(key)
 	if e then return nameOf(e) end
 	if side == "item" then return R.ItemName(id) or "An item" end
 	if side == "quest" then return questTitle(id) or "A quest" end
+	if side == "instance" then
+		local inst = C.Claims.Instance(id)
+		return (inst and inst.name) or ("Instance " .. id)
+	end
+	if side == "encounter" then
+		local enc = C.Claims.Encounter(id)
+		return (enc and enc.name) or (C.Encounters or {})[id] or ("Encounter " .. id)
+	end
 	if side == "recipe" then return C.Recipes[id][1] end
 	if side == "credits" then return "Credits" end
 	if side == "questknown" then return ("%s: how we know"):format(questTitle(id) or "A quest") end
@@ -3753,6 +3997,8 @@ function M.sectionsOf(key)
 	if e then return M.sections(e) end
 	if side == "item" then return M.itemSections(id) end
 	if side == "quest" then return M.questSections(id) end
+	if side == "instance" then return M.instanceSections(id) end
+	if side == "encounter" then return M.encounterSections(id) end
 	if side == "recipe" then return M.recipeSections(id) end
 	if side == "credits" then return M.creditSections() end
 	if side == "questknown" then return M.questHowSections(id) end

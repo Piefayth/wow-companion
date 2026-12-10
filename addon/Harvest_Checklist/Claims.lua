@@ -23,6 +23,8 @@
 --                       betaReports (ordered source-map counts without a position; not current locations), beta (its
 --                       corpses counted on the Forever beta), corpses (all its sources' corpses) }
 --   Cl.Object(id), Cl.Quest(id), Cl.QuestObjectives(id), Cl.Vendor(id), Cl.Trainer(id), Cl.Flight(id)
+--   Cl.Encounter(id), Cl.Roll(key), Cl.Instance(mapId)
+--   Cl.BossEncounters(npcId), Cl.EncounterRolls(encId), Cl.ItemRolls(itemId), Cl.HiddenQuest(questId)
 --   Cl.ItemName(id), Cl.ItemIds()   an item's name (WowCompanion_Items', through Sources); every item others' records name
 --   Cl.QuestsOn(map)    the quests whose log zone is on map (the pack's index, from the client's tables:
 --                       tools/data/eglink_pack.py's area_maps): { { quest, area } }, area the quest's
@@ -79,7 +81,8 @@ end
 -- the game's classification numbers (creature cache) as Harvest's words (UnitClassification's)
 local CLASS = { [0] = "normal", [1] = "elite", [2] = "rareelite", [3] = "worldboss", [4] = "rare", [5] = "trivial", [6] = "minus" }
 
-local cache = { npc = {}, object = {}, quest = {}, questObj = {}, vendor = {}, trainer = {}, loot = {}, item = {}, route = {}, mob = {}, lootQuest = {} }
+local cache = { npc = {}, object = {}, quest = {}, questObj = {}, vendor = {}, trainer = {}, loot = {}, item = {}, route = {}, mob = {}, lootQuest = {},
+	encounter = {}, roll = {}, instance = {} }
 local function cached(kind, id, parse, from, as)
 	local c = cache[as or kind][id]
 	if c ~= nil then return c or nil end
@@ -495,6 +498,139 @@ end
 function Cl.Flight(id)
 	local d = data()
 	return d and d.flight[id] and tonumber(d.flight[id]) or nil
+end
+
+-- A boss encounter recorded from combat logs (EG Link's encounters, client DungeonEncounter name):
+-- { name, map (instance map ID), pulls, kills, runs, difficulties = { { id, pulls } },
+--   bosses = { npcId }, sameRun = { { encounter, runs } }, positions = { { map, uiMap, x, y } },
+--   build, sources }
+function Cl.Encounter(id)
+	return cached("encounter", id, function(f)
+		local pulls, kills, runs = (f[3] or ""):match("^(%d+),(%d+),(%d+)$")
+		local diffs, same, pts = {}, {}, {}
+		for did, cnt in (f[4] or ""):gmatch("(%d+),(%d+)") do
+			diffs[#diffs + 1] = { id = tonumber(did), pulls = tonumber(cnt) }
+		end
+		for oid, cnt in (f[6] or ""):gmatch("(%d+),(%d+)") do
+			same[#same + 1] = { encounter = tonumber(oid), runs = tonumber(cnt) }
+		end
+		for pm, um, x, y in (f[7] or ""):gmatch("(%-?%d+),(%-?%d+),(%-?%d+),(%-?%d+)") do
+			pts[#pts + 1] = { map = tonumber(pm), uiMap = tonumber(um), x = tonumber(x), y = tonumber(y) }
+		end
+		return { name = f[1] ~= "" and f[1] or nil, map = num(f[2] or ""),
+			pulls = tonumber(pulls) or 0, kills = tonumber(kills) or 0, runs = tonumber(runs) or 0,
+			difficulties = diffs, bosses = ids(f[5]), sameRun = same, positions = pts,
+			build = num(f[8] or ""), sources = num(f[9] or "") }
+	end)
+end
+
+-- Group-loot rolls for an encounter at a quality threshold (EG Link's loot.rolls):
+-- key "encounter:<id>|threshold:<quality>" -> { encounter, threshold, kills, unconfirmed,
+-- items = { { item, drops, quantity } }, build, sources }
+function Cl.Roll(key)
+	return cached("roll", key, function(f)
+		local kills, unconf = (f[1] or ""):match("^(%d+),(%d+)$")
+		local items = {}
+		for it, d, q in (f[2] or ""):gmatch("(%d+),(%d+),(%d+)") do
+			items[#items + 1] = { item = tonumber(it), drops = tonumber(d), quantity = tonumber(q) }
+		end
+		local eid, th = tostring(key):match("^encounter:(%d+)|threshold:(%d+)$")
+		return { encounter = tonumber(eid), threshold = tonumber(th),
+			kills = tonumber(kills) or 0, unconfirmed = tonumber(unconf) or 0,
+			items = items, build = num(f[3] or ""), sources = num(f[4] or "") }
+	end)
+end
+
+-- An instance's encounters and hidden-NPC quests (EG Link's encounters + npcs.hidden, client Map name):
+-- { name, encounters = { encId }, offers = { { quest, visits } }, takes = { { quest, visits } }, build, sources }
+function Cl.Instance(mapId)
+	return cached("instance", mapId, function(f)
+		local offers, takes = {}, {}
+		for q, v in (f[3] or ""):gmatch("(%d+),(%d+)") do offers[#offers + 1] = { quest = tonumber(q), visits = tonumber(v) } end
+		for q, v in (f[4] or ""):gmatch("(%d+),(%d+)") do takes[#takes + 1] = { quest = tonumber(q), visits = tonumber(v) } end
+		return { name = f[1] ~= "" and f[1] or nil, encounters = ids(f[2]), offers = offers, takes = takes,
+			build = num(f[5] or ""), sources = num(f[6] or "") }
+	end)
+end
+
+local bossEnc, encRolls, itemRolls, hiddenQ
+local function ensureBossIndex()
+	if bossEnc then return end
+	bossEnc = {}
+	local d = data()
+	for eid, s in pairs(d and d.encounter or {}) do
+		local f = fields(s)
+		for _, npc in ipairs(ids(f[5])) do
+			local l = bossEnc[npc] or {}
+			bossEnc[npc] = l
+			l[#l + 1] = eid
+		end
+	end
+	for _, l in pairs(bossEnc) do table.sort(l) end
+end
+function Cl.BossEncounters(npcId)
+	ensureBossIndex()
+	return bossEnc[npcId] or {}
+end
+
+local function ensureRollIndex()
+	if encRolls then return end
+	encRolls, itemRolls = {}, {}
+	local d = data()
+	for key, s in pairs(d and d.roll or {}) do
+		local eid = tonumber(tostring(key):match("^encounter:(%d+)|"))
+		if eid then
+			local l = encRolls[eid] or {}
+			encRolls[eid] = l
+			l[#l + 1] = key
+		end
+		local f = fields(s)
+		for it in (f[2] or ""):gmatch("(%d+),%d+,%d+") do
+			it = tonumber(it)
+			local l = itemRolls[it] or {}
+			itemRolls[it] = l
+			l[#l + 1] = key
+		end
+	end
+	for _, l in pairs(encRolls) do table.sort(l) end
+	for _, l in pairs(itemRolls) do table.sort(l) end
+end
+function Cl.EncounterRolls(encId)
+	ensureRollIndex()
+	return encRolls[encId] or {}
+end
+function Cl.ItemRolls(itemId)
+	ensureRollIndex()
+	return itemRolls[itemId] or {}
+end
+
+local function ensureHiddenIndex()
+	if hiddenQ then return end
+	hiddenQ = {}
+	local d = data()
+	for inst, s in pairs(d and d.instance or {}) do
+		local f = fields(s)
+		for q, v in (f[3] or ""):gmatch("(%d+),(%d+)") do
+			q = tonumber(q)
+			local h = hiddenQ[q] or { offers = {}, takes = {} }
+			hiddenQ[q] = h
+			h.offers[#h.offers + 1] = { instance = inst, visits = tonumber(v) }
+		end
+		for q, v in (f[4] or ""):gmatch("(%d+),(%d+)") do
+			q = tonumber(q)
+			local h = hiddenQ[q] or { offers = {}, takes = {} }
+			hiddenQ[q] = h
+			h.takes[#h.takes + 1] = { instance = inst, visits = tonumber(v) }
+		end
+	end
+	for _, h in pairs(hiddenQ) do
+		table.sort(h.offers, function(a, b) return a.instance < b.instance end)
+		table.sort(h.takes, function(a, b) return a.instance < b.instance end)
+	end
+end
+function Cl.HiddenQuest(questId)
+	ensureHiddenIndex()
+	return hiddenQ[questId]
 end
 
 function Cl.Ids(kind)

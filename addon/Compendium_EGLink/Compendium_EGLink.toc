@@ -18,3 +18,6 @@ Data_route1.lua
 Data_item1.lua
 Data_zoneQuests1.lua
 Data_lootQuest1.lua
+Data_encounter1.lua
+Data_roll1.lua
+Data_instance1.lua

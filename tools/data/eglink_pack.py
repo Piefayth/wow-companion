@@ -128,6 +128,16 @@ def creature_types():
     return {int(r["ID"]): r["Name_lang"] for r in gamedata.table("CreatureType")}
 
 
+def encounter_names():
+    """{ encounter ID: its English name }: the client's DungeonEncounter table"""
+    return {int(r["ID"]): r["Name_lang"] for r in gamedata.table("DungeonEncounter") if r.get("Name_lang")}
+
+
+def map_names():
+    """{ instance map ID: its English name }: the client's Map table"""
+    return {int(r["ID"]): r["MapName_lang"] for r in gamedata.table("Map") if r.get("MapName_lang")}
+
+
 NO_TYPE = 10  # the client's CreatureType "Not specified": a type that says nothing
 
 
@@ -205,6 +215,9 @@ class Pack:
         self.flight = {}
         self.route = {}
         self.quest_obj = {}
+        self.encounter = {}
+        self.roll = {}
+        self.hidden = {}
 
     def qo(self, i):
         return self.quest_obj.setdefault(int(i), {"ticks": {}, "completed": None, "failed": None,
@@ -252,6 +265,17 @@ class Pack:
                 r = self.o(i)
                 pts_add(r["near"], v.get("positions"))
                 self.stamp(r, bi, v.get("sources"))
+            for qid, hv in (d.get("hidden") or {}).items():
+                q = int(qid)
+                src = hv.get("sources", 0)
+                for kind in ("offers", "takes"):
+                    for inst, visits in (hv.get(kind) or {}).items():
+                        if not str(inst).isdigit():
+                            continue
+                        h = self.hidden.setdefault(int(inst), {"offers": {}, "takes": {}, "sources": 0})
+                        h[kind][q] = h[kind].get(q, 0) + visits
+                        h["build"] = bi
+                        h["sources"] = max(h["sources"], src)
         d = eglink.dataset(b, "creatures")
         if d:
             for i, v in (d.get("creatures") or {}).items():
@@ -384,6 +408,45 @@ class Pack:
                     for f in ("deaths", "empty", "unknown"):
                         lq[f] += qv.get(f, 0)
                 l["build"], l["sources"] = bi, max(l.get("sources", 0), v.get("sources", 0))
+            for key, v in (d.get("rolls") or {}).items():
+                rl = self.roll.setdefault(key, {"kills": 0, "unconfirmed": 0, "items": {}, "sources": 0})
+                rl["kills"] += v.get("kills", 0)
+                rl["unconfirmed"] += v.get("unconfirmed", 0)
+                for it, iv in (v.get("items") or {}).items():
+                    if not str(it).isdigit():
+                        continue
+                    got = rl["items"].setdefault(int(it), [0, 0])
+                    got[0] += iv.get("drops", 0)
+                    got[1] += iv.get("quantity", 0)
+                rl["build"] = bi
+                rl["sources"] = max(rl["sources"], v.get("sources", 0))
+        d = eglink.dataset(b, "encounters")
+        if d:
+            for eid, ev in (d.get("encounters") or {}).items():
+                if not str(eid).isdigit():
+                    continue
+                e = self.encounter.setdefault(int(eid), {"map": None, "pulls": 0, "kills": 0, "runs": 0,
+                                                          "difficulties": {}, "bosses": set(), "sameRun": {},
+                                                          "pts": set(), "sources": 0})
+                if ev.get("map") is not None:
+                    e["map"] = int(ev["map"])
+                e["pulls"] += ev.get("pulls", 0)
+                e["kills"] += ev.get("kills", 0)
+                e["runs"] += ev.get("runs", 0)
+                for did, cnt in (ev.get("difficulties") or {}).items():
+                    if str(did).isdigit():
+                        e["difficulties"][int(did)] = e["difficulties"].get(int(did), 0) + cnt
+                for bid in ev.get("bosses") or []:
+                    e["bosses"].add(int(bid))
+                for oid, cnt in (ev.get("sameRun") or {}).items():
+                    if str(oid).isdigit():
+                        e["sameRun"][int(oid)] = e["sameRun"].get(int(oid), 0) + cnt
+                for p in ev.get("positions") or []:
+                    pm, px, py = p.get("map"), p.get("x"), p.get("y")
+                    if pm is not None and px is not None and py is not None:
+                        e["pts"].add((int(pm), int(p.get("uiMap") or 0), int(round(px)), int(round(py))))
+                e["build"] = bi
+                e["sources"] = max(e["sources"], ev.get("sources", 0))
         d = eglink.dataset(b, "quests.enUS")
         if d:
             for i, v in (d.get("quests") or {}).items():
@@ -483,7 +546,7 @@ class Pack:
     def records(self):
         """kind -> [(id, string)]"""
         out = {"npc": [], "object": [], "quest": [], "questObj": [], "vendor": [], "trainer": [], "loot": [], "lootOf": [], "flight": [], "route": [], "item": [],
-               "zoneQuests": [], "lootQuest": []}
+               "zoneQuests": [], "lootQuest": [], "encounter": [], "roll": [], "instance": []}
         # who gives and takes each quest, and what comes before it: the reverse of the NPCs' and
         # objects' own lists and of each quest's next
         givers, enders, prev = {}, {}, {}
@@ -629,6 +692,42 @@ class Pack:
         for m in sorted(on):
             out["zoneQuests"].append((m, ";".join(sorted(on[m], key=lambda s: int(s.split("@")[0])))))
         self.unlisted = none
+        enc_names, m_names = encounter_names(), map_names()
+        by_inst = {}
+        for eid, e in sorted(self.encounter.items()):
+            if e["map"] is not None:
+                by_inst.setdefault(e["map"], []).append(eid)
+            out["encounter"].append((eid, "\t".join([
+                clean(enc_names.get(eid, "")),
+                str(e["map"]) if e["map"] is not None else "",
+                "%d,%d,%d" % (e["pulls"], e["kills"], e["runs"]),
+                ";".join("%d,%d" % (d, c) for d, c in sorted(e["difficulties"].items())),
+                ";".join(map(str, sorted(e["bosses"]))),
+                ";".join("%d,%d" % (o, c) for o, c in sorted(e["sameRun"].items())),
+                ";".join("%d,%d,%d,%d" % t for t in sorted(e["pts"])),
+                str(e.get("build", "")),
+                str(e.get("sources", "")),
+            ])))
+        for key, rl in sorted(self.roll.items()):
+            items = ";".join("%d,%d,%d" % (it, d, q) for it, (d, q) in sorted(rl["items"].items()))
+            out["roll"].append((key, "%d,%d\t%s\t%s\t%s" % (rl["kills"], rl["unconfirmed"], items,
+                                                            rl.get("build", ""), rl.get("sources", ""))))
+        for inst in sorted(set(by_inst) | set(self.hidden)):
+            h = self.hidden.get(inst) or {"offers": {}, "takes": {}, "sources": 0}
+            encs = by_inst.get(inst, [])
+            bi = h.get("build", 0)
+            src = h.get("sources", 0)
+            for eid in encs:
+                bi = max(bi, self.encounter[eid].get("build", 0))
+                src = max(src, self.encounter[eid].get("sources", 0))
+            out["instance"].append((inst, "\t".join([
+                clean(m_names.get(inst, "")),
+                ";".join(map(str, sorted(encs))),
+                ";".join("%d,%d" % (q, v) for q, v in sorted(h["offers"].items())),
+                ";".join("%d,%d" % (q, v) for q, v in sorted(h["takes"].items())),
+                str(bi) if bi else "",
+                str(src) if src else "",
+            ])))
         return out
 
 
@@ -701,7 +800,7 @@ def main(argv):
     print("total %.0f KB in %s" % (total / 1024, OUT))
 
 
-COMBINED_FORM = 3  # what combined() keeps: a change makes a new cache
+COMBINED_FORM = 4  # what combined() keeps: a change makes a new cache
 
 
 def combined():
