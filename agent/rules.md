@@ -52,6 +52,14 @@ answered by their tool below.
   shipped-unasked; its name, quality, levels, class, prices): the client's shipped tables miss
   server hotfixes and include withheld items, so check it before naming any item to the player;
   `live` means the server serves the definition, not that players can obtain it. Read the separate availability evidence before recommending it (observed means seen, not guaranteed available now; unknown is not unavailable). Rebuild from records with `items.py bake`. In Python: `items.availability(id)` returns (evidence, bake date); `.state` is the definition alone.
+- Travel on a map: `WC.Use("compendium").travel(mapID)` returns legs with endpoints,
+  this character's taxi discovery and charts, recorded durations, transport sides,
+  last bind, walked share and dated hostile sightings. Map positions are thousandths,
+  world positions are yards. Distance rows accept a target such as `npc:9136`.
+- Quest ID or title: `harvest.py quest <id or title>` joins cache links, common earlier
+  completions and each character's dated log, completion and giver windows. Add
+  `--blizzard` for the server's published quest requirement expression. The Compendium's
+  quest summary also reads the offer currently open for this character.
 - What is this item for, and what makes it? `recipes.py uses <item>`, `recipes.py makes
   <item>`; a recipe or item from the game's own tables (skill, reagents, how many it makes,
   its cooldown, what teaches it, bind, vendor price): `recipes.py recipe <name>`,
@@ -82,6 +90,9 @@ answered by their tool below.
   `audit.py --minutes 30`. How fast our Lua runs: `perf.py`. Taint: `taint_audit.py`.
 - Checking addon Lua before it ships: `luacheck.py <file>`, `luaglobals.py`,
   `luarules.py` (`code.md`).
+- Sending a bug report or suggestion to the developer (when the player has a sharing token
+  in `harvest.toml`): `feedback.py <bug|suggestion|other> <title> --body <text>` (tell the
+  player what you are sending before sending it, since it leaves their PC).
 
 ## The answer
 
@@ -156,7 +167,7 @@ for the rest. Each step has a `kind`:
   - `compare`: optional `label`, `items` (array of addresses, e.g. `["item:8170","item:14047"]` or `["equip:16","item:19356"]`), optional `metrics` (`price`, `vendor`, `bags`, `ilvl`, `level`, `distance`).
   - `plan`: a checklist with one or more `steps` (`to`, `need`, `map`/`x`/`y`, `label`, `note`, `macro`, `cost`). Completion reads live game state. Open a saved plan with a `page` pointing to `plan:<name>`.
   - `inventory`: `item` ID. Shows each recorded character’s bags, bank, inbox and outgoing mail addressed to them, with the time each was read or sent. Unread compartments say so.
-  - `live`: optional `label`, `values` (`kind`: `bag_count`, `bank_count`, `gold`, `currency`, `spell_cd`, `item_cd`, `aura`, `quest`, `skill`, `xp`, `reputation`, `distance`, `zone`, `price`, `scan_age`, `countdown`, `bag_free`, `equipped`, `errand`; plus `id`/`need`/`target`/`map`/`x`/`y`/`house`/`label`).
+  - `live`: optional `label`, `values` (`kind`: `bag_count`, `bank_count`, `gold`, `currency`, `spell_cd`, `item_cd`, `aura`, `quest`, `skill`, `xp`, `reputation`, `distance`, `zone`, `price`, `scan_age`, `countdown`, `bag_free`, `equipped`, `errand`; plus `id`/`need`/`map`/`x`/`y`/`house`/`label`; `distance` takes `target`, an `npc:`/`object:` address, or `map`/`x`/`y`; `countdown` takes `target`, a `time()` value).
   - `actions`: optional `label`, `buttons` (`label`, optional `detail`, `macro` + `cost` + `times` for a protected player press, `guide` `{ to | map/x/y/name }`, `pin` `{ to | map/x/y/name }`, or `to` + optional `open_tab: true`). Protected actions and spending remain the player's press (`cost: true` holds). Anything an addon may not do for them but a macro can express (equipping, /console settings, leaving a group, /roll) is such an action: `macro` the macro text, `label` two or three words. They see both and press it themselves, so the macro does exactly what was asked and nothing more.
   - `facts`: optional `label`, `rows` (`key`, `value`, optional `tone`).
 - no steps: they asked a question, or nothing needs to change in game.

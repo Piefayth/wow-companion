@@ -57,6 +57,14 @@ out.groupAsked = ASKED
 out.none = D.Mob(3001) == nil and D.Mob(99999) == nil and D.Corpses(3001) == nil
 -- what its corpses held, nothing priced
 ASKED = 0
+local matches = D.LootSamples(3501)
+assert(#matches == 2 and matches[1].npc == 35 and matches[2].npc == 35)
+local found = {}
+for _, row in ipairs(D.LootSamples(nil, 35)) do
+	if row.item == 3501 then found[row.group and "group" or "solo"] = row.of end
+	if row.item == 3599 then found.skin = row.type == "skin" and row.drops == 2 and row.of == 3 end
+end
+assert(found.solo == 10 and found.group == 2 and found.skin and ASKED == 0)
 local c = D.Corpses(44)
 out.corpses = c and c.times == 10 and c.items[4401] and c.items[4401].n == 1 and ASKED == 0
 return out

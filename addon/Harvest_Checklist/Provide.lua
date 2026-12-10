@@ -11,10 +11,7 @@
 -- player moves).
 --   itemSource.npc(id), .object(id) -> { name, faction ("A", "H", nil for both or not known),
 --       spawns = { { map, x, y }, ... } } (x, y 0-100) | nil
---   itemSource.sources(itemID) -> { { type = "vendor", npc }, { type = "drop", npc, drops, of },
---       { type = "skin", npc, drops, of }, ... }: every vendor whose shop a read of ours or of other
---       players' holds it, and every creature whose corpses held it (Loot's tallies, EG Link's and
---       Drop Tables' counts: drops of of corpses)
+--   itemSource.sources(itemID) -> acquisition records by method, source and conditions. Counts name their denominator.
 --   itemSource.npcName(id) -> the creature's name (the game's, else EG Link's players') | nil
 --   nav.nearest(kind, line) -> { name, npc | object, map, x, y } | nil: the nearest thing that
 --       answers the need (the Compendium's needs: auction, bank, mailbox, flight, innkeeper, stable,
@@ -30,6 +27,14 @@ local B = C.Book
 local R = C.Game
 
 local function book() return C.BookFacts() end
+-- A cold lookup can read a packed claim before the book's background index reaches it.
+local function entity(kind, id)
+	local b = book()
+	local e = (kind == "npc" and b.npcs or b.objects)[id]
+	if e then return e end
+	local claim = (kind == "npc" and C.Claims.Npc or C.Claims.Object)(id)
+	return claim and B.Claim(B.Facts(), kind, id, claim)
+end
 local function keyOf(e) return e.npc and ("npc:" .. e.npc) or ("object:" .. e.object) end
 
 -- where e stands on map: its spots (0-100), else the middle of its place; asks the solver for a
@@ -71,59 +76,99 @@ local function nameOf(e)
 	return C.BookFind.nameIn(key) or (e.unseen and e.claims and e.claims.name) or C.BookM.thingName(key)
 end
 
+-- The same samples answer both directions: what gave an item and what came from a creature.
+local function lootSamples(item, npc, ci)
+	local M, D = C.BookM, C.Sources.Loot()
+	local out = D and D.LootSamples and D.LootSamples(item, npc) or {}
+	local keys = npc and C.Claims.LootOf("npc", npc) or ci.loot
+	for _, key in ipairs(keys or {}) do
+		local l = C.Claims.Loot(key)
+		for _, it in ipairs(l and l.items or {}) do
+			if not item or it.item == item then
+				for _, k in ipairs(M.itemWindowCounts(it.item, key, l, it)) do
+					local row = { item = it.item, claimed = true, type = M.lootKind(l), key = key, group = l.group, questLoot = l.quest, quest = k.quest,
+						spell = l.spell, harvest = l.harvest, luremaster = l.luremaster, drops = k.got.drops,
+						of = k.windows, denominator = "windows", quantity = k.got.quantity, shared = k.got.shared,
+						source = C.Claims.Source(l.build, "loot") }
+					local side = l.side == "fishing" and "map" or l.side == "item" and "container" or l.side
+					row[side] = l.id
+					row.windowMaps = l.maps
+					out[#out + 1] = row
+				end
+			end
+		end
+	end
+	local function counted(id, items, of, denominator, method, group, maps)
+		for _, it in ipairs(items) do
+			if not item or it.item == item then
+				out[#out + 1] = { type = method, npc = id, item = it.item, drops = it.drops, quantity = it.qty,
+					of = of, denominator = denominator, group = group, sourceMaps = maps, claimed = true, source = C.Claims.DropSource() }
+			end
+		end
+	end
+	local one = npc and { npc }
+	for _, id in ipairs(one or ci.dropped or {}) do
+		local dt = C.Claims.Drops(id)
+		if dt then
+			counted(id, dt.solo.items, dt.solo.opened, "opened", "drop", false)
+			counted(id, dt.items, dt.opened, "opened", "drop", nil, dt.maps)
+		end
+	end
+	for _, id in ipairs(one or ci.skinned or {}) do
+		local dt = C.Claims.Drops(id)
+		if dt then counted(id, dt.skins, dt.skinned, "skinned", "skin", nil, dt.maps) end
+	end
+	return out
+end
+
 WC.Provide("itemSource", "Compendium", {
 	npc = function(id)
-		local e = book().npcs[id]
+		local e = entity("npc", id)
 		if not e then return nil end
 		return { name = C.NpcLabel(id), faction = faction(e), spawns = spotsOf(e) }
 	end,
 	object = function(id)
-		local e = book().objects[id]
+		local e = entity("object", id)
 		if not e then return nil end
 		return { name = nameOf(e), spawns = spotsOf(e) }
 	end,
 	sources = function(item)
-		local out, seen = {}, {}
-		local function add(s)
-			local k = s.type .. ":" .. s.npc
-			if not seen[k] then
-				seen[k] = true
-				out[#out + 1] = s
+		local b, ci, M = book(), C.Claims.Item(item) or {}, C.BookM
+		local out = lootSamples(item, nil, ci)
+		local function add(row) out[#out + 1] = row end
+		local function vendor(npc, v, source)
+			for _, w in ipairs(v and v.rows or {}) do
+				if w.item == item then add({ type = "vendor", npc = npc, offer = w, source = source, at = v.time, standing = v.reaction, character = v.by }) end
 			end
 		end
 		for _, e in ipairs(C.BookFind.byItem[item] or {}) do
-			if e.npc then
-				for _, w in ipairs(e.vendor and e.vendor.rows or {}) do
-					if w.item == item then add({ type = "vendor", npc = e.npc }) break end
+			if e.npc then vendor(e.npc, e.vendor, "Harvest") end
+		end
+		for _, npc in ipairs(ci.vendors or {}) do
+			local v = C.Claims.Vendor(npc)
+			if v then vendor(npc, v, C.Claims.Source(v.build, "vendors")) end
+		end
+		for quest, rec in pairs(b.quests) do
+			for who, handin in pairs(rec.handin) do
+				for _, field in ipairs({ "rewards", "choices" }) do
+					local qty = handin[field] and handin[field][item]
+					if qty then add({ type = "reward", quest = quest, choice = field == "choices", quantity = qty,
+						character = who, at = handin.t, source = "Harvest reward window" }) end
 				end
 			end
 		end
-		local ci = C.Claims.Item(item)
-		for _, npc in ipairs(ci and ci.vendors or {}) do add({ type = "vendor", npc = npc }) end
-		-- the corpses of ours that held it (Loot's tallies), then EG Link's, then Drop Tables'
-		local D = C.Sources.Loot()
-		for _, id in ipairs(D and D.Givers and D.Givers(item) or {}) do
-			local corpses = D.Corpses and D.Corpses(id)
-			local d = corpses and corpses.items[item]
-			if d then add({ type = "drop", npc = id, drops = d.n, of = corpses.times }) end
-		end
-		-- (a lone corpse's, its quest's drops and a group's apart, as Loot's tallies are)
-		for _, key in ipairs(ci and ci.loot or {}) do
-			local l = C.Claims.Loot(key)
-			if l and l.side == "npc" and not (l.spell or l.quest or l.group or l.harvest or l.luremaster) and l.windows > 0 then
-				for _, it in ipairs(l.items) do
-					if it.item == item then add({ type = "drop", npc = l.id, drops = it.drops, of = l.windows }) end
+		for _, quest in ipairs(ci.rewards or {}) do
+			local q = C.Claims.Quest(quest)
+			for _, field in ipairs({ "items", "choices" }) do
+				for _, reward in ipairs(q[field]) do
+					if reward.item == item then add({ type = "reward", quest = quest, choice = field == "choices",
+						quantity = reward.count, source = C.Claims.Source(q.build, "quests.enUS") }) end
 				end
 			end
 		end
-		for _, way in ipairs({ { list = ci and ci.dropped, type = "drop", items = "items", of = "opened" },
-			{ list = ci and ci.skinned, type = "skin", items = "skins", of = "skinned" } }) do
-			for _, npc in ipairs(way.list or {}) do
-				local dt = C.Claims.Drops(npc)
-				for _, it in ipairs(dt and dt[way.items] or {}) do
-					if it.item == item and (dt[way.of] or 0) > 0 then add({ type = way.type, npc = npc, drops = it.drops, of = dt[way.of] }) end
-				end
-			end
+		for _, m in ipairs(M.makeWays(item)) do
+			m.type, m.source = "recipe", "Client recipe"
+			add(m)
 		end
 		return #out > 0 and out or nil
 	end,
@@ -295,8 +340,7 @@ WC.Provide("mapArt", "Compendium", {
 
 -- Structured Compendium read-only summary for Core/Agent panels (Harvest vs Claims kept apart).
 local function creatureSummary(id)
-	local b = book()
-	local e = b and b.npcs and b.npcs[id]
+	local e = entity("npc", id)
 	if not e then return nil end
 	local nav = worldNav()
 	local here = nav and hereOf(nav)
@@ -309,21 +353,19 @@ local function creatureSummary(id)
 		if (a.yards ~= nil) ~= (b2.yards ~= nil) then return a.yards ~= nil end
 		return (a.yards or 0) < (b2.yards or 0)
 	end)
-	local wares, seenWare = {}, {}
-	for _, w in ipairs(e.vendor and e.vendor.rows or {}) do
-		if w.item and not seenWare[w.item] then
-			seenWare[w.item] = true
-			wares[#wares + 1] = { item = w.item, price = w.price, stack = w.stack, claimed = false }
+	local function offers(kind, claim, dataset)
+		local out = {}
+		for _, list in ipairs({ e[kind] or false, claim or false }) do
+			for _, row in ipairs(list and list.rows or {}) do
+				local r = {}
+				for k, v in pairs(row) do r[k] = v end
+				r.claimed = list == claim
+				r.source = r.claimed and C.Claims.Source(row.build or list.build, dataset) or "Harvest"
+				r.standing, r.at, r.character = list.reaction, list.time, list.by
+				out[#out + 1] = r
+			end
 		end
-	end
-	local cv = C.Claims and C.Claims.Vendor and C.Claims.Vendor(id)
-	for _, w in ipairs(cv and cv.rows or {}) do
-		if w.item and not seenWare[w.item] then
-			seenWare[w.item] = true
-			local p
-			for st = 4, 8 do if w.cost and (w.cost[st] or 0) > 0 then p = p and math.min(p, w.cost[st]) or w.cost[st] end end
-			wares[#wares + 1] = { item = w.item, price = p, stack = w.stack, claimed = true }
-		end
+		return out
 	end
 	local quests, seenQ = {}, {}
 	local function addQ(qid, role, cl)
@@ -336,27 +378,6 @@ local function creatureSummary(id)
 	for qid in pairs(e.handins or {}) do addQ(qid, "take", false) end
 	for qid in pairs(e.claims and e.claims.offers or {}) do addQ(qid, "offer", true) end
 	for qid in pairs(e.claims and e.claims.takes or {}) do addQ(qid, "take", true) end
-	local drops, seenDrop = {}, {}
-	local D = C.Sources and C.Sources.Loot and C.Sources.Loot()
-	local corpses = D and D.Corpses and D.Corpses(id)
-	if corpses and corpses.items then
-		for iid, d in pairs(corpses.items) do
-			seenDrop[iid] = true
-			drops[#drops + 1] = { item = iid, drops = d.n, of = corpses.times, claimed = false }
-		end
-	end
-	local dt = C.Claims and C.Claims.Drops and C.Claims.Drops(id)
-	for _, it in ipairs(dt and dt.items or {}) do
-		if it.item and not seenDrop[it.item] and (dt.opened or 0) > 0 then
-			seenDrop[it.item] = true
-			drops[#drops + 1] = { item = it.item, drops = it.drops, of = dt.opened, claimed = true }
-		end
-	end
-	table.sort(drops, function(a, b2)
-		local ra = (a.of and a.of > 0) and (a.drops / a.of) or 0
-		local rb = (b2.of and b2.of > 0) and (b2.drops / b2.of) or 0
-		return ra > rb
-	end)
 	local svcs = {}
 	for _, w in ipairs(B.Services(e)) do
 		svcs[#svcs + 1] = (C.BookM and C.BookM.SERVICE and C.BookM.SERVICE[w]) or w
@@ -374,15 +395,15 @@ local function creatureSummary(id)
 		corpses = e.corpses or 0,
 		services = svcs,
 		spots = spots,
-		wares = wares,
+		wares = offers("vendor", C.Claims.Vendor(id), "vendors"),
+		lessons = offers("trainer", C.Claims.Trainer(id), "trainers"),
 		quests = quests,
-		drops = drops,
+		drops = lootSamples(nil, id),
 	}
 end
 
 local function objectSummary(id)
-	local b = book()
-	local e = b and b.objects and b.objects[id]
+	local e = entity("object", id)
 	if not e then return nil end
 	local nav = worldNav()
 	local here = nav and hereOf(nav)
@@ -408,27 +429,35 @@ end
 
 local function questSummary(id)
 	local givers, turnins, spots = {}, {}, {}
+	local who, offers = C.Sources.CharacterID(), {}
+	local q = C.Claims.Quest(id)
+	local function location(list, role, kind, eid, e, claimed)
+		local name = e and nameOf(e) or (kind .. " " .. eid)
+		local spot = e and spotsOf(e)[1]
+		list[#list + 1] = { kind = kind, id = eid, name = name, spot = spot, claimed = claimed, unseen = not e or e.unseen == true }
+		if spot then spots[#spots + 1] = { map = spot.map, x = spot.x, y = spot.y, name = name, kind = kind, id = eid, role = role } end
+	end
 	for _, e in ipairs(C.BookFind.byQuest[id] or {}) do
-		local claims = e.claims or {}
-		local gives = e.offers[id] or (claims.offers and claims.offers[id])
-		local takes = B.Takes(e, id) or (claims.takes and claims.takes[id])
-		if gives or takes then
-			local spot = spotsOf(e)[1]
-			local entry = { kind = e.npc and "npc" or "object", id = e.npc or e.object,
-				name = nameOf(e), spot = spot, unseen = e.unseen == true }
-			local function add(list, role)
-				list[#list + 1] = entry
-				if spot then spots[#spots + 1] = { map = spot.map, x = spot.x, y = spot.y,
-					name = entry.name, kind = entry.kind, id = entry.id, role = role } end
-			end
-			if gives then add(givers, "Starts") end
-			if takes then add(turnins, "Ends") end
+		local eid, kind = e.npc or e.object, e.npc and "npc" or "object"
+		local states = e.offers[id] or {}
+		if states[who] then offers[#offers + 1] = { kind = kind, id = eid, state = states[who], at = e.offerAt[id][who] } end
+		for _, state in pairs(states) do
+			if state == "offer" then location(givers, "Starts", kind, eid, e, false) break end
+		end
+		if B.Takes(e, id) then location(turnins, "Ends", kind, eid, e, false) end
+	end
+	for _, side in ipairs({ { givers, "Starts", q and q.givers }, { turnins, "Ends", q and q.enders } }) do
+		for _, ref in ipairs(side[3] or {}) do
+			local kind, eid = ref.npc and "npc" or "object", ref.npc or ref.object
+			location(side[1], side[2], kind, eid, entity(kind, eid), true)
 		end
 	end
 	return {
 		kind = "quest", id = id, key = "quest:" .. id,
 		name = R.QuestTitle(id) or (C.BookM and C.BookM.thingName("quest:" .. id)) or ("Quest " .. id),
-		givers = givers, turnins = turnins, spots = spots,
+		givers = givers, turnins = turnins, spots = spots, offers = offers,
+		prev = q and q.prev, next = q and q.next, source = q and C.Claims.Source(q.build, "quests.enUS"),
+		alsoDone = C.Claims.AlsoDone(id), inLog = R.OnQuest(id), completed = R.QuestDone(id), currentOffer = R.CurrentOffer(id),
 	}
 end
 
@@ -486,6 +515,50 @@ local function thingMap(kind, id, requested)
 	return result
 end
 
+-- Minimal standings and faction-payout join (Harvest/Character.lua's rep records + live C_Reputation + EG Link turn_ins/creatures.rep).
+local function standingsSummary(factionId)
+	local b = book()
+	local reps = b and b.reps or {}
+	local function forOne(fid)
+		local harvest = {}
+		for char, per in pairs(reps) do
+			if per[fid] then harvest[char] = per[fid] end
+		end
+		local live = R.FactionStanding and R.FactionStanding(fid) or nil
+		if not live and not next(harvest) then return nil end
+		return { faction = fid, name = (live and live.name) or R.FactionName(fid), live = live, harvest = harvest }
+	end
+	if factionId then return forOne(factionId) end
+	local seen, out = {}, {}
+	for _, per in pairs(reps) do
+		for fid in pairs(per) do
+			if not seen[fid] then
+				seen[fid] = true
+				out[fid] = forOne(fid)
+			end
+		end
+	end
+	return out
+end
+
+local function factionSummary(factionId)
+	local st = standingsSummary(factionId)
+	local fr = C.Claims and C.Claims.FactionRep and C.Claims.FactionRep(factionId)
+	if not (st or fr) then return nil end
+	local quests, creatures = {}, {}
+	for _, qid in ipairs(fr and fr.quests or {}) do
+		local ti = C.Claims.TurnIn and C.Claims.TurnIn(qid)
+		quests[#quests + 1] = { quest = qid, obs = ti and ti.obs or {}, rewards = ti and ti.rewards or {} }
+	end
+	for _, nid in ipairs(fr and fr.creatures or {}) do
+		local cp = C.Claims.CreaturePay and C.Claims.CreaturePay(nid)
+		creatures[#creatures + 1] = { npc = nid, rep = cp and cp.rep or {} }
+	end
+	return { kind = "faction", id = factionId, key = "faction:" .. factionId,
+		name = (st and st.name) or R.FactionName(factionId) or ("Faction " .. factionId),
+		standing = st, quests = quests, creatures = creatures }
+end
+
 WC.Provide("compendium", "Compendium", {
 	map = thingMap,
 	thing = function(kind, id)
@@ -494,6 +567,7 @@ WC.Provide("compendium", "Compendium", {
 		if kind == "object" and num then return objectSummary(num) end
 		if kind == "quest" and num then return questSummary(num) end
 		if kind == "zone" and num then return zoneSummary(num) end
+		if kind == "faction" and num then return factionSummary(num) end
 		if kind == "item" and num then
 			local src = WC.Has("itemSource", "sources") and WC.Use("itemSource")
 			return {
@@ -510,6 +584,23 @@ WC.Provide("compendium", "Compendium", {
 	bankAge = function()
 		if C.BookState and C.BookState.MK then return C.BookState.MK.bankAge() end
 	end,
+	travel = function(map)
+		map = tonumber(map)
+		if not map then return nil end
+		if C.Sources.TravelWaits() then C.Sources.LoadTravel() end
+		local facts = C.BookM.travelOn(map)
+		facts.pending = not C.Ready() or C.Sources.TravelWaits()
+		facts.walked = C.WalkedShare and C.WalkedShare(map)
+		facts.hostiles = {}
+		for _, e in ipairs(C.BookFind.byMap[map] or {}) do
+			if e.npc and e.maps[map] and not e.unseen and B.Standing(e) == "hostile" then
+				facts.hostiles[#facts.hostiles + 1] = { npc = e.npc, lastSeen = e.maps[map] }
+			end
+		end
+		return facts
+	end,
+	standings = standingsSummary,
+	faction = function(id) return tonumber(id) and factionSummary(tonumber(id)) or nil end,
 }, { rank = 10 })
 
 -- Shared WC.Pages provider: renders Compendium's own BookModels places (things, zones, lists,

@@ -313,14 +313,14 @@ function LV.Read(spec)
 	if kind == "distance" then
 		local map, x, y = spec.map, spec.x, spec.y
 		local name = label
-		if not map and id and WC.Has and WC.Has("itemSource", "npc") then
-			local src = WC.Use("itemSource")
-			local info = src.npc and src.npc(tonumber(id))
-			if info then
-				name = name or info.name
-				local s = info.spawns and info.spawns[1]
-				if s then map, x, y = s.map, s.x, s.y end
-			end
+		local address = type(spec.target) == "string" and WC.Pages.Parse(spec.target)
+		local kind = address and address.kind == "thing" and address.sub
+		local target = address and tonumber(address.arg)
+		if not map and target and (kind == "npc" or kind == "object") and WC.Has("itemSource", kind) then
+			local info = WC.Use("itemSource")[kind](target)
+			local spot = info and info.spawns and info.spawns[1]
+			if spot then map, x, y = spot.map, spot.x, spot.y end
+			name = name or (info and info.name)
 		end
 		local yd = yardsTo(map, x, y)
 		return { label = name or "Distance", value = yd and S.Yards(math.floor(yd + 0.5)) or "Distance unavailable" }

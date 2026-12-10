@@ -41,13 +41,24 @@ GAME = {
                  {"ID": "95", "PlayableRaceBit": "32", "Alliance": "0"}, {"ID": "96", "PlayableRaceBit": "33", "Alliance": "1"},
                  {"ID": "15", "PlayableRaceBit": "-1", "Alliance": "0"}, {"ID": "24", "PlayableRaceBit": "23", "Alliance": "2"}],
     "CreatureType": [{"ID": "1", "Name_lang": "Beast"}, {"ID": "7", "Name_lang": "Humanoid"}, {"ID": "10", "Name_lang": "Not specified"}],
+    "DungeonEncounter": [{"ID": "236", "Name_lang": "General Angerforge"}, {"ID": "237", "Name_lang": "Golem Lord Argelmach"}],
+    "Map": [{"ID": "230", "MapName_lang": "Blackrock Depths"}],
     "SkillLine": [], "SkillLineAbility": [],
     "QuestXP": [{"ID": "10", **{"Difficulty_%d" % i: str(100 * (i + 1)) for i in range(10)}}],
+    "QuestFactionReward": [
+        {"ID": "1", "Difficulty_0": "0", "Difficulty_1": "10", "Difficulty_2": "25", "Difficulty_3": "50",
+         "Difficulty_4": "75", "Difficulty_5": "100", "Difficulty_6": "150", "Difficulty_7": "200", "Difficulty_8": "1", "Difficulty_9": "5"},
+        {"ID": "2", "Difficulty_0": "0", "Difficulty_1": "-50", "Difficulty_2": "-125", "Difficulty_3": "-250",
+         "Difficulty_4": "-375", "Difficulty_5": "-500", "Difficulty_6": "-750", "Difficulty_7": "-1000", "Difficulty_8": "-1", "Difficulty_9": "-5"},
+    ],
 }
 
 
 def main():
     problems = []
+    graph = {str(q): {"before": parents} for q, parents in
+             [(1, []), (2, [1]), (3, [2]), (4, [1, 3, 5, 95998]), (5, [])]}
+    assert dict(eglink_pack.observed_before(graph))[4] == [3, 5]
     eglink_pack.gamedata.table = lambda name, locale=None: TABLES[locale] if name == "SkillLine" else []
     lines = eglink_pack.skill_lines()
     for name, want in (("Poisons", 40), ("Leatherworking", 165), ("가죽세공", 165), ("독", 40)):
@@ -88,13 +99,17 @@ def main():
                                            "objectives": [{"type": "item", "objectId": 700, "amount": 2}]}}},
         # a |quest key: its loot over every quest the wolf was tied to, and per quest (500 asks for 700; 501
         # asks for nothing, so its counts are not carried); 701 in a slot several sources shared
-        "loot": {"sources": {"npc:600|quest": {"windows": 5, "items": {"700": {"drops": 3, "quantity": 3},
+        "loot": {"sources": {"npc:600|quest": {"windows": 5, "positions": [{"uiMap": 1413}], "items": {"700": {"drops": 3, "quantity": 3},
                                                                       "701": {"drops": 1, "quantity": 0, "shared": 1}},
                                                "quests": {"500": {"windows": 4, "items": {"700": {"drops": 3, "quantity": 6}}},
                                                           "501": {"windows": 1, "items": {"701": {"drops": 1, "quantity": 0}}}}}},
                  "kills": {"npc:600|quest": {"deaths": 6, "empty": 1, "unknown": 0,
                                              "quests": {"500": {"deaths": 5, "empty": 1, "unknown": 0},
                                                         "501": {"deaths": 1, "empty": 0, "unknown": 0}}}}},
+        "vendors": {"vendors": {"600": {"entries": {"item:8#2": {"itemId": 8, "startsQuest": True,
+                                        "bartered": {"?": {"5": 0}, "2": {"4": 23}}}}}}},
+        "trainers": {"trainers": {"600": {"services": {"19": {"abilities": ["A+B, 2"], "step": True,
+                                        "profession": False, "bartered": {"1": {"7": 5}}}}}}},
         "npcs": {"npcs": {"600": {"name": "Wolf"}}},
         "creature_details.enUS": {"creatures": {"600": {"type": 1}}},
     }
@@ -102,6 +117,8 @@ def main():
     pack = eglink_pack.Pack()
     pack.add("1.60.1.1")
     recs = pack.records()
+    assert dict(recs["vendor"])[600].split("\t")[0].split(",")[6:] == ["item:8#2", "2:4:23+?:5:0", "1"]
+    assert dict(recs["trainer"])[600].split("\t")[0].split(",")[5:] == ["1:7:5", "A%2BB%2C%202", "0", "1", "1"]
     quest = dict(recs["quest"])[500].split("\t")
     if quest[11] != "A":
         problems.append("a quest both sides scanned, for the Alliance's races: side %r" % quest[11])
@@ -114,6 +131,7 @@ def main():
     if len(npc) < 7 or npc[6] != "Beast":
         problems.append("a creature's type %r, want the client's name Beast" % (npc[6] if len(npc) > 6 else None))
     loot = dict(recs["loot"]).get("npc:600|quest", "").split("\t")
+    assert loot[4] == "1413"
     if loot[:2] != ["6,1,0,5", "700,3,3;701,1,0,1"]:
         problems.append("a |quest key's loot %r" % loot[:2])
     per = dict(recs["lootQuest"]).get("npc:600|quest")
@@ -144,6 +162,121 @@ def main():
         problems.append("an object named %r, want its enUS name" % names["object"].get(800))
     if pack.quest[500].get("title") != "Alliance errand":
         problems.append("a quest titled %r, want its enUS title" % pack.quest[500].get("title"))
+    # Gap #4: objectives (quests, completed, failed, gossip), item_uses.quests, objective id, startItemId, itemDrops
+    gap4_ds = {
+        "quests.enUS": {"quests": {"29": {"title": "Trial of the Lake", "startItemId": 15877,
+                                          "objectives": [{"type": "item", "objectId": 15883, "amount": 1, "id": 379945}],
+                                          "itemDrops": [{"itemId": 15884, "count": 2}]}}},
+        "objectives": {
+            "quests": {"29": {"1": {"type": "item", "required": 1, "gains": 3, "sources": 2,
+                                    "positions": [{"uiMap": 1450, "mapX": 0.3637, "mapY": 0.4199}]}}},
+            "completed": {"29": {"times": 2, "sources": 2,
+                                 "positions": [{"uiMap": 1450, "mapX": 0.364, "mapY": 0.42}]}},
+            "failed": {"29": {"times": 1, "sources": 1}},
+            "gossip": {"29": {"npc:10668|option:96232": {"soon": 2, "before": 1, "sources": 1}}},
+        },
+        "item_uses": {
+            "quests": {"29": {"15877": {"spellId": 19719, "uses": 4, "progressed": 3, "sources": 2,
+                                        "targets": {"npc:10668": 2, "other": 2},
+                                        "objectives": {"1": 3},
+                                        "positions": [{"uiMap": 1450, "mapX": 0.3636, "mapY": 0.4197}]}}},
+        },
+        "loot": {
+            "sources": {"npc:600|quest": {"windows": 2, "items": {"15884": {"drops": 2, "quantity": 2}},
+                                          "quests": {"29": {"windows": 2, "items": {"15884": {"drops": 2, "quantity": 2}}}}}},
+            "kills": {"npc:600|quest": {"deaths": 2, "empty": 0, "unknown": 0,
+                                        "quests": {"29": {"deaths": 2, "empty": 0, "unknown": 0}}}},
+        },
+    }
+    eglink_pack.eglink.dataset = lambda build, name: gap4_ds.get(name)
+    pack = eglink_pack.Pack()
+    pack.add("1.60.1.1")
+    recs = pack.records()
+    q29 = dict(recs["quest"])[29].split("\t")
+    if q29[6] != "item,15883,1,379945":
+        problems.append("quest objective id %r, want item,15883,1,379945" % q29[6])
+    qo29 = dict(recs["questObj"]).get(29, "").split("\t")
+    want_qo = ["15877", "15884,2", "1,item,1,3,2", "1,1450,364,420", "2,2", "1450,364,420", "1,1",
+               "n10668,96232,2,1,1", "15877,19719,4,3,2", "15877,n10668,2;15877,other,2", "15877,1,3",
+               "15877,1450,364,420", "1"]
+    if qo29 != want_qo:
+        problems.append("questObj[29] = %r, want %r" % (qo29, want_qo))
+    if "29:2,0,0,2:15884,2,2" not in dict(recs["lootQuest"]).get("npc:600|quest", ""):
+        problems.append("lootQuest missed itemDrops item 15884: %r" % dict(recs["lootQuest"]).get("npc:600|quest"))
+    # Gap #6: encounters (client DungeonEncounter names, map, pulls/kills/runs, difficulties, bosses, sameRun, positions),
+    # loot.rolls by threshold, and npcs.hidden by instance
+    gap6_ds = {
+        "encounters": {"encounters": {
+            "236": {"name": "Wrong Locale Name", "map": 230, "pulls": 5, "kills": 4, "runs": 4,
+                    "difficulties": {"1": 5}, "bosses": [9033], "sameRun": {"237": 3},
+                    "positions": [{"map": 230, "uiMap": 0, "x": 712.4, "y": -248.6}], "sources": 2},
+            "237": {"name": "Golem", "map": 230, "pulls": 3, "kills": 3, "runs": 3,
+                    "difficulties": {"1": 3}, "bosses": [8983], "sameRun": {"236": 3}, "sources": 1},
+        }},
+        "loot": {"rolls": {
+            "encounter:236|threshold:2": {"kills": 2, "unconfirmed": 1, "sources": 2,
+                                          "items": {"11816": {"drops": 1, "quantity": 1}}},
+        }},
+        "npcs": {"hidden": {
+            "3802": {"takes": {"230": 2}, "sources": 2},
+            "4001": {"offers": {"230": 3}, "sources": 1},
+        }},
+    }
+    eglink_pack.eglink.dataset = lambda build, name: gap6_ds.get(name)
+    pack = eglink_pack.Pack()
+    pack.add("1.60.1.1")
+    recs = pack.records()
+    enc236 = dict(recs["encounter"]).get(236, "").split("\t")
+    if enc236 != ["General Angerforge", "230", "5,4,4", "1,5", "9033", "237,3", "230,0,712,-249", "1", "2"]:
+        problems.append("encounter[236] = %r" % enc236)
+    roll236 = dict(recs["roll"]).get("encounter:236|threshold:2", "").split("\t")
+    if roll236 != ["2,1", "11816,1,1", "1", "2"]:
+        problems.append("roll[236|2] = %r" % roll236)
+    inst230 = dict(recs["instance"]).get(230, "").split("\t")
+    if inst230 != ["Blackrock Depths", "236;237", "4001,3", "3802,2", "1", "2"]:
+        problems.append("instance[230] = %r" % inst230)
+    # Gap #8: turn_ins (quests/withLegacy, race, level, standing/result, Diplomat, XP settings, faction, change,
+    # bonus, repFrom), creatures.rep/xp, cache reward factions, and factionRep index
+    gap8_ds = {
+        "quests.enUS": {"quests": {"8467": {
+            "title": "Feathers for Nafien", "level": 55,
+            "rewards": {"reputation": [{"factionId": 576, "tier": 3}, {"factionId": 87, "tier": -5},
+                                       {"factionId": 529, "tier": 0, "override": 7500}]},
+        }}},
+        "turn_ins": {
+            "quests": {"8467": [{"faction": "Horde", "level": 55, "race": "Scourge", "xp": 566, "money": 0,
+                                 "repFrom": "event", "sources": 2,
+                                 "rep": [{"factionId": 576, "change": 50, "to": -2785, "bonus": 5}]}]},
+            "withLegacy": {"8467": [{"faction": "Horde", "level": 60, "race": "Skyborne", "xp": 0, "money": 1200,
+                                     "maxLevel": True, "xpDisabled": True, "diplomat": 5, "repFrom": "comparison", "sources": 1,
+                                     "rep": [{"factionId": 576, "change": 55, "to": -2730}]}]},
+        },
+        "creatures": {"creatures": {"3381": {
+            "name": "Southsea Brigand", "sources": 3,
+            "rep": {"Scourge": {"470": {"5": 12}}, "Skyborne|diplomat:5": {"470": {"6": 4}}},
+            "xp": {"22:20": {"119": 2}},
+        }}},
+    }
+    eglink_pack.eglink.dataset = lambda build, name: gap8_ds.get(name)
+    pack = eglink_pack.Pack()
+    pack.add("1.60.1.1")
+    recs = pack.records()
+    ti8467 = dict(recs["turnIn"]).get(8467, "").split("\t")
+    want_ti = [
+        "1,0,H,Scourge,55,566,0,,,,e,2;2,1,H,Skyborne,60,0,1200,1,1,5,c,1",
+        "1,576,50,-2785,5;2,576,55,-2730,",
+        "576,3,,50;87,-5,,-500;529,0,7500,75",
+        "1",
+    ]
+    if ti8467 != want_ti:
+        problems.append("turnIn[8467] = %r, want %r" % (ti8467, want_ti))
+    cp3381 = dict(recs["creaturePay"]).get(3381, "").split("\t")
+    if cp3381 != ["Scourge,,470,5,12;Skyborne,5,470,6,4", "22,20,119,2", "1", "3"]:
+        problems.append("creaturePay[3381] = %r" % cp3381)
+    fr576 = dict(recs["factionRep"]).get(576)
+    fr470 = dict(recs["factionRep"]).get(470)
+    if fr576 != "8467\t" or fr470 != "\t3381":
+        problems.append("factionRep 576=%r 470=%r" % (fr576, fr470))
     for p in problems:
         print("FAIL", ascii(p))
     print("eglink pack: %d problems" % len(problems))

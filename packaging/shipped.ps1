@@ -33,6 +33,7 @@ $Tools = @(
     "tools/audit.py",
     "tools/chatshot.py",
     "tools/combatlog.py",
+    "tools/compendium.py",
     "tools/crafts.py",
     "tools/data/eglink.py",
     "tools/data/eglink_pack.py",

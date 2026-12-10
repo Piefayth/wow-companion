@@ -68,7 +68,8 @@ pub(super) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
                 json!({"id":i,"need":i,"house":s}),&["id"]),
             tagged(&["skill"],json!({"id":{"anyOf":[i,s]}}),&["id"]),
             tagged(&["countdown"],json!({"target":i}),&["target"]),
-            tagged(&["xp","zone","bag_free","gold","distance","scan_age"],json!({"need":i,"id":i,"map":i,"x":n,"y":n,"house":s}),&[])
+            tagged(&["xp","zone","bag_free","gold","scan_age"],json!({"need":i,"id":i,"map":i,"x":n,"y":n,"house":s}),&[]),
+            tagged(&["distance"],json!({"target":s,"map":i,"x":n,"y":n}),&[])
         ]},
         "button":object(json!({"label":s,"detail":s,"macro":s,"cost":b,"times":i,"guide":reference("place"),"pin":reference("place"),"to":s,"open_tab":b}),&["label"]),
         "row":object(json!({"key":s,"value":s,"tone":s}),&["key","value"])

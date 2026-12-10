@@ -1,0 +1,117 @@
+"""Exercise the agent capabilities against the shipped records and a simulated character."""
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from harness_compendium import setup
+
+
+def main():
+    lua, _ = setup(17, plant=True, packs=True)
+    lua.execute("""
+        local npc = PROVIDED.compendium.thing("npc", 9033)
+        local same
+        for _, r in ipairs(npc.drops) do
+            if r.item == 11816 and r.group then same = r.drops == 2 and r.of == 4 end
+        end
+        assert(same, "General Angerforge's NPC summary lost his grouped sample")
+        local sources = PROVIDED.itemSource.sources(11816)
+        for _, r in ipairs(sources or {}) do
+            if r.npc == 9033 and r.group and r.source.name == "Efficient Games" then
+                assert(r.drops == 2 and r.of == 4 and r.denominator == "windows" and r.source.build)
+                return
+            end
+        end
+        error("Missing General Angerforge's grouped Hand of Justice windows")
+    """)
+    lua.execute("""
+        local seen = {}
+        for _, r in ipairs(PROVIDED.itemSource.sources(271994)) do
+            if r.type == "reward" then seen[r.quest] = r.quantity end
+        end
+        for _, q in ipairs({96075, 96076, 96087, 96088}) do assert(seen[q] == 1) end
+    """)
+    lua.execute("""
+        local q = PROVIDED.compendium.thing("quest", 4941)
+        assert(q.prev[1] == 4903 and q.next == 4974 and q.source.build)
+        local a = PROVIDED.compendium.thing("quest", 376).alsoDone
+        assert(a.members >= 2 and a.characters >= a.members and a.before[1] == 363)
+    """)
+    lua.execute("""
+        local c = HarvestChecklist
+        local function npc(id)
+            return PROVIDED.compendium.thing("npc", id)
+        end
+        local pix = npc(227853)
+        assert(#pix.wares == 25)
+        for _, w in ipairs(pix.wares) do assert(w.key and w.costs[1].currency == 3469 and w.source.build) end
+        local sellers = c.Claims.Item(252850).vendors
+        assert(#sellers == 2)
+        for _, id in ipairs(sellers) do
+            local found
+            for _, w in ipairs(npc(id).wares) do
+                if w.item == 252850 then found = w.costs[1].currency == 3402 and w.costs[1].n == 60 end
+            end
+            assert(found)
+        end
+        assert(#npc(11098).lessons > 0)
+    """)
+    lua.execute("""
+        local c, b = HarvestChecklist, HarvestChecklist.BookFacts()
+        local function add(r, t, who) c.Book.Add(b, r, t, who or "c1") end
+        add({kind="taxi", map=MAP, rows={{node=5,x=350,y=450,known=true},{node=6,x=410,y=480,known=false}}}, 50)
+        add({kind="taxi", map=MAP, rows={{node=6,x=410,y=480,known=true}}}, 60, "alt")
+        add({kind="flight",src="npc",id=900,node=5,rows={{node=6,reach=c.Game.FlightState("Unreachable")}}}, 55)
+        add({kind="flew",node=5,seconds=74,map=MAP,x=640,y=700}, 100)
+        add({kind="jump",from=MAP,fx=100,fy=200,map=MAP,x=300,y=400,spell=8690,ago=1,load=2}, 103)
+        add({kind="bound",map=MAP,x=310,y=410,src="npc",id=9}, 104)
+        add({kind="ride",inst=1,rows={{t=11,x=5,y=7},{t=2,x=10,y=12}}}, 105)
+        assert(b.travel.c1[#b.travel.c1].seconds == 9)
+        WC.Travel = { Data = { transports = { [293] = { stops = {
+            {c=0,x=-20,y=-30,wait=60}, {c=0,x=-120,y=-180,wait=45}
+        } } } } }
+        local facts = PROVIDED.compendium.travel(MAP)
+        assert(facts.bound.id == 9)
+        local found = {}
+        for _, r in ipairs(facts.legs) do
+            if r.kind == "flight" and r.from.node == 5 and r.to.node == 6 then
+                assert(r.usable == false and r.to.known == false and r.chartAt == 55)
+                found.flight = true
+            elseif r.kind == "flew" then found.flew = r.evidence.seconds == 74 and not r.to.node
+            elseif r.kind == "jump" then found.jump = r.evidence.spell == 8690 and r.from.x == 100
+            elseif r.transport == 293 and r.from.wait == 60 then
+                found.stops = r.shore == false and r.sideAllows == nil and r.finish and r.to.wait == 45
+            end
+        end
+        assert(found.flight and found.flew and found.jump and found.stops)
+        for _, section in ipairs(c.BookM.mapSections(MAP)) do
+            for _, row in ipairs(section.rows) do
+                if row.name == "transport 293" then
+                    assert(#row.points == 2 and row.points[1].x ~= row.points[2].x)
+                    return
+                end
+            end
+        end
+        error("missing transport stops on the zone map")
+    """)
+    import contextlib
+    import io
+    import harvest
+    result = io.StringIO()
+    with contextlib.redirect_stdout(result):
+        harvest.quest_lookup("Eitrigg's Wisdom", [
+            {"kind": "session", "character": "fixture"},
+            {"kind": "done", "base": True, "add": [4903], "drop": [], "at": 100},
+            {"kind": "offer", "window": "detail", "src": "npc", "id": 9077, "at": 110,
+             "rows": [{"quest": 4941, "state": "offer"}]},
+            {"kind": "log", "at": 120, "rows": [{"quest": 4941, "state": "held"}]},
+        ])
+    evidence = result.getvalue()
+    assert all(s in evidence for s in ("[4903]", "successor 4974", "fixture log", "held", "detail npc 9077 offer"))
+    import recipes
+    assert len(list(recipes.seller_terms(252850))) == 2
+    print("Compendium provider evidence passed")
+
+
+if __name__ == "__main__":
+    main()

@@ -140,8 +140,8 @@ def write(path, text):
     os.replace(path + ".part", path)
 
 
-def get(cfg, path):
-    q = urllib.parse.urlencode({"namespace": f"dynamic-forever-{cfg['region']}", "locale": "en_US"})
+def get(cfg, path, namespace="dynamic"):
+    q = urllib.parse.urlencode({"namespace": f"{namespace}-forever-{cfg['region']}", "locale": "en_US"})
     req = urllib.request.Request(f"https://{cfg['region']}.api.blizzard.com{path}?{q}",
                                  headers={"Authorization": "Bearer " + token(cfg), "Accept-Encoding": "gzip"})
     raw = urllib.request.urlopen(req, timeout=180).read()

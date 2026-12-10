@@ -182,6 +182,48 @@ function D.Corpses(id)
 	if not (m and m.n + m.e > 0) then return nil end
 	return { times = m.n + m.e, items = m.i or {} }
 end
+-- Read unpriced counts in either direction. Each sample keeps its own conditions and denominator.
+function D.LootSamples(item, npc)
+	local d, out = WowCompanionLootDB or {}, {}
+	local function found(id, r, kind, side, src, of, denominator, group, map, rank, needed)
+		if r then out[#out + 1] = { item = id, type = kind, [side] = src, of = of, denominator = denominator,
+			group = group, map = map, harvest = rank, needed = needed, drops = r.n, quantity = r.q, source = "Harvest" } end
+	end
+	local function tally(items, ...)
+		if not items then return end
+		if item then found(item, items[item], ...)
+		else for id, r in pairs(items) do found(id, r, ...) end end
+	end
+	local function window(t, kind, side, src, map, group)
+		tally(t.i, kind, side, src, t.n, "windows", group, map)
+		for rank, v in pairs(t.r or {}) do tally(v.i, kind, side, src, v.n, "windows", group, map, rank) end
+	end
+	local function mob(id, m, group)
+		if not m then return end
+		tally(m.i, "drop", "npc", id, m.n + m.e, "resolved corpses", group)
+		for name, r in pairs(m.q or {}) do
+			if r.id and (not item or r.id == item) then
+				found(r.id, r, "drop", "npc", id, m.w[name], "eligible corpses", group, nil, nil, name)
+			end
+		end
+		for kind, t in pairs(m.g or {}) do window(t, kind, "npc", id, nil, group) end
+		for map, kinds in pairs(m.z or {}) do
+			for kind, t in pairs(kinds) do window(t, kind == "loot" and "drop" or kind, "npc", id, map, group) end
+		end
+	end
+	for _, bucket in ipairs({ "mobs", "party" }) do
+		local mobs = d[bucket] or {}
+		if npc then mob(npc, mobs[npc], bucket == "party")
+		else for id, m in pairs(mobs) do mob(id, m, bucket == "party") end end
+	end
+	if npc then return out end
+	for id, t in pairs(d.nodes or {}) do window(t, t.kind == "object" and "open" or t.kind, "object", id) end
+	for id, t in pairs(d.containers or {}) do window(t, "inside", "container", id) end
+	for map, objects in pairs(d.fish or {}) do
+		for id, t in pairs(objects) do window(t, "fish", "object", id, map) end
+	end
+	return out
+end
 -- the creatures whose tallies hold an item at all (their corpses, a gathering, pickpocketing, a quest's
 -- while one needed it), by ID, nothing made or priced; kept until the record changes (who gives an
 -- item was looked for in every creature's model, each made and priced: most of an item's page in the

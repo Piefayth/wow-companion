@@ -211,6 +211,7 @@ mod tests {
             "sections": [
                 { "kind": "page", "to": "npc:11735" },
                 { "kind": "map", "map": 1451, "route": true, "marks": [{ "to": "npc:15170" }, { "x": 51.5, "y": 38.2, "label": "Camp" }] },
+                { "kind": "live", "values": [{ "kind": "distance", "target": "npc:9136" }] },
                 { "kind": "compare", "items": ["item:8170", "item:14047"], "metrics": ["price", "bags"] },
                 { "kind": "list", "label": "OPTIONS", "entries": [
                     { "label": "Silithus loop", "detail": "Scorpids", "page": { "title": "Silithus loop", "to": "zone:1451" } }
@@ -225,6 +226,7 @@ mod tests {
         let lua = super::step_inbox(&step, 1).unwrap().lua();
         assert!(lua.contains(r#"kind = "panel""#) && lua.contains(r#"to = "npc:11735""#) && lua.contains("51.5") && lua.contains(r#"to = "zone:1451""#), "{lua}");
         assert!(lua.contains("buttons[1].reply: unrecognized field") && !lua.contains("reply =") && !lua.contains("send ="), "{lua}");
+        assert!(lua.contains(r#"target = "npc:9136""#), "{lua}");
 
         let close = serde_json::json!({ "kind": "panel", "close": true });
         assert_eq!(super::step_inbox(&close, 1).unwrap().lua(), r#"{ kind = "panel", close = true }"#);

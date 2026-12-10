@@ -1,15 +1,18 @@
-// Harvest Inbox — authenticated chunk drop-box to Backblaze B2 (S3 API).
+// Harvest Inbox — authenticated drop-box to Backblaze B2 (S3 API).
 //
 // Endpoints:
 //   GET  /health                     -> 200 ok
 //   PUT  /chunks/:install/:chunk     -> writes <contributor>/<install>/<chunk>.txt[.gz] to B2
+//   POST /feedback/:kind             -> writes feedback/<contributor>/<ts>-<kind>-<rand>.md to B2
 //
 // Auth: Authorization: Bearer <token> (looked up in KV binding TOKENS -> contributor_id)
 
 const MAX_BYTES = 1024 * 1024; // 1 MB per chunk
+const MAX_FEEDBACK_BYTES = 256 * 1024; // 256 KB per feedback report
 const INSTALL_RE = /^[A-Za-z0-9]{1,64}$/;
 const CHUNK_RE = /^[0-9]{1,10}$/;
 const CONTRIBUTOR_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const FEEDBACK_KIND_RE = /^(bug|suggestion|other)$/;
 
 export default {
   async fetch(request, env) {
@@ -19,7 +22,7 @@ export default {
       return new Response("ok\n", { status: 200 });
     }
 
-    if (request.method !== "PUT") {
+    if (request.method !== "PUT" && request.method !== "POST") {
       return new Response("method not allowed\n", { status: 405 });
     }
 
@@ -37,8 +40,37 @@ export default {
       return new Response("unauthorized\n", { status: 401 });
     }
 
-    // 2. Validate route: /chunks/:install/:chunk
     const parts = url.pathname.split("/").filter(Boolean);
+
+    // 2a. POST /feedback/:kind
+    if (request.method === "POST") {
+      if (parts.length !== 2 || parts[0] !== "feedback") {
+        return new Response("not found\n", { status: 404 });
+      }
+      const kind = parts[1];
+      if (!FEEDBACK_KIND_RE.test(kind)) {
+        return new Response("invalid feedback kind\n", { status: 400 });
+      }
+      const body = await request.arrayBuffer();
+      if (body.byteLength === 0) {
+        return new Response("empty body\n", { status: 400 });
+      }
+      if (body.byteLength > MAX_FEEDBACK_BYTES) {
+        return new Response("payload too large\n", { status: 413 });
+      }
+      const bytes = new Uint8Array(body);
+      const ts = new Date().toISOString().replace(/[:-]|\.\d{3}/g, "");
+      const rand = toHex(crypto.getRandomValues(new Uint8Array(4)));
+      const key = `feedback/${contributor}/${ts}-${kind}-${rand}.md`;
+      const resp = await s3Put(env, key, bytes, "text/markdown; charset=utf-8");
+      if (!resp.ok) {
+        const errText = await resp.text();
+        return new Response(`b2 error (${resp.status}): ${errText}\n`, { status: 502 });
+      }
+      return Response.json({ ok: true, key, bytes: bytes.byteLength }, { status: 201 });
+    }
+
+    // 2b. PUT /chunks/:install/:chunk
     if (parts.length !== 3 || parts[0] !== "chunks") {
       return new Response("not found\n", { status: 404 });
     }
