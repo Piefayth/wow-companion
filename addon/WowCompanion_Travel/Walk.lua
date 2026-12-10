@@ -162,6 +162,9 @@ local function source(d, inst, key)
 	if d.tried[part] then return nil end
 	if T.Game.Fight() then return true end
 	fresh()
+	-- (another reader may have loaded it while this one waited for its frame)
+	if d.tiles[key] then return d.tiles[key] end
+	if d.tried[part] then return nil end
 	d.tried[part] = true
 	T.Game.LoadAddOn(name(inst, part))
 	return true
@@ -227,6 +230,8 @@ local function decode(A)
 	local b = A.b
 	if A.stage == "src" then
 		fresh()
+		-- (another reader may have taken this stage while this one waited for its frame)
+		if A.stage ~= "src" then return true end
 		b = T.Game.Inflate(A.src)
 		A.src = nil
 		if not b or #b < 14 then return nil end
