@@ -237,17 +237,19 @@ kind("posted", {
 	end,
 	holds = function(c) return (c.got or 0) >= c.count end,
 })
--- those listings of the player's cancelled by our press (Trade's AH_CANCELLED, as the record's `cancelled`
--- line is written): auctions, their auction IDs (they stay one listing's until it is gone: a repost is a new
--- one), all of one item. A cancel made in Blizzard's own window is not seen (the house's event does not
--- name the auction). Its press is its own (E.State): the next listing not cancelled, for the house's fee
+-- those listings of the player's off the house, each as the trade record ends it (Trade's AH_GONE, as the
+-- line is written): cancelled by our press, expired, or unlisted (a list of the house's without it: sold
+-- out, or cancelled in Blizzard's own window; the player, 2026-12-10: gone for any reason counts). auctions:
+-- their auction IDs (one listing's until it is gone: a repost is a new one), all of one item. Its press is
+-- its own (E.State): the next listing still up, cancelled for the house's fee
+local GONE = { cancelled = true, expired = true, unlisted = true }
 kind("cancelled", {
 	usage = "cancelled needs { item = id, auctions = { auctionID, ... } }",
 	check = function(c)
 		if type(c) ~= "table" or not num(c.item) or type(c.auctions) ~= "table" or #c.auctions == 0 then return KIND.cancelled.usage end
 		if not C_Item.GetItemInfoInstant(c.item) then return "cancelled: no item " .. c.item end
-		-- a listing the house last listed as another item's is refused; those the record has cancelled
-		-- already are had
+		-- a listing the house last listed as another item's is refused; those the record has ended already
+		-- are had
 		local listed, want = {}, {}
 		for _, a in ipairs(WC.Trade.Listings()) do listed[a.auction] = a.id end
 		for _, auction in ipairs(c.auctions) do
@@ -259,7 +261,7 @@ kind("cancelled", {
 		end
 		c.got = {}
 		for _, t in ipairs(WC.Trade.Record()) do
-			if t.ev == "cancelled" and want[t.auction] then c.got[t.auction] = true end
+			if GONE[t.ev] and want[t.auction] then c.got[t.auction] = true end
 		end
 	end,
 	holds = function(c)
@@ -1108,7 +1110,7 @@ end
 
 -- A cancel at the house, from the player's listings as the house sent them this visit (asked as it opens
 -- and after each post and cancel): Read until they are in, Do with the press that cancels its next
--- listing not cancelled for the fee the house asks (GetCancelCost), else Blocked by one word
+-- listing still up for the fee the house asks (GetCancelCost), else Blocked by one word
 local function nextListing(c)
 	for _, auction in ipairs(c.auctions) do
 		if not c.got[auction] then return auction end
@@ -1209,8 +1211,8 @@ houseOf.cancelled = { verb = "Cancel",
 --   Do       the terms its press acts on, in gold (a post's or a macro's press that failed: "Failed: <why>"
 --            in amber, its press live: pressing it again is how it is tried again)
 --   Blocked  one fixed word in amber: None under cap, Gold, Not in bags, Fight, No buyout, No answer, Gone
---            (a listing to cancel no longer up), No cancel, Other item, Failed: <why> (until a read asked
---            after it answers)
+--            (a listing to cancel not in this visit's list, and no list of the house's ever showed it up),
+--            No cancel, Other item, Failed: <why> (until a read asked after it answers)
 -- The errand itself is never greyed (the player, 2026-12-09: "the EXECUTION of errands should grey but the
 -- ERRAND ITSELF should basically never"): only its verb is. It asks the house nothing (E.Select does).
 local TONE = { Done = "grey", Wait = "grey", Go = "normal", Unread = "normal", Read = "normal", Do = "gold", Blocked = "amber" }
@@ -1314,8 +1316,9 @@ function Bought:Enable()
 		sweep()
 		E.Changed()
 	end)
-	-- a listing cancelled by our press (Trade's AH_CANCELLED): had by every open errand naming it
-	self:On("AH_CANCELLED", function(auction)
+	-- a listing off the house (Trade's AH_GONE: cancelled, expired or unlisted): had by every open errand
+	-- naming it
+	self:On("AH_GONE", function(auction)
 		if not WowCompanionErrandsDB then return end
 		for _, e in ipairs(E.List()) do
 			local c = e.done.cancelled

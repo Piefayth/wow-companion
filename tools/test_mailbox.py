@@ -406,12 +406,14 @@ if WAY == "control" then
 	pressed("C_AuctionHouse.StartCommoditiesPurchase", WC.Trade.Buy, 4234, 1, 100)
 	pressed("C_AuctionHouse.CancelAuction", WC.Trade.Cancel, 1)
 	-- a cancel: Reading until this visit's listings are in; the listing's active row, not a sold part under
-	-- its ID; who pressed it carried into its record and AH_CANCELLED; the house's refusal its presser's failure
+	-- its ID; who pressed it carried into its record and AH_GONE; the house's refusal its presser's failure; a
+	-- listing a later list no longer has unlisted (sold out, or cancelled in Blizzard's window), unless the
+	-- record already ended it
 	do
 		local send, heard = WC.Send, {}
 		WC.Send = function(msg, ...)
 			local a = { ... }
-			if msg == "AH_CANCELLED" or msg == "AH_PRESS_FAILED" then heard[#heard + 1] = table.concat({ msg, tostring(a[1]), tostring(a[2]), tostring(a[4]) }, " ") end
+			if msg == "AH_GONE" or msg == "AH_PRESS_FAILED" then heard[#heard + 1] = table.concat({ msg, tostring(a[1]), tostring(a[2]), tostring(a[3]), tostring(a[4]) }, " ") end
 			return send(msg, ...)
 		end
 		local ah = C_AuctionHouse
@@ -437,8 +439,17 @@ if WAY == "control" then
 		house("OWNED_AUCTIONS_UPDATED")
 		pcall(WC.Press, "the test's press", function() WC.Trade.By(43) WC.Trade.Cancel(1) end)
 		house("AUCTION_HOUSE_SHOW_ERROR")
+		ah.GetNumOwnedAuctions = function() return 2 end
+		ah.GetOwnedAuctionInfo = function(i) return { auctionID = i, itemKey = { itemID = 4234 }, itemLink = "L4234", quantity = 3, buyoutAmount = 5, status = 0 } end
+		house("OWNED_AUCTIONS_UPDATED")
+		ah.GetNumOwnedAuctions = function() return 0 end
+		house("OWNED_AUCTIONS_UPDATED")
+		last = record[#record]
+		if not (last.ev == "unlisted" and last.auction == 2 and last.units == 3 and record[#record - 1].ev ~= "unlisted") then
+			problems[#problems + 1] = "a listing gone from the house's list is not unlisted once, or one the record ended is"
+		end
 		local said = table.concat(heard, "|")
-		if said ~= "AH_CANCELLED 1 4234 42|AH_PRESS_FAILED 43 refused by the house (error nil) nil" then problems[#problems + 1] = "a cancel's bus: " .. said end
+		if said ~= "AH_GONE 1 4234 cancelled 42|AH_PRESS_FAILED 43 refused by the house (error nil) nil nil|AH_GONE 2 4234 unlisted nil" then problems[#problems + 1] = "a cancel's bus: " .. said end
 		ah.GetNumOwnedAuctions, ah.GetOwnedAuctionInfo, WC.Send = num, read, send
 	end
 	pressed("C_AuctionHouse.ReplicateItems", WC.Market.Scan)

@@ -28,6 +28,12 @@
 --             deposit (asked before posting)
 --   cancelled auction, id, units, total (the listing's, as the house gives it), cost, by
 --   expired   auction, id, units
+--   unlisted  auction, id, units: a listing of this character's that a list of the house's showed up and a
+--             later list at that house no longer does (sold out, expired, or cancelled in Blizzard's own
+--             window: the house's AUCTION_CANCELED does not name the auction, measured 2026-11-29),
+--             written unless the record already ended it (cancelled, expired). The listings up as last
+--             read are kept per character and house (WowCompanionMarketDB.listed), so one gone while away
+--             is seen at the next visit's list
 --   sold      auction, id, units, total: units of that auction proven sold since its last sold line
 --             (WC.Trade.Listings: a commodity's auction sells in parts, a line a part as seen), total
 --             their price as the house's sold row gives it, else the listing's
@@ -40,7 +46,7 @@
 -- Presses (agents offer them; the record is read with WC.Trade.Text(n, who)). Whoever runs a press's
 -- macro may name itself first, in the same frame (WC.Trade.By(who): an errand step's button, its
 -- errand's id): the press carries it as `by` into its record, AH_BOUGHT, AUCTION_POSTED and
--- AH_CANCELLED, and its failure, AH_PRESS_FAILED(by, why) on the bus:
+-- AH_GONE, and its failure, AH_PRESS_FAILED(by, why) on the bus:
 --   WCAHBuy(itemID, units, limit)  a commodity at most `limit` each: one press,
 --     the house's price confirmed only when within it; with no limit the first
 --     press shows the price and the second buys at it. Anything else: units 1,
@@ -66,9 +72,9 @@
 --     bid, copper a unit, for an item that is not a commodity: the house takes bids from it)
 --   WC.Trade.Live(itemID, house)  what our pages' reads of the house hold of an item (asks nothing);
 --     LiveText the same as text; a look now is our files' alone (ReadModel.lua, the `look` message)
---   WCAHCancel(auctionID)          one of the player's listings; the bus says AH_CANCELLED(auction, id,
---     units, by) as the house takes it (a cancel from Blizzard's own window is not seen: the house's
---     AUCTION_CANCELED does not name the auction, measured 2026-11-29)
+--   WCAHCancel(auctionID)          one of the player's listings. Every listing leaving the house is said
+--     on the bus as its record line is written, AH_GONE(auction, id, how, by): how "cancelled" (our
+--     press's, by its presser), "expired" or "unlisted"
 --   WC.Trade.Bids(house) the player's bids as the house last listed them ({ at, rows }: ReadModel's;
 --     asked as the house opens and after each bid taken, our files' query alone, never agent code's);
 --     WC.Trade.OpenBids(who) -> { rows = { { auction, id, total, at, house, leading, over } }, total } from the record
@@ -530,8 +536,24 @@ local function onOwned()
 		end
 	end
 	soldSince(seen)
-	-- The owned list omits deposits. Only a post receipt for this exact auction can supply one.
 	local h = openHouse()
+	-- the listings up at this house as the last list showed them: one no longer up is gone (unlisted)
+	-- unless the record already ended it
+	if h then
+		local db = WowCompanionMarketDB
+		db.listed = db.listed or {}
+		db.listed[me()] = db.listed[me()] or {}
+		for auction, a in pairs(db.listed[me()][h] or {}) do
+			if not active[auction] and not find("cancelled", auction) and not find("expired", auction) then
+				note("unlisted", { auction = auction, id = a.id, units = a.units })
+				WC.Send("AH_GONE", auction, a.id, "unlisted")
+			end
+		end
+		local up = {}
+		for auction, a in pairs(active) do up[auction] = { id = a.id, units = a.units } end
+		db.listed[me()][h] = up
+	end
+	-- The owned list omits deposits. Only a post receipt for this exact auction can supply one.
 	if next(active) then
 		for _, r in ipairs(trades()) do
 			local a = r.auction and active[r.auction]
@@ -581,7 +603,7 @@ local function onCancelled()
 	cancel = nil
 	WC.Send("AH_CANCEL")
 	note("cancelled", { auction = c.auction, id = c.id, units = c.units, total = c.total, cost = c.cost, by = c.by })
-	WC.Send("AH_CANCELLED", c.auction, c.id, c.units, c.by)
+	WC.Send("AH_GONE", c.auction, c.id, "cancelled", c.by)
 	T.Stale(c.id)
 	WC.Say(("Cancelled %s x%d (cost %s; the deposit is lost); it comes back by mail."):format(
 		c.link or name(c.id), c.units, money(c.cost)))
@@ -590,7 +612,10 @@ end
 
 local function onExpired(auctionID)
 	local p = find("posted", auctionID)
-	if p and not find("expired", auctionID) then note("expired", { auction = auctionID, id = p.id, units = p.units }) end
+	if p and not find("expired", auctionID) then
+		note("expired", { auction = auctionID, id = p.id, units = p.units })
+		WC.Send("AH_GONE", auctionID, p.id, "expired")
+	end
 end
 
 -- Reading the record -------------------------------------------------------
