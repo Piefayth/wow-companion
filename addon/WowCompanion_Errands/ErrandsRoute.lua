@@ -88,20 +88,45 @@ local function stepName(e)
 	return e.text or "A step"
 end
 
--- An errand's row: a thing, always a stop, its state as WC.Errands.State says it (distance: its fixed
--- column's words). Cross is its verb, greyed with its word when it cannot act; square guides there.
-local function stateRow(row, e, distance)
+-- An errand's row, one shape wherever it stands (a plan's step, a standing errand: the player,
+-- 2026-12-09, "standing errands aren't laid out the same as the other errands"): a thing, always a
+-- stop, unboxed, a tick when done and an open ring while not, both in the joints' bronze, its state as
+-- WC.Errands.State says it (distance: its fixed column's words). Cross is its verb, greyed with its word
+-- when it cannot act; square guides there.
+-- key: "step:" on a plan's page, "errand:" a standing errand on the front
+local function errandRow(e, distance, key)
+	local row = { kind = "thing", key = key .. e.id, name = stepName(e), e = e, menu = menu(e),
+		icon = e.doneAt and "common-icon-checkmark" or "talents-node-circle-gray", atlas = true, iconSize = 14,
+		tint = e.doneAt and S.BRONZE_LIT or { S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.6 } }
 	local st = E.State(e)
 	row.state = { words = st.words, tone = st.tone, count = st.count, away = distance }
 	row.wait, row.cant = st.wait, st.cant
 	row.press = st.press or (st.cant and { words = st.verb }) or nil
 	if not e.doneAt and E.Where(e) then row.square = { words = "Guide me", fn = function() E.Aim(e) end } end
+	return row
 end
--- an errand's state in the panel: its words in their tone, how far along
-local function stateLines(lines, e)
-	local st = E.State(e)
-	lines[#lines + 1] = { text = S.StateRow.Coloured(st.words, st.tone), wrap = false }
-	if st.count then lines[#lines + 1] = { text = "Progress", value = st.count } end
+-- Beside an errand or a plan, one panel (its route's map over it): the place (a stop's name, a standing
+-- errand's place) as its title, then the errand's state in its tone, and one label and value a fact in
+-- the same order every time, each laid whether its value is known yet or not (the player, 2026-12-09:
+-- the panels "misalign when the data differs"): Progress, Away, To do (a stop's steps left), the note.
+-- e: the errand (nil: a plan's next stop alone); place: its name; first: the stop's first step (its
+-- distance); open: the stop's steps not done (nil: no stop)
+local function panelLines(e, place, first, open)
+	local lines = { { text = place or "No place", kind = "title" } }
+	local st = e and E.State(e)
+	if st then
+		lines[#lines + 1] = { text = S.StateRow.Coloured(st.words, st.tone), wrap = false }
+		lines[#lines + 1] = { text = "Progress", value = st.count or "" }
+	end
+	lines[#lines + 1] = { text = "Away", value = first and away(first) or "" }
+	if open then lines[#lines + 1] = open == 0 and { text = "Done" } or { text = "To do", value = tostring(open) } end
+	if e and e.note then lines[#lines + 1] = { text = e.note, wrap = true } end
+	return lines
+end
+local function openSteps(s)
+	local open = 0
+	for _, e in ipairs(s.steps) do if not e.doneAt then open = open + 1 end end
+	return open
 end
 
 -- A stop's joint, on the vine and on the route alike: Style.lua's (S.Joint), the stop headed to lit
@@ -223,16 +248,13 @@ local function planPlace(plan)
 		local out = {}
 		for _, s in ipairs(stops) do
 			for i, e in ipairs(s.steps) do
-				-- a step unboxed: a tick when done, an open ring while not, both in the joints' bronze
-				local row = { kind = "thing", key = "step:" .. e.id, name = stepName(e), e = e, stop = s, menu = menu(e),
-					icon = e.doneAt and "common-icon-checkmark" or "talents-node-circle-gray", atlas = true, iconSize = 14,
-					tint = e.doneAt and S.BRONZE_LIT or { S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.6 } }
+				local row = errandRow(e, "", "step:")
+				row.stop = s
 				if i == 1 then
 					-- the stop: in the title face, larger than its steps, its distance at its line's end
 					-- (its first step's: they stand at one place); its steps' rows leave theirs blank
 					row.label = { text = s.name or "A stop", right = away(s.steps[1]), big = true }
 				end
-				stateRow(row, e, "")
 				out[#out + 1] = row
 			end
 		end
@@ -281,20 +303,10 @@ local function planPlace(plan)
 		local stops = place.stops or stopsOf(plan)
 		local s = item and item.stop or place.to
 		local shown = drawRoute(stops, s, place.to)
-		local lines = {}
 		-- the lines start under the route's map
 		t.linesTop = shown and -(route.frame:GetHeight() + 12) or nil
 		E.Select(item and item.e)
-		if item then stateLines(lines, item.e) end
-		if s then
-			lines[#lines + 1] = { text = s.name or "A stop", kind = "title" }
-			local open = 0
-			for _, e in ipairs(s.steps) do if not e.doneAt then open = open + 1 end end
-			lines[#lines + 1] = { text = "Away", value = away(s.steps[1]) }
-			lines[#lines + 1] = open == 0 and { text = "Done" } or { text = "To do", value = tostring(open) }
-		end
-		if item and item.e.note then lines[#lines + 1] = { text = item.e.note, wrap = true } end
-		t:Lines(lines)
+		t:Lines(panelLines(item and item.e, s and (s.name or "A stop"), s and s.steps[1], s and openSteps(s)))
 	end
 	return place
 end
@@ -348,9 +360,8 @@ function front.items()
 	-- WAITING's label belongs to the first waiting plan, under the one followed
 	for _, e in ipairs(E.List()) do
 		if not e.plan then
-			local row = { kind = "thing", key = "errand:" .. e.id, name = stepName(e), e = e, menu = menu(e) }
+			local row = errandRow(e, away(e), "errand:")
 			if first.standing then row.label, first.standing = "STANDING", false end
-			stateRow(row, e, away(e))
 			out[#out + 1] = row
 		end
 	end
@@ -359,31 +370,20 @@ end
 -- beside the plans: the route of the plan under the cursor on its next stop's map, and that stop;
 -- a standing errand, where it is; no plans, the map of where the player stands
 function front.panel(t, item)
-	local lines = {}
 	E.Select(item and item.e)
 	if item and item.plan then
 		local stops = stopsOf(item.plan)
 		local to = headedTo(stops, item.plan)
 		local shown = drawRoute(stops, to, to)
 		t.linesTop = shown and -(route.frame:GetHeight() + 12) or nil
-		if to then
-			lines[#lines + 1] = { text = to.name or "A stop", kind = "title" }
-			lines[#lines + 1] = { text = "Away", value = away(to.steps[1]) }
-			local open = 0
-			for _, e in ipairs(to.steps) do if not e.doneAt then open = open + 1 end end
-			lines[#lines + 1] = { text = "To do", value = tostring(open) }
-		end
-	else
-		local e = item and item.e
-		if e then stateLines(lines, e) end
-		local w = e and E.Where(e)
-		local map = w and w.map or C_Map.GetBestMapForUnit("player")
-		local shown = map and drawRoute(w and { { where = w, n = 1, done = e.doneAt ~= nil } } or {}, { where = { map = map } }, nil)
-		t.linesTop = shown and -(route.frame:GetHeight() + 12) or nil
-		if e and e.note then lines[#lines + 1] = { text = e.note } end
-		if w and w.name then lines[#lines + 1] = { text = w.name } end
+		return t:Lines(to and panelLines(nil, to.name or "A stop", to.steps[1], openSteps(to)) or {})
 	end
-	t:Lines(lines)
+	local e = item and item.e
+	local w = e and E.Where(e)
+	local map = w and w.map or C_Map.GetBestMapForUnit("player")
+	local shown = map and drawRoute(w and { { where = w, n = 1, done = e.doneAt ~= nil } } or {}, { where = { map = map } }, nil)
+	t.linesTop = shown and -(route.frame:GetHeight() + 12) or nil
+	t:Lines(e and panelLines(e, w and w.name, e) or {})
 end
 
 WC.Companion.AddTab("Errands", function(p)
