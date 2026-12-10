@@ -57,6 +57,14 @@ do
 	tool.Draw = function(self, ...)
 		draw(self, ...)
 		if not self.page.scroll:IsShown() then out.rule = out.rule .. self:Top().id .. ":scroll-hidden " end
+		-- every row's key its own: the cursor and the selection are a key (two rows of one key, and
+		-- the cursor could not step past the first; a shelf of thousands is the timings' own, left out
+		-- of this count so it costs them nothing)
+		local keys = {}
+		for _, it in ipairs(#self.items < 1000 and self.items or {}) do
+			if it.key ~= nil and keys[it.key] then out.rule = out.rule .. self:Top().id .. ":twice:" .. tostring(it.key) .. " " end
+			if it.key ~= nil then keys[it.key] = true end
+		end
 		for _, row in pairs(self.list.painted) do
 			local it = row.entry
 			if it and row.shown ~= false then
@@ -1254,6 +1262,39 @@ do
 	OPEN, MAILOPEN = nil, false
 	out.band_neither = band()
 	OPEN, MAILOPEN = wasOpen, wasMail
+	tool:Home()
+end
+-- Posts, a long list of several runs: down walks every row to the last and up back to the first. A
+-- commodity sold in parts is a sold row of the house's list per part, all under one auctionID (five
+-- of one Murloc Eye auction, 2026-12-09: the cursor stuck on the first of them), two parts alike too
+do
+	LISTINGS = {}
+	for i = 1, 5 do LISTINGS[#LISTINGS + 1] = { auction = 30 + i, id = 4234, units = 20, each = 185 + i, total = 20 * (185 + i), status = "active", left = 7000 } end
+	LISTINGS[#LISTINGS + 1] = { auction = 40, id = 2318, units = 24, each = 15, total = 360, status = "sold", left = 700 }
+	for _, n in ipairs({ 6, 16, 28, 46, 60, 6 }) do
+		LISTINGS[#LISTINGS + 1] = { auction = 41, id = 2318, units = n, each = 15, total = 15 * n, status = "sold", left = 600 }
+	end
+	LISTINGS[#LISTINGS + 1] = { auction = 41, id = 2318, units = 40, each = 15, total = 600, status = "active", left = 7000 }
+	tool:Home()
+	tool.chosen = "yours"
+	tool:Draw()
+	pad.cross()
+	local rows = #tool.items
+	local keys = {}
+	for _, it in ipairs(tool.items) do keys[it.key] = true end
+	local seenKeys, distinct, path = {}, 0, {}
+	local function note()
+		if tool.chosen and not seenKeys[tool.chosen] then seenKeys[tool.chosen], distinct = true, distinct + 1 end
+	end
+	note()
+	for _ = 1, rows + 2 do pad.move(0, 1) tool:Draw() note() end
+	local last = tool.items[rows] and tool.items[rows].key
+	path[#path + 1] = tostring(tool.chosen == last)
+	for _ = 1, rows + 2 do pad.move(0, -1) tool:Draw() end
+	path[#path + 1] = tostring(tool.chosen == (tool.items[1] and tool.items[1].key))
+	local unique = 0
+	for _ in pairs(keys) do unique = unique + 1 end
+	out.posts_walk = ("%d rows, %d keys, %d reached|%s"):format(rows, unique, distinct, table.concat(path, " "))
 	tool:Home()
 end
 -- Posts: a cancel is held, never a tap. Cross is the hold button; the press notes the time, the
@@ -3493,6 +3534,8 @@ def main():
                  if f.endswith(".lua") and '"Options_List_Active"' in open(os.path.join(d, f), encoding="utf-8", errors="replace").read()]
     want("no row of ours is lit by the game's stretched Options_List_Active", stretched, [])
     want("a panel's label over nothing", o["up_empty"], "UP|none")
+    want("Posts: down walks every row of a long list of runs to the last, up back to the first", o["posts_walk"],
+         "13 rows, 13 keys, 13 reached|true true")
     want("nothing to post: the Sell door says what it holds", o["sell_door_held"], "1 no price, 1 held back")
     want("and its panel each with why", o["sell_table_held"],
          "striped units,asking|TO POST|none|NOT TO POST|@Heavy Leather=under +25%|@Odd Trinket=no price")

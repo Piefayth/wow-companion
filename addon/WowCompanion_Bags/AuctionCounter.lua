@@ -453,11 +453,18 @@ local function cancelToken(a, fee)
 		return table.concat({ house(), a.auction, a.id, a.link or "", a.units, a.each, a.deposit or "?", fee }, ":")
 	end
 end
+-- A row's key is its own: an auction is one listing up, but every part of it sold is a row of the
+-- house's list under the same auctionID (a commodity bought in parts: five sold rows of one Murloc
+-- Eye auction shared a key and the cursor could not step past the first, 2026-12-09). A sale is its
+-- auction, units and total, and its count among sales the same in all three.
 function yours.items()
 	local runs = { beaten = {}, first = {}, out = {}, sold = {} }
+	local sales = {}
 	for _, a in ipairs(T().Listings()) do
 		if a.status == "sold" then
-			runs.sold[#runs.sold + 1] = { kind = "thing", key = "auction:" .. a.auction, name = named(a), detail = a.left and span(a.left) or nil,
+			local sale = ("sold:%d:%d:%d"):format(a.auction, a.units, a.total)
+			sales[sale] = (sales[sale] or 0) + 1
+			runs.sold[#runs.sold + 1] = { kind = "thing", key = sale .. ":" .. sales[sale], name = named(a), detail = a.left and span(a.left) or nil,
 				right = money(pays(a)), icon = C_Item.GetItemIconByID(a.id), tip = a.link or "item:" .. a.id, a = a }
 		elseif a.status == "active" then
 			local row = { kind = "thing", key = "auction:" .. a.auction, name = named(a),
