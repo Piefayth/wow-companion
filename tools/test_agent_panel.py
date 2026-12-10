@@ -1012,6 +1012,18 @@ do
 	assert(says(sh[1].tips[2], "Requires Level 42").red, "an unmet requirement stays the tooltip's red line")
 	assert(sh[1].deltaHead == ITEM_DELTA_DESCRIPTION and sh[1].deltas[1] == "|cff00ff00+65 Rüstung|r" and sh[1].deltas[2] == "|cffff0000-2 Stärke|r", "the game's own delta lines under the pair")
 
+	-- weights the agent gave: each side's score, the change, and the weights with their source
+	local wPage = WC.PanelBuild.Build({ sections = { { kind = "compare", current = { "equip:3" }, items = { "item:252536" },
+		weights = { label = "Bear tank", source = "the player's profile", stats = {
+			{ stat = "RESISTANCE0_NAME", weight = 0.1 }, { stat = "ITEM_MOD_STAMINA_SHORT", weight = 1.5 } } } } } })
+	local scored, weighed
+	for _, l in ipairs(wPage.lines) do
+		if l.text == "Bear tank" then scored = l end
+		if l.text and l.text:find("^Weights") then weighed = l end
+	end
+	assert(scored and scored.value == "31.4 → 33.4 (+2.0)" and scored.kind == "good", "weighted scores and their change: " .. tostring(scored and scored.value))
+	assert(weighed and weighed.text == "Weights, from the player's profile: Rüstung 0.1, Ausdauer 1.5", "the weights and their source are shown: " .. tostring(weighed and weighed.text))
+
 	-- Both hands swapped: a pair per slot
 	local pairPage = WC.PanelBuild.Build({ sections = { {
 		kind = "compare", label = "Weapons",

@@ -49,7 +49,7 @@ pub(super) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
     section("inventory", json!({"item":i}), &["item"]);
     section("chart", json!({"item":i,"span":s,"line":i,"house":s}), &["item"]);
     section("list", json!({"entries":list(reference("entry"))}), &["entries"]);
-    section("compare", json!({"items":strings,"current":strings,"metrics":strings}), &["items"]);
+    section("compare", json!({"items":strings,"current":strings,"metrics":strings,"weights":reference("weights")}), &["items"]);
     section("plan", json!({"steps":list(reference("stop"))}), &["steps"]);
     section("live", json!({"values":list(reference("value"))}), &["values"]);
     section("actions", json!({"buttons":list(reference("button"))}), &["buttons"]);
@@ -72,7 +72,9 @@ pub(super) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
             tagged(&["distance"],json!({"target":s,"map":i,"x":n,"y":n}),&[])
         ]},
         "button":object(json!({"label":s,"detail":s,"macro":s,"cost":b,"times":i,"guide":reference("place"),"pin":reference("place"),"to":s,"open_tab":b}),&["label"]),
-        "row":object(json!({"key":s,"value":s,"tone":s}),&["key","value"])
+        "row":object(json!({"key":s,"value":s,"tone":s}),&["key","value"]),
+        "weights":object(json!({"label":s,"source":s,"stats":{"type":"array","minItems":1,"items":reference("weight")}}),&["stats"]),
+        "weight":object(json!({"stat":s,"weight":n}),&["stat","weight"])
     })
 });
 

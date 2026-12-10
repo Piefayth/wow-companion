@@ -426,6 +426,55 @@ local function deltaOf(new, worn)
 	return out
 end
 
+-- a piece's score under weights the agent gave ({ label, source, stats = { { stat, weight } } }, each
+-- stat a key of C_Item.GetItemStats): the sum of its stats times their weights, nil while the game has
+-- not sent the piece, false when it will not. Shown with the weights and where they came from, never a score alone.
+local function scoreOf(piece, weights)
+	if piece.state == "empty" then return 0 end
+	if piece.state == "unserved" then return false end
+	if piece.state then return nil end
+	local ok, stats = pcall(C_Item.GetItemStats, piece.link)
+	stats = ok and shown(stats)
+	if type(stats) ~= "table" then return nil end
+	local sum = 0
+	for _, w in ipairs(weights.stats) do
+		local v = shown(stats[w.stat])
+		if type(v) == "number" then sum = sum + v * w.weight end
+	end
+	return sum
+end
+local function scoreText(n)
+	if n == false then return "Not served" end
+	return n and ("%.1f"):format(n) or WC.ITEM_WAIT
+end
+local function addWeights(out, weights, rows)
+	local name = weights.label or "Weighted"
+	for _, r in ipairs(rows) do
+		local a, b = r[1] and scoreOf(r[1], weights), r[2] and scoreOf(r[2], weights)
+		local value, kind
+		if r[1] and r[2] and r.swap then
+			value = scoreText(a) .. " → " .. scoreText(b)
+			if a and b then
+				value = value .. (" (%+.1f)"):format(b - a)
+				kind = b > a and "good" or b < a and "bad" or nil
+			end
+			out.lines[#out.lines + 1] = { text = name, value = value, kind = kind }
+		else
+			for c = 1, 2 do
+				local piece = r[c]
+				if piece then out.lines[#out.lines + 1] = { text = piece.tip[1].left, value = scoreText(c == 1 and a or b) } end
+			end
+		end
+	end
+	local said = {}
+	for _, w in ipairs(weights.stats) do
+		local stat = shown(_G[w.stat])
+		said[#said + 1] = ("%s %s"):format(type(stat) == "string" and stat or w.stat, ("%g"):format(w.weight))
+	end
+	out.lines[#out.lines + 1] = { text = (weights.source and ("Weights, from " .. weights.source) or "Weights") .. ": "
+		.. table.concat(said, ", "), kind = "dim" }
+end
+
 local function addGearCompare(out, sec)
 	local pieces, worn, new = {}, {}, {}
 	for _, raw in ipairs(sec.current or {}) do worn[#worn + 1] = gearPiece(raw) end
@@ -454,6 +503,15 @@ local function addGearCompare(out, sec)
 	for _, pair in ipairs(rows) do
 		out.lines[#out.lines + 1] = { tips = { pair[1], pair[2] }, heads = pair.heads, deltas = pair.deltas,
 			deltaHead = pair.deltas and #pair.deltas > 0 and ITEM_DELTA_DESCRIPTION or nil }
+	end
+	if sec.weights then
+		local scored = {}
+		if sec.current then
+			for i = 1, math.max(#worn, #new) do scored[#scored + 1] = { worn[i], new[i], swap = true } end
+		else
+			for i = 1, #new do scored[#scored + 1] = { new[i] } end
+		end
+		addWeights(out, sec.weights, scored)
 	end
 	if waiting then
 		out.waiting = true

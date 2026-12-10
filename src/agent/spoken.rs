@@ -243,7 +243,9 @@ mod tests {
                         "label": "Shoulders swap",
                         "current": ["equip:3", "item:11973:0:0:0:0:0:-18:0"],
                         "items": ["item:252536", "item:19325"],
-                        "metrics": ["ilvl", "armor", "price"]
+                        "metrics": ["ilvl", "price"],
+                        "weights": { "label": "Bear tank", "source": "the player's profile",
+                            "stats": [{ "stat": "RESISTANCE0_NAME", "weight": 0.1 }, { "stat": "ITEM_MOD_STAMINA_SHORT", "weight": 1.5 }] }
                     },
                     { "kind": "compare", "items": [] }
                 ]
@@ -252,6 +254,7 @@ mod tests {
         let lua = super::step_inbox(&swap, 1).unwrap().lua();
         assert!(lua.contains(r#"current = { "equip:3", "item:11973:0:0:0:0:0:-18:0" }"#), "{lua}");
         assert!(lua.contains(r#"items = { "item:252536", "item:19325" }"#), "{lua}");
+        assert!(lua.contains(r#"weights = { label = "Bear tank", source = "the player's profile", stats = { { stat = "RESISTANCE0_NAME", weight = 0.1 }"#), "{lua}");
         assert!(lua.contains("sections[2].items: expected at least one entry"), "{lua}");
     }
 }
