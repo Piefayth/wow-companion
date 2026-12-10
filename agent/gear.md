@@ -15,9 +15,17 @@ the facts it rests on; a wrong claim that they lack something is worse than aski
 
 Each conversation keeps its last character export beside the one named in your request
 (`character.txt` and `character-*.txt`). For an alt, the `character` section identifies
-whose gear was read. The `equipped` section gives the slots, item IDs and its own read
-time. Use that date when quoting an alt's worn piece. An `equip:<slot>` panel address
-always reads the character currently in game.
+whose gear was read. The `equipped` section gives the slots, item IDs, preserved variant
+item links (`link item:...` when enchanted, socketed, suffixed or bonus-modified) and its
+own read time. Use that date when quoting an alt's worn piece. An `equip:<slot>` panel
+address always reads the character currently in game and preserves the worn item link.
+
+For offline base gear facts and deltas, use `tools/items.py <id|name>` and
+`tools/items.py compare <current...> -- <proposed...>` (from `ItemSparse`, server cache
+overrides and client CASC armor/stat/damage/set tables). Base tables omit enchants, random
+suffixes and bonus-list variants and note caster-weapon/set hotfix limits; live links and
+the panel's `compare` section (`items` or `current`+`proposed`) are authoritative for exact
+worn/variant stats, tooltip effects, resistances, weapon damage/speed and set counts.
 
 **Gear for another spec (a tank set, a healer set): GearQuest, when installed, has a
 row per spec** (`GearQuest.ScoringWeights[class][spec]`; its tooltip ranks each). Score by hand:

@@ -826,6 +826,203 @@ do
 	assert(WC.Panel.Chosen().ident == chosen and row.key == "source" and mark.key == "source")
 	WC.Pages.Resolve = real
 end
+
+-- 7. Audit #7: Gear comparison (variant link preservation, live stats, weapon damage/speed,
+-- resistances, tooltip effects/enchants/red requirements, set membership & multi-piece swap deltas,
+-- honest pending/empty states, locale-independent global labels)
+do
+	local origEquipID, origEquipLink = GetInventoryItemID, GetInventoryItemLink
+	local origGetInfo, origGetDetailed, origGetStats, origGetSetInfo = C_Item.GetItemInfo, C_Item.GetDetailedItemLevelInfo, C_Item.GetItemStats, C_Item.GetItemSetInfo
+	local origTipInfo, origEnum, origAsk = C_TooltipInfo, Enum, WC.ItemAsk
+	local origGlobals = {}
+	local setGlobals = {
+		RESISTANCE0_NAME = "Rüstung", -- non-English label proves zero English-specific stat handling
+		RESISTANCE2_NAME = "Feuerwiderstand",
+		ITEM_MOD_STAMINA_SHORT = "Ausdauer",
+		ITEM_MOD_AGILITY_SHORT = "Beweglichkeit",
+		ITEM_MOD_STRENGTH_SHORT = "Stärke",
+		ITEM_MOD_INTELLECT_SHORT = "Intelligenz",
+		ITEM_MOD_CRIT_RATING_SHORT = "Kritisch",
+		ITEM_MOD_DEFENSE_SKILL_RATING_SHORT = "Verteidigung",
+		ITEM_MOD_DAMAGE_PER_SECOND_SHORT = "DPS",
+		SHOULDERSLOT = "Schulter",
+		DAMAGE = "Schaden",
+		SPEED = "Tempo",
+		RED_FONT_COLOR = { r = 1, g = 0.125, b = 0.125 },
+	}
+	for k, v in pairs(setGlobals) do origGlobals[k] = _G[k]; _G[k] = v end
+	Enum = {
+		TooltipDataLineType = {
+			Blank = 1, GemSocket = 3, SellPrice = 11, ItemEnchantmentPermanent = 15,
+			EquipSlot = 21, ItemName = 22, Separator = 23, GemSocketEnchantment = 30,
+			FlavorText = 37, ItemSpellTriggerLearn = 38, ErrorLine = 41, UsageRequirement = 43,
+			ItemSpellTriggerOnUse = 44, ItemSpellTriggerOnEquip = 45, ItemSpellTriggerOnProc = 46,
+		},
+	}
+	local WORN_LINK = "|cff0070dd|Hitem:252534:1885:0:0:0:0:-18:0|h[Prowler's Leather Shoulders of the Bear]|h|r"
+	local WARDEN_LINK = "|cff0070dd|Hitem:252536:0:0:0:0:0:0:0|h[Warden's Leather Shoulders]|h|r"
+	local KROL_LINK = "|cffa335ee|Hitem:2244:0:0:0:0:0:0:0|h[Krol Blade]|h|r"
+	local MIRAH_LINK = "|cff0070dd|Hitem:15806:0:0:0:0:0:0:0|h[Mirah's Song]|h|r"
+	local DAL1_LINK = "|cff0070dd|Hitem:12940:0:0:0:0:0:0:0|h[Dal'Rend's Sacred Charge]|h|r"
+	local DAL2_LINK = "|cff0070dd|Hitem:12939:0:0:0:0:0:0:0|h[Dal'Rend's Tribal Guardian]|h|r"
+	local asked = {}
+	WC.ItemAsk = function(l) asked[#asked + 1] = l end
+
+	local equippedLinks = { [3] = WORN_LINK, [16] = KROL_LINK, [17] = MIRAH_LINK }
+	GetInventoryItemLink = function(_, slot) return equippedLinks[slot] end
+	GetInventoryItemID = function(_, slot)
+		local l = equippedLinks[slot]
+		return l and tonumber(l:match("item:(%d+)")) or nil
+	end
+	local items = {
+		["item:252534:1885:0:0:0:0:-18:0"] = {
+			info = { "Prowler's Leather Shoulders of the Bear", WORN_LINK, 3, 47, 42, "Armor", "Leather", 1, "INVTYPE_SHOULDER", 135030, 0, 4, 2, 1, 0, nil },
+			stats = { RESISTANCE0_NAME = 104, ITEM_MOD_AGILITY_SHORT = 9, ITEM_MOD_INTELLECT_SHORT = 6, ITEM_MOD_STAMINA_SHORT = 14, ITEM_MOD_STRENGTH_SHORT = 11 },
+			tip = { lines = {
+				{ leftText = "Prowler's Leather Shoulders of the Bear", type = 22 },
+				{ leftText = "Shoulder", rightText = "Leather", type = 21 },
+				{ leftText = "+7 Stamina (Enchant)", type = 15 },
+			} },
+		},
+		["item:252536"] = {
+			info = { "Warden's Leather Shoulders", WARDEN_LINK, 3, 47, 42, "Armor", "Leather", 1, "INVTYPE_SHOULDER", 135031, 0, 4, 2, 1, 0, nil },
+			stats = { RESISTANCE0_NAME = 169, ITEM_MOD_AGILITY_SHORT = 7, ITEM_MOD_STAMINA_SHORT = 11, ITEM_MOD_STRENGTH_SHORT = 9, RESISTANCE2_NAME = 10 },
+			tip = { lines = {
+				{ leftText = "Warden's Leather Shoulders", type = 22 },
+				{ leftText = "Shoulder", rightText = "Leather", type = 21 },
+				{ leftText = "Requires Level 42", type = 43, leftColor = { r = 1, g = 0.125, b = 0.125 } },
+			} },
+		},
+		["item:2244"] = {
+			info = { "Krol Blade", KROL_LINK, 4, 56, 51, "Weapon", "Sword", 1, "INVTYPE_WEAPONMAINHAND", 135275, 51857, 2, 7, 2, 0, nil },
+			stats = { ITEM_MOD_STRENGTH_SHORT = 7, ITEM_MOD_STAMINA_SHORT = 5, ITEM_MOD_CRIT_RATING_SHORT = 14, ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 40.9 },
+			tip = { lines = {
+				{ leftText = "Krol Blade", type = 22 },
+				{ leftText = "Main Hand", rightText = "Sword", type = 21 },
+				{ leftText = "80 - 149 Damage", rightText = "Speed 2.80", type = 0 },
+			} },
+		},
+		["item:15806"] = {
+			info = { "Mirah's Song", MIRAH_LINK, 3, 61, 55, "Weapon", "Sword", 1, "INVTYPE_WEAPON", 135276, 52229, 2, 7, 1, 0, nil },
+			stats = { ITEM_MOD_STRENGTH_SHORT = 9, ITEM_MOD_AGILITY_SHORT = 9, ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 40.0 },
+			tip = { lines = {
+				{ leftText = "Mirah's Song", type = 22 },
+				{ leftText = "One-Hand", rightText = "Sword", type = 21 },
+				{ leftText = "50 - 94 Damage", rightText = "Speed 1.80", type = 0 },
+			} },
+		},
+		["item:12940"] = {
+			info = { "Dal'Rend's Sacred Charge", DAL1_LINK, 3, 63, 58, "Weapon", "Sword", 1, "INVTYPE_WEAPONMAINHAND", 135277, 54812, 2, 7, 1, 0, 41 },
+			stats = { ITEM_MOD_STRENGTH_SHORT = 4, ITEM_MOD_CRIT_RATING_SHORT = 14, ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 41.4 },
+			tip = { lines = {
+				{ leftText = "Dal'Rend's Sacred Charge", type = 22 },
+				{ leftText = "Main Hand", rightText = "Sword", type = 21 },
+				{ leftText = "81 - 151 Damage", rightText = "Speed 2.80", type = 0 },
+				{ leftText = "Dal'Rend's Arms (0/2)", type = 0 },
+				{ leftText = "  Dal'Rend's Sacred Charge", type = 0 },
+				{ leftText = "  Dal'Rend's Tribal Guardian", type = 0 },
+				{ leftText = "(2) Set: +50 Attack Power.", type = 0 },
+			} },
+		},
+		["item:12939"] = {
+			info = { "Dal'Rend's Tribal Guardian", DAL2_LINK, 3, 63, 58, "Weapon", "Sword", 1, "INVTYPE_WEAPONOFFHAND", 135278, 60363, 2, 7, 1, 0, 41 },
+			stats = { RESISTANCE0_NAME = 100, ITEM_MOD_DEFENSE_SKILL_RATING_SHORT = 7, ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 41.4 },
+			tip = { lines = {
+				{ leftText = "Dal'Rend's Tribal Guardian", type = 22 },
+				{ leftText = "Off Hand", rightText = "Sword", type = 21 },
+				{ leftText = "52 - 97 Damage", rightText = "Speed 1.80", type = 0 },
+				{ leftText = "Dal'Rend's Arms (0/2)", type = 0 },
+				{ leftText = "(2) Set: +50 Attack Power.", type = 0 },
+			} },
+		},
+	}
+	local function lookup(arg)
+		local s = type(arg) == "string" and (arg:match("|H(item:[^|]+)|h") or arg) or ("item:" .. tostring(arg))
+		return items[s] or items["item:" .. tostring(s:match("^item:(%d+)"))]
+	end
+	C_Item.GetItemInfo = function(arg)
+		local rec = lookup(arg)
+		if rec then return unpack(rec.info, 1, 16) end
+		return nil
+	end
+	C_Item.GetDetailedItemLevelInfo = function(arg)
+		local rec = lookup(arg)
+		return rec and rec.info[4] or nil
+	end
+	C_Item.GetItemStats = function(arg)
+		local rec = lookup(arg)
+		return rec and rec.stats or nil
+	end
+	C_Item.GetItemSetInfo = function(sid) return sid == 41 and "Dal'Rend's Arms" or nil end
+	C_TooltipInfo = {
+		GetInventoryItem = function(_, slot)
+			local l = equippedLinks[slot]
+			local rec = l and lookup(l)
+			return rec and rec.tip or nil
+		end,
+		GetHyperlink = function(l)
+			local rec = lookup(l)
+			return rec and rec.tip or nil
+		end,
+	}
+
+	-- Variant link parsing and preservation in WC.Pages
+	local vp = WC.Pages.Parse(WORN_LINK)
+	assert(vp and vp.sub == "item" and vp.itemID == 252534 and vp.link == "item:252534:1885:0:0:0:0:-18:0", "Pages.Parse must preserve variant item link")
+
+	-- Single-slot shoulder comparison preserving worn variant/enchant + localized stat labels + resistance + red unmet req
+	local shPage = WC.PanelBuild.Build({ sections = { { kind = "compare", label = "Shoulders", items = { "equip:3", "item:252536" } } } })
+	assert(shPage.items[1].to == "item:252534:1885:0:0:0:0:-18:0", "compare inspect door must preserve worn variant link, got " .. tostring(shPage.items[1].to))
+	assert(shPage.items[1].name == "Prowler's Leather Shoulders of the Bear", "variant name preserved")
+	assert(#shPage.tableLines == 2, "gear compare must produce overview + stats/delta tables")
+	local statRows = {}
+	for _, r in ipairs(shPage.tableLines[2]) do if r.text then statRows[r.text] = r.cells end end
+	assert(statRows["Rüstung"] and statRows["Rüstung"][1] == "104" and statRows["Rüstung"][2] == "169" and statRows["Rüstung"][3][1] == "+65",
+		"armor delta +65 using localized label")
+	assert(statRows["Ausdauer"] and statRows["Ausdauer"][1] == "14" and statRows["Ausdauer"][2] == "11" and statRows["Ausdauer"][3][1] == "-3",
+		"stamina delta reflects worn enchant variant (14 -> 11 = -3)")
+	assert(statRows["Feuerwiderstand"] and statRows["Feuerwiderstand"][3][1] == "+10", "fire resistance delta +10")
+	local sawEnchant, sawUnmet = false, false
+	for _, ln in ipairs(shPage.lines) do
+		if ln.value == "+7 Stamina (Enchant)" and ln.kind == "good" then sawEnchant = true end
+		if ln.value == "Requires Level 42" and ln.kind == "bad" then sawUnmet = true end
+	end
+	assert(sawEnchant and sawUnmet, "observed tooltip enchant and red requirement rows must surface")
+
+	-- Multi-piece pair swap (replacing both weapons: Krol+Mirah -> Dal'Rend pair)
+	local pairPage = WC.PanelBuild.Build({ sections = { {
+		kind = "compare", label = "Weapons",
+		current = { "equip:16", "equip:17" },
+		proposed = { "item:12940", "item:12939" },
+	} } })
+	assert(#pairPage.tableLines == 2, "pair swap produces overview + combined stats/delta")
+	local ov = pairPage.tableLines[1]
+	assert(ov[2].cells[2] == "80–149" and ov[2].cells[3] == "2.80s", "weapon damage and speed on overview")
+	local pStats = {}
+	for _, r in ipairs(pairPage.tableLines[2]) do if r.text then pStats[r.text] = r.cells end end
+	assert(pStats["Rüstung"] and pStats["Rüstung"][3][1] == "+100", "pair swap armor delta +100")
+	assert(pStats["Stärke"] and pStats["Stärke"][1] == "16" and pStats["Stärke"][2] == "4" and pStats["Stärke"][3][1] == "-12", "pair swap combined Strength delta 16 -> 4 = -12")
+	assert(pStats["Verteidigung"] and pStats["Verteidigung"][3][1] == "+7", "pair swap Defense +7")
+	local sawSetMove, sawSetBonus = false, false
+	for _, ln in ipairs(pairPage.lines) do
+		if ln.text == "Dal'Rend's Arms" and ln.value == "0/2 → 2/2" and ln.kind == "good" then sawSetMove = true end
+		if ln.text == "(2) Set: +50 Attack Power." then sawSetBonus = true end
+	end
+	assert(sawSetMove and sawSetBonus, "pair swap must show client set transition 0/2 -> 2/2 and set bonus line")
+
+	-- Honest pending and empty slot states
+	equippedLinks[3] = nil
+	local pendPage = WC.PanelBuild.Build({ sections = { { kind = "compare", items = { "equip:3", "item:999999" } } } })
+	assert(pendPage.waiting == true and #asked > 0, "uncached item must request load and mark waiting")
+	assert(pendPage.tableLines[1][2].cells[1] == "Empty" and pendPage.tableLines[1][3].cells[1] == "Loading…",
+		"empty slot and loading item must be shown honestly")
+
+	-- Restore stubs
+	GetInventoryItemID, GetInventoryItemLink = origEquipID, origEquipLink
+	C_Item.GetItemInfo, C_Item.GetDetailedItemLevelInfo, C_Item.GetItemStats, C_Item.GetItemSetInfo = origGetInfo, origGetDetailed, origGetStats, origGetSetInfo
+	C_TooltipInfo, Enum, WC.ItemAsk = origTipInfo, origEnum, origAsk
+	for k, v in pairs(origGlobals) do _G[k] = v end
+end
 return "ok"
 """
 

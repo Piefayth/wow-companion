@@ -125,19 +125,28 @@ local function addressDoor(addr, label, detail, keyPrefix)
 
 	if parsed then
 		if parsed.domain == "equip" then
+			local link = GetInventoryItemLink and GetInventoryItemLink("player", parsed.arg)
+			if issecretvalue and issecretvalue(link) then link = nil end
 			local itemID = GetInventoryItemID and GetInventoryItemID("player", parsed.arg)
-			if itemID then
-				addr = "item:" .. itemID
+			if issecretvalue and issecretvalue(itemID) then itemID = nil end
+			local preserved = link and (link:match("|H(item:[^|]+)|h") or link:match("^(item:%d+.*)$")) or (itemID and ("item:" .. itemID))
+			if preserved then
+				addr = preserved
 				parsed = WC.Pages.Parse(addr)
 			else
 				name = name or ("Slot " .. tostring(parsed.arg))
 				right = "Empty"
 			end
 		end
-		if parsed.domain == "compendium" and parsed.kind == "thing" then
-			local num = tonumber(parsed.arg)
+		if parsed and parsed.domain == "compendium" and parsed.kind == "thing" then
+			local num = parsed.itemID or tonumber(parsed.arg)
 			if parsed.sub == "item" and num then
-				name = name or WC.ItemName(num) or ("Item " .. num)
+				local linkName
+				if parsed.link and C_Item and C_Item.GetItemInfo then
+					local ok, n = pcall(C_Item.GetItemInfo, parsed.link)
+					if ok and type(n) == "string" and not (issecretvalue and issecretvalue(n)) then linkName = n end
+				end
+				name = name or linkName or WC.ItemName(num) or ("Item " .. num)
 				icon = itemIcon(num)
 				local m = mk and mk.item and mk.item(num)
 				local held = WC.LiveValue and WC.LiveValue.Held and WC.LiveValue.Held(num)
@@ -338,9 +347,532 @@ local function addChart(out, sec)
 	end
 end
 
+-- Gear comparison reader: preserves equipped and proposed item links/variants, reads live
+-- client stats (C_Item.GetItemStats), observed tooltip rows (weapon damage/speed, Equip/Use/Proc
+-- effects, enchants, sockets, unmet red requirements), client set membership/effects, and computes
+-- exact deltas across single-slot or multi-piece swaps.
+local gear = {
+	slots = {
+		[1] = "HEADSLOT", [2] = "NECKSLOT", [3] = "SHOULDERSLOT", [4] = "SHIRTSLOT",
+		[5] = "CHESTSLOT", [6] = "WAISTSLOT", [7] = "LEGSSLOT", [8] = "FEETSLOT",
+		[9] = "WRISTSLOT", [10] = "HANDSSLOT", [11] = "FINGER0SLOT", [12] = "FINGER1SLOT",
+		[13] = "TRINKET0SLOT", [14] = "TRINKET1SLOT", [15] = "BACKSLOT",
+		[16] = "MAINHANDSLOT", [17] = "SECONDARYHANDSLOT", [18] = "RANGEDSLOT", [19] = "TABARDSLOT",
+	},
+	statOrder = {
+		"RESISTANCE0_NAME",
+		"ITEM_MOD_DAMAGE_PER_SECOND_SHORT",
+		"ITEM_MOD_STAMINA_SHORT",
+		"ITEM_MOD_STRENGTH_SHORT",
+		"ITEM_MOD_AGILITY_SHORT",
+		"ITEM_MOD_INTELLECT_SHORT",
+		"ITEM_MOD_SPIRIT_SHORT",
+		"ITEM_MOD_DEFENSE_SKILL_RATING_SHORT",
+		"ITEM_MOD_DODGE_RATING_SHORT",
+		"ITEM_MOD_PARRY_RATING_SHORT",
+		"ITEM_MOD_BLOCK_RATING_SHORT",
+		"ITEM_MOD_BLOCK_VALUE_SHORT",
+		"ITEM_MOD_HIT_RATING_SHORT",
+		"ITEM_MOD_HIT_MELEE_RATING_SHORT",
+		"ITEM_MOD_HIT_RANGED_RATING_SHORT",
+		"ITEM_MOD_HIT_SPELL_RATING_SHORT",
+		"ITEM_MOD_CRIT_RATING_SHORT",
+		"ITEM_MOD_CRIT_MELEE_RATING_SHORT",
+		"ITEM_MOD_CRIT_RANGED_RATING_SHORT",
+		"ITEM_MOD_CRIT_SPELL_RATING_SHORT",
+		"ITEM_MOD_HASTE_RATING_SHORT",
+		"ITEM_MOD_ATTACK_POWER_SHORT",
+		"ITEM_MOD_RANGED_ATTACK_POWER_SHORT",
+		"ITEM_MOD_FERAL_ATTACK_POWER_SHORT",
+		"ITEM_MOD_SPELL_POWER_SHORT",
+		"ITEM_MOD_SPELL_DAMAGE_DONE_SHORT",
+		"ITEM_MOD_SPELL_HEALING_DONE_SHORT",
+		"ITEM_MOD_MANA_REGENERATION_SHORT",
+		"ITEM_MOD_HEALTH_REGEN_SHORT",
+		"RESISTANCE2_NAME",
+		"RESISTANCE4_NAME",
+		"RESISTANCE3_NAME",
+		"RESISTANCE5_NAME",
+		"RESISTANCE6_NAME",
+		"RESISTANCE1_NAME",
+		"ITEM_MOD_SPELL_RESISTANCE_ALL_SCHOOLS_SHORT",
+	},
+	resistKeys = {
+		RESISTANCE1_NAME = true, RESISTANCE2_NAME = true, RESISTANCE3_NAME = true,
+		RESISTANCE4_NAME = true, RESISTANCE5_NAME = true, RESISTANCE6_NAME = true,
+		ITEM_MOD_SPELL_RESISTANCE_ALL_SCHOOLS_SHORT = true,
+	},
+	metrics = {
+		armor = true, dps = true, speed = true, damage = true,
+		resist = true, set = true, stats = true, delta = true,
+	},
+	good = { 0.55, 0.92, 0.55 },
+	bad = { 1, 0.5, 0.42 },
+}
+gear.statRank = {}
+for i, key in ipairs(gear.statOrder) do gear.statRank[key] = i end
+
+local function shownVal(v)
+	if issecretvalue and issecretvalue(v) then return nil end
+	return v
+end
+
+local function shownStr(v)
+	v = shownVal(v)
+	return type(v) == "string" and v ~= "" and v or nil
+end
+
+local function isRedColor(c)
+	c = shownVal(c)
+	local red = _G.RED_FONT_COLOR
+	if type(c) ~= "table" or not red then return false end
+	local r, g, b = shownVal(c.r), shownVal(c.g), shownVal(c.b)
+	return r == red.r and g == red.g and b == red.b
+end
+
+local function slotDisplayName(slot)
+	local key = gear.slots[slot]
+	local loc = key and shownStr(_G[key])
+	return loc or ("Slot " .. tostring(slot))
+end
+
+local function statDisplayName(key)
+	local loc = shownStr(_G[key])
+	if loc then return loc end
+	return tostring(key):gsub("^ITEM_MOD_", ""):gsub("_SHORT$", ""):gsub("_", " "):lower():gsub("^%l", string.upper)
+end
+
+local function formatStatNum(key, n)
+	if key == "ITEM_MOD_DAMAGE_PER_SECOND_SHORT" then return ("%.1f"):format(n) end
+	if math.abs(n - math.floor(n + 0.5)) > 0.05 then return ("%.1f"):format(n) end
+	return S.Count(math.floor(n + 0.5))
+end
+
+local function formatStatDelta(key, d)
+	if math.abs(d) < 0.05 then return { "0", S.CAPTION } end
+	local sign = d > 0 and "+" or "-"
+	local mag = formatStatNum(key, math.abs(d))
+	return { sign .. mag, d > 0 and gear.good or gear.bad }
+end
+
+local function parseTooltipDetails(data, classID, equipLoc, itemSubType, setID)
+	local out = { effects = {}, enchants = {}, sockets = {}, unmet = {}, setBonuses = {} }
+	local lines = type(data) == "table" and shownVal(data.lines)
+	if type(lines) ~= "table" then return out end
+	local lt = Enum and Enum.TooltipDataLineType or {}
+	local skip = {}
+	for _, k in ipairs({ "Blank", "Separator", "SellPrice", "ItemName", "FlavorText" }) do
+		if lt[k] then skip[lt[k]] = true end
+	end
+	local headWords = {}
+	for _, w in ipairs({ equipLoc and shownStr(_G[equipLoc]) or false, shownStr(itemSubType) or false }) do
+		if w then headWords[w] = true end
+	end
+	local setName
+	if setID and C_Item and C_Item.GetItemSetInfo then
+		local ok, sn = pcall(C_Item.GetItemSetInfo, setID)
+		setName = ok and shownStr(sn) or nil
+	end
+	out.setName = setName
+	local inSet = false
+	for i, line in ipairs(lines) do
+		line = shownVal(line)
+		local left = type(line) == "table" and shownStr(line.leftText)
+		if left and i > 1 then
+			local right = shownStr(line.rightText)
+			local kind = shownVal(line.type)
+			if inSet then
+				if kind == lt.UsageRequirement or kind == lt.SellPrice or kind == lt.FlavorText then
+					inSet = false
+				elseif not skip[kind] and not left:match("^%s") then
+					if left:find("%S") then out.setBonuses[#out.setBonuses + 1] = left end
+				end
+			end
+			if not inSet and setName and left:sub(1, #setName) == setName then
+				inSet = true
+				local h, t = left:match("%((%d+)/(%d+)%)")
+				out.setHave, out.setTotal = tonumber(h), tonumber(t)
+			elseif kind and (kind == lt.ItemSpellTriggerOnEquip or kind == lt.ItemSpellTriggerOnUse
+				or kind == lt.ItemSpellTriggerOnProc or kind == lt.ItemSpellTriggerLearn) then
+				out.effects[#out.effects + 1] = left
+			elseif kind and kind == lt.ItemEnchantmentPermanent then
+				out.enchants[#out.enchants + 1] = left
+			elseif kind and (kind == lt.GemSocket or kind == lt.GemSocketEnchantment) then
+				out.sockets[#out.sockets + 1] = left
+			elseif kind and (kind == lt.UsageRequirement or kind == lt.ErrorLine) and isRedColor(line.leftColor) then
+				out.unmet[#out.unmet + 1] = left
+			elseif classID == 2 and not out.speed and right and kind ~= lt.EquipSlot and not skip[kind]
+				and not (headWords[left] and headWords[right]) then
+				local lo, hi = left:match("(%d+)%s*%-%s*(%d+)")
+				local sp = tonumber((right:gsub(",", ".")):match("(%d+%.?%d*)"))
+				if lo and hi and sp then
+					out.minDmg, out.maxDmg, out.speed = tonumber(lo), tonumber(hi), sp
+					out.damageText, out.speedText = left, right
+				end
+			end
+		end
+	end
+	return out
+end
+
+local function readGearItem(rawAddr)
+	local p = WC.Pages and WC.Pages.Parse and WC.Pages.Parse(rawAddr)
+	if not p then return nil end
+	local equipSlot, link, id, addr
+	if p.domain == "equip" then
+		equipSlot = p.arg
+		link = shownStr(GetInventoryItemLink and GetInventoryItemLink("player", equipSlot))
+		id = shownVal(GetInventoryItemID and GetInventoryItemID("player", equipSlot))
+		addr = (link and (link:match("|H(item:[^|]+)|h") or link:match("^(item:%d+.*)$"))) or (id and ("item:" .. id)) or rawAddr
+		if not link and not id then
+			return { empty = true, equipSlot = equipSlot, addr = rawAddr, name = slotDisplayName(equipSlot), isGear = true }
+		end
+		id = id or (WC.Pages.ItemID and WC.Pages.ItemID(addr))
+	elseif p.domain == "compendium" and p.kind == "thing" and p.sub == "item" then
+		id = p.itemID or tonumber(p.arg)
+		addr = p.raw
+		link = p.link or (id and ("item:" .. id))
+	else
+		return nil
+	end
+	if not id then return nil end
+
+	local ok, name, fullLink, quality, itemLevel, minLevel, _, itemSubType, _, equipLoc, icon, sell, classID, subclassID, _, _, setID =
+		pcall(C_Item and C_Item.GetItemInfo or function() end, link or id)
+	local absent = ok and not (issecretvalue and issecretvalue(name)) and name == nil
+	name = ok and shownStr(name) or nil
+	if not name then
+		if absent then
+			if WC.ItemAsk then WC.ItemAsk(link or ("item:" .. id))
+			elseif C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+		end
+		return {
+			pending = true, id = id, link = link or ("item:" .. id), addr = addr, equipSlot = equipSlot,
+			name = WC.ItemName(id) or ("Item " .. id), icon = itemIcon(id), isGear = true, stats = {},
+		}
+	end
+	fullLink = shownStr(fullLink) or link or ("item:" .. id)
+	icon = shownVal(icon) or itemIcon(id)
+	sell = shownVal(sell)
+	classID, subclassID, setID = shownVal(classID), shownVal(subclassID), shownVal(setID)
+	equipLoc, itemSubType = shownStr(equipLoc), shownStr(itemSubType)
+	minLevel = shownVal(minLevel)
+	local detailed
+	if C_Item and C_Item.GetDetailedItemLevelInfo then
+		local dok, val = pcall(C_Item.GetDetailedItemLevelInfo, fullLink)
+		detailed = dok and shownVal(val) or nil
+	end
+	local ilvl = type(detailed) == "number" and detailed or shownVal(itemLevel)
+
+	local stats = {}
+	if C_Item and C_Item.GetItemStats then
+		local sok, rawStats = pcall(C_Item.GetItemStats, fullLink)
+		rawStats = sok and shownVal(rawStats)
+		if type(rawStats) == "table" then
+			for k, v in pairs(rawStats) do
+				k, v = shownStr(k), shownVal(v)
+				if k and type(v) == "number" then stats[k] = v end
+			end
+		end
+	end
+
+	local tipData
+	if equipSlot and C_TooltipInfo and C_TooltipInfo.GetInventoryItem then
+		local tok, td = pcall(C_TooltipInfo.GetInventoryItem, "player", equipSlot)
+		if tok then tipData = shownVal(td) end
+	end
+	if not tipData and C_TooltipInfo and C_TooltipInfo.GetHyperlink then
+		local tok, td = pcall(C_TooltipInfo.GetHyperlink, fullLink, nil, nil, true)
+		if tok then tipData = shownVal(td) end
+	end
+	local tip = parseTooltipDetails(tipData, classID, equipLoc, itemSubType, setID)
+	local isGear = equipSlot ~= nil or classID == 2 or classID == 4
+		or (equipLoc and equipLoc ~= "" and equipLoc ~= "INVTYPE_BAG") or next(stats) ~= nil
+	return {
+		id = id, link = fullLink, addr = addr, equipSlot = equipSlot, name = name, icon = icon,
+		quality = shownVal(quality), ilvl = ilvl, minLevel = minLevel, vendor = sell,
+		classID = classID, subclassID = subclassID, equipLoc = equipLoc, subType = itemSubType,
+		setID = setID, setName = tip.setName, setHave = tip.setHave, setTotal = tip.setTotal,
+		setBonuses = tip.setBonuses, stats = stats, minDmg = tip.minDmg, maxDmg = tip.maxDmg,
+		speed = tip.speed, damageText = tip.damageText, speedText = tip.speedText,
+		effects = tip.effects, enchants = tip.enchants, sockets = tip.sockets, unmet = tip.unmet,
+		isGear = isGear,
+	}
+end
+
+local function equippedSetCounts()
+	local bySet, bySlot = {}, {}
+	if not (GetInventoryItemLink and C_Item and C_Item.GetItemInfo) then return bySet, bySlot end
+	for slot = 1, 19 do
+		local link = shownStr(GetInventoryItemLink("player", slot))
+		if link then
+			local ok, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, setID = pcall(C_Item.GetItemInfo, link)
+			setID = ok and shownVal(setID)
+			if setID then
+				bySet[setID] = (bySet[setID] or 0) + 1
+				bySlot[slot] = setID
+			end
+		end
+	end
+	return bySet, bySlot
+end
+
+local function gearCell(g, met, mk)
+	if g.empty then return met == "ilvl" and "Empty" or "—" end
+	if g.pending then return met == "ilvl" and "Loading…" or "…" end
+	if met == "ilvl" then return g.ilvl and tostring(g.ilvl) or "—"
+	elseif met == "level" then return g.minLevel and tostring(g.minLevel) or "—"
+	elseif met == "armor" then
+		local a = g.stats and g.stats.RESISTANCE0_NAME
+		return a and S.Count(math.floor(a + 0.5)) or "—"
+	elseif met == "dps" then
+		local d = g.stats and g.stats.ITEM_MOD_DAMAGE_PER_SECOND_SHORT
+		return d and ("%.1f"):format(d) or "—"
+	elseif met == "speed" then return g.speed and ("%.2fs"):format(g.speed) or "—"
+	elseif met == "damage" then return (g.minDmg and g.maxDmg) and ("%d–%d"):format(g.minDmg, g.maxDmg) or "—"
+	elseif met == "resist" then
+		local total = 0
+		for k, v in pairs(g.stats or {}) do if gear.resistKeys[k] then total = total + v end end
+		return total > 0 and S.Count(math.floor(total + 0.5)) or "—"
+	elseif met == "set" then return g.setName or "—"
+	elseif met == "price" then
+		local m = g.id and mk and mk.item and mk.item(g.id)
+		return m and m.floor and S.Money(m.floor) or "—"
+	elseif met == "vendor" then return (g.vendor and g.vendor > 0) and S.Money(g.vendor) or "—"
+	elseif met == "bags" then
+		local held = g.id and WC.LiveValue and WC.LiveValue.Held and WC.LiveValue.Held(g.id)
+		return held and held.bags and S.Count(held.bags) or "—"
+	end
+	return "—"
+end
+
+local function orderedStatKeys(keySet)
+	local keys = {}
+	for k in pairs(keySet) do keys[#keys + 1] = k end
+	table.sort(keys, function(a, b)
+		local ra, rb = gear.statRank[a] or 999, gear.statRank[b] or 999
+		if ra ~= rb then return ra < rb end
+		return a < b
+	end)
+	return keys
+end
+
+local function addGearCompare(out, sec, leftItems, rightItems, allItems)
+	local mk = cap("market")
+	local hasWeapon, hasArmor, hasSet, anyPending = false, false, false, false
+	for _, g in ipairs(allItems) do
+		if g.pending then anyPending = true end
+		if g.classID == 2 or g.speed or (g.stats and g.stats.ITEM_MOD_DAMAGE_PER_SECOND_SHORT) then hasWeapon = true end
+		if g.stats and g.stats.RESISTANCE0_NAME then hasArmor = true end
+		if g.setID then hasSet = true end
+	end
+
+	local metrics = sec.metrics
+	if not metrics or #metrics == 0 then
+		metrics = { "ilvl" }
+		if hasWeapon then metrics[#metrics + 1] = "damage"; metrics[#metrics + 1] = "speed" end
+		if hasArmor then metrics[#metrics + 1] = "armor" end
+		if hasSet then metrics[#metrics + 1] = "set" end
+	end
+	local colTitles = {
+		price = "AH", vendor = "Vendor", bags = "Bags", level = "Lvl", ilvl = "iLvl",
+		armor = "Armor", dps = "DPS", speed = "Spd", damage = "Dmg", resist = "Res", set = "Set",
+	}
+	local cols = {}
+	for _, m in ipairs(metrics) do cols[#cols + 1] = { title = colTitles[m] or m } end
+	out.tableLines = out.tableLines or {}
+	local tbl = { cols = cols, striped = true }
+	tbl[#tbl + 1] = { kind = "head", text = (sec.label or "COMPARE"):upper(), cols = true }
+
+	local swapMode = rightItems ~= nil
+	local startIdx = #out.items + 1
+	local firstRow = true
+	local function emitOverview(list, prefix)
+		for idx, g in ipairs(list) do
+			local cells = {}
+			for j, met in ipairs(metrics) do cells[j] = gearCell(g, met, mk) end
+			local rowName = prefix and (prefix .. g.name) or g.name
+			tbl[#tbl + 1] = { text = rowName, icon = g.icon, cells = cells, kind = g.empty and "dim" or nil }
+			local row = addressDoor(g.addr, g.name, nil, "cmp:" .. (prefix or "") .. idx .. ":")
+			if firstRow then row.label, firstRow = (sec.label or "INSPECT"):upper(), false end
+			out.items[#out.items + 1] = row
+		end
+	end
+	if swapMode then
+		local multi = #leftItems > 1 or #rightItems > 1
+		emitOverview(leftItems, multi and "Worn · " or nil)
+		emitOverview(rightItems, multi and "New · " or nil)
+	else
+		emitOverview(allItems, nil)
+	end
+	normalizeRunIcons(out.items, startIdx)
+	out.tableLines[#out.tableLines + 1] = tbl
+
+	if anyPending then
+		out.waiting = true
+		out.lines[#out.lines + 1] = { loading = { words = "Reading item data" } }
+	end
+
+	-- Stats & Deltas table
+	local keySet = {}
+	for _, g in ipairs(allItems) do
+		for k in pairs(g.stats or {}) do keySet[k] = true end
+	end
+	local statKeys = orderedStatKeys(keySet)
+	if swapMode then
+		local leftSum, rightSum = {}, {}
+		for _, g in ipairs(leftItems) do
+			for k, v in pairs(g.stats or {}) do leftSum[k] = (leftSum[k] or 0) + v end
+		end
+		for _, g in ipairs(rightItems) do
+			for k, v in pairs(g.stats or {}) do rightSum[k] = (rightSum[k] or 0) + v end
+		end
+		local singleWep = #leftItems == 1 and #rightItems == 1 and leftItems[1].speed and rightItems[1].speed
+		if #statKeys > 0 or singleWep then
+			local stbl = { cols = { { title = "Worn" }, { title = "New" }, { title = "Delta" } }, striped = true }
+			stbl[#stbl + 1] = { kind = "head", text = "STATS & DELTA", cols = true }
+			if singleWep then
+				local l, r = leftItems[1], rightItems[1]
+				local lAvg, rAvg = (l.minDmg + l.maxDmg) / 2, (r.minDmg + r.maxDmg) / 2
+				stbl[#stbl + 1] = {
+					text = shownStr(_G.DAMAGE) or "Damage",
+					cells = { ("%d–%d"):format(l.minDmg, l.maxDmg), ("%d–%d"):format(r.minDmg, r.maxDmg), formatStatDelta("ITEM_MOD_DAMAGE_PER_SECOND_SHORT", rAvg - lAvg) },
+				}
+				local sd = r.speed - l.speed
+				local sdCell = math.abs(sd) < 0.005 and { "0.00s", S.CAPTION }
+					or { ("%+.2fs"):format(sd), S.PARCHMENT }
+				stbl[#stbl + 1] = {
+					text = shownStr(_G.SPEED) or "Speed",
+					cells = { ("%.2fs"):format(l.speed), ("%.2fs"):format(r.speed), sdCell },
+				}
+			end
+			for _, k in ipairs(statKeys) do
+				local lv, rv = leftSum[k] or 0, rightSum[k] or 0
+				stbl[#stbl + 1] = {
+					text = statDisplayName(k),
+					cells = { formatStatNum(k, lv), formatStatNum(k, rv), formatStatDelta(k, rv - lv) },
+				}
+			end
+			out.tableLines[#out.tableLines + 1] = stbl
+		end
+	elseif #statKeys > 0 then
+		local count = math.min(#allItems, 4)
+		local scols = {}
+		for i = 1, count do scols[i] = { title = allItems[i].name:sub(1, 10) } end
+		local stbl = { cols = scols, striped = true }
+		stbl[#stbl + 1] = { kind = "head", text = "STATS", cols = true }
+		for _, k in ipairs(statKeys) do
+			local cells = {}
+			for i = 1, count do
+				local v = allItems[i].stats and allItems[i].stats[k]
+				cells[i] = v and formatStatNum(k, v) or "—"
+			end
+			stbl[#stbl + 1] = { text = statDisplayName(k), cells = cells }
+		end
+		out.tableLines[#out.tableLines + 1] = stbl
+	end
+
+	-- Client set membership & observed set bonuses
+	local sets, setOrder = {}, {}
+	for _, g in ipairs(allItems) do
+		if g.setID and not sets[g.setID] then
+			sets[g.setID] = { id = g.setID, name = g.setName or ("Set " .. g.setID), total = g.setTotal, bonuses = {} }
+			setOrder[#setOrder + 1] = g.setID
+		end
+		if g.setID then
+			local s = sets[g.setID]
+			if not s.total and g.setTotal then s.total = g.setTotal end
+			for _, b in ipairs(g.setBonuses or {}) do
+				local dup = false
+				for _, prev in ipairs(s.bonuses) do if prev == b then dup = true break end end
+				if not dup then s.bonuses[#s.bonuses + 1] = b end
+			end
+		end
+	end
+	if #setOrder > 0 then
+		local curEquipped, slotSet = equippedSetCounts()
+		out.lines[#out.lines + 1] = { kind = "head", text = "SETS" }
+		for _, sid in ipairs(setOrder) do
+			local s = sets[sid]
+			local before = curEquipped[sid] or 0
+			local value, kind = s.total and ("%d/%d"):format(before, s.total) or tostring(before), nil
+			if swapMode then
+				local removed, added = 0, 0
+				for _, g in ipairs(leftItems) do
+					if g.equipSlot and slotSet[g.equipSlot] == sid then removed = removed + 1
+					elseif not g.equipSlot and g.setID == sid then removed = removed + 1 end
+				end
+				local seenProposed = {}
+				for _, g in ipairs(rightItems) do
+					if g.setID == sid and not seenProposed[g.id] then
+						seenProposed[g.id] = true
+						added = added + 1
+					end
+				end
+				local base = before > 0 and before or removed
+				local after = math.max(0, base - removed) + added
+				local fmt = function(n) return s.total and ("%d/%d"):format(n, s.total) or tostring(n) end
+				value = fmt(base) .. " → " .. fmt(after)
+				if after > base then kind = "good" elseif after < base then kind = "bad" end
+			end
+			out.lines[#out.lines + 1] = { text = s.name, value = value, kind = kind }
+			for _, b in ipairs(s.bonuses) do
+				out.lines[#out.lines + 1] = { text = b, kind = "dim" }
+			end
+		end
+	end
+
+	-- Observed tooltip effects, enchants, sockets and unmet requirements
+	local noteRows = {}
+	for _, g in ipairs(allItems) do
+		for _, e in ipairs(g.enchants or {}) do noteRows[#noteRows + 1] = { text = g.name, value = e, kind = "good" } end
+		for _, s in ipairs(g.sockets or {}) do noteRows[#noteRows + 1] = { text = g.name, value = s } end
+		for _, e in ipairs(g.effects or {}) do noteRows[#noteRows + 1] = { text = g.name, value = e } end
+		for _, u in ipairs(g.unmet or {}) do noteRows[#noteRows + 1] = { text = g.name, value = u, kind = "bad" } end
+	end
+	if #noteRows > 0 then
+		out.lines[#out.lines + 1] = { kind = "head", text = "EFFECTS" }
+		for _, r in ipairs(noteRows) do out.lines[#out.lines + 1] = r end
+	end
+	out.hasLive = true
+end
+
 local function addCompare(out, sec)
+	if sec.proposed and #sec.proposed > 0 then
+		local left, right, all = {}, {}, {}
+		for _, raw in ipairs(sec.current or {}) do
+			local g = readGearItem(raw)
+			if g then left[#left + 1] = g; all[#all + 1] = g end
+		end
+		for _, raw in ipairs(sec.proposed) do
+			local g = readGearItem(raw)
+			if g then right[#right + 1] = g; all[#all + 1] = g end
+		end
+		if #all > 0 then return addGearCompare(out, sec, left, right, all) end
+		return
+	end
+
 	local targets = sec.items or {}
 	if #targets == 0 then return end
+	local wantsGear = false
+	for _, m in ipairs(sec.metrics or {}) do if gear.metrics[m] then wantsGear = true break end end
+	local parsedGear, anyGear, allItemLike = {}, false, true
+	for _, raw in ipairs(targets) do
+		local g = readGearItem(raw)
+		if g then
+			parsedGear[#parsedGear + 1] = g
+			if g.isGear then anyGear = true end
+		else
+			allItemLike = false
+		end
+	end
+	if allItemLike and #parsedGear > 0 and (anyGear or wantsGear) then
+		if #parsedGear == 2 then
+			return addGearCompare(out, sec, { parsedGear[1] }, { parsedGear[2] }, parsedGear)
+		end
+		return addGearCompare(out, sec, nil, nil, parsedGear)
+	end
+
 	local mk = cap("market")
 	local comp = cap("compendium")
 	local firstParsed = WC.Pages and WC.Pages.Parse and WC.Pages.Parse(targets[1])
@@ -364,14 +896,14 @@ local function addCompare(out, sec)
 		local cells = {}
 		local targetAddr = rawAddr
 		if p and (p.domain == "equip" or (p.domain == "compendium" and p.kind == "thing" and p.sub == "item")) then
-			local iid = tonumber(p.arg)
+			local iid = p.itemID or tonumber(p.arg)
 			if p.domain == "equip" then iid = GetInventoryItemID and GetInventoryItemID("player", p.arg) end
-			if iid then targetAddr = "item:" .. iid end
+			if iid then targetAddr = p.link or ("item:" .. iid) end
 			name = iid and WC.ItemName(iid) or ("Slot " .. tostring(p.arg))
 			icon = iid and itemIcon(iid) or nil
 			local m = iid and mk and mk.item and mk.item(iid)
-			local vendor = iid and C_Item and C_Item.GetItemInfo and select(11, C_Item.GetItemInfo(iid))
-			local ilvl = iid and C_Item and C_Item.GetDetailedItemLevelInfo and C_Item.GetDetailedItemLevelInfo(iid)
+			local vendor = iid and C_Item and C_Item.GetItemInfo and select(11, C_Item.GetItemInfo(targetAddr))
+			local ilvl = iid and C_Item and C_Item.GetDetailedItemLevelInfo and C_Item.GetDetailedItemLevelInfo(targetAddr)
 			local held = iid and WC.LiveValue and WC.LiveValue.Held and WC.LiveValue.Held(iid)
 			local bags = held and held.bags or nil
 			for j, met in ipairs(metrics) do
@@ -380,7 +912,7 @@ local function addCompare(out, sec)
 				elseif met == "bags" then cells[j] = bags and S.Count(bags) or "—"
 				elseif met == "ilvl" then cells[j] = ilvl and tostring(ilvl) or "—"
 				elseif met == "level" then
-					local level = iid and C_Item and C_Item.GetItemInfo and select(5, C_Item.GetItemInfo(iid))
+					local level = iid and C_Item and C_Item.GetItemInfo and select(5, C_Item.GetItemInfo(targetAddr))
 					cells[j] = level and tostring(level) or "—"
 				else cells[j] = "—" end
 			end

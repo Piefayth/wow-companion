@@ -108,10 +108,15 @@ def census():
     check(t.state == "live" and t.name is None and t.quality == 2 and t.sell is None and t.cls == 12,
           "an Item row alone: the probe's quality, the server's class, its price unknown (None): %r" % (t,))
     check(rows[7].state == "silent" and rows[7].name is None and rows[7].quality is None, "silent: %r" % (rows[7],))
-    itemdb.every = lambda: rows
-    itemdb._BY_NAME = None
-    check(itemdb.named("linen cloth") == [1] and itemdb.resolve("Name") == [2] and itemdb.resolve("12") == [12], "lookups")
-    check(itemdb.name(9) is None and itemdb.state(9) == "unknown", "an item no source names")
+    orig_every = itemdb.every
+    try:
+        itemdb.every = lambda: rows
+        itemdb._BY_NAME = None
+        check(itemdb.named("linen cloth") == [1] and itemdb.resolve("Name") == [2] and itemdb.resolve("12") == [12], "lookups")
+        check(itemdb.name(9) is None and itemdb.state(9) == "unknown", "an item no source names")
+    finally:
+        itemdb.every = orig_every
+        itemdb._BY_NAME = None
 
 
 def real():
@@ -128,6 +133,81 @@ def real():
     wrong = [(i, cache[i][1]["Display_lang"], shipped[i]["Display_lang"]) for i in both
              if cache[i][1]["Display_lang"] != shipped[i]["Display_lang"]]
     check(both and not wrong, "%d of %d rows both hold read another name: %r" % (len(wrong), len(both), wrong[:5]))
+
+
+def gear_stats_and_compare():
+    """Offline gear stats, armor, weapon damage/speed, resistances, sets and multi-piece deltas."""
+    fake_tables = {
+        "armor_location": {3: (0.12, 0.12, 0.12, 0.12)},
+        "armor_quality": {47: (0.9, 0.95, 1.0, 1.1, 1.2, 1.2, 1.2)},
+        "armor_total": {47: (384.33, 789.22, 1615.24, 2837.87)},
+        "armor_shield": {60: (100.0, 200.0, 300.0, 2000.0, 2500.0, 2500.0, 2500.0)},
+        "damage": {
+            "1h": {63: (22.6, 36.5, 37.7, 41.4963, 45.7761, 45.7761, 45.7761)},
+            "1hc": {63: (22.6, 36.5, 37.7, 41.4963, 45.7761, 45.7761, 45.7761)},
+        },
+        "rand_prop_points": {
+            47: ((35.0, 26.0, 20.0, 15.0, 11.0), (27.0, 20.0, 15.0, 11.0, 8.0), (20.0, 15.0, 11.0, 8.0, 6.0)),
+            63: ((46.0, 34.0, 26.0, 19.0, 14.0), (36.0, 27.0, 20.0, 15.0, 11.0), (28.0, 21.0, 15.0, 12.0, 9.0)),
+        },
+        "item_sets": {41: ("Dal'Rend's Arms", (101, 102), ((2, 14056),))},
+    }
+    fake_src = {"casc_version": "1.60.1.71346", "item_set_hotfixes": 0, "item_set_spell_hotfixes": 0}
+    old_every, old_effects, old_snames = itemdb.every, itemdb._EFFECTS_BY_ITEM, itemdb._SPELL_NAMES
+    try:
+        sh1 = itemdb.Item(100, "live", "Prowler", 3, 47, 42, 3, 0, 0, 1, 1, 0, 0, 4, 2, 0, "shipped", "client",
+                          0, 0.0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0, None,
+                          ((3, 4291, 0.0), (5, 3236, 0.0), (7, 3622, 0.0), (4, 5435, 0.0)), (), (0, 0, 0, 0, 0))
+        sh2 = itemdb.Item(103, "live", "Warden", 3, 47, 42, 3, 0, 0, 1, 1, 0, 0, 4, 2, 0, "shipped", "client",
+                          0, 0.0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0, None,
+                          ((3, 3622, 0.0), (50, 32360, 0.0), (7, 5435, 0.0), (4, 4291, 0.0), (51, 5000, 0.0)), (), (0, 0, 0, 0, 0))
+        mh = itemdb.Item(101, "live", "Sacred Charge", 3, 63, 58, 21, 0, 0, 1, 1, 0, 0, 2, 7, 0, "cache", "server",
+                         2800, 0.6, 0, 41, 0, -1, 0, 0, 0, 0, 0, 0, None,
+                         ((4, 2667, 0.0), (32, 9333, 0.0)), (), (0, 0, 0, 0, 0))
+        oh = itemdb.Item(102, "live", "Tribal Guardian", 3, 63, 58, 22, 0, 0, 1, 1, 0, 0, 2, 7, 0, "cache", "server",
+                         1800, 0.6, 0, 41, 0, -1, 0, 0, 0, 0, 0, 0, None,
+                         ((12, 4667, 0.0), (50, 66666, 0.0)), (), (0, 0, 0, 0, 0x100))
+        fake_rows = {100: sh1, 103: sh2, 101: mh, 102: oh}
+        itemdb.every = lambda: fake_rows
+        itemdb._EFFECTS_BY_ITEM = {}
+        itemdb._SPELL_NAMES = {"14056": "Attack Power 50"}
+
+        s1, s2 = itemdb.stats(100, tbls=fake_tables, src=fake_src), itemdb.stats(103, tbls=fake_tables, src=fake_src)
+        check(s1["armor"] == 104 and s2["armor"] == 169 and s2["base_armor"] == 104 and s2["bonus_armor"] == 65,
+              "armor resolution: %r vs %r" % (s1, s2))
+        check(s2["resistances"].get("Fire Resistance") == 10, "resistance resolution: %r" % (s2["resistances"],))
+        cmp_sh = itemdb.compare([100], [103], tbls=fake_tables, src=fake_src)
+        check(cmp_sh["deltas"]["armor"] == 65 and cmp_sh["deltas"]["stats"]["Stamina"] == 4
+              and cmp_sh["deltas"]["stats"]["Agility"] == -2 and cmp_sh["deltas"]["resistances"]["Fire Resistance"] == 10,
+              "shoulder swap deltas: %r" % (cmp_sh["deltas"],))
+
+        mhs = itemdb.stats(101, tbls=fake_tables, src=fake_src)
+        ohs = itemdb.stats(102, tbls=fake_tables, src=fake_src)
+        check(mhs["damage"] and (mhs["damage"]["min"], mhs["damage"]["max"], mhs["damage"]["speed"]) == (81, 151, 2.8),
+              "weapon damage/speed: %r" % (mhs["damage"],))
+        check(ohs["damage"] and ohs["damage"]["caster_flagged"] and any("caster-flagged" in l for l in ohs["limits"]),
+              "caster weapon limit note: %r" % (ohs["limits"],))
+        cmp_pair = itemdb.compare([100], [101, 102], tbls=fake_tables, src=fake_src)
+        gained = cmp_pair["deltas"]["set_bonuses_gained"]
+        check(len(gained) == 1 and gained[0]["spell_id"] == 14056 and gained[0]["threshold"] == 2,
+              "pair swap gained set bonus: %r" % (gained,))
+    finally:
+        itemdb.every, itemdb._EFFECTS_BY_ITEM, itemdb._SPELL_NAMES = old_every, old_effects, old_snames
+
+    # Production CASC regression checks on real Forever items when local client storage is present
+    itemdb._CENSUS = None
+    if itemdb.tables():
+        c18 = itemdb.compare([252534], [252536])
+        check(c18["deltas"]["armor"] == 65 and c18["deltas"]["stats"].get("Stamina") == 4
+              and c18["deltas"]["stats"].get("Agility") == -2 and c18["deltas"]["stats"].get("Intellect") == -6,
+              "real Round 18 compare: %r" % (c18["deltas"],))
+        c2 = itemdb.compare([2244, 15806], [12940, 12939])
+        gained = c2["deltas"]["set_bonuses_gained"]
+        check(c2["deltas"]["armor"] == 100 and any(b["spell_id"] == 14056 for b in gained),
+              "real Round 2 pair compare: %r" % (c2["deltas"],))
+        dev = itemdb.stats(15062)
+        check(dev and dev["set"] and dev["set"]["id"] == 143 and any(b["spell_id"] == 460230 for b in dev["set"]["bonuses"]),
+              "real Devilsaur set: %r" % (dev and dev["set"],))
 
 
 def pack_reads():
@@ -199,6 +279,7 @@ def availability():
 availability()
 layouts()
 census()
+gear_stats_and_compare()
 item_tables()
 pack_reads()
 no_other_source()

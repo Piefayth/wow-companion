@@ -627,7 +627,9 @@ if WC.Pages and WC.Pages.Register then
 		local bs = C.BookState
 		local P = bs and bs.P
 		if not P then return nil end
-		if parsed.kind == "thing" then return P.thing(parsed.raw) end
+		if parsed.kind == "thing" then
+			return P.thing(parsed.sub == "item" and parsed.itemID and ("item:" .. parsed.itemID) or parsed.raw)
+		end
 		if parsed.kind == "zone" then
 			local z = parsed.arg
 			local title = type(z) == "number" and (zoneName(z) or ("Zone " .. z)) or "Place not recorded"
@@ -702,13 +704,18 @@ if WC.Pages and WC.Pages.Register then
 	end
 
 
-	local function attachVisuals(page, parsed)
+	local function attachVisuals(page, parsed, ctx)
 		local kind, sub, arg = parsed.kind, parsed.sub, parsed.arg
-		local num = tonumber(arg)
+		local num = parsed.itemID or tonumber(arg)
 		if kind == "thing" and sub == "item" and num then
-			local link = R.ItemLink and R.ItemLink(num) or ("item:" .. num)
+			local link = (ctx and ctx.link) or parsed.link or (R.ItemLink and R.ItemLink(num)) or ("item:" .. num)
 			local tipLines = S and S.ItemTip and S.ItemTip(link)
-			if tipLines and #tipLines > 0 then page.tip = { link = link, lines = tipLines } end
+			if tipLines and #tipLines > 0 then
+				page.tip = { link = link, lines = tipLines }
+				if ((ctx and ctx.link) or parsed.link) and tipLines[1] and tipLines[1].left then
+					page.title = tipLines[1].left
+				end
+			end
 		elseif kind == "thing" and (sub == "npc" or sub == "object") and num then
 			local view = thingMap(sub, num)
 			if view.map then page.map, page.placeSpot = view, view.place end
@@ -785,7 +792,7 @@ if WC.Pages and WC.Pages.Register then
 			page.views = model.chips
 			page.viewKey = model.chip or model.chips[1].key
 		end
-		attachVisuals(page, parsed)
+		attachVisuals(page, parsed, ctx)
 		local pendingLabel = nil
 		local filled = 0
 		local wantPart = ctx and ctx.part and ctx.part:lower() or nil
@@ -912,8 +919,9 @@ if WC.Pages and WC.Pages.Register then
 				Comp.Open("compendium", place, from)
 				return true
 			end
-			if parsed.kind == "thing" and Comp.CanOpen and Comp.CanOpen("thing", parsed.raw) then
-				Comp.Open("thing", parsed.raw, from)
+			local thingKey = parsed.sub == "item" and parsed.itemID and ("item:" .. parsed.itemID) or parsed.raw
+			if parsed.kind == "thing" and Comp.CanOpen and Comp.CanOpen("thing", thingKey) then
+				Comp.Open("thing", thingKey, from)
 				return true
 			end
 			if Comp.ShowTab then Comp.ShowTab("Compendium"); return true end

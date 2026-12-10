@@ -49,7 +49,11 @@ pub(super) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
     section("inventory", json!({"item":i}), &["item"]);
     section("chart", json!({"item":i,"span":s,"line":i,"house":s}), &["item"]);
     section("list", json!({"entries":list(reference("entry"))}), &["entries"]);
-    section("compare", json!({"items":strings,"metrics":strings}), &["items"]);
+    section(
+        "compare",
+        json!({"items":strings,"current":strings,"proposed":strings,"metrics":strings}),
+        &[],
+    );
     section("plan", json!({"steps":list(reference("stop"))}), &["steps"]);
     section("live", json!({"values":list(reference("value"))}), &["values"]);
     section("actions", json!({"buttons":list(reference("button"))}), &["buttons"]);
@@ -130,7 +134,15 @@ fn read(v: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) 
         "boolean" => v.as_bool().map(Lua::Bool),
         "integer" => v.as_i64().map(|x| Lua::Int(x.into())),
         "number" => v.as_f64().map(Lua::Float),
-        "object" => Some(Lua::Msg(fields(Msg::table(), v, shape, path, issues)?)),
+        "object" => {
+            let msg = fields(Msg::table(), v, shape, path, issues)?;
+            if shape["properties"]["kind"]["enum"].as_array().is_some_and(|e| e.iter().any(|k| k == "compare"))
+                && !(msg.nonempty_list("items") || msg.nonempty_list("proposed"))
+            {
+                return Err(format!("{path}: compare requires non-empty items or proposed"));
+            }
+            Some(Lua::Msg(msg))
+        }
         "array" => {
             let arr = v.as_array().ok_or_else(|| format!("{path}: expected a list"))?;
             if arr.is_empty() && shape["minItems"] == 1 {

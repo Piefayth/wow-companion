@@ -311,6 +311,16 @@ section("equipped", function(line, part)
 				local id = C_Item.GetItemInfoInstant(link)
 				text = ("%s (%s) ilvl %s%s"):format(name or link:match("%[(.-)%]") or "?", tostring(id),
 					tostring(ilvl), equipLoc == "INVTYPE_2HWEAPON" and ", TWO-HAND" or "")
+				local itemStr = link:match("|H(item:[^|]+)|h") or link:match("^(item:.+)$")
+				if itemStr then
+					local parts, variant = {}, false
+					for p in (itemStr .. ":"):gmatch("([^:]*):") do parts[#parts + 1] = p end
+					for _, idx in ipairs({ 3, 4, 5, 6, 7, 8, 12, 14 }) do
+						local n = tonumber(parts[idx])
+						if n and n ~= 0 then variant = true break end
+					end
+					if variant then text = text .. ", link " .. itemStr end
+				end
 				local cur, max = GetInventoryItemDurability(slot)
 				if cur and max and max > 0 then text = text .. (", durability %d/%d"):format(cur, max) end
 			end

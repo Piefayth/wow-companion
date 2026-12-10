@@ -49,9 +49,17 @@ answered by their tool below.
   per day of cooldown), filtered and sorted on any column: `crafts.py [--skill] [--rank]
   [--min-demand] [--known] [--sort]`.
 - Is an item really in Forever, and what is it? `items.py <item>` (live, refused, silent,
-  shipped-unasked; its name, quality, levels, class, prices): the client's shipped tables miss
-  server hotfixes and include withheld items, so check it before naming any item to the player;
-  `live` means the server serves the definition, not that players can obtain it. Read the separate availability evidence before recommending it (observed means seen, not guaranteed available now; unknown is not unavailable). Rebuild from records with `items.py bake`. In Python: `items.availability(id)` returns (evidence, bake date); `.state` is the definition alone.
+  shipped-unasked; its name, quality, levels, class, prices, plus client-table base armor,
+  stats, resistances, weapon damage/speed, set membership/bonuses and item effects; `items.py
+  compare <current...> -- <proposed...>` compares one or more pieces with stat and set-bonus
+  deltas): the client's shipped tables miss server hotfixes and include withheld items, so check
+  it before naming any item to the player; base definitions omit enchants, random suffixes and
+  bonus-list variants (read live links/tooltips for worn or variant items). `live` means the
+  server serves the definition, not that players can obtain it. Read the separate availability
+  evidence before recommending it (observed means seen, not guaranteed available now; unknown is
+  not unavailable). Rebuild from records with `items.py bake`. In Python: `items.availability(id)`
+  returns (evidence, bake date); `items.stats(id)` and `items.compare(cur, prop)` return base
+  stats/deltas with provenance and limits; `.state` is the definition alone.
 - Travel on a map: `WC.Use("compendium").travel(mapID)` returns legs with endpoints,
   this character's taxi discovery and charts, recorded durations, transport sides,
   last bind, walked share and dated hostile sightings. Map positions are thousandths,
@@ -164,7 +172,7 @@ for the rest. Each step has a `kind`:
   - `map`: `map` (uiMapID), optional `route: true`, `label`, `marks` (`{ to: "npc:<id>"|"object:<id>" }` or `{ x, y, label }`, 0–100), `areas` (`{ x, y, radius }` or `{ x0, y0, x1, y1 }`, `tone: "area"|"roam"`).
   - `chart`: `item` (itemID), optional `house`, `span` (`24h`, `7d`, `30d`, `all`), `line` (copper).
   - `list`: optional `label`, `entries` (`{ to, label?, note? }`, `{ label, detail?, page: { title?, to?|views?|sections? } }` for browsable option sub-pages, `{ map, x, y, label?, note? }`, or `{ label, macro, cost?, note? }`).
-  - `compare`: optional `label`, `items` (array of addresses, e.g. `["item:8170","item:14047"]` or `["equip:16","item:19356"]`), optional `metrics` (`price`, `vendor`, `bags`, `ilvl`, `level`, `distance`).
+  - `compare`: optional `label`, `items` (array of addresses, e.g. `["item:8170","item:14047"]`, `["equip:3","item:252536"]`, or variant item links `"item:<id>:<enchant>:..."`), or `current` + `proposed` arrays for single-slot or multi-piece swaps (e.g. `current: ["equip:16","equip:17"], proposed: ["item:12940","item:12939"]`), optional `metrics` (`price`, `vendor`, `bags`, `ilvl`, `level`, `distance`, `armor`, `dps`, `speed`, `damage`, `resist`, `set`). For gear, the panel preserves worn and variant links and draws live stats, armor, weapon damage/swing speed, resistances, observed tooltip effects/enchants, set membership/bonuses and swap deltas.
   - `plan`: a checklist with one or more `steps` (`to`, `need`, `map`/`x`/`y`, `label`, `note`, `macro`, `cost`). Completion reads live game state. Open a saved plan with a `page` pointing to `plan:<name>`.
   - `inventory`: `item` ID. Shows each recorded character’s bags, bank, inbox and outgoing mail addressed to them, with the time each was read or sent. Unread compartments say so.
   - `live`: optional `label`, `values` (`kind`: `bag_count`, `bank_count`, `gold`, `currency`, `spell_cd`, `item_cd`, `aura`, `quest`, `skill`, `xp`, `reputation`, `distance`, `zone`, `price`, `scan_age`, `countdown`, `bag_free`, `equipped`, `errand`; plus `id`/`need`/`map`/`x`/`y`/`house`/`label`; `distance` takes `target`, an `npc:`/`object:` address, or `map`/`x`/`y`; `countdown` takes `target`, a `time()` value).

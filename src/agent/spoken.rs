@@ -231,4 +231,27 @@ mod tests {
         let close = serde_json::json!({ "kind": "panel", "close": true });
         assert_eq!(super::step_inbox(&close, 1).unwrap().lua(), r#"{ kind = "panel", close = true }"#);
     }
+
+    #[test]
+    fn compare_accepts_pair_swaps_and_variant_links_and_rejects_empty() {
+        let swap = serde_json::json!({
+            "kind": "panel",
+            "panel": {
+                "sections": [
+                    {
+                        "kind": "compare",
+                        "label": "Shoulders swap",
+                        "current": ["equip:3", "item:11973:0:0:0:0:0:-18:0"],
+                        "proposed": ["item:252536", "item:19325"],
+                        "metrics": ["ilvl", "armor", "price"]
+                    },
+                    { "kind": "compare", "items": [] }
+                ]
+            }
+        });
+        let lua = super::step_inbox(&swap, 1).unwrap().lua();
+        assert!(lua.contains(r#"current = { "equip:3", "item:11973:0:0:0:0:0:-18:0" }"#), "{lua}");
+        assert!(lua.contains(r#"proposed = { "item:252536", "item:19325" }"#), "{lua}");
+        assert!(lua.contains("sections[2]: compare requires non-empty items or proposed"), "{lua}");
+    }
 }
