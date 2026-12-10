@@ -5,7 +5,41 @@
 //! save is never edited; deleting what is copied (plan.md stage 2) is not built.
 
 use crate::savedvars::Lua;
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+static UPLOADING: AtomicBool = AtomicBool::new(false);
+
+/// Upload any local chunks not yet sent, in a background thread, when a Harvest token
+/// is configured in `harvest.toml`. At most one upload pass runs at a time.
+pub(crate) fn upload_pending() {
+    if wow_companion_settings::harvest::token().is_none() {
+        return;
+    }
+    if UPLOADING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    std::thread::spawn(|| {
+        let out = wow_companion_settings::tool("harvest_upload.py", &[]).output();
+        match out {
+            Ok(out) => {
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                for line in stdout.lines().filter(|l| !l.trim().is_empty()) {
+                    println!("  {line}");
+                }
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                for line in stderr.lines().filter(|l| !l.trim().is_empty()) {
+                    eprintln!("  {line}");
+                }
+            }
+            Err(err) => eprintln!("  harvest_upload: {err}"),
+        }
+        UPLOADING.store(false, Ordering::Release);
+    });
+}
 
 /// Copy the save's chunks not copied yet; gives how many it copied. Cheap otherwise:
 /// called when a save lands.

@@ -28,9 +28,8 @@ Two kinds of fact, two sources:
   that no item does**; `item <id|name>` what an item teaches or casts; `gamedata.py table <Table>
   col=value` any table. Read it first, always: it is the truth, and it is complete.
 - **What only the server knows (who trains, sells or drops it):** what was seen.
-  `WC.Use('itemSource').sources(patternID)` (every vendor whose shop a read of ours or of
-  other players' holds it, every creature whose corpses held it, with its count: the
-  Compendium's), Harvest's journal, by npc ID (`python -I tools/guard.py tools/harvest.py
+  `WC.Use('itemSource').sources(patternID)` (the Compendium's sellers, method-specific loot samples, listed quest rewards
+  and recipes, each with its evidence source), Harvest's journal, by npc ID (`python -I tools/guard.py tools/harvest.py
   trainers [npc|spell]`: every trainer the player opened, what it listed; `vendors
   [npc|item]`: every vendor opened, each item's price, stack, stock and extended costs such
   as Merchant's Favor; `recipes.py recipe` and `item` show them too), the auction scans (a

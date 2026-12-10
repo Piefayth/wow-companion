@@ -5,6 +5,16 @@
 -- one has no at, nor does anything after it. Only docks supported by observed service
 -- for this faction participate; the vehicle path origin is never a boarding surface.
 -- Searches run in background slices and reuse fixed walks across both graphs and replans.
+-- A plan answers legs, with their score (legs.seconds) and the place they end at (legs.goal, its key); legs that begin
+-- with a jump are given, once known, legs.rival: the score of the fastest way to the same place that does not (nil:
+-- none), and legs.rivalTimed when that way holds a timed ride.
+-- A trace, when the caller gives one (a table, and the clock it is timed by: ms), is filled as the plan goes: stages (ms of each:
+-- "bound" the places' lower bounds, "approach" T.Approach, "walks" the walks' searches, "settle" the rest),
+-- doing (the stage now), passes (the searches: a second over unmeasured crossings, one without
+-- jumps for the rival), walks ({ from, to (the
+-- places' names: start, goal, entrance, near (the approach's point), n<node>, t<transport>.<stop>, j<jump>),
+-- yards (straight), cpu, slices, expanded, seconds or reason, kept (walked by an earlier plan) }) and, while the plan steps
+-- (T.Tracing), the walking maps' reads (Walk.lua: loads, inflates, their ms, decodeMs).
 local T = WC.Travel
 local D = T.Data
 
@@ -20,7 +30,12 @@ function T.RideArrival(from, to, time)
 	return leaves + (w.leave[to.stop] - tr.stops[to.stop].wait - w.leave[k]) % w.period
 end
 
-local function search(from, to, now, knows, speeds, kept, side, untimed, incumbent, jumps)
+local function spend(trace, clock, stage, t0)
+	local s = trace.stages
+	s[stage] = (s[stage] or 0) + clock() - t0
+end
+
+local function search(from, to, now, knows, speeds, kept, side, untimed, incumbent, jumps, trace, clock)
 	local inn = from.c ~= to.c and D.entrances[to.c]
 	local speed = ("%.17g/%.17g"):format(speeds.run,speeds.swim)
 
@@ -161,14 +176,35 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 	local pin = places[GOAL]
 	local resolve = T.Approach(places, flightsOf, memo)
 	local checkMaps = from.c ~= pin.c
+	local function name(i)
+		local p = places[i]
+		if i == 1 then return "start" end
+		if p.node then return "n" .. p.node end
+		if p.transport then return "t" .. p.transport .. "." .. p.stop end
+		if p.jump then return "j" .. p.jumpIndex end
+		if p == pin then return inn and "entrance" or "goal" end
+		return "near"
+	end
+	if trace then trace.passes = (trace.passes or 0) + 1 end
+	local settleFrom -- the clock when the settling now under way began
+	local function settled()
+		if settleFrom then spend(trace, clock, "settle", settleFrom) settleFrom = nil end
+	end
 	function job.Step(more)
 		if checkMaps then
-			if not prepare(more) then return false end
+			local t0 = clock and clock()
+			if trace then trace.doing = "bound" end
+			local ready = prepare(more)
+			if clock then spend(trace, clock, "bound", t0) end
+			if not ready then return false end
 			if not h[1] then return true end
 			checkMaps=false
 		end
 		if resolve then
+			local t0 = clock and clock()
+			if trace then trace.doing = "approach" end
 			local done, goal, why = resolve(more)
+			if clock then spend(trace, clock, "approach", t0) end
 			if not done then return false end
 			if not goal then job.reason = why; return true end
 			if incumbent and (goal.x-pin.x)^2+(goal.y-pin.y)^2 >= incumbent then return true end
@@ -179,9 +215,14 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 			end
 		end
 		if used then
-			if not prepare(more) then return false end
+			local t0 = clock and clock()
+			if trace then trace.doing = "bound" end
+			local ready = prepare(more)
+			if clock then spend(trace, clock, "bound", t0) end
+			if not ready then return false end
 			used = nil
 		end
+		if clock then trace.doing, settleFrom = "settle", clock() end
 		while more() do
 			local s, t, score
 			for j, v in pairs(cost) do
@@ -205,24 +246,43 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 			if w and (not score or w.bound < score) then
 				if not w.job then
 					local a, b = places[w.from], places[w.to]
+					local was
 					if w.from == 1 then
 						w.job = T.Walk(a, b, speeds)
 					else
 						local key = a.key .. ">" .. b.key
+						was = kept[key]
 						kept[key] = kept[key] or T.Walk(a, b, speeds)
 						w.job = kept[key]
 					end
+					if trace then
+						w.rec = { from = name(w.from), to = name(w.to), yards = math.floor(math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) + 0.5),
+							cpu = 0, slices = 0, kept = was and was.done or nil }
+						trace.walks[#trace.walks + 1] = w.rec
+					end
 				end
-				if not w.job.Step(more) then
-					if w.job.bound then w.bound = math.max(w.bound, w.t + w.job.bound + h[w.to]) end
+				local w0
+				if clock then
+					settled()
+					trace.doing, w0 = "walks", clock()
+				end
+				local finished = w.job.Step(more)
+				if clock then
+					local dt = clock() - w0
+					w.rec.cpu, w.rec.slices = w.rec.cpu + dt, w.rec.slices + 1
+					trace.stages.walks = (trace.stages.walks or 0) + dt
+					trace.doing, settleFrom = "settle", clock()
+				end
+				if not finished then
 					return false
 				end
+				if w.rec then w.rec.expanded, w.rec.seconds, w.rec.reason = w.job.expanded, w.job.seconds, w.job.reason end
 				table.remove(open, wk)
 				if w.job.seconds then
-					reach(w.to + N, w.t + w.job.seconds, { kind = "walk", from = w.from, seconds = w.job.seconds, path = w.job.path })
+					reach(w.to + N, w.t + w.job.seconds, { kind = "walk", from = w.from, seconds = w.job.seconds, path = w.job.path, walk = w.job })
 				end
 			else
-				if not s then return true end
+				if not s then settled() return true end
 				done[s] = true
 				local i = placeOf(s)
 				if i == GOAL then
@@ -230,7 +290,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 					while j ~= 1 do
 						local l = leg[j]
 						table.insert(legs, 1, { kind = l.kind, to = places[placeOf(j)], node = l.node, name = l.name,
-							hops = l.hops, seconds = l.seconds, transport = l.transport, path = l.path, wait = l.wait, icon = l.icon })
+							hops = l.hops, seconds = l.seconds, transport = l.transport, path = l.path, walk = l.walk, wait = l.wait, icon = l.icon })
 						j = l.from
 					end
 					if places[GOAL].key ~= pin.key then legs[#legs+1] = {kind="bearing", to=pin}
@@ -245,7 +305,9 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 						elseif elapsed then elapsed = elapsed + (l.seconds or 0) end
 						l.at = elapsed
 					end
+					legs.seconds, legs.goal = t, places[GOAL].key
 					job.legs = legs
+					settled()
 					return true
 				end
 				-- The settled arrival can do everything the foot state can, at no greater cost.
@@ -265,30 +327,62 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 				end
 			end
 		end
+		settled()
 		return false
 	end
 	return job
 end
 
-function T.Plan(from,to,now,knows,speeds,kept,side,jumps)
+function T.Plan(from,to,now,knows,speeds,kept,side,jumps,trace,clock)
 	kept = kept or {}
-	local function pass(all,gap) return search(from,to,now,knows,speeds,kept,side,all,gap,jumps) end
-	local current = pass(false)
+	if trace then trace.stages, trace.walks = trace.stages or {}, trace.walks or {} end
+	clock = trace and clock
+	local tracing = clock and { trace = trace, clock = clock }
+	local function pass(all,gap,js) return search(from,to,now,knows,speeds,kept,side,all,gap,js,trace,clock) end
+	local all, gap = false, nil -- the pass under way's
+	local current = pass(all, gap, jumps)
 	local job = {scheduled=current.scheduled}
+	local rivalling, scoredAll, scoredGap -- current is the pass without jumps (below); the pass job.legs came from
+	local function step(more)
+		local was = T.Tracing
+		T.Tracing = tracing
+		local ok, done = pcall(current.Step, more)
+		T.Tracing = was
+		if not ok then error(done, 0) end
+		return done
+	end
 	function job.Step(more)
-		if not current.Step(more) then return false end
+		if not step(more) then return false end
+		if rivalling then
+			local legs, rival = job.legs, current.legs
+			if rival and rival.goal == legs.goal then
+				legs.rival = rival.seconds
+				for _, l in ipairs(rival) do
+					if l.kind == "ride" and l.at then legs.rivalTimed = true end
+				end
+			end
+			return true
+		end
 		local legs = current.legs
-		if legs then job.legs = legs end
+		if legs then job.legs, scoredAll, scoredGap = legs, all, gap end
 		if current.unmeasured and not current.reason then
 			local last = legs and legs[#legs]
 			if not last or last.kind == "bearing" and not legs[#legs-1].to.closest then
 				local edge = last and legs[#legs-1].to
-				current = pass(true,edge and (edge.x-last.to.x)^2+(edge.y-last.to.y)^2)
+				all, gap = true, edge and (edge.x-last.to.x)^2+(edge.y-last.to.y)^2
+				current = pass(all,gap,jumps)
 				return false
 			end
 		end
 		if not job.legs then
 			job.reason = current.reason or (from.c ~= (D.entrances[to.c] or to).c and "no verified crossing route" or nil)
+			return true
+		end
+		-- a way that begins with a jump: the fastest way to the same place that does not, by the pass it came from (its
+		-- score, rival, against the jump's: the room the player has to move before it may win)
+		if job.legs[1].kind == "jump" then
+			rivalling, current = true, pass(scoredAll,scoredGap,nil)
+			return false
 		end
 		return true
 	end

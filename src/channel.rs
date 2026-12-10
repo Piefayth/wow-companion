@@ -258,13 +258,15 @@ fn deliver_batch(addons: &Path, batch: Vec<Pending>, retry: bool) -> Option<Vec<
     }
     // every message of the batch in order: the game applies each as if it came alone
     let messages: Vec<Msg> = batch.iter().map(Pending::msg).collect();
-    for msg in &messages {
-        crate::audit::note("send", "", &msg.lua().chars().take(200).collect::<String>());
+    // a message as the logs say it: its start (a dev_load's files are megabytes)
+    let said: Vec<String> = messages.iter().map(|msg| msg.lua().chars().take(200).collect()).collect();
+    for msg in &said {
+        crate::audit::note("send", "", msg);
     }
     voice::mark("send has the channel");
     match crate::inbox::send(addons, &messages) {
         Ok(n) => {
-            println!("sent as write {n}: {}", messages.iter().map(Msg::lua).collect::<Vec<_>>().join(", "));
+            println!("sent as write {n}: {}", said.join(", "));
             voice::mark(&format!("bell rung, write {n}"));
             None
         }

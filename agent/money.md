@@ -106,6 +106,9 @@ end
 - An assumption a purchase depends on is resolved first, or the purchase is sized
   so being wrong costs little.
 
+Item acquisition records are available through `WC.Use("itemSource").sources(itemID)`.
+Each sample identifies its method, conditions, source and denominator.
+
 ## Farms
 
 A farm is worth what its goods fetch at the house; `tools/farm.py` reads both ends (its

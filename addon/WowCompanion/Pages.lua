@@ -40,6 +40,7 @@ end
 
 local COMPENDIUM_THINGS = {
 	item = true, npc = true, object = true, quest = true, recipe = true,
+	instance = true, encounter = true, getroll = true, faction = true,
 	known = true, sell = true, drop = true, skin = true, craft = true,
 	questget = true, loot = true, teachers = true, learnhow = true,
 	questknown = true, npcloot = true, npcknown = true, objloot = true,

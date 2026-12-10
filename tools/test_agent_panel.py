@@ -109,6 +109,7 @@ C_Container = {
 	GetItemCooldown = function() return 0, 0, 1 end,
 }
 GetTimePreciseSec = GetTime
+GetServerTime = function() return 0 end
 UnitPosition = function() return 0, 0, 0, 1 end
 CreateVector2D = function(x, y) return { x=x, y=y } end
 C_Map = {
@@ -148,6 +149,9 @@ WowCompanion_Strip = {
 }
 
 local CAPS = {
+	itemSource = { npc = function(id)
+		if id == 9136 then return { name = "Sha'ni", spawns = { { map = 1451, x = 53, y = 39 } } } end
+	end },
 	mapArt = {
 		new = function()
 			return {
@@ -234,7 +238,7 @@ WC.FocusArt = { Sync = function() end }
 ClearOverrideBindings = ClearOverrideBindings or function() end
 SetOverrideBindingClick = SetOverrideBindingClick or function() end
 GetBindingAction = GetBindingAction or function() return "" end
-WC.Perf = { Wrap = function(_, fn) return fn end }
+WC.Perf = { Wrap = function(_, fn) return fn end, Trace = function() end, Describe = function() end }
 WC.IsFocused = function() return true end
 WC.Say = function() end
 WC.AfterCombat = function(fn) if not COMBAT then fn() end end
@@ -393,6 +397,8 @@ WC.Pages.Register("settings", {
 """
 
 TESTS = r"""
+local distance = WC.LiveValue.Read({ kind = "distance", target = "npc:9136" })
+assert(distance.label == "Sha'ni" and distance.value == WC.Style.Yards(50))
 -- 0. WC.Pages.Parse & FromPlace canonical address coverage
 local p1 = WC.Pages.Parse("item:8170")
 assert(p1 and p1.domain == "compendium" and p1.kind == "thing" and p1.sub == "item" and p1.arg == "8170")

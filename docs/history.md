@@ -956,6 +956,19 @@ now, and `tools/test_window_frames.py` fails on any parented frame while drawing
 pool of spares made out of a fight, with drawing waiting when none was left, was the
 first design; a parentless frame runs none of Blizzard's code, so nothing has to wait.
 
+## A dev-load stayed in the inbox for the session (2026-12-10)
+
+The player felt stutter at every message. WC.Perf: "Link slot load" 65-70 ms at every
+incoming message (a 260 ms peak), "Link handle dev_load" 860 ms. The inbox, Mail.lua, was
+31.7 MB: write 22 of 65 held one `dev_load` of 75 files, 31.8 MB, 30.3 MB of it the
+walking maps' 30 Tiles.lua and 2 Map.lua, which differed from a stale install (the other 43 code
+files were 1.4 MB). The game had answered it 5 s after (the PC's `read` of its key went as
+write 24), but the inbox kept every write of the session as sent: only a newer message of
+the same key (`outdated_by`) ever took one out, and no second dev-load came. Now a write
+keeps its number but not what the game will never read again: every write up to an ask
+whose strip answer the PC has read (the game draws it only as it applies that write), and a
+message past its due. dev-load refuses the data addons' files and a set past 2 MB.
+
 ## Moved from CLAUDE.md when it was cut to rules and an index (2026-12-05)
 
 CLAUDE.md now holds rules and a one-line-per-part index; each part's facts are its entry file's

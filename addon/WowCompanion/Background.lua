@@ -8,7 +8,7 @@
 WC.SLICE = 3
 local RUSH_SLICE, RUSH_MS, FRAME_MS, MIN_SLICE = 6, 2000, 16.67, 0.5
 -- The queues and their runner, kept across this file's second run (WC.Kept): a job queued before it
--- goes on. K.rushUntil, K.lastStart, K.lastSpent: the slice's clock.
+-- goes on. K.rushUntil, K.lastStart, K.slice, K.turnAt, K.lastSpent: the slice's clock.
 local K = WC.Kept("Background")
 -- queued: job -> its queue; moves: the jobs to move, in the order asked, each job -> the queue it goes to
 -- (a list: a table keyed by functions walks in their addresses' order, another each session)
@@ -28,7 +28,10 @@ local function problem(fn, err)
 end
 local function serve(q, stop, target, onlyCombat)
 	local tried, served, last = 0
-	while tried < #q and debugprofilestop() < stop do
+	while tried < #q do
+		local now = debugprofilestop()
+		if now >= stop then break end
+		K.turnAt = now
 		if q.turn > #q then q.turn = 1 end
 		local job = q[q.turn]
 		if onlyCombat and not K.combat[job] then
@@ -85,7 +88,7 @@ K.runner:SetScript("OnUpdate", function(self)
 		K.moves[i] = nil
 	end
 	local slice = headroom(start)
-	K.lastStart = start
+	K.lastStart, K.slice = start, slice
 	local target, tally = K.watched, K.counts
 	local served, last
 	local fight = InCombatLockdown()
@@ -138,6 +141,9 @@ function WC.First(fn)
 	K.first[#K.first + 1] = fn
 	K.runner:Show()
 end
+-- this frame's slice: when it began (debugprofilestop), its ms and when the job running now was given its turn,
+-- for a job's own account of what it got
+function WC.Slice() return K.lastStart, K.slice, K.turnAt end
 function WC.Rush(on)
 	K.rushUntil = on and (debugprofilestop() + RUSH_MS) or nil
 end

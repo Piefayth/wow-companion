@@ -14,12 +14,15 @@
 //!
 //! What it cannot show is said, never sent: a .toc (read at the game's start), an
 //! .xml, art or any file the game reads from disk only at its load, a file of an
-//! addon folder the game has not got (a restart), a file no .toc names, and a file
-//! the worktree's own check refuses (tools/dev_load_refused.txt: one whose second run
+//! addon folder the game has not got (a restart), a file no .toc names, a file the
+//! worktree's own check refuses (tools/dev_load_refused.txt: one whose second run
 //! leaves the session otherwise than it was, one using its addon's private table, one
-//! marked never). What was built once at load from the old code stays as built
-//! (docs/ui-style.md §11; Link.lua's dev_load says what running a file again reaches).
-//! A reload clears all of it.
+//! marked never), a data addon's file (`data_addon`), and a set past the `BUDGET`
+//! (all of it refused, each file said). The inbox keeps the dev_load only until the
+//! game answers it, its due passes or the next replaces it (src/inbox.rs), so at
+//! most one is ever there. What was built once at load from the old code stays as
+//! built (docs/ui-style.md §11; Link.lua's dev_load says what running a file again
+//! reaches). A reload clears all of it.
 
 use std::{collections::HashMap, fs, io, path::Path, process::Command};
 
@@ -96,6 +99,8 @@ fn plan(worktree: &Path, installed: &Path, restore: bool) -> io::Result<Plan> {
         let relative = format!("{addon}/{rest}");
         let why = if NEVER.iter().any(|fixed| relative.eq_ignore_ascii_case(fixed)) {
             Some("refused: the channel and sandbox files cannot be replaced in a running session")
+        } else if data_addon(addon) {
+            Some("refused: a data addon's file, written by its tool: it reaches the game by an install and a reload")
         } else if let Some(why) = refused.get(&relative.to_ascii_lowercase()) {
             Some(why.as_str())
         } else if now.is_none() {
@@ -126,8 +131,31 @@ fn plan(worktree: &Path, installed: &Path, restore: bool) -> io::Result<Plan> {
         }
     }
     changed.sort();
+    let carried: usize = changed.iter().map(|(_, _, text)| text.len()).sum();
+    if carried > BUDGET {
+        for (_, path, text) in changed {
+            let why = format!("refused, with every file of this dev-load: {} KB of {} KB, past the {} KB one may carry: install and reload", text.len() >> 10, carried >> 10, BUDGET >> 10);
+            plan.not_sent.push((format!("addon/{path}"), why));
+        }
+        return Ok(plan);
+    }
     plan.files = changed.into_iter().map(|(_, path, text)| (path, text)).collect();
     Ok(plan)
+}
+
+/// The most file text one dev-load carries. The inbox holds it, and every slot
+/// load reads it, until the game has answered it (src/inbox.rs): 2.2 ms a slot
+/// load for each MB, measured (31.7 MB: 65-70 ms, 2026-12-10). A changed set
+/// larger than this is never a preview's: the install it is measured against is
+/// behind (the incident's 43 code files from a stale install were 1.4 MB).
+const BUDGET: usize = 2 << 20;
+
+/// The data addons: every file in them is written by a tool (the walking maps by
+/// tools/nav/, the items by `tools/items.py pack`, the Compendium's claims by
+/// tools/data/), megabytes at once (the walking maps' tiles were 30 of the
+/// incident's 31.8 MB). They reach the game by an install and a reload.
+fn data_addon(addon: &str) -> bool {
+    addon.starts_with("WowCompanion_Walk") || ["WowCompanion_Items", "Compendium_EGLink", "Compendium_DropTables"].contains(&addon)
 }
 
 /// These files enforce the channel and sandbox. Their exclusion is independent of the worktree.
@@ -334,6 +362,45 @@ mod tests {
         let files: Vec<(&str, &str)> = back.files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
         assert_eq!(files, [("Core/Style.lua", "S = 1\n")]);
         assert!(back.not_sent.iter().any(|(p, why)| p == "addon/Bags/New.lua" && why.starts_with("new")));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_data_addons_file_is_refused_and_a_set_past_the_budget_goes_not_at_all() {
+        let root = std::env::temp_dir().join(format!("wc-dev-load-data-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (tree, game) = (root.join("tree"), root.join("AddOns"));
+        fs::create_dir_all(&tree).unwrap();
+        assert!(Command::new("git").arg("-C").arg(&tree).args(["init", "-q"]).output().unwrap().status.success());
+        for (path, text) in [
+            ("addon/Core/Core.toc", "A.lua\nB.lua\n"),
+            ("addon/Core/A.lua", "A = 1\n"),
+            ("addon/Core/B.lua", "B = 1\n"),
+            ("addon/WowCompanion_Walk0_1/WowCompanion_Walk0_1.toc", "Tiles.lua\n"),
+            ("addon/WowCompanion_Walk0_1/Tiles.lua", "T = 1\n"),
+            ("addon/WowCompanion_Items/WowCompanion_Items.toc", "Items.lua\n"),
+            ("addon/WowCompanion_Items/Items.lua", "I = 1\n"),
+        ] {
+            write(&game, &path["addon/".len()..], text);
+            write(&tree, path, text);
+        }
+        write(&tree, "tools/dev_load_refused.txt", "# written by the check\n");
+        write(&tree, "addon/Core/A.lua", "A = 2\n");
+        write(&tree, "addon/WowCompanion_Walk0_1/Tiles.lua", "T = 2\n");
+        write(&tree, "addon/WowCompanion_Items/Items.lua", "I = 2\n");
+        let sent = plan(&tree, &game, false).unwrap();
+        assert_eq!(sent.files, [("Core/A.lua".to_string(), "A = 2\n".to_string())]);
+        let data: Vec<&str> = sent.not_sent.iter().filter(|(_, why)| why.starts_with("refused: a data addon's file")).map(|(p, _)| p.as_str()).collect();
+        assert_eq!(data, ["addon/WowCompanion_Items/Items.lua", "addon/WowCompanion_Walk0_1/Tiles.lua"]);
+
+        // one file too many bytes: none goes, each said with its size
+        write(&tree, "addon/Core/A.lua", &"A".repeat(BUDGET));
+        write(&tree, "addon/Core/B.lua", "B = 2\n");
+        let over = plan(&tree, &game, false).unwrap();
+        assert!(over.files.is_empty());
+        let refused: Vec<(&str, &str)> = over.not_sent.iter().filter(|(_, why)| why.starts_with("refused, with every file")).map(|(p, w)| (p.as_str(), w.as_str())).collect();
+        assert_eq!(refused.iter().map(|(p, _)| *p).collect::<Vec<_>>(), ["addon/Core/A.lua", "addon/Core/B.lua"]);
+        assert!(refused[0].1.contains("2048 KB of 2048 KB, past the 2048 KB"), "{}", refused[0].1);
         let _ = fs::remove_dir_all(&root);
     }
 }

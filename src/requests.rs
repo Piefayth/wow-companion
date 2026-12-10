@@ -168,7 +168,7 @@ pub(crate) fn watch_commands(
     // the game shows one strip at a time and draws the next once this one is
     // read (Strip.lua), so every strip is answered at once
     let ack = |key: &str| {
-        crate::channel::send(addons, &crate::message::Msg::new("read").text("key", key));
+        crate::channel::send(addons, &crate::message::read(key));
     };
     // the settings page's answer (src/settings_page.rs), if a command has one
     let page = |status: Option<crate::message::Msg>| {

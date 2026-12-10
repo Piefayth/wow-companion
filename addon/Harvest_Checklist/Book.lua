@@ -599,6 +599,21 @@ byKind.turnin = function(b, rec, time, character, kind)
 	if newer(qf.turnin[character], time) then qf.turnin[character] = { coin = rec.coin, xp = rec.xp, t = time } end
 	return "quest", rec.quest
 end
+-- Character reputation standings (Harvest/Character.lua's rep lines): b.reps[character][faction] =
+-- { reaction, standing, t, base } (newest timestamp wins per character and faction).
+byKind.rep = function(b, rec, time, character)
+	if type(rec.rows) ~= "table" then return nil end
+	b.reps = b.reps or {}
+	local per = b.reps[character] or {}
+	b.reps[character] = per
+	local base = rec.base == true
+	for _, row in ipairs(rec.rows) do
+		if row.faction and newer(per[row.faction], time) then
+			per[row.faction] = { reaction = row.reaction, standing = row.standing, t = time, base = base }
+		end
+	end
+	return nil
+end
 byKind.progress = function(b, rec, time, character, kind)
 	if not (rec.quest and rec.objective) then return nil end
 	local qf = questOf(b, rec.quest)
@@ -733,6 +748,36 @@ byKind.taxi = function(b, rec, time, character)
 	if newer(per[character], time) then per[character] = { rows = rec.rows, t = time } end
 	return "map", rec.map
 end
+-- Travel measurements retain their own endpoints. A flight landing has a place but no destination node.
+local function travel(b, rec, time, character, kind)
+	b.travel = b.travel or {}
+	local mine = b.travel[character] or {}
+	b.travel[character] = mine
+	if kind == "bound" then
+		if newer(mine.bound, time) then mine.bound = { t = time, src = rec.src, id = rec.id, map = rec.map, x = rec.x, y = rec.y, area = rec.area } end
+	else
+		local row = { kind = kind, at = time }
+		if kind == "ride" then
+			local points = type(rec.rows) == "table" and rec.rows
+			if not (points and points[1]) then return end
+			local first, last = points[1], points[#points]
+			row.from = { inst = rec.inst, wx = first.x, wy = first.y }
+			row.to = { inst = rec.inst, wx = last.x, wy = last.y }
+			row.seconds = first.t and last.t and first.t - last.t
+		else
+			row.to = { map = rec.map, x = rec.x, y = rec.y }
+			if kind == "flew" then
+				row.from, row.seconds = { node = rec.node }, rec.seconds
+			else
+				row.from = { map = rec.from, x = rec.fx, y = rec.fy }
+				row.spell, row.ago, row.load = rec.spell, rec.ago, rec.load
+			end
+		end
+		mine[#mine + 1] = row
+	end
+	return "map", rec.map
+end
+byKind.ride, byKind.jump, byKind.flew, byKind.bound = travel, travel, travel, travel
 local MAP_LISTS = { poi = "pois", graveyard = "graveyards" }
 byKind.poi = function(b, rec, time, character, kind)
 	if not (rec.map and type(rec.rows) == "table") then return nil end

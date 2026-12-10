@@ -16,18 +16,23 @@
 -- gone and the words name the aim's map (or why the crossing could not be routed); on a taxi the whole arrow is. An aim at a map with no
 -- place in the world is refused (nil) and lets the last aim go, so the arrow never points at an aim
 -- no longer anyone's.
--- First trip and local steering get first use of the shared job slice. A plan proposes an
--- itinerary; a steering fix is a visible walk from a specific position, never a stored
--- turn to blindly replay. Its walk ray ends on the path; the needle can point at the
--- intervening terrain corner. A map repaint or optional better trip cannot delay a fix.
--- Speed changes, a different sailing and a departure from the walked corridor can
--- challenge the itinerary. A successful rejoin needs no replacement. A changed flight
--- chart, loading or being carried invalidates the old trip. Only positively reachable
--- flight nodes from the character's own master charts are known.
--- A height observation selects a floor. Carry it only through connected sample
--- edges; if more than one floor remains possible ask for height again. Sight checks terrain surfaces; XY progress never authorizes
--- a shortcut to a projected floor or across a directed drop. On an unreachable pin the
+-- A plan proposes an itinerary (Plan.lua); its first walk is followed on the walking mesh every frame: where the
+-- player stands (Travel's T.Locate: the polygon kept from frame to frame and moved across its portals as they cross
+-- them; a height asked of Harvest when floors lie over each other there; the ground there read by a load of the arrow's
+-- own whenever T.Locate finds it unread, and kept) and the funnel from there along the walk's
+-- corridor (T.Steer): the needle turns to its first corner, the yards are along it and on along the path. Off the
+-- corridor (a polygon the walk does not cross) the itinerary is planned again, the last point held meanwhile while
+-- the player stays near where it was taken; falling (a drop leaves the mesh under them) plans nothing. A way stays shown
+-- until a new one replaces it ("Finding direction..." is never said over one): off its corridor while a job answers,
+-- its words are kept, the needle at rest on it. A plan's way replaces it once the player can follow it from where they stand
+-- (one they moved off while it was planned is planned again). A way that begins with a jump is followed from anywhere,
+-- so moving never leaves it: it is planned again once the player has moved (and waited, where its rival holds a timed
+-- ride) as far as could let the fastest way without the jump (the plan's legs.rival) make up the seconds it was behind
+-- (planned again every frame, it flashed "Finding direction...": Silithus, mounted, 2026-12-10). A different
+-- sailing can challenge the itinerary; a changed flight chart, loading or being carried invalidates it. Only
+-- positively reachable flight nodes from the character's own master charts are known. On an unreachable pin the
 -- mapped edge comes first, then an unmapped bearing with no ETA.
+-- The map draws the way shown and nothing else: its walk's line, or none for a way with no walk first (the hearth).
 -- The Crown (the player's pick, 2026-12-05): inside a creature's area, a ring of twelve bars round the
 -- needle, each way's as the Compendium gives it (Places.lua's T.Crown through WC.Aim.Crown; the
 -- addon draws, never computes it): a bar as long (five steps) and as warm (WARMTH: cold slate blue,
@@ -193,7 +198,7 @@ function needle.Guide(route, bearing, facing, elapsed, alpha, x, y, dist, tx, ty
 	-- not the turn of the player, nor their walking: a change of bearing no larger than their own
 	-- movement explains (its arc at the target's distance within twice the yards they moved) is shown
 	-- at once, and only what was left of an earlier turn goes on easing out. Passing a near corner the
-	-- hand would else trail it (10 degrees at mount speed two yards from a door: tools/test_nav_corridor.py).
+	-- hand would else trail it (10 degrees at mount speed two yards from a door: tools/test_walk.py, 13).
 	-- A new aim, or a fix after a gap, starts immediately.
 	local true0, x0, y0, d0 = needle.aimed, needle.atX, needle.atY, needle.atDist
 	needle.aimed, needle.atX, needle.atY, needle.atDist, needle.toX, needle.toY = bearing, x, y, dist, tx, ty
@@ -284,13 +289,13 @@ end
 
 local shown -- the words last set, so a frame sets them only when they change
 local yardsShown, doingShown -- the whole yards and what is done at the way's end, while the words say those
--- Observe the last drawn needle without asking the walker for a new steering fix.
--- The per-trip pose record stays distinct even after its startup timer finishes.
+-- The last drawn needle, never asking the walker for a new steering fix: the aim (an identity, one an aim, to tell
+-- one aim from the next), what it shows, the needle's angle while one is painted, and the frame.
 function WC.Arrow.Display()
 	if not aim then return nil, "idle", nil, frame end
 	local mode = aim.way and "route" or aim.bearing and "unmapped" or aim.none or "planning"
 	local angle = (not aim.trace or aim.trace.frames > 0) and needle.shown and frame:IsVisible() and frame:GetEffectiveAlpha() > 0 and was or nil
-	return aim.here, mode, angle, frame
+	return aim, mode, angle, frame
 end
 
 local function say(text)
@@ -399,7 +404,6 @@ local function availableJumps(T)
 end
 
 WC.Saved("WowCompanion_Nav", "WowCompanionNavKnown")
-WC.Saved("WowCompanion_Nav", "WowCompanionNavTiming")
 local function knows(n) return WowCompanionNavKnown[n] == true end
 
 -- the way on the minimap and the world map (the pins capability's route, WowCompanion_Pins' Route.lua): from
@@ -472,10 +476,44 @@ local function phase(a, name)
 end
 local function discarded(a, why)
 	local t = a.trace
-	if not t or not (a.search or a.pending ~= nil or a.looking) then return end
+	if not t or not (a.search or a.pending ~= nil) then return end
 	t.discards[why] = (t.discards[why] or 0) + 1
-	t.discardedWork = t.discardedWork + (t.wall.search or 0) + (t.wall.looking or 0) - (t.workAtStart or 0)
+	t.discardedWork = t.discardedWork + (t.wall.search or 0) - (t.workAtStart or 0)
 	phase(a, "awaiting plan")
+end
+-- The plan's account of the frames it ran in (search and continue, until the first direction): t.share's frames, ms
+-- (its own), slice (the slices' ms), before (of them spent before its turn: draws, jobs served first), over (frames it
+-- ran past the slice), worst (its most in a frame) and what (that frame's ms by stage and read, the plan trace's)
+local STAGES = { "bound", "approach", "walks", "settle", "loadMs", "inflateMs", "decodeMs" }
+-- the trace's clock (ms): its own, never the slice's (debugprofilestop, which the scheduler and more() read)
+local function traceMs() return GetTimePreciseSec() * 1000 end
+local was0 = {}
+local function costs(plan, into)
+	local st = plan.stages or {}
+	for i = 1, 4 do into[i] = st[STAGES[i]] or 0 end
+	for i = 5, 7 do into[i] = plan[STAGES[i]] or 0 end
+end
+local function share(t, s0)
+	local used = traceMs() - s0
+	local from, slice, turn = WC.Slice()
+	local f = t.share
+	local before = turn - from
+	f.frames, f.ms, f.slice, f.before = f.frames + 1, f.ms + used, f.slice + slice, f.before + before
+	if before + used > slice then f.over = f.over + 1 end
+	if used > f.worst then
+		f.worst = used
+		local entry = t.starts[t.attempts]
+		local plan = entry and entry.plan
+		if plan then
+			local now, parts = {}, {}
+			costs(plan, now)
+			for i = 1, 7 do
+				local d = now[i] - was0[i]
+				if d >= 0.05 then parts[#parts + 1] = ("%s %.1f"):format((STAGES[i]:gsub("Ms$", "")), d) end
+			end
+			f.what = table.concat(parts, ", ")
+		end
+	end
 end
 local function background(a, field, work, urgent, reusable)
 	local stop
@@ -490,17 +528,24 @@ local function background(a, field, work, urgent, reusable)
 	end)
 	local function job(deadline)
 		if aim ~= a or a[field] ~= job then return true end
-		if field == "compare" and a.looking then return false end
 		stop = deadline
 		local t = a.trace
 		if t then phase(a, field); t.slices[field] = (t.slices[field] or 0) + 1 end
+		local planning = t and (field == "search" or field == "continue")
+		local s0
+		if planning then
+			local entry = t.starts[t.attempts]
+			if entry and entry.plan then costs(entry.plan, was0) end
+			s0 = traceMs()
+		end
 		local ok, done = coroutine.resume(co)
+		if planning then share(t, s0) end
 		if ok and not done then
 			if t then phase(a, field .. " queued") end
 			return false
 		end
 		if a[field] == job then a[field] = nil end
-		if t then phase(a, a.looking and "looking queued" or a.search and "search queued" or "awaiting display") end
+		if t then phase(a, a.search and "search queued" or "awaiting display") end
 		if not ok then
 			if reusable then a.looker = nil
 			elseif field == "compare" then a.pending = nil
@@ -514,7 +559,7 @@ local function background(a, field, work, urgent, reusable)
 	end
 	a[field] = job
 	local t = a.trace
-	if t and not (t.phase == "search" or t.phase == "looking") then phase(a, field .. " queued") end
+	if t and t.phase ~= "search" then phase(a, field .. " queued") end
 	if t and field == "search" then t.searchFrames = t.searchFrames or {} end
 	WC.Background(job, t and field == "search" and t.searchFrames, urgent)
 	return job
@@ -525,7 +570,7 @@ local function distance(x, y, p) return math.sqrt((x - p.x) ^ 2 + (y - p.y) ^ 2)
 -- The initial uninterrupted walk and its suffix lengths. Later walks keep their two terrain lengths
 -- too: all can be priced at either speed without a second path search.
 local function wayOf(legs, cont, now, pace)
-	local way = { legs = legs, c = cont, path = {}, rest = {}, water = {}, k = 1, walks = 0 }
+	local way = { legs = legs, c = cont, path = {}, rest = {}, water = {}, k = 1, walks = 0, ci = 1 }
 	for i, l in ipairs(legs) do
 		pace()
 		if l.kind == "ride" and not l.at then way.untimed = true end
@@ -539,7 +584,7 @@ local function wayOf(legs, cont, now, pace)
 				end
 				if not way.text and (m > 1 or #way.path == 0) then way.path[#way.path + 1] = p end
 			end
-			if not way.text then way.walks = i end
+			if not way.text then way.walks, way.walk = i, way.walk or l.walk end
 			l.yards, l.swim = yards, swim
 		elseif not way.text then
 			way.text = DOING[l.kind]:format(l.name or "")
@@ -582,80 +627,42 @@ local function wayOf(legs, cont, now, pace)
 		way.gap = distance(last.to.x, last.to.y, legs[#legs-1].to)
 		if way.walks == #legs-1 then way.bearing = last.to end
 	end
-	if path[1] and path[1].o then way.guides={} end
 	return way
 end
 
--- Prepare only corridors that can contain this source sample. This box is
--- the exact outer bound of the builder's one-chunk apron, not permission to
--- follow a route: the surface and every portal are still required at display.
-local function warmLeg(way, idx, here, u, v, pad, T, more)
-	local p, q = way.path[idx], way.path[idx + 1]
-	if not q or q.drop or not q.o then return end
-	local x, y = math.floor(p.x / T.SAMPLE), math.floor(p.y / T.SAMPLE)
-	local i, j = math.floor(q.x / T.SAMPLE), math.floor(q.y / T.SAMPLE)
-	if u >= math.min(x, i) - pad and u <= math.max(x, i) + pad and
-		v >= math.min(y, j) - pad and v <= math.max(y, j) + pad then
-		local g = way.guides[idx]
-		local longLeg = math.max(math.abs(i - x), math.abs(j - y)) > 96
-		if g == nil or (longLeg and g and here.o and not g(here.x, here.y, here.o)) then
-			way.guides[idx] = T.LegCorridor(way.c, p, q, more, coroutine.yield, here) or false
-		end
-	end
-end
-
-local function prepareGuides(way, here, more)
-	if not way.guides then return end
+-- Where the player stands on the walking mesh: Travel's T.Locate (a frame's read, never a load), the polygon kept
+-- from frame to frame while it holds them or one across its portals does; a.why when none ("floors": more than one
+-- and no height to choose by; "nowhere": off the mesh; "unread": its ADT not read, footing() reads it; "unreadable",
+-- "no map": none can be read; nil with no place: Travel not loaded yet, nothing read)
+local function locate(a, c, x, y)
 	local T = WC.Travel
-	local u, v = math.floor(here.x / T.SAMPLE), math.floor(here.y / T.SAMPLE)
-	local k = way.k < #way.path and way.k or (#way.path - 1)
-	if k < 1 then return end
-	local pad = math.min(16, T.APRON)
-	warmLeg(way, k, here, u, v, pad, T, more)
-	if k + 1 < #way.path then
-		local q = way.path[k + 1]
-		local qi, qj = math.floor(q.x / T.SAMPLE), math.floor(q.y / T.SAMPLE)
-		if math.abs(u - qi) <= pad and math.abs(v - qj) <= pad then
-			warmLeg(way, k + 1, here, u, v, pad, T, more)
+	if not (T and T.Locate) then a.at, a.why = nil, nil return end
+	a.at, a.why = T.Locate(c, x, y, (x == a.zx and y == a.zy) and a.z or nil, a.at)
+	return a.at
+end
+-- the words while the needle has no place on the way, by locate's why
+local function footWords(why)
+	if why == "nowhere" then return WC.Travel.NO_FOOTING end
+	if why == "floors" then return "Need your floor" end
+	if why == "unreadable" then return "walking map unreadable here" end
+	if why == "no map" then return WC.Travel.NO_WALK_MAP end
+	return "Finding direction..."
+end
+-- The ground under the player read (T.Load) whenever T.Locate says it is not ("unread"): a job of its own (a.footing),
+-- queued again by the next frame that finds it ended and the ground still unread, so the ask lasts exactly as long as
+-- the job; what it read is kept in a.held until the next one ends, so no other reader's reads (the Compendium's walks)
+-- push the player's ground out. (Asked once a cell from the plan's own field, a way shown never asked at all and a
+-- load let go asked never again: "Finding direction..." with nothing queued, Silithus, 2026-12-10.)
+local function footing(a)
+	local hold = {}
+	background(a, "footing", function(_, pace)
+		while true do
+			local x, y, _, c = UnitPosition("player")
+			if not known(x, y, c) or WC.Travel.Load(c, x, y, hold) then break end
+			pace()
 		end
-	end
-end
-
-local function foot(a,c,x,y,hold)
-	local T=WC.Travel
-	if T and T.Foot then return T.Foot(a.foot,c,x,y,(x==a.zx and y==a.zy) and a.z or nil,hold) end
-end
-
--- Where the foot's floor is: the snapped sample when the player's own is too steep to stand on.
--- A floor is only ever paired with this place, never with the raw position.
-local function stood(a,x,y)
-	local f=a.foot
-	if f.c and f.sx then return f.sx,f.sy end
-	return x,y
-end
-
-local function warmGuides(a,way)
-	if not way or not way.guides or a.guideJob then return end
-	background(a,"guideJob",function(more)
-		if a.way~=way then return end
-		local x,y,_,c=UnitPosition("player")
-		if not known(x,y,c) or c~=way.c then return end
-		local o=foot(a,c,x,y)
-		x,y=stood(a,x,y)
-		prepareGuides(way,{x=x,y=y,c=c,o=o},more)
-	end,false)
-end
-
--- A loaded sample with zero surfaces cannot supply a walk origin. This says
--- nothing about the rest of a mapped itinerary; an unread tile is different.
--- A directed drop crosses unmapped cliff-face samples between top and landing.
-local falling
-local function unmapped(way,f)
-	if not (way and way.guides and f and f.c==way.c and f.n==0) then return false end
-	if f.kept and not way.bearing then return false end
-	local p=way.path[way.k]
-	if p and p.drop and way.path[way.k-1] and falling(way.path[way.k-1],p,f.ix,f.iy) then return false end
-	return true
+		a.held = hold
+	end, true)
 end
 
 -- Single-flight floor request. A busy height reader hasn't accepted the request.
@@ -671,8 +678,7 @@ local function resolveFloor(a,c)
 			local x,y,_,inst=UnitPosition("player")
 			if z and known(x,y,inst) and inst==c then
 				a.z,a.zx,a.zy=z,x,y
-				foot(a,c,x,y)
-				if a.foot.o then return end
+				if locate(a,c,x,y) then return end
 			end
 			a.floorQuery=nil
 			a.floorWait=0.25
@@ -688,11 +694,18 @@ local function resolveFloor(a,c)
 	end
 end
 
+-- The way shown, and so what the map draws: a way with a walk draws its own line (paint, from the needle, replacing
+-- the last), any other (a hearth, none) leaves the map empty. (A replan that answered with the hearth left the way it
+-- replaced drawn, 2026-12-10.)
+local function show(a, way)
+	a.way, a.paint = way, nil
+	if not (way and way.walks > 0) then clearMap() end
+end
+
 local function reset(a)
-	a.way, a.search, a.pending, a.compare, a.continue, a.looking, a.looker, a.lookingUrgent, a.paint, a.bearing = nil,nil,nil,nil,nil,nil,nil,nil,nil,nil
-	a.guideJob,a.fieldJob,a.challenge,a.replan,a.retryWait,a.footTry = nil,nil,nil,nil,nil,nil
-	-- A replan keeps its way (and so its drawn route); only a way given up is wiped from the map.
-	clearMap()
+	show(a, nil)
+	a.search, a.pending, a.compare, a.continue, a.bearing = nil,nil,nil,nil,nil
+	a.challenge,a.replan,a.retryWait = nil,nil,nil
 end
 
 local function flightsChanged()
@@ -734,66 +747,14 @@ local function restoreCharts(nodes)
 	if not read() then WC.Background(read) end
 end
 
-local OPEN_GROUND, SIGHT_AHEAD, SIGHT_HOLD, CATCH_DZ = 100, 150, 12, 10
--- Late-path catch-up (Follow.Catch): when an async replan finishes while the player
--- kept moving, project them forward onto the new path (within CATCH_DZ Z tolerance)
--- so the arrow never points behind them.
-local function catchUp(way, n, w, fz)
-	local path = way.path
-	if not path or #path < 2 then return end
-	local bestJ, bestD2 = nil, 25 * 25
-	for j = 1, #path - 1 do
-		local p, q = path[j], path[j + 1]
-		if q.drop then break end
-		if not (fz and p.z and math.abs(p.z - fz) > CATCH_DZ) then
-			local dx, dy = q.x - p.x, q.y - p.y
-			local len2 = dx * dx + dy * dy
-			local t = len2 > 0 and math.max(0, math.min(1, ((n - p.x) * dx + (w - p.y) * dy) / len2)) or 0
-			local px, py = p.x + dx * t, p.y + dy * t
-			local d2 = (n - px) ^ 2 + (w - py) ^ 2
-			if d2 <= bestD2 then bestJ, bestD2 = j, d2 end
-		end
-	end
-	if bestJ and bestJ > way.k then way.k = bestJ end
-end
-
--- Open-ground Sight lookahead: before triggering a replan on corridor departure
--- (up to OPEN_GROUND=100 yd off-path), check T.Sight to candidate points up to
--- SIGHT_AHEAD=150 yd ahead along the current path (with SIGHT_HOLD=12 yd hysteresis).
-local function sightLookahead(way, here, more, pace)
-	local T, path = WC.Travel, way.path
-	if not (T and T.Sight and path and #path >= 2) then return end
-	local k = way.k or 1
-	local cur = path[k]
-	if not cur or distance(here.x, here.y, cur) > OPEN_GROUND then return end
-	local ahead = 0
-	for j = k + 1, #path do
-		local prev, pt = path[j - 1], path[j]
-		if pt.drop then break end
-		ahead = ahead + distance(prev.x, prev.y, pt)
-		if ahead > SIGHT_AHEAD then break end
-		if distance(here.x, here.y, pt) > 1 then
-			local seen, wet
-			repeat
-				seen, wet = T.Sight(here, pt, more)
-				if seen == nil then coroutine.yield() end
-			until seen ~= nil
-			if seen then
-				return j, pt.x, pt.y, pt.x, pt.y, way.rest[j] or 0, (wet or 0) + (way.water[j] or 0)
-			end
-		end
-		pace()
-	end
-end
-
-local steer, target
+local target
 local function plan(a, height, reason)
 	phase(a, "setup")
 	if a.trace then
 		local t = a.trace
 		t.attempts = t.attempts + 1
 		t.starts[t.attempts]={reason=reason}
-		t.workAtStart = (t.wall.search or 0) + (t.wall.looking or 0)
+		t.workAtStart = t.wall.search or 0
 	end
 	if not WC.Travel then C_AddOns.LoadAddOn("WowCompanion_Travel") end
 	local T = WC.Travel
@@ -816,42 +777,78 @@ local function plan(a, height, reason)
 			return
 		end
 		if z then a.z,a.zx,a.zy=z,x,y elseif x==a.zx and y==a.zy then z=a.z end
-		local o=foot(a,c,x,y)
-		local px,py=stood(a,x,y)
+		local at=locate(a,c,x,y)
+		local o=at and at.p
 		a.planZ,a.planFloor,a.planWhy=z,o,reason
-		if a.trace then local entry=a.trace.starts[a.trace.attempts];entry.x,entry.y,entry.c,entry.o,entry.z,entry.run,entry.swim=x,y,c,o,z,run,swim end
 		local now = GetServerTime()
+		local entry = a.trace and a.trace.starts[a.trace.attempts]
+		if entry then
+			entry.x,entry.y,entry.c,entry.a,entry.o,entry.z,entry.run,entry.swim=x,y,c,at and at.a,o,z,run,swim
+			-- what replays it (tools/plan_replay.py): the aim, the time, the side, the masters known, the jumps (below)
+			entry.to, entry.now, entry.side = { c = a.cont, x = a.north, y = a.west }, now, UnitFactionGroup("player")
+			local known = {}
+			for n in pairs(WowCompanionNavKnown) do known[#known + 1] = n end
+			table.sort(known)
+			entry.known, entry.plan = known, {}
+		end
 		a.x, a.y, a.c, a.run, a.swim = x, y, c, run, swim
-		local job, issued
+		local moved0, clock0 = a.moved, navClock
+		local job, issued, stale
 		local function search(more, pace)
-			job = job or T.Plan({ c = c, x = px, y = py, z = z, o=o }, { c = a.cont, x = a.north, y = a.west },
-				now, knows, { run = run, swim = swim }, a.walked, UnitFactionGroup("player"), availableJumps(T))
+			if not job then
+				local jumps = availableJumps(T)
+				if entry then
+					entry.jumps = {}
+					for i, jp in ipairs(jumps or {}) do
+						entry.jumps[i] = { name = jp.name, c = jp.c, x = jp.x, y = jp.y, z = jp.z, ready = jp.ready, cast = jp.cast }
+					end
+				end
+				-- from the polygon the arrow stands the player on (T.Locate's), when it has one: the way then begins where
+				-- the steering looks for it (from the point alone, with no height, a walk stands on every floor there and
+				-- may begin on another: in Orgrimmar's auction house the roof's, never steered from the floor, planned
+				-- again and again on "Finding direction...", 2026-12-10)
+				job = T.Plan({ c = c, x = x, y = y, z = z, a = at and at.a, p = o }, { c = a.cont, x = a.north, y = a.west },
+					now, knows, { run = run, swim = swim }, a.walked, UnitFactionGroup("player"), jumps, entry and entry.plan, traceMs)
+			end
 			while true do
 				local done = job.Step(more)
 				if job.legs and job.legs ~= issued then
 					issued = job.legs
 					local way = wayOf(issued, c, now, pace)
-					way.startX, way.startY,way.startO = px,py,o
+					way.startX, way.startY, way.moved, way.clock = x, y, moved0, clock0
 					local n,w,_,inst=UnitPosition("player")
-					local old=a.replan
-					if not a.way or old and old==a.way and known(n,w,inst) and inst==c and not target(old,n,w,foot(a,c,n,w),a.foot) then
-						if known(n,w,inst) and inst==c and (n~=x or w~=y) then catchUp(way, n, w, a.foot.fz) end
-						a.looking,a.looker,a.lookingUrgent,a.paint,a.guideJob,a.fieldJob,a.replan=nil,nil,nil,nil,nil,nil,nil
-						a.way, a.none, a.retryWait = way, nil, nil
-						steer(a, true)
-						if not done then background(a, "continue", search) end
-						return
-					end
-					a.pending = way
+					local pos = known(n,w,inst) and inst==c
+					local here = pos and locate(a,c,n,w)
+					local old=a.way
+					-- the plan from here judges a way that cannot be compared on its corridor (none shown, one the player has
+					-- left, one that begins with a jump); its answer is shown when the player can follow it from where they
+					-- stand now: its first leg no walk, still where it was planned from, or on its walk's corridor. One they
+					-- moved off while it was planned is planned again (shown, it said "Finding direction..." and was planned
+					-- again from a frame later: Silithus, mounted, 2026-12-10)
+					if not old or old.walks == 0 or old == a.replan and not (here and target(old,n,w,here)) then
+						if way.walks == 0 or pos and n == x and w == y or here and target(way,n,w,here) then
+							a.replan, stale = nil, nil
+							show(a, way)
+							a.none, a.retryWait = nil, nil
+							if WC.Rush then WC.Rush(false) end
+							a.hadWalk = true
+							if not done then background(a, "continue", search) end
+							return
+						end
+						stale = true
+					else a.pending = way end
 				end
 				if done then
 					if a.replan and a.replan==a.way then
 						local n,w,_,inst=UnitPosition("player")
-						if not (job.reason and job.reason==T.NO_FOOTING) and not a.foot.sx and not a.pending and n==x and w==y and inst==c and foot(a,c,n,w)==o
-							and not target(a.way,n,w,o,a.foot) then reset(a) end
+						local here=n==x and w==y and inst==c and locate(a,c,n,w)
+						if not (job.reason and job.reason==T.NO_FOOTING) and not a.pending and here and here.p==o
+							and not target(a.way,n,w,here) then reset(a) end
 						a.replan=nil
 					end
-					if not a.way then a.none = job.reason or "no way" end
+					if not a.way then
+						if stale then a.want = true else a.none = job.reason or "no way" end
+					end
 					return
 				end
 				coroutine.yield()
@@ -864,7 +861,7 @@ local function plan(a, height, reason)
 	if height and H and H.Height then
 		local ok, why = H.Height(go)
 		if ok then return end
-		if why == "busy" and not a.foot.o and (a.foot.n or 0) > 1 then
+		if why == "busy" and a.why == "floors" then
 			a.search = nil
 			if not a.replan then a.want = true end
 			return
@@ -873,97 +870,29 @@ local function plan(a, height, reason)
 	go(nil)
 end
 
-local function sample(v) return math.floor(v / WC.Travel.SAMPLE) end
--- The directed drop crosses one row or column of terrain samples, not whole cells.
-falling = function(p, q, cx, cy)
-	local px, py, qx, qy = sample(p.x), sample(p.y), sample(q.x), sample(q.y)
-	return (cx == px and cx == qx and (cy - py) * (cy - qy) <= 0) or (cy == py and cy == qy and (cx - px) * (cx - qx) <= 0)
-end
-
--- Intersection of a directed segment with the player's walk sample. Half-open
--- ownership at grid lines is the walking map's floor(), including negative yards.
-local function interval(v, d, at, size)
-	local low = math.floor(at/size)*size
-	if d == 0 then
-		if math.floor(v/size) == math.floor(at/size) then return 0, 1 end
-		return 1, 0
+local STALE = 8 -- yards from where the last point was taken that it is held off the corridor
+-- The needle's point on a way, from world point x, y on place at (locate's): the first corner of the funnel along the
+-- walk's corridor from there (Travel's T.Steer), the yards along it to the walk's end, the yards of those swum, the
+-- path index the corner leads on from (the corner's own when it is one of the path's, else its stretch's end's less
+-- one) and the corridor's cell; nil off the corridor
+-- (asked again from the same place, the answer kept: a frame with nothing changed makes nothing)
+target = function(w, x, y, at)
+	if not (w.walk and at) then return end
+	local t = w.target
+	if t and t.x == x and t.y == y and t.at == at and t.ci == w.ci and t.walk == w.walk then return t[1], t[2], t[3], t[4], t[5], t[6] end
+	local cx, cy, yards, swum, k, ci = WC.Travel.Steer(w.walk, at, x, y, w.ci)
+	if not cx then return end
+	local mk = k - 1
+	for i = k, 1, -1 do
+		local q = w.path[i]
+		if q.x == cx and q.y == cy then mk = i break end
+		if q.drop then break end
 	end
-	local a,b = (low-v)/d, (low+size-v)/d
-	return math.min(a,b), math.max(a,b)
-end
-local function crossing(ax, ay, bx, by, x, y)
-	local size = WC.Travel.SAMPLE
-	local x0,x1 = interval(ax,bx-ax,x,size)
-	local y0,y1 = interval(ay,by-ay,y,size)
-	local last = math.min(1,x1,y1)
-	if math.max(0,x0,y0) < last then return last end
-end
-
--- A look proves a walk to a point ON the route. A later pose may use the
--- same join only when the terrain's visibility field proves its own straight
--- walk there. Never steer at the place a previous ray left the current sample.
-local function exact(w,x,y,o,rx,ry)
-	if not w.x then return end
-	if x==w.ax and y==w.ay and (not w.originO or o==w.originO) then return w.x,w.y,w.hx,w.hy,w.left,"origin" end
-	local dx,dy=w.x-w.ax,w.y-w.ay
-	if (w.x-x)*dx+(w.y-y)*dy<=0 then return end
-	if w.field then
-		local tx,ty,hx,hy=w.field(x,y,o)
-		if tx then return tx,ty,hx,hy,w.left+math.sqrt((hx-w.hx)^2+(hy-w.hy)^2),"field" end
-	end
-	local p=w.path[w.k]
-	if p and p.drop and w.path[w.k-1] and falling(w.path[w.k-1],p,sample(rx or x),sample(ry or y)) then
-		return w.x,w.y,w.hx,w.hy,w.left,"drop"
-	end
-	if (not w.guides or w.originO and o==w.originO and sample(w.ax)==sample(x) and sample(w.ay)==sample(y)) and crossing(w.ax,w.ay,w.x,w.y,x,y) and
-		(x-w.ax)*dy==(y-w.ay)*dx then return w.x,w.y,w.hx,w.hy,w.left,"exact" end
-end
-
--- A compiled leg is a live position-to-turn function, not a previously
--- published vector. Drops separate corridors even when their XY overlap.
-local function onWalk(w,x,y,o)
-	local tx,ty,hx,hy
-	if not w.guides then return end
-	local k=w.k
-	local first=k
-	while first>1 and not w.path[first].drop do first=first-1 end
-	-- A later leg is admissible even past a drop ONLY if a wholly walkable
-	-- ray on the current sheet rejoins it. This never guesses a landing.
-	local last=#w.path
-	for j=last-1,first,-1 do
-		local g=w.guides[j]
-		if g then
-			local p,q=w.path[j],w.path[j+1]
-			if (q.x-x)*(q.x-p.x)+(q.y-y)*(q.y-p.y)>0 then
-				tx,ty,hx,hy=g(x,y,o)
-				if tx then return tx,ty,hx,hy,distance(hx,hy,q)+w.rest[j+1],j end
-			end
-		end
-	end
-end
-
-target = function(w,x,y,o,feet)
-	if unmapped(w,feet) then return end
-	local rx,ry = x,y
-	if feet and feet.sx then x, y = feet.sx, feet.sy end
-	if o or not w.ambiguous then
-		local tx,ty,hx,hy,left,proof=exact(w,x,y,o,rx,ry)
-		-- (an origin the looker moved without publishing proves nothing: the guide competes there)
-		if tx and x==w.ax and y==w.ay and not w.moved then return tx,ty,hx,hy,left,w.k,proof end
-		local nx,ny,jx,jy,rest,j=onWalk(w,x,y,o)
-		if nx and (not tx or rest + 0.5 < left) then return nx,ny,jx,jy,rest,j,"onWalk" end
-		if tx then return tx,ty,hx,hy,left,w.k,proof end
-	end
-	if feet and WC.Travel and WC.Travel.NearJoin then
-		for j = w.k, math.min(w.k + 1, #w.path - 1) do
-			local p, q = w.path[j], w.path[j + 1]
-			if q.drop then break end
-			if (q.x - x) * (q.x - p.x) + (q.y - y) * (q.y - p.y) > 0
-				and WC.Travel.NearJoin(feet, w.c, x, y, q) then
-				return q.x, q.y, q.x, q.y, w.rest[j + 1], j, "nearJoin"
-			end
-		end
-	end
+	t = t or {}
+	w.target = t
+	t.x, t.y, t.at, t.ci, t.walk = x, y, at, w.ci, w.walk
+	t[1], t[2], t[3], t[4], t[5], t[6] = cx, cy, yards + w.rest[k], (swum and yards or 0) + w.water[k], mk, ci
+	return cx, cy, t[3], t[4], mk, ci
 end
 
 -- The painter coalesces changes to the current walk. A yielded suffix belongs to
@@ -983,9 +912,9 @@ local function detach(line, off)
 end
 local function paint(a, way, k, hx, hy)
 	k,hx,hy=k or way.k,hx or way.hx,hy or way.hy
-	-- The line's head steps back along the walk only when that lasts. A look's far join and the visibility
-	-- field's nearer one are both proven; painting each as it came made the first segment jump 160-430 yd every
-	-- other frame (live clips 331, 333, 334, 2026-12-08). Upvalues only: a held frame makes nothing.
+	-- The line's head steps back along the walk only when that lasts (two heads painted as they came made the first
+	-- segment jump 160-430 yd every other frame: live clips 331, 333, 334, 2026-12-08). Upvalues only: a held frame
+	-- makes nothing.
 	local hl = headLeft(way, k, hx, hy)
 	if hl and paintedWay == way and paintedLeft and way.drawn and hl > paintedLeft + 1 then
 		backAt = backAt or navClock
@@ -1020,7 +949,7 @@ local function paint(a, way, k, hx, hy)
 				for _,l in ipairs(way.later) do pace(); lines[#lines+1] = l end
 				if k == way.mapK then
 					local x,y,_,c = UnitPosition("player")
-					if not known(x,y,c) or c ~= way.c or not target(way,x,y,foot(a,c,x,y),a.foot) then
+					if not known(x,y,c) or c ~= way.c or not target(way,x,y,locate(a,c,x,y)) then
 						way.mapK = nil
 						return
 					end
@@ -1035,77 +964,9 @@ local function paint(a, way, k, hx, hy)
 	end
 end
 
--- Look forward along visible legs and back around a corner when needed. A drop is followed
--- from its top to its landing. Return the needle, yards and swimming yards for this position.
-local function along(way, here, more, pace, dst, joined)
-	local T, path, k = WC.Travel, way.path, math.max(way.k,joined or way.k)
-	if not path[k] then return end
-	local cx, cy = sample(here.x), sample(here.y)
-	-- If the player passed the ray's turn, try the furthest subsequent leg
-	-- that actually traverses their sample. This selects a question for the
-	-- surface-aware solver; XY coincidence never authorizes a steering target.
-	-- Never project across a drop (including one currently in progress).
-	if not path[k].drop and not target(way,here.x,here.y,here.o) then
-		local j = k
-		while path[j+1] and not path[j+1].drop do
-			local p,q = path[j],path[j+1]
-			if crossing(p.x,p.y,q.x,q.y,here.x,here.y) then k=j end
-			j=j+1
-			pace()
-		end
-	end
-	local back,missed,dropping,hopped
-	while true do
-		local p, q = path[k], path[k + 1]
-		local f, vx, vy, water
-		if not q or q.drop then
-			local seen, wet = T.Sight(here, p, more)
-			f, water = seen and 0 or seen, wet
-			if seen and q and cx == sample(p.x) and cy == sample(p.y) then f,back,dropping = 1,false,true end
-		else
-			f, vx, vy, water = T.Furthest(here, p, q, more)
-		end
-		if f == nil then
-			coroutine.yield()
-		elseif f == false and p.drop and (dropping or way.k == k) and falling(path[k - 1], p, cx, cy) then
-			if dst then dst.n=nil end
-			return k, p.x, p.y, p.x, p.y, way.rest[k], way.water[k]
-		elseif f == false then
-			if p.drop or vx == "nowhere" or water == "nowhere" then return end
-			if not back and q and not q.drop then
-				missed = missed or k
-				k = k+1
-			elseif not back and q and q.drop and here.o and not hopped then
-				-- The top of a drop is out of reach, but they may already stand below it (came down
-				-- another way). The leg after the landing is tried once: Furthest proves a wholly
-				-- walkable ray from their own floor to it, so no landing is guessed.
-				hopped, missed = true, nil
-				k = k+1
-			else
-				k,back = (missed or k)-1,true
-				missed = nil
-				if k < 1 then return end
-			end
-		elseif f < 1 or back or (q and not q.drop and distance(here.x, here.y, q) > 400) then
-			local hx, hy, rest, wet = p.x, p.y, way.rest[k], way.water[k]
-			if q and not q.drop then
-				if f == 1 then hx, hy = q.x, q.y
-				else hx, hy = p.x + (q.x - p.x) * f, p.y + (q.y - p.y) * f end
-				rest, wet = distance(hx, hy, q) + way.rest[k + 1], way.water[k + 1]
-			end
-			-- A fully visible endpoint is the next leg's start in either search direction.
-			if dst and T.JoinProof then T.JoinProof(dst,not q or q.drop) end
-			if f == 1 then k = k+1 end
-			return k, vx or hx, vy or hy, hx, hy, rest, (water or 0) + wet
-		else
-			k = k + 1
-		end
-		pace()
-	end
-end
-
-local function cost(way, x,y,hx,hy,rest,wet,run,swim,now,pace)
-	local seconds = (math.sqrt((x-hx)^2+(y-hy)^2)+rest-wet)/run + wet/swim
+-- the seconds left of a way from where its needle's yards left and swum are said
+local function cost(way,left,wet,run,swim,now,pace)
+	local seconds = (left-wet)/run + wet/swim
 	for i = way.walks + 1, #way.legs do
 		pace()
 		local l = way.legs[i]
@@ -1118,85 +979,26 @@ end
 
 local function sailing(a,way,n,w,run,swim)
 	if not way.dock or not known(run,swim) or run<=0 or swim<=0 then return end
-	local left = math.sqrt((n-way.hx)^2+(w-way.hy)^2)+way.left
 	local at = WC.Travel.RideArrival(way.dock,way.port,GetServerTime()+
-		(left-way.wet+way.dry)/run+(way.wet+way.swim)/swim+way.fixed)
+		(way.left-way.wet+way.dry)/run+(way.wet+way.swim)/swim+way.fixed)
 	if at ~= way.arrival then way.arrival,a.challenge = at,true end
 end
 
--- Install one validated fix atomically; this is the only writer of the needle's
--- geometry. A better itinerary cannot blank the incumbent while it is evaluated.
-local function publish(a,way,here,n,w,k,tx,ty,hx,hy,rest,wet,field,dstO)
-	local x,y = here.x,here.y
-	local liveMatch
-	if n~=x or w~=y then
-		local dx,dy=tx-x,ty-y
-		if (tx-n)*dx+(ty-w)*dy<=0 then return end
-		if field and field(n,w,a.foot.o) then
-			-- certified by field
-		elseif way.guides and WC.Travel.ResidentSight and WC.Travel.ResidentSight(a.foot,way.c,n,w,tx,ty,dstO) then
-			liveMatch = true
-		elseif not ((not way.guides or here.o and here.o==a.foot.o and sample(x)==sample(n) and sample(y)==sample(w)) and
-			(n-x)*dy==(w-y)*dx and crossing(x,y,tx,ty,n,w)) then
-			return
-		end
-	end
-	if way.x then
-		-- Test for a departure only AFTER proving a rejoin. Crossing the
-		-- turn or landing a drop is progress, not a reason to shop for trips.
-		local p,q = way.path[k],way.path[k+1]
-		local prev = way.path[k-1]
-		if k ~= way.k or q and not q.drop and crossing(p.x,p.y,q.x,q.y,x,y)
-			or prev and not p.drop and crossing(prev.x,prev.y,p.x,p.y,x,y) then
-			way.away = false
-		elseif not way.away and (x~=way.hx or y~=way.hy)
-			and not crossing(way.ax,way.ay,way.hx,way.hy,x,y) then
-			local rx,ry = way.hx-way.ax, way.hy-way.ay
-			local r2 = rx*rx+ry*ry
-			local ss = WC.Travel.SAMPLE
-			if not (way.field and way.field(x,y,here.o))
-				or r2 == 0 or ((x-way.ax)*ry-(y-way.ay)*rx)^2 > r2*ss*ss then
-				way.away,a.challenge = true,true
-			end
-		end
-	end
-	if a.way ~= way then a.way,a.paint,a.guideJob,a.fieldJob = way,nil,nil,nil end
-	if WC.Rush then WC.Rush(false) end
-	a.hadWalk,a.retryWait=true,nil
-	way.field,way.o=field,a.foot.o
-	if liveMatch then
-		way.originO,way.ax,way.ay = a.foot.o,n,w
-	else
-		way.originO,way.ax,way.ay = here.o,x,y
-	end
-	if WC.Travel and WC.Travel.SAMPLE then way.steerX,way.steerY = sample(n),sample(w) end
-	way.k,way.x,way.y = k,tx,ty
-	way.heldX,way.heldY,way.heldHx,way.heldHy,way.heldLeft,way.heldK,way.heldAx,way.heldAy = tx,ty,hx,hy,rest,k,n,w
-	way.moved = nil
-	way.hx,way.hy,way.left,way.wet,way.z = hx,hy,rest,wet,here.z
-	if way.dock and n==x and w==y then
-		local _,run,_,swim = GetUnitSpeed("player")
-		sailing(a,way,n,w,run,swim)
-	end
-	local _,_,mhx,mhy,_,mk = target(way,n,w,way.o,a.foot)
-	paint(a,way,mk,mhx,mhy)
-	warmGuides(a,way)
-end
-
--- An initial mapped edge is usable, but not necessarily FINAL: the planner
--- can still be testing an untimed crossing to a closer endpoint.
-local function finishBearing(a,n,w,noGround)
+-- An initial mapped edge is usable, but not necessarily final: the planner can still be testing an untimed crossing
+-- to a closer endpoint. On the last leg, within EDGE yards of the mapped edge (past it, or still on the way), or off
+-- the mesh within twice that (four times past it), the bearing to the pin takes over.
+local EDGE = 2
+local function finishBearing(a,n,w)
 	local way = a.way
-	if not (way and way.bearing and way.x)
+	if not (way and way.bearing and way.hx)
 		or a.search or a.continue or a.pending then return end
 	local last = #way.path
 	if way.k < last - 1 then return end
 	local edge, pin = way.path[last], way.bearing
-	local ss = WC.Travel and WC.Travel.SAMPLE or 1
 	local dEdge = distance(n, w, edge)
 	local past = (n - edge.x) * (pin.x - edge.x) + (w - edge.y) * (pin.y - edge.y) >= 0
-	local near = way.k == last and dEdge <= 2 * ss and (past or target(way, n, w, way.o, a.foot))
-	local steppedOff = noGround and (dEdge <= 4 * ss or (past and dEdge <= 8 * ss))
+	local near = dEdge <= EDGE and (past or target(way, n, w, a.at))
+	local steppedOff = a.why == "nowhere" and (dEdge <= 2 * EDGE or (past and dEdge <= 4 * EDGE))
 	if near or steppedOff then
 		reset(a)
 		a.bearing = pin
@@ -1204,225 +1006,31 @@ local function finishBearing(a,n,w,noGround)
 	end
 end
 
--- A long walk's field is one chunk of it. Within RENEW yards of the chunk's end the next
--- chunk is asked for calmly, while this one still proves the ray the player stands on.
-local RENEW = 12
-local STALE = 8
-local function ending(w,x,y)
-	local ends = w.field and WC.Travel.CorridorEnd
-	local e = ends and ends[w.field]
-	return e and (x-e[1])^2 + (y-e[2])^2 <= RENEW*RENEW
-end
-
-local function certified(w,x,y,o)
-	if not w.guides then return false end
-	if w.field and w.x then
-		local dx,dy=w.x-w.ax,w.y-w.ay
-		if (w.x-x)*dx+(w.y-y)*dy>0 and w.field(x,y,o) then return true end
-	end
-	return onWalk(w,x,y,o)~=nil
-end
-
--- One immutable origin per look, taken when served, not when queued. A look may
--- yield. Its ray certificate is checked by every consumer against live position.
-steer = function(a, urgent)
-	if urgent == nil then urgent = true end
-	if a.looking then
-		if urgent and not a.lookingUrgent then
-			a.looking, a.looker, a.lookingUrgent = nil, nil, nil
-		else
-			return
-		end
-	end
-	a.here.c = nil -- queued; the origin is read only on service
-	a.lookingUrgent = urgent
-	if a.looker then
-		a.looking = a.looker
-		WC.Background(a.looker, nil, urgent)
-		return
-	end
-	a.looker = background(a, "looking", function(more,pace)
-		local way, here = a.way, a.here
-		local x,y,_,c = UnitPosition("player")
-		if not known(x,y,c) or c ~= way.c then return end
-		here.x,here.y,here.c,here.z = x,y,c,(x==a.zx and y==a.zy) and a.z or nil
-		local dst=a.proof
-		dst.n=nil
-		here.o=foot(a,c,x,y)
-		x,y=stood(a,x,y)
-		here.x,here.y=x,y
-		if way.guides and not here.o and (a.foot.n or 0)>1 then return end
-		local _,_,_,_,prior,joined=onWalk(way,x,y,here.o)
-		local k,tx,ty,hx,hy,rest,wet = along(way,here,more,pace,dst,joined)
-		local sighted
-		if not k then
-			k,tx,ty,hx,hy,rest,wet = sightLookahead(way,here,more,pace)
-			if k then sighted = true end
-		end
-		local field
-		if k and dst.n then
-			-- A corridor to an earlier leg isn't a certificate for this
-			-- better join. Keep the better join across changing poses, too.
-			if not prior or rest<prior then
-				if way.field and k==way.k and math.abs(hx-way.hx)<=1e-2 and math.abs(hy-way.hy)<=1e-2 and not ending(way,x,y) and way.field(x,y,here.o) then
-					field=way.field
-					hx,hy,rest=way.hx,way.hy,way.left
-				else
-					local span=math.max(math.abs(dst.ix-sample(x)),math.abs(dst.iy-sample(y)))
-					if span<=96 or target(way,x,y,here.o) then
-						field=WC.Travel.Corridor(here,dst,more,coroutine.yield)
-					end
-				end
-			end
-		end
-		local n,w,_,cont = UnitPosition("player")
-		if not known(n,w,cont) or cont ~= c then return end
-		way.o=foot(a,c,n,w)
-		if unmapped(way,a.foot) then return end
-		n,w=stood(a,n,w)
-		if not k then
-			if target(way,n,w,way.o,a.foot) and (x~=n or y~=w or way.guides and way.o) then return end
-			-- SIGHT_HOLD hysteresis: suppress replan within 12 yd of last sighted position.
-			if way.sighted and way.sightX and ((n - way.sightX) ^ 2 + (w - way.sightY) ^ 2) <= SIGHT_HOLD * SIGHT_HOLD then return end
-			way.sighted = nil
-			if a.replan==way then return end
-			if IsFalling and IsFalling() then return end
-			local pk = way.k or 1
-			local p1, p2 = way.path and way.path[pk], way.path and way.path[math.min(pk + 1, #way.path)]
-			local nearLeg
-			if p1 and p2 then
-				local dx, dy = p2.x - p1.x, p2.y - p1.y
-				local len2 = dx * dx + dy * dy
-				local t = len2 > 0 and math.max(0, math.min(1, ((n - p1.x) * dx + (w - p1.y) * dy) / len2)) or 0
-				nearLeg = (n - p1.x - dx * t) ^ 2 + (w - p1.y - dy * t) ^ 2 <= 625
-			end
-			-- Standing on a snapped (steep) sample beside the leg: the look retries as they move; no plan.
-			if a.foot.sx and nearLeg then return end
-			if not way.x and way.startX and ((n - way.startX) ^ 2 + (w - way.startY) ^ 2) <= 400 then return end
-			local atStart=x==n and y==w and way.startX==n and way.startY==w and way.startO==here.o
-			-- A local miss asks for a replacement; it doesn't disprove the itinerary, and an
-			-- unproven candidate never takes its place: the shown way stays (and stays drawn)
-			-- until a plan answers. Only target() can put its needle back on screen.
-			if not atStart then
-				a.search,a.continue,a.compare,a.challenge,a.pending=nil,nil,nil,nil,nil
-				a.replan=way
-				a.paint,way.drawn,way.mapK,way.line=nil,nil,nil,nil
-				return
-			end
-			reset(a)
-			a.none = "no way"
-			return
-		end
-		if prior and rest >= prior and way.x and onWalk(way, n, w, way.o) then
-			way.ax, way.ay, way.moved = n, w, true
-			warmGuides(a, way)
-			return
-		end
-		local dstO = dst.n==1 and dst[1] or nil
-		if not field and dst.n and (not prior or rest<prior) and (n~=x or w~=y)
-			and not (way.guides and WC.Travel.ResidentSight and WC.Travel.ResidentSight(a.foot,way.c,n,w,tx,ty,dstO)) then
-			field = WC.Travel.Corridor(here,dst,more,coroutine.yield)
-			n,w,_,cont = UnitPosition("player")
-			if not known(n,w,cont) or cont ~= c then return end
-			way.o=foot(a,c,n,w)
-			if unmapped(way,a.foot) then return end
-			n,w=stood(a,n,w)
-		end
-		publish(a,way,here,n,w,k,tx,ty,hx,hy,rest,wet,field,dstO)
-		if sighted then
-			way.sighted, way.sightX, way.sightY = true, n, w
-			way.away, a.challenge = false, nil
-		else
-			way.sighted = nil
-		end
-		if not field and dst.n==1 and (not prior or rest<prior) and a.way==way and not a.fieldJob then
-			local fHere={x=x,y=y,c=c,o=here.o}
-			local fDst={u=dst.u,v=dst.v,ix=dst.ix,iy=dst.iy,dx=dst.dx,dy=dst.dy,n=1,dst[1]}
-			background(a,"fieldJob",function(fMore)
-				if a.way~=way then return end
-				local f=WC.Travel.Corridor(fHere,fDst,fMore,coroutine.yield)
-				if f and a.way==way and way.k==k and math.abs(way.hx-hx)<1 and math.abs(way.hy-hy)<1 then
-					way.field=f
-				end
-			end,false)
-		end
-	end, urgent, true)
-end
-
--- A comparison is ordinary work, and shares no mutable player position with
--- steering. It may replace the itinerary only with a currently validated first fix.
+-- A comparison is ordinary work, and shares no mutable player position with steering. A candidate replaces the
+-- shown way only from where the player stands now, on its corridor.
 local function compare(a,way,candidate)
-	background(a,"compare",function(more,pace)
-		for _=1,2 do
-			if a.pending ~= candidate or a.way ~= way then return end
-			local x,y,_,c = UnitPosition("player")
-			if not known(x,y,c) or not way.x then return end
-			if c ~= way.c then a.pending = nil; return end
-			local o = foot(a,c,x,y)
-			x,y = stood(a,x,y)
-			local _,_,ox,oy,left,wk = target(way,x,y,o,a.foot)
-			if not ox then return end
-			local water = (x==way.ax and y==way.ay or wk==way.k) and way.wet or (way.water[wk] or 0)
-			local here = {x=x,y=y,c=c,z=(x==a.zx and y==a.zy) and a.z or way.z,o=o}
-			local dst = {}
-			local k,tx,ty,hx,hy,rest,wet = along(candidate,here,more,pace,dst)
-			local _,run,_,swim = GetUnitSpeed("player")
-			if not known(run,swim) or run<=0 or swim<=0 then return end
-			local now = GetServerTime()
-			local wins
-			if k then
-				local gap, oldgap = candidate.gap or 0, way.gap or 0
-				if gap ~= oldgap then wins = gap < oldgap
-				elseif candidate.untimed ~= way.untimed then wins = not candidate.untimed
-				else
-					local old = cost(way,x,y,ox,oy,left,water,run,swim,now,pace)
-					wins = cost(candidate,x,y,hx,hy,rest,wet,run,swim,now,pace) + 0.2 < old
-				end
-			end
-			local field
-			if wins and k and dst.n==1 and WC.Travel.Corridor then
-				field = WC.Travel.Corridor(here,dst,more,coroutine.yield)
-			end
-			local n,w,_,cont = UnitPosition("player")
-			local _,r,_,s = GetUnitSpeed("player")
-			if a.pending ~= candidate or a.way ~= way then return end
-			if not known(n,w,cont,r,s) then return end
-			if cont~=c or r~=run or s~=swim or (way.dock or candidate.dock) and GetServerTime()~=now then
-				a.pending = nil
-				return
-			end
-			if not wins then
-				a.pending = nil
-				return
-			end
-			local fo = foot(a,c,n,w)
-			n,w = stood(a,n,w)
-			local moved = n~=x or w~=y
-			local dstO = dst.n==1 and dst[1] or nil
-			if moved and field and field(n,w,fo) then
-				local _,_,cox,coy,cleft,cwk = target(way,n,w,fo,a.foot)
-				if cox then
-					local _,_,chx,chy = field(n,w,fo)
-					local cwater = (n==way.ax and w==way.ay or cwk==way.k) and way.wet or (way.water[cwk] or 0)
-					local gap, oldgap = candidate.gap or 0, way.gap or 0
-					if gap == oldgap and candidate.untimed == way.untimed then
-						local old = cost(way,n,w,cox,coy,cleft,cwater,r,s,now,pace)
-						local candLeft = rest + math.sqrt((chx-hx)^2+(chy-hy)^2)
-						wins = cost(candidate,n,w,chx,chy,candLeft,wet,r,s,now,pace) + 0.2 < old
-					end
-				end
-				a.pending = nil
-				if wins then
-					publish(a,candidate,here,n,w,k,tx,ty,hx,hy,rest,wet,field,dstO)
-				end
-				return
-			elseif not moved or (candidate.guides and WC.Travel.ResidentSight and WC.Travel.ResidentSight(a.foot,candidate.c,n,w,tx,ty,dstO)) then
-				a.pending = nil
-				publish(a,candidate,here,n,w,k,tx,ty,hx,hy,rest,wet,field,dstO)
-				return
-			end
+	background(a,"compare",function(_,pace)
+		if a.pending ~= candidate or a.way ~= way then return end
+		local x,y,_,c = UnitPosition("player")
+		if not known(x,y,c) then return end
+		if c ~= way.c then a.pending = nil return end
+		local at = locate(a,c,x,y)
+		local _,_,left,water = target(way,x,y,at)
+		local hx,_,rest,wet = target(candidate,x,y,at)
+		local _,run,_,swim = GetUnitSpeed("player")
+		if not known(run,swim) or run<=0 or swim<=0 then return end
+		local now = GetServerTime()
+		local wins
+		if hx then
+			local gap, oldgap = candidate.gap or 0, way.gap or 0
+			if gap ~= oldgap then wins = gap < oldgap
+			elseif candidate.untimed ~= way.untimed then wins = not candidate.untimed
+			elseif not left then wins = true
+			else wins = cost(candidate,rest,wet,run,swim,now,pace) + 0.2 < cost(way,left,water,run,swim,now,pace) end
 		end
-		if a.pending == candidate then a.pending = nil end
+		if a.pending ~= candidate or a.way ~= way then return end
+		a.pending = nil
+		if wins then show(a, candidate) end
 	end)
 end
 
@@ -1432,14 +1040,14 @@ was = {}
 -- Neither loading nor movement identifies a vessel. Keep the conditional landing
 -- instruction until the next plan answers; never infer boarding from a clock.
 local function carriedAway()
-	aim.foot.c,aim.foot.o,aim.foot.pin,aim.foot.pin2,aim.z,aim.floorQuery,aim.floorWait=nil,nil,nil,nil,nil,nil,nil
+	aim.at,aim.z,aim.floorQuery,aim.floorWait=nil,nil,nil,nil
 	discarded(aim, loading and "loading" or "carried or position lost")
 	if aim.way then aim.crossing = aim.way.crossing end
 	if aim.way or aim.bearing or aim.search or aim.pending then reset(aim) end
 end
 -- First-direction latency stops at display. Keep only eight recent runs of
 -- missing steering, with the start pose and path segment for replay.
-local function missing(g,way,x,y,c,why,looking,frame)
+local function missing(g,way,x,y,c,why,frame)
 	local e = g.runs[g.index]
 	if not e or e.last ~= frame-1 or e.why ~= why then
 		local k = way.k
@@ -1447,13 +1055,48 @@ local function missing(g,way,x,y,c,why,looking,frame)
 		g.count = g.count+1
 		g.index = (g.index%8)+1
 		e = g.runs[g.index]
-		e.first,e.why,e.x,e.y,e.c,e.floor,e.k=frame,why,x,y,c,way.o,k
+		e.first,e.why,e.x,e.y,e.c,e.floor,e.k=frame,why,x,y,c,aim.at and aim.at.p or false,k
 		e.px,e.py,e.qx,e.qy=p and p.x,p and p.y,q and q.x,q and q.y
-		e.drop,e.looking=q and q.drop,not not looking
+		e.drop=q and q.drop
 	end
 	e.last,e.endX,e.endY=frame,x,y
 	g.blank=g.blank+1
 end
+-- A plan's trace as words (WC.Perf.TraceText("plan", n); tools/perf.py plans): the aim and its outcome, the wait by
+-- phase, the slices the plan got, then each plan begun: its request, its stages and reads, its walks
+WC.Perf.Describe("plan", function(t)
+	local out = {}
+	local function add(...) out[#out + 1] = (select("#", ...) > 1 and string.format(...) or ...) end
+	add("%s %s: %s in %.2f s, %d frames (worst gap %.0f ms), %d plan(s)", date("%H:%M:%S", t.when or 0), tostring(t.destination),
+		tostring(t.result), t.seconds or 0, t.frames or 0, (t.maxGap or 0) * 1000, t.attempts or 0)
+	local phases = {}
+	for k, v in pairs(t.wall or {}) do if v >= 0.005 then phases[#phases + 1] = ("%s %.2f"):format(k, v) end end
+	table.sort(phases)
+	add("  wait (s): %s", table.concat(phases, ", "))
+	local f = t.share
+	if f and f.frames > 0 then
+		add("  slices: %d frames ran the plan, %.0f ms of it in %.0f ms of slices (%.2f ms a frame; %.0f ms of them before its turn), %d past the slice; worst %.1f ms (%s)",
+			f.frames, f.ms, f.slice, f.ms / f.frames, f.before, f.over, f.worst, f.what or "?")
+	end
+	for i, e in ipairs(t.starts or {}) do
+		local p = e.plan or {}
+		local to = e.to or {}
+		add("  plan %d (%s): from c%s %.1f, %.1f%s to c%s %.1f, %.1f; run %.2f swim %.2f; %s, %d masters known, %d jumps",
+			i, tostring(e.reason or "first"), tostring(e.c), e.x or 0, e.y or 0, e.z and (" z %.1f"):format(e.z) or "", tostring(to.c), to.x or 0,
+			to.y or 0, e.run or 0, e.swim or 0, tostring(e.side), e.known and #e.known or 0, e.jumps and #e.jumps or 0)
+		local st, parts = p.stages or {}, {}
+		for _, k in ipairs({ "bound", "approach", "walks", "settle" }) do
+			if st[k] then parts[#parts + 1] = ("%s %.0f"):format(k, st[k]) end
+		end
+		add("    ms: %s; reads: %d loads %.0f ms, %d inflates %.0f ms, decoding %.0f ms; %d pass(es)", table.concat(parts, ", "),
+			p.loads or 0, p.loadMs or 0, p.inflates or 0, p.inflateMs or 0, p.decodeMs or 0, p.passes or 0)
+		for _, w in ipairs(p.walks or {}) do
+			add("    walk %s > %s %d yd: %.0f ms, %d slices, %s expanded, %s%s", w.from, w.to, w.yards or 0, w.cpu or 0, w.slices or 0,
+				tostring(w.expanded or "-"), w.seconds and ("%.1f s"):format(w.seconds) or ("no way: " .. tostring(w.reason)), w.kept and " (kept)" or "")
+		end
+	end
+	return table.concat(out, "\n")
+end)
 local function timed(result)
 	local t = aim and aim.trace
 	if not t then return end
@@ -1465,11 +1108,12 @@ local function timed(result)
 		t.steering={ frames=0, blank=0, count=0, index=0, runs={} }
 		for i=1,8 do
 			t.steering.runs[i]={first=false,why=false,x=false,y=false,c=false,floor=false,k=false,
-				px=false,py=false,qx=false,qy=false,drop=false,looking=false,last=false,endX=false,endY=false}
+				px=false,py=false,qx=false,qy=false,drop=false,last=false,endX=false,endY=false}
 		end
 		aim.steering=t.steering
 	end
-	WowCompanionNavTiming, aim.trace = t, nil
+	WC.Perf.Trace("plan", t)
+	aim.trace = nil
 	if result == "first direction" and WC.StartupMark then WC.StartupMark("Route direction displayed", seconds) end
 	WC.Say(("Route: %s - %s in %.1f s"):format(label:GetText(), result, seconds))
 end
@@ -1505,6 +1149,7 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 	if moved and (north~=aim.zx or west~=aim.zy) then aim.z=nil end
 	if carried and not now then aim.want = true end
 	carried = now
+	if moved and not now then aim.moved = aim.moved + math.sqrt((north - was.north) ^ 2 + (west - was.west) ^ 2) end
 	was.cont, was.north, was.west, was.speed = here and cont or nil, north, west, speedKnown and speed or nil
 	-- carried (a taxi, a boat, a lift, a loading screen), the way from where the player stood is gone
 	-- (planned again when they stop being carried)
@@ -1519,7 +1164,7 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 			if not t.resume then t.resume = t.phase end
 			phase(aim, gate)
 		elseif t.resume then
-			if not aim.search and not aim.looking and aim.pending == nil then t.resume = "awaiting plan" end
+			if not aim.search and aim.pending == nil then t.resume = "awaiting plan" end
 			phase(aim, t.resume); t.resume = nil
 		end
 	end
@@ -1531,83 +1176,46 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 	frame:SetAlpha(1)
 	local canRoute = not now and not InCombatLockdown() and known(run,swim) and run>0 and swim>0
 	local waiting = aim.none and WC.Travel and aim.none == WC.Travel.NO_FOOTING
-	if not now and WC.Travel and WC.Travel.Foot then
-		local o=foot(aim,cont,north,west)
-		if aim.way then
-			aim.way.o,aim.way.ambiguous=o,not o and (aim.foot.n or 0)>1
-		end
-		if (aim.way or waiting) and not o and (aim.foot.n or 0)>1 then
-			if canRoute then
-				resolveFloor(aim,cont)
-				if aim.way and aim.foot.o then aim.way.o,aim.way.ambiguous=aim.foot.o,false end
-			end
+	if not now then
+		locate(aim,cont,north,west)
+		if canRoute and aim.why == "unread" and not aim.footing then footing(aim) end
+		if (aim.way or waiting) and aim.why == "floors" then
+			if canRoute then resolveFloor(aim,cont) end
 		else aim.floorQuery,aim.floorWait=nil,nil end
 	end
-	local noGround=unmapped(aim.way,aim.foot)
-	if canRoute then finishBearing(aim,north,west,noGround) end
-	canRoute=canRoute and not noGround
+	if canRoute then finishBearing(aim,north,west) end
 	if canRoute and not aim.bearing then
 		local a,way = aim,aim.way
-		local sn,sw = stood(a,north,west)
-		local changed = way and (way.ax ~= sn or way.ay ~= sw)
-		if way and speedKnown and speed==0 then way.away=false end
-
-		local cert = way and certified(way,sn,sw,way.o)
-		if way and changed and not way.ambiguous then
-			local nearHit = way.hx and ((north - way.hx)^2 + (west - way.hy)^2) <= 4
-			if not cert or nearHit then
-				-- A suspended look that began on the old ray need not finish after
-				-- leaving that ray. The replacement starts outside it, so continuous
-				-- movement cannot restart the replacement at each new coordinate.
-				local origin = a.here
-				if not cert and a.looking and origin.c and target(way,origin.x,origin.y,origin.o) and not target(way,sn,sw,way.o) then
-					a.looking,a.looker,a.lookingUrgent = nil,nil,nil
-				end
-				steer(a, true)
-			elseif (way.k < #way.path or ending(way,sn,sw)) and ((sn - way.ax)^2 + (sw - way.ay)^2) >= 0.1225 then
-				steer(a, false)
-			end
+		-- on the mesh and off the corridor of the way's first walk (not falling: a drop leaves the mesh under the player):
+		-- planned again. A way that begins with a jump is followed from anywhere, so moving never leaves it; it is
+		-- compared again (planned from here) once the player has moved, and waited where its rival holds a timed ride,
+		-- as far as could let its rival gain the seconds it was behind
+		if way and way.walks > 0 and a.at and not a.replan and not IsFalling() and not target(way,north,west,a.at) then
+			a.search,a.continue,a.compare,a.challenge,a.pending=nil,nil,nil,nil,nil
+			a.replan=way
 		end
-		if way and way.x and (not changed or cert) then sailing(a,way,north,west,run,swim) end
+		local legs = way and way.legs
+		if way and way.walks == 0 and legs.rival and not (a.search or a.continue)
+			and (a.moved - way.moved) / run + (legs.rivalTimed and navClock - way.clock or 0) >= legs.rival - legs.seconds then
+			a.challenge = true
+		end
+		if way and way.hx then sailing(a,way,north,west,run,swim) end
 		if a.pending and (a.want or a.replan or a.run~=run or a.swim~=swim or not way) then a.pending = nil end
-		if a.pending and not a.compare and way and way.x then compare(a,way,a.pending) end
+		if a.pending and not a.compare and way and way.hx then compare(a,way,a.pending) end
 		if not (a.search or a.continue or a.pending or a.compare) then
 			local reason
 			if a.want then reason="request"
 			elseif a.replan then reason="lost route"
 			elseif a.challenge then reason="compare trips"
 			elseif waiting then
-				if a.foot.o then a.footTry=nil; reason="mapped footing"
-				elseif not a.foot.c then
-					-- Unread is not unsupported. Load only the tile under the player on service,
-					-- at most once per cell so an unavailable walk part never spins per frame.
-					local tryKey = ("%d:%d:%d"):format(cont, math.floor(north / 32), math.floor(west / 32))
-					if a.footTry ~= tryKey then
-						a.footTry = tryKey
-						background(a,"search",function()
-							local hold = {}
-							for _ = 1, 10 do
-								local x,y,_,c=UnitPosition("player")
-								if not (known(x,y,c) and c==cont) then return end
-								local d = WC.Travel and WC.Travel.WalkMaps and WC.Travel.WalkMaps(c)
-								if d == nil then return end
-								if d ~= true then
-									foot(a,c,x,y,hold)
-									if a.foot.c then return end
-								end
-								coroutine.yield()
-							end
-						end,true)
-					end
-				end
+				if a.at then reason="mapped footing" end
 			elseif a.run~=run or a.swim~=swim then reason="speed"
-			elseif not way and a.none and a.x and WC.Travel and WC.Travel.SAMPLE and
-				(sample(north)~=sample(a.x) or sample(west)~=sample(a.y)) and (stopped or not a.retryWait) then
+			elseif not way and a.none and a.x and (north~=a.x or west~=a.y) and (stopped or not a.retryWait) then
 				reason="position"
 				if not stopped then a.retryWait = 1 end
 			end
 			if reason then
-				local height = a.want or a.replan and not a.foot.o
+				local height = a.want or a.replan and a.why == "floors"
 				a.want,a.challenge = nil,nil
 				plan(a,height,reason)
 			end
@@ -1621,10 +1229,7 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 	end
 	if aim.way or aim.none then aim.crossing = nil end
 	local none = aim.none
-	if waiting and none then
-		if not aim.foot.c or aim.foot.o then none=nil
-		elseif aim.foot.n>1 then none="Need your floor" end
-	end
+	if waiting and none then none = not aim.at and aim.why ~= "unread" and footWords(aim.why) or nil end
 	local facing = GetPlayerFacing()
 	local to = aim.way
 	local hx,hy,left,mapK,fallback,kind
@@ -1638,65 +1243,33 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 			return
 		end
 		c = to.c
-		if here and cont == c and InCombatLockdown() and to.path and #to.path >= 2 then
-			-- No look runs in a fight. With walking maps a corner counts as passed only on proof from where
-			-- they stand: a walkable ray to it on its floor and, unless they stand on it, one to the leg after it.
-			local see = WC.Travel and WC.Travel.ResidentSight
-			local sx, sy = north, west
-			if see then sx, sy = stood(aim, north, west) end
-			while to.k < #to.path - 1 do
-				local q = to.path[to.k + 1]
-				if not q or q.drop or (north - q.x) ^ 2 + (west - q.y) ^ 2 > 225 then break end
-				if see then
-					if not see(aim.foot, c, sx, sy, q.x, q.y, q.o, 16) then break end
-					if true then
-						local r = to.path[to.k + 2]
-						local dx, dy = r.x - q.x, r.y - q.y
-						local len = math.sqrt(dx * dx + dy * dy)
-						local f = len > 30 and 30 / len or 1
-						if r.drop or not see(aim.foot, c, sx, sy, q.x + dx * f, q.y + dy * f, f == 1 and r.o or nil, 48) then break end
-					end
-				end
-				to.k = to.k + 1
-			end
-		end
-		if here and cont == c then n,w,hx,hy,left,mapK,kind = target(to,north,west,to.o,aim.foot) else n = nil end
+		local wet, ci
+		n, w = nil, nil
+		if here and cont == c then hx,hy,left,wet,mapK,ci = target(to,north,west,aim.at) end
 		fallback = false
-		if n then
-			to.heldX,to.heldY,to.heldHx,to.heldHy,to.heldLeft,to.heldK = n,w,hx,hy,left,to.k
-			to.heldAx,to.heldAy = stood(aim,north,west)
-		elseif here and cont == c and not noGround and not to.ambiguous and to.x and to.heldX and to.heldK == to.k and not InCombatLockdown() then
-			-- Proof lapsed (off the proven ray with no field, or the standing place moved). Until the look
-			-- answers, the last proven target holds while they stand within STALE yards of where it was
-			-- proven and it is still ahead of them; never a corner beyond it.
-			local sn, sw = stood(aim, north, west)
-			local tx, ty = to.heldX - sn, to.heldY - sw
-			if (sn - to.heldAx) ^ 2 + (sw - to.heldAy) ^ 2 <= STALE * STALE and tx * tx + ty * ty > 9
-				and (to.heldX - to.heldAx) * tx + (to.heldY - to.heldAy) * ty > 0 then
+		if hx then
+			n,w,kind = hx,hy,"corridor"
+			to.ci,to.k,to.hx,to.hy,to.left,to.wet = ci,mapK,hx,hy,left,wet
+			to.heldX,to.heldY,to.heldAx,to.heldAy,to.heldK = hx,hy,north,west,mapK
+		elseif here and cont == c and to.heldX and not InCombatLockdown() and (north - to.heldAx) ^ 2 + (west - to.heldAy) ^ 2 <= STALE * STALE then
+			-- off the corridor (falling, a step off the mesh, a polygon the way does not cross: planned again, out of a
+			-- fight), the last point held while they stand within STALE yards of where it was taken and it is still ahead
+			local tx, ty = to.heldX - north, to.heldY - west
+			if tx * tx + ty * ty > 9 and (to.heldX - to.heldAx) * tx + (to.heldY - to.heldAy) * ty > 0 then
 				fallback, kind = true, "held"
-				n, w, hx, hy, left, mapK = to.heldX, to.heldY, to.heldHx, to.heldHy, to.heldLeft, nil
-			end
-		end
-		if not n and here and cont == c and not noGround and not to.ambiguous and to.rest and to.path and #to.path > 0 then
-			local qi = math.min((to.k or 1) + 1, #to.path)
-			local q = to.path[qi]
-			if q and to.x and q.x == to.x and q.y == to.y and qi < #to.path then
-				qi = qi + 1
-				q = to.path[qi]
-			end
-			if q then
-				fallback, kind = to.x ~= nil, "corner"
-				n, w, hx, hy, left, mapK = q.x, q.y, q.x, q.y, to.rest[qi] or 0, not to.x and math.max(1, qi - 1) or nil
+				n, w, hx, hy, left, mapK = to.heldX, to.heldY, to.heldX, to.heldY, to.left, to.heldK
 			end
 		end
 		if not n then
 			if to.line and to.line.from then to.line.from = false end
-			needle.Rest(here and cont==c)
 			crown:SetAlpha(0)
-			local why = noGround and WC.Travel.NO_FOOTING or to.ambiguous and "Need your floor" or "Finding direction..."
-			if here and aim.steering then missing(aim.steering,to,north,west,cont,why,aim.looking,aim.steering.frames) end
-			-- the looks are background work, which never runs in a fight: nothing finds a direction until it ends
-			say(why == "Finding direction..." and InCombatLockdown() and "Waiting for combat..." or why)
+			local why = footWords(aim.why)
+			if here and aim.steering then missing(aim.steering,to,north,west,cont,why,aim.steering.frames) end
+			needle.Rest(here and cont==c)
+			-- off the corridor while a job answers (a plan from here, the ground under the player read): the way stays
+			-- shown until a new one replaces it, its words kept (a fight holds the job), the needle at rest on it
+			if why == "Finding direction..." and here and cont == c then sayYards(to.left or to.rest[1], to.text)
+			else say(why) end
 			return
 		end
 	elseif aim.bearing then c,n,w,kind=aim.bearing.c,aim.bearing.x,aim.bearing.y,"bearing"
@@ -1715,17 +1288,11 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 		return
 	end
 	local dn, dw = n - north, w - west
-	if to then
-		-- The target was proven from where they stand on the walk map (the snapped foot when the map puts them off its
-		-- cells): the hand points from there, or a point a yard off is at any angle from the raw place, even behind.
-		local sn, sw = stood(aim, north, west)
-		if (sn ~= north or sw ~= west) and (n ~= sn or w ~= sw) then dn, dw = n - sn, w - sw end
-	end
 	local yards
 	if to then
 		if to.line then detach(to.line, fallback) end
 		if not fallback and (to.mapK~=mapK or to.mapX~=hx or to.mapY~=hy or (to.drawn~=mapK and not aim.paint)) then paint(aim,to,mapK,hx,hy) end
-		yards = math.sqrt((hx-north)^2+(hy-west)^2)+left
+		yards = left
 	else
 		yards = math.sqrt(dn * dn + dw * dw)
 	end
@@ -1745,11 +1312,7 @@ function WC.Arrow.At()
 	if aim.way then
 		local n,w,_,c = UnitPosition("player")
 		if known(n,w,c) and c == aim.way.c then
-			if WC.Travel.Foot then
-				aim.way.o=foot(aim,c,n,w)
-				aim.way.ambiguous=not aim.way.o and (aim.foot.n or 0)>1
-			end
-			local x,y = target(aim.way,n,w,aim.way.o,aim.foot)
+			local x,y = target(aim.way,n,w,locate(aim,c,n,w))
 			if x then return c,x,y end
 		end
 		return nil
@@ -1836,18 +1399,18 @@ function WC.Arrow.Observation()
 	if not a then return end
 	local id,mode,hand=WC.Arrow.Display()
 	local facing=GetPlayerFacing()
-	local w,f,g=a.way,a.foot,a.steering
-	local valid=not carried and f.c and f.c==was.cont
+	local w,at,g=a.way,a.at,a.steering
+	local valid=not carried and at and at.c==was.cont
 	local issue
 	if not carried then
 		if a.none and not w and not a.bearing then issue=a.none
-		elseif w and not hand and (shown=="Finding direction..." or shown=="Need your floor" or WC.Travel and shown==WC.Travel.NO_FOOTING) then issue=shown
+		elseif w and not hand and shown==footWords(a.why) then issue=shown
 		elseif a.hadWalk and not w and not a.bearing and not a.crossing then issue="replanning" end
 	end
 	return id,label:GetText(),issue,g and g.blank or 0,
 		{GetTimePreciseSec(),mode,hand,known(facing) and facing or nil,was.cont,
-		was.cont and was.north,was.cont and was.west,was.speed,valid and f.o,valid and f.n,
-		a.z,a.planWhy,a.c,a.x,a.y,a.planZ,a.planFloor,w and w.k,w and w.x,w and w.y,issue,
+		was.cont and was.north,was.cont and was.west,was.speed,valid and at.p,valid and a.why,
+		a.z,a.planWhy,a.c,a.x,a.y,a.planZ,a.planFloor,w and w.k,w and w.hx,w and w.hy,issue,
 		nil,needle.toX,needle.toY,needle.atDist,needle.kind} -- 22: the recorder's trigger
 end
 
@@ -1873,7 +1436,8 @@ WC.Provide("nav", "WowCompanion_Nav", {
 		local start = GetTimePreciseSec()
 		needle.Rest(false)
 		if WC.Rush then WC.Rush(true) end
-		aim = { trace = { started=start, since=start, phase="awaiting plan", wall={}, slices={}, discards={}, starts={}, discardedWork=0, attempts=0, frames=0, maxGap=0 }, cont = cont, north = north, west = west, where = info and info.name or "", want = true, here = {}, foot = {}, proof = {}, walked = {} }
+		aim = { trace = { when=GetServerTime(), started=start, since=start, phase="awaiting plan", wall={}, slices={}, discards={}, starts={}, discardedWork=0, attempts=0, frames=0, maxGap=0,
+			share={ frames=0, ms=0, slice=0, before=0, over=0, worst=0 } }, cont = cont, north = north, west = west, where = info and info.name or "", want = true, walked = {}, moved = 0 }
 		if WC.StartupMark then WC.StartupMark("Route requested") end
 		ring(nil)
 		clearMap()

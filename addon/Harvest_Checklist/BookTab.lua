@@ -291,19 +291,24 @@ end
 -- walked, with its bar, then what Home counted there (FX.homeFacts); values on one edge. The
 -- walked share is of the cells with ground to walk, counted again only when the map's clear
 -- cells change. map nil hides them.
+function C.WalkedShare(map)
+	local m = map and C.Map(map)
+	if not m then return nil end
+	local memo = UI.zoneWalked
+	if not (memo and memo.map == map and memo.stamp == C.ClearStamp(map)) then
+		local walked, off = 0, 0
+		for _ in pairs(C.Whole(map)) do walked = walked + 1 end
+		for _ in pairs(C.Off(map)) do off = off + 1 end
+		memo = { map = map, stamp = C.ClearStamp(map), share = walked / math.max(1, m.cols * m.rows - off) }
+		UI.zoneWalked = memo
+	end
+	return memo.share
+end
 function UI.zoneFacts(map, y)
 	local rows = {}
-	local m = map and C.Map(map)
-	if m then
-		local memo = UI.zoneWalked
-		if not (memo and memo.map == map and memo.stamp == C.ClearStamp(map)) then
-			local walked, off = 0, 0
-			for _ in pairs(C.Whole(map)) do walked = walked + 1 end
-			for _ in pairs(C.Off(map)) do off = off + 1 end
-			memo = { map = map, stamp = C.ClearStamp(map), share = walked / math.max(1, m.cols * m.rows - off) }
-			UI.zoneWalked = memo
-		end
-		rows[1] = { "Walked", ("%d%%"):format(math.floor(memo.share * 100 + 0.5)), memo.share }
+	local share = C.WalkedShare(map)
+	if share then
+		rows[1] = { "Walked", ("%d%%"):format(math.floor(share * 100 + 0.5)), share }
 		for _, f in ipairs(map == player() and FX.homeFacts or {}) do rows[#rows + 1] = f end
 	end
 	UI.factRows(rows, y)
@@ -2399,7 +2404,7 @@ function UI.openSubjectMap(map, r)
 	local place = P.map(nav:Top())
 	place.map, place.items, place.fromPointer = map, UI.items, true
 	if r then
-		place.subject = { e = r.e, map = map, key = r.e and keyOf(r.e) or r.key,
+		place.subject = { e = r.e, map = map, travel = r.travel, name = r.name, cols = r.cols, atlas = r.atlas, key = r.e and keyOf(r.e) or r.key,
 			placed = r.placed or (r.e and placeOf(r.e, map)) }
 	end
 	UI.push(place)

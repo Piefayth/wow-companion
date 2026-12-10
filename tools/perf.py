@@ -2,7 +2,8 @@
 
     python -I tools/guard.py tools/perf.py [report] [--spikes n]   per-addon times, spans, spikes
     python -I tools/guard.py tools/perf.py startup                 first observed milestones and journal phase costs
-    python -I tools/guard.py tools/perf.py reset                   clear the spans and spikes
+    python -I tools/guard.py tools/perf.py plans [n]               the arrow's last n plans (WC.Perf.TraceText)
+    python -I tools/guard.py tools/perf.py reset                   clear the spans, spikes and traces
     python -I tools/guard.py tools/perf.py bench '<lua function>' [n]   time one function, n runs
 
 Needs the companion running."""
@@ -16,8 +17,8 @@ from taint_audit import send  # noqa: E402
 PAGE = 6000
 
 
-def report(spikes):
-    total = int(send("WC.Perf.last = WC.Perf.Text(%d) WowCompanion_Strip.Send(tostring(#WC.Perf.last))" % spikes))
+def report(spikes, text="WC.Perf.Text(%d)"):
+    total = int(send(("WC.Perf.last = " + text + " WowCompanion_Strip.Send(tostring(#WC.Perf.last))") % spikes))
     text = ""
     for at in range(1, total + 1, PAGE):
         text += send("WowCompanion_Strip.Send(WC.Perf.last:sub(%d, %d))" % (at, at + PAGE - 1))
@@ -26,7 +27,7 @@ def report(spikes):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("what", nargs="?", default="report", choices=["report", "reset", "bench", "startup"])
+    p.add_argument("what", nargs="?", default="report", choices=["report", "reset", "bench", "startup", "plans"])
     p.add_argument("fn", nargs="?")
     p.add_argument("n", nargs="?", type=int, default=20)
     p.add_argument("--spikes", type=int, default=30)
@@ -46,6 +47,8 @@ if r and r.phases then
     if r.error or log.seedError then a[#a+1]=tostring(r.error or log.seedError) end
 end
 WowCompanion_Strip.Send(table.concat(a,string.char(10)))"""))
+    elif a.what == "plans":
+        report(int(a.fn or 5), 'WC.Perf.TraceText("plan", %d)')
     elif a.what == "reset":
         print(send("WC.Perf.Reset() WowCompanion_Strip.Send('reset')"))
     elif a.what == "bench":

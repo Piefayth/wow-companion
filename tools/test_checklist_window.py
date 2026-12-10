@@ -2793,7 +2793,7 @@ if not dtCredit then problem("the Credits page lists no Forever Drop Tables unde
 -- thing stands, a search by name
 local SRC, NAV = PROVIDED.itemSource, PROVIDED.nav
 local ways = {}
-for _, s in ipairs(SRC.sources(159) or {}) do ways[#ways + 1] = s.type .. ":" .. s.npc end
+for _, s in ipairs(SRC.sources(159) or {}) do ways[#ways + 1] = s.type .. ":" .. tostring(s.npc) end
 local said = table.concat(ways, ",")
 for _, want in ipairs({ "vendor:900", "drop:901", "drop:902" }) do
 	if not said:find(want, 1, true) then problem("itemSource.sources(159) lacks %s: %s", want, said) end
