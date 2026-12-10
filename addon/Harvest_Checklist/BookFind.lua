@@ -681,7 +681,8 @@ end
 -- holds no spot (p meanwhile: never waited on, its row's words come when it is made)
 function FX.orClaimed(e, map, p)
 	if p and #p.spots > 0 then return p end
-	return made("claim", e, map) or p
+	local claim, pending = made("claim", e, map)
+	return claim or p, not p and pending
 end
 local function placeOf(e, map)
 	local m = map and C.Map(map)
@@ -1583,6 +1584,15 @@ FX.CLAIM_KINDS = { "npc", "object" }
 -- still). FX.claims: the entries listed and the next, the kinds' IDs listed, the kind and ID in hand,
 -- and how many of all are done (the claims' reader's bar). True once all are.
 FX.claims = { lists = {}, mi = 0, kind = 1, at = 1, n = 0, total = 0 }
+-- Direct addresses can read a packed record while the worldwide index is still building.
+function FX.entry(kind, id)
+	local e = (kind == "npc" and book.npcs or book.objects)[id]
+	if (not e or not e.claims) and C.Ready() and not C.Holding("book") then
+		local claim = (kind == "npc" and C.Claims.Npc or C.Claims.Object)(id)
+		if claim then return FX.applyClaim(kind, id, claim) end
+	end
+	return e
+end
 function FX.claimWork()
 	if FX.claimsDone then return false end
 	if not C.Ready() or C.Holding("book") then return false end
@@ -1924,16 +1934,20 @@ do
 	local function background(stop)
 		sliceEnd = stop
 		bs.frameNo = bs.frameNo + 1
-		if C.Ready() then prefetch() end
 		if bs.page and bs.page:IsVisible() and bs.UI.pageWork then
+			if C.Ready() then prefetch() end
 			bs.UI.pageWork()
 			return false -- shown, it works every frame the page is open
 		end
 		if not C.Ready() then return true end -- the journal's end wakes it (C.OnSeen, below)
+		if next(restale) then resolve() end
+		if not drained(SHOWN) then solve() end
+		if next(bs.jobs) then heatWork() end
 		if C.BookM and C.BookM.waysWork then
 			local _, pending = C.BookM.waysWork()
 			if pending then return false end
 		end
+		prefetch()
 		local log = C.LoadLog.warm
 		if log and not log.ended then log.frames = log.frames + 1 end
 		FX.claimWork()
@@ -1943,6 +1957,7 @@ do
 		if drained(NEXT) or bs.frameNo % 2 == 0 then FX.work() end
 		bs.solve()
 		FX.work()
+		if next(bs.jobs) or next(restale) then return false end
 		if warm() then
 			if WC.StartupMark then WC.StartupMark("Compendium warm") end
 			return true

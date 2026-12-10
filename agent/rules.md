@@ -163,7 +163,7 @@ can be offered, and put it last. Each step has a `kind`:
   - `chart`: `item` (itemID), optional `house`, `span` (`24h`, `7d`, `30d`, `all`), `line` (copper).
   - `list`: optional `label`, `entries` (`{ to, label?, note? }`, `{ label, detail?, page: { title?, to?|views?|sections? } }` for browsable option sub-pages, `{ map, x, y, label?, note? }`, or `{ label, macro, cost?, note? }`).
   - `compare`: optional `label`, `items` (array of addresses, e.g. `["item:8170","item:14047"]` or `["equip:16","item:19356"]`), optional `metrics` (`price`, `vendor`, `bags`, `ilvl`, `level`, `distance`).
-  - `plan`: optional `label`, `plan` (existing Errands plan name) or `steps` (`to`, `need`, `map`/`x`/`y`, `label`, `note`, `macro`, `cost`); completion reads live game state.
+  - `plan`: a checklist with one or more `steps` (`to`, `need`, `map`/`x`/`y`, `label`, `note`, `macro`, `cost`). Completion reads live game state. Open a saved plan with a `page` pointing to `plan:<name>`.
   - `live`: optional `label`, `values` (`kind`: `bag_count`, `bank_count`, `gold`, `currency`, `spell_cd`, `item_cd`, `aura`, `quest`, `skill`, `xp`, `reputation`, `distance`, `zone`, `price`, `scan_age`, `countdown`, `bag_free`, `equipped`, `errand`; plus `id`/`need`/`target`/`map`/`x`/`y`/`house`/`label`).
     For distance use an NPC's numeric `id` or a position (`map`, `x`, `y`). Bank counts exclude the bags.
   - `actions`: optional `label`, `buttons` (`label`, optional `detail`, `macro` + `cost` + `times` for a protected player press, `guide` `{ to | map/x/y/name }`, `pin` `{ to | map/x/y/name }`, or `to` + optional `open_tab: true`). Protected actions and spending remain the player's press (`cost: true` holds).

@@ -26,6 +26,11 @@ pub(super) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
     let mut section = |kind: &str, mut props: Value, required: &[&str]| {
         props["kind"] = json!({"type":"string","enum":[kind]});
         props["label"] = s.clone();
+        for key in required {
+            if props[*key]["type"] == "array" {
+                props[*key]["minItems"] = json!(1);
+            }
+        }
         let mut keys = vec!["kind"];
         keys.extend_from_slice(required);
         kinds.push(object(props, &keys));
@@ -40,7 +45,7 @@ pub(super) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
     section("chart", json!({"item":i,"span":s,"line":i,"house":s}), &["item"]);
     section("list", json!({"entries":list(reference("entry"))}), &["entries"]);
     section("compare", json!({"items":strings,"metrics":strings}), &["items"]);
-    section("plan", json!({"plan":s,"steps":list(reference("stop"))}), &[]);
+    section("plan", json!({"steps":list(reference("stop"))}), &["steps"]);
     section("live", json!({"values":list(reference("value"))}), &["values"]);
     section("actions", json!({"buttons":list(reference("button"))}), &["buttons"]);
     section("facts", json!({"rows":list(reference("row"))}), &["rows"]);
@@ -53,7 +58,9 @@ pub(super) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
         "area":object(json!({"x":n,"y":n,"radius":n,"x0":n,"y0":n,"x1":n,"y1":n,"tone":s}),&[]),
         "entry":object(json!({"to":s,"map":i,"x":n,"y":n,"label":s,"note":s,"detail":s,"macro":s,"cost":b,"page":reference("page")}),&[]),
         "stop":object(json!({"to":s,"need":i,"map":i,"x":n,"y":n,"label":s,"note":s,"macro":s,"cost":b}),&[]),
-        "value":object(json!({"kind":s,"id":{"anyOf":[i,s]},"need":i,"target":i,"map":i,"x":n,"y":n,"house":s,"label":s}),&["kind"]),
+        "value":object(json!({"kind":{"type":"string","enum":["bag_count","bank_count","gold","currency","spell_cd","item_cd",
+            "aura","quest","skill","xp","reputation","distance","zone","price","scan_age","countdown","bag_free","equipped","errand"]},
+            "id":{"anyOf":[i,s]},"need":i,"target":i,"map":i,"x":n,"y":n,"house":s,"label":s}),&["kind"]),
         "button":object(json!({"label":s,"detail":s,"macro":s,"cost":b,"times":i,"guide":reference("place"),"pin":reference("place"),"to":s,"open_tab":b}),&["label"]),
         "row":object(json!({"key":s,"value":s,"tone":s}),&["key","value"])
     })
@@ -63,6 +70,9 @@ type Result<T> = std::result::Result<T, String>;
 
 fn fields(mut msg: Msg, value: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) -> Result<Msg> {
     let obj = value.as_object().ok_or_else(|| format!("{path}: expected an object"))?;
+    for key in obj.keys().filter(|key| shape["properties"].get(key).is_none()) {
+        issues.push(format!("{path}.{key}: unrecognized field ignored"));
+    }
     for key in shape["required"].as_array().into_iter().flatten().filter_map(Value::as_str) {
         if value[key].is_null() {
             return Err(format!("{path}.{key}: required"));
@@ -104,6 +114,9 @@ fn read(v: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) 
         return Err(format!("{path}: expected an ID"));
     }
     let ty = shape["type"].as_str().unwrap();
+    if shape["enum"].as_array().is_some_and(|values| !values.contains(v)) {
+        return Err(format!("{path}: unsupported value {v}"));
+    }
     let field = match ty {
         "string" => v.as_str().map(|s| Lua::Text(s.to_owned())),
         "boolean" => v.as_bool().map(Lua::Bool),
@@ -112,6 +125,9 @@ fn read(v: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) 
         "object" => Some(Lua::Msg(fields(Msg::table(), v, shape, path, issues)?)),
         "array" => {
             let arr = v.as_array().ok_or_else(|| format!("{path}: expected a list"))?;
+            if arr.is_empty() && shape["minItems"] == 1 {
+                return Err(format!("{path}: expected at least one entry"));
+            }
             let mut out = Vec::new();
             for (index, item) in arr.iter().enumerate() {
                 match read(item, &shape["items"], &format!("{path}[{}]", index + 1), issues) {

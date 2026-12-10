@@ -519,10 +519,10 @@ end
 -- and says it works it out). Made first of the map's jobs (a few frames): a mover's first from where it
 -- stands, made again once its tiers land (put() drops it); kept on the place until a re-solve, and with
 -- it across reloads (bs.keep)
-function UI.extentFor(sub, placed, w)
+function UI.extentFor(sub, placed, w, asker)
 	placed.extent = placed.extent or {}
 	local kept = placed.extent[w.name]
-	local key = "extent:" .. tostring(E.thing) .. ":" .. w.name
+	local key = "extent:" .. keyOf(sub.e) .. ":" .. sub.map .. ":" .. w.name
 	if kept ~= nil then
 		UI.extentShown = { key = key, v = kept }
 		return kept
@@ -532,7 +532,7 @@ function UI.extentFor(sub, placed, w)
 	local last = UI.extentShown
 	last = last and last.key == key and last.v or nil
 	local X = C.Extent
-	bs.want("map", key, bs.RANK.extent, function()
+	bs.want(asker, key, bs.RANK.extent, function()
 		local drawn = B.Drawn(placed, pace)
 		local others = w.others and not placed.claimed and FX.othersAt(sub.e, sub.map) or nil
 		local s = drawn and X.Extent(drawn, placed.spots, others and #others > 0 and others or nil, pace) or nil
@@ -889,6 +889,96 @@ function E.follow()
 	E.atX, E.atY = px, py
 	frame(sub.map, not sub.whole and boxOf(sub.map, sub.placed) or nil)
 end
+-- The tab and panel use the same evidence, display look and scheduled geometry.
+function UI.placeLayers(sub, layers, asker, heat)
+	local placed = sub.placed
+	layers.shapes, layers.heatKey, layers.drawn, layers.weak, layers.one, layers.oneLook = {}, nil, nil, nil, nil, nil
+	layers.thing = sub.e and keyOf(sub.e) .. ":" .. sub.map
+	if asker == "map" then bs.asking(asker, layers.thing) end
+	if placed then
+		if placed.drawn == nil then prepare(placed) end -- one not from the solver (the Map's ground)
+		layers.drawn = B.Drawn(placed)
+		-- the look picked (UI.WHERE): one shape for where it is, the heat map over it for where most of it
+		-- is; asked before a mover's tiers, so its first shape (where it stands) is drawn in a few frames
+		-- and made again with where it walks once the tiers land (their put() drops it). In a one-shape
+		-- look nothing of another look stands in while its shape is made (no areas, tiers or stars: the
+		-- player, 2026-12-09, saw the old layout and the stars first after every reload): the map draws
+		-- what it has of this look and says what it still works out (UI.drawWorking)
+		local w = UI.WHERE[UI.where]
+		local oneLook = sub.e and w ~= UI.WHERE[1]
+		local one
+		if oneLook then one = UI.extentFor(sub, placed, w, asker) end
+		layers.waiting = bs.walksUnknown(placed) or (oneLook and placed.extent[w.name] == nil)
+		UI.tiersFor(sub.e, sub.map, placed, asker)
+		layers.one = one or nil
+		if placed.weak then layers.weak = placed.weak end
+		if one then
+			local f, ed = LOOK.area, LOOK.areaEdge
+			local half = placed.claimed and 0.5 or 1
+			-- the heat carries the inside when on: the fill steps back so its amber and red read
+			local fa = (f[4] or 1) * half * (heat and 1 / 3 or 1)
+			if w.outline then fa = heat and 0 or fa / 3 end
+			layers.shapes[#layers.shapes + 1] = { shape = one.shape, fill = { f[1], f[2], f[3], fa }, edge = { ed[1], ed[2], ed[3], (ed[4] or 1) * half } }
+		elseif not oneLook then
+			if placed.apart then
+				-- ground other players' records put it on: the same edge and inside at half their strength
+				local fill, edge = LOOK.area, LOOK.areaEdge
+				if placed.claimed then
+					fill = { fill[1], fill[2], fill[3], (fill[4] or 1) / 2 }
+					edge = { edge[1], edge[2], edge[3], (edge[4] or 1) / 2 }
+				end
+				layers.shapes[#layers.shapes + 1] = { shape = placed.apart, fill = fill, edge = edge }
+			end
+			-- where it may be while it moves: Weakly faint, Sure over it at full strength, two tiers,
+			-- never one outline (the player's approval of the tiers, 2026-12-05)
+			if placed.weak then
+				-- a Weakly ground wider than one plate's circle (508 squares: the most one reading bounds)
+				-- fades by the square root of how much wider, so a district-sized one never carries the eye
+				-- (the critic, 2026-12-05: Kolark's filled most of the Valley of Honor) yet is found without
+				-- hunting (the next critic: the orphan's read as a near-invisible haze); no edge of its own
+				local wk = LOOK.weak
+				local fade = math.min(1, math.floor(math.pi * ((G.SETTING + T.PLATE) / G.SHAPE) ^ 2) / placed.weak.n) ^ 0.5
+				layers.shapes[#layers.shapes + 1] = { shape = placed.weak, fill = { wk[1], wk[2], wk[3], wk[4] * fade } }
+			end
+			if placed.sure then layers.shapes[#layers.shapes + 1] = { shape = placed.sure, fill = LOOK.roam, edge = LOOK.roamEdge } end
+		end
+		layers.oneLook = oneLook
+	end
+	if placed and not sub.e then
+		for _, p in ipairs(placed.spots) do layers.marks[#layers.marks + 1] = { x = p.x, y = p.y, atlas = sub.atlas or ART.quest, lit = true } end
+	end
+	if placed and sub.e and layers.oneLook then
+		-- one shape: its spots' pins, no kills' or others' stars (their records are in its details); a
+		-- creature that moves no icon at all (the player, 2026-12-09: a star on something that walks
+		-- marks nothing); the shape and the heat say where it is
+		if not placed.moved then
+			for _, p in ipairs(placed.spots) do layers.marks[#layers.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true, other = placed.claimed } end
+		end
+	elseif placed and sub.e then
+		for _, p in ipairs(placed.spots) do layers.marks[#layers.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true, other = placed.claimed } end
+		local killed = placed.killed
+		for i = 1, killed and #killed.x or 0 do layers.marks[#layers.marks + 1] = { x = killed.x[i], y = killed.y[i], e = sub.e, atlas = entryAtlas(sub.e), other = true } end
+		-- a thing placed by us: where other players saw it too, faint (their records, never its place)
+		if not placed.claimed then
+			for _, p in ipairs(FX.othersAt(sub.e, sub.map)) do layers.marks[#layers.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), other = true } end
+		end
+		if #placed.spots == 0 and (placed.sure or placed.weak) then
+			local s = placed.sure or placed.weak
+			local row = s.rows[s.j0]
+			layers.marks[#layers.marks + 1] = { x = (row[1] + row[2] + 1) * s.step / 2, y = s.j0 * s.step, e = sub.e, atlas = entryAtlas(sub.e), lit = true }
+		end
+	end
+	if placed and sub.e and sub.e.npc then layers.heatKey = { npc = sub.e.npc, map = sub.map } end
+	for i, layer in ipairs(layers.shapes) do
+		local shape = layer.shape
+		if not shape.fill then
+			layers.waiting = true
+			bs.want(asker, "fill:" .. tostring(layers.thing) .. ":" .. i, bs.RANK.extent,
+				function() G.Fill(shape, pace) end, shape)
+		end
+	end
+end
+
 local function drawMap(sub)
 	if not (sub and sub.map and C.Map(sub.map)) then return noMap() end
 	local box = not sub.whole and boxOf(sub.map, sub.placed) or nil
@@ -904,89 +994,7 @@ local function drawMap(sub)
 			for _, p in ipairs(it.placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, e = it.e, atlas = entryAtlas(it.e), other = it.placed.claimed } end
 		end
 	end
-	-- the chosen thing: its spots lit pins; where it may stand apart from them its true shape, an
-	-- opaque edge round a translucent inside; where it may be while it moves (Places' T.Tiers) the
-	-- same in blue, Weakly faint and Sure over it at full strength (never a pin at an area's middle,
-	-- where nothing need stand), a moving one's icon at the top of where it is Sure (else Weakly) to be;
-	-- the heat map over them when it is on (UI.heat)
-	-- (its areas apart from its spots drawn as the one place they make: a creature of a hundred
-	-- lives is one edge, not a hundred)
-	local placed = sub.placed
-	E.shapes, E.heatKey, E.drawn, E.weak, E.one, E.oneLook = {}, nil, nil, nil, nil, nil
-	E.thing = sub.e and keyOf(sub.e) .. ":" .. sub.map
-	bs.asking("map", E.thing)
-	if placed then
-		if placed.drawn == nil then prepare(placed) end -- one not from the solver (the Map's ground)
-		E.drawn = B.Drawn(placed)
-		-- the look picked (UI.WHERE): one shape for where it is, the heat map over it for where most of it
-		-- is; asked before a mover's tiers, so its first shape (where it stands) is drawn in a few frames
-		-- and made again with where it walks once the tiers land (their put() drops it). In a one-shape
-		-- look nothing of another look stands in while its shape is made (no areas, tiers or stars: the
-		-- player, 2026-12-09, saw the old layout and the stars first after every reload): the map draws
-		-- what it has of this look and says what it still works out (UI.drawWorking)
-		local w = UI.WHERE[UI.where]
-		local oneLook = sub.e and w ~= UI.WHERE[1]
-		local one = oneLook and UI.extentFor(sub, placed, w) or nil
-		UI.tiersFor(sub.e, sub.map, placed, "map")
-		E.one = one or nil
-		if placed.weak then E.weak = placed.weak end
-		if one then
-			local f, ed = LOOK.area, LOOK.areaEdge
-			local half = placed.claimed and 0.5 or 1
-			-- the heat carries the inside when on: the fill steps back so its amber and red read
-			local fa = (f[4] or 1) * half * (UI.heat and 1 / 3 or 1)
-			if w.outline then fa = UI.heat and 0 or fa / 3 end
-			E.shapes[#E.shapes + 1] = { shape = one.shape, fill = { f[1], f[2], f[3], fa }, edge = { ed[1], ed[2], ed[3], (ed[4] or 1) * half } }
-		elseif not oneLook then
-			if placed.apart then
-				-- ground other players' records put it on: the same edge and inside at half their strength
-				local fill, edge = LOOK.area, LOOK.areaEdge
-				if placed.claimed then
-					fill = { fill[1], fill[2], fill[3], (fill[4] or 1) / 2 }
-					edge = { edge[1], edge[2], edge[3], (edge[4] or 1) / 2 }
-				end
-				E.shapes[#E.shapes + 1] = { shape = placed.apart, fill = fill, edge = edge }
-			end
-			-- where it may be while it moves: Weakly faint, Sure over it at full strength, two tiers,
-			-- never one outline (the player's approval of the tiers, 2026-12-05)
-			if placed.weak then
-				-- a Weakly ground wider than one plate's circle (508 squares: the most one reading bounds)
-				-- fades by the square root of how much wider, so a district-sized one never carries the eye
-				-- (the critic, 2026-12-05: Kolark's filled most of the Valley of Honor) yet is found without
-				-- hunting (the next critic: the orphan's read as a near-invisible haze); no edge of its own
-				local wk = LOOK.weak
-				local fade = math.min(1, math.floor(math.pi * ((G.SETTING + T.PLATE) / G.SHAPE) ^ 2) / placed.weak.n) ^ 0.5
-				E.shapes[#E.shapes + 1] = { shape = placed.weak, fill = { wk[1], wk[2], wk[3], wk[4] * fade } }
-			end
-			if placed.sure then E.shapes[#E.shapes + 1] = { shape = placed.sure, fill = LOOK.roam, edge = LOOK.roamEdge } end
-		end
-		E.oneLook = oneLook
-	end
-	if placed and not sub.e then
-		for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = sub.atlas or ART.quest, lit = true } end
-	end
-	if placed and sub.e and E.oneLook then
-		-- one shape: its spots' pins, no kills' or others' stars (their records are in its details); a
-		-- creature that moves no icon at all (the player, 2026-12-09: a star on something that walks
-		-- marks nothing); the shape and the heat say where it is
-		if not placed.moved then
-			for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true, other = placed.claimed } end
-		end
-	elseif placed and sub.e then
-		for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true, other = placed.claimed } end
-		local killed = placed.killed
-		for i = 1, killed and #killed.x or 0 do E.marks[#E.marks + 1] = { x = killed.x[i], y = killed.y[i], e = sub.e, atlas = entryAtlas(sub.e), other = true } end
-		-- a thing placed by us: where other players saw it too, faint (their records, never its place)
-		if not placed.claimed then
-			for _, p in ipairs(FX.othersAt(sub.e, sub.map)) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), other = true } end
-		end
-		if #placed.spots == 0 and (placed.sure or placed.weak) then
-			local s = placed.sure or placed.weak
-			local row = s.rows[s.j0]
-			E.marks[#E.marks + 1] = { x = (row[1] + row[2] + 1) * s.step / 2, y = s.j0 * s.step, e = sub.e, atlas = entryAtlas(sub.e), lit = true }
-		end
-	end
-	if placed and sub.e and sub.e.npc then E.heatKey = { npc = sub.e.npc, map = sub.map } end
+	UI.placeLayers(sub, E, "map", UI.heat)
 	UI.layShapes()
 	placeMarks()
 	drawArrow()

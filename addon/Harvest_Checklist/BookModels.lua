@@ -1433,7 +1433,8 @@ function M.itemWays(id)
 	if itemOf(top.place) == id then M.retainWays(top, top.place) end
 	local w = ways[id] or {}
 	ways[id] = w
-	if not M.known() then return w.sections end
+	local claims = FX.claims
+	if not claims.marks or claims.mi < #claims.marks then return w.sections end
 	local map, x, y = player()
 	local names = C.NpcRevision()
 	if not w.job and (not w.sections or w.revision ~= FX.sourceRevision or w.solves ~= C.BookSolves
@@ -1750,15 +1751,14 @@ end
 
 -- Get it: one row per way, most direct first, each a door to what does it (the shop, the seller's
 -- page, the recipe, the quest, the list of creatures); read-only lines at its foot say what is not
--- known, once. While the journal is read (or the evidence pack is missing and nothing else answers)
--- it says it is checking, never "No known way".
+-- known, once. The source job and an unavailable evidence pack have distinct states.
 M.CHECKING = "Checking what is known…"
 M.NO_WAY = "No known way to get one."
 function M.getItSection(id, waySections)
 	local rows, notes = {}, {}
 	local sec = { label = "Get it", right = "", rows = rows }
-	if not (M.known() and waySections) then
-		rows[1] = { key = "get:checking", note = M.CHECKING }
+	if not waySections then
+		rows[1] = { key = "get:checking", note = M.CHECKING, pending = true }
 		return sec
 	end
 	local f = M.itemFacts(id)
@@ -1869,7 +1869,7 @@ function M.getItSection(id, waySections)
 	-- the foot: what no record answers, once
 	if #rows == 0 then
 		if not f.loaded then
-			rows[1] = { key = "get:checking", note = M.CHECKING }
+			rows[1] = { key = "get:evidence", note = "No source recorded. The item evidence pack is unavailable." }
 			return sec
 		end
 		if f.seen then
@@ -2136,7 +2136,7 @@ function M.learnItSection(spell)
 	local rows = {}
 	local sec = { label = "Learn it", right = "", rows = rows }
 	if not M.known() then
-		rows[1] = { key = "learn:checking", note = M.CHECKING }
+		rows[1] = { key = "learn:checking", note = M.CHECKING, pending = true }
 		return sec
 	end
 	local mine, other = knownBy(spell)
@@ -3510,7 +3510,7 @@ end
 -- holds it (an unseen entry for one only they saw), else its name alone
 function M.claimThingRow(t, right, pmap, px, py)
 	local key = t.npc and ("npc:" .. t.npc) or ("object:" .. t.object)
-	local e = t.npc and bs.book.npcs[t.npc] or t.object and bs.book.objects[t.object]
+	local e = FX.entry(t.npc and "npc" or "object", t.npc or t.object)
 	if not pmap then pmap, px, py = player() end
 	if e then
 		local here = pmap and e.maps[pmap]
@@ -3679,7 +3679,10 @@ local function thingList(ent)
 			out[#out + 1] = r
 		end
 	end
-	if #out == 0 then out[1] = { note = "Nothing more known", key = "note" } end
+	if #out == 0 then
+		if not M.known() then return out, true end
+		out[1] = { note = "Nothing more known", key = "note" }
+	end
 	return out, false
 end
 
@@ -3900,7 +3903,10 @@ function M.of(ent)
 		place.items = nil
 		return { items = items, map = true }
 	end
-	if place.kind == "thing" then return { items = thingList(ent) } end
+	if place.kind == "thing" then
+		local items, waiting = thingList(ent)
+		return { items = items, waiting = waiting }
+	end
 	if place.kind == "chart" then return { items = {}, chart = true } end
 	local set = place.set
 	local items, waiting, right

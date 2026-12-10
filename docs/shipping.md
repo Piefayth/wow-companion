@@ -128,7 +128,7 @@ and their DLLs, and the empty folders player/ and models/.
 - tools/shot.ps1
 - tools/taint_audit.py
 
-## Source (91)
+## Source (92)
 
 - Cargo.lock
 - Cargo.toml
@@ -173,6 +173,7 @@ and their DLLs, and the empty folders player/ and models/.
 - src/agent/engine/agy/unknown.jsonl
 - src/agent/engine/codex.rs
 - src/agent/engine/default_runs.json
+- src/agent/panel.rs
 - src/agent/spoken.rs
 - src/agent/stream.rs
 - src/auctions.rs

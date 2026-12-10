@@ -178,6 +178,7 @@ mod tests {
         let raw = std::fs::read_to_string(path).unwrap();
         let command = serde_json::from_str(raw.trim_start_matches('\u{feff}')).unwrap();
         let answer = super::spoken(&command).unwrap();
+        println!("SCHEMA {}", super::schema());
         println!("INBOX {}", answer.inbox.map_or_else(|| "nil".into(), |msg| msg.lua()));
     }
 
@@ -231,7 +232,7 @@ mod tests {
         let step = serde_json::json!({ "kind": "panel", "panel": payload });
         let lua = super::step_inbox(&step, 1).unwrap().lua();
         assert!(lua.contains(r#"kind = "panel""#) && lua.contains(r#"to = "npc:11735""#) && lua.contains("51.5") && lua.contains(r#"to = "zone:1451""#), "{lua}");
-        assert!(!lua.contains("reply") && !lua.contains("ignored") && !lua.contains("choices"), "talk-back fields must not serialize: {lua}");
+        assert!(lua.contains("buttons[1].reply: unrecognized field") && !lua.contains("reply =") && !lua.contains("send ="), "{lua}");
 
         let close = serde_json::json!({ "kind": "panel", "close": true });
         assert_eq!(super::step_inbox(&close, 1).unwrap().lua(), r#"{ kind = "panel", close = true }"#);

@@ -43,6 +43,7 @@ local function makeParts(parent)
 end
 
 local function hideParts(f)
+	if f.loading then f.loading:Hide() end
 	if f.pick then f.pick:Hide() end
 	if f.meter then f.meter:Hide() end
 	for _, k in ipairs(LINE_PARTS) do f[k]:Hide() end
@@ -162,7 +163,15 @@ function WC.Lines(parent)
 			f.right:SetJustifyH("RIGHT")
 			local kind = l.kind
 			local h
-			if kind == "head" then
+			if l.loading then
+				f.loading = f.loading or S.Progress(parent)
+				f.loading:ClearAllPoints()
+				f.loading:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, y)
+				f.loading:SetWidth(block)
+				f.loading:Set(l.loading.done or 0, l.loading.total or 1, l.loading.words)
+				f.loading:Show()
+				h = f.loading:GetHeight()
+			elseif kind == "head" then
 				nth = 0
 				if boxTop then
 					closeBox(y + 2)

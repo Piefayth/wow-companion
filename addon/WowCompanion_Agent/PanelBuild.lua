@@ -270,53 +270,48 @@ local function addPage(out, sec, isPrimary, viewKey)
 end
 
 local function addMap(out, sec)
-	local mapID = tonumber(sec.map)
-	if not mapID then return end
-	local isRoute = sec.route == true
-	local stops, marks = {}, {}
+	local mapID = sec.map
+	local view = { map = mapID, stops = {}, marks = {}, areas = {} }
+	for _, area in ipairs(sec.areas or {}) do view.areas[#view.areas + 1] = area end
 	local comp = cap("compendium")
-	local firstRow = true
-	for i, k in ipairs(sec.marks or {}) do
-		local x, y, name, spot = k.x, k.y, k.label, nil
-		local targetAddr = k.to
-		local parsed = targetAddr and WC.Pages and WC.Pages.Parse and WC.Pages.Parse(targetAddr)
-		if (not x or not y) and parsed and parsed.domain == "compendium" and parsed.kind == "thing"
-			and (parsed.sub == "npc" or parsed.sub == "object") and tonumber(parsed.arg) then
-			local info = comp and comp.thing and comp.thing(parsed.sub, tonumber(parsed.arg))
-			name = name or (info and info.name)
-			for _, sp in ipairs(info and info.spots or {}) do
-				if sp.map == mapID then x, y = sp.x, sp.y break end
+	for i, mark in ipairs(sec.marks or {}) do
+		local key = "mapmark:" .. i
+		local parsed = mark.to and WC.Pages.Parse(mark.to)
+		local subject = not (mark.x and mark.y) and parsed and (parsed.sub == "npc" or parsed.sub == "object") and comp
+			and comp.map and comp.map(parsed.sub, tonumber(parsed.arg), mapID)
+		local name = mark.label or (subject and subject.name) or mark.to or ("Stop " .. i)
+		local spot = (mark.x and mark.y) and { map = mapID, x = mark.x, y = mark.y, name = name }
+		local atlas = parsed and parsed.sub == "object" and "vignetteloot" or "Waypoint-MapPin-Untracked"
+		if not spot and subject then
+			spot = subject.place
+			view.loading = subject.loading or view.loading
+			for _, area in ipairs(subject.areas or {}) do view.areas[#view.areas + 1] = area end
+			if not sec.route then
+				for _, pin in ipairs(subject.marks or {}) do
+					pin.key, pin.label = key, name
+					view.marks[#view.marks + 1] = pin
+				end
 			end
+		elseif spot and not sec.route then
+			view.marks[#view.marks + 1] = { x = spot.x, y = spot.y, atlas = atlas, key = key, label = name }
 		end
-		name = name or targetAddr or ("Stop " .. i)
-		if x and y then
-			spot = { map = mapID, x = x, y = y, name = name }
-			out.placeSpot = out.placeSpot or spot
-			local key = "mapmark:" .. i
-			local isObj = parsed and parsed.sub == "object"
-			if isRoute then
-				stops[#stops + 1] = { n = i, x = x, y = y, chosen = i == 1, key = key, label = name }
-			else
-				marks[#marks + 1] = { x = x, y = y, atlas = isObj and "vignetteloot" or "Waypoint-MapPin-Untracked",
-					lit = i == 1, key = key, label = name }
-			end
-			local yd = yardsTo(mapID, x, y)
-			local row = {
-				kind = targetAddr and "door" or "thing",
-				key = key, name = isRoute and ("%d. %s"):format(i, name) or name,
-				detail = k.note or ("%.1f, %.1f"):format(x, y),
-				right = yd and S.Yards(math.floor(yd + 0.5)) or "",
-				icon = isObj and "vignetteloot" or "Waypoint-MapPin-Untracked", atlas = true,
-				to = targetAddr,
-				spot = spot, mapMarkKey = key,
-				square = { words = "Guide me", fn = function() aimAt(spot) end },
-			}
-			if firstRow then row.label, firstRow = sec.label or (isRoute and "ROUTE" or "MARKS"), false end
-			out.items[#out.items + 1] = row
+		if sec.route and spot then
+			view.stops[#view.stops + 1] = { n = i, x = spot.x, y = spot.y, key = key, label = name, chosen = i == 1 }
 		end
+		local yd = spot and yardsTo(mapID, spot.x, spot.y)
+		local detail = spot and (mark.note or ("%.1f, %.1f"):format(spot.x, spot.y))
+			or (subject and subject.loading and subject.loading.words) or "No recorded position on this map"
+		out.items[#out.items + 1] = {
+			kind = mark.to and "door" or "thing", key = key, to = mark.to,
+			label = i == 1 and (sec.label or (sec.route and "ROUTE" or "MARKS")) or nil,
+			name = sec.route and ("%d. %s"):format(i, name) or name, detail = detail,
+			right = yd and S.Yards(math.floor(yd + 0.5)) or "", icon = atlas, atlas = true,
+			spot = spot, mapMarkKey = key, square = spot and { words = "Guide me", fn = function() aimAt(spot) end },
+		}
+		out.placeSpot = out.placeSpot or spot
 	end
-	out.map = { map = mapID, stops = stops, marks = marks, areas = sec.areas or {} }
-	out.hasLive = true
+	out.map, out.hasLive = view, true
+	if view.loading then out.waiting = true end
 end
 
 local function addChart(out, sec)
@@ -466,11 +461,7 @@ local function addList(out, sec)
 	out.hasLive = true
 end
 
-local function addPlan(out, sec, isPrimary)
-	if sec.plan and sec.plan ~= "" then
-		addPage(out, { to = "plan:" .. sec.plan }, isPrimary)
-		return
-	end
+local function addPlan(out, sec)
 	local steps = sec.steps or {}
 	local comp = cap("compendium")
 	local stops, mapID = {}, nil
@@ -635,7 +626,7 @@ function PB.Build(spec, viewKey, opts)
 			elseif ty == "chart" then addChart(out, sec)
 			elseif ty == "list" then addList(out, sec)
 			elseif ty == "compare" then addCompare(out, sec)
-			elseif ty == "plan" then addPlan(out, sec, i == 1)
+			elseif ty == "plan" then addPlan(out, sec)
 			elseif ty == "live" then addLive(out, sec)
 			elseif ty == "actions" then addActions(out, sec, opts.openInTab)
 			elseif ty == "facts" then addFacts(out, sec) end

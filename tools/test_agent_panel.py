@@ -176,6 +176,12 @@ local CAPS = {
 		end,
 	},
 	compendium = {
+		map = function(kind, id, map)
+			local info = WC.Use("compendium").thing(kind, id)
+			for _, spot in ipairs(info and info.spots or {}) do
+				if spot.map == map then return { name = info.name, place = spot, marks = { { x = spot.x, y = spot.y } } } end
+			end
+		end,
 		zoneName = function(m) return m == 1451 and "Silithus" or ("Zone " .. tostring(m)) end,
 		zone = function(m) return { name = "Silithus", known = 120, seen = 45, walked = 0.62 } end,
 		thing = function(kind, id)
