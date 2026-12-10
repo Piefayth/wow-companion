@@ -1,5 +1,5 @@
 -- An in-game test run for Simple Controller: Bars, installed into the addon for a test
--- session only (python -I tools/sc_bars_test.py install|remove). A panel at the top of
+-- session only (python -I tools/guard.py tools/sc_bars_test.py install|remove). A panel at the top of
 -- the screen says one thing to do; each step waits until the player has done it, then
 -- checks the real state (the slots, not the picture) against what must hold, and shows
 -- PASS or FAIL. SCBarsTest.Report() gives everything, read by the companion's strip.

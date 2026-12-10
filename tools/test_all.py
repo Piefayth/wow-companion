@@ -3,12 +3,12 @@ checker and `cargo test` (through tools/cargo.py), SIDE_BY_SIDE at a time, each 
 run inside this process's job (tools/guard.py): below-normal priority, PROCESS_GB a process and
 TOTAL_GB together, so a check that leaks stops alone with its memory limit said.
 
-    python -I tools/test_all.py            everything
-    python -I tools/test_all.py --no-cargo the Python and Lua checks only (seconds, not a build)
-    python -I tools/test_all.py --cargo-cpu cargo test without the default (GPU) features: CI
-    python -I tools/test_all.py --all      every check run, none taken as unchanged
-    python -I tools/test_all.py --strict   fail (exit 1) when any check is skipped, and run all: CI
-    python -I tools/test_all.py name ...   only the checks whose names contain a word given
+    python -I tools/guard.py tools/test_all.py            everything
+    python -I tools/guard.py tools/test_all.py --no-cargo the Python and Lua checks only (seconds, not a build)
+    python -I tools/guard.py tools/test_all.py --cargo-cpu cargo test without the default (GPU) features: CI
+    python -I tools/guard.py tools/test_all.py --all      every check run, none taken as unchanged
+    python -I tools/guard.py tools/test_all.py --strict   fail (exit 1) when any check is skipped, and run all: CI
+    python -I tools/guard.py tools/test_all.py name ...   only the checks whose names contain a word given
 
 A check whose inputs are all as they were when it last passed is not run again: it is said
 "unchanged, passed at <time>" with that run's figures. Its inputs are what it read, recorded while it
@@ -40,7 +40,7 @@ sys.path.insert(0, HERE)
 import game  # noqa: E402 (Blizzard's UI source, the main checkout's from a worktree)
 import guard  # noqa: E402
 
-SIDE_BY_SIDE = 3  # checks at once: the player's game keeps the rest of the machine
+SIDE_BY_SIDE = int(os.environ.get("WC_TEST_WORKERS", "3"))
 TOTAL_GB = 8  # every check together (each at most guard.PROCESS_GB)
 TIMEOUT_S = 900
 # Each check's CPU seconds at most (its own and every process it starts), DEFAULT_BUDGET_S for one not
@@ -131,7 +131,7 @@ def missing(path):
 
 def checks(cargo_cpu=False):
     """[(name, argv, why it is skipped or None)]"""
-    py = [sys.executable, "-I"]
+    py = guard.child()
     out = []
     for path in sorted(glob.glob(os.path.join(HERE, "test_*.py"))):
         name = os.path.basename(path)[:-3]
@@ -267,7 +267,7 @@ def main():
     # EG Link's builds, fetched and combined once a pinned commit (tools/data/eglink_pack.py), made before
     # any check so no check's budget pays for a download (test_travel on a fresh runner: 19.9 s of CPU,
     # 0.8 s with them made); when it fails, the checks that read them say so
-    code, text = guard.measured([sys.executable, "-I", os.path.join(HERE, "data", "eglink_pack.py"), "combined"],
+    code, text = guard.measured(guard.child() + [os.path.join(HERE, "data", "eglink_pack.py"), "combined"],
                                 cwd=ROOT, env=check_env(), timeout=TIMEOUT_S)[:2]
     if code != 0:
         print("EG Link's builds not made:\n" + text)

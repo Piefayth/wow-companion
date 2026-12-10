@@ -1,4 +1,4 @@
-"""The price capability from the house's reads (python -I tools/test_market_price.py [runs] [seed];
+"""The price capability from the house's reads (python -I tools/guard.py tools/test_market_price.py [runs] [seed];
 needs lupa): WowCompanion_Market's Market.lua and Price.lua on random newest reads of a house.
 auction(itemID) is the cheapest listing each of any version; auction(link) of a weapon or armour
 the cheapest of that exact version (its bonus IDs), of any other item of any version; when the read
@@ -11,7 +11,6 @@ import random
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 import luagame  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")

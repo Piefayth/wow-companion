@@ -1,4 +1,4 @@
-"""A bar step lands only on the slot it was written for (python -I tools/test_bar_step.py; needs lupa).
+"""A bar step lands only on the slot it was written for (python -I tools/guard.py tools/test_bar_step.py; needs lupa).
 
 Loads the real Chords.lua, Steps.lua and Export.lua on a stand-in of the game's action slots and
 cursor that answers as the game does (a macro's slot gives its shown spell's ID and its name as the

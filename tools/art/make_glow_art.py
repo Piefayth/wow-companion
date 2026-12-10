@@ -5,7 +5,7 @@ game's own ready glows are: additive, warm, shaped to the thing, its brightness 
 own frame and just inside it, never a line added and never a bloom that needs room outside (the
 tiles stand 8 apart).
 
-    python tools/make_glow_art.py      writes addon/WowCompanion/Art/Ember-<v>.tga
+    python tools/guard.py tools/art/make_glow_art.py      writes addon/WowCompanion/Art/Ember-<v>.tga
 
 One square texture, nine-sliced (Style.Ember), blend ADD: white, its strength in its alpha, laid in
 the window's lit bronze as the row's lamp is (one highlight: the tile's glow had its own amber, the
@@ -26,7 +26,6 @@ import sys
 
 _ART = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [_ART, os.path.dirname(_ART)]
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 import numpy as np  # noqa: E402
 
 import artout  # noqa: E402

@@ -1,9 +1,9 @@
 """How fast our Lua is, read live through the strip (addon/WowCompanion/Perf.lua).
 
-    python -I tools/perf.py [report] [--spikes n]   per-addon times, spans, spikes
-    python -I tools/perf.py startup                 first observed milestones and journal phase costs
-    python -I tools/perf.py reset                   clear the spans and spikes
-    python -I tools/perf.py bench '<lua function>' [n]   time one function, n runs
+    python -I tools/guard.py tools/perf.py [report] [--spikes n]   per-addon times, spans, spikes
+    python -I tools/guard.py tools/perf.py startup                 first observed milestones and journal phase costs
+    python -I tools/guard.py tools/perf.py reset                   clear the spans and spikes
+    python -I tools/guard.py tools/perf.py bench '<lua function>' [n]   time one function, n runs
 
 Needs the companion running."""
 import argparse
@@ -12,7 +12,6 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from taint_audit import send  # noqa: E402
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 PAGE = 6000
 

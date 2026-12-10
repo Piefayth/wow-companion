@@ -362,7 +362,7 @@ function WowCompanion_LootText(npcID)
 		end
 	end
 	table.sort(ids, function(x, y) return x.m.k > y.m.k end)
-	local lines = { "-- where to farm, ranked in gold an hour from this record and the Classic database: python -I tools/farm.py <level> (farm.py mob <name>: one creature)" }
+	local lines = { "-- where to farm, ranked in gold an hour from this record and the Classic database: python -I tools/guard.py tools/farm.py <level> (farm.py mob <name>: one creature)" }
 	for _, e in ipairs(ids) do
 		local id, m = e.id, e.m
 		local maps = {}

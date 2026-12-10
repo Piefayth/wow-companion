@@ -2,7 +2,7 @@
 scripted fake C_AuctionHouse whose message throttle holds after every query until the house
 answers, as the game's does.
 
-    python -I tools/test_reads.py [runs] [seed]      (needs lupa)
+    python -I tools/guard.py tools/test_reads.py [runs] [seed]      (needs lupa)
 
 Runs on the game's Lua 5.1 (tools/luagame.py). Scenarios first (looks in a row, a deep ladder's
 batches, a browse behind a look, a silent house, a throttle never ready, the house closing, what the

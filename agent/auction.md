@@ -114,7 +114,7 @@ one an agent offers (`/run WCMarketScan()`: at the house, one in 15 minutes acro
 server's; `WC.Market.ScanWait()` the seconds left; it says why when it can't) saves each listing per house
 (count, buyout, time band 1 short..4 very long); the game keeps the last 2 per house, and
 the companion copies each new scan for good to %LOCALAPPDATA%\wow-companion\market\ (a
-save, so after a reload or logout; read offline with `python -I tools/market.py`). A
+save, so after a reload or logout; read offline with `python -I tools/guard.py tools/market.py`). A
 listing gone between two scans of a house before its time band could end was bought or
 cancelled: an estimate of what sells, always said as one. Only listings whose time band
 outlasts the gap count: two scans of a house under 2 h apart count the long and very

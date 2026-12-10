@@ -1,4 +1,4 @@
-"""tools/items.py, the one item source (python -I tools/test_items.py):
+"""tools/items.py, the one item source (python -I tools/guard.py tools/test_items.py):
 
 - a record of the server's is read by its table's layout (gamedata.parse_layout, gamedata.record):
   the layout naming the whole version (a build number shared by another product's version is not

@@ -1,4 +1,4 @@
-"""Doors and commands with the mouse, on every tool page (python -I tools/test_mouse_buttons.py; needs lupa).
+"""Doors and commands with the mouse, on every tool page (python -I tools/guard.py tools/test_mouse_buttons.py; needs lupa).
 
 A door (a place to go into) and a command (an act of the page: Scan, Take all, Post, Buy, Send) are
 buttons, not things to select (the player, 2026-12-09: "the homepage of the counter has the list items

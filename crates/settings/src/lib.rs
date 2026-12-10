@@ -46,11 +46,11 @@ pub fn made_dir() -> io::Result<PathBuf> {
     Ok(dir)
 }
 
-/// `python -I tools/<script> <args>` from the companion's home, hidden and below normal
+/// `python -I tools/guard.py <script> <args>` from the companion's home, hidden and below normal
 /// priority (`platform::background`), as the watcher runs its tools.
 pub fn tool(script: &str, args: &[&str]) -> std::process::Command {
     let mut command = std::process::Command::new("python");
-    command.arg("-I").arg(Path::new("tools").join(script)).args(args).current_dir(home());
+    command.arg("-I").arg("tools/guard.py").arg(Path::new("tools").join(script)).args(args).current_dir(home());
     platform::background(&mut command);
     command
 }

@@ -1,7 +1,7 @@
 """The game's own data tables for Forever, offline: what the client itself knows.
 
-    python -I tools/gamedata.py table <Table> [col=value]   any table's rows, filtered
-    python -I tools/gamedata.py build                       the build in use and where it is cached
+    python -I tools/guard.py tools/gamedata.py table <Table> [col=value]   any table's rows, filtered
+    python -I tools/guard.py tools/gamedata.py build                       the build in use and where it is cached
 
 The tables are the client's DB2s for product wowf as wago.tools serves them as CSV
 (https://wago.tools/db2/<Table>/csv?product=wowf&build=<version>), fetched once per

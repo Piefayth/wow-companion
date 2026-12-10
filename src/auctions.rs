@@ -1,5 +1,5 @@
 //! Blizzard's auction data, fetched by the watcher (`start`, src/watcher.rs), game open
-//! or not (docs/proposals/auction-api.md): every `TICK` it runs `python -I
+//! or not (docs/proposals/auction-api.md): every `TICK` it runs `python -I tools/guard.py
 //! tools/auctions.py tick`, which fetches whatever is due, derives what left and writes
 //! the tooltip's Sales.lua; the tool holds the schedule, the store and Blizzard's 30
 //! days. Nothing runs without a whole client in `%LOCALAPPDATA%\wow-companion\blizzard.toml`

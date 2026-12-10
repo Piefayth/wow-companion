@@ -1,4 +1,4 @@
-"""The window's chart part's drawing, held (python -I tools/test_chart.py [runs] [seed]; needs lupa):
+"""The window's chart part's drawing, held (python -I tools/guard.py tools/test_chart.py [runs] [seed]; needs lupa):
 WC.ChartLayout (addon/WowCompanion/Chart.lua) on random reads. Every read inside the range that
 found a price is one dot, inside the plot, at its time and price; a read that found none is no dot
 (a gap, never a line: nothing joins two dots); no read outside the range is drawn; the price line
@@ -10,7 +10,6 @@ import random
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 import luagame  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")

@@ -1,8 +1,8 @@
 """A simulated world with ground truth, to judge where the Compendium says creatures stand
 (addon/Harvest_Checklist/Places.lua) against where they really stood.
 
-    python -I tools/sim_places.py [seed] [minutes]     the full run: a table per creature
-    python -I tools/sim_places.py --test               the small fast case (tools/test_all.py)
+    python -I tools/guard.py tools/sim_places.py [seed] [minutes]     the full run: a table per creature
+    python -I tools/guard.py tools/sim_places.py --test               the small fast case (tools/test_all.py)
 
 A city of Orgrimmar's size (1,600 x 1,100 yd), a player touring it on foot, and creatures whose
 every second is known: a vendor and a pair of guards standing still, a patrol walking a loop, one

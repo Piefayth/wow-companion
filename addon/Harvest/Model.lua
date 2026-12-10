@@ -1,4 +1,4 @@
--- Harvest's rules, with no game calls (property-tested: python -I tools/test_harvest.py):
+-- Harvest's rules, with no game calls (property-tested: python -I tools/guard.py tools/test_harvest.py):
 -- what became of each corpse, which loot windows are new, containers that pay with no
 -- window, the character's state as what changed, and a record's journal line. The game files
 -- read the game, hand what they read to these, and every record made here goes out through

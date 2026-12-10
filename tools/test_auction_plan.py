@@ -1,4 +1,4 @@
-"""The auction plan, what Sell lists and what a press posts (python -I tools/test_auction_plan.py;
+"""The auction plan, what Sell lists and what a press posts (python -I tools/guard.py tools/test_auction_plan.py;
 needs lupa).
 
 addon/WowCompanion_Bags/AuctionPost.lua on a stand-in of the bags, the house and Market's prices:

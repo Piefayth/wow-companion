@@ -1,4 +1,4 @@
-"""The Counter tab, from its design (python -I tools/test_auction_counter.py; needs lupa).
+"""The Counter tab, from its design (python -I tools/guard.py tools/test_auction_counter.py; needs lupa).
 
 player/research/window-information-design-2026-12-04.md (section 3) and
 ah-browse-buy-design-2026-12-04.md: loads the real Style.lua, ScrollBar.lua, Chart.lua, Nav.lua and

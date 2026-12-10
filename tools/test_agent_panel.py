@@ -1,6 +1,6 @@
 """Agent Chat side panel tests (WC.Pages, WC.Lines, WC.MapView, WC.LiveValue, WC.PanelBuild, WC.Panel).
 
-Run with: python -I tools/test_agent_panel.py (needs `pip install lupa`).
+Run with: python -I tools/guard.py tools/test_agent_panel.py (needs `pip install lupa`).
 Covers canonical WC.Pages addresses & links across Compendium/Errands/Counter/Settings/Equip,
 multi-level browsing with per-level view chips, Open-in-Tab with `from` back-links, zero talk-back
 to the agent, browsable option sub-pages & comparisons, maps, charts, plans, live values, protected
@@ -12,7 +12,6 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import guard  # noqa: E402, F401
 import luagame  # noqa: E402
 from harness_counter import GAME  # noqa: E402
 

@@ -1,4 +1,4 @@
-"""The transcript's work entry while a request runs (python -I tools/test_transcript_live.py; needs lupa).
+"""The transcript's work entry while a request runs (python -I tools/guard.py tools/test_transcript_live.py; needs lupa).
 
 Loads the real Style.lua, ScrollBar.lua and Transcript.lua on the Companion window test's stand-in of the
 game's frames (tools/test_window_frames.py), its words wrapping in their width as the game's do, and
@@ -41,7 +41,7 @@ t:Add("you", "what is in my bags", false, nil, 1)
 local live = t:AddLive("Claude", "0s  reading")
 local placed = live.line.fs:GetStringHeight()
 local below = t.height
-t:SetLive(live, "41s  running python -I tools/auctions.py tick --house Horde and reading every listing it kept since the last read...")
+t:SetLive(live, "41s  running python -I tools/guard.py tools/auctions.py tick --house Horde and reading every listing it kept since the last read...")
 return ("%d then %d high, %s"):format(placed, live.line.fs:GetStringHeight(), t.height == below and "nothing under it moved" or "the lines under it moved")
 """
 

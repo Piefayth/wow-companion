@@ -76,14 +76,14 @@ static PLANNED: std::sync::Mutex<Option<u64>> = std::sync::Mutex::new(None);
 /// What a new snapshot (`ids`) tells the watcher, `last` the last planning session's time: a planning
 /// session when 6 hours have passed: a note from `Sender::Think`, so its run begins with the
 /// conversation's thinking time on the new data, then its own turn (requests.rs `ask`), both from
-/// `python tools/market.py visit`. Between them only the peek (the player, 2026-12-09: "always run
+/// `python tools/guard.py tools/market.py visit`. Between them only the peek (the player, 2026-12-09: "always run
 /// your checks on the new scans"): the player's own `player/tools/scanpeek.py`, when there is one,
 /// prints a `WAKE <reason>` line for each thing that needs the conversation now, and only then is it
 /// told, as a plain companion note with the reasons. Gives the planning session's time once its note
 /// is delivered; a note not delivered is the error, and the session is still due.
 fn wake(now: u64, last: u64, ids: &str, peek: impl FnOnce() -> Vec<String>, tell: impl FnOnce(Sender, &str) -> std::io::Result<()>) -> std::io::Result<Option<u64>> {
     if now.saturating_sub(last) >= PLAN_EVERY {
-        tell(Sender::Think, &format!("A new auction house scan was kept: {ids}. Your planning session (one each 6 hours): `python tools/market.py visit` has your predictions due, scored, and your journal with your thinking time's brief."))?;
+        tell(Sender::Think, &format!("A new auction house scan was kept: {ids}. Your planning session (one each 6 hours): `python tools/guard.py tools/market.py visit` has your predictions due, scored, and your journal with your thinking time's brief."))?;
         return Ok(Some(now));
     }
     let reasons = peek();
@@ -106,7 +106,7 @@ fn peek() -> Vec<String> {
         return Vec::new();
     }
     let mut command = std::process::Command::new("python");
-    command.arg("-I").arg(&script).current_dir(wow_companion_settings::home());
+    command.arg("-I").arg("tools/guard.py").arg(&script).current_dir(wow_companion_settings::home());
     wow_companion_settings::platform::background(&mut command);
     match command.output() {
         Ok(out) => {

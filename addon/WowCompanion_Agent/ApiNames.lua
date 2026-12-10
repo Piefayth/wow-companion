@@ -1,6 +1,6 @@
 -- The client's own list of its API, for the developers: every global function and every function
 -- of a C_ namespace that the game's own code set (issecurevariable: an addon's are left out).
--- python -I tools/api_names.py reads it through the strip into docs/api-1.60.1.txt; agent code
+-- python -I tools/guard.py tools/api_names.py reads it through the strip into docs/api-1.60.1.txt; agent code
 -- cannot walk _G, its sandbox's _G being its own.
 --   WowCompanion_ApiNames.Dump()        makes the list; its length in bytes and its number of names
 --   WowCompanion_ApiNames.Page(i, size) the list's i-th page of size bytes

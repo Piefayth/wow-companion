@@ -2,8 +2,8 @@
 each auction house visit, its sends of ours with the throttle's word after each and its answer (or
 none), then its timeline. On disk after a reload or logout.
 
-    python -I tools/houselog.py [visits]     (the newest, default all kept)
-    python -I tools/houselog.py --unanswered (only visits with a send never answered)
+    python -I tools/guard.py tools/houselog.py [visits]     (the newest, default all kept)
+    python -I tools/guard.py tools/houselog.py --unanswered (only visits with a send never answered)
 """
 import os
 import sys

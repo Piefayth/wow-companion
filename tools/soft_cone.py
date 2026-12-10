@@ -2,7 +2,7 @@
 and still be soft-targeted, per soft kind and arc setting (Harvest's soft lines, schema 23,
 addon/Harvest/Soft.lua).
 
-    python -I tools/soft_cone.py
+    python -I tools/guard.py tools/soft_cone.py
 
 A soft line names what the game soft-targeted, where the player stood and the way they faced.
 Against a thing with a known spot (a creature's vendor, trainer or other window's place, the

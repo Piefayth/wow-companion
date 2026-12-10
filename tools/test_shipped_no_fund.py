@@ -1,7 +1,7 @@
 """Nothing a release ships names a fund (the player's rule, 2026-12-06: their trading agent's fund
 is theirs, player/addons/WowCompanion_Fund, and the release is shared with others):
 
-    python -I tools/test_shipped_no_fund.py
+    python -I tools/guard.py tools/test_shipped_no_fund.py
 
 Every file packaging/shipped.ps1 ships (Get-ShippedFiles) is read for the word "fund" or "funds",
 in any case. The item names pack (addon/WowCompanion_Items/Data.lua) is the game's own words, an
@@ -14,7 +14,6 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
-import guard  # noqa: E402, F401  (contained: below normal, a memory limit)
 
 GAME_WORDS = {"addon/WowCompanion_Items/Data.lua"}
 WORD = re.compile(r"\bfunds?\b", re.I)

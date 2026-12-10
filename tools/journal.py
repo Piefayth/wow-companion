@@ -6,23 +6,23 @@ trade record. Agents write beliefs, questions and predictions; only `resolve` wr
 outcome. Every change is one entry, kept with when and why: the file is never rewritten whole
 by hand.
 
-    python -I tools/journal.py show [--of <journal>]           the journal as it stands, its due predictions
+    python -I tools/guard.py tools/journal.py show [--of <journal>]           the journal as it stands, its due predictions
                                                                scored first, each belief with its newest four
                                                                pieces of evidence (--of: by default the
                                                                conversation the agent runs as)
-    python -I tools/journal.py evidence B3                     a belief's every piece of evidence and change
-    python -I tools/journal.py belief "<about>" --alt "<explanation>=0.6" --alt "...=0.4"
+    python -I tools/guard.py tools/journal.py evidence B3                     a belief's every piece of evidence and change
+    python -I tools/guard.py tools/journal.py belief "<about>" --alt "<explanation>=0.6" --alt "...=0.4"
                                       [--evidence "<where it shows>"] [--why "..."]
-    python -I tools/journal.py belief B3 [--alt ...] [--evidence ...] --why "<what changed it>"
-    python -I tools/journal.py retire B3 --why "..."
-    python -I tools/journal.py question "<question>" [--belief B3]
-    python -I tools/journal.py close Q2 --answer "<the answer and its evidence>"
-    python -I tools/journal.py defer Q2 --reason "<what it waits on>" [--hours N]
-    python -I tools/journal.py predict B3 --claim "<claim>" --p 0.7 --hours 24 [--why "..."]
-    python -I tools/journal.py withdraw P4 --why "..."          a prediction made in error, before it is due
+    python -I tools/guard.py tools/journal.py belief B3 [--alt ...] [--evidence ...] --why "<what changed it>"
+    python -I tools/guard.py tools/journal.py retire B3 --why "..."
+    python -I tools/guard.py tools/journal.py question "<question>" [--belief B3]
+    python -I tools/guard.py tools/journal.py close Q2 --answer "<the answer and its evidence>"
+    python -I tools/guard.py tools/journal.py defer Q2 --reason "<what it waits on>" [--hours N]
+    python -I tools/guard.py tools/journal.py predict B3 --claim "<claim>" --p 0.7 --hours 24 [--why "..."]
+    python -I tools/guard.py tools/journal.py withdraw P4 --why "..."          a prediction made in error, before it is due
                                                                (kept, shown as withdrawn, never scored)
-    python -I tools/journal.py resolve                         score every prediction due
-    python -I tools/journal.py brief "<text>"                  what the last thinking left for next time
+    python -I tools/guard.py tools/journal.py resolve                         score every prediction due
+    python -I tools/guard.py tools/journal.py brief "<text>"                  what the last thinking left for next time
 
 A belief keeps several explanations with their probabilities (summing to 1), not one
 conclusion. A claim is one line the scans or the record settle, with no judgement:

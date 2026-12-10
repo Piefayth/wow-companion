@@ -1,4 +1,4 @@
-"""Every word the Compendium tab shows, drawn and read back (python -I
+"""Every word the Compendium tab shows, drawn and read back (python -I tools/guard.py
 tools/test_checklist_window.py [worlds] [seed]; needs `pip install lupa`).
 
 Nothing is ever called complete, done or finished (the player, 2026-12-02), and the tab is spare

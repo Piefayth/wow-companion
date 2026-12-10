@@ -1,4 +1,4 @@
-"""test_all.py's unchanged checks can be trusted (python -I tools/test_inputs.py): tools/inputs.py records what a
+"""test_all.py's unchanged checks can be trusted (python -I tools/guard.py tools/test_inputs.py): tools/inputs.py records what a
 check reads by every route, and a check is taken as unchanged only while all it read is as it was.
 
 1. Each route of a read is recorded, in checks made here: a module imported (and the name an import looked for
@@ -20,7 +20,6 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import guard  # noqa: E402,F401
 import inputs  # noqa: E402
 import test_all  # noqa: E402
 

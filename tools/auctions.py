@@ -9,22 +9,22 @@ commodity is bought by the buyer's pick, so this proves nothing for it), alone (
 its item stayed). `demand` is the one count of them; market.py's board, crafts.py and
 the item tooltip read it.
 
-    python -I tools/auctions.py fetch            each house of the ruleset: a snapshot kept
+    python -I tools/guard.py tools/auctions.py fetch            each house of the ruleset: a snapshot kept
                                                  when its content is new, its departures
                                                  since the one before derived
-    python -I tools/auctions.py tick             the watcher's (src/auctions.rs), every
+    python -I tools/guard.py tools/auctions.py tick             the watcher's (src/auctions.rs), every
                                                  few minutes, game open or not: `fetch` for
                                                  the houses not fetched for FETCH_EVERY,
                                                  then the item tooltip's Sales.lua in the
                                                  game's AddOns
-    python -I tools/auctions.py gone <id|name> ... [--house H] [--hours N]
+    python -I tools/guard.py tools/auctions.py gone <id|name> ... [--house H] [--hours N]
                                                  what left and what was filled, by side
                                                  and price, over the last N hours
                                                  (default 24)
-    python -I tools/auctions.py status           what is kept, and when each house changed
-    python -I tools/auctions.py last             one line: how long since each house was
+    python -I tools/guard.py tools/auctions.py status           what is kept, and when each house changed
+    python -I tools/guard.py tools/auctions.py last             one line: how long since each house was
                                                  fetched (doctor's)
-    python -I tools/auctions.py test             one snapshot of the player's house fetched
+    python -I tools/guard.py tools/auctions.py test             one snapshot of the player's house fetched
                                                  and counted, nothing kept (the setup
                                                  window's Test)
 

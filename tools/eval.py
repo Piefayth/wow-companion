@@ -1,8 +1,8 @@
 """The agents' evals: real requests run against a frozen copy of the game's data,
 each answer checked by code (player/research/reports/Agent harness context engineering.md).
 
-    python -I tools/eval.py capture <fixture>       freeze the game's data now as <fixture>
-    python -I tools/eval.py run [case ...] [--runs N] [--jobs N] [--at REV]
+    python -I tools/guard.py tools/eval.py capture <fixture>       freeze the game's data now as <fixture>
+    python -I tools/guard.py tools/eval.py run [case ...] [--runs N] [--jobs N] [--at REV]
                                                     run the cases (all by default), N times each
 
 A case is player/evals/cases/<name>.json (the player's data, game.DATA: cases are their real

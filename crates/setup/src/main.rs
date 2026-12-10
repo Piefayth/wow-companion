@@ -1038,11 +1038,7 @@ impl Setup {
                 let result = Arc::clone(&self.auction_test);
                 *result.lock().unwrap() = AuctionTest::Running;
                 thread::spawn(move || {
-                    let out = Command::new("python")
-                        .args(["-I", "tools/auctions.py", "test"])
-                        .current_dir(home())
-                        .creation_flags(NO_WINDOW)
-                        .output();
+                    let out = wow_companion_settings::tool("auctions.py", &["test"]).output();
                     *result.lock().unwrap() = match out {
                         Ok(out) => AuctionTest::Done(
                             out.status.success(),

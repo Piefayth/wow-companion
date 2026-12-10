@@ -1,4 +1,4 @@
-"""Our arrow (addon/WowCompanion_Nav/Arrow.lua) on a stand-in of the game (python -I tools/test_arrow.py; needs lupa).
+"""Our arrow (addon/WowCompanion_Nav/Arrow.lua) on a stand-in of the game (python -I tools/guard.py tools/test_arrow.py; needs lupa).
 
 Random players, facings and aims, the arrow's one frame after each:
   1. on the aim's continent: the arrow shown with the aim's words, the needle's nearest heading (body and

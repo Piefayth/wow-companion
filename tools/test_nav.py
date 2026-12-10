@@ -1,6 +1,6 @@
 """Property tests for the Compendium's stack of places (addon/WowCompanion/Nav.lua).
 
-    python -I tools/test_nav.py [runs] [seed]      (needs `pip install lupa`)
+    python -I tools/guard.py tools/test_nav.py [runs] [seed]      (needs `pip install lupa`)
 
 Under Lua 5.1, as the game's. For random walks of pushes, pops and pops to a crumb, against a model
 of a stack written here:
@@ -26,7 +26,6 @@ import random
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 import luagame  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

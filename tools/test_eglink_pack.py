@@ -1,4 +1,4 @@
-"""The EG Link pack's rules that need no download (python -I tools/test_eglink_pack.py).
+"""The EG Link pack's rules that need no download (python -I tools/guard.py tools/test_eglink_pack.py).
 
 A lesson's skill is the requirement EG Link recorded, by its name in the recorder's language: the one
 skill line without a parent of exactly that name in the client's SkillLine table of one of the

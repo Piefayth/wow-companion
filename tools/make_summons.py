@@ -3,7 +3,7 @@ control: Kills.lua's answer for a kill with no unit to ask whose it is, and the 
 of every record Harvest journaled of them before Units.lua and Kills.lua skipped
 player-controlled creatures (Model.lua's Unsummon).
 
-    python -I tools/make_summons.py
+    python -I tools/guard.py tools/make_summons.py
 
 From the client's own tables for the game's build (tools/gamedata.py): a player's spell is
 one a skill line teaches (SkillLineAbility) or an item casts (ItemEffect), and every spell

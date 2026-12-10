@@ -28,7 +28,7 @@ the fixed places' reach the maps carry. A few thousand table steps.
 
 ## The files
 
-`python tools/nav/pack.py <map>` writes, per map, load-on-demand data addons in the WowCompanion
+`python tools/guard.py tools/nav/pack.py <map>` writes, per map, load-on-demand data addons in the WowCompanion
 group, each needing `WowCompanion_Travel`, whose `Walk.lua` reads them:
 
 - `WowCompanion_Walk<map>`: `Map.lua`, `WC.Travel.Maps[<map>] = { reach, drops, parts, tiles = {} }`

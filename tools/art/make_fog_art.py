@@ -1,6 +1,6 @@
 """The Compendium map's fog edges (Harvest_Checklist's BookTab.lua, Grid.lua's G.Fog).
 
-    python tools/make_fog_art.py   writes addon/Harvest_Checklist/Art/Fog-*-<VERSION>.tga
+    python tools/guard.py tools/art/make_fog_art.py   writes addon/Harvest_Checklist/Art/Fog-*-<VERSION>.tga
 
 The fog over unwalked ground fades out over the half cell next to walked ground: its
 alpha is s(distance to the nearest walked cell / half a cell), s a smoothstep. A fog

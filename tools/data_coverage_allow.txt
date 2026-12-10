@@ -1,7 +1,7 @@
 # Shapes of the data we hold that nothing reads (tools/test_data_coverage.py), each with its word:
 # "gap: <ticket> ..." data a page should show and does not (the test fails once one is read, so it
 # leaves its line with the fix), or "deliberate: <why>". A line is globs over the test's shape names
-# (spaces between them), a tab, and the word; `python -I tools/test_data_coverage.py --table` prints
+# (spaces between them), a tab, and the word; `python -I tools/guard.py tools/test_data_coverage.py --table` prints
 # every shape, how many records hold it, and what reads it.
 harvest:unit.cd harvest:unit.cx harvest:unit.cy harvest:unit.health	deliberate: a field no longer written (health schema 1; cx, cy, cd before 12: ClosestUnitPosition never answered)
 harvest:gossip.rows.option	deliberate: a gossip option's ID: its icon (and override) says the service it offers

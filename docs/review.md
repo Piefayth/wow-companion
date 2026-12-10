@@ -46,8 +46,8 @@ them.
 
 ## Numbers to record each time (so the trend shows)
 
-- `python -I tools/luarules.py`: errors and warnings.
-- `python -I tools/luaglobals.py --notes`: count.
+- `python -I tools/guard.py tools/luarules.py`: errors and warnings.
+- `python -I tools/guard.py tools/luaglobals.py --notes`: count.
 - `WC.Core.` uses per addon file; lines per file (addon and `src/`), largest
   five each.
 - `cargo build` warnings for the workspace.

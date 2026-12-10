@@ -2,7 +2,7 @@
 the player's pick, 2026-12-02): the chosen tab is the window's rim rising round
 the title band, joined to it; the others are slate plaques behind the rim.
 
-    python tools/make_tab_art.py   writes addon/WowCompanion_Agent/Art/Tab-Idle-<v>.tga and
+    python tools/guard.py tools/art/make_tab_art.py   writes addon/WowCompanion_Agent/Art/Tab-Idle-<v>.tga and
                                    Tab-Chosen-<Left|Run|Right>-<v>.tga
 
 The idle plaque: one piece a tab, the same for every tab (the names are the
@@ -45,7 +45,6 @@ from make_scrollbar_art import U, Pen, ribbon, shadow, ucanvas, write_tga
 import sys
 _ART = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [_ART, os.path.dirname(_ART)]
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion_Agent", "Art")

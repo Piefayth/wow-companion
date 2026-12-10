@@ -2,7 +2,7 @@
 every flight path with its track, the boats' and zeppelins' courses and stops, the lifts' cycles and the
 dungeons' entrances, written as addon/WowCompanion_Travel/TravelData.lua (read by Travel.lua there).
 
-    python -I tools/nav/travel.py          builds and writes it, and prints what it holds
+    python -I tools/guard.py tools/nav/travel.py          builds and writes it, and prints what it holds
     build() -> the data as Python values (tools/test_travel.py holds the written file to it)
 
 From the tables of the client's running build (gamedata.py, wago.tools):

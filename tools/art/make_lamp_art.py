@@ -2,7 +2,7 @@
 row's highlight "I believe is a repurposed Blizzard one? It's a little stretched, even if it looks
 pretty ok design-wise. Might want our own", "at least for the big rows").
 
-    python tools/make_lamp_art.py      writes addon/WowCompanion/Art/Lamp-<v>.tga
+    python tools/guard.py tools/art/make_lamp_art.py      writes addon/WowCompanion/Art/Lamp-<v>.tga
 
 What it replaces was Blizzard's Options_List_Active (187 by 21 pixels) laid over the whole row: on a
 two-line row of the player's screen 1190 by 96, so its one-pixel lines stood five pixels thick and
@@ -31,7 +31,6 @@ import numpy as np
 
 _ART = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [_ART, os.path.dirname(_ART)]
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 import artout  # noqa: E402
 
 VERSION = 3

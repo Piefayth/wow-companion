@@ -7,7 +7,7 @@ docs/looks.md). The vine's metal exactly, painted by make_scrollbar_art's
 raised() as vine() paints the vine. Drawn in place for each end, the light
 from the top left on both:
 
-    python tools/make_cover_art.py   writes addon/WowCompanion/Art/Vine-CornerCover<Top|Bottom>.tga
+    python tools/guard.py tools/art/make_cover_art.py   writes addon/WowCompanion/Art/Vine-CornerCover<Top|Bottom>.tga
 
 48 x 16 units, 4 texels each; the spine's middle at x 24, the panel's edge
 at x 22.5 and at the texture's top (bottom).
@@ -16,7 +16,6 @@ import os
 import sys
 _ART = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [_ART, os.path.dirname(_ART)]
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 import numpy as np  # noqa: E402
 import make_scrollbar_art as sb  # noqa: E402
 

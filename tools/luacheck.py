@@ -8,8 +8,8 @@ bracket count never could. It will not catch a misspelled name or a bad argument
 (tools/luaglobals.py and luarules.py look further). `strip` blanks strings and
 comments for those two.
 
-    python -I tools/luacheck.py addon/WowCompanion_Link/Link.lua
-    python -I tools/luacheck.py            (every addon, player addon and module file)
+    python -I tools/guard.py tools/luacheck.py addon/WowCompanion_Link/Link.lua
+    python -I tools/guard.py tools/luacheck.py            (every addon, player addon and module file)
 """
 
 import os

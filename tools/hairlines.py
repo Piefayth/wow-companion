@@ -1,6 +1,6 @@
 """Every hairline of ours on the real engine: present, and exactly one screen pixel.
 
-    python -I tools/hairlines.py [--keep shot.png]
+    python -I tools/guard.py tools/hairlines.py [--keep shot.png]
 
 A test frame of ours (top-left corner, the TOOLTIP layer, hidden by itself after six seconds)
 holds 24 of Style.Container's frames, 24 of Style.Hairframe's round a small square and 24 rows
@@ -28,7 +28,6 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 import game  # noqa: E402 (it puts the tools' packages in reach)
 
 N, STEP = 24, 12.37  # frames a column, units from one to the next

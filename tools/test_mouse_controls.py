@@ -1,4 +1,4 @@
-"""The window's controls with the keyboard and mouse, as Blizzard's work (python -I tools/test_mouse_controls.py;
+"""The window's controls with the keyboard and mouse, as Blizzard's work (python -I tools/guard.py tools/test_mouse_controls.py;
 needs lupa).
 
 Loads the real Style.lua, ScrollBar.lua and SettingsPage.lua (Core), Status.lua and

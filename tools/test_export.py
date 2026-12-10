@@ -1,4 +1,4 @@
-"""The export and its live reads (python -I tools/test_export.py; needs lupa).
+"""The export and its live reads (python -I tools/guard.py tools/test_export.py; needs lupa).
 
 Loads the real Chords.lua and Export.lua on a stand-in of the game (the bars, macros and bags as Lua tables) and
 holds the one writer to both of its readers: every heading of the export is a section, exactly

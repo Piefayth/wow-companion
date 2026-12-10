@@ -3,7 +3,7 @@
 using that one loading texture everywhere, even for hp bars ... we should stockpile our-UI
 compatible ones"; round 2's pick: "start with Silk/Cut"; the looks not picked are at 664dcb5).
 
-    python tools/make_bar_art.py       writes addon/WowCompanion/Art/Bar-*-<v>.tga, and the
+    python tools/guard.py tools/art/make_bar_art.py       writes addon/WowCompanion/Art/Bar-*-<v>.tga, and the
                                        fill into addon/SimpleController/Art/ (the suite needs
                                        nothing of ours, so its bars carry their own copy)
 
@@ -31,7 +31,6 @@ import artout
 import sys
 _ART = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [_ART, os.path.dirname(_ART)]
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 VERSION = 2
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")

@@ -1,5 +1,5 @@
 """Read a saved joint field lap; archive immutable raw evidence and a portable CSV.
-    python -I tools/nav/fieldlap.py [path to WowCompanion_Preferences.lua] [--out directory]
+    python -I tools/guard.py tools/nav/fieldlap.py [path to WowCompanion_Preferences.lua] [--out directory]
 Reports sampled HUD availability and disagreement, not passability or a parity verdict.
 """
 from pathlib import Path

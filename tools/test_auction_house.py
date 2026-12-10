@@ -1,4 +1,4 @@
-"""At an auctioneer the Counter tab stands in for Blizzard's window (python -I tools/test_auction_house.py;
+"""At an auctioneer the Counter tab stands in for Blizzard's window (python -I tools/guard.py tools/test_auction_house.py;
 needs lupa).
 
 addon/WowCompanion_Bags/StandIn.lua and AuctionHouse.lua on a stand-in of the game, the window and Blizzard's frame

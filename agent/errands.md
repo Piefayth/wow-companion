@@ -43,7 +43,7 @@ profession not known yet places itself so. **An item bought from a vendor is
 a read of the player's or of other players' holds it: the Compendium's), and the route buys it at the one on the way, beside a
 stop it already makes: never name one vendor for a buy. A vendor's price is often far
 over the auction house's for the same item: every item's house price is in the scans
-(`python -I tools/market.py history <id>`). One NPC in particular (a trainer
+(`python -I tools/guard.py tools/market.py history <id>`). One NPC in particular (a trainer
 only one city's has a recipe, a quest giver, a vendor only it stocks) is
 `place={npc=id}` (an object, such as a wanted poster: `place={object=id}`), its id from
 `nav.find`: the place is the Compendium's, so **never write

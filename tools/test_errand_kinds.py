@@ -1,4 +1,4 @@
-"""An errand's done kinds (python -I tools/test_errand_kinds.py; needs lupa).
+"""An errand's done kinds (python -I tools/guard.py tools/test_errand_kinds.py; needs lupa).
 
 Loads the real Errands.lua on a stand-in of the game and holds its one table of kinds to what
 reads it: an errand with no `done` is refused with every kind named; each kind's wrong shape is

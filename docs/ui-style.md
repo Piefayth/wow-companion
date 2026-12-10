@@ -249,8 +249,8 @@ the shot next to the reference shots, fix, and repeat. The shots of every tab as
 outside the repository (they show the player's characters), in `S:\wc-worktrees\ui-refs\`.
 
 ```
-python -I tools/preview.py Counter
-python -I tools/preview.py Compendium --setup my-setup.lua --wait 3
+python -I tools/guard.py tools/preview.py Counter
+python -I tools/guard.py tools/preview.py Compendium --setup my-setup.lua --wait 3
 ```
 
 - **What it does.** It takes the game's lock, so one builder drives the game at a time. It refuses
@@ -274,7 +274,7 @@ python -I tools/preview.py Compendium --setup my-setup.lua --wait 3
   - a file runs a second time only as it ran: what it builds at load that outlives the run (a
     registry, a frame listening for events, a hook, state a load event or another file filled) is
     kept, in its published table or `WC.Kept(name)` (Engine.lua's header says how; `WC.KeptHook`
-    for a hook), never made anew. Write new files so. `python -I tools/load_all.py --again` runs
+    for a hook), never made anew. Write new files so. `python -I tools/guard.py tools/load_all.py --again` runs
     every file of ours a second time off the game and fails on one that leaves the session otherwise
     than it was (its listeners, hooks, the window and what each tab draws, the registries); it
     writes `tools/dev_load_refused.txt`, which dev-load refuses (`not sent: refused`), each with

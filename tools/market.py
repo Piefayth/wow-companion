@@ -6,20 +6,20 @@ snapshots (tools/auctions.py, where its client is set) are scans here too, ids
 `api:<house>@<time>`, for the hours auctions.py keeps them (MED_H). This reads every
 scan and compares each house's last two:
 
-  python -I tools/market.py sales [house] [n]   what left each house between its
+  python -I tools/guard.py tools/market.py sales [house] [n]   what left each house between its
                                                 last two scans, the top n by money
-  python -I tools/market.py gaps [n]            stackable goods that sold on both
+  python -I tools/guard.py tools/market.py gaps [n]            stackable goods that sold on both
                                                 faction houses at different prices
-  python -I tools/market.py dips [house]         stackable goods listed now well under
+  python -I tools/guard.py tools/market.py dips [house]         stackable goods listed now well under
                                                 their 48 h floor, with buyers: what is
                                                 listed under the line, its cost, the median
-  python tools/market.py visit [conversation]   what a visit opens from: its predictions
+  python -I tools/guard.py tools/market.py visit [conversation]   what a visit opens from: its predictions
                                                 due, scored; the conversation's journal
-  python -I tools/market.py board [house]        every item in the newest scan, one row
+  python -I tools/guard.py tools/market.py board [house]        every item in the newest scan, one row
                                                 each (gear: each version), written to a file (its path printed):
                                                 floor now, over 48 h and 7 days, units
                                                 listed, buyers a day, gold a day
-  python -I tools/market.py history <id|name> ... [--house H]   one item over the last
+  python -I tools/guard.py tools/market.py history <id|name> ... [--house H]   one item over the last
                                                 30 scans: floor and units listed at
                                                 each, the book now, buyers per pair;
                                                 gear: every version, then each
@@ -293,7 +293,7 @@ def history(wanted, house=None, last=30):
             got = auctions.demand_row(api.get(item), api_hours)
             print(f"   Blizzard's data, last 24 h ({api_hours:.1f} h in pairs under 2 h): "
                   + ", ".join(f"{k[:-len('_copper')]} {game.money(v)} each" if k.endswith("_copper") and v is not None
-                              else f"{k} {v}" for k, v in got.items()) + f" (python -I tools/auctions.py gone {item})")
+                              else f"{k} {v}" for k, v in got.items()) + f" (python -I tools/guard.py tools/auctions.py gone {item})")
 
 
 def visit(of=None):

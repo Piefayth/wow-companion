@@ -5,7 +5,7 @@ any. Drawn to sit beside them: the textured prompt set Blizzard's legends use
 (gamepad-ps-triggerl1 and kin), a dark brown face in a bronze rim, lit from
 above, a soft shadow under.
 
-    python tools/make_chord_glyph.py    writes addon/WowCompanion/Art/Chord-<v>.tga
+    python tools/guard.py tools/art/make_chord_glyph.py    writes addon/WowCompanion/Art/Chord-<v>.tga
 
 The game keeps a loaded texture for the session under its path, so each
 version gets a new file name: bump VERSION here and the number in Style.lua's
@@ -21,7 +21,6 @@ import numpy as np
 import sys
 _ART = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [_ART, os.path.dirname(_ART)]
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 VERSION = 6
 SIZE = 64

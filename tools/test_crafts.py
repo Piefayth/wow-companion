@@ -1,6 +1,6 @@
 """recipes.py's craft reads (how many a craft makes, its cooldown, an item used up) and
 crafts.py's demand and margin, on made-up tables, books and snapshots:
-    python -I tools/test_crafts.py"""
+    python -I tools/guard.py tools/test_crafts.py"""
 import os
 import sys
 

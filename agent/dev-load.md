@@ -2,7 +2,7 @@
 
 This conversation may run `& $env:WOW_COMPANION_EXE dev-load <worktree>` in
 PowerShell. Your edited Lua files go live in this session as our own addon code.
-From your worktree, `python -I tools/preview.py <tab>` takes a screenshot of
+From your worktree, `python -I tools/guard.py tools/preview.py <tab>` takes a screenshot of
 your change and runs the installed copies again afterward.
 
 The command skips .toc files, .xml, art, new addon folders, files outside the

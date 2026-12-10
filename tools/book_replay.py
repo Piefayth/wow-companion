@@ -26,7 +26,7 @@ on what the critiques found by this replay, which the planted and random worlds 
     8 ms; into each of a list's first items' pages and back under 8 ms a press, and a list come back
     to asks the game nothing (Yours' holdings kept)
 
-    python -I tools/book_replay.py [uiMapID x y ...] [--character ID] [--all | --read]   (needs `pip install lupa`)
+    python -I tools/guard.py tools/book_replay.py [uiMapID x y ...] [--character ID] [--all | --read]   (needs `pip install lupa`)
 
 A pass is the tab opened as a session's first open finds it, the journal unread (about a minute and a
 half: the addon's own fold of the whole journal, 894 chunks on 2026-12-09); --all adds the two others,

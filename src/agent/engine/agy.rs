@@ -693,7 +693,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
     /// Two real rounds of agy as the companion starts them, its hooks this checkout's built
     /// exe: one that answers after a command, and the same with a step limit of one, which
     /// ends out of steps. Costs agy quota, so run by hand: `WC_AGY_EXE=<target\debug\
-    /// wow-companion.exe> python -I tools/cargo.py test --no-default-features -p
+    /// wow-companion.exe> python -I tools/guard.py tools/cargo.py test --no-default-features -p
     /// wow-companion agy_for_real -- --ignored --nocapture`; each stream is kept in the
     /// temp folder it prints.
     #[test]

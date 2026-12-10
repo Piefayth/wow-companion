@@ -1,7 +1,7 @@
 """Property tests for the checklist: its ground (addon/Harvest_Checklist/Grid.lua), its reading of
 Harvest's journal (Records.lua) and where its creatures stand (Places.lua).
 
-    python -I tools/test_checklist.py [runs] [seed]      (needs `pip install lupa`)
+    python -I tools/guard.py tools/test_checklist.py [runs] [seed]      (needs `pip install lupa`)
 
 They run under Lua 5.1 (as the game's). For random maps and path points:
   1. a cell called seen lies wholly within REACH of wherever the player stood: anywhere
@@ -108,7 +108,7 @@ def main():
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(1 << 30)
     rnd = random.Random(seed)
     # said first: a run stopped part way (its memory limit, a hang) is run again by its seed
-    print("test_checklist: %d runs, seed %d (python -I tools/test_checklist.py %d %d)" % (runs, seed, runs, seed), flush=True)
+    print("test_checklist: %d runs, seed %d (python -I tools/guard.py tools/test_checklist.py %d %d)" % (runs, seed, runs, seed), flush=True)
     lua = luagame.runtime()
     lua.execute("Harvest = {}")
     M = lua.execute(open(MODEL, encoding="utf-8").read())

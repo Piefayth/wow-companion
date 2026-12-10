@@ -1,4 +1,4 @@
--- The Compendium's rules (no game calls; property-tested: python -I tools/test_book.py): what
+-- The Compendium's rules (no game calls; property-tested: python -I tools/guard.py tools/test_book.py): what
 -- Harvest saw, by thing, browsed as lists (the player, 2026-12-04: "an in-game wowhead that
 -- self discovers and guides you to fill in gaps"; "browsing from the map grid is just not a
 -- particularly useful interface"). Harvest's records, folded one at a time (B.Add); beside them,

@@ -2,7 +2,7 @@
 
 Joins these sources, none of which says it alone:
   docs/api-1.60.1.txt              every global function and C_ member the client has, Blizzard's
-                                   (the client's own list: python -I tools/api_names.py)
+                                   (the client's own list: python -I tools/guard.py tools/api_names.py)
   docs/wow-ui-source               Blizzard's UI for the build: its generated API documentation
                                    (signatures and flags; a widget's methods under its script
                                    object, SimpleFrameAPI:SetScale), and how often its own UI
@@ -15,7 +15,7 @@ Writes docs/api-1.60.1-signatures.txt (every documented function, method, event 
 docs/api-surface.md (the answer, summarised) and docs/api-surface.tsv (every name, one row, for
 grepping); the same build's sources give the same bytes (tools/test_api_surface.py). Rerun after
 a patch, once the source is pulled:
-  python -I tools/api_surface.py
+  python -I tools/guard.py tools/api_surface.py
 """
 import collections
 import json

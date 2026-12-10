@@ -1,6 +1,6 @@
 """Tests for our walking maps' rules (tools/nav/surfaces.py, reach.py) on tiles made here.
 
-    python tools/test_walkmaps.py        (needs numpy, scipy and lupa: the developers' Python, not -I)
+    python tools/guard.py tools/test_walkmaps.py        (needs numpy, scipy and lupa: the developers' Python, not -I)
 
 Each case builds a tile by hand (flat or sloped terrain, a hole, water, model triangles) and holds:
   1. flat ground: every cell one surface at the ground's height, the whole tile one component, each

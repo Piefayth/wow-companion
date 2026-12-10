@@ -2,7 +2,7 @@
 new trail at the place's own path, back stays history (player/research/compendium-breadcrumb-audit-
 2026-12-08.md, option B, the player's pick of 2026-12-08; its section 6, the walks below).
 
-    python -I tools/test_compendium_trail.py      (needs `pip install lupa`)
+    python -I tools/guard.py tools/test_compendium_trail.py      (needs `pip install lupa`)
 
 Each walk pushes the places its rows name (UI.push, as cross on a row does: the page decides in or
 across, M.door) and checks the trail's crumbs as drawn, the back control's name (said only when back

@@ -1,7 +1,7 @@
 """EG Link's output for World of Warcraft: Forever, fetched at a pinned commit.
 
-    python -I tools/data/eglink.py fetch      every file the import reads, cached
-    python -I tools/data/eglink.py docs       the dataset docs, printed
+    python -I tools/guard.py tools/data/eglink.py fetch      every file the import reads, cached
+    python -I tools/guard.py tools/data/eglink.py docs       the dataset docs, printed
 
 Source: JIVESCORP/eg-link-output-wowf on GitHub, data from Efficient Games
 (https://efficient.games), licensed under CC BY 4.0
@@ -14,7 +14,6 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fetch  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 REPO = "JIVESCORP/eg-link-output-wowf"
 COMMIT = "a7aa4e03b3c371c0f7f3f099531f38fe0ce2f417"

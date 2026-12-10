@@ -1,4 +1,4 @@
-"""Weighted median tests for addon/WowCompanion_Market/Stats.lua: python tools/test_stats.py (needs lupa)."""
+"""Weighted median tests for addon/WowCompanion_Market/Stats.lua: python tools/guard.py tools/test_stats.py (needs lupa)."""
 import os
 import pathlib
 import sys

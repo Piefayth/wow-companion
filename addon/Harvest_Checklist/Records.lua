@@ -1,4 +1,4 @@
--- Harvest's journal read back into records (no game calls; property-tested: python -I
+-- Harvest's journal read back into records (no game calls; property-tested: python -I tools/guard.py
 -- tools/test_checklist.py): each line of a chunk as the record Harvest wrote it, in the shape
 -- Harvest.On hands a live one over, so the checklist takes both the same way. A line is
 -- "<dt> <kind> <fields>" by Harvest's Model.lua (FIELDS, ROWS; an older schema's by BEFORE).
