@@ -34,7 +34,8 @@ What the mesh guarantees, held on scenes:
      those listed in SLOWER, each frame of 8 ms asked no more than FRAME of CPU, and the walk's certificate (seconds
      over the straight line at run speed) printed
   15. sight (T.Sight, Detour's raycast): a wall's door seen through, the wall and a ledge's drop not; each of a walk's
-     legs in sight from just past its start; from anywhere before the wall the needle (T.Steer) at a point of the path in sight
+     legs in sight from just past its start; walked from its start to anywhere before the wall, the needle (T.Steer, the
+     corridor moved along) at a corner in sight
 """
 import heapq
 import json
@@ -586,8 +587,9 @@ PROVIDED.aim(3000, 0, 0, "door")
 def sight():
     """15: T.Sight and T.Steer's sight on scenes: a wall's door seen through and the wall not; a ledge's drop no
     sight (one way, not a portal); each pair of a walk's points in a stretch in sight of each other (along a wall's
-    face too: the funnel's corners are its vertices); from anywhere before the wall, the needle at a point of the path
-    in sight, the yards no fewer than the straight line to the door's far side and on."""
+    face too: the funnel's corners are its vertices); walked from the walk's start to anywhere before the wall (the
+    corridor moved along, Detour's movePosition), the needle at a corner in sight, the yards no fewer than the straight
+    line to the door's far side and on."""
     door = tw.ground(0.0) + tw.slab(248, 252, -20, 300, 6, 0, under=False) + tw.slab(248, 252, 303, TILE + 20, 6, 0, under=False)
     h = 8.0
     ledge = tw.ground(h, x1=108) + tw.ground(0.0, x0=108) + tw.wall(108, -20, TILE + 20, 0, h)
@@ -607,8 +609,18 @@ function WALK(ax, ay, bx, by)
     for i, p in ipairs(job.path) do pts[i] = { p.x, p.y, p.drop and 1 or 0 } end
     return pts
 end
+-- walked from the walk's start to x, y in steps of half a yard, a corridor of its own
 function STEER(x, y)
-    local cx, cy, yards = T.Steer(JOB, PLACE(x, y, 0), x, y, 1)
+    JOB.corridor.index = nil
+    local p = JOB.path[1]
+    local n = math.ceil(math.sqrt((x - p.x) ^ 2 + (y - p.y) ^ 2) / 0.5)
+    local at, cx, cy, yards
+    for i = 1, n do
+        local sx, sy = p.x + (x - p.x) * i / n, p.y + (y - p.y) * i / n
+        while not T.Load(1, sx, sy, HOLD) do end
+        at = T.Locate(1, sx, sy, nil, at)
+        cx, cy, yards = T.Steer(JOB, at, sx, sy)
+    end
     return cx, cy, yards
 end""")
         got[name] = L.globals()
@@ -622,16 +634,15 @@ end""")
     # is the way it came, which a place asked cold does not know)
     seen = [g.SIGHT(p[0] + (q[0] - p[0]) * 1e-3, p[1] + (q[1] - p[1]) * 1e-3, 0.0, q[0], q[1]) for p, q in pairs]
     check("15 ... each of the walk's legs from its start in sight (%d of %d)" % (sum(seen), len(seen)), all(seen))
-    path = {(p[0], p[1]) for p in pts}
     far = [p for p in pts if p[0] > 252]
     bad = []
     for x0 in (150.0, 200.0, 240.0):
         for y0 in (20.0, 100.0, 200.0, 280.0, 320.0):
             cx, cy, yards = g.STEER(x0, y0)
-            ok = cx is not None and (cx, cy) in path and g.SIGHT(x0, y0, 0.0, cx, cy) and yards >= straight((x0, y0), far[0]) - 1e-6
+            ok = cx is not None and g.SIGHT(x0, y0, 0.0, cx, cy) and yards >= straight((x0, y0), far[0]) - 1e-6
             if not ok:
                 bad.append((x0, y0, cx, cy))
-    check("15 ... the needle from anywhere before the wall at a point of the path in sight (%s)" % (bad or "all 15"), not bad)
+    check("15 ... walked to anywhere before the wall, the needle at a corner in sight (%s)" % (bad or "all 15"), not bad)
     g = got["ledge"]
     check("15 ... no sight down a ledge (its drop is one way)", not g.SIGHT(60.0, 100.0, h, 200.0, 100.0))
 

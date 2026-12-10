@@ -56,6 +56,11 @@ Random players, facings and aims, the arrow's one frame after each:
       frames a second), in a fight for ten seconds and out for ten in turn from the aim on: planned in the fight, the
       needle never more than 90 degrees from the way ahead but past a reversal of the path, never held, never hidden
       (fast_and_starved)
+  19. a mounted player cutting the way's corners (tools/arrow_follow.py --cut: riding at the path's point after the one
+      the line leads on from) from Silithus's south to Gadgetzan and to Cenarion Hold: the walk's corridor followed with
+      them (Travel's T.Steer, Detour's corridor), planned again at most once, the needle never back while the way
+      ahead is in sight, never held or hidden, and the line drawn from the player through the needle's corners and on
+      along the way, never behind them while the way ahead is in sight (corners_cut)
   15. on the shipped maps: the first way's frames and CPU across Orgrimmar, to Durotar's coast and to Thunder
       Bluff, standing and walking (Harvest's height the player's own); 60 frames walking a warm way at the
       Orgrimmar and Stormwind masters under 20 ms; Durotar's leg 11 walked, its needle blank at most 2 of 40 frames
@@ -1564,7 +1569,31 @@ def fast_and_starved():
         print("ok   18 %s: %d frames mounted under a starved slice, %d in fights, the needle never back" % (trip, len(rows), fought))
 
 
+def corners_cut():
+    """19: a mounted player cutting the way's corners: the corridor followed with them, the needle and the line ahead"""
+    import arrow_follow
+    for trip in ("gadgetzan", "silithus"):
+        rows = arrow_follow.run(trip, 14.0, 180.0, 30.0, 400.0, cut=True)
+        # (a needle back is wrong when the way ahead is in sight: a corner the player rode past into a wall is behind them)
+        back = [r for r in rows if r["back"] and r["sight"]]
+        drawn = [r for r in rows if r["drawnBehind"] is not None]
+        behind = [r for r in drawn if r["drawnBehind"] > 1 and r["sight"]]
+        stale = [r for r in drawn if r["stale"] or r["drawnFirst"] > 0]
+        plans = rows[-1]["plans"]
+        states = [(r["kind"], r["shown"] is None) for r in rows]
+        flips = sum(1 for a, b in zip(states, states[1:]) if a != b)
+        assert plans <= 1, "19 %s: planned again %d times" % (trip, plans)
+        assert not back, "19 %s: the needle back with the way ahead in sight at %d frames, first at %.2f s" % (
+            trip, len(back), back[0]["t"])
+        assert not behind, "19 %s: the line drawn behind the player with the way ahead in sight at %d frames" % (trip, len(behind))
+        assert not stale and len(drawn) == len(rows), "19 %s: the line not the way's own from the player at %d frames, "             "undrawn at %d" % (trip, len(stale), len(rows) - len(drawn))
+        assert flips <= 2 * plans, "19 %s: the needle held or hidden and back %d times" % (trip, flips)
+        assert rows[-1]["left"] < 5, "19 %s: not followed to its end (%s yd left)" % (trip, rows[-1]["left"])
+        print("ok   19 %s: %d frames cutting corners, %d plans, the needle and the line ahead" % (trip, len(rows), plans))
+
+
 if __name__ == "__main__":
+    corners_cut()
     fast_and_starved()
     footing_and_drawn()
     jump_first()
