@@ -18,7 +18,8 @@
 //! agent CLI than `claude -p`, `agent_cli_<conversation>` and `agent_model_<conversation>`
 //! (`agent_cli_quick = "<engine>"`; the engines, and what each does differently, are
 //! the companion's src/agent/engine.rs and its modules; taken at the next start); and
-//! `player_rules`, the conversations given the player's own `~/.claude/CLAUDE.md` in their
+//! `dev_load_<conversation> = "on"`, permission to run edited addon files in this session
+//! (off when unset, read live), and `player_rules`, the conversations given the player's own `~/.claude/CLAUDE.md` in their
 //! prompt (a comma list of keys, `main, r1`; none unless set; the companion's src/agent.rs).
 
 pub mod blizzard;

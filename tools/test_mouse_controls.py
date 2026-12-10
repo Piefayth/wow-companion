@@ -279,11 +279,30 @@ local applying = feedback.text()
 if DONES[#DONES] then DONES[#DONES](false) end
 out.unread_value = applying:find("Applying", 1, true) and feedback.text() or ("never applying: " .. applying)
 local l1
-for _, r in ipairs(ROWS) do if type(r.label) == "function" and r.label() == "l1 conversation" then l1 = r end end
+for _, r in ipairs(ROWS) do if type(r.label) == "function" and r.label() == "Two conversation" then l1 = r end end
 l1.onClick()
 local waiting = l1.button()
 if DONES[#DONES] then DONES[#DONES](false) end
 out.unread_bind = waiting .. " then " .. l1.button() .. ": " .. l1.text()
+local config = {}
+WC.Link.Settings = function() return config end
+local count = 0
+for _, row in ipairs(ROWS) do
+	if row.section == "Live addon edits" then
+		count = count + 1
+		local slot = WC.Conversations.list[count]
+		local key = "dev_load_" .. WC.Conversations.Wire(slot)
+		config[key] = "off"
+		assert(row.key == key and row.label() == WC.Conversations.Label(slot))
+		assert(row.get() == "off" and table.concat(row.options(), ",") == "off,on")
+		row.set("on")
+		assert(COMMANDS[#COMMANDS] == "set " .. key .. " on")
+		config[key] = "on"
+		for _, fn in ipairs(BUS.COMPANION_STATUS) do fn({ settings = config }) end
+		assert(row.get() == "on" and not row.text():find("Applying"))
+	end
+end
+assert(count == #WC.Conversations.list)
 return out
 """
 
@@ -306,9 +325,8 @@ def main():
                 "WowCompanionLinkDB = {} "
                 "WC.Link = { Settings = function() return {} end, Binding = function(n) return n end, Mic = function() return true end, "
                 "TalkKey = function() end, Heartbeat = function() end } "
-                "WC.Pad = { State = function() return PAD end, Chord = function() return {} end } "
-                "WC.Conversations = { Label = function(k) return k end }")
-    for name in ("Status.lua", "CompanionSettings.lua"):
+                "WC.Pad = { State = function() return PAD end, Chord = function() return {} end }")
+    for name in ("Conversations.lua", "Status.lua", "CompanionSettings.lua"):
         lua.execute(open(os.path.join(LINK, name), encoding="utf-8").read())
     k = lua.execute(LINK_CHECK)
     problems = []
