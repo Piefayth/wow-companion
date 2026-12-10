@@ -690,8 +690,10 @@ local function buildTabs(frame, messages)
 	-- header band's own slate (Frame-TopEdge's flat rows, BAND_SLATE) runs down both sides, GAP wide,
 	-- and along the foot under the legend, one band round the page, cut through the rule's ends so the
 	-- header's slate meets the sides'; the page's panels fill what the band holds, from the header's
-	-- rule to the band, edge to edge (their bleed clipped at the top). 3 that, the panels flat: no
-	-- shadows, rims or casts (Style.SetFrameLook).
+	-- rule to the band, edge to edge: each page its grounds' bleed (Style.BLEED_X, BLEED_Y) inside it
+	-- (Style.PanelReach for a page whose panels stop short of its top), never clipped (SetClipsChildren
+	-- on this well hid every page in it: docs/game-code-rules.md). 3 that, the panels flat: no shadows,
+	-- rims or casts (Style.SetFrameLook).
 	local look = 1
 	local BAND_SLATE = { 0.25, 0.75, 14 / TOP, 26 / TOP } -- the band's middle, clear of the rim's and the rule's shadows
 	local ring = {}
@@ -730,8 +732,9 @@ local function buildTabs(frame, messages)
 		p:ClearAllPoints()
 		local well = look == 1
 		local x = well and WC.Style.PAGE_X or WC.Style.BLEED_X
-		p:SetPoint("TOPLEFT", x, well and -WC.Style.PAGE_Y or 0)
-		p:SetPoint("BOTTOMRIGHT", -x, well and WC.Style.PAGE_Y or WC.Style.BLEED_Y)
+		local y = well and WC.Style.PAGE_Y or WC.Style.BLEED_Y
+		p:SetPoint("TOPLEFT", x, -y)
+		p:SetPoint("BOTTOMRIGHT", -x, y)
 	end
 	local function placeWell()
 		WC.AfterCombat(function()
@@ -740,7 +743,6 @@ local function buildTabs(frame, messages)
 			pageWell:ClearAllPoints()
 			pageWell:SetPoint("TOPLEFT", RIM + GAP, -(well and WELL_TOP or RULE_FOOT))
 			pageWell:SetPoint("BOTTOMRIGHT", -(RIM + GAP), RIM + under)
-			pageWell:SetClipsChildren(not well)
 			foot:SetHeight(under)
 			for _, p in pairs(pages) do place(p) end
 		end)

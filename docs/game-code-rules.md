@@ -198,6 +198,12 @@ refused, so circle is bound the same way (measured 2026-11-27).
 - **Never `SetIsFrameBuffer` on a window** (2026-12-04, measured on the Companion window):
   it stripped every texture from the whole game's UI (GPU errors) until a reload.
 
+- **Never `SetClipsChildren` on the Companion window's page well** (2026-12-09, the page frame
+  trial): every page in it drew nothing, its header's words (anchored on the band, outside the
+  well) too, with every frame shown at a sane rect and alpha 1 and no Lua error. A page keeps
+  inside its room by its own bounds (`Style.BLEED_X`, `BLEED_Y`); a panel's own `SetClipsChildren`
+  (ToolPage's detail) stays as measured.
+
 - **Blizzard's controller cursor never stays on a hidden frame of ours**: hide what it is on and
   move it first (our window's tabs aim it at the new page; a page that is one stop makes its stop a
   frame shown at every place). With a hidden current button, Blizzard's quest log update focuses the
