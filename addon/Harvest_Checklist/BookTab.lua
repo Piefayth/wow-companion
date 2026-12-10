@@ -919,10 +919,15 @@ end
 -- as many as its rows (the Market's 7,597 items once made 7,597 buttons, kept for the session and
 -- walked at every draw, 2026-12-04). The scroll is the page's own (UI.vscroll): the content frame
 -- is the view's size and the rows are placed at their top less the scroll, so no frame grows with
--- a list's length.
+-- a list's length. The numbers too are laid only as far as something asks: the view painted and a
+-- scroll lay to the height they show (UI.layTo), a stop chosen to it (UI.layStop), a step of the
+-- cursor to the line it goes to (UI.lines[l] lays to it); a list's rows past them are laid as it
+-- comes to them (7,000 rows laid, and every one asked whether it is a stop, in the frame a Market list
+-- came: 31 ms, then 8, 2026-12-09). UI.stops and UI.total are those laid so far, the list's whole once
+-- all of it is (UI.rowsLaid.done).
 UI.slots, UI.slotOf, UI.lines, UI.painted, UI.vscroll, UI.total = {}, {}, {}, {}, 0, 0
 
--- the view's height and the farthest the scroll goes
+-- the view's height and the farthest the scroll goes (of the rows laid: those asking lay past it first)
 function UI.viewH() return math.max(1, UI.scroll:GetHeight() or 1) end
 function UI.most() return math.max(0, UI.total - UI.viewH()) end
 
@@ -1081,10 +1086,15 @@ UI.COL_GAP = 12
 -- Intrinsic width (w=0) or wrapped height. Share the same bounded
 -- measurements between the row, its heading and the preview.
 UI.textMeasures = UI.memo(4000)
-function UI.measureText(face, text, w)
-	if (text or "") == "" then return 0 end
+-- the memo's key for words of face at w, the face's font as it is now (a caller measuring many words at
+-- once, a long table's every value, reads it once)
+local function fontKey(face, w)
 	local path, size, flags = UI.probe(face):GetFont()
-	local key = table.concat({ face, path or "", size or 0, flags or "", w, text }, "\0")
+	return face .. "\0" .. (path or "") .. "\0" .. (size or 0) .. "\0" .. (flags or "") .. "\0" .. w .. "\0"
+end
+local function measured(face, w, at, text)
+	if (text or "") == "" then return 0 end
+	local key = at .. text
 	local n = UI.recall(UI.textMeasures, key)
 	if not n then
 		n = math.ceil(UI.gauge(face, text, w))
@@ -1092,6 +1102,9 @@ function UI.measureText(face, text, w)
 	end
 	return n
 end
+function UI.measureText(face, text, w) return measured(face, w, fontKey(face, w), text) end
+-- the faces' fonts as they are now, in one string (a layout is laid for them)
+function UI.fonts() return fontKey("row", 0) .. fontKey("caption", 0) .. fontKey("caps", 0) end
 -- the room columns of widths w take beside a name (a column of width 0 is not laid: none)
 function UI.colsWidth(w)
 	local s = 0
@@ -1099,12 +1112,18 @@ function UI.colsWidth(w)
 	return s
 end
 -- the width of a name's longest word: the least room it is ever given beside columns (a word is
--- never cut, the player's photo)
-function UI.longestWord(name)
-	local most = 0
+-- never cut, the player's photo); kept with the words' measures. at: the row face's key, when the
+-- caller has it
+function UI.longestWord(name, at)
+	at = at or fontKey("row", 0)
+	local key = at .. "\1" .. (name or "")
+	local most = UI.recall(UI.textMeasures, key)
+	if most then return most end
+	most = 0
 	for word in (name or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gmatch("%S+") do
-		most = math.max(most, UI.measureText("row", word, 0))
+		most = math.max(most, measured("row", 0, at, word))
 	end
+	UI.keep(UI.textMeasures, key, most)
 	return most
 end
 M.WHERE = "Where" -- the column that may go under a row's name (its values' length varies most)
@@ -1113,39 +1132,61 @@ M.WHERE = "Where" -- the column that may go under a row's name (its values' leng
 -- holds every row's longest word: 1 every column beside the name; 2 Where under the name, the others
 -- beside it; 3 the name over the whole row, the other columns on a line under it, Where under them.
 -- A table runs from a heading with columns on under headings without (a profession's runs under the
--- first's Skill), so its rows lay out alike from run to run
+-- first's Skill), so its rows lay out alike from run to run. Read as the layout comes to them:
+-- UI.layCols(items, W) is the reader, its to(i) reads through item i, and through the end of its
+-- table when it is a table's (its widths are the whole table's)
 function UI.layCols(items, W)
-	local g, rows
+	local c = { j = 0 }
+	local rowAt, capAt = fontKey("row", 0), fontKey("caption", 0)
 	local function close()
+		local g = c.g
 		if not g then return end
 		local floor = 0
-		for _, it in ipairs(rows) do floor = math.max(floor, UI.longestWord(it.name)) end
+		for _, it in ipairs(c.rows) do floor = math.max(floor, UI.longestWord(it.name, rowAt)) end
 		local room = W - UI.ROW_LEAD - UI.ROW_TAIL
 		local all = UI.colsWidth(g.w)
 		local nums = all - (g.under and (g.w[g.under] + UI.COL_GAP) or 0)
 		g.mode = room - all >= floor and 1 or (g.under and room - nums >= floor) and 2 or 3
 		g.floor = floor
 	end
-	for _, it in ipairs(items) do
+	-- the next item read
+	local function step()
+		c.j = c.j + 1
+		local it = items[c.j]
+		local g = c.g
 		if (it.heading or it.note) and (it.cols or not g) then
 			close()
-			g, rows = nil, {}
+			c.g, c.rows = nil, {}
 			if it.cols then
 				g = { w = {} }
+				c.g = g
 				for j, title in ipairs(it.cols) do
-					g.w[j] = UI.measureText("caption", title, 0)
+					g.w[j] = measured("caption", 0, capAt, title)
 					if title == M.WHERE then g.under = j end
 				end
 				it.colG, it.colW = g, g.w
 			end
 		elseif it.cols then
-			if not g then g, rows = { w = {} }, {} end
-			for j, v in ipairs(it.cols) do g.w[j] = math.max(g.w[j] or 0, UI.measureText("caption", v, 0)) end
+			if not g then
+				g = { w = {} }
+				c.g, c.rows = g, {}
+			end
+			for j, v in ipairs(it.cols) do g.w[j] = math.max(g.w[j] or 0, measured("caption", 0, capAt, v)) end
 			it.colG, it.colW = g, g.w
-			rows[#rows + 1] = it
+			c.rows[#c.rows + 1] = it
 		end
 	end
-	close()
+	function c.to(i)
+		while c.j < i do step() end
+		local g = items[i] and items[i].cols and c.g
+		if not g then return end
+		while c.g == g and c.j < #items do step() end
+		if c.g == g and c.j >= #items then
+			close()
+			c.g = nil
+		end
+	end
+	return c
 end
 -- a row's columns as its section's mode lays them: { texts, w (those beside or under the name, the
 -- others ""), nameRoom, nameH, numsBelow (the columns on a line under the name), under (the words
@@ -1449,17 +1490,23 @@ end
 function UI.paint()
 	local h = UI.viewH()
 	local lo, hi = UI.vscroll - h, UI.vscroll + 2 * h
+	UI.layTo(hi)
 	local slots, items = UI.slots, UI.items
 	wipe(UI.painted)
 	UI.fade:SetShown(UI.vscroll < UI.most() - 1)
-	-- the runs' containers in and near the view
+	-- the runs' containers in and near the view (the run still being laid as far as it is laid: past
+	-- the view's height below it)
 	UI.boxes = UI.boxes or {}
 	local boxes = 0
-	for _, run in ipairs(UI.runs or {}) do
-		if run.top <= hi and run.top + run.h >= lo then
-			boxes = boxes + 1
-			UI.boxes[boxes] = UI.boxes[boxes] or S.Container(UI.content)
-			UI.boxes[boxes]:Set(0, -(run.top - UI.vscroll), UI.content:GetWidth(), run.h)
+	local open = UI.rowsLaid and UI.rowsLaid.run
+	for _, run in ipairs(open and { open } or {}) do run.h = UI.rowsLaid.y - run.top end
+	for _, list in ipairs({ UI.runs or {}, open and { open } or {} }) do
+		for _, run in ipairs(list) do
+			if run.top <= hi and run.top + run.h >= lo then
+				boxes = boxes + 1
+				UI.boxes[boxes] = UI.boxes[boxes] or S.Container(UI.content)
+				UI.boxes[boxes]:Set(0, -(run.top - UI.vscroll), UI.content:GetWidth(), run.h)
+			end
 		end
 	end
 	for j = boxes + 1, #UI.boxes do UI.boxes[j]:Hide() end
@@ -1502,6 +1549,7 @@ end
 
 -- the scroll set (kept within the list) and the rows painted for it
 function UI.setScroll(v)
+	UI.layTo((v or 0) + UI.viewH() + 1)
 	v = math.min(UI.most(), math.max(0, v or 0))
 	if v == UI.vscroll and next(UI.painted) then return end
 	UI.vscroll = v
@@ -1530,94 +1578,126 @@ local function inView(i)
 end
 
 -- Only an available primary command owns a navigation stop. A caption, icon or
--- tooltip is content, not a command.
-function UI.rowAction(it)
+-- tooltip is content, not a command. here: the place shown's id, when the caller has it
+function UI.rowAction(it, here)
 	if it.box then return FX.canType() end
-	if it.go then return it.go.kind == "link" or it.go.id ~= nav:Top().place.id end
+	if it.go then return it.go.kind == "link" or it.go.id ~= (here or nav:Top().place.id) end
 	return it.act or (it.secure and not InCombatLockdown())
 end
 
 -- the layout as numbers: each item's top, height and place (a heading's, a row's, a tile's on its
--- line), the stops in order, each line's stops (the d-pad's up and down). Kept with its items while
--- they live (UI.kept): a list made once (the market's) comes back to its layout at a pop, never laid
--- again (7,000 rows laid at every pop back to a Market list, 30 ms, 2026-12-09)
+-- line), the stops in order, each line's stops (the d-pad's up and down), laid from the top as far as
+-- asked (UI.rowsLaid: where it stands). Kept with its items while they live (UI.kept): a list made once
+-- (the market's) comes back to its layout at a pop, as far as it was laid, never laid again (7,000
+-- rows laid at every pop back to a Market list, 30 ms, 2026-12-09)
 UI.kept = setmetatable({}, { __mode = "k" })
-local function layRows()
-	UI.turn(UI.sizes)
-	UI.turn(UI.filled)
-	UI.turn(UI.textMeasures)
-	UI.layCols(UI.items, UI.content:GetWidth())
-	local items = UI.items
-	local y = 0
-	UI.stops, UI.slots, UI.slotOf, UI.lines = {}, {}, {}, {}
-	-- each run of rows (between headings, the field and the tiles): its container's top and height
-	UI.runs = {}
-	local run, lastRow
+-- the layout's tables as the page reads them (UI.stops, UI.slots...) from lay state L
+local function useLay(L)
+	UI.rowsLaid = L
+	UI.stops, UI.slots, UI.slotOf, UI.lines, UI.runs, UI.total, UI.tileW = L.stops, L.slots, L.slotOf, L.lines, L.runs, L.y, L.tileW
+end
+-- the layout laid on, an item at a time, until enough(L) says it is far enough or every item is laid
+local function layOn(enough)
+	local L = UI.rowsLaid
+	if not L or L.done then return end
+	local items, W = L.items, L.W
+	-- its run (between headings, the field and the tiles) closed: its container's top and height
 	local function close()
+		local run = L.run
 		if run then
-			run.h = y - run.top
-			UI.runs[#UI.runs + 1] = run
-			lastRow.last = true
+			run.h = L.y - run.top
+			L.runs[#L.runs + 1] = run
+			L.lastRow.last = true
 		end
-		run = nil
+		L.run = nil
 	end
-	local W = UI.content:GetWidth()
-	local tileCol, tileLine = 0, 0
-	-- the grid's edges are the containers' and the field's (it stood 6 inside them)
-	local perLine = math.max(1, math.min(TILE.most, math.floor((W + TILE.gap) / (TILE.min + TILE.gap))))
-	UI.tileW = math.floor((W - (perLine - 1) * TILE.gap) / perLine)
-	local line = 0
-	for i, it in ipairs(items) do
+	while L.i < #items do
+		if enough and enough(L) then
+			UI.total = L.y
+			return
+		end
+		L.i = L.i + 1
+		local i, it = L.i, items[L.i]
+		L.cols.to(i)
 		local s = { item = i }
 		if it.heading or it.note then
 			close()
-			if tileCol > 0 then y = y + TILE.h + TILE.gap tileCol = 0 end
+			if L.tileCol > 0 then L.y = L.y + TILE.h + TILE.gap L.tileCol = 0 end
 			-- a heading that opens the list has nothing over it to stand apart from: its words level
 			-- with the preview's top (at HEAD_H the rows began 23 under the map beside them)
-			s.top, s.h = y, it.tip and UI.tipHigh(it, W) or it.bars and UI.BARS_H
+			s.top, s.h = L.y, it.tip and UI.tipHigh(it, W) or it.bars and UI.BARS_H
 				or UI.headSize(it, s, W, i == 1 and UI.HEAD_OPEN or HEAD_H)
-			y = y + s.h
+			L.y = L.y + s.h
 		else
-			if UI.rowAction(it) then
-				UI.stops[#UI.stops + 1] = i
-				s.stop = #UI.stops
+			if UI.rowAction(it, L.here) then
+				L.stops[#L.stops + 1] = i
+				s.stop = #L.stops
 			end
 			if it.tile then
 				close()
-				if tileCol == 0 then line = line + 1 tileLine = line end
-				s.top, s.h, s.x = y, TILE.h, tileCol * (UI.tileW + TILE.gap)
-				s.line, s.col = tileLine, tileCol + 1
-				tileCol = tileCol + 1
-				if tileCol >= perLine then y = y + TILE.h + TILE.gap tileCol = 0 end
+				if L.tileCol == 0 then L.line = L.line + 1 L.tileLine = L.line end
+				s.top, s.h, s.x = L.y, TILE.h, L.tileCol * (L.tileW + TILE.gap)
+				s.line, s.col = L.tileLine, L.tileCol + 1
+				L.tileCol = L.tileCol + 1
+				if L.tileCol >= L.perLine then L.y = L.y + TILE.h + TILE.gap L.tileCol = 0 end
 			else
-				if tileCol > 0 then y = y + TILE.h + TILE.gap tileCol = 0 end
-				if s.stop then line = line + 1 end
-				if it.box then close() elseif not run then run = { top = y, rows = 0 } end
+				if L.tileCol > 0 then L.y = L.y + TILE.h + TILE.gap L.tileCol = 0 end
+				if s.stop then L.line = L.line + 1 end
+				if it.box then close() elseif not L.run then L.run = { top = L.y, rows = 0 } end
 				-- its place in its run, for the bands
-				if run then
-					run.rows = run.rows + 1
-					s.nth = run.rows
+				if L.run then
+					L.run.rows = L.run.rows + 1
+					s.nth = L.run.rows
 				end
 				-- a row's height from its words (UI.rowSize); one whose words come at its paint (fill)
 				-- as last measured, laid again once they come
 				local filled = it.fill and it.key and UI.recall(UI.filled, it.key .. "\0" .. W)
 				local rh = it.box and ROW_H or it.fill and (filled and math.floor(filled / 2) or ROW_H) or UI.rowSize(it, W)
-				s.top, s.h, s.line, s.col = y, rh, line, 1
-				y = y + rh
-				if not it.box then lastRow = s end
+				s.top, s.h, s.line, s.col = L.y, rh, L.line, 1
+				L.y = L.y + rh
+				if not it.box then L.lastRow = s end
 			end
 			if s.stop then
-				UI.slotOf[s.stop] = s
-				UI.lines[s.line] = UI.lines[s.line] or {}
-				table.insert(UI.lines[s.line], s)
+				L.slotOf[s.stop] = s
+				local on = rawget(L.lines, s.line)
+				if not on then on = {} rawset(L.lines, s.line, on) end
+				on[#on + 1] = s
 			end
 		end
-		UI.slots[#UI.slots + 1] = s
+		L.slots[#L.slots + 1] = s
 	end
 	close()
-	if tileCol > 0 then y = y + TILE.h + TILE.gap end
-	UI.total = y
-	UI.kept[items] = { w = W, stops = UI.stops, slots = UI.slots, slotOf = UI.slotOf, lines = UI.lines, runs = UI.runs, total = y, tileW = UI.tileW }
+	if L.tileCol > 0 then L.y = L.y + TILE.h + TILE.gap L.tileCol = 0 end
+	L.done = true
+	UI.total = L.y
+end
+-- laid past y (every item whose top is above it), to stop i, to the end
+function UI.layTo(y) layOn(function(L) return L.y > y and L.tileCol == 0 end) end
+function UI.layStop(i) layOn(function(L) return #L.stops >= i end) end
+function UI.layAll() layOn(nil) end
+-- a line's stops, laid to when first asked (the cursor's step down)
+local LINE = { __index = function(_, l)
+	local L = UI.rowsLaid
+	if type(l) == "number" and l > L.line or (l == L.line and L.tileCol > 0) then
+		layOn(function() return L.line > l and L.tileCol == 0 end)
+		return rawget(L.lines, l)
+	end
+end }
+-- the items laid out anew from the top, as far as the view and the scroll ask
+local function layRows()
+	UI.turn(UI.sizes)
+	UI.turn(UI.filled)
+	UI.turn(UI.textMeasures)
+	local W = UI.content:GetWidth()
+	-- the grid's edges are the containers' and the field's (it stood 6 inside them)
+	local perLine = math.max(1, math.min(TILE.most, math.floor((W + TILE.gap) / (TILE.min + TILE.gap))))
+	local L = { items = UI.items, W = W, i = 0, y = 0, line = 0, tileCol = 0, tileLine = 0, perLine = perLine,
+		tileW = math.floor((W - (perLine - 1) * TILE.gap) / perLine), here = nav:Top().place.id, fonts = UI.fonts(),
+		cols = UI.layCols(UI.items, W), stops = {}, slots = {},
+		slotOf = {}, lines = setmetatable({}, LINE), runs = {} }
+	useLay(L)
+	UI.kept[UI.items] = L
+	UI.layTo(UI.vscroll + UI.viewH() + 1)
 	UI.vscroll = math.min(UI.vscroll, UI.most())
 	UI.paint()
 end
@@ -1732,7 +1812,9 @@ local function draw()
 	L.W.log(UI.waiting)
 	if WC.StartupMark and not UI.waiting then WC.StartupMark("Shown page settled", ent.place.id) end
 	bs.listDirty = false
-	UI.relay = model.items ~= UI.laid or UI.content:GetWidth() ~= UI.laidW
+	-- (the faces' fonts, which the interface's may change live, set every row's height)
+	local fonts = UI.fonts()
+	UI.relay = model.items ~= UI.laid or UI.content:GetWidth() ~= UI.laidW or fonts ~= UI.laidFonts
 	-- rowSaid: what each entry's rows say now in the place shown (the record handler compares what
 	-- a record makes them say with this)
 	-- the trail in the window's header band: Home its name alone, every place inside behind the back arrow
@@ -1790,26 +1872,36 @@ local function draw()
 	-- only painted again, and a pop back to them their layout as it was kept
 	if UI.relay then
 		local k = UI.kept[model.items]
-		if k and k.w == UI.content:GetWidth() then
-			UI.stops, UI.slots, UI.slotOf, UI.lines, UI.runs, UI.total, UI.tileW = k.stops, k.slots, k.slotOf, k.lines, k.runs, k.total, k.tileW
+		if k and k.W == UI.content:GetWidth() and k.fonts == fonts then
+			useLay(k)
+			UI.layTo(UI.vscroll + UI.viewH() + 1)
 			UI.vscroll = math.min(UI.vscroll, UI.most())
 			UI.paint()
 		else
 			layRows()
 		end
-		UI.laid, UI.laidW = model.items, UI.content:GetWidth()
+		UI.laid, UI.laidW, UI.laidFonts = model.items, UI.content:GetWidth(), fonts
 	else
 		UI.paint()
 	end
 	-- Restore the same record in either mode. A new mouse list starts unselected.
 	local mouse = WC.Mouse()
 	UI.sel = 0
+	if ent.cursor or not mouse then UI.layStop(math.max(1, ent.row or 1)) end
 	if (ent.cursor or not mouse) and #UI.stops > 0 and ent.row ~= 0 then
 		local want = math.max(1, math.min(ent.row or 1, #UI.stops))
 		if ent.cursor then
-			for i, idx in ipairs(UI.stops) do
-				if model.items[idx].key == ent.cursor then want = i break end
+			-- (its thing where it stood, else among the stops laid, else laid on to it)
+			local at = model.items[UI.stops[want]].key == ent.cursor and want or nil
+			local i = 1
+			while not at do
+				if i > #UI.stops then
+					if UI.rowsLaid.done then break end
+					UI.layStop(i)
+				elseif model.items[UI.stops[i]].key == ent.cursor then at = i
+				else i = i + 1 end
 			end
+			want = at or want
 		end
 		-- the mouse's selection is never a door, tile or command the cursor stood on
 		if (ent.cursor or visibleSlot(UI.slotOf[want], UI.restoreScroll or UI.vscroll))
@@ -1953,6 +2045,7 @@ function UI.selects(it)
 	return not it.go or it.go.record == true
 end
 function UI.choose(i)
+	if i then UI.layStop(i) end
 	if not i or i < 0 or i > #UI.stops then return end
 	local was = rowOf(UI.sel)
 	if was then UI.setLit(was, false) end
@@ -2094,13 +2187,17 @@ function UI.move(dx, dy)
 		else
 			-- While reading between actions, the first action in the
 			-- direction of travel is the next possible cursor.
-			local first, last = 1, #UI.stops
-			if dy < 0 then first, last = last, first end
-			for i = first, last, dy do
+			-- (down: laid on until one comes; up: those above the view are laid already)
+			local i = dy > 0 and 1 or #UI.stops
+			while i >= 1 do
+				if i > #UI.stops then UI.layStop(i) end
 				local s = UI.slotOf[i]
+				if not s then break end
 				if dy > 0 and s.top + s.h > UI.vscroll or dy < 0 and s.top < UI.vscroll + UI.viewH() then best = s; break end
+				i = i + dy
 			end
 		end
+		UI.layTo(UI.vscroll + UI.viewH() + math.min(ROW_H, UI.viewH()) + 1)
 		local at = math.max(0, math.min(UI.most(), UI.vscroll + dy * math.min(ROW_H, UI.viewH())))
 		-- If both actions fit together, one press reveals the next without skipping any text.
 		-- Across a longer passage, read toward it one row at a time.

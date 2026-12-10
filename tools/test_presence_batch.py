@@ -180,13 +180,22 @@ def main():
             assert(r.note or r.go, r.key)
             if r.key=="get:drop" then assert(r.go.key=="getdrop:159" and r.name:find("^Drops from 2 creatures"), r.name) end
         end
-        assert(#m.sectionsOf("getdrop:159")>0 and m.thingName("getdrop:159"):find("Dropped by$"))
+        -- (an item's ways are made a slice at a time in the page's background: BookModels' M.itemWays)
+        local function made(key,id)
+            for _=1,4000 do
+                if m.itemWays(id) then break end
+                for _,f in ipairs(FRAMES) do if f.scripts.OnUpdate then f.scripts.OnUpdate(f,0.6) end end
+                local due=TIMERS; TIMERS={}; for _,fn in ipairs(due) do fn() end
+            end
+            return m.sectionsOf(key)
+        end
+        assert(#made("getdrop:159",159)>0 and m.thingName("getdrop:159"):find("Dropped by$"))
         -- the page: Get it first after the item, How we know last, no Availability evidence
         local labels={} for _,s in ipairs(m.itemSections(159)) do labels[#labels+1]=s.label end
         local all=table.concat(labels,",")
         assert(not all:find("Availability evidence",1,true) and labels[#labels]=="How we know" and (labels[1]=="Get it" or labels[2]=="Get it"), all)
         -- How we know: plain sentences and when they were gathered
-        local recs=m.sectionsOf("known:25")[1]
+        local recs=made("known:25",25)[1]
         assert(recs.label=="Records" and recs.rows[1].note=="Listed at the auction house, 8 Dec." and recs.rows[2].note=="These facts were gathered on 7 Dec at 21:15, game build 1.60.1.71309.", recs.rows[1].note)
         -- a search's item row: its first way, short; only no known source in slate
         local it={item=159,name="x"};m.itemHitFill(it);assert(it.right~="" and not it.unseen, it.right)
