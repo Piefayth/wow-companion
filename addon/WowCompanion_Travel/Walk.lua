@@ -81,7 +81,10 @@
 --                          load: a frame's read): was (a place T.Locate gave) kept while it holds the point, or
 --                          left for a polygon across one of its portals that does; else of those holding it, with z
 --                          the one whose height range (its vertices', widened by a climb) is nearest z, without z
---                          the only one. -> a place { c, a (ADT key), p (polygon), x, y } or nil, and why: "floors"
+--                          the only one. Left by an edge no portal crosses, a body with no z given is at was's
+--                          height where it left it (only a fall takes it to another floor, and then that height
+--                          finds none: "nowhere", and the next locate, with no was, the floor under it).
+--                          -> a place { c, a (ADT key), p (polygon), x, y } or nil, and why: "floors"
 --                          (more than one, no height to choose by), "nowhere" (none within OFF), "unread"
 --   T.Load(c, x, y)        one unit toward reading the ADT under world point x, y (a background job's: T.Locate never
 --                          loads): true when read, or none, or it cannot be; false to ask again
@@ -982,6 +985,13 @@ function T.Locate(c, x, y, z, was)
 						if B and holds(B, p, (y - B.y0) / CS, (x - B.x0) / CS) then return { c = c, a = key, p = p, x = x, y = y } end
 					end
 				end
+			end
+			-- left by an edge no portal crosses, with no height given: at was's height where it left it (taken as the only
+			-- polygon holding the point, the ground under the Orgrimmar gate's deck stood the player there whenever they
+			-- brushed its parapet, and the arrow sent them along the ground, 2026-12-10)
+			if not z then
+				local _, _, _, h = nearestOn(A, was.p, px, pz)
+				z = h * CH
 			end
 		end
 	end
