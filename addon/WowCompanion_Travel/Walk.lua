@@ -2811,7 +2811,7 @@ function T.Approach(places, flights, memo)
 					local fl = p.node and flights(i)
 					for j = 3, #places do
 						local q = places[j]
-						if i ~= j and not at[j] and (fl and q.node and fl[q.node] and fl[q.node].seconds or p.transport and p.transport == q.transport) then
+						if i ~= j and not at[j] and (fl and q.node and fl[q.node] and fl[q.node].seconds or p.transport and p.transport == q.transport or p.lift and p.lift == q.lift) then
 							at[j] = true
 						end
 					end

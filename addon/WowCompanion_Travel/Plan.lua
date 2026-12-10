@@ -62,6 +62,13 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 			end
 		end
 	end
+	for id, lf in pairs(D.liftLinks or {}) do
+		for k, s in ipairs(lf.stops or {}) do
+			local p = place(s, "l" .. id .. "." .. k)
+			p.lift, p.stop, p.name = id, k, s.name
+			places[#places + 1] = p
+		end
+	end
 	for k, jp in ipairs(jumps or {}) do
 		if jp.c and jp.x and jp.y then
 			local p = place(jp, "j" .. k)
@@ -78,6 +85,11 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 			return a.stop < b.stop
 		end
 		if a.transport or b.transport then return a.transport ~= nil end
+		if a.lift and b.lift then
+			if a.lift ~= b.lift then return a.lift < b.lift end
+			return a.stop < b.stop
+		end
+		if a.lift or b.lift then return a.lift ~= nil end
 		return (a.jumpIndex or 0) < (b.jumpIndex or 0)
 	end)
 	table.insert(places, 1, inn and place(inn, "in" .. to.c) or place(to, "to"))
@@ -129,6 +141,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 					local walkEst = a.c == b.c and straight(a, b) or math.huge
 					local t = math.min(walkEst,
 						f and f.seconds or math.huge, a.transport and a.transport == b.transport and 0 or math.huge,
+						a.lift and a.lift == b.lift and D.liftLinks[a.lift].seconds or math.huge,
 						i == 1 and b.jump and ((b.jump.ready or 0) + (b.jump.cast or 10)) or math.huge)
 					if best + t < (h[i] or math.huge) then h[i] = best + t end
 				end
@@ -173,6 +186,16 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 			end
 		end
 	end
+	local function lifts(s, i, t)
+		local id = places[i].lift
+		if not id then return end
+		local sec = D.liftLinks[id].seconds
+		for j, p in ipairs(places) do
+			if p.lift == id and j ~= i then
+				reach(j, t + sec, { kind = "lift", from = s, lift = id, name = p.name, seconds = sec })
+			end
+		end
+	end
 
 	local pin = places[GOAL]
 	local resolve = T.Approach(places, flightsOf, memo)
@@ -182,6 +205,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 		if i == 1 then return "start" end
 		if p.node then return "n" .. p.node end
 		if p.transport then return "t" .. p.transport .. "." .. p.stop end
+		if p.lift then return "l" .. p.lift .. "." .. p.stop end
 		if p.jump then return "j" .. p.jumpIndex end
 		if p == pin then return inn and "entrance" or "goal" end
 		return "near"
@@ -297,7 +321,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 					while j ~= 1 do
 						local l = leg[j]
 						table.insert(legs, 1, { kind = l.kind, to = places[placeOf(j)], node = l.node, name = l.name,
-							hops = l.hops, seconds = l.seconds, transport = l.transport, path = l.path, walk = l.walk, wait = l.wait, icon = l.icon })
+							hops = l.hops, seconds = l.seconds, transport = l.transport, lift = l.lift, path = l.path, walk = l.walk, wait = l.wait, icon = l.icon })
 						j = l.from
 					end
 					if places[GOAL].key ~= pin.key then legs[#legs+1] = {kind="bearing", to=pin}
@@ -331,6 +355,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 					end
 					flights(s, i, t)
 					rides(s, i, t)
+					lifts(s, i, t)
 				end
 			end
 		end

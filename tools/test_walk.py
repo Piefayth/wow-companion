@@ -504,7 +504,7 @@ T.Game.AddOnExists = function(n) return n == "WowCompanion_Walk1" end
 T.Game.LoadAddOn = function() return true end
 T.Game.Inflate = function(s) return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), 1) end
 T.Game.Fight = function() return Fight end
-T.Data.nodes, T.Data.transports, T.Data.entrances = {}, {}, {}
+T.Data.nodes, T.Data.transports, T.Data.entrances, T.Data.liftLinks = {}, {}, {}, {}
 LOAD_TRAVEL = function() end
 WC.Problem = error""")
     return L

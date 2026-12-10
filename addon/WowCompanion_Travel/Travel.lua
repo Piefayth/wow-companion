@@ -67,6 +67,52 @@ tr[302].vessel, tr[302].side, tr[302].docks = "zeppelin", "Horde", { -- 17965208
 	dock(0,2070.39,287.66,98.3,"Undercity"),
 }
 
+-- Expected wait + ride seconds of a periodic lift from TransportAnimation's period (ms) and frames.
+-- A single car departs once per period (mean wait period/2); twin counterweighted cars halve the interval.
+function T.LiftSeconds(id, cars)
+	local lf = D.lifts and D.lifts[id]
+	if not lf then return 0 end
+	local f = lf.frames
+	local zmin, zmax = math.huge, -math.huge
+	for i = 4, #f, 4 do
+		if f[i] < zmin then zmin = f[i] end
+		if f[i] > zmax then zmax = f[i] end
+	end
+	local eps = 0.5
+	local ride = lf.period / 2000
+	local lastLow, lastHigh
+	for i = 1, #f, 4 do
+		local t, z = f[i], f[i + 3]
+		if z <= zmin + eps then
+			if lastHigh then
+				local dt = (t - lastHigh) / 1000
+				if dt > 0 and dt < ride then ride = dt end
+				lastHigh = nil
+			end
+			lastLow = t
+		elseif z >= zmax - eps then
+			if lastLow then
+				local dt = (t - lastLow) / 1000
+				if dt > 0 and dt < ride then ride = dt end
+				lastLow = nil
+			end
+			lastHigh = t
+		end
+	end
+	return lf.period / (2000 * (cars or 1)) + ride
+end
+
+-- Lift links: top and bottom landings from the client's WMO elevator shafts, timed by TransportAnimation (D.lifts).
+local function lift(id, cars, a, b) return { anim = id, seconds = T.LiftSeconds(id, cars), stops = { a, b } } end
+D.liftLinks = {
+	[20649] = lift(20649, 1, dock(0, 1596.09, 282.81, 55.50, "Ruins of Lordaeron"), dock(0, 1594.70, 291.75, -41.25, "Undercity")),
+	[20652] = lift(20652, 1, dock(0, 1595.31, 197.92, 55.50, "Ruins of Lordaeron"), dock(0, 1593.49, 188.80, -41.25, "Undercity")),
+	[20655] = lift(20655, 1, dock(0, 1553.39, 240.63, 55.50, "Ruins of Lordaeron"), dock(0, 1544.44, 241.58, -41.25, "Undercity")),
+	[4171]  = lift(4171,  2, dock(1, -1306.35, 172.92, 130.50, "Thunder Bluff"),   dock(1, -1309.38, 173.18, 69.00, "Mulgore")),
+	[47296] = lift(47296, 2, dock(1, -1039.15, -23.61, 140.96, "Thunder Bluff"),   dock(1, -1039.90, -24.79, 70.30, "Mulgore")),
+	[11899] = lift(11899, 2, dock(1, -4660.73, -1852.71, 85.70, "The Barrens"),    dock(1, -4664.24, -1834.90, -43.33, "Thousand Needles")),
+}
+
 local function dist(a, b)
 	return math.sqrt((a[1] - b[1]) ^ 2 + (a[2] - b[2]) ^ 2 + (a[3] - b[3]) ^ 2)
 end
