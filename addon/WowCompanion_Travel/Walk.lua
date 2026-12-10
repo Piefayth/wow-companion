@@ -1533,12 +1533,18 @@ local function stepWalk(W, J)
 			cells[#cells + 1] = { field(W, n, A1) * 65536 + field(W, n, P1), i }
 		end
 	end
+	-- (corner: by stretch, its end's item, each point of the path in it by x and y to its index)
 	local cum, corner = { 0 }, {}
 	for k, pt in ipairs(pts) do
 		if pt.item == floor(pt.item) then at[pt.item] = k end
 		if k > 1 then cum[k] = cum[k - 1] + sqrt((pt.x - pts[k - 1].x) ^ 2 + (pt.y - pts[k - 1].y) ^ 2) end
-		corner[pt.x] = corner[pt.x] or {}
-		corner[pt.x][pt.y] = k
+	end
+	local stretch
+	for k = #pts, 1, -1 do
+		local pt = pts[k]
+		if pt.item == floor(pt.item) then stretch = {} corner[pt.item] = stretch end
+		stretch[pt.x] = stretch[pt.x] or {}
+		stretch[pt.x][pt.y] = k
 	end
 	W.job.corridor = { cells = cells, items = items, at = at, cum = cum, corner = corner, tails = {}, inst = inst,
 		run = W.run, swim = W.swim }
@@ -1572,12 +1578,16 @@ end
 -- The arrow on a walk's corridor ---------------------------------------------------------------------------------
 -- T.Steer(walk, at, x, y, from) -> where a body at world point x, y on place at (T.Locate's) goes next along the walk:
 -- the first corner of the funnel from there through the portals left of the stretch it is in (to the stretch's end:
--- a takeoff, a landing, a shore crossing, the goal), the yards from there to the stretch's end through it, whether
--- the stretch is swum, the path index of the stretch's end, and the cell (the corridor's polygons in order) at's
--- polygon is: the first from index from on, else the last before it (they may step back). nil when at's polygon is
--- on none. The yards past the corner are the path's own when the corner is a point of the path (a way's suffix from
--- one of its corners is the fastest from there), else the funnel from the corner, worked out once and kept.
+-- a takeoff, a landing, a shore crossing, the goal; standing on that end, the next stretch's), the yards from there
+-- to the stretch's end through it, whether the stretch is swum, the path index of the stretch's end, and the cell
+-- (the corridor's polygons in order) at's polygon is: the first from index from on, else the last before it (they
+-- may step back). nil when at's polygon is on none. The yards past the corner are the path's own when the corner is
+-- a point of the path in that stretch (a way's suffix from one of its corners is the fastest from there), else the
+-- funnel from the corner through the portals past its own, worked out once a stretch and corner and kept. Straight
+-- on to a takeoff from inside its polygon, it aims over the takeoff's edge at the landing where the line there
+-- leaves the polygon by that edge (the polygon is convex: nothing else is crossed).
 local scratch = {}
+local function clear(t) for n = #t, 1, -1 do t[n] = nil end end
 function T.Steer(walk, at, x, y, from)
 	local C = walk.corridor
 	if not C or not at then return nil end
@@ -1597,28 +1607,32 @@ function T.Steer(walk, at, x, y, from)
 	local i0, fx, fy, j = cells[ci][2] + 1, nil, nil, nil
 	for i = i0, #items do
 		local it = items[i]
+		local px, py
 		if it[1] == "F" then
-			fx, fy, j = it[2], it[3], i
-			break
+			px, py = it[2], it[3]
 		elseif it[1] == "S" then
 			local l, r, t = it[2], it[3], it[6]
-			fx, fy, j = l[1] + (r[1] - l[1]) * t, l[2] + (r[2] - l[2]) * t, i
-			break
+			px, py = l[1] + (r[1] - l[1]) * t, l[2] + (r[2] - l[2]) * t
+		end
+		if px then
+			if px ~= x or py ~= y then fx, fy, j = px, py, i break end
+			i0 = i + 1
 		end
 	end
 	if not fx then return nil end
 	local speed = j > i0 and items[i0][4] or (items[j][1] == "F" and items[j][6] or items[j][4])
 	local swum, k = speed == C.swim and C.swim ~= C.run, C.at[j]
-	-- (a corner on the start itself, where it stands on a portal's end, is no corner)
-	local first = scratch
-	for n = #first, 1, -1 do first[n] = nil end
-	local pi = funnel(x, y, fx, fy, items, i0, j - 1, first, always, 2)
-	local c = first[1]
-	if c and c[1] == x and c[2] == y then c = first[2] end
-	if not c or c == TO then
-		-- straight on to a takeoff: over its edge at the landing, where the line there leaves the polygon by that edge
+	-- the first corner; one on the start itself (it stands on a portal's end, which may be the end of the next few)
+	-- is no corner: the funnel again from past that portal
+	local first, ai, c = scratch, i0 - 1, nil
+	repeat
+		clear(first)
+		ai = funnel(x, y, fx, fy, items, ai + 1, j - 1, first, always, 1)
+		c = first[1]
+	until not (c and c[1] == x and c[2] == y)
+	if not c or (c[1] == fx and c[2] == fy) then
 		local e = items[j].edge
-		if e then
+		if e and j == i0 then
 			local d1 = tri(x, y, e[5], e[6], e[1], e[2])
 			local d2 = tri(x, y, e[5], e[6], e[3], e[4])
 			if d1 * d2 <= 0 and tri(e[1], e[2], e[3], e[4], x, y) * tri(e[1], e[2], e[3], e[4], e[5], e[6]) <= 0 then
@@ -1629,14 +1643,17 @@ function T.Steer(walk, at, x, y, from)
 	end
 	local cx, cy = c[1], c[2]
 	local tail
-	local pk = C.corner[cx] and C.corner[cx][cy]
-	if pk and pk <= k then
+	local mine = C.corner[j]
+	local pk = mine and mine[cx] and mine[cx][cy]
+	if pk then
 		tail = C.cum[k] - C.cum[pk]
 	else
-		local kept = C.tails[cx] and C.tails[cx][cy]
+		local tails = C.tails[j]
+		if not tails then tails = {} C.tails[j] = tails end
+		local kept = tails[cx] and tails[cx][cy]
 		if not kept then
 			local corners = {}
-			funnel(cx, cy, fx, fy, items, pi + 1, j - 1, corners, always)
+			funnel(cx, cy, fx, fy, items, ai + 1, j - 1, corners, always)
 			local px, py = cx, cy
 			kept = 0
 			for n = 1, #corners do
@@ -1644,8 +1661,8 @@ function T.Steer(walk, at, x, y, from)
 				px, py = corners[n][1], corners[n][2]
 			end
 			kept = kept + sqrt((fx - px) ^ 2 + (fy - py) ^ 2)
-			C.tails[cx] = C.tails[cx] or {}
-			C.tails[cx][cy] = kept
+			tails[cx] = tails[cx] or {}
+			tails[cx][cy] = kept
 		end
 		tail = kept
 	end

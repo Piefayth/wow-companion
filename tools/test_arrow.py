@@ -30,26 +30,21 @@ Random players, facings and aims, the arrow's one frame after each:
   11. the way drawn (the pins capability's route): the walk from the player along the corners left, the
      flight along its masters' tracks with a mark where it begins; none on a new aim, a taxi (drawn again
      on landing) or a release
-  10. the way's corners (the walk's path): the needle at the furthest point of the path in sight (Furthest:
-     a leg's end in sight, on to the next), the yards to it and on along the path; a leg part in sight: the
-     needle at the cells' corner the sight turns about, the yards through the point in sight, the way drawn
-     from it, and the same leg's point moved in place, nothing drawn anew; a new way shown only at its first
-     look; any other place, looked at again, the same place, not; out of sight of the way, planned again;
-     Harvest's height, when its fix gives one, the start of the walk, nothing planned before it; over a
-     drop, its landing aimed at from its top, and walked away from its top, a new search
-     (the real T.Walk, T.Locate and T.Steer under the arrow: tools/test_walk.py); stepped back so that
-     no point of the leg under way is in sight: the leg before it, no new way; a look that throws is over
-     and the next place looks again
-  15. two contending jobs, UI draws and an unfinished optional pass: first usable display,
-      local sight finishing after a corner, continuous movement, and rejoining a real dead end.
+  10. the way's corridor (Travel's T.Steer, stood in for): the needle at the funnel's first corner from where the
+     player stands, the yards through it and on along the path; Harvest's height, when its fix gives one, the
+     walk's start, nothing planned before it; past the corner, the corridor's next point; off the corridor,
+     planned again once, the last point held meanwhile near where it was taken; a drop: its top first, falling
+     plans nothing, landed the aim
   12. a frame with nothing changed makes nothing (the collector stopped, the Lua heap after the frame what it
-     was before) and formats no string; nor does a look from a hair further on along the same leg, the whole
-     yards the same (the frame, the look's background work and the frame after, without starting a trip search).
+     was before) and formats no string; nor does a step on along the way (no background work, no new steering)
   13. the Compendium's guide at a spot 60 yd away keeps its aim on a nameplate and releases it on arrival.
   14. carried vs stopping on one's own feet: stopping after walking (was.speed > 0, speed == 0, position changed)
       never counts as carried and keeps the shown way; moving with speed == 0 across consecutive frames (a boat
       or lift), a loading screen (LOADING_SCREEN_ENABLED / PLAYER_LEAVING_WORLD to LOADING_SCREEN_DISABLED) and
       a continent change wipe the way and replan with height.
+  15. on the shipped maps: the first way's frames and CPU across Orgrimmar, to Durotar's coast and to Thunder
+      Bluff, standing and walking (Harvest's height the player's own); 60 frames walking a warm way at the
+      Orgrimmar and Stormwind masters under 20 ms; Durotar's leg 11 walked, its needle blank at most 2 of 40 frames
 The stand-in's conventions are the game's as Providers/Nav.lua's world and here read them (north and west
 yards, facing 0 north growing toward the west, SetRotation counterclockwise): the test holds the arrow to
 them, not them to the game, which only the game can.
@@ -401,9 +396,10 @@ def walking_cost():
     # must still pass every original walking and stationary timing scenario.
     frames, _, words = g.firstWay(org.x + 30, org.y + 20, 1580, -4420, False, 6000)
     assert frames is None and words == "Need your floor", (frames, words)
-    # Nearby Harvest breadcrumb at (1707.015, -4294.942) measured 30.9 yd.
-    # Synthetic altitude service in the timed fixture, not an in-game timing.
-    lua.execute("Harvest={Height=function(done) done(30.9);return true end}")
+    # Harvest's height is the simulated player's own (Player.z), each start's: in Orgrimmar a Harvest breadcrumb near
+    # it, at (1707.015, -4294.942), measured 30.9 yd; in Stormwind (no breadcrumb there) the street's, the flight
+    # master's floor 70 yd north of it on the mesh (its polygon over the point, 98.17; a floor at 60 lies under it)
+    lua.execute("Player.z = 30.9; Harvest={Height=function(done) done(Player.z);return true end}")
     for label, (n, w) in (("across Orgrimmar", (1580.0, -4420.0)), ("Durotar's coast", (330.0, -4700.0)),
                           ("Thunder Bluff", (-1250.0, 60.0))):
         for walking in (False, True):
@@ -434,11 +430,12 @@ def walking_cost():
             end
             return job
         end
+        START_Z = { [23] = 30.9, [2] = 98.17 }
         function measure(id)
             local dest = WC.Travel.Data.nodes[id]
             Maps[3000] = { cont=dest.c, north0=dest.x, west0=dest.y, name=dest.name }
             local p, runner = Player, Made[#Made]
-            p.cont, p.north, p.west, p.speed = dest.c, dest.x + 70, dest.y, 0
+            p.cont, p.north, p.west, p.speed, p.z = dest.c, dest.x + 70, dest.y, 0, START_Z[id]
             PROVIDED.aim(3000, 0, 0, dest.name)
             local function frame()
                 ARROW_FRAME:OnUpdate(1/60)
@@ -490,12 +487,12 @@ def walking_cost():
         if total >= 20.0 and timing.over("%s: nav CPU %.1f ms >= 20 ms/sec" % (g.WC.Travel.Data.nodes[node].name, total)):
             raise AssertionError("%s: nav CPU %.1f ms >= 20 ms/sec" % (g.WC.Travel.Data.nodes[node].name, total))
 
-    # Durotar leg 11 (916.7 yd): bounded corridor + post-publish guides keep blank frames <= 2 and memory low.
+    # Durotar's leg 11: walking it from its start, the needle blank at most 2 of 40 frames, and little memory made.
     lua.execute("""
         local T, p, runner = WC.Travel, Player, Made[#Made]
         local org = T.Data.nodes[23]
         Maps[3001] = { cont=1, north0=330, west0=-4700, name="coast" }
-        p.cont, p.north, p.west, p.speed = 1, org.x+30, org.y+20, 0
+        p.cont, p.north, p.west, p.speed, p.z = 1, org.x+30, org.y+20, 0, 30.9
         ARROW_FRAME.IsVisible = ARROW_FRAME.IsShown
         ARROW_FRAME.GetEffectiveAlpha = function(self) return self.alpha end
         PROVIDED.aim(3001, 0, 0, "coast")
@@ -503,20 +500,28 @@ def walking_cost():
         for i=1,1200 do
             if runner:IsShown() then runner:OnUpdate(1/60) end
             ARROW_FRAME:OnUpdate(1/60)
-            if a.way and a.way.x then break end
+            if a.way and a.way.hx then break end
         end
-        assert(a.way and a.way.x and #a.way.path >= 12)
+        assert(a.way and a.way.hx and #a.way.path >= 12, a.way and #a.way.path)
         local leg11 = a.way.path[11]
         while not T.Load(1, leg11.x, leg11.y) do end
         collectgarbage()
         local mem0 = collectgarbage("count")
-        p.north, p.west, p.speed = leg11.x, leg11.y, 7
+        -- (the player on the path, at its height there)
+        p.north, p.west, p.speed, p.z = leg11.x, leg11.y, 7, leg11.z
         a.way.k = 11
         local blank = 0
         for i=1,40 do
             if runner:IsShown() then runner:OnUpdate(1/60) end
             ARROW_FRAME:OnUpdate(1/60)
             if not select(3, WC.Arrow.Display()) then blank = blank + 1 end
+            -- walking where the needle points, at the height of the path's next point
+            local _, n, w = WC.Arrow.At()
+            if n then
+                local dn, dw = n - p.north, w - p.west
+                local d = math.sqrt(dn * dn + dw * dw)
+                if d > 0 then p.north, p.west = p.north + math.min(d, 7/60) * dn / d, p.west + math.min(d, 7/60) * dw / d end
+            end
         end
         collectgarbage()
         local memDelta = collectgarbage("count") - mem0
