@@ -340,11 +340,12 @@ local function dispatch(inbox, label)
 	if following then
 		local slot = inbox.slot or ""
 		actions[slot] = actions[slot] or {}
-		if actions[slot][inbox.n] then
+		local id = tostring(inbox.n)
+		if actions[slot][id] then
 			current = nil
 			return
 		end
-		actions[slot][inbox.n] = true
+		actions[slot][id] = true
 		local done, outcome = pcall(handlers[following.kind or ""], following)
 		if not done then
 			report(label .. " follow-up", "error: " .. tostring(outcome))
@@ -531,6 +532,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		frame:UnregisterEvent("PLAYER_ENTERING_WORLD")
 	elseif event == "PLAYER_LOGOUT" then
 		WowCompanionLinkDB.channel = channel
+		WowCompanionLinkDB.actionReceipts = actions
 	end
 end)
 

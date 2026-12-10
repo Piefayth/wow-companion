@@ -224,8 +224,7 @@ fn set_aside(addons: &Path, items: Vec<Pending>, why: &str) {
             Pending::Line(line) => {
                 println!("  line {} of [{}] waits in the mailbox for the next load ({why})", line.n, wow_companion_voice::Slot::named(&line.slot));
                 if line.steps.is_some() {
-                    let text = format!("The changes that reply carried (macros, bars, code) did not run: {why}. Ask again to apply them.");
-                    let _ = post(addons, Line::new(&line.slot, "error", &text));
+                    crate::ledger::withheld(addons, &line.slot, line.n, &format!("did not run because {why}"));
                 }
             }
             Pending::Now(msg) => println!("  not sent ({why}): {}", msg.lua().chars().take(120).collect::<String>()),

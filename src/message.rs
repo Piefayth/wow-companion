@@ -111,6 +111,16 @@ impl Msg {
         })
     }
 
+    /// Only a numbered live reply spends an action receipt.
+    pub(crate) fn action_receipt(&self) -> Option<(String, u64)> {
+        if !self.has("andThen") { return None }
+        let slot = self.fields.iter().find_map(|(key, value)| match value {
+            Value::Text(slot) if *key == "slot" => Some(slot.clone()),
+            _ => None,
+        })?;
+        Some((slot, self.int_of("n")?.try_into().ok()?))
+    }
+
     pub(crate) fn has(&self, key: &str) -> bool {
         self.fields.iter().any(|(k, value)| *k == key && *value != Value::Bool(false))
     }

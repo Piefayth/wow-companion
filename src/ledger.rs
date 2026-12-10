@@ -19,7 +19,7 @@
 
 use std::{env, fs, io, path::{Path, PathBuf}, sync::Mutex};
 use crate::{context::{AGENT, saved_variables_text}, jobs};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::message::State;
 use crate::message::{job_entry, Line, Msg};
@@ -31,6 +31,8 @@ use serde_json::{json, Value};
 pub(crate) struct Book {
     /// Accepted module revisions still to be written to the player's files.
     modules: BTreeMap<String, Option<String>>,
+    /// Promised live actions awaiting a receipt or a final explanation.
+    actions: BTreeSet<(String, u64)>,
     /// The next number per conversation.
     next: BTreeMap<String, u64>,
     /// Every line the game has not saved yet, in the order they were numbered.
@@ -56,10 +58,16 @@ impl Book {
         let next = self.next.entry(line.slot.clone()).or_insert(1);
         line.n = *next;
         *next += 1;
+        if line.steps.is_some() { self.actions.insert((line.slot.clone(), line.n)); }
         let mut kept = line.clone();
         kept.steps = None;
         self.lines.push(kept);
         line
+    }
+
+    fn outcome(&mut self, id: &(String, u64), why: Option<&str>) -> Option<Line> {
+        if !self.actions.remove(id) { return None }
+        why.map(|why| self.number(Line::new(&id.0, "error", &format!("The action on reply {} {why}. Ask again if you still need it.", id.1))))
     }
 
     /// Numbers continue above what the game holds: a ledger lost or newer than
@@ -143,6 +151,7 @@ impl Book {
         json!({
             "next": self.next,
             "modules": self.modules,
+            "actions": self.actions,
             "lines": self.lines.iter().map(line_json).collect::<Vec<_>>(),
             "jobs": self.jobs.iter().map(|(id, slot, state)| json!([id, slot, state.name()])).collect::<Vec<_>>(),
         })
@@ -171,7 +180,9 @@ impl Book {
             .collect::<Result<Vec<_>, String>>()?;
         let modules = value.get("modules").map(|v| serde_json::from_value(v.clone())).transpose()
             .map_err(|err| err.to_string())?.unwrap_or_default();
-        Ok(Book { next: counts("next")?, lines, jobs, modules })
+        let actions = value.get("actions").map(|v| serde_json::from_value(v.clone())).transpose()
+            .map_err(|err| err.to_string())?.unwrap_or_default();
+        Ok(Book { next: counts("next")?, lines, jobs, modules, actions })
     }
 }
 
@@ -249,6 +260,7 @@ struct Store {
 pub(crate) struct Outlet {
     pub(crate) rewrite: fn(&Path, fn() -> (Vec<Msg>, Vec<Msg>)) -> io::Result<()>,
     pub(crate) post: fn(&Path, Line),
+    pub(crate) numbered: fn(&Path, Line),
 }
 
 fn outlet() -> Option<Outlet> {
@@ -363,7 +375,7 @@ fn say(addons: &Path, news: Vec<String>) {
 /// job back in the jobs table. Returns the lines that say which ended, to send
 /// (they are in the mailbox already). With the agents off there is no
 /// conversation, so no ledger: nothing is loaded.
-pub(crate) fn open(addons: &Path, agents: bool, runs: &[u64], queued: &[u64], outlet: Outlet) -> Vec<Line> {
+pub(crate) fn open(addons: &Path, agents: bool, runs: &[u64], queued: &[u64], issued: &BTreeSet<(String, u64)>, outlet: Outlet) -> Vec<Line> {
     // what is wrong now is this companion's to say: only a change rewrites the
     // file, so one left by an earlier companion, or by a check since removed,
     // would stand for good
@@ -395,6 +407,9 @@ pub(crate) fn open(addons: &Path, agents: bool, runs: &[u64], queued: &[u64], ou
         if let Some(lines) = &held.lines {
             book.continue_above(lines);
         }
+    }
+    for id in book.actions.difference(issued).cloned().collect::<Vec<_>>() {
+        book.outcome(&id, Some("expired before the companion recorded its delivery"));
     }
     let recovered = book.recover(runs, queued);
     jobs::restore(book.jobs());
@@ -466,6 +481,33 @@ pub(crate) fn apply_modules(addons: &Path) -> io::Result<()> {
     persist(&store.ledger, &next)?;
     store.book = next;
     Ok(())
+}
+
+/// Resolve each promise and record its explanation in the same ledger replacement.
+pub(crate) fn withheld(addons: &Path, slot: &str, n: u64, why: &str) {
+    let id = (slot.to_owned(), n);
+    match outcomes(std::iter::once((&id, Some(why)))) {
+        Ok(lines) => {
+            say(addons, publish(addons));
+            if let Some(outlet) = outlet() {
+                for line in lines { (outlet.numbered)(addons, line); }
+            }
+        }
+        Err(err) => eprintln!("reply {n}: could not record the withheld action ({why}): {err}"),
+    }
+}
+
+/// Retiring a session holds the inbox. Its normal rewrite picks up these lines.
+pub(crate) fn outcomes<'a, 'b>(items: impl Iterator<Item = (&'a (String, u64), Option<&'b str>)>) -> io::Result<Vec<Line>> {
+    let mut guard = LEDGER.lock().unwrap_or_else(|p| p.into_inner());
+    let Some(store) = guard.as_mut() else { return Ok(Vec::new()) };
+    let mut pending = items.filter(|(id, _)| store.book.actions.contains(*id)).peekable();
+    if pending.peek().is_none() { return Ok(Vec::new()) }
+    let mut next = store.book.clone();
+    let lines = pending.filter_map(|(id, why)| next.outcome(id, why)).collect();
+    persist(&store.ledger, &next)?;
+    store.book = next;
+    Ok(lines)
 }
 
 /// A cancel is acknowledged to the game only after its terminal states are durable.
@@ -545,7 +587,7 @@ mod tests {
     fn only_a_durably_accepted_answer_owns_module_changes() {
         let root = env::temp_dir().join(format!("wc-accept-{}", std::process::id()));
         let mut store = Store { ledger: root.join("ledger.json"), addons: root.clone(), book: Book::default(),
-            outlet: Outlet { rewrite: |_, _| unreachable!(), post: |_, _| unreachable!() } };
+            outlet: Outlet { rewrite: |_, _| unreachable!(), post: |_, _| unreachable!(), numbered: |_, _| unreachable!() } };
         let answer = || Line::new("l2", "claude", "installed");
         let edit = [("Example".into(), Some("return 1".into()))];
         let state = |s| vec![(42, "l2".into(), s)];
@@ -559,6 +601,20 @@ mod tests {
         assert_eq!(book.lines, vec![reply]);
         assert_eq!(book.modules["Example"].as_deref(), Some("return 1"));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn promised_actions_survive_restart_without_replaying_and_get_one_outcome() {
+        let mut book = Book::default();
+        let line = book.number(Line::new("l1", "claude", "Ready").steps(Some(Msg::new("reload"))));
+        let id = (line.slot, line.n);
+        let mut saved = Book::from_json(&book.to_json()).unwrap();
+        assert!(saved.actions.contains(&id));
+        assert!(saved.mail().0.iter().all(|msg| !msg.has("andThen")));
+        assert!(saved.outcome(&id, Some("expired before delivery")).unwrap().text.contains("reply 1"));
+        assert!(saved.outcome(&id, Some("expired before delivery")).is_none());
+        assert!(book.outcome(&id, None).is_none());
+        assert!(book.actions.is_empty());
     }
 
     #[test]

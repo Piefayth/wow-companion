@@ -465,8 +465,13 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
         Err(err) => return failed(addons, &session.slot, lead, err),
     };
     if let Err(err) = crate::ledger::apply_modules(addons) {
+        let why = format!("was withheld because committed module files are pending ({err})");
+        if reply.steps.is_some() {
+            crate::ledger::withheld(addons, &reply.slot, reply.n, &why);
+        } else {
+            post(addons, Line::new(&reply.slot, "error", &format!("Committed module files are pending: {err}")));
+        }
         crate::channel::numbered(addons, reply.steps(None));
-        post(addons, Line::new(&session.slot, "error", &format!("The reply's live actions were withheld. Committed module files are pending: {err}")));
         crate::runs::finished(lead);
         return false;
     }

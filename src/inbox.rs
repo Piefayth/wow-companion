@@ -51,6 +51,8 @@ static WRITING: Mutex<()> = Mutex::new(());
 struct Writes {
     /// The session they are for (`Session::key`).
     session: String,
+    /// The live actions issued in these writes; receipts never enter replayable mail.
+    actions: std::collections::BTreeSet<(String, u64)>,
     /// Its number, which the game checks (`Session::number`).
     number: u64,
     /// Write n is `writes[n - 1]`: each message as Lua, with what a newer
@@ -68,9 +70,9 @@ impl Writes {
         match kept {
             Some(writes) if writes.session == key => writes,
             Some(writes) if writes.number == number => {
-                Writes { session: key.to_string(), number, writes: vec![Vec::new(); writes.writes.len()] }
+                Writes { session: key.to_string(), number, actions: Default::default(), writes: vec![Vec::new(); writes.writes.len()] }
             }
-            _ => Writes { session: key.to_string(), number, writes: Vec::new() },
+            _ => Writes { session: key.to_string(), number, ..Writes::default() },
         }
     }
 
@@ -83,6 +85,7 @@ impl Writes {
                 write.retain(|(of, _)| of.as_ref() != Some(&key));
             }
         }
+        self.actions.extend(messages.iter().filter_map(Msg::action_receipt));
         self.writes.push(messages.iter().map(|msg| (message::outdated_by(msg), msg.lua())).collect());
         self.writes.len() as u32
     }
@@ -112,10 +115,18 @@ impl Writes {
         )
     }
 
+    fn receipts<'a>(&'a self, session: &'a Session) -> impl Iterator<Item = (&'a (String, u64), Option<&'static str>)> {
+        self.actions.iter().map(|id| {
+            let missing = self.number != session.loads || !session.actions.contains(id);
+            (id, missing.then_some("expired without a saved receipt"))
+        })
+    }
+
     fn to_json(&self) -> Value {
         json!({
             "session": self.session,
             "number": self.number,
+            "actions": self.actions,
             "writes": self.writes.iter().map(|write| write.iter().map(|(key, lua)| json!([key, lua])).collect::<Vec<_>>()).collect::<Vec<_>>(),
         })
     }
@@ -128,7 +139,8 @@ impl Writes {
                 write.as_array()?.iter().map(|message| Some((message[0].as_str().map(str::to_string), message[1].as_str()?.to_string()))).collect()
             })
             .collect::<Option<Vec<_>>>()?;
-        Some(Writes { session: value["session"].as_str()?.to_string(), number: value["number"].as_u64()?, writes })
+        let actions = value.get("actions").map(|v| serde_json::from_value(v.clone())).transpose().ok()?.unwrap_or_default();
+        Some(Writes { actions, session: value["session"].as_str()?.to_string(), number: value["number"].as_u64()?, writes })
     }
 }
 
@@ -140,6 +152,10 @@ fn state() -> io::Result<PathBuf> {
 fn kept() -> Option<Writes> {
     let bytes = fs::read(state().ok()?).ok()?;
     Writes::from_json(&serde_json::from_slice::<Value>(&bytes).ok()?)
+}
+
+pub(crate) fn issued() -> std::collections::BTreeSet<(String, u64)> {
+    kept().map(|writes| writes.actions).unwrap_or_default()
 }
 
 fn keep(writes: &Writes) -> io::Result<()> {
@@ -214,6 +230,9 @@ fn settled(addons: &Path, session: &Session) -> io::Result<Writes> {
     if kept.as_ref().is_some_and(|writes| writes.session == session.key()) {
         return Ok(kept.expect("checked above"));
     }
+    if let Some(old) = &kept {
+        crate::ledger::outcomes(old.receipts(session))?;
+    }
     let writes = Writes::for_session(kept, &session.key(), session.number());
     let signals = addons.join(LINK).join("Signals");
     bells::empty_rung(&signals, (1..=SLOTS).map(|n| bells::bell_name(session.set(), n)), "left rung at the session's start")?;
@@ -281,7 +300,7 @@ mod tests {
 
     #[test]
     fn writes_are_numbered_and_a_progress_line_leaves_the_earlier_writes() {
-        let mut writes = Writes { session: "7|1".into(), number: 8, writes: Vec::new() };
+        let mut writes = Writes { session: "7|1".into(), number: 8, ..Writes::default() };
         assert_eq!(writes.add(&[progress(1, "reading"), Msg::new("heard").int("job", 2)]), 1);
         assert_eq!(writes.add(&[Msg::new("progress").flag("started", true).int("job", 1)]), 2);
         assert_eq!(writes.add(&[progress(1, "writing")]), 3);
@@ -299,7 +318,7 @@ mod tests {
 
     #[test]
     fn a_dev_load_leaves_the_last_dev_load_alone_of_the_earlier_writes() {
-        let mut writes = Writes { session: "7|1".into(), number: 8, writes: Vec::new() };
+        let mut writes = Writes { session: "7|1".into(), number: 8, ..Writes::default() };
         let load = |text: &str| crate::message::dev_load(&[("WowCompanion/Style.lua".into(), text.into())], "1", 9);
         writes.add(&[load("preview"), Msg::new("heard").int("job", 2)]);
         writes.add(&[load("installed")]);
@@ -324,7 +343,7 @@ mod tests {
     /// A session's writes, as `Session::key` and `number` name it: `loads` in
     /// Link's save, the game started at `game` (None: closed).
     fn session(loads: u64, game: Option<u64>) -> Session {
-        Session { loads, began: 0, game }
+        Session { loads, began: 0, game, actions: Default::default() }
     }
 
     fn settle(kept: &Writes, now: &Session) -> Writes {
@@ -337,6 +356,21 @@ mod tests {
             writes.add(&[Msg::new("lua").text("code", "x").int("job", job)]);
         }
         writes
+    }
+
+    #[test]
+    fn only_issued_actions_without_a_receipt_from_their_session_expire() {
+        let mut writes = sent_in(&session(7, Some(100)), 0);
+        for n in 1..=3 {
+            let line = Msg::new("log").text("slot", "main").int("n", n);
+            writes.add(&[if n == 3 { line } else { line.msg("andThen", Msg::new("press")) }]);
+        }
+        let writes = Writes::from_json(&writes.to_json()).unwrap();
+        let mut next = session(8, Some(100));
+        next.actions.insert(("main".into(), 1));
+        assert_eq!(writes.receipts(&next).filter_map(|(id, why)| why.map(|_| id.clone())).collect::<Vec<_>>(), [("main".into(), 2)]);
+        next.loads = 7;
+        assert_eq!(writes.receipts(&next).filter(|(_, why)| why.is_some()).count(), 2);
     }
 
     fn messages(writes: &Writes) -> usize {
@@ -387,7 +421,7 @@ mod tests {
 
     #[test]
     fn the_writes_survive_a_round_trip_through_their_file() {
-        let mut writes = Writes { session: "7|1".into(), number: 8, writes: Vec::new() };
+        let mut writes = Writes { session: "7|1".into(), number: 8, ..Writes::default() };
         writes.add(&[progress(1794631367206, "a \"quoted\"\nline"), Msg::new("stopped")]);
         writes.add(&[]);
         let back = Writes::from_json(&serde_json::from_slice(&serde_json::to_vec(&writes.to_json()).unwrap()).unwrap()).unwrap();
