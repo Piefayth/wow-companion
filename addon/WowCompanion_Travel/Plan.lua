@@ -90,6 +90,11 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 	local function placeOf(s) return s > N and s - N or s end
 	local cost, leg, done = { [1] = 0 }, {}, {}
 	local open = {} -- the walks not yet walked: { from, to (places; from a state of its own), t (from's), bound }
+	local fromSrc = {} -- per-start reusable single-source search (T.WalkFrom), closed when this search finishes
+	local function closeSources()
+		for _, src in pairs(fromSrc) do src.Close() end
+		fromSrc = {}
+	end
 	local fastest = math.max(speeds.run, speeds.swim)
 
 	local h, used, flight = { [GOAL] = 0 }, {}, {}
@@ -243,12 +248,18 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 				if not w.job then
 					local a, b = places[w.from], places[w.to]
 					local was
+					local function walkOf()
+						if not T.WalkFrom then return T.Walk(a, b, speeds) end
+						local src = fromSrc[w.from]
+						if not src then src = T.WalkFrom(a, speeds) fromSrc[w.from] = src end
+						return src.To(b)
+					end
 					if w.from == 1 then
-						w.job = T.Walk(a, b, speeds)
+						w.job = walkOf()
 					else
 						local key = a.key .. ">" .. b.key
 						was = kept[key]
-						kept[key] = kept[key] or T.Walk(a, b, speeds)
+						kept[key] = kept[key] or walkOf()
 						w.job = kept[key]
 					end
 					if trace then
@@ -278,7 +289,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 					reach(w.to + N, w.t + w.job.seconds, { kind = "walk", from = w.from, seconds = w.job.seconds, path = w.job.path, walk = w.job })
 				end
 			else
-				if not s then settled() return true end
+				if not s then closeSources() settled() return true end
 				done[s] = true
 				local i = placeOf(s)
 				if i == GOAL then
@@ -302,6 +313,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 						l.at = elapsed
 					end
 					job.legs = legs
+					closeSources()
 					settled()
 					return true
 				end
