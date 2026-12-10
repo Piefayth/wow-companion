@@ -44,7 +44,7 @@ Everything an in-game agent should be able to put beside its answer, organized b
 
 ## 3. Agent Step Contract (`kind = "panel"`)
 
-Engine-agnostic (identical across Claude, Codex, and AGY/Gemini): one plain step in `steps`.
+Engine-agnostic (identical across Claude, Codex, and AGY/Gemini): one plain step in `steps`. Because `claude.cmd` and `agy.cmd` pass `--json-schema` through Windows `cmd.exe` (8,191-char command-line cap), the step carries `title` (optional), `close` (optional), and `panel` (a JSON string holding `sections` or `views`, parsed and validated into typed Lua tables by `src/agent/spoken.rs`). Inside `panel`:
 
 ```json
 {

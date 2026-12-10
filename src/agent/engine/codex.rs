@@ -79,22 +79,43 @@ impl Engine for Codex {
     }
 }
 
-/// Strict structured output requires every property. Null represents an omitted
+/// Strict structured output requires every property of every object. Null represents an omitted
 /// optional value, which the companion's typed step readers already accept.
 fn reply_schema() -> io::Result<Value> {
-    fn require_properties(object: &mut Value) {
-        let required = object["required"].as_array().unwrap().clone();
-        let properties = object["properties"].as_object_mut().unwrap();
-        for (name, field) in properties.iter_mut() {
-            if !required.iter().any(|key| key == name) {
-                *field = json!({ "anyOf": [field.take(), {"type": "null"}] });
+    fn stricten(node: &mut Value) {
+        if let Some(obj) = node.as_object_mut() {
+            if obj.get("type").and_then(Value::as_str) == Some("object") && obj.contains_key("properties") {
+                let required: Vec<String> = obj
+                    .get("required")
+                    .and_then(Value::as_array)
+                    .map(|arr| arr.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                    .unwrap_or_default();
+                let keys: Vec<String> = obj["properties"]
+                    .as_object_mut()
+                    .map(|props| {
+                        for (name, field) in props.iter_mut() {
+                            stricten(field);
+                            if !required.iter().any(|k| k == name) {
+                                *field = json!({ "anyOf": [field.take(), {"type": "null"}] });
+                            }
+                        }
+                        props.keys().cloned().collect()
+                    })
+                    .unwrap_or_default();
+                obj.insert("required".to_string(), json!(keys));
+            }
+            if let Some(items) = obj.get_mut("items") {
+                stricten(items);
+            }
+            if let Some(any_of) = obj.get_mut("anyOf").and_then(Value::as_array_mut) {
+                for branch in any_of {
+                    stricten(branch);
+                }
             }
         }
-        object["required"] = json!(properties.keys().collect::<Vec<_>>());
     }
     let mut schema: Value = serde_json::from_str(&crate::agent::schema())?;
-    require_properties(&mut schema["properties"]["steps"]["items"]);
-    require_properties(&mut schema);
+    stricten(&mut schema);
     Ok(schema)
 }
 

@@ -5,10 +5,12 @@ use std::io;
 
 use serde_json::Value;
 
-use crate::message::Msg;
+use crate::message::{Msg, Value as LuaValue};
 
 /// The answer's shape, as one line: an npm install's claude.cmd is a batch file, and
-/// Rust refuses a batch file an argument holding a line break.
+/// Rust refuses a batch file an argument holding a line break (and cmd.exe caps a
+/// command line at 8,191 chars, so a `panel` step carries its structured JSON payload
+/// in `panel`, parsed and validated by `panel_inbox` below).
 pub(super) fn schema() -> String {
     serde_json::json!({
       "type": "object",
@@ -21,7 +23,7 @@ pub(super) fn schema() -> String {
           "items": {
             "type": "object",
             "properties": {
-              "kind":  { "type": "string", "enum": ["chat", "send", "macro", "press", "reload", "bar", "lua", "module"] },
+              "kind":  { "type": "string", "enum": ["chat", "send", "macro", "press", "reload", "bar", "lua", "module", "panel"] },
               "text":  { "type": "string" },
               "name":  { "type": "string" },
               "body":  { "type": "string" },
@@ -32,7 +34,10 @@ pub(super) fn schema() -> String {
               "holds": { "type": "string" },
               "code":  { "type": "string" },
               "remove": { "type": "boolean" },
-              "times": { "type": "integer" }
+              "times": { "type": "integer" },
+              "title": { "type": "string" },
+              "close": { "type": "boolean" },
+              "panel": { "type": "string" }
             },
             "required": ["kind"],
             "additionalProperties": false
@@ -154,8 +159,248 @@ fn step_inbox(command: &Value) -> io::Result<Msg> {
                 None => bar,
             }
         }
+        "panel" => panel_inbox(command)?,
         other => return Err(io::Error::other(format!("unknown kind {other:?}"))),
     })
+}
+
+fn opt_text(msg: Msg, v: &Value, key: &'static str) -> Msg {
+    match v.get(key).and_then(Value::as_str) {
+        Some(s) => msg.text(key, s),
+        None => msg,
+    }
+}
+
+fn opt_int(msg: Msg, v: &Value, key: &'static str) -> Msg {
+    match v.get(key).and_then(Value::as_i64) {
+        Some(n) => msg.int(key, n),
+        None => msg,
+    }
+}
+
+fn opt_num(msg: Msg, v: &Value, key: &'static str) -> Msg {
+    match v.get(key) {
+        Some(Value::Number(n)) => {
+            if let Some(i) = n.as_i64() {
+                msg.int(key, i)
+            } else if let Some(f) = n.as_f64() {
+                msg.float(key, f)
+            } else {
+                msg
+            }
+        }
+        _ => msg,
+    }
+}
+
+fn opt_bool(msg: Msg, v: &Value, key: &'static str) -> Msg {
+    match v.get(key).and_then(Value::as_bool) {
+        Some(b) => msg.flag(key, b),
+        None => msg,
+    }
+}
+
+fn opt_id(msg: Msg, v: &Value, key: &'static str) -> Msg {
+    match v.get(key) {
+        Some(Value::Number(n)) => n.as_i64().map(|i| msg.clone().int(key, i)).unwrap_or(msg),
+        Some(Value::String(s)) => msg.text(key, s),
+        _ => msg,
+    }
+}
+
+fn place_msg(v: &Value) -> Msg {
+    let mut m = Msg::table();
+    m = opt_int(m, v, "map");
+    m = opt_num(m, v, "x");
+    m = opt_num(m, v, "y");
+    m = opt_text(m, v, "name");
+    m = opt_int(m, v, "npc");
+    m = opt_int(m, v, "object");
+    m
+}
+
+fn section_msg(s: &Value) -> io::Result<Msg> {
+    let ty = field(s, "type")?;
+    let mut m = Msg::table().text("type", ty);
+    m = opt_text(m, s, "label");
+    m = opt_text(m, s, "kind");
+    m = opt_id(m, s, "id");
+    m = opt_text(m, s, "part");
+    m = opt_int(m, s, "map");
+    m = opt_bool(m, s, "route");
+    m = opt_int(m, s, "item");
+    m = opt_text(m, s, "house");
+    m = opt_text(m, s, "span");
+    m = opt_int(m, s, "line");
+    m = opt_text(m, s, "plan");
+    if let Some(arr) = s.get("marks").and_then(Value::as_array) {
+        let items = arr.iter().map(|k| {
+            let mut r = Msg::table();
+            r = opt_text(r, k, "kind");
+            r = opt_int(r, k, "id");
+            r = opt_num(r, k, "x");
+            r = opt_num(r, k, "y");
+            r = opt_text(r, k, "label");
+            r = opt_text(r, k, "note");
+            r
+        }).collect();
+        m = m.list("marks", items);
+    }
+    if let Some(arr) = s.get("areas").and_then(Value::as_array) {
+        let items = arr.iter().map(|a| {
+            let mut r = Msg::table();
+            r = opt_text(r, a, "label");
+            r = opt_num(r, a, "x");
+            r = opt_num(r, a, "y");
+            r = opt_num(r, a, "radius");
+            r = opt_num(r, a, "x0");
+            r = opt_num(r, a, "y0");
+            r = opt_num(r, a, "x1");
+            r = opt_num(r, a, "y1");
+            r = opt_text(r, a, "tone");
+            r
+        }).collect();
+        m = m.list("areas", items);
+    }
+    if let Some(arr) = s.get("entries").and_then(Value::as_array) {
+        let items = arr.iter().map(|e| {
+            let mut r = Msg::table();
+            r = opt_text(r, e, "kind");
+            r = opt_id(r, e, "id");
+            r = opt_int(r, e, "map");
+            r = opt_num(r, e, "x");
+            r = opt_num(r, e, "y");
+            r = opt_text(r, e, "label");
+            r = opt_text(r, e, "note");
+            r = opt_text(r, e, "reply");
+            r = opt_text(r, e, "macro");
+            r = opt_bool(r, e, "cost");
+            r
+        }).collect();
+        m = m.list("entries", items);
+    }
+    if let Some(arr) = s.get("ids").and_then(Value::as_array) {
+        let vals = arr.iter().filter_map(|v| match v {
+            Value::Number(n) => n.as_i64().map(|i| LuaValue::Int(i.into())),
+            Value::String(s) => Some(LuaValue::Text(s.clone())),
+            _ => None,
+        }).collect();
+        m = m.values("ids", vals);
+    }
+    if let Some(arr) = s.get("metrics").and_then(Value::as_array) {
+        let texts = arr.iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
+        m = m.texts("metrics", texts);
+    }
+    if let Some(arr) = s.get("steps").and_then(Value::as_array) {
+        let items = arr.iter().map(|st| {
+            let mut r = Msg::table();
+            r = opt_text(r, st, "kind");
+            r = opt_id(r, st, "id");
+            r = opt_int(r, st, "need");
+            r = opt_int(r, st, "map");
+            r = opt_num(r, st, "x");
+            r = opt_num(r, st, "y");
+            r = opt_text(r, st, "label");
+            r = opt_text(r, st, "note");
+            r = opt_text(r, st, "macro");
+            r = opt_bool(r, st, "cost");
+            r
+        }).collect();
+        m = m.list("steps", items);
+    }
+    if let Some(arr) = s.get("values").and_then(Value::as_array) {
+        let items = arr.iter().map(|val| {
+            let mut r = Msg::table();
+            r = opt_text(r, val, "kind");
+            r = opt_id(r, val, "id");
+            r = opt_int(r, val, "need");
+            r = opt_int(r, val, "target");
+            r = opt_int(r, val, "map");
+            r = opt_num(r, val, "x");
+            r = opt_num(r, val, "y");
+            r = opt_text(r, val, "house");
+            r = opt_text(r, val, "label");
+            r
+        }).collect();
+        m = m.list("values", items);
+    }
+    if let Some(arr) = s.get("buttons").and_then(Value::as_array) {
+        let items = arr.iter().map(|b| {
+            let mut r = Msg::table();
+            r = opt_text(r, b, "label");
+            r = opt_text(r, b, "detail");
+            r = opt_text(r, b, "macro");
+            r = opt_bool(r, b, "cost");
+            r = opt_int(r, b, "times");
+            if let Some(g) = b.get("guide").filter(|v| v.is_object()) { r = r.msg("guide", place_msg(g)); }
+            if let Some(p) = b.get("pin").filter(|v| v.is_object()) { r = r.msg("pin", place_msg(p)); }
+            r = opt_text(r, b, "open_kind");
+            r = opt_id(r, b, "open_id");
+            r = opt_text(r, b, "send");
+            r = opt_text(r, b, "reply");
+            r
+        }).collect();
+        m = m.list("buttons", items);
+    }
+    if let Some(arr) = s.get("options").and_then(Value::as_array) {
+        let items = arr.iter().map(|o| {
+            let mut r = Msg::table();
+            r = opt_text(r, o, "label");
+            r = opt_text(r, o, "detail");
+            r = opt_text(r, o, "reply");
+            r = opt_text(r, o, "kind");
+            r = opt_id(r, o, "id");
+            r
+        }).collect();
+        m = m.list("options", items);
+    }
+    if let Some(arr) = s.get("rows").and_then(Value::as_array) {
+        let items = arr.iter().map(|row| {
+            let mut r = Msg::table();
+            r = opt_text(r, row, "key");
+            r = opt_text(r, row, "value");
+            r = opt_text(r, row, "tone");
+            r
+        }).collect();
+        m = m.list("rows", items);
+    }
+    Ok(m)
+}
+
+fn panel_inbox(command: &Value) -> io::Result<Msg> {
+    let parsed_body: Option<Value> = match command.get("panel").and_then(Value::as_str) {
+        Some(raw) if !raw.trim().is_empty() => Some(
+            serde_json::from_str(raw)
+                .map_err(|err| io::Error::other(format!("panel JSON invalid: {err}")))?,
+        ),
+        _ => None,
+    };
+    let body = parsed_body.as_ref().unwrap_or(command);
+    let mut msg = Msg::new("panel");
+    msg = opt_text(msg, command, "title");
+    if !msg.has("title") {
+        msg = opt_text(msg, body, "title");
+    }
+    if command.get("close").and_then(Value::as_bool) == Some(true)
+        || body.get("close").and_then(Value::as_bool) == Some(true)
+    {
+        return Ok(msg.flag("close", true));
+    }
+    if let Some(secs) = body.get("sections").and_then(Value::as_array) {
+        let built = secs.iter().map(section_msg).collect::<io::Result<Vec<Msg>>>()?;
+        msg = msg.list("sections", built);
+    }
+    if let Some(views) = body.get("views").and_then(Value::as_array) {
+        let mut built = Vec::with_capacity(views.len());
+        for v in views {
+            let label = field(v, "label")?;
+            let secs = v.get("sections").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
+            let built_secs = secs.iter().map(section_msg).collect::<io::Result<Vec<Msg>>>()?;
+            built.push(Msg::table().text("label", label).list("sections", built_secs));
+        }
+        msg = msg.list("views", built);
+    }
+    Ok(msg)
 }
 
 fn field<'a>(command: &'a Value, name: &str) -> io::Result<&'a str> {
@@ -176,5 +421,21 @@ mod tests {
         assert!(lua.contains("macro Forms") && lua.contains("Wrath"), "{lua}");
         let bare = serde_json::json!({ "kind": "bar", "slot": 25, "what": "empty" });
         assert!(!super::step_inbox(&bare).unwrap().has("holds"));
+    }
+
+    #[test]
+    fn a_panel_step_serializes_sections_views_and_close() {
+        let payload = serde_json::json!({
+            "sections": [
+                { "type": "thing", "kind": "item", "id": 14047 },
+                { "type": "map", "map": 1451, "route": true, "marks": [{ "x": 51.5, "y": 38.2, "label": "Camp" }] },
+                { "type": "choices", "options": [{ "label": "Go", "reply": "Start the route" }] }
+            ]
+        }).to_string();
+        let step = serde_json::json!({ "kind": "panel", "title": "Silithus", "panel": payload });
+        let lua = super::step_inbox(&step).unwrap().lua();
+        assert!(lua.contains("kind = \"panel\"") && lua.contains("51.5") && lua.contains("Start the route"), "{lua}");
+        let close = serde_json::json!({ "kind": "panel", "close": true });
+        assert_eq!(super::step_inbox(&close).unwrap().lua(), r#"{ kind = "panel", close = true }"#);
     }
 }
