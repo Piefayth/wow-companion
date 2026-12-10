@@ -67,8 +67,8 @@ sent once and outstanding until the house answers or closes; trading.md;
 a mailbox, `/run WCMailCollect()` takes every auction invoice's money and items and the
 returned posts. Modules hear AH_BOUGHT (itemID, quantity: any purchase the trade record
 saw, ours or Blizzard's window's; the game's COMMODITY_PURCHASED never fires here) and
-AUCTION_POSTED (auctionID, itemID, length), AH_CANCELLED (auctionID, itemID, units: a cancel
-of ours the house took) and AUCTION_POST_ENDED (item link, true
+AUCTION_POSTED (auctionID, itemID, length), AH_GONE (auctionID, itemID, how: a listing of
+the player's off the house, "cancelled" by our press, "expired" or "unlisted") and AUCTION_POST_ENDED (item link, true
 when posted).
 
 **Auctioning the bags: `WCAuctionPost()`** (addon/WowCompanion_Bags/AuctionPost.lua),

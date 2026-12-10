@@ -35,7 +35,8 @@ in Python (tools/game.py).
 - **Read first, live:** `strip --send 'WowCompanion_Strip.Send(WC.Trade.Text(40, "<the trading
   character, First Last>"))'`: that character's newest records (bought; posted with
   its each and deposit; cancelled and sold with the listing's `total`, so each is
-  total / units; expired; collected), and while it is the one logged in its gold and
+  total / units; expired; unlisted, a listing a later list of the house's no longer had:
+  sold out or cancelled in Blizzard's window; collected), and while it is the one logged in its gold and
   listings (auction ID, units, price each, time left, sold or active). Without the
   name it reads whoever is logged in, which may not be the one that trades. The bags: `WowCompanion_ExportText("bag contents")`.
 - **One item's history:** `python -I tools/market.py history <id> ...`: its floor and

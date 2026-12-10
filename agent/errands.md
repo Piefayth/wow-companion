@@ -94,12 +94,12 @@ collect before it: `done={have={item=id,count=n}}` with `/run WCMailCollect()`, 
 in rounds when the bags hold fewer than the mail (a collect, then its post, then the next).
 A cancel step: `done={cancelled={item=id,auctions={auctionID,...}}}`, those listings of the
 player's (auction IDs from the listings in `WC.Trade.Text()` or the record's `posted` lines;
-an ID is its listing's until it is gone: a repost is a new one), done as the house takes the
-cancel of each through the step's own press (no `press` needed: it cancels the next listing
-not cancelled, for the fee the house asks, shown on the step; cancelling is the player's press
-alone, and a cancel made in Blizzard's own window is not seen). A listing that sold or expired
-meanwhile stays open saying Gone. Add refuses a listing the house last listed as another item,
-and one the record already has cancelled.
+an ID is its listing's until it is gone: a repost is a new one), done when each is off the
+house as the trade record ends it: cancelled by the step's own press (no `press` needed: it
+cancels the next listing still up, for the fee the house asks, shown on the step; cancelling
+is the player's press alone), expired, or `unlisted` (a list of the house's no longer has it:
+sold out, or cancelled in Blizzard's own window). Add refuses a listing the house last listed
+as another item, and one the record has already ended.
 Pins go through `WC.Use('pins').set(layer, points)`.
 
 **Stops that may be done in any order are never ordered by you**: add them as one plan, then `WC.Errands.Route(plan)` (Route.lua) orders it by
