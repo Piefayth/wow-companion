@@ -907,12 +907,12 @@ do
 	tool.Lines = function(self, lines) said = lines return real(self, lines) end
 	-- a panel tall enough for the whole table, then one too short for it
 	local fit = tool.TableFit
-	tool.TableFit = function() return 30, 0.36 end
+	tool.TableFit = function() return 30, 0.36, 1.15 end
 	tool:Home()
 	tool.chosen = "yours"
 	tool:Draw()
 	local whole = said
-	tool.TableFit = function() return 12, 0.36 end
+	tool.TableFit = function() return 12, 0.36, 1.15 end
 	tool:Draw()
 	local cut = {}
 	for _, l in ipairs(said or {}) do if l.kind == "dim" or l.kind == "title" then cut[#cut + 1] = tostring(l.text) .. (l.value and "=" .. l.value or "") end end
@@ -1166,7 +1166,13 @@ do
 		for i = 1, 12 do errs[i] = { id = 100 + i, text = ("Errand %d %s"):format(i, ("and more of it "):rep(8)), done = { bought = { item = 4234, count = 5, got = 2 } } } end
 		WRAPS = true
 		WC.Errands.AtHouse, WC.Errands.List = function() return errs end, function() return errs end
-		for _, door in ipairs({ { "buying", { "WANTED" } }, { "inbox", { "INBOX" } }, { "errands", { "OPEN" } } }) do
+		-- Posts beside its door: two items up, twelve sold (seen live: the sold took UP's room, its
+		-- label said "2 more" over no item and the sold ran on under the panel's foot)
+		local listings = LISTINGS
+		LISTINGS = { { auction = 1, id = 4234, units = 10, each = 180, total = 1800, status = "active", left = 7000 },
+			{ auction = 2, id = 3820, units = 5, each = 40, total = 200, status = "active", left = 7000 } }
+		for i = 1, 12 do LISTINGS[#LISTINGS + 1] = { auction = 10 + i, id = 2318, units = i, each = 30, total = 30 * i, status = "sold", left = 1500 } end
+		for _, door in ipairs({ { "buying", { "WANTED" } }, { "inbox", { "INBOX" } }, { "errands", { "OPEN" } }, { "yours", { "UP", "SOLD" } } }) do
 			for high = 60, 640, 20 do
 				detail:SetHeight(high)
 				tool.chosen = door[1]
@@ -1192,10 +1198,11 @@ do
 					others[#others + 1] = "inbox 60: did not account for all 24 letters"
 				end
 				if high == 240 and more == 0 then others[#others + 1] = door[1] .. ": a low panel cut nothing, or did not say so" end
+				if door[1] == "yours" and high >= 400 and not seen["Heavy Leather"] then others[#others + 1] = ("yours %d: UP lists no item"):format(high) end
 			end
 		end
 		WRAPS = nil
-		WC.Mail.Letters, WC.Errands.AtHouse, WC.Errands.List = letters, atHouse, list
+		WC.Mail.Letters, WC.Errands.AtHouse, WC.Errands.List, LISTINGS = letters, atHouse, list, listings
 		out.door_panels_seen = #others == 0 and "held" or table.concat(others, "; ", 1, math.min(6, #others))
 		detail:SetHeight(high0)
 		PLAN = kept

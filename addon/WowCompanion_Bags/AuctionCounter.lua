@@ -745,11 +745,13 @@ local function none(lines) lines[#lines + 1] = { text = "none", kind = "dim" } e
 -- panel cuts what runs past its foot: a second run stood under it whenever the first was long, and a
 -- fixed eight a run overran a low panel): each run as many as SHOWN, or as few as lets them all
 -- fit; a run cut says how many more, an empty one "none". The one part of
--- every door's panel (Sell, Buy, the Inbox, Errands): layRuns(lines, runs), runs = { { label, items,
--- line = fn(item) -> its line, pictured (its lines carry a picture: taller than a row), total (a
--- line after it: a sum on its rule) } ... }. In the table's rows (ToolPage's TableFit): the first
--- label 2 with a table's titles under it, each later label 1.75, a total 1 and its rule's room.
--- The most lines a run shows is one number for all of them, the largest (eight at most) at which the
+-- every door's panel (Sell, Posts, Buy, the Inbox, Errands): layRuns(lines, runs), runs = { { label,
+-- value (beside the label), items, line = fn(item, k) -> its lines (one, or several: Posts' item over
+-- its prices), pictured (its line carries a picture: taller than a row), high (fn(item, k) -> the
+-- rows an item's lines take, where they are not one line), total (a line after it: a sum on its
+-- rule) } ... }. In the table's rows (ToolPage's TableFit): the first label 2 with a table's titles
+-- under it, each later label 1.75, a total 1 and its rule's room.
+-- The most items a run shows is one number for all of them, the largest (eight at most) at which the
 -- panel holds every run: found in one pass down from eight. A panel too low for every label with a
 -- line under it (the window at its least) says each run as its label and how many it holds, one
 -- line a run, as many runs as it has room for labels (ToolPage's HeadsFit).
@@ -759,8 +761,9 @@ local function layRuns(lines, runs)
 		local sum = 0
 		for i, r in ipairs(runs) do
 			local shown = math.min(#r.items, most)
-			sum = sum + (i > 1 and 1.75 or lines.cols and 2 or 1) + (#r.items == 0 and 1 or shown * (r.pictured and pictured or 1))
+			sum = sum + (i > 1 and 1.75 or lines.cols and 2 or 1) + (#r.items == 0 and 1 or 0)
 				+ (shown < #r.items and 1 or 0) + (r.total and 1 + gap or 0)
+			for k = 1, shown do sum = sum + (r.high and r.high(r.items[k], k) or r.pictured and pictured or 1) end
 		end
 		return sum
 	end
@@ -775,9 +778,11 @@ local function layRuns(lines, runs)
 	end
 	for i, r in ipairs(runs) do
 		local shown = math.min(#r.items, most)
-		lines[#lines + 1] = { text = r.label, kind = "head", cols = i == 1 and lines.cols ~= nil or nil }
+		lines[#lines + 1] = { text = r.label, value = r.value, kind = "head", cols = i == 1 and lines.cols ~= nil or nil }
 		if #r.items == 0 then none(lines) end
-		for k = 1, shown do lines[#lines + 1] = r.line(r.items[k]) end
+		for k = 1, shown do
+			for _, l in ipairs({ r.line(r.items[k], k) }) do lines[#lines + 1] = l end
+		end
 		if shown < #r.items then lines[#lines + 1] = { text = ("%d more"):format(#r.items - shown), kind = "dim" } end
 		if r.total then lines[#lines + 1] = r.total end
 	end
@@ -923,44 +928,40 @@ function behind.yours(lines)
 			p.units = p.units + a.units
 		end
 	end
-	-- what the panel has room for, in the table's rows: the label and its titles, the total and a
-	-- line for what is left out, the sold run; a header after the first costs its room too
-	local fits, gap = tool:TableFit()
-	local room, up, left = fits - 4 - (#sold > 0 and 2 * #sold + (#sold > 1 and 2 or 1) + gap * #sold or 0), 0, 0
-	local used = 1
-	lines[#lines + 1] = { text = "UP", kind = "head", cols = true }
-	if #items == 0 then none(lines) end
-	local headers = 0
+	local up, coming = 0, 0
 	for _, of in ipairs(items) do
 		table.sort(of, function(a, b) return a.each < b.each end)
-		local shown = used + 1 + #of + gap <= room
-		local sum = 0
-		for _, p in ipairs(of) do sum = sum + p.each * p.units end
-		up = up + sum
-		if shown then
-			headers = headers + 1
-			used = used + 1 + #of + (headers > 1 and gap or 0)
-			lines[#lines + 1] = { text = itemName(of.id), icon = C_Item.GetItemIconByID(of.id),
-				value = #of > 1 and money(sum) or nil, rule = headers > 1, band = false }
+		of.sum = 0
+		for _, p in ipairs(of) do of.sum = of.sum + p.each * p.units end
+		up = up + of.sum
+	end
+	for _, a in ipairs(sold) do coming = coming + pays(a) end
+	-- the panel's one part (layRuns): an item's lines are its header (a picture) and its rows, a
+	-- header after the first on its rule
+	local _, gap, pictured = tool:TableFit()
+	local runs = { { label = "UP", items = items,
+		high = function(of, k) return pictured + #of + (k > 1 and gap or 0) end,
+		line = function(of, k)
+			local out = { { text = itemName(of.id), icon = C_Item.GetItemIconByID(of.id),
+				value = #of > 1 and money(of.sum) or nil, rule = k > 1, band = false } }
 			for i, p in ipairs(of) do
 				local before = ahead(of.id, p.each)
-				lines[#lines + 1] = { text = "", band = i % 2 == 1,
+				out[#out + 1] = { text = "", band = i % 2 == 1,
 					cells = { WC.Style.Count(p.units), before == 0 and { "first", FIRST } or WC.Style.Count(before), money(p.each), money(p.each * p.units) } }
 			end
-		else
-			left = left + #of
-		end
+			return unpack(out)
+		end,
+		total = #items > 0 and { text = "Total", value = money(up), kind = "title" } or nil } }
+	if #sold > 0 then
+		runs[2] = { label = "SOLD", value = "pays", items = sold,
+			high = function(_, k) return pictured + 1 + (k > 1 and gap or 0) end,
+			line = function(a, k)
+				return { text = itemName(a.id), icon = C_Item.GetItemIconByID(a.id), rule = k > 1, band = false },
+					{ text = "", band = true, cells = { WC.Style.Count(a.units), nil, nil, money(pays(a)) } }
+			end,
+			total = #sold > 1 and { text = "Total", value = money(coming), kind = "title" } or nil }
 	end
-	if left > 0 then lines[#lines + 1] = { text = ("%d more"):format(left), kind = "dim", band = false } end
-	if #items > 0 then lines[#lines + 1] = { text = "Total", value = money(up), kind = "title" } end
-	local coming = 0
-	for i, a in ipairs(sold) do
-		if i == 1 then lines[#lines + 1] = { text = "SOLD", value = "pays", kind = "head" } end
-		coming = coming + pays(a)
-		lines[#lines + 1] = { text = itemName(a.id), icon = C_Item.GetItemIconByID(a.id), rule = i > 1, band = false }
-		lines[#lines + 1] = { text = "", band = true, cells = { WC.Style.Count(a.units), nil, nil, money(pays(a)) } }
-	end
-	if #sold > 1 then lines[#lines + 1] = { text = "Total", value = money(coming), kind = "title" } end
+	layRuns(lines, runs)
 end
 function behind.bids(lines)
 	-- one column, the bid (an auction is one of its item)
