@@ -348,7 +348,7 @@ function handlers.log(inbox)
 	local who = inbox.who or "claude"
 	local lines = 0
 	-- every line names its conversation and its number (src/ledger.rs): one
-	-- already held, from a slot or the mailbox, is not applied again
+	-- already held acknowledges its text and job; Link receipts its live steps separately
 	local islot = inbox.slot or ""
 	if WC.Jobs and not WC.Jobs.Hold(islot, inbox.n) then return WC.Link.HELD end
 	-- An error about a clip that never ran (nothing heard, noise) is the

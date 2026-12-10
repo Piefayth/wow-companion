@@ -309,8 +309,9 @@ end
 -- <<< dev_load
 
 -- One message, as if it had come alone (from a write or the mailbox's lines).
--- A handler returning WC.Link.HELD (a line held already) ends it there: its
--- steps ran when it first came.
+-- Ledger lines acknowledge text. Only a live copy can spend the session's
+-- separate receipt for its action, identified by conversation and line number.
+local actions = {}
 local HELD = "held already"
 local function dispatch(inbox, label)
 	local handler = inbox.kind == "dev_load" and devLoad or handlers[inbox.kind or ""]
@@ -331,17 +332,20 @@ local function dispatch(inbox, label)
 	end
 	local ok, result = WC.Perf.Call("Link handle " .. tostring(inbox.kind), handler, inbox)
 	if not ok then report(label, "error: " .. tostring(result)) end
-	if result == HELD then
-		current = nil
-		return
-	end
-	if inbox.job or inbox.list then WC.Send("JOB_MESSAGE", inbox) end
+	if result ~= HELD and (inbox.job or inbox.list) then WC.Send("JOB_MESSAGE", inbox) end
 	-- A reply and the action it describes are one thought, so they ride in one
 	-- message: two sends would mean two bells and two seconds of waiting between
 	-- reading the answer and being offered the button.
 	local following = inbox.andThen
-	if following and handlers[following.kind or ""] then
-		local done, outcome = pcall(handlers[following.kind], following)
+	if following then
+		local slot = inbox.slot or ""
+		actions[slot] = actions[slot] or {}
+		if actions[slot][inbox.n] then
+			current = nil
+			return
+		end
+		actions[slot][inbox.n] = true
+		local done, outcome = pcall(handlers[following.kind or ""], following)
 		if not done then
 			report(label .. " follow-up", "error: " .. tostring(outcome))
 		end
