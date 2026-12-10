@@ -938,28 +938,7 @@ if WC.Pages and WC.Pages.Register then
 			local reads = mk and mk.history and mk.history(id, house) or {}
 			local m = mk and mk.item and mk.item(id, house)
 			local spanKey = (ctx and ctx.viewKey) or "7d"
-			local lines = {}
-			lines[#lines + 1] = { kind = "head", text = (m and m.house and (m.house .. " MARKET") or "MARKET"):upper(),
-				value = m and m.taken and S.Ago(m.taken) or nil }
-			if m and m.floor then lines[#lines + 1] = { text = "Floor", value = S.Money(m.floor) } end
-			if m and m.normal then lines[#lines + 1] = { text = "Usual", value = S.Money(m.normal) } end
-			if m and m.sold then lines[#lines + 1] = { text = "Median sold", value = S.Money(m.sold) } end
-			if m and m.listed and m.listed > 0 then
-				lines[#lines + 1] = { text = "Listed", value = ("%s (%d)"):format(S.Count(m.listed), m.auctions or 0) }
-			end
-			if m and m.perDay and m.perDay > 0 then
-				local rate = m.perDay >= 10 and S.Count(math.floor(m.perDay + 0.5)) or ("%.1f"):format(m.perDay)
-				lines[#lines + 1] = { text = "Sold / day", value = rate }
-			end
-			if m and m.ladder and #m.ladder > 0 then
-				lines[#lines + 1] = { kind = "head", text = "LADDER" }
-				local maxC = 1
-				for _, r in ipairs(m.ladder) do maxC = math.max(maxC, r.count) end
-				for i, r in ipairs(m.ladder) do
-					if i > 5 then break end
-					lines[#lines + 1] = { text = S.Money(r.each), count = S.Count(r.count), bar = r.count / maxC }
-				end
-			end
+			local lines = mk and mk.lines and mk.lines(id, house) or {}
 			local items = {
 				{ kind = "door", key = "chart:item:" .. id, label = "ITEM", name = WC.ItemName(id) or ("Item " .. id),
 					icon = R.ItemIcon(id), to = "item:" .. id },

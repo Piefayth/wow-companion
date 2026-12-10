@@ -179,6 +179,7 @@ local CAPS = {
 			end
 			return nil
 		end,
+		lines = function(id, house) return { { text = ("Market block for %d at %s"):format(id, house) } } end,
 		history = function()
 			return { { t = NOW - 86400, low = 1500, gone = 40 }, { t = NOW - 3600, low = 1464, gone = 60 } }
 		end,
@@ -647,15 +648,11 @@ assert(K.built.viewKey == 2 and K.ui.chart:IsShown(), "view with `to = chart:817
 pad.move(1, 0)
 assert(K.built.viewKey == 3 and K.built.hasLive == true)
 
--- a price is never alone: its house, its floor's depth and when it was read; the chart says what
--- left the house without calling it sold, and how many reads each weekday has
+-- a price is never alone: its house, its floor's depth and when it was read
 local priced = WC.LiveValue.Read({ kind = "price", id = 8170, house = "Horde" })
 assert(priced.label == "Rugged Leather" and priced.value == WC.Style.Money(1464) .. " · " .. WC.Style.Count(7368) .. " listed · Horde " .. WC.Style.Ago(NOW - 900), priced.value)
 local chartPage = WC.PanelBuild.Build({ sections = { { kind = "chart", item = 8170, house = "Horde" } } })
-local chartSays = {}
-for _, l in ipairs(chartPage.lines) do chartSays[l.text] = l.value or true end
-assert(chartSays["Left the house"] == WC.Style.Count(41719) .. " in 2 d" and chartSays["Sold, expired or cancelled"], "departures are not called sales")
-assert(chartSays["Reads by weekday"] == date("%a", time({ year = 2026, month = 11, day = 2, hour = 12 })) .. " 3 · " .. date("%a", time({ year = 2026, month = 11, day = 7, hour = 12 })) .. " 2", tostring(chartSays["Reads by weekday"]))
+assert(chartPage.lines[1].text == "Market block for 8170 at Horde", "the chart shows the market capability's own block")
 
 -- 4. Local Actions (protected tap vs hold macro, guide, pin, link, open_tab) 
 WC.Link.Run({

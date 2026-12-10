@@ -27,7 +27,7 @@ CLASS = {}
 C_Item = { GetItemInfoInstant = function(id) return id, nil, nil, nil, nil, CLASS[id] end }
 UnitFactionGroup = function() return "Horde" end
 providers = {}
-WC.Provide = function(cap, name, impl) providers[name] = impl end
+WC.Provide = function(cap, name, impl) providers[cap] = impl end
 """
 
 
@@ -46,7 +46,7 @@ def main():
     for f in ("Market.lua", "Price.lua"):
         lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", f), encoding="utf-8").read())
     g = lua.globals()
-    price = g.providers["Market"]
+    price, market = g.providers["price"], g.providers["market"]
     problems = []
     for run in range(runs):
         items, truth = {}, {}
@@ -109,6 +109,31 @@ def main():
     got = (price.auction(l77), price.kind(l77), price.auction(plain), price.kind(plain))
     if got != (500, "77:5", 300, "77"):
         problems.append("an item not yet cached: %s, wanted its version priced at once (500, 77:5, 300, 77)" % (got,))
+    # the market block: what left the house is never called sold, reads by weekday, a house unread says so
+    lua.execute("""
+        date, time = date or os.date, time or os.time
+        WC.Style = { Money = function(c) return c .. "c" end, Count = function(n) return tostring(n) end, Ago = function() return "1 h ago" end }
+        WC.Market.Home = function() return "Horde" end
+        WC.Market.Open = function() return nil end
+        WC.Market.Latest = function() return { taken = 1796900000, items = { [5] = '20,2000,2;10,1500,2' } } end
+        WC.Market.Evidence = function() return { normal = 120, sold = 110, gone = 30, perDay = 15, days = 2 } end
+        WC.Market.Series = function() return { { taken = 1796900000 }, { taken = 1796900000 + 86400 }, { taken = 1796900000 + 7 * 86400 } } end
+    """)
+    said = {}
+    for l in market.lines(5, "Horde").values():
+        said[l.text] = l.value if l.value is not None else True
+    wday = lambda t: lua.eval('function(t) return date("%a", t) end')(t)
+    want = {"HORDE MARKET": "1 h ago", "Floor": "100c", "Usual": "120c", "Listed": "30 (2)", "Left the house": "30 in 2 d",
+            "Left at (median)": "110c", "Sold, expired or cancelled": True}
+    for k, v in want.items():
+        if said.get(k) != v:
+            problems.append("market lines: %s is %s, wanted %s" % (k, said.get(k), v))
+    if said.get("Reads by weekday", "").count(" 2") != 1 or wday(1796900000) not in said.get("Reads by weekday", ""):
+        problems.append("market lines: reads by weekday %s" % said.get("Reads by weekday"))
+    lua.execute("WC.Market.Latest = function() return nil end")
+    unread = [l.text for l in market.lines(5, "Horde").values()]
+    if "No read of this house yet" not in unread:
+        problems.append("market lines: an unread house says %s" % unread)
     for p in problems[:30]:
         print("FAIL", p)
     print("%d runs, seed %d: %s" % (runs, seed, "%d problems" % len(problems) if problems else "ok"))

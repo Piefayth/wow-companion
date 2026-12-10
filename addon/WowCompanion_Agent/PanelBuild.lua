@@ -20,10 +20,6 @@ local function itemIcon(id)
 	return id and C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(id) or nil
 end
 
-local function formatRate(n)
-	return n >= 10 and S.Count(math.floor(n + 0.5)) or ("%.1f"):format(n)
-end
-
 -- Style.IconKind rule: one Style.List run never mixes rimmed art icons and bare glyphs.
 local function normalizeRunIcons(items, startIdx)
 	local hasArt, hasGlyph = false, false
@@ -329,34 +325,7 @@ local function addChart(out, sec)
 	out.chart = { reads = reads, line = refLine, span = span, words = "none" }
 	if not out.title then out.title = WC.ItemName(itemID) or ("Item " .. itemID) end
 	out.address = out.address or (sec.house and ("chart:" .. itemID .. ":" .. sec.house) or ("chart:" .. itemID))
-	out.lines[#out.lines + 1] = { kind = "head", text = (m and m.house and (m.house .. " MARKET") or "MARKET"):upper(),
-		value = m and m.taken and S.Ago(m.taken) or nil }
-	if m and m.floor then out.lines[#out.lines + 1] = { text = "Floor", value = S.Money(m.floor) } end
-	if m and m.normal then out.lines[#out.lines + 1] = { text = "Usual", value = S.Money(m.normal) } end
-	if m and m.listed and m.listed > 0 then out.lines[#out.lines + 1] = { text = "Listed", value = ("%s (%d)"):format(S.Count(m.listed), m.auctions or 0) } end
-	-- what left the house was sold, expired or cancelled: the reads never tell which
-	if m and m.gone and m.gone > 0 then
-		out.lines[#out.lines + 1] = { text = "Left the house", value = ("%s in %d d"):format(S.Count(m.gone), math.floor((m.days or 0) + 0.5)) }
-		if m.sold then out.lines[#out.lines + 1] = { text = "Left at (median)", value = S.Money(m.sold) } end
-		out.lines[#out.lines + 1] = { text = "Sold, expired or cancelled", kind = "dim" }
-	end
-	if m and m.seen and m.seen > 0 then
-		local days = {}
-		for d = 1, 7 do
-			local n = m.weekdays[d]
-			if n > 0 then days[#days + 1] = date("%a", time({ year = 2026, month = 11, day = d, hour = 12 })) .. " " .. n end
-		end
-		out.lines[#out.lines + 1] = { text = "Reads by weekday", value = table.concat(days, " · ") }
-	end
-	if m and m.ladder and #m.ladder > 0 then
-		out.lines[#out.lines + 1] = { kind = "head", text = "LADDER" }
-		local maxC = 1
-		for _, r in ipairs(m.ladder) do maxC = math.max(maxC, r.count) end
-		for i, r in ipairs(m.ladder) do
-			if i > 5 then break end
-			out.lines[#out.lines + 1] = { text = S.Money(r.each), count = S.Count(r.count), bar = r.count / maxC }
-		end
-	end
+	for _, l in ipairs(mk and mk.lines and mk.lines(itemID, sec.house) or {}) do out.lines[#out.lines + 1] = l end
 end
 
 -- Gear compared as the game compares it: each piece its own item tooltip (Style.ItemTip of its own

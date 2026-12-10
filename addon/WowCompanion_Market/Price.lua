@@ -13,7 +13,8 @@
 -- The market capability: item(item, house) -> { house, taken (its newest read), floor, ladder,
 -- listed (units) and auctions in that read; normal, sold (the median price of what left), gone (units
 -- that left: sold, expired or cancelled, never told apart here), perDay, days (WC.Market.Evidence);
--- seen (the reads that saw it) and weekdays (those reads by weekday, 1 Sunday) }, nil with no house.
+-- seen (the reads that saw it) and weekdays (those reads by weekday, 1 Sunday) }, nil with no house;
+-- lines(item, house) -> those facts as WC.Lines rows, the one block every page shows them by.
 local Mk = WC.Market
 -- one listing with its bonuses: count, buyout, band, bonuses ("" when none)
 local ROW = "([^,;]+),([^,;]+),[^,;]+,?([^;]*)"
@@ -85,7 +86,8 @@ local function ladderOf(latest, id, limit)
 	return out, totalUnits, totalAuctions
 end
 
-WC.Provide("market", "Market", {
+local provided
+provided = {
 	house = resolveHouse,
 	scanAge = function(houseName)
 		local h = resolveHouse(houseName)
@@ -123,6 +125,44 @@ WC.Provide("market", "Market", {
 			seen = seen, weekdays = weekdays,
 		}
 	end,
+	-- what the house says of an item, as WC.Lines rows: one block for every page that shows it (the
+	-- panel's chart and the Compendium's said "Sold / day" and "Left the house" of the same reads, round 22)
+	lines = function(item, houseName)
+		local S = WC.Style
+		local m = provided.item(item, houseName)
+		local out = { { kind = "head", text = (m and (m.house .. " MARKET") or "MARKET"):upper(), value = m and m.taken and S.Ago(m.taken) or nil } }
+		if not (m and m.taken) then
+			out[#out + 1] = { text = "No read of this house yet", kind = "dim" }
+			return out
+		end
+		out[#out + 1] = { text = "Floor", value = m.floor and S.Money(m.floor) or "None listed" }
+		if m.normal then out[#out + 1] = { text = "Usual", value = S.Money(m.normal) } end
+		if m.listed > 0 then out[#out + 1] = { text = "Listed", value = ("%s (%d)"):format(S.Count(m.listed), m.auctions) } end
+		-- what left the house was sold, expired or cancelled: the reads never tell which
+		if m.gone and m.gone > 0 then
+			out[#out + 1] = { text = "Left the house", value = ("%s in %d d"):format(S.Count(m.gone), math.floor(m.days + 0.5)) }
+			if m.sold then out[#out + 1] = { text = "Left at (median)", value = S.Money(m.sold) } end
+			out[#out + 1] = { text = "Sold, expired or cancelled", kind = "dim" }
+		end
+		if m.seen > 0 then
+			local days = {}
+			for d = 1, 7 do
+				-- a day of a week that began on a Sunday (2026-11-01), named by the game's own date
+				if m.weekdays[d] > 0 then days[#days + 1] = date("%a", time({ year = 2026, month = 11, day = d, hour = 12 })) .. " " .. m.weekdays[d] end
+			end
+			out[#out + 1] = { text = "Reads by weekday", value = table.concat(days, " · ") }
+		end
+		if #m.ladder > 0 then
+			out[#out + 1] = { kind = "head", text = "LADDER" }
+			local most = 1
+			for _, r in ipairs(m.ladder) do most = math.max(most, r.count) end
+			for i = 1, math.min(5, #m.ladder) do
+				local r = m.ladder[i]
+				out[#out + 1] = { text = S.Money(r.each), count = S.Count(r.count), bar = r.count / most }
+			end
+		end
+		return out
+	end,
 	history = function(item, houseName)
 		local id = idOf(item)
 		local h = resolveHouse(houseName)
@@ -140,7 +180,8 @@ WC.Provide("market", "Market", {
 		if not (id and latest) then return {} end
 		return (ladderOf(latest, id, limit or 8))
 	end,
-}, { rank = 10 })
+}
+WC.Provide("market", "Market", provided, { rank = 10 })
 
 WC.Provide("price", "Market", {
 	auction = function(item)
