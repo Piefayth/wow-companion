@@ -66,6 +66,15 @@ end
 function WC.Companion.ShowTab(name)
 	if K.showTab and not InCombatLockdown() then return K.showTab(name) end
 end
+if WC.Pages and WC.Pages.SetShowTab then
+	WC.Pages.SetShowTab(function(name)
+		if K.showTab and not InCombatLockdown() then
+			K.showTab(name)
+			return true
+		end
+		return false
+	end)
+end
 -- Status, the settings page's last section: what is running and the problems, as facts
 -- read fresh while the page is shown (SettingsPage.lua), a short colour-blind-safe word
 -- for good or bad and grey detail (WC.Style.GOOD...). Added once a session: the settings page keeps

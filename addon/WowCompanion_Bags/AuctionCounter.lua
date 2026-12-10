@@ -1031,6 +1031,25 @@ if WC.Companion and WC.Companion.AddTab then
 				tool:Linked(came, X.BuyPlace(id))
 				WC.Companion.ShowTab("Counter")
 			end, open) -- an item's Buy page stands only at the house (its closed())
+			WC.Companion.Opens("counter", function(parsed, came)
+				local kind = type(parsed) == "table" and parsed.kind or parsed
+				local arg = type(parsed) == "table" and parsed.arg or nil
+				if kind == "posts" then tool:Linked(came, yours)
+				elseif kind == "bids" then tool:Linked(came, bidsPlace)
+				elseif kind == "sell" and not selling.closed() then
+					tool:Linked(came, selling)
+					if arg then tool.chosen = "sell:" .. tostring(arg); tool:Draw() end
+				elseif kind == "buy" and open() then
+					tool:Linked(came, tonumber(arg) and X.BuyPlace(tonumber(arg)) or X.front)
+				elseif kind == "inbox" and WC.MailPlaces and WC.MailPlaces.inbox then
+					tool:Linked(came, WC.MailPlaces.inbox)
+				elseif kind == "send" and WC.MailPlaces and WC.MailPlaces.send and not WC.MailPlaces.send.closed() then
+					tool:Linked(came, WC.MailPlaces.send)
+				else
+					tool:Home()
+				end
+				WC.Companion.ShowTab("Counter")
+			end)
 		end
 	end)
 end

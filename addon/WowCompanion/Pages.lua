@@ -26,6 +26,12 @@ local Pages = WC.Pages
 local K = WC.Kept("Core/Pages")
 K.providers = K.providers or {}
 
+function Pages.SetShowTab(fn) K.showTab = fn end
+function Pages.ShowTab(name)
+	if K.showTab then return K.showTab(name) end
+	return false
+end
+
 local COMPENDIUM_THINGS = {
 	item = true, npc = true, object = true, quest = true, recipe = true,
 	known = true, sell = true, drop = true, skin = true, craft = true,

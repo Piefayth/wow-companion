@@ -18,3 +18,4 @@ StandIn.lua
 AuctionHouse.lua
 MailPlaces.lua
 Mailbox.lua
+CounterPages.lua

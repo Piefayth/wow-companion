@@ -3098,24 +3098,37 @@ C.BookModes[#C.BookModes + 1] = { set = "market", filter = "every" }
 C.BookModes[#C.BookModes + 1] = { set = "haul", filter = "all" }
 C.BookModes[#C.BookModes + 1] = { set = "haul", filter = "ever" }
 C.BookModes[#C.BookModes + 1] = { home = true }
--- a tool's link to a thing's page (WC.Companion.Open("thing", key, from)): the Compendium's tab,
--- the stack Home, the tool's place, the thing; circle on the thing names the tool's place and goes
--- back to the tool's tab
-function C.OpenFrom(from, key)
+-- a tool's link to any Compendium place (WC.Companion.Open("thing"|"compendium"|"chart", arg, from)):
+-- the Compendium's tab, the stack Home, the tool's place (when from is given), the target place;
+-- circle on it names the tool's place and goes back to the tool's tab.
+function C.OpenPlace(from, place)
 	nav:Reset()
-	-- across: the trail is the tool's own (its words, the last the tool's place: M.name), then the thing
-	local path = {}
-	for i = 1, #from.trail - 1 do path[i] = from.trail[i] end
-	nav:Push(P.tool(from), { across = true, path = path })
-	nav:Push(P.thing(key))
+	if from and from.trail then
+		-- across: the trail is the tool's own (its words, the last the tool's place: M.name), then the place
+		local path = {}
+		for i = 1, #from.trail - 1 do path[i] = from.trail[i] end
+		nav:Push(P.tool(from), { across = true, path = path })
+	end
+	if place and place.kind ~= "home" then nav:Push(place) end
 	UI.restoreScroll = 0
 	local Comp = Src.Companion()
 	if Comp and Comp.ShowTab then Comp.ShowTab("Compendium") end
 	draw()
 end
+function C.OpenFrom(from, key)
+	C.OpenPlace(from, P.thing(key))
+end
 do
 	local Comp = Src.Companion()
-	if Comp and Comp.Opens then Comp.Opens("thing", function(key, from) C.OpenFrom(from, key) end) end
+	if Comp and Comp.Opens then
+		Comp.Opens("thing", function(key, from) C.OpenFrom(from, key) end)
+		Comp.Opens("compendium", function(place, from) C.OpenPlace(from, place) end)
+		Comp.Opens("chart", function(arg, from)
+			local id, house = arg, nil
+			if type(arg) == "table" then id, house = arg.item or arg.id, arg.house end
+			if tonumber(id) then C.OpenPlace(from, P.chart(tonumber(id), house)) end
+		end)
+	end
 end
 C.BookUI = UI
 function C.BookMode(i)

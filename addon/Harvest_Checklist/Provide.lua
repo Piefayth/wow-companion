@@ -475,3 +475,358 @@ WC.Provide("compendium", "Compendium", {
 	zone = function(mapID) return tonumber(mapID) and zoneSummary(tonumber(mapID)) or nil end,
 	zoneName = zoneName,
 }, { rank = 10 })
+
+-- Shared WC.Pages provider: renders Compendium's own BookModels places (things, zones, lists,
+-- Home, price charts) in the shared page language so the Chat side panel browses the exact same
+-- hyperlinked application pages as the Compendium tab.
+if WC.Pages and WC.Pages.Register then
+	local S = WC.Style
+	local LIST_TITLES = {
+		nearby = "Nearby", todo = "To do", zones = "Zones",
+		recipes = "Professions", market = "Market", haul = "Haul",
+	}
+	local CHART_SPANS = {
+		{ key = "24h", name = "24h", sec = 86400 },
+		{ key = "7d",  name = "7d",  sec = 7 * 86400 },
+		{ key = "30d", name = "30d", sec = 30 * 86400 },
+		{ key = "all", name = "All", sec = nil },
+	}
+	local function spanSecOf(key)
+		for _, sp in ipairs(CHART_SPANS) do if sp.key == key then return sp.sec end end
+		return 7 * 86400
+	end
+
+	local function aimSpot(spot)
+		if not (spot and spot.map and spot.x and spot.y) then return end
+		local nav = WC.Has("nav", "to") and WC.Use("nav")
+		if nav and nav.to then nav.to(spot.map, spot.x, spot.y, spot.name or "")
+		elseif WC.Aim and WC.Aim.To then WC.Aim.To(spot.map, spot.x, spot.y, spot.name or "") end
+	end
+
+	local function placeFromParsed(parsed)
+		local bs = C.BookState
+		local P = bs and bs.P
+		if not P then return nil end
+		if parsed.kind == "thing" then return P.thing(parsed.raw) end
+		if parsed.kind == "zone" then
+			local z = parsed.arg
+			local title = type(z) == "number" and (zoneName(z) or ("Zone " .. z)) or "Place not recorded"
+			return P.list("zone", z, title)
+		end
+		if parsed.kind == "home" then return P.home() end
+		if parsed.kind == "chart" then return P.chart(parsed.arg, parsed.sub) end
+		if parsed.kind == "list" then
+			local set, arg = parsed.sub, parsed.arg
+			if set == "haul" and arg then
+				local z = tonumber(arg)
+				return P.list("haulhere", z or arg, z and ((zoneName(z) or ("Zone " .. z)) .. ": your haul") or "Haul")
+			end
+			if set == "pick" then
+				local pk = bs.FX and bs.FX.pick and bs.FX.pick(arg)
+				return P.list("pick", arg, pk and pk.name or tostring(arg or "Pick"))
+			end
+			if set == "recipes" and arg then
+				local line = tonumber(arg)
+				return P.list("recipes", line or arg, (line and R.SkillLineName and R.SkillLineName(line)) or "Professions")
+			end
+			if set == "profession" and arg then
+				local line = tonumber(arg)
+				local name = line and R.SkillLineName and R.SkillLineName(line)
+				return P.list("profession", line or arg, name and (name .. " trainers") or "Trainers")
+			end
+			if set == "zonequests" and arg then
+				local z = tonumber(arg)
+				return P.list("zonequests", z or arg, z and ((zoneName(z) or ("Zone " .. z)) .. ": quests") or "Quests")
+			end
+			if set == "section" and arg then
+				local key, label = tostring(arg):match("^(.-)|(.*)$")
+				local title = (key and C.BookM and C.BookM.thingName(key) or "Section") .. (label and (": " .. label) or "")
+				return P.list("section", arg, title)
+			end
+			return P.list(set, arg, LIST_TITLES[set] or set)
+		end
+		return nil
+	end
+
+	local function spotFromBookRow(r)
+		if r.placed and r.map then
+			local m = C.Map(r.map)
+			if m then
+				local s = (r.placed.spots and r.placed.spots[1]) or B.Middle(r.placed)
+				if s then return { map = r.map, x = s.x / m.w * 100, y = s.y / m.h * 100, name = r.name } end
+			end
+		end
+		if r.e then
+			local sp = spotsOf(r.e)
+			if sp[1] then return { map = sp[1].map, x = sp[1].x, y = sp[1].y, name = r.name or nameOf(r.e) } end
+		end
+		return nil
+	end
+
+	-- Keep every Style.List run icon-homogeneous (art icons vs atlas glyphs never mixed in one run).
+	local function normalizeRuns(items)
+		local i = 1
+		while i <= #items do
+			local j = i + 1
+			while j <= #items and not items[j].label do j = j + 1 end
+			local hasArt, hasGlyph = false, false
+			for k = i, j - 1 do
+				local ik = S and S.IconKind and S.IconKind(items[k].icon, items[k].atlas)
+				if ik == "art" then hasArt = true elseif ik == "glyph" then hasGlyph = true end
+			end
+			if hasArt and hasGlyph then
+				for k = i, j - 1 do items[k].icon, items[k].atlas = nil, nil end
+			end
+			i = j
+		end
+	end
+
+	local function attachVisuals(page, parsed)
+		local kind, sub, arg = parsed.kind, parsed.sub, parsed.arg
+		local num = tonumber(arg)
+		if kind == "thing" and sub == "item" and num then
+			local link = R.ItemLink and R.ItemLink(num) or ("item:" .. num)
+			local tipLines = S and S.ItemTip and S.ItemTip(link)
+			if tipLines and #tipLines > 0 then page.tip = { link = link, lines = tipLines } end
+		elseif kind == "thing" and (sub == "npc" or sub == "object") and num then
+			local b = book()
+			local e = sub == "npc" and (b and b.npcs and b.npcs[num]) or (b and b.objects and b.objects[num])
+			if e then
+				local sp = spotsOf(e)
+				local first = sp[1]
+				if first then
+					local nm = nameOf(e)
+					page.placeSpot = { map = first.map, x = first.x, y = first.y, name = nm }
+					local marks = {}
+					local atlas = sub == "object" and "vignetteloot" or "Waypoint-MapPin-Untracked"
+					for i, s in ipairs(sp) do
+						if s.map == first.map and #marks < 20 then
+							marks[#marks + 1] = { x = s.x, y = s.y, atlas = atlas, lit = i == 1, label = nm, key = "spot:" .. i }
+						end
+					end
+					page.map = { map = first.map, marks = marks }
+				end
+			end
+		elseif kind == "thing" and sub == "quest" and num then
+			local q = questSummary(num)
+			local first = q and q.spots and q.spots[1]
+			if first then
+				page.placeSpot = { map = first.map, x = first.x, y = first.y, name = first.name }
+				local marks = {}
+				for i, sp in ipairs(q.spots) do
+					if sp.map == first.map then
+						marks[#marks + 1] = { x = sp.x, y = sp.y, atlas = sp.role == "Ends" and "questturnin" or "questnormal",
+							lit = i == 1, label = sp.name, key = "qspot:" .. i }
+					end
+				end
+				page.map = { map = first.map, marks = marks }
+			end
+		elseif kind == "zone" and num then
+			local z = zoneSummary(num)
+			page.map = { map = num, marks = {} }
+			if z then
+				page.lines[#page.lines + 1] = { kind = "head", text = "ZONE" }
+				if z.walked then
+					page.lines[#page.lines + 1] = { text = "Walked", value = ("%d%%"):format(math.floor(z.walked * 100 + 0.5)), progress = z.walked }
+				end
+				page.lines[#page.lines + 1] = { text = "Known", value = S.Count(z.known or 0) }
+				page.lines[#page.lines + 1] = { text = "Seen by you", value = S.Count(z.seen or 0) }
+			end
+		end
+	end
+
+	local function convertModel(model, parsed, place, ctx)
+		local M = C.BookM
+		local title = M and M.name and M.name(place) or parsed.raw
+		local page = {
+			address = parsed.raw,
+			title = title,
+			tab = "Compendium",
+			lines = {},
+			items = {},
+			hasLive = model.waiting == true,
+			waiting = model.waiting == true,
+		}
+		if model.chips and #model.chips > 1 then
+			page.views = model.chips
+			page.viewKey = model.chip or model.chips[1].key
+		end
+		attachVisuals(page, parsed)
+		local pendingLabel = nil
+		local filled = 0
+		local wantPart = ctx and ctx.part and ctx.part:lower() or nil
+		local curSection = nil
+		for i, r in ipairs(model.items or {}) do
+			if r.heading then
+				curSection = r.heading:lower()
+				if not wantPart or curSection:find(wantPart, 1, true) then
+					pendingLabel = r.heading:upper()
+				else
+					pendingLabel = nil
+				end
+			elseif not r.box and (not wantPart or not curSection or curSection:find(wantPart, 1, true)) then
+				if r.fill and filled < 40 then
+					filled = filled + 1
+					local fn = r.fill
+					r.fill = nil
+					pcall(fn, r)
+				end
+				if r.bars then
+					local labels = { "Night", "Morning", "Afternoon", "Evening" }
+					local parts = {}
+					for b = 1, 4 do
+						if (r.bars[b] or 0) > 0 then parts[#parts + 1] = ("%s %s"):format(labels[b], S.Count(r.bars[b])) end
+					end
+					if #parts > 0 then
+						if pendingLabel then page.lines[#page.lines + 1] = { kind = "head", text = pendingLabel }; pendingLabel = nil end
+						page.lines[#page.lines + 1] = { text = "By time of day", value = table.concat(parts, "  ") }
+					end
+				elseif r.note and r.note ~= "" then
+					if pendingLabel then page.lines[#page.lines + 1] = { kind = "head", text = pendingLabel }; pendingLabel = nil end
+					page.lines[#page.lines + 1] = { text = r.note, kind = "dim" }
+				elseif r.name and r.name ~= "" then
+					local right = r.right
+					if (not right or right == "") and r.cols and #r.cols > 0 then
+						right = table.concat(r.cols, "  ")
+					end
+					local toAddr = r.go and WC.Pages.FromPlace(r.go) or nil
+					local spot = spotFromBookRow(r)
+					local row = {
+						key = r.key or ("book:" .. i),
+						name = r.name,
+						detail = r.under,
+						right = right,
+						icon = r.atlas or r.icon,
+						atlas = r.atlas ~= nil and true or false,
+						mark = r.mark,
+						dim = r.dim,
+						spot = spot,
+					}
+					if toAddr then
+						row.kind = "door"
+						row.to = toAddr
+					elseif r.secure then
+						row.kind = "command"
+						row.press = { words = r.name, macro = r.secure }
+					elseif r.act then
+						row.kind = "command"
+						row.press = { words = r.actWords or r.name, fn = r.act }
+					end
+					if spot then
+						row.square = { words = "Guide me", fn = function() aimSpot(spot) end }
+						if not page.placeSpot then page.placeSpot = spot end
+					end
+					if pendingLabel then row.label, pendingLabel = pendingLabel, nil end
+					page.items[#page.items + 1] = row
+				end
+			end
+		end
+		normalizeRuns(page.items)
+		if model.waiting and C.BookWork then C.BookWork() end
+		return page
+	end
+
+	WC.Pages.Register("compendium", {
+		tab = "Compendium",
+		build = function(parsed, ctx)
+			local M = C.BookM
+			local place = placeFromParsed(parsed)
+			if not (M and M.of and place) then return nil end
+			local ent = { place = place, filter = ctx and ctx.viewKey or nil }
+			local model = M.of(ent)
+			if not model then return nil end
+			return convertModel(model, parsed, place, ctx)
+		end,
+		canTab = function()
+			local Comp = C.Sources.Companion()
+			return Comp ~= nil and (Comp.CanOpen and (Comp.CanOpen("compendium") or Comp.CanOpen("thing")) or Comp.ShowTab ~= nil)
+		end,
+		openTab = function(parsed, from)
+			local Comp = C.Sources.Companion()
+			if not Comp then return false end
+			local place = placeFromParsed(parsed)
+			if place and Comp.CanOpen and Comp.CanOpen("compendium", place) then
+				Comp.Open("compendium", place, from)
+				return true
+			end
+			if parsed.kind == "thing" and Comp.CanOpen and Comp.CanOpen("thing", parsed.raw) then
+				Comp.Open("thing", parsed.raw, from)
+				return true
+			end
+			if Comp.ShowTab then Comp.ShowTab("Compendium"); return true end
+			return false
+		end,
+	})
+
+	WC.Pages.Register("chart", {
+		tab = "Compendium",
+		build = function(parsed, ctx)
+			local id = parsed.arg
+			local house = parsed.sub
+			local mk = WC.Has("market", "item") and WC.Use("market")
+			local reads = mk and mk.history and mk.history(id, house) or {}
+			local m = mk and mk.item and mk.item(id, house)
+			local spanKey = (ctx and ctx.viewKey) or "7d"
+			local lines = {}
+			lines[#lines + 1] = { kind = "head", text = (m and m.house and (m.house .. " MARKET") or "MARKET"):upper(),
+				value = m and m.taken and S.Ago(m.taken) or nil }
+			if m and m.floor then lines[#lines + 1] = { text = "Floor", value = S.Money(m.floor) } end
+			if m and m.normal then lines[#lines + 1] = { text = "Usual", value = S.Money(m.normal) } end
+			if m and m.sold then lines[#lines + 1] = { text = "Median sold", value = S.Money(m.sold) } end
+			if m and m.listed and m.listed > 0 then
+				lines[#lines + 1] = { text = "Listed", value = ("%s (%d)"):format(S.Count(m.listed), m.auctions or 0) }
+			end
+			if m and m.perDay and m.perDay > 0 then
+				local rate = m.perDay >= 10 and S.Count(math.floor(m.perDay + 0.5)) or ("%.1f"):format(m.perDay)
+				lines[#lines + 1] = { text = "Sold / day", value = rate }
+			end
+			if m and m.ladder and #m.ladder > 0 then
+				lines[#lines + 1] = { kind = "head", text = "LADDER" }
+				local maxC = 1
+				for _, r in ipairs(m.ladder) do maxC = math.max(maxC, r.count) end
+				for i, r in ipairs(m.ladder) do
+					if i > 5 then break end
+					lines[#lines + 1] = { text = S.Money(r.each), count = S.Count(r.count), bar = r.count / maxC }
+				end
+			end
+			local items = {
+				{ kind = "door", key = "chart:item:" .. id, label = "ITEM", name = WC.ItemName(id) or ("Item " .. id),
+					icon = R.ItemIcon(id), to = "item:" .. id },
+			}
+			local Comp = C.Sources.Companion()
+			if Comp and Comp.CanOpen and Comp.CanOpen("buy", id) then
+				items[#items + 1] = { kind = "door", key = "chart:buy:" .. id, name = "View listings",
+					detail = "Counter", to = "counter:buy:" .. id }
+			end
+			return {
+				address = parsed.raw,
+				title = (WC.ItemName(id) or ("Item " .. id)) .. " Prices",
+				tab = "Compendium",
+				views = CHART_SPANS,
+				viewKey = spanKey,
+				chart = { reads = reads, line = m and m.normal or nil, span = spanSecOf(spanKey), words = "none" },
+				lines = lines,
+				items = items,
+				hasLive = true,
+			}
+		end,
+		canTab = function()
+			local Comp = C.Sources.Companion()
+			return Comp ~= nil and (Comp.CanOpen and (Comp.CanOpen("chart") or Comp.CanOpen("thing")) or Comp.ShowTab ~= nil)
+		end,
+		openTab = function(parsed, from)
+			local Comp = C.Sources.Companion()
+			if not Comp then return false end
+			if Comp.CanOpen and Comp.CanOpen("chart", { item = parsed.arg, house = parsed.sub }) then
+				Comp.Open("chart", { item = parsed.arg, house = parsed.sub }, from)
+				return true
+			end
+			if Comp.CanOpen and Comp.CanOpen("thing", "item:" .. parsed.arg) then
+				Comp.Open("thing", "item:" .. parsed.arg, from)
+				return true
+			end
+			if Comp.ShowTab then Comp.ShowTab("Compendium"); return true end
+			return false
+		end,
+	})
+end

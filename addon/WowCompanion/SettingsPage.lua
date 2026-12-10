@@ -854,14 +854,11 @@ if WC.Pages and WC.Pages.Register then
 			end
 			return { address = "settings:" .. matched, title = matched, tab = "Settings", lines = lines, items = items, hasLive = hasLive }
 		end,
-		canTab = function() return WC.Companion and WC.Companion.ShowTab ~= nil end,
+		canTab = function() return true end,
 		openTab = function(parsed)
-			if WC.Companion and WC.Companion.ShowTab then
-				WC.Companion.ShowTab("Settings")
-				if parsed.arg then C_Timer.After(0, function() Page.ScrollTo(parsed.arg) end) end
-				return true
-			end
-			return false
+			if not WC.Pages.ShowTab("Settings") then Page.Toggle(true) end
+			if parsed.arg then C_Timer.After(0, function() Page.ScrollTo(parsed.arg) end) end
+			return true
 		end,
 	})
 end
