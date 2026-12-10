@@ -67,8 +67,9 @@ TILE_CELLS = 1024 // TILES
 SPACING = 5.0
 # rcbake.cpp walks a takeoff out up to WALK_OUT cells and starts it ceil(MAX_ERR) behind its edge
 WALK_OUT = 8
-# The border round a Recast tile holds the longest fall one of its edges starts: a fall follows ground steeper
-# than SLOPE at most DROP down, so at most DROP / tan(SLOPE) out, after its walk out.
+# The border round a Recast tile: a fall from one of its edges seen DROP / tan(SLOPE) out (a slide down ground steeper
+# than SLOPE, DROP down), after its walk out. A rasterized slide can go further (a cell of it may descend nothing): the
+# border is what such a fall from the tile's own edge sees.
 BORDER = math.ceil(DROP / math.tan(math.radians(SLOPE)) / CS) + WALK_OUT + math.ceil(MAX_ERR)
 PAD = math.ceil(BORDER / 8) + 1  # neighbours' quads fed: the border's, and the quad its edge falls in
 A_WATER, A_GROUND = 1, 2

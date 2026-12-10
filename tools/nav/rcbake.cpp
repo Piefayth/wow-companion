@@ -149,9 +149,6 @@ int main(int argc, char** argv) {
     // wall): erosion takes the body's radius less that half cell, in whole cells
     const int radiusV = (int)lroundf(p.radius / p.cs - 0.5f);
     const int dropV = (int)floorf(p.drop / p.ch);
-    // a fall goes on along ground steeper than SLOPE, at most DROP down: at most DROP / tan(SLOPE) out (a fall through
-    // the air goes less far: run speed over the time a DROP takes to fall)
-    const double fallCells = p.drop / tan(p.slope * 3.14159265358979323846 / 180) / p.cs;
     const float tileW = p.tileCells * p.cs;
     const int W = p.tileCells + 2 * p.border;
 
@@ -341,7 +338,6 @@ int main(int argc, char** argv) {
                             double tmx = nx != 0 ? ((stx > 0 ? cx + 1 - px : px - cx) / fabs(nx)) : 1e300;
                             double tmz = nz != 0 ? ((stz > 0 ? cz + 1 - pz : pz - cz) / fabs(nz)) : 1e300;
                             const double tdx = nx != 0 ? 1 / fabs(nx) : 1e300, tdz = nz != 0 ? 1 / fabs(nz) : 1e300;
-                            double tin = 0, tfall = 0;  // where along the ray the cell, and the fall, began (cells)
                             while (cx >= 0 && cz >= 0 && cx < W && cz < W) {
                                 const rcSpan* fl = nullptr;
                                 const int lim = cur + (falling ? 1 : climbV);
@@ -355,21 +351,21 @@ int main(int argc, char** argv) {
                                 if (!falling && fz >= cur - climbV) {
                                     if (fl->area == RC_NULL_AREA) {
                                         if (fz > cur + 1) break;
-                                        falling = true; take = cur; cur = fz; tfall = tin;
+                                        falling = true; take = cur; cur = fz;
                                     } else {
                                         cur = fz;
                                         if (++walked > radiusV + WALK_OUT) break;  // not a ledge here
                                     }
                                 } else {
-                                    if (!falling) { falling = true; take = cur; tfall = tin; }
-                                    if (take - fz > dropV || fz > cur + 1 || (tin - tfall) > fallCells) break;
+                                    if (!falling) { falling = true; take = cur; }
+                                    if (take - fz > dropV || fz > cur + 1) break;
                                     if (fl->area != RC_NULL_AREA) {
                                         if (take - fz >= 1) { landed = true; lx = cx; lz = cz; ly = fz; }
                                         stop = true;
                                     } else cur = fz;
                                 }
                                 if (stop) break;
-                                if (tmx < tmz) { tin = tmx; tmx += tdx; cx += stx; } else { tin = tmz; tmz += tdz; cz += stz; }
+                                if (tmx < tmz) { tmx += tdx; cx += stx; } else { tmz += tdz; cz += stz; }
                             }
                             if (!landed) continue;
                             Link L{pi, j, k, slots, ang, take, lx, lz, ly, (float)(sx - p.border), (float)(sz - p.border)};

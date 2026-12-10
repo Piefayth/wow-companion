@@ -256,7 +256,7 @@ local function decode(A)
 		A.oc = A.oo + 2 * total
 		A.occ = A.oc + 2 * np
 		A.od = A.occ + 4 * A.nc
-		if A.od + 8 * A.nd ~= #b then return nil end
+		if A.od + 10 * A.nd ~= #b then return nil end
 		A.stage, A.at, A.f, A.k, A.k0 = "polys", 1, 0, 0, 0
 		return true
 	end
@@ -328,9 +328,9 @@ local function decode(A)
 			if p > A.np then return nil end
 			local j = byte(b, o + 2 * nd + k) + 1
 			local slot = byte(b, o + 3 * nd + k)
-			local dx, dz = byte(b, o + 4 * nd + k), byte(b, o + 5 * nd + k)
-			if dx >= 128 then dx = dx - 256 end
-			if dz >= 128 then dz = dz - 256 end
+			local dx, dz = plane2(b, o + 4 * nd, nd, k), plane2(b, o + 6 * nd, nd, k)
+			if dx >= 32768 then dx = dx - 65536 end
+			if dz >= 32768 then dz = dz - 65536 end
 			local e, n = (p - 1) * NVP, pn[p]
 			if j > n then return nil end
 			local a, c = pv[e + j], pv[e + j % n + 1]
@@ -341,7 +341,7 @@ local function decode(A)
 			local lx, lz = floor(tx) + dx + 0.5, floor(tz) + dz + 0.5
 			A.tx[k], A.tz[k], A.lx[k], A.lz[k] = tx, tz, lx, lz
 			A.lk[k] = (A.ty - floor(lz / CELLS)) * 64 + A.txi - floor(lx / CELLS)
-			A.lq[k] = plane2(b, o + 6 * nd, nd, k) + 1
+			A.lq[k] = plane2(b, o + 8 * nd, nd, k) + 1
 			A.dj[k] = j
 			if not A.d0[p] then A.d0[p] = k end
 			A.d1[p] = k

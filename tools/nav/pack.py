@@ -27,7 +27,7 @@ vertex (its winding kept), polygons ordered by that vertex, then by their others
     drops     sorted by takeoff polygon, edge, slot: the takeoff polygon (nd x uint16 as planes, the difference from
               the drop before's), edge (uint8: from the polygon's vertex `edge` to the next), slot (uint8: the takeoff
               is the middle of piece `slot` of the edge cut into ceil(its length in cells * 2 / SPACING cells)
-              pieces of equal length), the landing cell's offset from the takeoff's cell (int8 along vx, then int8
+              pieces of equal length), the landing cell's offset from the takeoff's cell (int16 as planes along vx, then
               along vz; the cells floor() of the takeoff point), the landing's polygon in the ADT holding that cell
               (uint16 as planes). The landing point is the middle of that cell.
 Neighbours (an edge's two polygons sharing its vertices), the seams to the next ADTs (mesh.py's rule) and where a
@@ -99,8 +99,8 @@ def tile_bytes(v, P, water, base, drops, comps):
               planes(local, 2), planes(cu, 4)]
     if len(d):
         parts += [planes(np.diff(d[:, 0], prepend=0) & 0xFFFF, 2), d[:, 1].astype(np.uint8).tobytes(),
-                  d[:, 2].astype(np.uint8).tobytes(), (d[:, 3] & 0xFF).astype(np.uint8).tobytes(),
-                  (d[:, 4] & 0xFF).astype(np.uint8).tobytes(), planes(d[:, 5], 2)]
+                  d[:, 2].astype(np.uint8).tobytes(), planes(d[:, 3] & 0xFFFF, 2), planes(d[:, 4] & 0xFFFF, 2),
+                  planes(d[:, 5], 2)]
     return b"".join(parts)
 
 
@@ -145,8 +145,8 @@ def unpack_tile(b):
     drops = np.zeros((0, 6), np.int64)
     if nd:
         poly = np.cumsum(take(nd, 2)) & 0xFFFF
-        edge, slot, dx, dz = take(nd), take(nd), take(nd), take(nd)
-        dx, dz = np.where(dx >= 128, dx - 256, dx), np.where(dz >= 128, dz - 256, dz)
+        edge, slot, dx, dz = take(nd), take(nd), take(nd, 2), take(nd, 2)
+        dx, dz = np.where(dx >= 32768, dx - 65536, dx), np.where(dz >= 32768, dz - 65536, dz)
         drops = np.stack([poly, edge, slot, dx, dz, take(nd, 2)], 1)
     if at != len(b):
         raise ValueError("an ADT's bytes are not the shape its counts say")
@@ -183,8 +183,6 @@ def pack(M):
             lk = M.keys[int(li)]
             cx, cz = math.floor(lx) + (k[0] - lk[0]) * mesh.CELLS, math.floor(lz) + (k[1] - lk[1]) * mesh.CELLS
             dx, dz = cx - math.floor(tx), cz - math.floor(tz)
-            if not (-128 <= dx < 128 and -128 <= dz < 128):
-                raise ValueError("a drop lands further than an int8 of cells")
             rows.append((p, e, int(slot), dx, dz, int(renumber[lk][lpoly])))
         rows = np.array(sorted(rows), np.int64).reshape(-1, 6)
         out[k] = text(tile_bytes(v, P, A.area[po] == mesh.A_WATER, A.base, rows,
