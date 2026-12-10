@@ -203,6 +203,22 @@ local CAPS = {
 				return { kind = "npc", id = 15170, name = "Rutgar Glyphshaper", word = "NPC",
 					spots = { { map = 1451, x = 51.2, y = 38.9, zone = "Silithus" } } }
 			end
+			if kind == "npc" and id == 9033 then
+				return { kind = "npc", id = 9033, name = "General Angerforge", word = "Creature", atlas = "vignettekill",
+					unseen = true, kills = 0, corpses = 0, spots = {},
+					claimed = { kills = 4, windows = 4, place = "Blackrock Depths" } }
+			end
+			if kind == "npc" and id == 9019 then
+				return { kind = "npc", id = 9019, name = "Emperor Dagran Thaurissan", word = "Creature", atlas = "vignettekill",
+					unseen = true, kills = 0, corpses = 0, spots = {},
+					claimed = { kills = 2, windows = 2, place = "Blackrock Depths" } }
+			end
+			if kind == "npc" and id == 99999 then
+				return { kind = "npc", id = 99999, name = "Unseen Target", word = "Creature", spots = {} }
+			end
+			if kind == "encounter" and id == 236 then
+				return { kind = "encounter", id = 236, name = "General Angerforge", kills = 4, place = "Blackrock Depths" }
+			end
 			if kind == "quest" and id == 9002 then
 				return { kind = "quest", id = 9002, name = "Glyphs of Silithus",
 					spots = { { map = 1451, x = 51.2, y = 38.9, kind = "npc", id = 15170, name = "Rutgar Glyphshaper", role = "Starts" } } }
@@ -1059,6 +1075,105 @@ do
 	C_Item.GetItemInfo, C_Item.GetDetailedItemLevelInfo, C_Item.GetItemStats, C_Item.GetItemSetInfo = origGetInfo, origGetDetailed, origGetStats, origGetSetInfo
 	C_TooltipInfo, Enum, WC.ItemAsk = origTipInfo, origEnum, origAsk
 	for k, v in pairs(origGlobals) do _G[k] = v end
+end
+
+-- 8. Per-item facts compare (items as column heads with icons, one fact per row) & real NPC compare cells
+do
+	-- Boss compare without rows: reads real kills, loot windows and place, and omits empty level column
+	local bossMetrics = WC.PanelBuild.Build({ sections = {
+		{ kind = "compare", label = "Bosses", items = { "npc:9033", "npc:9019" } },
+	} })
+	assert(bossMetrics.tableLines and #bossMetrics.tableLines == 1, "npc compare with real data must build a table")
+	local mt = bossMetrics.tableLines[1]
+	assert(#mt.cols == 3 and mt.cols[1].title == "Kills" and mt.cols[2].title == "Windows" and mt.cols[3].title == "Place",
+		"empty level column must be omitted, leaving Kills, Windows, Place")
+	assert(mt[2].text == "General Angerforge" and mt[2].cells[1] == "4" and mt[2].cells[2] == "4" and mt[2].cells[3] == "Blackrock Depths")
+	assert(mt[3].text == "Emperor Dagran Thaurissan" and mt[3].cells[1] == "2" and mt[3].cells[2] == "2" and mt[3].cells[3] == "Blackrock Depths")
+	assert(bossMetrics.items[1].label == "INSPECT" and bossMetrics.items[1].detail == "Blackrock Depths", "single heading and instance detail on boss inspect doors")
+
+	-- Open-world NPC compare keeps level, kills and place, omitting absent loot windows
+	local worldNpc = WC.PanelBuild.Build({ sections = {
+		{ kind = "compare", label = "Silithus", items = { "npc:11735", "npc:15170" } },
+	} })
+	local wt = worldNpc.tableLines[1]
+	assert(#wt.cols == 3 and wt.cols[1].title == "Lvl" and wt.cols[2].title == "Kills" and wt.cols[3].title == "Place")
+	assert(wt[2].cells[1] == "54–55" and wt[2].cells[2] == "12" and wt[2].cells[3] == "Silithus")
+	assert(wt[3].cells[1] == "—" and wt[3].cells[2] == "—" and wt[3].cells[3] == "Silithus")
+
+	-- All-empty metrics leave every column out (no empty table of dashes)
+	local emptyNpc = WC.PanelBuild.Build({ sections = {
+		{ kind = "compare", label = "Unknown", items = { "npc:99999" }, metrics = { "level", "distance" } },
+	} })
+	assert(not emptyNpc.tableLines and #emptyNpc.items == 1 and emptyNpc.items[1].label == "UNKNOWN",
+		"compare with zero populated columns must omit the empty table and keep inspect doors")
+
+	-- Per-item facts form: compared things' own names and icons as column heads, one fact per row
+	local bossFacts = WC.PanelBuild.Build({ sections = {
+		{
+			kind = "compare", label = "Hand of Justice", items = { "npc:9033", "npc:9019" },
+			metrics = { "level", "kills" },
+			rows = {
+				{ key = "Hand of Justice", values = { "0 / 4", "0 / 2" }, tone = "dim" },
+				{ key = "Notable drops", values = { "Force of Will", "Wristguards of Renown" } },
+			},
+		},
+	} })
+	local ft = bossFacts.tableLines[1]
+	assert(#ft.cols == 2 and ft.cols[1].title == "General Angerforge" and ft.cols[1].icon == "vignettekill" and ft.cols[1].atlas == true)
+	assert(ft.cols[2].title == "Emperor Dagran Thaurissan" and ft.cols[2].icon == "vignettekill" and ft.cols[2].atlas == true)
+	assert(#ft == 4, "head + Kills metric (empty level omitted) + 2 fact rows")
+	assert(ft[2].text == "Kills" and ft[2].cells[1] == "4" and ft[2].cells[2] == "2")
+	assert(ft[3].text == "Hand of Justice" and ft[3].kind == "dim" and ft[3].cells[1] == "0 / 4" and ft[3].cells[2] == "0 / 2")
+	assert(ft[4].text == "Notable drops" and ft[4].cells[1] == "Force of Will" and ft[4].cells[2] == "Wristguards of Renown")
+	assert(bossFacts.items[1].label == "INSPECT" and bossFacts.items[1].to == "npc:9033" and bossFacts.items[2].to == "npc:9019")
+
+	-- Item compare with rows uses item names and art icons as column heads
+	local itemFacts = WC.PanelBuild.Build({ sections = {
+		{ kind = "compare", label = "Mats", items = { "item:8170", "item:14047" }, rows = {
+			{ key = "Source", values = { "Skinning", "Humanoids" } },
+		} },
+	} })
+	local it = itemFacts.tableLines[1]
+	assert(it.cols[1].title == "Rugged Leather" and type(it.cols[1].icon) == "number" and not it.cols[1].atlas)
+	assert(it.cols[2].title == "Runecloth" and type(it.cols[2].icon) == "number" and not it.cols[2].atlas)
+
+	-- WC.Lines layout of per-item facts table: icons shown, zero parented frames while drawing, zero overlap when narrow
+	WRAPS = true
+	DRAWING = true
+	local view = WC.Lines(WINDOW)
+	local function drawnText(text)
+		for _, r in ipairs(REGIONS) do
+			if r.parent == WINDOW and r.kind == "FontString" and r.shown and r.text == text then return r end
+		end
+		error("missing drawn text: " .. tostring(text))
+	end
+	local function shownAtlasCount(atlas)
+		local n = 0
+		for _, r in ipairs(REGIONS) do
+			if r.parent == WINDOW and r.kind == "Texture" and r.shown and r.atlas == atlas then n = n + 1 end
+		end
+		return n
+	end
+	for _, width in ipairs({ 280, 680, 280 }) do
+		local bottom = view:Lay(ft, width, 0)
+		assert(shownAtlasCount("vignettekill") == 2, "both boss column heads must draw their atlas icon")
+		local h1, h2 = drawnText("General Angerforge"), drawnText("Emperor Dagran Thaurissan")
+		local r1k, r1v1 = drawnText("Kills"), drawnText("4")
+		local r2k, r3k, r3v2 = drawnText("Hand of Justice"), drawnText("Notable drops"), drawnText("Wristguards of Renown")
+		-- Column 1 starts to the right of the left key column (no horizontal collision)
+		assert(h1.points[1][4] > r1k.points[1][4] + r1k:GetWidth(), "column 1 must clear left label column")
+		-- Wrapped column heads clear row 1
+		local headBottom = math.min(h1.points[1][5] - h1:GetStringHeight(), h2.points[1][5] - h2:GetStringHeight())
+		assert(r1k.points[1][5] <= headBottom and r1v1.points[1][5] <= headBottom, "row 1 must start below wrapped column heads")
+		-- Rows stack cleanly below wrapped cells and keys
+		assert(r2k.points[1][5] <= r1k.points[1][5] - r1k:GetStringHeight())
+		assert(r3k.points[1][5] <= r2k.points[1][5] - r2k:GetStringHeight())
+		assert(bottom <= r3v2.points[1][5] - r3v2:GetStringHeight(), "table bottom must clear tallest wrapped cell")
+	end
+	view:Hide()
+	assert(shownAtlasCount("vignettekill") == 0, "view:Hide must hide column head icons")
+	DRAWING = false
+	WRAPS = false
 end
 return "ok"
 """

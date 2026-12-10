@@ -151,11 +151,25 @@ local function addressDoor(addr, label, detail, keyPrefix)
 			elseif (parsed.sub == "npc" or parsed.sub == "object") and num then
 				local info = comp and comp.thing and comp.thing(parsed.sub, num)
 				name = name or (info and info.name) or (parsed.sub .. " " .. num)
-				atlas, icon = true, parsed.sub == "object" and "vignetteloot" or "Waypoint-MapPin-Untracked"
+				atlas, icon = true, (info and info.atlas) or (parsed.sub == "object" and "vignetteloot" or "vignettekill")
 				spot = info and info.spots and info.spots[1]
 				local yd = spot and yardsTo(spot.map, spot.x, spot.y)
 				right = yd and S.Yards(math.floor(yd + 0.5)) or ""
-				detail = detail or (spot and spotLabel(spot)) or nil
+				detail = detail or (spot and spotLabel(spot)) or (info and (info.place or (info.claimed and info.claimed.place))) or nil
+			elseif parsed.sub == "encounter" and num then
+				local info = comp and comp.thing and comp.thing("encounter", num)
+				name = name or (info and info.name) or ("Encounter " .. num)
+				atlas, icon = true, "vignettekill"
+				right = info and info.kills and info.kills > 0 and (S.Count(info.kills) .. " kills") or ""
+				detail = detail or (info and info.place) or nil
+			elseif parsed.sub == "instance" and num then
+				local info = comp and comp.thing and comp.thing("instance", num)
+				name = name or (info and info.name) or ("Instance " .. num)
+				atlas, icon = true, "poi-town"
+			elseif parsed.sub == "faction" and num then
+				local info = comp and comp.thing and comp.thing("faction", num)
+				name = name or (info and info.name) or ("Faction " .. num)
+				atlas, icon = true, "poi-town"
 			elseif parsed.sub == "quest" and num then
 				local lv = WC.LiveValue.Read({ kind = "quest", id = num, label = name })
 				name, right, atlas, icon = lv.label, lv.value, true, "questnormal"
@@ -511,76 +525,162 @@ local function addGearCompare(out, sec)
 	out.hasLive = true
 end
 
+local function toneKind(tone)
+	return tone == "good" and "good" or tone == "bad" and "bad" or tone == "gold" and "title" or tone == "dim" and "dim" or nil
+end
+
+local COMPARE_COL = {
+	price = "AH", vendor = "Vendor", bags = "Bags", level = "Lvl", ilvl = "iLvl",
+	kills = "Kills", windows = "Windows", place = "Place", distance = "Away",
+}
+local COMPARE_ROW = {
+	price = "AH", vendor = "Vendor", bags = "Bags", level = "Level", ilvl = "Item level",
+	kills = "Kills", windows = "Loot windows", place = "Place", distance = "Distance",
+}
+
+local function compareData(rawAddr, idx, comp, mk)
+	local door = addressDoor(rawAddr, nil, nil, "cmp:" .. idx .. ":")
+	local addr = door.to or rawAddr
+	local p = WC.Pages and WC.Pages.Parse and WC.Pages.Parse(addr)
+	local metrics = {}
+	if p and (p.domain == "equip" or (p.domain == "compendium" and p.kind == "thing" and p.sub == "item")) then
+		local iid = p.itemID or tonumber(p.arg)
+		if p.domain == "equip" then iid = GetInventoryItemID and shown(GetInventoryItemID("player", p.arg)) end
+		if iid then
+			local m = mk and mk.item and mk.item(iid)
+			local level, vendor = nil, nil
+			if C_Item and C_Item.GetItemInfo then
+				local _, _, _, _, reqLevel, _, _, _, _, _, sellPrice = C_Item.GetItemInfo(addr)
+				level, vendor = shown(reqLevel), shown(sellPrice)
+			end
+			local ilvl = C_Item and C_Item.GetDetailedItemLevelInfo and shown(C_Item.GetDetailedItemLevelInfo(addr))
+			local held = WC.LiveValue and WC.LiveValue.Held and WC.LiveValue.Held(iid)
+			local bags = held and held.bags or nil
+			metrics.price = m and m.floor and S.Money(m.floor) or nil
+			metrics.vendor = (type(vendor) == "number" and vendor > 0) and S.Money(vendor) or nil
+			metrics.bags = bags ~= nil and S.Count(bags) or nil
+			metrics.ilvl = ilvl and tostring(ilvl) or nil
+			metrics.level = level and tostring(level) or nil
+		end
+	elseif p and p.domain == "compendium" and p.kind == "thing" and p.sub == "npc" and tonumber(p.arg) then
+		local info = comp and comp.thing and comp.thing("npc", tonumber(p.arg))
+		if info then
+			local lv = info.level or (info.claimed and info.claimed.level)
+			if lv and lv.lo then
+				local hi = lv.hi or lv.lo
+				metrics.level = lv.lo == hi and tostring(lv.lo) or ("%d–%d"):format(lv.lo, hi)
+			end
+			local kills = (info.kills and info.kills > 0 and info.kills)
+				or (info.claimed and info.claimed.kills and info.claimed.kills > 0 and info.claimed.kills) or nil
+			metrics.kills = kills and S.Count(kills) or nil
+			local wins = (info.corpses and info.corpses > 0 and info.corpses)
+				or (info.claimed and info.claimed.windows and info.claimed.windows > 0 and info.claimed.windows) or nil
+			metrics.windows = wins and S.Count(wins) or nil
+			local spot = info.spots and info.spots[1]
+			metrics.place = (spot and (spot.zone or (spot.map and comp.zoneName and comp.zoneName(spot.map))))
+				or info.place or (info.claimed and info.claimed.place) or nil
+			local yd = spot and yardsTo(spot.map, spot.x, spot.y)
+			metrics.distance = yd and S.Yards(math.floor(yd + 0.5)) or nil
+		end
+	elseif p and p.domain == "compendium" and p.kind == "thing" and p.sub == "encounter" and tonumber(p.arg) then
+		local info = comp and comp.thing and comp.thing("encounter", tonumber(p.arg))
+		if info then
+			metrics.kills = info.kills and info.kills > 0 and S.Count(info.kills) or nil
+			metrics.place = info.place or nil
+		end
+	end
+	return { door = door, name = door.name, icon = door.icon, atlas = door.atlas, metrics = metrics }
+end
+
+local function addCompareRowsTable(out, heading, items, rows, metrics)
+	local cols = {}
+	for i, it in ipairs(items) do
+		cols[i] = { title = it.name, icon = it.icon, atlas = it.atlas, align = "left" }
+	end
+	normalizeRunIcons(cols, 1)
+	local tbl = { cols = cols, striped = true, wrap = true }
+	tbl[#tbl + 1] = { kind = "head", text = heading, cols = true }
+	for _, met in ipairs(metrics or {}) do
+		local cells, any = {}, false
+		for i, it in ipairs(items) do
+			local v = it.metrics[met]
+			if v ~= nil then any = true end
+			cells[i] = v or "—"
+		end
+		if any then tbl[#tbl + 1] = { text = COMPARE_ROW[met] or met, cells = cells } end
+	end
+	for _, r in ipairs(rows) do
+		local cells = {}
+		for i = 1, #items do
+			local v = r.values and r.values[i]
+			cells[i] = (type(v) == "string" and v ~= "") and v or "—"
+		end
+		tbl[#tbl + 1] = { text = r.key or "", cells = cells, kind = toneKind(r.tone) }
+	end
+	out.tableLines = out.tableLines or {}
+	out.tableLines[#out.tableLines + 1] = tbl
+end
+
 local function addCompare(out, sec)
 	local targets = sec.items or {}
 	if #targets == 0 then return end
-	if isGear(sec) then return addGearCompare(out, sec) end
 	local mk = cap("market")
 	local comp = cap("compendium")
-	local firstParsed = WC.Pages and WC.Pages.Parse and WC.Pages.Parse(targets[1])
-	local isNpc = firstParsed and firstParsed.sub == "npc"
-	local metrics = sec.metrics
-	if not metrics or #metrics == 0 then
-		metrics = isNpc and { "level", "distance" } or { "price", "vendor", "bags" }
+	local hasRows = sec.rows and #sec.rows > 0
+	if isGear(sec) then
+		addGearCompare(out, sec)
+		if hasRows then
+			local items = {}
+			for idx, rawAddr in ipairs(targets) do items[idx] = compareData(rawAddr, idx, comp, mk) end
+			addCompareRowsTable(out, sec.label and "DETAILS" or "COMPARE", items, sec.rows, sec.metrics)
+		end
+		return
 	end
-	local colTitles = { price = "AH", vendor = "Vendor", bags = "Bags", level = "Lvl", ilvl = "iLvl", distance = "Away" }
-	local cols = {}
-	for _, m in ipairs(metrics) do cols[#cols + 1] = { title = colTitles[m] or m } end
-	out.tableLines = out.tableLines or {}
-	local tbl = { cols = cols, striped = true }
-	tbl[#tbl + 1] = { kind = "head", text = (sec.label or "COMPARE"):upper(), cols = true }
-
+	local items = {}
+	for idx, rawAddr in ipairs(targets) do items[idx] = compareData(rawAddr, idx, comp, mk) end
+	local addedTable = false
+	if hasRows then
+		addCompareRowsTable(out, (sec.label or "COMPARE"):upper(), items, sec.rows, sec.metrics)
+		addedTable = true
+	else
+		local firstParsed = WC.Pages and WC.Pages.Parse and WC.Pages.Parse(targets[1])
+		local isNpc = firstParsed and (firstParsed.sub == "npc" or firstParsed.sub == "encounter")
+		local metrics = sec.metrics
+		if not metrics or #metrics == 0 then
+			metrics = isNpc and { "level", "kills", "windows", "place" } or { "price", "vendor", "bags" }
+		end
+		local kept = {}
+		for _, met in ipairs(metrics) do
+			for _, it in ipairs(items) do
+				if it.metrics[met] ~= nil then
+					kept[#kept + 1] = met
+					break
+				end
+			end
+		end
+		if #kept > 0 then
+			local cols = {}
+			for _, met in ipairs(kept) do cols[#cols + 1] = { title = COMPARE_COL[met] or met } end
+			local tbl = { cols = cols, striped = true, wrap = true }
+			tbl[#tbl + 1] = { kind = "head", text = (sec.label or "COMPARE"):upper(), cols = true }
+			for _, it in ipairs(items) do
+				local cells = {}
+				for j, met in ipairs(kept) do cells[j] = it.metrics[met] or "—" end
+				tbl[#tbl + 1] = { text = it.name, icon = it.icon, atlas = it.atlas, cells = cells }
+			end
+			normalizeRunIcons(tbl, 2)
+			out.tableLines = out.tableLines or {}
+			out.tableLines[#out.tableLines + 1] = tbl
+			addedTable = true
+		end
+	end
 	local startIdx = #out.items + 1
-	local firstRow = true
-	for idx, rawAddr in ipairs(targets) do
-		local p = WC.Pages and WC.Pages.Parse and WC.Pages.Parse(rawAddr)
-		local name, icon
-		local cells = {}
-		local targetAddr = rawAddr
-		if p and (p.domain == "equip" or (p.domain == "compendium" and p.kind == "thing" and p.sub == "item")) then
-			local iid = p.itemID or tonumber(p.arg)
-			if p.domain == "equip" then iid = GetInventoryItemID and GetInventoryItemID("player", p.arg) end
-			if iid then targetAddr = p.link or ("item:" .. iid) end
-			name = iid and WC.ItemName(iid) or ("Slot " .. tostring(p.arg))
-			icon = iid and itemIcon(iid) or nil
-			local m = iid and mk and mk.item and mk.item(iid)
-			local vendor = iid and C_Item and C_Item.GetItemInfo and select(11, C_Item.GetItemInfo(targetAddr))
-			local ilvl = iid and C_Item and C_Item.GetDetailedItemLevelInfo and C_Item.GetDetailedItemLevelInfo(targetAddr)
-			local held = iid and WC.LiveValue and WC.LiveValue.Held and WC.LiveValue.Held(iid)
-			local bags = held and held.bags or nil
-			for j, met in ipairs(metrics) do
-				if met == "price" then cells[j] = m and m.floor and S.Money(m.floor) or "—"
-				elseif met == "vendor" then cells[j] = (vendor and vendor > 0) and S.Money(vendor) or "—"
-				elseif met == "bags" then cells[j] = bags and S.Count(bags) or "—"
-				elseif met == "ilvl" then cells[j] = ilvl and tostring(ilvl) or "—"
-				elseif met == "level" then
-					local level = iid and C_Item and C_Item.GetItemInfo and select(5, C_Item.GetItemInfo(targetAddr))
-					cells[j] = level and tostring(level) or "—"
-				else cells[j] = "—" end
-			end
-		elseif p and p.domain == "compendium" and p.kind == "thing" and p.sub == "npc" and tonumber(p.arg) then
-			local num = tonumber(p.arg)
-			local info = comp and comp.thing and comp.thing("npc", num)
-			name = info and info.name or ("NPC " .. num)
-			local spot = info and info.spots and info.spots[1]
-			local yd = spot and yardsTo(spot.map, spot.x, spot.y)
-			for j, met in ipairs(metrics) do
-				if met == "level" then
-					cells[j] = info and info.level and (info.level.lo == info.level.hi and tostring(info.level.lo) or ("%d–%d"):format(info.level.lo, info.level.hi)) or "—"
-				elseif met == "distance" then
-					cells[j] = yd and S.Yards(math.floor(yd + 0.5)) or "—"
-				else cells[j] = "—" end
-			end
-		end
-		if name then
-			tbl[#tbl + 1] = { text = name, icon = icon, cells = cells }
-		end
-		local row = addressDoor(targetAddr, name, nil, "cmp:" .. idx .. ":")
-		if firstRow then row.label, firstRow = sec.label or "INSPECT", false end
+	for i, it in ipairs(items) do
+		local row = it.door
+		if i == 1 then row.label = addedTable and "INSPECT" or (sec.label or "INSPECT"):upper() end
 		out.items[#out.items + 1] = row
 	end
 	normalizeRunIcons(out.items, startIdx)
-	out.tableLines[#out.tableLines + 1] = tbl
 	out.hasLive = true
 end
 
@@ -732,7 +832,7 @@ local function addLive(out, sec)
 			value = r.value or "",
 			icon = r.icon,
 			progress = r.progress,
-			kind = r.tone == "good" and "good" or r.tone == "bad" and "bad" or r.tone == "gold" and "title" or r.tone == "dim" and "dim" or nil,
+			kind = toneKind(r.tone),
 		}
 	end
 	out.hasLive = true
@@ -780,7 +880,7 @@ local function addFacts(out, sec)
 		out.lines[#out.lines + 1] = {
 			text = r.key or "",
 			value = r.value or "",
-			kind = r.tone == "good" and "good" or r.tone == "bad" and "bad" or r.tone == "gold" and "title" or r.tone == "dim" and "dim" or nil,
+			kind = toneKind(r.tone),
 		}
 	end
 end

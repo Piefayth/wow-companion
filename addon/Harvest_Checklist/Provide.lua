@@ -383,16 +383,60 @@ local function creatureSummary(id)
 		svcs[#svcs + 1] = (C.BookM and C.BookM.SERVICE and C.BookM.SERVICE[w]) or w
 	end
 	if B.Fact(e, "repair") or B.Claimed(e, "repair") then svcs[#svcs + 1] = "Repair" end
+	local c = e.claims
+	local dt = c and c.drops
+	local encounters, encKills, instPlace = {}, 0, nil
+	if C.Claims and C.Claims.BossEncounters then
+		for _, eid in ipairs(C.Claims.BossEncounters(id)) do
+			local enc = C.Claims.Encounter and C.Claims.Encounter(eid)
+			if enc then
+				local inst = enc.map and C.Claims.Instance and C.Claims.Instance(enc.map)
+				local pname = inst and inst.name or nil
+				if not instPlace and pname then instPlace = pname end
+				if (enc.kills or 0) > encKills then encKills = enc.kills end
+				encounters[#encounters + 1] = {
+					id = eid, name = enc.name or (C.Encounters or {})[eid] or ("Encounter " .. eid),
+					map = enc.map, instance = pname, kills = enc.kills, pulls = enc.pulls, runs = enc.runs,
+				}
+			end
+		end
+	end
+	local egWindows = 0
+	if C.Claims and C.Claims.LootOf then
+		for _, key in ipairs(C.Claims.LootOf("npc", id)) do
+			local l = C.Claims.Loot(key)
+			if l and not l.spell and (l.windows or 0) > 0 then egWindows = egWindows + l.windows end
+		end
+	end
+	local mapPlace = spots[1] and spots[1].zone
+	if not mapPlace then
+		for map in pairs(e.maps or {}) do
+			mapPlace = zoneName(map)
+			if mapPlace then break end
+		end
+	end
+	local claimedLevel = (c and c.lo and { lo = c.lo, hi = c.hi or c.lo })
+		or (dt and dt.lo and { lo = dt.lo, hi = dt.hi or dt.lo }) or nil
+	local claimedKills = (dt and (dt.kills or 0) > 0 and dt.kills) or (encKills > 0 and encKills) or nil
+	local claimedWindows = (egWindows > 0 and egWindows) or (dt and (dt.opened or 0) > 0 and dt.opened) or nil
+	local claimedPlace = instPlace or (e.unseen and mapPlace) or nil
+	local claimed = (claimedLevel or claimedKills or claimedWindows or claimedPlace) and {
+		level = claimedLevel, kills = claimedKills, windows = claimedWindows, place = claimedPlace,
+	} or nil
 	return {
 		kind = "npc", id = id, key = "npc:" .. id,
 		name = nameOf(e) or C.NpcLabel(id) or ("NPC " .. id),
 		title = C.NpcTitle and (C.NpcTitle(id) or (e.claims and e.claims.title)) or nil,
 		word = B.Word(e),
+		atlas = C.BookState and C.BookState.entryAtlas and C.BookState.entryAtlas(e) or nil,
 		unseen = e.unseen == true,
 		level = e.level,
 		class = e.class,
 		kills = e.kills or 0,
 		corpses = e.corpses or 0,
+		place = not e.unseen and mapPlace or nil,
+		claimed = claimed,
+		encounters = encounters,
 		services = svcs,
 		spots = spots,
 		wares = offers("vendor", C.Claims.Vendor(id), "vendors"),
@@ -559,6 +603,33 @@ local function factionSummary(factionId)
 		standing = st, quests = quests, creatures = creatures }
 end
 
+local function encounterSummary(id)
+	local enc = C.Claims and C.Claims.Encounter and C.Claims.Encounter(id)
+	local name = (enc and enc.name) or (C.Encounters or {})[id]
+	if not (enc or name) then return nil end
+	local inst = enc and enc.map and C.Claims.Instance and C.Claims.Instance(enc.map)
+	return {
+		kind = "encounter", id = id, key = "encounter:" .. id,
+		name = name or ("Encounter " .. id),
+		map = enc and enc.map or nil,
+		place = inst and inst.name or nil,
+		kills = enc and enc.kills or 0,
+		pulls = enc and enc.pulls or 0,
+		runs = enc and enc.runs or 0,
+		bosses = enc and enc.bosses or {},
+	}
+end
+
+local function instanceSummary(mapId)
+	local inst = C.Claims and C.Claims.Instance and C.Claims.Instance(mapId)
+	if not inst then return nil end
+	return {
+		kind = "instance", id = mapId, key = "instance:" .. mapId,
+		name = inst.name or ("Instance " .. mapId),
+		encounters = inst.encounters or {},
+	}
+end
+
 WC.Provide("compendium", "Compendium", {
 	map = thingMap,
 	thing = function(kind, id)
@@ -568,6 +639,8 @@ WC.Provide("compendium", "Compendium", {
 		if kind == "quest" and num then return questSummary(num) end
 		if kind == "zone" and num then return zoneSummary(num) end
 		if kind == "faction" and num then return factionSummary(num) end
+		if kind == "encounter" and num then return encounterSummary(num) end
+		if kind == "instance" and num then return instanceSummary(num) end
 		if kind == "item" and num then
 			local src = WC.Has("itemSource", "sources") and WC.Use("itemSource")
 			return {

@@ -247,7 +247,17 @@ mod tests {
                         "weights": { "label": "Bear tank", "source": "the player's profile",
                             "stats": [{ "stat": "RESISTANCE0_NAME", "weight": 0.1 }, { "stat": "ITEM_MOD_STAMINA_SHORT", "weight": 1.5 }] }
                     },
-                    { "kind": "compare", "items": [] }
+                    {
+                        "kind": "compare",
+                        "label": "Bosses",
+                        "items": ["npc:9033", "npc:9019"],
+                        "rows": [
+                            { "key": "Hand of Justice", "values": ["0 / 4", "0 / 2"], "tone": "dim" },
+                            { "key": "Wing", "values": ["West Garrison", "Imperial Seat"] }
+                        ]
+                    },
+                    { "kind": "compare", "items": [] },
+                    { "kind": "compare", "items": ["npc:9033"], "rows": [{ "key": "Empty", "values": [] }] }
                 ]
             }
         });
@@ -255,6 +265,8 @@ mod tests {
         assert!(lua.contains(r#"current = { "equip:3", "item:11973:0:0:0:0:0:-18:0" }"#), "{lua}");
         assert!(lua.contains(r#"items = { "item:252536", "item:19325" }"#), "{lua}");
         assert!(lua.contains(r#"weights = { label = "Bear tank", source = "the player's profile", stats = { { stat = "RESISTANCE0_NAME", weight = 0.1 }"#), "{lua}");
-        assert!(lua.contains("sections[2].items: expected at least one entry"), "{lua}");
+        assert!(lua.contains(r#"rows = { { key = "Hand of Justice", tone = "dim", values = { "0 / 4", "0 / 2" } }"#), "{lua}");
+        assert!(lua.contains("sections[3].items: expected at least one entry"), "{lua}");
+        assert!(lua.contains("sections[4].rows[1].values: expected at least one entry"), "{lua}");
     }
 }
