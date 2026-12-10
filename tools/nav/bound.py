@@ -15,12 +15,14 @@ boxes; from a drop group to its landing polygon the least distance between their
 way here no longer, so a distance here is a lower bound on the walk's yards, whatever the speeds (seconds at least
 yards over the faster speed).
 
-Landmarks (Goldberg & Harrelson's ALT, its "farthest" selection; their potentials stay feasible taken as max and min,
-their Lemma 2.1): K seam points, each the farthest by these distances from those chosen before, the first the farthest
-from the map's first seam point. Each seam point's and drop group's distance to each landmark is kept (yards, uint16;
-UNREACHED where it reaches none). Walk.lua works the goal's own distances out from the exits of its region (the
-compressed differential heuristic's bounds table, Goldenberg et al. 2011) and a point's estimate as the least, over the
-exits of its region, of the way to the exit plus the exit's (the portal heuristic, Goldenberg et al. 2010).
+Landmarks (Goldberg & Harrelson's ALT, SODA 2005, its "avoid" selection; their potentials stay feasible taken as max
+and min, their Lemma 2.1): K seam points of one strongly connected part, each chosen from a shortest-path tree by
+maximizing the accumulated ALT-gap subtree weight while avoiding subtrees that already hold a landmark. Both backward
+distances d(u, L) (for seam points and drop groups) and forward distances d(L, u) (for seam points and landing
+polygons) are kept (yards, uint16; UNREACHED where none). Walk.lua bounds the goal's distances to each landmark from
+its region's exits and from each landmark from its region's entries (the compressed differential heuristic's bounds
+table, Goldenberg et al. 2011), and a point's estimate as the least, over the exits of its region, of the way to the
+exit plus the exit's (the portal heuristic, Goldenberg et al. 2010).
 """
 import heapq
 import math
@@ -75,8 +77,10 @@ def crossings(lo, hi):
 
 
 class Bound:
-    """seams {(k, ax): [first point of each of seam()'s rows]}, ns; groups (D rows: takeoff ADT index, polygon, edge,
-    landing ADT index, polygon: old numbers), labels (nodes x K uint16: seam points then groups), K."""
+    """seams {(k, ax): [first point of each of seam()'s rows]}, ns, nl, nd; groups (D rows: takeoff ADT index,
+    polygon, edge, landing ADT index, polygon: old numbers), lpoly (global polygon of each landing node), lnode (landing
+    node index of each drop group), labels ((ns + nd) x K uint16: backward d(u, L) for seam points then drop groups),
+    flabels ((ns + nl) x K uint16: forward d(L, u) for seam points then landing polygons), K."""
 
 
 def graph(M, log=print):
@@ -163,7 +167,8 @@ def graph(M, log=print):
     G["into"] = csr(lnode, ns + nl + np.arange(nd), nl)
     pairs = np.bincount(ent_r, minlength=nreg) * np.bincount(ext_r, minlength=nreg)
     log("entry x exit pairs %d" % pairs.sum())
-    B.ns, B.nd = ns, nd
+    B.ns, B.nl, B.nd = ns, nl, nd
+    B.lpoly, B.lnode = lpoly, lnode
     return B, G
 
 
@@ -257,30 +262,165 @@ def distances(G, target, start=0, back=True):
     return d
 
 
+def _tree(G, root):
+    """Forward shortest-path tree from root on G: (distances uint16, parent node int64, -1 for root/unreached)."""
+    n = G["ns"] + G["nl"] + G["nd"]
+    INF = np.iinfo(np.int64).max
+    d = np.full(n, INF, np.int64)
+    par = np.full(n, -1, np.int64)
+    done = np.zeros(n, bool)
+    box, ns, nl, wD, dl = G["box"], G["ns"], G["nl"], G["wD"], G["dl"]
+    (fat, freg), (tat, tos) = G["entryreg"], G["exits"]
+    d[root] = 0
+    buckets, keys = {0: [np.array([root], np.int64)]}, [0]
+    while keys:
+        v = heapq.heappop(keys)
+        while buckets.get(v):
+            S = np.unique(np.concatenate(buckets.pop(v)))
+            S = S[(d[S] == v) & ~done[S]]
+            done[S] = True
+            if not len(S):
+                continue
+            cand_n, cand_d, cand_p = [], [], []
+            X = S[S < ns + nl]
+            if len(X):
+                xs = np.repeat(X, fat[X + 1] - fat[X])
+                rs = freg[gather(fat, X)]
+                xx = np.repeat(xs, tat[rs + 1] - tat[rs])
+                ee = tos[gather(tat, rs)]
+                live = ~done[ee]
+                xx, ee = xx[live], ee[live]
+                cand_n.append(ee)
+                cand_d.append(v + np.floor(boxdist(box[ee], box[xx]) * CS).astype(np.int64))
+                cand_p.append(xx)
+            Dg = S[S >= ns + nl]
+            if len(Dg):
+                cand_n.append(dl[Dg - ns - nl])
+                cand_d.append(v + wD[Dg - ns - nl])
+                cand_p.append(Dg)
+            if not cand_n:
+                continue
+            cn, cd, cp = np.concatenate(cand_n), np.concatenate(cand_d), np.concatenate(cand_p)
+            better = cd < d[cn]
+            cn, cd, cp = cn[better], cd[better], cp[better]
+            if not len(cn):
+                continue
+            o = np.lexsort((cd, cn))
+            cn, cd, cp = cn[o], cd[o], cp[o]
+            first = np.r_[True, cn[1:] != cn[:-1]]
+            cn, cd, cp = cn[first], cd[first], cp[first]
+            d[cn], par[cn] = cd, cp
+            for val in np.unique(cd).tolist():
+                if val not in buckets:
+                    buckets[val] = []
+                    heapq.heappush(keys, val)
+                buckets[val].append(cn[cd == val])
+    d[d == INF] = UNREACHED
+    return d.astype(np.uint16), par
+
+
 def labels(M, K, log=print):
-    """The Bound of M with K landmarks: B.labels (seam points, then drop groups: each one's distance to each landmark),
-    B.marks (the landmarks' seam points), B.wD (each drop group's arc to its landing polygon). The landmarks are seam
-    points of one strongly connected part (each reaches and is reached from every other), Goldberg & Harrelson's
-    farthest selection there: from the first seam point of the map's largest walk component, the seam point farthest
-    from it (by the lesser of the two ways' distances), then each the farthest from those chosen."""
+    """The Bound of M with K two-direction landmarks selected by Goldberg & Harrelson's avoid (SODA 2005):
+    B.labels ((ns + nd) x K: backward d(u, L) for seam points then drop groups), B.flabels ((ns + nl) x K: forward
+    d(L, u) for seam points then landing polygons), B.marks (the landmarks' seam points), B.wD (each drop group's arc
+    to its landing polygon)."""
     B, G = graph(M, log)
-    keep = np.r_[np.arange(B.ns), G["ns"] + G["nl"] + np.arange(B.nd)]
-    B.labels = np.full((len(keep), K), UNREACHED, np.uint16)
+    ns, nl, nd = B.ns, B.nl, B.nd
+    n_all = ns + nl + nd
+    keep_b = np.r_[np.arange(ns), ns + nl + np.arange(nd)]
+    keep_f = np.arange(ns + nl)
+    B.labels = np.full((len(keep_b), K), UNREACHED, np.uint16)
+    B.flabels = np.full((len(keep_f), K), UNREACHED, np.uint16)
     B.wD = G["wD"]
     B.marks = []
-    if not B.ns or not K:
+    if not ns or not K:
         return B
     big = np.argmax(np.bincount(M.comp))
-    cur = int(np.flatnonzero(M.comp[G["poly"]] == big)[0]) if (M.comp[G["poly"]] == big).any() else 0
-    near = None
-    for i in range(K + 1):
-        full = distances(G, cur)
-        to, fro = full[:B.ns], distances(G, cur, back=False)[:B.ns]
-        both = np.where((to < UNREACHED) & (fro < UNREACHED), np.minimum(to, fro), -1)
-        near = both if near is None else np.where((near >= 0) & (both >= 0), np.minimum(near, both), -1)
-        if i:
-            B.marks.append(cur)
-            B.labels[:, i - 1] = full[keep]
-            log("landmark %d: seam point %d, %d seam points reach it" % (i - 1, cur, (to < UNREACHED).sum()))
-        cur = int(np.argmax(near))
+    seed = int(np.flatnonzero(M.comp[G["poly"]] == big)[0]) if (M.comp[G["poly"]] == big).any() else 0
+    scc_mask = (distances(G, seed, back=True)[:ns] < UNREACHED) & (distances(G, seed, back=False)[:ns] < UNREACHED)
+    scc_nodes = np.flatnonzero(scc_mask)
+    if not len(scc_nodes):
+        return B
+    rng = np.random.default_rng(1)
+    backs, fwds = [], []
+    is_mark = np.zeros(n_all, bool)
+    for k in range(K):
+        r = int(rng.choice(scc_nodes))
+        dt, par = _tree(G, r)
+        reach = dt < UNREACHED
+        w = np.zeros(n_all, dtype=np.float64)
+        if k == 0:
+            w[reach] = dt[reach].astype(np.float64)
+        else:
+            h = np.zeros(n_all, dtype=np.float64)
+            for bi, fi in zip(backs, fwds):
+                if bi[r] < UNREACHED:
+                    vb = bi < UNREACHED
+                    h = np.maximum(h, np.where(vb, float(bi[r]) - bi.astype(np.float64), 0.0))
+                if fi[r] < UNREACHED:
+                    vf = fi < UNREACHED
+                    h = np.maximum(h, np.where(vf, fi.astype(np.float64) - float(fi[r]), 0.0))
+            w[reach] = np.maximum(0.0, dt[reach].astype(np.float64) - h[reach])
+        valid = (par >= 0) & reach
+        kp, kc = par[valid], np.flatnonzero(valid)
+        o = np.argsort(kp, kind="stable")
+        kp, kc = kp[o], kc[o]
+        cat = np.searchsorted(kp, np.arange(n_all + 1))
+        q = np.empty(int(reach.sum()), np.int64)
+        q[0] = r
+        head, tail = 0, 1
+        while head < tail:
+            u = q[head]
+            head += 1
+            c0, c1 = cat[u], cat[u + 1]
+            if c1 > c0:
+                q[tail:tail + (c1 - c0)] = kc[c0:c1]
+                tail += c1 - c0
+        size = w.copy()
+        has_m = is_mark.copy()
+        has_scc = np.zeros(n_all, bool)
+        has_scc[:ns] = scc_mask & ~is_mark[:ns]
+        for idx in range(tail - 1, -1, -1):
+            u = q[idx]
+            if has_m[u]:
+                size[u] = 0.0
+                has_scc[u] = False
+            p = par[u]
+            if p >= 0:
+                if has_m[u]:
+                    has_m[p] = True
+                else:
+                    size[p] += size[u]
+                if has_scc[u]:
+                    has_scc[p] = True
+        cand = np.flatnonzero(has_scc & (size > 0))
+        if not len(cand):
+            cand = np.flatnonzero(has_scc)
+        if not len(cand):
+            break
+        u = int(cand[np.argmax(size[cand])])
+        best = u if (u < ns and scc_mask[u] and not is_mark[u]) else -1
+        while True:
+            c0, c1 = cat[u], cat[u + 1]
+            if c0 == c1:
+                break
+            ch = kc[c0:c1]
+            ch = ch[has_scc[ch]]
+            if not len(ch):
+                break
+            u = int(ch[np.argmax(size[ch])])
+            if u < ns and scc_mask[u] and not is_mark[u]:
+                best = u
+        if best < 0:
+            break
+        B.marks.append(best)
+        is_mark[best] = True
+        b_arr = distances(G, best, back=True).astype(np.uint16)
+        f_arr = distances(G, best, back=False).astype(np.uint16)
+        backs.append(b_arr)
+        fwds.append(f_arr)
+        B.labels[:, k] = b_arr[keep_b]
+        B.flabels[:, k] = f_arr[keep_f]
+        log("landmark %d: seam point %d, %d reach it, %d reached" % (
+            k, best, int((b_arr[:ns] < UNREACHED).sum()), int((f_arr[:ns] < UNREACHED).sum())))
     return B

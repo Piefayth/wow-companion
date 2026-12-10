@@ -271,15 +271,15 @@ local function decode(A)
 		if A.stage ~= "src" then return true end
 		b = T.Game.Inflate(A.src)
 		A.src = nil
-		if not b or #b < 28 then return nil end
+		if not b or #b < 30 then return nil end
 		local nv, np = u16(b, 1), u16(b, 3)
-		local base = u32(b, 13)
+		local base = u32(b, 15)
 		if base >= 2147483648 then base = base - 4294967296 end
-		A.b, A.nv, A.np, A.nc, A.nj, A.ns, A.ng, A.base = b, nv, np, u16(b, 5), u16(b, 7), u16(b, 9), u16(b, 11), base
+		A.b, A.nv, A.np, A.nc, A.nj, A.ns, A.ng, A.ni, A.base = b, nv, np, u16(b, 5), u16(b, 7), u16(b, 9), u16(b, 11), u16(b, 13), base
 		-- the drops' three lists: landing in the takeoff's region, in another region of the ADT, in another ADT
-		A.nl = { u32(b, 17), u32(b, 21), u32(b, 25) }
+		A.nl = { u32(b, 19), u32(b, 23), u32(b, 27) }
 		A.nd = A.nl[1] + A.nl[2] + A.nl[3]
-		A.ov, A.ok = 28, 28 + 6 * nv
+		A.ov, A.ok = 30, 30 + 6 * nv
 		A.of = A.ok + np
 		A.oo = A.of + 2 * np
 		A.vx, A.vz, A.vh, A.pn, A.pw, A.pc, A.pv, A.out, A.tail = {}, {}, {}, {}, {}, {}, {}, {}, {}
@@ -415,8 +415,7 @@ local function decode(A)
 		-- pack their own) and its crossing points added to its region's exits
 		local ns, o = A.ns, A.os
 		if at == 1 then
-			A.seam, A.slab, A.groups, A.glab, A.exits, A.pts = {}, {}, {}, {}, {}, 0
-			for i = 1, A.K do A.slab[i], A.glab[i] = {}, {} end
+			A.seam, A.slab, A.sflab, A.groups, A.glab, A.gflab, A.ip, A.ilab, A.exits, A.pts = {}, {}, {}, {}, {}, {}, {}, {}, {}, 0
 		end
 		local exits, pts = A.exits, A.pts
 		stop = min(at + 3, ns)
@@ -463,7 +462,8 @@ local function decode(A)
 		if stop < ns then A.at = stop + 1 return true end
 		o = o + 9 * ns
 		A.olab = o
-		A.og = o + 2 * A.K * pts
+		A.osflab = o + 2 * A.K * pts
+		A.og = o + 4 * A.K * pts
 		A.stage, A.at, A.gpoly = "groups", 1, 0
 		return true
 	end
@@ -495,22 +495,54 @@ local function decode(A)
 		if stop < ng then A.at = stop + 1 return true end
 		o = o + 7 * ng
 		A.oglab = o
-		if o + 2 * A.K * ng ~= #b then return nil end
-		A.stage, A.at, A.v, A.gpoly = "labels", 1, 0, nil
+		A.ogflab = o + 2 * A.K * ng
+		A.oi = o + 4 * A.K * ng
+		if A.oi + 2 * (1 + A.K) * A.ni ~= #b then return nil end
+		A.stage, A.at, A.v, A.gpoly = "inlands", 1, 0, nil
+		return true
+	end
+	if A.stage == "inlands" then
+		-- incoming cross-ADT landing polygons, delta-coded into a dense 1-based array
+		local ni, o = A.ni, A.oi
+		stop = min(stop, ni)
+		local ip, v = A.ip, A.v
+		for i = at, stop do
+			v = (v + plane2(b, o, ni, i)) % 65536
+			local q = v + 1
+			if q > A.np then return nil end
+			ip[i] = q
+		end
+		A.v = v
+		if stop < ni then A.at = stop + 1 return true end
+		A.oilab = o + 2 * ni
+		A.stage, A.at, A.v = "labels", 1, 0
 		return true
 	end
 	if A.stage == "labels" then
-		-- the seam points' labels, then the groups': each landmark's run of differences, DECODE a slice, stored
-		-- landmark-major in contiguous 1-based arrays lab[i][1..n] (zero hash entries or stride-K rehashes)
-		local K, pts, ng = A.K, A.pts, A.ng
-		local total = K * (pts + ng)
+		-- seam points' backward/forward labels, drop groups' backward/forward labels, then incoming landings' forward
+		-- labels: each landmark's run of differences, DECODE a slice, stored landmark-major in dense 1-based arrays
+		local K, pts, ng, ni = A.K, A.pts, A.ng, A.ni
+		local nS, nG, nI = K * pts, K * ng, K * ni
+		local total = 2 * nS + 2 * nG + nI
 		stop = min(stop, total)
 		local v = A.v
 		for t = at, stop do
 			local lab, o, n, c = A.slab, A.olab, pts, t - 1
-			if c >= K * pts then lab, o, n, c = A.glab, A.oglab, ng, c - K * pts end
+			if c >= nS then
+				c = c - nS
+				if c < nS then lab, o, n = A.sflab, A.osflab, pts
+				else
+					c = c - nS
+					if c < nG then lab, o, n = A.glab, A.oglab, ng
+					else
+						c = c - nG
+						if c < nG then lab, o, n = A.gflab, A.ogflab, ng
+						else lab, o, n, c = A.ilab, A.oilab, ni, c - nG end
+					end
+				end
+			end
 			local i, m = floor(c / n) + 1, c % n + 1
-			if m == 1 then v = 0 end
+			if m == 1 then v = 0 lab[i] = {} end
 			v = (v + plane2(b, o + 2 * n * (i - 1), n, m)) % 65536
 			lab[i][m] = v
 		end
@@ -656,8 +688,42 @@ local function adt(inst, d, key, hold)
 end
 
 -- Point location -------------------------------------------------------------------------------------------------
--- Polygons are located by a direct zero-allocation scan (no locate grid built or stored on the ADT): most polygons
--- reject on their first edge check, and off-mesh lookups reject by vertex AABB before nearestOn.
+-- Walks and T.Approach locate by a direct zero-allocation scan (no locate grid built during search); T.Locate
+-- (called every frame by the arrow) builds a small dense 16 x 16 bucket index A.loc lazily on the ADT under the
+-- player when its previous-polygon cache misses, keeping per-frame locate O(1).
+local LSUB = 16
+local LSTEP = CELLS / LSUB -- 64 cells a locate bucket
+local function locGrid(A)
+	local g = A.loc
+	if g then return g end
+	g = {}
+	for i = 1, LSUB * LSUB do g[i] = false end
+	local np, pn, pv, vx, vz = A.np, A.pn, A.pv, A.vx, A.vz
+	for p = 1, np do
+		local e, n = (p - 1) * NVP, pn[p]
+		local v1 = pv[e + 1]
+		local x0, x1, z0, z1 = vx[v1], vx[v1], vz[v1], vz[v1]
+		for j = 2, n do
+			local v = pv[e + j]
+			local xv, zv = vx[v], vz[v]
+			if xv < x0 then x0 = xv elseif xv > x1 then x1 = xv end
+			if zv < z0 then z0 = zv elseif zv > z1 then z1 = zv end
+		end
+		local bx0, bx1 = max(0, floor(x0 / LSTEP)), min(LSUB - 1, floor(x1 / LSTEP))
+		local bz0, bz1 = max(0, floor(z0 / LSTEP)), min(LSUB - 1, floor(z1 / LSTEP))
+		for bx = bx0, bx1 do
+			local row = bx * LSUB + 1
+			for bz = bz0, bz1 do
+				local k = row + bz
+				local b = g[k]
+				if not b then b = {} g[k] = b end
+				b[#b + 1] = p
+			end
+		end
+	end
+	A.loc = g
+	return g
+end
 -- polygon p of A's vertices' least and greatest height (voxels)
 local function heights(A, p)
 	local e, n, pv, vh = (p - 1) * NVP, A.pn[p], A.pv, A.vh
@@ -699,9 +765,35 @@ local function holds(A, p, px, pz)
 	return true, h, lo, hi
 end
 -- the polygons of A holding point (px, pz; cells), into out (polygon, height, least, greatest four a polygon): how many
-local function holding(A, px, pz, out, pace)
-	local np, pn, pv, vx, vz = A.np, A.pn, A.pv, A.vx, A.vz
+local function holding(A, px, pz, out, pace, useLoc)
+	local pn, pv, vx, vz = A.pn, A.pv, A.vx, A.vz
 	local m = 0
+	if useLoc then
+		local g = locGrid(A)
+		local bx = max(0, min(LSUB - 1, floor(px / LSTEP)))
+		local bz = max(0, min(LSUB - 1, floor(pz / LSTEP)))
+		local list = g[bx * LSUB + bz + 1]
+		if not list then return 0 end
+		for i = 1, #list do
+			local p = list[i]
+			local e, n = (p - 1) * NVP, pn[p]
+			local inside = true
+			for j = 1, n do
+				local a, c = pv[e + j], pv[e + j % n + 1]
+				if (vx[c] - vx[a]) * (pz - vz[a]) - (vz[c] - vz[a]) * (px - vx[a]) > 0 then
+					inside = false
+					break
+				end
+			end
+			if inside then
+				local _, h, lo, hi = holds(A, p, px, pz)
+				out[m + 1], out[m + 2], out[m + 3], out[m + 4] = p, h, lo, hi
+				m = m + 4
+			end
+		end
+		return m / 4
+	end
+	local np = A.np
 	for p = 1, np do
 		if pace and p % 256 == 0 then pace() end
 		local e, n = (p - 1) * NVP, pn[p]
@@ -751,7 +843,7 @@ end
 -- the place a point stands on, from the ADTs given by get(key) -> A or not: the polygons it may be on, into out
 -- (polygon, its key, x, y four a place; x, y snapped to the polygon off it): how many, or nil, why. A place that
 -- names its polygon (a, p: ADT key and polygon, a point T.Approach found on it) stands on that one
-local function standing(get, x, y, z, out, a, p, pace)
+local function standing(get, x, y, z, out, a, p, pace, useLoc)
 	if a then
 		local A = get(a)
 		if not A then return nil, A == false and "nowhere" or "unread" end
@@ -765,7 +857,7 @@ local function standing(get, x, y, z, out, a, p, pace)
 	if not A then return nil, A == false and "nowhere" or "unread" end
 	local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
 	local cand = {}
-	local m = holding(A, px, pz, cand, pace)
+	local m = holding(A, px, pz, cand, pace, useLoc)
 	if m > 0 then
 		if z then
 			local p = byHeight(cand, m, z / CH)
@@ -791,10 +883,9 @@ local function standing(get, x, y, z, out, a, p, pace)
 				if B == nil then return nil, "unread" end
 			end
 			if B then
-				local np, pn, pv, vx, vz = B.np, B.pn, B.pv, B.vx, B.vz
+				local pn, pv, vx, vz = B.pn, B.pv, B.vx, B.vz
 				local qx0, qx1, qz0, qz1 = qx - r, qx + r, qz - r, qz + r
-				for q = 1, np do
-					if pace and q % 256 == 0 then pace() end
+				local function consider(q)
 					local e, n = (q - 1) * NVP, pn[q]
 					local v1 = pv[e + 1]
 					local x0, x1, z0, z1 = vx[v1], vx[v1], vz[v1], vz[v1]
@@ -815,6 +906,25 @@ local function standing(get, x, y, z, out, a, p, pace)
 						if dd <= r and okz and (not bd or dd < bd) then
 							best, bd = { q, B.key, B.x0 + sz * CS, B.y0 + sx * CS }, dd
 						end
+					end
+				end
+				if useLoc then
+					local g = locGrid(B)
+					local bx0, bx1 = max(0, floor(qx0 / LSTEP)), min(LSUB - 1, floor(qx1 / LSTEP))
+					local bz0, bz1 = max(0, floor(qz0 / LSTEP)), min(LSUB - 1, floor(qz1 / LSTEP))
+					for bx = bx0, bx1 do
+						local row = bx * LSUB + 1
+						for bz = bz0, bz1 do
+							local list = g[row + bz]
+							if list then
+								for i = 1, #list do consider(list[i]) end
+							end
+						end
+					end
+				else
+					for q = 1, B.np do
+						if pace and q % 256 == 0 then pace() end
+						consider(q)
 					end
 				end
 			end
@@ -852,7 +962,7 @@ function T.Locate(c, x, y, z, was)
 		end
 	end
 	local out = {}
-	local m, why = standing(get, x, y, z, out)
+	local m, why = standing(get, x, y, z, out, nil, nil, nil, true)
 	if not m then return nil, why end
 	if m > 1 then return nil, "floors" end
 	return { c = c, a = out[2], p = out[1], x = out[3], y = out[4] }
@@ -1266,16 +1376,24 @@ local function boxbox(a0, b0, a1, b1, x0, y0, x1, y1)
 	local dy = y0 > b1 and y0 - b1 or (b0 > y1 and b0 - y1 or 0)
 	return sqrt(dx * dx + dy * dy)
 end
--- the landmarks' bound from landmark-major labels lab[1..K][m]
-local function piLab(W, lab, m)
-	local v, cp = 0, W.cp
-	for i = 1, W.K do
+-- the two-direction ALT bound from landmark-major backward blab[1..K][m] (d(u, L)) and forward flab[1..K][m] (d(L, u))
+local function piLab(W, blab, flab, m)
+	local K, v, cp, cf = W.K, 0, W.cp, W.cf
+	for i = 1, K do
 		local c = cp[i]
 		if c then
-			local L = lab[i][m]
+			local L = blab[i][m]
 			if L == UNREACHED then return huge end
 			local d = L - c
 			if d > v then v = d end
+		end
+		local f = cf[i]
+		if f then
+			local L = flab[i][m]
+			if L ~= UNREACHED then
+				local d = f - L
+				if d > v then v = d end
+			end
 		end
 	end
 	return v
@@ -1295,9 +1413,6 @@ local function landBox(A, q)
 	return A.x0 + (z0 - LAND_REACH) * CS, A.y0 + (x0 - LAND_REACH) * CS, A.x0 + (z1 + LAND_REACH) * CS, A.y0 + (x1 + LAND_REACH) * CS
 end
 
-local sortVals
-local function cmpVal(a, b) return sortVals[a] < sortVals[b] end
-
 local hBox
 -- region r of A's exits with their own estimates, by estimate (x0, y0, x1, y1, estimate: five numbers an exit), once a walk
 local function valued(W, A, r)
@@ -1307,32 +1422,76 @@ local function valued(W, A, r)
 	if got then return got end
 	local list = A.exits[r] or NONE
 	local vals, idx = {}, {}
-	local nlist = #list
+	local nlist, ne = #list, 0
 	for i = 1, nlist, 6 do
 		local kind, ref = list[i + 4], list[i + 5]
 		local v
-		if kind == 1 then v = piLab(W, A.slab, ref + 1)
-		elseif kind == 2 then v = ref.w + piLab(W, A.glab, ref.lab + 1)
+		if kind == 1 then v = piLab(W, A.slab, A.sflab, ref + 1)
+		elseif kind == 2 then v = ref.w + piLab(W, A.glab, A.gflab, ref.lab + 1)
 		else
 			local x0, y0, x1, y1 = landBox(A, ref)
 			v = boxbox(list[i], list[i + 1], list[i + 2], list[i + 3], x0, y0, x1, y1) + hBox(W, A, reg(A, ref), x0, y0, x1, y1)
 		end
-		idx[#idx + 1] = i
-		vals[i] = v
-		if #idx % 64 == 0 then W.pace() end
+		ne = ne + 1
+		idx[ne], vals[ne] = ne, v
+		if ne % 32 == 0 then W.pace() end
 	end
-	sortVals = vals
-	table.sort(idx, cmpVal)
-	sortVals = nil
+	-- In-place heapsort on idx[1..ne] by vals[idx[k]] (O(n log n) worst-case, zero allocations, paced)
+	for i = floor(ne * 0.5), 1, -1 do
+		local k = i
+		local id = idx[k]
+		local vk = vals[id]
+		while true do
+			local c = k + k
+			if c > ne then break end
+			local cid = idx[c]
+			local vc = vals[cid]
+			if c < ne then
+				local c2id = idx[c + 1]
+				local vc2 = vals[c2id]
+				if vc2 > vc then c, cid, vc = c + 1, c2id, vc2 end
+			end
+			if vc <= vk then break end
+			idx[k] = cid
+			k = c
+		end
+		idx[k] = id
+		if i % 64 == 0 then W.pace() end
+	end
+	for n = ne, 2, -1 do
+		local id = idx[n]
+		local vk = vals[id]
+		idx[n] = idx[1]
+		local m = n - 1
+		local k = 1
+		while true do
+			local c = k + k
+			if c > m then break end
+			local cid = idx[c]
+			local vc = vals[cid]
+			if c < m then
+				local c2id = idx[c + 1]
+				local vc2 = vals[c2id]
+				if vc2 > vc then c, cid, vc = c + 1, c2id, vc2 end
+			end
+			if vc <= vk then break end
+			idx[k] = cid
+			k = c
+		end
+		idx[k] = id
+		if n % 64 == 0 then W.pace() end
+	end
 	local out = {}
 	local m = 0
-	for n = 1, #idx do
-		local i = idx[n]
-		local vi = vals[i]
+	for n = 1, ne do
+		local k = idx[n]
+		local vi = vals[k]
 		if vi < huge then
+			local i = (k - 1) * 6 + 1
 			out[m + 1], out[m + 2], out[m + 3], out[m + 4], out[m + 5] = list[i], list[i + 1], list[i + 2], list[i + 3], vi
 			m = m + 5
 		end
+		if n % 32 == 0 then W.pace() end
 	end
 	per[r] = out
 	W.pace()
@@ -1553,7 +1712,7 @@ local function expandPolygon(W, n, nb_n, no_n, A, p, self_edge)
 							if not h then
 								local hx, hy = gx - px, gy - py
 								h = sqrt(hx * hx + hy * hy)
-								local v = piLab(W, A.slab, s.lab + k + 1)
+								local v = piLab(W, A.slab, A.sflab, s.lab + k + 1)
 								if v > h then h = v end
 								PH[cb][co] = h
 							end
@@ -1694,12 +1853,15 @@ local function pulled(items, run, pace)
 	local pts = {}
 	local fixed = {}
 	for i, it in ipairs(items) do
-		if i % 64 == 0 then pace() end
 		if it[1] == "F" then
 			fixed[#fixed + 1] = { i, it[2], it[3], it[4], it[5], it[6] }
+			if #fixed % 8 == 0 then pace() end
 		elseif it[1] == "S" then
 			local l, r, t = it[2], it[3], it[6]
 			fixed[#fixed + 1] = { i, l[1] + (r[1] - l[1]) * t, l[2] + (r[2] - l[2]) * t, l[3] + (r[3] - l[3]) * t, false, it[4] }
+			if #fixed % 8 == 0 then pace() end
+		elseif i % 64 == 0 then
+			pace()
 		end
 	end
 	local f0 = fixed[1]
@@ -1713,13 +1875,15 @@ local function pulled(items, run, pace)
 		else
 			local corners = {}
 			funnel(a[2], a[3], b[2], b[3], items, a[1] + 1, b[1] - 1, corners, pace)
-			for _, c in ipairs(corners) do
+			for ci, c in ipairs(corners) do
 				if not ((c[1] == a[2] and c[2] == a[3]) or (c[1] == b[2] and c[2] == b[3])) then
 					pts[#pts + 1] = { x = c[1], y = c[2], z = c[3], speed = sp, item = a[1] + 0.5 }
 				end
+				if ci % 8 == 0 then pace() end
 			end
 			pts[#pts + 1] = { x = b[2], y = b[3], z = b[4], speed = sp, item = b[1] }
 		end
+		if k % 8 == 0 then pace() end
 	end
 	return pts
 end
@@ -1791,7 +1955,7 @@ local function straighten(W, chain, pace)
 				items[#items + 1] = { "F", W.to.x, W.to.y, nz, false, sp }
 			end
 		end
-		if idx % 16 == 0 then pace() end
+		if idx % 4 == 0 then pace() end
 	end
 	local pts
 	-- each round's way is kept only when no slower than the best before it (a slide is priced against corners the
@@ -1894,7 +2058,7 @@ local function stepWalk(W, J)
 	-- its region's exits of the way to the exit and the exit's (Goldenberg et al.'s bounds table), and of several
 	-- goals the most (a way to any of them is at least its distance to the landmark less theirs at most)
 	W.K, W.cp, W.gr, W.rx = d.marks or 0, {}, {}, {}
-	W.rb = {}
+	W.cf, W.rb = {}, {}
 	for gk, gp in pairs(goals) do
 		local key, p = floor(gk / 65536), gk % 65536
 		local r = reg(hold[inst * 4096 + key], p)
@@ -1937,19 +2101,111 @@ local function stepWalk(W, J)
 		end
 		return out
 	end
-	local most = {}
-	for i = 1, W.K do most[i] = 0 end
-	for key, byKey in pairs(W.gr) do
-		local A = hold[inst * 4096 + key]
-		for r, gps in pairs(byKey) do
-			for _, gp in ipairs(gps) do
-				local to = toMarks(A, r, gp[1], gp[2], gp[1], gp[2])
-				for i = 1, W.K do most[i] = max(most[i], to[i]) end
+	-- incoming cross-ADT landing polygons and intra-ADT inter-region drops on a goal ADT, indexed by landing region
+	local inCrossByA, inDropByA = {}, {}
+	local function ensureIn(A)
+		local ic = inCrossByA[A.id]
+		if ic then return ic, inDropByA[A.id] end
+		ic = {}
+		local idr = {}
+		for idx = 1, A.ni do
+			local rq = reg(A, A.ip[idx])
+			local list = ic[rq]
+			if not list then list = {} ic[rq] = list end
+			list[#list + 1] = idx
+			if idx % 64 == 0 then J.pace() end
+		end
+		local made = 0
+		for rsrc, list in pairs(A.exits) do
+			for m = 1, #list, 6 do
+				if list[m + 4] == 3 then
+					local q = list[m + 5]
+					local rq = reg(A, q)
+					local dl = idr[rq]
+					if not dl then dl = {} idr[rq] = dl end
+					dl[#dl + 1] = { list[m], list[m + 1], list[m + 2], list[m + 3], rsrc, q }
+					made = made + 1
+					if made % 8 == 0 then J.pace() end
+				elseif m % 384 == 1 then
+					J.pace()
+				end
 			end
 		end
+		inCrossByA[A.id], inDropByA[A.id] = ic, idr
+		return ic, idr
 	end
-	for i = 1, W.K do
-		if most[i] < huge then W.cp[i] = most[i] end
+	local fmemo = {}
+	-- lower bound on distance from each landmark to a box in region r of A, over all entries of r: its seam points,
+	-- incoming cross-ADT landing polygons, and incoming intra-ADT inter-region drops (acyclic region DAG, memoized)
+	local function fromMarks(A, r, x0, y0, x1, y1)
+		local out = {}
+		for i = 1, W.K do out[i] = huge end
+		local list = A.exits[r] or NONE
+		for m = 1, #list, 6 do
+			if list[m + 4] == 1 then
+				local ref = list[m + 5] + 1
+				local d = boxbox(x0, y0, x1, y1, list[m], list[m + 1], list[m + 2], list[m + 3])
+				for i = 1, W.K do
+					local L = A.sflab[i][ref]
+					if L ~= UNREACHED and d + L < out[i] then out[i] = d + L end
+				end
+			end
+			if m % 384 == 1 then J.pace() end
+		end
+		local ic, idr = ensureIn(A)
+		local cList = ic[r]
+		if cList then
+			for k = 1, #cList do
+				local idx = cList[k]
+				local q0, q1, q2, q3 = landBox(A, A.ip[idx])
+				local d = boxbox(x0, y0, x1, y1, q0, q1, q2, q3)
+				for i = 1, W.K do
+					local L = A.ilab[i][idx]
+					if L ~= UNREACHED and d + L < out[i] then out[i] = d + L end
+				end
+				if k % 64 == 0 then J.pace() end
+			end
+		end
+		local dList = idr[r]
+		if dList then
+			for k = 1, #dList do
+				local dr = dList[k]
+				local sub = fmemo[dr]
+				if not sub then
+					sub = fromMarks(A, dr[5], dr[1], dr[2], dr[3], dr[4])
+					fmemo[dr] = sub
+				end
+				local q0, q1, q2, q3 = landBox(A, dr[6])
+				local add = boxbox(dr[1], dr[2], dr[3], dr[4], q0, q1, q2, q3) + boxbox(q0, q1, q2, q3, x0, y0, x1, y1)
+				for i = 1, W.K do
+					local L = sub[i]
+					if L < huge and add + L < out[i] then out[i] = add + L end
+				end
+				if k % 64 == 0 then J.pace() end
+			end
+		end
+		return out
+	end
+	if W.K > 0 then
+		local most, least = {}, {}
+		for i = 1, W.K do most[i], least[i] = 0, huge end
+		for key, byKey in pairs(W.gr) do
+			local A = hold[inst * 4096 + key]
+			for r, gps in pairs(byKey) do
+				for _, gp in ipairs(gps) do
+					local to = toMarks(A, r, gp[1], gp[2], gp[1], gp[2])
+					local fr = fromMarks(A, r, gp[1], gp[2], gp[1], gp[2])
+					for i = 1, W.K do
+						if to[i] > most[i] then most[i] = to[i] end
+						if fr[i] < least[i] then least[i] = fr[i] end
+					end
+				end
+			end
+		end
+		for i = 1, W.K do
+			if most[i] < huge then W.cp[i] = most[i] end
+			if least[i] < huge then W.cf[i] = least[i] end
+		end
 	end
 	W.goal = pointByKey(W, 4 * KIND, W.to.x, W.to.y, W.to.z, GOAL)
 	local heap = W.heap
@@ -2041,6 +2297,7 @@ local function stepWalk(W, J)
 			elseif p.speed == W.swim and W.swim ~= W.run then q.swim = len end
 		end
 		path[i] = q
+		if i % 8 == 0 then J.pace() end
 	end
 	W.job.seconds, W.job.path = seconds, path
 	-- the corridor: the polygons crossed in order (cells: { key * 65536 + polygon, the item it is entered at }), the
@@ -2052,6 +2309,7 @@ local function stepWalk(W, J)
 			local n = chain[it.node]
 			cells[#cells + 1] = { getField(PA1, n) * 65536 + getField(PP1, n), i }
 		end
+		if i % 8 == 0 then J.pace() end
 	end
 	-- (corner: by stretch, its end's item, each point of the path in it by x and y to its index)
 	local cum, corner = { 0 }, {}
@@ -2061,6 +2319,7 @@ local function stepWalk(W, J)
 			local dx, dy = pt.x - pts[k - 1].x, pt.y - pts[k - 1].y
 			cum[k] = cum[k - 1] + sqrt(dx * dx + dy * dy)
 		end
+		if k % 64 == 0 then J.pace() end
 	end
 	local stretch
 	for k = #pts, 1, -1 do
@@ -2068,6 +2327,7 @@ local function stepWalk(W, J)
 		if pt.item == floor(pt.item) then stretch = {} corner[pt.item] = stretch end
 		stretch[pt.x] = stretch[pt.x] or {}
 		stretch[pt.x][pt.y] = k
+		if k % 8 == 0 then J.pace() end
 	end
 	W.job.corridor = { cells = cells, items = items, at = at, cum = cum, corner = corner, tails = {}, inst = inst,
 		run = W.run, swim = W.swim }
