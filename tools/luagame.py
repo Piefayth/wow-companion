@@ -377,6 +377,13 @@ def gate(lua):
         raise SystemExit("Engine.lua's gate block (between its markers) was not found")
     lua.execute(DEBUGSTACK)
     lua.execute("WC = WC or {} " + block.group(1))
+    combat_off = re.search(r"(?ms)^(\s*)function WC\.CombatOff\(.*?^\1end$", engine)
+    if not combat_off:
+        raise SystemExit("Engine.lua's WC.CombatOff was not found")
+    lua.execute(
+        "if not WC.InCombat then function WC.InCombat() return InCombatLockdown and InCombatLockdown() == true or false end end\n"
+        + combat_off.group(0)
+    )
 
 
 def focus_lua():

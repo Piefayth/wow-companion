@@ -51,6 +51,7 @@ CLIMB = math.floor(bake.STEP / CH)  # voxels: Recast keeps whole voxels
 WALK, DROP = 2, 1
 GRID = 32  # cells a side of a locate bucket: 32 x 32 buckets an ADT
 LAND_REACH = bake.MAX_ERR  # cells: a landing off every polygon joins the nearest within this (contour simplification)
+OFF = 3.0  # yards: Walk.lua's OFF, a place off the mesh joins its nearest polygon within this
 
 
 class Adt:
@@ -74,6 +75,7 @@ class Adt:
         self.links = sub["links"]
         self.m = len(self.poly)
         self._weld()
+        self._weld_tjunctions()
         if self.m:
             v = self.verts[np.maximum(self.poly, 0)]
             on = (self.poly >= 0)[:, :, None]
@@ -81,10 +83,31 @@ class Adt:
             self.hi = np.where(on, v, -(1 << 30)).max(1)
             self._buckets()
 
+    @classmethod
+    def from_unpacked(cls, tx, ty, u):
+        """Construct an Adt's geometry for standing() from pack.unpack_tile()'s dict."""
+        self = cls.__new__(cls)
+        self.tx, self.ty = tx, ty
+        cx, cy = geometry.corner(tx, ty)
+        self.x0, self.y0 = cx - geometry.TILE, cy - geometry.TILE
+        self.base = int(u["base"])
+        self.verts = u["verts"]
+        self.poly = u["poly"]
+        self.count = (self.poly >= 0).sum(1)
+        self.m = len(self.poly)
+        if self.m:
+            v = self.verts[np.maximum(self.poly, 0)]
+            on = (self.poly >= 0)[:, :, None]
+            self.lo = np.where(on, v, 1 << 30).min(1)
+            self.hi = np.where(on, v, -(1 << 30)).max(1)
+            self._buckets()
+        return self
+
     def _weld(self):
-        """Open edges joined where another polygon's open edge runs the same two columns the other way, their heights
-        within a climb at both ends, and each is the other's only such edge (a rule of the edges alone, which Walk.lua
-        finds the same)."""
+        """Open edges joined where another polygon's open edge runs the same two columns the other way,
+        their heights agree within a climb at one end and on average (Recast's getCornerHeight takes
+        max over 4 connected spans, so a connected ramp portal's corner can skew up to 2*CLIMB while
+        its other end agrees within CLIMB), and each is the other's only such edge."""
         V = self.verts
         groups = {}
         for i in range(self.m):
@@ -101,12 +124,204 @@ class Adt:
             only = {}
             for x, e in enumerate(edges):
                 for y, f in enumerate(edges):
-                    if f[2] == e[3] and f[3] == e[2] and abs(e[4] - f[5]) <= CLIMB and abs(e[5] - f[4]) <= CLIMB:
-                        only[x] = y if x not in only else None
+                    if f[2] == e[3] and f[3] == e[2]:
+                        d0, d1 = abs(e[4] - f[5]), abs(e[5] - f[4])
+                        if min(d0, d1) <= CLIMB and d0 + d1 <= 2 * CLIMB:
+                            only[x] = y if x not in only else None
             for x, y in only.items():
                 if y is not None and x < y and only.get(y) == x:
                     (i, j), (q, r) = edges[x][:2], edges[y][:2]
                     self.nei[i, j], self.nei[q, r] = q, i
+
+    def _weld_tjunctions(self):
+        """Close contour-simplification T-junctions: an open edge A->C facing a unique 2-edge open chain
+        C->B->A where B lies strictly between A and C within LAND_REACH (maxErr) cells and heights agree
+        within CLIMB. Inserts B into the polygon (splitting into two convex polygons if count == NVP or
+        needed for convexity) and welds both halves."""
+        V = self.verts
+        if not self.m:
+            return
+        out_by_start = {}
+        for i in range(self.m):
+            n = int(self.count[i])
+            for j in range(n):
+                if self.nei[i, j] >= 0:
+                    continue
+                va, vc = int(self.poly[i, j]), int(self.poly[i, (j + 1) % n])
+                a, c = V[va], V[vc]
+                ka, kc = (int(a[0]), int(a[2])), (int(c[0]), int(c[2]))
+                out_by_start.setdefault(ka, []).append((i, j, ka, kc, int(a[1]), int(c[1]), va, vc))
+
+        def is_convex(vs):
+            L = len(vs)
+            if L < 3 or L > NVP:
+                return False
+            pts = V[vs]
+            area2 = 0
+            for k in range(L):
+                a, b, c = pts[k], pts[(k + 1) % L], pts[(k + 2) % L]
+                if a[0] == b[0] and a[2] == b[2]:
+                    return False
+                cr = int(b[0] - a[0]) * int(c[2] - a[2]) - int(b[2] - a[2]) * int(c[0] - a[0])
+                if cr > 0:
+                    return False
+                area2 += int(a[0]) * int(b[2]) - int(a[2]) * int(b[0])
+            return area2 != 0
+
+        cands = []
+        used_edges = set()
+        for i in range(self.m):
+            n = int(self.count[i])
+            for j in range(n):
+                if self.nei[i, j] >= 0:
+                    continue
+                va, vc = int(self.poly[i, j]), int(self.poly[i, (j + 1) % n])
+                a, c = V[va], V[vc]
+                ka, kc = (int(a[0]), int(a[2])), (int(c[0]), int(c[2]))
+                ya, yc = int(a[1]), int(c[1])
+                dx, dz = kc[0] - ka[0], kc[1] - ka[1]
+                L2 = dx * dx + dz * dz
+                if L2 == 0:
+                    continue
+                L = math.sqrt(L2)
+                chains = []
+                for e1 in out_by_start.get(kc, ()):
+                    if e1[0] == i or abs(yc - e1[4]) > CLIMB:
+                        continue
+                    kb = e1[3]
+                    if kb == ka or kb == kc:
+                        continue
+                    for e2 in out_by_start.get(kb, ()):
+                        if e2[0] == i or e2[3] != ka or abs(ya - e2[5]) > CLIMB:
+                            continue
+                        if abs(e1[5] - e2[4]) > CLIMB:
+                            continue
+                        bx, bz = kb[0] - ka[0], kb[1] - ka[1]
+                        t = (bx * dx + bz * dz) / L2
+                        if not (0.0 < t < 1.0):
+                            continue
+                        if abs(dx * bz - dz * bx) / L > LAND_REACH:
+                            continue
+                        yh = ya + t * (yc - ya)
+                        if abs(e1[5] - yh) > CLIMB or abs(e2[4] - yh) > CLIMB:
+                            continue
+                        chains.append((e1, e2))
+                if len(chains) == 1:
+                    e1, e2 = chains[0]
+                    keys = ((i, j), (e1[0], e1[1]), (e2[0], e2[1]))
+                    if not any(k in used_edges for k in keys) and self.area[i] == self.area[e1[0]] == self.area[e2[0]]:
+                        used_edges.update(keys)
+                        cands.append((i, j, e1, e2))
+        if not cands:
+            return
+
+        touched_poly = set()
+        poly_list = self.poly.tolist()
+        count_list = self.count.tolist()
+        nei_list = self.nei.tolist()
+        area_list = self.area.tolist()
+        links = self.links.copy() if len(self.links) else self.links
+        drop_link = np.zeros(len(links), bool) if len(links) else None
+
+        def fix_neighbor(nb, old_p, new_p, col_a, col_c):
+            nn = count_list[nb]
+            for r in range(nn):
+                if nei_list[nb][r] == old_p:
+                    u, w = V[poly_list[nb][r]], V[poly_list[nb][(r + 1) % nn]]
+                    if (int(u[0]), int(u[2])) == col_c and (int(w[0]), int(w[2])) == col_a:
+                        nei_list[nb][r] = new_p
+                        return
+            for r in range(nn):
+                if nei_list[nb][r] == old_p:
+                    nei_list[nb][r] = new_p
+                    return
+
+        for p, j, e1, e2 in cands:
+            q1, r1, vb = e1[0], e1[1], e1[7]
+            q2, r2 = e2[0], e2[1]
+            if p in touched_poly or q1 in touched_poly or q2 in touched_poly:
+                continue
+            if nei_list[p][j] >= 0 or nei_list[q1][r1] >= 0 or nei_list[q2][r2] >= 0:
+                continue
+            n = count_list[p]
+            ring = [poly_list[p][k] for k in range(n)]
+            old_nei = [nei_list[p][k] for k in range(n)]
+            ring_v = ring[:j + 1] + [vb] + ring[j + 1:]
+            ring_n = old_nei[:j] + [q2, q1] + old_nei[j + 1:]
+            ring_orig = list(range(j)) + [-1, -1] + list(range(j + 1, n))
+            m = n + 1
+            if m <= NVP and is_convex(ring_v):
+                poly_list[p] = ring_v + [-1] * (NVP - m)
+                count_list[p] = m
+                nei_list[p] = ring_n + [-1] * (NVP - m)
+                nei_list[q2][r2] = p
+                nei_list[q1][r1] = p
+                if len(links):
+                    on_p = np.flatnonzero(links[:, 0] == p)
+                    for idx in on_p:
+                        oe = int(links[idx, 1])
+                        if oe == j:
+                            drop_link[idx] = True
+                        elif oe > j:
+                            links[idx, 1] = oe + 1
+                touched_poly.update((p, q1, q2))
+                continue
+            bi = j + 1
+            split = None
+            for step in range(2, m - 1):
+                ki = (bi + step) % m
+                h1_idx = [(bi + t) % m for t in range(step + 1)]
+                h2_idx = [(ki + t) % m for t in range(m - step + 1)]
+                h1_v = [ring_v[t] for t in h1_idx]
+                h2_v = [ring_v[t] for t in h2_idx]
+                if is_convex(h1_v) and is_convex(h2_v):
+                    split = (h1_idx, h2_idx, h1_v, h2_v)
+                    break
+            if split is None:
+                continue
+            h1_idx, h2_idx, h1_v, h2_v = split
+            p2 = len(poly_list)
+            h1_n = [ring_n[t] for t in h1_idx[:-1]] + [p2]
+            h2_n = [ring_n[t] for t in h2_idx[:-1]] + [p]
+            poly_list[p] = h1_v + [-1] * (NVP - len(h1_v))
+            count_list[p] = len(h1_v)
+            nei_list[p] = h1_n + [-1] * (NVP - len(h1_n))
+            poly_list.append(h2_v + [-1] * (NVP - len(h2_v)))
+            count_list.append(len(h2_v))
+            nei_list.append(h2_n + [-1] * (NVP - len(h2_n)))
+            area_list.append(area_list[p])
+            nei_list[q1][r1] = p
+            nei_list[q2][r2] = p2
+            orig_map = {}
+            for new_e, ridx in enumerate(h1_idx[:-1]):
+                oe = ring_orig[ridx]
+                if oe >= 0:
+                    orig_map[oe] = (p, new_e)
+            for new_e, ridx in enumerate(h2_idx[:-1]):
+                oe = ring_orig[ridx]
+                if oe >= 0:
+                    orig_map[oe] = (p2, new_e)
+                    nb = ring_n[ridx]
+                    if nb >= 0:
+                        u, w = V[ring_v[ridx]], V[ring_v[(ridx + 1) % m]]
+                        fix_neighbor(nb, p, p2, (int(u[0]), int(u[2])), (int(w[0]), int(w[2])))
+            if len(links):
+                on_p = np.flatnonzero(links[:, 0] == p)
+                for idx in on_p:
+                    oe = int(links[idx, 1])
+                    if oe == j or oe not in orig_map:
+                        drop_link[idx] = True
+                    else:
+                        links[idx, 0], links[idx, 1] = orig_map[oe]
+            touched_poly.update((p, p2, q1, q2))
+
+        self.poly = np.array(poly_list, np.int64)
+        self.count = np.array(count_list, np.int64)
+        self.nei = np.array(nei_list, np.int64)
+        self.area = np.array(area_list, np.int64)
+        self.m = len(self.poly)
+        if len(links):
+            self.links = links[~drop_link]
 
     def _buckets(self):
         """The polygons whose box meets each locate bucket."""
@@ -447,6 +662,56 @@ def cells(A, polys=None):
         if len(fl) > 1:
             floors[int(c)] = fl
     return kinds, spread, floors
+
+
+def standing(M, x, y, z=None):
+    """The global polygons standing at world point x, y (Walk.lua's exact standing() rule):
+    polygons holding (x, y), chosen by vertex height range [lo - CLIMB, hi + CLIMB] and nearest
+    surface height when z is given; else the single nearest polygon within OFF yards (with the
+    same height range check when z is given)."""
+    tx, ty = 31 - math.floor(y / geometry.TILE), 31 - math.floor(x / geometry.TILE)
+    if tx < 0 or tx > 63 or ty < 0 or ty > 63:
+        return []
+    A = M.adts.get((tx, ty))
+    if A is None or not A.m:
+        return []
+    px, pz = (y - A.y0) / CS, (x - A.x0) / CS
+    held = A.holding(np.array([px]), np.array([pz]))[0]
+    if held:
+        if z is not None:
+            hz = z / CH
+            best = None
+            for q, h in held:
+                lo, hi = A.base + int(A.lo[q, 1]) - CLIMB, A.base + int(A.hi[q, 1]) + CLIMB
+                if lo <= hz <= hi:
+                    d = abs((A.base + h) - hz)
+                    if best is None or d < best[0]:
+                        best = (d, q)
+            if best is not None:
+                return [int(M.offset[M.index[tx, ty]] + best[1])]
+        else:
+            return [int(M.offset[M.index[tx, ty]] + q) for q, _ in held]
+    r = OFF / CS
+    best = None
+    for dx in (-1, 0, 1):
+        for dz in (-1, 0, 1):
+            qx, qz = px - dx * CELLS, pz - dz * CELLS
+            if (dx == 0 and dz == 0) or (-r <= qx <= CELLS + r and -r <= qz <= CELLS + r):
+                nk = (tx - dx, ty - dz)
+                B = M.adts.get(nk)
+                if B is None or not B.m:
+                    continue
+                for q, sx, sz, _ in B.nearest(qx, qz, r):
+                    if z is not None:
+                        hz = z / CH
+                        lo, hi = B.base + int(B.lo[q, 1]) - CLIMB, B.base + int(B.hi[q, 1]) + CLIMB
+                        if not (lo <= hz <= hi):
+                            continue
+                    dd = math.hypot(sx - qx, sz - qz)
+                    if dd <= r and (best is None or dd < best[0]):
+                        best = (dd, int(M.offset[M.index[nk]] + q))
+                    break
+    return [best[1]] if best is not None else []
 
 
 def locate(M, x, y, z=None):

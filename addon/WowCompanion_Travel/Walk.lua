@@ -13,8 +13,9 @@
 -- leads one way from a ground polygon's open edge to the polygon it lands on. Polygons joined by edges and seams
 -- are a component; the map's part says which components a walk from a fixed place (the client's flight and
 -- transport nodes) gets to, and which a drop leads to from which.
---   T.Maps                 { [inst] = { reach, drops, parts, marks (the bound's landmarks), tiles } }: what the maps'
---                          addons fill
+--   T.Maps                 { [inst] = { reach, drops, parts, marks (the bound's landmarks), places (packed
+--                          standing components per fixed travel place id: { x, y, z or false, comp, ... }), tiles } }:
+--                          what the maps' addons fill
 --   T.Game                 the game as the reader asks it: AddOnExists(name), LoadAddOn(name), Inflate(s)
 --                          (the bytes a string of zlib in base64 holds, nil when it does not), Fight();
 --                          tools/test_walkmaps.py stands in for it
@@ -24,8 +25,8 @@
 --   T.HasWalkMaps(inst)    whether the walking maps of inst are installed
 --   T.WalkMaps(inst)       the map's table, its map-wide part unpacked (fixed: a byte a component, 2 walked to
 --                          from a fixed place, 1 by a drop only, 0 not; dropBytes, dropCount; partOf: a byte an
---                          ADT); true while it is being loaded (ask again: its load, then each of its three
---                          strings inflated, a call each); nil where none is installed or it would not load
+--                          ADT); true while it is being loaded (ask again: its load, then each piece of its three
+--                          blobs inflated, a call each); nil where none is installed or it would not load
 --   T.TileAt(x, y)         the key of the ADT holding world point x, y (x north, y west) and its least corner x0,
 --                          y0 (yards); nil off the maps. For the Compendium an ADT is T.CELLS cells of T.CELL a side:
 --                          cell (I, J) is I cells along x from x0 and J along y from y0, I * T.CELLS + J + 1 in what
@@ -48,6 +49,10 @@
 --                          the one under it). A cell holds a polygon where the polygon holds one of the cell's
 --                          4 x 4 sample points (every 2 cells of the mesh, at their middles); the polygon's
 --                          surface there is its height at those points, their mean
+--   T.WalkFrom(from, speeds) -> a reusable single-source search handle: S.To(to) returns a walk job (T.Walk's shape)
+--                          that reuses the exact closed shortest-path tree and re-keys the open frontier across
+--                          sequential targets from the same start (exact by consistency of the ALT bound); S.Close()
+--                          releases the search state.
 --   T.Walk(from, to, speeds) -> a job: job.Step(more) works while more() and is true when done; then job.seconds
 --                          (nil: no way) and job.path ({ { x, y, z, swim, drop }, ... }: from, each corner, to; swim
 --                          the yards swum from the point before, omitted on dry stretches; drop: reached by a drop
@@ -74,8 +79,8 @@
 --     crossing slid along its portal to where the two speeds' seconds are least (golden section), and the funnel
 --     again, until nothing moves by MOVED yards or ROUNDS rounds. Its seconds are each leg's flat length over its
 --     stretch's speed, a drop's leg run: never more than the search's.
---     Between two askings of more() a walk does one unit of work at most: a load, an ADT's string inflated, a slice
---     of its decoding (DECODE items), 64 of the map's component drops, 64 relaxations of a point's expansion, 64 of a
+--     Between two askings of more() a walk does one unit of work at most: a load, a piece (up to CHUNK raw bytes) of
+--     an ADT inflated, a slice of its decoding (DECODE items), 64 of the map's component drops, 64 relaxations of a
 --     region's exits valued, a slice of the straightening.
 --   T.Locate(c, x, y, z, was)  the polygon a body at world point x, y stands on, among ADTs read already (never a
 --                          load: a frame's read): was (a place T.Locate gave) kept while it holds the point, or
@@ -98,7 +103,7 @@
 --   T.Mesh                 the reader's own (an ADT read, a polygon's neighbours and drops), for tools/test_walkmaps.py and test_arrow.py
 --   T.CELL, T.CELLS        the Compendium's cell (4.17 yd) and an ADT's cells a side (128)
 local T = WC.Travel
-local byte = string.byte
+local byte, char, concat = string.byte, string.char, table.concat
 local floor, ceil, sqrt, abs, min, max = math.floor, math.ceil, math.sqrt, math.abs, math.min, math.max
 
 T.Maps = {}
@@ -119,16 +124,26 @@ T.Game = {
 
 local function name(inst, part) return "WowCompanion_Walk" .. inst .. (part and "_" .. part or "") end
 
--- The job running (job() below), and whether it has worked since this frame's resume: a load or an inflate is a
--- unit that cannot be cut, so in a job it begins a frame of its own (fresh()), never on top of a frame's slice.
-local running
+-- The job running (job() below), and whether work has already been done in this Background frame: a load (or an
+-- unchunked inflate) cannot be cut, so in a job it begins a frame of its own (fresh()), never on top of a slice.
+local running, workedFrame
+local function sliceStart()
+	if WC.Slice then return (WC.Slice()) end
+end
+local function markWorked()
+	if running then running.worked = true end
+	workedFrame = sliceStart()
+end
 local function fresh()
-	if running and running.worked then coroutine.yield() end
+	if not running then return end
+	local s = sliceStart()
+	if running.worked or (s and workedFrame == s) or not running.more() then coroutine.yield() end
 end
 
 -- A load or an inflate, counted into the trace of the plan stepping (T.Tracing): n and ms of each kind ("load",
 -- "inflate")
 local function counted(kind, fn, arg)
+	markWorked()
 	local tr = T.Tracing
 	if not tr then return fn(arg) end
 	local t0 = tr.clock()
@@ -137,6 +152,25 @@ local function counted(kind, fn, arg)
 	tr = tr.trace
 	tr[kind .. "s"], tr[kind .. "Ms"] = (tr[kind .. "s"] or 0) + 1, (tr[kind .. "Ms"] or 0) + ms
 	return got
+end
+
+-- One piece of a chunked (table of base64+zlib strings) or whole (string) blob: returns the joined bytes when done,
+-- false when more pieces remain, or nil on corrupt data.
+local function inflateStep(holder, src)
+	if type(src) == "table" then
+		local i = (holder.inAt or 0) + 1
+		local piece = counted("inflate", T.Game.Inflate, src[i])
+		if not piece then holder.inParts, holder.inAt = nil, nil return nil end
+		local parts = holder.inParts
+		if not parts then parts = {} holder.inParts = parts end
+		parts[i] = piece
+		if i < #src then holder.inAt = i return false end
+		local out = concat(parts)
+		holder.inParts, holder.inAt = nil, nil
+		return out
+	end
+	fresh()
+	return counted("inflate", T.Game.Inflate, src)
 end
 
 local none = {}
@@ -152,6 +186,7 @@ function T.WalkMaps(inst)
 		end
 		if T.Game.Fight() then return true end
 		fresh()
+		if T.Maps[inst] then return T.Maps[inst].partOf and T.Maps[inst] or true end
 		counted("load", T.Game.LoadAddOn, name(inst))
 		if not T.Maps[inst] then
 			none[inst] = true
@@ -160,20 +195,21 @@ function T.WalkMaps(inst)
 		return true
 	end
 	if not d.partOf then
-		-- one of its three strings a call; partOf last, so the map is whole once it is there
+		-- one piece (or unchunked string) a call; partOf last, so the map is whole once it is there
+		if running and not running.more() then coroutine.yield() end
+		if d.partOf then return d end
 		local got
-		fresh()
 		if not d.fixed then
-			got = counted("inflate", T.Game.Inflate, d.reach)
-			d.fixed = got
+			got = inflateStep(d, d.reach)
+			if got and got ~= false then d.fixed = got end
 		elseif not d.dropBytes then
-			got = counted("inflate", T.Game.Inflate, d.drops)
-			d.dropBytes, d.dropCount, d.tried = got, got and #got / 8, {}
+			got = inflateStep(d, d.drops)
+			if got and got ~= false then d.dropBytes, d.dropCount, d.tried = got, #got / 8, {} end
 		else
-			got = counted("inflate", T.Game.Inflate, d.parts)
-			d.partOf = got
+			got = inflateStep(d, d.parts)
+			if got and got ~= false then d.partOf = got end
 		end
-		if not got then
+		if got == nil then
 			T.Maps[inst], none[inst] = nil, true
 			return nil
 		end
@@ -222,6 +258,8 @@ local CROSS = 8
 local OFF = 3
 local MOVED, ROUNDS = 1e-4, 4
 local DECODE = 256 -- items an ADT's decoding takes between two askings of more()
+local LSUB = 16
+local LSTEP = CELLS / LSUB -- 64 cells a locate bucket (built incrementally during "polys" decoding)
 
 -- the key of ADT (tx, ty), nil off the 64 x 64 grid (a key one more or less is the next ADT of the row only inside it)
 local function keyAt(tx, ty)
@@ -290,11 +328,19 @@ local function seamPoints(cols) return max(1, ceil(cols * CS / CROSS)) end
 local function decode(A)
 	local b = A.b
 	if A.stage == "src" then
-		fresh()
-		-- (another reader may have taken this stage while this one waited for its frame)
-		if A.stage ~= "src" then return true end
-		b = counted("inflate", T.Game.Inflate, A.src)
-		A.src = nil
+		if type(A.src) == "table" then
+			if running and not running.more() then coroutine.yield() end
+			if A.stage ~= "src" then return true end
+			b = inflateStep(A, A.src)
+			if b == false then return true end
+			A.src = nil
+		else
+			fresh()
+			-- (another reader may have taken this stage while this one waited for its frame)
+			if A.stage ~= "src" then return true end
+			b = counted("inflate", T.Game.Inflate, A.src)
+			A.src = nil
+		end
 		if not b or #b < 30 then return nil end
 		local nv, np = u16(b, 1), u16(b, 3)
 		local base = u32(b, 15)
@@ -342,13 +388,16 @@ local function decode(A)
 		A.oj = A.ol[3] + 10 * A.nl[3]
 		A.os = A.oj + 6 * A.nj
 		if A.os + 9 * A.ns > #b then return nil end
+		local loc = {}
+		for i = 1, LSUB * LSUB do loc[i] = false end
+		A.loc = loc
 		A.stage, A.at, A.f, A.k, A.k0 = "polys", 1, 0, 0, 0
 		return true
 	end
 	if A.stage == "polys" then
-		-- DECODE vertices of polygons a slice
+		-- DECODE vertices of polygons a slice, building the 16 x 16 locate grid A.loc in lockstep
 		local np = A.np
-		local pn, pw, pv, f, k = A.pn, A.pw, A.pv, A.f, A.k
+		local pn, pw, pv, vx, vz, loc, f, k = A.pn, A.pw, A.pv, A.vx, A.vz, A.loc, A.f, A.k
 		local kat, fat, oat = A.ok, A.of, A.oo
 		local total = A.others
 		stop = np
@@ -359,16 +408,32 @@ local function decode(A)
 			pn[p], pw[p] = n, kind >= 4
 			f = (f + plane2(b, fat, np, p)) % 65536
 			local e = (p - 1) * NVP
-			pv[e + 1] = f + 1
+			local v1 = f + 1
+			pv[e + 1] = v1
+			local x0, x1, z0, z1 = vx[v1], vx[v1], vz[v1], vz[v1]
 			for j = 2, n do
 				k = k + 1
 				local v = (f + plane2(b, oat, total, k)) % 65536 + 1
 				if v > A.nv then return nil end
 				pv[e + j] = v
+				local xv, zv = vx[v], vz[v]
+				if xv < x0 then x0 = xv elseif xv > x1 then x1 = xv end
+				if zv < z0 then z0 = zv elseif zv > z1 then z1 = zv end
 			end
 			-- Fill unused slots so A.pv stays 100% dense in Lua 5.1's array part (never spills to hash on triangles)
 			for j = n + 1, NVP do pv[e + j] = 0 end
 			A.pc[p] = planes(b, A.occ, A.nc, plane2(b, A.oc, np, p) + 1)
+			local bx0, bx1 = max(0, floor(x0 / LSTEP)), min(LSUB - 1, floor(x1 / LSTEP))
+			local bz0, bz1 = max(0, floor(z0 / LSTEP)), min(LSUB - 1, floor(z1 / LSTEP))
+			for bx = bx0, bx1 do
+				local row = bx * LSUB + 1
+				for bz = bz0, bz1 do
+					local idx = row + bz
+					local bucket = loc[idx]
+					if not bucket then bucket = {} loc[idx] = bucket end
+					bucket[#bucket + 1] = p
+				end
+			end
 		end
 		A.f, A.k, A.k0 = f, k, k
 		if stop < np then A.at = stop + 1 return true end
@@ -720,42 +785,8 @@ local function adt(inst, d, key, hold, surface)
 end
 
 -- Point location -------------------------------------------------------------------------------------------------
--- Walks and T.Approach locate by a direct zero-allocation scan (no locate grid built during search); T.Locate
--- (called every frame by the arrow) builds a small dense 16 x 16 bucket index A.loc lazily on the ADT under the
--- player when its previous-polygon cache misses, keeping per-frame locate O(1).
-local LSUB = 16
-local LSTEP = CELLS / LSUB -- 64 cells a locate bucket
-local function locGrid(A)
-	local g = A.loc
-	if g then return g end
-	g = {}
-	for i = 1, LSUB * LSUB do g[i] = false end
-	local np, pn, pv, vx, vz = A.np, A.pn, A.pv, A.vx, A.vz
-	for p = 1, np do
-		local e, n = (p - 1) * NVP, pn[p]
-		local v1 = pv[e + 1]
-		local x0, x1, z0, z1 = vx[v1], vx[v1], vz[v1], vz[v1]
-		for j = 2, n do
-			local v = pv[e + j]
-			local xv, zv = vx[v], vz[v]
-			if xv < x0 then x0 = xv elseif xv > x1 then x1 = xv end
-			if zv < z0 then z0 = zv elseif zv > z1 then z1 = zv end
-		end
-		local bx0, bx1 = max(0, floor(x0 / LSTEP)), min(LSUB - 1, floor(x1 / LSTEP))
-		local bz0, bz1 = max(0, floor(z0 / LSTEP)), min(LSUB - 1, floor(z1 / LSTEP))
-		for bx = bx0, bx1 do
-			local row = bx * LSUB + 1
-			for bz = bz0, bz1 do
-				local k = row + bz
-				local b = g[k]
-				if not b then b = {} g[k] = b end
-				b[#b + 1] = p
-			end
-		end
-	end
-	A.loc = g
-	return g
-end
+-- Every ADT builds its 16 x 16 locate bucket index A.loc incrementally during "polys" decoding, so T.Locate,
+-- T.Approach, T.Walk and T.Reach all query point location in O(1) without ever stalling a frame.
 -- polygon p of A's vertices' least and greatest height (voxels)
 local function heights(A, p)
 	local e, n, pv, vh = (p - 1) * NVP, A.pn[p], A.pv, A.vh
@@ -797,37 +828,16 @@ local function holds(A, p, px, pz)
 	return true, h, lo, hi
 end
 -- the polygons of A holding point (px, pz; cells), into out (polygon, height, least, greatest four a polygon): how many
-local function holding(A, px, pz, out, pace, useLoc)
+local function holding(A, px, pz, out)
+	local g = A.loc
+	local bx = max(0, min(LSUB - 1, floor(px / LSTEP)))
+	local bz = max(0, min(LSUB - 1, floor(pz / LSTEP)))
+	local list = g[bx * LSUB + bz + 1]
+	if not list then return 0 end
 	local pn, pv, vx, vz = A.pn, A.pv, A.vx, A.vz
 	local m = 0
-	if useLoc then
-		local g = locGrid(A)
-		local bx = max(0, min(LSUB - 1, floor(px / LSTEP)))
-		local bz = max(0, min(LSUB - 1, floor(pz / LSTEP)))
-		local list = g[bx * LSUB + bz + 1]
-		if not list then return 0 end
-		for i = 1, #list do
-			local p = list[i]
-			local e, n = (p - 1) * NVP, pn[p]
-			local inside = true
-			for j = 1, n do
-				local a, c = pv[e + j], pv[e + j % n + 1]
-				if (vx[c] - vx[a]) * (pz - vz[a]) - (vz[c] - vz[a]) * (px - vx[a]) > 0 then
-					inside = false
-					break
-				end
-			end
-			if inside then
-				local _, h, lo, hi = holds(A, p, px, pz)
-				out[m + 1], out[m + 2], out[m + 3], out[m + 4] = p, h, lo, hi
-				m = m + 4
-			end
-		end
-		return m / 4
-	end
-	local np = A.np
-	for p = 1, np do
-		if pace and p % 256 == 0 then pace() end
+	for i = 1, #list do
+		local p = list[i]
 		local e, n = (p - 1) * NVP, pn[p]
 		local inside = true
 		for j = 1, n do
@@ -883,7 +893,7 @@ end
 -- on, into out (polygon, its key, x, y four a place; x, y snapped to the polygon off it): how many, or nil, why
 -- ("nowhere", "unread", "unreadable"). A place that names its polygon (a, p: ADT key and polygon, a point
 -- T.Approach found on it) stands on that one
-local function standing(get, x, y, z, out, a, p, pace, useLoc)
+local function standing(get, x, y, z, out, a, p)
 	local function failed(A) return A == "fail" and "unreadable" or A == false and "nowhere" or "unread" end
 	if a then
 		local A = get(a)
@@ -898,7 +908,7 @@ local function standing(get, x, y, z, out, a, p, pace, useLoc)
 	if not A or A == "fail" then return nil, failed(A) end
 	local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
 	local cand = {}
-	local m = holding(A, px, pz, cand, pace, useLoc)
+	local m = holding(A, px, pz, cand)
 	if m > 0 then
 		if z then
 			local p = byHeight(cand, m, z / CH)
@@ -949,23 +959,16 @@ local function standing(get, x, y, z, out, a, p, pace, useLoc)
 						end
 					end
 				end
-				if useLoc then
-					local g = locGrid(B)
-					local bx0, bx1 = max(0, floor(qx0 / LSTEP)), min(LSUB - 1, floor(qx1 / LSTEP))
-					local bz0, bz1 = max(0, floor(qz0 / LSTEP)), min(LSUB - 1, floor(qz1 / LSTEP))
-					for bx = bx0, bx1 do
-						local row = bx * LSUB + 1
-						for bz = bz0, bz1 do
-							local list = g[row + bz]
-							if list then
-								for i = 1, #list do consider(list[i]) end
-							end
+				local g = B.loc
+				local bx0, bx1 = max(0, floor(qx0 / LSTEP)), min(LSUB - 1, floor(qx1 / LSTEP))
+				local bz0, bz1 = max(0, floor(qz0 / LSTEP)), min(LSUB - 1, floor(qz1 / LSTEP))
+				for bx = bx0, bx1 do
+					local row = bx * LSUB + 1
+					for bz = bz0, bz1 do
+						local list = g[row + bz]
+						if list then
+							for i = 1, #list do consider(list[i]) end
 						end
-					end
-				else
-					for q = 1, B.np do
-						if pace and q % 256 == 0 then pace() end
-						consider(q)
 					end
 				end
 			end
@@ -1010,7 +1013,7 @@ function T.Locate(c, x, y, z, was)
 		end
 	end
 	local out = {}
-	local m, why = standing(get, x, y, z, out, nil, nil, nil, true)
+	local m, why = standing(get, x, y, z, out)
 	if not m then return nil, why end
 	if m > 1 then return nil, "floors" end
 	return { c = c, a = out[2], p = out[1], x = out[3], y = out[4] }
@@ -1040,7 +1043,6 @@ function T.Load(c, x, y, hold)
 end
 
 -- The ground as the Compendium asks it (T.TileAt, T.Reach, T.GroundRead) -----------------------------------------
-local char, concat = string.char, table.concat
 local FLOOR = 2 -- yards: surfaces of a cell closer than this are one floor
 local COMPENDIUM = 128 -- the Compendium's cells an ADT a side
 local NONE = {}
@@ -1100,7 +1102,7 @@ end
 local function job(body)
 	local task = { more = always }
 	function task.pace()
-		task.worked = true
+		markWorked()
 		if not task.more() then coroutine.yield() end
 	end
 	local co = coroutine.create(function() return body(task) end)
@@ -1146,7 +1148,7 @@ function T.Reach(inst, points)
 			if A == nil then return nil end
 			if A then
 				local px, pz = (p.y - A.y0) / CS, (p.x - A.x0) / CS
-				local m = holding(A, px, pz, cand, J.pace)
+				local m = holding(A, px, pz, cand)
 				local one
 				for i = 0, m - 1 do
 					local q = cand[4 * i + 1]
@@ -1422,6 +1424,65 @@ local function makeHeap(HPOS)
 		local lb = floor((lid - 1) * INV_CHUNK) + 1
 		HPOS[lb][lid - (lb - 1) * CHUNK] = i
 		return id, f
+	end
+	-- Re-key every open node for a new target on the same single-source search (dropping any previous GOAL node),
+	-- pushing lazily at straight-line distance (PH cleared); O(H.n) bottom-up 4-ary Floyd heapify.
+	function H.rekey(W, pace)
+		local PX, PY, PG, PKND = W.PX, W.PY, W.PG, W.PKND
+		local gx, gy, fast = W.gx, W.gy, W.fast
+		local m = 0
+		for i = 1, H.n do
+			local id = hid[i]
+			local j = id - 1
+			local b = floor(j * INV_CHUNK) + 1
+			local o = id - (b - 1) * CHUNK
+			if PKND[b][o] == GOAL then
+				HPOS[b][o] = nil
+			else
+				m = m + 1
+				local dx, dy = gx - PX[b][o], gy - PY[b][o]
+				local g = PG[b][o]
+				hid[m], hf[m], hg[m] = id, g + sqrt(dx * dx + dy * dy) * fast, g
+				HPOS[b][o] = m
+			end
+			if i % 256 == 0 then pace() end
+		end
+		for i = m + 1, H.n do hid[i], hf[i], hg[i] = nil, nil, nil end
+		H.n = m
+		for start = floor((m + 2) * 0.25), 1, -1 do
+			local i = start
+			local id, f, g = hid[i], hf[i], hg[i]
+			while true do
+				local c1 = 4 * i - 2
+				if c1 > m then break end
+				local k, kf = c1, hf[c1]
+				local c2 = c1 + 1
+				if c2 <= m then
+					local f2 = hf[c2]
+					if f2 < kf or (f2 == kf and hg[c2] > hg[k]) then k, kf = c2, f2 end
+					local c3 = c1 + 2
+					if c3 <= m then
+						local f3 = hf[c3]
+						if f3 < kf or (f3 == kf and hg[c3] > hg[k]) then k, kf = c3, f3 end
+						local c4 = c1 + 3
+						if c4 <= m then
+							local f4 = hf[c4]
+							if f4 < kf or (f4 == kf and hg[c4] > hg[k]) then k, kf = c4, f4 end
+						end
+					end
+				end
+				if f < kf or (f == kf and g >= hg[k]) then break end
+				local kid = hid[k]
+				hid[i], hf[i], hg[i] = kid, kf, hg[k]
+				local kb = floor((kid - 1) * INV_CHUNK) + 1
+				HPOS[kb][kid - (kb - 1) * CHUNK] = i
+				i = k
+			end
+			hid[i], hf[i], hg[i] = id, f, g
+			local ib = floor((id - 1) * INV_CHUNK) + 1
+			HPOS[ib][id - (ib - 1) * CHUNK] = i
+			if start % 256 == 0 then pace() end
+		end
 	end
 	return H
 end
@@ -2083,41 +2144,133 @@ local function straighten(W, chain, pace)
 	return pts, items
 end
 
-local function stepWalk(W, J)
-	local d = T.WalkMaps(W.inst)
-	while d == true do J.pace() d = T.WalkMaps(W.inst) end
-	if not d then W.job.reason = T.NO_WALK_MAP return end
+-- Packed standing components for a fixed travel place (d.places[id] = { x, y, z or false, comp, ... },
+-- written offline by pack.py); verified against coordinates so stale or synthetic places fall back to standing().
+local function packedComps(d, p)
+	if not (p and p.id and d and d.places) then return nil end
+	local e = d.places[p.id]
+	if not (e and e[1] == p.x and e[2] == p.y and e[3] == (p.z or false)) then return nil end
+	local set = {}
+	for i = 4, #e do set[e[i]] = true end
+	return set
+end
+
+-- Relax any already-closed point on goal polygon `via` into W.goal (exact closed-set reuse when switching targets
+-- on a single-source search: Koenig & Likhachev / Goldberg & Harrelson). Every closed point on `via` is a START on
+-- `via`, an internal portal crossing on one of `via`'s edges, a seam crossing on one of `via`'s edges, or a closed
+-- LANDING on `via`.
+local function relaxClosedGoal(W, via, gp, pace)
+	local key, p = floor(via / 65536), via % 65536
+	local A = W.hold[W.inst4096 + key]
+	if not A then return end
+	local inv = A.pw[p] and W.ss or W.sr
+	local PX, PY, PG, PH, PPAR, PVIA, PSHUT = W.PX, W.PY, W.PG, W.PH, W.PPAR, W.PVIA, W.PSHUT
+	local pushOrDec = W.heap.pushOrDec
+	local goal = W.goal
+	local gb = floor((goal - 1) * INV_CHUNK) + 1
+	local go = goal - (gb - 1) * CHUNK
+	local gpx, gpy, gpCost = gp[1], gp[2], gp[3]
+	local function tryClosed(n)
+		local nb = floor((n - 1) * INV_CHUNK) + 1
+		local no = n - (nb - 1) * CHUNK
+		if PSHUT[nb][no] then
+			local dx, dy = gpx - PX[nb][no], gpy - PY[nb][no]
+			local g = PG[nb][no] + sqrt(dx * dx + dy * dy) * inv + gpCost
+			local old = PG[gb][go]
+			if not old or g < old then
+				PG[gb][go], PPAR[gb][go], PVIA[gb][go], PH[gb][go] = g, n, via, 0
+				pushOrDec(goal, g, g)
+			end
+		end
+	end
+	for i = 1, #W.starts do
+		local n = W.starts[i]
+		local nb = floor((n - 1) * INV_CHUNK) + 1
+		local no = n - (nb - 1) * CHUNK
+		if W.PA1[nb][no] * 65536 + W.PP1[nb][no] == via then tryClosed(n) end
+	end
+	neighbours(A, p)
+	local e, cnt, nb, ne = (p - 1) * NVP, A.pn[p], A.nb, A.ne
+	local ebase, em = W.ebase[A.id], W.em[A.id]
+	for j = 1, cnt do
+		local ej = e + j
+		local q = nb[ej]
+		if q and ebase then
+			local edge = p < q and ej or ((q - 1) * NVP + ne[ej])
+			local id0 = ebase[edge]
+			if id0 then
+				for id = id0, id0 + em[edge] - 1 do tryClosed(id) end
+			end
+		end
+		local list = A.seam[ej]
+		if list then
+			for si = 1, #list do
+				local s = list[si]
+				for k = 0, s.m - 1 do
+					local kkey = KIND + s.k + k
+					local shard = W.idx[kkey % SHARDS + 1]
+					local id = shard and shard[kkey]
+					if id then tryClosed(id) end
+				end
+			end
+		end
+	end
+	local landed = W.closedLandings[via]
+	if landed then
+		for i = 1, #landed do tryClosed(landed[i]) end
+	end
+	pace()
+end
+
+local function stepWalk(W, to, walk, J)
+	local d = W.d
+	if not d then
+		d = T.WalkMaps(W.inst)
+		while d == true do J.pace() d = T.WalkMaps(W.inst) end
+		if not d then walk.reason = T.NO_WALK_MAP return end
+		W.d = d
+	end
+	if W.fromFail then walk.reason = W.fromFail return end
+	local pf, pt = W.fromComps or packedComps(d, W.from), packedComps(d, to)
+	if pf and pt then
+		if not next(pf) or not next(pt) then walk.reason = T.NO_FOOTING return end
+		local r = reaching(pf, pt)
+		while not reachSome(d, r, pt, J.more) do coroutine.yield() end
+		if not r.any then walk.reason = "no way" return end
+	end
 	local inst, hold = W.inst, W.hold
-	W.inst4096 = inst * 4096
-	W.adtOf = function(key) return hold[W.inst4096 + key] end
 	local function get(key) return need(J, inst, d, key, hold) end
-	local sp = { W.from, W.to }
-	local stands = {}
-	for i = 1, 2 do
+	if not W.fromComps then
 		local out = {}
-		local m, why = standing(get, sp[i].x, sp[i].y, sp[i].z, out, sp[i].a, sp[i].p, J.pace)
+		local m, why = standing(get, W.from.x, W.from.y, W.from.z, out, W.from.a, W.from.p)
 		if not m then
-			W.job.reason = why == "nowhere" and T.NO_FOOTING or "unreadable"
+			W.fromFail = why == "nowhere" and T.NO_FOOTING or "unreadable"
+			walk.reason = W.fromFail
 			return
 		end
-		stands[i] = { m = m, out = out }
+		local fromComps = {}
+		for i = 0, m - 1 do fromComps[hold[inst * 4096 + out[4 * i + 2]].pc[out[4 * i + 1]]] = true end
+		W.fromStands, W.fromComps = { m = m, out = out }, fromComps
+	end
+	local gout = {}
+	local gm, gwhy = standing(get, to.x, to.y, to.z, gout, to.a, to.p)
+	if not gm then
+		walk.reason = gwhy == "nowhere" and T.NO_FOOTING or "unreadable"
+		return
 	end
 	-- the goal's polygons: the point on each and the seconds from it to the goal (run, off the mesh)
-	local goals, want, from = {}, {}, {}
-	local g = stands[2]
-	for i = 0, g.m - 1 do
-		local p, key, x, y = g.out[4 * i + 1], g.out[4 * i + 2], g.out[4 * i + 3], g.out[4 * i + 4]
-		local dx, dy = x - W.to.x, y - W.to.y
+	local goals, want = {}, {}
+	for i = 0, gm - 1 do
+		local p, key, x, y = gout[4 * i + 1], gout[4 * i + 2], gout[4 * i + 3], gout[4 * i + 4]
+		local dx, dy = x - to.x, y - to.y
 		goals[key * 65536 + p] = { x, y, sqrt(dx * dx + dy * dy) * W.sr }
 		want[hold[inst * 4096 + key].pc[p]] = true
 	end
-	local s = stands[1]
-	for i = 0, s.m - 1 do from[hold[inst * 4096 + s.out[4 * i + 2]].pc[s.out[4 * i + 1]]] = true end
 	-- the start's components lead to the goal's (the map's drops), or there is no way
-	local r = reaching(from, want)
+	local r = reaching(W.fromComps, want)
 	while not reachSome(d, r, want, J.more) do coroutine.yield() end
-	if not r.any then W.job.reason = "no way" return end
-	W.goals = goals
+	if not r.any then walk.reason = "no way" return end
+	W.job, W.to, W.gx, W.gy, W.goals = walk, to, to.x, to.y, goals
 	-- the bound: the goal's regions with their goal points, and the goal's distance to each landmark: the least over
 	-- its region's exits of the way to the exit and the exit's (Goldenberg et al.'s bounds table), and of several
 	-- goals the most (a way to any of them is at least its distance to the landmark less theirs at most)
@@ -2257,11 +2410,11 @@ local function stepWalk(W, J)
 			local A = hold[inst * 4096 + key]
 			for r, gps in pairs(byKey) do
 				for _, gp in ipairs(gps) do
-					local to = toMarks(A, r, gp[1], gp[2], gp[1], gp[2])
-					local fr = fromMarks(A, r, gp[1], gp[2], gp[1], gp[2])
+					local toM = toMarks(A, r, gp[1], gp[2], gp[1], gp[2])
+					local frM = fromMarks(A, r, gp[1], gp[2], gp[1], gp[2])
 					for i = 1, W.K do
-						if to[i] > most[i] then most[i] = to[i] end
-						if fr[i] < least[i] then least[i] = fr[i] end
+						if toM[i] > most[i] then most[i] = toM[i] end
+						if frM[i] < least[i] then least[i] = frM[i] end
 					end
 				end
 			end
@@ -2271,24 +2424,36 @@ local function stepWalk(W, J)
 			if least[i] < huge then W.cf[i] = least[i] end
 		end
 	end
-	W.goal = pointByKey(W, 4 * KIND, W.to.x, W.to.y, W.to.z, GOAL)
+	W.goalSeq = W.goalSeq + 1
+	W.goal = pointByKey(W, 4 * KIND + W.goalSeq, to.x, to.y, to.z, GOAL)
 	local heap = W.heap
 	local pop, pushOrDec = heap.pop, heap.pushOrDec
-	for i = 0, s.m - 1 do
-		local p, key, x, y = s.out[4 * i + 1], s.out[4 * i + 2], s.out[4 * i + 3], s.out[4 * i + 4]
-		local n = pointByKey(W, 3 * KIND + i, x, y, W.from.z, START, key, p)
-		local b = floor((n - 1) * INV_CHUNK) + 1
-		local o = n - (b - 1) * CHUNK
-		local dx, dy = x - W.from.x, y - W.from.y
-		local g = sqrt(dx * dx + dy * dy) * W.sr
-		W.PG[b][o], W.PPAR[b][o] = g, 0
-		local hx, hy = W.gx - x, W.gy - y
-		local h = sqrt(hx * hx + hy * hy)
-		local A = hold[W.inst4096 + key]
-		local v = hBox(W, A, reg(A, p), x, y, x, y, h)
-		if v > h then h = v end
-		W.PH[b][o] = h
-		pushOrDec(n, g + h * W.fast, g)
+	if not W.ready then
+		local s = W.fromStands
+		for i = 0, s.m - 1 do
+			local p, key, x, y = s.out[4 * i + 1], s.out[4 * i + 2], s.out[4 * i + 3], s.out[4 * i + 4]
+			local n = pointByKey(W, 3 * KIND + i, x, y, W.from.z, START, key, p)
+			W.starts[#W.starts + 1] = n
+			local b = floor((n - 1) * INV_CHUNK) + 1
+			local o = n - (b - 1) * CHUNK
+			local dx, dy = x - W.from.x, y - W.from.y
+			local g = sqrt(dx * dx + dy * dy) * W.sr
+			W.PG[b][o], W.PPAR[b][o] = g, 0
+			local hx, hy = W.gx - x, W.gy - y
+			local h = sqrt(hx * hx + hy * hy)
+			local A = hold[W.inst4096 + key]
+			local v = hBox(W, A, reg(A, p), x, y, x, y, h)
+			if v > h then h = v end
+			W.PH[b][o] = h
+			pushOrDec(n, g + h * W.fast, g)
+		end
+		W.ready = true
+	else
+		for b = 1, #W.PX do W.PH[b] = {} end
+		heap.rekey(W, J.pace)
+		for gk, gp in pairs(goals) do
+			relaxClosedGoal(W, gk, gp, J.pace)
+		end
 	end
 	local PSHUT, PH, PG, PKND, PA1, PP1, PA2, PP2, PAUX, PVIA =
 		W.PSHUT, W.PH, W.PG, W.PKND, W.PA1, W.PP1, W.PA2, W.PP2, W.PAUX, W.PVIA
@@ -2299,7 +2464,7 @@ local function stepWalk(W, J)
 		if pops % 64 == 0 then J.pace() end
 		local b = floor((n - 1) * INV_CHUNK) + 1
 		local o = n - (b - 1) * CHUNK
-		-- Landings into an unread ADT were pushed at the straight line's estimate; work out their bound on first pop
+		-- Open nodes without a cached bound (unread cross-ADT landings, or re-keyed frontier nodes) compute their bound on first pop
 		local h = PH[b][o]
 		local due = true
 		if not h then
@@ -2311,7 +2476,7 @@ local function stepWalk(W, J)
 		if due then
 			PSHUT[b][o] = true
 			if n == goal then break end
-			W.job.expanded = W.job.expanded + 1
+			walk.expanded = walk.expanded + 1
 			local kind = PKND[b][o]
 			if kind == PORTAL then
 				local via = PVIA[b][o]
@@ -2321,24 +2486,31 @@ local function stepWalk(W, J)
 				local a1, p1 = PA1[b][o], PP1[b][o]
 				if a1 * 65536 + p1 ~= via then
 					local A1 = get(a1)
-					if A1 == nil then W.job.reason = "unreadable" return end
+					if A1 == nil then walk.reason = "unreadable" return end
 					if A1 then expandPolygon(W, n, b, o, A1, p1, self_edge) end
 				end
 				local a2, p2 = PA2[b][o], PP2[b][o]
 				if a2 * 65536 + p2 ~= via then
 					local A2 = get(a2)
-					if A2 == nil then W.job.reason = "unreadable" return end
+					if A2 == nil then walk.reason = "unreadable" return end
 					if A2 then expandPolygon(W, n, b, o, A2, p2, self_edge) end
 				end
 			else
-				local A1 = get(PA1[b][o])
-				if A1 == nil then W.job.reason = "unreadable" return end
-				if A1 then expandPolygon(W, n, b, o, A1, PP1[b][o], nil) end
+				local a1, p1 = PA1[b][o], PP1[b][o]
+				if kind == LANDING then
+					local via = a1 * 65536 + p1
+					local list = W.closedLandings[via]
+					if not list then list = {} W.closedLandings[via] = list end
+					list[#list + 1] = n
+				end
+				local A1 = get(a1)
+				if A1 == nil then walk.reason = "unreadable" return end
+				if A1 then expandPolygon(W, n, b, o, A1, p1, nil) end
 			end
 			J.pace()
 		end
 	end
-	if not getField(PSHUT, goal) then W.job.reason = "no way" return end
+	if not getField(PSHUT, goal) then walk.reason = "no way" return end
 	local back, n = {}, goal
 	while n ~= 0 do
 		back[#back + 1] = n
@@ -2347,7 +2519,7 @@ local function stepWalk(W, J)
 	end
 	local chain = {}
 	for i = #back, 1, -1 do chain[#chain + 1] = back[i] end
-	W.job.searched = getField(PG, goal)
+	walk.searched = getField(PG, goal)
 	local pts, items = straighten(W, chain, J.pace)
 	local seconds, path = 0, {}
 	for i, p in ipairs(pts) do
@@ -2363,7 +2535,7 @@ local function stepWalk(W, J)
 		path[i] = q
 		if i % 8 == 0 then J.pace() end
 	end
-	W.job.seconds, W.job.path = seconds, path
+	walk.seconds, walk.path = seconds, path
 	-- the corridor: the polygons crossed in order (cells: { key * 65536 + polygon, the item it is entered at }), the
 	-- items, and each fixed item's point in the path
 	local cells, at = { { getField(PA1, chain[1]) * 65536 + getField(PP1, chain[1]), W.startItem } }, {}
@@ -2395,34 +2567,56 @@ local function stepWalk(W, J)
 		stretch[pt.x][pt.y] = k
 		if k % 8 == 0 then J.pace() end
 	end
-	W.job.corridor = { cells = cells, items = items, at = at, cum = cum, corner = corner, pos = pos, tails = {}, inst = inst,
+	walk.corridor = { cells = cells, items = items, at = at, cum = cum, corner = corner, pos = pos, tails = {}, inst = inst,
 		run = W.run, swim = W.swim }
 end
 
-function T.Walk(from, to, speeds)
-	local walk = { expanded = 0 }
+-- Reusable single-source multi-target search: S = T.WalkFrom(from, speeds); S.To(to) returns a walk job that reuses
+-- the exact closed shortest-path tree and re-keys the open frontier across sequential targets from `from`.
+function T.WalkFrom(from, speeds)
 	local HPOS = {}
-	local W = { job = walk, inst = from.c, from = from, to = to, gx = to.x, gy = to.y,
+	local W = { inst = from.c, inst4096 = from.c * 4096, from = from,
 		run = speeds.run, swim = speeds.swim, sr = 1 / speeds.run, ss = 1 / speeds.swim,
 		fast = 1 / max(speeds.run, speeds.swim),
 		heap = makeHeap(HPOS), idx = {}, n = 0, hold = {},
 		PX = {}, PY = {}, PZ = {}, PKND = {}, PA1 = {}, PP1 = {}, PA2 = {}, PP2 = {},
 		PG = {}, PPAR = {}, PVIA = {}, PSHUT = {}, PAUX = {}, PH = {}, HPOS = HPOS,
-		ebase = {}, em = {} }
+		ebase = {}, em = {}, starts = {}, closedLandings = {}, goalSeq = 0 }
+	W.adtOf = function(key) return W.hold[W.inst4096 + key] end
 	W.speed = function(via)
 		if not via then return W.run end
-		local A = W.hold[W.inst * 4096 + floor(via / 65536)]
+		local A = W.hold[W.inst4096 + floor(via / 65536)]
 		return A and A.pw[via % 65536] and W.swim or W.run
 	end
-	local J = job(function(J) stepWalk(W, J) end)
-	W.pace, W.relaxed = J.pace, 0
-	function walk.Step(more)
-		if walk.done then return true end
-		local done = J.resume(more)
-		if done then
-			-- the search and its ADTs let go: the path and the corridor are what is kept
-			walk.done, W, J = true, nil, nil
+	local S = {}
+	function S.To(to)
+		local walk = { expanded = 0 }
+		local J = job(function(J)
+			if S.busy then error("WalkFrom: concurrent target search", 0) end
+			S.busy = true
+			W.pace, W.relaxed = J.pace, 0
+			stepWalk(W, to, walk, J)
+			S.busy = false
+		end)
+		function walk.Step(more)
+			if walk.done then return true end
+			local done = J.resume(more)
+			if done then walk.done, S.busy, J = true, false, nil end
+			return done
 		end
+		return walk
+	end
+	function S.Close() W = nil end
+	return S
+end
+
+function T.Walk(from, to, speeds)
+	local src = T.WalkFrom(from, speeds)
+	local walk = src.To(to)
+	local step = walk.Step
+	function walk.Step(more)
+		local done = step(more)
+		if done then src.Close() src = nil end
 		return done
 	end
 	return walk
@@ -2655,12 +2849,17 @@ function T.Approach(places, flights, memo)
 			while d == true do J.pace() d = T.WalkMaps(p.c) end
 			if not d then return {} end
 			if p.key and standsOn[p.key] then return standsOn[p.key], d end
+			local packed = packedComps(d, p)
+			if packed then
+				if p.key then standsOn[p.key] = packed end
+				return packed, d
+			end
 			local out = {}
 			local m = standing(function(key)
 				local A = need(J, p.c, d, key, hold, true)
 				if A == nil then return false end
 				return A
-			end, p.x, p.y, p.z, out, p.a, p.p, J.pace)
+			end, p.x, p.y, p.z, out, p.a, p.p)
 			local set = {}
 			for i = 0, (m or 0) - 1 do
 				local A = hold[p.c * 4096 + out[4 * i + 2]]
@@ -2698,7 +2897,10 @@ function T.Approach(places, flights, memo)
 					for ty = pty - ring, pty + ring do
 						if (abs(tx - ptx) == ring or abs(ty - pty) == ring) and tx >= 0 and tx <= 63 and ty >= 0 and ty <= 63
 							and byte(d.partOf, ty * 64 + tx + 1) > 0 then
-							local A = need(J, pin.c, d, ty * 64 + tx, hold, true)
+							local ax0, ay0 = (31 - ty) * TILE, (31 - tx) * TILE
+							local adx = ax0 > pin.x and ax0 - pin.x or (pin.x > ax0 + TILE and pin.x - ax0 - TILE or 0)
+							local ady = ay0 > pin.y and ay0 - pin.y or (pin.y > ay0 + TILE and pin.y - ay0 - TILE or 0)
+							local A = (not best or adx * adx + ady * ady <= best) and need(J, pin.c, d, ty * 64 + tx, hold, true)
 							if A then
 								local px, pz = (pin.y - A.y0) / CS, (pin.x - A.x0) / CS
 								for p = 1, A.np do
@@ -2754,7 +2956,7 @@ function T.Approach(places, flights, memo)
 					local fl = p.node and flights(i)
 					for j = 3, #places do
 						local q = places[j]
-						if i ~= j and not at[j] and (fl and q.node and fl[q.node] and fl[q.node].seconds or p.transport and p.transport == q.transport) then
+						if i ~= j and not at[j] and (fl and q.node and fl[q.node] and fl[q.node].seconds or p.transport and p.transport == q.transport or p.lift and p.lift == q.lift) then
 							at[j] = true
 						end
 					end

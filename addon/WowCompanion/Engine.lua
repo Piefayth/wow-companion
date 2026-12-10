@@ -141,18 +141,66 @@ do
 	end
 	local bus = E.bus or CreateFrame("Frame")
 	E.bus = bus
+	E.inCombat = InCombatLockdown() and true or false
+	local function setCombat(on, runWake)
+		on = on and true or false
+		if E.inCombat == on then
+			if runWake then wake() end
+			return
+		end
+		E.inCombat = on
+		if on and WC.mousePreview then
+			WC.MousePreview(false)
+			if WC.Say then WC.Say("Companion: mouse preview off (a fight began)") end
+		end
+		if not on and runWake then wake() end
+		if WC.Send then WC.Send("COMBAT_CHANGED", on) end
+	end
 	bus:RegisterEvent("PLAYER_LOGIN")
+	bus:RegisterEvent("PLAYER_REGEN_DISABLED")
 	bus:RegisterEvent("PLAYER_REGEN_ENABLED")
 	pcall(bus.RegisterEvent, bus, "ADDON_RESTRICTION_STATE_CHANGED")
 	bus:SetScript("OnEvent", function(_, event, ...)
 		if event == "PLAYER_LOGIN" then WC.StartSecureModules() end
-		if event == "PLAYER_REGEN_ENABLED" then wake() end
-		if event == "ADDON_RESTRICTION_STATE_CHANGED" then C_Timer.After(0, wake) end
+		if event == "PLAYER_REGEN_DISABLED" then setCombat(true) end
+		if event == "PLAYER_REGEN_ENABLED" then setCombat(false, true) end
+		if event == "ADDON_RESTRICTION_STATE_CHANGED" then
+			local kind, state = ...
+			local types, states = Enum.AddOnRestrictionType, Enum.AddOnRestrictionState
+			if types and states and kind == types.Combat then
+				if state == states.Activating then setCombat(true)
+				elseif state == states.Inactive and not InCombatLockdown() then setCombat(false) end
+			end
+			C_Timer.After(0, wake)
+		end
 		for owner, fn in pairs(events[event] or {}) do
 			local ok, err = WC.Perf.Call(labels[event][owner], fn, event, ...)
 			if not ok then geterrorhandler()(("%s %s: %s"):format(tostring(owner.name or owner), event, tostring(err))) end
 		end
 	end)
+
+	-- First-class combat state: flips true at ADDON_RESTRICTION_STATE_CHANGED (Combat, Activating),
+	-- while lockdown is not yet enforced so tabs/bindings/drags can leave cleanly, and false when
+	-- combat ends. Also honours InCombatLockdown() directly if already in a fight at load.
+	function WC.InCombat()
+		return E.inCombat == true or InCombatLockdown() == true
+	end
+	-- First-class combat availability check for any row, action, or menu entry: "Fight" or nil.
+	function WC.CombatOff(it)
+		if not (it and WC.InCombat()) then return nil end
+		if it.noCombat or it.secure or it.macro then return "Fight" end
+		local press = it.press
+		if press and (press.noCombat or press.secure or press.macro) then return "Fight" end
+		local go = it.go
+		if go and go.noCombat then return "Fight" end
+		return nil
+	end
+	-- Shared menu opener (registered by WowCompanion_Agent/ConvMenu.lua) so mouse menus can fall
+	-- back to our non-protected drawer in combat without Core depending on Agent.
+	function WC.SetMenu(fn) E.menu = fn end
+	function WC.ShowMenu(list, owner)
+		if E.menu then return E.menu(list, owner) end
+	end
 
 	-- What keeps code that is not the player's press from running now: a fight, or a restriction of
 	-- the game's, which outlasts the fight with secret values (five reads failed so out of combat
@@ -228,34 +276,27 @@ do
 	end
 	local mode = E.mode or CreateFrame("Frame")
 	E.mode = mode
+	mode:UnregisterAllEvents()
 	mode:RegisterEvent("INPUT_DEVICE_INTERFACE_TRANSITION")
 	-- A look at mouse mode with the controller on (the player, 2026-12-08: they want to see mouse
 	-- mode in game, not offline drawings): WC.mousePreview, which WC.Mouse() honours, turned on and
 	-- off by /wc mousepreview (WowCompanion_Link). No key, never saved (a reload ends it), turned on
-	-- only out of a fight, and ended as one begins. The game's interface style is never set: the
-	-- controller's own pointer and focus stay Blizzard's. Known side effects while it is on: the Ask
-	-- box takes the keyboard on the Chat tab (Window.lua focusAsk), the pad glyphs go and the
-	-- controller's cursor lights no row (the mouse's selection does). The keyboard is let go as it
-	-- ends (its INPUT_MODE handler, and PLAYER_REGEN_DISABLED's in a fight).
+	-- only out of a fight, and ended as one begins (setCombat at Activating, before lockdown). The
+	-- game's interface style is never set: the controller's own pointer and focus stay Blizzard's.
+	-- Known side effects while it is on: the Ask box takes the keyboard on the Chat tab (Window.lua
+	-- focusAsk), the pad glyphs go and the controller's cursor lights no row (the mouse's selection
+	-- does). The keyboard is let go as it ends (its INPUT_MODE handler).
 	-- WC.MousePreview(on) -> whether it is now as asked
 	function WC.MousePreview(on)
 		on = on and true or nil
-		if on and InCombatLockdown() then return false end
+		if on and (WC.InCombat() or InCombatLockdown()) then return false end
 		if WC.mousePreview == on then return true end
 		local was = WC.Mouse()
 		WC.mousePreview = on
 		if WC.Mouse() ~= was then WC.Send("INPUT_MODE", WC.Mouse()) end
 		return true
 	end
-	mode:RegisterEvent("PLAYER_REGEN_DISABLED")
-	mode:SetScript("OnEvent", function(_, event)
-		if event == "PLAYER_REGEN_DISABLED" then
-			if WC.mousePreview then
-				WC.MousePreview(false)
-				if WC.Say then WC.Say("Companion: mouse preview off (a fight began)") end
-			end
-			return
-		end
+	mode:SetScript("OnEvent", function()
 		WC.Send("INPUT_MODE", WC.Mouse())
 	end)
 
@@ -365,6 +406,8 @@ do
 			SmartNavigation:SetTargetButtonForFrame(frame, nil)
 		end)
 	end
+	function WC.CursorLocked() return fight() and true or false end
+	function WC.AfterCursor(fn) return WC.AfterCombat(fn, fight) end
 
 	-- Our windows in a fight. SmartNavigation hooks the hide of every window it
 	-- has focused, and that hook is one of the wrapped calls: a window of ours

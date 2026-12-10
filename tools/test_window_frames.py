@@ -283,11 +283,11 @@ function CreateFrame(kind, name, parent, template)
 	local f = region(parent, kind)
 	f.template = template
 	if name then _G[name] = f end
-	if template and template:find("PanelTopTabButtonTemplate", 1, true) then
-		f.Text = f:CreateFontString()
-		if parent then
-			parent.Tabs = parent.Tabs or {}
-			parent.Tabs[#parent.Tabs + 1] = f
+	if template and parent == nil then
+		for part in template:gmatch("[^,%s]+") do
+			if part == "PanelTopTabButtonTemplate" or part == "PanelTabButtonTemplate" then
+				error(part .. " cannot be created parentless (PanelTabButtonMixin:OnShow indexes self:GetParent())", 2)
+			end
 		end
 	end
 	if template and template:find("ButtonFrameTemplate", 1, true) then
@@ -330,6 +330,7 @@ debugprofilestop = CPU_MS
 InCombatLockdown = function() return false end
 SecureHandlerWrapScript = function() end
 SecureHandlerSetFrameRef = function() end
+RegisterStateDriver = function() end
 GetMoney = function() return 1000000 end
 GetInboxNumItems = function() return 0, 0 end
 HasSendMailItem = function() return false end

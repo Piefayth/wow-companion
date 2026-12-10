@@ -21,7 +21,7 @@ local function f(kind,p)
     function r:IsObjectType(k) return self.kind==k end
     return r
 end
-local frame=f('Frame');frame.Tabs={f('Button',frame)}
+local frame=f('Frame');frame.Tabs={f('Button',frame)};frame.TabAvailable=function() return true end
 local well,chatWell,askWell=f('Frame',frame),f('Frame',frame),f('Frame',frame)
 local function childFrame(k,parent,quiet)
     assert(k=="EditBox" and parent==askWell and quiet)
@@ -54,7 +54,7 @@ local FOOT,MOUSE_FOOT,ASK_H=2,3,4
 local foot,footRule,askLine={SetHeight=noop},{},{Fit=noop}
 WC={ChildFrame=childFrame,Link={Unheard=function() return nil end},Problem=function()end,Style={FONT={row="row"},DIM={},BRONZE={1,1,1},CLEAR=1},
     Transcript={PAD_X=1},Mouse=function() return mouse end,ConvMenu={Open=function() return menu end},Module=function() return {On=function() end} end,
-    AfterCombat=function(fn)fn()end,Conversations={Label=function(k)return k end,Wire=function(k)return k=="" and "main" or k end},Window={StepConversation=function()end}}
+    AfterCombat=function(fn)fn()end,InCombat=function() return InCombatLockdown and InCombatLockdown()==true or false end,Conversations={Label=function(k)return k end,Wire=function(k)return k=="" and "main" or k end},Window={StepConversation=function()end}}
 GetMouseFoci=function()return {hit}end;GetCurrentKeyBoardFocus=function()return focus end
 IsModifierKeyDown=function()return shift end;IsShiftKeyDown=IsModifierKeyDown
 strtrim=function(s)return s:match("^%s*(.-)%s*$") end;WowCompanion_ViewSlot=function()return slot end
@@ -109,10 +109,9 @@ away();tab:OnMouseDown('LeftButton');focus=popup;tab:OnClick();assert(focus==pop
 away();shift=true;tab:OnMouseDown('LeftButton');tab:OnClick();assert(focus==other);shift=false
 away();menu=true;focus=nil;tab:OnMouseDown('LeftButton');tab:OnClick();assert(not focus,'menu lost keyboard');menu=false
 -- Combat guards: entering combat blurs Ask; tab switch / show / click / slot switch in combat never steals focus;
--- placeRoom defers both askWell:SetShown and chatWell:SetPoint through AfterCombat.
-local combat, defer, queued = false, false, {}
+-- placeRoom updates unprotected askWell / chatWell synchronously in combat (needed for combat tab switches).
+local combat = false
 InCombatLockdown = function() return combat end
-WC.AfterCombat = function(fn) if defer then queued[#queued + 1] = fn else fn() end end
 frame.SelectTab(2); frame.SelectTab(1); assert(box:HasFocus())
 edge('PLAYER_REGEN_DISABLED'); assert(not box:HasFocus(),'combat start kept Ask focused')
 frame.inCombat = true
@@ -120,10 +119,9 @@ frame.SelectTab(2); frame.SelectTab(1); assert(not box:HasFocus(),'combat tab sw
 combat = true
 click(blank); assert(not box:HasFocus(),'mid-combat click stole focus')
 selectSlot('l1'); assert(not box:HasFocus(),'mid-combat slot switch stole focus')
-defer = true; mouse = false; frame.placeRoom()
-assert(askWell.shown == true, 'placeRoom toggled askWell synchronously during combat')
+mouse = false; frame.placeRoom()
+assert(askWell.shown == false, 'placeRoom did not hide unprotected askWell during combat')
 combat = false; frame.inCombat = false; edge('PLAYER_REGEN_ENABLED')
-for _, fn in ipairs(queued) do fn() end
-assert(askWell.shown == false, 'deferred placeRoom did not apply after combat')
+assert(askWell.shown == false, 'askWell stays hidden out of mouse mode')
 """)
 print("Conversation focus: open, tab, thread, native blur, outside and back, drag, popup, Escape, Enter, controller, combat guards; independent drafts/history, both Tab directions, delayed and failed reads.")

@@ -58,6 +58,7 @@ def test_rename_and_bind_combat():
             function f:SetScript(k, fn) self.scripts[k] = fn end
             function f:HookScript(k, fn) self.hooks[k] = self.hooks[k] or {}; table.insert(self.hooks[k], fn) end
             function f:RegisterEvent(e) self.events[e] = true end
+            function f:UnregisterAllEvents() self.events = {} end
             if name then _G[name] = f end
             return f
         end
@@ -76,10 +77,12 @@ def test_rename_and_bind_combat():
         ROWS = {}
         WC = { 
             Mouse = function() return true end,
+            InCombat = function() return InCombatLockdown() end,
             Companion = { built = function() return win end },
             SettingsPage = { Add = function(r) ROWS[#ROWS + 1] = r end, Refresh = function() end },
             Link = { Settings = function() return {} end, Binding = function(n) return n end },
             Pad = { Chord = function() return {} end, State = function() return nil end },
+            Send = function() end,
             Module = function() return { On = function(_, ev, fn) BUS[ev] = BUS[ev] or {}; table.insert(BUS[ev], fn) end } end,
         }
     """)
@@ -101,13 +104,13 @@ def test_rename_and_bind_combat():
         WC.Companion.Rename("")
         assert(not WowCompanionRenameBox:IsShown())
 
-        -- Action 5: WCBindCapture combat teardown & SetPropagateKeyboardInput combat guard
+        -- Action 5: WCBindCapture combat teardown on COMBAT_CHANGED(true) & SetPropagateKeyboardInput combat guard
         InCombatLockdown = function() return false end
         local talk
         for _, r in ipairs(ROWS) do if r.label == "Talk button" then talk = r end end
         talk.onClick()
-        assert(WCBindCapture:IsShown() and WCBindCapture.events.PLAYER_REGEN_DISABLED)
-        WCBindCapture.scripts.OnEvent(WCBindCapture, "PLAYER_REGEN_DISABLED")
+        assert(WCBindCapture:IsShown() and BUS.COMBAT_CHANGED and #BUS.COMBAT_CHANGED > 0)
+        for _, fn in ipairs(BUS.COMBAT_CHANGED) do fn(true) end
         assert(not WCBindCapture:IsShown() and COMMANDS[#COMMANDS] == "bind talk 7.1 cancel")
         -- Late COMPANION_STATUS arriving in combat must cancel without SetPropagateKeyboardInput
         talk.onClick()
@@ -143,6 +146,7 @@ def test_standin_and_window_combat_lock():
             function f:SetScript(k, fn) self.scripts[k] = fn end
             function f:HookScript(k, fn) self.hooks[k] = self.hooks[k] or {}; table.insert(self.hooks[k], fn) end
             function f:RegisterEvent(e) self.events[e] = true end
+            function f:UnregisterAllEvents() self.events = {} end
             function f:UnregisterEvent(e) self.events[e] = nil end
             function f:CreateAnimationGroup()
                 local g = { target=nil, to=1 }
@@ -312,6 +316,12 @@ def test_style_typing_convmenu_and_bags_mode():
         LINKED = {}
         WC = { 
             Mouse = function() return mouse end,
+            AfterCombat = function(fn) fn() end,
+            Keys = function(_, map)
+                if InCombatLockdown() then return end
+                ClearOverrideBindings()
+                for k, v in pairs(map or {}) do SetOverrideBindingClick(nil, true, k, v) end
+            end,
             HasAtlas = function() return true end,
             MarkFocusable = function() end, MarkIgnored = function() end, RereadCursor = function() end,
             FadeStacked = function(t) return t end,
@@ -325,6 +335,7 @@ def test_style_typing_convmenu_and_bags_mode():
         SET_PAD = function(v) padEnabled = v end
         SimpleControllerBags = {}
     """)
+    luagame.gate(lua)
     lua.execute(open(os.path.join(CORE, "Background.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(AGENT, "ConvMenu.lua"), encoding="utf-8").read())
@@ -426,10 +437,10 @@ def test_static_invariants():
     wk = open(os.path.join(AGENT, "WindowKeys.lua"), encoding="utf-8").read()
     assert '"TAB"' not in wk
     jobs = open(os.path.join(AGENT, "Jobs.lua"), encoding="utf-8").read()
-    assert '{ "PAD2", "Close" }' in jobs
-    # Action 7: drag lock while least set, cover() on grip OnMouseUp
+    assert '{ "PAD2", "Close" }' not in jobs
+    # Action 7: drag lock while least set or in combat, cover() on grip OnMouseUp
     win = open(os.path.join(AGENT, "Window.lua"), encoding="utf-8").read()
-    assert 'if not InCombatLockdown() and not least then frame:StartMoving() end' in win
+    assert 'if not WC.InCombat() and not InCombatLockdown() and not least then' in win
     # Action 8: Typing checks cell visibility, ToolPage calls LetGo on INPUT_MODE
     typing = open(os.path.join(CORE, "Typing.lua"), encoding="utf-8").read()
     assert 'not t.cell or t.cell:IsVisible()' in typing

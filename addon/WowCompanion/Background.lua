@@ -1,5 +1,7 @@
 -- Draws and cooperative jobs spend the same 3 ms deadline. When draws and jobs both
--- want every frame they alternate first turn; draws still run in combat, jobs never do.
+-- want every frame they alternate first turn; draws still run in combat, while jobs
+-- pause in combat unless explicitly opted in (combat = true, e.g. a visible read-only
+-- tab that the player is actively browsing), using the same measured headroom budget.
 -- Within a job turn, the direction the player is waiting for gets first use of the
 -- slice. The ordinary round-robin cursor is preserved while it waits. A callback runs
 -- at most once per frame, even when it yields before the deadline.
@@ -11,6 +13,7 @@ local K = WC.Kept("Background")
 -- queued: job -> its queue; moves: the jobs to move, in the order asked, each job -> the queue it goes to
 -- (a list: a table keyed by functions walks in their addresses' order, another each session)
 K.urgent, K.jobs, K.queued, K.moves = K.urgent or {turn=1}, K.jobs or {turn=1}, K.queued or {}, K.moves or {}
+K.combat = K.combat or {}
 K.first, K.firstSet = K.first or {}, K.firstSet or {}
 -- K.jobsFirst: the draws ran first last time both wanted the frame: the jobs' turn now
 -- While a measured job is queued, count each runner frame once (K.watched, K.counts). Missed turns are
@@ -23,7 +26,7 @@ end
 local function problem(fn, err)
 	WC.Problem(("Background work stopped (%s): %s"):format(K.names[fn], tostring(err)))
 end
-local function serve(q, stop, target)
+local function serve(q, stop, target, onlyCombat)
 	local tried, served, last = 0
 	while tried < #q do
 		local now = debugprofilestop()
@@ -31,21 +34,33 @@ local function serve(q, stop, target)
 		K.turnAt = now
 		if q.turn > #q then q.turn = 1 end
 		local job = q[q.turn]
-		last = job
-		if job == target then served = true end
-		local ok, done
-		if WC.Perf and WC.Perf.Call then ok, done = WC.Perf.Call("bg " .. (K.names[job] or "?"), job, stop)
-		else ok, done = pcall(job, stop) end
-		if not ok then problem(job, done) end
-		if not ok or done then
-			if K.watched == job then K.watched, K.counts = nil, nil end
-			K.queued[job], K.moves[job] = nil, nil
-			table.remove(q, q.turn)
-		else
+		if onlyCombat and not K.combat[job] then
 			q.turn, tried = q.turn + 1, tried + 1
+		else
+			last = job
+			if job == target then served = true end
+			local ok, done
+			if WC.Perf and WC.Perf.Call then ok, done = WC.Perf.Call("bg " .. (K.names[job] or "?"), job, stop)
+			else ok, done = pcall(job, stop) end
+			if not ok then problem(job, done) end
+			if not ok or done then
+				if K.watched == job then K.watched, K.counts = nil, nil end
+				K.queued[job], K.moves[job], K.combat[job] = nil, nil, nil
+				table.remove(q, q.turn)
+			else
+				q.turn, tried = q.turn + 1, tried + 1
+			end
 		end
 	end
 	return served, last
+end
+local function hasCombatJobs()
+	for _, q in ipairs({ K.urgent, K.jobs }) do
+		for i = 1, #q do
+			if K.combat[q[i]] then return true end
+		end
+	end
+	return false
 end
 local function headroom(start)
 	local cap = (K.rushUntil and start < K.rushUntil) and math.max(WC.SLICE, RUSH_SLICE) or WC.SLICE
@@ -77,9 +92,10 @@ K.runner:SetScript("OnUpdate", function(self)
 	local target, tally = K.watched, K.counts
 	local served, last
 	local fight = InCombatLockdown()
+	local canRunJobs = (not fight and (#K.urgent > 0 or #K.jobs > 0)) or (fight and hasCombatJobs())
 	-- both want the frame: the draws' turn, then the jobs'
 	local draws = #K.first > 0
-	if draws and (#K.urgent > 0 or #K.jobs > 0) and not fight then
+	if draws and canRunJobs then
 		draws = not K.jobsFirst
 		K.jobsFirst = not K.jobsFirst
 	end
@@ -99,19 +115,23 @@ K.runner:SetScript("OnUpdate", function(self)
 		if #K.first == 0 then self:Hide() end
 		return
 	end
-	if fight then
+	if fight and not hasCombatJobs() then
 		K.lastSpent = debugprofilestop() - start
 		if tally then tally.combat = (tally.combat or 0) + 1 end
 		return
 	end
 	local stop = start + slice
-	local hi, hlast = serve(K.urgent, stop, target)
-	local lo, llast = serve(K.jobs, stop, target)
+	local hi, hlast = serve(K.urgent, stop, target, fight)
+	local lo, llast = serve(K.jobs, stop, target, fight)
 	K.lastSpent = debugprofilestop() - start
 	served, last = hi or lo, llast or hlast or last
 	if tally then
-		local key = served and "ran" or (last and K.names[last]) or "frame setup"
-		tally[key] = (tally[key] or 0) + 1
+		if fight and target and not K.combat[target] then
+			tally.combat = (tally.combat or 0) + 1
+		else
+			local key = served and "ran" or (last and K.names[last]) or "frame setup"
+			tally[key] = (tally[key] or 0) + 1
+		end
 	end
 end)
 function WC.First(fn)
@@ -129,9 +149,11 @@ function WC.Rush(on)
 end
 -- A job is in the queue it was last asked for: one the player has come to wait on (direction) moves to
 -- the first use of the slice, and back when asked without (the Compendium's while its page shown waits),
--- moved as the next frame begins (never inside a queue's turn)
-function WC.Background(job, frameCounts, direction)
+-- moved as the next frame begins (never inside a queue's turn). combat: opt in to run during combat
+-- (false/nil pauses in combat as before).
+function WC.Background(job, frameCounts, direction, combat)
 	local q = direction and K.urgent or K.jobs
+	K.combat[job] = combat and true or nil
 	if frameCounts then K.watched, K.counts = job, frameCounts end
 	if K.queued[job] then
 		local to = K.queued[job] ~= q and q or nil
