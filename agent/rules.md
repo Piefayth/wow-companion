@@ -156,7 +156,7 @@ can be offered, and put it last. Each step has a `kind`:
   (`counter:sell[:<id>]|buy[:<id>]|posts|bids|inbox|send`), `settings[:<section>]`,
   `equip:<slotID>`. Every section names things by real game IDs or addresses so the addon
   reads live names, tooltips, prices, distances, quests and errands from the game and
-  Compendium:
+  Compendium. Each section is an object whose `type` names it (`{"type":"map","map":1451,...}`):
   - `page`: `to` (any address above), optional `part` (section heading filter).
   - `map`: `map` (uiMapID), optional `route: true`, `label`, `marks` (`{ to: "npc:<id>"|"object:<id>" }` or `{ x, y, label }`, 0–100), `areas` (`{ x, y, radius }` or `{ x0, y0, x1, y1 }`, `tone: "area"|"roam"`).
   - `chart`: `item` (itemID), optional `house`, `span` (`24h`, `7d`, `30d`, `all`), `line` (copper).
