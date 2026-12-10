@@ -4,7 +4,9 @@
 //! Everything else (progress, steps, a stop's answer, a developer's `dev_load`) is a
 //! `Msg` about now. `dev_load` is never an agent's step (src/agent/spoken.rs names
 //! those): only `wow-companion dev-load` makes it, and the game's dispatch alone
-//! takes it, never a step or a follow-up (Link.lua).
+//! takes it, never a step or a follow-up (Link.lua). An ask's message (src/strip.rs)
+//! also knows the read the game answers it under (`Msg::answer`), never written:
+//! that answer tells the inbox the game has applied the write it rode in.
 //!
 //! A message is built once and read by its fields, never edited as text or told
 //! apart by its prefix: a field added in front would break a reader elsewhere.
@@ -47,17 +49,19 @@ impl Value {
 pub(crate) struct Msg {
     kind: Option<&'static str>,
     fields: Vec<(&'static str, Value)>,
+    /// The read the game answers it under, for the PC alone (`answered_under`).
+    answer: Option<String>,
 }
 
 impl Msg {
     /// A message the addon's dispatch takes by its `kind`.
     pub(crate) fn new(kind: &'static str) -> Msg {
-        Msg { kind: Some(kind), fields: Vec::new() }
+        Msg { kind: Some(kind), fields: Vec::new(), answer: None }
     }
 
     /// A plain table (an entry of a list).
     pub(crate) fn table() -> Msg {
-        Msg { kind: None, fields: Vec::new() }
+        Msg { kind: None, fields: Vec::new(), answer: None }
     }
 
     pub(crate) fn text(mut self, key: &'static str, value: &str) -> Msg {
@@ -98,6 +102,17 @@ impl Msg {
     pub(crate) fn msg(mut self, key: &'static str, value: Msg) -> Msg {
         self.fields.push((key, Value::Msg(value)));
         self
+    }
+
+    /// The game answers it on the strip under read `id`, drawn only as it runs
+    /// the message, so only once it has applied the write it rode in.
+    pub(crate) fn answered_under(mut self, id: &str) -> Msg {
+        self.answer = Some(id.to_string());
+        self
+    }
+
+    pub(crate) fn answer(&self) -> Option<&str> {
+        self.answer.as_deref()
     }
 
     pub(crate) fn kind(&self) -> Option<&'static str> {
@@ -275,14 +290,31 @@ pub(crate) fn progress_job(msg: &Msg) -> Option<i128> {
 
 /// What a newer message with the same key makes worthless to the game (the
 /// inbox keeps only the newest, src/inbox.rs): a progress line, its request's
-/// next one; a `dev_load`, the next `dev_load`, sent only once the last has run
-/// or is past its due (`wow-companion dev-load` waits for each answer, and asks
-/// are served one at a time: src/strip.rs).
+/// next one; a `dev_load`, the next `dev_load`, so at most one is ever in the
+/// inbox (it also leaves at its answer or its due: src/inbox.rs).
 pub(crate) fn outdated_by(msg: &Msg) -> Option<String> {
     match msg.kind() {
         Some("dev_load") => Some("dev_load".into()),
         _ => progress_job(msg).map(|job| format!("progress {job}")),
     }
+}
+
+/// The companion has read the game's strip `key` (src/requests.rs): the game
+/// draws its next. A strip that answers an ask is drawn only as the game runs
+/// the ask, so it also says the game has applied every write up to the ask's.
+pub(crate) fn read(key: &str) -> Msg {
+    Msg::new("read").text("key", key)
+}
+
+/// The strip a `read` says was read.
+pub(crate) fn read_of(msg: &Msg) -> Option<&str> {
+    if msg.kind() != Some("read") {
+        return None;
+    }
+    msg.fields.iter().find_map(|(key, value)| match value {
+        Value::Text(text) if *key == "key" => Some(text.as_str()),
+        _ => None,
+    })
 }
 
 /// Addon files run again in the game as the addon's own code (`wow-companion
@@ -293,6 +325,12 @@ pub(crate) fn outdated_by(msg: &Msg) -> Option<String> {
 pub(crate) fn dev_load(files: &[(String, String)], key: &str, due: u64) -> Msg {
     let files = files.iter().map(|(path, text)| Msg::table().text("path", path).text("text", text)).collect();
     Msg::new("dev_load").list("files", files).text("key", key).int("due", due)
+}
+
+/// The unix second past which the game runs none of `msg` (a `dev_load`'s due:
+/// Link.lua's devLoad).
+pub(crate) fn due(msg: &Msg) -> Option<u64> {
+    (msg.kind() == Some("dev_load")).then(|| msg.int_of("due")?.try_into().ok()).flatten()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

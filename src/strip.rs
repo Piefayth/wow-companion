@@ -324,10 +324,10 @@ impl Ask {
         Ok((seconds, slot.trim().to_string(), ask))
     }
 
-    /// The message for the game, its strip to open with read `id`, watched for
-    /// `seconds` from now.
+    /// The message for the game, its strip to open with read `id` (answered
+    /// under it: `Msg::answered_under`), watched for `seconds` from now.
     fn message(&self, slot: &str, id: &str, seconds: f64) -> crate::message::Msg {
-        match self {
+        let msg = match self {
             Ask::Lua(lua) => {
                 let mut msg = crate::message::Msg::new("lua");
                 if !slot.is_empty() {
@@ -342,7 +342,8 @@ impl Ask {
                 let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|at| at.as_secs()).unwrap_or_default();
                 crate::message::dev_load(files, id, now + seconds.ceil() as u64)
             }
-        }
+        };
+        msg.answered_under(id)
     }
 }
 

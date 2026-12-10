@@ -332,7 +332,9 @@ states in the character's `AddOns.txt`, written by `C_AddOns.SaveAddOns()` and r
 
 - **One inbox** (docs/proposals/reliable-channel.md, `src/inbox.rs`): the mailbox's
   `Mail.lua`, which the game reads at every load: every batch sent this session as a numbered
-  write, and the ledger's unsaved lines and jobs. The PC replaces it whole at every send and
+  write, and the ledger's unsaved lines and jobs. A write keeps its number but not what the game
+  will never read again: what a newer message outdates, a message past its due, and every write
+  up to an ask whose strip answer the PC has read. The PC replaces it whole at every send and
   ledger change (written beside, renamed over): the game reports an empty or half-written Lua
   file as a Lua error.
 - **Slots**: 512 load-on-demand addons, `WowCompanion_S001…`, each a .toc and a Slot.xml naming
