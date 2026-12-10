@@ -672,18 +672,24 @@ if WC.Pages and WC.Pages.Register then
 					pcall(fn, r)
 				end
 				if r.bars then
-					local labels = { "Night", "Morning", "Afternoon", "Evening" }
-					local parts = {}
+					local labels = { "Night (00–06)", "Morning (06–12)", "Afternoon (12–18)", "Evening (18–24)" }
+					local wroteHead = false
 					for b = 1, 4 do
-						if (r.bars[b] or 0) > 0 then parts[#parts + 1] = ("%s %s"):format(labels[b], S.Count(r.bars[b])) end
-					end
-					if #parts > 0 then
-						if pendingLabel then page.lines[#page.lines + 1] = { kind = "head", text = pendingLabel }; pendingLabel = nil end
-						page.lines[#page.lines + 1] = { text = "By time of day", value = table.concat(parts, "  ") }
+						if (r.bars[b] or 0) > 0 then
+							if pendingLabel and not wroteHead then
+								page.lines[#page.lines + 1] = { kind = "head", text = pendingLabel }
+								pendingLabel, wroteHead = nil, true
+							end
+							page.lines[#page.lines + 1] = { text = labels[b], value = S.Count(r.bars[b]) }
+						end
 					end
 				elseif r.note and r.note ~= "" then
 					if pendingLabel then page.lines[#page.lines + 1] = { kind = "head", text = pendingLabel }; pendingLabel = nil end
 					page.lines[#page.lines + 1] = { text = r.note, kind = "dim" }
+					if r.note:find("Checking", 1, true) then
+						page.hasLive = true
+						page.waiting = true
+					end
 				elseif r.name and r.name ~= "" then
 					local right = r.right
 					if (not right or right == "") and r.cols and #r.cols > 0 then
@@ -722,7 +728,7 @@ if WC.Pages and WC.Pages.Register then
 			end
 		end
 		normalizeRuns(page.items)
-		if model.waiting and C.BookWork then C.BookWork() end
+		if (model.waiting or page.waiting) and C.BookWork then C.BookWork() end
 		return page
 	end
 
