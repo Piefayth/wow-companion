@@ -10,11 +10,13 @@ and the arrow; where the player stands (T.Locate) on a deck over the ground; and
      words, then the bearing at the edge, for 100 frames of walking past it planning nothing
   2. footing on a deck over the ground: off the mesh, "no mapped footing here"; an ADT not read yet is read in the
      background (never by a frame), not in a fight; two floors and no height, Harvest asked once and nothing planned
-     before its height, which chooses the floor the walk starts on; a 3 yd hitch on the deck keeps the deck
+     before its height, which chooses the floor the walk starts on; a 3 yd hitch on the deck keeps the deck; its edge
+     walked past with no height keeps the deck, not the ground under it; fallen off it, nowhere, then the ground
   3. the shipped maps: the Durotar approaches and a mounted Orgrimmar trip, and errand 808's crossing, as walks,
      flights and rides of the kinds expected, each ending at its place; from the floor of Orgrimmar's auction house
      (three floors over each other there, no height), a plan from the polygon the arrow stands the player on steers
-     from it (from the point alone the way began on another floor: "Finding direction..." for good, 2026-12-10)
+     from it (from the point alone the way began on another floor: "Finding direction..." for good, 2026-12-10);
+     Orgrimmar's gate deck walked into its parapet with no height stays on the deck (the ground under it, 2026-12-10)
 """
 import math
 import os
@@ -185,10 +187,23 @@ assert(from[#from].z == 20 and ROUTES[#ROUTES].lines, "the height not the walk's
 -- a 3 yd hitch on the deck keeps the deck
 local at = T.Locate(1, 115, 120, 20)
 assert(at and T.Locate(1, 118.1, 120, nil, at) and T.Locate(1, 118.1, 120, nil, at).p == at.p, "the hitch lost the deck")
+-- the deck left by its edge, no portal crossed, with no height: still the deck, never the ground under its edge (the
+-- only polygon holding the point); fallen off (further than OFF from the deck), nowhere at its height, then the ground
+local function deck(q) return q and T.Locate(1, 120, 120, 20).p == q.p end
+local edge = at
+for i = 1, 60 do
+    local n = T.Locate(1, 138 + i * .05, 120, nil, edge)
+    assert(deck(n), "the deck's edge stood on the ground under it at " .. (138 + i * .05))
+    edge = n
+end
+local fell, why = T.Locate(1, 144, 120, nil, edge)
+assert(not fell and why == "nowhere", "fallen off the deck: " .. tostring(why))
+local landed = T.Locate(1, 144, 120)
+assert(landed and not deck(landed), "landed: not the ground")
 Harvest = nil
 PROVIDED.release()
 """)
-    check("2 footing: off the mesh, read in the background and not in a fight, two floors and Harvest's height, a hitch", True)
+    check("2 footing: off the mesh, read in the background and not in a fight, two floors and Harvest's height, a hitch, the deck's edge", True)
 
 
 def shipped():
@@ -244,6 +259,26 @@ def shipped():
     end""")
     said = steer(known.__contains__)
     check("3 from the auction house's floor to errand 989: %s" % said, said == "steered")
+    # Orgrimmar's gate: a deck (25.2, the client's collision) over the ground (9 there), walked east from its middle into
+    # its parapet with no height (the arrow sent the player along the ground under it, into the parapet, 2026-12-10)
+    gate = lua.eval("""function()
+        local T = WC.Travel
+        local x, y = 1444.8, -4420
+        while not T.Load(1, x, y) do end
+        local at = T.Locate(1, x, y, 25.2)
+        local under = T.Locate(1, x, y, 9)
+        if not (at and under and at.p ~= under.p) then return "no deck over the ground there" end
+        for i = 1, 304 do
+            local w = y - i * .05
+            at = T.Locate(1, x, w, nil, at)
+            if not at then return "lost at " .. w end
+            local ground = T.Locate(1, x, w, 9.3)
+            if ground and at.p == ground.p then return "on the ground under the deck at " .. w end
+        end
+        return "on the deck"
+    end""")
+    said = gate()
+    check("3 Orgrimmar's gate deck walked into its parapet: %s" % said, said == "on the deck")
 
 
 def main():

@@ -179,7 +179,12 @@ slice, measured 2026-12-10); the number of part folders is what `pack.py` prints
 - **Point location**: `T.Locate`: the polygon kept from frame to frame while it holds the player, or moved across its
   portals; else the polygons holding the point, chosen by height range (its vertices', widened by a climb) when there
   is a height (the nearest height there among those whose range holds it; none holding it, the nearest polygon within
-  OFF whose range does), "floors" when more than one and none.
+  OFF whose range does), "floors" when more than one and none. Left by an edge no portal crosses, with no height
+  given, the height is the kept polygon's where the player left it: a body changes floors only by a portal or a fall,
+  and a fall finds nothing at that height ("nowhere"), so the next locate, with nothing kept, takes the floor under it.
+  (Taking the only polygon holding the point put the player on the ground under Orgrimmar's gate deck whenever they
+  brushed its parapet, kept them there, as it holds the whole courtyard, and the arrow led them along the ground into the
+  parapet, 2026-12-10.)
 - **The arrow**: `T.Steer`: the funnel from where the player stands through the rest of its stretch: the needle turns
   to its first corner; the yards past it are the path's own when the corner is the path's (a fastest way's suffix from
   one of its corners is the fastest from there), else worked out once and kept. Straight on to a takeoff, it aims over
