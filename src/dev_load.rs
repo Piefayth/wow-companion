@@ -14,10 +14,12 @@
 //!
 //! What it cannot show is said, never sent: a .toc (read at the game's start), an
 //! .xml, art or any file the game reads from disk only at its load, a file of an
-//! addon folder the game has not got (a restart), a file no .toc names. What was
-//! built once at load from the old code stays as built, and a file whose state was
-//! built at the game's load events loses it (docs/ui-style.md §11; Link.lua's
-//! dev_load says what running a file again reaches). A reload clears all of it.
+//! addon folder the game has not got (a restart), a file no .toc names, and a file
+//! the worktree's own check refuses (tools/dev_load_refused.txt: one whose second run
+//! leaves the session otherwise than it was, one using its addon's private table, one
+//! marked never). What was built once at load from the old code stays as built
+//! (docs/ui-style.md §11; Link.lua's dev_load says what running a file again reaches).
+//! A reload clears all of it.
 
 use std::{collections::HashMap, fs, io, path::Path, process::Command};
 

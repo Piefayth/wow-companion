@@ -269,22 +269,22 @@ python -I tools/preview.py Compendium --setup my-setup.lua --wait 3
     tab, a new page), so a page file's change shows whole;
   - a function another file took into a local at its load (`local Chips = WC.Style.Chips`) stays the
     old one, and so does whatever was built once from the old code and is not built again (a page
-    whose own file you did not change, a font object, the window itself). Change that page's file
-    too, or ask for an install and the player's reload.
-  - a file run a second time also does its load-time work a second time: frames it makes, hooks,
-    events. Frames cannot be destroyed, so the old ones stay (hidden or idle) until a reload.
-  - a file that builds its state when the game's load events come (ADDON_LOADED, PLAYER_LOGIN,
-    PLAYER_ENTERING_WORLD on a frame of its own), or whose builder another file called then (the
-    window: Agent.lua builds it through Window.lua), loses that state when run again: those events
-    never come again, and its new functions read empty locals until the player's reload (Agent.lua
-    or Window.lua run again: the window's tabs and `ShowTab` gone, and putting the installed copy
-    back does not bring them back). Never preview a change to such a file (Engine.lua, Link.lua,
-    Agent.lua, Window.lua among them); a WC.Module's Enable runs again cleanly (a name registered
-    again disables the old one first). `python -I tools/load_all.py --frames 10 --again
-    <Addon/File.lua>` runs a file a second time off the game and says what the window is after.
+    whose own file you did not change, the window itself: its build is Agent.lua's, at login). Change
+    that page's file too, or draw the new part into the preview's own frame (below).
+  - a file runs a second time only as it ran: what it builds at load that outlives the run (a
+    registry, a frame listening for events, a hook, state a load event or another file filled) is
+    kept, in its published table or `WC.Kept(name)` (Engine.lua's header says how; `WC.KeptHook`
+    for a hook), never made anew. Write new files so. `python -I tools/load_all.py --again` runs
+    every file of ours a second time off the game and fails on one that leaves the session otherwise
+    than it was (its listeners, hooks, the window and what each tab draws, the registries); it
+    writes `tools/dev_load_refused.txt`, which dev-load refuses (`not sent: refused`), each with
+    why: a file found broken so, one that uses its addon's private table (the Simple Controller
+    suite's), one marked `-- dev-load: never (why)` (the channel's Link.lua, Strip.lua and
+    Status.lua; the Sandbox). The list only shrinks: a file made to run twice leaves it at the next
+    whole run. `--again <Addon/File.lua>` checks one file.
 - **What is not live.** dev-load lists it as `not sent`: a .toc, an .xml, art, a file of a new
-  addon folder, a file no .toc names, a removed file. Those need an install and the player's reload
-  (a new folder, a restart).
+  addon folder, a file no .toc names, a removed file, a file the list above refuses. Those need an
+  install and the player's reload (a new folder, a restart).
 - **Building for preview.** Write a new part or panel as a function of a parent frame. Your setup
   then draws it into `P.Root()`, a frame of the preview's own over the window, using the live
   Style parts. The setup can also walk a page with the page's own pad functions (`P.page.pad.move`,

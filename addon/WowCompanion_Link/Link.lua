@@ -241,7 +241,7 @@ end
 -- the file puts in _G or WC where another stood becomes that one: the old table takes the new one's
 -- fields (and metatable), and the new one, which the file's own functions hold, reads and writes
 -- through to it; so whatever took the old (`local S = WC.Style`) sees the new code. A function another
--- file took into a local at its load stays the old one. Refused in a fight or a restriction of the
+-- file took into a local at its load stays the old one; what the file kept is its own (WC.Kept, Engine.lua). Refused in a fight or a restriction of the
 -- game's (WC.Held), and run never past its due (the PC stopped waiting); a file of an addon the game
 -- has not loaded is skipped. Answered on the strip under its key: "LOADED <files run>", then a line
 -- for each file skipped ("SKIPPED <file>: why") and each error the run raised ("x<count> <error>",
