@@ -48,6 +48,9 @@ GAME = {
 
 def main():
     problems = []
+    graph = {str(q): {"before": parents} for q, parents in
+             [(1, []), (2, [1]), (3, [2]), (4, [1, 3, 5, 95998]), (5, [])]}
+    assert dict(eglink_pack.observed_before(graph))[4] == [3, 5]
     eglink_pack.gamedata.table = lambda name, locale=None: TABLES[locale] if name == "SkillLine" else []
     lines = eglink_pack.skill_lines()
     for name, want in (("Poisons", 40), ("Leatherworking", 165), ("가죽세공", 165), ("독", 40)):

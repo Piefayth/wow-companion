@@ -18,6 +18,12 @@ def main():
         end
         error("Missing General Angerforge's grouped Hand of Justice windows")
     """)
+    lua.execute("""
+        local q = PROVIDED.compendium.thing("quest", 4941)
+        assert(q.prev[1] == 4903 and q.next == 4974 and q.source.build)
+        local a = PROVIDED.compendium.thing("quest", 376).alsoDone
+        assert(a.members >= 2 and a.characters >= a.members and a.before[1] == 363)
+    """)
     print("Compendium provider evidence passed")
 
 

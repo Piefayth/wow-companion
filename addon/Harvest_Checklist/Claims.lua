@@ -79,7 +79,7 @@ end
 -- the game's classification numbers (creature cache) as Harvest's words (UnitClassification's)
 local CLASS = { [0] = "normal", [1] = "elite", [2] = "rareelite", [3] = "worldboss", [4] = "rare", [5] = "trivial", [6] = "minus" }
 
-local cache = { npc = {}, object = {}, quest = {}, vendor = {}, trainer = {}, loot = {}, item = {}, route = {}, mob = {}, lootQuest = {} }
+local cache = { also = {}, npc = {}, object = {}, quest = {}, vendor = {}, trainer = {}, loot = {}, item = {}, route = {}, mob = {}, lootQuest = {} }
 local function cached(kind, id, parse, from, as)
 	local c = cache[as or kind][id]
 	if c ~= nil then return c or nil end
@@ -204,6 +204,13 @@ local function ids(f)
 	local out = {}
 	for n in (f or ""):gmatch("%d+") do out[#out + 1] = tonumber(n) end
 	return out
+end
+-- Common earlier completions among the characters who accepted the quest, reduced per build.
+function Cl.AlsoDone(id)
+	return cached("also", id, function(f)
+		return { characters = tonumber(f[1]), members = tonumber(f[2]), source = Cl.Source(num(f[3]), "quest_prerequisites"),
+			before = ids(f[4]) }
+	end)
 end
 function Cl.Item(id)
 	local c = cache.item[id]

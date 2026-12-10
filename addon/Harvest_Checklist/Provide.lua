@@ -467,21 +467,22 @@ end
 local function questSummary(id)
 	local b = book()
 	local givers, turnins, spots = {}, {}, {}
-	local seenG, seenT = {}, {}
+	local who, offers = C.Sources.CharacterID(), {}
+	local q = C.Claims.Quest(id)
 	for _, t in ipairs({ b and b.npcs or {}, b and b.objects or {} }) do
 		for _, e in pairs(t) do
 			local eid = e.npc or e.object
 			local ekind = e.npc and "npc" or "object"
+			local stated = e.offers and e.offers[id] and e.offers[id][who]
+			if stated then offers[#offers + 1] = { kind = ekind, id = eid, state = stated, at = e.offerAt[id][who] } end
 			local offers = (e.offers and e.offers[id]) or (e.claims and e.claims.offers and e.claims.offers[id])
 			local takes = B.Takes(e, id) or (e.claims and e.claims.takes and e.claims.takes[id])
-			if offers and not seenG[ekind .. ":" .. eid] then
-				seenG[ekind .. ":" .. eid] = true
+			if offers then
 				local sp = spotsOf(e)
 				givers[#givers + 1] = { kind = ekind, id = eid, name = nameOf(e), spot = sp[1], unseen = e.unseen == true }
 				if sp[1] then spots[#spots + 1] = { map = sp[1].map, x = sp[1].x, y = sp[1].y, name = nameOf(e), kind = ekind, id = eid, role = "Starts" } end
 			end
-			if takes and not seenT[ekind .. ":" .. eid] then
-				seenT[ekind .. ":" .. eid] = true
+			if takes then
 				local sp = spotsOf(e)
 				turnins[#turnins + 1] = { kind = ekind, id = eid, name = nameOf(e), spot = sp[1], unseen = e.unseen == true }
 				if sp[1] then spots[#spots + 1] = { map = sp[1].map, x = sp[1].x, y = sp[1].y, name = nameOf(e), kind = ekind, id = eid, role = "Ends" } end
@@ -491,7 +492,9 @@ local function questSummary(id)
 	return {
 		kind = "quest", id = id, key = "quest:" .. id,
 		name = R.QuestTitle(id) or (C.BookM and C.BookM.thingName("quest:" .. id)) or ("Quest " .. id),
-		givers = givers, turnins = turnins, spots = spots,
+		givers = givers, turnins = turnins, spots = spots, offers = offers,
+		prev = q and q.prev, next = q and q.next, source = q and C.Claims.Source(q.build, "quests.enUS"),
+		alsoDone = C.Claims.AlsoDone(id), inLog = R.OnQuest(id), completed = R.QuestDone(id), currentOffer = R.CurrentOffer(id),
 	}
 end
 

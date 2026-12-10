@@ -1079,6 +1079,53 @@ def layered(recs):
 REACTIONS = {1: "hated", 2: "hostile", 3: "unfriendly", 4: "neutral", 5: "friendly", 6: "honored", 7: "revered", 8: "exalted"}
 
 
+def quest_lookup(query, recs, official=False):
+    """A cache link, a build's co-completions, and each character's last reads."""
+    import compendium
+    cl = compendium.catalogue("quest", "also").Claims
+    if query.isdecimal():
+        ids = [int(query)]
+    else:
+        ids = sorted(q for q in cl.Ids("quest").values() if query.casefold() in (cl.Quest(q).title or "").casefold())
+    if not ids:
+        print("No matching recorded quest")
+    characters = quests(recs)
+    for q in ids:
+        row, also = cl.Quest(q), cl.AlsoDone(q)
+        print(f"Quest {q}  {row.title if row and row.title else '(title unknown)'}")
+        if row:
+            print("Cache links (EG Link %s): incoming %s, successor %s" %
+                  (cl.Source(row.build, "quests.enUS").build, sorted(row.prev.values()), row.next or "unrecorded"))
+        if also:
+            print(f"These {also.characters} characters ({also.members} members, EG Link {also.source.build}) "
+                  f"had also done (direct observed links): {sorted(also.before.values())}")
+        if official:
+            import auctions
+            cfg = auctions.settings()
+            if not cfg:
+                print("Blizzard quest requirements unavailable without API settings")
+            else:
+                import urllib.error
+                try:
+                    requirements = auctions.get(cfg, f"/data/wow/quest/{q}", namespace="static").get("requirements", {})
+                    print("Blizzard quest requirement expression:", requirements.get("quests", "none supplied"))
+                except urllib.error.URLError as error:
+                    print("Blizzard quest requirements unavailable:", error.reason)
+        for who, c in characters.items():
+            if q in c["done"]:
+                print(who, "completed by" if c["done"][q] == c["base"] else "completion recorded", stamp(c["done"][q]))
+            if c["log_at"] is not None:
+                print(who, "log", stamp(c["log_at"]), c["log"].get(q, "absent"))
+        who = None
+        for rec in recs:
+            if rec["kind"] == "session":
+                who = rec.get("character")
+            elif rec["kind"] == "offer":
+                for offered in rec["rows"] or []:
+                    if offered["quest"] == q:
+                        print(who, stamp(rec["at"]), rec["window"], rec["src"], rec["id"], offered["state"])
+
+
 def print_quests(recs, who=None):
     names, known = chosen(quests(recs), who)
     if not known:
@@ -1177,6 +1224,12 @@ def print_check(chunks):
 
 def main():
     what = sys.argv[1] if len(sys.argv) > 1 else "all"
+    if what == "quest":
+        args = [word for word in sys.argv[2:] if word != "--blizzard"]
+        if not args:
+            sys.exit("quest <id or title> [--blizzard]")
+        quest_lookup(" ".join(args), read(), "--blizzard" in sys.argv[2:])
+        return
     db, chunks = journal()
     if db is None:
         print("no journal yet: Harvest writes HarvestDB at the first reload or logout after it is installed")

@@ -330,6 +330,15 @@ function R.QuestTitle(q) return str((ask(C_QuestLog.GetTitleForQuestID, q))) end
 -- the game asked for the quest's data (QUEST_DATA_LOAD_RESULT tells when it comes)
 function R.LoadQuest(q) ask(C_QuestLog.RequestLoadQuestByID, q) end
 -- this character's state of quest q: true, false, or nil when hidden
+function R.CurrentOffer(q)
+	if QuestFrameDetailPanel and QuestFrameDetailPanel:IsVisible() and num((ask(GetQuestID))) == q then return "detail" end
+	for _, row in ipairs(tab((ask(C_GossipInfo and C_GossipInfo.GetAvailableQuests))) or {}) do
+		if tab(row) and num(row.questID) == q then return "gossip" end
+	end
+	for i = 1, num((ask(GetNumAvailableQuests))) or 0 do
+		if num((select(5, ask(GetAvailableQuestInfo, i)))) == q then return "greeting" end
+	end
+end
 function R.QuestDone(q) return bool((ask(C_QuestLog.IsQuestFlaggedCompleted, q))) end
 function R.QuestReady(q) return bool((ask(C_QuestLog.ReadyForTurnIn, q))) end
 function R.OnQuest(q) return bool((ask(C_QuestLog.IsOnQuest, q))) end

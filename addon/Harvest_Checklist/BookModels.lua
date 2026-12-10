@@ -3557,6 +3557,14 @@ M.OBJ = { monster = "Kill", item = "Bring", object = "Use", gameobject = "Use", 
 function M.claimQuestSections(q, gives, takes)
 	local out = {}
 	local c = C.Claims.Quest(q)
+	local also = C.Claims.AlsoDone(q)
+	if also then
+		local rows = { { key = "also:sample", note = ("%d characters, %d members, build %s"):format(also.characters, also.members, also.source.build) } }
+		for _, id in ipairs(also.before) do
+			rows[#rows + 1] = { key = "also:" .. id, name = questName(id), link = { quest = id }, go = P.thing("quest:" .. id) }
+		end
+		out[#out + 1] = { label = "These characters had also done", right = tostring(#also.before), rows = rows }
+	end
 	if not c then return out end
 	local rows = {}
 	if c.level then rows[#rows + 1] = { key = "cq:level", name = "Level", right = c.minLevel and c.minLevel ~= c.level and ("%d, taken from %d"):format(c.level, c.minLevel) or tostring(c.level) } end

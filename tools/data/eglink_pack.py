@@ -25,6 +25,7 @@ The addon is in the WowCompanion group (install lays it down) and loads at login
 Lua (at 2.6 MB it was read in 31 ms in Lua 5.1).
 Licence: CC BY 4.0, credited in the addon's LICENSE-DATA.txt and its Credits page.
 """
+from graphlib import TopologicalSorter
 import json
 import os
 import sys
@@ -192,6 +193,22 @@ def xp_of(q, table):
     return str(int(round(row[diff] * mult)))
 
 
+# Forever account/tutorial completions documented in the pinned quest-data audit.
+ACCOUNT_FLAGS = {95998, 96101, 96604, 96605, 96606, 96607, 96608, 99582}
+
+
+def observed_before(rows):
+    """Transitive reduction of this build's co-completion graph. No ordering across builds."""
+    graph = {int(q): set(row["before"]) - ACCOUNT_FLAGS for q, row in rows.items() if int(q) not in ACCOUNT_FLAGS}
+    ancestors = {}
+    for quest in TopologicalSorter(graph).static_order():
+        parents = graph.get(quest, set())
+        indirect = set().union(*(ancestors[p] for p in parents))
+        ancestors[quest] = parents | indirect
+        if quest in graph:
+            yield quest, sorted(parents - indirect)
+
+
 class Pack:
     def __init__(self):
         self.lines = skill_lines()
@@ -199,6 +216,7 @@ class Pack:
         self.npc = {}
         self.obj = {}
         self.quest = {}
+        self.also = {}
         self.loot = {}
         self.vendor = {}
         self.trainer = {}
@@ -379,6 +397,12 @@ class Pack:
                     for f in ("deaths", "empty", "unknown"):
                         lq[f] += qv.get(f, 0)
                 l["build"], l["sources"] = bi, max(l.get("sources", 0), v.get("sources", 0))
+        d = eglink.dataset(b, "quest_prerequisites")
+        if d:
+            for quest, before in observed_before(d["quests"]):
+                row = d["quests"][str(quest)]
+                self.also[quest] = "\t".join([str(row["characters"]), str(row["members"]), str(bi),
+                                               ";".join(map(str, before))])
         d = eglink.dataset(b, "quests.enUS")
         if d:
             for i, v in (d.get("quests") or {}).items():
@@ -398,7 +422,7 @@ class Pack:
     def records(self):
         """kind -> [(id, string)]"""
         out = {"npc": [], "object": [], "quest": [], "vendor": [], "trainer": [], "loot": [], "lootOf": [], "flight": [], "route": [], "item": [],
-               "zoneQuests": [], "lootQuest": []}
+               "zoneQuests": [], "lootQuest": [], "also": sorted(self.also.items())}
         # who gives and takes each quest, and what comes before it: the reverse of the NPCs' and
         # objects' own lists and of each quest's next
         givers, enders, prev = {}, {}, {}
@@ -592,7 +616,7 @@ def main(argv):
     print("total %.0f KB in %s" % (total / 1024, OUT))
 
 
-COMBINED_FORM = 2  # what combined() keeps: a change makes a new cache
+COMBINED_FORM = 3  # what combined() keeps: a change makes a new cache
 
 
 def combined():
