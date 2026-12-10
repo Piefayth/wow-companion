@@ -34,8 +34,7 @@ What the mesh guarantees, held on scenes:
      those listed in SLOWER, each frame of 8 ms asked no more than FRAME of CPU, and the walk's certificate (seconds
      over the straight line at run speed) printed
   15. sight (T.Sight, Detour's raycast): a wall's door seen through, the wall and a ledge's drop not; each of a walk's
-     legs in sight from just past its start; from anywhere before the wall on the corridor the needle (T.Steer) at a
-     point of the path in sight, off it none
+     legs in sight from just past its start; from anywhere before the wall the needle (T.Steer) at a point of the path in sight
 """
 import heapq
 import json
@@ -611,12 +610,6 @@ end
 function STEER(x, y)
     local cx, cy, yards = T.Steer(JOB, PLACE(x, y, 0), x, y, 1)
     return cx, cy, yards
-end
--- whether the polygon at x, y is one of the walk's corridor's cells
-function ON(x, y)
-    local at = PLACE(x, y, 0)
-    for _, cell in ipairs(JOB.corridor.cells) do if cell[1] == at.a * 65536 + at.p then return true end end
-    return false
 end""")
         got[name] = L.globals()
     g = got["door"]
@@ -631,18 +624,14 @@ end""")
     check("15 ... each of the walk's legs from its start in sight (%d of %d)" % (sum(seen), len(seen)), all(seen))
     path = {(p[0], p[1]) for p in pts}
     far = [p for p in pts if p[0] > 252]
-    bad, on = [], 0
+    bad = []
     for x0 in (150.0, 200.0, 240.0):
         for y0 in (20.0, 100.0, 200.0, 280.0, 320.0):
             cx, cy, yards = g.STEER(x0, y0)
-            # (off the corridor, none: the way is planned again from there)
-            ok = cx is None and not g.ON(x0, y0) or cx is not None and (cx, cy) in path and g.SIGHT(x0, y0, 0.0, cx, cy) \
-                and yards >= straight((x0, y0), far[0]) - 1e-6
-            on += cx is not None
+            ok = cx is not None and (cx, cy) in path and g.SIGHT(x0, y0, 0.0, cx, cy) and yards >= straight((x0, y0), far[0]) - 1e-6
             if not ok:
                 bad.append((x0, y0, cx, cy))
-    check("15 ... the needle from anywhere before the wall on the corridor at a point of the path in sight (%d of 15), "
-          "none off it (%s)" % (on, bad or "all"), not bad and on > 0)
+    check("15 ... the needle from anywhere before the wall at a point of the path in sight (%s)" % (bad or "all 15"), not bad)
     g = got["ledge"]
     check("15 ... no sight down a ledge (its drop is one way)", not g.SIGHT(60.0, 100.0, h, 200.0, 100.0))
 
