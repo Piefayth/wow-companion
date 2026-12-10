@@ -266,6 +266,7 @@ local methods = {
 	SetWordWrap = function(s, on) s.wraps = on end,
 	GetObjectType = function(s) return s.kind end,
 	SetClipsChildren = function(s, on) s.clips = on end,
+	SetTexCoord = function(s, ...) s.coords = { ... } end,
 }
 Region.__index = function(s, k)
 	if methods[k] then return methods[k] end
@@ -636,12 +637,12 @@ for _, winW in ipairs({ 560, 760, 980 }) do
 end
 
 -- The page frame's looks (Settings > Page frame, docs/looks.md 2026-12-09), held by the geometry: in
--- 2 and 3 nothing stands between the window's band and the page's panels. The page well's own parts
+-- 2 and 3 nothing stands between the window's frame and the page's panels. The page well's own parts
 -- (its wall, its backing, its stone, its top shadow) are drawn in 1 alone; in 2 and 3 its area starts
--- on the header's rule and ends on the band (the sides GAP in from the rim, the foot the legend's
--- strip), and the page stands its grounds' bleed inside it, so its panels fill the area edge to edge,
--- never clipped (SetClipsChildren on the well hid every page in game, 2026-12-09); the band's slate
--- (the header's own art) is round it, and only then.
+-- on the header's rule, meets the rim's gold border on both sides and ends on the foot's rule, the
+-- header's own rule along the top of the foot's band (the header's slate), both shown then alone;
+-- the page stands its grounds' bleed inside it, so its panels fill the area edge to edge, never
+-- clipped (SetClipsChildren on the well hid every page in game, 2026-12-09).
 do
 	local row
 	for _, r in ipairs(SETTINGS_ROWS) do if r.label == "Page frame" then row = r end end
@@ -653,6 +654,7 @@ do
 	local function num(pattern) return tonumber((WINDOW_SRC:match(pattern))) end
 	local RIM, GAP = num("local RIM, TOP = ([%d.]+)"), num("local GAP = ([%d.]+)")
 	local RULE_FOOT, FOOT = num("local RULE_FOOT, FOOT = ([%d.]+)"), num("local RULE_FOOT, FOOT = [%d.]+, ([%d.]+)")
+	local TOP, BAND = num("local RIM, TOP = [%d.]+, ([%d.]+)"), num("local BAND = ([%d.]+)")
 	-- a texture of the well's own: under it, not under a page
 	local function wells(t)
 		local f = t.parent
@@ -670,10 +672,14 @@ do
 	for n, name in ipairs(looks) do
 		row.set(name)
 		assert(row.get() == name, "the row did not take " .. name)
-		local drawn, band = 0, 0
+		local drawn, band, slate, rule = 0, 0, nil, nil
 		for _, t in ipairs(TEXTURES) do
 			if wells(t) and t.shown and (t.alpha or 1) > 0 then drawn = drawn + 1 end
-			if t.shown and type(t.texture) == "string" and t.texture:find("Frame%-TopEdge") then band = band + 1 end
+			if t.shown and type(t.texture) == "string" and t.texture:find("Frame%-TopEdge") then
+				band = band + 1
+				local v0, v1 = t.coords and t.coords[3], t.coords and t.coords[4]
+				if v0 and math.abs(v0 - BAND / TOP) < 1e-6 and math.abs(v1 - RULE_FOOT / TOP) < 1e-6 then rule = t else slate = t end
+			end
 		end
 		local wx, wy = at(well, "TOPLEFT")
 		local bx, by = at(well, "BOTTOMRIGHT")
@@ -684,9 +690,13 @@ do
 			assert(wy == -(RULE_FOOT + GAP) and px == WC.Style.PAGE_X and not well.clips, "As now: the well or the page moved")
 		else
 			assert(drawn == 0, ("%s: %d of the page well's textures still drawn between the band and the page"):format(name, drawn))
-			assert(band == 5, ("%s: the band round the page shows %d of its 5 pieces"):format(name, band))
-			assert(wx == RIM + GAP and wy == -RULE_FOOT and bx == -(RIM + GAP) and by == RIM + FOOT,
-				("%s: the page's area is not the band's inside (%s, %s to %s, %s)"):format(name, wx, wy, bx, by))
+			assert(band == 2 and slate and rule, ("%s: the foot shows %d pieces of the header's art (its slate %s, its rule %s)"):format(name, band, tostring(slate ~= nil), tostring(rule ~= nil)))
+			local _, sy = at(slate, "BOTTOMLEFT")
+			local r = rule.points[1]
+			assert(sy == RIM and r[1] == "BOTTOMLEFT" and r[2] == slate and r[3] == "TOPLEFT" and rule.h == RULE_FOOT - BAND,
+				("%s: the header's rule is not along the foot's top"):format(name))
+			assert(wx == RIM and wy == -RULE_FOOT and bx == -RIM and by == RIM + FOOT + (RULE_FOOT - BAND),
+				("%s: the page's area does not run from the header's rule to the foot's, border to border (%s, %s to %s, %s)"):format(name, wx, wy, bx, by))
 			assert(px == WC.Style.BLEED_X and py == -WC.Style.BLEED_Y and qx == -WC.Style.BLEED_X and qy == WC.Style.BLEED_Y and not well.clips,
 				("%s: the page's panels do not reach the band (%s, %s to %s, %s)"):format(name, px, py, qx, qy))
 		end

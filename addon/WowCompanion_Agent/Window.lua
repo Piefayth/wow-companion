@@ -691,40 +691,36 @@ local function buildTabs(frame, messages)
 	-- The page frame's look, a trial the player picks from (WC.Style.FRAME_LOOKS, docs/looks.md
 	-- 2026-12-09), on Settings' row below. 1 the page well as built: a well GAP inside the rim and under
 	-- the band's rule, its carved wall, its stone, its top shadow, each page PAGE_X, PAGE_Y inside it.
-	-- 2 no well (the player: "the footer to be the smooth we use for the header, and they connect"): the
-	-- header band's own slate (Frame-TopEdge's flat rows, BAND_SLATE) runs down both sides, GAP wide,
-	-- and along the foot under the legend, one band round the page, cut through the rule's ends so the
-	-- header's slate meets the sides'; the page's panels fill what the band holds, from the header's
-	-- rule to the band, edge to edge: each page its grounds' bleed (Style.BLEED_X, BLEED_Y) inside it
-	-- (Style.PanelReach for a page whose panels stop short of its top), never clipped (SetClipsChildren
-	-- on this well hid every page in it: docs/game-code-rules.md). 3 that, the panels flat: no shadows,
-	-- rims or casts (Style.SetFrameLook).
+	-- 2 no well (the player: "the footer to be the smooth we use for the header"; then "skip running
+	-- flat along the sides, just have the gold border directly; and at the footer, have the gold bar we
+	-- use below the header above it"): the page's panels run from the header's rule to the rim's gold
+	-- border on both sides, and down to a foot that is the header turned over: the header's gold rule
+	-- (Frame-TopEdge's rule rows, FOOT_RULE) along its top, the header band's own slate (its flat rows,
+	-- BAND_SLATE) under it holding the legend. Each page its grounds' bleed (Style.BLEED_X, BLEED_Y)
+	-- inside that room (Style.PanelReach for a page whose panels stop short of its top), never clipped
+	-- (SetClipsChildren on this well hid every page in it: docs/game-code-rules.md). 3 that, the panels
+	-- flat: no shadows, rims or casts (Style.SetFrameLook).
 	local look = 1
 	local BAND_SLATE = { 0.25, 0.75, 14 / TOP, 26 / TOP } -- the band's middle, clear of the rim's and the rule's shadows
+	local RULE_H = RULE_FOOT - BAND
+	local FOOT_RULE = { 0.25, 0.75, BAND / TOP, RULE_FOOT / TOP }
 	local ring = {}
-	local function slate(owner, layer, sub)
-		local t = owner:CreateTexture(nil, layer, nil, sub)
+	local function header(coords)
+		local t = frame:CreateTexture(nil, "BORDER")
 		t:SetTexture(ART:format("Frame", "TopEdge"))
-		t:SetTexCoord(unpack(BAND_SLATE))
+		t:SetTexCoord(unpack(coords))
 		t:Hide()
 		ring[#ring + 1] = t
 		return t
 	end
-	-- the sides and the foot on the window's body, under every frame in it (the legend's too); the rule's
-	-- ends over the border's art, a layer under the chosen tab's joins
-	local foot = slate(frame, "BORDER")
+	-- on the window's body, under every frame in it (the legend's too)
+	local foot = header(BAND_SLATE)
 	foot:SetPoint("BOTTOMLEFT", RIM, RIM)
 	foot:SetPoint("BOTTOMRIGHT", -RIM, RIM)
-	for _, side in ipairs({ "LEFT", "RIGHT" }) do
-		local x = side == "LEFT" and RIM or -RIM
-		local run = slate(frame, "BORDER")
-		run:SetPoint("TOP" .. side, x, -TOP)
-		run:SetPoint("BOTTOM" .. side, foot, "TOP" .. side)
-		run:SetWidth(GAP)
-		local cut = slate(frame.NineSlice or frame, "OVERLAY", -1)
-		cut:SetPoint("TOP" .. side, x, -BAND)
-		cut:SetSize(GAP, TOP - BAND)
-	end
+	local footRule = header(FOOT_RULE)
+	footRule:SetPoint("BOTTOMLEFT", foot, "TOPLEFT")
+	footRule:SetPoint("BOTTOMRIGHT", foot, "TOPRIGHT")
+	footRule:SetHeight(RULE_H)
 
 	-- the page well, where the chat's is, for the other tabs; its foot down to the rim's gap with the
 	-- mouse, which has no legend under it (the Chat tab keeps the strip: its meters stand there)
@@ -746,8 +742,9 @@ local function buildTabs(frame, messages)
 			local well = look == 1
 			local under = WC.Mouse() and GAP or FOOT
 			pageWell:ClearAllPoints()
-			pageWell:SetPoint("TOPLEFT", RIM + GAP, -(well and WELL_TOP or RULE_FOOT))
-			pageWell:SetPoint("BOTTOMRIGHT", -(RIM + GAP), RIM + under)
+			local side = well and RIM + GAP or RIM
+			pageWell:SetPoint("TOPLEFT", side, -(well and WELL_TOP or RULE_FOOT))
+			pageWell:SetPoint("BOTTOMRIGHT", -side, RIM + under + (well and 0 or RULE_H))
 			foot:SetHeight(under)
 			for _, p in pairs(pages) do place(p) end
 		end)
