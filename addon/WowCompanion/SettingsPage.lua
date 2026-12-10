@@ -66,7 +66,7 @@ page:Hide()
 -- has a place of its own. To the page's edges; fixed while the rows scroll.
 local FOOT, SEAM = 58, WC.Style.SEAM
 local band = CreateFrame("Frame", nil, page)
-onFit(function() band:SetPoint("BOTTOMLEFT", SPINE, 0) end)
+onFit(function() band:SetPoint("BOTTOMLEFT", SPINE - 2, 0) end)
 band:SetPoint("BOTTOMRIGHT", 0, 0)
 band:SetHeight(FOOT)
 WC.Style.PageRock(page)
@@ -80,7 +80,7 @@ end
 -- down to the note's seam; the note: under the settings
 local names = well("you", { page, "TOPLEFT", 0 }, 0, { page, "BOTTOMLEFT", SPINE - 2 - SEAM }, 0, WC.Style.DEEPER)
 local settings = well("claude", { page, "TOPLEFT", SPINE - 2 }, 0, { band, "TOPRIGHT", 0 }, SEAM)
-local note = well("you", { band, "TOPLEFT", -2 }, 0, { band, "BOTTOMRIGHT", 0 }, 0, WC.Style.DEEPER)
+local note = well("you", { band, "TOPLEFT", 0 }, 0, { band, "BOTTOMRIGHT", 0 }, 0, WC.Style.DEEPER)
 onFit(function()
 	names:SetPoint("BOTTOMRIGHT", page, "BOTTOMLEFT", SPINE - 2 - SEAM, 0)
 	settings:SetPoint("TOPLEFT", page, "TOPLEFT", SPINE - 2, 0)
@@ -88,7 +88,7 @@ end)
 -- a setting's name and the note's title in LABEL; the section names in HEAD (WC.Style.Heading)
 local LABEL = WC.Style.LABEL
 local bandName = band:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
-bandName:SetPoint("TOPLEFT", LABEL_X, -10) -- on the rows' names' line, as far in as from the right
+bandName:SetPoint("TOPLEFT", LABEL_X, -10) -- on the rows' names' line, LABEL_X and EDGE (both 12) from the note's sides
 bandName:SetPoint("RIGHT", -EDGE, 0)
 bandName:SetJustifyH("LEFT")
 bandName:SetTextColor(unpack(LABEL))
@@ -173,7 +173,7 @@ onFit(function()
 end)
 local across = CreateFrame("Frame", nil, seams)
 across:SetHeight(16)
-across:SetPoint("LEFT", band, "TOPLEFT", -2 - SEAM / 2, SEAM / 2)
+across:SetPoint("LEFT", band, "TOPLEFT", -SEAM / 2, SEAM / 2)
 across:SetPoint("RIGHT", band, "TOPRIGHT", 0, SEAM / 2)
 WC.Style.VineLine(across, "Thick", false, false, true)
 WC.Style.VineJoin(across, "Thick", "TRightBigPlain", "LEFT")
@@ -583,7 +583,7 @@ local function fit()
 		end
 	end
 	-- a row runs from the names well to the scroll bar's room; its name from LABEL_X to its control
-	local short = math.max(0, name - (w - SPINE_WIDE - WC.ScrollBar.ROOM - LABEL_X - (CONTROL_WIDE + VALUE_W + EDGE + 12)))
+	local short = math.max(0, name - (w - (SPINE_WIDE - 2) - WC.ScrollBar.ROOM - LABEL_X - (CONTROL_WIDE + VALUE_W + EDGE + 12)))
 	local control = math.max(CONTROL_LEAST, CONTROL_WIDE - short)
 	short = short - (CONTROL_WIDE - control)
 	local spine = math.max(math.min(SPINE_WIDE, head + 30), SPINE_WIDE - short)
@@ -595,7 +595,7 @@ end
 local fade = CreateFrame("Frame", nil, page)
 fade:SetPoint("BOTTOMRIGHT", scroll, "BOTTOMRIGHT")
 fade:SetHeight(24)
-onFit(function() fade:SetPoint("BOTTOMLEFT", scroll, "BOTTOMLEFT", SPINE, 0) end)
+onFit(function() fade:SetPoint("BOTTOMLEFT", scroll, "BOTTOMLEFT", SPINE - 2, 0) end)
 do
 	local art = fade:CreateTexture(nil, "OVERLAY")
 	art:SetTexture([[Interface\Common\ShadowOverlay-Bottom]])
@@ -658,7 +658,7 @@ local function layout()
 				-- on its first row's name's baseline
 				h:SetPoint("TOPRIGHT", content, "TOPLEFT", SPINE - 18, -y - 12)
 			end
-			e.frame:SetPoint("TOPLEFT", SPINE, -y)
+			e.frame:SetPoint("TOPLEFT", SPINE - 2, -y)
 			y = y + ROW_H
 		end
 	end
