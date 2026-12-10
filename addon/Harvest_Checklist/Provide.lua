@@ -28,6 +28,8 @@
 local C = HarvestChecklist
 local B = C.Book
 local R = C.Game
+local T = C.Places
+local G = C.Grid
 
 local function book() return C.BookFacts() end
 local function keyOf(e) return e.npc and ("npc:" .. e.npc) or ("object:" .. e.object) end
@@ -573,6 +575,362 @@ if WC.Pages and WC.Pages.Register then
 		end
 	end
 
+	-- Background creature/object map geometry worker shared with Compendium's cached solver
+	-- (C.BookStores().places, FX.claimPlaces, objectSpots, bs.keep). Runs in WC.Background's
+	-- urgent slice so panel pages settle even while the Compendium tab is hidden, and retains
+	-- every solved place, roaming tier (T.Tiers), and G.Fill/G.Outline cache across Back.
+	local geo = WC.Kept("Checklist/PanelGeo")
+	geo.queue = geo.queue or {}
+	geo.queued = geo.queued or {}
+	local geoStep
+
+	local function runGeo(job, pace)
+		local e, map = job.e, job.map
+		local m = C.Map and C.Map(map)
+		if not m then return end
+		local stores = C.BookStores and C.BookStores() or nil
+		local bs = C.BookState
+		local FX = C.BookFind
+		local places = stores and stores.places
+
+		if e.unseen or (e.object and not (e.points and e.points[map])) then
+			if FX and FX.claimPlace then FX.claimPlace(e, map, m, pace) end
+		elseif e.object then
+			local objectSpots = stores and stores.objectSpots
+			local okey = e.object .. ":" .. map
+			local pts = e.points and e.points[map]
+			if objectSpots and pts then
+				local was = objectSpots[okey]
+				if not (was and was.n == #pts) then
+					local yd = {}
+					for i, pt in ipairs(pts) do yd[i] = { x = pt.x / 1000 * m.w, y = pt.y / 1000 * m.h } end
+					objectSpots[okey] = { n = #pts, place = { spots = B.ObjectSpots(yd, T.WINDOW, pace), areas = {} } }
+				end
+			end
+		elseif e.npc and places then
+			local pkey = e.npc .. ":" .. map
+			local p = places[pkey]
+			if p == nil or (type(p) == "table" and p.moved and p.tiers == nil and p.weak == nil and not p.movers) then
+				local made = T.Places(C.Facts(), map, m, e.npc, pace)
+				if type(p) == "table" and p.moved and made.moved and p.sure ~= nil then
+					made.sure, made.weak = p.sure, p.weak
+				end
+				if C.BookPrepare then C.BookPrepare(made, pace) else B.Drawn(made, pace) end
+				if #made.spots == 0 and #made.areas == 0 and not made.moved then p = false else p = made end
+				places[pkey] = p
+				if bs and bs.stale then bs.stale[pkey] = nil end
+				C.BookSolves = (C.BookSolves or 0) + 1
+			end
+			if (p == false or (type(p) == "table" and #(p.spots or {}) == 0)) and e.claims and FX and FX.claimPlace then
+				FX.claimPlace(e, map, m, pace)
+			end
+		end
+
+		local placed = (e.npc and not e.unseen and places and places[e.npc .. ":" .. map]) or nil
+		if placed == false then placed = nil end
+		if not placed and C.BookPlaceOf then placed = C.BookPlaceOf(e, map) end
+		if type(placed) ~= "table" then return end
+
+		if placed.moved and placed.tiers == nil and placed.weak == nil and placed.movers and e.npc and not e.unseen then
+			local t = T.Tiers(C.Facts(), map, m, e.npc, placed.movers, pace)
+			for _, sh in ipairs({ t and t.sure or false, t and t.weak or false }) do
+				if sh and G and G.Fill then G.Fill(sh, pace) end
+			end
+			placed.sure, placed.weak = t and t.sure, t and t.weak
+			placed.drawn, placed.placeAt, placed.extent, placed.heat = nil, nil, nil, nil
+			placed.tiers = t ~= nil
+			if bs and bs.keep then bs.keep(e.npc .. ":" .. map) end
+		end
+
+		if placed.apart == nil and #(placed.areas or {}) > 0 then
+			B.Drawn(placed, pace)
+		end
+		for _, sh in ipairs({ placed.apart or false, placed.weak or false, placed.sure or false }) do
+			if type(sh) == "table" and (not sh.fill or not sh.outline) and G and G.Fill then
+				G.Fill(sh, pace)
+			end
+		end
+	end
+
+	geoStep = function(stop)
+		if not (C.Ready and C.Ready()) then return true end
+		geo.sliceStop = stop
+		while debugprofilestop() < stop do
+			if not geo.active then
+				local job = table.remove(geo.queue, 1)
+				if not job then return true end
+				geo.queued[job.key] = nil
+				geo.active = {
+					key = job.key,
+					co = coroutine.create(function()
+						runGeo(job, function()
+							if debugprofilestop() >= geo.sliceStop then coroutine.yield() end
+						end)
+					end),
+				}
+			end
+			local ok, err = coroutine.resume(geo.active.co)
+			if not ok then
+				geo.active = nil
+				geterrorhandler()(err)
+			elseif coroutine.status(geo.active.co) == "dead" then
+				geo.active = nil
+			else
+				return false
+			end
+		end
+		return geo.active == nil and #geo.queue == 0
+	end
+	geo.step = geoStep
+
+	local function ensureGeo(e, map)
+		if not (e and map and C.Map and C.Map(map) and WC.Background) then return end
+		local key = keyOf(e) .. ":" .. map
+		if (geo.active and geo.active.key == key) or geo.queued[key] then
+			WC.Background(geo.step, nil, true)
+			return
+		end
+		local job = { key = key, e = e, map = map }
+		geo.queued[key] = job
+		geo.queue[#geo.queue + 1] = job
+		WC.Background(geo.step, nil, true)
+	end
+
+	local function drawableMapsOf(e)
+		local out, seen = {}, {}
+		local bs = C.BookState
+		local pmap = bs and bs.player and bs.player() or nil
+		local lm = bs and bs.lastMap and bs.lastMap(e) or nil
+		local function add(m)
+			if m and not seen[m] and e.maps and e.maps[m] and C.Map and C.Map(m) then
+				seen[m] = true
+				out[#out + 1] = m
+			end
+		end
+		add(pmap)
+		add(lm)
+		local rest = {}
+		for m in pairs(e.maps or {}) do
+			if not seen[m] and C.Map and C.Map(m) then rest[#rest + 1] = m end
+		end
+		table.sort(rest)
+		for _, m in ipairs(rest) do out[#out + 1] = m end
+		return out
+	end
+
+	local function claimPlacePending(e, map)
+		local FX = C.BookFind
+		local c = e and e.claims
+		if not (FX and c) then return false end
+		local has = (c.points and c.points[map]) or (c.near and c.near[map])
+			or (e.unseen and ((c.died and c.died[map]) or (c.drops and c.drops.cells and c.drops.cells[map])))
+		if not has then return false end
+		local kept = FX.claimPlaces and FX.claimPlaces[map]
+		return not (kept and kept[keyOf(e) .. (e.unseen and "" or ":seen")] ~= nil)
+	end
+
+	local function attachThingMap(page, e, sub, num)
+		local FX = C.BookFind
+		if C.Ready and not C.Ready() then
+			local done, total = 0, 1
+			if C.ReadProgress then done, total = C.ReadProgress() end
+			local share = (total and total > 0) and math.max(0, math.min(1, (done or 0) / total)) or 0
+			page.lines[#page.lines + 1] = { kind = "head", text = "LOADING" }
+			page.lines[#page.lines + 1] = {
+				text = "Reading your journal",
+				value = ("%d%%"):format(math.floor(share * 100 + 0.5)),
+				progress = share,
+				kind = "dim",
+			}
+			page.waiting = true
+			page.hasLive = true
+			if C.Read then C.Read() end
+			if C.BookWork then C.BookWork() end
+			return true
+		end
+
+		if not e and FX and not FX.claimsDone then
+			local cl = FX.claims
+			local share = (cl and (cl.total or 0) > 0) and math.max(0, math.min(1, (cl.n or 0) / cl.total)) or 0
+			page.lines[#page.lines + 1] = { kind = "head", text = "LOADING" }
+			page.lines[#page.lines + 1] = {
+				text = "Reading players' records",
+				value = ("%d%%"):format(math.floor(share * 100 + 0.5)),
+				progress = share,
+				kind = "dim",
+			}
+			page.waiting = true
+			page.hasLive = true
+			if C.BookWork then C.BookWork() end
+			return true
+		end
+
+		if not e then
+			page.lines[#page.lines + 1] = { kind = "head", text = "LOCATION" }
+			page.lines[#page.lines + 1] = { text = "Location", value = "No location recorded", kind = "dim" }
+			return false
+		end
+
+		local maps = drawableMapsOf(e)
+		if #maps == 0 then
+			page.lines[#page.lines + 1] = { kind = "head", text = "LOCATION" }
+			page.lines[#page.lines + 1] = { text = "Location", value = "No location recorded", kind = "dim" }
+			return false
+		end
+
+		local chosenMap, placed, pending
+		for _, mapID in ipairs(maps) do
+			local p, pend = C.BookPlaceOf(e, mapID)
+			if not p and not pend and claimPlacePending(e, mapID) then
+				pend = true
+			end
+			if p or pend then
+				chosenMap, placed, pending = mapID, p, pend
+				break
+			end
+		end
+
+		if pending then
+			ensureGeo(e, chosenMap)
+			if C.BookWork then C.BookWork() end
+			page.map = {
+				map = chosenMap,
+				marks = {},
+				areas = {},
+				loading = { words = "Finding where it stands", done = 0, total = 1 },
+			}
+			page.lines[#page.lines + 1] = { kind = "head", text = "LOCATION" }
+			page.lines[#page.lines + 1] = { text = zoneName(chosenMap) or ("Map " .. chosenMap), value = "Finding where it stands", kind = "dim" }
+			page.waiting = true
+			page.hasLive = true
+			return false
+		end
+
+		if not placed then
+			page.lines[#page.lines + 1] = { kind = "head", text = "LOCATION" }
+			page.lines[#page.lines + 1] = { text = "Location", value = "No location recorded", kind = "dim" }
+			return false
+		end
+
+		local m = C.Map(chosenMap)
+		if not m then return false end
+		local nm = nameOf(e)
+		local walksPending = placed.moved == true and placed.tiers == nil and placed.weak == nil and e.npc ~= nil and not e.unseen
+		local shapePending = placed.apart == nil and #(placed.areas or {}) > 0
+		if not shapePending then
+			for _, sh in ipairs({ placed.apart or false, placed.weak or false, placed.sure or false }) do
+				if type(sh) == "table" and (not sh.fill or not sh.outline) then
+					shapePending = true
+					break
+				end
+			end
+		end
+
+		local marks = {}
+		local atlas = sub == "object" and "vignetteloot" or "Waypoint-MapPin-Untracked"
+		for i, s in ipairs(placed.spots or {}) do
+			if #marks < 20 then
+				marks[#marks + 1] = {
+					x = s.x / m.w * 100,
+					y = s.y / m.h * 100,
+					atlas = atlas,
+					lit = not placed.moved and i == 1,
+					other = placed.claimed == true,
+					label = nm,
+					key = "spot:" .. i,
+				}
+			end
+		end
+		if #marks == 0 and placed.killed and placed.killed.x and not placed.apart and not placed.weak and not placed.sure then
+			local kx, ky = placed.killed.x, placed.killed.y
+			local n = #kx
+			local step = n > 24 and math.ceil(n / 24) or 1
+			for i = 1, n, step do
+				if #marks < 24 then
+					marks[#marks + 1] = {
+						x = kx[i] / m.w * 100,
+						y = ky[i] / m.h * 100,
+						atlas = atlas,
+						lit = false,
+						other = true,
+						label = nm,
+						key = "kill:" .. i,
+					}
+				end
+			end
+		end
+
+		local LOOK = (C.MapArt and C.MapArt.LOOK) or {}
+		local areas = {}
+		if type(placed.apart) == "table" and placed.apart.fill and placed.apart.outline then
+			local f = LOOK.area or { 0.8, 0.6, 0.32, 0.38 }
+			local ed = LOOK.areaEdge or { 0.96, 0.78, 0.46, 1 }
+			local half = placed.claimed and 0.5 or 1
+			areas[#areas + 1] = {
+				tone = "area",
+				mw = m.w, mh = m.h,
+				fill = placed.apart.fill,
+				outline = placed.apart.outline,
+				fillColor = { f[1], f[2], f[3], (f[4] or 0.38) * half },
+				edgeColor = { ed[1], ed[2], ed[3], (ed[4] or 1) * half },
+			}
+		end
+		if type(placed.weak) == "table" and placed.weak.fill then
+			local wk = LOOK.weak or { 0.84, 0.94, 1, 0.16 }
+			local circle = (G and T) and math.floor(math.pi * ((G.SETTING + T.PLATE) / G.SHAPE) ^ 2) or 508
+			local fade = math.min(1, circle / math.max(1, placed.weak.n or 1)) ^ 0.5
+			areas[#areas + 1] = {
+				tone = "weak",
+				mw = m.w, mh = m.h,
+				fill = placed.weak.fill,
+				fillColor = { wk[1], wk[2], wk[3], (wk[4] or 0.16) * fade },
+				noEdge = true,
+			}
+		end
+		if type(placed.sure) == "table" and placed.sure.fill and placed.sure.outline then
+			local rm = LOOK.roam or { 0.84, 0.94, 1, 0.28 }
+			local re = LOOK.roamEdge or { 0.75, 0.9, 1, 1 }
+			areas[#areas + 1] = {
+				tone = "roam",
+				mw = m.w, mh = m.h,
+				fill = placed.sure.fill,
+				outline = placed.sure.outline,
+				fillColor = { rm[1], rm[2], rm[3], rm[4] or 0.28 },
+				edgeColor = { re[1], re[2], re[3], re[4] or 1 },
+			}
+		end
+
+		local mid = (placed.spots and placed.spots[1]) or B.Middle(placed)
+		if mid then
+			page.placeSpot = { map = chosenMap, x = mid.x / m.w * 100, y = mid.y / m.h * 100, name = nm }
+		end
+
+		if walksPending or shapePending then
+			ensureGeo(e, chosenMap)
+			local words = walksPending and "Working out where it walks" or "Working out where it is"
+			page.map = {
+				map = chosenMap,
+				marks = marks,
+				areas = areas,
+				loading = { words = words, done = 0, total = 1 },
+			}
+			page.lines[#page.lines + 1] = { kind = "head", text = "LOCATION" }
+			page.lines[#page.lines + 1] = { text = zoneName(chosenMap) or ("Map " .. chosenMap), value = words, kind = "dim" }
+			page.waiting = true
+			page.hasLive = true
+		elseif #marks > 0 or #areas > 0 then
+			page.map = { map = chosenMap, marks = marks, areas = areas }
+		else
+			page.lines[#page.lines + 1] = { kind = "head", text = "LOCATION" }
+			page.lines[#page.lines + 1] = {
+				text = zoneName(chosenMap) or ("Map " .. chosenMap),
+				value = placed.moved and "Roams (no exact area recorded)" or "No location recorded",
+				kind = "dim",
+			}
+		end
+		return false
+	end
+
 	local function attachVisuals(page, parsed)
 		local kind, sub, arg = parsed.kind, parsed.sub, parsed.arg
 		local num = tonumber(arg)
@@ -583,22 +941,7 @@ if WC.Pages and WC.Pages.Register then
 		elseif kind == "thing" and (sub == "npc" or sub == "object") and num then
 			local b = book()
 			local e = sub == "npc" and (b and b.npcs and b.npcs[num]) or (b and b.objects and b.objects[num])
-			if e then
-				local sp = spotsOf(e)
-				local first = sp[1]
-				if first then
-					local nm = nameOf(e)
-					page.placeSpot = { map = first.map, x = first.x, y = first.y, name = nm }
-					local marks = {}
-					local atlas = sub == "object" and "vignetteloot" or "Waypoint-MapPin-Untracked"
-					for i, s in ipairs(sp) do
-						if s.map == first.map and #marks < 20 then
-							marks[#marks + 1] = { x = s.x, y = s.y, atlas = atlas, lit = i == 1, label = nm, key = "spot:" .. i }
-						end
-					end
-					page.map = { map = first.map, marks = marks }
-				end
-			end
+			return attachThingMap(page, e, sub, num)
 		elseif kind == "thing" and sub == "quest" and num then
 			local q = questSummary(num)
 			local first = q and q.spots and q.spots[1]
@@ -615,7 +958,20 @@ if WC.Pages and WC.Pages.Register then
 			end
 		elseif kind == "zone" and num then
 			local z = zoneSummary(num)
-			page.map = { map = num, marks = {} }
+			local mapSpec = { map = num, marks = {} }
+			if page.waiting then
+				local words, done, total = "Finding where things stand", 0, 1
+				if C.Ready and not C.Ready() then
+					words = "Reading your journal"
+					if C.ReadProgress then done, total = C.ReadProgress() end
+				elseif C.BookFind and not C.BookFind.claimsDone then
+					words = "Reading players' records"
+					local cl = C.BookFind.claims
+					done, total = (cl and cl.n) or 0, math.max(1, (cl and cl.total) or 1)
+				end
+				mapSpec.loading = { words = words, done = done, total = math.max(1, total or 1) }
+			end
+			page.map = mapSpec
 			if z then
 				page.lines[#page.lines + 1] = { kind = "head", text = "ZONE" }
 				if z.walked then
@@ -625,11 +981,21 @@ if WC.Pages and WC.Pages.Register then
 				page.lines[#page.lines + 1] = { text = "Seen by you", value = S.Count(z.seen or 0) }
 			end
 		end
+		return false
 	end
 
 	local function convertModel(model, parsed, place, ctx)
 		local M = C.BookM
 		local title = M and M.name and M.name(place) or parsed.raw
+		if title == "?" and parsed.kind == "thing" then
+			local num = tonumber(parsed.arg)
+			if parsed.sub == "npc" and num then
+				title = (C.NpcLabel and C.NpcLabel(num)) or ("Creature " .. num)
+			elseif parsed.sub == "object" and num then
+				local cl = C.Claims and C.Claims.Object and C.Claims.Object(num)
+				title = (cl and cl.name) or ("Object " .. num)
+			end
+		end
 		local page = {
 			address = parsed.raw,
 			title = title,
@@ -643,7 +1009,7 @@ if WC.Pages and WC.Pages.Register then
 			page.views = model.chips
 			page.viewKey = model.chip or model.chips[1].key
 		end
-		attachVisuals(page, parsed)
+		local coldLoading = attachVisuals(page, parsed)
 		local pendingLabel = nil
 		local filled = 0
 		local wantPart = ctx and ctx.part and ctx.part:lower() or nil
@@ -676,11 +1042,13 @@ if WC.Pages and WC.Pages.Register then
 						end
 					end
 				elseif r.note and r.note ~= "" then
-					if pendingLabel then page.lines[#page.lines + 1] = { kind = "head", text = pendingLabel }; pendingLabel = nil end
-					page.lines[#page.lines + 1] = { text = r.note, kind = "dim" }
-					if r.note:find("Checking", 1, true) then
-						page.hasLive = true
-						page.waiting = true
+					if not (coldLoading and r.note == "Nothing more known") then
+						if pendingLabel then page.lines[#page.lines + 1] = { kind = "head", text = pendingLabel }; pendingLabel = nil end
+						page.lines[#page.lines + 1] = { text = r.note, kind = "dim" }
+						if r.note:find("Checking", 1, true) then
+							page.hasLive = true
+							page.waiting = true
+						end
 					end
 				elseif r.name and r.name ~= "" then
 					local right = r.right
@@ -734,6 +1102,17 @@ if WC.Pages and WC.Pages.Register then
 			local M = C.BookM
 			local place = placeFromParsed(parsed)
 			if not (M and M.of and place) then return nil end
+			if parsed.kind == "thing" and (parsed.sub == "npc" or parsed.sub == "object") then
+				local num = tonumber(parsed.arg)
+				if num and C.Ready and C.Ready() and not (C.Holding and C.Holding("book")) then
+					local b = book()
+					local e = parsed.sub == "npc" and (b and b.npcs and b.npcs[num]) or (b and b.objects and b.objects[num])
+					if (not e or not e.claims) and C.Claims and C.BookFind and C.BookFind.applyClaim then
+						local claim = (parsed.sub == "npc" and C.Claims.Npc or C.Claims.Object)(num)
+						if claim then C.BookFind.applyClaim(parsed.sub, num, claim) end
+					end
+				end
+			end
 			M.retainWays(ctx.owner, place)
 			local ent = { place = place, filter = ctx and ctx.viewKey or nil }
 			local model = M.of(ent)
