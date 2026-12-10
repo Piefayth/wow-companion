@@ -2492,6 +2492,32 @@ do
 		if all:find("Open", 1, true) then problem("the preview sends to Open in words: %s", all) end
 	end
 	UI.preview:SetSize(pw, ph)
+	-- In every look of the page frame each column's content stands as far from the column's outer edge
+	-- as from the divider (the player, 2026-12-09: the well's wall made up the outer margins; with it
+	-- gone the left column's content stood further from the border than from the divider): the list
+	-- column's rows and the preview each as far in from both their sides, counting what the page's
+	-- bleed (Style.Bleed) lays beyond its edge; the panels at the page's top in the band's looks
+	local function pt(f, point) for _, q in ipairs(f.pts and { f.pts[point] } or {}) do return q[1], q[2] end end
+	for n = 1, #WC.Style.FRAME_LOOKS do
+		WC.Style.SetFrameLook(n)
+		UI.lay()
+		local bx = WC.Style.Bleed()
+		local W, LW = UI.shift:GetWidth(), UI.content:GetWidth() + 8
+		local sl = pt(UI.scroll, "TOPLEFT")
+		local dl = pt(UI.dark, "TOPLEFT")
+		local outer, inner = sl - dl, 4
+		local pl = pt(UI.preview, "TOPLEFT")
+		local pr = pt(UI.preview, "BOTTOMRIGHT")
+		local lr = pt(UI.light, "BOTTOMRIGHT")
+		local previewLeft, previewRight = pl - (LW + WC.Style.SEAM), lr - pr
+		local name = WC.Style.FRAME_LOOKS[n]
+		if n > 1 and (outer ~= inner or previewLeft ~= previewRight) then
+			problem("%s: the list's content %d from the border, %d from the divider; the preview %d and %d from its sides", name, outer, inner, previewLeft, previewRight)
+		end
+		if n == 1 and (outer ~= 4 + bx or previewRight ~= 4 + bx) then problem("As now: the columns' margins moved (%d, %d)", outer, previewRight) end
+	end
+	WC.Style.SetFrameLook(1)
+	UI.lay()
 	while C.BookNav:Depth() > 1 do UI.pop() end
 end
 -- our own flight map read: the master's page says where it flies (the master there, else the point by

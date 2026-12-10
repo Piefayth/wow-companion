@@ -65,7 +65,7 @@ page:Hide()
 -- focused row's note under them on the dark (its name in gold), so the note
 -- has a place of its own. Out to the page well's floor; fixed while the rows scroll.
 local FOOT, SEAM = 58, WC.Style.SEAM
-local BX, BY = WC.Style.BLEED_X, WC.Style.BLEED_Y
+local BX, BY = WC.Style.Bleed() -- how far the wells reach past the page: set again as it changes (below)
 local band = CreateFrame("Frame", nil, page)
 onFit(function() band:SetPoint("BOTTOMLEFT", SPINE, 0) end)
 band:SetPoint("BOTTOMRIGHT", 0, 0)
@@ -84,7 +84,7 @@ end
 -- place of its own
 local names = well("you", { page, "TOPLEFT", -BX }, BY, { page, "BOTTOMLEFT", SPINE - 2 - SEAM }, -BY, WC.Style.DEEPER, true)
 local settings = well("claude", { page, "TOPLEFT", SPINE - 2 }, BY, { band, "TOPRIGHT", BX }, SEAM, nil, false, { "Top" })
-well("you", { band, "TOPLEFT", -2 }, 0, { band, "BOTTOMRIGHT", BX }, -BY, WC.Style.DEEPER, true)
+local note = well("you", { band, "TOPLEFT", -2 }, 0, { band, "BOTTOMRIGHT", BX }, -BY, WC.Style.DEEPER, true)
 onFit(function()
 	names:SetPoint("BOTTOMRIGHT", page, "BOTTOMLEFT", SPINE - 2 - SEAM, -BY)
 	settings:SetPoint("TOPLEFT", page, "TOPLEFT", SPINE - 2, BY)
@@ -682,6 +682,26 @@ local function layout()
 end
 -- a page resized is fitted and laid again
 page:SetScript("OnSizeChanged", function() if page:IsShown() then layout() end end)
+-- what stands by the page's bleed (WC.Style.Bleed: out to the page well's floor as built, none in the
+-- page frame's band looks), set again as it changes
+WC.Style.OnBleed(function(bx, by)
+	if bx == BX and by == BY then return end
+	BX, BY = bx, by
+	names:SetPoint("TOPLEFT", page, "TOPLEFT", -BX, BY)
+	settings:SetPoint("BOTTOMRIGHT", band, "TOPRIGHT", BX, SEAM)
+	note:SetPoint("BOTTOMRIGHT", band, "BOTTOMRIGHT", BX, -BY)
+	barWell:SetPoint("TOPRIGHT", BX, BY)
+	barWell:SetPoint("BOTTOMRIGHT", band, "TOPRIGHT", BX, SEAM)
+	scroll:SetPoint("TOPLEFT", -BX, 0)
+	scroll:SetPoint("BOTTOMRIGHT", band, "TOPRIGHT", BX, SEAM + 3)
+	namesClip:SetPoint("TOPLEFT", -BX, 0)
+	across:SetPoint("RIGHT", band, "TOPRIGHT", BX, SEAM / 2)
+	joins:SetPoint("LEFT", page, -BX, 0)
+	joins:SetPoint("RIGHT", page, BX, 0)
+	fade:SetPoint("BOTTOMRIGHT", scroll, "BOTTOMRIGHT", -BX, 0)
+	for _, fn in ipairs(fitted) do fn() end
+	if page:IsShown() then layout() end
+end)
 -- the facts read fresh while the page is shown: at once, then every second
 local function readFacts()
 	for _, read in ipairs(facts) do WC.Safely("a settings fact", read) end
@@ -751,9 +771,12 @@ local function buildWindow()
 	S.Stone(back, "claude")
 	back:SetPoint("TOPLEFT", S.FLOOR, -S.FLOOR)
 	back:SetPoint("BOTTOMRIGHT", -S.FLOOR, S.FLOOR)
+	-- the page as far in as its wells reach past it (WC.Style.Bleed), so they reach the floor
 	local well = CreateFrame("Frame", nil, inset)
-	well:SetPoint("TOPLEFT", S.PAGE_X, -S.PAGE_Y)
-	well:SetPoint("BOTTOMRIGHT", -S.PAGE_X, S.PAGE_Y)
+	S.OnBleed(function(bx, by)
+		well:SetPoint("TOPLEFT", S.FLOOR + bx, -(S.FLOOR + by))
+		well:SetPoint("BOTTOMRIGHT", -(S.FLOOR + bx), S.FLOOR + by)
+	end)
 	WC.MarkFocusable(f)
 	if UIPanelWindows then
 		UIPanelWindows["WowCompanionSettings"] = { area = "left", pushable = 1, whileDead = 1, allowOtherPanels = 1 }

@@ -743,8 +743,8 @@ local function buildTabs(frame, messages)
 	-- use below the header above it"): the page's panels run from the header's rule to the rim's gold
 	-- border on both sides, and down to a foot that is the header turned over: the header's gold rule
 	-- (Frame-TopEdge's rule rows, FOOT_RULE) along its top, the header band's own slate (its flat rows,
-	-- BAND_SLATE) under it holding the legend. Each page its grounds' bleed (Style.BLEED_X, BLEED_Y)
-	-- inside that room (Style.PanelReach for a page whose panels stop short of its top), never clipped
+	-- BAND_SLATE) under it holding the legend. Each page that room, its grounds reaching no further
+	-- (Style.Bleed; Style.PanelReach for a page whose panels stop short of its top), never clipped
 	-- (SetClipsChildren on this well hid every page in it: docs/game-code-rules.md). 3 that, the panels
 	-- flat: no shadows, rims or casts (Style.SetFrameLook).
 	local look = 1
@@ -846,9 +846,11 @@ local function buildTabs(frame, messages)
 		-- a new parent gives its children their levels again
 		p.host.head:SetFrameLevel(over)
 		p:ClearAllPoints()
+		-- as built PAGE_X, PAGE_Y inside the well; in the band's looks the page is the room, its wells
+		-- reaching no further (Style.Bleed), so its panels' own padding is every margin
 		local well = look == 1
-		local x = well and WC.Style.PAGE_X or WC.Style.BLEED_X
-		local y = well and WC.Style.PAGE_Y or WC.Style.BLEED_Y
+		local x = well and WC.Style.PAGE_X or 0
+		local y = well and WC.Style.PAGE_Y or 0
 		p:SetPoint("TOPLEFT", x, -y)
 		p:SetPoint("BOTTOMRIGHT", -x, y)
 	end

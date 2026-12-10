@@ -768,9 +768,28 @@ do
 			else
 				assert(count == 0, ("%s: %d lights at the foot"):format(name, count))
 			end
-			assert(px == WC.Style.BLEED_X and py == -WC.Style.BLEED_Y and qx == -WC.Style.BLEED_X and qy == WC.Style.BLEED_Y and not well.clips,
-				("%s: the page's panels do not reach the band (%s, %s to %s, %s)"):format(name, px, py, qx, qy))
+			assert(px == 0 and py == 0 and qx == 0 and qy == 0 and not well.clips,
+				("%s: the page is not its room (%s, %s to %s, %s)"):format(name, px, py, qx, qy))
 		end
+		-- every page's grounds (its rock, its stone) reach past it by its bleed: to the well's floor as
+		-- built, nowhere in the band's looks, so its panels' own padding is every margin, at the border as
+		-- at a divider (the player, 2026-12-09: "border removals ruined every layout that relied on them
+		-- for symmetry")
+		local bx, by = n == 1 and WC.Style.BLEED_X or 0, n == 1 and WC.Style.BLEED_Y or 0
+		local grounds = 0
+		for _, t in ipairs(TEXTURES) do
+			local isPage = false
+			for _, pg in pairs(win.pages) do if t.parent == pg then isPage = true end end
+			local a, b = isPage and at(t, "TOPLEFT"), isPage and at(t, "BOTTOMRIGHT")
+			if a and b and #t.points == 2 and #t.points[1] == 3 and #t.points[2] == 3 then
+				local lx, ly = at(t, "TOPLEFT")
+				local rx, ry = at(t, "BOTTOMRIGHT")
+				grounds = grounds + 1
+				assert(lx == -bx and ly == by and rx == bx and ry == -by,
+					("%s: a page's ground reaches %s, %s to %s, %s past it, not its bleed %s, %s"):format(name, lx, ly, rx, ry, bx, by))
+			end
+		end
+		assert(grounds >= 4, ("%s: %d page grounds found"):format(name, grounds))
 		-- header and foot at one depth: in Even's looks the header's art stops at its rule (its own shadow
 		-- under it cut), the pages' relief gone; Even no cue at either rule, the mirrored ones the same
 		-- cue under the header's rule and over the foot's, as tall and as strong

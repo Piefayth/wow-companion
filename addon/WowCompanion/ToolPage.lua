@@ -102,13 +102,15 @@ function WC.ToolPage(p, home, name, messages, events)
 	function tool:PadActive()
 		return not WC.Mouse() and not InCombatLockdown() and WC.IsFocused(p)
 	end
-	local BX, BY = S.BLEED_X, S.BLEED_Y
 
-	-- the ground: one stone
+	-- the ground: one stone, out by the page's bleed (Style.Bleed)
 	S.PageRock(p)
 	local stone = S.Well(p, "claude", nil, false, { "Top" })
-	stone:SetPoint("TOPLEFT", -BX, BY)
-	stone:SetPoint("BOTTOMRIGHT", BX, -BY)
+	S.OnBleed(function(bx, by)
+		stone:ClearAllPoints()
+		stone:SetPoint("TOPLEFT", -bx, by)
+		stone:SetPoint("BOTTOMRIGHT", bx, -by)
+	end)
 	local head = p.host.head
 	tool.head = head
 

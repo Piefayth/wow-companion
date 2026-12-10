@@ -2876,15 +2876,16 @@ local function build(p)
 		-- the columns' tops: the body's, or with no chips over them up to where the window lets a page's
 		-- panels reach (Style.PanelReach: the header's rule in the band's looks), past the body's 2
 		local reach = S.PanelReach()
-		local top = (UI.chipBar:IsShown() or reach == 0) and 0 or reach + 2
+		local top = (UI.chipBar:IsShown() or reach == nil) and 0 or reach + 2
+		local BX, BY = S.Bleed()
 		UI.light:SetShown(beside)
 		UI.preview:SetShown(beside)
 		UI.dark:ClearAllPoints()
-		UI.dark:SetPoint("TOPLEFT", -S.BLEED_X, top)
-		UI.dark:SetPoint("BOTTOMRIGHT", UI.shift, "BOTTOMLEFT", LW + (beside and 0 or S.BLEED_X), -S.BLEED_Y)
+		UI.dark:SetPoint("TOPLEFT", -BX, top)
+		UI.dark:SetPoint("BOTTOMRIGHT", UI.shift, "BOTTOMLEFT", LW + (beside and 0 or BX), -BY)
 		UI.light:ClearAllPoints()
 		UI.light:SetPoint("TOPLEFT", LW + S.SEAM, top)
-		UI.light:SetPoint("BOTTOMRIGHT", S.BLEED_X, -S.BLEED_Y)
+		UI.light:SetPoint("BOTTOMRIGHT", BX, -BY)
 		UI.scroll:ClearAllPoints()
 		UI.scroll:SetPoint("TOPLEFT", 4, -4)
 		UI.scroll:SetPoint("BOTTOMRIGHT", UI.shift, "BOTTOMLEFT", LW - 4, 4)
@@ -2892,8 +2893,9 @@ local function build(p)
 		UI.preview:ClearAllPoints()
 		local toolsH = WC.Mouse() and 24 or 0
 		UI.preview:SetPoint("TOPLEFT", LW + S.SEAM + 8, -6 - toolsH)
-		UI.preview:SetPoint("BOTTOMRIGHT", -4, 4)
-		local PW = W - LW - S.SEAM - 12
+		-- in from the light well's right edge as from its left, counting what of it the page's bleed gives
+		UI.preview:SetPoint("BOTTOMRIGHT", -math.max(4, 8 - BX), 4)
+		local PW = W - LW - S.SEAM - 8 - math.max(4, 8 - BX)
 		-- the map takes the panel's height less its lines' room (UI.FACTS_ROOM; at three fifths of its
 		-- width the panel's lower half stood empty), never taller than the art can fill at its own
 		-- shape (a map's art is 3 wide by 2 high: a taller frame showed a whole zone between bands of
@@ -2911,8 +2913,8 @@ local function build(p)
 			UI.light:Show()
 			UI.preview:Show()
 			UI.light:ClearAllPoints()
-			UI.light:SetPoint("TOPLEFT", -S.BLEED_X, top)
-			UI.light:SetPoint("BOTTOMRIGHT", S.BLEED_X, -S.BLEED_Y)
+			UI.light:SetPoint("TOPLEFT", -BX, top)
+			UI.light:SetPoint("BOTTOMRIGHT", BX, -BY)
 			UI.preview:ClearAllPoints()
 			UI.preview:SetPoint("TOPLEFT", 4, -4)
 			UI.preview:SetPoint("BOTTOMRIGHT", -4, 4)
@@ -2922,8 +2924,8 @@ local function build(p)
 		if nav:Top().place.kind == "map" then
 			-- the Map: the light stone across the page, the map over it, a two-line band at its foot
 			UI.light:ClearAllPoints()
-			UI.light:SetPoint("TOPLEFT", -S.BLEED_X, top)
-			UI.light:SetPoint("BOTTOMRIGHT", S.BLEED_X, -S.BLEED_Y)
+			UI.light:SetPoint("TOPLEFT", -BX, top)
+			UI.light:SetPoint("BOTTOMRIGHT", BX, -BY)
 			UI.preview:ClearAllPoints()
 			UI.preview:SetPoint("TOPLEFT", 4, -4)
 			UI.preview:SetPoint("BOTTOMRIGHT", -4, 4)
