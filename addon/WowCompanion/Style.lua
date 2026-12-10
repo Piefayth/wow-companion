@@ -427,12 +427,13 @@ Style.BLEED_Y = Style.PAGE_Y - Style.FLOOR
 Style.SEAM, Style.DEEPER = 3, 0.6
 local SHADE = 12
 -- The page frame's looks, a trial (docs/looks.md, 2026-12-09; the player: "remove a level of
--- nesting"): 1 the page well as built; 2 no well, the header band's slate round the page, its panels
--- directly inside; 3 that, the panels flat. The window (Window.lua) lays its page by the number; here
+-- nesting"): 1 the page well as built; 2 no well, the header band's rule and slate over and under the
+-- page, its panels directly inside; 3 that, the panels flat; 4 and 5 Band with the foot's depth, a lit
+-- lip or a raised foot (Window.lua). The window (Window.lua) lays its page by the number; here
 -- every page's relief (its wells' shadows, rims and casts) registers as it is made and is shown by the
 -- look at once (alpha: a page shows and hides its wells itself), gone in 3. A change is FRAME_LOOK on
 -- the bus, for a page that lays its panels by Style.PanelReach.
-Style.FRAME_LOOKS = { "As now", "Band", "Band, flat" }
+Style.FRAME_LOOKS = { "As now", "Band", "Band, flat", "Band, lit lip", "Band, raised foot" }
 local frameLook, reliefs = 1, {} -- reliefs: { texture, its alpha when shown }
 local function lookAlpha(r)
 	r[1]:SetAlpha(frameLook == 3 and 0 or r[2])
