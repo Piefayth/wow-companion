@@ -92,7 +92,7 @@ in Python (tools/game.py).
     presses meanwhile send nothing. A warning from the house (the coming maintenance)
     waits for the same press again.
   - `/run WCAHCancel(auctionID)`: says the cost; the deposit is lost; the item comes
-    back by mail.
+    back by mail. The record's `cancelled` line carries `by` as a buy's and a post's do.
   - `/run WCMailCollect()` at a mailbox: every auction invoice's gold and items, and
     the returned posts, each recorded.
   - **The record of each post:** `post` lines with its number and `step` (sent, with
@@ -107,7 +107,8 @@ in Python (tools/game.py).
   post and buy; it is the fresh price, the scans are the history. Closed house: it says so.
 - **Several presses are an errands plan** (one press per answer): each buy an errand
   with `press={label=, macro='/run WCAHBuy(...)'}` and `done={bought={item=,count=}}`,
-  the collect (`done={have=...}`) and each post (`done={posted=...}`) after it (`needs=`), routed.
+  the collect (`done={have=...}`) and each post (`done={posted=...}`) after it (`needs=`), routed;
+  listings to take down, `done={cancelled={item=,auctions={...}}}` (errands.md).
 
 ## Measured on Forever (2026-11-29)
 

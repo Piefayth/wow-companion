@@ -3426,6 +3426,36 @@ tool:Draw()
 act(verb("Post 3 for " .. WC.Style.Money(300)))
 assert(#PRESSED == b4 + 1 and PRESSED[#PRESSED] == "L2318:3:100:2" and PRESSING == 4, "one click on the repriced post")
 C_Item.GetItemCount = savedItemCount
+-- A cancel errand presses its own terms: the next listing it names not cancelled, for the house's fee,
+-- the errand named as its presser; its own cancel out glints; a listing gone greys its verb, the errand
+-- still a stop
+do
+	local list, was = WC.Errands.List(), LISTINGS
+	local e = { id = 6, text = "take down the leather", done = { cancelled = { item = 2318, auctions = { 77, 78 }, got = { [77] = true } } } }
+	list[#list + 1] = e
+	LISTINGS = { { auction = 78, id = 2318, units = 3, each = 100, total = 300, status = "active" } }
+	tool:Home()
+	click("errands")
+	PRESSING, b4 = nil, #PRESSED
+	click("errand:6")
+	tool:Draw()
+	local st = WC.Errands.State(e)
+	assert(st.words == "3 × 100c · fee 12c" and st.count == "1/2" and st.tone == "gold", "a cancel's terms: " .. st.words)
+	local cancel = assert(verb("Cancel 3 for 12c"), "no errand Cancel: " .. verbs())
+	act(cancel)
+	assert(#PRESSED == b4 + 1 and PRESSED[#PRESSED] == "cancel 78" and PRESSING == 6, "one cancel, of its next listing, by its errand")
+	CANCELLING = { auction = 78, id = 2318, by = 6 }
+	st = WC.Errands.State(e)
+	assert(st.words == "Cancelling" and st.wait and not st.press, "its cancel out: " .. st.words)
+	CANCELLING, LISTINGS = nil, {}
+	tool:Draw()
+	st = WC.Errands.State(e)
+	assert(st.cant == "Gone" and st.verb == "Cancel" and tool.list:RowOf("errand:6"), "a listing gone: " .. tostring(st.cant))
+	table.remove(list)
+	LISTINGS = was
+	tool:Home()
+	click("errands")
+end
 -- A custom errand has no unrestricted item order. Its existing macro is armed
 -- only on the matching physical release, never when the row or button appears.
 do

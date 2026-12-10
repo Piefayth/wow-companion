@@ -9,7 +9,7 @@
 -- Every errand completes itself: Add refuses one without a `done` condition from
 -- the kinds below, each checked here, and refuses one already true. Adding,
 -- removing and editing happen only when the player asks, through agent code.
---   WC.Errands.Add{ text=, note=, place=, item=, done={...},
+--   WC.Errands.Add{ text=, note=, place=, done={...},
 --                   press={ label, macro }, plan=, step=, after=, needs=, due=, everyone= } -> id | nil, why
 --     due: { from = time(), to = time() }, a deadline: the tracker draws the
 --     time left as a draining bar (not minutes, which read as travel time).
@@ -22,7 +22,7 @@
 --     only, a point { map, x, y } (0-100).
 --     press: the step's button, Cross in the Errands tab while it is chosen
 --     (ErrandsRoute.lua); it stays until the errand completes. A press of the
---     auction house's (WCAHBuy, WCAHPost...) made from it is the errand's (WC.Trade.By):
+--     auction house's (WCAHBuy, WCAHPost, a cancel's) made from it is the errand's (WC.Trade.By):
 --     what it buys or posts counts toward it first, and when it fails the errand
 --     keeps why, `failed = { why, at }`, in the export until it is pressed again or
 --     done (its state says it until the house is read again). plan and step: a
@@ -48,9 +48,9 @@
 --   WC.Errands.Select(errand) the errand a view shows selected: at the house, its listings read once
 --     this visit (again on a new selection after one that had no answer); WC.Errands.Reread(errand)
 --     after its buy landed or failed. Nothing else reads the house for an errand.
---   WC.Errands.AtHouse() -> the open errands done at the auction house: a buy or a post
---   WC.Errands.Progress(errand) -> { kind ("bought" | "posted"), item (the one item, or a list's next
---     missing), got, of (never more than of), list (one of each of several) }, nil for other kinds
+--   WC.Errands.AtHouse() -> the open errands done at the auction house: a buy, a post, a cancel
+--   WC.Errands.Progress(errand) -> { kind ("bought" | "posted" | "cancelled"), item (the one item, or a
+--     list's next missing), got, of (never more than of), list (one of each of several) }, nil for other kinds
 --   WC.Errands.Wanted(errand) -> what a buy still wants, { { id, units } }; {} for any other errand
 -- done: one or more of the kinds in KIND below, all given holding.
 -- This file is the list and its conditions. What shows it: ErrandsTracker.lua
@@ -236,6 +236,36 @@ kind("posted", {
 		c.got = 0
 	end,
 	holds = function(c) return (c.got or 0) >= c.count end,
+})
+-- those listings of the player's cancelled by our press (Trade's AH_CANCELLED, as the record's `cancelled`
+-- line is written): auctions, their auction IDs (they stay one listing's until it is gone: a repost is a new
+-- one), all of one item. A cancel made in Blizzard's own window is not seen (the house's event does not
+-- name the auction). Its press is its own (E.State): the next listing not cancelled, for the house's fee
+kind("cancelled", {
+	usage = "cancelled needs { item = id, auctions = { auctionID, ... } }",
+	check = function(c)
+		if type(c) ~= "table" or not num(c.item) or type(c.auctions) ~= "table" or #c.auctions == 0 then return KIND.cancelled.usage end
+		if not C_Item.GetItemInfoInstant(c.item) then return "cancelled: no item " .. c.item end
+		-- a listing the house last listed as another item's is refused; those the record has cancelled
+		-- already are had
+		local listed, want = {}, {}
+		for _, a in ipairs(WC.Trade.Listings()) do listed[a.auction] = a.id end
+		for _, auction in ipairs(c.auctions) do
+			if not num(auction) then return KIND.cancelled.usage end
+			if listed[auction] and listed[auction] ~= c.item then
+				return ("cancelled: auction %d is a listing of item %d"):format(auction, listed[auction])
+			end
+			want[auction] = true
+		end
+		c.got = {}
+		for _, t in ipairs(WC.Trade.Record()) do
+			if t.ev == "cancelled" and want[t.auction] then c.got[t.auction] = true end
+		end
+	end,
+	holds = function(c)
+		for _, auction in ipairs(c.auctions) do if not c.got[auction] then return false end end
+		return true
+	end,
 })
 -- mail sent to a name since it was added (Mail.lua's MAIL_SENT, a send of ours or from Blizzard's own
 -- Send tab; the player, 2026-12-06: "generally useful"): every item in items as many as said, and money
@@ -649,7 +679,7 @@ function E.Add(e)
 	if line then e.place = { nearest = "trainer", line = line } end
 	local list = e.everyone and account().items or store().items
 	local item = { id = nextId(), added = time(), text = e.text, note = e.note, place = e.place,
-		item = e.item or (e.done.have and e.done.have.item) or (e.done.bought and e.done.bought.item) or (e.done.posted and e.done.posted.item), done = e.done,
+		done = e.done,
 		press = e.press, plan = e.plan, step = e.step, after = e.after, needs = e.needs, due = e.due,
 		everyone = e.everyone and true or nil }
 	list[#list + 1] = item
@@ -836,24 +866,33 @@ function E.BoughtOf(c)
 	return n, next
 end
 
--- the open errands done at the auction house (a buy or a post: a scan's is the house's Scan itself)
+-- The errands done at the auction house, each kind its own entry (filled below its state): verb (the
+-- word of doing it), progress(c) -> { item, got, of, list }, terms(e) (its order's terms as said away
+-- from where it is done), own(e) (its terms are its own: the press it is pressed by is built from them;
+-- false, a press of other terms, its macro's), look(e) -> key, ask, ages (the house's listings its
+-- selection reads, E.Select; none: nothing read) and state(e, s) at the house when its terms are its own.
+-- AtHouse, Progress, the reads and State ask them, one way for every kind (a scan's is the house's Scan
+-- itself: none here).
+local houseOf = {}
+local HOUSE_KINDS = { "bought", "posted", "cancelled" }
+local function houseKind(e)
+	for _, k in ipairs(HOUSE_KINDS) do
+		if e.done[k] then return houseOf[k], e.done[k], k end
+	end
+end
 function E.AtHouse()
 	local out = {}
 	for _, e in ipairs(E.List()) do
-		if e.done.bought or e.done.posted then out[#out + 1] = e end
+		if houseKind(e) then out[#out + 1] = e end
 	end
 	return out
 end
--- a buy's or a post's progress
 function E.Progress(e)
-	local d = e.done
-	if d.bought and d.bought.items then
-		local n, nextId = E.BoughtOf(d.bought)
-		return { kind = "bought", item = nextId or d.bought.items[1], got = n, of = #d.bought.items, list = true }
-	end
-	local c = d.bought or d.posted
-	if not c then return nil end
-	return { kind = d.bought and "bought" or "posted", item = c.item, got = math.min(c.got or 0, c.count), of = c.count }
+	local h, c, k = houseKind(e)
+	if not h then return nil end
+	local p = h.progress(c)
+	p.kind = k
+	return p
 end
 -- Literal orders can be quoted for exactly what remains.
 -- Never reinterpret compound macros: they can carry a separate trading plan.
@@ -910,19 +949,10 @@ local function house() return WC.Market.Open() and not InCombatLockdown() end
 -- again: a selection anew, which asks once more after a read that had no answer
 local function read(e, again, force)
 	if not e or e.doneAt or not house() then return end
+	local h = houseKind(e)
 	local key, ask, ages
-	if e.done.posted then
-		local id, n = postTerms(e)
-		if not (id and n >= 1) then return end
-		key, ages, ask = "post:" .. id, true, function(done) return WC.Trade.PostLook(id, done) end
-	else
-		local w = e.done.bought and E.Wanted(e)[1]
-		if not (w and buyOptions(e, w)) then return end
-		local id = w.id
-		key, ask = id, function(done)
-			WC.Trade.LookItem(id, function() done(not WC.Trade.FreshItem(id, math.huge)) end)
-		end
-	end
+	if h and h.look then key, ask, ages = h.look(e) end
+	if not key then return end
 	local r = reads[key]
 	if r and (r.reading or not (force or again and (r.failed or ages))) then return end
 	look(key, ask)
@@ -971,18 +1001,8 @@ local function objective(e)
 end
 -- an order's own terms, as said away from where it is done: "17 left · cap 2s 40c", "20 × 3s"
 local function terms(e)
-	local d = e.done
-	if d.bought then
-		local left = 0
-		for _, w in ipairs(E.Wanted(e)) do left = left + w.units end
-		local opts = buyOptions(e, E.Wanted(e)[1])
-		return ("%d left"):format(left) .. (opts and opts.limit and (" · cap " .. WC.Style.Money(opts.limit)) or "")
-	end
-	if d.posted then
-		local id, n, each = postTerms(e)
-		if id then return ("%d × %s"):format(n, WC.Style.Money(each)) end
-		return ("%d left"):format(d.posted.count - (d.posted.got or 0))
-	end
+	local h = houseKind(e)
+	return h and h.terms(e)
 end
 local function join(a, b) return (b and b ~= "") and (a .. " · " .. b) or a end
 
@@ -1086,6 +1106,95 @@ local function postState(e, s)
 			end } })
 end
 
+-- A cancel at the house, from the player's listings as the house sent them this visit (asked as it opens
+-- and after each post and cancel): Read until they are in, Do with the press that cancels its next
+-- listing not cancelled for the fee the house asks (GetCancelCost), else Blocked by one word
+local function nextListing(c)
+	for _, auction in ipairs(c.auctions) do
+		if not c.got[auction] then return auction end
+	end
+end
+local function cancelState(e, s)
+	local t, c = WC.Trade, e.done.cancelled
+	local out = t.Cancelling()
+	if out then return s("Do", out.by == e.id and "Cancelling" or "Busy", { wait = true }) end
+	local auction = nextListing(c)
+	local ok, why, a, cost = t.CanCancel(auction)
+	if why == "Reading" then return s("Read", "Reading listings", { wait = true }) end
+	if why == "Busy" then return s("Do", "Busy", { wait = true }) end
+	if not ok then return s("Blocked", why) end
+	if a.id ~= c.item then return s("Blocked", "Other item") end
+	local token = table.concat({ WC.Market.Open(), auction, a.id, a.units, a.each, cost }, ":")
+	-- a cancel that failed is tried again by its press: why, in amber, until it is
+	local words = e.failed and ("Failed: " .. e.failed.why)
+		or ("%d × %s · fee %s"):format(a.units, WC.Style.Money(a.each), WC.Style.Money(cost))
+	return s("Do", words, { tone = e.failed and "amber" or nil,
+		press = { words = ("Cancel %d for %s"):format(a.units, WC.Style.Money(cost)), hold = WC.HOLD, secure = true,
+			expect = token, ready = t.Ready, fn = function()
+				local now = E.Get(e.id) == e and E.State(e).press
+				if not now or now.expect ~= token or not t.Ready() then return end
+				E.Pressing(e)
+				t.Cancel(auction)
+			end } })
+end
+
+houseOf.bought = { verb = "Buy",
+	progress = function(c)
+		if c.items then
+			local n, nextId = E.BoughtOf(c)
+			return { item = nextId or c.items[1], got = n, of = #c.items, list = true }
+		end
+		return { item = c.item, got = math.min(c.got or 0, c.count), of = c.count }
+	end,
+	terms = function(e)
+		local left = 0
+		for _, w in ipairs(E.Wanted(e)) do left = left + w.units end
+		local opts = buyOptions(e, E.Wanted(e)[1])
+		return ("%d left"):format(left) .. (opts and opts.limit and (" · cap " .. WC.Style.Money(opts.limit)) or "")
+	end,
+	own = function(e) return buyOptions(e, E.Wanted(e)[1]) ~= nil end,
+	look = function(e)
+		local w = E.Wanted(e)[1]
+		if not (w and buyOptions(e, w)) then return end
+		local id = w.id
+		return id, function(done)
+			WC.Trade.LookItem(id, function() done(not WC.Trade.FreshItem(id, math.huge)) end)
+		end
+	end,
+	state = function(e, s)
+		local w = E.Wanted(e)[1]
+		return buyState(e, w, buyOptions(e, w), s)
+	end,
+}
+houseOf.posted = { verb = "Post",
+	progress = function(c) return { item = c.item, got = math.min(c.got or 0, c.count), of = c.count } end,
+	terms = function(e)
+		local id, n, each = postTerms(e)
+		if id then return ("%d × %s"):format(n, WC.Style.Money(each)) end
+		return ("%d left"):format(e.done.posted.count - (e.done.posted.got or 0))
+	end,
+	own = function(e) return postTerms(e) ~= nil end,
+	look = function(e)
+		local id, n = postTerms(e)
+		if not (id and n >= 1) then return end
+		return "post:" .. id, function(done) return WC.Trade.PostLook(id, done) end, true
+	end,
+	state = postState,
+}
+houseOf.cancelled = { verb = "Cancel",
+	progress = function(c)
+		local n = 0
+		for _, auction in ipairs(c.auctions) do if c.got[auction] then n = n + 1 end end
+		return { item = c.item, got = n, of = #c.auctions }
+	end,
+	terms = function(e)
+		local p = houseOf.cancelled.progress(e.done.cancelled)
+		return ("%d left"):format(p.of - p.got)
+	end,
+	own = function() return true end,
+	state = cancelState,
+}
+
 -- An errand's one state, the only one every view of it says (the Errands tab's rows and details, the
 -- tracker, the Counter's Errands, the mailbox's errands, the legend and the mouse's buttons): { need,
 -- words (its caption, in tone), tone ("normal", "gold", "amber", "grey"), verb (the word of what doing it
@@ -1099,16 +1208,18 @@ end
 --   Read     "Reading listings"
 --   Do       the terms its press acts on, in gold (a post's or a macro's press that failed: "Failed: <why>"
 --            in amber, its press live: pressing it again is how it is tried again)
---   Blocked  one fixed word in amber: None under cap, Gold, Not in bags, Fight, No buyout, No answer,
---            Failed: <why> (until a read asked after it answers)
+--   Blocked  one fixed word in amber: None under cap, Gold, Not in bags, Fight, No buyout, No answer, Gone
+--            (a listing to cancel no longer up), No cancel, Other item, Failed: <why> (until a read asked
+--            after it answers)
 -- The errand itself is never greyed (the player, 2026-12-09: "the EXECUTION of errands should grey but the
 -- ERRAND ITSELF should basically never"): only its verb is. It asks the house nothing (E.Select does).
 local TONE = { Done = "grey", Wait = "grey", Go = "normal", Unread = "normal", Read = "normal", Do = "gold", Blocked = "amber" }
 function E.State(e)
 	local d = e.done
-	local verb
-	if d.bought then verb = "Buy" elseif d.posted then verb = "Post" end
-	if e.press and not buyOptions(e, E.Wanted(e)[1]) and not (d.posted and postTerms(e)) then verb = e.press.label or "Do it" end
+	local h = houseKind(e)
+	local own = h and h.own(e)
+	local verb = h and h.verb
+	if e.press and not own then verb = e.press.label or "Do it" end
 	local n = count(e)
 	local function s(need, words, more)
 		local out = { need = need, words = words or "", tone = TONE[need], verb = verb, count = n }
@@ -1123,7 +1234,7 @@ function E.State(e)
 		local before = E.Get(id)
 		if before and not before.doneAt then return s("Wait", "After: " .. before.text, { verb = false }) end
 	end
-	local atHouse, atMail = d.bought or d.posted or d.scanned, e.place and e.place.nearest == "mailbox"
+	local atHouse, atMail = h or d.scanned, e.place and e.place.nearest == "mailbox"
 	if atHouse and not WC.Market.Open() then return s("Go", join("Auction house", terms(e)), { cant = verb and "Not here" }) end
 	if atMail and not WC.Mail.Open() then return s("Go", "Mailbox", { cant = verb and "Not here" }) end
 	if not (verb or atHouse or atMail) then
@@ -1131,10 +1242,7 @@ function E.State(e)
 		return s("Go", w and w.name or objective(e))
 	end
 	if InCombatLockdown() then return s("Blocked", "Fight") end
-	local w = d.bought and E.Wanted(e)[1]
-	local opts = w and buyOptions(e, w)
-	if opts then return buyState(e, w, opts, s) end
-	if d.posted and postTerms(e) then return postState(e, s) end
+	if own then return h.state(e, s) end
 	if not (e.press and e.press.macro) then
 		if verb then return s("Blocked", "No terms") end
 		-- here with nothing to press (a scan's reminder: the house's own Scan does it)
@@ -1143,7 +1251,7 @@ function E.State(e)
 	end
 	-- A supplied buy, post or send macro still spends, even when the house cannot quote it.
 	return s("Do", e.failed and ("Failed: " .. e.failed.why) or terms(e) or "Ready", { tone = e.failed and "amber" or nil, press = { words = e.press.label or "Do it", secure = true, macro = e.press.macro,
-		before = function() E.Pressing(e) end, hold = (d.bought or d.posted or d.sent) and WC.HOLD or nil } })
+		before = function() E.Pressing(e) end, hold = (h or d.sent) and WC.HOLD or nil } })
 end
 -- <<< offers
 -- an errand's press about to run its macro (its step's button, ErrandsRoute.lua): the auction
@@ -1202,6 +1310,16 @@ function Bought:Enable()
 			local c = e.done.posted
 			local take = math.min(n, c.count - (c.got or 0))
 			if take > 0 then c.got = (c.got or 0) + take; n = n - take end
+		end
+		sweep()
+		E.Changed()
+	end)
+	-- a listing cancelled by our press (Trade's AH_CANCELLED): had by every open errand naming it
+	self:On("AH_CANCELLED", function(auction)
+		if not WowCompanionErrandsDB then return end
+		for _, e in ipairs(E.List()) do
+			local c = e.done.cancelled
+			if c and tContains(c.auctions, auction) then c.got[auction] = true end
 		end
 		sweep()
 		E.Changed()
@@ -1271,6 +1389,8 @@ WC.Export.Section("errands", function(line)
 		if e.place and e.place.nearest then at = " @nearest " .. e.place.nearest .. (e.place.line and (":" .. e.place.line) or "") end
 		if p then at = at .. (" @%d %.1f,%.1f"):format(p.map, p.x, p.y) end
 		local failed = e.failed and ("  FAILED %s: %s"):format(date("%H:%M", e.failed.at), e.failed.why) or ""
-		line(("%d: %s%s  [done: %s]%s"):format(e.id, e.text, at, table.concat(kinds, ", "), failed))
+		local p = E.Progress(e)
+		local got = p and (" %d/%d"):format(p.got, p.of) or ""
+		line(("%d: %s%s  [done: %s%s]%s"):format(e.id, e.text, at, table.concat(kinds, ", "), got, failed))
 	end
 end)

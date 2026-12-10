@@ -405,6 +405,42 @@ if WAY == "control" then
 	end
 	pressed("C_AuctionHouse.StartCommoditiesPurchase", WC.Trade.Buy, 4234, 1, 100)
 	pressed("C_AuctionHouse.CancelAuction", WC.Trade.Cancel, 1)
+	-- a cancel: Reading until this visit's listings are in; the listing's active row, not a sold part under
+	-- its ID; who pressed it carried into its record and AH_CANCELLED; the house's refusal its presser's failure
+	do
+		local send, heard = WC.Send, {}
+		WC.Send = function(msg, ...)
+			local a = { ... }
+			if msg == "AH_CANCELLED" or msg == "AH_PRESS_FAILED" then heard[#heard + 1] = table.concat({ msg, tostring(a[1]), tostring(a[2]), tostring(a[4]) }, " ") end
+			return send(msg, ...)
+		end
+		local ah = C_AuctionHouse
+		local num, read = ah.GetNumOwnedAuctions, ah.GetOwnedAuctionInfo
+		fresh()
+		house("AUCTION_HOUSE_CLOSED")
+		house("AUCTION_HOUSE_SHOW")
+		local ok, why = WC.Trade.CanCancel(1)
+		if ok or why ~= "Reading" then problems[#problems + 1] = "a cancel before this visit's listings: " .. tostring(why) end
+		ah.GetNumOwnedAuctions = function() return 2 end
+		ah.GetOwnedAuctionInfo = function(i)
+			if i == 1 then return { auctionID = 1, itemKey = { itemID = 4234 }, itemLink = "L4234", quantity = 2, buyoutAmount = 10, status = Enum.AuctionStatus.Sold } end
+			return { auctionID = 1, itemKey = { itemID = 4234 }, itemLink = "L4234", quantity = 3, buyoutAmount = 5, status = 0 }
+		end
+		house("OWNED_AUCTIONS_UPDATED")
+		local _, _, a = WC.Trade.CanCancel(1)
+		if not (a and a.status == "active" and a.units == 3) then problems[#problems + 1] = "a cancel took a sold part of its auction" end
+		pcall(WC.Press, "the test's press", function() WC.Trade.By(42) WC.Trade.Cancel(1) end)
+		house("AUCTION_CANCELED")
+		local record = WC.Trade.Record()
+		local last = record[#record]
+		if not (last.ev == "cancelled" and last.by == 42 and last.units == 3) then problems[#problems + 1] = "the cancel's record does not carry its presser" end
+		house("OWNED_AUCTIONS_UPDATED")
+		pcall(WC.Press, "the test's press", function() WC.Trade.By(43) WC.Trade.Cancel(1) end)
+		house("AUCTION_HOUSE_SHOW_ERROR")
+		local said = table.concat(heard, "|")
+		if said ~= "AH_CANCELLED 1 4234 42|AH_PRESS_FAILED 43 refused by the house (error nil) nil" then problems[#problems + 1] = "a cancel's bus: " .. said end
+		ah.GetNumOwnedAuctions, ah.GetOwnedAuctionInfo, WC.Send = num, read, send
+	end
 	pressed("C_AuctionHouse.ReplicateItems", WC.Market.Scan)
 	pressed("a COD paid", WC.Mail.Take, "cod")
 	pressed("DeleteInboxItem", WC.Mail.Delete, "sold")

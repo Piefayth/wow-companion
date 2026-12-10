@@ -616,6 +616,8 @@ WC.Trade = {
 		end
 		return false, "Gone"
 	end,
+	-- the cancel out at the house: { auction, id, by }
+	Cancelling = function() return CANCELLING end,
 	Ready = function() return not THROTTLED end,
 }
 CANT = {}

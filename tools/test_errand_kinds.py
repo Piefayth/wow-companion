@@ -8,6 +8,8 @@ change (an errand added, edited, removed, done) is told on the bus as ERRANDS_CH
 shows the errands draws from; a step's press is the errand's: the auction house's press it runs is
 named to Market (WC.Trade.By), its failure (AH_PRESS_FAILED) kept on the errand with why, open, in
 E.List() and the export, until it is pressed again or done, and what it buys counts toward it first;
+a cancel is done as the house takes each listing it names (what the record already cancelled had at
+Add, a listing of another item refused), its progress in the export;
 and every kind is named, `kind=`, in the agents' rules (agent/*.md),
 so a kind the agents cannot learn of fails here.
 """
@@ -34,6 +36,8 @@ end
 WowCompanionErrandsDB = {}
 SENT = {}
 NPC, MAP, LEVEL, HERE = 0, 1, 10, { 1, 0, 0 }
+LISTINGS = { { auction = 900, id = 26, status = "active" } }
+RECORD = { { ev = "cancelled", auction = 800, id = 25, units = 5 } }
 WC = {
 	Saved = function() end,
 	Module = function()
@@ -43,7 +47,8 @@ WC = {
 	end,
 	Send = function(msg) SENT[msg] = (SENT[msg] or 0) + 1 end,
 	Export = { Section = function(_, fn) EXPORT = fn end },
-	Trade = { By = function(who) NAMED = who end },
+	-- the player's listings as the house last sent them, and this character's trade record
+	Trade = { By = function(who) NAMED = who end, Listings = function() return LISTINGS end, Record = function() return RECORD end },
 	Say = function() end,
 	Safely = function(_, f) return f() end,
 	Market = { Latest = function() return nil end, Open = function() return nil end },
@@ -101,6 +106,7 @@ CASES = {
     "scanned": ("{ house = 1 }", "{ house = 'Horde' }"),
     "sent": ("{ to = 'Bank Alt' }", "{ to = 'Bank Alt', items = { [25] = 20 } }"),
     "currency": ("{ id = 9999, count = 1 }", "{ id = 3402, count = 5 }"),
+    "cancelled": ("{ item = 25 }", "{ item = 25, auctions = { 701, 702 } }"),
 }
 
 
@@ -200,6 +206,28 @@ OTHER = WC.Errands.Add{ text = 'Buy 200 more', done = { bought = { item = 3730, 
                 "TWO = WC.Errands.Add{ text = 'b', done = { sent = { to = 'Pack Alt', items = { [25] = 5 } } } } "
                 "HEARS.MAIL_SENT({ to = 'Pack Alt', items = { [25] = 5 }, money = 0 })")
     want("one send of 5 does one errand of 5, not both", lua.eval("(WC.Errands.Get(ONE).doneAt ~= nil) ~= (WC.Errands.Get(TWO).doneAt ~= nil)"), True)
+
+    # a cancel: what the record already holds cancelled is had, a listing of another item refused; done as
+    # the house takes the cancel of each listing named (AH_CANCELLED), whoever's press it was
+    _, why = add("{ cancelled = { item = 25, auctions = { 800 } } }")
+    want("a listing the record has cancelled: already done", why, "already done now: it would vanish at once")
+    _, why = add("{ cancelled = { item = 25, auctions = { 900 } } }")
+    want("a listing of another item refused", why, "cancelled: auction 900 is a listing of item 26")
+    lua.execute("TAKE = WC.Errands.Add{ text = 'Take down the leather', done = { cancelled = { item = 25, auctions = { 800, 801, 802 } } } }")
+    want("its progress: the record's cancel had", lua.eval(
+        "(function() local p = WC.Errands.Progress(WC.Errands.Get(TAKE)) return p.kind .. ' ' .. p.got .. '/' .. p.of .. ' ' .. p.item end)()"),
+        "cancelled 1/3 25")
+    want("a cancel errand is done at the house",
+         lua.eval("(function() for _, e in ipairs(WC.Errands.AtHouse()) do if e.id == TAKE then return true end end return false end)()"), True)
+    lua.execute("HEARS.AH_CANCELLED(801, 25, 5, nil) HEARS.AH_CANCELLED(999, 25, 5, TAKE)")
+    exported = lua.eval("(function() local out = {} EXPORT(function(l) out[#out + 1] = l end) return table.concat(out, '\\n') end)()")
+    if not re.search(r"Take down the leather  \[done: cancelled 2/3\]", exported or ""):
+        fails.append(f"the export does not say the cancel's progress: {exported!r}")
+    lua.execute("HEARS.AH_PRESS_FAILED(TAKE, 'refused by the house (error 7)')")
+    want("a cancel's failure kept on its errand", lua.eval("WC.Errands.Get(TAKE).failed.why"), "refused by the house (error 7)")
+    told("the last listing cancelled", "HEARS.AH_CANCELLED(802, 25, 5, TAKE)")
+    want("every listing cancelled: done, its failure gone",
+         lua.eval("WC.Errands.Get(TAKE).doneAt ~= nil and WC.Errands.Get(TAKE).failed == nil"), True)
 
     rules = "".join(open(p, encoding="utf-8").read() for p in glob.glob(os.path.join(ROOT, "agent", "*.md")))
     for kind in CASES:
