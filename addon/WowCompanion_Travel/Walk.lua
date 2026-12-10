@@ -51,7 +51,8 @@
 --                          when there is no way. from and to are places ({ c, x, y, z }: c the instance map, x north
 --                          and y west, z the height when known); speeds { run, swim }, yards a second.
 --     A place stands on the polygons holding its point: with a height, the one T.Locate chooses; without, every
---     one, each a start (or each a goal). A place on none stands on the nearest point of the nearest polygon within
+--     one, each a start (or each a goal); a place naming its polygon (a, p: T.Approach's point on it) on that one,
+--     whatever is over or under it. A place on none stands on the nearest point of the nearest polygon within
 --     OFF yards, joined at run speed; further than that it has no way. A goal no walk and drop from the start's
 --     components reaches (the map's component drops) has no way, found before any search.
 --     The search (A*) is over crossing points: a portal (an edge two polygons share, or a seam's overlap) has one
@@ -651,10 +652,10 @@ local function holding(A, px, pz, out)
 	end
 	return m / 4
 end
--- the nearest point of polygon p of A to (px, pz) and its distance (cells)
+-- the nearest point of polygon p of A's edges to (px, pz), its distance (cells) and its height there (voxels)
 local function nearestOn(A, p, px, pz)
-	local e, n, pv, vx, vz = (p - 1) * NVP, A.pn[p], A.pv, A.vx, A.vz
-	local best, bx, bz
+	local e, n, pv, vx, vz, vh = (p - 1) * NVP, A.pn[p], A.pv, A.vx, A.vz, A.vh
+	local best, bx, bz, bh
 	for j = 1, n do
 		local a, c = pv[e + j], pv[e + j % n + 1]
 		local ex, ez = vx[c] - vx[a], vz[c] - vz[a]
@@ -662,9 +663,9 @@ local function nearestOn(A, p, px, pz)
 		local t = L == 0 and 0 or max(0, min(1, ((px - vx[a]) * ex + (pz - vz[a]) * ez) / L))
 		local qx, qz = vx[a] + t * ex, vz[a] + t * ez
 		local dd = (qx - px) ^ 2 + (qz - pz) ^ 2
-		if not best or dd < best then best, bx, bz = dd, qx, qz end
+		if not best or dd < best then best, bx, bz, bh = dd, qx, qz, vh[a] + t * (vh[c] - vh[a]) end
 	end
-	return bx, bz, sqrt(best)
+	return bx, bz, sqrt(best), bh
 end
 -- by a height (voxels) the candidate standing there: of those whose height range widened by a climb holds it, the
 -- nearest height there; none when none holds it (the point is then off the mesh at that height)
@@ -678,8 +679,15 @@ local function byHeight(out, m, h)
 end
 
 -- the place a point stands on, from the ADTs given by get(key) -> A or not: the polygons it may be on, into out
--- (polygon, its key, x, y four a place; x, y snapped to the polygon off it): how many, or nil, why
-local function standing(get, x, y, z, out, every)
+-- (polygon, its key, x, y four a place; x, y snapped to the polygon off it): how many, or nil, why. A place that
+-- names its polygon (a, p: ADT key and polygon, a point T.Approach found on it) stands on that one
+local function standing(get, x, y, z, out, a, p)
+	if a then
+		local A = get(a)
+		if not A then return nil, A == false and "nowhere" or "unread" end
+		out[1], out[2], out[3], out[4] = p, a, x, y
+		return 1
+	end
 	local tx, ty = 31 - floor(y / TILE), 31 - floor(x / TILE)
 	if tx < 0 or tx > 63 or ty < 0 or ty > 63 then return nil, "nowhere" end
 	local key = ty * 64 + tx
@@ -689,7 +697,7 @@ local function standing(get, x, y, z, out, every)
 	local cand = {}
 	local m = holding(A, px, pz, cand)
 	if m > 0 then
-		if z and not every then
+		if z then
 			local p = byHeight(cand, m, z / CH)
 			if p then
 				out[1], out[2], out[3], out[4] = p, key, x, y
@@ -1434,7 +1442,7 @@ local function stepWalk(W, J)
 	local stands = {}
 	for i = 1, 2 do
 		local out = {}
-		local m, why = standing(get, sp[i].x, sp[i].y, sp[i].z, out, false)
+		local m, why = standing(get, sp[i].x, sp[i].y, sp[i].z, out, sp[i].a, sp[i].p)
 		if not m then
 			W.job.reason = why == "nowhere" and T.NO_FOOTING or "unreadable"
 			return
@@ -1669,7 +1677,7 @@ function T.Approach(places, flights, memo)
 					if A ~= nil then return A end
 					coroutine.yield()
 				end
-			end, p.x, p.y, p.z, out, false)
+			end, p.x, p.y, p.z, out, p.a, p.p)
 			local set = {}
 			for i = 0, (m or 0) - 1 do
 				local A = hold[p.c * 4096 + out[4 * i + 2]]
@@ -1695,9 +1703,10 @@ function T.Approach(places, flights, memo)
 		if memo.key == key then return memo.result or nil end
 		local function finish(p) memo.key, memo.result = key, p return p end
 
-		-- the nearest point of a polygon whose component is allowed (any, without), ADTs nearest first
+		-- the nearest point of a polygon whose component is allowed (any, without), ADTs nearest first: a place on that
+		-- polygon (its height there, and the polygon itself: a point on its edge may be held by a polygon over or under it)
 		local function nearest(allowed)
-			local best, bx, by, found
+			local best, bx, by, bz, ba, bp, found
 			local ptx, pty = 31 - floor(pin.y / TILE), 31 - floor(pin.x / TILE)
 			for ring = 0, 63 do
 				if best and (ring - 1) * TILE > sqrt(best) then break end
@@ -1715,10 +1724,10 @@ function T.Approach(places, flights, memo)
 								for p = 1, A.np do
 									local c = A.pc[p]
 									if not allowed or allowed[c] then
-										local sx, sz, dd = nearestOn(A, p, px, pz)
+										local sx, sz, dd, h = nearestOn(A, p, px, pz)
 										dd = dd * CS
 										if not best or dd * dd < best then
-											best, bx, by, found = dd * dd, A.x0 + sz * CS, A.y0 + sx * CS, { [c] = true }
+											best, bx, by, bz, ba, bp, found = dd * dd, A.x0 + sz * CS, A.y0 + sx * CS, h * CH, A.key, p, { [c] = true }
 										elseif dd * dd == best then found[c] = true end
 									end
 									if p % 64 == 0 then pace() end
@@ -1728,7 +1737,7 @@ function T.Approach(places, flights, memo)
 					end
 				end
 			end
-			if bx then return { c = pin.c, x = bx, y = by, key = "s" .. pin.c .. "/" .. bx .. "/" .. by }, found end
+			if bx then return { c = pin.c, x = bx, y = by, z = bz, a = ba, p = bp, key = "s" .. pin.c .. "/" .. bx .. "/" .. by }, found end
 		end
 		local nearestAny, comps
 		if not next(target) then
