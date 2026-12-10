@@ -331,7 +331,14 @@ end
 -- Build or reuse all panel frames attached to the Companion window (100% WC.ChildFrame, dev-load safe).
 local function ensureUI(frame)
 	if not frame then return nil end
-	if K.ui and K.ui.frame == frame then return K.ui end
+	if K.ui and K.ui.frame == frame then
+		if K.ui.mapView and not K.ui.mapView.overlay then
+			K.ui.mapView:Hide()
+			K.ui.mapView = WC.MapView(K.ui.panel)
+			K.ui.mapView:Hide()
+		end
+		return K.ui
+	end
 
 	local ui = { frame = frame }
 	local rock = WC.ChildFrame("Frame", frame, true)

@@ -697,7 +697,7 @@ local function addPlan(out, sec)
 			name = name, detail = st.note,
 			icon = done and "common-icon-checkmark" or "talents-node-circle-gray", atlas = true, iconSize = 14,
 			tint = done and S.BRONZE_LIT or { S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.6 },
-			state = { words = statusWords or (done and "Done" or ""), tone = tone, count = countText, away = yd and S.Yards(math.floor(yd + 0.5)) or "" },
+			state = { words = statusWords or (done and "Done" or st.note or ""), tone = tone, count = countText, away = yd and S.Yards(math.floor(yd + 0.5)) or "" },
 			spot = spot, mapMarkKey = spot and ("planstep:" .. i) or nil,
 		}
 		if st.macro then

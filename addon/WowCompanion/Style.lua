@@ -470,7 +470,7 @@ Style.OVER_SHADE = 25
 -- the spine (a section's joint) stays COVER_CUT short of its ends.
 Style.COVER_CUT = 17
 function Style.SpineCovers(owner, spine)
-	local f = CreateFrame("Frame", nil, owner)
+	local f = WC.ChildFrame("Frame", owner, true)
 	f:SetAllPoints(spine)
 	for _, which in ipairs({ "Top", "Bottom" }) do
 		local c = Style.Unsnapped(f:CreateTexture(nil, "OVERLAY"))
@@ -1698,7 +1698,7 @@ local function makeLabel(content)
 	l.right = l:CreateFontString(nil, "OVERLAY", Style.FONT.caption) -- right-hand words are Small everywhere (money excepted)
 	l.right:SetPoint("RIGHT", 0, 0)
 	l.right:SetJustifyH("RIGHT")
-	l.vine = CreateFrame("Frame", nil, l)
+	l.vine = WC.ChildFrame("Frame", l, true)
 	l.vine:SetHeight(16)
 	Style.VineLine(l.vine, "Thin", false, true, true)
 	return l
