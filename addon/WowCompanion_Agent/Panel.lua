@@ -12,7 +12,7 @@
 --     Inside panel (WC.Nav): window header band shows Style.Trail (Main > Panel > ...); Style.Lamp
 --       lights the one cursor row; Up/Down walks Style.List (or scrolls); Left/Right steps views
 --       (Style.Chips) at any stack depth; Cross follows links/doors or runs local acts (protected
---       macros via WCPanelPress, holds for cost=true, waiting chat offers via WC.Offer.BUTTON);
+--       macros via WCPanelPress, holds for cost=true, the Reload UI action a reload asks for);
 --       Circle pops one level (legend names destination, "Chat" at panel root); Square is Guide me;
 --       Triangle is More (row verbs + Open in <Tab> + Earlier panels + Close panel).
 --   Mouse:
@@ -30,6 +30,9 @@ local P = WC.Panel
 local K = WC.Kept("Agent/Panel")
 K.historyLimit = 10
 K.entered = K.entered or false
+-- slot -> true: a reload asked for this session (a look's, a `reload` step's, Link's running low),
+-- the Reload UI action on top of that conversation's panel until the reload itself clears it
+K.reload = K.reload or {}
 
 local RIM, RULE_FOOT, ASK_H = 6, 37, 28
 local CHART_LEAST = 110
@@ -57,10 +60,12 @@ local function slotState(slot)
 	return st
 end
 
+-- the open panel's record; with none open, a reload asked for is a panel of its own
+local RELOAD_ONLY = { spec = { title = "Reload" } }
 local function activeRecord(slot)
 	local st = slotState(slot)
-	if not st.open or not st.active then return nil end
-	return st.history[st.active]
+	if st.open and st.active then return st.history[st.active] end
+	if K.reload[slot or currentSlot()] then return RELOAD_ONLY end
 end
 
 local function copyData(v)
@@ -476,7 +481,7 @@ end
 local function ensureNav()
 	local rec = activeRecord()
 	if not rec then K.nav = nil; return nil end
-	local rootId = "root:" .. tostring(slotState().active)
+	local rootId = rec == RELOAD_ONLY and "root:reload" or "root:" .. tostring(slotState().active)
 	if not K.nav or K.nav:Entry(1).place.id ~= rootId then
 		local title = (rec.spec and (rec.spec.title or rec.spec.to)) or "Panel"
 		K.nav = WC.Nav.New({ id = rootId, title = title, spec = rec.spec })
@@ -514,7 +519,7 @@ local function buildCurrent()
 		end
 	else
 		built = PB.Build(place.spec, top.filter, {
-			includeOffer = isRoot,
+			reload = isRoot and K.reload[currentSlot()],
 			openInTab = openInTab,
 		})
 	end
@@ -1066,6 +1071,7 @@ closePanel = function(slot)
 	slot = slot or currentSlot()
 	local st = slotState(slot)
 	st.open = false
+	K.reload[slot] = nil
 	if slot == currentSlot() then
 		cancelHold()
 		K.entered = false
@@ -1348,6 +1354,17 @@ end
 -- Step dispatch handler: `{ kind = "panel", ... }`
 WC.Link.Handle("panel", function(inbox)
 	return P.Open(inbox, inbox and inbox.slot)
+end)
+-- `{ kind = "reload" }`: ReloadUI is protected, so a reload is the player's press of the panel's
+-- Reload UI action (K.reload), the agent's own panel kept under it
+WC.Link.Handle("reload", function(inbox)
+	local slot = inbox and inbox.slot or WC.Link.Current() or currentSlot()
+	K.reload[slot] = true
+	if slot == currentSlot() then
+		layout()
+		draw()
+	end
+	return "reload in the panel"
 end)
 
 -- Live value refresh ticker + game events (only while panel is visible on Chat tab).

@@ -594,6 +594,10 @@ local function addFacts(out, sec)
 	end
 end
 
+-- The reload the player is asked for, a protected press (ReloadUI): an actions button as an agent
+-- would write it, at the top of the panel's root while opts.reload
+local RELOAD = { type = "actions", buttons = { { label = "Reload UI", macro = "/reload" } } }
+
 function PB.Build(spec, viewKey, opts)
 	opts = opts or {}
 	local out = {
@@ -602,6 +606,7 @@ function PB.Build(spec, viewKey, opts)
 		items = {},
 		hasLive = false,
 	}
+	if opts.reload then addActions(out, RELOAD) end
 	if not spec then return out end
 
 	if spec.to and (not spec.views or #spec.views == 0) and (not spec.sections or #spec.sections == 0) then

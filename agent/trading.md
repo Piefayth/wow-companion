@@ -88,7 +88,7 @@ in Python (tools/game.py).
     throttle ready) and sends nothing when one fails, saying which. The notice says the
     deposit and the price against the cheapest other listing in a look under 3 minutes
     old ("1s24c each, above the cheapest at 69c (x40)"); with none fresh, its first press
-    looks and the second posts (offer it `times` 2, or look first yourself so one press
+    looks and the second posts (so press it twice, or look first yourself so one press
     posts). A post is sent once and stays outstanding until the house answers or closes:
     presses meanwhile send nothing. A warning from the house (the coming maintenance)
     waits for the same press again.

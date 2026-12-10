@@ -348,7 +348,7 @@ states in the character's `AddOns.txt`, written by `C_AddOns.SaveAddOns()` and r
 - **Game to PC** is SavedVariables, written at `/reload` and logout only (measured: nothing
   else reaches disk while playing). The export carries character, bars, chords, macros,
   spellbook, reach, steps run, Lua errors from non-Blizzard addons, and the channel's counts;
-  the agent's `look` offers a Reload and resumes after it. **The data strip** reads kilobytes
+  the agent's `look` asks for a Reload (its panel's Reload UI) and resumes after it. **The data strip** reads kilobytes
   off the screen: `WowCompanion_Strip.Send(text)` draws colour cells, and the companion is the
   one reader (`src/strip.rs`, `src/duplication.rs`); within a turn `strip --chat` and
   `strip --send <lua>` put Lua through the channel and read the answer, `strip --look <item>...`
@@ -380,8 +380,8 @@ read from their PC at each request (their Claude Code `~/.claude/CLAUDE.md`: age
 `character-<slot>.txt` in the companion's folder): a request after a reload says only that it
 changed and where each section is. A conversation compacts at 20% of its window, or earlier in
 the background while idle, never inside the player's next request. Its answer is `say` plus
-`steps`, the shapes the addon dispatches (chat, macro, press, reload, bar, lua, module…), sent
-as one batch; at most one button per answer. Requests run off the voice loop. **The voice loop
+`steps`, the shapes the addon dispatches (chat, macro, reload, bar, lua, module, panel…), sent
+as one batch; what the player presses is the panel's (its actions, a reload's Reload UI). Requests run off the voice loop. **The voice loop
 must never wait on anything a request can hold** (a session's lock, a send): it reads the pad,
 so a wait there is a dead controller; locks, sends and lookups go on the request's own thread.
 The agent must never wait for the player inside a turn (its answer is invisible until done):

@@ -423,11 +423,9 @@ def test_moneyrow_done_and_errands_header():
 
 
 def test_static_invariants():
-    # The secure offer release is exercised in test_input_parity. Combat drops its foot.
     wk = open(os.path.join(AGENT, "WindowKeys.lua"), encoding="utf-8").read()
     assert '"TAB"' not in wk
     jobs = open(os.path.join(AGENT, "Jobs.lua"), encoding="utf-8").read()
-    assert 'WC.Offer.Foot(window, nil)' in jobs
     assert '{ "PAD2", "Close" }' in jobs
     # Action 7: drag lock while least set, cover() on grip OnMouseUp
     win = open(os.path.join(AGENT, "Window.lua"), encoding="utf-8").read()

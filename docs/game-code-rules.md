@@ -42,7 +42,7 @@ repository only, not in a release: a rule here stands without them.
 - **Protected things are a button the player presses**: a `SecureActionButtonTemplate`
   with `macrotext`, registered for `"AnyDown"` (other edges misfire, unless
   `useOnKeyDown` is false: then a key's macro runs on the up edge, which the
-  offer uses to act on release). The
+  panel's press uses to act on release). The
   cursor's cross presses from Lua, which runs PostClick but never the macro
   (measured 2026-11-14); a key bound to the button runs it, so cross is bound
   to the button while the page holds the pad (a page's `pad.crossButton`,

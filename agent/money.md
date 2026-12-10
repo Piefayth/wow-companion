@@ -93,7 +93,7 @@ end
 - A large order starts with the smallest purchase that proves the path works, then
   goes in batches, with gold read between them.
 - A buy button shows the total before the press that spends it, and can never spend
-  twice on one intent. `times` covers only presses that are each meant to spend.
+  twice on one intent.
 - **Never disable something by writing false data.** To withdraw a button, replace
   it. (I marked unbought items as bought to stop one: that also corrupts everything
   else reading those flags.)

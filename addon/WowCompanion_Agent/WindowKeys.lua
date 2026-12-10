@@ -26,8 +26,7 @@
 -- With the keyboard and mouse (WC.Mouse()) no key is bound and no pad key is said:
 -- the tabs, the views and the rows are clicked, each page's own verbs are its
 -- buttons (a tool page's: ToolMouse.lua), the chat scrolled with the wheel, a right
--- click on the chat is triangle (WC.Window.Menu); the Chat foot holds the
--- offered press (Offer.lua). Tab stays the game's.
+-- click on the chat is triangle (WC.Window.Menu). Tab stays the game's.
 
 local SCROLL_SPEED, SCROLL_TAP = 700, 24 -- pixels a second held, and at the press
 local MOVE_WAIT, MOVE_EVERY = 0.3, 0.05 -- a held move: seconds to its first repeat, then between
@@ -202,7 +201,7 @@ function WC.Window.KeyGlyph(parent, key)
 end
 
 -- The button each key clicks on the page in view, the one map the pad's bindings
--- and the foot's buttons are made from: key -> a button's name, or for a d-pad
+-- are made from: key -> a button's name, or for a d-pad
 -- axis { the earlier way's, the later way's } (left, right; up, down)
 local function keyMap(pad)
 	local map = {}

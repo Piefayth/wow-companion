@@ -4,8 +4,8 @@ Run with: python -I tools/guard.py tools/test_agent_panel.py (needs `pip install
 Covers canonical WC.Pages addresses & links across Compendium/Errands/Counter/Settings/Equip,
 multi-level browsing with per-level view chips, Open-in-Tab with `from` back-links, zero talk-back
 to the agent, browsable option sub-pages & comparisons, maps, charts, plans, live values, protected
-tap/hold macros, combat lockdown, mouse parity, reload persistence, and zero parented frames while
-drawing.
+tap/hold macros, the Reload UI action a reload asks for, combat lockdown, mouse parity, reload
+persistence, and zero parented frames while drawing.
 """
 import os
 import re
@@ -655,6 +655,32 @@ assert(WC.Panel.IsOpen() and WC.Panel.Title() == "Posts")
 VIEW_SLOT = ""
 WC.Panel.OnConversation("")
 assert(not WC.Panel.IsOpen(), "Main stays closed while l1 has its own open panel")
+
+-- A reload asked for (a look's, a `reload` step's) is the panel's Reload UI action: with no panel
+-- open it is a panel of its own, and cross on it arms /reload on WCPanelPress
+WC.Link.Run({ kind = "reload" })
+assert(WC.Panel.IsOpen() and WC.Panel.Title() == "Reload", "a reload opens a panel when none is open")
+WC.Panel.Enter()
+assert(WC.Panel.Chosen().name == "Reload UI" and #K.built.items == 1)
+assert(pad.crossButton() == "WCPanelPress")
+pre(btn, "LeftButton", true)
+pre(btn, "LeftButton", false)
+assert(btn:GetAttribute("macrotext") == "/reload", "the reload action arms /reload")
+post(btn, "LeftButton", false)
+-- on top of the agent's own panel, which stays under it
+WC.Link.Run({ kind = "reload", slot = "l1" })
+VIEW_SLOT = "l1"
+WC.Panel.OnConversation("l1")
+WC.Panel.Enter()
+assert(WC.Panel.Title() == "Posts" and K.built.items[1].name == "Reload UI" and #K.built.items > 1,
+	"the reload goes on top of the open panel, its content kept")
+-- closing the panel lets the reload go too
+WC.Panel.Close()
+assert(not WC.Panel.IsOpen())
+VIEW_SLOT = ""
+WC.Panel.OnConversation("")
+WC.Panel.Close()
+assert(not WC.Panel.IsOpen())
 
 C_AddOns.IsAddOnLoaded = function() return false end
 local spot = { map=1451, x=51, y=39 }

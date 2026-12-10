@@ -10,7 +10,7 @@ the installed addon, and prints the markdown line to put in `say`:
     ![caption](shot:<name>:<w>x<h>)
 
 The game reads a new texture file only after a /reload, so an answer showing
-one offers the Reload. The crop is in the image's own pixels; --max scales it
+one has a `reload` step. The crop is in the image's own pixels; --max scales it
 down to at most W pixels wide (a 4K crop is often wider than the chat).
 """
 import os

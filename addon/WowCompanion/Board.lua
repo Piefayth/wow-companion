@@ -192,7 +192,7 @@ WC.Board.toastBoard = toastBoard
 local function chat(text, r, g, b)
 	DEFAULT_CHAT_FRAME:AddMessage("|cffffd100Companion|r: " .. tostring(text), r, g, b)
 end
--- A notice (an offer, an errand done, the answer to a press): a chat line.
+-- A notice (an errand done, the answer to a press): a chat line.
 function WC.Say(text) chat(text, 0.9, 0.9, 0.9) end
 
 -- A problem the player should know of (a step that failed, a link not made):

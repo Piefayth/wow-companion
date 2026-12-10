@@ -48,8 +48,8 @@ pub(crate) fn stop_looking() {
 }
 
 /// The other half of looking. The agent ran something and asked to see what it
-/// did; the only way results reach disk is a reload, which the player was offered
-/// as a button. When the save lands, the agent is handed the refreshed context to
+/// did; the only way results reach disk is a reload, the player's press of the
+/// panel's Reload UI. When the save lands, the agent is handed the refreshed context to
 /// carry on with, a request of the main conversation like any typed one (`begin`),
 /// so one press is all the player does.
 pub(crate) fn watch_for_looks(begin: impl Fn(&str, crate::jobs::Sender, String)) {
