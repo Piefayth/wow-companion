@@ -271,8 +271,8 @@ end
 -- the bags' or the gold's count, which can update late): it landed when the game closed that mail
 -- (CLOSE_INBOX_ITEM: emptied), when the inbox has fewer mails than it had less any other the game
 -- closed, or when the mail at its place no longer holds it. Another mail closed while the take is out
--- (the mail a take before emptied goes a moment late, measured 2026-12-09: sale mails of one commodity
--- said "2 refused") moves the take's mail up a place if it was under it (CLOSE_INBOX_ITEM's handler
+-- (the mail a take before emptied, gone a moment late: Take all said "N refused" over the sale mails
+-- of a commodity sold in parts, 2026-12-09; the cause as tools/test_mailbox.py reproduces it) moves the take's mail up a place if it was under it (CLOSE_INBOX_ITEM's handler
 -- keeps the take's place and counts). A take the game refused (MAIL_FAILED, or the mail at its place
 -- still holding it) is never noted and never asked again this collect.
 local function landed(l)
