@@ -89,6 +89,7 @@ IsShiftKeyDown = function() return false end
 CreateColor = function() return {} end
 hooksecurefunc = function() end
 WC = {
+	Kept = function(n) KEPT = KEPT or {} KEPT[n] = KEPT[n] or {} return KEPT[n] end,
 	Module = function() return { On = function() end } end,
 	HasAtlas = function() end, Mouse = function() return false end,
 	MarkFocusable = function() end, MarkIgnored = function() end, RereadCursor = function() end,
@@ -361,6 +362,7 @@ function FIRE(ev, ...)
 end
 
 WC = {
+	Kept = function(n) KEPT = KEPT or {} KEPT[n] = KEPT[n] or {} return KEPT[n] end,
 	Saved = function() end,
 	Send = function(msg, ...)
 		for _, fn in ipairs(BUS[msg] or {}) do fn(...) end

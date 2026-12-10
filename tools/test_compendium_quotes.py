@@ -152,10 +152,11 @@ assert(#actual==1 and actual[1].low==48 and u.facts[1]:GetText():match("48c each
     # the links between tabs, Window.lua's own registry (WC.Companion.Opens/CanOpen/Open)
     lua = world()
     source = (Path(__file__).resolve().parent.parent / "addon" / "WowCompanion_Agent" / "Window.lua").read_text(encoding="utf-8")
-    links = re.search(r"(?ms)^local openers = \{\}$.*?^function WC\.Companion\.Open\(.*?^end$", source)
+    links = re.search(r"(?ms)^function WC\.Companion\.Opens\(.*?^function WC\.Companion\.Open\(.*?^end$", source)
     if not links:
         sys.exit("Window.lua's openers not found")
-    lua.execute(links.group(0))
+    # (the registry Window.lua keeps across its second run: WC.Kept("Window").openers)
+    lua.execute("local K = { openers = {} }\n" + links.group(0))
     lua.execute(r"""
 u.shift:SetSize(560,360);u.lay()
 OPENED={}
