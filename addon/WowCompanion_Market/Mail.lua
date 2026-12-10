@@ -24,7 +24,7 @@
 --   pick(mail, item, owed) says (item nil: its money; pick nil: everything), as Blizzard's Open All
 --   takes: COD and GM mail passed over, the next only once the last command is done (C_Mail.
 --   IsCommandPending) and 0.15 s on, a thing the game refused (MAIL_FAILED, or its mail still holding
---   it) not asked again. With no empty bag slots only money is taken. A house invoice whose invoice the
+--   it) not asked again. With no empty bag slots only money is taken; what is left is said with why. A house invoice whose invoice the
 --   game has not given yet (GetInboxInvoiceInfo empty, as Blizzard's window guards) is not taken from,
 --   said, until it is read: taken unread, its money left no line (2026-12-08, 23:47). What was the house's, an errand's
 --   (MailTake.lua: "taken") or an item the record owes is noted in the trade record, never
@@ -187,7 +187,9 @@ local function finish(why)
 	WC.Send("MAIL_TAKE")
 	if c.onDone then c.onDone(why) end
 end
-local function moneyKey(m) return "money\0" .. tostring(m.sender) .. "\0" .. tostring(m.subject) end
+-- a mail's money as a thing the game may refuse: its mail's sender, subject and sum (a commodity sold in
+-- parts is a mail a part, alike but for their sums)
+local function moneyKey(m) return "money\0" .. tostring(m.sender) .. "\0" .. tostring(m.subject) .. "\0" .. tostring(m.money) end
 
 -- takes one thing of mail m (it nil: its money) and waits for its answer: what to note if it lands,
 -- and where: the mail's place and slot, read again once the command is done
@@ -221,20 +223,26 @@ local function expected(letter, m)
 	end
 	return true
 end
--- A refusal belongs to the content it blocks, not the inbox.
+-- A refusal belongs to the content it blocks, not the inbox. What is left is said with why: bags full,
+-- the game's refusal (its own red line says why), a COD (paid at its own row, the player's press) or a
+-- GM's mail (opened by the player, as Blizzard's Open All leaves it), still loading.
 local function takeNext(c)
 	local due = owed()
 	local shown = GetInboxNumItems()
 	local letter = c.letter
 	if letter and (c.closed or letter.index > shown) then return end
 	local full = C_Container.CalculateTotalNumberOfFreeBagSlots() == 0
-	local blocked, refused, missing, unread = 0, 0, false, 0
+	local blocked, refused, missing, unread, cod, gm = 0, 0, false, 0, 0, 0
 	for i = letter and letter.index or 1, letter and letter.index or shown do
 		local m = read(i)
 		if letter and (letter.revision ~= revision or not expected(letter, m)) then return false, "Letter changed." end
 		if unreadInvoice(m) then
 			if m.money > 0 or (m.attached or 0) > 0 then unread = unread + 1 end
-		elseif not (m.gm or m.cod > 0) then
+		elseif m.gm or m.cod > 0 then
+			local wanted = m.money > 0 and c.pick(m, nil, due)
+			for _, it in ipairs(m.items) do wanted = wanted or c.pick(m, it, due) end
+			if wanted and m.gm then gm = gm + 1 elseif wanted then cod = cod + 1 end
+		else
 			if m.money > 0 and c.pick(m, nil, due) then
 				if not c.failed[moneyKey(m)] then take(c, m, nil, due) return true end
 				refused = refused + 1
@@ -251,7 +259,9 @@ local function takeNext(c)
 	end
 	local left = {}
 	if blocked > 0 then left[#left + 1] = ("Bags full: %d attachment%s left."):format(blocked, blocked == 1 and "" or "s") end
-	if refused > 0 then left[#left + 1] = ("Not collected: %d refused."):format(refused) end
+	if refused > 0 then left[#left + 1] = ("Refused by the game: %d."):format(refused) end
+	if cod > 0 then left[#left + 1] = ("COD: %d left to pay."):format(cod) end
+	if gm > 0 then left[#left + 1] = ("From a GM: %d to open."):format(gm) end
 	if missing then left[#left + 1] = "Attachment details still loading." end
 	if unread > 0 then left[#left + 1] = ("Not collected: %d invoice%s still loading."):format(unread, unread == 1 and "" or "s") end
 	return false, #left > 0 and table.concat(left, " ") or nil
@@ -259,15 +269,17 @@ end
 
 -- Read the last take off the mail it was taken from, as the mailbox itself shows it (never
 -- the bags' or the gold's count, which can update late): it landed when the game closed that mail
--- (CLOSE_INBOX_ITEM: emptied), or when the mail still at its place no longer holds it. A take the game
--- refused, whether it said MAIL_FAILED or not, or one whose mail is not where it was (not known), is
--- never noted and never asked again this collect. A close naming another envelope is not this take's receipt.
+-- (CLOSE_INBOX_ITEM: emptied), when the inbox has fewer mails than it had less any other the game
+-- closed, or when the mail at its place no longer holds it. Another mail closed while the take is out
+-- (the mail a take before emptied goes a moment late, measured 2026-12-09: sale mails of one commodity
+-- said "2 refused") moves the take's mail up a place if it was under it (CLOSE_INBOX_ITEM's handler
+-- keeps the take's place and counts). A take the game refused (MAIL_FAILED, or the mail at its place
+-- still holding it) is never noted and never asked again this collect.
 local function landed(l)
 	if l.failed then return false end
 	if l.closed then return true end
 	local shown, total = GetInboxNumItems()
-	if not l.otherClosed and (shown < l.shown or total < l.total) then return true end
-	if l.shifted then return false end
+	if shown < l.shown or total < l.total then return true end
 	local _, _, sender, subject, money = GetInboxHeaderInfo(l.index)
 	if sender ~= l.sender or subject ~= l.subject then return false end
 	if not l.id then return (money or 0) == 0 end
@@ -658,10 +670,15 @@ f:SetScript("OnEvent", function(_, event, a)
 		revision = revision + 1
 		wipe(texts)
 		if job and job.letter and a <= job.letter.index then job.closed = true end
+		-- the take out: its mail closed, or another gone (the mails under it each up a place, the inbox
+		-- one fewer)
 		local l = job and job.land
 		if l then
-			if a < l.index then l.shifted = true end
-			if l.index == a and not l.shifted then l.closed = true else l.otherClosed = true end
+			if a == l.index then l.closed = true
+			else
+				if a < l.index then l.index = l.index - 1 end
+				l.shown, l.total = l.shown - 1, l.total - 1
+			end
 		end
 		WC.Send("MAIL_CLOSED_ITEM", a)
 		WC.Style.RedrawHeadIndicators()
