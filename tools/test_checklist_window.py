@@ -175,11 +175,10 @@ local function lit()
 end
 local function want(it)
 	if not (it and it.e and it.map == MAP and it.placed and UI.mini.w > 10) then return nil end
-	-- the map's one-shape looks (BookMap's UI.WHERE, all but the first) mark nothing that moves
-	if it.placed.moved and UI.where ~= 1 then return 0 end
-	if #it.placed.spots > 0 then return #it.placed.spots end
-	-- an area alone is drawn as the area, no pin at its middle; a roaming one's icon on a patch
-	return it.placed.weak and 1 or 0
+	-- a thing that moves is drawn as its ground and heat, no pin in any look (Book's B.Pins); an area alone
+	-- as the area, no pin at its middle
+	if it.placed.moved then return 0 end
+	return #it.placed.spots
 end
 -- the trail says the stack's run (Nav.Crumbs: going across starts a new trail at the place's own
 -- path): each place's name, the last in the title face (the tool pages' header), folded only into "n more"

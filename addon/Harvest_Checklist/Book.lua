@@ -1175,6 +1175,15 @@ function B.Todo(e, title, placed, q)
 	return out
 end
 
+-- The spots a place is pinned at on every map that draws it (the Compendium's, the panel's): its spots, none
+-- for a thing that moves, which is drawn as its ground and its heat (the player, 2026-12-10: "we agreed the
+-- heat map and area were the better representation for things that move"; a mover's still lives' spots lie
+-- in its shape, X.Extent holding them)
+function B.Pins(placed)
+	if not placed or placed.moved then return {} end
+	return placed.spots
+end
+
 -- a place's middle, { x, y } yards: its first spot, else area, else the middle of the middle row of
 -- where it moves (Sure, else Weakly); nil with none
 function B.Middle(placed)

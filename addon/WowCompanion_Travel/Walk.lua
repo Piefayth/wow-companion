@@ -1235,19 +1235,25 @@ function T.GroundRead(inst, key, reach)
 				if den ~= 0 then
 					local x0, x1 = min(vx[a], vx[b], vx[cc]), max(vx[a], vx[b], vx[cc])
 					local z0, z1 = min(vz[a], vz[b], vz[cc]), max(vz[a], vz[b], vz[cc])
+					-- the triangle's terms read once, not at every sample (the same sums in the same order:
+					-- the same answers; each sample's table reads were most of an ADT's 0.36 s, 2026-12-10)
+					local ax1, az1, ax2, az2 = vz[b] - vz[cc], vx[cc] - vx[b], vz[cc] - vz[a], vx[a] - vx[cc]
+					local cx, cz, ha, hb, hc = vx[cc], vz[cc], vh[a], vh[b], vh[cc]
+					local s0, s1 = max(ceil((z0 - 1) / 2), 0), min(floor((z1 - 1) / 2), 511)
 					-- sample points at odd cells: 2s + 1
 					for sx = max(ceil((x0 - 1) / 2), 0), min(floor((x1 - 1) / 2), 511) do
-						local X = 2 * sx + 1
-						for sz = max(ceil((z0 - 1) / 2), 0), min(floor((z1 - 1) / 2), 511) do
-							local Z = 2 * sz + 1
-							local l1 = ((vz[b] - vz[cc]) * (X - vx[cc]) + (vx[cc] - vx[b]) * (Z - vz[cc])) / den
-							local l2 = ((vz[cc] - vz[a]) * (X - vx[cc]) + (vx[a] - vx[cc]) * (Z - vz[cc])) / den
+						local dx = 2 * sx + 1 - cx
+						local p1, p2, col = ax1 * dx, ax2 * dx, floor(sx / 4) + 1
+						for sz = s0, s1 do
+							local dz = 2 * sz + 1 - cz
+							local l1 = (p1 + az1 * dz) / den
+							local l2 = (p2 + az2 * dz) / den
 							local l3 = 1 - l1 - l2
 							work = work + 1
 							if work % 4096 == 0 then J.pace() end
 							if l1 >= 0 and l2 >= 0 and l3 >= 0 then
-								local cell = floor(sz / 4) * COMPENDIUM + floor(sx / 4) + 1
-								sums[cell] = (sums[cell] or 0) + (l1 * vh[a] + l2 * vh[b] + l3 * vh[cc]) * CH
+								local cell = floor(sz / 4) * COMPENDIUM + col
+								sums[cell] = (sums[cell] or 0) + (l1 * ha + l2 * hb + l3 * hc) * CH
 								counts[cell] = (counts[cell] or 0) + 1
 							end
 						end

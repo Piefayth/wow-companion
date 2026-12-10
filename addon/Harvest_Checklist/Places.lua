@@ -97,14 +97,15 @@ function T.Facts()
 		looks = {},    -- map -> { n (its path points counted), cells = { [j] = { [i] = looks } } }: T.Occupancy's
 		touched = {},  -- npc -> a count of its edges folded (T.Occupancy's answer made again when it grew)
 		occ = {},      -- npc:map -> { touched, n, answer }: T.Occupancy's, kept while neither grew
+		               -- (and tiers, T.Tiers' memo of the creature it last made, made when it first asks)
 	}
 end
 -- facts f as the records made them, for the journal's checkpoint (Checkpoint.lua): the same tables but
--- the readers' memos (chance, looks, occ), which a reader makes again when it asks
+-- the readers' memos (chance, looks, occ, tiers), which a reader makes again when it asks
 function T.Kept(f)
 	local out = {}
 	for k, v in pairs(f) do out[k] = v end
-	out.chance, out.looks, out.occ = {}, {}, {}
+	out.chance, out.looks, out.occ, out.tiers = {}, {}, {}, nil
 	return out
 end
 -- a UI session's state as its records are folded in order (its header first)
@@ -972,9 +973,41 @@ T.SURE, T.WEAK = 1 / 3, 1 / 10
 T.EMPTY = 10 -- the looks a square needs to say "never" (BookTab's UI.OCC_EMPTY), its rate's prior
 local scratch = { ax = {}, ay = {}, lo = {}, hi = {}, t = {}, ms = {}, keys = {}, devs = {}, rel = {}, walk = {},
 	cells = {}, kx0 = {}, kx1 = {}, ky0 = {}, ky1 = {}, kcx = {}, kcy = {}, kr = {}, ke = {},
-	looks = {}, there = {}, seen = {}, part = {} } -- T.Tiers' flat arrays and tables, emptied, never made anew
+	rates = {}, seen = {}, part = {} } -- T.Tiers' flat arrays and tables, emptied, never made anew
 local function empty(t) for k in pairs(t) do t[k] = nil end end
-function T.Tiers(f, map, m, id, movers, pace)
+-- What T.Tiers keeps of the creature it last made (f.tiers, a reader's memo: T.Kept drops it), so the
+-- next solve of the same creature (its records grew: a new sighting, a kill while farming) works out only
+-- what changed: { id, map, runs = { [life] = { [stretch] = run } }, floor = { [square] = ground } }. A run
+-- is one stretch of one life's sightings worked out: { n (its sightings), v (its life's speed), cells (the
+-- squares of each sighting and corridor in turn, its sightings' first), ends (where each ends in cells),
+-- sure (whether each may be Sure), sights (how many are sightings) }, which only its own sightings and speed decide; the ranking against the occupancy (which
+-- grows with every look) is made again each time. One creature's alone (every creature's kept was what a
+-- session's browsing piled up, T.Occupancy's lesson).
+local function memoOf(f, map, id)
+	local memo = f.tiers
+	if not (memo and memo.id == id and memo.map == map) then
+		memo = { id = id, map = map, runs = setmetatable({}, { __mode = "k" }), floor = {} }
+		f.tiers = memo
+	end
+	return memo
+end
+-- told(done, total) as the work goes, total T.TiersParts' (the Compendium's bar)
+-- The parts of T.Tiers' work for movers on map, known before it begins, so its share only grows: its
+-- sightings, each twice (worked out, a stretch the memo holds at once; then its squares ranked and their
+-- ground asked), the map's path points the occupancy has not counted yet, and its four last steps (each
+-- tier's fragments dropped, each made a shape)
+T.TIERS_LAST = 4
+function T.TiersParts(f, map, movers)
+	local P, L = f.paths[map], f.looks[map]
+	local total = T.TIERS_LAST + (P and #P.x - (L and L.n or 0) or 0)
+	for _, l in ipairs(movers or NONE) do
+		for _, e in ipairs(l.events) do
+			if not (l.disturbed and l.disturbed[e.sk or ""]) then total = total + 2 end
+		end
+	end
+	return total
+end
+function T.Tiers(f, map, m, id, movers, pace, told)
 	assert(pace, "T.Tiers asks the walking maps: it needs a pace")
 	if not (movers and #movers > 0) then return nil end
 	local G = HarvestChecklist.Grid
@@ -983,38 +1016,13 @@ function T.Tiers(f, map, m, id, movers, pace)
 	local plate = G.SETTING + T.PLATE
 	local circle = math.floor(math.pi * (plate / S) ^ 2)
 	local nx, ny = math.ceil(m.w / S), math.ceil(m.h / S)
-	if pace then pace() end
-	local all = T.Occupancy(f, map, m, id, pace)
-	if pace then pace() end
-	local only = {}
-	for _, l in ipairs(movers) do only[l] = true end
-	local moving = T.Occupancy(f, map, m, id, pace, only)
-	if pace then pace() end
-	local looks, there = scratch.looks, scratch.there
-	empty(looks)
-	empty(there)
-	if all then T.OccEach(all, function(i, j, n) looks[j * nx + i] = n end, pace) end
-	if pace then pace() end
-	if moving then T.OccEach(moving, function(i, j, _, t) if t > 0 then there[j * nx + i] = t end end, pace) end
-	if pace then pace() end
-	local function rate(q) return ((there[q] or 0) + 1) / ((looks[q] or 0) + T.EMPTY) end
-	local sure, weak = {}, {}
-	-- the squares kept of a sighting or corridor (cells[1..n], square indexes) into a tier: those
-	-- rated part of the best of them or more
-	local function keep(cells, n, into, part)
-		local best = 0
-		for q = 1, n do
-			local r = rate(cells[q])
-			if r > best then best = r end
-		end
-		local cut = part * best - 1e-12
-		for q = 1, n do
-			if rate(cells[q]) >= cut then into[cells[q]] = true end
-		end
+	local memo = memoOf(f, map, id)
+	local done, total = 0, T.TiersParts(f, map, movers)
+	local function tell(n)
+		done = done + n
+		if told then told(done, total) end
 	end
-	-- Everything below reuses flat arrays (Tiers' scratch, kept between calls): a table a sighting,
-	-- a square or an event made the game collect tens of megabytes as the page drew the Map, its frames
-	-- 10 to 23 ms against 4 without the tiers (book_replay, 2026-12-05).
+	tell(0)
 	local W = scratch
 	local ax, ay, lo, hi, tt, ms = W.ax, W.ay, W.lo, W.hi, W.t, W.ms
 	local keys, devs, rel, walk, cells = W.keys, W.devs, W.rel, W.walk, W.cells
@@ -1031,8 +1039,17 @@ function T.Tiers(f, map, m, id, movers, pace)
 		return math.max(math.sqrt(dx * dx + dy * dy), math.max(0, math.sqrt((x - kcx[k]) ^ 2 + (y - kcy[k]) ^ 2) - kr[k]))
 	end
 	local mw, mh, eps = m.w / 1000, m.h / 1000, math.sqrt(m.w * m.w + m.h * m.h) / 2000
-	-- one stretch's sightings (ax..ms[1..n]): each placed, then the corridors between them in a row
-	local function section(n, v)
+	-- the squares cells[1..nc] as the run's next sighting or corridor
+	local function put(run, nc, sure)
+		local into = run.cells
+		local at = #into
+		for q = 1, nc do into[at + q] = cells[q] end
+		run.ends[#run.ends + 1] = at + nc
+		run.sure[#run.sure + 1] = sure
+	end
+	-- one stretch's sightings (ax..ms[1..n]) worked out into run: each placed, then the corridors between
+	-- them in a row
+	local function section(n, v, run)
 		local nk = 0
 		for k = 1, n do
 			if hi[k] < math.huge then
@@ -1053,19 +1070,23 @@ function T.Tiers(f, map, m, id, movers, pace)
 				local i0, i1 = math.max(0, math.floor(x0 / S)), math.min(nx - 1, math.ceil(x1 / S) - 1)
 				local j0, j1 = math.max(0, math.floor(y0 / S)), math.min(ny - 1, math.ceil(y1 / S) - 1)
 				if i1 >= i0 and j1 >= j0 then
-					-- the other records that can bind a square of this box at all
+					-- the other records that can bind a square of this box at all, nearest in time first
+					-- (they bind most, so a square out of the running is found after the fewest)
 					local nr = 0
 					local limit = math.sqrt(2) * rad
-					for j = 1, n do
-						if j ~= k then
-							local w = v * between(k, j)
-							local sep = math.sqrt((ax[j] - ax[k]) ^ 2 + (ay[j] - ay[k]) ^ 2)
-							if sep + limit - hi[j] > w or lo[j] - math.max(0, sep - limit) > w then
-								nr = nr + 1
-								rel[nr], walk[nr] = j, w
+					for d = 1, n - 1 do
+						for side = -1, 1, 2 do
+							local j = k + side * d
+							if j >= 1 and j <= n then
+								local w = v * between(k, j)
+								local sep = math.sqrt((ax[j] - ax[k]) ^ 2 + (ay[j] - ay[k]) ^ 2)
+								if sep + limit - hi[j] > w or lo[j] - math.max(0, sep - limit) > w then
+									nr = nr + 1
+									rel[nr], walk[nr] = j, w
+								end
 							end
 						end
-						if pace and j % 256 == 0 then pace() end
+						if pace and d % 128 == 0 then pace() end
 					end
 					local outer, inner = math.max(0, hi[k] - h), lo[k] + h
 					local least = outer > inner and math.pi * (outer * outer - inner * inner) / (S * S) or 0
@@ -1073,28 +1094,35 @@ function T.Tiers(f, map, m, id, movers, pace)
 					-- a ring wider than a plate's circle with nothing to narrow it: none of its squares
 					if not (nr == 0 and whole and least > circle) then
 						-- paced by the records weighed (a row of a wide box against hundreds of records
-						-- ran 14 ms unpaced)
+						-- ran 14 ms unpaced). A square is kept when its worst miss is within the best
+						-- square's (or none) and half a square's diagonal: one whose miss so far is past
+						-- the best so far's by more is out whatever the rest say, and is left there
 						local nkeys, best, weighed = 0, math.huge, 0
 						for j = j0, j1 do
 							local py = (j + 0.5) * S
 							for i = i0, i1 do
-								weighed = weighed + nr + 1
-								if pace and weighed >= 256 then
-									weighed = 0
-									pace()
-								end
 								local px = (i + 0.5) * S
 								local own = math.sqrt((px - ax[k]) ^ 2 + (py - ay[k]) ^ 2)
 								local dv = math.max(own - hi[k], lo[k] - own)
-								for r = 1, nr do
+								local out = math.max(0, best) + h
+								local r = 1
+								while r <= nr and dv <= out do
 									local o = rel[r]
 									local d = math.sqrt((px - ax[o]) ^ 2 + (py - ay[o]) ^ 2)
 									local miss = math.max(d - hi[o], lo[o] - d) - walk[r]
 									if miss > dv then dv = miss end
+									r = r + 1
 								end
-								nkeys = nkeys + 1
-								keys[nkeys], devs[nkeys] = j * nx + i, dv
-								if dv < best then best = dv end
+								weighed = weighed + r
+								if pace and weighed >= 256 then
+									weighed = 0
+									pace()
+								end
+								if dv <= out then
+									nkeys = nkeys + 1
+									keys[nkeys], devs[nkeys] = j * nx + i, dv
+									if dv < best then best = dv end
+								end
 							end
 						end
 						local tol = math.max(0, best) + h
@@ -1106,8 +1134,8 @@ function T.Tiers(f, map, m, id, movers, pace)
 							end
 						end
 						if nc > 0 and nc <= circle then
-							keep(cells, nc, sure, T.SURE)
-							keep(cells, nc, weak, T.WEAK)
+							put(run, nc, true)
+							run.sights = run.sights + 1
 							-- summed up for the corridors: its box and the circle round the box's middle
 							local bx0, bx1, by0, by1 = math.huge, -math.huge, math.huge, -math.huge
 							for q = 1, nc do
@@ -1125,6 +1153,7 @@ function T.Tiers(f, map, m, id, movers, pace)
 					end
 				end
 			end
+			tell(1)
 			if pace then pace() end
 		end
 		-- the corridors between sightings in a row
@@ -1158,13 +1187,13 @@ function T.Tiers(f, map, m, id, movers, pace)
 					if pace then pace() end
 				end
 				local slack = math.max(0, reach - least)
-				if nc > 0 and nc <= circle and slack <= plate + 0.3 then
-					if slack <= G.REACH then keep(cells, nc, sure, T.SURE) end
-					keep(cells, nc, weak, T.WEAK)
-				end
+				if nc > 0 and nc <= circle and slack <= plate + 0.3 then put(run, nc, slack <= G.REACH) end
 			end
 		end
 	end
+	-- each life's stretches, in the order first seen (a life's stretches follow one another), worked out
+	-- or taken from the memo while their sightings and its speed are as they were
+	local runs = {}
 	for _, l in ipairs(movers) do
 		local list = l.events
 		local v = 0
@@ -1172,51 +1201,113 @@ function T.Tiers(f, map, m, id, movers, pace)
 			if (e.speed or 0) > v then v = e.speed end
 		end
 		if v <= 0 then v = T.WALK end
-		-- its events by stretch, in the order first seen (a life's stretches follow one another)
-		local order, at = {}, {}
+		local order, count = {}, {}
 		for _, e in ipairs(list) do
 			local sk = e.sk or ""
-			if not at[sk] then
-				at[sk] = true
-				order[#order + 1] = sk
-			end
+			if not count[sk] then order[#order + 1] = sk end
+			count[sk] = (count[sk] or 0) + 1
 		end
+		local kept = memo.runs[l] or {}
+		memo.runs[l] = kept
 		for _, sk in ipairs(order) do
 			if not (l.disturbed and l.disturbed[sk]) then
-				local n = 0
-				for _, e in ipairs(list) do
-					if (e.sk or "") == sk then
-						local d = e.rd and eps or 0
-						n = n + 1
-						ax[n], ay[n], lo[n], hi[n], tt[n], ms[n] = e.x * mw, e.y * mh, math.max(0, e.lo - d), e.hi + d, e.t or 0, e.ms or false
+				local run = kept[sk]
+				if run and run.n == count[sk] and run.v == v then
+					tell(run.n)
+				else
+					run = { n = count[sk], v = v, cells = {}, ends = {}, sure = {}, sights = 0 }
+					local n = 0
+					for _, e in ipairs(list) do
+						if (e.sk or "") == sk then
+							local d = e.rd and eps or 0
+							n = n + 1
+							ax[n], ay[n], lo[n], hi[n], tt[n], ms[n] = e.x * mw, e.y * mh, math.max(0, e.lo - d), e.hi + d, e.t or 0, e.ms or false
+						end
 					end
+					section(n, v, run)
+					kept[sk] = run
 				end
-				section(n, v)
+				runs[#runs + 1] = run
+			else
+				kept[sk] = nil
 			end
 		end
+	end
+	-- Each square of a sighting or corridor ranked by how often a moving life of it was there when the
+	-- square was looked at (T.Occupancy's counts, its moving lives' for "there"), against the best of the
+	-- same sighting or corridor: Sure at T.SURE of that best or more, Weakly at T.WEAK (which holds Sure);
+	-- each square's ground asked as it first comes into Weakly (T.Floor, kept in the memo: the walking
+	-- maps do not change under a session)
+	if pace then pace() end
+	local all = T.Occupancy(f, map, m, id, pace, nil, tell)
+	if pace then pace() end
+	local only = {}
+	for _, l in ipairs(movers) do only[l] = true end
+	local moving = T.Occupancy(f, map, m, id, pace, only)
+	if pace then pace() end
+	local rates = W.rates
+	empty(rates)
+	local function rate(q)
+		local r = rates[q]
+		if not r then
+			local i, j = q % nx, math.floor(q / nx)
+			local n = all and T.OccAt(all, i, j) or 0
+			local _, t = 0, 0
+			if moving then _, t = T.OccAt(moving, i, j) end
+			r = (t + 1) / (math.max(0, n) + T.EMPTY)
+			rates[q] = r
+		end
+		return r
+	end
+	local floor = memo.floor
+	local function ground(q)
+		if not floorOf or floor[q] ~= nil then return end
+		local x, y = (q % nx + 0.5) * S, (math.floor(q / nx) + 0.5) * S
+		local g = floorOf(map, x, y)
+		-- a square whose walking-map tile is still read is asked again once it is (kept unread, the
+		-- orphan's Weakly held 2 squares of wall, 2026-12-05)
+		while g == nil do
+			pace() -- a walking-map tile read in steps
+			g = floorOf(map, x, y)
+		end
+		floor[q] = g
+	end
+	local sure, weak = {}, {}
+	for _, run in ipairs(runs) do
+		local from, list = 1, run.cells
+		for g, to in ipairs(run.ends) do
+			local best = 0
+			for q = from, to do
+				local r = rate(list[q])
+				if r > best then best = r end
+			end
+			local cutSure, cutWeak = T.SURE * best - 1e-12, T.WEAK * best - 1e-12
+			local maySure = run.sure[g]
+			for q = from, to do
+				local c = list[q]
+				local r = rate(c)
+				if r >= cutWeak and not weak[c] then
+					weak[c] = true
+					ground(c)
+					if pace and q % 64 == 0 then pace() end
+				end
+				if maySure and r >= cutSure then sure[c] = true end
+			end
+			from = to + 1
+			if g <= run.sights then tell(1) end
+			if pace then pace() end
+		end
+		tell(run.n - run.sights)
 	end
 	-- only ground one can walk (T.Floor), and no fragment smaller than the narrowest band a reading
 	-- gives: an interaction ring changes over T.NEAR[2]'s 4.2 yd (11.6 less 7.4, measured), so a
 	-- disc of that radius, pi * 4.2^2 / 16, 3.5 squares, is the least a reading can tell apart; a
 	-- fragment of 3 squares or fewer is the squares' rounding, never a place (the critic, 2026-12-05:
-	-- "tiny detached fragments"). A Weakly fragment dropped takes the Sure inside it.
+	-- "tiny detached fragments"). A Weakly fragment dropped takes the Sure inside it
 	local least = math.floor(math.pi * (T.NEAR[2][2] - T.NEAR[2][1]) ^ 2 / (S * S))
 	local function clean(set, within)
-		if floorOf then
-			-- a square whose walking-map tile is still read is asked again once it is (kept unread,
-			-- the orphan's Weakly held 2 squares of wall, 2026-12-05)
-			local n = 0
-			for q in pairs(set) do
-				local x, y = (q % nx + 0.5) * S, (math.floor(q / nx) + 0.5) * S
-				local g = floorOf(map, x, y)
-				while g == nil do
-					pace() -- a walking-map tile read in steps
-					g = floorOf(map, x, y)
-				end
-				if g == false then set[q] = nil end
-				n = n + 1
-				if pace and n % 64 == 0 then pace() end
-			end
+		for q in pairs(set) do
+			if floor[q] == false then set[q] = nil end
 		end
 		local seen, part = scratch.seen, scratch.part
 		empty(seen)
@@ -1228,6 +1319,8 @@ function T.Tiers(f, map, m, id, movers, pace)
 			end
 			return np
 		end
+		-- (paced every 64 squares reached: a pace each was most of the work's frames, 2026-12-10)
+		local steps = 0
 		for q in pairs(set) do
 			if not seen[q] and (not within or within[q]) then
 				local np, k = 1, 1
@@ -1236,7 +1329,8 @@ function T.Tiers(f, map, m, id, movers, pace)
 				while k <= np do
 					local c = part[k]
 					k = k + 1
-					if pace then pace() end
+					steps = steps + 1
+					if pace and steps % 64 == 0 then pace() end
 					local i, j = c % nx, math.floor(c / nx)
 					if i > 0 then np = reach(c - 1, np) end
 					if i < nx - 1 then np = reach(c + 1, np) end
@@ -1247,16 +1341,20 @@ function T.Tiers(f, map, m, id, movers, pace)
 					for c = 1, np do set[part[c]] = nil end
 				end
 			end
-			if pace then pace() end
 		end
 	end
 	clean(weak)
+	tell(1)
 	for q in pairs(sure) do
 		if not weak[q] then sure[q] = nil end
 	end
 	clean(sure)
+	tell(1)
 	if pace then pace() end
-	local s, w = G.Cells(sure, nx, pace), G.Cells(weak, nx, pace)
+	local s = G.Cells(sure, nx, pace)
+	tell(1)
+	local w = G.Cells(weak, nx, pace)
+	tell(1)
 	if not w then return nil end
 	return { sure = s, weak = w }
 end
@@ -1277,7 +1375,8 @@ end
 -- without its sample: { step, looks (the map's looks, f.looks[map].cells, shared by every creature),
 -- outs (the looks of the stretches it was seen disturbed on, each the map's layer of that stretch,
 -- f.looks[map].of[stretch], shared too), less (with a holiday: every look it does not count), there },
--- each { [j] = { [i] = n } }, read through T.OccAt and T.OccEach; nil when nothing was looked at. pace as T.Places'. Kept (f.occ) until its edges
+-- each { [j] = { [i] = n } }, read through T.OccAt and T.OccEach; nil when nothing was looked at. pace as T.Places';
+-- counted(n), when given, as each n of the map's path points not counted before is (T.Tiers' parts). Kept (f.occ) until its edges
 -- or the path grow: the looks of the map's path are counted once for every creature (f.looks), each new
 -- point added; a creature keeps only its own counts (each kept a copy of every square looked at, 1 to
 -- 2.4 MB a creature, and a session's browsing kept them all: 103 MB in the replay, 2026-12-05). A kept
@@ -1467,7 +1566,7 @@ function T.OccupancyKept(f, map, id)
 	if not c then return nil, false end
 	return c.answer, c.touched == (f.touched[id] or 0) and c.n == (P and #P.x or 0) and c.during == T.When(f, "npc:" .. id)
 end
-function T.Occupancy(f, map, m, id, pace, only)
+function T.Occupancy(f, map, m, id, pace, only, counted)
 	local P = f.paths[map]
 	if not P then return nil end
 	local G = HarvestChecklist.Grid
@@ -1479,14 +1578,20 @@ function T.Occupancy(f, map, m, id, pace, only)
 		L = { n = 0, cells = {}, of = {} }
 		f.looks[map] = L
 	end
+	local told = L.n
 	while L.n < N do
 		L.n = L.n + 1
 		local i = L.n
 		if P.ok[i] then
 			squaresOf(P.x[i] / 1000 * m.w, P.y[i] / 1000 * m.h, R, S, count, L.cells, L.of[P.sk[i]])
 		end
-		if pace and i % OCC_PACE == 0 then pace() end
+		if i % OCC_PACE == 0 then
+			if counted then counted(i - told) end
+			told = i
+			if pace then pace() end
+		end
 	end
+	if counted and L.n > told then counted(L.n - told) end
 	if pace then pace() end
 	local key = id .. ":" .. map .. (only and ":moving" or "")
 	local during = T.When(f, "npc:" .. id)

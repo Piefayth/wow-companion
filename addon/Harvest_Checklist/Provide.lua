@@ -339,51 +339,48 @@ local function cachedGeom(G, sh, needFill, needEdge)
 	return c.traps or nil, c.outlines or nil
 end
 
+-- a thing's place on mapID as every map draws it: { shapes, moved, claimed }, nil with no place there
+local function placeShapes(kind, id, mapID)
+	local b = book()
+	local e = kind == "npc" and (b and b.npcs and b.npcs[id])
+		or kind == "object" and (b and b.objects and b.objects[id])
+		or nil
+	if not (e and mapID) then return nil end
+	local placed, pending = C.BookPlaceOf(e, mapID)
+	if pending then C.BookWork() end
+	if not placed then return nil end
+	local G, LOOK = C.Grid, C.MapArt and C.MapArt.LOOK
+	if not (G and LOOK) then return nil end
+	local shapes = {}
+	local function add(sh, fill, edge)
+		if not sh then return end
+		local traps, outlines = cachedGeom(G, sh, fill ~= nil, edge ~= nil)
+		shapes[#shapes + 1] = {
+			shape = sh,
+			fill = fill,
+			edge = edge,
+			traps = traps,
+			outlines = outlines,
+		}
+	end
+	-- its ground as the Compendium's map draws it: the look picked's one shape once made (C.BookLookShape),
+	-- else the ground it is made from (B.Drawn); never the blue tiers or pins of a thing that moves
+	local one = C.BookLookShape and C.BookLookShape(placed) or B.Drawn(placed)
+	if one then
+		local f, ed = LOOK.area, LOOK.areaEdge
+		if placed.claimed then
+			f = { f[1], f[2], f[3], (f[4] or 1) / 2 }
+			ed = { ed[1], ed[2], ed[3], (ed[4] or 1) / 2 }
+		end
+		add(one, f, ed)
+	end
+	return { shapes = shapes, moved = placed.moved and true or false, claimed = placed.claimed and true or false }
+end
 WC.Provide("mapArt", "Compendium", {
 	new = function(parent) return C.MapArt and C.MapArt.New(parent) or nil end,
 	look = function() return C.MapArt and C.MapArt.LOOK or nil end,
 	size = function(map) return C.Map and C.Map(map) or nil end,
-	shapes = function(kind, id, mapID)
-		local b = book()
-		local e = kind == "npc" and (b and b.npcs and b.npcs[id])
-			or kind == "object" and (b and b.objects and b.objects[id])
-			or nil
-		if not (e and mapID) then return nil end
-		local placed, pending = C.BookPlaceOf(e, mapID)
-		if pending then C.BookWork() end
-		if not placed then return nil end
-		local G, LOOK = C.Grid, C.MapArt and C.MapArt.LOOK
-		if not (G and LOOK) then return nil end
-		local shapes = {}
-		local function add(sh, fill, edge)
-			if not sh then return end
-			local traps, outlines = cachedGeom(G, sh, fill ~= nil, edge ~= nil)
-			shapes[#shapes + 1] = {
-				shape = sh,
-				fill = fill,
-				edge = edge,
-				traps = traps,
-				outlines = outlines,
-			}
-		end
-		if placed.apart then
-			local f, ed = LOOK.area, LOOK.areaEdge
-			if placed.claimed then
-				f = { f[1], f[2], f[3], (f[4] or 1) / 2 }
-				ed = { ed[1], ed[2], ed[3], (ed[4] or 1) / 2 }
-			end
-			add(placed.apart, f, ed)
-		end
-		if placed.weak then
-			local wk = LOOK.weak
-			local fade = math.min(1, math.floor(math.pi * ((G.SETTING + 20) / G.SHAPE) ^ 2) / math.max(1, placed.weak.n or 1)) ^ 0.5
-			add(placed.weak, { wk[1], wk[2], wk[3], (wk[4] or 1) * fade }, nil)
-		end
-		if placed.sure then
-			add(placed.sure, LOOK.roam, LOOK.roamEdge)
-		end
-		return { shapes = shapes, moved = placed.moved and true or false, claimed = placed.claimed and true or false }
-	end,
+	shapes = placeShapes,
 }, { rank = 10 })
 
 -- Structured Compendium read-only summary for Core/Agent panels (Harvest vs Claims kept apart).
@@ -729,14 +726,19 @@ if WC.Pages and WC.Pages.Register then
 				if first then
 					local nm = nameOf(e)
 					page.placeSpot = { map = first.map, x = first.x, y = first.y, name = nm }
+					-- its pins on that map, the Compendium's map's (B.Pins: a thing that moves none, its ground
+					-- the mapArt shapes')
 					local marks = {}
 					local atlas = sub == "object" and "vignetteloot" or "Waypoint-MapPin-Untracked"
-					for i, s in ipairs(sp) do
-						if s.map == first.map and #marks < 20 then
-							marks[#marks + 1] = { x = s.x, y = s.y, atlas = atlas, lit = i == 1, label = nm, key = "spot:" .. i }
+					local m = C.Map(first.map)
+					local placed = m and C.BookPlaceOf(e, first.map)
+					for i, s in ipairs(placed and B.Pins(placed) or {}) do
+						if #marks < 20 then
+							marks[#marks + 1] = { x = s.x / m.w * 100, y = s.y / m.h * 100, atlas = atlas, lit = i == 1, label = nm, key = "spot:" .. i }
 						end
 					end
-					page.map = { map = first.map, marks = marks }
+					local drawn = placeShapes(sub, num, first.map)
+					page.map = { map = first.map, marks = marks, shapes = drawn and drawn.shapes }
 				end
 			end
 		elseif kind == "thing" and sub == "quest" and num then

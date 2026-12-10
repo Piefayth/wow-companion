@@ -267,7 +267,7 @@ local function addMap(out, sec)
 		local x, y, name, spot = k.x, k.y, k.label, nil
 		local targetAddr = k.to
 		local parsed = targetAddr and WC.Pages and WC.Pages.Parse and WC.Pages.Parse(targetAddr)
-		local shapedMoved = false
+		local moved = false -- a thing that moves is drawn as its ground (mapArt's shapes), never a pin
 		if parsed and parsed.domain == "compendium" and parsed.kind == "thing"
 			and (parsed.sub == "npc" or parsed.sub == "object") and tonumber(parsed.arg) then
 			local num = tonumber(parsed.arg)
@@ -276,8 +276,8 @@ local function addMap(out, sec)
 			if sh and sh.shapes and #sh.shapes > 0 then
 				shapes = shapes or {}
 				for _, s in ipairs(sh.shapes) do shapes[#shapes + 1] = s end
-				if sh.moved then shapedMoved = true end
 			end
+			moved = sh and sh.moved or false
 			if not x or not y then
 				local info = comp and comp.thing and comp.thing(parsed.sub, num)
 				name = name or (info and info.name)
@@ -297,7 +297,7 @@ local function addMap(out, sec)
 			local isObj = parsed and parsed.sub == "object"
 			if isRoute then
 				stops[#stops + 1] = { n = i, x = x, y = y, chosen = i == 1, key = key, label = name }
-			elseif not shapedMoved then
+			elseif not moved then
 				marks[#marks + 1] = { x = x, y = y, atlas = isObj and "vignetteloot" or "Waypoint-MapPin-Untracked",
 					lit = i == 1, key = key, label = name }
 			end
