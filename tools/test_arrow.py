@@ -255,8 +255,9 @@ def challenges(lua):
         PROVIDED.aim(3001,0,0,"across")
         Clock=Clock+4300
         frames()
-        assert(WowCompanionNavTiming.result=="first direction" and WowCompanionNavTiming.destination=="across" and WowCompanionNavTiming.seconds>=4.3 and WowCompanionNavTiming.seconds<=GetTimePreciseSec()-requested)
-        local trace=WowCompanionNavTiming; local total=0; for _,v in pairs(trace.wall) do total=total+v end
+        local trace=TRACES[#TRACES]
+        assert(trace.result=="first direction" and trace.destination=="across" and trace.seconds>=4.3 and trace.seconds<=GetTimePreciseSec()-requested)
+        local total=0; for _,v in pairs(trace.wall) do total=total+v end
         assert(math.abs(total-trace.seconds)<1e-6 and trace.frames>0 and trace.slices.search>0 and trace.attempts==1 and trace.maxGap>=4.3)
         assert(words("0 yd, wait; board boat to There"))
         ARROW_FRAME:OnEvent("LOADING_SCREEN_ENABLED"); frames()
@@ -362,7 +363,7 @@ def walking_cost():
             p.cont, p.north, p.west, p.speed, p.facing, p.taxi = 1, north, west, 0, 0, false
             WALKED.n, WALKED.ms, PLANNED = 0, 0, 0
             local said
-            local oldTiming = WowCompanionNavTiming
+            local traced = #TRACES
             local t = CPU_MS()
             PROVIDED.aim(3001, 0, 0, "aim")
             for i = 1, limit do
@@ -375,9 +376,9 @@ def walking_cost():
                 ARROW_FRAME:OnUpdate(1/60)
                 if runner:IsShown() then runner:OnUpdate(1/60) end
                 local route = ROUTES[#ROUTES]
-                if WowCompanionNavTiming and WowCompanionNavTiming ~= oldTiming then
+                if #TRACES > traced then
                     PROVIDED.release()
-                    return i, CPU_MS() - t, said, WowCompanionNavTiming.result
+                    return i, CPU_MS() - t, said, TRACES[#TRACES].result
                 end
                 said = WORDS:GetText():match("^%d+ yd, (.*)$") or WORDS:GetText()
             end

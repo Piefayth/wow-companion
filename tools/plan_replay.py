@@ -1,0 +1,200 @@
+"""The arrow's plans replayed offline: the real Arrow.lua, Background.lua, Travel.lua, Walk.lua and Plan.lua under Lua
+5.1 (luagame) on the shipped walking maps, the scheduler's real slice (WC.SLICE ms of CPU a frame, the rush's
+first RUSH_MS too), the player standing where the plan was asked.
+
+    python tools/guard.py tools/plan_replay.py [trip ...]        the trips below (all without a name)
+    python tools/guard.py tools/plan_replay.py --saved [n]       the newest n plans the game kept (WowCompanionDB's
+                                                                 perf.traces.plan: WC.Perf.Trace, Arrow.lua), each
+                                                                 request replayed: start, aim, masters known,
+                                                                 speeds, side, jumps
+    --busy    a job of the Compendium's kind beside it, wanting every frame's slice (WC.Background's queue)
+    --list    the trips
+
+Each plan says what the game's trace says (Arrow.lua's WC.Perf.Describe("plan")): frames and seconds (60 frames a
+second unless --fps) to the first direction, the plan's CPU and its worst frame, its stages (bound, approach, walks, settle),
+the maps' reads (loads, inflates, decoding) and every walk searched (endpoints, yards, CPU, slices, expanded).
+"""
+import argparse
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import luagame  # noqa: E402  (contained)
+import game  # noqa: E402
+from harness_arrow import ARROW, game as stand_in  # noqa: E402
+
+ADDON = os.path.join(os.path.dirname(HERE), "addon")
+# Masters a level 40 Horde character of the player's knows (their WowCompanionNavKnown, 2026-12-10)
+KNOWN = [10, 11, 13, 17, 18, 20, 21, 22, 23, 25, 29, 30, 38, 40, 42, 44, 48, 53, 55, 56, 58, 61, 69, 70, 72, 75, 76, 77,
+         79, 80, 559, 3203, 3242]
+RUN, SWIM = 7.0, 4.72
+# name: (start c, x, y, z or None, aim c, x, y): the player's kinds of trip that plan slowly. Orgrimmar's start is by
+# its flight master on a Harvest breadcrumb's height (30.9: floors lie over each other there; test_arrow's); an aim in
+# an instance (its map: 43 the Wailing Caverns, 389 Ragefire Chasm) is planned to its entrance
+ORGRIMMAR = (1, 1707.59, -4295.71, 30.9)
+TRIPS = {
+    "orgrimmar-thunderbluff": ORGRIMMAR + (1, -1250.0, 60.0),
+    "orgrimmar-undercity": ORGRIMMAR + (0, 1700.0, 250.0),
+    "durotar-feralas": (1, 300.0, -4700.0, None, 1, -4400.0, 220.0),
+    "barrens-stranglethorn": (1, -440.0, -2650.0, None, 0, -12400.0, 160.0),
+    "orgrimmar-wailingcaverns": ORGRIMMAR + (43, 0.0, 0.0),
+    "orgrimmar-ragefire": ORGRIMMAR + (389, 0.0, 0.0),
+}
+FRAMES = 60 * 120  # frames a plan may take before the replay calls it lost (two minutes at 60 a second)
+# --fps: the game's frames a second (the scheduler's slice shrinks as frames grow longer than 60 a second's: Background's
+# headroom); the player's plan of 2026-12-10 ran at 43
+
+
+def runtime(fps):
+    lua = luagame.runtime()
+    stand_in(lua)
+    lua.execute(luagame.ENCODING)
+    lua.globals().FPS = fps
+    travel = os.path.join(ADDON, "WowCompanion_Travel")
+    for name in ("TravelData.lua", "Travel.lua", "Plan.lua", "Walk.lua"):
+        lua.execute(open(os.path.join(travel, name), encoding="utf-8").read())
+    lua.execute(open(ARROW, encoding="utf-8").read())
+    lua.execute("WC.Kept = function() return {} end")
+    lua.execute(open(os.path.join(ADDON, "WowCompanion", "Background.lua"), encoding="utf-8").read())
+    g = lua.globals()
+
+    def load(name):
+        name = luagame._raw(name).decode()
+        for f in sorted(os.listdir(os.path.join(ADDON, name))):
+            if f.endswith(".lua"):
+                lua.execute(open(os.path.join(ADDON, name, f), "rb").read())
+        return True
+
+    g.PY_LOAD = load
+    g.PY_HAS = lambda name: os.path.isdir(os.path.join(ADDON, luagame._raw(name).decode()))
+    lua.execute(r"""
+local T = WC.Travel
+T.Game.AddOnExists = function(n) return PY_HAS(n) end
+T.Game.LoadAddOn = function(n) return PY_LOAD(n) end
+T.Game.Inflate = function(s) return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), 1) end
+T.Game.Fight = function() return false end
+date = os.date
+WC.Problem = error
+-- the game's clock: FPS frames a second, each frame's own work its CPU (a frame that works past its period
+-- puts the next one back)
+local wall, frameCpu = 0, 0
+function debugprofilestop() return wall + CPU_MS() - frameCpu end
+function GetTimePreciseSec() return debugprofilestop() / 1000 end
+local function nextFrame()
+	wall = math.max(wall + 1000 / FPS, debugprofilestop())
+	frameCpu = CPU_MS()
+end
+Harvest = { Height = function(done) done(Player.z) return true end }
+-- the jumps the request had (the game's bind and spells are not stood in for)
+local plan = T.Plan
+function T.Plan(from, to, now, knows, speeds, kept, side, jumps, trace, clock)
+	return plan(from, to, now, knows, speeds, kept, side, JUMPS and #JUMPS > 0 and JUMPS or jumps, trace, clock)
+end
+BUSY = 0
+function busy(on)
+	if not on then return end
+	-- the Compendium's kind of job: wants its whole slice every frame, never done
+	WC.Background(function(stop) while debugprofilestop() < stop do BUSY = BUSY + 1 end return false end)
+end
+function replay(r, label)
+	WowCompanionNavKnown = {}
+	for _, n in ipairs(r.known) do WowCompanionNavKnown[n] = true end
+	JUMPS = r.jumps
+	Maps[3000] = { cont = r.to.c, north0 = r.to.x, west0 = r.to.y, name = label }
+	local p = Player
+	p.cont, p.north, p.west, p.z, p.speed, p.run, p.facing, p.taxi, p.time = r.c, r.x, r.y, r.z, 0, r.run, 0, false, r.now
+	local runner = Made[#Made]
+	local traced = #TRACES
+	PROVIDED.aim(3000, 0, 0, label)
+	local worst, total = 0, 0
+	for i = 1, FRAMES do
+		nextFrame()
+		local t = CPU_MS()
+		ARROW_FRAME:OnUpdate(1 / FPS)
+		if runner:IsShown() then runner:OnUpdate(1 / FPS) end
+		local dt = CPU_MS() - t
+		total = total + dt
+		if dt > worst then worst = dt end
+		if #TRACES > traced then
+			local tr = TRACES[#TRACES]
+			PROVIDED.release()
+			return DESCRIBE.plan(tr), i, total, worst
+		end
+	end
+	PROVIDED.release()
+	local words
+	for _, m in pairs(Made) do if m.kind == "FontString" then words = words or m:GetText() end end
+	return "no first direction in " .. FRAMES .. " frames: " .. tostring(words), FRAMES, total, worst
+end
+""")
+    g.FRAMES = FRAMES
+    return lua
+
+
+def request(trip):
+    c, x, y, z, tc, tx, ty = trip
+    return {"c": c, "x": x, "y": y, "z": z, "to": {"c": tc, "x": tx, "y": ty}, "known": KNOWN, "run": RUN, "swim": SWIM,
+            "side": "Horde", "now": 1796500000, "jumps": []}
+
+
+def saved(n):
+    """The newest n plan requests the game kept, newest first: (label, request)."""
+    out = []
+    root = os.path.join(game.client(), "WTF", "Account")
+    lua = luagame.runtime()
+    for dirpath, _, files in os.walk(root):
+        if "WowCompanion.lua" in files and os.path.basename(dirpath) == "SavedVariables" and \
+                os.path.basename(os.path.dirname(dirpath)) != "SavedVariables":
+            path = os.path.join(dirpath, "WowCompanion.lua")
+            lua.execute("WowCompanionDB = nil")
+            lua.execute(open(path, "rb").read())
+            db = lua.globals().WowCompanionDB
+            traces = db and db.perf and db.perf.traces and db.perf.traces.plan
+            for t in (traces.values() if traces else []):
+                for e in (t.starts.values() if t.starts else []):
+                    if e.known and e.to:
+                        out.append((t.when or 0, "%s (%s)" % (t.destination, e.reason or "first"), {
+                            "c": e.c, "x": e.x, "y": e.y, "z": e.z, "to": {"c": e.to.c, "x": e.to.x, "y": e.to.y},
+                            "known": list(e.known.values()), "run": e.run, "swim": e.swim, "side": e.side, "now": e.now,
+                            "jumps": [dict(j.items()) for j in (e.jumps.values() if e.jumps else [])]}))
+    out.sort(key=lambda o: -o[0])
+    return [(label, r) for _, label, r in out[:n]]
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("trips", nargs="*")
+    ap.add_argument("--saved", type=int, nargs="?", const=5)
+    ap.add_argument("--busy", action="store_true")
+    ap.add_argument("--list", action="store_true")
+    ap.add_argument("--fps", type=float, default=60.0)
+    a = ap.parse_args()
+    if a.list:
+        for k, v in TRIPS.items():
+            print(k, v)
+        return 0
+    if a.saved:
+        runs = saved(a.saved)
+        if not runs:
+            print("no plan traces in the saved WowCompanionDB (a reload writes them)")
+    else:
+        names = a.trips or list(TRIPS)
+        runs = [(k, request(TRIPS[k])) for k in names]
+    lua = runtime(a.fps)
+    g = lua.globals()
+    g.busy(a.busy)
+    for label, r in runs:
+        lua.execute("UnitFactionGroup = function() return %r end" % r["side"])
+        req = lua.table_from({**r, "to": lua.table_from(r["to"]), "known": lua.table_from(r["known"]),
+                              "jumps": lua.table_from([lua.table_from(j) for j in r["jumps"]])})
+        before = luagame.cpu_ms()
+        text, frames, cpu, worst = g.replay(req, label)
+        print(text)
+        print("  replay: %d frames (%.1f s at %g a second), %.0f ms CPU in them, worst frame %.1f ms; %.1f s here" % (
+            frames, frames / a.fps, a.fps, cpu, worst, (luagame.cpu_ms() - before) / 1000), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

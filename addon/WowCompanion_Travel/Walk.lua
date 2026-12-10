@@ -18,6 +18,9 @@
 --   T.Game                 the game as the reader asks it: AddOnExists(name), LoadAddOn(name), Inflate(s)
 --                          (the bytes a string of zlib in base64 holds, nil when it does not), Fight();
 --                          tools/test_walkmaps.py stands in for it
+--   T.Tracing              the plan stepping now, while it is traced (Plan.lua's: { trace, clock }), nil between: its
+--                          loads, inflates (n and ms) and decodeMs (the ADTs' reading past their inflate) are counted
+--                          into its trace
 --   T.HasWalkMaps(inst)    whether the walking maps of inst are installed
 --   T.WalkMaps(inst)       the map's table, its map-wide part unpacked (fixed: a byte a component, 2 walked to
 --                          from a fixed place, 1 by a drop only, 0 not; dropBytes, dropCount; partOf: a byte an
@@ -115,6 +118,19 @@ local function fresh()
 	if running and running.worked then coroutine.yield() end
 end
 
+-- A load or an inflate, counted into the trace of the plan stepping (T.Tracing): n and ms of each kind ("load",
+-- "inflate")
+local function counted(kind, fn, arg)
+	local tr = T.Tracing
+	if not tr then return fn(arg) end
+	local t0 = tr.clock()
+	local got = fn(arg)
+	local ms = tr.clock() - t0
+	tr = tr.trace
+	tr[kind .. "s"], tr[kind .. "Ms"] = (tr[kind .. "s"] or 0) + 1, (tr[kind .. "Ms"] or 0) + ms
+	return got
+end
+
 local none = {}
 function T.HasWalkMaps(inst) return T.Maps[inst] ~= nil or (not none[inst] and T.Game.AddOnExists(name(inst))) end
 
@@ -128,7 +144,7 @@ function T.WalkMaps(inst)
 		end
 		if T.Game.Fight() then return true end
 		fresh()
-		T.Game.LoadAddOn(name(inst))
+		counted("load", T.Game.LoadAddOn, name(inst))
 		if not T.Maps[inst] then
 			none[inst] = true
 			return nil
@@ -140,13 +156,13 @@ function T.WalkMaps(inst)
 		local got
 		fresh()
 		if not d.fixed then
-			got = T.Game.Inflate(d.reach)
+			got = counted("inflate", T.Game.Inflate, d.reach)
 			d.fixed = got
 		elseif not d.dropBytes then
-			got = T.Game.Inflate(d.drops)
+			got = counted("inflate", T.Game.Inflate, d.drops)
 			d.dropBytes, d.dropCount, d.tried = got, got and #got / 8, {}
 		else
-			got = T.Game.Inflate(d.parts)
+			got = counted("inflate", T.Game.Inflate, d.parts)
 			d.partOf = got
 		end
 		if not got then
@@ -171,7 +187,7 @@ local function source(d, inst, key)
 	if d.tiles[key] then return d.tiles[key] end
 	if d.tried[part] then return nil end
 	d.tried[part] = true
-	T.Game.LoadAddOn(name(inst, part))
+	counted("load", T.Game.LoadAddOn, name(inst, part))
 	return true
 end
 
@@ -269,7 +285,7 @@ local function decode(A)
 		fresh()
 		-- (another reader may have taken this stage while this one waited for its frame)
 		if A.stage ~= "src" then return true end
-		b = T.Game.Inflate(A.src)
+		b = counted("inflate", T.Game.Inflate, A.src)
 		A.src = nil
 		if not b or #b < 30 then return nil end
 		local nv, np = u16(b, 1), u16(b, 3)
@@ -683,7 +699,12 @@ local function adt(inst, d, key, hold)
 	tick = tick + 1
 	A.tick = tick
 	if not A.kept then keep(A) end
-	if not decode(A) then A.stage, A.b, A.src = "fail", nil, nil return "fail" end
+	-- (the first stage's inflate is counted on its own, and may wait for a frame of its own: not timed here)
+	local tr = A.stage ~= "src" and T.Tracing
+	local t0 = tr and tr.clock()
+	local ok = decode(A)
+	if tr then tr.trace.decodeMs = (tr.trace.decodeMs or 0) + tr.clock() - t0 end
+	if not ok then A.stage, A.b, A.src = "fail", nil, nil return "fail" end
 	return nil
 end
 

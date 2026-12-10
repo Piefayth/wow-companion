@@ -8,13 +8,21 @@
 --     and times it; WC.Perf.Wrap(label, fn) gives fn timed. The engine runs every
 --     module's events and messages through it ("Module EVENT"); anything else of
 --     ours is wrapped where a spike points
--- Read it: WC.Perf.Text() through the strip (python -I tools/guard.py tools/perf.py).
+--   * traces, a piece of work followed whole by the addon doing it: WC.Perf.Trace(kind,
+--     record) keeps the last TRACES of a kind (WowCompanionDB.perf.traces, through
+--     reloads), WC.Perf.Describe(kind, fn) is the owner's way to write one, and
+--     WC.Perf.TraceText(kind, n) the newest n so written (the arrow's plans: "plan")
+-- Read it: WC.Perf.Text() through the strip (python -I tools/guard.py tools/perf.py;
+-- perf.py plans [n] for the plans).
 -- Measure a change: WC.Perf.Bench(fn, n), the game's MeasureCall n times.
 WC.Perf = WC.Perf or {}
 do
 	local P = WC.Perf
 	local SPIKE_MS = 5
 	local KEEP = 300
+	-- a kind's traces kept: a session's trips with room to compare before and after a change; a plan's is
+	-- about 400 of the save's 262,143 constants (Engine.lua's guard)
+	local TRACES = 20
 	local clock = debugprofilestop
 	-- (what is measured, and the watcher, kept across this file's second run: WC.Kept)
 	local K = WC.Kept("Perf")
@@ -149,9 +157,35 @@ do
 		return table.concat(out, "\n")
 	end
 
+	function P.Trace(kind, record)
+		local all = db()
+		all.traces = all.traces or {}
+		local list = all.traces[kind] or {}
+		all.traces[kind] = list
+		list[#list + 1] = record
+		while #list > TRACES do table.remove(list, 1) end
+	end
+
+	K.describe = K.describe or {}
+	function P.Describe(kind, fn) K.describe[kind] = fn end
+
+	function P.TraceText(kind, n)
+		local list = db().traces and db().traces[kind] or {}
+		local fn = K.describe[kind]
+		if not fn then return ("%d %s traces kept; the addon that writes them is not loaded"):format(#list, kind) end
+		local out = {}
+		for i = #list, math.max(1, #list - (n or 5) + 1), -1 do
+			local ok, text = pcall(fn, list[i])
+			out[#out + 1] = ok and text or ("trace %d unreadable: %s"):format(i, tostring(text))
+		end
+		if #out == 0 then return "no " .. kind .. " traces" end
+		return table.concat(out, "\n\n")
+	end
+
 	function P.Reset()
 		wipe(K.spans)
 		db().spikes = {}
+		db().traces = nil
 	end
 
 	-- n runs of fn under the game's MeasureCall: median and worst ms, bytes made

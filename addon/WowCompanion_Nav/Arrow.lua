@@ -396,7 +396,6 @@ local function availableJumps(T)
 end
 
 WC.Saved("WowCompanion_Nav", "WowCompanionNavKnown")
-WC.Saved("WowCompanion_Nav", "WowCompanionNavTiming")
 local function knows(n) return WowCompanionNavKnown[n] == true end
 
 -- the way on the minimap and the world map (the pins capability's route, WowCompanion_Pins' Route.lua): from
@@ -474,6 +473,40 @@ local function discarded(a, why)
 	t.discardedWork = t.discardedWork + (t.wall.search or 0) - (t.workAtStart or 0)
 	phase(a, "awaiting plan")
 end
+-- The plan's account of the frames it ran in (search and continue, until the first direction): t.share's frames, ms
+-- (its own), slice (the slices' ms), before (of them spent before its turn: draws, jobs served first), over (frames it
+-- ran past the slice), worst (its most in a frame) and what (that frame's ms by stage and read, the plan trace's)
+local STAGES = { "bound", "approach", "walks", "settle", "loadMs", "inflateMs", "decodeMs" }
+-- the trace's clock (ms): its own, never the slice's (debugprofilestop, which the scheduler and more() read)
+local function traceMs() return GetTimePreciseSec() * 1000 end
+local was0 = {}
+local function costs(plan, into)
+	local st = plan.stages or {}
+	for i = 1, 4 do into[i] = st[STAGES[i]] or 0 end
+	for i = 5, 7 do into[i] = plan[STAGES[i]] or 0 end
+end
+local function share(t, s0)
+	local used = traceMs() - s0
+	local from, slice, turn = WC.Slice()
+	local f = t.share
+	local before = turn - from
+	f.frames, f.ms, f.slice, f.before = f.frames + 1, f.ms + used, f.slice + slice, f.before + before
+	if before + used > slice then f.over = f.over + 1 end
+	if used > f.worst then
+		f.worst = used
+		local entry = t.starts[t.attempts]
+		local plan = entry and entry.plan
+		if plan then
+			local now, parts = {}, {}
+			costs(plan, now)
+			for i = 1, 7 do
+				local d = now[i] - was0[i]
+				if d >= 0.05 then parts[#parts + 1] = ("%s %.1f"):format((STAGES[i]:gsub("Ms$", "")), d) end
+			end
+			f.what = table.concat(parts, ", ")
+		end
+	end
+end
 local function background(a, field, work, urgent, reusable)
 	local stop
 	local function more() return debugprofilestop() < stop end
@@ -490,7 +523,15 @@ local function background(a, field, work, urgent, reusable)
 		stop = deadline
 		local t = a.trace
 		if t then phase(a, field); t.slices[field] = (t.slices[field] or 0) + 1 end
+		local planning = t and (field == "search" or field == "continue")
+		local s0
+		if planning then
+			local entry = t.starts[t.attempts]
+			if entry and entry.plan then costs(entry.plan, was0) end
+			s0 = traceMs()
+		end
 		local ok, done = coroutine.resume(co)
+		if planning then share(t, s0) end
 		if ok and not done then
 			if t then phase(a, field .. " queued") end
 			return false
@@ -699,13 +740,31 @@ local function plan(a, height, reason)
 		local at=locate(a,c,x,y)
 		local o=at and at.p
 		a.planZ,a.planFloor,a.planWhy=z,o,reason
-		if a.trace then local entry=a.trace.starts[a.trace.attempts];entry.x,entry.y,entry.c,entry.o,entry.z,entry.run,entry.swim=x,y,c,o,z,run,swim end
 		local now = GetServerTime()
+		local entry = a.trace and a.trace.starts[a.trace.attempts]
+		if entry then
+			entry.x,entry.y,entry.c,entry.o,entry.z,entry.run,entry.swim=x,y,c,o,z,run,swim
+			-- what replays it (tools/plan_replay.py): the aim, the time, the side, the masters known, the jumps (below)
+			entry.to, entry.now, entry.side = { c = a.cont, x = a.north, y = a.west }, now, UnitFactionGroup("player")
+			local known = {}
+			for n in pairs(WowCompanionNavKnown) do known[#known + 1] = n end
+			table.sort(known)
+			entry.known, entry.plan = known, {}
+		end
 		a.x, a.y, a.c, a.run, a.swim = x, y, c, run, swim
 		local job, issued
 		local function search(more, pace)
-			job = job or T.Plan({ c = c, x = x, y = y, z = z }, { c = a.cont, x = a.north, y = a.west },
-				now, knows, { run = run, swim = swim }, a.walked, UnitFactionGroup("player"), availableJumps(T))
+			if not job then
+				local jumps = availableJumps(T)
+				if entry then
+					entry.jumps = {}
+					for i, jp in ipairs(jumps or {}) do
+						entry.jumps[i] = { name = jp.name, c = jp.c, x = jp.x, y = jp.y, z = jp.z, ready = jp.ready, cast = jp.cast }
+					end
+				end
+				job = T.Plan({ c = c, x = x, y = y, z = z }, { c = a.cont, x = a.north, y = a.west },
+					now, knows, { run = run, swim = swim }, a.walked, UnitFactionGroup("player"), jumps, entry and entry.plan, traceMs)
+			end
 			while true do
 				local done = job.Step(more)
 				if job.legs and job.legs ~= issued then
@@ -946,6 +1005,41 @@ local function missing(g,way,x,y,c,why,frame)
 	e.last,e.endX,e.endY=frame,x,y
 	g.blank=g.blank+1
 end
+-- A plan's trace as words (WC.Perf.TraceText("plan", n); tools/perf.py plans): the aim and its outcome, the wait by
+-- phase, the slices the plan got, then each plan begun: its request, its stages and reads, its walks
+WC.Perf.Describe("plan", function(t)
+	local out = {}
+	local function add(...) out[#out + 1] = (select("#", ...) > 1 and string.format(...) or ...) end
+	add("%s %s: %s in %.2f s, %d frames (worst gap %.0f ms), %d plan(s)", date("%H:%M:%S", t.when or 0), tostring(t.destination),
+		tostring(t.result), t.seconds or 0, t.frames or 0, (t.maxGap or 0) * 1000, t.attempts or 0)
+	local phases = {}
+	for k, v in pairs(t.wall or {}) do if v >= 0.005 then phases[#phases + 1] = ("%s %.2f"):format(k, v) end end
+	table.sort(phases)
+	add("  wait (s): %s", table.concat(phases, ", "))
+	local f = t.share
+	if f and f.frames > 0 then
+		add("  slices: %d frames ran the plan, %.0f ms of it in %.0f ms of slices (%.2f ms a frame; %.0f ms of them before its turn), %d past the slice; worst %.1f ms (%s)",
+			f.frames, f.ms, f.slice, f.ms / f.frames, f.before, f.over, f.worst, f.what or "?")
+	end
+	for i, e in ipairs(t.starts or {}) do
+		local p = e.plan or {}
+		local to = e.to or {}
+		add("  plan %d (%s): from c%s %.1f, %.1f%s to c%s %.1f, %.1f; run %.2f swim %.2f; %s, %d masters known, %d jumps",
+			i, tostring(e.reason or "first"), tostring(e.c), e.x or 0, e.y or 0, e.z and (" z %.1f"):format(e.z) or "", tostring(to.c), to.x or 0,
+			to.y or 0, e.run or 0, e.swim or 0, tostring(e.side), e.known and #e.known or 0, e.jumps and #e.jumps or 0)
+		local st, parts = p.stages or {}, {}
+		for _, k in ipairs({ "bound", "approach", "walks", "settle" }) do
+			if st[k] then parts[#parts + 1] = ("%s %.0f"):format(k, st[k]) end
+		end
+		add("    ms: %s; reads: %d loads %.0f ms, %d inflates %.0f ms, decoding %.0f ms; %d pass(es)", table.concat(parts, ", "),
+			p.loads or 0, p.loadMs or 0, p.inflates or 0, p.inflateMs or 0, p.decodeMs or 0, p.passes or 0)
+		for _, w in ipairs(p.walks or {}) do
+			add("    walk %s > %s %d yd: %.0f ms, %d slices, %s expanded, %s%s", w.from, w.to, w.yards or 0, w.cpu or 0, w.slices or 0,
+				tostring(w.expanded or "-"), w.seconds and ("%.1f s"):format(w.seconds) or ("no way: " .. tostring(w.reason)), w.kept and " (kept)" or "")
+		end
+	end
+	return table.concat(out, "\n")
+end)
 local function timed(result)
 	local t = aim and aim.trace
 	if not t then return end
@@ -961,7 +1055,8 @@ local function timed(result)
 		end
 		aim.steering=t.steering
 	end
-	WowCompanionNavTiming, aim.trace = t, nil
+	WC.Perf.Trace("plan", t)
+	aim.trace = nil
 	if result == "first direction" and WC.StartupMark then WC.StartupMark("Route direction displayed", seconds) end
 	WC.Say(("Route: %s - %s in %.1f s"):format(label:GetText(), result, seconds))
 end
@@ -1288,7 +1383,8 @@ WC.Provide("nav", "WowCompanion_Nav", {
 		local start = GetTimePreciseSec()
 		needle.Rest(false)
 		if WC.Rush then WC.Rush(true) end
-		aim = { trace = { started=start, since=start, phase="awaiting plan", wall={}, slices={}, discards={}, starts={}, discardedWork=0, attempts=0, frames=0, maxGap=0 }, cont = cont, north = north, west = west, where = info and info.name or "", want = true, walked = {} }
+		aim = { trace = { when=GetServerTime(), started=start, since=start, phase="awaiting plan", wall={}, slices={}, discards={}, starts={}, discardedWork=0, attempts=0, frames=0, maxGap=0,
+			share={ frames=0, ms=0, slice=0, before=0, over=0, worst=0 } }, cont = cont, north = north, west = west, where = info and info.name or "", want = true, walked = {} }
 		if WC.StartupMark then WC.StartupMark("Route requested") end
 		ring(nil)
 		clearMap()
