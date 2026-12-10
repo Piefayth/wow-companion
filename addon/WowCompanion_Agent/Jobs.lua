@@ -521,10 +521,10 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 	end
 	keysTimed()
 end)
--- Chat owns the offered action, Cancel and More while it has focus.
-local function chatParts(offered, cancel, menu)
+-- Chat owns cross (into the panel, named by its title), Cancel and More while it has focus.
+local function chatParts(cross, cancel, menu)
 	local parts = {}
-	if offered then parts[#parts + 1] = { "PAD1", offered } end
+	if cross then parts[#parts + 1] = { "PAD1", cross } end
 	if cancel then parts[#parts + 1] = { "PAD3", "Cancel" } end
 	if menu then parts[#parts + 1] = { "PAD4", "More" } end
 	return parts

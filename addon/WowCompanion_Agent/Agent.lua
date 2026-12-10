@@ -1,8 +1,8 @@
 -- WowCompanion_Agent: the agents' half. This file: the Companion window and
 -- its conversations, the log, the board's rows, the conversation message kinds,
 -- /wc's agent commands, and what the other files of this addon ask of it
--- (WC.Companion). Beside it: Offer.lua (the
--- offer, Chat's cross press), Steps.lua (an answer's steps). The channel is Link's.
+-- (WC.Companion). Beside it: Steps.lua (an answer's steps), Panel.lua (the side
+-- panel, the player's presses). The channel is Link's.
 -- The Agent needs Link. Modules.lua is generated (src/modules.rs, from player/modules/).
 -- Saved: WowCompanionAgentDB, WowCompanionModulesDB (ModuleSaves.lua).
 

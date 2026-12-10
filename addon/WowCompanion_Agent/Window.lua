@@ -184,7 +184,7 @@ local RULE_FOOT, FOOT = 37, 32
 local RULE_H, MOUSE_FOOT = RULE_FOOT - BAND, 7
 
 -- The window's foot, with the keyboard and mouse: what the window offers to
--- press (the companion's offered press, WindowKeys.lua's foot) hangs below its bottom rim
+-- press (WindowKeys.lua's foot) hangs below its bottom rim
 -- on a drawer of the window's own make (tools/make_foot_art.py, Foot-*): the
 -- rim runs on straight across it, the drawer's own rim bends up into it at
 -- each side, inside it the header band's dark slate. Shown only while there is

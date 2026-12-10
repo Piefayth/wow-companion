@@ -5,8 +5,7 @@
 -- pad glyphs or legends, no pad key turned into a button; a tool page is ToolMouse.lua's one
 -- contract (a thing is selected, a place is a door, verbs are named buttons); a row under the
 -- pointer lights faintly (WC.Style.RowHover), a right click opens the menu of what it is on, the
--- companion's offered press hangs in the window's foot, the Chat tab has a request box, the chat
--- wheel aims at the pointer; the talk and chord buttons work in either mode); capabilities (other addons'
+-- Chat tab has a request box, the chat wheel aims at the pointer; the talk and chord buttons work in either mode); capabilities (other addons'
 -- features behind fixed interfaces, Providers/); WC.Saved, each addon's saved table, and its
 -- guard that keeps every save file of ours loadable (below; python -I tools/test_saveguard.py).
 -- Saved: WowCompanionDB (Core's own: problems, perf spikes, the load list, capabilities); WowCompanionAimDB (this character's guidance).
@@ -91,7 +90,7 @@ if not WC.AGENT_CHUNK then
 		return stack:find("[" .. CHUNK, 1, true) ~= nil
 	end
 	local function press(what, fn, ...)
-		if agentCode() then error(("%s is the player's press: offer it as a button, never call it"):format(what), 0) end
+		if agentCode() then error(("%s is the player's press: offer it as a panel action, never call it"):format(what), 0) end
 		if pressing == 0 then
 			-- what called the entry (this function's caller's caller): a macro's chunk or code of ours
 			local caller = debugstack(3, 1, 0)

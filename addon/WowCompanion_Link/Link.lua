@@ -45,7 +45,7 @@ local slotCount = 0
 -- the last of this session's writes handled; its bells go up to BELLS
 local applied = 0
 local BELLS = 512
--- at this many left (slots or bells), the Reload button is offered once
+-- at this many left (slots or bells), a reload is asked for once
 local RELOAD_AT = 16
 -- the poll's counts, saved at every reload (empty: rings that found nothing
 -- newer); and when this session's polling began
@@ -80,7 +80,7 @@ end
 -- reach only what is here (dev_load, below, is not).
 local handlers = {}
 -- the conversation of the message being handled, so what its steps report (code
--- ran, a button offered, a failure) lands in that conversation
+-- ran, a panel opened, a failure) lands in that conversation
 local current
 
 -- The talk button in the game. The companion holds which button it is
@@ -338,7 +338,7 @@ local function dispatch(inbox, label)
 	if inbox.job or inbox.list then WC.Send("JOB_MESSAGE", inbox) end
 	-- A reply and the action it describes are one thought, so they ride in one
 	-- message: two sends would mean two bells and two seconds of waiting between
-	-- reading the answer and being offered the button.
+	-- reading the answer and seeing what it did.
 	local following = inbox.andThen
 	if following and handlers[following.kind or ""] then
 		local done, outcome = pcall(handlers[following.kind], following)
@@ -350,12 +350,12 @@ local function dispatch(inbox, label)
 	current = nil
 end
 
--- Running low on slots or bells (a reload refills both): the Reload button,
--- offered once, while some remain for what is on its way.
-local offered = false
-local function offerReload()
-	if offered or math.min(slotCount - (nextSlot - 1), BELLS - applied) > RELOAD_AT then return end
-	offered = true
+-- Running low on slots or bells (a reload refills both): a reload asked for once
+-- (the Agent's panel takes it), while some remain for what is on its way.
+local asked = false
+local function askReload()
+	if asked or math.min(slotCount - (nextSlot - 1), BELLS - applied) > RELOAD_AT then return end
+	asked = true
 	if handlers.reload then
 		pcall(handlers.reload, { kind = "reload" })
 	else
@@ -384,7 +384,7 @@ local function receive(bell)
 	if last <= applied then
 		channel.empty = channel.empty + 1
 		audit("take", "", ("slot=%d nothing newer than %d %s"):format(slot, applied, bell))
-		return offerReload()
+		return askReload()
 	end
 	audit("take", "", ("slot=%d writes %d-%d %s"):format(slot, applied + 1, last, bell))
 	local from = applied
@@ -396,7 +396,7 @@ local function receive(bell)
 			end
 		end
 	end
-	offerReload()
+	askReload()
 end
 
 -- An error anywhere in polling or handling a message is caught, said once, and

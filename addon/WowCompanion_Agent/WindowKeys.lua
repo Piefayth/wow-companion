@@ -26,8 +26,7 @@
 -- With the keyboard and mouse (WC.Mouse()) no key is bound and no pad key is said:
 -- the tabs, the views and the rows are clicked, each page's own verbs are its
 -- buttons (a tool page's: ToolMouse.lua), the chat scrolled with the wheel, a right
--- click on the chat is triangle (WC.Window.Menu); the Chat foot holds the
--- offered press (Offer.lua). Tab stays the game's.
+-- click on the chat is triangle (WC.Window.Menu). Tab stays the game's.
 
 local SCROLL_SPEED, SCROLL_TAP = 700, 24 -- pixels a second held, and at the press
 local MOVE_WAIT, MOVE_EVERY = 0.3, 0.05 -- a held move: seconds to its first repeat, then between

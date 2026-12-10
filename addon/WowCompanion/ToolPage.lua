@@ -1056,8 +1056,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	end)
 	-- and the one for a press that must be held (press.hold, seconds: Posts' cancel, every buy). The game takes
 	-- such a call only inside a hardware event, and a hold has two: the press and the release. So it
-	-- acts on the release: with useOnKeyDown off the macro runs on the up edge alone (the offer's
-	-- button, Offer.lua), the down edge only notes the time and starts the legend's ring (the bus's
+	-- acts on the release: with useOnKeyDown off the macro runs on the up edge alone, the down edge only notes the time and starts the legend's ring (the bus's
 	-- LEGEND_HOLD), and the release does the row's thing when the hold lasted, else nothing. A press
 	-- that is a macro (an errand's own) is that macro on the release when the hold lasted, else the
 	-- release's nothing: its text set as the release is clicked, before the click reads it (out of a
