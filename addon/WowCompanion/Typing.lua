@@ -21,7 +21,7 @@
 -- InputBoxTemplate's border sat inside the field over its hint, "[earch", 2026-12-05); an area's,
 -- Style.AreaBox.
 local K = WC.Kept("Typing") -- kept across this file's second run (Startup.lua's WC.Kept)
--- { tool, key, change, done, tab, row, box } while a box is over a row
+-- { tool, key, ident (the row's, Style.Ident), change, done, tab, row, box } while a box is over a row
 K.line = K.line or WC.Style.FieldBox("WowCompanionToolBox")
 K.area = K.area or WC.Style.AreaBox("WowCompanionToolArea")
 K.line.Open, K.line.Shut = K.line.Show, K.line.Hide
@@ -35,7 +35,7 @@ local function letGo()
 	t.tool:Later()
 end
 local function current(t)
-	return t.row:IsVisible() and t.row.entry and t.row.entry.key == t.key
+	return t.row:IsVisible() and t.row.entry and t.row.entry.ident == t.ident
 		and t.place == t.tool:Top() and t.subject == t.tool.formSubject
 		and (not t.cell or t.cell:IsVisible())
 end
@@ -80,7 +80,7 @@ function WC.ToolType(tool, key, text, change, cell, done, most, tab)
 		if same then return end
 	end
 	local box = row.isArea and K.area or K.line
-	K.typing = { tool = tool, place = tool:Top(), subject = tool.formSubject, key = key, change = change, done = done, tab = tab, row = row, box = box, cell = over }
+	K.typing = { tool = tool, place = tool:Top(), subject = tool.formSubject, key = key, ident = row.entry.ident, change = change, done = done, tab = tab, row = row, box = box, cell = over }
 	-- at the page's own scale, over it
 	local page = tool.page.scroll
 	local holder = box.scroll or box

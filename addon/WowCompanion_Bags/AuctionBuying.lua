@@ -945,7 +945,7 @@ function X.ListingOrder(id, auctionID)
 				end })
 			local press, why = action(true, current, each)
 			if why == "Reading" and not T().FailedItem(id) then ask(id) end
-			t:Form(subject.key, "Bid", { field, { kind = "command", key = "place", name = press.words,
+			t:Form(subject.ident, "Bid", { field, { kind = "command", key = "place", name = press.words,
 				right = why, press = press, cant = why, inline = true } })
 		end,
 	}

@@ -167,7 +167,7 @@ function CROSS_WALK(tool, page, name, misses, settle)
 					end
 					-- back on this row (a press may have moved the cursor) to walk on from it
 					if tool:Top() == top and not tool.formFocus == not form then
-						if form then tool.formKey = it.key else tool.chosen = it.key end
+						if form then tool.formChosen = it.ident else tool.chosen = it.ident end
 						tool:Draw()
 					end
 				end
