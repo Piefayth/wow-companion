@@ -11,10 +11,10 @@ in a fight for that many seconds, then out as long, in turn, from the aim on. Ea
 records the player's point and facing, the needle's corner (its point and yards), the world bearing to it, the
 bearing the needle shows, what the arrow shows (route, held, rest: the needle hidden, and whether the socket is
 shown), and whether the needle's point is back: behind the player along the way (its nearest place on the path before
-theirs) and more than 90 degrees from the way ahead (the path's segment the player is on), and whether the way ahead is
-in sight then (a straight line on the mesh to the path's next point): a needle back with it out of sight may be right
-(a corner the player rode past into a wall is behind them), one with it in sight is not (on floors over each other the
-path's two dimensions cannot tell ahead from behind: Orgrimmar's tower and streets). --cut has the player ride at the
+theirs) and more than 90 degrees from the way ahead (the path's segment the player is on), and how far behind: within
+the follower's turning circle (speed over turn rate) a needle back is the corner they are turning round (ridden past it,
+into a wall), further it is a corner passed (on floors over each other the path's two dimensions cannot tell ahead from
+behind: Orgrimmar's tower and streets). --cut has the player ride at the
 path's point after the one the line leads on from, cutting its corners off the corridor; the route drawn (the pins
 capability's last) is measured against the way too: how far behind the player its furthest-back point is, how far from
 the player it begins, and whether its points past its head (the needle's corners) are the way's own. Printed: each swing (the corner's bearing turning more than SWING degrees within WINDOW seconds) with
@@ -160,7 +160,7 @@ function follow(r, speed, turn, seconds, busy, fight, cut)
 		local row = { i * dt, p.north, p.west, p.facing, tx or false, ty or false, dist or false, raw or false,
 			shownWorld or false, mode, kind or false, socket:IsShown() and 1 or 0, a.at and a.at.p or false, a.why or false,
 			w and w.left or false, w == first and 1 or 0, planned, w and w.k or false, a.replan and 1 or 0, blocked,
-			false, false, Fight and 1 or 0, false, false, 0, 0, 0 }
+			false, false, Fight and 1 or 0, false, false, 0, 0 }
 		-- whether the polygon the player stands on is one of the way's corridor's cells (on), or not (beside it or off)
 		local C = w and w.walk and w.walk.corridor
 		if C and a.at then
@@ -206,9 +206,6 @@ function follow(r, speed, turn, seconds, busy, fight, cut)
 			local ahead = math.atan2(path[j + 1].y - path[j].y, path[j + 1].x - path[j].x)
 			local off = math.abs(math.deg((raw - ahead + math.pi) % (2 * math.pi) - math.pi))
 			row[21], row[22] = off > 90 and (st < sp or kind == "held") and 1 or 0, kind ~= "held" and st < sp and (sp - st) or 0
-			-- (the way ahead in sight: a straight line on the mesh from the player to the path's next point; out of it, a
-			-- needle back may be right: a corner the player rode past into a wall is to be gone back to)
-			row[28] = a.at and T.Sight(p.cont, a.at, p.north, p.west, path[j + 1].x, path[j + 1].y) and 1 or 0
 		end
 		rows[#rows + 1] = row
 		-- (reached: within 3 yd, or within the turning circle of a follower too fast to come nearer)
@@ -284,7 +281,7 @@ end
 planned_in_fight = False  # the last run's first way was planned in a fight
 COLUMNS = ["t", "north", "west", "facing", "tx", "ty", "dist", "raw", "shown", "mode", "kind", "socket", "poly", "why",
            "left", "first", "plans", "k", "replan", "blocked", "back", "behind", "fight", "drawnBehind", "drawnFirst",
-           "stale", "on", "sight"]
+           "stale", "on"]
 
 
 def run(name, speed, turn, fps, seconds, walk=None, busy=False, fight=None, cut=False):
@@ -313,11 +310,16 @@ def run(name, speed, turn, fps, seconds, walk=None, busy=False, fight=None, cut=
     return out
 
 
+def circle(speed, turn):
+    """the follower's turning circle's radius (yards): speed (yards a second) over turn (degrees a second)"""
+    return speed / math.radians(turn) if turn > 0 else 0.0
+
+
 def wrap(a):
     return math.remainder(a, 2 * math.pi)
 
 
-def report(name, rows, fps):
+def report(name, rows, fps, circle):
     n = len(rows)
     rest = sum(1 for r in rows if r["shown"] is None)
     sock = sum(1 for r in rows if r["socket"])
@@ -329,19 +331,19 @@ def report(name, rows, fps):
           "steps into a wall %d, left %s" % (name, n, n / fps, rest, sock, held, offmesh, replans, walled,
                                              rows[-1]["left"] if rows else None))
     back = [r for r in rows if r["back"]]
-    wrong = [r for r in back if r["sight"]]
-    print("  needle back (behind along the way, over 90 deg from the way ahead): %d frames, %d of them with the way ahead "
-          "in sight%s (on the corridor's own cells %d, beside or off it %d); its point behind the player along the way: "
-          "%d frames, at most %.1f yd; in a fight %d frames" % (
-              len(back), len(wrong), " (first at t %.2f, %s)" % (wrong[0]["t"], wrong[0]["kind"]) if wrong else "",
+    passed = [r for r in back if r["behind"] > circle or r["kind"] == "held"]
+    print("  needle back (behind along the way, over 90 deg from the way ahead): %d frames, %d of them past the turning "
+          "circle (%.1f yd)%s (on the corridor's own cells %d, beside or off it %d); its point behind the player along "
+          "the way: %d frames, at most %.1f yd; in a fight %d frames" % (
+              len(back), len(passed), circle, " (first at t %.2f, %s)" % (passed[0]["t"], passed[0]["kind"]) if passed else "",
               sum(1 for r in back if r["on"]), sum(1 for r in back if not r["on"]),
               sum(1 for r in rows if r["behind"]), max([r["behind"] or 0 for r in rows] + [0]),
               sum(1 for r in rows if r["fight"])))
     drawn = [r for r in rows if r["drawnBehind"] is not None]
-    print("  route drawn: %d frames; behind the player along the way %d frames (> 1 yd; %d with the way ahead in sight), "
+    print("  route drawn: %d frames; behind the player along the way %d frames (> 1 yd; %d past the turning circle), "
           "at most %.1f yd; begins away from the player %d frames, at most %.1f yd; not the way's own from its head on %d "
           "frames" % (len(drawn), sum(1 for r in drawn if r["drawnBehind"] > 1),
-                      sum(1 for r in drawn if r["drawnBehind"] > 1 and r["sight"]),
+                      sum(1 for r in drawn if r["drawnBehind"] > circle),
                       max([r["drawnBehind"] for r in drawn] + [0]),
                       sum(1 for r in drawn if r["drawnFirst"] > 0), max([r["drawnFirst"] for r in drawn] + [0]),
                       sum(1 for r in drawn if r["stale"])))
@@ -392,7 +394,7 @@ def main():
     a = ap.parse_args()
     for name in a.trips or list(TRIPS):
         rows = run(name, a.speed, a.turn, a.fps, a.seconds, a.walk, a.busy, a.fight, a.cut)
-        report(name, rows, a.fps)
+        report(name, rows, a.fps, circle(a.speed, a.turn))
         if a.csv:
             path = a.csv.replace(".csv", "-%s.csv" % name)
             with open(path, "w", newline="") as f:
