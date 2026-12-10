@@ -3490,14 +3490,15 @@ function M.travelOn(map)
 			if row.claim then row.source = C.Claims.Source(row.claim.build, "flights") end
 		end
 	end
+	local function endpoint(d) return { name = d.name, inst = d.c, wx = d.x, wy = d.y, wait = d.wait } end
+	local faction = R.PlayerFaction()
 	for id, tr in pairs(data.transports or {}) do
-		for i, dock in ipairs(tr.docks or {}) do
-			local dest = tr.docks[i % #tr.docks + 1]
-			local function endpoint(d) return { name = d.name, inst = d.c, wx = d.x, wy = d.y } end
-			local row = leg(tr.vessel, endpoint(dock), endpoint(dest))
+		local stops = tr.docks or tr.stops or {}
+		for i, stop in ipairs(stops) do
+			local dest = stops[i % #stops + 1]
+			local row = leg(tr.vessel or "transport", endpoint(stop), endpoint(dest))
 			if row then
-				row.transport, row.side = id, tr.side
-				local faction = R.PlayerFaction()
+				row.transport, row.side, row.shore = id, tr.side, tr.docks ~= nil
 				if tr.side and faction then row.sideAllows = tr.side == "Both" or tr.side == faction end
 			end
 		end
@@ -3514,7 +3515,7 @@ end
 -- section saying so; the master there its door), points of interest (the game's name; the map it leads
 -- into, its door; the faction it belongs to), graveyards (whether one can be chosen) and dungeon
 -- entrances (M.entrancesOn), values in columns
-function M.placeFill(it) it.placed = it.pt and M.pointsPlace(it.map, { it.pt }) or nil end
+function M.placeFill(it) it.placed = M.pointsPlace(it.map, it.points) end
 function M.mapSections(map)
 	local out = {}
 	-- each a place on the map, its spot made when its row is first painted (a zone's list holds dozens;
@@ -3522,7 +3523,7 @@ function M.mapSections(map)
 	local function place(key, name, r, values, go, atlas)
 		local show = not go and r.x and r.y and C.Map(map) and M.openPoint or nil
 		return { key = key, name = name, right = "", cols = #values > 0 and values or nil, map = map, go = go, act = show, actWords = show and "Show on map", atlas = atlas,
-			pt = (r.x and r.y) and { x = r.x, y = r.y } or nil, fill = M.placeFill }
+			points = (r.x and r.y) and { r } or nil, fill = M.placeFill }
 	end
 	local function section(label, rows, titles)
 		if #rows == 0 then return end
@@ -3567,17 +3568,22 @@ function M.mapSections(map)
 	section("Dungeon entrances", rows, {})
 	rows = {}
 	local travel = M.travelOn(map)
+	local function endpointName(p)
+		if p then return p.name or p.node or (p.map and zoneName(p.map)) end
+	end
 	for i, leg in ipairs(travel.legs) do
 		local a, z = leg.from, leg.to
-		local name = (a and (a.name or a.node) or "") .. " → " .. (z.name or z.node or (z.map and zoneName(z.map)) or "")
+		local origin, dest = endpointName(a), endpointName(z)
+		local name = origin and dest and (origin .. " → " .. dest) or origin or dest or leg.transport
 		local r = leg.evidence
 		local seconds = r and r.seconds or leg.claim and leg.claim.seconds or leg.trackSeconds
 		local status
 		if leg.usable ~= nil then status = leg.usable and "Reachable" or "Unreachable" end
 		if not status and z.known ~= nil then status = z.known and "Discovered" or "Undiscovered" end
-		local row = place("travel:" .. i, leg.kind .. " " .. name, leg.start or leg.finish,
+		local row = place("travel:" .. i, name and (leg.kind .. " " .. name) or leg.kind, leg.start or leg.finish,
 			{ status or leg.side or "", seconds and ("%g s"):format(seconds) or "" }, nil, "poi-town")
 		row.travel = true
+		if row.points and leg.start and leg.finish and leg.finish.x and leg.finish.y then row.points[2] = leg.finish end
 		rows[#rows + 1] = row
 	end
 	section("Travel", rows, { "Access", "Measured" })

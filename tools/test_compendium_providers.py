@@ -61,6 +61,9 @@ def main():
         add({kind="bound",map=MAP,x=310,y=410,src="npc",id=9}, 104)
         add({kind="ride",inst=1,rows={{t=11,x=5,y=7},{t=2,x=10,y=12}}}, 105)
         assert(b.travel.c1[#b.travel.c1].seconds == 9)
+        WC.Travel = { Data = { transports = { [293] = { stops = {
+            {c=0,x=-20,y=-30,wait=60}, {c=0,x=-120,y=-180,wait=45}
+        } } } } }
         local facts = PROVIDED.compendium.travel(MAP)
         assert(facts.bound.id == 9)
         local found = {}
@@ -69,9 +72,21 @@ def main():
                 assert(r.usable == false and r.to.known == false and r.chartAt == 55)
                 found.flight = true
             elseif r.kind == "flew" then found.flew = r.evidence.seconds == 74 and not r.to.node
-            elseif r.kind == "jump" then found.jump = r.evidence.spell == 8690 and r.from.x == 100 end
+            elseif r.kind == "jump" then found.jump = r.evidence.spell == 8690 and r.from.x == 100
+            elseif r.transport == 293 and r.from.wait == 60 then
+                found.stops = r.shore == false and r.sideAllows == nil and r.finish and r.to.wait == 45
+            end
         end
-        assert(found.flight and found.flew and found.jump)
+        assert(found.flight and found.flew and found.jump and found.stops)
+        for _, section in ipairs(c.BookM.mapSections(MAP)) do
+            for _, row in ipairs(section.rows) do
+                if row.name == "transport 293" then
+                    assert(#row.points == 2 and row.points[1].x ~= row.points[2].x)
+                    return
+                end
+            end
+        end
+        error("missing transport stops on the zone map")
     """)
     import contextlib
     import io
