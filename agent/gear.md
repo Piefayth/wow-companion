@@ -13,6 +13,12 @@ bag slot is empty. Never advise from item data alone. Read professions too
 never junk when its profession is known. Before any advice about the character, gather
 the facts it rests on; a wrong claim that they lack something is worse than asking.
 
+Each conversation keeps its last character export beside the one named in your request
+(`character.txt` and `character-*.txt`). For an alt, the `character` section identifies
+whose gear was read. The `equipped` section gives the slots, item IDs and its own read
+time. Use that date when quoting an alt's worn piece. An `equip:<slot>` panel address
+always reads the character currently in game.
+
 **Gear for another spec (a tank set, a healer set): GearQuest, when installed, has a
 row per spec** (`GearQuest.ScoringWeights[class][spec]`; its tooltip ranks each). Score by hand:
 `C_Item.GetItemStats(link)` x that row's weights (RESISTANCE0_NAME is armor, the item's
