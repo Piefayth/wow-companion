@@ -429,15 +429,18 @@ local SHADE = 12
 -- The page frame's looks, a trial (docs/looks.md, 2026-12-09; the player: "remove a level of
 -- nesting"): 1 the page well as built; 2 no well, the header band's rule and slate over and under the
 -- page, its panels directly inside; 3 that, the panels flat; 4 to 6 Band with the foot's depth, a lit
--- lip or a raised foot, with its rule or without; 7 Band on the old foot, the legend strip as built
--- (Window.lua). The window (Window.lua) lays its page by the number; here
--- every page's relief (its wells' shadows, rims and casts) registers as it is made and is shown by the
--- look at once (alpha: a page shows and hides its wells itself), gone in 3. A change is FRAME_LOOK on
--- the bus, for a page that lays its panels by Style.PanelReach.
-Style.FRAME_LOOKS = { "As now", "Band", "Band, flat", "Band, lit lip", "Band, raised foot", "Band, raised foot, no rule", "Band, old foot" }
+-- lip or a raised foot, with its rule or without; 7 Band on the old foot, the legend strip as built;
+-- 8 to 10 Band, flat with header and foot at one depth, no cue at either rule or the same cue at both
+-- (Window.lua). The window (Window.lua) lays its page by the number; here every page's relief (its
+-- wells' shadows, rims and casts) registers as it is made and is shown by the look at once (alpha: a
+-- page shows and hides its wells itself), gone in the flat looks (FLAT). A change is FRAME_LOOK on the
+-- bus, for a page that lays its panels by Style.PanelReach.
+Style.FRAME_LOOKS = { "As now", "Band", "Band, flat", "Band, lit lip", "Band, raised foot", "Band, raised foot, no rule", "Band, old foot",
+	"Even", "Even, mirrored", "Even, mirrored, short" }
+local FLAT = { ["Band, flat"] = true, ["Even"] = true, ["Even, mirrored"] = true, ["Even, mirrored, short"] = true }
 local frameLook, reliefs = 1, {} -- reliefs: { texture, its alpha when shown }
 local function lookAlpha(r)
-	r[1]:SetAlpha(frameLook == 3 and 0 or r[2])
+	r[1]:SetAlpha(FLAT[Style.FRAME_LOOKS[frameLook]] and 0 or r[2])
 	return r[1]
 end
 local function relief(tex, alpha)

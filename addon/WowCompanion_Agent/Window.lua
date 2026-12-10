@@ -801,6 +801,41 @@ local function buildTabs(frame, messages)
 	oldEdge:SetPoint("BOTTOMLEFT", foot, "TOPLEFT")
 	oldEdge:SetPoint("BOTTOMRIGHT", foot, "TOPRIGHT")
 	oldEdge:SetHeight(INSET)
+	-- Even (the player: the raised foot "makes the header look sunken by comparison"; header and foot at
+	-- one depth, their gold rules what marks each band from the content; "Band, flat is almost there"):
+	-- Band, flat with no cue at either rule, the header's own shadow under its rule (its art's rows under
+	-- RULE_FOOT) cut off (evenTop); Even, mirrored the same cue at both rules into the content, the
+	-- sunk wells' shadow (ShadowOverlay, SHADE tall, Style.Well's strength) under the header's rule and,
+	-- turned over, over the foot's; Even, mirrored, short the header art's own shadow rows under its rule
+	-- and turned over over the foot's. Both over the content (lipFrame), the same strength and height.
+	local SHADE, SHADE_A = 12, 0.7
+	local function shadeAt(art, coords, h, a)
+		local head, below = lipFrame:CreateTexture(nil, "OVERLAY"), lipFrame:CreateTexture(nil, "OVERLAY")
+		head:SetPoint("TOPLEFT", frame, "TOPLEFT", RIM, -RULE_FOOT)
+		head:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -RIM, -RULE_FOOT)
+		below:SetPoint("BOTTOMLEFT", footRule, "TOPLEFT")
+		below:SetPoint("BOTTOMRIGHT", footRule, "TOPRIGHT")
+		for i, t in ipairs({ head, below }) do
+			t:SetTexture(art[i])
+			if coords then t:SetTexCoord(unpack(coords[i])) end
+			t:SetHeight(h)
+			t:SetAlpha(a)
+			t:Hide()
+		end
+		return { head, below }
+	end
+	local mirrored = shadeAt({ [[Interface\Common\ShadowOverlay-Top]], [[Interface\Common\ShadowOverlay-Bottom]] }, nil, SHADE, SHADE_A)
+	local edgeArt = ART:format("Frame", "TopEdge")
+	local short = shadeAt({ edgeArt, edgeArt }, { { 0.25, 0.75, RULE_FOOT / TOP, 1 }, { 0.25, 0.75, 1, RULE_FOOT / TOP } }, TOP - RULE_FOOT, 1)
+	-- the frame's top pieces down to the rule's foot (no shadow under it) or whole
+	local function evenTop(cut)
+		local slice = frame.NineSlice
+		if not (slice and slice.TopLeftCorner and slice.TopRightCorner and slice.TopEdge) then return end
+		local h = cut and RULE_FOOT or TOP
+		for _, t in ipairs({ slice.TopLeftCorner, slice.TopRightCorner, slice.TopEdge }) do t:SetTexCoord(0, 1, 0, h / TOP) end
+		slice.TopLeftCorner:SetHeight(h)
+		slice.TopRightCorner:SetHeight(h)
+	end
 
 	-- the page well, where the chat's is, for the other tabs; its foot down to the rim's gap with the
 	-- mouse, which has no legend under it (the Chat tab keeps the strip: its meters stand there)
@@ -836,6 +871,10 @@ local function buildTabs(frame, messages)
 		for _, t in ipairs(ring) do t:SetShown(look ~= 1 and name ~= "Band, old foot") end
 		footRule:SetShown(footRuleH() > 0)
 		oldEdge:SetShown(name == "Band, old foot")
+		local even = name:find("^Even") ~= nil
+		evenTop(even)
+		for _, t in ipairs(mirrored) do t:SetShown(name == "Even, mirrored") end
+		for _, t in ipairs(short) do t:SetShown(name == "Even, mirrored, short") end
 		lipFrame:SetFrameLevel(math.max(pageWell:GetFrameLevel(), chatWell:GetFrameLevel()) + 20)
 		lipLight:SetShown(WC.Style.FRAME_LOOKS[look] == "Band, lit lip")
 		footLight:SetShown(WC.Style.FRAME_LOOKS[look]:find("^Band, raised foot") ~= nil)
