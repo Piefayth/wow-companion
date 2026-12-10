@@ -651,7 +651,7 @@ do
 	for _, r in ipairs(SETTINGS_ROWS) do if r.label == "Page frame" then row = r end end
 	assert(row and row.kind == "dropdown", "no Page frame row on Settings")
 	local looks = row.options()
-	assert(#looks == 6, "Page frame offers " .. #looks .. " looks")
+	assert(#looks == 7, "Page frame offers " .. #looks .. " looks")
 	local chat = win.chatWell
 	local function lit()
 		local n, which = 0, nil
@@ -700,23 +700,42 @@ do
 		for _, t in ipairs(TEXTURES) do
 			if t.shown and (t == chat.Bg or t.parent == chat.NineSlice) then walls = walls + 1 end
 		end
+		-- the chat's insides: its floor and its scroll bar's column, EDGE in from a wall as built, at
+		-- the edges with none (EDGE of floor round the turns read as a frame round the conversation)
+		local floorAt, columnAt
+		for _, t in ipairs(TEXTURES) do
+			if t.parent == chat and t.shown and t.points[1] and t.points[1][1] == "TOPLEFT" and #t.points[1] == 3 then floorAt = t.points[1][2] end
+		end
+		for _, part in ipairs(win.chatParts) do
+			if part.parent == chat and part.points[1] and part.points[1][1] == "TOPRIGHT" and part.points[1][3] == -9 then columnAt = part.points[1][2] end
+		end
 		local cx, cy = at(chat, "TOPLEFT")
 		local dx, dy = at(chat, "BOTTOMRIGHT")
 		local lights = lit()
 		if n == 1 then
 			assert(drawn > 0 and band == 0, ("As now: the well draws %d, the band round it %d"):format(drawn, band))
+			assert(floorAt == WC.Style.FLOOR and columnAt and columnAt < 0, ("As now: the chat's floor at %s, its bar at %s"):format(tostring(floorAt), tostring(columnAt)))
 			assert(walls > 0 and cx == RIM + GAP and cy == -(RULE_FOOT + GAP) and dx == -(RIM + GAP) and dy == RIM + FOOT and lights == 0,
 				"As now: the chat's well moved or lost its wall")
 			assert(wy == -(RULE_FOOT + GAP) and px == WC.Style.PAGE_X and not well.clips, "As now: the well or the page moved")
 		else
 			assert(drawn == 0, ("%s: %d of the page well's textures still drawn between the band and the page"):format(name, drawn))
 			-- the foot's rule in every band look but the one whose light draws that edge, the content down to it
-			local ruled = name ~= "Band, raised foot, no rule"
+			assert(floorAt == 0 and columnAt == 0, ("%s: the chat's floor at %s, its bar at %s, not at its edges"):format(name, tostring(floorAt), tostring(columnAt)))
+			local old = name == "Band, old foot"
+			local oldEdge = 0
+			for _, t in ipairs(TEXTURES) do
+				if t.shown and type(t.texture) == "string" and t.texture:find("Inset%-BottomEdge") and not wells(t) and t.parent ~= chat.NineSlice then oldEdge = oldEdge + 1 end
+			end
+			assert(oldEdge == (old and 1 or 0), ("%s: the old foot's edge shown %d times"):format(name, oldEdge))
+			local ruled = name ~= "Band, raised foot, no rule" and not old
 			local ruleH = ruled and RULE_FOOT - BAND or 0
-			assert(band == (ruled and 2 or 1) and slate and (rule ~= nil) == ruled,
+			assert(band == (old and 0 or ruled and 2 or 1) and (old or slate) and (rule ~= nil) == ruled,
 				("%s: the foot shows %d pieces of the header's art (its slate %s, its rule %s)"):format(name, band, tostring(slate ~= nil), tostring(rule ~= nil)))
-			local _, sy = at(slate, "BOTTOMLEFT")
-			assert(sy == RIM, name .. ": the foot's slate is not on the rim")
+			if not old then
+				local _, sy = at(slate, "BOTTOMLEFT")
+				assert(sy == RIM, name .. ": the foot's slate is not on the rim")
+			end
 			if ruled then
 				local r = rule.points[1]
 				assert(r[1] == "BOTTOMLEFT" and r[2] == slate and r[3] == "TOPLEFT" and rule.h == RULE_FOOT - BAND,
