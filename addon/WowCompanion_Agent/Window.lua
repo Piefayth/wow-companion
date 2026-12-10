@@ -329,22 +329,23 @@ local function buildTabs(frame, messages)
 	-- every page but Chat stands in the page's room (placed below, once the room exists), its
 	-- header's words in a frame of its own over the band: p.host.head
 	local stopOwner
-	local combatAnchor = frame.combatAnchor
+	local cursorAnchor = frame.cursorAnchor
 	local function placeAnchor(x, to)
-		if not combatAnchor then return end
-		combatAnchor:ClearAllPoints()
+		if not cursorAnchor then return end
+		cursorAnchor:ClearAllPoints()
 		if to then
-			combatAnchor:SetPoint("LEFT", to, "LEFT", x or 0, 0)
+			cursorAnchor:SetPoint("LEFT", to, "LEFT", x or 0, 0)
 		else
-			combatAnchor:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT")
+			cursorAnchor:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT")
 		end
 	end
 	local function page()
 		local p = WC.ChildFrame("Frame", frame, true)
 		p:Hide()
+		WC.MarkIgnored(p)
 		p.host = {
 			head = WC.ChildFrame("Frame", p, true),
-			stop = frame.combatStop,
+			stop = frame.windowStop,
 			setAnchor = function(x, to)
 				stopOwner = p
 				placeAnchor(x, to)
@@ -356,6 +357,7 @@ local function buildTabs(frame, messages)
 				end
 			end,
 		}
+		WC.MarkIgnored(p.host.head)
 		p.host.head:SetAllPoints(band)
 		p.host.head:SetFrameLevel(over)
 		return p
@@ -403,12 +405,19 @@ local function buildTabs(frame, messages)
 	end)
 	laySettingsHead()
 
-	-- Settings: Core's page (SettingsPage.lua), shown in this tab; the
-	-- window's own rows are added here. It is the last tab: a tab added takes its place and it moves on
-	pages[2]:SetScript("OnShow", function(self) WC.SettingsPage.ShowIn(self) end)
-	-- its keys in the window's legend, as every page's: circle closes (the window's close button
-	-- with the mouse; a row's own left and right are said there while the cursor is on it, WC.RowPrompt)
-	pages[2].pad = { prompts = function() return { { "PAD2", "Close" } } end }
+	-- Settings: Core's page (SettingsPage.lua), shown in this tab; dispatches through
+	-- WC.SettingsPage methods (never captured page locals) for dev-load re-run safety.
+	pages[2]:SetScript("OnShow", function(self) WC.SettingsPage.ShowIn(self, self.host) end)
+	pages[2]:SetScript("OnHide", function(self)
+		if not self:IsShown() then WC.SettingsPage.PadBlur() end
+	end)
+	pages[2].pad = {
+		isSettings = true,
+		first = function() return frame.windowStop end,
+		move = function(dx, dy) WC.SettingsPage.PadMove(dx, dy, pages[2].host) end,
+		crossDown = function() return WC.SettingsPage.PadCrossDown() end,
+		prompts = function() return WC.SettingsPage.PadPrompts() end,
+	}
 	WC.SettingsPage.Add({ kind = "dropdown", section = "Companion window", order = 10, label = "Window size",
 		text = "The size the Companion window opens at. Its corner grip changes it just for now.",
 		options = function() return frame.SIZE_NAMES or { "Small", "Medium", "Large" } end,
@@ -843,7 +852,7 @@ local function buildTabs(frame, messages)
 			self.askFrom = nil
 		end)
 		tab:SetFrameLevel(frame:GetFrameLevel())
-		WC.MarkFocusable(tab)
+		WC.MarkIgnored(tab)
 		PanelTemplates_SetNumTabs(frame, i)
 		return i
 	end
@@ -959,56 +968,39 @@ local function buildTabs(frame, messages)
 		end
 		WC.FocusArt.Dress(frame, frame.Tabs[id].plaque)
 		local chat = id == 1
-		-- Show the new tab's content and aim SmartNavigation's cursor BEFORE hiding the old tab's
-		-- page so leaving Settings at combat Activating never leaves SmartNavigation.currentButton
-		-- on a hidden row (QUEST_LOG_UPDATE world-map focus error, 2026-12-05).
 		if chat then
 			messages.scroll:SetShown(true)
 			for _, part in ipairs(frame.chatParts or {}) do part:SetShown(true) end
+			for i, p in pairs(pages) do
+				if i ~= id then p:SetShown(false) end
+			end
+			room:SetShown(false)
 		else
 			room:SetShown(true)
-			if pages[id] then
-				pages[id]:SetAlpha(1)
-				pages[id]:SetShown(true)
+			if pages[id] then pages[id]:SetShown(true) end
+			messages.scroll:SetShown(false)
+			for _, part in ipairs(frame.chatParts or {}) do part:SetShown(false) end
+			for i, p in pairs(pages) do
+				if i ~= id then p:SetShown(false) end
 			end
 		end
 		frame.placeRoom()
 		if WC.Panel and WC.Panel.OnTab then WC.Panel.OnTab(frame, id) end
 		WC.Window.RefreshPage(frame)
 		WC.Window.AimPage(frame)
-		if not chat then
-			messages.scroll:SetShown(false)
-			for _, part in ipairs(frame.chatParts or {}) do part:SetShown(false) end
-		else
-			local keepRoom = false
-			for i, p in pairs(pages) do
-				if i ~= id and p:IsShown() and WC.HoldsCursor and WC.HoldsCursor(p) then keepRoom = true end
-			end
-			if not keepRoom then room:SetShown(false) end
-		end
-		for i, p in pairs(pages) do
-			if i ~= id then
-				if p:IsShown() and WC.HoldsCursor and WC.HoldsCursor(p) then
-					-- Late lockdown beat AimCursor: keep the cursor's page visible (at alpha 0)
-					-- until the combat restriction lifts and AimCursor transfers SmartNavigation off it.
-					p:SetAlpha(0)
-					local defer = WC.AfterCursor or WC.AfterCombat
-					defer(function()
-						if WC.HoldsCursor(p) then WC.Window.AimPage(frame) end
-						p:SetAlpha(1)
-						if frame.currentTab ~= i and not WC.HoldsCursor(p) then
-							p:SetShown(false)
-							if frame.currentTab == 1 then room:SetShown(false) end
-						end
-					end)
-				else
-					p:SetAlpha(1)
-					p:SetShown(false)
-				end
-			end
-		end
 	end
 	frame.pages = pages
+	-- Container-level invariant: every direct non-stop child of frame is MarkIgnored so
+	-- WCWindowStop is the sole focusable descendant of WowCompanionLog by construction.
+	WC.MarkIgnored(band)
+	WC.MarkIgnored(chatWell)
+	WC.MarkIgnored(askWell)
+	WC.MarkIgnored(room)
+	for _, child in ipairs({ frame:GetChildren() }) do
+		if child ~= frame.windowStop and child ~= frame.FrameGlow then
+			WC.MarkIgnored(child)
+		end
+	end
 	layTabs()
 	K.canShowTab = function(name)
 		for i, n in ipairs(names) do
@@ -1092,45 +1084,45 @@ local function buildLog()
 	local least, own
 	-- our close button inside the header band's right end, centred in it; the
 	-- controller's back button (circle) closes a focused window by clicking its
-	-- frame.CloseButton (SmartNavigation:AttemptClose), out of a fight (in one,
-	-- WindowKeys binds circle). The gamepad template hides it whenever the pad
-	-- comes on; the mouse still wants it, so it comes back.
-	-- Shared protected 1x1 focus stop for all combat-capable custom-cursor tabs (Compendium,
-	-- Errands, Counter). Anchored permanently out of combat to an unprotected marker frame so
-	-- hosted tabs move the cursor anchor freely across rows and tab switches during combat.
-	local stopMade, combatStop = pcall(CreateFrame, "Button", "WCWindowCombatStop", frame, "SecureFrameTemplate")
-	if not stopMade or not combatStop then combatStop = CreateFrame("Button", "WCWindowCombatStop", frame) end
-	combatStop:SetSize(1, 1)
-	combatStop:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT")
-	combatStop:EnableMouse(false)
-	WC.MarkFocusable(combatStop)
-	WC.HoldCursor(combatStop)
-	local combatAnchor = CreateFrame("Frame", nil, frame)
-	combatAnchor:SetSize(1, 1)
-	combatAnchor:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT")
-	combatAnchor:EnableMouse(false)
-	WC.MarkIgnored(combatAnchor)
-	WC.SetCursorAnchor(combatStop, 0, combatAnchor)
-	frame.combatStop = combatStop
-	frame.combatAnchor = combatAnchor
+	-- Single permanent protected 1x1 focus stop for the entire Companion window across every
+	-- tab (Chat, Panel, Compendium, Errands, Counter, Settings). Anchored once at build time to
+	-- an unprotected marker frame so every tab moves the cursor anchor freely in combat too.
+	local stopMade, windowStop = pcall(CreateFrame, "Button", "WCWindowStop", frame, "SecureFrameTemplate")
+	if not stopMade or not windowStop then windowStop = CreateFrame("Button", "WCWindowStop", frame) end
+	windowStop:SetSize(1, 1)
+	windowStop:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT")
+	windowStop:EnableMouse(false)
+	WC.MarkFocusable(windowStop)
+	WC.HoldCursor(windowStop)
+	local cursorAnchor = CreateFrame("Frame", nil, frame)
+	cursorAnchor:SetSize(1, 1)
+	cursorAnchor:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT")
+	cursorAnchor:EnableMouse(false)
+	WC.MarkIgnored(cursorAnchor)
+	WC.SetCursorAnchor(windowStop, 0, cursorAnchor)
+	frame.windowStop = windowStop
+	frame.cursorAnchor = cursorAnchor
 
 	if frame.CloseButton then
 		local close = frame.CloseButton
 		close:SetSize(CLOSE, CLOSE)
 		close:ClearAllPoints()
 		close:SetPoint("TOPRIGHT", -(RIM + CLOSE_PAD), -(RIM + BAND - CLOSE) / 2)
-		close:SetNormalTexture(ART:format("Close", "Normal"))
-		close:SetPushedTexture(ART:format("Close", "Pushed"))
-		close:SetDisabledTexture(ART:format("Close", "Disabled"))
-		close:SetHighlightTexture(ART:format("Close", "Highlight"), "ADD")
-		close:SetScript("OnClick", function() WC.HidePanel(frame) end)
-		hooksecurefunc(close, "Hide", function(self) if not InCombatLockdown() then self:Show() end end)
-		-- Secure combat mouse close overlay over CloseButton: Blizzard's "visibility" state driver
-		-- automatically shows/hides it in [combat] so mouse clicks on X close securely in combat.
+		close:EnableMouse(false)
+		close:SetAlpha(0)
+		WC.MarkIgnored(close)
+		-- Single always-shown secure close button: hides the window cleanly both out of combat
+		-- (WC.HidePanel already calls plain frame:Hide()) and during combat lockdown, without
+		-- a [combat] visibility driver or a CloseButton Hide-hook workaround.
 		WC.AfterCombat(function()
-			local cMade, mouseClose = pcall(WC.ChildFrame, "Button", frame, true, "WCWindowMouseClose",
-				"SecureHandlerClickTemplate, SecureHandlerStateTemplate")
-			if cMade and mouseClose then
+			local mouseClose = _G.WCWindowMouseClose
+			if not mouseClose then
+				local cMade, made = pcall(WC.ChildFrame, "Button", frame, true, "WCWindowMouseClose",
+					"SecureHandlerClickTemplate")
+				if cMade then mouseClose = made end
+			end
+			if mouseClose then
+				mouseClose:SetParent(frame)
 				mouseClose:SetSize(CLOSE, CLOSE)
 				mouseClose:ClearAllPoints()
 				mouseClose:SetPoint("TOPRIGHT", -(RIM + CLOSE_PAD), -(RIM + BAND - CLOSE) / 2)
@@ -1139,7 +1131,7 @@ local function buildLog()
 				mouseClose:SetPushedTexture(ART:format("Close", "Pushed"))
 				mouseClose:SetHighlightTexture(ART:format("Close", "Highlight"), "ADD")
 				mouseClose:SetAttribute("_onclick", [[ self:GetParent():Hide() ]])
-				RegisterStateDriver(mouseClose, "visibility", "[combat] show; hide")
+				mouseClose:Show()
 				WC.MarkIgnored(mouseClose)
 				frame.mouseClose = mouseClose
 			end
@@ -1196,7 +1188,13 @@ local function buildLog()
 	-- frames focusable by the gamepad cursor, so the window is reachable on a
 	-- controller instead of needing a mouse.
 	frame.opening = 0
-	frame:HookScript("OnShow", function() frame.opening = frame.opening + 1 end)
+	frame:HookScript("OnShow", function()
+		frame.opening = frame.opening + 1
+		local p = frame.pages and frame.pages[frame.currentTab or 1]
+		if p and p.pad and p.pad.isSettings and not WC.Mouse() then
+			WC.SettingsPage.PadFocus(p.host)
+		end
+	end)
 	WC.MarkFocusable(frame)
 	-- A real UI panel, so the controller's focus-cycle button reaches it like any
 	-- of the game's own windows: that cycle walks the panels FrameControlsManager

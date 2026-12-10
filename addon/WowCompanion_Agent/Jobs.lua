@@ -454,25 +454,18 @@ local function sendable()
 	local job = newest("queued")
 	if job and not job.sending and model:Running(job.slot) then return job end
 end
-local cancelKey = _G.WCJobsCancelKey or CreateFrame("Button", "WCJobsCancelKey", UIParent)
-cancelKey:RegisterForClicks("AnyDown")
-cancelKey:SetScript("OnClick", function()
-	local w = WC.Companion.window()
-	if w and (w.currentTab or 1) == 1 and WC.IsFocused(w) and not WC.Mouse()
-		and not WC.InCombat() and not WC.ConvMenu.Open() and not (WC.Panel and WC.Panel.Entered()) then cancel(newest()) end
-end)
 function WC.Jobs.CancelNewest() cancel(newest()) end
+function WC.Jobs.CancelLabel() return newest() and "Cancel" or nil end
 function WC.Jobs.Sendable() return sendable() ~= nil end
 function WC.Jobs.SendNow()
 	local job = sendable()
 	if job then sendNow(job) end
 end
 local keyOwner = _G.WCJobsKeys or CreateFrame("Frame", "WCJobsKeys", UIParent)
-local bound = nil
 local elapsed = 0
 local lastTab, lastKeys
-local keysUpdate
-local keysTimed = WC.Perf.Wrap("Jobs keys", function() keysUpdate() end)
+local legendUpdate
+local legendTimed = WC.Perf.Wrap("Jobs keys", function() legendUpdate() end)
 -- the legend's one order, whatever page gives the keys: cross, circle, square, triangle, the
 -- sticks, the d-pad
 local LEGEND_ORDER = { PAD1 = 1, PAD2 = 2, PAD3 = 3, PAD4 = 4, PADLSTICK = 5, PADRSTICK = 6,
@@ -486,19 +479,11 @@ local function inOrder(parts)
 	end)
 	return parts
 end
--- Chat owns cross (into the panel, named by its title), Cancel and More while it has focus.
-local function chatParts(cross, cancel, menu)
-	local parts = {}
-	if cross then parts[#parts + 1] = { "PAD1", cross } end
-	if cancel then parts[#parts + 1] = { "PAD3", "Cancel" } end
-	if menu then parts[#parts + 1] = { "PAD4", "More" } end
-	return parts
-end
 keyOwner:SetScript("OnUpdate", function(_, dt)
 	elapsed = elapsed + dt
 	-- a tab change, or the page's keys reading differently (a row moved onto, a place entered),
 	-- redraws at once; otherwise five times a second
-	local frame = WC.Companion.window()
+	local frame = WC.Companion.built and WC.Companion.built() or WC.Companion.window()
 	local tab = frame and WC.PanelShown(frame) and frame.currentTab or 0
 	local keys = ""
 	if tab ~= 0 then
@@ -509,109 +494,43 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 	if elapsed < 0.2 and tab == lastTab and keys == lastKeys then return end
 	lastTab, lastKeys = tab, keys
 	elapsed = 0
-	if WC.InCombat() then
-		-- Close drawer if controller focus left the window (matches out-of-combat behavior),
-		-- and render the active combat-capable tab's real prompts without touching override bindings
-		-- (focusBinder owns combat bindings). Circle is always Back in combat; Minus closes.
-		local anyTab = frame and (WC.Mouse() and frame:IsShown() or WC.IsFocused(frame)) or false
-		if WC.ConvMenu and WC.ConvMenu.Open() and not anyTab then WC.ConvMenu.Close() end
-		local legend = frame and tab ~= 0 and frame.jobsLegend
-		if legend then
-			local parts = {}
-			if not WC.Mouse() and WC.IsFocused(frame) and not (WC.ConvMenu and WC.ConvMenu.Open()) then
-				local panelEntered = WC.Panel and WC.Panel.Entered()
-				local panelOpen = WC.Panel and WC.Panel.IsOpen()
-				if tab == 1 and not panelEntered then
-					local crossWord = panelOpen and WC.Panel.Title() or nil
-					parts = chatParts(crossWord, newest(), true)
-				end
-				for _, prompt in ipairs(WC.Window.KeyPrompts(frame)) do parts[#parts + 1] = prompt end
-				parts = inOrder(parts)
-			end
-			local meters = frame.usageMeters
-			local taken = meters and meters:IsShown() and (meters:GetWidth() + 4) or 0
-			local room = frame:GetWidth() - 37 - (WC.Style.HEAD_PAD + 6) - taken
-			legend.foot:SetWidth(math.max(1, legend.legend:Set(parts, room)))
-			legend.foot:SetShown(#parts > 0)
-		end
-		return
-	end
-	keysTimed()
+	legendTimed()
 end)
-keysUpdate = function()
-	local window = WC.Companion.window()
+legendUpdate = function()
+	local window = WC.Companion.built and WC.Companion.built() or WC.Companion.window()
+	if not window then return end
 	local mouse = WC.Mouse()
-	local anyTab = window and (mouse and window:IsShown() or WC.IsFocused(window)) or false
-	local panelEntered = WC.Panel and WC.Panel.Entered()
-	local panelOpen = WC.Panel and WC.Panel.IsOpen()
-	local focused = anyTab and (window.currentTab or 1) == 1 and not panelEntered
-	local crossWord = focused and panelOpen and WC.Panel.Title() or nil
-	-- the window's menu (ConvMenu.lua): open, it has the pad
+	local anyTab = mouse and window:IsShown() or WC.IsFocused(window)
 	local menuOpen = WC.ConvMenu and WC.ConvMenu.Open()
-	-- the menu lives only while the window has the pad (with the mouse, while it
-	-- is open): focus gone (the chat box, another window) closes it, as any menu
-	-- closes when it is left; left open, the focus coming back took the d-pad and
-	-- the menu was dead
 	if menuOpen and not anyTab then
 		WC.ConvMenu.Close()
 		menuOpen = false
 	end
-	-- the legend: what square and triangle do right now, shown only while
-	-- they work
-	if window then
-		-- the one legend, every page's keys (WC.Style.Legend) in the panel's bottom strip,
-		-- at the window's right, where Blizzard's panels keep their buttons, centred in the
-		-- strip between the wells and the rim (Window.lua), clear of the size grip
-		if not window.jobsLegend then
-			local foot = WC.ChildFrame("Frame", window)
-			foot:SetHeight(WC.Style.LEGEND.box)
-			foot:SetPoint("RIGHT", window, "BOTTOMRIGHT", -37, WC.Window.FOOT_MID)
-			window.jobsLegend = { foot = foot, legend = WC.Style.Legend(foot, 0, 0) }
-		end
-		local parts = chatParts(not menuOpen and crossWord, focused and not menuOpen and newest(), focused and not menuOpen)
-		-- a settings row under the cursor, on any tab (WC.RowStop binds the keys)
-		local adjust = WC.RowPrompt(window)
-		if adjust then parts[#parts + 1] = adjust end
-		if anyTab and not menuOpen then
-			for _, prompt in ipairs(WC.Window.KeyPrompts(window)) do parts[#parts + 1] = prompt end
-		end
+	if not window.jobsLegend then
+		local foot = WC.ChildFrame("Frame", window, true)
+		foot:SetHeight(WC.Style.LEGEND.box)
+		foot:SetPoint("RIGHT", window, "BOTTOMRIGHT", -37, WC.Window.FOOT_MID)
+		WC.MarkIgnored(foot)
+		window.jobsLegend = { foot = foot, legend = WC.Style.Legend(foot, 0, 0) }
+	end
+	local parts = {}
+	if not mouse and anyTab and not menuOpen then
+		for _, prompt in ipairs(WC.Window.KeyPrompts(window)) do parts[#parts + 1] = prompt end
 		parts = inOrder(parts)
-		if mouse then parts = {} end
-		local legend = window.jobsLegend
-		local meters = window.usageMeters
-		local taken = meters and meters:IsShown() and (meters:GetWidth() + 4) or 0
-		local room = window:GetWidth() - 37 - (WC.Style.HEAD_PAD + 6) - taken
-		legend.foot:SetWidth(math.max(1, legend.legend:Set(parts, room)))
-		legend.foot:SetShown(#parts > 0)
 	end
-	-- what is bound follows what the legend shows; rebound only on a change
-	local chat = focused and not mouse and not menuOpen
-	local cancel = chat and newest()
-	local want = chat and ("chat" .. (cancel and "cancel" or ""))
-	if want ~= bound then
-		if chat then
-			local map = { PAD4 = WC.ConvMenu.BUTTON }
-			if cancel then map.PAD3 = "WCJobsCancelKey" end
-			WC.Keys("jobs", map)
-		else
-			WC.Keys("jobs", nil)
-		end
-		bound = want
-	end
+	local legend = window.jobsLegend
+	local meters = window.usageMeters
+	local taken = meters and meters:IsShown() and (meters:GetWidth() + 4) or 0
+	local room = window:GetWidth() - 37 - (WC.Style.HEAD_PAD + 6) - taken
+	legend.foot:SetWidth(math.max(1, legend.legend:Set(parts, room)))
+	legend.foot:SetShown(#parts > 0)
 end
--- Release out-of-combat Chat bindings at combat Activating (before lockdown); focusBinder takes over.
-WC.Module("JobsKeys"):On("COMBAT_CHANGED", function(inCombat)
-	if inCombat then
-		WC.Keys("jobs", nil)
-		bound = nil
-	end
-	lastKeys = nil
-end)
+WC.Module("JobsKeys"):On("COMBAT_CHANGED", function() lastKeys = nil end)
 
--- a press being held on a tool page (ToolPage.lua's hold button: the bus's LEGEND_HOLD, its seconds;
+-- a press being held on a tool page or panel (the bus's LEGEND_HOLD, its seconds;
 -- nil at the release): the legend's press-and-hold ring fills meanwhile (Style.Legend's Hold)
 WC.Module("LegendHold"):On("LEGEND_HOLD", function(seconds)
-	local frame = WC.Companion.window()
+	local frame = WC.Companion.built and WC.Companion.built() or WC.Companion.window()
 	local legend = frame and frame.jobsLegend
 	if legend then legend.legend:Hold(seconds) end
 end)

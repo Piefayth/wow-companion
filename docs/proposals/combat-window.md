@@ -1,6 +1,6 @@
 # Combat Companion Window: Single-Owner Architecture
 
-Proposal, 2026-12-10 (Rev 2, revised for `report-combat-design.md` Findings 1–8). Design only — full rewrite is **gated on Check 0** (the minimal live probe in `tools/combat_probe.py`) before changing addon code.
+Proposal, 2026-12-10 (Rev 3 — Check 0 measured live; **Option A** selected and built on `review/combat-window`).
 
 ## 1. Why four review rounds kept finding new transition races
 
@@ -29,10 +29,10 @@ Every mechanism below is measured in this build (Forever 1.60.1 / `camelot`) unl
   - On focus leave (Focus button, L2/R2, world click, popup suspend, `w:Hide()`), `SmartNavigation:SelectButton(nil)` calls `WCWindowStop:FocusExit()` (`OnLeave`), AND `FrameControlsManager:EndFocus()` hides `w.FrameGlow`.
   - On **Controller -> Mouse (`UninitializeGamepad`)**, `FrameControlsManager:UninitializeGamepad()` calls `ResetVars()` **without** `EndFocus()` (leaving `w.FrameGlow` shown!), whereas `SmartNavigation:UninitializeGamepad()` calls `self:HideCursor()` -> `self:SelectButton(nil)` -> `WCWindowStop:FocusExit()` (`OnLeave`).
   - On **Alt-Z (`UIParent:Hide()`)**, `SmartNavigation:OnHide()` calls `self:SetActiveFrame(nil)` -> `SelectButton(nil)` -> `WCWindowStop:FocusExit()` (`OnLeave`).
-- **Unmeasured hinge gated on Check 0 (Finding 1):**
-  - **Option A (`WCWindowState` child of `w.FrameGlow`):** Parenting a `SecureHandlerShowHideTemplate` child to `w.FrameGlow` makes `w.FrameGlow` and its anchor target `w.NineSlice` (`FocusEffects.lua:49-50`, `docs/taint-model.md:77`) protected. Whether `FrameControlsManager`'s `StartFocus`/`EndFocus` can legally `Show()`/`Hide()` a *protected* `w.FrameGlow` in combat after `Style.NoPortrait` runs `FrameGlow:OnLoad()` is unmeasured. In addition, `FrameGlow` stays shown across `UninitializeGamepad()`.
-  - **Option B (`WCWindowStop` `OnEnter`/`OnLeave` wrap — `TapTrial` mechanism):** Wraps `OnEnter`/`OnLeave` on the sole `1x1` `SecureFrameTemplate` stop `WCWindowStop` (child of `w`), leaving `w.FrameGlow` and `w.NineSlice` 100% unprotected AND clearing all 11 bindings synchronously on `SmartNavigation:UninitializeGamepad()` and `SmartNavigation:OnHide()`. Unmeasured question: whether `FocusEnter()`/`FocusExit()` fires `OnEnter`/`OnLeave` with `EnableMouse(false)` (or requires `EnableMouse(true)` + `SetHitRectInsets(1, 1, 1, 1)` to stay unreachable by the mouse pointer).
-  - **Gate rule:** Run Check 0 (`tools/combat_probe.py`, Section 6) live in Forever 1.60.1 **before** the full rewrite. Prefer **Option B** if Probe 1B passes cleanly (zero `FrameGlow`/`NineSlice` protection + solves Finding 2 by construction); fall back to **Option A** only if Probe 1B fails and Probe 1A passes cleanly; stop and re-derive if both fail.
+- **Check 0 live measurement (2026-12-10, Forever 1.60.1 — Option A selected):**
+  - **Part A (`WCWindowState` child of `WowCompanionLog.FrameGlow`) — PASSED:** 0 new blocked actions (`blockedDelta=0`); `FrameGlow` and `NineSlice` became protected (`glowProt=true(false)`, `nineProt=true(false)`) while `issecurevariable(w, "FrameGlow")` and `issecurevariable(w, "isFocused")` stayed `true(nil)`; `StartFocus`/`EndFocus` showed/hid `FrameGlow` 14/14 times in combat across focus toggle, L2/R2, world click, Alt-Z, and Minus close; Square hit the probe key 8/8 times in combat and returned to the player's binding on close; taint audit added only `SmartNavigation.hookedButtons`. Alt-Z produced rapid hide/show flicker while toggled, recovering cleanly when UI returned (our `OnHide`/`OnShow` handlers distinguish ancestor `UIParent:Hide()` from real close so Alt-Z never clobbers `w.cursorAnchor` or active tab).
+  - **Part B (`WCProbeStop` `OnEnter`/`OnLeave`) — FAILED out of combat:** `EnableMouse(false)` and `EnableMouse(true)` + `SetHitRectInsets(1,1,1,1)` both left `enters=0` (and caused `cur=nil` after focus leave).
+  - **Decision:** Built **Option A (`WCWindowState` child of `w.FrameGlow` + secure `w` `OnHide`)**, removed temporary `tools/combat_probe.py`, handled Alt-Z hide/show idempotently, and kept Step (f) (Controller -> Mouse -> Controller mid-fight) in post-build Live Check 1.
 - **`SecureActionButtonTemplate` with `useOnKeyDown = false` (`docs/game-code-rules.md:42-56`):** Registered for `"AnyDown", "AnyUp"` with `type = "macro"`. Out of combat, `PreClick(down == false)` writes `macrotext` only when released from an armed press, and `PostClick` clears `macrotext = nil` synchronously within the same click.
 - **`ADDON_RESTRICTION_STATE_CHANGED (Combat, Activating)` (`docs/game-code-rules.md:83-85`):** Fires before combat lockdown is enforced; `PLAYER_REGEN_DISABLED` may arrive already locked; `PLAYER_REGEN_ENABLED` ends lockdown; `Combat, Inactive` lifts the Combat restriction.
 - **Parentless post-build frames (`docs/game-code-rules.md:152-158`, `docs/history.md:945-957`):** `WC.ChildFrame` creates frames with `parent = nil`, then calls `SetParent`, avoiding `SmartNavigation`'s `CreateFrame` hook (`UpdateParent`).
@@ -80,12 +80,13 @@ Whenever the window holds controller focus, `w` binds the exact same 11 fixed ke
 - **Chat's Square & Triangle unified in `chat.pad` (Finding 5):** Move Chat's `PAD3` (`WCJobsCancelKey` -> `pad.square` / `pad.squareLabel` via `WC.Jobs.Cancel()` / `CancelLabel()`) and `PAD4` (`pad.menu`) directly into `chat.pad`, deleting `Jobs.lua`'s `WC.Keys("jobs", ...)` layer and collapsing `Jobs.lua`'s combat vs free-play legend branches into one combat-agnostic updater.
 - **Out-of-combat binding-stack re-assertion (`docs/taint-model.md:76`):** While `not InCombatLockdown()` and `FOCUSED` and `not WC.Mouse()` and `not captureActive()`, if `GetBindingAction(key, true)` drifts from `w`'s 11 keys, `w` re-applies the exact same 11 keys via `SetOverrideBindingClick(w, true, ...)`. No second owner is created.
 
-### 3.2 Single secure focus-binding state machine (hinge selected by Check 0)
+### 3.2 Single secure focus-binding state machine (`WCWindowState` on `w.FrameGlow` — Option A)
 
 All binding acquisition and release is owned by our own protected window `w` — **zero Blizzard frames used as parent or signal**:
 
-- **Preferred hinge (Option B, pending Check 0 Probe 1B):** `SecureHandlerWrapScript` on the sole `1x1` `SecureFrameTemplate` stop `WCWindowStop` (`OnEnter` installs all 11 bindings on `w`; `OnLeave` calls `w:ClearBindings()`) plus `SecureHandlerWrapScript(w, "OnHide", w, [[ self:ClearBindings() ]])`. Leaves `w.FrameGlow` and `w.NineSlice` 100% unprotected, and clears all 11 bindings synchronously on `SmartNavigation:UninitializeGamepad()` (Controller -> Mouse) and `SmartNavigation:OnHide()` (Alt-Z).
-- **Fallback hinge (Option A, only if Probe 1B fails and Probe 1A passes):** `WCWindowState` (`SecureHandlerShowHideTemplate`, child of `w.FrameGlow`, frame ref `"owner"` = `w`) whose `_onshow` installs all 11 bindings and `_onhide` calls `owner:ClearBindings()`, plus `SecureHandlerWrapScript(w, "OnHide", w, [[ self:ClearBindings() ]])`.
+- **`WCWindowState`**: `SecureHandlerShowHideTemplate` child of `w.FrameGlow` with frame ref `"owner" = w`. `_onshow` clears and installs all 11 bindings on `w`; `_onhide` calls `owner:ClearBindings()`.
+- **Secure `w` `OnHide` wrap**: `SecureHandlerWrapScript(w, "OnHide", w, [[ self:ClearBindings() ]])` clears all 11 bindings synchronously on window close or `UIParent:Hide()`.
+- **Alt-Z (`UIParent:Hide()`/`Show()`) flicker safety**: `WCWindowState._onhide`/`_onshow` and `onFocusLost` are fully idempotent across rapid hide/show bursts; `ToolPage`, `BookTab`, and `SettingsPage` `OnHide` handlers preserve `w.cursorAnchor` when `p:IsShown()` is still `true` (ancestor `UIParent` hidden rather than tab switched/closed), and `w:OnShow` restores Settings pad focus if Settings is active.
 
 State table:
 

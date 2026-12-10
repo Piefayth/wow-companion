@@ -71,6 +71,7 @@ local function stopCapture()
 	capture:EnableMouse(false)
 	capture:SetScript("OnUpdate", nil)
 	K.pressed, K.holding, K.isDown = {}, 0, {}
+	WC.Send("BIND_CAPTURE", false)
 end
 local function cancelBind()
 	if not K.bindKey then return end
@@ -112,6 +113,7 @@ local function startBind(key)
 		if GetTime() - started > BIND_SECONDS then cancelBind() end
 	end)
 	capture:Show()
+	WC.Send("BIND_CAPTURE", true)
 	refresh()
 end
 -- a press refused here: the row says why and waits for another, the companion

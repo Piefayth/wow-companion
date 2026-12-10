@@ -939,24 +939,12 @@ local function rowOf(i) return UI.painted[i] end
 -- shows: a page drawn again, or a row patched for a record, sets only what changed)
 UI.DIM = { 0.55, 0.53, 0.5 }
 UI.UNSEEN = { 0.76, 0.73, 0.66 }
--- Controller cross uses this bound action. Mouse users click a secure control on the named row.
+-- Controller cross macros run through WCWinCross (pad.crossDown/crossUp); mouse clicks use the row surface.
 local function padMacro()
-	if InCombatLockdown() or WC.Mouse() or not WC.IsFocused(bs.page) then return end
+	if WC.InCombat() or InCombatLockdown() or WC.Mouse() or not WC.IsFocused(bs.page) then return end
 	local it = nav:Top().place.kind ~= "map" and UI.items[UI.stops[UI.padStop()] or 0]
 	return it and it.secure or nil
 end
-WC.AfterCombat(function()
-	UI.press = CreateFrame("Button", "WCBookPress", UIParent, "SecureActionButtonTemplate")
-	UI.press:RegisterForClicks("AnyDown")
-	UI.press:SetAttribute("type", "macro")
-	UI.press:Hide()
-	UI.press:SetScript("PreClick", function(self)
-		if not InCombatLockdown() then self:SetAttribute("macrotext", padMacro()) end
-	end)
-	UI.press:SetScript("PostClick", function(self)
-		if not InCombatLockdown() then self:SetAttribute("macrotext", nil) end
-	end)
-end)
 function UI.combatOff(it)
 	if not (it and WC.InCombat()) then return nil end
 	if it.box then return "Fight" end
@@ -3226,9 +3214,26 @@ do
 
 		move = function(dx, dy) UI.move(dx, dy) end,
 		menu = UI.padMenu,
-		cross = function() UI.cross() end,
-		-- a row that is the player's press (it.secure): cross clicks the page's secure button
-		crossButton = function() return UI.press and padMacro() and "WCBookPress" end,
+		crossDown = function()
+			UI.armedMacro = nil
+			local cur = nav:Top().place.kind ~= "map" and UI.items[UI.stops[UI.padStop()] or 0]
+			if cur and UI.combatOff(cur) then return nil end
+			local macro = padMacro()
+			if macro then
+				UI.armedMacro = macro
+				return "armed"
+			end
+			UI.cross()
+			return "plain"
+		end,
+		crossUp = function()
+			local macro = UI.armedMacro
+			UI.armedMacro = nil
+			if not macro or WC.InCombat() or InCombatLockdown() then return nil end
+			if padMacro() ~= macro then return nil end
+			return { macro = macro }
+		end,
+		cancelHold = function() UI.armedMacro = nil end,
 		square = GD.toggle,
 		squareLabel = function()
 			if not WC.Mouse() then return GD.label() end
@@ -3341,7 +3346,8 @@ do
 		if moved then UI.retext(map, x, y) end
 	end))
 	p:HookScript("OnHide", function()
-		if p.host and p.host.clearAnchor then p.host.clearAnchor() end
+		UI.armedMacro = nil
+		if not p:IsShown() and p.host and p.host.clearAnchor then p.host.clearAnchor() end
 		MK.visit = nil
 		UI.hoverAt = nil
 		UI.rowTip(nil)

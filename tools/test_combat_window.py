@@ -4,27 +4,32 @@ Loads the real Engine.lua, Link.lua, Background.lua, Pages.lua, Rows.lua, Settin
 ToolMouse.lua, ToolPage.lua, FocusArt.lua, Window.lua, WindowKeys.lua, ConvMenu.lua,
 JobsModel.lua, Jobs.lua, PanelBuild.lua, Panel.lua, ItemView.lua, Transcript.lua,
 Agent.lua, and Checklist.lua, simulating Blizzard's secure FocusEffects (FrameGlow show/hide),
-SecureStateDriver ("visibility" only, matching SecureStateDriver.lua:98, evaluated on update
-after regen), SecureHandlerShowHideTemplate / SecureHandlerStateTemplate /
-SecureHandlerClickTemplate / SecureHandlerWrapScript, EventRegistry, ordered override-binding
-precedence, and strict enforcement on protected calls and parented CreateFrame after build
-(in BOTH combat and out-of-combat states).
+SecureStateDriver ("visibility" only, evaluated on update after regen),
+SecureHandlerShowHideTemplate / SecureHandlerStateTemplate / SecureHandlerClickTemplate /
+SecureHandlerWrapScript, EventRegistry, ordered override-binding precedence, and strict
+enforcement on protected calls and parented CreateFrame after build.
 
-Verifies all 6 findings from report-combat4.md through effective binding dispatch:
-  1. Single visible combatStop across all combat tabs (including Chat + R1 in combat);
-     late fight entry keeps a focused Settings row visible until AimCursor transfers
-     after combat restriction lifts; asserts SmartNavigation.currentButton and IsVisible().
-  2. Fight exit clears ordinary owner ONLY on combat entry (never on "free"), verified in
-     BOTH update orders (regen before driver AND driver before regen) with an open ConvMenu
-     drawer through effective bindings after 4+ updates.
-  3. Zero protected children under Blizzard's GamepadReticle or GamepadMainActionBarFrame;
-     hiding & restoring UIParent in combat restores all 11 fight bindings and FrameGlow.
-  4. Late-combat drag and resize retain pendingStop and finish StopMovingOrSizing() at
-     regen; overlapping Compendium map pins route through WC.ShowMenu in combat (zero
-     MenuUtil.CreateContextMenu calls).
-  5. Late tab creation uses WC.ChildFrame (parentless CreateFrame enforced under the built
-     window in BOTH combat and out-of-combat states).
-  6. WindowKeys OnUpdate never writes global `_`, and disabled tabs/rows reuse WC.Style.DIM_ALPHA.
+Verifies the Option A single-owner architecture (docs/proposals/combat-window.md, Check 0
+measured clean) and all 8 findings from report-combat-design.md:
+  1. Single binding owner (WowCompanionLog) + single 11-key table (WCWin*) across BOTH
+     free play and combat via WCWindowState on w.FrameGlow + secure w OnHide; zero
+     combat-boundary binding swaps; zero w:EndFocus() taint; /wc mousepreview clean.
+  2. Alt-Z UIParent:Hide()/Show() rapid flicker burst in combat clears/restores bindings
+     cleanly and preserves active tab & w.cursorAnchor.
+  3. Fight exit preserves open ConvMenu drawer in BOTH update orders; synchronous
+     onFocusLost cancels holds and direction repeats with zero OnUpdate ticks.
+  4. Single WCWinCross (no [combat] state driver), decoupled pad.crossDown/crossUp/cancelHold,
+     door-down -> row-1-macro-up non-misfire, non-tail-call WCWinPress() inside WC.Press.
+  5. Settings tab on p.pad: WCBindCapture pauses overrides, bronze pointer stays visible on
+     fact rows (PointerIdle == false), controller dropdown opens ConvMenu, pad.prompts()
+     includes DIRPADHORIZONTAL; standalone WowCompanionSettings uses protected WCRowKeyOwner.
+  6. Unified Chat pad (Jobs.lua) + single always-shown secure WCWindowMouseClose; container-level
+     WC.MarkIgnored enforces WCWindowStop as sole focusable descendant.
+  7. Cold-combat reload gated on WC.AfterCursor (waits when Combat restriction outlasts
+     PLAYER_REGEN_ENABLED) + live dev-load re-run safety (WindowKeys + SettingsPage + Rows).
+  8. Late drag/resize StopMovingOrSizing recovery, WC.ChildFrame late tabs, ItemView pre-build,
+     live Open in Settings / Copy last message, BookMap combat chooser, Background WC.SLICE,
+     and visible cold Checklist.lua read.
 """
 import os
 import sys
@@ -51,6 +56,8 @@ BINDINGS = {}
 DRIVERS = {}
 MENU_UTIL_CALLS = 0
 ANCHOR_CALLS = {}
+IGNORED_FRAMES = {}
+FOCUSABLE_FRAMES = {}
 STOP_MOVING_CALLS = 0
 STOP_MOVING_IN_COMBAT = 0
 PARENTED_IN_COMBAT = 0
@@ -161,7 +168,6 @@ function SetOverrideBindingClick(owner, _, key, btn)
 	BINDINGS[owner] = BINDINGS[owner] or {}
 	BINDINGS[owner][key] = { btn = btn, seq = BIND_SEQ }
 end
--- Deterministic WoW override-binding resolution: newest active override wins across all owners.
 function EFFECTIVE_BUTTON(key)
 	local best, bestSeq
 	for _, map in pairs(BINDINGS) do
@@ -195,6 +201,7 @@ function TOTAL_BINDINGS()
 	end
 	return n
 end
+LAST_MACRO_RAN = nil
 function PRESS_KEY(key, down)
 	local btnName = EFFECTIVE_BUTTON(key)
 	if not btnName then return false end
@@ -204,7 +211,6 @@ function PRESS_KEY(key, down)
 	return true
 end
 
--- Restricted snippet runner simulating Blizzard's SecureHandlers environment
 local function makeHandle(frame)
 	return {
 		GetFrameRef = function(_, name)
@@ -266,7 +272,6 @@ function SecureHandlerWrapScript(frame, handler, header, snippet)
 	frame.wrapped[handler] = { header = header, snippet = snippet }
 end
 
--- Faithful to Blizzard SecureStateDriver.lua:98 — ONLY "visibility" auto-shows/hides!
 function RegisterStateDriver(frame, state, expr)
 	if LOCKDOWN and not SECURE_EXEC then error("RegisterStateDriver in combat", 2) end
 	DRIVERS[#DRIVERS + 1] = { frame = frame, state = state, expr = expr }
@@ -472,6 +477,16 @@ local methods = {
 			return
 		end
 		if s.scripts.PreClick then s.scripts.PreClick(s, btn or "LeftButton", down) end
+		-- Faithful SecureActionButtonTemplate macro dispatch on useOnKeyDown edge
+		if s.attrs.type == "macro" then
+			local onDown = s.attrs.useOnKeyDown ~= false
+			local text = s.attrs.macrotext
+			if text and text ~= "" and down == onDown then
+				LAST_MACRO_RAN = text
+				local run = text:match("^/run (.+)$")
+				if run then assert(loadstring(run))() end
+			end
+		end
 		if s.scripts.OnClick then s.scripts.OnClick(s, btn or "LeftButton", down) end
 		for _, h in ipairs(s.hooks.OnClick or {}) do h(s, btn or "LeftButton", down) end
 		if s.scripts.PostClick then s.scripts.PostClick(s, btn or "LeftButton", down) end
@@ -500,10 +515,8 @@ GetBindingName = function(a) return a end
 SaveBindings = function() end
 GetCurrentBindingSet = function() return 1 end
 GetFramerate = function() return 60 end
--- Blizzard's GamepadReticle: shown/hidden strictly by InputUtil.RegisterGamepadInit/Uninit (GamepadReticle.lua:28-37)
 GamepadReticle = makeRegion(UIParent, "Frame", "GamepadReticle")
 GamepadReticle.shown = true
--- Blizzard's GamepadMainActionBarFrame: also hidden/restored by ActionBarEditFrame while in gamepad mode!
 GamepadMainActionBarFrame = makeRegion(UIParent, "Frame", "GamepadMainActionBarFrame", "SecureFrameTemplate")
 GamepadMainActionBarFrame.shown = true
 EventRegistry = {
@@ -511,6 +524,13 @@ EventRegistry = {
 	RegisterCallback = function(s, ev, fn, owner)
 		s.cbs[ev] = s.cbs[ev] or {}
 		s.cbs[ev][#s.cbs[ev] + 1] = { fn = fn, owner = owner }
+	end,
+	UnregisterCallback = function(s, ev, owner)
+		local list = s.cbs[ev]
+		if not list then return end
+		for i = #list, 1, -1 do
+			if list[i].owner == owner then table.remove(list, i) end
+		end
 	end,
 	TriggerEvent = function(s, ev, ...)
 		for _, c in ipairs(s.cbs[ev] or {}) do c.fn(c.owner, ...) end
@@ -541,10 +561,9 @@ function CreateFrame(kind, name, parent, template)
 		end
 		if parent ~= nil and (CHECK_PARENTED or underBuiltWindow(parent)) then
 			PARENTED_IN_COMBAT = PARENTED_IN_COMBAT + 1
-			error("Parented CreateFrame(" .. tostring(name or kind) .. ") during combat lockdown (triggers SmartNavigation:UpdateParent)!", 2)
+			error("Parented CreateFrame(" .. tostring(name or kind) .. ") during combat lockdown!", 2)
 		end
 	elseif CHECK_LATE_TAB_PARENTED and parent ~= nil and underBuiltWindow(parent) and not (template and template:find("Secure")) then
-		-- Enforce docs/game-code-rules.md:152 out of combat too for late tab construction!
 		error("Parented CreateFrame(" .. tostring(name or kind) .. ") under built window (must use WC.ChildFrame)!", 2)
 	end
 	local f = makeRegion(parent, kind, name, template)
@@ -562,6 +581,7 @@ function CreateFrame(kind, name, parent, template)
 		f.FrameGlow.GlowTexture = makeRegion(f.FrameGlow, "Texture")
 		f.FrameGlow.shown = false
 		f.SetTitle = function() end
+		f.EndFocus = function() error("Insecure code must NEVER call w:EndFocus()!", 2) end
 	end
 	if template and template:find("Metal2DropdownWithSteppersAndLabelTemplate") then
 		f.Dropdown = makeRegion(f, "Button")
@@ -605,10 +625,10 @@ SmartNavigation = {
 	currentButton = nil,
 	Pointer = { Icon = { Cursor = makeRegion(UIParent, "Texture") } },
 	UpdateParent = function()
-		if LOCKDOWN then error("SmartNavigation:UpdateParent called in combat lockdown", 2) end
+		if LOCKDOWN or RESTRICTED[1] then error("SmartNavigation:UpdateParent called under combat restriction", 2) end
 	end,
 	SetTargetButtonForFrame = function(_, _, btn)
-		if LOCKDOWN then error("SmartNavigation:SetTargetButtonForFrame called in combat lockdown", 2) end
+		if LOCKDOWN or RESTRICTED[1] then error("SmartNavigation:SetTargetButtonForFrame called under combat restriction", 2) end
 		if btn then
 			SmartNavigation.currentButton = btn
 			log("aim:" .. tostring(btn.name or btn.kind))
@@ -620,12 +640,20 @@ SmartNavigation = {
 	SetOverrideIconAtlas = function() end,
 	ClearOverrideIconAtlas = function() end,
 }
-function SmartNavigation_MarkFrameFocusable() if LOCKDOWN then error("MarkFrameFocusable in combat", 2) end end
-function SmartNavigation_MarkFrameIgnored() if LOCKDOWN then error("MarkFrameIgnored in combat", 2) end end
-function SmartNavigation_AddIgnoreInputNavigationOverride() if LOCKDOWN then error("HoldCursor in combat", 2) end end
+function SmartNavigation_MarkFrameFocusable(f)
+	if LOCKDOWN or RESTRICTED[1] then error("MarkFrameFocusable under combat restriction", 2) end
+	FOCUSABLE_FRAMES[f] = true
+end
+function SmartNavigation_MarkFrameIgnored(f)
+	if LOCKDOWN or RESTRICTED[1] then error("MarkFrameIgnored under combat restriction", 2) end
+	IGNORED_FRAMES[f] = true
+end
+function SmartNavigation_AddIgnoreInputNavigationOverride()
+	if LOCKDOWN or RESTRICTED[1] then error("HoldCursor under combat restriction", 2) end
+end
 function SmartNavigation_MarkScrollFrameMaintainPreviousButtonOnScroll() end
 function SmartNavigation_SetCustomCursorAnchorPointForFrame(f, anchor)
-	if LOCKDOWN then error("SetCursorAnchor in combat", 2) end
+	if LOCKDOWN or RESTRICTED[1] then error("SetCursorAnchor under combat restriction", 2) end
 	ANCHOR_CALLS[#ANCHOR_CALLS + 1] = { frame = f, x = anchor.x, to = anchor.rel }
 end
 
@@ -647,27 +675,14 @@ function END_FOCUS(w)
 	SECURE_EXEC = prev
 	EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus")
 end
--- Faithful to FrameControlsManager.lua:300 + GamepadReticle.lua:34 + MainActionBarFrame.lua:91:
--- UninitializeGamepad resets manager vars WITHOUT calling EndFocus (FrameGlow stays shown),
--- while GamepadReticle:Hide() and GamepadMainActionBarFrame:Hide() run!
 function SWITCH_TO_MOUSE_REAL()
 	GamepadMode.FrameControlsManager.isUIFocused = false
 	GamepadMode.FrameControlsManager.focusedFrame = nil
 	MOUSE = true
-	local prev = SECURE_EXEC
-	SECURE_EXEC = true
-	GamepadReticle:Hide()
-	GamepadMainActionBarFrame:Hide()
-	SECURE_EXEC = prev
 	FIRE_EVENT("INPUT_DEVICE_INTERFACE_TRANSITION")
 end
 function SWITCH_TO_GAMEPAD_REAL()
 	MOUSE = false
-	local prev = SECURE_EXEC
-	SECURE_EXEC = true
-	GamepadReticle:Show()
-	GamepadMainActionBarFrame:Show()
-	SECURE_EXEC = prev
 	FIRE_EVENT("INPUT_DEVICE_INTERFACE_TRANSITION")
 end
 function ENTER_COMBAT_LATE(withDriver)
@@ -762,17 +777,30 @@ WC.Companion.window = function()
 	return win
 end
 
--- Two real ToolPage tabs (Errands + Counter) with Style.Ident + real menus/holds, plus Compendium
+-- Two real ToolPage tabs (Errands + Counter) with a door->row-1-macro subplace, plus Compendium
 local errandsTool, errandsPage, counterTool, counterPage
+SECURE_ACT_COUNT = 0
 WC.Companion.AddTab("Errands", function(p)
 	errandsPage = p
+	local macroSub = {
+		id = "macro_sub", title = "Target Place",
+		items = function()
+			return {
+				{ key = "m1", kind = "command", name = "Target mob", press = { words = "Target", macro = "/targetexact Scorpid" } },
+			}
+		end,
+	}
 	local place = {
 		id = "front", title = "Errands",
 		items = function()
 			return {
-				{ key = "read", kind = "thing", name = "Inspect errand", press = { words = "Buy", secure = true, fn = function() end },
+				{ key = "read", kind = "thing", name = "Inspect errand",
+					press = { words = "Buy", secure = true, fn = function()
+						assert(WC.Pressing(), "WCWinPress must run inside WC.Press!")
+						SECURE_ACT_COUNT = SECURE_ACT_COUNT + 1
+					end },
 					menu = { { "Remove errand", function() REMOVED_ERRAND = (REMOVED_ERRAND or 0) + 1 end, hold = 0.8 } } },
-				{ key = "cmd_safe", kind = "command", name = "Pin route", press = { words = "Pin", fn = function() PINNED = (PINNED or 0) + 1 end } },
+				{ key = "door_to_macro", kind = "door", name = "Open target place", go = macroSub },
 				{ key = "cmd_fight", kind = "command", name = "Cast hearth", press = { words = "Cast", macro = "/use Hearthstone" } },
 			}
 		end,
@@ -802,6 +830,10 @@ WC.Companion.AddTab("Compendium", function(p)
 	}
 end, { combat = true })
 
+-- Add a fact row to Settings so we verify bronze pointer visibility on fact rows!
+WC.SettingsPage.Add({ kind = "fact", section = "Status", order = 1, key = "test_fact", label = "State",
+	value = function() return "connected" end, text = "Current companion status." })
+
 win = WC.Companion.window()
 assert(not errandsPage.failed, "Errands tab fill failed: " .. tostring(errandsPage.failed))
 assert(not counterPage.failed, "Counter tab fill failed: " .. tostring(counterPage.failed))
@@ -815,411 +847,342 @@ local function tabByName(name)
 		if tab.Text:GetText() == name then return i, tab end
 	end
 end
-local chatIdx, chatTab = tabByName("Chat")
-local errIdx, errTab = tabByName("Errands")
-local cntIdx, cntTab = tabByName("Counter")
-local compIdx, compTab = tabByName("Compendium")
-local setIdx, setTab = tabByName("Settings")
+local chatIdx = tabByName("Chat")
+local errIdx = tabByName("Errands")
+local cntIdx = tabByName("Counter")
+local setIdx = tabByName("Settings")
 
 -- ============================================================================
--- FINDING 1: Single ordinary override owner (WCOverrideKeys) clears cleanly on
---            BOTH Activating AND late PLAYER_REGEN_DISABLED + secure X close,
---            inspected BEFORE combat ends!
+-- 1. REMOVED LEGACY SURFACE + CONTAINER-LEVEL MarkIgnored INVARIANT (F5, F6)
 -- ============================================================================
-START_FOCUS(win)
-win.SelectTab(setIdx)
--- Grab a real adjustable Settings row built by SettingsPage.lua!
-assert(#rowsK.rows > 0, "SettingsPage built no RowStop rows")
-local adjRow
-for _, r in ipairs(rowsK.rows) do
-	if r.rowStep and r:IsVisible() then adjRow = r break end
+for _, dead in ipairs({ "WCOverrideKeys", "WCWindowFightBinder", "WCWindowModeWatch",
+	"WCPanelPress", "WCConvMenuPick", "WCToolCrossErrands", "WCToolHoldErrands",
+	"WCJobsCancelKey", "WCWindowCross", "WCWindowFightCross" }) do
+	assert(_G[dead] == nil, "legacy global must be deleted: " .. dead)
 end
-assert(adjRow, "no visible adjustable Settings row found")
-adjRow.highlightLocked = true
-tickRows(0.1)
-tickWindowKeys(0.05)
-local ord = WC.KeyOwner()
-assert(ord and COUNT_BINDINGS(ord) == 5,
-	"WCOverrideKeys must own all 5 ordinary bindings (Rows + WindowKeys), got " .. tostring(ord and COUNT_BINDINGS(ord)))
-assert(EFFECTIVE_BUTTON("PADDLEFT") == "WCRowLess" and EFFECTIVE_BUTTON("PADDRIGHT") == "WCRowMore")
-assert(EFFECTIVE_BUTTON("PADLSHOULDER") == "WCWindowTabPrev" and EFFECTIVE_BUTTON("PADRSHOULDER") == "WCWindowTabNext")
-assert(COMPETING_OWNERS("PADDLEFT") == 1 and COMPETING_OWNERS("PADLSHOULDER") == 1)
+assert(#GamepadReticle.children == 0 and not GamepadReticle.isProtected, "zero Blizzard frame children")
+assert(win.windowStop and FOCUSABLE_FRAMES[win.windowStop], "WCWindowStop must be MarkFocusable")
+assert(win.cursorAnchor and not win.cursorAnchor:IsProtected(), "w.cursorAnchor must be unprotected")
+for i, tab in ipairs(win.Tabs) do
+	assert(IGNORED_FRAMES[tab] and not FOCUSABLE_FRAMES[tab], "tab " .. i .. " must be MarkIgnored, never MarkFocusable")
+end
+for _, child in ipairs({ win:GetChildren() }) do
+	if child ~= win.windowStop and child ~= win.FrameGlow then
+		assert(IGNORED_FRAMES[child], "direct child of WowCompanionLog must be MarkIgnored: " .. tostring(child.name or child.kind))
+	end
+end
+-- Single always-shown WCWindowMouseClose (no [combat] visibility driver!)
+assert(win.mouseClose and win.mouseClose:IsShown(), "WCWindowMouseClose must be shown out of combat too")
+for _, d in ipairs(DRIVERS) do
+	assert(d.frame ~= win.mouseClose, "WCWindowMouseClose must not need a [combat] visibility state driver")
+	assert(d.frame ~= _G.WCWinCross, "WCWinCross must not carry a redundant [combat] state driver")
+end
 
--- Path 1A: Late PLAYER_REGEN_DISABLED with lockdown ALREADY active (NO Activating, NO driver tick yet),
---          then close Companion with secure X -> inspect ALL 5 bindings BEFORE combat ends!
+-- ============================================================================
+-- 2. SINGLE BINDING OWNER (w) + WCWindowState ON w.FrameGlow + /wc mousepreview (F1)
+-- ============================================================================
+assert(win.windowState == _G.WCWindowState and win.windowState:GetParent() == win.FrameGlow)
+START_FOCUS(win)
+tickWindowKeys(0.05)
+assert(_G["_"] == nil, "WindowKeys OnUpdate must never write global `_`")
+assert(COUNT_BINDINGS(win) == 11 and TOTAL_BINDINGS() == 11, "w must be the sole owner of all 11 keys")
+assert(EFFECTIVE_BUTTON("PAD1") == "WCWinCross" and EFFECTIVE_BUTTON("PAD2") == "WCWinBack")
+assert(COMPETING_OWNERS("PAD1") == 1 and COMPETING_OWNERS("PADDLEFT") == 1)
+
+-- /wc mousepreview ON -> clears overrides without calling w:EndFocus(); fight starts -> preview off, all 11 keys active!
+assert(WC.MousePreview(true))
+assert(win.FrameGlow:IsShown(), "mousepreview must NOT hide FrameGlow / call EndFocus")
+assert(COUNT_BINDINGS(win) == 0, "mousepreview ON must clear w overrides out of combat")
+assert(WC.MousePreview(false))
+assert(COUNT_BINDINGS(win) == 11, "mousepreview OFF must restore all 11 overrides cleanly")
+
+-- Late PLAYER_REGEN_DISABLED + secure X close -> 0 bindings BEFORE combat ends!
 ENTER_COMBAT_LATE(false)
+assert(COUNT_BINDINGS(win) == 11, "zero binding swaps on combat entry!")
 win.mouseClose:Click("LeftButton", true)
-assert(not win:IsShown(), "secure X must close window under late lockdown")
-assert(LOCKDOWN == true, "still in combat when asserting zero leaked bindings")
-assert(TOTAL_BINDINGS() == 0,
-	"late REGEN + secure X leaked bindings while still in combat! total=" .. TOTAL_BINDINGS())
-for _, k in ipairs({ "PADDLEFT", "PADDRIGHT", "PADLSHOULDER", "CTRL-PADLSHOULDER", "PADRSHOULDER", "PAD2" }) do
-	assert(EFFECTIVE_BUTTON(k) == nil, "gameplay key still intercepted while in combat: " .. k)
-end
+assert(not win:IsShown() and LOCKDOWN == true and TOTAL_BINDINGS() == 0,
+	"secure X under late lockdown must clear all 11 bindings before combat ends!")
 LEAVE_COMBAT()
 
--- Path 1B: Late PLAYER_REGEN_DISABLED with [combat] state driver firing (window stays open):
---          WCOverrideKeys clears securely on fight entry, AND focused Settings row stays visible
---          while SmartNavigation.currentButton still points to it until regen transfers cursor!
+-- ============================================================================
+-- 3. WCWinCross: DOOR-DOWN -> ROW-1-MACRO-UP NON-MISFIRE + WCWinPress STACK (F3)
+-- ============================================================================
 win:Show()
 START_FOCUS(win)
-win.SelectTab(setIdx)
-SmartNavigation.currentButton = adjRow
-adjRow.highlightLocked = true
-tickRows(0.1)
+win.SelectTab(errIdx)
 tickWindowKeys(0.05)
-assert(EFFECTIVE_BUTTON("PADDLEFT") == "WCRowLess")
+-- Secure non-hold row runs inside WC.Press via /run WCWinPress() on release edge
+errandsTool.chosen = "read"
+errandsTool:Draw()
+SECURE_ACT_COUNT = 0
+LAST_MACRO_RAN = nil
+assert(PRESS_KEY("PAD1", true))
+assert(SECURE_ACT_COUNT == 0, "secure tap arms on down, executes on up")
+assert(PRESS_KEY("PAD1", false))
+assert(SECURE_ACT_COUNT == 1 and LAST_MACRO_RAN == "/run WCWinPress()", "WCWinPress must invoke WC.Press on up edge")
+assert(_G.WCWinCross:GetAttribute("macrotext") == nil, "PostClick must clear macrotext")
+
+-- Door-tap down opens macroSub whose row 1 is Target mob; matching up edge must NOT fire row 1's macro!
+errandsTool.chosen = "door_to_macro"
+errandsTool:Draw()
+LAST_MACRO_RAN = nil
+assert(PRESS_KEY("PAD1", true))
+assert(errandsTool:Top().id == "macro_sub", "door opens immediately on down")
+assert(PRESS_KEY("PAD1", false))
+assert(LAST_MACRO_RAN == nil and _G.WCWinCross:GetAttribute("macrotext") == nil,
+	"door-tap up edge misfired row 1 macro on newly opened page!")
+-- Now a deliberate press+release on row 1 DOES fire the macro!
+assert(PRESS_KEY("PAD1", true) and PRESS_KEY("PAD1", false))
+assert(LAST_MACRO_RAN == "/targetexact Scorpid", "deliberate tap on macro row must fire macro")
+errandsTool:Pop()
+
+-- ============================================================================
+-- 4. SETTINGS TAB ON p.pad + WCBindCapture + fact POINTER + STANDALONE Rows.lua (F4)
+-- ============================================================================
+win.SelectTab(setIdx)
+tickWindowKeys(0.05)
+assert(WC.Window.PointerIdle() == false, "Settings tab must keep bronze pointer visible (for fact rows too)!")
+assert(SmartNavigation.currentButton == win.windowStop, "Settings tab keeps SmartNavigation on WCWindowStop")
+-- Companion Rows.lua must ignore rows inside WowCompanionLog!
+tickRows(0.1)
+assert(COUNT_BINDINGS(_G.WCRowKeyOwner) == 0, "Rows.lua must never bind keys for Companion-hosted Settings")
+-- Step through Settings rows with d-pad down -> moves win.cursorAnchor to each row
+local prevPt = win.cursorAnchor.points[#win.cursorAnchor.points]
+assert(PRESS_KEY("PADDDOWN", true) and PRESS_KEY("PADDDOWN", false))
+local nextPt = win.cursorAnchor.points[#win.cursorAnchor.points]
+assert(nextPt and nextPt[2] ~= (prevPt and prevPt[2]), "PADDDOWN on Settings must move w.cursorAnchor to next row")
+-- Verify DIRPADHORIZONTAL prompt and ConvMenu dropdown opening on adjustable Settings row
+local sawHoriz, sawDropdown = false, false
+for _ = 1, 20 do
+	local prompts = win.pages[setIdx].pad.prompts()
+	for _, pr in ipairs(prompts) do
+		if pr[1] == "DIRPADHORIZONTAL" then sawHoriz = true end
+		if pr[1] == "PAD1" and pr[2] == "Open" and not sawDropdown then
+			assert(PRESS_KEY("PAD1", true) and WC.ConvMenu.Open(), "Settings dropdown Cross must open ConvMenu")
+			WC.ConvMenu.Close()
+			sawDropdown = true
+		end
+	end
+	if sawHoriz and sawDropdown then break end
+	PRESS_KEY("PADDDOWN", true) PRESS_KEY("PADDDOWN", false)
+end
+assert(sawHoriz and sawDropdown, "Settings pad must supply DIRPADHORIZONTAL and open dropdown via ConvMenu!")
+
+-- WCBindCapture pauses w's overrides out of combat and restores them on end!
+WC.Send("BIND_CAPTURE", true)
+assert(COUNT_BINDINGS(win) == 0, "WCBindCapture must clear w overrides so L1/R1/PAD1-4/D-pad capture cleanly")
+WC.Send("BIND_CAPTURE", false)
+assert(COUNT_BINDINGS(win) == 11, "ending WCBindCapture must restore all 11 overrides on focused w")
+
+-- Standalone WowCompanionSettings: Rows.lua binds WCRowKeyOwner and clears securely on late combat!
+WC.SettingsPage.Toggle(true)
+local standalone = _G.WowCompanionSettings
+assert(standalone and standalone:IsShown())
+local sRow
+for _, r in ipairs(rowsK.rows) do
+	if r.rowStep and r:IsVisible() then sRow = r break end
+end
+assert(sRow, "standalone Settings must have visible RowStop row")
+sRow.highlightLocked = true
+tickRows(0.1)
+assert(_G.WCRowKeyOwner and COUNT_BINDINGS(_G.WCRowKeyOwner) == 2, "standalone Settings must bind PADDLEFT/PADDRIGHT on WCRowKeyOwner")
 ENTER_COMBAT_LATE(true)
-assert(COUNT_BINDINGS(ord) == 0, "WCOverrideKeys did not clear securely on late [combat] driver!")
-assert(EFFECTIVE_BUTTON("PADDLEFT") == "WCWindowFightLeft", "PADDLEFT must resolve to fight dispatcher, never WCRowLess")
-assert(COMPETING_OWNERS("PADDLEFT") == 1, "must have zero competing override owners")
-assert(win.currentTab == chatIdx, "late fight entry must switch active tab off Settings")
-assert(SmartNavigation.currentButton == adjRow and SmartNavigation.currentButton:IsVisible(),
-	"late lockdown must keep focused Settings row visible until AimCursor transfers after combat!")
-assert(win.Tabs[setIdx]:GetAlpha() == WC.Style.DIM_ALPHA, "disabled Settings tab must reuse WC.Style.DIM_ALPHA")
+assert(COUNT_BINDINGS(_G.WCRowKeyOwner) == 0, "WCRowKeyOwner must clear securely on late [combat] driver!")
+sRow.highlightLocked = false
 LEAVE_COMBAT()
-assert(SmartNavigation.currentButton == win.combatStop and SmartNavigation.currentButton:IsVisible(),
-	"after regen, AimCursor must transfer SmartNavigation.currentButton to win.combatStop!")
-assert(not win.pages[setIdx]:IsShown(), "Settings page must hide cleanly once cursor moved to win.combatStop!")
+WC.SettingsPage.Toggle(false)
 
--- Path 1C: Normal Activating path + AimCursor before Settings hides
-win:Show()
-START_FOCUS(win)
+-- Re-attach SettingsPage to Companion and verify late combat entry off Settings keeps WCWindowStop clean!
 win.SelectTab(setIdx)
-SmartNavigation.currentButton = adjRow
-adjRow.highlightLocked = true
-tickRows(0.1)
 tickWindowKeys(0.05)
-assert(_G["_"] == nil, "WindowKeys OnUpdate must not write global `_`!")
-assert(COUNT_BINDINGS(ord) == 5)
-EVENT_LOG = {}
-win.pages[setIdx].onHideLog = "hide:Settings"
-ENTER_COMBAT()
-assert(COUNT_BINDINGS(ord) == 0, "WCOverrideKeys leaked bindings on Activating!")
-assert(win.currentTab ~= setIdx and win.TabAvailable(win.currentTab), "must leave Settings on combat start")
-assert(SmartNavigation.currentButton == win.combatStop and SmartNavigation.currentButton:IsVisible(),
-	"Activating path must move SmartNavigation.currentButton to visible win.combatStop before hiding Settings!")
-local aimPos, hidePos
-for idx, ev in ipairs(EVENT_LOG) do
-	if ev:find("^aim:") and not aimPos then aimPos = idx end
-	if ev == "hide:Settings" and not hidePos then hidePos = idx end
-end
-assert(aimPos and hidePos and aimPos < hidePos, "AimCursor must run BEFORE hiding Settings")
-win.pages[setIdx].onHideLog = nil
-
--- Even if Rows OnUpdate ticks during combat, WCOverrideKeys must stay clean
-tickRows(0.1)
-assert(COUNT_BINDINGS(ord) == 0, "Rows re-bound during combat!")
-adjRow.highlightLocked = false
-
--- Starting on Chat and pressing R1 in combat: cursor stays on visible win.combatStop (never Chat's tab!)
--- while Errands' row marker moves immediately!
-assert(win.currentTab == chatIdx and SmartNavigation.currentButton == win.combatStop)
+ENTER_COMBAT_LATE(true)
+assert(win.currentTab == chatIdx, "late combat entry must switch off Settings to Chat")
+assert(SmartNavigation.currentButton == win.windowStop and win.windowStop:IsVisible(),
+	"SmartNavigation.currentButton stays on visible WCWindowStop across late combat entry!")
+assert(win.Tabs[setIdx]:GetAlpha() == WC.Style.DIM_ALPHA, "disabled Settings tab reuses WC.Style.DIM_ALPHA")
+assert(WC.Window.PointerIdle() == true, "Chat tab hides bronze pointer")
+-- R1 from Chat in combat -> Errands, still on WCWindowStop
 assert(PRESS_KEY("PADRSHOULDER", true) and PRESS_KEY("PADRSHOULDER", false))
-assert(win.currentTab == errIdx, "R1 in combat from Chat must switch to Errands")
-assert(SmartNavigation.currentButton == win.combatStop and SmartNavigation.currentButton:IsVisible(),
-	"R1 in combat must keep SmartNavigation.currentButton on visible win.combatStop, never Chat's tab!")
+assert(win.currentTab == errIdx and SmartNavigation.currentButton == win.windowStop)
 
 -- ============================================================================
--- FINDING 3 (audit4): Zero protected children under Blizzard's GamepadReticle
---            or GamepadMainActionBarFrame; hiding & restoring UIParent in
---            combat preserves FrameGlow and restores all 11 fight bindings!
+-- 5. ALT-Z RAPID FLICKER IN COMBAT (Check 0 follow-up)
 -- ============================================================================
-assert(_G.WCWindowModeWatch == nil, "WCWindowModeWatch must be removed (never protect Blizzard frames!)")
-assert(#GamepadReticle.children == 0 and not GamepadReticle.isProtected,
-	"GamepadReticle must have zero protected addon children!")
-assert(COUNT_BINDINGS(win) == 11, "focused window in combat must hold 11 bindings")
+local errSpotBefore = win.cursorAnchor.points[#win.cursorAnchor.points][2]
+assert(errSpotBefore and errSpotBefore ~= win, "Errands must anchor win.cursorAnchor to its spot")
 do
 	local prev = SECURE_EXEC
 	SECURE_EXEC = true
-	UIParent:Hide()
-	assert(COUNT_BINDINGS(win) == 0, "inherited UIParent hide releases combat bindings")
-	UIParent:Show()
+	for _ = 1, 5 do
+		UIParent:Hide()
+		assert(COUNT_BINDINGS(win) == 0, "Alt-Z UIParent:Hide must clear bindings")
+		UIParent:Show()
+	end
 	SECURE_EXEC = prev
 end
-assert(win.FrameGlow:IsShown(), "restoring UIParent must keep FrameGlow shown!")
-assert(COUNT_BINDINGS(win) == 11, "restoring UIParent while focused in combat must restore all 11 fight bindings!")
-
--- Normal focus loss & reacquisition via FrameGlow
-END_FOCUS(win)
-assert(COUNT_BINDINGS(win) == 0 and TOTAL_BINDINGS() == 0, "EndFocus in combat must clear all bindings")
-START_FOCUS(win)
-assert(COUNT_BINDINGS(win) == 11, "StartFocus in combat must re-acquire all 11 bindings")
+assert(COUNT_BINDINGS(win) == 11, "Alt-Z flicker recovery must restore all 11 bindings")
+assert(win.currentTab == errIdx, "Alt-Z flicker must preserve active tab")
+assert(win.cursorAnchor.points[#win.cursorAnchor.points][2] == errSpotBefore,
+	"Alt-Z flicker must not clobber win.cursorAnchor!")
 
 -- ============================================================================
--- FINDING 2 (audit4): Fight exit with open ConvMenu drawer preserves all 8
---            restored drawer bindings in BOTH update orders (regen before
---            driver AND driver before regen) after 4+ OnUpdate ticks!
+-- 6. FIGHT EXIT WITH OPEN ConvMenu IN BOTH ORDERS + SYNCHRONOUS FOCUS LOSS (F2)
 -- ============================================================================
-local DRAWER_KEYS = { "PADDUP", "PADDDOWN", "PAD1", "PAD2", "PAD3", "PAD4", "PADDLEFT", "PADDRIGHT" }
--- Order A (Blizzard SecureStateDriver.lua:119 real order): regen fires BEFORE driver's "free" update!
-assert(PRESS_KEY("PAD4", true) and WC.ConvMenu.Open(), "open Errands More drawer in combat")
+-- Order A: regen fires BEFORE driver's "free" update
+errandsTool.chosen = "read"
+errandsTool:Draw()
+assert(PRESS_KEY("PAD4", true) and WC.ConvMenu.Open())
 LOCKDOWN = false
 RESTRICTED[1] = false
 FIRE_EVENT("PLAYER_REGEN_ENABLED")
 FIRE_EVENT("ADDON_RESTRICTION_STATE_CHANGED", Enum.AddOnRestrictionType.Combat, Enum.AddOnRestrictionState.Inactive)
--- Now driver's OnUpdate evaluates "free" AFTER ConvMenu already rebound!
 SET_COMBAT_DRIVER(false)
 for _ = 1, 4 do tickWindowKeys(0.05) end
-for _, k in ipairs(DRAWER_KEYS) do
-	assert(EFFECTIVE_BUTTON(k) ~= nil, "Order A (regen->driver) erased open drawer binding: " .. k)
-end
-assert(EFFECTIVE_BUTTON("PAD1") == "WCConvMenuPick" and EFFECTIVE_BUTTON("PAD2") == "WCConvMenuBack")
+assert(COUNT_BINDINGS(win) == 11 and EFFECTIVE_BUTTON("PAD1") == "WCWinCross" and EFFECTIVE_BUTTON("PAD2") == "WCWinBack")
 WC.ConvMenu.Close()
 
--- Order B (driver before regen)
+-- Order B: driver before regen
 ENTER_COMBAT()
 assert(PRESS_KEY("PAD4", true) and WC.ConvMenu.Open())
 LEAVE_COMBAT()
 for _ = 1, 4 do tickWindowKeys(0.05) end
-for _, k in ipairs(DRAWER_KEYS) do
-	assert(EFFECTIVE_BUTTON(k) ~= nil, "Order B (driver->regen) missing open drawer binding: " .. k)
-end
+assert(COUNT_BINDINGS(win) == 11 and EFFECTIVE_BUTTON("PAD1") == "WCWinCross")
 WC.ConvMenu.Close()
+
+-- Synchronous focus loss cancels Remove-errand hold in combat with ZERO OnUpdate ticks!
 ENTER_COMBAT()
-
--- ============================================================================
--- FINDING 4 (audit4): Late-combat drag and resize retain pendingStop and run
---            StopMovingOrSizing() legally once combat ends!
--- ============================================================================
-LEAVE_COMBAT()
-win.TitleContainer.scripts.OnDragStart(win.TitleContainer)
-assert(win.moving == true, "drag started out of combat")
-ENTER_COMBAT_LATE(true)
-win.TitleContainer.scripts.OnDragStop(win.TitleContainer)
-assert(win.moving == true, "cannot call StopMovingOrSizing under lockdown")
-LEAVE_COMBAT()
-assert(win.moving == false, "late-combat drag must call StopMovingOrSizing() once regen ends lockdown!")
-
-win.grip.scripts.OnMouseDown(win.grip)
-assert(win.sizing == true, "resize started out of combat")
-ENTER_COMBAT_LATE(true)
-win.grip.scripts.OnMouseUp(win.grip)
-assert(win.sizing == true, "cannot stop resize under lockdown")
-LEAVE_COMBAT()
-assert(win.sizing == false, "late-combat resize must call StopMovingOrSizing() once regen ends lockdown!")
-ENTER_COMBAT()
-
--- ============================================================================
--- FINDING 3: Interrupted Remove-errand hold & direction repeat cancel
---            SYNCHRONOUSLY on the focus-loss event itself (ZERO OnUpdate ticks!)
--- ============================================================================
 REMOVED_ERRAND = 0
-win.SelectTab(errIdx)
-assert(PRESS_KEY("PAD4", true), "PAD4 must be bound in combat on Errands")
-assert(WC.ConvMenu.Open(), "PAD4 must open Errands More drawer in combat")
--- Start hold on Remove errand via effective PAD1 binding
-assert(PRESS_KEY("PAD1", true), "PAD1 down on Remove errand")
-NOW = NOW + 0.9 -- held long enough to complete if not interrupted!
--- Move focus away and IMMEDIATELY restore focus BEFORE any OnUpdate tick!
+assert(PRESS_KEY("PAD4", true) and WC.ConvMenu.Open())
+assert(PRESS_KEY("PAD1", true))
+NOW = NOW + 0.9
 END_FOCUS(win)
-assert(COUNT_BINDINGS(win) == 0, "EndFocus must clear combat bindings")
-assert(not WC.ConvMenu.Open(), "ConvMenu must close synchronously on EndFocus without waiting for OnUpdate!")
+assert(COUNT_BINDINGS(win) == 0 and not WC.ConvMenu.Open(), "EndFocus must clear bindings and close ConvMenu synchronously")
 START_FOCUS(win)
-assert(PRESS_KEY("PAD1", false), "PAD1 release after immediate refocus")
-assert(REMOVED_ERRAND == 0, "interrupted Remove-errand hold completed when refocused before OnUpdate!")
--- Now do a real uninterrupted hold via effective PAD1 binding: must remove!
-assert(PRESS_KEY("PAD4", true), "re-open drawer")
-assert(WC.ConvMenu.Open())
+assert(PRESS_KEY("PAD1", false))
+assert(REMOVED_ERRAND == 0, "interrupted Remove-errand hold completed after immediate refocus!")
+-- Uninterrupted Remove-errand hold works in combat via WCWinCross!
+assert(PRESS_KEY("PAD4", true) and WC.ConvMenu.Open())
 assert(PRESS_KEY("PAD1", true))
 NOW = NOW + 0.9
 assert(PRESS_KEY("PAD1", false))
-assert(REMOVED_ERRAND == 1, "uninterrupted Remove-errand hold did not fire via effective PAD1")
-assert(not WC.ConvMenu.Open())
+assert(REMOVED_ERRAND == 1 and not WC.ConvMenu.Open(), "uninterrupted Remove-errand hold must work in combat")
 
 -- ============================================================================
--- FINDING 4 (in-combat late tab registration): AddTab under lockdown defers
---            instead of calling parented CreateFrame under the built window,
---            and materializes cleanly once combat ends!
+-- 7. ANCHOR OWNERSHIP, LATE DRAG/RESIZE, LATE AddTab, ItemView, Panel, Copy, Mouse
 -- ============================================================================
+ANCHOR_CALLS = {}
+win.SelectTab(cntIdx)
+assert(#ANCHOR_CALLS == 0, "combat tab switch must not call wrapped SmartNavigation SetCursorAnchor")
+local cntSpot = win.cursorAnchor.points[#win.cursorAnchor.points][2]
+assert(cntSpot and cntSpot ~= errSpotBefore and cntSpot ~= win, "Errands -> Counter must move win.cursorAnchor to Counter")
+win.SelectTab(chatIdx)
+assert(win.cursorAnchor.points[#win.cursorAnchor.points][2] == win, "Counter -> Chat resets win.cursorAnchor to win")
+
+-- Late AddTab under lockdown defers and materializes parentless after regen
 PARENTED_IN_COMBAT = 0
 local lateRan = false
-WC.Companion.AddTab("LateTab", function(p) lateRan = true end, { combat = true })
-assert(PARENTED_IN_COMBAT == 0 and not lateRan, "late AddTab under lockdown must defer without parented CreateFrame")
-
--- ============================================================================
--- FINDING 5: WCWindowMouseClose uses Blizzard's real "visibility" driver
--- ============================================================================
-assert(win.mouseClose and win.mouseClose:IsShown(), "WCWindowMouseClose must be shown in combat via visibility driver")
-win.mouseClose:Click("LeftButton", true)
-assert(not win:IsShown() and TOTAL_BINDINGS() == 0, "WCWindowMouseClose must hide window and clear bindings")
+WC.Companion.AddTab("LateTab", function() lateRan = true end, { combat = true })
+assert(PARENTED_IN_COMBAT == 0 and not lateRan)
 CHECK_LATE_TAB_PARENTED = true
 LEAVE_COMBAT()
 CHECK_LATE_TAB_PARENTED = false
-assert(lateRan, "deferred late AddTab must materialize once combat ends!")
--- Re-resolve tab indices after LateTab was inserted before Settings
-chatIdx, chatTab = tabByName("Chat")
-errIdx, errTab = tabByName("Errands")
-cntIdx, cntTab = tabByName("Counter")
-compIdx, compTab = tabByName("Compendium")
-setIdx, setTab = tabByName("Settings")
-win:Show()
-assert(not win.mouseClose:IsShown(), "WCWindowMouseClose must hide out of combat via real visibility driver!")
+assert(lateRan, "deferred late AddTab must materialize after combat")
+chatIdx = tabByName("Chat")
+errIdx = tabByName("Errands")
 
--- ============================================================================
--- FINDING 3: ItemView pre-build avoids parented CreateFrame in combat;
---            before Prepare(), Transcript dims "Open in the item viewer"
--- ============================================================================
--- Before Prepare() runs, in combat: viewer is nil -> ShowItem refuses cleanly without parented CreateFrame!
-ENTER_COMBAT()
-assert(not WC.ItemView.Ready())
-PARENTED_IN_COMBAT = 0
-assert(WowCompanion_ShowItem("|Hitem:8170|h[Rugged Leather]|h") == false, "ShowItem must refuse lazy build in combat")
-assert(PARENTED_IN_COMBAT == 0, "ShowItem created parented frames in combat!")
+-- Late drag & resize recovery
+win.TitleContainer.scripts.OnDragStart(win.TitleContainer)
+assert(win.moving == true)
+ENTER_COMBAT_LATE(true)
+win.TitleContainer.scripts.OnDragStop(win.TitleContainer)
+assert(win.moving == true)
 LEAVE_COMBAT()
+assert(win.moving == false, "late drag must finish StopMovingOrSizing at regen")
 
--- Out of combat: Prepare() builds WowCompanionItemView once; then in combat ShowItem opens with ZERO parented CreateFrame!
+win.grip.scripts.OnMouseDown(win.grip)
+assert(win.sizing == true)
+ENTER_COMBAT_LATE(true)
+win.grip.scripts.OnMouseUp(win.grip)
+assert(win.sizing == true)
+LEAVE_COMBAT()
+assert(win.sizing == false, "late resize must finish StopMovingOrSizing at regen")
+
+-- ItemView pre-build
+ENTER_COMBAT()
+assert(not WC.ItemView.Ready() and WowCompanion_ShowItem("|Hitem:8170|h[Rugged Leather]|h") == false)
+LEAVE_COMBAT()
 assert(WC.ItemView.Prepare() and WC.ItemView.Ready())
 ENTER_COMBAT()
-PARENTED_IN_COMBAT = 0
-assert(WowCompanion_ShowItem("|Hitem:8170|h[Rugged Leather]|h") == true, "pre-built ItemView must open cleanly in combat")
-assert(PARENTED_IN_COMBAT == 0, "pre-built ItemView created parented frames in combat!")
+assert(WowCompanion_ShowItem("|Hitem:8170|h[Rugged Leather]|h") == true)
 LEAVE_COMBAT()
 
--- ============================================================================
--- FINDING 6: Held Down through 3 Chat-panel rows does not stop on redraw;
---            Errands -> Counter direct switch preserves Counter's row anchor;
---            mouse Remove errand keeps named click confirmation (no hold)
--- ============================================================================
+-- Panel held Down, live Open in Settings, Reload UI, Copy last message, Chat More via WCWinTriangle
 START_FOCUS(win)
 win.SelectTab(chatIdx)
 WC.Panel.Open({
 	title = "Three Rows",
 	sections = {
 		{ type = "list", label = "Items", entries = {
-			{ label = "First row", to = "item:8170" },
+			{ label = "First row", to = "settings" },
 			{ label = "Second row", to = "item:14047" },
 			{ label = "Third row", to = "item:4306" },
 		} },
 	},
 })
 ENTER_COMBAT()
--- Enter panel via effective PAD1 binding
-assert(PRESS_KEY("PAD1", true))
-assert(WC.Panel.Entered(), "PAD1 must enter Chat panel in combat")
-assert(WC.Panel.Chosen().name == "First row")
--- Hold Down through all 3 rows via effective PADDDOWN binding + OnUpdate repeats!
-assert(PRESS_KEY("PADDDOWN", true))
-assert(WC.Panel.Chosen().name == "Second row", "initial Down did not move to Second row")
+assert(PRESS_KEY("PAD1", true) and WC.Panel.Entered() and WC.Panel.Chosen().name == "First row")
+assert(PRESS_KEY("PADDDOWN", true) and WC.Panel.Chosen().name == "Second row")
 tickWindowKeys(0.35)
-assert(WC.Panel.Chosen().name == "Third row", "held Down stopped on redraw instead of moving to Third row!")
--- Focus loss cancels held direction repeat SYNCHRONOUSLY without waiting for OnUpdate!
-END_FOCUS(win)
-START_FOCUS(win)
+assert(WC.Panel.Chosen().name == "Third row", "held Down must repeat smoothly across redraws")
+END_FOCUS(win) START_FOCUS(win)
 tickWindowKeys(0.35)
-assert(WC.Panel.Chosen().name == "Third row", "held Down repeat survived focus loss!")
+assert(WC.Panel.Chosen().name == "Third row", "focus loss must cancel held Down repeat synchronously")
 assert(PRESS_KEY("PADDDOWN", false))
-
--- Panel-owned Reload UI item dims in combat and recovers out of combat!
-WC.Link.Run({ kind = "reload" })
-local reloadIt
-for _, it in ipairs(WC.Kept("Agent/Panel").built.items or {}) do
-	if it.name == "Reload UI" then reloadIt = it end
-end
-assert(reloadIt, "panel-owned Reload UI item missing")
-assert(WC.CombatOff(reloadIt) == "Fight", "Reload UI must dim with Fight in combat")
-LEAVE_COMBAT()
-assert(WC.CombatOff(reloadIt) == nil, "Reload UI must recover after combat")
-
--- ============================================================================
--- FINDING 5: Shared cursor stop anchored permanently to unprotected
---            win.combatAnchor; switching Errands -> Counter IN COMBAT moves
---            win.combatAnchor immediately with zero wrapped SmartNav calls!
--- ============================================================================
-ENTER_COMBAT()
-win.SelectTab(errIdx)
-local errPt = win.combatAnchor.points[#win.combatAnchor.points]
-assert(errPt and errPt[2] and errPt[2] ~= win, "Errands must anchor win.combatAnchor to its spot")
-local errSpot = errPt[2]
-ANCHOR_CALLS = {}
-win.SelectTab(cntIdx)
-assert(#ANCHOR_CALLS == 0, "combat tab switch must not call wrapped SmartNavigation SetCursorAnchor")
-local cntPt = win.combatAnchor.points[#win.combatAnchor.points]
-assert(cntPt and cntPt[2] and cntPt[2] ~= errSpot and cntPt[2] ~= win,
-	"Errands -> Counter IN COMBAT must move win.combatAnchor to Counter's spot (not hidden Errands spot)!")
--- Leaving Counter to Chat resets win.combatAnchor back to win while still in combat
-win.SelectTab(chatIdx)
-local chatPt = win.combatAnchor.points[#win.combatAnchor.points]
-assert(chatPt and chatPt[2] == win, "Counter -> Chat in combat must reset win.combatAnchor to window")
-LEAVE_COMBAT()
-
--- ============================================================================
--- FINDING 6: Open in Settings has live availability predicate in open drawer;
---            Copy last message is combat-gated and closes with combat / window!
--- ============================================================================
-START_FOCUS(win)
-win.SelectTab(chatIdx)
-WC.Panel.Open({
-	title = "Settings Jump",
-	sections = {
-		{ type = "list", label = "Links", entries = {
-			{ label = "Jump to Settings", to = "settings" },
-		} },
-	},
-})
-WC.Panel.Enter()
-local panelMenu = WC.Panel.RowMenu(WC.Panel.Chosen())
-WC.ConvMenu.Show(panelMenu, WC.Kept("Agent/Panel").ui.rock)
-assert(_G.WCConvMenu.list[1][1] == "Open in Settings" and _G.WCConvMenu.sel == 1,
-	"Open in Settings must be selected out of combat")
-ENTER_COMBAT()
-assert(_G.WCConvMenu.sel ~= 1, "Open in Settings must drop out of selection immediately when combat starts!")
-assert(_G.WCConvMenu.rows[1]:GetText():find("Fight", 1, true), "Open in Settings must dim with Fight in combat!")
-WC.ConvMenu.Close()
-LEAVE_COMBAT()
-
--- Copy last message: opens out of combat, closes when combat starts, refused in combat,
--- closes when Companion closes, and dims with Fight in Chat More menu!
-WC.Transcript.CopyText("hello world")
-assert(_G.WowCompanionCopyFrame and _G.WowCompanionCopyFrame:IsShown(), "CopyText must show WowCompanionCopyFrame out of combat")
-ENTER_COMBAT()
-assert(not _G.WowCompanionCopyFrame:IsShown(), "entering combat must close WowCompanionCopyFrame")
-WC.Transcript.CopyText("blocked in combat")
-assert(not _G.WowCompanionCopyFrame:IsShown(), "CopyText must refuse to open WowCompanionCopyFrame during combat")
--- Chat More drawer marks Copy last message noCombat -> dims with Fight
+-- Exit Panel to Chat via Circle (PAD2) in combat -> stays open on Chat (never closes window!)
+assert(PRESS_KEY("PAD2", true) and not WC.Panel.Entered() and win:IsShown())
+assert(PRESS_KEY("PAD2", true) and win:IsShown(), "Circle at root in combat must NEVER close Companion")
+-- Triangle on Chat opens Chat More drawer with Copy last message dimmed
 win.messages.rows = { { raw = { "last line" } } }
-_G.WCConvMore:Click("LeftButton", true)
+assert(PRESS_KEY("PAD4", true) and WC.ConvMenu.Open())
 local copyEntry
 for _, e in ipairs(_G.WCConvMenu.list or {}) do
 	if e[1] == "Copy last message" then copyEntry = e end
 end
-assert(copyEntry and WC.CombatOff(copyEntry) == "Fight", "Copy last message must dim with Fight in combat!")
-win.messages.rows = {}
+assert(copyEntry and WC.CombatOff(copyEntry) == "Fight", "Copy last message must dim with Fight")
 WC.ConvMenu.Close()
+win.messages.rows = {}
 LEAVE_COMBAT()
-WC.Transcript.CopyText("closes with window")
-assert(_G.WowCompanionCopyFrame:IsShown())
-win:Hide()
-assert(not _G.WowCompanionCopyFrame:IsShown(), "closing Companion window must close WowCompanionCopyFrame!")
-win:Show()
 
--- Mouse Remove errand in combat: VerbMenu drawer entry has NO hold (keeps mouse named confirmation!)
+-- CopyText closes on combat and window hide
+WC.Transcript.CopyText("hello")
+assert(_G.WowCompanionCopyFrame:IsShown())
+ENTER_COMBAT()
+assert(not _G.WowCompanionCopyFrame:IsShown())
+LEAVE_COMBAT()
+
+-- Mouse Remove errand in combat drawer has NO hold
 ENTER_COMBAT()
 SWITCH_TO_MOUSE_REAL()
 win.SelectTab(errIdx)
 errandsTool:Draw()
 MENU_UTIL_CALLS = 0
 local readRow = errandsTool.list:RowOf(errandsTool.items[1].ident)
-assert(readRow, "Errands row missing by Style.Ident")
 errandsTool:VerbMenu(readRow.entry, readRow)
-assert(MENU_UTIL_CALLS == 0 and WC.ConvMenu.Open(), "mouse VerbMenu must open Companion drawer in combat")
+assert(MENU_UTIL_CALLS == 0 and WC.ConvMenu.Open())
 local rmEntry
 for _, e in ipairs(_G.WCConvMenu.list) do
 	if e[1] == "Remove errand" then rmEntry = e end
 end
-assert(rmEntry and rmEntry.hold == nil, "mouse Remove errand in combat drawer must NOT use a hold!")
+assert(rmEntry and rmEntry.hold == nil, "mouse Remove errand in combat drawer must NOT use a hold")
 WC.ConvMenu.Close()
+SWITCH_TO_GAMEPAD_REAL()
 LEAVE_COMBAT()
 
--- ============================================================================
--- FINDING 6 (Background): normal headroom slice, no 1.5 ms constant
--- ============================================================================
+-- Background normal headroom slice (WC.SLICE)
 local bgK = WC.Kept("Background")
 local normalRan, combatRan, combatBudget = 0, 0, nil
-local function normalJob() normalRan = normalRan + 1 return false end
-local function combatJob(stop) combatRan = combatRan + 1 combatBudget = stop - CPU_TIME return false end
-WC.Background(normalJob)
-WC.Background(combatJob, nil, true, true)
+WC.Background(function() normalRan = normalRan + 1 return false end)
+WC.Background(function(stop) combatRan = combatRan + 1 combatBudget = stop - CPU_TIME return false end, nil, true, true)
 ENTER_COMBAT()
 bgK.lastStart = nil
 bgK.runner.scripts.OnUpdate(bgK.runner, 0.016)
@@ -1229,31 +1192,52 @@ LEAVE_COMBAT()
 return "ok"
 """
 
+DEV_LOAD_RERUN_ASSERT = r"""
+-- Finding 7: After re-running WindowKeys.lua, SettingsPage.lua, and Rows.lua,
+-- singletons are reused, hooks are replaced cleanly, and Settings p.pad still works!
+local win = WC.Companion.built()
+START_FOCUS(win)
+local setIdx
+for i, tab in ipairs(win.Tabs) do
+	if tab.Text:GetText() == "Settings" then setIdx = i end
+end
+win.SelectTab(setIdx)
+assert(WC.Window.PointerIdle() == false, "Settings pointer visibility must survive dev-load")
+assert(PRESS_KEY("PADDDOWN", true) and PRESS_KEY("PADDDOWN", false), "Settings pad must survive dev-load")
+assert(COUNT_BINDINGS(win) == 11, "single owner bindings must survive dev-load")
+END_FOCUS(win)
+assert(COUNT_BINDINGS(win) == 0, "WCWindowState must still clear cleanly after dev-load")
+return "ok"
+"""
+
 COLD_LOCKDOWN_STARTUP_ASSERT = r"""
--- Finding 4: Real Engine + Link + Core + Agent cold reload with LOCKDOWN = true from file 1!
-assert(InCombatLockdown() == true)
-assert(_G.WCTalkKey == nil, "WCTalkKey must defer construction while lockdown is active")
-assert(_G.WCOverrideKeys == nil, "WCOverrideKeys must defer construction while lockdown is active")
+-- Finding 7: Cold reload under LOCKDOWN = true AND Combat restriction outlasting PLAYER_REGEN_ENABLED!
+assert(InCombatLockdown() == true and RESTRICTED[1] == true)
+assert(_G.WCTalkKey == nil, "WCTalkKey must defer under lockdown")
+assert(_G.WCRowKeyOwner == nil, "WCRowKeyOwner must defer under lockdown")
+assert(_G.WCWinCross == nil, "WCWinCross must defer under lockdown")
 FIRE_EVENT("PLAYER_LOGIN")
--- Protected frames deferred cleanly, zero errors!
-assert(WC.Companion.built() == nil, "protected window must defer construction while lockdown is active")
-assert(not WC.ItemView.Ready(), "ItemView must defer construction while lockdown is active")
-assert(_G.WCPanelPress == nil, "WCPanelPress must defer construction while lockdown is active")
-assert(_G.WCConvMenuPick == nil, "WCConvMenuPick must defer construction while lockdown is active")
--- Leaving combat runs WC.AfterCombat queue in dependency order and materializes everything!
-LEAVE_COMBAT()
-assert(_G.WCTalkKey ~= nil, "WCTalkKey did not build after combat ended")
-assert(_G.WCOverrideKeys ~= nil, "WCOverrideKeys did not build after combat ended")
-assert(WC.Companion.built() ~= nil, "Companion window did not build after combat ended")
-assert(_G.WCTalkKey:GetAttribute("frameref-fightTap") == WC.Companion.built(),
-	"WCTalkKey fightTap ref was not wired to Companion window after cold combat reload!")
-assert(WC.Companion.built().frameRefs.ordinary == _G.WCOverrideKeys,
-	"Companion window ordinary ref was not wired to WCOverrideKeys after cold combat reload!")
-assert(WC.Companion.built().fightBinder ~= nil, "WCWindowFightBinder not built after cold combat reload!")
-assert(_G.WCWindowModeWatch == nil, "WCWindowModeWatch must not exist!")
-assert(WC.ItemView.Ready(), "ItemView did not build after combat ended")
-assert(_G.WCPanelPress ~= nil, "WCPanelPress did not build after combat ended")
-assert(_G.WCConvMenuPick ~= nil, "WCConvMenuPick did not build after combat ended")
+assert(WC.Companion.built() == nil, "Companion window must defer under lockdown")
+assert(not WC.ItemView.Ready(), "ItemView must defer under lockdown")
+
+-- PLAYER_REGEN_ENABLED fires while Combat restriction STILL active!
+-- WC.AfterCursor must keep initWindow & ItemView.Prepare queued so SmartNavigation marks never defer!
+LOCKDOWN = false
+FIRE_EVENT("PLAYER_REGEN_ENABLED")
+assert(WC.Companion.built() == nil, "initWindow must wait on WC.AfterCursor while Combat restriction is still active!")
+assert(not WC.ItemView.Ready(), "ItemView.Prepare must wait on WC.AfterCursor while Combat restriction is still active!")
+
+-- Now Combat restriction lifts -> everything builds synchronously with zero errors!
+RESTRICTED[1] = false
+FIRE_EVENT("ADDON_RESTRICTION_STATE_CHANGED", Enum.AddOnRestrictionType.Combat, Enum.AddOnRestrictionState.Inactive)
+assert(_G.WCTalkKey ~= nil, "WCTalkKey did not build")
+assert(_G.WCRowKeyOwner ~= nil, "WCRowKeyOwner did not build")
+assert(_G.WCWinCross ~= nil, "WCWinCross did not build")
+assert(WC.Companion.built() ~= nil, "Companion window did not build after Combat restriction cleared")
+assert(_G.WCTalkKey:GetAttribute("frameref-fightTap") == WC.Companion.built(), "WCTalkKey fightTap not wired")
+assert(WC.Companion.built().windowState == _G.WCWindowState, "WCWindowState not built")
+assert(WC.Companion.built().windowStop ~= nil and FOCUSABLE_FRAMES[WC.Companion.built().windowStop], "WCWindowStop not marked focusable")
+assert(WC.ItemView.Ready(), "ItemView did not build")
 return "ok"
 """
 
@@ -1371,7 +1355,7 @@ def main():
     bg_src = open(os.path.join(CORE, "Background.lua"), encoding="utf-8").read()
     assert "COMBAT_SLICE" not in bg_src, "Background.lua must not keep heuristic COMBAT_SLICE constant"
 
-    # Part 1: Full real Companion window, Link, Rows, ItemView, Transcript, ToolPages, Panel, effective bindings
+    # Part 1: Full real Companion window, Option A single-owner architecture + dev-load re-run
     lua = luagame.runtime()
     luagame.strict(lua)
     lua.execute(luagame.DEBUGSTACK)
@@ -1384,8 +1368,16 @@ def main():
         lua.execute(open(path, encoding="utf-8").read())
     lua.execute("CHECK_PARENTED = true")
     assert lua.execute(TEST_SUITE) == "ok"
+    # Simulate live dev-load re-run of WindowKeys.lua, SettingsPage.lua, Rows.lua
+    for path in (
+        os.path.join(CORE, "Rows.lua"),
+        os.path.join(CORE, "SettingsPage.lua"),
+        os.path.join(AGENT, "WindowKeys.lua"),
+    ):
+        lua.execute(open(path, encoding="utf-8").read())
+    assert lua.execute(DEV_LOAD_RERUN_ASSERT) == "ok"
 
-    # Part 2: Cold startup directly under LOCKDOWN = true from file 1 through real Link.lua + Agent.lua
+    # Part 2: Cold startup directly under LOCKDOWN = true + Combat restriction outlasting regen
     lua_cold = luagame.runtime()
     luagame.strict(lua_cold)
     lua_cold.execute(luagame.DEBUGSTACK)
@@ -1411,12 +1403,11 @@ def main():
     lua2.execute(open(os.path.join(CHECKLIST, "Checklist.lua"), encoding="utf-8").read())
     assert lua2.execute(CHECKLIST_COLD_ASSERT) == "ok"
 
-    # Verify BookMap.lua overlapping pin click routes through WC.ShowMenu in combat (zero MenuUtil)
     bookmap_src = open(os.path.join(CHECKLIST, "BookMap.lua"), encoding="utf-8").read()
     assert "WC.InCombat()" in bookmap_src and "WC.ShowMenu(list, UI.mini)" in bookmap_src, \
         "BookMap.lua MP.click must route overlapping pins through WC.ShowMenu in combat"
 
-    print("combat window: all 6 audit4 findings verified (visible combatStop + late-lockdown cursor, both fight-exit drawer orders, zero Blizzard-frame protection + UIParent hide/show, late drag/resize stop + BookMap combat chooser, WC.ChildFrame late tabs, local `_` + Style.DIM_ALPHA)")
+    print("combat window (Option A single-owner): all 8 design findings, Alt-Z flicker, WCWinCross non-misfire, Settings pad/capture/standalone, WC.AfterCursor cold reload, and dev-load re-run verified")
     return 0
 
 

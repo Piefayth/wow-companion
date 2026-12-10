@@ -142,7 +142,6 @@ do
 	local bus = E.bus or CreateFrame("Frame")
 	E.bus = bus
 	E.inCombat = InCombatLockdown() and true or false
-	E.keyLayers = E.keyLayers or {}
 	local function setCombat(on, runWake)
 		on = on and true or false
 		if E.inCombat == on then
@@ -150,12 +149,7 @@ do
 			return
 		end
 		E.inCombat = on
-		if on then
-			for k in pairs(E.keyLayers) do E.keyLayers[k] = nil end
-			if E.keyOwner and not InCombatLockdown() then ClearOverrideBindings(E.keyOwner) end
-		elseif runWake then
-			wake()
-		end
+		if not on and runWake then wake() end
 		if WC.Send then WC.Send("COMBAT_CHANGED", on) end
 	end
 	bus:RegisterEvent("PLAYER_LOGIN")
@@ -223,47 +217,6 @@ do
 	function WC.AfterCombat(fn, held)
 		held = held or InCombatLockdown
 		if held() then waiting[#waiting + 1] = { fn = fn, held = held } else fn() end
-	end
-
-	-- Single protected owner for all Companion out-of-combat override bindings (Rows, WindowKeys,
-	-- Jobs, ConvMenu). Layered so modules never clobber each other and one secure ClearBindings()
-	-- on fight entry or window close releases every ordinary override even if PLAYER_REGEN_DISABLED
-	-- arrives already locked.
-	local KEY_ORDER = { "rows", "window", "jobs", "menu" }
-	local function ensureKeyOwner()
-		if E.keyOwner then return E.keyOwner end
-		if InCombatLockdown() then return nil end
-		local ok, owner = pcall(CreateFrame, "Frame", "WCOverrideKeys", UIParent, "SecureHandlerStateTemplate")
-		if ok and owner then
-			owner:SetAttribute("_onstate-fight", [[
-				if newstate == "combat" then self:ClearBindings() end
-			]])
-			RegisterStateDriver(owner, "fight", "[combat] combat; free")
-			E.keyOwner = owner
-			return owner
-		end
-	end
-	WC.AfterCombat(ensureKeyOwner)
-	local function applyKeys()
-		local owner = ensureKeyOwner()
-		if not owner or InCombatLockdown() then return end
-		ClearOverrideBindings(owner)
-		if WC.InCombat() then return end
-		local merged = {}
-		for _, name in ipairs(KEY_ORDER) do
-			local map = E.keyLayers[name]
-			if map then
-				for k, target in pairs(map) do merged[k] = target end
-			end
-		end
-		for k, target in pairs(merged) do
-			SetOverrideBindingClick(owner, true, k, target)
-		end
-	end
-	function WC.KeyOwner() return ensureKeyOwner() end
-	function WC.Keys(layer, map)
-		E.keyLayers[layer] = map
-		applyKeys()
 	end
 
 	-- fn(...) caught, so the caller goes on; a failure goes to the game's error
@@ -455,17 +408,6 @@ do
 			SmartNavigation:SetTargetButtonForFrame(frame, button)
 			SmartNavigation:SetTargetButtonForFrame(frame, nil)
 		end)
-	end
-	-- Whether SmartNavigation's current button lives inside ancestor (never hide an ancestor
-	-- while it holds the live cursor; wait for AimCursor to transfer after combat restriction lifts).
-	function WC.HoldsCursor(ancestor)
-		if not (ancestor and SmartNavigation) then return false end
-		local cur = SmartNavigation.GetCurrentButton and SmartNavigation:GetCurrentButton() or SmartNavigation.currentButton
-		while cur do
-			if cur == ancestor then return true end
-			cur = cur.GetParent and cur:GetParent() or nil
-		end
-		return false
 	end
 	function WC.AfterCursor(fn) return WC.AfterCombat(fn, fight) end
 

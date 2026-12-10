@@ -230,6 +230,10 @@ WC.Link = {
 	Current = function() return VIEW_SLOT end,
 }
 WC.Window = {}
+WC.FocusArt = { Sync = function() end }
+ClearOverrideBindings = ClearOverrideBindings or function() end
+SetOverrideBindingClick = SetOverrideBindingClick or function() end
+GetBindingAction = GetBindingAction or function() return "" end
 WC.Perf = { Wrap = function(_, fn) return fn end }
 WC.IsFocused = function() return true end
 WC.Say = function() end
@@ -445,7 +449,7 @@ WC.Panel.OnTab(WINDOW, 1)
 WC.Panel.Enter()
 assert(WC.Panel.Chosen().name == "Stonelash Scorpid")
 
-WCWindowTriangle:GetScript("OnClick")(WCWindowTriangle, "LeftButton", true)
+WCWinTriangle:GetScript("OnClick")(WCWinTriangle, "LeftButton", true)
 assert(MENU_ANCHOR == K.ui.panel and #LAST_MENU > 0, "Triangle must anchor More to the panel frame")
 local _, pad = WC.Panel.Page()
 local prompts = pad.prompts()
@@ -457,13 +461,13 @@ local continent, x, y = WC.Arrow.At()
 assert(continent == 1 and math.abs(x - 53.3) < 0.01 and math.abs(y - 31.3) < 0.01)
 
 -- Follow link: item:8170 -> npc:11735 (depth 2)
-pad.cross()
+pad.crossDown()
 assert(K.nav:Depth() == 2 and K.built.title == "Stonelash Scorpid" and K.built.address == "npc:11735")
 assert(K.ui.mapView.frame:IsShown(), "creature page should show its map")
 
 -- Follow link onward: npc:11735 -> zone:1451 (depth 3) with per-level view chips!
 assert(WC.Panel.Chosen().name == "Silithus")
-pad.cross()
+pad.crossDown()
 assert(K.nav:Depth() == 3 and K.built.title == "Silithus" and K.built.address == "zone:1451")
 assert(K.built.viewKey == "all" and WC.Panel.Chosen().name == "Stonelash Scorpid")
 -- Step view chip on drilled-in zone page to "vendors"!
@@ -513,7 +517,7 @@ end
 WC.Link.Run({ kind = "panel", to = "plan:Silithus" })
 WC.Panel.Enter()
 assert(K.built.title == "Silithus" and K.ui.mapView.frame:IsShown())
-pad.cross()
+pad.crossDown()
 assert(K.nav:Depth() == 2 and K.built.title == "Skin scorpids", "plan step opens errand detail")
 local foundItemLink = false
 for _, it in ipairs(K.built.items) do
@@ -563,7 +567,7 @@ assert(K.built.tableLines and #K.built.tableLines[1] == 3, "compare table should
 pad.move(0, 1)
 pad.move(0, 1)
 assert(WC.Panel.Chosen().name == "Silithus loop", "cursor should reach Silithus loop option")
-pad.cross()
+pad.crossDown()
 assert(K.nav:Depth() == 2 and K.built.title == "Silithus loop", "option opens inline sub-page locally")
 assert(K.ui.mapView.frame:IsShown(), "inline option sub-page renders route map")
 pad.circle()
@@ -591,46 +595,41 @@ WC.Link.Run({
 })
 WC.Panel.Enter()
 assert(WC.Panel.Chosen().name == "Target Rutgar")
-assert(pad.crossButton() == "WCPanelPress")
-local btn = _G.WCPanelPress
-local pre, post = btn:GetScript("PreClick"), btn:GetScript("PostClick")
-pre(btn, "LeftButton", true)
-pre(btn, "LeftButton", false)
-assert(btn:GetAttribute("macrotext") == "/target Rutgar Glyphshaper", "free macro arms on tap")
-post(btn, "LeftButton", false)
-assert(btn:GetAttribute("macrotext") == nil)
+assert(pad.crossDown() == "armed")
+local up = pad.crossUp()
+assert(up and up.macro == "/target Rutgar Glyphshaper", "free macro arms on tap")
 
 -- Cost macro requires WC.HOLD
 pad.move(0, 1)
 assert(WC.Panel.Chosen().name == "Use Hearthstone")
-pre(btn, "LeftButton", true)
+assert(pad.crossDown() == "armed")
 NOW = NOW + 0.3
-pre(btn, "LeftButton", false)
-assert(btn:GetAttribute("macrotext") == nil, "short tap must not arm cost macro")
-pre(btn, "LeftButton", true)
+assert(pad.crossUp() == nil, "short tap must not arm cost macro")
+assert(pad.crossDown() == "armed")
 NOW = NOW + 0.9
-pre(btn, "LeftButton", false)
-assert(btn:GetAttribute("macrotext") == "/use Hearthstone", "full hold arms cost macro")
-post(btn, "LeftButton", false)
+up = pad.crossUp()
+assert(up and up.macro == "/use Hearthstone", "full hold arms cost macro")
 
 -- Guide & Pin actions act locally
 pad.move(0, 1)
-pad.cross()
+assert(pad.crossDown() == "plain")
 continent, x, y = WC.Arrow.At()
 assert(continent == 1 and math.abs(x - 51.2) < 0.01 and math.abs(y - 38.9) < 0.01)
 pad.move(0, 1)
-pad.cross()
+assert(pad.crossDown() == "plain")
 assert(PINNED and PINNED.map == 1451 and PINNED.label == "Pin Camp")
 
 -- Open Posts with open_tab = true opens Counter tab directly with `from`
 pad.move(0, 1)
 OPENED_TAB = nil
-pad.cross()
+assert(pad.crossDown() == "plain")
 assert(OPENED_TAB and OPENED_TAB.kind == "counter" and OPENED_TAB.from.tab == "Chat")
 
 -- 5. Combat browsing (stays entered, macros blocked), History, Mouse parity, Local Close, Per-conversation persistence
+for _ = 1, 4 do pad.move(0, -1) end
+assert(WC.Panel.Chosen().name == "Target Rutgar")
 COMBAT = true
-assert(WC.Panel.Entered() and pad.crossButton() == nil)
+assert(WC.Panel.Entered() and pad.crossDown() == nil)
 COMBAT = false
 
 assert(WC.Panel.HistoryCount() >= 3)
@@ -662,16 +661,14 @@ WC.Panel.OnConversation("")
 assert(not WC.Panel.IsOpen(), "Main stays closed while l1 has its own open panel")
 
 -- A reload asked for (a look's, a `reload` step's) is the panel's Reload UI action: with no panel
--- open it is a panel of its own, and cross on it arms /reload on WCPanelPress
+-- open it is a panel of its own, and cross on it arms /reload via pad.crossDown/crossUp
 WC.Link.Run({ kind = "reload" })
 assert(WC.Panel.IsOpen() and WC.Panel.Title() == "Reload", "a reload opens a panel when none is open")
 WC.Panel.Enter()
 assert(WC.Panel.Chosen().name == "Reload UI" and #K.built.items == 1)
-assert(pad.crossButton() == "WCPanelPress")
-pre(btn, "LeftButton", true)
-pre(btn, "LeftButton", false)
-assert(btn:GetAttribute("macrotext") == "/reload", "the reload action arms /reload")
-post(btn, "LeftButton", false)
+assert(pad.crossDown() == "armed")
+up = pad.crossUp()
+assert(up and up.macro == "/reload", "the reload action arms /reload")
 -- on top of the agent's own panel, which stays under it
 WC.Link.Run({ kind = "reload", slot = "l1" })
 VIEW_SLOT = "l1"
@@ -723,7 +720,7 @@ assert(WC.Panel.Chosen().label == "SKINNED", "the chosen row is the skinned one"
 WC.Panel.PlaceRoom(WINDOW)
 n, at = lit()
 assert(n == 1 and at.label == "SKINNED", "a redraw keeps the cursor on the skinned row")
-pad.cross()
+pad.crossDown()
 assert(K.nav:Depth() == 2 and K.built.title == "Rugged Leather")
 pad.circle()
 n, at = lit()

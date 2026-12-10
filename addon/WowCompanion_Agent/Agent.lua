@@ -484,8 +484,11 @@ frame:SetScript("OnEvent", function(_, event, ...)
 			paintConversations()
 			renderPending()
 		end
-		WC.AfterCombat(initWindow)
-		if WC.ItemView and WC.ItemView.Prepare then WC.AfterCombat(WC.ItemView.Prepare) end
+		-- Gate window + item viewer build on WC.AfterCursor (both lockdown and Combat restriction
+		-- clear) so SmartNavigation marks and WCWindowStop's permanent cursor anchor run synchronously.
+		local gate = WC.AfterCursor or WC.AfterCombat
+		gate(initWindow)
+		if WC.ItemView and WC.ItemView.Prepare then gate(WC.ItemView.Prepare) end
 		WC.Link.SetUnread(unreadSet())
 		-- the last reply per conversation, as it stood when the reload saved
 		WC.Safely("the board's restore", function()

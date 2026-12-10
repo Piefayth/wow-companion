@@ -35,7 +35,7 @@ local function expect(stop)
 end
 u.choose(2); expect(2)
 MOUSE=true; C.BookRedraw()
-expect(2); assert(not p.pad.crossButton() and not p.pad.squareLabel())
+expect(2); assert(#p.pad.prompts()==0 and not p.pad.squareLabel())
 local function enter(r) pointed=r; r:GetScript("OnEnter")(r) end
 local function leave(r) pointed=nil; r:GetScript("OnLeave")(r) end
 local function click(r) pointed=r; r:GetScript("OnClick")(r,"LeftButton") end

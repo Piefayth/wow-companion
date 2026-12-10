@@ -27,15 +27,12 @@ WC.Perf = WC.Perf or { Wrap = function(_, fn) return fn end }
 WC.FocusArt = WC.FocusArt or { Sync = function() end }
 WC.Pad = WC.Pad or { State = function() return nil, {} end }
 WC.AimCursor = WC.AimCursor or function() end
+WC.Companion = WC.Companion or {}
+WC.Companion.built = function() return WINDOW end
 BOUND = {}
 ClearOverrideBindings = function() BOUND = {} end
 SetOverrideBindingClick = function(_, _, key, button) BOUND[key] = button end
 GetBindingAction = function(key) return BOUND[key] and ("CLICK " .. BOUND[key] .. ":LeftButton") or "" end
-WC.Keys = function(_, map)
-	if InCombatLockdown and InCombatLockdown() then return end
-	ClearOverrideBindings()
-	for k, v in pairs(map or {}) do SetOverrideBindingClick(nil, true, k, v) end
-end
 """
 
 WALK = r"""
@@ -110,7 +107,7 @@ function CROSS_WALK(tool, page, name, misses, settle)
 			local text = b:GetAttribute("macrotext")
 			local onDown = b:GetAttribute("useOnKeyDown") ~= false
 			if text and text ~= "" and down == onDown then
-				local own = text:match("^/run (WCTool%a+%b())$")
+				local own = text:match("^/run (WCWinPress%(%))$")
 				if own then assert(loadstring(own))()
 				else acted = acted or (press and text == press.macro and "macro") or ("a macro not its press's: " .. text) end
 			end
@@ -148,7 +145,7 @@ function CROSS_WALK(tool, page, name, misses, settle)
 				local here = where .. " > " .. tostring(it.name or it.key) .. " [" .. sig .. "]"
 				WALKED[#WALKED + 1] = here .. (tool.CantOf(it) and (" cant " .. tostring(tool.CantOf(it))) or "")
 				local press = tool.PressOf(it)
-				local want = press and (press.hold and ("WCToolHold" .. name) or (press.secure or press.macro) and ("WCToolCross" .. name)) or "WCWindowCross"
+				local want = "WCWinCross"
 				if BOUND.PAD1 ~= want then
 					misses[#misses + 1] = here .. ": cross bound to " .. tostring(BOUND.PAD1) .. ", wanted " .. want
 				end

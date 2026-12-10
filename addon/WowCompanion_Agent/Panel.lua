@@ -12,7 +12,7 @@
 --     Inside panel (WC.Nav): window header band shows Style.Trail (Main > Panel > ...); Style.Lamp
 --       lights the one cursor row; Up/Down walks Style.List (or scrolls); Left/Right steps views
 --       (Style.Chips) at any stack depth; Cross follows links/doors or runs local acts (protected
---       macros via WCPanelPress, holds for cost=true, the Reload UI action a reload asks for);
+--       macros via WCWinCross, holds for cost=true, the Reload UI action a reload asks for);
 --       Circle pops one level (legend names destination, "Chat" at panel root); Square is Guide me;
 --       Triangle is More (row verbs + Open in <Tab> + Earlier panels + Close panel).
 --   Mouse:
@@ -239,19 +239,6 @@ local function ensureMouseSurface(marker, viewport)
 	surface:Position()
 end
 
--- Dedicated controller secure press button for panel macro commands (tap for free, WC.HOLD for cost).
-local function ensurePressButton()
-	if K.pressBtn then return K.pressBtn end
-	if InCombatLockdown() then return nil end
-	local b = WC.ChildFrame("Button", UIParent, true, "WCPanelPress", "SecureActionButtonTemplate")
-	b:Hide()
-	b:SetAttribute("type", "macro")
-	b:SetAttribute("useOnKeyDown", false)
-	b:RegisterForClicks("LeftButtonDown", "LeftButtonUp")
-	K.pressBtn = b
-	return b
-end
-
 local function cancelHold()
 	if K.hold then
 		if K.holdRow and K.holdRow.charge then K.holdRow.charge:Set(nil) end
@@ -259,56 +246,6 @@ local function cancelHold()
 		WC.Send("LEGEND_HOLD", nil)
 	end
 	K.armed = nil
-end
-
-local function wirePressButton()
-	local b = ensurePressButton()
-	if not b then return end
-	b:SetScript("PreClick", function(self, button, down)
-		if InCombatLockdown() then cancelHold(); return end
-		self:SetAttribute("macrotext", nil)
-		if button ~= "LeftButton" or WC.Mouse() or not K.entered then return cancelHold() end
-		local it = P.Chosen()
-		local press = it and pressOf(it)
-		if down then
-			cancelHold()
-			if not (press and press.macro) then return end
-			if press.hold then
-				K.hold = { ident = it.ident, words = press.words, macro = press.macro, at = GetTime(), need = press.hold }
-				if K.list then
-					local row = K.list:RowOf(it.ident)
-					if row then
-						row.charge = row.charge or S.Charge(row)
-						row.charge:Set(K.hold)
-						K.holdRow = row
-					end
-				end
-				WC.Send("LEGEND_HOLD", press.hold)
-			else
-				K.armed = { ident = it.ident, macro = press.macro }
-			end
-			return
-		end
-		-- Up edge: verify row and terms still match before running macro.
-		if K.hold then
-			local h = K.hold
-			cancelHold()
-			if press and press.macro == h.macro and it.ident == h.ident and S.Held(h, GetTime()) then
-				self:SetAttribute("macrotext", h.macro)
-			end
-		elseif K.armed then
-			local a = K.armed
-			K.armed = nil
-			if press and press.macro == a.macro and it.ident == a.ident then
-				self:SetAttribute("macrotext", a.macro)
-			end
-		end
-	end)
-	b:SetScript("PostClick", function(self, _, down)
-		if down then return end
-		if not InCombatLockdown() then self:SetAttribute("macrotext", nil) end
-		C_Timer.After(0.1, draw)
-	end)
 end
 
 local function findAskAndFoot(frame)
@@ -337,6 +274,7 @@ local function ensureUI(frame)
 	local rock = WC.ChildFrame("Frame", frame, true)
 	S.PageRock(rock)
 	rock:Hide()
+	WC.MarkIgnored(rock)
 	ui.rock = rock
 
 	local panel = WC.ChildFrame("Frame", rock, true)
@@ -347,6 +285,7 @@ local function ensureUI(frame)
 
 	-- Spine + covers on the seam, standing over the window's top/bottom shadows (Style.OVER_SHADE).
 	local spineHost = WC.ChildFrame("Frame", frame, true)
+	WC.MarkIgnored(spineHost)
 	spineHost:SetAllPoints()
 	spineHost:SetFrameLevel(frame:GetFrameLevel() + S.OVER_SHADE)
 	spineHost:Hide()
@@ -1210,18 +1149,58 @@ local pad = {
 		if dy ~= 0 then moveCursor(dy)
 		elseif dx ~= 0 then stepView(dx) end
 	end,
-	crossButton = function()
-		if WC.InCombat() or not K.entered then return nil end
+	crossDown = function()
+		cancelHold()
+		if WC.Mouse() or not K.entered then return nil end
+		local it = P.Chosen()
+		if not it or (WC.CombatOff and WC.CombatOff(it)) then return nil end
+		local press = pressOf(it)
+		if press and press.macro then
+			if WC.InCombat() or InCombatLockdown() then return nil end
+			if press.hold then
+				K.hold = { ident = it.ident, words = press.words, macro = press.macro, at = GetTime(), need = press.hold }
+				if K.list then
+					local row = K.list:RowOf(it.ident)
+					if row then
+						row.charge = row.charge or S.Charge(row)
+						row.charge:Set(K.hold)
+						K.holdRow = row
+					end
+				end
+				WC.Send("LEGEND_HOLD", press.hold)
+			else
+				K.armed = { ident = it.ident, macro = press.macro }
+			end
+			return "armed"
+		end
+		P.OnOpen(it)
+		return "plain"
+	end,
+	crossUp = function()
+		if WC.Mouse() or not K.entered or WC.InCombat() or InCombatLockdown() then
+			cancelHold()
+			return nil
+		end
 		local it = P.Chosen()
 		local press = it and pressOf(it)
-		if not press then return nil end
-		if press.macro then return "WCPanelPress" end
+		if K.hold then
+			local h = K.hold
+			cancelHold()
+			if press and press.macro == h.macro and it.ident == h.ident and S.Held(h, GetTime()) then
+				C_Timer.After(0.1, draw)
+				return { macro = h.macro }
+			end
+		elseif K.armed then
+			local a = K.armed
+			K.armed = nil
+			if press and press.macro == a.macro and it.ident == a.ident then
+				C_Timer.After(0.1, draw)
+				return { macro = a.macro }
+			end
+		end
 		return nil
 	end,
-	cross = function()
-		local it = P.Chosen()
-		if it then P.OnOpen(it) end
-	end,
+	cancelHold = cancelHold,
 	circle = function() popPlace() end,
 	square = function()
 		local g = guideTarget()
@@ -1379,7 +1358,6 @@ WC.Link.Handle("reload", function(inbox)
 end)
 
 -- Live value refresh ticker + game events (only while panel is visible on Chat tab).
-WC.AfterCombat(wirePressButton)
 if not K.events then
 	K.events = WC.ChildFrame("Frame", UIParent, true)
 	K.tick = 0

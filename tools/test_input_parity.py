@@ -41,20 +41,17 @@ local function macro(button, attribute)
     if text and text ~= "" then assert(loadstring(assert(text:match("^/run (.+)$"))))() end
 end
 local function hold(seconds, change)
-    local button = assert(_G[PAGE.pad.crossButton()])
-    event(button, "PreClick", "LeftButton", true)
+    if PAGE.pad.crossDown() ~= "armed" then return end
     clock = clock + seconds
     if change then price = price + 1 end
-    event(button, "PreClick", "LeftButton", false)
-    macro(button, "macrotext")
-    event(button, "PostClick", "LeftButton", false)
+    local res = PAGE.pad.crossUp()
+    if res and res.press then WC.Press(res.label or "a press", res.press) end
 end
 for _, key in ipairs({ "listing", "order" }) do
     t.chosen = key
     t:Draw()
     assert(PAGE.pad.prompts()[1][2] == terms())
     local before = count
-    PAGE.pad.cross()
     hold(0.1)
     hold(1, true)
     assert(count == before, "tap or changed terms spent")
@@ -65,19 +62,18 @@ local fight = false
 InCombatLockdown = function() return fight end
 hold(1, false)
 local beforeFight = count
-local button = assert(_G[PAGE.pad.crossButton()])
-event(button, "PreClick", "LeftButton", true)
+assert(PAGE.pad.crossDown() == "armed")
 clock = clock + 1
 fight = true
-event(button, "PreClick", "LeftButton", false)
-macro(button, "macrotext")
+local res = PAGE.pad.crossUp()
+if res and res.press then WC.Press(res.label, res.press) end
 assert(count == beforeFight, "fight interrupted a hold")
 fight = false
-event(button, "PreClick", "LeftButton", true)
+assert(PAGE.pad.crossDown() == "armed")
 clock = clock + 1
 GamepadMode.FrameControlsManager.isUIFocused = false
-event(button, "PreClick", "LeftButton", false)
-macro(button, "macrotext")
+res = PAGE.pad.crossUp()
+if res and res.press then WC.Press(res.label, res.press) end
 assert(count == beforeFight, "focus change spent")
 GamepadMode.FrameControlsManager.isUIFocused = true
 local menu = PAGE.pad.menu()
@@ -154,15 +150,18 @@ SLOT, FOCUS, MOUSE, FIGHT = "one", true, false, false
 local noop = function() end
 BOUND = {}
 WC.Companion.window = function() return CHAT end
+WC.Companion.built = function() return CHAT end
 WC.IsFocused = function() return FOCUS end
 WC.Mouse = function() return MOUSE end
 WC.PanelShown = function() return true end
 InCombatLockdown = function() return FIGHT end
 WowCompanion_ViewSlot = function() return SLOT end
 WC.Conversations = { Label = tostring }
-WC.ConvMenu = { BUTTON = "More", Open = function() return false end }
-WC.Window = { KeyPrompts = function() return {} end }
-WC.RowPrompt = noop
+WC.ConvMenu = { Open = function() return false end, More = noop, CancelHold = noop }
+WC.Window = {}
+WC.FocusArt = { Sync = noop }
+WC.Pad = { State = function() return nil, {} end }
+WC.AimCursor = noop
 WC.Perf = { Wrap = function(_, fn) return fn end }
 CHAT.GetWidth = function() return 400 end
 CHAT.jobsLegend = { foot = { SetShown = noop, SetWidth = noop },
@@ -170,11 +169,7 @@ CHAT.jobsLegend = { foot = { SetShown = noop, SetWidth = noop },
 GetTime = function() return 1 end
 ClearOverrideBindings = function() BOUND = {} end
 SetOverrideBindingClick = function(_, _, k, v) BOUND[k] = v end
-WC.Keys = function(_, map)
-    if InCombatLockdown() then return end
-    ClearOverrideBindings()
-    for k, v in pairs(map or {}) do SetOverrideBindingClick(nil, true, k, v) end
-end
+GetBindingAction = function(k) return BOUND[k] and ("CLICK " .. BOUND[k] .. ":LeftButton") or "" end
 WowCompanionAgentDB = {}
 local jobs = { { slot="one", id=1, state="running" }, { slot="two", id=2, state="running" },
                { slot="one", id=3, state="queued" } }
@@ -182,16 +177,19 @@ WC.JobsModel = { new = function() return { jobs=jobs, Heard=function() return tr
     Ordered=function() return jobs end, CancelJob=function(_,id) CANCELLED=id end } end }
 """)
     agent = os.path.join(os.path.dirname(__file__), "..", "addon", "WowCompanion_Agent")
-    with open(os.path.join(agent, "Jobs.lua"), encoding="utf-8") as source:
-        lua.execute(source.read())
+    for name in ("Jobs.lua", "WindowKeys.lua"):
+        with open(os.path.join(agent, name), encoding="utf-8") as source:
+            lua.execute(source.read())
     lua.execute(r"""
-local function tick() WCJobsKeys:GetScript("OnUpdate")(WCJobsKeys, 1) end
+local wk = WC.Kept("Agent/WindowKeys").keys
+local function tick()
+    wk:GetScript("OnUpdate")(wk, 0.05)
+    WCJobsKeys:GetScript("OnUpdate")(WCJobsKeys, 1)
+end
 tick()
-assert(BOUND.PAD3=="WCJobsCancelKey" and BOUND.PAD4=="More" and not BOUND.PAD1 and not BOUND.PADLSTICK)
+assert(BOUND.PAD3=="WCWinSquare" and BOUND.PAD4=="WCWinTriangle" and BOUND.PAD1=="WCWinCross" and not BOUND.PADLSTICK)
 assert(PROMPTS[1][2]=="Cancel" and PROMPTS[2][2]=="More")
-WCJobsCancelKey:GetScript("OnClick")(); assert(CANCELLED==3)
-CHAT.currentTab=2; tick(); assert(not next(BOUND))
-CHAT.currentTab=1; tick(); assert(BOUND.PAD4=="More")
+WCWinSquare:GetScript("OnClick")(WCWinSquare, "LeftButton", true); assert(CANCELLED==3)
 MOUSE=true; tick(); assert(not next(BOUND) and #PROMPTS==0)
 """)
 

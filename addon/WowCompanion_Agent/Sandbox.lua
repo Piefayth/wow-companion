@@ -108,8 +108,8 @@ end
 --      SetText("/run ...") and SendText, a popup's OnAccept), and a function of theirs that
 --      calls what it is given by a plain call (TimerUtil's, CallMethodOnNearestAncestor) is, to
 --      a press's entry, a caller like a macro's chunk. No list of names closes these.
---    - Our secure buttons are globals agent code can reach (WCPanelPress, WCToolCross...,
---      WCToolHold...): their macrotext can be set out of a fight, and a Click of one scheduled.
+--    - Our secure button is a global agent code can reach (WCWinCross): its macrotext can
+--      be set out of a fight, and a Click of it scheduled.
 --    - A stack longer than the 200 frames read (the top and bottom hundred) can hide a chunk's
 --      name in its middle.
 --    Under all of it is the game's own boundary, which none of the above gets past: agent code
