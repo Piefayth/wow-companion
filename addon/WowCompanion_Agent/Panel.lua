@@ -1,6 +1,8 @@
 -- Agent side panel in the Chat tab (WC.Panel): opens beside the conversation transcript on
--- Style.SPLIT (55/45) with Style.Spine down the seam, built exclusively from Core's Style parts,
--- WC.Nav, WC.Lines, WC.MapView, WC.Chart, WC.LiveValue and WC.ConvMenu.
+-- Style.SPLIT (55/45) with Style.Spine down the seam, running the Companion window's shared
+-- WC.Pages application language in context (Compendium, Errands, Counter, Settings and composed
+-- sections) through Core's Style parts, WC.Nav, WC.Lines, WC.MapView, WC.Chart, WC.LiveValue and
+-- WC.ConvMenu. Every control acts locally and immediately; nothing in the panel messages the agent.
 --
 -- Input contract (docs/ui-style.md, docs/proposals/input-ux.md):
 --   Controller:
@@ -9,16 +11,16 @@
 --       conversation.
 --     Inside panel (WC.Nav): window header band shows Style.Trail (Main > Panel > ...); Style.Lamp
 --       lights the one cursor row; Up/Down walks Style.List (or scrolls); Left/Right steps views
---       (Style.Chips); Cross acts/enters (protected macros via WCPanelPress, holds for cost=true,
---       waiting chat offers via WC.Offer.BUTTON); Circle pops one level (legend names destination,
---       "Chat" at panel root); Square is Guide me; Triangle is More (row verbs + Earlier panels +
---       Close panel).
+--       (Style.Chips) at any stack depth; Cross follows links/doors or runs local acts (protected
+--       macros via WCPanelPress, holds for cost=true, waiting chat offers via WC.Offer.BUTTON);
+--       Circle pops one level (legend names destination, "Chat" at panel root); Square is Guide me;
+--       Triangle is More (row verbs + Open in <Tab> + Earlier panels + Close panel).
 --   Mouse:
 --     Direct clicks inside panel at any time; Chat header band keeps conversations clickable,
 --     drilled-in sub-places show Style.Trail at the top of the panel well. Doors and commands light
 --     with Lamp on hover and act on one click (macro commands use clipped secure overlays); things
 --     select on click, stay lit, open on double-click, and show named Style.Button verbs anchored to
---     the panel's bottom. Right-click opens More.
+--     the panel's bottom (including Open in <Tab>, Panels, Close). Right-click opens More.
 local S = WC.Style
 local PB = WC.PanelBuild
 
@@ -28,7 +30,6 @@ local P = WC.Panel
 local K = WC.Kept("Agent/Panel")
 K.historyLimit = 10
 K.entered = K.entered or false
-K.sentReplies = K.sentReplies or {}
 
 local RIM, RULE_FOOT, ASK_H = 6, 37, 28
 local CHART_LEAST = 110
@@ -49,7 +50,7 @@ local function slotState(slot)
 	local all = dbPanels()
 	local st = all[slot]
 	if type(st) ~= "table" then
-		st = { open = false, active = nil, view = 1, history = {} }
+		st = { open = false, active = nil, view = nil, history = {} }
 		all[slot] = st
 	end
 	st.history = type(st.history) == "table" and st.history or {}
@@ -102,29 +103,22 @@ local function pointerLit(it)
 end
 
 -- Forward declarations
-local draw, layout, exitPanel, pushPlace, popPlace, popTo, openHistory, closePanel, selectHistory
+local draw, layout, exitPanel, pushPlace, pushAddress, popPlace, popTo, openHistory, closePanel, selectHistory, openInTab
 
--- Send a structured choice reply back to this conversation through the same strip path Ask uses.
-local function sendReply(text)
-	if not text or text == "" then return end
+openInTab = function(addr)
+	if not (addr and WC.Pages and WC.Pages.CanOpenTab and WC.Pages.CanOpenTab(addr)) then return false end
 	local slot = currentSlot()
-	local unheard = WC.Link and WC.Link.Unheard and WC.Link.Unheard()
-	if unheard then
-		WC.Problem(("%s: not sent, %s"):format(WC.Conversations.Label(slot), unheard))
-		return
-	end
-	local request = ("ask %s %s"):format(WC.Conversations.Wire(slot), text)
-	K.sentReplies[slot] = text
-	draw()
-	if WowCompanion_Strip and WowCompanion_Strip.Command then
-		WowCompanion_Strip.Command(request, function(read)
-			if not read then
-				if K.sentReplies[slot] == text then K.sentReplies[slot] = nil end
-				WC.Problem(("%s: the companion did not take your reply"):format(WC.Conversations.Label(slot)))
-				draw()
-			end
-		end)
-	end
+	local title = P.Title(slot) or "Panel"
+	local from = {
+		key = "chat:panel:" .. slot,
+		tab = "Chat",
+		trail = { "Chat", title },
+		back = function()
+			if WC.Companion and WC.Companion.ShowTab then WC.Companion.ShowTab("Chat") end
+			if not WC.Mouse() and not InCombatLockdown() and P.IsOpen() then P.Enter() end
+		end,
+	}
+	return WC.Pages.OpenInTab(addr, from)
 end
 
 -- Clipped mouse secure overlay for macro command rows and dock buttons (ToolMouse.lua pattern).
@@ -485,13 +479,15 @@ local function ensureUI(frame)
 	return ui
 end
 
--- Navigation stack for the panel (depth 1 = active panel root; depth > 1 = drilled-in thing / history).
+-- Navigation stack for the panel (depth 1 = active panel root; depth > 1 = linked page / sub-page / history).
 local function ensureNav()
 	local rec = activeRecord()
 	if not rec then K.nav = nil; return nil end
 	local rootId = "root:" .. tostring(slotState().active)
 	if not K.nav or K.nav:Entry(1).place.id ~= rootId then
-		K.nav = WC.Nav.New({ id = rootId, title = (rec.spec and rec.spec.title) or "Panel", spec = rec.spec })
+		local title = (rec.spec and (rec.spec.title or rec.spec.to)) or "Panel"
+		K.nav = WC.Nav.New({ id = rootId, title = title, spec = rec.spec })
+		K.nav:Entry(1).filter = slotState().view
 	end
 	return K.nav
 end
@@ -502,20 +498,38 @@ local function currentPlace()
 end
 
 local function buildCurrent()
-	local place = currentPlace()
+	local nav = ensureNav()
+	local top = nav and nav:Top()
+	local place = top and top.place
 	if not place then return nil end
 	if place.isHistory then
 		local st = slotState()
 		return PB.HistoryPlace(st.history, st.active, function(idx) selectHistory(idx) end)
 	end
-	local st = slotState()
-	local isRoot = K.nav and K.nav:Depth() == 1
-	local built = PB.Build(place.spec, isRoot and (st.view or 1) or 1, {
-		sendReply = sendReply,
-		sentReply = K.sentReplies[currentSlot()],
-		includeOffer = isRoot,
-	})
-	place.title = built.title
+	local isRoot = nav:Depth() == 1
+	local built
+	if place.address then
+		built = WC.Pages and WC.Pages.Resolve and WC.Pages.Resolve(place.address, { viewKey = top.filter })
+		if not built then
+			built = {
+				address = place.address,
+				title = place.title or place.address,
+				lines = { { kind = "head", text = "PAGE" }, { text = place.address, value = "Unavailable", kind = "dim" } },
+				items = {},
+				hasLive = false,
+			}
+		end
+	else
+		built = PB.Build(place.spec, top.filter, {
+			includeOffer = isRoot,
+			openInTab = openInTab,
+		})
+	end
+	place.title = built.title or place.title
+	if isRoot and built.title then
+		local rec = activeRecord()
+		if rec then rec.title = built.title end
+	end
 	return built
 end
 
@@ -650,7 +664,10 @@ local function layDock(ui, innerW, built)
 	local verbs = {}
 	local it = P.Chosen()
 	if it and it.kind == "thing" then
-		if it.go then
+		if it.to then
+			local addr, title = it.to, it.name
+			verbs[#verbs + 1] = { label = "Open", run = function() pushAddress(addr, title) end }
+		elseif it.go then
 			local inside = it.go
 			verbs[#verbs + 1] = { label = "Open", run = function() pushPlace(inside) end }
 		end
@@ -662,17 +679,17 @@ local function layDock(ui, innerW, built)
 		if it.square then
 			verbs[#verbs + 1] = { label = it.square.words, run = it.square.fn }
 		end
-		if it.openKey and WC.Companion and WC.Companion.CanOpen and WC.Companion.CanOpen("thing", it.openKey) then
-			local key = it.openKey
-			verbs[#verbs + 1] = { label = "Compendium", run = function() WC.Companion.Open("thing", key) end }
+		if it.to and WC.Pages and WC.Pages.CanOpenTab and WC.Pages.CanOpenTab(it.to) then
+			local addr = it.to
+			verbs[#verbs + 1] = { label = WC.Pages.TabOf(addr) or "Open tab", run = function() openInTab(addr) end }
 		end
 	elseif built and built.placeSpot then
 		local spot = built.placeSpot
 		verbs[#verbs + 1] = { label = "Guide me", run = function() PB.AimAt(spot) end }
 	end
-	if built and built.openKey and not (it and it.openKey) and WC.Companion and WC.Companion.CanOpen and WC.Companion.CanOpen("thing", built.openKey) then
-		local key = built.openKey
-		verbs[#verbs + 1] = { label = "Compendium", run = function() WC.Companion.Open("thing", key) end }
+	local pageAddr = built and built.address
+	if pageAddr and not (it and it.kind == "thing" and it.to) and WC.Pages and WC.Pages.CanOpenTab and WC.Pages.CanOpenTab(pageAddr) then
+		verbs[#verbs + 1] = { label = built.tab or WC.Pages.TabOf(pageAddr) or "Open tab", run = function() openInTab(pageAddr) end }
 	end
 	local st = slotState()
 	if #st.history > 1 then
@@ -838,7 +855,11 @@ draw = function()
 		ui.chips:SetPoint("TOPRIGHT", ui.panel, "TOPRIGHT", -pad, -y)
 		ui.chips:SetWidth(innerW)
 		local chH = ui.chips:Set(built.views, built.viewKey, function(key)
-			slotState().view = key
+			local nav = ensureNav()
+			if nav then
+				nav:Top().filter = key
+				if nav:Depth() == 1 then slotState().view = key end
+			end
 			K.chosenKey = nil
 			ui.list:Reset()
 			ui.scroll:SetVerticalScroll(0)
@@ -1001,6 +1022,11 @@ pushPlace = function(place)
 	draw()
 end
 
+pushAddress = function(addr, fallbackTitle)
+	if not addr or addr == "" then return end
+	pushPlace({ id = "addr:" .. addr, title = fallbackTitle or addr, address = addr })
+end
+
 popPlace = function()
 	local nav = ensureNav()
 	if not nav then exitPanel(); return end
@@ -1033,7 +1059,7 @@ selectHistory = function(idx)
 	local st = slotState()
 	if not st.history[idx] then return end
 	st.active = idx
-	st.view = 1
+	st.view = nil
 	st.open = true
 	K.nav = nil
 	K.chosenKey = nil
@@ -1073,8 +1099,9 @@ end
 function P.OnOpen(it)
 	if not it or noStop(it) then return end
 	if WC.Mouse() and it.kind == "thing" then
-		-- Double-click on a thing opens its inside
-		if it.go then pushPlace(it.go) end
+		-- Double-click on a thing opens its linked address or inline sub-page
+		if it.to then pushAddress(it.to, it.name)
+		elseif it.go then pushPlace(it.go) end
 		return
 	end
 	local press = pressOf(it)
@@ -1082,6 +1109,8 @@ function P.OnOpen(it)
 	if press and press.fn then
 		press.fn(it)
 		draw()
+	elseif it.to then
+		pushAddress(it.to, it.name)
 	elseif it.go then
 		pushPlace(it.go)
 	end
@@ -1090,27 +1119,21 @@ end
 function P.RowMenu(it)
 	local out = {}
 	if it then
-		if it.inspectKind and it.inspectId then
-			local kind, id, name = it.inspectKind, it.inspectId, it.name
-			out[#out + 1] = { "Inspect", function()
-				pushPlace({ id = ("thing:%s:%s"):format(kind, tostring(id)), title = name,
-					spec = { title = name, sections = { { type = "thing", kind = kind, id = id } } } })
-			end }
-		end
 		if it.spot then
 			local spot = it.spot
 			out[#out + 1] = { "Guide me", function() PB.AimAt(spot) end }
 			out[#out + 1] = { "Pin on map", function() PB.PinAt(spot, it.name) end }
 		end
-		if it.openKey and WC.Companion and WC.Companion.CanOpen and WC.Companion.CanOpen("thing", it.openKey) then
-			local key = it.openKey
-			out[#out + 1] = { "Open in Compendium", function() WC.Companion.Open("thing", key) end }
+		if it.to and WC.Pages and WC.Pages.CanOpenTab and WC.Pages.CanOpenTab(it.to) then
+			local addr = it.to
+			local tab = WC.Pages.TabOf(addr) or "Tab"
+			out[#out + 1] = { "Open in " .. tab, function() openInTab(addr) end }
 		end
 	end
-	if K.built and K.built.openKey and not (it and it.openKey)
-		and WC.Companion and WC.Companion.CanOpen and WC.Companion.CanOpen("thing", K.built.openKey) then
-		local key = K.built.openKey
-		out[#out + 1] = { "Open in Compendium", function() WC.Companion.Open("thing", key) end }
+	local pageAddr = K.built and K.built.address
+	if pageAddr and not (it and it.to) and WC.Pages and WC.Pages.CanOpenTab and WC.Pages.CanOpenTab(pageAddr) then
+		local tab = K.built.tab or WC.Pages.TabOf(pageAddr) or "Tab"
+		out[#out + 1] = { "Open in " .. tab, function() openInTab(pageAddr) end }
 	end
 	local st = slotState()
 	if #st.history > 1 then
@@ -1149,10 +1172,18 @@ end
 
 local function stepView(dx)
 	if not (K.built and K.built.views and #K.built.views > 1 and dx ~= 0) then return end
-	local n = #K.built.views
-	local cur = K.built.viewKey or 1
-	local nxt = ((cur - 1 + dx) % n) + 1
-	slotState().view = nxt
+	local views = K.built.views
+	local n = #views
+	local curIdx = 1
+	for i, v in ipairs(views) do
+		if v.key == K.built.viewKey then curIdx = i break end
+	end
+	local nxt = views[((curIdx - 1 + dx) % n) + 1]
+	local nav = ensureNav()
+	if nav then
+		nav:Top().filter = nxt.key
+		if nav:Depth() == 1 then slotState().view = nxt.key end
+	end
 	K.chosenKey = nil
 	if K.ui then K.ui.list:Reset(); K.ui.scroll:SetVerticalScroll(0) end
 	draw()
@@ -1204,6 +1235,8 @@ local padPage = {
 			if press and press.words then
 				local full = press.hold and K.hold and K.hold.key == it.key and S.Held(K.hold, GetTime())
 				out[#out + 1] = { "PAD1", full and S.RELEASE or press.words, press.hold and true or nil, lit = full or nil }
+			elseif it and it.to then
+				out[#out + 1] = { "PAD1", it.name }
 			elseif it and it.go then
 				out[#out + 1] = { "PAD1", it.go.title or it.name }
 			elseif it and cantOf(it) then
@@ -1231,7 +1264,7 @@ end
 function P.Title(slot)
 	local rec = activeRecord(slot)
 	if not rec then return nil end
-	return (rec.spec and rec.spec.title) or (K.built and K.built.title) or "Panel"
+	return rec.title or (rec.spec and rec.spec.title) or (K.built and K.built.title) or (rec.spec and rec.spec.to) or "Panel"
 end
 
 function P.HistoryCount(slot)
@@ -1272,6 +1305,11 @@ function P.Contains(hit)
 	return false
 end
 
+function P.Navigate(addr, title)
+	if not P.IsOpen() then return end
+	pushAddress(addr, title)
+end
+
 function P.Open(spec, slot)
 	slot = slot or WC.Link.Current() or currentSlot()
 	local st = slotState(slot)
@@ -1285,9 +1323,8 @@ function P.Open(spec, slot)
 	st.history[#st.history + 1] = { at = time(), spec = saved }
 	while #st.history > K.historyLimit do table.remove(st.history, 1) end
 	st.active = #st.history
-	st.view = 1
+	st.view = nil
 	st.open = true
-	K.sentReplies[slot] = nil
 	if slot == currentSlot() then
 		K.nav = nil
 		K.chosenKey = nil
@@ -1295,7 +1332,7 @@ function P.Open(spec, slot)
 		layout()
 		draw()
 	end
-	return ("panel opened: %s"):format(saved.title or "Panel")
+	return ("panel opened: %s"):format(saved.title or saved.to or "Panel")
 end
 
 function P.OnConversation(slot)
@@ -1376,8 +1413,5 @@ mod:On("INPUT_MODE", function()
 	if P.IsOpen() then draw() end
 end)
 mod:On("ERRANDS_CHANGED", function()
-	if P.IsOpen() and K.ui and K.ui.panel:IsVisible() then draw() end
-end)
-mod:On("COMPANION_HEARD", function()
 	if P.IsOpen() and K.ui and K.ui.panel:IsVisible() then draw() end
 end)
