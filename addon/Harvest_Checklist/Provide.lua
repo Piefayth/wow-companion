@@ -11,10 +11,7 @@
 -- player moves).
 --   itemSource.npc(id), .object(id) -> { name, faction ("A", "H", nil for both or not known),
 --       spawns = { { map, x, y }, ... } } (x, y 0-100) | nil
---   itemSource.sources(itemID) -> { { type = "vendor", npc }, { type = "drop", npc, drops, of },
---       { type = "skin", npc, drops, of }, ... }: every vendor whose shop a read of ours or of other
---       players' holds it, and every creature whose corpses held it (Loot's tallies, EG Link's and
---       Drop Tables' counts: drops of of corpses)
+--   itemSource.sources(itemID) -> acquisition records by method, source and conditions. Counts name their denominator.
 --   itemSource.npcName(id) -> the creature's name (the game's, else EG Link's players') | nil
 --   nav.nearest(kind, line) -> { name, npc | object, map, x, y } | nil: the nearest thing that
 --       answers the need (the Compendium's needs: auction, bank, mailbox, flight, innkeeper, stable,
@@ -83,45 +80,58 @@ WC.Provide("itemSource", "Compendium", {
 		return { name = nameOf(e), spawns = spotsOf(e) }
 	end,
 	sources = function(item)
-		local out, seen = {}, {}
-		local function add(s)
-			local k = s.type .. ":" .. s.npc
-			if not seen[k] then
-				seen[k] = true
-				out[#out + 1] = s
-			end
-		end
-		for id, e in pairs(book().npcs) do
-			for _, w in ipairs(e.vendor and e.vendor.rows or {}) do
-				if w.item == item then add({ type = "vendor", npc = id }) break end
-			end
-		end
-		local ci = C.Claims.Item(item)
-		for _, npc in ipairs(ci and ci.vendors or {}) do add({ type = "vendor", npc = npc }) end
-		-- the corpses of ours that held it (Loot's tallies), then EG Link's, then Drop Tables'
+		local b, ci, M = book(), C.Claims.Item(item) or {}, C.BookM
 		local D = C.Sources.Loot()
-		for id in pairs(book().npcs) do
-			local corpses = D and D.Corpses and D.Corpses(id)
-			local d = corpses and corpses.items[item]
-			if d then add({ type = "drop", npc = id, drops = d.n, of = corpses.times }) end
+		local out = D and D.ItemSources and D.ItemSources(item) or {}
+		local function add(row) out[#out + 1] = row end
+		local function vendor(npc, v, source)
+			for _, w in ipairs(v and v.rows or {}) do
+				if w.item == item then add({ type = "vendor", npc = npc, offer = w, source = source, at = v.at }) end
+			end
 		end
-		-- (a lone corpse's, its quest's drops and a group's apart, as Loot's tallies are)
-		for _, key in ipairs(ci and ci.loot or {}) do
+		for npc, e in pairs(b.npcs) do vendor(npc, e.vendor, "Harvest") end
+		for _, npc in ipairs(ci.vendors or {}) do
+			local v = C.Claims.Vendor(npc)
+			if v then vendor(npc, v, C.Claims.Source(v.build, "vendors")) end
+		end
+		for _, key in ipairs(ci.loot or {}) do
 			local l = C.Claims.Loot(key)
-			if l and l.side == "npc" and not (l.spell or l.quest or l.group or l.harvest or l.luremaster) and l.windows > 0 then
-				for _, it in ipairs(l.items) do
-					if it.item == item then add({ type = "drop", npc = l.id, drops = it.drops, of = l.windows }) end
+			for _, it in ipairs(l and l.items or {}) do
+				if it.item == item then
+					for _, k in ipairs(M.itemWindowCounts(item, key, l, it)) do
+						local row = { type = M.lootKind(l), key = key, group = l.group, questLoot = l.quest, quest = k.quest,
+							spell = l.spell, harvest = l.harvest, luremaster = l.luremaster, drops = k.got.drops,
+							of = k.windows, denominator = "windows", quantity = k.got.quantity, shared = k.got.shared,
+							source = C.Claims.Source(l.build, "loot") }
+						if l.side == "fishing" then row.map = l.id else row[l.side] = l.id end
+						local e = l.side == "npc" and b.npcs[l.id] or l.side == "object" and b.objects[l.id]
+						if e then row.sourceMaps = e.maps end
+						add(row)
+					end
 				end
 			end
 		end
-		for _, way in ipairs({ { list = ci and ci.dropped, type = "drop", items = "items", of = "opened" },
-			{ list = ci and ci.skinned, type = "skin", items = "skins", of = "skinned" } }) do
-			for _, npc in ipairs(way.list or {}) do
+		for _, way in ipairs({ { ci.dropped, "drop", "items", "opened" }, { ci.skinned, "skin", "skins", "skinned" } }) do
+			for _, npc in ipairs(way[1] or {}) do
 				local dt = C.Claims.Drops(npc)
-				for _, it in ipairs(dt and dt[way.items] or {}) do
-					if it.item == item and (dt[way.of] or 0) > 0 then add({ type = way.type, npc = npc, drops = it.drops, of = dt[way.of] }) end
+				for _, it in ipairs(dt and dt[way[3]] or {}) do
+					if it.item == item then add({ type = way[2], npc = npc, drops = it.drops, quantity = it.qty,
+						of = dt[way[4]], denominator = way[4], sourceMaps = dt.maps, source = C.Claims.DropSource() }) end
 				end
 			end
+		end
+		for _, quest in ipairs(ci.rewards or {}) do
+			local q = C.Claims.Quest(quest)
+			for _, field in ipairs({ "items", "choices" }) do
+				for _, reward in ipairs(q[field]) do
+					if reward.item == item then add({ type = "reward", quest = quest, choice = field == "choices",
+						quantity = reward.count, source = C.Claims.Source(q.build, "quests.enUS") }) end
+				end
+			end
+		end
+		for _, m in ipairs(M.makeWays(item)) do
+			m.type, m.source = "recipe", "Client recipe"
+			add(m)
 		end
 		return #out > 0 and out or nil
 	end,

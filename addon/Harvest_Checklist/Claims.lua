@@ -35,7 +35,7 @@
 --   Cl.LootOf(side, id) the loot keys of one thing, every way it gave
 --   Cl.LootQuests(key) a |quest loot key's counts per quest: { [quest] = { deaths, empty, unknown, windows, items } }
 --   Cl.Item(id)         who the records say sells it and what gave it: { vendors = { npc }, loot = { key },
---                       dropped = { npc }, skinned = { npc } (the last two Drop Tables') }
+--                       rewards = { quest }, dropped = { npc }, skinned = { npc } (the last two Drop Tables') }
 --   Cl.Routes(node)     the flights recorded from a node: { { to, cost = { [standing] = copper }, seconds,
 --                       hops = { node, ... }, build, sources } }, by destination
 --   Cl.Master(node)     the flight master recorded at a node (an NPC ID), nil when none was
@@ -215,7 +215,7 @@ function Cl.Item(id)
 		local f, f2 = fields(s or "\t"), fields(s2 or "\t")
 		local loot = {}
 		for key in (f[2] or ""):gmatch("[^;]+") do loot[#loot + 1] = key end
-		c = { vendors = ids(f[1]), loot = loot, dropped = ids(f2[1]), skinned = ids(f2[2]) }
+		c = { vendors = ids(f[1]), loot = loot, rewards = ids(f[3]), dropped = ids(f2[1]), skinned = ids(f2[2]) }
 	end
 	cache.item[id] = c or false
 	return c or nil

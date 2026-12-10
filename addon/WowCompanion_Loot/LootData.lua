@@ -178,6 +178,41 @@ function D.Corpses(id)
 	if not (m and m.n + m.e > 0) then return nil end
 	return { times = m.n + m.e, items = m.i or {} }
 end
+-- Unpriced acquisition counts. Each condition keeps the denominator recorded for it.
+function D.ItemSources(item)
+	local d, out = WowCompanionLootDB or {}, {}
+	local function found(row, r, of, denominator)
+		if not r then return end
+		row.drops, row.quantity, row.of, row.denominator, row.source = r.n, r.q, of, denominator, "Harvest"
+		out[#out + 1] = row
+	end
+	local function window(t, kind, side, id, map, group)
+		found({ type = kind, [side] = id, map = map, group = group }, t.i and t.i[item], t.n, "windows")
+		for rank, tally in pairs(t.r or {}) do
+			found({ type = kind, [side] = id, map = map, group = group, harvest = rank },
+				tally.i and tally.i[item], tally.n, "windows")
+		end
+	end
+	for _, bucket in ipairs({ "mobs", "party" }) do
+		local group = bucket == "party"
+		for npc, m in pairs(d[bucket] or {}) do
+			found({ type = "drop", npc = npc, group = group }, m.i and m.i[item], m.n + m.e, "resolved corpses")
+			for name, r in pairs(m.q or {}) do
+				if r.id == item then found({ type = "drop", npc = npc, group = group, needed = name }, r, m.w[name], "eligible corpses") end
+			end
+			for kind, t in pairs(m.g or {}) do window(t, kind, "npc", npc, nil, group) end
+			for map, kinds in pairs(m.z or {}) do
+				for kind, t in pairs(kinds) do window(t, kind == "loot" and "drop" or kind, "npc", npc, map, group) end
+			end
+		end
+	end
+	for id, t in pairs(d.nodes or {}) do window(t, t.kind, "object", id) end
+	for id, t in pairs(d.containers or {}) do window(t, "inside", "item", id) end
+	for map, objects in pairs(d.fish or {}) do
+		for id, t in pairs(objects) do window(t, "fish", "object", id, map) end
+	end
+	return out
+end
 -- the creatures whose tallies hold an item at all (their corpses, a gathering, pickpocketing, a quest's
 -- while one needed it), by ID, nothing made or priced; kept until the record changes (who gives an
 -- item was looked for in every creature's model, each made and priced: most of an item's page in the

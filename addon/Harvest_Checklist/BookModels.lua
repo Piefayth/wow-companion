@@ -1026,6 +1026,23 @@ function M.questItems(key, l)
 	for _, list in pairs(out) do table.sort(list) end
 	return out
 end
+-- The same eligible windows feed the page and the agent's item lookup.
+function M.itemWindowCounts(id, key, l, got)
+	local counts = {}
+	local asked = M.questItems(key, l)[id]
+	if not asked then
+		return { { got = got, windows = l.windows, share = not got.quest and M.lootShare(key, l) or nil } }
+	end
+	local qs = C.Claims.LootQuests(key)
+	for _, q in ipairs(asked) do
+		for _, it in ipairs(qs[q].items) do
+			if it.item == id then
+				counts[#counts + 1] = { quest = q, got = it, windows = qs[q].windows, share = M.lootShare(key, l, q) }
+			end
+		end
+	end
+	return counts
+end
 -- a quest's name for a label: the game's, else others' records', else "a quest"
 function M.questLabel(q)
 	local c = C.Claims.Quest(q)
@@ -3045,24 +3062,10 @@ function M.claimItemSections(id, thingRow, pace)
 				-- drops and a group's corpses apart
 				local label = (l.spell and (verb(R.SpellName(l.spell) or "Gathered") .. " from") or M.LOOT_FROM[l.side]) .. M.lootWay(l)
 				-- a quest item of a |quest key by each quest's own counts, never the key's
-				local counts = {}
-				local asked = M.questItems(key, l)[id]
-				if asked then
-					local qs = C.Claims.LootQuests(key)
-					for _, q in ipairs(asked) do
-						for _, it in ipairs(qs[q].items) do
-							if it.item == id then
-								counts[#counts + 1] = { label = ("%s, for %s"):format(label, M.questLabel(q)), got = it, windows = qs[q].windows,
-									share = M.lootShare(key, l, q), suffix = "|q" .. q }
-							end
-						end
-					end
-				else
-					-- (a quest item no quest's counts here hold: no share a kill, never the key's mixed one)
-					counts[1] = { label = label, got = got, windows = l.windows, share = not got.quest and M.lootShare(key, l) or nil, suffix = "" }
-				end
+				local counts = M.itemWindowCounts(id, key, l, got)
 				for _, k in ipairs(counts) do
-					if not ways[k.label] then ways[k.label], order[#order + 1], wayOf[k.label] = {}, k.label, M.lootKind(l) end
+					local label = k.quest and ("%s, for %s"):format(label, M.questLabel(k.quest)) or label
+					if not ways[label] then ways[label], order[#order + 1], wayOf[label] = {}, label, M.lootKind(l) end
 					local values = { ("%d of %d"):format(k.got.drops, k.windows), M.perKill(k.share, k.got.drops, k.windows),
 						M.each(k.got.drops - k.got.shared, k.got.quantity) }
 					local row
@@ -3073,9 +3076,9 @@ function M.claimItemSections(id, thingRow, pace)
 					else
 						row = thingRow(l.side == "npc" and { npc = l.id } or { object = l.id })
 					end
-					row.key = "ci:" .. key .. k.suffix
+					row.key = "ci:" .. key .. (k.quest and ("|q" .. k.quest) or "")
 					row.src, row.n = l.side == "fishing" and ("zone:" .. l.id) or (l.side .. ":" .. l.id), k.got.drops
-					local w = ways[k.label]
+					local w = ways[label]
 					w[#w + 1] = M.valuesRow(row, values)
 				end
 			end

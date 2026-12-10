@@ -485,17 +485,23 @@ class Pack:
                 parts.append(",".join([str(b2), "/".join(str(r["costs"].get(st, "")) for st in range(4, 9)), str(secs),
                                        "-".join(map(str, r["hops"])), str(r.get("build", "")), str(r.get("sources", ""))]))
             out["route"].append((a, ";".join(parts)))
-        # an item's sources the other records hold: the vendors selling it, the loot sources it came from
-        sold, dropped = {}, {}
-        for i, v in self.vendor.items():
-            for row in v["rows"].split(";"):
+        # Reverse references only. Counts and terms stay on their original rows.
+        items = {}
+        def index(item, column, key):
+            items.setdefault(item, [set(), set(), set()])[column].add(key)
+        for npc, vendor in self.vendor.items():
+            for row in vendor["rows"].split(";"):
                 if row.startswith("i"):
-                    sold.setdefault(int(row[1:].split(",")[0]), []).append(str(i))
-        for key, l in self.loot.items():
-            for it in l["items"]:
-                dropped.setdefault(it, []).append(key)
-        for it in sorted(set(sold) | set(dropped)):
-            out["item"].append((it, "%s	%s" % (";".join(sorted(sold.get(it, []), key=int)), ";".join(sorted(dropped.get(it, []))))))
+                    index(int(row[1:].split(",")[0]), 0, npc)
+        for key, loot in self.loot.items():
+            for item in loot["items"]:
+                index(item, 1, key)
+        for quest, rec in self.quest.items():
+            for field in ("items", "choices"):
+                for reward in filter(None, rec.get(field, "").split(";")):
+                    index(int(reward.split(",")[0]), 2, quest)
+        for item, cols in sorted(items.items()):
+            out["item"].append((item, "\t".join(";".join(map(str, sorted(col))) for col in (cols if cols[2] else cols[:2]))))
         # the quests each map lists, by their zone (an area): its one map (area_maps); an area of
         # several stops the pack, one of none is listed on no map and said
         maps_of, on, none = area_maps(), {}, {}
