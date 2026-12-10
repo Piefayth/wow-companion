@@ -282,10 +282,11 @@ def text(b):
     return base64.b64encode(zlib.compress(b, 9)).decode("ascii")
 
 
-def pack(M, K=None, log=None):
-    """The mesh as strings: ({(tx, ty): an ADT's}, the map's part), with K landmarks (MARKS)."""
+def pack(M, K=None, log=None, B=None):
+    """The mesh as strings: ({(tx, ty): an ADT's}, the map's part), with K landmarks (MARKS), or B's
+    (bound.labels(M, K)) when given."""
     K = MARKS if K is None else K
-    B = bound.labels(M, K, log or (lambda s: None))
+    B = B or bound.labels(M, K, log or (lambda s: None))
     used = np.zeros(len(M.reach), bool)
     used[M.comp] = True
     number = np.cumsum(used) - 1
@@ -303,7 +304,7 @@ def pack(M, K=None, log=None):
     sides = {k: [] for k in M.keys}
     for (k, ax), rows in M.seams.items():
         nk = (k[0] - 1, k[1]) if ax == 0 else (k[0], k[1] - 1)
-        for (i, j, q, r, lo, hi), f in zip(rows, B.seams[k, ax]):
+        for (i, j, q, r, lo, hi), f in zip(rows, B.seams.get((k, ax), ())):
             m = bound.crossings(lo, hi)
             sides[k].append((2 if ax == 0 else 4, i, j, lo, hi, q, nk, f, m))
             sides[nk].append((1 if ax == 0 else 3, q, r, lo, hi, i, k, f, m))
@@ -413,8 +414,8 @@ def sources(map_id, tiles, head):
     return out
 
 
-def write(map_id, root, M=None):
-    tiles, head = pack(M or mesh.join(map_id), log=print)
+def write(map_id, root, M=None, B=None):
+    tiles, head = pack(M or mesh.join(map_id), log=print, B=B)
     out = sources(map_id, tiles, head)
     for name in os.listdir(root):
         if name == addon(map_id) or name.startswith(addon(map_id) + "_"):

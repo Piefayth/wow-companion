@@ -1665,8 +1665,9 @@ local function stepWalk(W, J)
 	while not reachSome(d, r, want, J.more) do coroutine.yield() end
 	if not r.any then W.job.reason = "no way" return end
 	W.goals = goals
-	-- the bound: the goal's regions with their goal points, and the goal's distance to each landmark (the least over
-	-- its regions' labelled exits of the way to the exit and its label: Goldenberg et al.'s bounds table)
+	-- the bound: the goal's regions with their goal points, and the goal's distance to each landmark: in each region
+	-- the least over its labelled exits of the way to the exit and its label (Goldenberg et al.'s bounds table), and
+	-- of several goals the most (a way to any of them is at least its distance to the landmark less theirs at most)
 	W.K, W.cp, W.gr, W.rx = d.marks or 0, {}, {}, {}
 	for gk, gp in pairs(goals) do
 		local key, p = floor(gk / 65536), gk % 65536
@@ -1677,25 +1678,27 @@ local function stepWalk(W, J)
 		byKey[r][#byKey[r] + 1] = gp
 	end
 	for i = 1, W.K do
-		local best = huge
+		local most = 0
 		for key, byKey in pairs(W.gr) do
 			local A = hold[inst * 4096 + key]
 			for r, gps in pairs(byKey) do
-				local list = A.exits[r] or NONE
-				for m = 1, #list, 6 do
-					local kind, ref, L = list[m + 4], list[m + 5], nil
-					if kind == 1 then L = A.slab[ref * A.K + i] elseif kind == 2 then L = A.glab[ref.lab * A.K + i] end
-					if L and L ~= UNREACHED then
-						if kind == 2 then L = L + ref.w end
-						for _, gp in ipairs(gps) do
+				for _, gp in ipairs(gps) do
+					local best = huge
+					local list = A.exits[r] or NONE
+					for m = 1, #list, 6 do
+						local kind, ref, L = list[m + 4], list[m + 5], nil
+						if kind == 1 then L = A.slab[ref * A.K + i] elseif kind == 2 then L = A.glab[ref.lab * A.K + i] end
+						if L and L ~= UNREACHED then
+							if kind == 2 then L = L + ref.w end
 							best = min(best, boxbox(gp[1], gp[2], gp[1], gp[2], list[m], list[m + 1], list[m + 2], list[m + 3]) + L)
 						end
 					end
+					most = max(most, best)
 				end
 				J.pace()
 			end
 		end
-		if best < huge then W.cp[i] = best end
+		if most < huge then W.cp[i] = most end
 	end
 	W.goal = point(W, 4 * KIND, W.to.x, W.to.y, W.to.z, GOAL)
 	for i = 0, s.m - 1 do

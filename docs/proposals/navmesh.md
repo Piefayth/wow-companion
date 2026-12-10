@@ -114,7 +114,8 @@ part folders is what `pack.py` prints.
   part, Goldberg & Harrelson's farthest selection) and every seam point's and drop group's distance to each are packed
   (uint16 yards; computed on the rounded-down arcs, so a label is a lower bound however the arcs were rounded). In game
   the goal's own distance to each landmark is the least over its region's labelled exits of the way there and the
-  label (the compressed differential heuristic's bounds table, Goldenberg et al. 2011); an exit's estimate is the most
+  label (the compressed differential heuristic's bounds table, Goldenberg et al. 2011), the most of them when the goal
+  stands on several polygons; an exit's estimate is the most
   of 0 and its label less the goal's, over the landmarks (ALT's backward bound); a group into another region of the
   same ADT is its arc and its landing box's estimate there (the regions of an ADT form no cycle); and a point's estimate
   is the most of its straight line to the goal and the least, over its region's exits by estimate, of the way to the
