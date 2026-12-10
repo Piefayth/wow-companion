@@ -175,11 +175,10 @@ local function lit()
 end
 local function want(it)
 	if not (it and it.e and it.map == MAP and it.placed and UI.mini.w > 10) then return nil end
-	-- the map's one-shape looks (BookMap's UI.WHERE, all but the first) mark nothing that moves
-	if it.placed.moved and UI.where ~= 1 then return 0 end
-	if #it.placed.spots > 0 then return #it.placed.spots end
-	-- an area alone is drawn as the area, no pin at its middle; a roaming one's icon on a patch
-	return it.placed.weak and 1 or 0
+	-- a thing that moves is drawn as its ground and heat, no pin in any look (Book's B.Pins); an area alone
+	-- as the area, no pin at its middle
+	if it.placed.moved then return 0 end
+	return #it.placed.spots
 end
 -- the trail says the stack's run (Nav.Crumbs: going across starts a new trail at the place's own
 -- path): each place's name, the last in the title face (the tool pages' header), folded only into "n more"
@@ -346,7 +345,7 @@ local function check(where, press)
 			b.scripts.OnClick(b, "LeftButton")
 		else
 			UI.choose(i)
-			page.pad.cross()
+			page.pad.crossDown()
 		end
 		local it = nav:Top().place.id ~= id and nav:Under() and nav:Under().cursor
 		frames(1)
@@ -530,7 +529,7 @@ do
 			local it = UI.items[UI.stops[i]]
 			if it.go and it.go.id ~= nav:Top().place.id then
 				UI.choose(i)
-				page.pad.cross()
+				page.pad.crossDown()
 				frames(1)
 				break
 			end
@@ -584,7 +583,7 @@ do
 				end
 			end
 			local key = UI.mapChosen.key
-			page.pad.cross()
+			page.pad.crossDown()
 			frames(1)
 			if nav:Top().place.kind ~= "thing" then problem("cross on the Map's thing opened no page") end
 			page.pad.circle()
@@ -702,7 +701,7 @@ do
 		if UI.items[UI.stops[i]].go then UI.choose(i) it = true break end
 	end
 	if it then
-		page.pad.cross()
+		page.pad.crossDown()
 		local s = C.BookSlide
 		local first = UI.shift.ox
 		if not (s.scripts.OnUpdate and first and first > 0) then problem("a push did not slide in from the right")
@@ -1283,7 +1282,7 @@ do
 		local b = box()
 		if not b then problem("%s: no search row", where) break end
 		UI.choose(b.stop)
-		page.pad.cross()
+		page.pad.crossDown()
 		frames(1)
 		if not (FX.typing and FX.box:IsVisible()) then problem("%s: Cross did not open the Search editor", where) break end
 		if C.BookList() ~= "home" then problem("%s: the search pushed a place (%s)", where, tostring(C.BookList())) end
@@ -1335,7 +1334,7 @@ do
 		if FX.typing or FX.box.shown or FX.query ~= kept then problem("%s: the box stayed, or lost the words, when the window closed", where) end
 		page.shown = true
 		frames(1)
-		page.pad.cross()
+		page.pad.crossDown()
 		if not FX.typing then problem("%s: Search did not reopen for Enter", where) end
 		FX.box.scripts.OnEnterPressed(FX.box)
 		frames(1)
@@ -1397,7 +1396,7 @@ do
 		else
 			UI.choose(at)
 			local key = under().key
-			page.pad.cross()
+			page.pad.crossDown()
 			frames(1)
 			settle("pick " .. p.key)
 			local got, head = 0, nil
@@ -2006,7 +2005,7 @@ local function walk(where, depth)
 		local it = UI.items[UI.stops[i]]
 		if it.go then
 			local top = C.BookNav:Top().place.id
-			ok, err = pcall(function() UI.choose(i) page.pad.cross() end)
+			ok, err = pcall(function() UI.choose(i) page.pad.crossDown() end)
 			if not ok then problem("%s, row %d (%s) pressed: %s", where, i, tostring(it.key), tostring(err))
 			elseif C.BookNav:Top().place.id ~= top then
 				walk(where .. " > " .. tostring(it.key), depth + 1)
@@ -2884,14 +2883,12 @@ do
 	frames(2)
 	UI.layAll()
 	for i, idx in ipairs(UI.stops) do if UI.items[idx].key == "target" then UI.choose(i) end end
-	local button = BOOKPAGE.pad.crossButton()
-	assert(not WCBookPress:GetAttribute("macrotext"))
-	WCBookPress:GetScript("PreClick")(WCBookPress)
-	if button ~= "WCBookPress" or WCBookPress:GetAttribute("macrotext") ~= want then
-		problem("cross on Target and mark clicks %s, its macro %s", tostring(button), tostring(WCBookPress:GetAttribute("macrotext")))
+	do
+		local armed, up = BOOKPAGE.pad.crossDown(), BOOKPAGE.pad.crossUp()
+		if armed ~= "armed" or not up or up.macro ~= want then
+			problem("cross on Target and mark armed=%s, its macro %s", tostring(armed), tostring(up and up.macro))
+		end
 	end
-	WCBookPress:GetScript("PostClick")(WCBookPress)
-	assert(not WCBookPress:GetAttribute("macrotext"))
 	local said
 	for _, p in ipairs(BOOKPAGE.pad.prompts()) do if p[1] == "PAD1" then said = p[2] end end
 	if said ~= "Target and mark" then problem("the legend's cross on Target and mark says %s", tostring(said)) end
@@ -2900,13 +2897,12 @@ do
 	C.BookRedraw()
 	local press = UI.rowPress
 	if not (press:IsShown() and press.targetRow and press.targetRow.item.secure == want and press:GetParent() ~= press.targetRow) then problem("mouse action not attached off-row to the named row") end
-	if #BOOKPAGE.pad.prompts() ~= 0 or BOOKPAGE.pad.crossButton() then problem("mouse command still offered in the footer") end
+	if #BOOKPAGE.pad.prompts() ~= 0 then problem("mouse command still offered in the footer") end
 	MOUSE = false
 	C.BookRedraw()
-	UI.choose(1)
-	WCBookPress:SetAttribute("macrotext", "/other")
+	for i, idx in ipairs(UI.stops) do if UI.items[idx].key == "target" then UI.choose(i) end end
 	InCombatLockdown = function() return true end
-	if BOOKPAGE.pad.crossButton() ~= nil or WCBookPress:GetAttribute("macrotext") ~= "/other" then problem("the press's macro set in a fight") end
+	if BOOKPAGE.pad.crossDown() ~= nil or BOOKPAGE.pad.crossUp() ~= nil then problem("the press's macro armed in a fight") end
 	InCombatLockdown = function() return false end
 	while C.BookNav:Depth() > 1 do UI.pop() end
 	-- Header service indicators on Compendium: left end, same place & size as every other tab,
@@ -3030,7 +3026,7 @@ do
 	if not (under() and under().way == "skin" and lit() == 1) then
 		problem("twice: a row come above moved the cursor off the skinned row onto %s's %s row", tostring(under() and under().key), tostring(under() and under().way))
 	end
-	pad.cross()
+	pad.crossDown()
 	frames(2)
 	if C.BookNav:Top().place.id == place.id then problem("twice: cross on the skinned row went nowhere") end
 	UI.pop()

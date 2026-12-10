@@ -6,13 +6,18 @@ and the arrow; where the player stands (T.Locate) on a deck over the ground; and
   1. a cliff (the high ground x > 200, 12 yd over the low): down it one walk (its drop); up it, a walk to the mapped
      edge (the nearest point of the mesh a walk from the start reaches, worked out here over every polygon) and a
      bearing on; no map, no way; a known flight or a measured ride up it; a ride's stop on another map; the walks'
-     cache keyed by their ends; an unknown timetable or an ineligible service. The arrow: the needle at the edge, its
+     cache keyed by their ends; an unknown timetable or an ineligible service; a jump to the aim first while it is the
+     faster, the fastest way without it its rival. The arrow: the needle at the edge, its
      words, then the bearing at the edge, for 100 frames of walking past it planning nothing
   2. footing on a deck over the ground: off the mesh, "no mapped footing here"; an ADT not read yet is read in the
-     background (never by a frame), not in a fight; two floors and no height, Harvest asked once and nothing planned
-     before its height, which chooses the floor the walk starts on; a 3 yd hitch on the deck keeps the deck
+     background (never by a frame), in a fight too, and the way planned there; two floors and no height, Harvest asked once and nothing planned
+     before its height, which chooses the floor the walk starts on; a 3 yd hitch on the deck keeps the deck; its edge
+     walked past with no height keeps the deck, not the ground under it; fallen off it, nowhere, then the ground
   3. the shipped maps: the Durotar approaches and a mounted Orgrimmar trip, and errand 808's crossing, as walks,
-     flights and rides of the kinds expected, each ending at its place
+     flights and rides of the kinds expected, each ending at its place; from the floor of Orgrimmar's auction house
+     (three floors over each other there, no height), a plan from the polygon the arrow stands the player on steers
+     from it (from the point alone the way began on another floor: "Finding direction..." for good, 2026-12-10);
+     Orgrimmar's gate deck walked into its parapet with no height stays on the deck (the ground under it, 2026-12-10)
 """
 import math
 import os
@@ -65,14 +70,22 @@ local T = WC.Travel
 local function place(x, y) return { c = 1, x = x, y = y } end
 local low, high = place(100, 100), place(300, 100)
 local memo, know = {}, false
-function route(a, b)
-    local j = T.Plan(a, b, 42, function() return know end, { run = 7, swim = 4.72 }, memo, "test")
+function route(a, b, jumps)
+    local j = T.Plan(a, b, 42, function() return know end, { run = 7, swim = 4.72 }, memo, "test", jumps)
     local k = 0
     repeat local done = j.Step(function() k = k + 1 return k % 9 ~= 0 end) until done
     return j.legs
 end
 local function walk(l) return #l == 1 and l[1].kind == "walk" end
 assert(walk(route(high, low)), "directed drop")
+-- a jump landing at the aim: its way first while faster than walking there, scored, with the walk's score its rival
+-- (what the arrow lets the player move before comparing again); walking first where that is the faster, no rival
+local hearth = { { name = "Hearthstone", c = 1, x = 180, y = 100, ready = 0, cast = 10 } }
+local walked, jumped = route(low, place(180, 100)), route(low, place(180, 100), hearth)
+assert(walk(walked) and walked.seconds > 10 and jumped[1].kind == "jump" and jumped.seconds == 10 + jumped[2].seconds
+    and jumped.rival == walked.seconds and not jumped.rivalTimed, "a jump's way and its rival")
+local near = route(low, place(130, 100), hearth)
+assert(walk(near) and near.seconds < 10 and near.rival == nil, "walking the faster")
 local up = route(low, high)
 assert(#up == 2 and up[2].kind == "bearing" and not up[2].at and up[1].to.x < 204, "disconnected goal")
 assert(math.abs(up[1].to.x - EDGE_X) < 1e-6 and math.abs(up[1].to.y - EDGE_Y) < 1e-6, "the mapped edge not the nearest reachable point")
@@ -159,15 +172,15 @@ p.north, p.west, p.speed = -12, 120, 7
 aim(40)
 for i = 1, 40 do tick(.01) end
 assert(words:GetText():find("no mapped footing here", 1, true), words:GetText())
--- onto the ADT: read in the background, never by a frame; not in a fight
+-- onto the ADT, in a fight: read in the background, never by a frame, and the way planned and drawn there (the arrow's
+-- jobs run in fights)
 Fight = true
 p.north = 2
 local n = loads
-for i = 1, 12 do frame() RunJobs(100) end
-assert(loads == n, "read in a fight")
-Fight = false
 for i = 1, 200 do tick(.01) if ROUTES[#ROUTES].lines then break end end
-assert(ROUTES[#ROUTES].lines, "no way once the ADT was read")
+assert(loads > n, "not read in a fight")
+assert(ROUTES[#ROUTES].lines, "no way in a fight once the ADT was read")
+Fight = false
 -- two floors and no height: Harvest asked once, its height the walk's start
 PROVIDED.release()
 local replies = {}
@@ -183,10 +196,23 @@ assert(from[#from].z == 20 and ROUTES[#ROUTES].lines, "the height not the walk's
 -- a 3 yd hitch on the deck keeps the deck
 local at = T.Locate(1, 115, 120, 20)
 assert(at and T.Locate(1, 118.1, 120, nil, at) and T.Locate(1, 118.1, 120, nil, at).p == at.p, "the hitch lost the deck")
+-- the deck left by its edge, no portal crossed, with no height: still the deck, never the ground under its edge (the
+-- only polygon holding the point); fallen off (further than OFF from the deck), nowhere at its height, then the ground
+local function deck(q) return q and T.Locate(1, 120, 120, 20).p == q.p end
+local edge = at
+for i = 1, 60 do
+    local n = T.Locate(1, 138 + i * .05, 120, nil, edge)
+    assert(deck(n), "the deck's edge stood on the ground under it at " .. (138 + i * .05))
+    edge = n
+end
+local fell, why = T.Locate(1, 144, 120, nil, edge)
+assert(not fell and why == "nowhere", "fallen off the deck: " .. tostring(why))
+local landed = T.Locate(1, 144, 120)
+assert(landed and not deck(landed), "landed: not the ground")
 Harvest = nil
 PROVIDED.release()
 """)
-    check("2 footing: off the mesh, read in the background and not in a fight, two floors and Harvest's height, a hitch", True)
+    check("2 footing: off the mesh, read in the background and in a fight too, two floors and Harvest's height, a hitch, the deck's edge", True)
 
 
 def shipped():
@@ -207,7 +233,7 @@ def shipped():
         return True
     T = lua.globals().WC.Travel
     T.Game = lua.table(AddOnExists=lambda name: (root / name).is_dir(), LoadAddOn=load,
-                       Inflate=lambda s: zlib.decompress(base64.b64decode(s.encode("latin1"))).decode("latin1"), Fight=lambda: False)
+                       Inflate=lambda s: zlib.decompress(base64.b64decode(s.encode("latin1"))).decode("latin1"))
     known = {22, 23, 25, 29, 30, 38, 40, 42, 44, 48, 53, 55, 58, 61, 69, 72, 77, 79, 80, 559, 3242}
     finish = lua.eval("function(j) while not j.Step(function() return true end) do end; return j.legs end")
     cases = [(-200.91667846682867, -4648.549691894563, False), (-415.9416710205405, -4928.787172485385, False),
@@ -226,6 +252,44 @@ def shipped():
     kinds = [legs[i].kind for i in range(1, len(legs) + 1)] if legs else []
     check("3 errand 808's crossing: %s" % kinds, bool(legs) and "ride" in kinds and kinds[0] == "walk" and
           (legs[len(legs)].to.x, legs[len(legs)].to.y) == (-14270.037, 491.515))
+    steer = lua.eval("""function(known)
+        local T = WC.Travel
+        local x, y = 1670.7000732422, -4436.8999023438
+        local held = {}
+        while not T.Load(1, x, y, held) do end
+        local at
+        for z = -20, 80, 0.5 do local a = T.Locate(1, x, y, z) if a and a.p == 1891 then at = a break end end
+        if not at then return "no floor 1891 there" end
+        local job = T.Plan({ c = 1, x = x, y = y, a = at.a, p = at.p }, { c = 1, x = -415.94, y = -4928.79 }, 0, known,
+            { run = 7, swim = 4.72 }, {}, "Horde")
+        while not job.Step(function() return true end) do end
+        local l = job.legs and job.legs[1]
+        if not (l and l.walk) then return "no first walk: " .. tostring(job.reason) end
+        return T.Steer(l.walk, at, x, y, 1) and "steered" or "not steered from its floor"
+    end""")
+    said = steer(known.__contains__)
+    check("3 from the auction house's floor to errand 989: %s" % said, said == "steered")
+    # Orgrimmar's gate: a deck (25.2, the client's collision) over the ground (9 there), walked east from its middle into
+    # its parapet with no height (the arrow sent the player along the ground under it, into the parapet, 2026-12-10)
+    gate = lua.eval("""function()
+        local T = WC.Travel
+        local x, y = 1444.8, -4420
+        local held = {}
+        while not T.Load(1, x, y, held) do end
+        local at = T.Locate(1, x, y, 25.2)
+        local under = T.Locate(1, x, y, 9)
+        if not (at and under and at.p ~= under.p) then return "no deck over the ground there" end
+        for i = 1, 304 do
+            local w = y - i * .05
+            at = T.Locate(1, x, w, nil, at)
+            if not at then return "lost at " .. w end
+            local ground = T.Locate(1, x, w, 9.3)
+            if ground and at.p == ground.p then return "on the ground under the deck at " .. w end
+        end
+        return "on the deck"
+    end""")
+    said = gate()
+    check("3 Orgrimmar's gate deck walked into its parapet: %s" % said, said == "on the deck")
 
 
 def main():

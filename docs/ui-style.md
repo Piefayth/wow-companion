@@ -286,8 +286,10 @@ python -I tools/guard.py tools/preview.py Compendium --setup my-setup.lua --wait
     Status.lua; the Sandbox). The list only shrinks: a file made to run twice leaves it at the next
     whole run. `--again <Addon/File.lua>` checks one file.
 - **What is not live.** dev-load lists it as `not sent`: a .toc, an .xml, art, a file of a new
-  addon folder, a file no .toc names, a removed file, a file the list above refuses. Those need an
-  install and the player's reload (a new folder, a restart).
+  addon folder, a file no .toc names, a removed file, a file the list above refuses, a data addon's
+  file (the walking maps, Items, the Compendium's claims), and a set past 2 MB (all of it: an
+  install behind the worktree). Those need an install and the player's reload (a new folder, a
+  restart).
 - **Building for preview.** Write a new part or panel as a function of a parent frame. Your setup
   then draws it into `P.Root()`, a frame of the preview's own over the window, using the live
   Style parts. The setup can also walk a page with the page's own pad functions (`P.page.pad.move`,

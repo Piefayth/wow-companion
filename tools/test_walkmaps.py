@@ -173,7 +173,6 @@ local T = WC.Travel
 T.Game.AddOnExists = function(n) return MAPS_HAVE[n] == true end
 T.Game.LoadAddOn = function(n) return true end
 T.Game.Inflate = function(s) return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), 1) end
-T.Game.Fight = function() return false end
 MAPS_HAVE = {}
 """)
     g = lua.globals()
@@ -335,7 +334,7 @@ def bytes_cases(M_flat2, M_reach):
         for k in M.keys:
             A = M.adts[k]
             v, P, po, turn = pack.order(A)
-            u = pack.unpack_tile(zlib.decompress(base64.b64decode(tiles[k])), head["marks"])
+            u = pack.unpack_tile(pack.read_blob(tiles[k]), head["marks"])
             ok = np.array_equal(u["verts"], v) and np.array_equal(u["poly"], P) and \
                 np.array_equal(u["water"], A.area[po] == bake.A_WATER) and u["base"] == A.base and \
                 np.array_equal(u["nei"], pack.across(A, po, turn))
@@ -368,7 +367,7 @@ def bytes_cases(M_flat2, M_reach):
             if (q < 0) != (got is None) or (q >= 0 and (q + 1 != got or r + 1 != back)):
                 good = False
     check("9 every neighbour: mesh.py's, the polygon across each edge and its edge there", good)
-    u = pack.unpack_tile(zlib.decompress(base64.b64decode(tiles[31, 31])), head["marks"])
+    u = pack.unpack_tile(pack.read_blob(tiles[31, 31]), head["marks"])
     good = len(u["drops"]) == int(L.nd) and len(u["drops"]) > 0
     for i in range(npl):
         good = good and lua.globals().WC.Travel.Mesh.dropsOf(L, i + 1)
@@ -431,26 +430,25 @@ def shipped(each=4):
         lua.execute("WC = {} WC.Travel = {} InCombatLockdown = function() return false end")
         lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Travel", "Walk.lua"), encoding="utf-8").read())
         lua.execute(open(os.path.join(main, "Map.lua"), "rb").read())
-        texts = {}
+        keys = []
         parts = sorted(d for d in os.listdir(root) if d.startswith("WowCompanion_Walk%d_" % m))
-        for d in random.Random(m).sample(parts, min(2, len(parts))):
-            body = open(os.path.join(root, d, "Tiles.lua"), "rb").read()
+        for p in random.Random(m).sample(parts, min(2, len(parts))):
+            body = open(os.path.join(root, p, "Tiles.lua"), "rb").read()
             lua.execute(body)
             for line in body.decode().splitlines()[1:]:
-                k, s = line.split("=", 1)
-                texts[int(k[2:-1])] = s.strip('"')
+                k = line.split("=", 1)[0]
+                keys.append(int(k[2:-1]))
         lua.execute("""
 local T = WC.Travel
 T.Game.AddOnExists = function() return true end
 T.Game.LoadAddOn = function() return true end
 T.Game.Inflate = function(s) return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), 1) end
-T.Game.Fight = function() return false end
 """)
         d = lua.eval("function(m) local T = WC.Travel local d repeat d = T.WalkMaps(m) until d ~= true return d end")(m)
         check("10 map %d's part unpacked (%d components, %d component drops)" % (m, len(luagame._raw(d.fixed)), int(d.dropCount)),
               d is not None and len(luagame._raw(d.partOf)) == 4096)
-        for key in random.Random(m).sample(sorted(texts), min(each, len(texts))):
-            u = pack.unpack_tile(zlib.decompress(base64.b64decode(texts[key])), int(d.marks))
+        for key in random.Random(m).sample(sorted(keys), min(each, len(keys))):
+            u = pack.unpack_tile(pack.read_blob(d.tiles[key]), int(d.marks))
             L = lua_adt(lua, m, key)
             lv = np.array([[L.vx[i + 1], L.vh[i + 1] - L.base, L.vz[i + 1]] for i in range(int(L.nv))])
             check("10 map %d ADT %d read in Lua as unpack_tile reads it" % (m, key),

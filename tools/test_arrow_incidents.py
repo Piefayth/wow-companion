@@ -24,7 +24,9 @@ function wipe(t) for k in pairs(t) do t[k]=nil end end
 hooks={};SlashCmdList={}; first='Other'; last='Tester'
 function UnitName() return first,last end
 WC.Module=function() M={Event=function(_,k,f) events[k]=f end};return M end;events={}
-Maps[3000]={name='lab',cont=1,north0=100,west0=200};Fight=true
+Maps[3000]={name='lab',cont=1,north0=100,west0=200}
+-- (a planner that never answers: no job runs here, so an aim stays planning)
+WC.Travel={Data={nodes={}}}
 """)
 L.execute(src_text)
 L.globals().ALLOW_FIRST,L.globals().ALLOW_LAST=ALLOW_FIRST,ALLOW_LAST

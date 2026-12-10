@@ -72,7 +72,7 @@ return function(t)
 	out.standing_square = prompt("PAD3") or (t:Chosen().square and t:Chosen().square.words)
 	t.chosen = "plan:Town run"
 	t:Draw()
-	pad.cross()
+	pad.crossDown()
 	out.trail = t:TrailWords()
 	out.back = prompt("PAD2")
 	out.steps, out.stops = items(t)
@@ -134,15 +134,11 @@ return function(t)
 	out.aimed = AIMED
 	t.chosen = "step:4"
 	t:Draw()
-	out.cross_button = pad.crossButton()
 	out.cross_words = prompt("PAD1")
-	-- the button clicked: the errand named as its presser before its macro runs
-	local b = _G["WCToolCrossErrands"]
-	assert(not b:GetAttribute("macrotext"))
-	b:GetScript("PreClick")(b, "LeftButton", true)
-	out.macro = b:GetAttribute("macrotext")
-	b:GetScript("PostClick")(b, "LeftButton", true)
-	assert(not b:GetAttribute("macrotext"))
+	-- cross arms and returns the step's macro, naming the errand as presser before macro runs
+	out.cross_armed = pad.crossDown()
+	local up = pad.crossUp()
+	out.macro = up and up.macro
 	out.pressing = PRESSING
 	-- the step whose last press failed: why, on its row
 	t.chosen = "step:5"
@@ -178,7 +174,7 @@ return function(t)
 			return true
 		end
 		t:Draw()
-		assert(reads==1 and not pad.crossButton() and sent==0)
+		assert(reads==1 and not t.PressOf(t:InputRow()) and sent==0)
 		t:Draw() t:Draw()
 		assert(reads==1, "a draw asked the house again while its look was out: " .. reads)
 		answer(true)
@@ -194,23 +190,22 @@ return function(t)
 		assert(reads==2, "a fresh read was asked again: " .. reads)
 		warm=true
 		t:Draw()
-		assert(pad.crossButton()=="WCToolHoldErrands")
-		local h = WCToolHoldErrands
+		assert(t.PressOf(t:InputRow()).hold == WC.HOLD)
 		local function gesture(seconds)
-			h.scripts.PreClick(h,"LeftButton",true)
+			assert(pad.crossDown() == "armed")
 			BASE=BASE+seconds
-			h.scripts.PreClick(h,"LeftButton",false)
-			WCToolRelease("Errands")
+			local res = pad.crossUp()
+			if res and res.press then WC.Press(res.label, res.press) end
 		end
 		gesture(.1); assert(sent==0)
 		gesture(1); assert(sent==1)
 		trade.PostQuote,trade.Post,trade.PostLook,C_Item.GetItemCount=quote,post,postLook,itemCount
 		e.press = {label="Post two",macro="/run custom_post()"}
 		t:Draw()
-		assert(pad.crossButton()=="WCToolHoldErrands" and WC.Errands.State(e).press.hold==WC.HOLD)
+		assert(t.PressOf(t:InputRow()).hold == WC.HOLD and WC.Errands.State(e).press.hold==WC.HOLD)
 		e.done.posted, e.done.sent, e.press = nil, {to="Bank",money=100}, {label="Send 100c to Bank",macro="/run custom_send()"}
 		t:Draw()
-		assert(pad.crossButton()=="WCToolHoldErrands" and WC.Errands.State(e).press.words=="Send 100c to Bank")
+		assert(t.PressOf(t:InputRow()).hold == WC.HOLD and WC.Errands.State(e).press.words=="Send 100c to Bank")
 		e.done.sent,e.press=nil,nil
 		-- a cancel step: its own press, held, cancels its next listing for the house's fee, its errand named
 		e.done.cancelled = { item = 2318, auctions = { 77 }, got = {} }
@@ -221,7 +216,7 @@ return function(t)
 		WC.Errands.Get = function(id) return id == e.id and e or get(id) end
 		PRESSING = nil
 		t:Draw()
-		assert(pad.crossButton()=="WCToolHoldErrands" and WC.Errands.State(e).press.words=="Cancel 3 for " .. WC.Style.Money(12))
+		assert(t.PressOf(t:InputRow()).hold == WC.HOLD and WC.Errands.State(e).press.words=="Cancel 3 for " .. WC.Style.Money(12))
 		gesture(.1); assert(not cancelled)
 		gesture(1); assert(cancelled == 77, "the held cancel step cancelled nothing, or not as its errand's")
 		e.done.cancelled, LISTINGS, trade.Cancel, WC.Errands.Get = nil, listings, cancel, get
@@ -335,7 +330,7 @@ out.added_trail = t:TrailWords()
 -- a step removed under the cursor while its plan shows
 t.chosen = "plan:Town run"
 t:Draw()
-PAGE.pad.cross()
+PAGE.pad.crossDown()
 t.chosen = "step:3"
 t:Draw()
 table.remove(STEPS, 3)
@@ -488,6 +483,7 @@ def main():
     lua.execute("""
         GetCursorPosition = function() return 0, 0 end
         SetOverrideBindingClick, ClearOverrideBindings = function() end, function() end
+        WC.Keys = function() end
         local make=WCConvMenu.CreateFontString
         function WCConvMenu:CreateFontString(...)
             local f=make(self,...); f.GetUnboundedStringWidth=f.GetStringWidth; return f
@@ -500,27 +496,28 @@ def main():
             WC.ConvMenu.Show(list,PAGE)
         end
         show(false)
-        local function pick(_,_,down)
-            local b=WCConvMenuPick
-            b.scripts.PreClick(b,"LeftButton",down)
-            if not down then assert(b:GetAttribute("macrotext")=="/run WCConvMenuRelease()"); WCConvMenuRelease() end
-            b.scripts.PostClick(b,"LeftButton",down)
+        local function pick(down)
+            if down then
+                return WC.ConvMenu.CrossDown()
+            end
+            local res = WC.ConvMenu.CrossUp()
+            if res and res.press then WC.Press(res.label, res.press) end
         end
-        pick(nil,nil,true); BASE=BASE+.1; pick(nil,nil,false); assert(n==0)
-        pick(nil,nil,true); BASE=BASE+1; WCConvMenuDown:Click(); WCConvMenuUp:Click()
-        pick(nil,nil,false); assert(n==0)
-        pick(nil,nil,true); BASE=BASE+1; pick(nil,nil,false); pick(nil,nil,false); assert(n==1)
+        pick(true); BASE=BASE+.1; pick(false); assert(n==0)
+        pick(true); BASE=BASE+1; WC.ConvMenu.Step(1); WC.ConvMenu.Step(-1)
+        pick(false); assert(n==0)
+        pick(true); BASE=BASE+1; pick(false); pick(false); assert(n==1)
         show(true)
         local b = WCConvMenu.hits[1]
         b.scripts.OnMouseDown(b,"LeftButton"); BASE=BASE+1; b.scripts.OnLeave(b)
         b.scripts.OnClick(b,"LeftButton"); assert(n==1)
         b.scripts.OnMouseDown(b,"LeftButton"); BASE=BASE+1; b.scripts.OnClick(b,"LeftButton"); assert(n==2)
         list[1]={ "Return letter", function() assert(WC.Pressing()); n=n+1 end, hold=WC.HOLD, secure=true }
-        show(false); WCConvMenuRelease(); assert(n==2)
-        pick(nil,nil,true); BASE=BASE+.1; pick(nil,nil,false); assert(n==2)
-        pick(nil,nil,true); BASE=BASE+1; pick(nil,nil,false); assert(n==3)
-        WCConvMenuRelease(); assert(n==3)
-        show(false); pick(nil,nil,true); BASE=BASE+1; WC.ConvMenu.Close(); pick(nil,nil,false); assert(n==3)
+        show(false); pick(false); assert(n==2)
+        pick(true); BASE=BASE+.1; pick(false); assert(n==2)
+        pick(true); BASE=BASE+1; pick(false); assert(n==3)
+        pick(false); assert(n==3)
+        show(false); pick(true); BASE=BASE+1; WC.ConvMenu.Close(); pick(false); assert(n==3)
 
     """)
     problems = []
@@ -554,7 +551,7 @@ def main():
         problems.append("a label at each of the five stops, naming it in the title face: %r" % o["stops"])
     want("square on a step is Guide me", o["square"], "Guide me")
     want("Guide me aims at that step", o["aimed"], 3)
-    want("a step's own button: cross is the secure button", o["cross_button"], "WCToolCrossErrands")
+    want("a step's own button: cross arms the macro", o["cross_armed"], "armed")
     want("the button's macro is the errand's", o["macro"], "/run WCMailCollect()")
     want("cross says the step's button", o["cross_words"], "Collect 3 sales")
     want("the step's errand named as its presser as its button is clicked", o["pressing"], 4)

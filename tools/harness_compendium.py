@@ -152,7 +152,15 @@ local methods = {
 	ClearAllPoints = function(s) s.pts = nil end,
 	AddLine = function(_, t) if type(t) == "string" and t ~= "" then SHOWN[#SHOWN + 1] = t end end,
 	GetParent = function(s) return s.parent end, SetParent = function(s, p) s.parent = p end,
-	CreateTexture = function(s) return region(s) end, CreateFontString = function(s, _, _, font) local f = region(s) f.font, f.fontString, f.w = font, true, 0 return f end,
+	CreateTexture = function(s) return region(s) end,
+	CreateFontString = function(s, n, layer, font)
+		if n ~= nil and type(n) ~= "string" then error("bad argument #1 to 'CreateFontString' (string expected, got " .. type(n) .. ")", 2) end
+		if layer ~= nil and type(layer) ~= "string" then error("bad argument #2 to 'CreateFontString' (string expected, got " .. type(layer) .. ")", 2) end
+		if font ~= nil and type(font) ~= "string" then error("bad argument #3 to 'CreateFontString' (string expected, got " .. type(font) .. ")", 2) end
+		local f = region(s)
+		f.font, f.fontString, f.w = font, true, 0
+		return f
+	end,
 	CreateLine = function(s) local l = region(s) l.line = true return l end,
 	SetVertexColor = function(s, r, g, b, a) s.colour = { r, g, b, a } end,
 	CreateAnimationGroup = function(s) return region(s) end, CreateAnimation = function(s) return region(s) end,
@@ -544,8 +552,11 @@ def planted(lua, M):
          "rows": [dict({"item": 200 + i, "price": 5 + i, "stack": 5 if i == 0 else 1, "stock": -1, "usable": True},
                        **({"purchasable": False, "queststart": True} if i == 1 else {})) for i in range(30)]},
         # creature 7, two lives seen over times that overlap, each within every interaction
-        # distance of two places 38 yd apart: it moved (where it roams), at least 2 seen at once
+        # distance of two places 38 yd apart: it moved (where it roams), at least 2 seen at once; a third
+        # seen once, within every interaction distance of one place: a spot of a thing that moves (the
+        # Stonelash Flayer's, which the maps pinned as stars over its ground, 2026-12-10)
         {"kind": "life", "life": 1, "npc": 7, "guid": "Creature-0-1-1-1-7-000000000A"},
+        {"kind": "life", "life": 3, "npc": 7, "guid": "Creature-0-1-1-1-7-000000000C"},
         {"kind": "life", "life": 2, "npc": 7, "guid": "Creature-0-1-1-1-7-000000000B"},
         sighted(7, 250, 300, reaction=2, attack=True),
         # profession trainers (kind 2) whose lessons are Fishing's spells (7731, 7620: ProfessionSpells.lua,
@@ -564,7 +575,7 @@ def planted(lua, M):
         {"kind": "dialog", "what": "gossip", "src": "npc", "id": 13, "map": MAP, "x": 150, "y": 850},
         {"kind": "dialog", "what": "gossip", "src": "npc", "id": 13, "map": MAP, "x": 850, "y": 150},
     ] + [dict(tc.CALM, kind="edge", edge="near", npc=7, life=life, near=15, dead=False, loading=False, map=MAP, x=x, y=y, ms=0)
-         for life, x, y in ((1, 200, 200), (2, 200, 400), (1, 300, 200), (2, 300, 400))]
+         for life, x, y in ((1, 200, 200), (2, 200, 400), (1, 300, 200), (2, 300, 400), (3, 700, 300))]
     lines = [M.Line(tc.to_lua(lua, head), 0)] + [M.Line(tc.to_lua(lua, r), 1 + i) for i, r in enumerate(recs)]
     return ["\n".join(lines)], 1000 + len(recs) + 10
 
@@ -654,7 +665,8 @@ def setup(seed, plant=False, claims=False, chunks=None, packs=False, closed=0):
     g.TIPS = "whole" if plant else rnd.choice(TIP_SHAPES)
     lua.execute(SECRETS)
     engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
-    for name in ("ChildFrame", "ObjectiveName"):
+    lua.execute("function WC.InCombat() return InCombatLockdown and InCombatLockdown() == true or false end\nWC.AfterCombat = WC.AfterCombat or function(fn) fn() end")
+    for name in ("ChildFrame", "ObjectiveName", "CombatOff"):
         part = re.search(r"(?ms)^(\s*)function WC\.%s\(.*?^\1end$" % name, engine)
         lua.execute(part.group(0))
     lua.execute(open(os.path.join(CORE, "Background.lua"), encoding="utf-8").read())

@@ -34,7 +34,7 @@ local function state()
         seen[u.items[u.stops[u.sel]].key]=true
     else
         local before=pressed
-        p.pad.cross(); assert(pressed==before and not p.pad.crossButton(),"an invisible action could fire")
+        p.pad.crossDown(); assert(pressed==before and p.pad.crossUp()==nil,"an invisible action could fire")
     end
 end
 -- the list's foot: its end once laid to it (a list is laid as far as it is shown, UI.layTo)
@@ -57,7 +57,7 @@ walk(1,foot); assert(u.sel==0 and seen.first and seen.second and #u.stops==2)
 seen={}; walk(-1,top); assert(u.sel==0 and seen.first and seen.second)
 u.choose(1); local before=pressed
 u.setScroll(u.most()); assert(not u.padStop())
-p.pad.cross(); assert(pressed==before and not p.pad.crossButton(),"refresh/scroll could activate a clipped action")
+p.pad.crossDown(); assert(pressed==before and p.pad.crossUp()==nil,"refresh/scroll could activate a clipped action")
 ent.row,ent.cursor,u.restoreScroll=0,nil,0
 items={}; facts(20); C.BookRedraw()
 assert(#u.stops==0)

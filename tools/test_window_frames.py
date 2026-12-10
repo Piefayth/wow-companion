@@ -50,7 +50,14 @@ local methods = {
 	IsVisible = function() return true end, IsShown = function() return true end,
 	GetParent = function(s) return s.parent end, SetParent = function(s, p) s.parent = p end,
 	CreateTexture = function(s) return region(s) end,
-	CreateFontString = function(s) local fs = region(s) if CHAT then CHAT[#CHAT + 1] = fs end return fs end,
+	CreateFontString = function(s, n, layer, tpl)
+		if n ~= nil and type(n) ~= "string" then error("bad argument #1 to 'CreateFontString' (string expected, got " .. type(n) .. ")", 2) end
+		if layer ~= nil and type(layer) ~= "string" then error("bad argument #2 to 'CreateFontString' (string expected, got " .. type(layer) .. ")", 2) end
+		if tpl ~= nil and type(tpl) ~= "string" then error("bad argument #3 to 'CreateFontString' (string expected, got " .. type(tpl) .. ")", 2) end
+		local fs = region(s)
+		if CHAT then CHAT[#CHAT + 1] = fs end
+		return fs
+	end,
 	SetFontObject = function(s, font) s.font = font end,
 	GetNormalTexture = function(s) return region(s) end, GetPushedTexture = function(s) return region(s) end,
 	GetHighlightTexture = function(s) return region(s) end, GetDisabledTexture = function(s) return region(s) end,
@@ -250,7 +257,12 @@ local methods = {
 	GetTop = function() return 100 end, GetBottom = function() return 0 end, GetRight = function(s) return s.w end,
 	GetLeft = function() return 0 end,
 	CreateTexture = function(s) local t = region(s, "Texture") TEXTURES[#TEXTURES + 1] = t return t end,
-	CreateFontString = function(s) return region(s, "FontString") end,
+	CreateFontString = function(s, n, layer, tpl)
+		if n ~= nil and type(n) ~= "string" then error("bad argument #1 to 'CreateFontString' (string expected, got " .. type(n) .. ")", 2) end
+		if layer ~= nil and type(layer) ~= "string" then error("bad argument #2 to 'CreateFontString' (string expected, got " .. type(layer) .. ")", 2) end
+		if tpl ~= nil and type(tpl) ~= "string" then error("bad argument #3 to 'CreateFontString' (string expected, got " .. type(tpl) .. ")", 2) end
+		return region(s, "FontString")
+	end,
 	CreateLine = function(s) return region(s, "Line") end,
 	GetNormalTexture = function(s) return region(s, "Texture") end,
 	GetPushedTexture = function(s) return region(s, "Texture") end,
@@ -283,11 +295,11 @@ function CreateFrame(kind, name, parent, template)
 	local f = region(parent, kind)
 	f.template = template
 	if name then _G[name] = f end
-	if template and template:find("PanelTopTabButtonTemplate", 1, true) then
-		f.Text = f:CreateFontString()
-		if parent then
-			parent.Tabs = parent.Tabs or {}
-			parent.Tabs[#parent.Tabs + 1] = f
+	if template and parent == nil then
+		for part in template:gmatch("[^,%s]+") do
+			if part == "PanelTopTabButtonTemplate" or part == "PanelTabButtonTemplate" then
+				error(part .. " cannot be created parentless (PanelTabButtonMixin:OnShow indexes self:GetParent())", 2)
+			end
 		end
 	end
 	if template and template:find("ButtonFrameTemplate", 1, true) then
@@ -330,6 +342,7 @@ debugprofilestop = CPU_MS
 InCombatLockdown = function() return false end
 SecureHandlerWrapScript = function() end
 SecureHandlerSetFrameRef = function() end
+RegisterStateDriver = function() end
 GetMoney = function() return 1000000 end
 GetInboxNumItems = function() return 0, 0 end
 HasSendMailItem = function() return false end

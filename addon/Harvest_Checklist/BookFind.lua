@@ -1989,15 +1989,18 @@ do
 		sliceEnd = stop
 		bs.frameNo = bs.frameNo + 1
 		-- An open panel requests the same geometry jobs as the map tab. Give those jobs
-		-- their slice before unrelated indexes and queued place solves can spend it.
+		-- their slice before unrelated indexes and queued place solves can spend it. In a fight only
+		-- the page shown works (its work alone, nothing fetched): the rest waits for the fight's end
 		local tab = bs.page and bs.page:IsVisible() and bs.UI.pageWork
-		if not tab and C.Ready() and next(bs.jobs) then heatWork("panel") end
-		if C.Ready() then FX.localItemWork() end
+		local fight = WC.InCombat()
+		if not tab and not fight and C.Ready() and next(bs.jobs) then heatWork("panel") end
+		if C.Ready() and not fight then FX.localItemWork() end
 		if tab then
-			if C.Ready() then prefetch() end
+			if C.Ready() and not fight then prefetch() end
 			bs.UI.pageWork()
 			return false -- shown, it works every frame the page is open
 		end
+		if fight then return true end -- the fight's end wakes it
 		if C.BookM and C.BookM.waysWork then
 			local _, pending = C.BookM.waysWork()
 			if pending then return false end
@@ -2031,10 +2034,12 @@ do
 	-- first use, before other addons' work behind (the Counter's catalogue took more of the slices than
 	-- all of the Compendium's in the 20 s after a reload, tools/load_all.py, 2026-12-09)
 	function C.BookWork()
-		local urgent = (C.Ready() and bs.page and bs.page:IsVisible() and C.BookFinding())
+		local shown = bs.page and bs.page:IsVisible() or false
+		if not C.Ready() and C.Read then C.Read() end
+		local urgent = (C.Ready() and shown and C.BookFinding())
 			or (C.BookM and C.BookM.waysPending and C.BookM.waysPending())
 			or nil
-		WC.Background(background, nil, urgent)
+		WC.Background(background, nil, urgent, shown)
 	end
 	local wake = CreateFrame("Frame")
 	wake:RegisterEvent("PLAYER_ENTERING_WORLD")

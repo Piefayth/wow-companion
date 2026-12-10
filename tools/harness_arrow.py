@@ -45,6 +45,9 @@ function CreateFrame(kind) local f = widget(kind) made[#made + 1] = f ARROW_FRAM
 Made = made
 WC = {  Style = { FONT = { caption = "caption" }, PARCHMENT = {}, LABEL = {}, BRONZE = { 0.78, 0.66, 0.45 } } }
 function WC.Style.Font(parent) return parent:CreateFontString() end
+-- WC.Perf's traces (Perf.lua): each kept in TRACES, the arrow's way to write a plan's in DESCRIBE
+TRACES, DESCRIBE = {}, {}
+WC.Perf = { Trace = function(kind, record) TRACES[#TRACES + 1] = record end, Describe = function(kind, fn) DESCRIBE[kind] = fn end }
 function WC.Provide(cap, name, impl) PROVIDED = impl end
 -- the pins capability's route, kept: each call's lines and marks (nil lines: none)
 ROUTES = {}
@@ -66,14 +69,28 @@ Clock = 0
 function GetTimePreciseSec() return Clock / 1000 end
 function WC.Say() end
 function debugprofilestop() Clock = Clock + 1 return Clock end
-Jobs = {}
-function WC.Background(job) for _, j in ipairs(Jobs) do if j == job then return end end Jobs[#Jobs + 1] = job end
--- the runner's turns: each job a slice in turn (a slice ends after `slice` clock reads), until all are done
+-- the runner's slice this frame (Background.lua's WC.Slice): RunJobs' own, begun at its call
+SliceStart = 0
+function WC.Slice() return SliceStart, 3, SliceStart end
+Jobs, CombatJobs = {}, {}
+function WC.Background(job, _, _, combat)
+	CombatJobs[job] = combat and true or nil
+	for _, j in ipairs(Jobs) do if j == job then return end end
+	Jobs[#Jobs + 1] = job
+end
+-- the runner's turns: each job a slice in turn (a slice ends after `slice` clock reads), until all are done; in a fight
+-- (Fight) only those that opted in (Background.lua's combat), the rest kept for its end
 function RunJobs(slice)
+	local paused = {}
 	while #Jobs > 0 do
 		local j = table.remove(Jobs, 1)
-		if not j(Clock + (slice or 1e9)) then Jobs[#Jobs + 1] = j end
+		if Fight and not CombatJobs[j] then paused[#paused + 1] = j
+		else
+			SliceStart = Clock
+			if not j(Clock + (slice or 1e9)) then Jobs[#Jobs + 1] = j end
+		end
 	end
+	for _, j in ipairs(paused) do Jobs[#Jobs + 1] = j end
 end
 function WC.Saved(addon, global) _G[global] = _G[global] or {} end
 function GetUnitSpeed() return Player.speed or 0, Player.run or 7, 0, 4.72 end

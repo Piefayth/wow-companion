@@ -64,7 +64,7 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
 | MOVED, ROUNDS | 1e-4 yd, 4 | Walk.lua | the shore slide stops when nothing moves, or after 4 rounds |
 | golden section | 40 steps | Walk.lua | the shore crossing's minimum, to 4e-9 of the portal |
 | MARKS (K) | 8 two-direction landmarks (16 `uint16`/node: 8 backward + 8 forward) | pack.py, bound.py | measured on the 41 walks (2026-12-10): Goldberg & Harrelson's `avoid` (SODA 2005 §4.3) 8x2 matches 16x1's byte budget while cutting walk 15 from 497,791 expanded to 282,501 (`10.4 s` CPU vs `17.9 s` with 16x1 on the fast loop, `38.4 s` in round 5) and total 41-walk CPU to `31.5 s` fresh / `30.3 s` one-state (vs `77.9 s` round 5, `63.1 s` today's grid). Bytes: Kalimdor `53.3 MB` (58 addons), Eastern Kingdoms `43.0 MB` (47 addons), under today's `58.5` and `45.6 MB` |
-| STALE | 8 yd | Arrow.lua | off the corridor, the last point held while the player stays this near where it was taken |
+| ON | 1e-6 cells (ON2, its square) | Walk.lua T.Sight | a point counts as on an edge's line this near it: the rounding of world points carried into cells (about 1e-13 cells at these magnitudes), far under the mesh's own cell. Without it a line along a wall, from one of its corners to the next, was out of sight as often as not (Orgrimmar's streets followed at mount speed: 18 plans and never arrived, against none) |
 | EDGE | 2 yd (4 and 8 off the mesh) | Arrow.lua | the bearing takes over this near the mapped edge (the old maps' 2, 4 and 8 samples) |
 
 Derived, no choice in them: UNREACHED 65535 (a label past any map's yards: the largest is 20,170 on Kalimdor); LAND_REACH
@@ -179,7 +179,12 @@ slice, measured 2026-12-10); the number of part folders is what `pack.py` prints
 - **Point location**: `T.Locate`: the polygon kept from frame to frame while it holds the player, or moved across its
   portals; else the polygons holding the point, chosen by height range (its vertices', widened by a climb) when there
   is a height (the nearest height there among those whose range holds it; none holding it, the nearest polygon within
-  OFF whose range does), "floors" when more than one and none.
+  OFF whose range does), "floors" when more than one and none. Left by an edge no portal crosses, with no height
+  given, the height is the kept polygon's where the player left it: a body changes floors only by a portal or a fall,
+  and a fall finds nothing at that height ("nowhere"), so the next locate, with nothing kept, takes the floor under it.
+  (Taking the only polygon holding the point put the player on the ground under Orgrimmar's gate deck whenever they
+  brushed its parapet, kept them there, as it holds the whole courtyard, and the arrow led them along the ground into the
+  parapet, 2026-12-10.)
 - **The arrow**: `T.Steer`: the funnel from where the player stands through the rest of its stretch: the needle turns
   to its first corner; the yards past it are the path's own when the corner is the path's (a fastest way's suffix from
   one of its corners is the fastest from there), else worked out once and kept. Straight on to a takeoff, it aims over

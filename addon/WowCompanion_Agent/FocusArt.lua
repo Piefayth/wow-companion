@@ -46,10 +46,15 @@ local function glow(frame, plaque)
 	if not holder then return end
 	if not K.tabGlow then
 		if holder.GlowTexture then holder.GlowTexture:SetAlpha(0) end
+		-- Unprotected child of FrameGlow so tab-glow re-anchoring on combat tab switches
+		-- never touches a protected frame (FrameGlow hosts WindowKeys' secure focus binder).
+		local art = CreateFrame("Frame", nil, holder)
+		art:SetAllPoints(holder)
+		art:SetFrameLevel(holder:GetFrameLevel())
 		local a, b = MARGIN / TEX, (TEX - MARGIN) / TEX
 		local cols = { { 0, a }, { a, b }, { b, 1 } }
 		local function piece(row, col)
-			local t = texture(holder, "Focus-Glow")
+			local t = texture(art, "Focus-Glow")
 			t:SetTexCoord(cols[col][1], cols[col][2], cols[row][1], cols[row][2])
 			return t
 		end
@@ -74,7 +79,7 @@ local function glow(frame, plaque)
 				end
 			end
 		end
-		K.tabGlow = texture(holder, "Focus-Tab")
+		K.tabGlow = texture(art, "Focus-Tab")
 		K.tabGlow:SetSize(TAB_W, TAB_H)
 		-- the top edge: a run from each top corner to the tab's glow
 		local left, right = piece(1, 2), piece(1, 2)
