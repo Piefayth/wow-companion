@@ -270,13 +270,15 @@ def landings(M, log):
     """Every drop resolved: rows (takeoff ADT index, polygon, edge, slot, slots, landing ADT index, polygon, x, z):
     the landing's x, z in its ADT's cells (float)."""
     reach = bake.MAX_ERR
-    out = []
+    out, n = [], 0
     lost = 0
     for k in M.keys:
         A = M.adts[k]
         L = A.links
         if not len(L) or not A.m:
             continue
+        # (one array an ADT: three million rows of Python tuples outgrow a process's memory)
+        rows, m = np.zeros((len(L), 9)), 0
         # landing cell middles in this ADT's cells (the heightfield's border taken off), world height in voxels
         lx = L[:, 6] - bake.BORDER + 0.5
         lz = L[:, 7] - bake.BORDER + 0.5
@@ -303,13 +305,18 @@ def landings(M, log):
                     if not near:
                         lost += 1
                         continue
-                    q, x, z, h = near[0]
+                    # (the landing stays its cell's middle, which says its ADT: pack.py and Walk.lua)
+                    q, _, _, h = near[0]
+                    x, z = px[n_], pz[n_]
                 if (nk == k and q == L[i, 0]) or h + B.base >= take[i]:
                     lost += 1
                     continue
-                out.append((M.index[k], L[i, 0], L[i, 1], L[i, 2], L[i, 3], M.index[nk], q, x, z))
-    log("%d drops, %d without a landing" % (len(out), lost))
-    return np.array(out, np.float64).reshape(-1, 9)
+                rows[m] = (M.index[k], L[i, 0], L[i, 1], L[i, 2], L[i, 3], M.index[nk], q, x, z)
+                m += 1
+        out.append(rows[:m])
+        n += m
+    log("%d drops, %d without a landing" % (n, lost))
+    return np.concatenate(out) if out else np.zeros((0, 9))
 
 
 FLOOR = 2.0  # yards: a cell's surfaces closer than this are one floor (Walk.lua's FLOOR)

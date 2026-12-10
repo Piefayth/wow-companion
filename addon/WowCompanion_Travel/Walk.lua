@@ -375,7 +375,31 @@ local function decode(A)
 			end
 		end
 		if stop < np then A.at = stop + 1 return true end
-		A.stage, A.at, A.seam, A.st, A.b = "ready", nil, {}, {}, nil
+		A.stage, A.at, A.grid = "border", 1, grid
+		return true
+	end
+	if A.stage == "border" then
+		-- each border's edges, { polygon, edge, first column, its height, last column, its height }, in order of
+		-- their columns (then polygon and edge): what stitch() sweeps
+		local borders = { {}, {}, {}, {} }
+		for e, dir in pairs(A.bd) do
+			local p, j = floor((e - 1) / NVP) + 1, (e - 1) % NVP + 1
+			local n = A.pn[p]
+			local a, c = A.pv[e], A.pv[(p - 1) * NVP + j % n + 1]
+			local along = dir <= 2 and A.vz or A.vx
+			local ca, cc = along[a], along[c]
+			local list = borders[dir]
+			if ca < cc then list[#list + 1] = { p, j, ca, A.vh[a], cc, A.vh[c] }
+			else list[#list + 1] = { p, j, cc, A.vh[c], ca, A.vh[a] } end
+		end
+		for dir = 1, 4 do
+			table.sort(borders[dir], function(u, v)
+				if u[3] ~= v[3] then return u[3] < v[3] end
+				if u[1] ~= v[1] then return u[1] < v[1] end
+				return u[2] < v[2]
+			end)
+		end
+		A.stage, A.borders, A.seam, A.st, A.b = "ready", borders, {}, {}, nil
 		return true
 	end
 	return true
@@ -429,31 +453,23 @@ local function wy(A, v) return A.y0 + A.vx[v] * CS end
 -- at both ends. Its record, kept on both sides: { lo, hi (columns), k (the canonical node key's base: the ADT whose
 -- line is 1024), and per side the ADT key and polygon }.
 local OPP = { 2, 1, 4, 3 }
-local function bordered(A, dir)
-	local out, pn, bd = {}, A.pn, A.bd
-	for p = 1, A.np do
-		local e = (p - 1) * NVP
-		for j = 1, pn[p] do
-			if bd[e + j] == dir then
-				local a, c = A.pv[e + j], A.pv[e + j % pn[p] + 1]
-				local along = dir <= 2 and A.vz or A.vx
-				local ca, cc = along[a], along[c]
-				if ca < cc then out[#out + 1] = { p, j, ca, A.vh[a], cc, A.vh[c] }
-				else out[#out + 1] = { p, j, cc, A.vh[c], ca, A.vh[a] } end
-			end
-		end
-	end
-	return out
-end
 local function stitch(A, B, dir)
 	-- the canonical side: the one whose line is 1024
 	local hiSide, loSide, hd = A, B, dir
 	if dir == 1 or dir == 3 then hiSide, loSide, hd = B, A, OPP[dir] end
-	local ea, eb = bordered(hiSide, hd), bordered(loSide, OPP[hd])
+	local ea, eb = hiSide.borders[hd], loSide.borders[OPP[hd]]
 	local fillHi, fillLo = not hiSide.st[hd], not loSide.st[OPP[hd]]
+	-- both in order of their first columns: the edges of eb that may overlap a are from the first whose last column
+	-- passes a's first on, until one begins past a's last (span: eb's longest edge)
+	local span = 0
+	for _, c in ipairs(eb) do span = max(span, c[5] - c[3]) end
+	local from = 1
 	for _, a in ipairs(ea) do
 		local o = 0
-		for _, c in ipairs(eb) do
+		while eb[from] and eb[from][3] + span <= a[3] do from = from + 1 end
+		for i = from, #eb do
+			local c = eb[i]
+			if c[3] >= a[5] then break end
 			local lo, hi = max(a[3], c[3]), min(a[5], c[5])
 			if hi > lo then
 				local function za(col) return a[4] + (a[6] - a[4]) * (col - a[3]) / (a[5] - a[3]) end
@@ -488,20 +504,11 @@ local function beyond(A, dir)
 	if dir == 1 then return A.key + 1 elseif dir == 2 then return A.key - 1
 	elseif dir == 3 then return A.key + 64 else return A.key - 64 end
 end
-local function hasBorder(A, dir)
-	local bd = A.bd
-	for e in pairs(bd) do if bd[e] == dir then return true end end
-	return false
-end
 -- whether A's seams over every border are stitched; else one unit of the work toward it (nil), "fail"
 local function stitched(inst, d, A, hold)
 	for dir = 1, 4 do
 		if not A.st[dir] then
-			if A.borders == nil then
-				A.borders = {}
-				for k = 1, 4 do A.borders[k] = hasBorder(A, k) end
-			end
-			if not A.borders[dir] then
+			if not A.borders[dir][1] then
 				A.st[dir] = true
 			else
 				local B = adt(inst, d, beyond(A, dir), hold)
