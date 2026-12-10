@@ -481,7 +481,7 @@ assert(inventory[2].bags == 0 and inventory[2].bank == nil and inventory[2].inbo
 assert(WC.LiveValue.Read({ kind = "bank_count", id = 8170, need = 10 }).value == "7 / 10 · " .. WC.Style.Ago(NOW - 3600))
 local held = WC.PanelBuild.Build({ sections = { { kind = "inventory", item = 8170 } } }).lines
 assert(#held == 1 and held[1].value == "A bags 11, A bank 7 · " .. WC.Style.Ago(NOW - 3600) .. ", A inbox 2 · " .. WC.Style.Ago(NOW - 120)
-	.. ", A mail from B 4 · " .. WC.Style.Ago(NOW - 30) .. " · 2 unread", "one line, nonzero places only, unread counted: " .. held[1].value)
+	.. ", A mail from B 4 · " .. WC.Style.Ago(NOW - 30) .. " · never read: B bank, B inbox", "one line, nonzero places only, unread named: " .. held[1].value)
 WC.Alts, WowCompanionAltsDB = nil, nil
 assert(WC.LiveValue.Held(8170).worn == 1)
 assert(WC.LiveValue.Read({ kind = "bag_count", id = 8170 }).value == "11")

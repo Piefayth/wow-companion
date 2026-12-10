@@ -534,7 +534,7 @@ local function addGearCompare(out, sec)
 	for i, g in ipairs(pieces) do
 		if g.state ~= "empty" then
 			local row = addressDoor(g.addr, g.tip[1].left, nil, "cmp:" .. i .. ":")
-			if #out.items + 1 == startIdx then row.label = (sec.label or "INSPECT"):upper() end
+			if #out.items + 1 == startIdx then row.label = "INSPECT" end
 			out.items[#out.items + 1] = row
 		end
 	end
@@ -729,11 +729,11 @@ end
 
 -- what of an item the account holds, one line: each holder's places that hold some, with when each
 -- was read (the player, 2026-12-10: no wall of zeros nobody asked for); a place never read is
--- unknown, never none, and is counted as such
+-- unknown, never none, and is named as such
 local function addInventory(out, sec)
-	local said, unread = {}, 0
+	local said, unread = {}, {}
 	local function place(who, words, n, at)
-		if n == nil then unread = unread + 1 return end
+		if n == nil then unread[#unread + 1] = (who and (who .. " ") or "") .. words return end
 		if n > 0 then said[#said + 1] = ("%s%s %s%s"):format(who and (who .. " ") or "", words, S.Count(n), at and (" · " .. S.Ago(at)) or "") end
 	end
 	local people = WC.LiveValue.Inventory(sec.item)
@@ -748,7 +748,7 @@ local function addInventory(out, sec)
 		for _, parcel in ipairs(who.parcels or {}) do place(who.name, "mail from " .. parcel.from, parcel.quantity, parcel.at) end
 	end
 	local value = #said > 0 and table.concat(said, ", ") or "None held"
-	if unread > 0 then value = value .. (" · %d unread"):format(unread) end
+	if #unread > 0 then value = value .. " · never read: " .. table.concat(unread, ", ") end
 	out.lines[#out.lines + 1] = { text = sec.label or WC.ItemName(sec.item) or ("Item " .. sec.item), value = value,
 		icon = itemIcon(sec.item) }
 	out.hasLive = true

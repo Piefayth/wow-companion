@@ -4038,7 +4038,10 @@ function M.claimQuestSections(q, gives, takes)
 			local rs = {}
 			for _, t in ipairs(list) do
 				local key = t.npc and ("npc:" .. t.npc) or ("object:" .. t.object)
-				if not have[key] then rs[#rs + 1] = M.claimThingRow(t) end
+				if not have[key] then
+					have[key] = true
+					rs[#rs + 1] = M.claimThingRow(t)
+				end
 			end
 			table.sort(rs, byDistance)
 			if #rs > 0 then out[#out + 1] = { label = label, right = tostring(#rs), rows = rs } end
