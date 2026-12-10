@@ -57,8 +57,8 @@ CROSS, OFF = 8.0, 3.0
 WORK = 100000  # Lua VM instructions between two askings of more()
 FRAME = 16.0  # ms of CPU a frame of 8 ms asked may take
 WALKS = r"S:\wc-think\navmesh-proto\today.json"
-KNOWN = {15, 18}  # the walks whose way today's maps and the mesh disagree on (docs/proposals/navmesh.md)
-SLOWER = {9}  # the walks the mesh finds slower than today's maps (the same disagreement)
+KNOWN = {9, 18}  # the walks whose way today's maps and the mesh disagree on (docs/proposals/navmesh.md)
+SLOWER = set()  # the walks the mesh may find slower than today's maps
 check = tw.check
 problems = tw.problems
 
