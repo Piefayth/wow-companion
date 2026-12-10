@@ -15,6 +15,9 @@ C_AddOns={IsAddOnLoaded=function() return true end}
 function frame:SetScript(k,f) self[k]=f end
 function fire(e,name) if frame.events[e] then frame:OnEvent(e,name) end end
 """)
+# each run of Startup.lua here is a session of its own (a reload: WC made anew), never the file's second
+# run in one session, which keeps its marks (WC.Kept)
+lua.execute("WC = nil")
 lua.execute((root / "addon/WowCompanion/Startup.lua").read_text())
 lua.execute("""
 WC.StartupDeclare("Journal folded", "Pack claims ready", "Item and recipe index ready",
@@ -37,6 +40,7 @@ local s=WC.StartupText()
 for _,v in ipairs({"4 frame intervals; over 16.7/33.3/50 ms: 3/2/1; worst 60.0 ms (interval 4, ending at 1.130)","ADDON_LOADED: 0.125","PLAYER_ENTERING_WORLD: 1.000","Search answered: 301.000 | 3","Walk map complete: not observed","Route requested: not observed","Route direction displayed: not observed"}) do assert(s:find(v,1,true),v) end
 """)
 # A withheld zone may never arrive. Stop sampling frames without converting that wait into readiness.
+lua.execute("WC = nil")
 lua.execute((root / "addon/WowCompanion/Startup.lua").read_text())
 lua.execute("""
 WC.StartupDeclare("Map/index awaiting zone data", "Map and index warm")
@@ -49,6 +53,7 @@ WC.StartupMark("Map and index warm",7)
 assert(WC.StartupText():find("World to map/index waiting: 1 frame intervals",1,true))
 """)
 # Without any registered watch, Core does not sample frames or hardcode downstream addons.
+lua.execute("WC = nil")
 lua.execute((root / "addon/WowCompanion/Startup.lua").read_text())
 lua.execute("""
 t=200; fire("PLAYER_ENTERING_WORLD")

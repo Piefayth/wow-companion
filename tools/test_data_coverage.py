@@ -373,7 +373,7 @@ def older(lua, M, line, s, fields_of, rows):
 LOOT_LIVE = r"""
 local fns = {}
 Harvest = { On = function(fn) fns[#fns + 1] = fn end, Model = { KEEP = 600 }, Summons = {} }
-WC = { Kept = function(n) KEPT = KEPT or {} KEPT[n] = KEPT[n] or {} return KEPT[n] end,  Saved = function() end, LootData = { Changed = function() end } }
+WC = {  Saved = function() end, LootData = { Changed = function() end } }
 WowCompanionLootDB = { unsummoned = {} }
 time = os.time
 C_QuestLog = { GetNumQuestLogEntries = function() return 0 end }

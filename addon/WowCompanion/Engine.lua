@@ -43,17 +43,9 @@
 -- gets its scripts again from the new code, a hook kept calls the newest function. A file that
 -- only defines functions and values needs none of it. `python -I tools/load_all.py --again` runs
 -- every file a second time and fails on one that leaves the session otherwise than it was.
+-- (WC.Kept is Startup.lua's, the first file of ours to load.)
 ---------------------------------------------------------------------------
 WC = WC or {}
-WC.kept = WC.kept or {}
-function WC.Kept(name)
-	local k = WC.kept[name]
-	if not k then
-		k = {}
-		WC.kept[name] = k
-	end
-	return k
-end
 -- gate >>> (tools/luagame.py loads this block for the tests)
 -- Whose call it is: the player's press, or agent code. Every act of the player's (what spends, sends,
 -- pays a COD, deletes or returns a mail, posts, bids, buys, cancels, scans) and every query of the house

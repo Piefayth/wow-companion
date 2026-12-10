@@ -73,7 +73,7 @@ def test_rename_and_bind_combat():
         RENAMED = 0
         BUS = {}
         ROWS = {}
-        WC = { Kept = function(n) KEPT = KEPT or {} KEPT[n] = KEPT[n] or {} return KEPT[n] end, 
+        WC = { 
             Mouse = function() return true end,
             Companion = { built = function() return win end },
             Conversations = { Label = function() return "Main" end, Rename = function() RENAMED = RENAMED + 1 end },
@@ -167,7 +167,7 @@ def test_standin_and_window_combat_lock():
         win.AtLeast = function() end
         CLOSED_BY_DEF, SHOWS = 0, 0
         OPEN_PLACE = true
-        WC = { Kept = function(n) KEPT = KEPT or {} KEPT[n] = KEPT[n] or {} return KEPT[n] end, 
+        WC = { 
             Mouse = function() return true end,
             Companion = { window = function() return win end, ShowTab = function() end },
             PanelShown = function(f) return f:IsShown() end,
@@ -300,7 +300,7 @@ def test_style_typing_convmenu_and_bags_mode():
         LootFrame = mk("Frame", "LootFrame")
         BUS = {}
         LINKED = {}
-        WC = { Kept = function(n) KEPT = KEPT or {} KEPT[n] = KEPT[n] or {} return KEPT[n] end, 
+        WC = { 
             Mouse = function() return mouse end,
             HasAtlas = function() return true end,
             MarkFocusable = function() end, MarkIgnored = function() end, RereadCursor = function() end,
@@ -367,7 +367,7 @@ def test_moneyrow_done_and_errands_header():
     # Action 6: verify MoneyRow passes done callback to ToolType and clears transient errors on Escape/blur
     lua = luagame.runtime()
     lua.execute(r"""
-        WC = { Kept = function(n) KEPT = KEPT or {} KEPT[n] = KEPT[n] or {} return KEPT[n] end, 
+        WC = { 
             Style = { Money = function(c) return tostring(c) .. "c" end, Count = tostring },
             Mouse = function() return true end,
             CanType = function() return true end,

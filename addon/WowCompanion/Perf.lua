@@ -16,19 +16,21 @@ do
 	local SPIKE_MS = 5
 	local KEEP = 300
 	local clock = debugprofilestop
-	local spans = {}            -- label -> { n, total, max, at }
-	local frame, last = {}, {}  -- label -> ms in this frame, and in the one before
+	-- (what is measured, and the watcher, kept across this file's second run: WC.Kept)
+	local K = WC.Kept("Perf")
+	K.spans = K.spans or {}                         -- label -> { n, total, max, at }
+	K.frame, K.last = K.frame or {}, K.last or {}  -- label -> ms in this frame, and in the one before
 
 	function P.Call(label, fn, ...)
 		local t = clock()
 		local ok, a, b, c, d = pcall(fn, ...)
 		local ms = clock() - t
 		label = label or "?"
-		local s = spans[label]
-		if not s then s = { n = 0, total = 0, max = 0 }; spans[label] = s end
+		local s = K.spans[label]
+		if not s then s = { n = 0, total = 0, max = 0 }; K.spans[label] = s end
 		s.n, s.total = s.n + 1, s.total + ms
 		if ms > s.max then s.max, s.at = ms, time() end
-		frame[label] = (frame[label] or 0) + ms
+		K.frame[label] = (K.frame[label] or 0) + ms
 		return ok, a, b, c, d
 	end
 
@@ -46,20 +48,20 @@ do
 		return WowCompanionDB.perf
 	end
 
-	local contexts = {}
+	K.contexts = K.contexts or {}
 	-- Other addons register spike context tags (name, fn() -> bool) so Core reads none of them.
 	function P.Context(name, fn)
-		for _, c in ipairs(contexts) do
+		for _, c in ipairs(K.contexts) do
 			if c.name == name then c.fn = fn return end
 		end
-		contexts[#contexts + 1] = { name = name, fn = fn }
+		K.contexts[#K.contexts + 1] = { name = name, fn = fn }
 	end
 
 	local function context()
 		local bits = {}
 		if InCombatLockdown() then bits[#bits + 1] = "combat" end
 		if WorldMapFrame and WorldMapFrame:IsShown() then bits[#bits + 1] = "map" end
-		for _, c in ipairs(contexts) do
+		for _, c in ipairs(K.contexts) do
 			local ok, on = pcall(c.fn)
 			if ok and on then bits[#bits + 1] = c.name end
 		end
@@ -69,22 +71,22 @@ do
 	-- the profiler's LastTime is the tick before this OnUpdate, so the spans
 	-- it is matched with are the previous frame's (assumed, not measured)
 	local M = Enum.AddOnProfilerMetric
-	local watcher = CreateFrame("Frame")
+	K.watcher = K.watcher or CreateFrame("Frame")
 	-- the Lua heap each frame: a spike where it fell is the collector's work, which
 	-- the profiler charges to whichever addon was running when it stepped
-	local kbWas = collectgarbage("count")
+	K.kbWas = K.kbWas or collectgarbage("count")
 	local seen = {}
-	watcher:SetScript("OnUpdate", function()
+	K.watcher:SetScript("OnUpdate", function()
 		local kb = collectgarbage("count")
-		local dkb = kb - kbWas
-		kbWas = kb
+		local dkb = kb - K.kbWas
+		K.kbWas = kb
 		-- the spans run since the watcher last ran: which frame the profiler's
 		-- LastTime covers was never measured, so the spike names both sides of it
 		wipe(seen)
-		for label, ms in pairs(last) do seen[label] = ms end
-		for label, ms in pairs(frame) do seen[label] = (seen[label] or 0) + ms end
-		last, frame = frame, last
-		wipe(frame)
+		for label, ms in pairs(K.last) do seen[label] = ms end
+		for label, ms in pairs(K.frame) do seen[label] = (seen[label] or 0) + ms end
+		K.last, K.frame = K.frame, K.last
+		wipe(K.frame)
 		if not (C_AddOnProfiler.IsEnabled() and M) then return end
 		local top = C_AddOnProfiler.GetTopKAddOnsForMetric(M.LastTime, 3)
 		local worst = top and top[1]
@@ -132,7 +134,7 @@ do
 		end
 		add("== spans (total ms, calls, avg, max) ==")
 		local list = {}
-		for label, s in pairs(spans) do list[#list + 1] = { label = label, s = s } end
+		for label, s in pairs(K.spans) do list[#list + 1] = { label = label, s = s } end
 		table.sort(list, function(a, b) return a.s.total > b.s.total end)
 		for i = 1, math.min(#list, 25) do
 			local s = list[i].s
@@ -148,7 +150,7 @@ do
 	end
 
 	function P.Reset()
-		wipe(spans)
+		wipe(K.spans)
 		db().spikes = {}
 	end
 

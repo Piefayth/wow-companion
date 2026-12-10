@@ -447,7 +447,7 @@ SCAN = { taken = NOW - 600, items = {
 	[7777] = "4,400,2",                          -- not in the client's cache: named only when the game sends it
 	[9996] = "1,0,2;2,0,3",                      -- bid only: no buyout, three up
 } }
-WC = { Kept = function(n) KEPT = KEPT or {} KEPT[n] = KEPT[n] or {} return KEPT[n] end, 
+WC = { 
 	House = { Pays = function(total) return math.floor(total * 0.95) end },
 	Module = function() return { On = function(_, ev, fn) BUS[ev] = BUS[ev] or {} table.insert(BUS[ev], fn) end } end,
 	-- the bus as Engine.lua's: a message to every listener

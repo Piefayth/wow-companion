@@ -699,7 +699,14 @@ def again(lua, addons, names, tick, only):
             for _ in range(3):
                 tick(1 / 60)
             later = sig()
-            now = [r if r.split(" ")[0] in ("events", "updates", "hooks") else l for r, l in zip(right, later)]
+            # what changed, each line as it can be told from time passing: a listener count both at once
+            # and a few frames on (a module re-registered is off until its next frame), what a tab draws at
+            # once (the Compendium's reading goes on with the frames), the registries a few frames on
+            def kind(line):
+                head = line.split(" ")[0]
+                return "count" if head in ("events", "updates", "hooks") else "drawn" if head == "drawn" else "later"
+            now = [b if (kind(b) == "count" and (r == b or l == b)) else r if kind(b) == "drawn" else l
+                   for b, r, l in zip(was, right, later)]
             errors = [line for line in said.split("\n") if line.startswith("x")]
             if errors and PRIVATE in errors[0]:
                 refused.append((file, "it uses " + PRIVATE + ", which the game hands only to the addon's own load"))

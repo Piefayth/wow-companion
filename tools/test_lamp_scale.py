@@ -63,7 +63,7 @@ GetPhysicalScreenSize = function() return SCREEN_H * 16 / 9, SCREEN_H end
 CreateColor = function() return {} end
 hooksecurefunc = function() end
 C_Timer = { After = function() end }
-WC = { Kept = function(n) KEPT = KEPT or {} KEPT[n] = KEPT[n] or {} return KEPT[n] end, 
+WC = { 
 	Module = function() return { On = function() end } end,
 	HasAtlas = function() end, Mouse = function() return false end,
 	ChildFrame = function(kind, parent) return CreateFrame(kind, nil, parent) end,
