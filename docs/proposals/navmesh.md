@@ -62,10 +62,13 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
 | OFF | 3 yd | Walk.lua | a place off the mesh joins its nearest polygon within this |
 | MOVED, ROUNDS | 1e-4 yd, 4 | Walk.lua | the shore slide stops when nothing moves, or after 4 rounds |
 | golden section | 40 steps | Walk.lua | the shore crossing's minimum, to 4e-9 of the portal |
+| MARKS (K) | 16 landmarks | pack.py | measured on walk 15 (the Barrens, 1,671 s; 2026-12-10): K 4: 1,195,328 points expanded, 78.7 s CPU; K 8: 1,152,551, 77.9 s; K 16: 497,791, 38.4 s (today's grid 39.2 s). Bytes: Kalimdor 55.7 MB, the Eastern Kingdoms 44.7 MB with K 16, under today's 58.5 and 45.6 |
 | STALE | 8 yd | Arrow.lua | off the corridor, the last point held while the player stays this near where it was taken |
 | EDGE | 2 yd (4 and 8 off the mesh) | Arrow.lua | the bearing takes over this near the mapped edge (the old maps' 2, 4 and 8 samples) |
 
-Derived, no choice in them: the fall's reach (DROP / tan(SLOPE)), the drop ray's start (ceil(maxErr) behind the edge),
+Derived, no choice in them: UNREACHED 65535 (a label past any map's yards: the largest is 20,170 on Kalimdor); LAND_REACH
+(bake.py's MAX_ERR, the furthest a landing lies from its polygon); the labels' whole yards (rounded down arc by arc, so
+a lower bound whatever the rounding); the fall's reach (DROP / tan(SLOPE)), the drop ray's start (ceil(maxErr) behind the edge),
 the landing's polygon (nearest within maxErr cells, where contour simplification may move an edge), the seams' 32-cell
 cuts, the bands' gap (DROP + HEIGHT).
 
@@ -137,6 +140,12 @@ part folders is what `pack.py` prints.
   where the polygon holds one of its 4 x 4 sample points), `T.Reach` seeds components from the player's points.
 
 ## Known limits
+
+- In one Lua state, the collector pays for a long walk's dead heap in the walks after it: walk 15 (547 MB at its
+  peak) then the others in test_walk 14's order gave walk 23 a 46-50 ms frame (lupa's Lua 5.1; with the collector
+  stopped no frame passed 12.3 ms, 2026-12-10). Only a smaller search (fewer points alive) removes it.
+- The bound sees only what crosses an ADT's border or falls between its regions: a detour inside one region (round a
+  hill, a lake) is invisible to it, so walks like 3, 8 and 23 expand about as many points as the straight line did.
 
 - Polygon heights are their vertices' only (the detail mesh was not worth its bytes): water polygons take their shore's
   heights, and floors closer than about 2 yd may be told apart only by the polygon the player was on.
