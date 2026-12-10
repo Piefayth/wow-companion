@@ -460,7 +460,7 @@ def game(M, arrow=True):
         which[ty * 64 + tx] = 1
         t[ty * 64 + tx] = s_
     g = L.globals()
-    g.WC.Travel.Maps[1] = L.table_from({"reach": head["reach"], "drops": head["drops"], "parts": pack.text(which.tobytes()), "tiles": t})
+    g.WC.Travel.Maps[1] = L.table_from({"reach": head["reach"], "drops": head["drops"], "parts": pack.text(which.tobytes()), "marks": head["marks"], "tiles": t})
     if arrow:
         L.execute(open(ar.ARROW, "rb").read())
     L.execute("""

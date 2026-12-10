@@ -185,6 +185,8 @@ local CH = 0.25 -- yards a voxel
 local NVP = 6
 local CLIMB = 6 -- voxels: Recast's whole voxels of STEP 1.6 yd
 local SPACING = 10 -- cells: a drop's takeoffs are the middles of pieces of an open edge, ceil(its cells * 2 / SPACING)
+local LAND_REACH = 1.3 -- cells: a landing lies on its polygon or within this of it (bake.py's MAX_ERR, mesh.py's LAND_REACH)
+local UNREACHED = 65535 -- a label that reaches no landmark (tools/nav/bound.py)
 local GRID = 32 -- cells a side of a locate bucket
 local BUCKETS = CELLS / GRID
 -- Proposed, for the player's approval (docs/proposals/navmesh.md): crossing points every CROSS yards of a portal;
@@ -200,15 +202,35 @@ local function keyAt(tx, ty)
 	if tx >= 0 and tx <= 63 and ty >= 0 and ty <= 63 then return ty * 64 + tx end
 end
 
+-- world x, y of vertex v of A
+local function wx(A, v) return A.x0 + A.vz[v] * CS end
+local function wy(A, v) return A.y0 + A.vx[v] * CS end
+-- the key of the ADT beyond A's border dir (1 vx = 0, 2 vx = 1024, 3 vz = 0, 4 vz = 1024; nil off the grid)
+local function beyondKey(A, dir)
+	if dir == 1 then return keyAt(A.txi + 1, A.ty) elseif dir == 2 then return keyAt(A.txi - 1, A.ty)
+	elseif dir == 3 then return keyAt(A.txi, A.ty + 1) else return keyAt(A.txi, A.ty - 1) end
+end
+-- a seam overlap's world end points on A's side (its border dir) and heights: ax, ay, az, bx, by, bz
+local function seamEnds(A, dir, s)
+	local hz0, hz1 = s.za0 * CH, s.za1 * CH
+	if dir <= 2 then
+		local y = A.y0 + (dir == 1 and 0 or CELLS) * CS
+		return A.x0 + s.lo * CS, y, hz0, A.x0 + s.hi * CS, y, hz1
+	end
+	local x = A.x0 + (dir == 3 and 0 or CELLS) * CS
+	return x, A.y0 + s.lo * CS, hz0, x, A.y0 + s.hi * CS, hz1
+end
+
 -- ADTs ----------------------------------------------------------------------------------------------------------
--- An ADT read (A): its fields are flat arrays by vertex (vx, vz, vh: voxels with its base), by polygon (pn its
--- count, pw water, pc its component) and by polygon edge e = (p - 1) * NVP + j (pv its first vertex, nb the polygon
--- across it in the ADT and ne that one's edge, bd the border it lies on: 1 vx = 0, 2 vx = 1024, 3 vz = 0, 4 vz =
--- 1024), drops by polygon (d0, d1: its first and last) with tx, tz (takeoff, cells), lx, lz (landing, cells, in this
--- ADT's frame), lk (the landing's ADT key), lq (its polygon); grid (the polygons whose box meets each bucket: built
--- only on an ADT a place is located on, gridded()), seam
--- (by edge: the overlaps across the border, stitch()) and st (by border: whether stitched). Read in stages, a slice
--- of DECODE items at a time by whoever asks first (decode()).
+-- An ADT read (A) keeps its bytes (A.b, pack.py's layout) and reads most of them where they lie (Detour's tiles are
+-- used in place, with no decoding). Decoded whole: the vertices (vx, vz, vh: voxels with its base), by polygon pn its
+-- count, pw water, pc its component, pv its vertices by edge e = (p - 1) * NVP + j, each vertex's edges (out, nxt: the
+-- shared-vertex rule's lists), each polygon's drops (d0, d1: its first and last, of its own ADT's and then the others',
+-- numbered on), the seams (by edge: seam, each overlap's record with its crossing points' labels) and the drop groups
+-- into other ADTs (groups). Worked out when first asked: a polygon's neighbours (nb, ne: neighbours()), its drops'
+-- points (dropsOf()), the locate grid (gridded()). A polygon's region is reg(A, p), read in place; each region's exits
+-- (the bound's) are listed by the last stage. Read in stages, a slice of DECODE items at a time by whoever asks first
+-- (decode()).
 local KEEP = 16
 local adts = setmetatable({}, { __mode = "v" })
 local kept, tick = {}, 0
@@ -231,6 +253,12 @@ local function u32(b, pos)
 	local a, c, d, e = byte(b, pos, pos + 3)
 	return a + c * 256 + d * 65536 + e * 16777216
 end
+local function u16(b, pos) return byte(b, pos) + byte(b, pos + 1) * 256 end
+
+-- polygon p of A's region in its ADT
+local function reg(A, p) return plane2(A.b, A.org, A.np, p) end
+-- an overlap of cols columns' crossing points (tools/nav/bound.py's crossings())
+local function seamPoints(cols) return max(1, ceil(cols * CS / CROSS)) end
 
 -- the ADT's bytes read into its arrays, one slice a call; true when read, nil when its bytes are not what its counts say
 local function decode(A)
@@ -241,15 +269,16 @@ local function decode(A)
 		if A.stage ~= "src" then return true end
 		b = T.Game.Inflate(A.src)
 		A.src = nil
-		if not b or #b < 14 then return nil end
-		local nv, np, nd, nc = byte(b, 1) + byte(b, 2) * 256, byte(b, 3) + byte(b, 4) * 256, u32(b, 5), byte(b, 9) + byte(b, 10) * 256
+		if not b or #b < 24 then return nil end
+		local nv, np, nd, nc = u16(b, 1), u16(b, 3), u32(b, 5), u16(b, 9)
 		local base = u32(b, 11)
 		if base >= 2147483648 then base = base - 4294967296 end
 		A.b, A.nv, A.np, A.nd, A.nc, A.base = b, nv, np, nd, nc, base
-		A.ov, A.ok = 14, 14 + 6 * nv
+		A.nx, A.nj, A.ns, A.ng = u32(b, 15), u16(b, 19), u16(b, 21), u16(b, 23)
+		A.ov, A.ok = 24, 24 + 6 * nv
 		A.of = A.ok + np
 		A.oo = A.of + 2 * np
-		A.vx, A.vz, A.vh, A.pn, A.pw, A.pc, A.pv, A.nb, A.ne, A.bd = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
+		A.vx, A.vz, A.vh, A.pn, A.pw, A.pc, A.pv = {}, {}, {}, {}, {}, {}, {}
 		A.stage, A.at, A.x, A.z, A.y = "verts", 1, 0, 0, 0
 		return true
 	end
@@ -278,22 +307,21 @@ local function decode(A)
 		if stop < np then A.at = stop + 1 return true end
 		A.oc = A.oo + 2 * total
 		A.occ = A.oc + 2 * np
-		A.od = A.occ + 4 * A.nc
-		A.oj = A.od + 10 * A.nd
-		A.nj = (#b - A.oj) / 6
-		if A.nj ~= floor(A.nj) or A.nj < 0 then return nil end
+		A.org = A.occ + 4 * A.nc
+		A.od = A.org + 2 * np
+		A.ox = A.od + 10 * A.nd
+		A.oj = A.ox + 10 * A.nx
+		A.os = A.oj + 6 * A.nj
+		if A.os + 9 * A.ns > #b then return nil end
 		A.stage, A.at, A.f, A.k, A.k0 = "polys", 1, 0, 0, 0
 		return true
 	end
 	if A.stage == "polys" then
-		-- DECODE vertices of polygons a slice, each polygon's edges listed by their first vertex (out, next: no table an
-		-- edge)
+		-- DECODE vertices of polygons a slice
 		local np = A.np
 		local pn, pw, pv, f, k = A.pn, A.pw, A.pv, A.f, A.k
 		local kat, fat, oat = A.ok, A.of, A.oo
 		local total = A.others
-		local out, nxt = A.out, A.nxt
-		if not out then out, nxt = {}, {} A.out, A.nxt = out, nxt end
 		stop = np
 		for p = at, np do
 			if k - A.k0 >= DECODE then stop = p - 1 break end
@@ -313,11 +341,12 @@ local function decode(A)
 		end
 		A.f, A.k, A.k0 = f, k, k
 		if stop < np then A.at = stop + 1 return true end
-		A.stage, A.at = "list", np
+		A.stage, A.at, A.out, A.nxt = "list", np, {}, {}
 		return true
 	end
 	if A.stage == "list" then
-		-- the edges listed from the last polygon back, so each vertex's list is in order of polygon and edge
+		-- each vertex's edges, listed from the last polygon back, so each list is in order of polygon and edge (pack.py's
+		-- paired(): edge a -> c is across the first edge c -> a)
 		local pn, pv, out, nxt, work = A.pn, A.pv, A.out, A.nxt, 0
 		local p = at
 		while p >= 1 do
@@ -330,123 +359,235 @@ local function decode(A)
 			work = work + n
 			p = p - 1
 		end
-		A.stage, A.at = "pair", 1
-		return true
-	end
-	if A.stage == "pair" then
-		-- pack.py's paired(): edge a -> c across the first edge c -> a; then the packed joins; an edge with none on the
-		-- ADT's border is a seam's to be
-		local np, pn, pv, nb, ne, out, nxt = A.np, A.pn, A.pv, A.nb, A.ne, A.out, A.nxt
-		local work = 0
-		stop = np
-		for p = at, np do
-			if work >= DECODE then stop = p - 1 break end
-			local n, e = pn[p], (p - 1) * NVP
-			work = work + n
-			for j = 1, n do
-				local a, c = pv[e + j], pv[e + j % n + 1]
-				local x = out[c]
-				while x do
-					local q = floor((x - 1) / NVP) + 1
-					local r = x - (q - 1) * NVP
-					if pv[(q - 1) * NVP + r % pn[q] + 1] == a then
-						nb[e + j], ne[e + j] = q, r
-						break
-					end
-					x = nxt[x]
-				end
-			end
-		end
-		if stop < np then A.at = stop + 1 return true end
-		A.out, A.nxt = nil, nil
-		local o, k = A.oj, A.nj
+		-- the edges joined otherwise than the rule: polygon * 8 + edge across, 0 none
+		local o, k, np = A.oj, A.nj, A.np
+		A.jn, A.nb, A.ne, A.paired = {}, {}, {}, {}
 		for i = 1, k do
-			local p, j = plane2(b, o, k, i) + 1, byte(b, o + 2 * k + i) + 1
-			local q, r = plane2(b, o + 3 * k, k, i), byte(b, o + 5 * k + i) + 1
-			if p > np or j > pn[p] or q > np then return nil end
-			if q == 0 then q, r = nil, nil end
-			nb[(p - 1) * NVP + j], ne[(p - 1) * NVP + j] = q, r
+			local q, j = plane2(b, o, k, i) + 1, byte(b, o + 2 * k + i) + 1
+			local r, s = plane2(b, o + 3 * k, k, i), byte(b, o + 5 * k + i) + 1
+			if q > np or j > A.pn[q] or r > np then return nil end
+			A.jn[(q - 1) * NVP + j] = r * 8 + (r > 0 and s or 0)
 		end
-		A.stage, A.at = "open", 1
-		return true
-	end
-	if A.stage == "open" then
-		local np, pn, pv, nb, bd, vx, vz = A.np, A.pn, A.pv, A.nb, A.bd, A.vx, A.vz
-		stop = min(np, at + DECODE - 1)
-		for p = at, stop do
-			local n, e = pn[p], (p - 1) * NVP
-			for j = 1, n do
-				if not nb[e + j] then
-					local a, c = pv[e + j], pv[e + j % n + 1]
-					local ax, az, cx, cz = vx[a], vz[a], vx[c], vz[c]
-					if ax == cx and (ax == 0 or ax == CELLS) and az ~= cz then bd[e + j] = ax == 0 and 1 or 2
-					elseif az == cz and (az == 0 or az == CELLS) and ax ~= cx then bd[e + j] = az == 0 and 3 or 4 end
-				end
-			end
-		end
-		if stop < np then A.at = stop + 1 return true end
 		A.stage, A.at, A.d0, A.d1, A.poly = "drops", 1, {}, {}, 0
 		A.tx, A.tz, A.lx, A.lz, A.lk, A.lq, A.dj = {}, {}, {}, {}, {}, {}, {}
 		return true
 	end
 	if A.stage == "drops" then
-		local nd, o, pv, pn, vx, vz = A.nd, A.od, A.pv, A.pn, A.vx, A.vz
+		-- each polygon's drops, its own ADT's (k from 1) then the others' (k from nd + 1): each list's polygons in order
+		local nd, nx = A.nd, A.nx
+		local total = nd + nx
+		stop = min(stop, total)
+		local poly, d0, d1 = A.poly, A.d0, A.d1
+		for k = at, stop do
+			local p
+			if k <= nd then
+				poly = (poly + plane2(b, A.od, nd, k)) % 65536
+			else
+				if k == nd + 1 then poly = 0 end
+				poly = (poly + plane2(b, A.ox, nx, k - nd)) % 65536
+			end
+			p = poly + 1
+			if p > A.np then return nil end
+			if k <= nd then
+				if not d0[p] then d0[p] = k end
+				d1[p] = k
+			else
+				local c0 = A.c0 or {}
+				A.c0, A.c1 = c0, A.c1 or {}
+				if not c0[p] then c0[p] = k end
+				A.c1[p] = k
+			end
+		end
+		A.poly = poly
+		if stop < total then A.at = stop + 1 return true end
+		A.stage, A.at = "seams", 1
+		return true
+	end
+	if A.stage == "seams" then
+		-- the seams over the ADT's borders, each overlap's record on its polygon's edge (both sides pack their own):
+		-- { lo, hi (columns), za0, za1 (its heights there, voxels), dir (the border: 1 vx = 0, 2 vx = 1024, 3 vz = 0,
+		-- 4 vz = 1024), a (this ADT), p (its polygon), oa, op (the ADT beyond and its polygon), k (the canonical key's
+		-- base: the ADT whose line is 1024, its polygon, the overlap's first column), lab (its first point's label
+		-- index), m (its points) }; then the groups into other ADTs { p, j, lk, lq, w, lab }
+		local ns, o, K = A.ns, A.os, A.K
+		A.seam, A.slab, A.groups, A.glab = {}, {}, {}, {}
+		local pts = 0
+		for i = 1, ns do
+			local dir = byte(b, o + i)
+			local p, j = plane2(b, o + ns, ns, i) + 1, byte(b, o + 3 * ns + i) + 1
+			local lo = plane2(b, o + 4 * ns, ns, i)
+			local hi = lo + byte(b, o + 6 * ns + i)
+			local q = plane2(b, o + 7 * ns, ns, i) + 1
+			if p > A.np or j > A.pn[p] or dir < 1 or dir > 4 then return nil end
+			local e = (p - 1) * NVP
+			local a, c = A.pv[e + j], A.pv[e + j % A.pn[p] + 1]
+			local along = dir <= 2 and A.vz or A.vx
+			local ca, cc, ha, hc = along[a], along[c], A.vh[a], A.vh[c]
+			if ca > cc then ca, cc, ha, hc = cc, ca, hc, ha end
+			local function z(col) return ha + (hc - ha) * (col - ca) / (cc - ca) end
+			local ok = beyondKey(A, dir)
+			if not ok then return nil end
+			local hk, hp = A.key, p
+			if dir == 1 or dir == 3 then hk, hp = ok, q end
+			local s = { lo = lo, hi = hi, za0 = z(lo), za1 = z(hi), dir = dir, a = A.key, p = p, oa = ok, op = q,
+				k = (((hk * 2 + (dir <= 2 and 0 or 1)) * 65536 + hp) * 1024 + lo) * 8, lab = pts, m = seamPoints(hi - lo) }
+			pts = pts + s.m
+			local list = A.seam[e + j]
+			if not list then list = {} A.seam[e + j] = list end
+			list[#list + 1] = s
+		end
+		o = o + 9 * ns
+		for i = 1, K do
+			local v = 0
+			for n = 1, pts do
+				v = (v + plane2(b, o, pts, n)) % 65536
+				A.slab[(n - 1) * K + i] = v
+			end
+			o = o + 2 * pts
+		end
+		local ng = A.ng
+		local poly = 0
+		for i = 1, ng do
+			poly = (poly + plane2(b, o, ng, i)) % 65536
+			local code = byte(b, o + 3 * ng + i)
+			local lk = keyAt(A.txi + floor(code / 3) - 1, A.ty + code % 3 - 1)
+			local g = { p = poly + 1, j = byte(b, o + 2 * ng + i) + 1, lk = lk, lq = plane2(b, o + 4 * ng, ng, i) + 1,
+				w = byte(b, o + 6 * ng + i), lab = i - 1 }
+			if not lk or g.p > A.np or g.j > A.pn[g.p] then return nil end
+			A.groups[i] = g
+		end
+		o = o + 7 * ng
+		for i = 1, K do
+			local v = 0
+			for n = 1, ng do
+				v = (v + plane2(b, o, ng, n)) % 65536
+				A.glab[(n - 1) * K + i] = v
+			end
+			o = o + 2 * ng
+		end
+		if o ~= #b then return nil end
+		A.stage, A.at, A.exits, A.seen = "exits", 1, {}, {}
+		return true
+	end
+	if A.stage == "exits" then
+		-- each region's exits (the bound's: its seam points, its groups of drops into other regions), boxes in world
+		-- yards { x0, y0, x1, y1, kind (1 seam point, 2 a group into another ADT, 3 into another region here), ref
+		-- (the point's label index; the group; the landing polygon) }, six numbers an exit; the seams and the other
+		-- ADTs' groups in the first call, then DECODE of the ADT's own drops a slice
+		local exits = A.exits
+		local function add(r, x0, y0, x1, y1, kind, ref)
+			local list = exits[r]
+			if not list then list = {} exits[r] = list end
+			local n = #list
+			list[n + 1], list[n + 2], list[n + 3], list[n + 4], list[n + 5], list[n + 6] = x0, y0, x1, y1, kind, ref
+		end
+		local function box(p, j)
+			local e = (p - 1) * NVP
+			local a, c = A.pv[e + j], A.pv[e + j % A.pn[p] + 1]
+			local xa, xc, ya, yc = wx(A, a), wx(A, c), wy(A, a), wy(A, c)
+			return min(xa, xc), min(ya, yc), max(xa, xc), max(ya, yc)
+		end
+		if at == 1 then
+			for _, list in pairs(A.seam) do
+				for _, s in ipairs(list) do
+					local ax, ay, _, bx, by = seamEnds(A, s.dir, s)
+					local r = reg(A, s.p)
+					for c = 0, s.m - 1 do
+						local f = (c + 0.5) / s.m
+						local x, y = ax + (bx - ax) * f, ay + (by - ay) * f
+						add(r, x, y, x, y, 1, s.lab + c)
+					end
+				end
+			end
+			for _, g in ipairs(A.groups) do
+				local x0, y0, x1, y1 = box(g.p, g.j)
+				add(reg(A, g.p), x0, y0, x1, y1, 2, g)
+			end
+		end
+		local nd, o = A.nd, A.od
 		stop = min(stop, nd)
-		local poly = A.poly
+		local poly, seen = A.ep or 0, A.seen
 		for k = at, stop do
 			poly = (poly + plane2(b, o, nd, k)) % 65536
 			local p = poly + 1
-			if p > A.np then return nil end
-			local j = byte(b, o + 2 * nd + k) + 1
-			local slot = byte(b, o + 3 * nd + k)
-			local dx, dz = plane2(b, o + 4 * nd, nd, k), plane2(b, o + 6 * nd, nd, k)
-			if dx >= 32768 then dx = dx - 65536 end
-			if dz >= 32768 then dz = dz - 65536 end
-			local e, n = (p - 1) * NVP, pn[p]
-			if j > n then return nil end
-			local a, c = pv[e + j], pv[e + j % n + 1]
-			local ex, ez = vx[c] - vx[a], vz[c] - vz[a]
-			local slots = max(1, ceil(sqrt(ex * ex + ez * ez) * 2 / SPACING))
-			local t = (slot + 0.5) / slots
-			local tx, tz = vx[a] + t * ex, vz[a] + t * ez
-			local lx, lz = floor(tx) + dx + 0.5, floor(tz) + dz + 0.5
-			A.tx[k], A.tz[k], A.lx[k], A.lz[k] = tx, tz, lx, lz
-			local lk = keyAt(A.txi - floor(lx / CELLS), A.ty - floor(lz / CELLS))
-			if not lk then return nil end
-			A.lk[k] = lk
-			A.lq[k] = plane2(b, o + 8 * nd, nd, k) + 1
-			A.dj[k] = j
-			if not A.d0[p] then A.d0[p] = k end
-			A.d1[p] = k
+			local q = plane2(b, o + 8 * nd, nd, k) + 1
+			if q > A.np then return nil end
+			local r = reg(A, p)
+			if r ~= reg(A, q) then
+				local j = byte(b, o + 2 * nd + k) + 1
+				local id = ((p - 1) * NVP + j) * 65536 + q
+				if not seen[id] then
+					seen[id] = true
+					local x0, y0, x1, y1 = box(p, j)
+					add(r, x0, y0, x1, y1, 3, q)
+				end
+			end
 		end
-		A.poly = poly
+		A.ep = poly
 		if stop < nd then A.at = stop + 1 return true end
-		A.stage, A.at = "border", 1
+		A.stage, A.seen, A.ep = "ready", nil, nil
 		return true
 	end
-	if A.stage == "border" then
-		-- each border's edges, { polygon, edge, first column, its height, last column, its height }, in order of
-		-- their columns (then polygon and edge): what stitch() sweeps
-		local borders = { {}, {}, {}, {} }
-		for e, dir in pairs(A.bd) do
-			local p, j = floor((e - 1) / NVP) + 1, (e - 1) % NVP + 1
-			local n = A.pn[p]
-			local a, c = A.pv[e], A.pv[(p - 1) * NVP + j % n + 1]
-			local along = dir <= 2 and A.vz or A.vx
-			local ca, cc = along[a], along[c]
-			local list = borders[dir]
-			if ca < cc then list[#list + 1] = { p, j, ca, A.vh[a], cc, A.vh[c] }
-			else list[#list + 1] = { p, j, cc, A.vh[c], ca, A.vh[a] } end
+	return true
+end
+
+-- polygon p of A's neighbours worked out (nb, ne: the polygon across each edge and its edge there): the shared-vertex
+-- rule, then the packed joins
+local function neighbours(A, p)
+	if A.paired[p] then return end
+	A.paired[p] = true
+	local pn, pv, nb, ne, out, nxt, jn = A.pn, A.pv, A.nb, A.ne, A.out, A.nxt, A.jn
+	local n, e = pn[p], (p - 1) * NVP
+	for j = 1, n do
+		local q = jn[e + j]
+		if q then
+			if q > 0 then nb[e + j], ne[e + j] = floor(q / 8), q % 8 end
+		else
+			local a, c = pv[e + j], pv[e + j % n + 1]
+			local x = out[c]
+			while x do
+				local r = floor((x - 1) / NVP) + 1
+				local s = x - (r - 1) * NVP
+				if pv[(r - 1) * NVP + s % pn[r] + 1] == a then
+					nb[e + j], ne[e + j] = r, s
+					break
+				end
+				x = nxt[x]
+			end
 		end
-		for dir = 1, 4 do
-			table.sort(borders[dir], function(u, v)
-				if u[3] ~= v[3] then return u[3] < v[3] end
-				if u[1] ~= v[1] then return u[1] < v[1] end
-				return u[2] < v[2]
-			end)
+	end
+end
+
+-- polygon p of A's drops worked out (by drop k: tx, tz the takeoff, lx, lz the landing's cell middle in A's frame,
+-- lk its ADT, lq its polygon, dj the edge): true, nil when the bytes are not what they say
+local function dropsOf(A, p)
+	local b = A.b
+	for list = 1, 2 do
+		local k0, k1, o, n, base = A.d0[p], A.d1[p], A.od, A.nd, 0
+		if list == 2 then k0, k1, o, n, base = A.c0 and A.c0[p], A.c1 and A.c1[p], A.ox, A.nx, A.nd end
+		if k0 and not A.lk[k0] then
+			local pv, pn, vx, vz = A.pv, A.pn, A.vx, A.vz
+			local e, cnt = (p - 1) * NVP, pn[p]
+			for k = k0, k1 do
+				local i = k - base
+				local j = byte(b, o + 2 * n + i) + 1
+				local slot = byte(b, o + 3 * n + i)
+				local dx, dz = plane2(b, o + 4 * n, n, i), plane2(b, o + 6 * n, n, i)
+				if dx >= 32768 then dx = dx - 65536 end
+				if dz >= 32768 then dz = dz - 65536 end
+				if j > cnt then return nil end
+				local a, c = pv[e + j], pv[e + j % cnt + 1]
+				local ex, ez = vx[c] - vx[a], vz[c] - vz[a]
+				local slots = max(1, ceil(sqrt(ex * ex + ez * ez) * 2 / SPACING))
+				local t = (slot + 0.5) / slots
+				local tx, tz = vx[a] + t * ex, vz[a] + t * ez
+				local lx, lz = floor(tx) + dx + 0.5, floor(tz) + dz + 0.5
+				local lk = keyAt(A.txi - floor(lx / CELLS), A.ty - floor(lz / CELLS))
+				if not lk then return nil end
+				A.tx[k], A.tz[k], A.lx[k], A.lz[k], A.lk[k], A.dj[k] = tx, tz, lx, lz, lk, j
+				A.lq[k] = plane2(b, o + 8 * n, n, i) + 1
+			end
 		end
-		A.stage, A.borders, A.seam, A.st, A.b = "ready", borders, {}, {}, nil
-		return true
 	end
 	return true
 end
@@ -477,7 +618,7 @@ local function adt(inst, d, key, hold)
 		if src == true then return nil end
 		if src == false then return false end
 		if not src then return "fail" end
-		A = { src = src, stage = "src", id = id, key = key, inst = inst, txi = key % 64, ty = floor(key / 64) }
+		A = { src = src, stage = "src", id = id, key = key, inst = inst, txi = key % 64, ty = floor(key / 64), K = d.marks or 0 }
 		A.x0, A.y0 = (31 - A.ty) * TILE, (31 - A.txi) * TILE
 		adts[id] = A
 	end
@@ -487,95 +628,6 @@ local function adt(inst, d, key, hold)
 	if not A.kept then keep(A) end
 	if not decode(A) then A.stage, A.b, A.src = "fail", nil, nil return "fail" end
 	return nil
-end
-
--- world x, y of vertex v of A
-local function wx(A, v) return A.x0 + A.vz[v] * CS end
-local function wy(A, v) return A.y0 + A.vx[v] * CS end
-
--- The seams over A's border dir (1 vx = 0, 2 vx = 1024, 3 vz = 0, 4 vz = 1024) with B, the ADT beyond it, filled on
--- whichever side lacks them. An overlap of two border edges is a seam where they are one floor (tools/nav/mesh.py's
--- seam(), the same numbers): their heights agree within a climb at both ends of the overlap. Its record, kept on both sides: { lo, hi (columns), k (the canonical node key's base: the ADT whose
--- line is 1024), and per side the ADT key and polygon }.
-local OPP = { 2, 1, 4, 3 }
-local function stitch(A, B, dir)
-	-- the canonical side: the one whose line is 1024
-	local hiSide, loSide, hd = A, B, dir
-	if dir == 1 or dir == 3 then hiSide, loSide, hd = B, A, OPP[dir] end
-	local ea, eb = hiSide.borders[hd], loSide.borders[OPP[hd]]
-	local fillHi, fillLo = not hiSide.st[hd], not loSide.st[OPP[hd]]
-	-- both in order of their first columns: the edges of eb that may overlap a are from the first whose last column
-	-- passes a's first on, until one begins past a's last (span: eb's longest edge)
-	local span = 0
-	for _, c in ipairs(eb) do span = max(span, c[5] - c[3]) end
-	local from = 1
-	for _, a in ipairs(ea) do
-		local o = 0
-		while eb[from] and eb[from][3] + span <= a[3] do from = from + 1 end
-		for i = from, #eb do
-			local c = eb[i]
-			if c[3] >= a[5] then break end
-			local lo, hi = max(a[3], c[3]), min(a[5], c[5])
-			if hi > lo then
-				local function za(col) return a[4] + (a[6] - a[4]) * (col - a[3]) / (a[5] - a[3]) end
-				local function zb(col) return c[4] + (c[6] - c[4]) * (col - c[3]) / (c[5] - c[3]) end
-				if abs(za(lo) - zb(lo)) <= CLIMB and abs(za(hi) - zb(hi)) <= CLIMB then
-					o = o + 1
-					local s = { lo = lo, hi = hi, za0 = za(lo), za1 = za(hi), dir = hd,
-						k = ((((2 * 4096 + hiSide.key) * 65536 + a[1]) * 8 + a[2] - 1) * 64 + o) * 128,
-						ha = hiSide.key, hp = a[1], la = loSide.key, lp = c[1] }
-					if fillHi then
-						local e = (a[1] - 1) * NVP + a[2]
-						local list = hiSide.seam[e] or {}
-						hiSide.seam[e] = list
-						list[#list + 1] = s
-					end
-					if fillLo then
-						local e = (c[1] - 1) * NVP + c[2]
-						local list = loSide.seam[e] or {}
-						loSide.seam[e] = list
-						list[#list + 1] = s
-					end
-				end
-			end
-		end
-	end
-	hiSide.st[hd], loSide.st[OPP[hd]] = true, true
-end
--- the key of the ADT beyond A's border dir (nil off the grid)
-local function beyond(A, dir)
-	if dir == 1 then return keyAt(A.txi + 1, A.ty) elseif dir == 2 then return keyAt(A.txi - 1, A.ty)
-	elseif dir == 3 then return keyAt(A.txi, A.ty + 1) else return keyAt(A.txi, A.ty - 1) end
-end
--- whether A's seams over every border are stitched; else one unit of the work toward it (nil), "fail"
-local function stitched(inst, d, A, hold)
-	for dir = 1, 4 do
-		if not A.st[dir] then
-			if not A.borders[dir][1] then
-				A.st[dir] = true
-			else
-				local k = beyond(A, dir)
-				local B = false
-				if k then B = adt(inst, d, k, hold) end
-				if B == "fail" then return "fail" end
-				if B == false then A.st[dir] = true
-				elseif B then stitch(A, B, dir) end
-				return nil
-			end
-		end
-	end
-	return true
-end
-
--- a seam overlap's world end points from A's side (its border dir) and heights: ax, ay, az, bx, by, bz
-local function seamEnds(A, dir, s)
-	local hz0, hz1 = s.za0 * CH, s.za1 * CH
-	if dir <= 2 then
-		local y = A.y0 + (dir == 1 and 0 or CELLS) * CS
-		return A.x0 + s.lo * CS, y, hz0, A.x0 + s.hi * CS, y, hz1
-	end
-	local x = A.x0 + (dir == 3 and 0 or CELLS) * CS
-	return x, A.y0 + s.lo * CS, hz0, x, A.y0 + s.hi * CS, hz1
 end
 
 -- Point location -------------------------------------------------------------------------------------------------
@@ -770,16 +822,16 @@ function T.Locate(c, x, y, z, was)
 		if A then
 			local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
 			if holds(A, was.p, px, pz) then return was end
-			-- across one of its portals: an edge, or a seam (where a walk has stitched A's) into the ADT beyond
+			-- across one of its portals: an edge, or a seam into the ADT beyond
 			local e = (was.p - 1) * NVP
+			neighbours(A, was.p)
 			for j = 1, A.pn[was.p] do
 				local q = A.nb[e + j]
 				if q and holds(A, q, px, pz) then return { c = c, a = was.a, p = q, x = x, y = y } end
-				local list = A.seam and A.seam[e + j]
+				local list = A.seam[e + j]
 				if list then
 					for _, s in ipairs(list) do
-						local key, p = s.la, s.lp
-						if key == was.a then key, p = s.ha, s.hp end
+						local key, p = s.oa, s.op
 						local B = adt(c, d, key, nil)
 						if B and holds(B, p, (y - B.y0) / CS, (x - B.x0) / CS) then return { c = c, a = key, p = p, x = x, y = y } end
 					end
@@ -1139,8 +1191,8 @@ end
 local PORTAL, LANDING, START, GOAL = 1, 3, 4, 5
 local KIND = 2 ^ 48
 local ROW, SHARDS = 1024, 1021
-local X, Y, Z, KND, A1, P1, A2, P2, G, PAR, VIA, SHUT, AUX = 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13
-local STRIDE = 13
+local X, Y, Z, KND, A1, P1, A2, P2, G, PAR, VIA, SHUT, AUX, HH, LB = 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+local STRIDE = 15
 
 local function slot(W, n)
 	local i = n - 1
@@ -1169,6 +1221,111 @@ local function point(W, key, x, y, z, kind, a1, p1, a2, p2)
 	return n
 end
 
+-- The bound (tools/nav/bound.py's relaxed graph; docs/proposals/navmesh.md): a point's estimate is the most of the
+-- straight line to the goal and the least, over the exits of its region, of the yards to the exit (its box) and the
+-- exit's own: a seam point's from its labels (the landmarks' differential bound, max(0, label - the goal's)), a group
+-- into another ADT's its arc and its landing polygon's labels, a group into another region here its arc and the
+-- landing polygon's box's estimate there; in a goal's region the yards to the goal point too. Yards, times the walk's
+-- 1 / the faster speed. Consistent (each part is; the most of them too), so the first pop of the goal is the fastest.
+local huge = math.huge
+local function boxbox(a0, b0, a1, b1, x0, y0, x1, y1)
+	local dx = x0 > a1 and x0 - a1 or (a0 > x1 and a0 - x1 or 0)
+	local dy = y0 > b1 and y0 - b1 or (b0 > y1 and b0 - y1 or 0)
+	return sqrt(dx * dx + dy * dy)
+end
+-- the landmarks' bound from labels lab at base (+ 1 .. K)
+local function piLab(W, lab, base)
+	local v, cp = 0, W.cp
+	for i = 1, W.K do
+		local c = cp[i]
+		if c then
+			local L = lab[base + i]
+			if L == UNREACHED then return huge end
+			if L - c > v then v = L - c end
+		end
+	end
+	return v
+end
+-- polygon q of A's box, widened by LAND_REACH (where every landing on it lies): x0, y0, x1, y1
+local function landBox(A, q)
+	local e, n, pv, vx, vz = (q - 1) * NVP, A.pn[q], A.pv, A.vx, A.vz
+	local x0, x1, z0, z1 = CELLS, 0, CELLS, 0
+	for j = 1, n do
+		local v = pv[e + j]
+		x0, x1, z0, z1 = min(x0, vx[v]), max(x1, vx[v]), min(z0, vz[v]), max(z1, vz[v])
+	end
+	return A.x0 + (z0 - LAND_REACH) * CS, A.y0 + (x0 - LAND_REACH) * CS, A.x0 + (z1 + LAND_REACH) * CS, A.y0 + (x1 + LAND_REACH) * CS
+end
+local hBox
+-- region r of A's exits with their own estimates, by estimate (x0, y0, x1, y1, estimate: five numbers an exit), once a walk
+local function valued(W, A, r)
+	local per = W.rx[A.id]
+	if not per then per = {} W.rx[A.id] = per end
+	local got = per[r]
+	if got then return got end
+	local list, K = A.exits[r] or NONE, W.K
+	local vals, idx = {}, {}
+	for i = 1, #list, 6 do
+		local kind, ref = list[i + 4], list[i + 5]
+		local v
+		if kind == 1 then v = piLab(W, A.slab, ref * K)
+		elseif kind == 2 then v = ref.w + piLab(W, A.glab, ref.lab * K)
+		else
+			local x0, y0, x1, y1 = landBox(A, ref)
+			v = boxbox(list[i], list[i + 1], list[i + 2], list[i + 3], x0, y0, x1, y1) + hBox(W, A, reg(A, ref), x0, y0, x1, y1)
+		end
+		idx[#idx + 1] = i
+		vals[i] = v
+		if #idx % 64 == 0 then W.pace() end
+	end
+	table.sort(idx, function(a, b) return vals[a] < vals[b] end)
+	local out = {}
+	for n, i in ipairs(idx) do
+		local m = (n - 1) * 5
+		out[m + 1], out[m + 2], out[m + 3], out[m + 4], out[m + 5] = list[i], list[i + 1], list[i + 2], list[i + 3], vals[i]
+	end
+	per[r] = out
+	return out
+end
+-- the bound from a box (a point: x0 = x1, y0 = y1) in region r of A
+function hBox(W, A, r, x0, y0, x1, y1)
+	local best = huge
+	local goals = W.gr[A.key]
+	goals = goals and goals[r]
+	if goals then
+		for _, gp in ipairs(goals) do best = min(best, boxbox(x0, y0, x1, y1, gp[1], gp[2], gp[1], gp[2])) end
+	end
+	local list = valued(W, A, r)
+	for m = 1, #list, 5 do
+		local v = list[m + 4]
+		if v >= best then break end
+		local d = boxbox(x0, y0, x1, y1, list[m], list[m + 1], list[m + 2], list[m + 3]) + v
+		if d < best then best = d end
+	end
+	return best
+end
+-- point n's estimate (yards), worked out when it is first popped; get(key) reads an ADT
+local function estimate(W, n, row, o, get)
+	local x, y = row[o + X], row[o + Y]
+	local h = sqrt((W.gx - x) ^ 2 + (W.gy - y) ^ 2)
+	local kind, v = row[o + KND], 0
+	if kind == GOAL then return 0 end
+	local aux = row[o + AUX]
+	if kind == PORTAL and type(aux) == "table" then
+		v = piLab(W, W.adtOf(aux.a).slab, row[o + LB] * W.K)
+	else
+		local A = get(row[o + A1])
+		if not A then return h end
+		local r = reg(A, row[o + P1])
+		if kind == LANDING then
+			v = hBox(W, A, r, landBox(A, row[o + P1]))
+		else
+			v = hBox(W, A, r, x, y, x, y)
+		end
+	end
+	return max(h, v)
+end
+
 local function relax(W, from, to, cost, via)
 	-- a polygon's edges may be long (its crossing points many): 64 relaxations a unit
 	W.relaxed = W.relaxed + 1
@@ -1181,8 +1338,12 @@ local function relax(W, from, to, cost, via)
 	if old and old <= g then return end
 	if row[o + SHUT] then return end
 	row[o + G], row[o + PAR], row[o + VIA] = g, from, via
-	local dx, dy = W.gx - row[o + X], W.gy - row[o + Y]
-	push(W.heap, to, g + sqrt(dx * dx + dy * dy) * W.fast, g)
+	local h = row[o + HH]
+	if not h then
+		local dx, dy = W.gx - row[o + X], W.gy - row[o + Y]
+		h = sqrt(dx * dx + dy * dy)
+	end
+	push(W.heap, to, g + h * W.fast, g)
 	return row, o
 end
 
@@ -1197,6 +1358,7 @@ local function expandPolygon(W, n, A, p)
 	local x, y = field(W, n, X), field(W, n, Y)
 	local via = A.key * 65536 + p
 	local e, cnt, pv = (p - 1) * NVP, A.pn[p], A.pv
+	neighbours(A, p)
 	local nb, ne = A.nb, A.ne
 	for j = 1, cnt do
 		local q = nb[e + j]
@@ -1221,31 +1383,36 @@ local function expandPolygon(W, n, A, p)
 		local list = A.seam[e + j]
 		if list then
 			for _, s in ipairs(list) do
-				local ax, ay, az, bx, by, bz = seamEnds(A, A.bd[e + j], s)
-				local m = crossings(ax, ay, bx, by)
+				local ax, ay, az, bx, by, bz = seamEnds(A, s.dir, s)
+				local m = s.m
 				for k = 0, m - 1 do
 					local f = (k + 0.5) / m
 					local px, py = ax + (bx - ax) * f, ay + (by - ay) * f
-					local id = point(W, KIND + s.k + k, px, py, az + (bz - az) * f, PORTAL, s.ha, s.hp, s.la, s.lp)
+					local id = point(W, KIND + s.k + k, px, py, az + (bz - az) * f, PORTAL, s.a, s.p, s.oa, s.op)
 					local row, o = slot(W, id)
-					row[o + AUX] = s
+					if not row[o + AUX] then row[o + AUX], row[o + LB] = s, s.lab + k end
 					if id ~= n then relax(W, n, id, sqrt((px - x) ^ 2 + (py - y) ^ 2) * inv, via) end
 				end
 			end
 		end
 	end
-	if not A.pw[p] and A.d0[p] then
-		-- (a takeoff's drops are in a run: the way to it worked out once)
+	if not A.pw[p] and (A.d0[p] or A.c0 and A.c0[p]) then
+		if not dropsOf(A, p) then error("an ADT's drops are not what they say", 0) end
+		-- (a takeoff's drops are in a run: the way to it worked out once; its own ADT's, then into the others)
 		local px, py, to
-		for k = A.d0[p], A.d1[p] do
-			local tx, ty = A.x0 + A.tz[k] * CS, A.y0 + A.tx[k] * CS
-			if tx ~= px or ty ~= py then px, py, to = tx, ty, sqrt((tx - x) ^ 2 + (ty - y) ^ 2) * inv end
-			-- the landing's cell in its own ADT's frame, and its middle from there (the same point from every ADT)
-			local lk, cx, cz = A.lk[k], floor(A.lx[k]) % CELLS, floor(A.lz[k]) % CELLS
-			local lx, ly = (31 - floor(lk / 64)) * TILE + (cz + 0.5) * CS, (31 - lk % 64) * TILE + (cx + 0.5) * CS
-			local id = point(W, 2 * KIND + ((lk * 65536 + A.lq[k]) * CELLS + cx) * CELLS + cz, lx, ly, nil, LANDING, lk, A.lq[k])
-			local row, o = relax(W, n, id, to + sqrt((lx - tx) ^ 2 + (ly - ty) ^ 2) * W.sr, via)
-			if row then row[o + AUX] = k end
+		for run = 1, 2 do
+			local k0, k1 = A.d0[p], A.d1[p]
+			if run == 2 then k0, k1 = A.c0 and A.c0[p], A.c1 and A.c1[p] end
+			for k = k0 or 1, k0 and k1 or 0 do
+				local tx, ty = A.x0 + A.tz[k] * CS, A.y0 + A.tx[k] * CS
+				if tx ~= px or ty ~= py then px, py, to = tx, ty, sqrt((tx - x) ^ 2 + (ty - y) ^ 2) * inv end
+				-- the landing's cell in its own ADT's frame, and its middle from there (the same point from every ADT)
+				local lk, cx, cz = A.lk[k], floor(A.lx[k]) % CELLS, floor(A.lz[k]) % CELLS
+				local lx, ly = (31 - floor(lk / 64)) * TILE + (cz + 0.5) * CS, (31 - lk % 64) * TILE + (cx + 0.5) * CS
+				local id = point(W, 2 * KIND + ((lk * 65536 + A.lq[k]) * CELLS + cx) * CELLS + cz, lx, ly, nil, LANDING, lk, A.lq[k])
+				local row, o = relax(W, n, id, to + sqrt((lx - tx) ^ 2 + (ly - ty) ^ 2) * W.sr, via)
+				if row then row[o + AUX] = k end
+			end
 		end
 	end
 	local gp = W.goals[via]
@@ -1362,8 +1529,7 @@ local function straighten(W, chain, pace)
 		if kind == PORTAL then
 			local aux, ax, ay, az, bx, by, bz = row[o + AUX]
 			if type(aux) == "table" then
-				local H = W.adtOf(aux.ha)
-				ax, ay, az, bx, by, bz = seamEnds(H, aux.dir, aux)
+				ax, ay, az, bx, by, bz = seamEnds(W.adtOf(aux.a), aux.dir, aux)
 			else
 				local A = W.adtOf(row[o + A1])
 				local p, j = floor((aux - 1) / NVP) + 1, (aux - 1) % NVP + 1
@@ -1508,6 +1674,38 @@ local function stepWalk(W, J)
 	while not reachSome(d, r, want, J.more) do coroutine.yield() end
 	if not r.any then W.job.reason = "no way" return end
 	W.goals = goals
+	-- the bound: the goal's regions with their goal points, and the goal's distance to each landmark (the least over
+	-- its regions' labelled exits of the way to the exit and its label: Goldenberg et al.'s bounds table)
+	W.K, W.cp, W.gr, W.rx = d.marks or 0, {}, {}, {}
+	for gk, gp in pairs(goals) do
+		local key, p = floor(gk / 65536), gk % 65536
+		local r = reg(hold[inst * 4096 + key], p)
+		local byKey = W.gr[key] or {}
+		W.gr[key] = byKey
+		byKey[r] = byKey[r] or {}
+		byKey[r][#byKey[r] + 1] = gp
+	end
+	for i = 1, W.K do
+		local best = huge
+		for key, byKey in pairs(W.gr) do
+			local A = hold[inst * 4096 + key]
+			for r, gps in pairs(byKey) do
+				local list = A.exits[r] or NONE
+				for m = 1, #list, 6 do
+					local kind, ref, L = list[m + 4], list[m + 5], nil
+					if kind == 1 then L = A.slab[ref * W.K + i] elseif kind == 2 then L = A.glab[ref.lab * W.K + i] end
+					if L and L ~= UNREACHED then
+						if kind == 2 then L = L + ref.w end
+						for _, gp in ipairs(gps) do
+							best = min(best, boxbox(gp[1], gp[2], gp[1], gp[2], list[m], list[m + 1], list[m + 2], list[m + 3]) + L)
+						end
+					end
+				end
+				J.pace()
+			end
+		end
+		if best < huge then W.cp[i] = best end
+	end
 	W.goal = point(W, 4 * KIND, W.to.x, W.to.y, W.to.z, GOAL)
 	for i = 0, s.m - 1 do
 		local p, key, x, y = s.out[4 * i + 1], s.out[4 * i + 2], s.out[4 * i + 3], s.out[4 * i + 4]
@@ -1519,12 +1717,26 @@ local function stepWalk(W, J)
 	end
 	local pops = 0
 	while W.heap.n > 0 do
-		local n = pop(W.heap)
+		local n, f = pop(W.heap)
 		local row, o = slot(W, n)
-		-- (a point is pushed again each time its g falls: its older entries pop closed, paced as any unit)
+		-- (a point is pushed again each time its g falls: its older entries pop closed, paced as any unit; a point is
+		-- pushed at the straight line's estimate, and at its first pop the bound is worked out and it is pushed again
+		-- at that when more: lazy A*, Tolpin et al. 2013)
 		pops = pops + 1
 		if pops % 64 == 0 then J.pace() end
-		if not row[o + SHUT] then
+		local due = not row[o + SHUT]
+		if due then
+			local h = row[o + HH]
+			if not h then
+				h = estimate(W, n, row, o, get)
+				row[o + HH] = h
+				local f2 = row[o + G] + h * W.fast
+				if f2 > f then push(W.heap, n, f2, row[o + G]) due = false end
+			elseif f < row[o + G] + h * W.fast then
+				due = false
+			end
+		end
+		if due then
 			row[o + SHUT] = true
 			if n == W.goal then break end
 			W.job.expanded = W.job.expanded + 1
@@ -1534,15 +1746,7 @@ local function stepWalk(W, J)
 				if side == 2 then key, p = row[o + A2], row[o + P2] end
 				local A = get(key)
 				if A == nil then W.job.reason = "unreadable" return end
-				if A then
-					while true do
-						local ok = stitched(inst, d, A, hold)
-						if ok == "fail" then W.job.reason = "unreadable" return end
-						if ok then break end
-						J.pace()
-					end
-					expandPolygon(W, n, A, p)
-				end
+				if A then expandPolygon(W, n, A, p) end
 			end
 			J.pace()
 		end
@@ -1718,8 +1922,9 @@ function T.Steer(walk, at, x, y, from)
 	return cx, cy, sqrt((cx - x) ^ 2 + (cy - y) ^ 2) + tail, swum, k, ci
 end
 
--- the reader's own, for tools/test_walkmaps.py: an ADT read (adt(inst, d, key, hold)) and its seams stitched
-T.Mesh = { adt = adt, stitched = stitched }
+-- the reader's own, for tools/test_walkmaps.py: an ADT read (adt(inst, d, key, hold)), a polygon's neighbours and
+-- its drops worked out
+T.Mesh = { adt = adt, neighbours = neighbours, dropsOf = dropsOf }
 
 -- Resolve a goal in component space before pricing a single walk: the pin when a walk from the start's components
 -- (by the places on the way: flights, transports) reaches one of its; else the nearest mapped point a walk reaches.

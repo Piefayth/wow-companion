@@ -184,7 +184,7 @@ MAPS_HAVE = {}
             which[ty * 64 + tx] = 1
             t[ty * 64 + tx] = s
         g.WC.Travel.Maps[m] = lua.table_from({"reach": head["reach"], "drops": head["drops"],
-                                              "parts": pack.text(which.tobytes()), "tiles": t})
+                                              "parts": pack.text(which.tobytes()), "marks": head["marks"], "tiles": t})
         g.MAPS_HAVE["WowCompanion_Walk%d" % m] = True
     S = lua.execute(open(os.path.join(ROOT, "addon", "Harvest_Checklist", "Sources.lua"), encoding="utf-8").read() + "\nreturn HarvestChecklist.Sources")
     return lua, S
@@ -335,7 +335,7 @@ def bytes_cases(M_flat2, M_reach):
         for k in M.keys:
             A = M.adts[k]
             v, P, po, turn = pack.order(A)
-            u = pack.unpack_tile(zlib.decompress(base64.b64decode(tiles[k])))
+            u = pack.unpack_tile(zlib.decompress(base64.b64decode(tiles[k])), head["marks"])
             ok = np.array_equal(u["verts"], v) and np.array_equal(u["poly"], P) and \
                 np.array_equal(u["water"], A.area[po] == bake.A_WATER) and u["base"] == A.base and \
                 np.array_equal(u["nei"], pack.across(A, po, turn))
@@ -361,15 +361,18 @@ def bytes_cases(M_flat2, M_reach):
     nei = pack.across(A, po, turn)
     good = True
     for i in range(npl):
+        lua.globals().WC.Travel.Mesh.neighbours(L, i + 1)
         for j in range(A.count[po[i]]):
             q, r = nei[i, j]
             got, back = L.nb[i * mesh.NVP + j + 1], L.ne[i * mesh.NVP + j + 1]
             if (q < 0) != (got is None) or (q >= 0 and (q + 1 != got or r + 1 != back)):
                 good = False
     check("9 every neighbour: mesh.py's, the polygon across each edge and its edge there", good)
-    u = pack.unpack_tile(zlib.decompress(base64.b64decode(tiles[31, 31])))
-    good = len(u["drops"]) == int(L.nd) and len(u["drops"]) > 0
-    for k, (poly, edge, slot, dx, dz, land) in enumerate(u["drops"], 1):
+    u = pack.unpack_tile(zlib.decompress(base64.b64decode(tiles[31, 31])), head["marks"])
+    good = len(u["drops"]) == int(L.nd) + int(L.nx) and len(u["drops"]) > 0
+    for i in range(npl):
+        good = good and lua.globals().WC.Travel.Mesh.dropsOf(L, i + 1)
+    for k, (poly, edge, slot, dx, dz, land, _) in enumerate(u["drops"], 1):
         tx, tz = pack.takeoff(v, P, poly, edge, slot)
         if abs(L.tx[k] - tx) > 1e-9 or abs(L.tz[k] - tz) > 1e-9 or L.lx[k] != math.floor(tx) + dx + 0.5 or \
                 L.lz[k] != math.floor(tz) + dz + 0.5 or L.lq[k] != land + 1:
@@ -409,12 +412,11 @@ end""")(S)
 	while T.WalkMaps(inst) == true do end
 	local hold, A = {}, nil
 	repeat A = T.Mesh.adt(inst, T.Maps[inst], key, hold) until A ~= nil
-	while T.Mesh.stitched(inst, T.Maps[inst], A, hold) ~= true do end
 	local n = 0
 	for _, list in pairs(A.seam) do n = n + #list end
 	return n
 end""")(1, 31 * 64 + 31)
-    check("9 Walk.lua stitches the seams mesh.py does (%d)" % seams, seams == len(M.seams[(31, 31), 0]))
+    check("9 Walk.lua reads the seams mesh.py finds (%d)" % seams, seams == len(M.seams[(31, 31), 0]))
 
 
 def shipped(each=4):
@@ -448,11 +450,11 @@ T.Game.Fight = function() return false end
         check("10 map %d's part unpacked (%d components, %d component drops)" % (m, len(luagame._raw(d.fixed)), int(d.dropCount)),
               d is not None and len(luagame._raw(d.partOf)) == 4096)
         for key in random.Random(m).sample(sorted(texts), min(each, len(texts))):
-            u = pack.unpack_tile(zlib.decompress(base64.b64decode(texts[key])))
+            u = pack.unpack_tile(zlib.decompress(base64.b64decode(texts[key])), int(d.marks))
             L = lua_adt(lua, m, key)
             lv = np.array([[L.vx[i + 1], L.vh[i + 1] - L.base, L.vz[i + 1]] for i in range(int(L.nv))])
             check("10 map %d ADT %d read in Lua as unpack_tile reads it" % (m, key),
-                  np.array_equal(lv, u["verts"]) and int(L.np) == len(u["poly"]) and int(L.nd) == len(u["drops"]))
+                  np.array_equal(lv, u["verts"]) and int(L.np) == len(u["poly"]) and int(L.nd) + int(L.nx) == len(u["drops"]))
             # (a slice a pace: every read paces, its cells four times at least, however few its polygons; 50 askings
             # a slice read a small ADT, 113 polygons, in one)
             k, s, fl, n = ground_read(lua, m, key, budget=1)

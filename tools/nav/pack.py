@@ -48,13 +48,16 @@ import sys
 import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import mesh  # noqa: E402  (imports guard)
+import bound  # noqa: E402  (imports guard)
+import mesh  # noqa: E402
 import numpy as np  # noqa: E402
 
 # bytes of strings a part's Lua file at most (an ADT larger alone in its own): a part's load cannot be cut, and begins a
 # frame of its own (Walk.lua), so it is held under the 8 ms a frame's slice asks: a 2.07 MB part took 9.6 ms to load
 # alone and 12.1 ms in a walk's heap (lupa's Lua 5.1, tools/test_walk.py 14's frames, 2026-12-10); 1 MB about 6
 FILE = 1 << 20
+# landmarks of the bound (tools/nav/bound.py), their labels on every seam point and drop group into another ADT
+MARKS = 16
 
 
 def planes(a, width):
@@ -86,10 +89,13 @@ def order(A):
     return v[vo], P[po], po, turn
 
 
-def tile_bytes(v, P, water, base, drops, comps, nei):
+def tile_bytes(v, P, water, base, drops, comps, nei, regs, seams, groups, K):
     """An ADT's bytes: v (n,3) and P (m, NVP) as order() gives them, water (m bool), base (voxels), drops (rows:
-    takeoff polygon, edge, slot, dx, dz, landing polygon; in order), comps (m) the map's component numbers, nei (m,
-    NVP, 2: the polygon across each edge and its edge there, -1 none) in order()'s numbers."""
+    takeoff polygon, edge, slot, dx, dz, landing polygon, whether it lands in another ADT; in order), comps (m) the map's
+    component numbers, nei (m, NVP, 2: the polygon across each edge and its edge there, -1 none) in order()'s numbers,
+    regs (m: the polygon's region in the ADT), seams (rows: border, polygon, edge, first column, last column, the
+    polygon across; in order; and their points' labels, points x K), groups (rows: polygon, edge, the landing ADT's
+    place, landing polygon; in order; and their labels, rows x K)."""
     count = (P >= 0).sum(1)
     if len(v) > 65535 or len(P) > 65535:
         raise ValueError("more than 65535 vertices or polygons in an ADT")
@@ -98,20 +104,38 @@ def tile_bytes(v, P, water, base, drops, comps, nei):
     first = P[:, 0]
     others = [P[i, 1:count[i]] - P[i, 0] for i in range(len(P))]
     others = np.concatenate(others) if len(others) else np.zeros(0, np.int64)
-    d = drops
+    srows, slab = seams
+    grows, glab = groups
+    d = drops[~drops[:, 6].astype(bool)]
+    x = drops[drops[:, 6].astype(bool)]
+    # the edges mesh.py joins otherwise than the shared-vertex rule does (the weld's, and Recast's few others)
+    jp, jj = np.nonzero(np.any(nei != paired(P), 2))
+    for n in (len(srows), len(grows), len(jp)):
+        if n > 65535:
+            raise ValueError("more than 65535 seams, drop groups or joins in an ADT")
     parts = [np.array([len(v), len(P)], "<u2").tobytes(), np.array([len(d)], "<u4").tobytes(),
-             np.array([len(cu)], "<u2").tobytes(), np.array([base], "<i4").tobytes()]
+             np.array([len(cu)], "<u2").tobytes(), np.array([base], "<i4").tobytes(), np.array([len(x)], "<u4").tobytes(),
+             np.array([len(jp), len(srows), len(grows)], "<u2").tobytes()]
     for c in (0, 2, 1):
         parts.append(planes(np.diff(v[:, c], prepend=0) & 0xFFFF, 2))
     parts += [kinds.astype(np.uint8).tobytes(), planes(np.diff(first, prepend=0) & 0xFFFF, 2), planes(others & 0xFFFF, 2),
-              planes(local, 2), planes(cu, 4)]
-    if len(d):
-        parts += [planes(np.diff(d[:, 0], prepend=0) & 0xFFFF, 2), d[:, 1].astype(np.uint8).tobytes(),
-                  d[:, 2].astype(np.uint8).tobytes(), planes(d[:, 3] & 0xFFFF, 2), planes(d[:, 4] & 0xFFFF, 2),
-                  planes(d[:, 5], 2)]
-    # the edges mesh.py joins otherwise than the shared-vertex rule does (the weld's, and Recast's few others)
-    p, j = np.nonzero(np.any(nei != paired(P), 2))
-    parts += [planes(p, 2), j.astype(np.uint8).tobytes(), planes(nei[p, j, 0] + 1, 2), (nei[p, j, 1] & 0xFF).astype(np.uint8).tobytes()]
+              planes(local, 2), planes(cu, 4), planes(regs, 2)]
+    for D in (d, x):
+        if len(D):
+            parts += [planes(np.diff(D[:, 0], prepend=0) & 0xFFFF, 2), D[:, 1].astype(np.uint8).tobytes(),
+                      D[:, 2].astype(np.uint8).tobytes(), planes(D[:, 3] & 0xFFFF, 2), planes(D[:, 4] & 0xFFFF, 2),
+                      planes(D[:, 5], 2)]
+    parts += [planes(jp, 2), jj.astype(np.uint8).tobytes(), planes(nei[jp, jj, 0] + 1, 2), (nei[jp, jj, 1] & 0xFF).astype(np.uint8).tobytes()]
+    if len(srows):
+        parts += [srows[:, 0].astype(np.uint8).tobytes(), planes(srows[:, 1], 2), srows[:, 2].astype(np.uint8).tobytes(),
+                  planes(srows[:, 3], 2), (srows[:, 4] - srows[:, 3]).astype(np.uint8).tobytes(), planes(srows[:, 5], 2)]
+        parts += [planes(np.diff(slab[:, i].astype(np.int64), prepend=0) & 0xFFFF, 2) for i in range(K)]
+    if len(grows):
+        if (grows[:, 4] > 255).any():
+            raise ValueError("a drop group's arc of more than 255 yards")
+        parts += [planes(np.diff(grows[:, 0], prepend=0) & 0xFFFF, 2), grows[:, 1].astype(np.uint8).tobytes(),
+                  grows[:, 2].astype(np.uint8).tobytes(), planes(grows[:, 3], 2), grows[:, 4].astype(np.uint8).tobytes()]
+        parts += [planes(np.diff(glab[:, i].astype(np.int64), prepend=0) & 0xFFFF, 2) for i in range(K)]
     return b"".join(parts)
 
 
@@ -135,14 +159,17 @@ def takeoffs(v, P, p, edge, slot):
     return a[:, 0] + t * ex, a[:, 2] + t * ez
 
 
-def unpack_tile(b):
-    """An ADT's bytes read back: dict(verts (n,3: vx, vy, vz), poly (m, NVP; -1 past), water (m bool), comps (m: the
-    map's numbers), base, drops (rows: polygon, edge, slot, dx, dz, landing polygon), nei (m, NVP, 2))."""
+def unpack_tile(b, K):
+    """An ADT's bytes read back (K labels a point): dict(verts (n,3: vx, vy, vz), poly (m, NVP; -1 past), water (m
+    bool), comps (m: the map's numbers), base, drops (rows: polygon, edge, slot, dx, dz, landing polygon, whether in
+    another ADT), nei (m, NVP, 2), regs (m), seams (rows, labels), groups (rows, labels)) as tile_bytes was given them."""
     nv, npl = np.frombuffer(b, "<u2", 2, 0)
     nd = int(np.frombuffer(b, "<u4", 1, 4)[0])
     nc = int(np.frombuffer(b, "<u2", 1, 8)[0])
     base = int(np.frombuffer(b, "<i4", 1, 10)[0])
-    at = 14
+    nx = int(np.frombuffer(b, "<u4", 1, 14)[0])
+    nj, ns, ng = (int(c) for c in np.frombuffer(b, "<u2", 3, 18))
+    at = 24
 
     def take(count, width=1):
         nonlocal at
@@ -150,10 +177,13 @@ def unpack_tile(b):
         at += width * count
         return np.asarray(out, np.int64)
 
-    vx, vz, vy = (np.cumsum(take(int(nv), 2)) & 0xFFFF for _ in range(3))
+    def delta(count):
+        return np.cumsum(take(count, 2)) & 0xFFFF
+
+    vx, vz, vy = (delta(int(nv)) for _ in range(3))
     kinds = take(int(npl))
     count = (kinds & 3) + 3
-    first = np.cumsum(take(int(npl), 2)) & 0xFFFF
+    first = delta(int(npl))
     others = take(int((count - 1).sum()), 2)
     P = np.full((int(npl), mesh.NVP), -1, np.int64)
     k = 0
@@ -163,20 +193,37 @@ def unpack_tile(b):
         k += count[i] - 1
     local = take(int(npl), 2)
     cu = take(nc, 4)
-    drops = np.zeros((0, 6), np.int64)
-    if nd:
-        poly = np.cumsum(take(nd, 2)) & 0xFFFF
-        edge, slot, dx, dz = take(nd), take(nd), take(nd, 2), take(nd, 2)
-        dx, dz = np.where(dx >= 32768, dx - 65536, dx), np.where(dz >= 32768, dz - 65536, dz)
-        drops = np.stack([poly, edge, slot, dx, dz, take(nd, 2)], 1)
+    regs = take(int(npl), 2)
+    drops = []
+    for n, cross in ((nd, 0), (nx, 1)):
+        if n:
+            poly = delta(n)
+            edge, slot, dx, dz = take(n), take(n), take(n, 2), take(n, 2)
+            dx, dz = np.where(dx >= 32768, dx - 65536, dx), np.where(dz >= 32768, dz - 65536, dz)
+            drops.append(np.stack([poly, edge, slot, dx, dz, take(n, 2), np.full(n, cross)], 1))
+    drops = np.concatenate(drops) if drops else np.zeros((0, 7), np.int64)
     nei = paired(P)
-    k = (len(b) - at) // 6
-    p, j, q, r = take(k, 2), take(k), take(k, 2) - 1, take(k)
+    p, j, q, r = take(nj, 2), take(nj), take(nj, 2) - 1, take(nj)
     nei[p, j] = np.stack([q, np.where(q < 0, -1, r)], 1)
+    srows, slab = np.zeros((0, 6), np.int64), np.zeros((0, K), np.int64)
+    if ns:
+        dr, sp, se, lo, ln, sq = take(ns), take(ns, 2), take(ns), take(ns, 2), take(ns), take(ns, 2)
+        srows = np.stack([dr, sp, se, lo, lo + ln, sq], 1)
+        pts = sum(crossings(int(c)) for c in ln)
+        slab = np.stack([delta(pts) for _ in range(K)], 1) if K else np.zeros((pts, 0), np.int64)
+    grows, glab = np.zeros((0, 5), np.int64), np.zeros((0, K), np.int64)
+    if ng:
+        grows = np.stack([delta(ng), take(ng), take(ng), take(ng, 2), take(ng)], 1)
+        glab = np.stack([delta(ng) for _ in range(K)], 1) if K else np.zeros((ng, 0), np.int64)
     if at != len(b):
         raise ValueError("an ADT's bytes are not the shape its counts say")
     return dict(verts=np.stack([vx, vy, vz], 1), poly=P, water=(kinds & 4) > 0, comps=cu[local], base=base, drops=drops,
-                nei=nei)
+                nei=nei, regs=regs, seams=(srows, slab), groups=(grows, glab))
+
+
+def crossings(cols):
+    """A seam overlap of cols columns' crossing points (bound.crossings, Walk.lua's)."""
+    return bound.crossings(0, cols)
 
 
 def paired(P):
@@ -227,8 +274,10 @@ def text(b):
     return base64.b64encode(zlib.compress(b, 9)).decode("ascii")
 
 
-def pack(M):
-    """The mesh as strings: ({(tx, ty): an ADT's}, the map's part)."""
+def pack(M, K=None, log=None):
+    """The mesh as strings: ({(tx, ty): an ADT's}, the map's part), with K landmarks (MARKS)."""
+    K = MARKS if K is None else K
+    B = bound.labels(M, K, log or (lambda s: None))
     used = np.zeros(len(M.reach), bool)
     used[M.comp] = True
     number = np.cumsum(used) - 1
@@ -241,6 +290,20 @@ def pack(M):
     d = M.drops[np.argsort(M.drops[:, 0], kind="stable")]
     at = np.searchsorted(d[:, 0], np.arange(len(M.keys) + 1))
     keys = np.array(M.keys, np.int64).reshape(-1, 2)
+    # each ADT's seams, from both sides: (border, polygon, edge, first column, last column, polygon across, first
+    # point's label row, points) in old numbers
+    sides = {k: [] for k in M.keys}
+    for (k, ax), rows in M.seams.items():
+        nk = (k[0] - 1, k[1]) if ax == 0 else (k[0], k[1] - 1)
+        for (i, j, q, r, lo, hi), f in zip(rows, B.seams[k, ax]):
+            m = bound.crossings(lo, hi)
+            sides[k].append((2 if ax == 0 else 4, i, j, lo, hi, q, nk, f, m))
+            sides[nk].append((1 if ax == 0 else 3, q, r, lo, hi, i, k, f, m))
+    # each ADT's drop groups into another ADT
+    G = B.groups
+    gl = B.labels[B.ns:]
+    cross = np.flatnonzero(G[:, 0] != G[:, 3])
+    gat = np.searchsorted(G[cross, 0], np.arange(len(M.keys) + 1))
     out = {}
     for ki, k in enumerate(M.keys):
         if k not in ordered:
@@ -258,15 +321,37 @@ def pack(M):
         for j in np.unique(li):
             on = li == j
             lp[on] = renumber[M.keys[j]][lpoly[on]]
-        rows = np.stack([p, e, slot, cx - np.floor(tx).astype(np.int64), cz - np.floor(tz).astype(np.int64), lp], 1)
-        # (sorted; a row twice, the same drop to the same landing cell and polygon, once)
-        rows = np.unique(rows, axis=0).reshape(-1, 6)
-        out[k] = text(tile_bytes(v, P, A.area[po] == mesh.A_WATER, A.base, rows,
-                                 number[M.comp[M.offset[ki] + po]], across(A, po, turn)))
+        rows = np.stack([li != ki, p, e, slot, cx - np.floor(tx).astype(np.int64), cz - np.floor(tz).astype(np.int64), lp], 1)
+        # (sorted, the ADT's own first; a row twice, the same drop to the same landing cell and polygon, once)
+        rows = np.unique(rows, axis=0).reshape(-1, 7)
+        rows = np.concatenate([rows[:, 1:], rows[:, :1]], 1)
+        srows, slab = [], []
+        for dr, i, j, lo, hi, q, nk, f, m in sorted(sides[k], key=lambda r: (r[0], r[3], renumber[k][r[1]])):
+            srows.append((dr, renumber[k][i], (j - turn[i]) % A.count[i], lo, hi, renumber[nk][q]))
+            slab.append(B.labels[f:f + m])
+        srows = np.array(srows, np.int64).reshape(-1, 6)
+        slab = np.concatenate(slab) if slab else np.zeros((0, K), np.uint16)
+        g = cross[gat[ki]:gat[ki + 1]]
+        grows = np.zeros((0, 5), np.int64)
+        glab = np.zeros((0, K), np.uint16)
+        if len(g):
+            gp, ge = G[g, 1], G[g, 2]
+            lk = G[g, 3]
+            code = (keys[lk, 0] - k[0] + 1) * 3 + (keys[lk, 1] - k[1] + 1)
+            lq = np.array([renumber[M.keys[x]][q] for x, q in zip(lk, G[g, 4])], np.int64)
+            # (a group's labels are its landing polygon's: the group's less its arc)
+            w = B.wD[g]
+            grows = np.stack([renumber[k][gp], (ge - turn[gp]) % A.count[gp], code, lq, w], 1)
+            gl_ = gl[g].astype(np.int64)
+            gl_ = np.where(gl_ == bound.UNREACHED, bound.UNREACHED, gl_ - w[:, None]).astype(np.uint16)
+            o = np.lexsort([grows[:, c] for c in (3, 2, 1, 0)])
+            grows, glab = grows[o], gl_[o]
+        out[k] = text(tile_bytes(v, P, A.area[po] == mesh.A_WATER, A.base, rows, number[M.comp[M.offset[ki] + po]],
+                                 across(A, po, turn), B.reg[ki][po], (srows, slab), (grows, glab), K))
     keep = M.comp_drops
     head = {"reach": text(M.reach[used].astype(np.uint8).tobytes()),
             "drops": text(planes(number[keep[:, 0]], 4) + planes(number[keep[:, 1]], 4)),
-            "components": int(used.sum()), "polygons": int(M.offset[-1])}
+            "components": int(used.sum()), "polygons": int(M.offset[-1]), "marks": K}
     return out, head
 
 
@@ -304,8 +389,8 @@ def sources(map_id, tiles, head):
     out = {main: [(main + ".toc", toc("WoW Companion: walking maps, " + name,
                                       "Where one can walk, from the game client's own terrain, buildings and models (tools/nav), for finding the way and the Compendium. Loaded when this map is first asked about.",
                                       "WowCompanion, WowCompanion_Travel", ["Map.lua"])),
-                  ("Map.lua", 'WC.Travel.Maps[%d]={reach="%s",drops="%s",parts="%s",tiles={}}\n' % (
-                      map_id, head["reach"], head["drops"], text(which.tobytes())))]}
+                  ("Map.lua", 'WC.Travel.Maps[%d]={reach="%s",drops="%s",parts="%s",marks=%d,tiles={}}\n' % (
+                      map_id, head["reach"], head["drops"], text(which.tobytes()), head["marks"]))]}
     for i, part in enumerate(parts, 1):
         out[addon(map_id, i)] = [(addon(map_id, i) + ".toc", toc("WoW Companion: walking maps, %s, part %d" % (name, i),
                                                                 "A stretch of the walking maps of %s, loaded when a tile in it is first asked about." % name,
@@ -315,7 +400,7 @@ def sources(map_id, tiles, head):
 
 
 def write(map_id, root, M=None):
-    tiles, head = pack(M or mesh.join(map_id))
+    tiles, head = pack(M or mesh.join(map_id), log=print)
     out = sources(map_id, tiles, head)
     for name in os.listdir(root):
         if name == addon(map_id) or name.startswith(addon(map_id) + "_"):
