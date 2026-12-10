@@ -84,6 +84,7 @@
 local T = WC.Travel
 local byte = string.byte
 local floor, ceil, sqrt, abs, min, max = math.floor, math.ceil, math.sqrt, math.abs, math.min, math.max
+local tremove = table.remove
 
 T.Maps = {}
 T.Game = {
@@ -103,6 +104,13 @@ T.Game = {
 
 local function name(inst, part) return "WowCompanion_Walk" .. inst .. (part and "_" .. part or "") end
 
+-- The job running (job() below), and whether it has worked since this frame's resume: a load or an inflate is a
+-- unit that cannot be cut, so in a job it begins a frame of its own (fresh()), never on top of a frame's slice.
+local running
+local function fresh()
+	if running and running.worked then coroutine.yield() end
+end
+
 local none = {}
 function T.HasWalkMaps(inst) return T.Maps[inst] ~= nil or (not none[inst] and T.Game.AddOnExists(name(inst))) end
 
@@ -115,6 +123,7 @@ function T.WalkMaps(inst)
 			return nil
 		end
 		if T.Game.Fight() then return true end
+		fresh()
 		T.Game.LoadAddOn(name(inst))
 		if not T.Maps[inst] then
 			none[inst] = true
@@ -125,6 +134,7 @@ function T.WalkMaps(inst)
 	if not d.partOf then
 		-- one of its three strings a call; partOf last, so the map is whole once it is there
 		local got
+		fresh()
 		if not d.fixed then
 			got = T.Game.Inflate(d.reach)
 			d.fixed = got
@@ -152,6 +162,7 @@ local function source(d, inst, key)
 	if src then return src end
 	if d.tried[part] then return nil end
 	if T.Game.Fight() then return true end
+	fresh()
 	d.tried[part] = true
 	T.Game.LoadAddOn(name(inst, part))
 	return true
@@ -216,6 +227,7 @@ end
 local function decode(A)
 	local b = A.b
 	if A.stage == "src" then
+		fresh()
 		b = T.Game.Inflate(A.src)
 		A.src = nil
 		if not b or #b < 14 then return nil end
@@ -289,9 +301,10 @@ local function decode(A)
 		return true
 	end
 	if A.stage == "edges" then
-		-- an edge's two polygons: the same two vertices, each the other way round
+		-- an edge's two polygons: the same two columns, each the other way round, their heights within a climb at one
+		-- end at least (mesh.py's rule; the nearest such by the two ends' height differences)
 		-- DECODE edges a slice
-		local np, pn, pv, nb, ne, bd, edges, vx, vz = A.np, A.pn, A.pv, A.nb, A.ne, A.bd, A.edges, A.vx, A.vz
+		local np, pn, pv, nb, ne, bd, edges, vx, vz, vh = A.np, A.pn, A.pv, A.nb, A.ne, A.bd, A.edges, A.vx, A.vz, A.vh
 		local work = 0
 		stop = np
 		for p = at, np do
@@ -300,13 +313,30 @@ local function decode(A)
 			work = work + n
 			for j = 1, n do
 				local a, c = pv[e + j], pv[e + j % n + 1]
-				local other = edges[c * 65536 + a]
-				if other then
-					local q, r = floor(other / 8), other % 8
+				local ka, kc = vx[a] * 1025 + vz[a], vx[c] * 1025 + vz[c]
+				local list = edges[kc * 2097152 + ka]
+				local best, bk, bs
+				if list then
+					for k = 1, #list do
+						-- the other edge runs c to a: its first vertex is in c's column
+						local o = list[k]
+						local q, r = floor(o / 8), o % 8
+						local oe = (q - 1) * NVP
+						local oc, oa = pv[oe + r], pv[oe + r % pn[q] + 1]
+						local da, dc = abs(vh[a] - vh[oa]), abs(vh[c] - vh[oc])
+						if (da <= CLIMB or dc <= CLIMB) and (not best or da + dc < bs) then best, bk, bs = o, k, da + dc end
+					end
+				end
+				if best then
+					local q, r = floor(best / 8), best % 8
 					nb[e + j], ne[e + j], nb[(q - 1) * NVP + r], ne[(q - 1) * NVP + r] = q, r, p, j
-					edges[c * 65536 + a], bd[(q - 1) * NVP + r] = nil, nil
+					bd[(q - 1) * NVP + r] = nil
+					tremove(list, bk)
 				else
-					edges[a * 65536 + c] = p * 8 + j
+					local key = ka * 2097152 + kc
+					local own = edges[key]
+					if not own then own = {} edges[key] = own end
+					own[#own + 1] = p * 8 + j
 					local ax, az, cx, cz = vx[a], vz[a], vx[c], vz[c]
 					if ax == cx and (ax == 0 or ax == CELLS) and az ~= cz then bd[e + j] = ax == 0 and 1 or 2
 					elseif az == cz and (az == 0 or az == CELLS) and ax ~= cx then bd[e + j] = az == 0 and 3 or 4 end
@@ -534,6 +564,13 @@ local function seamEnds(A, dir, s)
 end
 
 -- Point location -------------------------------------------------------------------------------------------------
+-- polygon p of A's vertices' least and greatest height (voxels)
+local function heights(A, p)
+	local e, n, pv, vh = (p - 1) * NVP, A.pn[p], A.pv, A.vh
+	local lo, hi = vh[pv[e + 1]], vh[pv[e + 1]]
+	for j = 2, n do lo, hi = min(lo, vh[pv[e + j]]), max(hi, vh[pv[e + j]]) end
+	return lo, hi
+end
 -- whether polygon p of A holds the point (px, pz in A's cells; its edges count), and its height there (voxels:
 -- the triangle of its fan from vertex 0 holding it), its vertices' least and greatest height
 local function holds(A, p, px, pz)
@@ -544,8 +581,8 @@ local function holds(A, p, px, pz)
 		if (vx[c] - vx[a]) * (pz - vz[a]) - (vz[c] - vz[a]) * (px - vx[a]) > 0 then return false end
 	end
 	local a = pv[e + 1]
-	local lo, hi, h = vh[a], vh[a], nil
-	for j = 2, n do lo, hi = min(lo, vh[pv[e + j]]), max(hi, vh[pv[e + j]]) end
+	local lo, hi = heights(A, p)
+	local h
 	for t = 2, n - 1 do
 		local b, c = pv[e + t], pv[e + t + 1]
 		local den = (vz[b] - vz[c]) * (vx[a] - vx[c]) + (vx[c] - vx[b]) * (vz[a] - vz[c])
@@ -644,7 +681,8 @@ local function standing(get, x, y, z, out, every)
 								local sx, sz, dd = nearestOn(B, p, qx, qz)
 								local okz = true
 								if z then
-									local _, _, lo, hi = holds(B, p, sx, sz)
+									-- (the nearest point is on the polygon's edge, which rounding may put outside it)
+									local lo, hi = heights(B, p)
 									okz = z / CH >= lo - CLIMB and z / CH <= hi + CLIMB
 								end
 								if dd <= r and okz and (not bd or dd < bd) then
@@ -758,12 +796,17 @@ end
 local function job(body)
 	local task = { more = always }
 	function task.pace()
+		task.worked = true
 		if not task.more() then coroutine.yield() end
 	end
 	local co = coroutine.create(function() return body(task) end)
 	function task.resume(more)
 		task.more = more or always
+		task.worked = false
+		local was = running
+		running = task
 		local ok, a, b = coroutine.resume(co)
+		running = was
 		if not ok then error(a, 0) end
 		if coroutine.status(co) == "dead" then return true, a, b end
 		return false
@@ -1005,20 +1048,44 @@ end
 
 -- The walk ------------------------------------------------------------------------------------------------------
 -- A point of the search is numbered as it is found (W.idx: its key, unique for that point on that map, to its
--- number) and kept in flat arrays by number: X, Y, Z (world), kind (PORTAL, TAKEOFF, LANDING, START, GOAL), its
--- polygons (a1, p1 and for a portal's a2, p2: ADT keys and polygons), its portal's ends (seg: { ax, ay, az, bx, by,
--- bz }), a takeoff's landing (land: { key, polygon, x, y }), g, par (the point come from) and via (the polygon
--- crossed to it, as key * 65536 + polygon).
-local PORTAL, TAKEOFF, LANDING, START, GOAL = 1, 2, 3, 4, 5
+-- number; SHARDS tables by key) and kept by number, ROW points to a table (W.P[row], rows from 0; a point's fields
+-- from its slot(W, n) on): X, Y, Z (world), KIND (PORTAL, LANDING, START, GOAL), its polygons (A1, P1 and for a
+-- portal's A2, P2: ADT keys and polygons), AUX (a portal's ends { ax, ay, az, bx, by, bz }; a landing's drop, its
+-- index in the ADT of the polygon it is reached across), G, PAR (the point come from), VIA (the polygon crossed to
+-- it, as key * 65536 + polygon) and SHUT (closed). A drop's takeoff is no point of its own: its one way on is its
+-- drop, so its landing is reached across the takeoff's polygon at the seconds of both (the same ways, fewer points).
+-- A search holds millions of points: one table of them all would be copied whole each time it grew, and marked whole
+-- in one step of the collector, both in one frame.
+local PORTAL, LANDING, START, GOAL = 1, 3, 4, 5
 local KIND = 2 ^ 45
+local ROW, SHARDS = 1024, 1021
+local X, Y, Z, KND, A1, P1, A2, P2, G, PAR, VIA, SHUT, AUX = 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13
+local STRIDE = 13
+
+local function slot(W, n)
+	local i = n - 1
+	return W.P[floor(i / ROW)], i % ROW * STRIDE
+end
+local function field(W, n, f)
+	local r, o = slot(W, n)
+	return r[o + f]
+end
 
 local function point(W, key, x, y, z, kind, a1, p1, a2, p2)
-	local n = W.idx[key]
+	local shard = key % SHARDS
+	local idx = W.idx[shard]
+	if not idx then idx = {} W.idx[shard] = idx end
+	local n = idx[key]
 	if n then return n end
 	n = W.n + 1
 	W.n = n
-	W.idx[key] = n
-	W.X[n], W.Y[n], W.Z[n], W.kind[n], W.a1[n], W.p1[n], W.a2[n], W.p2[n] = x, y, z, kind, a1, p1, a2, p2
+	idx[key] = n
+	local i = n - 1
+	local row = W.P[floor(i / ROW)]
+	if not row then row = {} W.P[floor(i / ROW)] = row end
+	local o = i % ROW * STRIDE
+	row[o + X], row[o + Y], row[o + Z], row[o + KND], row[o + A1], row[o + P1], row[o + A2], row[o + P2] =
+		x, y, z, kind, a1, p1, a2, p2
 	return n
 end
 
@@ -1026,12 +1093,15 @@ local function relax(W, from, to, cost, via)
 	-- a polygon's edges may be long (its crossing points many): 64 relaxations a unit
 	W.relaxed = W.relaxed + 1
 	if W.relaxed % 64 == 0 then W.pace() end
-	local g = W.g[from] + cost
-	local old = W.g[to]
+	local P = W.P
+	local i, j = from - 1, to - 1
+	local g = P[floor(i / ROW)][i % ROW * STRIDE + G] + cost
+	local row, o = P[floor(j / ROW)], j % ROW * STRIDE
+	local old = row[o + G]
 	if old and old <= g then return end
-	if W.closed[to] then return end
-	W.g[to], W.par[to], W.via[to] = g, from, via
-	local dx, dy = W.gx - W.X[to], W.gy - W.Y[to]
+	if row[o + SHUT] then return end
+	row[o + G], row[o + PAR], row[o + VIA] = g, from, via
+	local dx, dy = W.gx - row[o + X], W.gy - row[o + Y]
 	push(W.heap, to, g + sqrt(dx * dx + dy * dy) * W.fast, g)
 end
 
@@ -1043,7 +1113,7 @@ end
 -- every point of polygon p of A, relaxed from point n at the polygon's speed
 local function expandPolygon(W, n, A, p)
 	local inv = A.pw[p] and W.ss or W.sr
-	local x, y = W.X[n], W.Y[n]
+	local x, y = field(W, n, X), field(W, n, Y)
 	local via = A.key * 65536 + p
 	local e, cnt, pv = (p - 1) * NVP, A.pn[p], A.pv
 	local nb, ne = A.nb, A.ne
@@ -1063,9 +1133,10 @@ local function expandPolygon(W, n, A, p)
 				local f = (k + 0.5) / m
 				local px, py = ax + (bx - ax) * f, ay + (by - ay) * f
 				local id = point(W, base * 2048 + k, px, py, (A.vh[a] + (A.vh[c] - A.vh[a]) * f) * CH, PORTAL, A.key, p, A.key, q)
-				if not W.seg[id] then
+				local row, o = slot(W, id)
+				if not row[o + AUX] then
 					seg = seg or { ax, ay, A.vh[a] * CH, bx, by, A.vh[c] * CH }
-					W.seg[id] = seg
+					row[o + AUX] = seg
 				end
 				if id ~= n then relax(W, n, id, sqrt((px - x) ^ 2 + (py - y) ^ 2) * inv, via) end
 			end
@@ -1080,9 +1151,10 @@ local function expandPolygon(W, n, A, p)
 					local f = (k + 0.5) / m
 					local px, py = ax + (bx - ax) * f, ay + (by - ay) * f
 					local id = point(W, KIND + s.k + k, px, py, az + (bz - az) * f, PORTAL, s.ha, s.hp, s.la, s.lp)
-					if not W.seg[id] then
+					local row, o = slot(W, id)
+					if not row[o + AUX] then
 						seg = seg or { ax, ay, az, bx, by, bz }
-						W.seg[id] = seg
+						row[o + AUX] = seg
 					end
 					if id ~= n then relax(W, n, id, sqrt((px - x) ^ 2 + (py - y) ^ 2) * inv, via) end
 				end
@@ -1092,14 +1164,11 @@ local function expandPolygon(W, n, A, p)
 	if not A.pw[p] and A.d0[p] then
 		for k = A.d0[p], A.d1[p] do
 			local tx, ty = A.x0 + A.tz[k] * CS, A.y0 + A.tx[k] * CS
-			local id = point(W, 3 * KIND + (A.key * 1048576 + k) * 2, tx, ty, nil, TAKEOFF, A.key, p)
-			if not W.land[id] then
-				-- its landing, and the open edge it leaves by (the arrow aims over it at the landing)
-				local a, c = pv[e + A.dj[k]], pv[e + A.dj[k] % cnt + 1]
-				W.land[id] = { A.lk[k], A.lq[k], A.x0 + A.lz[k] * CS, A.y0 + A.lx[k] * CS, 3 * KIND + (A.key * 1048576 + k) * 2 + 1,
-					wx(A, a), wy(A, a), wx(A, c), wy(A, c) }
-			end
-			relax(W, n, id, sqrt((tx - x) ^ 2 + (ty - y) ^ 2) * inv, via)
+			local lx, ly = A.x0 + A.lz[k] * CS, A.y0 + A.lx[k] * CS
+			local id = point(W, 3 * KIND + (A.key * 1048576 + k) * 2 + 1, lx, ly, nil, LANDING, A.lk[k], A.lq[k])
+			local row, o = slot(W, id)
+			row[o + AUX] = k
+			relax(W, n, id, sqrt((tx - x) ^ 2 + (ty - y) ^ 2) * inv + sqrt((lx - tx) ^ 2 + (ly - ty) ^ 2) * W.sr, via)
 		end
 	end
 	local gp = W.goals[via]
@@ -1203,21 +1272,23 @@ local function straighten(W, chain, pace)
 	local run = W.run
 	local items = {}
 	local s = chain[1]
-	items[1] = { "F", W.from.x, W.from.y, W.Z[s], false, run }
-	if W.X[s] ~= W.from.x or W.Y[s] ~= W.from.y then items[2] = { "F", W.X[s], W.Y[s], W.Z[s], false, run } end
+	local sr, so = slot(W, s)
+	items[1] = { "F", W.from.x, W.from.y, sr[so + Z], false, run }
+	if sr[so + X] ~= W.from.x or sr[so + Y] ~= W.from.y then items[2] = { "F", sr[so + X], sr[so + Y], sr[so + Z], false, run } end
 	W.startItem = #items
 	for idx = 2, #chain do
 		local n = chain[idx]
-		local via = W.via[n]
+		local row, o = slot(W, n)
+		local via = row[o + VIA]
 		local sp = W.speed(via)
-		local kind = W.kind[n]
+		local kind = row[o + KND]
 		if kind == PORTAL then
-			local seg = W.seg[n]
-			local nxt = chain[idx + 1] and W.via[chain[idx + 1]]
+			local seg = row[o + AUX]
+			local nxt = chain[idx + 1] and field(W, chain[idx + 1], VIA)
 			local fr = via
 			local to = nxt
 			if not to then
-				local k1, k2 = W.a1[n] * 65536 + W.p1[n], W.a2[n] * 65536 + W.p2[n]
+				local k1, k2 = row[o + A1] * 65536 + row[o + P1], row[o + A2] * 65536 + row[o + P2]
 				to = k1 == via and k2 or k1
 			end
 			if fr ~= to then
@@ -1234,18 +1305,21 @@ local function straighten(W, chain, pace)
 				if sf ~= st then items[#items + 1] = { "S", left, right, sf, st, 0.5, fr, to }
 				else items[#items + 1] = { "P", left, right, sp, fr, to } end
 			end
-		elseif kind == TAKEOFF then
-			local l = W.land[n]
-			items[#items + 1] = { "F", W.X[n], W.Y[n], W.Z[n], false, sp, edge = { l[6], l[7], l[8], l[9], l[3], l[4] } }
 		elseif kind == LANDING then
-			items[#items + 1] = { "F", W.X[n], W.Y[n], W.Z[n], true, run, node = idx }
+			-- its takeoff, with the open edge it leaves by (the arrow aims over it at the landing), then the landing
+			local A, p, k = W.adtOf(floor(via / 65536)), via % 65536, row[o + AUX]
+			local e = (p - 1) * NVP
+			local a, c = A.pv[e + A.dj[k]], A.pv[e + A.dj[k] % A.pn[p] + 1]
+			items[#items + 1] = { "F", A.x0 + A.tz[k] * CS, A.y0 + A.tx[k] * CS, nil, false, sp,
+				edge = { wx(A, a), wy(A, a), wx(A, c), wy(A, c), row[o + X], row[o + Y] } }
+			items[#items + 1] = { "F", row[o + X], row[o + Y], row[o + Z], true, run, node = idx }
 		elseif kind == GOAL then
 			local gp = W.goals[via]
 			if gp and (gp[1] ~= W.to.x or gp[2] ~= W.to.y) then
-				items[#items + 1] = { "F", gp[1], gp[2], W.Z[n], false, sp }
-				items[#items + 1] = { "F", W.to.x, W.to.y, W.Z[n], false, run }
+				items[#items + 1] = { "F", gp[1], gp[2], row[o + Z], false, sp }
+				items[#items + 1] = { "F", W.to.x, W.to.y, row[o + Z], false, run }
 			else
-				items[#items + 1] = { "F", W.to.x, W.to.y, W.Z[n], false, sp }
+				items[#items + 1] = { "F", W.to.x, W.to.y, row[o + Z], false, sp }
 			end
 		end
 		if idx % 16 == 0 then pace() end
@@ -1320,49 +1394,45 @@ local function stepWalk(W, J)
 	for i = 0, s.m - 1 do
 		local p, key, x, y = s.out[4 * i + 1], s.out[4 * i + 2], s.out[4 * i + 3], s.out[4 * i + 4]
 		local n = point(W, 5 * KIND + i, x, y, W.from.z, START, key, p)
-		W.g[n], W.par[n] = sqrt((x - W.from.x) ^ 2 + (y - W.from.y) ^ 2) * W.sr, 0
-		push(W.heap, n, W.g[n] + sqrt((W.gx - x) ^ 2 + (W.gy - y) ^ 2) * W.fast, W.g[n])
+		local row, o = slot(W, n)
+		local g = sqrt((x - W.from.x) ^ 2 + (y - W.from.y) ^ 2) * W.sr
+		row[o + G], row[o + PAR] = g, 0
+		push(W.heap, n, g + sqrt((W.gx - x) ^ 2 + (W.gy - y) ^ 2) * W.fast, g)
 	end
-	local closed = W.closed
 	while W.heap.n > 0 do
 		local n, f = pop(W.heap)
-		if not closed[n] then
+		local row, o = slot(W, n)
+		if not row[o + SHUT] then
 			W.job.bound = f
-			closed[n] = true
+			row[o + SHUT] = true
 			if n == W.goal then break end
 			W.job.expanded = W.job.expanded + 1
-			local kind = W.kind[n]
-			if kind == TAKEOFF then
-				local l = W.land[n]
-				local id = point(W, l[5], l[3], l[4], nil, LANDING, l[1], l[2])
-				relax(W, n, id, sqrt((l[3] - W.X[n]) ^ 2 + (l[4] - W.Y[n]) ^ 2) * W.sr, W.via[n])
-			else
-				for side = 1, (kind == PORTAL and 2 or 1) do
-					local key, p = W.a1[n], W.p1[n]
-					if side == 2 then key, p = W.a2[n], W.p2[n] end
-					local A = get(key)
-					if A == nil then W.job.reason = "unreadable" return end
-					if A then
-						while true do
-							local ok = stitched(inst, d, A, hold)
-							if ok == "fail" then W.job.reason = "unreadable" return end
-							if ok then break end
-							J.pace()
-						end
-						expandPolygon(W, n, A, p)
+			local kind = row[o + KND]
+			for side = 1, (kind == PORTAL and 2 or 1) do
+				local key, p = row[o + A1], row[o + P1]
+				if side == 2 then key, p = row[o + A2], row[o + P2] end
+				local A = get(key)
+				if A == nil then W.job.reason = "unreadable" return end
+				if A then
+					while true do
+						local ok = stitched(inst, d, A, hold)
+						if ok == "fail" then W.job.reason = "unreadable" return end
+						if ok then break end
+						J.pace()
 					end
+					expandPolygon(W, n, A, p)
 				end
 			end
 			J.pace()
 		end
 	end
-	if not closed[W.goal] then W.job.reason = "no way" return end
+	if not field(W, W.goal, SHUT) then W.job.reason = "no way" return end
 	local chain, n = {}, W.goal
 	while n ~= 0 do
 		table.insert(chain, 1, n)
-		n = W.par[n]
+		n = field(W, n, PAR)
 	end
-	W.job.searched = W.g[W.goal]
+	W.job.searched = field(W, W.goal, G)
 	local pts, items = straighten(W, chain, J.pace)
 	local seconds, path = 0, {}
 	for i, p in ipairs(pts) do
@@ -1379,12 +1449,12 @@ local function stepWalk(W, J)
 	W.job.seconds, W.job.path = seconds, path
 	-- the corridor: the polygons crossed in order (cells: { key * 65536 + polygon, the item it is entered at }), the
 	-- items, and each fixed item's point in the path
-	local cells, at = { { W.a1[chain[1]] * 65536 + W.p1[chain[1]], W.startItem } }, {}
+	local cells, at = { { field(W, chain[1], A1) * 65536 + field(W, chain[1], P1), W.startItem } }, {}
 	for i, it in ipairs(items) do
 		if it[1] == "P" or it[1] == "S" then cells[#cells + 1] = { it[#it], i }
 		elseif it[1] == "F" and it[5] then
 			local n = chain[it.node]
-			cells[#cells + 1] = { W.a1[n] * 65536 + W.p1[n], i }
+			cells[#cells + 1] = { field(W, n, A1) * 65536 + field(W, n, P1), i }
 		end
 	end
 	local cum, corner = { 0 }, {}
@@ -1403,8 +1473,7 @@ function T.Walk(from, to, speeds)
 	local W = { job = walk, inst = from.c, from = from, to = to, gx = to.x, gy = to.y,
 		run = speeds.run, swim = speeds.swim, sr = 1 / speeds.run, ss = 1 / speeds.swim,
 		fast = 1 / max(speeds.run, speeds.swim),
-		heap = { n = 0 }, idx = {}, n = 0, X = {}, Y = {}, Z = {}, kind = {}, a1 = {}, p1 = {}, a2 = {}, p2 = {},
-		seg = {}, land = {}, g = {}, par = {}, via = {}, closed = {}, hold = {} }
+		heap = { n = 0 }, idx = {}, n = 0, P = {}, hold = {} }
 	W.speed = function(via)
 		if not via then return W.run end
 		local A = W.hold[W.inst * 4096 + floor(via / 65536)]

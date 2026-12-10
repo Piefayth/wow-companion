@@ -114,6 +114,16 @@ def takeoff(v, P, i, edge, slot):
     return a[0] + t * ex, a[2] + t * ez
 
 
+def takeoffs(v, P, p, edge, slot):
+    """takeoff() of many drops at once: (vx, vz) arrays."""
+    n = (P[p] >= 0).sum(1)
+    a, b = v[P[p, edge]], v[P[p, (edge + 1) % n]]
+    ex, ez = (b[:, 0] - a[:, 0]).astype(np.float64), (b[:, 2] - a[:, 2]).astype(np.float64)
+    slots = np.maximum(1, np.ceil(np.sqrt(ex * ex + ez * ez) * 2 / mesh.SPACING))
+    t = (slot + 0.5) / slots
+    return a[:, 0] + t * ex, a[:, 2] + t * ez
+
+
 def unpack_tile(b):
     """An ADT's bytes read back: dict(verts (n,3: vx, vy, vz), poly (m, NVP; -1 past), water (m bool), comps (m: the
     map's numbers), base, drops (rows: polygon, edge, slot, dx, dz, landing polygon))."""
@@ -167,24 +177,29 @@ def pack(M):
     for k, (_, _, po, _) in ordered.items():
         renumber[k] = np.empty(len(po), np.int64)
         renumber[k][po] = np.arange(len(po))
-    d = M.drops
+    # the drops by takeoff ADT once, each ADT's a slice
+    d = M.drops[np.argsort(M.drops[:, 0], kind="stable")]
+    at = np.searchsorted(d[:, 0], np.arange(len(M.keys) + 1))
+    keys = np.array(M.keys, np.int64).reshape(-1, 2)
     out = {}
     for ki, k in enumerate(M.keys):
         if k not in ordered:
             continue
         A = M.adts[k]
         v, P, po, turn = ordered[k]
-        rows = []
-        for _, poly, edge, slot, _, li, lpoly, lx, lz in d[d[:, 0] == ki]:
-            poly, lpoly = int(poly), int(lpoly)
-            p = int(renumber[k][poly])
-            e = (int(edge) - int(turn[poly])) % int(A.count[poly])
-            tx, tz = takeoff(v, P, p, e, int(slot))
-            lk = M.keys[int(li)]
-            cx, cz = math.floor(lx) + (k[0] - lk[0]) * mesh.CELLS, math.floor(lz) + (k[1] - lk[1]) * mesh.CELLS
-            dx, dz = cx - math.floor(tx), cz - math.floor(tz)
-            rows.append((p, e, int(slot), dx, dz, int(renumber[lk][lpoly])))
-        rows = np.array(sorted(rows), np.int64).reshape(-1, 6)
+        D = d[at[ki]:at[ki + 1]]
+        poly, edge, slot, li, lpoly = (D[:, c].astype(np.int64) for c in (1, 2, 3, 5, 6))
+        p = renumber[k][poly]
+        e = (edge - turn[poly]) % A.count[poly]
+        tx, tz = takeoffs(v, P, p, e, slot)
+        cx = np.floor(D[:, 7]).astype(np.int64) + (k[0] - keys[li, 0]) * mesh.CELLS
+        cz = np.floor(D[:, 8]).astype(np.int64) + (k[1] - keys[li, 1]) * mesh.CELLS
+        lp = np.empty(len(D), np.int64)
+        for j in np.unique(li):
+            on = li == j
+            lp[on] = renumber[M.keys[j]][lpoly[on]]
+        rows = np.stack([p, e, slot, cx - np.floor(tx).astype(np.int64), cz - np.floor(tz).astype(np.int64), lp], 1)
+        rows = rows[np.lexsort(rows.T[::-1])].reshape(-1, 6)
         out[k] = text(tile_bytes(v, P, A.area[po] == mesh.A_WATER, A.base, rows,
                                  number[M.comp[M.offset[ki] + po]]))
     keep = M.comp_drops

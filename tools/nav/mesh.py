@@ -11,7 +11,10 @@ So world y = y0 + vx * CS, x = x0 + vz * CS, z = base + vy * CH. The ADT further
 world x (tx, ty - 1).
 
 Polygons (Recast's, convex, up to bake.NVP vertices, wound one way) are ground or water swum (area). Two polygons
-of one ADT are joined across an edge they share (the same two vertices). Across an ADT's border a seam joins them:
+of one ADT are joined across an edge they share: the same two columns, their heights within a climb at one end at
+least (one floor there, by the seams' rule below: Recast welds a vertex of two regions only within 2 voxels, and on
+steep ground their contours give one corner heights further apart, which cut ramps). Across an ADT's border a seam
+joins them:
 the edges of both ADTs on the border line (both vertices on it: bake.py's rcbake cuts every such edge at the same
 columns on both sides), over the columns where they overlap, when they are one floor there: at an end where both
 have a vertex (one column, seen from both ADTs) their heights agree within a climb (two floors over a column are
@@ -51,7 +54,7 @@ LAND_REACH = bake.MAX_ERR  # cells: a landing off every polygon joins the neares
 
 class Adt:
     """One ADT's polygons: verts (n,3 int: vx, vy, vz), poly (m, NVP int, -1 past its count), count (m), area (m),
-    nei (m, NVP: the polygon across each edge in this ADT, -1 none), links (rcbake's rows), x0, y0, base."""
+    nei (m, NVP: the polygon across each edge in this ADT, -1 none), links (rcbake's rows, until the join resolves them), x0, y0, base."""
 
     def __init__(self, tx, ty, sub):
         self.tx, self.ty = tx, ty
@@ -67,14 +70,41 @@ class Adt:
         nei = P[:, NVP:]
         self.nei = np.where((nei == 0xFFFF) | (nei & 0x8000 > 0), -1, nei)
         self.area = sub["areas"].astype(np.int64)
-        self.links = sub["links"].astype(np.int64)
+        self.links = sub["links"]
         self.m = len(self.poly)
+        self._weld()
         if self.m:
             v = self.verts[np.maximum(self.poly, 0)]
             on = (self.poly >= 0)[:, :, None]
             self.lo = np.where(on, v, 1 << 30).min(1)
             self.hi = np.where(on, v, -(1 << 30)).max(1)
             self._buckets()
+
+    def _weld(self):
+        """Open edges joined where another polygon's open edge runs the same two columns the other way, their heights
+        within a climb at one end at least (the nearest such, by the two ends' height differences); polygons in order,
+        their edges in order, as Walk.lua does."""
+        V = self.verts
+        wait = {}
+        for i in range(self.m):
+            n = self.count[i]
+            for j in range(n):
+                if self.nei[i, j] >= 0:
+                    continue
+                a, c = V[self.poly[i, j]], V[self.poly[i, (j + 1) % n]]
+                key = (int(a[0]), int(a[2]), int(c[0]), int(c[2]))
+                best = None
+                for k, (q, r, ha, hc) in enumerate(wait.get((key[2], key[3], key[0], key[1]), ())):
+                    # the other edge runs c to a: its first end is a's column
+                    da, dc = abs(int(a[1]) - hc), abs(int(c[1]) - ha)
+                    if (da <= CLIMB or dc <= CLIMB) and (best is None or da + dc < best[0]):
+                        best = (da + dc, k, q, r)
+                if best:
+                    _, k, q, r = best
+                    del wait[(key[2], key[3], key[0], key[1])][k]
+                    self.nei[i, j], self.nei[q, r] = q, i
+                else:
+                    wait.setdefault(key, []).append((i, j, int(a[1]), int(c[1])))
 
     def _buckets(self):
         """The polygons whose box meets each locate bucket."""
@@ -258,9 +288,11 @@ def joined(subs, seeds, log=print):
     n, M.comp = connected_components(coo_matrix((np.ones(len(r)), (r, c)), shape=(total, total)), directed=False)
     log("%d components" % n)
     M.drops = landings(M, log)
-    d = M.drops.astype(np.int64)
-    fc = M.comp[M.offset[d[:, 0]] + d[:, 1]]
-    tc = M.comp[M.offset[d[:, 5]] + d[:, 6]]
+    for A in M.adts.values():
+        del A.links  # the drops now
+    col = lambda i: M.drops[:, i].astype(np.int64)
+    fc = M.comp[M.offset[col(0)] + col(1)]
+    tc = M.comp[M.offset[col(5)] + col(6)]
     M.comp_drops = np.unique(np.stack([fc, tc], 1)[fc != tc], axis=0).reshape(-1, 2)
     M.reach = reach(M, n, seeds)
     log("reach: %d components walked to, %d dropped to" % ((M.reach == WALK).sum(), (M.reach == DROP).sum()))
@@ -278,8 +310,8 @@ def landings(M, log):
         L = A.links
         if not len(L) or not A.m:
             continue
-        # (one array an ADT: three million rows of Python tuples outgrow a process's memory)
-        rows, m = np.zeros((len(L), 9)), 0
+        # (one array an ADT, of float32, exact for every field: seven million rows outgrow a process's memory otherwise)
+        rows, m = np.zeros((len(L), 9), np.float32), 0
         # landing cell middles in this ADT's cells (the heightfield's border taken off), world height in voxels
         lx = L[:, 5] - bake.BORDER + 0.5
         lz = L[:, 6] - bake.BORDER + 0.5
@@ -317,7 +349,7 @@ def landings(M, log):
         out.append(rows[:m])
         n += m
     log("%d drops, %d without a landing" % (n, lost))
-    return np.concatenate(out) if out else np.zeros((0, 9))
+    return np.concatenate(out) if out else np.zeros((0, 9), np.float32)
 
 
 FLOOR = 2.0  # yards: a cell's surfaces closer than this are one floor (Walk.lua's FLOOR)

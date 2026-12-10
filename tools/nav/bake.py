@@ -1,6 +1,6 @@
 """Our walking mesh, baked from the client's terrain with Recast: one cached result per map tile (ADT).
 
-    python -I tools/nav/bake.py <map id> [tx ty ...] [--force]
+    python -I tools/nav/bake.py <map id> [tx ty ...] [--force] [--jobs=N]
 
 Reads the game's files (casc.py, geometry.py), feeds them to rcbake (rcbake.cpp: upstream Recast, vendored in
 tools/nav/recast at a pinned commit, and our three additions: sunk ground, step-over, drops) and keeps each
@@ -73,6 +73,8 @@ WALK_OUT = 8
 BORDER = math.ceil(DROP / math.tan(math.radians(SLOPE)) / CS) + WALK_OUT + math.ceil(MAX_ERR)
 PAD = math.ceil(BORDER / 8) + 1  # neighbours' quads fed: the border's, and the quad its edge falls in
 A_WATER, A_GROUND = 1, 2
+# workers a bake runs (--jobs=N): each an rcbake at a time, below normal priority as all of ours (guard.py)
+JOBS = 4
 
 _state = {}
 
@@ -383,22 +385,40 @@ def load(p):
                 for iz, ix in sorted((iz, ix) for ix, iz in keys)]
 
 
+def _one(job):
+    """A worker's ADT: (tx, ty, seconds, polygons, links)."""
+    import time
+    map_id, tx, ty, force = job
+    t0 = time.time()
+    subs = bake(map_id, tx, ty, force)
+    return tx, ty, time.time() - t0, sum(len(s["polys"]) for s in subs or ()), sum(len(s["links"]) for s in subs or ())
+
+
 def main(argv):
+    import time
     force = "--force" in argv
-    args = [a for a in argv if a != "--force"]
+    jobs = next((int(a.split("=", 1)[1]) for a in argv if a.startswith("--jobs=")), JOBS)
+    args = [a for a in argv if not a.startswith("--")]
     map_id = int(args[0])
     _, tiles = setup(map_id)
     wanted = sorted(tiles) if len(args) < 3 else [(int(args[i]), int(args[i + 1])) for i in range(1, len(args), 2)]
-    import time
+    compiler()  # built once, before the workers
     start = time.time()
-    for n, (tx, ty) in enumerate(wanted, 1):
-        t0 = time.time()
-        subs = bake(map_id, tx, ty, force)
+    work = [(map_id, tx, ty, force) for tx, ty in wanted]
+    if jobs > 1 and len(work) > 1:
+        import multiprocessing
+        # runs of neighbouring ADTs a worker (each reads its neighbours' terrain once, from its own cache)
+        pool = multiprocessing.Pool(jobs)
+        done = pool.imap_unordered(_one, work, chunksize=8)
+    else:
+        pool, done = None, map(_one, work)
+    for n, (tx, ty, sec, polys, links) in enumerate(done, 1):
         if n % 50 == 0 or len(wanted) < 50:
-            polys = sum(len(s["polys"]) for s in subs or ())
-            links = sum(len(s["links"]) for s in subs or ())
-            print("%d/%d  %d_%d  %.1fs  polys %d links %d  (%.0fs)" % (n, len(wanted), tx, ty, time.time() - t0, polys, links,
+            print("%d/%d  %d_%d  %.1fs  polys %d links %d  (%.0fs)" % (n, len(wanted), tx, ty, sec, polys, links,
                                                                      time.time() - start), flush=True)
+    if pool:
+        pool.close()
+        pool.join()
     print("%d tiles, %.0fs, %s" % (len(wanted), time.time() - start, folder(map_id)))
 
 

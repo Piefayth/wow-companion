@@ -23,7 +23,9 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
   collision; liquids; water the game does not tire you in also as a walkable surface SWIM under its top) and caches
   the result in `target/nav/<build>/<map>-<settings>/` (a settings change never mixes bakes). About 20 minutes a
   continent at below-normal priority.
-- `mesh.py`: joins the ADTs: seams between ADTs (the edges of both on the border line, over their overlap, where their
+- `mesh.py`: joins the ADTs: within an ADT, open edges running the same two columns whose heights agree within a
+  climb at an end (Recast welds two regions' corner only within 2 voxels, and on steep ground their contours give it
+  heights further apart: Thousand Needles' ramps were cut, walks 35 and 38); seams between ADTs (the edges of both on the border line, over their overlap, where their
   heights agree within a climb at an end both have a vertex, or at both ends when they share none), drops resolved to
   the polygon they land on, walk components (polygons joined by edges and seams), drops between components, and reach
   from the fixed places (the client's flight and transport nodes). `mesh.surfaces` is the Compendium's cells of it.
@@ -83,9 +85,11 @@ landing polygon). Same addon names and parts as the old maps (2 MB a part); the 
 - **Reading an ADT**: inflated, then decoded in slices of DECODE items between askings of more(): vertices, polygons,
   neighbours (an edge's two polygons share its two vertices), drops (takeoff and landing points), the locate grid
   (32 x 32 buckets of polygons by box). Seams are stitched when a walk needs them, with the neighbour ADT read.
-- **The search**: A* over crossing points (every CROSS yards of each portal and seam overlap), drops' takeoffs and
-  landings, the start and goal; from a point, every point of each polygon it is in at the polygon's speed (run on
-  ground, swim on water); a takeoff only to its landing; the estimate the straight line at the faster speed
+- **The search**: A* over crossing points (every CROSS yards of each portal and seam overlap), drops' landings, the
+  start and goal; from a point, every point of each polygon it is in at the polygon's speed (run on ground, swim on
+  water), and each drop's landing off it through its takeoff (a takeoff's one way on is its drop, so it is no point of
+  its own); the points kept in rows of 1,024, the index in 1,021 shards (no table copied or marked whole in a frame);
+  a load or an inflate begins a frame of its own; the estimate the straight line at the faster speed
   (consistent). A goal no walk and drop from the start's components reaches has no way, before any search.
   `tools/test_walk.py` holds the search's seconds to Dijkstra's over the same graph.
 - **Straightening**: stretches between fixed points (places, takeoffs, landings, shore portals), each pulled through its
