@@ -189,15 +189,18 @@ end
 
 -- The empty window shut: its corpse, when exactly one changed, recorded as its kill window with
 -- nothing in it (M.Window: it counts in the creature's windows); else the empty line as it was.
--- Returns "tied", "none" (no corpse changed) or "several", nil when no empty window waited.
-function M.Shut(m, now, group, ask)
+-- When wait is true (at LOOT_CLOSED) and no corpse has flipped yet, keep m.empty alive so a
+-- UNIT_LOOT(guid, false) arriving shortly after LOOT_CLOSED (measured ~75 ms later) can still tie
+-- it, and return "wait". Returns "tied", "none", "several", "wait", or nil when none waited.
+function M.Shut(m, now, group, ask, wait)
 	local e = m.empty
 	if not e then return nil end
-	m.empty = nil
 	local hit, n = nil, 0
 	for guid, had in pairs(e.before) do
 		if had and m.store.lives[guid] and (e.flipped[guid] or ask(guid) == false) then hit, n = guid, n + 1 end
 	end
+	if n == 0 and wait then return "wait" end
+	m.empty = nil
 	if n ~= 1 then
 		m.emit(e.rec)
 		return n == 0 and "none" or "several"
