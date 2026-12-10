@@ -248,7 +248,7 @@ local methods = {
 	GetParent = function(s) return s.parent end, SetParent = function(s, p) s.parent = p end,
 	GetTop = function() return 100 end, GetBottom = function() return 0 end, GetRight = function(s) return s.w end,
 	GetLeft = function() return 0 end,
-	CreateTexture = function(s) return region(s, "Texture") end,
+	CreateTexture = function(s) local t = region(s, "Texture") TEXTURES[#TEXTURES + 1] = t return t end,
 	CreateFontString = function(s) return region(s, "FontString") end,
 	CreateLine = function(s) return region(s, "Line") end,
 	GetNormalTexture = function(s) return region(s, "Texture") end,
@@ -264,6 +264,8 @@ local methods = {
 	SetID = function(s, id) s.id = id end, GetID = function(s) return s.id or 1 end,
 	SetFontObject = function(s, f) s.font = f end,
 	SetWordWrap = function(s, on) s.wraps = on end,
+	GetObjectType = function(s) return s.kind end,
+	SetClipsChildren = function(s, on) s.clips = on end,
 }
 Region.__index = function(s, k)
 	if methods[k] then return methods[k] end
@@ -289,6 +291,13 @@ function CreateFrame(kind, name, parent, template)
 		f.TitleContainer = region(f, "Frame")
 		f.CloseButton = region(f, "Button")
 		f.Bg = region(f, "Texture")
+	end
+	-- Blizzard's inset (the page well): its marble backing and its border's pieces, each a texture
+	if template == "InsetFrameTemplate" then
+		f.Bg = f:CreateTexture()
+		f.NineSlice = region(f, "Frame")
+		for _, piece in ipairs({ "TopLeftCorner", "TopRightCorner", "BottomLeftCorner", "BottomRightCorner",
+			"TopEdge", "BottomEdge", "LeftEdge", "RightEdge" }) do f.NineSlice[piece] = f.NineSlice:CreateTexture() end
 	end
 	return f
 end
@@ -336,6 +345,7 @@ PanelTemplates_SetNumTabs = function(f, n) f.numTabs = n end
 PanelTemplates_SetTab = function(f, id) f.selectedTab = id end
 WowCompanionAgentDB = {}
 WowCompanionMarketDB = {}
+SETTINGS_ROWS, TEXTURES = {}, {} -- every settings row added; every texture made
 UNHEARD = false -- WC.Link.Unheard's answer: the companion heard
 WowCompanion_Glyph = function() return "[g]" end
 WowCompanion_SetConversation = function() end
@@ -380,7 +390,7 @@ WC = {
 		Label = function(k) return k == "" and "Main" or ("Conv " .. k) end, Wire = function(k) return k end },
 	Pad = { Chord = function(k) return k == "" and { "PADSOCIAL" } or { "PAD" .. k } end },
 	Companion = { LOG_KEEP = 300, modules = function() return {} end, clear = function() end },
-	SettingsPage = { Add = function() end, ShowIn = function() end },
+	SettingsPage = { Add = function(row) SETTINGS_ROWS[#SETTINGS_ROWS + 1] = row end, ShowIn = function() end },
 	FocusArt = { Dress = function() end },
 	Window = { KeyGlyph = function(p) return p:CreateTexture() end, AimPage = function() end,
 		FightReady = function() end, Menu = function() end, StepConversation = function() end },
@@ -624,6 +634,64 @@ for _, winW in ipairs({ 560, 760, 980 }) do
 			("%s at %d: indicator geometry shifted"):format(name, winW))
 	end
 end
+
+-- The page frame's looks (Settings > Page frame, docs/looks.md 2026-12-09), held by the geometry: in
+-- 2 and 3 nothing stands between the window's band and the page's panels. The page well's own parts
+-- (its wall, its backing, its stone, its top shadow) are drawn in 1 alone; in 2 and 3 its area starts
+-- on the header's rule and ends on the band (the sides GAP in from the rim, the foot the legend's
+-- strip), and the page stands its grounds' bleed inside it (flush at the top, the well clipping), so its
+-- panels fill the area edge to edge; the band's slate (the header's own art) is round it, and only then.
+do
+	local row
+	for _, r in ipairs(SETTINGS_ROWS) do if r.label == "Page frame" then row = r end end
+	assert(row and row.kind == "dropdown", "no Page frame row on Settings")
+	local looks = row.options()
+	assert(#looks == 3, "Page frame offers " .. #looks .. " looks")
+	local page = win.pages[#win.pages]
+	local well = page:GetParent()
+	local function num(pattern) return tonumber((WINDOW_SRC:match(pattern))) end
+	local RIM, GAP = num("local RIM, TOP = ([%d.]+)"), num("local GAP = ([%d.]+)")
+	local RULE_FOOT, FOOT = num("local RULE_FOOT, FOOT = ([%d.]+)"), num("local RULE_FOOT, FOOT = [%d.]+, ([%d.]+)")
+	-- a texture of the well's own: under it, not under a page
+	local function wells(t)
+		local f = t.parent
+		while f do
+			for _, p in pairs(win.pages) do if f == p then return false end end
+			if f == well then return true end
+			f = f.parent
+		end
+		return false
+	end
+	local function at(f, point)
+		for _, p in ipairs(f.points) do if p[1] == point then return p[#p - 1], p[#p] end end
+	end
+	well:Show()
+	for n, name in ipairs(looks) do
+		row.set(name)
+		assert(row.get() == name, "the row did not take " .. name)
+		local drawn, band = 0, 0
+		for _, t in ipairs(TEXTURES) do
+			if wells(t) and t.shown and (t.alpha or 1) > 0 then drawn = drawn + 1 end
+			if t.shown and type(t.texture) == "string" and t.texture:find("Frame%-TopEdge") then band = band + 1 end
+		end
+		local wx, wy = at(well, "TOPLEFT")
+		local bx, by = at(well, "BOTTOMRIGHT")
+		local px, py = at(page, "TOPLEFT")
+		local qx, qy = at(page, "BOTTOMRIGHT")
+		if n == 1 then
+			assert(drawn > 0 and band == 0, ("As now: the well draws %d, the band round it %d"):format(drawn, band))
+			assert(wy == -(RULE_FOOT + GAP) and px == WC.Style.PAGE_X and not well.clips, "As now: the well or the page moved")
+		else
+			assert(drawn == 0, ("%s: %d of the page well's textures still drawn between the band and the page"):format(name, drawn))
+			assert(band == 5, ("%s: the band round the page shows %d of its 5 pieces"):format(name, band))
+			assert(wx == RIM + GAP and wy == -RULE_FOOT and bx == -(RIM + GAP) and by == RIM + FOOT,
+				("%s: the page's area is not the band's inside (%s, %s to %s, %s)"):format(name, wx, wy, bx, by))
+			assert(px == WC.Style.BLEED_X and py == 0 and qx == -WC.Style.BLEED_X and qy == WC.Style.BLEED_Y and well.clips,
+				("%s: the page's panels do not reach the band (%s, %s to %s, %s)"):format(name, px, py, qx, qy))
+		end
+	end
+	row.set(looks[1])
+end
 """
 
 
@@ -655,6 +723,7 @@ def main():
                  os.path.join(MARKET, "Market.lua"), os.path.join(MARKET, "Mail.lua"),
                  os.path.join(AGENT, "Transcript.lua"), os.path.join(AGENT, "ConvList.lua"), os.path.join(AGENT, "Window.lua")):
         hl.execute(open(path, encoding="utf-8").read())
+    hl.globals().WINDOW_SRC = open(os.path.join(AGENT, "Window.lua"), encoding="utf-8").read()
     hl.execute(HEAD_CHECK)
     print(f"window frames: {made} made while drawing, none with a parent; header indicators verified across tabs")
     return 0
