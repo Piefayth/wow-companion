@@ -2158,70 +2158,73 @@ local function itemEssentials(id)
 	if BINDS[b.bind or 0] then out[#out + 1] = BINDS[b.bind] end
 	return table.concat(out, " · ")
 end
--- The preview of recipe spell (the design's 2, "Preview"): its head (picture, name, "<run> · skill
--- N"), the presence sentence for a catalog-only recipe, then captioned lines in order of importance,
--- Makes, Learn, Needs, and the materials' total last: { icon, name, sub, presence, parts = { {
--- caption, lines } }, total }. Anything the space cuts comes off the bottom
+-- The preview of recipe spell (the design's 2, "Preview"), as a table to lay in columns: its head
+-- (picture, name, "<run> · skill N"), the presence sentence for a catalog-only recipe, its facts in
+-- order of importance (each { label (the first of its kind only), text, cost (words, at the right),
+-- quiet (a second line's caption) }: Makes, then Learn), then its materials, each { icon, name,
+-- count, cost (copper for all of them: nil while not known), checking (a price still arriving),
+-- unseen (no known way to get it) }, and their total { copper, least (a price missing), checking }
+-- (nil when no price is known). { icon, name, sub, presence, facts, materials, total }
 function M.recipePeek(spell)
 	local r = C.Recipes[spell]
 	local _, group = M.recipeGroupOf(spell)
-	local out = { icon = M.recipeIcon(spell), name = r[1], sub = ("%s · skill %s"):format(group[1], M.skillWords(spell)), parts = {} }
+	local out = { icon = M.recipeIcon(spell), name = r[1], sub = ("%s · skill %s"):format(group[1], M.skillWords(spell)),
+		facts = {}, materials = {} }
 	if not M.recipeWitness(spell) then out.presence = M.NOBODY end
-	local function part(caption, lines) if #lines > 0 then out.parts[#out.parts + 1] = { caption = caption, lines = lines } end end
-	-- Makes: the item if its name is not the recipe's, its essentials, how many; an enchant's effect
+	local facts, label = out.facts, nil
+	local function fact(kind, text, cost, quiet)
+		facts[#facts + 1] = { label = kind ~= label and kind or nil, text = text, cost = cost, quiet = quiet }
+		label = kind
+	end
+	-- Makes: the item if its name is not the recipe's, its essentials and how many under it; an
+	-- enchant's effect
 	local made, count = r[2][1], r[2][2]
-	local makes = {}
 	if made then
 		local name = R.ItemName(made) or C.Claims.ItemName(made)
-		if name and name ~= r[1] then makes[#makes + 1] = name end
 		local what = itemEssentials(made)
 		if (count or 1) > 1 then what = join({ ("x%g"):format(count), what }, " · ") end
-		if what ~= "" then makes[#makes + 1] = what end
+		if name and name ~= r[1] then
+			fact("Makes", name)
+			if what ~= "" then fact("Makes", what, nil, true) end
+		elseif what ~= "" then
+			fact("Makes", what)
+		end
 	else
-		makes[#makes + 1] = R.SpellDescription(spell)
+		fact("Makes", R.SpellDescription(spell))
 	end
-	part("Makes", makes)
-	-- Learn: "You know this" first (an alt may still want the source), then the first way, its place
-	-- and cost on one line
-	local learn = {}
-	if not M.known() then learn[1] = M.CHECKING
+	-- Learn: "You know this" first (an alt may still want the source), then the first way, its place,
+	-- its cost at the right
+	if not M.known() then fact("Learn", M.CHECKING)
 	else
 		local mine, other = knownBy(spell)
-		if mine then learn[#learn + 1] = "You know this" end
+		if mine then fact("Learn", "You know this") end
 		local teachers = M.teachersOf(spell)
 		local patterns = C.RecipePatterns[spell]
 		if #teachers > 0 then
 			local t = teacherRow(spell, teachers[1].npc)
-			learn[#learn + 1] = t.right ~= "" and ("%s · %s"):format(t.name, t.right) or t.name
-			if #teachers > 1 then learn[#learn + 1] = ("and %s"):format(plural(#teachers - 1, "more trainer", "more trainers")) end
+			fact("Learn", t.name, t.right ~= "" and t.right or nil)
+			if #teachers > 1 then fact("Learn", ("and %s"):format(plural(#teachers - 1, "more trainer", "more trainers")), nil, true) end
 		elseif patterns then
 			local item = patterns[1]
-			local pname = itemName(item) or C.Claims.ItemName(item) or "A pattern"
+			fact("Learn", itemName(item) or C.Claims.ItemName(item) or "A pattern")
 			local s = M.itemSellers(item, true)[1]
-			if s then
-				learn[#learn + 1] = pname
-				local at = s.place and ("%s, %s"):format(s.name, s.place) or s.name
-				learn[#learn + 1] = s.cost and ("%s · %s"):format(at, s.cost) or at
-			else
-				learn[#learn + 1] = pname .. ", seller not known"
-			end
+			if s then fact("Learn", s.place and ("%s, %s"):format(s.name, s.place) or s.name, s.cost, true)
+			else fact("Learn", "seller not known", nil, true) end
 		elseif not mine then
-			learn[#learn + 1] = other and "Another of your characters knows this" or M.LEARN_NONE
+			fact("Learn", other and "Another of your characters knows this" or M.LEARN_NONE)
 		end
 	end
-	part("Learn", learn)
-	-- Needs: count first, as Blizzard's reagent slots; five, then how many more
-	local needs, total = {}, #r[3] / 2
-	for i = 1, #r[3], 2 do
-		if #needs == 5 and total > 6 then
-			needs[#needs + 1] = ("and %d more"):format(total - 5)
-			break
-		end
-		local id = r[3][i]
-		needs[#needs + 1] = ("%g %s"):format(r[3][i + 1], C.Claims.ItemName(id) or itemName(id) or "of an item the game has not sent")
+	-- the materials, count as Blizzard's reagent slots give it, and what all of each costs now
+	local m = materialsCost(spell)
+	for _, x in ipairs(m.each) do
+		local row = itemRow(x.id)
+		local unseen = not x.each and not x.unread and select(2, M.itemWayShort(x.id)) or nil
+		out.materials[#out.materials + 1] = { icon = row.icon, name = row.name, count = x.count,
+			cost = x.each and x.each * x.count or nil, checking = x.unread, unseen = unseen and true or nil }
 	end
-	part("Needs", needs)
-	if total > 0 then out.total = materialsLine(materialsCost(spell), "Checking prices…") end
+	if m.n > 0 and (m.unread or m.missing < m.n) then
+		out.total = { copper = m.total, least = m.missing > 0, checking = m.unread }
+	end
 	return out
 end
 function M.recipeSections(spell)
@@ -3598,7 +3601,8 @@ end
 -- headings, never opened or closed; Season of Discovery's copies the last, under All recipes alone),
 -- rows by the skill they need, then name. Each row its product's picture, its name, the skill at its
 -- right ("?" where nothing records it), the mark where this character knows it; a row found by a
--- material says so instead ("uses Black Dye"). Words this chip has no match for but All recipes has:
+-- material says so under its name ("uses Black Dye": row.under, never a column, so every row of every
+-- run lays out alike whatever its words' length). Words this chip has no match for but All recipes has:
 -- one row that switches the chip. Returns the rows, how many recipes, and what circle does while
 -- words are asked (clears them)
 function M.professionCatalog(ent, line, name)
@@ -3626,7 +3630,8 @@ function M.professionCatalog(ent, line, name)
 			end
 			local row = M.recipeRow(spell, "")
 			row.skill = M.recipeSkill(spell)
-			row.cols = { type(hit) == "string" and ("uses " .. hit) or M.skillWords(spell) }
+			row.cols = { M.skillWords(spell) }
+			if type(hit) == "string" then row.under = "uses " .. hit end
 			row.spell = spell
 			if not witnessed then row.unseen = true end
 			run.rows[#run.rows + 1] = row

@@ -399,80 +399,162 @@ function UI.factRows(rows, y)
 	return y
 end
 
--- A recipe's preview (M.recipePeek; player/research/profession-catalog-design-2026-12-08.md, 2):
--- no label/value pairs (those stacked at the narrowest width), each line one short phrase. The
--- head: the product's picture (32) and the name in gold, its run and skill under it; the presence
--- sentence in slate; small gold captions over their lines (parchment, in a little); the total. What
--- the height cannot hold comes off the bottom, a caption never left without a line under it, and the
--- cue to the record stays at the foot. One pool of words on the preview, laid again at every draw
-UI.PEEK_CUE = "Open recipe for full details"
-UI.peekLines = {}
+-- A recipe's preview (M.recipePeek; player/research/profession-catalog-design-2026-12-08.md, 2), laid
+-- as the item block and the Counter's panel are: the head (the product's picture, 32, its name in
+-- gold, its run and skill under it), the presence sentence in slate, then the facts in two columns,
+-- each label (LABEL, Small, on its value's baseline) in one column as wide as the widest, its value
+-- (Body, wrapped in its column; a second line Small) beside it and its cost on the edge the table's
+-- money stands on (under the value where the column would be too narrow beside it: PEEK_LEAST). Under them the
+-- materials as a table in a container (Style.lua's rule for tables): each row one line, its picture,
+-- its name (cut to its column, never wrapped), its count and its cost in columns of their own, every
+-- other row banded; the total under a rule, its money coin under coin with theirs (Style.Money).
+-- Rows the height cannot hold give way to one saying how many more, the total kept. Open is the
+-- legend's and the mouse's button, never words here. One pool of each part, laid again at every draw
+-- (UI.peekLines: every word shown, the recipe's name first).
+UI.PEEK_LEAST = 90 -- the least a fact's value is given beside its cost
+UI.peekLines, UI.peekIcons, UI.peekBands = {}, {}, {}
 function UI.hidePeek()
 	for _, f in ipairs(UI.peekLines) do f:Hide() end
-	if UI.peekIcon then S.Icon(UI.preview, UI.peekIcon, nil) end
+	for _, t in ipairs(UI.peekIcons) do S.Icon(UI.preview, t, nil) end
+	for _, t in ipairs(UI.peekBands) do t:Hide() end
+	if UI.peekBox then UI.peekBox:Hide() end
+	if UI.peekRule then UI.peekRule:Hide() end
 end
 function UI.drawPeek(peek, y)
-	local PADX, GAP, ICON, INDENT = 8, 6, 32, 8
-	local W = UI.preview:GetWidth() - 8
-	local x0, room = 4 + PADX, math.max(1, W - 2 * PADX)
-	local used = 0
-	local function line(face, text, color, x, top, w)
+	local PADX, GAP, ICON, COL, AIR, ROW_ICON = 8, 10, 32, 12, 5, 18
+	local P = UI.preview
+	local W = P:GetWidth() - 8
+	local x0, right = 4 + PADX, 4 + W - PADX
+	local room = math.max(1, right - x0)
+	local floor = -(P:GetHeight() - 4)
+	UI.hidePeek()
+	local used, icons, bands = 0, 0, 0
+	-- a line of words: its face, colour, top left (or top right, by right edge), its width (0: its own,
+	-- one line) and whether it may wrap; -> its height
+	local function words(face, text, colour, x, top, w, wraps, point)
 		used = used + 1
 		local f = UI.peekLines[used]
 		if not f then
-			f = UI.preview:CreateFontString(nil, "OVERLAY", S.FONT[face])
-			f:SetJustifyH("LEFT")
-			f:SetWordWrap(true)
+			f = P:CreateFontString(nil, "OVERLAY", S.FONT[face])
 			UI.peekLines[used] = f
 		end
 		f:SetFontObject(S.FONT[face])
+		f:SetJustifyH(point == "TOPRIGHT" and "RIGHT" or "LEFT")
+		f:SetWordWrap(wraps and true or false)
+		f:SetMaxLines(wraps and 0 or 1)
 		f:SetWidth(w)
 		f:SetText(text)
-		f:SetTextColor(color[1], color[2], color[3])
+		f:SetTextColor(colour[1], colour[2], colour[3], colour[4] or 1)
 		f:ClearAllPoints()
-		f:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", x, top)
+		f:SetPoint(point or "TOPLEFT", P, "TOPLEFT", x, top)
 		f:Show()
-		return UI.measureText(face, text, w)
+		return wraps and UI.measureText(face, text, w) or UI.measureText(face, "0", 0)
 	end
-	-- the head, always
-	UI.peekIcon = UI.peekIcon or UI.preview:CreateTexture(nil, "ARTWORK")
-	S.Icon(UI.preview, UI.peekIcon, peek.icon, false, ICON)
-	UI.peekIcon:ClearAllPoints()
-	UI.peekIcon:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", x0, y - 2)
-	local tx, tw = x0 + ICON + 8, math.max(1, room - ICON - 8)
-	local h = line("row", peek.name, S.GOLD, tx, y - 2, tw)
-	h = h + 2 + line("caption", peek.sub, S.PARCHMENT, tx, y - 4 - h, tw)
+	local function picture(icon, cx, cy, box)
+		icons = icons + 1
+		local t = UI.peekIcons[icons] or P:CreateTexture(nil, "ARTWORK")
+		UI.peekIcons[icons] = t
+		S.Icon(P, t, icon, false, box)
+		t:ClearAllPoints()
+		t:SetPoint("CENTER", P, "TOPLEFT", cx, cy)
+	end
+	local below = S.Baseline(S.SIZE.row, S.SIZE.caption) -- a Small word on a Body word's baseline
+	-- the head
+	picture(peek.icon, x0 + ICON / 2, y - 2 - ICON / 2, ICON)
+	local tx = x0 + ICON + 8
+	local tw = math.max(1, right - tx)
+	local h = words("row", peek.name, S.GOLD, tx, y - 2, tw, true)
+	h = h + 2 + words("caption", peek.sub, S.CAPTION, tx, y - 4 - h, tw, true)
 	y = y - math.max(ICON + 2, h + 4) - GAP
-	-- the rest in order of importance, each block whole or with what lines fit under its caption
-	local blocks = {}
-	if peek.presence then blocks[#blocks + 1] = { lines = { peek.presence }, color = UI.UNSEEN } end
-	for _, p in ipairs(peek.parts) do blocks[#blocks + 1] = { caption = p.caption, lines = p.lines } end
-	if peek.total then blocks[#blocks + 1] = { lines = { peek.total } } end
-	-- the cue to the record: the controller's (the mouse's Open is the preview's first button)
-	local cue = not WC.Mouse()
-	local cueH = cue and UI.measureText("caption", UI.PEEK_CUE, room) or 0
-	local floor = -(UI.preview:GetHeight() - 4 - cueH - GAP)
-	local cut = false
-	for _, b in ipairs(blocks) do
-		local lx, lw = b.caption and x0 + INDENT or x0, b.caption and math.max(1, room - INDENT) or room
-		local capH = b.caption and UI.measureText("caption", b.caption, room) + 1 or 0
-		local first = UI.measureText("caption", b.lines[1], lw)
-		if y - capH - first < floor then cut = true break end
-		if b.caption then
-			line("caption", b.caption, S.GOLD, x0, y, room)
-			y = y - capH
-		end
-		for _, text in ipairs(b.lines) do
-			local lh = UI.measureText("caption", text, lw)
-			if y - lh < floor then cut = true break end
-			line("caption", text, b.color or S.PARCHMENT, lx, y, lw)
-			y = y - lh - 1
-		end
-		if cut then break end
-		y = y - GAP
+	if peek.presence then
+		y = y - words("caption", peek.presence, UI.UNSEEN, x0, y, room, true) - GAP
 	end
-	UI.peekCut = cut
-	if cue then line("caption", UI.PEEK_CUE, UI.UNSEEN, x0, y - 2, room) end
+	-- the facts: one label column, the values beside it, their costs at the right edge
+	local labelW = 0
+	for _, f in ipairs(peek.facts) do
+		if f.label then labelW = math.max(labelW, UI.measureText("caption", f.label, 0)) end
+	end
+	local vx = x0 + labelW + COL
+	local vroom = math.max(1, right - vx)
+	local edge = right - PADX -- every sum's right edge: the facts' costs and the table's
+	for i, f in ipairs(peek.facts) do
+		if f.label and i > 1 then y = y - 4 end
+		local face = f.quiet and "caption" or "row"
+		local costW = f.cost and UI.measureText("row", f.cost, 0) or 0
+		local beside = f.cost and edge - vx - costW - COL >= UI.PEEK_LEAST
+		if f.label then words("caption", f.label, S.LABEL, x0, y - (f.quiet and 0 or below), 0) end
+		local vh = words(face, f.text, f.quiet and S.CAPTION or S.PARCHMENT, vx, y, beside and (edge - vx - costW - COL) or vroom, true)
+		if f.cost then
+			if beside then words("row", f.cost, S.PARCHMENT, edge, y, 0, false, "TOPRIGHT")
+			else vh = vh + 2 + words("row", f.cost, S.PARCHMENT, edge, y - vh - 2, 0, false, "TOPRIGHT") end
+		end
+		y = y - vh - 4
+	end
+	-- the materials: a table in a container
+	local mats = peek.materials
+	if #mats > 0 then
+		y = y - GAP + 4
+		y = y - words("caps", "MATERIALS", S.GOLD, x0, y, 0) - 6
+		local pitch = S.SIZE.row + 2 * AIR
+		local costs, countW, costW = {}, 0, 0
+		for i, m in ipairs(mats) do
+			costs[i] = m.cost and S.Money(m.cost) or (m.checking and "checking" or "—")
+			countW = math.max(countW, UI.measureText("row", ("x%g"):format(m.count), 0))
+			costW = math.max(costW, UI.measureText("row", costs[i], 0))
+		end
+		local total = peek.total
+		local totalWords = total and (total.checking and "checking" or S.Money(total.copper))
+		if totalWords then costW = math.max(costW, UI.measureText("row", totalWords, 0)) end
+		-- the rows the height holds, the total's line and a line of how many more kept
+		local foot = total and pitch + 6 or 0
+		local fit = math.max(0, math.floor((y - floor - 2 - foot) / pitch))
+		local shown = #mats <= fit and #mats or math.max(0, fit - 1)
+		local costEnd = edge
+		local countEnd = costEnd - costW - COL
+		local nameX = x0 + PADX + ROW_ICON + 6
+		local nameW = math.max(1, countEnd - countW - COL - nameX)
+		local top = y
+		for i = 1, shown do
+			local m = mats[i]
+			local rowTop = y
+			y = y - AIR
+			picture(m.icon, x0 + PADX + ROW_ICON / 2, y - S.SIZE.row / 2, ROW_ICON)
+			words("row", m.name, m.unseen and UI.UNSEEN or S.PARCHMENT, nameX, y, nameW, false)
+			words("row", ("x%g"):format(m.count), S.PARCHMENT, countEnd, y, 0, false, "TOPRIGHT")
+			words("row", costs[i], m.cost and S.PARCHMENT or S.CAPTION, costEnd, y, 0, false, "TOPRIGHT")
+			y = y - S.SIZE.row - AIR
+			if i % 2 == 0 then
+				bands = bands + 1
+				local b = UI.peekBands[bands] or S.Band(P)
+				UI.peekBands[bands] = b
+				b:ClearAllPoints()
+				b:SetPoint("TOPLEFT", P, "TOPLEFT", x0 + 1, rowTop)
+				b:SetSize(room - 2, rowTop - y)
+				b:Show()
+			end
+		end
+		if shown < #mats then
+			y = y - AIR
+			words("caption", ("and %d more"):format(#mats - shown), S.CAPTION, nameX, y - below, nameW, false)
+			y = y - S.SIZE.row - AIR
+		end
+		if totalWords then
+			y = y - 6
+			UI.peekRule = UI.peekRule or S.Hairline(P, "ARTWORK")
+			UI.peekRule:SetColorTexture(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.3)
+			UI.peekRule:ClearAllPoints()
+			UI.peekRule:SetPoint("TOPLEFT", P, "TOPLEFT", x0 + PADX, y + 3)
+			UI.peekRule:SetWidth(room - 2 * PADX)
+			UI.peekRule:Fit()
+			UI.peekRule:Show()
+			y = y - AIR
+			words("row", total.least and "At least" or "Total", S.LABEL, nameX, y, nameW, false)
+			words("row", totalWords, total.checking and S.CAPTION or S.PARCHMENT, costEnd, y, 0, false, "TOPRIGHT")
+			y = y - S.SIZE.row - AIR
+		end
+		UI.peekBox = UI.peekBox or S.Container(P)
+		UI.peekBox:Set(x0, top, room, top - y)
+	end
 	for i = used + 1, #UI.peekLines do UI.peekLines[i]:Hide() end
 end
 local function previewContents()
@@ -965,7 +1047,7 @@ UI.sizes = UI.memo(4000)
 function UI.rowSize(it, W)
 	local name, right = it.name or "", it.right or ""
 	local g = it.colG
-	local cols = g and (table.concat(g.w, ",") .. "m" .. g.mode .. "u" .. tostring(g.under) .. "\0" .. table.concat(it.cols or {}, "\1")) or ""
+	local cols = g and (table.concat(g.w, ",") .. "m" .. g.mode .. "u" .. tostring(g.under) .. "\0" .. table.concat(it.cols or {}, "\1") .. "\0" .. (it.under or "")) or ""
 	local key = name .. "\0" .. right .. "\0" .. W .. "\0" .. cols .. "\0" .. tostring(select(2, UI.probe("row"):GetFont()))
 		.. "\0" .. tostring(select(2, UI.probe("caption"):GetFont()))
 	local size = UI.recall(UI.sizes, key)
@@ -1026,10 +1108,12 @@ function UI.longestWord(name)
 	return most
 end
 M.WHERE = "Where" -- the column that may go under a row's name (its values' length varies most)
--- each section's columns, shared by its heading and its rows (it.colG): their widths (w), the column
--- that may go under the name (under: Where's), and the section's mode, the first whose names' room
+-- each table's columns, shared by its heading and its rows (it.colG): their widths (w), the column
+-- that may go under the name (under: Where's), and the table's mode, the first whose names' room
 -- holds every row's longest word: 1 every column beside the name; 2 Where under the name, the others
--- beside it; 3 the name over the whole row, the other columns on a line under it, Where under them
+-- beside it; 3 the name over the whole row, the other columns on a line under it, Where under them.
+-- A table runs from a heading with columns on under headings without (a profession's runs under the
+-- first's Skill), so its rows lay out alike from run to run
 function UI.layCols(items, W)
 	local g, rows
 	local function close()
@@ -1043,7 +1127,7 @@ function UI.layCols(items, W)
 		g.floor = floor
 	end
 	for _, it in ipairs(items) do
-		if it.heading or it.note then
+		if (it.heading or it.note) and (it.cols or not g) then
 			close()
 			g, rows = nil, {}
 			if it.cols then
@@ -1064,8 +1148,9 @@ function UI.layCols(items, W)
 	close()
 end
 -- a row's columns as its section's mode lays them: { texts, w (those beside or under the name, the
--- others ""), nameRoom, nameH, numsBelow (the columns on a line under the name), under (Where's text
--- under), underH, capH (a line of Small words) }
+-- others ""), nameRoom, nameH, numsBelow (the columns on a line under the name), under (the words
+-- under the name: the row's own (it.under: words, never a column, so they never set a section's
+-- mode), else Where's), underH, capH (a line of Small words) }
 function UI.colRows(it, W)
 	local g = it.colG
 	local room = W - UI.ROW_LEAD - UI.ROW_TAIL
@@ -1074,12 +1159,12 @@ function UI.colRows(it, W)
 		local away = g.mode > 1 and j == g.under
 		texts[j], w[j] = away and "" or (it.cols[j] or ""), away and 0 or x
 	end
-	local under = g.mode > 1 and g.under and it.cols[g.under] or ""
+	local under = it.under or g.mode > 1 and g.under and it.cols[g.under] or ""
 	local beside = g.mode == 3 and 0 or UI.colsWidth(w)
 	local nameRoom = math.max(1, room - beside)
 	local lay = { texts = texts, w = w, nameRoom = nameRoom, numsBelow = g.mode == 3, under = under, capH = UI.gauge("caption", "0", room) }
 	lay.nameH = UI.gauge("row", it.name or "", nameRoom)
-	lay.underH = under ~= "" and UI.gauge("caption", under, g.mode == 2 and nameRoom or room) or 0
+	lay.underH = under ~= "" and UI.gauge("caption", under, lay.numsBelow and room or nameRoom) or 0
 	return lay
 end
 -- Lay a section title against the same right edge as its values. If the
