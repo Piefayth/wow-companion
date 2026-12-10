@@ -228,17 +228,17 @@ def main():
         WC.Market.Latest=function(h) return {taken=(NOW or 0)-60,items=listed} end
         local mk=sec(s,"Make it")
         -- 18*593 + 2*1000 + 8*500 + 4*1800 + 2*1142 = 26158 copper, about 2g 62s
-        assert(notes(mk)=="Materials about "..c.Game.Coins(26200), notes(mk))
-        assert(mk.rows[1].key=="item:4304" and mk.rows[1].right=="x18   "..c.Game.Coins(593).." each", mk.rows[1].right)
+        assert(notes(mk)=="Materials about "..WC.Style.Money(26200), notes(mk))
+        assert(mk.rows[1].key=="item:4304" and mk.rows[1].right=="x18   "..WC.Style.Money(593).." each", mk.rows[1].right)
         local makes=sec(s,"Makes").rows[1]
-        assert(makes.key=="item:8345" and makes.go.key=="item:8345" and makes.right=="43 at the house from "..c.Game.Coins(34609), makes.right)
+        assert(makes.key=="item:8345" and makes.go.key=="item:8345" and makes.right=="43 at the house from "..WC.Style.Money(34609), makes.right)
         -- one material's price missing: said on its row, the total at least the rest
         listed[8172]=nil
         mk=sec(s,"Make it")
         local cured;for _,r in ipairs(mk.rows) do if r.key=="item:8172" then cured=r end end
         local _,slate=m.itemWayShort(8172)
         assert(cured.right==(slate and "x2   no known way to get it" or "x2   price not known"), cured.right)
-        assert(notes(mk)=="Materials at least "..c.Game.Coins(23800), notes(mk))
+        assert(notes(mk)=="Materials at least "..WC.Style.Money(23800), notes(mk))
         WC.Market.Latest=latest
         -- How we know: plain sentences, a door from the page's last row
         local how=sec(s,"How we know").rows[1]
