@@ -260,7 +260,9 @@ function WC.ToolMouse(tool, p)
 		self.verbsKey, self.verbs = key, verbs
 		local changed = lastKey ~= key or lastPlace ~= self:Top()
 		lastKey, lastPlace = key, self:Top()
-		local width = math.max(1, self.detailWidth - 12)
+		-- the dock the pane's width, its buttons 8 in from both its sides (the room a button's glow under
+		-- the pointer takes inside the dock's clip)
+		local width = math.max(1, self.detailWidth)
 		local y = 4
 		if asked then
 			note:SetWidth(width - 16)

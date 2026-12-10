@@ -70,6 +70,8 @@ fire(open,"OnClick","LeftButton")
 assert(n:Depth()==depth+1, "Open did not go into the thing")
 u.pop(); frames()
 u.push(c.BookPlaces.thing("npc:900")); frames(); nofoot()
+-- the thing's own commands stand at its page's foot: scrolled there
+u.setScroll(math.huge)
 local b=u.rowPress
 assert(b:IsVisible() and b.targetRow and b.targetRow.item.secure and b:GetParent()~=b.targetRow)
 local want=b.targetRow.item.secure

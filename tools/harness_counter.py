@@ -231,8 +231,8 @@ function FIT(tool, pageWidth)
 	local p = tool.head.parent
 	p.w = pageWidth
 	-- the header band: the window's width inside its rim less the close button's room
-	tool.head.w = pageWidth + 2 * WC.Style.PAGE_X + 14 - 20
-	tool.chips.w = pageWidth
+	tool.head.w = pageWidth - 20
+	tool.chips.w = pageWidth - 2 * WC.Style.PANEL_PAD
 	tool:Draw()
 	local bad = {}
 	-- a list's views: every chip shown and within its row (Style.Chips lays them on lines)
@@ -278,10 +278,10 @@ function FIT(tool, pageWidth)
 			bad[#bad + 1] = ("%s: title overlaps indicators (%g < %g)"):format(where, titleX, indMarkRight)
 		end
 	end
-	-- the page's keys in their room in the window's legend (the well's width, less the size grip's
+	-- the page's keys in their room in the window's legend (the room's width, less the size grip's
 	-- corner): each prompt its glyph's box, its words, the gap between prompts
 	local LEGEND = WC.Style.LEGEND
-	local room = pageWidth + 2 * WC.Style.PAGE_X - 26
+	local room = pageWidth - 26
 	local wide, words = -LEGEND.between, {}
 	local prompts = tool.Prompts()
 	local it = tool:Chosen()
@@ -714,12 +714,9 @@ def load():
 
 def page_widths():
     """The tab page's width at each of the window's sizes (Window.lua's SIZES): the window less its rim
-    and gap each side, less the page's own inset (Style.PAGE_X)."""
+    each side (a page is its room, the rim's gold border to the other)."""
     window = open(os.path.join(ROOT, "addon", "WowCompanion_Agent", "Window.lua"), encoding="utf-8").read()
-    style = open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read()
     sizes = [int(w) for w, _ in re.findall(r"\{ (\d+), (\d+) \}", re.search(r"local SIZES = \{(.*?)\n", window).group(1))]
-    rim = int(re.search(r"local RIM, TOP = (\d+)", window).group(1))
-    gap = int(re.search(r"local GAP = (\d+)", window).group(1))
-    page_x = int(re.search(r"Style\.PAGE_X, Style\.PAGE_Y = (\d+)", style).group(1))
-    return [w - 2 * (rim + gap) - 2 * page_x for w in sizes]
+    rim = int(re.search(r"local RIM = (\d+)", window).group(1))
+    return [w - 2 * rim for w in sizes]
 

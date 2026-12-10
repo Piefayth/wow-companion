@@ -86,7 +86,12 @@ local function walk(mode,heading)
         assert(crossWords()==c.BookM.name(wanted.go),"prompt belongs to another row")
         assert(p.pad.first():IsVisible() and p.pad.first().held)
     end
-    local function step(d,i) p.pad.move(0,d); check(i) end
+    -- a press lands on the next row, or across a passage taller than the view reads toward it a row
+    -- at a time first (UI.move), never past it
+    local function step(d,i)
+        for _=1,4 do p.pad.move(0,d); local it=lamp(); if it and it.key==rows[i].key then break end end
+        check(i)
+    end
     check(1)
     for i=2,#rows do
         step(1,i)

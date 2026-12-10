@@ -244,7 +244,6 @@ WC.PanelShown = function() return OPENED > 0 end
 WC.HidePanel = function() OPENED = -1 end
 WC.Style.NoPortrait = function() end
 WC.Style.Stone = function() end
-WC.Style.FLOOR, WC.Style.PAGE_X, WC.Style.PAGE_Y = 0, 0, 0
 WC.SettingsPage.Toggle(true)
 WC.SettingsPage.Toggle(true)
 out.addons_entry = OPENED

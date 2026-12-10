@@ -146,7 +146,7 @@ local function routeFrame()
 	if route.frame then return route.frame end
 	local f = CreateFrame("Frame", nil, tool.detail)
 	f:SetPoint("TOPLEFT", 0, 0)
-	f:SetPoint("TOPRIGHT", -8, 0)
+	f:SetPoint("TOPRIGHT")
 	f:SetHeight(120)
 	f:SetClipsChildren(true)
 	for i, edge in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" }, { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
@@ -169,7 +169,7 @@ local function drawRoute(stops, chosen, to)
 	local map = chosen and chosen.where and chosen.where.map
 	if not map then f:Hide() return false end
 	f:Show()
-	local w = math.max(40, tool.detailWidth - 8)
+	local w = math.max(40, tool.detailWidth)
 	f:SetHeight(math.floor(w * MAP_SHAPE + 0.5))
 	local h = f:GetHeight()
 	local layer = route.art and route.art:Draw(map)

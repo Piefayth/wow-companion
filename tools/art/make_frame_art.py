@@ -1,10 +1,10 @@
 """The Companion window's frame (Window.lua: ButtonFrameTemplate's border,
-title bar and close button) and its wells' borders (InsetFrameTemplate),
-drawn here as vector shapes, bevelled and lit from the top left, many samples
-to a pixel and averaged down, never Blizzard's art.
+title bar and close button), drawn here as vector shapes, bevelled and lit
+from the top left, many samples to a pixel and averaged down, never
+Blizzard's art.
 
     python tools/make_frame_art.py   writes addon/WowCompanion_Agent/Art/Frame-*-<v>.tga,
-                                     Inset-*-<v>.tga, Close-*-<v>.tga,
+                                     Close-*-<v>.tga,
                                      target/window-4k.png (the window mocked at 4K, its
                                      tabs and focus glow too) and target/window-top-4k.png
                                      (its top, Chat and then Settings chosen, and 3x zooms
@@ -16,15 +16,14 @@ stretches without a seam). Every corner is the rim's own width, as the edges
 are, and every piece has the same texels a unit across the rim: a corner and
 the edge beside it share their pixel columns on screen, so the rim's lines run
 through the join without a step. The top pieces hold the title bar: the rim,
-the dark band the title sits in, the bronze rule under it and that rule's
-shadow. Nothing is drawn outside the rim; Window.lua puts it on the frame's
-bounds and decides every margin. The inset's border is painted as
-Blizzard's is (inset()).
+the dark band the title sits in and the bronze rule under it, down to the
+rule's foot (the shadow under it is Window.lua's, the same as over the foot's).
+Nothing is drawn outside the rim; Window.lua puts it on the frame's bounds and
+decides every margin.
 
 The game keeps a texture for the session under its path, so a change bumps
 VERSION (and Window.lua's ART); older files are deleted.
 """
-import glob
 import os
 import artout
 import numpy as np
@@ -36,7 +35,7 @@ _ART = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [_ART, os.path.dirname(_ART)]
 import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
-VERSION = 25
+VERSION = 26
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion_Agent", "Art")
 K = 32  # px a unit drawn; every piece is averaged down from this
@@ -45,7 +44,7 @@ K = 32  # px a unit drawn; every piece is averaged down from this
 RIM = 6.0  # the rim's width
 CHAMFER = 4.0  # its corners cut at 45 degrees
 RULE = (34.0, 37.0)  # the rule under the band (the band holds each page's header: 28 units, a 20-unit title's ascenders and descenders 4 clear of its edges)
-TOP_H = 39.4  # the top pieces' height: rim, band, rule and its shadow
+TOP_H = RULE[1]  # the top pieces' height: rim, band and rule
 N = 60.0  # the drawn frame's side, the pieces cut from it
 
 # the washed-out bronze of the chat's scroll bar and dividers (make_scrollbar_art.py's
@@ -213,10 +212,6 @@ def frame():
     occl = np.maximum(np.exp(-(s - RIM) / 0.9) * 0.75, np.exp(-(RULE[0] - yy) / 0.6) * 0.45)
     bcol = bcol * (1 - np.clip(occl, 0, 0.8))[..., None]
     lay.over(np.where(band[..., None], bcol, col), (metal | band).astype(float))
-    # the panel under the rule: only the rule's shadow
-    panel = (s >= RIM) & (yy >= RULE[1])
-    under = np.clip(1 - (yy - RULE[1]) / (TOP_H - RULE[1]), 0, 1) ** 2 * 0.7
-    lay.over(np.zeros(3), np.where(panel & ~metal, under, 0))
     return lay.pre()
 
 
@@ -374,84 +369,9 @@ def close(state):
     return pre
 
 
-# --- the inset ------------------------------------------------------------------
-
-INSET = 4.0  # the inset's corners' side and its edges' width
-LINE_IN = np.array((5, 4, 3.0))  # the crease at the wall's top
-WALL_FOOT = 3.3  # where the wall meets the floor, its contact shadow on to INSET
-
-
-# The wells' border (the player's pick of seven, 2026-11-12): quiet stone, lit
-# just enough to have form, so neither the bar's lit edge nor the wall turned
-# from the light stands out, and no dark line anywhere inside it
-BAR_STONE = (np.array((16, 16, 19.0)), np.array((30, 31, 35.0)), np.array((54, 55, 60.0)))
-WALL_STONE = (np.array((15, 16, 19.0)), np.array((24, 25, 28.0)), np.array((40, 41, 46.0)))
-BAR_W = 1.1  # the bar along the well's edge, in units
-
-
-def carve(d, k=K):
-    """A well's border painted on a depth field d (units into the cavity from
-    its edge, negative outside): a bar of the window's rim's make in grey stone
-    along the edge, a dark line where the panel breaks outside it, then a
-    rounded wall carved down to the floor, lit by the frame's light, and a
-    soft contact shadow onto the floor. Blurred a quarter unit, so no line is
-    razor sharp."""
-    lay = Layers(d.shape)
-    inside = (d >= 0).astype(float)
-    top = 0.35
-    # the wall's height: the panel's level at its top, the floor's at its
-    # foot, rounded over at the lip as worn stone is
-    t = np.clip((d - top) / (WALL_FOOT - top), 0, 1)
-    hgt = 1.6 * (1 - t) ** 1.6
-    col = shade(ndimage.gaussian_filter(hgt, k * 0.15), WALL_STONE, k, gloss=0.0, power=10)
-    lay.over(col, ((d >= 0) & (d < WALL_FOOT + 0.2)).astype(float))
-    lay.over(LINE_IN, np.clip(1 - np.abs(d - 0.12) / 0.22, 0, 1) * inside * 0.9)
-    # the bar: the rim's shoulders, brushed, the dark line outside it
-    u = np.clip(d / BAR_W, 0, 1)
-    sh = np.clip(np.minimum(d, BAR_W - d) / 0.5, 0, 1)
-    bh = ndimage.gaussian_filter(((1 - (1 - sh) ** 2) * 0.9 + 0.15 * bead(2 * u - 1)) * (d < BAR_W), k * 0.08)
-    col = shade(bh, BAR_STONE, k, gloss=0.04, power=14) * (1 + 0.09 * brushed(d * 8))[..., None]
-    lay.over(col, ((d >= 0) & (d < BAR_W)).astype(float))
-    lay.over(LINE, np.clip(1 - d / 0.25, 0, 1) * inside * 0.9)
-    lay.over(np.zeros(3), np.where(d > WALL_FOOT, np.clip(1 - (d - WALL_FOOT) / (INSET - WALL_FOOT), 0, 1) * 0.45, 0))
-    pre = lay.pre()
-    return np.stack([ndimage.gaussian_filter(pre[..., i], k * 0.25) for i in range(4)], -1)
-
-
-def inset():
-    """An inset's border, cut from a 20-unit square carved by carve(); the
-    corners turn softly (a rounded box's depth)."""
-    n, pad = 20.0, 1.0
-    xx, yy = grid(n + 2 * pad, n + 2 * pad)
-    xx, yy = xx - pad, yy - pad
-    r = 1.2
-    qx = np.maximum(np.minimum(xx, n - xx), 0)
-    qy = np.maximum(np.minimum(yy, n - yy), 0)
-    ex, ey = np.maximum(r - qx, 0), np.maximum(r - qy, 0)
-    d = np.where((ex > 0) & (ey > 0), r - np.hypot(ex, ey), np.minimum(qx, qy))
-    d = np.where((xx < 0) | (yy < 0) | (xx > n) | (yy > n), -1, d)
-    pre = carve(d)
-    k = K
-
-    def cut(x0, y0, x1, y1):
-        return pre[int(round((y0 + pad) * k)):int(round((y1 + pad) * k)), int(round((x0 + pad) * k)):int(round((x1 + pad) * k))]
-    c, mid = INSET, n / 2
-    return {
-        "Inset-TopLeftCorner": fit(cut(0, 0, c, c), (64, 64)),
-        "Inset-TopRightCorner": fit(cut(n - c, 0, n, c), (64, 64)),
-        "Inset-BottomLeftCorner": fit(cut(0, n - c, c, n), (64, 64)),
-        "Inset-BottomRightCorner": fit(cut(n - c, n - c, n, n), (64, 64)),
-        "Inset-TopEdge": fit(cut(mid - 0.5, 0, mid + 0.5, c), (16, 64)),
-        "Inset-BottomEdge": fit(cut(mid - 0.5, n - c, mid + 0.5, n), (16, 64)),
-        "Inset-LeftEdge": fit(cut(0, mid - 0.5, c, mid + 0.5), (64, 16)),
-        "Inset-RightEdge": fit(cut(n - c, mid - 0.5, n, mid + 0.5), (64, 16)),
-    }
-
-
 def render():
     art = frame_pieces()
     art.update(drawer_pieces())
-    art.update(inset())
     for state in ("Normal", "Pushed", "Highlight", "Disabled"):
         art["Close-" + state] = fit(close(state), (128, 128))
     return art
@@ -466,8 +386,7 @@ def render():
 # with the controller's focus glow on. Every edge is rounded to a whole pixel,
 # as the game snaps a texture. Drawn in the game's order: the glow (a level
 # under the tabs, its top edge cut either side of the chosen tab's glow), the
-# panel and the idle tabs, the rim over their feet, the chosen tab over the rim,
-# and the wells.
+# panel and the idle tabs, the rim over their feet, the chosen tab over the rim.
 
 PX = 2.7
 ORIGIN = (28.8, 208.8)
@@ -477,9 +396,7 @@ SLATE = os.path.join(ROOT, "addon", "WowCompanion", "Art", "%s-6.tga")  # Style.
 GLOW_ART = os.path.join(OUT, "Focus-%s-2.tga")  # make_focus_art.py's: Glow and Tab, -<style> after either
 TAB_ART = os.path.join(OUT, "Tab-%s-7.tga")  # make_tab_art.py's
 
-# Window.lua's layout, in units
-RIM, GAP, FOOT, WELL = 6.0, 7.0, 20.0, 130.0
-WELL_TOP = RULE[1] + GAP  # the rule's foot, then GAP, as at the sides
+# Window.lua's layout, in units (RIM, above)
 CLOSE_PAD = 3.0  # the close button's gap from the rim
 PLAQUE_W, PLAQUE_H, PLAQUE_UP, TABS_X, STEP = 80.0, 34.0, 30.0, 32.0, 80.0
 IDLE_HEAD = 7.0
@@ -491,12 +408,7 @@ NAME, NAME_LIT = (199, 176, 135), (250, 235, 199)
 # the chosen tab's glow, TAB_GLOW units, set out from its plaque's piece
 GLOW_M, GLOW_OUT, GLOW_TEX, GLOW_MARGIN = 18.0, 12.0, 128, 48
 TAB_GLOW, TAB_GLOW_LEFT, TAB_GLOW_UP = (96.0, 48.0), 8.0, 12.0
-EDGE = INSET
 LABELS = ["Chat", "Settings", "Status", "Errands"]
-# the well's top shadow (ShadowOverlay-Top, the lip), its alpha down from
-# EDGE, read off the shot
-LIP = ((0, 1.5, 3.0, 4.4, 5.9, 7.4, 8.9, 10.4, 11.9, 13.3, 16.3),
-       (0.67, 0.57, 0.48, 0.40, 0.33, 0.24, 0.17, 0.12, 0.07, 0.02, 0))
 
 
 def load(path):
@@ -586,20 +498,6 @@ def mock(art, backdrop, chosen=0, style=""):
     for name, a, b in (("Left", xa - JOIN_SIDE, xa + JOIN_INNER), ("Run", xa + JOIN_INNER, xb - JOIN_INNER),
                        ("Right", xb - JOIN_INNER, xb + JOIN_SIDE)):
         m.put(piece["Chosen-" + name], a, -RISE - 1, b, RULE[1])
-    wells = (RIM + GAP, w - (RIM + GAP + WELL + GAP), w - (RIM + GAP + WELL), w - (RIM + GAP))
-    top, foot = WELL_TOP, h - (RIM + FOOT)
-    m.tile("SlateLight", wells[0] + EDGE, top + EDGE, wells[1] - EDGE, foot - EDGE)
-    m.tile("Slate", wells[2] + EDGE, top + EDGE, wells[3] - EDGE, foot - EDGE)
-    # the lip: the shadow down from the well's top wall
-    x0, x1 = wells[0] + EDGE, wells[1] - EDGE - 30
-    a, b = m.px(x0, top + EDGE)
-    c, d = m.px(x1, top + EDGE + 24)
-    yu = (np.arange(d - b) + 0.5) / PX
-    lip = np.zeros((d - b, c - a, 4))
-    lip[..., 3] = np.interp(yu, *LIP)[:, None] * 255
-    m.im.alpha_composite(Image.fromarray(lip.astype(np.uint8), "RGBA"), (a, b))
-    m.nine(art, "Inset-", wells[0], top, wells[1], foot, INSET, INSET)
-    m.nine(art, "Inset-", wells[2], top, wells[3], foot, INSET, INSET)
     cx, cy = w - RIM - CLOSE_PAD - CLOSE, (RIM + RULE[0] - CLOSE) / 2
     m.put(art["Close-Normal"], cx, cy, cx + CLOSE, cy + CLOSE)
     draw = ImageDraw.Draw(m.im)
@@ -661,7 +559,7 @@ def stack(rows, path):
 def main():
     art = render()
     os.makedirs(OUT, exist_ok=True)
-    artout.clear(OUT, "Frame-*.tga", "Drawer-*.tga", "Inset-*.tga", "Close-*.tga")
+    artout.clear(OUT, "Frame-*.tga", "Drawer-*.tga", "Close-*.tga")
     for stem, img in art.items():
         v = DRAWER_VERSION if stem.startswith("Drawer-") else VERSION
         write_tga(os.path.join(OUT, "%s-%d.tga" % (stem, v)), img)

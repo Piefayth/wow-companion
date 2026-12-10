@@ -6,7 +6,7 @@ import luagame
 root = Path(__file__).resolve().parents[1]
 window = Path(sys.argv[1]) if len(sys.argv)>1 else root/"addon/WowCompanion_Agent/Window.lua"
 src = window.read_text(encoding="utf8")
-logic = src[src.index("local editors, box"):src.index("local column, up, down, lip, chatFloor, lipShades = chatInsides(chatWell, messages)")]
+logic = src[src.index("local editors, box"):src.index("local column, up, down = chatInsides(chatWell, messages)")]
 tabcode = src[src.index('if i == 1 then\n\t\t\ttab:HookScript("OnMouseDown"'):src.index('tab:SetFrameLevel(frame:GetFrameLevel())', src.index('self.askFrom = nil'))]
 lua = luagame.runtime(unpack_returned_tuples=False)
 lua.execute(r"""
@@ -44,17 +44,16 @@ function askWell:RegisterEvent(e) events[e]=true end
 function askWell:UnregisterEvent(e) events[e]=nil end
 function askWell:SetScript(e,h) scripts[e]=h end
 function askWell:SetShown(on) if self.shown==on then return end; self.shown=on; scripts[on and 'OnShow' or 'OnHide'](self) end
-local INSET=1
 function chatWell:SetPoint() end
 function chatWell:ClearAllPoints() end
 function askWell:SetPoint() end
 function askWell:ClearAllPoints() end
 local messages={scroll=f('ScrollFrame',frame)};messages.content=f('Frame',messages.scroll)
 frame.convButtons={side=f('Button',well)}
-local GAP,FOOT,RIM,ASK_H,RULE_FOOT,BAND,WELL_TOP=1,2,3,4,5,6,7
-local function footRuleH() return 0 end
-WC={ChildFrame=childFrame,Link={Unheard=function() return nil end},Problem=function()end,Style={FONT={row="row"},DIM={},BRONZE={1,1,1},CONTAINER_LINE=0.3,FrameLook=function() return 1 end,
-    Hairline=function() return {SetColorTexture=noop,SetPoint=noop,SetShown=noop,Fit=noop} end},Mouse=function() return mouse end,ConvMenu={Open=function() return menu end},Module=function() return {On=function() end} end,
+local FOOT,MOUSE_FOOT,ASK_H=2,3,4
+local foot,footRule,askLine={SetHeight=noop},{},{Fit=noop}
+WC={ChildFrame=childFrame,Link={Unheard=function() return nil end},Problem=function()end,Style={FONT={row="row"},DIM={},BRONZE={1,1,1},CLEAR=1},
+    Transcript={PAD_X=1},Mouse=function() return mouse end,ConvMenu={Open=function() return menu end},Module=function() return {On=function() end} end,
     AfterCombat=function(fn)fn()end,Conversations={Label=function(k)return k end,Wire=function(k)return k=="" and "main" or k end},Window={StepConversation=function()end}}
 GetMouseFoci=function()return {hit}end;GetCurrentKeyBoardFocus=function()return focus end
 IsModifierKeyDown=function()return shift end;IsShiftKeyDown=IsModifierKeyDown
@@ -65,7 +64,7 @@ local i,tab=1,frame.Tabs[1]
 function tab:GetID() return 1 end
 function tab:HookScript(k,v) self[k]=v end
 function tab:SetScript(k,v) self[k]=v end
-function frame.SelectTab(k) frame.currentTab=k;frame.placeAsk() end
+function frame.SelectTab(k) frame.currentTab=k;frame.placeRoom() end
 InCombatLockdown=function() return false end
 """ + tabcode + r"""
 local function edge(e,b)
@@ -74,18 +73,18 @@ end
 local function click(target,nativeBlur)
     hit=target;edge('GLOBAL_MOUSE_DOWN'); if nativeBlur then box:ClearFocus() end;edge('GLOBAL_MOUSE_UP')
 end
-frame.placeAsk(); assert(box:HasFocus())
+frame.placeRoom(); assert(box:HasFocus())
 local blank=f('Frame',messages.content); click(blank,true);assert(box:HasFocus())
 local outside=f('Frame');click(outside); assert(not focus)
-frame.placeAsk(); assert(not focus,'layout stole focus')
+frame.placeRoom(); assert(not focus,'layout stole focus')
 local other=f('EditBox',outside);focus=other; click(frame.convButtons.side); assert(box:HasFocus(),'thread click')
 click(other);focus=other; click(f('Button',messages.content));assert(focus==other)
 hit=blank;edge('GLOBAL_MOUSE_DOWN'); focus=f('EditBox',outside);local popup=focus;edge('GLOBAL_MOUSE_UP');assert(focus==popup)
 hit=outside;edge('GLOBAL_MOUSE_DOWN');hit=blank;edge('GLOBAL_MOUSE_UP');assert(focus==popup)
 menu=true;click(blank);assert(focus==popup);menu=false
-click(blank);assert(box:HasFocus()); box:OnEscapePressed();frame.placeAsk();assert(not focus)
-frame.currentTab=2;frame.placeAsk();assert(not events.GLOBAL_MOUSE_DOWN)
-frame.currentTab=1;frame.placeAsk();assert(box:HasFocus())
+click(blank);assert(box:HasFocus()); box:OnEscapePressed();frame.placeRoom();assert(not focus)
+frame.currentTab=2;frame.placeRoom();assert(not events.GLOBAL_MOUSE_DOWN)
+frame.currentTab=1;frame.placeRoom();assert(box:HasFocus())
 box.text='hello';box:OnEnterPressed();box:OnEnterPressed();assert(sends==1 and history==1 and box:HasFocus())
 click(outside);ack(true);assert(not focus and box.text=='')
 local main=box
@@ -102,15 +101,15 @@ side:SetText('new draft');sideRead(true);assert(side:GetText()=='new draft')
 side:OnEnterPressed();side:SetText('temporary');side:SetText('new draft');ack(true);assert(side:GetText()=='new draft')
 side:OnEnterPressed();selectSlot('');ack(false);selectSlot('l1');assert(side:GetText()=='new draft')
 side:ClearFocus();selectSlot('');assert(not focus);selectSlot('');assert(not focus)
-mouse=false;frame.placeAsk();assert(not events.GLOBAL_MOUSE_UP)
-focus=other;mouse=true;frame.placeAsk();assert(focus==other,'mouse mode stole another edit')
+mouse=false;frame.placeRoom();assert(not events.GLOBAL_MOUSE_UP)
+focus=other;mouse=true;frame.placeRoom();assert(focus==other,'mouse mode stole another edit')
 local function away() frame.SelectTab(2);focus=other end
 away();tab:OnMouseDown('LeftButton');tab:OnClick();assert(box:HasFocus(),'real tab entry')
 away();tab:OnMouseDown('LeftButton');focus=popup;tab:OnClick();assert(focus==popup,'tab stole popup editor')
 away();shift=true;tab:OnMouseDown('LeftButton');tab:OnClick();assert(focus==other);shift=false
 away();menu=true;focus=nil;tab:OnMouseDown('LeftButton');tab:OnClick();assert(not focus,'menu lost keyboard');menu=false
 -- Combat guards: entering combat blurs Ask; tab switch / show / click / slot switch in combat never steals focus;
--- placeAsk defers both askWell:SetShown and chatWell:SetPoint through AfterCombat.
+-- placeRoom defers both askWell:SetShown and chatWell:SetPoint through AfterCombat.
 local combat, defer, queued = false, false, {}
 InCombatLockdown = function() return combat end
 WC.AfterCombat = function(fn) if defer then queued[#queued + 1] = fn else fn() end end
@@ -121,10 +120,10 @@ frame.SelectTab(2); frame.SelectTab(1); assert(not box:HasFocus(),'combat tab sw
 combat = true
 click(blank); assert(not box:HasFocus(),'mid-combat click stole focus')
 selectSlot('l1'); assert(not box:HasFocus(),'mid-combat slot switch stole focus')
-defer = true; mouse = false; frame.placeAsk()
-assert(askWell.shown == true, 'placeAsk toggled askWell synchronously during combat')
+defer = true; mouse = false; frame.placeRoom()
+assert(askWell.shown == true, 'placeRoom toggled askWell synchronously during combat')
 combat = false; frame.inCombat = false; edge('PLAYER_REGEN_ENABLED')
 for _, fn in ipairs(queued) do fn() end
-assert(askWell.shown == false, 'deferred placeAsk did not apply after combat')
+assert(askWell.shown == false, 'deferred placeRoom did not apply after combat')
 """)
 print("Conversation focus: open, tab, thread, native blur, outside and back, drag, popup, Escape, Enter, controller, combat guards; independent drafts/history, both Tab directions, delayed and failed reads.")

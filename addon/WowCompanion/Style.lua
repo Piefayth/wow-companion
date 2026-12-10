@@ -397,193 +397,66 @@ function Style.Stone(tex, which, shade)
 	tex:SetVertexColor(shade, shade, shade)
 end
 
--- A page of ours (the Companion window's tabs, the settings window) stands
--- PAGE_X, PAGE_Y inside its well, whose floor starts FLOOR in, under the
--- border's inner edge, which fades out over it: a page's wells reach BLEED_X,
--- BLEED_Y past the page, to that floor (as built: Style.Bleed, by the page frame's look).
-Style.FLOOR = 3
 -- Nothing spills, nothing touches (the player, 2026-12-05): every word's and every icon's ink
 -- stands at least CLEAR, one spacing unit, inside its container's inner edge (a row, a slab, a
 -- tab, the band, the foot, a chip, a button, a field), unless meant and said (a lit row's wash and
 -- a label's vine run edge to edge; a map fills its frame). tools/test_tabs.py holds the containers
 -- it can by their numbers.
 Style.CLEAR = 4
+-- A page (the Companion window's tabs, the settings window) is wells of stone on the window's
+-- rock, standing at the page's edges, the rock showing in a SEAM between them, the thick vine down
+-- it (Spine); the darker side's stone at DEEPER, as Settings' section names are. A well is flat:
+-- no shadow, rim or cast (the page frame's pick, docs/looks.md 2026-12-10).
+Style.SEAM, Style.DEEPER = 3, 0.8
+-- A well's contents (a list's rows, a pane's lines, a map, a chart, a page's views over its wells)
+-- stand PANEL_PAD in from each of its edges, whatever is past the edge: the window's gold border, a
+-- divider (from a vine's frame), the room's top and its foot; never a margin left over as a
+-- remainder (the player, 2026-12-10: Home's list stood further from its right edge than its left).
+-- Bands that are a well's own ground run edge to edge, their words in by their own (the chat's
+-- turns, Settings' sections).
+Style.PANEL_PAD = 8
 -- The window's header band, the slate band inside its rim's top on every tab (Window.lua: a page's
--- p.host.head): HEAD_H tall; a page's header starts HEAD_PAD in from its left end, on the line the
--- pages' labels and icons start on (the well's inset, the page's, a label's: 7 + 12 + 8), its
--- state HEAD_END in from its right end, on the rows' values' edge.
-Style.HEAD_H, Style.HEAD_PAD, Style.HEAD_END = 28, 27, 12
+-- p.host.head): HEAD_H tall; a page's header starts HEAD_PAD in from its left end, on the line a
+-- list's words start on (a well's PANEL_PAD and a row's own 12; the chat's words too), its state
+-- HEAD_END in from its right end, on the rows' values' edge.
+Style.HEAD_H, Style.HEAD_PAD, Style.HEAD_END = 28, Style.PANEL_PAD + 12, 12
 -- Service indicators at the left end of every tab's header band (Style.HeadIndicators), starting
 -- at HEAD_PAD before the back chevron, title and breadcrumbs: 20 box inside HEAD_H (28) leaves
 -- CLEAR (4) top and bottom; NEW_MARK is Blizzard's own notification dot.
 Style.HEAD_IND_SIZE, Style.HEAD_IND_GAP, Style.HEAD_IND_PAD = 20, 6, 12
 Style.NEW_MARK = "communities-icon-notification"
-Style.PAGE_X, Style.PAGE_Y = 12, 10
-Style.BLEED_X = Style.PAGE_X - Style.FLOOR
-Style.BLEED_Y = Style.PAGE_Y - Style.FLOOR
--- A page is sunk wells of stone on the window's rock, the rock showing in a
--- SEAM between them, the thick vine down it (Spine). The darker side's stone
--- darker still (DEEPER), as Settings' section names are.
-Style.SEAM, Style.DEEPER = 3, 0.6
-local SHADE = 12
--- The page frame's looks, a trial (docs/looks.md, 2026-12-09; the player: "remove a level of
--- nesting"): 1 the page well as built; 2 no well, the header band's rule and slate over and under the
--- page, its panels directly inside; 3 that, the panels flat; 4 to 6 Band with the foot's depth, a lit
--- lip or a raised foot, with its rule or without; 7 Band on the old foot, the legend strip as built;
--- 8 to 10 Band, flat with header and foot at one depth, no cue at either rule or the same cue at both
--- (Window.lua). The window (Window.lua) lays its page by the number; here every page's relief (its
--- wells' shadows, rims and casts) registers as it is made and is shown by the look at once (alpha: a
--- page shows and hides its wells itself), gone in the flat looks (FLAT). A change is FRAME_LOOK on the
--- bus, for a page that lays its panels by Style.PanelReach.
-Style.FRAME_LOOKS = { "As now", "Band", "Band, flat", "Band, lit lip", "Band, raised foot", "Band, raised foot, no rule", "Band, old foot",
-	"Even", "Even, mirrored", "Even, mirrored, short" }
-local FLAT = { ["Band, flat"] = true, ["Even"] = true, ["Even, mirrored"] = true, ["Even, mirrored, short"] = true }
-local frameLook, reliefs, bleeders = 1, {}, {} -- reliefs: { texture, its alpha when shown }; bleeders: OnBleed's
-local function lookAlpha(r)
-	r[1]:SetAlpha(FLAT[Style.FRAME_LOOKS[frameLook]] and 0 or r[2])
-	return r[1]
-end
-local function relief(tex, alpha)
-	reliefs[#reliefs + 1] = { tex, alpha or 1 }
-	return lookAlpha(reliefs[#reliefs])
-end
-function Style.FrameLook() return frameLook end
-function Style.SetFrameLook(n)
-	frameLook = Style.FRAME_LOOKS[n] and n or 1
-	for _, r in ipairs(reliefs) do lookAlpha(r) end
-	local bx, by = Style.Bleed()
-	for _, fn in ipairs(bleeders) do fn(bx, by) end
-	WC.Send("FRAME_LOOK", frameLook)
-end
--- How far a page's wells reach past the page: as built BLEED_X, BLEED_Y, out to the page well's
--- floor; in the band's looks none, the page standing at its room's edges, so a panel's own padding is
--- its margin at the window's border as at a divider between panels (the player, 2026-12-09: "border
--- removals ruined every layout that relied on them for symmetry": the well's wall made up the outer
--- margins). Style.Bleed() -> bx, by; Style.OnBleed(fn): fn(bx, by) now and at every change, for what
--- a page anchors by it (Window.lua places the pages by it).
-function Style.Bleed()
-	if frameLook == 1 then return Style.BLEED_X, Style.BLEED_Y end
-	return 0, 0
-end
-function Style.OnBleed(fn)
-	bleeders[#bleeders + 1] = fn
-	fn(Style.Bleed())
-end
--- how far over a page's top its panels reach where nothing of the page stands over them: as built,
--- not at all (nil: the well's floor shows over them); in the band's looks to the page's top, its room's
--- top, the header's rule (its bleed, 0), so no strip of the page's rock is left there
-function Style.PanelReach()
-	if frameLook == 1 then return nil end
-	return select(2, Style.Bleed())
-end
--- the rock under a page's wells, out to its well's floor
+-- the rock under a page's wells
 function Style.PageRock(page)
 	local rock = page:CreateTexture(nil, "BACKGROUND", nil, -2)
 	rock:SetTexture([[Interface\FrameGeneral\UI-Background-Rock]], "REPEAT", "REPEAT")
 	rock:SetHorizTile(true)
 	rock:SetVertTile(true)
-	Style.OnBleed(function(bx, by)
-		rock:ClearAllPoints()
-		rock:SetPoint("TOPLEFT", -bx, by)
-		rock:SetPoint("BOTTOMRIGHT", bx, -by)
-	end)
+	rock:SetAllPoints()
 	return rock
 end
--- A well of stone on page, sunk by a soft shadow inside its top and left
--- edges (sunk: the sides that have one, by default both), light falling from
--- the top left, no rim. Returns its stone, for the caller to anchor, and its
--- shadows; what lies
--- on the stone under the shadow goes at sublevel 0.
---
--- Raised, it stands up out of the page instead. Nothing is painted on it: its
--- height is told by what is round it, as light from the top left would. The
--- page's lower well beside it takes its shadow over whatever lies
--- there (WC.Style.CastOn, drawn in a frame of the caller's over the lower
--- well's contents and under the vines); the window's top shadow is cut over
--- it (Window.lua, page.raised); its own stone lighter, nearer
--- the light, a faint lit line along its top and left edges. RAISED: the stone's shade;
--- the shadow a 1-wide solid line fading over 12 at half dark.
-local RAISED = { shade = 0.8, cast = 1, soft = 12, alpha = 0.5, rim = 0.08 }
--- the shadow along side of stone ("LEFT" or "TOP"): a solid band, then its edge fading
-local function paintCast(c)
-	local across = c.side == "TOP"
-	local solid, fade = c.tex[1], c.tex[2]
-	solid:SetPoint("TOPLEFT", c.stone)
-	solid:SetPoint(across and "TOPRIGHT" or "BOTTOMLEFT", c.stone)
-	solid:SetColorTexture(0, 0, 0, RAISED.alpha)
-	fade:SetPoint("TOPLEFT", solid, across and "BOTTOMLEFT" or "TOPRIGHT")
-	fade:SetPoint(across and "TOPRIGHT" or "BOTTOMLEFT", solid, across and "BOTTOMRIGHT" or "BOTTOMRIGHT")
-	fade:SetColorTexture(1, 1, 1, 1)
-	local dark, clear = CreateColor(0, 0, 0, RAISED.alpha), CreateColor(0, 0, 0, 0)
-	if across then
-		solid:SetHeight(RAISED.cast)
-		fade:SetHeight(RAISED.soft)
-		fade:SetGradient("VERTICAL", clear, dark)
-	else
-		solid:SetWidth(RAISED.cast)
-		fade:SetWidth(RAISED.soft)
-		fade:SetGradient("HORIZONTAL", dark, clear)
-	end
-end
--- a raised well's shadow along side of the lower well's stone, drawn in over
-function Style.CastOn(over, stone, side)
-	paintCast({ stone = stone, side = side, tex = { relief(over:CreateTexture(nil, "BACKGROUND")), relief(over:CreateTexture(nil, "BACKGROUND")) } })
-end
-function Style.Well(page, which, shade, raised, sunk)
+-- A well of stone on page, shade darkening it; returns its texture, for the caller to anchor
+function Style.Well(page, which, shade)
 	local t = page:CreateTexture(nil, "BACKGROUND", nil, -1)
 	Style.Stone(t, which, shade)
-	if raised then
-		t:SetVertexColor(RAISED.shade, RAISED.shade, RAISED.shade)
-		for i, edge in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "TOPLEFT", "BOTTOMLEFT" } }) do
-			local line = relief(page:CreateTexture(nil, "BACKGROUND", nil, 2))
-			line:SetBlendMode("ADD")
-			line:SetPoint(edge[1], t)
-			line:SetPoint(edge[2], t)
-			if i == 1 then line:SetHeight(1) else line:SetWidth(1) end
-			line:SetColorTexture(1, 1, 1, RAISED.rim)
-		end
-		return t
-	end
-	local shades = {}
-	for _, side in ipairs(sunk or { "Top", "Left" }) do
-		local s = page:CreateTexture(nil, "BACKGROUND", nil, 2)
-		s:SetTexture([[Interface\Common\ShadowOverlay-]] .. side)
-		relief(s, 0.7)
-		s:SetPoint("TOPLEFT", t)
-		s:SetPoint(side == "Top" and "TOPRIGHT" or "BOTTOMLEFT", t)
-		if side == "Top" then s:SetHeight(SHADE) else s:SetWidth(SHADE) end
-		shades[#shades + 1] = s
-	end
-	return t, shades
+	return t
 end
--- The thick vine down page's whole height, centred x from its left (from its
--- right when right), in a frame of owner's (which decides what it is drawn over)
-function Style.Spine(owner, page, x, right)
-	local side = right and "RIGHT" or "LEFT"
+-- The thick vine down page's whole height, centred x from its left, in a frame of owner's (which
+-- decides what it is drawn over)
+function Style.Spine(owner, page, x)
 	local spine = CreateFrame("Frame", nil, owner)
 	spine:SetWidth(16)
-	Style.OnBleed(function(_, by)
-		spine:SetPoint("TOP", page, "TOP" .. side, x, by)
-		spine:SetPoint("BOTTOM", page, "BOTTOM" .. side, x, -by)
-	end)
+	spine:SetPoint("TOP", page, "TOPLEFT", x, 0)
+	spine:SetPoint("BOTTOM", page, "BOTTOMLEFT", x, 0)
 	Style.VineLine(spine, "Thick", true, true, true)
 	return spine
 end
--- A page's rules, casts, spine and covers stand over the window's top shadow
--- (Window.lua's page lip, 20 levels over its page well), so the shadow falls
--- on the stone and the rows, never across the vines: frames, lowest first,
--- set from OVER_SHADE over the page each time it shows, as a page shown in
+-- A page's vines stand over the window's shadows at the header's rule and the foot's (Window.lua's
+-- shadows frame, 20 levels over its room), so a shadow falls on the stone and the rows, never
+-- across the vines: set from OVER_SHADE over the page each time it shows, as a page shown in
 -- another frame has its levels reset.
 Style.OVER_SHADE = 25
-function Style.OverShade(page, frames)
-	local function lift()
-		local base = page:GetFrameLevel() + Style.OVER_SHADE
-		for i, f in ipairs(frames) do f:SetFrameLevel(base + i - 1) end
-	end
-	page:HookScript("OnShow", lift)
-	lift()
-end
--- The covers over a spine's ends where it meets a raised well's top and
+
+-- The covers over a spine's ends where it meets a well's top and
 -- bottom (tools/make_cover_art.py), in a frame of owner's over the spine;
 -- returns it, for the caller to set its level. What else draws a stretch of
 -- the spine (a section's joint) stays COVER_CUT short of its ends.
@@ -601,7 +474,7 @@ function Style.SpineCovers(owner, spine)
 end
 
 -- A heading over what follows it, as the Settings page names its sections:
--- in HEAD on the raised dark stone, in the headings' face
+-- in HEAD on the dark stone, in the headings' face
 function Style.Heading(parent)
 	local h = parent:CreateFontString(nil, "OVERLAY", Style.FONT.caps)
 	h:SetTextColor(unpack(Style.HEAD))
