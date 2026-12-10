@@ -152,14 +152,15 @@ def _path(toks, i):
 
 
 def statements(source):
-    """What a preview reads of a file's top level: (literals, aliases, locals, tokens). literals:
+    """What a preview reads of a file's top level: (literals, aliases, locals, tokens, assigned: every
+    top-level `a.b = ...`'s path). literals:
     [(path names, the literal's Lua, first token, end token)] for `a.b = <literal>`; aliases: a
     top-level local's name -> the dotted path it stands for (`local S = WC.Style`, or `local Style =
     {}` with `WC.Style = Style`); locals: every top-level local's name."""
     toks = lex(source)
     toks.append(("eof", "", toks[-1][2] if toks else 1))
     depth = loops = brackets = 0
-    locals_, aliases, literals, published = set(), {}, [], []
+    locals_, aliases, literals, published, assigned = set(), {}, [], [], []
     for i, (kind, text, _) in enumerate(toks[:-1]):
         top = depth == 0 and brackets == 0
         if top and kind == "keyword" and text == "local":
@@ -179,6 +180,7 @@ def statements(source):
         elif top and kind == "name" and (i == 0 or _ends_statement(toks[i - 1])):
             p = _path(toks, i)
             if p and toks[p[1]][1] == "=":
+                assigned.append(p[0])
                 end = _literal(toks, p[1] + 1)
                 if end is not None and _starts(toks, end):
                     literals.append((p[0], " ".join(t[1] for t in toks[p[1] + 1:end]), i, end))
@@ -207,7 +209,7 @@ def statements(source):
     for name, path in published:
         if name in locals_ and name not in aliases:
             aliases[name] = path
-    return literals, aliases, locals_, toks
+    return literals, aliases, locals_, toks, assigned
 
 
 def _starts(toks, i):
@@ -234,7 +236,8 @@ def changes(base, new):
     literal Lua or None to remove)]; not shown: [(first line, last line)] in the new file of what
     changed outside them (inside a function, a local, a call...)."""
     def read(source):
-        lits, aliases, locals_, toks = statements(source)
+        lits, aliases, locals_, toks, assigned = statements(source)
+        set_by_code = {".".join(p) for p in (resolve(n, aliases, locals_) for n in assigned) if p}
         by = {}
         taken = set()
         for names, rhs, first, end in lits:
@@ -258,10 +261,12 @@ def changes(base, new):
                 rest[-1] = (rest[-1][0] + " " + t[1], t[2])
             else:
                 rest.append((t[1], t[2]))
-        return {k: v[0] for k, v in by.items() if v}, rest, {k for k, v in by.items() if v is None}
-    old, old_rest, old_twice = read(base)
-    now, now_rest, now_twice = read(new)
-    patches = [(k, now.get(k)) for k in sorted(set(old) | set(now)) if old.get(k) != now.get(k)]
+        values = {k: v[0] for k, v in by.items() if v}
+        return values, rest, {k for k, v in by.items() if v is None}, set_by_code - set(values)
+    old, old_rest, old_twice, _ = read(base)
+    now, now_rest, now_twice, now_code = read(new)
+    # a value no longer set is taken away; one now set by code is code (said below, by its line)
+    patches = [(k, now.get(k)) for k in sorted(set(old) | set(now)) if old.get(k) != now.get(k) and k not in now_code]
     not_shown = []
     if [t for t, _ in old_rest] == [t for t, _ in now_rest]:
         return patches, [(0, 0)] if old_twice != now_twice else []
@@ -358,7 +363,7 @@ def worktree_changes(installed):
                 new.append(path)
             continue
         found, outside = changes(old, now)
-        patches += [(path, ".".join(p) if isinstance(p, list) else p, lua) for p, lua in found]
+        patches += [(path, p, lua) for p, lua in found]
         for first, last in outside:
             where = "line %d" % first if first == last else "lines %d-%d" % (first, last)
             not_shown.append((path, "%s: code, a local or a value set twice: needs an install and a reload"
