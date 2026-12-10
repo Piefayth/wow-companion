@@ -134,8 +134,8 @@ fn in_addons(path: &Path) -> bool {
 pub struct Changes {
     /// Our addon folders, the ledger's (the 512 message slots among them).
     pub folders: Vec<PathBuf>,
-    /// Those addons' saved data in WTF.
-    pub saved: Vec<PathBuf>,
+    /// Each saved file in WTF and the managed folder that owns it.
+    pub saved: Vec<(PathBuf, PathBuf)>,
     /// Addons the agent installed: name, and its folders that exist.
     pub agent_addons: Vec<(String, Vec<PathBuf>)>,
     /// What starts with the user's session (the setup window's "Start with
@@ -157,15 +157,16 @@ impl Changes {
     /// `find` with the ledger, the agent's addons.json and the data folder given.
     fn find_in(addons: Option<&Path>, ledger: &str, agent: &str, data: Option<PathBuf>) -> Changes {
         let mut changes = Changes::default();
-        let mut folders: Vec<PathBuf> = roots_in(ledger).iter().flat_map(|root| owned(root).unwrap_or_default()).collect();
-        folders.sort();
-        folders.dedup();
+        for root in roots_in(ledger) {
+            let folders = owned(&root).unwrap_or_default();
+            changes.saved.extend(saved_data(&root, &folders));
+            changes.folders.extend(folders);
+        }
+        changes.folders.sort();
+        changes.folders.dedup();
         if let Some(addons) = addons {
-            changes.saved = saved_data(addons, &folders);
             changes.agent_addons = agent_addons(addons, agent);
         }
-        folders.retain(|folder| folder.is_dir());
-        changes.folders = folders;
         changes.data = data.filter(|dir| dir.is_dir());
         changes
     }
@@ -187,10 +188,12 @@ impl Changes {
             }
         };
         for folder in &self.folders {
-            if folder.join(OWNER).is_file() { gone(folder, fs::remove_dir_all(folder)); }
-        }
-        for file in &self.saved {
-            gone(file, fs::remove_file(file));
+            if folder.join(OWNER).is_file() {
+                for (file, _) in self.saved.iter().filter(|(_, owner)| owner == folder) {
+                    gone(file, fs::remove_file(file));
+                }
+                gone(folder, fs::remove_dir_all(folder));
+            }
         }
         if agent_addons {
             for folder in self.agent_addons.iter().flat_map(|(_, folders)| folders) {
@@ -210,7 +213,7 @@ impl Changes {
 /// The saved data of the addons in `folders` (`<folder>.lua`, and the game's
 /// `.bak` copies) in every SavedVariables folder of the install: per account,
 /// and per character.
-fn saved_data(addons: &Path, folders: &[PathBuf]) -> Vec<PathBuf> {
+fn saved_data(addons: &Path, folders: &[PathBuf]) -> Vec<(PathBuf, PathBuf)> {
     let Some(accounts) = addons.parent().and_then(Path::parent).map(|root| root.join("WTF").join("Account")) else {
         return Vec::new();
     };
@@ -223,14 +226,14 @@ fn saved_data(addons: &Path, folders: &[PathBuf]) -> Vec<PathBuf> {
             }
         }
     }
-    let names: Vec<String> = folders.iter().filter_map(|folder| folder.file_name()).map(|name| name.to_string_lossy().into_owned()).collect();
+    let ours: std::collections::HashSet<_> = folders.iter().collect();
     let mut files = Vec::new();
     for place in places {
         for file in fs::read_dir(&place).into_iter().flatten().flatten() {
             let name = file.file_name().to_string_lossy().to_string();
             let addon = name.strip_suffix(".lua.bak").or_else(|| name.strip_suffix(".lua"));
-            if addon.is_some_and(|addon| names.iter().any(|ours| ours == addon)) {
-                files.push(file.path());
+            if let Some(owner) = addon.map(|name| addons.join(name)).filter(|path| ours.contains(path)) {
+                files.push((file.path(), owner));
             }
         }
     }
@@ -308,12 +311,23 @@ mod tests {
         let install = Install::open_in(&addons, &root).unwrap();
         let kept = install.claim("WowCompanion").unwrap();
         let retired = install.claim("WowCompanion_Wheel").unwrap();
+        let save = root.join("WTF/Account/Test/SavedVariables/WowCompanion_Wheel.lua");
+        fs::create_dir_all(save.parent().unwrap()).unwrap();
+        fs::write(&save, "WheelDB = {}").unwrap();
+        let preview = Changes::find_in(Some(&addons), &fs::read_to_string(root.join("changes.txt")).unwrap(), "", None);
         install.retire(std::slice::from_ref(&kept)).unwrap();
         assert!(!retired.exists());
         fs::create_dir(&retired).unwrap();
         install.retire(&[kept]).unwrap();
         assert!(retired.is_dir() && addons.join("Polestar").is_dir());
+        // An interrupted staging operation is reconciled by the next owner of the lock.
+        let unfinished = install.stage().unwrap();
+        fs::create_dir(&unfinished).unwrap();
         drop(install);
+        drop(Install::open_in(&addons, &root).unwrap());
+        assert!(!unfinished.exists());
+        assert!(preview.remove(false).is_empty());
+        assert!(retired.is_dir() && save.is_file());
         fs::remove_dir_all(&root).unwrap();
     }
 
