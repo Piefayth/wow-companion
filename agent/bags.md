@@ -26,7 +26,7 @@ the bag window showing them as sections is an integration.
   it replaces into the other bags, equips the new one, and puts the old one where it
   was; it says when there is not room. `what` a name or item ID (nil: the biggest
   spare), `into` bag slot 1-4 (nil: an empty slot, else the smallest), `dry` true only
-  says what it would do. Offer it as a `press` (`/run WCSwapBag('Name')`); out of combat.
+  says what it would do. Give it as a panel action (`/run WCSwapBag('Name')`); out of combat.
 - Putting an item in a section on their word: `WC.BagsEval.Mark(itemID, 'sell')` (any
   section key; nil clears), kept in WowCompanionBagsDB.marks across reloads.
 - Destroying: never from your code (refused).

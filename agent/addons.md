@@ -20,6 +20,6 @@ player/integrations-notes.md, which says how this player's copy differs from the
 its integrations/ file describes. A repository can hold several addons; switch off the
 ones they did not ask for with C_AddOns.DisableAddOn(name) in a `lua` step.
 
-New addon folders need a full game restart: ask first, then offer a `press` step with
+New addon folders need a full game restart: ask first, then give a panel action with
 macro /quit (quitting from addon code is protected, and killing Wow.exe skips the save),
 never in combat, never killing it. They launch it again themselves.

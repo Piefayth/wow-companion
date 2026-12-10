@@ -45,8 +45,8 @@ pub(crate) fn stop_looking() {
 }
 
 /// The other half of looking. The agent ran something and asked to see what it
-/// did; the only way results reach disk is a reload, which the player was offered
-/// as a button. When the save lands, the agent is handed the refreshed context to
+/// did; the only way results reach disk is a reload, the player's press of the
+/// panel's Reload UI. When the save lands, the agent is handed the refreshed context to
 /// carry on with, a request of the main conversation like any typed one (`begin`),
 /// so one press is all the player does.
 pub(crate) fn watch_for_looks(begin: impl Fn(&str, crate::jobs::Sender, String)) {
@@ -461,7 +461,7 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
     }
     // One message, not two: the reply and the action it describes arrive together,
     // so there is no second bell and no two-second gap between reading the answer
-    // and being offered the button. This one carries no `pending`, which stops the
+    // and seeing what it did. This one carries no `pending`, which stops the
     // spinner.
     // asked to start over: the game empties the chat first, so this answer is
     // the new conversation's first line

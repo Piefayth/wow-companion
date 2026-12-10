@@ -381,12 +381,6 @@ mod tests {
     }
 
     #[test]
-    fn two_buttons_in_one_answer_are_refused() {
-        let two = r#"{"type":"result","subtype":"success","structured_output":{"say":"x","steps":[{"kind":"reload"},{"kind":"reload"}]}}"#;
-        assert!(read_fixture(&[INIT, two], false).0.is_err());
-    }
-
-    #[test]
     fn latest_sentence_is_the_last_whole_one() {
         assert_eq!(latest_sentence("Checking the salmon by auction"), None);
         let text = "Two things turned up: someone bought raw salmon overnight. I'm checking both by auction ID now. Then the Bat";

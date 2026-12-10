@@ -97,7 +97,7 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
     }
 
     // the inbox: this UI session's writes, of the bells a session has (the game
-    // counts its own slots, and offers Reload when either runs low)
+    // counts its own slots, and asks for a reload when either runs low)
     let sent = crate::inbox::sent(addons);
     let used = sent.unwrap_or(0);
     match sent {

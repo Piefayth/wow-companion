@@ -60,7 +60,7 @@ reloads; the Errands tab's menu has the same switch.
 `.List()`; the export's `== errands ==` lists them (a buy, post or cancel with how far
 along it is, `[done: cancelled 1/3]`).
 
-**A plan the player walks through is errands, not a string of offers**: each step one
+**A plan the player walks through is errands, not a string of panel actions**: each step one
 errand with `plan='<name>'`, `step=n` (`after='<plan>'` when it waits on another plan:
 plans list in that order, never alphabetical or by when made), and, where the step is a
 press, `press={label=, macro=}`. The Errands tab shows the plan as a route, its stops in
