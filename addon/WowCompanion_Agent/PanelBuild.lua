@@ -172,7 +172,7 @@ local function addressDoor(addr, label, detail, keyPrefix)
 				atlas, icon = true, "poi-town"
 			elseif parsed.sub == "quest" and num then
 				local lv = WC.LiveValue.Read({ kind = "quest", id = num, label = name })
-				name, right, atlas, icon = lv.label, lv.value, true, "questnormal"
+				name, right, atlas, icon = lv.label, lv.value, true, lv.mark or S.QUEST.offered
 				local info = comp and comp.thing and comp.thing("quest", num)
 				spot = info and info.spots and info.spots[1]
 			elseif parsed.sub == "recipe" and num then
@@ -689,7 +689,7 @@ local function addPlan(out, sec)
 	local comp = cap("compendium")
 	local stops, mapID = {}, nil
 	for i, st in ipairs(steps) do
-		local done, statusWords, tone, countText = false, nil, "normal", nil
+		local done, statusWords, tone, countText, mark = false, nil, "normal", nil, nil
 		local name = st.label
 		local targetAddr = st.to
 		local p = targetAddr and WC.Pages and WC.Pages.Parse and WC.Pages.Parse(targetAddr)
@@ -698,7 +698,7 @@ local function addPlan(out, sec)
 		if p and p.domain == "compendium" and p.kind == "thing" and p.sub == "quest" and tonumber(p.arg) then
 			local qid = tonumber(p.arg)
 			local lv = WC.LiveValue.Read({ kind = "quest", id = qid, label = name })
-			name, done, statusWords, tone = lv.label, lv.done == true, lv.value, lv.tone or "normal"
+			name, done, statusWords, tone, mark = lv.label, lv.done == true, lv.value, lv.tone or "normal", lv.mark
 			local qinfo = comp and comp.thing and comp.thing("quest", qid)
 			if not spot and qinfo and qinfo.spots and qinfo.spots[1] then spot = qinfo.spots[1] end
 		elseif p and p.domain == "compendium" and p.kind == "thing" and p.sub == "item" and tonumber(p.arg) then
@@ -732,8 +732,9 @@ local function addPlan(out, sec)
 			kind = st.macro and "command" or (targetAddr and "door" or "thing"),
 			key = "planstep:" .. i,
 			name = name, detail = st.note,
-			icon = done and "common-icon-checkmark" or "talents-node-circle-gray", atlas = true, iconSize = 14,
-			tint = done and S.BRONZE_LIT or { S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.6 },
+			-- a quest's step its quest's mark, as the Compendium draws it; another step the errands' ring
+			icon = mark or (done and "common-icon-checkmark" or "talents-node-circle-gray"), atlas = true, iconSize = 14,
+			tint = not mark and (done and S.BRONZE_LIT or { S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.6 }) or nil,
 			state = { words = statusWords or (done and "Done" or st.note or ""), tone = tone, count = countText, away = yd and S.Yards(math.floor(yd + 0.5)) or "" },
 			to = not st.macro and targetAddr or nil,
 			spot = spot, mapMarkKey = spot and ("planstep:" .. i) or nil,
@@ -845,15 +846,28 @@ local FACT = {
 		return words, d > 0 and "good" or d < 0 and "bad" or nil
 	end,
 }
--- facts: things as doors with their icons (a run under the section's heading), typed values as lines
+-- facts: things as doors with their icons (a run under the section's heading), typed values as lines;
+-- values of things (a value's `of`, an address) a table of those things, a row each with its door's
+-- name and icon, a column each label, as a compare's (ui-style 13: which boss's kills is never a guess)
 local function addFacts(out, sec)
 	local heading = (sec.label or "FACTS"):upper()
 	local said, doors = false, #out.items
+	local subjects, labels, cells = {}, {}, {}
 	for i, r in ipairs(sec.rows or {}) do
 		if r.kind == "thing" then
 			local row = addressDoor(r.to, nil, nil, "fact:" .. i .. ":")
 			if #out.items == doors then row.label = heading end
 			out.items[#out.items + 1] = row
+		elseif r.of then
+			if not cells[r.of] then
+				cells[r.of] = {}
+				subjects[#subjects + 1] = r.of
+			end
+			if not labels[r.label] then
+				labels[r.label] = #labels + 1
+				labels[#labels + 1] = r.label
+			end
+			cells[r.of][r.label] = { FACT[r.kind](r) }
 		else
 			if not said and sec.label then out.lines[#out.lines + 1] = { kind = "head", text = heading } end
 			said = true
@@ -862,11 +876,43 @@ local function addFacts(out, sec)
 		end
 	end
 	normalizeRunIcons(out.items, doors + 1)
+	if #subjects == 0 then return end
+	local cols = {}
+	for j, label in ipairs(labels) do cols[j] = { title = label } end
+	local tbl = { cols = cols, striped = true }
+	tbl[1] = { kind = "head", text = heading, cols = true }
+	for k, addr in ipairs(subjects) do
+		local door = addressDoor(addr, nil, nil, "factof:" .. k .. ":")
+		local row = { text = door.name, icon = door.icon, atlas = door.atlas, cells = {} }
+		for j, label in ipairs(labels) do
+			local c = cells[addr][label]
+			row.cells[j] = c and c[1] or "—"
+		end
+		tbl[#tbl + 1] = row
+	end
+	normalizeRunIcons(tbl, 2)
+	out.tableLines = out.tableLines or {}
+	out.tableLines[#out.tableLines + 1] = tbl
 end
 
 -- The reload the player is asked for, a protected press (ReloadUI): an actions button as an agent
 -- would write it, at the top of the panel's root while opts.reload
 local RELOAD = { buttons = { { label = "Reload UI", macro = "/reload" } } }
+
+-- What a section added, in the answer's order (out.flow, Panel's layContent): its lines, its tables,
+-- then its rows, each a part { lines = list } or { items = first, last } of out's
+local function flowOf(out, fn)
+	local l0, t0, i0 = #out.lines, #(out.tableLines or {}), #out.items
+	fn()
+	local flow = out.flow
+	if #out.lines > l0 then
+		local lines = {}
+		for k = l0 + 1, #out.lines do lines[#lines + 1] = out.lines[k] end
+		flow[#flow + 1] = { lines = lines }
+	end
+	for k = t0 + 1, #(out.tableLines or {}) do flow[#flow + 1] = { lines = out.tableLines[k] } end
+	if #out.items > i0 then flow[#flow + 1] = { items = { i0 + 1, #out.items } } end
+end
 
 function PB.Build(spec, viewKey, opts)
 	opts = opts or {}
@@ -874,13 +920,14 @@ function PB.Build(spec, viewKey, opts)
 		title = spec and spec.title or nil,
 		lines = {},
 		items = {},
+		flow = {},
 		hasLive = false,
 	}
-	if opts.reload then addActions(out, RELOAD) end
+	if opts.reload then flowOf(out, function() addActions(out, RELOAD) end) end
 	if not spec then return out end
 
 	if spec.to and (not spec.views or #spec.views == 0) and (not spec.sections or #spec.sections == 0) then
-		addPage(out, spec, true, viewKey)
+		flowOf(out, function() addPage(out, spec, true, viewKey) end)
 	else
 		local sections = spec.sections or {}
 		if spec.views and #spec.views > 0 then
@@ -893,7 +940,7 @@ function PB.Build(spec, viewKey, opts)
 			out.viewKey = vi
 			local v = spec.views[vi]
 			if v.to then
-				addPage(out, v, true, nil)
+				flowOf(out, function() addPage(out, v, true, nil) end)
 				sections = v.sections or {}
 			else
 				sections = v.sections or {}
@@ -903,16 +950,18 @@ function PB.Build(spec, viewKey, opts)
 		for i, sec in ipairs(sections) do
 			local first, previousMap = #out.items + 1, out.map
 			local ty = sec.kind
-			if ty == "page" then addPage(out, sec, i == 1, nil)
-			elseif ty == "map" then addMap(out, sec)
-			elseif ty == "chart" then addChart(out, sec)
-			elseif ty == "list" then addList(out, sec)
-			elseif ty == "compare" then addCompare(out, sec)
-			elseif ty == "plan" then addPlan(out, sec)
-			elseif ty == "inventory" then addInventory(out, sec)
-			elseif ty == "live" then addLive(out, sec)
-			elseif ty == "actions" then addActions(out, sec, opts.openInTab)
-			elseif ty == "facts" then addFacts(out, sec) end
+			flowOf(out, function()
+				if ty == "page" then addPage(out, sec, i == 1, nil)
+				elseif ty == "map" then addMap(out, sec)
+				elseif ty == "chart" then addChart(out, sec)
+				elseif ty == "list" then addList(out, sec)
+				elseif ty == "compare" then addCompare(out, sec)
+				elseif ty == "plan" then addPlan(out, sec)
+				elseif ty == "inventory" then addInventory(out, sec)
+				elseif ty == "live" then addLive(out, sec)
+				elseif ty == "actions" then addActions(out, sec, opts.openInTab)
+				elseif ty == "facts" then addFacts(out, sec) end
+			end)
 			local prefix = i .. "/"
 			for j = first, #out.items do
 				local row = shallow(out.items[j])

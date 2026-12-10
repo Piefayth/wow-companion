@@ -805,7 +805,7 @@ if WC.Pages and WC.Pages.Register then
 				local marks = {}
 				for i, sp in ipairs(q.spots) do
 					if sp.map == first.map then
-						marks[#marks + 1] = { x = sp.x, y = sp.y, atlas = sp.role == "Ends" and "questturnin" or "questnormal",
+						marks[#marks + 1] = { x = sp.x, y = sp.y, atlas = sp.role == "Ends" and WC.Style.QUEST.ready or WC.Style.QUEST.offered,
 							lit = i == 1, label = sp.name, key = "qspot:" .. i }
 					end
 				end

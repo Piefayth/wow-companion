@@ -471,9 +471,27 @@ local function buildCurrent()
 	return built
 end
 
+-- the list a built page lays: its rows, and where it says its parts' order (built.flow: PanelBuild's,
+-- the answer's sections in order) a room among them for each part of lines or a table (Style.List's
+-- room), so they stand where the answer put them; made once a build
+local function rowsOf(built)
+	if not (built.flow and #built.flow > 0) then return built.items or {} end
+	if built.laid then return built.laid end
+	local laid = {}
+	for _, part in ipairs(built.flow) do
+		if part.lines then
+			laid[#laid + 1] = { room = 0, block = part.lines }
+		else
+			for k = part.items[1], part.items[2] do laid[#laid + 1] = built.items[k] end
+		end
+	end
+	built.laid = laid
+	return laid
+end
+
 function P.Chosen()
 	if not (K.built and K.chosen and K.list) then return nil end
-	local items = K.built.items or {}
+	local items = rowsOf(K.built)
 	local i = K.list:Find(items, K.chosen)
 	return i and items[i] or nil
 end
@@ -489,7 +507,7 @@ end
 -- row's key (a mark picked lights the thing's first row: its identity is its key)
 local function syncMapSelection(built)
 	if not (built and built.map) then return end
-	local lit, items = activeLit(), built.items or {}
+	local lit, items = activeLit(), rowsOf(built)
 	local at = lit ~= nil and K.list and K.list:Find(items, lit)
 	local key = at and items[at].key
 	if not key then return end
@@ -737,7 +755,7 @@ draw = function()
 	K.built = built
 	if not built then return end
 
-	local items = built.items or {}
+	local items = rowsOf(built)
 	local mouse = WC.Mouse()
 	local chosenAt
 	if mouse then
@@ -909,24 +927,38 @@ draw = function()
 			ui.tipBlock:Hide()
 		end
 
-		if built.lines and #built.lines > 0 then
+		-- a page in the answer's order (built.flow) has its lines and tables in rooms among its rows;
+		-- another (a Compendium page's) its lines, then its tables, then its rows
+		local flowed = built.flow and #built.flow > 0
+		if not flowed and built.lines and #built.lines > 0 then
 			cy = ui.lines:Lay(built.lines, w, cy) - 6
 		else
 			ui.lines:Hide()
 		end
 
-		local tables = built.tableLines or {}
+		local tables = not flowed and built.tableLines or {}
 		ui.tables = ui.tables or { ui.tableLines }
 		for i, rows in ipairs(tables) do
 			ui.tables[i] = ui.tables[i] or WC.Lines(ui.content)
 			cy = ui.tables[i]:Lay(rows, w, cy) - 6
 		end
-		for i = #tables + 1, #ui.tables do ui.tables[i]:Hide() end
+		-- each room's lines measured at this width, then laid where the list put the room
+		local rooms = {}
+		for i, it in ipairs(items) do
+			if it.block then
+				local n = #rooms + 1
+				ui.tables[n] = ui.tables[n] or WC.Lines(ui.content)
+				it.room = 6 - ui.tables[n]:Lay(it.block, w, 0)
+				rooms[n] = i
+			end
+		end
+		for i = math.max(#tables, #rooms) + 1, #ui.tables do ui.tables[i]:Hide() end
 
 		if #items > 0 then
 			ui.list:Lay(items, cy, 0, nil, false, fillRow, chevrons)
 			ui.list:Through()
 			cy = ui.list.y
+			for n, i in ipairs(rooms) do ui.tables[n]:Lay(items[i].block, w, ui.list.tops[i].y) end
 		else
 			ui.list:Lay({}, cy, 0, nil, false, fillRow, false)
 		end
@@ -1093,7 +1125,7 @@ end
 -- Controller Pad contract (WindowKeys.lua) -----------------------------------
 local function moveCursor(dy)
 	if not K.built or dy == 0 then return end
-	local items = K.built.items or {}
+	local items = rowsOf(K.built)
 	local stops = 0
 	for _, it in ipairs(items) do if not noStop(it) then stops = stops + 1 end end
 	if stops == 0 then

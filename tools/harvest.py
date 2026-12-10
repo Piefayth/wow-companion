@@ -1,6 +1,7 @@
 """What Harvest's journal says: this player's rates, the stage-0 measurements, the path.
 
     python -I tools/guard.py tools/harvest.py            everything below
+    (an [id] may be several IDs, each answered on one read of the journal: never a loop of calls)
     python -I tools/guard.py tools/harvest.py rates [npc id]
                                           per source, each rate with its 95% Wilson interval
     python -I tools/guard.py tools/harvest.py measure    the measurements built into the collector
@@ -26,7 +27,7 @@
                                           crossed, in yards from where its dialog opened, and how they spread
     python -I tools/guard.py tools/harvest.py recipes [character]  the recipes each character knows per
                                           profession, its rank, and when each cooldown is ready
-    python -I tools/guard.py tools/harvest.py quest <id or title> [--blizzard]  cache links, observed order and dated personal state
+    python -I tools/guard.py tools/harvest.py quest <ids or title> [--blizzard]  cache links, observed order and dated personal state
     python -I tools/guard.py tools/harvest.py quests [character]   each character's completed quests and when,
                                           its level-ups, and its quest log as last read
     python -I tools/guard.py tools/harvest.py reps [character]     each character's reputation standings, and
@@ -1236,7 +1237,10 @@ def main():
         args = [word for word in sys.argv[2:] if word != "--blizzard"]
         if not args:
             sys.exit("quest <id or title> [--blizzard]")
-        quest_lookup(" ".join(args), read(), "--blizzard" in sys.argv[2:])
+        # several IDs are looked up on one read of the journal
+        recs = read()
+        for query in (args if all(a.isdecimal() for a in args) else [" ".join(args)]):
+            quest_lookup(query, recs, "--blizzard" in sys.argv[2:])
         return
     db, chunks = journal()
     if db is None:
@@ -1250,12 +1254,14 @@ def main():
     if what in by_character:
         by_character[what](recs, " ".join(sys.argv[2:]) or None)
         return
-    only = int(sys.argv[2]) if len(sys.argv) > 2 else None
+    # each ID given (several on one read of the journal), else all
+    ids = [int(a) for a in sys.argv[2:]] or [None]
     readers = {"vendors": print_vendors, "stock": print_stock, "trainers": print_trainers, "handins": print_handins, "vignettes": print_vignettes,
                "questgivers": print_questgivers, "offers": print_offers, "taxis": print_taxis, "pois": print_pois, "respawns": print_respawns,
                "edges": print_edges}
     if what in readers:
-        readers[what](recs, only)
+        for only in ids:
+            readers[what](recs, only)
         return
     sessions = [r for r in recs if r["kind"] == "session"]
     print("install %s, schema %s: %d chunks kept (%d KB), %d records, recording %s" % (
@@ -1265,7 +1271,8 @@ def main():
         print("builds %s; %d kills" % (", ".join(sorted({str(s.get("build")) for s in sessions if s.get("build")})), sum(r["kind"] == "kill" for r in recs)))
     if what in ("all", "rates"):
         print("\n-- rates")
-        print_rates(recs, only)
+        for only in ids:
+            print_rates(recs, only)
     if what in ("all", "measure"):
         print("\n-- measurements")
         print_measure(recs)

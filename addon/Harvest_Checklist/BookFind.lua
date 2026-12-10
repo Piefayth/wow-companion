@@ -9,9 +9,8 @@ local bs = {}
 C.BookState = bs
 
 local ART = {
-	-- a quest's marks, the game's own atlases, as every kind's mark is (never an icon file: one
-	-- treatment for marks, Style.IconKind): to take, to hand in, under way, done
-	quest = "QuestNormal", ready = "QuestTurnin", log = "Quest-In-Progress-Icon-yellow", done = "common-icon-checkmark",
+	-- a quest's marks (Style.QUEST): to take, to hand in, under way, done
+	quest = S.QUEST.offered, ready = S.QUEST.ready, log = S.QUEST.log, done = S.QUEST.done,
 	mark = "communities-icon-notification", -- the game's own unread dot (the Communities list's): a visit would read more
 }
 

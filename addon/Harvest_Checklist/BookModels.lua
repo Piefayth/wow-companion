@@ -22,7 +22,7 @@ local NO_ICON, COIN_ICON = 134400, 133784
 -- a trainer's kind (Book's fact trainerType: C_Trainer.GetTrainerType, Enum.TrainerType)
 local TRAINER = bs.TRAINER
 
-local ATLAS = { vendor = "crosshair_buy_32", trainer = "crosshair_trainer_32", giver = "questnormal",
+local ATLAS = { vendor = "crosshair_buy_32", trainer = "crosshair_trainer_32", giver = S.QUEST.offered,
 	service = "chatballon", creature = "vignettekill", object = "vignetteloot" }
 local NODES = { [182] = "professions_tracking_herb", [186] = "professions_tracking_ore" }
 local NODE_WORDS, CLASS = bs.NODE_WORDS, bs.CLASS
