@@ -71,7 +71,7 @@ Detour's own, taken with its corridor (Walk.lua's `T.Steer`), no choice of ours 
 radius 0.3056 yd = 9.17 yd (`pathOptimizationRange`, as RecastDemo's `Tool_Crowd.cpp` sets it and `DetourCrowd.h`
 advises, "radius * 30"); `moveAlongSurface`'s 64-node pool and `MAX_STACK` 48; `optimizePathTopology`'s `MAX_ITER` 32 and
 the rays' `MAX_RES` 32; `findCorners`' `MIN_TARGET_DIST` 0.01; the search's `H_SCALE` 0.999. Ours: `optimizePathTopology`
-runs whenever the corridor's start moves onto a polygon off the plan's, not on the crowd's 0.5 s timer (Detour: "Simply
+runs whenever a move takes the player onto a polygon off the corridor, not on the crowd's 0.5 s timer (Detour: "Simply
 adjust the frequency of the call to match the needs to the agent"; a player is never steered by the corridor, and on the
 timer the needle pointed back through the portal just crossed for up to half a second at each cut corner).
 
@@ -202,7 +202,7 @@ slice, measured 2026-12-10); the number of part folders is what `pack.py` prints
   `dtMergeCorridorStartMoved`), so cutting a corner or drifting off the plan's own polygons keeps it attached with no
   plan; kept straight by `optimizePathVisibility` (a ray toward the second corner, `pathOptimizationRange` long, merged
   by `dtMergeCorridorStartShortcut`) every frame and `optimizePathTopology` (a 32-expansion search toward the goal, the
-  front cut to the furthest corridor polygon it touched) whenever the start moves onto a polygon off the plan's; over a
+  front cut to the furthest corridor polygon it touched) whenever a move takes the player onto a polygon off the corridor; over a
   drop by its landing (`moveOverOffmeshConnection`). The needle turns to the first corner of the funnel from the player
   through the corridor (`findCorners`); the map's line runs from the player through those corners and on along the
   path. The itinerary is planned again only when the corridor cannot be followed to the player (Detour's guidance:

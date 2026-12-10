@@ -1410,8 +1410,9 @@ def jump_first():
 
 
 def recovery_and_paint():
-    """Verify PLAYER_ENTERING_WORLD clears loading, moving 'no way' retries without stopping,
-    aborted paint() retries on stationary frames, steering gaps detach line.from, and Errands/Route finish() skips dead errands."""
+    """Verify PLAYER_ENTERING_WORLD clears loading, moving 'no way' retries without stopping, the line while the corridor
+    is not followed starts at the held needle's point, a new way's line is drawn in the frame it steers, and Errands/Route
+    finish() skips dead errands."""
     lua = luagame.runtime()
     game(lua)
     lua.execute(open(ARROW, encoding="utf8").read())
@@ -1453,28 +1454,28 @@ def recovery_and_paint():
         p.north = 2
         for i = 1, 4 do tick(0.5) end
         assert(plans == 2 and a.way and a.way.hx == 50, "moving 'no way' did not recover without stopping")
-        -- 2. Steering gap detaches line.from; re-acquiring restores line.from
+        -- 2. The corridor not followed to here: the needle held at its last point while the way is planned again, the
+        -- line from that point on, not from the player; followed again, from the player through the needle's point
         assert(a.way.line and a.way.line.from == true)
         p.west = 5 -- step off the corridor so target() returns nil
         ARROW_FRAME:OnUpdate(1/60)
-        assert(a.way.line.from == true, "a one-frame steering gap detached the map line (flicker)")
-        ARROW_FRAME:OnUpdate(0.2); ARROW_FRAME:OnUpdate(0.2)
-        assert(a.way.line.from == false, "steering gap left player-origin map line attached")
+        assert(a.way.line.from == false and select(26, unpack(select(5, WC.Arrow.Observation()))) == "held",
+            "the corridor not followed: the line still from the player, or the needle not held")
         p.west = 0
         tick()
-        assert(a.way.line.from == true, "re-acquiring target did not re-attach player-origin map line")
-        -- 3. Aborted paint() clears way.mapK so stationary frames retry and paint
-        local beforeRoutes = #ROUTES
-        -- (no later legs built: the paint is the background job's, not the synchronous redraw)
-        a.way.drawn, a.way.mapK, a.way.later = nil, nil, nil
-        -- Queue paint while target is valid, then transiently break target before paint runs
+        local line = ROUTES[#ROUTES].lines[1]
+        assert(line.from == true and line.pts[1].x == a.way.hx, "followed again: the line not from the player through the needle's point")
+        -- 3. A new way: its line drawn in the frame its needle steers, before the job joining the legs after it has run;
+        -- then joined
+        local fresh = { c = 1, walks = 1, k = 1, path = { { x = 2, y = 0 }, goal }, rest = { 48, 0 }, water = { 0, 0 },
+            walk = { path = { { x = 2, y = 0 }, goal } }, legs = { { kind = "walk", to = goal, path = { { x = 2, y = 0 }, goal } } } }
+        a.way = fresh
         ARROW_FRAME:OnUpdate(1/60)
-        p.west = 5
-        RunJobs() -- paint aborts at target() check and clears way.mapK
-        assert(a.way.mapK == nil and #ROUTES == beforeRoutes)
-        p.west = 0 -- stationary on route again
-        tick()
-        assert(#ROUTES > beforeRoutes and a.way.drawn == a.way.k, "aborted paint() stayed wedged on stationary frames")
+        local drawn, n = ROUTES[#ROUTES].lines, #ROUTES
+        assert(drawn and drawn[1] == fresh.line and drawn[1].from == true and drawn[1].pts[1].x == goal.x and not fresh.later,
+            "a new way's line not drawn in the frame its needle steered")
+        RunJobs()
+        assert(fresh.later and #ROUTES > n and ROUTES[#ROUTES].lines[1] == fresh.line, "the legs after the walk never joined")
         -- 4. PLAYER_LEAVING_WORLD -> PLAYER_ENTERING_WORLD without LOADING_SCREEN_DISABLED clears loading
         local pBefore = plans
         ARROW_FRAME:OnEvent("PLAYER_LEAVING_WORLD")

@@ -2844,13 +2844,15 @@ end
 --     or drifting off the plan's polygons keeps it from the player, no plan. When the move finds no way there and the
 --     player stands on, or near, the landing of the corridor's next drop, the corridor goes on from that landing
 --     (moveOverOffmeshConnection); else it cannot be followed: a fall elsewhere, another floor, a teleport;
---   optimizePathTopology, whenever the move took the corridor's start onto a polygon off the plan's: a search of ITER
+--   optimizePathTopology, whenever the move took the player onto a polygon off the corridor: a search of ITER
 --     expansions from the player's polygon toward the goal, the corridor's front cut to the furthest of its polygons the
 --     search touched (finalizeSlicedFindPathPartial, dtMergeCorridorStartShortcut). (Detour's crowd runs it every
 --     OPT_TIME_THR 0.5 s, one agent an update; its own words: "The more inaccurate the agent movement, the more
 --     beneficial this function becomes. Simply adjust the frequency of the call to match the needs to the agent." A
 --     player is not steered by the corridor at all: on the timer the needle pointed back through the portal just crossed
---     for up to half a second each time a cut corner took them off the plan's polygons, tools/arrow_follow.py --cut);
+--     for up to half a second each time a cut corner took them off the plan's polygons, tools/arrow_follow.py --cut. Run
+--     at every polygon the player entered, its search by the portals' middles bent corridors the visibility ray had made
+--     straight, and the needle went to corners beside a player riding the straight line, Durotar's coast);
 --   findCorners: the funnel from the player through the front's portals and then the stretch's (findStraightPath), to
 --     the first corner that is a point of the path (the rest of the stretch is the path's own: a fastest way's suffix
 --     from one of its corners is the fastest from there) or the stretch's end; corners at the player pruned;
@@ -2893,13 +2895,14 @@ local function rejoin(C, fp, front)
 	C.front, C.pre = front, nil
 end
 -- dtMergeCorridorStartMoved: the polygons moved through, the player's first, in place of the path up to the furthest
--- of them in it
+-- of them in it -> true when the player's polygon is none of the path's (the move left the corridor)
 local function mergeMoved(C, v, n)
 	local fp, fv = furthest(C, v, n)
 	if not fp or fp == 1 and fv == n then return end
 	local front = {}
 	for k = n, fv + 1, -1 do front[#front + 1] = v[k] end
 	rejoin(C, fp, front)
+	return fv < n
 end
 -- dtMergeCorridorStartShortcut: v (from the corridor's first polygon) in place of the path up to the furthest of
 -- them in it
@@ -3049,23 +3052,21 @@ function T.Steer(walk, at, x, y)
 	-- movePosition; over the corridor's next drop (moveOverOffmeshConnection) when the player stands on its landing's
 	-- polygon, or the move finds no way to them but one from that landing does
 	local key = at.a * 65536 + at.p
-	local start = C.front[1] or cells[C.ci][1]
 	local c
 	for _, l in ipairs(C.landings) do if l > C.ci then c = l break end end
 	if c and cells[c][1] == key then
 		C.front, C.ci, C.pre = {}, c, nil
 	else
-		local n = moveAlong(C.inst, start, C.x, C.y, x, y, key)
+		local n = moveAlong(C.inst, C.front[1] or cells[C.ci][1], C.x, C.y, x, y, key)
 		if not n and c then
 			local it = C.items[cells[c][2]]
 			n = moveAlong(C.inst, cells[c][1], it[2], it[3], x, y, key)
 			if n then C.front, C.ci, C.pre = {}, c, nil end
 		end
 		if not n then return nil end
-		mergeMoved(C, VIS, n)
+		if mergeMoved(C, VIS, n) then topology(C, x, y) end
 	end
 	C.x, C.y = x, y
-	if C.front[1] and C.front[1] ~= start then topology(C, x, y) end
 	local fx, fy, j, k, pk, i0 = corners(C, x, y)
 	if not fx then return nil end
 	-- optimizePathVisibility, toward the second corner (Detour's corners go on past the stretch's end: the path's)
