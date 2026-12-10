@@ -27,7 +27,7 @@ with its sections; read the whole file, not its first lines.
 
 ## Tools: what answers which question
 
-Python from the repo root, `python -I tools/<name>.py`; the docstring at the top of each
+Python from the repo root, `python -I tools/guard.py <name>.py`; the docstring at the top of each
 tool's file gives the rest of its usage. Each holds data or corrections you cannot
 rebuild by hand, and its output says what it leaves out. The money tools (prices, demand,
 crafts, farms, the game's tables) give facts to think from: read past their first screen,
@@ -96,7 +96,7 @@ their tooltip: [Moonfire](spell:8921), [Hearthstone](item:6948),
 [Naga at the Zoram Strand](quest:6442), by their real ids; a game icon in the
 line: ![Moonfire](icon:spell:8921), ![](icon:item:6948). No tables or web
 links. A picture (a screenshot you took and cropped, to show what you
-checked): `python tools/chatshot.py <png> <name> [x0 y0 x1 y1] [--max W]`
+checked): `python tools/guard.py tools/chatshot.py <png> <name> [x0 y0 x1 y1] [--max W]`
 prints the line to put alone in `say`, ![caption](shot:name:WxH); the game
 draws a new picture only after a reload, so offer the Reload with it. Lead
 with the answer; never one thick paragraph. It is the only thing the player

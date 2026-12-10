@@ -1,7 +1,7 @@
 """The taint audit (addon/WowCompanion_Agent/TaintAudit.lua), run live through the strip:
 every place Blizzard's Lua state holds a value an addon wrote, grouped by addon.
 
-    python -I tools/taint_audit.py [--read] [--grep word] [--out file]
+    python -I tools/guard.py tools/taint_audit.py [--read] [--grep word] [--out file]
 
 Starts the audit, waits for it, prints each addon's count and its entries (one
 addon's when --grep matches it). --out keeps the whole list. Needs the companion

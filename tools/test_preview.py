@@ -1,4 +1,4 @@
-"""What a preview's code does in the game (python -I tools/test_preview.py): Link.lua's dev_load, the real
+"""What a preview's code does in the game (python -I tools/guard.py tools/test_preview.py): Link.lua's dev_load, the real
 block, on the game's Lua 5.1 with Core's gate (tools/luagame.py). A file run again is the addon's own
 code: what holds its published table (`local S = WC.Style`) sees the new code, and its own functions
 read and write through to that table; a press of the player's through a function it defined acts, while

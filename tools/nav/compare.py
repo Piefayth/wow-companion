@@ -1,12 +1,12 @@
 """Our walking maps measured: against Polestar's, cell by cell, and against the ground the player walked.
 
-    python tools/nav/compare.py polestar <map id> <x0> <y0> <x1> <y1> [--examples N]
-    python tools/nav/compare.py polestar zone <uiMapID> [--examples N] [--walked-to]
+    python tools/guard.py tools/nav/compare.py polestar <map id> <x0> <y0> <x1> <y1> [--examples N]
+    python tools/guard.py tools/nav/compare.py polestar zone <uiMapID> [--examples N] [--walked-to]
         every cell of the world box (yards; UnitPosition's frame; a zone map's own box, UiMapAssignment):
         ground or not in each, how many floors each counts, and the heights apart, with examples of
         the disagreements as world points; ours is what a walk from a fixed place reaches, drops
         included (--walked-to: without what only a drop reaches)
-    python tools/nav/compare.py walked <map id>
+    python tools/guard.py tools/nav/compare.py walked <map id>
         every point of Harvest's journal on the map (on foot, with its height when it has one):
         whether a surface is under it, in ours and in Polestar's
 

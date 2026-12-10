@@ -1,4 +1,4 @@
-"""Market's recorder of the house's messages (addon/WowCompanion_Market/HouseLog.lua; python -I
+"""Market's recorder of the house's messages (addon/WowCompanion_Market/HouseLog.lua; python -I tools/guard.py
 tools/test_houselog.py, needs lupa), on test_market_scan.py's stand-in of the game with Market.lua's real
 scan: a scan sent into a throttle that drops it is kept with the throttle's word and no answer; a scan
 and a look sent and answered are kept with their answers (a look's of its own item alone, and of the
@@ -9,7 +9,6 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 import luagame  # noqa: E402
 from test_market_scan import ROOT, STANDIN  # noqa: E402
 

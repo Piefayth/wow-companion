@@ -1,7 +1,7 @@
 """Mounted non-collinear replay through a one-sample opening at 60 Hz.
 Every render is scored, not just the first result. A known wall and its
 aperture are an independent oracle; a later teleport must invalidate the fix.
-Run: python tools/test_nav_corridor.py.
+Run: python tools/guard.py tools/test_nav_corridor.py.
 """
 from pathlib import Path
 import sys, time, math

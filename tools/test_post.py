@@ -1,7 +1,7 @@
 """Tests for the one post path (addon/WowCompanion_Market/PostModel.lua) against a
 scripted fake C_AuctionHouse.
 
-    python tools/test_post.py [runs] [seed]      (needs `pip install lupa`)
+    python tools/guard.py tools/test_post.py [runs] [seed]      (needs `pip install lupa`)
 
 Runs under LuaJIT, the game's Lua 5.1. Scenarios first (a silent server, a warning, a
 multisell, the throttle not ready, the house closing, a press's failure told to whoever pressed

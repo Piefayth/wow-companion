@@ -12,8 +12,8 @@ locals where they are used, and reports every other name that is not:
     globals, XML frame names), or
   - in Lua's own library.
 
-    python -I tools/luaglobals.py                 # every addon and module file
-    python -I tools/luaglobals.py <file.lua> ...  # only these, against the rest
+    python -I tools/guard.py tools/luaglobals.py                 # every addon and module file
+    python -I tools/guard.py tools/luaglobals.py <file.lua> ...  # only these, against the rest
     --notes   also list existence checks for names defined nowhere (dead branches)
 
 Not a Lua parser: a tokenizer with block and scope tracking. Secure snippets

@@ -66,19 +66,19 @@ static LAST_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new
 /// writer thread takes. Only the newest table matters (each is the whole of it).
 #[derive(Default)]
 struct Written {
-    table: Option<Vec<(u64, String, State)>>,
+    changed: bool,
     audit: Vec<(String, String)>,
 }
 
-static WRITTEN: Mutex<Written> = Mutex::new(Written { table: None, audit: Vec::new() });
+static WRITTEN: Mutex<Written> = Mutex::new(Written { changed: false, audit: Vec::new() });
 static WROTE: std::sync::Condvar = std::sync::Condvar::new();
 static WRITER: std::sync::Once = std::sync::Once::new();
 /// Where the writer hands each table: the ledger once it is open (`mirror_to`; a
 /// test puts its own here); none until then.
-static MIRROR: Mutex<Option<fn(Vec<(u64, String, State)>)>> = Mutex::new(None);
+static MIRROR: Mutex<Option<fn()>> = Mutex::new(None);
 
 /// Every table from now on goes to `mirror` (the ledger, at its opening).
-pub(crate) fn mirror_to(mirror: fn(Vec<(u64, String, State)>)) {
+pub(crate) fn mirror_to(mirror: fn()) {
     *MIRROR.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(mirror);
 }
 
@@ -105,9 +105,8 @@ fn with<R>(f: impl FnOnce(&mut BTreeMap<u64, Job>) -> R) -> R {
         }
     }
     if !audit.is_empty() || before.len() != jobs.len() {
-        let table = jobs.values().map(|job| (job.id, job.slot.clone(), job.state)).collect();
         let mut written = WRITTEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        written.table = Some(table);
+        written.changed = true;
         written.audit.extend(audit);
         WROTE.notify_one();
         WRITER.call_once(|| {
@@ -119,19 +118,20 @@ fn with<R>(f: impl FnOnce(&mut BTreeMap<u64, Job>) -> R) -> R {
 
 fn write_changes() {
     loop {
-        let (table, audit) = {
+        let audit = {
             let mut written = WRITTEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            while written.table.is_none() {
+            while !written.changed {
                 written = WROTE.wait(written).unwrap_or_else(|poisoned| poisoned.into_inner());
             }
-            (written.table.take().unwrap(), std::mem::take(&mut written.audit))
+            written.changed = false;
+            std::mem::take(&mut written.audit)
         };
         for (slot, line) in audit {
             crate::audit::note("job", &slot, &line);
         }
         let mirror = *MIRROR.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(mirror) = mirror {
-            mirror(table);
+            mirror();
         }
     }
 }
@@ -274,6 +274,9 @@ pub(crate) fn words(slot: &str, text: &str) -> Option<(u64, bool)> {
             job.state = State::Failed;
             return None;
         }
+        if slot == wow_companion_voice::Slot::Dictation.key() {
+            job.state = State::Answered;
+        }
         Some((job.id, first))
     })
 }
@@ -338,6 +341,10 @@ pub(crate) fn finish(slot: &str, to: State) -> Vec<(u64, String, State)> {
 /// Whether a conversation has a job not yet ended (heard, queued or running).
 pub(crate) fn busy(slot: &str) -> bool {
     read(|jobs| jobs.values().any(|job| job.slot == slot && !job.state.ended()))
+}
+
+pub(crate) fn snapshot() -> Vec<(u64, String, State)> {
+    read(|jobs| jobs.values().map(|j| (j.id, j.slot.clone(), j.state)).collect())
 }
 
 pub(crate) fn state(id: u64) -> Option<State> {
@@ -555,9 +562,9 @@ mod tests {
     // the ledger is one static table, so each test uses its own conversation
 
     static GATE: Mutex<()> = Mutex::new(());
-    fn held_writer(table: Vec<(u64, String, State)>) {
+    fn held_writer() {
         let _gate = GATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        crate::ledger::mirror(table);
+        crate::ledger::mirror();
     }
 
     /// The voice loop's calls (a clip let go, its words, an empty clip) never
@@ -775,6 +782,17 @@ mod tests {
         assert_eq!(taken, vec![(running, "first".to_string(), true), (waiting, "second".to_string(), false)]);
         assert!(!interrupted("t-now"), "the new run, which has them both, goes on");
         assert!(take_withdrawn("t-now").is_empty(), "nothing is withdrawn");
+    }
+
+    #[test]
+    fn accepting_dictated_words_ends_the_job_in_the_same_transition() {
+        let (id, _) = hear("say", false);
+        assert_eq!(words("say", "hello"), Some((id, true)));
+        assert_eq!(state(id), Some(State::Answered));
+        assert!(cancel(&[id]).ended.is_empty());
+        let (next, _) = hear("say", false);
+        cancel(&[next]);
+        assert_eq!(words("say", "too late"), None);
     }
 
     #[test]

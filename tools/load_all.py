@@ -6,7 +6,7 @@ answer from the client's own tables (tools/gamedata.py's UiMap and UiMapAssignme
 parent, type, size and place in the world), so what waits on the game's maps (other players' records
 put on their zones, the walking maps) runs as in the game.
 
-    python -I tools/load_all.py [--open [nearby]] [--search WORDS] [--thing KEY [--heat]] [--repo] [--frames N] [--character Name-Realm] [--all] [--keep ADDON] [--again [Addon/File.lua ...]]
+    python -I tools/guard.py tools/load_all.py [--open [nearby]] [--search WORDS] [--thing KEY [--heat]] [--repo] [--frames N] [--character Name-Realm] [--all] [--keep ADDON] [--again [Addon/File.lua ...]]
 
 The game's order: each enabled addon that is not load-on-demand by folder name, what it requires
 first; for each its files, then its saved variables (the account's and the character's, from WTF),
@@ -741,7 +741,7 @@ def again(lua, addons, names, tick, only):
     if not only:
         with open(REFUSED, "w", encoding="utf-8", newline="\n") as f:
             f.write("# What wow-companion dev-load refuses (src/dev_load.rs), each with why. Written by\n"
-                    "# python -I tools/load_all.py --again (a whole run), never by hand.\n")
+                    "# python -I tools/guard.py tools/load_all.py --again (a whole run), never by hand.\n")
             for file, why in sorted(refused + broken):
                 f.write(f"{file}: {why}\n")
         print(f"written: {os.path.relpath(REFUSED, luagame.ROOT)}")

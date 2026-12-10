@@ -4,7 +4,7 @@ first: marble too busy and near black, rock flat grey, the neutral tile read as
 wooden planks. Two tiles of one stone at two values, since owners differ by
 value, never by hue.
 
-    python tools/make_slate.py      writes addon/WowCompanion/Art/Slate*-<v>.tga
+    python tools/guard.py tools/art/make_slate.py      writes addon/WowCompanion/Art/Slate*-<v>.tga
 
 The game keeps a loaded texture for the session under its path, so each version
 gets new file names (no restart to see a change): bump STONE_VERSION in
@@ -22,7 +22,6 @@ import numpy as np
 import sys
 _ART = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [_ART, os.path.dirname(_ART)]
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 SIZE = 256
 OUT = os.path.join(os.path.dirname(__file__), "..", "..", "addon", "WowCompanion", "Art")

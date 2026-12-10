@@ -287,9 +287,10 @@ for (const event of [
         let dir = wow_companion_settings::made_dir().unwrap();
         fs::write(dir.join("settings.toml"), "agent_cli_r1 = \"codex\"\nagent_model_r1 = \"gpt-6.2-astra\"\nagent_effort_r1 = \"medium\"").unwrap();
         for (job, request) in [(1, "first request"), (2, "second request")] {
-            let mut settings = wow_companion_settings::Settings::load();
-            settings.set("dev_load_r1", if job == 1 { "on" } else { "" });
-            settings.save().unwrap();
+            wow_companion_settings::Settings::update(|settings| {
+                settings.set("dev_load_r1", if job == 1 { "on" } else { "" });
+                Ok(())
+            }).unwrap();
             let mut slot = crate::agent::Session::resumed_slot("r1");
             slot.setup = format!("setup {job}");
             let run = slot.start(job, 0, request, None).unwrap();

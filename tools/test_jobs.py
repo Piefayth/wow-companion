@@ -1,6 +1,6 @@
 """Property tests for the window's model (addon/WowCompanion_Agent/JobsModel.lua).
 
-    python tools/test_jobs.py [runs] [seed]      (needs `pip install lupa`)
+    python tools/guard.py tools/test_jobs.py [runs] [seed]      (needs `pip install lupa`)
 
 The model runs under Lua 5.1 (LuaJIT, as the game's). A simulated PC plays the
 companion's rules (src/jobs.rs, docs/proposals/ledger.md): a clip let go is a

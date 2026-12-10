@@ -1,7 +1,7 @@
 """Tests for Simple Controller: Bars' rules (addon/SimpleController_Bars/Model.lua) and the
 core's chord rules (addon/SimpleController/Keys.lua), under Lua 5.1 as the game's.
 
-    python -I tools/test_simplecontroller.py [random runs] [seed]   (needs `pip install lupa`)
+    python -I tools/guard.py tools/test_simplecontroller.py [random runs] [seed]   (needs `pip install lupa`)
 
   1. picking: for random bars (each a chord of shoulders, triggers and paddles in "any",
      "only" or "together" order) and random presses and releases, read one at a time or
@@ -28,7 +28,6 @@ import random
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 import luagame  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))

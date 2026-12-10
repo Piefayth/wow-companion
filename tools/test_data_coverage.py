@@ -1,4 +1,4 @@
-"""Data we hold that nothing reads (python -I tools/test_data_coverage.py [--table]; needs lupa).
+"""Data we hold that nothing reads (python -I tools/guard.py tools/test_data_coverage.py [--table]; needs lupa).
 
 The Compendium read only EG Link's plain loot keys ("npc:N") while 6,313 keys were variants
 ("|group", "|quest", "|spell:S"): whole kinds of data held never reached a page (aebc7d8). This

@@ -1,4 +1,4 @@
-"""A selected thing that leaves the list (python -I tools/test_selection_leaves.py; needs lupa).
+"""A selected thing that leaves the list (python -I tools/guard.py tools/test_selection_leaves.py; needs lupa).
 
 On the real tool page (Core's Style.lua, ToolPage.lua...) with a page of three things, each with a
 named verb under the pane:

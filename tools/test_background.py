@@ -1,5 +1,5 @@
 """Background work's one runner (Core's Background.lua): a job that throws is stopped and says so,
-never left out silently (python -I tools/test_background.py; needs `pip install lupa`).
+never left out silently (python -I tools/guard.py tools/test_background.py; needs `pip install lupa`).
 
 The Compendium's job, the journal's read and the walking maps' tiles became WC.Background jobs
 (2026-12-05), and the runner then dropped a job that threw with only the game's error handler told:

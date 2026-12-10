@@ -1,6 +1,6 @@
 """The mailbox: whether it is open, and taking, returning and deleting, the real Mail.lua.
 
-    python -I tools/test_mailbox.py      (needs lupa)
+    python -I tools/guard.py tools/test_mailbox.py      (needs lupa)
 
 Loads the Market addon's real Coins, models, Trade.lua and Mail.lua on a stand-in of the game (an
 inbox whose server answers a command a tick later) and feeds Mail's own frames.

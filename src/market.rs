@@ -7,7 +7,7 @@
 //! a planning session each 6 hours, a peek between.
 
 use crate::jobs::Sender;
-use crate::savedvars::{skip, Lua};
+use crate::savedvars::{self, Lua};
 use std::{fs, path::Path};
 
 /// Write out the scans of the Market save not kept yet. Cheap otherwise:
@@ -19,10 +19,7 @@ pub(crate) fn keep(addons: &Path) -> Option<Vec<String>> {
     fs::create_dir_all(&dir).ok()?;
     let index = dir.join("kept.txt");
     let kept = fs::read_to_string(&index).unwrap_or_default();
-    let fresh = |key: &str| -> Vec<(String, &str)> {
-        scans(&text, key).unwrap_or_default().into_iter().filter(|(id, _)| !kept.lines().any(|line| line == id)).collect()
-    };
-    let full = fresh("scans");
+    let full: Vec<_> = scans(&text)?.into_iter().filter(|(id, _)| !kept.lines().any(|line| line == id)).collect();
     if full.is_empty() {
         return None;
     }
@@ -76,14 +73,14 @@ static PLANNED: std::sync::Mutex<Option<u64>> = std::sync::Mutex::new(None);
 /// What a new snapshot (`ids`) tells the watcher, `last` the last planning session's time: a planning
 /// session when 6 hours have passed: a note from `Sender::Think`, so its run begins with the
 /// conversation's thinking time on the new data, then its own turn (requests.rs `ask`), both from
-/// `python tools/market.py visit`. Between them only the peek (the player, 2026-12-09: "always run
+/// `python tools/guard.py tools/market.py visit`. Between them only the peek (the player, 2026-12-09: "always run
 /// your checks on the new scans"): the player's own `player/tools/scanpeek.py`, when there is one,
 /// prints a `WAKE <reason>` line for each thing that needs the conversation now, and only then is it
 /// told, as a plain companion note with the reasons. Gives the planning session's time once its note
 /// is delivered; a note not delivered is the error, and the session is still due.
 fn wake(now: u64, last: u64, ids: &str, peek: impl FnOnce() -> Vec<String>, tell: impl FnOnce(Sender, &str) -> std::io::Result<()>) -> std::io::Result<Option<u64>> {
     if now.saturating_sub(last) >= PLAN_EVERY {
-        tell(Sender::Think, &format!("A new auction house scan was kept: {ids}. Your planning session (one each 6 hours): `python tools/market.py visit` has your predictions due, scored, and your journal with your thinking time's brief."))?;
+        tell(Sender::Think, &format!("A new auction house scan was kept: {ids}. Your planning session (one each 6 hours): `python tools/guard.py tools/market.py visit` has your predictions due, scored, and your journal with your thinking time's brief."))?;
         return Ok(Some(now));
     }
     let reasons = peek();
@@ -106,7 +103,7 @@ fn peek() -> Vec<String> {
         return Vec::new();
     }
     let mut command = std::process::Command::new("python");
-    command.arg("-I").arg(&script).current_dir(wow_companion_settings::home());
+    command.arg("-I").arg("tools/guard.py").arg(&script).current_dir(wow_companion_settings::home());
     wow_companion_settings::platform::background(&mut command);
     match command.output() {
         Ok(out) => {
@@ -120,18 +117,20 @@ fn peek() -> Vec<String> {
     }
 }
 
-/// Every scan in a save under `key` ("scans"): its id and its text as
-/// the game wrote it.
-fn scans<'a>(text: &'a str, key: &str) -> Option<Vec<(String, &'a str)>> {
-    let key = format!("[\"{key}\"] = {{");
-    let mut rest = skip(&text[text.find(&key)? + key.len()..]);
+/// Every Market scan with its original Lua text, after the entire save parses.
+fn scans(text: &str) -> Option<Vec<(String, &str)>> {
     let mut found = Vec::new();
-    while !rest.starts_with('}') {
-        let (scan, after) = Lua::parse(rest).ok()?;
-        found.push((scan.text_of("id"), &rest[..rest.len() - after.len()]));
-        rest = skip(after);
-        rest = skip(rest.strip_prefix(',').unwrap_or(rest));
-    }
+    savedvars::assignments(text, |name, db| {
+        if name != "WowCompanionMarketDB" { return Lua::parse(db).map(|(_, end)| end) }
+        savedvars::table(db, &mut |key, value| {
+            if key != Some(Lua::Text("scans".into())) { return Lua::parse(value).map(|(_, end)| end) }
+            savedvars::table(value, &mut |_, start| {
+                let (scan, end) = Lua::parse(start)?;
+                found.push((scan.text_of("id"), &start[..start.len() - end.len()]));
+                Ok(end)
+            })
+        })
+    }).ok()?;
     Some(found)
 }
 
@@ -167,7 +166,8 @@ mod tests {
     #[test]
     fn finds_every_scan_whole() {
         let save = "WowCompanionMarketDB = {\n[\"prices\"] = {\n[\"id\"] = \"not a scan\",\n},\n[\"scans\"] = {\n{\n[\"id\"] = \"Horde@100\",\n[\"items\"] = {\n[7] = \"1,2,3\",\n},\n}, -- [1]\n{\n[\"id\"] = \"Neutral@200\",\n}, -- [2]\n},\n}\n";
-        let found = super::scans(save, "scans").unwrap();
+        assert!(super::scans(&format!("{save}OtherDB = {{")).is_none());
+        let found = super::scans(save).unwrap();
         assert_eq!(found[0], ("Horde@100".to_string(), "{\n[\"id\"] = \"Horde@100\",\n[\"items\"] = {\n[7] = \"1,2,3\",\n},\n}"));
         assert_eq!(found[1].0, "Neutral@200");
         assert_eq!(found.len(), 2);

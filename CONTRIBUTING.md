@@ -43,13 +43,13 @@ from `player/profile.template.md` (`packaging/profile.template.md` in the reposi
    `whisper-rs-sys`, Python ≥ 3.10 with `python -m pip install -r tools/requirements-dev.txt`,
    and Vulkan SDK `1.3.296.0` only for `--features vulkan`; the first build also fetches
    prebuilt `sherpa-onnx` DLLs):
-   - Lua: `python -I tools/luacheck.py <file>`, `python -I tools/luaglobals.py`,
-     `python -I tools/luarules.py` (they need Blizzard's UI source:
+   - Lua: `python -I tools/guard.py tools/luacheck.py <file>`, `python -I tools/guard.py tools/luaglobals.py`,
+     `python -I tools/guard.py tools/luarules.py` (they need Blizzard's UI source:
      `git clone --depth 1 -b forever https://github.com/Gethe/wow-ui-source docs/wow-ui-source`).
    - Rust (CPU, no GPU toolkit needed): `cargo test --workspace --no-default-features --locked`
      and `cargo test --manifest-path crates/setup/Cargo.toml --locked` (default features enable
      CUDA, which also needs the CUDA Toolkit and `CUDAARCHS`).
-   - Everything at once: `python -I tools/test_all.py --cargo-cpu` (add `--strict` to fail on
+   - Everything at once: `python -I tools/guard.py tools/test_all.py --cargo-cpu` (add `--strict` to fail on
      any skipped check, as CI does).
    - Every rule in `docs/game-code-rules.md` holds for game code; a change that breaks
      one is not taken, however well it works.

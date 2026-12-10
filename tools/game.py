@@ -22,11 +22,11 @@ too high, 2026-12-05. A table's column of plain copper says so in its name (`_co
 
 And this PC's Python packages for the tools (tools/requirements.txt, checked by
 tools/test_requirements.py), in PACKAGES (python/<version> in the companion's folder, HOME), which
-importing game puts on the path: a tool imports game before any of them. The setup
+the launcher puts on the path before running the tool. The setup
 window installs them there (pip --target): `python -I`, which every tool runs under,
 never reads the user's own site-packages, where `pip install --user` puts them.
 
-    python -I tools/game.py packages    PACKAGES, then each requirement not in reach
+    python -I tools/guard.py tools/game.py packages    PACKAGES, then each requirement not in reach
 """
 import math
 import os
@@ -36,7 +36,7 @@ import sys
 _TOOLS = os.path.dirname(os.path.abspath(__file__))
 if _TOOLS not in sys.path:
     sys.path.insert(0, _TOOLS)
-import guard  # noqa: E402, F401 (every tool contained: a memory limit and below-normal priority)
+from guard import packages  # noqa: E402
 
 HOME = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion")
 SETTINGS = os.path.join(HOME, "settings.toml")
@@ -148,9 +148,7 @@ DATA, DATA_READ_ONLY = data_dir(_ROOT)
 if DATA_READ_ONLY:
     guard(DATA)
 # one folder per Python version: a package's compiled parts are built for one
-PACKAGES = os.path.join(HOME, "python", "%d.%d" % sys.version_info[:2])
-if PACKAGES not in sys.path:
-    sys.path.append(PACKAGES)
+PACKAGES = packages()
 
 
 def addons():

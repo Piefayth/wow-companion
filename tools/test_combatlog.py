@@ -1,6 +1,6 @@
 """combatlog.py on made-up lines in retail's documented layout (version 22), plain and
 advanced:
-    python -I tools/test_combatlog.py"""
+    python -I tools/guard.py tools/test_combatlog.py"""
 import os
 import sys
 import tempfile

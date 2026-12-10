@@ -1,6 +1,6 @@
 """The Counter's mailbox places (addon/WowCompanion_Bags/MailPlaces.lua) on Core's real tool page, the mailbox a stand-in.
 
-    python -I tools/test_mail_places.py      (needs lupa)
+    python -I tools/guard.py tools/test_mail_places.py      (needs lupa)
 
 Walks the jobs the tab is for:
   - away from a mailbox: the errands done at one, and nothing of the mail;

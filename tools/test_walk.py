@@ -1,6 +1,6 @@
 """The walk between two places, WowCompanion_Travel's T.Walk (Walk.lua), under Lua 5.1 on walking maps made here.
 
-    python tools/test_walk.py        (needs numpy, scipy and lupa: the developers' Python, not -I)
+    python tools/guard.py tools/test_walk.py        (needs numpy, scipy and lupa: the developers' Python, not -I)
 
 Each case builds tiles by hand (test_walkmaps' Flat), packs them as tools/nav/pack.py does and walks:
   1. open ground: the way is one straight leg, its seconds its length at run speed

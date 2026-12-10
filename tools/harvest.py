@@ -1,36 +1,36 @@
 """What Harvest's journal says: this player's rates, the stage-0 measurements, the path.
 
-    python -I tools/harvest.py            everything below
-    python -I tools/harvest.py rates [npc id]
+    python -I tools/guard.py tools/harvest.py            everything below
+    python -I tools/guard.py tools/harvest.py rates [npc id]
                                           per source, each rate with its 95% Wilson interval
-    python -I tools/harvest.py measure    the measurements built into the collector
-    python -I tools/harvest.py path       the ground walked, per map
-    python -I tools/harvest.py compare    its kills beside WowCompanion_Loot's kill log, and its
+    python -I tools/guard.py tools/harvest.py measure    the measurements built into the collector
+    python -I tools/guard.py tools/harvest.py path       the ground walked, per map
+    python -I tools/guard.py tools/harvest.py compare    its kills beside WowCompanion_Loot's kill log, and its
                                           creature rates beside Loot's tallies
                                           (tools/farm.py) for the same creatures
-    python -I tools/harvest.py vendors [id]   what each vendor opened sells (id: an npc or an item)
-    python -I tools/harvest.py stock [id]     each limited item's stock at every visit, and what that
+    python -I tools/guard.py tools/harvest.py vendors [id]   what each vendor opened sells (id: an npc or an item)
+    python -I tools/guard.py tools/harvest.py stock [id]     each limited item's stock at every visit, and what that
                                           bounds its restock to (id: an npc or an item)
-    python -I tools/harvest.py trainers [id]  what each trainer opened teaches (id: an npc or a spell)
-    python -I tools/harvest.py handins [item] what each hand-in of one kind of item gives
-    python -I tools/harvest.py vignettes [id] each vignette seen and where (id: a vignette, npc or object)
-    python -I tools/harvest.py questgivers [id]  the quests each map offers, where their givers stand
+    python -I tools/guard.py tools/harvest.py trainers [id]  what each trainer opened teaches (id: an npc or a spell)
+    python -I tools/guard.py tools/harvest.py handins [item] what each hand-in of one kind of item gives
+    python -I tools/guard.py tools/harvest.py vignettes [id] each vignette seen and where (id: a vignette, npc or object)
+    python -I tools/guard.py tools/harvest.py questgivers [id]  the quests each map offers, where their givers stand
                                           (id: a map or a quest)
-    python -I tools/harvest.py offers [id]    the quests each giver's windows showed, offered or the
+    python -I tools/guard.py tools/harvest.py offers [id]    the quests each giver's windows showed, offered or the
                                           player's (id: an npc, object or quest)
-    python -I tools/harvest.py taxis [id]     the flight masters on each map (id: a map or a node)
-    python -I tools/harvest.py pois [id]      the points of interest on each map (id: a map or a POI)
-    python -I tools/harvest.py respawns [npc] each kill and the creatures of its ID first seen after
+    python -I tools/guard.py tools/harvest.py taxis [id]     the flight masters on each map (id: a map or a node)
+    python -I tools/guard.py tools/harvest.py pois [id]      the points of interest on each map (id: a map or a POI)
+    python -I tools/guard.py tools/harvest.py respawns [npc] each kill and the creatures of its ID first seen after
                                           it, nearer and nearer its spot, with the seconds between
-    python -I tools/harvest.py edges [npc]    each creature's plate coming and going and interaction distances
+    python -I tools/guard.py tools/harvest.py edges [npc]    each creature's plate coming and going and interaction distances
                                           crossed, in yards from where its dialog opened, and how they spread
-    python -I tools/harvest.py recipes [character]  the recipes each character knows per
+    python -I tools/guard.py tools/harvest.py recipes [character]  the recipes each character knows per
                                           profession, its rank, and when each cooldown is ready
-    python -I tools/harvest.py quests [character]   each character's completed quests and when,
+    python -I tools/guard.py tools/harvest.py quests [character]   each character's completed quests and when,
                                           its level-ups, and its quest log as last read
-    python -I tools/harvest.py reps [character]     each character's reputation standings, and
+    python -I tools/guard.py tools/harvest.py reps [character]     each character's reputation standings, and
                                           when each reaction changed
-    python -I tools/harvest.py check      lines no game could have written: a place off its map,
+    python -I tools/guard.py tools/harvest.py check      lines no game could have written: a place off its map,
                                           a kill number used twice, a creature level outside
                                           1 to 63 (-1, a boss's, allowed);
                                           each listed, none dropped
@@ -173,11 +173,10 @@ def journal():
     """(HarvestDB as Python, its chunks in order) from the newest save: the chunks the
     companion copied (src/harvest.rs, %LOCALAPPDATA%\\wow-companion\\harvest\\<install>),
     and the save's own not copied yet; (None, []) without a save."""
-    text = saves.saved("Harvest")
-    at = text.find("HarvestDB = {") if text else -1
-    if at < 0:
+    snapshot = saves.saved("Harvest")
+    db = snapshot.variables.get("HarvestDB") if snapshot else None
+    if db is None:
         return None, []
-    db = saves.lua_table(text, text.index("{", at))
     chunks = db.get("chunks") or {}
     if isinstance(chunks, list):
         chunks = dict(enumerate(chunks, 1))
@@ -713,12 +712,11 @@ def print_compare(recs):
     journal's (equal while Loot is fed by Harvest alone); and each item's share of the
     corpses opened, the journal's beside Loot's over all its time (its item tallies
     carry no times), quest items from its quest tally."""
-    text = saves.saved("WowCompanion_Loot")
-    at = text.find("WowCompanionLootDB = {") if text else -1
-    if at < 0:
+    snapshot = saves.saved("WowCompanion_Loot")
+    db = snapshot.variables.get("WowCompanionLootDB") if snapshot else None
+    if db is None:
         print("no WowCompanion_Loot save to compare with")
         return
-    db = saves.lua_table(text, text.index("{", at))
     mobs = db.get("mobs") or {}
     since = min((r["at"] for r in recs if r["at"] is not None), default=None)
     logged = Counter()
@@ -985,12 +983,9 @@ def characters():
     random ID the journal's session headers name it by."""
     out = {}
     for path in glob.glob(os.path.join(game.client() or "", "WTF", "Account", "*", "*", "*", "SavedVariables", "Harvest.lua")):
-        text = saves.read(path)
-        at = text.find("HarvestCharacterDB = {")
-        if at >= 0:
-            ident = saves.lua_table(text, text.index("{", at)).get("id")
-            if ident:
-                out[ident] = os.path.basename(os.path.dirname(os.path.dirname(path)))
+        ident = saves.read(path).variables.get("HarvestCharacterDB", {}).get("id")
+        if ident:
+            out[ident] = os.path.basename(os.path.dirname(os.path.dirname(path)))
     return out
 
 

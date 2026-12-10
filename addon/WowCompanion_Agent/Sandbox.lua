@@ -4,7 +4,7 @@
 -- modules made at login build secure handler frames): Blizzard's own frame types, its
 -- action-bar button templates and any frame that comes out forbidden are refused, with
 -- C_AuraContainerUtil (a module's AuraContainer ran Blizzard's buff frame tainted until the
--- game disabled the Agent, 2026-12-04). python -I tools/test_sandbox.py.
+-- game disabled the Agent, 2026-12-04). python -I tools/guard.py tools/test_sandbox.py.
 -- What this needs from Agent.lua comes
 -- through its named functions (WC.Companion.<verb>); what Agent.lua calls here is WC.Sandbox.
 

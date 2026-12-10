@@ -1,4 +1,4 @@
-"""The boss encounters' names, for the Compendium (python -I tools/make_encounters.py).
+"""The boss encounters' names, for the Compendium (python -I tools/guard.py tools/make_encounters.py).
 
 Writes addon/Harvest_Checklist/Encounters.lua: each boss encounter's name by its ID (the client's own
 DungeonEncounter table, its English names), the ID Harvest's encounter line carries (ENCOUNTER_END's).

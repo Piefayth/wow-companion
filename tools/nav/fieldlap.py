@@ -1,12 +1,12 @@
 """Read a saved joint field lap; archive immutable raw evidence and a portable CSV.
-    python -I tools/nav/fieldlap.py [path to WowCompanion_Preferences.lua] [--out directory]
+    python -I tools/guard.py tools/nav/fieldlap.py [path to WowCompanion_Preferences.lua] [--out directory]
 Reports sampled HUD availability and disagreement, not passability or a parity verdict.
 """
 from pathlib import Path
-import argparse, csv, hashlib, math, re, statistics, sys
+import argparse, csv, hashlib, math, statistics, sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import game
-from saves import lua_table
+from saves import variables
 
 FIELDS="seconds leg continent north west height facing speed companion_state companion_angle polestar_state polestar_angle max_frame_seconds".split()
 
@@ -91,9 +91,8 @@ def main():
     raw=max(saves,key=lambda p:p.stat().st_mtime).read_bytes()
     text=raw.decode('utf-8-sig', errors='replace')
     key='WCSlopeLog' if args.slope else 'WCLapLog'
-    m=re.search('^'+key+r'\s*=\s*(?=\{)',text,re.M)
-    if not m: sys.exit('No saved run in this file.')
-    data=lua_table(text,m.end())
+    data=variables(text).get(key)
+    if data is None: sys.exit('No saved run in this file.')
     fields=FIELDS
     if args.slope:
         sys.path.insert(0,str(Path(__file__).resolve().parent))

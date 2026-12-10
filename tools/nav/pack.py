@@ -1,6 +1,6 @@
 """Our walking maps as data addons: one string a tile, and the map's components.
 
-    python tools/nav/pack.py <map id>
+    python tools/guard.py tools/nav/pack.py <map id>
         writes addon/WowCompanion_Walk<map>/ (the map's part: reach, drops, which part holds each tile) and
         addon/WowCompanion_Walk<map>_<n>/ (the tiles, about 2 MB a part), all load on demand, read by
         addon/WowCompanion_Travel/Walk.lua (a part when a tile in it is first asked), and prints what they weigh.

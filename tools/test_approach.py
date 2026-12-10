@@ -1,5 +1,5 @@
 """Closest reachable approach on a packed cliff map, including its flight/ride graph and arrow.
-From the repo root: python tools/test_approach.py (test_walk's numpy/scipy/lupa).
+From the repo root: python tools/guard.py tools/test_approach.py (test_walk's numpy/scipy/lupa).
 """
 from pathlib import Path
 import sys

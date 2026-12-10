@@ -3,13 +3,10 @@ leak or a busy loop stops that process alone, never the player's game or the mac
 rule, 2026-12-05: agents may work while they play, but never crash an application; a test's leak
 grew one Python to 16 GB and Windows killed the desktop's compositor, the browser and Battle.net).
 
-Imported by game.py and luagame.py, so every tool and test that uses either is contained from its
-first line; a script that imports neither imports this (tools/test_guard.py fails one that does not).
-Under test_all.py (WC_INPUTS set) it also has tools/inputs.py record what the process reads.
-
-    import guard                    contained: PROCESS_GB a process, below-normal priority
-    guard.contain(total_gb=8)       the same, and every process started from here sharing total_gb
-                                    (test_all.py: its checks and their children, cargo's too)
+Launch a tool with `python -I tools/guard.py <script> [args]` (script relative to the working directory).
+The launcher joins the job before it creates the tool's interpreter. Its children inherit the
+limits before Python starts. The worker sets up the package path before executing the tool.
+Call contain(total_gb=8) for a tighter shared budget (builds and the test suite).
 
 On Windows the process joins a Job Object of its own (a process already in one, test_all's, nests
 inside it): the job's per-process limit makes an allocation past it fail (Python's MemoryError,
@@ -199,7 +196,38 @@ def contain(process_gb=PROCESS_GB, total_gb=None):
     sys.excepthook = _say_limit
 
 
-contain()
-if os.environ.get("WC_INPUTS"):  # a check's process under test_all: its reads recorded (tools/inputs.py)
-    import inputs  # noqa: E402
+def packages():
+    return os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion", "python", "%d.%d" % sys.version_info[:2])
+
+
+def child():
+    """Command prefix for a tool interpreter started by an already contained parent."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    flags = ["-I"] if sys.flags.isolated else []
+    return [sys.executable, *flags, "-c", "import sys; sys.path.insert(0, %r); import guard; guard.run()" % here]
+
+
+def run():
+    import runpy
+    sys.excepthook = _say_limit
+    sys.path.append(packages())
+    args = sys.argv[1:]
+    if args[:1] == ["-m"]:
+        sys.argv = args[1:]
+        runpy.run_module(sys.argv[0], run_name="__main__", alter_sys=True)
+    else:
+        sys.argv = [os.path.abspath(args[0]), *args[1:]]
+        if not sys.flags.isolated:
+            sys.path.insert(0, os.path.dirname(sys.argv[0]))
+        runpy.run_path(sys.argv[0], run_name="__main__")
+
+
+if __name__ == "__main__":
+    contain()
+    import subprocess
+    if not sys.argv[1:]:
+        sys.exit("usage: python -I tools/guard.py <script> [args]")
+    sys.exit(subprocess.call(child() + sys.argv[1:]))
+elif os.environ.get("WC_INPUTS"):
+    import inputs
     inputs.record(os.environ["WC_INPUTS"])

@@ -1,4 +1,4 @@
-"""The professions' spells, for the Compendium (python -I tools/make_profession_spells.py).
+"""The professions' spells, for the Compendium (python -I tools/guard.py tools/make_profession_spells.py).
 
 Writes addon/Harvest_Checklist/ProfessionSpells.lua: the client's professions (its Profession table:
 each a skill line, the twelve the game itself calls professions, First Aid, Cooking and Fishing among

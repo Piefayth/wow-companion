@@ -1,4 +1,4 @@
-"""CLAUDE.md's index of the parts, held to the tree (python -I tools/test_claude_index.py).
+"""CLAUDE.md's index of the parts, held to the tree (python -I tools/guard.py tools/test_claude_index.py).
 
 The index is the lines of its "## Parts" section that begin "- `<path>`". Every addon folder
 (addon/*), every crate (crates/*) and every Rust module (src/*.rs) has a line, a family of
@@ -11,7 +11,6 @@ import os
 import re
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 REPO_PATH = re.compile(r"`((?:addon|crates|src|tools|docs|agent|packaging|integrations)/[^`\s]*)`")

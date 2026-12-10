@@ -9,7 +9,7 @@ no way out: every door to the real environment, to a global by name or to code f
 (securecallfunction(GetCurrentEnvironment) handed agent code _G, 2026-12-05), and what the chunk
 defines keeps its environment when the game calls it back.
 
-    python -I tools/test_sandbox.py
+    python -I tools/guard.py tools/test_sandbox.py
 
 Runs Sandbox.lua on the game's Lua 5.1 (tools/luagame.py) with a stand-in CreateFrame whose
 frames say what the game's would: an AuraContainer is forbidden, a secure template's frame and

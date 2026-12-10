@@ -1,5 +1,5 @@
 """The professions' spells agree with other players' word for a lesson's profession
-(python -I tools/test_profession_spells.py).
+(python -I tools/guard.py tools/test_profession_spells.py).
 
 addon/Harvest_Checklist/ProfessionSpells.lua (tools/make_profession_spells.py: each profession spell's
 skill line, from the client's tables) is the lesson's spell's own line. Held to:

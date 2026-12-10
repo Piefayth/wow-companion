@@ -4,9 +4,9 @@ Forever (player/research/data-harvest/fields.md); the file is written while the 
 it on: Harvest's "Write the combat log" (Options > AddOns > Harvest) turns it on at
 every login, as /combatlog does.
 
-    python -I tools/combatlog.py creature <id|name>   one creature: health, kills, spells
-    python -I tools/combatlog.py status               the files, what is read, what is kept
-    python -I tools/combatlog.py read                 only the reading, silent unless it fails
+    python -I tools/guard.py tools/combatlog.py creature <id|name>   one creature: health, kills, spells
+    python -I tools/guard.py tools/combatlog.py status               the files, what is read, what is kept
+    python -I tools/guard.py tools/combatlog.py read                 only the reading, silent unless it fails
 
 Each command first reads what the game wrote since the last read, from a byte offset per
 file, whole lines only. The watcher (`wow-companion start`, src/combatlog.rs) runs `read`

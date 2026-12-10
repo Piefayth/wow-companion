@@ -1,4 +1,4 @@
-"""A tool page while it loads (python -I tools/test_tool_page_waits.py; needs lupa).
+"""A tool page while it loads (python -I tools/guard.py tools/test_tool_page_waits.py; needs lupa).
 
 Loads the real Core (Style.lua, ScrollBar.lua, Nav.lua, ToolPage.lua...) on the Counter's stand-in of
 the game's frames and drives a page of its own, frame by frame (the player, 2026-12-09: honest loading

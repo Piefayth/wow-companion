@@ -1,5 +1,5 @@
 //! The game's combat log file, read by the watcher (`start`, src/watcher.rs): every `TICK`
-//! while Wow.exe runs, and once more after it closes (its last lines), it runs `python -I
+//! while Wow.exe runs, and once more after it closes (its last lines), it runs `python -I tools/guard.py
 //! tools/combatlog.py read`, which reads what the game wrote since the last read and keeps
 //! each creature's health and spells (the tool holds the offsets and the store), so they
 //! accumulate without anyone asking. Each run is the watcher's `tool`, waited for on this

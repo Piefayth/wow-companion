@@ -1,7 +1,7 @@
 """tools/soft_cone.py's geometry: the angle between the player's facing (0 north, growing
 counterclockwise) and the bearing to a spot on a map whose x grows east and y south.
 
-    python -I tools/test_soft_cone.py
+    python -I tools/guard.py tools/test_soft_cone.py
 """
 import math
 import os

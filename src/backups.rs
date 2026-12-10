@@ -9,7 +9,7 @@
 //! - every save the game writes is copied here (the last `KEEP` per file);
 //! - a save whose load count went down (the addon loaded empty) is reported in
 //!   game, and `wow-companion restore-save` puts the newest good copy back with
-//!   the game closed, checked to be sound Lua, the file it replaces copied first
+//!   the game closed, from this account's Link backups, with the file it replaces copied first
 //!   (`before_edit`).
 
 use std::{
@@ -172,6 +172,22 @@ pub(crate) fn reset_suspected(before: &str, now: &str) -> Option<String> {
     }
 }
 
+/// Read the bytes that will be restored and validate their provenance and Link schema.
+fn link_copy(folder: &Path, path: &Path) -> io::Result<(PathBuf, Vec<u8>, u64)> {
+    let path = path.canonicalize()?;
+    if path.parent() != Some(folder.canonicalize()?.as_path()) {
+        return Err(io::Error::other("choose a Link backup from this account's backup folder"));
+    }
+    let bytes = fs::read(&path)?;
+    let globals = crate::savedvars::globals(&String::from_utf8_lossy(&bytes)).map_err(io::Error::other)?;
+    let count = match globals.as_slice() {
+        [(name, db)] if name == "WowCompanionLinkDB" => db.get("loads").and_then(|v| v.number()),
+        _ => None,
+    }.filter(|n| *n >= 0.0 && n.fract() == 0.0)
+        .ok_or_else(|| io::Error::other("backup lacks the Link save and its load count"))?;
+    Ok((path, bytes, count as u64))
+}
+
 /// Put the newest good copy of the main save back (`wow-companion restore-save
 /// [copy]`), with the game closed. Without a named copy: the sound copy with
 /// the highest load count, the last save before the count went down (newest
@@ -182,35 +198,16 @@ pub(crate) fn restore(addons: &Path, chosen: Option<&Path>) -> io::Result<()> {
     }
     let save = crate::context::saved_variables(addons, crate::context::LINK).ok_or_else(|| io::Error::other("no WowCompanion_Link.lua save file found"))?;
     let folder = folder_for(&save);
-    let pick = match chosen {
-        Some(path) => path.to_path_buf(),
-        None => {
-            let kept = copies(&folder, |_| true);
-            let texts: Vec<(PathBuf, String)> =
-                kept.into_iter().filter_map(|path| crate::savedvars::read(&path).ok().map(|text| (path, text))).collect();
-            // oldest first, so max_by_key keeps the newest of equal counts
-            texts
-                .iter()
-                .filter_map(|(path, text)| {
-                    let parsed = crate::savedvars::globals(text).ok()?;
-                    let n = parsed.iter().find(|(k, _)| k == "WowCompanionLinkDB")?.1.get("loads")?.number()?;
-                    (n >= 0.0 && n.fract() == 0.0).then_some((n as u64, path))
-                })
-                .max_by_key(|(count, _)| *count)
-                .map(|(_, path)| path.clone())
-                .ok_or_else(|| {
-                    io::Error::other(format!(
-                        "no copy in {} carries a load count to choose by: name the copy to restore",
-                        folder.display()
-                    ))
-                })?
-        }
+    let (pick, bytes, _) = match chosen {
+        Some(path) => link_copy(&folder, path)?,
+        None => copies(&folder, |_| true).into_iter()
+            .filter_map(|path| link_copy(&folder, &path).ok())
+            .max_by_key(|(_, _, count)| *count)
+            .ok_or_else(|| io::Error::other(format!("no valid Link backup in {}", folder.display())))?,
     };
-    let text = crate::savedvars::read(&pick)?;
-    crate::savedvars::globals(&text).map_err(|why| io::Error::other(format!("{} does not parse as a save: {why}", pick.display())))?;
     let undo = before_edit(&save)?;
     let temporary = save.with_extension("lua.companion");
-    fs::write(&temporary, &text)?;
+    fs::write(&temporary, bytes)?;
     fs::rename(&temporary, &save)?;
     println!("restored {} from {}", save.display(), pick.display());
     println!("the file it replaced is kept as {}", undo.display());
@@ -220,6 +217,24 @@ pub(crate) fn restore(addons: &Path, chosen: Option<&Path>) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restore_requires_this_accounts_link_snapshot_and_keeps_its_bytes() {
+        let dir = std::env::temp_dir().join(format!("wc-link-copy-{}", std::process::id()));
+        let other = dir.join("other");
+        fs::create_dir_all(&other).unwrap();
+        let copy = dir.join("1.lua");
+        let valid = b"WowCompanionLinkDB = {[\"loads\"]=3,[\"cut\"]=\"\xff\"}";
+        fs::write(other.join("1.lua"), valid).unwrap();
+        assert!(link_copy(&dir, &other.join("1.lua")).is_err());
+        for invalid in ["WowCompanionAgentDB = {}", "WowCompanionLinkDB = {}", "WowCompanionLinkDB = {"] {
+            fs::write(&copy, invalid).unwrap();
+            assert!(link_copy(&dir, &copy).is_err());
+        }
+        fs::write(&copy, valid).unwrap();
+        assert_eq!(link_copy(&dir, &copy).unwrap().1, valid);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn a_save_parses_and_each_kind_of_break_is_caught() {

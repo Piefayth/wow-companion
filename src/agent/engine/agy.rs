@@ -567,9 +567,10 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             crate::runs::finished(job);
         }
         // a thinking round with changed appended setup must not poison the conversation's stamp
-        let mut settings = wow_companion_settings::Settings::load();
-        settings.set("dev_load_l2", "on");
-        settings.save().unwrap();
+        wow_companion_settings::Settings::update(|settings| {
+            settings.set("dev_load_l2", "on");
+            Ok(())
+        }).unwrap();
         l2.setup = "SETUP-CHANGED".into();
         let think = l2.start_thinking(220, "<companion>ponder</companion>").unwrap();
         assert_eq!(l2.finish(&think, |_| {}, || false).unwrap().unwrap().say, "hello");
@@ -692,7 +693,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
     /// Two real rounds of agy as the companion starts them, its hooks this checkout's built
     /// exe: one that answers after a command, and the same with a step limit of one, which
     /// ends out of steps. Costs agy quota, so run by hand: `WC_AGY_EXE=<target\debug\
-    /// wow-companion.exe> python -I tools/cargo.py test --no-default-features -p
+    /// wow-companion.exe> python -I tools/guard.py tools/cargo.py test --no-default-features -p
     /// wow-companion agy_for_real -- --ignored --nocapture`; each stream is kept in the
     /// temp folder it prints.
     #[test]

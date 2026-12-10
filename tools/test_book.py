@@ -1,6 +1,6 @@
 """Property tests for the Compendium's rules (addon/Harvest_Checklist/Book.lua).
 
-    python -I tools/test_book.py [runs] [seed]      (needs `pip install lupa`)
+    python -I tools/guard.py tools/test_book.py [runs] [seed]      (needs `pip install lupa`)
 
 They run under Lua 5.1 (as the game's). For random journals of Harvest's records (test_checklist.py's
 generator, with edges, object sightings and the game's other interaction windows besides):

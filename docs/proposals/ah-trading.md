@@ -74,7 +74,7 @@ the Agent, the Bags' plan, the Prices tab and the keyboard become its callers.
    three records above: Market subtracts the player's own trades since a scan from
    it, `AuctionLength` reads sold and expired per length from it, and the
    `WCAHBuyEach` list asks it what was bought.
-6. **The agent's eyes: `python -I tools/market.py dips [house]`**, the backtest's
+6. **The agent's eyes: `python -I tools/guard.py tools/market.py dips [house]`**, the backtest's
    dip rule and its sales measure (the cheapest-first test, units that provably
    left) moved from the scratchpad into the tool. The agent runs it after the
    visit's reload and offers the buys as presses, each with its limit.

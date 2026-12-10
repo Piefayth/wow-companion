@@ -2,9 +2,9 @@
 and nothing is declared that is never used. The player's rule (2026-12-04): "keep module
 separation clean, no cyclic dependencies, no dependencies that we could cleanly have without".
 
-    python -I tools/check_deps.py           check; exit 1 on a violation not in the known list
-    python -I tools/check_deps.py --graph   also print the addons', Rust modules' and tools' graphs
-    python -I tools/check_deps.py --bus     also report cross-addon WC.Send -> :On bus directions
+    python -I tools/guard.py tools/check_deps.py           check; exit 1 on a violation not in the known list
+    python -I tools/guard.py tools/check_deps.py --graph   also print the addons', Rust modules' and tools' graphs
+    python -I tools/guard.py tools/check_deps.py --bus     also report cross-addon WC.Send -> :On bus directions
 
 Three graphs:
   addons (addon/*): an addon reads another's globals (its own globals, a WC.<Name> table it
@@ -30,7 +30,6 @@ import re
 import subprocess
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)

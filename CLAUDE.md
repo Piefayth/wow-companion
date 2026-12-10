@@ -56,7 +56,7 @@ findings, notes, journals, the agents' modules, the agents' evals in
 the developers' research in `player/research/`), committed by the companion when an agent's
 run ends and by the watcher every 5 minutes; every path to it is `data::dir()` or `game.DATA`
 (a test holds it). A worktree has none: its tools read the main checkout's, and any write to it from
-there is refused (`game.guard`, `python -I tools/test_game_data.py`).
+there is refused (`game.guard`, `python -I tools/guard.py tools/test_game_data.py`).
 
 Product rules for everyone: never play for them (casting, targeting, moving, and the step that
 spends or sends are their press); addons are vetted and installed only after a yes; don't
@@ -67,7 +67,7 @@ paddles, back buttons and touchpads are extras a player may use, never required.
 ## Parts
 
 One line a part: its job and its entry file, whose header holds the rest
-(`python -I tools/test_claude_index.py` holds this list to the folders: every addon, crate and
+(`python -I tools/guard.py tools/test_claude_index.py` holds this list to the folders: every addon, crate and
 `src/*.rs` has a line, and every path named exists).
 
 The PC side:
@@ -185,13 +185,13 @@ Some headers still lack facts CLAUDE.md held: `docs/parked-headers.md` keeps the
   bus or through a registry it offers (`WC.Companion.AddTab`, `WC.Export.Section`); no cycle
   among ours, and no declared addon left unused. The same holds for `src/`'s modules (each
   names what it uses; no glob of the crate root) and `tools/`' imports (no cycles; a tool
-  imports another for more than a constant). `python -I tools/check_deps.py` holds all three
+  imports another for more than a constant). `python -I tools/guard.py tools/check_deps.py` holds all three
   (`--graph` prints them); what it still finds is listed once, `tools/deps_known.txt`, each with
   what removes it, so the list only shrinks.
 - **A file of ours runs a second time as it ran** (`wow-companion dev-load` runs a changed file
   again in the running game): what it builds at load that outlives the run (a registry, a listening
   frame, a hook, state a load event or another file filled) is kept in its published table or
-  `WC.Kept(name)` (Engine.lua's header), never made anew. `python -I tools/load_all.py --again`
+  `WC.Kept(name)` (Engine.lua's header), never made anew. `python -I tools/guard.py tools/load_all.py --again`
   holds it and writes `tools/dev_load_refused.txt`, the files dev-load refuses, each with why; the
   list only shrinks.
 - **Every save file of ours stays loadable**: the game reads a save file back as one Lua 5.1
@@ -209,7 +209,7 @@ Some headers still lack facts CLAUDE.md held: `docs/parked-headers.md` keeps the
   first, agreed, never an improvisation inside a tab. Words on a tool page come in three sizes
   (`Style.FONT`: title, row, caption), nothing smaller. **How a page of ours is built** (the
   window, every Style part and when, the keys, the mouse, words, colour, presses, what outside
-  builders got wrong) is `docs/ui-style.md`, for anyone building UI; `python -I tools/preview.py
+  builders got wrong) is `docs/ui-style.md`, for anyone building UI; `python -I tools/guard.py tools/preview.py
   <tab>` shows a worktree's work in the running game and puts it back.
 - **Input mode is WoW's own** (`WC.Mouse()`: `C_InputInterfaceStyle`, read, never set). Off,
   our windows are clicked, one rule on every tab (the player, 2026-12-08; a tool page's is
@@ -252,12 +252,12 @@ Some headers still lack facts CLAUDE.md held: `docs/parked-headers.md` keeps the
 
 Build with `CUDAARCHS` set to the GPU's generation (the profile says which); libclang is in
 `C:\Program Files\LLVM`. A checkout's `target/` holds only its own builds (build.rs refuses a
-worktree's): the companion's files are the nearest folder holding its exe (`wow_companion_settings::home`). No Lua here: check addon files with `python -I tools/luacheck.py
+worktree's): the companion's files are the nearest folder holding its exe (`wow_companion_settings::home`). No Lua here: check addon files with `python -I tools/guard.py tools/luacheck.py
 [file]` (Lua 5.1, the game's: syntax and the compiler's limits, 60 upvalues a function; no
-file: every addon, player addon and module file), `python -I tools/luaglobals.py` (globals
-nothing defines) and `python -I tools/luarules.py` (the game-code rules below, checked in our
+file: every addon, player addon and module file), `python -I tools/guard.py tools/luaglobals.py` (globals
+nothing defines) and `python -I tools/guard.py tools/luarules.py` (the game-code rules below, checked in our
 code; `rules: ok <why>` in a comment accepts a line; `--self-test` after changing a rule).
-**`python -I tools/test_all.py`** runs every check, a few side by side, each timed (every
+**`python -I tools/guard.py tools/test_all.py`** runs every check, a few side by side, each timed (every
 `tools/test_*.py`, the three Lua checkers, the dependency checker and `cargo test --workspace`;
 `--no-cargo` without the build); the release workflow runs it and builds only when it passes. Each
 check's CPU is held to its budget (`BUDGETS` there): one grown slower fails, its time said. A check
@@ -266,17 +266,17 @@ recorded while it ran (`tools/inputs.py`: files, listings, stats, import lookups
 registry, by every process it started), kept in the checkout's own `target/test_all/`; one whose
 reads were not all recorded (cargo, git, powershell) always runs; `--all` (and `--strict`, CI's)
 runs everything.
-**A reload of every addon of ours, off the game** (`python -I tools/load_all.py [--open]`): the
+**A reload of every addon of ours, off the game** (`python -I tools/guard.py tools/load_all.py [--open]`): the
 installed addons in the game's order on this PC's real saves, then a minute of frames, each file,
 save, handler and frame timed, a call past 3 s stopped with its stack, the run stopped at 2.5 GB
 of Lua heap. While the player plays, tests run one at a time: the PC's memory is the game's too (a reload hung while tests held 9 GB, 2026-12-05).
 **Nothing of ours can take the machine from the player** (the player's rule: agents work while they
 play, and never crash an application): every Python tool runs inside `tools/guard.py`'s job, a hard
 memory limit a process (a leak stops that process alone, its memory limit said) and below-normal
-priority for it and all it starts (`tools/test_guard.py` proves both and fails a script that does not
-import it); builds go through `python -I tools/cargo.py <args>` (below normal, -j 2, a memory limit),
+priority for it and all it starts. Start tools through `python -I tools/guard.py <script> [args]`.
+The interpreter inherits the job before loading the tool (`tools/test_guard.py` checks its first import); builds go through `python -I tools/guard.py tools/cargo.py <args>` (below normal, -j 2, a memory limit),
 never a bare `cargo`.
-**No data we hold goes unread** (`python -I tools/test_data_coverage.py`, `--table` for each shape,
+**No data we hold goes unread** (`python -I tools/guard.py tools/test_data_coverage.py`, `--table` for each shape,
 its count and its readers): every field of Harvest's records, every field, part and form of the data
 addons' records and every loot key form is read by some reader of the Compendium or Loot, or listed
 with its reason in `tools/data_coverage_allow.txt` ("gap: Gn" until a page shows it, or "deliberate").

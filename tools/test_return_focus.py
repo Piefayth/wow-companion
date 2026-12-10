@@ -1,5 +1,5 @@
 """WC.ReturnFocus gives the controller to a shown window of ours, one already in the cycle too
-(python -I tools/test_return_focus.py; needs lupa).
+(python -I tools/guard.py tools/test_return_focus.py; needs lupa).
 
 Engine.lua's WC.ReturnFocus and WC.IsFocused on a model of Blizzard's controls manager as its code
 reads (Blizzard_GamepadSharedUtility/FrameControlsManager.lua): FrameShown returns at once, focusing

@@ -7,7 +7,6 @@ import sys
 from collections import Counter, defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import guard  # noqa: E402,F401
 
 # MED_H: the hours before the newest scan read scan by scan (medians, buyers), and so how
 # long auctions.py keeps Blizzard's snapshots

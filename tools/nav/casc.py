@@ -1,6 +1,6 @@
 """The game's own files, read from its local storage (CASC), never written.
 
-    python -I tools/nav/casc.py <FileDataID> [out file]     one file's bytes (its size, or saved)
+    python -I tools/guard.py tools/nav/casc.py <FileDataID> [out file]     one file's bytes (its size, or saved)
 
 Our own reader, from the format as wowdev.wiki documents it (CASC, BLTE, the encoding and
 root files); no other project's code. What it reads: `.build.info` beside the game's

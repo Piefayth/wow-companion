@@ -3143,7 +3143,7 @@ C.BookLevel = function() return nav:Depth() - 1 end
 -- a row's words as painting makes them (a row out of view keeps stale words until painted)
 function C.BookWords(it) if it.wordsStale then UI.reword(it) end return it.right end
 
--- Where the page's time goes, by part (WC.Perf spans: python -I tools/perf.py names them)
+-- Where the page's time goes, by part (WC.Perf spans: python -I tools/guard.py tools/perf.py names them)
 do
 	local W = WC.Perf.Wrap
 	-- Keep the page type, not a label per item: one slow draw must identify

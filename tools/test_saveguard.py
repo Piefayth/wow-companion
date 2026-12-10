@@ -1,5 +1,5 @@
 """Our save files stay loadable, and modules' data lives in a save of its own
-(python -I tools/test_saveguard.py; needs `pip install lupa`).
+(python -I tools/guard.py tools/test_saveguard.py; needs `pip install lupa`).
 
 The game reads a save file back as one Lua 5.1 chunk, which holds at most 262,142 distinct
 constants: past it nothing of the file loads (a module's saved queue made the game load none of
@@ -20,7 +20,6 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 import luagame  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")

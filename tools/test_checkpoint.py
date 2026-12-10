@@ -3,7 +3,7 @@ held twice, none a key); a fold restored from it and then fed the chunks closed 
 of the whole journal, table for table; and a checkpoint of another format, install or build is refused
 (the journal folded whole).
 
-    python -I tools/test_checkpoint.py [runs] [seed]
+    python -I tools/guard.py tools/test_checkpoint.py [runs] [seed]
 
 Each run a random journal (harness_compendium's) of at least two chunks: read whole (A); read up to a
 cut, the checkpoint written after that read, a live record arriving meanwhile (held, then folded after
@@ -22,7 +22,6 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import guard  # noqa: E402,F401
 import harness_compendium as book  # noqa: E402
 
 ENCODING = r"""

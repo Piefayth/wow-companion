@@ -1,7 +1,7 @@
 """Every craft the client knows, from its own tables (tools/gamedata.py) and the items' census
 (tools/items.py):
 
-    python -I tools/recipes.py recipe <spell id | name>   a craft: skill line, colour ranks,
+    python -I tools/guard.py tools/recipes.py recipe <spell id | name>   a craft: skill line, colour ranks,
                                                           reagents, what it makes and how many,
                                                           its cooldown (and the category sharing
                                                           it), the item that teaches it (its skill
@@ -9,10 +9,10 @@
                                                           and the trainers seen teaching it (see
                                                           below); an item whose use makes
                                                           something (the Salt Shaker) is a craft
-    python -I tools/recipes.py uses <item id | name>      every craft that uses the item, each as
+    python -I tools/guard.py tools/recipes.py uses <item id | name>      every craft that uses the item, each as
                                                           `recipe` prints it
-    python -I tools/recipes.py makes <item id | name>     every craft that makes the item
-    python -I tools/recipes.py item <item id | name>      an item's state, skill need, bind, prices,
+    python -I tools/guard.py tools/recipes.py makes <item id | name>     every craft that makes the item
+    python -I tools/guard.py tools/recipes.py item <item id | name>      an item's state, skill need, bind, prices,
                                                           the spells it casts or teaches, and the
                                                           vendors seen selling it
 

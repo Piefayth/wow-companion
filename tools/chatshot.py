@@ -1,7 +1,7 @@
 """A picture for the Companion window's chat: a screenshot (or a crop of one)
 written where the game can draw it, and the line that shows it.
 
-    python tools/chatshot.py <image> <name> [x0 y0 x1 y1] [--max W]
+    python tools/guard.py tools/chatshot.py <image> <name> [x0 y0 x1 y1] [--max W]
 
 writes addon/WowCompanion_Agent/Shots/<name>.tga (padded to powers of two;
 gitignored, these are a conversation's, not the addon's) and the same file into

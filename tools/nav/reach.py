@@ -1,6 +1,6 @@
 """Which of a map's surfaces a walk from where players arrive gets to: the tiles joined, then one search.
 
-    python tools/nav/reach.py <map id> [--sub N]     joins the built tiles (build.py), prints the counts,
+    python tools/guard.py tools/nav/reach.py <map id> [--sub N]     joins the built tiles (build.py), prints the counts,
                                                      writes <map>-<sub>/joined.npz beside them
 
     joined(map id, sub) -> ({(tx, ty): {"cell", "z", "kind", "comp", "reach", "held", "along_u", "along_v", "walks",

@@ -67,7 +67,7 @@ jobs:
           git -C docs/wow-ui-source fetch --depth 1 origin e52e9b10ac9a55e7e3a7956f407da0872bf8a922
           git -C docs/wow-ui-source checkout FETCH_HEAD
       - name: Every check
-        run: python -I tools/test_all.py --cargo-cpu --strict
+        run: python -I tools/guard.py tools/test_all.py --cargo-cpu --strict
 
   windows:
     needs: test

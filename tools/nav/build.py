@@ -1,6 +1,6 @@
 """Our walking maps, built from the client's terrain: one cached result per map tile.
 
-    python tools/nav/build.py <map id> [tx ty] [--sub N] [--jobs N] [--force]
+    python tools/guard.py tools/nav/build.py <map id> [tx ty] [--sub N] [--jobs N] [--force]
 
 Reads the game's files (casc.py, geometry.py), finds where a player can stand (surfaces.py)
 and keeps each tile's result in %LOCALAPPDATA%\\wow-companion\\nav\\<build>\\<map>-<sub>\\<tx>_<ty>.npz.

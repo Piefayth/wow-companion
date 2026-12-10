@@ -3,7 +3,7 @@ and mouse, the buttons the window offers (every key the legend would say)
 hang below its bottom rim on a drawer of the window's own make, shown only
 while there is something to press.
 
-    python tools/make_foot_art.py   writes addon/WowCompanion_Agent/Art/Foot-<Left|Run|Right>-<v>.tga
+    python tools/guard.py tools/art/make_foot_art.py   writes addon/WowCompanion_Agent/Art/Foot-<Left|Run|Right>-<v>.tga
 
 The drawer is ConvMenu's drawer (make_frame_art.py's drawer()) turned to hang:
 the window's bottom rim runs on straight across it, the drawer's own rim, the
@@ -40,7 +40,6 @@ from make_scrollbar_art import write_tga
 import sys
 _ART = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [_ART, os.path.dirname(_ART)]
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 VERSION = 4
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")

@@ -45,9 +45,9 @@ files (it never runs in the game) and reports each place a rule is broken:
 A line (or the line above it) holding `rules: ok <why>` in a comment is
 accepted: say why the rule does not apply there.
 
-    python -I tools/luarules.py                 # every addon and module file
-    python -I tools/luarules.py <file.lua> ...  # only these
-    python -I tools/luarules.py --self-test     # the positive control
+    python -I tools/guard.py tools/luarules.py                 # every addon and module file
+    python -I tools/guard.py tools/luarules.py <file.lua> ...  # only these
+    python -I tools/guard.py tools/luarules.py --self-test     # the positive control
 The control, tools/luarules_control.lua, breaks every rule once (and holds
 lines that must pass): a checker that misses one of its own examples proves
 nothing when it reports a file clean. Run it after changing a rule.

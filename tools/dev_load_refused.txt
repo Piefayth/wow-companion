@@ -1,5 +1,5 @@
 # What wow-companion dev-load refuses (src/dev_load.rs), each with why. Written by
-# python -I tools/load_all.py --again (a whole run), never by hand.
+# python -I tools/guard.py tools/load_all.py --again (a whole run), never by hand.
 Harvest/Character.lua: its second run left the session broken: events 564 -> events 569
 Harvest/Company.lua: its second run left the session broken: events 546 -> events 550
 Harvest/Containers.lua: its second run left the session broken: events 584 -> events 590

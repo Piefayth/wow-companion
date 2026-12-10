@@ -3,7 +3,7 @@ title bar and close button), drawn here as vector shapes, bevelled and lit
 from the top left, many samples to a pixel and averaged down, never
 Blizzard's art.
 
-    python tools/make_frame_art.py   writes addon/WowCompanion_Agent/Art/Frame-*-<v>.tga,
+    python tools/guard.py tools/art/make_frame_art.py   writes addon/WowCompanion_Agent/Art/Frame-*-<v>.tga,
                                      Close-*-<v>.tga,
                                      target/window-4k.png (the window mocked at 4K, its
                                      tabs and focus glow too) and target/window-top-4k.png
@@ -33,7 +33,6 @@ from make_scrollbar_art import write_tga, LIGHT, HALF, FOCUS_GLOW
 import sys
 _ART = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [_ART, os.path.dirname(_ART)]
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 VERSION = 26
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")

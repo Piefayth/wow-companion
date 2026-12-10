@@ -47,4 +47,4 @@ jobs:
           path: ~\AppData\Local\wow-companion\data
           key: data-${{ hashFiles('tools/data/*.py') }}
       - name: Every check
-        run: python -I tools/test_all.py --cargo-cpu --strict
+        run: python -I tools/guard.py tools/test_all.py --cargo-cpu --strict

@@ -1,4 +1,4 @@
-"""The Companion window's tabs, held to fit (python -I tools/test_tabs.py; needs lupa): Window.lua's
+"""The Companion window's tabs, held to fit (python -I tools/guard.py tools/test_tabs.py; needs lupa): Window.lua's
 tabLay at each window size (Window.lua's SIZES) and at several pixel sizes (one physical pixel in
 UI units: 1, the player's 0.7111 scale's, and others), for the tabs the window has and for more:
 every place and width is whole pixels and the chosen art's three columns meet edge to edge (a half
@@ -13,7 +13,6 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 import luagame  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")

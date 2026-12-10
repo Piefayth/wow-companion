@@ -1,5 +1,5 @@
 """Loot's tallies of what the windows gave (addon/WowCompanion_Loot/Loot.lua), on the records Harvest
-hands it (python -I tools/test_loot.py; needs `pip install lupa`):
+hands it (python -I tools/guard.py tools/test_loot.py; needs `pip install lupa`):
   - a window some of whose slots were already taken (another player's) is not counted, as one the game
     hid part of: what it held is known in part
   - a fishing catch counts by each area the game named where the line was cast (fishAreas), beside its

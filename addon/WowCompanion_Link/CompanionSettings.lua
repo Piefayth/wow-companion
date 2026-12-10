@@ -10,13 +10,13 @@
 -- (WC.Link.Unheard, the settings page's `off`).
 --
 -- Buttons are set by pressing, as in any game's key settings: confirming a row
--- draws `bind <key> start`; once the companion's status says it is collecting
+-- draws `bind <key> <capture> start`; once the companion's status says it is collecting
 -- (`binding`), the row says so and takes the press: a pad's button, a key or a
 -- mouse button (the companion reads all three). The talk button is one button,
 -- or one key held with Shift, Ctrl or Alt (Ctrl+P: the modifiers down first, the
 -- key's press ends it; a modifier let go alone is the button itself); a
 -- conversation's is a chord, every button that goes down from the first press
--- until all are let go. The row draws `bind <key> <NAMES>` (WoW names joined
+-- until all are let go. The row draws `bind <key> <capture> <NAMES>` (WoW names joined
 -- with +); the companion takes the buttons that went down between the two, so
 -- both sides learn it from the same press, and refuses a chord another key has
 -- or one holding any of the talk button's buttons (its modifier too: talking
@@ -74,7 +74,7 @@ local function stopCapture()
 end
 local function cancelBind()
 	if not K.bindKey then return end
-	command(("bind %s cancel"):format(K.bindKey))
+	command(("bind %s %s cancel"):format(K.bindKey, K.capture))
 	K.bindKey, K.waiting = nil, nil
 	stopCapture()
 	refresh()
@@ -94,9 +94,13 @@ local function startBind(key)
 		return
 	end
 	if K.bindKey then cancelBind() end
-	K.bindKey, K.waiting, K.errors[key] = key, nil, nil
-	command(("bind %s start"):format(key), function()
-		if K.bindKey ~= key or K.waiting then return end
+	K.serial = (K.serial or 0) + 1
+	local id = ("%d.%d"):format(WowCompanionLinkDB.loads, K.serial)
+	K.bindKey, K.capture, K.waiting, K.errors[key] = key, id, nil, nil
+	K.attempt = K.attempt or {}
+	K.attempt[key] = id
+	command(("bind %s %s start"):format(key, id), function()
+		if K.bindKey ~= key or K.capture ~= id or K.waiting then return end
 		K.bindKey = nil
 		stopCapture()
 		K.errors[key] = UNREAD
@@ -125,8 +129,9 @@ local function finish()
 	if taken then
 		return retry(("%s is %s in Key Bindings. Unbind it there, or press another."):format(WowCompanion_Glyph(binding), taken))
 	end
-	command(("bind %s %s"):format(key, names), function()
-		if K.pending[key] ~= names then return end
+	local id = K.capture
+	command(("bind %s %s %s"):format(key, id, names), function()
+		if K.attempt[key] ~= id or K.pending[key] ~= names then return end
 		K.pending[key], K.errors[key] = nil, UNREAD
 		refresh()
 	end)
@@ -283,7 +288,7 @@ bus:On("COMPANION_STATUS", function(inbox)
 		if now[key] == value then K.pending[key] = nil end
 	end
 	-- collecting: the press can be taken now
-	if K.bindKey and inbox.binding == K.bindKey then
+	if K.bindKey and inbox.binding == K.capture then
 		if InCombatLockdown() then
 			cancelBind()
 		else
@@ -296,7 +301,7 @@ bus:On("COMPANION_STATUS", function(inbox)
 	end
 	for _, field in ipairs({ "bind", "set" }) do
 		local answer = inbox[field]
-		if type(answer) == "table" and answer.key then
+		if type(answer) == "table" and answer.key and (field == "set" or (K.attempt and answer.capture == K.attempt[answer.key])) then
 			K.errors[answer.key] = tostring(answer.error or "The companion refused it.")
 			K.pending[answer.key] = nil
 		end

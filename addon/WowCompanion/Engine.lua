@@ -8,7 +8,7 @@
 -- companion's offered press hangs in the window's foot, the Chat tab has a request box, the chat
 -- wheel aims at the pointer; the talk and chord buttons work in either mode); capabilities (other addons'
 -- features behind fixed interfaces, Providers/); WC.Saved, each addon's saved table, and its
--- guard that keeps every save file of ours loadable (below; python -I tools/test_saveguard.py).
+-- guard that keeps every save file of ours loadable (below; python -I tools/guard.py tools/test_saveguard.py).
 -- Saved: WowCompanionDB (Core's own: problems, perf spikes, the load list, capabilities); WowCompanionAimDB (this character's guidance).
 
 ---------------------------------------------------------------------------
@@ -41,7 +41,7 @@
 -- call fills) is kept, never made anew: in the file's published table, or in WC.Kept(name), the
 -- same table at every run of the file, as `K.bus = K.bus or CreateFrame("Frame")`; a frame kept
 -- gets its scripts again from the new code, a hook kept calls the newest function. A file that
--- only defines functions and values needs none of it. `python -I tools/load_all.py --again` runs
+-- only defines functions and values needs none of it. `python -I tools/guard.py tools/load_all.py --again` runs
 -- every file a second time and fails on one that leaves the session otherwise than it was.
 -- (WC.Kept is Startup.lua's, the first file of ours to load.)
 ---------------------------------------------------------------------------

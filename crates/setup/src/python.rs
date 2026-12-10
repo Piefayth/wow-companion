@@ -55,7 +55,7 @@ fn look(tools: &Path) -> Python {
     if (parts.next().unwrap_or(0), parts.next().unwrap_or(0)) < OLDEST {
         return Python::Missing(format!("Python {version} is too old: the tools need {}.{} or newer.", OLDEST.0, OLDEST.1));
     }
-    match python().arg("-I").arg(tools.join("game.py")).arg("packages").output() {
+    match python().arg("-I").arg(tools.join("guard.py")).arg(tools.join("game.py")).arg("packages").output() {
         Ok(out) if out.status.success() => {
             let text = String::from_utf8_lossy(&out.stdout).into_owned();
             let mut lines = text.lines();
@@ -74,7 +74,7 @@ pub fn install(state: Arc<Mutex<Python>>, tools: PathBuf, packages: String) {
     *state.lock().unwrap() = Python::Installing { log: String::new() };
     thread::spawn(move || {
         let spawned = python()
-            .args(["-I", "-m", "pip", "install", "--disable-pip-version-check", "--no-input", "--upgrade", "--target"])
+            .arg("-I").arg(tools.join("guard.py")).args(["-m", "pip", "install", "--disable-pip-version-check", "--no-input", "--upgrade", "--target"])
             .arg(&packages)
             .arg("-r")
             .arg(tools.join("requirements.txt"))

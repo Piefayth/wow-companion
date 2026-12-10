@@ -1,9 +1,8 @@
 """tools/requirements.txt is exactly what the shipped tools (packaging/shipped.ps1's
 $Tools) import beyond the standard library and the tools themselves, by distribution
-name; and each shipped tool has game imported before any of those, since importing game
-puts the packages' folder (game.PACKAGES) in reach:
+name.
 
-    python tools/test_requirements.py      (needs those installed anywhere, to name them)"""
+    python tools/guard.py tools/test_requirements.py      (needs those installed anywhere, to name them)"""
 import ast
 import importlib.metadata
 import os
@@ -46,33 +45,11 @@ def third(found):
     return found - set(sys.stdlib_module_names) - OWN
 
 
-_GAME = {}
-
-
-def brings_game(tool):
-    """Whether importing the tool imports game (its module-level imports, transitively)."""
-    if tool not in OWN_FILES:
-        return False
-    if tool not in _GAME:
-        _GAME[tool] = False
-        _GAME[tool] = any(n == "game" or (n in OWN_FILES and brings_game(n))
-                          for node in tree(tool).body for n in names(node))
-    return _GAME[tool]
-
-
 def check():
     shipped = re.findall(r'"tools/([\w/]+)\.py"', open(os.path.join(ROOT, "packaging", "shipped.ps1"), encoding="utf-8").read())
     imported = set()
     for tool in shipped:
         assert tool in OWN_FILES, f"tools/{tool}.py listed to ship, but not found under tools/"
-        body = tree(tool).body
-        reached = False
-        for node in body:
-            found = names(node)
-            assert reached or not third(found), f"tools/{tool}.py imports {sorted(third(found))} before game"
-            reached = reached or any(n == "game" or (n in OWN_FILES and brings_game(n)) for n in found)
-        nested = {n for node in ast.walk(tree(tool)) if node not in body for n in third(names(node))}
-        assert not nested or brings_game(tool), f"tools/{tool}.py imports {sorted(nested)} and never game"
         imported |= {n for node in ast.walk(tree(tool)) for n in third(names(node))}
     by_module = importlib.metadata.packages_distributions()
     unknown = sorted(m for m in imported if m not in by_module)

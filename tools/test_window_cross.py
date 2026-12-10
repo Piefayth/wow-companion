@@ -1,4 +1,4 @@
-"""Cross on every tool page, as the player presses it (python -I tools/test_window_cross.py; needs lupa).
+"""Cross on every tool page, as the player presses it (python -I tools/guard.py tools/test_window_cross.py; needs lupa).
 
 The real window keys (WindowKeys.lua) bind cross from the real page's pad, on a page placed in the
 window's well with the window holding the controller's focus (the game's shape: a page asked its

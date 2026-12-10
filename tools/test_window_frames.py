@@ -1,5 +1,5 @@
 """No frame of the Companion window's content is made with a parent once the
-window is built (python -I tools/test_window_frames.py; needs `pip install lupa`).
+window is built (python -I tools/guard.py tools/test_window_frames.py; needs `pip install lupa`).
 
 CreateFrame given a parent runs SmartNavigation's hook (SmartNavigation.lua,
 SetupFrameHooks), which re-reads the window holding the parent; in a fight

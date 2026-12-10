@@ -4,7 +4,7 @@ tab, a screenshot cropped to the window, then everything put back (docs/ui-style
 work"). What changed is the worktree's addon/ against the installed copy the game runs, never against a
 branch: what the game shows is what it loaded.
 
-    python -I tools/preview.py <tab> [--setup FILE.lua] [--wait S] [--out PNG] [--name WHO]
+    python -I tools/guard.py tools/preview.py <tab> [--setup FILE.lua] [--wait S] [--out PNG] [--name WHO]
 
   <tab>     the tab to show: Chat, Compendium, Counter, Errands, Settings
   --setup   Lua run after the tab is shown, before the shot (see SETUP below)

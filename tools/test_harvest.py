@@ -1,6 +1,6 @@
 """Property tests for Harvest's model (addon/Harvest/Model.lua) and its reader (tools/harvest.py).
 
-    python -I tools/test_harvest.py [runs] [seed]      (needs `pip install lupa`)
+    python -I tools/guard.py tools/test_harvest.py [runs] [seed]      (needs `pip install lupa`)
 
 The model runs under Lua 5.1 (LuaJIT, as the game's). A simulated world plays what the
 game files hand it: creatures with a truth of their own (loot for us or none, another
@@ -1387,7 +1387,7 @@ def main():
                  + travel(random.Random(base)) + graveyards() + empty_source() + variants()):
         failed += 1
         print("fixed:", line)
-    print(f"seeds {base} to {base + runs - 1} (one again: python -I tools/test_harvest.py 1 <seed>)")
+    print(f"seeds {base} to {base + runs - 1} (one again: python -I tools/guard.py tools/test_harvest.py 1 <seed>)")
     for seed in range(base, base + runs):
         problems = World(random.Random(seed)).run() + Pouches().run(random.Random(seed)) + State().run(random.Random(seed))
         if problems:

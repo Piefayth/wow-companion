@@ -1,4 +1,4 @@
--- Every item a source names, as the game's answer would give it: written by `python -I tools/items.py
+-- Every item a source names, as the game's answer would give it: written by `python -I tools/guard.py tools/items.py
 -- pack` from the items' census (the client's shipped tables, the server's rows the client cached over
 -- them, and what the server answered when asked), in the client's English. Our pages read it through
 -- Core's WC.Item (ItemNames.lua: the game's own answer first, this next, the game asked last), the

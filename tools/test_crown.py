@@ -1,5 +1,5 @@
 """The Crown (Places.lua's T.Crown, drawn by WowCompanion_Nav's Arrow.lua): what each of twelve ways from
-the player holds of a creature's area's heat (python -I tools/test_crown.py; needs lupa).
+the player holds of a creature's area's heat (python -I tools/guard.py tools/test_crown.py; needs lupa).
 
 Random areas (shapes of 4 yd squares), random occupancy (looks and times there per square), random
 players, squares gone to, seen at and just looked at, ground a walk does not reach, and a square aimed at;

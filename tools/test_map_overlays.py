@@ -1,4 +1,4 @@
-"""The Compendium's whole maps (python -I tools/test_map_overlays.py; needs lupa).
+"""The Compendium's whole maps (python -I tools/guard.py tools/test_map_overlays.py; needs lupa).
 
   1. addon/Harvest_Checklist/MapOverlays.lua is what tools/make_map_overlays.py makes now, from the build it
      names (never stale, never edited by hand)

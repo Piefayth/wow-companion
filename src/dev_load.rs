@@ -139,7 +139,7 @@ const NEVER: &[&str] = &[
 ];
 
 /// What the worktree's own check found no file may run again: { "Addon/File.lua": why }, from
-/// tools/dev_load_refused.txt, which `python -I tools/load_all.py --again` writes (a file whose
+/// tools/dev_load_refused.txt, which `python -I tools/guard.py tools/load_all.py --again` writes (a file whose
 /// second run left the session broken, one that uses its addon's private table, one marked
 /// `-- dev-load: never (why)`).
 fn refused(worktree: &Path) -> io::Result<HashMap<String, String>> {

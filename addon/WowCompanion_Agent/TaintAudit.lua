@@ -1,6 +1,6 @@
 -- The taint audit: every place Blizzard's Lua state holds a value an addon wrote.
 -- WowCompanion_TaintAudit.Start() begins it; WowCompanion_TaintAudit.result fills in over the
--- next frames (python -I tools/taint_audit.py starts and reads it through the strip).
+-- next frames (python -I tools/guard.py tools/taint_audit.py starts and reads it through the strip).
 --
 -- It walks every table reachable from Blizzard's globals (a global is Blizzard's when
 -- issecurevariable says so; frames are tables too) and, in each, every entry:

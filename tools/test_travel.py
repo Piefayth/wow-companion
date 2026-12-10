@@ -1,4 +1,4 @@
-"""Our travel facts and flight rules against what players recorded (python -I tools/test_travel.py; needs lupa).
+"""Our travel facts and flight rules against what players recorded (python -I tools/guard.py tools/test_travel.py; needs lupa).
 
   1. addon/WowCompanion_Travel/TravelData.lua is what tools/nav/travel.py makes now (never stale, never edited
      by hand), and loads under Lua 5.1 with Travel.lua; sides by anchors (Stormwind 2 Alliance's,

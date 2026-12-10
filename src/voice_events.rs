@@ -12,7 +12,7 @@ use crate::{
     companion::Companion,
     jobs::{self, Sender},
     lifecycle::InFlight,
-    message::{self, Line, Msg, Out, State},
+    message::{Line, Msg, Out, State},
 };
 
 /// How long after the last clip a request waits for the player to add to it:
@@ -69,12 +69,7 @@ pub(crate) fn on(companion: &Companion, agents: bool, event: Event) -> io::Resul
                 println!("  dropped: dictation cancelled while being heard");
                 return Ok(());
             };
-            let _ = jobs::advance(job, State::Answered);
-            let ended = |msg: Msg| msg.int("job", job).text("slot", dictation).text("state", State::Answered.name());
-            println!("  dictated: {text}");
-            // no line in a conversation (agents need not see every
-            // dictation); the chat box itself shows it
-            deliver(Out::Now(ended(message::dictated(text))))
+            deliver(Out::Dictation { job, words: text.to_owned() })
         }
         Event::Words(slot, text) => {
             let slot = slot.key().to_string();

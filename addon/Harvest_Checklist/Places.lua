@@ -1,5 +1,5 @@
 -- Where a creature stands, from Harvest's records alone, with no game calls (property-tested:
--- python -I tools/test_checklist.py). Each record bounds the creature's distance from where the
+-- python -I tools/guard.py tools/test_checklist.py). Each record bounds the creature's distance from where the
 -- player stood (T.Add: a nameplate within the plates' reach, the interaction distances and the
 -- spell ranges as read, a window within its reach), and its place is where every bound of one
 -- life holds (Grid.lua's G.Region; a life is one GUID, Harvest's Edges.lua): a spot or an area; a life

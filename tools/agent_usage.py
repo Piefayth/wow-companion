@@ -13,9 +13,6 @@ import threading
 from pathlib import Path
 from uuid import UUID
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import guard  # noqa: E402
-
 
 def percent(value):
     if type(value) not in (float, int) or not 0 <= value <= 100:
