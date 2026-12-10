@@ -1,7 +1,4 @@
--- Live game-API value evaluator (WC.LiveValue): reads counts, gold, currencies, cooldowns,
--- auras, quests, skills, XP, reputation, distances, zone, prices, scan age, countdowns, equipped
--- slots and errands directly from WoW APIs and Core capabilities. Never invents numbers; unknown
--- values return "…" or "".
+-- Live panel readings from the client and installed capabilities.
 local S = WC.Style
 
 WC.LiveValue = WC.LiveValue or {}
@@ -116,19 +113,119 @@ local function readAura(id, label)
 	return { label = name, value = "Active", tone = "good", done = true }
 end
 
+local function number(value)
+	if not (issecretvalue and issecretvalue(value)) and type(value) == "number" then return value end
+end
+
+local function readNumber(fn, ...)
+	if not fn then return end
+	local ok, value = pcall(fn, ...)
+	if ok then return number(value) end
+end
+
+-- The game's carried count includes worn gear and equipped bags. One equipment read also serves
+-- a whole auction scan. An unavailable bank count stays unknown.
+local function equipment()
+	local worn = {}
+	local function at(slot)
+		local id = slot and readNumber(GetInventoryItemID, "player", slot)
+		if id then worn[id] = (worn[id] or 0) + 1 end
+	end
+	for slot = 1, 19 do at(slot) end
+	for bag = 1, number(NUM_TOTAL_EQUIPPED_BAG_SLOTS) or number(NUM_BAG_SLOTS) or 0 do
+		at(readNumber(C_Container and C_Container.ContainerIDToInventoryID, bag))
+	end
+	return worn
+end
+
+local function held(id, worn, total)
+	local carried = readNumber(C_Item and C_Item.GetItemCount, id, false)
+	if carried then
+		local equipped = worn[id] or 0
+		return { worn = equipped, bags = math.max(0, carried - equipped), bank = total and math.max(0, total - carried) }
+	end
+end
+
+function LV.Held(id)
+	if id then return held(id, equipment(), readNumber(C_Item and C_Item.GetItemCount, id, true)) end
+end
+
+function LV.HeldItems(ids)
+	local worn, out = equipment(), {}
+	for _, id in ipairs(ids) do
+		local total = readNumber(C_Item and C_Item.GetItemCount, id, true)
+		if total ~= 0 then out[id] = held(id, worn, total) end
+	end
+	return out
+end
+
+-- Count omits zero holders and includes sent mail in its mail total. List supplies
+-- the observation dates. Each still-travelling parcel has its own send record.
+function LV.Inventory(id)
+	local alts = WC.Alts
+	local people = {}
+	if not (alts and alts.Count and alts.List) then return people end
+	local _, counts = alts.Count(id)
+	local byName = {}
+	for _, row in ipairs(counts) do byName[row.name] = row end
+	for _, person in ipairs(alts.List()) do
+		local row = byName[person.name] or {}
+		local chars = _G.WowCompanionAltsDB and _G.WowCompanionAltsDB.chars
+		local record = chars and chars[person.name]
+		local parcels, sent = {}, 0
+		for _, parcel in ipairs(record and record.transit or {}) do
+			local quantity = parcel.items[id]
+			if quantity then
+				parcels[#parcels + 1] = { quantity = quantity, at = parcel.at, from = parcel.from }
+				sent = sent + quantity
+			end
+		end
+		local live = person.me and LV.Held(id)
+		people[#people + 1] = { name = person.name, me = person.me, bags = live and live.bags or (person.seen and (row.bags or 0)),
+			bagsAt = not live and person.seen, bank = person.bankAt and (row.bank or 0), bankAt = person.bankAt,
+			inbox = record and person.mailAt and ((row.mail or 0) - sent), mailAt = person.mailAt,
+			parcels = record and parcels }
+	end
+	return people
+end
+
+local function countReading(spec)
+	local id = spec.id
+	local bank = spec.kind == "bank_count"
+	local have, age
+	if bank then
+		for _, person in ipairs(LV.Inventory(id)) do
+			if person.me then have, age = person.bank, person.bankAt and S.Ago(person.bankAt) break end
+		end
+		if have == nil and WC.Has and WC.Has("compendium", "bankAge") then
+			local comp = WC.Use("compendium")
+			local open
+			age, open = comp.bankAge()
+			if open or age then
+				local held = LV.Held(id)
+				have = held and held.bank
+			end
+		end
+	else
+		local held = LV.Held(id)
+		have = held and held.bags
+	end
+	local value, progress, done
+	if have ~= nil then
+		value, progress, done = countWithNeed(have, spec.need)
+		if age then value = value .. " · " .. age end
+	end
+	return { label = itemLabel(id, spec.label), value = value or "Not recorded", progress = progress,
+		done = done, tone = have == nil and "dim" or (done and "good"), icon = itemIcon(id) }
+end
+
 function LV.Read(spec)
 	if type(spec) ~= "table" then return { label = "", value = "" } end
 	local kind = spec.kind
 	local id = spec.id
 	local label = spec.label
 
-	if kind == "bag_count" or kind == "bank_count" then
-		local itemID = tonumber(id)
-		local have = itemID and C_Item and C_Item.GetItemCount and C_Item.GetItemCount(itemID, kind == "bank_count") or 0
-		local val, prog, done = countWithNeed(have, spec.need)
-		return { label = itemLabel(itemID, label), value = val, progress = prog, done = done,
-			tone = done and "good" or nil, icon = itemIcon(itemID) }
-	end
+	if kind == "bag_count" or kind == "bank_count" then return countReading(spec) end
 
 	if kind == "gold" then
 		local copper = GetMoney and GetMoney() or 0
@@ -217,8 +314,8 @@ function LV.Read(spec)
 		local map, x, y = spec.map, spec.x, spec.y
 		local name = label
 		local address = type(spec.target) == "string" and WC.Pages.Parse(spec.target)
-		local kind = address and address.kind == "thing" and address.sub or "npc"
-		local target = address and tonumber(address.arg) or tonumber(id)
+		local kind = address and address.kind == "thing" and address.sub
+		local target = address and tonumber(address.arg)
 		if not map and target and (kind == "npc" or kind == "object") and WC.Has("itemSource", kind) then
 			local info = WC.Use("itemSource")[kind](target)
 			local spot = info and info.spawns and info.spawns[1]
@@ -226,7 +323,7 @@ function LV.Read(spec)
 			name = name or (info and info.name)
 		end
 		local yd = yardsTo(map, x, y)
-		return { label = name or "Distance", value = yd and S.Yards(math.floor(yd + 0.5)) or "…" }
+		return { label = name or "Distance", value = yd and S.Yards(math.floor(yd + 0.5)) or "Distance unavailable" }
 	end
 
 	if kind == "zone" then
@@ -238,15 +335,21 @@ function LV.Read(spec)
 
 	if kind == "price" then
 		local iid = tonumber(id)
-		local price = iid and WC.Has and WC.Has("price", "auction") and WC.Use("price").auction(iid)
-		return { label = itemLabel(iid, label), value = price and S.Money(price) or "…",
-			icon = itemIcon(iid) }
+		local mk = iid and WC.Has("market", "item") and WC.Use("market")
+		local item = mk and mk.item(iid, spec.house)
+		-- the house it was read at, how deep the floor is and when it was read: never a price alone
+		local value = "No scan"
+		if item and item.taken then
+			value = item.floor and ("%s · %s listed"):format(S.Money(item.floor), S.Count(item.listed)) or "No listings"
+			value = value .. " · " .. item.house .. " " .. S.Ago(item.taken)
+		end
+		return { label = itemLabel(iid, label), value = value, icon = itemIcon(iid) }
 	end
 
 	if kind == "scan_age" then
 		local mk = WC.Has and WC.Has("market", "scanAge") and WC.Use("market")
 		local age = mk and mk.scanAge and mk.scanAge(spec.house)
-		return { label = label or "Last scan", value = age and S.Ago(age) or "…" }
+		return { label = label or "Last scan", value = age and S.Ago(age) or "No scan" }
 	end
 
 	if kind == "countdown" then

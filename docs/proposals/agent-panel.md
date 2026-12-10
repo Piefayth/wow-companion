@@ -90,11 +90,11 @@ The Companion window already has one vocabulary: `Style.*` parts, `WC.Nav` stack
 
 ## 4. Agent Step Contract (`kind = "panel"`)
 
-Engine-agnostic (Claude, Codex, AGY/Gemini): one plain step in `steps` with `title` (optional), `close` (optional), and `panel` (JSON string parsed and validated by `src/agent/spoken.rs`).
+The step carries a panel object with an optional title. To close it, set `close` on the step. The agent’s step log identifies dropped sections by index.
 
 ### Direct address (most compact)
 ```json
-{ "kind": "panel", "panel": "{\"to\":\"item:8170\"}" }
+{ "kind": "panel", "panel": {"to":"item:8170"} }
 ```
 
 ### Composed page or multi-view page (`Style.Chips`)
@@ -107,22 +107,22 @@ Engine-agnostic (Claude, Codex, AGY/Gemini): one plain step in `steps` with `tit
     { "label": "Plan",   "sections": [ ... ] }
   ],
   "sections": [
-    { "type": "page",    "to": "npc:11735", "part": "quests" },
-    { "type": "map",     "map": 1451, "route": true, "marks": [{ "to": "npc:15170" }, { "x": 51.2, "y": 38.4, "label": "Camp" }], "areas": [{ "x": 45, "y": 40, "radius": 10, "tone": "area" }] },
-    { "type": "chart",   "item": 8170, "house": "Horde", "span": "7d", "line": 1653 },
-    { "type": "compare", "label": "COMPARE", "items": ["item:8170", "item:14047"], "metrics": ["price", "vendor", "bags"] },
-    { "type": "list",    "label": "OPTIONS", "entries": [
+    { "kind": "page",    "to": "npc:11735", "part": "quests" },
+    { "kind": "map",     "map": 1451, "route": true, "marks": [{ "to": "npc:15170" }, { "x": 51.2, "y": 38.4, "label": "Camp" }], "areas": [{ "x": 45, "y": 40, "radius": 10, "tone": "area" }] },
+    { "kind": "chart",   "item": 8170, "house": "Horde", "span": "7d", "line": 1653 },
+    { "kind": "compare", "label": "COMPARE", "items": ["item:8170", "item:14047"], "metrics": ["price", "vendor", "bags"] },
+    { "kind": "list",    "label": "OPTIONS", "entries": [
       { "to": "plan:Silithus" },
       { "label": "Silithus loop", "detail": "Scorpids + sandworms", "page": { "title": "Silithus loop", "to": "zone:1451" } }
     ] },
-    { "type": "plan",    "label": "PREP", "steps": [{ "to": "quest:9002" }, { "to": "item:8170", "need": 20 }] },
-    { "type": "live",    "label": "LIVE", "values": [{ "kind": "bag_count", "id": 8170, "need": 20 }, { "kind": "gold" }] },
-    { "type": "actions", "label": "ACTIONS", "buttons": [
+    { "kind": "plan",    "label": "PREP", "steps": [{ "to": "quest:9002" }, { "to": "item:8170", "need": 20 }] },
+    { "kind": "live",    "label": "LIVE", "values": [{ "kind": "bag_count", "id": 8170, "need": 20 }, { "kind": "gold" }] },
+    { "kind": "actions", "label": "ACTIONS", "buttons": [
       { "label": "Target Rutgar", "macro": "/target Rutgar Glyphshaper" },
       { "label": "Guide to Camp", "guide": { "to": "npc:15170" } },
       { "label": "Posts", "to": "counter:posts", "open_tab": true }
     ] },
-    { "type": "facts",   "label": "NOTES", "rows": [{ "key": "Focus", "value": "Bleed-friendly mobs" }] }
+    { "kind": "facts",   "label": "NOTES", "rows": [{ "key": "Focus", "value": "Bleed-friendly mobs" }] }
   ]
 }
 ```

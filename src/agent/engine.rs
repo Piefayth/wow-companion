@@ -444,7 +444,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
     if (/^(WOW_COMPANION|CLAUDE|ENABLE_TOOL|ANTHROPIC)/i.test(k)) env[k] = v;
   }
   const appended = after('--append-system-prompt-file');
-  process.stdout.write(JSON.stringify({ argv, cwd: process.cwd(), env, stdin,
+  process.stdout.write(JSON.stringify({ argv, settings: fs.readFileSync(after('--settings'), 'utf8'), cwd: process.cwd(), env, stdin,
     appended: appended && fs.readFileSync(appended, 'utf8') }) + '\n');
 });
 "#;
@@ -639,6 +639,14 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             .filter(|line| !line.trim().is_empty())
             .map(|line| {
                 let mut value: serde_json::Value = serde_json::from_str(line).unwrap();
+                let frames = value["stdin"].as_str().unwrap().lines()
+                    .map(serde_json::from_str::<serde_json::Value>).collect::<Result<Vec<_>, _>>().unwrap();
+                assert_eq!(frames.len(), 2);
+                assert_eq!(frames[0], serde_json::json!({"type":"control_request","request_id":"init",
+                    "request":{"subtype":"initialize","jsonSchema":crate::agent::schema()}}));
+                let user = &frames[1]["message"]["content"];
+                assert_eq!(frames[1], serde_json::json!({"type":"user","message":{"role":"user","content":user}}));
+                value["stdin"] = user.clone();
                 named(&mut value, &names);
                 value
             })

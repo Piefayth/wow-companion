@@ -10,12 +10,14 @@ local PB = WC.PanelBuild
 
 local SPAN_SEC = { ["24h"] = 86400, ["7d"] = 7 * 86400, ["30d"] = 30 * 86400, ["all"] = nil }
 
-local function itemIcon(id)
-	return id and C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(id) or nil
+local function shallow(source)
+	local copy = {}
+	for k, v in pairs(source) do copy[k] = v end
+	return copy
 end
 
-local function formatRate(n)
-	return n >= 10 and S.Count(math.floor(n + 0.5)) or ("%.1f"):format(n)
+local function itemIcon(id)
+	return id and C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(id) or nil
 end
 
 -- Style.IconKind rule: one Style.List run never mixes rimmed art icons and bare glyphs.
@@ -119,31 +121,55 @@ local function addressDoor(addr, label, detail, keyPrefix)
 
 	if parsed then
 		if parsed.domain == "equip" then
+			local link = GetInventoryItemLink and GetInventoryItemLink("player", parsed.arg)
+			if issecretvalue and issecretvalue(link) then link = nil end
 			local itemID = GetInventoryItemID and GetInventoryItemID("player", parsed.arg)
-			if itemID then
-				addr = "item:" .. itemID
+			if issecretvalue and issecretvalue(itemID) then itemID = nil end
+			local preserved = link and (link:match("|H(item:[^|]+)|h") or link:match("^(item:%d+.*)$")) or (itemID and ("item:" .. itemID))
+			if preserved then
+				addr = preserved
 				parsed = WC.Pages.Parse(addr)
 			else
 				name = name or ("Slot " .. tostring(parsed.arg))
 				right = "Empty"
 			end
 		end
-		if parsed.domain == "compendium" and parsed.kind == "thing" then
-			local num = tonumber(parsed.arg)
+		if parsed and parsed.domain == "compendium" and parsed.kind == "thing" then
+			local num = parsed.itemID or tonumber(parsed.arg)
 			if parsed.sub == "item" and num then
-				name = name or WC.ItemName(num) or ("Item " .. num)
+				local linkName
+				if parsed.link and C_Item and C_Item.GetItemInfo then
+					local ok, n = pcall(C_Item.GetItemInfo, parsed.link)
+					if ok and type(n) == "string" and not (issecretvalue and issecretvalue(n)) then linkName = n end
+				end
+				name = name or linkName or WC.ItemName(num) or ("Item " .. num)
 				icon = itemIcon(num)
 				local m = mk and mk.item and mk.item(num)
-				local bags = C_Item and C_Item.GetItemCount and C_Item.GetItemCount(num, false) or 0
+				local held = WC.LiveValue and WC.LiveValue.Held and WC.LiveValue.Held(num)
+				local bags = held and held.bags or 0
 				right = m and m.floor and S.Money(m.floor) or (bags > 0 and S.Count(bags) or "")
 			elseif (parsed.sub == "npc" or parsed.sub == "object") and num then
 				local info = comp and comp.thing and comp.thing(parsed.sub, num)
 				name = name or (info and info.name) or (parsed.sub .. " " .. num)
-				atlas, icon = true, parsed.sub == "object" and "vignetteloot" or "Waypoint-MapPin-Untracked"
+				atlas, icon = true, (info and info.atlas) or (parsed.sub == "object" and "vignetteloot" or "vignettekill")
 				spot = info and info.spots and info.spots[1]
 				local yd = spot and yardsTo(spot.map, spot.x, spot.y)
 				right = yd and S.Yards(math.floor(yd + 0.5)) or ""
-				detail = detail or (spot and spotLabel(spot)) or nil
+				detail = detail or (spot and spotLabel(spot)) or (info and (info.place or (info.claimed and info.claimed.place))) or nil
+			elseif parsed.sub == "encounter" and num then
+				local info = comp and comp.thing and comp.thing("encounter", num)
+				name = name or (info and info.name) or ("Encounter " .. num)
+				atlas, icon = true, "vignettekill"
+				right = info and info.kills and info.kills > 0 and (S.Count(info.kills) .. " kills") or ""
+				detail = detail or (info and info.place) or nil
+			elseif parsed.sub == "instance" and num then
+				local info = comp and comp.thing and comp.thing("instance", num)
+				name = name or (info and info.name) or ("Instance " .. num)
+				atlas, icon = true, "poi-town"
+			elseif parsed.sub == "faction" and num then
+				local info = comp and comp.thing and comp.thing("faction", num)
+				name = name or (info and info.name) or ("Faction " .. num)
+				atlas, icon = true, "poi-town"
 			elseif parsed.sub == "quest" and num then
 				local lv = WC.LiveValue.Read({ kind = "quest", id = num, label = name })
 				name, right, atlas, icon = lv.label, lv.value, true, "questnormal"
@@ -246,7 +272,7 @@ end
 local function addPage(out, sec, isPrimary, viewKey)
 	local addr = sec.to
 	if not addr or addr == "" then return end
-	local page = WC.Pages and WC.Pages.Resolve and WC.Pages.Resolve(addr, { viewKey = isPrimary and viewKey or nil, part = sec.part })
+	local page = WC.Pages and WC.Pages.Resolve and WC.Pages.Resolve(addr, { viewKey = isPrimary and viewKey or nil, part = sec.part, owner = sec })
 	if page then
 		mergePage(out, page, isPrimary)
 	else
@@ -257,67 +283,49 @@ local function addPage(out, sec, isPrimary, viewKey)
 end
 
 local function addMap(out, sec)
-	local mapID = tonumber(sec.map)
-	if not mapID then return end
-	local isRoute = sec.route == true
-	local stops, marks, shapes = {}, {}, nil
+	local mapID = sec.map
+	local view = { map = mapID, stops = {}, marks = {}, areas = {} }
+	for _, area in ipairs(sec.areas or {}) do view.areas[#view.areas + 1] = area end
 	local comp = cap("compendium")
-	local firstRow = true
-	for i, k in ipairs(sec.marks or {}) do
-		local x, y, name, spot = k.x, k.y, k.label, nil
-		local targetAddr = k.to
-		local parsed = targetAddr and WC.Pages and WC.Pages.Parse and WC.Pages.Parse(targetAddr)
-		local moved = false -- a thing that moves is drawn as its ground (mapArt's shapes), never a pin
-		if parsed and parsed.domain == "compendium" and parsed.kind == "thing"
-			and (parsed.sub == "npc" or parsed.sub == "object") and tonumber(parsed.arg) then
-			local num = tonumber(parsed.arg)
-			local mapArt = cap("mapArt", "shapes")
-			local sh = mapArt and mapArt.shapes(parsed.sub, num, mapID)
-			if sh and sh.shapes and #sh.shapes > 0 then
-				shapes = shapes or {}
-				for _, s in ipairs(sh.shapes) do shapes[#shapes + 1] = s end
-			end
-			moved = sh and sh.moved or false
-			if not x or not y then
-				local info = comp and comp.thing and comp.thing(parsed.sub, num)
-				name = name or (info and info.name)
-				for _, sp in ipairs(info and info.spots or {}) do
-					if sp.map == mapID then x, y = sp.x, sp.y break end
-				end
-				if not x and info and info.spots and info.spots[1] then
-					x, y = info.spots[1].x, info.spots[1].y
+	for i, mark in ipairs(sec.marks or {}) do
+		local key = "mapmark:" .. i
+		local parsed = mark.to and WC.Pages.Parse(mark.to)
+		local subject = not (mark.x and mark.y) and parsed and (parsed.sub == "npc" or parsed.sub == "object") and comp
+			and comp.map and comp.map(parsed.sub, tonumber(parsed.arg), mapID)
+		local name = mark.label or (subject and subject.name) or mark.to or ("Stop " .. i)
+		local spot = (mark.x and mark.y) and { map = mapID, x = mark.x, y = mark.y, name = name }
+		local atlas = parsed and parsed.sub == "object" and "vignetteloot" or "Waypoint-MapPin-Untracked"
+		if not spot and subject then
+			spot = subject.place
+			view.loading = subject.loading or view.loading
+			for _, area in ipairs(subject.areas or {}) do view.areas[#view.areas + 1] = area end
+			if not sec.route then
+				for _, pin in ipairs(subject.marks or {}) do
+					pin = shallow(pin)
+					pin.key, pin.label = key, name
+					view.marks[#view.marks + 1] = pin
 				end
 			end
+		elseif spot and not sec.route then
+			view.marks[#view.marks + 1] = { x = spot.x, y = spot.y, atlas = atlas, key = key, label = name }
 		end
-		name = name or targetAddr or ("Stop " .. i)
-		if x and y then
-			spot = { map = mapID, x = x, y = y, name = name }
-			out.placeSpot = out.placeSpot or spot
-			local key = "mapmark:" .. i
-			local isObj = parsed and parsed.sub == "object"
-			if isRoute then
-				stops[#stops + 1] = { n = i, x = x, y = y, chosen = i == 1, key = key, label = name }
-			elseif not moved then
-				marks[#marks + 1] = { x = x, y = y, atlas = isObj and "vignetteloot" or "Waypoint-MapPin-Untracked",
-					lit = i == 1, key = key, label = name }
-			end
-			local yd = yardsTo(mapID, x, y)
-			local row = {
-				kind = targetAddr and "door" or "thing",
-				key = key, name = isRoute and ("%d. %s"):format(i, name) or name,
-				detail = k.note or ("%.1f, %.1f"):format(x, y),
-				right = yd and S.Yards(math.floor(yd + 0.5)) or "",
-				icon = isObj and "vignetteloot" or "Waypoint-MapPin-Untracked", atlas = true,
-				to = targetAddr,
-				spot = spot, mapMarkKey = key,
-				square = WC.Aim.Guide("Panel", spot),
-			}
-			if firstRow then row.label, firstRow = sec.label or (isRoute and "ROUTE" or "MARKS"), false end
-			out.items[#out.items + 1] = row
+		if sec.route and spot then
+			view.stops[#view.stops + 1] = { n = i, x = spot.x, y = spot.y, key = key, label = name, chosen = i == 1 }
 		end
+		local yd = spot and yardsTo(mapID, spot.x, spot.y)
+		local detail = spot and (mark.note or ("%.1f, %.1f"):format(spot.x, spot.y))
+			or (subject and subject.loading and subject.loading.words) or "No recorded position on this map"
+		out.items[#out.items + 1] = {
+			kind = mark.to and "door" or "thing", key = key, to = mark.to,
+			label = i == 1 and (sec.label or (sec.route and "ROUTE" or "MARKS")) or nil,
+			name = sec.route and ("%d. %s"):format(i, name) or name, detail = detail,
+			right = yd and S.Yards(math.floor(yd + 0.5)) or "", icon = atlas, atlas = true,
+			spot = spot, mapMarkKey = key, square = WC.Aim.Guide("Panel", spot),
+		}
+		out.placeSpot = out.placeSpot or spot
 	end
-	out.map = { map = mapID, stops = stops, marks = marks, areas = sec.areas or {}, shapes = shapes }
-	out.hasLive = true
+	out.map, out.hasLive = view, true
+	if view.loading then out.waiting = true end
 end
 
 local function addChart(out, sec)
@@ -331,88 +339,301 @@ local function addChart(out, sec)
 	out.chart = { reads = reads, line = refLine, span = span, words = "none" }
 	if not out.title then out.title = WC.ItemName(itemID) or ("Item " .. itemID) end
 	out.address = out.address or (sec.house and ("chart:" .. itemID .. ":" .. sec.house) or ("chart:" .. itemID))
-	out.lines[#out.lines + 1] = { kind = "head", text = (m and m.house and (m.house .. " MARKET") or "MARKET"):upper(),
-		value = m and m.taken and S.Ago(m.taken) or nil }
-	if m and m.floor then out.lines[#out.lines + 1] = { text = "Floor", value = S.Money(m.floor) } end
-	if m and m.normal then out.lines[#out.lines + 1] = { text = "Usual", value = S.Money(m.normal) } end
-	if m and m.sold then out.lines[#out.lines + 1] = { text = "Median sold", value = S.Money(m.sold) } end
-	if m and m.listed and m.listed > 0 then out.lines[#out.lines + 1] = { text = "Listed", value = ("%s (%d)"):format(S.Count(m.listed), m.auctions or 0) } end
-	if m and m.perDay and m.perDay > 0 then out.lines[#out.lines + 1] = { text = "Sold / day", value = formatRate(m.perDay) } end
-	if m and m.ladder and #m.ladder > 0 then
-		out.lines[#out.lines + 1] = { kind = "head", text = "LADDER" }
-		local maxC = 1
-		for _, r in ipairs(m.ladder) do maxC = math.max(maxC, r.count) end
-		for i, r in ipairs(m.ladder) do
-			if i > 5 then break end
-			out.lines[#out.lines + 1] = { text = S.Money(r.each), count = S.Count(r.count), bar = r.count / maxC }
+	for _, l in ipairs(mk and mk.lines and mk.lines(itemID, sec.house) or {}) do out.lines[#out.lines + 1] = l end
+end
+
+-- Gear compared as the game compares it: each piece its own item tooltip (Style.ItemTip of its own
+-- link, so an enchant, a suffix, its set, damage and speed and an unmet requirement are the
+-- tooltip's own lines), what is worn beside what would replace it, and under each pair the game's
+-- own stat changes (C_TooltipComparison.GetItemComparisonDelta, the lines Blizzard's comparison
+-- tooltip adds, in its own words and colours). Never a table of strings: the player, of round 19's
+-- table, "LMFAO omg that's awful" (2026-12-10).
+local secret = issecretvalue or function() return false end
+local function shown(v)
+	if secret(v) then return nil end
+	return v
+end
+
+-- the inventory slot's own name and empty picture (the paper doll's), for a slot holding nothing
+local function emptySlotTip(slot)
+	local info = C_PaperDollInfo and C_PaperDollInfo.GetInventorySlotInfoForInvSlot
+	local ok, _, texture, _, slotName = false, nil, nil, nil, nil
+	if info then ok, _, texture, _, slotName = pcall(info, slot) end
+	local name = ok and type(shown(slotName)) == "string" and shown(_G[slotName]) or nil
+	local lines = { { left = type(name) == "string" and name or ("Slot " .. slot) } }
+	lines.icon, lines.kind = ok and shown(texture) or nil, EMPTY
+	return lines
+end
+
+-- one piece of a comparison: { link, addr (its door), tip (Style.ItemTip's lines), state }
+-- state: nil (drawn), "pending" (the game is still sending it), "unserved" (it said it cannot,
+-- or left it unanswered: WC.ItemAsk's false), "empty" (a slot holding nothing)
+local function gearPiece(raw)
+	local p = WC.Pages and WC.Pages.Parse and WC.Pages.Parse(raw)
+	if not p then return nil end
+	local link
+	if p.domain == "equip" then
+		link = shown(GetInventoryItemLink("player", p.arg))
+		link = type(link) == "string" and link or nil
+		if not link then return { addr = raw, tip = emptySlotTip(p.arg), state = "empty" } end
+	elseif p.domain == "compendium" and p.kind == "thing" and p.sub == "item" and (p.itemID or tonumber(p.arg)) then
+		link = p.link or ("item:" .. (p.itemID or p.arg))
+	else
+		return nil
+	end
+	local addr = link:match("|H(item:[^|]+)|h") or link
+	local tip = S.ItemTip(link)
+	if #tip > 0 then return { link = link, addr = addr, tip = tip } end
+	local id = WC.Pages.ItemID and WC.Pages.ItemID(addr) or tonumber(addr:match("item:(%d+)"))
+	local coming = WC.ItemAsk(link)
+	tip = { { left = id and WC.Item(id) or ("Item " .. tostring(id)) } }
+	tip.icon, tip.kind = id and itemIcon(id) or nil, coming and WC.ITEM_WAIT or "Not served"
+	return { link = link, addr = addr, tip = tip, state = coming and "pending" or "unserved" }
+end
+
+-- whether a compare's things are gear: a swap, a worn slot, or items the client's own table names a
+-- slot for (GetItemInfoInstant: no wait on the server)
+local function isGear(sec)
+	if sec.current then return true end
+	for _, raw in ipairs(sec.items) do
+		local p = WC.Pages and WC.Pages.Parse and WC.Pages.Parse(raw)
+		if not p then return false end
+		if p.domain ~= "equip" then
+			local id = p.domain == "compendium" and p.sub == "item" and (p.itemID or tonumber(p.arg))
+			local ok, _, _, _, slot = false
+			if id then ok, _, _, _, slot = pcall(C_Item.GetItemInfoInstant, id) end
+			if not (ok and type(shown(slot)) == "string" and slot ~= "") then return false end
 		end
 	end
+	return true
+end
+
+-- the game's own stat changes from worn to new, its own lines; none when it gives none
+local function deltaOf(new, worn)
+	if not (new.link and worn.link and C_TooltipComparison and C_TooltipComparison.GetItemComparisonDelta) then return {} end
+	local ok, lines = pcall(C_TooltipComparison.GetItemComparisonDelta, { hyperlink = new.link }, { hyperlink = worn.link })
+	lines = ok and shown(lines)
+	local out = {}
+	for _, l in ipairs(type(lines) == "table" and lines or {}) do
+		l = shown(l)
+		if type(l) == "string" and l ~= "" then out[#out + 1] = l end
+	end
+	return out
+end
+
+-- a piece's score under weights the agent gave ({ source, addon, stats = { { stat, weight } } }, each
+-- stat a key of C_Item.GetItemStats): the sum of its stats times their weights, nil while the game has
+-- not sent the piece, false when it will not. Shown with the weights and where they came from, never a score alone.
+local function scoreOf(piece, weights)
+	if piece.state == "empty" then return 0 end
+	if piece.state == "unserved" then return false end
+	if piece.state then return nil end
+	local ok, stats = pcall(C_Item.GetItemStats, piece.link)
+	stats = ok and shown(stats)
+	if type(stats) ~= "table" then return nil end
+	local sum = 0
+	for _, w in ipairs(weights.stats) do
+		local v = shown(stats[w.stat])
+		if type(v) == "number" then sum = sum + v * w.weight end
+	end
+	return sum
+end
+local function scoreText(n)
+	if n == false then return "Not served" end
+	return n and ("%.1f"):format(n) or WC.ITEM_WAIT
+end
+local WEIGHTS_FROM = { profile = "your profile", reasoning = "the agent's reasoning" }
+local function addWeights(out, weights, rows)
+	local name = "Weighted score"
+	for _, r in ipairs(rows) do
+		local a, b = r[1] and scoreOf(r[1], weights), r[2] and scoreOf(r[2], weights)
+		local value, kind
+		if r[1] and r[2] and r.swap then
+			value = scoreText(a) .. " to " .. scoreText(b)
+			if a and b then
+				value = value .. (" (%+.1f)"):format(b - a)
+				kind = b > a and "good" or b < a and "bad" or nil
+			end
+			out.lines[#out.lines + 1] = { text = name, value = value, kind = kind }
+		else
+			for c = 1, 2 do
+				local piece = r[c]
+				if piece then out.lines[#out.lines + 1] = { text = piece.tip[1].left, value = scoreText(c == 1 and a or b) } end
+			end
+		end
+	end
+	local said = {}
+	for _, w in ipairs(weights.stats) do
+		local stat = shown(_G[w.stat])
+		said[#said + 1] = ("%s %s"):format(type(stat) == "string" and stat or w.stat, ("%g"):format(w.weight))
+	end
+	local from = weights.source == "addon" and (weights.addon or "an addon") or WEIGHTS_FROM[weights.source]
+	out.lines[#out.lines + 1] = { text = "Weights, from " .. from .. ": " .. table.concat(said, ", "), kind = "dim" }
+end
+
+local function addGearCompare(out, sec)
+	local pieces, worn, new = {}, {}, {}
+	for _, raw in ipairs(sec.current or {}) do worn[#worn + 1] = gearPiece(raw) end
+	for _, raw in ipairs(sec.items) do new[#new + 1] = gearPiece(raw) end
+	local rows = {}
+	if sec.current then
+		-- worn beside new, pair by pair (a slot's piece beside what replaces it)
+		for i = 1, math.max(#worn, #new) do
+			local a, b = worn[i], new[i]
+			rows[#rows + 1] = { a and a.tip or {}, b and b.tip or {}, deltas = a and b and deltaOf(b, a) or nil,
+				heads = { EQUIPPED or "Equipped", "" } }
+		end
+	else
+		for i = 1, #new, 2 do
+			rows[#rows + 1] = { new[i].tip, new[i + 1] and new[i + 1].tip or {} }
+		end
+	end
+	if sec.label then out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper() } end
+	local waiting = false
+	for _, set in ipairs({ worn, new }) do
+		for _, g in ipairs(set) do
+			pieces[#pieces + 1] = g
+			if g.state == "pending" then waiting = true end
+		end
+	end
+	for _, pair in ipairs(rows) do
+		out.lines[#out.lines + 1] = { tips = { pair[1], pair[2] }, heads = pair.heads, deltas = pair.deltas,
+			deltaHead = pair.deltas and #pair.deltas > 0 and ITEM_DELTA_DESCRIPTION or nil }
+	end
+	if sec.weights then
+		local scored = {}
+		if sec.current then
+			for i = 1, math.max(#worn, #new) do scored[#scored + 1] = { worn[i], new[i], swap = true } end
+		else
+			for i = 1, #new do scored[#scored + 1] = { new[i] } end
+		end
+		addWeights(out, sec.weights, scored)
+	end
+	if waiting then
+		out.waiting = true
+		out.lines[#out.lines + 1] = { loading = { words = WC.ITEM_WAIT } }
+	end
+	-- each piece's own page, a door the cursor lands on
+	local startIdx = #out.items + 1
+	for i, g in ipairs(pieces) do
+		if g.state ~= "empty" then
+			local row = addressDoor(g.addr, g.tip[1].left, nil, "cmp:" .. i .. ":")
+			if #out.items + 1 == startIdx then row.label = "INSPECT" end
+			out.items[#out.items + 1] = row
+		end
+	end
+	normalizeRunIcons(out.items, startIdx)
+	out.hasLive = true
+end
+
+local function toneKind(tone)
+	return tone == "good" and "good" or tone == "bad" and "bad" or tone == "gold" and "title" or tone == "dim" and "dim" or nil
+end
+
+local COMPARE_COL = {
+	price = "AH", vendor = "Vendor", bags = "Bags", level = "Lvl", ilvl = "iLvl",
+	kills = "Kills", windows = "Windows", place = "Place", distance = "Away",
+}
+local function compareData(rawAddr, idx, comp, mk)
+	local door = addressDoor(rawAddr, nil, nil, "cmp:" .. idx .. ":")
+	local addr = door.to or rawAddr
+	local p = WC.Pages and WC.Pages.Parse and WC.Pages.Parse(addr)
+	local metrics = {}
+	if p and (p.domain == "equip" or (p.domain == "compendium" and p.kind == "thing" and p.sub == "item")) then
+		local iid = p.itemID or tonumber(p.arg)
+		if p.domain == "equip" then iid = GetInventoryItemID and shown(GetInventoryItemID("player", p.arg)) end
+		if iid then
+			local m = mk and mk.item and mk.item(iid)
+			local level, vendor = nil, nil
+			if C_Item and C_Item.GetItemInfo then
+				local _, _, _, _, reqLevel, _, _, _, _, _, sellPrice = C_Item.GetItemInfo(addr)
+				level, vendor = shown(reqLevel), shown(sellPrice)
+			end
+			local ilvl = C_Item and C_Item.GetDetailedItemLevelInfo and shown(C_Item.GetDetailedItemLevelInfo(addr))
+			local held = WC.LiveValue and WC.LiveValue.Held and WC.LiveValue.Held(iid)
+			local bags = held and held.bags or nil
+			metrics.price = m and m.floor and S.Money(m.floor) or nil
+			metrics.vendor = (type(vendor) == "number" and vendor > 0) and S.Money(vendor) or nil
+			metrics.bags = bags ~= nil and S.Count(bags) or nil
+			metrics.ilvl = ilvl and tostring(ilvl) or nil
+			metrics.level = level and tostring(level) or nil
+		end
+	elseif p and p.domain == "compendium" and p.kind == "thing" and p.sub == "npc" and tonumber(p.arg) then
+		local info = comp and comp.thing and comp.thing("npc", tonumber(p.arg))
+		if info then
+			local lv = info.level or (info.claimed and info.claimed.level)
+			if lv and lv.lo then
+				local hi = lv.hi or lv.lo
+				metrics.level = lv.lo == hi and tostring(lv.lo) or ("%d–%d"):format(lv.lo, hi)
+			end
+			local kills = (info.kills and info.kills > 0 and info.kills)
+				or (info.claimed and info.claimed.kills and info.claimed.kills > 0 and info.claimed.kills) or nil
+			metrics.kills = kills and S.Count(kills) or nil
+			local wins = (info.corpses and info.corpses > 0 and info.corpses)
+				or (info.claimed and info.claimed.windows and info.claimed.windows > 0 and info.claimed.windows) or nil
+			metrics.windows = wins and S.Count(wins) or nil
+			local spot = info.spots and info.spots[1]
+			metrics.place = (spot and (spot.zone or (spot.map and comp.zoneName and comp.zoneName(spot.map))))
+				or info.place or (info.claimed and info.claimed.place) or nil
+			local yd = spot and yardsTo(spot.map, spot.x, spot.y)
+			metrics.distance = yd and S.Yards(math.floor(yd + 0.5)) or nil
+		end
+	elseif p and p.domain == "compendium" and p.kind == "thing" and p.sub == "encounter" and tonumber(p.arg) then
+		local info = comp and comp.thing and comp.thing("encounter", tonumber(p.arg))
+		if info then
+			metrics.kills = info.kills and info.kills > 0 and S.Count(info.kills) or nil
+			metrics.place = info.place or nil
+		end
+	end
+	return { door = door, name = door.name, icon = door.icon, atlas = door.atlas, metrics = metrics }
 end
 
 local function addCompare(out, sec)
 	local targets = sec.items or {}
 	if #targets == 0 then return end
+	if isGear(sec) then return addGearCompare(out, sec) end
 	local mk = cap("market")
 	local comp = cap("compendium")
+	local items = {}
+	for idx, rawAddr in ipairs(targets) do items[idx] = compareData(rawAddr, idx, comp, mk) end
 	local firstParsed = WC.Pages and WC.Pages.Parse and WC.Pages.Parse(targets[1])
-	local isNpc = firstParsed and firstParsed.sub == "npc"
+	local isNpc = firstParsed and (firstParsed.sub == "npc" or firstParsed.sub == "encounter")
 	local metrics = sec.metrics
 	if not metrics or #metrics == 0 then
-		metrics = isNpc and { "level", "distance" } or { "price", "vendor", "bags" }
+		metrics = isNpc and { "level", "kills", "windows", "place" } or { "price", "vendor", "bags" }
 	end
-	local colTitles = { price = "AH", vendor = "Vendor", bags = "Bags", level = "Lvl", ilvl = "iLvl", distance = "Away" }
-	local cols = {}
-	for _, m in ipairs(metrics) do cols[#cols + 1] = { title = colTitles[m] or m } end
-	out.tableLines = out.tableLines or {}
-	local tbl = { cols = cols, striped = true }
-	tbl[#tbl + 1] = { kind = "head", text = (sec.label or "COMPARE"):upper(), cols = true }
-
+	-- a column the data fills for none of the things is left out
+	local kept = {}
+	for _, met in ipairs(metrics) do
+		for _, it in ipairs(items) do
+			if it.metrics[met] ~= nil then
+				kept[#kept + 1] = met
+				break
+			end
+		end
+	end
+	local addedTable = #kept > 0
+	if addedTable then
+		local cols = {}
+		for _, met in ipairs(kept) do cols[#cols + 1] = { title = COMPARE_COL[met] or met } end
+		local tbl = { cols = cols, striped = true }
+		tbl[#tbl + 1] = { kind = "head", text = (sec.label or "COMPARE"):upper(), cols = true }
+		for _, it in ipairs(items) do
+			local cells = {}
+			for j, met in ipairs(kept) do cells[j] = it.metrics[met] or "—" end
+			tbl[#tbl + 1] = { text = it.name, icon = it.icon, atlas = it.atlas, cells = cells }
+		end
+		normalizeRunIcons(tbl, 2)
+		out.tableLines = out.tableLines or {}
+		out.tableLines[#out.tableLines + 1] = tbl
+	end
 	local startIdx = #out.items + 1
-	local firstRow = true
-	for idx, rawAddr in ipairs(targets) do
-		local p = WC.Pages and WC.Pages.Parse and WC.Pages.Parse(rawAddr)
-		local name, icon
-		local cells = {}
-		local targetAddr = rawAddr
-		if p and (p.domain == "equip" or (p.domain == "compendium" and p.kind == "thing" and p.sub == "item")) then
-			local iid = p.domain == "equip" and (GetInventoryItemID and GetInventoryItemID("player", p.arg)) or tonumber(p.arg)
-			if iid then targetAddr = "item:" .. iid end
-			name = iid and WC.ItemName(iid) or ("Slot " .. tostring(p.arg))
-			icon = iid and itemIcon(iid) or nil
-			local m = iid and mk and mk.item and mk.item(iid)
-			local vendor = iid and C_Item and C_Item.GetItemInfo and select(11, C_Item.GetItemInfo(iid))
-			local ilvl = iid and C_Item and C_Item.GetDetailedItemLevelInfo and C_Item.GetDetailedItemLevelInfo(iid)
-			local bags = iid and C_Item and C_Item.GetItemCount and C_Item.GetItemCount(iid, true) or 0
-			for j, met in ipairs(metrics) do
-				if met == "price" then cells[j] = m and m.floor and S.Money(m.floor) or "—"
-				elseif met == "vendor" then cells[j] = (vendor and vendor > 0) and S.Money(vendor) or "—"
-				elseif met == "bags" then cells[j] = S.Count(bags)
-				elseif met == "ilvl" or met == "level" then cells[j] = ilvl and tostring(ilvl) or "—"
-				else cells[j] = "—" end
-			end
-		elseif p and p.domain == "compendium" and p.kind == "thing" and p.sub == "npc" and tonumber(p.arg) then
-			local num = tonumber(p.arg)
-			local info = comp and comp.thing and comp.thing("npc", num)
-			name = info and info.name or ("NPC " .. num)
-			local spot = info and info.spots and info.spots[1]
-			local yd = spot and yardsTo(spot.map, spot.x, spot.y)
-			for j, met in ipairs(metrics) do
-				if met == "level" then
-					cells[j] = info and info.level and (info.level.lo == info.level.hi and tostring(info.level.lo) or ("%d–%d"):format(info.level.lo, info.level.hi)) or "—"
-				elseif met == "distance" then
-					cells[j] = yd and S.Yards(math.floor(yd + 0.5)) or "—"
-				else cells[j] = "—" end
-			end
-		end
-		if name then
-			tbl[#tbl + 1] = { text = name, icon = icon, cells = cells }
-		end
-		local row = addressDoor(targetAddr, name, nil, "cmp:" .. idx .. ":")
-		if firstRow then row.label, firstRow = "INSPECT", false end
+	for i, it in ipairs(items) do
+		local row = it.door
+		if i == 1 then row.label = addedTable and "INSPECT" or (sec.label or "INSPECT"):upper() end
 		out.items[#out.items + 1] = row
 	end
 	normalizeRunIcons(out.items, startIdx)
-	out.tableLines[#out.tableLines + 1] = tbl
 	out.hasLive = true
 end
 
@@ -463,11 +684,7 @@ local function addList(out, sec)
 	out.hasLive = true
 end
 
-local function addPlan(out, sec, isPrimary)
-	if sec.plan and sec.plan ~= "" then
-		addPage(out, { to = "plan:" .. sec.plan }, isPrimary)
-		return
-	end
+local function addPlan(out, sec)
 	local steps = sec.steps or {}
 	local comp = cap("compendium")
 	local stops, mapID = {}, nil
@@ -532,6 +749,33 @@ local function addPlan(out, sec, isPrimary)
 	out.hasLive = true
 end
 
+-- what of an item the account holds, one line: each holder's places that hold some, with when each
+-- was read (the player, 2026-12-10: no wall of zeros nobody asked for); a place never read is
+-- unknown, never none, and is named as such
+local function addInventory(out, sec)
+	local said, unread = {}, {}
+	local function place(who, words, n, at)
+		if n == nil then unread[#unread + 1] = (who and (who .. " ") or "") .. words return end
+		if n > 0 then said[#said + 1] = ("%s%s %s%s"):format(who and (who .. " ") or "", words, S.Count(n), at and (" · " .. S.Ago(at)) or "") end
+	end
+	local people = WC.LiveValue.Inventory(sec.item)
+	if #people == 0 then
+		local held = WC.LiveValue.Held(sec.item)
+		place(nil, "Bags", held and held.bags)
+	end
+	for _, who in ipairs(people) do
+		place(who.name, "bags", who.bags, who.bagsAt)
+		place(who.name, "bank", who.bank, who.bankAt)
+		place(who.name, "inbox", who.inbox, who.mailAt)
+		for _, parcel in ipairs(who.parcels or {}) do place(who.name, "mail from " .. parcel.from, parcel.quantity, parcel.at) end
+	end
+	local value = #said > 0 and table.concat(said, ", ") or "None held"
+	if #unread > 0 then value = value .. " · never read: " .. table.concat(unread, ", ") end
+	if sec.label then out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper() } end
+	out.lines[#out.lines + 1] = { text = WC.ItemName(sec.item), value = value, icon = itemIcon(sec.item) }
+	out.hasLive = true
+end
+
 local function addLive(out, sec)
 	if sec.label then out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper() } end
 	for _, v in ipairs(sec.values or {}) do
@@ -541,7 +785,7 @@ local function addLive(out, sec)
 			value = r.value or "",
 			icon = r.icon,
 			progress = r.progress,
-			kind = r.tone == "good" and "good" or r.tone == "bad" and "bad" or r.tone == "gold" and "title" or r.tone == "dim" and "dim" or nil,
+			kind = toneKind(r.tone),
 		}
 	end
 	out.hasLive = true
@@ -583,20 +827,46 @@ local function addActions(out, sec, openInTab)
 	end
 end
 
+-- a typed fact's value as the panel says it: the agent gives the number, never the words
+local function numberWords(n)
+	return n == math.floor(n) and S.Count(n) or ("%.1f"):format(n)
+end
+local FACT = {
+	count = function(r) return numberWords(r.n) end,
+	percent = function(r) return (r.n >= 10 and "%.0f%%" or "%.1f%%"):format(r.n) end,
+	money = function(r) return S.Money(r.copper) end,
+	date = function(r) return r.at <= time() and S.Ago(r.at) or date("%b %d %H:%M", r.at) end,
+	none = function() return "None known", "dim" end,
+	change = function(r)
+		local say = r.money and S.Money or numberWords
+		local d = r.after - r.before
+		local words = say(r.before) .. " to " .. say(r.after)
+		if d ~= 0 then words = words .. " (" .. (d > 0 and "+" or "-") .. say(math.abs(d)) .. ")" end
+		return words, d > 0 and "good" or d < 0 and "bad" or nil
+	end,
+}
+-- facts: things as doors with their icons (a run under the section's heading), typed values as lines
 local function addFacts(out, sec)
-	if sec.label then out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper() } end
-	for _, r in ipairs(sec.rows or {}) do
-		out.lines[#out.lines + 1] = {
-			text = r.key or "",
-			value = r.value or "",
-			kind = r.tone == "good" and "good" or r.tone == "bad" and "bad" or r.tone == "gold" and "title" or r.tone == "dim" and "dim" or nil,
-		}
+	local heading = (sec.label or "FACTS"):upper()
+	local said, doors = false, #out.items
+	for i, r in ipairs(sec.rows or {}) do
+		if r.kind == "thing" then
+			local row = addressDoor(r.to, nil, nil, "fact:" .. i .. ":")
+			if #out.items == doors then row.label = heading end
+			out.items[#out.items + 1] = row
+		else
+			if not said and sec.label then out.lines[#out.lines + 1] = { kind = "head", text = heading } end
+			said = true
+			local value, kind = FACT[r.kind](r)
+			out.lines[#out.lines + 1] = { text = r.label, value = value, kind = kind }
+		end
 	end
+	normalizeRunIcons(out.items, doors + 1)
 end
 
 -- The reload the player is asked for, a protected press (ReloadUI): an actions button as an agent
 -- would write it, at the top of the panel's root while opts.reload
-local RELOAD = { type = "actions", buttons = { { label = "Reload UI", macro = "/reload" } } }
+local RELOAD = { buttons = { { label = "Reload UI", macro = "/reload" } } }
 
 function PB.Build(spec, viewKey, opts)
 	opts = opts or {}
@@ -610,7 +880,7 @@ function PB.Build(spec, viewKey, opts)
 	if not spec then return out end
 
 	if spec.to and (not spec.views or #spec.views == 0) and (not spec.sections or #spec.sections == 0) then
-		addPage(out, { to = spec.to, part = spec.part }, true, viewKey)
+		addPage(out, spec, true, viewKey)
 	else
 		local sections = spec.sections or {}
 		if spec.views and #spec.views > 0 then
@@ -623,7 +893,7 @@ function PB.Build(spec, viewKey, opts)
 			out.viewKey = vi
 			local v = spec.views[vi]
 			if v.to then
-				addPage(out, { to = v.to, part = v.part }, true, nil)
+				addPage(out, v, true, nil)
 				sections = v.sections or {}
 			else
 				sections = v.sections or {}
@@ -631,16 +901,37 @@ function PB.Build(spec, viewKey, opts)
 		end
 
 		for i, sec in ipairs(sections) do
-			local ty = sec.type
+			local first, previousMap = #out.items + 1, out.map
+			local ty = sec.kind
 			if ty == "page" then addPage(out, sec, i == 1, nil)
 			elseif ty == "map" then addMap(out, sec)
 			elseif ty == "chart" then addChart(out, sec)
 			elseif ty == "list" then addList(out, sec)
 			elseif ty == "compare" then addCompare(out, sec)
-			elseif ty == "plan" then addPlan(out, sec, i == 1)
+			elseif ty == "plan" then addPlan(out, sec)
+			elseif ty == "inventory" then addInventory(out, sec)
 			elseif ty == "live" then addLive(out, sec)
 			elseif ty == "actions" then addActions(out, sec, opts.openInTab)
 			elseif ty == "facts" then addFacts(out, sec) end
+			local prefix = i .. "/"
+			for j = first, #out.items do
+				local row = shallow(out.items[j])
+				if row.key then row.key = prefix .. row.key end
+				if row.mapMarkKey then row.mapMarkKey = prefix .. row.mapMarkKey end
+				out.items[j] = row
+			end
+			if out.map and out.map ~= previousMap then
+				local map = shallow(out.map)
+				for _, field in ipairs({ "marks", "stops" }) do
+					local points = {}
+					for j, point in ipairs(map[field] or {}) do
+						points[j] = shallow(point)
+						if point.key then points[j].key = prefix .. point.key end
+					end
+					map[field] = points
+				end
+				out.map = map
+			end
 		end
 	end
 

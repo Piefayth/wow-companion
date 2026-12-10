@@ -141,7 +141,9 @@ WC.Provide("itemSource", "Compendium", {
 				if w.item == item then add({ type = "vendor", npc = npc, offer = w, source = source, at = v.time, standing = v.reaction, character = v.by }) end
 			end
 		end
-		for npc, e in pairs(b.npcs) do vendor(npc, e.vendor, "Harvest") end
+		for _, e in ipairs(C.BookFind.byItem[item] or {}) do
+			if e.npc then vendor(e.npc, e.vendor, "Harvest") end
+		end
 		for _, npc in ipairs(ci.vendors or {}) do
 			local v = C.Claims.Vendor(npc)
 			if v then vendor(npc, v, C.Claims.Source(v.build, "vendors")) end
@@ -330,57 +332,10 @@ WC.Provide("nav", "Compendium", {
 }, { rank = 10 })
 
 -- Shared map art capability for Core's WC.MapView (ErrandsRoute, Chat side panel).
-local shapeCache = setmetatable({}, { __mode = "k" })
-local function cachedGeom(G, sh, needFill, needEdge)
-	local c = shapeCache[sh]
-	if not c then c = {}; shapeCache[sh] = c end
-	if needFill and c.traps == nil then c.traps = G.Fill(sh) or false end
-	if needEdge and c.outlines == nil then c.outlines = G.Outline(sh) or false end
-	return c.traps or nil, c.outlines or nil
-end
-
--- a thing's place on mapID as every map draws it: { shapes, moved, claimed }, nil with no place there
-local function placeShapes(kind, id, mapID)
-	local b = book()
-	local e = kind == "npc" and (b and b.npcs and b.npcs[id])
-		or kind == "object" and (b and b.objects and b.objects[id])
-		or nil
-	if not (e and mapID) then return nil end
-	local placed, pending = C.BookPlaceOf(e, mapID)
-	if pending then C.BookWork() end
-	if not placed then return nil end
-	local G, LOOK = C.Grid, C.MapArt and C.MapArt.LOOK
-	if not (G and LOOK) then return nil end
-	local shapes = {}
-	local function add(sh, fill, edge)
-		if not sh then return end
-		local traps, outlines = cachedGeom(G, sh, fill ~= nil, edge ~= nil)
-		shapes[#shapes + 1] = {
-			shape = sh,
-			fill = fill,
-			edge = edge,
-			traps = traps,
-			outlines = outlines,
-		}
-	end
-	-- its ground as the Compendium's map draws it: the look picked's one shape once made (C.BookLookShape),
-	-- else the ground it is made from (B.Drawn); never the blue tiers or pins of a thing that moves
-	local one = C.BookLookShape and C.BookLookShape(placed) or B.Drawn(placed)
-	if one then
-		local f, ed = LOOK.area, LOOK.areaEdge
-		if placed.claimed then
-			f = { f[1], f[2], f[3], (f[4] or 1) / 2 }
-			ed = { ed[1], ed[2], ed[3], (ed[4] or 1) / 2 }
-		end
-		add(one, f, ed)
-	end
-	return { shapes = shapes, moved = placed.moved and true or false, claimed = placed.claimed and true or false }
-end
 WC.Provide("mapArt", "Compendium", {
 	new = function(parent) return C.MapArt and C.MapArt.New(parent) or nil end,
 	look = function() return C.MapArt and C.MapArt.LOOK or nil end,
 	size = function(map) return C.Map and C.Map(map) or nil end,
-	shapes = placeShapes,
 }, { rank = 10 })
 
 -- Structured Compendium read-only summary for Core/Agent panels (Harvest vs Claims kept apart).
@@ -428,16 +383,60 @@ local function creatureSummary(id)
 		svcs[#svcs + 1] = (C.BookM and C.BookM.SERVICE and C.BookM.SERVICE[w]) or w
 	end
 	if B.Fact(e, "repair") or B.Claimed(e, "repair") then svcs[#svcs + 1] = "Repair" end
+	local c = e.claims
+	local dt = c and c.drops
+	local encounters, encKills, instPlace = {}, 0, nil
+	if C.Claims and C.Claims.BossEncounters then
+		for _, eid in ipairs(C.Claims.BossEncounters(id)) do
+			local enc = C.Claims.Encounter and C.Claims.Encounter(eid)
+			if enc then
+				local inst = enc.map and C.Claims.Instance and C.Claims.Instance(enc.map)
+				local pname = inst and inst.name or nil
+				if not instPlace and pname then instPlace = pname end
+				if (enc.kills or 0) > encKills then encKills = enc.kills end
+				encounters[#encounters + 1] = {
+					id = eid, name = C.BookM.encounterName(eid),
+					map = enc.map, instance = pname, kills = enc.kills, pulls = enc.pulls, runs = enc.runs,
+				}
+			end
+		end
+	end
+	local egWindows = 0
+	if C.Claims and C.Claims.LootOf then
+		for _, key in ipairs(C.Claims.LootOf("npc", id)) do
+			local l = C.Claims.Loot(key)
+			if l and not l.spell and (l.windows or 0) > 0 then egWindows = egWindows + l.windows end
+		end
+	end
+	local mapPlace = spots[1] and spots[1].zone
+	if not mapPlace then
+		for map in pairs(e.maps or {}) do
+			mapPlace = zoneName(map)
+			if mapPlace then break end
+		end
+	end
+	local claimedLevel = (c and c.lo and { lo = c.lo, hi = c.hi or c.lo })
+		or (dt and dt.lo and { lo = dt.lo, hi = dt.hi or dt.lo }) or nil
+	local claimedKills = (dt and (dt.kills or 0) > 0 and dt.kills) or (encKills > 0 and encKills) or nil
+	local claimedWindows = (egWindows > 0 and egWindows) or (dt and (dt.opened or 0) > 0 and dt.opened) or nil
+	local claimedPlace = instPlace or (e.unseen and mapPlace) or nil
+	local claimed = (claimedLevel or claimedKills or claimedWindows or claimedPlace) and {
+		level = claimedLevel, kills = claimedKills, windows = claimedWindows, place = claimedPlace,
+	} or nil
 	return {
 		kind = "npc", id = id, key = "npc:" .. id,
 		name = nameOf(e) or C.NpcLabel(id) or ("NPC " .. id),
 		title = C.NpcTitle and (C.NpcTitle(id) or (e.claims and e.claims.title)) or nil,
 		word = B.Word(e),
+		atlas = C.BookState and C.BookState.entryAtlas and C.BookState.entryAtlas(e) or nil,
 		unseen = e.unseen == true,
 		level = e.level,
 		class = e.class,
 		kills = e.kills or 0,
 		corpses = e.corpses or 0,
+		place = not e.unseen and mapPlace or nil,
+		claimed = claimed,
+		encounters = encounters,
 		services = svcs,
 		spots = spots,
 		wares = offers("vendor", C.Claims.Vendor(id), "vendors"),
@@ -473,7 +472,6 @@ local function objectSummary(id)
 end
 
 local function questSummary(id)
-	local b = book()
 	local givers, turnins, spots = {}, {}, {}
 	local who, offers = C.Sources.CharacterID(), {}
 	local q = C.Claims.Quest(id)
@@ -483,16 +481,14 @@ local function questSummary(id)
 		list[#list + 1] = { kind = kind, id = eid, name = name, spot = spot, claimed = claimed, unseen = not e or e.unseen == true }
 		if spot then spots[#spots + 1] = { map = spot.map, x = spot.x, y = spot.y, name = name, kind = kind, id = eid, role = role } end
 	end
-	for _, t in ipairs({ b.npcs, b.objects }) do
-		for _, e in pairs(t) do
-			local eid, kind = e.npc or e.object, e.npc and "npc" or "object"
-			local states = e.offers[id] or {}
-			if states[who] then offers[#offers + 1] = { kind = kind, id = eid, state = states[who], at = e.offerAt[id][who] } end
-			for _, state in pairs(states) do
-				if state == "offer" then location(givers, "Starts", kind, eid, e, false) break end
-			end
-			if B.Takes(e, id) then location(turnins, "Ends", kind, eid, e, false) end
+	for _, e in ipairs(C.BookFind.byQuest[id] or {}) do
+		local eid, kind = e.npc or e.object, e.npc and "npc" or "object"
+		local states = e.offers[id] or {}
+		if states[who] then offers[#offers + 1] = { kind = kind, id = eid, state = states[who], at = e.offerAt[id][who] } end
+		for _, state in pairs(states) do
+			if state == "offer" then location(givers, "Starts", kind, eid, e, false) break end
 		end
+		if B.Takes(e, id) then location(turnins, "Ends", kind, eid, e, false) end
 	end
 	for _, side in ipairs({ { givers, "Starts", q and q.givers }, { turnins, "Ends", q and q.enders } }) do
 		for _, ref in ipairs(side[3] or {}) do
@@ -510,14 +506,11 @@ local function questSummary(id)
 end
 
 local function zoneSummary(mapID)
-	local b = book()
 	local count, seenCount = 0, 0
-	for _, t in ipairs({ b and b.npcs or {}, b and b.objects or {} }) do
-		for _, e in pairs(t) do
-			if e.maps and e.maps[mapID] then
-				count = count + 1
-				if not e.unseen then seenCount = seenCount + 1 end
-			end
+	for _, e in ipairs(C.BookFind.byMap[mapID] or {}) do
+		if e.maps[mapID] then
+			count = count + 1
+			if not e.unseen then seenCount = seenCount + 1 end
 		end
 	end
 	local walked = C.WalkedShare and C.WalkedShare(mapID) or nil
@@ -526,6 +519,44 @@ local function zoneSummary(mapID)
 		name = zoneName(mapID) or ("Zone " .. mapID),
 		known = count, seen = seenCount, walked = walked,
 	}
+end
+
+-- Place geometry is expressed in the same map and yard coordinates the tab draws.
+local function thingMap(kind, id, requested)
+	local e = C.BookFind.entry(kind, id)
+	local result = { marks = {}, areas = {}, name = e and nameOf(e) }
+	local function loading(words, done, total)
+		result.loading = { words = words, done = done, total = total }
+		C.BookWork()
+	end
+	if not C.Ready() then
+		loading("Reading your journal", C.ReadProgress())
+		C.Read()
+		return result
+	end
+	if not e then return result end
+	local here = C.BookState.player()
+	local map = requested or (here and e.maps[here] and here) or C.BookState.lastMap(e)
+	local m = map and e.maps[map] and C.Map(map)
+	if not m then return result end
+	result.map = map
+	local placed, pending = C.BookPlaceOf(e, map)
+	if placed then
+		local layers = { marks = {} }
+		C.BookState.UI.placeLayers({ e = e, map = map, placed = placed }, layers, "panel")
+		for i, pin in ipairs(layers.marks) do
+			result.marks[i] = { x = pin.x / m.w * 100, y = pin.y / m.h * 100, atlas = pin.atlas,
+				lit = pin.lit, other = pin.other, key = "spot:" .. i, label = result.name }
+		end
+		for i, layer in ipairs(layers.shapes) do
+			result.areas[i] = { mw = m.w, mh = m.h, fill = layer.shape.fill, outline = layer.shape.outline,
+				fillColor = layer.fill, edgeColor = layer.edge, noEdge = not layer.edge }
+		end
+		local spot = B.Middle(placed)
+		if spot then result.place = { map = map, x = spot.x / m.w * 100, y = spot.y / m.h * 100, name = result.name } end
+		if layers.waiting then loading(placed.moved and "Finding where it walks" or "Finding its ground") end
+	elseif pending then loading("Finding where it stands") end
+	return result
 end
 
 -- Minimal standings and faction-payout join (Harvest/Character.lua's rep records + live C_Reputation + EG Link turn_ins/creatures.rep).
@@ -572,7 +603,34 @@ local function factionSummary(factionId)
 		standing = st, quests = quests, creatures = creatures }
 end
 
+local function encounterSummary(id)
+	local enc = C.Claims.Encounter(id)
+	if not enc then return nil end
+	local inst = enc.map and C.Claims.Instance(enc.map)
+	return {
+		kind = "encounter", id = id, key = "encounter:" .. id,
+		name = C.BookM.encounterName(id),
+		map = enc.map,
+		place = inst and inst.name or nil,
+		kills = enc.kills or 0,
+		pulls = enc.pulls or 0,
+		runs = enc.runs or 0,
+		bosses = enc.bosses,
+	}
+end
+
+local function instanceSummary(mapId)
+	local inst = C.Claims and C.Claims.Instance and C.Claims.Instance(mapId)
+	if not inst then return nil end
+	return {
+		kind = "instance", id = mapId, key = "instance:" .. mapId,
+		name = inst.name or ("Instance " .. mapId),
+		encounters = inst.encounters or {},
+	}
+end
+
 WC.Provide("compendium", "Compendium", {
+	map = thingMap,
 	thing = function(kind, id)
 		local num = tonumber(id)
 		if kind == "npc" and num then return creatureSummary(num) end
@@ -580,6 +638,8 @@ WC.Provide("compendium", "Compendium", {
 		if kind == "quest" and num then return questSummary(num) end
 		if kind == "zone" and num then return zoneSummary(num) end
 		if kind == "faction" and num then return factionSummary(num) end
+		if kind == "encounter" and num then return encounterSummary(num) end
+		if kind == "instance" and num then return instanceSummary(num) end
 		if kind == "item" and num then
 			local src = WC.Has("itemSource", "sources") and WC.Use("itemSource")
 			return {
@@ -593,6 +653,9 @@ WC.Provide("compendium", "Compendium", {
 	end,
 	zone = function(mapID) return tonumber(mapID) and zoneSummary(tonumber(mapID)) or nil end,
 	zoneName = zoneName,
+	bankAge = function()
+		if C.BookState and C.BookState.MK then return C.BookState.MK.bankAge() end
+	end,
 	travel = function(map)
 		map = tonumber(map)
 		if not map then return nil end
@@ -601,9 +664,9 @@ WC.Provide("compendium", "Compendium", {
 		facts.pending = not C.Ready() or C.Sources.TravelWaits()
 		facts.walked = C.WalkedShare and C.WalkedShare(map)
 		facts.hostiles = {}
-		for id, e in pairs(book().npcs) do
-			if e.maps[map] and not e.unseen and B.Standing(e) == "hostile" then
-				facts.hostiles[#facts.hostiles + 1] = { npc = id, lastSeen = e.maps[map] }
+		for _, e in ipairs(C.BookFind.byMap[map] or {}) do
+			if e.npc and e.maps[map] and not e.unseen and B.Standing(e) == "hostile" then
+				facts.hostiles[#facts.hostiles + 1] = { npc = e.npc, lastSeen = e.maps[map] }
 			end
 		end
 		return facts
@@ -636,7 +699,9 @@ if WC.Pages and WC.Pages.Register then
 		local bs = C.BookState
 		local P = bs and bs.P
 		if not P then return nil end
-		if parsed.kind == "thing" then return P.thing(parsed.raw) end
+		if parsed.kind == "thing" then
+			return P.thing(parsed.sub == "item" and parsed.itemID and ("item:" .. parsed.itemID) or parsed.raw)
+		end
 		if parsed.kind == "zone" then
 			local z = parsed.arg
 			local title = type(z) == "number" and (zoneName(z) or ("Zone " .. z)) or "Place not recorded"
@@ -710,36 +775,27 @@ if WC.Pages and WC.Pages.Register then
 		end
 	end
 
-	local function attachVisuals(page, parsed)
+
+	local function attachVisuals(page, parsed, ctx)
 		local kind, sub, arg = parsed.kind, parsed.sub, parsed.arg
-		local num = tonumber(arg)
+		local num = parsed.itemID or tonumber(arg)
 		if kind == "thing" and sub == "item" and num then
-			local link = R.ItemLink and R.ItemLink(num) or ("item:" .. num)
+			local link = (ctx and ctx.link) or parsed.link or (R.ItemLink and R.ItemLink(num)) or ("item:" .. num)
 			local tipLines = S and S.ItemTip and S.ItemTip(link)
-			if tipLines and #tipLines > 0 then page.tip = { link = link, lines = tipLines } end
-		elseif kind == "thing" and (sub == "npc" or sub == "object") and num then
-			local b = book()
-			local e = sub == "npc" and (b and b.npcs and b.npcs[num]) or (b and b.objects and b.objects[num])
-			if e then
-				local sp = spotsOf(e)
-				local first = sp[1]
-				if first then
-					local nm = nameOf(e)
-					page.placeSpot = { map = first.map, x = first.x, y = first.y, name = nm }
-					-- its pins on that map, the Compendium's map's (B.Pins: a thing that moves none, its ground
-					-- the mapArt shapes')
-					local marks = {}
-					local atlas = sub == "object" and "vignetteloot" or "Waypoint-MapPin-Untracked"
-					local m = C.Map(first.map)
-					local placed = m and C.BookPlaceOf(e, first.map)
-					for i, s in ipairs(placed and B.Pins(placed) or {}) do
-						if #marks < 20 then
-							marks[#marks + 1] = { x = s.x / m.w * 100, y = s.y / m.h * 100, atlas = atlas, lit = i == 1, label = nm, key = "spot:" .. i }
-						end
-					end
-					local drawn = placeShapes(sub, num, first.map)
-					page.map = { map = first.map, marks = marks, shapes = drawn and drawn.shapes }
+			if tipLines and #tipLines > 0 then
+				page.tip = { link = link, lines = tipLines }
+				if ((ctx and ctx.link) or parsed.link) and tipLines[1] and tipLines[1].left then
+					page.title = tipLines[1].left
 				end
+			end
+		elseif kind == "thing" and (sub == "npc" or sub == "object") and num then
+			local view = thingMap(sub, num)
+			if view.map then page.map, page.placeSpot = view, view.place end
+			if view.loading then
+				page.hasLive, page.waiting = true, true
+				if not view.map then page.lines[#page.lines + 1] = { loading = view.loading } end
+			elseif #view.marks == 0 and #view.areas == 0 then
+				page.lines[#page.lines + 1] = { text = "Location", value = "No location recorded", kind = "dim" }
 			end
 		elseif kind == "thing" and sub == "quest" and num then
 			local q = questSummary(num)
@@ -757,7 +813,20 @@ if WC.Pages and WC.Pages.Register then
 			end
 		elseif kind == "zone" and num then
 			local z = zoneSummary(num)
-			page.map = { map = num, marks = {} }
+			local mapSpec = { map = num, marks = {} }
+			if page.waiting then
+				local words, done, total = "Finding where things stand", 0, 1
+				if C.Ready and not C.Ready() then
+					words = "Reading your journal"
+					if C.ReadProgress then done, total = C.ReadProgress() end
+				elseif C.BookFind and not C.BookFind.claimsDone then
+					words = "Reading players' records"
+					local cl = C.BookFind.claims
+					done, total = (cl and cl.n) or 0, math.max(1, (cl and cl.total) or 1)
+				end
+				mapSpec.loading = { words = words, done = done, total = math.max(1, total or 1) }
+			end
+			page.map = mapSpec
 			if z then
 				page.lines[#page.lines + 1] = { kind = "head", text = "ZONE" }
 				if z.walked then
@@ -767,11 +836,21 @@ if WC.Pages and WC.Pages.Register then
 				page.lines[#page.lines + 1] = { text = "Seen by you", value = S.Count(z.seen or 0) }
 			end
 		end
+		return false
 	end
 
 	local function convertModel(model, parsed, place, ctx)
 		local M = C.BookM
 		local title = M and M.name and M.name(place) or parsed.raw
+		if title == "?" and parsed.kind == "thing" then
+			local num = tonumber(parsed.arg)
+			if parsed.sub == "npc" and num then
+				title = (C.NpcLabel and C.NpcLabel(num)) or ("Creature " .. num)
+			elseif parsed.sub == "object" and num then
+				local cl = C.Claims and C.Claims.Object and C.Claims.Object(num)
+				title = (cl and cl.name) or ("Object " .. num)
+			end
+		end
 		local page = {
 			address = parsed.raw,
 			title = title,
@@ -785,7 +864,7 @@ if WC.Pages and WC.Pages.Register then
 			page.views = model.chips
 			page.viewKey = model.chip or model.chips[1].key
 		end
-		attachVisuals(page, parsed)
+		attachVisuals(page, parsed, ctx)
 		local pendingLabel = nil
 		local filled = 0
 		local wantPart = ctx and ctx.part and ctx.part:lower() or nil
@@ -819,10 +898,20 @@ if WC.Pages and WC.Pages.Register then
 					end
 				elseif r.note and r.note ~= "" then
 					if pendingLabel then page.lines[#page.lines + 1] = { kind = "head", text = pendingLabel }; pendingLabel = nil end
-					page.lines[#page.lines + 1] = { text = r.note, kind = "dim" }
-					if r.note:find("Checking", 1, true) then
-						page.hasLive = true
-						page.waiting = true
+					if r.pending then
+						page.hasLive, page.waiting = true, true
+						local load = { words = r.note }
+						if r.note == C.BookM.CHECKING_LOCAL then
+							if not C.Ready() then
+								load.done, load.total = C.ReadProgress()
+								C.Read()
+							else
+								load.done, load.total = C.BookFind.localItemProgress()
+							end
+						end
+						page.lines[#page.lines + 1] = { loading = load }
+					else
+						page.lines[#page.lines + 1] = { text = r.note, kind = "dim" }
 					end
 				elseif r.name and r.name ~= "" then
 					local right = r.right
@@ -866,7 +955,12 @@ if WC.Pages and WC.Pages.Register then
 			end
 		end
 		normalizeRuns(page.items)
-		if (model.waiting or page.waiting) and C.BookWork then C.BookWork() end
+		if page.waiting then
+			if #page.lines == 0 and not (page.map and page.map.loading) then
+				page.lines[1] = { loading = { words = "Reading records" } }
+			end
+			C.BookWork()
+		end
 		return page
 	end
 
@@ -876,6 +970,10 @@ if WC.Pages and WC.Pages.Register then
 			local M = C.BookM
 			local place = placeFromParsed(parsed)
 			if not (M and M.of and place) then return nil end
+			if parsed.kind == "thing" and (parsed.sub == "npc" or parsed.sub == "object") then
+				C.BookFind.entry(parsed.sub, tonumber(parsed.arg))
+			end
+			if ctx and ctx.owner then M.retainWays(ctx.owner, place) end
 			local ent = { place = place, filter = ctx and ctx.viewKey or nil }
 			local model = M.of(ent)
 			if not model then return nil end
@@ -893,8 +991,9 @@ if WC.Pages and WC.Pages.Register then
 				Comp.Open("compendium", place, from)
 				return true
 			end
-			if parsed.kind == "thing" and Comp.CanOpen and Comp.CanOpen("thing", parsed.raw) then
-				Comp.Open("thing", parsed.raw, from)
+			local thingKey = parsed.sub == "item" and parsed.itemID and ("item:" .. parsed.itemID) or parsed.raw
+			if parsed.kind == "thing" and Comp.CanOpen and Comp.CanOpen("thing", thingKey) then
+				Comp.Open("thing", thingKey, from)
 				return true
 			end
 			if Comp.ShowTab then Comp.ShowTab("Compendium"); return true end
@@ -911,28 +1010,7 @@ if WC.Pages and WC.Pages.Register then
 			local reads = mk and mk.history and mk.history(id, house) or {}
 			local m = mk and mk.item and mk.item(id, house)
 			local spanKey = (ctx and ctx.viewKey) or "7d"
-			local lines = {}
-			lines[#lines + 1] = { kind = "head", text = (m and m.house and (m.house .. " MARKET") or "MARKET"):upper(),
-				value = m and m.taken and S.Ago(m.taken) or nil }
-			if m and m.floor then lines[#lines + 1] = { text = "Floor", value = S.Money(m.floor) } end
-			if m and m.normal then lines[#lines + 1] = { text = "Usual", value = S.Money(m.normal) } end
-			if m and m.sold then lines[#lines + 1] = { text = "Median sold", value = S.Money(m.sold) } end
-			if m and m.listed and m.listed > 0 then
-				lines[#lines + 1] = { text = "Listed", value = ("%s (%d)"):format(S.Count(m.listed), m.auctions or 0) }
-			end
-			if m and m.perDay and m.perDay > 0 then
-				local rate = m.perDay >= 10 and S.Count(math.floor(m.perDay + 0.5)) or ("%.1f"):format(m.perDay)
-				lines[#lines + 1] = { text = "Sold / day", value = rate }
-			end
-			if m and m.ladder and #m.ladder > 0 then
-				lines[#lines + 1] = { kind = "head", text = "LADDER" }
-				local maxC = 1
-				for _, r in ipairs(m.ladder) do maxC = math.max(maxC, r.count) end
-				for i, r in ipairs(m.ladder) do
-					if i > 5 then break end
-					lines[#lines + 1] = { text = S.Money(r.each), count = S.Count(r.count), bar = r.count / maxC }
-				end
-			end
+			local lines = mk and mk.lines and mk.lines(id, house) or {}
 			local items = {
 				{ kind = "door", key = "chart:item:" .. id, label = "ITEM", name = WC.ItemName(id) or ("Item " .. id),
 					icon = R.ItemIcon(id), to = "item:" .. id },

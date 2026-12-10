@@ -914,6 +914,8 @@ end
 -- WC.ItemAsk's; none asked for, a hidden
 -- name being no item still to come; a name with its tooltip withheld: its head alone; no level,
 -- picture or price: none said; a kind or slot unknown: the tooltip's line saying it stays a line). tools/test_checklist_window.py (HIDDEN_ITEM) hides each answer in turn.
+-- lines.compact: the name at the row's size (two side by side, WC.Lines' tips). The head's small
+-- line wraps under the name.
 -- Style.TipHeight(lines, w) -> the block's height w wide; Style.TipLeast(lines, w) -> the least of
 -- it that says anything, its head and the two lines under it (a room lower than that shows none);
 -- Style.TipBlock(owner) -> block, block:Set(lines, x, top, w) from owner's top left, block:Hide().
@@ -1012,8 +1014,10 @@ local function tipHigh(face, said, wide)
 	return math.ceil(tipProbe:GetStringHeight())
 end
 -- the head's height (its picture's, or its name's lines and its small line when they are taller)
+local function tipHeadFace(lines) return lines.compact and Style.FONT.row or Style.FONT.title end
 local function tipHeadHigh(lines, w)
-	local words = tipHigh(Style.FONT.title, lines[1].left, w - TIP_ICON - TIP_GAP) + (lines.kind and 2 + tipHigh(Style.FONT.caption, lines.kind) or 0)
+	local wide = w - TIP_ICON - TIP_GAP
+	local words = tipHigh(tipHeadFace(lines), lines[1].left, wide) + (lines.kind and 2 + tipHigh(Style.FONT.caption, lines.kind, wide) or 0)
 	return math.max(TIP_ICON, words)
 end
 local function tipLineHigh(l, w)
@@ -1050,20 +1054,20 @@ function Style.TipBlock(owner)
 		Style.Icon(owner, self.icon, lines.icon, false, TIP_ICON)
 		local q, c = Style.TIP_QUIET, lines[1].colour or Style.PARCHMENT
 		local from, wide = x + TIP_ICON + TIP_GAP, w - TIP_ICON - TIP_GAP
-		local name = words(self.left, 1, Style.FONT.title)
+		local name = words(self.left, 1, tipHeadFace(lines))
 		name:SetJustifyH("LEFT")
 		name:SetWordWrap(true)
 		name:SetWidth(wide)
 		name:SetText(lines[1].left)
 		name:SetTextColor(c[1] * q, c[2] * q, c[3] * q)
-		local nameHigh = tipHigh(Style.FONT.title, lines[1].left, wide)
-		local kindHigh = lines.kind and 2 + tipHigh(Style.FONT.caption, lines.kind) or 0
+		local nameHigh = tipHigh(tipHeadFace(lines), lines[1].left, wide)
+		local kindHigh = lines.kind and 2 + tipHigh(Style.FONT.caption, lines.kind, wide) or 0
 		local y = top - math.max(0, (TIP_ICON - nameHigh - kindHigh) / 2)
 		name:SetPoint("TOPLEFT", owner, "TOPLEFT", from, y)
 		if lines.kind then
 			local kind = words(self.right, 1, Style.FONT.caption)
 			kind:SetJustifyH("LEFT")
-			kind:SetWordWrap(false)
+			kind:SetWordWrap(true)
 			kind:SetWidth(wide)
 			kind:SetPoint("TOPLEFT", owner, "TOPLEFT", from, y - nameHigh - 2)
 			kind:SetText(lines.kind)

@@ -1267,7 +1267,7 @@ win.SelectTab(chatIdx)
 WC.Panel.Open({
 	title = "Three Rows",
 	sections = {
-		{ type = "list", label = "Items", entries = {
+		{ kind = "list", label = "Items", entries = {
 			{ label = "First row", to = "settings" },
 			{ label = "Second row", to = "item:14047" },
 			{ label = "Third row", to = "item:4306" },

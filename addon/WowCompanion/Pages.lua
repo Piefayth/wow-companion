@@ -60,17 +60,42 @@ local function trim(s)
 	return type(s) == "string" and s:match("^%s*(.-)%s*$") or nil
 end
 
--- Parse any canonical address string into { raw, domain, kind, arg, sub }.
+local function extractItemString(s)
+	if type(s) ~= "string" then return nil end
+	local inner = s:match("|H(item:[^|]+)|h")
+	if inner then return inner end
+	return s:match("^(item:%d+.*)$")
+end
+
+-- Canonical numeric item ID from an item link, item string, or parsed address table.
+function Pages.ItemID(addr)
+	if type(addr) == "table" then
+		if addr.itemID then return addr.itemID end
+		addr = addr.link or addr.raw or addr.to or addr.address
+	end
+	local s = extractItemString(addr)
+	return s and tonumber(s:match("^item:(%d+)")) or nil
+end
+
+-- Parse any canonical address string into { raw, domain, kind, arg, sub, itemID?, link? }.
 function Pages.Parse(addr)
 	if type(addr) == "table" then addr = addr.to or addr.address end
 	addr = trim(addr)
 	if not addr or addr == "" then return nil end
 
+	local unwrapped = addr:match("|H(item:[^|]+)|h")
+	if unwrapped then addr = unwrapped end
+
 	local head, rest = addr:match("^([^:]+):(.*)$")
 	local lower = (head or addr):lower()
 
 	if COMPENDIUM_THINGS[lower] and rest and rest ~= "" then
-		return { raw = lower .. ":" .. rest, domain = "compendium", kind = "thing", sub = lower, arg = rest }
+		local out = { raw = lower .. ":" .. rest, domain = "compendium", kind = "thing", sub = lower, arg = rest }
+		if lower == "item" then
+			out.itemID = tonumber(rest:match("^(%d+)"))
+			if rest:find(":", 1, true) then out.link = out.raw end
+		end
+		return out
 	end
 	if lower == "zone" and rest and rest ~= "" then
 		local num = tonumber(rest)
@@ -174,16 +199,30 @@ function Pages.Provider(domain)
 	return K.providers[domain]
 end
 
--- Built-in live equip:<slotID> resolver: delegates to the worn item's canonical address.
+-- Built-in live equip:<slotID> resolver: delegates to the worn item's preserved link/variant.
+local function equipLinkAndID(slot)
+	local link = GetInventoryItemLink and GetInventoryItemLink("player", slot)
+	if issecretvalue and issecretvalue(link) then link = nil end
+	local itemID = GetInventoryItemID and GetInventoryItemID("player", slot)
+	if issecretvalue and issecretvalue(itemID) then itemID = nil end
+	local addr = extractItemString(link) or (itemID and ("item:" .. itemID)) or nil
+	return link, itemID or Pages.ItemID(addr), addr
+end
+
 Pages.Register("equip", {
 	tab = "Compendium",
 	build = function(parsed, ctx)
 		local slot = parsed.arg
-		local itemID = GetInventoryItemID and GetInventoryItemID("player", slot)
-		if itemID then
-			local resolved = Pages.Resolve("item:" .. itemID, ctx)
+		local link, _, addr = equipLinkAndID(slot)
+		if addr then
+			local subCtx = {}
+			for k, v in pairs(ctx or {}) do subCtx[k] = v end
+			subCtx.link = link or addr
+			subCtx.equipSlot = slot
+			local resolved = Pages.Resolve(addr, subCtx)
 			if resolved then
-				resolved.address = "item:" .. itemID
+				resolved.address = addr
+				resolved.link = link or addr
 				return resolved
 			end
 		end
@@ -199,11 +238,11 @@ Pages.Register("equip", {
 		}
 	end,
 	canTab = function(parsed)
-		local itemID = GetInventoryItemID and GetInventoryItemID("player", parsed.arg)
+		local _, itemID = equipLinkAndID(parsed.arg)
 		return itemID ~= nil and Pages.CanOpenTab("item:" .. itemID)
 	end,
 	openTab = function(parsed, from)
-		local itemID = GetInventoryItemID and GetInventoryItemID("player", parsed.arg)
+		local _, itemID = equipLinkAndID(parsed.arg)
 		if itemID then return Pages.OpenInTab("item:" .. itemID, from) end
 		return false
 	end,
