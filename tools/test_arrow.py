@@ -459,12 +459,20 @@ def walking_cost():
             local bgTurns, bgDone = 0, false
             WC.Background(function() bgTurns = bgTurns + 1; return bgDone end)
             p.speed = 7
+            local a
+            for i = 1, 80 do local k, v = debug.getupvalue(WC.Arrow.Display, i) if k == "aim" then a = v break end end
             for i=1, 60 do
                 local hit = ROUTES[#ROUTES].lines[1].pts[1]
                 local dx, dy = hit.x - p.north, hit.y - p.west
                 local d = math.sqrt(dx*dx + dy*dy)
                 local step = math.min(d, 7/60)
                 if d > 0 then p.north, p.west = p.north + step*dx/d, p.west + step*dy/d end
+                -- toward a drop's landing (the needle aims over the takeoff's edge at it): falling until there, as the
+                -- game's body would
+                local landing
+                for _, q in ipairs(a.way and a.way.path or {}) do if q.drop and q.x == hit.x and q.y == hit.y then landing = q end end
+                p.falling = landing ~= nil and step < d
+                if landing and not p.falling then p.z = landing.z or p.z end
                 local t = CPU_MS()
                 frame()
                 total = total + CPU_MS() - t
@@ -484,6 +492,7 @@ def walking_cost():
             frame()
             assert(ROUTES[#ROUTES].lines, dest.name .. ": stopping on own feet wiped the way")
             assert(#ROUTES == routesBefore, dest.name .. ": stopping on own feet redrew the way")
+            p.falling = false
             PROVIDED.release()
             started, finished = 0, 0
             return ms, total, count

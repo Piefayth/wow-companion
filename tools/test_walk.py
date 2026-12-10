@@ -7,7 +7,8 @@ What the mesh guarantees, held on scenes:
   1. open ground: the way is one straight leg, its seconds its length at run speed
   2. a wall with a door: the way goes through the door, no leg into the wall further than the mesh's error (Recast's
      contour simplification, MAX_ERR cells, and the cell any solid it touches fills)
-  3. a ledge: down it by its drop (the landing under the takeoff); up it only by a ramp; with none, no way up
+  3. a ledge: down it by its drop (the landing under the takeoff), taken where the way crosses the takeoff's piece of
+     edge (a portal); up it only by a ramp; with none, no way up
   4. deep water: a straight swim at swim speed
   5. two ADTs: a walk over their seam (its certificate, seconds over the straight line's, printed: the corridor is the one
      the crossing points found, and the funnel straightens within it)
@@ -303,6 +304,13 @@ def cases():
     up = walk(lua, (200.0, 100.0, 0.0), (60.0, 100.0, h))
     check("3 a ledge: down it by its drop (%.1f s, straight %.1f s)" % (down["seconds"] or -1, straight((60, 100), (200, 100)) / RUN),
           down["seconds"] is not None and any(p[2] for p in down["pts"]) and down["seconds"] < straight((60, 100), (200, 100)) / RUN * 1.2)
+    # the drop taken where the straightened way crosses its takeoff's piece of edge (a portal), not at the piece's middle:
+    # no bend where it crosses (the start is square in front of the ledge, so the line to the landing crosses that piece)
+    k = next(i for i, p in enumerate(down["pts"]) if p[2])
+    s0, x0, l0 = down["pts"][k - 2], down["pts"][k - 1], down["pts"][k]
+    bend = (x0[0] - s0[0]) * (l0[1] - x0[1]) - (x0[1] - s0[1]) * (l0[0] - x0[0])
+    check("3 ... the drop taken where the way crosses its piece of the ledge: no bend there (%.2g)" % bend,
+          k >= 2 and abs(bend) < 1e-6 * straight(s0, x0) * straight(x0, l0) + 1e-9)
     check("3 ... up it only by the ramp", up["seconds"] is not None and not any(p[2] for p in up["pts"]) and
           max(p[1] for p in up["pts"]) >= 400)
     tris = ground(h, x1=108) + ground(0.0, x0=108) + wall(108, -20, TILE + 20, 0, h)

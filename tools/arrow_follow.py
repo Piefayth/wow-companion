@@ -30,6 +30,8 @@ TRIPS = {
     "gate": plan_replay.ORGRIMMAR + (1, 330.0, -4700.0),
     # Silithus to Cenarion Hold (test_walk's 14)
     "silithus": (1, -7740.01, 1495.98, None, 1, -6811.39, 836.74),
+    # 70 yd north of Orgrimmar's flight master to it (test_arrow's walking cost)
+    "tower": (1, 1747.59, -4315.71, 30.9, 1, 1677.59, -4315.71),
     # Razor Hill along Durotar's coast to Sen'jin
     "coast": (1, 300.0, -4700.0, None, 1, -800.0, -4900.0),
 }
@@ -73,7 +75,7 @@ function follow(r, speed, turn, seconds)
 	end
 	assert(a.way and a.way.hx, "no way")
 	local first = a.way
-	PATH = first.path
+	PATH, CORRIDOR = first.path, first.walk.corridor
 	p.facing = math.atan2(a.way.hy - p.west, a.way.hx - p.north) % (2 * math.pi)
 	Harvest = { Height = function(done) done(nearZ(a.way, p.north, p.west)) return true end }
 	local planned, blocked = 0, 0
@@ -168,8 +170,12 @@ def run(name, speed, turn, fps, seconds, walk=None):
     req = lua.table_from({**r, "to": lua.table_from(r["to"]), "known": lua.table_from([]), "jumps": lua.table_from([])})
     rows = g.follow(req, speed, math.radians(turn), seconds)
     if os.environ.get("FOLLOW_PATH"):
+        C = g.CORRIDOR
         for i, q in g.PATH.items():
-            print("  path %d: %.3f, %.3f, %s" % (i, q.x, q.y, q.z))
+            pos = C.pos[i]
+            it = C["items"][pos]
+            print("  path %d: %.3f, %.3f, %s%s, item %s %s%s" % (i, q.x, q.y, q.z, " drop" if q.drop else "", pos, it[1],
+                                                               " (takeoff)" if it.drop else ""))
     out = []
     for row in rows.values():
         vals = list(row.values())

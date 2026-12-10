@@ -74,8 +74,10 @@
 --     for loaded ADTs and lazily on first pop for landings in unread ADTs: consistent, so the goal's first pop is the
 --     fastest way over that graph (job.searched its seconds, job.expanded the points expanded; the least f open is no
 --     bound on the straightened way's seconds, so the planner bounds a walk by its straight line alone).
---     The way found is straightened: cut at its fixed points (the places, each takeoff and landing, each portal
---     between ground and water), each stretch pulled tight through its portals (the funnel), then each shore
+--     The way found is straightened: cut at its fixed points (the places, each landing, each portal between ground
+--     and water), each stretch pulled tight through its portals (the funnel; a drop's takeoff is the piece of edge the
+--     bake dropped from, a portal to the landing, so the way crosses it where it runs straightest, a point of the path
+--     there), then each shore
 --     crossing slid along its portal to where the two speeds' seconds are least (golden section), and the funnel
 --     again, until nothing moves by MOVED yards or ROUNDS rounds. Its seconds are each leg's flat length over its
 --     stretch's speed, a drop's leg run: never more than the search's.
@@ -1995,17 +1997,30 @@ local function pulled(items, run, pace)
 		local a, b = fixed[k - 1], fixed[k]
 		-- what lies between two fixed points is portals
 		local sp = a[1] + 1 < b[1] and items[a[1] + 1][4] or b[6] or run
+		local corners, marks = {}, {}
+		funnel(a[2], a[3], b[2], b[3], items, a[1] + 1, b[1] - 1, corners, pace, nil, marks)
+		local last, lastPos = a, a[1]
+		for ci, c in ipairs(corners) do
+			if not ((c[1] == a[2] and c[2] == a[3]) or (c[1] == b[2] and c[2] == b[3])) then
+				pts[#pts + 1] = { x = c[1], y = c[2], z = c[3], speed = sp, item = a[1] + 0.5, pos = marks[ci] }
+				last, lastPos = { 0, c[1], c[2] }, marks[ci]
+			end
+			if ci % 8 == 0 then pace() end
+		end
 		if b[5] then
+			-- a drop: where the way crosses its takeoff's piece (a point of the path when no corner of it is: the drop
+			-- begins there), then the landing, reached by the drop
+			local d = items[b[1] - 1]
+			if lastPos ~= b[1] - 1 then
+				local l, r = d[2], d[3]
+				local ux, uy = r[1] - l[1], r[2] - l[2]
+				local vx, vy = b[2] - last[2], b[3] - last[3]
+				local den = vx * uy - vy * ux
+				local f = den ~= 0 and max(0, min(1, ((l[1] - last[2]) * vy - (l[2] - last[3]) * vx) / den)) or 0.5
+				pts[#pts + 1] = { x = l[1] + ux * f, y = l[2] + uy * f, z = l[3] + (r[3] - l[3]) * f, speed = sp, item = a[1] + 0.5, pos = b[1] - 1 }
+			end
 			pts[#pts + 1] = { x = b[2], y = b[3], z = b[4], speed = run, drop = true, item = b[1], pos = b[1] }
 		else
-			local corners, marks = {}, {}
-			funnel(a[2], a[3], b[2], b[3], items, a[1] + 1, b[1] - 1, corners, pace, nil, marks)
-			for ci, c in ipairs(corners) do
-				if not ((c[1] == a[2] and c[2] == a[3]) or (c[1] == b[2] and c[2] == b[3])) then
-					pts[#pts + 1] = { x = c[1], y = c[2], z = c[3], speed = sp, item = a[1] + 0.5, pos = marks[ci] }
-				end
-				if ci % 8 == 0 then pace() end
-			end
 			pts[#pts + 1] = { x = b[2], y = b[3], z = b[4], speed = sp, item = b[1], pos = b[1] }
 		end
 		if k % 8 == 0 then pace() end
@@ -2062,13 +2077,29 @@ local function straighten(W, chain, pace)
 				else items[#items + 1] = { "P", left, right, sp, fr, to } end
 			end
 		elseif kind == LANDING then
-			-- its takeoff, with the open edge it leaves by (the arrow aims over it at the landing), then the landing
+			-- its takeoff, the piece of the open edge it leaves by (the bake cut the edge into pieces and dropped from
+			-- each one's middle: the drop is taken anywhere along it), a portal to the landing, then the landing. (A
+			-- takeoff a point the way had to pass through was circled by a player who could not turn onto it: 140 of the
+			-- 145 sharp turns following Orgrimmar's streets at run speed, 2026-12-10)
 			local A, p, k = W.adtOf(floor(via / 65536)), via % 65536, getField(W.PAUX, n)
 			local e = (p - 1) * NVP
 			local a, c = A.pv[e + A.dj[k]], A.pv[e + A.dj[k] % A.pn[p] + 1]
+			local ex, ez, eh = A.vx[c] - A.vx[a], A.vz[c] - A.vz[a], A.vh[c] - A.vh[a]
+			local L2 = ex * ex + ez * ez
+			-- (dropsOf's pieces: the takeoff at the middle of one of ceil(its cells * 2 / SPACING) equal pieces)
+			local half = 0.5 / max(1, ceil(sqrt(L2) * 2 / SPACING))
+			local t = ((A.tx[k] - A.vx[a]) * ex + (A.tz[k] - A.vz[a]) * ez) / L2
+			local function at(f)
+				return { A.x0 + (A.vz[a] + f * ez) * CS, A.y0 + (A.vx[a] + f * ex) * CS, (A.vh[a] + f * eh) * CH }
+			end
 			local nx, ny, nz = getField(W.PX, n), getField(W.PY, n), getField(W.PZ, n)
-			items[#items + 1] = { "F", A.x0 + A.tz[k] * CS, A.y0 + A.tx[k] * CS, nil, false, sp,
-				edge = { wx(A, a), wy(A, a), wx(A, c), wy(A, c), nx, ny } }
+			local pa, pb = at(t - half), at(t + half)
+			local cfx, cfy = centroid(A, p)
+			local dx, dy = nx - cfx, ny - cfy
+			local mx, my = (pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2
+			local left, right = pa, pb
+			if dx * (pa[2] - my) - dy * (pa[1] - mx) <= 0 then left, right = pb, pa end
+			items[#items + 1] = { "P", left, right, sp, via, false, drop = true }
 			items[#items + 1] = { "F", nx, ny, nz, true, run, node = idx }
 		elseif kind == GOAL then
 			local gp = W.goals[via]
@@ -2540,7 +2571,8 @@ local function stepWalk(W, to, walk, J)
 	-- items, and each fixed item's point in the path
 	local cells, at = { { getField(PA1, chain[1]) * 65536 + getField(PP1, chain[1]), W.startItem } }, {}
 	for i, it in ipairs(items) do
-		if it[1] == "P" or it[1] == "S" then cells[#cells + 1] = { it[#it], i }
+		-- (a takeoff's portal enters no cell: the landing's is the landing's own, the next stretch's start)
+		if (it[1] == "P" and not it.drop) or it[1] == "S" then cells[#cells + 1] = { it[#it], i }
 		elseif it[1] == "F" and it[5] then
 			local n = chain[it.node]
 			cells[#cells + 1] = { getField(PA1, n) * 65536 + getField(PP1, n), i }
@@ -2697,9 +2729,10 @@ end
 -- stands at). Off the corridor, the furthest of the path's points from the cell from's on in sight; nil when none is.
 -- The yards past a funnel corner are the path's own when the corner is a point of the path in that stretch (a way's
 -- suffix from one of its corners is the fastest from there), else the funnel from the corner through the portals past
--- its own, worked out once a stretch and corner and kept. Straight on to a takeoff from inside its polygon, it aims
--- over the takeoff's edge at the landing where the line there leaves the polygon by that edge (the polygon is convex:
--- nothing else is crossed).
+-- its own, worked out once a stretch and corner and kept. A stretch that ends at a drop's landing crosses the takeoff's
+-- piece of edge as a portal, so the needle aims over the edge at the landing wherever the line crosses the piece (the
+-- points of the path on that piece are no sight's: the funnel crosses it); off the corridor with the landing in sight
+-- the drop is behind: the next stretch's.
 local scratch = {}
 local function clear(t) for n = #t, 1, -1 do t[n] = nil end end
 -- the first of the path's points 1 .. k whose place among the items is v or past it (pos rises along the path)
@@ -2729,7 +2762,8 @@ function T.Steer(walk, at, x, y, from)
 	local on = ci ~= nil
 	ci = ci or from
 	local i0, fx, fy, j = cells[ci][2] + 1, nil, nil, nil
-	for i = i0, #items do
+	local i = i0
+	while i <= #items do
 		local it = items[i]
 		local px, py
 		if it[1] == "F" then
@@ -2740,9 +2774,10 @@ function T.Steer(walk, at, x, y, from)
 		end
 		if px then
 			fx, fy, j = px, py, i
-			if px ~= x or py ~= y or i == #items then break end
+			if i == #items or not ((px == x and py == y) or not on and it[5] and T.Sight(C.inst, at, x, y, px, py)) then break end
 			i0 = i + 1
 		end
+		i = i + 1
 	end
 	if not fx then return nil end
 	local speed = j > i0 and items[i0][4] or (items[j][1] == "F" and items[j][6] or items[j][4])
@@ -2765,11 +2800,13 @@ function T.Steer(walk, at, x, y, from)
 			m0 = pk and pk + 1 or firstFrom(C.pos, ai, k)
 		end
 	else
-		m0 = firstFrom(C.pos, cells[ci][2], k)
+		m0 = firstFrom(C.pos, i0 - 1, k)
 	end
-	-- the furthest of the path's points from m0 on in sight
+	-- the furthest of the path's points from m0 on in sight (before a drop's takeoff piece)
+	local last = k
+	if items[j][5] then last = firstFrom(C.pos, j - 1, k) - 1 end
 	local seen0
-	for m = m0 or k + 1, k do
+	for m = m0 or last + 1, last do
 		local q = path[m]
 		if not T.Sight(C.inst, at, x, y, q.x, q.y) then break end
 		seen0 = m
@@ -2818,14 +2855,6 @@ function T.Steer(walk, at, x, y, from)
 	-- straight on to the stretch's end
 	local dx, dy = fx - x, fy - y
 	local dist = sqrt(dx * dx + dy * dy)
-	local e = items[j].edge
-	if e and on and j == i0 then
-		local d1 = tri(x, y, e[5], e[6], e[1], e[2])
-		local d2 = tri(x, y, e[5], e[6], e[3], e[4])
-		if d1 * d2 <= 0 and tri(e[1], e[2], e[3], e[4], x, y) * tri(e[1], e[2], e[3], e[4], e[5], e[6]) <= 0 then
-			return e[5], e[6], dist, swum, k, ci
-		end
-	end
 	return fx, fy, dist, swum, k, ci
 end
 

@@ -886,7 +886,7 @@ target = function(w, x, y, at)
 	for i = k, 1, -1 do
 		local q = w.path[i]
 		if q.x == cx and q.y == cy then mk = i break end
-		if q.drop then break end
+		if q.drop and i < k then break end -- (a landing ends its own stretch; one before it began it)
 	end
 	t = t or {}
 	w.target = t
