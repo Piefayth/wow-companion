@@ -105,7 +105,14 @@ C_Container = {
 	GetContainerNumFreeSlots = function(b) return b == 0 and 8 or 0 end,
 	GetItemCooldown = function() return 0, 0, 1 end,
 }
+GetTimePreciseSec = GetTime
+UnitPosition = function() return 0, 0, 0, 1 end
+CreateVector2D = function(x, y) return { x=x, y=y } end
 C_Map = {
+	GetWorldPosFromMapPos = function(map, pos)
+		assert(map == 1451)
+		return 1, { GetXY = function() return pos.x * 100, pos.y * 100 end }
+	end,
 	GetMapInfo = function(id) return { name = id == 1451 and "Silithus" or ("Zone " .. tostring(id)) } end,
 	GetBestMapForUnit = function() return 1451 end,
 	GetPlayerMapPosition = function() return { x = 0.50, y = 0.35 } end,
@@ -152,7 +159,6 @@ local CAPS = {
 	nav = {
 		here = function() return 1, 1000, 2000 end,
 		world = function(map, x, y) return 1, 1000 + (x - 50) * 10, 2000 + (y - 35) * 10 end,
-		aim = function(map, x, y, name) AIMED = { map = map, x = x, y = y, name = name } end,
 	},
 	market = {
 		house = function() return "Horde" end,
@@ -202,7 +208,7 @@ local CAPS = {
 	},
 }
 for cap, impl in pairs(CAPS) do WC.Provide(cap, "Fixture", impl) end
-C_AddOns = { IsAddOnLoaded = function(name) return name == "Polestar" end }
+C_AddOns = { IsAddOnLoaded = function(name) return name == "Polestar" or name == "WowCompanion_Nav" end }
 Polestar = { Pins = { SetLayer = function(layer, pins)
 	if layer ~= "WowCompanion.aim" then
 		PINNED = { map = pins[1].map, label = pins[1].tooltip }
@@ -443,7 +449,8 @@ assert(prompts[1][1] == "PAD1" and prompts[1][2] == "Stonelash Scorpid")
 assert(prompts[2][1] == "PAD2" and prompts[2][2] == "Chat")
 assert(pad.squareLabel() == "Guide me")
 pad.square()
-assert(AIMED and AIMED.map == 1451 and math.abs(AIMED.x - 53.3) < 0.01)
+local continent, x, y = WC.Arrow.At()
+assert(continent == 1 and math.abs(x - 53.3) < 0.01 and math.abs(y - 31.3) < 0.01)
 
 -- Follow link: item:8170 -> npc:11735 (depth 2)
 pad.cross()
@@ -605,7 +612,8 @@ post(btn, "LeftButton", false)
 -- Guide & Pin actions act locally
 pad.move(0, 1)
 pad.cross()
-assert(AIMED and AIMED.map == 1451 and math.abs(AIMED.x - 51.2) < 0.01)
+continent, x, y = WC.Arrow.At()
+assert(continent == 1 and math.abs(x - 51.2) < 0.01 and math.abs(y - 38.9) < 0.01)
 pad.move(0, 1)
 pad.cross()
 assert(PINNED and PINNED.map == 1451 and PINNED.label == "Pin Camp")
@@ -649,6 +657,16 @@ VIEW_SLOT = ""
 WC.Panel.OnConversation("")
 assert(not WC.Panel.IsOpen(), "Main stays closed while l1 has its own open panel")
 
+C_AddOns.IsAddOnLoaded = function() return false end
+local spot = { map=1451, x=51, y=39 }
+local page = WC.PanelBuild.Build({ sections={{ type="actions", buttons={{guide=spot}, {pin=spot}} }} })
+for _, row in ipairs(page.items) do
+	assert(row.cant == "Unavailable" and not row.press, "an absent provider offered a coordinate action")
+end
+for _, action in ipairs(WC.Panel.RowMenu({spot=spot})) do
+	assert(action[1] ~= "Guide me" and action[1] ~= "Pin on map")
+end
+
 DRAWING = false
 return "ok"
 """
@@ -671,6 +689,7 @@ def main():
         os.path.join(CORE, "Aim.lua"),
         os.path.join(CORE, "Background.lua"),
         os.path.join(CORE, "Style.lua"),
+        os.path.join(ROOT, "addon", "WowCompanion_Nav", "Arrow.lua"),
         os.path.join(CORE, "ScrollBar.lua"),
         os.path.join(CORE, "Chart.lua"),
         os.path.join(CORE, "Lines.lua"),

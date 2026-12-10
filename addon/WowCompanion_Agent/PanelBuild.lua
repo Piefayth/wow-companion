@@ -101,10 +101,11 @@ local function resolvePlace(p)
 end
 
 function PB.Pin(spot, label)
-	local pins = cap("pins", "set")
-	if not (spot and spot.map and spot.x and spot.y and pins) then return end
+	local pins = WC.Use("pins")
+	local set = pins and pins.set
+	if not (spot and spot.map and spot.x and spot.y and set) then return end
 	return { words = label or "Pin on map", fn = function()
-		pins.set("panel", { { map = spot.map, x = spot.x, y = spot.y, label = label or spot.name } })
+		set("panel", { { map = spot.map, x = spot.x, y = spot.y, label = label or spot.name } })
 	end }
 end
 
