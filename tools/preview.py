@@ -30,7 +30,8 @@ it. So the preview never re-runs an existing file. It shows:
   - a changed literal value: a top-level `Path = <literal>` (a number, a string, a boolean, or a table
     of them) whose Path reaches a global table (`Style.NAME = { ... }` in Style.lua, where Style is
     WC.Style). Set in place (a table's fields changed in the table every page already holds) and put
-    back exactly: the very values that were there.
+    back exactly: the very values that were there. What read the value only at load (a font object's
+    colour, a frame built once) keeps the old one: the shot then shows no change.
   - a new file (in the worktree, not installed): run as agent code, in .toc order, its frames and
     registrations staying until a reload (frames cannot be destroyed). It must fit one send
     (SEND_MOST): every send stays in the inbox for the rest of the session and is read again at every
