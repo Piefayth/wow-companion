@@ -54,6 +54,9 @@ local BURST, BURST_MS = Grid.BURST, Grid.BURST_MS
 -- the side of the squares the path's points are found by, thousandths of the map (a map's yards are
 -- known only when a place on it is solved)
 local PATH_BUCKET = 20
+-- the square at i, j (in squares) as one number, a square's key (never a string made at every point)
+local function square(i, j) return i * 65536 + j end
+local NONE = {}
 
 -- What Harvest's records say of where creatures stood: bounds on a creature's distance from the
 -- player's places (thousandths of the map), { x, y, lo, hi }: it stood between lo and hi yards
@@ -76,7 +79,8 @@ function T.Facts()
 		               -- lastI (its last path point: its map and index in the map's paths), pending }
 		paths = {},    -- map -> { x, y, sk (scope and stretch), k, ok (trusted), rd (rounded): where the player walked, one
 		               -- array a field (a table a point made the collector's work show in the replay's
-		               -- frames), by = { [bucket] = { index, ... } }, of = { [stretch] = { index, ... } } };
+		               -- frames), by = { [square] = { [holidays] = { index, ... } } } (the trusted points whose
+		               -- holidays are known, by the holidays on: T.When's), of = { [stretch] = { index, ... } } };
 		               -- a stretch is one layer and instance between moves
 		holidays = {}, -- the sets of holidays records were written under ({ [eventID] = icon }), each once: a path
 		               -- point's and a shop read's are an index here
@@ -84,11 +88,12 @@ function T.Facts()
 		when = {},     -- "npc:id" | "object:id" | "ware:npc:item" -> the holidays on at every sighting of it
 		               -- whose holidays are known (their intersection, { [eventID] = true }), false when
 		               -- some known sighting had none of them in common (T.When)
-		seenAt = {},   -- "npc:id" | "object:id" -> map -> { x, y, n, by = { [bucket] = { index, ... } }, has }:
+		seenAt = {},   -- "npc:id" | "object:id" -> map -> { x, y, n, by = { [square] = { index, ... } }, has }:
 		               -- where the player stood at each sighting of it (T.When's chances outside its holidays)
 		reads = {},    -- npc -> { holidays, ... }: the holidays on at each read of its shop whole (an index in
 		               -- holidays; T.When's for a ware)
-		chance = {},   -- key -> { [map] = { pos, pts } } how far T.When has looked, or true once a chance was found
+		chance = {},   -- key -> { set, [map] = { pos, pts } } how far T.When has looked under set (its holidays as
+		               -- it last looked), or true once a chance was found
 		looks = {},    -- map -> { n (its path points counted), cells = { [j] = { [i] = looks } } }: T.Occupancy's
 		touched = {},  -- npc -> a count of its edges folded (T.Occupancy's answer made again when it grew)
 		occ = {},      -- npc:map -> { touched, n, answer }: T.Occupancy's, kept while neither grew
@@ -346,7 +351,7 @@ local function seenAt(f, key, rec)
 	at.has[q] = true
 	local i = #at.x + 1
 	at.x[i], at.y[i] = rec.x, rec.y
-	local b = math.floor(rec.x / PATH_BUCKET) .. " " .. math.floor(rec.y / PATH_BUCKET)
+	local b = square(math.floor(rec.x / PATH_BUCKET), math.floor(rec.y / PATH_BUCKET))
 	local list = at.by[b] or {}
 	at.by[b] = list
 	list[#list + 1] = i
@@ -411,12 +416,6 @@ function T.Sizes(fn) sizeOf = fn end
 -- square ground without (the solver itself reads nothing of the game)
 local floorOf
 function T.Floor(fn) floorOf = fn end
--- whether path point n of P (trusted, its holidays known, none of set on) lies within REACH yards of
--- sighting place q of at, on a map of size m
-local function outside(f, P, n, set)
-	local ev = f.holidays[P.ev[n]]
-	return P.ok[n] and ev ~= nil and not T.During(set, ev)
-end
 local function near(P, n, at, q, m)
 	local dx, dy = (P.x[n] - at.x[q]) / 1000 * m.w, (P.y[n] - at.y[q]) / 1000 * m.h
 	return dx * dx + dy * dy <= Grid.REACH * Grid.REACH
@@ -426,8 +425,13 @@ end
 -- measured to come in) of a place the player stood at a sighting of it; for a ware, a whole read of
 -- its shop with none of set on. Without one, being seen only during set proves nothing: a holiday on
 -- through every record (a week's Call to Arms: every creature seen that week was "its") is no
--- holiday's creature. Looked for incrementally (f.chance: the places and points already compared),
--- and once found it holds (a point outside a set is outside every narrower one).
+-- holiday's creature. Looked for incrementally (f.chance: the places and points already compared
+-- under set; a narrower set looks again, since a point under a holiday it dropped is outside it), and
+-- once found it holds (a point outside a set is outside every narrower one). Only the points in the
+-- squares round the thing's places are looked at, and of them only those walked under holidays none
+-- of set: the work is the few walks near the thing outside its holidays, never every point walked (a
+-- creature's first ask walked the map's whole path, and To do's first open stood for seconds on a
+-- town's holiday creatures, 2026-12-09).
 local function chance(f, key, set)
 	local c = f.chance[key]
 	if c == true then return true end
@@ -442,44 +446,54 @@ local function chance(f, key, set)
 		return false
 	end
 	if not sizeOf then return false end
-	c = c or {}
-	f.chance[key] = c
+	if not c or c.set ~= set then
+		c = { set = set }
+		f.chance[key] = c
+	end
 	for map, at in pairs(f.seenAt[key] or {}) do
 		local P, m = f.paths[map], sizeOf(map)
-		if P and m then
-			local done = c[map] or { pos = 0, pts = 0 }
-			c[map] = done
+		local done = c[map] or { pos = 0, pts = 0 }
+		c[map] = done
+		if P and m and (done.pos < #at.x or done.pts < #P.x) then
+			local pos, pts = done.pos, done.pts
+			local away = {} -- holidays (an index in f.holidays) -> whether none of set is among them
 			local rx, ry = Grid.REACH / m.w * 1000, Grid.REACH / m.h * 1000
-			-- each new place against every point near it
-			for q = done.pos + 1, #at.x do
-				for i = math.floor((at.x[q] - rx) / PATH_BUCKET), math.floor((at.x[q] + rx) / PATH_BUCKET) do
-					for j = math.floor((at.y[q] - ry) / PATH_BUCKET), math.floor((at.y[q] + ry) / PATH_BUCKET) do
-						for _, n in ipairs(P.by[i .. " " .. j] or {}) do
-							if n <= done.pts and outside(f, P, n, set) and near(P, n, at, q, m) then
-								f.chance[key] = true
-								return true
+			-- each square of places against the points walked under holidays none of set in the squares
+			-- within reach of it: every such point against the square's new places, the points walked
+			-- since against all of them
+			for _, places in pairs(at.by) do
+				local fresh = places[#places] > pos
+				local q1 = places[1]
+				local bi, bj = math.floor(at.x[q1] / PATH_BUCKET), math.floor(at.y[q1] / PATH_BUCKET)
+				for i = math.floor((bi * PATH_BUCKET - rx) / PATH_BUCKET), math.floor(((bi + 1) * PATH_BUCKET + rx) / PATH_BUCKET) do
+					for j = math.floor((bj * PATH_BUCKET - ry) / PATH_BUCKET), math.floor(((bj + 1) * PATH_BUCKET + ry) / PATH_BUCKET) do
+						for ev, list in pairs(P.by[square(i, j)] or NONE) do
+							local out = away[ev]
+							if out == nil then
+								out = not T.During(set, f.holidays[ev])
+								away[ev] = out
 							end
-						end
-					end
-				end
-			end
-			done.pos = #at.x
-			-- each new point against every place near it
-			for n = done.pts + 1, #P.x do
-				if outside(f, P, n, set) then
-					for i = math.floor((P.x[n] - rx) / PATH_BUCKET), math.floor((P.x[n] + rx) / PATH_BUCKET) do
-						for j = math.floor((P.y[n] - ry) / PATH_BUCKET), math.floor((P.y[n] + ry) / PATH_BUCKET) do
-							for _, q in ipairs(at.by[i .. " " .. j] or {}) do
-								if near(P, n, at, q, m) then
-									f.chance[key] = true
-									return true
+							-- (in the order walked: the newest first, down to those already compared)
+							for k = out and #list or 0, 1, -1 do
+								local n = list[k]
+								if n <= pts and not fresh then break end
+								-- (a burst after it may have made it untrusted since)
+								if P.ok[n] then
+									for k2 = #places, 1, -1 do
+										local q = places[k2]
+										if n <= pts and q <= pos then break end
+										if near(P, n, at, q, m) then
+											f.chance[key] = true
+											return true
+										end
+									end
 								end
 							end
 						end
 					end
 				end
 			end
-			done.pts = #P.x
+			done.pos, done.pts = #at.x, #P.x
 		end
 	end
 	return false
@@ -681,10 +695,14 @@ byKind.at = function(f, rec, time, scope, reach)
 	P.rd[i] = sc.rounded or false
 	sc.pending = false
 	sc.lastMap, sc.lastI = rec.map, i
-	local key = math.floor(rec.x / PATH_BUCKET) .. " " .. math.floor(rec.y / PATH_BUCKET)
-	local list = P.by[key] or {}
-	P.by[key] = list
-	list[#list + 1] = i
+	if P.ok[i] and P.ev[i] then
+		local key = square(math.floor(rec.x / PATH_BUCKET), math.floor(rec.y / PATH_BUCKET))
+		local evs = P.by[key] or {}
+		P.by[key] = evs
+		local list = evs[P.ev[i]] or {}
+		evs[P.ev[i]] = list
+		list[#list + 1] = i
+	end
 	local ofSk = P.of[sc.sk] or {} -- the stretch's points on this map, in their order (k grows)
 	P.of[sc.sk] = ofSk
 	ofSk[#ofSk + 1] = i
@@ -1264,7 +1282,6 @@ end
 -- point added; a creature keeps only its own counts (each kept a copy of every square looked at, 1 to
 -- 2.4 MB a creature, and a session's browsing kept them all: 103 MB in the replay, 2026-12-05). A kept
 -- answer reads the map's looks as they stand, a point or two ahead of its own counts until made again.
-local NONE = {}
 local OCC_PACE = 8 -- path points between paces (each lays up to ~130 squares: 64 made a 15 ms slice once every creature's map made its occupancy, 2026-12-05)
 -- fn(i, j, d2, a, b) for each square within R of px, py: what fn lays into handed as a and b, so
 -- one function serves every point (a closure a path point was most of what an occupancy made the

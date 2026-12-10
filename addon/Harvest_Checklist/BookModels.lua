@@ -365,31 +365,30 @@ local function todoList(ent)
 	local pmap, px, py = player()
 	local filter = ent.filter or "all"
 	local items = {}
-	for _, t in ipairs({ bs.book.npcs, bs.book.objects }) do
-		for _, e in pairs(t) do
-			if pmap and e.maps[pmap] and B.Holds(e, "all") then
-				local base = M.thingRow(e, pmap, true, px, py)
-				local by, secs = {}, {}
-				for _, td in ipairs(todosOf(e, base.placed)) do
-					if not by[td.key] then
-						by[td.key] = { td }
-						secs[#secs + 1] = td.key
-					else
-						table.insert(by[td.key], td)
-					end
+	for _, e in ipairs(pmap and FX.byMap[pmap] or {}) do
+		if e.maps[pmap] and B.Holds(e, "all") then
+			local tb = M.thingBase(e)
+			local base = M.thingRow(e, pmap, true, px, py, nil, tb)
+			local by, secs = {}, {}
+			for _, td in ipairs(todosOf(e, base.placed)) do
+				if not by[td.key] then
+					by[td.key] = { td }
+					secs[#secs + 1] = td.key
+				else
+					table.insert(by[td.key], td)
 				end
-				-- a thing only seen during a holiday not on now: its items say so (and the guide waits)
-				local when, on = FX.during(e)
-				for _, sec in ipairs(secs) do
-					if filter == "all" or filter == sec then
-						local it = M.thingRow(e, pmap, true, px, py, ":" .. sec)
-						it.todo, it.todoWords = sec, by[sec]
-						if when and not on then
-							it.right = "only during " .. when
-							it.away = true
-						end
-						items[#items + 1] = it
+			end
+			-- a thing only seen during a holiday not on now: its items say so (and the guide waits)
+			local when, on = FX.during(e)
+			for _, sec in ipairs(secs) do
+				if filter == "all" or filter == sec then
+					local it = M.thingRow(e, pmap, true, px, py, ":" .. sec, tb)
+					it.todo, it.todoWords = sec, by[sec]
+					if when and not on then
+						it.right = "only during " .. when
+						it.away = true
 					end
+					items[#items + 1] = it
 				end
 			end
 		end
@@ -1316,7 +1315,7 @@ function M.itemSections(id)
 	if Mk then
 		local q = MK.visit
 		if not (q and q.id == id and q.ent == nav:Top()) then q = nil end
-		local f = MK.facts(q and q.house or MK.house(), id)
+		local f = MK.facts(q and q.house or MK.house(), id, true)
 		local rows = {}
 		if q then
 			rows[1] = { key = "price:quote", note = MK.quoteWords(q) }
@@ -1427,37 +1426,43 @@ function M.itemWaySections(id)
 	local sells, drops, teaches, ways = {}, {}, {}, {}
 	local gave = { mine = {}, herb = {}, fish = {}, open = {}, drop = {} }
 	local D = Src.Loot()
-	for _, t in ipairs({ bs.book.npcs, bs.book.objects }) do
-		for _, e in pairs(t) do
-			local here = pmap and e.maps[pmap]
-			local function row(right, n)
-				local it = M.thingRow(e, here and pmap or nil, here and true or false, px, py)
-				it.right = join({ right, it.right }, "  ")
-				it.src, it.n, it.cost = keyOf(e), n, right
-				return it
-			end
-			for _, w in ipairs(e.vendor and e.vendor.rows or {}) do
-				if w.item == id then sells[#sells + 1] = row(price(w)) break end
-			end
-			for _, w in ipairs(e.trainer and e.trainer.rows or {}) do
-				if w.item == id then teaches[#teaches + 1] = row(nil) break end
-			end
-			if e.gave and e.gave[id] then
-				local list = gave[e.npc and "drop" or e.fish and "fish" or GATHER_WAY[e.gather or 0] or "open"]
-				list[#list + 1] = row(("%d in all"):format(e.gave[id]), e.gave[id])
-			end
-			if e.npc and D and D.Mob then
-				local mob = D.Mob(e.npc)
-				for i, ms in ipairs(mob and mob.sections or {}) do
-					for _, d in ipairs(ms.drops or {}) do
-						local over = d.of or ms.times
-						if d.id == id then
-							local label = verb(ms.label)
-							local way = i == 1 and drops or (ways[label] or {})
-							ways[label] = i > 1 and way or ways[label]
-							way[#way + 1] = row(("%s of %d"):format(pct(d.n / math.max(1, over)), over), d.n)
-							break
-						end
+	-- the entries that ever named it (FX.byItem) and the creatures whose loot holds it (Loot's givers)
+	local of, givers = {}, {}
+	for _, e in ipairs(FX.byItem[id] or {}) do of[#of + 1] = e end
+	for _, npc in ipairs(D and D.Givers and D.Givers(id) or {}) do
+		local e = bs.book.npcs[npc]
+		givers[npc] = true
+		if e and not (FX.byItem[id] or {})[e] then of[#of + 1] = e end
+	end
+	for _, e in ipairs(of) do
+		local here = pmap and e.maps[pmap]
+		local function row(right, n)
+			local it = M.thingRow(e, here and pmap or nil, here and true or false, px, py)
+			it.right = join({ right, it.right }, "  ")
+			it.src, it.n, it.cost = keyOf(e), n, right
+			return it
+		end
+		for _, w in ipairs(e.vendor and e.vendor.rows or {}) do
+			if w.item == id then sells[#sells + 1] = row(price(w)) break end
+		end
+		for _, w in ipairs(e.trainer and e.trainer.rows or {}) do
+			if w.item == id then teaches[#teaches + 1] = row(nil) break end
+		end
+		if e.gave and e.gave[id] then
+			local list = gave[e.npc and "drop" or e.fish and "fish" or GATHER_WAY[e.gather or 0] or "open"]
+			list[#list + 1] = row(("%d in all"):format(e.gave[id]), e.gave[id])
+		end
+		if e.npc and givers[e.npc] then
+			local mob = D.Mob(e.npc)
+			for i, ms in ipairs(mob and mob.sections or {}) do
+				for _, d in ipairs(ms.drops or {}) do
+					local over = d.of or ms.times
+					if d.id == id then
+						local label = verb(ms.label)
+						local way = i == 1 and drops or (ways[label] or {})
+						ways[label] = i > 1 and way or ways[label]
+						way[#way + 1] = row(("%s of %d"):format(pct(d.n / math.max(1, over)), over), d.n)
+						break
 					end
 				end
 			end

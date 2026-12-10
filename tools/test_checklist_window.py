@@ -3167,7 +3167,7 @@ local done = {
 			if r.words == "Finding where things stand" then return not r.pending(nav:Top()) end
 		end
 	end,
-	market = function() return MK.queue ~= nil and MK.qi > #MK.queue end,
+	market = function() return MK.made ~= nil and MK.made.sold ~= nil end,
 }
 -- the places turned through: Home, the Market's Most sold, Nearby
 local turn = {}

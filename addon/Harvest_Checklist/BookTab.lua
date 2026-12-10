@@ -1538,7 +1538,10 @@ function UI.rowAction(it)
 end
 
 -- the layout as numbers: each item's top, height and place (a heading's, a row's, a tile's on its
--- line), the stops in order, each line's stops (the d-pad's up and down)
+-- line), the stops in order, each line's stops (the d-pad's up and down). Kept with its items while
+-- they live (UI.kept): a list made once (the market's) comes back to its layout at a pop, never laid
+-- again (7,000 rows laid at every pop back to a Market list, 30 ms, 2026-12-09)
+UI.kept = setmetatable({}, { __mode = "k" })
 local function layRows()
 	UI.turn(UI.sizes)
 	UI.turn(UI.filled)
@@ -1614,6 +1617,7 @@ local function layRows()
 	close()
 	if tileCol > 0 then y = y + TILE.h + TILE.gap end
 	UI.total = y
+	UI.kept[items] = { w = W, stops = UI.stops, slots = UI.slots, slotOf = UI.slotOf, lines = UI.lines, runs = UI.runs, total = y, tileW = UI.tileW }
 	UI.vscroll = math.min(UI.vscroll, UI.most())
 	UI.paint()
 end
@@ -1783,9 +1787,16 @@ local function draw()
 		return
 	end
 	-- laid out again for other rows or another width; the same rows (a list made once, the market's)
-	-- only painted again
+	-- only painted again, and a pop back to them their layout as it was kept
 	if UI.relay then
-		layRows()
+		local k = UI.kept[model.items]
+		if k and k.w == UI.content:GetWidth() then
+			UI.stops, UI.slots, UI.slotOf, UI.lines, UI.runs, UI.total, UI.tileW = k.stops, k.slots, k.slotOf, k.lines, k.runs, k.total, k.tileW
+			UI.vscroll = math.min(UI.vscroll, UI.most())
+			UI.paint()
+		else
+			layRows()
+		end
 		UI.laid, UI.laidW = model.items, UI.content:GetWidth()
 	else
 		UI.paint()

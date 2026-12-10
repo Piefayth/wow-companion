@@ -220,7 +220,8 @@ local function historyOf(h)
 	v = { own = own, n = n, api = extra, times = times, last = last, mine = own and own.items or {},
 		extra = #times > n and extra.items or nil,
 		whole = extra ~= nil and extra.times[1] > last, -- every record of Blizzard's is newer: no filtering
-		evidence = {} } -- [id] = Evidence's answer, false for none
+		evidence = {}, -- [id] = Evidence's answer, false for none
+		series = {} } -- the item whose records were asked last: { id, all }
 	views[h] = v
 	return v
 end
@@ -464,12 +465,26 @@ local function evidenceOf(hist, all)
 end
 
 -- An item's records; each read of them keeps the item's evidence, which holds
--- until the history changes, so the Prices tab's one read of an item serves its
--- rows, its chart and Evidence after.
+-- until the history changes, and the view keeps the item asked last (an item's page asks its
+-- records for its rows, its gaps, its chart and its preview: each a month of hourly reads made
+-- into records again, up to 15 ms each, at every push and pop, 2026-12-09)
 local function series(hist, id)
+	local last = hist.series
+	if last.id == id then return last.all end
 	local all = records(rawOf(hist, id))
 	if hist.evidence[id] == nil then hist.evidence[id] = #all > 0 and evidenceOf(hist, all) or false end
+	last.id, last.all = id, all
 	return all
+end
+-- an item's lowest prices each (none listed left out) of the records taken at or after from, oldest
+-- first: read off the records' text, no record made
+local function lows(hist, id, from)
+	local out = {}
+	for taken, low in (rawOf(hist, id) or ""):gmatch("(%d+),([^,;]*)[^;]*") do
+		low = tonumber(low)
+		if low and low > 0 and tonumber(taken) >= from then out[#out + 1] = low end
+	end
+	return out
 end
 -- an item's evidence, from the window's records alone (what evidenceOf reads)
 local function evidence(hist, id)
@@ -497,14 +512,17 @@ end
 -- Demand(house, id, price): what sells at or under price, nil with no sale seen:
 -- { days (covered), sales (scans that saw units leave), perHour (units, estimated), ahead
 --   (units listed at or under it in the newest scan), age (hours since that scan) }.
--- Series(house, id): every record kept, oldest first, { taken, low, gone, left }.
+-- Series(house, id): every record kept, oldest first, { taken, low, gone, left } (read them, never
+--   write them: the item asked last is kept).
+-- Lows(house, id, from): the lowest price each of every record taken at or after from (none
+--   listed left out), oldest first: a month of an item's reads without their records made.
 -- Times(house): when that house was scanned, oldest first.
 -- Items(house): every item the house has history of, a list.
 -- Scans(house): the scans of it still kept (KEEP), oldest first.
 -- Each reads Blizzard's snapshots with the game's scans (historyOf): Latest(house, own)
 -- the game's alone with own.
 -- A seed lives only in its snapshot, bound to the reducer contract digest.
-local CATALOGUE_FORMAT = "7c12fef78b99462e95c4827a34fb6fdfa4380856289207da6d1fc1a95e116c55"
+local CATALOGUE_FORMAT = "895f5d4de47eeb4ab3369675807ce90a240dc6c9f3b94ce9b2141cf66df993a0"
 WC.Market = {
 	MIN_DAYS = 1,
 	LISTING = LISTING,
@@ -686,6 +704,10 @@ WC.Market = {
 	Series = function(h, id)
 		local hist = historyOf(h)
 		return hist and series(hist, id) or {}
+	end,
+	Lows = function(h, id, from)
+		local hist = historyOf(h)
+		return hist and lows(hist, id, from) or {}
 	end,
 }
 

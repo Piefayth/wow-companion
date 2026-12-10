@@ -58,7 +58,7 @@ function MK.houses()
 end
 function MK.latest(house, id)
 	local Mk = Src.Market()
-	local f = { up = 0, house = house }
+	local f = { id = id, up = 0, house = house }
 	local latest = Mk.Latest(house)
 	if latest then
 		f.read = latest.taken
@@ -73,24 +73,36 @@ function MK.latest(house, id)
 	end
 	return f
 end
+-- (withReads: its reads for the chart and their count too, from its records; without, the lows of
+-- the usual's days read off the records' text)
+local function usualFrom(f) return (f.read or time()) - MK.USUAL_DAYS * 86400 end
 function MK.facts(house, id, withReads)
 	local Mk, f = Src.Market(), MK.latest(house, id)
-	local lows, from = {}, (f.read or time()) - MK.USUAL_DAYS * 86400
-	local reads = withReads and {} or nil
-	local series = Mk.Series(house, id)
-	for _, r in ipairs(series) do
-		if reads then reads[#reads + 1] = { t = r.taken, low = r.low > 0 and r.low or nil, gone = r.gone } end
-		if r.taken >= from and r.low > 0 then lows[#lows + 1] = r.low end
+	local from = usualFrom(f)
+	local lows
+	if withReads then
+		local reads, series = {}, Mk.Series(house, id)
+		lows = {}
+		for _, r in ipairs(series) do
+			reads[#reads + 1] = { t = r.taken, low = r.low > 0 and r.low or nil, gone = r.gone }
+			if r.taken >= from and r.low > 0 then lows[#lows + 1] = r.low end
+		end
+		f.reads, f.count = reads, #series
+	else
+		lows = Mk.Lows(house, id, from)
 	end
-	f.reads, f.count = reads, #series
+	MK.usual(f, lows)
+	local ev = Mk.Evidence(house, id)
+	f.perDay = ev and ev.perDay
+	return f
+end
+-- the usual band of facts f from its lows of the usual's days (sorted here)
+function MK.usual(f, lows)
 	table.sort(lows)
 	if #lows > 0 then
 		f.usualLo = lows[math.floor((#lows - 1) * 0.25) + 1]
 		f.usualHi = lows[math.floor((#lows - 1) * 0.75) + 1]
 	end
-	local ev = Mk.Evidence(house, id)
-	f.perDay = ev and ev.perDay
-	return f
 end
 -- a read's age, as every page says one
 MK.ago = S.Ago
@@ -106,31 +118,127 @@ function MK.priceRows(f, checking)
 	if f.read then out[#out + 1] = { "Read", ("%s   %s"):format(f.house, MK.ago(f.read)) } end
 	return out
 end
--- every item of the house's history made into facts, a few milliseconds a frame; true once all are
-function MK.work()
-	if not MK.queue or MK.qi > #MK.queue then return false end
-	if not (nav:Top().place.set == "market") then return false end
-	local house = MK.house()
-	while MK.qi <= #MK.queue and not spent() do
-		local id = MK.queue[MK.qi]
-		MK.summary[id] = MK.facts(house, id)
-		MK.qi = MK.qi + 1
+-- What each Market list but Yours reads of every item the house has history of, beyond the newest
+-- read's cheapest (MK.latest): Most sold how many leave a day (Market's Evidence), Under and Over
+-- usual the usual band, All its name to sort by. A list reads only its own (each read every item's
+-- facts whole, a month of reads made into records an item: 28 s of slices before any list showed,
+-- 2026-12-09), a few milliseconds a frame, then gathers and sorts its items and makes their rows a
+-- slice at a time (WC.Sorting: sorted in the frame the read ended, 135 ms), and keeps them until
+-- the house is read anew (MK.fresh).
+local LISTS = {
+	sold = { need = "sold", keep = function(f) return f.perDay and f.perDay > 0 end,
+		before = function(a, b) if a.perDay ~= b.perDay then return a.perDay > b.perDay end return a.id < b.id end },
+	under = { need = "usual", keep = function(f) return f.cheapest and f.usualLo and f.cheapest < f.usualLo end,
+		before = function(a, b)
+			local ka, kb = 1 - a.cheapest / a.usualLo, 1 - b.cheapest / b.usualLo
+			if ka ~= kb then return ka > kb end
+			return a.id < b.id
+		end },
+	over = { need = "usual", keep = function(f) return f.cheapest and f.usualHi and f.cheapest > f.usualHi end,
+		before = function(a, b)
+			local ka, kb = a.cheapest / a.usualHi, b.cheapest / b.usualHi
+			if ka ~= kb then return ka > kb end
+			return a.id < b.id
+		end },
+	-- by name: the names the game has, each asked once (a row asks for its own as it is painted), those
+	-- it has not sent after, by ID
+	every = { need = "name", keep = function() return true end,
+		before = function(a, b) if a.name ~= b.name then return a.name < b.name end return a.id < b.id end },
+}
+local STEP = 64 -- items between looks at the clock
+-- what a list reads of item id into its facts f
+local function read(need, house, id, f)
+	if need == "sold" then
+		local ev = Src.Market().Evidence(house, id)
+		f.perDay = ev and ev.perDay
+	elseif need == "usual" then
+		MK.usual(f, Src.Market().Lows(house, id, usualFrom(f)))
+	else
+		f.name = R.ItemName(id) or "\255"
 	end
-	return MK.qi > #MK.queue
 end
--- the market's reader (the page's one status, L): a Market list other than Yours waits on every
--- item's facts
+-- the shown list's work: true as its rows are made
+function MK.work()
+	local ent = nav:Top()
+	local filter = ent.filter or "all"
+	local list = LISTS[filter]
+	local q = MK.queue
+	if ent.place.set ~= "market" or not list or not q or MK.made[filter] then return false end
+	local house = MK.house()
+	local need = list.need
+	local k = MK.reads[need] or 1
+	while k <= #q do
+		if k % STEP == 0 and spent() then
+			MK.reads[need] = k
+			return false
+		end
+		local id = q[k]
+		local f = MK.summary[id]
+		if not f then
+			f = MK.latest(house, id)
+			MK.summary[id] = f
+		end
+		read(need, house, id, f)
+		k = k + 1
+	end
+	MK.reads[need] = k
+	local o = MK.making[filter]
+	if not o then
+		o = { items = {}, k = 1 }
+		MK.making[filter] = o
+	end
+	if not o.job then
+		while o.k <= #q do
+			if o.k % STEP == 0 and spent() then return false end
+			local f = MK.summary[q[o.k]]
+			if list.keep(f) then o.items[#o.items + 1] = f end
+			o.k = o.k + 1
+		end
+		o.job, o.k, o.rows, o.byId = WC.Sorting(o.items, list.before), 1, {}, {}
+	end
+	if not o.job.out then
+		repeat
+			if spent() then return false end
+		until WC.SortSome(o.job, 400)
+	end
+	local out = o.job.out
+	while o.k <= #out do
+		if o.k % STEP == 0 and spent() then return false end
+		local f = out[o.k]
+		local r = MK.row(f.id, f)
+		o.rows[#o.rows + 1], o.byId[f.id] = r, r
+		o.k = o.k + 1
+	end
+	if #o.rows == 0 then o.rows[1] = { note = "None", key = "note" } end
+	MK.made[filter], MK.making[filter] = { rows = o.rows, byId = o.byId }, nil
+	return true
+end
+-- how far the shown list is, of twice its items: its items read, then gathered, sorted and made into rows
+local function progress()
+	local filter = nav:Top().filter or "all"
+	local q, list = MK.queue, LISTS[filter]
+	if not (q and list) then return 0, 0 end
+	local n = #q
+	local o = MK.making[filter]
+	local made = 0
+	if o and not o.job then made = (o.k - 1) / math.max(1, n) / 3
+	elseif o and not o.job.out then made = (1 + o.job.share) / 3
+	elseif o then made = (2 + (o.k - 1) / math.max(1, #o.job.out)) / 3 end
+	return math.min(n, (MK.reads[list.need] or 1) - 1) + made * n, 2 * n
+end
+-- the market's reader (the page's one status, L): a Market list other than Yours waits on its rows
 L.reader({ words = "Reading the market",
 	pending = function(ent)
-		return ent.place.set == "market" and (ent.filter or "all") ~= "all" and Src.Market() ~= nil and MK.queue ~= nil and MK.qi <= #MK.queue
+		local filter = ent.filter or "all"
+		return ent.place.set == "market" and LISTS[filter] ~= nil and Src.Market() ~= nil and MK.queue ~= nil and not MK.made[filter]
 	end,
-	progress = function() return MK.qi - 1, MK.queue and #MK.queue or 0 end, work = function() return MK.work() end })
--- the reads changed (a new scan or snapshot): every item's facts made again when next asked
+	progress = progress, work = function() return MK.work() end })
+-- the reads changed (a new scan or snapshot): every list made again when next asked
 function MK.fresh()
 	local Mk = Src.Market()
 	local latest = Mk and Mk.Latest(MK.house())
 	local at = latest and latest.taken
-	if MK.at ~= at then MK.at, MK.summary, MK.queue, MK.qi, MK.made = at, {}, nil, 1, {} end
+	if MK.at ~= at then MK.at, MK.summary, MK.queue, MK.reads, MK.making, MK.made = at, {}, nil, {}, {}, {} end
 	return latest
 end
 -- an item's row, its words made when it is first painted (MK.fill): the house reads thousands of
@@ -155,12 +263,29 @@ function MK.bankAge()
 	if R.BankOpen() or not banked then return nil end
 	return MK.ago(banked)
 end
+-- What is held is asked of the game once for the house's items (R.ItemsHeld) and kept until the bags,
+-- the bank or what is equipped change (asked again at every draw, each push and pop of the Market's
+-- pages asked the game about every item the house had read, 2026-12-09)
+local heldNow -- { queue (the items asked of), bags, bank }
+local heldChanged = CreateFrame("Frame")
+for _, event in ipairs({ "BAG_UPDATE_DELAYED", "PLAYERBANKSLOTS_CHANGED", "PLAYER_EQUIPMENT_CHANGED", "BANKFRAME_OPENED" }) do
+	heldChanged:RegisterEvent(event)
+end
+heldChanged:SetScript("OnEvent", function() heldNow = nil end)
 function MK.yours()
+	local q = MK.queue or {}
+	if not (heldNow and heldNow.queue == q) then
+		heldNow = { queue = q, bags = {}, bank = {} }
+		local held = R.ItemsHeld(q)
+		for _, id in ipairs(q) do
+			local h = held[id]
+			if h and h.bags > 0 then heldNow.bags[#heldNow.bags + 1] = { id = id, n = h.bags } end
+			if h and (h.bank or 0) > 0 then heldNow.bank[#heldNow.bank + 1] = { id = id, n = h.bank } end
+		end
+	end
 	local out = { bags = {}, bank = {}, up = {} }
-	for _, id in ipairs(MK.queue or {}) do
-		local held = R.ItemHeld(id)
-		if held and held.bags > 0 then out.bags[#out.bags + 1] = { id = id, n = held.bags } end
-		if held and (held.bank or 0) > 0 then out.bank[#out.bank + 1] = { id = id, n = held.bank } end
+	for _, k in ipairs({ "bags", "bank" }) do
+		for i, b in ipairs(heldNow[k]) do out[k][i] = b end
 	end
 	local T = Src.Trade()
 	for _, a in pairs(T and T.Listings and T.Listings() or {}) do
@@ -174,13 +299,14 @@ function MK.list(ent)
 	if not Mk then return { { note = "Prices not loaded", key = "note" } }, false end
 	local latest = MK.fresh()
 	if not latest then return { { note = "Never read", key = "note" } }, false end
-	if not MK.queue then MK.queue, MK.qi = Mk.Items(MK.house()), 1 end
+	if not MK.queue then MK.queue = Mk.Items(MK.house()) end
 	local filter = ent.filter or "all"
 	local out = {}
+	-- (Yours says the newest read's cheapest alone)
 	local function factsOf(id)
 		local f = MK.summary[id]
 		if not f then
-			f = MK.facts(MK.house(), id)
+			f = MK.latest(MK.house(), id)
 			MK.summary[id] = f
 		end
 		return f
@@ -220,49 +346,10 @@ function MK.list(ent)
 		if #out == 0 then out[1] = { note = "None of yours read", key = "note" } end
 		return out, false, ("%s   %s"):format(MK.house(), MK.ago(latest.taken))
 	end
-	-- every item's facts not made yet: nothing shown but the page's one status (the market's reader)
-	if MK.qi <= #MK.queue then return {}, true end
-	-- made once for this read of the house and this filter: a draw shows the same rows again
-	local right = ("%s   %s"):format(MK.house(), MK.ago(latest.taken))
-	if MK.made[filter] then return MK.made[filter].rows, false, right end
-	local ids = {}
-	for id, f in pairs(MK.summary) do
-		local keep = filter == "every"
-			or (filter == "sold" and f.perDay and f.perDay > 0)
-			or (filter == "under" and f.cheapest and f.usualLo and f.cheapest < f.usualLo)
-			or (filter == "over" and f.cheapest and f.usualHi and f.cheapest > f.usualHi)
-		if keep then ids[#ids + 1] = id end
-	end
-	local S_ = MK.summary
-	local function by(a, b, ka, kb)
-		if ka ~= kb then return ka > kb end
-		return a < b
-	end
-	if filter == "sold" then
-		table.sort(ids, function(a, b) return by(a, b, S_[a].perDay, S_[b].perDay) end)
-	elseif filter == "under" then
-		table.sort(ids, function(a, b) return by(a, b, 1 - S_[a].cheapest / S_[a].usualLo, 1 - S_[b].cheapest / S_[b].usualLo) end)
-	elseif filter == "over" then
-		table.sort(ids, function(a, b) return by(a, b, S_[a].cheapest / S_[a].usualHi, S_[b].cheapest / S_[b].usualHi) end)
-	else
-		-- by name: the names the game has, each asked once (a row asks for its own as it is
-		-- painted), those it has not sent after, by ID
-		local named = {}
-		for _, id in ipairs(ids) do named[id] = R.ItemName(id) or "\255" end
-		table.sort(ids, function(a, b)
-			local na, nb = named[a], named[b]
-			if na ~= nb then return na < nb end
-			return a < b
-		end)
-	end
-	local byId = {}
-	for _, id in ipairs(ids) do
-		out[#out + 1] = MK.row(id, S_[id])
-		byId[id] = out[#out]
-	end
-	if #out == 0 then out[1] = { note = "None", key = "note" } end
-	MK.made[filter] = { rows = out, byId = byId }
-	return out, false, right
+	-- its rows not made yet: nothing shown but the page's one status (the market's reader)
+	local made = MK.made[filter]
+	if not made then return {}, true end
+	return made.rows, false, ("%s   %s"):format(MK.house(), MK.ago(latest.taken))
 end
 -- the game sent an item's data: its rows in the lists made say it when next painted
 function MK.arrived(id)

@@ -17,7 +17,11 @@ on what the critiques found by this replay, which the planted and random worlds 
   - every creature a window of which was recorded is a spot on that map, unless it moved
   - no entry on a continent where the game names a zone at its point
   - the preview's map frames its thing and the player (a fifth of margin), never wider
-  - a thing's page opens in under 8 ms; Find finds each entry by its name, typing timed
+  - a thing's page opens in under 8 ms, and each list a mode opens (its first open after the read);
+    Find finds each entry by its name, typing timed
+  - the Market's lists (the read-first pass, on the house's reads): every frame of a list's read under
+    8 ms; into each of a list's first items' pages and back under 8 ms a press, and a list come back
+    to asks the game nothing (Yours' holdings kept)
 
     python -I tools/book_replay.py [uiMapID x y ...] [--character ID] [--all]   (needs `pip install lupa`)
 
@@ -256,10 +260,17 @@ do
 	say("  walked on %d: %d cells of %.1f yd, %.0f square yd; %d path points left out for a burst",
 		MAP, n, G.CELL, n * G.CELL * G.CELL, C.LoadLog.read and C.LoadLog.read.dropped or 0)
 end
--- each place a mode opens: its rows drawn within a frame of its places found
-local lag = 0
+-- each place a mode opens: its rows drawn within a frame of its places found; the press that opens
+-- it (its list made and drawn) under 8 ms, the first open of each after a reload (To do's first stood
+-- for seconds on a town's holiday creatures, its press outside every frame timed here, 2026-12-09)
+local lag, opens = 0, {}
 for i = 1, #C.BookModes do
+	local t = CLOCK()
 	C.BookMode(i)
+	local ms = (CLOCK() - t) * 1000
+	local m = C.BookModes[i]
+	opens[#opens + 1] = ("%s %.1f"):format(m.home and "home" or m.filter and m.set .. ":" .. m.filter or m.set, ms)
+	if ms > 8 then wrong("%s: opening %s took %.1f ms", TAG, opens[#opens]:match("^%S+"), ms) end
 	local n = 0
 	for _ = 1, 4000 do
 		frames(1, 1 / 60)
@@ -271,6 +282,7 @@ for i = 1, #C.BookModes do
 	end
 	if n > lag then lag = n end
 end
+say("  each place's first open, ms: %s", table.concat(opens, ", "))
 say("  frames from a place's things found to nothing said arriving: at most %d", lag)
 if lag > 1 then wrong("%s: a place's rows came %d frames after its things were found", TAG, lag) end
 if settle(8000) < 0 then wrong("%s: still finding after 8000 frames", TAG) end
@@ -880,38 +892,71 @@ if MARKET then
 		end
 		return n
 	end
+	-- the character holding some of the house's items (one in 200, a few each, more with the bank),
+	-- and the game asked what of an item it holds (C_Item.GetItemCount), counted
+	local held, asks, count = {}, 0, C_Item.GetItemCount
+	for k, id in ipairs(WC.Market.Items(MK.house())) do
+		if k % 200 == 0 then held[id] = k % 5 + 1 end
+	end
+	C_Item.GetItemCount = function(id, bank)
+		asks = asks + 1
+		return held[id] and (bank and held[id] + 2 or held[id]) or count(id, bank)
+	end
 	for i, m in ipairs(C.BookModes) do
-		if m.set == "market" and m.filter ~= "all" then
+		if m.set == "market" then
 			local readFrames, worst, two = 0, 0, 0
 			-- the house read anew (the walk above read it already)
 			MK.at = nil
 			C.BookMode(i)
-			while MK.queue and MK.qi <= #MK.queue and readFrames < 20000 do
+			while m.filter ~= "all" and not MK.made[m.filter] and readFrames < 20000 do
 				local t = CLOCK()
 				frames(1, 1 / 60)
 				worst = math.max(worst, (CLOCK() - t) * 1000)
 				readFrames = readFrames + 1
 				if statuses() > 1 then two = two + 1 end
 			end
-			-- the frame the list is made in, once
-			local made = CLOCK()
-			frames(1, 1 / 60)
-			made = (CLOCK() - made) * 1000
-			frames(1, 1 / 60)
+			frames(2, 1 / 60)
 			local rows = 0
 			for _, b in ipairs(UI.rowPool) do if b.shown then rows = rows + 1 end end
 			local t = CLOCK()
 			C.BookRedraw()
 			local draw = (CLOCK() - t) * 1000
-			say("  the market (%s): %d items read in %d frames (%.1f s at 60 a second), the longest of them %.1f ms; the list made in a frame of %.1f ms, %d rows, %d row frames; drawn again %.1f ms",
-				m.filter, MK.queue and #MK.queue or 0, readFrames, readFrames / 60, worst, made, #UI.stops, rows, draw)
+			say("  the market (%s): %d items read in %d frames (%.1f s at 60 a second), the longest of them %.1f ms; %d rows, %d row frames; drawn again %.1f ms",
+				m.filter, MK.queue and #MK.queue or 0, readFrames, readFrames / 60, worst, #UI.stops, rows, draw)
 			if two > 0 then wrong("%s: the market's read showed two statuses at once in %d frames", TAG, two) end
 			if #UI.stops == 0 and readFrames > 0 then wrong("%s: the market's %s list holds no rows once read", TAG, m.filter) end
+			if worst > 8 then wrong("%s: a frame of the market's %s read took %.1f ms", TAG, m.filter, worst) end
 			local bound = math.ceil(3 * UI.viewH() / 20 + 2)
 			if rows > bound then wrong("%s: the market's %s list shows %d row frames, a view holds %d", TAG, m.filter, rows, bound) end
 			if draw > 8 then wrong("%s: the market's %s list drawn again in %.1f ms", TAG, m.filter, draw) end
+			-- into each of its first items' pages and back, as the player steps through the list (the
+			-- player, 2026-12-09: "laggy on every screen transition"): each press's work under 8 ms, and
+			-- the list drawn again asks the game nothing (what it read when made is kept)
+			local push, pop, popAsks, items = 0, 0, 0, 0
+			for k = 1, math.min(20, #UI.stops) do
+				local it = UI.items[UI.stops[k]]
+				if it and it.item then
+					items = items + 1
+					UI.choose(k)
+					local t1 = CLOCK()
+					page.pad.cross()
+					push = math.max(push, (CLOCK() - t1) * 1000)
+					frames(2, 1 / 60)
+					local a0 = asks
+					local t2 = CLOCK()
+					page.pad.circle()
+					pop = math.max(pop, (CLOCK() - t2) * 1000)
+					popAsks = popAsks + asks - a0
+					frames(2, 1 / 60)
+				end
+			end
+			say("  the market (%s): %d items' pages opened and left, the longest push %.1f ms, pop %.1f ms; the game asked what is held %d times as the list came back",
+				m.filter, items, push, pop, popAsks)
+			if push > 8 or pop > 8 then wrong("%s: the market's %s list: a push of %.1f ms, a pop of %.1f ms", TAG, m.filter, push, pop) end
+			if popAsks > 0 then wrong("%s: the market's %s list asked the game %d times as it came back", TAG, m.filter, popAsks) end
 		end
 	end
+	C_Item.GetItemCount = count
 end
 -- what the walking maps (ours, when the map stood on is placed where the client puts it) said of its cells
 do
