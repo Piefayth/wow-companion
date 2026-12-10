@@ -18,16 +18,21 @@
 -- rows of the list's names (no dividers; the one under the cursor on the
 -- replies' slate, its name lit), and, with the controller, under a rule of the
 -- title rule's make, a band of its own for what cross and circle do.
+local K = WC.Kept("Agent/ConvMenu")
 local W, ROW, FOOT, PAD = 160, 28, 32, 6 -- a row; the legend's band (the drawer's art is drawn at it)
 local RIM, RULE = 6, 3 -- the window's rim (Window.lua), the rule's width
 local JOIN = 18 -- a joint's reach past the window's rim, out and up: RIM + JOIN at the edges' texel density (make_frame_art.py's)
 local DRAWER = [[Interface\AddOns\WowCompanion_Agent\Art\Drawer-%s-26]] -- make_frame_art.py's DRAWER_VERSION
-local menu = CreateFrame("Frame", "WCConvMenu", UIParent)
-menu:Hide()
-local catcher = CreateFrame("Frame", nil, UIParent)
-catcher:SetAllPoints(UIParent)
-catcher:EnableMouse(true)
-catcher:Hide()
+if not K.menu then
+	K.menu = CreateFrame("Frame", "WCConvMenu", UIParent)
+	K.menu:Hide()
+	K.catcher = CreateFrame("Frame", nil, UIParent)
+	K.catcher:SetAllPoints(UIParent)
+	K.catcher:EnableMouse(true)
+	K.catcher:Hide()
+end
+local menu, catcher = K.menu, K.catcher
+if not K.art then
 local function piece(name, layer, sub)
 	local t = menu:CreateTexture(nil, layer or "BORDER", nil, sub)
 	t:SetTexture(DRAWER:format(name), "CLAMP", "CLAMP")
@@ -100,26 +105,34 @@ local legendFoot = CreateFrame("Frame", nil, menu)
 legendFoot:SetHeight(WC.Style.LEGEND.box)
 legendFoot:SetPoint("RIGHT", menu, "BOTTOMRIGHT", -RIM - PAD - 2, RIM + (FOOT - RULE) / 2)
 local legend = WC.Style.Legend(legendFoot, 0, 0)
+K.art = { topFoot = topFoot, topCorner = topCorner, topSide = topSide, topBend = topBend,
+	bottomFoot = bottomFoot, bottomCorner = bottomCorner, bottomSide = bottomSide, bottomBend = bottomBend,
+	tl = tl, bl = bl, leftEdge = leftEdge, tr = tr, br = br, top = top, bottom = bottom,
+	ruleRight = ruleRight, right = right, rightLow = rightLow, rule = rule, band = band,
+	body = body, lit = lit, legendFoot = legendFoot, legend = legend }
+end
+local A = K.art
+local lit, legendFoot, legend = A.lit, A.legendFoot, A.legend
 -- the legend's band under its rule, with the controller only; its height
 local function foot(on)
-	for _, t in ipairs({ ruleRight, rightLow, rule, band, legendFoot, topFoot, topCorner, topSide, topBend, bottomFoot, bottomCorner, bottomSide, bottomBend }) do t:SetShown(on) end
-	for _, t in ipairs({ tl, bl, leftEdge }) do t:SetShown(not on) end
-	top:ClearAllPoints()
-	top:SetPoint("TOPLEFT", on and topFoot or tl, "TOPRIGHT")
-	top:SetPoint("BOTTOMRIGHT", tr, "BOTTOMLEFT")
-	bottom:ClearAllPoints()
-	bottom:SetPoint("BOTTOMLEFT", on and bottomFoot or bl, "BOTTOMRIGHT")
-	bottom:SetPoint("TOPRIGHT", br, "TOPLEFT")
-	right:ClearAllPoints()
-	right:SetPoint("TOPLEFT", tr, "BOTTOMLEFT")
-	right:SetPoint("BOTTOMRIGHT", on and ruleRight or br, "TOPRIGHT")
-	body:ClearAllPoints()
-	body:SetPoint("TOPLEFT", RIM, on and -1 or -RIM) -- under the top rim: the elbow's inner edge rises when docked
-	if on then body:SetPoint("BOTTOMRIGHT", rule, "TOPRIGHT") else body:SetPoint("BOTTOMRIGHT", -RIM, RIM) end
+	for _, t in ipairs({ A.ruleRight, A.rightLow, A.rule, A.band, legendFoot, A.topFoot, A.topCorner, A.topSide, A.topBend, A.bottomFoot, A.bottomCorner, A.bottomSide, A.bottomBend }) do t:SetShown(on) end
+	for _, t in ipairs({ A.tl, A.bl, A.leftEdge }) do t:SetShown(not on) end
+	A.top:ClearAllPoints()
+	A.top:SetPoint("TOPLEFT", on and A.topFoot or A.tl, "TOPRIGHT")
+	A.top:SetPoint("BOTTOMRIGHT", A.tr, "BOTTOMLEFT")
+	A.bottom:ClearAllPoints()
+	A.bottom:SetPoint("BOTTOMLEFT", on and A.bottomFoot or A.bl, "BOTTOMRIGHT")
+	A.bottom:SetPoint("TOPRIGHT", A.br, "TOPLEFT")
+	A.right:ClearAllPoints()
+	A.right:SetPoint("TOPLEFT", A.tr, "BOTTOMLEFT")
+	A.right:SetPoint("BOTTOMRIGHT", on and A.ruleRight or A.br, "TOPRIGHT")
+	A.body:ClearAllPoints()
+	A.body:SetPoint("TOPLEFT", RIM, on and -1 or -RIM) -- under the top rim: the elbow's inner edge rises when docked
+	if on then A.body:SetPoint("BOTTOMRIGHT", A.rule, "TOPRIGHT") else A.body:SetPoint("BOTTOMRIGHT", -RIM, RIM) end
 	return on and FOOT or 0
 end
-menu.rows = {}
-local keys = CreateFrame("Frame", "WCConvMenuKeys", UIParent)
+menu.rows = menu.rows or {}
+local keys = _G.WCConvMenuKeys or CreateFrame("Frame", "WCConvMenuKeys", UIParent)
 local gatePress = WC.Press
 local held, source, release
 local function stopHold()
@@ -162,7 +175,7 @@ local function paint()
 end
 
 local function plainButton(name, fn)
-	local b = CreateFrame("Button", name, UIParent)
+	local b = _G[name] or CreateFrame("Button", name, UIParent)
 	b:RegisterForClicks("AnyDown")
 	b:SetScript("OnClick", fn)
 end
@@ -197,7 +210,7 @@ function WCConvMenuRelease()
 	release = nil
 	if entry and not WC.Mouse() and not InCombatLockdown() then gatePress(entry[1], entry[2]) end
 end
-local pickButton = CreateFrame("Button", "WCConvMenuPick", UIParent, "SecureActionButtonTemplate")
+local pickButton = _G.WCConvMenuPick or CreateFrame("Button", "WCConvMenuPick", UIParent, "SecureActionButtonTemplate")
 pickButton:SetAttribute("type", "macro")
 pickButton:SetAttribute("macrotext", "/run WCConvMenuRelease()")
 pickButton:SetAttribute("useOnKeyDown", false)
@@ -212,7 +225,7 @@ plainButton("WCConvMenuBack", close)
 -- a row under the mouse is the one chosen; a click picks it, a right click
 -- closes. Taken by the mouse only with the keyboard and mouse: the pointer the
 -- controller hides would choose the row it rests on.
-menu.hits = {}
+menu.hits = menu.hits or {}
 -- made as a list first needs it, in a fight too: WC.ChildFrame
 local function hit(i)
 	local b = WC.ChildFrame("Button", menu, true)
@@ -345,6 +358,12 @@ plainButton("WCConvMore", function()
 		WowCompanion_Strip.Command("fresh " .. WC.Conversations.Wire(slot))
 		WC.Say(("%s starts over: chat cleared, the conversation forgotten"):format(name))
 	end, off = WC.Link.Unheard }
+	if WC.Panel and WC.Panel.IsOpen() then
+		if WC.Panel.HistoryCount() > 1 then
+			list[#list + 1] = { ("Earlier panels (%d)"):format(WC.Panel.HistoryCount()), WC.Panel.OpenHistory }
+		end
+		list[#list + 1] = { "Close panel", function() WC.Panel.Close(slot) end }
+	end
 	follow()
 	show(list, frame.chatWell)
 end)

@@ -1,0 +1,338 @@
+-- Detail lines and striped tables (WC.Lines): one shared renderer for ToolPage's details pane
+-- and the Chat side panel. Draws headings (small gold capitals on a thin vine), key/value facts,
+-- wrapped notes, icons, progress bars (Style.Bar), ladders with volume bars, and striped
+-- multi-column tables inside Style.Container frames. Every lazily created frame uses WC.ChildFrame
+-- so drawing mid-fight never triggers SmartNavigation's parented-frame hook (docs/game-code-rules.md).
+--
+-- WC.Lines(parent) -> view:
+--   view:Lay(list, width, startY) -> bottomY (negative from parent's TOPLEFT)
+--   view:Hide()
+--   view.LINE_PITCH, view.TABLE_PITCH, view.TABLE_GAP
+local S = WC.Style
+
+local LINE_PITCH = 24
+local COL_GAP, TABLE_PAD = 18, 8
+local TABLE_AIR, TABLE_GAP = 5, 10
+local TABLE_PITCH = 16 + 2 * TABLE_AIR + 2
+local BAR_H, BAR_GAP = 10, 6
+
+local LINE_PARTS = { "left", "right", "sum", "bar", "wash", "stripe", "mark", "vine", "rule" }
+
+local function makeParts(parent)
+	local f = { left = S.Font(parent, S.FONT.row), right = S.Font(parent, S.FONT.row) }
+	f.left:SetJustifyH("LEFT")
+	f.right:SetJustifyH("RIGHT")
+	f.bar = parent:CreateTexture(nil, "BACKGROUND", nil, 3)
+	f.bar:SetColorTexture(1, 1, 1, 1)
+	f.wash = parent:CreateTexture(nil, "BACKGROUND", nil, 2)
+	f.wash:SetColorTexture(1, 1, 1, 1)
+	f.stripe = S.Band(parent)
+	f.sum = S.Font(parent, S.FONT.row)
+	f.sum:SetJustifyH("RIGHT")
+	f.cells = {}
+	f.rule = S.Hairline(parent, "BACKGROUND", 2)
+	f.rule:SetColorTexture(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.3)
+	f.mark = parent:CreateTexture(nil, "ARTWORK")
+	f.mark:SetColorTexture(1, 1, 1, 1)
+	f.mark:SetWidth(2)
+	f.icon = parent:CreateTexture(nil, "ARTWORK")
+	f.owner = parent
+	f.vine = WC.ChildFrame("Frame", parent, true)
+	f.vine:SetHeight(16)
+	S.VineLine(f.vine, "Thin", false, true, true)
+	return f
+end
+
+local function hideParts(f)
+	if f.pick then f.pick:Hide() end
+	if f.meter then f.meter:Hide() end
+	for _, k in ipairs(LINE_PARTS) do f[k]:Hide() end
+	for _, c in pairs(f.cells) do c:Hide() end
+	S.Icon(f.owner, f.icon)
+end
+
+function WC.Lines(parent)
+	local view = {
+		LINE_PITCH = LINE_PITCH,
+		TABLE_PITCH = TABLE_PITCH,
+		TABLE_GAP = TABLE_GAP,
+		TABLE_AIR = TABLE_AIR,
+	}
+	local pool, boxes = {}, {}
+	local probe = S.Font(parent, S.FONT.row)
+	local probeSmall = S.Font(parent, S.FONT.caption)
+	probe:Hide()
+	probeSmall:Hide()
+	local function wide(text)
+		probe:SetText(text or "")
+		return probe:GetStringWidth()
+	end
+	local function wideSmall(text)
+		probeSmall:SetText(text or "")
+		return probeSmall:GetStringWidth()
+	end
+
+	function view:Hide()
+		for i = 1, pool.used or #pool do hideParts(pool[i]) end
+		pool.used = 0
+		for i = 1, #boxes do boxes[i]:Hide() end
+	end
+
+	function view:Lay(list, width, startY)
+		list = list or {}
+		local x0 = 0
+		local block = math.max(1, width or parent:GetWidth() or 1)
+		local y = startY or 0
+
+		local priceW, countW = 0, 0
+		for _, l in ipairs(list) do
+			if l.count then
+				priceW = math.max(priceW, wide(l.text))
+				countW = math.max(countW, wide(l.count))
+			end
+		end
+		local countEnd = x0 + 10 + priceW + 16 + countW
+
+		local cols = list.cols
+		local tabled = cols ~= nil or list.striped == true
+		local pad = tabled and TABLE_PAD or 0
+
+		local colEnd, nameEnd, wides = {}, nil, {}
+		if cols then
+			for j, c in ipairs(cols) do
+				local w = wideSmall(c.title)
+				for _, l in ipairs(list) do
+					local said = l.cells and l.cells[j]
+					if said then w = math.max(w, wide(type(said) == "table" and said[1] or said)) end
+					if type(l.cols) == "table" and l.cols[j] then w = math.max(w, wideSmall(l.cols[j])) end
+				end
+				wides[j] = w
+			end
+			local x = x0 + pad
+			for j, c in ipairs(cols) do
+				if c.side == "left" then
+					colEnd[j] = x + wides[j]
+					x = colEnd[j] + COL_GAP
+				end
+			end
+			x = x0 + block - pad
+			for j = #cols, 1, -1 do
+				if cols[j].side ~= "left" then
+					colEnd[j] = x
+					x = x - wides[j] - COL_GAP
+				end
+			end
+			nameEnd = x
+		end
+
+		local function cell(f, j, said, cy, c, small)
+			local fs = f.cells[j]
+			if not fs then
+				fs = S.Font(parent, S.FONT.row)
+				f.cells[j] = fs
+			end
+			fs:SetFontObject(small and S.FONT.caption or S.FONT.row)
+			fs:ClearAllPoints()
+			local left = cols[j].align == "left"
+			fs:SetJustifyH(left and "LEFT" or "RIGHT")
+			fs:SetPoint(left and "TOPLEFT" or "TOPRIGHT", parent, "TOPLEFT", left and colEnd[j] - wides[j] or colEnd[j],
+				cy - (small and S.Baseline(S.SIZE.row, S.SIZE.caption) or 0))
+			fs:SetText(said)
+			fs:SetTextColor(c[1], c[2], c[3], c[4] or 1)
+			fs:Show()
+		end
+
+		local boxCount, boxTop = 0, nil
+		local function closeBox(bottom)
+			if not boxTop then return end
+			boxCount = boxCount + 1
+			boxes[boxCount] = boxes[boxCount] or S.Container(parent)
+			boxes[boxCount]:Set(x0, boxTop, block, boxTop - bottom)
+			boxTop = nil
+		end
+
+		local nth = 0
+		for i, l in ipairs(list) do
+			local f = pool[i]
+			if not f then
+				f = makeParts(parent)
+				pool[i] = f
+			end
+			hideParts(f)
+			local kind = l.kind
+			local h
+			if kind == "head" then
+				nth = 0
+				if boxTop then
+					closeBox(y + 2)
+					y = y - 6
+				end
+				if i > 1 then y = y - 8 end
+				f.left:SetFontObject(S.FONT.caps)
+				f.left:ClearAllPoints()
+				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, y)
+				f.left:SetWidth(0)
+				f.left:SetText(l.text or "")
+				f.left:SetTextColor(S.GOLD[1], S.GOLD[2], S.GOLD[3])
+				f.left:Show()
+				local said = l.value or ""
+				f.right:SetFontObject(S.FONT.caption)
+				f.right:ClearAllPoints()
+				f.right:SetText(said)
+				f.right:SetTextColor(S.CAPTION[1], S.CAPTION[2], S.CAPTION[3], S.CAPTION[4])
+				f.right:SetShown(said ~= "")
+				local under = said ~= "" and f.left:GetStringWidth() + f.right:GetStringWidth() + 40 > block
+				f.right:SetPoint("RIGHT", parent, "TOPLEFT", x0 + block, y - 8 - (under and 18 or 0))
+				f.vine:ClearAllPoints()
+				f.vine:SetPoint("LEFT", f.left, "RIGHT", 8, 0)
+				f.vine:SetPoint("RIGHT", parent, "TOPLEFT", (said ~= "" and not under) and (x0 + block - f.right:GetStringWidth() - 8) or (x0 + block), y - 8)
+				f.vine:Show()
+				h = under and 34 or 16
+				if cols and l.cols then
+					for j, c in ipairs(cols) do
+						cell(f, j, type(l.cols) == "table" and (l.cols[j] or "") or c.title, y - 20, S.CAPTION, true)
+					end
+					h = h + 20
+				end
+				if tabled then h = h + 6 end
+			else
+				local font = kind == "dim" and S.FONT.caption or S.FONT.row
+				f.left:SetFontObject(font)
+				local lead = x0 + pad + (l.count and 10 or 0)
+				local air = cols and TABLE_AIR or 3
+				local ruled = l.rule or (cols and kind == "title")
+				if ruled then y = y - TABLE_GAP end
+				if tabled and not boxTop then boxTop = y + air + 3 end
+				if l.icon then
+					f.icon:ClearAllPoints()
+					f.icon:SetPoint("CENTER", parent, "TOPLEFT", lead + 9, y - 9)
+					S.Icon(parent, f.icon, l.icon, l.atlas or false, 18)
+					lead = lead + 24
+				end
+				f.right:SetFontObject(S.FONT.row)
+				f.right:ClearAllPoints()
+				f.right:SetPoint("TOPRIGHT", parent, "TOPLEFT", l.count and countEnd or (x0 + block - pad), y)
+				if l.count and l.value then
+					f.sum:ClearAllPoints()
+					f.sum:SetPoint("TOPRIGHT", parent, "TOPLEFT", x0 + block, y)
+					f.sum:SetText(l.value)
+					f.sum:Show()
+				end
+				f.right:SetText(l.count or l.value or "")
+				local rw = l.count and (x0 + block - lead - priceW - 2)
+					or (l.value and l.value ~= "") and (f.right:GetStringWidth() + 14) or 0
+				f.left:ClearAllPoints()
+				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", lead, y)
+				f.left:SetWidth(math.max(40, (l.cells and (l.text or "") ~= "") and (nameEnd - lead)
+					or ((rw > 0 and block or block) - (lead - x0) - rw - pad)))
+				local wraps = l.wrap ~= false and (not cols or l.wrap == true)
+				f.left:SetWordWrap(wraps)
+				f.left:SetMaxLines(wraps and 0 or 1)
+				f.left:SetText(l.text or "")
+				local c = kind == "bad" and { 1, 0.5, 0.42 } or kind == "good" and { 0.55, 0.92, 0.55 }
+					or kind == "title" and S.GOLD or nil
+				local v = (kind == "bad" or kind == "good") and c or S.PARCHMENT
+				f.right:SetTextColor(v[1], v[2], v[3])
+				f.sum:SetTextColor(v[1], v[2], v[3])
+				if c then f.left:SetTextColor(c[1], c[2], c[3])
+				elseif kind == "dim" then f.left:SetTextColor(S.CAPTION[1], S.CAPTION[2], S.CAPTION[3], S.CAPTION[4])
+				else f.left:SetTextColor(S.PARCHMENT[1], S.PARCHMENT[2], S.PARCHMENT[3]) end
+				f.left:Show()
+				f.right:SetShown(rw > 0)
+				if l.cells then
+					for j, col in ipairs(cols) do
+						local said = l.cells[j]
+						if type(said) == "table" then cell(f, j, said[1], y, said[2])
+						elseif said then cell(f, j, said, y, col.dim and S.CAPTION or S.PARCHMENT) end
+					end
+				end
+				h = math.max(l.icon and 20 or 16, f.left:GetStringHeight())
+				if type(l.progress) == "number" then
+					if not f.meter then
+						local host = WC.ChildFrame("Frame", parent, true)
+						host:SetHeight(BAR_H)
+						host.bar = S.Bar(host, BAR_H)
+						host.bar:SetAllPoints()
+						f.meter = host
+					end
+					f.meter:ClearAllPoints()
+					f.meter:SetPoint("TOPLEFT", parent, "TOPLEFT", x0 + pad, y - h - BAR_GAP)
+					f.meter:SetWidth(math.max(20, block - 2 * pad))
+					f.meter.bar:Value(math.max(0, math.min(1, l.progress)), 1)
+					f.meter:Show()
+					h = h + BAR_GAP + BAR_H
+				end
+				local top, bottom = y + air, y - h - air
+				if l.pick and WC.Mouse() then
+					if not f.pick then
+						local b = WC.ChildFrame("Button", parent, true)
+						WC.MarkIgnored(b)
+						S.RowHover(b)
+						b:SetScript("OnMouseDown", function(self, button)
+							self.down = button == "LeftButton" and self.key
+						end)
+						b:SetScript("OnLeave", function(self) self.down = nil end)
+						b:SetScript("OnClick", function(self, button)
+							if button == "LeftButton" and self.down == self.key and WC.Mouse() then self.run() end
+							self.down = nil
+						end)
+						f.pick = b
+					end
+					local b = f.pick
+					b.key, b.run = l.pick.key, l.pick.run
+					b:ClearAllPoints()
+					b:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, top)
+					b:SetSize(block, top - bottom)
+					b:Show()
+				end
+				if kind ~= "title" then nth = nth + 1 end
+				local banded = l.band
+				if banded == nil then banded = list.striped == true and nth % 2 == 0 end
+				if banded and kind ~= "title" then
+					local hair = S.Snap(parent, S.HAIR)
+					f.stripe:ClearAllPoints()
+					f.stripe:SetPoint("TOPLEFT", parent, "TOPLEFT", x0 + hair, top)
+					f.stripe:SetSize(block - 2 * hair, top - bottom)
+					f.stripe:Show()
+				end
+				if ruled then
+					f.rule:ClearAllPoints()
+					f.rule:SetPoint("TOPLEFT", parent, "TOPLEFT", x0 + pad, top + TABLE_GAP / 2)
+					f.rule:SetWidth(block - 2 * pad)
+					f.rule:Fit()
+					f.rule:Show()
+				end
+				if l.bar then
+					f.bar:ClearAllPoints()
+					f.bar:SetPoint("TOPLEFT", parent, "TOPLEFT", countEnd + 12, top - 3)
+					f.bar:SetSize(math.max(2, (x0 + block - countEnd - 12) * math.min(1, l.bar)), top - bottom - 6)
+					f.bar:SetVertexColor(S.VOLUME[1], S.VOLUME[2], S.VOLUME[3], 0.28)
+					f.bar:Show()
+				end
+				if l.lit then
+					f.wash:ClearAllPoints()
+					f.wash:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, top)
+					f.wash:SetSize(block, top - bottom)
+					f.wash:SetVertexColor(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.16)
+					f.wash:Show()
+					f.left:SetTextColor(S.GOLD[1], S.GOLD[2], S.GOLD[3])
+				end
+				if l.mark then
+					f.mark:ClearAllPoints()
+					f.mark:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, top)
+					f.mark:SetHeight(top - bottom)
+					f.mark:SetVertexColor(l.mark[1], l.mark[2], l.mark[3], 1)
+					f.mark:Show()
+				end
+			end
+			y = y - h - (kind == "title" and 12 or (cols and kind ~= "head") and (2 * TABLE_AIR + 2) or LINE_PITCH - 16)
+		end
+		closeBox(y + 2)
+		for j = boxCount + 1, #boxes do boxes[j]:Hide() end
+		for i = #list + 1, pool.used or #pool do hideParts(pool[i]) end
+		pool.used = #list
+		return y
+	end
+
+	return view
+end

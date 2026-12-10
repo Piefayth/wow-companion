@@ -31,12 +31,14 @@
 
 local SCROLL_SPEED, SCROLL_TAP = 700, 24 -- pixels a second held, and at the press
 local MOVE_WAIT, MOVE_EVERY = 0.3, 0.05 -- a held move: seconds to its first repeat, then between
-local keys = CreateFrame("Frame")
+local K = WC.Kept("Agent/WindowKeys")
+K.keys = K.keys or CreateFrame("Frame")
+K.glyphs = K.glyphs or {}
+local keys, glyphs = K.keys, K.glyphs
 local held, spoiled, bound, scrolling
 local moving, moveWait -- the held move's { dx, dy }, seconds to its next step
 local hadFocus -- the window had the controller's focus at the last frame
 local DIM = 0.35 -- a key's glyph while the window does not have the pad
-local glyphs = {}
 local function glyphAlpha() return WC.Mouse() and 0 or bound and 1 or DIM end
 
 local function window() return WC.Companion.window() end
@@ -59,11 +61,17 @@ local chat = { pad = {
 		local s = window().messages.scroll
 		s:SetVerticalScroll(math.max(0, math.min(s:GetVerticalScrollRange(), s:GetVerticalScroll() + pixels)))
 	end,
+	cross = function()
+		if WC.Panel and WC.Panel.IsOpen() then WC.Panel.Enter() end
+	end,
 } }
 
 local function page(w)
 	local tab = w.currentTab or 1
-	if tab == 1 then return chat end
+	if tab == 1 then
+		if WC.Panel and WC.Panel.Entered() then return WC.Panel.PadPage() end
+		return chat
+	end
 	return w.pages and w.pages[tab]
 end
 
@@ -90,7 +98,7 @@ function WC.Window.AimPage(w)
 end
 
 local function shoulder(name, key, dir)
-	local b = CreateFrame("Button", name, UIParent)
+	local b = _G[name] or CreateFrame("Button", name, UIParent)
 	b:RegisterForClicks("AnyDown", "AnyUp")
 	b:SetScript("OnClick", function(_, _, down)
 		if down then
@@ -114,7 +122,7 @@ local function currentPad()
 end
 
 local function pagePress(name, fn)
-	local b = CreateFrame("Button", name, UIParent)
+	local b = _G[name] or CreateFrame("Button", name, UIParent)
 	b:RegisterForClicks("AnyDown")
 	b:SetScript("OnClick", function(_, _, down)
 		local pad = currentPad()
@@ -142,7 +150,7 @@ function WC.Window.Menu()
 end
 
 local function scrollKey(name, dir)
-	local b = CreateFrame("Button", name, UIParent)
+	local b = _G[name] or CreateFrame("Button", name, UIParent)
 	b:RegisterForClicks("AnyDown", "AnyUp")
 	b:SetScript("OnClick", function(_, _, down)
 		scrolling = down and dir or nil
@@ -154,7 +162,7 @@ scrollKey("WCWindowScrollUp", -1)
 scrollKey("WCWindowScrollDown", 1)
 
 local function moveKey(name, dx, dy)
-	local b = CreateFrame("Button", name, UIParent)
+	local b = _G[name] or CreateFrame("Button", name, UIParent)
 	b:RegisterForClicks("AnyDown", "AnyUp")
 	b:SetScript("OnClick", function(_, _, down)
 		local pad = currentPad()
@@ -187,7 +195,12 @@ end
 local function keyMap(pad)
 	local map = {}
 	if not pad then return map end
-	map.PAD1 = pad.crossButton and pad.crossButton() or pad.cross and "WCWindowCross" or nil
+	local crossBtn = pad.crossButton and pad.crossButton()
+	if crossBtn then
+		map.PAD1 = crossBtn
+	elseif pad.cross and (pad ~= chat.pad or (WC.Panel and WC.Panel.IsOpen())) then
+		map.PAD1 = "WCWindowCross"
+	end
 	map.PAD2 = pad.circle and "WCWindowCircle" or nil
 	map.PAD3 = pad.square and (not pad.squareLabel or pad.squareLabel()) and "WCWindowSquare" or nil
 	map.PAD4 = pad.menu and "WCWindowTriangle" or nil

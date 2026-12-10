@@ -329,6 +329,7 @@ function WowCompanion_SetConversation(slot)
 	setUnread(K.viewSlot, false)
 	-- the button follows the view: each conversation shows its own offer
 	WC.Offer.Show()
+	if WC.Panel and WC.Panel.OnConversation then WC.Panel.OnConversation(K.viewSlot) end
 	if renderPending then renderPending() end
 	frame.messages:Clear()
 	replayLog()

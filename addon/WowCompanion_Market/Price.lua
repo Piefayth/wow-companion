@@ -42,6 +42,94 @@ local function cheapest(latest, id, want)
 	return low or nil
 end
 
+local function resolveHouse(name)
+	if type(name) == "string" and name ~= "" then
+		local low = name:lower()
+		if low == "horde" then return "Horde" end
+		if low == "alliance" then return "Alliance" end
+		if low == "neutral" or low == "booty bay" then return "Neutral" end
+		return name
+	end
+	return Mk.Open() or Mk.Home()
+end
+
+local function ladderOf(latest, id, limit)
+	local raw = latest and latest.items and latest.items[id]
+	if not raw then return {}, 0, 0 end
+	local byPrice, totalUnits, totalAuctions = {}, 0, 0
+	for count, buyout in raw:gmatch(ROW) do
+		count, buyout = tonumber(count), tonumber(buyout)
+		if count and buyout and count > 0 and buyout > 0 then
+			local each = math.floor(buyout / count)
+			local r = byPrice[each]
+			if not r then
+				r = { each = each, count = 0, listings = 0 }
+				byPrice[each] = r
+			end
+			r.count = r.count + count
+			r.listings = r.listings + 1
+			totalUnits = totalUnits + count
+			totalAuctions = totalAuctions + 1
+		end
+	end
+	local out = {}
+	for _, r in pairs(byPrice) do out[#out + 1] = r end
+	table.sort(out, function(a, b) return a.each < b.each end)
+	if limit and #out > limit then
+		for i = #out, limit + 1, -1 do out[i] = nil end
+	end
+	return out, totalUnits, totalAuctions
+end
+
+WC.Provide("market", "Market", {
+	house = resolveHouse,
+	scanAge = function(houseName)
+		local h = resolveHouse(houseName)
+		local latest = h and Mk.Latest(h)
+		return latest and latest.taken or nil
+	end,
+	item = function(item, houseName)
+		local id = idOf(item)
+		if not id then return nil end
+		local h = resolveHouse(houseName)
+		if not h then return nil end
+		local latest = Mk.Latest(h)
+		local ev = Mk.Evidence(h, id)
+		local rungs, listed, auctions = ladderOf(latest, id, 8)
+		local floor = rungs[1] and rungs[1].each or nil
+		return {
+			id = id, house = h,
+			floor = floor,
+			normal = ev and ev.normal or nil,
+			sold = ev and ev.sold or nil,
+			gone = ev and ev.gone or nil,
+			perDay = ev and ev.perDay or nil,
+			days = ev and ev.days or nil,
+			listed = listed,
+			auctions = auctions,
+			taken = latest and latest.taken or nil,
+			ladder = rungs,
+		}
+	end,
+	history = function(item, houseName)
+		local id = idOf(item)
+		local h = resolveHouse(houseName)
+		if not (id and h) then return {} end
+		local out = {}
+		for _, r in ipairs(Mk.Series(h, id) or {}) do
+			out[#out + 1] = { t = r.taken, low = (r.low and r.low > 0) and r.low or nil, gone = r.gone or 0 }
+		end
+		return out
+	end,
+	ladder = function(item, houseName, limit)
+		local id = idOf(item)
+		local h = resolveHouse(houseName)
+		local latest = h and Mk.Latest(h)
+		if not (id and latest) then return {} end
+		return (ladderOf(latest, id, limit or 8))
+	end,
+}, { rank = 10 })
+
 WC.Provide("price", "Market", {
 	auction = function(item)
 		local id = idOf(item)

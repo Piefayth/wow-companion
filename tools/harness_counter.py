@@ -691,6 +691,7 @@ def load():
     lua.execute(bonuses.group(0) + " WC.Market.Bonuses = bonusesOf")
     lua.execute("WC.Market.Version = function(link) return WC.Market.Bonuses(link) or '' end")
     for path in (os.path.join(CORE, "ItemNames.lua"), os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Chart.lua"),
+                 os.path.join(CORE, "Lines.lua"), os.path.join(CORE, "MapView.lua"),
                  os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "ToolMouse.lua"), os.path.join(CORE, "Typing.lua"),
                  os.path.join(BAGS, "AuctionBuy.lua"), os.path.join(BAGS, "AuctionBuying.lua"),
                  os.path.join(BAGS, "AuctionCounter.lua")):

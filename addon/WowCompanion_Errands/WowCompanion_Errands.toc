@@ -2,7 +2,6 @@
 ## Title: WoW Companion: Errands
 ## Notes: Your to-do list, added by the agents, ticked off by the game.
 ## Dependencies: WowCompanion_Agent, WowCompanion_Market, WowCompanion
-## OptionalDeps: Harvest_Checklist
 ## SavedVariables: WowCompanionErrandsDB
 ## Group: WowCompanion
 

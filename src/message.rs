@@ -14,6 +14,7 @@
 pub(crate) enum Value {
     Text(String),
     Int(i128),
+    Float(f64),
     Bool(bool),
     List(Vec<Value>),
     Msg(Msg),
@@ -24,6 +25,13 @@ impl Value {
         match self {
             Value::Text(text) => lua_string(text),
             Value::Int(n) => n.to_string(),
+            Value::Float(n) => {
+                if n.is_finite() {
+                    format!("{n}")
+                } else {
+                    "0".to_string()
+                }
+            }
             Value::Bool(b) => b.to_string(),
             Value::List(items) => {
                 let inner: Vec<String> = items.iter().map(Value::lua).collect();
@@ -62,6 +70,11 @@ impl Msg {
         self
     }
 
+    pub(crate) fn float(mut self, key: &'static str, value: f64) -> Msg {
+        self.fields.push((key, Value::Float(value)));
+        self
+    }
+
     pub(crate) fn flag(mut self, key: &'static str, value: bool) -> Msg {
         self.fields.push((key, Value::Bool(value)));
         self
@@ -69,6 +82,11 @@ impl Msg {
 
     pub(crate) fn list(mut self, key: &'static str, items: Vec<Msg>) -> Msg {
         self.fields.push((key, Value::List(items.into_iter().map(Value::Msg).collect())));
+        self
+    }
+
+    pub(crate) fn values(mut self, key: &'static str, items: Vec<Value>) -> Msg {
+        self.fields.push((key, Value::List(items)));
         self
     }
 

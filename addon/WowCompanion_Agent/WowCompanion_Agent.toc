@@ -21,6 +21,8 @@ Jobs.lua
 ConvMenu.lua
 Rename.lua
 WindowKeys.lua
+PanelBuild.lua
+Panel.lua
 Chords.lua
 Export.lua
 ItemView.lua

@@ -21,6 +21,7 @@
 -- This file draws JobsModel.lua's model, and the window's one legend: every tab's keys, in one
 -- order.
 
+local K = WC.Kept("Agent/Jobs")
 local jobs = {} -- the model's jobs (JobsModel.lua), once it is made
 
 
@@ -165,7 +166,8 @@ function WC.Jobs.Hold(slot, n) if getModel() then return model:Hold(slot, n) end
 function WC.Jobs.Mail(jobs) if getModel() then WC.Perf.Call("Jobs mail", model.Mail, model, jobs) end end
 
 -- time passing: the model's retries and settling, in combat too
-local ticker = CreateFrame("Frame")
+K.ticker = K.ticker or CreateFrame("Frame")
+local ticker = K.ticker
 local tickAt = 0
 ticker:SetScript("OnUpdate", function(_, dt)
 	tickAt = tickAt + dt
@@ -452,19 +454,19 @@ local function sendable()
 	local job = newest("queued")
 	if job and not job.sending and model:Running(job.slot) then return job end
 end
-local cancelKey = CreateFrame("Button", "WCJobsCancelKey", UIParent)
+local cancelKey = _G.WCJobsCancelKey or CreateFrame("Button", "WCJobsCancelKey", UIParent)
 cancelKey:RegisterForClicks("AnyDown")
 cancelKey:SetScript("OnClick", function()
 	local w = WC.Companion.window()
 	if w and (w.currentTab or 1) == 1 and WC.IsFocused(w) and not WC.Mouse()
-		and not InCombatLockdown() and not WC.ConvMenu.Open() then cancel(newest()) end
+		and not InCombatLockdown() and not WC.ConvMenu.Open() and not (WC.Panel and WC.Panel.Entered()) then cancel(newest()) end
 end)
 function WC.Jobs.Sendable() return sendable() ~= nil end
 function WC.Jobs.SendNow()
 	local job = sendable()
 	if job then sendNow(job) end
 end
-local keyOwner = CreateFrame("Frame", "WCJobsKeys", UIParent)
+local keyOwner = _G.WCJobsKeys or CreateFrame("Frame", "WCJobsKeys", UIParent)
 local bound = nil
 local elapsed = 0
 local lastTab, lastKeys
@@ -531,8 +533,11 @@ keysUpdate = function()
 	local window = WC.Companion.window()
 	local mouse = WC.Mouse()
 	local anyTab = window and (mouse and window:IsShown() or WC.IsFocused(window)) or false
-	local focused = anyTab and (window.currentTab or 1) == 1
+	local panelEntered = WC.Panel and WC.Panel.Entered()
+	local panelOpen = WC.Panel and WC.Panel.IsOpen()
+	local focused = anyTab and (window.currentTab or 1) == 1 and not panelEntered
 	local offered = focused and WC.Offer.Waiting()
+	local crossWord = focused and (panelOpen and WC.Panel.Title() or offered) or nil
 	-- the window's menu (ConvMenu.lua): open, it has the pad
 	local menuOpen = WC.ConvMenu and WC.ConvMenu.Open()
 	-- the menu lives only while the window has the pad (with the mouse, while it
@@ -555,7 +560,7 @@ keysUpdate = function()
 			foot:SetPoint("RIGHT", window, "BOTTOMRIGHT", -37, WC.Window.FOOT_MID)
 			window.jobsLegend = { foot = foot, legend = WC.Style.Legend(foot, 0, 0) }
 		end
-		local parts = chatParts(not menuOpen and offered, focused and not menuOpen and newest(), focused and not menuOpen)
+		local parts = chatParts(not menuOpen and crossWord, focused and not menuOpen and newest(), focused and not menuOpen)
 		-- a settings row under the cursor, on any tab (WC.RowStop binds the keys)
 		local adjust = WC.RowPrompt(window)
 		if adjust then parts[#parts + 1] = adjust end
@@ -576,13 +581,14 @@ keysUpdate = function()
 	-- what is bound follows what the legend shows; rebound only on a change
 	local chat = focused and not mouse and not menuOpen
 	local cancel = chat and newest()
-	local want = chat and ("chat" .. (offered and "offer" or "") .. (cancel and "cancel" or ""))
+	local bindOffer = chat and offered and not panelOpen
+	local want = chat and ("chat" .. (bindOffer and "offer" or "") .. (cancel and "cancel" or ""))
 	if want ~= bound then
 		ClearOverrideBindings(keyOwner)
 		if chat then
 			SetOverrideBindingClick(keyOwner, true, "PAD4", WC.ConvMenu.BUTTON)
 			if cancel then SetOverrideBindingClick(keyOwner, true, "PAD3", "WCJobsCancelKey") end
-			if offered then SetOverrideBindingClick(keyOwner, true, "PAD1", WC.Offer.BUTTON, "LeftButton") end
+			if bindOffer then SetOverrideBindingClick(keyOwner, true, "PAD1", WC.Offer.BUTTON, "LeftButton") end
 		end
 		bound = want
 	end

@@ -421,6 +421,8 @@ Style.SEAM, Style.DEEPER = 3, 0.8
 -- Bands that are a well's own ground run edge to edge, their words in by their own (the chat's
 -- turns, Settings' sections).
 Style.PANEL_PAD = 8
+-- A split page's primary column share (ToolPage's list, the Chat tab's transcript beside a side panel).
+Style.SPLIT = 0.55
 -- The window's header band, the slate band inside its rim's top on every tab (Window.lua: a page's
 -- p.host.head): HEAD_H tall; a page's header starts HEAD_PAD in from its left end, on the line a
 -- list's words start on (a well's PANEL_PAD and a row's own 12; the chat's words too), its state
@@ -468,7 +470,7 @@ Style.OVER_SHADE = 25
 -- the spine (a section's joint) stays COVER_CUT short of its ends.
 Style.COVER_CUT = 17
 function Style.SpineCovers(owner, spine)
-	local f = CreateFrame("Frame", nil, owner)
+	local f = WC.ChildFrame("Frame", owner, true)
 	f:SetAllPoints(spine)
 	for _, which in ipairs({ "Top", "Bottom" }) do
 		local c = Style.Unsnapped(f:CreateTexture(nil, "OVERLAY"))
@@ -1261,17 +1263,17 @@ end
 local BAR_ART = ART .. "Bar-"
 local BAR_VERSION = 2
 function Style.Bar(parent, height, spark)
-	local bar = CreateFrame("Frame", nil, parent)
+	local bar = WC.ChildFrame("Frame", parent, true)
 	bar:SetHeight(height)
 	local inset, ends, cap = height * 5 / 32, height * 8 / 32, height / 2
-	local fill = CreateFrame("StatusBar", nil, bar)
+	local fill = WC.ChildFrame("StatusBar", bar, true)
 	fill:SetPoint("TOPLEFT", ends, -inset)
 	fill:SetPoint("BOTTOMRIGHT", -ends, inset)
 	fill:SetStatusBarTexture(BAR_ART .. "Fill-Silk-" .. BAR_VERSION)
 	local bed = fill:CreateTexture(nil, "BACKGROUND")
 	bed:SetAllPoints()
 	bed:SetTexture(BAR_ART .. "Bed-" .. BAR_VERSION)
-	local over = CreateFrame("Frame", nil, bar)
+	local over = WC.ChildFrame("Frame", bar, true)
 	over:SetAllPoints()
 	over:SetFrameLevel(fill:GetFrameLevel() + 2)
 	local left = over:CreateTexture(nil, "ARTWORK")
@@ -1696,7 +1698,7 @@ local function makeLabel(content)
 	l.right = l:CreateFontString(nil, "OVERLAY", Style.FONT.caption) -- right-hand words are Small everywhere (money excepted)
 	l.right:SetPoint("RIGHT", 0, 0)
 	l.right:SetJustifyH("RIGHT")
-	l.vine = CreateFrame("Frame", nil, l)
+	l.vine = WC.ChildFrame("Frame", l, true)
 	l.vine:SetHeight(16)
 	Style.VineLine(l.vine, "Thin", false, true, true)
 	return l

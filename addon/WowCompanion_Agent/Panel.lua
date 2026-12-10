@@ -1,0 +1,1383 @@
+-- Agent side panel in the Chat tab (WC.Panel): opens beside the conversation transcript on
+-- Style.SPLIT (55/45) with Style.Spine down the seam, built exclusively from Core's Style parts,
+-- WC.Nav, WC.Lines, WC.MapView, WC.Chart, WC.LiveValue and WC.ConvMenu.
+--
+-- Input contract (docs/ui-style.md, docs/proposals/input-ux.md):
+--   Controller:
+--     Chat level (panel open): no lamp lit in panel; Cross enters panel (legend names its title),
+--       Circle closes window, Square cancels live job, Triangle opens More, D-pad scrolls / changes
+--       conversation.
+--     Inside panel (WC.Nav): window header band shows Style.Trail (Main > Panel > ...); Style.Lamp
+--       lights the one cursor row; Up/Down walks Style.List (or scrolls); Left/Right steps views
+--       (Style.Chips); Cross acts/enters (protected macros via WCPanelPress, holds for cost=true,
+--       waiting chat offers via WC.Offer.BUTTON); Circle pops one level (legend names destination,
+--       "Chat" at panel root); Square is Guide me; Triangle is More (row verbs + Earlier panels +
+--       Close panel).
+--   Mouse:
+--     Direct clicks inside panel at any time; Chat header band keeps conversations clickable,
+--     drilled-in sub-places show Style.Trail at the top of the panel well. Doors and commands light
+--     with Lamp on hover and act on one click (macro commands use clipped secure overlays); things
+--     select on click, stay lit, open on double-click, and show named Style.Button verbs anchored to
+--     the panel's bottom. Right-click opens More.
+local S = WC.Style
+local PB = WC.PanelBuild
+
+WC.Panel = WC.Panel or {}
+local P = WC.Panel
+
+local K = WC.Kept("Agent/Panel")
+K.historyLimit = 10
+K.entered = K.entered or false
+K.sentReplies = K.sentReplies or {}
+
+local RIM, RULE_FOOT, ASK_H = 6, 37, 28
+local CHART_LEAST = 110
+local LIVE_TICK = 0.5
+
+local function dbPanels()
+	if type(WowCompanionAgentDB) ~= "table" then return {} end
+	WowCompanionAgentDB.panels = WowCompanionAgentDB.panels or {}
+	return WowCompanionAgentDB.panels
+end
+
+local function currentSlot()
+	return WowCompanion_ViewSlot and WowCompanion_ViewSlot() or ""
+end
+
+local function slotState(slot)
+	slot = slot or currentSlot()
+	local all = dbPanels()
+	local st = all[slot]
+	if type(st) ~= "table" then
+		st = { open = false, active = nil, view = 1, history = {} }
+		all[slot] = st
+	end
+	st.history = type(st.history) == "table" and st.history or {}
+	return st
+end
+
+local function activeRecord(slot)
+	local st = slotState(slot)
+	if not st.open or not st.active then return nil end
+	return st.history[st.active]
+end
+
+local function copyData(v)
+	if type(v) ~= "table" then
+		if type(v) == "string" or type(v) == "number" or type(v) == "boolean" then return v end
+		return nil
+	end
+	local out = {}
+	for k, val in pairs(v) do
+		local c = copyData(val)
+		if c ~= nil then out[k] = c end
+	end
+	return out
+end
+
+local function cantOf(it)
+	if not it then return nil end
+	if it.wait then return nil end
+	if it.cant then return it.cant end
+	if it.press and (it.press.macro or it.press.offerButton) and InCombatLockdown() then return "Fight" end
+	return nil
+end
+
+local function pressOf(it)
+	if not it or it.dim or it.wait or cantOf(it) then return nil end
+	return it.press
+end
+
+local function isDim(it)
+	if not it then return true end
+	return it.kind ~= "thing" and (it.dim or cantOf(it) ~= nil or (it.kind == "command" and (it.wait or not it.press))) or false
+end
+
+local function noStop(it)
+	return not it or not it.kind or isDim(it)
+end
+
+local function pointerLit(it)
+	return it and (it.kind == "door" or it.kind == "command")
+end
+
+-- Forward declarations
+local draw, layout, exitPanel, pushPlace, popPlace, popTo, openHistory, closePanel, selectHistory
+
+-- Send a structured choice reply back to this conversation through the same strip path Ask uses.
+local function sendReply(text)
+	if not text or text == "" then return end
+	local slot = currentSlot()
+	local unheard = WC.Link and WC.Link.Unheard and WC.Link.Unheard()
+	if unheard then
+		WC.Problem(("%s: not sent, %s"):format(WC.Conversations.Label(slot), unheard))
+		return
+	end
+	local request = ("ask %s %s"):format(WC.Conversations.Wire(slot), text)
+	K.sentReplies[slot] = text
+	draw()
+	if WowCompanion_Strip and WowCompanion_Strip.Command then
+		WowCompanion_Strip.Command(request, function(read)
+			if not read then
+				if K.sentReplies[slot] == text then K.sentReplies[slot] = nil end
+				WC.Problem(("%s: the companion did not take your reply"):format(WC.Conversations.Label(slot)))
+				draw()
+			end
+		end)
+	end
+end
+
+-- Clipped mouse secure overlay for macro command rows and dock buttons (ToolMouse.lua pattern).
+local function ensureMouseSurface(marker, viewport)
+	if InCombatLockdown() then return end
+	local surface = marker.surface
+	if not surface then
+		local clip = WC.ChildFrame("Frame", UIParent, true)
+		clip:SetClipsChildren(true)
+		clip:EnableMouse(false)
+		local b = WC.ChildFrame("Button", clip, true, nil, "SecureActionButtonTemplate,SecureHandlerStateTemplate")
+		if marker.entry then
+			S.RowPressed(b)
+			b:HookScript("OnEnter", function()
+				K.hoverKey = marker.entry and marker.entry.key
+				draw()
+			end)
+			b:HookScript("OnLeave", function()
+				if K.hoverKey == (marker.entry and marker.entry.key) then K.hoverKey = nil; draw() end
+			end)
+			b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+			b:EnableMouseWheel(true)
+			b:SetScript("OnMouseWheel", function(_, delta)
+				local fn = viewport:GetScript("OnMouseWheel")
+				if fn then fn(viewport, delta) end
+			end)
+		else
+			S.ButtonLook(b)
+			b:RegisterForClicks("LeftButtonUp")
+		end
+		WC.MarkIgnored(b)
+		b:SetAttribute("type1", "macro")
+		b:SetAttribute("useOnKeyDown", false)
+		b:SetAttribute("_onstate-fight", [[if newstate == "combat" then self:SetAttribute("macrotext1", nil); self:Hide() end]])
+		RegisterStateDriver(b, "fight", "[combat] combat; free")
+		b:Hide()
+		marker.surface, surface = b, b
+		local function valid()
+			return marker:IsVisible() and (marker.panelMacro or marker.panelClickButton) and not InCombatLockdown() and WC.Mouse() and P.IsOpen()
+		end
+		function b:Disarm() self.down, self.downButton = nil, nil end
+		b:HookScript("OnMouseDown", function(self, button)
+			self.down = valid() and marker.panelToken or nil
+			self.downButton = button
+		end)
+		b:HookScript("OnLeave", b.Disarm)
+		b:HookScript("OnHide", b.Disarm)
+		b:SetScript("PreClick", function(self, button)
+			self:Position()
+			local down = self.downButton == button and self.down
+			self:Disarm()
+			if InCombatLockdown() then return end
+			self:SetAttribute("type1", "macro")
+			self:SetAttribute("macrotext1", nil)
+			self:SetAttribute("clickbutton1", nil)
+			if down and self:IsVisible() and valid() and marker.panelToken == down then
+				if button == "RightButton" and marker.entry then
+					local menu = P.RowMenu(marker.entry)
+					if #menu > 0 then WC.ConvMenu.Show(menu, K.panel) end
+					return
+				end
+				if button == "LeftButton" then
+					if marker.panelClickButton and _G[marker.panelClickButton] then
+						self:SetAttribute("type1", "click")
+						self:SetAttribute("clickbutton1", _G[marker.panelClickButton])
+					elseif marker.panelMacro then
+						self:SetAttribute("type1", "macro")
+						self:SetAttribute("macrotext1", marker.panelMacro)
+					end
+				end
+			end
+		end)
+		b:SetScript("PostClick", function(self)
+			self.down = nil
+			if not InCombatLockdown() then
+				self:SetAttribute("macrotext1", nil)
+				self:SetAttribute("clickbutton1", nil)
+			end
+			C_Timer.After(0.1, draw)
+		end)
+		function b:Position()
+			if InCombatLockdown() then return end
+			if not valid() then return self:Hide() end
+			local x, y, w, h = viewport:GetRect()
+			local l, v, bw, bh = marker:GetRect()
+			if not x or not l or v + bh <= y or v >= y + h then return self:Hide() end
+			local k = viewport:GetEffectiveScale() / UIParent:GetEffectiveScale()
+			local level, layer = marker:GetFrameLevel() + 4, viewport:GetFrameStrata()
+			local at = table.concat({ x, y, w, h, l, v, bw, bh, k, level, layer }, ":")
+			if at ~= self.at then
+				self.down, self.at = nil, at
+				clip:SetScale(k)
+				clip:SetFrameStrata(layer)
+				clip:SetFrameLevel(level)
+				clip:ClearAllPoints()
+				clip:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", x, y)
+				clip:SetSize(w, h)
+				self:ClearAllPoints()
+				self:SetPoint("BOTTOMLEFT", clip, "BOTTOMLEFT", l - x, v - y)
+				self:SetSize(bw, bh)
+			end
+			self:Show()
+		end
+		marker:HookScript("OnHide", function()
+			b:Disarm()
+			if not InCombatLockdown() then b:Hide() end
+		end)
+		marker:HookScript("OnUpdate", function() b:Position() end)
+	end
+	if not marker.entry and marker.panelLabel and surface:GetText() ~= marker.panelLabel then
+		surface:SetLabel(marker.panelLabel)
+		surface.at = nil
+	end
+	surface:Position()
+end
+
+-- Dedicated controller secure press button for panel macro commands (tap for free, WC.HOLD for cost).
+local function ensurePressButton()
+	if K.pressBtn then return K.pressBtn end
+	local b = WC.ChildFrame("Button", UIParent, true, "WCPanelPress", "SecureActionButtonTemplate")
+	b:Hide()
+	b:SetAttribute("type", "macro")
+	b:SetAttribute("useOnKeyDown", false)
+	b:RegisterForClicks("LeftButtonDown", "LeftButtonUp")
+	K.pressBtn = b
+	return b
+end
+
+local function cancelHold()
+	if K.hold then
+		if K.holdRow and K.holdRow.charge then K.holdRow.charge:Set(nil) end
+		K.hold, K.holdRow = nil, nil
+		WC.Send("LEGEND_HOLD", nil)
+	end
+	K.armed = nil
+end
+
+local function wirePressButton()
+	local b = ensurePressButton()
+	b:SetScript("PreClick", function(self, button, down)
+		if InCombatLockdown() then cancelHold(); return end
+		self:SetAttribute("macrotext", nil)
+		if button ~= "LeftButton" or WC.Mouse() or not K.entered then return cancelHold() end
+		local it = P.Chosen()
+		local press = it and pressOf(it)
+		if down then
+			cancelHold()
+			if not (press and press.macro) then return end
+			if press.hold then
+				K.hold = { key = it.key, words = press.words, macro = press.macro, at = GetTime(), need = press.hold }
+				if K.list then
+					local row = K.list:RowOf(it.key)
+					if row then
+						row.charge = row.charge or S.Charge(row)
+						row.charge:Set(K.hold)
+						K.holdRow = row
+					end
+				end
+				WC.Send("LEGEND_HOLD", press.hold)
+			else
+				K.armed = { key = it.key, macro = press.macro }
+			end
+			return
+		end
+		-- Up edge: verify row and terms still match before running macro.
+		if K.hold then
+			local h = K.hold
+			cancelHold()
+			if press and press.macro == h.macro and it.key == h.key and S.Held(h, GetTime()) then
+				self:SetAttribute("macrotext", h.macro)
+			end
+		elseif K.armed then
+			local a = K.armed
+			K.armed = nil
+			if press and press.macro == a.macro and it.key == a.key then
+				self:SetAttribute("macrotext", a.macro)
+			end
+		end
+	end)
+	b:SetScript("PostClick", function(self, _, down)
+		if down then return end
+		if not InCombatLockdown() then self:SetAttribute("macrotext", nil) end
+		C_Timer.After(0.1, draw)
+	end)
+end
+
+-- Helper to find the Chat tab's header band and convWell even on an already-built window under dev-load.
+local function headerFrames(frame)
+	local convWell = frame.convWell or (frame.convTitle and frame.convTitle:GetParent())
+	local band = frame.headerBand or (convWell and convWell:GetParent())
+	return band, convWell
+end
+
+local function findAskAndFoot(frame)
+	if frame.askWell and frame.footRule then return frame.askWell, frame.footRule end
+	local cw = frame.chatWell
+	if cw then
+		local _, rel = cw:GetPoint(2)
+		if rel then frame.footRule = rel end
+	end
+	return frame.askWell, frame.footRule
+end
+
+-- Build or reuse all panel frames attached to the Companion window (100% WC.ChildFrame, dev-load safe).
+local function ensureUI(frame)
+	if not frame then return nil end
+	if K.ui and K.ui.frame == frame then
+		if K.ui.mapView and not K.ui.mapView.overlay then
+			K.ui.mapView:Hide()
+			K.ui.mapView = WC.MapView(K.ui.panel)
+			K.ui.mapView:Hide()
+		end
+		return K.ui
+	end
+
+	local ui = { frame = frame }
+	local rock = WC.ChildFrame("Frame", frame, true)
+	S.PageRock(rock)
+	rock:Hide()
+	ui.rock = rock
+
+	local panel = WC.ChildFrame("Frame", rock, true)
+	ui.well = WC.FadeStacked(S.Well(panel, "claude"))
+	ui.well:SetAllPoints()
+	panel:SetAllPoints()
+	ui.panel = panel
+
+	-- Spine + covers on the seam, standing over the window's top/bottom shadows (Style.OVER_SHADE).
+	local spineHost = WC.ChildFrame("Frame", frame, true)
+	spineHost:SetAllPoints()
+	spineHost:SetFrameLevel(frame:GetFrameLevel() + S.OVER_SHADE)
+	spineHost:Hide()
+	ui.spineHost = spineHost
+	ui.spine = WC.ChildFrame("Frame", spineHost, true)
+	ui.spine:SetWidth(16)
+	S.VineLine(ui.spine, "Thick", true, true, true)
+	ui.covers = S.SpineCovers(spineHost, ui.spine)
+	ui.covers:SetFrameLevel(spineHost:GetFrameLevel() + 2)
+
+	-- Controller header band trail (placed in window's real header band while entered).
+	local band = headerFrames(frame)
+	if band then
+		local head = WC.ChildFrame("Frame", band, true)
+		head:SetAllPoints()
+		head:Hide()
+		local back = WC.ChildFrame("Button", head, true)
+		back:SetSize(24, 24)
+		back.art = back:CreateTexture(nil, "ARTWORK")
+		back.art:SetAllPoints()
+		back.art:SetAtlas("common-icon-backarrow")
+		back.art:SetVertexColor(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3])
+		back:SetScript("OnClick", function() popPlace() end)
+		WC.MarkIgnored(back)
+		local ind = S.HeadIndicators(head, function() draw() end)
+		local trail = S.Trail(head, function(c)
+			if c.at == 1 then exitPanel()
+			elseif c.at and c.at > 1 then popTo(c.at - 1) end
+		end)
+		local state = S.Font(head, S.FONT.caption)
+		state:SetJustifyH("RIGHT")
+		state:SetWordWrap(false)
+		state:SetPoint("RIGHT", head, "RIGHT", -S.HEAD_END, S.HeadLine(S.SIZE.caption))
+		ui.head, ui.headBack, ui.headInd, ui.headTrail, ui.headState = head, back, ind, trail, state
+	end
+
+	-- Panel title (depth 1) and mouse sub-trail (depth > 1), plain typography inside well (no chrome bar).
+	ui.title = S.Font(panel, S.FONT.title)
+	ui.title:SetJustifyH("LEFT")
+	ui.title:SetWordWrap(false)
+
+	local subHead = WC.ChildFrame("Frame", panel, true)
+	subHead:SetHeight(24)
+	subHead:Hide()
+	local subBack = WC.ChildFrame("Button", subHead, true)
+	subBack:SetSize(20, 20)
+	subBack:SetPoint("LEFT", 0, 0)
+	subBack.art = subBack:CreateTexture(nil, "ARTWORK")
+	subBack.art:SetAllPoints()
+	subBack.art:SetAtlas("common-icon-backarrow")
+	subBack.art:SetVertexColor(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3])
+	subBack:SetScript("OnClick", function() popPlace() end)
+	WC.MarkIgnored(subBack)
+	local subTrail = S.Trail(subHead, function(c) if c.at then popTo(c.at) end end)
+	ui.subHead, ui.subBack, ui.subTrail = subHead, subBack, subTrail
+
+	-- View chips (Style.Chips)
+	ui.chips = S.Chips(panel)
+	ui.chips:Hide()
+
+	-- Upper visual components: MapView and Chart
+	ui.mapView = WC.MapView(panel)
+	ui.mapView:Hide()
+	ui.chart = WC.Chart(panel)
+	ui.chart:Hide()
+
+	-- Right-click anywhere on the panel opens More (ConvMenu)
+	panel:EnableMouse(true)
+	panel:SetScript("OnMouseUp", function(_, button)
+		if button == "RightButton" then
+			local menu = P.RowMenu(P.Chosen())
+			if #menu > 0 then WC.ConvMenu.Show(menu, panel) end
+		end
+	end)
+
+	-- Scrollable content area (TipBlock + Lines + Compare tables + Style.List)
+	local scrollHost = WC.ChildFrame("Frame", panel, true)
+	ui.scrollHost = scrollHost
+	local scroll = WC.ChildFrame("ScrollFrame", scrollHost, true)
+	scroll:SetPoint("TOPLEFT")
+	scroll:SetPoint("BOTTOMRIGHT")
+	local content = WC.ChildFrame("Frame", scroll, true)
+	content:SetSize(1, 1)
+	scroll:SetScrollChild(content)
+	local barWell = WC.ChildFrame("Frame", scrollHost, true)
+	barWell:SetPoint("TOPRIGHT", 0, 0)
+	barWell:SetPoint("BOTTOMRIGHT", 0, 0)
+	barWell:SetWidth(40)
+	WC.MarkIgnored((WC.ScrollBar.Build(barWell, scroll, 0, scrollHost:GetFrameLevel())))
+	barWell:Hide()
+	scroll:EnableMouseWheel(true)
+	scroll:SetScript("OnMouseWheel", function(self, delta)
+		local most = math.max(0, content:GetHeight() - self:GetHeight())
+		self:SetVerticalScroll(math.min(most, math.max(0, self:GetVerticalScroll() - delta * 36)))
+		if ui.list then ui.list:View(self:GetVerticalScroll(), self:GetHeight()) end
+	end)
+	local fade = WC.ChildFrame("Frame", scrollHost, true)
+	fade:SetPoint("BOTTOMLEFT")
+	fade:SetPoint("BOTTOMRIGHT")
+	fade:SetHeight(24)
+	fade:SetFrameLevel(scrollHost:GetFrameLevel() + 10)
+	local fadeArt = fade:CreateTexture(nil, "OVERLAY")
+	fadeArt:SetTexture([[Interface\Common\ShadowOverlay-Bottom]])
+	fadeArt:SetAllPoints()
+	fade:Hide()
+	ui.scroll, ui.content, ui.barWell, ui.fade = scroll, content, barWell, fade
+
+	ui.tipBlock = S.TipBlock(content)
+	ui.lines = WC.Lines(content)
+	ui.tableLines = WC.Lines(content)
+	ui.list = S.List(content,
+		function(it) P.OnChoose(it) end,
+		function(it) P.OnOpen(it) end,
+		function(it, row)
+			local menu = P.RowMenu(it)
+			if #menu > 0 then WC.ConvMenu.Show(menu, row or panel) end
+		end
+	)
+	-- Mouse verb dock anchored to bottom of panel (targets never shift while data loads).
+	local dock = WC.ChildFrame("Frame", panel, true)
+	dock:Hide()
+	ui.dock = dock
+	ui.dockButtons = {}
+
+	K.ui, K.panel, K.list = ui, panel, ui.list
+	WC.KeptHook(K, "size", frame, "OnSizeChanged", function()
+		if P.IsOpen() then layout(frame); draw() end
+	end)
+	return ui
+end
+
+-- Navigation stack for the panel (depth 1 = active panel root; depth > 1 = drilled-in thing / history).
+local function ensureNav()
+	local rec = activeRecord()
+	if not rec then K.nav = nil; return nil end
+	local rootId = "root:" .. tostring(slotState().active)
+	if not K.nav or K.nav:Entry(1).place.id ~= rootId then
+		K.nav = WC.Nav.New({ id = rootId, title = (rec.spec and rec.spec.title) or "Panel", spec = rec.spec })
+	end
+	return K.nav
+end
+
+local function currentPlace()
+	local nav = ensureNav()
+	return nav and nav:Top().place or nil
+end
+
+local function buildCurrent()
+	local place = currentPlace()
+	if not place then return nil end
+	if place.isHistory then
+		local st = slotState()
+		return PB.HistoryPlace(st.history, st.active, function(idx) selectHistory(idx) end)
+	end
+	local st = slotState()
+	local isRoot = K.nav and K.nav:Depth() == 1
+	local built = PB.Build(place.spec, isRoot and (st.view or 1) or 1, {
+		sendReply = sendReply,
+		sentReply = K.sentReplies[currentSlot()],
+		includeOffer = isRoot,
+	})
+	place.title = built.title
+	return built
+end
+
+function P.Chosen()
+	if not (K.built and K.chosenKey) then return nil end
+	for _, it in ipairs(K.built.items or {}) do
+		if it.key == K.chosenKey then return it end
+	end
+	return nil
+end
+
+local function activeLitKey()
+	if WC.Mouse() then
+		return K.hoverKey or K.chosenKey
+	end
+	return K.entered and K.chosenKey or nil
+end
+
+-- Sync map pin/stop highlight with the currently lit list row!
+local function syncMapSelection(built)
+	if not (built and built.map) then return end
+	local key = activeLitKey()
+	if not key then return end
+	local matched = false
+	for _, s in ipairs(built.map.stops or {}) do
+		if s.key == key then matched = true break end
+	end
+	for _, m in ipairs(built.map.marks or {}) do
+		if m.key == key then matched = true break end
+	end
+	if not matched then return end
+	for _, s in ipairs(built.map.stops or {}) do s.chosen = (s.key == key) end
+	for _, m in ipairs(built.map.marks or {}) do m.lit = (m.key == key) end
+end
+
+local function hideSurfaces()
+	if InCombatLockdown() then return end
+	if K.ui and K.ui.dockButtons then
+		for _, b in ipairs(K.ui.dockButtons) do
+			if b.surface then b.surface:Disarm(); b.surface:Hide() end
+		end
+	end
+	if K.list and K.list.rows then
+		for _, r in ipairs(K.list.rows) do
+			if r.surface then r.surface:Disarm(); r.surface:Hide() end
+		end
+	end
+end
+
+-- Lay out Chat transcript + spine + side panel inside the Companion window room.
+layout = function(frame)
+	frame = frame or (WC.Companion and WC.Companion.built and WC.Companion.built())
+	if not frame then return end
+	local ui = ensureUI(frame)
+	if not ui then return end
+	local chatTab = (frame.currentTab or 1) == 1
+	local show = chatTab and P.IsOpen()
+	local mouse = WC.Mouse()
+	local cw = frame.chatWell
+	local askWell, footRule = findAskAndFoot(frame)
+
+	if not show then
+		ui.rock:Hide()
+		ui.spineHost:Hide()
+		if ui.head then ui.head:Hide() end
+		local _, convWell = headerFrames(frame)
+		if convWell then convWell:Show() end
+		hideSurfaces()
+		if cw and footRule and not InCombatLockdown() then
+			cw:ClearAllPoints()
+			cw:SetPoint("TOPLEFT", RIM, -RULE_FOOT)
+			cw:SetPoint("BOTTOMRIGHT", footRule, "TOPRIGHT", 0, mouse and ASK_H or 0)
+			if askWell then
+				askWell:ClearAllPoints()
+				askWell:SetPoint("BOTTOMLEFT", footRule, "TOPLEFT")
+				askWell:SetPoint("BOTTOMRIGHT", footRule, "TOPRIGHT")
+			end
+			if frame.messages and frame.messages.Layout then frame.messages:Layout() end
+		end
+		return
+	end
+
+	local roomW = math.max(200, (frame:GetWidth() or 760) - 2 * RIM)
+	local leftW = math.floor(roomW * S.SPLIT)
+	local seam = S.SEAM
+	local rightW = math.max(120, roomW - leftW - seam)
+	ui.width = rightW
+
+	if cw and footRule and not InCombatLockdown() then
+		cw:ClearAllPoints()
+		cw:SetPoint("TOPLEFT", RIM, -RULE_FOOT)
+		cw:SetPoint("BOTTOMRIGHT", footRule, "TOPRIGHT", -(rightW + seam + 6), mouse and ASK_H or 0)
+		if askWell then
+			askWell:ClearAllPoints()
+			askWell:SetPoint("BOTTOMLEFT", footRule, "TOPLEFT")
+			askWell:SetPoint("BOTTOMRIGHT", footRule, "TOPRIGHT", -(rightW + seam + 6), 0)
+		end
+		if frame.messages and frame.messages.Layout then frame.messages:Layout() end
+	end
+
+	ui.rock:ClearAllPoints()
+	ui.rock:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -RIM, -RULE_FOOT)
+	if footRule then
+		ui.rock:SetPoint("BOTTOMLEFT", footRule, "TOPRIGHT", -rightW, 0)
+	else
+		ui.rock:SetPoint("BOTTOMLEFT", frame, "BOTTOMRIGHT", -(RIM + rightW), 38)
+	end
+	ui.rock:Show()
+
+	local spineX = RIM + leftW + seam / 2
+	ui.spineHost:SetFrameLevel(frame:GetFrameLevel() + S.OVER_SHADE)
+	ui.spine:ClearAllPoints()
+	ui.spine:SetPoint("TOP", frame, "TOPLEFT", spineX, -RULE_FOOT)
+	if footRule then
+		ui.spine:SetPoint("BOTTOM", footRule, "TOPLEFT", spineX - RIM, 0)
+	else
+		ui.spine:SetPoint("BOTTOM", frame, "BOTTOMLEFT", spineX, 38)
+	end
+	ui.spineHost:Show()
+end
+
+-- Render mouse verb dock anchored to the bottom of the panel well.
+local function layDock(ui, innerW, built)
+	if not WC.Mouse() then
+		ui.dock:Hide()
+		for _, b in ipairs(ui.dockButtons) do
+			b:Hide()
+			if b.surface and not InCombatLockdown() then b.surface:Hide() end
+		end
+		return 0
+	end
+	local verbs = {}
+	local it = P.Chosen()
+	if it and it.kind == "thing" then
+		if it.go then
+			local inside = it.go
+			verbs[#verbs + 1] = { label = "Open", run = function() pushPlace(inside) end }
+		end
+		local press = pressOf(it)
+		if press and press.words then
+			verbs[#verbs + 1] = { label = press.words, macro = press.macro, run = press.fn and function() press.fn(it) end,
+				disabled = cantOf(it) }
+		end
+		if it.square then
+			verbs[#verbs + 1] = { label = it.square.words, run = it.square.fn }
+		end
+		if it.openKey and WC.Companion and WC.Companion.CanOpen and WC.Companion.CanOpen("thing", it.openKey) then
+			local key = it.openKey
+			verbs[#verbs + 1] = { label = "Compendium", run = function() WC.Companion.Open("thing", key) end }
+		end
+	elseif built and built.placeSpot then
+		local spot = built.placeSpot
+		verbs[#verbs + 1] = { label = "Guide me", run = function() PB.AimAt(spot) end }
+	end
+	if built and built.openKey and not (it and it.openKey) and WC.Companion and WC.Companion.CanOpen and WC.Companion.CanOpen("thing", built.openKey) then
+		local key = built.openKey
+		verbs[#verbs + 1] = { label = "Compendium", run = function() WC.Companion.Open("thing", key) end }
+	end
+	local st = slotState()
+	if #st.history > 1 then
+		verbs[#verbs + 1] = { label = ("Panels (%d)"):format(#st.history), run = openHistory }
+	end
+	verbs[#verbs + 1] = { label = "Close", run = closePanel }
+
+	local gap, x, rowY = 6, 0, 0
+	local rowH = 26
+	for i, v in ipairs(verbs) do
+		local b = ui.dockButtons[i]
+		if not b then
+			b = S.Button(ui.dock)
+			WC.MarkIgnored(b)
+			b:SetScript("OnClick", function(self)
+				if self.action and not self.action.disabled and not self.action.macro and self.action.run then
+					self.action.run()
+					draw()
+				end
+			end)
+			ui.dockButtons[i] = b
+		end
+		b.action = v
+		b:SetLabel(v.label)
+		local bw = math.min(innerW, b:GetWidth())
+		b:SetWidth(bw)
+		b:SetEnabled(not v.disabled and not (v.macro and InCombatLockdown()))
+		if x > 0 and x + bw > innerW then
+			x = 0
+			rowY = rowY + rowH + gap
+		end
+		b:ClearAllPoints()
+		b:SetPoint("TOPLEFT", ui.dock, "TOPLEFT", x, -rowY)
+		b:Show()
+		if v.macro and not v.disabled then
+			b.panelMacro, b.panelLabel, b.panelToken = v.macro, v.label, v.label .. "|" .. v.macro
+			ensureMouseSurface(b, ui.dock)
+		else
+			b.panelMacro = nil
+			if b.surface and not InCombatLockdown() then b.surface:Hide() end
+		end
+		x = x + bw + gap
+	end
+	for i = #verbs + 1, #ui.dockButtons do
+		ui.dockButtons[i]:Hide()
+		if ui.dockButtons[i].surface and not InCombatLockdown() then ui.dockButtons[i].surface:Hide() end
+	end
+	local totalH = #verbs > 0 and (rowY + rowH + 4) or 0
+	ui.dock:ClearAllPoints()
+	ui.dock:SetPoint("BOTTOMLEFT", ui.panel, "BOTTOMLEFT", S.PANEL_PAD, S.PANEL_PAD)
+	ui.dock:SetPoint("BOTTOMRIGHT", ui.panel, "BOTTOMRIGHT", -S.PANEL_PAD, S.PANEL_PAD)
+	ui.dock:SetHeight(math.max(1, totalH))
+	ui.dock:SetShown(totalH > 0)
+	return totalH > 0 and (totalH + S.PANEL_PAD) or 0
+end
+
+local function updateHeader(ui, built)
+	local band, convWell = headerFrames(ui.frame)
+	if not (ui.head and band) then return end
+	local showTrail = P.IsOpen() and (ui.frame.currentTab or 1) == 1 and K.entered and not WC.Mouse()
+	ui.head:SetShown(showTrail)
+	if convWell then convWell:SetShown(not showTrail) end
+	if not showTrail then return end
+	local names = { WC.Conversations.Label(currentSlot()) }
+	if K.nav then
+		for i = 1, K.nav:Depth() do
+			names[#names + 1] = K.nav:Entry(i).place.title or "Panel"
+		end
+	end
+	local indRoom = ui.headInd and ui.headInd:Draw() or 0
+	local x = S.HEAD_PAD + indRoom
+	ui.headBack:ClearAllPoints()
+	ui.headBack:SetPoint("LEFT", ui.head, "LEFT", x - 6, 0)
+	ui.headBack:Show()
+	x = x + 24
+	local st = slotState()
+	local stateText = #st.history > 1 and ("%d/%d"):format(st.active or 1, #st.history) or ""
+	ui.headState:SetText(stateText)
+	local stateW = stateText ~= "" and (ui.headState:GetStringWidth() + 12) or 0
+	local room = math.max(60, (ui.head:GetWidth() or 400) - x - S.HEAD_END - stateW - 8)
+	ui.headTrail:Lay(WC.Nav.Fold(names, function(texts) return ui.headTrail:Fits(texts, room) end), x, room)
+end
+
+local function inView(ui, idx)
+	if not (ui and ui.list and idx) then return end
+	if idx > (ui.list.laid or 0) then
+		ui.list:Through(idx)
+	end
+	local top = ui.list.tops[idx]
+	if not top then return end
+	local h = ui.scroll:GetHeight()
+	local at = ui.scroll:GetVerticalScroll()
+	local y0 = -top.y - (ui.list.labelTops[idx] and ui.list.labelTops[idx].h or 0)
+	local y1 = -top.y + top.h
+	if y0 < at then ui.scroll:SetVerticalScroll(math.max(0, y0))
+	elseif y1 > at + h then ui.scroll:SetVerticalScroll(math.max(0, y1 - h)) end
+end
+
+draw = function()
+	local frame = WC.Companion and WC.Companion.built and WC.Companion.built()
+	if not frame then return end
+	local ui = ensureUI(frame)
+	if not ui then return end
+	if not (P.IsOpen() and (frame.currentTab or 1) == 1) then
+		updateHeader(ui, nil)
+		return
+	end
+	if not ui.rock:IsShown() then layout(frame) end
+	local built = buildCurrent()
+	K.built = built
+	if not built then return end
+
+	local items = built.items or {}
+	local mouse = WC.Mouse()
+	local chosenAt
+	if mouse then
+		chosenAt = ui.list:Keep(items, K.chosenKey, function(i) return items[i].kind == "thing" end)
+		K.chosenKey = chosenAt and items[chosenAt].key or nil
+	elseif K.entered then
+		chosenAt = ui.list:Pick(items, K.chosenKey, function(i) return not noStop(items[i]) end)
+		K.chosenKey = chosenAt and items[chosenAt].key or nil
+	else
+		-- At Chat level in controller mode: no row lit in panel (one cursor rule!).
+		chosenAt = nil
+	end
+
+	syncMapSelection(built)
+	updateHeader(ui, built)
+
+	local pad = S.PANEL_PAD
+	local innerW = math.max(120, (ui.width or ui.panel:GetWidth() or 300) - 2 * pad)
+	local rawH = ui.panel:GetHeight() or 0
+	local panelH = math.max(160, rawH > 40 and rawH or ((ui.frame:GetHeight() or 520) - RULE_FOOT - 38))
+	local y = pad
+
+	-- Top title (depth 1) or mouse sub-trail (depth > 1)
+	local mouseSub = mouse and K.nav and K.nav:Depth() > 1
+	if mouseSub then
+		ui.title:Hide()
+		ui.subHead:ClearAllPoints()
+		ui.subHead:SetPoint("TOPLEFT", ui.panel, "TOPLEFT", pad, -y)
+		ui.subHead:SetPoint("TOPRIGHT", ui.panel, "TOPRIGHT", -pad, -y)
+		local names = {}
+		for i = 1, K.nav:Depth() do names[i] = K.nav:Entry(i).place.title or "Panel" end
+		local room = math.max(60, innerW - 24)
+		ui.subTrail:Lay(WC.Nav.Fold(names, function(texts) return ui.subTrail:Fits(texts, room) end), 24, room)
+		ui.subHead:Show()
+		y = y + 24 + 4
+	else
+		ui.subHead:Hide()
+		ui.title:ClearAllPoints()
+		ui.title:SetPoint("TOPLEFT", ui.panel, "TOPLEFT", pad, -y)
+		ui.title:SetWidth(innerW)
+		ui.title:SetText(built.title or "Panel")
+		ui.title:Show()
+		y = y + 24 + 4
+	end
+
+	-- Optional view chips (Style.Chips)
+	if built.views and #built.views > 1 then
+		ui.chips:ClearAllPoints()
+		ui.chips:SetPoint("TOPLEFT", ui.panel, "TOPLEFT", pad, -y)
+		ui.chips:SetPoint("TOPRIGHT", ui.panel, "TOPRIGHT", -pad, -y)
+		ui.chips:SetWidth(innerW)
+		local chH = ui.chips:Set(built.views, built.viewKey, function(key)
+			slotState().view = key
+			K.chosenKey = nil
+			ui.list:Reset()
+			ui.scroll:SetVerticalScroll(0)
+			draw()
+		end)
+		ui.chips:Show()
+		y = y + (chH or S.CHIP_H) + pad
+	else
+		ui.chips:Hide()
+	end
+
+	-- Bottom dock (mouse mode only)
+	local dockH = layDock(ui, innerW, built)
+
+	-- Optional upper visual: MapView or Chart
+	local availH = math.max(80, panelH - y - dockH - pad)
+	if built.map then
+		ui.chart:Hide()
+		ui.mapView.frame:ClearAllPoints()
+		ui.mapView.frame:SetPoint("TOPLEFT", ui.panel, "TOPLEFT", pad, -y)
+		ui.mapView.frame:SetPoint("TOPRIGHT", ui.panel, "TOPRIGHT", -pad, -y)
+		built.map.onPick = function(entry)
+			if entry and entry.key then
+				K.chosenKey = entry.key
+				draw()
+			end
+		end
+		local shown, mh = ui.mapView:Draw(built.map, innerW, math.floor(availH * 0.44))
+		if shown and mh > 0 then y = y + mh + pad end
+	elseif built.chart then
+		ui.mapView:Hide()
+		local ch = math.max(CHART_LEAST, math.floor(availH * 0.36))
+		ui.chart:ClearAllPoints()
+		ui.chart:SetPoint("TOPLEFT", ui.panel, "TOPLEFT", pad, -y)
+		ui.chart:SetPoint("TOPRIGHT", ui.panel, "TOPRIGHT", -pad, -y)
+		ui.chart:SetHeight(ch)
+		ui.chart:Words(built.chart.words or "none")
+		ui.chart:Plot(built.chart.reads, built.chart.line, nil, built.chart.span, time(), false)
+		ui.chart:Show()
+		y = y + ch + pad
+	else
+		ui.mapView:Hide()
+		ui.chart:Hide()
+	end
+
+	-- Scrollable content region
+	ui.scrollHost:ClearAllPoints()
+	ui.scrollHost:SetPoint("TOPLEFT", ui.panel, "TOPLEFT", pad, -y)
+	ui.scrollHost:SetPoint("BOTTOMRIGHT", ui.panel, "BOTTOMRIGHT", -pad, pad + dockH)
+
+	local litKey = activeLitKey()
+	local function fillRow(row, it)
+		local dim = isDim(it)
+		local isLit = (litKey ~= nil and it.key == litKey)
+		row:SetLines(it.name or "", it.detail)
+		row:SetIcon(it.icon, it.atlas and true or nil, it.iconSize, it.tint)
+		row:SetRight(it.right)
+		row:SetState(it.state)
+		row:SetChevron(it.chevron and true or false)
+		row:SetBar(it.bar)
+		row:SetMark(it.mark)
+		row:SetHint(it.hint)
+		row:SetDim(dim)
+		row:SetChosen(not dim and isLit)
+		row.noHover = pointerLit(it)
+		S.HoverRefresh(row)
+		row:SetHold(K.hold and K.hold.key == it.key and K.hold or nil, it.wait, nil)
+		row:SetInert(noStop(it))
+		if not row.panelHoverHooked then
+			row.panelHoverHooked = true
+			row:HookScript("OnEnter", function(r)
+				local e = r.entry
+				if WC.Mouse() and e and pointerLit(e) and not isDim(e) then
+					K.hoverKey = e.key
+					draw()
+				end
+			end)
+			row:HookScript("OnLeave", function(r)
+				local e = r.entry
+				if e and K.hoverKey == e.key then
+					K.hoverKey = nil
+					draw()
+				end
+			end)
+		end
+		local press = mouse and it.kind == "command" and pressOf(it)
+		if press and (press.macro or press.offerButton) then
+			row.panelMacro = press.macro
+			row.panelClickButton = press.offerButton
+			row.panelToken = it.key .. "|" .. tostring(press.macro or press.offerButton)
+			ensureMouseSurface(row, ui.scroll)
+		elseif row.surface and not InCombatLockdown() then
+			row.panelMacro = nil
+			row.panelClickButton = nil
+			row.surface:Disarm()
+			row.surface:Hide()
+		end
+	end
+
+	local chevrons = false
+	for _, it in ipairs(items) do
+		if it.kind == "door" then chevrons = true; it.chevron = true end
+	end
+
+	local function layContent(w)
+		ui.content:SetWidth(w)
+		local cy = 0
+		if built.tip and built.tip.lines and #built.tip.lines > 0 then
+			ui.tipBlock:Set(built.tip.lines, 0, cy, w)
+			cy = cy - S.TipHeight(built.tip.lines, w) - 14
+		else
+			ui.tipBlock:Hide()
+		end
+
+		if built.lines and #built.lines > 0 then
+			cy = ui.lines:Lay(built.lines, w, cy) - 6
+		else
+			ui.lines:Hide()
+		end
+
+		if built.tableLines and built.tableLines[1] then
+			cy = ui.tableLines:Lay(built.tableLines[1], w, cy) - 6
+		else
+			ui.tableLines:Hide()
+		end
+
+		if #items > 0 then
+			ui.list:Lay(items, cy, 0, nil, false, fillRow, chevrons)
+			ui.list:Through()
+			cy = ui.list.y
+		else
+			ui.list:Lay({}, cy, 0, nil, false, fillRow, false)
+		end
+		return math.max(1, -cy + 8)
+	end
+
+	local scrollH = math.max(1, ui.scroll:GetHeight() or 200)
+	local totalH = layContent(innerW)
+	local over = totalH > scrollH + 1
+	if over then
+		totalH = layContent(math.max(80, innerW - WC.ScrollBar.ROOM))
+	end
+	ui.content:SetHeight(totalH)
+	ui.fade:SetShown(over)
+	ui.barWell:SetShown(over)
+	if chosenAt and K.entered and not mouse then inView(ui, chosenAt) end
+	ui.list:View(ui.scroll:GetVerticalScroll(), scrollH)
+end
+
+-- Navigation helpers ---------------------------------------------------------
+pushPlace = function(place)
+	local nav = ensureNav()
+	if not nav then return end
+	local top = nav:Top()
+	top.cursor = K.chosenKey
+	top.scroll = K.ui and K.ui.scroll and K.ui.scroll:GetVerticalScroll() or 0
+	nav:Push(place)
+	K.chosenKey = nil
+	if K.ui then K.ui.list:Reset(); K.ui.scroll:SetVerticalScroll(0) end
+	draw()
+end
+
+popPlace = function()
+	local nav = ensureNav()
+	if not nav then exitPanel(); return end
+	if nav:Depth() <= 1 then
+		exitPanel()
+		return
+	end
+	local back = nav:Pop()
+	K.chosenKey = back and back.cursor or nil
+	if K.ui and back then K.ui.scroll:SetVerticalScroll(back.scroll or 0) end
+	draw()
+end
+
+popTo = function(depth)
+	local nav = ensureNav()
+	if not nav then return end
+	local back = nav:PopTo(depth)
+	K.chosenKey = back and back.cursor or nil
+	if K.ui and back then K.ui.scroll:SetVerticalScroll(back.scroll or 0) end
+	draw()
+end
+
+openHistory = function()
+	local st = slotState()
+	if #st.history < 1 then return end
+	pushPlace({ id = "panel:history", title = "Panels", isHistory = true })
+end
+
+selectHistory = function(idx)
+	local st = slotState()
+	if not st.history[idx] then return end
+	st.active = idx
+	st.view = 1
+	st.open = true
+	K.nav = nil
+	K.chosenKey = nil
+	if K.ui then K.ui.list:Reset(); K.ui.scroll:SetVerticalScroll(0) end
+	draw()
+end
+
+exitPanel = function()
+	cancelHold()
+	K.entered = false
+	K.hoverKey = nil
+	draw()
+end
+
+closePanel = function(slot)
+	slot = slot or currentSlot()
+	local st = slotState(slot)
+	st.open = false
+	if slot == currentSlot() then
+		cancelHold()
+		K.entered = false
+		K.nav = nil
+		K.chosenKey = nil
+		K.hoverKey = nil
+		layout()
+	end
+end
+
+-- Row interaction (shared between controller and mouse) ----------------------
+function P.OnChoose(it)
+	if noStop(it) then return end
+	if WC.Mouse() and it.kind ~= "thing" then return end
+	K.chosenKey = it.key
+	draw()
+end
+
+function P.OnOpen(it)
+	if not it or noStop(it) then return end
+	if WC.Mouse() and it.kind == "thing" then
+		-- Double-click on a thing opens its inside
+		if it.go then pushPlace(it.go) end
+		return
+	end
+	local press = pressOf(it)
+	if press and (press.macro or press.offerButton) then return end
+	if press and press.fn then
+		press.fn(it)
+		draw()
+	elseif it.go then
+		pushPlace(it.go)
+	end
+end
+
+function P.RowMenu(it)
+	local out = {}
+	if it then
+		if it.inspectKind and it.inspectId then
+			local kind, id, name = it.inspectKind, it.inspectId, it.name
+			out[#out + 1] = { "Inspect", function()
+				pushPlace({ id = ("thing:%s:%s"):format(kind, tostring(id)), title = name,
+					spec = { title = name, sections = { { type = "thing", kind = kind, id = id } } } })
+			end }
+		end
+		if it.spot then
+			local spot = it.spot
+			out[#out + 1] = { "Guide me", function() PB.AimAt(spot) end }
+			out[#out + 1] = { "Pin on map", function() PB.PinAt(spot, it.name) end }
+		end
+		if it.openKey and WC.Companion and WC.Companion.CanOpen and WC.Companion.CanOpen("thing", it.openKey) then
+			local key = it.openKey
+			out[#out + 1] = { "Open in Compendium", function() WC.Companion.Open("thing", key) end }
+		end
+	end
+	if K.built and K.built.openKey and not (it and it.openKey)
+		and WC.Companion and WC.Companion.CanOpen and WC.Companion.CanOpen("thing", K.built.openKey) then
+		local key = K.built.openKey
+		out[#out + 1] = { "Open in Compendium", function() WC.Companion.Open("thing", key) end }
+	end
+	local st = slotState()
+	if #st.history > 1 then
+		out[#out + 1] = { ("Earlier panels (%d)"):format(#st.history), openHistory }
+	end
+	out[#out + 1] = { "Close panel", function() closePanel() end }
+	return out
+end
+
+-- Controller Pad contract (WindowKeys.lua) -----------------------------------
+local function moveCursor(dy)
+	if not K.built or dy == 0 then return end
+	local items = K.built.items or {}
+	local stops = 0
+	for _, it in ipairs(items) do if not noStop(it) then stops = stops + 1 end end
+	if stops == 0 then
+		if K.ui and K.ui.scroll then
+			local s = K.ui.scroll
+			local most = math.max(0, K.ui.content:GetHeight() - s:GetHeight())
+			s:SetVerticalScroll(math.min(most, math.max(0, s:GetVerticalScroll() + dy * 48)))
+		end
+		return
+	end
+	local cur = K.ui and K.ui.list and K.chosenKey and K.ui.list:Find(items, K.chosenKey) or (dy > 0 and 0 or #items + 1)
+	local step = dy > 0 and 1 or -1
+	local i = cur + step
+	while i >= 1 and i <= #items do
+		if not noStop(items[i]) then
+			K.chosenKey = items[i].key
+			draw()
+			return
+		end
+		i = i + step
+	end
+end
+
+local function stepView(dx)
+	if not (K.built and K.built.views and #K.built.views > 1 and dx ~= 0) then return end
+	local n = #K.built.views
+	local cur = K.built.viewKey or 1
+	local nxt = ((cur - 1 + dx) % n) + 1
+	slotState().view = nxt
+	K.chosenKey = nil
+	if K.ui then K.ui.list:Reset(); K.ui.scroll:SetVerticalScroll(0) end
+	draw()
+end
+
+local function guideTarget()
+	local it = P.Chosen()
+	if it and it.square then return it.square end
+	if K.built and K.built.placeSpot then
+		local spot = K.built.placeSpot
+		return { words = "Guide me", fn = function() PB.AimAt(spot) end }
+	end
+	return nil
+end
+
+local padPage = {
+	pad = {
+		move = function(dx, dy)
+			if dy ~= 0 then moveCursor(dy)
+			elseif dx ~= 0 then stepView(dx) end
+		end,
+		crossButton = function()
+			if InCombatLockdown() or not K.entered then return nil end
+			local it = P.Chosen()
+			local press = it and pressOf(it)
+			if not press then return nil end
+			if press.offerButton then return press.offerButton end
+			if press.macro then return "WCPanelPress" end
+			return nil
+		end,
+		cross = function()
+			local it = P.Chosen()
+			if it then P.OnOpen(it) end
+		end,
+		circle = function() popPlace() end,
+		square = function()
+			local g = guideTarget()
+			if g and g.fn then g.fn() end
+		end,
+		squareLabel = function()
+			local g = guideTarget()
+			return g and g.words or nil
+		end,
+		menu = function() return P.RowMenu(P.Chosen()) end,
+		prompts = function()
+			local out = {}
+			local it = P.Chosen()
+			local press = it and pressOf(it)
+			if press and press.words then
+				local full = press.hold and K.hold and K.hold.key == it.key and S.Held(K.hold, GetTime())
+				out[#out + 1] = { "PAD1", full and S.RELEASE or press.words, press.hold and true or nil, lit = full or nil }
+			elseif it and it.go then
+				out[#out + 1] = { "PAD1", it.go.title or it.name }
+			elseif it and cantOf(it) then
+				out[#out + 1] = { "PAD1", cantOf(it), dim = true, cant = true }
+			end
+			local under = K.nav and K.nav:Under()
+			out[#out + 1] = { "PAD2", under and (under.place.title or "Panel") or "Chat" }
+			if K.built and K.built.views and #K.built.views > 1 then
+				out[#out + 1] = { "DIRPADHORIZONTAL", "View" }
+			end
+			return out
+		end,
+	},
+}
+
+-- Public API -----------------------------------------------------------------
+function P.IsOpen(slot)
+	return activeRecord(slot) ~= nil
+end
+
+function P.Entered()
+	return K.entered and P.IsOpen() and not WC.Mouse() and not InCombatLockdown()
+end
+
+function P.Title(slot)
+	local rec = activeRecord(slot)
+	if not rec then return nil end
+	return (rec.spec and rec.spec.title) or (K.built and K.built.title) or "Panel"
+end
+
+function P.HistoryCount(slot)
+	return #(slotState(slot).history)
+end
+
+function P.Enter()
+	if not P.IsOpen() or InCombatLockdown() or WC.Mouse() then return end
+	K.entered = true
+	draw()
+end
+
+function P.Exit()
+	exitPanel()
+end
+
+function P.Close(slot)
+	closePanel(slot)
+end
+
+function P.OpenHistory()
+	if not P.IsOpen() then return end
+	K.entered = not WC.Mouse()
+	openHistory()
+end
+
+function P.PadPage()
+	return padPage
+end
+
+function P.Contains(hit)
+	local panel = K.panel
+	if not (panel and panel:IsShown()) then return false end
+	while hit and not hit:IsForbidden() do
+		if hit == panel then return true end
+		hit = hit:GetParent()
+	end
+	return false
+end
+
+function P.Open(spec, slot)
+	slot = slot or WC.Link.Current() or currentSlot()
+	local st = slotState(slot)
+	if type(spec) ~= "table" or spec.close == true then
+		closePanel(slot)
+		return "panel closed"
+	end
+	local saved = copyData(spec)
+	saved.kind = nil
+	saved.slot = nil
+	st.history[#st.history + 1] = { at = time(), spec = saved }
+	while #st.history > K.historyLimit do table.remove(st.history, 1) end
+	st.active = #st.history
+	st.view = 1
+	st.open = true
+	K.sentReplies[slot] = nil
+	if slot == currentSlot() then
+		K.nav = nil
+		K.chosenKey = nil
+		K.hoverKey = nil
+		layout()
+		draw()
+	end
+	return ("panel opened: %s"):format(saved.title or "Panel")
+end
+
+function P.OnConversation(slot)
+	cancelHold()
+	K.entered = false
+	K.nav = nil
+	K.chosenKey = nil
+	K.hoverKey = nil
+	layout()
+	draw()
+end
+
+function P.OnTab(frame, tabId)
+	if tabId ~= 1 then
+		cancelHold()
+		K.entered = false
+	end
+	layout(frame)
+	if tabId == 1 and P.IsOpen() then draw() end
+end
+
+function P.PlaceRoom(frame)
+	layout(frame)
+	if P.IsOpen() and (frame.currentTab or 1) == 1 then draw() end
+end
+
+-- Step dispatch handler: `{ kind = "panel", ... }`
+WC.Link.Handle("panel", function(inbox)
+	return P.Open(inbox, inbox and inbox.slot)
+end)
+
+-- Live value refresh ticker + game events (only while panel is visible on Chat tab).
+wirePressButton()
+if not K.events then
+	K.events = WC.ChildFrame("Frame", UIParent, true)
+	K.tick = 0
+end
+K.events:RegisterEvent("PLAYER_LOGIN")
+K.events:RegisterEvent("PLAYER_REGEN_DISABLED")
+K.events:RegisterEvent("PLAYER_REGEN_ENABLED")
+K.events:RegisterEvent("BAG_UPDATE_DELAYED")
+K.events:RegisterEvent("QUEST_LOG_UPDATE")
+K.events:RegisterEvent("PLAYER_MONEY")
+K.events:SetScript("OnEvent", function(_, event)
+	if event == "PLAYER_LOGIN" then
+		C_Timer.After(0, function()
+			layout()
+			if P.IsOpen() then draw() end
+		end)
+		return
+	end
+	if event == "PLAYER_REGEN_DISABLED" then
+		cancelHold()
+		K.entered = false
+		hideSurfaces()
+		if P.IsOpen() then draw() end
+		return
+	end
+	if P.IsOpen() and K.ui and K.ui.panel:IsVisible() then
+		draw()
+	end
+end)
+K.events:SetScript("OnUpdate", function(_, dt)
+	if not (K.built and K.built.hasLive and K.ui and K.ui.panel:IsVisible()) then return end
+	K.tick = (K.tick or 0) + dt
+	if K.tick < LIVE_TICK then return end
+	K.tick = 0
+	draw()
+end)
+
+local mod = WC.Module("AgentPanel")
+mod:On("INPUT_MODE", function()
+	if WC.Mouse() then
+		cancelHold()
+		K.entered = false
+	end
+	layout()
+	if P.IsOpen() then draw() end
+end)
+mod:On("ERRANDS_CHANGED", function()
+	if P.IsOpen() and K.ui and K.ui.panel:IsVisible() then draw() end
+end)
+mod:On("COMPANION_HEARD", function()
+	if P.IsOpen() and K.ui and K.ui.panel:IsVisible() then draw() end
+end)

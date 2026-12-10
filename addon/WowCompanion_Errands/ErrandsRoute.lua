@@ -13,7 +13,7 @@
 -- square (Guide me, WC.Errands.Aim) and its menu stay live. Selecting an errand is what reads the
 -- house for it (WC.Errands.Select). Places on the tab's stack (WC.ToolPage): the trail says where and
 -- circle says where it goes.
--- The route's map art is Harvest_Checklist's MapArt when it is loaded (OptionalDeps).
+-- The route's map uses Core's WC.MapView (via the mapArt capability).
 -- Tested by `python -I tools/test_errands_route.py`.
 local E = WC.Errands
 local S = WC.Style
@@ -137,93 +137,28 @@ local function setJoint(j, parent, x, y, s, lit, size, chosen)
 	j:Set(parent, x, y, s.n, chosen and "next" or s.done and "done" or lit and "next" or nil, size)
 end
 
--- The route beside a plan: its stops on the chosen stop's map (the Compendium's map art when it is
--- loaded), a joint at each, the legs between them, the player's arrow, in a thin bronze frame
+-- The route beside a plan: Core's WC.MapView, a joint at each stop, legs between them, player arrow.
 local route = {}
-local MAP_SHAPE = 120 / 190
-local MANY, BEAD = 9, 9 -- more stops than MANY on one map are beads BEAD wide
 local function routeFrame()
-	if route.frame then return route.frame end
-	local f = CreateFrame("Frame", nil, tool.detail)
-	f:SetPoint("TOPLEFT", 0, 0)
-	f:SetPoint("TOPRIGHT")
-	f:SetHeight(120)
-	f:SetClipsChildren(true)
-	for i, edge in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" }, { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
-		local r = f:CreateTexture(nil, "OVERLAY", nil, 3)
-		r:SetColorTexture(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.8)
-		r:SetPoint(edge[1])
-		r:SetPoint(edge[2])
-		if i <= 2 then r:SetHeight(1) else r:SetWidth(1) end
-	end
-	local A = HarvestChecklist and HarvestChecklist.MapArt
-	route.art = A and A.New(f) or nil
-	route.pins, route.legs, route.frame = {}, {}, f
-	route.arrow = f:CreateTexture(nil, "OVERLAY", nil, 2)
-	route.arrow:SetTexture([[Interface\Minimap\MinimapArrow]])
-	route.arrow:SetSize(22, 22)
-	return f
+	if route.view then return route.view.frame end
+	local mv = WC.MapView(tool.detail)
+	mv.frame:SetPoint("TOPLEFT", 0, 0)
+	mv.frame:SetPoint("TOPRIGHT")
+	route.view, route.frame = mv, mv.frame
+	return mv.frame
 end
-local function drawRoute(stops, chosen, to)
-	local f = routeFrame()
+local function drawRoute(stops, chosen)
+	routeFrame()
 	local map = chosen and chosen.where and chosen.where.map
-	if not map then f:Hide() return false end
-	f:Show()
-	local w = math.max(40, tool.detailWidth)
-	f:SetHeight(math.floor(w * MAP_SHAPE + 0.5))
-	local h = f:GetHeight()
-	local layer = route.art and route.art:Draw(map)
-	local aw, ah = layer and layer.layerWidth or 1002, layer and layer.layerHeight or 668
-	-- the art covers its frame (cropped by the frame's clip, never letterboxed)
-	local scale = math.max(w / aw, h / ah)
-	if route.art then
-		route.art:Layout(scale)
-		route.art:Shade()
-	end
-	local ox, oy = (w - aw * scale) / 2, (h - ah * scale) / 2
-	local function at(x, y) return ox + x / 100 * aw * scale, -(oy + y / 100 * ah * scale) end
-	-- the lit pin is the cursor's stop (the stop headed to when the cursor is on none: the caller's
-	-- chosen), following it step by step (it stayed on the stop headed to: the player, 2026-12-05);
-	-- a route of many stops: beads, the cursor's stop alone a whole numbered joint
-	local here = 0
-	for _, s in ipairs(stops) do if s.where and s.where.map == map then here = here + 1 end end
-	local beads = here > MANY
-	local n, prev = 0, nil
+	if not map then route.view:Hide() return false end
+	local pts = {}
 	for _, s in ipairs(stops) do
 		local p = s.where
 		if p and p.map == map then
-			n = n + 1
-			route.pins[n] = route.pins[n] or S.Joint(f)
-			local x, y = at(p.x, p.y)
-			setJoint(route.pins[n], f, x, y, s, false, (beads and s ~= chosen) and BEAD or nil, s == chosen)
-			if prev then
-				local leg = route.legs[n - 1]
-				if not leg then
-					leg = f:CreateLine(nil, "ARTWORK")
-					leg:SetThickness(2)
-					route.legs[n - 1] = leg
-				end
-				leg:SetColorTexture(S.GOLD[1], S.GOLD[2], S.GOLD[3], 0.85)
-				leg:SetStartPoint("TOPLEFT", f, prev[1], prev[2])
-				leg:SetEndPoint("TOPLEFT", f, x, y)
-				leg:Show()
-			end
-			prev = { x, y }
+			pts[#pts + 1] = { n = s.n, x = p.x, y = p.y, done = s.done, chosen = s == chosen }
 		end
 	end
-	for i = n + 1, #route.pins do route.pins[i]:Hide() end
-	for i = math.max(n, 1), #route.legs do route.legs[i]:Hide() end
-	local pos = C_Map.GetPlayerMapPosition and C_Map.GetPlayerMapPosition(map, "player")
-	if pos then
-		local x, y = at(pos.x * 100, pos.y * 100)
-		route.arrow:ClearAllPoints()
-		route.arrow:SetPoint("CENTER", f, "TOPLEFT", x, y)
-		route.arrow:SetRotation(GetPlayerFacing and GetPlayerFacing() or 0)
-		route.arrow:Show()
-	else
-		route.arrow:Hide()
-	end
-	return true
+	return (route.view:Draw({ map = map, stops = pts }, tool.detailWidth))
 end
 local function stopsDone(stops)
 	local done = 0
@@ -302,7 +237,7 @@ local function planPlace(plan)
 	function place.panel(t, item)
 		local stops = place.stops or stopsOf(plan)
 		local s = item and item.stop or place.to
-		local shown = drawRoute(stops, s, place.to)
+		local shown = drawRoute(stops, s)
 		-- the lines start under the route's map
 		t.linesTop = shown and -(route.frame:GetHeight() + 12) or nil
 		E.Select(item and item.e)
@@ -374,14 +309,14 @@ function front.panel(t, item)
 	if item and item.plan then
 		local stops = stopsOf(item.plan)
 		local to = headedTo(stops, item.plan)
-		local shown = drawRoute(stops, to, to)
+		local shown = drawRoute(stops, to)
 		t.linesTop = shown and -(route.frame:GetHeight() + 12) or nil
 		return t:Lines(to and panelLines(nil, to.name or "A stop", to.steps[1], openSteps(to)) or {})
 	end
 	local e = item and item.e
 	local w = e and E.Where(e)
 	local map = w and w.map or C_Map.GetBestMapForUnit("player")
-	local shown = map and drawRoute(w and { { where = w, n = 1, done = e.doneAt ~= nil } } or {}, { where = { map = map } }, nil)
+	local shown = map and drawRoute(w and { { where = w, n = 1, done = e.doneAt ~= nil } } or {}, { where = { map = map } })
 	t.linesTop = shown and -(route.frame:GetHeight() + 12) or nil
 	t:Lines(e and panelLines(e, w and w.name, e) or {})
 end

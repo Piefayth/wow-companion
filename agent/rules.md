@@ -142,6 +142,22 @@ can be offered, and put it last. Each step has a `kind`:
   now and again at every login: a frame, a slash command, an event handler. Same
   name replaces it; `remove: true` deletes it (what it already built stays until a
   reload). Read `code.md` first.
+- `panel`: open, replace or close the side panel beside this conversation on the Chat
+  tab. Set `close: true` to close it; otherwise give `title` (optional) and `panel`, a
+  JSON string holding `{"sections":[...]}` (or `{"views":[{"label":...,"sections":[...]}]}`
+  shown as view chips). Every section has a `type` and names things by real game IDs so
+  the addon reads names, tooltips, prices, distances, quests and errands live from the
+  game and Compendium:
+  - `thing`: `kind` (`item`, `npc`, `object`, `quest`, `recipe`, `zone`, `equip`, `errand`, `plan`), `id`, optional `part` (`summary`, `prices`, `sources`, `wares`, `quests`, `drops`, `reagents`).
+  - `map`: `map` (uiMapID), optional `route: true`, `marks` (`{ kind, id }` or `{ x, y, label }`, 0–100), `areas` (`{ x, y, radius }` or `{ x0, y0, x1, y1 }`, `tone: "area"|"roam"`).
+  - `chart`: `item` (itemID), optional `house`, `span` (`24h`, `7d`, `30d`, `all`), `line` (copper).
+  - `list`: optional `label`, `entries` (`kind`, `id` or `map`/`x`/`y`/`label`, optional `note`, `reply`, `macro`, `cost`).
+  - `compare`: optional `label`, `kind` (`item`, `npc`, `recipe`, `equip`), `ids`, optional `metrics`.
+  - `plan`: optional `label`, `plan` (existing Errands plan name) or `steps` (`kind`, `id`, `need`, `map`/`x`/`y`, `label`, `macro`, `cost`); completion reads live game state.
+  - `live`: optional `label`, `values` (`kind`: `bag_count`, `bank_count`, `gold`, `currency`, `spell_cd`, `item_cd`, `aura`, `quest`, `skill`, `xp`, `reputation`, `distance`, `zone`, `price`, `scan_age`, `countdown`, `bag_free`, `equipped`, `errand`; plus `id`/`need`/`target`/`map`/`x`/`y`/`house`/`label`).
+  - `actions`: optional `label`, `buttons` (`label`, optional `detail`, `macro` + `cost` + `times` for a player press, or `guide`, `pin`, `open_kind`+`open_id`, `send`, `reply`). Protected actions and spending remain the player's press (`cost: true` holds).
+  - `choices`: optional `label`, `options` (`label`, `reply`, optional `detail`, `kind`+`id`) that send `reply` back to this conversation on one press.
+  - `facts`: optional `label`, `rows` (`key`, `value`, optional `tone`).
 - no steps: they asked a question, or nothing needs to change in game.
 
 **Looking.** Your steps run after your answer: what Lua printed, whether a placement

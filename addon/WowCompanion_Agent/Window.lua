@@ -313,6 +313,7 @@ local function buildTabs(frame, messages)
 	local pages = {}
 	-- the header band: the slate band inside the rim's top, from the rim to the close button
 	local band = CreateFrame("Frame", nil, frame)
+	frame.headerBand = band
 	-- (the slate itself, the rim's foot to the rule: on a capture at the player's scale its 60 px,
 	-- so this frame's middle is the band's, the close button's too)
 	band:SetPoint("TOPLEFT", RIM, -RIM)
@@ -575,6 +576,7 @@ local function buildTabs(frame, messages)
 	-- other mouse handlers; leaving the box is never undone by a redraw.
 	local function writingSurface(hit)
 		if not hit then return end
+		if WC.Panel and WC.Panel.Contains and WC.Panel.Contains(hit) then return end
 		if hit == frame or hit == chatWell or hit == askWell or hit == well or hit == frame.convTitle
 			or (frame.Tabs and hit == frame.Tabs[1]) then return true end
 		for _, tab in pairs(frame.convButtons or {}) do if hit == tab then return true end end
@@ -649,6 +651,7 @@ local function buildTabs(frame, messages)
 			askWell:SetShown(mouse and chat)
 			askLine:Fit()
 			chatWell:SetPoint("BOTTOMRIGHT", footRule, "TOPRIGHT", 0, mouse and ASK_H or 0)
+			if WC.Panel and WC.Panel.PlaceRoom then WC.Panel.PlaceRoom(frame) end
 		end)
 	end
 
@@ -674,6 +677,9 @@ local function buildTabs(frame, messages)
 
 	-- each message's own panel (Jobs.lua) docks at the bottom of the chat
 	frame.chatWell = chatWell
+	frame.convWell = well
+	frame.footRule = footRule
+	frame.askWell = askWell
 
 	-- The page's room, where the chat is, for the other tabs: from the header's rule to the foot's,
 	-- border to border. Each page is the room (never clipped: SetClipsChildren here hid every page,
@@ -890,6 +896,7 @@ local function buildTabs(frame, messages)
 		frame.placeRoom()
 		room:SetShown(not chat)
 		for i, p in pairs(pages) do p:SetShown(i == id) end
+		if WC.Panel and WC.Panel.OnTab then WC.Panel.OnTab(frame, id) end
 		-- Blizzard's cursor never stays on a button the switch just hid: with a hidden current
 		-- button, any QUEST_LOG_UPDATE focuses the world map, unopened or not (QuestMapFrame.lua's
 		-- full update), a Lua error and the controller's cursor suspended (2026-12-05)

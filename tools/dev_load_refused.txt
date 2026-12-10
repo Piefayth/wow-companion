@@ -72,10 +72,7 @@ SimpleController_Wheels/Ring.lua: its second run left the session broken: events
 SimpleController_Wheels/Settings.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Wheels/Shared.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Wheels/Wheel.lua: it uses its addon's private table, which the game hands only to the addon's own load
-WowCompanion_Agent/ConvMenu.lua: its second run left the session broken: events 750 -> events 751
-WowCompanion_Agent/Jobs.lua: its second run left the session broken: events 749 -> events 750; updates 32 -> updates 33
 WowCompanion_Agent/Sandbox.lua: the sandbox: agent code's one environment and its refusals, two of them would run apart
-WowCompanion_Agent/WindowKeys.lua: its second run left the session broken: events 751 -> events 753; updates 33 -> updates 34
 WowCompanion_Bags/AuctionBuying.lua: its second run left the session broken: events 904 -> events 906
 WowCompanion_Bags/AuctionCounter.lua: its second run left the session broken: events 906 -> events 922; updates 37 -> updates 39
 WowCompanion_Bags/AuctionHouse.lua: its second run left the session broken: events 922 -> events 926

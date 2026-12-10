@@ -14,8 +14,10 @@ ERRANDS = r"""
 C_Map = { GetPlayerMapPosition = function() return { x = 0.5, y = 0.6 } end }
 GetPlayerFacing = function() return 1 end
 InCombatLockdown = function() return false end
-HarvestChecklist = { MapArt = { New = function() return {
-	Draw = function() return { layerWidth = 1002, layerHeight = 668 } end, Layout = function() end, Shade = function() end } end } }
+local MAP_ART = { new = function() return {
+	Draw = function() return { layerWidth = 1002, layerHeight = 668 } end, Layout = function() end, Shade = function() end } end }
+WC.Has = function(cap) return cap == "mapArt" end
+WC.Use = function(cap) return cap == "mapArt" and MAP_ART or nil end
 local function place(name, map, x, y, npc) return { name = name, map = map, x = x, y = y, npc = npc } end
 local A, B, C, D, F = place("Smith", 1454, 40, 50, 1), place("Innkeeper", 1454, 45, 55, 2), place("Mailbox", 1454, 52, 60, 3),
 	place("Auction house", 1454, 60, 48, 4), place("Trak'gen", 1411, 30, 30, 5)
@@ -77,6 +79,7 @@ def load():
     # Errands' own words for a failed press and its press as a row takes it (shared module upvalues)
     luagame.errands_offers(lua)
     for path in (os.path.join(CORE, "ItemNames.lua"), os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Chart.lua"),
+                 os.path.join(CORE, "Lines.lua"), os.path.join(CORE, "MapView.lua"),
                  os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "ToolMouse.lua"),
                  os.path.join(ROOT, "addon", "WowCompanion_Errands", "ErrandsRoute.lua")):
         lua.execute(open(path, encoding="utf-8").read())
