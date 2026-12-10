@@ -9,6 +9,9 @@ first RUSH_MS too), the player standing where the plan was asked.
                                                                  speeds, side, jumps
     --busy    a job of the Compendium's kind beside it, wanting every frame's slice (WC.Background's queue)
     --list    the trips
+    --fps     the game's frames a second (60)
+
+Each plan is replayed from cold, as the first after a login: no map read yet.
 
 Each plan says what the game's trace says (Arrow.lua's WC.Perf.Describe("plan")): frames and seconds (60 frames a
 second unless --fps) to the first direction, the plan's CPU and its worst frame, its stages (bound, approach, walks, settle),
@@ -40,6 +43,9 @@ TRIPS = {
     "barrens-stranglethorn": (1, -440.0, -2650.0, None, 0, -12400.0, 160.0),
     "orgrimmar-wailingcaverns": ORGRIMMAR + (43, 0.0, 0.0),
     "orgrimmar-ragefire": ORGRIMMAR + (389, 0.0, 0.0),
+    # on the floor of Orgrimmar's auction house (18.5: its floor 1891), to errand 989 on Durotar's mountain ring (the arrow sat on
+    # "Finding direction..." there, 2026-12-10)
+    "auctionhouse-mountainring": (1, 1670.70, -4436.90, 18.5, 1, -415.94, -4928.79),
 }
 FRAMES = 60 * 120  # frames a plan may take before the replay calls it lost (two minutes at 60 a second)
 # --fps: the game's frames a second (the scheduler's slice shrinks as frames grow longer than 60 a second's: Background's
@@ -181,10 +187,11 @@ def main():
     else:
         names = a.trips or list(TRIPS)
         runs = [(k, request(TRIPS[k])) for k in names]
-    lua = runtime(a.fps)
-    g = lua.globals()
-    g.busy(a.busy)
     for label, r in runs:
+        # each from cold, as the first plan after a login: nothing read yet (a later plan finds what the earlier read)
+        lua = runtime(a.fps)
+        g = lua.globals()
+        g.busy(a.busy)
         lua.execute("UnitFactionGroup = function() return %r end" % r["side"])
         req = lua.table_from({**r, "to": lua.table_from(r["to"]), "known": lua.table_from(r["known"]),
                               "jumps": lua.table_from([lua.table_from(j) for j in r["jumps"]])})

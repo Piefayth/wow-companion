@@ -743,7 +743,7 @@ local function plan(a, height, reason)
 		local now = GetServerTime()
 		local entry = a.trace and a.trace.starts[a.trace.attempts]
 		if entry then
-			entry.x,entry.y,entry.c,entry.o,entry.z,entry.run,entry.swim=x,y,c,o,z,run,swim
+			entry.x,entry.y,entry.c,entry.a,entry.o,entry.z,entry.run,entry.swim=x,y,c,at and at.a,o,z,run,swim
 			-- what replays it (tools/plan_replay.py): the aim, the time, the side, the masters known, the jumps (below)
 			entry.to, entry.now, entry.side = { c = a.cont, x = a.north, y = a.west }, now, UnitFactionGroup("player")
 			local known = {}
@@ -762,7 +762,11 @@ local function plan(a, height, reason)
 						entry.jumps[i] = { name = jp.name, c = jp.c, x = jp.x, y = jp.y, z = jp.z, ready = jp.ready, cast = jp.cast }
 					end
 				end
-				job = T.Plan({ c = c, x = x, y = y, z = z }, { c = a.cont, x = a.north, y = a.west },
+				-- from the polygon the arrow stands the player on (T.Locate's), when it has one: the way then begins where
+				-- the steering looks for it (from the point alone, with no height, a walk stands on every floor there and
+				-- may begin on another: in Orgrimmar's auction house the roof's, never steered from the floor, planned
+				-- again and again on "Finding direction...", 2026-12-10)
+				job = T.Plan({ c = c, x = x, y = y, z = z, a = at and at.a, p = o }, { c = a.cont, x = a.north, y = a.west },
 					now, knows, { run = run, swim = swim }, a.walked, UnitFactionGroup("player"), jumps, entry and entry.plan, traceMs)
 			end
 			while true do

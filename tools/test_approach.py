@@ -12,7 +12,9 @@ and the arrow; where the player stands (T.Locate) on a deck over the ground; and
      background (never by a frame), not in a fight; two floors and no height, Harvest asked once and nothing planned
      before its height, which chooses the floor the walk starts on; a 3 yd hitch on the deck keeps the deck
   3. the shipped maps: the Durotar approaches and a mounted Orgrimmar trip, and errand 808's crossing, as walks,
-     flights and rides of the kinds expected, each ending at its place
+     flights and rides of the kinds expected, each ending at its place; from the floor of Orgrimmar's auction house
+     (three floors over each other there, no height), a plan from the polygon the arrow stands the player on steers
+     from it (from the point alone the way began on another floor: "Finding direction..." for good, 2026-12-10)
 """
 import math
 import os
@@ -226,6 +228,22 @@ def shipped():
     kinds = [legs[i].kind for i in range(1, len(legs) + 1)] if legs else []
     check("3 errand 808's crossing: %s" % kinds, bool(legs) and "ride" in kinds and kinds[0] == "walk" and
           (legs[len(legs)].to.x, legs[len(legs)].to.y) == (-14270.037, 491.515))
+    steer = lua.eval("""function(known)
+        local T = WC.Travel
+        local x, y = 1670.7000732422, -4436.8999023438
+        while not T.Load(1, x, y) do end
+        local at
+        for z = -20, 80, 0.5 do local a = T.Locate(1, x, y, z) if a and a.p == 1891 then at = a break end end
+        if not at then return "no floor 1891 there" end
+        local job = T.Plan({ c = 1, x = x, y = y, a = at.a, p = at.p }, { c = 1, x = -415.94, y = -4928.79 }, 0, known,
+            { run = 7, swim = 4.72 }, {}, "Horde")
+        while not job.Step(function() return true end) do end
+        local l = job.legs and job.legs[1]
+        if not (l and l.walk) then return "no first walk: " .. tostring(job.reason) end
+        return T.Steer(l.walk, at, x, y, 1) and "steered" or "not steered from its floor"
+    end""")
+    said = steer(known.__contains__)
+    check("3 from the auction house's floor to errand 989: %s" % said, said == "steered")
 
 
 def main():
