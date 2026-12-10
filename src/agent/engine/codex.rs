@@ -65,7 +65,6 @@ impl Engine for Codex {
             .arg(schema)
             .arg("-")
             .env("WOW_COMPANION_EXE", turn.exe)
-            .env(crate::hook::SLOT_ENV, turn.slot)
             .env(crate::agent::ROUND_ENV, format!("{} {}", if turn.thinking { "thinking" } else { "turn" }, turn.model.unwrap_or("codex")));
         Ok((cmd, turn.message.to_owned()))
     }
@@ -234,6 +233,8 @@ const round = prompt.endsWith('second request') ? 2 : 1;
 const check = require('node:assert/strict');
 check.ok(prompt.endsWith(round === 1 ? 'first request' : 'second request'));
 check.ok(fs.readFileSync(instructions, 'utf8').includes('setup ' + round));
+check.equal(fs.readFileSync(instructions, 'utf8').includes('tools/preview.py'), round === 1);
+check.equal(process.env.WOW_COMPANION_SLOT, 'r1');
 check.equal(after('--model'), 'gpt-6.2-astra');
 check.ok(args.includes('model_reasoning_effort=medium'));
 check.equal(args.includes('resume'), round === 2);
@@ -265,6 +266,9 @@ for (const event of [
         let dir = wow_companion_settings::made_dir().unwrap();
         fs::write(dir.join("settings.toml"), "agent_cli_r1 = \"codex\"\nagent_model_r1 = \"gpt-6.2-astra\"\nagent_effort_r1 = \"medium\"").unwrap();
         for (job, request) in [(1, "first request"), (2, "second request")] {
+            let mut settings = wow_companion_settings::Settings::load();
+            settings.set("dev_load_r1", if job == 1 { "on" } else { "" });
+            settings.save().unwrap();
             let mut slot = crate::agent::Session::resumed_slot("r1");
             slot.setup = format!("setup {job}");
             let run = slot.start(job, 0, request, None).unwrap();

@@ -302,15 +302,15 @@ fn save_thread(slot: &str, thread: &str) {
     }
 }
 
-/// The CLI as every agent of ours runs it, a request or a thinking session: the hooks,
-/// the companion's exe, the conversation, no CLAUDE.md, every tool up front, no MCP, no
+/// The CLI for a request or a thinking session: the hooks,
+/// the companion's exe, no CLAUDE.md, every tool up front, no MCP, no
 /// prompts, the repo as its folder, the message on stdin.
-fn command(slot: &str) -> io::Result<Command> {
-    Ok(command_of(&wow_companion_settings::platform::claude()?, slot))
+fn command() -> io::Result<Command> {
+    Ok(command_of(&wow_companion_settings::platform::claude()?))
 }
 
 /// `command` on the program `claude` (claude.exe, or an npm install's claude.cmd).
-fn command_of(claude: &std::path::Path, slot: &str) -> Command {
+fn command_of(claude: &std::path::Path) -> Command {
     let mut claude = Command::new(claude);
     // the companion's own exe, for the strip reader the rules have the agent
     // start: this running copy, so a reader never locks the build itself
@@ -319,8 +319,6 @@ fn command_of(claude: &std::path::Path, slot: &str) -> Command {
         claude.arg("--settings").arg(crate::hook::settings(&exe));
         claude.env("WOW_COMPANION_EXE", exe);
     }
-    // its conversation, for the strip asks it makes (src/strip.rs ask)
-    claude.env(crate::hook::SLOT_ENV, slot);
     // a conversation compacts at a fifth of the window (about 200k tokens of
     // 1M) rather than near its end, where an agent works worse and every step
     // rereads it all (measured: honoured by --print on a resumed session)
@@ -436,7 +434,7 @@ impl Session {
             return engine::start(self, chosen?, job, round, said, context);
         }
         let message = self.message(said, context, self.thread.is_some(), &self.slot.clone())?;
-        let mut claude = command(&self.slot)?;
+        let mut claude = command()?;
         if let Some(thread) = &self.thread {
             claude.args(["--resume", thread]);
         }
@@ -499,7 +497,7 @@ impl Session {
         }
         let rules = wow_companion_settings::home().join("agent");
         let model = [&self.thinking, &self.model].into_iter().find(|m| !m.is_empty()).map_or(DEFAULT_MODEL, |m| m.as_str());
-        let mut claude = command(&self.slot)?;
+        let mut claude = command()?;
         claude
             .arg("--system-prompt-file")
             .arg(rules.join("think.md"))
@@ -597,7 +595,7 @@ mod tests {
             endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\fake\\cli.js\" %*\r\n";
         let program = dir.join("claude.cmd");
         std::fs::write(&program, shim).unwrap();
-        let mut claude = super::command_of(&program, "main");
+        let mut claude = super::command_of(&program);
         // node's folder alone: cargo's test PATH outgrows the 8191 characters cmd.exe
         // expands, and cmd then finds nothing
         let node = wow_companion_settings::platform::find_program("node").expect("node on PATH");

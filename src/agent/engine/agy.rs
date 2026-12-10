@@ -135,9 +135,8 @@ impl Engine for Agy {
         if let Some(thread) = turn.thread {
             agy.args(["--conversation", thread]);
         }
-        // as the default's: the strip reader the rules start, the conversation, the round
+        // The strip reader the rules start, and the round recorded in the journal.
         agy.env("WOW_COMPANION_EXE", turn.exe)
-            .env(crate::hook::SLOT_ENV, turn.slot)
             .env(crate::agent::ROUND_ENV, format!("{} {}", if turn.thinking { "thinking" } else { "turn" }, turn.model.unwrap_or("agy")));
         Ok((agy, stdin(turn)?))
     }
@@ -530,6 +529,7 @@ const fs = require('fs');
 let stdin = '';
 process.stdin.on('data', d => stdin += d).on('end', () => {
   const argv = process.argv.slice(2);
+  require('node:assert/strict').equal(process.env.WOW_COMPANION_SLOT, 'l2');
   const at = argv.indexOf('--conversation');
   const id = at < 0 ? 'c-new' : argv[at + 1];
   fs.appendFileSync(__dirname + '/seen.jsonl', JSON.stringify({ argv, stdin, cwd: process.cwd() }) + '\n');
@@ -567,6 +567,9 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             crate::runs::finished(job);
         }
         // a thinking round with changed appended setup must not poison the conversation's stamp
+        let mut settings = wow_companion_settings::Settings::load();
+        settings.set("dev_load_l2", "on");
+        settings.save().unwrap();
         l2.setup = "SETUP-CHANGED".into();
         let think = l2.start_thinking(220, "<companion>ponder</companion>").unwrap();
         assert_eq!(l2.finish(&think, |_| {}, || false).unwrap().unwrap().say, "hello");
@@ -627,6 +630,8 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         assert!(told(0).contains("<character>\n") && told(0).ends_with("<player>hi</player>"));
         assert!(!told(1).contains("<character>\n") && told(1).ends_with("<player>again</player>"), "the character told once");
         assert!(told(2).contains("SETUP-CHANGED"), "thinking round gets the updated appended context");
+        assert!(!told(0).contains("tools/preview.py") && !told(1).contains("tools/preview.py"));
+        assert!(told(2).contains("tools/preview.py") && told(3).contains("tools/preview.py"));
         assert!(told(3).contains("SETUP-CHANGED") && !told(3).contains(rules.trim_end()),
             "resumed turn after thinking resends changed appended context without resending unchanged rules");
         let _ = fs::remove_dir_all(&own.root);

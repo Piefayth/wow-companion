@@ -57,6 +57,8 @@ pub fn tool(script: &str, args: &[&str]) -> std::process::Command {
 /// Set on the copy `run` executes from (`%LOCALAPPDATA%\wow-companionin`), naming the
 /// exe it came from.
 pub const SOURCE_EXE: &str = "WOW_COMPANION_SOURCE_EXE";
+/// Set by the companion on every agent process. Present and empty means Main.
+pub const AGENT_SLOT: &str = "WOW_COMPANION_SLOT";
 /// Set on the watcher process, naming the exe it came from.
 pub const WATCH_SOURCE: &str = "WOW_COMPANION_WATCH_SOURCE";
 

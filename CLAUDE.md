@@ -118,7 +118,7 @@ The PC side:
 - `src/crash.rs`: crash.log; a request ended failed (a panic's too); a crash said in game at the next start
 - `src/logfile.rs`: companion.log mirroring the console; failures.log
 - `src/strip.rs`: the data strip read off the screen; the companion is its one reader
-- `src/dev_load.rs`: `dev-load`, a worktree's changed addon files run again in the game as the addons' own code, no reload (tools/preview.py's way in); never an agent's step
+- `src/dev_load.rs`: `dev-load`, a worktree's changed addon files run again as the addons' own code, available to developers and conversations enabled in Settings
 - `src/cells.rs`: the data strip's cells: their layout, the corner a read takes, a capture read cell by cell
 - `src/duplication.rs`: the strip's corner read through DXGI Desktop Duplication, SDR or HDR undone
 - `src/composited.rs`: a 2x2 window of ours keeping the game composited while the screen is read

@@ -1,4 +1,4 @@
-//! `wow-companion dev-load <worktree> [--restore]`: a developer's changed addon files
+//! `wow-companion dev-load <worktree> [--restore]`: a worktree's changed addon files
 //! run again in the running game, as the addons' own code, so a builder sees its work
 //! without the player's reload (tools/preview.py's way in; docs/ui-style.md, "Seeing
 //! your work"). What changed is the worktree's `addon/` (what git tracks or would)
@@ -9,8 +9,8 @@
 //! companion's channel, an ask like `strip --look` (src/strip.rs), and the game's
 //! answer is printed: `LOADED <files>` and each Lua error the run raised, or why it
 //! ran nothing (a fight, the game's restriction: exit 1). The game takes `dev_load`
-//! only from the PC's own writes, never from an agent's step (Link.lua); an agent
-//! with a shell can run this command, as it can edit an addon's files.
+//! only from the PC's own writes (Link.lua). For an agent shell, the companion's
+//! slot marker selects the conversation whose live-edit setting must be on.
 //!
 //! What it cannot show is said, never sent: a .toc (read at the game's start), an
 //! .xml, art or any file the game reads from disk only at its load, a file of an
@@ -24,12 +24,27 @@
 use std::{collections::HashMap, fs, io, path::Path, process::Command};
 
 use crate::strip::{self, Ask};
+use wow_companion_settings::Settings;
 
 /// How long the game has to answer, from the send: it runs none of it after.
 const SECONDS: f64 = 30.0;
 
+/// No slot marker in a developer's terminal. A present, empty marker is Main.
+pub(crate) fn permission(settings: &Settings) -> io::Result<()> {
+    if let Some(slot) = std::env::var_os(wow_companion_settings::AGENT_SLOT) {
+        let slot = slot.to_string_lossy();
+        if !crate::settings_page::dev_load(settings, &slot) {
+            let name = crate::settings_page::named(settings, &slot);
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("Live addon edits are off for the {name} conversation.")));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn command(worktree: &Path, restore: bool) -> io::Result<()> {
-    let installed = wow_companion_settings::Settings::load()
+    let settings = Settings::load();
+    permission(&settings)?;
+    let installed = settings
         .get("addons")
         .map(std::path::PathBuf::from)
         .ok_or_else(|| io::Error::other("no AddOns folder set: run wow-companion-setup"))?;
@@ -67,7 +82,7 @@ struct Plan {
 fn plan(worktree: &Path, installed: &Path, restore: bool) -> io::Result<Plan> {
     let suite = worktree.join("addon");
     let rank = load_order(&suite);
-    let refused = refused(worktree);
+    let refused = refused(worktree)?;
     let mut changed: Vec<(usize, String, String)> = Vec::new();
     let mut plan = Plan::default();
     for path in sources(worktree)? {
@@ -78,7 +93,10 @@ fn plan(worktree: &Path, installed: &Path, restore: bool) -> io::Result<Plan> {
         if now == was {
             continue;
         }
-        let why = if let Some(why) = refused.get(&format!("{addon}/{rest}")) {
+        let relative = format!("{addon}/{rest}");
+        let why = if NEVER.iter().any(|fixed| relative.eq_ignore_ascii_case(fixed)) {
+            Some("refused: the channel and sandbox files cannot be replaced in a running session")
+        } else if let Some(why) = refused.get(&relative.to_ascii_lowercase()) {
             Some(why.as_str())
         } else if now.is_none() {
             Some("removed: what it made stays until a reload")
@@ -103,7 +121,7 @@ fn plan(worktree: &Path, installed: &Path, restore: bool) -> io::Result<Plan> {
             Some(why) => plan.not_sent.push((path, why.to_string())),
             None => {
                 let text = if restore { was } else { now }.unwrap_or_default();
-                changed.push((rank[&path], format!("{addon}/{rest}"), String::from_utf8_lossy(&text).into_owned()));
+                changed.push((rank[&path], relative, String::from_utf8_lossy(&text).into_owned()));
             }
         }
     }
@@ -112,18 +130,26 @@ fn plan(worktree: &Path, installed: &Path, restore: bool) -> io::Result<Plan> {
     Ok(plan)
 }
 
+/// These files enforce the channel and sandbox. Their exclusion is independent of the worktree.
+const NEVER: &[&str] = &[
+    "WowCompanion_Link/Link.lua",
+    "WowCompanion_Link/Status.lua",
+    "WowCompanion_Link/Strip.lua",
+    "WowCompanion_Agent/Sandbox.lua",
+];
+
 /// What the worktree's own check found no file may run again: { "Addon/File.lua": why }, from
 /// tools/dev_load_refused.txt, which `python -I tools/load_all.py --again` writes (a file whose
 /// second run left the session broken, one that uses its addon's private table, one marked
 /// `-- dev-load: never (why)`).
-fn refused(worktree: &Path) -> HashMap<String, String> {
-    fs::read_to_string(worktree.join("tools").join("dev_load_refused.txt"))
-        .unwrap_or_default()
+fn refused(worktree: &Path) -> io::Result<HashMap<String, String>> {
+    let path = worktree.join("tools").join("dev_load_refused.txt");
+    Ok(fs::read_to_string(&path).map_err(|err| io::Error::new(err.kind(), format!("{}: {err}", path.display())))?
         .lines()
         .filter(|line| !line.starts_with('#'))
         .filter_map(|line| line.split_once(": "))
-        .map(|(file, why)| (file.to_string(), format!("refused: {why}")))
-        .collect()
+        .map(|(file, why)| (file.to_ascii_lowercase(), format!("refused: {why}")))
+        .collect())
 }
 
 /// The worktree's addon files as git sees them: tracked or not ignored (never what
@@ -214,6 +240,37 @@ mod tests {
     }
 
     #[test]
+    fn the_command_and_help_use_the_callers_conversation() {
+        let local = std::env::temp_dir().join(format!("wc-permission-{}", std::process::id()));
+        write(&local, "wow-companion/settings.toml", "name_main = \"Workshop\"\ndev_load_r2 = \"on\"\n");
+        for (slot, outcome) in [(None, "allowed"), (Some(""), "Workshop"), (Some("l2"), "Three"), (Some("r2"), "allowed")] {
+            let mut child = Command::new(std::env::current_exe().unwrap());
+            child.args(["--exact", "dev_load::tests::caller", "--ignored"])
+                .env("LOCALAPPDATA", &local).env("WC_TEST_PERMISSION", outcome).env_remove(wow_companion_settings::AGENT_SLOT);
+            if let Some(slot) = slot { child.env(wow_companion_settings::AGENT_SLOT, slot); }
+            let out = child.output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+        }
+        fs::remove_dir_all(local).unwrap();
+    }
+
+    #[test]
+    #[ignore = "started with an isolated settings file and caller environment"]
+    fn caller() {
+        let Ok(outcome) = std::env::var("WC_TEST_PERMISSION") else { return };
+        assert_eq!(crate::commands::usage().contains("dev-load"), outcome == "allowed");
+        for restore in [false, true] {
+            let err = command(Path::new("."), restore).unwrap_err();
+            if outcome == "allowed" {
+                assert!(err.to_string().starts_with("no AddOns folder set"));
+            } else {
+                assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+                assert_eq!(err.to_string(), format!("Live addon edits are off for the {outcome} conversation."));
+            }
+        }
+    }
+
+    #[test]
     fn what_changed_is_sent_in_load_order_and_the_rest_said() {
         let root = std::env::temp_dir().join(format!("wc-dev-load-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
@@ -239,6 +296,14 @@ mod tests {
         // the installed copy in CR LF is the same file
         write(&game, "Core/Page.lua", "P = 1\r\n");
         write(&tree, "addon/Core/Style.lua", "S = 2\n");
+        for path in NEVER {
+            let (addon, file) = path.split_once('/').unwrap();
+            let toc = format!("{addon}/{addon}.toc");
+            let entries = format!("{}{file}\n", fs::read_to_string(game.join(&toc)).unwrap_or_default());
+            write(&game, &toc, &entries);
+            write(&tree, &format!("addon/{toc}"), &entries);
+            write(&tree, &format!("addon/{path}"), "X = 2\n");
+        }
         write(&tree, "addon/Bags/Counter.lua", "C = 2\n");
         write(&tree, "addon/Bags/New.lua", "N = 1\n");
         write(&tree, "addon/Bags/Bags.toc", &format!("{bags_toc}Later.lua\n"));
@@ -246,7 +311,8 @@ mod tests {
         write(&tree, "addon/Core/Loose.lua", "L = 2\n");
         write(&tree, "addon/Fresh/Fresh.toc", "F.lua\n");
         write(&tree, "addon/Fresh/F.lua", "F = 1\n");
-        // a file the check refused is said with its reason
+        assert_eq!(plan(&tree, &game, false).unwrap_err().kind(), io::ErrorKind::NotFound);
+        // Even with none of the permanently excluded paths in the worktree's list.
         write(&tree, "tools/dev_load_refused.txt", "# written by the check\nBags/Counter.lua: its second run left the session broken: events 1 -> 2\n");
         // what the companion writes into a checkout is ignored
         write(&tree, ".gitignore", "addon/Core/Modules.lua\n");
@@ -256,7 +322,11 @@ mod tests {
         let files: Vec<(&str, &str)> = sent.files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
         assert_eq!(files, [("Core/Style.lua", "S = 2\n"), ("Bags/New.lua", "N = 1\n")]);
         let said: Vec<&str> = sent.not_sent.iter().map(|(p, _)| p.as_str()).collect();
-        assert_eq!(said, ["addon/Bags/Bags.toc", "addon/Bags/Counter.lua", "addon/Core/Art.tga", "addon/Core/Loose.lua", "addon/Fresh/F.lua", "addon/Fresh/Fresh.toc"]);
+        assert_eq!(&said[..6], ["addon/Bags/Bags.toc", "addon/Bags/Counter.lua", "addon/Core/Art.tga", "addon/Core/Loose.lua", "addon/Fresh/F.lua", "addon/Fresh/Fresh.toc"]);
+        assert_eq!(said.len(), 6 + NEVER.len());
+        for path in NEVER {
+            assert!(sent.not_sent.iter().any(|(file, why)| file == &format!("addon/{path}") && why.starts_with("refused:")));
+        }
         assert!(sent.not_sent[1].1.starts_with("refused: its second run left the session broken"));
 
         // put back: the installed copies of the same files; a new one has none
