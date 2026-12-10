@@ -143,20 +143,28 @@ can be offered, and put it last. Each step has a `kind`:
   name replaces it; `remove: true` deletes it (what it already built stays until a
   reload). Read `code.md` first.
 - `panel`: open, replace or close the side panel beside this conversation on the Chat
-  tab. Set `close: true` to close it; otherwise give `title` (optional) and `panel`, a
-  JSON string holding `{"sections":[...]}` (or `{"views":[{"label":...,"sections":[...]}]}`
-  shown as view chips). Every section has a `type` and names things by real game IDs so
-  the addon reads names, tooltips, prices, distances, quests and errands live from the
-  game and Compendium:
-  - `thing`: `kind` (`item`, `npc`, `object`, `quest`, `recipe`, `zone`, `equip`, `errand`, `plan`), `id`, optional `part` (`summary`, `prices`, `sources`, `wares`, `quests`, `drops`, `reagents`).
-  - `map`: `map` (uiMapID), optional `route: true`, `marks` (`{ kind, id }` or `{ x, y, label }`, 0–100), `areas` (`{ x, y, radius }` or `{ x0, y0, x1, y1 }`, `tone: "area"|"roam"`).
+  tab. Every control inside the panel acts locally and immediately for the player
+  (browsing, navigating back, switching views, guiding, opening tabs, protected player
+  presses, closing); nothing in the panel sends a message back to the agent. Set
+  `close: true` to close it; otherwise give `title` (optional) and `panel`, a JSON string
+  naming a Companion address (`{"to":"<address>"}`), a composed page
+  (`{"sections":[...]}`), or view chips (`{"views":[{"label":...,"to":...|"sections":[...]}]}`).
+  Addresses are the same keys the Companion tabs use: `item:<id>`, `npc:<id>`,
+  `object:<id>`, `quest:<id>`, `recipe:<id>`, `zone:<mapID>`, `chart:<itemID>[:<house>]`,
+  `compendium` (`compendium:nearby|todo|zones|recipes[:<line>]|pick:<need>|market|haul`),
+  `errands`, `plan:<name>`, `errand:<id>`, `counter`
+  (`counter:sell[:<id>]|buy[:<id>]|posts|bids|inbox|send`), `settings[:<section>]`,
+  `equip:<slotID>`. Every section names things by real game IDs or addresses so the addon
+  reads live names, tooltips, prices, distances, quests and errands from the game and
+  Compendium:
+  - `page`: `to` (any address above), optional `part` (section heading filter).
+  - `map`: `map` (uiMapID), optional `route: true`, `label`, `marks` (`{ to: "npc:<id>"|"object:<id>" }` or `{ x, y, label }`, 0–100), `areas` (`{ x, y, radius }` or `{ x0, y0, x1, y1 }`, `tone: "area"|"roam"`).
   - `chart`: `item` (itemID), optional `house`, `span` (`24h`, `7d`, `30d`, `all`), `line` (copper).
-  - `list`: optional `label`, `entries` (`kind`, `id` or `map`/`x`/`y`/`label`, optional `note`, `reply`, `macro`, `cost`).
-  - `compare`: optional `label`, `kind` (`item`, `npc`, `recipe`, `equip`), `ids`, optional `metrics`.
-  - `plan`: optional `label`, `plan` (existing Errands plan name) or `steps` (`kind`, `id`, `need`, `map`/`x`/`y`, `label`, `macro`, `cost`); completion reads live game state.
+  - `list`: optional `label`, `entries` (`{ to, label?, note? }`, `{ label, detail?, page: { title?, to?|views?|sections? } }` for browsable option sub-pages, `{ map, x, y, label?, note? }`, or `{ label, macro, cost?, note? }`).
+  - `compare`: optional `label`, `items` (array of addresses, e.g. `["item:8170","item:14047"]` or `["equip:16","item:19356"]`), optional `metrics` (`price`, `vendor`, `bags`, `ilvl`, `level`, `distance`).
+  - `plan`: optional `label`, `plan` (existing Errands plan name) or `steps` (`to`, `need`, `map`/`x`/`y`, `label`, `note`, `macro`, `cost`); completion reads live game state.
   - `live`: optional `label`, `values` (`kind`: `bag_count`, `bank_count`, `gold`, `currency`, `spell_cd`, `item_cd`, `aura`, `quest`, `skill`, `xp`, `reputation`, `distance`, `zone`, `price`, `scan_age`, `countdown`, `bag_free`, `equipped`, `errand`; plus `id`/`need`/`target`/`map`/`x`/`y`/`house`/`label`).
-  - `actions`: optional `label`, `buttons` (`label`, optional `detail`, `macro` + `cost` + `times` for a player press, or `guide`, `pin`, `open_kind`+`open_id`, `send`, `reply`). Protected actions and spending remain the player's press (`cost: true` holds).
-  - `choices`: optional `label`, `options` (`label`, `reply`, optional `detail`, `kind`+`id`) that send `reply` back to this conversation on one press.
+  - `actions`: optional `label`, `buttons` (`label`, optional `detail`, `macro` + `cost` + `times` for a protected player press, `guide` `{ to | map/x/y/name }`, `pin` `{ to | map/x/y/name }`, or `to` + optional `open_tab: true`). Protected actions and spending remain the player's press (`cost: true` holds).
   - `facts`: optional `label`, `rows` (`key`, `value`, optional `tone`).
 - no steps: they asked a question, or nothing needs to change in game.
 

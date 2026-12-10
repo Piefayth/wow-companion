@@ -5,7 +5,7 @@ use std::io;
 
 use serde_json::Value;
 
-use crate::message::{Msg, Value as LuaValue};
+use crate::message::Msg;
 
 /// The answer's shape, as one line: an npm install's claude.cmd is a batch file, and
 /// Rust refuses a batch file an argument holding a line break (and cmd.exe caps a
@@ -210,21 +210,44 @@ fn opt_id(msg: Msg, v: &Value, key: &'static str) -> Msg {
 
 fn place_msg(v: &Value) -> Msg {
     let mut m = Msg::table();
+    m = opt_text(m, v, "to");
     m = opt_int(m, v, "map");
     m = opt_num(m, v, "x");
     m = opt_num(m, v, "y");
     m = opt_text(m, v, "name");
-    m = opt_int(m, v, "npc");
-    m = opt_int(m, v, "object");
     m
 }
 
-fn section_msg(s: &Value) -> io::Result<Msg> {
+fn page_fields(mut msg: Msg, body: &Value, depth: u8) -> io::Result<Msg> {
+    msg = opt_text(msg, body, "to");
+    msg = opt_text(msg, body, "part");
+    if let Some(secs) = body.get("sections").and_then(Value::as_array) {
+        let built = secs.iter().map(|s| section_msg(s, depth)).collect::<io::Result<Vec<Msg>>>()?;
+        msg = msg.list("sections", built);
+    }
+    if let Some(views) = body.get("views").and_then(Value::as_array) {
+        let mut built = Vec::with_capacity(views.len());
+        for v in views {
+            let label = field(v, "label")?;
+            let mut vm = Msg::table().text("label", label);
+            vm = opt_text(vm, v, "to");
+            vm = opt_text(vm, v, "part");
+            if let Some(secs) = v.get("sections").and_then(Value::as_array) {
+                let built_secs = secs.iter().map(|s| section_msg(s, depth)).collect::<io::Result<Vec<Msg>>>()?;
+                vm = vm.list("sections", built_secs);
+            }
+            built.push(vm);
+        }
+        msg = msg.list("views", built);
+    }
+    Ok(msg)
+}
+
+fn section_msg(s: &Value, depth: u8) -> io::Result<Msg> {
     let ty = field(s, "type")?;
     let mut m = Msg::table().text("type", ty);
     m = opt_text(m, s, "label");
-    m = opt_text(m, s, "kind");
-    m = opt_id(m, s, "id");
+    m = opt_text(m, s, "to");
     m = opt_text(m, s, "part");
     m = opt_int(m, s, "map");
     m = opt_bool(m, s, "route");
@@ -236,8 +259,7 @@ fn section_msg(s: &Value) -> io::Result<Msg> {
     if let Some(arr) = s.get("marks").and_then(Value::as_array) {
         let items = arr.iter().map(|k| {
             let mut r = Msg::table();
-            r = opt_text(r, k, "kind");
-            r = opt_int(r, k, "id");
+            r = opt_text(r, k, "to");
             r = opt_num(r, k, "x");
             r = opt_num(r, k, "y");
             r = opt_text(r, k, "label");
@@ -263,29 +285,33 @@ fn section_msg(s: &Value) -> io::Result<Msg> {
         m = m.list("areas", items);
     }
     if let Some(arr) = s.get("entries").and_then(Value::as_array) {
-        let items = arr.iter().map(|e| {
+        let mut items = Vec::with_capacity(arr.len());
+        for e in arr {
             let mut r = Msg::table();
-            r = opt_text(r, e, "kind");
-            r = opt_id(r, e, "id");
+            r = opt_text(r, e, "to");
             r = opt_int(r, e, "map");
             r = opt_num(r, e, "x");
             r = opt_num(r, e, "y");
             r = opt_text(r, e, "label");
+            r = opt_text(r, e, "detail");
             r = opt_text(r, e, "note");
-            r = opt_text(r, e, "reply");
             r = opt_text(r, e, "macro");
             r = opt_bool(r, e, "cost");
-            r
-        }).collect();
+            if depth < 4 {
+                if let Some(sub) = e.get("page").filter(|v| v.is_object()) {
+                    let mut pm = Msg::table();
+                    pm = opt_text(pm, sub, "title");
+                    pm = page_fields(pm, sub, depth + 1)?;
+                    r = r.msg("page", pm);
+                }
+            }
+            items.push(r);
+        }
         m = m.list("entries", items);
     }
-    if let Some(arr) = s.get("ids").and_then(Value::as_array) {
-        let vals = arr.iter().filter_map(|v| match v {
-            Value::Number(n) => n.as_i64().map(|i| LuaValue::Int(i.into())),
-            Value::String(s) => Some(LuaValue::Text(s.clone())),
-            _ => None,
-        }).collect();
-        m = m.values("ids", vals);
+    if let Some(arr) = s.get("items").and_then(Value::as_array) {
+        let texts = arr.iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
+        m = m.texts("items", texts);
     }
     if let Some(arr) = s.get("metrics").and_then(Value::as_array) {
         let texts = arr.iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
@@ -294,8 +320,7 @@ fn section_msg(s: &Value) -> io::Result<Msg> {
     if let Some(arr) = s.get("steps").and_then(Value::as_array) {
         let items = arr.iter().map(|st| {
             let mut r = Msg::table();
-            r = opt_text(r, st, "kind");
-            r = opt_id(r, st, "id");
+            r = opt_text(r, st, "to");
             r = opt_int(r, st, "need");
             r = opt_int(r, st, "map");
             r = opt_num(r, st, "x");
@@ -334,25 +359,11 @@ fn section_msg(s: &Value) -> io::Result<Msg> {
             r = opt_int(r, b, "times");
             if let Some(g) = b.get("guide").filter(|v| v.is_object()) { r = r.msg("guide", place_msg(g)); }
             if let Some(p) = b.get("pin").filter(|v| v.is_object()) { r = r.msg("pin", place_msg(p)); }
-            r = opt_text(r, b, "open_kind");
-            r = opt_id(r, b, "open_id");
-            r = opt_text(r, b, "send");
-            r = opt_text(r, b, "reply");
+            r = opt_text(r, b, "to");
+            r = opt_bool(r, b, "open_tab");
             r
         }).collect();
         m = m.list("buttons", items);
-    }
-    if let Some(arr) = s.get("options").and_then(Value::as_array) {
-        let items = arr.iter().map(|o| {
-            let mut r = Msg::table();
-            r = opt_text(r, o, "label");
-            r = opt_text(r, o, "detail");
-            r = opt_text(r, o, "reply");
-            r = opt_text(r, o, "kind");
-            r = opt_id(r, o, "id");
-            r
-        }).collect();
-        m = m.list("options", items);
     }
     if let Some(arr) = s.get("rows").and_then(Value::as_array) {
         let items = arr.iter().map(|row| {
@@ -386,21 +397,7 @@ fn panel_inbox(command: &Value) -> io::Result<Msg> {
     {
         return Ok(msg.flag("close", true));
     }
-    if let Some(secs) = body.get("sections").and_then(Value::as_array) {
-        let built = secs.iter().map(section_msg).collect::<io::Result<Vec<Msg>>>()?;
-        msg = msg.list("sections", built);
-    }
-    if let Some(views) = body.get("views").and_then(Value::as_array) {
-        let mut built = Vec::with_capacity(views.len());
-        for v in views {
-            let label = field(v, "label")?;
-            let secs = v.get("sections").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
-            let built_secs = secs.iter().map(section_msg).collect::<io::Result<Vec<Msg>>>()?;
-            built.push(Msg::table().text("label", label).list("sections", built_secs));
-        }
-        msg = msg.list("views", built);
-    }
-    Ok(msg)
+    page_fields(msg, body, 0)
 }
 
 fn field<'a>(command: &'a Value, name: &str) -> io::Result<&'a str> {
@@ -424,17 +421,29 @@ mod tests {
     }
 
     #[test]
-    fn a_panel_step_serializes_sections_views_and_close() {
+    fn a_panel_step_serializes_addresses_sections_views_and_close() {
+        let direct = serde_json::json!({ "kind": "panel", "panel": r#"{"to":"item:8170"}"# });
+        assert_eq!(super::step_inbox(&direct).unwrap().lua(), r#"{ kind = "panel", to = "item:8170" }"#);
+
         let payload = serde_json::json!({
             "sections": [
-                { "type": "thing", "kind": "item", "id": 14047 },
-                { "type": "map", "map": 1451, "route": true, "marks": [{ "x": 51.5, "y": 38.2, "label": "Camp" }] },
-                { "type": "choices", "options": [{ "label": "Go", "reply": "Start the route" }] }
+                { "type": "page", "to": "npc:11735" },
+                { "type": "map", "map": 1451, "route": true, "marks": [{ "to": "npc:15170" }, { "x": 51.5, "y": 38.2, "label": "Camp" }] },
+                { "type": "compare", "items": ["item:8170", "item:14047"], "metrics": ["price", "bags"] },
+                { "type": "list", "label": "OPTIONS", "entries": [
+                    { "label": "Silithus loop", "detail": "Scorpids", "page": { "title": "Silithus loop", "to": "zone:1451" } }
+                ] },
+                { "type": "actions", "buttons": [
+                    { "label": "Target", "macro": "/target Rutgar", "reply": "ignored", "send": "ignored" },
+                    { "label": "Posts", "to": "counter:posts", "open_tab": true }
+                ] }
             ]
         }).to_string();
         let step = serde_json::json!({ "kind": "panel", "title": "Silithus", "panel": payload });
         let lua = super::step_inbox(&step).unwrap().lua();
-        assert!(lua.contains("kind = \"panel\"") && lua.contains("51.5") && lua.contains("Start the route"), "{lua}");
+        assert!(lua.contains(r#"kind = "panel""#) && lua.contains(r#"to = "npc:11735""#) && lua.contains("51.5") && lua.contains(r#"to = "zone:1451""#), "{lua}");
+        assert!(!lua.contains("reply") && !lua.contains("ignored") && !lua.contains("choices"), "talk-back fields must not serialize: {lua}");
+
         let close = serde_json::json!({ "kind": "panel", "close": true });
         assert_eq!(super::step_inbox(&close).unwrap().lua(), r#"{ kind = "panel", close = true }"#);
     }

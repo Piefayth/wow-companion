@@ -1,127 +1,156 @@
 # Agent Side Panel in Conversation
 
-A design for letting any in-game agent open a structured side panel beside its answer on the Chat tab, built from the same reusable components as the Compendium, Counter, and Errands, following `docs/ui-style.md` and `docs/proposals/input-ux.md`.
+The Chat side panel lets any in-game agent put structured Companion views beside its answer. Once open, the panel belongs entirely to the player and the addon: **every control acts locally and immediately, with zero path back to the agent**, and the panel runs the same **address, link, and page language** (`WC.Pages`) that powers the Compendium, Errands, Counter, and Settings tabs.
 
-## 1. Scope (from the player forward)
+---
 
-Everything an in-game agent should be able to put beside its answer, organized by what the player wants to see or do, never by what table happens to exist today:
+## 1. Core Principle: Local Only (Zero Talk-Back)
 
-| # | Player need | What the panel shows | Data source (never invented) | Component |
+In round 2, the panel included a talk-back path (`sendReply`, `sentReplies`, the `choices` section, `reply` on list/action rows, `send` actions, `WowCompanion_Strip.Command("ask ...")`, and `WC.Link.Unheard()` / `"Offline"` states). That violated the fundamental boundary between conversation and UI: talking to the agent happens by voice or the Ask line, while a panel in the window is the player's own local workspace.
+
+### What was removed
+- `addon/WowCompanion_Agent/Panel.lua`: `sendReply`, `K.sentReplies`, `COMPANION_HEARD` listener, `inspectKind`/`inspectId` menu hack, and every call to `WowCompanion_Strip.Command` / `WC.Link.Unheard`.
+- `addon/WowCompanion_Agent/PanelBuild.lua`: `addChoices` (`choices` section), `e.reply` in `addList`, `b.reply` and `b.send` in `addActions`, `sendReply`/`sentReply` plumbing, plus ~310 lines of duplicated hand-rolled `addThing` builders replaced by `WC.Pages.Resolve`.
+- `src/agent/spoken.rs`: `options` (`choices`), `reply`, `send`, `open_kind`/`open_id`, and old `kind`/`id`/`ids` parallel naming.
+- `agent/rules.md` & `tools/test_agent_panel.py`: all `choices`, `reply`, and `send` references and strip-reply tests.
+
+### What replaces `choices` (derived from first principles)
+When an agent presents multiple options (farm routes, gear upgrades, errands, market plays), the player does not want a survey form that emails the agent back — they want to **inspect, compare, and act locally**:
+1. **Side-by-side comparison (`compare`)**: real live metrics from the game, Compendium, and Market in a striped `Style.Container` table, with every option below as a door link (`to`) into its full page.
+2. **Browsable option doors (`list` with `to` or inline `page`)**: each option is a standard door (chevron) that opens either a real Companion address (`to = "zone:1451"`, `"plan:Silithus"`, `"npc:11735"`) OR an inline sub-page (`page = { title, views?, sections? }`) right on the panel's `WC.Nav` stack (Cross in, Circle back). Inside each option, the player can inspect its map, prices, live counts, Guide me, Open in tab, or press a local macro. If they want to tell the agent what they decided, they speak or type in Chat as everywhere else.
+
+### Control Audit (Every Control in the Panel)
+
+| Control | Input (Controller / Mouse) | Effect | Local & Immediate? |
+|---|---|---|---|
+| Enter panel | Cross on Chat | Enters panel cursor (`K.entered = true`), swaps header band to `Style.Trail` | Yes |
+| Exit panel to Chat | Circle at panel root | Leaves panel focus, restores Chat header band (panel stays open) | Yes |
+| Close panel | Mouse dock `Close`, Panel/Chat `More > Close panel` | Sets `st.open = false`, restores full-width Chat | Yes |
+| Walk rows / scroll | D-pad Up/Down / Scroll wheel | Moves the one `Style.Lamp` cursor / scrolls content | Yes |
+| Switch views | D-pad Left/Right / Click `Style.Chips` | Updates active chip on current `WC.Nav` entry (works at any depth) | Yes |
+| Follow link / open door | Cross / Click door (or Double-click / `Open` on thing) | Pushes resolved `WC.Pages` address or inline `page` onto `WC.Nav` | Yes |
+| Go back | Circle at depth > 1 / Click back arrow or `Style.Trail` crumb | Pops `WC.Nav` stack, restoring cursor, scroll, and chip | Yes |
+| History | Mouse dock `Panels (N)`, Panel/Chat `More > Earlier panels` | Pushes `Panels` history list level; pick swaps active panel | Yes |
+| Open in owning tab | Mouse dock `<Tab>`, `More > Open in <Tab>`, action `open_tab: true` | Calls `WC.Pages.OpenInTab(addr, from)` (Circle in that tab returns to Chat) | Yes |
+| Guide me | Square / Mouse dock `Guide me` / `More > Guide me` / `guide` action | Aims nav arrow (`nav.to` / `WC.Aim.To` / `errands.aim`) | Yes |
+| Pin on map | `More > Pin on map` / `pin` action | Adds pin via `pins.add` | Yes |
+| Protected macro press | Cross (`WCPanelPress`, tap or `WC.HOLD`) / Mouse secure overlay | Runs `SecureActionButtonTemplate` macro on hardware press (`"Fight"` in combat) | Yes (player press) |
+| Waiting Chat Offer | Cross (`WC.Offer.BUTTON`) / Mouse secure overlay | Runs waiting `press`/`reload` offer directly | Yes (player press) |
+| Errand press | Cross / Mouse secure overlay on Errands rows | Runs errand's own `WC.Errands.State(e).press` | Yes (player press) |
+| Map pin click | Mouse click on `WC.MapView` pin/stop | Selects matching row in list | Yes |
+| More menu | Triangle / Right-click anywhere in panel | Opens `WC.ConvMenu.Show` with local row & panel verbs | Yes |
+
+Zero controls send messages over `WowCompanion_Strip.Command`, check `WC.Link.Unheard()`, or wait on the PC companion.
+
+---
+
+## 2. Addresses, Links, and One Shared Application Language (`WC.Pages`)
+
+The Companion window already has one vocabulary: `Style.*` parts, `WC.Nav` stacks, `Style.Chips` views, `WC.Lines`, `WC.MapView`, `WC.Chart`, and each tab's live data models. `addon/WowCompanion/Pages.lua` (`WC.Pages`) unifies them into one address scheme and page protocol with zero parallel naming and zero cross-addon coupling.
+
+### Canonical Address Scheme (Derived Directly from Existing Tab Keys)
+
+| Tab | Address | Derived from | Panel View | Tab Opener (`Open in <Tab>`) |
 |---|---|---|---|---|
-| 1 | **A Compendium thing** (whole or one section) | Item (tooltip, bag/bank counts, vendor & AH price, sources, uses), Creature/NPC (level, type, services, places map, wares, lessons, quests, drops), Object/Node (gather skill, places map, gave items), Quest (live log status & objectives, givers, chain), Recipe/Spell (icon, output, live reagent counts vs needed, craft cost vs product value, cooldown, where learned), Zone (map, walked %, known/nearby/to-do counts) | Game APIs (`C_Item`, `C_Spell`, `C_QuestLog`, `C_Map`) + `compendium`, `market`, `loot` capabilities (Harvest vs Claims provenance kept apart) | `Style.List`, `Style.TipBlock`, `WC.MapView`, `WC.Chart`, `WC.Lines` |
-| 2 | **A map** (marks, areas, routes, player) | Zone art with overlays and shaded ground, player arrow + facing, named pins (by NPC/object ID or coordinates), shaded areas/roam zones, numbered route stops connected by gold legs. Every mark is also a row in the `Style.List` below so the controller can walk every pin (gold ring follows cursor) and press Square for `Guide me`. | `mapArt` + `compendium`/`itemSource` + `C_Map` | **`WC.MapView`** (extracted from `ErrandsRoute.lua`) + `Style.List` |
-| 3 | **Prices & history** | Live price-over-time dot chart with gone volume bars and optional reference line, time-span chips (`24h`, `7d`, `30d`, `All`), house floor, median, listed/gone counts, scan age, and auction ladder table. Also multi-item price lists. | `market` + `price` capabilities (`WC.Market`) | `WC.Chart` + **`WC.Lines`** (extracted from `ToolPage.lua`) |
-| 4 | **A comparison of options** | Side-by-side metric table for 2+ real items, creatures, recipes, or equipped slot vs candidates (live prices, vendor value, bag count, item level, distance, craft cost) plus selectable door rows below to open any option's full details (tooltip, chart, map). | Game APIs + `compendium` + `market` | **`WC.Lines`** (striped table in `Style.Container`) + `Style.List` |
-| 5 | **A pick list / ranked list** | Ordered things (items, NPCs, quests, recipes, zones, spots, errands) in labelled runs with real icons, names, live right-hand values, and optional view chips. Cross opens details or acts; Square guides where applicable. | Game APIs + `compendium` + `market` + `errands` | `Style.List`, `Style.Chips`, `WC.Nav` |
-| 6 | **A plan / checklist / route with progress** | An existing Errands plan (live from `WC.Errands`) OR a prerequisite/prep chain whose steps compute completion and progress live from real game state (quest done/active, item count `got/need`, spell known, errand done) — never a fake in-place toggle — with route map and `Guide me`. | `errands` capability + `C_QuestLog`, `C_Item`, `C_SpellBook` | `Style.List`, `Style.StateRow`, `Style.Joint`, **`WC.MapView`** |
-| 7 | **An errand** (live or proposed) | Live errand state, progress, distance, map stop, and its press verb (or a one-press command to add a proposed errand). | `errands` capability (`WC.Errands`) | `Style.StateRow`, **`WC.MapView`**, **`WC.Lines`** |
-| 8 | **Buttons that act** | Protected actions (equip, cast, use, `/reload`, `/console`, trade press) executed strictly through a `SecureActionButtonTemplate` press of the player's (tap for free acts; `WC.HOLD` hold for cost/destructive acts; macro text always shown; greyed `"Fight"` in combat). Unprotected companion commands (`Guide me`, `Pin on map`, `Open in Compendium`, `Copy to chat`, `Add errand`). | `SecureActionButtonTemplate` + `WC.Press` + `nav`/`pins`/`errands`/`WC.Companion.Open` | `Style.List` (`command` rows) + `Style.Charge` + `Style.Button` |
-| 9 | **A choice the player answers** | Options the player picks with one tap/click (free act, never a hold), sending a structured `ask <slot> <reply>` back to this conversation via `WowCompanion_Strip.Command`. Options may reference a game thing for live icon/inspection before picking. | `WowCompanion_Strip.Command` + `WC.Link.Unheard()` | `Style.List` (`command` rows) |
-| 10 | **Live values that update** | Auto-refreshing (0.5 s while visible + game events) timers, cooldowns (spell/item/aura/countdown), counts (bag/bank/currency/gold/free slots), progress bars (quest objectives, XP, reputation, skill rank, target count), live AH floor/scan age, and live distance/zone. | Game APIs + `market`/`nav`/`errands` | **`WC.LiveValue`** (new Core module) + `WC.Lines` + `Style.Bar` |
-| 11 | **Character / gear / quest snapshots** | Currently equipped slot tooltip (`equip:<slotID>`), active quest log items, recipe readiness, session/creature haul tallies. | Game APIs + `loot`/`compendium` | `Style.TipBlock`, **`WC.LiveValue`**, `Style.List` |
+| **Compendium** | `item:<id>`, `npc:<id>`, `object:<id>`, `quest:<id>`, `recipe:<id>` (+ sub-levels `known:<id>`, `sell:<id>`, `drop:<id>`, `teachers:<id>`, `npcloot:<id>`, `credits:1`, ...) | `BookFind.lua` `P.thing(key)` | Real `BookModels.M.of` sections + `Style.TipBlock` / `WC.MapView` + onward `to` links | `Compendium` (`C.OpenPlace` / `C.OpenFrom` with `from` back-link) |
+| **Compendium** | `zone:<mapID>`, `compendium` (`:home`, `:nearby`, `:todo`, `:zones`, `:recipes[:<line>]`, `:profession:<line>`, `:pick:<need>`, `:market`, `:haul[:<map>]`, `:zonequests:<map>`, `:section:<key>\|<label>`) | `BookFind.lua` `P.list(set, arg)` | Real `BookModels.M.of` list + `Style.Chips` filters + `WC.MapView` | `Compendium` (`C.OpenPlace` with `from` back-link) |
+| **Compendium** | `chart:<itemID>[:<house>]` | `BookFind.lua` `P.chart(id, house)` | `WC.Chart` + `24h`/`7d`/`30d`/`All` chips + Market stats + ladder + item/buy links | `Compendium` (`P.chart` via `C.OpenPlace`) |
+| **Errands** | `errands`, `plan:<name>`, `errand:<id>` | `ErrandsRoute.lua` `front`, `plan:<name>`, `errand:<id>` | Slabs, stops, route `WC.MapView`, live `Style.StateRow`, press verbs, links to plan & subject | `Errands` (`WC.Companion.Open("errands", ...)` via `tool:Linked`) |
+| **Counter** | `counter`, `counter:sell[:<id>]` (alias `selling[:<id>]`), `counter:buy[:<id>]` (alias `buy[:<id>]`), `counter:posts`, `counter:bids`, `counter:inbox`, `counter:send` | `AuctionCounter.lua` `WC.Companion.Opens("selling"|"buy")` + place IDs | Live listings, bids, sell plan, wanted/buy chart, inbox letters, all linking onward to `item:<id>` / `chart:<id>` / `errands` | `Counter` (`WC.Companion.Open("selling"|"buy"|"counter", ...)` via `tool:Linked`) |
+| **Settings** | `settings`, `settings:<section>` | `SettingsPage.lua` `row.section` | Live status facts, setting values, local action buttons | `Settings` (`WC.Pages.ShowTab("Settings")` + `WC.SettingsPage.ScrollTo`) |
+| **Character** | `equip:<slotID>` | WoW inventory slot ID | Resolves live to worn `item:<id>` (or empty slot fact) | `Compendium` (for equipped item) |
 
-## 2. Component Map (Components First)
+### Link Model
+- **A link is an address (`row.to`).** Every link row renders as a door with a chevron (`Style.List`).
+- **Following a link inside the panel** calls `WC.Pages.Resolve(addr, { viewKey })` and pushes it onto the panel's `WC.Nav` stack (Cross in, Circle back; cursor, scroll, and active view chip preserved at every level).
+- **Onward browsing works identically to the tabs**: an item's `Get it` leads to a source creature (`npc:<id>`), the creature leads to its zone (`zone:<mapID>`) and its map/quests/wares/drops, an item's `Price > History` leads to `chart:<id>`, `View listings` leads to `counter:buy:<id>`, `in bags` leads to `counter:sell:<id>`, an errand leads to its plan (`plan:<name>`) and its item/NPC.
+- **Opening in its own tab** is available on every addressable page and link row (`Open in Compendium`, `Open in Errands`, `Open in Counter`, `Open in Settings`), passing a `from` back-link (`{ key, tab = "Chat", trail, back }`) so pressing Circle in that tab returns directly to Chat.
+
+---
+
+## 3. Component Map (Components First)
 
 ### Existing Core parts reused directly
-- `Style.lua`: `Well`, `PageRock`, `Spine`, `SpineCovers`, `VineLine`, `Hairline`, `Hairframe`, `Container`, `List`, `Lamp`, `RowHover`, `RowPressed`, `Chips`, `Trail`, `Button`, `ButtonLook`, `TipBlock`, `ItemTip`, `TipHeight`, `TipLeast`, `Bar`, `Progress`, `Icon`, `IconDim`, `StateRow`, `Joint`, `Charge`, `Legend`, `Money`, `Count`, `Yards`, `Ago`, `Clock`, `FONT`, `SIZE`, `PANEL_PAD`, `HEAD_PAD`, `HEAD_END`, `CLEAR`, `SEAM`, `CHIP_H`, `OVER_SHADE`.
-- `Nav.lua`: `WC.Nav` place stack and breadcrumb folding (`WC.Nav.Fold`).
+- `Style.lua`: `Well`, `PageRock`, `Spine`, `SpineCovers`, `VineLine`, `Hairline`, `Hairframe`, `Container`, `List`, `Lamp`, `RowHover`, `RowPressed`, `Chips`, `Trail`, `Button`, `ButtonLook`, `TipBlock`, `ItemTip`, `TipHeight`, `Bar`, `Progress`, `Icon`, `IconDim`, `IconKind`, `StateRow`, `Joint`, `Charge`, `Legend`, `Money`, `Count`, `Yards`, `Ago`, `Clock`, `SPLIT`, `PANEL_PAD`, `HEAD_PAD`, `HEAD_END`, `CLEAR`, `SEAM`, `CHIP_H`, `OVER_SHADE`.
+- `Nav.lua`: `WC.Nav` place stack (cursor, scroll, per-level `filter` chip) and `WC.Nav.Fold`.
 - `Chart.lua`: `WC.Chart` price history plot + gone volume bars.
-- `ScrollBar.lua`: `WC.ScrollBar.Build`.
-- `ItemNames.lua`: `WC.ItemName`, `WC.ItemIcon`, `WC.ItemQuality`.
+- `Lines.lua`: `WC.Lines` (extracted from `ToolPage.lua`; used by `ToolPage`, `Panel`).
+- `MapView.lua`: `WC.MapView` (extracted from `ErrandsRoute.lua`; used by `ErrandsRoute`, `Panel`).
+- `LiveValue.lua`: `WC.LiveValue` (pure-API live reader for counts, cooldowns, quests, prices, distances, errands).
+- `ScrollBar.lua`, `ItemNames.lua`.
 
-### Extracted from existing pages (old code deleted in the same change)
-1. **`addon/WowCompanion/Style.lua`**: export `Style.SPLIT = 0.55` (previously local `SPLIT` in `ToolPage.lua`) so ToolPage and the Chat side panel share the one split constant.
-2. **`addon/WowCompanion/Lines.lua` (`WC.Lines`)**: extracted from `ToolPage.lua`'s inline `lineParts`, `hideLine`, and `layLines` (headings with thin vine, key/value facts, wrapped text, icons, ladders with volume bars, striped multi-column tables inside `Style.Container`, hover/click pick rows). `ToolPage.lua` migrates onto `WC.Lines` and deletes its inline copy.
-3. **`addon/WowCompanion/MapView.lua` (`WC.MapView`)**: extracted from `ErrandsRoute.lua`'s inline `routeFrame` / `drawRoute`, generalized to render any zone map via the `mapArt` capability with bronze `Style.Hairframe`, shaded art + overlays, numbered `Style.Joint` route stops + gold `CreateLine` legs, atlas/icon pins with soft shadow + gold selection ring (`MiniMap-TrackingBorder`), shaded areas (`MapArt.LOOK.area`/`roam`), and live player `MinimapArrow`. `ErrandsRoute.lua` migrates onto `WC.MapView` and deletes its inline map code (and drops `Harvest_Checklist` from `WowCompanion_Errands.toc` `OptionalDeps`).
-4. **Capability providers (no direct cross-addon coupling)**:
-   - `Harvest_Checklist/Provide.lua`: registers `mapArt` (`new`, `look`, `size`) and `compendium` (`thing`, `search`, `zone`, `mapFor`) capabilities.
-   - `WowCompanion_Market/Price.lua`: registers `market` (`item`, `history`, `house`, `ladder`) capability alongside `price`.
-   - `WowCompanion_Errands/Errands.lua`: registers `errands` (`list`, `get`, `plan`, `state`, `where`, `measured`, `aim`, `add`) capability.
+### New & Extracted in Round 3
+1. **`addon/WowCompanion/Pages.lua` (`WC.Pages`)**: Core address parser, `FromPlace` converter, page provider registry, `equip:<slot>` resolver, and tab-opener dispatch (zero dependencies outside Core; dev-load safe via `WC.Kept`).
+2. **`addon/Harvest_Checklist/Provide.lua` + `BookTab.lua`**: Exposes Compendium's real `BookModels.M.of` pages (`thing`, `zone`, `list`, `home`, `chart`) through `WC.Pages.Register("compendium"|"chart", ...)` — eliminating the duplicated `addThing` code from `PanelBuild.lua` — and generalizes `BookTab.lua`'s `C.OpenPlace(from, place)` (nil-safe `from`, handles `thing`, `compendium`, `chart`).
+3. **`addon/WowCompanion_Errands/ErrandsPages.lua` + `ErrandsRoute.lua`**: Exposes `errands`, `plan:<name>`, and `errand:<id>` through `WC.Pages.Register("errands", ...)` and adds `WC.Companion.Opens("errands", ...)` to `ErrandsRoute.lua`.
+4. **`addon/WowCompanion_Bags/CounterPages.lua` + `AuctionCounter.lua`**: Exposes `counter`, `counter:sell`, `counter:buy`, `counter:posts`, `counter:bids`, `counter:inbox`, `counter:send` through `WC.Pages.Register("counter", ...)` and adds `WC.Companion.Opens("counter", ...)` alongside existing `selling` and `buy`.
+5. **`addon/WowCompanion/SettingsPage.lua` + `Window.lua`**: Exposes `settings` and `settings:<section>` through `WC.Pages.Register("settings", ...)` + `WC.SettingsPage.ScrollTo(section)`, wired to `Window.lua` via `WC.Pages.SetShowTab` (zero Core -> Agent dependency).
 
-### New Core / Agent parts
-1. **`addon/WowCompanion/LiveValue.lua` (`WC.LiveValue`)**: pure-API live evaluator for counts, gold, currencies, cooldowns, auras, quests, skills, XP, reputation, distance, zone, prices, scan age, countdowns, equipped slots, and errands.
-2. **`addon/WowCompanion_Agent/Panel.lua` (`WC.Panel`)**: the Chat tab's side panel controller & renderer, built exclusively from `Style.*`, `WC.Nav`, `WC.Lines`, `WC.MapView`, `WC.Chart`, `WC.LiveValue`, and `WC.ConvMenu`.
+---
 
-## 3. Agent Step Contract (`kind = "panel"`)
+## 4. Agent Step Contract (`kind = "panel"`)
 
-Engine-agnostic (identical across Claude, Codex, and AGY/Gemini): one plain step in `steps`. Because `claude.cmd` and `agy.cmd` pass `--json-schema` through Windows `cmd.exe` (8,191-char command-line cap), the step carries `title` (optional), `close` (optional), and `panel` (a JSON string holding `sections` or `views`, parsed and validated into typed Lua tables by `src/agent/spoken.rs`). Inside `panel`:
+Engine-agnostic (Claude, Codex, AGY/Gemini): one plain step in `steps` with `title` (optional), `close` (optional), and `panel` (JSON string parsed and validated by `src/agent/spoken.rs`).
 
+### Direct address (most compact)
+```json
+{ "kind": "panel", "panel": "{\"to\":\"item:8170\"}" }
+```
+
+### Composed page or multi-view page (`Style.Chips`)
 ```json
 {
-  "kind": "panel",
-  "title": "Optional title",
-  "close": false,
+  "title": "Silithus Prep",
   "views": [
-    { "label": "Summary", "sections": [ ... ] },
-    { "label": "Prices",  "sections": [ ... ] }
+    { "label": "Item",   "to": "item:8170" },
+    { "label": "Prices", "to": "chart:8170" },
+    { "label": "Plan",   "sections": [ ... ] }
   ],
   "sections": [
-    { "type": "thing",   "kind": "item|npc|object|quest|recipe|zone|equip|errand|plan", "id": 123, "part": "summary|prices|sources|wares|quests|drops|reagents" },
-    { "type": "map",     "map": 1451, "route": true, "marks": [{ "kind": "npc", "id": 15176 }, { "x": 51.2, "y": 38.4, "label": "Camp" }], "areas": [{ "x": 45, "y": 40, "radius": 10, "tone": "area" }] },
-    { "type": "chart",   "item": 14047, "house": "horde", "span": "7d", "line": 4500 },
-    { "type": "list",    "label": "OPTIONS", "entries": [{ "kind": "item", "id": 14047, "note": "Primary" }] },
-    { "type": "compare", "label": "COMPARE", "kind": "item", "ids": [14047, 4338], "metrics": ["price", "vendor", "bags"] },
-    { "type": "plan",    "label": "ATTUNEMENT", "plan": "Town run", "steps": [{ "kind": "quest", "id": 8286 }, { "kind": "item", "id": 20404, "need": 10 }] },
-    { "type": "live",    "label": "LIVE", "values": [{ "kind": "bag_count", "id": 14047, "need": 20 }, { "kind": "spell_cd", "id": 18562 }] },
-    { "type": "actions", "label": "ACTIONS", "buttons": [{ "label": "Equip Staff", "macro": "/equip item:19356", "cost": false }, { "label": "Guide", "guide": { "npc": 15176 } }] },
-    { "type": "choices", "label": "CHOOSE", "options": [{ "label": "Silithus loop", "reply": "Let's do the Silithus loop" }] },
+    { "type": "page",    "to": "npc:11735", "part": "quests" },
+    { "type": "map",     "map": 1451, "route": true, "marks": [{ "to": "npc:15170" }, { "x": 51.2, "y": 38.4, "label": "Camp" }], "areas": [{ "x": 45, "y": 40, "radius": 10, "tone": "area" }] },
+    { "type": "chart",   "item": 8170, "house": "Horde", "span": "7d", "line": 1653 },
+    { "type": "compare", "label": "COMPARE", "items": ["item:8170", "item:14047"], "metrics": ["price", "vendor", "bags"] },
+    { "type": "list",    "label": "OPTIONS", "entries": [
+      { "to": "plan:Silithus" },
+      { "label": "Silithus loop", "detail": "Scorpids + sandworms", "page": { "title": "Silithus loop", "to": "zone:1451" } }
+    ] },
+    { "type": "plan",    "label": "PREP", "steps": [{ "to": "quest:9002" }, { "to": "item:8170", "need": 20 }] },
+    { "type": "live",    "label": "LIVE", "values": [{ "kind": "bag_count", "id": 8170, "need": 20 }, { "kind": "gold" }] },
+    { "type": "actions", "label": "ACTIONS", "buttons": [
+      { "label": "Target Rutgar", "macro": "/target Rutgar Glyphshaper" },
+      { "label": "Guide to Camp", "guide": { "to": "npc:15170" } },
+      { "label": "Posts", "to": "counter:posts", "open_tab": true }
+    ] },
     { "type": "facts",   "label": "NOTES", "rows": [{ "key": "Focus", "value": "Bleed-friendly mobs" }] }
   ]
 }
 ```
 
 Rules enforced by the contract:
-- **IDs, not invented numbers**: `thing`, `compare`, `chart`, `list`, `plan`, `live`, and `map` marks name game IDs; the addon pulls names, icons, tooltips, counts, prices, distances, and quest/errand progress from live game and Compendium/Market APIs.
-- **No private-server data**: Harvest records and other players' claims remain visibly distinct (`Others only`).
-- **One answer, one panel update**: a `panel` step replaces the conversation's active panel and appends the previous one to that conversation's history (up to 10 kept per conversation). An answer with no `panel` step leaves the current panel open; `{ "kind": "panel", "close": true }` closes it.
+- **Zero talk-back**: `choices`, `options`, `reply`, and `send` do not exist in the serializer or addon.
+- **IDs & addresses, never invented numbers**: every entity, price, count, distance, tooltip, quest, and errand is read live from game/Compendium/Market/Errands APIs.
+- **One answer, one panel update**: opening a panel replaces the conversation's active panel and appends to its history (up to 10 kept per conversation, restored across `/reload`).
 
-## 4. Input Design & Layout (Controller and Mouse)
+---
 
-### Layout on the Chat tab
-- **Closed**: Chat tab is 100% unchanged (full width transcript + scrollbar; Ask line at bottom in mouse mode).
-- **Open**: Chat room splits along `Style.SPLIT` (55% transcript left, `Style.SEAM` + `Style.Spine` + `Style.SpineCovers` at `Style.OVER_SHADE` in the middle, 45% `Style.Well(..., "claude")` panel right, `Style.PANEL_PAD` margin on every side). Works in every window size (Small, Medium, Large) and page-frame style.
-- **No custom chrome**: no title bar frame, no red-X close button, no custom rim or colours.
+## 5. Input Design & Layout (Controller and Mouse)
 
-### Controller (one cursor, `docs/ui-style.md` §4)
-- **At Chat level (panel open beside transcript)**:
-  - No row in the panel is lit with `Style.Lamp` (only one cursor exists in the window).
-  - **Cross**: enters the panel (legend: `× <Panel title>`).
-    - *Note on `docs/ui-style.md` §12*: when a panel is open, Cross on Chat **always** enters the panel (never flipping between offer and panel). If the conversation also has a waiting `Offer` (`press`/`reload`), that offer appears inside the panel as an `OFFERED` command row wired directly to `WC.Offer.BUTTON`, so it is one press away without overloading Cross on Chat. When no panel is open, Cross on Chat behaves identically to today (pressing the waiting offer).
-  - **Circle**: closes window.
-  - **Square**: `Cancel` (when a job is live).
-  - **Triangle**: `More` (conversation menu, plus `Close panel` / `Earlier panels` when open).
-  - **D-pad Up/Down**: scrolls transcript. **D-pad Left/Right**: changes conversation.
-- **Inside the panel (`WC.Nav` depth >= 2)**:
-  - Window's real header band switches to `Style.Trail` (`[<] Main > <Panel title>`, or `Main > <Panel title> > <Sub-thing>` when drilled deeper).
-  - `Style.Lamp` lights the ONE cursor row in the panel's `Style.List`.
-  - **D-pad Up/Down**: walks `Style.List` rows (or scrolls when a view has only read-only content).
-  - **D-pad Left/Right**: steps the lit `field` row, else steps the panel's `Style.Chips` views (unbound if neither exists). Never switches conversations, never steps history.
-  - **Cross**: acts on the lit row (door -> push sub-place on `WC.Nav`; thing -> open sub-place or run first verb; command -> run free act on tap, or protected `WCPanelPress` secure macro on tap/hold with `Style.Charge` + `Style.Legend:Hold` + release check; waiting offer -> `WC.Offer.BUTTON`).
-  - **Circle**: pops one level (`WC.Nav:Pop()`). Legend names destination (`Chat` at panel root, `<Panel title>` inside a sub-place — never `"Back"`).
-  - **Square**: **`Guide me`** (the panel's one consistent second act: aims nav at the lit row's place, else the panel's thing/map place; unbound when there is no place).
-  - **Triangle**: **`More`** (`WC.ConvMenu.Show`: lit row's extra verbs such as `Open in Compendium`, `Pin on map`, `Ask about this`, then panel verbs `Earlier panels` [pushes a real `Style.List` level of history doors — never a nested menu!] and `Close panel`).
-- **Combat**: drops panel focus cleanly back to Chat reading; macro commands grey with `"Fight"`; no protected frame changes in combat.
+Unchanged from the approved round-2 layout and `docs/ui-style.md` §4 / §6:
+- **Layout**: `Style.SPLIT` (55% transcript left, `Style.SEAM` + `Style.Spine` + `Style.SpineCovers` at `Style.OVER_SHADE`, 45% `Style.Well(..., "claude")` right, `Style.PANEL_PAD` margin).
+- **Controller (one cursor)**:
+  - Chat level: no lamp in panel; Cross enters panel (`× <Panel title>`), Circle closes window, Square cancels live job, Triangle opens More.
+  - Inside panel (`WC.Nav`): header band shows `Style.Trail` (`Main > <Panel> > <Linked page>`); `Style.Lamp` lights the one cursor row; D-pad Up/Down walks rows; D-pad Left/Right steps view chips at the current stack level; Cross follows link (`to`/`go`) or runs local press (`WCPanelPress` / `WC.Offer.BUTTON`); Circle pops one level (legend names parent or `"Chat"`); Square is `Guide me`; Triangle is `More` (row verbs + `Open in <Tab>` + `Earlier panels` + `Close panel`).
+  - Combat: exits panel focus cleanly; macro rows grey with `"Fight"`.
+- **Mouse (`WC.Mouse() == true`)**:
+  - No pad glyphs, no legend, no hold. Chat header band stays clickable; drilled-in levels show `Style.Trail` inside the panel well.
+  - Doors and commands light with `Style.Lamp` on hover and act on one click (protected macros use clipped `SecureActionButtonTemplate` overlays).
+  - Things select on click, stay lit, open on double-click, and show named `Style.Button` verbs anchored to the bottom dock (`Open`, `Guide me`, `<Tab>`, `Panels (N)`, `Close`). Right-click opens `More`.
 
-### Mouse (`WC.Mouse() == true`, `docs/ui-style.md` §6)
-- No pad glyphs, no legend, no hold.
-- Chat header band stays the conversation bar so conversations remain 1-click reachable; drilled-in sub-places show `Style.Trail` with back chevron at the top of the panel well.
-- **Door** / **Command** rows light with `Style.Lamp` on hover and act on one click (protected macros use `ToolMouse`'s clipped `SecureActionButtonTemplate` overlay verifying terms on release).
-- **Thing** rows light faintly with `Style.RowHover` on hover, select on one click (staying lit with `Style.Lamp`), open on double-click, and show their named `Style.Button` verbs anchored to the bottom of the panel (alongside `Panels` if history > 1 and `Close`), so targets never shift while data loads.
-- Right-clicking anywhere in the panel opens the same `More` menu as Triangle.
-- Clicking in the panel clears focus from the Chat `Ask` box; clicking back in the transcript/Ask box resumes typing.
+---
 
-## 5. Persistence & Reload Survival
+## 6. Triggering & Testing
 
-- `WowCompanionAgentDB.panels[slot]` saves `{ open, active, view, history = { { at, spec }, ... } }` (plain data only, max 10 entries per slot).
-- Switching conversations (`WowCompanion_SetConversation`) immediately swaps to that conversation's panel state.
-- `/reload` restores every conversation's open/closed state, active panel, view chip, and history, re-reading all live facts from the game, Compendium, Market, and Errands.
-
-## 6. Triggering for Review (No Slash Command)
-
-- **Real step**: `WC.Link.Run({ kind = "panel", ... })` (the exact handler an agent's `steps` dispatch calls).
-- **Coordinator / Preview**: `python -I tools/preview.py Chat --setup <file.lua>` (setup files using real game/Compendium/Market IDs delivered alongside the screenshots in `S:\wc-worktrees\panel2-neon-shots\`).
-
-## 7. Built vs Future
-
-- **Built in this prototype**: all 10 section types (`thing`, `map`, `chart`, `list`, `compare`, `plan`, `live`, `actions`, `choices`, `facts`), multi-view `Style.Chips`, `WC.Nav` drill-down & history level, `WC.Lines` extraction + `ToolPage` migration, `WC.MapView` extraction + `ErrandsRoute` migration, `WC.LiveValue`, `mapArt`/`compendium`/`market`/`errands` capabilities, PC-side Rust schema + serializer + Codex strict-mode recursion + `agent/rules.md`, reload persistence, controller + mouse parity, automated tests, and live in-game screenshots.
-- **Future extensions** (same architecture, zero redesign needed): interactive map zoom/pan inside the side panel (today `Open in Compendium` jumps straight to the full zoomable Map), rich multi-character alt-inventory breakdown when `WowCompanion_Alts` exposes a capability, and custom inline numeric/money fields inside agent forms.
+- **Real step**: `WC.Link.Run({ kind = "panel", to = "item:8170" })` (or composed `sections`/`views`).
+- **Live preview**: `python -I tools/preview.py Chat --setup <setup.lua>` (setups and screenshots in `S:\wc-worktrees\panel3-neon-shots\`).
+- **Automated tests**: `python -I tools/test_agent_panel.py`, `python -I tools/cargo.py test --workspace`, `python -I tools/test_all.py --no-cargo`.
