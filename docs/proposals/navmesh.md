@@ -51,7 +51,7 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
 | constant | value | where | why |
 |---|---|---|---|
 | STEP_OVER | 2 cells | rcbake.cpp | steep strips stepped over: the old maps' 1.04 yd sample a step was checked across |
-| drop takeoffs | an open edge cut into pieces of at most SPACING / 2 = 2.5 yd, each tried at the normal and ANGLES = 2 steps of ANGLE = 30 degrees either side | rcbake.cpp, bake.py SPACING 5 | a fall slides down steep ground, seldom along the normal (Thousand Needles' detours) |
+| drop takeoffs | an open edge cut into pieces of at most SPACING / 2 = 2.5 yd | rcbake.cpp, bake.py SPACING 5 | one takeoff a piece |
 | WALK_OUT | 8 cells | rcbake.cpp | a takeoff walks out over walkable spans first: an open edge can lie inside the ledge |
 | kept drops | new for their polygon: takeoff SPACING (5 yd) from every kept one's, or landing more than LAND_APART = 2 yd from theirs | rcbake.cpp | one link a ledge's stretch a landing |
 | CROSS | 8 yd | Walk.lua | crossing points on a portal (the prototype's STEP8: midpoints alone went round the wrong side) |
@@ -61,7 +61,9 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
 | STALE | 8 yd | Arrow.lua | off the corridor, the last point held while the player stays this near where it was taken |
 | EDGE | 2 yd (4 and 8 off the mesh) | Arrow.lua | the bearing takes over this near the mapped edge (the old maps' 2, 4 and 8 samples) |
 
-Derived, no choice in them: the fall's reach (DROP / tan(SLOPE)), the drop ray's start (ceil(maxErr) behind the edge),
+Derived, no choice in them: the fall's reach (DROP / tan(SLOPE)), the drop rays (every straight line from ceil(maxErr) behind the edge, along its normal, into the half-plane past it,
+swept exactly: a beam of directions that crossed the same cells splits at the directions of each cell's corners; a
+fall slides down steep ground, seldom along the normal, and a sample of directions missed Thousand Needles' slides),
 the landing's polygon (nearest within maxErr cells, where contour simplification may move an edge), the seams' 32-cell
 cuts, the bands' gap (DROP + HEIGHT).
 

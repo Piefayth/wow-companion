@@ -266,11 +266,11 @@ def write_in(path, tris, area, liq, kind, floor, x0, y0):
         f.write(struct.pack("<i", len(lq)) + lq.tobytes() + kind.astype(np.uint8).tobytes() + floor.astype(np.float32).tobytes())
 
 
-LINK = ("poly", "edge", "slot", "slots", "angle", "take", "lx", "lz", "ly")
+LINK = ("poly", "edge", "slot", "slots", "take", "lx", "lz", "ly")
 
 
 def read_out(path):
-    """rcbake's answer: per Recast tile {ix, iz, bmin, verts (n,3 u16), polys (m, 2 nvp u16), areas, links (k,9 i32)}."""
+    """rcbake's answer: per Recast tile {ix, iz, bmin, verts (n,3 u16), polys (m, 2 nvp u16), areas, links (k,8 i32: LINK)}."""
     with open(path, "rb") as fh:
         b = fh.read()
     o, out = 0, []
@@ -286,8 +286,8 @@ def read_out(path):
         areas = np.frombuffer(b, "u1", npl, o).copy()
         o += npl
         nl = struct.unpack_from("<i", b, o)[0]
-        links = np.frombuffer(b, "<i4", nl * 9, o + 4).reshape(nl, 9).copy()
-        o += 4 + nl * 36
+        links = np.frombuffer(b, "<i4", nl * 8, o + 4).reshape(nl, 8).copy()
+        o += 4 + nl * 32
         out.append(dict(ix=ix, iz=iz, bmin=bmin, verts=verts, polys=polys, areas=areas, links=links))
     return out
 
@@ -337,8 +337,8 @@ def merged(subs):
         nei = np.where((nei == 0xFFFF) | (nei & 0x8000 > 0), nei, nei + npl)
         L = s["links"].astype(np.int64)
         L[:, 0] += npl
-        L[:, 5] += up
-        L[:, 8] += up
+        L[:, 4] += up
+        L[:, 7] += up
         verts.append(v)
         polys.append(np.concatenate([idx, nei], 1))
         areas.append(s["areas"])

@@ -281,10 +281,10 @@ def landings(M, log):
         # (one array an ADT: three million rows of Python tuples outgrow a process's memory)
         rows, m = np.zeros((len(L), 9)), 0
         # landing cell middles in this ADT's cells (the heightfield's border taken off), world height in voxels
-        lx = L[:, 6] - bake.BORDER + 0.5
-        lz = L[:, 7] - bake.BORDER + 0.5
-        ly = A.hf + L[:, 8]
-        take = A.hf + L[:, 5]
+        lx = L[:, 5] - bake.BORDER + 0.5
+        lz = L[:, 6] - bake.BORDER + 0.5
+        ly = A.hf + L[:, 7]
+        take = A.hf + L[:, 4]
         # which ADT holds the landing
         sx, sz = np.floor(lx / CELLS).astype(np.int64), np.floor(lz / CELLS).astype(np.int64)
         for gx, gz in set(zip(sx.tolist(), sz.tolist())):
