@@ -6,7 +6,7 @@ answer from the client's own tables (tools/gamedata.py's UiMap and UiMapAssignme
 parent, type, size and place in the world), so what waits on the game's maps (other players' records
 put on their zones, the walking maps) runs as in the game.
 
-    python -I tools/load_all.py [--open [nearby]] [--search WORDS] [--thing KEY [--heat]] [--repo] [--frames N] [--character Name-Realm] [--all] [--keep ADDON]
+    python -I tools/load_all.py [--open [nearby]] [--search WORDS] [--thing KEY [--heat]] [--repo] [--frames N] [--character Name-Realm] [--all] [--keep ADDON] [--again]
 
 The game's order: each enabled addon that is not load-on-demand by folder name, what it requires
 first; for each its files, then its saved variables (the account's and the character's, from WTF),
@@ -17,7 +17,9 @@ due, the game's clock 1/60 s a frame. --repo loads this checkout's addons over t
 the first frame (--open nearby on its Nearby; --search WORDS on Home, those words asked; --thing KEY on that
 thing's page, "npc:11737", its map watched each frame: what it draws, in the look picked or another, the stars,
 the heat map with --heat on, what it says it still works out, the frames to each; --keep Harvest_Checklist
-twice in a row is two reloads). Every file, handler and frame is timed on this thread's CPU (luagame.CPU_MS); one
+twice in a row is two reloads; --again, after the frames, runs every loaded file of ours a second time as
+`wow-companion dev-load` does, through Link.lua's own dev_load, and says what each one's second run raised,
+then a second of frames: what a builder's preview of that file meets). Every file, handler and frame is timed on this thread's CPU (luagame.CPU_MS); one
 call running past WATCHDOG_MS is stopped where it stands and its stack said (a hang shows as that,
 never as a harness that never returns), and the Lua heap is said as it grows. Errors are counted per
 addon and the first few said: the stand-in answers nothing, so a nil the game would have answered
@@ -534,6 +536,45 @@ end
 """
 
 
+def again(lua, addons, names, tick):
+    """--again: every loaded file of ours run a second time, in load order, as `wow-companion dev-load`
+    runs it (Link.lua's dev_load block, the real one), each file's errors said; then a second of frames,
+    and the errors they raised."""
+    link = open(os.path.join(luagame.ROOT, "addon", "WowCompanion_Link", "Link.lua"), encoding="utf-8").read()
+    lua.execute(re.search(r"(?s)-- dev_load >>>.*?\n(.*?)-- <<< dev_load", link).group(1) + "\nDEV_LOAD_AGAIN = devLoad")
+    again_ = lua.eval("""function(path, text)
+        local said, send = nil, WowCompanion_Strip.Send
+        WowCompanion_Strip.Send = function(t) said = t end
+        local ok, err = pcall(DEV_LOAD_AGAIN, { files = { { path = path, text = text } }, key = "again", due = math.huge })
+        WowCompanion_Strip.Send = send
+        return ok and said or ("x1 " .. tostring(err))
+    end""")
+    before = {k: len(list(v.values())) for k, v in lua.globals().FIRSTERR.items()}
+    ran, failed = 0, 0
+    print("every file of ours run again (wow-companion dev-load):")
+    for name in names:
+        if not lua.globals().LOADED[name]:
+            continue
+        a = addons[name]
+        for rel in a["files"]:
+            path = os.path.join(a.get("generated", {}).get(rel, a["path"]), rel)
+            if not rel.endswith(".lua") or not os.path.exists(path):
+                continue
+            said = str(again_(name + "/" + rel.replace("\\", "/"), open(path, encoding="utf-8", errors="replace").read()) or "")
+            ran += 1
+            errors = [line for line in said.split("\n") if line.startswith("x")]
+            if errors:
+                failed += 1
+                print(f"  {name}/{rel}: {errors[0][:220]}")
+    for _ in range(60):
+        tick(1 / 60)
+    print(f"{ran} files run again, {failed} raising an error; a second of frames after:")
+    for who, es in sorted(lua.globals().FIRSTERR.items()):
+        es = list(es.values())
+        for e in es[before.get(who, 0):][:3]:
+            print(f"  {who}: {e.splitlines()[0][:220]}")
+
+
 def main():
     args = sys.argv[1:]
     # --keep ADDON (again for more): that addon's saves as a logout at the end leaves them, kept in
@@ -868,6 +909,8 @@ def main():
             print(f"{thing}'s map: {what} " + (f"first at frame {at} ({(at - 2) / 60:.2f} s after the open)" if at else "never"))
     lua.execute("collectgarbage('restart')")
     gc.enable()
+    if "--again" in args:
+        again(lua, addons, names, tick)
     print(f"the collector between frames: {gc_runs} collections, {gc_ms:.0f} ms in all, the longest {gc_most:.1f} ms")
     print(f"{nframes} frames: {work:.0f} ms of work, {over} over 8 ms, the longest {longest[0]:.1f} ms (frame {longest[1]}, "
           f"its worst {longest[2]}); heap {heap():.0f} MB; {time.perf_counter() - began:.0f} s here")

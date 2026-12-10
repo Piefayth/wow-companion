@@ -42,10 +42,13 @@ pub(crate) fn command(worktree: &Path, restore: bool) -> io::Result<()> {
     if let Some(why) = answer.strip_prefix("BUSY ") {
         return Err(io::Error::other(format!("nothing run: {why}")));
     }
-    let mut lines = answer.lines();
-    println!("{}", lines.next().unwrap_or_default());
-    for line in lines {
-        println!("LUA ERROR {line}");
+    // LOADED <files run>, SKIPPED <file>: why, x<count> <error>
+    for line in answer.lines() {
+        if line.starts_with('x') {
+            println!("LUA ERROR {line}");
+        } else {
+            println!("{line}");
+        }
     }
     Ok(())
 }

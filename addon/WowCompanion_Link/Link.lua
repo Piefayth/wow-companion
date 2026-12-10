@@ -4,7 +4,8 @@
 -- (WowCompanion_S001...), which reads the inbox. Every message is handed to the
 -- handler registered for its kind (WC.Link.Handle): this file handles the
 -- channel's own and the chat box's (Chat.lua); WowCompanion_Agent registers the
--- agents'. With the agents off, Core and Link are the dictation product: the setup
+-- agents'. A developer's files run again (dev_load) are no handler's: only a write
+-- of the PC's reaches them (below). With the agents off, Core and Link are the dictation product: the setup
 -- window's agent "Off" (agent = "off"), where install leaves out every addon that requires
 -- the Agent (by the .tocs) and the companion sends everything said to the chat box, with no
 -- conversation and no ledger; what would be a line is a `notice` message, shown here.
