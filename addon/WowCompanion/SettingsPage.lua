@@ -698,9 +698,21 @@ function Page.Add(row)
 			if fn then row[verb] = function(...) if not row.off() then return fn(...) end end end
 		end
 	end
+	-- a row added again (its section and name: its file run again, wow-companion dev-load) is the
+	-- same row, made anew from the new table; the old one's frame hidden for good
+	for _, e in ipairs(rows) do
+		if e.row.section == row.section and e.row.label == row.label then
+			if e.frame then e.frame:Hide() end
+			e.row, e.frame = row, nil
+			if page:IsShown() then layout() end
+			return
+		end
+	end
 	rows[#rows + 1] = { row = row }
 	if page:IsShown() then layout() end
 end
+-- how many rows were added (tools/load_all.py --again asks it: a second run adds none)
+function Page.Count() return #rows end
 
 function Page.Refresh()
 	for _, refresh in ipairs(refreshers) do WC.Safely("a settings row's refresh", refresh) end

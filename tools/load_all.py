@@ -87,7 +87,16 @@ end
 local M = {
 	GetName = function(s) return s.name end, GetObjectType = function(s) return s.kind end,
 	IsObjectType = function(s, t) return s.kind == t end,
-	GetParent = function(s) return s.parent end, SetParent = function(s, p) s.parent = p end,
+	GetParent = function(s) return s.parent end,
+	SetParent = function(s, p)
+		local was = rawget(s, "parent")
+		if was == p then return end
+		if type(was) == "table" and rawget(was, "children") then
+			for i, c in ipairs(was.children) do if c == s then table.remove(was.children, i) break end end
+		end
+		s.parent = p
+		if type(p) == "table" and rawget(p, "children") then p.children[#p.children + 1] = s end
+	end,
 	GetWidth = function(s) return s.w end, GetHeight = function(s) return s.h end,
 	SetWidth = function(s, w) s.w = w end, SetHeight = function(s, h) s.h = h end,
 	SetSize = function(s, w, h) s.w, s.h = w, h end, GetSize = function(s) return s.w, s.h end,
@@ -558,6 +567,15 @@ if WC.Companion and WC.Companion.AddTab then
 	WC.Companion.Opens("devcheck", function() end)
 end
 local function sorted(t) table.sort(t) return table.concat(t, " ") end
+-- a short fingerprint of a long text
+function DEVCHECK_HASH(text)
+	local a, b = 0, 0
+	for i = 1, #text do
+		a = (a + text:byte(i)) % 65521
+		b = (b + a) % 65521
+	end
+	return ("%04x%04x"):format(b, a)
+end
 function DEVCHECK_SIG()
 	local s = {}
 	local n = 0
@@ -590,8 +608,26 @@ function DEVCHECK_SIG()
 		local names = {}
 		for _, t in ipairs(w and w.Tabs or {}) do names[#names + 1] = t.Text and t.Text:GetText() or "?" end
 		s[#s + 1] = "tabs " .. table.concat(names, " ")
+		-- each tab chosen, and what the window then draws: every shown frame, text and texture in it
 		local chosen = {}
-		for i, name in ipairs(names) do chosen[#chosen + 1] = (WC.Companion.ShowTab(name) and w.currentTab == i) and "y" or "N" end
+		local open = w and w:IsShown()
+		if w then w:Show() end
+		for i, name in ipairs(names) do
+			-- (a tab's draw the stand-in cannot answer fails the same way every time: said, not stopped)
+			local ok, shown = pcall(WC.Companion.ShowTab, name)
+			chosen[#chosen + 1] = not ok and "E" or (shown and w.currentTab == i) and "y" or "N"
+			local drawn = {}
+			local function walk(f)
+				if not rawget(f, "shown") then return end
+				drawn[#drawn + 1] = ("%s %s %s %s %dx%d"):format(f.kind, tostring(rawget(f, "text") or ""), tostring(rawget(f, "texture") or ""),
+					tostring(rawget(f, "atlas") or ""), math.floor(tonumber(rawget(f, "w")) or 0), math.floor(tonumber(rawget(f, "h")) or 0))
+				for _, c in ipairs(rawget(f, "children") or {}) do walk(c) end
+			end
+			walk(w)
+			table.sort(drawn)
+			s[#s + 1] = ("drawn on %s: %d parts, %s"):format(name, #drawn, DEVCHECK_HASH(table.concat(drawn, "\n")))
+		end
+		if w and not open then w:Hide() end
 		s[#s + 1] = "ShowTab " .. table.concat(chosen)
 		DEVCHECK_FILLED = false
 		WC.Companion.AddTab("dev-load check", function() DEVCHECK_FILLED = true end)
@@ -599,6 +635,7 @@ function DEVCHECK_SIG()
 		s[#s + 1] = "Opens " .. tostring(WC.Companion.CanOpen("devcheck"))
 	end
 	if WC.Export and WC.Export.Sections then s[#s + 1] = "export " .. #WC.Export.Sections() end
+	if WC.SettingsPage and WC.SettingsPage.Count then s[#s + 1] = "settings rows " .. WC.SettingsPage.Count() end
 	return s
 end
 """
@@ -628,6 +665,8 @@ def again(lua, addons, names, tick, only):
         tick(1 / 60)
     sig = lambda: list(lua.eval("DEVCHECK_SIG()").values())  # noqa: E731
     was = sig()
+    if only:
+        print("the session asked before: " + " | ".join(was)[:3000])
     print("every file of ours run again (wow-companion dev-load), the session asked after each:")
     ran, refused, broken = 0, [], []
     for name in names:
@@ -650,7 +689,13 @@ def again(lua, addons, names, tick, only):
             # the listeners as the run left them, before time moves anything; the rest a few frames
             # on (a module enables on the next frame)
             right = sig()
-            shown = lua.eval("(function() local n = 0 for _, f in ipairs(FRAMES) do if f.born == BORN and f:IsVisible() then n = n + 1 end end return n end)()")
+            shown, where = lua.eval("""(function() local n, at = 0, {}
+                for _, f in ipairs(FRAMES) do if f.born == BORN and f.kind ~= "Font" and #(rawget(f, "points") or {}) > 0 and f:IsVisible() then
+                    n = n + 1
+                    local l = tostring(rawget(f, "label") or rawget(f, "kind"))
+                    if not at[l] then at[l] = true at[#at + 1] = l end
+                end end
+                return n, table.concat(at, " ") end)()""")
             for _ in range(3):
                 tick(1 / 60)
             later = sig()
@@ -661,7 +706,7 @@ def again(lua, addons, names, tick, only):
             elif errors or now != was or shown:
                 changed = [f"{b} -> {c}" for b, c in zip(was, now) if b != c]
                 if shown:
-                    changed.append(f"{shown} frames of its second run show beside the first's")
+                    changed.append(f"{shown} frames of its second run show beside the first's ({where[:200]})")
                 why = "; ".join(([errors[0][:200]] if errors else []) + changed)
                 broken.append((file, "its second run left the session broken: " + why))
                 print(f"  BROKEN {file}: {why}")

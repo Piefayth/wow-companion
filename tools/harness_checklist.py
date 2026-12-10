@@ -57,7 +57,7 @@ function RUN(untilFrame)
 	end
 end
 -- Core's background work (Background.lua), a job that throws a failure here
-WC = { Problem = function(text) error(text, 0) end, Saved = function(_, global) _G[global] = _G[global] or {} end }
+WC = { Kept = function(n) KEPT = KEPT or {} KEPT[n] = KEPT[n] or {} return KEPT[n] end,  Problem = function(text) error(text, 0) end, Saved = function(_, global) _G[global] = _G[global] or {} end }
 debugprofilestop = CPU_MS
 GetTime = function() return os.clock() end
 InCombatLockdown = function() return false end

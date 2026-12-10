@@ -43,7 +43,7 @@ end
 UIParent = widget("Frame")
 function CreateFrame(kind) local f = widget(kind) made[#made + 1] = f ARROW_FRAME = ARROW_FRAME or f return f end
 Made = made
-WC = { Style = { FONT = { caption = "caption" }, PARCHMENT = {}, LABEL = {}, BRONZE = { 0.78, 0.66, 0.45 } } }
+WC = { Kept = function(n) KEPT = KEPT or {} KEPT[n] = KEPT[n] or {} return KEPT[n] end,  Style = { FONT = { caption = "caption" }, PARCHMENT = {}, LABEL = {}, BRONZE = { 0.78, 0.66, 0.45 } } }
 function WC.Style.Font(parent) return parent:CreateFontString() end
 function WC.Provide(cap, name, impl) PROVIDED = impl end
 -- the pins capability's route, kept: each call's lines and marks (nil lines: none)

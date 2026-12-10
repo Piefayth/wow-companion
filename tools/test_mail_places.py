@@ -837,7 +837,7 @@ def main():
         SendMail = function() end
         C_Mail = { IsCommandPending = function() return false end }
         WowCompanionMarketDB = {}
-        WC = {
+        WC = { Kept = function(n) KEPT = KEPT or {} KEPT[n] = KEPT[n] or {} return KEPT[n] end, 
             Trade = { Me = function() return "Me" end, Record = function() return {} end },
             House = { Pays = function(t) return t end },
             Style = { HeadIndicator = function() end, RedrawHeadIndicators = function() end },
