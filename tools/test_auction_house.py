@@ -100,7 +100,7 @@ function THEIRS:GetHeight() return 538 end
 function THEIRS:GetScale() return 1 end
 THEIRS.ItemSellFrame = { GetItem = function() return THEIRS_ITEM end }
 THEIRS.CommoditiesSellFrame = { GetItem = function() return THEIRS_COMMODITY end }
-WINDOW = { shown = false, hooks = {} }
+WINDOW = { opening = 0, shown = false, hooks = {} }
 function WINDOW:HookScript(name, fn) self.hooks[name] = fn log("hook " .. name) end
 function WINDOW:Hide() if self.shown then self.shown = false log("window:Hide") self.hooks.OnHide(self) end end
 function WINDOW.AtLeast(w, h) log(w and ("AtLeast %d %d"):format(w, h) or "AtLeast nil") end
@@ -113,7 +113,7 @@ end
 WC = {
 	Market = { Open = function() return OPEN end },
 	AuctionBuying = { tool = { Home = function() log("Home") end, list = { Reset = function() log("fresh pick") end } } },
-	ShowPanel = function(f) f.shown = true log("ShowPanel") end,
+	ShowPanel = function(f) if not f.shown then f.opening = f.opening + 1 end f.shown = true log("ShowPanel") end,
 	HidePanel = function(f) log("HidePanel") f:Hide() end,
 	PanelShown = function(f) return f.shown end,
 	OutOfCycle = function(f) log("OutOfCycle " .. f.name) end,

@@ -172,7 +172,7 @@ def test_standin_and_window_combat_lock():
             Mouse = function() return true end,
             Companion = { window = function() return win end, ShowTab = function() end },
             PanelShown = function(f) return f:IsShown() end,
-            ShowPanel = function(f) f:Show() end,
+            ShowPanel = function(f) if not f:IsShown() then f.opening = (f.opening or 0) + 1 end f:Show() end,
             HidePanel = function(f) f:Hide() end,
             OutOfCycle = function() end,
             AfterCombat = function(fn) if combat then afterQ[#afterQ + 1] = fn else fn() end end,
@@ -206,6 +206,13 @@ def test_standin_and_window_combat_lock():
         SET_COMBAT(false)
         for _, fn in ipairs(AFTERQ) do fn() end
         assert(s.Standing() and THEIRS.alpha == 0 and WIN:IsShown(), "StandIn did not resume after combat")
+        SET_COMBAT(true)
+        FIRE("PLAYER_REGEN_DISABLED")
+        OPEN_PLACE = false
+        s.Closed()
+        SET_COMBAT(false)
+        for _, fn in ipairs(AFTERQ) do fn() end
+        assert(not WIN:IsShown(), "the ended visit left its window open")
     """)
 
 

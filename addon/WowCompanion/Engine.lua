@@ -389,7 +389,6 @@ do
 		local was = stowed[frame]
 		if not was then return end
 		stowed[frame] = nil
-		owed[key("stowed", frame)] = nil
 		frame:ClearAllPoints()
 		for _, point in ipairs(was.points) do frame:SetPoint(unpack(point)) end
 		frame:SetClampedToScreen(was.clamped)
@@ -429,20 +428,24 @@ do
 	function WC.ShowPanel(frame, holds)
 		panels[frame] = holds or true
 		if InCombatLockdown() and frame:IsProtected() then return end
-		if stowed[frame] then return unstow(frame) end
+		unstow(frame)
+		owed[key("panel", frame)] = nil
 		local name = frame:GetName()
 		local panel = name and UIPanelWindows and UIPanelWindows[name]
 		if panel and not InCombatLockdown() then
 			ShowUIPanel(frame)
 		end
-		if frame:IsShown() then return end
-		frame:Show()
-		if panel then later(key("panel", frame), rejoin(frame)) end
+		if not frame:IsShown() then frame:Show() end
+		if panel and InCombatLockdown() then owe(key("panel", frame), rejoin(frame)) end
 	end
 	-- Close a window WC.ShowPanel opened: hidden, or in a fight stowed off
 	-- screen and hidden when the fight ends.
 	function WC.HidePanel(frame)
-		if not InCombatLockdown() then return frame:Hide() end
+		if not InCombatLockdown() then
+			owed[key("panel", frame)] = nil
+			unstow(frame)
+			return frame:Hide()
+		end
 		if not frame:IsShown() or stowed[frame] or frame:IsProtected() then return end
 		local points = {}
 		for i = 1, frame:GetNumPoints() do points[i] = { frame:GetPoint(i) } end
@@ -450,7 +453,7 @@ do
 		frame:SetClampedToScreen(false)
 		frame:ClearAllPoints()
 		frame:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", -64, -64)
-		owe(key("stowed", frame), function()
+		owe(key("panel", frame), function()
 			unstow(frame)
 			frame:Hide()
 		end)

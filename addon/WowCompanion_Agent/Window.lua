@@ -1027,6 +1027,8 @@ local function buildLog()
 	-- 1.60.1 added a SmartNavigation API for exactly this: an addon can mark its own
 	-- frames focusable by the gamepad cursor, so the window is reachable on a
 	-- controller instead of needing a mouse.
+	frame.opening = 0
+	frame:HookScript("OnShow", function() frame.opening = frame.opening + 1 end)
 	WC.MarkFocusable(frame)
 	-- A real UI panel, so the controller's focus-cycle button reaches it like any
 	-- of the game's own windows: that cycle walks the panels FrameControlsManager

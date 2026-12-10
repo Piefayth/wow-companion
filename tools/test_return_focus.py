@@ -81,6 +81,37 @@ def main():
     want("in a fight nothing is called", lua.eval("CALLS"), 0)
     lua.execute("BAGS.shown = false CALLS = 0 WC.ReturnFocus(BAGS)")
     want("a hidden window is not asked for", lua.eval("CALLS"), 0)
+    panels = engine[engine.index('local panels = kept'):engine.index('-- Tell the controller')]
+    lua.execute(GAME + r"""
+local E, owed = {}, {}
+local function kept() return {} end
+local function key(kind, f) return kind .. f.name end
+local function owe(k, fn) owed[k] = fn end
+local later = owe
+Enum = { AddOnRestrictionType = { Combat = 1 }, AddOnRestrictionState = { Activating = 1 } }
+function CreateFrame() return { RegisterEvent = function() end, SetScript = function(_, _, fn) START = fn end } end
+UIPanelWindows = { ours = {} }
+function OURS:GetName() return self.name end
+function OURS:IsProtected() return false end
+function OURS:Hide() self.shown = false M:FrameHidden(self) end
+function OURS:Show() self.shown = true end
+function ShowUIPanel(f) f:Show() M:FrameShown(f) end
+function OURS:GetNumPoints() return 0 end
+function OURS:IsClampedToScreen() return true end
+function OURS:SetClampedToScreen() end
+function OURS:ClearAllPoints() end
+function OURS:SetPoint() end
+""" + panels + r"""
+WC.ShowPanel(OURS)
+M:FrameShown(BAGS)
+START(nil, nil, 1, 1)
+FIGHT = true
+WC.HidePanel(OURS)
+WC.ShowPanel(OURS)
+FIGHT = false
+for _, fn in pairs(owed) do fn() end
+assert(M.focusedFrame == OURS and OURS:IsShown(), "reopened window lost focus at combat end")
+""")
     for p in problems:
         print("FAIL", p)
     if problems:
