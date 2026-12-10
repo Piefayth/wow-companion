@@ -254,23 +254,37 @@ python -I tools/preview.py Compendium --setup my-setup.lua --wait 3
 ```
 
 - **What it does.** It takes the game's lock, so one builder drives the game at a time. It refuses
-  in a fight, with the window open, or at the house, the mailbox or a vendor. It applies what can
-  be shown live, opens the window on the tab, runs your setup, and screenshots the window. It
+  in a fight, with the window open, or at the house, the mailbox or a vendor. It runs your changed
+  files in the game, opens the window on the tab, runs your setup, and screenshots the window. It
   crops the shot to `target/preview/<tab>-<time>.png`, then puts everything back and closes the
   window. It prints every Lua error the game recorded meanwhile. Read the shot.
 - **What is live.** The tool compares your worktree's `addon/` with the copy the game runs, so
-  start your worktree from what is installed. These changes show live:
-  - a changed literal value on a global table, set in place and put back exactly, such as a colour
-    or a size in Style.lua;
-  - new files, run as agent code.
-- **What is not live.** The tool lists everything else as NOT SHOWN, with its lines:
-  - code inside a function;
-  - a local;
-  - anything built at load (font objects, the window and its pages);
-  - a .toc, an .xml, art.
-
-  Those need an install and the player's reload. The tool's header says why: the only path into a
-  running game is agent code, which cannot redefine our files safely.
+  start your worktree from what is installed. Every changed or new `.lua` file a .toc names runs
+  again in the game as its addon's own code (`wow-companion dev-load <worktree>`), in load order,
+  and after the shot the installed copies run again (`dev-load <worktree> --restore`). So a change
+  anywhere in a file shows, as far as running the file again reaches:
+  - a table the file publishes (`WC.Style`) stays the one every file holds, with the new fields
+    and functions in it, so Style parts and values show wherever they are drawn next;
+  - a tab's file run again builds its page anew (`WC.Companion.AddTab` with a name it has: the same
+    tab, a new page), so a page file's change shows whole;
+  - a function another file took into a local at its load (`local Chips = WC.Style.Chips`) stays the
+    old one, and so does whatever was built once from the old code and is not built again (a page
+    whose own file you did not change, the window itself: its build is Agent.lua's, at login). Change
+    that page's file too, or draw the new part into the preview's own frame (below).
+  - a file runs a second time only as it ran: what it builds at load that outlives the run (a
+    registry, a frame listening for events, a hook, state a load event or another file filled) is
+    kept, in its published table or `WC.Kept(name)` (Engine.lua's header says how; `WC.KeptHook`
+    for a hook), never made anew. Write new files so. `python -I tools/load_all.py --again` runs
+    every file of ours a second time off the game and fails on one that leaves the session otherwise
+    than it was (its listeners, hooks, the window and what each tab draws, the registries); it
+    writes `tools/dev_load_refused.txt`, which dev-load refuses (`not sent: refused`), each with
+    why: a file found broken so, one that uses its addon's private table (the Simple Controller
+    suite's), one marked `-- dev-load: never (why)` (the channel's Link.lua, Strip.lua and
+    Status.lua; the Sandbox). The list only shrinks: a file made to run twice leaves it at the next
+    whole run. `--again <Addon/File.lua>` checks one file.
+- **What is not live.** dev-load lists it as `not sent`: a .toc, an .xml, art, a file of a new
+  addon folder, a file no .toc names, a removed file, a file the list above refuses. Those need an
+  install and the player's reload (a new folder, a restart).
 - **Building for preview.** Write a new part or panel as a function of a parent frame. Your setup
   then draws it into `P.Root()`, a frame of the preview's own over the window, using the live
   Style parts. The setup can also walk a page with the page's own pad functions (`P.page.pad.move`,

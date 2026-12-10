@@ -3,44 +3,75 @@
 -- Downstream addons declare their own milestones (WC.StartupDeclare) and optional
 -- frame-interval watch cohorts (WC.StartupWatch) so Core names no leaf addon.
 WC = WC or {}
+-- kept >>> (tools/luagame.py gives every test's WC this block)
+-- What a file keeps across its second run (Engine.lua's header): WC.Kept(name), the same table at
+-- every run of the file named. Here, in the first file of ours to load, so every file has it.
+WC.kept = WC.kept or {}
+function WC.Kept(name)
+	local k = WC.kept[name]
+	if not k then
+		k = {}
+		WC.kept[name] = k
+	end
+	return k
+end
+-- A hook a file puts at its load, put once a session: it calls the newest fn a run of the file gave
+-- under key in its kept table K. WC.KeptHook: frame:HookScript(script, fn); WC.KeptSecureHook:
+-- hooksecurefunc(t, name, fn), or hooksecurefunc(name, fn) when t is nil.
+function WC.KeptHook(K, key, frame, script, fn)
+	K.hooks = K.hooks or {}
+	if K.hooks[key] == nil then frame:HookScript(script, function(...) return K.hooks[key](...) end) end
+	K.hooks[key] = fn
+end
+function WC.KeptSecureHook(K, key, t, name, fn)
+	K.hooks = K.hooks or {}
+	if K.hooks[key] == nil then
+		local call = function(...) return K.hooks[key](...) end
+		if t then hooksecurefunc(t, name, call) else hooksecurefunc(name, call) end
+	end
+	K.hooks[key] = fn
+end
+-- <<< kept
 local clock = GetTimePreciseSec
-local start, marks = clock(), {}
-local order = { "ADDON_LOADED", "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD" }
-local declared = { ADDON_LOADED = true, PLAYER_LOGIN = true, PLAYER_ENTERING_WORLD = true }
+-- this UI run's milestones and watches, kept across this file's second run (WC.Kept)
+local K = WC.Kept("Startup")
+K.start, K.marks = K.start or clock(), K.marks or {}
+K.order = K.order or { "ADDON_LOADED", "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD" }
+K.declared = K.declared or { ADDON_LOADED = true, PLAYER_LOGIN = true, PLAYER_ENTERING_WORLD = true }
 
 function WC.StartupDeclare(...)
 	for i = 1, select("#", ...) do
 		local key = select(i, ...)
-		if key and not declared[key] then
-			declared[key] = true
-			order[#order + 1] = key
+		if key and not K.declared[key] then
+			K.declared[key] = true
+			K.order[#K.order + 1] = key
 		end
 	end
 end
 
 function WC.StartupMark(key, detail)
-	if not declared[key] then WC.StartupDeclare(key) end
-	if not marks[key] then marks[key] = { clock() - start, detail } end
+	if not K.declared[key] then WC.StartupDeclare(key) end
+	if not K.marks[key] then K.marks[key] = { clock() - K.start, detail } end
 end
 
 -- Frame intervals, not addon charge: each registered watch keeps the whole cohort from
 -- its start event until its stop milestone, including its last frame. If its cutoff
 -- milestone lands first, close and label this cohort without reporting readiness or
 -- timing frames for the rest of the session.
-local watches = {}
-local events = CreateFrame("Frame")
+K.watches = K.watches or {}
+K.events = K.events or CreateFrame("Frame")
 local function sample(self)
 	local now, active = clock(), false
-	for _, w in ipairs(watches) do
+	for _, w in ipairs(K.watches) do
 		if w.running then
 			local ms = (now - w.previous) * 1000
 			w.previous, w.frames = now, w.frames + 1
 			if ms > 1000/60 then w.late = w.late + 1 end
 			if ms > 1000/30 then w.long = w.long + 1 end
 			if ms > 50 then w.stalled = w.stalled + 1 end
-			if ms > w.worst then w.worst, w.worstAt, w.worstWhen = ms, w.frames, now - start end
-			if w.cutoffKey and marks[w.cutoffKey] and not marks[w.stopKey] then w.cutoff = w.cutoffLabel end
-			if w.cutoff or marks[w.stopKey] then
+			if ms > w.worst then w.worst, w.worstAt, w.worstWhen = ms, w.frames, now - K.start end
+			if w.cutoffKey and K.marks[w.cutoffKey] and not K.marks[w.stopKey] then w.cutoff = w.cutoffLabel end
+			if w.cutoff or K.marks[w.stopKey] then
 				w.running = false
 			else
 				active = true
@@ -51,10 +82,10 @@ local function sample(self)
 end
 
 local function armWatch(w)
-	if w.previous or w.cutoff or marks[w.stopKey] then return end
+	if w.previous or w.cutoff or K.marks[w.stopKey] then return end
 	w.previous = clock()
 	w.running = true
-	events:SetScript("OnUpdate", sample)
+	K.events:SetScript("OnUpdate", sample)
 end
 
 function WC.StartupWatch(opts)
@@ -68,29 +99,30 @@ function WC.StartupWatch(opts)
 		frames = 0, late = 0, long = 0, stalled = 0, worst = 0,
 		running = false,
 	}
-	watches[#watches + 1] = w
-	if marks[w.startEvent] then armWatch(w) end
+	K.watches[#K.watches + 1] = w
+	if K.marks[w.startEvent] then armWatch(w) end
 end
 
-events:RegisterEvent("PLAYER_LOGIN")
-events:RegisterEvent("PLAYER_ENTERING_WORLD")
-events:RegisterEvent("ADDON_LOADED")
-events:SetScript("OnEvent", function(self, event, name)
+-- each until it has come (a second run of the file comes after them all)
+for _, event in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "ADDON_LOADED" }) do
+	if not K.marks[event] then K.events:RegisterEvent(event) end
+end
+K.events:SetScript("OnEvent", function(self, event, name)
 	if event == "ADDON_LOADED" and name ~= "WowCompanion" then return end
 	WC.StartupMark(event)
-	for _, w in ipairs(watches) do
+	for _, w in ipairs(K.watches) do
 		if w.startEvent == event then armWatch(w) end
 	end
 	self:UnregisterEvent(event)
 end)
 
 function WC.StartupText()
-	local out = { ("Core first file @ %.3f; elapsed seconds, first observation only"):format(start) }
-	for _, key in ipairs(order) do
-		local m = marks[key]
+	local out = { ("Core first file @ %.3f; elapsed seconds, first observation only"):format(K.start) }
+	for _, key in ipairs(K.order) do
+		local m = K.marks[key]
 		out[#out + 1] = key .. ": " .. (m and ("%.3f%s"):format(m[1], m[2] and (" | " .. m[2]) or "") or "not observed")
 	end
-	for _, w in ipairs(watches) do
+	for _, w in ipairs(K.watches) do
 		if w.previous then
 			-- which interval was the worst, and when it ended: the first runs from the start event to the first
 			-- frame drawn after it (a loading screen's tail, at PLAYER_ENTERING_WORLD)

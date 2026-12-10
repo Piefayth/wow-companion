@@ -5,20 +5,23 @@
 -- at most once per frame, even when it yields before the deadline.
 WC.SLICE = 3
 local RUSH_SLICE, RUSH_MS, FRAME_MS, MIN_SLICE = 6, 2000, 16.67, 0.5
-local rushUntil, lastStart, lastSpent
+-- The queues and their runner, kept across this file's second run (WC.Kept): a job queued before it
+-- goes on. K.rushUntil, K.lastStart, K.lastSpent: the slice's clock.
+local K = WC.Kept("Background")
 -- queued: job -> its queue; moves: the jobs to move, in the order asked, each job -> the queue it goes to
 -- (a list: a table keyed by functions walks in their addresses' order, another each session)
-local urgent, jobs, queued, moves = {turn=1}, {turn=1}, {}, {}
-local first, firstSet = {}, {}
-local jobsFirst = false -- the draws ran first last time both wanted the frame: the jobs' turn now
--- While a measured job is queued, count each runner frame once. Missed turns are
+K.urgent, K.jobs, K.queued, K.moves = K.urgent or {turn=1}, K.jobs or {turn=1}, K.queued or {}, K.moves or {}
+K.first, K.firstSet = K.first or {}, K.firstSet or {}
+-- K.jobsFirst: the draws ran first last time both wanted the frame: the jobs' turn now
+-- While a measured job is queued, count each runner frame once (K.watched, K.counts). Missed turns are
 -- named by the last callback's registration site, not charged the time between frames.
-local watched, counts
-local names = setmetatable({}, { __mode = "k" })
-local runner = CreateFrame("Frame")
-runner:Hide()
+K.names = K.names or setmetatable({}, { __mode = "k" })
+if not K.runner then
+	K.runner = CreateFrame("Frame")
+	K.runner:Hide()
+end
 local function problem(fn, err)
-	WC.Problem(("Background work stopped (%s): %s"):format(names[fn], tostring(err)))
+	WC.Problem(("Background work stopped (%s): %s"):format(K.names[fn], tostring(err)))
 end
 local function serve(q, stop, target)
 	local tried, served, last = 0
@@ -28,12 +31,12 @@ local function serve(q, stop, target)
 		last = job
 		if job == target then served = true end
 		local ok, done
-		if WC.Perf and WC.Perf.Call then ok, done = WC.Perf.Call("bg " .. (names[job] or "?"), job, stop)
+		if WC.Perf and WC.Perf.Call then ok, done = WC.Perf.Call("bg " .. (K.names[job] or "?"), job, stop)
 		else ok, done = pcall(job, stop) end
 		if not ok then problem(job, done) end
 		if not ok or done then
-			if watched == job then watched, counts = nil, nil end
-			queued[job], moves[job] = nil, nil
+			if K.watched == job then K.watched, K.counts = nil, nil end
+			K.queued[job], K.moves[job] = nil, nil
 			table.remove(q, q.turn)
 		else
 			q.turn, tried = q.turn + 1, tried + 1
@@ -42,98 +45,98 @@ local function serve(q, stop, target)
 	return served, last
 end
 local function headroom(start)
-	local cap = (rushUntil and start < rushUntil) and math.max(WC.SLICE, RUSH_SLICE) or WC.SLICE
-	if rushUntil and start >= rushUntil then rushUntil = nil end
-	if not lastStart then return cap end
-	local dt = start - lastStart
+	local cap = (K.rushUntil and start < K.rushUntil) and math.max(WC.SLICE, RUSH_SLICE) or WC.SLICE
+	if K.rushUntil and start >= K.rushUntil then K.rushUntil = nil end
+	if not K.lastStart then return cap end
+	local dt = start - K.lastStart
 	if dt <= 17.5 or dt >= 100 then return cap end
 	return math.max(MIN_SLICE, math.min(cap, cap * (FRAME_MS / dt)))
 end
-runner:SetScript("OnUpdate", function(self)
+K.runner:SetScript("OnUpdate", function(self)
 	local start = debugprofilestop()
-	for i = 1, #moves do
-		local job = moves[i]
-		local to = moves[job]
+	for i = 1, #K.moves do
+		local job = K.moves[i]
+		local to = K.moves[job]
 		if to then
-			local from = queued[job]
+			local from = K.queued[job]
 			for k = #from, 1, -1 do
 				if from[k] == job then
 					table.remove(from, k)
 					if from.turn > k then from.turn = from.turn - 1 end
 				end
 			end
-			to[#to + 1], queued[job], moves[job] = job, to, nil
+			to[#to + 1], K.queued[job], K.moves[job] = job, to, nil
 		end
-		moves[i] = nil
+		K.moves[i] = nil
 	end
 	local slice = headroom(start)
-	lastStart = start
-	local target, tally = watched, counts
+	K.lastStart = start
+	local target, tally = K.watched, K.counts
 	local served, last
 	local fight = InCombatLockdown()
 	-- both want the frame: the draws' turn, then the jobs'
-	local draws = #first > 0
-	if draws and (#urgent > 0 or #jobs > 0) and not fight then
-		draws = not jobsFirst
-		jobsFirst = not jobsFirst
+	local draws = #K.first > 0
+	if draws and (#K.urgent > 0 or #K.jobs > 0) and not fight then
+		draws = not K.jobsFirst
+		K.jobsFirst = not K.jobsFirst
 	end
 	if draws then
-		local fns = first
-		first, firstSet = {}, {}
+		local fns = K.first
+		K.first, K.firstSet = {}, {}
 		for _, fn in ipairs(fns) do
 			last = fn
 			local ok, err
-			if WC.Perf and WC.Perf.Call then ok, err = WC.Perf.Call("draw " .. (names[fn] or "?"), fn)
+			if WC.Perf and WC.Perf.Call then ok, err = WC.Perf.Call("draw " .. (K.names[fn] or "?"), fn)
 			else ok, err = pcall(fn) end
 			if not ok then problem(fn, err) end
 		end
 	end
-	if #urgent == 0 and #jobs == 0 then
-		lastSpent = debugprofilestop() - start
-		if #first == 0 then self:Hide() end
+	if #K.urgent == 0 and #K.jobs == 0 then
+		K.lastSpent = debugprofilestop() - start
+		if #K.first == 0 then self:Hide() end
 		return
 	end
 	if fight then
-		lastSpent = debugprofilestop() - start
+		K.lastSpent = debugprofilestop() - start
 		if tally then tally.combat = (tally.combat or 0) + 1 end
 		return
 	end
 	local stop = start + slice
-	local hi, hlast = serve(urgent, stop, target)
-	local lo, llast = serve(jobs, stop, target)
-	lastSpent = debugprofilestop() - start
+	local hi, hlast = serve(K.urgent, stop, target)
+	local lo, llast = serve(K.jobs, stop, target)
+	K.lastSpent = debugprofilestop() - start
 	served, last = hi or lo, llast or hlast or last
 	if tally then
-		local key = served and "ran" or (last and names[last]) or "frame setup"
+		local key = served and "ran" or (last and K.names[last]) or "frame setup"
 		tally[key] = (tally[key] or 0) + 1
 	end
 end)
 function WC.First(fn)
-	if firstSet[fn] then return end
-	names[fn] = names[fn] or debugstack(2, 1, 0):match("^[^%c]+") or "unknown draw"
-	firstSet[fn] = true
-	first[#first + 1] = fn
-	runner:Show()
+	if K.firstSet[fn] then return end
+	K.names[fn] = K.names[fn] or debugstack(2, 1, 0):match("^[^%c]+") or "unknown draw"
+	K.firstSet[fn] = true
+	K.first[#K.first + 1] = fn
+	K.runner:Show()
 end
 function WC.Rush(on)
-	rushUntil = on and (debugprofilestop() + RUSH_MS) or nil
+	K.rushUntil = on and (debugprofilestop() + RUSH_MS) or nil
 end
 -- A job is in the queue it was last asked for: one the player has come to wait on (direction) moves to
 -- the first use of the slice, and back when asked without (the Compendium's while its page shown waits),
 -- moved as the next frame begins (never inside a queue's turn)
 function WC.Background(job, frameCounts, direction)
-	local q = direction and urgent or jobs
-	if frameCounts then watched, counts = job, frameCounts end
-	if queued[job] then
-		local to = queued[job] ~= q and q or nil
-		if to and not moves[job] then moves[#moves + 1] = job end
-		moves[job] = to
+	local q = direction and K.urgent or K.jobs
+	if frameCounts then K.watched, K.counts = job, frameCounts end
+	if K.queued[job] then
+		local to = K.queued[job] ~= q and q or nil
+		if to and not K.moves[job] then K.moves[#K.moves + 1] = job end
+		K.moves[job] = to
 		return
 	end
-	queued[job] = q
-	names[job] = names[job] or debugstack(2, 1, 0):match("^[^%c]+") or "unknown job"
+	K.queued[job] = q
+	K.names[job] = K.names[job] or debugstack(2, 1, 0):match("^[^%c]+") or "unknown job"
 	q[#q + 1] = job
-	runner:Show()
+	K.runner:Show()
 end
 
 -- A sort done a slice at a time (the Counter's catalogue's orders, the Compendium's Market lists:

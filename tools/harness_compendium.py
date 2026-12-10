@@ -317,7 +317,7 @@ C_AddOns = {
 	LoadAddOn = function() return false, "MISSING" end,
 }
 MOUSE = false
-WC = {
+WC = { 
 	Saved = function(_, global) _G[global] = _G[global] or {} end,
 	Mouse = function() return MOUSE end, ChatLink = function() return false end, Pointed = function() return nil end,
 	Has = function() return false end, Use = function() return {} end,

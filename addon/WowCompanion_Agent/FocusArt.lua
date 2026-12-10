@@ -29,7 +29,9 @@ local M, OUT = MARGIN / UNIT, INSET / UNIT -- 18 and 12 units
 -- above it; its foot is the top edge's, M - OUT under the rim
 local TAB_W, TAB_H, TAB_LEFT, TAB_UP = 96, 48, 8, 12
 
-local tabGlow -- the chosen tab's glow, once the window is dressed
+-- what outlives this file's second run (WC.Kept): the hooks, the event frame, K.tabGlow (the chosen
+-- tab's glow, once the window is dressed) and K.saved (Blizzard's art while ours is up: atlas, r, g, b, a)
+local K = WC.Kept("Agent/FocusArt")
 
 local function texture(holder, stem)
 	local t = holder:CreateTexture(nil, "BACKGROUND", nil, 1)
@@ -42,7 +44,7 @@ end
 local function glow(frame, plaque)
 	local holder = frame.FrameGlow
 	if not holder then return end
-	if not tabGlow then
+	if not K.tabGlow then
 		if holder.GlowTexture then holder.GlowTexture:SetAlpha(0) end
 		local a, b = MARGIN / TEX, (TEX - MARGIN) / TEX
 		local cols = { { 0, a }, { a, b }, { b, 1 } }
@@ -72,25 +74,24 @@ local function glow(frame, plaque)
 				end
 			end
 		end
-		tabGlow = texture(holder, "Focus-Tab")
-		tabGlow:SetSize(TAB_W, TAB_H)
+		K.tabGlow = texture(holder, "Focus-Tab")
+		K.tabGlow:SetSize(TAB_W, TAB_H)
 		-- the top edge: a run from each top corner to the tab's glow
 		local left, right = piece(1, 2), piece(1, 2)
 		left:SetPoint("TOPLEFT", frame, "TOPLEFT", M - OUT, OUT)
-		left:SetPoint("BOTTOMRIGHT", tabGlow, "BOTTOMLEFT")
+		left:SetPoint("BOTTOMRIGHT", K.tabGlow, "BOTTOMLEFT")
 		right:SetPoint("TOPRIGHT", frame, "TOPRIGHT", OUT - M, OUT)
-		right:SetPoint("BOTTOMLEFT", tabGlow, "BOTTOMRIGHT")
+		right:SetPoint("BOTTOMLEFT", K.tabGlow, "BOTTOMRIGHT")
 	end
-	tabGlow:ClearAllPoints()
-	tabGlow:SetPoint("TOPLEFT", plaque, "TOPLEFT", -TAB_LEFT, TAB_UP)
+	K.tabGlow:ClearAllPoints()
+	K.tabGlow:SetPoint("TOPLEFT", plaque, "TOPLEFT", -TAB_LEFT, TAB_UP)
 	-- as wide as the plaque the tab has now (the tabs share the window's width, Window.lua)
-	tabGlow:SetWidth((plaque:GetWidth() or (TAB_W - 2 * TAB_LEFT)) + 2 * TAB_LEFT)
+	K.tabGlow:SetWidth((plaque:GetWidth() or (TAB_W - 2 * TAB_LEFT)) + 2 * TAB_LEFT)
 end
 
 -- the pointer
 local POINTER = ART:format("Focus-Pointer")
 local SIZE = 24 / 0.8 -- 24 units on screen; the cursor texture is drawn at 0.8
-local saved -- Blizzard's art while ours is up: atlas, r, g, b, a
 
 local function ours(button)
 	local window = _G.WowCompanionLog
@@ -111,38 +112,40 @@ local function sync()
 	local tex, nav = cursor()
 	if not tex then return end
 	if ours(nav.currentButton) then
-		if not saved then
+		if not K.saved then
 			local r, g, b, a = tex:GetVertexColor()
-			saved = { tex:GetAtlas(), r, g, b, a }
+			K.saved = { tex:GetAtlas(), r, g, b, a }
 		end
 		tex:SetTexture(POINTER)
 		tex:SetTexCoord(0, 1, 0, 1)
 		tex:SetSize(SIZE, SIZE)
 		tex:SetVertexColor(1, 1, 1, WC.Window.PointerIdle() and 0 or 1)
-	elseif saved then
-		local s = saved
-		saved = nil
+	elseif K.saved then
+		local s = K.saved
+		K.saved = nil
 		if s[1] then tex:SetAtlas(s[1], true) end
 		tex:SetVertexColor(s[2] or 1, s[3] or 1, s[4] or 1, s[5] or 1)
 	end
 end
 
-local hooked = false
 local function hook()
 	local nav = _G.SmartNavigation
-	if hooked or not nav then return end
-	hooked = true
+	if not nav then return end
 	for _, name in ipairs({ "SelectButton", "ClearActiveFrames", "UpdateCursorColor",
 		"SetOverrideIconAtlas", "ClearOverrideIconAtlas" }) do
 		if type(nav[name]) == "function" then
-			hooksecurefunc(nav, name, function() WC.Safely("focus art", sync) end)
+			WC.KeptSecureHook(K, name, nav, name, function() WC.Safely("focus art", sync) end)
 		end
 	end
 end
 
-local events = CreateFrame("Frame")
-events:RegisterEvent("PLAYER_LOGIN")
-events:SetScript("OnEvent", function() WC.Safely("focus art hook", hook) end)
+if not K.events then
+	K.events = CreateFrame("Frame")
+	K.events:RegisterEvent("PLAYER_LOGIN")
+end
+K.events:SetScript("OnEvent", function() WC.Safely("focus art hook", hook) end)
+-- run again after the login: the hooks take this run's functions
+if IsLoggedIn() then WC.Safely("focus art hook", hook) end
 
 WC.FocusArt = {
 	-- Window.lua dresses the window's glow with it, and moves it with the chosen tab

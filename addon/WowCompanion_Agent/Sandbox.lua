@@ -1,3 +1,4 @@
+-- dev-load: never (the sandbox: agent code's one environment and its refusals, two of them would run apart)
 -- WowCompanion_Agent: agent code (the `lua` and `module` steps) and the blocked-action
 -- notices. Its CreateFrame makes plain widget types only (secure templates on them allowed:
 -- modules made at login build secure handler frames): Blizzard's own frame types, its
@@ -522,19 +523,9 @@ local function enqueue(job)
 	pump()
 end
 
--- What keeps agent code from running now: a fight (it was refused, and a module
--- stayed old until a reload, 2026-11-18), or a restriction of the game's, which
--- outlasts the fight: values come back secret (five reads failed so out of combat
--- lockdown, 2026-11-22). Chat's restricts only addon messages.
-local function held()
-	if InCombatLockdown() then return "the player is in a fight" end
-	local active, types = C_RestrictedActions and C_RestrictedActions.IsAddOnRestrictionActive, Enum.AddOnRestrictionType
-	if active and types then
-		for name, value in pairs(types) do
-			if name ~= "Chat" and active(value) then return "the game's " .. name .. " restriction is on" end
-		end
-	end
-end
+-- What keeps agent code from running now (WC.Held): a fight (it was refused, and a module
+-- stayed old until a reload, 2026-11-18), or a restriction of the game's.
+local function held() return WC.Held() end
 local function whenFree(fn, until_)
 	WC.AfterCombat(fn, until_ or held)
 end

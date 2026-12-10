@@ -118,6 +118,7 @@ The PC side:
 - `src/crash.rs`: crash.log; a request ended failed (a panic's too); a crash said in game at the next start
 - `src/logfile.rs`: companion.log mirroring the console; failures.log
 - `src/strip.rs`: the data strip read off the screen; the companion is its one reader
+- `src/dev_load.rs`: `dev-load`, a worktree's changed addon files run again in the game as the addons' own code, no reload (tools/preview.py's way in); never an agent's step
 - `src/cells.rs`: the data strip's cells: their layout, the corner a read takes, a capture read cell by cell
 - `src/duplication.rs`: the strip's corner read through DXGI Desktop Duplication, SDR or HDR undone
 - `src/composited.rs`: a 2x2 window of ours keeping the game composited while the screen is read
@@ -187,6 +188,12 @@ Some headers still lack facts CLAUDE.md held: `docs/parked-headers.md` keeps the
   imports another for more than a constant). `python -I tools/check_deps.py` holds all three
   (`--graph` prints them); what it still finds is listed once, `tools/deps_known.txt`, each with
   what removes it, so the list only shrinks.
+- **A file of ours runs a second time as it ran** (`wow-companion dev-load` runs a changed file
+  again in the running game): what it builds at load that outlives the run (a registry, a listening
+  frame, a hook, state a load event or another file filled) is kept in its published table or
+  `WC.Kept(name)` (Engine.lua's header), never made anew. `python -I tools/load_all.py --again`
+  holds it and writes `tools/dev_load_refused.txt`, the files dev-load refuses, each with why; the
+  list only shrinks.
 - **Every save file of ours stays loadable**: the game reads a save file back as one Lua 5.1
   chunk of at most 262,143 distinct constants and past it loads none of the file. `WC.Saved`'s
   guard (Engine.lua) counts each addon's save at logout, says so past half, asks the addon's

@@ -155,7 +155,7 @@ return S
 
 def fresh_world():
     lua = luagame.runtime()
-    lua.execute("WC = {}")
+    lua.execute("WC = { }")
     lua.execute(MODEL)
     return lua, lua.execute(FAKE)
 

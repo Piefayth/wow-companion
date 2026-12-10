@@ -78,7 +78,9 @@ def save_block():
     text = open(ENGINE, encoding="utf-8").read()
     start = text.index("\t-- An addon's own saved table")
     end = text.index("\nend\n", start)
-    return "do\n" + text[start:end] + "\nend\n"
+    # (the block's kept tables, as the top of Engine.lua's block makes them)
+    return ("do\nlocal E = {}\nlocal function kept(key) E[key] = E[key] or {} return E[key] end\n"
+            + text[start:end] + "\nend\n")
 
 
 def serialize(name, value):

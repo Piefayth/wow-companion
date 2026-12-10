@@ -20,14 +20,15 @@
 -- The line's box is the shared field box (Style.FieldBox: no art of its own, in place of the row's word;
 -- InputBoxTemplate's border sat inside the field over its hint, "[earch", 2026-12-05); an area's,
 -- Style.AreaBox.
-local typing -- { tool, key, change, done, tab, row, box } while a box is over a row
-local line = WC.Style.FieldBox("WowCompanionToolBox")
-local area = WC.Style.AreaBox("WowCompanionToolArea")
-line.Open, line.Shut = line.Show, line.Hide
+local K = WC.Kept("Typing") -- kept across this file's second run (Startup.lua's WC.Kept)
+-- { tool, key, change, done, tab, row, box } while a box is over a row
+K.line = K.line or WC.Style.FieldBox("WowCompanionToolBox")
+K.area = K.area or WC.Style.AreaBox("WowCompanionToolArea")
+K.line.Open, K.line.Shut = K.line.Show, K.line.Hide
 local function letGo()
-	local t = typing
+	local t = K.typing
 	if not (t and t.box:IsShown()) then return end
-	typing = nil
+	K.typing = nil
 	t.box:ClearFocus()
 	t.box:Shut()
 	if t.done then t.done() end
@@ -38,34 +39,34 @@ local function current(t)
 		and t.place == t.tool:Top() and t.subject == t.tool.formSubject
 		and (not t.cell or t.cell:IsVisible())
 end
-for _, box in ipairs({ line, area }) do
+for i, box in ipairs({ K.line, K.area }) do
 	box:SetScript("OnTextChanged", function(self)
-		if not (self:IsShown() and typing and typing.box == self) then return end
-		if not current(typing) then return letGo() end
-		typing.change((self:GetText() or ""):match("^%s*(.-)%s*$"))
-		typing.tool:Later()
+		if not (self:IsShown() and K.typing and K.typing.box == self) then return end
+		if not current(K.typing) then return letGo() end
+		K.typing.change((self:GetText() or ""):match("^%s*(.-)%s*$"))
+		K.typing.tool:Later()
 	end)
-	box:SetScript("OnEscapePressed", function(self) if typing and typing.box == self then letGo() end end)
-	box:HookScript("OnEditFocusLost", function(self) if typing and typing.box == self then letGo() end end)
+	box:SetScript("OnEscapePressed", function(self) if K.typing and K.typing.box == self then letGo() end end)
+	WC.KeptHook(K, "focusLost" .. i, box, "OnEditFocusLost", function(self) if K.typing and K.typing.box == self then letGo() end end)
 	-- the box lives while its row does
 	box:SetScript("OnUpdate", function(self)
-		if not (typing and typing.box == self) then return end
-		if not current(typing) then letGo() end
+		if not (K.typing and K.typing.box == self) then return end
+		if not current(K.typing) then letGo() end
 	end)
 	box:RegisterEvent("PLAYER_REGEN_DISABLED")
 	box:SetScript("OnEvent", function() letGo() end)
 end
 -- Enter lets the line go; in an area it is a new line. Tab moves on where the line says where to
-line:SetScript("OnEnterPressed", letGo)
-line:SetScript("OnTabPressed", function(self)
-	local t = typing
+K.line:SetScript("OnEnterPressed", letGo)
+K.line:SetScript("OnTabPressed", function(self)
+	local t = K.typing
 	if not (t and t.box == self and t.tab) then return end
 	local tab = t.tab
 	letGo()
 	tab(IsShiftKeyDown() and -1 or 1)
 end)
 if SimpleControllerKeyboard and SimpleControllerKeyboard.OnClosed then
-	SimpleControllerKeyboard.OnClosed(function(served) if typing and served == typing.box then letGo() end end)
+	SimpleControllerKeyboard.OnClosed(function(served) if K.typing and served == K.typing.box then letGo() end end)
 end
 function WC.CanType() return not InCombatLockdown() and (WC.Mouse() or SimpleControllerKeyboard ~= nil) end
 function WC.ToolType(tool, key, text, change, cell, done, most, tab)
@@ -73,13 +74,13 @@ function WC.ToolType(tool, key, text, change, cell, done, most, tab)
 	local row = tool:FieldRow(key)
 	if not row then return end
 	local over = cell and cell(row)
-	if typing then
-		local same = typing.tool == tool and typing.place == tool:Top() and typing.key == key and typing.cell == over and current(typing)
+	if K.typing then
+		local same = K.typing.tool == tool and K.typing.place == tool:Top() and K.typing.key == key and K.typing.cell == over and current(K.typing)
 		letGo()
 		if same then return end
 	end
-	local box = row.isArea and area or line
-	typing = { tool = tool, place = tool:Top(), subject = tool.formSubject, key = key, change = change, done = done, tab = tab, row = row, box = box, cell = over }
+	local box = row.isArea and K.area or K.line
+	K.typing = { tool = tool, place = tool:Top(), subject = tool.formSubject, key = key, change = change, done = done, tab = tab, row = row, box = box, cell = over }
 	-- at the page's own scale, over it
 	local page = tool.page.scroll
 	local holder = box.scroll or box

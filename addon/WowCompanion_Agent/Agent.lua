@@ -11,8 +11,10 @@ WC.Saved("WowCompanion_Agent", "WowCompanionAgentDB")
 -- how much conversation to keep; it rides in SavedVariables, so not unbounded
 local LOG_KEEP = 300
 
-local logWindow
-local pendingTicker
+-- What the session holds here is kept across this file's second run (WC.Kept: wow-companion dev-load):
+-- the window (built once, at login), the conversation in view, the board's ticker, the recent
+-- replies, the event frame. The functions are the new code's.
+local K = WC.Kept("Agent")
 local say = WC.Link.say
 -- the conversation of the message being handled (WowCompanion_Link), so what its
 -- steps report lands in that conversation, not whichever one is in view
@@ -32,14 +34,14 @@ end
 
 local function buildLog(...) return WC.Window.buildLog(...) end
 local function logFrame()
-	if not logWindow then
-		logWindow = buildLog()
+	if not K.logWindow then
+		K.logWindow = buildLog()
 		-- opening the window shows the conversation in view: its news is seen
-		logWindow:HookScript("OnShow", function()
+		K.logWindow:HookScript("OnShow", function()
 			WC.Companion.seen(WowCompanion_ViewSlot())
 		end)
 	end
-	return logWindow
+	return K.logWindow
 end
 
 local toastBoard = WC.Perf.Wrap("Agent board", function(...) return WC.Board.toastBoard(...) end)
@@ -72,7 +74,8 @@ local pendingTimed = WC.Perf.Wrap("Agent pending", function() renderPending() en
 local talking = _G["WCTalkingWatch"] or CreateFrame("Frame", "WCTalkingWatch")
 talking:Hide()
 -- the last reply or error per conversation, shown in its row for a while
-local recent, RECENT_FOR = {}, 30
+K.recent = K.recent or {}
+local recent, RECENT_FOR = K.recent, 30
 -- opts (optional): state = the word shown instead of replied ("problem" is
 -- drawn red), keep = no expiry. No text clears the row.
 function WowCompanion_Recent(slot, text, opts)
@@ -136,7 +139,7 @@ renderPending = function()
 	-- window closed, or another tab up (a tab switch redraws it)
 	if not frame.boardFollowsTabs and frame.SelectTab then
 		frame.boardFollowsTabs = true
-		hooksecurefunc(frame, "SelectTab", function() renderPending() end)
+		hooksecurefunc(frame, "SelectTab", function() K.renderPending() end)
 	end
 	local chatInView = WC.PanelShown(frame) and (frame.currentTab or 1) == 1
 	if #lines > 0 then
@@ -149,19 +152,21 @@ renderPending = function()
 		else
 			toastBoard(nil)
 		end
-		if not pendingTicker then pendingTicker = C_Timer.NewTicker(0.4, pendingTimed) end
+		if not K.pendingTicker then K.pendingTicker = C_Timer.NewTicker(0.4, pendingTimed) end
 	else
-		if pendingTicker then pendingTicker:Cancel() pendingTicker = nil end
+		if K.pendingTicker then K.pendingTicker:Cancel() K.pendingTicker = nil end
 		toastBoard(nil)
 	end
 end
+
+K.renderPending = renderPending
 
 -- Kept in SavedVariables, so it is written on /reload or logout like everything else.
 -- Conversations: the talk button alone is the main one
 -- (""), and with a trigger held each of L1, L2, R1, R2 is its own. Every line
 -- remembers which it belongs to; the window shows one at a time, picked with the
 -- buttons above the transcript, and a slot with news it has not shown glows.
-local viewSlot = ""
+K.viewSlot = K.viewSlot or ""
 -- which conversations have news not yet looked at, kept in SavedVariables so a
 -- reload does not forget a reply waiting in another conversation. Read through this, since WowCompanionAgentDB exists only once loaded.
 local function unreadSet()
@@ -197,9 +202,9 @@ local function engineLabel(slot)
 	local e = engineOf(slot)
 	return e:sub(1, 1):upper() .. e:sub(2)
 end
-local quotas, quotaAt = {}, 0
+K.quotas, K.quotaAt = K.quotas or {}, K.quotaAt or 0
 local function paintConversations()
-	local frame = logWindow
+	local frame = K.logWindow
 	if not (frame and frame.convButtons) then return end
 	for key, button in pairs(frame.convButtons) do
 		-- each conversation shows its own progress in its chord's place: the
@@ -222,15 +227,15 @@ local function paintConversations()
 			word = WC.Style.GOOD .. "new|r"
 		end
 		button.Paint(slotLabel(key), word)
-		if button.selected then button.selected:SetShown(key == viewSlot) end
+		if button.selected then button.selected:SetShown(key == K.viewSlot) end
 	end
-	local engine = engineOf(viewSlot)
-	local quota = quotas[viewSlot]
-	if quota and (quota.engine ~= engine or time() - quotaAt > 300) then quota = nil end
+	local engine = engineOf(K.viewSlot)
+	local quota = K.quotas[K.viewSlot]
+	if quota and (quota.engine ~= engine or time() - K.quotaAt > 300) then quota = nil end
 	local context = quota and quota.context
 	local tokens, window = quota and quota.tokens, quota and quota.window
 	if engine == "claude" then
-		local c = contextSet()[viewSlot]
+		local c = contextSet()[K.viewSlot]
 		if c and c.window and c.tokens then
 			tokens, window = c.tokens, c.window
 			context = math.max(0, 100 - math.floor(tokens / window * 100 + 0.5))
@@ -246,7 +251,7 @@ paintHook = WC.Perf.Wrap("Agent paint tabs", paintConversations)
 
 -- `quiet`: not news (a notice about the player's own clip), so it lights nothing
 local function remember(who, text, continued, slot, job, quiet)
-	slot = slot or replySlot() or viewSlot
+	slot = slot or replySlot() or K.viewSlot
 	WowCompanionAgentDB.log = WowCompanionAgentDB.log or {}
 	local entries = WowCompanionAgentDB.log
 	entries[#entries + 1] = { at = time(), who = who, text = text, continued = continued or nil,
@@ -291,13 +296,13 @@ local function remember(who, text, continued, slot, job, quiet)
 	while #entries > LOG_KEEP * 8 do
 		table.remove(entries, 1)
 	end
-	if slot == viewSlot then
+	if slot == K.viewSlot then
 		showLine(who, text, continued, entries[#entries].at, job)
 	end
 	-- news nobody has seen yet: a reply in another conversation, or in this one
 	-- while the window is closed; the minimap button shows it (Status.lua)
 	if not continued and not quiet and (who == "claude" or who == "error")
-		and (slot ~= viewSlot or not (logWindow and WC.PanelShown(logWindow))) then
+		and (slot ~= K.viewSlot or not (K.logWindow and WC.PanelShown(K.logWindow))) then
 		setUnread(slot, true)
 		paintConversations()
 	end
@@ -308,20 +313,20 @@ replayLog = WC.Perf.Wrap("Agent replay", function()
 	local messages = logFrame().messages
 	messages:Hold(true)
 	for _, entry in ipairs(WowCompanionAgentDB.log or {}) do
-		if (entry.slot or "") == viewSlot then
+		if (entry.slot or "") == K.viewSlot then
 			showLine(entry.who or "claude", entry.text or "", entry.continued, entry.at, entry.job)
 		end
 	end
 	messages:Hold(false)
 end)
 
-function WowCompanion_ViewSlot() return viewSlot end
+function WowCompanion_ViewSlot() return K.viewSlot end
 
 function WowCompanion_SetConversation(slot)
-	viewSlot = slot or ""
+	K.viewSlot = slot or ""
 	local frame = logFrame()
-	frame.selectAsk(viewSlot)
-	setUnread(viewSlot, false)
+	frame.selectAsk(K.viewSlot)
+	setUnread(K.viewSlot, false)
 	-- the button follows the view: each conversation shows its own offer
 	WC.Offer.Show()
 	if renderPending then renderPending() end
@@ -352,7 +357,7 @@ function handlers.log(inbox)
 	local quiet = who == "error" and was ~= "running"
 	-- a reply arrives as one message but reads as many lines, and AddMessage takes
 	-- one line at a time; blank lines are kept because they carry the paragraphs
-	local messages = logWindow and logWindow.messages
+	local messages = K.logWindow and K.logWindow.messages
 	if messages and messages.Batch then messages:Batch(true) end
 	for line in (text .. "\n"):gmatch("([^\n]*)\n") do
 		remember(who, line, lines > 0, islot, lines == 0 and who == "you" and inbox.job or nil, quiet)
@@ -367,7 +372,7 @@ function handlers.log(inbox)
 	-- window toggle cannot reach it until it is closed and opened again
 	-- never opens the window: a reply's first line shows as a toast, errors in
 	-- red, and step results only go in the log
-	if not (logWindow and WC.PanelShown(logWindow)) then
+	if not (K.logWindow and WC.PanelShown(K.logWindow)) then
 		local first = text:match("^%s*([^\n]+)") or ""
 		first = first:gsub("%*%*", ""):gsub("`", "")
 		if #first > 110 then first = first:sub(1, 107) .. "..." end
@@ -385,10 +390,10 @@ end
 -- Closed as every window of ours is (WC.HidePanel: in a fight only minus and
 -- circle close it, WindowKeys.lua), never by HideUIPanel from our code (docs/history.md)
 function WowCompanion_HideWindow()
-	if logWindow then WC.HidePanel(logWindow) end
+	if K.logWindow then WC.HidePanel(K.logWindow) end
 end
 local function windowOpen()
-	return logWindow and WC.PanelShown(logWindow)
+	return K.logWindow and WC.PanelShown(K.logWindow)
 end
 local function toggleWindow()
 	local frame = logFrame()
@@ -413,7 +418,7 @@ function handlers.context(inbox)
 	local slot = inbox.slot or ""
 	local was = contextSet()[slot] or {}
 	if inbox.fresh then
-		if quotas[slot] then quotas[slot].context = nil end
+		if K.quotas[slot] then K.quotas[slot].context = nil end
 		WC.Companion.clear(slot)
 		contextSet()[slot] = was.window and { tokens = 0, window = was.window } or nil
 	elseif inbox.compacting then
@@ -428,8 +433,8 @@ function handlers.context(inbox)
 end
 
 function handlers.usage(inbox)
-	quotas, quotaAt = {}, time()
-	for _, row in ipairs(inbox.rows or {}) do quotas[row.slot] = row end
+	K.quotas, K.quotaAt = {}, time()
+	for _, row in ipairs(inbox.rows or {}) do K.quotas[row.slot] = row end
 	paintConversations()
 	return "usage"
 end
@@ -447,7 +452,8 @@ end
 
 local function loadModules(...) return WC.Sandbox.loadModules(...) end
 
-local frame = CreateFrame("Frame")
+local frame = K.events or CreateFrame("Frame")
+K.events = frame
 frame:RegisterEvent("PLAYER_LOGIN")
 -- fires on /reload as well as logout, just before SavedVariables is written: the
 -- one moment worth exporting at, since nothing reaches disk any other time
@@ -564,18 +570,18 @@ slash("log", function() toggleWindow() end)
 -- One conversation's lines out of the window (the agent remembers it all);
 -- the others' stay
 local function clearConversation(slot)
-	slot = slot or viewSlot
+	slot = slot or K.viewSlot
 	local key = slot ~= "" and slot or nil
 	local kept = {}
 	for _, e in ipairs(WowCompanionAgentDB.log or {}) do
 		if e.slot ~= key then kept[#kept + 1] = e end
 	end
 	WowCompanionAgentDB.log = kept
-	if slot == viewSlot and logWindow then logWindow.messages:Clear() end
+	if slot == K.viewSlot and K.logWindow then K.logWindow.messages:Clear() end
 end
 slash("clear", function()
-	clearConversation(viewSlot)
-	say(WC.Conversations.Label(viewSlot) .. "'s chat cleared")
+	clearConversation(K.viewSlot)
+	say(WC.Conversations.Label(K.viewSlot) .. "'s chat cleared")
 end)
 
 
@@ -587,7 +593,7 @@ WC.Companion = {
 	window = logFrame,              -- the Companion window, built on first use
 	modules = effectiveModules,     -- every agent module, name -> code
 	-- the window if it has been built, else nil (never builds it)
-	built = function() return logWindow end,
+	built = function() return K.logWindow end,
 	-- the conversation the message now being handled belongs to
 	replySlot = replySlot,
 	-- the conversation's news has been seen

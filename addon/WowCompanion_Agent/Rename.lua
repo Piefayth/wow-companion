@@ -7,17 +7,22 @@
 -- the default. The box is UIParent's, made at load and anchored to the protected
 -- window: the keyboard writes into no box inside a protected frame.
 
-local box = CreateFrame("EditBox", "WowCompanionRenameBox", UIParent, "InputBoxTemplate")
+-- (the box, the conversation being renamed (K.editing) and the hooks kept across this file's second
+-- run: WC.Kept)
+local K = WC.Kept("Agent/Rename")
+if not K.box then
+	K.box = CreateFrame("EditBox", "WowCompanionRenameBox", UIParent, "InputBoxTemplate")
+	K.box:Hide()
+end
+local box = K.box
 box:SetSize(150, 22)
 box:SetAutoFocus(false)
 box:SetMaxLetters(WC.Conversations.MAX_NAME)
-box:Hide()
-local editing -- the conversation being renamed
 
 local function finish(keep)
-	local slot = editing
+	local slot = K.editing
 	if slot == nil then return end
-	editing = nil
+	K.editing = nil
 	local name = strtrim(box:GetText())
 	box:ClearFocus()
 	box:Hide()
@@ -25,7 +30,7 @@ local function finish(keep)
 end
 box:SetScript("OnEnterPressed", function() finish(true) end)
 box:SetScript("OnEscapePressed", function() finish(false) end)
-box:HookScript("OnEditFocusLost", function() finish(false) end)
+WC.KeptHook(K, "focusLost", box, "OnEditFocusLost", function() finish(false) end)
 box:RegisterEvent("PLAYER_REGEN_DISABLED")
 box:SetScript("OnEvent", function() finish(false) end)
 
@@ -42,11 +47,8 @@ function WC.Companion.Rename(slot)
 	if not tab then return end
 	finish(false)
 	-- the window closing lets it go
-	if not window.renameFollows then
-		window.renameFollows = true
-		window:HookScript("OnHide", function() finish(false) end)
-	end
-	editing = slot
+	WC.KeptHook(K, "windowHidden", window, "OnHide", function() finish(false) end)
+	K.editing = slot
 	box:SetScale(window:GetEffectiveScale() / UIParent:GetEffectiveScale())
 	box:SetFrameStrata(window:GetFrameStrata())
 	box:SetFrameLevel(window:GetFrameLevel() + 40)
@@ -59,7 +61,7 @@ function WC.Companion.Rename(slot)
 	-- after the menu has let the pad go
 	if not WC.Mouse() then
 		C_Timer.After(0, function()
-			if editing == slot then SimpleControllerKeyboard.Edit(box, function() finish(true) end) end
+			if K.editing == slot then SimpleControllerKeyboard.Edit(box, function() finish(true) end) end
 		end)
 	end
 end

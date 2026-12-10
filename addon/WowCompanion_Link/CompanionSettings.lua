@@ -52,13 +52,14 @@ local function settings() return WC.Link.Settings() end
 local function refresh() if WC.SettingsPage.Refresh then WC.SettingsPage.Refresh() end end
 
 -- what each row asked for and has not seen yet, and the companion's last word
-local pending, errors = {}, {}
+local K = WC.Kept("Link/CompanionSettings") -- kept across this file's second run (Startup.lua's WC.Kept)
+K.pending, K.errors = K.pending or {}, K.errors or {}
 
 -- ── buttons ────────────────────────────────────────────────────────────────
-local bindKey, waiting -- the row binding now; true once the companion collects
+-- K.bindKey, K.waiting: the row binding now; true once the companion collects
 -- the chord being pressed: every button down since the first, in order, and how
 -- many are still held
-local pressed, holding, isDown = {}, 0, {}
+K.pressed, K.holding, K.isDown = K.pressed or {}, K.holding or 0, K.isDown or {}
 local capture = _G["WCBindCapture"] or CreateFrame("Frame", "WCBindCapture", UIParent)
 capture:SetAllPoints(UIParent)
 capture:SetFrameStrata("FULLSCREEN_DIALOG")
@@ -69,12 +70,12 @@ local function stopCapture()
 	capture:EnableKeyboard(false)
 	capture:EnableMouse(false)
 	capture:SetScript("OnUpdate", nil)
-	pressed, holding, isDown = {}, 0, {}
+	K.pressed, K.holding, K.isDown = {}, 0, {}
 end
 local function cancelBind()
-	if not bindKey then return end
-	command(("bind %s cancel"):format(bindKey))
-	bindKey, waiting = nil, nil
+	if not K.bindKey then return end
+	command(("bind %s cancel"):format(K.bindKey))
+	K.bindKey, K.waiting = nil, nil
 	stopCapture()
 	refresh()
 end
@@ -88,17 +89,17 @@ local function takenBy(name)
 end
 local function startBind(key)
 	if InCombatLockdown() then
-		errors[key] = "Set buttons out of combat."
+		K.errors[key] = "Set buttons out of combat."
 		refresh()
 		return
 	end
-	if bindKey then cancelBind() end
-	bindKey, waiting, errors[key] = key, nil, nil
+	if K.bindKey then cancelBind() end
+	K.bindKey, K.waiting, K.errors[key] = key, nil, nil
 	command(("bind %s start"):format(key), function()
-		if bindKey ~= key or waiting then return end
-		bindKey = nil
+		if K.bindKey ~= key or K.waiting then return end
+		K.bindKey = nil
 		stopCapture()
-		errors[key] = UNREAD
+		K.errors[key] = UNREAD
 		refresh()
 	end)
 	-- the companion collects for 30 s; the row gives up with it
@@ -112,43 +113,43 @@ end
 -- a press refused here: the row says why and waits for another, the companion
 -- collecting afresh too, so both sides see the same next press
 local function retry(why)
-	local key = bindKey
+	local key = K.bindKey
 	startBind(key)
-	errors[key] = why
+	K.errors[key] = why
 	refresh()
 end
 local function finish()
-	local key, names = bindKey, table.concat(pressed, "+")
+	local key, names = K.bindKey, table.concat(K.pressed, "+")
 	local binding = key == "talk" and WC.Link.Binding(names)
 	local taken = binding and takenBy(binding)
 	if taken then
 		return retry(("%s is %s in Key Bindings. Unbind it there, or press another."):format(WowCompanion_Glyph(binding), taken))
 	end
 	command(("bind %s %s"):format(key, names), function()
-		if pending[key] ~= names then return end
-		pending[key], errors[key] = nil, UNREAD
+		if K.pending[key] ~= names then return end
+		K.pending[key], K.errors[key] = nil, UNREAD
 		refresh()
 	end)
-	pending[key], errors[key] = names, nil
-	bindKey, waiting = nil, nil
+	K.pending[key], K.errors[key] = names, nil
+	K.bindKey, K.waiting = nil, nil
 	stopCapture()
 	refresh()
 end
 local function down(name)
-	if not (bindKey and waiting) or isDown[name] then return end
+	if not (K.bindKey and K.waiting) or K.isDown[name] then return end
 	if LET_GO[name] then return cancelBind() end
 	if REFUSED[name] then return retry(("%s is the game's own; press another."):format(name)) end
-	isDown[name] = true
-	pressed[#pressed + 1] = name
-	holding = holding + 1
+	K.isDown[name] = true
+	K.pressed[#K.pressed + 1] = name
+	K.holding = K.holding + 1
 	-- the talk button is one button, after any modifiers held for it
-	if bindKey == "talk" and not MODIFIER[name] then finish() end
+	if K.bindKey == "talk" and not MODIFIER[name] then finish() end
 end
 local function up(name)
-	if not (bindKey and waiting) or not isDown[name] then return end
-	isDown[name] = nil
-	holding = holding - 1
-	if holding == 0 then finish() end
+	if not (K.bindKey and K.waiting) or not K.isDown[name] then return end
+	K.isDown[name] = nil
+	K.holding = K.holding - 1
+	if K.holding == 0 then finish() end
 end
 capture:SetScript("OnGamePadButtonDown", function(_, name) down(name) end)
 capture:SetScript("OnGamePadButtonUp", function(_, name) up(name) end)
@@ -159,13 +160,13 @@ capture:SetScript("OnMouseUp", function(_, button) up(mouseName(button)) end)
 
 local function buttonText(key)
 	return function()
-		if bindKey == key then
-			if not waiting then return "Waiting..." end
+		if K.bindKey == key then
+			if not K.waiting then return "Waiting..." end
 			return key == "talk" and "Press a button, or a key and its modifiers" or "Hold the buttons, then let go"
 		end
 		local now = settings()
 		if not now then return "Not reported" end
-		if pending[key] and now[key] ~= pending[key] then return "Applying..." end
+		if K.pending[key] and now[key] ~= K.pending[key] then return "Applying..." end
 		if not now[key] then return "Not set" end
 		-- a chord: each button's glyph, joined
 		local glyphs = {}
@@ -178,7 +179,7 @@ local function note(key, what)
 	return function()
 		local text = type(what) == "function" and what() or what
 		local now = settings()
-		if errors[key] then return errors[key] end
+		if K.errors[key] then return K.errors[key] end
 		if not now then return text .. " The companion has not reported its settings yet." end
 		return text
 	end
@@ -201,10 +202,10 @@ local BUTTON_ROWS = {
 for i, def in ipairs(BUTTON_ROWS) do
 	local key, label, what = def[1], def[2], def[3]
 	WC.SettingsPage.Add({
-		kind = "key", section = SECTION, order = 100 + i, label = label, off = WC.Link.Unheard,
+		kind = "key", section = SECTION, order = 100 + i, key = key, label = label, off = WC.Link.Unheard,
 		text = note(key, what),
 		button = buttonText(key),
-		onClick = function() if bindKey == key then cancelBind() else startBind(key) end end,
+		onClick = function() if K.bindKey == key then cancelBind() else startBind(key) end end,
 	})
 end
 
@@ -212,7 +213,7 @@ end
 local function current(key)
 	local now = settings()
 	if not now then return nil end
-	if pending[key] and now[key] ~= pending[key] then return pending[key] end
+	if K.pending[key] and now[key] ~= K.pending[key] then return K.pending[key] end
 	return now[key]
 end
 local function valueRow(key, order, label, what, options)
@@ -220,9 +221,9 @@ local function valueRow(key, order, label, what, options)
 		kind = "dropdown", section = SECTION, order = order, label = label, off = WC.Link.Unheard,
 		text = function()
 			local now = settings()
-			if errors[key] then return errors[key] end
+			if K.errors[key] then return K.errors[key] end
 			if not now then return what .. " The companion has not reported its settings yet." end
-			if pending[key] and now[key] ~= pending[key] then return what .. " Applying: the companion restarts with it." end
+			if K.pending[key] and now[key] ~= K.pending[key] then return what .. " Applying: the companion restarts with it." end
 			return what
 		end,
 		options = options,
@@ -231,10 +232,10 @@ local function valueRow(key, order, label, what, options)
 			-- against what was last asked for, not what runs: the companion may not
 			-- have restarted onto the last choice yet, and going back must still ask
 			if not settings() or value == current(key) then return end
-			pending[key], errors[key] = value, nil
+			K.pending[key], K.errors[key] = value, nil
 			command(("set %s %s"):format(key, value), function()
-				if pending[key] ~= value then return end
-				pending[key], errors[key] = nil, UNREAD
+				if K.pending[key] ~= value then return end
+				K.pending[key], K.errors[key] = nil, UNREAD
 				refresh()
 			end)
 			refresh()
@@ -273,15 +274,15 @@ bus:On("COMPANION_HEARD", function(heard)
 end)
 bus:On("COMPANION_STATUS", function(inbox)
 	local now = type(inbox.settings) == "table" and inbox.settings or {}
-	for key, value in pairs(pending) do
-		if now[key] == value then pending[key] = nil end
+	for key, value in pairs(K.pending) do
+		if now[key] == value then K.pending[key] = nil end
 	end
 	-- collecting: the press can be taken now
-	if bindKey and inbox.binding == bindKey then
+	if K.bindKey and inbox.binding == K.bindKey then
 		if InCombatLockdown() then
 			cancelBind()
 		else
-			waiting = true
+			K.waiting = true
 			capture:EnableGamePadButton(true)
 			capture:EnableKeyboard(true)
 			capture:SetPropagateKeyboardInput(false)
@@ -291,8 +292,8 @@ bus:On("COMPANION_STATUS", function(inbox)
 	for _, field in ipairs({ "bind", "set" }) do
 		local answer = inbox[field]
 		if type(answer) == "table" and answer.key then
-			errors[answer.key] = tostring(answer.error or "The companion refused it.")
-			pending[answer.key] = nil
+			K.errors[answer.key] = tostring(answer.error or "The companion refused it.")
+			K.pending[answer.key] = nil
 		end
 	end
 	refresh()

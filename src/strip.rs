@@ -16,8 +16,8 @@
 //! with a fresh id (`WCREQ <id>`, a newline, then the text), filed by that id for
 //! the one waiter registered for it (`Waiter`; a read nobody waits for is dropped):
 //! an ask from another process (`serve_asks`: an
-//! agent's `strip --chat` or `strip --look <item> ...`, a developer's `strip --send <lua>`, put
-//! through this companion's channel), or an agent's detached reader (`strip --watch`).
+//! agent's `strip --chat` or `strip --look <item> ...`, a developer's `strip --send <lua>` or
+//! `dev-load`, put through this companion's channel), or an agent's detached reader (`strip --watch`).
 
 use std::{fs, io, path::{Path, PathBuf}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
 use crate::{cells::{CELL, FULL_HEIGHT, MAGIC_A, MAGIC_B, Shot}, channel};
@@ -278,14 +278,16 @@ fn asks_dir() -> io::Result<PathBuf> {
 }
 
 /// What an ask puts through the channel: Lua that draws a strip (`strip --send`,
-/// `--chat`), or items for Market's own reads of the auction house (`strip --look`:
+/// `--chat`), items for Market's own reads of the auction house (`strip --look`:
 /// its `look` message, so the house's query is sent by the addon's file, never by
 /// agent code, whose queries the house left unanswered, holding its throttle until
-/// the game was quit, 2026-12-05).
+/// the game was quit, 2026-12-05), or addon files run again as the addons' own
+/// code (`dev-load`: each its path under AddOns and its text).
 #[derive(Debug, PartialEq)]
 pub(crate) enum Ask {
     Lua(String),
     Look(Vec<u32>),
+    DevLoad(Vec<(String, String)>),
 }
 
 impl Ask {
@@ -298,6 +300,7 @@ impl Ask {
                 let items: Vec<String> = items.iter().map(u32::to_string).collect();
                 format!("{seconds}\nlook\n{slot}\n{}", items.join(" "))
             }
+            Ask::DevLoad(files) => format!("{seconds}\ndev_load\n{slot}\n{}", serde_json::json!(files)),
         }
     }
 
@@ -315,13 +318,15 @@ impl Ask {
                     .map(|item| item.parse().map_err(|_| format!("a look at {item:?}, not an item ID")))
                     .collect::<Result<_, _>>()?,
             ),
+            "dev_load" => Ask::DevLoad(serde_json::from_str(body).map_err(|err| format!("a dev_load without its files: {err}"))?),
             other => return Err(format!("an ask of no known kind: {other}")),
         };
         Ok((seconds, slot.trim().to_string(), ask))
     }
 
-    /// The message for the game, its strip to open with read `id`.
-    fn message(&self, slot: &str, id: &str) -> crate::message::Msg {
+    /// The message for the game, its strip to open with read `id`, watched for
+    /// `seconds` from now.
+    fn message(&self, slot: &str, id: &str, seconds: f64) -> crate::message::Msg {
         match self {
             Ask::Lua(lua) => {
                 let mut msg = crate::message::Msg::new("lua");
@@ -333,6 +338,10 @@ impl Ask {
             Ask::Look(items) => crate::message::Msg::new("look")
                 .ints("items", items.iter().map(|&item| i128::from(item)).collect())
                 .text("key", id),
+            Ask::DevLoad(files) => {
+                let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|at| at.as_secs()).unwrap_or_default();
+                crate::message::dev_load(files, id, now + seconds.ceil() as u64)
+            }
         }
     }
 }
@@ -423,10 +432,11 @@ fn serve_one(addons: &Path, slot: &str, what: &Ask, seconds: f64) -> Result<Vec<
     // a fresh id per read; the serving thread takes one ask at a time
     let id = SystemTime::now().duration_since(UNIX_EPOCH).map(|at| at.as_nanos()).unwrap_or_default().to_string();
     let waiter = reads_dir().and_then(|dir| Waiter::register(&dir, &id)).map_err(|err| err.to_string())?;
-    let msg = what.message(slot, &id);
+    let msg = what.message(slot, &id, seconds);
     channel::send(addons, &msg);
     waiter.wait(seconds).map_err(|why| match msg.kind() {
         Some("look") => format!("no answer in {seconds:.0} s ({why}): WowCompanion_Market answers it, with WowCompanion_Link loaded"),
+        Some("dev_load") => format!("no answer in {seconds:.0} s ({why}): WowCompanion_Link answers it from a load that has it (a reload since its install); past that moment the game runs none of it"),
         _ => format!("no strip in {seconds:.0} s ({why}): the code must call WowCompanion_Strip.Send by that name (a Lua error, or a fight it waits out, is said at once)"),
     })
 }
@@ -652,15 +662,21 @@ mod tests {
     /// code's house queries held the house's throttle, 2026-12-05).
     #[test]
     fn an_ask_crosses_as_a_file_and_a_look_reaches_the_game_as_items() {
-        for (ask, slot) in [(Ask::Lua("a\nb".into()), "l2"), (Ask::Look(vec![2672, 13760]), ""), (Ask::Look(vec![]), "main")] {
+        let files = vec![("WowCompanion/Style.lua".to_string(), "local S = {}\r\nS.A = \"x\"\n".to_string())];
+        for (ask, slot) in [(Ask::Lua("a\nb".into()), "l2"), (Ask::Look(vec![2672, 13760]), ""), (Ask::Look(vec![]), "main"), (Ask::DevLoad(files.clone()), "")] {
             let file = ask.file(12.5, slot);
             assert_eq!(Ask::parse(&file), Ok((12.5, slot.to_string(), ask)));
         }
         assert!(Ask::parse("10\nlook\n\n2672 bat").is_err(), "a word that is no item is refused");
-        let look = Ask::Look(vec![2672, 13760]).message("l2", "42").lua();
+        let look = Ask::Look(vec![2672, 13760]).message("l2", "42", 10.0).lua();
         assert_eq!(look, "{ kind = \"look\", items = { 2672, 13760 }, key = \"42\" }");
-        let lua = Ask::Lua("x()".into()).message("l2", "42").lua();
+        let lua = Ask::Lua("x()".into()).message("l2", "42", 10.0).lua();
         assert!(lua.contains("kind = \"lua\", slot = \"l2\", code = ") && lua.contains("WCREQ 42"), "{lua}");
+        // a dev_load is due when its watch ends: the game runs none of it after
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i128;
+        let load = Ask::DevLoad(files).message("", "42", 30.0);
+        assert_eq!(load.kind(), Some("dev_load"));
+        assert!((now + 30..=now + 31).contains(&load.int_of("due").unwrap()), "{}", load.lua());
     }
 
     #[test]

@@ -1,3 +1,4 @@
+-- dev-load: never (the heartbeat, the channel's bells, never changed in the live game: CLAUDE.md, The channel)
 -- Is the companion on the PC up? Shown the way addons show themselves: a button
 -- on the minimap's rim, and an entry in the minimap's addon drawer (the one a
 -- controller can reach). Either is the Companion button's tap (Core's Tap.lua): the

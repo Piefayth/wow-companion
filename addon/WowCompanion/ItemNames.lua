@@ -24,32 +24,34 @@ local secret = issecretvalue or function() return false end
 local ANSWER = 10
 -- item ID -> { at, items = { [item] = true } }: what of it was asked (its ID, a version's link) and is
 -- not readable yet, and when; item ID -> true: the game said it cannot send it, or left it unanswered
-local asked, failed = {}, {}
+-- (every ask and answer below kept across this file's second run: WC.Kept)
+local K = WC.Kept("ItemNames")
+K.asked, K.failed = K.asked or {}, K.failed or {}
 -- the asks in the order made ({ id, at }, due[head] to due[tail], the oldest first), when the game last
 -- answered one, and the answers this frame (id -> ok)
-local due, head, tail, heard, told = {}, 1, 0, 0, {}
-local clock = CreateFrame("Frame")
+K.due, K.head, K.tail, K.heard, K.told = K.due or {}, K.head or 1, K.tail or 0, K.heard or 0, K.told or {}
+K.clock = K.clock or CreateFrame("Frame")
 local function tick()
 	local now = GetTime()
-	while due[head] do
-		local d = due[head]
-		local of = asked[d.id]
-		local out = of and of.at == d.at and not failed[d.id]
-		if out and (now - d.at < ANSWER or now - heard < ANSWER) then break end
-		due[head], head = nil, head + 1
+	while K.due[K.head] do
+		local d = K.due[K.head]
+		local of = K.asked[d.id]
+		local out = of and of.at == d.at and not K.failed[d.id]
+		if out and (now - d.at < ANSWER or now - K.heard < ANSWER) then break end
+		K.due[K.head], K.head = nil, K.head + 1
 		if out then
-			failed[d.id] = true
-			if told[d.id] == nil then told[d.id] = false end
+			K.failed[d.id] = true
+			if K.told[d.id] == nil then K.told[d.id] = false end
 		end
 	end
-	if next(told) then
-		local ids = told
-		told = {}
+	if next(K.told) then
+		local ids = K.told
+		K.told = {}
 		WC.Send("ITEM_ARRIVED", ids)
 	end
-	if not due[head] then clock:SetScript("OnUpdate", nil) end
+	if not K.due[K.head] then K.clock:SetScript("OnUpdate", nil) end
 end
-local function wake() clock:SetScript("OnUpdate", tick) end
+local function wake() K.clock:SetScript("OnUpdate", tick) end
 
 local function idOf(item)
 	if type(item) == "number" then return item end
@@ -62,13 +64,13 @@ end
 
 function WC.ItemAsk(item)
 	local id = idOf(item)
-	if not id or failed[id] then return false end
-	local of = asked[id]
+	if not id or K.failed[id] then return false end
+	local of = K.asked[id]
 	if not of then
 		of = { at = GetTime(), items = {} }
-		asked[id] = of
-		tail = tail + 1
-		due[tail] = { id = id, at = of.at }
+		K.asked[id] = of
+		K.tail = K.tail + 1
+		K.due[K.tail] = { id = id, at = of.at }
 		wake()
 		C_Item.RequestLoadItemDataByID(id)
 	end
@@ -94,16 +96,16 @@ function WC.ItemName(item) return (WC.Item(item)) or WC.ITEM_WAIT end
 
 -- the game's answer to an ask: what was asked of the item readable now (hidden counts: it came), or the
 -- game saying it cannot send it; what is not readable yet waits for its next answer
-local arrivals = CreateFrame("Frame")
-arrivals:RegisterEvent("ITEM_DATA_LOAD_RESULT")
-arrivals:RegisterEvent("GET_ITEM_INFO_RECEIVED")
-arrivals:SetScript("OnEvent", function(_, _, id, ok)
-	local of = asked[id]
+K.arrivals = K.arrivals or CreateFrame("Frame")
+K.arrivals:RegisterEvent("ITEM_DATA_LOAD_RESULT")
+K.arrivals:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+K.arrivals:SetScript("OnEvent", function(_, _, id, ok)
+	local of = K.asked[id]
 	if not of then return end
-	heard = GetTime()
+	K.heard = GetTime()
 	wake()
 	if not ok then
-		asked[id], failed[id], told[id] = nil, true, false
+		K.asked[id], K.failed[id], K.told[id] = nil, true, false
 		return
 	end
 	local came
@@ -111,6 +113,6 @@ arrivals:SetScript("OnEvent", function(_, _, id, ok)
 		local name = C_Item.GetItemInfo(item)
 		if secret(name) or name then of.items[item], came = nil, true end
 	end
-	if next(of.items) == nil then asked[id] = nil end
-	if came then failed[id], told[id] = nil, true end
+	if next(of.items) == nil then K.asked[id] = nil end
+	if came then K.failed[id], K.told[id] = nil, true end
 end)

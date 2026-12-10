@@ -122,11 +122,26 @@ def _decompress(s, method=0):
     return zlib.decompress(_raw(s), _WBITS[int(method or 0)])
 
 
+# Startup.lua's kept block (WC.Kept, WC.KeptHook: what a file keeps across its second run) in every
+# test's WC, the stand-ins' too: a WC a test makes without it is given it as it is made
+_STARTUP = open(os.path.join(ROOT, "addon", "WowCompanion", "Startup.lua"), encoding="utf-8").read()
+KEPT = r"""
+local function kept(WC)
+%s
+end
+setmetatable(_G, { __newindex = function(t, k, v)
+	if k == "WC" and type(v) == "table" and rawget(v, "Kept") == nil then kept(v) end
+	rawset(t, k, v)
+end })
+""" % re.search(r"(?s)-- kept >>>.*?\n(.*?)-- <<< kept", _STARTUP).group(1)
+
+
 def runtime(**kw):
     kw.setdefault("unpack_returned_tuples", True)
     kw.setdefault("encoding", "lua_bytes")
     lua = lua51.LuaRuntime(**kw)
     lua.execute(CLIENT)
+    lua.execute(KEPT)
     g = lua.globals()
     g.CPU_MS = cpu_ms
     # the client's encoding in C (C_EncodingUtil), done in Python's C where Python has it (ENCODING)

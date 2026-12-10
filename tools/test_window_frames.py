@@ -711,6 +711,17 @@ do
 	end
 	assert(grounds >= 2, ("%d page grounds found"):format(grounds))
 end
+-- a tab added again (its file run again: wow-companion dev-load) is the same tab with a new page,
+-- filled anew; the old page hidden for good
+do
+	local tabs, at = #win.Tabs, nil
+	for i, tab in ipairs(win.Tabs) do if tab.Text:GetText() == "Counter" then at = i end end
+	local old, filled = win.pages[at], nil
+	WC.Companion.AddTab("Counter", function(p) filled = p end)
+	assert(#win.Tabs == tabs, "a tab added again made another tab")
+	assert(filled and win.pages[at] == filled and filled ~= old, "a tab added again kept its old page")
+	assert(not old:IsShown(), "the tab's old page still shows")
+end
 
 """
 
@@ -745,7 +756,7 @@ def main():
         hl.execute(open(path, encoding="utf-8").read())
     hl.globals().WINDOW_SRC = open(os.path.join(AGENT, "Window.lua"), encoding="utf-8").read()
     hl.execute(HEAD_CHECK)
-    print(f"window frames: {made} made while drawing, none with a parent; header indicators verified across tabs")
+    print(f"window frames: {made} made while drawing, none with a parent; header indicators verified across tabs; a tab added again is one tab")
     return 0
 
 

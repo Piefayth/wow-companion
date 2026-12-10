@@ -102,7 +102,7 @@ CreateColor = function() return {} end
 GetBindingAction = function() return "" end
 BUS = {}
 TAPS = 0
-WC = {
+WC = { 
 	Module = function() return { On = function(_, ev, fn) BUS[ev] = BUS[ev] or {} table.insert(BUS[ev], fn) end } end,
 	Send = function() end, HasAtlas = function() return true end, Mouse = function() return true end,
 	MarkFocusable = function() end, MarkIgnored = function(f) f.ignored = true end, RereadCursor = function() end,

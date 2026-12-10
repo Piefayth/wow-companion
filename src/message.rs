@@ -1,7 +1,10 @@
 //! Every message to the game, as a value, written as Lua in exactly one place
 //! (`Msg::lua`). A conversation line is a `Line`: numbered in its conversation
 //! and kept by the ledger (src/ledger.rs) until a save shows the game holds it.
-//! Everything else (progress, steps, a stop's answer) is a `Msg` about now.
+//! Everything else (progress, steps, a stop's answer, a developer's `dev_load`) is a
+//! `Msg` about now. `dev_load` is never an agent's step (src/agent/spoken.rs names
+//! those): only `wow-companion dev-load` makes it, and the game's dispatch alone
+//! takes it, never a step or a follow-up (Link.lua).
 //!
 //! A message is built once and read by its fields, never edited as text or told
 //! apart by its prefix: a field added in front would break a reader elsewhere.
@@ -246,6 +249,28 @@ pub(crate) fn progress_job(msg: &Msg) -> Option<i128> {
     (msg.kind() == Some("progress") && !msg.has("started")).then(|| msg.int_of("job")).flatten()
 }
 
+/// What a newer message with the same key makes worthless to the game (the
+/// inbox keeps only the newest, src/inbox.rs): a progress line, its request's
+/// next one; a `dev_load`, the next `dev_load`, sent only once the last has run
+/// or is past its due (`wow-companion dev-load` waits for each answer, and asks
+/// are served one at a time: src/strip.rs).
+pub(crate) fn outdated_by(msg: &Msg) -> Option<String> {
+    match msg.kind() {
+        Some("dev_load") => Some("dev_load".into()),
+        _ => progress_job(msg).map(|job| format!("progress {job}")),
+    }
+}
+
+/// Addon files run again in the game as the addon's own code (`wow-companion
+/// dev-load`, src/dev_load.rs; Link.lua's dev_load): each its path under AddOns
+/// (`WowCompanion/Style.lua`) and its text, in the order the game loads them.
+/// The answer is a strip opening with read `key`; past `due` (unix seconds),
+/// when nobody waits for it any more, the game runs none of it.
+pub(crate) fn dev_load(files: &[(String, String)], key: &str, due: u64) -> Msg {
+    let files = files.iter().map(|(path, text)| Msg::table().text("path", path).text("text", text)).collect();
+    Msg::new("dev_load").list("files", files).text("key", key).int("due", due)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum State {
     /// Clips released, words still on their way from Whisper.
@@ -310,6 +335,20 @@ mod tests {
         );
         assert!(msg.has("started"));
         assert!(!Msg::new("progress").flag("started", false).has("started"));
+    }
+
+    #[test]
+    fn a_dev_load_carries_its_files_in_order_and_outdates_only_the_last_dev_load() {
+        let files = vec![("WowCompanion/Style.lua".to_string(), "local S = {}\nS.A = \"x\"".to_string()), ("WowCompanion_Bags/AuctionCounter.lua".into(), "-- b".into())];
+        let msg = dev_load(&files, "17", 1_800_000_000);
+        assert_eq!(
+            msg.lua(),
+            r#"{ kind = "dev_load", files = { { path = "WowCompanion/Style.lua", text = "local S = {}\nS.A = \"x\"" }, { path = "WowCompanion_Bags/AuctionCounter.lua", text = "-- b" } }, key = "17", due = 1800000000 }"#
+        );
+        assert_eq!(outdated_by(&msg).as_deref(), Some("dev_load"));
+        assert_eq!(outdated_by(&Msg::new("progress").int("job", 3)).as_deref(), Some("progress 3"));
+        assert_eq!(outdated_by(&Msg::new("progress").int("job", 3).flag("started", true)), None);
+        assert_eq!(outdated_by(&Msg::new("lua").text("code", "x")), None);
     }
 
     #[test]

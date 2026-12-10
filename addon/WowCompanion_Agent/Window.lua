@@ -9,17 +9,24 @@
 -- What this file needs from Agent.lua comes
 -- through its named functions (WC.Companion.<verb>); what Agent.lua calls here is WC.Window.
 
+-- What the window holds is kept across this file's second run (WC.Kept: the window is built once,
+-- by Agent.lua at login, and its tabs, openers and fade outlive the file run again): the functions
+-- below are the new code's, what they read is the window as built.
+local K = WC.Kept("Window")
+K.stacked = K.stacked or {}
+K.added = K.added or {} -- { name, fill } from other addons, in the order they came, until it is built
+K.openers = K.openers or {}
+
 -- The faded window (WindowKeys.lua fade) is one layer of stone: the stones stacked over the backing (WC.FadeStacked registers them), hidden while faded
-local stacked, flat = {}, false
 function WC.FadeStacked(tex)
-	stacked[#stacked + 1] = tex
-	tex:SetAlpha(flat and 0 or 1)
+	K.stacked[#K.stacked + 1] = tex
+	tex:SetAlpha(K.flat and 0 or 1)
 	return tex
 end
 function WC.WindowFlat(on)
-	if on == flat then return end
-	flat = on
-	for _, tex in ipairs(stacked) do tex:SetAlpha(on and 0 or 1) end
+	if on == (K.flat or false) then return end
+	K.flat = on
+	for _, tex in ipairs(K.stacked) do tex:SetAlpha(on and 0 or 1) end
 end
 
 local effectiveModules = WC.Companion.modules
@@ -31,12 +38,12 @@ local function newTranscript(...) return WC.Transcript.newTranscript(...) end
 -- (WC.Companion.AddTab), so a disabled addon has no tab, and Settings always last (the visual critique,
 -- 2026-12-04: the tools between the conversation and the settings).
 local TAB_NAMES = { "Chat", "Settings" }
-local added = {} -- { name, fill } from other addons, in the order they came
-local addTab -- set once the window is built
--- name: the tab's label; fill(page): called once with the page's frame
+-- name: the tab's label; fill(page): called once with the page's frame. A name added again (its
+-- file run again: wow-companion dev-load) is the same tab with a new page, filled anew; the old page
+-- is hidden for good (frames cannot be destroyed)
 function WC.Companion.AddTab(name, fill)
-	if addTab then return addTab(name, fill) end
-	added[#added + 1] = { name = name, fill = fill }
+	if K.addTab then return K.addTab(name, fill) end
+	K.added[#K.added + 1] = { name = name, fill = fill }
 end
 -- The window's tabs by name, and links between them (the window design, section 1: a tool's row
 -- naming a thing opens the thing's Compendium page with the tool beneath it). A tab that shows pages
@@ -47,23 +54,24 @@ end
 -- the addon is not loaded); WC.Companion.CanOpen(kind, arg).
 -- from = { key, tab, trail = { crumbs }, back = fn }: the place the link came from, back puts it again.
 -- WC.Companion.ShowTab(name) chooses a tab by its name (out of a fight: tabs change only then).
-local openers = {}
-function WC.Companion.Opens(kind, fn, can) openers[kind] = { fn = fn, can = can } end
+function WC.Companion.Opens(kind, fn, can) K.openers[kind] = { fn = fn, can = can } end
 function WC.Companion.CanOpen(kind, arg)
-	local o = openers[kind]
+	local o = K.openers[kind]
 	return o ~= nil and (o.can == nil or o.can(arg) == true)
 end
 function WC.Companion.Open(kind, arg, from)
-	if WC.Companion.CanOpen(kind, arg) then return openers[kind].fn(arg, from) end
+	if WC.Companion.CanOpen(kind, arg) then return K.openers[kind].fn(arg, from) end
 end
-local showTab -- set once the window is built
+-- (K.showTab and K.addTab: set once the window is built)
 function WC.Companion.ShowTab(name)
-	if showTab and not InCombatLockdown() then return showTab(name) end
+	if K.showTab and not InCombatLockdown() then return K.showTab(name) end
 end
 -- Status, the settings page's last section: what is running and the problems, as facts
 -- read fresh while the page is shown (SettingsPage.lua), a short colour-blind-safe word
--- for good or bad and grey detail (WC.Style.GOOD...)
-do
+-- for good or bad and grey detail (WC.Style.GOOD...). Added once a session: the settings page keeps
+-- its rows (a change to these shows after a reload).
+if not K.facts then
+	K.facts = true
 	local S = WC.Style
 	local order = 1000
 	local function fact(label, text, value)
@@ -240,7 +248,8 @@ local KEY_GAP = 3 -- L1's and R1's glyphs, outside the end tabs
 -- the names: washed bronze, brighter under the cursor, lit when chosen
 local NAME, NAME_HL, NAME_LIT = WC.Style.NAME, WC.Style.NAME_HL, WC.Style.NAME_LIT
 local function nameFont(name, colour)
-	local f = CreateFont(name)
+	-- (the font a run before this one made, its colour set again: every tab holds it)
+	local f = _G[name] or CreateFont(name)
 	-- the window's first navigation: the Body face
 	f:CopyFontObject(_G[WC.Style.FONT.row])
 	f:SetTextColor(unpack(colour))
@@ -828,17 +837,23 @@ local function buildTabs(frame, messages)
 	end
 	frame:HookScript("OnSizeChanged", function() layTabs() end)
 	for _, name in ipairs(TAB_NAMES) do makeTab(name) end
-	addTab = function(name, fill)
-		local i = makeTab(name)
-		if not i then return end
-		-- Settings stays last: the new name and page go before it, the buttons (alike, protected and
-		-- placed in order) stay, and every label is written again from names
-		local s = i - 1
-		pages[i] = pages[s]
-		names[i], names[s] = names[s], name
-		relabel()
-		if frame.currentTab == s then frame.currentTab = i end
-		i = s
+	K.addTab = function(name, fill)
+		local i
+		for at, n in ipairs(names) do if n == name then i = at end end
+		if i then
+			pages[i]:Hide()
+		else
+			i = makeTab(name)
+			if not i then return end
+			-- Settings stays last: the new name and page go before it, the buttons (alike, protected and
+			-- placed in order) stay, and every label is written again from names
+			local s = i - 1
+			pages[i] = pages[s]
+			names[i], names[s] = names[s], name
+			relabel()
+			if frame.currentTab == s then frame.currentTab = i end
+			i = s
+		end
 		pages[i] = page()
 		place(pages[i])
 		local ok, err = pcall(fill, pages[i])
@@ -847,8 +862,8 @@ local function buildTabs(frame, messages)
 		-- the new tab drawn as chosen or not
 		if frame.currentTab then frame.SelectTab(frame.currentTab) end
 	end
-	for _, t in ipairs(added) do addTab(t.name, t.fill) end
-	added = {}
+	for _, t in ipairs(K.added) do K.addTab(t.name, t.fill) end
+	K.added = {}
 
 	function frame.SelectTab(id)
 		id = ((id - 1) % #names) + 1
@@ -882,7 +897,7 @@ local function buildTabs(frame, messages)
 	end
 	frame.pages = pages
 	layTabs()
-	showTab = function(name)
+	K.showTab = function(name)
 		for i, n in ipairs(names) do
 			if n == name then
 				frame.SelectTab(i)

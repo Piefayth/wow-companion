@@ -67,7 +67,10 @@ do
 	if SimpleControllerRing then
 		local ring = _G["WCChatRing"] or CreateFrame("Frame", "WCChatRing", UIParent)
 		ring:Hide()
-		local look = SimpleControllerRing.Build(ring, { prompts = { { "PADRSTICKAXIS", "Aim, let go to keep it" } } })
+		-- (built once a session on the ring kept by its name: a second run of this file keeps it, WC.Kept)
+		local K = WC.Kept("Link/ChatWheel")
+		K.look = K.look or SimpleControllerRing.Build(ring, { prompts = { { "PADRSTICKAXIS", "Aim, let go to keep it" } } })
+		local look = K.look
 		local entries = {}
 		for i, s in ipairs(SLOTS) do
 			entries[i] = { slash = s[1], label = NAMES[s[1]], icon = "Interface\\Icons\\" .. s[2] }
@@ -142,7 +145,7 @@ do
 		end
 	end)
 
-	local boot = CreateFrame("Frame")
+	local boot = _G["WCChatBoot"] or CreateFrame("Frame", "WCChatBoot")
 	boot:RegisterEvent("PLAYER_LOGIN")
 	boot:SetScript("OnEvent", showTag)
 end

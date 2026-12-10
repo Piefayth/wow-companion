@@ -3,6 +3,12 @@
 -- StaticPopups use (DialogTemplates.xml), with plain art if it is missing.
 local Style = {}
 WC.Style = Style
+-- What the parts made so far hang on, kept across this file's second run (WC.Kept): the buttons
+-- the input mode lights, the charging presses and their driver, the head indicators and the bars
+-- drawing them, the measuring strings. The fonts are kept by their names (each run sets them
+-- again: every string holding one draws the new size and colour).
+local K = WC.Kept("Style")
+K.hovers, K.pressed, K.charging = K.hovers or {}, K.pressed or {}, K.charging or {}
 
 -- A controller button drawn as the game draws it for the pad in use: one set for every key, the
 -- textured prompt art Blizzard's own legends use for the active controller
@@ -490,7 +496,7 @@ end
 -- pressed in: a shade over the light, the button's pushed texture, which the
 -- game shows while the mouse button is down on it.
 local PRESSED = 0.35
-local hovers, pressed = {}, {}
+local hovers, pressed = K.hovers, K.pressed
 function Style.RowPressed(button, region, path)
 	button:SetPushedTexture(path or [[Interface\Buttons\WHITE8X8]])
 	local p = button:GetPushedTexture()
@@ -991,12 +997,12 @@ function Style.ItemTip(link)
 	if coins then lines[#lines + 1] = { left = "Vendors for", right = coins } end
 	return lines
 end
-local tipProbe
 local function tipHigh(face, said, wide)
-	if not tipProbe then
-		tipProbe = CreateFrame("Frame"):CreateFontString(nil, "OVERLAY", Style.FONT.row)
-		tipProbe:Hide()
+	if not K.tipProbe then
+		K.tipProbe = CreateFrame("Frame"):CreateFontString(nil, "OVERLAY", Style.FONT.row)
+		K.tipProbe:Hide()
 	end
+	local tipProbe = K.tipProbe
 	tipProbe:SetFontObject(face)
 	tipProbe:SetWordWrap(wide ~= nil)
 	tipProbe:SetWidth(wide or 0)
@@ -1413,7 +1419,7 @@ Style.FONT = { title = "WowCompanionFontTitle", row = "WowCompanionFontRow", cap
 do
 	local face = GameFontNormal and GameFontNormal.GetFont and GameFontNormal:GetFont() or [[Fonts\FRIZQT__.TTF]]
 	local function font(name, size, colour, flags)
-		local f = CreateFont(name)
+		local f = _G[name] or CreateFont(name)
 		if f.SetFont then f:SetFont(face, size, flags or "") end
 		if f.SetTextColor then f:SetTextColor(colour[1], colour[2], colour[3], colour[4] or 1) end
 		if f.SetShadowOffset then f:SetShadowOffset(1, -1) end
@@ -1535,8 +1541,9 @@ Style.RELEASE = "Release" -- what a hold held its time says where its key is sai
 function Style.Held(hold, now)
 	return now - hold.at >= hold.need and (hold.ready == nil or hold.ready() == true)
 end
-local charging = {}
-local chargeDriver = CreateFrame("Frame")
+local charging = K.charging
+local chargeDriver = K.chargeDriver or CreateFrame("Frame")
+K.chargeDriver = chargeDriver
 chargeDriver:Hide()
 chargeDriver:SetScript("OnUpdate", function(self)
 	local now, any = GetTime(), false
@@ -1711,8 +1718,11 @@ local stateSizes
 -- the columns' widths and the caption line's height, measured once
 function Style.StateRow.Sizes()
 	if stateSizes then return stateSizes end
-	local f = CreateFrame("Frame")
-	local row, cap = f:CreateFontString(nil, "OVERLAY", Style.FONT.row), f:CreateFontString(nil, "OVERLAY", Style.FONT.caption)
+	K.stateProbe = K.stateProbe or { CreateFrame("Frame") }
+	local probe = K.stateProbe
+	probe.row = probe.row or probe[1]:CreateFontString(nil, "OVERLAY", Style.FONT.row)
+	probe.cap = probe.cap or probe[1]:CreateFontString(nil, "OVERLAY", Style.FONT.caption)
+	local row, cap = probe.row, probe.cap
 	row:SetText("999/999")
 	cap:SetText("99,999 yd")
 	stateSizes = { count = math.ceil(row:GetStringWidth()) + 10, away = math.ceil(cap:GetStringWidth()) + 2,
@@ -2147,7 +2157,8 @@ end
 -- notification dot) at the icon's top right, lit or dim alike. Textures only: never a cursor stop,
 -- no hover, no click, and zero frames created while drawing.
 do
-	local registered, bars = {}, {}
+	K.registered, K.bars = K.registered or {}, K.bars or {}
+	local registered, bars = K.registered, K.bars
 	function Style.RedrawHeadIndicators()
 		for _, bar in ipairs(bars) do bar:Refresh() end
 	end
@@ -3233,7 +3244,7 @@ function Style.Control(piece)
 	return ART .. "Control-" .. piece .. "-" .. CONTROL_VERSION
 end
 local function controlFont(name, colour)
-	local f = CreateFont(name)
+	local f = _G[name] or CreateFont(name)
 	f:CopyFontObject(_G[Style.FONT.row])
 	f:SetTextColor(unpack(colour))
 	return f

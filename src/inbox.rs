@@ -53,9 +53,9 @@ struct Writes {
     session: String,
     /// Its number, which the game checks (`Session::number`).
     number: u64,
-    /// Write n is `writes[n - 1]`: each message as Lua, with the request it
-    /// says the progress of (`message::progress_job`).
-    writes: Vec<Vec<(Option<i128>, String)>>,
+    /// Write n is `writes[n - 1]`: each message as Lua, with what a newer
+    /// message outdates it by (`message::outdated_by`).
+    writes: Vec<Vec<(Option<String>, String)>>,
 }
 
 impl Writes {
@@ -74,15 +74,16 @@ impl Writes {
         }
     }
 
-    /// Add a batch as the next write, and return its number. A progress line
-    /// leaves every earlier write: the newer one says all it said.
+    /// Add a batch as the next write, and return its number. A message that
+    /// outdates earlier ones (a progress line its request's, a dev_load the
+    /// last dev_load: `message::outdated_by`) leaves every earlier write.
     fn add(&mut self, messages: &[Msg]) -> u32 {
-        for job in messages.iter().filter_map(message::progress_job) {
+        for key in messages.iter().filter_map(message::outdated_by) {
             for write in &mut self.writes {
-                write.retain(|(of, _)| *of != Some(job));
+                write.retain(|(of, _)| of.as_ref() != Some(&key));
             }
         }
-        self.writes.push(messages.iter().map(|msg| (message::progress_job(msg), msg.lua())).collect());
+        self.writes.push(messages.iter().map(|msg| (message::outdated_by(msg), msg.lua())).collect());
         self.writes.len() as u32
     }
 
@@ -115,7 +116,7 @@ impl Writes {
         json!({
             "session": self.session,
             "number": self.number,
-            "writes": self.writes.iter().map(|write| write.iter().map(|(job, lua)| json!([job.map(|job| job as i64), lua])).collect::<Vec<_>>()).collect::<Vec<_>>(),
+            "writes": self.writes.iter().map(|write| write.iter().map(|(key, lua)| json!([key, lua])).collect::<Vec<_>>()).collect::<Vec<_>>(),
         })
     }
 
@@ -124,7 +125,7 @@ impl Writes {
             .as_array()?
             .iter()
             .map(|write| {
-                write.as_array()?.iter().map(|message| Some((message[0].as_i64().map(i128::from), message[1].as_str()?.to_string()))).collect()
+                write.as_array()?.iter().map(|message| Some((message[0].as_str().map(str::to_string), message[1].as_str()?.to_string()))).collect()
             })
             .collect::<Option<Vec<_>>>()?;
         Some(Writes { session: value["session"].as_str()?.to_string(), number: value["number"].as_u64()?, writes })
@@ -294,6 +295,18 @@ mod tests {
         // a write left with nothing still says its number, so a gap is a loss
         writes.add(&[progress(1, "done")]);
         assert!(writes.lua(&[], &[]).contains("{ n = 3, messages = { } }"));
+    }
+
+    #[test]
+    fn a_dev_load_leaves_the_last_dev_load_alone_of_the_earlier_writes() {
+        let mut writes = Writes { session: "7|1".into(), number: 8, writes: Vec::new() };
+        let load = |text: &str| crate::message::dev_load(&[("WowCompanion/Style.lua".into(), text.into())], "1", 9);
+        writes.add(&[load("preview"), Msg::new("heard").int("job", 2)]);
+        writes.add(&[load("installed")]);
+        let lua = writes.lua(&[], &[]);
+        assert!(!lua.contains("preview") && lua.contains("installed") && lua.contains("heard"), "{lua}");
+        // kept as it was across a companion taking over
+        assert_eq!(Writes::from_json(&writes.to_json()), Some(writes));
     }
 
     #[test]

@@ -101,6 +101,11 @@ const COMMANDS: &[Command] = &[
     command("strip", "[--watch <s> <file> <id> | --chat | --look <item ID> ... | --send <lua>]", "the data strip: what it shows now, or an agent's reader", |a| {
         Some(strip::command(a))
     }),
+    command("dev-load", "<worktree> [--restore]", "a worktree's changed addon files run again in the game, no reload (--restore: the installed copies); never an agent's step", |a| match a {
+        [worktree] => Some(crate::dev_load::command(Path::new(worktree), false)),
+        [worktree, flag] if flag == "--restore" => Some(crate::dev_load::command(Path::new(worktree), true)),
+        _ => None,
+    }),
     command("restore-save", "[file]", "the newest good copy of the save file back, game closed", |a| match a {
         [] | [_] => Some(addons(None).and_then(|addons| backups::restore(&addons, a.first().map(Path::new)))),
         _ => None,
