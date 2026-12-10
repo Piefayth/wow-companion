@@ -291,6 +291,29 @@ def read_out(path):
     return out
 
 
+def run(tris, area, liq, kind, floor, x0, y0):
+    """rcbake on one ADT's inputs (inputs()' shape; a test's own scene too): read_out's answer."""
+    exe = compiler()
+    tmp = os.path.join(TARGET, "tmp")
+    os.makedirs(tmp, exist_ok=True)
+    stem = os.path.join(tmp, "%d_%x" % (os.getpid(), abs(hash((x0, y0, len(tris))))))
+    fin, fout = stem + ".in", stem + ".out"
+    write_in(fin, tris, area, liq, kind, floor, x0, y0)
+    try:
+        # Recast's own notes (a triangulation it skipped, regions it merged) are left out; ours are kept
+        done = subprocess.run([exe, fin, fout], stderr=subprocess.PIPE, text=True)
+        ours = [line for line in done.stderr.splitlines() if line.startswith("rcbake:")]
+        if done.returncode or ours:
+            sys.stderr.write("".join("%s (ADT at %.0f, %.0f)\n" % (line, x0, y0) for line in ours))
+        if done.returncode:
+            raise RuntimeError("rcbake failed (%d) on the ADT at %.0f, %.0f" % (done.returncode, x0, y0))
+        return read_out(fout)
+    finally:
+        for f in (fin, fout):
+            if os.path.exists(f):
+                os.remove(f)
+
+
 def path(map_id, tx, ty):
     return os.path.join(folder(map_id), "%d_%d.npz" % (tx, ty))
 
@@ -303,15 +326,7 @@ def bake(map_id, tx, ty, force=False):
     _, tiles = setup(map_id)
     if (tx, ty) not in tiles:
         return None
-    exe = compiler()
-    tmp = os.path.join(TARGET, "tmp")
-    os.makedirs(tmp, exist_ok=True)
-    fin, fout = os.path.join(tmp, "in_%d_%d_%d.bin" % (map_id, tx, ty)), os.path.join(tmp, "out_%d_%d_%d.bin" % (map_id, tx, ty))
-    write_in(fin, *inputs(map_id, tx, ty))
-    subprocess.run([exe, fin, fout], check=True)
-    subs = read_out(fout)
-    os.remove(fin)
-    os.remove(fout)
+    subs = run(*inputs(map_id, tx, ty))
     os.makedirs(os.path.dirname(out), exist_ok=True)
     flat = {}
     for s in subs:

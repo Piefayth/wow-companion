@@ -149,6 +149,9 @@ int main(int argc, char** argv) {
     // wall): erosion takes the body's radius less that half cell, in whole cells
     const int radiusV = (int)lroundf(p.radius / p.cs - 0.5f);
     const int dropV = (int)floorf(p.drop / p.ch);
+    // a fall goes on along ground steeper than SLOPE, at most DROP down: at most DROP / tan(SLOPE) out (a fall through
+    // the air goes less far: run speed over the time a DROP takes to fall)
+    const double fallCells = p.drop / tan(p.slope * 3.14159265358979323846 / 180) / p.cs;
     const float tileW = p.tileCells * p.cs;
     const int W = p.tileCells + 2 * p.border;
 
@@ -166,17 +169,21 @@ int main(int argc, char** argv) {
             bmin[2] = p.adtMinZ + iz * tileW - p.border * p.cs;
             bmax[0] = bmin[0] + W * p.cs;
             bmax[2] = bmin[2] + W * p.cs;
+            // the heightfield's heights: from the lowest walkable triangle to a body over the highest (what lies
+            // outside that decides nothing: no one stands under the lowest, and what is a body over the highest is
+            // no ceiling), since a span holds only RC_SPAN_MAX_HEIGHT voxels and an ADT's models reach 2,400 yd
             std::vector<int> pick;
             float ylo = 1e30f, yhi = -1e30f;
             for (int t = 0; t < nt; ++t) {
                 if (tb[t * 4 + 2] < bmin[0] || tb[t * 4 + 0] > bmax[0] || tb[t * 4 + 3] < bmin[2] || tb[t * 4 + 1] > bmax[2]) continue;
                 pick.push_back(t);
+                if (ta[t] == A_NONE) continue;
                 const float* v = &tv[(size_t)t * 9];
                 ylo = std::min({ylo, v[1], v[4], v[7]});
                 yhi = std::max({yhi, v[1], v[4], v[7]});
             }
             fwrite(&ix, 4, 1, o); fwrite(&iz, 4, 1, o);
-            if (pick.empty()) {
+            if (ylo > yhi) {
                 float b3[3] = {bmin[0] + p.border * p.cs, 0, bmin[2] + p.border * p.cs};
                 int hdr[3] = {0, 0, p.nvp}, none = 0;
                 fwrite(b3, 4, 3, o); fwrite(hdr, 4, 3, o); fwrite(&none, 4, 1, o);
@@ -184,12 +191,9 @@ int main(int argc, char** argv) {
             }
             bmin[1] = ylo - 2 * p.ch;
             bmax[1] = yhi + p.height + 2 * p.ch;
-            // a span's heights are 13 bits of voxels: a tile taller than that keeps its top
-            const float span = RC_SPAN_MAX_HEIGHT * p.ch - p.ch;
-            if (bmax[1] - bmin[1] > span) {
-                fprintf(stderr, "rcbake: tile %d,%d is %.0f yd tall, more than a span holds: its lowest %.0f yd left out\n",
-                        ix, iz, bmax[1] - bmin[1], bmax[1] - bmin[1] - span);
-                bmin[1] = bmax[1] - span;
+            if (bmax[1] - bmin[1] > (RC_SPAN_MAX_HEIGHT - 1) * p.ch) {
+                fprintf(stderr, "rcbake: its walkable ground is %.0f yd tall, more than a span holds\n", bmax[1] - bmin[1]);
+                return 8;
             }
 
             rcHeightfield* hf = rcAllocHeightfield();
@@ -328,6 +332,7 @@ int main(int argc, char** argv) {
                             double tmx = nx != 0 ? ((stx > 0 ? cx + 1 - px : px - cx) / fabs(nx)) : 1e300;
                             double tmz = nz != 0 ? ((stz > 0 ? cz + 1 - pz : pz - cz) / fabs(nz)) : 1e300;
                             const double tdx = nx != 0 ? 1 / fabs(nx) : 1e300, tdz = nz != 0 ? 1 / fabs(nz) : 1e300;
+                            double tin = 0, tfall = 0;  // where along the ray the cell, and the fall, began (cells)
                             while (cx >= 0 && cz >= 0 && cx < W && cz < W) {
                                 const rcSpan* fl = nullptr;
                                 const int lim = cur + (falling ? 1 : climbV);
@@ -341,21 +346,21 @@ int main(int argc, char** argv) {
                                 if (!falling && fz >= cur - climbV) {
                                     if (fl->area == RC_NULL_AREA) {
                                         if (fz > cur + 1) break;
-                                        falling = true; take = cur; cur = fz;
+                                        falling = true; take = cur; cur = fz; tfall = tin;
                                     } else {
                                         cur = fz;
                                         if (++walked > radiusV + WALK_OUT) break;  // not a ledge here
                                     }
                                 } else {
-                                    if (!falling) { falling = true; take = cur; }
-                                    if (take - fz > dropV || fz > cur + 1) break;
+                                    if (!falling) { falling = true; take = cur; tfall = tin; }
+                                    if (take - fz > dropV || fz > cur + 1 || (tin - tfall) > fallCells) break;
                                     if (fl->area != RC_NULL_AREA) {
                                         if (take - fz >= 1) { landed = true; lx = cx; lz = cz; ly = fz; }
                                         stop = true;
                                     } else cur = fz;
                                 }
                                 if (stop) break;
-                                if (tmx < tmz) { tmx += tdx; cx += stx; } else { tmz += tdz; cz += stz; }
+                                if (tmx < tmz) { tin = tmx; tmx += tdx; cx += stx; } else { tin = tmz; tmz += tdz; cz += stz; }
                             }
                             if (!landed) continue;
                             Link L{pi, j, k, slots, ang, take, lx, lz, ly, (float)(sx - p.border), (float)(sz - p.border)};

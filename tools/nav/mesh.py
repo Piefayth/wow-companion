@@ -1,0 +1,350 @@
+"""A map's walking mesh joined: its ADTs' Recast polygons (bake.py), the seams between ADTs, the drops resolved to
+the polygons they land on, the walk components and their reach. What pack.py packs and Walk.lua reads.
+
+    python -I tools/nav/mesh.py <map id>     joins the baked ADTs, prints the counts
+
+    join(map id) -> Mesh
+
+Frames. An ADT (tx, ty) is one Recast tile of 1024 cells of bake.CS a side; its vertices are Recast's (vx, vy, vz): vx
+cells along world y from the ADT's least y, vy voxels (bake.CH) over its base, vz cells along world x from its least x.
+So world y = y0 + vx * CS, x = x0 + vz * CS, z = base + vy * CH. The ADT further along world y is (tx - 1, ty), along
+world x (tx, ty - 1).
+
+Polygons (Recast's, convex, up to bake.NVP vertices, wound one way) are ground or water swum (area). Two polygons
+of one ADT are joined across an edge they share (the same two vertices). Across an ADT's border a seam joins them:
+the edges of both ADTs on the border line (both vertices on it: bake.py's rcbake cuts every such edge at the same
+columns on both sides), over the columns where they overlap, when they are one floor there: at an end where both
+have a vertex (one column, seen from both ADTs) their heights agree within a climb (two floors over a column are
+bake.HEIGHT apart, more than a climb); where they share no column, at both ends.
+
+Drops (rcbake's links) are one way, off a ground polygon's open edge: the takeoff at the middle of piece `slot` of
+`slots` along the edge; the landing the middle of a heightfield cell, on the polygon holding it whose height there
+(the polygon's own, from its vertices' heights by its fan of triangles from vertex 0) is nearest the cell's within a
+climb; where none holds it, the nearest polygon within bake.MAX_ERR cells (contour simplification moves a polygon's
+edge at most that from the ground's), at its nearest point. A landing must lie under its takeoff and on another
+polygon.
+
+Components: polygons joined by edges and seams. Reach, per component: WALK (2) a walk from a fixed place
+(places.seeds: the client's flight and transport nodes) gets there and back; DROP (1) only through drops; 0 not.
+"""
+import math
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bake  # noqa: E402  (imports guard)
+import numpy as np  # noqa: E402
+from scipy.sparse import coo_matrix  # noqa: E402
+from scipy.sparse.csgraph import connected_components  # noqa: E402
+
+import geometry  # noqa: E402
+import places  # noqa: E402
+
+CS, CH, NVP = bake.CS, bake.CH, bake.NVP
+CELLS = 1024
+CLIMB = math.floor(bake.STEP / CH)  # voxels: Recast keeps whole voxels
+WALK, DROP = 2, 1
+GRID = 32  # cells a side of a locate bucket: 32 x 32 buckets an ADT
+
+
+class Adt:
+    """One ADT's polygons: verts (n,3 int: vx, vy, vz), poly (m, NVP int, -1 past its count), count (m), area (m),
+    nei (m, NVP: the polygon across each edge in this ADT, -1 none), links (rcbake's rows), x0, y0, base."""
+
+    def __init__(self, tx, ty, sub):
+        self.tx, self.ty = tx, ty
+        cx, cy = geometry.corner(tx, ty)
+        self.x0, self.y0 = cx - geometry.TILE, cy - geometry.TILE
+        # heights in voxels: vertices over base (Walk.lua keeps it whole), rcbake's links over the heightfield's own
+        self.base = int(round(float(sub["bmin"][1]) / CH))
+        self.hf = float(sub["bmin"][1]) / CH
+        self.verts = sub["verts"].astype(np.int64)
+        P = sub["polys"].astype(np.int64)
+        self.poly = np.where(P[:, :NVP] == 0xFFFF, -1, P[:, :NVP])
+        self.count = (self.poly >= 0).sum(1)
+        nei = P[:, NVP:]
+        self.nei = np.where((nei == 0xFFFF) | (nei & 0x8000 > 0), -1, nei)
+        self.area = sub["areas"].astype(np.int64)
+        self.links = sub["links"].astype(np.int64)
+        self.m = len(self.poly)
+        if self.m:
+            v = self.verts[np.maximum(self.poly, 0)]
+            on = (self.poly >= 0)[:, :, None]
+            self.lo = np.where(on, v, 1 << 30).min(1)
+            self.hi = np.where(on, v, -(1 << 30)).max(1)
+            self._buckets()
+
+    def _buckets(self):
+        """The polygons whose box meets each locate bucket."""
+        b0 = np.clip(self.lo[:, [0, 2]] // GRID, 0, CELLS // GRID - 1)
+        b1 = np.clip(self.hi[:, [0, 2]] // GRID, 0, CELLS // GRID - 1)
+        rows = []
+        for i in range(self.m):
+            for bx in range(b0[i, 0], b1[i, 0] + 1):
+                for bz in range(b0[i, 1], b1[i, 1] + 1):
+                    rows.append((bx * (CELLS // GRID) + bz, i))
+        r = np.array(rows, np.int64)
+        r = r[np.lexsort((r[:, 1], r[:, 0]))]
+        self.bucket_poly = r[:, 1]
+        self.bucket_at = np.searchsorted(r[:, 0], np.arange((CELLS // GRID) ** 2 + 1))
+
+    def edge(self, i, j):
+        n = self.count[i]
+        return self.verts[self.poly[i, j]], self.verts[self.poly[i, (j + 1) % n]]
+
+    def holding(self, px, pz):
+        """Per point (cells, float): [(polygon, its height there in voxels)] of the polygons holding it."""
+        out = [[] for _ in range(len(px))]
+        if not self.m:
+            return out
+        bx = np.clip(np.floor(px / GRID).astype(np.int64), 0, CELLS // GRID - 1)
+        bz = np.clip(np.floor(pz / GRID).astype(np.int64), 0, CELLS // GRID - 1)
+        key = bx * (CELLS // GRID) + bz
+        for k in np.unique(key):
+            pts = np.flatnonzero(key == k)
+            cand = self.bucket_poly[self.bucket_at[k]:self.bucket_at[k + 1]]
+            if not len(cand):
+                continue
+            inside, h = self.contains(cand, px[pts], pz[pts])
+            for a, b in zip(*np.nonzero(inside)):
+                out[pts[a]].append((int(cand[b]), float(h[a, b])))
+        return out
+
+    def contains(self, cand, px, pz):
+        """(points x candidates) whether each candidate polygon holds each point (edges count as inside), and its
+        height there (voxels; by the fan of triangles from vertex 0)."""
+        P = self.poly[cand]
+        n = self.count[cand]
+        V = self.verts[np.maximum(P, 0)].astype(np.float64)  # (c, NVP, 3)
+        nxt = np.where(np.arange(NVP)[None, :] + 1 < n[:, None], np.arange(NVP)[None, :] + 1, 0)
+        W = np.take_along_axis(V, nxt[:, :, None], 1)
+        ex, ez = W[:, :, 0] - V[:, :, 0], W[:, :, 2] - V[:, :, 2]
+        dx = px[:, None, None] - V[None, :, :, 0]
+        dz = pz[:, None, None] - V[None, :, :, 2]
+        cr = ex[None] * dz - ez[None] * dx
+        valid = (np.arange(NVP)[None, :] < n[:, None])[None]
+        # Recast winds its polygons so every cross product of an edge and an inner point is <= 0 here
+        inside = np.all(np.where(valid, cr <= 0, True), 2)
+        h = np.full(inside.shape, np.nan)
+        for t in range(1, NVP - 1):
+            ok = t + 1 < n
+            a, b, c = V[:, 0], V[:, t], V[:, np.minimum(t + 1, NVP - 1)]
+            den = (b[:, 2] - c[:, 2]) * (a[:, 0] - c[:, 0]) + (c[:, 0] - b[:, 0]) * (a[:, 2] - c[:, 2])
+            den = np.where(den == 0, np.nan, den)
+            l1 = ((b[:, 2] - c[:, 2])[None] * (px[:, None] - c[:, 0][None]) + (c[:, 0] - b[:, 0])[None] * (pz[:, None] - c[:, 2][None])) / den[None]
+            l2 = ((c[:, 2] - a[:, 2])[None] * (px[:, None] - c[:, 0][None]) + (a[:, 0] - c[:, 0])[None] * (pz[:, None] - c[:, 2][None])) / den[None]
+            l3 = 1 - l1 - l2
+            inn = ok[None] & (l1 >= 0) & (l2 >= 0) & (l3 >= 0) & np.isnan(h)
+            h = np.where(inn, l1 * a[:, 1][None] + l2 * b[:, 1][None] + l3 * c[:, 1][None], h)
+        mean = np.where(np.arange(NVP)[None, :] < n[:, None], V[:, :, 1], 0).sum(1) / n
+        h = np.where(np.isnan(h), mean[None], h)
+        return inside, h
+
+    def nearest(self, px, pz, reach):
+        """The nearest point of any polygon within reach cells of point (px, pz): [(polygon, x, z, height)] sorted."""
+        out = []
+        b0 = np.clip(np.floor((np.array([px, pz]) - reach) / GRID).astype(int), 0, CELLS // GRID - 1)
+        b1 = np.clip(np.floor((np.array([px, pz]) + reach) / GRID).astype(int), 0, CELLS // GRID - 1)
+        cand = set()
+        for bx in range(b0[0], b1[0] + 1):
+            for bz in range(b0[1], b1[1] + 1):
+                k = bx * (CELLS // GRID) + bz
+                cand.update(self.bucket_poly[self.bucket_at[k]:self.bucket_at[k + 1]].tolist())
+        for i in sorted(cand):
+            best = None
+            for j in range(self.count[i]):
+                a, b = (v.astype(np.float64) for v in self.edge(i, j))
+                ex, ez = b[0] - a[0], b[2] - a[2]
+                L = ex * ex + ez * ez
+                t = 0.0 if L == 0 else min(1.0, max(0.0, ((px - a[0]) * ex + (pz - a[2]) * ez) / L))
+                d = math.hypot(a[0] + t * ex - px, a[2] + t * ez - pz)
+                if best is None or d < best[0]:
+                    best = (d, a[0] + t * ex, a[2] + t * ez, a[1] + t * (b[1] - a[1]))
+            if best[0] <= reach:
+                out.append((best[0], i) + best[1:])
+        out.sort()
+        return [r[1:] for r in out]
+
+
+def seam(A, B, ax):
+    """The seams between A and B, B the next ADT along ax (0: world y, vx; 1: world x, vz): [(A's polygon, its edge,
+    B's polygon, its edge, overlap's first column, last column)]."""
+    k, col = (0, 2) if ax == 0 else (2, 0)
+
+    def edges(D, line):
+        out = []
+        if not D.m:
+            return out
+        for i in np.flatnonzero((D.lo[:, k] <= line) & (D.hi[:, k] >= line)):
+            for j in range(D.count[i]):
+                if D.nei[i, j] >= 0:
+                    continue
+                a, b = D.edge(i, j)
+                if a[k] == line and b[k] == line and a[col] != b[col]:
+                    lo, hi = (a, b) if a[col] < b[col] else (b, a)
+                    out.append((int(i), j, int(lo[col]), int(lo[1]), int(hi[col]), int(hi[1])))
+        return out
+
+    ea, eb = edges(A, CELLS), edges(B, 0)
+    out = []
+    for i, j, a0, ah0, a1, ah1 in ea:
+        for q, r, b0, bh0, b1, bh1 in eb:
+            lo, hi = max(a0, b0), min(a1, b1)
+            if hi <= lo:
+                continue
+            # heights in world voxels: each ADT's base differs
+            za = lambda c: A.base + ah0 + (ah1 - ah0) * (c - a0) / (a1 - a0)
+            zb = lambda c: B.base + bh0 + (bh1 - bh0) * (c - b0) / (b1 - b0)
+            real = lambda c: c in (a0, a1) and c in (b0, b1)
+            agree = [abs(za(c) - zb(c)) <= CLIMB for c in (lo, hi)]
+            if (real(lo) and agree[0]) or (real(hi) and agree[1]) or (not real(lo) and not real(hi) and all(agree)):
+                out.append((i, j, q, r, lo, hi))
+    return out
+
+
+class Mesh:
+    """A map joined: adts {(tx, ty): Adt}, offset {(tx, ty): its first global polygon}, seams {((tx, ty), ax):
+    seam()'s rows}, drops (rows: takeoff ADT key index, polygon, edge, slot, slots, landing ADT key index, polygon,
+    landing x, z in the landing ADT's cells), comp (per global polygon), reach (per component)."""
+
+
+def join(map_id, log=print):
+    """The baked ADTs of map_id joined (bake.py's cache)."""
+    _, tiles = bake.setup(map_id)
+    subs = {}
+    for key in sorted(tiles):
+        p = bake.path(map_id, *key)
+        if not os.path.exists(p):
+            raise SystemExit("%d_%d is not baked: python -I tools/nav/bake.py %d" % (key + (map_id,)))
+        subs[key] = bake.load(p)[0]
+    return joined(subs, places.seeds(map_id), log)
+
+
+def joined(subs, seeds, log=print):
+    """ADTs ({(tx, ty): rcbake's tile}) joined, reach from seeds ([(x, y, z)])."""
+    M = Mesh()
+    M.adts = {key: Adt(key[0], key[1], sub) for key, sub in subs.items()}
+    keys = sorted(M.adts)
+    M.keys = keys
+    M.index = {k: i for i, k in enumerate(keys)}
+    M.offset = np.r_[0, np.cumsum([M.adts[k].m for k in keys])].astype(np.int64)
+    total = int(M.offset[-1])
+    log("%d ADTs, %d polygons" % (len(keys), total))
+    rows, cols = [np.zeros(0, np.int64)], [np.zeros(0, np.int64)]
+    for k in keys:
+        A = M.adts[k]
+        if not A.m:
+            continue
+        i, j = np.nonzero(A.nei >= 0)
+        rows.append(M.offset[M.index[k]] + i)
+        cols.append(M.offset[M.index[k]] + A.nei[i, j])
+    M.seams = {}
+    for k in keys:
+        A = M.adts[k]
+        for ax, nk in ((0, (k[0] - 1, k[1])), (1, (k[0], k[1] - 1))):
+            B = M.adts.get(nk)
+            if B is None or not A.m or not B.m:
+                continue
+            s = seam(A, B, ax)
+            M.seams[k, ax] = s
+            if s:
+                s = np.array(s, np.int64)
+                rows += [M.offset[M.index[k]] + s[:, 0], M.offset[M.index[nk]] + s[:, 2]]
+                cols += [M.offset[M.index[nk]] + s[:, 2], M.offset[M.index[k]] + s[:, 0]]
+    log("%d seams" % sum(len(s) for s in M.seams.values()))
+    r, c = np.concatenate(rows), np.concatenate(cols)
+    n, M.comp = connected_components(coo_matrix((np.ones(len(r)), (r, c)), shape=(total, total)), directed=False)
+    log("%d components" % n)
+    M.drops = landings(M, log)
+    d = M.drops.astype(np.int64)
+    fc = M.comp[M.offset[d[:, 0]] + d[:, 1]]
+    tc = M.comp[M.offset[d[:, 5]] + d[:, 6]]
+    M.comp_drops = np.unique(np.stack([fc, tc], 1)[fc != tc], axis=0).reshape(-1, 2)
+    M.reach = reach(M, n, seeds)
+    log("reach: %d components walked to, %d dropped to" % ((M.reach == WALK).sum(), (M.reach == DROP).sum()))
+    return M
+
+
+def landings(M, log):
+    """Every drop resolved: rows (takeoff ADT index, polygon, edge, slot, slots, landing ADT index, polygon, x, z):
+    the landing's x, z in its ADT's cells (float)."""
+    reach = bake.MAX_ERR
+    out = []
+    lost = 0
+    for k in M.keys:
+        A = M.adts[k]
+        L = A.links
+        if not len(L) or not A.m:
+            continue
+        # landing cell middles in this ADT's cells (the heightfield's border taken off), world height in voxels
+        lx = L[:, 6] - bake.BORDER + 0.5
+        lz = L[:, 7] - bake.BORDER + 0.5
+        ly = A.hf + L[:, 8]
+        take = A.hf + L[:, 5]
+        # which ADT holds the landing
+        sx, sz = np.floor(lx / CELLS).astype(np.int64), np.floor(lz / CELLS).astype(np.int64)
+        for gx, gz in set(zip(sx.tolist(), sz.tolist())):
+            nk = (k[0] - gx, k[1] - gz)
+            B = M.adts.get(nk)
+            pick = np.flatnonzero((sx == gx) & (sz == gz))
+            if B is None or not B.m:
+                lost += len(pick)
+                continue
+            px, pz = lx[pick] - gx * CELLS, lz[pick] - gz * CELLS
+            held = B.holding(px, pz)
+            for n_, i in enumerate(pick):
+                lvy = ly[i] - B.base
+                got = [(abs(h - lvy), q, px[n_], pz[n_], h) for q, h in held[n_] if abs(h - lvy) <= CLIMB]
+                if got:
+                    _, q, x, z, h = min(got)
+                else:
+                    near = [(q, x, z, h) for q, x, z, h in B.nearest(px[n_], pz[n_], reach) if abs(h - lvy) <= CLIMB]
+                    if not near:
+                        lost += 1
+                        continue
+                    q, x, z, h = near[0]
+                if (nk == k and q == L[i, 0]) or h + B.base >= take[i]:
+                    lost += 1
+                    continue
+                out.append((M.index[k], L[i, 0], L[i, 1], L[i, 2], L[i, 3], M.index[nk], q, x, z))
+    log("%d drops, %d without a landing" % (len(out), lost))
+    return np.array(out, np.float64).reshape(-1, 9)
+
+
+def locate(M, x, y, z=None):
+    """The global polygons standing at world point x, y: with z, the one whose height there is nearest within a
+    climb; without, every one holding it."""
+    tx, ty = int(32 - y // geometry.TILE) - 1, int(32 - x // geometry.TILE) - 1
+    A = M.adts.get((tx, ty))
+    if A is None or not A.m:
+        return []
+    px, pz = np.array([(y - A.y0) / CS]), np.array([(x - A.x0) / CS])
+    held = A.holding(px, pz)[0]
+    if z is not None:
+        vz = z / CH - A.base
+        held = sorted((abs(h - vz), q) for q, h in held if abs(h - vz) <= CLIMB)[:1]
+        return [int(M.offset[M.index[tx, ty]] + q) for _, q in held]
+    return [int(M.offset[M.index[tx, ty]] + q) for q, _ in held]
+
+
+def reach(M, n, points):
+    seeds = set()
+    for x, y, z in points:
+        seeds.update(int(M.comp[g]) for g in locate(M, x, y, z))
+    out = np.zeros(n, np.uint8)
+    adj = {}
+    for a, b in M.comp_drops.tolist():
+        adj.setdefault(a, []).append(b)
+    out[list(seeds)] = WALK
+    queue = list(seeds)
+    while queue:
+        c = queue.pop()
+        for b in adj.get(c, ()):
+            if not out[b]:
+                out[b] = DROP
+                queue.append(b)
+    return out
+
+
+if __name__ == "__main__":
+    join(int(sys.argv[1]))
