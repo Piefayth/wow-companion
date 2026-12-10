@@ -4,7 +4,7 @@ Walking here is the test's own (a job: WALK yd/s on a straight line, on one cont
 detour of its own, never shorter): the planner is held to the graph it is given, never to how long walking
 takes, which is the walking maps' (tools/test_walk.py).
   1. no walk: no way, though flights would join the two places
-  2. over walking and flights only, 200 random pairs of places on the two continents and random known
+  2. over walking, flights and lifts only, 200 random pairs of places on the two continents and random known
      nodes, each walk a detour (so a walk on from a place walked to is often the faster, which the planner
      never offers): the planner's seconds are Dijkstra's over the same graph with no walk from a place come
      to on foot, every leg ends later than the one before, the last at the goal, each flight's hops
@@ -81,6 +81,11 @@ def main():
     """ % WALK)
     run, place = lua.eval("run"), lua.eval("place")
     nodes = {int(n): (int(e.c), float(e.x), float(e.y)) for n, e in D.nodes.items()}
+    lift_links = []
+    if D.liftLinks:
+        for lid, lf in D.liftLinks.items():
+            stops = [(int(s.c), float(s.x), float(s.y)) for s in lf.stops.values()]
+            lift_links.append((int(lid), float(lf.seconds), stops))
 
     def legs_of(t):
         return [t[i] for i in range(1, len(t) + 1)] if t else None
@@ -111,16 +116,33 @@ def main():
         b = (c, rng.uniform(min(xs), max(xs)), rng.uniform(min(ys), max(ys)))
         pts = [a, b] + [nodes[n] for n in sorted(known)]
         names = [None, None] + sorted(known)
+        lift_edges = []
+        for lid, sec, stops in lift_links:
+            if all(s[0] == c for s in stops):
+                base = len(pts)
+                pts.extend(stops)
+                names.extend([None] * len(stops))
+                for u in range(len(stops)):
+                    for v in range(len(stops)):
+                        if u != v:
+                            lift_edges.append((base + u, base + v, sec))
         m = len(pts)
         walk = [[math.dist(p[1:], q[1:]) / WALK * detour(p, q) if p != q else 0.0 for q in pts] for p in pts]
         fly = [[None] * m for _ in range(m)]
         knowsT = lua.eval("function(set) return function(n) return set[n] == true end end")(lua.table_from({n: True for n in known}))
         for i in range(2, m):
+            if names[i] is None:
+                continue
             fl = T.FlightsFrom(names[i], knowsT)
             for j in range(2, m):
+                if names[j] is None:
+                    continue
                 f = fl[names[j]]
                 if f and f.seconds:
                     fly[i][j] = float(f.seconds)
+        for u, v, sec in lift_edges:
+            if fly[u][v] is None or sec < fly[u][v]:
+                fly[u][v] = sec
         # Dijkstra's over (place, come to on foot): a walk only from the start or a place flown to
         best = {(0, False): 0.0}
         heap = [(0.0, 0, False)]
