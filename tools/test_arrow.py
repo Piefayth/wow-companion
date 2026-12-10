@@ -37,7 +37,7 @@ Random players, facings and aims, the arrow's one frame after each:
      look; any other place, looked at again, the same place, not; out of sight of the way, planned again;
      Harvest's height, when its fix gives one, the start of the walk, nothing planned before it; over a
      drop, its landing aimed at from its top, and walked away from its top, a new search
-     (the real T.Walk, T.Sight and T.Furthest under the arrow: tools/test_walk.py); stepped back so that
+     (the real T.Walk, T.Locate and T.Steer under the arrow: tools/test_walk.py); stepped back so that
      no point of the leg under way is in sight: the leg before it, no new way; a look that throws is over
      and the next place looks again
   15. two contending jobs, UI draws and an unfinished optional pass: first usable display,
@@ -507,7 +507,7 @@ def walking_cost():
         end
         assert(a.way and a.way.x and #a.way.path >= 12)
         local leg11 = a.way.path[11]
-        local warm = {}; T.Foot(warm, 1, leg11.x, leg11.y, nil, {})
+        while not T.Load(1, leg11.x, leg11.y) do end
         collectgarbage()
         local mem0 = collectgarbage("count")
         p.north, p.west, p.speed = leg11.x, leg11.y, 7

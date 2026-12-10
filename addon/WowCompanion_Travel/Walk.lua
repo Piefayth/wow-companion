@@ -645,14 +645,13 @@ local function nearestOn(A, p, px, pz)
 	end
 	return bx, bz, sqrt(best)
 end
--- by a height (voxels) the candidate nearest it: the one whose height range widened by a climb holds it, or is
--- nearest by that interval, ties to the nearest height there
+-- by a height (voxels) the candidate standing there: of those whose height range widened by a climb holds it, the
+-- nearest height there; none when none holds it (the point is then off the mesh at that height)
 local function byHeight(out, m, h)
 	local best, bd, bh
 	for i = 0, m - 1 do
 		local p, ph, lo, hi = out[4 * i + 1], out[4 * i + 2], out[4 * i + 3] - CLIMB, out[4 * i + 4] + CLIMB
-		local dd = h < lo and lo - h or h > hi and h - hi or 0
-		if not best or dd < bd or (dd == bd and abs(ph - h) < bh) then best, bd, bh = p, dd, abs(ph - h) end
+		if h >= lo and h <= hi and (not best or abs(ph - h) < bh) then best, bh = p, abs(ph - h) end
 	end
 	return best
 end
@@ -670,11 +669,15 @@ local function standing(get, x, y, z, out, every)
 	local m = holding(A, px, pz, cand)
 	if m > 0 then
 		if z and not every then
-			out[1], out[2], out[3], out[4] = byHeight(cand, m, z / CH), key, x, y
-			return 1
+			local p = byHeight(cand, m, z / CH)
+			if p then
+				out[1], out[2], out[3], out[4] = p, key, x, y
+				return 1
+			end
+		else
+			for i = 0, m - 1 do out[4 * i + 1], out[4 * i + 2], out[4 * i + 3], out[4 * i + 4] = cand[4 * i + 1], key, x, y end
+			return m
 		end
-		for i = 0, m - 1 do out[4 * i + 1], out[4 * i + 2], out[4 * i + 3], out[4 * i + 4] = cand[4 * i + 1], key, x, y end
-		return m
 	end
 	-- off the mesh: the nearest point within OFF yards, of the polygons of the ADTs it reaches
 	local r, best, bd = OFF / CS, nil, nil

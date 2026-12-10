@@ -4,7 +4,7 @@
         joins the baked ADTs (mesh.py) and writes addon/WowCompanion_Walk<map>/ (the map's part: reach, drops
         between components, which part holds each ADT) and addon/WowCompanion_Walk<map>_<n>/ (the ADTs, about 2 MB
         a part), all load on demand, read by addon/WowCompanion_Travel/Walk.lua (a part when an ADT in it is first
-        asked), and prints what they weigh; --measure prints the weights of each field and writes nothing. Each
+        asked), and prints what they weigh; --measure prints what they would weigh and writes nothing. Each
         addon needs WowCompanion_Travel and is in the WowCompanion group.
 
     tile_bytes(adt, drops, comps) -> an ADT's bytes before compression; read back whole by unpack_tile here, and in
@@ -273,6 +273,11 @@ def write(map_id, root, M=None):
 
 if __name__ == "__main__":
     root = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "addon")
+    if "--measure" in sys.argv:
+        tiles, head = pack(mesh.join(int(sys.argv[1])))
+        out = sources(int(sys.argv[1]), tiles, head)
+        print("%d addons, %d ADTs, %.1f MB" % (len(out), len(tiles), sum(len(b) for fs in out.values() for _, b in fs) / 2 ** 20))
+        sys.exit(0)
     names, total, head, n = write(int(sys.argv[1]), root)
     print("%s: %d addons, %d ADTs, %d polygons, %d components, %.1f MB (%.1f KB an ADT)" % (
         names[0], len(names), n, head["polygons"], head["components"], total / 2 ** 20, total / 1024.0 / max(n, 1)))

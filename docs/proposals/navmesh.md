@@ -95,7 +95,8 @@ landing polygon). Same addon names and parts as the old maps (2 MB a part); the 
   until nothing moves. The way's seconds are never more than the search's.
 - **Point location**: `T.Locate`: the polygon kept from frame to frame while it holds the player, or moved across its
   portals; else the polygons holding the point, chosen by height range (its vertices', widened by a climb) when there
-  is a height, "floors" when more than one and none.
+  is a height (the nearest height there among those whose range holds it; none holding it, the nearest polygon within
+  OFF whose range does), "floors" when more than one and none.
 - **The arrow**: `T.Steer`: the funnel from where the player stands through the rest of its stretch: the needle turns
   to its first corner; the yards past it are the path's own when the corner is the path's (a fastest way's suffix from
   one of its corners is the fastest from there), else worked out once and kept. Straight on to a takeoff, it aims over
