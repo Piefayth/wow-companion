@@ -50,6 +50,7 @@ OURS = re.compile(r"^(WowCompanion|Harvest|SimpleController|Compendium_)")
 STAND_IN = r"""
 local API, KNOWN, BLIZZARD = ...
 GAMETIME, FRAMES, EVENTS, TIMERS, HOOKS, UPDATERS, MADE = 0, {}, {}, {}, {}, {}, {}
+BORN, HOOKED = 0, 0
 local Frame = {}
 local NOOP = {}
 local function noop(k)
@@ -59,7 +60,7 @@ local function noop(k)
 end
 local function frame(kind, name, parent, template)
 	local f = setmetatable({ kind = kind or "Frame", name = name, parent = parent, w = 0, h = 0, shown = true, scripts = {},
-		attrs = {}, points = {}, children = {}, text = "", template = template }, Frame)
+		attrs = {}, points = {}, children = {}, text = "", template = template, born = BORN }, Frame)
 	FRAMES[#FRAMES + 1] = f
 	if COUNTING then
 		local at = debug.getinfo(3, "Sl")
@@ -105,6 +106,8 @@ local M = {
 	SetScript = function(s, k, fn) s.scripts[k] = fn if k == "OnUpdate" and fn then UPDATERS[s] = true end end, GetScript = function(s, k) return s.scripts[k] end,
 	HasScript = function() return true end,
 	HookScript = function(s, k, fn)
+		-- a hook on a frame made before the file now run (--again's mark): one more on what was there
+		if (rawget(s, "born") or 0) < BORN then HOOKED = HOOKED + 1 end
 		local was = s.scripts[k]
 		s.scripts[k] = was and function(...) was(...) return fn(...) end or fn
 		if k == "OnUpdate" then UPDATERS[s] = true end
@@ -537,10 +540,80 @@ end
 """
 
 
+# What the session holds, asked through our own functions: what a file run a second time must leave as it
+# was. Its listeners (frames' events with a handler, OnUpdates running, hooks, the bus's listeners), the
+# Companion window (the same frame, its tabs, each chosen by ShowTab, a tab added again kept one tab), and
+# the registries (Link's handlers and slash words, the modules, the capabilities, the tabs' openers, the
+# export's sections, the saves the guard counts), each reached through a probe put in once.
+DEVCHECK = r"""
+DEVCHECK_BUS, DEVCHECK_HEARD, DEVCHECK_FILLED = 0, false, false
+local m = WC.Module("dev-load check")
+m:On("DEVCHECK", function() DEVCHECK_BUS = DEVCHECK_BUS + 1 end)
+if WC.Link then
+	WC.Link.Handle("devcheck", function() DEVCHECK_HEARD = true end)
+	WC.Link.Slash("devcheck", function() DEVCHECK_HEARD = true end)
+end
+if WC.Companion and WC.Companion.AddTab then
+	WC.Companion.AddTab("dev-load check", function() DEVCHECK_FILLED = true end)
+	WC.Companion.Opens("devcheck", function() end)
+end
+local function sorted(t) table.sort(t) return table.concat(t, " ") end
+function DEVCHECK_SIG()
+	local s = {}
+	local n = 0
+	for _, set in pairs(EVENTS) do for f in pairs(set) do if f.scripts.OnEvent then n = n + 1 end end end
+	s[#s + 1] = "events " .. n
+	n = 0
+	for f in pairs(UPDATERS) do if f.scripts.OnUpdate then n = n + 1 end end
+	s[#s + 1] = "updates " .. n
+	s[#s + 1] = "hooks " .. #HOOKS .. " " .. HOOKED
+	DEVCHECK_BUS = 0
+	WC.Send("DEVCHECK")
+	s[#s + 1] = "bus " .. DEVCHECK_BUS
+	local mods = {}
+	for _, e in ipairs(WC.List()) do mods[#mods + 1] = e.name .. (e.enabled and "+" or "-") end
+	s[#s + 1] = "modules " .. sorted(mods)
+	local caps = {}
+	for _, c in ipairs(WC.Capabilities() or {}) do caps[#caps + 1] = c.name .. "=" .. table.concat(c.using, ",") end
+	s[#s + 1] = "capabilities " .. sorted(caps)
+	if WC.Link then
+		DEVCHECK_HEARD = false
+		WC.Link.Run({ kind = "devcheck" })
+		local run = DEVCHECK_HEARD
+		DEVCHECK_HEARD = false
+		SlashCmdList.WOWCOMPANION("devcheck")
+		s[#s + 1] = "link " .. tostring(run) .. " slash " .. tostring(DEVCHECK_HEARD)
+	end
+	local w = WC.Companion and WC.Companion.built and WC.Companion.built()
+	if WC.Companion and WC.Companion.AddTab then
+		s[#s + 1] = "window " .. tostring(w)
+		local names = {}
+		for _, t in ipairs(w and w.Tabs or {}) do names[#names + 1] = t.Text and t.Text:GetText() or "?" end
+		s[#s + 1] = "tabs " .. table.concat(names, " ")
+		local chosen = {}
+		for i, name in ipairs(names) do chosen[#chosen + 1] = (WC.Companion.ShowTab(name) and w.currentTab == i) and "y" or "N" end
+		s[#s + 1] = "ShowTab " .. table.concat(chosen)
+		DEVCHECK_FILLED = false
+		WC.Companion.AddTab("dev-load check", function() DEVCHECK_FILLED = true end)
+		s[#s + 1] = "AddTab " .. tostring(DEVCHECK_FILLED and #(w and w.Tabs or {}) == #names)
+		s[#s + 1] = "Opens " .. tostring(WC.Companion.CanOpen("devcheck"))
+	end
+	if WC.Export and WC.Export.Sections then s[#s + 1] = "export " .. #WC.Export.Sections() end
+	return s
+end
+"""
+# Where dev-load reads what it refuses (src/dev_load.rs): written by a whole --again run, never by hand.
+REFUSED = os.path.join(luagame.ROOT, "tools", "dev_load_refused.txt")
+PRIVATE = "its addon's private table"
+
+
 def again(lua, addons, names, tick, only):
     """--again: every loaded file of ours (or only those named, "Addon/File.lua") run a second time, in
-    load order, as `wow-companion dev-load` runs it (Link.lua's dev_load block, the real one), each file's
-    errors said; then a second of frames, the errors they raised, and the window as its functions say."""
+    load order, as `wow-companion dev-load` runs it (Link.lua's dev_load block, the real one), each
+    followed by a few frames and the session asked again (DEVCHECK): a file whose second run raised an
+    error or left anything other than it was is broken. A file that uses its addon's private table is not
+    sendable (the game hands that table only to the addon's own load). A whole run writes both lists to
+    REFUSED, which dev-load refuses; any broken file fails the run. -> the number of broken files."""
     link = open(os.path.join(luagame.ROOT, "addon", "WowCompanion_Link", "Link.lua"), encoding="utf-8").read()
     lua.execute(re.search(r"(?s)-- dev_load >>>.*?\n(.*?)-- <<< dev_load", link).group(1) + "\nDEV_LOAD_AGAIN = devLoad")
     again_ = lua.eval("""function(path, text)
@@ -550,40 +623,58 @@ def again(lua, addons, names, tick, only):
         WowCompanion_Strip.Send = send
         return ok and said or ("x1 " .. tostring(err))
     end""")
-    before = {k: len(list(v.values())) for k, v in lua.globals().FIRSTERR.items()}
-    ran, failed = 0, 0
-    print("every file of ours run again (wow-companion dev-load):")
+    lua.execute(DEVCHECK)
+    for _ in range(2):
+        tick(1 / 60)
+    sig = lambda: list(lua.eval("DEVCHECK_SIG()").values())  # noqa: E731
+    was = sig()
+    print("every file of ours run again (wow-companion dev-load), the session asked after each:")
+    ran, refused, broken = 0, [], []
     for name in names:
-        if not lua.globals().LOADED[name]:
+        if not lua.globals().LOADED[name] or not os.path.isdir(os.path.join(luagame.ROOT, "addon", name)):
             continue
         a = addons[name]
         for rel in a["files"]:
             path = os.path.join(a.get("generated", {}).get(rel, a["path"]), rel)
-            if not rel.endswith(".lua") or not os.path.exists(path) or (only and name + "/" + rel.replace("\\", "/") not in only):
+            file = name + "/" + rel.replace("\\", "/")
+            if not rel.endswith(".lua") or not os.path.exists(path) or (only and file not in only):
                 continue
-            said = str(again_(name + "/" + rel.replace("\\", "/"), open(path, encoding="utf-8", errors="replace").read()) or "")
+            text = open(path, encoding="utf-8", errors="replace").read()
+            never = re.search(r"^-- dev-load: never \((.+)\)$", text, re.M)
+            if never:
+                refused.append((file, never.group(1)))
+                continue
+            lua.execute("BORN = BORN + 1")
+            said = str(again_(file, text) or "")
             ran += 1
+            # the listeners as the run left them, before time moves anything; the rest a few frames
+            # on (a module enables on the next frame)
+            right = sig()
+            shown = lua.eval("(function() local n = 0 for _, f in ipairs(FRAMES) do if f.born == BORN and f:IsVisible() then n = n + 1 end end return n end)()")
+            for _ in range(3):
+                tick(1 / 60)
+            later = sig()
+            now = [r if r.split(" ")[0] in ("events", "updates", "hooks") else l for r, l in zip(right, later)]
             errors = [line for line in said.split("\n") if line.startswith("x")]
-            if errors:
-                failed += 1
-                print(f"  {name}/{rel}: {errors[0][:220]}")
-    for _ in range(60):
-        tick(1 / 60)
-    # what the session holds, asked through the files' own functions after their second run
-    print("after: " + str(lua.eval("""(function()
-        local w = WC.Companion and WC.Companion.built and WC.Companion.built()
-        local names = {}
-        for _, t in ipairs(w and w.Tabs or {}) do names[#names + 1] = t.Text and t.Text:GetText() or "?" end
-        local shown = w and WC.Companion.ShowTab("Counter") and w.currentTab
-        return ("the window %s, its tabs %s, ShowTab(Counter) %s"):format(w and "built" or "NOT BUILT",
-            #names > 0 and table.concat(names, " ") or "none", shown and ("chose tab " .. shown) or "DID NOTHING")
-    end)()""")))
-    print(f"{ran} files run again, {failed} raising an error; first errors of the second of frames after (the stand-in answers "
-          "nothing: '--again none' shows those of no file run again):")
-    for who, es in sorted(lua.globals().FIRSTERR.items()):
-        es = list(es.values())
-        for e in es[before.get(who, 0):][:3]:
-            print(f"  {who}: {e.splitlines()[0][:220]}")
+            if errors and PRIVATE in errors[0]:
+                refused.append((file, "it uses " + PRIVATE + ", which the game hands only to the addon's own load"))
+            elif errors or now != was or shown:
+                changed = [f"{b} -> {c}" for b, c in zip(was, now) if b != c]
+                if shown:
+                    changed.append(f"{shown} frames of its second run show beside the first's")
+                why = "; ".join(([errors[0][:200]] if errors else []) + changed)
+                broken.append((file, "its second run left the session broken: " + why))
+                print(f"  BROKEN {file}: {why}")
+            was = later
+    print(f"{ran} files run again: {len(broken)} broken, {len(refused)} not sendable ({PRIVATE})")
+    if not only:
+        with open(REFUSED, "w", encoding="utf-8", newline="\n") as f:
+            f.write("# What wow-companion dev-load refuses (src/dev_load.rs), each with why. Written by\n"
+                    "# python -I tools/load_all.py --again (a whole run), never by hand.\n")
+            for file, why in sorted(refused + broken):
+                f.write(f"{file}: {why}\n")
+        print(f"written: {os.path.relpath(REFUSED, luagame.ROOT)}")
+    return len(broken)
 
 
 def main():
@@ -920,8 +1011,9 @@ def main():
             print(f"{thing}'s map: {what} " + (f"first at frame {at} ({(at - 2) / 60:.2f} s after the open)" if at else "never"))
     lua.execute("collectgarbage('restart')")
     gc.enable()
+    broken = 0
     if "--again" in args:
-        again(lua, addons, names, tick, [a for a in args[args.index("--again") + 1:] if not a.startswith("--")])
+        broken = again(lua, addons, names, tick, [a for a in args[args.index("--again") + 1:] if not a.startswith("--")])
     print(f"the collector between frames: {gc_runs} collections, {gc_ms:.0f} ms in all, the longest {gc_most:.1f} ms")
     print(f"{nframes} frames: {work:.0f} ms of work, {over} over 8 ms, the longest {longest[0]:.1f} ms (frame {longest[1]}, "
           f"its worst {longest[2]}); heap {heap():.0f} MB; {time.perf_counter() - began:.0f} s here")
@@ -1011,7 +1103,9 @@ def main():
     # and a frame whose calls together passed 8 ms: what the player feels is the frame
     if over:
         print(f"FAIL {over} frames whose work together passed 8 ms (the longest {longest[0]:.1f} ms)")
-    return 1 if hung or g.OVER or slow or over else 0
+    if broken:
+        print(f"FAIL {broken} files whose second run left the session broken")
+    return 1 if hung or g.OVER or slow or over or broken else 0
 
 
 if __name__ == "__main__":

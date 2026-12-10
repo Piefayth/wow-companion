@@ -16,6 +16,7 @@
 -- ours uses it takes it as an optional integration (OptionalDeps), present only when loaded.
 -- Also here: the talk button (WoW's binding of it written from the companion's settings.talk,
 -- below) and /wc (WC.Link.Slash). Saved: WowCompanionLinkDB.
+-- dev-load: never (the channel, never changed in the live game: CLAUDE.md, Changing the channel)
 --   WC.Link.Handle(kind, fn)    fn(inbox) -> outcome string
 --   WC.Link.Run(step)           a step through its handler: ok, outcome
 --   WC.Link.Current()           the conversation slot of the message being handled

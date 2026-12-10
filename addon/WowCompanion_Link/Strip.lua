@@ -1,3 +1,4 @@
+-- dev-load: never (the channel, never changed in the live game: CLAUDE.md, Changing the channel)
 -- The data strip: game-to-PC without a reload. Bytes
 -- drawn as solid colour cells, three bytes a cell, in the very bottom-right
 -- corner, shown only for a moment and then gone; the PC screenshots that corner

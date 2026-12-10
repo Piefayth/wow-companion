@@ -65,6 +65,7 @@ struct Plan {
 fn plan(worktree: &Path, installed: &Path, restore: bool) -> io::Result<Plan> {
     let suite = worktree.join("addon");
     let rank = load_order(&suite);
+    let refused = refused(worktree);
     let mut changed: Vec<(usize, String, String)> = Vec::new();
     let mut plan = Plan::default();
     for path in sources(worktree)? {
@@ -75,7 +76,9 @@ fn plan(worktree: &Path, installed: &Path, restore: bool) -> io::Result<Plan> {
         if now == was {
             continue;
         }
-        let why = if now.is_none() {
+        let why = if let Some(why) = refused.get(&format!("{addon}/{rest}")) {
+            Some(why.as_str())
+        } else if now.is_none() {
             Some("removed: what it made stays until a reload")
         } else if !installed.join(addon).is_dir() {
             Some("a new addon folder: needs an install and a game restart")
@@ -105,6 +108,20 @@ fn plan(worktree: &Path, installed: &Path, restore: bool) -> io::Result<Plan> {
     changed.sort();
     plan.files = changed.into_iter().map(|(_, path, text)| (path, text)).collect();
     Ok(plan)
+}
+
+/// What the worktree's own check found no file may run again: { "Addon/File.lua": why }, from
+/// tools/dev_load_refused.txt, which `python -I tools/load_all.py --again` writes (a file whose
+/// second run left the session broken, one that uses its addon's private table, one marked
+/// `-- dev-load: never (why)`).
+fn refused(worktree: &Path) -> HashMap<String, String> {
+    fs::read_to_string(worktree.join("tools").join("dev_load_refused.txt"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(|line| line.split_once(": "))
+        .map(|(file, why)| (file.to_string(), format!("refused: {why}")))
+        .collect()
 }
 
 /// The worktree's addon files as git sees them: tracked or not ignored (never what
@@ -227,20 +244,23 @@ mod tests {
         write(&tree, "addon/Core/Loose.lua", "L = 2\n");
         write(&tree, "addon/Fresh/Fresh.toc", "F.lua\n");
         write(&tree, "addon/Fresh/F.lua", "F = 1\n");
+        // a file the check refused is said with its reason
+        write(&tree, "tools/dev_load_refused.txt", "# written by the check\nBags/Counter.lua: its second run left the session broken: events 1 -> 2\n");
         // what the companion writes into a checkout is ignored
         write(&tree, ".gitignore", "addon/Core/Modules.lua\n");
         write(&tree, "addon/Core/Modules.lua", "M = 1\n");
 
         let sent = plan(&tree, &game, false).unwrap();
         let files: Vec<(&str, &str)> = sent.files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
-        assert_eq!(files, [("Core/Style.lua", "S = 2\n"), ("Bags/Counter.lua", "C = 2\n"), ("Bags/New.lua", "N = 1\n")]);
+        assert_eq!(files, [("Core/Style.lua", "S = 2\n"), ("Bags/New.lua", "N = 1\n")]);
         let said: Vec<&str> = sent.not_sent.iter().map(|(p, _)| p.as_str()).collect();
-        assert_eq!(said, ["addon/Bags/Bags.toc", "addon/Core/Art.tga", "addon/Core/Loose.lua", "addon/Fresh/F.lua", "addon/Fresh/Fresh.toc"]);
+        assert_eq!(said, ["addon/Bags/Bags.toc", "addon/Bags/Counter.lua", "addon/Core/Art.tga", "addon/Core/Loose.lua", "addon/Fresh/F.lua", "addon/Fresh/Fresh.toc"]);
+        assert!(sent.not_sent[1].1.starts_with("refused: its second run left the session broken"));
 
         // put back: the installed copies of the same files; a new one has none
         let back = plan(&tree, &game, true).unwrap();
         let files: Vec<(&str, &str)> = back.files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
-        assert_eq!(files, [("Core/Style.lua", "S = 1\n"), ("Bags/Counter.lua", "C = 1\n")]);
+        assert_eq!(files, [("Core/Style.lua", "S = 1\n")]);
         assert!(back.not_sent.iter().any(|(p, why)| p == "addon/Bags/New.lua" && why.starts_with("new")));
         let _ = fs::remove_dir_all(&root);
     }
