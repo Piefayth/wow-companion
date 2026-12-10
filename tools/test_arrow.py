@@ -41,11 +41,13 @@ Random players, facings and aims, the arrow's one frame after each:
       never counts as carried and keeps the shown way; moving with speed == 0 across consecutive frames (a boat
       or lift), a loading screen (LOADING_SCREEN_ENABLED / PLAYER_LEAVING_WORLD to LOADING_SCREEN_DISABLED) and
       a continent change wipe the way and replan with height.
-  16. the ground under the player: a load queued whenever T.Locate says "unread" (a way shown or not), asked again
+  16. the ground under the player: a load queued whenever T.Locate says "unread" (a way shown or not) or a way is shown
+      whose corridor's ground is not held yet (T.Hold), asked again
       while it stays so, never once it gives a why no load changes ("unreadable", "no map"), which the words say;
       "Finding direction..." only with a job toward an answer queued and never over a way shown (its words kept); a
       replan answering with the hearth leaves no route drawn (footing_and_drawn); on the shipped maps, the ground at
-      leg 11 read by the arrow's own load, read again after sixteen other reads pushed it out, and kept once read
+      leg 11 read by the arrow's own load, read again (the way's own too) after sixteen other reads pushed it out, and
+      kept once read
   17. a way that begins with a jump, the player riding on: planned once, not again until they have moved as far as
       could let walking catch up (the plan's rival), then switched to the walk just past where walking is the faster,
       kept as they ride on along it (jump_first)
@@ -114,6 +116,9 @@ function WC.Travel.Locate(c, x, y, z, was)
     here.c, here.a, here.p = c, 0, 0
     return here
 end
+-- (the ground always read: nothing to load under the player or along a way)
+function WC.Travel.Load() return true end
+function WC.Travel.Hold() return true end
 function WC.Travel.Steer(walk, at, x, y, from)
     STEERS = STEERS + 1
     local fn = rawget(_G, "STEER_FN")
@@ -561,6 +566,9 @@ def walking_cost():
         assert(read(600), "the ground let go was never read again")
         churn()
         assert(T.Locate(1, p.north, p.west, p.z), "the ground the arrow read was let go")
+        -- (the way's own ground read again too, before frames are measured: the reads are a job's, not a frame's)
+        for i = 1, 600 do if not a.footing then break end frame() end
+        assert(not a.footing, "the way's ground never read again")
         collectgarbage()
         local mem0 = collectgarbage("count")
         local blank = 0
@@ -1245,6 +1253,7 @@ def footing_and_drawn():
                 if READS then FOOT = nil end
                 return true
             end,
+            Hold = function() return true end,
             Steer = function(walk, at, x, y)
                 if y ~= 0 or not walk.path then return nil end
                 return goal.x, goal.y, math.abs(goal.x - x), false, 2, 1
@@ -1339,6 +1348,7 @@ def jump_first():
             Data = { nodes = {} }, NO_FOOTING = "no mapped footing here", NO_WALK_MAP = "no walking map here",
             Locate = function() return here end,
             Load = function() return true end,
+            Hold = function() return true end,
             -- the walk's corridor: on the line from where it was planned to the aim
             Steer = function(walk, at, x, y)
                 if y ~= 0 or x < walk.path[1].x - 1 or x > goal.x then return nil end
@@ -1412,6 +1422,7 @@ def recovery_and_paint():
         WC.Travel = {
             Data = { nodes = {} }, NO_FOOTING = "no mapped footing here",
             Locate = function() return here end,
+            Load = function() return true end, Hold = function() return true end,
             -- on the way's corridor while on its line (west 0), the goal its next point
             Steer = function(walk, at, x, y)
                 if y ~= 0 then return nil end
