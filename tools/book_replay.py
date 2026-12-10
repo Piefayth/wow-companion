@@ -6,7 +6,7 @@ opened and walked as a player would, standing on each map named. Prints counts o
 on what the critiques found by this replay, which the planted and random worlds could not show:
   - the tab opened before the journal is read, and again with it read: the page says what still
     arrives (its bar never going back, a fight holding the read), and every place opened stops
-    saying so within a frame of its things arriving
+    saying so within two frames of its things arriving (drawn in the next frame's budget)
   - the biggest zone pushed and stepped down at once settles
   - each list's rows here, under each heading, in the order of the distance each row says
   - every entry the journal holds reachable: in Nearby, or in a zone's list under the same filter
@@ -19,16 +19,19 @@ on what the critiques found by this replay, which the planted and random worlds 
   - the preview's map frames its thing and the player (a fifth of margin), never wider
   - a thing's page opens in under 8 ms, and each list a mode opens (its first open after the read);
     Find finds each entry by its name, typing timed
+  - Zones' counts the book's walked whole, as first opened and after a crowd of records
+  - an item hundreds of creatures drop (Linen Cloth): its page and its ways' lists pushed and walked to
+    their foot, each press and frame under 8 ms, every row reached
   - the Market's lists (the read-first pass, on the house's reads): every frame of a list's read under
     8 ms; into each of a list's first items' pages and back under 8 ms a press, and a list come back
     to asks the game nothing (Yours' holdings kept)
 
-    python -I tools/book_replay.py [uiMapID x y ...] [--character ID] [--all]   (needs `pip install lupa`)
+    python -I tools/book_replay.py [uiMapID x y ...] [--character ID] [--all | --read]   (needs `pip install lupa`)
 
 A pass is the tab opened as a session's first open finds it, the journal unread (about a minute and a
 half: the addon's own fold of the whole journal, 894 chunks on 2026-12-09); --all adds the two others,
 the journal read before the open (with the house's reads, the Market's lists) and the game's names
-hidden (a battleground's), each a pass of its own.
+hidden (a battleground's), each a pass of its own; --read runs the second alone.
 
 Each map is stood on at x, y (0-1 of the map; default Orgrimmar 1454 at 0.5, 0.6). The character
 is the one with the most sessions in the journal unless named. The map stood on is placed where the
@@ -78,7 +81,8 @@ C_Item.GetItemNameByID = function(id) return "Item " .. id end
 # the words that say something still arrives, and the frames whose words say one (TEXTED, the
 # stand-in's SetText's watch), noted from before anything is drawn (a hidden answer is never one)
 WAITING = r"""
-WAITS = { "reading your journal", "building the search", "finding where things stand", "reading the market" }
+WAITS = { "reading your journal", "building the search", "finding where things stand", "reading the market", "counting the zones",
+	"finding where it comes from" }
 WAITING = {}
 function TEXTED(f, t)
 	local hit = nil
@@ -168,18 +172,20 @@ local function inBook(f)
 		up = rawget(up, "parent")
 	end
 end
--- the page's stops' items, in order
+-- the page's stops' items, in order (the list laid whole, as a walk to its foot lays it)
 local function stops()
+	UI.layAll()
 	local o = {}
 	for _, idx in ipairs(UI.stops) do o[#o + 1] = UI.items[idx] end
 	return o
 end
 local function keyOf(e) return (e.npc and "npc:" .. e.npc) or "object:" .. e.object end
--- frames until the list is no longer finding (and the journal read): how many, -1 for never
+-- frames until the list is no longer finding (and the journal read), and drawn (the next frames' budget:
+-- a draw the background's work brought waits for the draws' turn, every other frame): how many, -1 for never
 local function settle(limit)
 	for i = 1, limit or 4000 do
 		if C.Ready() and not C.BookFinding() then
-			frames(1)
+			frames(2)
 			return i
 		end
 		frames(1)
@@ -260,7 +266,7 @@ do
 	say("  walked on %d: %d cells of %.1f yd, %.0f square yd; %d path points left out for a burst",
 		MAP, n, G.CELL, n * G.CELL * G.CELL, C.LoadLog.read and C.LoadLog.read.dropped or 0)
 end
--- each place a mode opens: its rows drawn within a frame of its places found; the press that opens
+-- each place a mode opens: its rows drawn within two frames of its places found; the press that opens
 -- it (its list made and drawn) under 8 ms, the first open of each after a reload (To do's first stood
 -- for seconds on a town's holiday creatures, its press outside every frame timed here, 2026-12-09)
 local lag, opens = 0, {}
@@ -284,19 +290,66 @@ for i = 1, #C.BookModes do
 end
 say("  each place's first open, ms: %s", table.concat(opens, ", "))
 say("  frames from a place's things found to nothing said arriving: at most %d", lag)
-if lag > 1 then wrong("%s: a place's rows came %d frames after its things were found", TAG, lag) end
+-- (drawn in the next frame's budget, the draws' turn every other frame: WC.First)
+if lag > 2 then wrong("%s: a place's rows came %d frames after its things were found", TAG, lag) end
 if settle(8000) < 0 then wrong("%s: still finding after 8000 frames", TAG) end
 frames(3)
 local map, px, py = MAP, PX * C.Map(MAP).w, PY * C.Map(MAP).h
 local modeOf = {}
 for v, m in ipairs(C.BookModes) do modeOf[(m.set or "home") .. ":" .. tostring(m.filter)] = v end
 local creatureMode, zonesMode, todoMode, findMode = modeOf["nearby:creature"], modeOf["zones:nil"], modeOf["todo:all"], modeOf["home:nil"]
+-- Zones' rows against the book walked whole (each thing in every zone it was seen in, a continent only
+-- for a thing seen on nothing narrower; marked when it has a gap): every count the list says the same
+function ZONES_AGREE(when)
+	C.BookMode(zonesMode)
+	frames(1)
+	settle()
+	local want, none = {}, 0
+	for _, t in ipairs({ C.BookFacts().npcs, C.BookFacts().objects }) do
+		for _, e in pairs(t) do
+			if B.Holds(e, "all") then
+				local narrow, any = false, false
+				for m in pairs(e.maps) do
+					any = true
+					if C.BookFind.wide(m) ~= true then narrow = true end
+				end
+				local gaps = #B.Gaps(e, e.npc and (C.NpcTitle(e.npc) or (e.claims and e.claims.title)) or nil) > 0
+				for m in pairs(e.maps) do
+					if not narrow or C.BookFind.wide(m) ~= true then
+						local z = want[m] or { n = 0, marks = 0 }
+						want[m] = z
+						z.n, z.marks = z.n + 1, z.marks + (gaps and 1 or 0)
+					end
+				end
+				if not any then none = none + 1 end
+			end
+		end
+	end
+	local wrongs, rows = 0, 0
+	for _, it in ipairs(UI.items) do
+		if it.zone then
+			rows = rows + 1
+			local z = want[it.zone]
+			if not z or tostring(z.n) ~= it.right or (z.marks > 0) ~= (it.mark == true) then wrongs = wrongs + 1 end
+			want[it.zone] = nil
+		elseif it.none then
+			rows = rows + 1
+			if tostring(none) ~= it.right then wrongs = wrongs + 1 end
+			none = 0
+		end
+	end
+	for _ in pairs(want) do wrongs = wrongs + 1 end
+	if none > 0 then wrongs = wrongs + 1 end
+	say("  zones %s: %d rows, %d saying other counts than the book walked whole", when, rows, wrongs)
+	if wrongs > 0 then wrong("%s: Zones %s: %d rows' counts differ from the book's", TAG, when, wrongs) end
+end
 -- every entry key the zones' lists hold under filter f: each zone pushed (its filter f), popped
 local function zonesReach(f)
 	C.BookMode(zonesMode)
 	frames(1)
 	settle()
 	local got = {}
+	UI.layAll()
 	for i = 1, #UI.stops do
 		UI.choose(i)
 		page.pad.cross()
@@ -357,7 +410,8 @@ for v, mode in ipairs(C.BookModes) do
 		say("  %-8s %-9s %4d here, %4d in all, %d out of the order their words say, %d unreachable", k, tostring(mode.filter), here, nwant, disorder, missing)
 		if missing > 0 then wrong("%s, %s %s: %d of %d entries reachable nowhere", TAG, k, tostring(mode.filter), missing, nwant) end
 	elseif k == "zones" then
-		say("  zones    %4d zones", #UI.stops)
+		say("  zones    %4d zones", #stops())
+		ZONES_AGREE("as first opened")
 	end
 	if disorder > 0 then wrong("%s, %s: %d rows out of the order of the distance they say", TAG, k, disorder) end
 end
@@ -423,6 +477,7 @@ for _ = 1, 4000 do
 	if d < lastD then barBack = barBack + 1 end
 	lastD = d
 end
+ZONES_AGREE("after a crowd seen while hidden")
 say("  %d creatures here seen again while the tab was hidden, then a fresh look: %d frames still arriving (%.2f s)%s",
 	#crowd, waited, waited / 60, on and (", %q"):format(on) or "")
 if waited > 120 then wrong("%s: a fresh look after a crowd waited %d frames", TAG, waited) end
@@ -697,6 +752,7 @@ do
 	frames(1)
 	settle()
 	local pages, worst = 0, 0
+	UI.layAll()
 	for i = 1, math.min(#UI.stops, 60) do
 		UI.choose(i)
 		local t = CLOCK()
@@ -708,6 +764,87 @@ do
 	end
 	say("  %d things' pages opened: the longest push %.1f ms", pages, worst)
 	if worst > 8 then wrong("%s: a thing's page took %.1f ms to open", TAG, worst) end
+end
+-- An item hundreds of creatures drop (Linen Cloth: other players' records name them, 160 ms to open its
+-- page, 2026-12-09): its page and each of its ways' lists a level down pushed and walked to their last
+-- row, each press and frame under 8 ms, every row of a way's list reachable
+do
+	local id = 2589
+	local function timed(fn)
+		local t = CLOCK()
+		fn()
+		return (CLOCK() - t) * 1000
+	end
+	local function settled()
+		local most = 0
+		for _ = 1, 4000 do
+			most = math.max(most, timed(function() frames(1, 1 / 60) end))
+			if not C.BookFinding() then break end
+		end
+		return math.max(most, timed(function() frames(1, 1 / 60) end))
+	end
+	C.BookMode(modeOf["nearby:all"])
+	frames(1)
+	settle()
+	local push = timed(function() UI.push(C.BookPlaces.thing("item:" .. id)) end)
+	local frame = settled()
+	-- a list pushed, walked down a press at a time to its foot (its last row painted): its rows under
+	-- each heading, counted into got, and the longest press or frame
+	local function walk(place, got)
+		local ms = timed(function() UI.push(place) end)
+		ms = math.max(ms, settled())
+		local guard, was = 0, nil
+		repeat
+			guard = guard + 1
+			was = UI.sel .. ":" .. UI.vscroll
+			ms = math.max(ms, timed(function() page.pad.move(0, 1) end))
+		until UI.sel .. ":" .. UI.vscroll == was or guard > 20000
+		local label, n = nil, {}
+		for _, it in ipairs(UI.items) do
+			if it.heading then label = it.heading
+			elseif label and not it.note and not (it.key or ""):find("^all:") then n[label] = (n[label] or 0) + 1 end
+		end
+		for l, k in pairs(n) do got[l] = math.max(got[l] or 0, k) end
+		local doors = {}
+		for _, it in ipairs(UI.items) do if (it.key or ""):find("^all:") then doors[#doors + 1] = it.go end end
+		local shown = UI.items[#UI.items]
+		local foot = false
+		for _, b in pairs(UI.painted) do if b.item == shown then foot = true end end
+		for _, b in ipairs(UI.rowPool) do if b.shown and b.item == shown then foot = true end end
+		return ms, doors, foot
+	end
+	local ways, worst, rows, short, feet = {}, 0, 0, 0, 0
+	for _, way in pairs(M.GET_KEY) do
+		local want, got = {}, {}
+		for _, s in ipairs(M.itemWaySections(id)) do if s.way == M.GET_SIDE[way] then want[s.label] = #s.rows end end
+		if next(want) then
+			local ms, doors, foot = walk(C.BookPlaces.thing(way .. ":" .. id), got)
+			if not foot then feet = feet + 1 end
+			for _, door in ipairs(doors) do
+				local ms2, _, foot2 = walk(door, got)
+				if not foot2 then feet = feet + 1 end
+				ms = math.max(ms, ms2)
+				page.pad.circle()
+				frames(2, 1 / 60)
+			end
+			local n = 0
+			for label, k in pairs(want) do
+				n = n + (got[label] or 0)
+				if (got[label] or 0) < k then short = short + k - (got[label] or 0) end
+			end
+			ways[#ways + 1] = ("%s %d rows %.1f ms"):format(way, n, ms)
+			worst, rows = math.max(worst, ms), rows + n
+			page.pad.circle()
+			frames(2, 1 / 60)
+		end
+	end
+	page.pad.circle()
+	frames(2, 1 / 60)
+	say("  Linen Cloth's page: pushed in %.1f ms, its frames at most %.1f ms; its ways' lists (%s)", push, frame, table.concat(ways, ", "))
+	if push > 8 or frame > 8 then wrong("%s: Linen Cloth's page: a push of %.1f ms, a frame of %.1f ms", TAG, push, frame) end
+	if worst > 8 then wrong("%s: a press or frame of Linen Cloth's ways' lists took %.1f ms", TAG, worst) end
+	if short > 0 then wrong("%s: %d rows of Linen Cloth's ways' lists reachable nowhere", TAG, short) end
+	if feet > 0 then wrong("%s: %d of Linen Cloth's ways' lists never showed their last row when walked down", TAG, feet) end
 end
 -- The Map: pushed from Nearby (the fog over its unwalked cells, its things pins), stepped between
 -- things with the d-pad and eased each time, then Unwalked for the nearest unwalked ground: each
@@ -922,7 +1059,7 @@ if MARKET then
 			C.BookRedraw()
 			local draw = (CLOCK() - t) * 1000
 			say("  the market (%s): %d items read in %d frames (%.1f s at 60 a second), the longest of them %.1f ms; %d rows, %d row frames; drawn again %.1f ms",
-				m.filter, MK.queue and #MK.queue or 0, readFrames, readFrames / 60, worst, #UI.stops, rows, draw)
+				m.filter, MK.queue and #MK.queue or 0, readFrames, readFrames / 60, worst, #UI.items, rows, draw)
 			if two > 0 then wrong("%s: the market's read showed two statuses at once in %d frames", TAG, two) end
 			if #UI.stops == 0 and readFrames > 0 then wrong("%s: the market's %s list holds no rows once read", TAG, m.filter) end
 			if worst > 8 then wrong("%s: a frame of the market's %s read took %.1f ms", TAG, m.filter, worst) end
@@ -933,6 +1070,7 @@ if MARKET then
 			-- player, 2026-12-09: "laggy on every screen transition"): each press's work under 8 ms, and
 			-- the list drawn again asks the game nothing (what it read when made is kept)
 			local push, pop, popAsks, items = 0, 0, 0, 0
+			UI.layStop(20)
 			for k = 1, math.min(20, #UI.stops) do
 				local it = UI.items[UI.stops[k]]
 				if it and it.item then
@@ -1124,9 +1262,10 @@ def run(texts, character, map_, x, y, preread, hide=(), market=None):
 
 def main():
     args = sys.argv[1:]
-    every = "--all" in args
-    if every:
-        args.remove("--all")
+    every, read = "--all" in args, "--read" in args
+    for flag in ("--all", "--read"):
+        if flag in args:
+            args.remove(flag)
     character = None
     if "--character" in args:
         i = args.index("--character")
@@ -1144,7 +1283,7 @@ def main():
     failed = 0
     # each pass its own Lua state, one after another (timed: see the header), each said as it ends
     market = market_files()
-    passes = ((False, ()), (True, ()), (True, HIDDEN)) if every else ((False, ()),)
+    passes = ((False, ()), (True, ()), (True, HIDDEN)) if every else ((True, ()),) if read else ((False, ()),)
     jobs = [(texts, character, map_, x, y, preread, hide, market if (preread and not hide and k == 0) else None)
             for k, (map_, x, y) in enumerate(spots)
             for preread, hide in passes]

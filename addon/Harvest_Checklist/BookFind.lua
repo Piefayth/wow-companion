@@ -1259,7 +1259,112 @@ function FX.file(e)
 	for _, w in ipairs(e.vendor and e.vendor.rows or {}) do if w.item then fileItem(w.item, e) end end
 	for _, w in ipairs(e.trainer and e.trainer.rows or {}) do if w.item then fileItem(w.item, e) end end
 	for id in pairs(e.gave or {}) do fileItem(id, e) end
+	FX.recount(e)
 end
+
+-- The Zones list's counts: each map's things (a thing in every zone it was seen in, a continent only
+-- for a thing seen on nothing narrower) and how many of them have something still to learn (B.Gaps),
+-- and the things with no map on record, kept as entries are filed (every record's, every claim's) and
+-- as a creature's title comes, never walked whole at a press (Zones walked every entry and asked each
+-- its gaps, 80 ms a press, tools/book_replay.py, 2026-12-09). An entry filed is counted again in the
+-- background (FX.countWork) or by the next count asked (FX.zoneCounts), whichever comes first; one whose
+-- count hinged on what the game had not said when it was counted is counted again at every ask until
+-- it does: a map whose kind the game had not sent (FX.wide nil), a creature whose mark turns on its
+-- title once the game has since said every tooltip may have changed (C.NpcRevision).
+local zc = { n = {}, marks = {}, none = 0, of = {}, due = {}, di = 0, unsure = {} }
+FX.zones = zc
+function FX.recount(e)
+	add(zc.due, e)
+end
+-- e's count taken out
+local function uncount(e)
+	local c = zc.of[e]
+	if not c then return end
+	for _, m in ipairs(c.maps) do
+		zc.n[m] = zc.n[m] - 1
+		if c.mark then zc.marks[m] = zc.marks[m] - 1 end
+		if zc.n[m] == 0 then zc.n[m], zc.marks[m] = nil, nil end
+	end
+	if c.none then zc.none = zc.none - 1 end
+	zc.of[e], zc.unsure[e] = nil, nil
+end
+-- e counted as it stands; whether any count changed
+local function count(e)
+	local was = zc.of[e]
+	uncount(e)
+	if not B.Holds(e, "all") then return was ~= nil end
+	local narrow, any, unsure = false, false, false
+	for map in pairs(e.maps) do
+		any = true
+		local w = FX.wide(map)
+		if w == nil then unsure = true end
+		if not w then narrow = true end
+	end
+	-- its mark: B.Gaps reads the title only as whether there is one, so the title is asked only when
+	-- the answer turns on it
+	local mark, rev = #B.Gaps(e, true) > 0, nil
+	if mark ~= (#B.Gaps(e, nil) > 0) then
+		mark, rev = #gapsOf(e) > 0, C.NpcRevision()
+	end
+	local c = { maps = {}, mark = mark, none = not any, wide = unsure, rev = rev }
+	for map in pairs(e.maps) do
+		if not narrow or not isWide(map) then
+			c.maps[#c.maps + 1] = map
+			zc.n[map] = (zc.n[map] or 0) + 1
+			zc.marks[map] = (zc.marks[map] or 0) + (mark and 1 or 0)
+		end
+	end
+	if c.none then zc.none = zc.none + 1 end
+	zc.of[e] = c
+	if unsure or rev then zc.unsure[e] = true end
+	if not was or was.mark ~= mark or was.none ~= c.none or #was.maps ~= #c.maps then return true end
+	for i, m in ipairs(c.maps) do if was.maps[i] ~= m then return true end end
+	return false
+end
+-- the entries filed since counted, counted (while stop() says go on); whether any count changed
+local function countDue(stop)
+	local changed = false
+	while zc.di < #zc.due do
+		if stop and stop() then return changed end
+		zc.di = zc.di + 1
+		local e = zc.due[zc.di]
+		zc.due[e] = nil
+		changed = count(e) or changed
+	end
+	zc.due, zc.di = {}, 0
+	return changed
+end
+-- the background's share (a slice of the frame's): whether a count changed, or the counts first
+-- caught up after a reload (FX.zonesCaught, below)
+function FX.countWork()
+	local changed = countDue(spent)
+	if not FX.zonesCaught and C.Ready() and FX.claimsDone and zc.di >= #zc.due then
+		FX.zonesCaught = true
+		return true
+	end
+	return changed
+end
+function FX.counted() return zc.di >= #zc.due end
+-- the counts as they stand: { n = { [map] = things }, marks = { [map] = things marked }, none = things
+-- with no map on record }
+function FX.zoneCounts()
+	local rev = C.NpcRevision()
+	for e in pairs(zc.unsure) do
+		local c = zc.of[e]
+		if c.wide or c.rev ~= rev then FX.recount(e) end
+	end
+	countDue()
+	return zc
+end
+-- After a reload every entry is filed again (the journal's read, the claims' marking), and the counts
+-- are made a slice at a time once the claims are applied: Zones waits on them that once (FX.zonesCaught)
+-- rather than counting the book in one press; after that its counts are made by the time it asks
+FX.zonesCaught = false
+L.reader({ words = "Counting the zones",
+	pending = function(ent) return ent.place.set == "zones" and C.Ready() and FX.claimsDone and not FX.zonesCaught end,
+	progress = function() return zc.di, #zc.due end,
+	-- (Zones shown is drawn again when a count changed, its rows kept in their order)
+	work = function() return FX.countWork() and nav:Top().place.set == "zones" end })
 -- entry e to be indexed again, in the background (and its answers to the needs asked again)
 function FX.mark(e)
 	FX.file(e)
@@ -1276,6 +1381,7 @@ function C.NpcChanged(id)
 	local e=book.npcs[id]
 	if not e then return end
 	changed[keyOf(e)],bs.listDirty=true,true
+	FX.recount(e)
 	if FX.searchable(e) or FX.ans[e]~=nil then
 		FX.mark(e)
 		FX.built=false
@@ -1288,6 +1394,7 @@ end
 C.Kept("book", function() return book end, function(b)
 	book, bs.book = b, b
 	FX.ans, FX.nearestMemo, FX.byMap, FX.byItem, FX.filed = {}, nil, {}, {}, {}
+	zc.n, zc.marks, zc.none, zc.of, zc.due, zc.di, zc.unsure, FX.zonesCaught = {}, {}, 0, {}, {}, 0, {}, false
 end, true)
 -- The places solved, kept too (the player, 2026-12-09: Nearby once worked right off a reload, from a
 -- baked seed's places; solved anew, the zone's took 5 s of the slices, Nearby settled 43 s after it):
@@ -1810,7 +1917,7 @@ do
 	-- whether everything is warm: other players' records on their zones, the search's index, every
 	-- place found and the player's map's holidays asked
 	local function warm()
-		return FX.claimsPlaced() and FX.built and sweep and sweep.done and drained(REST) and during.i >= #during.list
+		return FX.claimsPlaced() and FX.built and sweep and sweep.done and drained(REST) and during.i >= #during.list and FX.counted()
 	end
 	local function background(stop)
 		sliceEnd = stop
@@ -1824,6 +1931,7 @@ do
 		local log = C.LoadLog.warm
 		if log and not log.ended then log.frames = log.frames + 1 end
 		FX.claimWork()
+		FX.countWork()
 		-- the likely next places and the search's index take the slice's first use in turn (neither
 		-- starves the other: the player may look at either first); the rest's places after the index
 		if drained(NEXT) or bs.frameNo % 2 == 0 then FX.work() end
@@ -1833,7 +1941,7 @@ do
 			if WC.StartupMark then WC.StartupMark("Compendium warm") end
 			return true
 		end
-		if FX.claimsDone and C.LoadLog.pendingClaimZones > 0 and FX.built and drained(REST) and sweep and sweep.done and during.i >= #during.list then
+		if FX.claimsDone and C.LoadLog.pendingClaimZones > 0 and FX.built and drained(REST) and sweep and sweep.done and during.i >= #during.list and FX.counted() then
 			if WC.StartupMark then WC.StartupMark("Compendium awaiting zone data", C.LoadLog.pendingClaimZones) end
 			return true
 		end

@@ -414,35 +414,19 @@ end
 
 -- Zones: a row a zone a thing was seen in (a continent only for a thing seen on nothing narrower),
 -- under its continent's heading, the player's zone first; what the journal holds with no map on
--- record last, under "Not recorded"
+-- record last, under "Not recorded". The counts are FX's, kept as records come: made up to the
+-- moment once they have caught up after a reload (FX.zoneCounts), as far as made while they catch up
+-- (the page saying so)
 local function zonesList(ent)
 	local pmap = player()
-	local zones, none = {}, 0
-	for _, t in ipairs({ bs.book.npcs, bs.book.objects }) do
-		for _, e in pairs(t) do
-			if B.Holds(e, "all") then
-				local narrow, any = false, false
-				for map in pairs(e.maps) do
-					any = true
-					if not isWide(map) then narrow = true end
-				end
-				for map in pairs(e.maps) do
-					if not narrow or not isWide(map) then
-						local z = zones[map] or { map = map, n = 0, marks = 0 }
-						zones[map] = z
-						z.n = z.n + 1
-						if #gapsOf(e) > 0 then z.marks = z.marks + 1 end
-					end
-				end
-				if not any then none = none + 1 end
-			end
-		end
-	end
+	local waiting = not (M.known() and FX.zonesCaught)
+	local counts = waiting and FX.zones or FX.zoneCounts()
+	local none = counts.none
 	local items = {}
-	for map, z in pairs(zones) do
+	for map, n in pairs(counts.n) do
 		local cid, cname = continentOf(map)
-		items[#items + 1] = { key = "zone:" .. map, zone = map, name = zoneName(map), right = tostring(z.n), go = P.list("zone", map, zoneName(map)),
-			map = map, mark = z.marks > 0, continent = cname or "Elsewhere", cid = cid or 0, n = z.n, here = map == pmap, atlas = "poi-town" }
+		items[#items + 1] = { key = "zone:" .. map, zone = map, name = zoneName(map), right = tostring(n), go = P.list("zone", map, zoneName(map)),
+			map = map, mark = counts.marks[map] > 0, continent = cname or "Elsewhere", cid = cid or 0, n = n, here = map == pmap, atlas = "poi-town" }
 	end
 	if none > 0 then
 		items[#items + 1] = { key = "zone:none", none = true, name = "Place not recorded", right = tostring(none), go = P.list("zone", "none", "Place not recorded"),
@@ -452,7 +436,7 @@ local function zonesList(ent)
 		if a.here ~= b.here then return a.here == true end
 		if a.cid ~= b.cid then return a.cid > b.cid end
 		return byName(a, b)
-	end, function(it) return it.here and "here" or it.continent end, M.known())
+	end, function(it) return it.here and "here" or it.continent end, not waiting)
 	local groups, seen = { { key = "here", name = "You are here" } }, {}
 	for _, it in ipairs(items) do
 		local g = o.group[it.key]
@@ -461,7 +445,7 @@ local function zonesList(ent)
 			groups[#groups + 1] = { key = g, name = g }
 		end
 	end
-	return M.grouped(items, o, groups), not M.known()
+	return M.grouped(items, o, groups), waiting
 end
 
 -- e's row in need p's list, nil when it neither answers nor is unchecked: an unchecked one's row
@@ -1291,7 +1275,8 @@ function M.itemSections(id)
 	local out = {}
 	local own = M.itemRows(id)
 	if #own > 0 then out[1] = { label = "Item", right = "", rows = own } end
-	local waySections = M.itemWaySections(id)
+	-- (the ways as last made; none before the first: Get it says it is checking)
+	local waySections = M.itemWays(id)
 	out[#out + 1] = M.getItSection(id, waySections)
 	-- yours, each place apart (R.ItemHeld): equipped, in the bags (a door to Sell), in the bank (its
 	-- age said while it is shut, MK.bankAge); the player's auctions
@@ -1358,7 +1343,7 @@ function M.itemSections(id)
 	local teaches = M.teachesSection(id)
 	if teaches then out[#out + 1] = teaches end
 	-- the trainers whose lists hold it (no way to get it: a way to learn it)
-	for _, s2 in ipairs(waySections) do if not s2.way and s2.label == "Taught by" then out[#out + 1] = s2 end end
+	for _, s2 in ipairs(waySections or {}) do if not s2.way and s2.label == "Taught by" then out[#out + 1] = s2 end end
 	-- the recipes that take it (the client's), then those the player's characters know (the game's own
 	-- schematic of each); what makes it is Get it's
 	if C.RecipesUsing[id] then out[#out + 1] = { label = "Used in", right = tostring(#C.RecipesUsing[id]), rows = M.recipeRows(C.RecipesUsing[id]) } end
@@ -1379,7 +1364,7 @@ function M.itemSections(id)
 	if #used > 0 then out[#out + 1] = { label = "Used in", right = tostring(#used), rows = used } end
 	for _, s2 in ipairs(M.craftSections(id)) do out[#out + 1] = s2 end
 	-- what it holds itself (other players' opening of it): no way to get it, so on the page
-	for _, s2 in ipairs(waySections) do if not s2.way and s2.label ~= "Taught by" then out[#out + 1] = s2 end end
+	for _, s2 in ipairs(waySections or {}) do if not s2.way and s2.label ~= "Taught by" then out[#out + 1] = s2 end end
 	if MK.gaps and #MK.gaps > 0 then out[#out + 1] = { label = "To fill in", right = "", rows = MK.gaps } end
 	MK.gaps = nil
 	out[#out + 1] = M.howDoorSection(id)
@@ -1415,9 +1400,42 @@ function M.lootKind(l)
 	if l.spell then return M.wayOfVerb(verb(R.SpellName(l.spell) or ""), SPELL_WAY[l.spell] or plain) end
 	return plain
 end
-function M.itemWaySections(id)
+-- An item's ways (M.itemWaySections: every seller, every creature others' records say drop it, every
+-- way ours say) made a slice at a time in the background (the Compendium's job, M.waysWork), never in
+-- a press: Linen Cloth's are a thousand rows (160 ms of its page's push in the game, 2026-12-09). An
+-- item's page, its ways' levels and How we know read the ways as last made for that item (nil before
+-- the first: Get it says it is checking, a level waits), and each of their draws asks them made anew,
+-- drawn again once made (the draw that shows a making asks none: ways.shown)
+local ways = {}
+function M.itemWays(id)
+	if ways.id ~= id then ways = { id = id } end
+	if ways.shown and ways.shown ~= C.BookDraws then ways.shown = nil end
+	if not (ways.job or ways.shown) then
+		ways.job = coroutine.create(function() return M.itemWaySections(id, function() if spent() then coroutine.yield() end end) end)
+		ways.ent = nav:Top()
+	end
+	return ways.sections
+end
+-- the job's slice: true once the ways are made (the page drawn again to show them)
+function M.waysWork()
+	local job = ways.job
+	if not job then return false end
+	local ok, made = coroutine.resume(job)
+	if not ok then
+		ways.job = nil
+		error(made, 0)
+	end
+	if coroutine.status(job) ~= "dead" then return false end
+	ways.sections, ways.job, ways.shown = made, nil, C.BookDraws + 1
+	return true
+end
+-- the page's one status while a page waits on an item's first ways (L, the readers)
+L.reader({ words = "Finding where it comes from",
+	pending = function(ent) return ways.job ~= nil and ways.sections == nil and ways.ent == ent end,
+	progress = function() return 0, 1 end,
+	work = function() return M.waysWork() end })
+function M.itemWaySections(id, pace)
 	local out = {}
-	local pmap, px, py = player()
 	local function section(label, rows, way)
 		if #rows == 0 then return end
 		table.sort(rows, byDistance)
@@ -1426,6 +1444,7 @@ function M.itemWaySections(id)
 	local sells, drops, teaches, ways = {}, {}, {}, {}
 	local gave = { mine = {}, herb = {}, fish = {}, open = {}, drop = {} }
 	local D = Src.Loot()
+	local thingRow = M.thingRows(pace)
 	-- the entries that ever named it (FX.byItem) and the creatures whose loot holds it (Loot's givers)
 	local of, givers = {}, {}
 	for _, e in ipairs(FX.byItem[id] or {}) do of[#of + 1] = e end
@@ -1435,10 +1454,8 @@ function M.itemWaySections(id)
 		if e and not (FX.byItem[id] or {})[e] then of[#of + 1] = e end
 	end
 	for _, e in ipairs(of) do
-		local here = pmap and e.maps[pmap]
 		local function row(right, n)
-			local it = M.thingRow(e, here and pmap or nil, here and true or false, px, py)
-			it.right = join({ right, it.right }, "  ")
+			local it = thingRow(e.npc and { npc = e.npc } or { object = e.object }, right)
 			it.src, it.n, it.cost = keyOf(e), n, right
 			return it
 		end
@@ -1474,7 +1491,7 @@ function M.itemWaySections(id)
 	for _, npc in ipairs(M.itemFacts(id).vendors) do
 		if not had["npc:" .. npc] then
 			had["npc:" .. npc] = true
-			local r = M.claimThingRow({ npc = npc })
+			local r = thingRow({ npc = npc })
 			r.src = "npc:" .. npc
 			sells[#sells + 1] = r
 		end
@@ -1491,7 +1508,7 @@ function M.itemWaySections(id)
 	section("Comes from", gave.open, "open")
 	section("Gave", gave.drop, "drop")
 	section("Taught by", teaches, nil)
-	for _, s2 in ipairs(M.claimItemSections(id)) do out[#out + 1] = s2 end
+	for _, s2 in ipairs(M.claimItemSections(id, thingRow, pace)) do out[#out + 1] = s2 end
 	return out
 end
 
@@ -1671,7 +1688,7 @@ M.NO_WAY = "No known way to get one."
 function M.getItSection(id, waySections)
 	local rows, notes = {}, {}
 	local sec = { label = "Get it", right = "", rows = rows }
-	if not M.known() then
+	if not (M.known() and waySections) then
 		rows[1] = { key = "get:checking", note = M.CHECKING }
 		return sec
 	end
@@ -2372,8 +2389,10 @@ function M.howSections(id)
 		rows[#rows + 1] = { key = "how:batch", note = ("These facts were gathered on %s%s, game build %s."):format(M.dayOf(when), at and (" at " .. at) or "", version) }
 	end
 	out[1] = { label = "Records", right = "", rows = rows }
+	local made = M.itemWays(id)
+	if not made then return nil end
 	local credits = false
-	for _, s in ipairs(M.itemWaySections(id)) do
+	for _, s in ipairs(made) do
 		if s.way == "how" then
 			out[#out + 1] = s
 			credits = true
@@ -2384,10 +2403,12 @@ function M.howSections(id)
 	end
 	return out
 end
--- a level of one way of item id (M.GET_KEY's): every section of that way
+-- a level of one way of item id (M.GET_KEY's): every section of that way; nil while its ways are made
 function M.waySections(id, way)
+	local made = M.itemWays(id)
+	if not made then return nil end
 	local out = {}
-	for _, s in ipairs(M.itemWaySections(id)) do
+	for _, s in ipairs(made) do
 		if s.way == way then out[#out + 1] = s end
 	end
 	return out
@@ -2918,8 +2939,9 @@ M.LOOT_FROM = { npc = "Dropped by", object = "Comes from", item = "Contained in"
 -- gathering, an object, a container, a zone's fishing), each with its sample beside it (how many of how many, never
 -- a rate made of it alone), and a container's own windows (what it holds); under labels saying
 -- whose, the source last
-function M.claimItemSections(id)
+function M.claimItemSections(id, thingRow, pace)
 	local out = {}
+	thingRow = thingRow or M.thingRows(pace)
 	local ci = C.Claims.Item(id) or { vendors = {}, loot = {}, dropped = {}, skinned = {} }
 	local function section(label, rows, titles, way)
 		if #rows == 0 then return end
@@ -2934,7 +2956,7 @@ function M.claimItemSections(id)
 		for _, w in ipairs(v and v.rows or {}) do
 			if w.item == id then prices = M.wareCost(w, M.standingWith(npc), true) end
 		end
-		local row = M.claimThingRow({ npc = npc }, prices)
+		local row = thingRow({ npc = npc }, prices)
 		row.src, row.cost = "npc:" .. npc, prices
 		sells[#sells + 1] = row
 		local src = v and C.Claims.Source(v.build, "vendors")
@@ -2947,6 +2969,7 @@ function M.claimItemSections(id)
 	table.sort(reads, function(a, b) return a.name < b.name or (a.name == b.name and a.key < b.key) end)
 	local ways, order, wayOf = {}, {}, {}
 	for _, key in ipairs(ci.loot) do
+		if pace then pace() end
 		local l = C.Claims.Loot(key)
 		if l and l.id and l.windows > 0 then
 			local got
@@ -2984,7 +3007,7 @@ function M.claimItemSections(id)
 					elseif l.side == "fishing" then
 						row = { name = zoneName(l.id), right = "", go = P.list("zone", l.id, zoneName(l.id)), atlas = "poi-town", map = l.id, dim = true }
 					else
-						row = M.claimThingRow(l.side == "npc" and { npc = l.id } or { object = l.id })
+						row = thingRow(l.side == "npc" and { npc = l.id } or { object = l.id })
 					end
 					row.key = "ci:" .. key .. k.suffix
 					row.src, row.n = l.side == "fishing" and ("zone:" .. l.id) or (l.side .. ":" .. l.id), k.got.drops
@@ -3025,12 +3048,13 @@ function M.claimItemSections(id)
 			counts = function(dt) return { opened = dt.skinned or 0, items = dt.skins } end } }) do
 		local rows = {}
 		for _, npc in ipairs(way.list) do
+			if pace then pace() end
 			local dt = C.Claims.Drops(npc)
 			local c = dt and way.counts(dt)
 			local of = c and c.opened or 0
 			for _, it in ipairs(c and c.items or {}) do
 				if it.item == id and of > 0 then
-					local row = M.valuesRow(M.claimThingRow({ npc = npc }), { ("%d of %d"):format(it.drops, of),
+					local row = M.valuesRow(thingRow({ npc = npc }), { ("%d of %d"):format(it.drops, of),
 						way.share and M.perKill(way.share(dt), it.drops, of) or "", M.each(it.drops, it.qty) })
 					row.key = "cdt:" .. way.of .. ":" .. npc
 					row.src, row.n = "npc:" .. npc, it.drops
@@ -3417,10 +3441,10 @@ function M.otherSide(side)
 end
 -- a row for a thing other players' records name (an NPC's or object's ID): its page when the book
 -- holds it (an unseen entry for one only they saw), else its name alone
-function M.claimThingRow(t, right)
+function M.claimThingRow(t, right, pmap, px, py)
 	local key = t.npc and ("npc:" .. t.npc) or ("object:" .. t.object)
-	local e = FX.entryOf(key)
-	local pmap, px, py = player()
+	local e = t.npc and bs.book.npcs[t.npc] or t.object and bs.book.objects[t.object]
+	if not pmap then pmap, px, py = player() end
 	if e then
 		local here = pmap and e.maps[pmap]
 		local it = M.thingRow(e, here and pmap or nil, here and true or false, px, py)
@@ -3430,6 +3454,25 @@ function M.claimThingRow(t, right)
 	local c = t.npc and C.Claims.Npc(t.npc) or (t.object and C.Claims.Object(t.object))
 	local name = (t.npc and C.NpcNamed(t.npc) and C.NpcName(t.npc)) or (c and c.name) or (t.npc and ("Creature %d"):format(t.npc) or ("Object %d"):format(t.object))
 	return { key = "c" .. key, name = name, right = right or "", dim = true, unseen = true, icon = NO_ICON }
+end
+-- a maker of the rows of things for one page's making (M.claimThingRow's, with right before its own
+-- words): a thing several sections name (a creature in each way others' records say it drops an item
+-- by) made once, each asker given its own copy; pace() before each, when the making is a job's
+function M.thingRows(pace)
+	local made, pmap, px, py = {}, player()
+	return function(t, right)
+		if pace then pace() end
+		local key = t.npc and ("npc:" .. t.npc) or ("object:" .. t.object)
+		local base = made[key]
+		if not base then
+			base = M.claimThingRow(t, nil, pmap, px, py)
+			made[key] = base
+		end
+		local it = {}
+		for k, v in pairs(base) do it[k] = v end
+		if right then it.right = join({ right, it.right }, "  ") end
+		return it
+	end
 end
 -- the source row of a claim: whose, which build, how many players' files, and the file
 function M.sourceRows(build, sources, dataset, prefix)
@@ -3555,7 +3598,10 @@ end
 local function thingList(ent)
 	local key = ent.place.key
 	local out = {}
-	for _, s in ipairs(M.sectionsOf(key)) do
+	-- (nil while what it is made of is made: the page's status says so)
+	local sections = M.sectionsOf(key)
+	if not sections then return out, true end
+	for _, s in ipairs(sections) do
 		out[#out + 1] = { heading = s.label, right = s.right, key = "head:" .. s.label, cols = s.cols }
 		for i, r in ipairs(s.rows) do
 			if i > SHOW and #s.rows > SHOW + 1 then
@@ -3573,7 +3619,9 @@ end
 -- all of one section of a thing
 local function sectionList(ent)
 	local key, label = ent.place.arg:match("^(.-)|(.*)$")
-	for _, s in ipairs(M.sectionsOf(key)) do
+	local sections = M.sectionsOf(key)
+	if not sections then return {}, true end
+	for _, s in ipairs(sections) do
 		if s.label == label then
 			local out = { { heading = s.label, right = s.right, key = "head:" .. s.label, cols = s.cols } }
 			for _, r in ipairs(s.rows) do out[#out + 1] = r end

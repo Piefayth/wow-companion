@@ -109,6 +109,9 @@ function C.NpcName(id) return C.NpcLabel(id) or "Creature "..id end
 function C.NpcNamed(id) return C.NpcLabel(id) ~= nil end
 function C.NpcGameName(id) return record(id).name end
 function C.NpcTitle(id) return record(id).title end
+-- how many times the game has said every tooltip it sent may have changed (a title read before then is
+-- read again when next asked)
+function C.NpcRevision() return revision end
 -- Search subscribes only rows it indexes, not the rest of the packed bestiary.
 function C.NpcFields(id,claim)
 	local r=record(id)
