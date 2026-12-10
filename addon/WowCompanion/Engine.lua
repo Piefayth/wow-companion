@@ -34,8 +34,26 @@
 -- Re-registering a name (a module step replacing its code) disables the old
 -- one first, so its listeners and events go away instead of doubling up.
 -- Frames it made stay (frames cannot be destroyed): Enable reuses them by name.
+--
+-- A file of ours runs a second time when a developer's change to it is run in the running game
+-- (wow-companion dev-load: Link.lua's dev_load). So what a file builds at load that must outlive
+-- that run (a registry, a frame listening for events, a hook, state a load event or another file's
+-- call fills) is kept, never made anew: in the file's published table, or in WC.Kept(name), the
+-- same table at every run of the file, as `K.bus = K.bus or CreateFrame("Frame")`; a frame kept
+-- gets its scripts again from the new code, a hook kept calls the newest function. A file that
+-- only defines functions and values needs none of it. `python -I tools/load_all.py --again` runs
+-- every file a second time and fails on one that leaves the session otherwise than it was.
 ---------------------------------------------------------------------------
 WC = WC or {}
+WC.kept = WC.kept or {}
+function WC.Kept(name)
+	local k = WC.kept[name]
+	if not k then
+		k = {}
+		WC.kept[name] = k
+	end
+	return k
+end
 -- gate >>> (tools/luagame.py loads this block for the tests)
 -- Whose call it is: the player's press, or agent code. Every act of the player's (what spends, sends,
 -- pays a COD, deletes or returns a mail, posts, bids, buys, cancels, scans) and every query of the house
@@ -59,7 +77,9 @@ WC = WC or {}
 -- A stack that cannot be read (secret, in a fight or a restriction of the game's) reads as agent code:
 -- a press or a query then is refused, never let through.
 -- What this cannot see is in Sandbox.lua's header (a guard against a mistake, not an adversary).
-do
+-- Made once a session: the file run again keeps the gate every file took at its load (two gates
+-- would count agent code apart), so a change to this block shows only after a reload.
+if not WC.AGENT_CHUNK then
 	local CHUNK = "=agent "
 	local agent, pressing = 0, 0
 	local function leave(counter, ok, ...)
@@ -99,19 +119,26 @@ do
 end
 -- <<< gate
 do
-	local mods, order = {}, {}
-	local listeners = {}            -- message -> { [owner] = fn }
-	local events = {}               -- event -> { [owner] = fn }
-	local labels = {}               -- event or message -> { [owner] = "Module EVENT" }, for WC.Perf
-	local atLogin = {}
+	-- every registry and frame of this block, kept across the file's second run (above)
+	local E = WC.Kept("Engine")
+	local function kept(key)
+		E[key] = E[key] or {}
+		return E[key]
+	end
+	local mods, order = kept("mods"), kept("order")
+	local listeners = kept("listeners") -- message -> { [owner] = fn }
+	local events = kept("events")       -- event -> { [owner] = fn }
+	local labels = kept("labels")       -- event or message -> { [owner] = "Module EVENT" }, for WC.Perf
+	local atLogin = kept("atLogin")
 	-- The one queue of calls a fight holds back, in the order queued, each with
 	-- what holds it (held() true: wait). Asked again as the fight ends and a
 	-- frame after any restriction of the game's changes (one reads as off during
 	-- its own event's dispatch).
-	local waiting = {} -- { fn, held }
+	local waiting = kept("waiting") -- { fn, held }
 	local function wake()
-		local queued = waiting
-		waiting = {}
+		local queued = {}
+		for i, w in ipairs(waiting) do queued[i] = w end
+		for i = #waiting, 1, -1 do waiting[i] = nil end
 		for _, w in ipairs(queued) do
 			if w.held() then
 				waiting[#waiting + 1] = w
@@ -121,7 +148,8 @@ do
 			end
 		end
 	end
-	local bus = CreateFrame("Frame")
+	local bus = E.bus or CreateFrame("Frame")
+	E.bus = bus
 	bus:RegisterEvent("PLAYER_LOGIN")
 	bus:RegisterEvent("PLAYER_REGEN_ENABLED")
 	pcall(bus.RegisterEvent, bus, "ADDON_RESTRICTION_STATE_CHANGED")
@@ -159,7 +187,7 @@ do
 	-- fn(...) caught, so the caller goes on; a failure goes to the game's error
 	-- handler (Logs\General.log, which the PC reads for the agents), once per
 	-- label and error, so a per-frame caller does not flood it. Whether it ran.
-	local reported = {}
+	local reported = kept("reported")
 	function WC.Safely(label, fn, ...)
 		local ok, err = pcall(fn, ...)
 		if not ok then
@@ -207,7 +235,8 @@ do
 			f = f:GetParent()
 		end
 	end
-	local mode = CreateFrame("Frame")
+	local mode = E.mode or CreateFrame("Frame")
+	E.mode = mode
 	mode:RegisterEvent("INPUT_DEVICE_INTERFACE_TRANSITION")
 	-- A look at mouse mode with the controller on (the player, 2026-12-08: they want to see mouse
 	-- mode in game, not offline drawings): WC.mousePreview, which WC.Mouse() honours, turned on and
@@ -246,7 +275,7 @@ do
 	-- its call now out of combat, and in a fight keeps the latest call per frame
 	-- and makes it when the fight ends (WC.AfterCombat's queue). tools/luarules.py
 	-- holds the rest of the addon to that.
-	local owed = {} -- key -> fn, the latest deferred call for that frame and kind
+	local owed = kept("owed") -- key -> fn, the latest deferred call for that frame and kind
 	-- An owed call waits out the lockdown and the game's Combat restriction,
 	-- which is what SecureHelper refuses it on. It is owed whatever the moment
 	-- reads: as a fight begins, neither reads as on yet.
@@ -362,8 +391,8 @@ do
 	-- bags) says instead whether it holds it as the fight ends. A protected window
 	-- (the Companion window) keeps the controller in a fight: shown and hidden then
 	-- by secure code of its own, so these leave it alone.
-	local panels = {} -- every window WC.ShowPanel opened -> true, or its holds()
-	local stowed = {} -- frame -> its points and clamping, while stowed
+	local panels = kept("panels") -- every window WC.ShowPanel opened -> true, or its holds()
+	local stowed = kept("stowed") -- frame -> its points and clamping, while stowed
 	local function unstow(frame)
 		local was = stowed[frame]
 		if not was then return end
@@ -383,7 +412,8 @@ do
 			end
 		end
 	end
-	local fight = CreateFrame("Frame")
+	local fight = E.fight or CreateFrame("Frame")
+	E.fight = fight
 	if Enum.AddOnRestrictionType and Enum.AddOnRestrictionState
 		and pcall(fight.RegisterEvent, fight, "ADDON_RESTRICTION_STATE_CHANGED") then
 		fight:SetScript("OnEvent", function(_, _, kind, state)
@@ -499,7 +529,8 @@ do
 		end
 	end
 
-	local proto = {}
+	-- (kept: a module made before the file's second run takes the new methods)
+	local proto = kept("proto")
 	proto.__index = proto
 	function proto:On(msg, fn)
 		listeners[msg] = listeners[msg] or {}
@@ -627,7 +658,7 @@ do
 	--   WC.Capabilities()                -- { { name, using = { provider names, best first } } }
 	-- Best first: WowCompanionDB.capabilities[cap] when it names a loaded
 	-- provider, then rank (higher first). Built-ins rank 0.
-	local providers = {}            -- capability -> { { name, impl, addon, rank } }
+	local providers = kept("providers") -- capability -> { { name, impl, addon, rank } }
 	function WC.Provide(cap, name, impl, opts)
 		opts = opts or {}
 		local list = providers[cap] or {}
@@ -744,7 +775,8 @@ do
 	-- asked, and the count again; still past it, a problem says the file will not load.
 	local LIMIT = 262143
 	local SAFE = math.floor(LIMIT * 0.75)
-	local files = { WowCompanion = { globals = { "WowCompanionDB" } } } -- addon -> { globals, shrink }
+	local files = E.files or { WowCompanion = { globals = { "WowCompanionDB" } } } -- addon -> { globals, shrink }
+	E.files = files
 	-- the distinct constants a save of these would write: a string names a saved global (the
 	-- name a constant too, its table walked), a table is walked as it is
 	function WC.SaveConstants(...)
@@ -801,7 +833,8 @@ do
 	-- data at PLAYER_LOGOUT): registered anew at each PLAYER_ENTERING_WORLD, after the
 	-- modules' own registrations at login (which handler runs first between frames
 	-- registered in that order is unmeasured here)
-	local guardFrame = CreateFrame("Frame")
+	local guardFrame = E.guardFrame or CreateFrame("Frame")
+	E.guardFrame = guardFrame
 	guardFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 	guardFrame:SetScript("OnEvent", function(self, event)
 		if event == "PLAYER_ENTERING_WORLD" then
@@ -813,14 +846,15 @@ do
 		if not ok then geterrorhandler()(err) end
 	end)
 
-	local saved = {}
-	local loader = CreateFrame("Frame")
+	local saved = kept("saved")
+	local loader = E.loader or CreateFrame("Frame")
+	E.loader = loader
 	loader:RegisterEvent("ADDON_LOADED")
 	-- Which of our addons loaded this session, written to WowCompanionDB.addons:
 	-- the PC learns what is running from this (never from the game's AddOns.txt,
 	-- which says what is enabled), shows options and gives agents rules only
 	-- for these. The slots are left out.
-	local loaded = {}
+	local loaded = kept("loaded")
 	loader:RegisterEvent("PLAYER_LOGOUT")
 	loader:SetScript("OnEvent", function(_, event, name)
 		if event == "PLAYER_LOGOUT" then
