@@ -230,9 +230,10 @@ function WC.Lines(parent)
 				end
 				f.right:SetText(l.count or l.value or "")
 				local rw = l.count and (x0 + block - lead - priceW - 2)
-					or (l.value and l.value ~= "") and (f.right:GetStringWidth() + 14) or 0
+					or (l.value and l.value ~= "") and (f.right:GetUnboundedStringWidthForText(tostring(l.value)) + 14) or 0
 				local room = math.max(1, x0 + block - pad - lead)
-				local stacked = not tabled and not l.count and rw > 0 and wide(l.text) + rw > room
+				local stacked = not cols and not l.count and rw > 0
+					and f.left:GetUnboundedStringWidthForText(l.text or "") + rw > room
 				f.left:ClearAllPoints()
 				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", lead, y)
 				f.left:SetWidth(math.max(1, (l.cells and (l.text or "") ~= "") and (nameEnd - lead)
@@ -266,6 +267,8 @@ function WC.Lines(parent)
 					f.right:SetWidth(room)
 					f.right:SetWordWrap(true)
 					h = h + f.right:GetStringHeight()
+				elseif rw > 0 then
+					h = math.max(h, f.right:GetStringHeight())
 				end
 				if type(l.progress) == "number" then
 					if not f.meter then

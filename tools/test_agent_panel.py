@@ -416,6 +416,37 @@ assert(WC.Pages.FromPlace({ kind = "chart", item = 8170 }) == "chart:8170")
 
 -- Window build calls WC.Panel.PlaceRoom(WINDOW) before drawing
 WC.Panel.PlaceRoom(WINDOW)
+do
+	WRAPS = true
+	local rows = WC.PanelBuild.Build({ sections = { { kind = "facts", rows = {
+		{ key = "Recorded loot windows", value = "4/9 = 44.4% (18.9%-73.3%); 2 unlinked empty windows" },
+		{ key = "EG Link", value = "First\nSecond\nThird" }, { key = "End", value = "0" },
+	} } } }).lines
+	local view = WC.Lines(WINDOW)
+	local function drawn(text)
+		for _, r in ipairs(REGIONS) do
+			if r.parent == WINDOW and r.shown and r.text == text then return r end
+		end
+		error(text)
+	end
+	for _, width in ipairs({ 200, 900, 200 }) do
+		local bottom = view:Lay(rows, width, 0)
+		local label, value = drawn(rows[1].text), drawn(rows[1].value)
+		local second, last = drawn(rows[2].value), drawn(rows[3].value)
+		local y = value.points[1][5]
+		if width == 200 then
+			assert(value.points[1][1] == "TOPLEFT" and y <= -label:GetStringHeight())
+			assert(value:GetWidth() == width and value:GetStringHeight() > 12)
+		else
+			assert(value.points[1][1] == "TOPRIGHT" and y == 0)
+		end
+		assert(second.points[1][5] <= y - value:GetStringHeight())
+		assert(last.points[1][5] <= second.points[1][5] - second:GetStringHeight())
+		assert(bottom <= last.points[1][5] - last:GetStringHeight())
+	end
+	view:Hide()
+	WRAPS = false
+end
 DRAWING = true
 assert(not pcall(CreateFrame, "Frame", nil, WINDOW), "stand-in must reject parented frames while drawing")
 

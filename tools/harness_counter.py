@@ -98,10 +98,13 @@ local methods = {
 	GetFrameLevel = function() return 1 end, GetEffectiveScale = function() return 1 end,
 	GetVerticalScroll = function(s) return s.vs or 0 end, SetVerticalScroll = function(s, v) s.vs = v end,
 	GetVerticalScrollRange = function() return 0 end,
-	-- one line; words that wrap in a width (WRAPS: the panel-layout walk's) as many lines as they take
 	GetStringHeight = function(s)
-		if WRAPS and s.wraps and (s.w or 0) > 0 then return 12 * math.max(1, math.ceil(#(s.text or "") * 6 / s.w)) end
-		return 12
+		local lines = 0
+		for line in ((s.text or "") .. "\n"):gmatch("(.-)\n") do
+			local wrap = WRAPS and s.wraps and (s.w or 0) > 0
+			lines = lines + (wrap and math.max(1, math.ceil(#line * 6 / s.w)) or 1)
+		end
+		return 12 * lines
 	end,
 	SetWordWrap = function(s, on) s.wraps = on end,
 	GetStringWidth = function(s) return #(s.text or "") * 6 end,

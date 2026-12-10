@@ -139,6 +139,7 @@ local M = {
 	SetFormattedText = function(s, f, ...) s._text = f:format(...) end,
 	GetStringWidth = function(s) return #tostring(s._text or "") * 6 end, GetStringHeight = function() return 12 end,
 	GetUnboundedStringWidth = function(s) return #tostring(s._text or "") * 6 end,
+	GetUnboundedStringWidthForText = function(_, t) return #t * 6 end,
 	GetLineHeight = function() return 12 end, GetNumLines = function() return 1 end,
 	GetFont = function() return "Fonts\\FRIZQT__.TTF", 12, "" end,
 	GetTextColor = function() return 1, 1, 1, 1 end, GetVertexColor = function() return 1, 1, 1, 1 end,
