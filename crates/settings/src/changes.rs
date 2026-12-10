@@ -1,12 +1,9 @@
 //! What the companion put on this PC, so the setup window can show it and take it
 //! all back out.
 //!
-//! `install` records each addon folder it writes in a ledger,
-//! `%LOCALAPPDATA%\wow-companion\changes.txt`, one `folder<TAB><path>` line each.
-//! The ledger is what is ours. Uninstall removes exactly:
-//! - the ledger's addon folders (a line naming anything not directly inside an
-//!   AddOns folder is ignored). Install removes a folder it wrote before and no
-//!   longer writes.
+//! Install registers an AddOns root before writing there. Each managed folder carries
+//! its own ownership file from creation until retirement. Uninstall removes:
+//! - marked addon folders in registered roots.
 //! - those addons' saved data in the game's WTF folder (`<folder>.lua` and the
 //!   game's `.bak` copies).
 //! - addons the agent installed (`addons.json`), only when asked to.
@@ -25,47 +22,105 @@ fn ledger() -> Option<PathBuf> {
     Some(crate::dir()?.join("changes.txt"))
 }
 
-/// Add these addon folders to the ledger (ones already in it are kept once).
-pub fn record_folders(folders: &[PathBuf]) -> io::Result<()> {
-    let path = ledger().ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))?;
-    let mut text = fs::read_to_string(&path).unwrap_or_default();
-    let mut added = false;
-    for folder in folders {
-        let line = format!("folder\t{}", folder.display());
-        if !text.lines().any(|known| known == line) {
-            text.push_str(&line);
-            text.push('\n');
-            added = true;
-        }
-    }
-    if added {
-        fs::create_dir_all(path.parent().unwrap())?;
-        fs::write(&path, text)?;
-    }
-    Ok(())
+pub const OWNER: &str = ".wow-companion-owner";
+
+/// Keep one open throughout install. A staged folder is ours before its name
+/// becomes visible, and a retired folder leaves its name before it is erased.
+pub struct Install {
+    _lock: fs::File,
+    root: PathBuf,
+    stage: PathBuf,
 }
 
-/// Remove the addon folders an earlier install wrote into `addons` that this one
-/// did not (`written`): an addon retired or replaced (WowCompanion_Wheel by
-/// SimpleController_Wheels) would otherwise stay installed beside its
-/// replacement. Returns each removed, and each the game holds.
-pub fn retire(addons: &Path, written: &[PathBuf]) -> (Vec<PathBuf>, Vec<String>) {
-    let ledger = ledger().and_then(|path| fs::read_to_string(path).ok()).unwrap_or_default();
-    retire_in(&ledger, addons, written)
+impl Install {
+    pub fn open(root: &Path) -> io::Result<Self> {
+        Self::open_in(root, &crate::made_dir()?)
+    }
+
+    fn open_in(root: &Path, data: &Path) -> io::Result<Self> {
+        let lock = crate::lock_file(&data.join("changes.lock"))?;
+        fs::create_dir_all(root)?;
+        let root = root.canonicalize()?;
+        let path = data.join("changes.txt");
+        let mut roots = match fs::read_to_string(&path) {
+            Ok(text) => roots_in(&text),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(err) => return Err(err),
+        };
+        if !roots.contains(&root) {
+            roots.push(root.clone());
+            let text: String = roots.iter().map(|dir| format!("root\t{}\n", dir.display())).collect();
+            crate::replace_file(&path, text.as_bytes())?;
+        }
+        let stage = root.join(OWNER);
+        let install = Self { _lock: lock, root, stage };
+        install.clear_stage()?;
+        Ok(install)
+    }
+
+    fn clear_stage(&self) -> io::Result<()> {
+        if self.stage.join(OWNER).try_exists()? {
+            let tree = self.stage.join("tree");
+            if tree.try_exists()? { fs::remove_dir_all(tree)?; }
+            fs::remove_file(self.stage.join(OWNER))?;
+            fs::remove_dir(&self.stage)?;
+        } else if self.stage.try_exists()? {
+            fs::remove_dir(&self.stage)?;
+        }
+        Ok(())
+    }
+
+    fn stage(&self) -> io::Result<PathBuf> {
+        fs::create_dir(&self.stage)?;
+        fs::write(self.stage.join(OWNER), [])?;
+        Ok(self.stage.join("tree"))
+    }
+
+    pub fn claim(&self, name: &str) -> io::Result<PathBuf> {
+        let path = self.root.join(name);
+        if path.parent() != Some(&self.root) || !in_addons(&path) || path == self.stage {
+            return Err(io::Error::other("invalid addon folder"));
+        }
+        if path.try_exists()? {
+            if !fs::symlink_metadata(&path)?.file_type().is_dir() {
+                return Err(io::Error::other("addon path is not a directory"));
+            }
+            if !path.join(OWNER).try_exists()? { fs::write(path.join(OWNER), [])?; }
+        } else {
+            let tree = self.stage()?;
+            fs::create_dir(&tree)?;
+            fs::write(tree.join(OWNER), [])?;
+            fs::rename(tree, &path)?;
+            self.clear_stage()?;
+        }
+        Ok(path)
+    }
+
+    pub fn retire(&self, written: &[PathBuf]) -> io::Result<()> {
+        for folder in owned(&self.root)? {
+            if !written.contains(&folder) {
+                fs::rename(&folder, self.stage()?)?;
+                self.clear_stage()?;
+            }
+        }
+        Ok(())
+    }
 }
 
-fn retire_in(ledger: &str, addons: &Path, written: &[PathBuf]) -> (Vec<PathBuf>, Vec<String>) {
-    let (mut removed, mut failed) = (Vec::new(), Vec::new());
-    for folder in ledger.lines().filter_map(|line| line.strip_prefix("folder\t")).map(PathBuf::from) {
-        if folder.parent() != Some(addons) || written.contains(&folder) || !folder.is_dir() {
-            continue;
-        }
-        match fs::remove_dir_all(&folder) {
-            Ok(()) => removed.push(folder),
-            Err(err) => failed.push(format!("{}: {err}", folder.display())),
+fn roots_in(text: &str) -> Vec<PathBuf> {
+    text.lines().filter_map(|line| line.strip_prefix("root\t")).map(PathBuf::from)
+        .filter(|path| path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("AddOns"))).collect()
+}
+
+fn owned(root: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut folders = Vec::new();
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        if entry.file_name() != OWNER && entry.file_type()?.is_dir() && entry.path().join(OWNER).is_file() {
+            folders.push(entry.path());
         }
     }
-    (removed, failed)
+    Ok(folders)
 }
 
 /// A folder directly inside an AddOns folder: the only kind a ledger line may name.
@@ -102,12 +157,7 @@ impl Changes {
     /// `find` with the ledger, the agent's addons.json and the data folder given.
     fn find_in(addons: Option<&Path>, ledger: &str, agent: &str, data: Option<PathBuf>) -> Changes {
         let mut changes = Changes::default();
-        let mut folders: Vec<PathBuf> = ledger
-            .lines()
-            .filter_map(|line| line.strip_prefix("folder\t"))
-            .map(PathBuf::from)
-            .filter(|folder| in_addons(folder))
-            .collect();
+        let mut folders: Vec<PathBuf> = roots_in(ledger).iter().flat_map(|root| owned(root).unwrap_or_default()).collect();
         folders.sort();
         folders.dedup();
         if let Some(addons) = addons {
@@ -137,7 +187,7 @@ impl Changes {
             }
         };
         for folder in &self.folders {
-            gone(folder, fs::remove_dir_all(folder));
+            if folder.join(OWNER).is_file() { gone(folder, fs::remove_dir_all(folder)); }
         }
         for file in &self.saved {
             gone(file, fs::remove_file(file));
@@ -213,56 +263,12 @@ fn agent_addons(addons: &Path, text: &str) -> Vec<(String, Vec<PathBuf>)> {
 /// Just enough JSON for `addons.json`: each `"name"` string and the strings of
 /// the `"folders"` array after it.
 fn parse_agent_addons(text: &str) -> Vec<(String, Vec<String>)> {
-    let mut out: Vec<(String, Vec<String>)> = Vec::new();
-    let mut rest = text;
-    while let Some(at) = rest.find('"') {
-        let Some((key, after)) = string(&rest[at..]) else { break };
-        let after = after.trim_start().strip_prefix(':').map(str::trim_start);
-        rest = after.unwrap_or(&rest[at + 1..]);
-        let Some(after) = after else { continue };
-        match key.as_str() {
-            "name" => {
-                if let Some((name, next)) = string(after) {
-                    out.push((name, Vec::new()));
-                    rest = next;
-                }
-            }
-            "folders" => {
-                let Some(list) = after.strip_prefix('[') else { continue };
-                let end = list.find(']').unwrap_or(list.len());
-                let mut items = &list[..end];
-                while let Some(start) = items.find('"') {
-                    let Some((folder, next)) = string(&items[start..]) else { break };
-                    if let Some((_, folders)) = out.last_mut() {
-                        folders.push(folder);
-                    }
-                    items = next;
-                }
-                rest = &list[end..];
-            }
-            _ => {}
-        }
-    }
-    out
-}
-
-/// A JSON string at the start of `text`, and what follows it.
-fn string(text: &str) -> Option<(String, &str)> {
-    let body = text.strip_prefix('"')?;
-    let mut out = String::new();
-    let mut chars = body.char_indices();
-    while let Some((at, ch)) = chars.next() {
-        match ch {
-            '"' => return Some((out, &body[at + 1..])),
-            '\\' => match chars.next()?.1 {
-                'n' => out.push('\n'),
-                't' => out.push('\t'),
-                other => out.push(other),
-            },
-            ch => out.push(ch),
-        }
-    }
-    None
+    let Ok(records) = serde_json::from_str::<Vec<serde_json::Value>>(text) else { return Vec::new() };
+    records.into_iter().filter_map(|record| {
+        let name = record.get("name")?.as_str()?.to_owned();
+        let folders = serde_json::from_value(record.get("folders")?.clone()).ok()?;
+        Some((name, folders))
+    }).collect()
 }
 
 #[cfg(test)]
@@ -272,7 +278,7 @@ mod tests {
     #[test]
     fn agent_addons_are_read_from_their_ledger() {
         let text = r#"[
-  { "name": "Polestar", "version": "0.3.5", "folders": [ "Polestar", "Polestar_Nav" ] },
+  { "folders": [ "Polestar", "Polestar_Nav" ], "version": "0.3.5", "name": "Polestar" },
   { "name": "Auc \"tionator\"", "source": "x", "folders": ["Auctionator"] }
 ]"#;
         assert_eq!(
@@ -299,16 +305,15 @@ mod tests {
         for folder in ["WowCompanion", "WowCompanion_Wheel", "Polestar"] {
             fs::create_dir_all(addons.join(folder)).unwrap();
         }
-        let elsewhere = root.join("Other").join("AddOns").join("WowCompanion_Wheel");
-        fs::create_dir_all(&elsewhere).unwrap();
-        let ledger: String = [addons.join("WowCompanion"), addons.join("WowCompanion_Wheel"), elsewhere.clone()]
-            .iter()
-            .map(|folder| format!("folder\t{}\n", folder.display()))
-            .collect();
-        let (removed, failed) = retire_in(&ledger, &addons, &[addons.join("WowCompanion")]);
-        assert_eq!(removed, vec![addons.join("WowCompanion_Wheel")]);
-        assert!(failed.is_empty());
-        assert!(addons.join("WowCompanion").is_dir() && addons.join("Polestar").is_dir() && elsewhere.is_dir());
+        let install = Install::open_in(&addons, &root).unwrap();
+        let kept = install.claim("WowCompanion").unwrap();
+        let retired = install.claim("WowCompanion_Wheel").unwrap();
+        install.retire(std::slice::from_ref(&kept)).unwrap();
+        assert!(!retired.exists());
+        fs::create_dir(&retired).unwrap();
+        install.retire(&[kept]).unwrap();
+        assert!(retired.is_dir() && addons.join("Polestar").is_dir());
+        drop(install);
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -350,10 +355,9 @@ mod tests {
         fs::create_dir_all(addons.join("Polestar")).unwrap();
         let data = root.join("data");
         fs::create_dir_all(&data).unwrap();
-        // the ledger is what is ours; a line naming anything outside an AddOns folder is ignored
-        let mut ledger: String = ours.iter().map(|folder| format!("folder\t{}\n", addons.join(folder).display())).collect();
-        ledger.push_str(&format!("folder\t{}\n", root.join("WTF").display()));
-        let changes = Changes::find_in(Some(&addons), &ledger, r#"[{"name": "Polestar", "folders": ["Polestar", "..\x"]}]"#, Some(data.clone()));
+        let ledger = format!("root\t{}\n", addons.display());
+        for folder in ours { fs::write(addons.join(folder).join(OWNER), []).unwrap(); }
+        let changes = Changes::find_in(Some(&addons), &ledger, r#"[{"folders":["Polestar","../x"],"name":"Polestar"}]"#, Some(data.clone()));
         assert_eq!(changes.folders.len(), 4);
         assert_eq!(changes.saved.len(), 4);
         assert_eq!(changes.agent_addons, vec![("Polestar".to_string(), vec![addons.join("Polestar")])]);
