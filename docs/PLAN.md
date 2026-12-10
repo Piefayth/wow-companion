@@ -86,6 +86,10 @@ on one file is how replies got lost.
 
 ## Later
 
+- **The walking maps' body measured in play** (the player, 2026-12-09): `tools/nav/surfaces.py`'s
+  DROP (14.57 yd), STEP (1.6), HEIGHT (1.9) and SWIM (1.3) are starting values with no source of
+  ours; each is replaced by a measurement: the smallest fall that did damage (Harvest), the steps
+  up and the room the player's walked points show, the water depth they swam at.
 - **Ground targeting** (the player, 2026-11-29: "eventually"): the campfire and
   sleeping bag (24 reports, "you just have to aim weird"), then ground spells in
   general; the druid's Hurricane once trained gives a character to test on.
