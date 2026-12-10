@@ -866,7 +866,8 @@ do
 	local DAL1_LINK = "|cff0070dd|Hitem:12940:0:0:0:0:0:0:0|h[Dal'Rend's Sacred Charge]|h|r"
 	local DAL2_LINK = "|cff0070dd|Hitem:12939:0:0:0:0:0:0:0|h[Dal'Rend's Tribal Guardian]|h|r"
 	local asked = {}
-	WC.ItemAsk = function(l) asked[#asked + 1] = l end
+	local unserved = {}
+	WC.ItemAsk = function(l) asked[#asked + 1] = l return not unserved[l] end
 
 	local equippedLinks = { [3] = WORN_LINK, [16] = KROL_LINK, [17] = MIRAH_LINK }
 	GetInventoryItemLink = function(_, slot) return equippedLinks[slot] end
@@ -1016,6 +1017,10 @@ do
 	assert(pendPage.waiting == true and #asked > 0, "uncached item must request load and mark waiting")
 	assert(pendPage.tableLines[1][2].cells[1] == "Empty" and pendPage.tableLines[1][3].cells[1] == "Loading…",
 		"empty slot and loading item must be shown honestly")
+	-- an item the game cannot send (or left unanswered) ends, never pending for good
+	unserved["item:999999"] = true
+	local goneCompare = WC.PanelBuild.Build({ sections = { { kind = "compare", items = { "item:999999" } } } })
+	assert(not goneCompare.waiting and goneCompare.tableLines[1][2].cells[1] == "Not served", "an unserved item must say so")
 
 	-- Restore stubs
 	GetInventoryItemID, GetInventoryItemLink = origEquipID, origEquipLink

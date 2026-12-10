@@ -539,15 +539,12 @@ local function readGearItem(rawAddr)
 
 	local ok, name, fullLink, quality, itemLevel, minLevel, _, itemSubType, _, equipLoc, icon, sell, classID, subclassID, _, _, setID =
 		pcall(C_Item and C_Item.GetItemInfo or function() end, link or id)
-	local absent = ok and not (issecretvalue and issecretvalue(name)) and name == nil
 	name = ok and shownStr(name) or nil
 	if not name then
-		if absent then
-			if WC.ItemAsk then WC.ItemAsk(link or ("item:" .. id))
-			elseif C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
-		end
+		-- still coming, or the game said it cannot send it (or left it unanswered): never pending for good
+		local coming = WC.ItemAsk(link or ("item:" .. id))
 		return {
-			pending = true, id = id, link = link or ("item:" .. id), addr = addr, equipSlot = equipSlot,
+			pending = coming, unserved = not coming, id = id, link = link or ("item:" .. id), addr = addr, equipSlot = equipSlot,
 			name = WC.ItemName(id) or ("Item " .. id), icon = itemIcon(id), isGear = true, stats = {},
 		}
 	end
@@ -620,6 +617,7 @@ end
 local function gearCell(g, met, mk)
 	if g.empty then return met == "ilvl" and "Empty" or "—" end
 	if g.pending then return met == "ilvl" and "Loading…" or "…" end
+	if g.unserved then return met == "ilvl" and "Not served" or "—" end
 	if met == "ilvl" then return g.ilvl and tostring(g.ilvl) or "—"
 	elseif met == "level" then return g.minLevel and tostring(g.minLevel) or "—"
 	elseif met == "armor" then
