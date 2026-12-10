@@ -1626,8 +1626,17 @@ def recovery_and_paint():
         _G.TEST_E = { e1, e2, e3, byId }
         _G.GET_AIMED = function() return aimed end
     """)
+    elua.execute("WC.Saved = function(_, n) _G[n] = {} end WC.Has = function() end "
+                 "WC.Module = function() return {} end WC.Safely = function(_, fn, ...) return fn(...) end")
+    elua.execute(open(os.path.join(HERE, "..", "addon", "WowCompanion", "Aim.lua"), encoding="utf8").read())
     elua.execute(open(os.path.join(HERE, "..", "addon", "WowCompanion_Errands", "Route.lua"), encoding="utf8").read())
     elua.execute(r"""
+        assert(WC.Errands.Route("P"))
+        local stale = ROUTE_FRAME()
+        stale.OnUpdate(stale, 0.016)
+        WC.Aim.Set("Panel", "B", {{map=1,x=90,y=1}}, "New destination")
+        for i = 1, 200 do if stale.shown then stale.OnUpdate(stale, 0.016) end end
+        assert(not GET_AIMED() and TEST_E[1].step == nil, "a superseded route published its result")
         assert(WC.Errands.Route("P"))
         local f = ROUTE_FRAME()
         -- Run 1 poll tick, then complete e1 and delete e2 mid-poll!

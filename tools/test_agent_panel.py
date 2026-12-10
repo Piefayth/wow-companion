@@ -50,6 +50,7 @@ InCombatLockdown = function() return COMBAT == true end
 COMBAT = false
 MOUSE = false
 WC.Mouse = function() return MOUSE end
+WC.Saved = function(_, key) _G[key] = _G[key] or {} end
 WC.HOLD = 0.8
 WC.Kept = WC.Kept or function(k)
 	WC._kept = WC._kept or {}

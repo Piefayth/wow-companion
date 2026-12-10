@@ -40,9 +40,9 @@ LISTINGS = { { auction = 900, id = 26, status = "active" } }
 RECORD = { { ev = "cancelled", auction = 800, id = 25, units = 5 }, { ev = "expired", auction = 803, id = 25, units = 5 },
 	{ ev = "unlisted", auction = 804, id = 25, units = 5 }, { ev = "sold", auction = 805, id = 25, units = 2 } }
 WC = {
-	Saved = function() end,
+	Saved = function(_, name) _G[name] = _G[name] or {} end,
 	Module = function()
-		local m = { On = function(_, msg, fn) HEARS[msg] = fn end }
+		local m = { Event = function(_, ev, fn) HEARS[ev] = fn end, On = function(_, msg, fn) HEARS[msg] = fn end }
 		MODULES[#MODULES + 1] = m
 		return m
 	end,
@@ -114,7 +114,44 @@ CASES = {
 def main():
     lua = luagame.runtime()
     lua.execute(GAME)
+    lua.execute("""
+        local use = WC.Use
+        WC.Use = function(cap)
+            local impl = use(cap)
+            if cap == "nav" then
+                impl.aim = function(_, x) arrow = x end
+                impl.release = function() arrow = nil end
+            end
+            return impl
+        end
+        WC.Has = function(cap, method) return (WC.Use(cap) or {})[method] end
+    """)
+    aim = open(os.path.join(ROOT, "addon", "WowCompanion", "Aim.lua"), encoding="utf-8").read()
+    lua.execute(aim)
     lua.execute(open(FILE, encoding="utf-8").read())
+    lua.execute("""
+        local E = WC.Errands
+        MODULES[1]:Enable()
+        local id = E.Add{ text="guidance", plan="Test", done={level=50}, place={map=1,x=1,y=2} }
+        local e = E.Get(id)
+        E.Aim(e)
+        assert(E.Following() == "Test" and arrow == 1)
+        E.Edit(id, {place={map=1,x=25,y=2}})
+        assert(arrow == 25, "edited errand left the arrow at its old point")
+        e.place = {map=1,x=30,y=2}
+        arrow = nil
+        HEARS.PLAYER_LOGIN()
+        assert(arrow == 30, "login restored yesterday's errand coordinates")
+        WC.Aim.Set("Panel", "spot", {{map=1,x=88,y=5}}, "Camp")
+        assert(not E.Following(), "former owner still marked FOLLOWING")
+        arrow = nil
+        HEARS.PLAYER_LOGIN()
+        SCRIPTS.OnEvent(nil, "PLAYER_LOGIN")
+        assert(arrow == 88, "Errands took the panel's destination on login")
+        E.Aim(e)
+        E.Remove(id)
+        assert(not arrow and not WC.Aim.Holds("errands"), "removed errand kept the arrow")
+    """)
     fails = []
 
     def want(what, got, expect):

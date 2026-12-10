@@ -69,7 +69,6 @@ local function store()
 	WowCompanionErrandsDB[k] = WowCompanionErrandsDB[k] or { items = {} }
 	return WowCompanionErrandsDB[k]
 end
-function E.Following() return store().following end
 function E.TrackerHidden() return store().trackerHidden end
 
 function E.MarkRouted(plan)
@@ -152,6 +151,7 @@ end
 -- yards from the player to a map point { map, x, y }, or nil off its continent
 local function yardsTo(p)
 	local nav = WC.Use("nav")
+	if not (nav and nav.here and nav.world) then return end
 	local hc, ha, hb = nav.here()
 	local c, a, b = nav.world(p.map, p.x, p.y)
 	return yardsBetween(hc, ha, hb, c, a, b)
@@ -508,7 +508,7 @@ end
 local measured = {} -- errand id -> { yards, eta, etaAt }
 local function measure(full)
 	local nav = WC.Use("nav")
-	if not nav then return end
+	if not (nav and nav.here and nav.world) then return end
 	local hc, ha, hb = nav.here()
 	for _, e in ipairs(E.List()) do
 		if full and e.place and not e.at and not found[e.id] then resolve(e) end
@@ -523,7 +523,7 @@ local function measure(full)
 				-- Polestar plans the trip in the background and answers "busy" until
 				-- it has: ask again in 3 s while there is no answer, every 20 s after
 				local wait = m.eta and 20 or 3
-				if not InCombatLockdown() and (not m.etaAt or GetTime() - m.etaAt > wait) then
+				if nav.travel and not InCombatLockdown() and (not m.etaAt or GetTime() - m.etaAt > wait) then
 					m.eta, m.etaAt = nav.travel(nil, nil, nil, p.map, p.x, p.y) or m.eta, GetTime()
 				end
 			end
@@ -589,7 +589,7 @@ function E.StepText(e)
 end
 local function drawPins()
 	local pins = WC.Use("pins")
-	if not pins then return end
+	if not (pins and pins.set) then return end
 	local points = {}
 	for _, e in ipairs(E.List()) do
 		local p = E.Where(e)
@@ -670,6 +670,11 @@ local function checkDue(due)
 		return "due needs { from = time(), to = a later time() }"
 	end
 end
+local function planChanged(e)
+	if e.plan and WC.Aim.Holds("route", e.plan) then E.ResumeRoute(e.plan) end
+	E.Changed()
+end
+
 function E.Add(e)
 	if type(e) ~= "table" or type(e.text) ~= "string" or e.text == "" then return nil, "an errand needs text" end
 	local why = checkPlace(e.place) or checkPress(e) or checkDue(e.due) or checkDone(e.done)
@@ -686,14 +691,15 @@ function E.Add(e)
 		everyone = e.everyone and true or nil }
 	list[#list + 1] = item
 	resolve(item)
-	E.Changed()
+	planChanged(item)
 	return item.id
 end
 function E.Remove(what)
 	local list, i = find(what)
 	if not list then return nil, "no errand like " .. tostring(what) end
-	table.remove(list, i)
-	E.Changed()
+	local e = table.remove(list, i)
+	if WC.Aim.Holds("errands", e.id) then WC.Aim.Release("errands") end
+	planChanged(e)
 	return true
 end
 function E.Edit(what, fields)
@@ -709,37 +715,58 @@ function E.Edit(what, fields)
 		e.place, e.at, found[e.id] = fields.place, nil, nil
 		resolve(e)
 	end
-	E.Changed()
+	if WC.Aim.Holds("errands", e.id) then E.Aim(e, true) end
+	planChanged(e)
 	return true
 end
 
 -- the arrow ------------------------------------------------------------------------------
 -- quiet: no chat line (the aim set again after a reload, which forgets the arrow's)
 function E.Aim(e, quiet)
+	if not (e and E.Get(e.id) == e and not e.doneAt and WC.Aim.Can()) then return end
 	local p = E.Where(e)
-	if not (p and WC.Aim.Can()) then return end
+	if not p then
+		if WC.Aim.Holds("errands", e.id) then WC.Aim.Hold("errands", e.id) end
+		return
+	end
 	WC.Aim.Set("errands", e.id, { { map = p.map, x = p.x, y = p.y, label = e.text } }, e.text)
-	store().following, store().aimed = e.plan, e.id
 	if not quiet then WC.Say("Arrow: " .. e.text) end
-	E.Changed()
 	return true
 end
+WC.Aim.RestoreWith("errands", function(id)
+	local e = E.Get(id)
+	if not e or e.doneAt then return WC.Aim.Release("errands") end
+	resolve(e)
+	E.Aim(e, true)
+end)
+WC.Aim.OnChange(function(owner, _, previous)
+	if owner == "errands" or previous == "errands" or owner == "route" or previous == "route" then
+		WC.Send("ERRANDS_CHANGED")
+	end
+end)
+
+function E.Following()
+	local id = WC.Aim.Key("errands")
+	local e = id and E.Get(id)
+	return e and e.plan or WC.Aim.Key("route")
+end
+
 -- the followed plan's next open step after the one just done, else its first open one
-local function followOn(after)
+local function followOn(plan, after)
 	local first, next
-	for _, e in ipairs(E.Plan(store().following)) do
+	for _, e in ipairs(E.Plan(plan)) do
 		if not e.doneAt and E.Where(e) then
 			first = first or e
 			if not next and (e.step or 0) > after then next = e end
 		end
 	end
 	local e = next or first
-	if e then E.Aim(e) else store().following = nil end
+	if e then E.Aim(e) else WC.Aim.Release("errands") end
 end
 -- a plan's active open step: the aimed step if it is still open in this plan, else its first open step
 -- withWhere: when true, require E.Where(e) (for arrow / navigation destinations)
 function E.CurrentStep(plan, withWhere)
-	local aimed = store().aimed
+	local aimed = WC.Aim.Key("errands")
 	local first
 	for _, e in ipairs(E.Plan(plan)) do
 		if not e.doneAt and (not withWhere or E.Where(e)) then
@@ -751,32 +778,25 @@ function E.CurrentStep(plan, withWhere)
 end
 
 -- completing ---------------------------------------------------------------------------
-local function openStep(plan)
-	for _, e in ipairs(plan and E.Plan(plan) or {}) do
-		if not e.doneAt and E.Where(e) then return true end
-	end
-end
 local function finish(e)
 	e.doneAt, e.failed = time(), nil
 	WC.Say("Errand done: " .. e.text)
 end
 local function sweep()
+	local plan, aimed = E.Following(), WC.Aim.Key("errands")
 	local changed, followed, aimedDone = false, nil, false
 	for _, e in ipairs(all()) do
 		if not e.doneAt and allHold(e.done) then
 			finish(e)
 			changed = true
-			aimedDone = aimedDone or e.id == store().aimed
-			if e.plan and e.plan == store().following then followed = math.max(followed or 0, e.step or 0) end
+			aimedDone = aimedDone or e.id == aimed
+			if e.plan and e.plan == plan then followed = math.max(followed or 0, e.step or 0) end
 		end
 	end
 	-- a routed plan is ordered again from here (Route.lua), which aims its first stop
 	if followed then
-		if E.Routed(store().following) then E.Route(store().following, true) else followOn(followed) end
-	end
-	-- the aim outlives arriving, so a done errand with nothing after it lets the arrow go
-	if aimedDone and not openStep(store().following) then
-		store().aimed = nil
+		if E.Routed(plan) then E.ResumeRoute(plan) else followOn(plan, followed) end
+	elseif aimedDone then
 		WC.Aim.Release("errands")
 	end
 	return changed
@@ -797,11 +817,6 @@ watch:SetScript("OnEvent", function(_, event)
 		tell(event)
 		if event == "ZONE_CHANGED_NEW_AREA" or event == "PLAYER_LOGIN" then
 			for _, e in ipairs(E.List()) do resolve(e) end
-		end
-		if event == "PLAYER_LOGIN" and store().aimed then
-			for _, e in ipairs(E.List()) do
-				if e.id == store().aimed and not e.doneAt then E.Aim(e, true) end
-			end
 		end
 		local changed = sweep()
 		if changed or event == "PLAYER_LOGIN" or event == "BAG_UPDATE_DELAYED" or event:find("^ZONE_CHANGED") then

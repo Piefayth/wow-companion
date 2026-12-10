@@ -9,7 +9,7 @@
 -- wheel aims at the pointer; the talk and chord buttons work in either mode); capabilities (other addons'
 -- features behind fixed interfaces, Providers/); WC.Saved, each addon's saved table, and its
 -- guard that keeps every save file of ours loadable (below; python -I tools/test_saveguard.py).
--- Saved: WowCompanionDB (Core's own: problems, perf spikes, the load list, capabilities).
+-- Saved: WowCompanionDB (Core's own: problems, perf spikes, the load list, capabilities); WowCompanionAimDB (this character's guidance).
 
 ---------------------------------------------------------------------------
 -- WC, the engine modules hang off (the shape of the
