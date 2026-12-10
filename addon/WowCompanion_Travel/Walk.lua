@@ -195,12 +195,18 @@ local OFF = 3
 local MOVED, ROUNDS = 1e-4, 4
 local DECODE = 256 -- items an ADT's decoding takes between two askings of more()
 
+-- the key of ADT (tx, ty), nil off the 64 x 64 grid (a key one more or less is the next ADT of the row only inside it)
+local function keyAt(tx, ty)
+	if tx >= 0 and tx <= 63 and ty >= 0 and ty <= 63 then return ty * 64 + tx end
+end
+
 -- ADTs ----------------------------------------------------------------------------------------------------------
 -- An ADT read (A): its fields are flat arrays by vertex (vx, vz, vh: voxels with its base), by polygon (pn its
 -- count, pw water, pc its component) and by polygon edge e = (p - 1) * NVP + j (pv its first vertex, nb the polygon
 -- across it in the ADT and ne that one's edge, bd the border it lies on: 1 vx = 0, 2 vx = 1024, 3 vz = 0, 4 vz =
 -- 1024), drops by polygon (d0, d1: its first and last) with tx, tz (takeoff, cells), lx, lz (landing, cells, in this
--- ADT's frame), lk (the landing's ADT key), lq (its polygon); grid (the polygons whose box meets each bucket), seam
+-- ADT's frame), lk (the landing's ADT key), lq (its polygon); grid (the polygons whose box meets each bucket: built
+-- only on an ADT a place is located on, gridded()), seam
 -- (by edge: the overlaps across the border, stitch()) and st (by border: whether stitched). Read in stages, a slice
 -- of DECODE items at a time by whoever asks first (decode()).
 local KEEP = 16
@@ -407,7 +413,9 @@ local function decode(A)
 			local tx, tz = vx[a] + t * ex, vz[a] + t * ez
 			local lx, lz = floor(tx) + dx + 0.5, floor(tz) + dz + 0.5
 			A.tx[k], A.tz[k], A.lx[k], A.lz[k] = tx, tz, lx, lz
-			A.lk[k] = (A.ty - floor(lz / CELLS)) * 64 + A.txi - floor(lx / CELLS)
+			local lk = keyAt(A.txi - floor(lx / CELLS), A.ty - floor(lz / CELLS))
+			if not lk then return nil end
+			A.lk[k] = lk
 			A.lq[k] = plane2(b, o + 8 * nd, nd, k) + 1
 			A.dj[k] = j
 			if not A.d0[p] then A.d0[p] = k end
@@ -415,34 +423,7 @@ local function decode(A)
 		end
 		A.poly = poly
 		if stop < nd then A.at = stop + 1 return true end
-		A.stage, A.at, A.grid = "grid", 1, {}
-		return true
-	end
-	if A.stage == "grid" then
-		-- DECODE buckets filled a slice (a polygon's all at once: at most an ADT's 1,024)
-		local np, pn, pv, vx, vz, grid = A.np, A.pn, A.pv, A.vx, A.vz, A.grid
-		local work = 0
-		stop = np
-		for p = at, np do
-			if work >= DECODE then stop = p - 1 break end
-			local e = (p - 1) * NVP
-			local x0, x1, z0, z1 = CELLS, 0, CELLS, 0
-			for j = 1, pn[p] do
-				local v = pv[e + j]
-				x0, x1, z0, z1 = min(x0, vx[v]), max(x1, vx[v]), min(z0, vz[v]), max(z1, vz[v])
-			end
-			for bx = min(floor(x0 / GRID), BUCKETS - 1), min(floor(x1 / GRID), BUCKETS - 1) do
-				for bz = min(floor(z0 / GRID), BUCKETS - 1), min(floor(z1 / GRID), BUCKETS - 1) do
-					local cell = bx * BUCKETS + bz + 1
-					local list = grid[cell]
-					if not list then list = {} grid[cell] = list end
-					list[#list + 1] = p
-					work = work + 1
-				end
-			end
-		end
-		if stop < np then A.at = stop + 1 return true end
-		A.stage, A.at, A.grid = "border", 1, grid
+		A.stage, A.at = "border", 1
 		return true
 	end
 	if A.stage == "border" then
@@ -546,7 +527,7 @@ local function stitch(A, B, dir)
 				if (real(lo) and alo) or (real(hi) and ahi) or (not real(lo) and not real(hi) and alo and ahi) then
 					o = o + 1
 					local s = { lo = lo, hi = hi, za0 = za(lo), za1 = za(hi), dir = hd,
-						k = ((((2 * 4096 + hiSide.key) * 65536 + a[1]) * 8 + a[2] - 1) * 16 + o) * 128,
+						k = ((((2 * 4096 + hiSide.key) * 65536 + a[1]) * 8 + a[2] - 1) * 64 + o) * 128,
 						ha = hiSide.key, hp = a[1], la = loSide.key, lp = c[1] }
 					if fillHi then
 						local e = (a[1] - 1) * NVP + a[2]
@@ -566,10 +547,10 @@ local function stitch(A, B, dir)
 	end
 	hiSide.st[hd], loSide.st[OPP[hd]] = true, true
 end
--- the key of the ADT beyond A's border dir
+-- the key of the ADT beyond A's border dir (nil off the grid)
 local function beyond(A, dir)
-	if dir == 1 then return A.key + 1 elseif dir == 2 then return A.key - 1
-	elseif dir == 3 then return A.key + 64 else return A.key - 64 end
+	if dir == 1 then return keyAt(A.txi + 1, A.ty) elseif dir == 2 then return keyAt(A.txi - 1, A.ty)
+	elseif dir == 3 then return keyAt(A.txi, A.ty + 1) else return keyAt(A.txi, A.ty - 1) end
 end
 -- whether A's seams over every border are stitched; else one unit of the work toward it (nil), "fail"
 local function stitched(inst, d, A, hold)
@@ -578,7 +559,9 @@ local function stitched(inst, d, A, hold)
 			if not A.borders[dir][1] then
 				A.st[dir] = true
 			else
-				local B = adt(inst, d, beyond(A, dir), hold)
+				local k = beyond(A, dir)
+				local B = false
+				if k then B = adt(inst, d, k, hold) end
 				if B == "fail" then return "fail" end
 				if B == false then A.st[dir] = true
 				elseif B then stitch(A, B, dir) end
@@ -601,6 +584,36 @@ local function seamEnds(A, dir, s)
 end
 
 -- Point location -------------------------------------------------------------------------------------------------
+-- A's locate grid, built only for an ADT a place is located on (a search crosses hundreds it never locates on): one
+-- slice of DECODE bucket entries a call (a polygon's all at once: at most an ADT's 1,024); true when built
+local function gridded(A)
+	if A.grid then return true end
+	local grid = A.building
+	if not grid then grid = { at = 1 } A.building = grid end
+	local np, pn, pv, vx, vz = A.np, A.pn, A.pv, A.vx, A.vz
+	local work = 0
+	for p = grid.at, np do
+		if work >= DECODE then grid.at = p return false end
+		local e = (p - 1) * NVP
+		local x0, x1, z0, z1 = CELLS, 0, CELLS, 0
+		for j = 1, pn[p] do
+			local v = pv[e + j]
+			x0, x1, z0, z1 = min(x0, vx[v]), max(x1, vx[v]), min(z0, vz[v]), max(z1, vz[v])
+		end
+		for bx = min(floor(x0 / GRID), BUCKETS - 1), min(floor(x1 / GRID), BUCKETS - 1) do
+			for bz = min(floor(z0 / GRID), BUCKETS - 1), min(floor(z1 / GRID), BUCKETS - 1) do
+				local cell = bx * BUCKETS + bz + 1
+				local list = grid[cell]
+				if not list then list = {} grid[cell] = list end
+				list[#list + 1] = p
+				work = work + 1
+			end
+		end
+	end
+	grid.at = nil
+	A.grid, A.building = grid, nil
+	return true
+end
 -- polygon p of A's vertices' least and greatest height (voxels)
 local function heights(A, p)
 	local e, n, pv, vh = (p - 1) * NVP, A.pn[p], A.pv, A.vh
@@ -678,7 +691,7 @@ local function byHeight(out, m, h)
 	return best
 end
 
--- the place a point stands on, from the ADTs given by get(key) -> A or not: the polygons it may be on, into out
+-- the place a point stands on, from the ADTs given by get(key) -> A (its grid built) or not: the polygons it may be on, into out
 -- (polygon, its key, x, y four a place; x, y snapped to the polygon off it): how many, or nil, why. A place that
 -- names its polygon (a, p: ADT key and polygon, a point T.Approach found on it) stands on that one
 local function standing(get, x, y, z, out, a, p)
@@ -715,7 +728,9 @@ local function standing(get, x, y, z, out, a, p)
 			local B = (dx == 0 and dz == 0) and A or nil
 			local qx, qz = px - dx * CELLS, pz - dz * CELLS
 			if not B and qx >= -r and qx <= CELLS + r and qz >= -r and qz <= CELLS + r then
-				B = get(key - dx - 64 * dz)
+				local k = keyAt(tx - dx, ty - dz)
+				B = false
+				if k then B = get(k) end
 				if B == nil then return nil, "unread" end
 			end
 			if B then
@@ -750,17 +765,30 @@ end
 function T.Locate(c, x, y, z, was)
 	local d = T.Maps[c]
 	if not d or not d.partOf then return nil, "unread" end
-	local function get(key) return adt(c, d, key, nil) end
+	local function get(key)
+		local A = adt(c, d, key, nil)
+		if A and not A.grid then return nil end
+		return A
+	end
 	if was and was.c == c then
-		local A = get(was.a)
+		local A = adt(c, d, was.a, nil)
 		if A then
 			local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
 			if holds(A, was.p, px, pz) then return was end
-			-- across one of its portals
+			-- across one of its portals: an edge, or a seam (where a walk has stitched A's) into the ADT beyond
 			local e = (was.p - 1) * NVP
 			for j = 1, A.pn[was.p] do
 				local q = A.nb[e + j]
 				if q and holds(A, q, px, pz) then return { c = c, a = was.a, p = q, x = x, y = y } end
+				local list = A.seam and A.seam[e + j]
+				if list then
+					for _, s in ipairs(list) do
+						local key, p = s.la, s.lp
+						if key == was.a then key, p = s.ha, s.hp end
+						local B = adt(c, d, key, nil)
+						if B and holds(B, p, (y - B.y0) / CS, (x - B.x0) / CS) then return { c = c, a = key, p = p, x = x, y = y } end
+					end
+				end
 			end
 		end
 	end
@@ -777,9 +805,11 @@ function T.Load(c, x, y)
 	local d = T.WalkMaps(c)
 	if d == true then return false end
 	if not d then return true end
-	local tx, ty = 31 - floor(y / TILE), 31 - floor(x / TILE)
-	if tx < 0 or tx > 63 or ty < 0 or ty > 63 then return true end
-	return adt(c, d, ty * 64 + tx, {}) ~= nil
+	local key = keyAt(31 - floor(y / TILE), 31 - floor(x / TILE))
+	if not key then return true end
+	local A = adt(c, d, key, {})
+	if A == nil then return false end
+	return type(A) ~= "table" or gridded(A)
 end
 
 -- The ground as the Compendium asks it (T.TileAt, T.Reach, T.GroundRead) -----------------------------------------
@@ -882,7 +912,11 @@ function T.Reach(inst, points)
 		while d == true do J.pace() d = T.WalkMaps(inst) end
 		if not d then return nil end
 		local hold = {}
-		local function get(key) return need(J, inst, d, key, hold) end
+		local function get(key)
+			local A = need(J, inst, d, key, hold)
+			if A then while not gridded(A) do J.pace() end end
+			return A
+		end
 		local seeds, cand = {}, {}
 		for _, p in ipairs(points) do
 			local A = get(select(1, T.TileAt(p.x, p.y)) or -1)
@@ -1097,14 +1131,18 @@ end
 -- A point of the search is numbered as it is found (W.idx: its key, unique for that point on that map, to its
 -- number; SHARDS tables by key) and kept by number, ROW points to a table (W.P[row], rows from 0; a point's fields
 -- from its slot(W, n) on): X, Y, Z (world), KIND (PORTAL, LANDING, START, GOAL), its polygons (A1, P1 and for a
--- portal's A2, P2: ADT keys and polygons), AUX (a portal's ends { ax, ay, az, bx, by, bz }; a landing's drop, its
--- index in the ADT of the polygon it is reached across), G, PAR (the point come from), VIA (the polygon crossed to
--- it, as key * 65536 + polygon) and SHUT (closed). A drop's takeoff is no point of its own: its one way on is its
--- drop, so its landing is reached across the takeoff's polygon at the seconds of both (the same ways, fewer points).
+-- portal's A2, P2: ADT keys and polygons), AUX (a portal's edge: within an ADT the edge's number in the polygon of
+-- the two with the lower number, across a border its seam; a landing's drop, its index in the ADT of the polygon it
+-- is reached across, the one of its best g), G, PAR (the point come from), VIA (the polygon crossed to it, as key *
+-- 65536 + polygon) and SHUT (closed). A drop's takeoff is no point of its own: its one way on is its drop, so its
+-- landing is reached across the takeoff's polygon at the seconds of both (the same ways, fewer points); a landing is
+-- its cell (the middle of the one it lands in) on its polygon, one point however many drops land there. Keys: a
+-- portal's under 2^43, a seam's KIND + under 2^46, a landing's 2 * KIND + under KIND, the starts' 3 * KIND + i, the
+-- goal's 4 * KIND.
 -- A search holds millions of points: one table of them all would be copied whole each time it grew, and marked whole
 -- in one step of the collector, both in one frame.
 local PORTAL, LANDING, START, GOAL = 1, 3, 4, 5
-local KIND = 2 ^ 45
+local KIND = 2 ^ 48
 local ROW, SHARDS = 1024, 1021
 local X, Y, Z, KND, A1, P1, A2, P2, G, PAR, VIA, SHUT, AUX = 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13
 local STRIDE = 13
@@ -1150,6 +1188,7 @@ local function relax(W, from, to, cost, via)
 	row[o + G], row[o + PAR], row[o + VIA] = g, from, via
 	local dx, dy = W.gx - row[o + X], W.gy - row[o + Y]
 	push(W.heap, to, g + sqrt(dx * dx + dy * dy) * W.fast, g)
+	return row, o
 end
 
 -- the crossing points of a portal from (ax, ay) to (bx, by): how many, and the c-th's x, y, z
@@ -1172,19 +1211,15 @@ local function expandPolygon(W, n, A, p)
 			if q < p then a, c = c, a end
 			local ax, ay, bx, by = wx(A, a), wy(A, a), wx(A, c), wy(A, c)
 			local m = crossings(ax, ay, bx, by)
-			local base
-			if p < q then base = ((1 * 4096 + A.key) * 65536 + p) * 8 + j - 1
-			else base = ((1 * 4096 + A.key) * 65536 + q) * 8 + ne[e + j] - 1 end
-			local seg
+			local base, edge
+			if p < q then base, edge = ((1 * 4096 + A.key) * 65536 + p) * 8 + j - 1, e + j
+			else base, edge = ((1 * 4096 + A.key) * 65536 + q) * 8 + ne[e + j] - 1, (q - 1) * NVP + ne[e + j] end
 			for k = 0, m - 1 do
 				local f = (k + 0.5) / m
 				local px, py = ax + (bx - ax) * f, ay + (by - ay) * f
 				local id = point(W, base * 2048 + k, px, py, (A.vh[a] + (A.vh[c] - A.vh[a]) * f) * CH, PORTAL, A.key, p, A.key, q)
 				local row, o = slot(W, id)
-				if not row[o + AUX] then
-					seg = seg or { ax, ay, A.vh[a] * CH, bx, by, A.vh[c] * CH }
-					row[o + AUX] = seg
-				end
+				row[o + AUX] = edge
 				if id ~= n then relax(W, n, id, sqrt((px - x) ^ 2 + (py - y) ^ 2) * inv, via) end
 			end
 		end
@@ -1193,16 +1228,12 @@ local function expandPolygon(W, n, A, p)
 			for _, s in ipairs(list) do
 				local ax, ay, az, bx, by, bz = seamEnds(A, A.bd[e + j], s)
 				local m = crossings(ax, ay, bx, by)
-				local seg
 				for k = 0, m - 1 do
 					local f = (k + 0.5) / m
 					local px, py = ax + (bx - ax) * f, ay + (by - ay) * f
 					local id = point(W, KIND + s.k + k, px, py, az + (bz - az) * f, PORTAL, s.ha, s.hp, s.la, s.lp)
 					local row, o = slot(W, id)
-					if not row[o + AUX] then
-						seg = seg or { ax, ay, az, bx, by, bz }
-						row[o + AUX] = seg
-					end
+					row[o + AUX] = s
 					if id ~= n then relax(W, n, id, sqrt((px - x) ^ 2 + (py - y) ^ 2) * inv, via) end
 				end
 			end
@@ -1211,11 +1242,12 @@ local function expandPolygon(W, n, A, p)
 	if not A.pw[p] and A.d0[p] then
 		for k = A.d0[p], A.d1[p] do
 			local tx, ty = A.x0 + A.tz[k] * CS, A.y0 + A.tx[k] * CS
-			local lx, ly = A.x0 + A.lz[k] * CS, A.y0 + A.lx[k] * CS
-			local id = point(W, 3 * KIND + (A.key * 1048576 + k) * 2 + 1, lx, ly, nil, LANDING, A.lk[k], A.lq[k])
-			local row, o = slot(W, id)
-			row[o + AUX] = k
-			relax(W, n, id, sqrt((tx - x) ^ 2 + (ty - y) ^ 2) * inv + sqrt((lx - tx) ^ 2 + (ly - ty) ^ 2) * W.sr, via)
+			-- the landing's cell in its own ADT's frame, and its middle from there (the same point from every ADT)
+			local lk, cx, cz = A.lk[k], floor(A.lx[k]) % CELLS, floor(A.lz[k]) % CELLS
+			local lx, ly = (31 - floor(lk / 64)) * TILE + (cz + 0.5) * CS, (31 - lk % 64) * TILE + (cx + 0.5) * CS
+			local id = point(W, 2 * KIND + ((lk * 65536 + A.lq[k]) * CELLS + cx) * CELLS + cz, lx, ly, nil, LANDING, lk, A.lq[k])
+			local row, o = relax(W, n, id, sqrt((tx - x) ^ 2 + (ty - y) ^ 2) * inv + sqrt((lx - tx) ^ 2 + (ly - ty) ^ 2) * W.sr, via)
+			if row then row[o + AUX] = k end
 		end
 	end
 	local gp = W.goals[via]
@@ -1330,7 +1362,16 @@ local function straighten(W, chain, pace)
 		local sp = W.speed(via)
 		local kind = row[o + KND]
 		if kind == PORTAL then
-			local seg = row[o + AUX]
+			local aux, ax, ay, az, bx, by, bz = row[o + AUX]
+			if type(aux) == "table" then
+				local H = W.adtOf(aux.ha)
+				ax, ay, az, bx, by, bz = seamEnds(H, aux.dir, aux)
+			else
+				local A = W.adtOf(row[o + A1])
+				local p, j = floor((aux - 1) / NVP) + 1, (aux - 1) % NVP + 1
+				local a, c = A.pv[aux], A.pv[(p - 1) * NVP + j % A.pn[p] + 1]
+				ax, ay, az, bx, by, bz = wx(A, a), wy(A, a), A.vh[a] * CH, wx(A, c), wy(A, c), A.vh[c] * CH
+			end
 			local nxt = chain[idx + 1] and field(W, chain[idx + 1], VIA)
 			local fr = via
 			local to = nxt
@@ -1344,7 +1385,7 @@ local function straighten(W, chain, pace)
 				local cfx, cfy = centroid(fa, fp)
 				local ctx, cty = centroid(ta, tp)
 				local dx, dy = ctx - cfx, cty - cfy
-				local pa, pb = { seg[1], seg[2], seg[3] }, { seg[4], seg[5], seg[6] }
+				local pa, pb = { ax, ay, az }, { bx, by, bz }
 				local mx, my = (pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2
 				local left, right = pa, pb
 				if dx * (pa[2] - my) - dy * (pa[1] - mx) <= 0 then left, right = pb, pa end
@@ -1438,11 +1479,16 @@ local function stepWalk(W, J)
 	local inst, hold = W.inst, W.hold
 	W.adtOf = function(key) return hold[inst * 4096 + key] end
 	local function get(key) return need(J, inst, d, key, hold) end
+	local function located(key)
+		local A = get(key)
+		if A then while not gridded(A) do J.pace() end end
+		return A
+	end
 	local sp = { W.from, W.to }
 	local stands = {}
 	for i = 1, 2 do
 		local out = {}
-		local m, why = standing(get, sp[i].x, sp[i].y, sp[i].z, out, sp[i].a, sp[i].p)
+		local m, why = standing(located, sp[i].x, sp[i].y, sp[i].z, out, sp[i].a, sp[i].p)
 		if not m then
 			W.job.reason = why == "nowhere" and T.NO_FOOTING or "unreadable"
 			return
@@ -1464,18 +1510,22 @@ local function stepWalk(W, J)
 	while not reachSome(d, r, want, J.more) do coroutine.yield() end
 	if not r.any then W.job.reason = "no way" return end
 	W.goals = goals
-	W.goal = point(W, 6 * KIND, W.to.x, W.to.y, W.to.z, GOAL)
+	W.goal = point(W, 4 * KIND, W.to.x, W.to.y, W.to.z, GOAL)
 	for i = 0, s.m - 1 do
 		local p, key, x, y = s.out[4 * i + 1], s.out[4 * i + 2], s.out[4 * i + 3], s.out[4 * i + 4]
-		local n = point(W, 5 * KIND + i, x, y, W.from.z, START, key, p)
+		local n = point(W, 3 * KIND + i, x, y, W.from.z, START, key, p)
 		local row, o = slot(W, n)
 		local g = sqrt((x - W.from.x) ^ 2 + (y - W.from.y) ^ 2) * W.sr
 		row[o + G], row[o + PAR] = g, 0
 		push(W.heap, n, g + sqrt((W.gx - x) ^ 2 + (W.gy - y) ^ 2) * W.fast, g)
 	end
+	local pops = 0
 	while W.heap.n > 0 do
 		local n = pop(W.heap)
 		local row, o = slot(W, n)
+		-- (a point is pushed again each time its g falls: its older entries pop closed, paced as any unit)
+		pops = pops + 1
+		if pops % 64 == 0 then J.pace() end
 		if not row[o + SHUT] then
 			row[o + SHUT] = true
 			if n == W.goal then break end
@@ -1578,10 +1628,10 @@ end
 -- The arrow on a walk's corridor ---------------------------------------------------------------------------------
 -- T.Steer(walk, at, x, y, from) -> where a body at world point x, y on place at (T.Locate's) goes next along the walk:
 -- the first corner of the funnel from there through the portals left of the stretch it is in (to the stretch's end:
--- a takeoff, a landing, a shore crossing, the goal; standing on that end, the next stretch's), the yards from there
--- to the stretch's end through it, whether the stretch is swum, the path index of the stretch's end, and the cell
--- (the corridor's polygons in order) at's polygon is: the first from index from on, else the last before it (they
--- may step back). nil when at's polygon is on none. The yards past the corner are the path's own when the corner is
+-- a takeoff, a landing, a shore crossing, the goal; standing on that end, the next stretch's, but the goal's), the
+-- yards from there to the stretch's end through it, whether the stretch is swum, the path index of the stretch's
+-- end, and the cell (the corridor's polygons in order) at's polygon is: the first from index from on, else the last
+-- before it (they may step back). nil when at's polygon is on none. The yards past the corner are the path's own when the corner is
 -- a point of the path in that stretch (a way's suffix from one of its corners is the fastest from there), else the
 -- funnel from the corner through the portals past its own, worked out once a stretch and corner and kept. Straight
 -- on to a takeoff from inside its polygon, it aims over the takeoff's edge at the landing where the line there
@@ -1615,7 +1665,8 @@ function T.Steer(walk, at, x, y, from)
 			px, py = l[1] + (r[1] - l[1]) * t, l[2] + (r[2] - l[2]) * t
 		end
 		if px then
-			if px ~= x or py ~= y then fx, fy, j = px, py, i break end
+			fx, fy, j = px, py, i
+			if px ~= x or py ~= y or i == #items then break end
 			i0 = i + 1
 		end
 	end
@@ -1691,7 +1742,8 @@ function T.Approach(places, flights, memo)
 				while true do
 					local A = adt(p.c, d, key, hold)
 					if A == "fail" then return false end
-					if A ~= nil then return A end
+					if A == false then return A end
+					if A and gridded(A) then return A end
 					coroutine.yield()
 				end
 			end, p.x, p.y, p.z, out, p.a, p.p)
