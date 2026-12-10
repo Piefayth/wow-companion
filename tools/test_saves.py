@@ -12,24 +12,26 @@ with tempfile.TemporaryDirectory() as client:
     folder.mkdir(parents=True)
     cut = "→".encode()[:2]
     (folder / "Market.lua").write_bytes(
-        b'DB = { ["trades"] = { ["Tester"] = { { ["at"] = 10, ["note"] = "' + cut
+        b'WowCompanionMarketDB = { ["trades"] = { ["Tester"] = { { ["at"] = 10, ["note"] = "' + cut
         + br'\124\226\134\146\0007\12\255\a\b\f\n\r\t\v\\\"\'\q' + b'\\\r\nend" } } } }'
     )
     with patch.object(saves.game, "client", return_value=client):
-        assert saves.records(saves.saved("Market")) == [
+        snapshot = saves.saved("Market")
+        assert snapshot.path == folder / "Market.lua"
+        assert saves.records(snapshot) == [
             {"at": 10, "note": "�|→\x007\f�\a\b\f\n\r\t\v\\\"'q\nend"}
         ]
 
-try:
-    saves.lua_table(r'{"\256"}', 0)
-except ValueError:
-    pass
-else:
-    raise AssertionError("Lua refuses a decimal escape above 255")
-
-for broken in ('{["gold"]=123,', '{["gold" = 123}', '{1 2}', '{1, junk}'):
-    try:
-        saves.lua_table(broken, 0)
-    except ValueError:
-        continue
-    raise AssertionError("accepted incomplete or malformed save: " + broken)
+    broken_saves = (
+        r'DB = {"\256"}', 'DB = {["gold"]=123,', 'DB = {["gold" = 123}',
+        'DB = {1 2}', 'DB = {1, junk}', 'DB = {[nil]=2}', 'DB = {1e999}',
+        'GoldDB = {["gold"]=123} OtherDB = {',
+    )
+    for broken in broken_saves:
+        path = folder / "Incomplete.lua"
+        path.write_text(broken, encoding="utf-8")
+        try:
+            saves.read(path)
+        except ValueError:
+            continue
+        raise AssertionError("accepted incomplete or malformed save: " + broken)

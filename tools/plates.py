@@ -130,12 +130,8 @@ def saves():
 
 
 def load(path):
-    from saves import lua_table, read
-    text = read(path)
-    at = text.find("HarvestPlateProbeDB = {")
-    if at < 0:
-        return {"runs": []}
-    db = lua_table(text, text.index("{", at))
+    from saves import read
+    db = read(path).variables.get("HarvestPlateProbeDB", {})
     db["runs"] = as_list(db.get("runs"))
     return db
 

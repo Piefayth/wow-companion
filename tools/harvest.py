@@ -173,11 +173,10 @@ def journal():
     """(HarvestDB as Python, its chunks in order) from the newest save: the chunks the
     companion copied (src/harvest.rs, %LOCALAPPDATA%\\wow-companion\\harvest\\<install>),
     and the save's own not copied yet; (None, []) without a save."""
-    text = saves.saved("Harvest")
-    at = text.find("HarvestDB = {") if text else -1
-    if at < 0:
+    snapshot = saves.saved("Harvest")
+    db = snapshot.variables.get("HarvestDB") if snapshot else None
+    if db is None:
         return None, []
-    db = saves.lua_table(text, text.index("{", at))
     chunks = db.get("chunks") or {}
     if isinstance(chunks, list):
         chunks = dict(enumerate(chunks, 1))
@@ -713,12 +712,11 @@ def print_compare(recs):
     journal's (equal while Loot is fed by Harvest alone); and each item's share of the
     corpses opened, the journal's beside Loot's over all its time (its item tallies
     carry no times), quest items from its quest tally."""
-    text = saves.saved("WowCompanion_Loot")
-    at = text.find("WowCompanionLootDB = {") if text else -1
-    if at < 0:
+    snapshot = saves.saved("WowCompanion_Loot")
+    db = snapshot.variables.get("WowCompanionLootDB") if snapshot else None
+    if db is None:
         print("no WowCompanion_Loot save to compare with")
         return
-    db = saves.lua_table(text, text.index("{", at))
     mobs = db.get("mobs") or {}
     since = min((r["at"] for r in recs if r["at"] is not None), default=None)
     logged = Counter()
@@ -985,12 +983,9 @@ def characters():
     random ID the journal's session headers name it by."""
     out = {}
     for path in glob.glob(os.path.join(game.client() or "", "WTF", "Account", "*", "*", "*", "SavedVariables", "Harvest.lua")):
-        text = saves.read(path)
-        at = text.find("HarvestCharacterDB = {")
-        if at >= 0:
-            ident = saves.lua_table(text, text.index("{", at)).get("id")
-            if ident:
-                out[ident] = os.path.basename(os.path.dirname(os.path.dirname(path)))
+        ident = saves.read(path).variables.get("HarvestCharacterDB", {}).get("id")
+        if ident:
+            out[ident] = os.path.basename(os.path.dirname(os.path.dirname(path)))
     return out
 
 

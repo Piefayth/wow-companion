@@ -1,11 +1,8 @@
-"""SavedVariables Lua reader shared by offline tools (no market/analysis imports):
-
-- saved(addon): newest account's `<addon>.lua` in WTF as text, or None.
-- read(path): the text of a save, including strings the game cut inside a UTF-8 character.
-- lua_table(text, at): parse a Lua table literal starting at `text[at] == '{'` into Python.
-- records(text): every character's trade record in a WowCompanion_Market save, oldest first.
-"""
+"""Read a complete SavedVariables snapshot from one account and addon."""
+from dataclasses import dataclass
+from pathlib import Path
 import glob
+import math
 import os
 import re
 import sys
@@ -14,21 +11,35 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402
 
 
+@dataclass
+class Snapshot:
+    path: Path
+    text: str
+    variables: dict
+
+
 def read(path):
-    with open(path, encoding="utf-8", errors="replace", newline="") as f:
-        text = f.read()
-    parser = _Reader(text, 0)
+    path = Path(path)
+    text = path.read_bytes().decode("utf-8-sig", "replace")
+    return Snapshot(path, text, variables(text))
+
+
+def variables(text):
+    """Parse every assignment before making any part of the save available."""
+    found = {}
+    parser = _Reader(text)
     while parser.token:
         if not re.fullmatch(r"[A-Za-z_]\w*", parser.token, re.ASCII):
             raise ValueError("expected a saved variable name")
+        name = parser.token
         parser.advance()
         parser.take("=")
-        parser.value()
-    return text
+        found[name] = parser.value()
+    return found
 
 
 def saved(addon):
-    """The newest account's save of an addon (`<addon>.lua` in WTF), as text, or None."""
+    """The newest account's save of an addon (`<addon>.lua` in WTF), as a snapshot, or None."""
     client = game.client()
     if not client:
         return None
@@ -40,8 +51,8 @@ def saved(addon):
 
 # a Lua literal's tokens as the game writes a save: strings, numbers, keys, braces
 _TOKENS = re.compile(
-    r'\s+|--[^\n]*|"((?:[^"\\\r\n]|\\(?:\r\n|\n\r|.))*)"|'
-    r'(-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)|[A-Za-z_]\w*|[][=,;{}]|.',
+    r'\s+|--[^\n]*|"([^"\\\r\n]*(?:\\(?:\r\n|\n\r|.)[^"\\\r\n]*)*)"|'
+    r'([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)|[A-Za-z_]\w*|[][=,;{}]|.',
     re.S | re.ASCII,
 )
 
@@ -57,8 +68,8 @@ def _escape(match):
 
 
 class _Reader:
-    def __init__(self, text, at):
-        self.tokens = (m for m in _TOKENS.finditer(text, at)
+    def __init__(self, text):
+        self.tokens = (m for m in _TOKENS.finditer(text)
                        if not m[0].isspace() and not m[0].startswith("--"))
         self.advance()
 
@@ -81,7 +92,10 @@ class _Reader:
                 return m[1]
             return re.sub(rb"\\([0-9]{1,3}|\r\n|\n\r|.)", _escape, m[1].encode(), flags=re.S).decode("utf-8", "replace")
         if m and m[2] is not None:
-            return float(m[2]) if any(c in m[2] for c in ".eE") else int(m[2])
+            number = float(m[2]) if any(c in m[2] for c in ".eE") else int(m[2])
+            if not math.isfinite(number):
+                raise ValueError("expected a finite number")
+            return number
         if m and m[0] in ("true", "false", "nil"):
             return {"true": True, "false": False, "nil": None}[m[0]]
         raise ValueError(f"expected a saved value, found {m[0] if m else 'end of file'}")
@@ -93,6 +107,8 @@ class _Reader:
             if self.token == "[":
                 self.advance()
                 key = self.value()
+                if type(key) not in (int, float, str):
+                    raise ValueError("expected a string or number key")
                 self.take("]")
                 self.take("=")
             else:
@@ -110,16 +126,8 @@ class _Reader:
         return out
 
 
-def lua_table(text, at):
-    """Read one complete table starting at the given brace."""
-    return _Reader(text, at).table()
-
-
-def records(text):
-    """Every character's trade record in the Market save (Trade.lua), as one list oldest first."""
-    start = text.find('["trades"] = {')
-    if start < 0:
-        return []
-    every = lua_table(text, text.index("{", start))
+def records(snapshot):
+    """Every character's Market trades, oldest first."""
+    every = snapshot.variables.get("WowCompanionMarketDB", {}).get("trades", {}) if snapshot else {}
     rows = (t for who in every.values() for t in (who.values() if isinstance(who, dict) else who))
     return sorted((t for t in rows if isinstance(t, dict)), key=lambda t: t.get("at", 0))

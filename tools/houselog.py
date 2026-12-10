@@ -10,15 +10,12 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import saves  # noqa: E402 (imports guard: contained)
+import saves  # noqa: E402
 
 
-def visits(text):
+def visits(snapshot):
     """The kept visits, oldest first, as dicts (HouseLog.lua's fields)."""
-    start = text.find('["houseLog"] = {')
-    if start < 0:
-        return []
-    got = saves.lua_table(text, text.index("{", start))
+    got = snapshot.variables.get("WowCompanionMarketDB", {}).get("houseLog", {})
     return got if isinstance(got, list) else list(got.values())
 
 
@@ -36,11 +33,11 @@ def show(v):
 
 
 def main(argv):
-    text = saves.saved("WowCompanion_Market")
-    if text is None:
+    snapshot = saves.saved("WowCompanion_Market")
+    if snapshot is None:
         print("no Market save found")
         return 1
-    kept = visits(text)
+    kept = visits(snapshot)
     if "--unanswered" in argv:
         kept = [v for v in kept if "answer: none" in (v.get("sends") or "")]
         argv = [a for a in argv if a != "--unanswered"]

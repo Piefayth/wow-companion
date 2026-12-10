@@ -176,7 +176,7 @@ def resolve(of, record=None):
         return
     scan_list = home_scans()
     if record is None and not scans.AS_OF:
-        record = saves.records(saves.saved("WowCompanion_Market") or "")
+        record = saves.records(saves.saved("WowCompanion_Market"))
     for key, p in due:
         if record is None and claim_of(p["claim"])[0] == "sold":
             print(f"{key}: no trade record of this moment to settle it by")

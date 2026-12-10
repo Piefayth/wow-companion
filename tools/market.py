@@ -45,7 +45,6 @@ import auctions  # noqa: E402
 import game  # noqa: E402
 import itemdb  # noqa: E402
 import journal  # noqa: E402
-from saves import records, saved  # noqa: E402,F401
 from scan_math import (  # noqa: E402,F401
     CUT,
     DIP,

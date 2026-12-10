@@ -13,19 +13,27 @@ pub(crate) fn read(path: &std::path::Path) -> std::io::Result<String> {
 /// not parse (a save the game is still writing, or a broken one).
 pub(crate) fn globals(text: &str) -> Result<Vec<(String, Lua)>, String> {
     let mut found = Vec::new();
-    let mut rest = skip(text);
+    assignments(text, |name, start| {
+        let (value, after) = Lua::parse(start)?;
+        found.push((name.to_string(), value));
+        Ok(after)
+    })?;
+    Ok(found)
+}
+
+/// Consume every top-level assignment, including those following the one requested.
+pub(crate) fn assignments<'a>(text: &'a str, mut visit: impl FnMut(&str, &'a str) -> Result<&'a str, String>) -> Result<(), String> {
+    let mut rest = skip(text.trim_start_matches('\u{feff}'));
     while !rest.is_empty() {
         let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(rest.len());
         if end == 0 || rest.as_bytes()[0].is_ascii_digit() {
             return Err(format!("not an assignment at {:?}", rest.chars().take(20).collect::<String>()));
         }
-        let name = rest[..end].to_string();
+        let name = &rest[..end];
         let after = skip(&rest[end..]).strip_prefix('=').ok_or_else(|| format!("{name} has no `=`"))?;
-        let (value, after) = Lua::parse(after).map_err(|err| format!("{name}: {err}"))?;
-        found.push((name, value));
-        rest = skip(after);
+        rest = skip(visit(name, skip(after)).map_err(|err| format!("{name}: {err}"))?);
     }
-    Ok(found)
+    Ok(())
 }
 
 /// The value assigned to `global` in a save file's text (`WowCompanionDB = {...}`);
@@ -46,6 +54,33 @@ pub(crate) enum Lua {
     Table(Vec<(Option<Lua>, Lua)>),
 }
 
+/// Consume a table, passing each value's original source to its reader.
+pub(crate) fn table<'a>(text: &'a str, visit: &mut dyn FnMut(Option<Lua>, &'a str) -> Result<&'a str, String>) -> Result<&'a str, String> {
+    if !text.starts_with('{') { return Err("expected a table".into()) }
+    let mut rest = skip(&text[1..]);
+    while !rest.starts_with('}') {
+        if rest.is_empty() {
+            return Err("a table is not closed".into());
+        }
+        let (key, after_key) = if let Some(inner) = rest.strip_prefix('[') {
+            let (key, after) = Lua::parse(inner)?;
+            if !matches!(key, Lua::Number(_) | Lua::Text(_)) { return Err("expected a string or number key".into()) }
+            let after = skip(after).strip_prefix(']').ok_or("a key is not closed")?;
+            let after = skip(after).strip_prefix('=').ok_or("a key has no value")?;
+            (Some(key), after)
+        } else {
+            (None, rest)
+        };
+        rest = skip(visit(key, skip(after_key))?);
+        if let Some(after_comma) = rest.strip_prefix(',').or_else(|| rest.strip_prefix(';')) {
+            rest = skip(after_comma);
+        } else if !rest.is_empty() && !rest.starts_with('}') {
+            return Err("missing table separator".into());
+        }
+    }
+    Ok(&rest[1..])
+}
+
 impl Lua {
     /// One value from the start of `text`, and what follows it.
     pub(crate) fn parse(text: &str) -> Result<(Lua, &str), String> {
@@ -53,30 +88,13 @@ impl Lua {
         let mut chars = text.chars();
         match chars.next() {
             Some('{') => {
-                let mut rest = skip(&text[1..]);
                 let mut entries = Vec::new();
-                while !rest.starts_with('}') {
-                    if rest.is_empty() {
-                        return Err("a table is not closed".into());
-                    }
-                    let (key, after_key) = if let Some(inner) = rest.strip_prefix('[') {
-                        let (key, after) = Lua::parse(inner)?;
-                        let after = skip(after).strip_prefix(']').ok_or("a key is not closed")?;
-                        let after = skip(after).strip_prefix('=').ok_or("a key has no value")?;
-                        (Some(key), after)
-                    } else {
-                        (None, rest)
-                    };
-                    let (value, after) = Lua::parse(after_key)?;
+                let after = table(text, &mut |key, start| {
+                    let (value, after) = Lua::parse(start)?;
                     entries.push((key, value));
-                    rest = skip(after);
-                    if let Some(after_comma) = rest.strip_prefix(',').or_else(|| rest.strip_prefix(';')) {
-                        rest = skip(after_comma);
-                    } else if !rest.is_empty() && !rest.starts_with('}') {
-                        return Err("missing table separator".into());
-                    }
-                }
-                Ok((Lua::Table(entries), &rest[1..]))
+                    Ok(after)
+                })?;
+                Ok((Lua::Table(entries), after))
             }
             Some('"') => {
                 // Lua 5.1's escapes: the letters, a backslash before a newline,
@@ -97,7 +115,11 @@ impl Lua {
                             at += 1;
                             let Some(&escaped) = bytes.get(at) else { break };
                             match escaped {
-                                b'n' | b'\n' => out.push(b'\n'),
+                                b'n' => out.push(b'\n'),
+                                b'\n' | b'\r' => {
+                                    if bytes.get(at + 1).is_some_and(|b| matches!(b, b'\n' | b'\r') && *b != escaped) { at += 1; }
+                                    out.push(b'\n');
+                                }
                                 b'r' => out.push(b'\r'),
                                 b't' => out.push(b'\t'),
                                 b'a' => out.push(7),
@@ -126,7 +148,8 @@ impl Lua {
                     "true" => Lua::Bool(true),
                     "false" => Lua::Bool(false),
                     "nil" => Lua::Nil,
-                    number => Lua::Number(number.parse().map_err(|_| format!("not a value: {number:?}"))?),
+                    number => Lua::Number(number.parse::<f64>().ok().filter(|n| n.is_finite())
+                        .ok_or_else(|| format!("not a value: {number:?}"))?),
                 };
                 Ok((value, &text[end..]))
             }
