@@ -341,10 +341,9 @@ function LV.Read(spec)
 		local value = "No scan"
 		if item and item.taken then
 			value = item.floor and ("%s · %s listed"):format(S.Money(item.floor), S.Count(item.listed)) or "No listings"
-			value = value .. " · " .. S.Ago(item.taken)
+			value = value .. " · " .. item.house .. " " .. S.Ago(item.taken)
 		end
-		return { label = itemLabel(iid, label) .. (item and item.house and (" · " .. item.house) or ""),
-			value = value, icon = itemIcon(iid) }
+		return { label = itemLabel(iid, label), value = value, icon = itemIcon(iid) }
 	end
 
 	if kind == "scan_age" then

@@ -650,7 +650,7 @@ assert(K.built.viewKey == 3 and K.built.hasLive == true)
 -- a price is never alone: its house, its floor's depth and when it was read; the chart says what
 -- left the house without calling it sold, and how many reads each weekday has
 local priced = WC.LiveValue.Read({ kind = "price", id = 8170, house = "Horde" })
-assert(priced.label == "Rugged Leather · Horde" and priced.value == WC.Style.Money(1464) .. " · " .. WC.Style.Count(7368) .. " listed · " .. WC.Style.Ago(NOW - 900), priced.value)
+assert(priced.label == "Rugged Leather" and priced.value == WC.Style.Money(1464) .. " · " .. WC.Style.Count(7368) .. " listed · Horde " .. WC.Style.Ago(NOW - 900), priced.value)
 local chartPage = WC.PanelBuild.Build({ sections = { { kind = "chart", item = 8170, house = "Horde" } } })
 local chartSays = {}
 for _, l in ipairs(chartPage.lines) do chartSays[l.text] = l.value or true end

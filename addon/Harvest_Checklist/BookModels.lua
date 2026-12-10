@@ -2201,7 +2201,9 @@ M.LEARN_NONE = "Who teaches it: not known."
 function M.learnItSection(spell)
 	local rows = {}
 	local sec = { label = "Learn it", right = "", rows = rows }
-	if not M.known() then
+	-- the journal read and its own vendors indexed: the trainers and sellers others recorded are read
+	-- from their packs directly, never waiting on every claim being filed (26 s, round 21)
+	if not (C.Ready() and FX.localItemsReady()) then
 		rows[1] = { key = "learn:checking", note = M.CHECKING, pending = true }
 		return sec
 	end
