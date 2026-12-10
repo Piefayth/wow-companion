@@ -27,15 +27,6 @@ suffixes and bonus-list variants and note caster-weapon/set hotfix limits; live 
 the panel's `compare` section (`items`, with `current` for a swap) are authoritative for exact
 worn/variant stats, tooltip effects, resistances, weapon damage/speed and set counts.
 
-**Gear for another spec (a tank set, a healer set): GearQuest, when installed, has a
-row per spec** (`GearQuest.ScoringWeights[class][spec]`; its tooltip ranks each). Score by hand:
-`C_Item.GetItemStats(link)` x that row's weights (RESISTANCE0_NAME is armor, the item's
-whole armor), and show the sums. With the game out of reach, `GearQuestForever_ItemStats`
-in the saved variables has the same stats. Never `GQ.Compare:ScoreItemLinkStats`: its
-armor part came out as the worn piece's armor, so armor never differed between two
-pieces. Never Polestar's scorer (`Polestar.Gear`): its weights carry a table from a
-private server's database, which the project bans.
-
 **Any gear advice that includes a crafted piece is a profession plan**:
 `agent/profession-plans.md` and `tools/plan.py` first, and every vendor by its name
 (`WC.Use('itemSource').npcName(id)`: the journal, `tools/harvest.py vendors`, holds IDs

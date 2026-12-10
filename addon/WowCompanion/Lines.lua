@@ -109,6 +109,7 @@ function WC.Lines(parent)
 		local tall = 0
 		for c = 1, 2 do
 			local lines = l.tips[c] or {}
+			lines.compact = true
 			if #lines > 0 then
 				f.tipBlocks[c]:Set(lines, x + (c - 1) * (colW + TIPS_GAP), y - headH, colW)
 				tall = math.max(tall, S.TipHeight(lines, colW))
