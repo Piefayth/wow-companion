@@ -74,8 +74,8 @@ local function audit(what, slot, detail)
 	while #log > 600 do table.remove(log, 1) end
 end
 
--- What the helper is allowed to ask for. A dispatch table rather than loadstring on
--- whatever arrives: the rule is configuration only, and this is where that rule lives.
+-- Every kind of message the PC sends, by name; WC.Link.Handle adds to it, and steps and follow-ups
+-- reach only what is here (dev_load, below, is not).
 local handlers = {}
 -- the conversation of the message being handled, so what its steps report (code
 -- ran, a button offered, a failure) lands in that conversation
@@ -228,12 +228,85 @@ function handlers.notice(inbox)
 	return "notice shown"
 end
 
+-- dev_load >>> (tools/test_preview.py loads this block)
+-- A developer's addon files run again (`wow-companion dev-load`, src/dev_load.rs; tools/preview.py), so a
+-- builder sees its work in the running game without the player's reload. It is no handler: `dispatch`
+-- takes it only from a write of the PC's, so no answer's step, follow-up or WC.Link.Run reaches it (an
+-- agent with a shell can run the command, as it can edit an addon's files). Each file runs as its
+-- addon's own code: compiled under the name the game gives it (its errors and the stack name the file,
+-- so Core's gate takes what it defines as ours, never agent code), called with its addon's name and a
+-- private table that refuses use (the game hands the real one only to the addon's own load). A table
+-- the file puts in _G or WC where another stood becomes that one: the old table takes the new one's
+-- fields (and metatable), and the new one, which the file's own functions hold, reads and writes
+-- through to it; so whatever took the old (`local S = WC.Style`) sees the new code. A function another
+-- file took into a local at its load stays the old one. Refused in a fight or a restriction of the
+-- game's (WC.Held), and run never past its due (the PC stopped waiting). Answered on the strip under
+-- its key: "LOADED <files>", then each error the run raised; or "BUSY <why>".
+local PRIVATE = setmetatable({}, {
+	__index = function() error("this file reads its addon's private table, which the game hands only to the addon's own load", 2) end,
+	__newindex = function() error("this file writes its addon's private table, which the game hands only to the addon's own load", 2) end,
+})
+local function tablesIn(t)
+	local out = {}
+	for k, v in pairs(t) do if type(v) == "table" then out[k] = v end end
+	return out
+end
+-- old takes what new holds, and new becomes a view of old
+local function adopt(old, new)
+	for k, v in pairs(new) do rawset(old, k, v == new and old or v) end
+	local mt = getmetatable(new)
+	if mt ~= nil then setmetatable(old, mt) end
+	for k in pairs(old) do rawset(new, k, nil) end
+	setmetatable(new, { __index = old, __newindex = old })
+end
+local function keepTables(t, before)
+	for k, old in pairs(before) do
+		local new = rawget(t, k)
+		if type(new) == "table" and new ~= old then
+			adopt(old, new)
+			rawset(t, k, old)
+		end
+	end
+end
+local function devLoad(inbox)
+	if time() > (tonumber(inbox.due) or 0) then return "dev_load: past its due, nothing run" end
+	local function answer(text) WowCompanion_Strip.Send(("WCREQ %s\n%s"):format(tostring(inbox.key), text):sub(1, 6000), 8) end
+	local why = WC.Held()
+	if why then
+		answer("BUSY " .. why)
+		return "dev_load: " .. why
+	end
+	local errors = ScriptErrorsFrame and ScriptErrorsFrame.errorData
+	local from = errors and #errors or 0
+	local out, ran = {}, {}
+	for _, file in ipairs(type(inbox.files) == "table" and inbox.files or {}) do
+		local path = tostring(file.path)
+		local fn, err = loadstring(tostring(file.text), "@Interface\AddOns\\" .. (path:gsub("/", "\\")))
+		if fn then
+			local globals, ours = tablesIn(_G), tablesIn(WC)
+			local ok, raised = pcall(fn, path:match("^[^/]+"), PRIVATE)
+			keepTables(_G, globals)
+			keepTables(WC, ours)
+			err = not ok and raised or nil
+		end
+		ran[#ran + 1] = path
+		if err then out[#out + 1] = "x1 " .. tostring(err):sub(1, 600) end
+	end
+	for i = from + 1, errors and #errors or 0 do
+		out[#out + 1] = ("x%s %s"):format(tostring(errors[i].count), tostring(errors[i].message):sub(1, 600))
+	end
+	table.insert(out, 1, "LOADED " .. table.concat(ran, " "))
+	answer(table.concat(out, "\n"))
+	return ("dev_load: %d file(s), %d error(s)"):format(#ran, #out - 1)
+end
+-- <<< dev_load
+
 -- One message, as if it had come alone (from a write or the mailbox's lines).
 -- A handler returning WC.Link.HELD (a line held already) ends it there: its
 -- steps ran when it first came.
 local HELD = "held already"
 local function dispatch(inbox, label)
-	local handler = handlers[inbox.kind or ""]
+	local handler = inbox.kind == "dev_load" and devLoad or handlers[inbox.kind or ""]
 	if not handler then
 		report(label, "unknown kind: " .. tostring(inbox.kind))
 		return

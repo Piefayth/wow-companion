@@ -135,8 +135,22 @@ do
 		end
 	end)
 
+	-- What keeps code that is not the player's press from running now: a fight, or a restriction of
+	-- the game's, which outlasts the fight with secret values (five reads failed so out of combat
+	-- lockdown, 2026-11-22; Chat's restricts only addon messages). -> why, or nil. Agent code waits
+	-- on it (Sandbox.lua), and a developer's files run again refuse on it (Link.lua's dev_load).
+	function WC.Held()
+		if InCombatLockdown() then return "the player is in a fight" end
+		local active, types = C_RestrictedActions and C_RestrictedActions.IsAddOnRestrictionActive, Enum.AddOnRestrictionType
+		if active and types then
+			for name, value in pairs(types) do
+				if name ~= "Chat" and active(value) then return "the game's " .. name .. " restriction is on" end
+			end
+		end
+	end
+
 	-- fn now, or once held() is false: InCombatLockdown, what refuses protected
-	-- calls, unless another rule is given (agent code's, Sandbox.lua)
+	-- calls, unless another rule is given (WC.Held: agent code's, Sandbox.lua)
 	function WC.AfterCombat(fn, held)
 		held = held or InCombatLockdown
 		if held() then waiting[#waiting + 1] = { fn = fn, held = held } else fn() end
@@ -821,12 +835,14 @@ do
 		saved[name] = nil
 		for _, s in ipairs(list) do _G[s] = _G[s] or {} end
 	end)
+	-- (a global named again, its file run again by wow-companion dev-load, is the one it was)
 	function WC.Saved(addon, global, shrink)
 		saved[addon] = saved[addon] or {}
-		table.insert(saved[addon], global)
 		files[addon] = files[addon] or { globals = {} }
-		table.insert(files[addon].globals, global)
 		files[addon].shrink = shrink or files[addon].shrink
+		for _, g in ipairs(files[addon].globals) do if g == global then return end end
+		table.insert(saved[addon], global)
+		table.insert(files[addon].globals, global)
 	end
 	-- Legacy agent-module tables formerly stored in WowCompanionDB.mods (migrated once by
 	-- WowCompanion_Agent/ModuleSaves.lua, preserving its two-phase _moved /reload guard;

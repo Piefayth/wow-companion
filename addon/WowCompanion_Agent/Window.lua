@@ -33,7 +33,9 @@ local function newTranscript(...) return WC.Transcript.newTranscript(...) end
 local TAB_NAMES = { "Chat", "Settings" }
 local added = {} -- { name, fill } from other addons, in the order they came
 local addTab -- set once the window is built
--- name: the tab's label; fill(page): called once with the page's frame
+-- name: the tab's label; fill(page): called once with the page's frame. A name added again (its
+-- file run again: wow-companion dev-load) is the same tab with a new page, filled anew; the old page
+-- is hidden for good (frames cannot be destroyed)
 function WC.Companion.AddTab(name, fill)
 	if addTab then return addTab(name, fill) end
 	added[#added + 1] = { name = name, fill = fill }
@@ -829,16 +831,22 @@ local function buildTabs(frame, messages)
 	frame:HookScript("OnSizeChanged", function() layTabs() end)
 	for _, name in ipairs(TAB_NAMES) do makeTab(name) end
 	addTab = function(name, fill)
-		local i = makeTab(name)
-		if not i then return end
-		-- Settings stays last: the new name and page go before it, the buttons (alike, protected and
-		-- placed in order) stay, and every label is written again from names
-		local s = i - 1
-		pages[i] = pages[s]
-		names[i], names[s] = names[s], name
-		relabel()
-		if frame.currentTab == s then frame.currentTab = i end
-		i = s
+		local i
+		for at, n in ipairs(names) do if n == name then i = at end end
+		if i then
+			pages[i]:Hide()
+		else
+			i = makeTab(name)
+			if not i then return end
+			-- Settings stays last: the new name and page go before it, the buttons (alike, protected and
+			-- placed in order) stay, and every label is written again from names
+			local s = i - 1
+			pages[i] = pages[s]
+			names[i], names[s] = names[s], name
+			relabel()
+			if frame.currentTab == s then frame.currentTab = i end
+			i = s
+		end
 		pages[i] = page()
 		place(pages[i])
 		local ok, err = pcall(fill, pages[i])

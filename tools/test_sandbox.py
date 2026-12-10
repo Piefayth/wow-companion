@@ -34,7 +34,7 @@ local handlers = {}
 WC = { Companion = { modules = function() return {} end, remember = function() end },
 	Link = { Handle = function(kind, fn) handlers[kind] = fn end, Current = function() return "" end,
 		As = function(_, fn, ...) return fn(...) end },
-	AfterCombat = function(fn) fn() end, StartSecureModules = function() end,
+	AfterCombat = function(fn) fn() end, Held = function() end, StartSecureModules = function() end,
 	Trade = { LiveText = function(id) return "held " .. id end },
 	Market = { Latest = function() return "latest" end } }
 function InCombatLockdown() return false end
