@@ -24,7 +24,7 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
   the result in `target/nav/<build>/<map>-<settings>/` (a settings change never mixes bakes). About 20 minutes a
   continent at below-normal priority.
 - `mesh.py`: joins the ADTs: within an ADT, open edges running the same two columns whose heights agree within a
-  climb at an end (Recast welds two regions' corner only within 2 voxels, and on steep ground their contours give it
+  climb at both ends, each the other's only such (Recast welds two regions' corner only within 2 voxels, and on steep ground their contours give it
   heights further apart: Thousand Needles' ramps were cut, walks 35 and 38); seams between ADTs (the edges of both on the border line, over their overlap, where their
   heights agree within a climb at an end both have a vertex, or at both ends when they share none), drops resolved to
   the polygon they land on, walk components (polygons joined by edges and seams), drops between components, and reach
@@ -43,7 +43,7 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
 | maxVertsPerPoly | 6 | approved |
 | regions | watershed, minRegionArea 0, mergeRegionArea 400 | approved |
 | ledge and low-hanging filters | off | approved |
-| body | SLOPE 50, HEIGHT 1.9, STEP 1.6, SWIM 1.3, DROP 14.57 | the old maps' starting values, to be measured in play |
+| body | SLOPE 50, HEIGHT 1.9, STEP 1.6, SWIM 1.3, DROP 14.57 | the old maps' starting values, to be measured in play (DROP kept by the player as an unmeasured baseline until play measures it) |
 | radius | 0.3056 yd (CreatureModelData CollisionWidth / 2); erosion 0 cells (radius less the rasterizer's half cell) | approved |
 | Recast tile | one an ADT (1024 cells) | measured: fewest seams; vertices stay under 65,535 |
 | border | ceil(DROP / tan(SLOPE) / cs) + WALK_OUT + ceil(maxErr) = 34 cells | derived: the longest fall a tile's edge starts |
@@ -53,7 +53,7 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
 | constant | value | where | why |
 |---|---|---|---|
 | STEP_OVER | 2 cells | rcbake.cpp | steep strips stepped over: the old maps' 1.04 yd sample a step was checked across |
-| drop takeoffs | an open edge cut into pieces of at most SPACING / 2 = 2.5 yd | rcbake.cpp, bake.py SPACING 5 | one takeoff a piece |
+| drop takeoffs | an open edge cut into pieces of at most SPACING / 2 = 2.5 yd, each tried at the normal and ANGLES = 2 steps of ANGLE = 30 degrees either side | rcbake.cpp, bake.py SPACING 5 | a fall slides down steep ground, seldom along the normal (Thousand Needles' detours). Every direction, swept exactly, was measured (2026-12-10): Kalimdor 56.4 MB against 45.0, walks 35 and 38 about 1 s faster; the weld below was what they lacked |
 | WALK_OUT | 8 cells | rcbake.cpp | a takeoff walks out over walkable spans first: an open edge can lie inside the ledge |
 | kept drops | new for their polygon: takeoff SPACING (5 yd) from every kept one's, or landing more than LAND_APART = 2 yd from theirs | rcbake.cpp | one link a ledge's stretch a landing |
 | CROSS | 8 yd | Walk.lua | crossing points on a portal (the prototype's STEP8: midpoints alone went round the wrong side) |
@@ -63,9 +63,7 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
 | STALE | 8 yd | Arrow.lua | off the corridor, the last point held while the player stays this near where it was taken |
 | EDGE | 2 yd (4 and 8 off the mesh) | Arrow.lua | the bearing takes over this near the mapped edge (the old maps' 2, 4 and 8 samples) |
 
-Derived, no choice in them: the fall's reach (DROP / tan(SLOPE)), the drop rays (every straight line from ceil(maxErr) behind the edge, along its normal, into the half-plane past it,
-swept exactly: a beam of directions that crossed the same cells splits at the directions of each cell's corners; a
-fall slides down steep ground, seldom along the normal, and a sample of directions missed Thousand Needles' slides),
+Derived, no choice in them: the fall's reach (DROP / tan(SLOPE)), the drop ray's start (ceil(maxErr) behind the edge),
 the landing's polygon (nearest within maxErr cells, where contour simplification may move an edge), the seams' 32-cell
 cuts, the bands' gap (DROP + HEIGHT).
 

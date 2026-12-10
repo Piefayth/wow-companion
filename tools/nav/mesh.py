@@ -11,9 +11,10 @@ So world y = y0 + vx * CS, x = x0 + vz * CS, z = base + vy * CH. The ADT further
 world x (tx, ty - 1).
 
 Polygons (Recast's, convex, up to bake.NVP vertices, wound one way) are ground or water swum (area). Two polygons
-of one ADT are joined across an edge they share: the same two columns, their heights within a climb at one end at
-least (one floor there, by the seams' rule below: Recast welds a vertex of two regions only within 2 voxels, and on
-steep ground their contours give one corner heights further apart, which cut ramps). Across an ADT's border a seam
+of one ADT are joined across an edge they share: Recast's (the same two vertices), and open edges over the same two
+columns whose heights agree within a climb at both ends, each the other's only such (Recast welds a vertex of two
+regions only within 2 voxels, and on steep ground their contours give one corner heights further apart, which cut
+ramps). Across an ADT's border a seam
 joins them:
 the edges of both ADTs on the border line (both vertices on it: bake.py's rcbake cuts every such edge at the same
 columns on both sides), over the columns where they overlap, when they are one floor there: at an end where both
@@ -82,29 +83,30 @@ class Adt:
 
     def _weld(self):
         """Open edges joined where another polygon's open edge runs the same two columns the other way, their heights
-        within a climb at one end at least (the nearest such, by the two ends' height differences); polygons in order,
-        their edges in order, as Walk.lua does."""
+        within a climb at both ends, and each is the other's only such edge (a rule of the edges alone, which Walk.lua
+        finds the same)."""
         V = self.verts
-        wait = {}
+        groups = {}
         for i in range(self.m):
             n = self.count[i]
             for j in range(n):
                 if self.nei[i, j] >= 0:
                     continue
                 a, c = V[self.poly[i, j]], V[self.poly[i, (j + 1) % n]]
-                key = (int(a[0]), int(a[2]), int(c[0]), int(c[2]))
-                best = None
-                for k, (q, r, ha, hc) in enumerate(wait.get((key[2], key[3], key[0], key[1]), ())):
-                    # the other edge runs c to a: its first end is a's column
-                    da, dc = abs(int(a[1]) - hc), abs(int(c[1]) - ha)
-                    if (da <= CLIMB or dc <= CLIMB) and (best is None or da + dc < best[0]):
-                        best = (da + dc, k, q, r)
-                if best:
-                    _, k, q, r = best
-                    del wait[(key[2], key[3], key[0], key[1])][k]
+                ka, kc = (int(a[0]), int(a[2])), (int(c[0]), int(c[2]))
+                groups.setdefault((min(ka, kc), max(ka, kc)), []).append((i, j, ka, kc, int(a[1]), int(c[1])))
+        for edges in groups.values():
+            if len(edges) < 2:
+                continue
+            only = {}
+            for x, e in enumerate(edges):
+                for y, f in enumerate(edges):
+                    if f[2] == e[3] and f[3] == e[2] and abs(e[4] - f[5]) <= CLIMB and abs(e[5] - f[4]) <= CLIMB:
+                        only[x] = y if x not in only else None
+            for x, y in only.items():
+                if y is not None and x < y and only.get(y) == x:
+                    (i, j), (q, r) = edges[x][:2], edges[y][:2]
                     self.nei[i, j], self.nei[q, r] = q, i
-                else:
-                    wait.setdefault(key, []).append((i, j, int(a[1]), int(c[1])))
 
     def _buckets(self):
         """The polygons whose box meets each locate bucket."""

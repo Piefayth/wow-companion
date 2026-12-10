@@ -190,7 +190,7 @@ function needle.Guide(route, bearing, facing, elapsed, alpha, x, y, dist, tx, ty
 	-- not the turn of the player, nor their walking: a change of bearing no larger than their own
 	-- movement explains (its arc at the target's distance within twice the yards they moved) is shown
 	-- at once, and only what was left of an earlier turn goes on easing out. Passing a near corner the
-	-- hand would else trail it (10 degrees at mount speed two yards from a door: tools/test_nav_corridor.py).
+	-- hand would else trail it (10 degrees at mount speed two yards from a door: tools/test_walk.py, 13).
 	-- A new aim, or a fix after a gap, starts immediately.
 	local true0, x0, y0, d0 = needle.aimed, needle.atX, needle.atY, needle.atDist
 	needle.aimed, needle.atX, needle.atY, needle.atDist, needle.toX, needle.toY = bearing, x, y, dist, tx, ty

@@ -84,7 +84,6 @@
 local T = WC.Travel
 local byte = string.byte
 local floor, ceil, sqrt, abs, min, max = math.floor, math.ceil, math.sqrt, math.abs, math.min, math.max
-local tremove = table.remove
 
 T.Maps = {}
 T.Game = {
@@ -301,10 +300,9 @@ local function decode(A)
 		return true
 	end
 	if A.stage == "edges" then
-		-- an edge's two polygons: the same two columns, each the other way round, their heights within a climb at one
-		-- end at least (mesh.py's rule; the nearest such by the two ends' height differences)
+		-- an edge's two polygons: the same two vertices, each the other way round
 		-- DECODE edges a slice
-		local np, pn, pv, nb, ne, bd, edges, vx, vz, vh = A.np, A.pn, A.pv, A.nb, A.ne, A.bd, A.edges, A.vx, A.vz, A.vh
+		local np, pn, pv, nb, ne, bd, edges, vx, vz = A.np, A.pn, A.pv, A.nb, A.ne, A.bd, A.edges, A.vx, A.vz
 		local work = 0
 		stop = np
 		for p = at, np do
@@ -313,30 +311,13 @@ local function decode(A)
 			work = work + n
 			for j = 1, n do
 				local a, c = pv[e + j], pv[e + j % n + 1]
-				local ka, kc = vx[a] * 1025 + vz[a], vx[c] * 1025 + vz[c]
-				local list = edges[kc * 2097152 + ka]
-				local best, bk, bs
-				if list then
-					for k = 1, #list do
-						-- the other edge runs c to a: its first vertex is in c's column
-						local o = list[k]
-						local q, r = floor(o / 8), o % 8
-						local oe = (q - 1) * NVP
-						local oc, oa = pv[oe + r], pv[oe + r % pn[q] + 1]
-						local da, dc = abs(vh[a] - vh[oa]), abs(vh[c] - vh[oc])
-						if (da <= CLIMB or dc <= CLIMB) and (not best or da + dc < bs) then best, bk, bs = o, k, da + dc end
-					end
-				end
-				if best then
-					local q, r = floor(best / 8), best % 8
+				local other = edges[c * 65536 + a]
+				if other then
+					local q, r = floor(other / 8), other % 8
 					nb[e + j], ne[e + j], nb[(q - 1) * NVP + r], ne[(q - 1) * NVP + r] = q, r, p, j
-					bd[(q - 1) * NVP + r] = nil
-					tremove(list, bk)
+					edges[c * 65536 + a], bd[(q - 1) * NVP + r] = nil, nil
 				else
-					local key = ka * 2097152 + kc
-					local own = edges[key]
-					if not own then own = {} edges[key] = own end
-					own[#own + 1] = p * 8 + j
+					edges[a * 65536 + c] = p * 8 + j
 					local ax, az, cx, cz = vx[a], vz[a], vx[c], vz[c]
 					if ax == cx and (ax == 0 or ax == CELLS) and az ~= cz then bd[e + j] = ax == 0 and 1 or 2
 					elseif az == cz and (az == 0 or az == CELLS) and ax ~= cx then bd[e + j] = az == 0 and 3 or 4 end
@@ -344,6 +325,40 @@ local function decode(A)
 			end
 		end
 		if stop < np then A.at = stop + 1 return true end
+		-- the weld (mesh.py's rule): open edges over the same two columns the other way round, their heights within a
+		-- climb at both ends, each the other's only such edge
+		local groups = {}
+		for k, o in pairs(edges) do
+			local a, c = floor(k / 65536), k % 65536
+			local ka, kc = vx[a] * 1025 + vz[a], vx[c] * 1025 + vz[c]
+			local g = ka < kc and ka * 2097152 + kc or kc * 2097152 + ka
+			local list = groups[g]
+			if not list then list = {} groups[g] = list end
+			list[#list + 1] = { o, a, c, ka, kc }
+		end
+		local vh = A.vh
+		for _, list in pairs(groups) do
+			if list[2] then
+				local only = {}
+				for x = 1, #list do
+					local e = list[x]
+					for y = 1, #list do
+						local f = list[y]
+						if f[4] == e[5] and f[5] == e[4] and abs(vh[e[2]] - vh[f[3]]) <= CLIMB and abs(vh[e[3]] - vh[f[2]]) <= CLIMB then
+							only[x] = only[x] == nil and y or false
+						end
+					end
+				end
+				for x, y in pairs(only) do
+					if y and x < y and only[y] == x then
+						local e, f = list[x][1], list[y][1]
+						local p, j, q, r = floor(e / 8), e % 8, floor(f / 8), f % 8
+						nb[(p - 1) * NVP + j], ne[(p - 1) * NVP + j], nb[(q - 1) * NVP + r], ne[(q - 1) * NVP + r] = q, r, p, j
+						bd[(p - 1) * NVP + j], bd[(q - 1) * NVP + r] = nil, nil
+					end
+				end
+			end
+		end
 		A.edges, A.stage, A.at, A.d0, A.d1, A.poly = nil, "drops", 1, {}, {}, 0
 		A.tx, A.tz, A.lx, A.lz, A.lk, A.lq, A.dj = {}, {}, {}, {}, {}, {}, {}
 		return true
@@ -1191,9 +1206,9 @@ end
 -- { "P", left, right, ... }, their ends { x, y, z }), into out; with limit, no more than that many. Nothing is made:
 -- the corners are the portals' own ends. -> the index in items of the last corner's portal (i0 - 1: none)
 local function tri(ax, ay, bx, by, cx, cy) return (cx - ax) * (by - ay) - (bx - ax) * (cy - ay) end
-local FROM, TO = { 0, 0 }, { 0, 0 }
 local function funnel(sx, sy, ex, ey, items, i0, i1, out, pace, limit)
-	FROM[1], FROM[2], TO[1], TO[2] = sx, sy, ex, ey
+	-- (the ends are this call's own: a funnel paced across a yield never shares them with another)
+	local FROM, TO = { sx, sy }, { ex, ey }
 	local last = i1 + 1 -- the end, as a portal of its own
 	local apex, left, right = FROM, FROM, FROM
 	local ai, li, ri = i0 - 1, i0 - 1, i0 - 1
@@ -1427,11 +1442,14 @@ local function stepWalk(W, J)
 		end
 	end
 	if not field(W, W.goal, SHUT) then W.job.reason = "no way" return end
-	local chain, n = {}, W.goal
+	local back, n = {}, W.goal
 	while n ~= 0 do
-		table.insert(chain, 1, n)
+		back[#back + 1] = n
 		n = field(W, n, PAR)
+		if #back % 1024 == 0 then J.pace() end
 	end
+	local chain = {}
+	for i = #back, 1, -1 do chain[#chain + 1] = back[i] end
 	W.job.searched = field(W, W.goal, G)
 	local pts, items = straighten(W, chain, J.pace)
 	local seconds, path = 0, {}

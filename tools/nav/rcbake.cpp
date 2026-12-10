@@ -22,8 +22,7 @@
 //  - step-over: a steep span between walkable spans of one column line within a climb of each other, at most
 //    STEP_OVER cells apart, that rises no more than a voxel over the higher, is walkable (a body steps across
 //    what does not rise over its feet).
-//  - drops: one-way links off the open edges of ground polygons, down steep ground or through the air, along every
-//    straight line past the edge (swept exactly, below).
+//  - drops: one-way links off the open edges of ground polygons, down steep ground or through the air.
 #include "Recast.h"
 #include "RecastAlloc.h"
 #include <algorithm>
@@ -41,8 +40,10 @@ enum { K_WATER = 1, K_DEEP = 2, K_MAGMA = 3, K_SLIME = 4 };
 // was checked across. Proposed, for the player's approval.
 static const int STEP_OVER = 2;
 // Takeoffs: each open edge of a ground polygon is cut into pieces of at most spacingCells / 2 (half the spacing
-// below), a takeoff at each piece's middle, falling along every direction past the edge (a fall slides down steep
-// ground, which seldom falls along the normal). Proposed, for the player's approval.
+// below), a takeoff at each piece's middle, tried along the edge's outward normal and ANGLES either side (a fall
+// slides down steep ground, which seldom falls along the normal). Proposed, for the player's approval.
+static const int ANGLES = 2;
+static const double ANGLE = 3.14159265358979323846 / 6;  // 30 degrees between the directions tried
 // A takeoff is walked out over walkable spans up to WALK_OUT cells (with the body's radius in cells) before its fall
 // begins: a polygon's open edge can lie inside the ledge (contour simplification, specks it dropped), and the walk
 // crosses that. Proposed, for the player's approval.
@@ -292,23 +293,6 @@ int main(int argc, char** argv) {
             if (!rcBuildPolyMesh(&ctx, *cset, p.nvp, *pm)) return 7;
 
             // drops
-            // the heightfield's columns laid flat (a fall reads them millions of times an ADT)
-            struct Sp { int smin, smax; bool walk, sunk; };
-            std::vector<int> colAt((size_t)W * W + 1, 0);
-            std::vector<Sp> sps;
-            for (int c = 0; c < W * W; ++c) {
-                colAt[c] = (int)sps.size();
-                for (const rcSpan* s = hf->spans[c]; s; s = s->next)
-                    sps.push_back({(int)s->smin, (int)s->smax, s->area != RC_NULL_AREA, sunk.count(s) > 0});
-            }
-            colAt[(size_t)W * W] = (int)sps.size();
-            struct V2 { double x, z; };
-            auto cross = [](const V2& a, const V2& b) { return a.x * b.z - a.z * b.x; };
-            struct Ray { int cur, take, walked; bool falling; };
-            struct Beam { int cx, cz; V2 lo, hi; Ray r; };
-            struct Land { double a; int lx, lz, ly, take; };
-            std::vector<Beam> beams;
-            std::vector<Land> lands;
             std::vector<Link> links;
             const int nvp = pm->nvp;
             for (int pi = 0; pi < pm->npolys; ++pi) {
@@ -330,95 +314,61 @@ int main(int argc, char** argv) {
                     if (len <= 0) continue;
                     double n0x = ez / len, n0z = -ex / len;
                     if (n0x * ((va[0] + vb[0]) * 0.5 - cxs) + n0z * ((va[2] + vb[2]) * 0.5 - czs) < 0) { n0x = -n0x; n0z = -n0z; }
-                    const V2 N{n0x, n0z};
-                    // the half-plane past the edge, from -T through N to T (cross(-T, N) > 0)
-                    V2 T{-n0z, n0x};
-                    if (cross(V2{-T.x, -T.z}, N) < 0) T = V2{n0z, -n0x};
                     // pieces of at most half the spacing; Walk.lua finds the same takeoff from slot and slots
                     const int slots = std::max(1, (int)ceil(len * 2 / p.spacingCells));
-                    for (int k = 0; k < slots; ++k) {
-                        const double t = (k + 0.5) / slots;
-                        // the takeoff in the heightfield's cells (border included)
-                        const double sx = va[0] + t * ex + p.border, sz = va[2] + t * ez + p.border;
-                        const int cur = (int)lround(va[1] + t * ((double)vb[1] - va[1]));
-                        // Every ray from ceil(maxErr) cells behind the edge (contour simplification moves an edge up to
-                        // maxErr: there the ray is on the polygon's own ground) out into the half-plane past it, until it
-                        // leaves the heightfield, whose border holds the longest fall a tile's edge starts (bake.py). The
-                        // rays are swept exactly: a beam is the directions that crossed the same cells; at each cell it
-                        // splits at the directions of the cell's corners, each piece going on into the cell its rays
-                        // leave by.
-                        const double Sx = sx - n0x * ceil(p.maxErr), Sz = sz - n0z * ceil(p.maxErr);
-                        const int c0x = (int)floor(Sx), c0z = (int)floor(Sz);
-                        beams.clear();
-                        lands.clear();
-                        beams.push_back({c0x, c0z, V2{-T.x, -T.z}, N, {cur, cur, 0, false}});
-                        beams.push_back({c0x, c0z, N, T, {cur, cur, 0, false}});
-                        while (!beams.empty()) {
-                            Beam B = beams.back();
-                            beams.pop_back();
-                            const int cx = B.cx, cz = B.cz;
-                            if (cx < 0 || cz < 0 || cx >= W || cz >= W) continue;
-                            Ray& r = B.r;
-                            // the highest span the ray can stand on here
-                            const Sp* fl = nullptr;
-                            const Sp* end = sps.data() + colAt[cx + cz * W + 1];
-                            const int lim = r.cur + (r.falling ? 1 : climbV);
-                            for (const Sp* s = sps.data() + colAt[cx + cz * W]; s < end; ++s) if (s->smax <= lim) fl = s; else break;
-                            if (!fl || fl->sunk) continue;
-                            if (fl + 1 < end && fl[1].smin < std::max(r.cur, fl->smax) + heightV) continue;  // a wall or no room
-                            const int fz = fl->smax;
-                            if (!r.falling && fz >= r.cur - climbV) {
-                                if (!fl->walk) {
-                                    if (fz > r.cur + 1) continue;
-                                    r.falling = true; r.take = r.cur; r.cur = fz;
-                                } else {
-                                    r.cur = fz;
-                                    if (++r.walked > radiusV + WALK_OUT) continue;  // not a ledge here
-                                }
-                            } else {
-                                if (!r.falling) { r.falling = true; r.take = r.cur; }
-                                if (r.take - fz > dropV || fz > r.cur + 1) continue;
-                                if (fl->walk) {
-                                    if (r.take - fz >= 1) {
-                                        const V2 m{B.lo.x + B.hi.x, B.lo.z + B.hi.z};
-                                        lands.push_back({atan2(cross(N, m), N.x * m.x + N.z * m.z), cx, cz, fz, r.take});
+                    for (int k = 0; k < slots; ++k)
+                        for (int ang = -ANGLES; ang <= ANGLES; ++ang) {
+                            const double nx = n0x * cos(ang * ANGLE) - n0z * sin(ang * ANGLE);
+                            const double nz = n0x * sin(ang * ANGLE) + n0z * cos(ang * ANGLE);
+                            const double t = (k + 0.5) / slots;
+                            // the takeoff in the heightfield's cells (border included)
+                            const double sx = va[0] + t * ex + p.border, sz = va[2] + t * ez + p.border;
+                            int cur = (int)lround(va[1] + t * ((double)vb[1] - va[1]));
+                            int take = cur, walked = 0;
+                            bool falling = false, landed = false;
+                            int lx = 0, lz = 0, ly = 0;
+                            // every cell the ray crosses, in order (a grid traversal), from maxErr cells behind the
+                            // edge (contour simplification moves an edge up to maxErr either way: there the ray is
+                            // on the polygon's own ground) outward, until it leaves the heightfield, whose border
+                            // holds the longest fall a tile's edge starts (bake.py)
+                            const double back = ceil(p.maxErr);
+                            double px = sx - nx * back, pz = sz - nz * back;
+                            int cx = (int)floor(px), cz = (int)floor(pz);
+                            const int stx = nx > 0 ? 1 : -1, stz = nz > 0 ? 1 : -1;
+                            double tmx = nx != 0 ? ((stx > 0 ? cx + 1 - px : px - cx) / fabs(nx)) : 1e300;
+                            double tmz = nz != 0 ? ((stz > 0 ? cz + 1 - pz : pz - cz) / fabs(nz)) : 1e300;
+                            const double tdx = nx != 0 ? 1 / fabs(nx) : 1e300, tdz = nz != 0 ? 1 / fabs(nz) : 1e300;
+                            while (cx >= 0 && cz >= 0 && cx < W && cz < W) {
+                                const rcSpan* fl = nullptr;
+                                const int lim = cur + (falling ? 1 : climbV);
+                                for (const rcSpan* s = hf->spans[cx + cz * W]; s; s = s->next) if ((int)s->smax <= lim) fl = s; else break;
+                                if (!fl) break;
+                                const rcSpan* up = fl->next;
+                                if (up && (int)up->smin < std::max(cur, (int)fl->smax) + heightV) break;  // a wall or no room
+                                const int fz = (int)fl->smax;
+                                if (sunk.count(fl)) break;
+                                bool stop = false;
+                                if (!falling && fz >= cur - climbV) {
+                                    if (fl->area == RC_NULL_AREA) {
+                                        if (fz > cur + 1) break;
+                                        falling = true; take = cur; cur = fz;
+                                    } else {
+                                        cur = fz;
+                                        if (++walked > radiusV + WALK_OUT) break;  // not a ledge here
                                     }
-                                    continue;
+                                } else {
+                                    if (!falling) { falling = true; take = cur; }
+                                    if (take - fz > dropV || fz > cur + 1) break;
+                                    if (fl->area != RC_NULL_AREA) {
+                                        if (take - fz >= 1) { landed = true; lx = cx; lz = cz; ly = fz; }
+                                        stop = true;
+                                    } else cur = fz;
                                 }
-                                r.cur = fz;
+                                if (stop) break;
+                                if (tmx < tmz) { tmx += tdx; cx += stx; } else { tmz += tdz; cz += stz; }
                             }
-                            V2 cut[6];
-                            int nc = 0;
-                            cut[nc++] = B.lo;
-                            for (int q = 0; q < 4; ++q) {
-                                const V2 c{cx + (q & 1) - Sx, cz + (q >> 1) - Sz};
-                                if (cross(B.lo, c) > 0 && cross(c, B.hi) > 0) {
-                                    const double L = sqrt(c.x * c.x + c.z * c.z);
-                                    cut[nc++] = V2{c.x / L, c.z / L};
-                                }
-                            }
-                            std::sort(cut + 1, cut + nc, [&](const V2& a, const V2& b) { return cross(a, b) > 0; });
-                            cut[nc++] = B.hi;
-                            int px = 0, pz = 0;
-                            bool have = false;
-                            V2 from{0, 0};
-                            for (int q = 0; q + 1 < nc; ++q) {
-                                if (!(cross(cut[q], cut[q + 1]) > 0)) continue;
-                                const double dx = cut[q].x + cut[q + 1].x, dz = cut[q].z + cut[q + 1].z;
-                                const double tx = dx > 0 ? (cx + 1 - Sx) / dx : dx < 0 ? (cx - Sx) / dx : 1e300;
-                                const double tz = dz > 0 ? (cz + 1 - Sz) / dz : dz < 0 ? (cz - Sz) / dz : 1e300;
-                                int nx = cx, nz = cz;
-                                if (tx < tz) nx += dx > 0 ? 1 : -1; else nz += dz > 0 ? 1 : -1;
-                                if (have && nx == px && nz == pz) continue;
-                                if (have) beams.push_back({px, pz, from, cut[q], r});
-                                px = nx; pz = nz; from = cut[q]; have = true;
-                            }
-                            if (have) beams.push_back({px, pz, from, B.hi, r});
-                        }
-                        // in the order of their directions, from -T to T
-                        std::sort(lands.begin(), lands.end(), [](const Land& a, const Land& b) { return a.a < b.a; });
-                        for (const Land& D : lands) {
-                            Link L{pi, j, k, slots, D.take, D.lx, D.lz, D.ly, (float)(sx - p.border), (float)(sz - p.border)};
+                            if (!landed) continue;
+                            Link L{pi, j, k, slots, take, lx, lz, ly, (float)(sx - p.border), (float)(sz - p.border)};
                             bool fresh = true;
                             for (size_t q = links.size(); q-- > first;) {
                                 const Link& K = links[q];
@@ -428,7 +378,6 @@ int main(int argc, char** argv) {
                             }
                             if (fresh) links.push_back(L);
                         }
-                    }
                 }
             }
             fwrite(pm->bmin, 4, 3, o);
