@@ -312,6 +312,15 @@ WC.Panel.Enter()
 assert(WC.Panel.Entered(), "panel should be entered")
 assert(K.ui.head:IsShown(), "header trail must show when entered")
 assert(not WINDOW.convWell:IsShown(), "convWell hides while panel trail occupies header band")
+-- another tab: the Chat tab's header (its conversation tabs) is never shown there, entered or not
+WINDOW.currentTab = 2
+WC.Panel.OnTab(WINDOW, 2)
+assert(not WINDOW.convWell:IsShown(), "convWell stays hidden on another tab")
+WC.Panel.PlaceRoom(WINDOW)
+assert(not WINDOW.convWell:IsShown(), "convWell stays hidden on another tab after a relayout")
+WINDOW.currentTab = 1
+WC.Panel.OnTab(WINDOW, 1)
+WC.Panel.Enter()
 local chosen = WC.Panel.Chosen()
 assert(chosen and chosen.name == "Stonelash Scorpid", "first source row should be chosen")
 assert(K.list.mixed == nil, "SOURCES list must not mix art and glyph icons")

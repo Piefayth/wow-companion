@@ -582,7 +582,7 @@ layout = function(frame)
 		ui.spineHost:Hide()
 		if ui.head then ui.head:Hide() end
 		local _, convWell = headerFrames(frame)
-		if convWell then convWell:Show() end
+		if convWell then convWell:SetShown(chatTab) end
 		hideSurfaces()
 		if cw and footRule and not InCombatLockdown() then
 			cw:ClearAllPoints()
@@ -734,7 +734,7 @@ local function updateHeader(ui, built)
 	if not (ui.head and band) then return end
 	local showTrail = P.IsOpen() and (ui.frame.currentTab or 1) == 1 and K.entered and not WC.Mouse()
 	ui.head:SetShown(showTrail)
-	if convWell then convWell:SetShown(not showTrail) end
+	if convWell then convWell:SetShown((ui.frame.currentTab or 1) == 1 and not showTrail) end
 	if not showTrail then return end
 	local names = { WC.Conversations.Label(currentSlot()) }
 	if K.nav then
