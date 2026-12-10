@@ -40,7 +40,8 @@ from scipy.sparse.csgraph import connected_components  # noqa: E402
 import geometry  # noqa: E402
 import places  # noqa: E402
 
-CS, CH, NVP = bake.CS, bake.CH, bake.NVP
+CS, CH, NVP, A_WATER = bake.CS, bake.CH, bake.NVP, bake.A_WATER
+SPACING = round(bake.SPACING / CS)  # cells: rcbake's spacingCells, a drop's takeoffs' pieces (pack.takeoff, Walk.lua)
 CELLS = 1024
 CLIMB = math.floor(bake.STEP / CH)  # voxels: Recast keeps whole voxels
 WALK, DROP = 2, 1

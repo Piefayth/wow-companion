@@ -75,9 +75,11 @@
 --                          the one whose height range (its vertices', widened by a climb) is nearest z, without z
 --                          the only one. -> a place { c, a (ADT key), p (polygon), x, y } or nil, and why: "floors"
 --                          (more than one, no height to choose by), "nowhere" (none within OFF), "unread"
---   T.Steer(job, at, x, y, more)  the arrow's aim on a walk's corridor from world point x, y on place at (T.Locate's):
---                          the first corner of the funnel from there along the rest of its stretch, and the index of
---                          the path point that corner leads to; nil when at is on none of the corridor's polygons
+--   T.Load(c, x, y)        one unit toward reading the ADT under world point x, y (a background job's: T.Locate never
+--                          loads): true when read, or none, or it cannot be; false to ask again
+--   T.Steer(walk, at, x, y, from)  the arrow's aim along a walk's corridor from world point x, y on place at
+--                          (T.Locate's): its header, at the function
+--   T.Mesh                 the reader's own (an ADT read, its seams stitched), for tools/test_walkmaps.py
 --   T.CELL, T.CELLS        the Compendium's cell (4.17 yd) and an ADT's cells a side (128)
 local T = WC.Travel
 local byte = string.byte
@@ -747,19 +749,19 @@ end
 
 -- a coroutine's job: Step(more) resumes it; inside, pace() yields when more() says to stop
 local function job(body)
-	local J = { more = always }
-	J.pace = function()
-		if not J.more() then coroutine.yield() end
+	local task = { more = always }
+	function task.pace()
+		if not task.more() then coroutine.yield() end
 	end
-	local co = coroutine.create(function() return body(J) end)
-	J.resume = function(more)
-		J.more = more or always
+	local co = coroutine.create(function() return body(task) end)
+	function task.resume(more)
+		task.more = more or always
 		local ok, a, b = coroutine.resume(co)
 		if not ok then error(a, 0) end
 		if coroutine.status(co) == "dead" then return true, a, b end
 		return false
 	end
-	return J
+	return task
 end
 -- A of inst's map d by key, loaded and read through J's paces; false where none; nil when it cannot be read
 local function need(J, inst, d, key, hold)

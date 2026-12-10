@@ -47,10 +47,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mesh  # noqa: E402  (imports guard)
 import numpy as np  # noqa: E402
 
-import bake  # noqa: E402
-
 FILE = 2 << 20  # bytes of strings a Lua file
-SPACING = round(bake.SPACING / bake.CS)  # cells: rcbake's spacingCells
 
 
 def planes(a, width):
@@ -112,7 +109,7 @@ def takeoff(v, P, i, edge, slot):
     n = int((P[i] >= 0).sum())
     a, b = v[P[i, edge]], v[P[i, (edge + 1) % n]]
     ex, ez = float(b[0] - a[0]), float(b[2] - a[2])
-    slots = max(1, math.ceil(math.sqrt(ex * ex + ez * ez) * 2 / SPACING))
+    slots = max(1, math.ceil(math.sqrt(ex * ex + ez * ez) * 2 / mesh.SPACING))
     t = (slot + 0.5) / slots
     return a[0] + t * ex, a[2] + t * ez
 
@@ -190,7 +187,7 @@ def pack(M):
                 raise ValueError("a drop lands further than an int8 of cells")
             rows.append((p, e, int(slot), dx, dz, int(renumber[lk][lpoly])))
         rows = np.array(sorted(rows), np.int64).reshape(-1, 6)
-        out[k] = text(tile_bytes(v, P, A.area[po] == bake.A_WATER, A.base, rows,
+        out[k] = text(tile_bytes(v, P, A.area[po] == mesh.A_WATER, A.base, rows,
                                  number[M.comp[M.offset[ki] + po]]))
     keep = M.comp_drops
     head = {"reach": text(M.reach[used].astype(np.uint8).tobytes()),
