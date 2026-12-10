@@ -27,8 +27,10 @@ use crate::savedvars::{self, Lua};
 use serde_json::{json, Value};
 
 /// What the ledger holds; pure, so its rules are tested without files.
-#[derive(Default, Debug, PartialEq)]
+#[derive(Clone, Default, Debug, PartialEq)]
 pub(crate) struct Book {
+    /// Accepted module revisions still to be written to the player's files.
+    modules: BTreeMap<String, Option<String>>,
     /// The next number per conversation.
     next: BTreeMap<String, u64>,
     /// Every line the game has not saved yet, in the order they were numbered.
@@ -140,6 +142,7 @@ impl Book {
     pub(crate) fn to_json(&self) -> Value {
         json!({
             "next": self.next,
+            "modules": self.modules,
             "lines": self.lines.iter().map(line_json).collect::<Vec<_>>(),
             "jobs": self.jobs.iter().map(|(id, slot, state)| json!([id, slot, state.name()])).collect::<Vec<_>>(),
         })
@@ -166,7 +169,9 @@ impl Book {
                 Ok((id, slot, state))
             })
             .collect::<Result<Vec<_>, String>>()?;
-        Ok(Book { next: counts("next")?, lines, jobs })
+        let modules = value.get("modules").map(|v| serde_json::from_value(v.clone())).transpose()
+            .map_err(|err| err.to_string())?.unwrap_or_default();
+        Ok(Book { next: counts("next")?, lines, jobs, modules })
     }
 }
 
@@ -296,8 +301,13 @@ fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 /// Write the ledger from the book; report what fails. Returns a problem new
 /// since the last write, to say in the window (the caller does, outside the lock).
+fn persist(path: &Path, book: &Book) -> io::Result<()> {
+    let bytes = serde_json::to_vec_pretty(&book.to_json()).map_err(io::Error::other)?;
+    write_whole(path, &bytes)
+}
+
 fn save(store: &Store) -> Vec<String> {
-    let ledger = serde_json::to_vec_pretty(&store.book.to_json()).map_err(io::Error::other).and_then(|bytes| write_whole(&store.ledger, &bytes));
+    let ledger = persist(&store.ledger, &store.book);
     problem(
         "ledger",
         ledger.err().map(|err| format!("the ledger ({}) could not be written: {err}. Lines are not safe while the game is closed.", store.ledger.display())),
@@ -411,12 +421,69 @@ pub(crate) fn number(addons: &Path, line: Line) -> Result<Line, Line> {
     Ok(line)
 }
 
+/// The answer, its job ends and the desired module files become durable in one rename.
+pub(crate) fn accept(line: Line, lead: u64, edits: &[(String, Option<String>)]) -> io::Result<Option<Line>> {
+    let mut guard = LEDGER.lock().unwrap_or_else(|p| p.into_inner());
+    let store = guard.as_mut().ok_or_else(|| io::Error::other("the request ledger is closed"))?;
+    let line = store.accept(line, lead, edits, jobs::snapshot())?;
+    if let Some(line) = &line { jobs::finish(&line.slot, State::Answered); }
+    Ok(line)
+}
+
+impl Store {
+    fn accept(&mut self, line: Line, lead: u64, edits: &[(String, Option<String>)], snapshot: Vec<(u64, String, State)>) -> io::Result<Option<Line>> {
+        let mut next = self.book.clone();
+        next.jobs = snapshot;
+        if !next.jobs.iter().any(|(id, slot, state)| *id == lead && slot == &line.slot && *state == State::Running) {
+            return Ok(None);
+        }
+        let mut ended = Vec::new();
+        for job in &mut next.jobs {
+            if job.1 == line.slot && job.2 == State::Running {
+                job.2 = State::Answered;
+                ended.push(job.clone());
+            }
+        }
+        for (name, code) in edits {
+            if !crate::modules::valid_name(name) { return Err(io::Error::other(format!("{name:?} is not a module name"))); }
+            next.modules.insert(name.clone(), code.clone());
+        }
+        let numbered = next.number(line.job(lead, State::Answered).ended(ended));
+        persist(&self.ledger, &next)?;
+        self.book = next;
+        Ok(Some(numbered))
+    }
+}
+
+/// Idempotent after an interruption. Startup and answer delivery serialize application.
+pub(crate) fn apply_modules(addons: &Path) -> io::Result<()> {
+    let mut guard = LEDGER.lock().unwrap_or_else(|p| p.into_inner());
+    let Some(store) = guard.as_mut() else { return Ok(()) };
+    if store.book.modules.is_empty() { return Ok(()) }
+    crate::modules::apply(addons, &store.book.modules)?;
+    let mut next = store.book.clone();
+    next.modules.clear();
+    persist(&store.ledger, &next)?;
+    store.book = next;
+    Ok(())
+}
+
+/// A cancel is acknowledged to the game only after its terminal states are durable.
+pub(crate) fn checkpoint_jobs() -> io::Result<()> {
+    let mut guard = LEDGER.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(store) = guard.as_mut() {
+        store.book.mirror(jobs::snapshot());
+        persist(&store.ledger, &store.book)?;
+    }
+    Ok(())
+}
+
 /// The jobs table changed (src/jobs.rs, from its writer thread, never under its
 /// lock): mirror it and write both files.
-pub(crate) fn mirror(jobs: Vec<(u64, String, State)>) {
+pub(crate) fn mirror() {
     let mut guard = LEDGER.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let Some(store) = guard.as_mut() else { return };
-    store.book.mirror(jobs);
+    store.book.mirror(jobs::snapshot());
     let _ = save(store);
     let addons = store.addons.clone();
     drop(guard);
@@ -472,6 +539,26 @@ mod tests {
 
     fn held(lines: &[(&str, u64)], ended: &[u64]) -> Held {
         Held { lines: Some(lines.iter().map(|(slot, n)| (slot.to_string(), *n)).collect()), ended: ended.to_vec() }
+    }
+
+    #[test]
+    fn only_a_durably_accepted_answer_owns_module_changes() {
+        let root = env::temp_dir().join(format!("wc-accept-{}", std::process::id()));
+        let mut store = Store { ledger: root.join("ledger.json"), addons: root.clone(), book: Book::default(),
+            outlet: Outlet { rewrite: |_, _| unreachable!(), post: |_, _| unreachable!() } };
+        let answer = || Line::new("l2", "claude", "installed");
+        let edit = [("Example".into(), Some("return 1".into()))];
+        let state = |s| vec![(42, "l2".into(), s)];
+        assert!(store.accept(answer(), 42, &edit, state(State::Cancelled)).unwrap().is_none());
+        assert!(store.accept(answer(), 42, &edit, state(State::Running)).is_err());
+        assert_eq!(store.book, Book::default());
+        fs::create_dir(&root).unwrap();
+        let reply = store.accept(answer(), 42, &edit, state(State::Running)).unwrap().unwrap();
+        let book = Book::from_json(&serde_json::from_slice(&fs::read(&store.ledger).unwrap()).unwrap()).unwrap();
+        assert_eq!(book.jobs, state(State::Answered));
+        assert_eq!(book.lines, vec![reply]);
+        assert_eq!(book.modules["Example"].as_deref(), Some("return 1"));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

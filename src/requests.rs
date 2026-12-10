@@ -3,7 +3,7 @@
 //! companion's own `note` and `ponder`, a scan's wake).
 
 use std::{fs, io, path::{Path, PathBuf}, sync::Mutex, thread, time::{Duration, Instant}};
-use crate::{agent, channel::{post, send}, context::agent_context, crash::failed, typed::{asked, conversation}, jobs, lifecycle::{leaving, Delivering, Following}, modules};
+use crate::{agent, channel::{post, send}, context::agent_context, crash::failed, typed::{asked, conversation}, jobs, lifecycle::{leaving, Delivering, Following}};
 use wow_companion_voice as voice;
 use crate::message::{job_entry, Line, Msg};
 
@@ -12,6 +12,9 @@ use crate::message::{job_entry, Line, Msg};
 // game's slot that reads it
 pub(crate) const PROGRESS_EVERY: Duration = Duration::from_secs(15);
 pub(crate) const PROGRESS_LIMIT: u32 = 16;
+
+// Cancellation, interruption and accepting an answer contend here, away from the pad thread.
+static DECISION: Mutex<()> = Mutex::new(());
 // how many times a request that ran out of steps carries on by itself
 pub(crate) const CONTINUES: u32 = 3;
 
@@ -89,6 +92,7 @@ fn tell_states(addons: &Path, slot: &str, ids: &[u64]) {
 /// message ends the run in front of it, so the queue goes on at once. Both are
 /// idempotent: the game may repeat them until it sees the job end.
 pub(crate) fn cancel_request(addons: &Path, slot: &str, req: u64, send_now: bool) {
+    let _decision = DECISION.lock().unwrap_or_else(|p| p.into_inner());
     let before = jobs::state(req);
     println!(
         "{} [{}] request {req} ({})",
@@ -113,6 +117,10 @@ pub(crate) fn cancel_request(addons: &Path, slot: &str, req: u64, send_now: bool
     }
     let done = jobs::cancel(&[req]);
     end_processes(&done.pids);
+    if let Err(err) = crate::ledger::checkpoint_jobs() {
+        eprintln!("could not persist cancellation of {req}: {err}");
+        return;
+    }
     if before.is_some_and(|state| state.ended()) {
         println!("  request {req} had already ended: too late");
     }
@@ -445,34 +453,27 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
     let Some(_delivering) = Delivering::begin() else { return false };
     voice::mark("agent answered");
     println!("claude: {}", answer.say);
-    // modules go into the player's data before they go into the game (src/modules.rs)
-    for (name, code) in &answer.modules {
-        if let Err(err) = modules::save(addons, name, code.as_deref()) {
-            eprintln!("  module {name} not saved to player/modules/: {err}");
-        }
-    }
-    // the race with a cancel is decided here, once: whichever ended the jobs
-    // first stands, and a reply that lost is dropped (the game shows cancelled)
-    let ended = jobs::finish(&session.slot, crate::message::State::Answered);
-    if ended.is_empty() {
+    let _decision = DECISION.lock().unwrap_or_else(|p| p.into_inner());
+    if jobs::interrupted(&session.slot) {
         crate::runs::finished(lead);
-        println!("  cancelled while answering: reply dropped");
         return false;
     }
-    // One message, not two: the reply and the action it describes arrive together,
-    // so there is no second bell and no two-second gap between reading the answer
-    // and being offered the button. This one carries no `pending`, which stops the
-    // spinner.
-    // asked to start over: the game empties the chat first, so this answer is
-    // the new conversation's first line
+    let line = Line::new(&session.slot, "claude", &answer.say).steps(answer.inbox);
+    let reply = match crate::ledger::accept(line, lead, &answer.modules) {
+        Ok(Some(line)) => line,
+        Ok(None) => { crate::runs::finished(lead); return false; }
+        Err(err) => return failed(addons, &session.slot, lead, err),
+    };
+    if let Err(err) = crate::ledger::apply_modules(addons) {
+        crate::channel::numbered(addons, reply.steps(None));
+        post(addons, Line::new(&session.slot, "error", &format!("The reply's live actions were withheld. Committed module files are pending: {err}")));
+        crate::runs::finished(lead);
+        return false;
+    }
     if answer.fresh {
         started_over(addons, &session.slot);
     }
-    let reply = Line::new(&session.slot, "claude", &answer.say)
-        .job(lead, crate::message::State::Answered)
-        .ended(ended)
-        .steps(answer.inbox.clone());
-    post(addons, reply);
+    crate::channel::numbered(addons, reply);
     // the reply is in the ledger: the run is done with
     crate::runs::finished(lead);
     // asked to start over: the next request begins a new conversation

@@ -90,9 +90,14 @@ fn enqueue(addons: &Path, item: Pending) {
 /// the Link addon shows on its own.
 pub(crate) fn post(addons: &Path, line: Line) {
     match crate::ledger::number(addons, line) {
-        Ok(line) => enqueue(addons, Pending::Line(line)),
+        Ok(line) => numbered(addons, line),
         Err(line) => enqueue(addons, Pending::Now(Msg::new("notice").text("text", &line.text))),
     }
+}
+
+/// Enqueue a line whose transcript is already committed.
+pub(crate) fn numbered(addons: &Path, line: Line) {
+    enqueue(addons, Pending::Line(line));
 }
 
 /// A message about now (progress, a stop's answer, steps of chat): lost when

@@ -69,7 +69,6 @@ pub(crate) fn on(companion: &Companion, agents: bool, event: Event) -> io::Resul
                 println!("  dropped: dictation cancelled while being heard");
                 return Ok(());
             };
-            let _ = jobs::advance(job, State::Answered);
             let ended = |msg: Msg| msg.int("job", job).text("slot", dictation).text("state", State::Answered.name());
             println!("  dictated: {text}");
             // no line in a conversation (agents need not see every

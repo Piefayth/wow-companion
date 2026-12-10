@@ -36,6 +36,9 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) {
         &queued.iter().map(|(job, ..)| *job).collect::<Vec<_>>(),
         ledger::Outlet { rewrite: |addons, mail| inbox::rewrite(addons, mail), post },
     );
+    if let Err(err) = ledger::apply_modules(&addons) {
+        post(&addons, Line::new("", "error", &format!("Committed module files are still pending: {err}")));
+    }
     {
         let addons = addons.clone();
         thread::spawn(move || {
