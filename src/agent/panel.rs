@@ -49,11 +49,11 @@ pub(super) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
     section("inventory", json!({"item":i}), &["item"]);
     section("chart", json!({"item":i,"span":s,"line":i,"house":s}), &["item"]);
     section("list", json!({"entries":list(reference("entry"))}), &["entries"]);
-    section("compare", json!({"items":strings,"current":strings,"metrics":strings,"weights":reference("weights"),"rows":list(reference("compare_row"))}), &["items"]);
+    section("compare", json!({"items":strings,"current":strings,"metrics":strings,"weights":reference("weights")}), &["items"]);
     section("plan", json!({"steps":list(reference("stop"))}), &["steps"]);
     section("live", json!({"values":list(reference("value"))}), &["values"]);
     section("actions", json!({"buttons":list(reference("button"))}), &["buttons"]);
-    section("facts", json!({"rows":list(reference("row"))}), &["rows"]);
+    section("facts", json!({"rows":list(reference("fact"))}), &["rows"]);
     json!({
         "page":object(json!({"to":s,"part":s,"title":s,"sections":sections,"views":list(reference("view"))}),&[]),
         "view":object(json!({"label":s,"to":s,"part":s,"sections":sections}), &["label"]),
@@ -72,9 +72,16 @@ pub(super) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
             tagged(&["distance"],json!({"target":s,"map":i,"x":n,"y":n}),&[])
         ]},
         "button":object(json!({"label":s,"detail":s,"macro":s,"cost":b,"times":i,"guide":reference("place"),"pin":reference("place"),"to":s,"open_tab":b}),&["label"]),
-        "row":object(json!({"key":s,"value":s,"tone":s}),&["key","value"]),
-        "compare_row":object(json!({"key":s,"values":{"type":"array","minItems":1,"items":s},"tone":s}),&["key","values"]),
-        "weights":object(json!({"label":s,"source":s,"stats":{"type":"array","minItems":1,"items":reference("weight")}}),&["stats"]),
+        // a fact is a thing (its own door and icon) or a typed value the panel formats: never words
+        "fact":{"anyOf":[
+            object(json!({"kind":{"type":"string","enum":["thing"]},"to":s}),&["kind","to"]),
+            tagged(&["count","percent"],json!({"n":n}),&["label","n"]),
+            tagged(&["money"],json!({"copper":i}),&["label","copper"]),
+            tagged(&["date"],json!({"at":i}),&["label","at"]),
+            tagged(&["change"],json!({"before":n,"after":n,"money":b}),&["label","before","after"]),
+            tagged(&["none"],json!({}),&["label"])
+        ]},
+        "weights":object(json!({"source":{"type":"string","enum":["addon","profile","reasoning"]},"addon":s,"stats":{"type":"array","minItems":1,"items":reference("weight")}}),&["source","stats"]),
         "weight":object(json!({"stat":s,"weight":n}),&["stat","weight"])
     })
 });
@@ -139,15 +146,16 @@ fn read(v: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) 
             if arr.is_empty() && shape["minItems"] == 1 {
                 return Err(format!("{path}: expected at least one entry"));
             }
+            // an entry that cannot be read is dropped with its indexed issue; its siblings stay
             let mut out = Vec::new();
             for (index, item) in arr.iter().enumerate() {
                 match read(item, &shape["items"], &format!("{path}[{}]", index + 1), issues) {
                     Ok(item) => out.push(item),
-                    Err(e) if matches!(shape["items"]["$ref"].as_str(), Some("#/$defs/section" | "#/$defs/view")) => {
-                        issues.push(e)
-                    }
-                    Err(e) => return Err(e),
+                    Err(e) => issues.push(e),
                 }
+            }
+            if out.is_empty() && shape["minItems"] == 1 {
+                return Err(format!("{path}: no entry could be read"));
             }
             Some(Lua::List(out))
         }

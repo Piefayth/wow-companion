@@ -233,7 +233,7 @@ mod tests {
     }
 
     #[test]
-    fn compare_carries_swaps_and_variant_links_and_rejects_empty() {
+    fn compare_and_facts_carry_typed_parts_and_reject_words() {
         let swap = serde_json::json!({
             "kind": "panel",
             "panel": {
@@ -244,29 +244,33 @@ mod tests {
                         "current": ["equip:3", "item:11973:0:0:0:0:0:-18:0"],
                         "items": ["item:252536", "item:19325"],
                         "metrics": ["ilvl", "price"],
-                        "weights": { "label": "Bear tank", "source": "the player's profile",
+                        "weights": { "source": "profile",
                             "stats": [{ "stat": "RESISTANCE0_NAME", "weight": 0.1 }, { "stat": "ITEM_MOD_STAMINA_SHORT", "weight": 1.5 }] }
                     },
                     {
-                        "kind": "compare",
+                        "kind": "facts",
                         "label": "Bosses",
-                        "items": ["npc:9033", "npc:9019"],
                         "rows": [
-                            { "key": "Hand of Justice", "values": ["0 / 4", "0 / 2"], "tone": "dim" },
-                            { "key": "Wing", "values": ["West Garrison", "Imperial Seat"] }
+                            { "kind": "thing", "to": "npc:9033" },
+                            { "kind": "count", "label": "Kills", "n": 4 },
+                            { "kind": "change", "label": "Armor", "before": 104, "after": 169 },
+                            { "kind": "none", "label": "Hand of Justice drops" },
+                            { "kind": "count", "label": "Loot windows", "value": "0 / 4" }
                         ]
                     },
                     { "kind": "compare", "items": [] },
-                    { "kind": "compare", "items": ["npc:9033"], "rows": [{ "key": "Empty", "values": [] }] }
+                    { "kind": "facts", "rows": [{ "key": "Wing", "value": "West Garrison" }] }
                 ]
             }
         });
         let lua = super::step_inbox(&swap, 1).unwrap().lua();
         assert!(lua.contains(r#"current = { "equip:3", "item:11973:0:0:0:0:0:-18:0" }"#), "{lua}");
         assert!(lua.contains(r#"items = { "item:252536", "item:19325" }"#), "{lua}");
-        assert!(lua.contains(r#"weights = { label = "Bear tank", source = "the player's profile", stats = { { stat = "RESISTANCE0_NAME", weight = 0.1 }"#), "{lua}");
-        assert!(lua.contains(r#"rows = { { key = "Hand of Justice", tone = "dim", values = { "0 / 4", "0 / 2" } }"#), "{lua}");
+        assert!(lua.contains(r#"weights = { source = "profile", stats = { { stat = "RESISTANCE0_NAME", weight = 0.1 }"#), "{lua}");
+        // a fact is a thing or a typed value: a value in words is no fact
+        assert!(lua.contains(r#"rows = { { kind = "thing", to = "npc:9033" }, { kind = "count", label = "Kills", n = 4 }"#), "{lua}");
+        assert!(lua.contains("sections[2].rows[5].n: required") && !lua.contains(r#"value = "0 / 4""#), "{lua}");
+        assert!(lua.contains("sections[4].rows[1].kind") && lua.contains("sections[4].rows: no entry could be read"), "{lua}");
         assert!(lua.contains("sections[3].items: expected at least one entry"), "{lua}");
-        assert!(lua.contains("sections[4].rows[1].values: expected at least one entry"), "{lua}");
     }
 }

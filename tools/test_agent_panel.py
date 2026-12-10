@@ -443,10 +443,11 @@ assert(WC.Pages.FromPlace({ kind = "chart", item = 8170 }) == "chart:8170")
 WC.Panel.PlaceRoom(WINDOW)
 do
 	WRAPS = true
-	local rows = WC.PanelBuild.Build({ sections = { { kind = "facts", rows = {
-		{ key = "Recorded loot windows", value = "4/9 = 44.4% (18.9%-73.3%); 2 unlinked empty windows" },
-		{ key = "EG Link", value = "First\nSecond\nThird" }, { key = "End", value = "0" },
-	} } } }).lines
+	-- a long label and a wrapped value (a live value's words) lay without overlap at any width
+	local rows = {
+		{ text = "Recorded loot windows", value = "4/9 = 44.4% (18.9%-73.3%); 2 unlinked empty windows" },
+		{ text = "EG Link", value = "First\nSecond\nThird" }, { text = "End", value = "0" },
+	}
 	local view = WC.Lines(WINDOW)
 	local function drawn(text)
 		for _, r in ipairs(REGIONS) do
@@ -623,7 +624,7 @@ WC.Link.Run({
 					sections = {
 						{ kind = "map", map = 1451, route = true, marks = { { to = "npc:15170" }, { x = 53.3, y = 31.3, label = "Scorpids" } },
 							areas = { { x0 = 48, y0 = 26, x1 = 58, y1 = 36, tone = "area" } } },
-						{ kind = "facts", label = "NOTES", rows = { { key = "Route", value = "North", tone = "gold" } } },
+						{ kind = "facts", label = "NOTES", rows = { { kind = "count", label = "Stops", n = 3 } } },
 					},
 				} },
 				{ to = "plan:Silithus" },
@@ -1038,15 +1039,15 @@ do
 
 	-- weights the agent gave: each side's score, the change, and the weights with their source
 	local wPage = WC.PanelBuild.Build({ sections = { { kind = "compare", current = { "equip:3" }, items = { "item:252536" },
-		weights = { label = "Bear tank", source = "the player's profile", stats = {
+		weights = { source = "profile", stats = {
 			{ stat = "RESISTANCE0_NAME", weight = 0.1 }, { stat = "ITEM_MOD_STAMINA_SHORT", weight = 1.5 } } } } } })
 	local scored, weighed
 	for _, l in ipairs(wPage.lines) do
-		if l.text == "Bear tank" then scored = l end
+		if l.text == "Weighted score" then scored = l end
 		if l.text and l.text:find("^Weights") then weighed = l end
 	end
 	assert(scored and scored.value == "31.4 to 33.4 (+2.0)" and scored.kind == "good", "weighted scores and their change: " .. tostring(scored and scored.value))
-	assert(weighed and weighed.text == "Weights, from the player's profile: Rüstung 0.1, Ausdauer 1.5", "the weights and their source are shown: " .. tostring(weighed and weighed.text))
+	assert(weighed and weighed.text == "Weights, from your profile: Rüstung 0.1, Ausdauer 1.5", "the weights and their source are shown: " .. tostring(weighed and weighed.text))
 
 	-- Both hands swapped: a pair per slot
 	local pairPage = WC.PanelBuild.Build({ sections = { {
@@ -1107,73 +1108,22 @@ do
 	assert(not emptyNpc.tableLines and #emptyNpc.items == 1 and emptyNpc.items[1].label == "UNKNOWN",
 		"compare with zero populated columns must omit the empty table and keep inspect doors")
 
-	-- Per-item facts form: compared things' own names and icons as column heads, one fact per row
-	local bossFacts = WC.PanelBuild.Build({ sections = {
-		{
-			kind = "compare", label = "Hand of Justice", items = { "npc:9033", "npc:9019" },
-			metrics = { "level", "kills" },
-			rows = {
-				{ key = "Hand of Justice", values = { "0 / 4", "0 / 2" }, tone = "dim" },
-				{ key = "Notable drops", values = { "Force of Will", "Wristguards of Renown" } },
-			},
-		},
-	} })
-	local ft = bossFacts.tableLines[1]
-	assert(#ft.cols == 2 and ft.cols[1].title == "General Angerforge" and ft.cols[1].icon == "vignettekill" and ft.cols[1].atlas == true)
-	assert(ft.cols[2].title == "Emperor Dagran Thaurissan" and ft.cols[2].icon == "vignettekill" and ft.cols[2].atlas == true)
-	assert(#ft == 4, "head + Kills metric (empty level omitted) + 2 fact rows")
-	assert(ft[2].text == "Kills" and ft[2].cells[1] == "4" and ft[2].cells[2] == "2")
-	assert(ft[3].text == "Hand of Justice" and ft[3].kind == "dim" and ft[3].cells[1] == "0 / 4" and ft[3].cells[2] == "0 / 2")
-	assert(ft[4].text == "Notable drops" and ft[4].cells[1] == "Force of Will" and ft[4].cells[2] == "Wristguards of Renown")
-	assert(bossFacts.items[1].label == "INSPECT" and bossFacts.items[1].to == "npc:9033" and bossFacts.items[2].to == "npc:9019")
-
-	-- Item compare with rows uses item names and art icons as column heads
-	local itemFacts = WC.PanelBuild.Build({ sections = {
-		{ kind = "compare", label = "Mats", items = { "item:8170", "item:14047" }, rows = {
-			{ key = "Source", values = { "Skinning", "Humanoids" } },
-		} },
-	} })
-	local it = itemFacts.tableLines[1]
-	assert(it.cols[1].title == "Rugged Leather" and type(it.cols[1].icon) == "number" and not it.cols[1].atlas)
-	assert(it.cols[2].title == "Runecloth" and type(it.cols[2].icon) == "number" and not it.cols[2].atlas)
-
-	-- WC.Lines layout of per-item facts table: icons shown, zero parented frames while drawing, zero overlap when narrow
-	WRAPS = true
-	DRAWING = true
-	local view = WC.Lines(WINDOW)
-	local function drawnText(text)
-		for _, r in ipairs(REGIONS) do
-			if r.parent == WINDOW and r.kind == "FontString" and r.shown and r.text == text then return r end
-		end
-		error("missing drawn text: " .. tostring(text))
-	end
-	local function shownAtlasCount(atlas)
-		local n = 0
-		for _, r in ipairs(REGIONS) do
-			if r.parent == WINDOW and r.kind == "Texture" and r.shown and r.atlas == atlas then n = n + 1 end
-		end
-		return n
-	end
-	for _, width in ipairs({ 280, 680, 280 }) do
-		local bottom = view:Lay(ft, width, 0)
-		assert(shownAtlasCount("vignettekill") == 2, "both boss column heads must draw their atlas icon")
-		local h1, h2 = drawnText("General Angerforge"), drawnText("Emperor Dagran Thaurissan")
-		local r1k, r1v1 = drawnText("Kills"), drawnText("4")
-		local r2k, r3k, r3v2 = drawnText("Hand of Justice"), drawnText("Notable drops"), drawnText("Wristguards of Renown")
-		-- Column 1 starts to the right of the left key column (no horizontal collision)
-		assert(h1.points[1][4] > r1k.points[1][4] + r1k:GetWidth(), "column 1 must clear left label column")
-		-- Wrapped column heads clear row 1
-		local headBottom = math.min(h1.points[1][5] - h1:GetStringHeight(), h2.points[1][5] - h2:GetStringHeight())
-		assert(r1k.points[1][5] <= headBottom and r1v1.points[1][5] <= headBottom, "row 1 must start below wrapped column heads")
-		-- Rows stack cleanly below wrapped cells and keys
-		assert(r2k.points[1][5] <= r1k.points[1][5] - r1k:GetStringHeight())
-		assert(r3k.points[1][5] <= r2k.points[1][5] - r2k:GetStringHeight())
-		assert(bottom <= r3v2.points[1][5] - r3v2:GetStringHeight(), "table bottom must clear tallest wrapped cell")
-	end
-	view:Hide()
-	assert(shownAtlasCount("vignettekill") == 0, "view:Hide must hide column head icons")
-	DRAWING = false
-	WRAPS = false
+	-- Typed facts: things are doors with their icons, values are formatted by the panel
+	local typed = WC.PanelBuild.Build({ sections = { { kind = "facts", label = "Bosses", rows = {
+		{ kind = "thing", to = "npc:9033" },
+		{ kind = "count", label = "Kills", n = 4 },
+		{ kind = "percent", label = "Share", n = 44.44 },
+		{ kind = "money", label = "Floor", copper = 1464 },
+		{ kind = "change", label = "Armor", before = 104, after = 169 },
+		{ kind = "change", label = "Strength", before = 11, after = 9 },
+		{ kind = "none", label = "Hand of Justice drops" },
+	} } } })
+	local said = {}
+	for _, l in ipairs(typed.lines) do if l.text then said[l.text] = l end end
+	assert(typed.items[1].to == "npc:9033" and typed.items[1].label == "BOSSES", "a thing fact is its page's door under the heading")
+	assert(said.Kills.value == "4" and said.Share.value == "44%" and said.Floor.value == WC.Style.Money(1464))
+	assert(said.Armor.value == "104 to 169 (+65)" and said.Armor.kind == "good" and said.Strength.value == "11 to 9 (-2)" and said.Strength.kind == "bad")
+	assert(said["Hand of Justice drops"].value == "None known" and said["Hand of Justice drops"].kind == "dim")
 end
 return "ok"
 """
