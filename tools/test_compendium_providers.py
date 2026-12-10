@@ -24,6 +24,28 @@ def main():
         local a = PROVIDED.compendium.thing("quest", 376).alsoDone
         assert(a.members >= 2 and a.characters >= a.members and a.before[1] == 363)
     """)
+    lua.execute("""
+        local c = HarvestChecklist
+        local function npc(id)
+            c.Book.Claim(c.BookFacts(), "npc", id, c.Claims.Npc(id))
+            return PROVIDED.compendium.thing("npc", id)
+        end
+        local pix = npc(227853)
+        assert(#pix.wares == 25)
+        for _, w in ipairs(pix.wares) do assert(w.key and w.costs[1].currency == 3469 and w.source.build) end
+        local sellers = c.Claims.Item(252850).vendors
+        assert(#sellers == 2)
+        for _, id in ipairs(sellers) do
+            local found
+            for _, w in ipairs(npc(id).wares) do
+                if w.item == 252850 then found = w.costs[1].currency == 3402 and w.costs[1].n == 60 end
+            end
+            assert(found)
+        end
+        assert(#npc(11098).lessons > 0)
+    """)
+    import recipes
+    assert len(list(recipes.seller_terms(252850))) == 2
     print("Compendium provider evidence passed")
 
 

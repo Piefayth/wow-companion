@@ -86,7 +86,7 @@ WC.Provide("itemSource", "Compendium", {
 		local function add(row) out[#out + 1] = row end
 		local function vendor(npc, v, source)
 			for _, w in ipairs(v and v.rows or {}) do
-				if w.item == item then add({ type = "vendor", npc = npc, offer = w, source = source, at = v.at }) end
+				if w.item == item then add({ type = "vendor", npc = npc, offer = w, source = source, at = v.time, standing = v.reaction, character = v.by }) end
 			end
 		end
 		for npc, e in pairs(b.npcs) do vendor(npc, e.vendor, "Harvest") end
@@ -367,21 +367,19 @@ local function creatureSummary(id)
 		if (a.yards ~= nil) ~= (b2.yards ~= nil) then return a.yards ~= nil end
 		return (a.yards or 0) < (b2.yards or 0)
 	end)
-	local wares, seenWare = {}, {}
-	for _, w in ipairs(e.vendor and e.vendor.rows or {}) do
-		if w.item and not seenWare[w.item] then
-			seenWare[w.item] = true
-			wares[#wares + 1] = { item = w.item, price = w.price, stack = w.stack, claimed = false }
+	local function offers(kind, claim, dataset)
+		local out = {}
+		for _, list in ipairs({ e[kind] or false, claim or false }) do
+			for _, row in ipairs(list and list.rows or {}) do
+				local r = {}
+				for k, v in pairs(row) do r[k] = v end
+				r.claimed = list == claim
+				r.source = r.claimed and C.Claims.Source(row.build or list.build, dataset) or "Harvest"
+				r.standing, r.at, r.character = list.reaction, list.time, list.by
+				out[#out + 1] = r
+			end
 		end
-	end
-	local cv = C.Claims and C.Claims.Vendor and C.Claims.Vendor(id)
-	for _, w in ipairs(cv and cv.rows or {}) do
-		if w.item and not seenWare[w.item] then
-			seenWare[w.item] = true
-			local p
-			for st = 4, 8 do if w.cost and (w.cost[st] or 0) > 0 then p = p and math.min(p, w.cost[st]) or w.cost[st] end end
-			wares[#wares + 1] = { item = w.item, price = p, stack = w.stack, claimed = true }
-		end
+		return out
 	end
 	local quests, seenQ = {}, {}
 	local function addQ(qid, role, cl)
@@ -432,7 +430,8 @@ local function creatureSummary(id)
 		corpses = e.corpses or 0,
 		services = svcs,
 		spots = spots,
-		wares = wares,
+		wares = offers("vendor", C.Claims.Vendor(id), "vendors"),
+		lessons = offers("trainer", C.Claims.Trainer(id), "trainers"),
 		quests = quests,
 		drops = drops,
 	}

@@ -98,6 +98,10 @@ def main():
                  "kills": {"npc:600|quest": {"deaths": 6, "empty": 1, "unknown": 0,
                                              "quests": {"500": {"deaths": 5, "empty": 1, "unknown": 0},
                                                         "501": {"deaths": 1, "empty": 0, "unknown": 0}}}}},
+        "vendors": {"vendors": {"600": {"entries": {"item:8#2": {"itemId": 8, "startsQuest": True,
+                                        "bartered": {"?": {"5": 0}, "2": {"4": 23}}}}}}},
+        "trainers": {"trainers": {"600": {"services": {"19": {"abilities": ["A+B, 2"], "step": True,
+                                        "profession": False, "bartered": {"1": {"7": 5}}}}}}},
         "npcs": {"npcs": {"600": {"name": "Wolf"}}},
         "creature_details.enUS": {"creatures": {"600": {"type": 1}}},
     }
@@ -105,6 +109,8 @@ def main():
     pack = eglink_pack.Pack()
     pack.add("1.60.1.1")
     recs = pack.records()
+    assert dict(recs["vendor"])[600].split("\t")[0].split(",")[6:] == ["item:8#2", "2:4:23+?:5:0", "1"]
+    assert dict(recs["trainer"])[600].split("\t")[0].split(",")[5:] == ["1:7:5", "A%2BB%2C%202", "0", "1", "1"]
     quest = dict(recs["quest"])[500].split("\t")
     if quest[11] != "A":
         problems.append("a quest both sides scanned, for the Alliance's races: side %r" % quest[11])

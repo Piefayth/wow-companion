@@ -18,3 +18,10 @@ def catalogue(*kinds):
     lua.execute("HarvestChecklist = {Sources={EGLink=function() return CompendiumEGLink end, DropTables=function() end}}")
     lua.execute((ADDON / "Harvest_Checklist/Claims.lua").read_bytes())
     return lua.globals().HarvestChecklist
+
+
+@lru_cache
+def recipe_catalogue():
+    lua = lua51.LuaRuntime()
+    lua.execute((ADDON / "Harvest_Checklist/ProfessionSpells.lua").read_bytes())
+    return lua.globals().HarvestChecklist

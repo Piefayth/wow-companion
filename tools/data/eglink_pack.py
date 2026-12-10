@@ -26,6 +26,7 @@ Lua (at 2.6 MB it was read in 31 ms in Lua 5.1).
 Licence: CC BY 4.0, credited in the addon's LICENSE-DATA.txt and its Credits page.
 """
 from graphlib import TopologicalSorter
+from urllib.parse import quote
 import json
 import os
 import sys
@@ -209,6 +210,15 @@ def observed_before(rows):
             yield quest, sorted(parents - indirect)
 
 
+def bartering(row):
+    return "+".join(f"{rank}:{standing}:{price}" for rank, costs in sorted((row.get("bartered") or {}).items())
+                    for standing, price in sorted(costs.items()))
+
+
+def flag(row, field):
+    return str(int(row[field])) if field in row else ""
+
+
 class Pack:
     def __init__(self):
         self.lines = skill_lines()
@@ -304,7 +314,7 @@ class Pack:
         if d:
             for i, v in (d.get("vendors") or {}).items():
                 rows = []
-                for e in (v.get("entries") or {}).values():
+                for key, e in (v.get("entries") or {}).items():
                     thing = ("i%d" % e["itemId"]) if "itemId" in e else ("c%d" % e["currencyId"]) if "currencyId" in e \
                         else ("s%d" % e["spellId"]) if "spellId" in e else None
                     if not thing:
@@ -314,7 +324,7 @@ class Pack:
                                                    c.get("amount", 1)) for c in e.get("costItems") or [])
                     rows.append(",".join([thing, str(e.get("stack", 1)), "1" if e.get("limited") else "",
                                           str(e.get("stockMax", "")),
-                                          "/".join(str(costs.get(str(s), "")) for s in range(4, 9)), extra]))
+                                          "/".join(str(costs.get(str(s), "")) for s in range(4, 9)), extra, key, bartering(e), flag(e, "startsQuest")]))
                 self.vendor[int(i)] = {"rows": ";".join(sorted(rows)), "build": bi, "sources": v.get("sources", 0)}
                 r = self.n(i)
                 if "repairs" in v:
@@ -332,7 +342,9 @@ class Pack:
                     t["rows"][int(sid)] = ",".join([str(sid), str(s.get("level", "")),
                                                    str(skill_line(self.lines, skill)) if skill else "",
                                                    str(s.get("skillRank", "")),
-                                                   "/".join(str(costs.get(str(st), "")) for st in range(4, 9))])
+                                                   "/".join(str(costs.get(str(st), "")) for st in range(4, 9)),
+                                                   bartering(s), "+".join(quote(a, safe="") for a in s.get("abilities") or []),
+                                                   flag(s, "profession"), flag(s, "step"), str(bi)])
                 t["build"], t["sources"] = bi, max(t.get("sources", 0), v.get("sources", 0))
                 r = self.n(i)
                 if v.get("trainerType") is not None:
@@ -616,7 +628,7 @@ def main(argv):
     print("total %.0f KB in %s" % (total / 1024, OUT))
 
 
-COMBINED_FORM = 3  # what combined() keeps: a change makes a new cache
+COMBINED_FORM = 4  # what combined() keeps: a change makes a new cache
 
 
 def combined():

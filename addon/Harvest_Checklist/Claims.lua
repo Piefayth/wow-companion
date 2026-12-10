@@ -258,25 +258,42 @@ function Cl.Master(node)
 	return masters[node]
 end
 
--- a ware: { item | currency | spell, stack, limited, stockMax, cost = { [standing 4..8] = copper },
--- costs = { { item | currency, n }, ... } (what it costs besides coin: EG Link's costItems, "i123x2+c45x10") }
+-- Vendor and trainer prices in copper at each observed standing, with Bartering ranks apart.
+local function prices(p, discounted)
+	local costs, bartered = {}, {}
+	local standing = 4
+	for c in ((p or "") .. "/"):gmatch("([^/]*)/") do
+		costs[standing] = num(c)
+		standing = standing + 1
+	end
+	for rank, st, copper in (discounted or ""):gmatch("([^+:]+):(%d+):(%d+)") do
+		rank = tonumber(rank) or rank
+		bartered[rank] = bartered[rank] or {}
+		bartered[rank][tonumber(st)] = tonumber(copper)
+	end
+	return costs, bartered
+end
+local function flag(s)
+	if s == "0" or s == "1" then return s == "1" end
+end
+local function columns(row)
+	local out = {}
+	for v in (row .. ","):gmatch("([^,]*),") do out[#out + 1] = v end
+	return out
+end
 function Cl.Vendor(id)
 	return cached("vendor", id, function(f)
 		local rows = {}
 		for r in f[1]:gmatch("[^;]+") do
-			local p = {}
-			for v in (r .. ","):gmatch("([^,]*),") do p[#p + 1] = v end
+			local p = columns(r)
 			local kind, n = p[1]:match("^(%a)(%d+)$")
-			local w = { stack = num(p[2]) or 1, limited = p[3] == "1", stockMax = num(p[4] or ""), cost = {}, costs = {} }
+			local w = { stack = num(p[2]) or 1, limited = p[3] == "1", stockMax = num(p[4] or ""), costs = {} }
 			for k, cid, n in (p[6] or ""):gmatch("(%a)(%d+)x(%d+)") do
 				w.costs[#w.costs + 1] = { item = k == "i" and tonumber(cid) or nil, currency = k == "c" and tonumber(cid) or nil, n = tonumber(n) }
 			end
 			if kind == "i" then w.item = tonumber(n) elseif kind == "c" then w.currency = tonumber(n) else w.spell = tonumber(n) end
-			local st = 4
-			for c in ((p[5] or "") .. "/"):gmatch("([^/]*)/") do
-				w.cost[st] = num(c)
-				st = st + 1
-			end
+			w.key, w.startsQuest = p[7], flag(p[9])
+			w.cost, w.bartered = prices(p[5], p[8])
 			rows[#rows + 1] = w
 		end
 		return { rows = rows, build = num(f[2]), sources = num(f[3]) }
@@ -289,13 +306,13 @@ function Cl.Trainer(id)
 	return cached("trainer", id, function(f)
 		local rows = {}
 		for r in f[1]:gmatch("[^;]+") do
-			local p = {}
-			for v in (r .. ","):gmatch("([^,]*),") do p[#p + 1] = v end
-			local w = { spell = num(p[1]), level = num(p[2]), skill = num(p[3]), rank = num(p[4]), cost = {} }
-			local st = 4
-			for c in ((p[5] or "") .. "/"):gmatch("([^/]*)/") do
-				w.cost[st] = num(c)
-				st = st + 1
+			local p = columns(r)
+			local w = { spell = num(p[1]), level = num(p[2]), skill = num(p[3]), rank = num(p[4]) }
+			w.cost, w.bartered = prices(p[5], p[6])
+			w.profession, w.step, w.build = flag(p[8]), flag(p[9]), num(p[10])
+			w.abilities = {}
+			for ability in (p[7] or ""):gmatch("[^+]+") do
+				w.abilities[#w.abilities + 1] = ability:gsub("%%(%x%x)", function(hex) return string.char(tonumber(hex, 16)) end)
 			end
 			rows[#rows + 1] = w
 		end
