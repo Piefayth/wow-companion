@@ -52,9 +52,9 @@ DEFAULT_BUDGET_S = 10
 BUDGETS = {
     "test_checklist_window": 325,  # 46 random worlds, 24 loading orders, 4 workers
     "test_checklist": 135,  # 300 random runs of the grid, the records and the places' solver
-    "test_walkmaps": 140,  # 20 scenes baked by rcbake and packed, read under Lua; the shipped maps' ADTs at random read
-    "test_walk": 140,  # 30 scenes baked and walked under Lua against Dijkstra's, the arrow followed, the 41 walks on Kalimdor
-    "test_approach": 22,  # a cliff and a deck baked and packed, their approach and footing under Lua, the shipped maps' plans
+    "test_walkmaps": 15,  # 20 scenes baked by rcbake and packed, read under Lua; the shipped maps' ADTs at random read (13.2 s measured 2026-12-10; was 140)
+    "test_walk": 125,  # 30 scenes baked and walked under Lua against Dijkstra's, the arrow followed, the 41 walks on Kalimdor (120.3 s measured 2026-12-10, walk 15 63 s of it; was 140)
+    "test_approach": 36,  # a cliff and a deck baked and packed, their approach and footing under Lua, the shipped maps' plans (35.5 s measured 2026-12-10; was 22)
     "test_auction_counter": 50,
     "test_data_coverage": 45,
     "luarules": 20,
