@@ -24,6 +24,7 @@
 
 pub mod blizzard;
 pub mod changes;
+pub mod harvest;
 pub mod platform;
 pub mod stream_model;
 

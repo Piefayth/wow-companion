@@ -25,7 +25,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use eframe::egui::{self, RichText};
 use look::Status;
 use wow_companion_pad as pad;
-use wow_companion_settings::{AGENT_OFF, Settings, blizzard, changes::Changes, platform};
+use wow_companion_settings::{AGENT_OFF, Settings, blizzard, changes::Changes, harvest as harvest_settings, platform};
 
 /// Child processes (claude, the companion, tasklist) open no console window.
 const NO_WINDOW: u32 = 0x0800_0000;
@@ -137,6 +137,9 @@ struct Setup {
     /// the region the game's Config.wtf names, and the AddOns folder it was read for
     game_region: (String, Option<&'static str>),
     auction_test: AuctionCheck,
+    /// Harvest sharing token as harvest.toml last had it, and as edited here
+    harvest_token: String,
+    saved_harvest_token: String,
 }
 
 #[derive(Default)]
@@ -181,6 +184,7 @@ impl Setup {
         let settings = Settings::load();
         let value = |key: &str| settings.get(key).unwrap_or_default().to_string();
         let client = blizzard::load();
+        let harvest_tok = harvest_settings::token().unwrap_or_default();
         let mut setup = Self {
             client_id: client.get("client_id").unwrap_or_default().to_string(),
             client_secret: client.get("client_secret").unwrap_or_default().to_string(),
@@ -189,6 +193,8 @@ impl Setup {
             blizzard: client,
             game_region: (String::new(), None),
             auction_test: AuctionCheck::default(),
+            harvest_token: harvest_tok.clone(),
+            saved_harvest_token: harvest_tok,
             python: Arc::default(),
             game: String::new(),
             addons: value("addons"),
@@ -364,6 +370,7 @@ impl eframe::App for Setup {
                             self.agent(ui);
                             self.python(ui);
                             self.auction_data(ui);
+                            self.harvest_sharing(ui);
                             self.starting(ui);
                             ui.add_space(6.0);
                             let header = egui::CollapsingHeader::new(
@@ -1091,6 +1098,33 @@ impl Setup {
                     .small()
                     .color(look::MUTED),
             );
+        });
+    }
+
+    fn harvest_sharing(&mut self, ui: &mut egui::Ui) {
+        let trimmed = self.harvest_token.trim().to_string();
+        if trimmed != self.saved_harvest_token {
+            match harvest_settings::save(&trimmed) {
+                Ok(_) => self.saved_harvest_token = trimmed.clone(),
+                Err(err) => *self.report.lock().unwrap() = format!("Could not save the Harvest token: {err}"),
+            }
+        }
+        let status = if trimmed.is_empty() { Status::Todo("optional") } else { Status::Ready("set") };
+        look::card(ui, 8, "Harvest sharing", status, |ui| {
+            ui.label(
+                RichText::new("Optional: paste your Harvest contributor token to automatically upload closed Harvest chunks when the game saves.")
+                    .color(look::MUTED),
+            );
+            ui.add_space(4.0);
+            ui.label(RichText::new("Contributor token").color(look::MUTED));
+            ui.add(egui::TextEdit::singleline(&mut self.harvest_token).password(true).desired_width(f32::INFINITY));
+            if !trimmed.is_empty() {
+                ui.label(
+                    RichText::new(format!("Uploads gzipped chunks to {} in the background.", harvest_settings::url()))
+                        .small()
+                        .color(look::MUTED),
+                );
+            }
         });
     }
 }

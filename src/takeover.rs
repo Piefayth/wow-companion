@@ -175,6 +175,7 @@ fn keep_saves(addons: &Path) {
             Ok(n) => println!("  harvest: copied {n} chunk{}", if n == 1 { "" } else { "s" }),
             Err(err) => eprintln!("  harvest: {err}"),
         }
+        harvest::upload_pending();
         // Kept, never a wake (the player, 2026-12-09): a reload after a manual scan
         // woke Trade too often, on data older than Blizzard's hourly snapshot. Only
         // the snapshot (auctions.rs `wake`) wakes the scan_watch conversation.
