@@ -23,7 +23,12 @@ What the mesh guarantees, held on scenes:
   11. a goal no walk or drop from the start reaches: no way, found before any point is expanded
   12. no unit of work without an asking of more(): the Lua VM's instructions between two askings (or a call's start
      or end and the nearest) at most WORK, on a scene of walls; one load or inflate at most between two
-  13. the 41 walks (S:\\wc-think\\navmesh-proto\\today.json: Silithus to Cenarion Hold and compare.py's seed 2) on the
+  13. the arrow followed (addon/WowCompanion_Nav/Arrow.lua on test_arrow's stand-in of the game, over the real planner,
+     T.Walk, T.Locate and T.Steer) through a thick wall's door at mount speed, 60 frames a second: one plan, a
+     direction every frame once shown, never backwards (more than 90 degrees from the way to the aim's next
+     corner) and never a straight line from where the player stands into the wall's inside further than the mesh's
+     error; the words' yards never grow; arrived
+  14. the 41 walks (S:\\wc-think\\navmesh-proto\\today.json: Silithus to Cenarion Hold and compare.py's seed 2) on the
      shipped Kalimdor mesh: each finishes but the known model disagreements (KNOWN), no slower than today's maps but
      those listed in SLOWER, each frame of 8 ms asked no more than FRAME of CPU, and the walk's certificate (seconds
      over the straight line at run speed) printed
@@ -437,13 +442,109 @@ def units():
           seconds is not None and worst <= WORK)
 
 
+def game(M, arrow=True):
+    """test_arrow's stand-in of the game (harness_arrow) with Travel (its data, Travel.lua, Walk.lua, Plan.lua) over M
+    packed as map 1, its data's places none, and the arrow (addon/WowCompanion_Nav/Arrow.lua) unless not asked."""
+    import harness_arrow as ar
+    tiles, head = pack.pack(M)
+    L = luagame.runtime()
+    ar.game(L)
+    L.execute(luagame.ENCODING)
+    root = os.path.join(os.path.dirname(HERE), "addon")
+    for f in ("TravelData", "Travel", "Walk", "Plan"):
+        L.execute(open(os.path.join(root, "WowCompanion_Travel", f + ".lua"), "rb").read())
+    which = np.zeros(4096, np.uint8)
+    t = L.table()
+    for (tx, ty), s_ in tiles.items():
+        which[ty * 64 + tx] = 1
+        t[ty * 64 + tx] = s_
+    g = L.globals()
+    g.WC.Travel.Maps[1] = L.table_from({"reach": head["reach"], "drops": head["drops"], "parts": pack.text(which.tobytes()), "tiles": t})
+    if arrow:
+        L.execute(open(ar.ARROW, "rb").read())
+    L.execute("""
+local T = WC.Travel
+T.Game.AddOnExists = function(n) return n == "WowCompanion_Walk1" end
+T.Game.LoadAddOn = function() return true end
+T.Game.Inflate = function(s) return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), 1) end
+T.Game.Fight = function() return Fight end
+T.Data.nodes, T.Data.transports, T.Data.entrances = {}, {}, {}
+LOAD_TRAVEL = function() end
+WC.Problem = error""")
+    return L
+
+
+def arrow():
+    tris = tw.ground(0.0) + tw.slab(248, 252, -20, 300, 6, 0, under=False) + tw.slab(248, 252, 303, TILE + 20, 6, 0, under=False)
+    L = game(tw.one(tris))
+    g = L.globals()
+    L.execute("""
+local T = WC.Travel
+PLANS = 0
+local plan = T.Plan
+T.Plan = function(...) PLANS = PLANS + 1 return plan(...) end
+local words
+for _, m in pairs(Made) do if m.kind == "FontString" then words = words or m end end
+function tick(x, y)
+    Player.north, Player.west, Player.speed, Player.run = x, y, 11.2, 11.2
+    ARROW_FRAME:OnUpdate(1 / 60)
+    RunJobs(20)
+    local _, tx, ty = WC.Arrow.At()
+    return words:GetText(), tx, ty, PLANS
+end
+Maps[3000] = { name = "door", cont = 1, north0 = 300, west0 = 100 }
+Player.north, Player.west = 200, 100
+PROVIDED.aim(3000, 0, 0, "door")
+""")
+    x, y = 200.0, 100.0
+    shown = frames = back = into = blank = 0
+    last = None
+    grew = 0
+    e = (bake.MAX_ERR + 1) * mesh.CS
+    inner = [((248 + e, -20), (248 + e, 300 - e)), ((252 - e, -20), (252 - e, 300 - e)), ((248 + e, 300 - e), (252 - e, 300 - e)),
+             ((248 + e, 303 + e), (248 + e, TILE)), ((252 - e, 303 + e), (252 - e, TILE)), ((248 + e, 303 + e), (252 - e, 303 + e))]
+    for i in range(4000):
+        words, tx, ty, plans = g.tick(x, y)
+        if tx is None:
+            if shown:
+                blank += 1
+            continue
+        shown += 1
+        # (the way's yards: "N yd"; before it, the straight line's to the aim, said with "planning")
+        yards = int(words.split()[0]) if words and words.endswith(" yd") and words.split()[0].isdigit() else None
+        if last is not None and yards is not None and yards > last:
+            grew += 1
+            print("   the yards grew from %d to %d at %.3f, %.3f (the needle at %.3f, %.3f)" % (last, yards, x, y, tx, ty))
+        last = yards if yards is not None else last
+        # never backwards against the way to the door then the aim; never a line into the wall's inside
+        nx, ny = (250.0, 301.5) if x < 248 else (300.0, 100.0)
+        if (tx - x) * (nx - x) + (ty - y) * (ny - y) < 0:
+            back += 1
+        if any(crosses((x, y), (tx, ty), u, v) for u, v in inner):
+            into += 1
+        d = math.hypot(tx - x, ty - y)
+        if math.hypot(300 - x, 100 - y) < 1e-9:
+            break
+        if d == 0:
+            print("   the needle at the player's own place, at %.6f, %.6f" % (x, y))
+            back += 1
+            break
+        step = min(d, 11.2 / 60)
+        x, y = x + (tx - x) * step / d, y + (ty - y) * step / d
+        frames += 1
+    arrived = math.hypot(300 - x, 100 - y) < 1
+    check("13 the arrow through a door at mount speed: arrived in %d frames, %d plans, %d blank, %d backwards, %d into the wall, "
+          "the yards grew %d times" % (frames, plans, blank, back, into, grew),
+          arrived and plans == 1 and blank == 0 and back == 0 and into == 0 and grew == 0)
+
+
 def walks41():
     if not os.path.exists(WALKS):
-        print("skip 13: no %s" % WALKS)
+        print("skip 14: no %s" % WALKS)
         return
     root = os.path.join(os.path.dirname(HERE), "addon")
     if not os.path.isdir(os.path.join(root, "WowCompanion_Walk1")):
-        print("skip 13: no shipped Kalimdor mesh")
+        print("skip 14: no shipped Kalimdor mesh")
         return
     T = json.load(open(WALKS))
     recs = [T["silithus"]] + T["walks"]
@@ -500,15 +601,16 @@ end""")
         rows.append(sec / r["seconds"] if sec else None)
     done = [x for x in rows if x]
     print("   median ratio %.3f over %d walks; cpu %.1f s" % (sorted(done)[len(done) // 2], len(done), cpu / 1000))
-    check("13 the 41 walks finish but the known disagreements (%s)" % lost, set(lost) <= KNOWN)
-    check("13 ... none slower than today's maps but %s (%s)" % (sorted(SLOWER), slow), set(slow) <= SLOWER)
-    check("13 ... no frame of 8 ms asked over %.0f ms of CPU (%.1f)" % (FRAME, worstFrame), worstFrame <= FRAME)
+    check("14 the 41 walks finish but the known disagreements (%s)" % lost, set(lost) <= KNOWN)
+    check("14 ... none slower than today's maps but %s (%s)" % (sorted(SLOWER), slow), set(slow) <= SLOWER)
+    check("14 ... no frame of 8 ms asked over %.0f ms of CPU (%.1f)" % (FRAME, worstFrame), worstFrame <= FRAME)
 
 
 def main():
     if "--walks" not in sys.argv:
         cases()
         units()
+        arrow()
     walks41()
     print("%d problems" % len(problems))
     return 1 if problems else 0

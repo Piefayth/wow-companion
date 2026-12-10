@@ -396,7 +396,10 @@ local function adt(inst, d, key, hold)
 		return A
 	end
 	if A and A.stage == "fail" then return "fail" end
-	if not hold then return A == nil and d.partOf and byte(d.partOf, key + 1) == 0 and false or nil end
+	if not hold then
+		if A == nil and d.partOf and byte(d.partOf, key + 1) == 0 then return false end
+		return nil
+	end
 	if not A then
 		local src = source(d, inst, key)
 		if src == true then return nil end
@@ -1193,6 +1196,7 @@ local function straighten(W, chain, pace)
 	local s = chain[1]
 	items[1] = { "F", W.from.x, W.from.y, W.Z[s], false, run }
 	if W.X[s] ~= W.from.x or W.Y[s] ~= W.from.y then items[2] = { "F", W.X[s], W.Y[s], W.Z[s], false, run } end
+	W.startItem = #items
 	for idx = 2, #chain do
 		local n = chain[idx]
 		local via = W.via[n]
@@ -1366,7 +1370,7 @@ local function stepWalk(W, J)
 	W.job.seconds, W.job.path = seconds, path
 	-- the corridor: the polygons crossed in order (cells: { key * 65536 + polygon, the item it is entered at }), the
 	-- items, and each fixed item's point in the path
-	local cells, at = { { W.a1[chain[1]] * 65536 + W.p1[chain[1]], 0 } }, {}
+	local cells, at = { { W.a1[chain[1]] * 65536 + W.p1[chain[1]], W.startItem } }, {}
 	for i, it in ipairs(items) do
 		if it[1] == "P" or it[1] == "S" then cells[#cells + 1] = { it[#it], i }
 		elseif it[1] == "F" and it[5] then

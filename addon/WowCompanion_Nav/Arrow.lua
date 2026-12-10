@@ -763,7 +763,7 @@ local STALE = 8 -- yards from where the last point was taken that it is held off
 target = function(w, x, y, at)
 	if not (w.walk and at) then return end
 	local t = w.target
-	if t and t.x == x and t.y == y and t.at == at and t.ci == w.ci then return t[1], t[2], t[3], t[4], t[5], t[6] end
+	if t and t.x == x and t.y == y and t.at == at and t.ci == w.ci and t.walk == w.walk then return t[1], t[2], t[3], t[4], t[5], t[6] end
 	local cx, cy, yards, swum, k, ci = WC.Travel.Steer(w.walk, at, x, y, w.ci)
 	if not cx then return end
 	local mk = k - 1
@@ -774,7 +774,7 @@ target = function(w, x, y, at)
 	end
 	t = t or {}
 	w.target = t
-	t.x, t.y, t.at, t.ci = x, y, at, w.ci
+	t.x, t.y, t.at, t.ci, t.walk = x, y, at, w.ci, w.walk
 	t[1], t[2], t[3], t[4], t[5], t[6] = cx, cy, yards + w.rest[k], (swum and yards or 0) + w.water[k], mk, ci
 	return cx, cy, t[3], t[4], mk, ci
 end
@@ -1105,9 +1105,9 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 			n,w,kind = hx,hy,"corridor"
 			to.ci,to.k,to.hx,to.hy,to.left,to.wet = ci,mapK,hx,hy,left,wet
 			to.heldX,to.heldY,to.heldAx,to.heldAy,to.heldK = hx,hy,north,west,mapK
-		elseif here and cont == c and to.heldX and (north - to.heldAx) ^ 2 + (west - to.heldAy) ^ 2 <= STALE * STALE then
-			-- off the corridor (falling, a step off the mesh, a polygon the way does not cross: planned again), the
-			-- last point held while they stand within STALE yards of where it was taken and it is still ahead of them
+		elseif here and cont == c and to.heldX and not InCombatLockdown() and (north - to.heldAx) ^ 2 + (west - to.heldAy) ^ 2 <= STALE * STALE then
+			-- off the corridor (falling, a step off the mesh, a polygon the way does not cross: planned again, out of a
+			-- fight), the last point held while they stand within STALE yards of where it was taken and it is still ahead
 			local tx, ty = to.heldX - north, to.heldY - west
 			if tx * tx + ty * ty > 9 and (to.heldX - to.heldAx) * tx + (to.heldY - to.heldAy) * ty > 0 then
 				fallback, kind = true, "held"
@@ -1120,7 +1120,8 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 			crown:SetAlpha(0)
 			local why = aim.why == "nowhere" and WC.Travel.NO_FOOTING or aim.why == "floors" and "Need your floor" or "Finding direction..."
 			if here and aim.steering then missing(aim.steering,to,north,west,cont,why,aim.steering.frames) end
-			say(why)
+			-- (a way planned again waits for a fight's end: no background work runs in one)
+			say(why == "Finding direction..." and InCombatLockdown() and "Waiting for combat..." or why)
 			return
 		end
 	elseif aim.bearing then c,n,w,kind=aim.bearing.c,aim.bearing.x,aim.bearing.y,"bearing"
