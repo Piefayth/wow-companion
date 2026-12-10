@@ -8,7 +8,7 @@ and their DLLs, and the empty folders player/ and models/.
 ## Addons (121)
 
 - `Compendium_DropTables` (5 files): What Forever Drop Tables' players' corpses held on World of Warcraft: Forever (drops, coin, skinning, where they were killed), for the Compendium. Data from Forever Drop Tables contributors (https://github.com/valcheffnet/DropTables), CC BY-SA 4.0.
-- `Compendium_EGLink` (16 files): What EG Link players recorded on World of Warcraft: Forever (vendors, trainers, quest givers, creatures, loot counts, flight masters), for the Compendium. Data from Efficient Games (https://efficient.games), CC BY 4.0.
+- `Compendium_EGLink` (23 files): What EG Link players recorded on World of Warcraft: Forever (vendors, trainers, quest givers, creatures, loot counts, flight masters), for the Compendium. Data from Efficient Games (https://efficient.games), CC BY 4.0.
 - `Harvest` (33 files): Keeps a journal of what your play shows about the game: kills, loot, the creatures you see, the ground you walk and its height, what vendors sell, trainers teach, quest givers offer and hand-ins ask and reward, the other windows NPCs and objects open, the recipes each character knows, their cooldowns and what crafting makes, each character's quests and their progress, level, experience, professions' ranks and standings, the layer, instance and group changes, the boss encounters, and what the map marks beyond sight (rares, treasures, quest givers, flight masters and their routes, points of interest, graveyards, dungeon entrances) and how you travel (flights taken, teleports, rides on boats and zeppelins, your speeds, where you bound your Hearthstone), as IDs and numbers only. Options > AddOns > Harvest.
 - `Harvest_Checklist` (26 files): What Harvest saw, browsed in the Companion window's Compendium tab: what is near, what there is to do, every zone, a search, each thing's page, and the map with the ground never walked under its fog.
 - `WowCompanion` (106 files): The shared engine of the WoW Companion addons: modules, settings, the Blizzard look, the controller's focus helpers, capabilities, the board.
@@ -162,7 +162,7 @@ and their DLLs, and the empty folders player/ and models/.
 - docs/taint-model.md
 - docs/third-party/ImprovedForever-notes.md
 
-## Tools (37)
+## Tools (39)
 
 - tools/agent_usage.py
 - tools/auction_catalogue.py
@@ -177,10 +177,12 @@ and their DLLs, and the empty folders player/ and models/.
 - tools/data/fetch.py
 - tools/dev_load_refused.txt
 - tools/farm.py
+- tools/feedback.py
 - tools/game.py
 - tools/gamedata.py
 - tools/guard.py
 - tools/harvest.py
+- tools/harvest_upload.py
 - tools/inputs.py
 - tools/item_availability.py
 - tools/itemdb.py
