@@ -1298,6 +1298,7 @@ do
 					local cur = under()
 					if not (cur and cur.box) then problem("%s: typing %q moved the cursor off the search row", where, q) end
 					local prev, n = nil, 0
+					UI.layAll() -- (the list laid to its foot, as a walk down it lays it)
 					for _, idx in ipairs(UI.stops) do
 						local r = UI.items[idx]
 						if r.go then
@@ -1607,6 +1608,19 @@ local function problem(...) problems[#problems + 1] = string.format(...) end
 local function frames(n)
 	for _ = 1, n do TICK(0.6) end
 end
+-- a page's sections once what they are made of is made: an item's ways (its page's Get it, a way's
+-- level, How we know) are made a slice at a time in the background (BookModels' M.itemWays)
+function SECTIONS_MADE(key) -- (a global: the chunk is at its 200 locals)
+	local side, id = key:match("^(%a+):(%d+)$")
+	id = tonumber(id)
+	if id and (side == "item" or side == "known" or M.GET_SIDE[side]) then
+		for _ = 1, 2000 do
+			if M.itemWays(id) then break end
+			frames(1)
+		end
+	end
+	return M.sectionsOf(key)
+end
 BOOKPAGE.shown = true
 BOOKPAGE.scripts.OnShow(BOOKPAGE)
 for _ = 1, 600 do
@@ -1641,10 +1655,10 @@ end
 -- pages (the design of 2026-12-08): one list a section, ours and other players' never told apart by
 -- a label ("(others)" nowhere); where each came from How we know's, the page's last row
 local function section(key, label)
-	for _, sec in ipairs(M.sectionsOf(key)) do if sec.label == label then return sec end end
+	for _, sec in ipairs(SECTIONS_MADE(key)) do if sec.label == label then return sec end end
 end
 for _, key in ipairs({ "npc:900", "npc:901", "npc:8", "object:903", "quest:777", "quest:778", "getsell:159", "getdrop:159", "getopen:159", "item:2589" }) do
-	for _, sec in ipairs(M.sectionsOf(key)) do
+	for _, sec in ipairs(SECTIONS_MADE(key)) do
 		if sec.label:find("(others)", 1, true) or sec.label == "Source" then problem("%s: a section %q", key, sec.label) end
 	end
 end
@@ -1652,12 +1666,12 @@ local sells = section("npc:900", "Sells")
 if not sells then problem("the claimed vendor's page has no Sells") end
 -- How we know last, a door to its level: plain sentences of whose records, the game build and how
 -- many players' files, the Credits last (where the source's link is): never a URL as a row
-local page900 = M.sectionsOf("npc:900")
+local page900 = SECTIONS_MADE("npc:900")
 local how = page900[#page900]
 if not (how and how.label == "How we know" and how.rows[1].go and how.rows[1].go.key == "npcknown:900") then
 	problem("the claimed vendor's page ends in %s", how and how.label or "nothing")
 end
-local known900 = M.sectionsOf("npcknown:900")
+local known900 = SECTIONS_MADE("npcknown:900")
 local said900 = {}
 for _, r in ipairs(known900[1] and known900[1].rows or {}) do said900[#said900 + 1] = r.note or "" end
 said900 = table.concat(said900, " / ")
@@ -1686,12 +1700,12 @@ if not (theirs and gone == 1 and last and last.unseen and last.right == "Not on 
 		last and tostring(last.right) or "none")
 end
 local said8 = {}
-for _, r in ipairs(M.sectionsOf("npcknown:8")[1].rows) do said8[#said8 + 1] = r.note or "" end
+for _, r in ipairs(SECTIONS_MADE("npcknown:8")[1].rows) do said8[#said8 + 1] = r.note or "" end
 said8 = table.concat(said8, " / ")
 if not said8:find("1 ware other players saw on sale here was not on sale when you looked; why is not known.", 1, true) then
 	problem("the seen vendor's How we know: %s", said8)
 end
-local credits = M.sectionsOf("credits:1")
+local credits = SECTIONS_MADE("credits:1")
 if not (credits[1] and credits[1].label:find("Efficient Games", 1, true) and credits[1].rows[1].name:find("CC BY 4.0", 1, true)) then
 	problem("the Credits page: %s", credits[1] and credits[1].label or "none")
 end
@@ -1727,9 +1741,9 @@ local chain, chained = rowsOf("quest:777", "Quest")
 if not (chain and chained:find("cq:next=after it", 1, true)) then problem("quest 777's Quest: %s", chained) end
 local _, before = rowsOf("quest:778", "Quest")
 if not before:find("cq:prev:777=before it", 1, true) then problem("quest 778's Quest: %s", before) end
-local q777 = M.sectionsOf("quest:777")
+local q777 = SECTIONS_MADE("quest:777")
 if not (q777[#q777].label == "How we know" and q777[#q777].rows[1].go.key == "questknown:777") then problem("quest 777's page ends in %s", q777[#q777].label) end
-local qsaid = M.sectionsOf("questknown:777")[1].rows
+local qsaid = SECTIONS_MADE("questknown:777")[1].rows
 if not (qsaid[#qsaid] and (qsaid[#qsaid].note or ""):find("Efficient Games", 1, true)) then problem("quest 777's How we know names no source") end
 -- an item: who sells it and what dropped it, theirs, each with its sample (a way's level's evidence
 -- names whose)
@@ -1810,7 +1824,7 @@ for _, r in ipairs(taught and taught.rows or {}) do if r.dim then problem("the c
 if not (taught and taught.right == tostring(#taught.rows)) then problem("the claimed vendor's Teaches counts %s", taught and taught.right or "none") end
 -- the page's order: where it is, then what it is for, How we know last
 local order900 = {}
-for _, s in ipairs(M.sectionsOf("npc:900")) do order900[#order900 + 1] = s.label end
+for _, s in ipairs(SECTIONS_MADE("npc:900")) do order900[#order900 + 1] = s.label end
 order900 = table.concat(order900, ",")
 if not order900:find("^Where,Sells,Teaches,Services,Flies to,") or not order900:find(",How we know$") then problem("the claimed vendor's sections: %s", order900) end
 local _, lured = rowsOf("getfish:159", "Fished in, Luremaster 2 (EG Link)")
@@ -2010,7 +2024,7 @@ end
 -- that is no stop (never a row a line, never behind an "All n" door), what a vendor pays its last
 -- line and labelled so, never "Vendor"; the tooltip's blank line and its own price line are no
 -- lines of the block
-local itemSec = M.sectionsOf("item:159")[1]
+local itemSec = SECTIONS_MADE("item:159")[1]
 local block = itemSec and itemSec.rows[1]
 if not (itemSec and itemSec.label == "Item" and #itemSec.rows == 1 and block.tip and block.note) then
 	problem("item 159's own section is not one block of its tooltip: %d rows", itemSec and #itemSec.rows or -1)
@@ -2038,7 +2052,7 @@ while C.BookNav:Depth() > 1 do UI.pop() end
 -- day's four counts as one block that is no stop, the counts adding up to the units its heading says
 do
 	local when, idle = nil, {}
-	for _, sec in ipairs(M.sectionsOf("item:101")) do
+	for _, sec in ipairs(SECTIONS_MADE("item:101")) do
 		for _, r in ipairs(sec.rows) do
 			if (r.key or ""):find("^price:") and not r.go then idle[#idle + 1] = r.key end
 		end
@@ -2055,7 +2069,7 @@ do
 		problem("item 101 has no When it sells section")
 	end
 end
-for _, sec in ipairs(M.sectionsOf("item:159")) do
+for _, sec in ipairs(SECTIONS_MADE("item:159")) do
 	for _, r in ipairs(sec.rows) do
 		if r.name == "Vendor" or (r.key or ""):find("^price:vendor") then problem("item 159's vendor price still a Vendor row in %s", sec.label) end
 	end
@@ -2082,7 +2096,7 @@ if not (src99999:find("ci:read:900=3+ players  1.60.1.71139", 1, true) and src99
 	problem("item 99999's Source: %s", src99999)
 end
 for _, key in ipairs({ "item:159", "item:99999", "npc:900", "quest:777" }) do
-	for _, sec in ipairs(M.sectionsOf(key)) do
+	for _, sec in ipairs(SECTIONS_MADE(key)) do
 		for _, r in ipairs(sec.rows) do
 			if r.name == "Build" and (r.right == "?" or r.right == "") then problem("%s's %s says Build %s", key, sec.label, tostring(r.right)) end
 		end
@@ -2220,6 +2234,8 @@ UI.gauge, UI.items = gauge, keptItems
 while C.BookNav:Depth() > 1 do UI.pop() end
 UI.push(C.BookPlaces.thing("item:159"))
 frames(2)
+SECTIONS_MADE("item:159")
+frames(300) -- (its ways made again for the draws that asked: each a slice at a time)
 -- its name, the page's title, in its quality's colour
 C.BookRedraw()
 local title
@@ -2245,6 +2261,8 @@ do
 	C.BookRedraw()
 	frames(1)
 	if not (asks == 1 and loads == 1) then problem("a draw of an item the game has not sent: asked what it is %d times, asked for it %d times", asks, loads) end
+	-- (its ways made again for that draw, a slice at a time, and the page drawn with them)
+	frames(300)
 	-- the game's answer ends the wait: one it cannot send (ITEM_DATA_LOAD_RESULT, false) draws nothing
 	-- and asks nothing again (drawn, it was asked for and answered again, every 0.2 s); one that came
 	-- draws the page once
@@ -2670,7 +2688,7 @@ if onQuest:find("item:159", 1, true) or not onQuest:find("item:2934=5 of 20|25%"
 	problem("the wolf's Drops, on its quest (others): its quest item by the key's mixed counts, or its other drop missing: %s", onQuest)
 end
 local forQuest
-for _, s in ipairs(M.sectionsOf("npcknown:901")) do
+for _, s in ipairs(SECTIONS_MADE("npcknown:901")) do
 	if s.label:find("^Drops, on its quest, for ") then
 		for _, r in ipairs(s.rows) do if r.key == "item:159" then forQuest = table.concat(r.cols, "|") end end
 	end
@@ -2679,7 +2697,7 @@ if forQuest ~= "3 of 4|60%" then problem("the wolf's quest item by its quest's o
 local _, byWords2 = rowsOf("getdrop:159", "Dropped by (EG Link)")
 if not byWords2:find("ci:npc:901=2 of 5|33%|3|", 1, true) then problem("item 159's Dropped by (EG Link): %s", byWords2) end
 local qBy
-for _, s in ipairs(M.sectionsOf("getdrop:159")) do
+for _, s in ipairs(SECTIONS_MADE("getdrop:159")) do
 	if s.label:find("^Dropped by, on its quest, for ") then qBy = select(2, rowsOf("getdrop:159", s.label)) end
 end
 if not (qBy and qBy:find("ci:npc:901|quest|q777=3 of 4|60%", 1, true)) then problem("item 159's Dropped by its quest: %s", tostring(qBy)) end
@@ -2708,7 +2726,7 @@ end
 if not (flagged and flagged[1] == "2 of 20" and flagged[2] == "") then problem("the quest-flagged item 3000: %s", flagged and table.concat(flagged, "|") or "none") end
 -- values, never phrases (others', Drop Tables' and our own counts)
 for _, key in ipairs({ "npc:901", "item:159", "npcknown:901", "npcloot:901" }) do
-	for _, s in ipairs(M.sectionsOf(key)) do
+	for _, s in ipairs(SECTIONS_MADE(key)) do
 		for _, r in ipairs(s.rows) do
 			local words = (r.right or "") .. " " .. table.concat(r.cols or {}, " ")
 			for _, phrase in ipairs({ "not said", "died", " a kill", "opened", " each", "looted", "with loot" }) do
@@ -2719,13 +2737,13 @@ for _, key in ipairs({ "npc:901", "item:159", "npcknown:901", "npcloot:901" }) d
 end
 if not dtDrops:find("=2 of 6", 1, true) then problem("the wolf's Drops (Drop Tables): %s", dtDrops) end
 local wolfSaid = {}
-for _, r in ipairs(M.sectionsOf("npcknown:901")[1].rows) do wolfSaid[#wolfSaid + 1] = r.note or "" end
+for _, r in ipairs(SECTIONS_MADE("npcknown:901")[1].rows) do wolfSaid[#wolfSaid + 1] = r.note or "" end
 wolfSaid = table.concat(wolfSaid, " / ")
 if not wolfSaid:find("counted 10 corpses, levels 10-12, 2 of them on the beta.", 1, true) then problem("the wolf's How we know of Drop Tables: %s", wolfSaid) end
 -- the wolf's page: what it drops by name while few, else one door row to their list a level down
 -- (every way's items, most often first, no rates); never a rate on the page
 local wolfDrops = section("npc:901", "Drops")
-local listed = M.sectionsOf("npcloot:901")
+local listed = SECTIONS_MADE("npcloot:901")
 local many = listed[1] and listed[1].label == "Drops" and #listed[1].rows or 0
 if not wolfDrops then problem("the wolf's page has no Drops")
 elseif many > M.FEW then
@@ -2734,7 +2752,7 @@ elseif many > M.FEW then
 		problem("the wolf's %d drops: %s %s", many, tostring(door.name), tostring(door.right))
 	end
 elseif #wolfDrops.rows < many then problem("the wolf's %d drops shown as %d rows", many, #wolfDrops.rows) end
-for _, s in ipairs(M.sectionsOf("npc:901")) do
+for _, s in ipairs(SECTIONS_MADE("npc:901")) do
 	for _, r in ipairs(s.rows) do if (r.right or ""):find("%", 1, true) then problem("the wolf's %s row %s gives a rate: %s", s.label, tostring(r.key), r.right) end end
 end
 if M.thingName("npcloot:901") ~= M.thingName("npc:901") .. ": what it gives" then problem("the wolf's drops' level is called %s", M.thingName("npcloot:901")) end
@@ -2747,7 +2765,7 @@ if not (dtBy:find("1 of 4|", 1, true) and dtBy:find("2 of 6|", 1, true)) then pr
 local _, dtSkin = rowsOf("getskin:2934", "Skinned from (Drop Tables)")
 if not dtSkin:find("2 of 2|", 1, true) then problem("item 2934's Skinned from (Drop Tables): %s", dtSkin) end
 local dtCredit = false
-for _, sec in ipairs(M.sectionsOf("credits:1")) do
+for _, sec in ipairs(SECTIONS_MADE("credits:1")) do
 	if sec.label:find("Forever Drop Tables", 1, true) and sec.right == "CC BY-SA 4.0" then dtCredit = true end
 end
 if not dtCredit then problem("the Credits page lists no Forever Drop Tables under CC BY-SA 4.0") end
@@ -2833,7 +2851,7 @@ end
 do
 	local want = "/cleartarget\n/targetexact Creature 900\n/tm [@target,exists] !8"
 	local own
-	for _, sec in ipairs(M.sectionsOf("npc:900")) do if sec.label == "Creature" then own = sec end end
+	for _, sec in ipairs(SECTIONS_MADE("npc:900")) do if sec.label == "Creature" then own = sec end end
 	local r = own and own.rows[1]
 	if not (r and r.key == "target" and r.name == "Target and mark" and r.secure == want) then
 		problem("npc 900's first Creature row: %s %s", tostring(r and r.key), tostring(r and r.secure))
@@ -2844,6 +2862,7 @@ do
 	end
 	UI.push(C.BookPlaces.thing("npc:900"))
 	frames(2)
+	UI.layAll()
 	for i, idx in ipairs(UI.stops) do if UI.items[idx].key == "target" then UI.choose(i) end end
 	local button = BOOKPAGE.pad.crossButton()
 	assert(not WCBookPress:GetAttribute("macrotext"))

@@ -1086,11 +1086,15 @@ UI.COL_GAP = 12
 -- Intrinsic width (w=0) or wrapped height. Share the same bounded
 -- measurements between the row, its heading and the preview.
 UI.textMeasures = UI.memo(4000)
-function UI.measureText(face, text, w)
-	if (text or "") == "" then return 0 end
+-- the memo's key for words of face at w, the face's font as it is now (a caller measuring many words at
+-- once, a long table's every value, reads it once)
+local function fontKey(face, w)
 	local path, size, flags = UI.probe(face):GetFont()
-	-- (one string made, no table: a long table's columns ask it for every value of every row)
-	local key = face .. "\0" .. (path or "") .. "\0" .. (size or 0) .. "\0" .. (flags or "") .. "\0" .. w .. "\0" .. text
+	return face .. "\0" .. (path or "") .. "\0" .. (size or 0) .. "\0" .. (flags or "") .. "\0" .. w .. "\0"
+end
+local function measured(face, w, at, text)
+	if (text or "") == "" then return 0 end
+	local key = at .. text
 	local n = UI.recall(UI.textMeasures, key)
 	if not n then
 		n = math.ceil(UI.gauge(face, text, w))
@@ -1098,6 +1102,9 @@ function UI.measureText(face, text, w)
 	end
 	return n
 end
+function UI.measureText(face, text, w) return measured(face, w, fontKey(face, w), text) end
+-- the faces' fonts as they are now, in one string (a layout is laid for them)
+function UI.fonts() return fontKey("row", 0) .. fontKey("caption", 0) .. fontKey("caps", 0) end
 -- the room columns of widths w take beside a name (a column of width 0 is not laid: none)
 function UI.colsWidth(w)
 	local s = 0
@@ -1105,12 +1112,18 @@ function UI.colsWidth(w)
 	return s
 end
 -- the width of a name's longest word: the least room it is ever given beside columns (a word is
--- never cut, the player's photo)
-function UI.longestWord(name)
-	local most = 0
+-- never cut, the player's photo); kept with the words' measures. at: the row face's key, when the
+-- caller has it
+function UI.longestWord(name, at)
+	at = at or fontKey("row", 0)
+	local key = at .. "\1" .. (name or "")
+	local most = UI.recall(UI.textMeasures, key)
+	if most then return most end
+	most = 0
 	for word in (name or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gmatch("%S+") do
-		most = math.max(most, UI.measureText("row", word, 0))
+		most = math.max(most, measured("row", 0, at, word))
 	end
+	UI.keep(UI.textMeasures, key, most)
 	return most
 end
 M.WHERE = "Where" -- the column that may go under a row's name (its values' length varies most)
@@ -1124,11 +1137,12 @@ M.WHERE = "Where" -- the column that may go under a row's name (its values' leng
 -- table when it is a table's (its widths are the whole table's)
 function UI.layCols(items, W)
 	local c = { j = 0 }
+	local rowAt, capAt = fontKey("row", 0), fontKey("caption", 0)
 	local function close()
 		local g = c.g
 		if not g then return end
 		local floor = 0
-		for _, it in ipairs(c.rows) do floor = math.max(floor, UI.longestWord(it.name)) end
+		for _, it in ipairs(c.rows) do floor = math.max(floor, UI.longestWord(it.name, rowAt)) end
 		local room = W - UI.ROW_LEAD - UI.ROW_TAIL
 		local all = UI.colsWidth(g.w)
 		local nums = all - (g.under and (g.w[g.under] + UI.COL_GAP) or 0)
@@ -1147,7 +1161,7 @@ function UI.layCols(items, W)
 				g = { w = {} }
 				c.g = g
 				for j, title in ipairs(it.cols) do
-					g.w[j] = UI.measureText("caption", title, 0)
+					g.w[j] = measured("caption", 0, capAt, title)
 					if title == M.WHERE then g.under = j end
 				end
 				it.colG, it.colW = g, g.w
@@ -1157,7 +1171,7 @@ function UI.layCols(items, W)
 				g = { w = {} }
 				c.g, c.rows = g, {}
 			end
-			for j, v in ipairs(it.cols) do g.w[j] = math.max(g.w[j] or 0, UI.measureText("caption", v, 0)) end
+			for j, v in ipairs(it.cols) do g.w[j] = math.max(g.w[j] or 0, measured("caption", 0, capAt, v)) end
 			it.colG, it.colW = g, g.w
 			c.rows[#c.rows + 1] = it
 		end
@@ -1678,7 +1692,8 @@ local function layRows()
 	-- the grid's edges are the containers' and the field's (it stood 6 inside them)
 	local perLine = math.max(1, math.min(TILE.most, math.floor((W + TILE.gap) / (TILE.min + TILE.gap))))
 	local L = { items = UI.items, W = W, i = 0, y = 0, line = 0, tileCol = 0, tileLine = 0, perLine = perLine,
-		tileW = math.floor((W - (perLine - 1) * TILE.gap) / perLine), here = nav:Top().place.id, cols = UI.layCols(UI.items, W), stops = {}, slots = {},
+		tileW = math.floor((W - (perLine - 1) * TILE.gap) / perLine), here = nav:Top().place.id, fonts = UI.fonts(),
+		cols = UI.layCols(UI.items, W), stops = {}, slots = {},
 		slotOf = {}, lines = setmetatable({}, LINE), runs = {} }
 	useLay(L)
 	UI.kept[UI.items] = L
@@ -1797,7 +1812,9 @@ local function draw()
 	L.W.log(UI.waiting)
 	if WC.StartupMark and not UI.waiting then WC.StartupMark("Shown page settled", ent.place.id) end
 	bs.listDirty = false
-	UI.relay = model.items ~= UI.laid or UI.content:GetWidth() ~= UI.laidW
+	-- (the faces' fonts, which the interface's may change live, set every row's height)
+	local fonts = UI.fonts()
+	UI.relay = model.items ~= UI.laid or UI.content:GetWidth() ~= UI.laidW or fonts ~= UI.laidFonts
 	-- rowSaid: what each entry's rows say now in the place shown (the record handler compares what
 	-- a record makes them say with this)
 	-- the trail in the window's header band: Home its name alone, every place inside behind the back arrow
@@ -1855,7 +1872,7 @@ local function draw()
 	-- only painted again, and a pop back to them their layout as it was kept
 	if UI.relay then
 		local k = UI.kept[model.items]
-		if k and k.W == UI.content:GetWidth() then
+		if k and k.W == UI.content:GetWidth() and k.fonts == fonts then
 			useLay(k)
 			UI.layTo(UI.vscroll + UI.viewH() + 1)
 			UI.vscroll = math.min(UI.vscroll, UI.most())
@@ -1863,7 +1880,7 @@ local function draw()
 		else
 			layRows()
 		end
-		UI.laid, UI.laidW = model.items, UI.content:GetWidth()
+		UI.laid, UI.laidW, UI.laidFonts = model.items, UI.content:GetWidth(), fonts
 	else
 		UI.paint()
 	end
@@ -3206,11 +3223,6 @@ do
 	-- on were found, or the page was sized; the work in the background's slice (UI.pageWork)
 	local since = 0
 	local solved, heated = false, false
-	-- the page drawn anew for what came (a wait's end, places found, a record, the player's map): in the
-	-- next frame's one budget, the background's slice after it (WC.First, as a tool page's wait ends),
-	-- never stacked on the slice that brought it (a Market list's rows, made in the slice before, drawn
-	-- on top of it: frames of 10 ms, tools/book_replay.py, 2026-12-09)
-	local function drawLater() if p:IsVisible() then draw() end end
 	-- the page's share of the background (the Compendium's job): the map's jobs first while the shown
 	-- thing's shape or heat map is made (the player looks at them: after a reload the heat waited 50 s
 	-- behind the tiers and the readers, tools/load_all.py --thing, 2026-12-09), else every other turn
@@ -3265,14 +3277,14 @@ do
 		local moved = x and (x ~= UI.drawnX or y ~= UI.drawnY) and UI.wordsMoved(map, x, y)
 		if bs.listDirty or map ~= UI.drawnMap or UI.arriving or p:GetWidth() ~= UI.drawnW or p:GetHeight() ~= UI.drawnH then
 			solved = false
-			WC.First(drawLater)
+			draw()
 			return
 		end
 		-- places solved and records of things shown, while the things listed stayed: their rows made
 		-- again in place (the whole page only when they cannot be)
 		if solved or next(touched) then
 			solved = false
-			if not UI.patch(touched) then return WC.First(drawLater) end
+			if not UI.patch(touched) then return draw() end
 			wipe(touched)
 		end
 		if moved then UI.retext(map, x, y) end

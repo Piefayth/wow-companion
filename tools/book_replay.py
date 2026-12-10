@@ -6,7 +6,7 @@ opened and walked as a player would, standing on each map named. Prints counts o
 on what the critiques found by this replay, which the planted and random worlds could not show:
   - the tab opened before the journal is read, and again with it read: the page says what still
     arrives (its bar never going back, a fight holding the read), and every place opened stops
-    saying so within two frames of its things arriving (drawn in the next frame's budget)
+    saying so within a frame of its things arriving
   - the biggest zone pushed and stepped down at once settles
   - each list's rows here, under each heading, in the order of the distance each row says
   - every entry the journal holds reachable: in Nearby, or in a zone's list under the same filter
@@ -180,12 +180,11 @@ local function stops()
 	return o
 end
 local function keyOf(e) return (e.npc and "npc:" .. e.npc) or "object:" .. e.object end
--- frames until the list is no longer finding (and the journal read), and drawn (the next frames' budget:
--- a draw the background's work brought waits for the draws' turn, every other frame): how many, -1 for never
+-- frames until the list is no longer finding (and the journal read): how many, -1 for never
 local function settle(limit)
 	for i = 1, limit or 4000 do
 		if C.Ready() and not C.BookFinding() then
-			frames(2)
+			frames(1)
 			return i
 		end
 		frames(1)
@@ -266,7 +265,7 @@ do
 	say("  walked on %d: %d cells of %.1f yd, %.0f square yd; %d path points left out for a burst",
 		MAP, n, G.CELL, n * G.CELL * G.CELL, C.LoadLog.read and C.LoadLog.read.dropped or 0)
 end
--- each place a mode opens: its rows drawn within two frames of its places found; the press that opens
+-- each place a mode opens: its rows drawn within a frame of its places found; the press that opens
 -- it (its list made and drawn) under 8 ms, the first open of each after a reload (To do's first stood
 -- for seconds on a town's holiday creatures, its press outside every frame timed here, 2026-12-09)
 local lag, opens = 0, {}
@@ -290,8 +289,7 @@ for i = 1, #C.BookModes do
 end
 say("  each place's first open, ms: %s", table.concat(opens, ", "))
 say("  frames from a place's things found to nothing said arriving: at most %d", lag)
--- (drawn in the next frame's budget, the draws' turn every other frame: WC.First)
-if lag > 2 then wrong("%s: a place's rows came %d frames after its things were found", TAG, lag) end
+if lag > 1 then wrong("%s: a place's rows came %d frames after its things were found", TAG, lag) end
 if settle(8000) < 0 then wrong("%s: still finding after 8000 frames", TAG) end
 frames(3)
 local map, px, py = MAP, PX * C.Map(MAP).w, PY * C.Map(MAP).h
@@ -340,6 +338,8 @@ function ZONES_AGREE(when)
 	end
 	for _ in pairs(want) do wrongs = wrongs + 1 end
 	if none > 0 then wrongs = wrongs + 1 end
+	-- (the replay's own walk of the book left for the collector now, never in a press timed after it)
+	collectgarbage("collect")
 	say("  zones %s: %d rows, %d saying other counts than the book walked whole", when, rows, wrongs)
 	if wrongs > 0 then wrong("%s: Zones %s: %d rows' counts differ from the book's", TAG, when, wrongs) end
 end
@@ -783,6 +783,10 @@ do
 		end
 		return math.max(most, timed(function() frames(1, 1 / 60) end))
 	end
+	-- (the ways counted for the check made in the replay, left for the collector before the presses)
+	local want = {}
+	for _, s in ipairs(M.itemWaySections(id)) do want[s.way or ""] = want[s.way or ""] or {} want[s.way or ""][s.label] = #s.rows end
+	collectgarbage("collect")
 	C.BookMode(modeOf["nearby:all"])
 	frames(1)
 	settle()
@@ -815,8 +819,8 @@ do
 	end
 	local ways, worst, rows, short, feet = {}, 0, 0, 0, 0
 	for _, way in pairs(M.GET_KEY) do
-		local want, got = {}, {}
-		for _, s in ipairs(M.itemWaySections(id)) do if s.way == M.GET_SIDE[way] then want[s.label] = #s.rows end end
+		local got = {}
+		local want = want[M.GET_SIDE[way]] or {}
 		if next(want) then
 			local ms, doors, foot = walk(C.BookPlaces.thing(way .. ":" .. id), got)
 			if not foot then feet = feet + 1 end

@@ -1405,33 +1405,98 @@ end
 -- a press: Linen Cloth's are a thousand rows (160 ms of its page's push in the game, 2026-12-09). An
 -- item's page, its ways' levels and How we know read the ways as last made for that item (nil before
 -- the first: Get it says it is checking, a level waits), and each of their draws asks them made anew,
--- drawn again once made (the draw that shows a making asks none: ways.shown)
-local ways = {}
-function M.itemWays(id)
-	if ways.id ~= id then ways = { id = id } end
-	if ways.shown and ways.shown ~= C.BookDraws then ways.shown = nil end
-	if not (ways.job or ways.shown) then
-		ways.job = coroutine.create(function() return M.itemWaySections(id, function() if spent() then coroutine.yield() end end) end)
-		ways.ent = nav:Top()
-	end
-	return ways.sections
-end
--- the job's slice: true once the ways are made (the page drawn again to show them)
-function M.waysWork()
-	local job = ways.job
-	if not job then return false end
-	local ok, made = coroutine.resume(job)
-	if not ok then
-		ways.job = nil
-		error(made, 0)
-	end
-	if coroutine.status(job) ~= "dead" then return false end
-	ways.sections, ways.job, ways.shown = made, nil, C.BookDraws + 1
+-- drawn again once made when they say anything else (the draw that shows a making asks none: w.shown).
+-- Kept for the items whose pages are on the stack (a page come back to reads its own at once)
+local ways = {} -- id -> { sections, job, shown, ent }
+-- whether made ways a and b say the same: each value the same, a table's by what it holds (a
+-- section's rows, a row's columns, door and place, a few levels down; an entry the same one), never
+-- what the layout wrote on a row it laid (its table's columns, whether it took two lines)
+local LAID = { colG = true, colW = true, two = true }
+local function same(a, b, depth)
+	if a == b then return true end
+	if type(a) ~= "table" or type(b) ~= "table" or depth == 0 then return false end
+	for k, v in pairs(a) do if not LAID[k] and not same(v, b[k], depth - 1) then return false end end
+	for k in pairs(b) do if not LAID[k] and a[k] == nil then return false end end
 	return true
+end
+-- the item a page is of (its page, a way's level or its list, How we know), nil for another page
+local function itemOf(place)
+	local side, id = tostring(place.key or place.arg or ""):match("^(%a+):(%d+)")
+	if side == "item" or side == "known" or M.GET_SIDE[side] then return tonumber(id) end
+end
+function M.itemWays(id)
+	-- (those of items no page on the stack is of let go)
+	local kept = { [id] = true }
+	for i = 1, nav:Depth() do
+		local of = itemOf(nav:Entry(i).place)
+		if of then kept[of] = true end
+	end
+	for other in pairs(ways) do if not kept[other] then ways[other] = nil end end
+	local w = ways[id] or {}
+	ways[id] = w
+	if w.shown and w.shown ~= C.BookDraws then w.shown = nil end
+	if not (w.job or w.shown) then
+		w.job = coroutine.create(function()
+			local function pace() if spent() then coroutine.yield() end end
+			local made = M.itemWaySections(id, pace)
+			-- the words of its tables measured ahead (the layout's memo of them: a table's columns are as
+			-- wide as its widest value, every row's measured before one is drawn: Linen Cloth's 398
+			-- creatures were 11 ms of the push into their list)
+			for _, sec in ipairs(made) do
+				if sec.cols then
+					for _, r in ipairs(sec.rows) do
+						pace()
+						for _, v in ipairs(r.cols or {}) do UI.measureText("caption", v, 0) end
+						UI.longestWord(r.name)
+					end
+				end
+			end
+			-- each way's things for Get it, made with them (M.waySources: a thousand rows gathered and
+			-- sorted, most of a frame when the page was drawn with them)
+			made.by = M.waySources(made)
+			-- (said again as it was: nothing to draw)
+			local was = w.sections
+			if was and #was == #made then
+				for i, sec in ipairs(made) do
+					pace()
+					if not same(sec, was[i], 8) then return made end
+				end
+				return was
+			end
+			return made
+		end)
+		w.ent = nav:Top()
+	end
+	return w.sections
+end
+-- the jobs' slice: true once ways the page shows were made saying something else (drawn again)
+function M.waysWork()
+	local drawn, shown = false, itemOf(nav:Top().place)
+	for id, w in pairs(ways) do
+		local job = w.job
+		if job and not spent() then
+			local ok, made = coroutine.resume(job)
+			if not ok then
+				w.job = nil
+				error(made, 0)
+			end
+			if coroutine.status(job) == "dead" then
+				w.job = nil
+				if made ~= w.sections then
+					w.sections, w.shown = made, C.BookDraws + 1
+					drawn = drawn or id == shown
+				end
+			end
+		end
+	end
+	return drawn
 end
 -- the page's one status while a page waits on an item's first ways (L, the readers)
 L.reader({ words = "Finding where it comes from",
-	pending = function(ent) return ways.job ~= nil and ways.sections == nil and ways.ent == ent end,
+	pending = function(ent)
+		local w = ways[itemOf(ent.place) or false]
+		return w ~= nil and w.job ~= nil and w.sections == nil and w.ent == ent
+	end,
 	progress = function() return 0, 1 end,
 	work = function() return M.waysWork() end })
 function M.itemWaySections(id, pace)
@@ -1717,7 +1782,7 @@ function M.getItSection(id, waySections)
 		older = { key = "get:ah", name = "Seen at the auction house", right = M.dayOf(f.ah) and ("last " .. M.dayOf(f.ah)) or "",
 			atlas = "Auctioneer", go = Mk and P.chart(id) or nil }
 	end
-	local by = M.waySources(waySections)
+	local by = waySections.by or M.waySources(waySections)
 	-- sellers: each by name and zone while few, else one door to them all
 	local sellers = by.sell or {}
 	if #sellers > 0 and #sellers <= 3 then
