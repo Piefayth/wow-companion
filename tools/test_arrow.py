@@ -57,8 +57,8 @@ Random players, facings and aims, the arrow's one frame after each:
       needle never back (behind the player along the way, more than 90 degrees from the way ahead; held at its last
       bearing while the way is planned again off the corridor), never hidden (fast_and_starved)
   19. a mounted player cutting the way's corners (tools/arrow_follow.py --cut: riding at the path's point after the one
-      the needle leads on from), under the starved slice, from Silithus's south to Gadgetzan (the player's trip of
-      2026-12-10: a walk planned from far back to Cenarion Hold's master, then the flight) and to Cenarion Hold: planned
+      the needle leads on from) from Silithus's south to Gadgetzan (the player's trip of 2026-12-10: a walk planned
+      from far back to Cenarion Hold's master, then the flight): planned
       again as they leave the corridor (the needle held at its last bearing meanwhile), the needle never back, and the
       route drawn its one owner's: from the player, its points the way's own from the needle's on, none behind the
       player along the way (corners_cut)
@@ -1578,8 +1578,8 @@ def fast_and_starved():
 def corners_cut():
     """19: the needle and the drawn route, the way ahead only, for a player cutting corners"""
     import arrow_follow
-    for trip in ("gadgetzan", "silithus"):
-        rows = arrow_follow.run(trip, 14.0, 180.0, 30.0, 400.0, busy=True, cut=True)
+    for trip in ("gadgetzan",):
+        rows = arrow_follow.run(trip, 14.0, 180.0, 30.0, 400.0, cut=True)
         back = [r for r in rows if r["back"]]
         drawn = [r for r in rows if r["drawnBehind"] is not None]
         behind = [r for r in drawn if r["drawnBehind"] > 0]

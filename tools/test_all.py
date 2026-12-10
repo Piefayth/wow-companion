@@ -54,7 +54,7 @@ BUDGETS = {
     "test_checklist": 135,  # 300 random runs of the grid, the records and the places' solver
     "test_walkmaps": 16,  # 20 scenes baked by rcbake and packed (8x2 avoid landmarks: tools/nav/bound.py), read under Lua; the shipped maps' ADTs at random read (13.8 s measured 2026-12-10; was 17, 15.6 s in round 5)
     "test_walk": 55,  # 30 scenes baked and walked under Lua against Dijkstra's, the arrow followed, the 41 walks on Kalimdor (41.9 s CPU measured 2026-12-10, the 41 walks 30.3 s of it; was 95, 91.5 s in round 5)
-    "test_arrow": 18,  # the arrow on the shipped maps; 18's three mounted trips under a starved slice, a Compendium's kind of job reading ground beside it (14.5 s CPU measured 2026-12-10, 18's trips 9 s of it; was 10)
+    "test_arrow": 18,  # the arrow on the shipped maps; 18's three mounted trips under a starved slice, a Compendium's kind of job reading ground beside it, and 19's corners cut to Gadgetzan (15.6 s CPU measured 2026-12-10, 18's and 19's trips 10 s of it; was 10)
     "test_auction_counter": 50,
     "test_data_coverage": 45,
     "luarules": 20,
