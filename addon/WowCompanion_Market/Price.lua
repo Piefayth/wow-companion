@@ -42,27 +42,6 @@ local function cheapest(latest, id, want)
 	return low or nil
 end
 
-WC.Provide("price", "Market", {
-	auction = function(item)
-		local id = idOf(item)
-		if not id then return nil end
-		local want = type(item) == "string" and Mk.Version(item) or nil
-		local h = Mk.Open() or Mk.Home()
-		local latest = h and Mk.Latest(h)
-		local low = latest and cheapest(latest, id, want)
-		if low then return low end
-		if want and want ~= "" then return nil end
-		local ev = h and Mk.Evidence(h, id)
-		return ev and ev.normal or nil
-	end,
-	kind = function(link)
-		local id = idOf(link)
-		if not id then return nil end
-		local v = Mk.Version(link)
-		return v ~= "" and (id .. ":" .. v) or tostring(id)
-	end,
-}, { rank = 10 })
-
 local function resolveHouse(name)
 	if type(name) == "string" and name ~= "" then
 		local low = name:lower()
@@ -148,5 +127,26 @@ WC.Provide("market", "Market", {
 		local latest = h and Mk.Latest(h)
 		if not (id and latest) then return {} end
 		return (ladderOf(latest, id, limit or 8))
+	end,
+}, { rank = 10 })
+
+WC.Provide("price", "Market", {
+	auction = function(item)
+		local id = idOf(item)
+		if not id then return nil end
+		local want = type(item) == "string" and Mk.Version(item) or nil
+		local h = Mk.Open() or Mk.Home()
+		local latest = h and Mk.Latest(h)
+		local low = latest and cheapest(latest, id, want)
+		if low then return low end
+		if want and want ~= "" then return nil end
+		local ev = h and Mk.Evidence(h, id)
+		return ev and ev.normal or nil
+	end,
+	kind = function(link)
+		local id = idOf(link)
+		if not id then return nil end
+		local v = Mk.Version(link)
+		return v ~= "" and (id .. ":" .. v) or tostring(id)
 	end,
 }, { rank = 10 })
