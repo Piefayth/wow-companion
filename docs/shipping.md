@@ -56,12 +56,13 @@ and their DLLs, and the empty folders player/ and models/.
 - `WowCompanion_Walk1_8` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk1_9` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
 
-## Agent (11)
+## Agent (12)
 
 - agent/addons.md
 - agent/auction.md
 - agent/bags.md
 - agent/code.md
+- agent/dev-load.md
 - agent/errands.md
 - agent/gear.md
 - agent/money.md
@@ -88,7 +89,7 @@ and their DLLs, and the empty folders player/ and models/.
 - docs/taint-model.md
 - docs/third-party/ImprovedForever-notes.md
 
-## Tools (33)
+## Tools (36)
 
 - tools/agent_usage.py
 - tools/auction_catalogue.py
@@ -100,6 +101,7 @@ and their DLLs, and the empty folders player/ and models/.
 - tools/data/eglink.py
 - tools/data/eglink_pack.py
 - tools/data/fetch.py
+- tools/dev_load_refused.txt
 - tools/farm.py
 - tools/game.py
 - tools/gamedata.py
@@ -117,11 +119,13 @@ and their DLLs, and the empty folders player/ and models/.
 - tools/market.py
 - tools/perf.py
 - tools/plan.py
+- tools/preview.py
 - tools/recipes.py
 - tools/requirements.txt
 - tools/saves.py
 - tools/scan_math.py
 - tools/scans.py
+- tools/shot.ps1
 - tools/taint_audit.py
 
 ## Source (91)

@@ -101,7 +101,8 @@ fn stream(job: u64, round: u32) -> io::Result<PathBuf> {
 /// Start `agent` as round `round` of job `job`, detached and contained: `prompt`
 /// as its stdin, its stream and complaints to files. It keeps a console of its
 /// own, hidden, so the shells it starts open no window over the game.
-pub(crate) fn start(job: u64, slot: &str, round: u32, thinking: bool, agent: Command, prompt: &str) -> io::Result<Run> {
+pub(crate) fn start(job: u64, slot: &str, round: u32, thinking: bool, mut agent: Command, prompt: &str) -> io::Result<Run> {
+    agent.env(wow_companion_settings::AGENT_SLOT, slot);
     let dir = folder(job)?;
     fs::create_dir_all(&dir)?;
     let asked = dir.join(format!("round-{round}.prompt"));

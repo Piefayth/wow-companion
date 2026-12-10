@@ -101,7 +101,7 @@ const COMMANDS: &[Command] = &[
     command("strip", "[--watch <s> <file> <id> | --chat | --look <item ID> ... | --send <lua>]", "the data strip: what it shows now, or an agent's reader", |a| {
         Some(strip::command(a))
     }),
-    command("dev-load", "<worktree> [--restore]", "a worktree's changed addon files run again in the game, no reload (--restore: the installed copies); never an agent's step", |a| match a {
+    command("dev-load", "<worktree> [--restore]", "run a worktree's changed addon files in this session (--restore: the installed copies)", |a| match a {
         [worktree] => Some(crate::dev_load::command(Path::new(worktree), false)),
         [worktree, flag] if flag == "--restore" => Some(crate::dev_load::command(Path::new(worktree), true)),
         _ => None,
@@ -189,13 +189,18 @@ pub(crate) fn dispatch(args: &[String]) -> Option<io::Result<()>> {
     COMMANDS.iter().filter(|c| c.name == name).find_map(|c| (c.run)(rest))
 }
 
-/// The usage text, every form of every command.
+/// The usage text for commands available to this caller.
 pub(crate) fn usage() -> String {
-    let forms: Vec<String> = COMMANDS.iter().map(|c| format!("{} {}", c.name, c.args).trim_end().to_string()).collect();
-    let width = forms.iter().map(String::len).max().unwrap_or(0);
+    usage_for(crate::dev_load::permission(&Settings::load()).is_ok())
+}
+
+fn usage_for(can_load: bool) -> String {
+    let forms: Vec<_> = COMMANDS.iter().filter(|c| c.name != "dev-load" || can_load)
+        .map(|c| (format!("{} {}", c.name, c.args).trim_end().to_string(), c.help)).collect();
+    let width = forms.iter().map(|(form, _)| form.len()).max().unwrap_or(0);
     let mut out = String::from("usage: wow-companion <command> [args]\n");
-    for (form, c) in forms.iter().zip(COMMANDS) {
-        out += &format!("  {form:width$}  {}\n", c.help);
+    for (form, help) in forms {
+        out += &format!("  {form:width$}  {help}\n");
     }
     out + "    " + OPTIONS
 }
@@ -205,8 +210,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_form_is_in_the_usage() {
-        let usage = usage();
+    fn every_form_is_in_the_developers_usage() {
+        let usage = usage_for(true);
         for c in COMMANDS {
             assert!(usage.contains(&format!("  {} {}", c.name, c.args).trim_end().to_string()), "{} missing", c.name);
         }

@@ -4,7 +4,7 @@
 -- (WowCompanion_S001...), which reads the inbox. Every message is handed to the
 -- handler registered for its kind (WC.Link.Handle): this file handles the
 -- channel's own and the chat box's (Chat.lua); WowCompanion_Agent registers the
--- agents'. A developer's files run again (dev_load) are no handler's: only a write
+-- agents'. Addon files run again (dev_load) are no handler's: only a write
 -- of the PC's reaches them (below). With the agents off, Core and Link are the dictation product: the setup
 -- window's agent "Off" (agent = "off"), where install leaves out every addon that requires
 -- the Agent (by the .tocs) and the companion sends everything said to the chat box, with no
@@ -231,10 +231,8 @@ function handlers.notice(inbox)
 end
 
 -- dev_load >>> (tools/test_preview.py loads this block)
--- A developer's addon files run again (`wow-companion dev-load`, src/dev_load.rs; tools/preview.py), so a
--- builder sees its work in the running game without the player's reload. It is no handler: `dispatch`
--- takes it only from a write of the PC's, so no answer's step, follow-up or WC.Link.Run reaches it (an
--- agent with a shell can run the command, as it can edit an addon's files). Each file runs as its
+-- Addon files run again from the PC command (src/dev_load.rs), which checks a conversation's
+-- permission. Only a PC write reaches this dispatch. Each file runs as its
 -- addon's own code: compiled under the name the game gives it (its errors and the stack name the file,
 -- so Core's gate takes what it defines as ours, never agent code), called with its addon's name and a
 -- private table that refuses use (the game hands the real one only to the addon's own load). A table

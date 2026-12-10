@@ -359,7 +359,7 @@ pub(crate) fn ask(what: Ask, seconds: f64) -> io::Result<Vec<u8>> {
     let dir = asks_dir()?;
     let id = SystemTime::now().duration_since(UNIX_EPOCH).map(|at| at.as_nanos()).unwrap_or_default();
     let part = dir.join(format!("{id}.part"));
-    let slot = std::env::var(crate::hook::SLOT_ENV).unwrap_or_default();
+    let slot = std::env::var(wow_companion_settings::AGENT_SLOT).unwrap_or_default();
     fs::write(&part, what.file(seconds, &slot))?;
     fs::rename(&part, dir.join(format!("{id}.ask")))?;
     // the send waits for any send ahead of it, then the watch itself: the

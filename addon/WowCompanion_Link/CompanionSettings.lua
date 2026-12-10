@@ -216,21 +216,20 @@ local function current(key)
 	if K.pending[key] and now[key] ~= K.pending[key] then return K.pending[key] end
 	return now[key]
 end
-local function valueRow(key, order, label, what, options)
+local function valueRow(key, order, label, what, options, section)
 	WC.SettingsPage.Add({
-		kind = "dropdown", section = SECTION, order = order, label = label, off = WC.Link.Unheard,
+		kind = "dropdown", section = section or SECTION, order = order, key = key, label = label, off = WC.Link.Unheard,
 		text = function()
 			local now = settings()
 			if K.errors[key] then return K.errors[key] end
 			if not now then return what .. " The companion has not reported its settings yet." end
-			if K.pending[key] and now[key] ~= K.pending[key] then return what .. " Applying: the companion restarts with it." end
+			if K.pending[key] and now[key] ~= K.pending[key] then return what .. " Applying..." end
 			return what
 		end,
 		options = options,
 		get = function() return current(key) end,
 		set = function(value)
-			-- against what was last asked for, not what runs: the companion may not
-			-- have restarted onto the last choice yet, and going back must still ask
+			-- The player may change their choice again before the companion answers.
 			if not settings() or value == current(key) then return end
 			K.pending[key], K.errors[key] = value, nil
 			command(("set %s %s"):format(key, value), function()
@@ -264,6 +263,12 @@ valueRow("mic", 112, "Microphone", "The input the companion listens on.",
 		if #list == 0 and chosen then list[1] = chosen end
 		return list
 	end)
+
+for i, slot in ipairs(WC.Conversations.list) do
+	valueRow("dev_load_" .. WC.Conversations.Wire(slot), 120 + i, function() return WC.Conversations.Label(slot) end,
+		"Allow this conversation to run its edited addon files in the current game session. Applies at its next request.",
+		function() return { "off", "on" } end, "Live addon edits")
+end
 
 -- ── the companion's answers ────────────────────────────────────────────────
 local bus = WC.Module("CompanionSettings")

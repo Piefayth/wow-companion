@@ -165,8 +165,9 @@ fn character_note(context: &str) -> String {
     )
 }
 
-/// The topic files in agent/ (all but the core, which the system prompt rereads at every
-/// request) changed since this conversation's last request, as a line for its message;
+const DEV_LOAD_TOPIC: &str = "dev-load.md";
+
+/// The on-demand topics changed since this conversation's last request, as a line for its message;
 /// the time of this request is kept in `rules-seen-<slot>.txt`. None on a conversation's
 /// first request (nothing read yet) or when none changed. A file read earlier stays in the
 /// conversation as it was then, so an agent works from the old text until told it changed.
@@ -179,7 +180,7 @@ fn rules_note(slot: &str, resumed: bool) -> Option<String> {
     let mut changed: Vec<String> = std::fs::read_dir(wow_companion_settings::home().join("agent"))
         .ok()?
         .flatten()
-        .filter(|entry| entry.file_name() != "rules.md" && entry.path().extension().is_some_and(|ext| ext == "md"))
+        .filter(|entry| entry.file_name() != "rules.md" && entry.file_name() != DEV_LOAD_TOPIC && entry.path().extension().is_some_and(|ext| ext == "md"))
         .filter(|entry| entry.metadata().and_then(|meta| meta.modified()).is_ok_and(|at| at > since))
         .map(|entry| format!("agent/{}", entry.file_name().to_string_lossy()))
         .collect();
@@ -235,14 +236,15 @@ fn notes_age(slot: &str, notes: &std::path::Path) -> Option<String> {
 
 /// The system prompt's second half, written for each run: which conversation this
 /// is (its name as the player gave it, and its key), the player's profile, their standing
-/// rules for work (`player_rules`), the conversation's notes, and where their character is.
+/// rules for work (`player_rules`), its enabled tool, its notes, and where their character is.
 /// The CLI takes one file to append. `seen`: whose `notes-seen` file counts the requests
 /// (the conversation's, or its thread's on another engine, engine.rs).
 fn appended_prompt(slot: &str, seen: &str, setup: &str) -> io::Result<std::path::PathBuf> {
+    let settings = wow_companion_settings::Settings::load();
     let mut text = String::new();
     text.push_str(&format!(
         "# This conversation\n\n{} (key `{}`)\n\n",
-        crate::settings_page::name(slot),
+        crate::settings_page::named(&settings, slot),
         wow_companion_voice::Slot::named(&slot)
     ));
     text.push_str("# The player's profile (player/profile.md)\n\n");
@@ -250,7 +252,11 @@ fn appended_prompt(slot: &str, seen: &str, setup: &str) -> io::Result<std::path:
         &std::fs::read_to_string(crate::context::profile())
             .unwrap_or_else(|_| "(none yet: player/profile.md does not exist)".to_string()),
     );
-    if let Some(rules) = player_rules(slot).and_then(|f| std::fs::read_to_string(f).ok()) {
+    if crate::settings_page::dev_load(&settings, slot) {
+        text.push_str("\n\n");
+        text.push_str(&std::fs::read_to_string(wow_companion_settings::home().join("agent").join(DEV_LOAD_TOPIC))?);
+    }
+    if let Some(rules) = player_rules(&settings, slot).and_then(|f| std::fs::read_to_string(f).ok()) {
         text.push_str("\n\n# The player's standing rules for work (their own Claude Code rules, ~/.claude/CLAUDE.md)\n\n");
         text.push_str(rules.trim_end());
     }
@@ -280,9 +286,9 @@ fn appended_prompt(slot: &str, seen: &str, setup: &str) -> io::Result<std::path:
 /// `player_rules` names (a comma list of keys, `main, r1`; none unless set), on whatever engine
 /// it runs (the player, 2026-12-09: "make sure all developer agents get my rules", and "trade
 /// agent shouldn't get developer notes"). None for any other, or when the file does not exist.
-fn player_rules(slot: &str) -> Option<std::path::PathBuf> {
-    let key = wow_companion_voice::Slot::named(slot).to_string();
-    let named = wow_companion_settings::Settings::load().get("player_rules").map(|list| list.split(',').any(|k| k.trim() == key)).unwrap_or(false);
+fn player_rules(settings: &wow_companion_settings::Settings, slot: &str) -> Option<std::path::PathBuf> {
+    let key = wow_companion_voice::Slot::named(slot);
+    let named = settings.get("player_rules").is_some_and(|list| list.split(',').any(|k| k.trim() == key));
     if !named {
         return None;
     }
@@ -296,15 +302,15 @@ fn save_thread(slot: &str, thread: &str) {
     }
 }
 
-/// The CLI as every agent of ours runs it, a request or a thinking session: the hooks,
-/// the companion's exe, the conversation, no CLAUDE.md, every tool up front, no MCP, no
+/// The CLI for a request or a thinking session: the hooks,
+/// the companion's exe, no CLAUDE.md, every tool up front, no MCP, no
 /// prompts, the repo as its folder, the message on stdin.
-fn command(slot: &str) -> io::Result<Command> {
-    Ok(command_of(&wow_companion_settings::platform::claude()?, slot))
+fn command() -> io::Result<Command> {
+    Ok(command_of(&wow_companion_settings::platform::claude()?))
 }
 
 /// `command` on the program `claude` (claude.exe, or an npm install's claude.cmd).
-fn command_of(claude: &std::path::Path, slot: &str) -> Command {
+fn command_of(claude: &std::path::Path) -> Command {
     let mut claude = Command::new(claude);
     // the companion's own exe, for the strip reader the rules have the agent
     // start: this running copy, so a reader never locks the build itself
@@ -313,8 +319,6 @@ fn command_of(claude: &std::path::Path, slot: &str) -> Command {
         claude.arg("--settings").arg(crate::hook::settings(&exe));
         claude.env("WOW_COMPANION_EXE", exe);
     }
-    // its conversation, for the strip asks it makes (src/strip.rs ask)
-    claude.env(crate::hook::SLOT_ENV, slot);
     // a conversation compacts at a fifth of the window (about 200k tokens of
     // 1M) rather than near its end, where an agent works worse and every step
     // rereads it all (measured: honoured by --print on a resumed session)
@@ -430,7 +434,7 @@ impl Session {
             return engine::start(self, chosen?, job, round, said, context);
         }
         let message = self.message(said, context, self.thread.is_some(), &self.slot.clone())?;
-        let mut claude = command(&self.slot)?;
+        let mut claude = command()?;
         if let Some(thread) = &self.thread {
             claude.args(["--resume", thread]);
         }
@@ -493,7 +497,7 @@ impl Session {
         }
         let rules = wow_companion_settings::home().join("agent");
         let model = [&self.thinking, &self.model].into_iter().find(|m| !m.is_empty()).map_or(DEFAULT_MODEL, |m| m.as_str());
-        let mut claude = command(&self.slot)?;
+        let mut claude = command()?;
         claude
             .arg("--system-prompt-file")
             .arg(rules.join("think.md"))
@@ -591,7 +595,7 @@ mod tests {
             endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\fake\\cli.js\" %*\r\n";
         let program = dir.join("claude.cmd");
         std::fs::write(&program, shim).unwrap();
-        let mut claude = super::command_of(&program, "main");
+        let mut claude = super::command_of(&program);
         // node's folder alone: cargo's test PATH outgrows the 8191 characters cmd.exe
         // expands, and cmd then finds nothing
         let node = wow_companion_settings::platform::find_program("node").expect("node on PATH");

@@ -76,13 +76,14 @@ def test_rename_and_bind_combat():
         WC = { 
             Mouse = function() return true end,
             Companion = { built = function() return win end },
-            Conversations = { Label = function() return "Main" end, Rename = function() RENAMED = RENAMED + 1 end },
             SettingsPage = { Add = function(r) ROWS[#ROWS + 1] = r end, Refresh = function() end },
             Link = { Settings = function() return {} end, Binding = function(n) return n end },
             Pad = { Chord = function() return {} end, State = function() return nil end },
             Module = function() return { On = function(_, ev, fn) BUS[ev] = BUS[ev] or {}; table.insert(BUS[ev], fn) end } end,
         }
     """)
+    lua.execute(open(os.path.join(LINK, "Conversations.lua"), encoding="utf-8").read())
+    lua.execute("WC.Conversations.Rename = function() RENAMED = RENAMED + 1 end")
     lua.execute(open(os.path.join(AGENT, "Rename.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(LINK, "CompanionSettings.lua"), encoding="utf-8").read())
     lua.execute(r"""

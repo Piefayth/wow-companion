@@ -77,7 +77,7 @@ pub(crate) fn stop() -> io::Result<()> {
     if call.get("stop_hook_active").and_then(serde_json::Value::as_bool) == Some(true) {
         return Ok(());
     }
-    let slot = std::env::var(crate::hook::SLOT_ENV).unwrap_or_default();
+    let slot = std::env::var(wow_companion_settings::AGENT_SLOT).unwrap_or_default();
     if let Some(reason) = notes_over(&slot) {
         println!("{}", serde_json::json!({ "decision": "block", "reason": reason }));
     }
@@ -136,7 +136,3 @@ pub(crate) fn settings(exe: &std::path::Path) -> String {
 /// The most a conversation's notes may hold (about a page): an answer is held
 /// until they are rewritten under it (hook.rs `stop`).
 pub(crate) const NOTES_CAP: u64 = 4096;
-
-/// An agent's conversation, given to the agent's process by the companion.
-pub(crate) const SLOT_ENV: &str = "WOW_COMPANION_SLOT";
-

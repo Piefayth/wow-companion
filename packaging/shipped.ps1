@@ -37,6 +37,7 @@ $Tools = @(
     "tools/data/eglink.py",
     "tools/data/eglink_pack.py",
     "tools/data/fetch.py",
+    "tools/dev_load_refused.txt",
     "tools/farm.py",
     "tools/game.py",
     "tools/gamedata.py",
@@ -54,11 +55,13 @@ $Tools = @(
     "tools/market.py",
     "tools/perf.py",
     "tools/plan.py",
+    "tools/preview.py",
     "tools/recipes.py",
     "tools/requirements.txt",
     "tools/saves.py",
     "tools/scan_math.py",
     "tools/scans.py",
+    "tools/shot.ps1",
     "tools/taint_audit.py"
 )
 

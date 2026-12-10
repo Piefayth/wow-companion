@@ -18,7 +18,8 @@
 //! agent CLI than `claude -p`, `agent_cli_<conversation>` and `agent_model_<conversation>`
 //! (`agent_cli_quick = "<engine>"`; the engines, and what each does differently, are
 //! the companion's src/agent/engine.rs and its modules; taken at the next start); and
-//! `player_rules`, the conversations given the player's own `~/.claude/CLAUDE.md` in their
+//! `dev_load_<conversation> = "on"`, permission to run edited addon files in this session
+//! (off when unset, read live), and `player_rules`, the conversations given the player's own `~/.claude/CLAUDE.md` in their
 //! prompt (a comma list of keys, `main, r1`; none unless set; the companion's src/agent.rs).
 
 pub mod blizzard;
@@ -56,6 +57,8 @@ pub fn tool(script: &str, args: &[&str]) -> std::process::Command {
 /// Set on the copy `run` executes from (`%LOCALAPPDATA%\wow-companionin`), naming the
 /// exe it came from.
 pub const SOURCE_EXE: &str = "WOW_COMPANION_SOURCE_EXE";
+/// Set by the companion on every agent process. Present and empty means Main.
+pub const AGENT_SLOT: &str = "WOW_COMPANION_SLOT";
 /// Set on the watcher process, naming the exe it came from.
 pub const WATCH_SOURCE: &str = "WOW_COMPANION_WATCH_SOURCE";
 

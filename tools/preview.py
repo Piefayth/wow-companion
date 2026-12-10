@@ -42,7 +42,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402 (contained, as every tool that imports it)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LOCK = r"S:\wc-worktrees\game-preview.lock"  # beside every builder's worktree
+LOCK = os.path.join(game.HOME, "game-preview.lock")  # shared by every worktree on this PC
 LOCK_STALE_S = 600  # a holder this old is gone: taken over
 RESTORE_S = 120  # a preview left showing puts itself back after this; the code's restore is tried this long
 SEND_MOST = 30000  # characters of Lua a send carries: Windows' command line, with its escaping, holds 32,767
@@ -51,7 +51,8 @@ OPEN_S = 0.3  # from the window's open to its tab (the window is shown by its st
 
 
 def run(*args):
-    out = subprocess.run([game.companion(), *args], capture_output=True, text=True, encoding="utf-8")
+    exe = os.environ.get("WOW_COMPANION_EXE") or game.companion()
+    out = subprocess.run([exe, *args], capture_output=True, text=True, encoding="utf-8")
     return out.returncode, (out.stdout + out.stderr).strip()
 
 
