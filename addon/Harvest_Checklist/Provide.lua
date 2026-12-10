@@ -695,16 +695,20 @@ if WC.Pages and WC.Pages.Register then
 					if (not right or right == "") and r.cols and #r.cols > 0 then
 						right = table.concat(r.cols, "  ")
 					end
+					local detail = r.under
+					if right and #right > 24 and not right:find("|T", 1, true) and (not detail or detail == "") then
+						detail, right = right, nil
+					end
 					local toAddr = r.go and WC.Pages.FromPlace(r.go) or nil
 					local spot = spotFromBookRow(r)
 					local row = {
 						key = r.key or ("book:" .. i),
 						name = r.name,
-						detail = r.under,
+						detail = detail,
 						right = right,
 						icon = r.atlas or r.icon,
 						atlas = r.atlas ~= nil and true or false,
-						mark = r.mark,
+						mark = type(r.mark) == "table" and r.mark or (r.mark and S.GOLD or nil),
 						dim = r.dim,
 						spot = spot,
 					}
