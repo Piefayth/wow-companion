@@ -904,7 +904,8 @@ end
 -- rest): one additive nine-slice, the button's own frame heating, a glow inside it that drops fast
 -- and tails long, a small bloom outside, lit from above; its face a breath warmer. Additive is the
 -- glow: laid over with a normal blend it was a yellow paint, at any strength or tint (the player,
--- 2026-12-05).
+-- 2026-12-05). Its colour is the lamp's, the lit bronze (one highlight: its own amber read as another
+-- colour beside the rows', the player, 2026-12-09).
 -- Style.Ember(owner) -> ember, drawn by owner (hidden); ember:SetShown(on).
 local EMBER = 0.45          -- its strength (the art at 1 was "a little too strong")
 local EMBER_ART = { corner = 28, out = 6, cut = 56 / 144 } -- the texture's own (make_glow_art.py: CORNER, BLOOM, its corner's share)
@@ -917,17 +918,17 @@ function Style.Ember(owner)
 	for i = 1, 3 do
 		for j = 1, 3 do
 			local t = Style.Unsnapped(owner:CreateTexture(nil, "BORDER", nil, 7))
-			t:SetTexture(ART .. "Ember-2", "CLAMP", "CLAMP")
+			t:SetTexture(ART .. "Ember-3", "CLAMP", "CLAMP")
 			t:SetTexCoord(cut[j], cut[j + 1], cut[i], cut[i + 1])
 			t:SetBlendMode("ADD")
-			t:SetAlpha(EMBER)
+			t:SetVertexColor(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], EMBER)
 			t:SetPoint("TOPLEFT", owner, ys[i][1] .. xs[j][1], xs[j][2], ys[i][2])
 			t:SetPoint("BOTTOMRIGHT", owner, ys[i + 1][1] .. xs[j + 1][1], xs[j + 1][2], ys[i + 1][2])
 			ember[#ember + 1] = t
 		end
 	end
 	local face = owner:CreateTexture(nil, "BACKGROUND", nil, 2)
-	face:SetColorTexture(1, 0.86, 0.62, 0.045 * EMBER)
+	face:SetColorTexture(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], 0.045 * EMBER)
 	face:SetBlendMode("ADD")
 	face:SetAllPoints()
 	ember[#ember + 1] = face
