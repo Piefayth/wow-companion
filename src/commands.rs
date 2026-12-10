@@ -191,7 +191,10 @@ pub(crate) fn dispatch(args: &[String]) -> Option<io::Result<()>> {
 
 /// The usage text for commands available to this caller.
 pub(crate) fn usage() -> String {
-    let can_load = crate::dev_load::permission(&Settings::load()).is_ok();
+    usage_for(crate::dev_load::permission(&Settings::load()).is_ok())
+}
+
+fn usage_for(can_load: bool) -> String {
     let forms: Vec<_> = COMMANDS.iter().filter(|c| c.name != "dev-load" || can_load)
         .map(|c| (format!("{} {}", c.name, c.args).trim_end().to_string(), c.help)).collect();
     let width = forms.iter().map(|(form, _)| form.len()).max().unwrap_or(0);
@@ -207,8 +210,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_form_is_in_the_usage() {
-        let usage = usage();
+    fn every_form_is_in_the_developers_usage() {
+        let usage = usage_for(true);
         for c in COMMANDS {
             assert!(usage.contains(&format!("  {} {}", c.name, c.args).trim_end().to_string()), "{} missing", c.name);
         }

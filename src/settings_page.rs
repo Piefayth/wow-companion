@@ -365,7 +365,10 @@ pub(crate) fn set(key: &str, value: &str, engine_label: fn(&str) -> Option<&'sta
         let saved = set_conversation(&mut file, key, value)
             .and_then(|()| file.save().map_err(|err| format!("The settings file could not be written: {err}")));
         return Some(match saved {
-            Ok(_) => current(engine_label),
+            Ok(_) => {
+                println!("  settings page: {key} = {value:?}");
+                current(engine_label)
+            }
             Err(why) => refuse("set", key, &why, engine_label),
         });
     }
