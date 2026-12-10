@@ -160,10 +160,11 @@ local GAP = 7
 local RULE_FOOT, FOOT = 37, 32
 local WELL_TOP = RULE_FOOT + GAP
 -- how tall the foot's gold rule stands over it in the page frame's look (Window's buildTabs): the
--- header's rule turned over in the band's looks, none as built or where the foot's light draws its edge
+-- header's rule turned over in the band's looks, none as built, where the foot's light draws its edge,
+-- or under the old foot
+local NO_FOOT_RULE = { ["As now"] = true, ["Band, raised foot, no rule"] = true, ["Band, old foot"] = true }
 local function footRuleH()
-	local name = WC.Style.FRAME_LOOKS[WC.Style.FrameLook()]
-	return (name == "As now" or name == "Band, raised foot, no rule") and 0 or RULE_FOOT - BAND
+	return NO_FOOT_RULE[WC.Style.FRAME_LOOKS[WC.Style.FrameLook()]] and 0 or RULE_FOOT - BAND
 end
 
 -- The window's foot, with the keyboard and mouse: what the window offers to
@@ -705,7 +706,16 @@ local function buildTabs(frame, messages)
 			if type(piece) == "table" and piece.GetObjectType and piece:GetObjectType() == "Texture" then chatWalls[#chatWalls + 1] = piece end
 		end
 	end
+	-- as built the transcript and its bar stand EDGE inside the well's wall; with no wall, at its edges
+	-- (EDGE of the floor round the turns was a frame of its own round the conversation)
 	function frame.chatLook(well)
+		local edge = well and INSET or 0
+		messages.scroll:ClearAllPoints()
+		messages.scroll:SetPoint("TOPLEFT", chatWell, "TOPLEFT", edge, -edge)
+		messages.scroll:SetPoint("BOTTOMRIGHT", chatWell, "BOTTOMRIGHT", -edge, edge)
+		column:ClearAllPoints()
+		column:SetPoint("TOPRIGHT", -edge, -9)
+		column:SetPoint("BOTTOMRIGHT", -edge, 12)
 		for _, t in ipairs(chatWalls) do t:SetShown(well) end
 		for _, t in ipairs(lipShades) do t:SetShown(well) end
 		local inside = well and FLOOR or 0
@@ -783,6 +793,14 @@ local function buildTabs(frame, messages)
 	footLight:SetColorTexture(1, 1, 1, 1)
 	footLight:SetBlendMode("ADD")
 	footLight:SetGradient("VERTICAL", CreateColor(1, 1, 1, 0), CreateColor(1, 1, 1, LIT))
+	-- Band, old foot (the player: the legend strip as it was "was better than any footer tried since"):
+	-- no band under the page, the window's body (the darker textured slate) the foot as As now has it,
+	-- and over the content's foot the edge a well's foot had there, its wall's bottom edge (Inset-*)
+	local oldEdge = lipFrame:CreateTexture(nil, "OVERLAY")
+	oldEdge:SetTexture(ART:format("Inset", "BottomEdge"))
+	oldEdge:SetPoint("BOTTOMLEFT", foot, "TOPLEFT")
+	oldEdge:SetPoint("BOTTOMRIGHT", foot, "TOPRIGHT")
+	oldEdge:SetHeight(INSET)
 
 	-- the page well, where the chat's is, for the other tabs; its foot down to the rim's gap with the
 	-- mouse, which has no legend under it (the Chat tab keeps the strip: its meters stand there)
@@ -814,8 +832,10 @@ local function buildTabs(frame, messages)
 	WC.Module("PageWell"):On("INPUT_MODE", placeWell)
 	-- the foot (its rule and slate) on every tab, the Chat tab's too, in the band's looks
 	local function showRing()
-		for _, t in ipairs(ring) do t:SetShown(look ~= 1) end
+		local name = WC.Style.FRAME_LOOKS[look]
+		for _, t in ipairs(ring) do t:SetShown(look ~= 1 and name ~= "Band, old foot") end
 		footRule:SetShown(footRuleH() > 0)
+		oldEdge:SetShown(name == "Band, old foot")
 		lipFrame:SetFrameLevel(math.max(pageWell:GetFrameLevel(), chatWell:GetFrameLevel()) + 20)
 		lipLight:SetShown(WC.Style.FRAME_LOOKS[look] == "Band, lit lip")
 		footLight:SetShown(WC.Style.FRAME_LOOKS[look]:find("^Band, raised foot") ~= nil)
