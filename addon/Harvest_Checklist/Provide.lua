@@ -507,7 +507,6 @@ WC.Provide("compendium", "Compendium", {
 	end,
 	zone = function(mapID) return tonumber(mapID) and zoneSummary(tonumber(mapID)) or nil end,
 	zoneName = zoneName,
-	itemHeld = function(id) return id and R.ItemHeld(id) or nil end,
 	bankAge = function() return C.BookState and C.BookState.MK and C.BookState.MK.bankAge() or nil end,
 }, { rank = 10 })
 

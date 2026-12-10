@@ -198,43 +198,6 @@ end
 function R.SpellDescription(id) return str((ask(C_Spell.GetSpellDescription, id))) end
 -- the game asked for the item's data (ITEM_DATA_LOAD_RESULT tells when it comes)
 function R.LoadItem(id) ask(C_Item.RequestLoadItemDataByID, id) end
--- Where the character's own of an item are, the one answer every page gives (the item page's Yours,
--- the Market's): { worn (equipped: the gear's slots and the bags' own slots), bags, bank (as the
--- game last read it: the bank's contents change only while it is open; nil when the game will not
--- say) }, nil when hidden. GetItemCount's plain count is the bags with everything equipped: a helm on
--- the head, and a bag or quiver in a bag slot (measured 2026-12-06: an equipped Light Quiver and Green
--- Silk Pack counted 1 each, the player's photos). The bank's own bag slots are not read: unmeasured.
--- what is equipped, { [id] = how many }: the gear's slots and the bags' own, read once for every item asked
-local function worn()
-	local out = {}
-	local function at(slot)
-		local id = slot and num((ask(GetInventoryItemID, "player", slot)))
-		if id then out[id] = (out[id] or 0) + 1 end
-	end
-	for slot = 1, 19 do at(slot) end
-	for bag = 1, num(NUM_TOTAL_EQUIPPED_BAG_SLOTS) or num(NUM_BAG_SLOTS) or 0 do
-		at(num((ask(C_Container.ContainerIDToInventoryID, bag))))
-	end
-	return out
-end
-local function heldOf(id, w, withBank)
-	local held = num((ask(C_Item.GetItemCount, id, false)))
-	if not held then return nil end
-	local on = w[id] or 0
-	return { worn = on, bags = math.max(0, held - on), bank = withBank and math.max(0, withBank - held) or nil }
-end
-function R.ItemHeld(id) return heldOf(id, worn(), num((ask(C_Item.GetItemCount, id, true)))) end
--- R.ItemHeld of each of ids the character holds any of, { [id] = held }: what is equipped read once,
--- and an item none of which is held anywhere asked once (the Market's Yours asks the house's every item:
--- each asked whole, with every equipped slot, was some 29 of the game's answers an item, 7,698 items)
-function R.ItemsHeld(ids)
-	local w, out = worn(), {}
-	for _, id in ipairs(ids) do
-		local withBank = num((ask(C_Item.GetItemCount, id, true)))
-		if withBank ~= 0 then out[id] = heldOf(id, w, withBank) end
-	end
-	return out
-end
 -- whether the bank's window is open now (its contents then read as they are)
 function R.BankOpen()
 	local t = Enum.PlayerInteractionType and Enum.PlayerInteractionType.Banker

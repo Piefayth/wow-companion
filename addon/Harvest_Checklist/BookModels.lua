@@ -1277,11 +1277,11 @@ function M.itemSections(id)
 	-- (the ways as last made; none before the first: Get it says it is checking)
 	local waySections = M.itemWays(id)
 	out[#out + 1] = M.getItSection(id, waySections)
-	-- yours, each place apart (R.ItemHeld): equipped, in the bags (a door to Sell), in the bank (its
+	-- yours, each place apart: equipped, in the bags (a door to Sell), in the bank (its
 	-- age said while it is shut, MK.bankAge); the player's auctions
 	-- of it up. This character's only: another's are not the game's to say.
 	local yoursRows = {}
-	local held = R.ItemHeld(id)
+	local held = WC.LiveValue.Held(id)
 	if held and held.worn > 0 then yoursRows[#yoursRows + 1] = { key = "yours:worn", name = ("%d equipped"):format(held.worn), right = "", atlas = "bags-icon" } end
 	local Comp = Src.Companion()
 	if held and held.bags > 0 then yoursRows[#yoursRows + 1] = { key = "yours:bags", name = ("%d in bags"):format(held.bags), right = "", atlas = "bags-icon",
@@ -1445,6 +1445,8 @@ function M.itemWays(id)
 	ways[id] = w
 	local localReady = FX.localItemsReady()
 	local itemRev = FX.itemRevision[id] or 0
+	local loot = Src.Loot()
+	local lootRevision = loot and loot.revision
 	local holdingBook = C.Holding("book")
 	local evidence = M.itemFacts(id).evidence or ""
 	local map, x, y = player()
@@ -1452,14 +1454,14 @@ function M.itemWays(id)
 	local cur = w.sections
 	local need = not cur
 		or w.localReady ~= localReady
-		or w.itemRev ~= itemRev
+		or w.itemRev ~= itemRev or w.lootRevision ~= lootRevision
 		or w.evidence ~= evidence
 		or (cur.deferredClaim and C.Ready() and not holdingBook)
 		or (cur.pendingPlace and w.solves ~= C.BookSolves)
 		or (cur.hasNpc and w.names ~= names)
 		or (cur.hasThing and (w.map ~= map or w.x ~= x or w.y ~= y))
 	if not w.job and need then
-		w.localReady, w.itemRev, w.holdingBook, w.evidence = localReady, itemRev, holdingBook, evidence
+		w.localReady, w.itemRev, w.lootRevision, w.evidence = localReady, itemRev, lootRevision, evidence
 		w.solves, w.names, w.map, w.x, w.y = C.BookSolves, names, map, x, y
 		pendingWays[id] = w
 		w.job = coroutine.create(function()

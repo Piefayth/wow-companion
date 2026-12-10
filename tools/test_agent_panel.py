@@ -421,7 +421,7 @@ WC.Link.Run({ kind = "panel", issues = { "steps[1].panel.sections[2].kind: requi
 assert(WC.Panel.Title() == "Rugged Leather" and LAST_RECORD[2]:find("sections[2]", 1, true))
 assert(WC.LiveValue.Read({ kind = "bag_count", id = 8170 }).value == "11", "bag_count excludes equipped copy in slot 16")
 assert(WC.LiveValue.Read({ kind = "bank_count", id = 8170 }).value == "13")
--- Bank age and itemHeld shared through compendium capability
+-- Harvest supplies the bank age. An unavailable bank cannot borrow the carried count.
 local compCap = WC.Use("compendium")
 compCap.bankAge = function() return "3 d ago" end
 assert(WC.LiveValue.Read({ kind = "bank_count", id = 8170 }).value == "13 · 3 d ago", "bank_count appends compendium bankAge")
@@ -429,11 +429,13 @@ assert(WC.LiveValue.Read({ kind = "bank_count", id = 8170, need = 10 }).value ==
 compCap.bankAge = function() return nil end
 assert(WC.LiveValue.Read({ kind = "bank_count", id = 8170 }).value == "13", "bank_count omits age when open or unrecorded")
 compCap.bankAge = nil
-compCap.itemHeld = function(id) return id == 8170 and { worn = 1, bags = 9, bank = 4 } or nil end
-assert(WC.LiveValue.Read({ kind = "bag_count", id = 8170 }).value == "9", "bag_count delegates to compendium.itemHeld")
-assert(WC.LiveValue.Read({ kind = "bank_count", id = 8170 }).value == "4", "bank_count delegates to compendium.itemHeld")
-assert(WC.LiveValue.Read({ kind = "bag_count", id = 99999 }).value == "…", "unavailable count uses ellipsis")
-compCap.itemHeld = nil
+local itemCount = C_Item.GetItemCount
+C_Item.GetItemCount = function(id, bank) if not bank then return 12 end end
+assert(WC.LiveValue.Read({ kind = "bank_count", id = 8170 }).value == "…")
+C_Item.GetItemCount = itemCount
+assert(WC.LiveValue.Held(8170).worn == 1)
+assert(WC.LiveValue.Read({ kind = "bag_count", id = 8170 }).value == "11")
+assert(WC.LiveValue.HeldItems({8170})[8170].bank == 13)
 assert(not K.ui.head:IsShown(), "header trail stays hidden while resting at Chat level")
 for _, row in ipairs(K.list.rows or {}) do
 	assert(not row.chosen, "one cursor rule: no panel row lit while resting at Chat level")

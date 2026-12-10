@@ -253,7 +253,7 @@ function MK.fill(it)
 	local full = M.itemRow(it.item, f.cheapest and money(f.cheapest) or "none up", { item = it.item })
 	it.name, it.icon, it.right = full.name, full.icon, full.right
 end
--- the player's own of items the house has read, by where they are (R.ItemHeld, as the item page's Yours
+-- the player's own of items the house has read, by where they are (as the item page's Yours
 -- says them): in the bags, in the bank; what is equipped never (the player's photo, 2026-12-06:
 -- a pack and a quiver in bag slots, a bow in hand were listed); their auctions up
 -- the bank's age as its counts are said: nil while it is open (read as it is) or never opened in
@@ -263,7 +263,7 @@ function MK.bankAge()
 	if R.BankOpen() or not banked then return nil end
 	return MK.ago(banked)
 end
--- What is held is asked of the game once for the house's items (R.ItemsHeld) and kept until the bags,
+-- What is held is asked of the game once for the house's items (WC.LiveValue.HeldItems) and kept until the bags,
 -- the bank or what is equipped change (asked again at every draw, each push and pop of the Market's
 -- pages asked the game about every item the house had read, 2026-12-09)
 local heldNow -- { queue (the items asked of), bags, bank }
@@ -276,7 +276,7 @@ function MK.yours()
 	local q = MK.queue or {}
 	if not (heldNow and heldNow.queue == q) then
 		heldNow = { queue = q, bags = {}, bank = {} }
-		local held = R.ItemsHeld(q)
+		local held = WC.LiveValue.HeldItems(q)
 		for _, id in ipairs(q) do
 			local h = held[id]
 			if h and h.bags > 0 then heldNow.bags[#heldNow.bags + 1] = { id = id, n = h.bags } end

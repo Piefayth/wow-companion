@@ -113,46 +113,50 @@ local function readAura(id, label)
 	return { label = name, value = "Active", tone = "good", done = true }
 end
 
-local function safeNum(v)
-	if issecretvalue and issecretvalue(v) then return nil end
-	return type(v) == "number" and v or nil
+local function number(value)
+	if not (issecretvalue and issecretvalue(value)) and type(value) == "number" then return value end
 end
 
-function LV.Held(itemID)
-	itemID = tonumber(itemID)
-	if not itemID then return nil end
-	if WC.Has and WC.Has("compendium", "itemHeld") then
-		local comp = WC.Use("compendium")
-		if comp and comp.itemHeld then return comp.itemHeld(itemID) end
+local function readNumber(fn, ...)
+	if not fn then return end
+	local ok, value = pcall(fn, ...)
+	if ok then return number(value) end
+end
+
+-- The game's carried count includes worn gear and equipped bags. One equipment read also serves
+-- a whole auction scan. An unavailable bank count stays unknown.
+local function equipment()
+	local worn = {}
+	local function at(slot)
+		local id = slot and readNumber(GetInventoryItemID, "player", slot)
+		if id then worn[id] = (worn[id] or 0) + 1 end
 	end
-	local count = C_Item and C_Item.GetItemCount
-	if type(count) ~= "function" then return nil end
-	local ok, raw = pcall(count, itemID, false)
-	local held = ok and safeNum(raw) or nil
-	if not held then return nil end
-	local worn = 0
-	if GetInventoryItemID then
-		local function at(slot)
-			if not slot then return end
-			local ok2, eq = pcall(GetInventoryItemID, "player", slot)
-			if ok2 and safeNum(eq) == itemID then worn = worn + 1 end
-		end
-		for slot = 1, 19 do at(slot) end
-		local bagSlots = safeNum(NUM_TOTAL_EQUIPPED_BAG_SLOTS) or safeNum(NUM_BAG_SLOTS) or 0
-		if C_Container and C_Container.ContainerIDToInventoryID then
-			for bag = 1, bagSlots do
-				local ok3, inv = pcall(C_Container.ContainerIDToInventoryID, bag)
-				if ok3 then at(safeNum(inv)) end
-			end
-		end
+	for slot = 1, 19 do at(slot) end
+	for bag = 1, number(NUM_TOTAL_EQUIPPED_BAG_SLOTS) or number(NUM_BAG_SLOTS) or 0 do
+		at(readNumber(C_Container and C_Container.ContainerIDToInventoryID, bag))
 	end
-	local ok4, rawBank = pcall(count, itemID, true)
-	local withBank = ok4 and safeNum(rawBank) or nil
-	return {
-		worn = worn,
-		bags = math.max(0, held - worn),
-		bank = withBank and math.max(0, withBank - held) or nil,
-	}
+	return worn
+end
+
+local function held(id, worn, total)
+	local carried = readNumber(C_Item and C_Item.GetItemCount, id, false)
+	if carried then
+		local equipped = worn[id] or 0
+		return { worn = equipped, bags = math.max(0, carried - equipped), bank = total and math.max(0, total - carried) }
+	end
+end
+
+function LV.Held(id)
+	if id then return held(id, equipment(), readNumber(C_Item and C_Item.GetItemCount, id, true)) end
+end
+
+function LV.HeldItems(ids)
+	local worn, out = equipment(), {}
+	for _, id in ipairs(ids) do
+		local total = readNumber(C_Item and C_Item.GetItemCount, id, true)
+		if total ~= 0 then out[id] = held(id, worn, total) end
+	end
+	return out
 end
 
 function LV.Read(spec)
@@ -164,7 +168,7 @@ function LV.Read(spec)
 	if kind == "bag_count" or kind == "bank_count" then
 		local itemID = tonumber(id)
 		local held = LV.Held(itemID)
-		local have = held and (kind == "bank_count" and held.bank or held.bags)
+		local have = held and held[kind == "bank_count" and "bank" or "bags"]
 		if have == nil then
 			return { label = itemLabel(itemID, label), value = "…", tone = "dim", icon = itemIcon(itemID) }
 		end

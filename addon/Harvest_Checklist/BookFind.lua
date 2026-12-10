@@ -779,11 +779,6 @@ C.OnRecord(function(rec, time, character)
 	end
 	local key = side .. ":" .. id
 	changed[key] = true
-	if rec.kind == "loot" and type(rec.rows) == "table" then
-		for _, r in ipairs(rec.rows) do
-			if type(r) == "table" and r.item then FX.itemRevision[r.item] = (FX.itemRevision[r.item] or 0) + 1 end
-		end
-	end
 	local e = side == "npc" and book.npcs[id] or side == "object" and book.objects[id] or nil -- a quest's: its page alone
 	if e then
 		FX.mark(e, true)
@@ -1317,7 +1312,6 @@ function FX.localItemWork()
 	return false
 end
 function FX.file(e, fromRecord)
-	FX.sourceRevision = (FX.sourceRevision or 0) + 1
 	add(FX.filed, e)
 	for m in pairs(e.maps) do fileUnder(FX.byMap, m, e) end
 	FX.fileItems(e, fromRecord)

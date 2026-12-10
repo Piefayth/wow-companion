@@ -19,8 +19,12 @@ D.HOME_CUT = HOME_CUT
 local SOURCES = { { "skin", "Skinning" }, { "herb", "Herbalism" }, { "mine", "Mining" } }
 local cache = {}
 
--- the record changed (Loot.lua, at each of Harvest's records)
-function D.Changed() wipe(cache) end
+-- The same tally backs the cached loot pages and the Compendium's source rows.
+D.revision = 0
+function D.Changed()
+	wipe(cache)
+	D.revision = D.revision + 1
+end
 
 local function cached(key, make)
 	local v = cache[key]

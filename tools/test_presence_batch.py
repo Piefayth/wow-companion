@@ -208,7 +208,7 @@ def main():
     """)
     # Fresh Compendium instance: item ways & provenance use packed per-item facts immediately while
     # journal/global claims are unfinished, settle right after local item indexing without waiting on
-    # global claimsDone, and expose itemHeld / bankAge through the shared compendium capability.
+    # global claimsDone, and use the same carried counts and recorded bank date as the panel.
     w_early, _ = window.setup(71309, plant=True, claims=True)
     for rel in (("WowCompanion", "Pages.lua"), ("WowCompanion", "LiveValue.lua"), ("Harvest_Checklist", "Provide.lua")):
         w_early.execute((pack.parent / rel[0] / rel[1]).read_text(encoding="utf-8-sig"))
@@ -256,10 +256,9 @@ def main():
         for _=1,30 do local w=m.itemWays(424242); if w and not w.localPending then break end tick(1) end
         local empty2 = WC.Pages.Resolve("item:424242", { owner = owner })
         assert(empty2 and not empty2.waiting, "item with no sources reaches definitive state without claimsDone")
-        -- Unrelated global sourceRevision / BookSolves churn must not re-queue itemWays for an item with no pending places
+        -- Unrelated global place solves must not re-queue itemWays for an item with no pending places
         local runs, origBuild = 0, m.itemWaySections
         m.itemWaySections = function(...) runs = runs + 1 return origBuild(...) end
-        fx.sourceRevision = (fx.sourceRevision or 0) + 50
         c.BookSolves = (c.BookSolves or 0) + 50
         m.itemWays(424242); tick(2)
         assert(runs == 0, "unrelated global churn must not rebuild itemWays: " .. runs)
@@ -271,17 +270,17 @@ def main():
         tick(10)
         assert(not c.BookFinding() and not c.BookUI.waiting, "Compendium tab item page settles without claimsDone")
         fx.claimWork = origClaim
-        -- Shared compendium capability exposes R.ItemHeld and MK.bankAge to WC.LiveValue
+        -- The panel and Compendium use the same counts. Harvest supplies the recorded bank date.
         WC.Has = function(cap, method) return PROVIDED[cap] and PROVIDED[cap][method] ~= nil end
         WC.Use = function(cap) return PROVIDED[cap] or {} end
         C_Item.IsItemDataCachedByID = C_Item.IsItemDataCachedByID or function() return false end
-        assert(WC.Has("compendium", "itemHeld") and WC.Has("compendium", "bankAge"))
+        assert(WC.Has("compendium", "bankAge"))
         local b = c.BookFacts()
         b.banked = { [HarvestCharacterDB.id] = NOW - 7200 }
         local held = WC.LiveValue.Read({ kind = "bag_count", id = 101, label = "Bags" })
         local bank = WC.LiveValue.Read({ kind = "bank_count", id = 101, label = "Bank" })
-        assert(held.value == "11", "bag_count uses R.ItemHeld split: " .. tostring(held.value))
-        assert(bank.value == "3 · 2 h ago", "bank_count uses R.ItemHeld + MK.bankAge: " .. tostring(bank.value))
+        assert(held.value == "11", "bag_count uses the shared inventory reader split: " .. tostring(held.value))
+        assert(bank.value == "3 · 2 h ago", "bank_count uses the shared inventory reader + MK.bankAge: " .. tostring(bank.value))
         local wornOnly = WC.LiveValue.Read({ kind = "bag_count", id = 104, label = "Equipped bag" })
         assert(wornOnly.value == "0", "bag_count excludes equipped bag slot 104: " .. tostring(wornOnly.value))
     """)
