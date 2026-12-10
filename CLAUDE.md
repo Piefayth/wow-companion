@@ -200,7 +200,10 @@ Some headers still lack facts CLAUDE.md held: `docs/parked-headers.md` keeps the
   game's own screen for that data is one, built as Blizzard's is. **One cursor**: the lit row
   is the only cursor and cross only ever presses it. A new shape is a new part in Style.lua
   first, agreed, never an improvisation inside a tab. Words on a tool page come in three sizes
-  (`Style.FONT`: title, row, caption), nothing smaller.
+  (`Style.FONT`: title, row, caption), nothing smaller. **How a page of ours is built** (the
+  window, every Style part and when, the keys, the mouse, words, colour, presses, what outside
+  builders got wrong) is `docs/ui-style.md`, for anyone building UI; `python -I tools/preview.py
+  <tab>` shows a worktree's work in the running game and puts it back.
 - **Input mode is WoW's own** (`WC.Mouse()`: `C_InputInterfaceStyle`, read, never set). Off,
   our windows are clicked, one rule on every tab (the player, 2026-12-08; a tool page's is
   `ToolMouse.lua`, the Compendium's `BookTab.lua`): a row is a thing, a door (its chevron) or a
