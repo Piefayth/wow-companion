@@ -414,13 +414,12 @@ end
 
 -- Zones: a row a zone a thing was seen in (a continent only for a thing seen on nothing narrower),
 -- under its continent's heading, the player's zone first; what the journal holds with no map on
--- record last, under "Not recorded". The counts are FX's, kept as records come: made up to the
--- moment once they have caught up after a reload (FX.zoneCounts), as far as made while they catch up
--- (the page saying so)
+-- record last, under "Not recorded". The counts are FX's, kept as records come (FX.zoneCounts); none
+-- shown until they have caught up after a reload (the page's status says what it waits on)
 local function zonesList(ent)
+	if not (M.known() and FX.zonesCaught) then return {}, true end
 	local pmap = player()
-	local waiting = not (M.known() and FX.zonesCaught)
-	local counts = waiting and FX.zones or FX.zoneCounts()
+	local counts = FX.zoneCounts()
 	local none = counts.none
 	local items = {}
 	for map, n in pairs(counts.n) do
@@ -436,7 +435,7 @@ local function zonesList(ent)
 		if a.here ~= b.here then return a.here == true end
 		if a.cid ~= b.cid then return a.cid > b.cid end
 		return byName(a, b)
-	end, function(it) return it.here and "here" or it.continent end, not waiting)
+	end, function(it) return it.here and "here" or it.continent end, true)
 	local groups, seen = { { key = "here", name = "You are here" } }, {}
 	for _, it in ipairs(items) do
 		local g = o.group[it.key]
@@ -445,7 +444,7 @@ local function zonesList(ent)
 			groups[#groups + 1] = { key = g, name = g }
 		end
 	end
-	return M.grouped(items, o, groups), waiting
+	return M.grouped(items, o, groups), false
 end
 
 -- e's row in need p's list, nil when it neither answers nor is unchecked: an unchecked one's row

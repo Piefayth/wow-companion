@@ -25,7 +25,7 @@ C.BookM.of=function() return {items=items} end
 local ent=n:Top()
 ent.row,ent.cursor,u.restoreScroll=1,nil,0
 C.BookRedraw()
-assert(u.sel==0 and u.vscroll==0 and #u.stops==2,"opening page skipped leading material")
+assert(u.sel==0 and u.vscroll==0,"opening page skipped leading material")
 local seen={}
 local function state()
     if u.sel~=0 then
@@ -37,9 +37,12 @@ local function state()
         p.pad.cross(); assert(pressed==before and not p.pad.crossButton(),"an invisible action could fire")
     end
 end
+-- the list's foot: its end once laid to it (a list is laid as far as it is shown, UI.layTo)
+local function foot() return u.rowsLaid.done and u.most() or -1 end
+local function top() return 0 end
 local function walk(dir,goal)
     for i=1,200 do
-        if u.vscroll==goal then return end
+        if u.vscroll==goal() then return end
         local at,sel=u.vscroll,u.sel
         p.pad.move(0,dir); state()
         assert(u.vscroll~=at or u.sel~=sel,"d-pad stuck")
@@ -50,14 +53,14 @@ local function walk(dir,goal)
     end
     error("never reached the edge")
 end
-walk(1,u.most()); assert(u.sel==0 and seen.first and seen.second)
-seen={}; walk(-1,0); assert(u.sel==0 and seen.first and seen.second)
+walk(1,foot); assert(u.sel==0 and seen.first and seen.second and #u.stops==2)
+seen={}; walk(-1,top); assert(u.sel==0 and seen.first and seen.second)
 u.choose(1); local before=pressed
 u.setScroll(u.most()); assert(not u.padStop())
 p.pad.cross(); assert(pressed==before and not p.pad.crossButton(),"refresh/scroll could activate a clipped action")
 ent.row,ent.cursor,u.restoreScroll=0,nil,0
 items={}; facts(20); C.BookRedraw()
 assert(#u.stops==0)
-walk(1,u.most()); walk(-1,0)
+walk(1,foot); walk(-1,top)
 """)
     print("Pad: leading, intervening, trailing and all-passive text readable both ways; no offscreen activation; redraw retains position.")

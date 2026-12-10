@@ -1272,7 +1272,6 @@ end
 -- it does: a map whose kind the game had not sent (FX.wide nil), a creature whose mark turns on its
 -- title once the game has since said every tooltip may have changed (C.NpcRevision).
 local zc = { n = {}, marks = {}, none = 0, of = {}, due = {}, di = 0, unsure = {} }
-FX.zones = zc
 function FX.recount(e)
 	add(zc.due, e)
 end
@@ -1363,8 +1362,11 @@ FX.zonesCaught = false
 L.reader({ words = "Counting the zones",
 	pending = function(ent) return ent.place.set == "zones" and C.Ready() and FX.claimsDone and not FX.zonesCaught end,
 	progress = function() return zc.di, #zc.due end,
-	-- (Zones shown is drawn again when a count changed, its rows kept in their order)
-	work = function() return FX.countWork() and nav:Top().place.set == "zones" end })
+	-- counted here only while Zones is shown (drawn again when a count changed, its rows kept in their
+	-- order): the shown page's other work comes first (a creature's shape drew 5 frames later after a
+	-- reload while the book was counted behind it, tools/test_map_look.py); else in the background
+	-- while the page is hidden (C.BookWork), or as Zones asks (FX.zoneCounts)
+	work = function() return nav:Top().place.set == "zones" and FX.countWork() end })
 -- entry e to be indexed again, in the background (and its answers to the needs asked again)
 function FX.mark(e)
 	FX.file(e)
