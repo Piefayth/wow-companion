@@ -739,6 +739,33 @@ local function buildTabs(frame, messages)
 	local pageShade = pageLip:CreateTexture(nil, "OVERLAY")
 	pageShade:SetTexture([[Interface\Common\ShadowOverlay-Top]])
 	pageShade:SetAllPoints()
+	-- The page frame's look, a trial the player picks from (WC.Style.FRAME_LOOKS, docs/looks.md
+	-- 2026-12-09), on Settings' row below: 1 the well as built (its carved wall, its stone, the top
+	-- shadow); 2 no well, the window's body (the legend strip's slate) running from the band round the
+	-- content, every page's grounds gone (Style.SetFrameLook); 3 the same band round one flat stone in
+	-- a container's hairline, no wall and no shadow, the pages' wells flat.
+	local wall = { pageWell.Bg }
+	for _, piece in pairs(pageWell.NineSlice or {}) do
+		if type(piece) == "table" and piece.GetObjectType and piece:GetObjectType() == "Texture" then wall[#wall + 1] = piece end
+	end
+	local stoneLine = WC.Style.Hairframe(pageWell, stone, { WC.Style.BRONZE[1], WC.Style.BRONZE[2], WC.Style.BRONZE[3], WC.Style.CONTAINER_LINE }, true)
+	local function frameLook(n)
+		WC.Style.SetFrameLook(n)
+		n = WC.Style.FrameLook()
+		WowCompanionAgentDB.frameLook = n
+		for _, t in ipairs(wall) do t:SetShown(n == 1) end
+		stone:SetShown(n ~= 2)
+		pageShade:SetShown(n == 1)
+		stoneLine:SetShown(n == 3)
+	end
+	frameLook(WowCompanionAgentDB.frameLook or 1)
+	WC.SettingsPage.Add({ kind = "dropdown", section = "Companion window", order = 20, label = "Page frame",
+		text = "A trial: how each page sits in the window.",
+		options = function() return WC.Style.FRAME_LOOKS end,
+		get = function() return WC.Style.FRAME_LOOKS[WC.Style.FrameLook()] end,
+		set = function(name)
+			for i, n in ipairs(WC.Style.FRAME_LOOKS) do if n == name then frameLook(i) end end
+		end })
 
 	-- The tabs: the idle ones slate plaques behind the window's top rim, apart
 	-- from the chat (its stone is shaded to sit back and scrolls, so no tab

@@ -2355,6 +2355,23 @@ do
 		end
 		return heads, bad
 	end
+	-- one row layout whatever the words' length (the player's photo, 2026-12-09: a name wrapped beside
+	-- "uses Large Glowing Shard" in one run, the words under the name in the next): every recipe row of
+	-- every run in one table, its columns beside the name, its words under it in the name's room
+	local function oneLayout(why)
+		local W, g, room = UI.content:GetWidth(), nil, nil
+		for _, it in ipairs(UI.items) do
+			if it.key and it.key:find("^recipe:") then
+				local lay = UI.colRows(it, W)
+				g, room = g or it.colG, room or lay.nameRoom
+				if it.colG ~= g or lay.numsBelow or lay.nameRoom ~= room or (it.under and lay.under ~= it.under) then
+					problem("%s: %s lays out apart from the rows above it (mode %s, name's room %s of %s)", why, it.name,
+						tostring(it.colG and it.colG.mode), tostring(lay.nameRoom), tostring(room))
+				end
+			end
+		end
+	end
+	oneLayout("Made or taught")
 	local first, second = UI.items[1], UI.items[2]
 	if not (first and first.box and first.key == "recipes:find" and first.name == "Search " .. lwName) then problem("the catalog's first row is no search box: %s", tostring(first and first.name)) end
 	if not (second and second.heading and second.cols and second.cols[1] == "Skill") then problem("the catalog's first run titles no Skill column") end
@@ -2366,6 +2383,7 @@ do
 	frames(1)
 	heads, bad = runs()
 	if heads[#heads] ~= "Season of Discovery" or bad then problem("All recipes' runs: %s (out of order: %s)", table.concat(heads, ","), tostring(bad)) end
+	oneLayout("All recipes")
 	local turtle
 	for _, it in ipairs(UI.items) do if it.key == "recipe:10511" then turtle = it end end
 	if not (turtle and turtle.cols[1] == "185" and turtle.name == "Turtle Scale Breastplate") then problem("Turtle Scale Breastplate's row: %s", tostring(turtle and turtle.cols[1])) end
@@ -2379,7 +2397,10 @@ do
 		frames(1)
 		local wicked
 		for _, it in ipairs(UI.items) do if it.key == "recipe:19049" then wicked = it end end
-		if not (wicked and wicked.cols[1] == "uses " .. mname) then problem("searching %q: Wicked Leather Gauntlets says %s", mname, tostring(wicked and wicked.cols[1])) end
+		if not (wicked and wicked.under == "uses " .. mname and wicked.cols[1] == M.skillWords(19049)) then
+			problem("searching %q: Wicked Leather Gauntlets says %s under %s", mname, tostring(wicked and wicked.under), tostring(wicked and wicked.cols[1]))
+		end
+		oneLayout("searching " .. mname)
 		if not (UI.model.clear and UI.items[1].asked and UI.items[1].name == mname) then problem("the catalog's words asked: no clear for circle") end
 	end
 	-- words only All recipes answers, under Made or taught: one row that switches the chip
@@ -2414,18 +2435,59 @@ do
 	C.Ready = ready
 	local said = {}
 	for _, r in ipairs(mk.rows) do said[#said + 1] = r.note or r.right end
-	if peek.total ~= "Checking prices…" or table.concat(said, "|"):find("not known", 1, true) or not mk.rows[#mk.rows].note:find("checking prices", 1, true) then
-		problem("prices still arriving read as unknown: %s / %s", tostring(peek.total), table.concat(said, "|"))
+	local arriving = peek.total and peek.total.checking
+	for _, m in ipairs(peek.materials) do arriving = arriving and (m.cost or m.checking) end
+	if not arriving or table.concat(said, "|"):find("not known", 1, true) or not mk.rows[#mk.rows].note:find("checking prices", 1, true) then
+		problem("prices still arriving read as unknown: %s / %s", tostring(peek.total and peek.total.checking), table.concat(said, "|"))
 	end
-	-- at the narrowest preview: the head, Makes, Learn and Needs all there, the cue at the foot
+	-- The preview in columns (the player, 2026-12-09: "loose label-over-value lines"): every word on one
+	-- of four left edges (the head's words, the labels, the values, the materials' names), every sum on
+	-- one right edge, each material one line in rows of one pitch, whatever its words' length; at the
+	-- narrowest the head, Makes, Learn and the materials all there, and no words sending to Open (the
+	-- legend's). A hand-made preview with words too long for any column first, then the recipe's own.
 	local pw, ph = UI.preview:GetWidth(), UI.preview:GetHeight()
-	UI.preview:SetSize(198, 320)
-	UI.drawPeek(M.recipePeek(19049), -4)
-	local texts = {}
-	for _, f in ipairs(UI.peekLines) do if f.shown ~= false and f:IsShown() then texts[#texts + 1] = f:GetText() end end
-	local all = table.concat(texts, "|")
-	for _, want in ipairs({ "Wicked Leather Gauntlets", "Makes", "Learn", "Needs", UI.PEEK_CUE }) do
-		if not all:find(want, 1, true) then problem("the preview at 190 cut %q: %s", want, all) end
+	local long = "Thoroughly Overlong Elementium Reinforced Sharpening Compound of the Ages"
+	local made = { icon = 1, name = "Dense Sharpening Stone", sub = "Weapon Stones · skill 225",
+		facts = { { label = "Makes", text = "Weapon stone, twenty to a stack, bound to whoever picks it up first" }, { text = "Other · level 35", quiet = true },
+			{ label = "Learn", text = "Brikk Keencraft, Stranglethorn Vale", cost = WC.Style.Money(9000) }, { text = "and 2 more trainers", quiet = true } },
+		materials = { { icon = 1, name = long, count = 12, cost = 4800 }, { icon = 1, name = "Dense Stone", count = 1, cost = 780 },
+			{ icon = 1, name = "Coal", count = 2, checking = true } },
+		total = { copper = 5580, least = true } }
+	local function laid(peek, why)
+		UI.drawPeek(peek, -4)
+		local lefts, rights, texts, at = {}, {}, {}, {}
+		for _, f in ipairs(UI.peekLines) do
+			if f.shown ~= false and f:IsShown() then
+				texts[#texts + 1] = f:GetText()
+				at[f:GetText()] = at[f:GetText()] or {}
+				table.insert(at[f:GetText()], f)
+				local p = f.pts or {}
+				if p.TOPRIGHT then rights[p.TOPRIGHT[1]] = true elseif p.TOPLEFT then lefts[p.TOPLEFT[1]] = true end
+			end
+		end
+		local function count(t) local n = 0 for _ in pairs(t) do n = n + 1 end return n end
+		if count(lefts) > 4 or count(rights) > 2 then problem("%s: words on %d left edges and %d right ones (the counts' and the sums')", why, count(lefts), count(rights)) end
+		local pitch, last
+		for _, m in ipairs(peek.materials) do
+			local f = at[m.name] and table.remove(at[m.name], 1)
+			if f then
+				if not (f.nowrap and f.maxLines == 1) then problem("%s: the material %q may wrap", why, m.name) end
+				local y = f.pts.TOPLEFT[2]
+				if last and pitch and math.abs((last - y) - pitch) > 0.01 then problem("%s: the materials' rows are not one pitch (%s at %s, %s under the last)", why, m.name, tostring(y), tostring(pitch)) end
+				if last then pitch = last - y end
+				last = y
+			end
+		end
+		return table.concat(texts, "|")
+	end
+	for _, size in ipairs({ { 198, 320 }, { pw, ph } }) do
+		UI.preview:SetSize(size[1], size[2])
+		laid(made, ("a long preview at %d"):format(size[1]))
+		local all = laid(M.recipePeek(19049), ("Wicked Leather Gauntlets at %d"):format(size[1]))
+		for _, want in ipairs({ "Wicked Leather Gauntlets", "Makes", "Learn", "MATERIALS", M.recipePeek(19049).materials[1].name }) do
+			if not all:find(want, 1, true) then problem("the preview at %d cut %q: %s", size[1], want, all) end
+		end
+		if all:find("Open", 1, true) then problem("the preview sends to Open in words: %s", all) end
 	end
 	UI.preview:SetSize(pw, ph)
 	while C.BookNav:Depth() > 1 do UI.pop() end

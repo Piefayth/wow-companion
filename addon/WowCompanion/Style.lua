@@ -426,9 +426,30 @@ Style.BLEED_Y = Style.PAGE_Y - Style.FLOOR
 -- darker still (DEEPER), as Settings' section names are.
 Style.SEAM, Style.DEEPER = 3, 0.6
 local SHADE = 12
+-- The page frame's looks, a trial (docs/looks.md, 2026-12-09; the player: "remove a level of
+-- nesting"): 1 as built, the page's grounds (its rock and wells) and their relief (shadows, rims,
+-- casts) shown; 2 neither, the content on the window's own body; 3 the grounds flat, no relief. The
+-- window (Window.lua) frames its page well by the same number. Every page's grounds register here as
+-- they are made and are shown by the look at once (alpha: a page shows and hides its wells itself).
+Style.FRAME_LOOKS = { "As now", "Band", "Band and stone" }
+local frameLook, laid = 1, {} -- laid: { texture, its alpha when shown, whether it is relief }
+local function lookAlpha(g)
+	g[1]:SetAlpha((frameLook == 1 or (frameLook == 3 and not g[3])) and g[2] or 0)
+	return g[1]
+end
+local function ground(tex, alpha, isRelief)
+	laid[#laid + 1] = { tex, alpha or 1, isRelief or false }
+	return lookAlpha(laid[#laid])
+end
+local function relief(tex, alpha) return ground(tex, alpha, true) end
+function Style.FrameLook() return frameLook end
+function Style.SetFrameLook(n)
+	frameLook = Style.FRAME_LOOKS[n] and n or 1
+	for _, g in ipairs(laid) do lookAlpha(g) end
+end
 -- the rock under a page's wells, out to its well's floor
 function Style.PageRock(page)
-	local rock = page:CreateTexture(nil, "BACKGROUND", nil, -2)
+	local rock = ground(page:CreateTexture(nil, "BACKGROUND", nil, -2))
 	rock:SetTexture([[Interface\FrameGeneral\UI-Background-Rock]], "REPEAT", "REPEAT")
 	rock:SetHorizTile(true)
 	rock:SetVertTile(true)
@@ -474,15 +495,15 @@ local function paintCast(c)
 end
 -- a raised well's shadow along side of the lower well's stone, drawn in over
 function Style.CastOn(over, stone, side)
-	paintCast({ stone = stone, side = side, tex = { over:CreateTexture(nil, "BACKGROUND"), over:CreateTexture(nil, "BACKGROUND") } })
+	paintCast({ stone = stone, side = side, tex = { relief(over:CreateTexture(nil, "BACKGROUND")), relief(over:CreateTexture(nil, "BACKGROUND")) } })
 end
 function Style.Well(page, which, shade, raised, sunk)
-	local t = page:CreateTexture(nil, "BACKGROUND", nil, -1)
+	local t = ground(page:CreateTexture(nil, "BACKGROUND", nil, -1))
 	Style.Stone(t, which, shade)
 	if raised then
 		t:SetVertexColor(RAISED.shade, RAISED.shade, RAISED.shade)
 		for i, edge in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "TOPLEFT", "BOTTOMLEFT" } }) do
-			local line = page:CreateTexture(nil, "BACKGROUND", nil, 2)
+			local line = relief(page:CreateTexture(nil, "BACKGROUND", nil, 2))
 			line:SetBlendMode("ADD")
 			line:SetPoint(edge[1], t)
 			line:SetPoint(edge[2], t)
@@ -495,7 +516,7 @@ function Style.Well(page, which, shade, raised, sunk)
 	for _, side in ipairs(sunk or { "Top", "Left" }) do
 		local s = page:CreateTexture(nil, "BACKGROUND", nil, 2)
 		s:SetTexture([[Interface\Common\ShadowOverlay-]] .. side)
-		s:SetAlpha(0.7)
+		relief(s, 0.7)
 		s:SetPoint("TOPLEFT", t)
 		s:SetPoint(side == "Top" and "TOPRIGHT" or "BOTTOMLEFT", t)
 		if side == "Top" then s:SetHeight(SHADE) else s:SetWidth(SHADE) end

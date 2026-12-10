@@ -208,21 +208,21 @@ def main():
         assert(notes(sec(s,"Learn it"))=="Who teaches it: not known.|No trainer has been seen offering it, and the game lists no pattern for it.", notes(sec(s,"Learn it")))
         assert(m.learnShort(s)=="teacher not known" and m.recipeRow(s).right=="teacher not known", m.learnShort(s))
         -- the catalog's three mocks (player/research/profession-catalog-design-2026-12-08.md, 3): each
-        -- in its run at its skill; the preview's head, then Makes, Learn, Needs and the total
+        -- in its run at its skill; the preview's head, its facts Makes then Learn, its materials
         for spell,want in pairs({[19058]={"Armor Kits",225},[19049]={"Leather Gauntlets",235},[10511]={"Mail Chestguards",185}}) do
             local p=m.recipePeek(spell)
             assert(p.sub==("%s · skill %d"):format(want[1],want[2]), p.sub)
-            local caps={} for _,x in ipairs(p.parts) do caps[#caps+1]=x.caption end
-            assert(table.concat(caps,",")=="Makes,Learn,Needs", spell..": "..table.concat(caps,","))
-            assert(p.total and p.total:find("^Materials") or p.total=="Checking prices…", tostring(p.total))
+            local labels={} for _,x in ipairs(p.facts) do if x.label then labels[#labels+1]=x.label end end
+            assert(table.concat(labels,",")=="Makes,Learn", spell..": "..table.concat(labels,","))
+            assert(#p.materials>0 and p.materials[1].name and p.materials[1].count, spell..": no materials")
             assert(m.recipeRow(spell).icon and m.skillWords(spell)==tostring(want[2]))
         end
-        local needs=m.recipePeek(19049).parts[3].lines
-        assert(needs[1]:find("^8 ") and #needs==3, table.concat(needs,"|"))
+        local needs=m.recipePeek(19049).materials
+        assert(needs[1].count==8 and #needs==3, tostring(needs[1].count).." of "..#needs)
         -- Season of Discovery's copy: its own run, no skill recorded, nobody seen with it
         local sod=m.recipePeek(439116)
         assert(sod.sub=="Season of Discovery · skill ?" and sod.presence=="Nobody has been seen making or teaching it.", sod.sub)
-        assert(sod.parts[1].caption=="Makes", sod.parts[1].caption)
+        assert(sod.facts[1].label=="Makes", tostring(sod.facts[1].label))
         local latest=WC.Market.Latest
         local listed={[4304]="10,5930,1",[8368]="2,2000,1",[8146]="8,4000,1",[8343]="4,7200,1",[8172]="2,2284,1",[8345]="43,1488211,4"}
         WC.Market.Latest=function(h) return {taken=(NOW or 0)-60,items=listed} end
