@@ -397,6 +397,39 @@ def focus_lua():
         "do", parts[0].group(0), parts[1].group(0), "end", ""])
 
 
+ROWS = r"""
+-- ROWS_ONE(entries, where, lit) -> what is wrong with a list as drawn, or nil: every row a table of its
+-- own and its own identity (Style.Ident: the same thing in two places of a list is two rows), and with
+-- the controller no more than one of them lit (lit: how many rows are), the one cursor
+function ROWS_ONE(entries, where, lit)
+	if #entries > 0 then WC.Style.Ident(entries, #entries) end
+	local tables, idents = {}, {}
+	for i, e in ipairs(entries) do
+		if tables[e] then return ("%s: rows %d and %d are one table"):format(where, tables[e], i) end
+		tables[e] = i
+		if e.key ~= nil and e.ident == nil then return ("%s: row %d (%s) has no identity"):format(where, i, tostring(e.key)) end
+		if e.ident ~= nil then
+			if idents[e.ident] then return ("%s: rows %d and %d are both %s"):format(where, idents[e.ident], i, tostring(e.ident)) end
+			idents[e.ident] = i
+		end
+	end
+	if lit and lit > 1 and not WC.Mouse() then return ("%s: %d rows lit"):format(where, lit) end
+end
+-- ROWS_LIST(list, where) -> the same of a Style.List as it stands: its entries and its painted rows
+function ROWS_LIST(list, where)
+	local lit = 0
+	for _, row in pairs(list.painted) do if row:IsShown() and row.chosen then lit = lit + 1 end end
+	return ROWS_ONE(list.entries or {}, where, lit)
+end
+"""
+
+
+def rows(lua):
+    """ROWS_ONE and ROWS_LIST (above) into a test's runtime, after Style.lua: the check every drawn list
+    is held to, its rows each their own identity and one of them lit."""
+    lua.execute(ROWS)
+
+
 def errands_offers(lua):
     """Errands' state and offers (Errands.lua's block between its markers: E.Wanted through
     E.State, with E.Select's reads) loaded as one chunk so sibling functions share the real

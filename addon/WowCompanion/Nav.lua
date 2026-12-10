@@ -5,7 +5,7 @@
 -- tested by tools/test_nav.py. The bottom is Home; cross pushes the place a row names, circle pops
 -- one; nothing else changes depth. The stack is the one truth the page draws from: the trail at the
 -- top is its run's names (below), the back prompt names the entry under the top, and each entry keeps its
--- own focus memory (its filter, the thing its cursor was on by identity, the row it was at, its
+-- own focus memory (its filter, the row its cursor was on by its identity, the row it was at, its
 -- scroll), so a pop puts the page back exactly as it was left.
 --
 -- N.New(home) -> nav, home a place { id, ... } (a place is the caller's table; id says which place
@@ -15,8 +15,8 @@
 -- holds a place twice, so it is never longer than the places visited), else a new entry starting at
 -- its top. nav:Pop() -> the new top (nil at Home: nothing popped). nav:PopTo(i) -> the new top.
 -- nav:Reset() back to Home alone, Home's memory kept.
--- An entry: { place, filter, cursor (the key of the thing the cursor is on), row (its row then),
--- scroll }: the page writes them as the player moves; the model only keeps them.
+-- An entry: { place, filter, cursor (the identity of the row the cursor is on, Style.Ident), row (its
+-- row then), scroll }: the page writes them as the player moves; the model only keeps them.
 -- Going in or across (player/research/compendium-breadcrumb-audit-2026-12-08.md, option B, the
 -- player's pick of 2026-12-08): the stack stays history (circle pops one), but the trail is the run,
 -- not the whole stack. nav:Push(place, how): how nil goes in (the trail grows); how = { across =

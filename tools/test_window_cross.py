@@ -128,6 +128,11 @@ for i = 1, #u.stops do
 	CROSS_TICK()
 	local it = u.items[u.stops[u.padStop()] or 0]
 	local here = "Compendium > npc:4 > " .. tostring(it and (it.name or it.key))
+	-- the list as drawn: its rows each their own identity, one of them lit (luagame.rows)
+	local lit = 0
+	for _, b in pairs(u.painted) do if b.isLit then lit = lit + 1 end end
+	local bad = ROWS_ONE(u.items, here, lit)
+	if bad then misses[#misses + 1] = bad end
 	local want = it and it.secure and "WCBookPress" or "WCWindowCross"
 	if BOUND.PAD1 ~= want then misses[#misses + 1] = here .. ": cross bound to " .. tostring(BOUND.PAD1) .. ", wanted " .. want end
 	local says

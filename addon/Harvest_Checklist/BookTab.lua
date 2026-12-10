@@ -17,7 +17,7 @@
 -- place's own path, Home > Zones > Durotar, and the back arrow then naming where it goes, "< Grull";
 -- player/research/compendium-breadcrumb-audit-2026-12-08.md, option B)
 -- (the middle folded into "n more" when it does not fit), the foot names where circle goes ("Nearby",
--- never "Back"), and each entry keeps its filter, the thing its cursor was on (by identity, never a
+-- never "Back"), and each entry keeps its filter, the row its cursor was on (by its identity, never a
 -- row number) and its scroll, so a pop puts the page back as it was left.
 -- A list holds two things only: headings (small gold capitals over a line, never a stop, never
 -- pressed, always open) and rows (one thing each, its icon first, a chevron when it goes deeper);
@@ -793,7 +793,7 @@ local function makeRow(i)
 	b:SetScript("OnMouseDown",function(self,button)
 		if button=="RightButton" then
 			local r=self.item
-			self.menuPage,self.menuKey,self.menuMap,self.menuObject=nav:Top(),r and r.key,r and (r.map or r.zone),r and r.e and keyOf(r.e)
+			self.menuPage,self.menuIdent,self.menuMap,self.menuObject=nav:Top(),r and r.ident,r and (r.map or r.zone),r and r.e and keyOf(r.e)
 		end
 	end)
 	b:SetScript("OnEnter", function(self)
@@ -814,7 +814,7 @@ local function makeRow(i)
 		if not self.stop then return end
 		if button == "RightButton" then
 			local r=self.item
-			local valid=self.menuPage==nav:Top() and r and self.menuKey==r.key and self.menuMap==(r.map or r.zone) and self.menuObject==(r.e and keyOf(r.e))
+			local valid=self.menuPage==nav:Top() and r and self.menuIdent==r.ident and self.menuMap==(r.map or r.zone) and self.menuObject==(r.e and keyOf(r.e))
 			self.menuPage=nil
 			if valid then UI.rowMenu(self) end
 			return
@@ -829,7 +829,7 @@ local function makeRow(i)
 	b:SetScript("OnDoubleClick", function(self, button)
 		if button ~= "LeftButton" or not WC.Mouse() or not self.stop then return end
 		local it = self.item
-		if self.stop == UI.sel and it and it.key == nav:Top().cursor and UI.selects(it) and it.go then UI.cross(self.stop) end
+		if self.stop == UI.sel and it and it.ident == nav:Top().cursor and UI.selects(it) and it.go then UI.cross(self.stop) end
 	end)
 	UI.rowPool[i] = b
 	return b
@@ -1619,6 +1619,9 @@ local function layOn(enough)
 		end
 		L.i = L.i + 1
 		local i, it = L.i, items[L.i]
+		-- its identity in the list (Style.Ident: the same thing under two headings is two rows), what
+		-- the cursor, the menus and the verbs hold
+		S.Ident(items, i)
 		L.cols.to(i)
 		local s = { item = i }
 		if it.heading or it.note then
@@ -1743,11 +1746,15 @@ function UI.patch(keys)
 	end
 	local buttons = {}
 	for _, b in ipairs(UI.rowPool) do if b:IsShown() and b.item then buttons[b.item] = b end end
-	-- the rows shown by their own key and by their entry's (one pass: a pass a key touched was 150 ms
-	-- in one frame as Nearby showed right off a reload, tools/load_all.py, 2026-12-09)
+	-- the rows shown by their own key (every row of it: one thing may stand in two places) and by their
+	-- entry's (one pass: a pass a key touched was 150 ms in one frame as Nearby showed right off a
+	-- reload, tools/load_all.py, 2026-12-09)
 	local byKey, byEntry = {}, {}
 	for _, it in ipairs(UI.items) do
-		if it.key then byKey[it.key] = it end
+		if it.key then
+			local same = byKey[it.key] or {}
+			byKey[it.key], same[#same + 1] = same, it
+		end
 		if it.e then
 			local of = byEntry[keyOf(it.e)] or {}
 			byEntry[keyOf(it.e)], of[it.key] = of, it
@@ -1763,20 +1770,22 @@ function UI.patch(keys)
 		for k in pairs(byEntry[key] or {}) do if not (rows and rows[k]) then return false end end
 		for k in pairs(rows or {}) do if not byKey[k] then return false end end
 		for k, new in pairs(rows or {}) do
-			local it = byKey[k]
-			if (not not UI.rowAction(it)) ~= (not not UI.rowAction(new)) then return false end
-			local wasH, wasTwo = UI.rowSize(it, UI.content:GetWidth())
-			for f in pairs(it) do if f ~= "key" then it[f] = nil end end
-			for f, v in pairs(new) do it[f] = v end
-			-- words that need another height or shape lay the list again
-			local h, two = UI.rowSize(it, UI.content:GetWidth())
-			if h ~= wasH or two ~= wasTwo then relay = true end
-			local b = buttons[it]
-			if b then
-				UI.paintRow(b, it)
-				if b == UI.tipRow then UI.rowTip(b) end
+			for _, it in ipairs(byKey[k]) do
+				if (not not UI.rowAction(it)) ~= (not not UI.rowAction(new)) then return false end
+				local wasH, wasTwo = UI.rowSize(it, UI.content:GetWidth())
+				-- (its key and its identity in the list stay: the words are new, the row the same)
+				for f in pairs(it) do if f ~= "key" and f ~= "ident" then it[f] = nil end end
+				for f, v in pairs(new) do it[f] = v end
+				-- words that need another height or shape lay the list again
+				local h, two = UI.rowSize(it, UI.content:GetWidth())
+				if h ~= wasH or two ~= wasTwo then relay = true end
+				local b = buttons[it]
+				if b then
+					UI.paintRow(b, it)
+					if b == UI.tipRow then UI.rowTip(b) end
+				end
+				if it == cursor then redraw = true end
 			end
-			if it == cursor then redraw = true end
 		end
 		if e then
 			local said = bs.rowSaying(e)
@@ -1895,13 +1904,13 @@ local function draw()
 		local want = math.max(1, math.min(ent.row or 1, #UI.stops))
 		if ent.cursor then
 			-- (its thing where it stood, else among the stops laid, else laid on to it)
-			local at = model.items[UI.stops[want]].key == ent.cursor and want or nil
+			local at = model.items[UI.stops[want]].ident == ent.cursor and want or nil
 			local i = 1
 			while not at do
 				if i > #UI.stops then
 					if UI.rowsLaid.done then break end
 					UI.layStop(i)
-				elseif model.items[UI.stops[i]].key == ent.cursor then at = i
+				elseif model.items[UI.stops[i]].ident == ent.cursor then at = i
 				else i = i + 1 end
 			end
 			want = at or want
@@ -1910,7 +1919,7 @@ local function draw()
 		if (ent.cursor or visibleSlot(UI.slotOf[want], UI.restoreScroll or UI.vscroll))
 			and not UI.pointerLit(model.items[UI.stops[want]]) then
 			UI.sel = want
-			ent.row, ent.cursor = want, model.items[UI.stops[want]].key
+			ent.row, ent.cursor = want, model.items[UI.stops[want]].ident
 		end
 	end
 	local pointed = UI.pointerRow()
@@ -2058,7 +2067,7 @@ function UI.choose(i)
 	if b then UI.setLit(b, true) end
 	local ent = nav:Top()
 	local it = UI.items[UI.stops[i] or 0]
-	ent.cursor, ent.row = it and it.key, i
+	ent.cursor, ent.row = it and it.ident, i
 	drawPreview()
 end
 
@@ -2269,10 +2278,10 @@ end
 function UI.padMenu()
 	local stop = UI.padStop()
 	local it = UI.items[UI.stops[stop] or 0]
-	local key = it and it.key
+	local ident = it and it.ident
 	return UI.more(it, function()
 		local current = UI.items[UI.stops[UI.padStop()] or 0]
-		return current and current.key == key and current
+		return current and current.ident == ident and current
 	end)
 end
 function UI.showMore(owner, entries)
@@ -2414,10 +2423,10 @@ function UI.rowMenu(b)
 	local it, ent = b.item, nav:Top()
 	if not it then return end
 	if b.stop and b.stop ~= UI.sel and UI.selects(it) then UI.choose(b.stop) end
-	local key, map, id = it.key, it.map or it.zone, it.e and keyOf(it.e)
+	local ident, map, id = it.ident, it.map or it.zone, it.e and keyOf(it.e)
 	local function current()
 		local r = b.item
-		if bs.page:IsVisible() and WC.Mouse() and nav:Top() == ent and b:IsVisible() and r and r.key == key
+		if bs.page:IsVisible() and WC.Mouse() and nav:Top() == ent and b:IsVisible() and r and r.ident == ident
 			and (r.map or r.zone) == map and (r.e and keyOf(r.e)) == id then return r end
 	end
 	UI.showMore(b, UI.more(it, current))
@@ -2435,10 +2444,10 @@ function UI.layVerbs()
 	local it = WC.Mouse() and kind ~= "map" and kind ~= "chart" and stop and UI.items[UI.stops[stop] or 0]
 	local verbs = {}
 	if it then
-		local key, ent = it.key, nav:Top()
+		local ident, ent = it.ident, nav:Top()
 		local function current()
 			local r = UI.items[UI.stops[stop] or 0]
-			if bs.page:IsVisible() and WC.Mouse() and nav:Top() == ent and UI.sel == stop and r and r.key == key then return r end
+			if bs.page:IsVisible() and WC.Mouse() and nav:Top() == ent and UI.sel == stop and r and r.ident == ident then return r end
 		end
 		verbs = UI.verbsOf(it, current, it.go and stop)
 	end
@@ -2461,7 +2470,7 @@ function UI.layVerbs()
 			end)
 			UI.verbButtons[i] = b
 		end
-		b.verb, b.id = v, ("%s|%s|%s|%s"):format(tostring(nav:Top().place.id), tostring(stop), tostring(it.key), v.label)
+		b.verb, b.id = v, ("%s|%s|%s|%s"):format(tostring(nav:Top().place.id), tostring(stop), tostring(it.ident), v.label)
 		if b.id ~= b.laid then b.down, b.laid = nil, b.id end
 		b:SetLabel(v.label)
 		if x > 0 and x + b:GetWidth() > W then x, y = 0, y + VERB_H + VERB_GAP end

@@ -148,9 +148,9 @@ E.SetTracker=function(shown) trackerHidden=not shown end
 -- panel stays its; a second click keeps it selected (no click-again-to-deselect)
 local function click(key,btn) local r=row(key); point(r); r.scripts.OnMouseDown(r,btn or "LeftButton"); r.scripts.OnClick(r,btn or "LeftButton") end
 click("step:4"); lamps("step:4")
-assert(t.verbsKey=="step:4", "the panel's verbs are not the selection's")
+assert(t.verbsOf=="step:4", "the panel's verbs are not the selection's")
 point(row("step:3")); t:Draw(); lamps("step:4")
-assert(t.verbsKey=="step:4", "hover changed the selected errand's panel")
+assert(t.verbsOf=="step:4", "hover changed the selected errand's panel")
 point(t.detail); lamps("step:4")
 click("step:4"); lamps("step:4")
 click("step:3"); lamps("step:3")

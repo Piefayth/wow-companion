@@ -7,7 +7,7 @@ highlight for hover on that page and show preview on hover because those things 
 'objects'"). With the mouse, on every place of the Counter (at the house and at a mailbox), the
 mailbox's places and Errands, each door and command painted is walked:
   - the pointer on it lights it with the lamp (the controller's focus highlight), never the faint hover
-    light, and the pane shows it (its own panel: tool.hoverKey); the selection is untouched;
+    light, and the pane shows it (its own panel: tool.hovered); the selection is untouched;
   - the pointer off it, it is unlit and the pane is the selection's again;
   - one click goes in (a door: its place, walked in turn, then left) or acts (a command: its press
     runs, through the secure surface over it where its press is protected), and it is never selected
@@ -102,12 +102,12 @@ function MOUSE_WALK(tool, where, misses, settle)
 				row = list:RowOf(key)
 				if not (row and row.chosen) then bad(at, "the pointer on it does not light it") end
 				if row and row.hoverLight and row.hoverLight:IsShown() then bad(at, "the pointer on it takes the faint light") end
-				if not form and tool.hoverKey ~= key then bad(at, "the pane is not its own under the pointer") end
+				if not form and tool.hovered ~= key then bad(at, "the pane is not its own under the pointer") end
 				if tool.chosen ~= chosen then bad(at, "the pointer on it changed the selection") end
 				point(row, false)
 				row = list:RowOf(key)
 				if row and row.chosen then bad(at, "still lit with the pointer gone") end
-				if tool.hoverKey ~= nil then bad(at, "the pane still its own with the pointer gone") end
+				if tool.hovered ~= nil then bad(at, "the pane still its own with the pointer gone") end
 				acted = nil
 				if row then click(row) end
 				draw()

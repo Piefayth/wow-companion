@@ -45,9 +45,9 @@ function CHECK_ROW_INPUT(tool, pad)
 		-- with the pane its own
 		assert(tool.chosen == nil and not row.chosen, "the mouse selected a " .. it.kind .. ": " .. key)
 		HOVER_ROW(tool, row, true)
-		assert(row.chosen and tool.hoverKey == key and tool.chosen == nil, "pointer on " .. key .. " not lit and shown")
+		assert(row.chosen and tool.hovered == key and tool.chosen == nil, "pointer on " .. key .. " not lit and shown")
 		HOVER_ROW(tool, row, false)
-		assert(not row.chosen and tool.hoverKey == nil, "pointer off " .. key .. " still lit")
+		assert(not row.chosen and tool.hovered == nil, "pointer off " .. key .. " still lit")
 	end
 	if it.kind == "thing" then
 		assert(not (row.surface and row.surface:IsVisible()), "secure surface on thing: " .. key)

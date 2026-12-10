@@ -315,7 +315,8 @@ WC.Pages.Register("compendium", {
 					{ kind = "door", key = "where:1451", label = "WHERE", name = "Silithus", to = "zone:1451" },
 					{ kind = "command", key = "tgt:11735", label = "CREATURE", name = "Target and mark",
 						press = { words = "Target and mark", macro = "/targetexact Stonelash Scorpid" } },
-					{ kind = "door", key = "drop:8170", label = "DROPS", name = "Rugged Leather", right = "4%", to = "item:8170" },
+					{ kind = "door", key = "item:8170", label = "DROPS", name = "Rugged Leather", right = "4%", to = "item:8170" },
+					{ kind = "door", key = "item:8170", label = "SKINNED", name = "Rugged Leather", right = "30%", to = "item:8170" },
 				},
 			}
 		end
@@ -692,8 +693,65 @@ for _, action in ipairs(WC.Panel.RowMenu({spot=spot})) do
 	assert(action[1] ~= "Guide me" and action[1] ~= "Pin on map")
 end
 
+-- 6. One thing in two places of one list (Rugged Leather under DROPS and again under SKINNED,
+-- the player's screenshot of 2026-12-10): two rows, one lit, the cursor walks from one to the other
+-- and stays on the one it is on through a redraw and a level in and out
+C_AddOns.IsAddOnLoaded = function(name) return name == "Polestar" or name == "WowCompanion_Nav" end
+WC.Link.Run({ kind = "panel", to = "npc:11735" })
+WC.Panel.Enter()
+_, pad = WC.Panel.Page()
+local function lit()
+	local n, entry = 0, nil
+	for _, row in pairs(K.ui.list.painted) do
+		if row:IsShown() and row.chosen then n, entry = n + 1, row.entry end
+	end
+	return n, entry
+end
+pad.move(0, 1)
+pad.move(0, 1)
+local n, at = lit()
+assert(n == 1 and at.label == "DROPS", ("the drop row lit alone, got %d lit"):format(n))
+assert(WC.Panel.Chosen() == at, "the chosen row is the lit one")
+pad.move(0, 1)
+n, at = lit()
+assert(n == 1 and at.label == "SKINNED", ("the cursor moves onto the skinned row alone, got %d lit"):format(n))
+assert(WC.Panel.Chosen().label == "SKINNED", "the chosen row is the skinned one")
+WC.Panel.PlaceRoom(WINDOW)
+n, at = lit()
+assert(n == 1 and at.label == "SKINNED", "a redraw keeps the cursor on the skinned row")
+pad.cross()
+assert(K.nav:Depth() == 2 and K.built.title == "Rugged Leather")
+pad.circle()
+n, at = lit()
+assert(n == 1 and at.label == "SKINNED", "back from the item, the cursor is on the skinned row again")
+pad.move(0, -1)
+n, at = lit()
+assert(n == 1 and at.label == "DROPS", "and walks back up to the drop row")
+pad.circle()
+
+assert(#ROW_PROBLEMS == 0, "a list drawn with rows that are not one each:\n" .. table.concat(ROW_PROBLEMS, "\n", 1, math.min(5, #ROW_PROBLEMS)))
 DRAWING = false
 return "ok"
+"""
+
+# every list the panel draws, held as each is laid and viewed (luagame.rows): its rows each their own
+# identity, one of them lit
+EVERY_LIST = r"""
+ROW_PROBLEMS = {}
+local List = WC.Style.List
+WC.Style.List = function(...)
+	local list = List(...)
+	for _, name in ipairs({ "Lay", "View" }) do
+		local was = list[name]
+		list[name] = function(self, ...)
+			local out = was(self, ...)
+			local bad = ROWS_LIST(self, "the panel's " .. name)
+			if bad then ROW_PROBLEMS[#ROW_PROBLEMS + 1] = bad end
+			return out
+		end
+	end
+	return list
+end
 """
 
 
@@ -729,6 +787,9 @@ def main():
         os.path.join(AGENT, "Panel.lua"),
     ):
         lua.execute(open(path, encoding="utf-8").read())
+        if path.endswith("Style.lua"):
+            luagame.rows(lua)
+            lua.execute(EVERY_LIST)
     lua.execute(REGISTER_STUB_COMPENDIUM)
     out = lua.execute(TESTS)
     assert out == "ok", f"unexpected result: {out}"

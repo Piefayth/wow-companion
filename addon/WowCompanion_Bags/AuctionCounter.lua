@@ -400,7 +400,7 @@ function selling.panel(t, item)
 	end
 	touchSell(item.e)
 	if item.e.post or item.e.unpriced then
-		t:Form(item.key, item.e.name or itemName(item.e.id), saleFields(t, item))
+		t:Form(item.ident, item.e.name or itemName(item.e.id), saleFields(t, item))
 	end
 	sellPanel(t, item.e)
 end
