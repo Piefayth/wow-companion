@@ -1325,7 +1325,11 @@ local function straighten(W, chain, pace)
 				local left, right = pa, pb
 				if dx * (pa[2] - my) - dy * (pa[1] - mx) <= 0 then left, right = pb, pa end
 				local sf, st = W.speed(fr), W.speed(to)
-				if sf ~= st then items[#items + 1] = { "S", left, right, sf, st, 0.5, fr, to }
+				-- a shore portal begins where the search crossed it
+				local lx, ly = right[1] - left[1], right[2] - left[2]
+				local L2 = lx * lx + ly * ly
+				local t0 = L2 > 0 and max(0, min(1, ((row[o + X] - left[1]) * lx + (row[o + Y] - left[2]) * ly) / L2)) or 0.5
+				if sf ~= st then items[#items + 1] = { "S", left, right, sf, st, t0, fr, to }
 				else items[#items + 1] = { "P", left, right, sp, fr, to } end
 			end
 		elseif kind == LANDING then
@@ -1348,8 +1352,27 @@ local function straighten(W, chain, pace)
 		if idx % 16 == 0 then pace() end
 	end
 	local pts
+	-- each round's way is kept only when no slower than the best before it (a slide is priced against corners the
+	-- round before found, so a round can make the whole slower)
+	local function seconds(p)
+		local sum = 0
+		for k = 2, #p do sum = sum + sqrt((p[k].x - p[k - 1].x) ^ 2 + (p[k].y - p[k - 1].y) ^ 2) / p[k].speed end
+		return sum
+	end
+	local function shores()
+		local ts = {}
+		for i, it in ipairs(items) do if it[1] == "S" then ts[i] = it[6] end end
+		return ts
+	end
+	local best, bestSec, bestT
 	for _ = 1, ROUNDS do
 		pts = pulled(items, run, pace)
+		local sec = seconds(pts)
+		if best and sec > bestSec then
+			for i, t in pairs(bestT) do items[i][6] = t end
+			break
+		end
+		best, bestSec, bestT = pts, sec, shores()
 		local moved = false
 		local q = 1 -- the points are in the items' order: A the last before shore item i, B the first after
 		for i, it in ipairs(items) do
@@ -1377,6 +1400,10 @@ local function straighten(W, chain, pace)
 		if not moved then break end
 	end
 	pts = pulled(items, run, pace)
+	if best and seconds(pts) > bestSec then
+		for i, t in pairs(bestT) do items[i][6] = t end
+		pts = best
+	end
 	return pts, items
 end
 
