@@ -59,8 +59,8 @@
 --     point, every point of each polygon it is in costs the straight line (inside: polygons are convex) over the
 --     polygon's speed (run on ground, swim on water); a takeoff leads only to its landing, run over the flat. The
 --     estimate is the straight line at the faster speed: consistent, so the goal's first pop is the fastest way over
---     that graph (job.searched its seconds, job.expanded the points expanded, job.bound the least f open: a lower
---     bound on any walk's seconds for the planner).
+--     that graph (job.searched its seconds, job.expanded the points expanded; the least f open is no bound on the
+--     straightened way's seconds, so the planner bounds a walk by its straight line alone).
 --     The way found is straightened: cut at its fixed points (the places, each takeoff and landing, each portal
 --     between ground and water), each stretch pulled tight through its portals (the funnel), then each shore
 --     crossing slid along its portal to where the two speeds' seconds are least (golden section), and the funnel
@@ -1450,10 +1450,9 @@ local function stepWalk(W, J)
 		push(W.heap, n, g + sqrt((W.gx - x) ^ 2 + (W.gy - y) ^ 2) * W.fast, g)
 	end
 	while W.heap.n > 0 do
-		local n, f = pop(W.heap)
+		local n = pop(W.heap)
 		local row, o = slot(W, n)
 		if not row[o + SHUT] then
-			W.job.bound = f
 			row[o + SHUT] = true
 			if n == W.goal then break end
 			W.job.expanded = W.job.expanded + 1

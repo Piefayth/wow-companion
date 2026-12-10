@@ -214,7 +214,6 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 					end
 				end
 				if not w.job.Step(more) then
-					if w.job.bound then w.bound = math.max(w.bound, w.t + w.job.bound + h[w.to]) end
 					return false
 				end
 				table.remove(open, wk)
