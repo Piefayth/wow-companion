@@ -971,7 +971,7 @@ do
 	assert(vp and vp.sub == "item" and vp.itemID == 252534 and vp.link == "item:252534:1885:0:0:0:0:-18:0", "Pages.Parse must preserve variant item link")
 
 	-- Single-slot shoulder comparison preserving worn variant/enchant + localized stat labels + resistance + red unmet req
-	local shPage = WC.PanelBuild.Build({ sections = { { kind = "compare", label = "Shoulders", items = { "equip:3", "item:252536" } } } })
+	local shPage = WC.PanelBuild.Build({ sections = { { kind = "compare", label = "Shoulders", current = { "equip:3" }, items = { "item:252536" } } } })
 	assert(shPage.items[1].to == "item:252534:1885:0:0:0:0:-18:0", "compare inspect door must preserve worn variant link, got " .. tostring(shPage.items[1].to))
 	assert(shPage.items[1].name == "Prowler's Leather Shoulders of the Bear", "variant name preserved")
 	assert(#shPage.tableLines == 2, "gear compare must produce overview + stats/delta tables")
@@ -993,7 +993,7 @@ do
 	local pairPage = WC.PanelBuild.Build({ sections = { {
 		kind = "compare", label = "Weapons",
 		current = { "equip:16", "equip:17" },
-		proposed = { "item:12940", "item:12939" },
+		items = { "item:12940", "item:12939" },
 	} } })
 	assert(#pairPage.tableLines == 2, "pair swap produces overview + combined stats/delta")
 	local ov = pairPage.tableLines[1]

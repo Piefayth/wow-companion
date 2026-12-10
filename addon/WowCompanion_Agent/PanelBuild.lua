@@ -838,22 +838,22 @@ local function addGearCompare(out, sec, leftItems, rightItems, allItems)
 end
 
 local function addCompare(out, sec)
-	if sec.proposed and #sec.proposed > 0 then
+	local targets = sec.items or {}
+	if #targets == 0 then return end
+	-- a swap: what is worn (current) beside what replaces it (items), with the deltas
+	if sec.current then
 		local left, right, all = {}, {}, {}
-		for _, raw in ipairs(sec.current or {}) do
+		for _, raw in ipairs(sec.current) do
 			local g = readGearItem(raw)
 			if g then left[#left + 1] = g; all[#all + 1] = g end
 		end
-		for _, raw in ipairs(sec.proposed) do
+		for _, raw in ipairs(targets) do
 			local g = readGearItem(raw)
 			if g then right[#right + 1] = g; all[#all + 1] = g end
 		end
 		if #all > 0 then return addGearCompare(out, sec, left, right, all) end
 		return
 	end
-
-	local targets = sec.items or {}
-	if #targets == 0 then return end
 	local wantsGear = false
 	for _, m in ipairs(sec.metrics or {}) do if gear.metrics[m] then wantsGear = true break end end
 	local parsedGear, anyGear, allItemLike = {}, false, true
@@ -867,9 +867,6 @@ local function addCompare(out, sec)
 		end
 	end
 	if allItemLike and #parsedGear > 0 and (anyGear or wantsGear) then
-		if #parsedGear == 2 then
-			return addGearCompare(out, sec, { parsedGear[1] }, { parsedGear[2] }, parsedGear)
-		end
 		return addGearCompare(out, sec, nil, nil, parsedGear)
 	end
 

@@ -24,7 +24,7 @@ For offline base gear facts and deltas, use `tools/items.py <id|name>` and
 `tools/items.py compare <current...> -- <proposed...>` (from `ItemSparse`, server cache
 overrides and client CASC armor/stat/damage/set tables). Base tables omit enchants, random
 suffixes and bonus-list variants and note caster-weapon/set hotfix limits; live links and
-the panel's `compare` section (`items` or `current`+`proposed`) are authoritative for exact
+the panel's `compare` section (`items`, with `current` for a swap) are authoritative for exact
 worn/variant stats, tooltip effects, resistances, weapon damage/speed and set counts.
 
 **Gear for another spec (a tank set, a healer set): GearQuest, when installed, has a

@@ -38,6 +38,7 @@ $Tools = @(
     "tools/data/eglink.py",
     "tools/data/eglink_pack.py",
     "tools/data/fetch.py",
+    "tools/feedback.py",
     "tools/dev_load_refused.txt",
     "tools/farm.py",
     "tools/game.py",
