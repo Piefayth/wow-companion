@@ -2494,6 +2494,9 @@ T.Mesh = { adt = adt, neighbours = neighbours, dropsOf = dropsOf }
 -- Resolve a goal in component space before pricing a single walk: the pin when a walk from the start's components
 -- (by the places on the way: flights, transports) reaches one of its; else the nearest mapped point a walk reaches.
 T.NO_FOOTING = "no mapped footing here"
+-- the components a keyed place (a master's, a dock's, a jump's: Plan.lua's place(), its key its point and floor)
+-- stands on, read once a session: the maps do not change under it
+local standsOn = {}
 function T.Approach(places, flights, memo)
 	local J = job(function(J)
 		local hold = {}
@@ -2503,6 +2506,7 @@ function T.Approach(places, flights, memo)
 			local d = T.WalkMaps(p.c)
 			while d == true do J.pace() d = T.WalkMaps(p.c) end
 			if not d then return {} end
+			if p.key and standsOn[p.key] then return standsOn[p.key], d end
 			local out = {}
 			local m = standing(function(key)
 				local A = need(J, p.c, d, key, hold, true)
@@ -2514,6 +2518,7 @@ function T.Approach(places, flights, memo)
 				local A = hold[p.c * 4096 + out[4 * i + 2]]
 				set[A.pc[out[4 * i + 1]]] = true
 			end
+			if p.key and m then standsOn[p.key] = set end
 			return set, d
 		end
 		local src, startMap = surface(start)
