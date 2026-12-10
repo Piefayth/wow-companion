@@ -31,7 +31,9 @@ measured clean) and all 8 findings from report-combat-design.md:
      live Open in Settings / Copy last message, BookMap combat chooser, Background WC.SLICE,
      and visible cold Checklist.lua read.
 """
+import glob
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -585,6 +587,24 @@ function CreateFrame(kind, name, parent, template)
 		f.SetTitle = function() end
 		f.EndFocus = function() error("Insecure code must NEVER call w:EndFocus()!", 2) end
 	end
+	if template and parent == nil then
+		-- WC.ChildFrame creates parentless before SetParent; any template whose OnLoad/OnShow
+		-- indexes self:GetParent() (e.g. PanelTopTabButtonTemplate -> SharedUIPanelTemplates.lua:265)
+		-- crashes in live WoW. Only templates verified parentless-safe in docs/wow-ui-source are allowed.
+		local PARENTLESS_SAFE = {
+			SecureFrameTemplate = true,
+			SecureActionButtonTemplate = true,
+			SecureHandlerStateTemplate = true,
+			SecureHandlerClickTemplate = true,
+			SecureHandlerShowHideTemplate = true,
+			InputIconTextureFrameTemplate = true,
+		}
+		for part in template:gmatch("[^,%s]+") do
+			if not PARENTLESS_SAFE[part] then
+				error("parentless CreateFrame with unverified template: " .. tostring(part), 2)
+			end
+		end
+	end
 	if template and template:find("Metal2DropdownWithSteppersAndLabelTemplate") then
 		f.Dropdown = makeRegion(f, "Button")
 		f.Dropdown.Text = makeRegion(f.Dropdown, "FontString")
@@ -592,14 +612,6 @@ function CreateFrame(kind, name, parent, template)
 		f.IncrementButton = makeRegion(f, "Button")
 		f.Label = makeRegion(f, "FontString")
 		f.Init = function() end
-	end
-	if template and template:find("PanelTopTabButtonTemplate") then
-		f.Text = makeRegion(f, "FontString")
-		f.SetText = function(s, t) s.Text:SetText(t) end
-		if parent then
-			parent.Tabs = parent.Tabs or {}
-			parent.Tabs[#parent.Tabs + 1] = f
-		end
 	end
 	return f
 end
@@ -1533,7 +1545,36 @@ def main():
     assert "row and not WC.InCombat() and WC.Mouse()" in booktab_src, \
         "BookTab.lua positionRowPress must hide overlay during Activating"
 
-    print("combat window (Option A single-owner): all audit5 fixes, Alt-Z/mouse attr, WCBindCapture, Settings host/anchor, WC.AfterCursor cold reload, and dev-load re-run verified")
+    # Part 4: Verify every template passed to WC.ChildFrame across addon/ is parentless-safe
+    # (never inherits PanelTabButtonTemplate or indexes self:GetParent() in OnLoad/OnShow).
+    parentless_safe = {
+        "SecureFrameTemplate",
+        "SecureActionButtonTemplate",
+        "SecureHandlerStateTemplate",
+        "SecureHandlerClickTemplate",
+        "SecureHandlerShowHideTemplate",
+        "InputIconTextureFrameTemplate",
+    }
+    child_tpl_re = re.compile(
+        r"""(?:WC\.ChildFrame\s*\(|pcall\s*\(\s*WC\.ChildFrame\s*,)"""
+        r"""[^;)]*?"([^"]+)"\s*\)""",
+        re.S,
+    )
+    for lua_path in sorted(glob.glob(os.path.join(ROOT, "addon", "*", "*.lua"))):
+        src = open(lua_path, encoding="utf-8").read()
+        for m in child_tpl_re.finditer(src):
+            # Only the 5th argument (template) is checked: count top-level commas before the matched string.
+            prefix = src[m.start():m.start(1)]
+            is_pcall = prefix.startswith("pcall")
+            need_commas = 5 if is_pcall else 4
+            if prefix.count(",") >= need_commas:
+                for tpl in (p.strip() for p in m.group(1).split(",") if p.strip()):
+                    assert tpl in parentless_safe, \
+                        f"{os.path.relpath(lua_path, ROOT)}: WC.ChildFrame passes parentless-unsafe template {tpl!r}"
+    win_src = open(os.path.join(AGENT, "Window.lua"), encoding="utf-8").read()
+    assert "PanelTopTabButtonTemplate" not in win_src, "Window.lua must use plain WC.ChildFrame buttons, not PanelTopTabButtonTemplate"
+
+    print("combat window (Option A single-owner): all audit5 fixes, parentless-safe ChildFrame templates, Alt-Z/mouse attr, WCBindCapture, Settings host/anchor, WC.AfterCursor cold reload, and dev-load re-run verified")
     return 0
 
 

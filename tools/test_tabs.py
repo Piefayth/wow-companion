@@ -151,20 +151,18 @@ def scrolls():
 
 
 def labels(src):
-    """Each tab has one label: its name's font string, moved up a level in makeTab and written only
-    through relabel from names. A tab:SetText after that move makes the button a second font string
-    of its own, drawn over the first: two names on one tab and a label that disagrees with the page
-    shown (2026-12-04, 16ec288's swap)."""
+    """Each tab has one label: its name's font string, created directly on the words layer in makeTab
+    and written only through tab.Text:SetText / relabel from names. Calling tab:SetText anywhere
+    makes the button a second font string of its own, drawn over the first (2026-12-04)."""
     out = []
     make = re.search(r"(?ms)local function makeTab\(name[^)]*\)\n(.*?)\n\tend\n", src)
     if not make:
         return ["makeTab not found"]
     body = make.group(1)
-    if body.count("tab:SetText(") != 1 or body.index("tab:SetText(") > body.index("tab.Text:SetParent(words)"):
-        out.append("makeTab must set the name once, before its font string moves to the words layer")
-    rest = src.replace(make.group(0), "")
-    for m in re.finditer(r"(?m)^.*\b(tab|tabs\[[^]]*\]|Tabs\[[^]]*\]):SetText\(.*$", rest):
-        out.append("a tab's label set on the button after makeTab: %s" % m.group(0).strip())
+    if "tab.Text = words:CreateFontString(" not in body or body.count("tab.Text:SetText(") != 1:
+        out.append("makeTab must create tab.Text on the words layer and set its name once")
+    for m in re.finditer(r"(?m)^.*\b(tab|tabs\[[^]]*\]|Tabs\[[^]]*\]):SetText\(.*$", src):
+        out.append("a tab's label set on the button instead of tab.Text: %s" % m.group(0).strip())
     if not re.search(r"local function relabel\(\)\n\t\tfor i, tab in ipairs\(frame\.Tabs or \{\}\) do tab\.Text:SetText\(names\[i\]\) end", src):
         out.append("relabel, every label from names, is missing")
     add = re.search(r"(?ms)addTab = function\(name, fill[^)]*\)\n(.*?)\n\tend\n", src)

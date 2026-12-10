@@ -33,7 +33,7 @@ local effectiveModules = WC.Companion.modules
 local function newTranscript(...) return WC.Transcript.newTranscript(...) end
 
 -- Tabs on the top edge, slate plaques rising from under the window's top rim
--- (PanelTopTabButtonTemplate, PanelTemplates_SetTab, as the macro frame's).
+-- (plain WC.ChildFrame buttons registered in frame.Tabs + PanelTemplates_SetNumTabs).
 -- L1 and R1 change them (WindowKeys.lua). The tabs: Chat, one per loaded addon that adds its page
 -- (WC.Companion.AddTab), so a disabled addon has no tab, and Settings always last (the visual critique,
 -- 2026-12-04: the tools between the conversation and the settings).
@@ -796,15 +796,9 @@ local function buildTabs(frame, messages)
 	words:SetFrameLevel((frame.NineSlice or frame):GetFrameLevel() + 1)
 	local function makeTab(name, combat)
 		local i = #names + 1
-		local made, tab = pcall(WC.ChildFrame, "Button", frame, true, nil, "PanelTopTabButtonTemplate")
-		if not made or not tab then return end
-		-- WC.ChildFrame creates parentless, so mirror PanelTabButtonTemplate's parentArray="Tabs" here.
+		local tab = WC.ChildFrame("Button", frame, true)
 		frame.Tabs = frame.Tabs or {}
-		local listed = false
-		for _, existing in ipairs(frame.Tabs) do if existing == tab then listed = true break end end
-		if not listed then frame.Tabs[#frame.Tabs + 1] = tab end
-		-- the template's art goes; ours is the plaque
-		for _, t in ipairs(tab.TabTextures or {}) do t:SetTexture(nil) end
+		frame.Tabs[i] = tab
 		tab.plaque = tab:CreateTexture(nil, "BACKGROUND")
 		tab.plaque:SetTexture(TAB_ART:format("Idle"))
 		-- placed and sized by layTabs, as is its chosen art below: shown when chosen, never
@@ -816,25 +810,26 @@ local function buildTabs(frame, messages)
 			t:SetHeight(JOIN_H)
 			tab.joined[#tab.joined + 1] = t
 		end
-		-- under the mouse, the idle plaque added over itself, as Blizzard's tabs
+		-- under the mouse, the idle plaque added over itself and its name lit, as Blizzard's tabs
 		-- light (the chosen tab and combat-blocked tabs are inert, so never lit)
 		WC.Style.Hover(tab, tab.plaque, TAB_ART:format("Idle"), 0.4)
-		tab:SetNormalFontObject(TAB_FONT)
-		tab:SetHighlightFontObject(TAB_FONT_HL)
-		-- every tab is sized by layTabs, out of a fight: the template's resize on show and on a
-		-- display change goes
-		tab:SetScript("OnShow", nil)
-		tab:SetScript("OnEvent", nil)
-		tab:UnregisterAllEvents()
+		tab.Text = words:CreateFontString(nil, "OVERLAY", TAB_FONT)
+		tab.Text:SetPoint("CENTER", tab, "CENTER", 0, WC.Style.Line(WC.Style.SIZE.row))
+		tab.Text:SetText(name)
+		tab:HookScript("OnEnter", function(self)
+			if self:GetID() ~= frame.currentTab and frame.TabAvailable(self:GetID()) then
+				self.Text:SetFontObject(TAB_FONT_HL)
+			end
+		end)
+		tab:HookScript("OnLeave", function(self)
+			if self:GetID() ~= frame.currentTab then
+				self.Text:SetFontObject(TAB_FONT)
+			end
+		end)
 		tab:SetSize(PLAQUE_W - TAB_GAP, TAB_H)
 		names[i] = name
 		tabCombat[i] = combat == true
 		tab:SetID(i)
-		tab:SetText(name)
-		-- the name's font string moves up a level; from here on it is the tab's one label, written
-		-- only by relabel (a tab:SetText after this makes the button a second font string of its
-		-- own, drawn over the moved one: two names on one tab, 2026-12-04)
-		tab.Text:SetParent(words)
 		-- L1 outside the first tab, R1 outside whichever is last (SelectTab)
 		if i == 1 then WC.Window.KeyGlyph(tab, "PADLSHOULDER"):SetPoint("RIGHT", tab, "LEFT", -KEY_GAP, 0) end
 		tab.keyNext = WC.Window.KeyGlyph(tab, "PADRSHOULDER")
