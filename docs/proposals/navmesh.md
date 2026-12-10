@@ -29,8 +29,10 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
   heights agree within a climb at both ends of the overlap, the weld's rule), drops resolved to
   the polygon they land on, walk components (polygons joined by edges and seams), drops between components, and reach
   from the fixed places (the client's flight and transport nodes). `mesh.surfaces` is the Compendium's cells of it.
-- `pack.py <map>`: the data addons, one string an ADT (its header says the bytes). Neighbours, seams and the polygons
-  over each point are not packed: `Walk.lua` finds them when it reads an ADT.
+- `pack.py <map>`: the data addons, one string an ADT (its header says the bytes), each edge's neighbour
+  in it (mesh.py's, the weld's joins with Recast's: the game decodes no edges and welds nothing, and its adjacency is
+  mesh.py's by construction). Seams and the polygons over each point are not packed: `Walk.lua` finds them when it
+  reads an ADT.
 
 ### Settings
 
@@ -76,14 +78,15 @@ were resolved, so a link that then found no polygon could hide one that would ha
 
 An ADT's string: vertices in Morton order (delta coded, byte planes), polygons each begun at its least vertex and
 ordered by them, a component index a polygon, drops (takeoff polygon, edge, piece, the landing cell's offset, the
-landing polygon). Same addon names as the old maps; a part at most 1 MB (pack.py's FILE: its load
+landing polygon), each edge's neighbour (from the lower polygon of the two: the other's number and its edge
+there). Same addon names as the old maps; a part at most 1 MB (pack.py's FILE: its load
 cannot be cut and is held under a frame's 8 ms slice, measured 2026-12-10); the number of part folders is what
 `pack.py` prints.
 
 ## In game (`addon/WowCompanion_Travel/Walk.lua`)
 
-- **Reading an ADT**: inflated, then decoded in slices of DECODE items between askings of more(): vertices, polygons,
-  neighbours (an edge's two polygons share its two vertices), drops (takeoff and landing points), the locate grid
+- **Reading an ADT**: inflated, then decoded in slices of DECODE items between askings of more(): vertices, polygons
+  with their neighbours (as packed), drops (takeoff and landing points), the locate grid
   (32 x 32 buckets of polygons by box). Seams are stitched when a walk needs them, with the neighbour ADT read.
 - **The search**: A* over crossing points (every CROSS yards of each portal and seam overlap), drops' landings, the
   start and goal; from a point, every point of each polygon it is in at the polygon's speed (run on ground, swim on

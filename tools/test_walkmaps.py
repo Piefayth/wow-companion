@@ -20,7 +20,7 @@ rcbake as the maps are, joined by mesh.py and packed by pack.py:
   8. reach: a fixed place's component walked to, a component only a drop leads to dropped to, one behind a wall
      neither; the Compendium's reach from a player's point (T.Reach) adds the walled one
   9. the bytes: pack.unpack_tile gives back what tile_bytes packed; Walk.lua reads every vertex, polygon,
-     component, neighbour (the polygons sharing an edge: Recast's own) and drop (the takeoff where pack.takeoff
+     component, neighbour (mesh.py's: Recast's and the weld's, with the edge it is across) and drop (the takeoff where pack.takeoff
      puts it, the landing's cell and polygon); T.GroundRead's kinds, spread and floors are those worked out here
      from the polygons (a cell holds a polygon where the polygon holds one of its 4 x 4 sample points), whole and
      in slices, with reach (3: no walk gets there); the Compendium's Sources.lua reads them through it
@@ -337,7 +337,8 @@ def bytes_cases(M_flat2, M_reach):
             v, P, po, turn = pack.order(A)
             u = pack.unpack_tile(zlib.decompress(base64.b64decode(tiles[k])))
             ok = np.array_equal(u["verts"], v) and np.array_equal(u["poly"], P) and \
-                np.array_equal(u["water"], A.area[po] == bake.A_WATER) and u["base"] == A.base
+                np.array_equal(u["water"], A.area[po] == bake.A_WATER) and u["base"] == A.base and \
+                np.array_equal(u["nei"], pack.across(A, po, turn))
             check("9 unpack_tile gives back what tile_bytes packed (%d_%d, %d polygons, %d drops)" % (k + (A.m, len(u["drops"]))), ok)
     M = M_reach
     tiles, head = pack.pack(M)
@@ -356,19 +357,16 @@ def bytes_cases(M_flat2, M_reach):
     check("9 Walk.lua reads every polygon", npl == len(P) and np.array_equal(lp, P))
     number = np.cumsum(np.bincount(M.comp, minlength=len(M.reach)) > 0) - 1
     check("9 every polygon's component", all(L.pc[i + 1] == number[M.comp[M.offset[0] + po[i]]] for i in range(npl)))
-    # neighbours: Recast's own, renumbered
-    new = np.empty(A.m, np.int64)
-    new[po] = np.arange(A.m)
+    # neighbours: mesh.py's (Recast's and the weld's), renumbered, each with the edge it is there
+    nei = pack.across(A, po, turn)
     good = True
     for i in range(npl):
-        old = po[i]
-        n = A.count[old]
-        for j in range(n):
-            want = A.nei[old, (j + turn[old]) % n]
-            got = L.nb[i * mesh.NVP + j + 1]
-            if (want < 0) != (got is None) or (want >= 0 and new[want] + 1 != got):
+        for j in range(A.count[po[i]]):
+            q, r = nei[i, j]
+            got, back = L.nb[i * mesh.NVP + j + 1], L.ne[i * mesh.NVP + j + 1]
+            if (q < 0) != (got is None) or (q >= 0 and (q + 1 != got or r + 1 != back)):
                 good = False
-    check("9 every neighbour: the polygons sharing an edge, Recast's own", good)
+    check("9 every neighbour: mesh.py's, the polygon across each edge and its edge there", good)
     u = pack.unpack_tile(zlib.decompress(base64.b64decode(tiles[31, 31])))
     good = len(u["drops"]) == int(L.nd) and len(u["drops"]) > 0
     for k, (poly, edge, slot, dx, dz, land) in enumerate(u["drops"], 1):

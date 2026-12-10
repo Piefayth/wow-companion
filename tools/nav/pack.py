@@ -7,7 +7,7 @@
         asked), and prints what they weigh; --measure prints what they would weigh and writes nothing. Each
         addon needs WowCompanion_Travel and is in the WowCompanion group.
 
-    tile_bytes(adt, drops, comps) -> an ADT's bytes before compression; read back whole by unpack_tile here, and in
+    tile_bytes(v, P, water, base, drops, comps, nei) -> an ADT's bytes before compression; read back whole by unpack_tile here, and in
     game by Walk.lua alone (tools/test_walkmaps.py holds each to what was packed)
 
 An ADT's bytes (little endian; "planes": a field of n values w bytes wide written as its w byte planes, low first,
@@ -30,8 +30,12 @@ vertex (its winding kept), polygons ordered by that vertex, then by their others
               pieces of equal length), the landing cell's offset from the takeoff's cell (int16 as planes along vx, then
               along vz; the cells floor() of the takeoff point), the landing's polygon in the ADT holding that cell
               (uint16 as planes). The landing point is the middle of that cell.
-Neighbours (an edge's two polygons sharing its vertices), the seams to the next ADTs (mesh.py's rule) and where a
-point is (which polygons hold it) are not packed: Walk.lua finds them when it reads an ADT.
+    across    a uint16 an edge, polygon by polygon and each polygon's edges in order, as planes: q - p where the
+              polygon across the edge in this ADT (mesh.py's nei, the weld's joins with Recast's) is q > p, else 0
+              (none, or q < p: given with q's)
+    back      a byte for each nonzero `across`: the edge of q that edge is (its number in q, from 0)
+So an edge is joined once, both ways, from the lower polygon; the bytes' end is back's. The seams to the next ADTs
+(mesh.py's rule) and where a point is (which polygons hold it) are not packed: Walk.lua finds them when it reads an ADT.
 The map's part: reach (a byte a component: 2 walked to from a fixed place, 1 by a drop only, 0 not), drops (pairs
 of uint32 as planes: a component a drop leaves, the one it lands in) and parts (a byte an ADT, 64 x ty + tx, its
 part, 0 none), each zlib then base64. Strings are zlib (C_EncodingUtil.DecompressString's) in base64
@@ -82,9 +86,10 @@ def order(A):
     return v[vo], P[po], po, turn
 
 
-def tile_bytes(v, P, water, base, drops, comps):
+def tile_bytes(v, P, water, base, drops, comps, nei):
     """An ADT's bytes: v (n,3) and P (m, NVP) as order() gives them, water (m bool), base (voxels), drops (rows:
-    takeoff polygon, edge, slot, dx, dz, landing polygon; in order), comps (m) the map's component numbers."""
+    takeoff polygon, edge, slot, dx, dz, landing polygon; in order), comps (m) the map's component numbers, nei (m,
+    NVP, 2: the polygon across each edge and its edge there, -1 none) in order()'s numbers."""
     count = (P >= 0).sum(1)
     if len(v) > 65535 or len(P) > 65535:
         raise ValueError("more than 65535 vertices or polygons in an ADT")
@@ -104,6 +109,10 @@ def tile_bytes(v, P, water, base, drops, comps):
         parts += [planes(np.diff(d[:, 0], prepend=0) & 0xFFFF, 2), d[:, 1].astype(np.uint8).tobytes(),
                   d[:, 2].astype(np.uint8).tobytes(), planes(d[:, 3] & 0xFFFF, 2), planes(d[:, 4] & 0xFFFF, 2),
                   planes(d[:, 5], 2)]
+    on = np.arange(mesh.NVP)[None, :] < count[:, None]
+    q, r = nei[:, :, 0][on], nei[:, :, 1][on]
+    up = q > np.repeat(np.arange(len(P)), count)
+    parts += [planes(np.where(up, q - np.repeat(np.arange(len(P)), count), 0), 2), r[up].astype(np.uint8).tobytes()]
     return b"".join(parts)
 
 
@@ -129,7 +138,7 @@ def takeoffs(v, P, p, edge, slot):
 
 def unpack_tile(b):
     """An ADT's bytes read back: dict(verts (n,3: vx, vy, vz), poly (m, NVP; -1 past), water (m bool), comps (m: the
-    map's numbers), base, drops (rows: polygon, edge, slot, dx, dz, landing polygon))."""
+    map's numbers), base, drops (rows: polygon, edge, slot, dx, dz, landing polygon), nei (m, NVP, 2))."""
     nv, npl = np.frombuffer(b, "<u2", 2, 0)
     nd = int(np.frombuffer(b, "<u4", 1, 4)[0])
     nc = int(np.frombuffer(b, "<u2", 1, 8)[0])
@@ -161,9 +170,48 @@ def unpack_tile(b):
         edge, slot, dx, dz = take(nd), take(nd), take(nd, 2), take(nd, 2)
         dx, dz = np.where(dx >= 32768, dx - 65536, dx), np.where(dz >= 32768, dz - 65536, dz)
         drops = np.stack([poly, edge, slot, dx, dz, take(nd, 2)], 1)
+    edges = int(count.sum())
+    across = take(edges, 2)
+    back = take(int((across > 0).sum()))
+    nei = np.full((int(npl), mesh.NVP, 2), -1, np.int64)
+    k = m = 0
+    for i in range(int(npl)):
+        for j in range(count[i]):
+            if across[k]:
+                q, r = i + int(across[k]), int(back[m])
+                m += 1
+                nei[i, j], nei[q, r] = (q, r), (i, j)
+            k += 1
     if at != len(b):
         raise ValueError("an ADT's bytes are not the shape its counts say")
-    return dict(verts=np.stack([vx, vy, vz], 1), poly=P, water=(kinds & 4) > 0, comps=cu[local], base=base, drops=drops)
+    return dict(verts=np.stack([vx, vy, vz], 1), poly=P, water=(kinds & 4) > 0, comps=cu[local], base=base, drops=drops,
+                nei=nei)
+
+
+def across(A, po, turn):
+    """A's nei in order()'s numbers: (m, NVP, 2) the polygon across each edge and its edge there, -1 none. The edge
+    there is the one of q joined back to p (of two, as Recast may split a side in two, the one over the same two
+    columns the other way round)."""
+    new = np.empty(A.m, np.int64)
+    new[po] = np.arange(A.m)
+    out = np.full((A.m, mesh.NVP, 2), -1, np.int64)
+    I, J = np.nonzero(A.nei >= 0)
+    Q = A.nei[I, J]
+    key = I * A.m + Q
+    o = np.argsort(key, kind="stable")
+    ks = key[o]
+    lo, hi = np.searchsorted(ks, Q * A.m + I), np.searchsorted(ks, Q * A.m + I, "right")
+    if (hi == lo).any():
+        raise ValueError("an edge joined one way only")
+    R = J[o[lo]]
+    for x in np.flatnonzero(hi - lo > 1):
+        a, c = A.edge(I[x], J[x])
+        for y in o[lo[x]:hi[x]]:
+            u, w = A.edge(Q[x], J[y])
+            if (u[[0, 2]] == c[[0, 2]]).all() and (w[[0, 2]] == a[[0, 2]]).all():
+                R[x] = J[y]
+    out[new[I], (J - turn[I]) % A.count[I]] = np.stack([new[Q], (R - turn[Q]) % A.count[Q]], 1)
+    return out
 
 
 def text(b):
@@ -205,7 +253,7 @@ def pack(M):
         # (sorted; a row twice, the same drop to the same landing cell and polygon, once)
         rows = np.unique(rows, axis=0).reshape(-1, 6)
         out[k] = text(tile_bytes(v, P, A.area[po] == mesh.A_WATER, A.base, rows,
-                                 number[M.comp[M.offset[ki] + po]]))
+                                 number[M.comp[M.offset[ki] + po]], across(A, po, turn)))
     keep = M.comp_drops
     head = {"reach": text(M.reach[used].astype(np.uint8).tobytes()),
             "drops": text(planes(number[keep[:, 0]], 4) + planes(number[keep[:, 1]], 4)),

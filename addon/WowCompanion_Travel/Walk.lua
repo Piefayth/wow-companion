@@ -279,15 +279,19 @@ local function decode(A)
 		A.oc = A.oo + 2 * total
 		A.occ = A.oc + 2 * np
 		A.od = A.occ + 4 * A.nc
-		if A.od + 10 * A.nd ~= #b then return nil end
-		A.stage, A.at, A.f, A.k, A.k0 = "polys", 1, 0, 0, 0
+		A.ec, A.oa = np + total, A.od + 10 * A.nd
+		A.ob = A.oa + 2 * A.ec
+		if A.ob > #b then return nil end
+		A.stage, A.at, A.f, A.k, A.k0, A.ei, A.bi = "polys", 1, 0, 0, 0, 0, 0
 		return true
 	end
 	if A.stage == "polys" then
-		-- DECODE vertices of polygons a slice
-		local np = A.np
-		local pn, pw, pv, f, k = A.pn, A.pw, A.pv, A.f, A.k
-		local kat, fat, oat = A.ok, A.of, A.oo
+		-- DECODE vertices of polygons a slice, each polygon's edges joined as packed (pack.py's across and back: an
+		-- edge from the lower polygon of its two, both ways; an edge with none on the ADT's border is a seam's to be)
+		local np, edges = A.np, A.ec
+		local pn, pw, pv, nb, ne, bd, vx, vz = A.pn, A.pw, A.pv, A.nb, A.ne, A.bd, A.vx, A.vz
+		local f, k, ei, bi = A.f, A.k, A.ei, A.bi
+		local kat, fat, oat, oa, ob = A.ok, A.of, A.oo, A.oa, A.ob
 		local total = A.others
 		stop = np
 		for p = at, np do
@@ -305,89 +309,26 @@ local function decode(A)
 				pv[e + j] = v
 			end
 			A.pc[p] = planes(b, A.occ, A.nc, plane2(b, A.oc, np, p) + 1)
-		end
-		A.f, A.k, A.k0 = f, k, k
-		if stop < np then A.at = stop + 1 return true end
-		A.stage, A.at, A.edges = "edges", 1, {}
-		return true
-	end
-	if A.stage == "edges" then
-		-- an edge's two polygons: the same two vertices, each the other way round
-		-- DECODE edges a slice
-		local np, pn, pv, nb, ne, bd, edges, vx, vz = A.np, A.pn, A.pv, A.nb, A.ne, A.bd, A.edges, A.vx, A.vz
-		local work = 0
-		stop = np
-		for p = at, np do
-			if work >= DECODE then stop = p - 1 break end
-			local n, e = pn[p], (p - 1) * NVP
-			work = work + n
 			for j = 1, n do
-				local a, c = pv[e + j], pv[e + j % n + 1]
-				local other = edges[c * 65536 + a]
-				if other then
-					local q, r = floor(other / 8), other % 8
+				ei = ei + 1
+				local up = plane2(b, oa, edges, ei)
+				if up > 0 then
+					bi = bi + 1
+					local q, r = p + up, (byte(b, ob + bi) or NVP) + 1
+					if q > np or r > NVP then return nil end
 					nb[e + j], ne[e + j], nb[(q - 1) * NVP + r], ne[(q - 1) * NVP + r] = q, r, p, j
-					edges[c * 65536 + a], bd[(q - 1) * NVP + r] = nil, nil
-				else
-					edges[a * 65536 + c] = p * 8 + j
+				elseif not nb[e + j] then
+					local a, c = pv[e + j], pv[e + j % n + 1]
 					local ax, az, cx, cz = vx[a], vz[a], vx[c], vz[c]
 					if ax == cx and (ax == 0 or ax == CELLS) and az ~= cz then bd[e + j] = ax == 0 and 1 or 2
 					elseif az == cz and (az == 0 or az == CELLS) and ax ~= cx then bd[e + j] = az == 0 and 3 or 4 end
 				end
 			end
 		end
+		A.f, A.k, A.k0, A.ei, A.bi = f, k, k, ei, bi
 		if stop < np then A.at = stop + 1 return true end
-		A.stage, A.wk, A.groups, A.glist, A.gi = "weld", nil, {}, {}, 0
-		return true
-	end
-	if A.stage == "weld" then
-		-- the weld (mesh.py's rule): open edges over the same two columns the other way round, their heights within a
-		-- climb at both ends, each the other's only such edge; DECODE edges a slice, first grouped by their columns
-		local edges, groups, glist, vx, vz, vh = A.edges, A.groups, A.glist, A.vx, A.vz, A.vh
-		local nb, ne, bd = A.nb, A.ne, A.bd
-		local work = 0
-		while not A.grouped do
-			local k, o = next(edges, A.wk)
-			if k == nil then A.grouped = true break end
-			A.wk = k
-			local a, c = floor(k / 65536), k % 65536
-			local ka, kc = vx[a] * 1025 + vz[a], vx[c] * 1025 + vz[c]
-			local g = ka < kc and ka * 2097152 + kc or kc * 2097152 + ka
-			local list = groups[g]
-			if not list then list = {} groups[g] = list glist[#glist + 1] = list end
-			list[#list + 1] = { o, a, c, ka, kc }
-			work = work + 1
-			if work >= DECODE then return true end
-		end
-		while A.gi < #glist do
-			A.gi = A.gi + 1
-			local list = glist[A.gi]
-			if list[2] then
-				local only = {}
-				for x = 1, #list do
-					local e = list[x]
-					for y = 1, #list do
-						local f = list[y]
-						if f[4] == e[5] and f[5] == e[4] and abs(vh[e[2]] - vh[f[3]]) <= CLIMB and abs(vh[e[3]] - vh[f[2]]) <= CLIMB then
-							only[x] = only[x] == nil and y or false
-						end
-					end
-				end
-				for x, y in pairs(only) do
-					if y and x < y and only[y] == x then
-						local e, f = list[x][1], list[y][1]
-						local p, j, q, r = floor(e / 8), e % 8, floor(f / 8), f % 8
-						nb[(p - 1) * NVP + j], ne[(p - 1) * NVP + j], nb[(q - 1) * NVP + r], ne[(q - 1) * NVP + r] = q, r, p, j
-						bd[(p - 1) * NVP + j], bd[(q - 1) * NVP + r] = nil, nil
-					end
-				end
-				work = work + #list * #list
-			end
-			work = work + 1
-			if work >= DECODE then return true end
-		end
-		A.wk, A.groups, A.glist, A.gi, A.grouped = nil, nil, nil, nil, nil
-		A.edges, A.stage, A.at, A.d0, A.d1, A.poly = nil, "drops", 1, {}, {}, 0
+		if A.ob + bi ~= #b then return nil end
+		A.stage, A.at, A.d0, A.d1, A.poly = "drops", 1, {}, {}, 0
 		A.tx, A.tz, A.lx, A.lz, A.lk, A.lq, A.dj = {}, {}, {}, {}, {}, {}, {}
 		return true
 	end
