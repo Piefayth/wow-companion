@@ -6,7 +6,7 @@ import luagame
 root = Path(__file__).resolve().parents[1]
 window = Path(sys.argv[1]) if len(sys.argv)>1 else root/"addon/WowCompanion_Agent/Window.lua"
 src = window.read_text(encoding="utf8")
-logic = src[src.index("local editors, box"):src.index("local column, up, down, lip = chatInsides(chatWell, messages)")]
+logic = src[src.index("local editors, box"):src.index("local column, up, down, lip, chatFloor, lipShades = chatInsides(chatWell, messages)")]
 tabcode = src[src.index('if i == 1 then\n\t\t\ttab:HookScript("OnMouseDown"'):src.index('tab:SetFrameLevel(frame:GetFrameLevel())', src.index('self.askFrom = nil'))]
 lua = luagame.runtime(unpack_returned_tuples=False)
 lua.execute(r"""
@@ -46,10 +46,14 @@ function askWell:SetScript(e,h) scripts[e]=h end
 function askWell:SetShown(on) if self.shown==on then return end; self.shown=on; scripts[on and 'OnShow' or 'OnHide'](self) end
 local INSET=1
 function chatWell:SetPoint() end
+function chatWell:ClearAllPoints() end
+function askWell:SetPoint() end
+function askWell:ClearAllPoints() end
 local messages={scroll=f('ScrollFrame',frame)};messages.content=f('Frame',messages.scroll)
 frame.convButtons={side=f('Button',well)}
-local GAP,FOOT,RIM,ASK_H=1,2,3,4
-WC={ChildFrame=childFrame,Link={Unheard=function() return nil end},Problem=function()end,Style={FONT={row="row"},DIM={},BRONZE={}},Mouse=function() return mouse end,ConvMenu={Open=function() return menu end},Module=function() return {On=function() end} end,
+local GAP,FOOT,RIM,ASK_H,RULE_FOOT,BAND,WELL_TOP=1,2,3,4,5,6,7
+WC={ChildFrame=childFrame,Link={Unheard=function() return nil end},Problem=function()end,Style={FONT={row="row"},DIM={},BRONZE={1,1,1},CONTAINER_LINE=0.3,FrameLook=function() return 1 end,
+    Hairline=function() return {SetColorTexture=noop,SetPoint=noop,SetShown=noop,Fit=noop} end},Mouse=function() return mouse end,ConvMenu={Open=function() return menu end},Module=function() return {On=function() end} end,
     AfterCombat=function(fn)fn()end,Conversations={Label=function(k)return k end,Wire=function(k)return k=="" and "main" or k end},Window={StepConversation=function()end}}
 GetMouseFoci=function()return {hit}end;GetCurrentKeyBoardFocus=function()return focus end
 IsModifierKeyDown=function()return shift end;IsShiftKeyDown=IsModifierKeyDown

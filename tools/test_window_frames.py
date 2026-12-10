@@ -267,6 +267,8 @@ local methods = {
 	GetObjectType = function(s) return s.kind end,
 	SetClipsChildren = function(s, on) s.clips = on end,
 	SetTexCoord = function(s, ...) s.coords = { ... } end,
+	SetBlendMode = function(s, mode) s.blend = mode end,
+	SetGradient = function(s, ...) s.gradient = { ... } end,
 }
 Region.__index = function(s, k)
 	if methods[k] then return methods[k] end
@@ -636,8 +638,9 @@ for _, winW in ipairs({ 560, 760, 980 }) do
 	end
 end
 
--- The page frame's looks (Settings > Page frame, docs/looks.md 2026-12-09), held by the geometry: in
--- 2 and 3 nothing stands between the window's frame and the page's panels. The page well's own parts
+-- The page frame's looks (Settings > Page frame, docs/looks.md 2026-12-09), held by the geometry, on
+-- the pages and the Chat tab alike: in the band's looks nothing stands between the window's frame and
+-- the page's panels or the transcript. The page well's own parts
 -- (its wall, its backing, its stone, its top shadow) are drawn in 1 alone; in 2 and 3 its area starts
 -- on the header's rule, meets the rim's gold border on both sides and ends on the foot's rule, the
 -- header's own rule along the top of the foot's band (the header's slate), both shown then alone;
@@ -648,7 +651,15 @@ do
 	for _, r in ipairs(SETTINGS_ROWS) do if r.label == "Page frame" then row = r end end
 	assert(row and row.kind == "dropdown", "no Page frame row on Settings")
 	local looks = row.options()
-	assert(#looks == 3, "Page frame offers " .. #looks .. " looks")
+	assert(#looks == 5, "Page frame offers " .. #looks .. " looks")
+	local chat = win.chatWell
+	local function lit()
+		local n, which = 0, nil
+		for _, t in ipairs(TEXTURES) do
+			if t.shown and t.blend == "ADD" and t.gradient then n, which = n + 1, t end
+		end
+		return n, which
+	end
 	local page = win.pages[#win.pages]
 	local well = page:GetParent()
 	local function num(pattern) return tonumber((WINDOW_SRC:match(pattern))) end
@@ -685,8 +696,17 @@ do
 		local bx, by = at(well, "BOTTOMRIGHT")
 		local px, py = at(page, "TOPLEFT")
 		local qx, qy = at(page, "BOTTOMRIGHT")
+		local walls = 0
+		for _, t in ipairs(TEXTURES) do
+			if t.shown and (t == chat.Bg or t.parent == chat.NineSlice) then walls = walls + 1 end
+		end
+		local cx, cy = at(chat, "TOPLEFT")
+		local dx, dy = at(chat, "BOTTOMRIGHT")
+		local lights = lit()
 		if n == 1 then
 			assert(drawn > 0 and band == 0, ("As now: the well draws %d, the band round it %d"):format(drawn, band))
+			assert(walls > 0 and cx == RIM + GAP and cy == -(RULE_FOOT + GAP) and dx == -(RIM + GAP) and dy == RIM + FOOT and lights == 0,
+				"As now: the chat's well moved or lost its wall")
 			assert(wy == -(RULE_FOOT + GAP) and px == WC.Style.PAGE_X and not well.clips, "As now: the well or the page moved")
 		else
 			assert(drawn == 0, ("%s: %d of the page well's textures still drawn between the band and the page"):format(name, drawn))
@@ -697,6 +717,21 @@ do
 				("%s: the header's rule is not along the foot's top"):format(name))
 			assert(wx == RIM and wy == -RULE_FOOT and bx == -RIM and by == RIM + FOOT + (RULE_FOOT - BAND),
 				("%s: the page's area does not run from the header's rule to the foot's, border to border (%s, %s to %s, %s)"):format(name, wx, wy, bx, by))
+			assert(walls == 0 and cx == RIM and cy == -RULE_FOOT and dx == -RIM and dy == RIM + FOOT + (RULE_FOOT - BAND),
+				("%s: the transcript does not run from the header's rule to the foot's, border to border (%d walls; %s, %s to %s, %s)"):format(name, walls, cx, cy, dx, dy))
+			-- the foot's depth: a light over the content's foot on the foot's rule, or the foot lit under it
+			local count, light = lit()
+			if name == "Band, lit lip" or name == "Band, raised foot" then
+				assert(count == 1, ("%s: %d lights at the foot"):format(name, count))
+				local p = light.points[1]
+				if name == "Band, lit lip" then
+					assert(light.parent.points[1][2] == rule and light.parent.points[1][3] == "TOPLEFT", name .. ": the light is not on the foot's rule")
+				else
+					assert(p[2] == slate and p[3] == "TOPLEFT", name .. ": the light is not on the foot's top")
+				end
+			else
+				assert(count == 0, ("%s: %d lights at the foot"):format(name, count))
+			end
 			assert(px == WC.Style.BLEED_X and py == -WC.Style.BLEED_Y and qx == -WC.Style.BLEED_X and qy == WC.Style.BLEED_Y and not well.clips,
 				("%s: the page's panels do not reach the band (%s, %s to %s, %s)"):format(name, px, py, qx, qy))
 		end
