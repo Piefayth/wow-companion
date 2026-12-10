@@ -13,7 +13,7 @@ local function each(item)
   local ah = price.auction(item)
   return math.max(sell, ah and WC.House.Pays(ah, WC.Market and WC.Market.Open and WC.Market.Open() or nil) or 0)
 end
-local function money(c) return C_CurrencyInfo and C_CurrencyInfo.GetCoinText and C_CurrencyInfo.GetCoinText(c, ' ') or (c .. 'c') end
+local money = WC.Style.Money
 local function cheapest()
   local best
   for b = 0, 4 do

@@ -437,7 +437,8 @@ for name, bar in pairs(bars) do
 	assert(bar ~= nil, name .. " tab has no Style.HeadIndicators bar")
 	assert(#bar.items == 2, name .. " tab has " .. tostring(#bar.items) .. " indicators, wanted 2")
 	local ah, mail = bar.items[1], bar.items[2]
-	assert(ah.key == "house" and ah.tex.texture == [[Interface\Icons\INV_Hammer_15]],
+	-- the house indicator is the house's banner: away, the player's faction's (Horde here)
+	assert(ah.key == "house" and ah.tex.texture == [[Interface\Icons\INV_BannerPVP_01]],
 		name .. " tab AH indicator icon mismatch: " .. tostring(ah.tex.texture))
 	assert(mail.key == "mail" and mail.tex.texture == [[Interface\Icons\INV_Letter_15]],
 		name .. " tab Mail indicator icon mismatch: " .. tostring(mail.tex.texture))
@@ -527,10 +528,6 @@ local function trailOf(t)
 	return leftOf(shown[1].point), before and leftOf(before.point) + before:GetWidth() or nil,
 		leftOf(last.point), leftOf(last.point) + last:GetWidth()
 end
-local function centerOf(pt, W)
-	assert(pt and pt[1] == "CENTER" and pt[3] == "RIGHT", "expected CENTER-to-RIGHT anchor")
-	return W + pt[4]
-end
 -- rightmost edge of the indicators including the 9x9 notification mark anchored TOPRIGHT (-1, -1)
 local indMarkRight = refOffset2 + refSize / 2 + 3.5
 local HEAD_END = WC.Style.HEAD_END
@@ -570,7 +567,7 @@ for _, winW in ipairs({ 560, 760, 980 }) do
 	assert(stTitleLeft + stTitle:GetWidth() <= stStateLeft,
 		("Settings at %d: title overlaps state (%g > %g)"):format(winW, stTitleLeft + stTitle:GetWidth(), stStateLeft))
 
-	-- Counter: front (depth 1) and deepest 4-level breadcrumbs with gold + banner + age at right
+	-- Counter: front (depth 1) and deepest 4-level breadcrumbs with gold + age at right
 	win.SelectTab(3)
 	counterTool.head:SetSize(bandW, 28)
 	counterTool.head.parent:SetSize(bandW, 400)
@@ -589,16 +586,13 @@ for _, winW in ipairs({ 560, 760, 980 }) do
 	local cCrumbsLeft, cCrumbsRight, cTitleLeft, cTitleEnd = trailOf(counterTool)
 	local goldRight = rightOf(counterTool.state.point, bandW)
 	local goldLeft = goldRight - counterTool.state:GetStringWidth()
-	local markCenter = centerOf(counterTool.mark.point, bandW)
-	local markRight, markLeft = markCenter + counterTool.mark:GetWidth() / 2, markCenter - counterTool.mark:GetWidth() / 2
 	local ageRight = rightOf(counterTool.age.point, bandW)
 	local ageLeft = ageRight - counterTool.age:GetStringWidth()
 	assert(cBackLeft >= indMarkRight, ("Counter at %d: back chevron overlaps indicators (%g < %g)"):format(winW, cBackLeft, indMarkRight))
 	assert(cCrumbsLeft >= cBackRight, ("Counter at %d: crumbs overlap back chevron (%g < %g)"):format(winW, cCrumbsLeft, cBackRight))
 	assert(cTitleLeft >= cCrumbsRight, ("Counter at %d: title overlaps crumbs (%g < %g)"):format(winW, cTitleLeft, cCrumbsRight))
 	assert(goldRight == bandW - HEAD_END, ("Counter at %d: gold right end not restored (%g ~= %g)"):format(winW, goldRight, bandW - HEAD_END))
-	assert(markRight <= goldLeft, ("Counter at %d: banner overlaps gold (%g > %g)"):format(winW, markRight, goldLeft))
-	assert(ageRight <= markLeft, ("Counter at %d: age overlaps banner (%g > %g)"):format(winW, ageRight, markLeft))
+	assert(ageRight <= goldLeft, ("Counter at %d: age overlaps gold (%g > %g)"):format(winW, ageRight, goldLeft))
 	assert(cTitleEnd <= ageLeft, ("Counter at %d: title overlaps age (%g > %g)"):format(winW, cTitleEnd, ageLeft))
 
 	-- Errands: front (depth 1) and deepest breadcrumbs with stops count at right

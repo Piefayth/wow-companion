@@ -28,10 +28,6 @@ local function cached(key, make)
 	return v
 end
 
-function D.Money(copper)
-	return C_CurrencyInfo.GetCoinTextureString(math.floor(copper + 0.5))
-end
-
 -- What a sealed writ opens into: one Craftsman's Writ of its tier, at random.
 -- The client's own tables say which writ is which tier (each one's name
 -- description: Journeyman, Expert, Artisan), and each tier is one run of item

@@ -80,13 +80,28 @@ local function itemCount(m)
 	for _ in pairs(m.items or {}) do n = n + 1 end
 	return n > 0 and n or nil
 end
--- a mail emptied of what it carried, with no text of its own, goes (the house's do)
-NO_CLOSE_EVENT = false
+-- a mail emptied of what it carried, with no text of its own, goes (the house's do); LATE_CLOSE: it
+-- goes a frame later, after the next take is already out (its close then names a place below that take's)
+NO_CLOSE_EVENT, LATE_CLOSE, LATE = false, false, {}
 local function emptied(i)
 	local m = INBOX[i]
 	if m.money == 0 and not itemCount(m) then
+		if LATE_CLOSE then LATE[#LATE + 1] = m return end
 		table.remove(INBOX, i)
 		if not NO_CLOSE_EVENT then FIRE("CLOSE_INBOX_ITEM", i) end
+	end
+end
+local function lateCloses()
+	local late = LATE
+	LATE = {}
+	for _, m in ipairs(late) do
+		for k, x in ipairs(INBOX) do
+			if x == m then
+				table.remove(INBOX, k)
+				FIRE("CLOSE_INBOX_ITEM", k)
+				break
+			end
+		end
 	end
 end
 function GetInboxNumItems() return #INBOX, #INBOX end
@@ -150,6 +165,7 @@ function TICK(n)
 		for _, f in ipairs(FRAMES) do
 			if f.shown and f.scripts.OnUpdate then f.scripts.OnUpdate(f, 0.2) end
 		end
+		lateCloses()
 	end
 end
 function EVENTS()
@@ -575,7 +591,7 @@ end""")
          "seller Dew x5 950 | buyer 5504 x20 nil")
     want("the COD and the GM's mail are left", lua.eval("#INBOX"), 2)
     want("the collect ended", lua.eval("WC.Mail.Taking() == nil"), True)
-    want("and said what it took", lua.eval("SAID[#SAID]"), "Mail: took 5.")
+    want("and said what it took, and what it left and why", lua.eval("SAID[#SAID]"), "Mail: took 5. COD: 1 left to pay. From a GM: 1 to open.")
 
     run("FILL() table.insert(INBOX, {sender='Alt', subject='stuff', money=100, items={}}) WC.Mail.CollectLetter(WC.Mail.Inbox()[5]) TICK(40)")
     want("one letter only", calls(), "money stuff | item stuff:9 | item stuff:10")
@@ -594,6 +610,19 @@ end""")
     want("Take all without CLOSE_INBOX_ITEM notes every house take", lua.eval("COLLECTED()"),
          "buyer 5504 x20 nil | buyer 5504 x20 nil | seller Dew x5 950")
     want("Take all without CLOSE_INBOX_ITEM says total took", lua.eval("SAID[#SAID]"), "Mail: took 3.")
+    # a commodity sold in parts: a sale mail a part, alike but for their money; each emptied mail goes a
+    # frame late, its close coming while the next take is out (Take all said "2 refused", 2026-12-09)
+    run("LATE_CLOSE = true WowCompanionMarketDB.trades = {} INBOX = { "
+        "{ sender = 'House', system = true, subject = 'Auction successful: Murloc Eye', money = 900, invoice = { kind = 'seller', name = 'Murloc Eye', count = 6 } }, "
+        "{ sender = 'House', system = true, subject = 'Auction successful: Murloc Eye', money = 900, invoice = { kind = 'seller', name = 'Murloc Eye', count = 6 } }, "
+        "{ sender = 'House', system = true, subject = 'Auction successful: Murloc Eye', money = 2400, invoice = { kind = 'seller', name = 'Murloc Eye', count = 16 } }, "
+        "{ sender = 'House', system = true, subject = 'Auction won: Tangy', money = 0, invoice = { kind = 'buyer', name = 'Tangy', count = 20 }, items = { [1] = { id = 5504, n = 20 } } }, "
+        "{ sender = 'House', system = true, subject = 'Auction won: Tangy', money = 0, invoice = { kind = 'buyer', name = 'Tangy', count = 20 }, items = { [1] = { id = 5504, n = 20 } } }, "
+        "} SAID = {} WC.Mail.Collect() TICK(60) LATE_CLOSE = false")
+    want("Take all with each close late: every sale and every item taken", (lua.eval("#INBOX"), lua.eval("SAID[#SAID]")), (0, "Mail: took 5."))
+    want("Take all with each close late: each noted once", lua.eval("COLLECTED()"),
+         "seller Murloc Eye x6 900 | seller Murloc Eye x6 900 | seller Murloc Eye x16 2400 | buyer 5504 x20 nil | buyer 5504 x20 nil")
+    calls()
     # CollectLetter without CLOSE_INBOX_ITEM still stops after its one letter
     run("NO_CLOSE_EVENT = true INBOX = { "
         "{ sender = 'Alt', subject = 'stuff', money = 100, items = {} }, "
@@ -636,8 +665,21 @@ end""")
     """)
     want("matching-item MAIL_FAILED while pending: not noted", lua.eval("COLLECTED()"), "")
     calls()
-    # shifted CLOSE_INBOX_ITEM: an earlier envelope closes (a < l.index), shifting l.index, then the shifted index
-    # closes; Mail.lua conservatively refuses to credit a shifted close as this take's receipt (Mail.lua:659-660)
+    # an earlier envelope closes while a take is out (a < its place): the take's mail is a place up. The
+    # mail now at its old place closing is not its receipt; its own close, at its new place, is
+    run("""
+        FILL() WowCompanionMarketDB.trades = {}
+        local m = WC.Mail.Inbox()[4]
+        WC.Mail.Take(m, m.items[1])
+        PENDING = nil
+        table.remove(INBOX, 1)
+        FIRE('CLOSE_INBOX_ITEM', 1)
+        table.remove(INBOX, 4)
+        FIRE('CLOSE_INBOX_ITEM', 4)
+        TICK(5)
+    """)
+    want("an earlier close: the mail at the take's old place closing is not its receipt", lua.eval("COLLECTED()"), "")
+    calls()
     run("""
         FILL() WowCompanionMarketDB.trades = {}
         local m = WC.Mail.Inbox()[4]
@@ -649,7 +691,7 @@ end""")
         FIRE('CLOSE_INBOX_ITEM', 3)
         TICK(5)
     """)
-    want("shifted CLOSE_INBOX_ITEM: conservative refusal (not falsely credited)", lua.eval("COLLECTED()"), "")
+    want("an earlier close: the take's mail closing at its new place is its receipt", lua.eval("COLLECTED()"), "buyer 5504 x20 nil")
     calls()
     # an item the record owes, taken from a mail that is not the house's, is noted (as a return)
     run("FILL() WowCompanionMarketDB.trades = { ['Tester Realm'] = { { ev = 'bought', id = 9, units = 3, at = 0 } } } "
@@ -701,7 +743,7 @@ end""")
     run("FILL() WowCompanionMarketDB.trades = {} INBOX[1].unloaded = true SAID = {} WC.Mail.Collect() TICK(40)")
     want("an unread invoice: its money not taken", ("money Auction successful: Dew" in calls(), lua.eval("COLLECTED()")),
          (False, "buyer 5504 x20 nil"))
-    want("an unread invoice: said", lua.eval("SAID[#SAID]"), "Mail: took 4. Not collected: 1 invoice still loading.")
+    want("an unread invoice: said", lua.eval("SAID[#SAID]"), "Mail: took 4. COD: 1 left to pay. From a GM: 1 to open. Not collected: 1 invoice still loading.")
     want("an unread invoice: no take of it", lua.eval("select(2, WC.Mail.Take(WC.Mail.Inbox()[1]))"), "Loading")
     run("INBOX[1].unloaded = nil WC.Mail.Collect() TICK(40)")
     want("the invoice read: taken and noted", (calls(), lua.eval("COLLECTED()")),
@@ -710,7 +752,7 @@ end""")
     # Both money letters, including the money on a blocked attachment's own envelope.
     run("FILL() FREE = 0 SAID = {} WC.Mail.Collect() TICK(40)")
     want("full bags: all free money", calls(), "money Auction successful: Dew | money stuff")
-    want("full bags: what stayed", lua.eval("SAID[#SAID]"), "Mail: took 2. Bags full: 3 attachments left.")
+    want("full bags: what stayed", lua.eval("SAID[#SAID]"), "Mail: took 2. Bags full: 3 attachments left. COD: 1 left to pay. From a GM: 1 to open.")
 
     for reverse in (False, True):
         run("""
@@ -724,10 +766,10 @@ end""")
           assert(INBOX[1].items[1].id==9 and INBOX[2].cod==500 and INBOX[3].gm and not INBOX[4].read)
         """, reverse)
         want("both orders, only the free money", calls(), "money coins")
-        want("partial completion", lua.eval("SAID[#SAID]"), "Mail: took 1. Bags full: 1 attachment left.")
+        want("partial completion", lua.eval("SAID[#SAID]"), "Mail: took 1. Bags full: 1 attachment left. COD: 1 left to pay. From a GM: 1 to open.")
         run("WC.Mail.Collect(); TICK(120)")
         want("blocked-only job finished without a take", (calls(), lua.eval("WC.Mail.Taking() == nil")), ("", True))
-        want("blocked-only completion", lua.eval("SAID[#SAID]"), "Mail: took 0. Bags full: 1 attachment left.")
+        want("blocked-only completion", lua.eval("SAID[#SAID]"), "Mail: took 0. Bags full: 1 attachment left. COD: 1 left to pay. From a GM: 1 to open.")
 
     # The first attachment consumes the last slot. The remaining cash is still free.
     run("FILL(); FREE=1; INBOX={INBOX[4], INBOX[5], INBOX[1]}; WC.Mail.Collect(); TICK(); FREE=0; TICK(60)")

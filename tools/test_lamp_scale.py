@@ -3,17 +3,18 @@ needs lupa).
 
 A look's size is in UI units, drawn as whole physical pixels, at least one (Style.Snap, Style.lua).
 The lamp was approved at 3840x2160 at the player's scale (about 2 pixels a unit: a two-line row 94
-px, 47 at 1920x1080): its lines 4 pixels there and the foot line lifted 5. Counted in physical
-pixels, the lines stood twice as thick in proportion at 1920x1080 (the player, 2026-12-08).
+px, 47 at 1920x1080): its lines 4 pixels there and the wash under the foot line 5. Counted in
+physical pixels, the lines stood twice as thick in proportion at 1920x1080 (the player, 2026-12-08).
+Its lines stand on the row's edges, where the dividers are (the foot line lifted off the row's foot
+stood above the divider: the player, 2026-12-09), the wash under the foot line below the row.
 
 This loads the real Style.lua under the game's Lua on a stand-in of the frames, lays a two-line
 row's lamp at each screen height with the window at that scale, resolves its bands' anchors and
 checks, in physical pixels: at 2160 the lines 4 and the lift 5, as approved; at every height the
 lines and the lift the approved ones as units, at that height's pixels, rounded, at least 1 (so
-whole pixels); the four bands filling the row from top to foot with nothing between them; and the
-space between the
-lines standing where the approved one does, in proportion, within one pixel (half the lift over
-the row's middle: at 1080 within one pixel of the middle).
+whole pixels); the top line to the foot line filling the row from its top to its foot with nothing
+between the bands, the wash under the foot line below the row; and the space between the lines on
+the row's middle.
 """
 import os
 import sys
@@ -125,8 +126,10 @@ def main():
         for i, (_, _, shown) in enumerate(bands, 1):
             if not shown:
                 faults.append(f"{high}: band {i} hidden")
-        if abs(t1 - row_px) > 1e-6 or abs(f4) > 1e-6:
-            faults.append(f"{high}: the lamp spans {f4:.2f} to {t1:.2f}, not the row's 0 to {row_px:.2f}")
+        if abs(t1 - row_px) > 1e-6 or abs(f3) > 1e-6:
+            faults.append(f"{high}: the lines span {f3:.2f} to {t1:.2f}, not the row's 0 to {row_px:.2f}")
+        if abs(t4) > 1e-6:
+            faults.append(f"{high}: the wash under the foot line begins at {t4:.2f}, not the row's foot")
         if abs(f1 - t2) > 1e-6 or abs(f2 - t3) > 1e-6 or abs(f3 - t4) > 1e-6:
             faults.append(f"{high}: the bands do not meet: {bands}")
         if abs(line - want_line) > 1e-6 or abs(foot_line - want_line) > 1e-6:
@@ -135,8 +138,8 @@ def main():
             faults.append(f"{high}: the lift is {lift:.2f} px, not {want_lift}")
         # the space between the lines: its middle over the row's, against the approved one's in proportion
         over = (f1 + t3) / 2 - row_px / 2
-        if abs(over - 2.5 * k) > 1:
-            faults.append(f"{high}: the space between the lines stands {over:.2f} px over the row's middle, not {2.5 * k:.2f}")
+        if abs(over) > 1e-6:
+            faults.append(f"{high}: the space between the lines stands {over:.2f} px over the row's middle")
         said.append(f"{high}: lines {line:.0f}, lift {lift:.0f}, space {over:+.1f} px of a {row_px:.0f} px row")
     if faults:
         print("lamp scale: FAIL\n  " + "\n  ".join(faults))

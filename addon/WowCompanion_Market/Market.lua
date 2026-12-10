@@ -504,7 +504,7 @@ end
 -- Each reads Blizzard's snapshots with the game's scans (historyOf): Latest(house, own)
 -- the game's alone with own.
 -- A seed lives only in its snapshot, bound to the reducer contract digest.
-local CATALOGUE_FORMAT = "857bb52c30e78451980eb6bc4c02c4f69824aee0cc5e921d370b049e588efd08"
+local CATALOGUE_FORMAT = "7c12fef78b99462e95c4827a34fb6fdfa4380856289207da6d1fc1a95e116c55"
 WC.Market = {
 	MIN_DAYS = 1,
 	LISTING = LISTING,
@@ -697,8 +697,12 @@ function WCMarketScan()
 	end)
 end
 
--- Auction house indicator in every tab's header band (Core's Style.HeadIndicator): lit while at a house
+-- Auction house indicator in every tab's header band (Core's Style.HeadIndicator): the house the
+-- pages are about by its banner (the house open, else the player's faction's; the goblins' its coin),
+-- lit while at a house
+local BANNER = { Horde = [[Interface\Icons\INV_BannerPVP_01]], Alliance = [[Interface\Icons\INV_BannerPVP_02]],
+	Neutral = [[Interface\Icons\INV_Misc_Coin_02]] }
 if WC.Style and WC.Style.HeadIndicator then
-	WC.Style.HeadIndicator({ key = "house", order = 1, icon = [[Interface\Icons\INV_Hammer_15]],
+	WC.Style.HeadIndicator({ key = "house", order = 1, icon = function() return BANNER[WC.Market.Open() or WC.Market.Home()] end,
 		state = function() return WC.Market.Open() ~= nil end })
 end

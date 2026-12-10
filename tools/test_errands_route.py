@@ -266,6 +266,31 @@ end
 return out
 """
 
+# one errand, one shape (the player, 2026-12-09: standing errands laid out unlike the others, the panels
+# misaligned as the data differed): a standing errand's row as a plan's step's, and the panel beside
+# either the same lines in the same order, a fact's line laid whether its value is known or not
+SHAPE = r"""
+TAB(PAGE)
+for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
+local t = TOOL
+local said
+local lines = t.Lines
+t.Lines = function(self, list)
+	local k = {}
+	for i, l in ipairs(list) do k[i] = l.kind == "title" and "<place>" or (i == 2 and "<state>") or l.text end
+	said = table.concat(k, "|")
+	return lines(self, list)
+end
+local function rowOf(key) for _, it in ipairs(t.items) do if it.key == key then return it end end end
+local function shape(it) return ("%s %s %s"):format(tostring(it.icon), tostring(it.iconSize), tostring(it.state ~= nil)) end
+local out = {}
+t.chosen = "errand:9" t:Draw()
+out.standing_row, out.standing_panel = shape(rowOf("errand:9")), said
+t.chosen = "plan:Town run" t:Draw() t:Press() t.chosen = "step:3" t:Draw()
+out.step_row, out.step_panel = shape(rowOf("step:3")), said
+return out
+"""
+
 # the errands changed while the tab is open: told on the bus, drawn in the next frame, never by leaving
 CHANGES = r"""
 TAB(PAGE)
@@ -546,6 +571,10 @@ def main():
     a = load().execute(AWAY)
     want("the plans' panel: a distance measured late moves no line", a["front"], "the same lines")
     want("a plan's panel: a distance measured late moves no line", a["plan"], "the same lines")
+    s = load().execute(SHAPE)
+    want("a standing errand's row is a step's: its ring, its size, its state", s["standing_row"], s["step_row"])
+    want("a standing errand's panel: the place, its state, then each fact in order", s["standing_panel"], "<place>|<state>|Progress|Away")
+    want("a step's panel: the same lines, its stop's steps left after them", s["step_panel"], "<place>|<state>|Progress|Away|To do")
     c = load().execute(CHANGES)
     want("an errand added while the plans show is drawn among them", c["added"], "plan:Town run,errand:9,errand:10")
     if "Repair the axe" not in str(c["added_words"]).split("|"):

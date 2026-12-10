@@ -22,7 +22,6 @@ WC = {
 	Has = function() return false end,
 }
 C_Item = { GetItemInfo = function() return nil end }
-C_CurrencyInfo = { GetCoinTextureString = function(c) return tostring(c) end }
 wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
 -- 3,000 creatures of 20 drops each, a few skinned and grouped
 local mobs, party = {}, {}

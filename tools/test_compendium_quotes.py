@@ -1,5 +1,9 @@
-"""Compendium quote timelines on the real item page and History; simulated read-only house."""
+"""Compendium quote timelines on the real item page and History; simulated read-only house. And every
+door to another tab on the item page opens something when pressed: away from the house the Counter's
+Buy and Sell cannot be stood in, so the page offers no door to them (View listings pressed away did
+nothing: it opened and left at once, 2026-12-09); at the house the door opens the Buy page."""
 from pathlib import Path
+import re
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import harness_compendium as window
@@ -145,4 +149,40 @@ answer(old,NOW,3,1,true);assert(MK.visit.wait)
 answer(other,NOW,48,1,true);C.BookRedraw()
 assert(#actual==1 and actual[1].low==48 and u.facts[1]:GetText():match("48c each$"))
 """)
-    print("Dated quote, equal-time points, fixed item rows, partial/empty/error, late selection/house: passed.")
+    # the links between tabs, Window.lua's own registry (WC.Companion.Opens/CanOpen/Open)
+    lua = world()
+    source = (Path(__file__).resolve().parent.parent / "addon" / "WowCompanion_Agent" / "Window.lua").read_text(encoding="utf-8")
+    links = re.search(r"(?ms)^local openers = \{\}$.*?^function WC\.Companion\.Open\(.*?^end$", source)
+    if not links:
+        sys.exit("Window.lua's openers not found")
+    lua.execute(links.group(0))
+    lua.execute(r"""
+u.shift:SetSize(560,360);u.lay()
+OPENED={}
+WC.Companion.Opens("buy", function(id) OPENED[#OPENED+1]="buy:"..id end, function() return HOUSE ~= nil end)
+WC.Companion.Opens("selling", function(id) OPENED[#OPENED+1]="sell:"..tostring(id) end, function() return HOUSE ~= nil end)
+-- every door to another tab on the page, pressed: each opens what it names
+function doors()
+    local said={}
+    for i,r in ipairs(u.items) do
+        if r.go and r.go.kind=="link" then
+            local before=#OPENED
+            u.cross(u.slots[i].stop)
+            said[#said+1]=r.key..(#OPENED>before and ">"..OPENED[#OPENED] or ">nothing")
+        end
+    end
+    return table.concat(said," ")
+end
+-- item 101: the home house's last read lists it (the harness's Latest), its history one read
+WC.Market.Series=function(h,id) return id==101 and {{taken=NOW-100,low=50,gone=0}} or {} end
+HOUSE=nil
+item(101)
+AWAY=doors()
+HOUSE="Horde"
+C.BookRedraw()
+HERE=doors()
+""")
+    away, here = lua.eval("AWAY"), lua.eval("HERE")
+    assert away == "", "away from the house, a door to the Counter that opens nothing: " + away
+    assert "price:now>buy:101" in here and "nothing" not in here, "at the house, the doors: " + here
+    print("Dated quote, equal-time points, fixed item rows, partial/empty/error, late selection/house, every door opens: passed.")

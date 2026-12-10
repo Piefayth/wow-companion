@@ -40,16 +40,21 @@ function WC.Companion.AddTab(name, fill)
 end
 -- The window's tabs by name, and links between them (the window design, section 1: a tool's row
 -- naming a thing opens the thing's Compendium page with the tool beneath it). A tab that shows pages
--- registers what it opens: WC.Companion.Opens(kind, fn(arg, from)); WC.Companion.Open(kind, arg,
--- from) asks it (nil when nothing opens that kind: the addon is not loaded); WC.Companion.CanOpen(kind).
+-- registers what it opens: WC.Companion.Opens(kind, fn(arg, from), can(arg) -> whether it can open
+-- now: a place that cannot be stood in now, as the Counter's Buy away from the house, is never a door
+-- elsewhere: pressed, it opened and left at once, the link "did nothing", 2026-12-09);
+-- WC.Companion.Open(kind, arg, from) asks it (nil when it cannot open now or nothing opens that kind:
+-- the addon is not loaded); WC.Companion.CanOpen(kind, arg).
 -- from = { key, tab, trail = { crumbs }, back = fn }: the place the link came from, back puts it again.
 -- WC.Companion.ShowTab(name) chooses a tab by its name (out of a fight: tabs change only then).
 local openers = {}
-function WC.Companion.Opens(kind, fn) openers[kind] = fn end
-function WC.Companion.CanOpen(kind) return openers[kind] ~= nil end
+function WC.Companion.Opens(kind, fn, can) openers[kind] = { fn = fn, can = can } end
+function WC.Companion.CanOpen(kind, arg)
+	local o = openers[kind]
+	return o ~= nil and (o.can == nil or o.can(arg) == true)
+end
 function WC.Companion.Open(kind, arg, from)
-	local fn = openers[kind]
-	if fn then return fn(arg, from) end
+	if WC.Companion.CanOpen(kind, arg) then return openers[kind].fn(arg, from) end
 end
 local showTab -- set once the window is built
 function WC.Companion.ShowTab(name)

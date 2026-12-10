@@ -57,6 +57,14 @@ do
 	tool.Draw = function(self, ...)
 		draw(self, ...)
 		if not self.page.scroll:IsShown() then out.rule = out.rule .. self:Top().id .. ":scroll-hidden " end
+		-- every row's key its own: the cursor and the selection are a key (two rows of one key, and
+		-- the cursor could not step past the first; a shelf of thousands is the timings' own, left out
+		-- of this count so it costs them nothing)
+		local keys = {}
+		for _, it in ipairs(#self.items < 1000 and self.items or {}) do
+			if it.key ~= nil and keys[it.key] then out.rule = out.rule .. self:Top().id .. ":twice:" .. tostring(it.key) .. " " end
+			if it.key ~= nil then keys[it.key] = true end
+		end
 		for _, row in pairs(self.list.painted) do
 			local it = row.entry
 			if it and row.shown ~= false then
@@ -907,12 +915,12 @@ do
 	tool.Lines = function(self, lines) said = lines return real(self, lines) end
 	-- a panel tall enough for the whole table, then one too short for it
 	local fit = tool.TableFit
-	tool.TableFit = function() return 30, 0.36 end
+	tool.TableFit = function() return 30, 0.36, 1.15 end
 	tool:Home()
 	tool.chosen = "yours"
 	tool:Draw()
 	local whole = said
-	tool.TableFit = function() return 12, 0.36 end
+	tool.TableFit = function() return 12, 0.36, 1.15 end
 	tool:Draw()
 	local cut = {}
 	for _, l in ipairs(said or {}) do if l.kind == "dim" or l.kind == "title" then cut[#cut + 1] = tostring(l.text) .. (l.value and "=" .. l.value or "") end end
@@ -1166,7 +1174,13 @@ do
 		for i = 1, 12 do errs[i] = { id = 100 + i, text = ("Errand %d %s"):format(i, ("and more of it "):rep(8)), done = { bought = { item = 4234, count = 5, got = 2 } } } end
 		WRAPS = true
 		WC.Errands.AtHouse, WC.Errands.List = function() return errs end, function() return errs end
-		for _, door in ipairs({ { "buying", { "WANTED" } }, { "inbox", { "INBOX" } }, { "errands", { "OPEN" } } }) do
+		-- Posts beside its door: two items up, twelve sold (seen live: the sold took UP's room, its
+		-- label said "2 more" over no item and the sold ran on under the panel's foot)
+		local listings = LISTINGS
+		LISTINGS = { { auction = 1, id = 4234, units = 10, each = 180, total = 1800, status = "active", left = 7000 },
+			{ auction = 2, id = 3820, units = 5, each = 40, total = 200, status = "active", left = 7000 } }
+		for i = 1, 12 do LISTINGS[#LISTINGS + 1] = { auction = 10 + i, id = 2318, units = i, each = 30, total = 30 * i, status = "sold", left = 1500 } end
+		for _, door in ipairs({ { "buying", { "WANTED" } }, { "inbox", { "INBOX" } }, { "errands", { "OPEN" } }, { "yours", { "UP", "SOLD" } } }) do
 			for high = 60, 640, 20 do
 				detail:SetHeight(high)
 				tool.chosen = door[1]
@@ -1192,10 +1206,11 @@ do
 					others[#others + 1] = "inbox 60: did not account for all 24 letters"
 				end
 				if high == 240 and more == 0 then others[#others + 1] = door[1] .. ": a low panel cut nothing, or did not say so" end
+				if door[1] == "yours" and high >= 400 and not seen["Heavy Leather"] then others[#others + 1] = ("yours %d: UP lists no item"):format(high) end
 			end
 		end
 		WRAPS = nil
-		WC.Mail.Letters, WC.Errands.AtHouse, WC.Errands.List = letters, atHouse, list
+		WC.Mail.Letters, WC.Errands.AtHouse, WC.Errands.List, LISTINGS = letters, atHouse, list, listings
 		out.door_panels_seen = #others == 0 and "held" or table.concat(others, "; ", 1, math.min(6, #others))
 		detail:SetHeight(high0)
 		PLAN = kept
@@ -1237,16 +1252,51 @@ do
 		tool:Draw()
 		local _, age, picture = tool:Top().head(tool)
 		local l = tool.indicators.items
-		return tostring(age) .. " " .. picture .. " " .. tostring(l[1].on) .. " " .. tostring(l[2].on)
+		return tostring(age) .. " " .. tostring(picture) .. " " .. tostring(l[1].tex.texture) .. " " .. tostring(l[1].on) .. " " .. tostring(l[2].on)
 	end
 	local wasOpen, wasMail = OPEN, MAILOPEN
 	OPEN, MAILOPEN = "Horde", false
 	out.band_house = band()
+	OPEN = "Neutral"
+	out.band_neutral = band()
 	OPEN, MAILOPEN = nil, true
 	out.band_mail = band()
 	OPEN, MAILOPEN = nil, false
 	out.band_neither = band()
 	OPEN, MAILOPEN = wasOpen, wasMail
+	tool:Home()
+end
+-- Posts, a long list of several runs: down walks every row to the last and up back to the first. A
+-- commodity sold in parts is a sold row of the house's list per part, all under one auctionID (five
+-- of one Murloc Eye auction, 2026-12-09: the cursor stuck on the first of them), two parts alike too
+do
+	LISTINGS = {}
+	for i = 1, 5 do LISTINGS[#LISTINGS + 1] = { auction = 30 + i, id = 4234, units = 20, each = 185 + i, total = 20 * (185 + i), status = "active", left = 7000 } end
+	LISTINGS[#LISTINGS + 1] = { auction = 40, id = 2318, units = 24, each = 15, total = 360, status = "sold", left = 700 }
+	for _, n in ipairs({ 6, 16, 28, 46, 60, 6 }) do
+		LISTINGS[#LISTINGS + 1] = { auction = 41, id = 2318, units = n, each = 15, total = 15 * n, status = "sold", left = 600 }
+	end
+	LISTINGS[#LISTINGS + 1] = { auction = 41, id = 2318, units = 40, each = 15, total = 600, status = "active", left = 7000 }
+	tool:Home()
+	tool.chosen = "yours"
+	tool:Draw()
+	pad.cross()
+	local rows = #tool.items
+	local keys = {}
+	for _, it in ipairs(tool.items) do keys[it.key] = true end
+	local seenKeys, distinct, path = {}, 0, {}
+	local function note()
+		if tool.chosen and not seenKeys[tool.chosen] then seenKeys[tool.chosen], distinct = true, distinct + 1 end
+	end
+	note()
+	for _ = 1, rows + 2 do pad.move(0, 1) tool:Draw() note() end
+	local last = tool.items[rows] and tool.items[rows].key
+	path[#path + 1] = tostring(tool.chosen == last)
+	for _ = 1, rows + 2 do pad.move(0, -1) tool:Draw() end
+	path[#path + 1] = tostring(tool.chosen == (tool.items[1] and tool.items[1].key))
+	local unique = 0
+	for _ in pairs(keys) do unique = unique + 1 end
+	out.posts_walk = ("%d rows, %d keys, %d reached|%s"):format(rows, unique, distinct, table.concat(path, " "))
 	tool:Home()
 end
 -- Posts: a cancel is held, never a tap. Cross is the hold button; the press notes the time, the
@@ -1348,8 +1398,9 @@ LISTINGS = nil
 for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
 tool:Home()
 -- Posts at the house: the listing beside the rows (lit, or under the pointer) has its item's exact
--- version looked at, one look at a time; the last read stands with its age and the band says reading
--- until the answer replaces it; a look that read nothing is asked again only by square; away, none
+-- version looked at, one look at a time; the last read stands and its label (ON THE HOUSE) says reading
+-- until the answer replaces it, never the band; a look that read nothing is asked again only by square;
+-- away, none
 do
 	if LOOK_ANSWER then LOOK_ANSWER() end -- a look of the tests before still out: answered
 	local kept = { LOOK = LOOK, NOLOOKS = NOLOOKS, mouse = WC.Mouse, open = OPEN }
@@ -1358,7 +1409,7 @@ do
 		{ auction = 8, id = 2318, key = { itemID = 2318, itemLevel = 0, itemSuffix = 0 }, units = 10, each = 110, status = "active", left = 7000 },
 		{ auction = 9, id = 3820, key = { itemID = 3820, itemLevel = 0, itemSuffix = 0 }, units = 1, each = 90, status = "active", left = 7000 } }
 	ASKED_LOOKS, LOOKING, FAILED, LOOK, NOLOOKS = {}, nil, nil, nil, true
-	-- the panel's age of the house, and the band's word, as a draw leaves them
+	-- the panel's word on the house (its label's), and the band's (none), as a draw leaves them
 	local function seen()
 		local real, said = tool.Lines, nil
 		tool.Lines = function(self, lines) said = lines return real(self, lines) end
@@ -1366,7 +1417,8 @@ do
 		tool.Lines = real
 		local age
 		for _, l in ipairs(said or {}) do if l.text == "ON THE HOUSE" then age = l.value end end
-		return ("%s %s"):format(tostring(age == "live" and "live" or age and "aged"), select(2, tool:Top().head(tool)))
+		local word = (age == "live" or age == "reading" or age == "no answer") and age or age and "aged"
+		return ("%s|%s"):format(tostring(word), tostring((select(2, tool:Top().head(tool)))))
 	end
 	tool.chosen = "yours"
 	tool:Draw()
@@ -3432,6 +3484,14 @@ def main():
         if got != expect:
             problems.append("%s: %r, wanted %r" % (name, got, expect))
 
+    # money: every coin under the largest there is stands, a coin of none "00"; none over it
+    coins = lua.execute(r'''local t = {}
+        for _, c in ipairs({ 60010, 13000, 900, 48, 0, 10304, 10000 }) do
+            t[#t + 1] = (STYLE_MONEY(c):gsub("|TInterface\\Common\\spacer[^|]*|t", ""):gsub("|TInterface\\MoneyFrame\\UI%-(%a)%a*Icon[^|]*|t", function(k) return k:lower() end))
+        end
+        return table.concat(t, ",")''')
+    want("money: a coin of none under the largest is 00, none over it", coins,
+         "6g 00s 10c,1g 30s 00c,9s 00c,48c,0c,1g 3s 4c,1g 00s 00c")
     for m in str(o["misfits"] or "").splitlines():
         problems.append("fit: " + m)
     want("the Counter's doors, in a visit's order, Errands last", o["counter"], "scan,selling,yours,bids,buying,inbox,send,errands")
@@ -3486,6 +3546,8 @@ def main():
                  if f.endswith(".lua") and '"Options_List_Active"' in open(os.path.join(d, f), encoding="utf-8", errors="replace").read()]
     want("no row of ours is lit by the game's stretched Options_List_Active", stretched, [])
     want("a panel's label over nothing", o["up_empty"], "UP|none")
+    want("Posts: down walks every row of a long list of runs to the last, up back to the first", o["posts_walk"],
+         "13 rows, 13 keys, 13 reached|true true")
     want("nothing to post: the Sell door says what it holds", o["sell_door_held"], "1 no price, 1 held back")
     want("and its panel each with why", o["sell_table_held"],
          "striped units,asking|TO POST|none|NOT TO POST|@Heavy Leather=under +25%|@Odd Trinket=no price")
@@ -3558,9 +3620,10 @@ def main():
          "<words <words >figures >figures")
     want("too short for every day: the rest one line, their reads summed, none left out", o["scan_short"], "|".join(cut(9)))
     want("today's reads filling the panel: no EARLIER begun under them", o["scan_full"], "|".join(cut(5)))
-    want("the band at the house: its banner, the house's light on", o["band_house"], "nil Interface\\Icons\\INV_BannerPVP_01 true false")
-    want("the band at the mailbox: the read's age and the banner, the mailbox's light on", o["band_mail"], "10 min ago Interface\\Icons\\INV_BannerPVP_01 false true")
-    want("the band at neither: both lights off", o["band_neither"], "10 min ago Interface\\Icons\\INV_BannerPVP_01 false false")
+    want("the band at the house: no picture of the place's own, the house light its banner, on", o["band_house"], "nil nil Interface\\Icons\\INV_BannerPVP_01 true false")
+    want("the band at the goblins' house: the house light its coin", o["band_neutral"], "nil nil Interface\\Icons\\INV_Misc_Coin_02 true false")
+    want("the band at the mailbox: the read's age, the house light the faction's banner, off; the mailbox's on", o["band_mail"], "10 min ago nil Interface\\Icons\\INV_BannerPVP_01 false true")
+    want("the band at neither: both lights off", o["band_neither"], "10 min ago nil Interface\\Icons\\INV_BannerPVP_01 false false")
     want("Posts: the sold under their own label, what each pays, no cancel", o["yours_rows"],
          "BEATEN:Heavy Leather x10:180c:Cancel for 12c|:Heavy Leather x4:190c:Cancel for 12c|FIRST IN LINE:Stranglekelp x5:40c:Cancel for 12c|SOLD:Heavy Leather x2:950c:nil")
     want("Sell's headings on screen", o["sell_labels_shown"], "TO POST,HELD BACK")
@@ -3652,11 +3715,11 @@ def main():
     want("held its time, the release cancels", o["cancel_held"], "cancel 7")
     want("one cancel a hold", o["cancel_once"], 1)
     want("Posts: the page opens with its first row's item asked", bool(o["posts_entered"]), True)
-    want("Posts at the house: the lit listing's exact version asked; the last read with its age, the band reading",
-         o["posts_lit"], "4234:7|aged reading")
+    want("Posts at the house: the lit listing's exact version asked; its label says reading, the band nothing",
+         o["posts_lit"], "4234:7|reading|nil")
     want("Posts: no second look while one is out", o["posts_one_out"], "4234:7")
-    want("Posts: the answer replaces the read, nothing asked again", o["posts_answered"], "live live|1")
-    want("Posts: a look that read nothing said, not asked again by a draw; square asks", o["posts_failed"], "aged no answer|0|Refresh")
+    want("Posts: the answer replaces the read, nothing asked again", o["posts_answered"], "live|nil|1")
+    want("Posts: a look that read nothing said, not asked again by a draw; square asks", o["posts_failed"], "no answer|nil|0|Refresh")
     want("Posts: square asks the failed look again", o["posts_refresh"], "4234:7,2318,2318")
     want("Posts with the mouse: hover alone does not change which listing is inspected", o["posts_hover"], 0)
     want("Posts away: nothing asked", o["posts_away"], 0)

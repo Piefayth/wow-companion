@@ -53,12 +53,13 @@ local function lamps(expected)
             assert(b.entry.key==expected, ("unexpected lamp: %s (wanted %s)"):format(b.entry.key,tostring(expected)))
             found=found+1
         end
-        -- the hover is the faint washed bronze (Style.RowHover), never gold or the lamp (2026-12-08)
+        -- the hover is the lamp's own art, faint, in the washed bronze (Style.RowHover), never gold or the
+        -- lamp at its strength (2026-12-08), never another art (2026-12-09)
         local h=b.hoverLight
-        assert(h, "row without a hover light: "..b.entry.key)
-        local c=h.vertexColor
+        assert(h and h.bands, "row without the faint lamp: "..b.entry.key)
+        local c=h.bands[1].vertexColor
         assert(c and c[1]==WC.Style.ROW_HOVER[1] and c[2]==WC.Style.ROW_HOVER[2] and c[3]==WC.Style.ROW_HOVER[3], "hover not the washed bronze: "..b.entry.key)
-        assert((h.alpha or 1)<=0.35, "hover light too strong: "..b.entry.key)
+        assert((c[4] or 1)<=0.35, "hover light too strong: "..b.entry.key)
     end
     assert(found==(expected and 1 or 0), "lamp missing: "..tostring(expected))
 end

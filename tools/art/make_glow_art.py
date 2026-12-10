@@ -7,11 +7,14 @@ tiles stand 8 apart).
 
     python tools/make_glow_art.py      writes addon/WowCompanion/Art/Ember-<v>.tga
 
-One square texture, nine-sliced (Style.Ember), blend ADD: colour in its RGB, strength in its alpha.
-In units from the button's edge (the texture is PX pixels a unit):
-- the frame heats: a pale gold core a unit wide on the edge, amber a unit either side of it;
-- inside, a glow that drops fast and tails long, amber going to a deep orange-brown, gone by
-  REACH units (short of a tile's picture and words);
+One square texture, nine-sliced (Style.Ember), blend ADD: white, its strength in its alpha, laid in
+the window's lit bronze as the row's lamp is (one highlight: the tile's glow had its own amber, the
+player, 2026-12-09: "a different colour from the row highlight"). The shape is round 2's, its light
+weighed as round 2's colours were (CORE, AMBER, DEEP: their brightest channel). In units from the
+button's edge (the texture is PX pixels a unit):
+- the frame heats: a core a unit wide on the edge, fainter a unit either side of it;
+- inside, a glow that drops fast and tails long, gone by REACH units (short of a tile's picture
+  and words);
 - outside, a small dense bloom, gone by BLOOM units;
 - lit from above: glow and bloom 1.4 at the top edge, 0.6 at the foot.
 
@@ -19,16 +22,16 @@ The game keeps a texture for the session under its path, so a change bumps VERSI
 """
 import os
 import struct
-
-import numpy as np
-
-import artout
 import sys
+
 _ART = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [_ART, os.path.dirname(_ART)]
 import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
+import numpy as np  # noqa: E402
 
-VERSION = 2
+import artout  # noqa: E402
+
+VERSION = 3
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion", "Art")
 PX = 2          # texture pixels a unit
@@ -85,8 +88,7 @@ def texture():
     rgb = light(inside, outside, top)
     rgb = rgb.reshape(side, ss, side, ss, 3).mean(axis=(1, 3))
     alpha = np.clip(rgb.max(axis=2), 0, 1)
-    colour = np.where(alpha[..., None] > 1e-4, rgb / np.maximum(alpha[..., None], 1e-4), 0)
-    out = np.dstack([np.clip(colour, 0, 1), alpha])
+    out = np.dstack([np.ones_like(rgb), alpha])
     return (out * 255 + 0.5).astype(np.uint8)
 
 

@@ -22,9 +22,6 @@ local tool
 local MINE = WC.Style.GOLD -- the player's own auction on a ladder: gold, never a colour box
 -- the doors' pictures are all icon art (Style.IconKind: a set never mixes pictures and glyphs)
 local SELLING_ICON, COLLECT_ICON = [[Interface\Icons\INV_Misc_Coin_01]], [[Interface\Icons\INV_Letter_15]]
--- a house by its faction's banner, the band's (the word "Horde" was the band's longest)
-local HOUSE_ICON = { Horde = [[Interface\Icons\INV_BannerPVP_01]], Alliance = [[Interface\Icons\INV_BannerPVP_02]],
-	Neutral = [[Interface\Icons\INV_Misc_Coin_02]] }
 
 -- a link's version (Market.Version, the one definition: its bonus IDs, "" with none); nil with no link
 local function versionOf(link) return link and Mk().Version(link) or nil end
@@ -68,6 +65,12 @@ local function reason(id, asking, lines, bare, version, as, stock)
 		tool.chart:Plot(reads, asking, nil, 14 * 86400, time(), false)
 	end
 	local rungs, age, bidOnly = ladder(id, version, as)
+	-- the look of this very item under way, or come back with nothing: said where it is about, on
+	-- the ladder's label, never in the band
+	if as and open() then
+		if T().Looking(as) then age = "reading"
+		elseif T().LookFailed(as) and not T().Fresh(as) then age = "no answer" end
+	end
 	if not bare then lines[#lines + 1] = { text = "ON THE HOUSE", value = age, kind = "head" } end
 	-- six rungs where the panel has the lines for them and the facts under them (its label, yours,
 	-- up to six facts); in a lower panel the far rungs go first, never the facts
@@ -109,8 +112,8 @@ end
 -- The house's listings of the item the cursor reads (Sell's row, a listing of yours), asked by both
 -- pages here: at the house, its look aged past fresh (T.Fresh), and no look of ours out (one at a time:
 -- looks sent together lose answers, Trade.lua); one that read nothing this visit (T.LookFailed) only
--- when the player asks for Refresh. The page draws again as it is asked (Sell's row,
--- Posts' band say reading) and as it answers.
+-- when the player asks for Refresh. The page draws again as it is asked (its ON THE HOUSE label says
+-- reading) and as it answers.
 -- key: the exact version's item key, the look kept as T.As(key); nil, the item's.
 local function wantLook(id, key, as, again)
 	if not open() or T().Looking() or (not again and (T().Fresh(as) or T().LookFailed(as))) then return end
@@ -422,15 +425,7 @@ local function beaten(a)
 	end
 	return false
 end
--- The selected active listing's latest market read.
-local reading
-function yours.head()
-	if open() and reading then
-		if T().Looking(reading) then return gold(), "reading" end
-		if T().LookFailed(reading) and not T().Fresh(reading) then return gold(), "no answer" end
-	end
-	return gold(), open() and "live" or "as last read"
-end
+function yours.head() return gold() end
 function yours.verbs(t)
 	return { { label = "Refresh", disabled = not open() and "Not at the auction house" or nil,
 		run = function()
@@ -453,11 +448,18 @@ local function cancelToken(a, fee)
 		return table.concat({ house(), a.auction, a.id, a.link or "", a.units, a.each, a.deposit or "?", fee }, ":")
 	end
 end
+-- A row's key is its own: an auction is one listing up, but every part of it sold is a row of the
+-- house's list under the same auctionID (a commodity bought in parts: five sold rows of one Murloc
+-- Eye auction shared a key and the cursor could not step past the first, 2026-12-09). A sale is its
+-- auction, units and total, and its count among sales the same in all three.
 function yours.items()
 	local runs = { beaten = {}, first = {}, out = {}, sold = {} }
+	local sales = {}
 	for _, a in ipairs(T().Listings()) do
 		if a.status == "sold" then
-			runs.sold[#runs.sold + 1] = { kind = "thing", key = "auction:" .. a.auction, name = named(a), detail = a.left and span(a.left) or nil,
+			local sale = ("sold:%d:%d:%d"):format(a.auction, a.units, a.total)
+			sales[sale] = (sales[sale] or 0) + 1
+			runs.sold[#runs.sold + 1] = { kind = "thing", key = sale .. ":" .. sales[sale], name = named(a), detail = a.left and span(a.left) or nil,
 				right = money(pays(a)), icon = C_Item.GetItemIconByID(a.id), tip = a.link or "item:" .. a.id, a = a }
 		elseif a.status == "active" then
 			local row = { kind = "thing", key = "auction:" .. a.auction, name = named(a),
@@ -484,25 +486,18 @@ function yours.items()
 	return out
 end
 
-function yours.leave() reading = nil end
 function yours.panel(t, item)
-	local was = reading
-	reading = nil
 	if not (item and item.a) then
-		if was ~= reading then t:Later() end
 		return t:Lines(#t.items > 0 and { { text = "Select a listing." } } or {})
 	end
 	local a = item.a
 	if a.status == "sold" then
-		if was ~= reading then t:Later() end
 		local lines = { { text = "Sold", value = money(a.total) }, { text = "Cut", value = money(a.total - pays(a)) },
 			{ text = "Pays", value = money(pays(a)), kind = "title" } }
 		if a.left then lines[#lines + 1] = { text = "Left", value = span(a.left) } end
 		return t:Lines(lines)
 	end
 	local key, as = auctionLook(a)
-	reading = as
-	if was ~= reading then t:Later() end
 	wantLook(a.id, key, as)
 	local cost = open() and C_AuctionHouse.GetCancelCost(a.auction)
 	local lines = { { text = "Total", value = money(a.total or a.each * a.units) } }
@@ -598,7 +593,7 @@ local ERRAND_ICON = [[Interface\Icons\INV_Misc_Note_01]]
 local errands = { id = "errands", title = "Errands", empty = "None open",
 	icon = function() return ERRAND_ICON end }
 local function houseErrands() return WC.Errands and WC.Errands.AtHouse() or {} end
-function errands.head() return gold(), nil, HOUSE_ICON[house()] end
+function errands.head() return gold() end
 function errands.items()
 	local out = {}
 	for _, e in ipairs(houseErrands()) do
@@ -646,10 +641,10 @@ function counter.verbs()
 	end } }
 end
 function counter.head()
-	-- the house by its banner; away from it, the age of its newest read, whoever made it (that the
-	-- house is open is the band's light)
+	-- away from the house, the age of its newest read, whoever made it (which house, and that it is
+	-- open, is the band's house light: Market's banner)
 	local any = Mk().Latest(house())
-	return gold(), not open() and (any and ago(any.taken) or "never") or nil, HOUSE_ICON[house()]
+	return gold(), not open() and (any and ago(any.taken) or "never") or nil
 end
 -- a scan being read: how far along, in Market's stages (its listings, its gear's links, its records);
 -- asked and not answered yet, said so on an empty bar
@@ -745,11 +740,13 @@ local function none(lines) lines[#lines + 1] = { text = "none", kind = "dim" } e
 -- panel cuts what runs past its foot: a second run stood under it whenever the first was long, and a
 -- fixed eight a run overran a low panel): each run as many as SHOWN, or as few as lets them all
 -- fit; a run cut says how many more, an empty one "none". The one part of
--- every door's panel (Sell, Buy, the Inbox, Errands): layRuns(lines, runs), runs = { { label, items,
--- line = fn(item) -> its line, pictured (its lines carry a picture: taller than a row), total (a
--- line after it: a sum on its rule) } ... }. In the table's rows (ToolPage's TableFit): the first
--- label 2 with a table's titles under it, each later label 1.75, a total 1 and its rule's room.
--- The most lines a run shows is one number for all of them, the largest (eight at most) at which the
+-- every door's panel (Sell, Posts, Buy, the Inbox, Errands): layRuns(lines, runs), runs = { { label,
+-- value (beside the label), items, line = fn(item, k) -> its lines (one, or several: Posts' item over
+-- its prices), pictured (its line carries a picture: taller than a row), high (fn(item, k) -> the
+-- rows an item's lines take, where they are not one line), total (a line after it: a sum on its
+-- rule) } ... }. In the table's rows (ToolPage's TableFit): the first label 2 with a table's titles
+-- under it, each later label 1.75, a total 1 and its rule's room.
+-- The most items a run shows is one number for all of them, the largest (eight at most) at which the
 -- panel holds every run: found in one pass down from eight. A panel too low for every label with a
 -- line under it (the window at its least) says each run as its label and how many it holds, one
 -- line a run, as many runs as it has room for labels (ToolPage's HeadsFit).
@@ -759,8 +756,9 @@ local function layRuns(lines, runs)
 		local sum = 0
 		for i, r in ipairs(runs) do
 			local shown = math.min(#r.items, most)
-			sum = sum + (i > 1 and 1.75 or lines.cols and 2 or 1) + (#r.items == 0 and 1 or shown * (r.pictured and pictured or 1))
+			sum = sum + (i > 1 and 1.75 or lines.cols and 2 or 1) + (#r.items == 0 and 1 or 0)
 				+ (shown < #r.items and 1 or 0) + (r.total and 1 + gap or 0)
+			for k = 1, shown do sum = sum + (r.high and r.high(r.items[k], k) or r.pictured and pictured or 1) end
 		end
 		return sum
 	end
@@ -775,9 +773,11 @@ local function layRuns(lines, runs)
 	end
 	for i, r in ipairs(runs) do
 		local shown = math.min(#r.items, most)
-		lines[#lines + 1] = { text = r.label, kind = "head", cols = i == 1 and lines.cols ~= nil or nil }
+		lines[#lines + 1] = { text = r.label, value = r.value, kind = "head", cols = i == 1 and lines.cols ~= nil or nil }
 		if #r.items == 0 then none(lines) end
-		for k = 1, shown do lines[#lines + 1] = r.line(r.items[k]) end
+		for k = 1, shown do
+			for _, l in ipairs({ r.line(r.items[k], k) }) do lines[#lines + 1] = l end
+		end
 		if shown < #r.items then lines[#lines + 1] = { text = ("%d more"):format(#r.items - shown), kind = "dim" } end
 		if r.total then lines[#lines + 1] = r.total end
 	end
@@ -923,44 +923,40 @@ function behind.yours(lines)
 			p.units = p.units + a.units
 		end
 	end
-	-- what the panel has room for, in the table's rows: the label and its titles, the total and a
-	-- line for what is left out, the sold run; a header after the first costs its room too
-	local fits, gap = tool:TableFit()
-	local room, up, left = fits - 4 - (#sold > 0 and 2 * #sold + (#sold > 1 and 2 or 1) + gap * #sold or 0), 0, 0
-	local used = 1
-	lines[#lines + 1] = { text = "UP", kind = "head", cols = true }
-	if #items == 0 then none(lines) end
-	local headers = 0
+	local up, coming = 0, 0
 	for _, of in ipairs(items) do
 		table.sort(of, function(a, b) return a.each < b.each end)
-		local shown = used + 1 + #of + gap <= room
-		local sum = 0
-		for _, p in ipairs(of) do sum = sum + p.each * p.units end
-		up = up + sum
-		if shown then
-			headers = headers + 1
-			used = used + 1 + #of + (headers > 1 and gap or 0)
-			lines[#lines + 1] = { text = itemName(of.id), icon = C_Item.GetItemIconByID(of.id),
-				value = #of > 1 and money(sum) or nil, rule = headers > 1, band = false }
+		of.sum = 0
+		for _, p in ipairs(of) do of.sum = of.sum + p.each * p.units end
+		up = up + of.sum
+	end
+	for _, a in ipairs(sold) do coming = coming + pays(a) end
+	-- the panel's one part (layRuns): an item's lines are its header (a picture) and its rows, a
+	-- header after the first on its rule
+	local _, gap, pictured = tool:TableFit()
+	local runs = { { label = "UP", items = items,
+		high = function(of, k) return pictured + #of + (k > 1 and gap or 0) end,
+		line = function(of, k)
+			local out = { { text = itemName(of.id), icon = C_Item.GetItemIconByID(of.id),
+				value = #of > 1 and money(of.sum) or nil, rule = k > 1, band = false } }
 			for i, p in ipairs(of) do
 				local before = ahead(of.id, p.each)
-				lines[#lines + 1] = { text = "", band = i % 2 == 1,
+				out[#out + 1] = { text = "", band = i % 2 == 1,
 					cells = { WC.Style.Count(p.units), before == 0 and { "first", FIRST } or WC.Style.Count(before), money(p.each), money(p.each * p.units) } }
 			end
-		else
-			left = left + #of
-		end
+			return unpack(out)
+		end,
+		total = #items > 0 and { text = "Total", value = money(up), kind = "title" } or nil } }
+	if #sold > 0 then
+		runs[2] = { label = "SOLD", value = "pays", items = sold,
+			high = function(_, k) return pictured + 1 + (k > 1 and gap or 0) end,
+			line = function(a, k)
+				return { text = itemName(a.id), icon = C_Item.GetItemIconByID(a.id), rule = k > 1, band = false },
+					{ text = "", band = true, cells = { WC.Style.Count(a.units), nil, nil, money(pays(a)) } }
+			end,
+			total = #sold > 1 and { text = "Total", value = money(coming), kind = "title" } or nil }
 	end
-	if left > 0 then lines[#lines + 1] = { text = ("%d more"):format(left), kind = "dim", band = false } end
-	if #items > 0 then lines[#lines + 1] = { text = "Total", value = money(up), kind = "title" } end
-	local coming = 0
-	for i, a in ipairs(sold) do
-		if i == 1 then lines[#lines + 1] = { text = "SOLD", value = "pays", kind = "head" } end
-		coming = coming + pays(a)
-		lines[#lines + 1] = { text = itemName(a.id), icon = C_Item.GetItemIconByID(a.id), rule = i > 1, band = false }
-		lines[#lines + 1] = { text = "", band = true, cells = { WC.Style.Count(a.units), nil, nil, money(pays(a)) } }
-	end
-	if #sold > 1 then lines[#lines + 1] = { text = "Total", value = money(coming), kind = "title" } end
+	layRuns(lines, runs)
 end
 function behind.bids(lines)
 	-- one column, the bid (an auction is one of its item)
@@ -1022,18 +1018,19 @@ if WC.Companion and WC.Companion.AddTab then
 				-- (what the cursor holds: the Send slots' press, Attach, Swap or Take)
 				"MAIL_SEND_INFO_UPDATE", "CURSOR_CHANGED" })
 		X.tool = tool
-		-- a link from the Compendium's item page into Sell with the cursor on that item
+		-- a link from the Compendium's item page into Sell with the cursor on that item, or into an item's
+		-- Buy page: each only while the place can be stood in (its own closed())
 		if WC.Companion.Opens then
 			WC.Companion.Opens("selling", function(key, came)
 				tool:Linked(came, selling)
 				tool.chosen = key and ("sell:" .. tostring(key)) or nil
 				tool:Draw()
 				WC.Companion.ShowTab("Counter")
-			end)
+			end, function() return not selling.closed() end)
 			WC.Companion.Opens("buy", function(id, came)
 				tool:Linked(came, X.BuyPlace(id))
 				WC.Companion.ShowTab("Counter")
-			end)
+			end, open) -- an item's Buy page stands only at the house (its closed())
 		end
 	end)
 end

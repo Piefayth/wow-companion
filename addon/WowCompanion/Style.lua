@@ -591,29 +591,25 @@ local function lightOn(owner) return WC.Mouse() and not owner.inert and not owne
 -- A list row's hover with the mouse: Blizzard's model (the player, 2026-12-08): a click selects a
 -- thing and the selection keeps the strong lit art (the lamp) while the pointer is elsewhere; another
 -- thing under the pointer is only lit faintly (a door or a command under it takes the lamp: its
--- caller sets noHover, ToolPage.lua). The lamp under the pointer read as a yellow ("piss
--- colour"). This is Blizzard's own row highlight (the auction house's item list:
--- auctionhouse-ui-row-highlight, additive; the chat options' list highlight where the atlas is
--- missing) tinted the window's washed bronze at a low strength, in the HIGHLIGHT layer the game draws
--- while the pointer is over the button. Never shown with the controller (its cursor locks the
--- highlight of the button it is on, and lights its row with the lamp). A row that is no target (a
--- grid of slots, a field with its own rim) sets button.noHover and calls Style.HoverRefresh.
--- Style.RowHover(button, region) -> the texture (button.hoverLight).
-Style.ROW_HOVER = { 0.78, 0.66, 0.45, 0.28 } -- the bronze (Style.BRONZE) and its strength
-local ROW_HOVER_ATLAS = "auctionhouse-ui-row-highlight"
-function Style.RowHover(button, region)
-	local t = button:CreateTexture(nil, "HIGHLIGHT")
-	if WC.HasAtlas(ROW_HOVER_ATLAS) then t:SetAtlas(ROW_HOVER_ATLAS) else t:SetTexture([[Interface\Buttons\UI-Listbox-Highlight2]]) end
-	t:SetBlendMode("ADD")
+-- caller sets noHover, ToolPage.lua). The lamp at its strength under the pointer read as a yellow
+-- ("piss colour"); the auction house's own row highlight, the faint light until 2026-12-09, was
+-- another art beside the lamp ("the thin-edged art, not the thick-edged art the other lists use", of
+-- the Errands' rows, things all: the player, 2026-12-09). So it is the lamp itself, faint: the
+-- window's washed bronze at a share of its strength, in the HIGHLIGHT layer the game draws while the
+-- pointer is over the button. Never shown with the controller (its cursor locks the highlight of the
+-- button it is on, and lights its row with the lamp). A row that is no target (a grid of slots, a
+-- field with its own rim) sets button.noHover and calls Style.HoverRefresh.
+-- Style.RowHover(button) -> the faint lamp (button.hoverLight).
+Style.ROW_HOVER = { 0.78, 0.66, 0.45, 0.28 } -- the bronze (Style.BRONZE) and its share of the lamp's strength
+function Style.RowHover(button)
+	local lamp = Style.Lamp(button, nil, "HIGHLIGHT")
 	local c = Style.ROW_HOVER
-	t:SetVertexColor(c[1], c[2], c[3])
-	t:SetAlpha(c[4])
-	t:ClearAllPoints()
-	t:SetAllPoints(region or button)
-	t.owner, button.hoverLight = button, t
-	t:SetShown(lightOn(button))
-	hovers[#hovers + 1] = t
-	return t
+	lamp:SetVertexColor(c[1], c[2], c[3])
+	lamp:SetAlpha(c[4])
+	lamp:SetShown(lightOn(button))
+	lamp.owner, button.hoverLight = button, lamp
+	hovers[#hovers + 1] = lamp
+	return lamp
 end
 -- the hover light shown again as the button now stands (after button.noHover changed)
 function Style.HoverRefresh(button)
@@ -829,25 +825,26 @@ end
 -- of round 3 beside the game's: "new highlight looks good, keep it"): it was Blizzard's
 -- Options_List_Active laid over the row, 21 pixels stretched to a two-line row's 96, its lines five
 -- soft pixels ("a little stretched"). Four bands of one texture, never snapped: the top line, the
--- wash stretched between the lines, the foot line, and the wash under it, the foot line lifted off
--- the row's foot by it. The lines and the lift are the art's texels as the player approved them at
--- 3840x2160, a pixel each (4 and 5), taken as sizes of the look (Style.Snap: 2 and 2.5 units, whole
--- pixels at every showing), so the lamp keeps its proportion at any resolution: counted in physical
--- pixels they stood twice as thick at 1920x1080 ("the small row highlight is too thick"). The space
--- between the lines stands half the lift over the row's middle at every size, as it was approved
--- (a 16 word's body stands 0.9 units over it: Style.Line). Style.Lamp(owner, sub) -> the lamp, laid
--- over owner, hidden: lamp:SetShown(on), Show, Hide, IsShown, SetAlpha(a), SetVertexColor(r, g, b),
--- Wash(on).
+-- wash stretched between the lines, the foot line, and the wash under it. The two lines stand on the
+-- row's own edges, where the rows' dividers are, the wash under the foot line hanging below the row
+-- (the foot line lifted off the row's foot by it stood above the divider every lamp of every list,
+-- "slightly misaligned vertically compared to the thin row-dividing border", the player, 2026-12-09).
+-- The lines and the lift are the art's texels as the player approved them at 3840x2160, a pixel each
+-- (4 and 5), taken as sizes of the look (Style.Snap: 2 and 2.5 units, whole pixels at every
+-- showing), so the lamp keeps its proportion at any resolution: counted in physical pixels they
+-- stood twice as thick at 1920x1080 ("the small row highlight is too thick"). Style.Lamp(owner, sub,
+-- layer) -> the lamp, laid over owner (in its BACKGROUND, or layer: the faint hover's HIGHLIGHT),
+-- hidden: lamp:SetShown(on), Show, Hide, IsShown, SetAlpha(a), SetVertexColor(r, g, b), Wash(on).
 local LAMP = { art = ART .. "Lamp-3", high = 128, line = 4, footIn = 5, alpha = 0.92 } -- make_lamp_art.py's height, LINE, FOOT_IN
--- the lamp's line and the foot line's lift on owner, in owner's units
+-- the lamp's line and the wash under its foot line on owner, in owner's units
 local function lampLines(owner)
 	return Style.Snap(owner, LAMP.line / 2), Style.Snap(owner, LAMP.footIn / 2)
 end
-function Style.Lamp(owner, sub)
+function Style.Lamp(owner, sub, layer)
 	local lamp, bands = { shown = false }, {}
 	local foot = LAMP.high - LAMP.footIn
 	for i, v in ipairs({ { 0, LAMP.line }, { LAMP.line, foot - LAMP.line }, { foot - LAMP.line, foot }, { foot, LAMP.high } }) do
-		local t = Style.Unsnapped(owner:CreateTexture(nil, "BACKGROUND", nil, sub or 5))
+		local t = Style.Unsnapped(owner:CreateTexture(nil, layer or "BACKGROUND", nil, sub or 5))
 		t:SetTexture(LAMP.art)
 		t:SetTexCoord(0, 1, v[1] / LAMP.high, v[2] / LAMP.high)
 		t:SetBlendMode("ADD")
@@ -859,10 +856,10 @@ function Style.Lamp(owner, sub)
 	bands[1]:SetPoint("TOPRIGHT")
 	bands[2]:SetPoint("TOPLEFT", bands[1], "BOTTOMLEFT")
 	bands[2]:SetPoint("BOTTOMRIGHT", bands[3], "TOPRIGHT")
-	bands[3]:SetPoint("BOTTOMLEFT", bands[4], "TOPLEFT")
-	bands[3]:SetPoint("BOTTOMRIGHT", bands[4], "TOPRIGHT")
-	bands[4]:SetPoint("BOTTOMLEFT")
-	bands[4]:SetPoint("BOTTOMRIGHT")
+	bands[3]:SetPoint("BOTTOMLEFT")
+	bands[3]:SetPoint("BOTTOMRIGHT")
+	bands[4]:SetPoint("TOPLEFT", bands[3], "BOTTOMLEFT")
+	bands[4]:SetPoint("TOPRIGHT", bands[3], "BOTTOMRIGHT")
 	local r, g, b, a = Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], 1
 	-- the bands as they stand at the scale shown: whole, or (plain) its two lines alone
 	local function fit()
@@ -904,7 +901,8 @@ end
 -- rest): one additive nine-slice, the button's own frame heating, a glow inside it that drops fast
 -- and tails long, a small bloom outside, lit from above; its face a breath warmer. Additive is the
 -- glow: laid over with a normal blend it was a yellow paint, at any strength or tint (the player,
--- 2026-12-05).
+-- 2026-12-05). Its colour is the lamp's, the lit bronze (one highlight: its own amber read as another
+-- colour beside the rows', the player, 2026-12-09).
 -- Style.Ember(owner) -> ember, drawn by owner (hidden); ember:SetShown(on).
 local EMBER = 0.45          -- its strength (the art at 1 was "a little too strong")
 local EMBER_ART = { corner = 28, out = 6, cut = 56 / 144 } -- the texture's own (make_glow_art.py: CORNER, BLOOM, its corner's share)
@@ -917,17 +915,17 @@ function Style.Ember(owner)
 	for i = 1, 3 do
 		for j = 1, 3 do
 			local t = Style.Unsnapped(owner:CreateTexture(nil, "BORDER", nil, 7))
-			t:SetTexture(ART .. "Ember-2", "CLAMP", "CLAMP")
+			t:SetTexture(ART .. "Ember-3", "CLAMP", "CLAMP")
 			t:SetTexCoord(cut[j], cut[j + 1], cut[i], cut[i + 1])
 			t:SetBlendMode("ADD")
-			t:SetAlpha(EMBER)
+			t:SetVertexColor(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], EMBER)
 			t:SetPoint("TOPLEFT", owner, ys[i][1] .. xs[j][1], xs[j][2], ys[i][2])
 			t:SetPoint("BOTTOMRIGHT", owner, ys[i + 1][1] .. xs[j + 1][1], xs[j + 1][2], ys[i + 1][2])
 			ember[#ember + 1] = t
 		end
 	end
 	local face = owner:CreateTexture(nil, "BACKGROUND", nil, 2)
-	face:SetColorTexture(1, 0.86, 0.62, 0.045 * EMBER)
+	face:SetColorTexture(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], 0.045 * EMBER)
 	face:SetBlendMode("ADD")
 	face:SetAllPoints()
 	ember[#ember + 1] = face
@@ -1061,7 +1059,7 @@ function Style.ItemTip(link)
 	if type(level) == "number" and level > 0 then table.insert(said, 1, ("Item Level %d"):format(level)) end
 	lines.kind = #said > 0 and table.concat(said, "   ") or nil
 	lines.icon = (type(icon) == "number" or type(icon) == "string") and icon or nil
-	local coins = type(sell) == "number" and sell > 0 and tipText(select(2, pcall(C_CurrencyInfo.GetCoinTextureString, sell)))
+	local coins = type(sell) == "number" and sell > 0 and Style.Money(sell)
 	if coins then lines[#lines + 1] = { left = "Vendors for", right = coins } end
 	return lines
 end
@@ -1436,29 +1434,27 @@ end
 
 -- Money in columns: gold, silver and copper each in a field of its own, so prices set one under
 -- another on their right edge stand coin under coin (the game's own string let silver stand under
--- copper). Under a higher coin, silver and copper are fields two figures wide, an absent one left
--- blank; figures are set tabular (the face's "1" is narrower than its other figures: it is given
--- the difference). The blanks are Blizzard's transparent spacer as a texture in the text, which
--- takes the text's face's size as the coins do. Money among words (plain: "gain under 2s") has no
--- blank fields: they pushed the words off the values' edge.
+-- copper). Every coin under the largest one there is stands, a coin of none as "00" (the player,
+-- 2026-12-09: "9s" with a blank beside it, never; 6g 00s 10c, 9s 00c), and none over it (48c);
+-- under a higher coin silver and copper are fields two figures wide; figures are set tabular (the
+-- face's "1" is narrower than its other figures: it is given the difference), the room before a
+-- lone figure Blizzard's transparent spacer as a texture in the text. The one money of our pages,
+-- in columns and among words alike.
 do
 	local COIN = "|TInterface\\MoneyFrame\\UI-%sIcon:14:14:2:0|t"
-	local NO_COIN = "|TInterface\\Common\\spacer:14:14:2:0|t"
 	local function gap(w) return ("|TInterface\\Common\\spacer:1:%d|t"):format(w) end
 	local FIGURE, ONE = 8, gap(1) .. "1" .. gap(1) -- a figure's width as a texture in text; a "1" as wide
 	local function figures(n, field)
-		local said = tostring(n)
+		local said = n == 0 and field == 2 and "00" or tostring(n)
 		return gap(FIGURE):rep(math.max(0, field - #said)) .. (said:gsub("1", ONE))
 	end
-	function Style.Money(copper, plain)
-		copper = math.max(0, math.floor(copper))
+	function Style.Money(copper)
+		copper = math.max(0, math.floor(copper + 0.5))
 		local g, s, c = math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100
 		local out = {}
 		if g > 0 then out[#out + 1] = figures(g, 0) .. COIN:format("Gold") end
-		if s > 0 then out[#out + 1] = figures(s, g > 0 and 2 or 0) .. COIN:format("Silver")
-		elseif g > 0 and not plain then out[#out + 1] = gap(FIGURE):rep(2) .. NO_COIN end
-		if c > 0 or copper == 0 then out[#out + 1] = figures(c, (g > 0 or s > 0) and 2 or 0) .. COIN:format("Copper")
-		elseif not plain then out[#out + 1] = gap(FIGURE):rep(2) .. NO_COIN end
+		if g > 0 or s > 0 then out[#out + 1] = figures(s, g > 0 and 2 or 0) .. COIN:format("Silver") end
+		out[#out + 1] = figures(c, (g > 0 or s > 0) and 2 or 0) .. COIN:format("Copper")
 		return table.concat(out, " ")
 	end
 end
@@ -1732,12 +1728,12 @@ function Style.Charge(owner, onState)
 				-- within the owner from end to end: it comes in at the left and goes out at the right
 				-- on the lamp's lines' own pixels, inside the row's container's side lines
 				local hair = Style.Snap(owner, Style.HAIR)
-				local line, lift = lampLines(owner)
+				local line = lampLines(owner)
 				local x = k * across - CHARGE.glintW
 				local from, to = math.max(hair, x), math.min(owner:GetWidth() - hair, x + CHARGE.glintW)
 				g:SetHeight(line)
 				g:ClearAllPoints()
-				g:SetPoint(i == 1 and "TOPLEFT" or "BOTTOMLEFT", owner, i == 1 and "TOPLEFT" or "BOTTOMLEFT", from, i == 1 and 0 or lift)
+				g:SetPoint(i == 1 and "TOPLEFT" or "BOTTOMLEFT", owner, i == 1 and "TOPLEFT" or "BOTTOMLEFT", from, 0)
 				g:SetWidth(math.max(0.01, to - from))
 			end
 		end
@@ -2217,7 +2213,7 @@ end
 -- Header service indicators at the left end of every tab's title bar (Chat, Compendium, Errands,
 -- Counter, Settings), starting at HEAD_PAD before the back chevron, title and breadcrumbs: Core
 -- owns the registry and the drawing part; service addons register their own with
--- Style.HeadIndicator({ key, icon, atlas, state = fn() -> lit, marked, order }) and call
+-- Style.HeadIndicator({ key, icon (or fn() -> icon), atlas, state = fn() -> lit, marked, order }) and call
 -- Style.RedrawHeadIndicators() when their state changes. Lit shows the icon in colour with a gold
 -- hairframe; dim uses Style.IconDim (desaturated, grey); marked shows Style.NEW_MARK (Blizzard's
 -- notification dot) at the icon's top right, lit or dim alike. Textures only: never a cursor stop,
@@ -2279,10 +2275,15 @@ do
 				local ok, on, marked = pcall(def.state)
 				on = ok and on and true or false
 				marked = ok and marked and true or false
+				local icon = def.icon
+				if type(icon) == "function" then
+					local got, said = pcall(icon)
+					icon = got and said or nil
+				end
 				local offset = Style.HEAD_PAD + (i - 1) * (size + gap) + size / 2
 				t:ClearAllPoints()
 				t:SetPoint("CENTER", head, "LEFT", offset, 0)
-				Style.Icon(head, t, def.icon, def.atlas and true or false, size)
+				Style.Icon(head, t, icon, def.atlas and true or false, size)
 				Style.IconDim(t, not on)
 				t.lit = t.lit or Style.Hairframe(head, t, Style.GOLD, true)
 				t.lit:SetShown(on)

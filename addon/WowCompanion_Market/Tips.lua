@@ -13,7 +13,7 @@ local function item(tooltip, data)
 	local cell = row and row[UnitFactionGroup("player")]
 	if not cell then return end
 	local units, each = cell:match("^(%d+),(%d+)$")
-	tooltip:AddDoubleLine("Gone at the floor, last day (Blizzard)", ("%s at %s"):format(units, GetMoneyString(tonumber(each), true)),
+	tooltip:AddDoubleLine("Gone at the floor, last day (Blizzard)", ("%s at %s"):format(units, WC.Style.Money(tonumber(each))),
 		0.75, 0.68, 0.5, 0.95, 0.9, 0.75)
 	tooltip:Show()
 end
