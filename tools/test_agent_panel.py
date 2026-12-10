@@ -179,7 +179,7 @@ local CAPS = {
 			end
 			return nil
 		end,
-		lines = function(id, house) return { { text = ("Market block for %d at %s"):format(id, house) } } end,
+		lines = function(id, house) return { { text = ("Market block for %d at %s"):format(id, tostring(house)) } } end,
 		history = function()
 			return { { t = NOW - 86400, low = 1500, gone = 40 }, { t = NOW - 3600, low = 1464, gone = 60 } }
 		end,
