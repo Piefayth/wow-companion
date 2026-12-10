@@ -80,7 +80,7 @@ local function cantOf(it)
 	if not it then return nil end
 	if it.wait then return nil end
 	if it.cant then return it.cant end
-	if it.press and (it.press.macro or it.press.offerButton) and InCombatLockdown() then return "Fight" end
+	if it.press and it.press.macro and InCombatLockdown() then return "Fight" end
 	return nil
 end
 
@@ -946,10 +946,10 @@ draw = function()
 			end)
 		end
 		local press = mouse and it.kind == "command" and pressOf(it)
-		if press and (press.macro or press.offerButton) then
+		if press and press.macro then
 			row.panelMacro = press.macro
-			row.panelClickButton = press.offerButton
-			row.panelToken = it.key .. "|" .. tostring(press.macro or press.offerButton)
+			row.panelClickButton = nil
+			row.panelToken = it.key .. "|" .. tostring(press.macro)
 			ensureMouseSurface(row, ui.scroll)
 		elseif row.surface and not InCombatLockdown() then
 			row.panelMacro = nil
@@ -1105,7 +1105,7 @@ function P.OnOpen(it)
 		return
 	end
 	local press = pressOf(it)
-	if press and (press.macro or press.offerButton) then return end
+	if press and press.macro then return end
 	if press and press.fn then
 		press.fn(it)
 		draw()
@@ -1210,7 +1210,6 @@ local padPage = {
 			local it = P.Chosen()
 			local press = it and pressOf(it)
 			if not press then return nil end
-			if press.offerButton then return press.offerButton end
 			if press.macro then return "WCPanelPress" end
 			return nil
 		end,

@@ -102,9 +102,9 @@ end
 
 local function aimAt(spot)
 	if not (spot and spot.map and spot.x and spot.y) then return end
-	local nav = cap("nav")
-	if nav and nav.to then
-		nav.to(spot.map, spot.x, spot.y, spot.name or "")
+	local nav = cap("nav", "aim")
+	if nav then
+		nav.aim(spot.map, spot.x, spot.y, spot.name or "")
 	elseif WC.Aim and WC.Aim.To then
 		WC.Aim.To(spot.map, spot.x, spot.y, spot.name or "")
 	end
@@ -113,9 +113,9 @@ PB.AimAt = aimAt
 
 local function pinAt(spot, label)
 	if not (spot and spot.map and spot.x and spot.y) then return end
-	local pins = cap("pins")
-	if pins and pins.add then
-		pins.add(spot.map, spot.x, spot.y, label or spot.name or "")
+	local pins = cap("pins", "set")
+	if pins then
+		pins.set("panel", { { map = spot.map, x = spot.x, y = spot.y, label = label or spot.name or "" } })
 	end
 end
 PB.PinAt = pinAt
@@ -273,22 +273,33 @@ local function addMap(out, sec)
 	local mapID = tonumber(sec.map)
 	if not mapID then return end
 	local isRoute = sec.route == true
-	local stops, marks = {}, {}
+	local stops, marks, shapes = {}, {}, nil
 	local comp = cap("compendium")
 	local firstRow = true
 	for i, k in ipairs(sec.marks or {}) do
 		local x, y, name, spot = k.x, k.y, k.label, nil
 		local targetAddr = k.to
 		local parsed = targetAddr and WC.Pages and WC.Pages.Parse and WC.Pages.Parse(targetAddr)
-		if (not x or not y) and parsed and parsed.domain == "compendium" and parsed.kind == "thing"
+		local shapedMoved = false
+		if parsed and parsed.domain == "compendium" and parsed.kind == "thing"
 			and (parsed.sub == "npc" or parsed.sub == "object") and tonumber(parsed.arg) then
-			local info = comp and comp.thing and comp.thing(parsed.sub, tonumber(parsed.arg))
-			name = name or (info and info.name)
-			for _, sp in ipairs(info and info.spots or {}) do
-				if sp.map == mapID then x, y = sp.x, sp.y break end
+			local num = tonumber(parsed.arg)
+			local mapArt = cap("mapArt", "shapes")
+			local sh = mapArt and mapArt.shapes(parsed.sub, num, mapID)
+			if sh and sh.shapes and #sh.shapes > 0 then
+				shapes = shapes or {}
+				for _, s in ipairs(sh.shapes) do shapes[#shapes + 1] = s end
+				if sh.moved then shapedMoved = true end
 			end
-			if not x and info and info.spots and info.spots[1] then
-				x, y = info.spots[1].x, info.spots[1].y
+			if not x or not y then
+				local info = comp and comp.thing and comp.thing(parsed.sub, num)
+				name = name or (info and info.name)
+				for _, sp in ipairs(info and info.spots or {}) do
+					if sp.map == mapID then x, y = sp.x, sp.y break end
+				end
+				if not x and info and info.spots and info.spots[1] then
+					x, y = info.spots[1].x, info.spots[1].y
+				end
 			end
 		end
 		name = name or targetAddr or ("Stop " .. i)
@@ -299,7 +310,7 @@ local function addMap(out, sec)
 			local isObj = parsed and parsed.sub == "object"
 			if isRoute then
 				stops[#stops + 1] = { n = i, x = x, y = y, chosen = i == 1, key = key, label = name }
-			else
+			elseif not shapedMoved then
 				marks[#marks + 1] = { x = x, y = y, atlas = isObj and "vignetteloot" or "Waypoint-MapPin-Untracked",
 					lit = i == 1, key = key, label = name }
 			end
@@ -318,7 +329,7 @@ local function addMap(out, sec)
 			out.items[#out.items + 1] = row
 		end
 	end
-	out.map = { map = mapID, stops = stops, marks = marks, areas = sec.areas or {} }
+	out.map = { map = mapID, stops = stops, marks = marks, areas = sec.areas or {}, shapes = shapes }
 	out.hasLive = true
 end
 
@@ -638,21 +649,6 @@ function PB.Build(spec, viewKey, opts)
 			elseif ty == "live" then addLive(out, sec)
 			elseif ty == "actions" then addActions(out, sec, opts.openInTab)
 			elseif ty == "facts" then addFacts(out, sec) end
-		end
-	end
-
-	-- Waiting Chat Offer (press / reload) also appears inside the panel so Cross on Chat stays
-	-- unambiguous ("enter panel") while offers stay one press away through WC.Offer.BUTTON.
-	if opts.includeOffer and WC.Offer and WC.Offer.Waiting then
-		local waiting = WC.Offer.Waiting()
-		if waiting then
-			out.items[#out.items + 1] = {
-				kind = "command",
-				key = "chat:offer",
-				label = "OFFERED",
-				name = waiting,
-				press = { words = waiting, offerButton = WC.Offer.BUTTON },
-			}
 		end
 	end
 

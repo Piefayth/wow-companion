@@ -94,6 +94,73 @@ function MV:Draw(spec, width, maxHeight)
 	local arrowSize = look.arrow or ARROW
 	self.arrow:SetSize(arrowSize, arrowSize)
 
+	-- Compendium shaped areas (trapezoid fills + outline segments in yard coords, scaled to pixels/yard)
+	local mapInfo = cap and cap.size and cap.size(map)
+	local k = mapInfo and mapInfo.w and mapInfo.w > 0 and ((aw * scale) / mapInfo.w) or nil
+	if k and spec.shapes and #spec.shapes > 0 then
+		local sf = self.shapeFrame
+		sf:ClearAllPoints()
+		sf:SetPoint("TOPLEFT", ov, "TOPLEFT", ox / k, -oy / k)
+		sf:SetScale(k)
+		sf:Show()
+		local sig = tostring(map) .. ":" .. tostring(#spec.shapes)
+		for _, sp in ipairs(spec.shapes) do sig = sig .. ":" .. tostring(sp.shape or sp.traps) end
+		if self.shapeSig ~= sig or self.shapeK ~= k then
+			self.shapeSig, self.shapeK = sig, k
+			local nt, nl = 0, 0
+			local edgeW = (look.edge or 1.5) / k
+			for _, sp in ipairs(spec.shapes) do
+				if sp.fill and sp.traps then
+					local c = sp.fill
+					for _, z in ipairs(sp.traps) do
+						local y0, y1, a0, a1, b0, b1 = z[1], z[2], z[3], z[4], z[5], z[6]
+						local x0, x1 = math.min(a0, a1), math.max(b0, b1)
+						nt = nt + 1
+						local t = self.shapeTex[nt]
+						if not t then
+							t = sf:CreateTexture(nil, "ARTWORK", nil, 0)
+							self.shapeTex[nt] = t
+						end
+						t:SetColorTexture(c[1], c[2], c[3], c[4])
+						t:ClearAllPoints()
+						t:SetPoint("TOPLEFT", sf, "TOPLEFT", x0, -y0)
+						t:SetSize(x1 - x0, y1 - y0)
+						t:SetVertexOffset(1, a0 - x0, 0)
+						t:SetVertexOffset(2, a1 - x0, 0)
+						t:SetVertexOffset(3, b0 - x1, 0)
+						t:SetVertexOffset(4, b1 - x1, 0)
+						t:Show()
+					end
+				end
+				if sp.edge and sp.outlines then
+					local c = sp.edge
+					for _, line in ipairs(sp.outlines) do
+						local n = #line / 2
+						for q = 1, n do
+							local r = q % n + 1
+							nl = nl + 1
+							local ln = self.shapeLines[nl]
+							if not ln then
+								ln = sf:CreateLine(nil, "ARTWORK", nil, 1)
+								self.shapeLines[nl] = ln
+							end
+							ln:SetColorTexture(c[1], c[2], c[3], c[4])
+							ln:SetThickness(edgeW)
+							ln:SetStartPoint("TOPLEFT", sf, line[2 * q - 1], -line[2 * q])
+							ln:SetEndPoint("TOPLEFT", sf, line[2 * r - 1], -line[2 * r])
+							ln:Show()
+						end
+					end
+				end
+			end
+			for i = nt + 1, #self.shapeTex do self.shapeTex[i]:Hide() end
+			for i = nl + 1, #self.shapeLines do self.shapeLines[i]:Hide() end
+		end
+	else
+		self.shapeFrame:Hide()
+		self.shapeSig = nil
+	end
+
 	-- Shaded areas (boxes or centre+radius in 0-100 map coordinates)
 	local areaN = 0
 	for _, a in ipairs(spec.areas or {}) do
@@ -291,6 +358,10 @@ function WC.MapView(parent)
 	overlay:SetAllPoints()
 	overlay:SetFrameLevel(f:GetFrameLevel() + 2)
 
+	local shapeFrame = WC.ChildFrame("Frame", overlay, true)
+	shapeFrame:SetSize(1, 1)
+	shapeFrame:Hide()
+
 	-- thin bronze frame closing the map, matching ErrandsRoute and Chart
 	for i, edge in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" }, { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
 		local r = overlay:CreateTexture(nil, "OVERLAY", nil, 3)
@@ -314,6 +385,9 @@ function WC.MapView(parent)
 		frame = f,
 		canvas = canvas,
 		overlay = overlay,
+		shapeFrame = shapeFrame,
+		shapeTex = {},
+		shapeLines = {},
 		ring = ring,
 		arrow = arrow,
 		pins = {},
