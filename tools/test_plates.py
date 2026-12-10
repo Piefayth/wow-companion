@@ -2,7 +2,7 @@
 spokes round it and past it at two speeds, plates that come at one reach and go at another a
 fixed latency late, and interaction rings. The analysis must give back what the simulation was built with.
 
-    python -I tools/test_plates.py
+    python -I tools/guard.py tools/test_plates.py
 """
 import math
 import os

@@ -54,10 +54,8 @@ local function pointerUnseen()
 end
 
 function WC.StandIn(def)
-	local standing = false -- ours stands in for theirs now
-	local opened = false   -- the place opened our window (so the place closing closes it)
+	local visit -- retains the placement and any opening we own while combat suspends it
 	local hooked = false
-	local asked = false    -- the place was asked to close (ours closed) and has not answered yet
 	local s = {}
 
 	-- their frame seen or unseen: two animations of ours aimed at it, each holding its alpha from its
@@ -97,31 +95,41 @@ function WC.StandIn(def)
 		end
 	end
 
-	local function standIn()
+	local function standIn(v)
 		local theirs = def.frame()
-		if standing or not (theirs and theirs:IsShown() and def.open()) then return end
+		if visit ~= v or v.standing or not (theirs and theirs:IsShown() and def.open()) then return end
 		local w = WC.Companion.window()
 		if not hooked then
 			hooked = true
 			-- ours closing closes the place: the game's own call, and Blizzard hides its frame itself
 			w:HookScript("OnHide", function()
-				if not standing or asked then return end
-				asked = true
+				if not visit or not visit.standing or visit.asked then return end
+				visit.asked = true
 				def.close()
 			end)
 		end
-		opened = not WC.PanelShown(w)
+		local shown = WC.PanelShown(w)
+		local own = not shown or v.opening ~= nil and v.opening == w.opening
 		place(theirs)
 		def.show()
 		-- open already: laid again, beside theirs
-		if not opened then w:Hide() end
+		if shown then w:Hide() end
 		WC.ShowPanel(w)
-		standing = true
+		v.opening = own and w.opening or nil
+		v.standing, v.placed = true, true
 		seen(false)
 		WC.OutOfCycle(theirs)
 	end
 
-	local function prime() if def.frame() and not standing then seen(false) end end
+	local function standing() return visit and visit.standing end
+	local function prime() if def.frame() and not standing() then seen(false) end end
+	local function resume(v)
+		local ok, err = pcall(standIn, v)
+		pointerSeen()
+		local theirs = def.frame()
+		if visit == v and theirs and theirs:IsShown() and not standing() then seen(true) end
+		if not ok then geterrorhandler()(err) end
+	end
 
 	-- combat while standing in: drop stand-in and reveal Blizzard's frame so closing ours
 	-- in a fight never closes their place, then resume standing in once combat ends
@@ -129,22 +137,11 @@ function WC.StandIn(def)
 	combat:RegisterEvent("PLAYER_REGEN_DISABLED")
 	combat:SetScript("OnEvent", function()
 		pointerSeen()
-		if not standing then return end
-		local wasOpened = opened
-		standing, asked = false, false
+		local v = visit
+		if not standing() then return end
+		v.standing = false
 		seen(true)
-		WC.AfterCombat(function()
-			local theirs = def.frame()
-			if theirs and theirs:IsShown() and def.open() then
-				local ok, err = pcall(standIn)
-				if standing and wasOpened then opened = true end
-				if theirs:IsShown() and not standing then seen(true) end
-				if not ok then geterrorhandler()(err) end
-			else
-				place(nil)
-				prime()
-			end
-		end)
+		WC.AfterCombat(function() if visit == v then resume(v) end end)
 	end)
 
 	-- Theirs is unseen before it is ever shown, so it never draws a frame before ours stands in (on the
@@ -165,11 +162,14 @@ function WC.StandIn(def)
 		end)
 	end
 	function s.Opened()
+		visit = visit or {}
+		local v = visit
 		-- in a fight theirs shows, seen at once (Blizzard's window then: the player's choice)
 		if InCombatLockdown() then seen(true) end
-		if not standing then pointerUnseen() end
+		if not standing() then pointerUnseen() end
 		-- a frame on: Blizzard has shown and focused theirs by then, whichever heard the event first
 		C_Timer.After(0, function()
+			if visit and visit ~= v then return end
 			local theirs = def.frame()
 			if not (theirs and theirs:IsShown()) then return pointerSeen() end
 			-- a fight begun since: theirs seen, and the pointer
@@ -177,27 +177,21 @@ function WC.StandIn(def)
 				seen(true)
 				pointerSeen()
 			end
-			WC.AfterCombat(function()
-				local ok, err = pcall(standIn)
-				pointerSeen()
-				-- ours did not stand in (the place not open to us, or an error): theirs seen, never an
-				-- unseen window holding the place open; the error still said
-				if theirs:IsShown() and not standing then seen(true) end
-				if not ok then geterrorhandler()(err) end
-			end)
+			WC.AfterCombat(function() if v == visit then resume(v) elseif not visit then pointerSeen() end end)
 		end)
 	end
 	function s.Closed()
-		local was, byPlace = standing, opened
-		standing, opened, asked = false, false, false
-		if not was then return WC.AfterCombat(prime) end
+		local v = visit
+		visit = nil
 		WC.AfterCombat(function()
-			place(nil)
-			if byPlace then WC.HidePanel(WC.Companion.window()) end
-			-- unseen again for the next opening (one seen in a fight left it whole)
+			if v and v.placed and not standing() then
+				place(nil)
+				local w = WC.Companion.window()
+				if v.opening ~= nil and w.opening == v.opening then WC.HidePanel(w) end
+			end
 			prime()
 		end)
 	end
-	function s.Standing() return standing end
+	s.Standing = standing
 	return s
 end

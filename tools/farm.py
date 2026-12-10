@@ -1,13 +1,13 @@
 """Farms for a level: what killing each creature is worth, from the player's own kills and other
 players' kills on Forever (EG Link), never a server emulator's database.
 
-    python -I tools/farm.py [level] [--character NAME] [--band N] [--top N] [--zone TEXT] [--sort COLUMN]
+    python -I tools/guard.py tools/farm.py [level] [--character NAME] [--band N] [--top N] [--zone TEXT] [--sort COLUMN]
                                          creatures within N levels (default 3) of the level
                                          (default the character's), sorted on a column (SORTS,
                                          default gph), most first
-    python -I tools/farm.py mob <npc id | name>
+    python -I tools/guard.py tools/farm.py mob <npc id | name>
                                          one creature: your corpses and other players' side by side
-    python -I tools/farm.py sources [item id | name] [--top N] [--days N]
+    python -I tools/guard.py tools/farm.py sources [item id | name] [--top N] [--days N]
                                          the other way round: what gold left the house in its
                                          scans of the last days, most first, and where each item
                                          comes from (creatures, skins, nodes and chests, fishing,

@@ -17,7 +17,7 @@ saying when it is new to them and the numbers behind it hold.
   holds here is for Forever's data to say. Forever changed recipes, drops, vendors and
   cooldowns; its own tables, houses and the player's records test each idea (a guide's
   "curing the salt loses gold" counted one hide where the craft makes two).
-- **The money journal** (`python -I tools/journal.py show --of money`, its docstring has
+- **The money journal** (`python -I tools/guard.py tools/journal.py show --of money`, its docstring has
   the commands) is what every conversation has learned about making gold: each idea a
   belief with its rival explanations and the evidence, the questions that would settle it,
   predictions the scans settle. Read it before a money question; put what you test there, refuted ideas
@@ -93,7 +93,7 @@ end
 - A large order starts with the smallest purchase that proves the path works, then
   goes in batches, with gold read between them.
 - A buy button shows the total before the press that spends it, and can never spend
-  twice on one intent. `times` covers only presses that are each meant to spend.
+  twice on one intent.
 - **Never disable something by writing false data.** To withdraw a button, replace
   it. (I marked unbought items as bought to stop one: that also corrupts everything
   else reading those flags.)

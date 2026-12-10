@@ -68,7 +68,7 @@ form calls `CreateEquipmentSet`/`ModifyEquipmentSet`.
 2. Does a window of ours shown with the form take the controller's focus, and does the
    focus button cycle between it and theirs?
 3. `Icon:SetTexture` on their preview, then their OK (~~their Enter~~, refused): is the set or macro saved with
-   that icon? `python -I tools/taint_audit.py` before and after.
+   that icon? `python -I tools/guard.py tools/taint_audit.py` before and after.
 4. A secure `type=click` press on their hidden `OkayButton`: does `Click` fire on a
    hidden button?
 

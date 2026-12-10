@@ -17,7 +17,7 @@
 -- place's own path, Home > Zones > Durotar, and the back arrow then naming where it goes, "< Grull";
 -- player/research/compendium-breadcrumb-audit-2026-12-08.md, option B)
 -- (the middle folded into "n more" when it does not fit), the foot names where circle goes ("Nearby",
--- never "Back"), and each entry keeps its filter, the thing its cursor was on (by identity, never a
+-- never "Back"), and each entry keeps its filter, the row its cursor was on (by its identity, never a
 -- row number) and its scroll, so a pop puts the page back as it was left.
 -- A list holds two things only: headings (small gold capitals over a line, never a stop, never
 -- pressed, always open) and rows (one thing each, its icon first, a chevron when it goes deeper);
@@ -793,7 +793,7 @@ local function makeRow(i)
 	b:SetScript("OnMouseDown",function(self,button)
 		if button=="RightButton" then
 			local r=self.item
-			self.menuPage,self.menuKey,self.menuMap,self.menuObject=nav:Top(),r and r.key,r and (r.map or r.zone),r and r.e and keyOf(r.e)
+			self.menuPage,self.menuIdent,self.menuMap,self.menuObject=nav:Top(),r and r.ident,r and (r.map or r.zone),r and r.e and keyOf(r.e)
 		end
 	end)
 	b:SetScript("OnEnter", function(self)
@@ -814,7 +814,7 @@ local function makeRow(i)
 		if not self.stop then return end
 		if button == "RightButton" then
 			local r=self.item
-			local valid=self.menuPage==nav:Top() and r and self.menuKey==r.key and self.menuMap==(r.map or r.zone) and self.menuObject==(r.e and keyOf(r.e))
+			local valid=self.menuPage==nav:Top() and r and self.menuIdent==r.ident and self.menuMap==(r.map or r.zone) and self.menuObject==(r.e and keyOf(r.e))
 			self.menuPage=nil
 			if valid then UI.rowMenu(self) end
 			return
@@ -829,7 +829,7 @@ local function makeRow(i)
 	b:SetScript("OnDoubleClick", function(self, button)
 		if button ~= "LeftButton" or not WC.Mouse() or not self.stop then return end
 		local it = self.item
-		if self.stop == UI.sel and it and it.key == nav:Top().cursor and UI.selects(it) and it.go then UI.cross(self.stop) end
+		if self.stop == UI.sel and it and it.ident == nav:Top().cursor and UI.selects(it) and it.go then UI.cross(self.stop) end
 	end)
 	UI.rowPool[i] = b
 	return b
@@ -877,7 +877,7 @@ end
 local function drawTrail()
 	local list = WC.Nav.Crumbs(nav, trailName)
 	local names, at = {}, {}
-	for i, c in ipairs(list) do names[i], at[i] = c.text, c.at or c.place.id end
+	for i, c in ipairs(list) do names[i], at[i] = c.text, c.at or (c.place and c.place.id) or "back" end
 	local backName = UI.back:IsShown() and WC.Nav.BackLeaves(nav) and trailName(nav:Under().place) or nil
 	local indRoom = UI.indicators and UI.indicators:Draw() or 0
 	local startX = PAD + indRoom
@@ -1619,6 +1619,9 @@ local function layOn(enough)
 		end
 		L.i = L.i + 1
 		local i, it = L.i, items[L.i]
+		-- its identity in the list (Style.Ident: the same thing under two headings is two rows), what
+		-- the cursor, the menus and the verbs hold
+		S.Ident(items, i)
 		L.cols.to(i)
 		local s = { item = i }
 		if it.heading or it.note then
@@ -1743,11 +1746,15 @@ function UI.patch(keys)
 	end
 	local buttons = {}
 	for _, b in ipairs(UI.rowPool) do if b:IsShown() and b.item then buttons[b.item] = b end end
-	-- the rows shown by their own key and by their entry's (one pass: a pass a key touched was 150 ms
-	-- in one frame as Nearby showed right off a reload, tools/load_all.py, 2026-12-09)
+	-- the rows shown by their own key (every row of it: one thing may stand in two places) and by their
+	-- entry's (one pass: a pass a key touched was 150 ms in one frame as Nearby showed right off a
+	-- reload, tools/load_all.py, 2026-12-09)
 	local byKey, byEntry = {}, {}
 	for _, it in ipairs(UI.items) do
-		if it.key then byKey[it.key] = it end
+		if it.key then
+			local same = byKey[it.key] or {}
+			byKey[it.key], same[#same + 1] = same, it
+		end
 		if it.e then
 			local of = byEntry[keyOf(it.e)] or {}
 			byEntry[keyOf(it.e)], of[it.key] = of, it
@@ -1763,20 +1770,22 @@ function UI.patch(keys)
 		for k in pairs(byEntry[key] or {}) do if not (rows and rows[k]) then return false end end
 		for k in pairs(rows or {}) do if not byKey[k] then return false end end
 		for k, new in pairs(rows or {}) do
-			local it = byKey[k]
-			if (not not UI.rowAction(it)) ~= (not not UI.rowAction(new)) then return false end
-			local wasH, wasTwo = UI.rowSize(it, UI.content:GetWidth())
-			for f in pairs(it) do if f ~= "key" then it[f] = nil end end
-			for f, v in pairs(new) do it[f] = v end
-			-- words that need another height or shape lay the list again
-			local h, two = UI.rowSize(it, UI.content:GetWidth())
-			if h ~= wasH or two ~= wasTwo then relay = true end
-			local b = buttons[it]
-			if b then
-				UI.paintRow(b, it)
-				if b == UI.tipRow then UI.rowTip(b) end
+			for _, it in ipairs(byKey[k]) do
+				if (not not UI.rowAction(it)) ~= (not not UI.rowAction(new)) then return false end
+				local wasH, wasTwo = UI.rowSize(it, UI.content:GetWidth())
+				-- (its key and its identity in the list stay: the words are new, the row the same)
+				for f in pairs(it) do if f ~= "key" and f ~= "ident" then it[f] = nil end end
+				for f, v in pairs(new) do it[f] = v end
+				-- words that need another height or shape lay the list again
+				local h, two = UI.rowSize(it, UI.content:GetWidth())
+				if h ~= wasH or two ~= wasTwo then relay = true end
+				local b = buttons[it]
+				if b then
+					UI.paintRow(b, it)
+					if b == UI.tipRow then UI.rowTip(b) end
+				end
+				if it == cursor then redraw = true end
 			end
-			if it == cursor then redraw = true end
 		end
 		if e then
 			local said = bs.rowSaying(e)
@@ -1821,7 +1830,7 @@ local function draw()
 	-- rowSaid: what each entry's rows say now in the place shown (the record handler compares what
 	-- a record makes them say with this)
 	-- the trail in the window's header band: Home its name alone, every place inside behind the back arrow
-	UI.back:SetShown(nav:Depth() > 1)
+	UI.back:SetShown(nav:Depth() > 1 or nav:ReturnTo() ~= nil)
 	drawTrail()
 	drawChips(model)
 	-- the body under the chips, Style.PANEL_PAD under them as they are under the page's top
@@ -1895,13 +1904,13 @@ local function draw()
 		local want = math.max(1, math.min(ent.row or 1, #UI.stops))
 		if ent.cursor then
 			-- (its thing where it stood, else among the stops laid, else laid on to it)
-			local at = model.items[UI.stops[want]].key == ent.cursor and want or nil
+			local at = model.items[UI.stops[want]].ident == ent.cursor and want or nil
 			local i = 1
 			while not at do
 				if i > #UI.stops then
 					if UI.rowsLaid.done then break end
 					UI.layStop(i)
-				elseif model.items[UI.stops[i]].key == ent.cursor then at = i
+				elseif model.items[UI.stops[i]].ident == ent.cursor then at = i
 				else i = i + 1 end
 			end
 			want = at or want
@@ -1910,7 +1919,7 @@ local function draw()
 		if (ent.cursor or visibleSlot(UI.slotOf[want], UI.restoreScroll or UI.vscroll))
 			and not UI.pointerLit(model.items[UI.stops[want]]) then
 			UI.sel = want
-			ent.row, ent.cursor = want, model.items[UI.stops[want]].key
+			ent.row, ent.cursor = want, model.items[UI.stops[want]].ident
 		end
 	end
 	local pointed = UI.pointerRow()
@@ -2058,7 +2067,7 @@ function UI.choose(i)
 	if b then UI.setLit(b, true) end
 	local ent = nav:Top()
 	local it = UI.items[UI.stops[i] or 0]
-	ent.cursor, ent.row = it and it.key, i
+	ent.cursor, ent.row = it and it.ident, i
 	drawPreview()
 end
 
@@ -2101,20 +2110,17 @@ function UI.push(place, across)
 	UI.slide(nav:Depth() > depth and 1 or -1)
 	draw()
 end
--- the top come down to a tool's place: the Compendium back at Home, the player back at the tool
 local function handBack()
-	local top = nav:Top().place
-	if top.kind ~= "tool" then return false end
+	local from = nav.from
 	nav:Reset()
 	draw()
-	top.from.back()
-	return true
+	from.back()
 end
 function UI.pop()
+	if nav:ReturnTo() then return handBack() end
 	if nav:Depth() <= 1 then return end
 	FX.done(true)
 	local ent = nav:Pop()
-	if handBack() then return end
 	ent.reorder = true
 	UI.restoreScroll = ent.scroll
 	UI.slide(-1)
@@ -2124,7 +2130,6 @@ function UI.popTo(i)
 	if i >= nav:Depth() then return end
 	FX.done(true)
 	local ent = nav:PopTo(i)
-	if handBack() then return end
 	ent.reorder = true
 	UI.restoreScroll = ent.scroll
 	UI.slide(-1)
@@ -2273,10 +2278,10 @@ end
 function UI.padMenu()
 	local stop = UI.padStop()
 	local it = UI.items[UI.stops[stop] or 0]
-	local key = it and it.key
+	local ident = it and it.ident
 	return UI.more(it, function()
 		local current = UI.items[UI.stops[UI.padStop()] or 0]
-		return current and current.key == key and current
+		return current and current.ident == ident and current
 	end)
 end
 function UI.showMore(owner, entries)
@@ -2418,10 +2423,10 @@ function UI.rowMenu(b)
 	local it, ent = b.item, nav:Top()
 	if not it then return end
 	if b.stop and b.stop ~= UI.sel and UI.selects(it) then UI.choose(b.stop) end
-	local key, map, id = it.key, it.map or it.zone, it.e and keyOf(it.e)
+	local ident, map, id = it.ident, it.map or it.zone, it.e and keyOf(it.e)
 	local function current()
 		local r = b.item
-		if bs.page:IsVisible() and WC.Mouse() and nav:Top() == ent and b:IsVisible() and r and r.key == key
+		if bs.page:IsVisible() and WC.Mouse() and nav:Top() == ent and b:IsVisible() and r and r.ident == ident
 			and (r.map or r.zone) == map and (r.e and keyOf(r.e)) == id then return r end
 	end
 	UI.showMore(b, UI.more(it, current))
@@ -2439,10 +2444,10 @@ function UI.layVerbs()
 	local it = WC.Mouse() and kind ~= "map" and kind ~= "chart" and stop and UI.items[UI.stops[stop] or 0]
 	local verbs = {}
 	if it then
-		local key, ent = it.key, nav:Top()
+		local ident, ent = it.ident, nav:Top()
 		local function current()
 			local r = UI.items[UI.stops[stop] or 0]
-			if bs.page:IsVisible() and WC.Mouse() and nav:Top() == ent and UI.sel == stop and r and r.key == key then return r end
+			if bs.page:IsVisible() and WC.Mouse() and nav:Top() == ent and UI.sel == stop and r and r.ident == ident then return r end
 		end
 		verbs = UI.verbsOf(it, current, it.go and stop)
 	end
@@ -2465,7 +2470,7 @@ function UI.layVerbs()
 			end)
 			UI.verbButtons[i] = b
 		end
-		b.verb, b.id = v, ("%s|%s|%s|%s"):format(tostring(nav:Top().place.id), tostring(stop), tostring(it.key), v.label)
+		b.verb, b.id = v, ("%s|%s|%s|%s"):format(tostring(nav:Top().place.id), tostring(stop), tostring(it.ident), v.label)
 		if b.id ~= b.laid then b.down, b.laid = nil, b.id end
 		b:SetLabel(v.label)
 		if x > 0 and x + b:GetWidth() > W then x, y = 0, y + VERB_H + VERB_GAP end
@@ -2705,10 +2710,10 @@ local function build(p)
 	S.Hover(UI.back)
 	UI.back:SetScript("OnClick", function() UI.pop() end)
 	UI.back:SetScript("OnEnter", function(self)
-		local under = nav:Under()
-		if not under then return end
+		local name = nav:BackName(M.name)
+		if not name then return end
 		GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-		GameTooltip:SetText(M.name(under.place))
+		GameTooltip:SetText(name)
 		GameTooltip:Show()
 	end)
 	UI.back:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -2726,7 +2731,7 @@ local function build(p)
 	-- the trail's crumbs (Style.Trail): an earlier one pops back to its place, a path's place not on the
 	-- stack opens across
 	UI.trailCrumbs = S.Trail(UI.trail, function(c)
-		if c.at then UI.popTo(c.at) elseif c.place then UI.push(c.place, true) end
+		if c.back then handBack() elseif c.at then UI.popTo(c.at) elseif c.place then UI.push(c.place, true) end
 	end)
 	UI.crumbs = UI.trailCrumbs.buttons
 	UI.chipBar = S.Chips(p)
@@ -3098,18 +3103,11 @@ C.BookModes[#C.BookModes + 1] = { set = "market", filter = "every" }
 C.BookModes[#C.BookModes + 1] = { set = "haul", filter = "all" }
 C.BookModes[#C.BookModes + 1] = { set = "haul", filter = "ever" }
 C.BookModes[#C.BookModes + 1] = { home = true }
--- a tool's link to any Compendium place (WC.Companion.Open("thing"|"compendium"|"chart", arg, from)):
--- the Compendium's tab, the stack Home, the tool's place (when from is given), the target place;
--- circle on it names the tool's place and goes back to the tool's tab.
+-- A link enters a drawable place. Back at that boundary returns to its caller.
 function C.OpenPlace(from, place)
 	nav:Reset()
-	if from and from.trail then
-		-- across: the trail is the tool's own (its words, the last the tool's place: M.name), then the place
-		local path = {}
-		for i = 1, #from.trail - 1 do path[i] = from.trail[i] end
-		nav:Push(P.tool(from), { across = true, path = path })
-	end
-	if place and place.kind ~= "home" then nav:Push(place) end
+	if place then nav:Push(place) end
+	nav:Link(from)
 	UI.restoreScroll = 0
 	local Comp = Src.Companion()
 	if Comp and Comp.ShowTab then Comp.ShowTab("Compendium") end
@@ -3154,7 +3152,7 @@ C.BookLevel = function() return nav:Depth() - 1 end
 -- a row's words as painting makes them (a row out of view keeps stale words until painted)
 function C.BookWords(it) if it.wordsStale then UI.reword(it) end return it.right end
 
--- Where the page's time goes, by part (WC.Perf spans: python -I tools/perf.py names them)
+-- Where the page's time goes, by part (WC.Perf spans: python -I tools/guard.py tools/perf.py names them)
 do
 	local W = WC.Perf.Wrap
 	-- Keep the page type, not a label per item: one slow draw must identify
@@ -3202,11 +3200,11 @@ do
 			if WC.Mouse() then return out end
 			if nav:Top().place.kind == "map" then
 				if UI.mapChosen then out[1] = { "PAD1", nameOf(UI.mapChosen.e) } end
-				out[#out + 1] = { "PAD2", M.name(nav:Under().place) }
+				out[#out + 1] = { "PAD2", nav:BackName(M.name) }
 				return out
 			end
 			if nav:Top().place.kind == "chart" then
-				out[1] = { "PAD2", M.name(nav:Under().place) }
+				out[1] = { "PAD2", nav:BackName(M.name) }
 				if MK.visit and not MK.visit.wait then out[#out+1] = { "PAD1", "Refresh" } end
 				out[#out+1] = { "DIRPADHORIZONTAL", "Time" }
 				out[#out+1] = { "DIRPADVERTICAL", nav:Top().place.house or MK.house() or "House" }
@@ -3218,9 +3216,8 @@ do
 			elseif it and it.act then
 				if not it.box or FX.canType() then out[1] = { "PAD1", it.actWords or "Open" } end
 			elseif it and it.go then out[1] = { "PAD1", M.name(it.go) } end
-			local under = nav:Under()
 			local clears = UI.model and UI.model.clear
-			out[#out + 1] = { "PAD2", (clears and "Clear") or under and M.name(under.place) or (FX.asked() and "Clear") or "Close" }
+			out[#out + 1] = { "PAD2", (clears and "Clear") or nav:BackName(M.name) or (FX.asked() and "Clear") or "Close" }
 			if UI.model and UI.model.chips then out[#out + 1] = { "DIRPADHORIZONTAL", "Kind" }
 			elseif UI.previewChartable then out[#out + 1] = { "DIRPADHORIZONTAL", UI.previewMap and "Prices" or "Map" } end
 			return out
@@ -3228,7 +3225,7 @@ do
 	}
 	-- circle pops while there is a place under the top; at Home it clears the words asked, else it is
 	-- the window's own
-	local function setCircle() p.pad.circle = (UI.model and UI.model.clear) or (nav:Depth() > 1 and UI.pop) or (FX.asked() and FX.clear) or nil end
+	local function setCircle() p.pad.circle = (UI.model and UI.model.clear) or ((nav:Depth() > 1 or nav:ReturnTo()) and UI.pop) or (FX.asked() and FX.clear) or nil end
 	-- while shown: the arrow and the map's framing as the player moves and turns (E.follow); the page again when a record of what it
 	-- shows came, the player's map changed, a row's distance would read differently, places it waits
 	-- on were found, or the page was sized; the work in the background's slice (UI.pageWork)

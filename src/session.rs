@@ -23,6 +23,8 @@ pub(crate) struct Session {
     /// Link's count of its loads in the save: the session before this one (the
     /// addon adds its one at load, in memory)
     pub(crate) loads: u64,
+    /// Actions the preceding UI session saved as dispatched, keyed by transcript identity.
+    pub(crate) actions: std::collections::BTreeSet<(String, u64)>,
     /// when the save was written, which a reload does before it loads again: when
     /// this session began (0 before the game has ever saved)
     pub(crate) began: u128,
@@ -37,12 +39,23 @@ impl Session {
     pub(crate) fn read(addons: &Path) -> Option<Session> {
         let game = game::started();
         let Some(path) = saved_variables(addons, LINK) else {
-            return Some(Session { loads: 0, began: 0, game });
+            return Some(Session { loads: 0, began: 0, game, actions: Default::default() });
         };
         let began = modified_millis(&path)?;
         let db = savedvars::global(&savedvars::read(&path).ok()?, "WowCompanionLinkDB")?;
         let loads = db.get("loads").and_then(Lua::number).filter(|n| *n >= 0.0 && n.fract() == 0.0);
-        Some(Session { loads: loads.unwrap_or(0.0) as u64, began, game })
+        let mut actions = std::collections::BTreeSet::new();
+        if let Some(receipts) = db.get("actionReceipts") {
+            for (slot, numbers) in receipts.entries() {
+                let Some(Lua::Text(slot)) = slot else { continue };
+                for (key, value) in numbers.entries() {
+                    if let (Some(Lua::Text(n)), Lua::Bool(true)) = (key, value) {
+                        if let Ok(n) = n.parse() { actions.insert((slot.clone(), n)); }
+                    }
+                }
+            }
+        }
+        Some(Session { loads: loads.unwrap_or(0.0) as u64, began, game, actions })
     }
 
     /// The session now, read again until the save parses: the game writes it in
@@ -164,8 +177,9 @@ mod tests {
         fs::File::options().write(true).open(&core).unwrap().set_modified(SystemTime::now() + Duration::from_secs(5)).unwrap();
         assert_eq!(Session::read(&addons).unwrap().key(), first.key());
         // a /reload's save of Link: the next session, in the next set
-        save(&link, 8);
+        fs::write(&link, r#"WowCompanionLinkDB = {["loads"]=8,["actionReceipts"]={["main"]={["1"]=true}}}"#).unwrap();
         let next = Session::read(&addons).unwrap();
+        assert!(next.actions.contains(&("main".into(), 1)));
         assert_ne!(next.key(), first.key());
         assert_eq!((next.number(), next.set()), (9, 9 % SETS));
         let _ = fs::remove_dir_all(&root);

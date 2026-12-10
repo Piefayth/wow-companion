@@ -1,4 +1,4 @@
-"""cargo, contained: python -I tools/cargo.py <cargo arguments>
+"""cargo, contained: python -I tools/guard.py tools/cargo.py <cargo arguments>
 
 Every build and `cargo test` of ours goes through this (test_all.py does): cargo and every compiler
 it starts inside this process's job (tools/guard.py: below-normal priority, and at most TOTAL_GB

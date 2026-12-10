@@ -54,6 +54,7 @@ function B.Open(f)
 	SecureHandlerWrapScript(f, "OnHide", f, [[
 		control:ClearBindings()
 		local rider = self:GetFrameRef("rider")
+		rider:GetFrameRef("clock"):SetAttribute("armed", nil)
 		rider:SetAttribute("by", nil)
 		if rider:GetAttribute("held") then
 			rider:SetAttribute("held", nil)
@@ -118,6 +119,7 @@ function B.Open(f)
 	SecureHandlerSetFrameRef(rider, "clock", clock)
 	local function syncMode()
 		local on = padActive()
+		clock:SetAttribute("armed", nil)
 		rider:SetAttribute("padMode", on)
 		blizzSeen(not on)
 		if not on and f:IsShown() then f:Hide() end
@@ -145,6 +147,7 @@ function B.Open(f)
 		clock:SetAttribute("state-tick", 1)
 	]])
 	rider:SetAttribute("_onhide", [[
+		self:GetFrameRef("clock"):SetAttribute("armed", nil)
 		if self:GetAttribute("held") then
 			self:SetAttribute("held", nil)
 			self:SetAttribute("kept", nil)
@@ -229,6 +232,7 @@ function B.Open(f)
 		if not self:GetAttribute("back") then return end
 		self:SetAttribute("back", nil)
 		local clock = self:GetFrameRef("clock")
+		if not clock:GetFrameRef("rider"):GetAttribute("padMode") then return end
 		clock:SetAttribute("armed", "refocus")
 		clock:SetAttribute("state-tick", 1)
 	]])

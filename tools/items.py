@@ -1,10 +1,10 @@
 """Look up a Forever item: what the client knows and, separately, what players have seen.
 
-    python -I tools/items.py <item id | name> ...   each item's state, fields and where they came from
-    python -I tools/items.py bake                   rebuild separate availability evidence from saved observations
-    python -I tools/items.py summary                counts per state
-    python -I tools/items.py list <state>           every item ID in a state, one per line
-    python -I tools/items.py pack                   the game's answer packed: addon/WowCompanion_Items,
+    python -I tools/guard.py tools/items.py <item id | name> ...   each item's state, fields and where they came from
+    python -I tools/guard.py tools/items.py bake                   rebuild separate availability evidence from saved observations
+    python -I tools/guard.py tools/items.py summary                counts per state
+    python -I tools/guard.py tools/items.py list <state>           every item ID in a state, one per line
+    python -I tools/guard.py tools/items.py pack                   the game's answer packed: addon/WowCompanion_Items,
                                                     every named item's name, quality and the level it
                                                     needs (WowCompanionItems.Get), so our addons name
                                                     an item at once instead of asking the server

@@ -5,11 +5,10 @@
 -- pad glyphs or legends, no pad key turned into a button; a tool page is ToolMouse.lua's one
 -- contract (a thing is selected, a place is a door, verbs are named buttons); a row under the
 -- pointer lights faintly (WC.Style.RowHover), a right click opens the menu of what it is on, the
--- companion's offered press hangs in the window's foot, the Chat tab has a request box, the chat
--- wheel aims at the pointer; the talk and chord buttons work in either mode); capabilities (other addons'
+-- Chat tab has a request box, the chat wheel aims at the pointer; the talk and chord buttons work in either mode); capabilities (other addons'
 -- features behind fixed interfaces, Providers/); WC.Saved, each addon's saved table, and its
--- guard that keeps every save file of ours loadable (below; python -I tools/test_saveguard.py).
--- Saved: WowCompanionDB (Core's own: problems, perf spikes, the load list, capabilities).
+-- guard that keeps every save file of ours loadable (below; python -I tools/guard.py tools/test_saveguard.py).
+-- Saved: WowCompanionDB (Core's own: problems, perf spikes, the load list, capabilities); WowCompanionAimDB (this character's guidance).
 
 ---------------------------------------------------------------------------
 -- WC, the engine modules hang off (the shape of the
@@ -41,7 +40,7 @@
 -- call fills) is kept, never made anew: in the file's published table, or in WC.Kept(name), the
 -- same table at every run of the file, as `K.bus = K.bus or CreateFrame("Frame")`; a frame kept
 -- gets its scripts again from the new code, a hook kept calls the newest function. A file that
--- only defines functions and values needs none of it. `python -I tools/load_all.py --again` runs
+-- only defines functions and values needs none of it. `python -I tools/guard.py tools/load_all.py --again` runs
 -- every file a second time and fails on one that leaves the session otherwise than it was.
 -- (WC.Kept is Startup.lua's, the first file of ours to load.)
 ---------------------------------------------------------------------------
@@ -91,7 +90,7 @@ if not WC.AGENT_CHUNK then
 		return stack:find("[" .. CHUNK, 1, true) ~= nil
 	end
 	local function press(what, fn, ...)
-		if agentCode() then error(("%s is the player's press: offer it as a button, never call it"):format(what), 0) end
+		if agentCode() then error(("%s is the player's press: offer it as a panel action, never call it"):format(what), 0) end
 		if pressing == 0 then
 			-- what called the entry (this function's caller's caller): a macro's chunk or code of ours
 			local caller = debugstack(3, 1, 0)
@@ -389,7 +388,6 @@ do
 		local was = stowed[frame]
 		if not was then return end
 		stowed[frame] = nil
-		owed[key("stowed", frame)] = nil
 		frame:ClearAllPoints()
 		for _, point in ipairs(was.points) do frame:SetPoint(unpack(point)) end
 		frame:SetClampedToScreen(was.clamped)
@@ -429,20 +427,24 @@ do
 	function WC.ShowPanel(frame, holds)
 		panels[frame] = holds or true
 		if InCombatLockdown() and frame:IsProtected() then return end
-		if stowed[frame] then return unstow(frame) end
+		unstow(frame)
+		owed[key("panel", frame)] = nil
 		local name = frame:GetName()
 		local panel = name and UIPanelWindows and UIPanelWindows[name]
 		if panel and not InCombatLockdown() then
 			ShowUIPanel(frame)
 		end
-		if frame:IsShown() then return end
-		frame:Show()
-		if panel then later(key("panel", frame), rejoin(frame)) end
+		if not frame:IsShown() then frame:Show() end
+		if panel and InCombatLockdown() then owe(key("panel", frame), rejoin(frame)) end
 	end
 	-- Close a window WC.ShowPanel opened: hidden, or in a fight stowed off
 	-- screen and hidden when the fight ends.
 	function WC.HidePanel(frame)
-		if not InCombatLockdown() then return frame:Hide() end
+		if not InCombatLockdown() then
+			owed[key("panel", frame)] = nil
+			unstow(frame)
+			return frame:Hide()
+		end
 		if not frame:IsShown() or stowed[frame] or frame:IsProtected() then return end
 		local points = {}
 		for i = 1, frame:GetNumPoints() do points[i] = { frame:GetPoint(i) } end
@@ -450,7 +452,7 @@ do
 		frame:SetClampedToScreen(false)
 		frame:ClearAllPoints()
 		frame:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", -64, -64)
-		owe(key("stowed", frame), function()
+		owe(key("panel", frame), function()
 			unstow(frame)
 			frame:Hide()
 		end)
@@ -718,6 +720,7 @@ do
 		if #ranked(cap) == 0 then return nil end
 		if not facades[cap] then
 			facades[cap] = setmetatable({}, { __index = function(_, method)
+				if not WC.Has(cap, method) then return end
 				return function(...)
 					for _, p in ipairs(ranked(cap)) do
 						local fn = p.impl[method]

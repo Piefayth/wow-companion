@@ -90,9 +90,14 @@ fn enqueue(addons: &Path, item: Pending) {
 /// the Link addon shows on its own.
 pub(crate) fn post(addons: &Path, line: Line) {
     match crate::ledger::number(addons, line) {
-        Ok(line) => enqueue(addons, Pending::Line(line)),
+        Ok(line) => numbered(addons, line),
         Err(line) => enqueue(addons, Pending::Now(Msg::new("notice").text("text", &line.text))),
     }
+}
+
+/// Enqueue a line whose transcript is already committed.
+pub(crate) fn numbered(addons: &Path, line: Line) {
+    enqueue(addons, Pending::Line(line));
 }
 
 /// A message about now (progress, a stop's answer, steps of chat): lost when
@@ -120,6 +125,13 @@ pub(crate) fn start_courier(addons: &Path) {
             match message {
                 Out::Line(line) => post(&addons, line),
                 Out::Now(msg) => send(&addons, &msg),
+                Out::Dictation { job, words } => {
+                    let msg = match crate::ledger::checkpoint_jobs() {
+                        Ok(()) => crate::message::dictated(&words),
+                        Err(err) => Msg::new("notice").text("text", &format!("Dictation was withheld because its job could not be saved ({err}).")),
+                    };
+                    send(&addons, &msg.int("job", job).text("slot", voice::Slot::Dictation.key()).text("state", "answered"));
+                }
             }
             COURIER.fetch_sub(1, Ordering::SeqCst);
         }
@@ -219,8 +231,7 @@ fn set_aside(addons: &Path, items: Vec<Pending>, why: &str) {
             Pending::Line(line) => {
                 println!("  line {} of [{}] waits in the mailbox for the next load ({why})", line.n, wow_companion_voice::Slot::named(&line.slot));
                 if line.steps.is_some() {
-                    let text = format!("The changes that reply carried (macros, bars, code) did not run: {why}. Ask again to apply them.");
-                    let _ = post(addons, Line::new(&line.slot, "error", &text));
+                    crate::ledger::withheld(addons, &line.slot, line.n, &format!("did not run because {why}"));
                 }
             }
             Pending::Now(msg) => println!("  not sent ({why}): {}", msg.lua().chars().take(120).collect::<String>()),

@@ -5,17 +5,14 @@ player summons leaves (addon/Harvest/Summons.lua). Prints what each install lost
 by creature; a second run removes nothing. A chunk the save had not yet cleaned when it was
 copied (closed before the game first loaded the step) is cleaned by running this after.
 
-    python -I tools/unsummon.py
+    python -I tools/guard.py tools/unsummon.py
 
 Deleted with Summons.lua and Unsummon (docs/PLAN.md).
 """
 import glob
 import os
-import sys
 
 from lupa import luajit21
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HARVEST = os.path.join(HERE, "..", "addon", "Harvest")
@@ -55,4 +52,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

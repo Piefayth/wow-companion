@@ -1,4 +1,4 @@
-"""The player's data from a worktree is the main checkout's, read only (python -I tools/test_game_data.py).
+"""The player's data from a worktree is the main checkout's, read only (python -I tools/guard.py tools/test_game_data.py).
 
 player/ is never tracked, so an agent's git worktree has none: game.DATA there is the main checkout's
 player/ (game.data_dir), and every write under it from that process is refused (game.guard: Python's

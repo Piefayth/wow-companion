@@ -7,7 +7,7 @@ trading for the player (buying to resell) is `agent/trading.md`.
 **Never drive another addon's auction window from code.** Driving Auctionator's from a `lua` step
 (MultiSearch, CreateShoppingList, a tab `:Click()`) left the controller cursor
 failing on every move ("Interface action failed") until a reload (2026-11-15).
-What changes a window is a `press`. Nothing of
+What changes a window is the player's press of a panel action. Nothing of
 ours may type into Blizzard's search box: text our code puts in a box is tainted, the
 player's search then ran tainted and the cursor failed in the results (measured
 2026-11-15). Agent code
@@ -43,9 +43,9 @@ a Buy page, Buy's shelves and Find), one query at a time, and what they read is 
 **Trading is Market's Trade.lua (`WC.Trade`), one buy, post and cancel, each recorded,
 and the mailbox Market's Mail.lua (`WC.Mail`: `WCMailCollect()` takes the house's, each take recorded)** (`WC.Trade.Text(n, "First Last")` through the strip: that character's record, and its gold and listings
 while it is logged in).
-Buying: a press, `/run WCAHBuy(itemID, quantity, limit)`: with `limit` (copper each) one
+Buying: a panel action, `/run WCAHBuy(itemID, quantity, limit)`: with `limit` (copper each) one
 press, bought only if the house's price is within it, else nothing and why; without,
-`times` 2, the first press shows the price, the second buys. A commodity (leather,
+the first press shows the price, the second buys. A commodity (leather,
 cloth, herbs) takes any quantity; any other item (gear, revealed writs) is one listing,
 quantity 1, its cheapest buyout of every version, quoted by its own link (refused over `limit`).
 A bid on one auction (one with no buyout, or one that takes bids: a look's `bids` and rows' `minBid`):
@@ -56,9 +56,9 @@ The bids still open and their sum are `WC.Trade.OpenBids()` (from the record: a 
 of its time can still run, its outcome not seen, or at a `bought` naming its auction, won); the house's own list of
 them as last read, each the player's or another's high bid, is `WC.Trade.Bids()` (our files ask the
 house for it as it opens and after each bid; agent code never does, and every press here, `WCAHBid`,
-`WCAHBuyListing` and `WCAHPrice` too, is the player's: offered as a macro that calls it as a statement, never `/run return ...`, refused to agent code). A post of an item that is not
+`WCAHBuyListing` and `WCAHPrice` too, is the player's: a panel action whose macro calls it as a statement, never `/run return ...`, refused to agent code). A post of an item that is not
 a commodity may carry a starting bid: `WCAHPost(item, units, each, length, quiet, bid)`. One of each of several items (a
-quest's pages): a press, `times` 0, `/run WCAHBuyEach({id, ...})`: each press prices the
+quest's pages): a panel action, `/run WCAHBuyEach({id, ...})`: each press prices the
 next one not owned, the next buys it. Posting one item: `/run WCAHPost(itemID, units,
 each, length)`, the one way to post (length 1..3, 2 h/8 h/24 h; Blizzard's sell-frame
 checks first; its deposit and its price against the cheapest other listing are said;
@@ -80,8 +80,8 @@ deposit comes back then; lost on expiry or cancel): price - the open house's cut
 (`WC.BagsEval.Cut()`, 5% or 15%) >= margin x vendor and the stack gains at least `gain`
 over vendoring it (`WC.BagsEval.Worth`; a no-vendor item counts vendor 0; the player's
 terms in `WC.BagsEval.Rule()`, default 1.25, 2 silver and the game's shortest length
-(2 h), set on the settings page's Auction rows). Offer `/run WCAuctionPost()` as a
-`press` with `times` 0 (each press posts the plan's first advised item through
+(2 h), set on the settings page's Auction rows). Give `/run WCAuctionPost()` as a
+panel action (each press posts the plan's first advised item through
 `WCAHPost`;
 `WCAuctionPost(key)` one kind, advised or not). Each press reads the bags and prices
 now: no reload. **The Companion window's Counter tab** opens on its Counter; its Sell is the same plan live
@@ -110,11 +110,11 @@ cancelled left out; per day; a day of listings covered at least), `WC.Market.Ser
 and `Times(house)`. Point the player at an item's page for its history.
 
 **The scans** (WowCompanion_Market): the player's Scan press on the Counter tab's Counter, or
-one an agent offers (`/run WCMarketScan()`: at the house, one in 15 minutes across the account, the
+one an agent gives as a panel action (`/run WCMarketScan()`: at the house, one in 15 minutes across the account, the
 server's; `WC.Market.ScanWait()` the seconds left; it says why when it can't) saves each listing per house
 (count, buyout, time band 1 short..4 very long); the game keeps the last 2 per house, and
 the companion copies each new scan for good to %LOCALAPPDATA%\wow-companion\market\ (a
-save, so after a reload or logout; read offline with `python -I tools/market.py`). A
+save, so after a reload or logout; read offline with `python -I tools/guard.py tools/market.py`). A
 listing gone between two scans of a house before its time band could end was bought or
 cancelled: an estimate of what sells, always said as one. Only listings whose time band
 outlasts the gap count: two scans of a house under 2 h apart count the long and very

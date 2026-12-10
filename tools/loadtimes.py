@@ -1,6 +1,6 @@
 """Load times from the game's own logs, no input needed.
 
-python -I tools/loadtimes.py [Logs folder ...]   (default: the game's Logs)
+python -I tools/guard.py tools/loadtimes.py [Logs folder ...]   (default: the game's Logs)
 
 Per launch: process start (cpu.log) -> Glues Resume (the engine and the
 Interface scan), and per world load, launch or /reload: PreLoadGameCVars ->

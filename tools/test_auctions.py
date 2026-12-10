@@ -1,6 +1,6 @@
 """auctions.py's rules for what left early and what the house's rules prove of it, on
 made-up snapshots:
-    python -I tools/test_auctions.py"""
+    python -I tools/guard.py tools/test_auctions.py"""
 import os
 import random
 import shutil

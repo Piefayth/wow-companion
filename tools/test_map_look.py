@@ -2,7 +2,7 @@
 player, 2026-12-09, after a /reload, on a creature's page: the old layout of the shapes every time, the
 stars first, the new shape and the heat map each taking ages with no word that they were coming.
 
-    python -I tools/test_map_look.py
+    python -I tools/guard.py tools/test_map_look.py
 
 The planted world (harness_compendium's, other players' records too), the heat map on, four sessions in a
 row, each a reload of the one before (its saves carried over: the journal's checkpoint and the places
@@ -23,7 +23,6 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import guard  # noqa: E402,F401
 import harness_compendium as book  # noqa: E402
 
 SEED = 20261209

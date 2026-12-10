@@ -597,12 +597,13 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
                 }
             }
         }
-        let mut settings = wow_companion_settings::Settings::default();
         let mut session = Session::resumed_slot("");
         for (value, enabled) in [("", false), ("on", true), ("off", false)] {
-            settings.set("dev_load_l1", "on");
-            settings.set("dev_load_main", value);
-            settings.save().unwrap();
+            wow_companion_settings::Settings::update(|settings| {
+                settings.set("dev_load_l1", "on");
+                settings.set("dev_load_main", value);
+                Ok(())
+            }).unwrap();
             fs::write(slot_file("", "rules-seen", "txt").unwrap(), "0").unwrap();
             let request = session.message("hello", None, true, "").unwrap();
             assert!(request.contains("agent/code.md"));
@@ -667,7 +668,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             let name = engine.name();
             let settings = wow_companion_settings::Settings::parse(&format!(
                 "agent_cli_quick = \"{name}\"\nagent_model_quick = \"m\"\nagent_cli_l1 = \"claude\"\nagent_cli_r1 = \"nothing\"\n"
-            ));
+            )).unwrap();
             let on = |slot: &str| super::chosen_in(&settings, slot).map(|chosen| chosen.map(|chosen| (chosen.engine.name(), chosen.model)));
             assert!(on("").is_none() && on("l1").is_none() && on("l2").is_none());
             assert_eq!(on("quick").unwrap().unwrap(), (name, Some("m".to_string())));

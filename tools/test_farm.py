@@ -1,6 +1,6 @@
 """farm.py's worth of a kill, from the player's corpses and other players' (EG Link) counted together.
 
-    python -I tools/test_farm.py
+    python -I tools/guard.py tools/test_farm.py
 
 A stand-in of EG Link's combined pack: loot keys as EG Link writes them, a group's corpses and a
 gathering spell's windows apart; the totals, the pooling, the worth a kill, who can be attacked,

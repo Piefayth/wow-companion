@@ -1,7 +1,7 @@
 """Print the audit trail: the PC's (audit.log) and the game's (WowCompanionLinkDB.audit,
 as of the last reload) merged into one timeline.
 
-    python -I tools/audit.py [--minutes 30] [--slot main] [--grep word]
+    python -I tools/guard.py tools/audit.py [--minutes 30] [--slot main] [--grep word]
 
 Each line: time, side (pc/game), conversation, what, detail.
   pc   job    <id> <from> -> <to>     every state change in the ledger

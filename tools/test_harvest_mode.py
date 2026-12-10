@@ -2,7 +2,7 @@
 targeting setting ever touched (the friendly soft-target beam cast the player's helpful spells on
 strangers, 2026-12-05).
 
-    python -I tools/test_harvest_mode.py
+    python -I tools/guard.py tools/test_harvest_mode.py
 
 Runs Mode.lua on the game's Lua 5.1 (tools/luagame.py) with a stand-in C_CVar that holds saved and
 temporary values as the game does (measured 2026-12-04: a temporary value hides the saved one, and

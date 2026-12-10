@@ -1,4 +1,4 @@
-"""What waits on an item, and the notice of its arrival (python -I tools/test_item_asks.py; needs lupa).
+"""What waits on an item, and the notice of its arrival (python -I tools/guard.py tools/test_item_asks.py; needs lupa).
 
 Core's ItemNames.lua (WC.ItemAsk, ITEM_ARRIVED) and a tool page of Core's, on the Counter's stand-in of
 the game:

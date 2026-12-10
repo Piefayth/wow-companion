@@ -14,7 +14,7 @@
 --       throttle not ready as it was made; "ready" when it was); a run of one event is one line, "x12",
 --     sends: one line a send, "#n <seconds> Name detail ready|busy | throttle: <its events after it,
 --       each +seconds, until the next send> | answer: EVENT +seconds" or "answer: none" }
--- Read on the PC with `python -I tools/houselog.py`.
+-- Read on the PC with `python -I tools/guard.py tools/houselog.py`.
 
 local VISITS = 20 -- visits kept (each two strings and a few fields: the save's constants stay few)
 local LINES = 400 -- timeline lines a visit

@@ -68,6 +68,7 @@ def test_rename_and_bind_combat():
         win.convButtons = { [""] = win.convTitle }
         WowCompanion_ViewSlot = function() return "" end
         WowCompanion_Glyph = function(k) return k end
+        WowCompanionLinkDB = {loads = 7}
         COMMANDS = {}
         WowCompanion_Strip = { Command = function(c) COMMANDS[#COMMANDS + 1] = c end }
         RENAMED = 0
@@ -107,12 +108,12 @@ def test_rename_and_bind_combat():
         talk.onClick()
         assert(WCBindCapture:IsShown() and WCBindCapture.events.PLAYER_REGEN_DISABLED)
         WCBindCapture.scripts.OnEvent(WCBindCapture, "PLAYER_REGEN_DISABLED")
-        assert(not WCBindCapture:IsShown() and COMMANDS[#COMMANDS] == "bind talk cancel")
+        assert(not WCBindCapture:IsShown() and COMMANDS[#COMMANDS] == "bind talk 7.1 cancel")
         -- Late COMPANION_STATUS arriving in combat must cancel without SetPropagateKeyboardInput
         talk.onClick()
         InCombatLockdown = function() return true end
-        for _, fn in ipairs(BUS.COMPANION_STATUS or {}) do fn({ binding = "talk", settings = {} }) end
-        assert(not WCBindCapture:IsShown() and COMMANDS[#COMMANDS] == "bind talk cancel")
+        for _, fn in ipairs(BUS.COMPANION_STATUS or {}) do fn({ binding = "7.2", settings = {} }) end
+        assert(not WCBindCapture:IsShown() and COMMANDS[#COMMANDS] == "bind talk 7.2 cancel")
     """)
 
 
@@ -172,7 +173,7 @@ def test_standin_and_window_combat_lock():
             Mouse = function() return true end,
             Companion = { window = function() return win end, ShowTab = function() end },
             PanelShown = function(f) return f:IsShown() end,
-            ShowPanel = function(f) f:Show() end,
+            ShowPanel = function(f) if not f:IsShown() then f.opening = (f.opening or 0) + 1 end f:Show() end,
             HidePanel = function(f) f:Hide() end,
             OutOfCycle = function() end,
             AfterCombat = function(fn) if combat then afterQ[#afterQ + 1] = fn else fn() end end,
@@ -206,6 +207,13 @@ def test_standin_and_window_combat_lock():
         SET_COMBAT(false)
         for _, fn in ipairs(AFTERQ) do fn() end
         assert(s.Standing() and THEIRS.alpha == 0 and WIN:IsShown(), "StandIn did not resume after combat")
+        SET_COMBAT(true)
+        FIRE("PLAYER_REGEN_DISABLED")
+        OPEN_PLACE = false
+        s.Closed()
+        SET_COMBAT(false)
+        for _, fn in ipairs(AFTERQ) do fn() end
+        assert(not WIN:IsShown(), "the ended visit left its window open")
     """)
 
 
@@ -225,7 +233,7 @@ def test_style_typing_convmenu_and_bags_mode():
         SetOverrideBindingClick = function() BIND_CALLS = BIND_CALLS + 1 end
         ClearOverrideBindings = function() end
         RegisterStateDriver = function() end
-        SecureHandlerSetFrameRef = function() end
+        SecureHandlerSetFrameRef = function(f, k, ref) f.attrs["ref-" .. k] = ref end
         SecureHandlerWrapScript = function() end
         SpellCanTargetItem = function() return false end
         hooksecurefunc = function() end
@@ -246,9 +254,10 @@ def test_style_typing_convmenu_and_bags_mode():
             GetParent = function(s) return s.parent end, SetParent = function(s, p) s.parent = p end,
             SetScript = function(s, k, fn) s.scripts[k] = fn end, GetScript = function(s, k) return s.scripts[k] end,
             HookScript = function(s, k, fn) s.hooks[k] = s.hooks[k] or {}; table.insert(s.hooks[k], fn) end,
-            RegisterEvent = function(s, e) s.events[e] = true end,
+            RegisterEvent = function(s, e) s.events[e] = true if e == "INPUT_DEVICE_INTERFACE_TRANSITION" then modeWatch = s end end,
             EnableMouse = function(s, on) s.mouse = on end,
             SetAttribute = function(s, k, v) s.attrs[k] = v end, GetAttribute = function(s, k) return s.attrs[k] end,
+            GetFrameRef = function(s, k) return s.attrs["ref-" .. k] end,
             SetText = function(s, t) s.text = t or "" end, GetText = function(s) return s.text end,
             GetStringWidth = function(s) return #s.text * 6 end,
             GetUnboundedStringWidth = function(s) return #s.text * 6 end,
@@ -361,6 +370,20 @@ def test_style_typing_convmenu_and_bags_mode():
         assert(SimpleControllerBagsRider:GetAttribute("padMode") == false)
         assert(ContainerFrameCombinedBags.alpha == 1, "Blizzard bags hidden in mouse mode")
         assert(SimpleControllerBagsRider:GetAttribute("_onshow"):find('GetAttribute("padMode")', 1, true))
+        local function edge(f, attr, name, value)
+            local fn = assert(loadstring(f:GetAttribute(attr)))
+            setfenv(fn, setmetatable({ self=f, name=name, value=value }, { __index=_G }))
+            fn()
+        end
+        SET_PAD(true)
+        modeWatch.scripts.OnEvent()
+        CharacterFrame:Hide()
+        SimpleControllerBagsPanelRider:Hide()
+        edge(SimpleControllerBagsRider, "_onshow")
+        SET_PAD(false)
+        modeWatch.scripts.OnEvent()
+        edge(SimpleControllerBagsClock, "_onattributechanged", "state-tick", 0)
+        assert(not bags:IsShown() and ContainerFrameCombinedBags:IsShown(), "mouse inherited a controller bag opening")
     """)
 
 
@@ -400,11 +423,9 @@ def test_moneyrow_done_and_errands_header():
 
 
 def test_static_invariants():
-    # The secure offer release is exercised in test_input_parity. Combat drops its foot.
     wk = open(os.path.join(AGENT, "WindowKeys.lua"), encoding="utf-8").read()
     assert '"TAB"' not in wk
     jobs = open(os.path.join(AGENT, "Jobs.lua"), encoding="utf-8").read()
-    assert 'WC.Offer.Foot(window, nil)' in jobs
     assert '{ "PAD2", "Close" }' in jobs
     # Action 7: drag lock while least set, cover() on grip OnMouseUp
     win = open(os.path.join(AGENT, "Window.lua"), encoding="utf-8").read()

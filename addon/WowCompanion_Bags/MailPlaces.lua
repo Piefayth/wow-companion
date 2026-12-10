@@ -386,7 +386,7 @@ function inbox.panel(t, item)
 	if item and item.e then return t:Lines({ { text = item.e.text or "", kind = "title" }, { text = item.state.words } }) end
 	local m = item and item.m
 	if not m then return t:Lines({}) end
-	t:Form(item.key, m.subject or m.sender or "Mail", item.fields)
+	t:Form(item.ident, m.subject or m.sender or "Mail", item.fields)
 	t:Lines(mailLines(t, m, item.tip ~= nil))
 end
 

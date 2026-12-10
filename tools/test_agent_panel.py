@@ -1,18 +1,17 @@
 """Agent Chat side panel tests (WC.Pages, WC.Lines, WC.MapView, WC.LiveValue, WC.PanelBuild, WC.Panel).
 
-Run with: python -I tools/test_agent_panel.py (needs `pip install lupa`).
+Run with: python -I tools/guard.py tools/test_agent_panel.py (needs `pip install lupa`).
 Covers canonical WC.Pages addresses & links across Compendium/Errands/Counter/Settings/Equip,
 multi-level browsing with per-level view chips, Open-in-Tab with `from` back-links, zero talk-back
 to the agent, browsable option sub-pages & comparisons, maps, charts, plans, live values, protected
-tap/hold macros, combat lockdown, mouse parity, reload persistence, and zero parented frames while
-drawing.
+tap/hold macros, the Reload UI action a reload asks for, combat lockdown, mouse parity, reload
+persistence, and zero parented frames while drawing.
 """
 import os
 import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import guard  # noqa: E402, F401
 import luagame  # noqa: E402
 from harness_counter import GAME  # noqa: E402
 
@@ -50,6 +49,7 @@ InCombatLockdown = function() return COMBAT == true end
 COMBAT = false
 MOUSE = false
 WC.Mouse = function() return MOUSE end
+WC.Saved = function(_, key) _G[key] = _G[key] or {} end
 WC.HOLD = 0.8
 WC.Kept = WC.Kept or function(k)
 	WC._kept = WC._kept or {}
@@ -104,7 +104,14 @@ C_Container = {
 	GetContainerNumFreeSlots = function(b) return b == 0 and 8 or 0 end,
 	GetItemCooldown = function() return 0, 0, 1 end,
 }
+GetTimePreciseSec = GetTime
+UnitPosition = function() return 0, 0, 0, 1 end
+CreateVector2D = function(x, y) return { x=x, y=y } end
 C_Map = {
+	GetWorldPosFromMapPos = function(map, pos)
+		assert(map == 1451)
+		return 1, { GetXY = function() return pos.x * 100, pos.y * 100 end }
+	end,
 	GetMapInfo = function(id) return { name = id == 1451 and "Silithus" or ("Zone " .. tostring(id)) } end,
 	GetBestMapForUnit = function() return 1451 end,
 	GetPlayerMapPosition = function() return { x = 0.50, y = 0.35 } end,
@@ -125,7 +132,6 @@ PINNED = nil
 OPENED_TAB = nil
 SHOWN_TAB = nil
 LINK_HANDLERS = {}
-OFFER_WAITING = nil
 VIEW_SLOT = ""
 WowCompanion_ViewSlot = function() return VIEW_SLOT end
 WowCompanionAgentDB = {}
@@ -152,10 +158,6 @@ local CAPS = {
 	nav = {
 		here = function() return 1, 1000, 2000 end,
 		world = function(map, x, y) return 1, 1000 + (x - 50) * 10, 2000 + (y - 35) * 10 end,
-		to = function(map, x, y, name) AIMED = { map = map, x = x, y = y, name = name } end,
-	},
-	pins = {
-		add = function(map, x, y, label) PINNED = { map = map, x = x, y = y, label = label } end,
 	},
 	market = {
 		house = function() return "Horde" end,
@@ -210,10 +212,13 @@ local CAPS = {
 		aim = function(e) AIMED = { errand = e.id } end,
 	},
 }
-WC.Has = function(cap, method)
-	return CAPS[cap] and type(CAPS[cap][method]) == "function" and "Stub" or nil
-end
-WC.Use = function(cap) return CAPS[cap] end
+for cap, impl in pairs(CAPS) do WC.Provide(cap, "Fixture", impl) end
+C_AddOns = { IsAddOnLoaded = function(name) return name == "Polestar" or name == "WowCompanion_Nav" end }
+Polestar = { Pins = { SetLayer = function(layer, pins)
+	if layer ~= "WowCompanion.aim" then
+		PINNED = { map = pins[1].map, label = pins[1].tooltip }
+	end
+end, ClearLayer = function() end } }
 WC.Conversations = {
 	list = { "", "l1" },
 	Label = function(s) return s == "" and "Main" or "Addons" end,
@@ -227,11 +232,12 @@ WC.Link = {
 	end,
 	Current = function() return VIEW_SLOT end,
 }
-WC.Offer = {
-	BUTTON = "WCOfferPress",
-	Waiting = function() return OFFER_WAITING end,
-}
-WC.ConvMenu = { Show = function(menu) LAST_MENU = menu end }
+WC.Window = {}
+WC.Perf = { Wrap = function(_, fn) return fn end }
+WC.IsFocused = function() return true end
+WC.Say = function() end
+WC.AfterCombat = function(fn) if not COMBAT then fn() end end
+WC.ConvMenu = { Open = function() return false end, Show = function(menu, anchor) LAST_MENU, MENU_ANCHOR = menu, anchor end }
 
 -- Errands / Market / Counter globals for real ErrandsPages.lua & CounterPages.lua!
 WC.Errands = {
@@ -268,6 +274,8 @@ WINDOW.footRule = CreateFrame("Frame", nil, WINDOW)
 WINDOW.messages = { Layout = function() LAYOUT_CALLS = (LAYOUT_CALLS or 0) + 1 end }
 
 WC.Companion = {
+	remember = function() end,
+	window = function() return WINDOW end,
 	built = function() return WINDOW end,
 	ShowTab = function(name) SHOWN_TAB = name end,
 	CanOpen = function(kind, arg) return kind == "compendium" or kind == "thing" or kind == "errands" or kind == "counter" or kind == "chart" end,
@@ -294,7 +302,7 @@ WC.Pages.Register("compendium", {
 					{ kind = "door", key = "src:11735", label = "GET IT", name = "Stonelash Scorpid",
 						detail = "Silithus (53.3, 31.3)", right = "4% (2/55)", to = "npc:11735",
 						spot = { map = 1451, x = 53.3, y = 31.3, name = "Stonelash Scorpid" },
-						square = { words = "Guide me", fn = function() WC.PanelBuild.AimAt({ map = 1451, x = 53.3, y = 31.3, name = "Stonelash Scorpid" }) end } },
+						square = WC.Aim.Guide("Compendium", { map = 1451, x = 53.3, y = 31.3, name = "Stonelash Scorpid" }) },
 					{ kind = "door", key = "src:15170", name = "Rutgar Glyphshaper",
 						detail = "Silithus (51.2, 38.9)", right = "25% (1/4)", to = "npc:15170",
 						spot = { map = 1451, x = 51.2, y = 38.9, name = "Rutgar Glyphshaper" } },
@@ -314,7 +322,8 @@ WC.Pages.Register("compendium", {
 					{ kind = "door", key = "where:1451", label = "WHERE", name = "Silithus", to = "zone:1451" },
 					{ kind = "command", key = "tgt:11735", label = "CREATURE", name = "Target and mark",
 						press = { words = "Target and mark", macro = "/targetexact Stonelash Scorpid" } },
-					{ kind = "door", key = "drop:8170", label = "DROPS", name = "Rugged Leather", right = "4%", to = "item:8170" },
+					{ kind = "door", key = "item:8170", label = "DROPS", name = "Rugged Leather", right = "4%", to = "item:8170" },
+					{ kind = "door", key = "item:8170", label = "SKINNED", name = "Rugged Leather", right = "30%", to = "item:8170" },
 				},
 			}
 		end
@@ -458,13 +467,16 @@ WC.Panel.OnTab(WINDOW, 1)
 WC.Panel.Enter()
 assert(WC.Panel.Chosen().name == "Stonelash Scorpid")
 
-local pad = WC.Panel.PadPage().pad
+WCWindowTriangle:GetScript("OnClick")(WCWindowTriangle, "LeftButton", true)
+assert(MENU_ANCHOR == K.ui.panel and #LAST_MENU > 0, "Triangle must anchor More to the panel frame")
+local _, pad = WC.Panel.Page()
 local prompts = pad.prompts()
 assert(prompts[1][1] == "PAD1" and prompts[1][2] == "Stonelash Scorpid")
 assert(prompts[2][1] == "PAD2" and prompts[2][2] == "Chat")
 assert(pad.squareLabel() == "Guide me")
 pad.square()
-assert(AIMED and AIMED.map == 1451 and math.abs(AIMED.x - 53.3) < 0.01)
+local continent, x, y = WC.Arrow.At()
+assert(continent == 1 and math.abs(x - 53.3) < 0.01 and math.abs(y - 31.3) < 0.01)
 
 -- Follow link: item:8170 -> npc:11735 (depth 2)
 pad.cross()
@@ -592,8 +604,7 @@ assert(K.built.viewKey == 2 and K.ui.chart:IsShown(), "view with `to = chart:817
 pad.move(1, 0)
 assert(K.built.viewKey == 3 and K.built.hasLive == true)
 
--- 4. Local Actions (protected tap vs hold macro, guide, pin, link, open_tab) + Waiting Chat Offer
-OFFER_WAITING = "Reload UI"
+-- 4. Local Actions (protected tap vs hold macro, guide, pin, link, open_tab) 
 WC.Link.Run({
 	kind = "panel",
 	title = "Actions",
@@ -634,7 +645,8 @@ post(btn, "LeftButton", false)
 -- Guide & Pin actions act locally
 pad.move(0, 1)
 pad.cross()
-assert(AIMED and AIMED.map == 1451 and math.abs(AIMED.x - 51.2) < 0.01)
+continent, x, y = WC.Arrow.At()
+assert(continent == 1 and math.abs(x - 51.2) < 0.01 and math.abs(y - 38.9) < 0.01)
 pad.move(0, 1)
 pad.cross()
 assert(PINNED and PINNED.map == 1451 and PINNED.label == "Pin Camp")
@@ -644,11 +656,6 @@ pad.move(0, 1)
 OPENED_TAB = nil
 pad.cross()
 assert(OPENED_TAB and OPENED_TAB.kind == "counter" and OPENED_TAB.from.tab == "Chat")
-
--- Waiting Chat Offer routes to WC.Offer.BUTTON
-pad.move(0, 1)
-assert(WC.Panel.Chosen().key == "chat:offer" and pad.crossButton() == "WCOfferPress")
-OFFER_WAITING = nil
 
 -- 5. Combat lockdown, History, Mouse parity, Local Close, Per-conversation persistence
 COMBAT = true
@@ -683,8 +690,101 @@ VIEW_SLOT = ""
 WC.Panel.OnConversation("")
 assert(not WC.Panel.IsOpen(), "Main stays closed while l1 has its own open panel")
 
+-- A reload asked for (a look's, a `reload` step's) is the panel's Reload UI action: with no panel
+-- open it is a panel of its own, and cross on it arms /reload on WCPanelPress
+WC.Link.Run({ kind = "reload" })
+assert(WC.Panel.IsOpen() and WC.Panel.Title() == "Reload", "a reload opens a panel when none is open")
+WC.Panel.Enter()
+assert(WC.Panel.Chosen().name == "Reload UI" and #K.built.items == 1)
+assert(pad.crossButton() == "WCPanelPress")
+pre(btn, "LeftButton", true)
+pre(btn, "LeftButton", false)
+assert(btn:GetAttribute("macrotext") == "/reload", "the reload action arms /reload")
+post(btn, "LeftButton", false)
+-- on top of the agent's own panel, which stays under it
+WC.Link.Run({ kind = "reload", slot = "l1" })
+VIEW_SLOT = "l1"
+WC.Panel.OnConversation("l1")
+WC.Panel.Enter()
+assert(WC.Panel.Title() == "Posts" and K.built.items[1].name == "Reload UI" and #K.built.items > 1,
+	"the reload goes on top of the open panel, its content kept")
+-- closing the panel lets the reload go too
+WC.Panel.Close()
+assert(not WC.Panel.IsOpen())
+VIEW_SLOT = ""
+WC.Panel.OnConversation("")
+WC.Panel.Close()
+assert(not WC.Panel.IsOpen())
+
+C_AddOns.IsAddOnLoaded = function() return false end
+local spot = { map=1451, x=51, y=39 }
+local page = WC.PanelBuild.Build({ sections={{ type="actions", buttons={{guide=spot}, {pin=spot}} }} })
+for _, row in ipairs(page.items) do
+	assert(row.cant == "Unavailable" and not row.press, "an absent provider offered a coordinate action")
+end
+for _, action in ipairs(WC.Panel.RowMenu({spot=spot})) do
+	assert(action[1] ~= "Guide me" and action[1] ~= "Pin on map")
+end
+
+-- 6. One thing in two places of one list (Rugged Leather under DROPS and again under SKINNED,
+-- the player's screenshot of 2026-12-10): two rows, one lit, the cursor walks from one to the other
+-- and stays on the one it is on through a redraw and a level in and out
+C_AddOns.IsAddOnLoaded = function(name) return name == "Polestar" or name == "WowCompanion_Nav" end
+WC.Link.Run({ kind = "panel", to = "npc:11735" })
+WC.Panel.Enter()
+_, pad = WC.Panel.Page()
+local function lit()
+	local n, entry = 0, nil
+	for _, row in pairs(K.ui.list.painted) do
+		if row:IsShown() and row.chosen then n, entry = n + 1, row.entry end
+	end
+	return n, entry
+end
+pad.move(0, 1)
+pad.move(0, 1)
+local n, at = lit()
+assert(n == 1 and at.label == "DROPS", ("the drop row lit alone, got %d lit"):format(n))
+assert(WC.Panel.Chosen() == at, "the chosen row is the lit one")
+pad.move(0, 1)
+n, at = lit()
+assert(n == 1 and at.label == "SKINNED", ("the cursor moves onto the skinned row alone, got %d lit"):format(n))
+assert(WC.Panel.Chosen().label == "SKINNED", "the chosen row is the skinned one")
+WC.Panel.PlaceRoom(WINDOW)
+n, at = lit()
+assert(n == 1 and at.label == "SKINNED", "a redraw keeps the cursor on the skinned row")
+pad.cross()
+assert(K.nav:Depth() == 2 and K.built.title == "Rugged Leather")
+pad.circle()
+n, at = lit()
+assert(n == 1 and at.label == "SKINNED", "back from the item, the cursor is on the skinned row again")
+pad.move(0, -1)
+n, at = lit()
+assert(n == 1 and at.label == "DROPS", "and walks back up to the drop row")
+pad.circle()
+
+assert(#ROW_PROBLEMS == 0, "a list drawn with rows that are not one each:\n" .. table.concat(ROW_PROBLEMS, "\n", 1, math.min(5, #ROW_PROBLEMS)))
 DRAWING = false
 return "ok"
+"""
+
+# every list the panel draws, held as each is laid and viewed (luagame.rows): its rows each their own
+# identity, one of them lit
+EVERY_LIST = r"""
+ROW_PROBLEMS = {}
+local List = WC.Style.List
+WC.Style.List = function(...)
+	local list = List(...)
+	for _, name in ipairs({ "Lay", "View" }) do
+		local was = list[name]
+		list[name] = function(self, ...)
+			local out = was(self, ...)
+			local bad = ROWS_LIST(self, "the panel's " .. name)
+			if bad then ROW_PROBLEMS[#ROW_PROBLEMS + 1] = bad end
+			return out
+		end
+	end
+	return list
+end
 """
 
 
@@ -697,10 +797,15 @@ def panel_runtime():
     if not child:
         sys.exit("WC.ChildFrame not found in Engine.lua")
     lua.execute(child.group(0))
+    capabilities = engine[engine.index("local providers = kept"):engine.index("-- An addon's own saved table")]
+    lua.execute("local kept = function() return {} end\n" + capabilities)
     lua.execute(SETUP)
     for path in (
+        os.path.join(CORE, "Providers", "Pins.lua"),
+        os.path.join(CORE, "Aim.lua"),
         os.path.join(CORE, "Background.lua"),
         os.path.join(CORE, "Style.lua"),
+        os.path.join(ROOT, "addon", "WowCompanion_Nav", "Arrow.lua"),
         os.path.join(CORE, "ScrollBar.lua"),
         os.path.join(CORE, "Chart.lua"),
         os.path.join(CORE, "Lines.lua"),
@@ -710,10 +815,14 @@ def panel_runtime():
         os.path.join(CORE, "Pages.lua"),
         os.path.join(ERRANDS, "ErrandsPages.lua"),
         os.path.join(BAGS, "CounterPages.lua"),
+        os.path.join(AGENT, "WindowKeys.lua"),
         os.path.join(AGENT, "PanelBuild.lua"),
         os.path.join(AGENT, "Panel.lua"),
     ):
         lua.execute(open(path, encoding="utf-8").read())
+        if path.endswith("Style.lua"):
+            luagame.rows(lua)
+            lua.execute(EVERY_LIST)
     lua.execute(REGISTER_STUB_COMPENDIUM)
     return lua
 

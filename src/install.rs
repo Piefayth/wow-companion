@@ -11,14 +11,12 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
     let suite = wow_companion_settings::home().join("addon");
     // Modules.lua is built from modules/, never edited by hand
     modules::regenerate(None)?;
-    // the ledger the setup window's uninstall works from; a folder an earlier
-    // install wrote and this one does not (the agents' addons, once they are off)
-    // is retired below
+    let ownership = wow_companion_settings::changes::Install::open(addons)?;
     let mut written = Vec::new();
     let agents = wow_companion_settings::Settings::load().get("agent") != Some(wow_companion_settings::AGENT_OFF);
     let names = companion_addons(&suite, agents)?;
     for name in &names {
-        let (source, installed) = (suite.join(&name), addons.join(&name));
+        let (source, installed) = (suite.join(name), ownership.claim(name)?);
         copy_dir(&source, &installed, generated(&name))?;
         remove_stale(&source, &installed, generated(&name))?;
         written.push(installed);
@@ -45,13 +43,12 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
     // a slot is its .toc and its Slot.xml, which loads the inbox; nothing else
     let slot_files = |slot: u32| [format!("{}.toc", slot_name(slot)), "Slot.xml".to_string()];
     for slot in 1..=SLOTS {
-        let dir = addons.join(slot_name(slot));
-        fs::create_dir_all(&dir)?;
+        let dir = ownership.claim(&slot_name(slot))?;
         written.push(dir.clone());
         fs::write(dir.join(format!("{}.toc", slot_name(slot))), slot_toc(slot))?;
         fs::write(dir.join("Slot.xml"), SLOT_XML)?;
         for entry in fs::read_dir(&dir)?.flatten() {
-            if !slot_files(slot).iter().any(|kept| entry.file_name() == kept.as_str()) {
+            if entry.file_name() != wow_companion_settings::changes::OWNER && !slot_files(slot).iter().any(|kept| entry.file_name() == kept.as_str()) {
                 if let Err(err) = fs::remove_file(entry.path()) {
                     println!("could not remove {} (the game may hold it): {err}", entry.path().display());
                 }
@@ -67,16 +64,7 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
             println!("warning: the inbox ({}) could not be written: {err}", inbox.display());
         }
     }
-    let (retired, held) = wow_companion_settings::changes::retire(addons, &written);
-    for folder in retired {
-        println!("removed {} (no longer ours to install)", folder.display());
-    }
-    for failed in held {
-        println!("could not remove {failed} (the game may hold it)");
-    }
-    if let Err(err) = wow_companion_settings::changes::record_folders(&written) {
-        println!("warning: could not record what was installed, for uninstall: {err}");
-    }
+    ownership.retire(&written)?;
     println!("installed the companion's addons and {SLOTS} slots into {}", addons.display());
     let game = wow_companion_settings::platform::Process::find("Wow.exe").map(|wow| wow.started_at());
     println!("{}", restart_or_reload(&unseen(&written, game)));
@@ -283,7 +271,7 @@ fn remove_stale(source: &Path, installed: &Path, keep: &[&str]) -> io::Result<()
         for entry in fs::read_dir(installed)? {
             let entry = entry?;
             let name = entry.file_name();
-            if top && keep.iter().any(|kept| name == *kept) {
+            if top && (name == wow_companion_settings::changes::OWNER || keep.iter().any(|kept| name == *kept)) {
                 continue;
             }
             let (from, at) = (source.join(&name), entry.path());

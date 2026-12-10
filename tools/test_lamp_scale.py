@@ -1,4 +1,4 @@
-"""The lit row's lamp keeps its proportion at any resolution (python -I tools/test_lamp_scale.py;
+"""The lit row's lamp keeps its proportion at any resolution (python -I tools/guard.py tools/test_lamp_scale.py;
 needs lupa).
 
 A look's size is in UI units, drawn as whole physical pixels, at least one (Style.Snap, Style.lua).

@@ -1,4 +1,4 @@
-"""The Counter tab, from its design (python -I tools/test_auction_counter.py; needs lupa).
+"""The Counter tab, from its design (python -I tools/guard.py tools/test_auction_counter.py; needs lupa).
 
 player/research/window-information-design-2026-12-04.md (section 3) and
 ah-browse-buy-design-2026-12-04.md: loads the real Style.lua, ScrollBar.lua, Chart.lua, Nav.lua and
@@ -349,7 +349,7 @@ do
 	for _, it in ipairs(tool.fields) do keys[#keys + 1] = it.key end
 	local function bidRow() for _, it in ipairs(tool.fields) do if it.key == "bid" then return it end end end
 	local said = { table.concat(keys, ","), bidRow().right }
-	tool.formKey = "bid"
+	tool.formChosen = "bid"
 	tool:Draw()
 	pad.move(1, 0)
 	said[#said + 1] = tostring(BIDS.g1) .. "=" .. bidRow().right
@@ -371,7 +371,7 @@ do
 	tool:Draw()
 	pad.menu()[1][2]()
 end
-out.sell_first = tool.formKey
+out.sell_first = tool.formChosen
 pad.move(1, 0) -- the price, a place up the ladder
 out.page_up = WC.AuctionAsking("4234")
 -- the price set coin by coin: cross on Price makes its value the money field and the d-pad the row's
@@ -386,12 +386,12 @@ pad.move(0, -1)
 pad.move(1, 0)
 pad.move(0, 1)
 out.coin_steps = WC.AuctionAsking("4234")
-out.edit_stays = tool.formKey
+out.edit_stays = tool.formChosen
 local depth2 = tool.nav:Depth()
 pad.circle()
 out.edit_done = (tool.editing == nil) and tool.nav:Depth() == depth2 and rowOf("price").money == nil
 out.edit_back = prompt("PAD2")
-tool.formKey = "units"
+tool.formChosen = "units"
 tool:Draw()
 pad.move(-1, 0)
 pad.move(-1, 0)
@@ -421,7 +421,7 @@ local function typeCoin(text)
 	pb.scripts.OnEnterPressed(pb)
 	tool:Draw()
 end
-tool.formKey = "price"
+tool.formChosen = "price"
 tool:Draw()
 pad.cross() -- Set
 out.type_words = prompt("PAD1")
@@ -452,7 +452,7 @@ do
 		if it.key:match("^version:") then t[#t + 1] = tostring(it.name) .. "=" .. tostring(it.right) end
 	end
 	out.version_panel = table.concat(t, "|")
-	tool.formKey = "version:1002"
+	tool.formChosen = "version:1002"
 	tool:Draw()
 	pad.cross()
 	out.version_priced = WC.AuctionAsking("9999:1003")
@@ -482,16 +482,16 @@ tool:Draw()
 out.unpriced_button = pad.crossButton()
 pad.cross()
 out.unpriced_trail = header()
-tool.formKey = "post"
+tool.formChosen = "post"
 tool:Draw()
 out.unpriced_post = pad.crossButton()
-tool.formKey = "price"
+tool.formChosen = "price"
 tool:Draw()
 pad.cross() -- Set: with no price, the copper is chosen
 typeCoin("85")
 pad.circle()
 out.unpriced_typed = WC.AuctionAsking("77")
-tool.formKey = "post"
+tool.formChosen = "post"
 tool:Draw()
 out.priced_post, out.priced_words = pad.crossButton(), prompt("PAD1")
 SimpleControllerKeyboard = nil
@@ -787,7 +787,7 @@ do
 	out.bid_page = keys and table.concat(keys, ",")
 	out.bid_page_item = ITEM()
 	out.bid_named = NAMED_AGAIN()
-	tool.formKey = "place"
+	tool.formChosen = "place"
 	tool:Draw()
 	out.bid_button = pad.crossButton()
 	local b0 = #PRESSED
@@ -796,13 +796,13 @@ do
 	HOLD_CROSS(1)
 	out.bid_pressed = PRESSED[#PRESSED]
 	-- up one silver: 50c + 1s
-	tool.formKey = "amount"
+	tool.formChosen = "amount"
 	tool:Draw()
 	pad.cross()
 	pad.move(-1, 0) -- to the silver
 	pad.move(0, -1) -- one more
 	pad.circle()
-	tool.formKey = "place"
+	tool.formChosen = "place"
 	tool:Draw()
 	HOLD_CROSS(1)
 	out.bid_raised = PRESSED[#PRESSED]
@@ -3055,7 +3055,7 @@ local function probe(key)
 	end
 	assert(r.hoverLight:IsShown() == not button, "hover light: " .. key)
 	assert(r.chosen == (button or chosen == key), "lamp: " .. key)
-	assert(tool.hoverKey == (button and key or nil), "pane: " .. key)
+	assert(tool.hovered == (button and key or nil), "pane: " .. key)
 	HOVER_ROW(tool, r, false)
 	assert(chosen == tool.chosen and place == tool:Top() and n == #PRESSED, key)
 	assert(r.chosen == (chosen == key), "lamp left: " .. key)

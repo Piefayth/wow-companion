@@ -10,7 +10,6 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-import guard  # noqa: E402, F401
 import auction_catalogue  # noqa: E402
 from lupa import lua51  # noqa: E402
 

@@ -3,7 +3,7 @@ price the second time a multiple of the first's, the tools' words must be the sa
 coin-named value is set aside. A number that moved with the prices is money said bare,
 which an agent read 100 times too high (310 copper as "3g10s", 2026-12-05).
 
-    python -I tools/test_money_words.py
+    python -I tools/guard.py tools/test_money_words.py
 
 Also: tools/game.py's money and Coins.lua's T.Coins (the game's text: the record,
 a Look) say the same words for the same copper, and game.copper reads them back. A file's
@@ -21,6 +21,7 @@ import time
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, TOOLS)
+import guard
 
 # a coin-named value (3s10c, 6g20s46c, -75c), set aside before two runs' words are compared
 COINS = re.compile(r"-?\b(?=\d+[gsc]\b|\d+[gs]\d)(?:\d+g)?(?:\d+s)?(?:\d+c)?\b")
@@ -164,7 +165,7 @@ if __name__ == "__main__":
     t0 = int(time.time()) // H * H - 20 * H
     got = []
     for k in (1, SCALE):
-        child = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "--run", str(k), str(t0)],
+        child = subprocess.run(guard.child() + [os.path.abspath(__file__), "--run", str(k), str(t0)],
                                capture_output=True, text=True, encoding="utf-8")
         if child.returncode:
             sys.exit(f"the tools failed on the made-up market at {k} times its prices:\n{child.stderr}")

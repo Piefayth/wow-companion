@@ -287,10 +287,60 @@ WC.Provide("nav", "Compendium", {
 }, { rank = 10 })
 
 -- Shared map art capability for Core's WC.MapView (ErrandsRoute, Chat side panel).
+local shapeCache = setmetatable({}, { __mode = "k" })
+local function cachedGeom(G, sh, needFill, needEdge)
+	local c = shapeCache[sh]
+	if not c then c = {}; shapeCache[sh] = c end
+	if needFill and c.traps == nil then c.traps = G.Fill(sh) or false end
+	if needEdge and c.outlines == nil then c.outlines = G.Outline(sh) or false end
+	return c.traps or nil, c.outlines or nil
+end
+
 WC.Provide("mapArt", "Compendium", {
 	new = function(parent) return C.MapArt and C.MapArt.New(parent) or nil end,
 	look = function() return C.MapArt and C.MapArt.LOOK or nil end,
 	size = function(map) return C.Map and C.Map(map) or nil end,
+	shapes = function(kind, id, mapID)
+		local b = book()
+		local e = kind == "npc" and (b and b.npcs and b.npcs[id])
+			or kind == "object" and (b and b.objects and b.objects[id])
+			or nil
+		if not (e and mapID) then return nil end
+		local placed, pending = C.BookPlaceOf(e, mapID)
+		if pending then C.BookWork() end
+		if not placed then return nil end
+		local G, LOOK = C.Grid, C.MapArt and C.MapArt.LOOK
+		if not (G and LOOK) then return nil end
+		local shapes = {}
+		local function add(sh, fill, edge)
+			if not sh then return end
+			local traps, outlines = cachedGeom(G, sh, fill ~= nil, edge ~= nil)
+			shapes[#shapes + 1] = {
+				shape = sh,
+				fill = fill,
+				edge = edge,
+				traps = traps,
+				outlines = outlines,
+			}
+		end
+		if placed.apart then
+			local f, ed = LOOK.area, LOOK.areaEdge
+			if placed.claimed then
+				f = { f[1], f[2], f[3], (f[4] or 1) / 2 }
+				ed = { ed[1], ed[2], ed[3], (ed[4] or 1) / 2 }
+			end
+			add(placed.apart, f, ed)
+		end
+		if placed.weak then
+			local wk = LOOK.weak
+			local fade = math.min(1, math.floor(math.pi * ((G.SETTING + 20) / G.SHAPE) ^ 2) / math.max(1, placed.weak.n or 1)) ^ 0.5
+			add(placed.weak, { wk[1], wk[2], wk[3], (wk[4] or 1) * fade }, nil)
+		end
+		if placed.sure then
+			add(placed.sure, LOOK.roam, LOOK.roamEdge)
+		end
+		return { shapes = shapes, moved = placed.moved and true or false, claimed = placed.claimed and true or false }
+	end,
 }, { rank = 10 })
 
 -- Structured Compendium read-only summary for Core/Agent panels (Harvest vs Claims kept apart).
@@ -528,13 +578,6 @@ if WC.Pages and WC.Pages.Register then
 	local function spanSecOf(key)
 		for _, sp in ipairs(CHART_SPANS) do if sp.key == key then return sp.sec end end
 		return 7 * 86400
-	end
-
-	local function aimSpot(spot)
-		if not (spot and spot.map and spot.x and spot.y) then return end
-		local nav = WC.Has("nav", "to") and WC.Use("nav")
-		if nav and nav.to then nav.to(spot.map, spot.x, spot.y, spot.name or "")
-		elseif WC.Aim and WC.Aim.To then WC.Aim.To(spot.map, spot.x, spot.y, spot.name or "") end
 	end
 
 	local function placeFromParsed(parsed)
@@ -781,7 +824,7 @@ if WC.Pages and WC.Pages.Register then
 						row.press = { words = r.actWords or r.name, fn = r.act }
 					end
 					if spot then
-						row.square = { words = "Guide me", fn = function() aimSpot(spot) end }
+						row.square = WC.Aim.Guide("Compendium", spot)
 						if not page.placeSpot then page.placeSpot = spot end
 					end
 					if pendingLabel then row.label, pendingLabel = pendingLabel, nil end

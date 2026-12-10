@@ -1,8 +1,8 @@
 -- WowCompanion_Agent: the agents' half. This file: the Companion window and
 -- its conversations, the log, the board's rows, the conversation message kinds,
 -- /wc's agent commands, and what the other files of this addon ask of it
--- (WC.Companion). Beside it: Offer.lua (the
--- offer, Chat's cross press), Steps.lua (an answer's steps). The channel is Link's.
+-- (WC.Companion). Beside it: Steps.lua (an answer's steps), Panel.lua (the side
+-- panel, the player's presses). The channel is Link's.
 -- The Agent needs Link. Modules.lua is generated (src/modules.rs, from player/modules/).
 -- Saved: WowCompanionAgentDB, WowCompanionModulesDB (ModuleSaves.lua).
 
@@ -327,8 +327,6 @@ function WowCompanion_SetConversation(slot)
 	local frame = logFrame()
 	frame.selectAsk(K.viewSlot)
 	setUnread(K.viewSlot, false)
-	-- the button follows the view: each conversation shows its own offer
-	WC.Offer.Show()
 	if WC.Panel and WC.Panel.OnConversation then WC.Panel.OnConversation(K.viewSlot) end
 	if renderPending then renderPending() end
 	frame.messages:Clear()
@@ -348,7 +346,7 @@ function handlers.log(inbox)
 	local who = inbox.who or "claude"
 	local lines = 0
 	-- every line names its conversation and its number (src/ledger.rs): one
-	-- already held, from a slot or the mailbox, is not applied again
+	-- already held acknowledges its text and job; Link receipts its live steps separately
 	local islot = inbox.slot or ""
 	if WC.Jobs and not WC.Jobs.Hold(islot, inbox.n) then return WC.Link.HELD end
 	-- An error about a clip that never ran (nothing heard, noise) is the

@@ -1,5 +1,5 @@
 """Loot's tallies read for one creature cost that creature's work, never every creature's
-(python -I tools/test_lootdata.py; needs `pip install lupa`).
+(python -I tools/guard.py tools/test_lootdata.py; needs `pip install lupa`).
 
 WC.LootData.Mob(id) once made every creature's model (its drops priced, all of them sorted) at the
 first ask and again after every record Loot handled, so the Compendium's index, which asks it for

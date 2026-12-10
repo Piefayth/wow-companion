@@ -133,7 +133,12 @@ local function read(final)
 		local src, id = aimed()
 		local rec = { kind = "empty", window = fishing and "fish" or cast, map = map, x = x, y = y,
 			rank = HARVESTED[cast] and H.HarvestRank() or nil, src = src, id = id }
-		if rec.window then H.Write(rec) else M.EmptyWindow(H.model, rec, can) end
+		if rec.window then H.Write(rec)
+		else
+			local prev = M.Shut(H.model, GetServerTime(), H.Group(), can)
+			if prev then H.Count("empty." .. prev) end
+			M.EmptyWindow(H.model, rec, can)
+		end
 		cast, castGUID = nil, nil
 		return true
 	end
@@ -274,8 +279,13 @@ H.Events({
 	LOOT_READY = ready,
 	LOOT_OPENED = opened,
 	LOOT_CLOSED = function()
-		local tie = M.Shut(H.model, GetServerTime(), H.Group(), can)
-		if tie then H.Count("empty." .. tie) end
+		local tie = M.Shut(H.model, GetServerTime(), H.Group(), can, true)
+		if tie == "wait" then
+			C_Timer.After(0.5, function()
+				local settled = M.Shut(H.model, GetServerTime(), H.Group(), can)
+				if settled then H.Count("empty." .. settled) end
+			end)
+		elseif tie then H.Count("empty." .. tie) end
 		M.Closed(H.model, windowRead and windowItem)
 		windowRead = false
 		cast, castGUID = nil, nil

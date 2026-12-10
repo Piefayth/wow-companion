@@ -33,8 +33,7 @@ the same shape, from top to bottom:
   (`Style.Spine`). A well's contents stand `Style.PANEL_PAD` in from each of its edges, never a
   remainder.
 - **Foot and legend.** Under the well is the one legend, which every tab's keys go to
-  (`Style.Legend`, laid by Jobs.lua). With the mouse there is no legend. The Chat tab's foot holds
-  the offered press (Offer.lua), and the drawer under the rim holds mouse buttons (`WC.Window.Foot`).
+  (`Style.Legend`, laid by Jobs.lua). With the mouse there is no legend.
 
 Every tool tab (Counter, Errands) is a `WC.ToolPage` (`addon/WowCompanion/ToolPage.lua`). Its
 mouse half is `ToolMouse.lua`. Look at an existing tab before you add anything:
@@ -45,6 +44,10 @@ mouse half is `ToolMouse.lua`. Look at an existing tab before you add anything:
 - A **row** (an item) gives `kind`, `key`, `name`, `detail`, `icon`, `right`, `press` (`words`, and
   `fn`, or `secure`/`macro`, or `hold`), `go` (the place it goes into), `cant` (one word for why not
   now), `menu`, `square`, `edit`, `step` and `tip`.
+- A row's `key` says what it shows. Its identity in the list (`ident`, given by `Style.Ident`) is
+  the key, then `key#2`, `key#3`... for the same key further down: one thing in two places of a
+  list (an item under Drops and again under Skinned) is two rows. The cursor, the lamp, a hold, a
+  click and a kept cursor hold the identity, never the key. A page never makes identities itself.
 
 The Compendium (`addon/Harvest_Checklist/BookTab.lua`) is built the same way by hand. Its header
 explains its places (Home, List, Thing, Map) and its preview pane.
@@ -145,7 +148,7 @@ why where its word would stand (`cant`, dim).
 ## 5. Levels, views, details
 
 - **Levels** are `WC.Nav` (`Nav.lua`). The stack is the one truth. The trail is its run's names, and
-  each entry keeps its cursor (by key, never by row number) and its scroll, so a pop puts the page
+  each entry keeps its cursor (by the row's identity, never by row number) and its scroll, so a pop puts the page
   back exactly as it was. A link to another tab pushes the thing with the tab's place beneath it
   (`WC.Companion.Open(kind, arg, from)`).
 - **Views** are chips across the well's top line (`place.views`). There are few of them and they are
@@ -222,8 +225,8 @@ Insecure code cannot cast, use, buy, post, send or reload. These are a press of 
   surface lies over the verb's button and acts on the click's release under the same terms.
   Everything that acts passes Core's gate (`WC.Press`, `WC.Pressing`, Engine.lua), so agent code
   can never act in the player's place.
-- **In the chat:** the agent's answer offers a button (`press`), and cross on focused Chat or the
-  foot's named button presses it (`Offer.lua`).
+- **In the chat:** what the agent leaves to press is its panel's (Panel.lua): an `actions` macro,
+  or the Reload UI a reload puts on top, pressed through `WCPanelPress` or the row's secure overlay.
 - Never add a second press path. Never offer a free act as a hold, and never offer a cost as a tap.
 - In a fight, macro presses grey with "Fight" because their text can only be set outside one.
 
@@ -249,8 +252,8 @@ the shot next to the reference shots, fix, and repeat. The shots of every tab as
 outside the repository (they show the player's characters), in `S:\wc-worktrees\ui-refs\`.
 
 ```
-python -I tools/preview.py Counter
-python -I tools/preview.py Compendium --setup my-setup.lua --wait 3
+python -I tools/guard.py tools/preview.py Counter
+python -I tools/guard.py tools/preview.py Compendium --setup my-setup.lua --wait 3
 ```
 
 - **What it does.** It takes the game's lock, so one builder drives the game at a time. It refuses
@@ -274,7 +277,7 @@ python -I tools/preview.py Compendium --setup my-setup.lua --wait 3
   - a file runs a second time only as it ran: what it builds at load that outlives the run (a
     registry, a frame listening for events, a hook, state a load event or another file filled) is
     kept, in its published table or `WC.Kept(name)` (Engine.lua's header says how; `WC.KeptHook`
-    for a hook), never made anew. Write new files so. `python -I tools/load_all.py --again` runs
+    for a hook), never made anew. Write new files so. `python -I tools/guard.py tools/load_all.py --again` runs
     every file of ours a second time off the game and fails on one that leaves the session otherwise
     than it was (its listeners, hooks, the window and what each tab draws, the registries); it
     writes `tools/dev_load_refused.txt`, which dev-load refuses (`not sent: refused`), each with

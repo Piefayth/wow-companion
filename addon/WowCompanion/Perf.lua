@@ -8,7 +8,7 @@
 --     and times it; WC.Perf.Wrap(label, fn) gives fn timed. The engine runs every
 --     module's events and messages through it ("Module EVENT"); anything else of
 --     ours is wrapped where a spike points
--- Read it: WC.Perf.Text() through the strip (python -I tools/perf.py).
+-- Read it: WC.Perf.Text() through the strip (python -I tools/guard.py tools/perf.py).
 -- Measure a change: WC.Perf.Bench(fn, n), the game's MeasureCall n times.
 WC.Perf = WC.Perf or {}
 do

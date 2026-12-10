@@ -1,4 +1,4 @@
-"""Cross on every tool page, as the player presses it (python -I tools/test_window_cross.py; needs lupa).
+"""Cross on every tool page, as the player presses it (python -I tools/guard.py tools/test_window_cross.py; needs lupa).
 
 The real window keys (WindowKeys.lua) bind cross from the real page's pad, on a page placed in the
 window's well with the window holding the controller's focus (the game's shape: a page asked its
@@ -39,6 +39,15 @@ TAB(PAGE)
 for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
 MISSES = {}
 CROSS_WALK(WC.AuctionBuying.tool, PAGE, "Counter", MISSES, function() if LOOK_ANSWER then LOOK_ANSWER() end end)
+do
+	local back = 0
+	local from = { tab = "Chat", back = function() back = back + 1 end }
+	OPENS.counter({kind="front"}, from)
+	assert(WC.AuctionBuying.tool.nav:Depth() == 1, "linked root must be drawable")
+	assert(PAGE.pad.circle, "linked root has no Circle action")
+	PAGE.pad.circle()
+	assert(back == 1, "Back from the linked root lost its caller")
+end
 return table.concat(MISSES, "\n")
 """
 
@@ -66,7 +75,22 @@ TAB(PAGE)
 TOOL.page.scroll:SetHeight(600)
 for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
 MISSES = {}
+local returns = 0
+local from = {key="panel", trail={"Chat"}, back=function() returns=returns+1 end}
+local place = {id="linked", title="Linked", items=function() return {} end}
+TOOL:Linked(from, place); TOOL:Home()
+assert(returns == 0, "reset invoked the foreign Back callback")
+TOOL:Linked(from, place); TOOL:Pop(); assert(returns == 1)
 CROSS_WALK(TOOL, PAGE, "Errands", MISSES)
+do
+	local back = 0
+	local from = { tab = "Chat", back = function() back = back + 1 end }
+	OPENS.errands({kind="errand", arg=9}, from)
+	assert(TOOL.nav:Depth() == 1, "linked root must be drawable")
+	assert(PAGE.pad.circle, "linked root has no Circle action")
+	PAGE.pad.circle()
+	assert(back == 1, "Back from the linked root lost its caller")
+end
 return table.concat(MISSES, "\n")
 """
 
@@ -87,6 +111,11 @@ local function frames(n)
 	end
 end
 frames(100)
+local returns = 0
+C.OpenPlace({key="panel", tab="Chat", trail={"Chat"}, back=function() returns=returns+1 end}, P.home())
+assert(nav:Top().place.kind == "home", "linked Compendium Home must be drawable")
+frames(1); assert(p.pad.circle); p.pad.circle()
+assert(returns == 1, "Circle from linked Home must return to Chat")
 local misses, opened = {}, nil
 local open = WC.Companion.Open
 WC.Companion.Open = function(...) opened = true if open then return open(...) end end
@@ -99,6 +128,11 @@ for i = 1, #u.stops do
 	CROSS_TICK()
 	local it = u.items[u.stops[u.padStop()] or 0]
 	local here = "Compendium > npc:4 > " .. tostring(it and (it.name or it.key))
+	-- the list as drawn: its rows each their own identity, one of them lit (luagame.rows)
+	local lit = 0
+	for _, b in pairs(u.painted) do if b.isLit then lit = lit + 1 end end
+	local bad = ROWS_ONE(u.items, here, lit)
+	if bad then misses[#misses + 1] = bad end
 	local want = it and it.secure and "WCBookPress" or "WCWindowCross"
 	if BOUND.PAD1 ~= want then misses[#misses + 1] = here .. ": cross bound to " .. tostring(BOUND.PAD1) .. ", wanted " .. want end
 	local says

@@ -1,143 +1,94 @@
--- Our walking maps' reader (WowCompanion_Walk<instance map>, load on demand, built by tools/nav/ from the
--- game client's own terrain, buildings and models and written by tools/nav/pack.py, which says the bytes).
--- Each map is one addon, WowCompanion_Walk<inst> (its components' reach, the drops between them, which part
--- holds each tile), and its tiles a few more, WowCompanion_Walk<inst>_<part>, about 2 MB each: a map's addon
--- is loaded when the map is first asked about and a part when a tile in it is, one load or one string inflated
--- a call (the caller asks again) and never a load in a fight. The bytes are this file's alone: the Compendium
--- (Harvest_Checklist's Sources.lua) asks the ground through T.TileAt, T.Reach and T.GroundRead.
---   T.Maps                 { [inst] = { reach, drops, parts, tiles } }: what the maps' addons fill
+-- Our walking mesh's reader and the walk on it (WowCompanion_Walk<instance map>, load on demand, baked by tools/nav/
+-- with Recast from the game client's own terrain, buildings and models and written by tools/nav/pack.py, which
+-- says the bytes; docs/proposals/navmesh.md is the design). Each map is one addon, WowCompanion_Walk<inst> (its
+-- components' reach, the drops between them, which part holds each ADT), and its ADTs a few more,
+-- WowCompanion_Walk<inst>_<part>, at most 1 MB each (pack.py's FILE): a map's addon is loaded when the map is first
+-- asked about and a part when an ADT in it is, never in a fight. The bytes are this file's alone: the Compendium (Harvest_Checklist's
+-- Sources.lua) asks the ground through T.TileAt, T.Reach and T.GroundRead.
+--
+-- The mesh. An ADT (tx, ty; key ty * 64 + tx; its least corner x0 = (31 - ty) * TILE, y0 = (31 - tx) * TILE) is
+-- 1024 cells of CS (0.52 yd) a side: convex polygons, each ground or water swum, over vertices (vx, vz cells
+-- along world y and x from the least corner; a height in voxels of CH). Two polygons of an ADT are joined across
+-- an edge they share; across an ADT's border by a seam (mesh.py's rule, packed on both sides); a drop
+-- leads one way from a ground polygon's open edge to the polygon it lands on. Polygons joined by edges and seams
+-- are a component; the map's part says which components a walk from a fixed place (the client's flight and
+-- transport nodes) gets to, and which a drop leads to from which.
+--   T.Maps                 { [inst] = { reach, drops, parts, marks (the bound's landmarks), tiles } }: what the maps'
+--                          addons fill
 --   T.Game                 the game as the reader asks it: AddOnExists(name), LoadAddOn(name), Inflate(s)
 --                          (the bytes a string of zlib in base64 holds, nil when it does not), Fight();
 --                          tools/test_walkmaps.py stands in for it
 --   T.HasWalkMaps(inst)    whether the walking maps of inst are installed
---   T.WalkMaps(inst)       the map's table, its map-wide part unpacked (fixed: a byte a component, 2 walked
---                          to from a fixed place, 1 by a drop only, 0 not; dropBytes, dropCount; partOf: a
---                          byte a tile); true while it is being loaded (ask again: its load, then each of
---                          its three strings inflated, a call each; Kalimdor's drops, 2.2 MB, the longest);
---                          nil where none is installed or it would not load
---   T.TileAt(x, y)         the key of the maps' tile holding world point x, y (x north, y west), and the tile's
---                          least corner x0, y0 (yards); nil off the maps. A tile is T.CELLS cells of T.CELL a side:
---                          cell (I, J) is I cells along x from x0 and J along y from y0, I * T.CELLS + J + 1 in
---                          what T.GroundRead says of it
---   T.Reach(inst, points)  where walks get to on inst: from the fixed places the maps were built with (the client's
---                          flight and transport nodes) and from the points ({ x, y, z, ze }: world points a player
---                          walked, z the height where known, ze its error). A point stands on one floor of its cell
---                          (of its surfaces that hold its sample, a run each no more than FLOOR, 2 yd, under the
---                          next): the one its height falls in, the only one when it has none, none when more
---                          than one would do. A handle: .got (the components reached that no walk from a fixed
---                          place gets to: the points' and what their drops lead to, the drops' walk as T.Walk's),
---                          .id, .Step(more): true when done, false to be gone on with, nil when it cannot tell (a
---                          tile would not load or is not the shape its directory says). Between two askings of
---                          more(): a load, a tile's bytes inflated, a point, or 64 drops. nil where inst has
---                          no maps
---   T.GroundRead(inst, key, reach)  a read of tile key's cells: false where the map holds nothing there, true while
---                          the map or the tile's part is loaded (ask again), nil when it would not load; else a job
---                          whose .Step(more) is true when read (nil: the tile's bytes cannot be read; false: go on
---                          with it; between two askings of more(): its bytes inflated, or 512 cells), then
---                          .kinds (T.CELLS * T.CELLS bytes: 1 ground, 2 water swum, 0 neither: walls, slopes
---                          steeper than the game walks, the sea the game tires you in; with reach, a T.Reach
---                          handle done, 3 where no walk gets to any of the cell's surfaces, and only the
---                          surfaces reached count below), .spread (as many bytes: the yards between the cell's
---                          highest and lowest surface, at most 255) and .floors ({ [cell] = { z, ... } }: the
---                          heights of the floors of a cell of more than one, a floor beginning where a surface
---                          is more than FLOOR over the one under it)
--- What walks is read at the maps' own resolution, the samples (T.SAMPLE: 1.04 yd, 4 a cell's side): a surface
--- holds a sample at most once (its node there), and a body walks from a node to the node of the sample next
--- along x or y exactly where the maps keep a step between the two (a surface's own, between two surfaces of a
--- cell, or over a cell's edge). The tile's bytes are read in place; nothing is made per sample crossed.
---   Straight: a body walks straight from a point to a point when its line crosses each edge between samples by
---     a step of the surfaces it may be on; a line through a samples' corner passes by either sample beside it.
---     Which edge a line leaves a sample by is asked of the sample's corner that way: the sign of one cross
---     product of the line and the corner, the same numbers whenever that line meets that corner (no running
---     sum, no tolerance); 0, through the corner, is what a line aimed at a corner gets there. Never across a drop.
---   T.Walk(from, to, speeds) -> a job: job.Step(more) works while more() and is true when done; then
---                          job.seconds (nil: no way) and job.path ({ { x, y, u, v, o, drop }, ... }: from, each
---                          corner, to; swim the yards swum from the previous point, omitted on dry stretches;
---                          x, y world yards; u, v the same in samples (x / T.SAMPLE), exact halves
---                          at the corners, which are samples' middles; o the surface it is on, its ordinal in
---                          its cell; drop: reached by a drop from the point before, the way's end too). from
---                          and to are places ({ c, x, y, z }: c the instance map, x north and y west, z the
---                          height when known); speeds { run, swim }, yards a second (GetUnitSpeed's).
---     The way is found in three steps, each the fastest of what it is given, and no more is claimed of it:
---     1. A search (A*) over the cells' surfaces. Its nodes are the surfaces; its edges the maps' steps between two
---        surfaces of cells side by side along x or y (half a cell at each one's speed: run on ground, swim on
---        water, a surface with any ground node being ground), the steps between two surfaces of one cell
---        (nothing) and the drops (the cells between their two cells, run). Its estimate is the cells left along
---        x and y at the faster speed: no edge comes a cell nearer for less, so it never overstates and is
---        consistent, and the surfaces found are the fastest sequence over that graph (tools/test_walk.py holds
---        its seconds to Dijkstra's). That graph walks along x and y only, so a straight walk at an angle counts
---        up to 1.41 times its length in it: water is weighed against ground, and a wall's one end against its
---        other, by those counts, and of sequences that count alike (every staircase between two places on open
---        ground) it finds whichever it comes to first (deterministic for a given pair of places). The fastest way at any angle over ground of two speeds
---        (the weighted region problem) has no exact method known, and this is not it.
---     2. Through the samples of those surfaces in their order, the fastest (a sample run or swum as its surface
---        is, half a sample of each over a step between two surfaces, a drop's samples run): every point a node,
---        each next to the last by a step or a drop of the maps.
---     3. Straightened: from each corner the next is a point of that way whose straight line a body walks and
---        takes no longer than the way's own stretch to it, the furthest such when they run unbroken along the
---        way (found by halving); done from both ends, the faster kept. So the way takes no longer than step 2's,
---        and never swims a line the way round runs faster. It is not the fastest of all straightenings: a
---        corner is a point of step 2's way, never one beside it, and where what may be taken does not run
---        unbroken the halving can stop short of the furthest (two corners on one line then).
---     Its seconds are the straight stretches' at run speed over ground and swim speed over water, sample by
---     sample (where floors lie over each other a line may be on several surfaces at once, and such a sample is
---     run when any of them is ground), and each drop's stretch (between its two points) at run speed: the path's
---     own length on the flat, so never under its places' straight line at the faster speed (the planner's bound;
---     held on maps of ponds, walls and drops at random). Heights are not counted: a slope's stretch is its flat
---     length (the maps keep each surface's height, but whether the game's run speed is along the ground or
---     along the flat is not measured), a fall takes no time.
---     A place stands on the surfaces that hold its sample: of them the one nearest its height
---     (a surface's height is its nodes' mean), every one without a height: the maps cannot say which floor a
---     place with no height is on, so a way from a sample of several floors may begin on one the player is not
---     on. A place whose sample no surface holds, or one no walk and drop from the start reaches (the maps'
---     components), has no way. Tiles are inflated as the walk reaches them and are its own until
---     it is done (the tiles, below). Every stage goes on from where it stopped, and between two askings of
---     more() (or a call's start or end and the nearest) does one unit of work at most: a load; a string
---     inflated; 64 of the map's drops; a node expanded; a layer of the way's
---     samples; 64 of its points; 16 samples of a line. On the real maps, over 40 walks between flight masters
---     and one of Kalimdor's length, that was 36,100 of the Lua VM's instructions at most (1,394,600 when one
---     component's drops were gone through whole; 2026-12-06), and tools/test_walk.py holds a walk to 100,000.
---     What more() does not bound is Lua's collector, whose own steps are the longer the more a search holds:
---     in walks that expanded half a million nodes, stretches of 12 ms between two askings with it running
---     where 4.5 ms with it stopped (the wall clock, outside the game).
---     job.searched and job.expanded: the search's seconds over its graph (from the start's cell's middle to
---     the goal's) and the nodes it expanded (what the tests measure).
---   T.Sight(a, b, more)    whether a body walks straight from place a (standing as T.Walk's from does) to
---                          point b on a's map ({ x, y, o }, or a path's point with its u, v: on surface o of its
---                          cell, any that holds its sample without one): true or false (and "nowhere" when no
---                          surface holds a's sample); on success the second result is yards swum. nil to
---                          be gone on with: the same call again goes on
---                          from where it stopped (more() ran out, asked every 16 samples crossed, or a tile
---                          is being loaded)
---   T.Furthest(a, p, q, more)  the furthest point of the path's leg from p to q (points of a path, on a's
---                          map) a body walks straight to from place a: t (0 at p, 1 at q), and where the line
---                          of sight is held back from going further, the corner of the maps' samples it turns
---                          about (x, y: world yards; none where it is not held back by a corner); false when no
---                          point of the leg is in sight ("nowhere" as T.Sight's); nil to be gone on with, as
---                          T.Sight (one leg is looked along at a time: another's call begins anew).
---                          On success the fourth result is the yards swum to the point and on to q.
---                          The leg is walked first, a sample at a time, from p's surface: its samples, the
---                          surfaces it is on in each, and how far along it leaves each (so the surface a point
---                          of the leg is on is the leg's own, and the sample a line to it ends in is one of
---                          the leg's). A point of the leg is in sight when the line to it comes to its sample
---                          on a surface the leg walks there. Found from q backwards: a line stopped at an
---                          edge is turned back to the nearer end of that edge, the line from a through that
---                          corner (aimed at the corner, so through it by construction) to where it meets the
---                          leg; one stopped with no such end short of where it was (it came to the leg's
---                          sample on another surface, or was stopped past the leg) goes back to where the leg
---                          comes into that sample; an edge that hides the leg back past p leaves p itself to
---                          try. Each line is O(its samples); a turn-back along a wall of N samples' corners
---                          is N lines, O(N * N) samples, each call bounded by more() all the same (asked every
---                          16 samples of the leg march, before each ray / turn-back ray, and every 16 samples
---                          of a ray's march; looks from near the ways of walks at random on the real maps: 164
---                          looks in Stormwind asked it 5 times on average and 16 at most; 516 in Orgrimmar 14
---                          on average and 480 at most, a leg of 102 yd with no point in sight, 2026-12-06).
---                          So the point is the furthest in sight wherever what stops a line stops every
---                          line across that edge (samples of one surface each); where surfaces lie over each
---                          other it is a point in sight, and one further along may be too.
---   T.CELL, T.SAMPLE       the maps' cell and its sample, yards; T.CELLS a tile's cells a side
+--   T.WalkMaps(inst)       the map's table, its map-wide part unpacked (fixed: a byte a component, 2 walked to
+--                          from a fixed place, 1 by a drop only, 0 not; dropBytes, dropCount; partOf: a byte an
+--                          ADT); true while it is being loaded (ask again: its load, then each of its three
+--                          strings inflated, a call each); nil where none is installed or it would not load
+--   T.TileAt(x, y)         the key of the ADT holding world point x, y (x north, y west) and its least corner x0,
+--                          y0 (yards); nil off the maps. For the Compendium an ADT is T.CELLS cells of T.CELL a side:
+--                          cell (I, J) is I cells along x from x0 and J along y from y0, I * T.CELLS + J + 1 in what
+--                          T.GroundRead says of it
+--   T.Reach(inst, points)  where walks get to on inst: from the fixed places and from the points ({ x, y, z, ze }:
+--                          world points a player walked, z the height where known, ze its error). A point stands
+--                          on the polygons holding it whose height range (their vertices', widened by a climb and
+--                          ze) holds z; on all holding it when it has none; it seeds their components when they are
+--                          one. A handle: .got (the components reached that no walk from a fixed place gets to),
+--                          .id, .Step(more): true when done, false to be gone on with, nil when it cannot tell
+--                          (an ADT would not load or is not the shape its counts say). nil where inst has no maps
+--   T.GroundRead(inst, key, reach)  ADT key's cells read: false where the map holds nothing there, true while the
+--                          map or the ADT's part is loaded (ask again), nil when it would not load; else a job whose
+--                          .Step(more) is true when read (nil: the bytes cannot be read; false: go on with it),
+--                          then .kinds (T.CELLS * T.CELLS bytes: 1 ground, 2 water swum, 0 neither; with reach, a
+--                          T.Reach handle done, 3 where no walk gets to any polygon of the cell, and only polygons
+--                          reached count below), .spread (the yards between the cell's highest and lowest
+--                          surface, at most 255) and .floors ({ [cell] = { z, ... } }: the heights of a cell's
+--                          floors when more than one, a floor beginning where a surface is more than FLOOR over
+--                          the one under it). A cell holds a polygon where the polygon holds one of the cell's
+--                          4 x 4 sample points (every 2 cells of the mesh, at their middles); the polygon's
+--                          surface there is its height at those points, their mean
+--   T.Walk(from, to, speeds) -> a job: job.Step(more) works while more() and is true when done; then job.seconds
+--                          (nil: no way) and job.path ({ { x, y, z, swim, drop }, ... }: from, each corner, to; swim
+--                          the yards swum from the point before, omitted on dry stretches; drop: reached by a drop
+--                          from the point before), job.corridor (what the arrow follows: T.Steer) and job.reason
+--                          when there is no way. from and to are places ({ c, x, y, z }: c the instance map, x north
+--                          and y west, z the height when known); speeds { run, swim }, yards a second.
+--     A place stands on the polygons holding its point: with a height, the one T.Locate chooses; without, every
+--     one, each a start (or each a goal); a place naming its polygon (a, p: T.Approach's point on it) on that one,
+--     whatever is over or under it. A place on none stands on the nearest point of the nearest polygon within
+--     OFF yards, joined at run speed; further than that it has no way. A goal no walk and drop from the start's
+--     components reaches (the map's component drops) has no way, found before any search.
+--     The search (A*) is over crossing points: a portal (an edge two polygons share, or a seam's overlap) has one
+--     every CROSS yards, at the middles of its equal pieces; a drop's takeoff and landing are points too. From a
+--     point, every point of each polygon it is in (for a portal, the side other than the one crossed to reach it: by
+--     the triangle inequality on a convex uniform-speed polygon the incoming side was already relaxed directly from
+--     the parent) costs the straight line over the polygon's speed (run on ground, swim on water); a takeoff leads
+--     only to its landing, run over the flat. The estimate is the bound (below, at "The bound": the landmarks' labels
+--     through the exits of a point's region, and the straight line), in yards over the faster speed, computed eagerly
+--     for loaded ADTs and lazily on first pop for landings in unread ADTs: consistent, so the goal's first pop is the
+--     fastest way over that graph (job.searched its seconds, job.expanded the points expanded; the least f open is no
+--     bound on the straightened way's seconds, so the planner bounds a walk by its straight line alone).
+--     The way found is straightened: cut at its fixed points (the places, each takeoff and landing, each portal
+--     between ground and water), each stretch pulled tight through its portals (the funnel), then each shore
+--     crossing slid along its portal to where the two speeds' seconds are least (golden section), and the funnel
+--     again, until nothing moves by MOVED yards or ROUNDS rounds. Its seconds are each leg's flat length over its
+--     stretch's speed, a drop's leg run: never more than the search's.
+--     Between two askings of more() a walk does one unit of work at most: a load, an ADT's string inflated, a slice
+--     of its decoding (DECODE items), 64 of the map's component drops, 64 relaxations of a point's expansion, 64 of a
+--     region's exits valued, a slice of the straightening.
+--   T.Locate(c, x, y, z, was)  the polygon a body at world point x, y stands on, among ADTs read already (never a
+--                          load: a frame's read): was (a place T.Locate gave) kept while it holds the point, or
+--                          left for a polygon across one of its portals that does; else of those holding it, with z
+--                          the one whose height range (its vertices', widened by a climb) is nearest z, without z
+--                          the only one. -> a place { c, a (ADT key), p (polygon), x, y } or nil, and why: "floors"
+--                          (more than one, no height to choose by), "nowhere" (none within OFF), "unread"
+--   T.Load(c, x, y)        one unit toward reading the ADT under world point x, y (a background job's: T.Locate never
+--                          loads): true when read, or none, or it cannot be; false to ask again
+--   T.Steer(walk, at, x, y, from)  the arrow's aim along a walk's corridor from world point x, y on place at
+--                          (T.Locate's): its header, at the function
+--   T.Mesh                 the reader's own (an ADT read, a polygon's neighbours and drops), for tools/test_walkmaps.py
+--   T.CELL, T.CELLS        the Compendium's cell (4.17 yd) and an ADT's cells a side (128)
 local T = WC.Travel
 local byte = string.byte
+local floor, ceil, sqrt, abs, min, max = math.floor, math.ceil, math.sqrt, math.abs, math.min, math.max
 
 T.Maps = {}
 T.Game = {
@@ -157,6 +108,13 @@ T.Game = {
 
 local function name(inst, part) return "WowCompanion_Walk" .. inst .. (part and "_" .. part or "") end
 
+-- The job running (job() below), and whether it has worked since this frame's resume: a load or an inflate is a
+-- unit that cannot be cut, so in a job it begins a frame of its own (fresh()), never on top of a frame's slice.
+local running
+local function fresh()
+	if running and running.worked then coroutine.yield() end
+end
+
 local none = {}
 function T.HasWalkMaps(inst) return T.Maps[inst] ~= nil or (not none[inst] and T.Game.AddOnExists(name(inst))) end
 
@@ -169,6 +127,7 @@ function T.WalkMaps(inst)
 			return nil
 		end
 		if T.Game.Fight() then return true end
+		fresh()
 		T.Game.LoadAddOn(name(inst))
 		if not T.Maps[inst] then
 			none[inst] = true
@@ -177,9 +136,9 @@ function T.WalkMaps(inst)
 		return true
 	end
 	if not d.partOf then
-		-- one of its three strings a call (the three and a part's load after them, in one call, took 15 ms in
-		-- game, 2026-12-05); partOf last, so the map is whole once it is there
+		-- one of its three strings a call; partOf last, so the map is whole once it is there
 		local got
+		fresh()
 		if not d.fixed then
 			got = T.Game.Inflate(d.reach)
 			d.fixed = got
@@ -199,13 +158,18 @@ function T.WalkMaps(inst)
 	return d
 end
 
-local function walkTile(d, inst, key)
+-- the ADT's string: false where the map holds none, true while its part is loaded, nil when it would not load
+local function source(d, inst, key)
 	local part = byte(d.partOf, key + 1)
 	if part == 0 then return false end
 	local src = d.tiles[key]
 	if src then return src end
 	if d.tried[part] then return nil end
 	if T.Game.Fight() then return true end
+	fresh()
+	-- (another reader may have loaded it while this one waited for its frame)
+	if d.tiles[key] then return d.tiles[key] end
+	if d.tried[part] then return nil end
 	d.tried[part] = true
 	T.Game.LoadAddOn(name(inst, part))
 	return true
@@ -215,33 +179,68 @@ end
 local function planes(s, o, count, k)
 	return byte(s, o + k) + byte(s, o + count + k) * 256 + byte(s, o + 2 * count + k) * 65536 + byte(s, o + 3 * count + k) * 16777216
 end
+local function plane2(s, o, count, k) return byte(s, o + k) + byte(s, o + count + k) * 256 end
 
--- The walk -------------------------------------------------------------------------------------------
--- Samples are global here: a place is (x / SS, y / SS) in samples (x north, y west in yards; SS the sample, a
--- quarter of the cell CS), its sample (ix, iy) their floors; the sample's cell is gx = floor(ix / 4), gy =
--- floor(iy / 4), its place in the cell k = (ix % 4) * 4 + iy % 4 (pack.py's sample k); a tile is ty = 31 -
--- floor(gx / 128), tx = 31 - floor(gy / 128) and its cell (gx % 128) * 128 + gy % 128 (pack.py's I * 128 + J).
--- A surface is a cell and its ordinal among the cell's surfaces; it holds a sample at most once, so a node (a
--- place a body stands) is a sample and a surface's ordinal in the sample's cell.
-local floor, sqrt, abs = math.floor, math.sqrt, math.abs
-local CS = (1600 / 3) / 128
-local SS = CS / 4
-local GROUND, WATER = 1, 2
-local P2 = { [0] = 1, 2, 4, 8, 16, 32, 64, 128 }
+-- The mesh's constants: tools/nav/bake.py's
+local TILE = 1600 / 3
+local CELLS = 1024
+local CS = TILE / CELLS -- yards a cell
+local CH = 0.25 -- yards a voxel
+local NVP = 6
+local CLIMB = 6 -- voxels: Recast's whole voxels of STEP 1.6 yd
+local SPACING = 10 -- cells: a drop's takeoffs are the middles of pieces of an open edge, ceil(its cells * 2 / SPACING)
+local LAND_REACH = 1.3 -- cells: a landing lies on its polygon or within this of it (bake.py's MAX_ERR, mesh.py's LAND_REACH)
+local UNREACHED = 65535 -- a label that reaches no landmark (tools/nav/bound.py)
+-- Proposed, for the player's approval (docs/proposals/navmesh.md): crossing points every CROSS yards of a portal;
+-- a place off the mesh joined to its nearest point within OFF yards; the straightening's slide stops when no
+-- crossing moves by MOVED yards, or after ROUNDS rounds
+local CROSS = 8
+local OFF = 3
+local MOVED, ROUNDS = 1e-4, 4
+local DECODE = 256 -- items an ADT's decoding takes between two askings of more()
 
--- A route owns the inflated tiles it touches. Weak sharing prevents two active routes loading
--- the same tile twice; the last KEEP remain available between routes. All lookup directories
--- live in the packed bytes (tools/nav/pack.py), never built on a game frame.
+-- the key of ADT (tx, ty), nil off the 64 x 64 grid (a key one more or less is the next ADT of the row only inside it)
+local function keyAt(tx, ty)
+	if tx >= 0 and tx <= 63 and ty >= 0 and ty <= 63 then return ty * 64 + tx end
+end
+
+-- world x, y of vertex v of A
+local function wx(A, v) return A.x0 + A.vz[v] * CS end
+local function wy(A, v) return A.y0 + A.vx[v] * CS end
+-- the key of the ADT beyond A's border dir (1 vx = 0, 2 vx = 1024, 3 vz = 0, 4 vz = 1024; nil off the grid)
+local function beyondKey(A, dir)
+	if dir == 1 then return keyAt(A.txi + 1, A.ty) elseif dir == 2 then return keyAt(A.txi - 1, A.ty)
+	elseif dir == 3 then return keyAt(A.txi, A.ty + 1) else return keyAt(A.txi, A.ty - 1) end
+end
+-- a seam overlap's world end points on A's side (its border dir) and heights: ax, ay, az, bx, by, bz
+local function seamEnds(A, dir, s)
+	local hz0, hz1 = s.za0 * CH, s.za1 * CH
+	if dir <= 2 then
+		local y = A.y0 + (dir == 1 and 0 or CELLS) * CS
+		return A.x0 + s.lo * CS, y, hz0, A.x0 + s.hi * CS, y, hz1
+	end
+	local x = A.x0 + (dir == 3 and 0 or CELLS) * CS
+	return x, A.y0 + s.lo * CS, hz0, x, A.y0 + s.hi * CS, hz1
+end
+
+-- ADTs ----------------------------------------------------------------------------------------------------------
+-- An ADT read (A) keeps its bytes (A.b, pack.py's layout) and reads most of them where they lie (Detour's tiles are
+-- used in place, with no decoding). Decoded whole: the vertices (vx, vz, vh: voxels with its base), by polygon pn its
+-- count, pw water, pc its component, pv its vertices by edge e = (p - 1) * NVP + j, each vertex's edges (out, nxt: the
+-- shared-vertex rule's lists), each polygon's drops (d0, d1: its first and last, of its own ADT's and then the others',
+-- numbered on), the seams (by edge: seam, each overlap's record with its crossing points' labels) and the drop groups
+-- into other ADTs (groups). Worked out when first asked: a polygon's neighbours (nb, ne: neighbours()) and its drops'
+-- points (dropsOf()). A polygon's region is reg(A, p), read in place; each region's exits (the bound's) are collected
+-- during seams, groups and exits decoding. Read in stages, a slice of DECODE items at a time by whoever asks first
+-- (decode()).
 local KEEP = 16
-local tiles = setmetatable({}, { __mode = "v" })
+local adts = setmetatable({}, { __mode = "v" })
 local kept, tick = {}, 0
-local EMPTY = { empty = true }
 
--- t among the KEEP used last, the one used longest ago let go
-local function keep(t)
-	t.kept = true
+local function keep(A)
+	A.kept = true
 	local n = #kept + 1
-	kept[n] = t
+	kept[n] = A
 	if n > KEEP then
 		local old = 1
 		for i = 2, n do
@@ -256,381 +255,747 @@ local function u32(b, pos)
 	local a, c, d, e = byte(b, pos, pos + 3)
 	return a + c * 256 + d * 65536 + e * 16777216
 end
+local function u16(b, pos) return byte(b, pos) + byte(b, pos + 1) * 256 end
 
-local function bind(t)
-	local b = T.Game.Inflate(t.src)
-	t.src = nil
-	if not b or #b < 98326 then t.empty = true; return end
-	local n = u32(b, 1)
-	local pos = 16389 + 5 * n
-	if pos + 1 > #b then t.empty = true; return end
-	local m = byte(b, pos) + byte(b, pos + 1) * 256
-	local at = pos + 1 + 4 * m
-	local z = #b - 15
-	local u, v, i, f = u32(b,z), u32(b,z+4), u32(b,z+8), u32(b,z+12)
-	local base = at + 10*n + 2*u + 2*v + 5*i + 3*f
-	if base + 81920 + 16*n + 16 ~= #b then t.empty = true; return end
-	t.b, t.n, t.m, t.cells, t.offs = b, n, m, base, base + 81920
-	t.zat, t.kat, t.cat, t.mat = 16388, 16388 + 2*n, 16388 + 3*n, pos + 1
-	t.hat, t.pu, t.pv = at, at + 2*n, at + 4*n
-	t.cu, t.cv, t.ci, t.cf, t.o = at + 6*n, at + 7*n, at + 8*n, at + 9*n, at + 10*n
-	t.ub, t.vo = t.o + u, t.o + 2*u
-	t.vb, t.io = t.vo + v, t.vo + 2*v
-	t.iu, t.iv, t.wi = t.io + i, t.io + 3*i, i
-	t.fw = t.io + 5*i
-	t.fs, t.fo = t.fw + f, t.fw + 2*f
-end
+-- polygon p of A's region in its ADT
+local function reg(A, p) return plane2(A.b, A.org, A.np, p) end
+-- an overlap of cols columns' crossing points (tools/nav/bound.py's crossings())
+local function seamPoints(cols) return max(1, ceil(cols * CS / CROSS)) end
 
--- the tile holding global cell gx, gy of inst, EMPTY where the map holds nothing there, nil while it is being
--- loaded (ask again after the part loads); hold: the caller's own tiles, held while
--- it works
-local function tileAt(inst, d, gx, gy, hold)
-	local ty, tx = 31 - floor(gx / 128), 31 - floor(gy / 128)
-	if ty < 0 or ty > 63 or tx < 0 or tx > 63 then return EMPTY end
-	local key = ty * 64 + tx
-	local id = inst * 4096 + key
-	-- A reader without a hold never loads. An absent pack entry is known empty,
-	-- not a tile to request again on the next frame.
-	if not hold then
-		local t = tiles[id]
-		if t and (t.b or t.empty) then return t end
-		return d.partOf and byte(d.partOf,key+1)==0 and EMPTY or nil
+-- the ADT's bytes read into its arrays, one slice a call; true when read, nil when its bytes are not what its counts say
+local function decode(A)
+	local b = A.b
+	if A.stage == "src" then
+		fresh()
+		-- (another reader may have taken this stage while this one waited for its frame)
+		if A.stage ~= "src" then return true end
+		b = T.Game.Inflate(A.src)
+		A.src = nil
+		if not b or #b < 30 then return nil end
+		local nv, np = u16(b, 1), u16(b, 3)
+		local base = u32(b, 15)
+		if base >= 2147483648 then base = base - 4294967296 end
+		A.b, A.nv, A.np, A.nc, A.nj, A.ns, A.ng, A.ni, A.base = b, nv, np, u16(b, 5), u16(b, 7), u16(b, 9), u16(b, 11), u16(b, 13), base
+		-- the drops' three lists: landing in the takeoff's region, in another region of the ADT, in another ADT
+		A.nl = { u32(b, 19), u32(b, 23), u32(b, 27) }
+		A.nd = A.nl[1] + A.nl[2] + A.nl[3]
+		A.ov, A.ok = 30, 30 + 6 * nv
+		A.of = A.ok + np
+		A.oo = A.of + 2 * np
+		A.vx, A.vz, A.vh, A.pn, A.pw, A.pc, A.pv, A.out, A.tail = {}, {}, {}, {}, {}, {}, {}, {}, {}
+		A.stage, A.at, A.x, A.z, A.y = "verts", 1, 0, 0, 0
+		return true
 	end
-	local t = hold[id]
-	if not t then
-		t = tiles[id]
-		if not t then
-			local src = walkTile(d, inst, key)
-			if src == true then return nil end
-			t = src and { src = src } or { empty = true }
-			tiles[id] = t
+	local at, stop = A.at, A.at + DECODE - 1
+	if A.stage == "verts" then
+		local nv, o = A.nv, A.ov
+		stop = min(stop, nv)
+		local vx, vz, vh, out, tail, x, z, y = A.vx, A.vz, A.vh, A.out, A.tail, A.x, A.z, A.y
+		for i = at, stop do
+			x = (x + plane2(b, o, nv, i)) % 65536
+			z = (z + plane2(b, o + 2 * nv, nv, i)) % 65536
+			y = (y + plane2(b, o + 4 * nv, nv, i)) % 65536
+			vx[i], vz[i], vh[i], out[i], tail[i] = x, z, A.base + y, false, false
 		end
-		hold[id] = t
+		A.x, A.z, A.y = x, z, y
+		if stop < nv then A.at = stop + 1 return true end
+		A.stage, A.at, A.others = "count", 1, 0
+		return true
 	end
-	if t.empty then return t end
-	tick = tick + 1
-	t.tick = tick
-	if not t.kept then keep(t) end
-	if t.src then bind(t); return nil end
-	return t
-end
-local function wipe(t) for k in pairs(t) do t[k] = nil end end
-
--- the index of cell c's first surface in t (from 1: its surfaces are that and the next byte(t.b, 5 + c) - 1)
-local function first(t, c)
-	local at, b = t.cells + c + 1, t.b
-	local high = byte(b, at + 32768) * 256 + byte(b, at + 16384)
-	return high * 256 + byte(b, at)
-end
--- the running height (quarter yards, mod 65536) just before cell c's first surface: each surface's height is kept as
--- its difference from the surface before it, summed from here
-local function before(t, c)
-	local at = t.cells + 49153 + c
-	return byte(t.b, at) + byte(t.b, at + 16384) * 256
-end
--- Prefix in the edge list: along u, along v, drops, or inside the cell.
-local function listAt(t, s, which)
-	local n, b = t.n, t.b
-	local at = t.offs + 4*(which-1)*n + s
-	if which == 4 and byte(b, t.ci+s) == 0 then return end
-	local v = byte(b, at+3*n) * 256 + byte(b, at+2*n)
-	v = v * 256 + byte(b, at+n)
-	return v * 256 + byte(b, at)
-end
-
-local function cellOf(gx, gy) return (gx % 128) * 128 + gy % 128 end
--- a surface's place as one number, and back (a map's cells run from -4096 to 4095 each way)
-local OFF = 4096
-local function node(gx, gy, ord) return ((gx + OFF) * 16384 + gy + OFF) * 256 + ord end
-local function unnode(id)
-	local ord = id % 256
-	local r = (id - ord) / 256
-	local gy = r % 16384
-	return (r - gy) / 16384 - OFF, gy - OFF, ord
-end
-
--- bit k of the 16 kept as two planes of count bytes: its low byte at lo
-local function bit16(b, lo, count, k)
-	if k < 8 then return floor(byte(b, lo) / P2[k]) % 2 == 1 end
-	return floor(byte(b, lo + count) / P2[k - 8]) % 2 == 1
-end
--- whether surface s of t holds sample k
-local function holds(t, s, k) return bit16(t.b, t.hat + s, t.n, k) end
--- whether surface s's own nodes at sample k and at the next along (way 1: u, k + 4; way 2: v, k + 1) step to
--- each other: it holds both and nothing parts them
-local function own(t, s, k, way)
-	local b, n = t.b, t.n
-	if way == 1 then return bit16(b, t.hat + s, n, k) and bit16(b, t.hat + s, n, k + 4) and not bit16(b, t.pu + s, n, k) end
-	return bit16(b, t.hat + s, n, k) and bit16(b, t.hat + s, n, k + 1) and not bit16(b, t.pv + s, n, k)
-end
-
--- sets of surfaces are arrays kept by their users and a count: nothing is made per sample crossed
-local function add(out, n, o)
-	for i = 1, n do if out[i] == o then return n end end
-	out[n + 1] = o
-	return n + 1
-end
-local function among(set, n, o)
-	for i = 1, n do if set[i] == o then return true end end
-	return false
-end
-
-local WAYS = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } } -- a drop's way: u+, v+, u-, v-
-
--- The surfaces of the sample next along (dx, dy) (one of them 0, the other 1 or -1) that the n surfaces in set
--- (ordinals of sample (ix, iy)'s cell) step to, into out (ordinals of that sample's cell): how many; nil while a
--- tile is being loaded. Inside a cell: a surface's own two nodes, and the cell's steps between two surfaces
--- (kept by the surface of the lower sample); over a cell's edge: the steps kept by the cell further back.
-local function over(R, ix, iy, set, n, dx, dy, out)
-	if n == 0 then return 0 end
-	local gx, gy = floor(ix / 4), floor(iy / 4)
-	local t = tileAt(R.inst, R.d, gx, gy, R.hold)
-	if not t then return nil end
-	local i, j = ix % 4, iy % 4
-	local way, fwd = dx ~= 0 and 1 or 2, dx + dy > 0
-	local at = way == 1 and i or j   -- how far along the cell the sample is
-	local b, m = t.b, 0
-	local c = cellOf(gx, gy)
-	local s0 = first(t, c)
-	if fwd and at < 3 or not fwd and at > 0 then
-		local k = i * 4 + j   -- the lower sample of the two
-		if not fwd then k = way == 1 and k - 4 or k - 1 end
-		for x = 1, n do
-			if own(t, s0 + set[x], k, way) then m = add(out, m, set[x]) end
+	if A.stage == "count" then
+		-- the polygons' vertices past their first: where the fields after them begin
+		local np, kat, total = A.np, A.ok, A.others
+		stop = min(at + 4 * DECODE - 1, np)
+		for p = at, stop do total = total + byte(b, kat + p) % 4 + 2 end
+		A.others = total
+		if stop < np then A.at = stop + 1 return true end
+		A.oc = A.oo + 2 * total
+		A.occ = A.oc + 2 * np
+		A.org = A.occ + 4 * A.nc
+		A.ol = { A.org + 2 * np }
+		A.ol[2] = A.ol[1] + 10 * A.nl[1]
+		A.ol[3] = A.ol[2] + 10 * A.nl[2]
+		A.oj = A.ol[3] + 10 * A.nl[3]
+		A.os = A.oj + 6 * A.nj
+		if A.os + 9 * A.ns > #b then return nil end
+		A.stage, A.at, A.f, A.k, A.k0 = "polys", 1, 0, 0, 0
+		return true
+	end
+	if A.stage == "polys" then
+		-- DECODE vertices of polygons a slice
+		local np = A.np
+		local pn, pw, pv, f, k = A.pn, A.pw, A.pv, A.f, A.k
+		local kat, fat, oat = A.ok, A.of, A.oo
+		local total = A.others
+		stop = np
+		for p = at, np do
+			if k - A.k0 >= DECODE then stop = p - 1 break end
+			local kind = byte(b, kat + p)
+			local n = kind % 4 + 3
+			pn[p], pw[p] = n, kind >= 4
+			f = (f + plane2(b, fat, np, p)) % 65536
+			local e = (p - 1) * NVP
+			pv[e + 1] = f + 1
+			for j = 2, n do
+				k = k + 1
+				local v = (f + plane2(b, oat, total, k)) % 65536 + 1
+				if v > A.nv then return nil end
+				pv[e + j] = v
+			end
+			-- Fill unused slots so A.pv stays 100% dense in Lua 5.1's array part (never spills to hash on triangles)
+			for j = n + 1, NVP do pv[e + j] = 0 end
+			A.pc[p] = planes(b, A.occ, A.nc, plane2(b, A.oc, np, p) + 1)
 		end
-		local wi = t.wi
-		if wi == 0 then return m end
-		local plane = way == 1 and t.iu or t.iv
-		if fwd then
-			for x = 1, n do
-				local s = s0 + set[x]
-				local r0 = listAt(t, s, 4)
-				if r0 then
-					for r = r0 + 1, r0 + byte(b, t.ci + s) do
-						if bit16(b, plane + r, wi, k) then m = add(out, m, byte(b, t.io + r)) end
+		A.f, A.k, A.k0 = f, k, k
+		if stop < np then A.at = stop + 1 return true end
+		A.stage, A.at, A.nxt = "list", 1, {}
+		return true
+	end
+	if A.stage == "list" then
+		-- each vertex's edges in ascending order of polygon and edge (pack.py's paired(): edge a -> c is across the
+		-- first edge c -> a), built forward into dense 1-based arrays so out/nxt/tail never spill into hash tables
+		local np, pn, pv, out, nxt, tail, work = A.np, A.pn, A.pv, A.out, A.nxt, A.tail, 0
+		local p = at
+		while p <= np do
+			if work >= DECODE then A.at = p return true end
+			local n, e = pn[p], (p - 1) * NVP
+			for j = 1, NVP do nxt[e + j] = false end
+			for j = 1, n do
+				local ej = e + j
+				local a = pv[ej]
+				local t = tail[a]
+				if t then nxt[t] = ej else out[a] = ej end
+				tail[a] = ej
+			end
+			work = work + n
+			p = p + 1
+		end
+		A.tail = nil
+		A.jn, A.nb, A.ne, A.paired = {}, {}, {}, {}
+		A.stage, A.at = "joins", 1
+		return true
+	end
+	if A.stage == "joins" then
+		-- the edges joined otherwise than the rule: polygon * 8 + edge across, 0 none (sliced for hash-insert GC)
+		local o, k, np = A.oj, A.nj, A.np
+		stop = min(at + 15, k)
+		for i = at, stop do
+			local q, j = plane2(b, o, k, i) + 1, byte(b, o + 2 * k + i) + 1
+			local r, s = plane2(b, o + 3 * k, k, i), byte(b, o + 5 * k + i) + 1
+			if q > np or j > A.pn[q] or r > np then return nil end
+			A.jn[(q - 1) * NVP + j] = r * 8 + (r > 0 and s or 0)
+		end
+		if stop < k then A.at = stop + 1 return true end
+		A.stage, A.at, A.r0, A.r1, A.poly = "drops", 1, { {}, {}, {} }, { {}, {}, {} }, 0
+		A.tx, A.tz, A.lx, A.lz, A.lk, A.lq, A.dj = {}, {}, {}, {}, {}, {}, {}
+		return true
+	end
+	if A.stage == "drops" then
+		-- each polygon's run in each list (r0, r1: its first and last drop), capped at 8 new hash keys a slice
+		local nd = A.nd
+		stop = min(stop, nd)
+		local poly, list, first, made = A.poly, A.list or 1, A.first or 0, 0
+		for k = at, stop do
+			while k > first + A.nl[list] do first, list, poly = first + A.nl[list], list + 1, 0 end
+			poly = (poly + plane2(b, A.ol[list], A.nl[list], k - first)) % 65536
+			local p = poly + 1
+			if p > A.np then return nil end
+			local r0, r1 = A.r0[list], A.r1[list]
+			if not r0[p] then r0[p] = k made = made + 1 end
+			r1[p] = k
+			if made >= 8 then stop = k break end
+		end
+		A.poly, A.list, A.first = poly, list, first
+		if stop < nd then A.at = stop + 1 return true end
+		A.stage, A.at, A.list, A.first = "seams", 1, nil, nil
+		return true
+	end
+	if A.stage == "seams" then
+		-- the seams over the ADT's borders, 64 rows a slice, each overlap's record on its polygon's edge (both sides
+		-- pack their own) and its crossing points added to its region's exits
+		local ns, o = A.ns, A.os
+		if at == 1 then
+			A.seam, A.slab, A.sflab, A.groups, A.glab, A.gflab, A.ip, A.ilab, A.exits, A.pts = {}, {}, {}, {}, {}, {}, {}, {}, {}, 0
+		end
+		local exits, pts = A.exits, A.pts
+		stop = min(at + 3, ns)
+		for i = at, stop do
+			local dir = byte(b, o + i)
+			local p, j = plane2(b, o + ns, ns, i) + 1, byte(b, o + 3 * ns + i) + 1
+			local lo = plane2(b, o + 4 * ns, ns, i)
+			local hi = lo + byte(b, o + 6 * ns + i)
+			local q = plane2(b, o + 7 * ns, ns, i) + 1
+			if p > A.np or j > A.pn[p] or dir < 1 or dir > 4 then return nil end
+			local e = (p - 1) * NVP
+			local a, c = A.pv[e + j], A.pv[e + j % A.pn[p] + 1]
+			local along = dir <= 2 and A.vz or A.vx
+			local ca, cc, ha, hc = along[a], along[c], A.vh[a], A.vh[c]
+			if ca > cc then ca, cc, ha, hc = cc, ca, hc, ha end
+			local span = cc - ca
+			local slope = (hc - ha) / span
+			local ok = beyondKey(A, dir)
+			if not ok then return nil end
+			local hk, hp = A.key, p
+			if dir == 1 or dir == 3 then hk, hp = ok, q end
+			local m = seamPoints(hi - lo)
+			local s = { lo = lo, hi = hi, za0 = ha + slope * (lo - ca), za1 = ha + slope * (hi - ca), dir = dir,
+				a = A.key, p = p, oa = ok, op = q,
+				k = (((hk * 2 + (dir <= 2 and 0 or 1)) * 65536 + hp) * 1024 + lo) * 8, lab = pts, m = m }
+			local list = A.seam[e + j]
+			if not list then list = {} A.seam[e + j] = list end
+			list[#list + 1] = s
+			local ax, ay, _, bx, by = seamEnds(A, dir, s)
+			local r = reg(A, p)
+			local ex = exits[r]
+			if not ex then ex = {} exits[r] = ex end
+			local en = #ex
+			local dx, dy = bx - ax, by - ay
+			for c0 = 0, m - 1 do
+				local f = (c0 + 0.5) / m
+				local x, y = ax + dx * f, ay + dy * f
+				ex[en + 1], ex[en + 2], ex[en + 3], ex[en + 4], ex[en + 5], ex[en + 6] = x, y, x, y, 1, pts + c0
+				en = en + 6
+			end
+			pts = pts + m
+		end
+		A.pts = pts
+		if stop < ns then A.at = stop + 1 return true end
+		o = o + 9 * ns
+		A.olab = o
+		A.osflab = o + 2 * A.K * pts
+		A.og = o + 4 * A.K * pts
+		A.stage, A.at, A.gpoly = "groups", 1, 0
+		return true
+	end
+	if A.stage == "groups" then
+		-- the drop groups into other ADTs, 64 rows a slice, added to their regions' exits
+		local ng, o = A.ng, A.og
+		local poly, exits = A.gpoly, A.exits
+		stop = min(at + 3, ng)
+		for i = at, stop do
+			poly = (poly + plane2(b, o, ng, i)) % 65536
+			local code = byte(b, o + 3 * ng + i)
+			local lk = keyAt(A.txi + floor(code / 3) - 1, A.ty + code % 3 - 1)
+			local p, j = poly + 1, byte(b, o + 2 * ng + i) + 1
+			local g = { p = p, j = j, lk = lk, lq = plane2(b, o + 4 * ng, ng, i) + 1,
+				w = byte(b, o + 6 * ng + i), lab = i - 1 }
+			if not lk or p > A.np or j > A.pn[p] then return nil end
+			A.groups[i] = g
+			local e = (p - 1) * NVP
+			local a, c = A.pv[e + j], A.pv[e + j % A.pn[p] + 1]
+			local xa, xc, ya, yc = wx(A, a), wx(A, c), wy(A, a), wy(A, c)
+			local r = reg(A, p)
+			local ex = exits[r]
+			if not ex then ex = {} exits[r] = ex end
+			local en = #ex
+			ex[en + 1], ex[en + 2], ex[en + 3], ex[en + 4], ex[en + 5], ex[en + 6] =
+				xa < xc and xa or xc, ya < yc and ya or yc, xa > xc and xa or xc, ya > yc and ya or yc, 2, g
+		end
+		A.gpoly = poly
+		if stop < ng then A.at = stop + 1 return true end
+		o = o + 7 * ng
+		A.oglab = o
+		A.ogflab = o + 2 * A.K * ng
+		A.oi = o + 4 * A.K * ng
+		if A.oi + 2 * (1 + A.K) * A.ni ~= #b then return nil end
+		A.stage, A.at, A.v, A.gpoly = "inlands", 1, 0, nil
+		return true
+	end
+	if A.stage == "inlands" then
+		-- incoming cross-ADT landing polygons, delta-coded into a dense 1-based array
+		local ni, o = A.ni, A.oi
+		stop = min(stop, ni)
+		local ip, v = A.ip, A.v
+		for i = at, stop do
+			v = (v + plane2(b, o, ni, i)) % 65536
+			local q = v + 1
+			if q > A.np then return nil end
+			ip[i] = q
+		end
+		A.v = v
+		if stop < ni then A.at = stop + 1 return true end
+		A.oilab = o + 2 * ni
+		A.stage, A.at, A.v = "labels", 1, 0
+		return true
+	end
+	if A.stage == "labels" then
+		-- seam points' backward/forward labels, drop groups' backward/forward labels, then incoming landings' forward
+		-- labels: each landmark's run of differences, DECODE a slice, stored landmark-major in dense 1-based arrays
+		local K, pts, ng, ni = A.K, A.pts, A.ng, A.ni
+		local nS, nG, nI = K * pts, K * ng, K * ni
+		local total = 2 * nS + 2 * nG + nI
+		stop = min(stop, total)
+		local v = A.v
+		for t = at, stop do
+			local lab, o, n, c = A.slab, A.olab, pts, t - 1
+			if c >= nS then
+				c = c - nS
+				if c < nS then lab, o, n = A.sflab, A.osflab, pts
+				else
+					c = c - nS
+					if c < nG then lab, o, n = A.glab, A.oglab, ng
+					else
+						c = c - nG
+						if c < nG then lab, o, n = A.gflab, A.ogflab, ng
+						else lab, o, n, c = A.ilab, A.oilab, ni, c - nG end
 					end
 				end
 			end
-		else
-			for o2 = 0, byte(b, 5 + c) - 1 do
-				local s = s0 + o2
-				local r0 = listAt(t, s, 4)
-				if r0 then
-					for r = r0 + 1, r0 + byte(b, t.ci + s) do
-						if bit16(b, plane + r, wi, k) and among(set, n, byte(b, t.io + r)) then m = add(out, m, o2) end
-					end
-				end
+			local i, m = floor(c / n) + 1, c % n + 1
+			if m == 1 then v = 0 lab[i] = {} end
+			v = (v + plane2(b, o + 2 * n * (i - 1), n, m)) % 65536
+			lab[i][m] = v
+		end
+		A.v = v
+		if stop < total then A.at = stop + 1 return true end
+		A.stage, A.at, A.seen, A.v = "exits", 1, {}, nil
+		return true
+	end
+	if A.stage == "exits" then
+		-- the ADT's own inter-region drops added to each region's exits (capped at 4 new tables or 32 drops a slice
+		-- so a pending Lua 5.1 GC sweep never runs more than a few incremental steps before more() is checked)
+		local exits, nd, o = A.exits, A.nl[2], A.ol[2]
+		stop = min(at + 31, nd)
+		local poly, seen, made = A.ep or 0, A.seen, 0
+		for k = at, stop do
+			poly = (poly + plane2(b, o, nd, k)) % 65536
+			local p = poly + 1
+			local q = plane2(b, o + 8 * nd, nd, k) + 1
+			local j = byte(b, o + 2 * nd + k) + 1
+			if q > A.np or p > A.np or j > A.pn[p] then return nil end
+			local id = ((p - 1) * NVP + j) * 65536 + q
+			if not seen[id] then
+				seen[id] = true
+				made = made + 1
+				local e = (p - 1) * NVP
+				local a, c = A.pv[e + j], A.pv[e + j % A.pn[p] + 1]
+				local xa, xc, ya, yc = wx(A, a), wx(A, c), wy(A, a), wy(A, c)
+				local r = reg(A, p)
+				local ex = exits[r]
+				if not ex then ex = {} exits[r] = ex made = made + 1 end
+				local en = #ex
+				ex[en + 1], ex[en + 2], ex[en + 3], ex[en + 4], ex[en + 5], ex[en + 6] =
+					xa < xc and xa or xc, ya < yc and ya or yc, xa > xc and xa or xc, ya > yc and ya or yc, 3, q
+				if made >= 4 then stop = k break end
 			end
 		end
-		return m
+		A.ep = poly
+		if stop < nd then A.at = stop + 1 return true end
+		A.stage, A.seen, A.ep = "ready", nil, nil
+		return true
 	end
-	local k = way == 1 and j or i   -- which of the edge's four samples
-	if fwd then
-		local cnts, ords, bits = t.cu, t.o, t.ub
-		if way == 2 then cnts, ords, bits = t.cv, t.vo, t.vb end
-		for x = 1, n do
-			local s = s0 + set[x]
-			local r0 = listAt(t, s, way)
-			for r = r0 + 1, r0 + byte(b, cnts + s) do
-				if floor(byte(b, bits + r) / P2[k]) % 2 == 1 then m = add(out, m, byte(b, ords + r)) end
-			end
-		end
-		return m
-	end
-	local g2x, g2y = floor((ix + dx) / 4), floor((iy + dy) / 4)
-	local t2 = tileAt(R.inst, R.d, g2x, g2y, R.hold)
-	if not t2 then return nil end
-	if t2.empty then return 0 end
-	b = t2.b
-	local c2 = cellOf(g2x, g2y)
-	s0 = first(t2, c2)
-	local cnts, ords, bits = t2.cu, t2.o, t2.ub
-	if way == 2 then cnts, ords, bits = t2.cv, t2.vo, t2.vb end
-	for o2 = 0, byte(b, 5 + c2) - 1 do
-		local s = s0 + o2
-		local r0 = listAt(t2, s, way)
-		for r = r0 + 1, r0 + byte(b, cnts + s) do
-			if floor(byte(b, bits + r) / P2[k]) % 2 == 1 and among(set, n, byte(b, ords + r)) then
-				m = add(out, m, o2)
-				break
-			end
-		end
-	end
-	return m
-end
-
--- A ray: a body walking straight over the samples from a point, on any of a set of surfaces. Its state is one
--- table, used again for the next ray: its surfaces now (set, n), spare sets (each with room for the floors of a
--- sample from the start, so none grows as the ray goes but over a sample of more than eight), where it is, and
--- the tiles its user holds (hold).
--- Every field is there from the start and none is ever nil (false: none): a table with keys set to nil and back
--- lays itself out again at the next key it has no room for (Lua 5.1's rehash), and a look makes no table.
-local function room() return { 0, 0, 0, 0, 0, 0, 0, 0 } end
-local function ray(hold)
-	return { set = room(), alt = room(), s1 = room(), s2 = room(), s3 = room(), w = room(), n = 0, wn = 0, hold = hold,
-		inst = 0, d = false, px = 0, py = 0, dx = 0, dy = 0, qx = 0, qy = 0, ix = 0, iy = 0, ex = 0, ey = 0, sx = 0, sy = 0,
-		timed = false, run = 0, swim = 0, hx = 0, hy = 0, prev = 0, tt = 0, ended = false, done = false,
-		ax = false, ay = 0, bx = 0, by = 0 }
-end
-
--- R sent from the point (px, py) of sample (ix, iy) along the line to (qx, qy), to end in sample (ex, ey), on the
--- surfaces the caller put in R.set (R.n of them); to end on one of R.w (R.wn of them; none: on any). timed:
--- its length measured too, in samples, apart over ground (R.run) and over water (R.swim).
-local function send(R, inst, d, px, py, ix, iy, qx, qy, ex, ey, timed)
-	R.inst, R.d, R.px, R.py, R.dx, R.dy, R.qx, R.qy = inst, d, px, py, qx - px, qy - py, qx, qy
-	R.ix, R.iy, R.ex, R.ey = ix, iy, ex, ey
-	-- (it goes toward its end's sample: the line's own way wherever that sample is on the line)
-	R.sx = ex > ix and 1 or ex < ix and -1 or qx > px and 1 or -1
-	R.sy = ey > iy and 1 or ey < iy and -1 or qy > py and 1 or -1
-	R.timed, R.run, R.swim, R.hx, R.hy = timed or false, 0, 0, px, py
-	R.prev, R.tt, R.ended, R.ax = 0, 0, false, false
-end
-
--- what the ray's surfaces now are walked as: GROUND where one of them is ground (so where floors lie over each
--- other and the ray may be on several, a swim under ground is measured as a run), else WATER; nil while a tile
--- is being loaded
-local function pace(R)
-	local gx, gy = floor(R.ix / 4), floor(R.iy / 4)
-	local t = tileAt(R.inst, R.d, gx, gy, R.hold)
-	if not t then return nil end
-	if t.empty then return WATER end
-	local s0 = first(t, cellOf(gx, gy))
-	for x = 1, R.n do
-		if byte(t.b, t.kat + s0 + R.set[x]) == GROUND then return GROUND end
-	end
-	return WATER
-end
--- the ray's stretch from where it came into its sample to (x, y), where it leaves it, added to what it ran or
--- swam. Each stretch is its two ends' distance, so a line along the samples' own rows measures whole and half
--- samples exactly, as the way's own steps do (T.Walk's straightening compares the two).
-local function stretch(R, kind, x, y)
-	if kind == GROUND and R.timed == "swim" then
-		R.hx, R.hy = x, y
-		return
-	end
-	local ux, uy = x - R.hx, y - R.hy
-	local l = sqrt(ux * ux + uy * uy)
-	if kind == GROUND then R.run = R.run + l else R.swim = R.swim + l end
-	R.hx, R.hy = x, y
-end
-
--- The ray walked on, while more() (asked every EVERY samples) and for at most limit samples: true at its end (its
--- surfaces there in R.set, R.n), false when stopped (R.ax, R.ay, R.bx, R.by: the two ends, corners of
--- the samples, of the samples' edge no step of its surfaces crosses; stopped at a corner: of each way round it,
--- the far end of the edge that stopped that way; no R.ax: it came to its end's sample on no surface wanted),
--- "on" after limit samples, nil to be gone on with (the same call again). Which side of a sample the line leaves
--- by is asked of the sample's corner that way: the sign of the corner's cross product with the line, the same
--- numbers whenever the same line meets the same corner, so a line through a corner (0 exactly when the line was
--- aimed at that corner) goes through it, by either sample beside it. An axis come to its end's sample steps no
--- more. R.tt: how far along the line (0 to 1) it leaves the sample it is in. A timed ray's R.run and R.swim:
--- the samples' lengths of it over ground and over water so far.
-local EVERY = 16
-local function march(R, more, limit)
-	if R.ended then return R.done end
-	local px, py, dx, dy, sx, sy, ex, ey = R.px, R.py, R.dx, R.dy, R.sx, R.sy, R.ex, R.ey
-	local count = 0
-	while R.ix ~= ex or R.iy ~= ey do
-		count = count + 1
-		if count % EVERY == 0 and not more() then return nil end
-		local ix, iy = R.ix, R.iy
-		local cx, cy = sx > 0 and ix + 1 or ix, sy > 0 and iy + 1 or iy
-		local way
-		if ix == ex then
-			way = 2
-		elseif iy == ey then
-			way = 1
-		else
-			local c = ((cx - px) * dy - (cy - py) * dx) * sx * sy
-			way = c < 0 and 1 or c > 0 and 2 or 3
-		end
-		local tt
-		if way == 2 then tt = dy ~= 0 and (cy - py) / dy or 1 else tt = dx ~= 0 and (cx - px) / dx or 1 end
-		tt = tt > 1 and 1 or tt < R.prev and R.prev or tt
-		R.tt = tt
-		local kind
-		if R.timed then
-			kind = pace(R)
-			if not kind then return nil end
-		end
-		local set, n, out = R.set, R.n, R.alt
-		local m
-		if way == 1 then
-			m = over(R, ix, iy, set, n, sx, 0, out)
-			if not m then return nil end
-			if m == 0 then
-				R.ax, R.ay, R.bx, R.by, R.done, R.ended = cx, iy, cx, iy + 1, false, true
-				return false
-			end
-			R.ix = ix + sx
-		elseif way == 2 then
-			m = over(R, ix, iy, set, n, 0, sy, out)
-			if not m then return nil end
-			if m == 0 then
-				R.ax, R.ay, R.bx, R.by, R.done, R.ended = ix, cy, ix + 1, cy, false, true
-				return false
-			end
-			R.iy = iy + sy
-		else
-			local a = over(R, ix, iy, set, n, sx, 0, R.s1)
-			m = a and over(R, ix + sx, iy, R.s1, a, 0, sy, out)
-			if not m then return nil end
-			local b = over(R, ix, iy, set, n, 0, sy, R.s2)
-			local b2 = b and over(R, ix, iy + sy, R.s2, b, sx, 0, R.s3)
-			if not b2 then return nil end
-			for x = 1, b2 do m = add(out, m, R.s3[x]) end
-			if m == 0 then
-				-- round it by u first: stopped at the sample's own edge (from the corner back along v) or the
-				-- next sample's (on along u); by v first: its own (back along u) or the next's (on along v)
-				R.ax, R.ay, R.bx, R.by = cx, cy - sy, cx - sx, cy
-				if a > 0 then R.ax, R.ay = cx + sx, cy end
-				if b > 0 then R.bx, R.by = cx, cy + sy end
-				R.done, R.ended = false, true
-				return false
-			end
-			R.ix, R.iy = ix + sx, iy + sy
-		end
-		if kind then
-			-- where the line leaves the sample: on the edge it crosses, or the corner
-			if way == 1 then
-				stretch(R, kind, cx, py + (cx - px) * dy / dx)
-			elseif way == 2 then
-				stretch(R, kind, px + (cy - py) * dx / dy, cy)
-			else
-				stretch(R, kind, cx, cy)
-			end
-		end
-		R.prev, R.set, R.alt, R.n = tt, out, set, m
-		if count == limit then return "on" end
-	end
-	if R.wn > 0 then
-		local set, n, m = R.set, R.n, 0
-		for x = 1, n do
-			if among(R.w, R.wn, set[x]) then
-				m = m + 1
-				set[m] = set[x]
-			end
-		end
-		R.n = m
-	end
-	if R.n == 0 then
-		R.done, R.ended = false, true
-		return false
-	end
-	if R.timed then
-		local kind = pace(R)
-		if not kind then return nil end
-		stretch(R, kind, R.qx, R.qy)
-	end
-	R.tt, R.done, R.ended = 1, true, true
 	return true
 end
 
--- Whether a walk from the components of from reaches any of want (walking, and the map's drops from each): r.any
--- once done. The components reached are gone through one at a time, the drops that leave each (the map's
--- drops are sorted by the component left) 64 at most between two askings of more(); it stops at the first
--- wanted (the search then finds which surface: all that it needs to know is that one can be come to), and
--- goes through every component a drop leads to only when none is, which is what says there is no way.
--- r.beyond: the components a walk from the map's fixed places gets to are left out (reached already: T.Reach).
+-- polygon p of A's neighbours worked out (nb, ne: the polygon across each edge and its edge there): the shared-vertex
+-- rule, then the packed joins
+local function neighbours(A, p)
+	if A.paired[p] then return end
+	A.paired[p] = true
+	local pn, pv, nb, ne, out, nxt, jn = A.pn, A.pv, A.nb, A.ne, A.out, A.nxt, A.jn
+	local n, e = pn[p], (p - 1) * NVP
+	for j = 1, n do
+		local q = jn[e + j]
+		if q then
+			if q > 0 then nb[e + j], ne[e + j] = floor(q / 8), q % 8 end
+		else
+			local a, c = pv[e + j], pv[e + j % n + 1]
+			local x = out[c]
+			while x do
+				local r = floor((x - 1) / NVP) + 1
+				local s = x - (r - 1) * NVP
+				if pv[(r - 1) * NVP + s % pn[r] + 1] == a then
+					nb[e + j], ne[e + j] = r, s
+					break
+				end
+				x = nxt[x]
+			end
+		end
+	end
+end
+
+-- polygon p of A's drops worked out (by drop k: tx, tz the takeoff, lx, lz the landing's cell middle in A's frame,
+-- lk its ADT, lq its polygon, dj the edge): true, nil when the bytes are not what they say
+local function dropsOf(A, p)
+	local b = A.b
+	local base = 0
+	for list = 1, 3 do
+		local k0, k1, o, n = A.r0[list][p], A.r1[list][p], A.ol[list], A.nl[list]
+		if k0 and not A.lk[k0] then
+			local pv, pn, vx, vz = A.pv, A.pn, A.vx, A.vz
+			local e, cnt = (p - 1) * NVP, pn[p]
+			for k = k0, k1 do
+				local i = k - base
+				local j = byte(b, o + 2 * n + i) + 1
+				local slot = byte(b, o + 3 * n + i)
+				local dx, dz = plane2(b, o + 4 * n, n, i), plane2(b, o + 6 * n, n, i)
+				if dx >= 32768 then dx = dx - 65536 end
+				if dz >= 32768 then dz = dz - 65536 end
+				if j > cnt then return nil end
+				local a, c = pv[e + j], pv[e + j % cnt + 1]
+				local ex, ez = vx[c] - vx[a], vz[c] - vz[a]
+				local slots = max(1, ceil(sqrt(ex * ex + ez * ez) * 2 / SPACING))
+				local t = (slot + 0.5) / slots
+				local tx, tz = vx[a] + t * ex, vz[a] + t * ez
+				local lx, lz = floor(tx) + dx + 0.5, floor(tz) + dz + 0.5
+				local lk = keyAt(A.txi - floor(lx / CELLS), A.ty - floor(lz / CELLS))
+				if not lk then return nil end
+				A.tx[k], A.tz[k], A.lx[k], A.lz[k], A.lk[k], A.dj[k] = tx, tz, lx, lz, lk, j
+				A.lq[k] = plane2(b, o + 8 * n, n, i) + 1
+			end
+		end
+		base = base + n
+	end
+	return true
+end
+
+-- ADT key of inst's map d, read or being read, nil while not ready (each call does one slice of its reading: ask
+-- again), false where the map holds none, "fail" when it cannot be read. hold: the caller's own, kept while it
+-- works; without one nothing is loaded or read (a frame's look)
+local function adt(inst, d, key, hold)
+	if key < 0 or key > 4095 then return false end
+	local id = inst * 4096 + key
+	local A = hold and hold[id] or adts[id]
+	if A and A.stage == "ready" then
+		tick = tick + 1
+		A.tick = tick
+		if hold then
+			hold[id] = A
+			if not A.kept then keep(A) end
+		end
+		return A
+	end
+	if A and A.stage == "fail" then return "fail" end
+	if not hold then
+		if A == nil and d.partOf and byte(d.partOf, key + 1) == 0 then return false end
+		return nil
+	end
+	if not A then
+		local src = source(d, inst, key)
+		if src == true then return nil end
+		if src == false then return false end
+		if not src then return "fail" end
+		A = { src = src, stage = "src", id = id, key = key, inst = inst, txi = key % 64, ty = floor(key / 64), K = d.marks or 0 }
+		A.x0, A.y0 = (31 - A.ty) * TILE, (31 - A.txi) * TILE
+		adts[id] = A
+	end
+	hold[id] = A
+	tick = tick + 1
+	A.tick = tick
+	if not A.kept then keep(A) end
+	if not decode(A) then A.stage, A.b, A.src = "fail", nil, nil return "fail" end
+	return nil
+end
+
+-- Point location -------------------------------------------------------------------------------------------------
+-- Walks and T.Approach locate by a direct zero-allocation scan (no locate grid built during search); T.Locate
+-- (called every frame by the arrow) builds a small dense 16 x 16 bucket index A.loc lazily on the ADT under the
+-- player when its previous-polygon cache misses, keeping per-frame locate O(1).
+local LSUB = 16
+local LSTEP = CELLS / LSUB -- 64 cells a locate bucket
+local function locGrid(A)
+	local g = A.loc
+	if g then return g end
+	g = {}
+	for i = 1, LSUB * LSUB do g[i] = false end
+	local np, pn, pv, vx, vz = A.np, A.pn, A.pv, A.vx, A.vz
+	for p = 1, np do
+		local e, n = (p - 1) * NVP, pn[p]
+		local v1 = pv[e + 1]
+		local x0, x1, z0, z1 = vx[v1], vx[v1], vz[v1], vz[v1]
+		for j = 2, n do
+			local v = pv[e + j]
+			local xv, zv = vx[v], vz[v]
+			if xv < x0 then x0 = xv elseif xv > x1 then x1 = xv end
+			if zv < z0 then z0 = zv elseif zv > z1 then z1 = zv end
+		end
+		local bx0, bx1 = max(0, floor(x0 / LSTEP)), min(LSUB - 1, floor(x1 / LSTEP))
+		local bz0, bz1 = max(0, floor(z0 / LSTEP)), min(LSUB - 1, floor(z1 / LSTEP))
+		for bx = bx0, bx1 do
+			local row = bx * LSUB + 1
+			for bz = bz0, bz1 do
+				local k = row + bz
+				local b = g[k]
+				if not b then b = {} g[k] = b end
+				b[#b + 1] = p
+			end
+		end
+	end
+	A.loc = g
+	return g
+end
+-- polygon p of A's vertices' least and greatest height (voxels)
+local function heights(A, p)
+	local e, n, pv, vh = (p - 1) * NVP, A.pn[p], A.pv, A.vh
+	local lo, hi = vh[pv[e + 1]], vh[pv[e + 1]]
+	for j = 2, n do
+		local h = vh[pv[e + j]]
+		if h < lo then lo = h end
+		if h > hi then hi = h end
+	end
+	return lo, hi
+end
+-- whether polygon p of A holds the point (px, pz in A's cells; its edges count), and its height there (voxels:
+-- the triangle of its fan from vertex 0 holding it), its vertices' least and greatest height
+local function holds(A, p, px, pz)
+	local e, n, pv, vx, vz, vh = (p - 1) * NVP, A.pn[p], A.pv, A.vx, A.vz, A.vh
+	for j = 1, n do
+		local a, c = pv[e + j], pv[e + j % n + 1]
+		-- Recast winds its polygons so an inner point's cross product with each edge is at most 0
+		if (vx[c] - vx[a]) * (pz - vz[a]) - (vz[c] - vz[a]) * (px - vx[a]) > 0 then return false end
+	end
+	local a = pv[e + 1]
+	local lo, hi = heights(A, p)
+	local h
+	for t = 2, n - 1 do
+		local b, c = pv[e + t], pv[e + t + 1]
+		local den = (vz[b] - vz[c]) * (vx[a] - vx[c]) + (vx[c] - vx[b]) * (vz[a] - vz[c])
+		if den ~= 0 then
+			local l1 = ((vz[b] - vz[c]) * (px - vx[c]) + (vx[c] - vx[b]) * (pz - vz[c])) / den
+			local l2 = ((vz[c] - vz[a]) * (px - vx[c]) + (vx[a] - vx[c]) * (pz - vz[c])) / den
+			local l3 = 1 - l1 - l2
+			if l1 >= 0 and l2 >= 0 and l3 >= 0 then h = l1 * vh[a] + l2 * vh[b] + l3 * vh[c] break end
+		end
+	end
+	if not h then
+		h = 0
+		for j = 1, n do h = h + vh[pv[e + j]] end
+		h = h / n
+	end
+	return true, h, lo, hi
+end
+-- the polygons of A holding point (px, pz; cells), into out (polygon, height, least, greatest four a polygon): how many
+local function holding(A, px, pz, out, pace, useLoc)
+	local pn, pv, vx, vz = A.pn, A.pv, A.vx, A.vz
+	local m = 0
+	if useLoc then
+		local g = locGrid(A)
+		local bx = max(0, min(LSUB - 1, floor(px / LSTEP)))
+		local bz = max(0, min(LSUB - 1, floor(pz / LSTEP)))
+		local list = g[bx * LSUB + bz + 1]
+		if not list then return 0 end
+		for i = 1, #list do
+			local p = list[i]
+			local e, n = (p - 1) * NVP, pn[p]
+			local inside = true
+			for j = 1, n do
+				local a, c = pv[e + j], pv[e + j % n + 1]
+				if (vx[c] - vx[a]) * (pz - vz[a]) - (vz[c] - vz[a]) * (px - vx[a]) > 0 then
+					inside = false
+					break
+				end
+			end
+			if inside then
+				local _, h, lo, hi = holds(A, p, px, pz)
+				out[m + 1], out[m + 2], out[m + 3], out[m + 4] = p, h, lo, hi
+				m = m + 4
+			end
+		end
+		return m / 4
+	end
+	local np = A.np
+	for p = 1, np do
+		if pace and p % 256 == 0 then pace() end
+		local e, n = (p - 1) * NVP, pn[p]
+		local inside = true
+		for j = 1, n do
+			local a, c = pv[e + j], pv[e + j % n + 1]
+			if (vx[c] - vx[a]) * (pz - vz[a]) - (vz[c] - vz[a]) * (px - vx[a]) > 0 then
+				inside = false
+				break
+			end
+		end
+		if inside then
+			local _, h, lo, hi = holds(A, p, px, pz)
+			out[m + 1], out[m + 2], out[m + 3], out[m + 4] = p, h, lo, hi
+			m = m + 4
+		end
+	end
+	return m / 4
+end
+-- the nearest point of polygon p of A's edges to (px, pz), its distance (cells) and its height there (voxels)
+local function nearestOn(A, p, px, pz)
+	local e, n, pv, vx, vz, vh = (p - 1) * NVP, A.pn[p], A.pv, A.vx, A.vz, A.vh
+	local best, bx, bz, bh
+	for j = 1, n do
+		local a, c = pv[e + j], pv[e + j % n + 1]
+		local ex, ez = vx[c] - vx[a], vz[c] - vz[a]
+		local L = ex * ex + ez * ez
+		local t = L == 0 and 0 or max(0, min(1, ((px - vx[a]) * ex + (pz - vz[a]) * ez) / L))
+		local qx, qz = vx[a] + t * ex, vz[a] + t * ez
+		local dx, dz = qx - px, qz - pz
+		local dd = dx * dx + dz * dz
+		if not best or dd < best then best, bx, bz, bh = dd, qx, qz, vh[a] + t * (vh[c] - vh[a]) end
+	end
+	return bx, bz, sqrt(best), bh
+end
+-- by a height (voxels) the candidate standing there: of those whose height range widened by a climb holds it, the
+-- nearest height there; none when none holds it (the point is then off the mesh at that height)
+local function byHeight(out, m, h)
+	local best, bd, bh
+	for i = 0, m - 1 do
+		local p, ph, lo, hi = out[4 * i + 1], out[4 * i + 2], out[4 * i + 3] - CLIMB, out[4 * i + 4] + CLIMB
+		if h >= lo and h <= hi and (not best or abs(ph - h) < bh) then best, bh = p, abs(ph - h) end
+	end
+	return best
+end
+
+-- the place a point stands on, from the ADTs given by get(key) -> A or not: the polygons it may be on, into out
+-- (polygon, its key, x, y four a place; x, y snapped to the polygon off it): how many, or nil, why. A place that
+-- names its polygon (a, p: ADT key and polygon, a point T.Approach found on it) stands on that one
+local function standing(get, x, y, z, out, a, p, pace, useLoc)
+	if a then
+		local A = get(a)
+		if not A then return nil, A == false and "nowhere" or "unread" end
+		out[1], out[2], out[3], out[4] = p, a, x, y
+		return 1
+	end
+	local tx, ty = 31 - floor(y / TILE), 31 - floor(x / TILE)
+	if tx < 0 or tx > 63 or ty < 0 or ty > 63 then return nil, "nowhere" end
+	local key = ty * 64 + tx
+	local A = get(key)
+	if not A then return nil, A == false and "nowhere" or "unread" end
+	local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
+	local cand = {}
+	local m = holding(A, px, pz, cand, pace, useLoc)
+	if m > 0 then
+		if z then
+			local p = byHeight(cand, m, z / CH)
+			if p then
+				out[1], out[2], out[3], out[4] = p, key, x, y
+				return 1
+			end
+		else
+			for i = 0, m - 1 do out[4 * i + 1], out[4 * i + 2], out[4 * i + 3], out[4 * i + 4] = cand[4 * i + 1], key, x, y end
+			return m
+		end
+	end
+	-- off the mesh: the nearest point within OFF yards, of the polygons of the ADTs it reaches
+	local r, best, bd = OFF / CS, nil, nil
+	for dx = -1, 1 do
+		for dz = -1, 1 do
+			local B = (dx == 0 and dz == 0) and A or nil
+			local qx, qz = px - dx * CELLS, pz - dz * CELLS
+			if not B and qx >= -r and qx <= CELLS + r and qz >= -r and qz <= CELLS + r then
+				local k = keyAt(tx - dx, ty - dz)
+				B = false
+				if k then B = get(k) end
+				if B == nil then return nil, "unread" end
+			end
+			if B then
+				local pn, pv, vx, vz = B.pn, B.pv, B.vx, B.vz
+				local qx0, qx1, qz0, qz1 = qx - r, qx + r, qz - r, qz + r
+				local function consider(q)
+					local e, n = (q - 1) * NVP, pn[q]
+					local v1 = pv[e + 1]
+					local x0, x1, z0, z1 = vx[v1], vx[v1], vz[v1], vz[v1]
+					for j = 2, n do
+						local v = pv[e + j]
+						local xv, zv = vx[v], vz[v]
+						if xv < x0 then x0 = xv elseif xv > x1 then x1 = xv end
+						if zv < z0 then z0 = zv elseif zv > z1 then z1 = zv end
+					end
+					if x1 >= qx0 and x0 <= qx1 and z1 >= qz0 and z0 <= qz1 then
+						local sx, sz, dd = nearestOn(B, q, qx, qz)
+						local okz = true
+						if z then
+							-- (the nearest point is on the polygon's edge, which rounding may put outside it)
+							local lo, hi = heights(B, q)
+							okz = z / CH >= lo - CLIMB and z / CH <= hi + CLIMB
+						end
+						if dd <= r and okz and (not bd or dd < bd) then
+							best, bd = { q, B.key, B.x0 + sz * CS, B.y0 + sx * CS }, dd
+						end
+					end
+				end
+				if useLoc then
+					local g = locGrid(B)
+					local bx0, bx1 = max(0, floor(qx0 / LSTEP)), min(LSUB - 1, floor(qx1 / LSTEP))
+					local bz0, bz1 = max(0, floor(qz0 / LSTEP)), min(LSUB - 1, floor(qz1 / LSTEP))
+					for bx = bx0, bx1 do
+						local row = bx * LSUB + 1
+						for bz = bz0, bz1 do
+							local list = g[row + bz]
+							if list then
+								for i = 1, #list do consider(list[i]) end
+							end
+						end
+					end
+				else
+					for q = 1, B.np do
+						if pace and q % 256 == 0 then pace() end
+						consider(q)
+					end
+				end
+			end
+		end
+	end
+	if not best then return nil, "nowhere" end
+	out[1], out[2], out[3], out[4] = best[1], best[2], best[3], best[4]
+	return 1
+end
+
+function T.Locate(c, x, y, z, was)
+	local d = T.Maps[c]
+	if not d or not d.partOf then return nil, "unread" end
+	local function get(key) return adt(c, d, key, nil) end
+	if was and was.c == c then
+		local A = adt(c, d, was.a, nil)
+		if A then
+			local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
+			if holds(A, was.p, px, pz) then return was end
+			-- across one of its portals: an edge, or a seam into the ADT beyond
+			local e = (was.p - 1) * NVP
+			neighbours(A, was.p)
+			for j = 1, A.pn[was.p] do
+				local q = A.nb[e + j]
+				if q and holds(A, q, px, pz) then return { c = c, a = was.a, p = q, x = x, y = y } end
+				local list = A.seam[e + j]
+				if list then
+					for _, s in ipairs(list) do
+						local key, p = s.oa, s.op
+						local B = adt(c, d, key, nil)
+						if B and holds(B, p, (y - B.y0) / CS, (x - B.x0) / CS) then return { c = c, a = key, p = p, x = x, y = y } end
+					end
+				end
+			end
+		end
+	end
+	local out = {}
+	local m, why = standing(get, x, y, z, out, nil, nil, nil, true)
+	if not m then return nil, why end
+	if m > 1 then return nil, "floors" end
+	return { c = c, a = out[2], p = out[1], x = out[3], y = out[4] }
+end
+
+-- one unit toward reading the ADT under world point x, y of map c (then among the KEEP read last, where T.Locate
+-- finds it): true when it is read, or there is none or it cannot be; false to ask again
+function T.Load(c, x, y)
+	local d = T.WalkMaps(c)
+	if d == true then return false end
+	if not d then return true end
+	local key = keyAt(31 - floor(y / TILE), 31 - floor(x / TILE))
+	if not key then return true end
+	return adt(c, d, key, {}) ~= nil
+end
+
+-- The ground as the Compendium asks it (T.TileAt, T.Reach, T.GroundRead) -----------------------------------------
+local char, concat = string.char, table.concat
+local FLOOR = 2 -- yards: surfaces of a cell closer than this are one floor
+local COMPENDIUM = 128 -- the Compendium's cells an ADT a side
+local NONE = {}
+local function always() return true end
+T.CELL, T.CELLS = TILE / COMPENDIUM, COMPENDIUM
+
+function T.TileAt(x, y)
+	local tx, ty = 31 - floor(y / TILE), 31 - floor(x / TILE)
+	if tx < 0 or tx > 63 or ty < 0 or ty > 63 then return nil end
+	return ty * 64 + tx, (31 - ty) * TILE, (31 - tx) * TILE
+end
+
+-- The walk over the map's component drops: from the components in from, as far as it needs to know whether one of
+-- want is reached (drops sorted by the component left, 64 at most between two askings of more()); r.beyond: the
+-- components a walk from the map's fixed places gets to are left out (reached already: T.Reach).
 local function reaching(from, want)
 	local r = { got = {}, queue = {}, head = 1, any = false, at = false, beyond = false }
 	for c in pairs(from) do
@@ -648,7 +1013,6 @@ local function reachSome(d, r, want, more)
 		if not c then return true end
 		local lo = r.at
 		if not lo then
-			-- the first of its drops
 			local hi
 			lo, hi = 1, cnt + 1
 			while lo < hi do
@@ -672,122 +1036,34 @@ local function reachSome(d, r, want, more)
 	return true
 end
 
--- the ordinals of cell c a place at its sample k may be on, into out: how many. The surfaces that hold the
--- sample; of them the one nearest the place's height (a surface's height is its nodes' mean: quarter yards,
--- each kept as its difference from the surface before it, summed here from the cell's first), every one
--- without a height
-local function standing(t, c, k, z, out, ordinal)
-	if t.empty then return 0 end
-	if type(ordinal)=="number" then
-		if ordinal>=byte(t.b,5+c) or not holds(t,first(t,c)+ordinal,k) then return 0 end
-		out[1]=ordinal
-		return 1
+-- a coroutine's job: Step(more) resumes it; inside, pace() yields when more() says to stop
+local function job(body)
+	local task = { more = always }
+	function task.pace()
+		task.worked = true
+		if not task.more() then coroutine.yield() end
 	end
-	local b, n = t.b, t.n
-	local s0, q = first(t, c), before(t, c)
-	local m, best, least = 0, nil, nil
-	for o = 0, byte(b, 5 + c) - 1 do
-		local s = s0 + o
-		q = (q + byte(b, t.zat + s) + byte(b, t.zat + n + s) * 256) % 65536
-		if holds(t, s, k) then
-			if not z then
-				m = m + 1
-				out[m] = o
-			else
-				local off = abs((q >= 32768 and q - 65536 or q) / 4 - z)
-				if not best or off < least then best, least = o, off end
-			end
-		end
+	local co = coroutine.create(function() return body(task) end)
+	function task.resume(more)
+		task.more = more or always
+		task.worked = false
+		local was = running
+		running = task
+		local ok, a, b = coroutine.resume(co)
+		running = was
+		if not ok then error(a, 0) end
+		if coroutine.status(co) == "dead" then return true, a, b end
+		return false
 	end
-	if best then out[1], m = best, 1 end
-	return m
+	return task
 end
-
--- the map's component of surface s of t
-local function comp(t, s) return planes(t.b, t.mat, t.m, byte(t.b, t.cat + s) + byte(t.b, t.cat + t.n + s) * 256 + 1) end
-
--- The ground as the Compendium asks it (T.TileAt, T.Reach, T.GroundRead) -----------------------------------------
-local char, concat = string.char, table.concat
-local TILE = CS * 128
-local FLOOR = 2 -- yards: surfaces of a cell closer than this are one floor
-local NONE = {}
-local function always() return true end
-
--- the key of the tile holding world point x, y, its cell there and the point's sample in the cell; nil off the maps
-local function spot(x, y)
-	local ix, iy = floor(x / SS), floor(y / SS)
-	local gx, gy = floor(ix / 4), floor(iy / 4)
-	local ty, tx = 31 - floor(gx / 128), 31 - floor(gy / 128)
-	if tx < 0 or tx > 63 or ty < 0 or ty > 63 then return nil end
-	return ty * 64 + tx, cellOf(gx, gy), (ix % 4) * 4 + iy % 4
-end
-function T.TileAt(x, y)
-	local key = spot(x, y)
-	if not key then return nil end
-	return key, (31 - floor(key / 64)) * TILE, (31 - key % 64) * TILE
-end
-
--- tile key of map d as a reader's own (not the walk's kept tiles), its bytes bound at its reader's first step:
--- false where the map holds nothing, true while its part is loaded, nil when that would not load
-local function ownTile(d, inst, key)
-	local src = walkTile(d, inst, key)
-	if type(src) ~= "string" then return src end
-	return { src = src }
-end
-
--- The components the recorded points of cells ({ [cell] = { { z, ze, k }, ... } }) stand on, added to into: a
--- point stands on the surfaces of its cell that hold its sample k, a run each no more than FLOOR under the next
--- a floor; on the floor its height z (give or take ze) falls in, when that is one floor; on its cell's only floor
--- when it has no height; on none when more than one would do. A reader: (more) true when done, false to be gone
--- on with (more() asked after each point), nil when the tile's cell directory is not its surfaces'.
-local function seeder(t, cells, into)
-	local b, n = t.b, t.n
-	local c, want = next(cells)
-	local point = 1
-	return function(more)
-		while c do
-			local cnt = byte(b, 5 + c)
-			if cnt > 0 then
-				local s0 = first(t, c)
-				if s0 < 1 or s0 + cnt - 1 > n then return nil end
-				while point <= #want do
-					local p, q = want[point], before(t, c)
-					local lo, prev, band, from, last
-					local held, nh = {}, 0
-					for s = s0, s0 + cnt - 1 do
-						q = (q + byte(b, t.zat + s) + byte(b, t.zat + n + s) * 256) % 65536
-						if holds(t, s, p.k) then
-							local h = (q >= 32768 and q - 65536 or q) / 4
-							nh = nh + 1
-							held[nh] = s
-							if prev and h - prev > FLOOR then
-								if not p.z or (p.z >= lo - p.ze and p.z <= prev + p.ze) then
-									if from then from, band = nil, nil; break end -- more than one floor would do
-									from, last = band, nh - 1
-								end
-								band = nil
-							end
-							if not band then band, lo = nh, h end
-							prev = h
-						end
-					end
-					if band and prev then
-						if not p.z or (p.z >= lo - p.ze and p.z <= prev + p.ze) then
-							if from then from = nil else from, last = band, nh end
-						end
-					end
-					if from then
-						for i = from, last do into[#into + 1] = comp(t, held[i]) end
-					end
-					point = point + 1
-					if not more() then return false end
-				end
-			end
-			c, want = next(cells, c)
-			point = 1
-			if c and not more() then return false end
-		end
-		return true
+-- A of inst's map d by key, loaded and read through J's paces; false where none; nil when it cannot be read
+local function need(J, inst, d, key, hold)
+	while true do
+		local A = adt(inst, d, key, hold)
+		if A == "fail" then return nil end
+		if A ~= nil then return A end
+		J.pace()
 	end
 end
 
@@ -795,76 +1071,56 @@ local reaches = 0
 function T.Reach(inst, points)
 	if not T.HasWalkMaps(inst) then return nil end
 	reaches = reaches + 1
-	-- the points by tile and cell
-	local tiles, order = {}, {}
-	for _, p in ipairs(points) do
-		local key, c, k = spot(p.x, p.y)
-		if key then
-			local cells = tiles[key]
-			if not cells then
-				cells = {}
-				tiles[key], order[#order + 1] = cells, key
-			end
-			local list = cells[c] or {}
-			cells[c] = list
-			list[#list + 1] = { z = p.z, ze = p.ze or 0, k = k }
-		end
-	end
 	local walk = reaching(NONE, NONE)
 	walk.beyond = true
 	local handle = { id = reaches, got = walk.got }
-	local seeds, at, t, seeding, failed = {}, 1, nil, nil, false
-	function handle.Step(more)
-		more = more or always
-		if failed then return nil end
+	local J = job(function(J)
 		local d = T.WalkMaps(inst)
-		if d == true then return false end
-		if not d then
-			failed = true
-			return nil
-		end
-		if seeds then
-			while at <= #order do
-				if not t then
-					t = ownTile(d, inst, order[at])
-					if t == true then
-						t = nil
-						return false
-					elseif t == false then -- (a tile with nothing seeds nothing)
-						t, at = nil, at + 1
-					elseif not t then
-						failed = true
-						return nil
+		while d == true do J.pace() d = T.WalkMaps(inst) end
+		if not d then return nil end
+		local hold = {}
+		local seeds, cand = {}, {}
+		for _, p in ipairs(points) do
+			local A = need(J, inst, d, select(1, T.TileAt(p.x, p.y)) or -1, hold)
+			if A == nil then return nil end
+			if A then
+				local px, pz = (p.y - A.y0) / CS, (p.x - A.x0) / CS
+				local m = holding(A, px, pz, cand, J.pace)
+				local one
+				for i = 0, m - 1 do
+					local q = cand[4 * i + 1]
+					local fits = true
+					if p.z then
+						local h = p.z / CH
+						local e = (p.ze or 0) / CH + CLIMB
+						fits = h >= cand[4 * i + 3] - e and h <= cand[4 * i + 4] + e
 					end
-				elseif t.src then
-					bind(t)
-					if t.empty then
-						failed = true
-						return nil
+					if fits then
+						local c = A.pc[q]
+						if one == nil then one = c elseif one ~= c then one = false end
 					end
-					seeding = seeder(t, tiles[order[at]], seeds)
-					if not more() then return false end
-				else
-					local ok = seeding(more)
-					if ok == nil then
-						failed = true
-						return nil
-					end
-					if not ok then return false end
-					t, seeding, at = nil, nil, at + 1
 				end
+				if one then seeds[#seeds + 1] = one end
 			end
-			-- every component the points stand on that no walk from a fixed place gets to: the walk over the drops
-			-- goes on from those
-			for _, c in ipairs(seeds) do
-				if not walk.got[c] and byte(d.fixed, c + 1) == 0 then
-					walk.got[c] = true
-					walk.queue[#walk.queue + 1] = c
-				end
-			end
-			seeds, tiles, order = nil, nil, nil
+			J.pace()
 		end
-		return reachSome(d, walk, NONE, more)
+		for _, c in ipairs(seeds) do
+			if not walk.got[c] and byte(d.fixed, c + 1) == 0 then
+				walk.got[c] = true
+				walk.queue[#walk.queue + 1] = c
+			end
+		end
+		while not reachSome(d, walk, NONE, J.more) do coroutine.yield() end
+		return true
+	end)
+	local result
+	function handle.Step(more)
+		if result ~= nil or handle.failed then return result end
+		local done, ok = J.resume(more)
+		if not done then return false end
+		if not ok then handle.failed = true return nil end
+		result = true
+		return true
 	end
 	return handle
 end
@@ -872,1412 +1128,1476 @@ end
 function T.GroundRead(inst, key, reach)
 	local d = T.WalkMaps(inst)
 	if d == nil or d == true then return d end
-	local t = ownTile(d, inst, key)
-	if type(t) ~= "table" then return t end
+	local part = byte(d.partOf, key + 1)
+	if part == 0 then return false end
+	if not d.tiles[key] then
+		local src = source(d, inst, key)
+		if src == nil then return nil end
+		return true
+	end
 	local got, fixed = reach and reach.got, d.fixed
-	local job = {}
-	local c, i, q, kinds, spread, floors, comps = 1, 0, 0, {}, {}, {}, nil
-	function job.Step(more)
-		if job.kinds then return true end
-		if not t then return nil end
-		more = more or always
-		if t.src then
-			bind(t)
-			if t.empty then
-				t = nil
-				return nil
-			end
-			comps = {}
-			for k = 1, t.m do comps[k] = planes(t.b, t.mat, t.m, k) end
-			if not more() then return false end
-		end
-		local b, n, zat, kat, cat = t.b, t.n, t.zat, t.kat, t.cat
-		for cell = c, 16384 do
-			local v, lo, hi, nf, missed, list = 0, nil, nil, 0, false, nil
-			for _ = 1, byte(b, 4 + cell) do
-				i = i + 1
-				q = (q + byte(b, zat + i) + byte(b, zat + n + i) * 256) % 65536
-				local cp = got and comps[byte(b, cat + i) + byte(b, cat + n + i) * 256 + 1]
-				if cp and not got[cp] and byte(fixed, cp + 1) == 0 then
-					missed = true
-				else
-					local h = (q >= 32768 and q - 65536 or q) / 4
-					if byte(b, kat + i) == GROUND then v = 1 elseif v == 0 then v = 2 end
-					if not hi or h - hi > FLOOR then
-						nf = nf + 1
-						if nf == 2 then list = { lo, h } elseif nf > 2 then list[nf] = h end
-					end
-					lo, hi = lo or h, h
-				end
-			end
-			if v == 0 and missed then v = 3 end
-			kinds[cell] = v
-			spread[cell] = hi and hi > lo and math.min(255, floor(hi - lo)) or 0
-			if list then floors[cell] = list end
-			if cell % 512 == 0 and cell < 16384 and not more() then
-				c = cell + 1
-				return false
-			end
-		end
-		local a, s = {}, {}
-		for k = 1, 16384, 4096 do
-			a[#a + 1] = char(unpack(kinds, k, k + 4095))
-			s[#s + 1] = char(unpack(spread, k, k + 4095))
-		end
-		job.kinds, job.spread, job.floors = concat(a), concat(s), floors
-		t, kinds, spread, comps = nil, nil, nil, nil
-		return true
-	end
-	return job
-end
-
--- The nodes open: a binary heap by f, the greater g first among equals, each entry four numbers (the node's id,
--- f, g, and its counts: the half cells run and swum to it, as one number). H.n entries, kept 1,024 to a table
--- (H[row], rows from 0; entry i's four at ((i - 1) % 1024) * 4 + 1 of row floor((i - 1) / 1024)): arrays of
--- them all are copied whole each time they double, 3.75 ms for the one push that takes four arrays past 131,072
--- (measured under Lua 5.1, 2026-12-06), where a row's growing is the work of its own 4,096 numbers.
-local function push(H, id, f, gg, c)
-	local i = H.n + 1
-	H.n = i
-	-- the entries over it that come after it, each moved down into the place under it
-	while i > 1 do
-		local p = floor(i / 2)
-		local row = H[floor((p - 1) / 1024)]
-		local at = (p - 1) % 1024 * 4
-		local pf, pg = row[at + 2], row[at + 3]
-		if pf < f or (pf == f and pg >= gg) then break end
-		local to = H[floor((i - 1) / 1024)]
-		if not to then
-			to = {}
-			H[floor((i - 1) / 1024)] = to
-		end
-		local ta = (i - 1) % 1024 * 4
-		to[ta + 1], to[ta + 2], to[ta + 3], to[ta + 4] = row[at + 1], pf, pg, row[at + 4]
-		i = p
-	end
-	local to = H[floor((i - 1) / 1024)]
-	if not to then
-		to = {}
-		H[floor((i - 1) / 1024)] = to
-	end
-	local ta = (i - 1) % 1024 * 4
-	to[ta + 1], to[ta + 2], to[ta + 3], to[ta + 4] = id, f, gg, c
-end
--- the first entry (H[0]'s first four) taken out: the last one put where it belongs from the top down
-local function pop(H)
-	local n = H.n
-	local last = H[floor((n - 1) / 1024)]
-	local la = (n - 1) % 1024 * 4
-	local id, f, gg, c = last[la + 1], last[la + 2], last[la + 3], last[la + 4]
-	n = n - 1
-	H.n = n
-	if n == 0 then return end
-	local i = 1
-	while true do
-		local l = 2 * i
-		if l > n then break end
-		-- the child that comes first of the two
-		local m, row = l, H[floor((l - 1) / 1024)]
-		local at = (l - 1) % 1024 * 4
-		local mf, mg = row[at + 2], row[at + 3]
-		if l < n then
-			local r2 = H[floor(l / 1024)]
-			local a2 = l % 1024 * 4
-			local rf, rg = r2[a2 + 2], r2[a2 + 3]
-			if rf < mf or (rf == mf and rg > mg) then m, row, at, mf, mg = l + 1, r2, a2, rf, rg end
-		end
-		if f < mf or (f == mf and gg >= mg) then break end
-		local to = H[floor((i - 1) / 1024)]
-		local ta = (i - 1) % 1024 * 4
-		to[ta + 1], to[ta + 2], to[ta + 3], to[ta + 4] = row[at + 1], mf, mg, row[at + 4]
-		i = m
-	end
-	local to = H[floor((i - 1) / 1024)]
-	local ta = (i - 1) % 1024 * 4
-	to[ta + 1], to[ta + 2], to[ta + 3], to[ta + 4] = id, f, gg, c
-end
-
--- The search over the cells' surfaces (T.Walk's header: the graph and what a step costs). What a way costs is
--- counted in half cells run and half cells swum, whole numbers (kept as one: run * HALVES + swum), and its
--- seconds are worked out from the two counts alone: ways of the same counts have the same seconds to the last
--- bit, whatever order their steps came in, so the search's ties are exact (seconds summed step by step differ
--- in their last bits between equal ways, and the search then opens every one of them: the whole rectangle
--- between two places on open ground). W.hr, W.hs: a half cell's seconds run and swum; W.mr, W.ms: which of the
--- two the estimate counts in (1 and 0: the faster).
-local HALVES = 2 ^ 26
--- What the search knows of its nodes (W.g: the seconds of the fastest way found to each; W.parent: the node it
--- was come to from, less than 0 by a drop) is kept a row of 1,024 cells along y to a table (rows[floor(id /
--- ROW)][id % ROW]): one table of them all lays itself out again as it grows, all at once, 21 ms for the node
--- that doubles a table of half a million (measured under Lua 5.1, 2026-12-06: two such tables, 43 ms between
--- two askings of more()), where a row's is the work of its own few thousand.
-local ROW = 2 ^ 18
-local function nodeOf(rows, id)
-	local row = rows[floor(id / ROW)]
-	return row and row[id % ROW]
-end
--- a way of run and swum half cells to surface ord of cell (x, y), from the node being expanded (fall: by a
--- drop): kept, and opened, when it is the fastest to it yet
-local function relax(W, x, y, ord, run, swum, fall)
-	local id = node(x, y, ord)
-	local row, at = floor(id / ROW), id % ROW
-	local g = W.g[row]
-	if not g then
-		g = {}
-		W.g[row], W.parent[row] = g, {}
-	end
-	local ng = run * W.hr + swum * W.hs
-	local old = g[at]
-	if old and old <= ng then return end
-	g[at], W.parent[row][at] = ng, fall and -W.id or W.id
-	local m = 2 * (abs(x - W.egx) + abs(y - W.egy))
-	push(W.heap, id, (run + m * W.mr) * W.hr + (swum + m * W.ms) * W.hs, ng, run * HALVES + swum)
-end
--- the half cells run of a cell's half on surface ord of cell (x, y), in tile t: 1 on ground, 0 swum
-local function runs(t, x, y, ord) return byte(t.b, t.kat + first(t, cellOf(x, y)) + ord) == GROUND and 1 or 0 end
-
--- W's next node expanded (W: the walk's state); nil while a tile is being loaded or unpacked (one tile's
--- slice a call), the goal's id when it is the node, else true. A node is expanded with the fastest way to it:
--- one opened with a slower way since found faster is let go (the estimate is consistent, so no node is found
--- faster after it is expanded, and none is kept apart as closed).
-local function expand(W, more)
-	local inst, d, H, hold = W.inst, W.d, W.heap, W.tiles
-	local top = H[0]
-	local id, gs, counts = top[1], top[3], top[4]
-	if nodeOf(W.g, id) ~= gs then
-		pop(H)
-		return true
-	end
-	local gx, gy, ord = unnode(id)
-	-- its tile, and those of the cells beside it where they are other tiles'
-	local t = tileAt(inst, d, gx, gy, hold)
-	if not t then return nil end
-	local i, j = gx % 128, gy % 128
-	local tu, tv, nu, nv = t, t, t, t   -- the tiles of the cells before along u and v, and after
-	if i == 0 then tu = tileAt(inst, d, gx - 1, gy, hold) elseif i == 127 then nu = tileAt(inst, d, gx + 1, gy, hold) end
-	if not (tu and nu) then return nil end
-	if j == 0 then tv = tileAt(inst, d, gx, gy - 1, hold) elseif j == 127 then nv = tileAt(inst, d, gx, gy + 1, hold) end
-	if not (tv and nv) then return nil end
-	pop(H)
-	W.job.expanded = W.job.expanded + 1
-	if gx == W.egx and gy == W.egy and W.goals[ord] then return id end
-	if t.empty then return true end
-	W.id = id
-	local run0 = floor(counts / HALVES)
-	local swum0 = counts - run0 * HALVES
-	local c = cellOf(gx, gy)
-	local s0, b = first(t, c), t.b
-	local s = s0 + ord
-	local lu, lv = listAt(t, s, 1), listAt(t, s, 2)
-	-- to a cell beside it: its own half cell, then the other's
-	local own = byte(b, t.kat + s) == GROUND and 1 or 0
-	local run, swum = run0 + own, swum0 + 1 - own
-	if not nu.empty then
-		for r = lu + 1, lu + byte(b, t.cu + s) do
-			local o = byte(b, t.o + r)
-			local on = runs(nu, gx + 1, gy, o)
-			relax(W, gx + 1, gy, o, run + on, swum + 1 - on)
-		end
-	end
-	if not nv.empty then
-		for r = lv + 1, lv + byte(b, t.cv + s) do
-			local o = byte(b, t.vo + r)
-			local on = runs(nv, gx, gy + 1, o)
-			relax(W, gx, gy + 1, o, run + on, swum + 1 - on)
-		end
-	end
-	-- the surfaces of the cells before that step to this one
-	for way = 1, 2 do
-		local t2 = way == 1 and tu or tv
-		if not t2.empty then
-			local px, py = way == 1 and gx - 1 or gx, way == 1 and gy or gy - 1
-			local c2 = cellOf(px, py)
-			local b2, f2 = t2.b, first(t2, c2)
-			local cnts, ords = way == 1 and t2.cu or t2.cv, way == 1 and t2.o or t2.vo
-			for o2 = 0, byte(b2, 5 + c2) - 1 do
-				local s2 = f2 + o2
-				local r0 = listAt(t2, s2, way)
-				for r = r0 + 1, r0 + byte(b2, cnts + s2) do
-					if byte(b2, ords + r) == ord then
-						local on = byte(b2, t2.kat + s2) == GROUND and 1 or 0
-						relax(W, px, py, o2, run + on, swum + 1 - on)
-						break
-					end
-				end
-			end
-		end
-	end
-	-- the cell's own steps between its surfaces: no cell further
-	if t.wi > 0 then
-		for o2 = 0, byte(b, 5 + c) - 1 do
-			local r0 = listAt(t, s0 + o2, 4)
-			if r0 then
-				for r = r0 + 1, r0 + byte(b, t.ci + s0 + o2) do
-					local o3 = byte(b, t.io + r)
-					if o2 == ord then relax(W, gx, gy, o3, run0, swum0) elseif o3 == ord then relax(W, gx, gy, o2, run0, swum0) end
-				end
-			end
-		end
-	end
-	-- its drops: the cells between its top's and its landing's, run
-	local lf = listAt(t, s, 3)
-	for r = lf + 1, lf + byte(b, t.cf + s) do
-		local w, k = byte(b, t.fw + r), byte(b, t.fs + r)
-		local way, far = WAYS[floor(w / 16) + 1], w % 16 + 1
-		local lx, ly = floor((gx * 4 + floor(k / 4) + way[1] * far) / 4), floor((gy * 4 + k % 4 + way[2] * far) / 4)
-		relax(W, lx, ly, byte(b, t.fo + r), run0 + 2 * (abs(lx - gx) + abs(ly - gy)), swum0, true)
-	end
-	return true
-end
-
--- The way through the samples of the surfaces the search found (W.path, cell by cell, from the way's end back to
--- its start, as the search's own trace gives it: the surface after surface i is i - 1; W.fall[i]: surface i is
--- come to by a drop): layer i is surface i's samples, each with the least a body takes to it from the start's
--- sample (dist: samples by the seconds a yard, so a sample run is W.sr and one swum W.ss; a step between two
--- surfaces half a sample of each; a drop its samples run) and the sample it was come to from (from: in its own
--- layer, or -1 - the sample of the layer before); a layer is settled over its surface's own steps, then
--- carried on to the next by the steps (or drops) that join the two. W.ground[i]: whether surface i is ground.
--- One layer a call: nil while a tile is being loaded, true when the last is settled.
-local function better(dist, from, k, dk, f)
-	if not dist[k] or dk < dist[k] then
-		dist[k], from[k] = dk, f
-		return true
-	end
-end
-local function settle(W, more)
-	local inst, d, path, i = W.inst, W.d, W.path, W.layer
-	local gx, gy, ord = unnode(path[i])
-	local t = tileAt(inst, d, gx, gy, W.tiles)
-	if not t then return nil end
-	local c = cellOf(gx, gy)
-	local s = first(t, c) + ord
-	local dist, from = W.dist[i], W.from[i]
-	local ground = byte(t.b, t.kat + s) == GROUND
-	local cost = ground and W.sr or W.ss
-	W.ground[i] = ground
-	if not W.settled then
-		local changed = true
-		while changed do
-			changed = false
-			for k = 0, 15 do
-				local dk = dist[k]
-				if dk then
-					if k < 12 and own(t, s, k, 1) and better(dist, from, k + 4, dk + cost, k) then changed = true end
-					if k >= 4 and own(t, s, k - 4, 1) and better(dist, from, k - 4, dk + cost, k) then changed = true end
-					if k % 4 < 3 and own(t, s, k, 2) and better(dist, from, k + 1, dk + cost, k) then changed = true end
-					if k % 4 > 0 and own(t, s, k - 1, 2) and better(dist, from, k - 1, dk + cost, k) then changed = true end
-				end
-			end
-		end
-		W.settled = true
-	end
-	if i == 1 then return true end
-	local nx, ny, nord = unnode(path[i - 1])
-	local t2 = tileAt(inst, d, nx, ny, W.tiles)
-	if not t2 then return nil end
-	local a2 = first(t2, cellOf(nx, ny)) + nord
-	-- over to the next surface: half a sample of each
-	local over = (cost + (byte(t2.b, t2.kat + a2) == GROUND and W.sr or W.ss)) / 2
-	local nd, nf = {}, {}
-	local b = t.b
-	if W.fall[i - 1] then
-		local lf = listAt(t, s, 3)
-		for r = lf + 1, lf + byte(b, t.cf + s) do
-			local w, k = byte(b, t.fw + r), byte(b, t.fs + r)
-			if dist[k] and byte(b, t.fo + r) == nord then
-				local way, far = WAYS[floor(w / 16) + 1], w % 16 + 1
-				local lx, ly = gx * 4 + floor(k / 4) + way[1] * far, gy * 4 + k % 4 + way[2] * far
-				if floor(lx / 4) == nx and floor(ly / 4) == ny then better(nd, nf, (lx % 4) * 4 + ly % 4, dist[k] + far * W.sr, -1 - k) end
-			end
-		end
-	elseif nx == gx and ny == gy then
-		-- the cell's own steps between the two, kept by the one of the lower sample
-		local wi = t.wi
-		for turn = 1, 2 do
-			local a, other = turn == 1 and s or first(t, c) + nord, turn == 1 and nord or ord
-			local r0 = listAt(t, a, 4)
-			for r = (r0 or 0) + 1, r0 and r0 + byte(b, t.ci + a) or 0 do
-				if byte(b, t.io + r) == other then
-					for k = 0, 15 do
-						for way = 1, 2 do
-							if bit16(b, (way == 1 and t.iu or t.iv) + r, wi, k) then
-								local k2 = way == 1 and k + 4 or k + 1
-								-- (this surface's node at k to the next's at k2, or the next's at k from this one's at k2)
-								if turn == 1 then
-									if dist[k] then better(nd, nf, k2, dist[k] + over, -1 - k) end
-								elseif dist[k2] then
-									better(nd, nf, k, dist[k2] + over, -1 - k2)
-								end
+	local read = {}
+	local J = job(function(J)
+		local hold = {}
+		local A = need(J, inst, d, key, hold)
+		if not A then return nil end
+		-- each polygon's surfaces in the cells it holds sample points of: (cell, sum, count) per polygon and cell
+		local surf = {} -- [cell] = { z, z, ... } one a polygon reached; kind per cell
+		local kinds, missed, work = {}, {}, 0
+		local vx, vz, vh, pv, pn = A.vx, A.vz, A.vh, A.pv, A.pn
+		for p = 1, A.np do
+			local c = A.pc[p]
+			local reached = not got or got[c] or byte(fixed, c + 1) > 0
+			local kind = A.pw[p] and 2 or 1
+			local e, n = (p - 1) * NVP, pn[p]
+			local sums, counts = {}, {}
+			local a = pv[e + 1]
+			for t = 2, n - 1 do
+				local b, cc = pv[e + t], pv[e + t + 1]
+				local den = (vz[b] - vz[cc]) * (vx[a] - vx[cc]) + (vx[cc] - vx[b]) * (vz[a] - vz[cc])
+				if den ~= 0 then
+					local x0, x1 = min(vx[a], vx[b], vx[cc]), max(vx[a], vx[b], vx[cc])
+					local z0, z1 = min(vz[a], vz[b], vz[cc]), max(vz[a], vz[b], vz[cc])
+					-- sample points at odd cells: 2s + 1
+					for sx = max(ceil((x0 - 1) / 2), 0), min(floor((x1 - 1) / 2), 511) do
+						local X = 2 * sx + 1
+						for sz = max(ceil((z0 - 1) / 2), 0), min(floor((z1 - 1) / 2), 511) do
+							local Z = 2 * sz + 1
+							local l1 = ((vz[b] - vz[cc]) * (X - vx[cc]) + (vx[cc] - vx[b]) * (Z - vz[cc])) / den
+							local l2 = ((vz[cc] - vz[a]) * (X - vx[cc]) + (vx[a] - vx[cc]) * (Z - vz[cc])) / den
+							local l3 = 1 - l1 - l2
+							work = work + 1
+							if work % 4096 == 0 then J.pace() end
+							if l1 >= 0 and l2 >= 0 and l3 >= 0 then
+								local cell = floor(sz / 4) * COMPENDIUM + floor(sx / 4) + 1
+								sums[cell] = (sums[cell] or 0) + (l1 * vh[a] + l2 * vh[b] + l3 * vh[cc]) * CH
+								counts[cell] = (counts[cell] or 0) + 1
 							end
 						end
 					end
 				end
 			end
-		end
-	else
-		local way = nx ~= gx and 1 or 2
-		local fwd = nx + ny > gx + gy
-		-- (kept by the cell further back: this one's going on, the next's coming back)
-		local tk, a, other = t, s, nord
-		if not fwd then tk, a, other = t2, a2, ord end
-		local b2 = tk.b
-		local r0, cnt, ords, bits = listAt(tk, a, way), byte(b2, tk.cu + a), tk.o, tk.ub
-		if way == 2 then cnt, ords, bits = byte(b2, tk.cv + a), tk.vo, tk.vb end
-		for r = r0 + 1, r0 + cnt do
-			if byte(b2, ords + r) == other then
-				for e = 0, 3 do
-					if floor(byte(b2, bits + r) / P2[e]) % 2 == 1 then
-						-- the far edge's sample e of the cell further back, the near edge's of the one further on
-						local far, near = way == 1 and 12 + e or e * 4 + 3, way == 1 and e or e * 4
-						if fwd then
-							if dist[far] then better(nd, nf, near, dist[far] + over, -1 - far) end
-						elseif dist[near] then
-							better(nd, nf, far, dist[near] + over, -1 - near)
-						end
-					end
-				end
-			end
-		end
-	end
-	W.dist[i - 1], W.from[i - 1], W.layer, W.settled = nd, nf, i - 1, false
-	return "on"
-end
-
--- The straightening. W.pts: the way's points from its end back to its start (as they are traced), each { ix,
--- iy (its sample), u, v (where it is, in samples: the sample's middle, the places themselves at the two ends),
--- o (its surface), ground, drop (come to by a drop from the point before it in the way, the next here) };
--- W.cuts: the indices of those come to by a drop, ascending; W.ran, W.swam: the way's own length from each point
--- to its end, in samples, apart over ground and over water (a step from a point to the next crosses the edge
--- between their two samples, each part on its own point's surface, measured as a ray's stretches are; a drop
--- adds nothing: no stretch straightened spans one).
--- A pull goes along the points one way (dir: 1 from the way's end, -1 from its start), a stretch between drops
--- at a time: from each corner the next is the furthest point of the stretch whose straight line a body walks
--- and takes no longer than the way's own stretch to it, found by halving (lo, hi: how many points on).
-local function look(W, p, a, j, more)
-	local R = p.ray
-	if not p.sent then
-		local A, B = W.pts[a], W.pts[j]
-		R.set[1], R.n, R.w[1], R.wn = A.o, 1, B.o, 1
-		send(R, W.inst, W.d, A.u, A.v, A.ix, A.iy, B.u, B.v, B.ix, B.iy, true)
-		p.sent = true
-	end
-	local s = march(R, more)
-	if s == nil then return nil end
-	p.sent = false
-	return s
-end
-local function newPull(W, at, last, dir, cut) return { at = at, last = last, dir = dir, c = cut, seconds = 0, corners = { at }, water = {}, ray = ray(W.tiles) } end
--- the way's own stretch between points k and j, run and swum
-local function between(W, k, j) return abs(W.ran[j] - W.ran[k]), abs(W.swam[j] - W.swam[k]) end
-local function pullSome(W, p, more)
-	local pts, dir = W.pts, p.dir
-	while p.at ~= p.last do
-		if not more() then return false end
-		local k, cut = p.at, W.cuts[p.c]
-		if cut and (dir > 0 and k or k - 1) == cut then
-			-- a drop: its stretch, run
-			local A, B = pts[k], pts[k + dir]
-			local ux, uy = B.u - A.u, B.v - A.v
-			p.seconds = p.seconds + sqrt(ux * ux + uy * uy) * SS * W.sr
-			p.corners[#p.corners + 1] = k + dir
-			p.at, p.c = k + dir, p.c + dir
-		elseif not p.lo then
-			-- the stretch's far end: the next drop's point, else the pull's last; the next point is the way's own
-			local far = dir > 0 and (cut or p.last) or (cut and cut + 1 or p.last)
-			p.lo, p.hi, p.tried = 1, (far - k) * dir, false
-			p.run, p.swim = between(W, k, k + dir)
-		elseif p.hi > p.lo then
-			local n = p.tried and floor((p.lo + p.hi + 1) / 2) or p.hi
-			local j = k + dir * n
-			local s = look(W, p, k, j, more)
-			if s == nil then return false end
-			local R = p.ray
-			local run, swum = between(W, k, j)
-			if s and R.run * W.sr + R.swim * W.ss <= run * W.sr + swum * W.ss then
-				p.lo, p.run, p.swim = n, R.run, R.swim
-			else
-				p.hi = n - 1
-			end
-			p.tried = true
-		else
-			p.seconds = p.seconds + (p.run * W.sr + p.swim * W.ss) * SS
-			p.at = k + dir * p.lo
-			if p.swim > 0 then p.water[math.min(k, p.at)] = p.swim * SS end
-			p.corners[#p.corners + 1] = p.at
-			p.lo, p.hi = nil, nil
-		end
-	end
-	return true
-end
-
--- A walk's work while more(): true when it is done. Each stage goes on from where it stopped, none longer
--- between two askings of more() than its own unit (T.Walk's header names them).
-local function step(W, more)
-	local job, inst = W.job, W.inst
-	while true do
-		local stage = W.stage
-		if stage == "maps" then
-			local m = T.WalkMaps(inst)
-			if m == nil or W.start.c ~= W.goal.c then
-				W.stage = "done"
-				return true
-			end
-			if m == true then return false end
-			W.d, W.stage = m, "ends"
-		elseif stage == "ends" then
-			local ts = tileAt(inst, W.d, W.sgx, W.sgy, W.tiles)
-			if not ts then return false end
-			local te = tileAt(inst, W.d, W.egx, W.egy, W.tiles)
-			if not te then return false end
-			-- the surfaces the two places may be on (the goal's: W.goals), and their components
-			local starts, on, comps, goals, want = {}, {}, {}, {}, {}
-			local cs, ce = cellOf(W.sgx, W.sgy), cellOf(W.egx, W.egy)
-			W.nstarts = standing(ts, cs, W.sk, W.start.z, starts, W.start.o)
-			for x = 1, W.nstarts do comps[comp(ts, first(ts, cs) + starts[x])] = true end
-			for x = 1, standing(te, ce, W.ek, W.goal.z, on) do
-				goals[on[x]], want[comp(te, first(te, ce) + on[x])] = true, true
-			end
-			if W.nstarts == 0 or not next(goals) then
-				W.stage, W.tiles = "done", nil
-				return true
-			end
-			W.starts, W.goals, W.want, W.reach, W.stage = starts, goals, want, reaching(comps, want), "reach"
-		elseif stage == "reach" then
-			if not reachSome(W.d, W.reach, W.want, more) then return false end
-			local any = W.reach.any
-			W.reach, W.want = nil, nil
-			if not any then
-				W.stage, W.tiles, W.heap, W.g, W.parent = "done", nil, nil, nil, nil
-				return true
-			end
-			local m = 2 * (abs(W.sgx - W.egx) + abs(W.sgy - W.egy))
-			for x = 1, W.nstarts do
-				local id = node(W.sgx, W.sgy, W.starts[x])
-				local row = floor(id / ROW)
-				if not W.g[row] then W.g[row], W.parent[row] = {}, {} end
-				W.g[row][id % ROW] = 0
-				push(W.heap, id, m * (W.mr * W.hr + W.ms * W.hs), 0, 0)
-			end
-			W.stage = "search"
-		elseif stage == "search" then
-			if not more() then return false end
-			if W.heap.n == 0 then
-				W.stage, W.tiles, W.heap, W.g, W.parent = "done", nil, nil, nil, nil
-				return true
-			end
-			local got = expand(W, more)
-			if got == nil then
-				if W.heap.n > 0 then job.bound = W.heap[0][2] / 1.4142135623731 end
-				return false
-			end
-			if got ~= true then
-				job.searched = nodeOf(W.g, got)
-				W.path, W.fall, W.heap, W.g, W.stage = { got }, {}, nil, nil, "trace"
-			end
-		elseif stage == "trace" then
-			-- back from the goal's surface along what each was come to from (a drop's: less than 0)
-			local path, fall, parent = W.path, W.fall, W.parent
-			while true do
-				local n = #path
-				local from = nodeOf(parent, path[n])
-				if not from then break end
-				fall[n] = from < 0
-				path[n + 1] = from < 0 and -from or from
-				if n % 256 == 0 and not more() then return false end
-			end
-			local n = #path
-			W.parent = nil
-			W.dist, W.from, W.ground, W.layer, W.settled = { [n] = { [W.sk] = 0 } }, { [n] = {} }, {}, n, false
-			W.stage = "samples"
-		elseif stage == "samples" then
-			if not more() then return false end
-			local got = settle(W, more)
-			if got == nil then return false end
-			if got == true then
-				W.pts, W.cuts, W.ran, W.swam, W.layer, W.k, W.stage = {}, {}, { 0 }, { 0 }, 1, W.ek, "points"
-			end
-		elseif stage == "points" then
-			-- back from the goal's sample: the way's points, each a sample of a surface, and the way's own
-			-- length from each to its end
-			local pts, cuts, ran, swam, path = W.pts, W.cuts, W.ran, W.swam, W.path
-			local i, k = W.layer, W.k
-			while k do
-				local n = #pts + 1
-				local gx, gy, ord = unnode(path[i])
-				local f = W.from[i][k]
-				local p = { ix = gx * 4 + floor(k / 4), iy = gy * 4 + k % 4, o = ord, ground = W.ground[i] }
-				p.u, p.v = p.ix + 0.5, p.iy + 0.5
-				if n == 1 then p.u, p.v = W.X1, W.Y1 end
-				if not f then p.u, p.v = W.X0, W.Y0 end
-				pts[n] = p
-				local q = pts[n - 1]
-				if q then
-					local r, w = ran[n - 1], swam[n - 1]
-					if not q.drop then
-						-- where the line from this point to the next leaves this one's sample: the edge between the two
-						local ex, ey
-						if q.ix ~= p.ix then
-							ex = q.ix > p.ix and q.ix or p.ix
-							ey = p.v + (ex - p.u) * (q.v - p.v) / (q.u - p.u)
-						else
-							ey = q.iy > p.iy and q.iy or p.iy
-							ex = p.u + (ey - p.v) * (q.u - p.u) / (q.v - p.v)
-						end
-						local l1 = sqrt((ex - p.u) * (ex - p.u) + (ey - p.v) * (ey - p.v))
-						local l2 = sqrt((q.u - ex) * (q.u - ex) + (q.v - ey) * (q.v - ey))
-						if p.ground then r = r + l1 else w = w + l1 end
-						if q.ground then r = r + l2 else w = w + l2 end
-					end
-					ran[n], swam[n] = r, w
-				end
-				if f and f < 0 then
-					if W.fall[i] then
-						p.drop = true
-						cuts[#cuts + 1] = n
-					end
-					i, k = i + 1, -1 - f
+			for cell, s in pairs(sums) do
+				if reached then
+					local list = surf[cell]
+					if not list then list = {} surf[cell] = list end
+					list[#list + 1] = s / counts[cell]
+					if kind == 1 or not kinds[cell] then kinds[cell] = kind end
 				else
-					k = f
-				end
-				if n % 64 == 0 and k and not more() then
-					W.layer, W.k = i, k
-					return false
+					missed[cell] = true
 				end
 			end
-			W.dist, W.from, W.ground, W.path, W.fall = nil, nil, nil, nil, nil
-			local n = #pts
-			W.pulls = { newPull(W, n, 1, -1, #cuts), newPull(W, 1, n, 1, 1) }
-			W.stage = "pull"
-		elseif stage == "pull" then
-			if not pullSome(W, W.pulls[1], more) or not pullSome(W, W.pulls[2], more) then return false end
-			-- the faster of the two; its corners in the way's order
-			local f, b = W.pulls[1], W.pulls[2]
-			W.pull = b.seconds < f.seconds and b or f
-			W.at, W.out, W.pulls, W.stage = 0, {}, nil, "path"
-		elseif stage == "path" then
-			local pts, pull, out = W.pts, W.pull, W.out
-			local corners = pull.corners
-			local m = #corners
-			if m == 1 then
-				-- both places in one sample of one surface: straight
-				local p = pts[1]
-				local ux, uy = W.X1 - W.X0, W.Y1 - W.Y0
-				job.seconds = sqrt(ux * ux + uy * uy) * SS * (p.ground and W.sr or W.ss)
-				out[1], out[2] = { o = p.o }, { o = p.o }
-				if not p.ground then out[2].swim = sqrt(ux * ux + uy * uy) * SS end
+			work = work + 1
+			if work % 64 == 0 then J.pace() end
+		end
+		local k, s, floors = {}, {}, {}
+		for cell = 1, COMPENDIUM * COMPENDIUM do
+			local list = surf[cell]
+			if list then
+				table.sort(list)
+				local lo, hi = list[1], list[#list]
+				k[cell], s[cell] = kinds[cell], min(255, floor(hi - lo))
+				local fl
+				for i = 2, #list do
+					if list[i] - list[i - 1] > FLOOR then
+						fl = fl or { list[1] }
+						fl[#fl + 1] = list[i]
+					end
+				end
+				-- a floor's height is its lowest surface's
+				if fl then floors[cell] = fl end
 			else
-				for x = W.at + 1, m do
-					local i = corners[pull.dir < 0 and x or m + 1 - x]
-					local p = pts[i]
-					out[x] = { x = p.u * SS, y = p.v * SS, u = p.u, v = p.v, o = p.o, drop = W.was == i + 1 and p.drop or nil }
-					out[x].swim = W.was and pull.water[i]
-					W.was, W.at = i, x
-					if x % 64 == 0 and x < m and not more() then return false end
-				end
-				job.seconds = pull.seconds
+				k[cell], s[cell] = missed[cell] and 3 or 0, 0
 			end
-			-- the ends where the places are, to the last digit
-			local first, last = out[1], out[#out]
-			first.x, first.y, first.u, first.v = W.start.x, W.start.y, W.X0, W.Y0
-			last.x, last.y, last.u, last.v = W.goal.x, W.goal.y, W.X1, W.Y1
-			job.path, W.stage = out, "done"
-			W.tiles, W.pull, W.pts, W.cuts, W.ran, W.swam, W.out = nil, nil, nil, nil, nil, nil, nil
-			return true
+			if cell % 4096 == 0 then J.pace() end
+		end
+		local ka, sa = {}, {}
+		for i = 1, COMPENDIUM * COMPENDIUM, 4096 do
+			ka[#ka + 1] = char(unpack(k, i, i + 4095))
+			sa[#sa + 1] = char(unpack(s, i, i + 4095))
+		end
+		read.kinds, read.spread, read.floors = concat(ka), concat(sa), floors
+		return true
+	end)
+	local failed
+	function read.Step(more)
+		if read.kinds then return true end
+		if failed then return nil end
+		local done, ok = J.resume(more)
+		if not done then return false end
+		if not ok then failed = true return nil end
+		return true
+	end
+	return read
+end
+
+-- The walk ------------------------------------------------------------------------------------------------------
+-- A point of the search is numbered 1..W.n as it is found (W.idx: its key to its number, SHARDS 1-based tables by
+-- key; internal portal crossings are allocated contiguously per edge and cached in W.ebase / W.em without hashing).
+-- Point fields are kept in chunked-4096 structure-of-arrays tables (1-based outer chunk b, 1-based offset o):
+-- PX, PY, PZ (world), PKND (PORTAL, LANDING, START, GOAL), PA1, PP1 (and for a portal PA2, PP2: ADT keys and
+-- polygons), PAUX (a portal's edge number in the lower-numbered polygon, or its seam record; a landing's drop index),
+-- PG, PPAR (the point come from), PVIA (the polygon crossed to it, key * 65536 + polygon), PSHUT (closed), PH (cached
+-- estimate in yards) and HPOS (current 1-based index in the open heap, nil when not open).
+-- Chunking at 4,096 keeps every table small enough that Lua 5.1's array doubling and atomic table-mark never spike a
+-- frame. A drop's takeoff is no point of its own: its landing is reached across the takeoff's polygon at the seconds
+-- of both; a landing is its cell middle on its polygon, one point however many drops land there. Keys: a seam's
+-- KIND + under 2^46, a landing's 2 * KIND + under KIND, the starts' 3 * KIND + i, the goal's 4 * KIND.
+local PORTAL, LANDING, START, GOAL = 1, 3, 4, 5
+local KIND = 2 ^ 48
+local SHARDS = 1021
+local CHUNK = 4096
+local INV_CHUNK = 1 / CHUNK
+local huge = math.huge
+
+local function ensureChunk(W, b)
+	W.PX[b], W.PY[b], W.PZ[b], W.PKND[b] = {}, {}, {}, {}
+	W.pace()
+	W.PA1[b], W.PP1[b], W.PA2[b], W.PP2[b] = {}, {}, {}, {}
+	W.pace()
+	W.PG[b], W.PPAR[b], W.PVIA[b], W.PSHUT[b] = {}, {}, {}, {}
+	W.pace()
+	W.PAUX[b], W.PH[b], W.HPOS[b] = {}, {}, {}
+	W.pace()
+end
+
+local function newPoint(W, x, y, z, kind, a1, p1, a2, p2, aux)
+	local n = W.n + 1
+	W.n = n
+	local j = n - 1
+	local b = floor(j * INV_CHUNK) + 1
+	local o = n - (b - 1) * CHUNK
+	if not W.PX[b] then ensureChunk(W, b) end
+	W.PX[b][o], W.PY[b][o], W.PZ[b][o], W.PKND[b][o] = x, y, z, kind
+	W.PA1[b][o], W.PP1[b][o], W.PA2[b][o], W.PP2[b][o], W.PAUX[b][o] = a1, p1, a2, p2, aux
+	if o == 129 or o == 257 or o == 513 or o == 1025 or o == 2049 then W.pace() end
+	return n
+end
+
+local function pointByKey(W, key, x, y, z, kind, a1, p1, a2, p2, aux)
+	local shard = key % SHARDS + 1
+	local idx = W.idx[shard]
+	if not idx then idx = {} W.idx[shard] = idx end
+	local n = idx[key]
+	if n then return n end
+	n = newPoint(W, x, y, z, kind, a1, p1, a2, p2, aux)
+	idx[key] = n
+	return n
+end
+
+local function getField(T, n)
+	local b = floor((n - 1) * INV_CHUNK) + 1
+	return T[b][n - (b - 1) * CHUNK]
+end
+
+-- The search's open points: a flat 1-based 4-ary min-heap by f (greater g first on ties) with in-place decrease-key
+-- via chunked HPOS. The live frontier stays small (under 10k even on cross-continent walks), so flat 1-based SoA
+-- arrays avoid paging math without risking a GC frame spike, and decrease-key eliminates stale duplicate pops.
+local function makeHeap(HPOS)
+	local hid, hf, hg = {}, {}, {}
+	local H = { n = 0 }
+	function H.pushOrDec(id, f, gg)
+		local j = id - 1
+		local b = floor(j * INV_CHUNK) + 1
+		local o = id - (b - 1) * CHUNK
+		local hp = HPOS[b]
+		local i = hp[o]
+		if i then
+			if f > hf[i] or (f == hf[i] and gg <= hg[i]) then return end
 		else
-			return true
+			i = H.n + 1
+			H.n = i
+		end
+		while i > 1 do
+			local p = floor((i + 2) * 0.25)
+			local pf = hf[p]
+			if pf < f or (pf == f and hg[p] >= gg) then break end
+			local pid = hid[p]
+			hid[i], hf[i], hg[i] = pid, pf, hg[p]
+			local pb = floor((pid - 1) * INV_CHUNK) + 1
+			HPOS[pb][pid - (pb - 1) * CHUNK] = i
+			i = p
+		end
+		hid[i], hf[i], hg[i] = id, f, gg
+		hp[o] = i
+	end
+	function H.pop()
+		local id, f = hid[1], hf[1]
+		local b = floor((id - 1) * INV_CHUNK) + 1
+		HPOS[b][id - (b - 1) * CHUNK] = nil
+		local n = H.n
+		local lid, lf, lg = hid[n], hf[n], hg[n]
+		n = n - 1
+		H.n = n
+		if n == 0 then return id, f end
+		local i = 1
+		while true do
+			local c1 = 4 * i - 2
+			if c1 > n then break end
+			local m, mf = c1, hf[c1]
+			local c2 = c1 + 1
+			if c2 <= n then
+				local f2 = hf[c2]
+				if f2 < mf or (f2 == mf and hg[c2] > hg[m]) then m, mf = c2, f2 end
+				local c3 = c1 + 2
+				if c3 <= n then
+					local f3 = hf[c3]
+					if f3 < mf or (f3 == mf and hg[c3] > hg[m]) then m, mf = c3, f3 end
+					local c4 = c1 + 3
+					if c4 <= n then
+						local f4 = hf[c4]
+						if f4 < mf or (f4 == mf and hg[c4] > hg[m]) then m, mf = c4, f4 end
+					end
+				end
+			end
+			if lf < mf or (lf == mf and lg >= hg[m]) then break end
+			local mid = hid[m]
+			hid[i], hf[i], hg[i] = mid, mf, hg[m]
+			local mb = floor((mid - 1) * INV_CHUNK) + 1
+			HPOS[mb][mid - (mb - 1) * CHUNK] = i
+			i = m
+		end
+		hid[i], hf[i], hg[i] = lid, lf, lg
+		local lb = floor((lid - 1) * INV_CHUNK) + 1
+		HPOS[lb][lid - (lb - 1) * CHUNK] = i
+		return id, f
+	end
+	return H
+end
+
+-- The bound (tools/nav/bound.py's relaxed graph; docs/proposals/navmesh.md): a point's estimate is the most of the
+-- straight line to the goal and the least, over the exits of its region, of the yards to the exit (its box) and the
+-- exit's own: a seam point's from its labels (the landmarks' differential bound, max(0, label - the goal's)), a group
+-- into another ADT's its arc and its landing polygon's labels, a group into another region here its arc and the
+-- landing polygon's box's estimate there; in a goal's region the yards to the goal point too. Yards, times the walk's
+-- 1 / the faster speed. Consistent (each part is; the most of them too), so the first pop of the goal is the fastest.
+local function boxbox(a0, b0, a1, b1, x0, y0, x1, y1)
+	local dx = x0 > a1 and x0 - a1 or (a0 > x1 and a0 - x1 or 0)
+	local dy = y0 > b1 and y0 - b1 or (b0 > y1 and b0 - y1 or 0)
+	return sqrt(dx * dx + dy * dy)
+end
+-- the two-direction ALT bound from landmark-major backward blab[1..K][m] (d(u, L)) and forward flab[1..K][m] (d(L, u))
+local function piLab(W, blab, flab, m)
+	local K, v, cp, cf = W.K, 0, W.cp, W.cf
+	for i = 1, K do
+		local c = cp[i]
+		if c then
+			local L = blab[i][m]
+			if L == UNREACHED then return huge end
+			local d = L - c
+			if d > v then v = d end
+		end
+		local f = cf[i]
+		if f then
+			local L = flab[i][m]
+			if L ~= UNREACHED then
+				local d = f - L
+				if d > v then v = d end
+			end
 		end
 	end
+	return v
+end
+-- polygon q of A's box, widened by LAND_REACH (where every landing on it lies): x0, y0, x1, y1
+local function landBox(A, q)
+	local e, n, pv, vx, vz = (q - 1) * NVP, A.pn[q], A.pv, A.vx, A.vz
+	local x0, x1, z0, z1 = CELLS, 0, CELLS, 0
+	for j = 1, n do
+		local v = pv[e + j]
+		local xv, zv = vx[v], vz[v]
+		if xv < x0 then x0 = xv end
+		if xv > x1 then x1 = xv end
+		if zv < z0 then z0 = zv end
+		if zv > z1 then z1 = zv end
+	end
+	return A.x0 + (z0 - LAND_REACH) * CS, A.y0 + (x0 - LAND_REACH) * CS, A.x0 + (z1 + LAND_REACH) * CS, A.y0 + (x1 + LAND_REACH) * CS
+end
+
+local hBox
+-- region r of A's exits with their own estimates, by estimate (x0, y0, x1, y1, estimate: five numbers an exit), once a walk
+local function valued(W, A, r)
+	local per = W.rx[A.id]
+	if not per then per = {} W.rx[A.id] = per end
+	local got = per[r]
+	if got then return got end
+	local list = A.exits[r] or NONE
+	local vals, idx = {}, {}
+	local nlist, ne = #list, 0
+	for i = 1, nlist, 6 do
+		local kind, ref = list[i + 4], list[i + 5]
+		local v
+		if kind == 1 then v = piLab(W, A.slab, A.sflab, ref + 1)
+		elseif kind == 2 then v = ref.w + piLab(W, A.glab, A.gflab, ref.lab + 1)
+		else
+			local x0, y0, x1, y1 = landBox(A, ref)
+			v = boxbox(list[i], list[i + 1], list[i + 2], list[i + 3], x0, y0, x1, y1) + hBox(W, A, reg(A, ref), x0, y0, x1, y1)
+		end
+		ne = ne + 1
+		idx[ne], vals[ne] = ne, v
+		if ne % 32 == 0 then W.pace() end
+	end
+	-- In-place heapsort on idx[1..ne] by vals[idx[k]] (O(n log n) worst-case, zero allocations, paced)
+	for i = floor(ne * 0.5), 1, -1 do
+		local k = i
+		local id = idx[k]
+		local vk = vals[id]
+		while true do
+			local c = k + k
+			if c > ne then break end
+			local cid = idx[c]
+			local vc = vals[cid]
+			if c < ne then
+				local c2id = idx[c + 1]
+				local vc2 = vals[c2id]
+				if vc2 > vc then c, cid, vc = c + 1, c2id, vc2 end
+			end
+			if vc <= vk then break end
+			idx[k] = cid
+			k = c
+		end
+		idx[k] = id
+		if i % 64 == 0 then W.pace() end
+	end
+	for n = ne, 2, -1 do
+		local id = idx[n]
+		local vk = vals[id]
+		idx[n] = idx[1]
+		local m = n - 1
+		local k = 1
+		while true do
+			local c = k + k
+			if c > m then break end
+			local cid = idx[c]
+			local vc = vals[cid]
+			if c < m then
+				local c2id = idx[c + 1]
+				local vc2 = vals[c2id]
+				if vc2 > vc then c, cid, vc = c + 1, c2id, vc2 end
+			end
+			if vc <= vk then break end
+			idx[k] = cid
+			k = c
+		end
+		idx[k] = id
+		if n % 64 == 0 then W.pace() end
+	end
+	local out = {}
+	local m = 0
+	for n = 1, ne do
+		local k = idx[n]
+		local vi = vals[k]
+		if vi < huge then
+			local i = (k - 1) * 6 + 1
+			out[m + 1], out[m + 2], out[m + 3], out[m + 4], out[m + 5] = list[i], list[i + 1], list[i + 2], list[i + 3], vi
+			m = m + 5
+		end
+		if n % 32 == 0 then W.pace() end
+	end
+	per[r] = out
+	W.pace()
+	return out
+end
+
+-- Exact sub-tile exit filter for point queries in hBox: divides an ADT into BSUB x BSUB buckets and prunes exits
+-- whose minimum possible value over the bucket exceeds the minimum worst-case value U over the bucket (exact by
+-- convexity of distance to a box and the triangle inequality; docs/proposals/navmesh.md).
+local BSUB = 16
+local BSTEP = TILE / BSUB
+local function bucketExits(W, A, r, list, bx, by)
+	local rk = A.id * 65536 + r
+	local bmap = W.rb[rk]
+	if not bmap then bmap = {} W.rb[rk] = bmap end
+	local bk = bx * BSUB + by + 1
+	local sub = bmap[bk]
+	if sub then return sub end
+	local c0, d0 = A.x0 + bx * BSTEP, A.y0 + by * BSTEP
+	local c1, d1 = c0 + BSTEP, d0 + BSTEP
+	local nlist = #list
+	if nlist <= 25 then bmap[bk] = list return list end
+	local U = huge
+	for m = 1, nlist, 5 do
+		if m % 320 == 1 and m > 1 then W.pace() end
+		local v = list[m + 4]
+		if v >= U then break end
+		local a0, b0, a1, b1 = list[m], list[m + 1], list[m + 2], list[m + 3]
+		local dx0 = a0 > c0 and a0 - c0 or (c0 > a1 and c0 - a1 or 0)
+		local dx1 = a0 > c1 and a0 - c1 or (c1 > a1 and c1 - a1 or 0)
+		local mdx = dx0 > dx1 and dx0 or dx1
+		local dy0 = b0 > d0 and b0 - d0 or (d0 > b1 and d0 - b1 or 0)
+		local dy1 = b0 > d1 and b0 - d1 or (d1 > b1 and d1 - b1 or 0)
+		local mdy = dy0 > dy1 and dy0 or dy1
+		local cand = v + sqrt(mdx * mdx + mdy * mdy)
+		if cand < U then U = cand end
+	end
+	local out = {}
+	local k = 0
+	local U2 = U + 1e-6
+	for m = 1, nlist, 5 do
+		if m % 320 == 1 and m > 1 then W.pace() end
+		local v = list[m + 4]
+		if v > U2 then break end
+		local a0, b0, a1, b1 = list[m], list[m + 1], list[m + 2], list[m + 3]
+		local dx = a0 > c1 and a0 - c1 or (c0 > a1 and c0 - a1 or 0)
+		local dy = b0 > d1 and b0 - d1 or (d0 > b1 and d0 - b1 or 0)
+		local room = U2 - v
+		if dx * dx + dy * dy <= room * room then
+			out[k + 1], out[k + 2], out[k + 3], out[k + 4], out[k + 5] = a0, b0, a1, b1, v
+			k = k + 5
+			if k % 20 == 0 then W.pace() end
+		end
+	end
+	bmap[bk] = out
+	W.pace()
+	return out
+end
+
+-- the bound from a box (a point: x0 = x1, y0 = y1) in region r of A; with under, once it is known to be no more than
+-- under, a value no more than under (the caller takes the most of the two)
+function hBox(W, A, r, x0, y0, x1, y1, under)
+	local best = huge
+	local goals = W.gr[A.key]
+	goals = goals and goals[r]
+	if goals then
+		for i = 1, #goals do
+			local gp = goals[i]
+			local d = boxbox(x0, y0, x1, y1, gp[1], gp[2], gp[1], gp[2])
+			if d < best then best = d end
+		end
+	end
+	local list = valued(W, A, r)
+	if under then
+		if best <= under then return best end
+		if list[1] then
+			local d = boxbox(x0, y0, x1, y1, list[1], list[2], list[3], list[4]) + list[5]
+			if d <= under then return d end
+			if d < best then best = d end
+		end
+	end
+	if x0 == x1 and y0 == y1 and #list > 25 then
+		local bx = floor((x0 - A.x0) / BSTEP)
+		local by = floor((y0 - A.y0) / BSTEP)
+		if bx >= 0 and bx < BSUB and by >= 0 and by < BSUB then
+			list = bucketExits(W, A, r, list, bx, by)
+		end
+	end
+	for m = 1, #list, 5 do
+		local v = list[m + 4]
+		if v >= best then break end
+		-- (the way to the exit compared squared, its root taken only when it is the least)
+		local dx = list[m] > x1 and list[m] - x1 or (x0 > list[m + 2] and x0 - list[m + 2] or 0)
+		local dy = list[m + 1] > y1 and list[m + 1] - y1 or (y0 > list[m + 3] and y0 - list[m + 3] or 0)
+		local room = best - v
+		local dd = dx * dx + dy * dy
+		if dd < room * room then best = sqrt(dd) + v end
+	end
+	return best
+end
+
+-- deferred estimate (yards) for a landing whose ADT was unread when first discovered; get(key) reads the ADT
+local function estimate(W, b, o, get)
+	local x, y = W.PX[b][o], W.PY[b][o]
+	local dx, dy = W.gx - x, W.gy - y
+	local h = sqrt(dx * dx + dy * dy)
+	local A = get(W.PA1[b][o])
+	if not A then return h end
+	local v = hBox(W, A, reg(A, W.PP1[b][o]), x, y, x, y, h)
+	return v > h and v or h
+end
+
+-- every point of polygon p of A, relaxed from point n (at chunk nb_n, offset no_n) at the polygon's speed;
+-- self_edge is n's internal edge number when n is an internal portal crossing (skipped on non-shore edges: exact by
+-- triangle inequality because n's parent on the same-speed incoming side already relaxed all crossings on self_edge).
+local function expandPolygon(W, n, nb_n, no_n, A, p, self_edge)
+	local wp = A.pw[p]
+	local inv = wp and W.ss or W.sr
+	local gn = W.PG[nb_n][no_n]
+	local x, y = W.PX[nb_n][no_n], W.PY[nb_n][no_n]
+	local gx, gy, fast = W.gx, W.gy, W.fast
+	local via = A.key * 65536 + p
+	local e, cnt, pv = (p - 1) * NVP, A.pn[p], A.pv
+	local PX, PY, PG, PH, PSHUT, PPAR, PVIA = W.PX, W.PY, W.PG, W.PH, W.PSHUT, W.PPAR, W.PVIA
+	local pushOrDec = W.heap.pushOrDec
+	local vx, vz, vh, x0, y0 = A.vx, A.vz, A.vh, A.x0, A.y0
+	local ebase = W.ebase[A.id]
+	local em = W.em[A.id]
+	if not ebase then ebase, em = {}, {} W.ebase[A.id], W.em[A.id] = ebase, em end
+	neighbours(A, p)
+	local nb, ne = A.nb, A.ne
+	local reg_p = reg(A, p)
+	for j = 1, cnt do
+		local ej = e + j
+		local q = nb[ej]
+		if q then
+			local edge = p < q and ej or ((q - 1) * NVP + ne[ej])
+			if edge ~= self_edge or wp ~= A.pw[q] then
+				local id0 = ebase[edge]
+				local m
+				if id0 then
+					m = em[edge]
+				else
+					-- the crossing points along the edge as the lower-numbered polygon winds it, allocated contiguously
+					local a, c = pv[ej], pv[e + j % cnt + 1]
+					if q < p then a, c = c, a end
+					local ax, ay = x0 + vz[a] * CS, y0 + vx[a] * CS
+					local bx, by = x0 + vz[c] * CS, y0 + vx[c] * CS
+					local ex, ey = bx - ax, by - ay
+					m = max(1, ceil(sqrt(ex * ex + ey * ey) / CROSS))
+					local ha, hd = vh[a], vh[c] - vh[a]
+					id0 = W.n + 1
+					local pmin, pmax = p < q and p or q, p < q and q or p
+					for k = 0, m - 1 do
+						local f = (k + 0.5) / m
+						newPoint(W, ax + ex * f, ay + ey * f, (ha + hd * f) * CH, PORTAL, A.key, pmin, A.key, pmax, edge)
+					end
+					ebase[edge], em[edge] = id0, m
+				end
+				local id1 = id0 + m - 1
+				local cb = floor((id0 - 1) * INV_CHUNK) + 1
+				local pxb, pyb, pgb, phb, psh, ppr, pvi = PX[cb], PY[cb], PG[cb], PH[cb], PSHUT[cb], PPAR[cb], PVIA[cb]
+				local base_off = (cb - 1) * CHUNK
+				for id = id0, id1 do
+					local co = id - base_off
+					if co > CHUNK then
+						cb = cb + 1
+						base_off = (cb - 1) * CHUNK
+						co = id - base_off
+						pxb, pyb, pgb, phb, psh, ppr, pvi = PX[cb], PY[cb], PG[cb], PH[cb], PSHUT[cb], PPAR[cb], PVIA[cb]
+					end
+					if id ~= n and not psh[co] then
+						W.relaxed = W.relaxed + 1
+						if W.relaxed % 64 == 0 then W.pace() end
+						local px, py = pxb[co], pyb[co]
+						local dx, dy = px - x, py - y
+						local g = gn + sqrt(dx * dx + dy * dy) * inv
+						local old = pgb[co]
+						if not old or g < old then
+							pgb[co], ppr[co], pvi[co] = g, n, via
+							local h = phb[co]
+							if not h then
+								local hx, hy = gx - px, gy - py
+								h = sqrt(hx * hx + hy * hy)
+								local v = hBox(W, A, reg_p, px, py, px, py, h)
+								if v > h then h = v end
+								phb[co] = h
+							end
+							pushOrDec(id, g + h * fast, g)
+						end
+					end
+				end
+			end
+		end
+		local list = A.seam[ej]
+		if list then
+			for si = 1, #list do
+				local s = list[si]
+				local ax, ay, az, bx, by, bz = seamEnds(A, s.dir, s)
+				local m = s.m
+				local ex, ey, ez = bx - ax, by - ay, bz - az
+				for k = 0, m - 1 do
+					local f = (k + 0.5) / m
+					local px, py = ax + ex * f, ay + ey * f
+					local id = pointByKey(W, KIND + s.k + k, px, py, az + ez * f, PORTAL, s.a, s.p, s.oa, s.op)
+					local cb = floor((id - 1) * INV_CHUNK) + 1
+					local co = id - (cb - 1) * CHUNK
+					if not W.PAUX[cb][co] then W.PAUX[cb][co] = s end
+					if id ~= n and not PSHUT[cb][co] then
+						W.relaxed = W.relaxed + 1
+						if W.relaxed % 64 == 0 then W.pace() end
+						local dx, dy = px - x, py - y
+						local g = gn + sqrt(dx * dx + dy * dy) * inv
+						local old = PG[cb][co]
+						if not old or g < old then
+							PG[cb][co], PPAR[cb][co], PVIA[cb][co] = g, n, via
+							local h = PH[cb][co]
+							if not h then
+								local hx, hy = gx - px, gy - py
+								h = sqrt(hx * hx + hy * hy)
+								local v = piLab(W, A.slab, A.sflab, s.lab + k + 1)
+								if v > h then h = v end
+								PH[cb][co] = h
+							end
+							pushOrDec(id, g + h * fast, g)
+						end
+					end
+				end
+			end
+		end
+	end
+	if not wp and (A.r0[1][p] or A.r0[2][p] or A.r0[3][p]) then
+		if not dropsOf(A, p) then error("an ADT's drops are not what they say", 0) end
+		-- (a takeoff's drops are in a run: the way to it worked out once; its own ADT's, then into the others)
+		local px, py, to
+		local sr, hold, inst4096 = W.sr, W.hold, W.inst4096
+		local txA, tzA, lxA, lzA, lkA, lqA = A.tx, A.tz, A.lx, A.lz, A.lk, A.lq
+		for list = 1, 3 do
+			local k0, k1 = A.r0[list][p], A.r1[list][p]
+			if k0 then
+				for k = k0, k1 do
+					local tx, ty = x0 + tzA[k] * CS, y0 + txA[k] * CS
+					if tx ~= px or ty ~= py then
+						px, py = tx, ty
+						local dx, dy = tx - x, ty - y
+						to = sqrt(dx * dx + dy * dy) * inv
+					end
+					-- the landing's cell in its own ADT's frame, and its middle from there (the same point from every ADT)
+					local lk, cx, cz = lkA[k], floor(lxA[k]) % CELLS, floor(lzA[k]) % CELLS
+					local lx, ly = (31 - floor(lk / 64)) * TILE + (cz + 0.5) * CS, (31 - lk % 64) * TILE + (cx + 0.5) * CS
+					local lq = lqA[k]
+					local id = pointByKey(W, 2 * KIND + ((lk * 65536 + lq) * CELLS + cx) * CELLS + cz, lx, ly, nil, LANDING, lk, lq)
+					local cb = floor((id - 1) * INV_CHUNK) + 1
+					local co = id - (cb - 1) * CHUNK
+					if not PSHUT[cb][co] then
+						W.relaxed = W.relaxed + 1
+						if W.relaxed % 64 == 0 then W.pace() end
+						local ddx, ddy = lx - tx, ly - ty
+						local g = gn + to + sqrt(ddx * ddx + ddy * ddy) * sr
+						local old = PG[cb][co]
+						if not old or g < old then
+							PG[cb][co], PPAR[cb][co], PVIA[cb][co], W.PAUX[cb][co] = g, n, via, k
+							local h = PH[cb][co]
+							if not h then
+								local hx, hy = gx - lx, gy - ly
+								h = sqrt(hx * hx + hy * hy)
+								-- Eager when landing ADT is already ready; stay lazy for unread ADTs (never load on relax)
+								if not old then
+									local B = lk == A.key and A or hold[inst4096 + lk]
+									if B and B.stage == "ready" then
+										local v = hBox(W, B, reg(B, lq), lx, ly, lx, ly, h)
+										if v > h then h = v end
+										PH[cb][co] = h
+									end
+								end
+							end
+							pushOrDec(id, g + h * fast, g)
+						end
+					end
+				end
+			end
+		end
+	end
+	local gp = W.goals[via]
+	if gp then
+		local gb = floor((W.goal - 1) * INV_CHUNK) + 1
+		local go = W.goal - (gb - 1) * CHUNK
+		if not PSHUT[gb][go] then
+			W.relaxed = W.relaxed + 1
+			local dx, dy = gp[1] - x, gp[2] - y
+			local g = gn + sqrt(dx * dx + dy * dy) * inv + gp[3]
+			local old = PG[gb][go]
+			if not old or g < old then
+				PG[gb][go], PPAR[gb][go], PVIA[gb][go], PH[gb][go] = g, n, via, 0
+				pushOrDec(W.goal, g, g)
+			end
+		end
+	end
+end
+
+-- the polygon key's centroid (x, y)
+local function centroid(A, p)
+	local e, n, sx, sy = (p - 1) * NVP, A.pn[p], 0, 0
+	for j = 1, n do
+		local v = A.pv[e + j]
+		sx, sy = sx + wx(A, v), sy + wy(A, v)
+	end
+	return sx / n, sy / n
+end
+
+-- The simple stupid funnel: the corners ({ x, y, z }) from start to end through the portals items[i0..i1] (each
+-- { "P", left, right, ... }, their ends { x, y, z }), into out; with limit, no more than that many. Nothing is made:
+-- the corners are the portals' own ends. -> the index in items of the last corner's portal (i0 - 1: none)
+local function tri(ax, ay, bx, by, cx, cy) return (cx - ax) * (by - ay) - (bx - ax) * (cy - ay) end
+local function funnel(sx, sy, ex, ey, items, i0, i1, out, pace, limit)
+	-- (the ends are this call's own: a funnel paced across a yield never shares them with another)
+	local FROM, TO = { sx, sy }, { ex, ey }
+	local last = i1 + 1 -- the end, as a portal of its own
+	local apex, left, right = FROM, FROM, FROM
+	local ai, li, ri = i0 - 1, i0 - 1, i0 - 1
+	local i, steps = i0, 0
+	while i <= last do
+		steps = steps + 1
+		if steps % 64 == 0 then pace() end
+		local l, r = TO, TO
+		if i <= i1 then l, r = items[i][2], items[i][3] end
+		local restart = false
+		if tri(apex[1], apex[2], right[1], right[2], r[1], r[2]) <= 0 then
+			if (apex[1] == right[1] and apex[2] == right[2]) or tri(apex[1], apex[2], left[1], left[2], r[1], r[2]) > 0 then
+				right, ri = r, i
+			else
+				out[#out + 1] = left
+				apex, ai = left, li
+				if limit and #out >= limit then return ai end
+				left, right, li, ri = apex, apex, ai, ai
+				i, restart = ai + 1, true
+			end
+		end
+		if not restart and tri(apex[1], apex[2], left[1], left[2], l[1], l[2]) >= 0 then
+			if (apex[1] == left[1] and apex[2] == left[2]) or tri(apex[1], apex[2], right[1], right[2], l[1], l[2]) < 0 then
+				left, li = l, i
+			else
+				out[#out + 1] = right
+				apex, ai = right, ri
+				if limit and #out >= limit then return ai end
+				left, right, li, ri = apex, apex, ai, ai
+				i, restart = ai + 1, true
+			end
+		end
+		if not restart then i = i + 1 end
+	end
+	return ai
+end
+
+-- The way found, straightened (T.Walk's header): items in order, each a fixed point { "F", x, y, z, drop, speed of
+-- the leg to it }, a portal { "P", left, right, speed } or a shore portal { "S", left, right, speed before, speed
+-- after, t }; -> the path's points and seconds, and the corridor's stretches for T.Steer
+local function pulled(items, run, pace)
+	local pts = {}
+	local fixed = {}
+	for i, it in ipairs(items) do
+		if it[1] == "F" then
+			fixed[#fixed + 1] = { i, it[2], it[3], it[4], it[5], it[6] }
+			if #fixed % 8 == 0 then pace() end
+		elseif it[1] == "S" then
+			local l, r, t = it[2], it[3], it[6]
+			fixed[#fixed + 1] = { i, l[1] + (r[1] - l[1]) * t, l[2] + (r[2] - l[2]) * t, l[3] + (r[3] - l[3]) * t, false, it[4] }
+			if #fixed % 8 == 0 then pace() end
+		elseif i % 64 == 0 then
+			pace()
+		end
+	end
+	local f0 = fixed[1]
+	pts[1] = { x = f0[2], y = f0[3], z = f0[4], speed = run, item = f0[1] }
+	for k = 2, #fixed do
+		local a, b = fixed[k - 1], fixed[k]
+		-- what lies between two fixed points is portals
+		local sp = a[1] + 1 < b[1] and items[a[1] + 1][4] or b[6] or run
+		if b[5] then
+			pts[#pts + 1] = { x = b[2], y = b[3], z = b[4], speed = run, drop = true, item = b[1] }
+		else
+			local corners = {}
+			funnel(a[2], a[3], b[2], b[3], items, a[1] + 1, b[1] - 1, corners, pace)
+			for ci, c in ipairs(corners) do
+				if not ((c[1] == a[2] and c[2] == a[3]) or (c[1] == b[2] and c[2] == b[3])) then
+					pts[#pts + 1] = { x = c[1], y = c[2], z = c[3], speed = sp, item = a[1] + 0.5 }
+				end
+				if ci % 8 == 0 then pace() end
+			end
+			pts[#pts + 1] = { x = b[2], y = b[3], z = b[4], speed = sp, item = b[1] }
+		end
+		if k % 8 == 0 then pace() end
+	end
+	return pts
+end
+
+local function straighten(W, chain, pace)
+	local run = W.run
+	local items = {}
+	local s = chain[1]
+	local sx, sy, sz = getField(W.PX, s), getField(W.PY, s), getField(W.PZ, s)
+	items[1] = { "F", W.from.x, W.from.y, sz, false, run }
+	if sx ~= W.from.x or sy ~= W.from.y then items[2] = { "F", sx, sy, sz, false, run } end
+	W.startItem = #items
+	for idx = 2, #chain do
+		local n = chain[idx]
+		local via = getField(W.PVIA, n)
+		local sp = W.speed(via)
+		local kind = getField(W.PKND, n)
+		if kind == PORTAL then
+			local aux, ax, ay, az, bx, by, bz = getField(W.PAUX, n)
+			if type(aux) == "table" then
+				ax, ay, az, bx, by, bz = seamEnds(W.adtOf(aux.a), aux.dir, aux)
+			else
+				local A = W.adtOf(getField(W.PA1, n))
+				local p, j = floor((aux - 1) / NVP) + 1, (aux - 1) % NVP + 1
+				local a, c = A.pv[aux], A.pv[(p - 1) * NVP + j % A.pn[p] + 1]
+				ax, ay, az, bx, by, bz = wx(A, a), wy(A, a), A.vh[a] * CH, wx(A, c), wy(A, c), A.vh[c] * CH
+			end
+			local nxt = chain[idx + 1] and getField(W.PVIA, chain[idx + 1])
+			local fr = via
+			local to = nxt
+			if not to then
+				local k1, k2 = getField(W.PA1, n) * 65536 + getField(W.PP1, n), getField(W.PA2, n) * 65536 + getField(W.PP2, n)
+				to = k1 == via and k2 or k1
+			end
+			if fr ~= to then
+				local fa, fp = W.adtOf(floor(fr / 65536)), fr % 65536
+				local ta, tp = W.adtOf(floor(to / 65536)), to % 65536
+				local cfx, cfy = centroid(fa, fp)
+				local ctx, cty = centroid(ta, tp)
+				local dx, dy = ctx - cfx, cty - cfy
+				local pa, pb = { ax, ay, az }, { bx, by, bz }
+				local mx, my = (pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2
+				local left, right = pa, pb
+				if dx * (pa[2] - my) - dy * (pa[1] - mx) <= 0 then left, right = pb, pa end
+				local sf, st = W.speed(fr), W.speed(to)
+				-- a shore portal begins where the search crossed it
+				local lx, ly = right[1] - left[1], right[2] - left[2]
+				local L2 = lx * lx + ly * ly
+				local t0 = L2 > 0 and max(0, min(1, ((getField(W.PX, n) - left[1]) * lx + (getField(W.PY, n) - left[2]) * ly) / L2)) or 0.5
+				if sf ~= st then items[#items + 1] = { "S", left, right, sf, st, t0, fr, to }
+				else items[#items + 1] = { "P", left, right, sp, fr, to } end
+			end
+		elseif kind == LANDING then
+			-- its takeoff, with the open edge it leaves by (the arrow aims over it at the landing), then the landing
+			local A, p, k = W.adtOf(floor(via / 65536)), via % 65536, getField(W.PAUX, n)
+			local e = (p - 1) * NVP
+			local a, c = A.pv[e + A.dj[k]], A.pv[e + A.dj[k] % A.pn[p] + 1]
+			local nx, ny, nz = getField(W.PX, n), getField(W.PY, n), getField(W.PZ, n)
+			items[#items + 1] = { "F", A.x0 + A.tz[k] * CS, A.y0 + A.tx[k] * CS, nil, false, sp,
+				edge = { wx(A, a), wy(A, a), wx(A, c), wy(A, c), nx, ny } }
+			items[#items + 1] = { "F", nx, ny, nz, true, run, node = idx }
+		elseif kind == GOAL then
+			local gp = W.goals[via]
+			local nz = getField(W.PZ, n)
+			if gp and (gp[1] ~= W.to.x or gp[2] ~= W.to.y) then
+				items[#items + 1] = { "F", gp[1], gp[2], nz, false, sp }
+				items[#items + 1] = { "F", W.to.x, W.to.y, nz, false, run }
+			else
+				items[#items + 1] = { "F", W.to.x, W.to.y, nz, false, sp }
+			end
+		end
+		if idx % 4 == 0 then pace() end
+	end
+	local pts
+	-- each round's way is kept only when no slower than the best before it (a slide is priced against corners the
+	-- round before found, so a round can make the whole slower)
+	local function seconds(p)
+		local sum = 0
+		for k = 2, #p do
+			local dx, dy = p[k].x - p[k - 1].x, p[k].y - p[k - 1].y
+			sum = sum + sqrt(dx * dx + dy * dy) / p[k].speed
+		end
+		return sum
+	end
+	local function shores()
+		local ts = {}
+		for i, it in ipairs(items) do if it[1] == "S" then ts[i] = it[6] end end
+		return ts
+	end
+	local best, bestSec, bestT
+	for _ = 1, ROUNDS do
+		pts = pulled(items, run, pace)
+		local sec = seconds(pts)
+		if best and sec > bestSec then
+			for i, t in pairs(bestT) do items[i][6] = t end
+			break
+		end
+		best, bestSec, bestT = pts, sec, shores()
+		local moved = false
+		local q = 1 -- the points are in the items' order: A the last before shore item i, B the first after
+		for i, it in ipairs(items) do
+			if it[1] == "S" then
+				while pts[q + 1] and pts[q + 1].item < i do q = q + 1 end
+				local A, B = pts[q], pts[q + 1]
+				if B and B.item == i then B = pts[q + 2] or B end
+				local l, r = it[2], it[3]
+				local function cost(t)
+					local px, py = l[1] + (r[1] - l[1]) * t, l[2] + (r[2] - l[2]) * t
+					local d1x, d1y = px - A.x, py - A.y
+					local d2x, d2y = B.x - px, B.y - py
+					return sqrt(d1x * d1x + d1y * d1y) / it[4] + sqrt(d2x * d2x + d2y * d2y) / it[5]
+				end
+				local lo, hi, gr = 0, 1, (sqrt(5) - 1) / 2
+				for _ = 1, 40 do
+					local c1, c2 = hi - gr * (hi - lo), lo + gr * (hi - lo)
+					if cost(c1) < cost(c2) then hi = c2 else lo = c1 end
+				end
+				local t = (lo + hi) / 2
+				local lx, ly = r[1] - l[1], r[2] - l[2]
+				local len = sqrt(lx * lx + ly * ly)
+				if abs(t - it[6]) * len > MOVED then moved = true end
+				it[6] = t
+				pace()
+			end
+		end
+		if not moved then break end
+	end
+	pts = pulled(items, run, pace)
+	if best and seconds(pts) > bestSec then
+		for i, t in pairs(bestT) do items[i][6] = t end
+		pts = best
+	end
+	return pts, items
+end
+
+local function stepWalk(W, J)
+	local d = T.WalkMaps(W.inst)
+	while d == true do J.pace() d = T.WalkMaps(W.inst) end
+	if not d then W.job.reason = "no walking map here" return end
+	local inst, hold = W.inst, W.hold
+	W.inst4096 = inst * 4096
+	W.adtOf = function(key) return hold[W.inst4096 + key] end
+	local function get(key) return need(J, inst, d, key, hold) end
+	local sp = { W.from, W.to }
+	local stands = {}
+	for i = 1, 2 do
+		local out = {}
+		local m, why = standing(get, sp[i].x, sp[i].y, sp[i].z, out, sp[i].a, sp[i].p, J.pace)
+		if not m then
+			W.job.reason = why == "nowhere" and T.NO_FOOTING or "unreadable"
+			return
+		end
+		stands[i] = { m = m, out = out }
+	end
+	-- the goal's polygons: the point on each and the seconds from it to the goal (run, off the mesh)
+	local goals, want, from = {}, {}, {}
+	local g = stands[2]
+	for i = 0, g.m - 1 do
+		local p, key, x, y = g.out[4 * i + 1], g.out[4 * i + 2], g.out[4 * i + 3], g.out[4 * i + 4]
+		local dx, dy = x - W.to.x, y - W.to.y
+		goals[key * 65536 + p] = { x, y, sqrt(dx * dx + dy * dy) * W.sr }
+		want[hold[inst * 4096 + key].pc[p]] = true
+	end
+	local s = stands[1]
+	for i = 0, s.m - 1 do from[hold[inst * 4096 + s.out[4 * i + 2]].pc[s.out[4 * i + 1]]] = true end
+	-- the start's components lead to the goal's (the map's drops), or there is no way
+	local r = reaching(from, want)
+	while not reachSome(d, r, want, J.more) do coroutine.yield() end
+	if not r.any then W.job.reason = "no way" return end
+	W.goals = goals
+	-- the bound: the goal's regions with their goal points, and the goal's distance to each landmark: the least over
+	-- its region's exits of the way to the exit and the exit's (Goldenberg et al.'s bounds table), and of several
+	-- goals the most (a way to any of them is at least its distance to the landmark less theirs at most)
+	W.K, W.cp, W.gr, W.rx = d.marks or 0, {}, {}, {}
+	W.cf, W.rb = {}, {}
+	for gk, gp in pairs(goals) do
+		local key, p = floor(gk / 65536), gk % 65536
+		local r = reg(hold[inst * 4096 + key], p)
+		local byKey = W.gr[key] or {}
+		W.gr[key] = byKey
+		byKey[r] = byKey[r] or {}
+		byKey[r][#byKey[r] + 1] = gp
+	end
+	local memo = {}
+	-- the way from a box in region r of A to each landmark, through the region's exits: a seam point's label, a group
+	-- into another ADT's arc and label, a group into another region here its arc and its landing box's way (memo);
+	-- each a way of the relaxed graph, so no less than the box's distance there
+	local function toMarks(A, r, x0, y0, x1, y1)
+		local out = {}
+		for i = 1, W.K do out[i] = huge end
+		local list = A.exits[r] or NONE
+		for m = 1, #list, 6 do
+			local kind, ref = list[m + 4], list[m + 5]
+			local d = boxbox(x0, y0, x1, y1, list[m], list[m + 1], list[m + 2], list[m + 3])
+			local sub, lab, idx, add = nil, nil, 0, d
+			if kind == 1 then lab, idx = A.slab, ref + 1
+			elseif kind == 2 then lab, idx, add = A.glab, ref.lab + 1, d + ref.w
+			else
+				local key = A.id * 65536 + ref
+				sub = memo[key]
+				if not sub then
+					local q0, q1, q2, q3 = landBox(A, ref)
+					sub = toMarks(A, reg(A, ref), q0, q1, q2, q3)
+					sub.w = boxbox(list[m], list[m + 1], list[m + 2], list[m + 3], q0, q1, q2, q3)
+					memo[key] = sub
+				end
+				add = d + sub.w
+			end
+			for i = 1, W.K do
+				local L
+				if sub then L = sub[i] else L = lab[i][idx] if L == UNREACHED then L = huge end end
+				if add + L < out[i] then out[i] = add + L end
+			end
+			if m % 384 == 1 then J.pace() end
+		end
+		return out
+	end
+	-- incoming cross-ADT landing polygons and intra-ADT inter-region drops on a goal ADT, indexed by landing region
+	local inCrossByA, inDropByA = {}, {}
+	local function ensureIn(A)
+		local ic = inCrossByA[A.id]
+		if ic then return ic, inDropByA[A.id] end
+		ic = {}
+		local idr = {}
+		for idx = 1, A.ni do
+			local rq = reg(A, A.ip[idx])
+			local list = ic[rq]
+			if not list then list = {} ic[rq] = list end
+			list[#list + 1] = idx
+			if idx % 64 == 0 then J.pace() end
+		end
+		local made = 0
+		for rsrc, list in pairs(A.exits) do
+			for m = 1, #list, 6 do
+				if list[m + 4] == 3 then
+					local q = list[m + 5]
+					local rq = reg(A, q)
+					local dl = idr[rq]
+					if not dl then dl = {} idr[rq] = dl end
+					dl[#dl + 1] = { list[m], list[m + 1], list[m + 2], list[m + 3], rsrc, q }
+					made = made + 1
+					if made % 8 == 0 then J.pace() end
+				elseif m % 384 == 1 then
+					J.pace()
+				end
+			end
+		end
+		inCrossByA[A.id], inDropByA[A.id] = ic, idr
+		return ic, idr
+	end
+	local fmemo = {}
+	-- lower bound on distance from each landmark to a box in region r of A, over all entries of r: its seam points,
+	-- incoming cross-ADT landing polygons, and incoming intra-ADT inter-region drops (acyclic region DAG, memoized)
+	local function fromMarks(A, r, x0, y0, x1, y1)
+		local out = {}
+		for i = 1, W.K do out[i] = huge end
+		local list = A.exits[r] or NONE
+		for m = 1, #list, 6 do
+			if list[m + 4] == 1 then
+				local ref = list[m + 5] + 1
+				local d = boxbox(x0, y0, x1, y1, list[m], list[m + 1], list[m + 2], list[m + 3])
+				for i = 1, W.K do
+					local L = A.sflab[i][ref]
+					if L ~= UNREACHED and d + L < out[i] then out[i] = d + L end
+				end
+			end
+			if m % 384 == 1 then J.pace() end
+		end
+		local ic, idr = ensureIn(A)
+		local cList = ic[r]
+		if cList then
+			for k = 1, #cList do
+				local idx = cList[k]
+				local q0, q1, q2, q3 = landBox(A, A.ip[idx])
+				local d = boxbox(x0, y0, x1, y1, q0, q1, q2, q3)
+				for i = 1, W.K do
+					local L = A.ilab[i][idx]
+					if L ~= UNREACHED and d + L < out[i] then out[i] = d + L end
+				end
+				if k % 64 == 0 then J.pace() end
+			end
+		end
+		local dList = idr[r]
+		if dList then
+			for k = 1, #dList do
+				local dr = dList[k]
+				local sub = fmemo[dr]
+				if not sub then
+					sub = fromMarks(A, dr[5], dr[1], dr[2], dr[3], dr[4])
+					fmemo[dr] = sub
+				end
+				local q0, q1, q2, q3 = landBox(A, dr[6])
+				local add = boxbox(dr[1], dr[2], dr[3], dr[4], q0, q1, q2, q3) + boxbox(q0, q1, q2, q3, x0, y0, x1, y1)
+				for i = 1, W.K do
+					local L = sub[i]
+					if L < huge and add + L < out[i] then out[i] = add + L end
+				end
+				if k % 64 == 0 then J.pace() end
+			end
+		end
+		return out
+	end
+	if W.K > 0 then
+		local most, least = {}, {}
+		for i = 1, W.K do most[i], least[i] = 0, huge end
+		for key, byKey in pairs(W.gr) do
+			local A = hold[inst * 4096 + key]
+			for r, gps in pairs(byKey) do
+				for _, gp in ipairs(gps) do
+					local to = toMarks(A, r, gp[1], gp[2], gp[1], gp[2])
+					local fr = fromMarks(A, r, gp[1], gp[2], gp[1], gp[2])
+					for i = 1, W.K do
+						if to[i] > most[i] then most[i] = to[i] end
+						if fr[i] < least[i] then least[i] = fr[i] end
+					end
+				end
+			end
+		end
+		for i = 1, W.K do
+			if most[i] < huge then W.cp[i] = most[i] end
+			if least[i] < huge then W.cf[i] = least[i] end
+		end
+	end
+	W.goal = pointByKey(W, 4 * KIND, W.to.x, W.to.y, W.to.z, GOAL)
+	local heap = W.heap
+	local pop, pushOrDec = heap.pop, heap.pushOrDec
+	for i = 0, s.m - 1 do
+		local p, key, x, y = s.out[4 * i + 1], s.out[4 * i + 2], s.out[4 * i + 3], s.out[4 * i + 4]
+		local n = pointByKey(W, 3 * KIND + i, x, y, W.from.z, START, key, p)
+		local b = floor((n - 1) * INV_CHUNK) + 1
+		local o = n - (b - 1) * CHUNK
+		local dx, dy = x - W.from.x, y - W.from.y
+		local g = sqrt(dx * dx + dy * dy) * W.sr
+		W.PG[b][o], W.PPAR[b][o] = g, 0
+		local hx, hy = W.gx - x, W.gy - y
+		local h = sqrt(hx * hx + hy * hy)
+		local A = hold[W.inst4096 + key]
+		local v = hBox(W, A, reg(A, p), x, y, x, y, h)
+		if v > h then h = v end
+		W.PH[b][o] = h
+		pushOrDec(n, g + h * W.fast, g)
+	end
+	local PSHUT, PH, PG, PKND, PA1, PP1, PA2, PP2, PAUX, PVIA =
+		W.PSHUT, W.PH, W.PG, W.PKND, W.PA1, W.PP1, W.PA2, W.PP2, W.PAUX, W.PVIA
+	local fast, goal, pops = W.fast, W.goal, 0
+	while heap.n > 0 do
+		local n, f = pop()
+		pops = pops + 1
+		if pops % 64 == 0 then J.pace() end
+		local b = floor((n - 1) * INV_CHUNK) + 1
+		local o = n - (b - 1) * CHUNK
+		-- Landings into an unread ADT were pushed at the straight line's estimate; work out their bound on first pop
+		local h = PH[b][o]
+		local due = true
+		if not h then
+			h = estimate(W, b, o, get)
+			PH[b][o] = h
+			local f2 = PG[b][o] + h * fast
+			if f2 > f then pushOrDec(n, f2, PG[b][o]) due = false end
+		end
+		if due then
+			PSHUT[b][o] = true
+			if n == goal then break end
+			W.job.expanded = W.job.expanded + 1
+			local kind = PKND[b][o]
+			if kind == PORTAL then
+				local via = PVIA[b][o]
+				local aux = PAUX[b][o]
+				local self_edge = type(aux) == "number" and aux or nil
+				-- Skip the incoming polygon: its parent already relaxed every point of it directly (triangle inequality)
+				local a1, p1 = PA1[b][o], PP1[b][o]
+				if a1 * 65536 + p1 ~= via then
+					local A1 = get(a1)
+					if A1 == nil then W.job.reason = "unreadable" return end
+					if A1 then expandPolygon(W, n, b, o, A1, p1, self_edge) end
+				end
+				local a2, p2 = PA2[b][o], PP2[b][o]
+				if a2 * 65536 + p2 ~= via then
+					local A2 = get(a2)
+					if A2 == nil then W.job.reason = "unreadable" return end
+					if A2 then expandPolygon(W, n, b, o, A2, p2, self_edge) end
+				end
+			else
+				local A1 = get(PA1[b][o])
+				if A1 == nil then W.job.reason = "unreadable" return end
+				if A1 then expandPolygon(W, n, b, o, A1, PP1[b][o], nil) end
+			end
+			J.pace()
+		end
+	end
+	if not getField(PSHUT, goal) then W.job.reason = "no way" return end
+	local back, n = {}, goal
+	while n ~= 0 do
+		back[#back + 1] = n
+		n = getField(W.PPAR, n)
+		if #back % 1024 == 0 then J.pace() end
+	end
+	local chain = {}
+	for i = #back, 1, -1 do chain[#chain + 1] = back[i] end
+	W.job.searched = getField(PG, goal)
+	local pts, items = straighten(W, chain, J.pace)
+	local seconds, path = 0, {}
+	for i, p in ipairs(pts) do
+		local q = { x = p.x, y = p.y, z = p.z }
+		if i > 1 then
+			local a = pts[i - 1]
+			local dx, dy = p.x - a.x, p.y - a.y
+			local len = sqrt(dx * dx + dy * dy)
+			seconds = seconds + len / p.speed
+			if p.drop then q.drop = true
+			elseif p.speed == W.swim and W.swim ~= W.run then q.swim = len end
+		end
+		path[i] = q
+		if i % 8 == 0 then J.pace() end
+	end
+	W.job.seconds, W.job.path = seconds, path
+	-- the corridor: the polygons crossed in order (cells: { key * 65536 + polygon, the item it is entered at }), the
+	-- items, and each fixed item's point in the path
+	local cells, at = { { getField(PA1, chain[1]) * 65536 + getField(PP1, chain[1]), W.startItem } }, {}
+	for i, it in ipairs(items) do
+		if it[1] == "P" or it[1] == "S" then cells[#cells + 1] = { it[#it], i }
+		elseif it[1] == "F" and it[5] then
+			local n = chain[it.node]
+			cells[#cells + 1] = { getField(PA1, n) * 65536 + getField(PP1, n), i }
+		end
+		if i % 8 == 0 then J.pace() end
+	end
+	-- (corner: by stretch, its end's item, each point of the path in it by x and y to its index)
+	local cum, corner = { 0 }, {}
+	for k, pt in ipairs(pts) do
+		if pt.item == floor(pt.item) then at[pt.item] = k end
+		if k > 1 then
+			local dx, dy = pt.x - pts[k - 1].x, pt.y - pts[k - 1].y
+			cum[k] = cum[k - 1] + sqrt(dx * dx + dy * dy)
+		end
+		if k % 64 == 0 then J.pace() end
+	end
+	local stretch
+	for k = #pts, 1, -1 do
+		local pt = pts[k]
+		if pt.item == floor(pt.item) then stretch = {} corner[pt.item] = stretch end
+		stretch[pt.x] = stretch[pt.x] or {}
+		stretch[pt.x][pt.y] = k
+		if k % 8 == 0 then J.pace() end
+	end
+	W.job.corridor = { cells = cells, items = items, at = at, cum = cum, corner = corner, tails = {}, inst = inst,
+		run = W.run, swim = W.swim }
 end
 
 function T.Walk(from, to, speeds)
-	local job = { expanded = 0 }
-	local X0, Y0, X1, Y1 = from.x / SS, from.y / SS, to.x / SS, to.y / SS
-	local six, siy, eix, eiy = floor(X0), floor(Y0), floor(X1), floor(Y1)
-	local hr, hs = CS / 2 / speeds.run, CS / 2 / speeds.swim
-	local W = { job = job, inst = from.c, start = from, goal = to, stage = "maps", X0 = X0, Y0 = Y0, X1 = X1, Y1 = Y1,
-		sgx = floor(six / 4), sgy = floor(siy / 4), egx = floor(eix / 4), egy = floor(eiy / 4),
-		sk = (six % 4) * 4 + siy % 4, ek = (eix % 4) * 4 + eiy % 4,
-		sr = 1 / speeds.run, ss = 1 / speeds.swim, hr = hr, hs = hs, mr = hr <= hs and 1 or 0, ms = hr <= hs and 0 or 1,
-		heap = { n = 0 }, g = {}, parent = {}, tiles = {} }
-	function job.Step(more) return step(W, more) end
-	return job
+	local walk = { expanded = 0 }
+	local HPOS = {}
+	local W = { job = walk, inst = from.c, from = from, to = to, gx = to.x, gy = to.y,
+		run = speeds.run, swim = speeds.swim, sr = 1 / speeds.run, ss = 1 / speeds.swim,
+		fast = 1 / max(speeds.run, speeds.swim),
+		heap = makeHeap(HPOS), idx = {}, n = 0, hold = {},
+		PX = {}, PY = {}, PZ = {}, PKND = {}, PA1 = {}, PP1 = {}, PA2 = {}, PP2 = {},
+		PG = {}, PPAR = {}, PVIA = {}, PSHUT = {}, PAUX = {}, PH = {}, HPOS = HPOS,
+		ebase = {}, em = {} }
+	W.speed = function(via)
+		if not via then return W.run end
+		local A = W.hold[W.inst * 4096 + floor(via / 65536)]
+		return A and A.pw[via % 65536] and W.swim or W.run
+	end
+	local J = job(function(J) stepWalk(W, J) end)
+	W.pace, W.relaxed = J.pace, 0
+	function walk.Step(more)
+		if walk.done then return true end
+		local done = J.resume(more)
+		if done then
+			-- the search and its ADTs let go: the path and the corridor are what is kept
+			walk.done, W, J = true, nil, nil
+		end
+		return done
+	end
+	return walk
 end
 
-T.CELL, T.SAMPLE, T.CELLS = CS, SS, 128
--- place a's map and the surfaces it may stand on, into out: d (nil: no maps; true: loading), how many (nil while
--- its tile loads), its point in samples and its sample
-local function stands(a, out, hold)
-	local d = T.WalkMaps(a.c)
-	if d == nil or d == true then return d end
-	local X, Y = a.x / SS, a.y / SS
-	local ix, iy = floor(X), floor(Y)
-	local gx, gy = floor(ix / 4), floor(iy / 4)
-	local t = tileAt(a.c, d, gx, gy, hold)
-	if not t then return d end
-	return d, standing(t, cellOf(gx, gy), (ix % 4) * 4 + iy % 4, a.z, out, a.o), X, Y, ix, iy
-end
-
-local function surfaceZ(t, c, ordinal)
-	if t.empty then return nil end
-	local b, n = t.b, t.n
-	local s0, q = first(t, c), before(t, c)
-	for o = 0, byte(b, 5 + c) - 1 do
-		local s = s0 + o
-		q = (q + byte(b, t.zat + s) + byte(b, t.zat + n + s) * 256) % 65536
-		if o == ordinal then
-			return (q >= 32768 and q - 65536 or q) / 4
+-- The arrow on a walk's corridor ---------------------------------------------------------------------------------
+-- T.Steer(walk, at, x, y, from) -> where a body at world point x, y on place at (T.Locate's) goes next along the walk:
+-- the first corner of the funnel from there through the portals left of the stretch it is in (to the stretch's end:
+-- a takeoff, a landing, a shore crossing, the goal; standing on that end, the next stretch's, but the goal's), the
+-- yards from there to the stretch's end through it, whether the stretch is swum, the path index of the stretch's
+-- end, and the cell (the corridor's polygons in order) at's polygon is: the first from index from on, else the last
+-- before it (they may step back). nil when at's polygon is on none. The yards past the corner are the path's own when the corner is
+-- a point of the path in that stretch (a way's suffix from one of its corners is the fastest from there), else the
+-- funnel from the corner through the portals past its own, worked out once a stretch and corner and kept. Straight
+-- on to a takeoff from inside its polygon, it aims over the takeoff's edge at the landing where the line there
+-- leaves the polygon by that edge (the polygon is convex: nothing else is crossed).
+local scratch = {}
+local function clear(t) for n = #t, 1, -1 do t[n] = nil end end
+function T.Steer(walk, at, x, y, from)
+	local C = walk.corridor
+	if not C or not at then return nil end
+	local cells, items = C.cells, C.items
+	local key = at.a * 65536 + at.p
+	local ci
+	from = from or 1
+	for i = from, #cells do
+		if cells[i][1] == key then ci = i break end
+	end
+	if not ci then
+		for i = min(from, #cells + 1) - 1, 1, -1 do
+			if cells[i][1] == key then ci = i break end
 		end
 	end
-end
-
--- A render read never loads. A background reader can supply a hold to bring
--- in the current tile. nil means unread; false means no unique standing floor.
-T.FLOOR_STEP, T.FLOOR_GRADE, T.FLOOR_DROP, T.FLOOR_KEEP = 6, 1.0, 60, 25
-local function footTile(c,d,i,j,hold)
-	return tileAt(c,d,floor(i/4),floor(j/4),hold)
-end
-function T.Foot(f,c,x,y,z,hold)
-	local X,Y=x/SS,y/SS
-	local ix,iy=floor(X),floor(Y)
-	local d=T.Maps[c]
-	if f.c==c and f.qx==X and f.qy==Y and f.z==z then return f.o end
-	-- A snapped foot holds for the whole unwalkable sample it was found from (no ring scan per frame).
-	if f.c==c and f.sx and f.qi==ix and f.qj==iy and f.z==z then f.qx,f.qy=X,Y return f.o end
-	local t=d and d.partOf and footTile(c,d,ix,iy,hold)
-	if not t then f.c,f.o,f.n,f.kept,f.sx,f.sy=nil,nil,0,nil,nil,nil;return end
-	if t~=EMPTY and t~=f.pin then f.pin2,f.pin=f.pin,t end
-	local gx,gy=floor(ix/4),floor(iy/4)
-	local row=cellOf(gx,gy)
-	local R=f.ray
-	if not R then R=ray(nil); f.ray=R end
-	local n
-	if not z and f.c==c and f.n>0 and abs(f.ix-ix)<=4 and abs(f.iy-iy)<=4
-		and footTile(c,d,f.ix,f.iy) and footTile(c,d,ix,f.iy) and footTile(c,d,f.ix,iy) then
-		R.n,R.wn=f.n,0
-		send(R,c,d,f.x,f.y,f.ix,f.iy,X,Y,ix,iy,false)
-		if march(R,nil) then n=R.n end -- at most eight sample edges (< EVERY), never loads
+	if not ci then return nil end
+	local i0, fx, fy, j = cells[ci][2] + 1, nil, nil, nil
+	for i = i0, #items do
+		local it = items[i]
+		local px, py
+		if it[1] == "F" then
+			px, py = it[2], it[3]
+		elseif it[1] == "S" then
+			local l, r, t = it[2], it[3], it[6]
+			px, py = l[1] + (r[1] - l[1]) * t, l[2] + (r[2] - l[2]) * t
+		end
+		if px then
+			fx, fy, j = px, py, i
+			if px ~= x or py ~= y or i == #items then break end
+			i0 = i + 1
+		end
 	end
-	local sx, sy, kept, six, siy
-	if not n then n=standing(t,row,ix%4*4+iy%4,z,R.set) end
-	-- 45-deg slope-vs-floor rule & cliff drop (DROP=60 yd): when multiple surfaces exist and
-	-- last known floor height f.fz is available, prefer a surface reachable by a gentle slope
-	-- (|dz| <= 6 or |dz|/dxy <= 1.0) or downward drop (0 > dz >= -60) over an overhead ledge.
-	if not z and n > 1 and f.c == c and f.fz and f.fx then
-		local dxy = sqrt((x - f.fx) ^ 2 + (y - f.fy) ^ 2)
-		local bestO, bestScore, count = nil, nil, 0
-		for k = 1, n do
-			local o = R.set[k]
-			local sz = surfaceZ(t, row, o)
-			if sz then
-				local dz = sz - f.fz
-				local slopeOk = abs(dz) <= T.FLOOR_STEP or (dxy > 0 and abs(dz) / dxy <= T.FLOOR_GRADE)
-				local dropOk = dz < 0 and -dz <= T.FLOOR_DROP
-				if slopeOk or dropOk then
-					count = count + 1
-					local score = abs(dz)
-					if not bestScore or score < bestScore then bestO, bestScore = o, score end
-				end
+	if not fx then return nil end
+	local speed = j > i0 and items[i0][4] or (items[j][1] == "F" and items[j][6] or items[j][4])
+	local swum, k = speed == C.swim and C.swim ~= C.run, C.at[j]
+	-- the first corner; one on the start itself (it stands on a portal's end, which may be the end of the next few)
+	-- is no corner: the funnel again from past that portal
+	local first, ai, c = scratch, i0 - 1, nil
+	repeat
+		clear(first)
+		ai = funnel(x, y, fx, fy, items, ai + 1, j - 1, first, always, 1)
+		c = first[1]
+	until not (c and c[1] == x and c[2] == y)
+	if not c or (c[1] == fx and c[2] == fy) then
+		local dx, dy = fx - x, fy - y
+		local dist = sqrt(dx * dx + dy * dy)
+		local e = items[j].edge
+		if e and j == i0 then
+			local d1 = tri(x, y, e[5], e[6], e[1], e[2])
+			local d2 = tri(x, y, e[5], e[6], e[3], e[4])
+			if d1 * d2 <= 0 and tri(e[1], e[2], e[3], e[4], x, y) * tri(e[1], e[2], e[3], e[4], e[5], e[6]) <= 0 then
+				return e[5], e[6], dist, swum, k, ci
 			end
 		end
-		if count == 1 and bestO then
-			n, R.set[1] = 1, bestO
-		end
+		return fx, fy, dist, swum, k, ci
 	end
-	if n == 0 then
-		-- Steep inclines/rocks can leave a 1-yd sample unwalkable; snap to nearest resident walkable sample within ~8 yd.
-		local bestD, bestN, bestX, bestY, bestI, bestJ
-		local scan, best = f.scan, f.best
-		if not scan then scan, best = room(), room(); f.scan, f.best = scan, best end
-		for r = 1, 8 do
-			for dx = -r, r do
-				for dy = -r, r do
-					if abs(dx) == r or abs(dy) == r then
-						local nx, ny = ix + dx, iy + dy
-						local nt = footTile(c, d, nx, ny)
-						if nt and nt ~= EMPTY then
-							local nn = standing(nt, cellOf(floor(nx / 4), floor(ny / 4)), nx % 4 * 4 + ny % 4, z, scan)
-							if nn > 0 then
-								local d2 = dx * dx + dy * dy
-								if not bestD or d2 < bestD then
-									bestD, bestN, bestX, bestY, bestI, bestJ = d2, nn, (nx + 0.5) * SS, (ny + 0.5) * SS, nx, ny
-									for k = 1, nn do best[k] = scan[k] end
-								end
-							end
-						end
-					end
-				end
+	local cx, cy = c[1], c[2]
+	local tail
+	local mine = C.corner[j]
+	local pk = mine and mine[cx] and mine[cx][cy]
+	if pk then
+		tail = C.cum[k] - C.cum[pk]
+	else
+		local tails = C.tails[j]
+		if not tails then tails = {} C.tails[j] = tails end
+		local kept = tails[cx] and tails[cx][cy]
+		if not kept then
+			local corners = {}
+			funnel(cx, cy, fx, fy, items, ai + 1, j - 1, corners, always)
+			local px, py = cx, cy
+			kept = 0
+			for n = 1, #corners do
+				local ddx, ddy = corners[n][1] - px, corners[n][2] - py
+				kept = kept + sqrt(ddx * ddx + ddy * ddy)
+				px, py = corners[n][1], corners[n][2]
 			end
-			if bestN then
-				n, sx, sy, six, siy = bestN, bestX, bestY, bestI, bestJ
-				for k = 1, bestN do R.set[k] = best[k] end
-				break
-			end
+			local ddx, ddy = fx - px, fy - py
+			kept = kept + sqrt(ddx * ddx + ddy * ddy)
+			tails[cx] = tails[cx] or {}
+			tails[cx][cy] = kept
 		end
+		tail = kept
 	end
-	-- Cliff-edge floor persistence (KEEP=25 yd): keep last known floor across unmapped cliff edges.
-	if n == 0 and f.c == c and f.fx and f.fy and f.fz and ((x - f.fx) ^ 2 + (y - f.fy) ^ 2) <= T.FLOOR_KEEP * T.FLOOR_KEEP then
-		kept = true
-	end
-	f.n,f.o,f.sx,f.sy,f.kept=n,n==1 and R.set[1] or false,sx,sy,kept
-	if n == 1 and not sx then
-		local sz = surfaceZ(t, row, R.set[1])
-		if sz then f.fz, f.fx, f.fy = sz, x, y end
-	elseif n == 0 and not kept then
-		f.fz, f.fx, f.fy = nil, nil, nil
-	end
-	f.c,f.z,f.qx,f.qy,f.qi,f.qj=c,z,X,Y,ix,iy
-	-- The foot's own place is where its floor is: the snapped sample's centre when snapped.
-	if sx then f.ix,f.iy,f.x,f.y=six,siy,sx/SS,sy/SS else f.ix,f.iy,f.x,f.y=ix,iy,X,Y end
-	return f.o
+	local dx, dy = cx - x, cy - y
+	return cx, cy, sqrt(dx * dx + dy * dy) + tail, swum, k, ci
 end
 
--- A pending look can still join a nearby forward waypoint. Use resident
--- samples only, at most one terrain cell's width of edges on either axis.
--- A union of possible starting floors proves "some"; steering needs "all".
-local nearbyRay=ray(nil)
-function T.NearJoin(f,c,x,y,q)
-	local X,Y=x/SS,y/SS
-	if not (f and f.c==c and f.x==X and f.y==Y and f.n>0 and q.o) then return end
-	local U,V=q.u or q.x/SS,q.v or q.y/SS
-	local i,j=floor(U),floor(V)
-	if abs(i-f.ix)>4 or abs(j-f.iy)>4 then return end
-	local R=nearbyRay
-	for k=1,f.n do
-		R.n,R.set[1],R.wn,R.w[1]=1,f.ray.set[k],1,q.o
-		send(R,c,T.Maps[c],X,Y,f.ix,f.iy,U,V,i,j,false)
-		if not march(R,nil) then return end
-	end
-	return true
-end
-function T.ResidentSight(f,c,x,y,tx,ty,to,limit)
-	local X,Y=x/SS,y/SS
-	if not (f and f.c==c and f.x==X and f.y==Y and f.n>0) then return end
-	local d=T.Maps[c]
-	if not d then return end
-	local U,V=tx/SS,ty/SS
-	local i,j=floor(U),floor(V)
-	local lim=limit or 48
-	if abs(i-f.ix)>lim or abs(j-f.iy)>lim then return end
-	local R=nearbyRay
-	for k=1,f.n do
-		R.n,R.set[1]=1,f.ray.set[k]
-		R.wn=to and 1 or 0
-		if to then R.w[1]=to end
-		send(R,c,d,X,Y,f.ix,f.iy,U,V,i,j,false)
-		if march(R,always)~=true then return end
-	end
-	return true
-end
+-- the reader's own, for tools/test_walkmaps.py: an ADT read (adt(inst, d, key, hold)), a polygon's neighbours and
+-- its drops worked out
+T.Mesh = { adt = adt, neighbours = neighbours, dropsOf = dropsOf }
 
--- Resolve a goal in component space before pricing a single walk. Coordinates in the
--- nearest-point search are sample centres; exact pins retain their sub-sample coordinates.
+-- Resolve a goal in component space before pricing a single walk: the pin when a walk from the start's components
+-- (by the places on the way: flights, transports) reaches one of its; else the nearest mapped point a walk reaches.
 T.NO_FOOTING = "no mapped footing here"
 function T.Approach(places, flights, memo)
-	local budget
-	local function pace() if not budget() then coroutine.yield() end end
-	local function resolve()
+	local J = job(function(J)
+		local hold = {}
 		local pin, start = places[2], places[1]
+		-- the components place p stands on: { [comp] = true }, and its map
 		local function surface(p)
 			local d = T.WalkMaps(p.c)
-			while d == true do coroutine.yield(); d = T.WalkMaps(p.c) end
-			local x,y = floor(p.x/SS),floor(p.y/SS)
-			local site = d and d.sites and x>=-16384 and x<16384 and y>=-16384 and y<16384
-				and d.sites[(x+16384)*32768+y+16384]
-			if site and not p.o then
-				local set,best,least = {}
-				for i=1,#site,2 do
-					if not p.z then set[site[i+1]]=true
-					else
-						local off=abs(site[i]-p.z)
-						if not least or off<least then best,least=site[i+1],off end
-					end
-				end
-				if best then set[best]=true end
-				return set,d
+			while d == true do J.pace() d = T.WalkMaps(p.c) end
+			if not d then return {} end
+			local out = {}
+			local m = standing(function(key)
+				local A = need(J, p.c, d, key, hold)
+				if A == nil then return false end
+				return A
+			end, p.x, p.y, p.z, out, p.a, p.p, J.pace)
+			local set = {}
+			for i = 0, (m or 0) - 1 do
+				local A = hold[p.c * 4096 + out[4 * i + 2]]
+				set[A.pc[out[4 * i + 1]]] = true
 			end
-			local out, hold = {}, {}
-			while true do
-				local d, n, _, _, ix, iy = stands(p, out, hold)
-				if not d then return {} end
-				if n then
-					local set = {}
-					if n > 0 then
-						local gx, gy = floor(ix / 4), floor(iy / 4)
-						local t = tileAt(p.c, d, gx, gy, hold)
-						local s = first(t, cellOf(gx, gy))
-						for i = 1, n do set[comp(t, s + out[i])] = true end
-					end
-					return set, d
-				end
-				coroutine.yield()
-			end
+			return set, d
 		end
 		local src, startMap = surface(start)
 		if not next(src) then return nil, startMap and T.NO_FOOTING or "no walking map here" end
 		local target, d = surface(pin)
 		if not d then return nil, "no destination walking map" end
-		local function touches(a,b)
+		local function touches(a, b)
 			for c in pairs(a) do if b[c] then return true end end
 		end
-		if start.c == pin.c and touches(src,target) then return pin end
+		if start.c == pin.c and touches(src, target) then return pin end
 
 		local ids = {}
-		for c in pairs(src) do ids[#ids+1] = c end
+		for c in pairs(src) do ids[#ids + 1] = c end
 		table.sort(ids)
-		local sig = {start.c, table.concat(ids,","), pin.key}
-		for i=3,#places do sig[#sig+1] = places[i].key end
-		local key = table.concat(sig,":")
+		local sig = { start.c, table.concat(ids, ","), pin.key }
+		for i = 3, #places do sig[#sig + 1] = places[i].key end
+		local key = table.concat(sig, ":")
 		if memo.key == key then return memo.result or nil end
-		local function finish(p) memo.key, memo.result = key, p; return p end
+		local function finish(p) memo.key, memo.result = key, p return p end
 
-		-- Each quadrant's bound is to its closed rectangle of sample centres. Visit
-		-- nearer halves first; prune strictly worse bounds (ties use sample indices).
+		-- the nearest point of a polygon whose component is allowed (any, without), ADTs nearest first: a place on that
+		-- polygon (its height there, and the polygon itself: a point on its edge may be held by a polygon over or under it)
 		local function nearest(allowed)
-			local u,v = pin.x/SS,pin.y/SS
-			local best,bx,by,found = math.huge
-			local function visit(x,y,n,t)
-				local dx,dy = math.max(x+.5-u,0,u-(x+n-.5)),math.max(y+.5-v,0,v-(y+n-.5))
-				if dx*dx+dy*dy > best then return end
-				pace()
-				if n == 512 then
-					local gx,gy=x/4,y/4
-					local tileKey=(31-floor(gx/128))*64+31-floor(gy/128)
-					if byte(d.partOf,tileKey+1)==0 then return end
-					local hold={}
-					repeat t=tileAt(pin.c,d,gx,gy,hold); if not t then coroutine.yield() end until t
-					if t.empty then return end
-					if allowed then
-						local any
-						for i=1,t.m do
-							if allowed[planes(t.b,t.mat,t.m,i)] then any=true; break end
-							if i%64==0 then pace() end
-						end
-						if not any then return end
-					end
-				end
-				if n==4 then
-					local cell=cellOf(x/4,y/4)
-					for o=0,byte(t.b,5+cell)-1 do
-						local s=first(t,cell)+o
-						local c=comp(t,s)
-						if not allowed or allowed[c] then
-							for k=0,15 do
-								local ix,iy=x+floor(k/4),y+k%4
-								local q=(ix+.5-u)^2+(iy+.5-v)^2
-								if q<=best and holds(t,s,k) then
-									if q<best or ix<bx or ix==bx and iy<by then best,bx,by,found=q,ix,iy,{} end
-									if ix==bx and iy==by then found[c]=true end
+			local best, bx, by, bz, ba, bp, found
+			local ptx, pty = 31 - floor(pin.y / TILE), 31 - floor(pin.x / TILE)
+			for ring = 0, 63 do
+				if best and (ring - 1) * TILE > sqrt(best) then break end
+				for tx = ptx - ring, ptx + ring do
+					for ty = pty - ring, pty + ring do
+						if (abs(tx - ptx) == ring or abs(ty - pty) == ring) and tx >= 0 and tx <= 63 and ty >= 0 and ty <= 63
+							and byte(d.partOf, ty * 64 + tx + 1) > 0 then
+							local A = need(J, pin.c, d, ty * 64 + tx, hold)
+							if A then
+								local px, pz = (pin.y - A.y0) / CS, (pin.x - A.x0) / CS
+								for p = 1, A.np do
+									local c = A.pc[p]
+									if not allowed or allowed[c] then
+										local sx, sz, dd, h = nearestOn(A, p, px, pz)
+										dd = dd * CS
+										if not best or dd * dd < best then
+											best, bx, by, bz, ba, bp, found = dd * dd, A.x0 + sz * CS, A.y0 + sx * CS, h * CH, A.key, p, { [c] = true }
+										elseif dd * dd == best then found[c] = true end
+									end
+									if p % 64 == 0 then J.pace() end
 								end
 							end
 						end
 					end
-				else
-					local h=n/2
-					local ax,ay=u>=x+h and h or 0,v>=y+h and h or 0
-					visit(x+ax,y+ay,h,t); visit(x+h-ax,y+ay,h,t)
-					visit(x+ax,y+h-ay,h,t); visit(x+h-ax,y+h-ay,h,t)
 				end
 			end
-			visit(-16384,-16384,32768)
-			if bx then return {c=pin.c,x=(bx+.5)*SS,y=(by+.5)*SS,key="s"..pin.c.."/"..bx.."/"..by},found end
+			if bx then return { c = pin.c, x = bx, y = by, z = bz, a = ba, p = bp, key = "s" .. pin.c .. "/" .. bx .. "/" .. by }, found end
 		end
 		local nearestAny, comps
 		if not next(target) then
-			nearestAny,comps=nearest()
+			nearestAny, comps = nearest()
 			if not nearestAny then return finish(nil) end
-			nearestAny.closest = true -- no mapped sample, even across another service, is closer
-			if start.c==pin.c and touches(src,comps) then return finish(nearestAny) end
+			nearestAny.closest = true -- no mapped point, even across another service, is closer
+			if start.c == pin.c and touches(src, comps) then return finish(nearestAny) end
 		end
 
-		-- Walks leave the start or an actual transit arrival. Reaching a stop
-		-- on foot enables its service, NOT every floor under that stop.
+		-- Walks leave the start or an actual transit arrival. Reaching a stop on foot enables its service, not every
+		-- floor under that stop.
 		local reaches, at, boarded, sets, maps = {}, {}, {}, {}, {}
-		local function seed(p,set,map)
+		local function seed(p, set, map)
 			if not map or not next(set) then return end
-			local r=reaches[p.c]
-			if not r then r=reaching({},{}); reaches[p.c]=r; maps[p.c]=map end
+			local r = reaches[p.c]
+			if not r then r = reaching({}, {}) reaches[p.c] = r maps[p.c] = map end
 			for c in pairs(set) do
-				if not r.got[c] then r.got[c]=true; r.queue[#r.queue+1]=c end
+				if not r.got[c] then r.got[c] = true r.queue[#r.queue + 1] = c end
 			end
 		end
-		seed(start,src,T.Maps[start.c])
+		seed(start, src, T.Maps[start.c])
 		repeat
-			local changed=false
-			local r=reaches[pin.c]
-			if r and touches(r.got,target) then return finish(pin) end
-			if r and comps and touches(r.got,comps) then return finish(nearestAny) end
-			for i=3,#places do
-				pace()
-				local p=places[i]
-				r=reaches[p.c]
-				if (at[i] or r) and not sets[i] then sets[i],maps[p.c]=surface(p) end
-				if at[i]==true then
-					seed(p,sets[i],maps[p.c]); at[i]=2; changed=true
+			local changed = false
+			local r = reaches[pin.c]
+			if r and touches(r.got, target) then return finish(pin) end
+			if r and comps and touches(r.got, comps) then return finish(nearestAny) end
+			for i = 3, #places do
+				J.pace()
+				local p = places[i]
+				r = reaches[p.c]
+				if (at[i] or r) and not sets[i] then sets[i], maps[p.c] = surface(p) end
+				if at[i] == true then
+					seed(p, sets[i], maps[p.c]) at[i] = 2 changed = true
 				end
-				if not boarded[i] and (at[i] or r and touches(sets[i],r.got)) then
-					boarded[i]=true
-					local fl=p.node and flights(i)
-					for j=3,#places do
-						local q=places[j]
-						if i~=j and not at[j] and (fl and q.node and fl[q.node] and fl[q.node].seconds or p.transport and p.transport==q.transport) then
-							at[j]=true; changed=true
+				if not boarded[i] and (at[i] or r and touches(sets[i], r.got)) then
+					boarded[i] = true
+					local fl = p.node and flights(i)
+					for j = 3, #places do
+						local q = places[j]
+						if i ~= j and not at[j] and (fl and q.node and fl[q.node] and fl[q.node].seconds or p.transport and p.transport == q.transport) then
+							at[j] = true changed = true
 						end
 					end
 				end
 			end
-			-- A dock or master on an already reached component costs no drop
-			-- closure. Expand the remaining directed drops only at a fixed point.
+			-- a dock or master on a component reached already costs no drops; the drops are walked only at a fixed point
 			if not changed then
-				for inst,walk in pairs(reaches) do
+				for inst, walk in pairs(reaches) do
 					if walk.queue[walk.head] then
-						while not reachSome(maps[inst],walk,{},budget) do coroutine.yield() end
-						changed=true
+						while not reachSome(maps[inst], walk, {}, J.more) do coroutine.yield() end
+						changed = true
 					end
 				end
 				if not changed then break end
 			end
 		until false
-		local r=reaches[pin.c]
+		local r = reaches[pin.c]
 		return finish(r and nearest(r.got))
-	end
-	local co=coroutine.create(resolve)
-	return function(more)
-		budget=more
-		local ok, p, why=coroutine.resume(co)
-		if not ok then error(p) end
-		return coroutine.status(co)=="dead",p,why
-	end
-end
-
--- One monotone, layered corridor for a straight part of an actual walk. For
--- each sample column the leg crosses, extend BOTH ways across real walking
--- edges, retaining the surface ordinal in every sample. Consecutive columns
--- meet at the contiguous opening containing the leg, never through a drop.
--- All straight lines through the ordered openings stay on that sheet.
-T.APRON=32 -- terrain samples in one ADT chunk
-local function corridor(a,dst,more,wait,apron,truncated)
-	local margin=apron or T.APRON
-	local X,Y,U,V=a.x/SS,a.y/SS,dst.u,dst.v
-	local dx,dy=dst.dx or U-X,dst.dy or V-Y
-	local swap=abs(U-X)<abs(V-Y)
-	local ex,ey=dst.ix,dst.iy
-	if swap then X,Y,U,V,ex,ey,dx,dy=Y,X,V,U,ey,ex,dy,dx end
-	local sign=U>=X and 1 or -1
-	local function xy(i,j) if swap then return j,i else return i,j end end
-	local ctx={inst=a.c,d=T.Maps[a.c],hold={}}
-	local one,out,count={},{},0
-	local function step(i,j,o,di,dj,want)
-		local x,y=xy(i,j)
-		local dx,dy=xy(di,dj)
-		one[1]=o
-		local n
-		repeat
-			count=count+1
-			if count%16==0 and not more() then wait() end
-			n=over(ctx,x,y,one,1,dx,dy,out)
-			if not n then wait() end
-		until n
-		if want then return among(out,n,want) and want end
-		if n==1 then return out[1] end
-	end
-	local lo,hi,ords,g0,g1,entry={},{},{},{},{},{}
-	local start,last=floor(X),ex
-	local near=start
-	if dst.n~=1 or (last-start)*sign<0 then return end
-	local i,j,o=last,ey,dst[1]
-	while true do
-		if not more() then wait() end
-		local cross=sign>0 and i or i+1
-		local high,low=floor(Y),floor(Y)
-		if (i-start)*sign>0 then
-			-- Use the march's determinant on the actual ray. At a grid
-			-- vertex both incident rows can contain its walking portal.
-			if dx*sign<=0 then return end
-			local at=(cross-X)*dy
-			high=j
-			while ((high-Y)*dx-at)*sign>0 do high=high-1 end
-			while ((high+1-Y)*dx-at)*sign<=0 do high=high+1 end
-			local vertex=(high-Y)*dx==at
-			low=dy~=0 and vertex and high-1 or high
-			entry[i]=vertex and high or Y+at/dx
-		end
-		local row={[j]=o}
-		local l,h=j,j
-		local function extend(dj)
-			local k=dj>0 and h or l
-			local next=step(i,k,row[k],0,dj)
-			if not next then return false end
-			row[k+dj]=next
-			if dj>0 then h=k+1 else l=k-1 end
-			return true
-		end
-		while high<l do if not extend(-1) then return end end
-		while low>h do if not extend(1) then return end end
-		-- A working set of one ADT chunk on either side of the walked spine.
-		-- This bounds preprocessing only: an origin outside asks for a new
-		-- surface solve. No edge outside the proved intervals is traversed.
-		local bottom,top=l-margin,h+margin
-		while l>bottom and extend(-1) do end
-		while h<top and extend(1) do end
-		lo[i],hi[i],ords[i]=l,h+1,row
-		if i~=last then
-			local ni=i+sign
-			local gl,gh=j,j
-			while gl>math.max(l,lo[ni]) and step(i,gl-1,row[gl-1],sign,0,ords[ni][gl-1]) do gl=gl-1 end
-			while gh+1<math.min(h+1,hi[ni]) and step(i,gh+1,row[gh+1],sign,0,ords[ni][gh+1]) do gh=gh+1 end
-			g0[i],g1[i]=gl,gh+1
-		end
-		near=i
-		if (start-i)*sign>=margin then break end
-		local before=dy>0 and low or high
-		o=row[before] and step(i,before,row[before],-sign,0)
-		j=before
-		if not o and low~=high then
-			j=low+high-before
-			o=row[j] and step(i,j,row[j],-sign,0)
-		end
-		if not o then
-			if (i-start)*sign>0 then return end
-			break
-		end
-		i=i-sign
-	end
-	local amin,amax={},{}
-	local l,h=-math.huge,math.huge
-	for k=last-sign,near,-sign do
-		local depth=(U-(sign>0 and k+1 or k))*sign
-		if depth>0 then
-			l,h=math.max(l,(g0[k]-V)/depth),math.min(h,(g1[k]-V)/depth)
-		elseif V<g0[k] or V>g1[k] then l,h=math.huge,-math.huge end
-		amin[k],amax[k]=l,h
-		if not more() then wait() end
-	end
-	local pinned=ctx.hold
-	local function point(x,y)
-		if swap then return y*SS,x*SS end
-		return x*SS,y*SS
-	end
-	return function(x,y,o)
-		if not pinned then return end
-		x,y=x/SS,y/SS
-		if swap then x,y=y,x end
-		local i=floor(x)
-		if not lo[i] or y<lo[i] or y>=hi[i] or o~=ords[i][floor(y)] then return end
-		local endD=(U-x)*sign
-		if truncated and (i==last or endD<=2) then return end
-		if i==last or y-V>=amin[i]*endD and y-V<=amax[i]*endD then
-			local tx,ty=point(U,V); return tx,ty,tx,ty
-		end
-		-- At forward distance d the spine's lateral displacement from us is
-		-- m*d+e. All rays through the preceding gates have slope in [l,h].
-		-- Intersect l*d <= m*d+e <= h*d with this column. The furthest hit
-		-- joins the walk. When a gate clips the hit, aim at its actual
-		-- corner: rounding the projected join can point through the wall.
-		local l,h=-math.huge,math.huge
-		local lc,hc,bx,by
-		if dx*sign<=0 then return end
-		local m=dy/(dx*sign)
-		local e=Y+(x-X)*sign*m-y
-		local from=math.max(0,(X-x)*sign)
-		local jx,jy
-		for k=i,last,sign do
-			local col=(sign>0 and k+1 or k)
-			local untilD=k==last and endD or (col-x)*sign
-			local a,b,pivot,edge=from,untilD
-			if m<l then
-				local cut=e/(l-m); if cut<=b then b,pivot,edge=cut,lc,g0 end
-			elseif m>l then a=math.max(a,e/(l-m))
-			elseif e<0 then b=-1 end
-			if m>h then
-				local cut=e/(h-m); if cut<=b then b,pivot,edge=cut,hc,g1 end
-			elseif m<h then a=math.max(a,e/(h-m))
-			elseif e>0 then b=-1 end
-			if a<=b and b>0 then
-				if b==untilD then
-					if k==last then jx,jy=point(U,V)
-					else jx,jy=point(col,entry[k+sign] or Y) end
-				else jx,jy=point(x+b*sign,y+e+m*b) end
-				bx,by=nil,nil
-				if pivot then bx,by=sign>0 and pivot+1 or pivot, edge[pivot] end
-			end
-			if k==last then break end
-			if untilD>0 then
-				local low,high=(g0[k]-y)/untilD,(g1[k]-y)/untilD
-				if low>l then l,lc=low,k end
-				if high<h then h,hc=high,k end
-				if l>h then break end
-			elseif y<g0[k] or y>g1[k] then break end
-			from=math.max(from,untilD)
-		end
-		if jx then
-			if bx then
-				local tx,ty=point(bx,by)
-				return tx,ty,jx,jy
-			end
-			return jx,jy,jx,jy
-		end
-	end
-end
-
-local CORRIDOR_SPAN,CHUNK_AHEAD,CHUNK_BACK,CHUNK_APRON=96,32,8,16
-local function marchPoint(c,d,hold,px,py,po,qx,qy,dx,dy,more,wait)
-	local R=ray(hold)
-	R.n,R.set[1],R.wn=1,po,0
-	send(R,c,d,px,py,floor(px),floor(py),qx,qy,floor(qx),floor(qy),false)
-	if dx and dy then R.dx,R.dy=dx,dy end
-	local s
-	repeat
-		s=march(R,more)
-		if s==nil then wait() end
-	until s~=nil
-	if s and R.n==1 then return R.set[1],R.ix,R.iy end
-end
-function T.LegCorridor(c,p,q,more,wait,near)
-	local pu,pv=p.u or p.x/SS,p.v or p.y/SS
-	local qu,qv=q.u or q.x/SS,q.v or q.y/SS
-	local span=math.max(abs(floor(qu)-floor(pu)),abs(floor(qv)-floor(pv)))
-	if span>CORRIDOR_SPAN and near and p.o then
-		local d=T.Maps[c]
-		if not d then return end
-		local dx,dy=qu-pu,qv-pv
-		local len2=dx*dx+dy*dy
-		if len2<=0 then return end
-		local t=((near.x/SS-pu)*dx+(near.y/SS-pv)*dy)/len2
-		if t<0 then t=0 elseif t>1 then t=1 end
-		local len=sqrt(len2)
-		local t0=math.max(0,t-CHUNK_BACK/len)
-		local t1=math.min(1,t+CHUNK_AHEAD/len)
-		local hold={}
-		local su,sv,so=pu,pv,p.o
-		if t0>0 then
-			su,sv=pu+dx*t0,pv+dy*t0
-			so=marchPoint(c,d,hold,pu,pv,p.o,su,sv,dx,dy,more,wait)
-			if not so then return end
-		end
-		local eu,ev,eo,eix,eiy=qu,qv,q.o,floor(qu),floor(qv)
-		if t1<1 then
-			eu,ev=pu+dx*t1,pv+dy*t1
-			eo,eix,eiy=marchPoint(c,d,hold,su,sv,so,eu,ev,dx,dy,more,wait)
-			if not eo then return end
-		end
-		return corridor({c=c,x=su*SS,y=sv*SS},{u=eu,v=ev,ix=eix,iy=eiy,dx=dx,dy=dy,n=1,eo},more,wait,CHUNK_APRON,t1<1)
-	end
-	return corridor({c=c,x=p.x,y=p.y},{u=qu,v=qv,ix=floor(qu),iy=floor(qv),n=1,q.o},more,wait)
-end
--- Preserve the marched direction as well as the receiving sample and
--- surfaces. A projected join alone can round to the wrong side of its corner.
-local function proof(dst,R)
-	if not dst then return end
-	dst.dx,dst.dy=R.dx,R.dy
-	dst.u,dst.v,dst.ix,dst.iy,dst.n=R.qx,R.qy,R.ix,R.iy,R.n
-	for i=1,R.n do dst[i]=R.set[i] end
-end
--- A chunk cut short of its destination stops answering two samples before its end.
--- Its end is kept beside it so the arrow can ask for the next chunk before then.
-T.CorridorEnd=setmetatable({},{__mode="k"})
-function T.Corridor(here,dst,more,wait)
-	if dst.n then
-		local X,Y=here.x/SS,here.y/SS
-		local span=math.max(abs(dst.ix-floor(X)),abs(dst.iy-floor(Y)))
-		if span>CORRIDOR_SPAN and here.o then
-			local d=T.Maps[here.c]
-			if not d then return end
-			local dx,dy=dst.dx or dst.u-X,dst.dy or dst.v-Y
-			local swap=abs(dst.u-X)<abs(dst.v-Y)
-			local a0,b0,dm=swap and Y or X,swap and dst.v or dst.u,swap and dy or dx
-			local sign=b0>=a0 and 1 or -1
-			if dm*sign>0 then
-				local endCol=floor(a0)+sign*CHUNK_AHEAD
-				local f=(endCol+0.5-a0)/dm
-				if f>0 and f<1 then
-					local eu,ev=X+dx*f,Y+dy*f
-					local eo,eix,eiy=marchPoint(here.c,d,{},X,Y,here.o,eu,ev,dx,dy,more,wait)
-					if eo then
-						local field=corridor(here,{u=eu,v=ev,ix=eix,iy=eiy,dx=dx,dy=dy,n=1,eo},more,wait,CHUNK_APRON,true)
-						if field then T.CorridorEnd[field]={eu*SS,ev*SS} end
-						return field
-					end
-				end
-			end
-		end
-		return corridor(here,dst,more,wait)
-	end
-end
--- Each resumable look holds its ray and resident tiles until the next origin.
-local S = { hold = {}, sent = false, c = false, ax = false, ay = false, az = false, ao = false, bx = false, by = false, bo = false }
-S.ray = ray(S.hold)
-function T.Sight(a, b, more)
-	local az, bo = a.z or false, b.o or false
-	if not (S.sent and S.c == a.c and S.ax == a.x and S.ay == a.y and S.az == az and S.ao == (a.o or false) and S.bx == b.x and S.by == b.y and S.bo == bo) then
-		S.ao=a.o or false
-		S.c, S.ax, S.ay, S.az, S.bx, S.by, S.bo, S.sent = a.c, a.x, a.y, az, b.x, b.y, bo, false
-		wipe(S.hold)
-	end
-	local R = S.ray
-	if not S.sent then
-		local d, n, X, Y, ix, iy = stands(a, R.set, S.hold)
-		if d == nil then return false end
-		if d == true or not n then return nil end
-		if n == 0 then return false, "nowhere" end
-		local u, v = b.u or b.x / SS, b.v or b.y / SS
-		R.n, R.w[1], R.wn = n, b.o, b.o and 1 or 0
-		send(R, a.c, d, X, Y, ix, iy, u, v, floor(u), floor(v), "swim")
-		S.sent = true
-	end
-	local s = march(R, more)
-	if s == nil then return nil end
-	S.sent = false
-	return s, s and R.swim * SS or nil
-end
-
-local F = { hold = {}, set = {}, lx = {}, ly = {}, lt = {}, la = {}, ln = {}, ls = {}, water = {},
-	phase = false, p = false, q = false, c = false, ax = false, ay = false, az = false, ao = false, d = false, n = 0, X = 0, Y = 0,
-	ix = 0, iy = 0, pu = 0, pv = 0, eu = 0, ev = 0, k = 0, last = 0, t = 0, vx = false, vy = false,
-	legP = false, legQ = false, legC = false, legD = false, legSwim = 0 }
--- the leg's sample k written down: where it is and the surfaces the leg walks there
-local function note(k, L)
-	F.lx[k], F.ly[k] = L.ix, L.iy
-	local at = k > 0 and F.la[k - 1] + F.ln[k - 1] or 0
-	F.la[k], F.ln[k] = at, L.n
-	for x = 1, L.n do F.ls[at + x] = L.set[x] end
-end
-F.ray, F.leg = ray(F.hold), ray(F.hold)
-function T.JoinProof(dst,sight) proof(dst,sight and S.ray or F.ray) end
-function T.Furthest(a, p, q, more)
-	local az = a.z or false
-	if not (F.phase and F.p == p and F.q == q and F.c == a.c and F.ax == a.x and F.ay == a.y and F.az == az and F.ao == (a.o or false)) then
-		F.ao=a.o or false
-		F.p, F.q, F.c, F.ax, F.ay, F.az, F.phase = p, q, a.c, a.x, a.y, az, "stand"
-		wipe(F.hold)
-	end
-	local L, R = F.leg, F.ray
-	while true do
-		local phase = F.phase
-		if phase == "stand" then
-			local d, n, X, Y, ix, iy = stands(a, F.set, F.hold)
-			if d == nil then
-				F.phase = false
-				return false
-			end
-			if d == true or not n then return nil end
-			if n == 0 then
-				F.phase = false
-				return false, "nowhere"
-			end
-			F.d, F.n, F.X, F.Y, F.ix, F.iy = d, n, X, Y, ix, iy
-			if F.legP == p and F.legQ == q and F.legC == a.c and F.legD == d then
-				F.k, F.t, F.vx, F.vy, F.phase = F.last, F.lt[F.last], false, false, "aim"
-			elseif q.o then
-				local qu, qv = q.u or q.x / SS, q.v or q.y / SS
-				for x = 1, n do R.set[x] = F.set[x] end
-				R.n, R.w[1], R.wn = n, q.o, 1
-				send(R, a.c, d, X, Y, ix, iy, qu, qv, floor(qu), floor(qv), "swim")
-				F.phase = "direct"
-			else
-				F.phase = "from"
-			end
-		elseif phase == "direct" then
-			local s = march(R, more)
-			if s == nil then return nil end
-			if s then
-				F.phase = false
-				return 1, nil, nil, R.swim * SS
-			end
-			F.phase = "from"
-		elseif phase == "from" then
-			-- the leg, from p on its surface (any of its sample's when it names none) to q on its own
-			local pu, pv, qu, qv = p.u or p.x / SS, p.v or p.y / SS, q.u or q.x / SS, q.v or q.y / SS
-			local ix, iy = floor(pu), floor(pv)
-			if p.o then
-				L.set[1], L.n = p.o, 1
-			else
-				local t = tileAt(a.c, F.d, floor(ix / 4), floor(iy / 4), F.hold)
-				if not t then return nil end
-				L.n = standing(t, cellOf(floor(ix / 4), floor(iy / 4)), (ix % 4) * 4 + iy % 4, nil, L.set)
-			end
-			L.w[1], L.wn = q.o, q.o and 1 or 0
-			send(L, a.c, F.d, pu, pv, ix, iy, qu, qv, floor(qu), floor(qv), "swim")
-			F.pu, F.pv, F.eu, F.ev, F.k, F.phase = pu, pv, qu - pu, qv - pv, 0, "leg"
-		elseif phase == "leg" then
-			-- walked a sample at a time: each sample's surfaces written down, and how far along the leg it is left
-			-- (lt). A leg these maps do not walk to its end (nor the search found so) is the part they do
-			local k = F.k
-			if k % EVERY == 0 and not more() then return nil end
-			F.water[k] = L.swim
-			note(k, L)
-			local s = march(L, more, 1)
-			if s == nil then return nil end
-			if s == "on" then
-				F.lt[k], F.k = L.prev, k + 1
-			else
-				if s then note(k, L) end
-				F.lt[k], F.last = L.tt, k
-				F.legP, F.legQ, F.legC, F.legD, F.legSwim = p, q, a.c, F.d, L.swim
-				F.t, F.vx, F.vy, F.phase = L.tt, false, false, "aim"
-			end
-		elseif phase == "aim" then
-			if not more() then return nil end
-			-- the line from a to the leg's point at t, in the leg's sample k, on the leg's surfaces there; turned
-			-- about the corner (vx, vy), the line is the one from a through that corner, by construction
-			local k, t = F.k, F.t
-			for x = 1, F.n do R.set[x] = F.set[x] end
-			R.n, R.wn = F.n, F.ln[k]
-			for x = 1, R.wn do R.w[x] = F.ls[F.la[k] + x] end
-			local hx, hy = F.pu + F.eu * t, F.pv + F.ev * t
-			send(R, a.c, F.d, F.X, F.Y, F.ix, F.iy, hx, hy, F.lx[k], F.ly[k], "swim")
-			if F.vx then R.dx, R.dy = F.vx - F.X, F.vy - F.Y end
-			F.phase = "look"
-		else
-			local s = march(R, more)
-			if s == nil then return nil end
-			if s then
-				F.phase = false
-				local k, t = F.k, F.t
-				local untilHere = F.water[k]
-				local start = k > 0 and F.lt[k - 1] or 0
-				local after = k == F.last and F.legSwim or F.water[k + 1]
-				if after and after > untilHere then
-					untilHere = untilHere + (t - start) * sqrt(F.eu * F.eu + F.ev * F.ev)
-				end
-				local water = (R.swim + math.max(0, F.legSwim - untilHere)) * SS
-				return t, F.vx and F.vx * SS or nil, F.vy and F.vy * SS or nil, water
-			end
-			-- turned back to the nearer end of the edge that stopped it: where the line from a through that end
-			-- meets the leg (a + s r = p + u e), the furthest such short of t
-			local best, vx, vy, behind
-			local t, eu, ev = F.t, F.eu, F.ev
-			for i = 1, R.ax and 2 or 0 do
-				local cx, cy = i == 1 and R.ax or R.bx, i == 1 and R.ay or R.by
-				local rx, ry = cx - F.X, cy - F.Y
-				local det = rx * ev - ry * eu
-				if det ~= 0 then
-					local wx, wy = F.pu - F.X, F.pv - F.Y
-					local along, u = (wx * ev - wy * eu) / det, (wx * ry - wy * rx) / det
-					if along > 0 and u > 0 and u < t and (not best or u > best) then best, vx, vy = u, cx, cy end
-					if along > 0 and u <= 0 then behind = true end
-				end
-			end
-			local k = F.k
-			if best then
-				-- (the leg's sample that point is in: the first left no sooner)
-				local lo, hi = 0, k
-				while lo < hi do
-					local mid = floor((lo + hi) / 2)
-					if F.lt[mid] < best then lo = mid + 1 else hi = mid end
-				end
-				k = lo
-				F.t, F.vx, F.vy, F.k = best, vx, vy, k
-			elseif t == 0 then
-				F.phase = false
-				return false
-			elseif behind or k == 0 then
-				-- the edge hides the leg back to its start, or the leg's first sample is all that is left: p itself
-				F.t, F.vx, F.vy, F.k = 0, false, false, 0
-			else
-				-- no end of an edge to turn about short of here (the line came to the leg's sample on none of the
-				-- leg's surfaces, or was stopped past the leg): back to where the leg comes into this sample
-				F.t, F.vx, F.vy, F.k = F.lt[k - 1], false, false, k - 1
-			end
-			F.phase = "aim"
-		end
-	end
+	end)
+	return function(more) return J.resume(more) end
 end

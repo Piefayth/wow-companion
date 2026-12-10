@@ -4,7 +4,7 @@ faceted bevel, in a bark rim. Drawn whole, the stone baked in, 160 x 36 units
 with the 128 x 28 body in its middle so the glow can reach past it; the game
 cuts it in three to stretch it to the word.
 
-    python tools/make_button_art.py   writes addon/WowCompanion/Art/Button-<State>-<VERSION>.tga
+    python tools/guard.py tools/art/make_button_art.py   writes addon/WowCompanion/Art/Button-<State>-<VERSION>.tga
 
 States:
   Rest    the dark stone, the rim's bark dimmed
@@ -31,7 +31,6 @@ import make_scrollbar_art as M  # noqa: E402
 import make_tab_art as tab  # noqa: E402
 from make_listitem_art import cast  # noqa: E402
 from make_scrollbar_art import Pen, U, WEIGHTS, LIGHT, ucanvas  # noqa: E402
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 VERSION = 1
 W, H = 160, 36

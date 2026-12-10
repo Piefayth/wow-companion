@@ -1495,7 +1495,8 @@ end
 -- of slots, a field: their own parts light);
 -- row:SetHold(hold, wait, landedAt) the hold on it and its answer (Style.Charge);
 -- row.entry what the callbacks are given. list.painted[i] is entry i's row while it is painted,
--- list:RowOf(key) the painted row of the entry with that key. onChoose(entry) is the row being chosen:
+-- list:RowOf(ident) the painted row of the entry with that identity (entry.ident, Style.Ident: the
+-- key, then "key#2"... the same key's next rows). onChoose(entry) is the row being chosen:
 -- as the cursor arrives or, with the mouse, at a click (as Blizzard's lists select; the pointer over a
 -- row only lights it faintly). A left click chooses, then onOpen(entry) (a door it opens, a field's own
 -- control: never a press); a right click chooses, then onMenu(entry); the second click of a double-click
@@ -2406,31 +2407,71 @@ local function applyRowDim(row)
 	end
 end
 
+-- A row's identity in its list (entry.ident): its key the first time the key comes, then key.."#2",
+-- key.."#3"... A key says what a row shows, and one thing stands in two places of a list (an item a
+-- creature drops and is skinned for: both rows lit, the player's screenshot of 2026-12-10), so the
+-- cursor, the lamp, a hold, a click and a level's kept cursor match the identity, never the key. The
+-- first is the key itself: a cursor asked by key (place.cursor, a link) lands on the thing's first
+-- row, and a row keeps its identity through a redraw while the rows above it do. An entry with no
+-- key has none (a fact, never a stop). Style.Ident(entries, i) -> entry i's identity, the entries
+-- above it given theirs first: a list's identities are worked out from its top as far as asked (a
+-- draw reads as far as it shows: a list laid, sought or picked in is identified that far), once for a
+-- list as given (each entry a table of its own): a list changed is a new table given.
+local identified = setmetatable({}, { __mode = "k" })
+function Style.Ident(entries, i)
+	local s = identified[entries]
+	if not (s and s.n == #entries) then
+		s = { n = #entries, upto = 0, count = {}, taken = {} }
+		identified[entries] = s
+	end
+	local count, taken = s.count, s.taken
+	for j = s.upto + 1, math.min(i, s.n) do
+		local e = entries[j]
+		local key = e.key
+		if key == nil then
+			e.ident = nil
+		else
+			local c = (count[key] or 0) + 1
+			local ident = c == 1 and key or (key .. "#" .. c)
+			while taken[ident] do
+				c = c + 1
+				ident = key .. "#" .. c
+			end
+			count[key], taken[ident], e.ident = c, true, ident
+		end
+		s.upto = j
+	end
+	local e = entries[i]
+	return e and e.ident
+end
+
 function Style.List(content, onChoose, onOpen, onMenu)
 	local list = { rows = {}, painted = {}, pool = {}, tops = {}, labelTops = {}, runs = {} }
 	-- One cursor (the Counter tab's critique, 2026-12-04: a cancel then a cross cancelled another
-	-- auction): what is chosen survives by position. list:Pick(entries, key, usable) -> the index of
-	-- the entry whose key is key while usable(i) holds (usable nil: every row), else the nearest
-	-- usable row to key's position (or the chosen one's last position when key left), nil when no
+	-- auction): what is chosen survives by position. list:Pick(entries, ident, usable) -> the index of
+	-- the entry whose identity is ident while usable(i) holds (usable nil: every row), else the nearest
+	-- usable row to its position (or the chosen one's last position when it left), nil when no
 	-- row is usable. The page is one stop for Blizzard's pointer (the tool page holds it there), so
 	-- the row lit is the only cursor and every press reads it.
-	-- list:Keep(entries, key, usable) -> the index of the entry whose key is key while usable(i) holds,
-	-- else nil: the mouse's selection, which is the thing clicked or nothing, never passed on.
-	-- list:Find(entries, key) -> the index of the entry whose key is key, sought outward from the
-	-- chosen one's last position (list.pickAt): a long list's draw reads as far as the key moved.
+	-- list:Keep(entries, ident, usable) -> the index of the entry whose identity is ident while
+	-- usable(i) holds, else nil: the mouse's selection, which is the thing clicked or nothing, never
+	-- passed on.
+	-- list:Find(entries, ident) -> the index of the entry whose identity is ident, sought outward from
+	-- the chosen one's last position (list.pickAt): a long list's draw reads as far as the row moved.
+	-- The index Pick and Keep give has its identity (Style.Ident) worked out.
 	-- list:Reset() forgets the position: a new place starts at its first usable row.
-	function list:Find(entries, key)
+	function list:Find(entries, ident)
 		local n = #entries
 		if n == 0 then return nil end
 		local from = math.min(n, self.pickAt or 1)
 		for d = 0, n do
 			local a, b = from + d, from - d
 			if a > n and b < 1 then return nil end
-			if a <= n and entries[a].key == key then return a end
-			if d > 0 and b >= 1 and entries[b].key == key then return b end
+			if a <= n and Style.Ident(entries, a) == ident then return a end
+			if d > 0 and b >= 1 and Style.Ident(entries, b) == ident then return b end
 		end
 	end
-	function list:Pick(entries, key, usable)
+	function list:Pick(entries, ident, usable)
 		local n = #entries
 		if n == 0 then return nil end
 		local function ok(i) return i >= 1 and i <= n and (not usable or usable(i)) end
@@ -2442,17 +2483,20 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				if ok(from - d) then return from - d end
 			end
 		end
-		local at = key ~= nil and self:Find(entries, key)
+		local at = ident ~= nil and self:Find(entries, ident)
 		if at then
 			at = ok(at) and at or nearest(at)
 		else
 			at = nearest(self.pickAt or 1)
 		end
-		if at then self.pickAt = at end
+		if at then
+			self.pickAt = at
+			Style.Ident(entries, at)
+		end
 		return at
 	end
-	function list:Keep(entries, key, usable)
-		local at = key ~= nil and self:Find(entries, key)
+	function list:Keep(entries, ident, usable)
+		local at = ident ~= nil and self:Find(entries, ident)
 		if not at or (usable and not usable(at)) then return nil end
 		self.pickAt = at
 		return at
@@ -2807,11 +2851,11 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		row:SetChosen(false)
 		row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 		local function forget(b)
-			b.downPage, b.downKey, b.downTerms, b.downButton = nil, nil, nil, nil
+			b.downPage, b.downIdent, b.downTerms, b.downButton = nil, nil, nil, nil
 		end
 		row:SetScript("OnMouseDown", function(b, button)
 			if list.clickContext and WC.Mouse() and b.entry and not b.inert then
-				b.downPage, b.downKey = list.clickContext(), b.entry.key
+				b.downPage, b.downIdent = list.clickContext(), b.entry.ident
 				b.downTerms, b.downButton = b.entry.mouseToken, button
 			else forget(b) end
 		end)
@@ -2826,7 +2870,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				return
 			end
 			if list.clickContext and WC.Mouse() then
-				local same = b.downPage == list.clickContext() and b.downKey == item.key
+				local same = b.downPage == list.clickContext() and b.downIdent == item.ident
 					and b.downTerms == item.mouseToken and b.downButton == button
 				forget(b)
 				if not same then return end
@@ -2964,6 +3008,8 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			if below and -y > below then break end
 			i = i + 1
 			local e = entries[i]
+			-- a row laid is identified (what is painted and clicked holds its identity)
+			Style.Ident(entries, i)
 			local label = e.label
 			if label or i == 1 then self.kinds = {} end
 			local icon = e.icon
@@ -3229,10 +3275,10 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		local s = self.tops[i]
 		return -s.y + s.h > (self.at or 0) and -s.y < (self.at or 0) + (self.h or 0)
 	end
-	-- the row painted for the entry whose key is key, if it is in view
-	function list:RowOf(key)
+	-- the row painted for the entry whose identity is ident, if it is in view
+	function list:RowOf(ident)
 		for _, row in pairs(self.painted) do
-			if row.entry and row.entry.key == key then return row end
+			if row.entry and row.entry.ident == ident then return row end
 		end
 	end
 	return list
@@ -3311,7 +3357,7 @@ function Style.Trail(parent, pick)
 				local drop = last and Style.HeadLine() or Style.HeadLine(Style.SIZE.caption)
 				b.text:ClearAllPoints()
 				b.text:SetPoint("LEFT", 0, drop)
-				b.crumb = not last and (c.at or c.place) and c or nil
+				b.crumb = not last and (c.at or c.place or c.back) and c or nil
 				Style.Inert(b, b.crumb == nil)
 				local w = math.max(8, b.text:GetStringWidth())
 				if last and x + w > maxRight then
@@ -3344,8 +3390,8 @@ local BUTTON_SLICES = { { 0, 28 }, { 28, 132 }, { 132, 160 } }
 function Style.Button(parent)
 	return Style.ButtonLook(WC.ChildFrame("Button", parent, false))
 end
--- Our button's look and manners on any button b (the window's foot's are secure ones, made before
--- the window): Style.Button's. b:SetLabel(text, also): as wide as its word, or as the wider of its
+-- Our button's look and manners on any button b (secure ones too, made before
+-- their window): Style.Button's. b:SetLabel(text, also): as wide as its word, or as the wider of its
 -- word and `also`, a word it changes to (Show heat, Hide heat: "a button can't change
 -- size when the text changes", the player, 2026-12-06).
 function Style.ButtonLook(b)

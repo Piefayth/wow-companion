@@ -5,7 +5,7 @@
 -- tested by tools/test_nav.py. The bottom is Home; cross pushes the place a row names, circle pops
 -- one; nothing else changes depth. The stack is the one truth the page draws from: the trail at the
 -- top is its run's names (below), the back prompt names the entry under the top, and each entry keeps its
--- own focus memory (its filter, the thing its cursor was on by identity, the row it was at, its
+-- own focus memory (its filter, the row its cursor was on by its identity, the row it was at, its
 -- scroll), so a pop puts the page back exactly as it was left.
 --
 -- N.New(home) -> nav, home a place { id, ... } (a place is the caller's table; id says which place
@@ -15,8 +15,8 @@
 -- holds a place twice, so it is never longer than the places visited), else a new entry starting at
 -- its top. nav:Pop() -> the new top (nil at Home: nothing popped). nav:PopTo(i) -> the new top.
 -- nav:Reset() back to Home alone, Home's memory kept.
--- An entry: { place, filter, cursor (the key of the thing the cursor is on), row (its row then),
--- scroll }: the page writes them as the player moves; the model only keeps them.
+-- An entry: { place, filter, cursor (the identity of the row the cursor is on, Style.Ident), row (its
+-- row then), scroll }: the page writes them as the player moves; the model only keeps them.
 -- Going in or across (player/research/compendium-breadcrumb-audit-2026-12-08.md, option B, the
 -- player's pick of 2026-12-08): the stack stays history (circle pops one), but the trail is the run,
 -- not the whole stack. nav:Push(place, how): how nil goes in (the trail grows); how = { across =
@@ -54,6 +54,7 @@ function Nav:Under() return self.stack[#self.stack - 1] end
 
 function Nav:PopTo(i)
 	i = math.max(1, math.min(i, #self.stack))
+	if self.boundary and i < self.boundary then self:Link(nil) end
 	for j = #self.stack, i + 1, -1 do self.stack[j] = nil end
 	return self.stack[i]
 end
@@ -69,11 +70,28 @@ end
 
 function Nav:Pop()
 	if #self.stack <= 1 then return nil end
-	self.stack[#self.stack] = nil
-	return self.stack[#self.stack]
+	return self:PopTo(#self.stack - 1)
 end
 
-function Nav:Reset() return self:PopTo(1) end
+function Nav:Link(from)
+	self.from, self.boundary = from, from and self:Depth()
+end
+
+function Nav:ReturnTo()
+	if self:Depth() == self.boundary then return self.from end
+end
+
+function Nav:BackName(nameOf)
+	local from = self:ReturnTo()
+	if from then return from.trail and from.trail[#from.trail] or from.tab end
+	local under = self:Under()
+	return under and nameOf(under.place)
+end
+
+function Nav:Reset()
+	self:Link(nil)
+	return self:PopTo(1)
+end
 
 function N.Run(nav)
 	for i = #nav.stack, 2, -1 do
@@ -85,6 +103,12 @@ end
 
 function N.Crumbs(nav, nameOf)
 	local stack, run, out = nav.stack, N.Run(nav), {}
+	if nav.boundary and nav.boundary >= run then
+		run = nav.boundary
+		for _, text in ipairs(nav.from.trail or { nav.from.tab }) do
+			out[#out + 1] = { text = text, back = true }
+		end
+	end
 	local how = stack[run].how
 	for _, p in ipairs(how and how.path or {}) do
 		if type(p) == "string" then

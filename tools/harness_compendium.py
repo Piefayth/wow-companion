@@ -666,7 +666,8 @@ def setup(seed, plant=False, claims=False, chunks=None, packs=False, closed=0):
     lua.execute("WC.Problem = WC.Problem or function(text) error(text, 0) end")
     lua.execute(open(os.path.join(CORE, "ItemNames.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read())
-    lua.execute(open(os.path.join(CORE, "LiveValue.lua"), encoding="utf-8").read())
+    # the check every drawn list is held to (ROWS_ONE: each row its own identity)
+    luagame.rows(lua)
     # money as plain copper, the tests' words for it (as harness_counter's); Style's own kept as STYLE_MONEY
     lua.execute('STYLE_MONEY = WC.Style.Money WC.Style.Money = function(c) return math.floor(c + 0.5) .. "c" end')
     lua.execute(open(os.path.join(CORE, "Nav.lua"), encoding="utf-8").read())

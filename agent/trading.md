@@ -4,7 +4,7 @@ Read before any trading request: buying to resell, posting what was bought,
 repricing, scoring what trading made. `agent/money.md`'s gate applies to every number here.
 **What happened lives in the trade record, never the notes:** every buy, post, cancel,
 sale and collected invoice (`WC.Trade.Text`). **Your journal** (`player/journal-<conversation>.json`, only through
-`python -I tools/journal.py`) is your own research into this market: what you believe,
+`python -I tools/guard.py tools/journal.py`) is your own research into this market: what you believe,
 each belief as the explanations you hold with their probabilities and the evidence for
 them; the questions you are working on; and your predictions, each a line the scans or the
 record settle, which only the tool scores (Brier, by probability band). Nobody else writes
@@ -28,7 +28,7 @@ rows' `each`, the record's fields, a scan's `buyout`), and a file's column of co
 `_copper`. `WC.Trade.Coins(copper)` says copper in coins in a `lua` step, `game.money(copper)`
 in Python (tools/game.py).
 
-- **Your journal:** `python -I tools/journal.py show`, and its commands (its docstring):
+- **Your journal:** `python -I tools/guard.py tools/journal.py show`, and its commands (its docstring):
   `belief`, `retire`, `question`, `close`, `defer`, `predict`, `brief`. `resolve` scores
   what is due (the wake runs it).
 
@@ -39,10 +39,10 @@ in Python (tools/game.py).
   sold out or cancelled in Blizzard's window; collected), and while it is the one logged in its gold and
   listings (auction ID, units, price each, time left, sold or active). Without the
   name it reads whoever is logged in, which may not be the one that trades. The bags: `WowCompanion_ExportText("bag contents")`.
-- **One item's history:** `python -I tools/market.py history <id> ...`: its floor and
+- **One item's history:** `python -I tools/guard.py tools/market.py history <id> ...`: its floor and
   units listed at each of the last 30 scans, the book now, and the buyers between
   close scan pairs. Read it before calling a price high, low or a pattern.
-- **The whole house:** `python -I tools/market.py board [house]` writes every item in the
+- **The whole house:** `python -I tools/guard.py tools/market.py board [house]` writes every item in the
   newest scan, one row each (a weapon or armour one row per version, its bonus IDs, once
   scans record them), to a file (it prints the path and the columns; money in copper, those
   columns ending `_copper`): its floor now and over 48 h and 7 days, units listed, buyers a
@@ -50,7 +50,7 @@ in Python (tools/game.py).
   buyers listed, the second price level, and from Blizzard's data (below) the last 24 h's
   units a day by side, `filled_day`, `cheap_day`, `dear_day`, `alone_day`, and the mean and
   median price of filled and cheap (`bc_mean_copper`, `bc_median_copper`). Read it with your own code.
-- **What left, hour by hour:** `python -I tools/auctions.py gone <id|name> ...
+- **What left, hour by hour:** `python -I tools/guard.py tools/auctions.py gone <id|name> ...
   [--house Horde|Alliance|Neutral] [--hours N]` (the house defaults to the faction played: tools/game.py), from Blizzard's own auction data, fetched
   by the companion every few minutes without the game (since 2026-12-01; Blizzard's terms
   keep it 30 days). Each auction has its own ID there: one gone while its time-left band
@@ -64,7 +64,7 @@ in Python (tools/game.py).
   auctions, on all three houses. The scans' buyers above are guessed
   from listings without IDs; these are not. The raw store and its rules:
   `tools/auctions.py`'s docstring.
-- **Dips under the median:** `python -I tools/market.py dips [house]`, from the
+- **Dips under the median:** `python -I tools/guard.py tools/market.py dips [house]`, from the
   archived scans: every item passing the dip rule (its floor well under its 48 h
   median, with enough units a day leaving at the floor; the numbers are in
   `market.py`), with everything listed under its line (units, cost, and in days of
@@ -88,7 +88,7 @@ in Python (tools/game.py).
     throttle ready) and sends nothing when one fails, saying which. The notice says the
     deposit and the price against the cheapest other listing in a look under 3 minutes
     old ("1s24c each, above the cheapest at 69c (x40)"); with none fresh, its first press
-    looks and the second posts (offer it `times` 2, or look first yourself so one press
+    looks and the second posts (so press it twice, or look first yourself so one press
     posts). A post is sent once and stays outstanding until the house answers or closes:
     presses meanwhile send nothing. A warning from the house (the coming maintenance)
     waits for the same press again.
@@ -135,7 +135,7 @@ Blizzard's hourly snapshot reaches the conversation `scan_watch` names (settings
 a planning session (thinking time, then a turn) when 6 hours have passed since the last,
 else only the peek (`player/tools/scanpeek.py`, when the player has one), which wakes the
 conversation with a plain note naming why (a buy worth a trip, a lot gone or lapsing, a
-time planned in its wake_at file) or not at all. On a planning visit, `python -I
+time planned in its wake_at file) or not at all. On a planning visit, `python -I tools/guard.py
 tools/market.py visit` gives your predictions now due, scored, and your journal with the
 brief the thinking left. Scans
 come only when the player is at the house (a Replicate scan, then the Reload). A visit is

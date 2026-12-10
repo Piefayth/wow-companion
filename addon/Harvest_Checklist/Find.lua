@@ -1,4 +1,4 @@
--- The Compendium's search (no game calls; property-tested: python -I tools/test_book.py): an
+-- The Compendium's search (no game calls; property-tested: python -I tools/guard.py tools/test_book.py): an
 -- inverted index of the words of every entry's fields, kept as entries change, and the exact rules
 -- a query is matched and ranked by (docs/proposals/compendium.md, section 3; the player,
 -- 2026-12-04: "a user would want full fancy text search", and on typos: "exact").

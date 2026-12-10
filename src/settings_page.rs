@@ -8,7 +8,7 @@
 //! Conversation names and permissions are saved directly. The page receives their
 //! new status immediately, and each request reads its conversation's settings.
 
-use std::{path::Path, time::Instant};
+use std::path::Path;
 
 use wow_companion_settings::Settings;
 
@@ -127,10 +127,10 @@ fn now() -> Running {
     }
 }
 
-/// `{ kind = "status", mic = ..., settings = {...}, binding = "<key>" }`: false
+/// `{ kind = "status", mic = ..., settings = {...}, binding = "<capture>" }`: false
 /// while the speech engine's mic is gone, the settings this companion runs with (each key's buttons
 /// as WoW names joined with `+`, and the names the player gave conversations) with the mics Windows lists (`mics`), and the
-/// key being set while the page waits for its press. Sent again when the mics
+/// capture ID while the page waits for its press. Sent again when the mics
 /// listed change (heartbeat.rs).
 pub(crate) fn status(mic: bool, mics: &[String], engine_label: fn(&str) -> Option<&'static str>) -> Msg {
     let running = now();
@@ -157,8 +157,8 @@ pub(crate) fn status(mic: bool, mics: &[String], engine_label: fn(&str) -> Optio
         }
     }
     let mut msg = Msg::new("status").flag("mic", mic).msg("settings", settings);
-    if let Some(binding) = voice::BINDING.lock().unwrap().as_ref() {
-        msg = msg.text("binding", &binding.key);
+    if let Some(binding) = voice::active_capture() {
+        msg = msg.text("binding", &binding);
     }
     msg
 }
@@ -174,43 +174,28 @@ fn refuse(field: &'static str, key: &str, why: &str, engine_label: fn(&str) -> O
     current(engine_label).msg(field, Msg::table().text("key", key).text("error", why))
 }
 
-/// `bind <key> start|cancel|<NAME>+...`: a key set by pressing its buttons (a
+/// `bind <key> <capture> start|cancel|<NAME>+...`: a key set by pressing its buttons (a
 /// pad's, the keyboard's or the mouse's) on the page, every button that went
 /// down named as WoW names it. Returns the `status` to send the page, if any.
-pub(crate) fn bind(key: &str, what: &str, engine_label: fn(&str) -> Option<&'static str>) -> Option<Msg> {
+pub(crate) fn bind(key: &str, id: &str, what: &str, engine_label: fn(&str) -> Option<&'static str>) -> Option<Msg> {
+    let refused = |why: &str| current(engine_label).msg("bind", Msg::table().text("key", key).text("capture", id).text("error", why));
     let Some(key) = pad::KEYS.iter().find(|each| **each == key).copied() else {
-        return Some(refuse("bind", key, "The companion has no such button.", engine_label));
+        return Some(refused("The companion has no such button."));
     };
     match what {
         "start" => {
-            *voice::BINDING.lock().unwrap() = Some(voice::Binding { key: key.to_string(), since: Instant::now(), pressed: Vec::new() });
+            voice::start_capture(key, id);
             println!("  settings page: waiting for the {key} press");
             Some(current(engine_label))
         }
         "cancel" => {
-            let mut binding = voice::BINDING.lock().unwrap();
-            if binding.as_ref().is_some_and(|each| each.key == key) {
-                *binding = None;
-            }
+            voice::finish_capture(key, id);
             None
         }
         names => {
-            let pressed = {
-                let mut binding = voice::BINDING.lock().unwrap();
-                match binding.take() {
-                    Some(each) if each.key == key => each.pressed,
-                    other => {
-                        *binding = other;
-                        return Some(refuse("bind", key, "The companion was not waiting for that press. Try again.", engine_label));
-                    }
-                }
+            let Some(presses) = voice::finish_capture(key, id) else {
+                return Some(refused("The companion was not waiting for that press. Try again."));
             };
-            let mut presses: Vec<pad::Button> = Vec::new();
-            for press in pressed {
-                if !presses.contains(&press) {
-                    presses.push(press);
-                }
-            }
             let names: Vec<String> = names.split('+').map(str::to_string).collect();
             let result = if presses.is_empty() {
                 Err("No press of a button reached the companion. Press it again.".to_string())
@@ -221,7 +206,7 @@ pub(crate) fn bind(key: &str, what: &str, engine_label: fn(&str) -> Option<&'sta
             };
             Some(match result {
                 Ok(()) => current(engine_label),
-                Err(why) => refuse("bind", key, &why, engine_label),
+                Err(why) => refused(&why),
             })
         }
     }
@@ -268,6 +253,16 @@ fn bound(key: &'static str, bound: pad::Bound) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_late_binding_response_returns_a_refusal() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            tx.send(bind("talk", "expired", "PAD1", |_| None).unwrap().lua()).unwrap();
+        });
+        let answer = rx.recv_timeout(std::time::Duration::from_secs(3)).expect("late response stalled");
+        assert!(answer.contains("not waiting"), "{answer}");
+    }
+
     fn keys(specs: &[(&'static str, &str)]) -> Vec<(&'static str, pad::Bound)> {
         specs.iter().map(|(key, spec)| (*key, pad::Bound::parse(spec).unwrap())).collect()
     }
@@ -300,7 +295,7 @@ mod tests {
         assert_eq!(named(&file, "l2"), "Three");
         assert_eq!(named(&file, "quick"), "Six");
         rename(&mut file, "name_l2", "  Trading \"| \"house\"\n").unwrap();
-        assert_eq!(named(&Settings::parse(&file.render()), "l2"), "Trading house");
+        assert_eq!(named(&Settings::parse(&file.render()).unwrap(), "l2"), "Trading house");
         rename(&mut file, "name_r1", "A name far too long for a tab").unwrap();
         assert_eq!(named(&file, "r1"), "A name far too l");
         assert!(rename(&mut file, "name_main", "trading HOUSE").is_err(), "another's name");
@@ -320,7 +315,7 @@ mod tests {
             let key = format!("dev_load_{}", voice::Slot::named(slot.key()));
             assert!(!dev_load(&file, slot.key()));
             set_conversation(&mut file, &key, "on").unwrap();
-            let saved = Settings::parse(&file.render());
+            let saved = Settings::parse(&file.render()).unwrap();
             for other in voice::Slot::CONVERSATIONS {
                 assert_eq!(dev_load(&saved, other.key()), slot == other);
             }
@@ -361,15 +356,13 @@ fn set_conversation(file: &mut Settings, key: &str, value: &str) -> Result<(), S
 pub(crate) fn set(key: &str, value: &str, engine_label: fn(&str) -> Option<&'static str>) -> Option<Msg> {
     let value = value.trim();
     if key.starts_with("name_") || key.starts_with("dev_load_") {
-        let mut file = Settings::load();
-        let saved = set_conversation(&mut file, key, value)
-            .and_then(|()| file.save().map_err(|err| format!("The settings file could not be written: {err}")));
+        let saved = Settings::update(|file| set_conversation(file, key, value).map_err(std::io::Error::other));
         return Some(match saved {
             Ok(_) => {
                 println!("  settings page: {key} = {value:?}");
                 current(engine_label)
             }
-            Err(why) => refuse("set", key, &why, engine_label),
+            Err(why) => refuse("set", key, &why.to_string(), engine_label),
         });
     }
     let running = now();
@@ -394,11 +387,8 @@ pub(crate) fn set(key: &str, value: &str, engine_label: fn(&str) -> Option<&'sta
 /// Write `key = value` and hand it to the voice loop, unless it already runs
 /// with it. The loop's taking it sends `status` again (heartbeat.rs).
 fn apply(key: &str, value: &str, running: Option<&str>) -> Result<(), String> {
-    let mut file = Settings::load();
-    if file.get(key) != Some(value) {
-        file.set(key, value);
-        file.save().map_err(|err| format!("The settings file could not be written: {err}"))?;
-    }
+    Settings::update(|file| { file.set(key, value); Ok(()) })
+        .map_err(|err| format!("The settings file could not be written: {err}"))?;
     if running == Some(value) {
         return Ok(());
     }

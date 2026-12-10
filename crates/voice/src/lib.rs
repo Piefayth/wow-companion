@@ -115,17 +115,35 @@ fn vocabulary() -> std::sync::Arc<Vec<String>> {
     VOCABULARY.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone().unwrap_or_default()
 }
 
-/// A key being set on the game's settings page (`bind <key> start`,
-/// src/requests.rs): every button or key that goes down meanwhile is collected, and
-/// the talk button does not talk. It ends with the game's press, a cancel, or
-/// after `BIND_WAIT`.
-pub struct Binding {
-    pub key: String,
-    pub since: Instant,
-    pub pressed: Vec<pad::Button>,
+/// The game names each capture. A poll or command can only complete that attempt.
+struct Binding {
+    id: String,
+    key: &'static str,
+    since: Instant,
+    pressed: Vec<pad::Button>,
 }
-pub static BINDING: Mutex<Option<Binding>> = Mutex::new(None);
-pub const BIND_WAIT: Duration = Duration::from_secs(30);
+static BINDING: Mutex<Option<Binding>> = Mutex::new(None);
+const BIND_WAIT: Duration = Duration::from_secs(30);
+
+fn capture() -> std::sync::MutexGuard<'static, Option<Binding>> {
+    let mut binding = BINDING.lock().unwrap();
+    if binding.as_ref().is_some_and(|b| b.since.elapsed() >= BIND_WAIT) {
+        *binding = None;
+    }
+    binding
+}
+
+pub fn start_capture(key: &'static str, id: &str) {
+    *capture() = Some(Binding { key, id: id.into(), since: Instant::now(), pressed: Vec::new() });
+}
+
+pub fn active_capture() -> Option<String> {
+    capture().as_ref().map(|b| b.id.clone())
+}
+
+pub fn finish_capture(key: &str, id: &str) -> Option<Vec<pad::Button>> {
+    capture().take_if(|b| b.key == key && b.id == id).map(|b| b.pressed)
+}
 
 /// Settings changed on the game's settings page (`pad::KEYS`, `feedback`,
 /// `mic`, `speech`), for the loop to take between presses; no restart, so a
@@ -688,26 +706,24 @@ pub fn listen(
             }
             continue;
         }
-        let binding = {
-            let mut setting = BINDING.lock().unwrap();
-            if setting.as_ref().is_some_and(|each| each.since.elapsed() > BIND_WAIT) {
-                *setting = None;
-            }
-            setting.is_some()
-        };
+        let binding = active_capture();
         // what is down: the pad's buttons, and the keys the companion's keys
         // hold, or every key while one is being set
         let mut down: Vec<pad::Button> = controller.iter().flat_map(Pad::down).map(pad::Button::Pad).collect();
-        if binding {
+        if binding.is_some() {
             down.extend(pad::keyboard::down().into_iter().map(pad::Button::Key));
         } else {
             down.extend(keys.keyboard().into_iter().filter(|vk| pad::keyboard::held(*vk)).map(pad::Button::Key));
         }
         let pressed: Vec<pad::Button> = down.iter().filter(|button| !was_down.contains(button)).copied().collect();
         was_down.clone_from(&down);
-        if binding {
-            if let Some(each) = BINDING.lock().unwrap().as_mut() {
-                each.pressed.extend(&pressed);
+        if let Some(id) = &binding {
+            if let Some(each) = capture().as_mut().filter(|b| b.id == *id) {
+                for button in &pressed {
+                    if !each.pressed.contains(button) {
+                        each.pressed.push(*button);
+                    }
+                }
             }
         }
         let held = |button: &pad::Button| down.contains(button);
@@ -728,7 +744,7 @@ pub fn listen(
             rumble(&[(0, PULSE, PULSE), (60, 0, 0), (120, PULSE, PULSE), (180, 0, 0), (240, PULSE, PULSE), (300, 0, 0)]);
         }
         // only an engine hears: with speech off the hold is nothing of ours
-        let talking = engine.is_some() && keys.talk.as_ref().is_some_and(|talk| talk.presses.iter().all(held)) && !binding;
+        let talking = engine.is_some() && keys.talk.as_ref().is_some_and(|talk| talk.presses.iter().all(held)) && binding.is_none();
         // the pick at the press, and the one a button pressed since the last
         // read makes during the hold
         let picked = keys.pick(held, None);

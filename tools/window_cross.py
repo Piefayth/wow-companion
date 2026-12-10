@@ -10,9 +10,12 @@ holds: a row whose press is protected (secure, a macro, a hold) binds cross to i
 button, and whatever the legend promises for cross, cross does: the row's press runs (its fn, or
 its macro is the one set), or its door goes in. A door or a form it opens is walked too, then left
 by circle. A walk on a page whose focus a stand-in fakes proves nothing: the page sits in the
-window's well, the window has the controller's focus (luagame.focus_lua).
+window's well, the window has the controller's focus (luagame.focus_lua). Every list drawn on the
+way holds each row its own identity and one row lit (luagame.rows).
 """
 import os
+
+import luagame
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 KEYS = os.path.join(ROOT, "addon", "WowCompanion_Agent", "WindowKeys.lua")
@@ -70,10 +73,19 @@ function CROSS_WALK(tool, page, name, misses, settle)
 		end
 	end
 	local draw = tool.Draw
+	local said = {}
 	function tool:Draw(...)
 		draw(self, ...)
 		hear(self.items)
 		hear(self.fields)
+		-- every list drawn: its rows each their own identity, one of them lit (luagame.rows)
+		local where = name .. " > " .. tostring(self:Top().title)
+		for _, bad in ipairs({ ROWS_LIST(self.list, where) or false, self.hasForm and ROWS_LIST(self.formList, where .. "'s form") or false }) do
+			if bad and not said[bad] then
+				said[bad] = true
+				misses[#misses + 1] = bad
+			end
+		end
 	end
 	local seen = {}
 	local function shape(it)
@@ -125,9 +137,9 @@ function CROSS_WALK(tool, page, name, misses, settle)
 			local it = tool:InputRow()
 			if not it then break end
 			-- the list's end: down no longer moves (a row of slots takes down to walk its own first)
-			same = it.key == last and same + 1 or 0
+			same = it.ident == last and same + 1 or 0
 			if same > 16 then break end
-			last = it.key
+			last = it.ident
 			local sig = shape(it)
 			if not done[sig] then
 				done[sig] = true
@@ -167,7 +179,7 @@ function CROSS_WALK(tool, page, name, misses, settle)
 					end
 					-- back on this row (a press may have moved the cursor) to walk on from it
 					if tool:Top() == top and not tool.formFocus == not form then
-						if form then tool.formKey = it.key else tool.chosen = it.key end
+						if form then tool.formChosen = it.ident else tool.chosen = it.ident end
 						tool:Draw()
 					end
 				end
@@ -189,5 +201,6 @@ end
 def load(lua):
     """WindowKeys and the walk into a tool page's test (the window, WINDOW, showing PAGE)."""
     lua.execute(STANDIN)
+    luagame.rows(lua)
     lua.execute(open(KEYS, encoding="utf-8").read())
     lua.execute(WALK)

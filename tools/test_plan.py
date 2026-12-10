@@ -1,4 +1,4 @@
-"""The planner, addon/WowCompanion_Travel/Plan.lua, under Lua 5.1 (python -I tools/test_plan.py; needs lupa).
+"""The planner, addon/WowCompanion_Travel/Plan.lua, under Lua 5.1 (python -I tools/guard.py tools/test_plan.py; needs lupa).
 
 Walking here is the test's own (a job: WALK yd/s on a straight line, on one continent, or in 2 that times a
 detour of its own, never shorter): the planner is held to the graph it is given, never to how long walking

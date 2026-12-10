@@ -1,5 +1,5 @@
 """The arrow's way on the minimap and the world map (addon/WowCompanion_Pins/Route.lua) on a stand-in of the game
-(python -I tools/test_route.py; needs lupa).
+(python -I tools/guard.py tools/test_route.py; needs lupa).
 
   1. the minimap: each segment of the way where it lies from the player (east the west yards' difference turned,
      north up, scaled by the minimap's width over its view radius), the first from the player, cut at the

@@ -23,7 +23,7 @@ pub fn path() -> Option<PathBuf> {
 
 /// The client as the file has it, or none yet.
 pub fn load() -> Settings {
-    path().and_then(|path| fs::read_to_string(path).ok()).map(|text| Settings::parse(&text)).unwrap_or_default()
+    path().and_then(|path| fs::read_to_string(path).ok()).and_then(|text| Settings::parse(&text).ok()).unwrap_or_default()
 }
 
 /// Whether the file holds a whole client, every key set: the auction data is fetched.
@@ -73,7 +73,7 @@ mod tests {
         assert!(text.ends_with(
             "client_id = \"made-up-id\"\nclient_secret = \"made-up-secret\"\nregion = \"us\"\nruleset = \"2\"\n"
         ));
-        assert_eq!(Settings::parse(&text), Settings::parse(&render(&Settings::parse(&text))));
+        assert_eq!(Settings::parse(&text).unwrap(), Settings::parse(&render(&Settings::parse(&text).unwrap())).unwrap());
     }
 
     #[test]

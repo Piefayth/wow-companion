@@ -12,7 +12,7 @@
 --     Inside panel (WC.Nav): window header band shows Style.Trail (Main > Panel > ...); Style.Lamp
 --       lights the one cursor row; Up/Down walks Style.List (or scrolls); Left/Right steps views
 --       (Style.Chips) at any stack depth; Cross follows links/doors or runs local acts (protected
---       macros via WCPanelPress, holds for cost=true, waiting chat offers via WC.Offer.BUTTON);
+--       macros via WCPanelPress, holds for cost=true, the Reload UI action a reload asks for);
 --       Circle pops one level (legend names destination, "Chat" at panel root); Square is Guide me;
 --       Triangle is More (row verbs + Open in <Tab> + Earlier panels + Close panel).
 --   Mouse:
@@ -30,6 +30,9 @@ local P = WC.Panel
 local K = WC.Kept("Agent/Panel")
 K.historyLimit = 10
 K.entered = K.entered or false
+-- slot -> true: a reload asked for this session (a look's, a `reload` step's, Link's running low),
+-- the Reload UI action on top of that conversation's panel until the reload itself clears it
+K.reload = K.reload or {}
 
 local RIM, RULE_FOOT, ASK_H = 6, 37, 28
 local CHART_LEAST = 110
@@ -57,10 +60,12 @@ local function slotState(slot)
 	return st
 end
 
+-- the open panel's record; with none open, a reload asked for is a panel of its own
+local RELOAD_ONLY = { spec = { title = "Reload" } }
 local function activeRecord(slot)
 	local st = slotState(slot)
-	if not st.open or not st.active then return nil end
-	return st.history[st.active]
+	if st.open and st.active then return st.history[st.active] end
+	if K.reload[slot or currentSlot()] then return RELOAD_ONLY end
 end
 
 local function copyData(v)
@@ -80,7 +85,7 @@ local function cantOf(it)
 	if not it then return nil end
 	if it.wait then return nil end
 	if it.cant then return it.cant end
-	if it.press and (it.press.macro or it.press.offerButton) and InCombatLockdown() then return "Fight" end
+	if it.press and it.press.macro and InCombatLockdown() then return "Fight" end
 	return nil
 end
 
@@ -133,11 +138,11 @@ local function ensureMouseSurface(marker, viewport)
 		if marker.entry then
 			S.RowPressed(b)
 			b:HookScript("OnEnter", function()
-				K.hoverKey = marker.entry and marker.entry.key
+				K.hovered = marker.entry and marker.entry.ident
 				draw()
 			end)
 			b:HookScript("OnLeave", function()
-				if K.hoverKey == (marker.entry and marker.entry.key) then K.hoverKey = nil; draw() end
+				if K.hovered == (marker.entry and marker.entry.ident) then K.hovered = nil; draw() end
 			end)
 			b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 			b:EnableMouseWheel(true)
@@ -268,9 +273,9 @@ local function wirePressButton()
 			cancelHold()
 			if not (press and press.macro) then return end
 			if press.hold then
-				K.hold = { key = it.key, words = press.words, macro = press.macro, at = GetTime(), need = press.hold }
+				K.hold = { ident = it.ident, words = press.words, macro = press.macro, at = GetTime(), need = press.hold }
 				if K.list then
-					local row = K.list:RowOf(it.key)
+					local row = K.list:RowOf(it.ident)
 					if row then
 						row.charge = row.charge or S.Charge(row)
 						row.charge:Set(K.hold)
@@ -279,7 +284,7 @@ local function wirePressButton()
 				end
 				WC.Send("LEGEND_HOLD", press.hold)
 			else
-				K.armed = { key = it.key, macro = press.macro }
+				K.armed = { ident = it.ident, macro = press.macro }
 			end
 			return
 		end
@@ -287,13 +292,13 @@ local function wirePressButton()
 		if K.hold then
 			local h = K.hold
 			cancelHold()
-			if press and press.macro == h.macro and it.key == h.key and S.Held(h, GetTime()) then
+			if press and press.macro == h.macro and it.ident == h.ident and S.Held(h, GetTime()) then
 				self:SetAttribute("macrotext", h.macro)
 			end
 		elseif K.armed then
 			local a = K.armed
 			K.armed = nil
-			if press and press.macro == a.macro and it.key == a.key then
+			if press and press.macro == a.macro and it.ident == a.ident then
 				self:SetAttribute("macrotext", a.macro)
 			end
 		end
@@ -303,13 +308,6 @@ local function wirePressButton()
 		if not InCombatLockdown() then self:SetAttribute("macrotext", nil) end
 		C_Timer.After(0.1, draw)
 	end)
-end
-
--- Helper to find the Chat tab's header band and convWell even on an already-built window under dev-load.
-local function headerFrames(frame)
-	local convWell = frame.convWell or (frame.convTitle and frame.convTitle:GetParent())
-	local band = frame.headerBand or (convWell and convWell:GetParent())
-	return band, convWell
 end
 
 local function findAskAndFoot(frame)
@@ -359,7 +357,7 @@ local function ensureUI(frame)
 	ui.covers:SetFrameLevel(spineHost:GetFrameLevel() + 2)
 
 	-- Controller header band trail (placed in window's real header band while entered).
-	local band = headerFrames(frame)
+	local band = frame.headerBand
 	if band then
 		local head = WC.ChildFrame("Frame", band, true)
 		head:SetAllPoints()
@@ -483,7 +481,7 @@ end
 local function ensureNav()
 	local rec = activeRecord()
 	if not rec then K.nav = nil; return nil end
-	local rootId = "root:" .. tostring(slotState().active)
+	local rootId = rec == RELOAD_ONLY and "root:reload" or "root:" .. tostring(slotState().active)
 	if not K.nav or K.nav:Entry(1).place.id ~= rootId then
 		local title = (rec.spec and (rec.spec.title or rec.spec.to)) or "Panel"
 		K.nav = WC.Nav.New({ id = rootId, title = title, spec = rec.spec })
@@ -521,7 +519,7 @@ local function buildCurrent()
 		end
 	else
 		built = PB.Build(place.spec, top.filter, {
-			includeOffer = isRoot,
+			reload = isRoot and K.reload[currentSlot()],
 			openInTab = openInTab,
 		})
 	end
@@ -534,24 +532,26 @@ local function buildCurrent()
 end
 
 function P.Chosen()
-	if not (K.built and K.chosenKey) then return nil end
-	for _, it in ipairs(K.built.items or {}) do
-		if it.key == K.chosenKey then return it end
-	end
-	return nil
+	if not (K.built and K.chosen and K.list) then return nil end
+	local items = K.built.items or {}
+	local i = K.list:Find(items, K.chosen)
+	return i and items[i] or nil
 end
 
-local function activeLitKey()
+local function activeLit()
 	if WC.Mouse() then
-		return K.hoverKey or K.chosenKey
+		return K.hovered or K.chosen
 	end
-	return K.entered and K.chosenKey or nil
+	return K.entered and K.chosen or nil
 end
 
--- Sync map pin/stop highlight with the currently lit list row!
+-- Sync map pin/stop highlight with the currently lit list row: a mark stands for a thing, the lit
+-- row's key (a mark picked lights the thing's first row: its identity is its key)
 local function syncMapSelection(built)
 	if not (built and built.map) then return end
-	local key = activeLitKey()
+	local lit, items = activeLit(), built.items or {}
+	local at = lit ~= nil and K.list and K.list:Find(items, lit)
+	local key = at and items[at].key
 	if not key then return end
 	local matched = false
 	for _, s in ipairs(built.map.stops or {}) do
@@ -594,9 +594,7 @@ layout = function(frame)
 	if not show then
 		ui.rock:Hide()
 		ui.spineHost:Hide()
-		if ui.head then ui.head:Hide() end
-		local _, convWell = headerFrames(frame)
-		if convWell then convWell:SetShown(chatTab) end
+		WC.Window.RefreshPage(frame)
 		hideSurfaces()
 		if cw and footRule and not InCombatLockdown() then
 			cw:ClearAllPoints()
@@ -685,7 +683,8 @@ local function layDock(ui, innerW, built)
 		end
 	elseif built and built.placeSpot then
 		local spot = built.placeSpot
-		verbs[#verbs + 1] = { label = "Guide me", run = function() PB.AimAt(spot) end }
+		local guide = WC.Aim.Guide("Panel", spot)
+		if guide then verbs[#verbs + 1] = { label = guide.words, run = guide.fn } end
 	end
 	local pageAddr = built and built.address
 	if pageAddr and not (it and it.kind == "thing" and it.to) and WC.Pages and WC.Pages.CanOpenTab and WC.Pages.CanOpenTab(pageAddr) then
@@ -746,13 +745,9 @@ local function layDock(ui, innerW, built)
 	return totalH > 0 and (totalH + S.PANEL_PAD) or 0
 end
 
-local function updateHeader(ui, built)
-	local band, convWell = headerFrames(ui.frame)
-	if not (ui.head and band) then return end
-	local showTrail = P.IsOpen() and (ui.frame.currentTab or 1) == 1 and K.entered and not WC.Mouse()
-	ui.head:SetShown(showTrail)
-	if convWell then convWell:SetShown((ui.frame.currentTab or 1) == 1 and not showTrail) end
-	if not showTrail then return end
+local function updateHeader(ui)
+	WC.Window.RefreshPage(ui.frame)
+	if not (ui.head and ui.head:IsShown()) then return end
 	local names = { WC.Conversations.Label(currentSlot()) }
 	if K.nav then
 		for i = 1, K.nav:Depth() do
@@ -794,7 +789,7 @@ draw = function()
 	local ui = ensureUI(frame)
 	if not ui then return end
 	if not (P.IsOpen() and (frame.currentTab or 1) == 1) then
-		updateHeader(ui, nil)
+		updateHeader(ui)
 		return
 	end
 	if not ui.rock:IsShown() then layout(frame) end
@@ -806,18 +801,18 @@ draw = function()
 	local mouse = WC.Mouse()
 	local chosenAt
 	if mouse then
-		chosenAt = ui.list:Keep(items, K.chosenKey, function(i) return items[i].kind == "thing" end)
-		K.chosenKey = chosenAt and items[chosenAt].key or nil
+		chosenAt = ui.list:Keep(items, K.chosen, function(i) return items[i].kind == "thing" end)
+		K.chosen = chosenAt and items[chosenAt].ident or nil
 	elseif K.entered then
-		chosenAt = ui.list:Pick(items, K.chosenKey, function(i) return not noStop(items[i]) end)
-		K.chosenKey = chosenAt and items[chosenAt].key or nil
+		chosenAt = ui.list:Pick(items, K.chosen, function(i) return not noStop(items[i]) end)
+		K.chosen = chosenAt and items[chosenAt].ident or nil
 	else
 		-- At Chat level in controller mode: no row lit in panel (one cursor rule!).
 		chosenAt = nil
 	end
 
 	syncMapSelection(built)
-	updateHeader(ui, built)
+	updateHeader(ui)
 
 	local pad = S.PANEL_PAD
 	local innerW = math.max(120, (ui.width or ui.panel:GetWidth() or 300) - 2 * pad)
@@ -860,7 +855,7 @@ draw = function()
 				nav:Top().filter = key
 				if nav:Depth() == 1 then slotState().view = key end
 			end
-			K.chosenKey = nil
+			K.chosen = nil
 			ui.list:Reset()
 			ui.scroll:SetVerticalScroll(0)
 			draw()
@@ -883,7 +878,7 @@ draw = function()
 		ui.mapView.frame:SetPoint("TOPRIGHT", ui.panel, "TOPRIGHT", -pad, -y)
 		built.map.onPick = function(entry)
 			if entry and entry.key then
-				K.chosenKey = entry.key
+				K.chosen = entry.key
 				draw()
 			end
 		end
@@ -910,10 +905,10 @@ draw = function()
 	ui.scrollHost:SetPoint("TOPLEFT", ui.panel, "TOPLEFT", pad, -y)
 	ui.scrollHost:SetPoint("BOTTOMRIGHT", ui.panel, "BOTTOMRIGHT", -pad, pad + dockH)
 
-	local litKey = activeLitKey()
+	local lit = activeLit()
 	local function fillRow(row, it)
 		local dim = isDim(it)
-		local isLit = (litKey ~= nil and it.key == litKey)
+		local isLit = (lit ~= nil and it.ident == lit)
 		row:SetLines(it.name or "", it.detail)
 		row:SetIcon(it.icon, it.atlas and true or nil, it.iconSize, it.tint)
 		row:SetRight(it.right)
@@ -926,30 +921,30 @@ draw = function()
 		row:SetChosen(not dim and isLit)
 		row.noHover = pointerLit(it)
 		S.HoverRefresh(row)
-		row:SetHold(K.hold and K.hold.key == it.key and K.hold or nil, it.wait, nil)
+		row:SetHold(K.hold and K.hold.ident == it.ident and K.hold or nil, it.wait, nil)
 		row:SetInert(noStop(it))
 		if not row.panelHoverHooked then
 			row.panelHoverHooked = true
 			row:HookScript("OnEnter", function(r)
 				local e = r.entry
 				if WC.Mouse() and e and pointerLit(e) and not isDim(e) then
-					K.hoverKey = e.key
+					K.hovered = e.ident
 					draw()
 				end
 			end)
 			row:HookScript("OnLeave", function(r)
 				local e = r.entry
-				if e and K.hoverKey == e.key then
-					K.hoverKey = nil
+				if e and K.hovered == e.ident then
+					K.hovered = nil
 					draw()
 				end
 			end)
 		end
 		local press = mouse and it.kind == "command" and pressOf(it)
-		if press and (press.macro or press.offerButton) then
+		if press and press.macro then
 			row.panelMacro = press.macro
-			row.panelClickButton = press.offerButton
-			row.panelToken = it.key .. "|" .. tostring(press.macro or press.offerButton)
+			row.panelClickButton = nil
+			row.panelToken = it.ident .. "|" .. tostring(press.macro)
 			ensureMouseSurface(row, ui.scroll)
 		elseif row.surface and not InCombatLockdown() then
 			row.panelMacro = nil
@@ -1016,10 +1011,10 @@ pushPlace = function(place)
 	local nav = ensureNav()
 	if not nav then return end
 	local top = nav:Top()
-	top.cursor = K.chosenKey
+	top.cursor = K.chosen
 	top.scroll = K.ui and K.ui.scroll and K.ui.scroll:GetVerticalScroll() or 0
 	nav:Push(place)
-	K.chosenKey = nil
+	K.chosen = nil
 	if K.ui then K.ui.list:Reset(); K.ui.scroll:SetVerticalScroll(0) end
 	draw()
 end
@@ -1037,7 +1032,7 @@ popPlace = function()
 		return
 	end
 	local back = nav:Pop()
-	K.chosenKey = back and back.cursor or nil
+	K.chosen = back and back.cursor or nil
 	if K.ui and back then K.ui.scroll:SetVerticalScroll(back.scroll or 0) end
 	draw()
 end
@@ -1046,7 +1041,7 @@ popTo = function(depth)
 	local nav = ensureNav()
 	if not nav then return end
 	local back = nav:PopTo(depth)
-	K.chosenKey = back and back.cursor or nil
+	K.chosen = back and back.cursor or nil
 	if K.ui and back then K.ui.scroll:SetVerticalScroll(back.scroll or 0) end
 	draw()
 end
@@ -1064,7 +1059,7 @@ selectHistory = function(idx)
 	st.view = nil
 	st.open = true
 	K.nav = nil
-	K.chosenKey = nil
+	K.chosen = nil
 	if K.ui then K.ui.list:Reset(); K.ui.scroll:SetVerticalScroll(0) end
 	draw()
 end
@@ -1072,7 +1067,7 @@ end
 exitPanel = function()
 	cancelHold()
 	K.entered = false
-	K.hoverKey = nil
+	K.hovered = nil
 	draw()
 end
 
@@ -1080,12 +1075,13 @@ closePanel = function(slot)
 	slot = slot or currentSlot()
 	local st = slotState(slot)
 	st.open = false
+	K.reload[slot] = nil
 	if slot == currentSlot() then
 		cancelHold()
 		K.entered = false
 		K.nav = nil
-		K.chosenKey = nil
-		K.hoverKey = nil
+		K.chosen = nil
+		K.hovered = nil
 		layout()
 	end
 end
@@ -1094,7 +1090,7 @@ end
 function P.OnChoose(it)
 	if noStop(it) then return end
 	if WC.Mouse() and it.kind ~= "thing" then return end
-	K.chosenKey = it.key
+	K.chosen = it.ident
 	draw()
 end
 
@@ -1107,7 +1103,7 @@ function P.OnOpen(it)
 		return
 	end
 	local press = pressOf(it)
-	if press and (press.macro or press.offerButton) then return end
+	if press and press.macro then return end
 	if press and press.fn then
 		press.fn(it)
 		draw()
@@ -1123,8 +1119,9 @@ function P.RowMenu(it)
 	if it then
 		if it.spot then
 			local spot = it.spot
-			out[#out + 1] = { "Guide me", function() PB.AimAt(spot) end }
-			out[#out + 1] = { "Pin on map", function() PB.PinAt(spot, it.name) end }
+			local guide, pin = WC.Aim.Guide("Panel", spot), PB.Pin(spot, it.name)
+			if guide then out[#out + 1] = { guide.words, guide.fn } end
+			if pin then out[#out + 1] = { "Pin on map", pin.fn } end
 		end
 		if it.to and WC.Pages and WC.Pages.CanOpenTab and WC.Pages.CanOpenTab(it.to) then
 			local addr = it.to
@@ -1159,12 +1156,12 @@ local function moveCursor(dy)
 		end
 		return
 	end
-	local cur = K.ui and K.ui.list and K.chosenKey and K.ui.list:Find(items, K.chosenKey) or (dy > 0 and 0 or #items + 1)
+	local cur = K.ui and K.ui.list and K.chosen and K.ui.list:Find(items, K.chosen) or (dy > 0 and 0 or #items + 1)
 	local step = dy > 0 and 1 or -1
 	local i = cur + step
 	while i >= 1 and i <= #items do
 		if not noStop(items[i]) then
-			K.chosenKey = items[i].key
+			K.chosen = S.Ident(items, i)
 			draw()
 			return
 		end
@@ -1186,7 +1183,7 @@ local function stepView(dx)
 		nav:Top().filter = nxt.key
 		if nav:Depth() == 1 then slotState().view = nxt.key end
 	end
-	K.chosenKey = nil
+	K.chosen = nil
 	if K.ui then K.ui.list:Reset(); K.ui.scroll:SetVerticalScroll(0) end
 	draw()
 end
@@ -1196,62 +1193,59 @@ local function guideTarget()
 	if it and it.square then return it.square end
 	if K.built and K.built.placeSpot then
 		local spot = K.built.placeSpot
-		return { words = "Guide me", fn = function() PB.AimAt(spot) end }
+		return WC.Aim.Guide("Panel", spot)
 	end
 	return nil
 end
 
-local padPage = {
-	pad = {
-		move = function(dx, dy)
-			if dy ~= 0 then moveCursor(dy)
-			elseif dx ~= 0 then stepView(dx) end
-		end,
-		crossButton = function()
-			if InCombatLockdown() or not K.entered then return nil end
-			local it = P.Chosen()
-			local press = it and pressOf(it)
-			if not press then return nil end
-			if press.offerButton then return press.offerButton end
-			if press.macro then return "WCPanelPress" end
-			return nil
-		end,
-		cross = function()
-			local it = P.Chosen()
-			if it then P.OnOpen(it) end
-		end,
-		circle = function() popPlace() end,
-		square = function()
-			local g = guideTarget()
-			if g and g.fn then g.fn() end
-		end,
-		squareLabel = function()
-			local g = guideTarget()
-			return g and g.words or nil
-		end,
-		menu = function() return P.RowMenu(P.Chosen()) end,
-		prompts = function()
-			local out = {}
-			local it = P.Chosen()
-			local press = it and pressOf(it)
-			if press and press.words then
-				local full = press.hold and K.hold and K.hold.key == it.key and S.Held(K.hold, GetTime())
-				out[#out + 1] = { "PAD1", full and S.RELEASE or press.words, press.hold and true or nil, lit = full or nil }
-			elseif it and it.to then
-				out[#out + 1] = { "PAD1", it.name }
-			elseif it and it.go then
-				out[#out + 1] = { "PAD1", it.go.title or it.name }
-			elseif it and cantOf(it) then
-				out[#out + 1] = { "PAD1", cantOf(it), dim = true, cant = true }
-			end
-			local under = K.nav and K.nav:Under()
-			out[#out + 1] = { "PAD2", under and (under.place.title or "Panel") or "Chat" }
-			if K.built and K.built.views and #K.built.views > 1 then
-				out[#out + 1] = { "DIRPADHORIZONTAL", "View" }
-			end
-			return out
-		end,
-	},
+local pad = {
+	move = function(dx, dy)
+		if dy ~= 0 then moveCursor(dy)
+		elseif dx ~= 0 then stepView(dx) end
+	end,
+	crossButton = function()
+		if InCombatLockdown() or not K.entered then return nil end
+		local it = P.Chosen()
+		local press = it and pressOf(it)
+		if not press then return nil end
+		if press.macro then return "WCPanelPress" end
+		return nil
+	end,
+	cross = function()
+		local it = P.Chosen()
+		if it then P.OnOpen(it) end
+	end,
+	circle = function() popPlace() end,
+	square = function()
+		local g = guideTarget()
+		if g and g.fn then g.fn() end
+	end,
+	squareLabel = function()
+		local g = guideTarget()
+		return g and g.words or nil
+	end,
+	menu = function() return P.RowMenu(P.Chosen()) end,
+	prompts = function()
+		local out = {}
+		local it = P.Chosen()
+		local press = it and pressOf(it)
+		if press and press.words then
+			local full = press.hold and K.hold and K.hold.ident == it.ident and S.Held(K.hold, GetTime())
+			out[#out + 1] = { "PAD1", full and S.RELEASE or press.words, press.hold and true or nil, lit = full or nil }
+		elseif it and it.to then
+			out[#out + 1] = { "PAD1", it.name }
+		elseif it and it.go then
+			out[#out + 1] = { "PAD1", it.go.title or it.name }
+		elseif it and cantOf(it) then
+			out[#out + 1] = { "PAD1", cantOf(it), dim = true, cant = true }
+		end
+		local under = K.nav and K.nav:Under()
+		out[#out + 1] = { "PAD2", under and (under.place.title or "Panel") or "Chat" }
+		if K.built and K.built.views and #K.built.views > 1 then
+			out[#out + 1] = { "DIRPADHORIZONTAL", "View" }
+		end
+		return out
+	end,
 }
 
 -- Public API -----------------------------------------------------------------
@@ -1293,8 +1287,8 @@ function P.OpenHistory()
 	openHistory()
 end
 
-function P.PadPage()
-	return padPage
+function P.Page()
+	return K.panel, pad, K.ui.head
 end
 
 function P.Contains(hit)
@@ -1329,8 +1323,8 @@ function P.Open(spec, slot)
 	st.open = true
 	if slot == currentSlot() then
 		K.nav = nil
-		K.chosenKey = nil
-		K.hoverKey = nil
+		K.chosen = nil
+		K.hovered = nil
 		layout()
 		draw()
 	end
@@ -1341,8 +1335,8 @@ function P.OnConversation(slot)
 	cancelHold()
 	K.entered = false
 	K.nav = nil
-	K.chosenKey = nil
-	K.hoverKey = nil
+	K.chosen = nil
+	K.hovered = nil
 	layout()
 	draw()
 end
@@ -1366,6 +1360,17 @@ WC.Link.Handle("panel", function(inbox)
 	for _, issue in ipairs(inbox.issues or {}) do WC.Sandbox.Record("panel", issue) end
 	if inbox.issues and not (inbox.to or inbox.sections or inbox.views) then return "panel declined" end
 	return P.Open(inbox, inbox.slot)
+end)
+-- `{ kind = "reload" }`: ReloadUI is protected, so a reload is the player's press of the panel's
+-- Reload UI action (K.reload), the agent's own panel kept under it
+WC.Link.Handle("reload", function(inbox)
+	local slot = inbox and inbox.slot or WC.Link.Current() or currentSlot()
+	K.reload[slot] = true
+	if slot == currentSlot() then
+		layout()
+		draw()
+	end
+	return "reload in the panel"
 end)
 
 -- Live value refresh ticker + game events (only while panel is visible on Chat tab).

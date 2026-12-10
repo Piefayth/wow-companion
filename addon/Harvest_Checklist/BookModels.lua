@@ -4089,7 +4089,6 @@ end
 -- a place's name, for the trail and the back prompt
 function M.name(place)
 	if place.kind == "home" then return "Home" end
-	if place.kind == "tool" then return place.from.trail[#place.from.trail] end
 	if place.kind == "chart" then return "Prices" end
 	if place.kind == "link" then return place.name end
 	if place.kind == "thing" then return M.thingName(place.key) end

@@ -32,10 +32,10 @@ When an agent presents multiple options (farm routes, gear upgrades, errands, ma
 | Go back | Circle at depth > 1 / Click back arrow or `Style.Trail` crumb | Pops `WC.Nav` stack, restoring cursor, scroll, and chip | Yes |
 | History | Mouse dock `Panels (N)`, Panel/Chat `More > Earlier panels` | Pushes `Panels` history list level; pick swaps active panel | Yes |
 | Open in owning tab | Mouse dock `<Tab>`, `More > Open in <Tab>`, action `open_tab: true` | Calls `WC.Pages.OpenInTab(addr, from)` (Circle in that tab returns to Chat) | Yes |
-| Guide me | Square / Mouse dock `Guide me` / `More > Guide me` / `guide` action | Aims nav arrow (`nav.to` / `WC.Aim.To` / `errands.aim`) | Yes |
-| Pin on map | `More > Pin on map` / `pin` action | Adds pin via `pins.add` | Yes |
+| Guide me | Square / Mouse dock `Guide me` / `More > Guide me` / `guide` action | Aims nav arrow (`WC.Aim.Set` / `errands.aim`) | Yes |
+| Pin on map | `More > Pin on map` / `pin` action | Replaces the panel pin via `pins.set` | Yes |
 | Protected macro press | Cross (`WCPanelPress`, tap or `WC.HOLD`) / Mouse secure overlay | Runs `SecureActionButtonTemplate` macro on hardware press (`"Fight"` in combat) | Yes (player press) |
-| Waiting Chat Offer | Cross (`WC.Offer.BUTTON`) / Mouse secure overlay | Runs waiting `press`/`reload` offer directly | Yes (player press) |
+| Reload | Cross (`WCPanelPress`) / Mouse secure overlay on the Reload UI row | A `reload` message (a look's, a `reload` step's, Link's running low) puts a Reload UI action (`/reload`) on top of the conversation's panel root, a panel of its own when none is open; the reload clears it, closing the panel too | Yes (player press) |
 | Errand press | Cross / Mouse secure overlay on Errands rows | Runs errand's own `WC.Errands.State(e).press` | Yes (player press) |
 | Map pin click | Mouse click on `WC.MapView` pin/stop | Selects matching row in list | Yes |
 | More menu | Triangle / Right-click anywhere in panel | Opens `WC.ConvMenu.Show` with local row & panel verbs | Yes |
@@ -140,7 +140,7 @@ Unchanged from the approved round-2 layout and `docs/ui-style.md` §4 / §6:
 - **Layout**: `Style.SPLIT` (55% transcript left, `Style.SEAM` + `Style.Spine` + `Style.SpineCovers` at `Style.OVER_SHADE`, 45% `Style.Well(..., "claude")` right, `Style.PANEL_PAD` margin).
 - **Controller (one cursor)**:
   - Chat level: no lamp in panel; Cross enters panel (`× <Panel title>`), Circle closes window, Square cancels live job, Triangle opens More.
-  - Inside panel (`WC.Nav`): header band shows `Style.Trail` (`Main > <Panel> > <Linked page>`); `Style.Lamp` lights the one cursor row; D-pad Up/Down walks rows; D-pad Left/Right steps view chips at the current stack level; Cross follows link (`to`/`go`) or runs local press (`WCPanelPress` / `WC.Offer.BUTTON`); Circle pops one level (legend names parent or `"Chat"`); Square is `Guide me`; Triangle is `More` (row verbs + `Open in <Tab>` + `Earlier panels` + `Close panel`).
+  - Inside panel (`WC.Nav`): header band shows `Style.Trail` (`Main > <Panel> > <Linked page>`); `Style.Lamp` lights the one cursor row; D-pad Up/Down walks rows; D-pad Left/Right steps view chips at the current stack level; Cross follows link (`to`/`go`) or runs local press (`WCPanelPress`); Circle pops one level (legend names parent or `"Chat"`); Square is `Guide me`; Triangle is `More` (row verbs + `Open in <Tab>` + `Earlier panels` + `Close panel`).
   - Combat: exits panel focus cleanly; macro rows grey with `"Fight"`.
 - **Mouse (`WC.Mouse() == true`)**:
   - No pad glyphs, no legend, no hold. Chat header band stays clickable; drilled-in levels show `Style.Trail` inside the panel well.
@@ -152,5 +152,5 @@ Unchanged from the approved round-2 layout and `docs/ui-style.md` §4 / §6:
 ## 6. Triggering & Testing
 
 - **Real step**: `WC.Link.Run({ kind = "panel", to = "item:8170" })` (or composed `sections`/`views`).
-- **Live preview**: `python -I tools/preview.py Chat --setup <setup.lua>` (setups and screenshots in `S:\wc-worktrees\panel3-neon-shots\`).
-- **Automated tests**: `python -I tools/test_agent_panel.py`, `python -I tools/cargo.py test --workspace`, `python -I tools/test_all.py --no-cargo`.
+- **Live preview**: `python -I tools/guard.py tools/preview.py Chat --setup <setup.lua>` (setups and screenshots in `S:\wc-worktrees\panel3-neon-shots\`).
+- **Automated tests**: `python -I tools/guard.py tools/test_agent_panel.py`, `python -I tools/guard.py tools/cargo.py test --workspace`, `python -I tools/guard.py tools/test_all.py --no-cargo`.

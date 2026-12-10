@@ -1,5 +1,5 @@
 """No frame of the Companion window's content is made with a parent once the
-window is built (python -I tools/test_window_frames.py; needs `pip install lupa`).
+window is built (python -I tools/guard.py tools/test_window_frames.py; needs `pip install lupa`).
 
 CreateFrame given a parent runs SmartNavigation's hook (SmartNavigation.lua,
 SetupFrameHooks), which re-reads the window holding the parent; in a fight
@@ -328,6 +328,8 @@ time = function() return 1000 end
 date = os.date
 debugprofilestop = CPU_MS
 InCombatLockdown = function() return false end
+SecureHandlerWrapScript = function() end
+SecureHandlerSetFrameRef = function() end
 GetMoney = function() return 1000000 end
 GetInboxNumItems = function() return 0, 0 end
 HasSendMailItem = function() return false end
@@ -392,8 +394,8 @@ WC = {
 	Companion = { LOG_KEEP = 300, modules = function() return {} end, clear = function() end },
 	SettingsPage = { Add = function(row) SETTINGS_ROWS[#SETTINGS_ROWS + 1] = row end, ShowIn = function() end },
 	FocusArt = { Dress = function() end },
-	Window = { KeyGlyph = function(p) return p:CreateTexture() end, AimPage = function() end,
-		FightReady = function() end, Menu = function() end, StepConversation = function() end },
+	IsFocused = function() return false end,
+	Perf = { Wrap = function(_, fn) return fn end },
 }
 """
 
@@ -546,6 +548,7 @@ for _, winW in ipairs({ 560, 760, 980 }) do
 
 	-- Chat
 	win.SelectTab(1)
+	assert(win.convWell:IsShown(), "returning to Chat hid its conversation header")
 	chatBar.head:SetSize(bandW, 28)
 	for _, h in ipairs(chatBar.head.hooks.OnSizeChanged or {}) do h(chatBar.head) end
 	local titleLeft = leftOf(win.convTitle.point)
@@ -563,6 +566,7 @@ for _, winW in ipairs({ 560, 760, 980 }) do
 
 	-- Settings (longest section name + longest state "not heard from")
 	win.SelectTab(#win.pages)
+	assert(not win.convWell:IsShown(), "the Chat header stayed visible on Settings")
 	UNHEARD = "companion not heard from"
 	WC.Send("SETTINGS_WHERE", "Companion window")
 	settingsBar.head:SetSize(bandW, 28)
@@ -752,7 +756,8 @@ def main():
     for path in (os.path.join(CORE, "ItemNames.lua"), os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "Nav.lua"),
                  os.path.join(CORE, "Chart.lua"), os.path.join(CORE, "Lines.lua"), os.path.join(CORE, "MapView.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "ToolMouse.lua"),
                  os.path.join(MARKET, "Market.lua"), os.path.join(MARKET, "Mail.lua"),
-                 os.path.join(AGENT, "Transcript.lua"), os.path.join(AGENT, "ConvList.lua"), os.path.join(AGENT, "Window.lua")):
+                 os.path.join(AGENT, "Transcript.lua"), os.path.join(AGENT, "ConvList.lua"), os.path.join(AGENT, "Window.lua"),
+                 os.path.join(AGENT, "WindowKeys.lua")):
         hl.execute(open(path, encoding="utf-8").read())
     hl.globals().WINDOW_SRC = open(os.path.join(AGENT, "Window.lua"), encoding="utf-8").read()
     hl.execute(HEAD_CHECK)

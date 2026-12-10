@@ -22,7 +22,7 @@
 --   WC.Errands.RouteText(plan) -> the last solve: each leg's minutes and jump, the total
 local E = WC.Errands
 local MAX = 4096 -- sets of stops done one solve may weigh (every set the needs allow)
-local job -- the solve under way
+local state = WC.Kept("Errands/Route") -- the active solve and its polling frame
 local RETRIES = 3 -- askings again of a leg that came back empty
 
 local function sameSpot(a, b) return a.map == b.map and a.x == b.x and a.y == b.y end
@@ -128,11 +128,12 @@ local function solve(n, G, D, J, pre, layers)
 end
 
 local function finish()
-	local j = job
-	job = nil
+	local j = state.job
+	state.job = nil
 	local n = #j.groups
 	local order, total = solve(n, j.G, j.D, j.J, j.pre, j.layers)
 	if not order then
+		WC.Aim.Release("route")
 		WC.Say(("%s: Polestar finds no way through its stops%s."):format(j.plan,
 			#j.noway > 0 and (" (none to " .. table.concat(j.noway, ", ") .. ")") or ""))
 		return
@@ -172,7 +173,7 @@ local function finish()
 			isLoose[e.id] = true
 		end
 	end
-	if #seq == 0 then return end
+	if #seq == 0 then return WC.Aim.Release("route") end
 	for i, e in ipairs(seq) do e.step = i end
 	-- every leg the solve was given is kept with it, so an order that looks wrong
 	-- is checked against the times it came from
@@ -187,8 +188,8 @@ local function finish()
 		j.groups[j.G[k]][1].text, node.name and (" at " .. node.name) or "") end
 	E.SaveRoute(j.plan, { at = time(), legs = legs, total = total, given = given, stops = at,
 		from = ("%d %.1f,%.1f"):format(j.here.map, j.here.x, j.here.y) })
+	if not (firstOpen and E.Aim(firstOpen)) then WC.Aim.Release("route") end
 	E.Changed()
-	if firstOpen then E.Aim(firstOpen) end
 	if j.say then WC.Say(("%s: %d stops, about %s."):format(j.plan, #legs, E.MinutesText(total))) end
 end
 
@@ -199,11 +200,16 @@ end
 -- and then, answered when asked again, so an empty leg goes to the back and is
 -- asked again once Polestar's 5 s hold on an empty answer is over, RETRIES times
 -- before it is no way
-local asker = CreateFrame("Frame")
-asker:Hide()
+local asker = state.frame or CreateFrame("Frame")
+state.frame = asker
+if not state.job then asker:Hide() end
 asker:SetScript("OnUpdate", function()
-	local j = job
-	if not j then asker:Hide() return end
+	local j = state.job
+	if not j or not j.owns() then
+		state.job = nil
+		asker:Hide()
+		return
+	end
 	local nav = WC.Use("nav")
 	if j.ask <= #j.asks then
 		local q = j.asks[j.ask]
@@ -233,7 +239,7 @@ asker:SetScript("OnUpdate", function()
 	end
 	asker:Hide()
 	local ok, err = pcall(finish)
-	if not ok then WC.Problem("Routing failed: " .. tostring(err)) end
+	if not ok then WC.Aim.Release("route") WC.Problem("Routing failed: " .. tostring(err)) end
 end)
 
 function E.Route(plan, quiet)
@@ -385,11 +391,18 @@ function E.Route(plan, quiet)
 		J[#J + 1] = entry
 		for b = 1, #nodes do asks[#asks + 1] = { from = jp, to = b, into = entry.T } end
 	end
-	job = { plan = plan, here = here, nodes = nodes, G = G, groups = groups, D = D, J = J, asks = asks, ask = 1,
+	state.job = { owns = WC.Aim.Hold("route", plan), plan = plan, here = here, nodes = nodes, G = G, groups = groups, D = D, J = J, asks = asks, ask = 1,
 		say = not quiet, pre = pre, layers = layers, loose = loose, noway = {} }
 	asker:Show()
 	return true
 end
+
+function E.ResumeRoute(plan)
+	if E.Route(plan, true) then return end
+	WC.Aim.Release("route")
+	if E.Following() == plan then WC.Aim.Release("errands") end
+end
+WC.Aim.RestoreWith("route", E.ResumeRoute)
 
 function E.RouteText(plan)
 	local r = E.RouteRecord(plan)

@@ -1,7 +1,7 @@
 """The arrow of our own navigation (addon/WowCompanion_Nav) and the Crown round it, drawn by this tool
 (docs/looks.md: every round shown to the player committed first).
 
-    python tools/make_arrow_art.py            writes addon/WowCompanion_Nav/Art/<Look>Body<1..4>-<v>.tga,
+    python tools/guard.py tools/art/make_arrow_art.py            writes addon/WowCompanion_Nav/Art/<Look>Body<1..4>-<v>.tga,
                                               <Look>Shine-<v>.tga and Crown<Part>-<v>.tga
 
 Rounds 1 and 2 (flat darts, then a lit needle) are at 6662a0b4 and 3b86ea70, unpicked. Round 3 is the
@@ -18,7 +18,6 @@ import numpy as np
 
 _ART = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [_ART, os.path.dirname(_ART)]
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 import artout  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")

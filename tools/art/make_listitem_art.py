@@ -2,7 +2,7 @@
 WC.Style.BarkRim). In the vines' bark,
 at U texels a unit, transparent round them.
 
-    python tools/make_listitem_art.py    writes addon/WowCompanion/Art/ListItem-*-<VERSION>.tga
+    python tools/guard.py tools/art/make_listitem_art.py    writes addon/WowCompanion/Art/ListItem-*-<VERSION>.tga
 
 Pieces, in units:
   Slab-Rim 32x32, a nine-slice (corners 8): a bark rim, round cornered, the
@@ -22,7 +22,6 @@ _ART = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [_ART, os.path.dirname(_ART)]
 import make_scrollbar_art as M  # noqa: E402
 from make_scrollbar_art import Pen, U, WEIGHTS, ucanvas, write_tga  # noqa: E402
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 VERSION = 1
 OUT = M.CORE_OUT

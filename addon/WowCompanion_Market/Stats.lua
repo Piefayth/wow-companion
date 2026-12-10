@@ -1,6 +1,6 @@
 -- Stats.Middle(at, total): the lower middle of { [value] = weight } whose
 -- weights sum to total, nil with none (pure Lua, no game calls; tested by
--- python tools/test_stats.py).
+-- python tools/guard.py tools/test_stats.py).
 local Stats = {}
 WC.Stats = Stats
 

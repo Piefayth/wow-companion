@@ -1,7 +1,7 @@
 """Every craft the client knows, priced at a house: facts in columns, for the reader to filter
 and sort.
 
-    python -I tools/crafts.py [house] [--skill NAME] [--rank LO-HI] [--min-demand N] [--known]
+    python -I tools/guard.py tools/crafts.py [house] [--skill NAME] [--rank LO-HI] [--min-demand N] [--known]
                               [--sort COLUMN]
 
 Writes every craft to a file, one row each, tab-separated (its path printed), then prints

@@ -1,4 +1,4 @@
-"""What a preview's code does in the game (python -I tools/test_preview.py): Link.lua's dev_load, the real
+"""What a preview's code does in the game (python -I tools/guard.py tools/test_preview.py): Link.lua's dev_load, the real
 block, on the game's Lua 5.1 with Core's gate (tools/luagame.py). A file run again is the addon's own
 code: what holds its published table (`local S = WC.Style`) sees the new code, and its own functions
 read and write through to that table; a press of the player's through a function it defined acts, while
@@ -119,6 +119,30 @@ def main():
     g.HELD = None
     said = dev_load(lua, [("WowCompanion/Style.lua", "RAN = true")], due=999)
     want(said == [] and not g.RAN, "past its due nothing runs: %s" % said)
+
+    # The preview timer, cleanup and the player's later opening share a frame.
+    lua.execute("""
+        timers = {}
+        C_Timer = { After = function(delay, fn) timers[delay] = fn end }
+        win = { opening = 0, shown = false, IsShown = function(w) return w.shown end,
+            currentTab = 1, Tabs = { { Text = { GetText = function() return "Chat" end } } } }
+        WC.Companion = { built = function() return win end, ShowTab = function() selected = true end }
+        WC.Tap = { Fire = function()
+            win.shown = not win.shown
+            if win.shown then win.opening = win.opening + 1 end
+        end }
+        WC.HidePanel = function(w) w.shown = false end
+        WCPreview = { id = "one" }
+    """)
+    lua.execute(preview.open_lua("Chat", "setupRan = true", 1, "one"))
+    lua.execute("WC.Tap.Fire() WC.Tap.Fire()")
+    lua.eval("timers")[preview.OPEN_S]()
+    lua.execute("WCPreview.restore()")
+    want(g.win.shown and not g.selected and not g.setupRan, "preview used a later opening")
+    lua.execute('WCPreview = { id = "two" } SENT = {}')
+    lua.eval("timers")[preview.OPEN_S]()
+    lua.execute(preview.open_lua("Chat", "", 1, "one"))
+    want(not list(g.SENT.values()), "an expired preview replied during the next run")
 
     # preview.py reads dev-load's output
     want(preview.loaded("not sent: addon/X/X.toc: why\nLOADED WowCompanion/Style.lua\nLUA ERROR x1 e")[0] == "ran", "LOADED is ran")

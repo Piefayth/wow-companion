@@ -1,5 +1,5 @@
 """Exercise the private passive recorder in Lua 5.1, including the real HUD observation.
-python -I tools/test_arrow_incidents.py
+python -I tools/guard.py tools/test_arrow_incidents.py
 """
 import re,sys,time
 from pathlib import Path

@@ -1,4 +1,4 @@
-"""A scan being read never shows a part of itself (python -I tools/test_market_scan.py; needs lupa):
+"""A scan being read never shows a part of itself (python -I tools/guard.py tools/test_market_scan.py; needs lupa):
 WowCompanion_Market's Market.lua reading a house's list (REPLICATE_ITEM_LIST_UPDATE, then its listings
 a slice a frame, then its history worked out a slice a frame) on a stand-in of the game. At every frame
 of it the newest read (Latest) and what the history says of each item (Evidence) are the last whole
@@ -14,7 +14,6 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 import luagame  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")

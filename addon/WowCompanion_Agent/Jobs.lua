@@ -521,10 +521,10 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 	end
 	keysTimed()
 end)
--- Chat owns the offered action, Cancel and More while it has focus.
-local function chatParts(offered, cancel, menu)
+-- Chat owns cross (into the panel, named by its title), Cancel and More while it has focus.
+local function chatParts(cross, cancel, menu)
 	local parts = {}
-	if offered then parts[#parts + 1] = { "PAD1", offered } end
+	if cross then parts[#parts + 1] = { "PAD1", cross } end
 	if cancel then parts[#parts + 1] = { "PAD3", "Cancel" } end
 	if menu then parts[#parts + 1] = { "PAD4", "More" } end
 	return parts
@@ -536,8 +536,7 @@ keysUpdate = function()
 	local panelEntered = WC.Panel and WC.Panel.Entered()
 	local panelOpen = WC.Panel and WC.Panel.IsOpen()
 	local focused = anyTab and (window.currentTab or 1) == 1 and not panelEntered
-	local offered = focused and WC.Offer.Waiting()
-	local crossWord = focused and (panelOpen and WC.Panel.Title() or offered) or nil
+	local crossWord = focused and panelOpen and WC.Panel.Title() or nil
 	-- the window's menu (ConvMenu.lua): open, it has the pad
 	local menuOpen = WC.ConvMenu and WC.ConvMenu.Open()
 	-- the menu lives only while the window has the pad (with the mouse, while it
@@ -568,8 +567,6 @@ keysUpdate = function()
 			for _, prompt in ipairs(WC.Window.KeyPrompts(window)) do parts[#parts + 1] = prompt end
 		end
 		parts = inOrder(parts)
-		-- with the keyboard and mouse the offer is the foot's button, the legend empty
-		WC.Window.Foot(window, WC.Offer.Foot(window, mouse and not menuOpen and offered))
 		if mouse then parts = {} end
 		local legend = window.jobsLegend
 		local meters = window.usageMeters
@@ -581,14 +578,12 @@ keysUpdate = function()
 	-- what is bound follows what the legend shows; rebound only on a change
 	local chat = focused and not mouse and not menuOpen
 	local cancel = chat and newest()
-	local bindOffer = chat and offered and not panelOpen
-	local want = chat and ("chat" .. (bindOffer and "offer" or "") .. (cancel and "cancel" or ""))
+	local want = chat and ("chat" .. (cancel and "cancel" or ""))
 	if want ~= bound then
 		ClearOverrideBindings(keyOwner)
 		if chat then
 			SetOverrideBindingClick(keyOwner, true, "PAD4", WC.ConvMenu.BUTTON)
 			if cancel then SetOverrideBindingClick(keyOwner, true, "PAD3", "WCJobsCancelKey") end
-			if bindOffer then SetOverrideBindingClick(keyOwner, true, "PAD1", WC.Offer.BUTTON, "LeftButton") end
 		end
 		bound = want
 	end
@@ -598,10 +593,6 @@ keyOwner:RegisterEvent("PLAYER_REGEN_DISABLED")
 keyOwner:SetScript("OnEvent", function()
 	ClearOverrideBindings(keyOwner)
 	bound = nil
-	-- the foot's secure button stands still through a fight: as it begins it goes (the offer waits for
-	-- the fight's end, Offer.lua)
-	local window = WC.Companion.window()
-	if window and WC.Mouse() then WC.Window.Foot(window, WC.Offer.Foot(window, nil)) end
 end)
 
 -- a press being held on a tool page (ToolPage.lua's hold button: the bus's LEGEND_HOLD, its seconds;

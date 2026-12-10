@@ -100,25 +100,14 @@ local function resolvePlace(p)
 	return nil
 end
 
-local function aimAt(spot)
-	if not (spot and spot.map and spot.x and spot.y) then return end
-	local nav = cap("nav")
-	if nav and nav.to then
-		nav.to(spot.map, spot.x, spot.y, spot.name or "")
-	elseif WC.Aim and WC.Aim.To then
-		WC.Aim.To(spot.map, spot.x, spot.y, spot.name or "")
-	end
+function PB.Pin(spot, label)
+	local pins = WC.Use("pins")
+	local set = pins and pins.set
+	if not (spot and spot.map and spot.x and spot.y and set) then return end
+	return { words = label or "Pin on map", fn = function()
+		set("panel", { { map = spot.map, x = spot.x, y = spot.y, label = label or spot.name } })
+	end }
 end
-PB.AimAt = aimAt
-
-local function pinAt(spot, label)
-	if not (spot and spot.map and spot.x and spot.y) then return end
-	local pins = cap("pins")
-	if pins and pins.add then
-		pins.add(spot.map, spot.x, spot.y, label or spot.name or "")
-	end
-end
-PB.PinAt = pinAt
 
 -- Enrich a canonical Companion address into a Style.List door row using live game/Compendium/Market data.
 local function addressDoor(addr, label, detail, keyPrefix)
@@ -225,9 +214,7 @@ local function addressDoor(addr, label, detail, keyPrefix)
 		to = addr,
 		spot = spot,
 	}
-	if spot and spot.map and spot.x and spot.y then
-		row.square = { words = "Guide me", fn = function() aimAt(spot) end }
-	end
+	row.square = WC.Aim.Guide("Panel", spot)
 	return row
 end
 
@@ -271,33 +258,65 @@ local function addPage(out, sec, isPrimary, viewKey)
 end
 
 local function addMap(out, sec)
-	local mapID = sec.map
-	local view = { map = mapID, stops = {}, marks = {}, areas = {} }
-	for _, area in ipairs(sec.areas or {}) do view.areas[#view.areas + 1] = area end
+	local mapID = tonumber(sec.map)
+	if not mapID then return end
+	local isRoute = sec.route == true
+	local stops, marks, shapes = {}, {}, nil
 	local comp = cap("compendium")
-	for i, mark in ipairs(sec.marks or {}) do
-		local key = "mapmark:" .. i
-		local parsed = mark.to and WC.Pages.Parse(mark.to)
-		local subject = not (mark.x and mark.y) and parsed and (parsed.sub == "npc" or parsed.sub == "object") and comp
-			and comp.map and comp.map(parsed.sub, tonumber(parsed.arg), mapID)
-		local name = mark.label or (subject and subject.name) or mark.to or ("Stop " .. i)
-		local spot = (mark.x and mark.y) and { map = mapID, x = mark.x, y = mark.y, name = name }
-		local atlas = parsed and parsed.sub == "object" and "vignetteloot" or "Waypoint-MapPin-Untracked"
-		if not spot and subject then
-			spot = subject.place
-			view.loading = subject.loading or view.loading
-			for _, area in ipairs(subject.areas or {}) do view.areas[#view.areas + 1] = area end
-			if not sec.route then
-				for _, pin in ipairs(subject.marks or {}) do
-					pin.key, pin.label = key, name
-					view.marks[#view.marks + 1] = pin
+	local firstRow = true
+	for i, k in ipairs(sec.marks or {}) do
+		local x, y, name, spot = k.x, k.y, k.label, nil
+		local targetAddr = k.to
+		local parsed = targetAddr and WC.Pages and WC.Pages.Parse and WC.Pages.Parse(targetAddr)
+		local shapedMoved = false
+		if parsed and parsed.domain == "compendium" and parsed.kind == "thing"
+			and (parsed.sub == "npc" or parsed.sub == "object") and tonumber(parsed.arg) then
+			local num = tonumber(parsed.arg)
+			local mapArt = cap("mapArt", "shapes")
+			local sh = mapArt and mapArt.shapes(parsed.sub, num, mapID)
+			if sh and sh.shapes and #sh.shapes > 0 then
+				shapes = shapes or {}
+				for _, s in ipairs(sh.shapes) do shapes[#shapes + 1] = s end
+				if sh.moved then shapedMoved = true end
+			end
+			if not x or not y then
+				local info = comp and comp.thing and comp.thing(parsed.sub, num)
+				name = name or (info and info.name)
+				for _, sp in ipairs(info and info.spots or {}) do
+					if sp.map == mapID then x, y = sp.x, sp.y break end
+				end
+				if not x and info and info.spots and info.spots[1] then
+					x, y = info.spots[1].x, info.spots[1].y
 				end
 			end
 		elseif spot and not sec.route then
 			view.marks[#view.marks + 1] = { x = spot.x, y = spot.y, atlas = atlas, key = key, label = name }
 		end
-		if sec.route and spot then
-			view.stops[#view.stops + 1] = { n = i, x = spot.x, y = spot.y, key = key, label = name, chosen = i == 1 }
+		name = name or targetAddr or ("Stop " .. i)
+		if x and y then
+			spot = { map = mapID, x = x, y = y, name = name }
+			out.placeSpot = out.placeSpot or spot
+			local key = "mapmark:" .. i
+			local isObj = parsed and parsed.sub == "object"
+			if isRoute then
+				stops[#stops + 1] = { n = i, x = x, y = y, chosen = i == 1, key = key, label = name }
+			elseif not shapedMoved then
+				marks[#marks + 1] = { x = x, y = y, atlas = isObj and "vignetteloot" or "Waypoint-MapPin-Untracked",
+					lit = i == 1, key = key, label = name }
+			end
+			local yd = yardsTo(mapID, x, y)
+			local row = {
+				kind = targetAddr and "door" or "thing",
+				key = key, name = isRoute and ("%d. %s"):format(i, name) or name,
+				detail = k.note or ("%.1f, %.1f"):format(x, y),
+				right = yd and S.Yards(math.floor(yd + 0.5)) or "",
+				icon = isObj and "vignetteloot" or "Waypoint-MapPin-Untracked", atlas = true,
+				to = targetAddr,
+				spot = spot, mapMarkKey = key,
+				square = WC.Aim.Guide("Panel", spot),
+			}
+			if firstRow then row.label, firstRow = sec.label or (isRoute and "ROUTE" or "MARKS"), false end
+			out.items[#out.items + 1] = row
 		end
 		local yd = spot and yardsTo(mapID, spot.x, spot.y)
 		local detail = spot and (mark.note or ("%.1f, %.1f"):format(spot.x, spot.y))
@@ -311,8 +330,8 @@ local function addMap(out, sec)
 		}
 		out.placeSpot = out.placeSpot or spot
 	end
-	out.map, out.hasLive = view, true
-	if view.loading then out.waiting = true end
+	out.map = { map = mapID, stops = stops, marks = marks, areas = sec.areas or {}, shapes = shapes }
+	out.hasLive = true
 end
 
 local function addChart(out, sec)
@@ -451,7 +470,7 @@ local function addList(out, sec)
 				right = yd and S.Yards(math.floor(yd + 0.5)) or "",
 				icon = "Waypoint-MapPin-Untracked", atlas = true,
 				spot = spot,
-				square = { words = "Guide me", fn = function() aimAt(spot) end },
+				square = WC.Aim.Guide("Panel", spot),
 			}
 		end
 		if row then
@@ -520,7 +539,7 @@ local function addPlan(out, sec)
 		if st.macro then
 			row.press = { words = name, macro = st.macro, hold = st.cost and WC.HOLD or nil, cost = st.cost == true }
 		end
-		if spot then row.square = { words = "Guide me", fn = function() aimAt(spot) end } end
+		row.square = WC.Aim.Guide("Panel", spot)
 		if i == 1 then row.label = (sec.label or "PLAN"):upper() end
 		out.items[#out.items + 1] = row
 	end
@@ -555,14 +574,14 @@ local function addActions(out, sec, openInTab)
 			local spot = resolvePlace(b.guide)
 			row.spot = spot
 			row.detail = b.detail or (spot and spotLabel(spot)) or nil
-			row.press = { words = label, fn = function() aimAt(spot) end }
-			if not spot then row.cant = "Unknown" end
+			row.press = WC.Aim.Guide("Panel", spot, label)
+			if not row.press then row.cant = spot and "Unavailable" or "Unknown" end
 		elseif b.pin then
 			local spot = resolvePlace(b.pin)
 			row.spot = spot
 			row.detail = b.detail or (spot and spotLabel(spot)) or nil
-			row.press = { words = label, fn = function() pinAt(spot, label) end }
-			if not spot then row.cant = "Unknown" end
+			row.press = PB.Pin(spot, label)
+			if not row.press then row.cant = spot and "Unavailable" or "Unknown" end
 		elseif b.to then
 			local addr = b.to
 			row.kind = "door"
@@ -590,6 +609,10 @@ local function addFacts(out, sec)
 	end
 end
 
+-- The reload the player is asked for, a protected press (ReloadUI): an actions button as an agent
+-- would write it, at the top of the panel's root while opts.reload
+local RELOAD = { type = "actions", buttons = { { label = "Reload UI", macro = "/reload" } } }
+
 function PB.Build(spec, viewKey, opts)
 	opts = opts or {}
 	local out = {
@@ -598,6 +621,7 @@ function PB.Build(spec, viewKey, opts)
 		items = {},
 		hasLive = false,
 	}
+	if opts.reload then addActions(out, RELOAD) end
 	if not spec then return out end
 
 	if spec.to and (not spec.views or #spec.views == 0) and (not spec.sections or #spec.sections == 0) then
@@ -632,21 +656,6 @@ function PB.Build(spec, viewKey, opts)
 			elseif ty == "live" then addLive(out, sec)
 			elseif ty == "actions" then addActions(out, sec, opts.openInTab)
 			elseif ty == "facts" then addFacts(out, sec) end
-		end
-	end
-
-	-- Waiting Chat Offer (press / reload) also appears inside the panel so Cross on Chat stays
-	-- unambiguous ("enter panel") while offers stay one press away through WC.Offer.BUTTON.
-	if opts.includeOffer and WC.Offer and WC.Offer.Waiting then
-		local waiting = WC.Offer.Waiting()
-		if waiting then
-			out.items[#out.items + 1] = {
-				kind = "command",
-				key = "chat:offer",
-				label = "OFFERED",
-				name = waiting,
-				press = { words = waiting, offerButton = WC.Offer.BUTTON },
-			}
 		end
 	end
 

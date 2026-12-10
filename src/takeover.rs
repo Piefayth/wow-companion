@@ -34,8 +34,12 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) {
         agents,
         &left.iter().map(|run| run.job).collect::<Vec<_>>(),
         &queued.iter().map(|(job, ..)| *job).collect::<Vec<_>>(),
-        ledger::Outlet { rewrite: |addons, mail| inbox::rewrite(addons, mail), post },
+        &inbox::issued(),
+        ledger::Outlet { rewrite: inbox::rewrite, post, numbered: crate::channel::numbered },
     );
+    if let Err(err) = ledger::apply_modules(&addons) {
+        post(&addons, Line::new("", "error", &format!("Committed module files are still pending: {err}")));
+    }
     {
         let addons = addons.clone();
         thread::spawn(move || {
@@ -171,6 +175,7 @@ fn keep_saves(addons: &Path) {
             Ok(n) => println!("  harvest: copied {n} chunk{}", if n == 1 { "" } else { "s" }),
             Err(err) => eprintln!("  harvest: {err}"),
         }
+        harvest::upload_pending();
         // Kept, never a wake (the player, 2026-12-09): a reload after a manual scan
         // woke Trade too often, on data older than Blizzard's hourly snapshot. Only
         // the snapshot (auctions.rs `wake`) wakes the scan_watch conversation.

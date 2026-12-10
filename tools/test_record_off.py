@@ -1,5 +1,5 @@
 """With Harvest's Record off, play is still tallied and the Compendium folds nothing new
-(python -I tools/test_record_off.py; needs `pip install lupa`).
+(python -I tools/guard.py tools/test_record_off.py; needs `pip install lupa`).
 
 Harvest tells every record it makes to its subscribers, each marked whether the journal holds it
 (Journal.lua's H.On: fn(rec, written)). Loot's tallies (the Haul, its tooltips) count every one, Record

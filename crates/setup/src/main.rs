@@ -25,7 +25,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use eframe::egui::{self, RichText};
 use look::Status;
 use wow_companion_pad as pad;
-use wow_companion_settings::{AGENT_OFF, Settings, blizzard, changes::Changes, platform};
+use wow_companion_settings::{AGENT_OFF, Settings, blizzard, changes::Changes, harvest as harvest_settings, platform};
 
 /// Child processes (claude, the companion, tasklist) open no console window.
 const NO_WINDOW: u32 = 0x0800_0000;
@@ -136,7 +136,26 @@ struct Setup {
     ruleset: String,
     /// the region the game's Config.wtf names, and the AddOns folder it was read for
     game_region: (String, Option<&'static str>),
-    auction_test: Arc<Mutex<AuctionTest>>,
+    auction_test: AuctionCheck,
+    /// Harvest sharing token as harvest.toml last had it, and as edited here
+    harvest_token: String,
+    saved_harvest_token: String,
+}
+
+#[derive(Default)]
+struct AuctionCheck {
+    client: Settings,
+    result: Arc<Mutex<AuctionTest>>,
+}
+
+impl AuctionCheck {
+    fn for_client(&mut self, client: &Settings) -> &Arc<Mutex<AuctionTest>> {
+        if self.client != *client {
+            self.client = client.clone();
+            self.result = Arc::default();
+        }
+        &self.result
+    }
 }
 
 /// The auction data's Test: one snapshot fetched by tools/auctions.py.
@@ -165,6 +184,7 @@ impl Setup {
         let settings = Settings::load();
         let value = |key: &str| settings.get(key).unwrap_or_default().to_string();
         let client = blizzard::load();
+        let harvest_tok = harvest_settings::token().unwrap_or_default();
         let mut setup = Self {
             client_id: client.get("client_id").unwrap_or_default().to_string(),
             client_secret: client.get("client_secret").unwrap_or_default().to_string(),
@@ -172,7 +192,9 @@ impl Setup {
             ruleset: client.get("ruleset").unwrap_or_default().to_string(),
             blizzard: client,
             game_region: (String::new(), None),
-            auction_test: Arc::default(),
+            auction_test: AuctionCheck::default(),
+            harvest_token: harvest_tok.clone(),
+            saved_harvest_token: harvest_tok,
             python: Arc::default(),
             game: String::new(),
             addons: value("addons"),
@@ -259,26 +281,33 @@ impl Setup {
     /// What the player changed here goes into the file as it is now; Blizzard's client
     /// into its own file when it changed.
     fn save(&mut self) {
-        self.save_client();
-        let read = std::mem::take(&mut self.settings);
-        let mut file = Settings::load();
+        let client = self.edited_client();
+        if !self.save_client(client) { return; }
+        let read = self.settings.clone();
+        let mut changes = Vec::new();
         for (key, value) in self.fields() {
             if value.trim() != read.get(key).unwrap_or_default() {
-                file.set(key, value.trim());
+                changes.push((key, value.trim().to_owned()));
             }
         }
-        *self.report.lock().unwrap() = match file.save() {
-            Ok(path) => {
+        let modified = file_modified();
+        let result = Settings::update(|file| {
+            for (key, value) in changes { file.set(key, &value); }
+            Ok(())
+        });
+        let message = match result {
+            Ok(file) => {
+                for (key, field) in self.fields() {
+                    *field = file.get(key).unwrap_or_default().to_owned();
+                }
                 self.saved = true;
                 self.settings = file;
-                self.file_modified = file_modified();
-                format!("Saved to {}.", path.display())
+                self.file_modified = modified;
+                "Settings saved.".into()
             }
-            Err(err) => {
-                self.settings = read;
-                format!("Could not save: {err}")
-            }
+            Err(err) => format!("Could not save: {err}"),
         };
+        *self.report.lock().unwrap() = message;
     }
 
     /// The file changed outside this window: what it changed is shown as it
@@ -289,7 +318,10 @@ impl Setup {
             return;
         }
         self.file_modified = modified;
-        let file = Settings::load();
+        let file = match Settings::read() {
+            Ok(file) => file,
+            Err(err) => { *self.report.lock().unwrap() = format!("Could not read settings: {err}"); return; }
+        };
         let read = std::mem::replace(&mut self.settings, file.clone());
         let (mic, addons) = (self.mic.clone(), self.addons.clone());
         for (key, value) in self.fields() {
@@ -338,6 +370,7 @@ impl eframe::App for Setup {
                             self.agent(ui);
                             self.python(ui);
                             self.auction_data(ui);
+                            self.harvest_sharing(ui);
                             self.starting(ui);
                             ui.add_space(6.0);
                             let header = egui::CollapsingHeader::new(
@@ -949,8 +982,8 @@ impl Setup {
         self.game_region.1
     }
 
-    /// The client as edited here, written to blizzard.toml when it differs from the file.
-    fn save_client(&mut self) {
+    /// Effective inputs shared by the test and blizzard.toml.
+    fn edited_client(&mut self) -> Settings {
         let mut client = Settings::default();
         for (key, value) in [("client_id", &self.client_id), ("client_secret", &self.client_secret), ("region", &self.region), ("ruleset", &self.ruleset)] {
             client.set(key, value.trim());
@@ -959,17 +992,28 @@ impl Setup {
         if let Some(region) = self.game_region().filter(|_| client != Settings::default()) {
             client.set("region", region);
         }
+        client
+    }
+
+    fn save_client(&mut self, client: Settings) -> bool {
         if client == self.blizzard {
-            return;
+            return true;
         }
         match blizzard::save(&client) {
-            Ok(_) => self.blizzard = client,
-            Err(err) => *self.report.lock().unwrap() = format!("Could not save the auction data's client: {err}"),
+            Ok(_) => {
+                self.blizzard = client;
+                true
+            }
+            Err(err) => {
+                *self.report.lock().unwrap() = format!("Could not save the auction data's client: {err}");
+                false
+            }
         }
     }
 
     fn auction_data(&mut self, ui: &mut egui::Ui) {
-        let test = self.auction_test.lock().unwrap().clone();
+        let client = self.edited_client();
+        let test = self.auction_test.for_client(&client).lock().unwrap().clone();
         let filled = [&self.client_id, &self.client_secret, &self.ruleset].iter().all(|v| !v.trim().is_empty());
         let status = match &test {
             AuctionTest::Running => Status::Busy("testing"),
@@ -1025,15 +1069,12 @@ impl Setup {
             ui.add_space(4.0);
             let ready = filled && (game_region.is_some() || !self.region.is_empty());
             if ui.add_enabled(ready && !matches!(test, AuctionTest::Running), egui::Button::new("Test")).clicked() {
-                self.save_client();
-                let result = Arc::clone(&self.auction_test);
+                let client = self.edited_client();
+                let result = Arc::clone(self.auction_test.for_client(&client));
+                if !self.save_client(client) { return; }
                 *result.lock().unwrap() = AuctionTest::Running;
                 thread::spawn(move || {
-                    let out = Command::new("python")
-                        .args(["-I", "tools/auctions.py", "test"])
-                        .current_dir(home())
-                        .creation_flags(NO_WINDOW)
-                        .output();
+                    let out = wow_companion_settings::tool("auctions.py", &["test"]).output();
                     *result.lock().unwrap() = match out {
                         Ok(out) => AuctionTest::Done(
                             out.status.success(),
@@ -1057,6 +1098,33 @@ impl Setup {
                     .small()
                     .color(look::MUTED),
             );
+        });
+    }
+
+    fn harvest_sharing(&mut self, ui: &mut egui::Ui) {
+        let trimmed = self.harvest_token.trim().to_string();
+        if trimmed != self.saved_harvest_token {
+            match harvest_settings::save(&trimmed) {
+                Ok(_) => self.saved_harvest_token = trimmed.clone(),
+                Err(err) => *self.report.lock().unwrap() = format!("Could not save the Harvest token: {err}"),
+            }
+        }
+        let status = if trimmed.is_empty() { Status::Todo("optional") } else { Status::Ready("set") };
+        look::card(ui, 8, "Harvest sharing", status, |ui| {
+            ui.label(
+                RichText::new("Optional: paste your Harvest contributor token to automatically upload closed Harvest chunks when the game saves.")
+                    .color(look::MUTED),
+            );
+            ui.add_space(4.0);
+            ui.label(RichText::new("Contributor token").color(look::MUTED));
+            ui.add(egui::TextEdit::singleline(&mut self.harvest_token).password(true).desired_width(f32::INFINITY));
+            if !trimmed.is_empty() {
+                ui.label(
+                    RichText::new(format!("Uploads gzipped chunks to {} in the background.", harvest_settings::url()))
+                        .small()
+                        .color(look::MUTED),
+                );
+            }
         });
     }
 }
@@ -1819,7 +1887,22 @@ fn companion() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Clip, Talk, judge};
+    use super::{AuctionCheck, AuctionTest, Clip, Settings, Talk, judge};
+    use std::sync::Arc;
+
+    #[test]
+    fn editing_credentials_retires_even_an_unfinished_test() {
+        let mut check = AuctionCheck::default();
+        let mut client = Settings::default();
+        client.set("client_id", "first");
+        let worker = Arc::clone(check.for_client(&client));
+        *worker.lock().unwrap() = AuctionTest::Running;
+        client.set("client_id", "second");
+        assert!(matches!(*check.for_client(&client).lock().unwrap(), AuctionTest::Idle));
+        *worker.lock().unwrap() = AuctionTest::Done(true, String::new());
+        client.set("client_id", "first");
+        assert!(matches!(*check.for_client(&client).lock().unwrap(), AuctionTest::Idle));
+    }
 
     #[test]
     fn a_transcript_is_read_from_its_json_line_with_its_device() {

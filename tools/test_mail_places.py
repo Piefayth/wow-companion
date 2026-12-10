@@ -1,6 +1,6 @@
 """The Counter's mailbox places (addon/WowCompanion_Bags/MailPlaces.lua) on Core's real tool page, the mailbox a stand-in.
 
-    python -I tools/test_mail_places.py      (needs lupa)
+    python -I tools/guard.py tools/test_mail_places.py      (needs lupa)
 
 Walks the jobs the tab is for:
   - away from a mailbox: the errands done at one, and nothing of the mail;
@@ -69,7 +69,7 @@ local function prompt(key)
 	for _, p in ipairs(pad.prompts()) do if p[1] == key then return p[2] end end
 end
 local function choose(key)
-	if tool.formFocus then tool.formKey=key else tool.chosen=key end
+	if tool.formFocus then tool.formChosen=key else tool.chosen=key end
 	tool:Draw()
 end
 local function openLetter()
@@ -519,7 +519,7 @@ do
 		if not (row and row.dim) then faults[#faults + 1] = name .. ": its row is not dim" end
 		if tool.PressOf(it) then faults[#faults + 1] = name .. ": its row still has a press" end
 		if tool.CantOf(it) ~= word then faults[#faults + 1] = ("%s: cant is %s, wanted %s"):format(name, tostring(tool.CantOf(it)), word) end
-		if (tool.formFocus and tool.formKey or tool.chosen) == key or (row and (row.chosen or row.lamp:IsShown())) then
+		if (tool.formFocus and tool.formChosen or tool.chosen) == key or (row and (row.chosen or row.lamp:IsShown())) then
 			faults[#faults + 1] = name .. ": cursor stayed on dim row"
 		end
 		if row and not row.inert then faults[#faults + 1] = name .. ": dim row not inert" end
@@ -538,7 +538,7 @@ do
 		checkWalk(name)
 		CANT[what] = nil
 		choose(key)
-		if not tool.PressOf(item(key)) or tool:FieldRow(key).dim or (tool.formFocus and tool.formKey or tool.chosen) ~= key then
+		if not tool.PressOf(item(key)) or tool:FieldRow(key).dim or (tool.formFocus and tool.formChosen or tool.chosen) ~= key then
 			faults[#faults + 1] = name .. ": unplanted, not usable again"
 		end
 	end
@@ -560,7 +560,7 @@ do
 	GOLD = 100
 	choose("item:1")
 	if not (item("item:1") and tool.formList:RowOf("item:1")) then faults[#faults + 1] = "a COD past the gold: no row on " .. tool:Top().id
-	elseif not tool.formList:RowOf("item:1").dim or tool.PressOf(item("item:1")) or tool.formKey ~= "end" then
+	elseif not tool.formList:RowOf("item:1").dim or tool.PressOf(item("item:1")) or tool.formChosen ~= "end" then
 		faults[#faults + 1] = "a COD past the gold: attachment lit/pressing or cursor did not move to Return"
 	end
 	checkWalk("cod mail short of gold")

@@ -14,7 +14,7 @@
 -- house for it (WC.Errands.Select). Places on the tab's stack (WC.ToolPage): the trail says where and
 -- circle says where it goes.
 -- The route's map uses Core's WC.MapView (via the mapArt capability).
--- Tested by `python -I tools/test_errands_route.py`.
+-- Tested by `python -I tools/guard.py tools/test_errands_route.py`.
 local E = WC.Errands
 local S = WC.Style
 local tool
@@ -342,12 +342,12 @@ WC.Companion.AddTab("Errands", function(p)
 					tool:Linked(came, planPlace(e.plan))
 					tool.chosen = "step:" .. e.id
 				else
-					tool:Home()
+					tool:Linked(came)
 					tool.chosen = "errand:" .. tostring(arg)
 				end
 				tool:Draw()
 			else
-				tool:Home()
+				tool:Linked(came)
 			end
 			WC.Companion.ShowTab("Errands")
 		end)

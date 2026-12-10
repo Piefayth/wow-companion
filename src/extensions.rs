@@ -1,6 +1,6 @@
 //! A player's own extensions: programs that run beside the companion for as long as the
 //! watcher does, kept in `player/extensions/<name>/` (the player's private data, never
-//! released). Each folder with a `main.py` is started with `pythonw main.py` from that
+//! released). Each folder with a `main.py` is started through the Python job launcher from that
 //! folder, hidden and below normal priority, with `WOW_COMPANION_PARENT` set to the
 //! watcher's pid: an extension exits by itself when that process is gone (a Quit, a
 //! watcher restart). One that exits is started again, at most once a minute.
@@ -27,7 +27,7 @@ fn found() -> Vec<PathBuf> {
 
 fn spawn(dir: &Path) -> Option<std::process::Child> {
     let mut command = std::process::Command::new("pythonw");
-    command.arg("main.py").current_dir(dir).env(PARENT, std::process::id().to_string());
+    command.arg(wow_companion_settings::home().join("tools/guard.py")).arg(dir.join("main.py")).current_dir(dir).env(PARENT, std::process::id().to_string());
     wow_companion_settings::platform::background(&mut command);
     match command.spawn() {
         Ok(child) => Some(child),

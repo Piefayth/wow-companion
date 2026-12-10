@@ -1,5 +1,5 @@
--- Counter and Errands use one list, one selected key per place and one visible stop for
--- Blizzard's cursor. Every row declares its kind: a door enters, a thing selects, a field edits and
+-- Counter and Errands use one list, one selected row per place (its identity, Style.Ident) and one
+-- visible stop for Blizzard's cursor. Every row declares its kind: a door enters, a thing selects, a field edits and
 -- a command acts; a row without one is a fact. A thing stays readable while its action is unavailable.
 -- With the mouse only a thing is selected (a click, and it stays lit); a door or a command is lit
 -- while the pointer is on it, the pane showing what it holds, and one click goes in or acts.
@@ -74,7 +74,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	back.art:SetVertexColor(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3])
 	back:SetScript("OnClick", function() tool:Pop() end)
 	-- the trail (Style.Trail, the Compendium's part): an earlier crumb goes back to its place
-	local crumbs = S.Trail(head, function(c) if c.at then tool:PopTo(c.at) end end)
+	local crumbs = S.Trail(head, function(c) if c.back then tool:BackToCaller() elseif c.at then tool:PopTo(c.at) end end)
 	local state = S.Font(head, S.FONT.row)
 	state:SetJustifyH("RIGHT")
 	state:SetPoint("RIGHT", head, "RIGHT", -END, S.HeadLine(S.SIZE.row))
@@ -320,7 +320,7 @@ function WC.ToolPage(p, home, name, messages, events)
 			tool.selection = (tool.selection or 0) + 1
 		end
 		tool.formFocus = nil
-		tool.chosen = item.key
+		tool.chosen = item.ident
 		tool:Draw()
 	end
 	local function choices(item, row)
@@ -329,7 +329,7 @@ function WC.ToolPage(p, home, name, messages, events)
 			for i, name in ipairs(c.names) do
 				menu:CreateRadio(name, function() return c.chosen == i end, function()
 					if tool:Top() == page and tool.formSubject == subject and row:IsVisible() and row.entry
-						and row.entry.key == item.key and row.entry.mouseToken == item.mouseToken and WC.Mouse() then
+						and row.entry.ident == item.ident and row.entry.mouseToken == item.mouseToken and WC.Mouse() then
 						c.pick(i)
 						tool:Draw()
 					end
@@ -346,20 +346,20 @@ function WC.ToolPage(p, home, name, messages, events)
 					item.click(item)
 					return tool:Draw()
 				end
-				if item.choices and not item.field then return choices(item, row or list:RowOf(item.key)) end
+				if item.choices and not item.field then return choices(item, row or list:RowOf(item.ident)) end
 				return tool:Press(item)
 			end
 		end
 		if item.go and not pressOf(item) then tool:Push(item.go) end
 	end
 	list = S.List(content, choose, open, function(item)
-		if WC.Mouse() then return tool:VerbMenu(item, list:RowOf(item.key)) end
+		if WC.Mouse() then return tool:VerbMenu(item, list:RowOf(item.ident)) end
 		WC.Send("PAGE_MENU")
 	end)
 	-- a double-click opens the thing its first click selected (never a door's: its first click already
 	-- went in, and the second fell on a row of the place it opened)
 	list.onDouble = function(item)
-		if WC.Mouse() and item.key == tool.chosen and item.kind == "thing" and item.go then tool:Push(item.go) end
+		if WC.Mouse() and item.ident == tool.chosen and item.kind == "thing" and item.go then tool:Push(item.go) end
 	end
 	-- a click acts only on the row and place its press began on (Style.List)
 	list.clickContext = function() return tool.nav:Top() end
@@ -409,7 +409,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- the key of the list's door or command under the pointer (a form's rows are lit, never shown)
 	function tool:Pointed()
 		local it = pointed()
-		return it and list:RowOf(it.key) == self.hover and it.key or nil
+		return it and list:RowOf(it.ident) == self.hover and it.ident or nil
 	end
 	-- the pointer come onto a row or gone from it: a door or command it lights or leaves drawn anew
 	function tool:Hover(row, on)
@@ -468,13 +468,13 @@ function WC.ToolPage(p, home, name, messages, events)
 		-- one landing from the next, its instant noted as it is first drawn)
 		local seen = tool.landed
 		if it.landed then
-			local id = it.key .. ":" .. tostring(it.landed)
+			local id = it.ident .. ":" .. tostring(it.landed)
 			if not (seen and seen.id == id) then
-				seen = { id = id, key = it.key, at = GetTime() }
+				seen = { id = id, at = GetTime() }
 				tool.landed = seen
 			end
 		end
-		row:SetHold(tool.hold and tool.hold.key == it.key and tool.hold or nil, it.wait, it.landed and seen.at or nil)
+		row:SetHold(tool.hold and tool.hold.ident == it.ident and tool.hold or nil, it.wait, it.landed and seen.at or nil)
 		row:SetInert(noStop(it))
 		tool:CommandSurface(row, it, viewport)
 		tip(row)
@@ -507,18 +507,19 @@ function WC.ToolPage(p, home, name, messages, events)
 		self:SetVerticalScroll(math.max(0, math.min(self:GetVerticalScrollRange(), self:GetVerticalScroll() - delta * 30)))
 	end)
 	formScroll:Hide()
-	formList = S.List(formContent, function() end, function(it) open(it, formList:RowOf(it.key)) end)
+	formList = S.List(formContent, function() end, function(it) open(it, formList:RowOf(it.ident)) end)
 	formList.clickContext = function() return tool.formSubject end
 	formScroll:SetScript("OnVerticalScroll", function(self)
 		formList:View(self:GetVerticalScroll(), self:GetHeight())
 	end)
 	tool.formList = formList
 
+	-- the form of the chosen row: subject its identity (entry.ident), entered while it is chosen
 	function tool:Form(subject, title, fields)
 		self.hasForm = true
 		if subject ~= self.formSubject then
 			if self.formFocus then self:LetGo(nil) end
-			self.formKey, self.formFocus, self.editing = nil, nil, nil
+			self.formChosen, self.formFocus, self.editing = nil, nil, nil
 			formList:Reset()
 			formScroll:SetVerticalScroll(0)
 		end
@@ -535,8 +536,8 @@ function WC.ToolPage(p, home, name, messages, events)
 			end
 		end
 		self.formSubject, self.formTitle, self.fields = subject, title, fields
-		local at = formList:Pick(fields, self.formKey, function(i) return not noStop(fields[i]) end)
-		self.formKey, self.formAt = at and fields[at].key, at
+		local at = formList:Pick(fields, self.formChosen, function(i) return not noStop(fields[i]) end)
+		self.formChosen, self.formAt = at and fields[at].ident, at
 		if not at then self.formFocus = nil end
 		local width = math.max(1, self.detailWidth)
 		formContent:SetWidth(width)
@@ -565,7 +566,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		return high
 	end
 	function tool:EnterForm()
-		if self.formSubject ~= self.chosen or not self.formKey then return end
+		if self.formSubject ~= self.chosen or not self.formChosen then return end
 		if WC.Mouse() then
 			formScroll:SetVerticalScroll(0)
 			local first = self.fields[1]
@@ -600,7 +601,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	tool.spot = spot
 	spot:SetAllPoints(scroll)
 	local function aim()
-		local row = tool.formFocus and formList:RowOf(tool.formKey) or tool.chosen and list:RowOf(tool.chosen)
+		local row = tool.formFocus and formList:RowOf(tool.formChosen) or tool.chosen and list:RowOf(tool.chosen)
 		local on = row and row:IsShown() and row or nil
 		local grid = on and on.slots
 		if grid and grid:IsShown() and grid.active and grid.cells[grid.active] then on = grid.cells[grid.active] end
@@ -629,7 +630,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		local owner = tipRow()
 		if owner and not list:Seen(owner) then GameTooltip:Hide() end
 		-- the scroll moved another row under a still pointer: the pane shows that one's
-		if tool:Pointed() ~= tool.hoverKey then tool:Later() end
+		if tool:Pointed() ~= tool.hovered then tool:Later() end
 		aim()
 	end
 	local overflow
@@ -660,18 +661,23 @@ function WC.ToolPage(p, home, name, messages, events)
 		local i = self.chosen ~= nil and list:Find(self.items, self.chosen)
 		return i and self.items[i] or nil
 	end
+	local function title(place) return place.title end
 	local function trail()
-		local names = {}
-		for i = 1, tool.nav:Depth() do names[i] = tool.nav:Entry(i).place.title end
-		if tool.formFocus then names[#names + 1] = tool.formTitle end
-		return names
+		local crumbs = WC.Nav.Crumbs(tool.nav, title)
+		if tool.formFocus then crumbs[#crumbs + 1] = { text = tool.formTitle } end
+		return crumbs
 	end
-	function tool:TrailWords() return table.concat(trail(), "  >  ") end
-	function tool:Push(place)
+	function tool:TrailWords(crumbs)
+		local names = {}
+		for i, crumb in ipairs(crumbs or trail()) do names[i] = crumb.text end
+		return table.concat(names, "  >  ")
+	end
+	function tool:Push(place, from)
 		self:LetGo(nil)
 		local top = self.nav:Top()
 		top.cursor, top.position, top.scroll = self.chosen, list.pickAt, scroll:GetVerticalScroll()
 		self.nav:Push(place)
+		if from then self.nav:Link(from) end
 		self.chosen, self.confirming, self.formFocus = nil, nil, nil
 		list:Reset()
 		if place.enter then place.enter(self) end
@@ -680,17 +686,23 @@ function WC.ToolPage(p, home, name, messages, events)
 		self:Draw()
 		if WC.Mouse() then scroll:SetVerticalScroll(0) end
 	end
-	-- back to the place at stack index i (an earlier crumb), each place out of the way left as Pop leaves
-	-- it (its leave; a link's place from another tab goes back to that tab)
 	function tool:PopTo(i)
 		if self.formFocus then self:Pop() end
-		while self.nav:Depth() > i do
-			if not self:Pop() then break end
-		end
+		while self.nav:Depth() > math.max(1, i) do self:LeavePlace() end
 	end
-	-- out one place; a place another tab linked from (place.foreign: WC.Companion.Open's from) is
-	-- left for that tab: the link's back puts the player where they came from
+	function tool:BackToCaller()
+		local from = self.nav.from
+		self:Home()
+		from.back()
+	end
 	function tool:Pop()
+		if not self.formFocus and self.nav:ReturnTo() then
+			self:BackToCaller()
+			return true
+		end
+		return self:LeavePlace()
+	end
+	function tool:LeavePlace()
 		self:LetGo(nil)
 		if self.formFocus then
 			self.formFocus, self.editing = nil, nil
@@ -700,30 +712,19 @@ function WC.ToolPage(p, home, name, messages, events)
 		local top = self:Top()
 		if not self.nav:Pop() then return false end
 		if top.leave then top.leave(self) end
-		local under = self:Top()
-		if under.foreign then
-			self.nav:Pop()
-			if under.foreign.back then under.foreign.back() end
-		end
 		local entry = self.nav:Top()
 		self.chosen, list.pickAt, self.confirming = entry.cursor, entry.position, nil
 		self:Draw()
 		if WC.Mouse() then scroll:SetVerticalScroll(self.nav:Top().scroll or 0) end
 		return true
 	end
-	-- a link from another tab: the place pushed with that tab's place beneath it, named in the trail
-	-- and by circle
 	function tool:Linked(came, place)
 		self:Home()
-		if came then
-			self:Push({ id = "from:" .. tostring(came.key), title = came.trail and came.trail[#came.trail] or came.tab or "Back",
-				foreign = came, items = function() return {} end })
-		end
-		self:Push(place)
+		self:Push(place or home, came)
 	end
 	-- a row with more than one value to set (item.edit) takes the d-pad until circle
-	function tool:Edit(key)
-		self.editing = key
+	function tool:Edit(ident)
+		self.editing = ident
 		self:Draw()
 	end
 	-- a list's view chosen (place.views: { chips, chosen, pick(key) }): its rows anew, from the top
@@ -739,6 +740,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	end
 	function tool:Home()
 		self:PopTo(1)
+		if self.nav.from then self.nav:Link(nil) self:Draw() end
 	end
 	-- the row's one thing: its press, else the place it goes into
 	function tool:Press(item)
@@ -792,9 +794,9 @@ function WC.ToolPage(p, home, name, messages, events)
 		end
 		if best then
 			if self.formFocus then
-				self.formKey = items[best].key
+				self.formChosen = S.Ident(items, best)
 			else
-				self.chosen = items[best].key
+				self.chosen = S.Ident(items, best)
 			end
 			self:Draw()
 		end
@@ -840,7 +842,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		-- the crumbs and the title are laid out when their words, their start or their room change, not at
 		-- every draw (a cursor's move draws the page: folding the crumbs again each time cost a long
 		-- shelf's cursor 1.7 ms of its 8)
-		local key = table.concat(names, "\1") .. "\2" .. x .. "\2" .. room
+		local key = tool:TrailWords(names) .. "\2" .. x .. "\2" .. room
 		if key == tool.headKey then return end
 		tool.headKey = key
 		-- folded as the Compendium's (WC.Nav.Fold); no picture in the band on any page
@@ -856,7 +858,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		-- the charging row or input prompt that it's release time"): Release, lit; let go, its
 		-- word again, dim, until the page's answer comes
 		local h = tool.hold
-		local mine = h and it and h.key == it.key
+		local mine = h and it and h.ident == it.ident
 		local press = it and pressOf(it)
 		if press and press.words then
 			local full = press.hold and mine and not h.upAt and held(h, GetTime())
@@ -867,15 +869,15 @@ function WC.ToolPage(p, home, name, messages, events)
 		elseif it and it.go then out[#out + 1] = { "PAD1", it.go.title }
 		-- a press that cannot act now: why, where its word would stand (cant: no key, no button)
 		elseif it and cantOf(it) then out[#out + 1] = { "PAD1", cantOf(it), dim = true, cant = true } end
-		local under = tool.nav:Under()
+		local under = tool.nav:BackName(title)
 		local clear = place.clear and place.clear(tool)
-		if it and it.edit and tool.editing == it.key then
+		if it and it.edit and tool.editing == it.ident then
 			out[#out + 1] = { "PAD2", "Done" }
 			out[#out + 1] = { "DIRPADHORIZONTAL", it.edit.leftRight }
 			out[#out + 1] = { "DIRPADVERTICAL", it.edit.upDown }
 			return out
 		end
-		out[#out + 1] = { "PAD2", tool.formFocus and place.title or clear and clear.words or under and under.place.title or "Close" }
+		out[#out + 1] = { "PAD2", tool.formFocus and place.title or clear and clear.words or under or "Close" }
 		if it and it.step then out[#out + 1] = { "DIRPADHORIZONTAL", it.stepWords or "Change" }
 		elseif place.views then out[#out + 1] = { "DIRPADHORIZONTAL", "View" } end
 		return out
@@ -971,9 +973,9 @@ function WC.ToolPage(p, home, name, messages, events)
 		local function usable(i) return not noStop(items[i]) and not (mouse and pointerLit(items[i])) end
 		local at
 		if mouse then at = list:Keep(items, self.chosen, usable) else at = list:Pick(items, self.chosen, usable) end
-		self.chosen = at and items[at].key or nil
+		self.chosen = at and items[at].ident or nil
 		-- a row being set keeps the d-pad only while it is the one chosen
-		if self.editing and self.editing ~= (self.formFocus and self.formKey or self.chosen) then self.editing = nil end
+		if self.editing and self.editing ~= (self.formFocus and self.formChosen or self.chosen) then self.editing = nil end
 		self.chosenAt = at
 		self.pageVerbs = place.verbs and place.verbs(self) or {}
 		self.headVerbsW = self:HeadVerbs()
@@ -1013,8 +1015,8 @@ function WC.ToolPage(p, home, name, messages, events)
 		self.linesTop = nil
 		-- the reason for the chosen row: the cursor's; with the mouse, the door or command under the
 		-- pointer, else the selected thing
-		self.hoverKey = self:Pointed()
-		local overAt = self.hoverKey and list:Find(items, self.hoverKey)
+		self.hovered = self:Pointed()
+		local overAt = self.hovered and list:Find(items, self.hovered)
 		local shown = overAt and items[overAt] or at and items[at] or nil
 		-- its item: the row's, else the place's own; its lines read once, before the panel is laid
 		local item = shown and shown.tip or place.tip and place.tip(self) or nil
@@ -1055,19 +1057,18 @@ function WC.ToolPage(p, home, name, messages, events)
 	end)
 	-- and the one for a press that must be held (press.hold, seconds: Posts' cancel, every buy). The game takes
 	-- such a call only inside a hardware event, and a hold has two: the press and the release. So it
-	-- acts on the release: with useOnKeyDown off the macro runs on the up edge alone (the offer's
-	-- button, Offer.lua), the down edge only notes the time and starts the legend's ring (the bus's
+	-- acts on the release: with useOnKeyDown off the macro runs on the up edge alone, the down edge only notes the time and starts the legend's ring (the bus's
 	-- LEGEND_HOLD), and the release does the row's thing when the hold lasted, else nothing. A press
 	-- that is a macro (an errand's own) is that macro on the release when the hold lasted, else the
 	-- release's nothing: its text set as the release is clicked, before the click reads it (out of a
 	-- fight: a macro's attribute is set only then).
-	-- tool.hold is the one hold's record, { key, at, need } from its press, upAt and done from its
+	-- tool.hold is the one hold's record, { ident, at, need } from its press, upAt and done from its
 	-- release (done: it had lasted, on the row it began on): what its row draws (Style.Charge) and the
 	-- legend's ring (the bus's LEGEND_HOLD: seconds at the press, nil at the release); ready, its
 	-- press's own: what it acts on takes it now
 	function tool:ShowHold()
 		local h = self.hold
-		local row = h and (self.formFocus and formList or list):RowOf(h.key)
+		local row = h and (self.formFocus and formList or list):RowOf(h.ident)
 		if row then row:SetHold(h, row.entry.wait, nil) end
 	end
 	-- the hold let go on item it: true when it had lasted there, once (a release with no press, or a
@@ -1077,7 +1078,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		if not h or h.upAt then return false end
 		h.upAt = GetTime()
 		local p = it and pressOf(it)
-		h.done = p ~= nil and it.key == h.key and p.hold == h.need and p.words == h.words
+		h.done = p ~= nil and it.ident == h.ident and p.hold == h.need and p.words == h.words
 			and p.macro == h.macro and p.expect == h.expect and held(h, h.upAt)
 		WC.Send("LEGEND_HOLD", nil)
 		self:ShowHold()
@@ -1113,7 +1114,7 @@ function WC.ToolPage(p, home, name, messages, events)
 			-- a row that cannot act now begins no hold: nothing fills for nothing
 			local press = it and pressOf(it)
 			local need = press and press.hold
-			tool.hold = need and { key = it.key, at = GetTime(), need = need, words = press.words, ready = press.ready, expect = press.expect, macro = press.macro } or nil
+			tool.hold = need and { ident = it.ident, at = GetTime(), need = need, words = press.words, ready = press.ready, expect = press.expect, macro = press.macro } or nil
 			if need then
 				WC.Send("LEGEND_HOLD", need)
 				tool:ShowHold()
@@ -1152,7 +1153,7 @@ function WC.ToolPage(p, home, name, messages, events)
 			-- a row of slots walks its own first (item.grid: false at its edge, and the rows take over)
 			if it and it.grid and it.grid(dx, dy) then return tool:Draw() end
 			-- a row being set has all four ways until circle
-			if it and it.edit and tool.editing == it.key then
+			if it and it.edit and tool.editing == it.ident then
 				it.edit.move(dx, dy)
 				return tool:Draw()
 			end
@@ -1194,12 +1195,12 @@ function WC.ToolPage(p, home, name, messages, events)
 		end,
 		menu = function()
 			local it = tool:InputRow()
-			local entries, page, key = {}, tool:Top(), it and it.key
+			local entries, page, ident = {}, tool:Top(), it and it.ident
 			for i, v in ipairs(tool:More(it)) do
 				entries[i] = { v.label, function()
 					tool:Draw()
 					local selected = tool:InputRow()
-					if tool:Top() ~= page or (selected and selected.key) ~= key then return end
+					if tool:Top() ~= page or (selected and selected.ident) ~= ident then return end
 					local now = tool:More(selected)[i]
 					if not WC.Mouse() and scroll:IsVisible() and now and now.label == v.label and now.confirm == v.confirm and now.token == v.token and not now.disabled then
 						now.run()
@@ -1226,7 +1227,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		local place = tool:Top()
 		local clear = place.clear and place.clear(tool)
 		if clear then return clear.fn end
-		if tool.formFocus or tool.nav:Depth() > 1 then return function() tool:Pop() end end
+		if tool.formFocus or tool.nav:ReturnTo() or tool.nav:Depth() > 1 then return function() tool:Pop() end end
 	end })
 	-- What changes outside a press (the page's messages and events, a look answered) asks
 	-- tool:Later(): one Draw at the start of the next frame however many asked (a scan's reading fired
@@ -1342,10 +1343,10 @@ function WC.MoneyRow(tool_, key, name, have, set, coin, opts)
 		if WC.CanType() then row.press = { words = "Type", fn = typeCoin } end
 	else
 		row.step, row.stepWords = opts.step, opts.stepWords
-		row.press = { words = "Set", fn = function()
+		row.press = { words = "Set", fn = function(it)
 			-- the coin the sum is counted in: its largest
 			coin[1] = have >= 10000 and 1 or have >= 100 and 2 or 3
-			tool_:Edit(key)
+			tool_:Edit(it.ident)
 		end }
 	end
 	return row

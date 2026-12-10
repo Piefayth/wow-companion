@@ -1,7 +1,7 @@
 """Tests for the one purchase path (addon/WowCompanion_Market/PurchaseModel.lua) against a
 scripted fake C_AuctionHouse.
 
-    python -I tools/test_purchase.py [runs] [seed]      (needs lupa)
+    python -I tools/guard.py tools/test_purchase.py [runs] [seed]      (needs lupa)
 
 Runs on Lua 5.1, the game's. Scenarios first (Price then Buy, a quote that runs out, a price let go
 at the page's circle, too little gold, a listing bought, a limit refused, the house's refusal, the

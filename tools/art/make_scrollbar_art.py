@@ -4,7 +4,7 @@ and the dividers between turns joining its left border; drawn here as vector
 shapes, bevelled and lit from the top left, at 16x and averaged down, never
 Blizzard's art.
 
-    python tools/make_scrollbar_art.py   writes addon/WowCompanion/Art/Scroll-*-<VERSION>.tga
+    python tools/guard.py tools/art/make_scrollbar_art.py   writes addon/WowCompanion/Art/Scroll-*-<VERSION>.tga
 
 The game keeps a texture for the session under its path, so a change bumps
 VERSION (and ScrollBar.lua's); older files are deleted.
@@ -19,7 +19,6 @@ from scipy import ndimage
 import sys
 _ART = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [_ART, os.path.dirname(_ART)]
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 S = 16  # supersampling
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")

@@ -1,7 +1,7 @@
 """Blizzard's snapshots as market.py's scans, on made-up snapshots and a made-up game scan
 in a home of their own (a temporary LOCALAPPDATA; the client is made up too):
 
-    python -I tools/test_scans.py
+    python -I tools/guard.py tools/test_scans.py
 
 The shape and band numbers, the bands narrowed by the fetch's lag (market.py's band rule
 then auctions.py's own), one count for a scan and a snapshot within a minute, what is
@@ -14,11 +14,6 @@ import random
 import shutil
 import sys
 import tempfile
-
-# keep game.PACKAGES from the real LOCALAPPDATA in reach before redirecting LOCALAPPDATA to a temp dir
-_real_packages = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion", "python", "%d.%d" % sys.version_info[:2])
-if os.path.isdir(_real_packages) and _real_packages not in sys.path:
-    sys.path.append(_real_packages)
 
 HOME = tempfile.mkdtemp(prefix="wc-scans-")
 os.environ["LOCALAPPDATA"] = HOME

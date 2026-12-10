@@ -4,7 +4,7 @@
 -- modules made at login build secure handler frames): Blizzard's own frame types, its
 -- action-bar button templates and any frame that comes out forbidden are refused, with
 -- C_AuraContainerUtil (a module's AuraContainer ran Blizzard's buff frame tainted until the
--- game disabled the Agent, 2026-12-04). python -I tools/test_sandbox.py.
+-- game disabled the Agent, 2026-12-04). python -I tools/guard.py tools/test_sandbox.py.
 -- What this needs from Agent.lua comes
 -- through its named functions (WC.Companion.<verb>); what Agent.lua calls here is WC.Sandbox.
 
@@ -108,7 +108,7 @@ end
 --      SetText("/run ...") and SendText, a popup's OnAccept), and a function of theirs that
 --      calls what it is given by a plain call (TimerUtil's, CallMethodOnNearestAncestor) is, to
 --      a press's entry, a caller like a macro's chunk. No list of names closes these.
---    - Our secure buttons are globals agent code can reach (WowCompanionDo, WCToolCross...,
+--    - Our secure buttons are globals agent code can reach (WCPanelPress, WCToolCross...,
 --      WCToolHold...): their macrotext can be set out of a fight, and a Click of one scheduled.
 --    - A stack longer than the 200 frames read (the top and bottom hundred) can hide a chunk's
 --      name in its middle.

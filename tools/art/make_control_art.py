@@ -3,7 +3,7 @@ whose helpers this uses): the same carved groove, bark borders, fleur-de-lis
 arrows and heartwood thumb, so a slider and a choice are visibly of one
 family with the scroll bar.
 
-    python tools/make_control_art.py   writes addon/WowCompanion/Art/Control-*-<VERSION>.tga
+    python tools/guard.py tools/art/make_control_art.py   writes addon/WowCompanion/Art/Control-*-<VERSION>.tga
 
 Pieces (UI units, U texture px each, as the scroll bar's):
   Slide-<Left|Right>-<state> 32x32  the scroll bar's arrow caps turned on their
@@ -35,7 +35,6 @@ from scipy import ndimage
 _ART = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [_ART, os.path.dirname(_ART)]
 import make_scrollbar_art as sb  # noqa: E402
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 VERSION = 2
 OUT = sb.CORE_OUT

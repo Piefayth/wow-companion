@@ -1,7 +1,7 @@
 """The client's WDB cache files, read only: what this client has been told by the server.
 
-    python -I tools/wdb.py              each file: its build, locale and how many records
-    python -I tools/wdb.py <file> [n]   one file's records (creature, gameobject, quest, npc,
+    python -I tools/guard.py tools/wdb.py              each file: its build, locale and how many records
+    python -I tools/guard.py tools/wdb.py <file> [n]   one file's records (creature, gameobject, quest, npc,
                                         pagetext), the newest n (default all): creatures and
                                         objects decoded, the others as ID and length
 

@@ -112,17 +112,19 @@ end
 
 function WC.ToolMouse(tool, p)
 	local body, detail, head = tool.body, tool.detail, tool.head
-	local function rowAction(it, press)
+	-- a verb's action; of, what it is the verb of (its row's identity, a menu command's own key), begins
+	-- its token
+	local function rowAction(it, press, of)
 		local cant = tool.CantOf(it) or it.wait and "Waiting" or press.ready and not press.ready() and "Waiting for the auction house"
 		return { label = press.words, press = press, disabled = cant, secure = press.secure or press.hold or press.macro,
-			token = table.concat({ it.key, press.words, tostring(press.expect or ""), press.macro or "", tostring(it.mouseToken or "") }, "|"),
+			token = table.concat({ of, press.words, tostring(press.expect or ""), press.macro or "", tostring(it.mouseToken or "") }, "|"),
 			macro = press.macro, before = press.before and function() press.before(it) end,
 			run = press.fn and function() press.fn(it) end }
 	end
 	function tool:CommandSurface(row, item, viewport)
 		local press = item.kind == "command" and WC.Mouse() and self.PressOf(item)
 		if press and (press.secure or press.macro or press.hold) then
-			local action = rowAction(item, press)
+			local action = rowAction(item, press, item.ident)
 			if row.surface and (row.page ~= self:Top() or row.token ~= action.token) then row.surface:Disarm() end
 			row.page, row.token, row.action = self:Top(), action.token, action
 			macroSurface(self, row, viewport)
@@ -164,7 +166,7 @@ function WC.ToolMouse(tool, p)
 			local down, a = self.down, self.action
 			self.down = nil
 			if button ~= "LeftButton" or not a or a.secure or a.disabled or not WC.Mouse() then return end
-			if down ~= (self.token or true) or self.page ~= tool:Top() or (self.owner ~= PAGE and self.owner ~= tool.verbsKey) then return end
+			if down ~= (self.token or true) or self.page ~= tool:Top() or (self.owner ~= PAGE and self.owner ~= tool.verbsOf) then return end
 			self.changed = nil
 			tool:Act(a, self.owner)
 		end)
@@ -188,7 +190,7 @@ function WC.ToolMouse(tool, p)
 	-- A destructive menu entry asks for its named confirmation in the pane.
 	function tool:Act(a, owner)
 		if a.confirm and not a.confirmed then
-			self.confirming = { key = owner, label = a.label, terms = a.confirm, token = a.token }
+			self.confirming = { ident = owner, label = a.label, terms = a.confirm, token = a.token }
 			return self:Draw()
 		end
 		self.confirming = nil
@@ -235,18 +237,18 @@ function WC.ToolMouse(tool, p)
 	note:SetJustifyH("LEFT")
 	note:SetWordWrap(true)
 	local buttons = {}
-	local lastKey, lastPlace
-	-- tool:Verbs(verbs, key): the dock for thing `key` (nil: the place's own: a form's Post). Open
-	-- first for a thing with an inside; a confirmation asked stands in their place.
-	function tool:Verbs(verbs, key)
+	local lastIdent, lastPlace
+	-- tool:Verbs(verbs, ident): the dock for the thing whose row is `ident` (nil: the place's own: a
+	-- form's Post). Open first for a thing with an inside; a confirmation asked stands in their place.
+	function tool:Verbs(verbs, ident)
 		local it = self:Chosen()
-		if it and it.key == key and it.kind == "thing" and it.go and self.layout ~= "full" then
+		if it and it.ident == ident and it.kind == "thing" and it.go and self.layout ~= "full" then
 			local inside = it.go
 			table.insert(verbs, 1, { label = "Open", run = function() self:Push(inside) end })
 		end
 		local asked = self.confirming
 		local confirm
-		if asked and asked.key == key then
+		if asked and asked.ident == ident then
 			for _, a in ipairs(verbs) do
 				if a.label == asked.label and a.confirm == asked.terms and a.token == asked.token and not a.disabled then confirm = a break end
 			end
@@ -257,9 +259,9 @@ function WC.ToolMouse(tool, p)
 		else
 			self.confirming, asked = nil, nil
 		end
-		self.verbsKey, self.verbs = key, verbs
-		local changed = lastKey ~= key or lastPlace ~= self:Top()
-		lastKey, lastPlace = key, self:Top()
+		self.verbsOf, self.verbs = ident, verbs
+		local changed = lastIdent ~= ident or lastPlace ~= self:Top()
+		lastIdent, lastPlace = ident, self:Top()
 		-- the dock the pane's width, its buttons 8 in from both its sides (the room a button's glow under
 		-- the pointer takes inside the dock's clip)
 		local width = math.max(1, self.detailWidth)
@@ -281,7 +283,7 @@ function WC.ToolMouse(tool, p)
 			buttons[n] = b
 			b:ClearAllPoints()
 			b:SetPoint("TOPLEFT", 8, -y)
-			set(b, a, key)
+			set(b, a, ident)
 			local why = type(a.disabled) == "string" and a.disabled or b.changed and "Terms changed" or a.context
 			if why then
 				local f = b.why or S.Font(shelf, S.FONT.caption)
@@ -324,13 +326,13 @@ function WC.ToolMouse(tool, p)
 		detail:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, self.verbHeight + (self.formHeight or 0))
 	end
 	function tool:HideVerbs()
-		self.verbsKey, self.verbs, self.verbHeight = nil, nil, nil
+		self.verbsOf, self.verbs, self.verbHeight = nil, nil, nil
 		dock:Hide()
 	end
 
 	local function extra(it, m)
 		if m.command then
-			local a = rowAction(m.command, m.command.press)
+			local a = rowAction(m.command, m.command.press, m.command.key)
 			a.hold, a.confirm = m.command.press.hold, a.label .. " ? " .. it.name
 			return a
 		end
@@ -348,7 +350,7 @@ function WC.ToolMouse(tool, p)
 		local verbs = {}
 		local press = it.press
 		if press and press.words then
-			verbs[#verbs + 1] = rowAction(it, press)
+			verbs[#verbs + 1] = rowAction(it, press, it.ident)
 		elseif self.CantOf(it) then
 			-- a press that cannot act now: why, where its button would stand (the controller's legend says
 			-- it where cross's word would)
@@ -368,20 +370,20 @@ function WC.ToolMouse(tool, p)
 		if not owner then return end
 		local function current()
 			local now = it.kind == "thing" and self:Chosen() or owner.entry
-			return self:More(now and now.key == it.key and now or nil)
+			return self:More(now and now.ident == it.ident and now or nil)
 		end
 		local entries = current()
 		if #entries == 0 then return end
-		local page, key = self:Top(), it.key
+		local page, ident = self:Top(), it.ident
 		MenuUtil.CreateContextMenu(owner, function(_, m)
 			m:CreateTitle(it.name or "")
 			for i, v in ipairs(entries) do
 				local button = m:CreateButton(v.label, function()
 					self:Draw()
 					local now = current()[i]
-					if self:Top() == page and owner.entry and owner.entry.key == key and (it.kind ~= "thing" or self.chosen == key)
+					if self:Top() == page and owner.entry and owner.entry.ident == ident and (it.kind ~= "thing" or self.chosen == ident)
 						and p:IsVisible() and WC.Mouse() and now and now.label == v.label and now.token == v.token and not now.disabled then
-						self:Act(now, key)
+						self:Act(now, ident)
 					end
 				end)
 				if v.disabled then button:SetEnabled(false) end
@@ -397,6 +399,6 @@ function WC.ToolMouse(tool, p)
 			return self:HideVerbs()
 		end
 		local verbs = shown and shown.kind == "thing" and self:RowVerbs(shown) or {}
-		self:Verbs(verbs, shown and shown.key)
+		self:Verbs(verbs, shown and shown.ident)
 	end
 end

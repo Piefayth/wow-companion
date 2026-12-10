@@ -1,7 +1,7 @@
 """Writes addon/Harvest/Anchors.lua: every flight master's place in the world, Harvest's
 anchors for the player's height (Height.lua).
 
-    python -I tools/make_anchors.py
+    python -I tools/guard.py tools/make_anchors.py
 
 From the client's own TaxiNodes table for the game's build (tools/gamedata.py): each node's
 ID, the instance map it stands on (ContinentID, UnitPosition's fourth value) and its Pos (x

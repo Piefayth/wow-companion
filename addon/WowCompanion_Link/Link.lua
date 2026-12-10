@@ -45,7 +45,7 @@ local slotCount = 0
 -- the last of this session's writes handled; its bells go up to BELLS
 local applied = 0
 local BELLS = 512
--- at this many left (slots or bells), the Reload button is offered once
+-- at this many left (slots or bells), a reload is asked for once
 local RELOAD_AT = 16
 -- the poll's counts, saved at every reload (empty: rings that found nothing
 -- newer); and when this session's polling began
@@ -80,7 +80,7 @@ end
 -- reach only what is here (dev_load, below, is not).
 local handlers = {}
 -- the conversation of the message being handled, so what its steps report (code
--- ran, a button offered, a failure) lands in that conversation
+-- ran, a panel opened, a failure) lands in that conversation
 local current
 
 -- The talk button in the game. The companion holds which button it is
@@ -309,8 +309,9 @@ end
 -- <<< dev_load
 
 -- One message, as if it had come alone (from a write or the mailbox's lines).
--- A handler returning WC.Link.HELD (a line held already) ends it there: its
--- steps ran when it first came.
+-- Ledger lines acknowledge text. Only a live copy can spend the session's
+-- separate receipt for its action, identified by conversation and line number.
+local actions = {}
 local HELD = "held already"
 local function dispatch(inbox, label)
 	local handler = inbox.kind == "dev_load" and devLoad or handlers[inbox.kind or ""]
@@ -331,17 +332,21 @@ local function dispatch(inbox, label)
 	end
 	local ok, result = WC.Perf.Call("Link handle " .. tostring(inbox.kind), handler, inbox)
 	if not ok then report(label, "error: " .. tostring(result)) end
-	if result == HELD then
-		current = nil
-		return
-	end
-	if inbox.job or inbox.list then WC.Send("JOB_MESSAGE", inbox) end
+	if result ~= HELD and (inbox.job or inbox.list) then WC.Send("JOB_MESSAGE", inbox) end
 	-- A reply and the action it describes are one thought, so they ride in one
 	-- message: two sends would mean two bells and two seconds of waiting between
-	-- reading the answer and being offered the button.
+	-- reading the answer and seeing what it did.
 	local following = inbox.andThen
-	if following and handlers[following.kind or ""] then
-		local done, outcome = pcall(handlers[following.kind], following)
+	if following then
+		local slot = inbox.slot or ""
+		actions[slot] = actions[slot] or {}
+		local id = tostring(inbox.n)
+		if actions[slot][id] then
+			current = nil
+			return
+		end
+		actions[slot][id] = true
+		local done, outcome = pcall(handlers[following.kind or ""], following)
 		if not done then
 			report(label .. " follow-up", "error: " .. tostring(outcome))
 		end
@@ -350,12 +355,12 @@ local function dispatch(inbox, label)
 	current = nil
 end
 
--- Running low on slots or bells (a reload refills both): the Reload button,
--- offered once, while some remain for what is on its way.
-local offered = false
-local function offerReload()
-	if offered or math.min(slotCount - (nextSlot - 1), BELLS - applied) > RELOAD_AT then return end
-	offered = true
+-- Running low on slots or bells (a reload refills both): a reload asked for once
+-- (the Agent's panel takes it), while some remain for what is on its way.
+local asked = false
+local function askReload()
+	if asked or math.min(slotCount - (nextSlot - 1), BELLS - applied) > RELOAD_AT then return end
+	asked = true
 	if handlers.reload then
 		pcall(handlers.reload, { kind = "reload" })
 	else
@@ -384,7 +389,7 @@ local function receive(bell)
 	if last <= applied then
 		channel.empty = channel.empty + 1
 		audit("take", "", ("slot=%d nothing newer than %d %s"):format(slot, applied, bell))
-		return offerReload()
+		return askReload()
 	end
 	audit("take", "", ("slot=%d writes %d-%d %s"):format(slot, applied + 1, last, bell))
 	local from = applied
@@ -396,7 +401,7 @@ local function receive(bell)
 			end
 		end
 	end
-	offerReload()
+	askReload()
 end
 
 -- An error anywhere in polling or handling a message is caught, said once, and
@@ -527,6 +532,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		frame:UnregisterEvent("PLAYER_ENTERING_WORLD")
 	elseif event == "PLAYER_LOGOUT" then
 		WowCompanionLinkDB.channel = channel
+		WowCompanionLinkDB.actionReceipts = actions
 	end
 end)
 

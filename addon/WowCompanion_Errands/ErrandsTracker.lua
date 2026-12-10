@@ -136,14 +136,14 @@ end
 local function drawTracker()
 	tracker = tracker or buildTracker()
 	if E.TrackerHidden() then tracker:Hide() return end
-	-- a plan is one entry, its step to do now (the first open one, E.List's order);
+	-- A plan shows its guided step, or its first open step;
 	-- plans first, then this zone's errands, then newest
 	local list, at, planShown = {}, {}, {}
 	for _, e in ipairs(E.List()) do
 		if not e.plan or not planShown[e.plan] then
 			if e.plan then
 				planShown[e.plan] = true
-				e = (E.CurrentStep and E.CurrentStep(e.plan)) or e
+				e = E.CurrentStep(e.plan) or e
 			end
 			list[#list + 1] = e
 			at[e] = #list

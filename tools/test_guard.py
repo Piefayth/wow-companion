@@ -1,21 +1,18 @@
-"""Our Python processes are contained (python -I tools/test_guard.py): tools/guard.py's limits hold.
+"""Our Python processes are contained (python -I tools/guard.py tools/test_guard.py): tools/guard.py's limits hold.
 
 - A process past its memory limit stops alone with the limit said (a contained Python given 256 MB
   allocating 512 MB), and this one, its parent, goes on.
 - A process started by a contained one is held by the same job, though it imports nothing of ours.
 - The priority: below normal, for the contained and for what it starts.
-- Every script of tools/ (a file that runs as __main__) imports guard, directly or through what it imports
-  of ours (game, luagame...): none runs uncontained.
+- The first import in a new tool sees its packages and the inherited job.
 """
-import ast
-import glob
 import os
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
-import guard  # noqa: E402,F401
 
 PY = [sys.executable, "-I"]
 GROW = """
@@ -51,6 +48,36 @@ print(mine, child)
 
 def main():
     fails = []
+    with tempfile.TemporaryDirectory() as scratch:
+        root = Path(scratch)
+        packages = root / "wow-companion" / "python" / ("%d.%d" % sys.version_info[:2])
+        packages.mkdir(parents=True)
+        (packages / "first_import.py").write_text(
+            "import os\n"
+            "if os.name == 'nt':\n"
+            "    import ctypes\n"
+            "    k = ctypes.windll.kernel32\n"
+            "    k.GetPriorityClass.argtypes = [ctypes.c_void_p]\n"
+            "    assert k.GetPriorityClass(ctypes.c_void_p(-1)) == 0x4000\n"
+            "    from guard import _jobs, PROCESS_GB\n"
+            "    k, _, limits, _ = _jobs()\n"
+            "    job = limits()\n"
+            "    assert k.QueryInformationJobObject(None, 9, ctypes.byref(job), ctypes.sizeof(job), None)\n"
+            "    assert job.ProcessMemoryLimit == PROCESS_GB * 2**30\n"
+            "    ids = (ctypes.c_size_t * 12)()\n"
+            "    assert k.QueryInformationJobObject(None, 3, ids, ctypes.sizeof(ids), None)\n"
+            "    assert os.getppid() in ids and os.getpid() in ids\n"
+            f"    assert {os.getpid()} not in ids\n"
+            "else:\n"
+            "    import resource\n"
+            "    assert resource.getrlimit(resource.RLIMIT_AS)[0] <= 4 * 2**30\n"
+            "print('contained first import')\n")
+        script = root / "tool.py"
+        script.write_text("import first_import\n")
+        probe = subprocess.run(PY + [os.path.join(HERE, "guard.py"), str(script)],
+                               env=dict(os.environ, LOCALAPPDATA=scratch), capture_output=True, text=True)
+        if probe.returncode or probe.stdout.strip() != "contained first import":
+            fails.append("launcher did not run the first import in the job with packages available: " + probe.stderr)
     p = subprocess.run(PY + ["-c", GROW % HERE], capture_output=True, text=True)
     if p.returncode == 0 or "ALLOCATED" in p.stdout or "memory limit" not in p.stderr:
         fails.append("past its limit, a contained process went on or did not say it (%d: %s)" % (p.returncode, (p.stderr or p.stdout)[-300:]))
@@ -61,39 +88,6 @@ def main():
         p = subprocess.run(PY + ["-c", PRIORITY % HERE], capture_output=True, text=True)
         if p.stdout.split() != ["16384", "16384"]:
             fails.append("priority, the contained and its child: %r (want below normal, 16384, both)" % p.stdout.strip())
-    # every script (and every test_*.py, even without __main__) reaches guard through its imports
-    scripts = {}
-    for path in glob.glob(os.path.join(HERE, "*.py")) + glob.glob(os.path.join(HERE, "*", "*.py")):
-        text = open(path, encoding="utf-8-sig", errors="replace").read()
-        try:
-            tree = ast.parse(text)
-        except SyntaxError as err:
-            fails.append("%s failed to parse: %s" % (os.path.relpath(path, HERE), err))
-            continue
-        names = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                names |= {a.name.split(".")[0] for a in node.names}
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                names.add(node.module.split(".")[0])
-        stem = os.path.basename(path)[:-3]
-        # a script: a module-level `if` asking whether __name__ is "__main__" (a mention of "__main__" elsewhere is none)
-        main_ = any(isinstance(node, ast.If) and any(
-            isinstance(c, ast.Compare) and isinstance(c.left, ast.Name) and c.left.id == "__name__"
-            and any(isinstance(v, ast.Constant) and v.value == "__main__" for v in c.comparators)
-            for c in ast.walk(node.test)) for node in tree.body)
-        scripts[stem] = (path, names, main_ or stem.startswith("test_"))
-    reach = {"guard"}
-    grew = True
-    while grew:
-        grew = False
-        for name, (_, names, _) in scripts.items():
-            if name not in reach and names & reach:
-                reach.add(name)
-                grew = True
-    for name, (path, _, main_) in sorted(scripts.items()):
-        if main_ and name not in reach:
-            fails.append("%s runs uncontained: it imports nothing that imports guard" % os.path.relpath(path, HERE))
     for f in fails:
         print("FAIL", f)
     print("guard: %d failed" % len(fails))

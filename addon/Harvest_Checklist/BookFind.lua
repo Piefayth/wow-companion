@@ -752,11 +752,6 @@ function P.thing(key)
 	return { id = "thing:" .. key, kind = "thing", key = key, record = records[subject] }
 end
 function P.map(from) return { id = "map:" .. from.place.id, kind = "map", from = from } end
--- a tool's place beneath a page it linked to (the window design, section 1: "Links between tabs"):
--- from = { key, tab (the tool's tab), trail (its crumbs: { "Counter", "Sell" }), back (puts the
--- tool's tab back as it was) }. Never drawn: the stack's top is never it; popping to it hands the
--- player back to the tool's tab and leaves the Compendium at Home.
-function P.tool(from) return { id = "tool:" .. from.key, kind = "tool", from = from } end
 -- an item's prices over time, given the whole page (the window design, 2.2)
 function P.chart(id, house) return { id = "chart:" .. id, kind = "chart", item = id, house = house } end
 local nav = WC.Nav.New(P.home())

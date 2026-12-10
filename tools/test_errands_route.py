@@ -1,4 +1,4 @@
-"""The Errands tab, from its design (python -I tools/test_errands_route.py; needs lupa).
+"""The Errands tab, from its design (python -I tools/guard.py tools/test_errands_route.py; needs lupa).
 
 player/research/window-information-design-2026-12-04.md (section 4): loads the real Style.lua,
 ScrollBar.lua, Chart.lua, Nav.lua and ToolPage.lua (Core) and ErrandsRoute.lua on the Auction test's

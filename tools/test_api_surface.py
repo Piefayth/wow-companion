@@ -1,7 +1,7 @@
 """The API surface (tools/api_surface.py) is what its sources make, byte for byte, and names every
 widget method by its script object; the client's list of names (ApiNames.lua) reads back whole.
 
-    python -I tools/test_api_surface.py"""
+    python -I tools/guard.py tools/test_api_surface.py"""
 import os
 import re
 import sys
@@ -36,7 +36,7 @@ build = api_surface.ui_build(source)
 for name in FILES:
     committed = read(os.path.join(ROOT, "docs", name))
     check(committed == made[name], f"docs/{name} is not what the sources make (Blizzard's UI source of build "
-                                   f"{build}): python -I tools/api_surface.py")
+                                   f"{build}): python -I tools/guard.py tools/api_surface.py")
 
 # every method row is under a script object of the docs, and every documented method has its row
 objects = set()

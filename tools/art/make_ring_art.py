@@ -1,7 +1,7 @@
 """The wheels' art, in Blizzard's radial language (docs/looks.md): dark pieces
 shaded from the hub, a double bronze rim, a soft shadow, a copper lit piece.
 
-    python tools/make_ring_art.py   writes addon/SimpleController_Wheels/Art/
+    python tools/guard.py tools/art/make_ring_art.py   writes addon/SimpleController_Wheels/Art/
 
 Each wheel is one piece drawn twice, at rest and lit, both the top piece: the ring
 turns a copy into place for each direction (SetRotation), so each piece can be

@@ -21,18 +21,17 @@ pub(super) fn schema() -> String {
           "items": {
             "type": "object",
             "properties": {
-              "kind":  { "type": "string", "enum": ["chat", "send", "macro", "press", "reload", "bar", "lua", "module", "panel"] },
+              "kind":  { "type": "string", "enum": ["chat", "send", "macro", "reload", "bar", "lua", "module", "panel"] },
               "text":  { "type": "string" },
               "name":  { "type": "string" },
               "body":  { "type": "string" },
               "label": { "type": "string" },
-              "macro": { "type": "string" },
               "slot":  { "type": "integer" },
               "what":  { "type": "string", "enum": ["spell", "macro", "item", "empty"] },
               "holds": { "type": "string" },
               "code":  { "type": "string" },
               "remove": { "type": "boolean" },
-              "times": { "type": "integer" },
+              "title": { "type": "string" },
               "close": { "type": "boolean" },
               "panel": { "$ref": "#/$defs/page" }
             },
@@ -75,14 +74,7 @@ pub(super) fn spoken(command: &Value) -> io::Result<Spoken> {
         None => &[],
         Some(other) => return Err(io::Error::other(format!("steps isn't a list: {other}"))),
     };
-    let buttons = steps
-        .iter()
-        .filter(|step| matches!(step.get("kind").and_then(Value::as_str), Some("press" | "reload")))
-        .count();
-    if buttons > 1 {
-        return Err(io::Error::other("more than one button in one answer; only one can be offered"));
-    }
-    let mut built = steps.iter().enumerate().map(|(i, s)| step_inbox(s, i + 1)).collect::<io::Result<Vec<Msg>>>()?;
+    let mut built = steps.iter().map(step_inbox).collect::<io::Result<Vec<Msg>>>()?;
     let modules = steps
         .iter()
         .filter(|step| step.get("kind").and_then(Value::as_str) == Some("module"))
@@ -95,11 +87,9 @@ pub(super) fn spoken(command: &Value) -> io::Result<Spoken> {
         .collect();
     let look = command.get("look").and_then(Value::as_bool) == Some(true);
     let fresh = command.get("fresh").and_then(Value::as_bool) == Some(true);
-    // an answer's button replaces its conversation's last; one without a button takes
-    // the last away (a Reload left standing was pressed after the answer asked for no
-    // reload, 2026-11-28). Looking needs a reload, and a reload needs the player's press.
-    if buttons == 0 {
-        built.push(Msg::new(if look { "reload" } else { "unoffer" }));
+    // looking needs a reload, and a reload is the player's press (the panel's Reload UI)
+    if look {
+        built.push(Msg::new("reload"));
     }
     // several steps still ride in one message: one bell, applied in order
     let inbox = match built.len() {
@@ -122,14 +112,6 @@ fn step_inbox(command: &Value, index: usize) -> io::Result<Msg> {
             }
         }
         "macro" => Msg::new("macro").text("name", field(command, "name")?).text("body", field(command, "body")?),
-        "press" => {
-            let press = Msg::new("press").text("label", field(command, "label")?).text("macro", field(command, "macro")?);
-            // how many presses the button lasts; 0 keeps it until the next answer
-            match command.get("times").and_then(Value::as_i64) {
-                Some(times) => press.int("times", times.max(0)),
-                None => press,
-            }
-        }
         "reload" => Msg::new("reload"),
         "lua" => Msg::new("lua").text("code", field(command, "code")?),
         "module" => {
@@ -208,6 +190,17 @@ mod tests {
                          "steps[2].panel.views[1].sections[3].item", "steps[3].panel.sections[1].kind"] {
             assert!(lua.contains(expected), "{lua}");
         }
+    }
+
+    /// A look leaves the player the reload it waits for (the panel's Reload UI); an
+    /// answer without one sends nothing for its steps.
+    #[test]
+    fn a_look_asks_for_the_reload() {
+        let look = super::spoken(&serde_json::json!({ "say": "x", "steps": [], "look": true })).unwrap();
+        assert_eq!(look.inbox.unwrap().lua(), r#"{ kind = "reload" }"#);
+        let plain = super::spoken(&serde_json::json!({ "say": "x", "steps": [] })).unwrap();
+        assert!(plain.inbox.is_none());
+        assert!(super::spoken(&serde_json::json!({ "say": "x", "steps": [{ "kind": "press", "label": "Go", "macro": "/go" }] })).is_err());
     }
 
     #[test]

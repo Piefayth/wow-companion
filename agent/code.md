@@ -106,7 +106,7 @@ cite or check against. The game's own API, its client tables, Blizzard's UI, wha
 ## Speed and errors
 
 **Speed of our Lua** (Perf.lua, `WC.Perf`): `WC.Perf.Text()` read through the strip (or
-`python -I tools/perf.py`, `reset`, `bench '<function>' n`) gives each addon's ms per frame
+`python -I tools/guard.py tools/perf.py`, `reset`, `bench '<function>' n`) gives each addon's ms per frame
 (the game's profiler), our timed spans, and the saved spikes (frames over 5 ms: which
 addons, which spans ran, where). Every module's events and messages are spans already;
 time anything else with `WC.Perf.Wrap(label, fn)` or `WC.Perf.Call(label, fn, ...)` where a

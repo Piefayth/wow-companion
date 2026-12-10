@@ -152,20 +152,17 @@ CHAT = CreateFrame("Frame", nil, UIParent)
 CHAT.currentTab = 1
 SLOT, FOCUS, MOUSE, FIGHT = "one", true, false, false
 local noop = function() end
-HANDLERS, BOUND = {}, {}
-WC.Companion.remember = noop
+BOUND = {}
 WC.Companion.window = function() return CHAT end
-WC.Companion.built = WC.Companion.window
 WC.IsFocused = function() return FOCUS end
 WC.Mouse = function() return MOUSE end
 WC.PanelShown = function() return true end
 InCombatLockdown = function() return FIGHT end
 WowCompanion_ViewSlot = function() return SLOT end
-WC.Link = { Handle = function(k, fn) HANDLERS[k] = fn end }
 WC.Conversations = { Label = tostring }
 WC.ConvMenu = { BUTTON = "More", Open = function() return false end }
-WC.Window = { KeyPrompts = function() return {} end, Foot = noop }
-WC.RowPrompt, WC.Say, WowCompanion_Glyph = noop, noop, tostring
+WC.Window = { KeyPrompts = function() return {} end }
+WC.RowPrompt = noop
 WC.Perf = { Wrap = function(_, fn) return fn end }
 CHAT.GetWidth = function() return 400 end
 CHAT.jobsLegend = { foot = { SetShown = noop, SetWidth = noop },
@@ -180,32 +177,17 @@ WC.JobsModel = { new = function() return { jobs=jobs, Heard=function() return tr
     Ordered=function() return jobs end, CancelJob=function(_,id) CANCELLED=id end } end }
 """)
     agent = os.path.join(os.path.dirname(__file__), "..", "addon", "WowCompanion_Agent")
-    for name in ("Offer.lua", "Jobs.lua"):
-        with open(os.path.join(agent, name), encoding="utf-8") as source:
-            lua.execute(source.read())
+    with open(os.path.join(agent, "Jobs.lua"), encoding="utf-8") as source:
+        lua.execute(source.read())
     lua.execute(r"""
-local key = WowCompanionDo
-local function offer(macro) HANDLERS.press({ slot=SLOT, label="Demo", macro=macro, times=2 }) end
 local function tick() WCJobsKeys:GetScript("OnUpdate")(WCJobsKeys, 1) end
-local function press(down) key:GetScript("PreClick")(key,"LeftButton",down) end
-local function release(expected)
-    press(false); assert(key:GetAttribute("macrotext")==expected)
-    key:GetScript("PostClick")(key,"LeftButton",false); assert(not key:GetAttribute("macrotext"))
-end
-offer("/fixture"); tick()
-assert(BOUND.PAD1==WC.Offer.BUTTON and BOUND.PAD3=="WCJobsCancelKey" and BOUND.PAD4=="More" and not BOUND.PADLSTICK)
-assert(PROMPTS[1][2]=="Demo  x2" and PROMPTS[2][2]=="Cancel" and PROMPTS[3][2]=="More")
+tick()
+assert(BOUND.PAD3=="WCJobsCancelKey" and BOUND.PAD4=="More" and not BOUND.PAD1 and not BOUND.PADLSTICK)
+assert(PROMPTS[1][2]=="Cancel" and PROMPTS[2][2]=="More")
 WCJobsCancelKey:GetScript("OnClick")(); assert(CANCELLED==3)
-release(nil); press(true); offer("/changed"); release(nil)
-press(true); CHAT.currentTab=2; release(nil); tick(); assert(not next(BOUND))
-CHAT.currentTab=1; tick(); press(true); FOCUS=false; release(nil); FOCUS=true
-press(true); FIGHT=true; release(nil); FIGHT=false
-press(true); release("/changed"); assert(WC.Offer.Waiting()=="Demo")
-MOUSE=true
-tick(); assert(not next(BOUND) and key:IsShown())
-local function mouseDown() for _,f in ipairs(key.hooks.OnMouseDown) do f(key,"LeftButton") end end
-mouseDown(); SLOT="two"; WC.Offer.Show(); release(nil)
-SLOT="one"; WC.Offer.Show(); tick(); mouseDown(); release("/changed"); assert(not WC.Offer.Waiting())
+CHAT.currentTab=2; tick(); assert(not next(BOUND))
+CHAT.currentTab=1; tick(); assert(BOUND.PAD4=="More")
+MOUSE=true; tick(); assert(not next(BOUND) and #PROMPTS==0)
 """)
 
 

@@ -1,7 +1,7 @@
 """Puts the in-game test run (tools/sc_bars_test.lua) into the installed Simple
 Controller: Bars for a test session, or takes it out. A reload loads it.
 
-    python -I tools/sc_bars_test.py install|remove
+    python -I tools/guard.py tools/sc_bars_test.py install|remove
 
 Started and read from the companion: strip --send 'SCBarsTest.Start()' and
 'WowCompanion_Strip.Send(SCBarsTest.Report())'. `wow-companion install` takes it out

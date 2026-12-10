@@ -1,7 +1,7 @@
 """A picture for the Companion window's chat: a screenshot (or a crop of one)
 written where the game can draw it, and the line that shows it.
 
-    python tools/chatshot.py <image> <name> [x0 y0 x1 y1] [--max W]
+    python tools/guard.py tools/chatshot.py <image> <name> [x0 y0 x1 y1] [--max W]
 
 writes addon/WowCompanion_Agent/Shots/<name>.tga (padded to powers of two;
 gitignored, these are a conversation's, not the addon's) and the same file into
@@ -10,7 +10,7 @@ the installed addon, and prints the markdown line to put in `say`:
     ![caption](shot:<name>:<w>x<h>)
 
 The game reads a new texture file only after a /reload, so an answer showing
-one offers the Reload. The crop is in the image's own pixels; --max scales it
+one has a `reload` step. The crop is in the image's own pixels; --max scales it
 down to at most W pixels wide (a 4K crop is often wider than the chat).
 """
 import os

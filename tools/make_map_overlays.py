@@ -1,4 +1,4 @@
-"""Every map's overlays, for the Compendium's whole maps (python -I tools/make_map_overlays.py).
+"""Every map's overlays, for the Compendium's whole maps (python -I tools/guard.py tools/make_map_overlays.py).
 
 Writes addon/Harvest_Checklist/MapOverlays.lua: of every map art a map draws (UiMapXMapArt), each of its
 overlays (WorldMapOverlay: TextureWidth, TextureHeight, OffsetX, OffsetY, in the art's pixels) with its

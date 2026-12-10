@@ -5,7 +5,7 @@ Records.lua and Book.lua, as the game folds them. Prints counts only, and fails 
 Compendium would say wrongly of them (the critique's third round, 2026-12-04: a generator's
 invented records hid gaps that could never fire; only the real journal shows what Harvest writes).
 
-    python -I tools/book_real.py          (needs `pip install lupa`)
+    python -I tools/guard.py tools/book_real.py          (needs `pip install lupa`)
 
 Each list: its entries, how many have a gap, the most on one map. Then the checks:
   - a giver with no quest list read is a gap (its row: "quests not read" when nothing was handed in
@@ -23,7 +23,6 @@ import sys
 
 from lupa import lua51
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")

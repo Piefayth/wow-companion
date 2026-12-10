@@ -3,7 +3,7 @@ title bar and close button), drawn here as vector shapes, bevelled and lit
 from the top left, many samples to a pixel and averaged down, never
 Blizzard's art.
 
-    python tools/make_frame_art.py   writes addon/WowCompanion_Agent/Art/Frame-*-<v>.tga,
+    python tools/guard.py tools/art/make_frame_art.py   writes addon/WowCompanion_Agent/Art/Frame-*-<v>.tga,
                                      Close-*-<v>.tga,
                                      target/window-4k.png (the window mocked at 4K, its
                                      tabs and focus glow too) and target/window-top-4k.png
@@ -33,7 +33,6 @@ from make_scrollbar_art import write_tga, LIGHT, HALF, FOCUS_GLOW
 import sys
 _ART = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [_ART, os.path.dirname(_ART)]
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 VERSION = 26
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
@@ -153,8 +152,8 @@ def octagon_depth(xx, yy, x0, y0, x1, y1, c):
 # were long horizontal lines across the window (the player, 2026-12-06: "I want that texture replaced
 # with one without the lines that otherwise has the same look/feel"). Only that term went. Each
 # band keeps the level its streaks averaged to, so it reads as it did: the frame's title band, the
-# chosen tab's fill (make_tab_art.py), the drawer's and the foot's (make_foot_art.py).
-BAND_LEVEL = {"frame": 1.0112, "tab": 1.0023, "drawer": 0.9998, "foot": 0.9993}
+# chosen tab's fill (make_tab_art.py) and the drawer's.
+BAND_LEVEL = {"frame": 1.0112, "tab": 1.0023, "drawer": 0.9998}
 
 
 def slate(shape, which):

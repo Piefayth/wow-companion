@@ -7,10 +7,10 @@ behind-the-camera flag never flipped for creatures behind the player (2026-12-04
 protocol for the runs is player/research/plate-triangulation.md; tools/test_plates.py runs this
 on a simulated save.
 
-    python -I tools/plates.py install|remove   put the probe in the game's AddOns folder, or take it
+    python -I tools/guard.py tools/plates.py install|remove   put the probe in the game's AddOns folder, or take it
                                                out (a new folder: the game needs a full restart)
-    python -I tools/plates.py runs             the runs saved: step, who, length, lines
-    python -I tools/plates.py [report] [--save PATH] [--runs 3,4,...]
+    python -I tools/guard.py tools/plates.py runs             the runs saved: step, who, length, lines
+    python -I tools/guard.py tools/plates.py [report] [--save PATH] [--runs 3,4,...]
                                                the whole analysis over the runs (all by default)
 
 What it solves, from nothing assumed but the probe's lines:
@@ -130,12 +130,8 @@ def saves():
 
 
 def load(path):
-    from saves import lua_table, read
-    text = read(path)
-    at = text.find("HarvestPlateProbeDB = {")
-    if at < 0:
-        return {"runs": []}
-    db = lua_table(text, text.index("{", at))
+    from saves import read
+    db = read(path).variables.get("HarvestPlateProbeDB", {})
     db["runs"] = as_list(db.get("runs"))
     return db
 
