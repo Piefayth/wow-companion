@@ -1026,6 +1026,23 @@ function M.questItems(key, l)
 	for _, list in pairs(out) do table.sort(list) end
 	return out
 end
+-- The same eligible windows feed the page and the agent's item lookup.
+function M.itemWindowCounts(id, key, l, got)
+	local counts = {}
+	local asked = M.questItems(key, l)[id]
+	if not asked then
+		return { { got = got, windows = l.windows, share = not got.quest and M.lootShare(key, l) or nil } }
+	end
+	local qs = C.Claims.LootQuests(key)
+	for _, q in ipairs(asked) do
+		for _, it in ipairs(qs[q].items) do
+			if it.item == id then
+				counts[#counts + 1] = { quest = q, got = it, windows = qs[q].windows, share = M.lootShare(key, l, q) }
+			end
+		end
+	end
+	return counts
+end
 -- a quest's name for a label: the game's, else others' records', else "a quest"
 function M.questLabel(q)
 	local c = C.Claims.Quest(q)
@@ -3045,24 +3062,10 @@ function M.claimItemSections(id, thingRow, pace)
 				-- drops and a group's corpses apart
 				local label = (l.spell and (verb(R.SpellName(l.spell) or "Gathered") .. " from") or M.LOOT_FROM[l.side]) .. M.lootWay(l)
 				-- a quest item of a |quest key by each quest's own counts, never the key's
-				local counts = {}
-				local asked = M.questItems(key, l)[id]
-				if asked then
-					local qs = C.Claims.LootQuests(key)
-					for _, q in ipairs(asked) do
-						for _, it in ipairs(qs[q].items) do
-							if it.item == id then
-								counts[#counts + 1] = { label = ("%s, for %s"):format(label, M.questLabel(q)), got = it, windows = qs[q].windows,
-									share = M.lootShare(key, l, q), suffix = "|q" .. q }
-							end
-						end
-					end
-				else
-					-- (a quest item no quest's counts here hold: no share a kill, never the key's mixed one)
-					counts[1] = { label = label, got = got, windows = l.windows, share = not got.quest and M.lootShare(key, l) or nil, suffix = "" }
-				end
+				local counts = M.itemWindowCounts(id, key, l, got)
 				for _, k in ipairs(counts) do
-					if not ways[k.label] then ways[k.label], order[#order + 1], wayOf[k.label] = {}, k.label, M.lootKind(l) end
+					local label = k.quest and ("%s, for %s"):format(label, M.questLabel(k.quest)) or label
+					if not ways[label] then ways[label], order[#order + 1], wayOf[label] = {}, label, M.lootKind(l) end
 					local values = { ("%d of %d"):format(k.got.drops, k.windows), M.perKill(k.share, k.got.drops, k.windows),
 						M.each(k.got.drops - k.got.shared, k.got.quantity) }
 					local row
@@ -3073,9 +3076,9 @@ function M.claimItemSections(id, thingRow, pace)
 					else
 						row = thingRow(l.side == "npc" and { npc = l.id } or { object = l.id })
 					end
-					row.key = "ci:" .. key .. k.suffix
+					row.key = "ci:" .. key .. (k.quest and ("|q" .. k.quest) or "")
 					row.src, row.n = l.side == "fishing" and ("zone:" .. l.id) or (l.side .. ":" .. l.id), k.got.drops
-					local w = ways[k.label]
+					local w = ways[label]
 					w[#w + 1] = M.valuesRow(row, values)
 				end
 			end
@@ -3413,13 +3416,106 @@ function M.entrancesOn(map)
 	M.entranceMemo[map] = out
 	return out
 end
+-- Endpoints are map thousandths or world yards (inst, wx, wy). A taxi chart answers a
+-- particular origin; a node's discovery is a separate character-specific map observation.
+function M.travelOn(map)
+	local T = C.Sources.Travel()
+	local data = T and T.Data or {}
+	local b, who = bs.book, me()
+	local mine = b.travel and b.travel[who] or {}
+	local result = { legs = {}, bound = mine.bound, build = data.build, nodes = {} }
+	local inst, top, left = R.MapOrigin(map)
+	local w, h = R.MapSize(map)
+	local function on(p)
+		if not p then return end
+		if p.map == map then return p end
+		if inst and w and h and w > 0 and h > 0 and p.inst == inst and p.wx and p.wy then
+			local x, y = (left - p.wy) / w, (top - p.wx) / h
+			if x >= 0 and x <= 1 and y >= 0 and y <= 1 then return { map = map, x = x * 1000, y = y * 1000 } end
+		end
+	end
+	local nodes, chartsByNode = {}, {}
+	for _, master in pairs(b.nodes or {}) do
+		local e = b.npcs[master.npc]
+		local chart = e and e.flights and e.flights[who]
+		local old = chart and chartsByNode[chart.node]
+		if chart and chart.node and (not old or (chart.t or 0) > (old.t or 0)) then chartsByNode[chart.node] = chart end
+	end
+	for id, r in pairs(data.nodes or {}) do
+		nodes[id] = { node = id, name = r.name, side = r.side, inst = r.c, wx = r.x, wy = r.y }
+	end
+	for m, charts in pairs(b.taxis or {}) do
+		local chart = charts[who]
+		for _, r in ipairs(chart and chart.rows or {}) do
+			local n = nodes[r.node] or { node = r.node }
+			nodes[r.node] = n
+			if m == map then n.faction = r.faction end
+			if r.known ~= nil and (not n.at or chart.t and chart.t >= n.at) then n.known, n.at = r.known, chart.t end
+			if m == map and r.x and r.y then n.map, n.x, n.y = map, r.x, r.y end
+		end
+	end
+	local live = R.TaxiNodes(map)
+	for id, n in pairs(nodes) do
+		if live[id] and live[id].known ~= nil then n.known, n.at, n.live = live[id].known, nil, true end
+		if on(n) then result.nodes[id] = n end
+	end
+	local function leg(kind, a, z, evidence)
+		local start, finish = on(a), on(z)
+		if not (start or finish) then return end
+		local row = { kind = kind, from = a, to = z, start = start, finish = finish, evidence = evidence }
+		result.legs[#result.legs + 1] = row
+		return row
+	end
+	for id, n in pairs(result.nodes) do
+		local claim = {}
+		for _, r in ipairs(C.Claims.Routes(id) or {}) do claim[r.to] = r end
+		local chart = chartsByNode[id]
+		local destinations = {}
+		for to in pairs((data.flights or {})[id] or {}) do destinations[to] = true end
+		for to in pairs(claim) do destinations[to] = true end
+		if chart and chart.node == id then
+			for _, r in ipairs(chart.rows) do if r.node ~= id then destinations[r.node] = r end end
+		end
+		for to, seen in pairs(destinations) do
+			local dest = nodes[to] or { node = to }
+			local row = leg("flight", n, dest)
+			row.chart, row.chartAt = type(seen) == "table" and seen or nil, type(seen) == "table" and chart.t or nil
+			local track = data.flights and data.flights[id] and data.flights[id][to]
+			if row.chart and row.chart.reach ~= nil then
+				if row.chart.reach == R.FlightState("Reachable") then row.usable = true
+				elseif row.chart.reach == R.FlightState("Unreachable") then row.usable = false end
+			end
+			row.yards, row.trackSeconds = track and track.yards, track and track.seconds
+			row.claim = claim[to]
+			if row.claim then row.source = C.Claims.Source(row.claim.build, "flights") end
+		end
+	end
+	local function endpoint(d) return { name = d.name, inst = d.c, wx = d.x, wy = d.y, wait = d.wait } end
+	local faction = R.PlayerFaction()
+	for id, tr in pairs(data.transports or {}) do
+		local stops = tr.docks or tr.stops or {}
+		for i, stop in ipairs(stops) do
+			local dest = stops[i % #stops + 1]
+			local row = leg(tr.vessel or "transport", endpoint(stop), endpoint(dest))
+			if row then
+				row.transport, row.side, row.shore = id, tr.side, tr.docks ~= nil
+				if tr.side and faction then row.sideAllows = tr.side == "Both" or tr.side == faction end
+			end
+		end
+	end
+	for _, r in ipairs(mine) do
+		leg(r.kind, r.from.node and nodes[r.from.node] or r.from, r.to, r)
+	end
+	if mine.bound then leg("bound", nil, mine.bound, mine.bound) end
+	return result
+end
 -- What the map showed of itself (Book's b.taxis, b.pois, b.graveyards) and the client's own table its
 -- dungeon entrances, each a section of places on it: its flight points (the client's name; its side;
 -- whether this character knows it, the game's answer, else this character's read, else another's, the
 -- section saying so; the master there its door), points of interest (the game's name; the map it leads
 -- into, its door; the faction it belongs to), graveyards (whether one can be chosen) and dungeon
 -- entrances (M.entrancesOn), values in columns
-function M.placeFill(it) it.placed = it.pt and M.pointsPlace(it.map, { it.pt }) or nil end
+function M.placeFill(it) it.placed = M.pointsPlace(it.map, it.points) end
 function M.mapSections(map)
 	local out = {}
 	-- each a place on the map, its spot made when its row is first painted (a zone's list holds dozens;
@@ -3427,7 +3523,7 @@ function M.mapSections(map)
 	local function place(key, name, r, values, go, atlas)
 		local show = not go and r.x and r.y and C.Map(map) and M.openPoint or nil
 		return { key = key, name = name, right = "", cols = #values > 0 and values or nil, map = map, go = go, act = show, actWords = show and "Show on map", atlas = atlas,
-			pt = (r.x and r.y) and { x = r.x, y = r.y } or nil, fill = M.placeFill }
+			points = (r.x and r.y) and { r } or nil, fill = M.placeFill }
 	end
 	local function section(label, rows, titles)
 		if #rows == 0 then return end
@@ -3470,6 +3566,27 @@ function M.mapSections(map)
 	rows = {}
 	for _, d in ipairs(M.entrancesOn(map)) do rows[#rows + 1] = place("map:door:" .. d.id, d.name or "A dungeon not named", d, {}) end
 	section("Dungeon entrances", rows, {})
+	rows = {}
+	local travel = M.travelOn(map)
+	local function endpointName(p)
+		if p then return p.name or p.node or (p.map and zoneName(p.map)) end
+	end
+	for i, leg in ipairs(travel.legs) do
+		local a, z = leg.from, leg.to
+		local origin, dest = endpointName(a), endpointName(z)
+		local name = origin and dest and (origin .. " → " .. dest) or origin or dest or leg.transport
+		local r = leg.evidence
+		local seconds = r and r.seconds or leg.claim and leg.claim.seconds or leg.trackSeconds
+		local status
+		if leg.usable ~= nil then status = leg.usable and "Reachable" or "Unreachable" end
+		if not status and z.known ~= nil then status = z.known and "Discovered" or "Undiscovered" end
+		local row = place("travel:" .. i, name and (leg.kind .. " " .. name) or leg.kind, leg.start or leg.finish,
+			{ status or leg.side or "", seconds and ("%g s"):format(seconds) or "" }, nil, "poi-town")
+		row.travel = true
+		if row.points and leg.start and leg.finish and leg.finish.x and leg.finish.y then row.points[2] = leg.finish end
+		rows[#rows + 1] = row
+	end
+	section("Travel", rows, { "Access", "Measured" })
 	return out
 end
 -- the quests whose log zone other players' records put on map (Claims' QuestsOn; a quest's log zone,
@@ -3554,6 +3671,14 @@ M.OBJ = { monster = "Kill", item = "Bring", object = "Use", gameobject = "Use", 
 function M.claimQuestSections(q, gives, takes)
 	local out = {}
 	local c = C.Claims.Quest(q)
+	local also = C.Claims.AlsoDone(q)
+	if also then
+		local rows = { { key = "also:sample", note = ("%d characters, %d members, build %s"):format(also.characters, also.members, also.source.build) } }
+		for _, id in ipairs(also.before) do
+			rows[#rows + 1] = { key = "also:" .. id, name = questName(id), link = { quest = id }, go = P.thing("quest:" .. id) }
+		end
+		out[#out + 1] = { label = "These characters had also done", right = tostring(#also.before), rows = rows }
+	end
 	if not c then return out end
 	local rows = {}
 	if c.level then rows[#rows + 1] = { key = "cq:level", name = "Level", right = c.minLevel and c.minLevel ~= c.level and ("%d, taken from %d"):format(c.level, c.minLevel) or tostring(c.level) } end

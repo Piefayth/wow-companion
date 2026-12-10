@@ -1011,13 +1011,13 @@ local fogs = {}
 UI.fogShown = 0
 -- a thing of the set's place on map: { x, y } yards (its first spot, else area, else patch)
 local function centreOf(it, map)
-	local p = it.e and it.map == map and it.placed
+	local p = it.map == map and it.placed
 	return p and B.Middle(p) or nil
 end
 function UI.mapStops(ent)
 	local out = {}
 	for _, it in ipairs(UI.items) do
-		if it.e and centreOf(it, ent.place.map) then out[#out + 1] = it end
+		if (it.e or it.travel) and centreOf(it, ent.place.map) then out[#out + 1] = it end
 	end
 	return out
 end
@@ -1142,9 +1142,11 @@ function UI.drawMapPlace(ent)
 	C.Walk(map)
 	local stops = UI.mapStops(ent)
 	local subject = ent.place.subject
-	if subject and subject.e then
+	if subject and (subject.e or subject.travel) then
 		local found
-		for _, it in ipairs(stops) do if keyOf(it.e) == keyOf(subject.e) then found = it break end end
+		for _, it in ipairs(stops) do
+			if (subject.travel and subject.key == it.key) or (subject.e and it.e and keyOf(it.e) == keyOf(subject.e)) then found = it break end
+		end
 		if not found then stops[#stops + 1] = subject; found = subject end
 		if not ent.cursor then ent.cursor = found.key end
 	end
@@ -1163,7 +1165,7 @@ function UI.drawMapPlace(ent)
 	end
 	UI.mapChosen, UI.mapGround = chosen, ground
 	UI.fogMap = C.Map(map) and map or nil
-	local sub = chosen and { e = chosen.e, map = map, placed = chosen.placed, set = stops }
+	local sub = chosen and { e = chosen.e, map = map, placed = chosen.placed, atlas = chosen.atlas, set = stops }
 		or { map = map, set = stops, placed = ground and { spots = {}, areas = { { x = ground.x, y = ground.y,
 			shape = G.BoxShape(ground.x - G.CELL / 2, ground.y - G.CELL / 2, ground.x + G.CELL / 2, ground.y + G.CELL / 2) } } } or nil }
 	if not chosen and not ground and subject then sub.placed = subject.placed end
@@ -1181,6 +1183,8 @@ function UI.drawMapPlace(ent)
 		local _, px, py = player()
 		local d = px and math.sqrt((px - ground.x) ^ 2 + (py - ground.y) ^ 2)
 		lines = { "|cffffd100Ground never walked|r", d and ("%s from you; walk it with Harvest mode on (every nameplate, off the screen too)"):format(yards(d)) or "Walk it with Harvest mode on (every nameplate, off the screen too)" }
+	elseif chosen and chosen.travel then
+		lines = { chosen.name, table.concat(chosen.cols or {}, "  ") }
 	elseif chosen then
 		local all = bs.factLines(chosen, sub.placed)
 		lines = { join({ all[1], all[2] }, "  "), join({ all[3], all[#all] ~= all[3] and all[#all] or nil }, "  ") }

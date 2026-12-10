@@ -25,6 +25,8 @@ The addon is in the WowCompanion group (install lays it down) and loads at login
 Lua (at 2.6 MB it was read in 31 ms in Lua 5.1).
 Licence: CC BY 4.0, credited in the addon's LICENSE-DATA.txt and its Credits page.
 """
+from graphlib import TopologicalSorter
+from urllib.parse import quote
 import json
 import os
 import sys
@@ -192,6 +194,31 @@ def xp_of(q, table):
     return str(int(round(row[diff] * mult)))
 
 
+# Forever account/tutorial completions documented in the pinned quest-data audit.
+ACCOUNT_FLAGS = {95998, 96101, 96604, 96605, 96606, 96607, 96608, 99582}
+
+
+def observed_before(rows):
+    """Transitive reduction of this build's co-completion graph. No ordering across builds."""
+    graph = {int(q): set(row["before"]) - ACCOUNT_FLAGS for q, row in rows.items() if int(q) not in ACCOUNT_FLAGS}
+    ancestors = {}
+    for quest in TopologicalSorter(graph).static_order():
+        parents = graph.get(quest, set())
+        indirect = set().union(*(ancestors[p] for p in parents))
+        ancestors[quest] = parents | indirect
+        if quest in graph:
+            yield quest, sorted(parents - indirect)
+
+
+def bartering(row):
+    return "+".join(f"{rank}:{standing}:{price}" for rank, costs in sorted((row.get("bartered") or {}).items())
+                    for standing, price in sorted(costs.items()))
+
+
+def flag(row, field):
+    return str(int(row[field])) if field in row else ""
+
+
 class Pack:
     def __init__(self):
         self.lines = skill_lines()
@@ -199,6 +226,7 @@ class Pack:
         self.npc = {}
         self.obj = {}
         self.quest = {}
+        self.also = {}
         self.loot = {}
         self.vendor = {}
         self.trainer = {}
@@ -286,7 +314,7 @@ class Pack:
         if d:
             for i, v in (d.get("vendors") or {}).items():
                 rows = []
-                for e in (v.get("entries") or {}).values():
+                for key, e in (v.get("entries") or {}).items():
                     thing = ("i%d" % e["itemId"]) if "itemId" in e else ("c%d" % e["currencyId"]) if "currencyId" in e \
                         else ("s%d" % e["spellId"]) if "spellId" in e else None
                     if not thing:
@@ -296,7 +324,7 @@ class Pack:
                                                    c.get("amount", 1)) for c in e.get("costItems") or [])
                     rows.append(",".join([thing, str(e.get("stack", 1)), "1" if e.get("limited") else "",
                                           str(e.get("stockMax", "")),
-                                          "/".join(str(costs.get(str(s), "")) for s in range(4, 9)), extra]))
+                                          "/".join(str(costs.get(str(s), "")) for s in range(4, 9)), extra, key, bartering(e), flag(e, "startsQuest")]))
                 self.vendor[int(i)] = {"rows": ";".join(sorted(rows)), "build": bi, "sources": v.get("sources", 0)}
                 r = self.n(i)
                 if "repairs" in v:
@@ -314,7 +342,9 @@ class Pack:
                     t["rows"][int(sid)] = ",".join([str(sid), str(s.get("level", "")),
                                                    str(skill_line(self.lines, skill)) if skill else "",
                                                    str(s.get("skillRank", "")),
-                                                   "/".join(str(costs.get(str(st), "")) for st in range(4, 9))])
+                                                   "/".join(str(costs.get(str(st), "")) for st in range(4, 9)),
+                                                   bartering(s), "+".join(quote(a, safe="") for a in s.get("abilities") or []),
+                                                   flag(s, "profession"), flag(s, "step"), str(bi)])
                 t["build"], t["sources"] = bi, max(t.get("sources", 0), v.get("sources", 0))
                 r = self.n(i)
                 if v.get("trainerType") is not None:
@@ -346,6 +376,7 @@ class Pack:
                 l = self.loot.setdefault(key, {"windows": 0, "items": {}, "deaths": 0, "empty": 0, "unknown": 0,
                                                  "copper": 0, "copperWindows": 0})
                 l["windows"] += v.get("windows", 0)
+                l.setdefault("maps", set()).update(p["uiMap"] for p in v.get("positions") or [] if p.get("uiMap"))
                 # coin, which the addon's records leave out: tools/farm.py's worth of a corpse
                 l["copper"] += v.get("copper", 0)
                 l["copperWindows"] += v.get("copperWindows", 0)
@@ -379,6 +410,12 @@ class Pack:
                     for f in ("deaths", "empty", "unknown"):
                         lq[f] += qv.get(f, 0)
                 l["build"], l["sources"] = bi, max(l.get("sources", 0), v.get("sources", 0))
+        d = eglink.dataset(b, "quest_prerequisites")
+        if d:
+            for quest, before in observed_before(d["quests"]):
+                row = d["quests"][str(quest)]
+                self.also[quest] = "\t".join([str(row["characters"]), str(row["members"]), str(bi),
+                                               ";".join(map(str, before))])
         d = eglink.dataset(b, "quests.enUS")
         if d:
             for i, v in (d.get("quests") or {}).items():
@@ -398,7 +435,7 @@ class Pack:
     def records(self):
         """kind -> [(id, string)]"""
         out = {"npc": [], "object": [], "quest": [], "vendor": [], "trainer": [], "loot": [], "lootOf": [], "flight": [], "route": [], "item": [],
-               "zoneQuests": [], "lootQuest": []}
+               "zoneQuests": [], "lootQuest": [], "also": sorted(self.also.items())}
         # who gives and takes each quest, and what comes before it: the reverse of the NPCs' and
         # objects' own lists and of each quest's next
         givers, enders, prev = {}, {}, {}
@@ -465,8 +502,9 @@ class Pack:
                                                                 for it, (d, n, s) in sorted(lq["items"].items()))))
             if kept:
                 out["lootQuest"].append((key, "/".join(kept)))
-            out["loot"].append((key, "%d,%d,%d,%d\t%s\t%s\t%s" % (l["deaths"], l["empty"], l["unknown"], l["windows"],
-                                                                  looted, l.get("build", ""), l.get("sources", ""))))
+            counts = "%d,%d,%d,%d" % (l["deaths"], l["empty"], l["unknown"], l["windows"])
+            maps = ";".join(map(str, sorted(l.get("maps", ()))))
+            out["loot"].append((key, "\t".join([counts, looted, str(l.get("build", "")), str(l.get("sources", "")), maps]).rstrip("\t")))
         # a thing's loot keys, each its way past the thing ("", "|group", "|spell:8613|quest"...): a
         # thing's page reads every way it gave without walking every key
         ways = {}
@@ -485,17 +523,23 @@ class Pack:
                 parts.append(",".join([str(b2), "/".join(str(r["costs"].get(st, "")) for st in range(4, 9)), str(secs),
                                        "-".join(map(str, r["hops"])), str(r.get("build", "")), str(r.get("sources", ""))]))
             out["route"].append((a, ";".join(parts)))
-        # an item's sources the other records hold: the vendors selling it, the loot sources it came from
-        sold, dropped = {}, {}
-        for i, v in self.vendor.items():
-            for row in v["rows"].split(";"):
+        # Reverse references only. Counts and terms stay on their original rows.
+        items = {}
+        def index(item, column, key):
+            items.setdefault(item, [set(), set(), set()])[column].add(key)
+        for npc, vendor in self.vendor.items():
+            for row in vendor["rows"].split(";"):
                 if row.startswith("i"):
-                    sold.setdefault(int(row[1:].split(",")[0]), []).append(str(i))
-        for key, l in self.loot.items():
-            for it in l["items"]:
-                dropped.setdefault(it, []).append(key)
-        for it in sorted(set(sold) | set(dropped)):
-            out["item"].append((it, "%s	%s" % (";".join(sorted(sold.get(it, []), key=int)), ";".join(sorted(dropped.get(it, []))))))
+                    index(int(row[1:].split(",")[0]), 0, npc)
+        for key, loot in self.loot.items():
+            for item in loot["items"]:
+                index(item, 1, key)
+        for quest, rec in self.quest.items():
+            for field in ("items", "choices"):
+                for reward in filter(None, rec.get(field, "").split(";")):
+                    index(int(reward.split(",")[0]), 2, quest)
+        for item, cols in sorted(items.items()):
+            out["item"].append((item, "\t".join(";".join(map(str, sorted(col))) for col in cols)))
         # the quests each map lists, by their zone (an area): its one map (area_maps); an area of
         # several stops the pack, one of none is listed on no map and said
         maps_of, on, none = area_maps(), {}, {}
@@ -586,7 +630,7 @@ def main(argv):
     print("total %.0f KB in %s" % (total / 1024, OUT))
 
 
-COMBINED_FORM = 2  # what combined() keeps: a change makes a new cache
+COMBINED_FORM = 5  # what combined() keeps: a change makes a new cache
 
 
 def combined():

@@ -614,13 +614,13 @@ PARSER = {
     "eglink:npc": "Npc", "eglink:object": "Object", "eglink:quest": "Quest", "eglink:vendor": "Vendor",
     "eglink:trainer": "Trainer", "eglink:loot": "Loot", "eglink:route": "Routes", "eglink:item": "Item",
     "eglink:flight": "Flight", "eglink:lootOf": "LootOf", "eglink:builds": "Source", "eglink:zoneQuests": "QuestsOn",
-    "eglink:lootQuest": "LootQuests",
+    "eglink:lootQuest": "LootQuests", "eglink:also": "AlsoDone",
     "droptables:mob": "Drops",
     "droptables:item": "Item",
 }
 # the Claims functions a consumer calls, each answer a proxy
 ANSWERS = ["Npc", "Object", "Quest", "Vendor", "Trainer", "Loot", "Drops", "Item", "Routes", "Master", "Flight", "LootOf",
-           "Source", "DropSource", "CREDITS", "QuestsOn", "ItemName", "ItemIds", "LootQuests"]
+           "Source", "DropSource", "CREDITS", "QuestsOn", "ItemName", "ItemIds", "LootQuests", "AlsoDone"]
 
 
 def atom(shape):
@@ -793,7 +793,7 @@ for _, key in ipairs(SHOW) do
 		local e = side == "npc" and book.npcs[id] or side == "object" and book.objects[id]
 		if e then M.thingRow(e, MAP, true, 500, 500) end
 		if SRC and side == "item" then SRC.sources(id) end
-		if SRC and side == "npc" then SRC.npc(id) SRC.npcName(id) end
+		if SRC and side == "npc" then SRC.npc(id) SRC.npcName(id) PROVIDED.compendium.thing("npc", id) end
 		if SRC and side == "object" and SRC.object then SRC.object(id) end
 		UI.push(C.BookPlaces.thing(key))
 		frames(2)
@@ -874,6 +874,8 @@ def things(table, id, Cl):
         out.append("npc:%s" % id)
     elif name in ("object", "quest", "item"):
         out.append("%s:%s" % (name, id))
+    elif name == "also":
+        out.append("quest:%s" % id)
     elif name == "route":
         for node in [id]:
             master = Cl.Master(node)

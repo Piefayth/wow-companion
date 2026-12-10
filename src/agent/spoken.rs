@@ -320,7 +320,7 @@ fn section_msg(s: &Value, depth: u8) -> io::Result<Msg> {
             r = opt_text(r, val, "kind");
             r = opt_id(r, val, "id");
             r = opt_int(r, val, "need");
-            r = opt_int(r, val, "target");
+            r = opt_id(r, val, "target");
             r = opt_int(r, val, "map");
             r = opt_num(r, val, "x");
             r = opt_num(r, val, "y");
@@ -421,6 +421,7 @@ mod tests {
             "sections": [
                 { "type": "page", "to": "npc:11735" },
                 { "type": "map", "map": 1451, "route": true, "marks": [{ "to": "npc:15170" }, { "x": 51.5, "y": 38.2, "label": "Camp" }] },
+                { "type": "live", "values": [{ "kind": "distance", "target": "npc:9136" }] },
                 { "type": "compare", "items": ["item:8170", "item:14047"], "metrics": ["price", "bags"] },
                 { "type": "list", "label": "OPTIONS", "entries": [
                     { "label": "Silithus loop", "detail": "Scorpids", "page": { "title": "Silithus loop", "to": "zone:1451" } }
@@ -434,6 +435,7 @@ mod tests {
         let step = serde_json::json!({ "kind": "panel", "title": "Silithus", "panel": payload });
         let lua = super::step_inbox(&step).unwrap().lua();
         assert!(lua.contains(r#"kind = "panel""#) && lua.contains(r#"to = "npc:11735""#) && lua.contains("51.5") && lua.contains(r#"to = "zone:1451""#), "{lua}");
+        assert!(lua.contains(r#"target = "npc:9136""#), "{lua}");
         assert!(!lua.contains("reply") && !lua.contains("ignored") && !lua.contains("choices"), "talk-back fields must not serialize: {lua}");
 
         let close = serde_json::json!({ "kind": "panel", "close": true });

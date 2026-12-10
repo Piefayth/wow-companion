@@ -35,7 +35,7 @@
 --   Cl.LootOf(side, id) the loot keys of one thing, every way it gave
 --   Cl.LootQuests(key) a |quest loot key's counts per quest: { [quest] = { deaths, empty, unknown, windows, items } }
 --   Cl.Item(id)         who the records say sells it and what gave it: { vendors = { npc }, loot = { key },
---                       dropped = { npc }, skinned = { npc } (the last two Drop Tables') }
+--                       rewards = { quest }, dropped = { npc }, skinned = { npc } (the last two Drop Tables') }
 --   Cl.Routes(node)     the flights recorded from a node: { { to, cost = { [standing] = copper }, seconds,
 --                       hops = { node, ... }, build, sources } }, by destination
 --   Cl.Master(node)     the flight master recorded at a node (an NPC ID), nil when none was
@@ -79,7 +79,7 @@ end
 -- the game's classification numbers (creature cache) as Harvest's words (UnitClassification's)
 local CLASS = { [0] = "normal", [1] = "elite", [2] = "rareelite", [3] = "worldboss", [4] = "rare", [5] = "trivial", [6] = "minus" }
 
-local cache = { npc = {}, object = {}, quest = {}, vendor = {}, trainer = {}, loot = {}, item = {}, route = {}, mob = {}, lootQuest = {} }
+local cache = { also = {}, npc = {}, object = {}, quest = {}, vendor = {}, trainer = {}, loot = {}, item = {}, route = {}, mob = {}, lootQuest = {} }
 local function cached(kind, id, parse, from, as)
 	local c = cache[as or kind][id]
 	if c ~= nil then return c or nil end
@@ -205,6 +205,13 @@ local function ids(f)
 	for n in (f or ""):gmatch("%d+") do out[#out + 1] = tonumber(n) end
 	return out
 end
+-- Common earlier completions among the characters who accepted the quest, reduced per build.
+function Cl.AlsoDone(id)
+	return cached("also", id, function(f)
+		return { characters = tonumber(f[1]), members = tonumber(f[2]), source = Cl.Source(num(f[3]), "quest_prerequisites"),
+			before = ids(f[4]) }
+	end)
+end
 function Cl.Item(id)
 	local c = cache.item[id]
 	if c ~= nil then return c or nil end
@@ -215,7 +222,7 @@ function Cl.Item(id)
 		local f, f2 = fields(s or "\t"), fields(s2 or "\t")
 		local loot = {}
 		for key in (f[2] or ""):gmatch("[^;]+") do loot[#loot + 1] = key end
-		c = { vendors = ids(f[1]), loot = loot, dropped = ids(f2[1]), skinned = ids(f2[2]) }
+		c = { vendors = ids(f[1]), loot = loot, rewards = ids(f[3]), dropped = ids(f2[1]), skinned = ids(f2[2]) }
 	end
 	cache.item[id] = c or false
 	return c or nil
@@ -251,25 +258,42 @@ function Cl.Master(node)
 	return masters[node]
 end
 
--- a ware: { item | currency | spell, stack, limited, stockMax, cost = { [standing 4..8] = copper },
--- costs = { { item | currency, n }, ... } (what it costs besides coin: EG Link's costItems, "i123x2+c45x10") }
+-- Vendor and trainer prices in copper at each observed standing, with Bartering ranks apart.
+local function prices(p, discounted)
+	local costs, bartered = {}, {}
+	local standing = 4
+	for c in ((p or "") .. "/"):gmatch("([^/]*)/") do
+		costs[standing] = num(c)
+		standing = standing + 1
+	end
+	for rank, st, copper in (discounted or ""):gmatch("([^+:]+):(%d+):(%d+)") do
+		rank = tonumber(rank) or rank
+		bartered[rank] = bartered[rank] or {}
+		bartered[rank][tonumber(st)] = tonumber(copper)
+	end
+	return costs, bartered
+end
+local function flag(s)
+	if s == "0" or s == "1" then return s == "1" end
+end
+local function columns(row)
+	local out = {}
+	for v in (row .. ","):gmatch("([^,]*),") do out[#out + 1] = v end
+	return out
+end
 function Cl.Vendor(id)
 	return cached("vendor", id, function(f)
 		local rows = {}
 		for r in f[1]:gmatch("[^;]+") do
-			local p = {}
-			for v in (r .. ","):gmatch("([^,]*),") do p[#p + 1] = v end
+			local p = columns(r)
 			local kind, n = p[1]:match("^(%a)(%d+)$")
-			local w = { stack = num(p[2]) or 1, limited = p[3] == "1", stockMax = num(p[4] or ""), cost = {}, costs = {} }
+			local w = { stack = num(p[2]) or 1, limited = p[3] == "1", stockMax = num(p[4] or ""), costs = {} }
 			for k, cid, n in (p[6] or ""):gmatch("(%a)(%d+)x(%d+)") do
 				w.costs[#w.costs + 1] = { item = k == "i" and tonumber(cid) or nil, currency = k == "c" and tonumber(cid) or nil, n = tonumber(n) }
 			end
 			if kind == "i" then w.item = tonumber(n) elseif kind == "c" then w.currency = tonumber(n) else w.spell = tonumber(n) end
-			local st = 4
-			for c in ((p[5] or "") .. "/"):gmatch("([^/]*)/") do
-				w.cost[st] = num(c)
-				st = st + 1
-			end
+			w.key, w.startsQuest = p[7], flag(p[9])
+			w.cost, w.bartered = prices(p[5], p[8])
 			rows[#rows + 1] = w
 		end
 		return { rows = rows, build = num(f[2]), sources = num(f[3]) }
@@ -282,13 +306,13 @@ function Cl.Trainer(id)
 	return cached("trainer", id, function(f)
 		local rows = {}
 		for r in f[1]:gmatch("[^;]+") do
-			local p = {}
-			for v in (r .. ","):gmatch("([^,]*),") do p[#p + 1] = v end
-			local w = { spell = num(p[1]), level = num(p[2]), skill = num(p[3]), rank = num(p[4]), cost = {} }
-			local st = 4
-			for c in ((p[5] or "") .. "/"):gmatch("([^/]*)/") do
-				w.cost[st] = num(c)
-				st = st + 1
+			local p = columns(r)
+			local w = { spell = num(p[1]), level = num(p[2]), skill = num(p[3]), rank = num(p[4]) }
+			w.cost, w.bartered = prices(p[5], p[6])
+			w.profession, w.step, w.build = flag(p[8]), flag(p[9]), num(p[10])
+			w.abilities = {}
+			for ability in (p[7] or ""):gmatch("[^+]+") do
+				w.abilities[#w.abilities + 1] = ability:gsub("%%(%x%x)", function(hex) return string.char(tonumber(hex, 16)) end)
 			end
 			rows[#rows + 1] = w
 		end
@@ -338,7 +362,7 @@ function Cl.Loot(key)
 		local side, id, rest = key:match("^(%a+):(%d+)(.*)$")
 		rest = rest or ""
 		return { deaths = tonumber(deaths) or 0, empty = tonumber(empty) or 0, unknown = tonumber(unknown) or 0,
-			windows = tonumber(windows) or 0, items = items, build = num(f[3]), sources = num(f[4]),
+			windows = tonumber(windows) or 0, items = items, maps = ids(f[5]), build = num(f[3]), sources = num(f[4]),
 			side = side, id = tonumber(id), spell = tonumber(rest:match("|spell:(%d+)") or ""), quest = rest:find("|quest") ~= nil,
 			group = rest:find("|group") ~= nil, harvest = tonumber(rest:match("|bountifulHarvest:(%d+)") or ""),
 			luremaster = tonumber(rest:match("|luremaster:(%d+)") or "") }

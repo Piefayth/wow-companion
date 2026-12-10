@@ -48,6 +48,9 @@ GAME = {
 
 def main():
     problems = []
+    graph = {str(q): {"before": parents} for q, parents in
+             [(1, []), (2, [1]), (3, [2]), (4, [1, 3, 5, 95998]), (5, [])]}
+    assert dict(eglink_pack.observed_before(graph))[4] == [3, 5]
     eglink_pack.gamedata.table = lambda name, locale=None: TABLES[locale] if name == "SkillLine" else []
     lines = eglink_pack.skill_lines()
     for name, want in (("Poisons", 40), ("Leatherworking", 165), ("가죽세공", 165), ("독", 40)):
@@ -88,13 +91,17 @@ def main():
                                            "objectives": [{"type": "item", "objectId": 700, "amount": 2}]}}},
         # a |quest key: its loot over every quest the wolf was tied to, and per quest (500 asks for 700; 501
         # asks for nothing, so its counts are not carried); 701 in a slot several sources shared
-        "loot": {"sources": {"npc:600|quest": {"windows": 5, "items": {"700": {"drops": 3, "quantity": 3},
+        "loot": {"sources": {"npc:600|quest": {"windows": 5, "positions": [{"uiMap": 1413}], "items": {"700": {"drops": 3, "quantity": 3},
                                                                       "701": {"drops": 1, "quantity": 0, "shared": 1}},
                                                "quests": {"500": {"windows": 4, "items": {"700": {"drops": 3, "quantity": 6}}},
                                                           "501": {"windows": 1, "items": {"701": {"drops": 1, "quantity": 0}}}}}},
                  "kills": {"npc:600|quest": {"deaths": 6, "empty": 1, "unknown": 0,
                                              "quests": {"500": {"deaths": 5, "empty": 1, "unknown": 0},
                                                         "501": {"deaths": 1, "empty": 0, "unknown": 0}}}}},
+        "vendors": {"vendors": {"600": {"entries": {"item:8#2": {"itemId": 8, "startsQuest": True,
+                                        "bartered": {"?": {"5": 0}, "2": {"4": 23}}}}}}},
+        "trainers": {"trainers": {"600": {"services": {"19": {"abilities": ["A+B, 2"], "step": True,
+                                        "profession": False, "bartered": {"1": {"7": 5}}}}}}},
         "npcs": {"npcs": {"600": {"name": "Wolf"}}},
         "creature_details.enUS": {"creatures": {"600": {"type": 1}}},
     }
@@ -102,6 +109,8 @@ def main():
     pack = eglink_pack.Pack()
     pack.add("1.60.1.1")
     recs = pack.records()
+    assert dict(recs["vendor"])[600].split("\t")[0].split(",")[6:] == ["item:8#2", "2:4:23+?:5:0", "1"]
+    assert dict(recs["trainer"])[600].split("\t")[0].split(",")[5:] == ["1:7:5", "A%2BB%2C%202", "0", "1", "1"]
     quest = dict(recs["quest"])[500].split("\t")
     if quest[11] != "A":
         problems.append("a quest both sides scanned, for the Alliance's races: side %r" % quest[11])
@@ -114,6 +123,7 @@ def main():
     if len(npc) < 7 or npc[6] != "Beast":
         problems.append("a creature's type %r, want the client's name Beast" % (npc[6] if len(npc) > 6 else None))
     loot = dict(recs["loot"]).get("npc:600|quest", "").split("\t")
+    assert loot[4] == "1413"
     if loot[:2] != ["6,1,0,5", "700,3,3;701,1,0,1"]:
         problems.append("a |quest key's loot %r" % loot[:2])
     per = dict(recs["lootQuest"]).get("npc:600|quest")
