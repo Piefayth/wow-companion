@@ -1235,13 +1235,16 @@ local function expandPolygon(W, n, A, p)
 		end
 	end
 	if not A.pw[p] and A.d0[p] then
+		-- (a takeoff's drops are in a run: the way to it worked out once)
+		local px, py, to
 		for k = A.d0[p], A.d1[p] do
 			local tx, ty = A.x0 + A.tz[k] * CS, A.y0 + A.tx[k] * CS
+			if tx ~= px or ty ~= py then px, py, to = tx, ty, sqrt((tx - x) ^ 2 + (ty - y) ^ 2) * inv end
 			-- the landing's cell in its own ADT's frame, and its middle from there (the same point from every ADT)
 			local lk, cx, cz = A.lk[k], floor(A.lx[k]) % CELLS, floor(A.lz[k]) % CELLS
 			local lx, ly = (31 - floor(lk / 64)) * TILE + (cz + 0.5) * CS, (31 - lk % 64) * TILE + (cx + 0.5) * CS
 			local id = point(W, 2 * KIND + ((lk * 65536 + A.lq[k]) * CELLS + cx) * CELLS + cz, lx, ly, nil, LANDING, lk, A.lq[k])
-			local row, o = relax(W, n, id, sqrt((tx - x) ^ 2 + (ty - y) ^ 2) * inv + sqrt((lx - tx) ^ 2 + (ly - ty) ^ 2) * W.sr, via)
+			local row, o = relax(W, n, id, to + sqrt((lx - tx) ^ 2 + (ly - ty) ^ 2) * W.sr, via)
 			if row then row[o + AUX] = k end
 		end
 	end
