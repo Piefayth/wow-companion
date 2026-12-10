@@ -513,7 +513,6 @@ local T = WC.Travel
 T.Game.AddOnExists = function(n) return n == "WowCompanion_Walk1" end
 T.Game.LoadAddOn = function() return true end
 T.Game.Inflate = function(s) return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), 1) end
-T.Game.Fight = function() return Fight end
 T.Data.nodes, T.Data.transports, T.Data.entrances, T.Data.liftLinks = {}, {}, {}, {}
 LOAD_TRAVEL = function() end
 WC.Problem = error""")
@@ -668,7 +667,6 @@ local T = WC.Travel
 T.Game.AddOnExists = function(n) return PY_HAS(n) end
 T.Game.LoadAddOn = function(n) return PY_LOAD(n) end
 T.Game.Inflate = function(s) return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), 1) end
-T.Game.Fight = function() return false end
 """)
     run = lua.eval("""function(ax, ay, bx, by, bz)
 	local job = WC.Travel.Walk({ c = 1, x = ax, y = ay }, { c = 1, x = bx, y = by, z = bz }, { run = 7, swim = 4.72 })

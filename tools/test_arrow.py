@@ -20,11 +20,10 @@ Random players, facings and aims, the arrow's one frame after each:
   9. the planner's waypoint (WowCompanion_Travel's Travel.lua and Plan.lua, walking the test's own straight
      line): no walk, the aim itself; no node known, the aim; a flight map listing Orgrimmar and Thunder
      Bluff, planned again in slices: the needle at Orgrimmar's master, the words the flight; an aim in a
-     fight or with no place, planned once out of it; a newer plan's way never overwritten by an older one
+     fight, planned in it; with no place, planned once out of it; a newer plan's way never overwritten by an older one
      done later; landed (moved on a taxi), planned again: the aim; a departure can challenge the displayed way;
      released on a taxi and aimed after landing, one plan. While the needle points at the aim itself the
-     words say why after the yards: "planning" from the aim until a plan answers ("waiting for combat" in a
-     fight, where nothing plans), "no way"
+     words say why after the yards: "planning" from the aim until a plan answers (in a fight too), "no way"
      when it found none, "plan failed" when its walk threw; none once
      a way is shown
   11. the way drawn (the pins capability's route): the walk from the player along the corners left, the
@@ -42,14 +41,21 @@ Random players, facings and aims, the arrow's one frame after each:
       never counts as carried and keeps the shown way; moving with speed == 0 across consecutive frames (a boat
       or lift), a loading screen (LOADING_SCREEN_ENABLED / PLAYER_LEAVING_WORLD to LOADING_SCREEN_DISABLED) and
       a continent change wipe the way and replan with height.
-  16. the ground under the player: a load queued whenever T.Locate says "unread" (a way shown or not), asked again
+  16. the ground under the player: a load queued whenever T.Locate says "unread" (a way shown or not) or a way is shown
+      whose corridor's ground is not held yet (T.Hold), asked again
       while it stays so, never once it gives a why no load changes ("unreadable", "no map"), which the words say;
       "Finding direction..." only with a job toward an answer queued and never over a way shown (its words kept); a
       replan answering with the hearth leaves no route drawn (footing_and_drawn); on the shipped maps, the ground at
-      leg 11 read by the arrow's own load, read again after sixteen other reads pushed it out, and kept once read
+      leg 11 read by the arrow's own load, read again (the way's own too) after sixteen other reads pushed it out, and
+      kept once read
   17. a way that begins with a jump, the player riding on: planned once, not again until they have moved as far as
       could let walking catch up (the plan's rival), then switched to the walk just past where walking is the faster,
       kept as they ride on along it (jump_first)
+  18. a mounted player (14 yd a second) followed on long routes (Durotar's coast, the Barrens' road, Silithus:
+      tools/arrow_follow.py) under a starved slice (a Compendium's kind of job beside it, reading other ground, at 30
+      frames a second), in a fight for ten seconds and out for ten in turn from the aim on: planned in the fight, the
+      needle never more than 90 degrees from the way ahead but past a reversal of the path, never held, never hidden
+      (fast_and_starved)
   15. on the shipped maps: the first way's frames and CPU across Orgrimmar, to Durotar's coast and to Thunder
       Bluff, standing and walking (Harvest's height the player's own); 60 frames walking a warm way at the
       Orgrimmar and Stormwind masters under 20 ms; Durotar's leg 11 walked, its needle blank at most 2 of 40 frames
@@ -110,6 +116,9 @@ function WC.Travel.Locate(c, x, y, z, was)
     here.c, here.a, here.p = c, 0, 0
     return here
 end
+-- (the ground always read: nothing to load under the player or along a way)
+function WC.Travel.Load() return true end
+function WC.Travel.Hold() return true end
 function WC.Travel.Steer(walk, at, x, y, from)
     STEERS = STEERS + 1
     local fn = rawget(_G, "STEER_FN")
@@ -340,7 +349,7 @@ def walking_cost():
         return b
 
     g.WC.Travel.Game = lua.table(AddOnExists=lambda name: os.path.isdir(os.path.join(addon, name)),
-                                 LoadAddOn=load, Inflate=inflate, Fight=lambda: False)
+                                 LoadAddOn=load, Inflate=inflate)
     lua.execute("""
         local T = WC.Travel
         WALKED = { n = 0, ms = 0 }
@@ -557,6 +566,9 @@ def walking_cost():
         assert(read(600), "the ground let go was never read again")
         churn()
         assert(T.Locate(1, p.north, p.west, p.z), "the ground the arrow read was let go")
+        -- (the way's own ground read again too, before frames are measured: the reads are a job's, not a frame's)
+        for i = 1, 600 do if not a.footing then break end frame() end
+        assert(not a.footing, "the way's ground never read again")
         collectgarbage()
         local mem0 = collectgarbage("count")
         local blank = 0
@@ -971,16 +983,13 @@ def main():
     settle(slice=3)
     if not flight():
         problems.append("9 a flight map opened, then sliced: %s" % words.text)
-    # an aim in a fight: planned at the fight's end
+    # an aim in a fight: planned in it (the arrow's jobs run in fights)
     G.Fight = True
     impl.aim(3000, 0, 0, "Mulgore")
     settle()
-    if not straight("waiting for combat"):
+    if not flight():
         problems.append("9 in a fight: %s" % words.text)
     G.Fight = False
-    settle()
-    if not flight():
-        problems.append("9 the fight over: %s" % words.text)
     # an aim where the game gives no place, then out: planned there
     G.Player.north = None
     impl.aim(3000, 0, 0, "Mulgore")
@@ -1244,6 +1253,7 @@ def footing_and_drawn():
                 if READS then FOOT = nil end
                 return true
             end,
+            Hold = function() return true end,
             Steer = function(walk, at, x, y)
                 if y ~= 0 or not walk.path then return nil end
                 return goal.x, goal.y, math.abs(goal.x - x), false, 2, 1
@@ -1338,6 +1348,7 @@ def jump_first():
             Data = { nodes = {} }, NO_FOOTING = "no mapped footing here", NO_WALK_MAP = "no walking map here",
             Locate = function() return here end,
             Load = function() return true end,
+            Hold = function() return true end,
             -- the walk's corridor: on the line from where it was planned to the aim
             Steer = function(walk, at, x, y)
                 if y ~= 0 or x < walk.path[1].x - 1 or x > goal.x then return nil end
@@ -1411,6 +1422,7 @@ def recovery_and_paint():
         WC.Travel = {
             Data = { nodes = {} }, NO_FOOTING = "no mapped footing here",
             Locate = function() return here end,
+            Load = function() return true end, Hold = function() return true end,
             -- on the way's corridor while on its line (west 0), the goal its next point
             Steer = function(walk, at, x, y)
                 if y ~= 0 then return nil end
@@ -1535,7 +1547,25 @@ def recovery_and_paint():
     """)
 
 
+def fast_and_starved():
+    """18: the needle never points back along the way, mounted, starved, in and out of fights"""
+    import arrow_follow
+    for trip in ("coast", "barrens", "silithus"):
+        rows = arrow_follow.run(trip, 14.0, 180.0, 30.0, 400.0, busy=True, fight=10.0)
+        back = [r for r in rows if r["back"]]
+        held = sum(1 for r in rows if r["kind"] == "held")
+        hidden = sum(1 for r in rows if r["shown"] is None)
+        fought = sum(1 for r in rows if r["fight"] and r["shown"] is not None)
+        assert not back, "18 %s: the needle back at %d frames, first at %.2f s (%s)" % (trip, len(back), back[0]["t"], back[0]["kind"])
+        assert not held and not hidden, "18 %s: held %d frames, hidden %d" % (trip, held, hidden)
+        assert arrow_follow.planned_in_fight, "18 %s: not planned in the fight" % trip
+        assert fought > 0, "18 %s: no needle in a fight" % trip
+        assert rows[-1]["left"] < 5, "18 %s: not followed to its end (%s yd left)" % (trip, rows[-1]["left"])
+        print("ok   18 %s: %d frames mounted under a starved slice, %d in fights, the needle never back" % (trip, len(rows), fought))
+
+
 if __name__ == "__main__":
+    fast_and_starved()
     footing_and_drawn()
     jump_first()
     recovery_and_paint()

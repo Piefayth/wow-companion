@@ -3,7 +3,7 @@
 -- says the bytes; docs/proposals/navmesh.md is the design). Each map is one addon, WowCompanion_Walk<inst> (its
 -- components' reach, the drops between them, which part holds each ADT), and its ADTs a few more,
 -- WowCompanion_Walk<inst>_<part>, at most 1 MB each (pack.py's FILE): a map's addon is loaded when the map is first
--- asked about and a part when an ADT in it is, never in a fight. The bytes are this file's alone: the Compendium (Harvest_Checklist's
+-- asked about and a part when an ADT in it is, in a fight too (data only: the channel's slots load so in fights). The bytes are this file's alone: the Compendium (Harvest_Checklist's
 -- Sources.lua) asks the ground through T.TileAt, T.Reach and T.GroundRead.
 --
 -- The mesh. An ADT (tx, ty; key ty * 64 + tx; its least corner x0 = (31 - ty) * TILE, y0 = (31 - tx) * TILE) is
@@ -17,7 +17,7 @@
 --                          standing components per fixed travel place id: { x, y, z or false, comp, ... }), tiles } }:
 --                          what the maps' addons fill
 --   T.Game                 the game as the reader asks it: AddOnExists(name), LoadAddOn(name), Inflate(s)
---                          (the bytes a string of zlib in base64 holds, nil when it does not), Fight();
+--                          (the bytes a string of zlib in base64 holds, nil when it does not);
 --                          tools/test_walkmaps.py stands in for it
 --   T.Tracing              the plan stepping now, while it is traced (Plan.lua's: { trace, clock }), nil between: its
 --                          loads, inflates (n and ms) and decodeMs (the ADTs' reading past their inflate) are counted
@@ -98,6 +98,9 @@
 --   T.Load(c, x, y, hold)  one unit toward reading what T.Locate reads at world point x, y (a background job's: T.Locate
 --                          never loads), the ADTs kept in hold (the caller's table) while it is kept: true once T.Locate
 --                          there says something other than "unread", false to ask again
+--   T.Hold(walk, hold)     one unit toward reading every ADT the walk's corridor crosses, kept in hold the same way: true
+--                          once all are read (what T.Locate, T.Sight and T.Steer read along the way, never let go while
+--                          the way is followed), false to ask again
 --   T.Steer(walk, at, x, y, from)  the arrow's aim along a walk from world point x, y on place at (T.Locate's): its
 --                          header, at the function
 --   T.Sight(c, at, x, y, tx, ty)  whether the straight line from x, y on place at to tx, ty lies on the mesh at one
@@ -121,7 +124,6 @@ T.Game = {
 		local done, out = pcall(C_EncodingUtil.DecompressString, b, Enum.CompressionMethod.Zlib)
 		return done and out or nil
 	end,
-	Fight = function() return InCombatLockdown() end,
 }
 
 local function name(inst, part) return "WowCompanion_Walk" .. inst .. (part and "_" .. part or "") end
@@ -186,7 +188,6 @@ function T.WalkMaps(inst)
 			none[inst] = true
 			return nil
 		end
-		if T.Game.Fight() then return true end
 		fresh()
 		if T.Maps[inst] then return T.Maps[inst].partOf and T.Maps[inst] or true end
 		counted("load", T.Game.LoadAddOn, name(inst))
@@ -227,7 +228,6 @@ local function source(d, inst, key)
 	local src = d.tiles[key]
 	if src then return src end
 	if d.tried[part] then return nil end
-	if T.Game.Fight() then return true end
 	fresh()
 	-- (another reader may have loaded it while this one waited for its frame)
 	if d.tiles[key] then return d.tiles[key] end
@@ -1040,6 +1040,18 @@ function T.Load(c, x, y, hold)
 			local k = (dx ~= 0 or dz ~= 0) and within(px, pz, dx, dz) and keyAt(tx - dx, ty - dz)
 			if k and adt(c, d, k, hold) == nil then return false end
 		end
+	end
+	return true
+end
+
+function T.Hold(walk, hold)
+	local C = walk.corridor
+	if not C then return true end
+	local d = T.WalkMaps(C.inst)
+	if d == true then return false end
+	if not d then return true end
+	for _, key in ipairs(C.adts) do
+		if adt(C.inst, d, key, hold) == nil then return false end
 	end
 	return true
 end
@@ -2591,6 +2603,12 @@ local function stepWalk(W, to, walk, J)
 		end
 		if k % 64 == 0 then J.pace() end
 	end
+	-- (adts: the ADTs its cells lie in, each once)
+	local adts, seenKey = {}, {}
+	for _, cell in ipairs(cells) do
+		local key = floor(cell[1] / 65536)
+		if not seenKey[key] then seenKey[key], adts[#adts + 1] = true, key end
+	end
 	local stretch
 	for k = #pts, 1, -1 do
 		local pt = pts[k]
@@ -2600,7 +2618,7 @@ local function stepWalk(W, to, walk, J)
 		if k % 8 == 0 then J.pace() end
 	end
 	walk.corridor = { cells = cells, items = items, at = at, cum = cum, corner = corner, pos = pos, tails = {}, inst = inst,
-		run = W.run, swim = W.swim }
+		run = W.run, swim = W.swim, adts = adts }
 end
 
 -- Reusable single-source multi-target search: S = T.WalkFrom(from, speeds); S.To(to) returns a walk job that reuses

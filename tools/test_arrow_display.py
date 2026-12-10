@@ -16,7 +16,7 @@ L=luagame.runtime()
 ar.game(L)
 L.execute(Path(ar.ARROW).read_bytes())
 L.execute("""
-Fight=true;Player.speed=7
+Player.speed=7
 Maps[3000]={name="lab",cont=1,north0=100,west0=200}
 WC.Has=function() return false end
 ARROW_FRAME.IsVisible=ARROW_FRAME.IsShown
@@ -28,13 +28,18 @@ end
 -- the walking mesh's stand-in: one place everywhere; the corridor's point the one draw() gives the walk
 local here={c=1,a=0,p=0}
 LAB_TRAVEL={Locate=function() if FLOORS then return nil,'floors' end return here end,
- Steer=function(walk) if walk.tx then return walk.tx,walk.ty,20,false,1,1 end end}
+ Steer=function(walk) if walk.tx then return walk.tx,walk.ty,20,false,1,1 end end,
+ Load=function() return true end,Hold=function() return true end,
+ -- (a way lost is planned again: a plan that never answers, so the way is held as the test looks)
+ Data={nodes={}},Plan=function() return {Step=function() return false end} end}
 WC.Travel=LAB_TRAVEL
 function trip()
  PROVIDED.aim(3000,0,0,'lap')
  assert(not socket:IsShown() and not select(3,WC.Arrow.Display()))
  state().way={k=1,ci=1,walks=1,legs={},path={{x=0,y=0}},rest={0},water={0},c=1,walk={}}
  state().hadWalk=true
+-- (a way of the test's own, nothing wanted of the planner, its speeds the plan's: nothing plans)
+ local a=state();a.want,a.run,a.swim=nil,7,4.72
 end
 -- a frame with the corridor's point at bearing b (nil: none in sight), the player facing f: a way shown, the needle
 -- never the planning circle (the socket) over it, and pointing wherever the way has been steered
@@ -92,13 +97,12 @@ Harvest={Height=function(cb)
  if tries==1 then return false,'busy' end
  assert(not finish,'second height probe started');finish=cb;return true
 end}
-Fight=false
 for i=1,6 do ARROW_FRAME:OnUpdate(1/60) end
 assert(tries==2 and finish and a.why=='floors')
 finish(30)
 ARROW_FRAME:OnUpdate(1/60)
 assert(a.at and a.at.p==0 and not a.why and tries==2)
-Fight=true;WC.Travel=nil;Harvest=nil;PROVIDED.release()
+WC.Travel=nil;Harvest=nil;PROVIDED.release()
 """)
 print("PASS: a busy height reader accepted one retry, no duplicate in-flight probe; ordinal zero recovered.")
 
@@ -110,7 +114,6 @@ a.want=nil;a.run=7;a.swim=4.72
 local calls,cb=0,nil
 WC.Travel={Locate=function(c,x,y,z) if z then return {c=c,a=0,p=0} end return nil,'floors' end,Steer=function(_,_,x,y) return x+10,y,10,false,1,1 end}
 Harvest={Height=function(fn) calls=calls+1; cb=fn; return true end}
-Fight=false
 ARROW_FRAME:OnUpdate(1/60)
 assert(calls==1 and cb and a.why=='floors')
 cb(nil) -- interrupted by combat / tracking change
@@ -158,12 +161,13 @@ assert(planned==0 and calls==1,'busy height on ambiguous initial plan fell back 
 busy=false
 ARROW_FRAME:OnUpdate(1/60); RunJobs()
 assert(planned==1 and calls==2)
-Fight=true;WC.Travel=nil;Harvest=nil;PROVIDED.release()
+WC.Travel=nil;Harvest=nil;PROVIDED.release()
 """)
 print("PASS: resolveFloor recovers from cb(nil) and tracked.Corpse; initial plan retries busy height on ambiguous sample.")
 
 L.execute("""
 -- 4. Minimap/map route invariants: stays visible during replan, stays attached (from=true), advances & paints in combat
+-- (its paint a job of the arrow's, which runs in fights)
 local lastLines, clears = nil, 0
 local origHas, origUse = WC.Has, WC.Use
 WC.Has = function(cap, fn) if cap == 'pins' and fn == 'route' then return true end return origHas(cap, fn) end
@@ -180,6 +184,7 @@ Fight = true
 local here = { c = 1, a = 0, p = 0 }
 WC.Travel = {
  Locate = function() return here end,
+ Load = function() return true end, Hold = function() return true end,
  Steer = function(walk, at, x, y)
   for i = 2, #walk.path do
    local p = walk.path[i]
@@ -193,10 +198,11 @@ local a; for i=1,60 do local k,v=debug.getupvalue(WC.Arrow.Display,i); if k=='ai
 local path = { {x=0,y=0}, {x=20,y=0}, {x=60,y=0}, {x=100,y=0} }
 a.way = { c = 1, k = 1, ci = 1, walks = 1, hx = 20, hy = 0, left = 80, path = path, walk = { path = path },
  rest = { 100, 80, 40, 0 }, water = { 0, 0, 0, 0 }, legs = { { kind='walk', to={c=1,x=100,y=0} } } }
-a.hadWalk = true
--- Move to first waypoint during combat: k must advance and route must paint synchronously with from=true
+a.hadWalk, a.want, a.run, a.swim = true, nil, 7, 4.72
+-- Move to first waypoint during combat: k must advance and the route paint with from=true
 Player.north, Player.west = 18, 0
 ARROW_FRAME:OnUpdate(1/60)
+RunJobs()
 assert(a.way.k == 2, 'combat did not advance way.k past passed waypoint: ' .. tostring(a.way.k))
 assert(lastLines and lastLines[1] and lastLines[1].from == true, 'minimap route not painted/attached in combat')
 assert(lastLines[1].pts[2] and lastLines[1].pts[2].x == 60, 'minimap route did not advance to next waypoint in combat')
@@ -208,7 +214,7 @@ assert(clears == clearsBefore, 'replan cleared minimap route')
 -- Explicit release DOES clear the minimap route
 PROVIDED.release()
 assert(clears == clearsBefore + 1, 'release did not clear minimap route')
-WC.Has, WC.Use, WC.Travel = origHas, origUse, nil
+WC.Has, WC.Use, WC.Travel, Fight = origHas, origUse, nil, false
 """)
 # a way shown with no direction from where the player stands: its own words (its yards, here none), in a fight and out,
 # never "Finding direction..." over it (planned again every frame, it flashed so: Silithus, 2026-12-10)
@@ -224,7 +230,7 @@ for _, fight in ipairs({ true, false }) do
 	out[#out + 1] = words:GetText()
 	PROVIDED.release()
 end
-Fight = true
+Fight = false
 return table.concat(out, " | ")
 """)
 assert said == "0 yd | 0 yd", said
@@ -241,7 +247,6 @@ for _, m in pairs(Made) do if m.kind == "FontString" then words = words or m end
 local function aimOf() for i=1,60 do local k,v=debug.getupvalue(WC.Arrow.Display,i);if k=='aim' then return v end end end
 local socket
 for _, m in ipairs(Made) do if rawget(m, "texture") == [[Interface\\Buttons\\UI-RadioButton]] then socket = m end end
-Fight = false
 Player.north, Player.west, Player.facing, Player.speed = 0, 0, 0, 7
 local T = LAB_TRAVEL
 WC.Travel = T
@@ -286,7 +291,7 @@ for f = 1, 60 do
 end
 assert(plans == 1 and shownNew and held >= 10, ("plans %d, new way at frame %s, held %d"):format(plans, tostring(shownNew), held))
 PROVIDED.release()
-WC.Travel, Fight = LAB_TRAVEL, true
+WC.Travel = LAB_TRAVEL
 return ("%d frames held, the new way from frame %d"):format(held, shownNew)
 """)
 print("PASS: a replan, every frame: the way's words and its needle at its point, never the planning circle (%s)." % looks)

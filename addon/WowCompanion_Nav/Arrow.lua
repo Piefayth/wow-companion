@@ -18,8 +18,8 @@
 -- no longer anyone's.
 -- A plan proposes an itinerary (Plan.lua); its first walk is followed on the walking mesh every frame: where the
 -- player stands (Travel's T.Locate: the polygon kept from frame to frame and moved across its portals as they cross
--- them; a height asked of Harvest when floors lie over each other there; the ground there read by a load of the arrow's
--- own whenever T.Locate finds it unread, and kept) and the way on from there (T.Steer: the funnel along the walk's
+-- them; a height asked of Harvest when floors lie over each other there; the ground there, and along the way's first
+-- walk, read by a load of the arrow's own whenever T.Locate finds it unread or a new way is shown, and kept) and the way on from there (T.Steer: the funnel along the walk's
 -- corridor, and past its first corner the furthest of the path's points in sight; off the corridor, the furthest in
 -- sight): the needle turns to that point, the yards are along it and on along the path. With none of the way in sight
 -- (or the ground unread) the itinerary is planned again; falling (a drop leaves the mesh under them) plans nothing. A
@@ -33,6 +33,11 @@
 -- sailing can challenge the itinerary; a changed flight chart, loading or being carried invalidates it. Only
 -- positively reachable flight nodes from the character's own master charts are known. On an unreachable pin the
 -- mapped edge comes first, then an unmapped bearing with no ETA.
+-- In a fight all of it runs as out of one (the player, 2026-12-10: "the path doesn't get updated in combat"): it is plain
+-- Lua over frames of ours, nothing protected, no frame made with a parent, nothing of the controller's; its jobs (plans,
+-- the ground's reads and loads, comparisons, the map's line) opt into WC.Background's combat, the same slice; Harvest's
+-- height alone waits for the fight's end (Height.lua's), and the speeds and cooldowns the game hides there are the last it
+-- showed.
 -- The map draws the way shown and nothing else: its walk's line, or none for a way with no walk first (the hearth).
 -- The Crown (the player's pick, 2026-12-05): inside a creature's area, a ring of twelve bars round the
 -- needle, each way's as the Compendium gives it (Places.lua's T.Crown through WC.Aim.Crown; the
@@ -326,12 +331,23 @@ local TELEPORTS = {
 	{ spell = 3562,  name = "Teleport: Ironforge", place = "Ironforge",  cast = 10, reagent = 17031 },
 	{ spell = 3565,  name = "Teleport: Darnassus", place = "Darnassus",  cast = 10, reagent = 17031 },
 }
+-- a spell's cooldown ends (GetTime), as last read where the game showed it: in a fight it hides cooldowns (secret), and a
+-- plan made there takes the end it last showed (nil, never read: the spell left out of the plan)
+local cooldownEnds = {}
 local function spellWait(id)
 	if not (IsSpellKnown and IsSpellKnown(id)) then return nil end
 	local now = GetTime()
 	if C_Spell and C_Spell.GetSpellCooldown then
 		local info = C_Spell.GetSpellCooldown(id)
-		if not info or not info.startTime or info.startTime == 0 or (info.duration or 0) <= 2 then return 0 end
+		if info and (secret(info.startTime) or secret(info.duration)) then
+			local ends = cooldownEnds[id]
+			return ends and math.max(0, ends - now)
+		end
+		if not info or not info.startTime or info.startTime == 0 or (info.duration or 0) <= 2 then
+			cooldownEnds[id] = now
+			return 0
+		end
+		cooldownEnds[id] = info.startTime + info.duration
 		return math.max(0, info.startTime + info.duration - now)
 	end
 	if GetSpellCooldown then
@@ -562,7 +578,7 @@ local function background(a, field, work, urgent, reusable)
 	local t = a.trace
 	if t and t.phase ~= "search" then phase(a, field .. " queued") end
 	if t and field == "search" then t.searchFrames = t.searchFrames or {} end
-	WC.Background(job, t and field == "search" and t.searchFrames, urgent)
+	WC.Background(job, t and field == "search" and t.searchFrames, urgent, true)
 	return job
 end
 
@@ -649,20 +665,24 @@ local function footWords(why)
 	if why == "no map" then return WC.Travel.NO_WALK_MAP end
 	return "Finding direction..."
 end
--- The ground under the player read (T.Load) whenever T.Locate says it is not ("unread"): a job of its own (a.footing),
--- queued again by the next frame that finds it ended and the ground still unread, so the ask lasts exactly as long as
--- the job; what it read is kept in a.held until the next one ends, so no other reader's reads (the Compendium's walks)
--- push the player's ground out. (Asked once a cell from the plan's own field, a way shown never asked at all and a
--- load let go asked never again: "Finding direction..." with nothing queued, Silithus, 2026-12-10.)
+-- The ground the arrow reads: under the player (T.Load) and along the corridor of the way shown (T.Hold), read by a job
+-- of its own (a.footing) whenever T.Locate says the player's is not ("unread") or a way is shown whose ground is not held
+-- yet (a.heldWay), queued again by the next frame that finds it ended and that still so, so the ask lasts exactly as long
+-- as the job; what it read is kept in a.held until the next one ends, so no other reader's reads (the Compendium's walks)
+-- push it out. (Asked once a cell from the plan's own field, a way shown never asked at all and a load let go asked never
+-- again: "Finding direction..." with nothing queued, Silithus, 2026-12-10. With only the player's own ground kept, a busy
+-- Compendium pushed the way's next ADT out: at its border the next polygon was unread and the needle held at the last
+-- point steered to, behind a mounted player: tools/arrow_follow.py --busy, 2026-12-10.)
 local function footing(a)
-	local hold = {}
+	local hold, way = {}, a.way
+	local walk = way and way.walks > 0 and way.walk
 	background(a, "footing", function(_, pace)
 		while true do
 			local x, y, _, c = UnitPosition("player")
-			if not known(x, y, c) or WC.Travel.Load(c, x, y, hold) then break end
+			if (not known(x, y, c) or WC.Travel.Load(c, x, y, hold)) and (not walk or WC.Travel.Hold(walk, hold)) then break end
 			pace()
 		end
-		a.held = hold
+		a.held, a.heldWay = hold, way
 	end, true)
 end
 
@@ -772,8 +792,9 @@ local function plan(a, height, reason)
 		if aim ~= a or a.search ~= request then return end
 		local x, y, _, c = UnitPosition("player")
 		local _, run, _, swim = GetUnitSpeed("player")
-		if InCombatLockdown() or not known(x, y, c, run, swim) or run <= 0 or swim <= 0 then
-			discarded(a, "position, speed or combat")
+		if not known(run, swim) then run, swim = a.run, a.swim end
+		if not known(x, y, c, run, swim) or run <= 0 or swim <= 0 then
+			discarded(a, "position or speed")
 			a.search, a.want = nil, height or not a.way
 			return
 		end
@@ -923,17 +944,15 @@ local function paint(a, way, k, hx, hy)
 	paintedWay, paintedLeft, backAt = way, hl, nil
 	way.mapK,way.mapX,way.mapY=k,hx,hy
 	if not WC.Has("pins","route") then return end
-	if way.drawn == k or way.fightDrawn == k and not way.later and InCombatLockdown() then
+	if way.drawn == k then
 		way.from.x, way.from.y = hx,hy
-	elseif (way.later or InCombatLockdown()) and hx and hy then
+	elseif way.later and hx and hy then
 		local from = { x = hx, y = hy }
 		local pts = { from }
 		for i = k + 1, #way.path do pts[#pts + 1] = way.path[i] end
 		local lines = { { c = way.c, kind = "walk", from = true, pts = pts } }
-		if way.later then
-			for _, l in ipairs(way.later) do lines[#lines + 1] = l end
-			way.drawn = k
-		else way.fightDrawn = k end
+		for _, l in ipairs(way.later) do lines[#lines + 1] = l end
+		way.drawn = k
 		way.from, way.line = from, lines[1]
 		WC.Use("pins").route(lines, way.marks)
 	else
@@ -1158,7 +1177,7 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 	-- hidden on a taxi, and in a battleground or arena (the aim is kept and shows again on leaving:
 	-- the player, 2026-12-07)
 	if aim.trace then
-		local gate = loading and "loading" or UnitOnTaxi("player") and "taxi" or hidden and "instance" or now and "position or movement" or InCombatLockdown() and "combat"
+		local gate = loading and "loading" or UnitOnTaxi("player") and "taxi" or hidden and "instance" or now and "position or movement"
 		local t = aim.trace
 		if gate then
 			if not t.resume then t.resume = t.phase end
@@ -1174,11 +1193,13 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 		return
 	end
 	frame:SetAlpha(1)
-	local canRoute = not now and not InCombatLockdown() and known(run,swim) and run>0 and swim>0
+	-- (the speeds the game hides, it may in a fight: the plan's own, the last it read)
+	if not known(run, swim) then run, swim = aim.run, aim.swim end
+	local canRoute = not now and known(run,swim) and run>0 and swim>0
 	local waiting = aim.none and WC.Travel and aim.none == WC.Travel.NO_FOOTING
 	if not now then
 		locate(aim,cont,north,west)
-		if canRoute and aim.why == "unread" and not aim.footing then footing(aim) end
+		if canRoute and (aim.why == "unread" or aim.way and aim.heldWay ~= aim.way) and not aim.footing then footing(aim) end
 		if (aim.way or waiting) and aim.why == "floors" then
 			if canRoute then resolveFloor(aim,cont) end
 		else aim.floorQuery,aim.floorWait=nil,nil end
@@ -1275,13 +1296,13 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 		-- Retain the last valid bearing (dimmed) while replanning instead of blanking the arrow.
 		if not (known(facing) and needle.Hold(facing)) then needle.Rest(true) end
 		crown:SetAlpha(0)
-		say(InCombatLockdown() and "Waiting for combat..." or "Planning route...")
+		say("Planning route...")
 		return
 	end
 	if not (here and known(facing) and cont == c) then
 		needle.Rest(false)
 		crown:SetAlpha(0)
-		say(here and cont ~= c and (none or (InCombatLockdown() and "Waiting for combat..." or "Planning route...")) or aim.where)
+		say(here and cont ~= c and (none or "Planning route...") or aim.where)
 		if here and cont ~= c and none then timed(none) end
 		return
 	end
@@ -1300,9 +1321,8 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 	elseif not to then needle.Rest(false) end -- (standing on a way's point: the needle as it was)
 	crown:SetAlpha(1)
 	if crown:IsShown() then turn(facing) end
-	-- no way yet: "planning" while the plan can run; in a fight no background work runs (Background.lua),
-	-- so nothing plans until it ends (it said "planning" through the fight, 2026-12-09)
-	if to then sayYards(yards, to.text) else sayYards(yards, aim.bearing and "unmapped" or none or (InCombatLockdown() and "waiting for combat" or "planning")) end
+	-- no way yet: "planning" (the arrow's jobs run in fights too: WC.Background's combat)
+	if to then sayYards(yards, to.text) else sayYards(yards, aim.bearing and "unmapped" or none or "planning") end
 	if to or aim.bearing then timed("first direction") elseif none then timed(none) end
 end)
 function WC.Arrow.At()

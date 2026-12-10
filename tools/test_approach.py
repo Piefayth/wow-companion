@@ -10,7 +10,7 @@ and the arrow; where the player stands (T.Locate) on a deck over the ground; and
      faster, the fastest way without it its rival. The arrow: the needle at the edge, its
      words, then the bearing at the edge, for 100 frames of walking past it planning nothing
   2. footing on a deck over the ground: off the mesh, "no mapped footing here"; an ADT not read yet is read in the
-     background (never by a frame), not in a fight; two floors and no height, Harvest asked once and nothing planned
+     background (never by a frame), in a fight too, and the way planned there; two floors and no height, Harvest asked once and nothing planned
      before its height, which chooses the floor the walk starts on; a 3 yd hitch on the deck keeps the deck; its edge
      walked past with no height keeps the deck, not the ground under it; fallen off it, nowhere, then the ground
   3. the shipped maps: the Durotar approaches and a mounted Orgrimmar trip, and errand 808's crossing, as walks,
@@ -172,15 +172,15 @@ p.north, p.west, p.speed = -12, 120, 7
 aim(40)
 for i = 1, 40 do tick(.01) end
 assert(words:GetText():find("no mapped footing here", 1, true), words:GetText())
--- onto the ADT: read in the background, never by a frame; not in a fight
+-- onto the ADT, in a fight: read in the background, never by a frame, and the way planned and drawn there (the arrow's
+-- jobs run in fights)
 Fight = true
 p.north = 2
 local n = loads
-for i = 1, 12 do frame() RunJobs(100) end
-assert(loads == n, "read in a fight")
-Fight = false
 for i = 1, 200 do tick(.01) if ROUTES[#ROUTES].lines then break end end
-assert(ROUTES[#ROUTES].lines, "no way once the ADT was read")
+assert(loads > n, "not read in a fight")
+assert(ROUTES[#ROUTES].lines, "no way in a fight once the ADT was read")
+Fight = false
 -- two floors and no height: Harvest asked once, its height the walk's start
 PROVIDED.release()
 local replies = {}
@@ -212,7 +212,7 @@ assert(landed and not deck(landed), "landed: not the ground")
 Harvest = nil
 PROVIDED.release()
 """)
-    check("2 footing: off the mesh, read in the background and not in a fight, two floors and Harvest's height, a hitch, the deck's edge", True)
+    check("2 footing: off the mesh, read in the background and in a fight too, two floors and Harvest's height, a hitch, the deck's edge", True)
 
 
 def shipped():
@@ -233,7 +233,7 @@ def shipped():
         return True
     T = lua.globals().WC.Travel
     T.Game = lua.table(AddOnExists=lambda name: (root / name).is_dir(), LoadAddOn=load,
-                       Inflate=lambda s: zlib.decompress(base64.b64decode(s.encode("latin1"))).decode("latin1"), Fight=lambda: False)
+                       Inflate=lambda s: zlib.decompress(base64.b64decode(s.encode("latin1"))).decode("latin1"))
     known = {22, 23, 25, 29, 30, 38, 40, 42, 44, 48, 53, 55, 58, 61, 69, 72, 77, 79, 80, 559, 3242}
     finish = lua.eval("function(j) while not j.Step(function() return true end) do end; return j.legs end")
     cases = [(-200.91667846682867, -4648.549691894563, False), (-415.9416710205405, -4928.787172485385, False),

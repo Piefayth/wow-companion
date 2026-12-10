@@ -1,7 +1,7 @@
 -- Draws and cooperative jobs spend the same 3 ms deadline. When draws and jobs both
 -- want every frame they alternate first turn; draws still run in combat, while jobs
--- pause in combat unless explicitly opted in (combat = true, e.g. a visible read-only
--- tab that the player is actively browsing), using the same measured headroom budget.
+-- pause in combat unless explicitly opted in (combat = true: a visible read-only tab the
+-- player is browsing, the arrow's plans and reads), using the same measured headroom budget.
 -- Within a job turn, the direction the player is waiting for gets first use of the
 -- slice. The ordinary round-robin cursor is preserved while it waits. A callback runs
 -- at most once per frame, even when it yields before the deadline.

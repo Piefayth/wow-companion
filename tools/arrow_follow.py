@@ -2,11 +2,17 @@
 simulated player who turns toward the needle at a stated rate and runs where they face, every frame recorded.
 
     python tools/guard.py tools/arrow_follow.py [trip ...] [--speed 7] [--turn 180] [--fps 60] [--csv out.csv]
+                                                [--busy] [--fight seconds]
 
---turn is degrees a second (the game's keyboard turn, 180; 0: turned at once, the ideal follower). Each frame
+--turn is degrees a second (the game's keyboard turn, 180; 0: turned at once, the ideal follower). --busy runs a job of
+the Compendium's kind beside the arrow (every frame's slice, reading other ground, which pushes the arrow's out), and
+--fps under 60 shrinks the slice as long frames do (Background's headroom): the starved slice. --fight puts the player
+in a fight for that many seconds, then out as long, in turn, from the aim on. Each frame
 records the player's point and facing, the needle's corner (its point and yards), the world bearing to it, the
 bearing the needle shows, what the arrow shows (route, held, rest: the needle hidden, and whether the socket is
-shown). Printed: each swing (the corner's bearing turning more than SWING degrees within WINDOW seconds) with
+shown), and whether the needle's point is back: more than 90 degrees from the way ahead (the path's segment the player
+is on) with no reversal of the path (a point bending it more than 90 degrees) between them (on floors over each other
+the path's two dimensions cannot tell ahead from behind: Orgrimmar's tower and streets). Printed: each swing (the corner's bearing turning more than SWING degrees within WINDOW seconds) with
 the yards to the corner when it began, the corner's own bend on the path, and whether a straight line from the
 player to the corner after it lies on the mesh (T.Raycast) - a corner the straight line would have avoided.
 The player is not stopped by walls (the sim has none): frames off the mesh are counted.
@@ -34,6 +40,8 @@ TRIPS = {
     "tower": (1, 1747.59, -4315.71, 30.9, 1, 1677.59, -4315.71),
     # Razor Hill along Durotar's coast to Sen'jin
     "coast": (1, 300.0, -4700.0, None, 1, -800.0, -4900.0),
+    # the Crossroads down the Barrens' road to Camp Taurajo: a long ride over many ADTs
+    "barrens": (1, -450.0, -2650.0, None, 1, -2350.0, -1950.0),
 }
 SWING, WINDOW = 30.0, 0.5  # degrees within seconds: what the report calls a swing (a report's threshold, not the arrow's)
 
@@ -53,7 +61,57 @@ local function nearZ(way, x, y)
 	end
 	return z
 end
-function follow(r, speed, turn, seconds)
+-- the Compendium's kind of job beside the arrow: it wants every frame's whole slice, reading the ground of ADTs
+-- far from the trip one after another (each read let go as the next begins), so the reads push the arrow's out
+local function compendium()
+	local d, keys, i, hold = nil, {}, 0, {}
+	local tx, ty = T.TileAt(-4400, 220) -- Feralas: none of the trips' ground
+	for dx = -3, 3 do for dy = -3, 3 do keys[#keys + 1] = tx + dx * 64 + dy end end
+	WC.Background(function(stop)
+		while debugprofilestop() < stop do
+			d = d or T.WalkMaps(1)
+			if d == true then d = nil return false end
+			local A = T.Mesh.adt(1, d, keys[i % #keys + 1], hold, true)
+			if A ~= nil then i, hold = i + 1, {} end
+		end
+		return false
+	end)
+end
+-- point (x, y) against segment j of a path -> its square distance from it, how far along the path its nearest point is
+local function onSegment(path, cum, j, x, y)
+	local p, q = path[j], path[j + 1]
+	local ex, ey = q.x - p.x, q.y - p.y
+	local l2 = ex * ex + ey * ey
+	local t = l2 > 0 and math.max(0, math.min(1, ((x - p.x) * ex + (y - p.y) * ey) / l2)) or 0
+	local dx, dy = p.x + ex * t - x, p.y + ey * t - y
+	return dx * dx + dy * dy, cum[j] + t * math.sqrt(l2)
+end
+-- how far along a path point (x, y) is: the nearest point of its segments from j0 on, the earliest of equals; with
+-- step, the segment after j0 only while each next is as near as the last (a body moving along it: a later segment that
+-- passes near, where the path doubles back, is never taken for where it is) -> yards, segment
+local function along(path, cum, x, y, j0, step)
+	local best, s = onSegment(path, cum, j0, x, y)
+	local seg = j0
+	for j = j0 + 1, #path - 1 do
+		local dd, sj = onSegment(path, cum, j, x, y)
+		if dd < best or step and dd == best then best, s, seg = dd, sj, j
+		elseif step then break end
+	end
+	return s, seg
+end
+local function cumOf(path)
+	local cum = { 0 }
+	for j = 2, #path do cum[j] = cum[j - 1] + math.sqrt((path[j].x - path[j - 1].x) ^ 2 + (path[j].y - path[j - 1].y) ^ 2) end
+	return cum
+end
+-- the bend at path point m (degrees): between the segment into it and the one out
+local function bend(path, m)
+	local a, b, c = path[m - 1], path[m], path[m + 1]
+	if not (a and c) then return 0 end
+	local d = math.atan2(c.y - b.y, c.x - b.x) - math.atan2(b.y - a.y, b.x - a.x)
+	return math.abs(math.deg((d + math.pi) % (2 * math.pi) - math.pi))
+end
+function follow(r, speed, turn, seconds, busy, fight)
 	WowCompanionNavKnown = {}
 	JUMPS = {}
 	Maps[3000] = { cont = r.to.c, north0 = r.to.x, west0 = r.to.y, name = "follow" }
@@ -62,8 +120,11 @@ function follow(r, speed, turn, seconds)
 	local runner = Made[#Made]
 	PROVIDED.aim(3000, 0, 0, "follow")
 	local a = aimOf()
-	local rows, dt = {}, 1 / FPS
+	local rows, dt, frames = {}, 1 / FPS, 0
+	-- fight: seconds in a fight, then as many out, in turn, from the aim on (planned in the first)
 	local function frame()
+		frames = frames + 1
+		Fight = fight and (frames * dt) % (2 * fight) < fight or false
 		NEXT_FRAME()
 		ARROW_FRAME:OnUpdate(dt)
 		if runner:IsShown() then runner:OnUpdate(dt) end
@@ -74,13 +135,16 @@ function follow(r, speed, turn, seconds)
 		if a.way and a.way.hx then break end
 	end
 	assert(a.way and a.way.hx, "no way")
+	PLANNED_IN_FIGHT = Fight
 	local first = a.way
 	PATH, CORRIDOR = first.path, first.walk.corridor
 	p.facing = math.atan2(a.way.hy - p.west, a.way.hx - p.north) % (2 * math.pi)
 	Harvest = { Height = function(done) done(nearZ(a.way, p.north, p.west)) return true end }
+	if busy then compendium() end
 	local planned, blocked = 0, 0
 	local plan = T.Plan
 	T.Plan = function(...) planned = planned + 1 return plan(...) end
+	local progress = {} -- a way's path -> { cum, segment the player is on (never back) }
 	for i = 1, seconds * FPS do
 		p.speed = speed
 		frame()
@@ -93,9 +157,28 @@ function follow(r, speed, turn, seconds)
 		local w = a.way
 		local row = { i * dt, p.north, p.west, p.facing, tx or false, ty or false, dist or false, raw or false,
 			shownWorld or false, mode, kind or false, socket:IsShown() and 1 or 0, a.at and a.at.p or false, a.why or false,
-			w and w.left or false, w == first and 1 or 0, planned, w and w.k or false, a.replan and 1 or 0, blocked }
+			w and w.left or false, w == first and 1 or 0, planned, w and w.k or false, a.replan and 1 or 0, blocked,
+			false, false, Fight and 1 or 0 }
+		-- the way ahead: the direction of the path's segment the player is on (along(), stepping), and the bearing to the
+		-- needle's point against it (the point it turns to: the turn shown eases to it, Arrow.lua's spring); past more than
+		-- 90 degrees "back" unless a reversal of the path (a point of it bending more than 90 degrees) lies between the
+		-- player and that point
+		if w and w.path and raw and tx then
+			local path = w.path
+			local pr = progress[path]
+			if not pr then pr = { cumOf(path), 1 } progress[path] = pr end
+			local sp, j = along(path, pr[1], p.north, p.west, pr[2], true)
+			pr[2] = j
+			local st, jt = along(path, pr[1], tx, ty, 1)
+			local ahead = math.atan2(path[j + 1].y - path[j].y, path[j + 1].x - path[j].x)
+			local off = math.abs(math.deg((raw - ahead + math.pi) % (2 * math.pi) - math.pi))
+			local reversal = false
+			for m = j + 1, jt do if bend(path, m) > 90 then reversal = true end end
+			row[21], row[22] = off > 90 and not reversal and 1 or 0, st < sp and (sp - st) or 0
+		end
 		rows[#rows + 1] = row
-		if w and w.left and w.left < 3 and (not w.legs[w.walks + 1]) then break end
+		-- (reached: within 3 yd, or within the turning circle of a follower too fast to come nearer)
+		if w and w.left and w.left < math.max(3, turn > 0 and speed / turn or 0) and (not w.legs[w.walks + 1]) then break end
 		-- turn toward what the needle shows, then run where faced
 		local want = shownWorld
 		if want then
@@ -104,9 +187,10 @@ function follow(r, speed, turn, seconds)
 			p.facing = (p.facing + math.max(-step, math.min(step, d))) % (2 * math.pi)
 		end
 		-- on the mesh only (the game's walls): a step whose straight line leaves the mesh is not taken (blocked), but
-		-- toward a drop's landing, which the player falls to
+		-- toward a drop's landing, which the player falls to, and onto ground the arrow has not read
 		local nn, nw = p.north + math.cos(p.facing) * speed * dt, p.west + math.sin(p.facing) * speed * dt
-		if not a.at or T.Sight(p.cont, a.at, p.north, p.west, nn, nw) then
+		-- (ground the arrow has not read is no wall: the game walks the player onto it all the same)
+		if not a.at or T.Sight(p.cont, a.at, p.north, p.west, nn, nw) or select(2, T.Locate(p.cont, nn, nw)) == "unread" then
 			p.north, p.west = nn, nw
 		else
 			local landing
@@ -151,16 +235,17 @@ function follow(r, speed, turn, seconds)
 		p.time = r.now + math.floor(i * dt)
 	end
 	PROVIDED.release()
-	T.Plan = plan
+	T.Plan, Fight = plan, false
 	return rows
 end
 """
 
+planned_in_fight = False  # the last run's first way was planned in a fight
 COLUMNS = ["t", "north", "west", "facing", "tx", "ty", "dist", "raw", "shown", "mode", "kind", "socket", "poly", "why",
-           "left", "first", "plans", "k", "replan", "blocked"]
+           "left", "first", "plans", "k", "replan", "blocked", "back", "behind", "fight"]
 
 
-def run(name, speed, turn, fps, seconds, walk=None):
+def run(name, speed, turn, fps, seconds, walk=None, busy=False, fight=None):
     lua = plan_replay.runtime(fps, walk)
     g = lua.globals()
     lua.execute(FOLLOW)
@@ -168,7 +253,9 @@ def run(name, speed, turn, fps, seconds, walk=None):
     r = plan_replay.request((c, x, y, z, tc, tx, ty))
     r["known"] = []
     req = lua.table_from({**r, "to": lua.table_from(r["to"]), "known": lua.table_from([]), "jumps": lua.table_from([])})
-    rows = g.follow(req, speed, math.radians(turn), seconds)
+    rows = g.follow(req, speed, math.radians(turn), seconds, busy, fight)
+    global planned_in_fight
+    planned_in_fight = bool(g.PLANNED_IN_FIGHT)
     if os.environ.get("FOLLOW_PATH"):
         C = g.CORRIDOR
         for i, q in g.PATH.items():
@@ -198,6 +285,12 @@ def report(name, rows, fps):
     print("%s: %d frames (%.1f s), needle hidden %d (socket %d), held %d, off the mesh %d, plans while following %d, "
           "steps into a wall %d, left %s" % (name, n, n / fps, rest, sock, held, offmesh, replans, walled,
                                              rows[-1]["left"] if rows else None))
+    back = [r for r in rows if r["back"]]
+    print("  needle back (over 90 deg from the way ahead, no reversal between): %d frames%s; its point behind the player "
+          "along the way: %d frames, at most %.1f yd; in a fight %d frames" % (
+              len(back), " (first at t %.2f, %s)" % (back[0]["t"], back[0]["kind"]) if back else "",
+              sum(1 for r in rows if r["behind"]), max([r["behind"] or 0 for r in rows] + [0]),
+              sum(1 for r in rows if r["fight"])))
     # demanded turn: the shown bearing against the facing
     dem = [abs(math.degrees(wrap(r["shown"] - r["facing"]))) for r in rows if r["shown"] is not None]
     if dem:
@@ -236,10 +329,13 @@ def main():
     ap.add_argument("--fps", type=float, default=60.0)
     ap.add_argument("--seconds", type=float, default=400.0)
     ap.add_argument("--csv")
+    ap.add_argument("--busy", action="store_true", help="a Compendium's kind of job beside it: every frame's slice, "
+                    "reading other ground (pushing the arrow's out)")
+    ap.add_argument("--fight", type=float, help="seconds in a fight, then as many out, in turn")
     ap.add_argument("--walk", help="another version's Walk.lua (it must define T.Sight, the walls' test)")
     a = ap.parse_args()
     for name in a.trips or list(TRIPS):
-        rows = run(name, a.speed, a.turn, a.fps, a.seconds, a.walk)
+        rows = run(name, a.speed, a.turn, a.fps, a.seconds, a.walk, a.busy, a.fight)
         report(name, rows, a.fps)
         if a.csv:
             path = a.csv.replace(".csv", "-%s.csv" % name)
