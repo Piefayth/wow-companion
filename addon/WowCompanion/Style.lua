@@ -3311,7 +3311,7 @@ function Style.Trail(parent, pick)
 				local drop = last and Style.HeadLine() or Style.HeadLine(Style.SIZE.caption)
 				b.text:ClearAllPoints()
 				b.text:SetPoint("LEFT", 0, drop)
-				b.crumb = not last and (c.at or c.place) and c or nil
+				b.crumb = not last and (c.at or c.place or c.back) and c or nil
 				Style.Inert(b, b.crumb == nil)
 				local w = math.max(8, b.text:GetStringWidth())
 				if last and x + w > maxRight then

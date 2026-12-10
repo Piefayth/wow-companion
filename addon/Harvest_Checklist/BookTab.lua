@@ -877,7 +877,7 @@ end
 local function drawTrail()
 	local list = WC.Nav.Crumbs(nav, trailName)
 	local names, at = {}, {}
-	for i, c in ipairs(list) do names[i], at[i] = c.text, c.at or c.place.id end
+	for i, c in ipairs(list) do names[i], at[i] = c.text, c.at or (c.place and c.place.id) or "back" end
 	local backName = UI.back:IsShown() and WC.Nav.BackLeaves(nav) and trailName(nav:Under().place) or nil
 	local indRoom = UI.indicators and UI.indicators:Draw() or 0
 	local startX = PAD + indRoom
@@ -1821,7 +1821,7 @@ local function draw()
 	-- rowSaid: what each entry's rows say now in the place shown (the record handler compares what
 	-- a record makes them say with this)
 	-- the trail in the window's header band: Home its name alone, every place inside behind the back arrow
-	UI.back:SetShown(nav:Depth() > 1)
+	UI.back:SetShown(nav:Depth() > 1 or nav:ReturnTo() ~= nil)
 	drawTrail()
 	drawChips(model)
 	-- the body under the chips, Style.PANEL_PAD under them as they are under the page's top
@@ -2101,20 +2101,17 @@ function UI.push(place, across)
 	UI.slide(nav:Depth() > depth and 1 or -1)
 	draw()
 end
--- the top come down to a tool's place: the Compendium back at Home, the player back at the tool
 local function handBack()
-	local top = nav:Top().place
-	if top.kind ~= "tool" then return false end
+	local from = nav.from
 	nav:Reset()
 	draw()
-	top.from.back()
-	return true
+	from.back()
 end
 function UI.pop()
+	if nav:ReturnTo() then return handBack() end
 	if nav:Depth() <= 1 then return end
 	FX.done(true)
 	local ent = nav:Pop()
-	if handBack() then return end
 	ent.reorder = true
 	UI.restoreScroll = ent.scroll
 	UI.slide(-1)
@@ -2124,7 +2121,6 @@ function UI.popTo(i)
 	if i >= nav:Depth() then return end
 	FX.done(true)
 	local ent = nav:PopTo(i)
-	if handBack() then return end
 	ent.reorder = true
 	UI.restoreScroll = ent.scroll
 	UI.slide(-1)
@@ -2705,10 +2701,10 @@ local function build(p)
 	S.Hover(UI.back)
 	UI.back:SetScript("OnClick", function() UI.pop() end)
 	UI.back:SetScript("OnEnter", function(self)
-		local under = nav:Under()
-		if not under then return end
+		local name = nav:BackName(M.name)
+		if not name then return end
 		GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-		GameTooltip:SetText(M.name(under.place))
+		GameTooltip:SetText(name)
 		GameTooltip:Show()
 	end)
 	UI.back:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -2726,7 +2722,7 @@ local function build(p)
 	-- the trail's crumbs (Style.Trail): an earlier one pops back to its place, a path's place not on the
 	-- stack opens across
 	UI.trailCrumbs = S.Trail(UI.trail, function(c)
-		if c.at then UI.popTo(c.at) elseif c.place then UI.push(c.place, true) end
+		if c.back then handBack() elseif c.at then UI.popTo(c.at) elseif c.place then UI.push(c.place, true) end
 	end)
 	UI.crumbs = UI.trailCrumbs.buttons
 	UI.chipBar = S.Chips(p)
@@ -3098,18 +3094,11 @@ C.BookModes[#C.BookModes + 1] = { set = "market", filter = "every" }
 C.BookModes[#C.BookModes + 1] = { set = "haul", filter = "all" }
 C.BookModes[#C.BookModes + 1] = { set = "haul", filter = "ever" }
 C.BookModes[#C.BookModes + 1] = { home = true }
--- a tool's link to any Compendium place (WC.Companion.Open("thing"|"compendium"|"chart", arg, from)):
--- the Compendium's tab, the stack Home, the tool's place (when from is given), the target place;
--- circle on it names the tool's place and goes back to the tool's tab.
+-- A link enters a drawable place. Back at that boundary returns to its caller.
 function C.OpenPlace(from, place)
 	nav:Reset()
-	if from and from.trail then
-		-- across: the trail is the tool's own (its words, the last the tool's place: M.name), then the place
-		local path = {}
-		for i = 1, #from.trail - 1 do path[i] = from.trail[i] end
-		nav:Push(P.tool(from), { across = true, path = path })
-	end
-	if place and place.kind ~= "home" then nav:Push(place) end
+	if place then nav:Push(place) end
+	nav:Link(from)
 	UI.restoreScroll = 0
 	local Comp = Src.Companion()
 	if Comp and Comp.ShowTab then Comp.ShowTab("Compendium") end
@@ -3202,11 +3191,11 @@ do
 			if WC.Mouse() then return out end
 			if nav:Top().place.kind == "map" then
 				if UI.mapChosen then out[1] = { "PAD1", nameOf(UI.mapChosen.e) } end
-				out[#out + 1] = { "PAD2", M.name(nav:Under().place) }
+				out[#out + 1] = { "PAD2", nav:BackName(M.name) }
 				return out
 			end
 			if nav:Top().place.kind == "chart" then
-				out[1] = { "PAD2", M.name(nav:Under().place) }
+				out[1] = { "PAD2", nav:BackName(M.name) }
 				if MK.visit and not MK.visit.wait then out[#out+1] = { "PAD1", "Refresh" } end
 				out[#out+1] = { "DIRPADHORIZONTAL", "Time" }
 				out[#out+1] = { "DIRPADVERTICAL", nav:Top().place.house or MK.house() or "House" }
@@ -3218,9 +3207,8 @@ do
 			elseif it and it.act then
 				if not it.box or FX.canType() then out[1] = { "PAD1", it.actWords or "Open" } end
 			elseif it and it.go then out[1] = { "PAD1", M.name(it.go) } end
-			local under = nav:Under()
 			local clears = UI.model and UI.model.clear
-			out[#out + 1] = { "PAD2", (clears and "Clear") or under and M.name(under.place) or (FX.asked() and "Clear") or "Close" }
+			out[#out + 1] = { "PAD2", (clears and "Clear") or nav:BackName(M.name) or (FX.asked() and "Clear") or "Close" }
 			if UI.model and UI.model.chips then out[#out + 1] = { "DIRPADHORIZONTAL", "Kind" }
 			elseif UI.previewChartable then out[#out + 1] = { "DIRPADHORIZONTAL", UI.previewMap and "Prices" or "Map" } end
 			return out
@@ -3228,7 +3216,7 @@ do
 	}
 	-- circle pops while there is a place under the top; at Home it clears the words asked, else it is
 	-- the window's own
-	local function setCircle() p.pad.circle = (UI.model and UI.model.clear) or (nav:Depth() > 1 and UI.pop) or (FX.asked() and FX.clear) or nil end
+	local function setCircle() p.pad.circle = (UI.model and UI.model.clear) or ((nav:Depth() > 1 or nav:ReturnTo()) and UI.pop) or (FX.asked() and FX.clear) or nil end
 	-- while shown: the arrow and the map's framing as the player moves and turns (E.follow); the page again when a record of what it
 	-- shows came, the player's map changed, a row's distance would read differently, places it waits
 	-- on were found, or the page was sized; the work in the background's slice (UI.pageWork)

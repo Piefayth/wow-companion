@@ -54,6 +54,7 @@ function Nav:Under() return self.stack[#self.stack - 1] end
 
 function Nav:PopTo(i)
 	i = math.max(1, math.min(i, #self.stack))
+	if self.boundary and i < self.boundary then self:Link(nil) end
 	for j = #self.stack, i + 1, -1 do self.stack[j] = nil end
 	return self.stack[i]
 end
@@ -69,11 +70,28 @@ end
 
 function Nav:Pop()
 	if #self.stack <= 1 then return nil end
-	self.stack[#self.stack] = nil
-	return self.stack[#self.stack]
+	return self:PopTo(#self.stack - 1)
 end
 
-function Nav:Reset() return self:PopTo(1) end
+function Nav:Link(from)
+	self.from, self.boundary = from, from and self:Depth()
+end
+
+function Nav:ReturnTo()
+	if self:Depth() == self.boundary then return self.from end
+end
+
+function Nav:BackName(nameOf)
+	local from = self:ReturnTo()
+	if from then return from.trail and from.trail[#from.trail] or from.tab end
+	local under = self:Under()
+	return under and nameOf(under.place)
+end
+
+function Nav:Reset()
+	self:Link(nil)
+	return self:PopTo(1)
+end
 
 function N.Run(nav)
 	for i = #nav.stack, 2, -1 do
@@ -85,6 +103,12 @@ end
 
 function N.Crumbs(nav, nameOf)
 	local stack, run, out = nav.stack, N.Run(nav), {}
+	if nav.boundary and nav.boundary >= run then
+		run = nav.boundary
+		for _, text in ipairs(nav.from.trail or { nav.from.tab }) do
+			out[#out + 1] = { text = text, back = true }
+		end
+	end
 	local how = stack[run].how
 	for _, p in ipairs(how and how.path or {}) do
 		if type(p) == "string" then

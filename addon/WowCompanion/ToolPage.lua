@@ -74,7 +74,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	back.art:SetVertexColor(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3])
 	back:SetScript("OnClick", function() tool:Pop() end)
 	-- the trail (Style.Trail, the Compendium's part): an earlier crumb goes back to its place
-	local crumbs = S.Trail(head, function(c) if c.at then tool:PopTo(c.at) end end)
+	local crumbs = S.Trail(head, function(c) if c.back then tool:BackToCaller() elseif c.at then tool:PopTo(c.at) end end)
 	local state = S.Font(head, S.FONT.row)
 	state:SetJustifyH("RIGHT")
 	state:SetPoint("RIGHT", head, "RIGHT", -END, S.HeadLine(S.SIZE.row))
@@ -660,18 +660,23 @@ function WC.ToolPage(p, home, name, messages, events)
 		local i = self.chosen ~= nil and list:Find(self.items, self.chosen)
 		return i and self.items[i] or nil
 	end
+	local function title(place) return place.title end
 	local function trail()
-		local names = {}
-		for i = 1, tool.nav:Depth() do names[i] = tool.nav:Entry(i).place.title end
-		if tool.formFocus then names[#names + 1] = tool.formTitle end
-		return names
+		local crumbs = WC.Nav.Crumbs(tool.nav, title)
+		if tool.formFocus then crumbs[#crumbs + 1] = { text = tool.formTitle } end
+		return crumbs
 	end
-	function tool:TrailWords() return table.concat(trail(), "  >  ") end
-	function tool:Push(place)
+	function tool:TrailWords(crumbs)
+		local names = {}
+		for i, crumb in ipairs(crumbs or trail()) do names[i] = crumb.text end
+		return table.concat(names, "  >  ")
+	end
+	function tool:Push(place, from)
 		self:LetGo(nil)
 		local top = self.nav:Top()
 		top.cursor, top.position, top.scroll = self.chosen, list.pickAt, scroll:GetVerticalScroll()
 		self.nav:Push(place)
+		if from then self.nav:Link(from) end
 		self.chosen, self.confirming, self.formFocus = nil, nil, nil
 		list:Reset()
 		if place.enter then place.enter(self) end
@@ -680,17 +685,23 @@ function WC.ToolPage(p, home, name, messages, events)
 		self:Draw()
 		if WC.Mouse() then scroll:SetVerticalScroll(0) end
 	end
-	-- back to the place at stack index i (an earlier crumb), each place out of the way left as Pop leaves
-	-- it (its leave; a link's place from another tab goes back to that tab)
 	function tool:PopTo(i)
 		if self.formFocus then self:Pop() end
-		while self.nav:Depth() > i do
-			if not self:Pop() then break end
-		end
+		while self.nav:Depth() > math.max(1, i) do self:LeavePlace() end
 	end
-	-- out one place; a place another tab linked from (place.foreign: WC.Companion.Open's from) is
-	-- left for that tab: the link's back puts the player where they came from
+	function tool:BackToCaller()
+		local from = self.nav.from
+		self:Home()
+		from.back()
+	end
 	function tool:Pop()
+		if not self.formFocus and self.nav:ReturnTo() then
+			self:BackToCaller()
+			return true
+		end
+		return self:LeavePlace()
+	end
+	function tool:LeavePlace()
 		self:LetGo(nil)
 		if self.formFocus then
 			self.formFocus, self.editing = nil, nil
@@ -700,26 +711,15 @@ function WC.ToolPage(p, home, name, messages, events)
 		local top = self:Top()
 		if not self.nav:Pop() then return false end
 		if top.leave then top.leave(self) end
-		local under = self:Top()
-		if under.foreign then
-			self.nav:Pop()
-			if under.foreign.back then under.foreign.back() end
-		end
 		local entry = self.nav:Top()
 		self.chosen, list.pickAt, self.confirming = entry.cursor, entry.position, nil
 		self:Draw()
 		if WC.Mouse() then scroll:SetVerticalScroll(self.nav:Top().scroll or 0) end
 		return true
 	end
-	-- a link from another tab: the place pushed with that tab's place beneath it, named in the trail
-	-- and by circle
 	function tool:Linked(came, place)
 		self:Home()
-		if came then
-			self:Push({ id = "from:" .. tostring(came.key), title = came.trail and came.trail[#came.trail] or came.tab or "Back",
-				foreign = came, items = function() return {} end })
-		end
-		self:Push(place)
+		self:Push(place, came)
 	end
 	-- a row with more than one value to set (item.edit) takes the d-pad until circle
 	function tool:Edit(key)
@@ -738,6 +738,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		self:Draw()
 	end
 	function tool:Home()
+		self.nav:Link(nil)
 		self:PopTo(1)
 	end
 	-- the row's one thing: its press, else the place it goes into
@@ -840,7 +841,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		-- the crumbs and the title are laid out when their words, their start or their room change, not at
 		-- every draw (a cursor's move draws the page: folding the crumbs again each time cost a long
 		-- shelf's cursor 1.7 ms of its 8)
-		local key = table.concat(names, "\1") .. "\2" .. x .. "\2" .. room
+		local key = tool:TrailWords(names) .. "\2" .. x .. "\2" .. room
 		if key == tool.headKey then return end
 		tool.headKey = key
 		-- folded as the Compendium's (WC.Nav.Fold); no picture in the band on any page
@@ -867,7 +868,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		elseif it and it.go then out[#out + 1] = { "PAD1", it.go.title }
 		-- a press that cannot act now: why, where its word would stand (cant: no key, no button)
 		elseif it and cantOf(it) then out[#out + 1] = { "PAD1", cantOf(it), dim = true, cant = true } end
-		local under = tool.nav:Under()
+		local under = tool.nav:BackName(title)
 		local clear = place.clear and place.clear(tool)
 		if it and it.edit and tool.editing == it.key then
 			out[#out + 1] = { "PAD2", "Done" }
@@ -875,7 +876,7 @@ function WC.ToolPage(p, home, name, messages, events)
 			out[#out + 1] = { "DIRPADVERTICAL", it.edit.upDown }
 			return out
 		end
-		out[#out + 1] = { "PAD2", tool.formFocus and place.title or clear and clear.words or under and under.place.title or "Close" }
+		out[#out + 1] = { "PAD2", tool.formFocus and place.title or clear and clear.words or under or "Close" }
 		if it and it.step then out[#out + 1] = { "DIRPADHORIZONTAL", it.stepWords or "Change" }
 		elseif place.views then out[#out + 1] = { "DIRPADHORIZONTAL", "View" } end
 		return out
@@ -1226,7 +1227,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		local place = tool:Top()
 		local clear = place.clear and place.clear(tool)
 		if clear then return clear.fn end
-		if tool.formFocus or tool.nav:Depth() > 1 then return function() tool:Pop() end end
+		if tool.formFocus or tool.nav:ReturnTo() or tool.nav:Depth() > 1 then return function() tool:Pop() end end
 	end })
 	-- What changes outside a press (the page's messages and events, a look answered) asks
 	-- tool:Later(): one Draw at the start of the next frame however many asked (a scan's reading fired

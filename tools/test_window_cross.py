@@ -66,6 +66,12 @@ TAB(PAGE)
 TOOL.page.scroll:SetHeight(600)
 for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
 MISSES = {}
+local returns = 0
+local from = {key="panel", trail={"Chat"}, back=function() returns=returns+1 end}
+local place = {id="linked", title="Linked", items=function() return {} end}
+TOOL:Linked(from, place); TOOL:Home()
+assert(returns == 0, "reset invoked the foreign Back callback")
+TOOL:Linked(from, place); TOOL:Pop(); assert(returns == 1)
 CROSS_WALK(TOOL, PAGE, "Errands", MISSES)
 return table.concat(MISSES, "\n")
 """
@@ -87,6 +93,11 @@ local function frames(n)
 	end
 end
 frames(100)
+local returns = 0
+C.OpenPlace({key="panel", tab="Chat", trail={"Chat"}, back=function() returns=returns+1 end}, P.home())
+assert(nav:Top().place.kind == "home", "linked Compendium Home must be drawable")
+frames(1); assert(p.pad.circle); p.pad.circle()
+assert(returns == 1, "Circle from linked Home must return to Chat")
 local misses, opened = {}, nil
 local open = WC.Companion.Open
 WC.Companion.Open = function(...) opened = true if open then return open(...) end end

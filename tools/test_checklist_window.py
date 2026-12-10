@@ -198,8 +198,7 @@ local function trail(where)
 		end
 		-- the tab's own name is never a crumb of its own places (the player, 2026-12-04: a tab saying
 		-- its name again under itself); a tool's crumbs (another tab's) may name that tab
-		local tool = false
-		for i = 1, nav:Depth() do if nav:Entry(i).place.kind == "tool" then tool = true end end
+		local tool = nav.from ~= nil
 		for _, t in ipairs(got) do
 			if not tool and (t == "Compendium" or t == "COMPENDIUM") then problem("%s: the trail names the tab: %s", where, table.concat(got, " > ")) end
 		end
