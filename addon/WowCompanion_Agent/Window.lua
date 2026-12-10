@@ -683,26 +683,72 @@ local function buildTabs(frame, messages)
 	-- each message's own panel (Jobs.lua) docks at the bottom of the chat well
 	frame.chatWell = chatWell
 
+	-- The page frame's look, a trial the player picks from (WC.Style.FRAME_LOOKS, docs/looks.md
+	-- 2026-12-09), on Settings' row below. 1 the page well as built: a well GAP inside the rim and under
+	-- the band's rule, its carved wall, its stone, its top shadow, each page PAGE_X, PAGE_Y inside it.
+	-- 2 no well (the player: "the footer to be the smooth we use for the header, and they connect"): the
+	-- header band's own slate (Frame-TopEdge's flat rows, BAND_SLATE) runs down both sides, GAP wide,
+	-- and along the foot under the legend, one band round the page, cut through the rule's ends so the
+	-- header's slate meets the sides'; the page's panels fill what the band holds, from the header's
+	-- rule to the band, edge to edge (their bleed clipped at the top). 3 that, the panels flat: no
+	-- shadows, rims or casts (Style.SetFrameLook).
+	local look = 1
+	local BAND_SLATE = { 0.25, 0.75, 14 / TOP, 26 / TOP } -- the band's middle, clear of the rim's and the rule's shadows
+	local ring = {}
+	local function slate(owner, layer, sub)
+		local t = owner:CreateTexture(nil, layer, nil, sub)
+		t:SetTexture(ART:format("Frame", "TopEdge"))
+		t:SetTexCoord(unpack(BAND_SLATE))
+		t:Hide()
+		ring[#ring + 1] = t
+		return t
+	end
+	-- the sides and the foot on the window's body, under every frame in it (the legend's too); the rule's
+	-- ends over the border's art, a layer under the chosen tab's joins
+	local foot = slate(frame, "BORDER")
+	foot:SetPoint("BOTTOMLEFT", RIM, RIM)
+	foot:SetPoint("BOTTOMRIGHT", -RIM, RIM)
+	for _, side in ipairs({ "LEFT", "RIGHT" }) do
+		local x = side == "LEFT" and RIM or -RIM
+		local run = slate(frame, "BORDER")
+		run:SetPoint("TOP" .. side, x, -TOP)
+		run:SetPoint("BOTTOM" .. side, foot, "TOP" .. side)
+		run:SetWidth(GAP)
+		local cut = slate(frame.NineSlice or frame, "OVERLAY", -1)
+		cut:SetPoint("TOP" .. side, x, -BAND)
+		cut:SetSize(GAP, TOP - BAND)
+	end
+
 	-- the page well, where the chat's is, for the other tabs; its foot down to the rim's gap with the
 	-- mouse, which has no legend under it (the Chat tab keeps the strip: its meters stand there)
 	local pageWell = inset(frame)
-	pageWell:SetPoint("TOPLEFT", RIM + GAP, -WELL_TOP)
-	local function placeWell()
-		WC.AfterCombat(function()
-			pageWell:SetPoint("BOTTOMRIGHT", -(RIM + GAP), RIM + (WC.Mouse() and GAP or FOOT))
-		end)
-	end
-	placeWell()
-	WC.Module("PageWell"):On("INPUT_MODE", placeWell)
 	pageWell:Hide()
 	local function place(p)
 		p:SetParent(pageWell)
 		-- a new parent gives its children their levels again
 		p.host.head:SetFrameLevel(over)
-		p:SetPoint("TOPLEFT", WC.Style.PAGE_X, -WC.Style.PAGE_Y)
-		p:SetPoint("BOTTOMRIGHT", -WC.Style.PAGE_X, WC.Style.PAGE_Y)
+		p:ClearAllPoints()
+		local well = look == 1
+		local x = well and WC.Style.PAGE_X or WC.Style.BLEED_X
+		p:SetPoint("TOPLEFT", x, well and -WC.Style.PAGE_Y or 0)
+		p:SetPoint("BOTTOMRIGHT", -x, well and WC.Style.PAGE_Y or WC.Style.BLEED_Y)
 	end
-	for _, p in pairs(pages) do place(p) end
+	local function placeWell()
+		WC.AfterCombat(function()
+			local well = look == 1
+			local under = WC.Mouse() and GAP or FOOT
+			pageWell:ClearAllPoints()
+			pageWell:SetPoint("TOPLEFT", RIM + GAP, -(well and WELL_TOP or RULE_FOOT))
+			pageWell:SetPoint("BOTTOMRIGHT", -(RIM + GAP), RIM + under)
+			pageWell:SetClipsChildren(not well)
+			foot:SetHeight(under)
+			for _, p in pairs(pages) do place(p) end
+		end)
+	end
+	WC.Module("PageWell"):On("INPUT_MODE", placeWell)
+	local function showRing() for _, t in ipairs(ring) do t:SetShown(look ~= 1 and pageWell:IsShown()) end end
+	pageWell:HookScript("OnShow", showRing)
+	pageWell:HookScript("OnHide", showRing)
 	-- One stone over the whole page well, edge to edge inside its border, for
 	-- every tab but Chat: one texture, divided by the pages' dividers (the
 	-- well's own backing peeked out around a smaller card).
@@ -734,24 +780,18 @@ local function buildTabs(frame, messages)
 	local pageShade = pageLip:CreateTexture(nil, "OVERLAY")
 	pageShade:SetTexture([[Interface\Common\ShadowOverlay-Top]])
 	pageShade:SetAllPoints()
-	-- The page frame's look, a trial the player picks from (WC.Style.FRAME_LOOKS, docs/looks.md
-	-- 2026-12-09), on Settings' row below: 1 the well as built (its carved wall, its stone, the top
-	-- shadow); 2 no well, the window's body (the legend strip's slate) running from the band round the
-	-- content, every page's grounds gone (Style.SetFrameLook); 3 the same band round one flat stone in
-	-- a container's hairline, no wall and no shadow, the pages' wells flat.
-	local wall = { pageWell.Bg }
+	-- the well's own parts, shown in look 1 alone
+	local wellParts = { pageWell.Bg, stone, pageShade }
 	for _, piece in pairs(pageWell.NineSlice or {}) do
-		if type(piece) == "table" and piece.GetObjectType and piece:GetObjectType() == "Texture" then wall[#wall + 1] = piece end
+		if type(piece) == "table" and piece.GetObjectType and piece:GetObjectType() == "Texture" then wellParts[#wellParts + 1] = piece end
 	end
-	local stoneLine = WC.Style.Hairframe(pageWell, stone, { WC.Style.BRONZE[1], WC.Style.BRONZE[2], WC.Style.BRONZE[3], WC.Style.CONTAINER_LINE }, true)
 	local function frameLook(n)
 		WC.Style.SetFrameLook(n)
-		n = WC.Style.FrameLook()
-		WowCompanionAgentDB.frameLook = n
-		for _, t in ipairs(wall) do t:SetShown(n == 1) end
-		stone:SetShown(n ~= 2)
-		pageShade:SetShown(n == 1)
-		stoneLine:SetShown(n == 3)
+		look = WC.Style.FrameLook()
+		WowCompanionAgentDB.frameLook = look
+		for _, t in ipairs(wellParts) do t:SetShown(look == 1) end
+		showRing()
+		placeWell()
 	end
 	frameLook(WowCompanionAgentDB.frameLook or 1)
 	WC.SettingsPage.Add({ kind = "dropdown", section = "Companion window", order = 20, label = "Page frame",

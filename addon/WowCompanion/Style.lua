@@ -427,29 +427,28 @@ Style.BLEED_Y = Style.PAGE_Y - Style.FLOOR
 Style.SEAM, Style.DEEPER = 3, 0.6
 local SHADE = 12
 -- The page frame's looks, a trial (docs/looks.md, 2026-12-09; the player: "remove a level of
--- nesting"): 1 as built, the page's grounds (its rock and wells) and their relief (shadows, rims,
--- casts) shown; 2 neither, the content on the window's own body; 3 the grounds flat, no relief. The
--- window (Window.lua) frames its page well by the same number. Every page's grounds register here as
--- they are made and are shown by the look at once (alpha: a page shows and hides its wells itself).
-Style.FRAME_LOOKS = { "As now", "Band", "Band and stone" }
-local frameLook, laid = 1, {} -- laid: { texture, its alpha when shown, whether it is relief }
-local function lookAlpha(g)
-	g[1]:SetAlpha((frameLook == 1 or (frameLook == 3 and not g[3])) and g[2] or 0)
-	return g[1]
+-- nesting"): 1 the page well as built; 2 no well, the header band's slate round the page, its panels
+-- directly inside; 3 that, the panels flat. The window (Window.lua) lays its page by the number; here
+-- every page's relief (its wells' shadows, rims and casts) registers as it is made and is shown by the
+-- look at once (alpha: a page shows and hides its wells itself), gone in 3.
+Style.FRAME_LOOKS = { "As now", "Band", "Band, flat" }
+local frameLook, reliefs = 1, {} -- reliefs: { texture, its alpha when shown }
+local function lookAlpha(r)
+	r[1]:SetAlpha(frameLook == 3 and 0 or r[2])
+	return r[1]
 end
-local function ground(tex, alpha, isRelief)
-	laid[#laid + 1] = { tex, alpha or 1, isRelief or false }
-	return lookAlpha(laid[#laid])
+local function relief(tex, alpha)
+	reliefs[#reliefs + 1] = { tex, alpha or 1 }
+	return lookAlpha(reliefs[#reliefs])
 end
-local function relief(tex, alpha) return ground(tex, alpha, true) end
 function Style.FrameLook() return frameLook end
 function Style.SetFrameLook(n)
 	frameLook = Style.FRAME_LOOKS[n] and n or 1
-	for _, g in ipairs(laid) do lookAlpha(g) end
+	for _, r in ipairs(reliefs) do lookAlpha(r) end
 end
 -- the rock under a page's wells, out to its well's floor
 function Style.PageRock(page)
-	local rock = ground(page:CreateTexture(nil, "BACKGROUND", nil, -2))
+	local rock = page:CreateTexture(nil, "BACKGROUND", nil, -2)
 	rock:SetTexture([[Interface\FrameGeneral\UI-Background-Rock]], "REPEAT", "REPEAT")
 	rock:SetHorizTile(true)
 	rock:SetVertTile(true)
@@ -498,7 +497,7 @@ function Style.CastOn(over, stone, side)
 	paintCast({ stone = stone, side = side, tex = { relief(over:CreateTexture(nil, "BACKGROUND")), relief(over:CreateTexture(nil, "BACKGROUND")) } })
 end
 function Style.Well(page, which, shade, raised, sunk)
-	local t = ground(page:CreateTexture(nil, "BACKGROUND", nil, -1))
+	local t = page:CreateTexture(nil, "BACKGROUND", nil, -1)
 	Style.Stone(t, which, shade)
 	if raised then
 		t:SetVertexColor(RAISED.shade, RAISED.shade, RAISED.shade)
