@@ -2745,18 +2745,20 @@ end
 -- within the stretch it is in (to the stretch's end: a takeoff, a landing, a shore crossing, the goal; standing on that
 -- end, the next stretch's, but the goal's): the yards from there to the stretch's end that way, whether the stretch is
 -- swum, the path index of the stretch's end, and the cell (the corridor's polygons in order) at's polygon is: the
--- first from index from on, else the last before it (they may step back); off the corridor, from.
--- On the corridor, the first corner of the funnel from there through the portals left of the stretch; then the
--- furthest of the path's points past that corner in sight (T.Sight: each in turn, until one is not), when its straight
--- line and the path on from it are the shorter (Detour's optimizePathVisibility: the corridor is the one the plan
--- found from where it began, and from anywhere else it may bend round ground it does not hold, a corner nothing
--- stands at). Off the corridor, the furthest of the path's points from the cell from's on in sight; nil when none is.
+-- first from index from on, else the last before it (they may step back); nil off the corridor (at's polygon none of
+-- its cells): the corridor no longer says where the player goes, and the way is planned again from where they stand,
+-- as Detour's corridor is (asked through the path's points in sight from the last cell, a player who had cut a corner
+-- into a polygon beside the way saw only the corner they had passed, and the needle and the drawn line pointed back
+-- at it as they rode on, 82 yd behind in Silithus, mounted, 2026-12-10).
+-- The first corner of the funnel from there through the portals left of the stretch; then the furthest of the path's
+-- points past that corner in sight (T.Sight: each in turn, until one is not), when its straight line and the path on
+-- from it are the shorter (Detour's optimizePathVisibility: the corridor is the one the plan found from where it
+-- began, and from anywhere else it may bend round ground it does not hold, a corner nothing stands at).
 -- The yards past a funnel corner are the path's own when the corner is a point of the path in that stretch (a way's
 -- suffix from one of its corners is the fastest from there), else the funnel from the corner through the portals past
 -- its own, worked out once a stretch and corner and kept. A stretch that ends at a drop's landing crosses the takeoff's
 -- piece of edge as a portal, so the needle aims over the edge at the landing wherever the line crosses the piece (the
--- points of the path on that piece are no sight's: the funnel crosses it); off the corridor with the landing in sight
--- the drop is behind: the next stretch's.
+-- points of the path on that piece are no sight's: the funnel crosses it).
 local scratch = {}
 local function clear(t) for n = #t, 1, -1 do t[n] = nil end end
 -- the first of the path's points 1 .. k whose place among the items is v or past it (pos rises along the path)
@@ -2783,8 +2785,7 @@ function T.Steer(walk, at, x, y, from)
 			if cells[i][1] == key then ci = i break end
 		end
 	end
-	local on = ci ~= nil
-	ci = ci or from
+	if not ci then return nil end
 	local i0, fx, fy, j = cells[ci][2] + 1, nil, nil, nil
 	local i = i0
 	while i <= #items do
@@ -2798,7 +2799,7 @@ function T.Steer(walk, at, x, y, from)
 		end
 		if px then
 			fx, fy, j = px, py, i
-			if i == #items or not ((px == x and py == y) or not on and it[5] and T.Sight(C.inst, at, x, y, px, py)) then break end
+			if i == #items or not (px == x and py == y) then break end
 			i0 = i + 1
 		end
 		i = i + 1
@@ -2806,25 +2807,21 @@ function T.Steer(walk, at, x, y, from)
 	if not fx then return nil end
 	local speed = j > i0 and items[i0][4] or (items[j][1] == "F" and items[j][6] or items[j][4])
 	local swum, k = speed == C.swim and C.swim ~= C.run, C.at[j]
-	local cx, cy, tail, m0, ai
-	if on then
-		-- the first corner; one on the start itself (it stands on a portal's end, which may be the end of the next few)
-		-- is no corner: the funnel again from past that portal
-		local first, c = scratch, nil
-		ai = i0 - 1
-		repeat
-			clear(first)
-			ai = funnel(x, y, fx, fy, items, ai + 1, j - 1, first, always, 1)
-			c = first[1]
-		until not (c and c[1] == x and c[2] == y)
-		if c and (c[1] ~= fx or c[2] ~= fy) then
-			cx, cy = c[1], c[2]
-			local mine = C.corner[j]
-			local pk = mine and mine[cx] and mine[cx][cy]
-			m0 = pk and pk + 1 or firstFrom(C.pos, ai, k)
-		end
-	else
-		m0 = firstFrom(C.pos, i0 - 1, k)
+	local cx, cy, tail, m0
+	-- the first corner; one on the start itself (it stands on a portal's end, which may be the end of the next few) is
+	-- no corner: the funnel again from past that portal
+	local first, c = scratch, nil
+	local ai = i0 - 1
+	repeat
+		clear(first)
+		ai = funnel(x, y, fx, fy, items, ai + 1, j - 1, first, always, 1)
+		c = first[1]
+	until not (c and c[1] == x and c[2] == y)
+	if c and (c[1] ~= fx or c[2] ~= fy) then
+		cx, cy = c[1], c[2]
+		local mine = C.corner[j]
+		local pk = mine and mine[cx] and mine[cx][cy]
+		m0 = pk and pk + 1 or firstFrom(C.pos, ai, k)
 	end
 	-- the furthest of the path's points from m0 on in sight (before a drop's takeoff piece)
 	local last = k
@@ -2835,7 +2832,6 @@ function T.Steer(walk, at, x, y, from)
 		if not T.Sight(C.inst, at, x, y, q.x, q.y) then break end
 		seen0 = m
 	end
-	if not on and not seen0 then return nil end
 	local straight
 	if seen0 then
 		local q = path[seen0]
