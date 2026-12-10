@@ -132,7 +132,7 @@ fn in_addons(path: &Path) -> bool {
 /// Everything uninstall would remove, found on disk now.
 #[derive(Default, Debug)]
 pub struct Changes {
-    /// Our addon folders, the ledger's (the 512 message slots among them).
+    /// Marked addon folders in registered installs, including the message slots.
     pub folders: Vec<PathBuf>,
     /// Each saved file in WTF and the managed folder that owns it.
     pub saved: Vec<(PathBuf, PathBuf)>,
@@ -263,8 +263,6 @@ fn agent_addons(addons: &Path, text: &str) -> Vec<(String, Vec<PathBuf>)> {
         .collect()
 }
 
-/// Just enough JSON for `addons.json`: each `"name"` string and the strings of
-/// the `"folders"` array after it.
 fn parse_agent_addons(text: &str) -> Vec<(String, Vec<String>)> {
     let Ok(records) = serde_json::from_str::<Vec<serde_json::Value>>(text) else { return Vec::new() };
     records.into_iter().filter_map(|record| {
