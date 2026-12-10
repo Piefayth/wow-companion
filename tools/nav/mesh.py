@@ -249,12 +249,14 @@ def join(map_id, log=print):
         if not os.path.exists(p):
             raise SystemExit("%d_%d is not baked: python -I tools/nav/bake.py %d" % (key + (map_id,)))
         subs[key] = bake.load(p)[0]
-    return joined(subs, places.seeds(map_id), log)
+    return joined(subs, places.seeds(map_id), log, map_id)
 
 
-def joined(subs, seeds, log=print):
-    """ADTs ({(tx, ty): rcbake's tile}) joined, reach from seeds ([(x, y, z)])."""
+def joined(subs, seeds, log=print, map_id=None):
+    """ADTs ({(tx, ty): rcbake's tile}) joined, reach from seeds ([(x, y, z)]); map_id when they are bake.py's cache
+    of that map (its drops are then resolved by workers)."""
     M = Mesh()
+    M.map_id = map_id
     M.adts = {key: Adt(key[0], key[1], sub) for key, sub in subs.items()}
     keys = sorted(M.adts)
     M.keys = keys
@@ -301,55 +303,87 @@ def joined(subs, seeds, log=print):
 
 def landings(M, log):
     """Every drop resolved: rows (takeoff ADT index, polygon, edge, slot, slots, landing ADT index, polygon, x, z):
-    the landing's x, z in its ADT's cells (float)."""
-    reach = LAND_REACH
-    out, n = [], 0
-    lost = 0
-    for k in M.keys:
-        A = M.adts[k]
-        L = A.links
-        if not len(L) or not A.m:
-            continue
-        # (one array an ADT, of float32, exact for every field: seven million rows outgrow a process's memory otherwise)
-        rows, m = np.zeros((len(L), 9), np.float32), 0
-        # landing cell middles in this ADT's cells (the heightfield's border taken off), world height in voxels
-        lx = L[:, 5] - bake.BORDER + 0.5
-        lz = L[:, 6] - bake.BORDER + 0.5
-        ly = A.hf + L[:, 7]
-        take = A.hf + L[:, 4]
-        # which ADT holds the landing
-        sx, sz = np.floor(lx / CELLS).astype(np.int64), np.floor(lz / CELLS).astype(np.int64)
-        for gx, gz in set(zip(sx.tolist(), sz.tolist())):
-            nk = (k[0] - gx, k[1] - gz)
-            B = M.adts.get(nk)
-            pick = np.flatnonzero((sx == gx) & (sz == gz))
-            if B is None or not B.m:
-                lost += len(pick)
-                continue
-            px, pz = lx[pick] - gx * CELLS, lz[pick] - gz * CELLS
-            held = B.holding(px, pz)
-            for n_, i in enumerate(pick):
-                lvy = ly[i] - B.base
-                got = [(abs(h - lvy), q, px[n_], pz[n_], h) for q, h in held[n_] if abs(h - lvy) <= CLIMB]
-                if got:
-                    _, q, x, z, h = min(got)
-                else:
-                    near = [(q, x, z, h) for q, x, z, h in B.nearest(px[n_], pz[n_], reach) if abs(h - lvy) <= CLIMB]
-                    if not near:
-                        lost += 1
-                        continue
-                    # (the landing stays its cell's middle, which says its ADT: pack.py and Walk.lua)
-                    q, _, _, h = near[0]
-                    x, z = px[n_], pz[n_]
-                if (nk == k and q == L[i, 0]) or h + B.base >= take[i]:
-                    lost += 1
-                    continue
-                rows[m] = (M.index[k], L[i, 0], L[i, 1], L[i, 2], L[i, 3], M.index[nk], q, x, z)
-                m += 1
-        out.append(rows[:m])
-        n += m
+    the landing's x, z in its ADT's cells (float). A map read from bake.py's cache (M.map_id) is resolved by
+    bake.JOBS workers, an ADT each at a time (each reads the ADTs it needs from the cache)."""
+    keys = [k for k in M.keys if M.adts[k].m and len(M.adts[k].links)]
+    map_id = getattr(M, "map_id", None)
+    if map_id is not None and bake.JOBS > 1 and len(keys) > 1:
+        import multiprocessing
+        with multiprocessing.Pool(bake.JOBS, _worker, (map_id, M.index)) as pool:
+            done = pool.map(_landed, keys, chunksize=8)
+    else:
+        done = [land(k, M.adts.get, M.index) for k in keys]
+    out = [rows for rows, _ in done]
+    n, lost = sum(len(r) for r in out), sum(lost for _, lost in done)
     log("%d drops, %d without a landing" % (n, lost))
     return np.concatenate(out) if out else np.zeros((0, 9), np.float32)
+
+
+_work = {}
+
+
+def _worker(map_id, index):
+    _work.update(map_id=map_id, index=index, adts={})
+
+
+def _adt(key):
+    """A worker's ADT read from the cache, the last few hundred kept (its chunk's neighbours)."""
+    adts = _work["adts"]
+    if key not in adts:
+        if len(adts) > 200:
+            adts.clear()
+        p = bake.path(_work["map_id"], *key)
+        adts[key] = Adt(key[0], key[1], bake.load(p)[0]) if key in _work["index"] and os.path.exists(p) else None
+    return adts[key]
+
+
+def _landed(key):
+    return land(key, _adt, _work["index"])
+
+
+def land(k, adt, index):
+    """ADT k's links resolved (adt(key) -> its Adt or None): (rows as landings() gives them, how many found none)."""
+    A = adt(k)
+    L = A.links
+    reach = LAND_REACH
+    lost = 0
+    # (one array an ADT, of float32, exact for every field: seven million rows outgrow a process's memory otherwise)
+    rows, m = np.zeros((len(L), 9), np.float32), 0
+    # landing cell middles in this ADT's cells (the heightfield's border taken off), world height in voxels
+    lx = L[:, 5] - bake.BORDER + 0.5
+    lz = L[:, 6] - bake.BORDER + 0.5
+    ly = A.hf + L[:, 7]
+    take = A.hf + L[:, 4]
+    # which ADT holds the landing
+    sx, sz = np.floor(lx / CELLS).astype(np.int64), np.floor(lz / CELLS).astype(np.int64)
+    for gx, gz in sorted(set(zip(sx.tolist(), sz.tolist()))):
+        nk = (k[0] - gx, k[1] - gz)
+        B = adt(nk)
+        pick = np.flatnonzero((sx == gx) & (sz == gz))
+        if B is None or not B.m:
+            lost += len(pick)
+            continue
+        px, pz = lx[pick] - gx * CELLS, lz[pick] - gz * CELLS
+        held = B.holding(px, pz)
+        for n_, i in enumerate(pick):
+            lvy = ly[i] - B.base
+            got = [(abs(h - lvy), q, px[n_], pz[n_], h) for q, h in held[n_] if abs(h - lvy) <= CLIMB]
+            if got:
+                _, q, x, z, h = min(got)
+            else:
+                near = [(q, x, z, h) for q, x, z, h in B.nearest(px[n_], pz[n_], reach) if abs(h - lvy) <= CLIMB]
+                if not near:
+                    lost += 1
+                    continue
+                # (the landing stays its cell's middle, which says its ADT: pack.py and Walk.lua)
+                q, _, _, h = near[0]
+                x, z = px[n_], pz[n_]
+            if (nk == k and q == L[i, 0]) or h + B.base >= take[i]:
+                lost += 1
+                continue
+            rows[m] = (index[k], L[i, 0], L[i, 1], L[i, 2], L[i, 3], index[nk], q, x, z)
+            m += 1
+    return rows[:m], lost
 
 
 FLOOR = 2.0  # yards: a cell's surfaces closer than this are one floor (Walk.lua's FLOOR)
