@@ -330,6 +330,7 @@ debugprofilestop = CPU_MS
 InCombatLockdown = function() return false end
 SecureHandlerWrapScript = function() end
 SecureHandlerSetFrameRef = function() end
+RegisterStateDriver = function() end
 GetMoney = function() return 1000000 end
 GetInboxNumItems = function() return 0, 0 end
 HasSendMailItem = function() return false end

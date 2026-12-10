@@ -331,6 +331,19 @@ local function dropdown(row)
 	face:SetScript("OnShow", paint)
 	paint()
 	lightCaps(r, less, more)
+	r.openChoices = function()
+		if row.off and row.off() then return end
+		local list = {}
+		for _, name in ipairs(row.options() or {}) do
+			local mark = name == row.get() and "* " or ""
+			list[#list + 1] = { mark .. tostring(name), function()
+				row.set(name)
+				dd:SignalUpdate()
+				paint()
+			end }
+		end
+		if #list > 0 and WC.ShowMenu then WC.ShowMenu(list, r) end
+	end
 	r:SetScript("OnClick", function() dd:MouseDown() dd:MouseUp() end)
 	return r
 end
@@ -672,6 +685,7 @@ local function layout()
 				-- on its first row's name's baseline
 				h:SetPoint("TOPRIGHT", content, "TOPLEFT", SPINE - 18, -y - 12)
 			end
+			e.y = y
 			e.frame:SetPoint("TOPLEFT", SPINE - 2, -y)
 			y = y + ROW_H
 		end
@@ -682,6 +696,7 @@ local function layout()
 	lift()
 	joints()
 	C_Timer.After(0, joints) -- once the new layout's positions are resolved
+	if K.padHost and page:IsShown() and not WC.Mouse() then Page.PadFocus(K.padHost) end
 end
 -- a page resized is fitted and laid again
 page:SetScript("OnSizeChanged", function() if page:IsShown() then layout() end end)
@@ -696,6 +711,10 @@ page:SetScript("OnShow", function()
 	describe(nil)
 	since = 0
 	readFacts()
+end)
+page:SetScript("OnHide", function()
+	Page.PadBlur()
+	if K.padHost and K.padHost.clearAnchor and not page:IsShown() then K.padHost.clearAnchor() end
 end)
 page:SetScript("OnUpdate", function(_, elapsed)
 	since = since + elapsed
@@ -734,6 +753,120 @@ function Page.Refresh()
 	if described then describe(described) end
 end
 
+-- Companion Settings pad controller: walks rows by stable identity, scrolls them into view,
+-- moves the window's cursorAnchor onto the active row (keeping the bronze pointer visible on
+-- fact rows too), steps sliders/dropdowns left/right, and opens dropdowns in ConvMenu.
+local padLit
+local function identOf(e)
+	return sectionOf(e) .. ":" .. tostring(e.row.key or e.row.label)
+end
+local function builtList()
+	local out = {}
+	for _, e in ipairs(rows) do
+		if e.frame and e.frame:IsShown() then out[#out + 1] = e end
+	end
+	return out
+end
+local function currentIndex(list)
+	if K.padIdent then
+		for i, e in ipairs(list) do
+			if identOf(e) == K.padIdent then return i end
+		end
+	end
+	return #list > 0 and 1 or nil
+end
+local function scrollToRow(e)
+	if not (e and e.y) then return end
+	local viewH = scroll:GetHeight() or 0
+	if viewH <= 0 then return end
+	local top = scroll:GetVerticalScroll() or 0
+	local most = math.max(0, (content:GetHeight() or 0) - viewH)
+	local padBottom = 24
+	if e.y < top then
+		scroll:SetVerticalScroll(math.max(0, math.min(most, e.y - 6)))
+	elseif e.y + ROW_H + padBottom > top + viewH then
+		scroll:SetVerticalScroll(math.max(0, math.min(most, e.y + ROW_H + padBottom - viewH)))
+	end
+end
+local function setPadLit(frame)
+	if padLit == frame then return end
+	if padLit and padLit.OnRowLit then padLit.OnRowLit(false) end
+	padLit = frame
+	if padLit and padLit.OnRowLit then padLit.OnRowLit(true) end
+end
+local function focusEntry(e, host)
+	if not e then
+		setPadLit(nil)
+		describe(nil)
+		return
+	end
+	K.padIdent = identOf(e)
+	setPadLit(not WC.Mouse() and e.frame or nil)
+	scrollToRow(e)
+	describe(e.row)
+	if host and host.setAnchor then host.setAnchor(LABEL_X - 4, e.frame) end
+end
+function Page.PadFocus(host)
+	K.padHost = host or K.padHost
+	local list = builtList()
+	local idx = currentIndex(list)
+	focusEntry(idx and list[idx] or nil, K.padHost)
+end
+function Page.PadBlur()
+	setPadLit(nil)
+end
+function Page.PadMove(dx, dy, host)
+	K.padHost = host or K.padHost
+	local list = builtList()
+	local idx = currentIndex(list)
+	if not idx then return end
+	if dy and dy ~= 0 then
+		local nextIdx = math.max(1, math.min(#list, idx + dy))
+		focusEntry(list[nextIdx], K.padHost)
+		return
+	end
+	if dx and dx ~= 0 then
+		local e = list[idx]
+		if e and e.frame and e.frame.rowStep and not (e.row.off and e.row.off()) then
+			e.frame.rowStep(dx)
+			describe(e.row)
+		end
+	end
+end
+function Page.PadCrossDown()
+	local list = builtList()
+	local idx = currentIndex(list)
+	local e = idx and list[idx]
+	if not e or (e.row.off and e.row.off()) then return nil end
+	if e.frame and e.frame.openChoices then
+		e.frame.openChoices()
+		return "plain"
+	end
+	if e.row.onClick then
+		e.row.onClick()
+		return "plain"
+	end
+	return nil
+end
+function Page.PadPrompts()
+	local out = {}
+	local list = builtList()
+	local idx = currentIndex(list)
+	local e = idx and list[idx]
+	if e and not (e.row.off and e.row.off()) then
+		if e.frame and e.frame.rowStep then
+			out[#out + 1] = { "DIRPADHORIZONTAL", e.frame.rowPrompt or "Change" }
+		end
+		if e.frame and e.frame.openChoices then
+			out[#out + 1] = { "PAD1", "Open" }
+		elseif e.row.onClick then
+			out[#out + 1] = { "PAD1", "Select" }
+		end
+	end
+	out[#out + 1] = { "PAD2", "Close" }
+	return out
+end
+
 function Page.ScrollTo(section)
 	if not section then return end
 	local want = section:lower()
@@ -741,6 +874,12 @@ function Page.ScrollTo(section)
 		if name:lower() == want and h.top then
 			local most = math.max(0, (content:GetHeight() or 0) - (scroll:GetHeight() or 0))
 			scroll:SetVerticalScroll(math.max(0, math.min(most, h.top)))
+			for _, e in ipairs(builtList()) do
+				if sectionOf(e):lower() == want then
+					focusEntry(e, K.padHost)
+					break
+				end
+			end
 			return
 		end
 	end
@@ -854,8 +993,9 @@ if WC.Pages and WC.Pages.Register then
 			end
 			return { address = "settings:" .. matched, title = matched, tab = "Settings", lines = lines, items = items, hasLive = hasLive }
 		end,
-		canTab = function() return true end,
+		canTab = function() return not WC.InCombat() end,
 		openTab = function(parsed)
+			if WC.InCombat() then return false end
 			if not WC.Pages.ShowTab("Settings") then Page.Toggle(true) end
 			if parsed.arg then C_Timer.After(0, function() Page.ScrollTo(parsed.arg) end) end
 			return true
@@ -863,13 +1003,15 @@ if WC.Pages and WC.Pages.Register then
 	})
 end
 
--- frame is the page's area: its holder decides the margin
-function Page.ShowIn(frame)
+-- frame is the page's area: its holder decides the margin; host is set when inside Companion
+function Page.ShowIn(frame, host)
+	K.padHost = host
 	page:SetParent(frame)
 	page:ClearAllPoints()
 	page:SetAllPoints()
 	if not page:IsShown() then makeRows() end -- while hidden, where making frames costs the cursor nothing
 	page:Show()
+	if host then Page.PadFocus(host) end
 end
 
 -- Its own window, a UI panel the controller's focus cycle reaches, in
@@ -906,6 +1048,7 @@ function Page.Toggle(open)
 		if not open then WC.HidePanel(K.window) end
 		return
 	end
+	if WC.InCombat() then return end
 	K.window = K.window or buildWindow()
 	Page.ShowIn(K.window.well)
 	WC.ShowPanel(K.window)
@@ -937,6 +1080,6 @@ end)
 if K.page and K.page ~= page and K.page:IsShown() then
 	local holder = K.page:GetParent()
 	K.page:Hide()
-	Page.ShowIn(holder)
+	Page.ShowIn(holder, K.padHost)
 end
 K.page = page

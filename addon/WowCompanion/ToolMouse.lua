@@ -183,7 +183,7 @@ function WC.ToolMouse(tool, p)
 		end
 		b.page, b.owner, b.token, b.label, b.action = tool:Top(), owner, a.token, a.label, a
 		b:SetLabel(a.label)
-		b:SetEnabled(not a.disabled and not (a.secure and InCombatLockdown()))
+		b:SetEnabled(not a.disabled and not WC.CombatOff(a))
 		b:Show()
 	end
 
@@ -375,6 +375,21 @@ function WC.ToolMouse(tool, p)
 		local entries = current()
 		if #entries == 0 then return end
 		local page, ident = self:Top(), it.ident
+		if WC.InCombat() and WC.ShowMenu then
+			local list = {}
+			for i, v in ipairs(entries) do
+				-- Mouse mode retains native named click confirmation via self:Act (no drawer hold).
+				list[#list + 1] = { v.label, function()
+					self:Draw()
+					local now = current()[i]
+					if self:Top() == page and owner.entry and owner.entry.ident == ident and (it.kind ~= "thing" or self.chosen == ident)
+						and p:IsVisible() and WC.Mouse() and now and now.label == v.label and now.token == v.token and not now.disabled then
+						self:Act(now, ident)
+					end
+				end, secure = v.secure, noCombat = v.noCombat, off = function() return WC.CombatOff(v) or v.disabled end }
+			end
+			return WC.ShowMenu(list, owner)
+		end
 		MenuUtil.CreateContextMenu(owner, function(_, m)
 			m:CreateTitle(it.name or "")
 			for i, v in ipairs(entries) do

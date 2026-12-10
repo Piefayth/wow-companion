@@ -348,7 +348,7 @@ end)
 -- of the whole, for the tabs' waiting bar), and C.LoadLog what the read cost (for a look through
 -- the strip: when it began and ended, its work, its frames).
 
-local reading, ready
+local reading, ready, readJob
 -- the checkpoint's parts not yet written
 local holding = {}
 -- what the checkpoint keeps besides the ground, by name: each owner's part (Creatures.lua's places,
@@ -378,8 +378,17 @@ function C.ReadProgress()
 	if ready then return total, total end
 	return done + (at and at() or 0), total
 end
+local function readNeed()
+	return (not ready or waitedOn()) and watched() or false
+end
 function C.Read()
-	if reading then return end
+	if reading then
+		if readJob then
+			local need = readNeed()
+			WC.Background(readJob, nil, need, need)
+		end
+		return
+	end
 	reading = true
 	local epoch = debugprofilestop()
 	local log = {began=GetTime(), frames=0, work=0, waitMS=0, maxMS=0, yields=0, phases={}}
@@ -572,15 +581,20 @@ function C.Read()
 		local ms = since-start
 		log.work,log.maxMS,log.wallMS = log.work+ms,math.max(log.maxMS,ms),since-epoch
 		if not ok then log.error=tostring(result); error(result) end
-		if result then log.ended=GetTime()
+		if result then
+			readJob = nil
+			log.ended = GetTime()
 		else
 			log.yields=log.yields+1
 			log.phases[resumePhase].yields=log.phases[resumePhase].yields+1
-			WC.Background(job, nil, (not ready or waitedOn()) and watched())
+			local need = readNeed()
+			WC.Background(job, nil, need, need)
 		end
 		return result
 	end
-	WC.Background(job, nil, watched())
+	readJob = job
+	local need = readNeed()
+	WC.Background(job, nil, need, need)
 end
 function C.Ready() return ready end
 -- whether the checkpoint's part name is still to be written (it holds still till then: no claim is

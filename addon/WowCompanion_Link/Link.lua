@@ -119,38 +119,41 @@ end
 -- counts a step while the button is held; let go before the second step is a
 -- tap (taps of 91 to 150 ms counted 0 or 1, a 2 s talk 10; docs/history.md,
 -- 2026-11-26).
-local talkButton = CreateFrame("Button", "WCTalkKey", UIParent, "SecureHandlerClickTemplate")
-talkButton:RegisterForClicks("AnyDown", "AnyUp")
-talkButton:SetAttribute("ticks", 0)
+local talkButton
 fightTap = function()
-	return InCombatLockdown() and talkButton:GetAttribute("frameref-fightTap") ~= nil
+	return InCombatLockdown() and talkButton and talkButton:GetAttribute("frameref-fightTap") ~= nil
 end
-local clock = CreateFrame("Frame", "WCTalkClock", UIParent, "SecureHandlerAttributeTemplate")
-SecureHandlerSetFrameRef(talkButton, "clock", clock)
-SecureHandlerSetFrameRef(clock, "key", talkButton)
-clock:SetAttribute("_onattributechanged", [[
-	if name ~= "state-tick" or value ~= 0 then return end
-	local key = self:GetFrameRef("key")
-	if not key:GetAttribute("held") then return end
-	key:SetAttribute("ticks", key:GetAttribute("ticks") + 1)
-	self:SetAttribute("state-tick", 1)
-]])
-talkButton:SetAttribute("_onclick", [[
-	local window = self:GetFrameRef("fightTap")
-	if not (window and PlayerInCombat()) then return end
-	if down then
-		self:SetAttribute("ticks", 0)
-		self:SetAttribute("held", true)
-		self:GetFrameRef("clock"):SetAttribute("state-tick", 1)
-		return
-	end
-	if not self:GetAttribute("held") then return end
-	self:SetAttribute("held", false)
-	if self:GetAttribute("ticks") >= 2 then return end
-	if window:IsShown() then window:Hide() else window:Show() end
-]])
-RegisterStateDriver(clock, "tick", "0")
-talkButton:HookScript("OnClick", function(_, _, down) talkEdge(down and "down" or "up") end)
+WC.AfterCombat(function()
+	talkButton = _G.WCTalkKey or CreateFrame("Button", "WCTalkKey", UIParent, "SecureHandlerClickTemplate")
+	talkButton:RegisterForClicks("AnyDown", "AnyUp")
+	talkButton:SetAttribute("ticks", 0)
+	local clock = _G.WCTalkClock or CreateFrame("Frame", "WCTalkClock", UIParent, "SecureHandlerAttributeTemplate")
+	SecureHandlerSetFrameRef(talkButton, "clock", clock)
+	SecureHandlerSetFrameRef(clock, "key", talkButton)
+	clock:SetAttribute("_onattributechanged", [[
+		if name ~= "state-tick" or value ~= 0 then return end
+		local key = self:GetFrameRef("key")
+		if not key:GetAttribute("held") then return end
+		key:SetAttribute("ticks", key:GetAttribute("ticks") + 1)
+		self:SetAttribute("state-tick", 1)
+	]])
+	talkButton:SetAttribute("_onclick", [[
+		local window = self:GetFrameRef("fightTap")
+		if not (window and PlayerInCombat()) then return end
+		if down then
+			self:SetAttribute("ticks", 0)
+			self:SetAttribute("held", true)
+			self:GetFrameRef("clock"):SetAttribute("state-tick", 1)
+			return
+		end
+		if not self:GetAttribute("held") then return end
+		self:SetAttribute("held", false)
+		if self:GetAttribute("ticks") >= 2 then return end
+		if window:IsShown() then window:Hide() else window:Show() end
+	]])
+	RegisterStateDriver(clock, "tick", "0")
+	talkButton:HookScript("OnClick", function(_, _, down) talkEdge(down and "down" or "up") end)
+end)
 local TALK_ACTION = "CLICK WCTalkKey:LeftButton"
 
 -- A clip let go, named by the job the PC made for it: its state goes out as

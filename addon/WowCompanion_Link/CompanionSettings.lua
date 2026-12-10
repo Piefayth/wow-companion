@@ -71,6 +71,7 @@ local function stopCapture()
 	capture:EnableMouse(false)
 	capture:SetScript("OnUpdate", nil)
 	K.pressed, K.holding, K.isDown = {}, 0, {}
+	WC.Send("BIND_CAPTURE", false)
 end
 local function cancelBind()
 	if not K.bindKey then return end
@@ -79,8 +80,10 @@ local function cancelBind()
 	stopCapture()
 	refresh()
 end
-capture:RegisterEvent("PLAYER_REGEN_DISABLED")
-capture:SetScript("OnEvent", function() cancelBind() end)
+capture:UnregisterAllEvents()
+WC.Module("BindCapture"):On("COMBAT_CHANGED", function(inCombat)
+	if inCombat then cancelBind() end
+end)
 -- what WoW binds the button to, by Key Bindings' name, when that is not our talk tap
 local function takenBy(name)
 	local action = GetBindingAction(name)
@@ -88,7 +91,7 @@ local function takenBy(name)
 	return GetBindingName(action) or action
 end
 local function startBind(key)
-	if InCombatLockdown() then
+	if WC.InCombat() or InCombatLockdown() then
 		K.errors[key] = "Set buttons out of combat."
 		refresh()
 		return
@@ -112,6 +115,7 @@ local function startBind(key)
 		if GetTime() - started > BIND_SECONDS then cancelBind() end
 	end)
 	capture:Show()
+	WC.Send("BIND_CAPTURE", true)
 	refresh()
 end
 -- a press refused here: the row says why and waits for another, the companion
@@ -289,7 +293,7 @@ bus:On("COMPANION_STATUS", function(inbox)
 	end
 	-- collecting: the press can be taken now
 	if K.bindKey and inbox.binding == K.capture then
-		if InCombatLockdown() then
+		if WC.InCombat() or InCombatLockdown() then
 			cancelBind()
 		else
 			K.waiting = true

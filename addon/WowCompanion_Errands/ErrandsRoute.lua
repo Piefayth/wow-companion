@@ -352,4 +352,4 @@ WC.Companion.AddTab("Errands", function(p)
 			WC.Companion.ShowTab("Errands")
 		end)
 	end
-end)
+end, { combat = true })
