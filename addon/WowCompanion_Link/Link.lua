@@ -314,17 +314,68 @@ local function watchExports()
 		end
 	end
 end
+-- The window belongs to the installed addons. Remember its actual parents before the
+-- first edit. A redraw can attach regions directly to any of them, even on the last
+-- frame of a hold. Keep retired widgets behind a hidden parent: a retained Lua
+-- reference can still call Show() after the installed files have run.
+local parked
+local function watchWindow(window)
+	local parents = {}
+	local function visit(frame)
+		assert(not frame:IsForbidden(), "the Companion window contains a forbidden frame")
+		for _, region in ipairs({ frame:GetRegions() }) do parents[region] = frame end
+		for _, child in ipairs({ frame:GetChildren() }) do
+			parents[child] = frame
+			visit(child)
+		end
+	end
+	visit(window)
+	return function(perform, incomplete)
+		-- Put borrowed children back first, including one moved under a new frame.
+		for child, parent in pairs(parents) do
+			perform(function()
+				if child:GetParent() ~= parent then child:SetParent(parent) end
+			end)
+		end
+		local count = 0
+		local function retire(child)
+			if parents[child] then return end
+			count = count + 1
+			perform(function()
+				child:Hide()
+				if not parked then
+					parked = CreateFrame("Frame")
+					parked:Hide()
+				end
+				child:SetParent(parked)
+				assert(child:GetParent() == parked, "the game refused to detach a preview widget")
+			end)
+		end
+		local function sweep(frame)
+			for _, region in ipairs({ frame:GetRegions() }) do retire(region) end
+			for _, child in ipairs({ frame:GetChildren() }) do
+				if parents[child] then sweep(child) else retire(child) end
+			end
+		end
+		sweep(window)
+		if count > 0 then
+			incomplete(("%d widget attachment(s) appeared on the shared window. Addon code can retain these widgets in a cache."):format(count))
+		end
+	end
+end
 -- The PC can disappear after any write. Keep the undo list and installed
 -- chunks here, armed before the first changed chunk or window action runs.
 local function beginPreview(inbox, back)
 	local old = WCPreview
 	if inbox.build ~= WowCompanion_Build then return nil, "the running game has not loaded the installed build" end
 	if old and old.restore then old.restore() end
-	if WCPreview and WCPreview.result and WCPreview.result:match("^RESTORE FAILED") then return nil, WCPreview.result end
+	if WCPreview and WCPreview.incomplete then return nil, WCPreview.result end
 	local busy = WC.Link and WC.Link.PreviewBusy
 	if not busy then return nil, "the Companion window addon is not loaded" end
 	local why = busy()
 	if why then return nil, why end
+	local ok, restoreWindow = pcall(function() return watchWindow(assert(WC.Companion.window(), "window unavailable")) end)
+	if not ok then return nil, "could not inspect the installed window: " .. tostring(restoreWindow) end
 	local errors = ScriptErrorsFrame and ScriptErrorsFrame.errorData or {}
 	local from = #errors
 	local P = { id = inbox.preview, busy = busy }
@@ -344,20 +395,22 @@ local function beginPreview(inbox, back)
 		end
 		P.restore = nil
 		local result = { "RESTORED" }
+		local function incomplete(reason)
+			result[1] = "RELOAD REQUIRED: Use /reload to restore the installed UI."
+			result[#result + 1] = reason
+		end
 		local function perform(fn)
 			local ok, err = pcall(fn)
-			if not ok then
-				result[1] = "RESTORE FAILED"
-				result[#result + 1] = tostring(err)
-			end
+			if not ok then incomplete(tostring(err)) end
 		end
 		for i = #undo, 1, -1 do perform(undo[i]) end
+		perform(function() restoreWindow(perform, incomplete) end)
 		for _, fn in ipairs(back) do perform(fn) end
 		for i = from + 1, #errors do
 			result[#result + 1] = ("x%s %s"):format(tostring(errors[i].count), tostring(errors[i].message):sub(1, 600))
 		end
 		local said = table.concat(result, "\n"):sub(1, 6000)
-		WCPreview = { id = P.id, result = said }
+		WCPreview = { id = P.id, result = said, incomplete = result[1] ~= "RESTORED" }
 		return said
 	end
 	function P.renew(minimum)

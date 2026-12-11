@@ -234,6 +234,24 @@ def renewing(run_id):
         worker.join()
 
 
+def release(run_id):
+    pending = "restore pending until the game is free"
+    _, reply = run("dev-load", "--release", run_id)
+    if reply == pending:
+        print(pending, flush=True)
+        while reply == pending:
+            time.sleep(ASK_S)  # one status read per strip deadline while combat defers cleanup
+            _, reply = run("dev-load", "--release", run_id)
+    if reply.split("\n", 1)[0] == "RESTORED":
+        for line in reply.splitlines()[1:]:
+            print("LUA ERROR " + line)
+    elif reply != "no matching preview":
+        message = reply if reply.startswith("RELOAD REQUIRED") else "restore unconfirmed: " + reply
+        if sys.exc_info()[0] is None:
+            sys.exit(message)
+        print(message, file=sys.stderr)
+
+
 def main(argv=None, *, after_shot=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("tab")
@@ -285,16 +303,7 @@ def main(argv=None, *, after_shot=None):
                     while not args.hold.is_file():
                         wait(0.25)
         finally:
-            _, reply = run("dev-load", "--release", run_id)
-            if reply.split("\n", 1)[0] == "RESTORED":
-                for line in reply.splitlines()[1:]:
-                    print("LUA ERROR " + line)
-            elif reply == "restore pending until the game is free":
-                print(reply)
-            elif reply != "no matching preview":
-                if sys.exc_info()[0] is None:
-                    sys.exit("restore unconfirmed: " + reply)
-                print("restore unconfirmed: " + reply, file=sys.stderr)
+            release(run_id)
 
 
 if __name__ == "__main__":

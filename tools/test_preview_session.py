@@ -16,10 +16,46 @@ import preview
 from test_preview import GAME, LINK, NEW_STYLE, STYLE, luagame
 
 
+WIDGETS = """
+local methods = {}
+function methods:GetLeft() return nil end
+function methods:GetParent() return self.parent end
+function methods:SetParent(parent)
+    assert(not HELD, "changed a protected parent during combat")
+    assert(not self.locked, "client refused this parent change")
+    self.parent = parent
+end
+function methods:IsForbidden() return false end
+function methods:Show() self.shown = true end
+function methods:Hide() assert(not HELD); self.shown = false end
+function methods:IsShown() return self.shown end
+function methods:IsVisible() return self.shown and (not self.parent or self.parent:IsVisible()) end
+local widgets = {}
+local function widget(kind, parent)
+    local w = setmetatable({kind=kind, parent=parent, shown=true}, {__index=methods})
+    widgets[#widgets+1] = w
+    return w
+end
+local function owned(parent, frames)
+    local found = {}
+    for _, w in ipairs(widgets) do
+        if w.parent == parent and (w.kind == "Frame") == frames then found[#found+1] = w end
+    end
+    return unpack(found)
+end
+function methods:GetChildren() return owned(self, true) end
+function methods:GetRegions() return owned(self, false) end
+function methods:CreateFontString() return widget("FontString", self) end
+function methods:CreateTexture() return widget("Texture", self) end
+function CreateFrame(kind, name, parent) return widget(kind, parent) end
+UIParent = CreateFrame("Frame")
+"""
+
+
 class Game:
     def __init__(self):
         self.lua = luagame.runtime()
-        self.lua.execute(GAME + STYLE + """
+        self.lua.execute(GAME + STYLE + WIDGETS + """
             now, timers, undos = 0, {}, 0
             WowCompanion_Build = "stamp"
             function GetTime() return now end
@@ -36,13 +72,21 @@ class Game:
                 now = until_
             end
             WC.AfterCombat = function(fn) deferred = fn end
-            win = { shown=false, opening=0, currentTab=2, pages={{},{}},
-                Tabs={{Text={GetText=function() return "Chat" end}}, {Text={GetText=function() return "Settings" end}}},
-                IsShown=function(w) return w.shown end, GetLeft=function() return 1 end, GetRight=function() return 10 end,
-                GetTop=function() return 20 end, GetBottom=function() return 5 end, GetChildren=function() end,
-                GetEffectiveScale=function() return 1 end }
+            win = CreateFrame("Frame", nil, UIParent)
+            win.shown, win.opening, win.currentTab = false, 0, 2
+            win.pages = {CreateFrame("Frame", nil, win), CreateFrame("Frame", nil, win)}
+            win.Tabs = {{Text={GetText=function() return "Chat" end}}, {Text={GetText=function() return "Settings" end}}}
+            function win:GetLeft() return 1 end
+            function win:GetRight() return 10 end
+            function win:GetTop() return 20 end
+            function win:GetBottom() return 5 end
+            function win:GetEffectiveScale() return 1 end
             function GetPhysicalScreenSize() return 1024,768 end
-            WC.Companion = { built=function() return win end, ShowTab=function(tab) win.currentTab=tab=="Chat" and 1 or 2 end }
+            WC.Companion = { window=function() return win end, built=function() return win end,
+                ShowTab=function(tab)
+                    win.currentTab=tab=="Chat" and 1 or 2
+                    if tab=="Chat" and drawPage then drawPage() end
+                end }
             WC.Tap = { Fire=function() win.shown=not win.shown if win.shown then win.opening=win.opening+1 end end }
             WC.HidePanel = function(w) w.shown=false end
             WC.Link = {}
@@ -55,8 +99,8 @@ class Game:
         self.lua.execute(block[1] + "\nreceive = devLoad")
         self.g = self.lua.globals()
 
-    def load(self, owner, previous, lease=120, build="stamp", text=NEW_STYLE):
-        files = [dict(path="WowCompanion/Style.lua", text='branchOnly=function() end\nWC.Companion.extra=branchOnly\n' + text, installed=STYLE)]
+    def load(self, owner, previous, lease=120, build="stamp", text=NEW_STYLE, installed=STYLE):
+        files = [dict(path="WowCompanion/Style.lua", text='branchOnly=function() end\nWC.Companion.extra=branchOnly\n' + text, installed=installed)]
         msg = self.lua.table_from(dict(preview=owner, previous=previous, lease=lease, build=build,
                                        changes=files, key="k", due=2000), recursive=True)
         return self.g.receive(msg)
@@ -141,6 +185,81 @@ def lifecycle():
     g.HELD = None
     g.deferred()
     assert not g.win.shown and game.lua.eval("WC.Style.Name()") == "old 1"
+
+
+def lazy_widgets(stop):
+    game = Game()
+    installed = """
+        function drawPage()
+            local page = win.pages[1]
+            page.title = page.title or page:CreateFontString()
+            page.title.text = "Installed"
+            page.title:Show()
+        end
+    """
+    game.lua.execute(installed + """
+        drawPage()
+        original = win.pages[1].title
+        Addon = {state={UI={}}}
+        kept = {}
+        function WC.Kept() return kept end
+    """)
+    branch = """
+        local UI = Addon.state.UI
+        function drawPage()
+            local page = win.pages[1]
+            page.title.text = "Branch"
+            UI.label = page:CreateFontString()
+            UI.icon = page:CreateTexture()
+            local row = CreateFrame("Frame", nil, page)
+            WC.Kept().row = row
+            row.text = row:CreateFontString()
+            UI.label.text, row.text.text = "stale", "stale"
+        end
+    """
+    if stop == "partial":
+        branch += 'drawPage(); error("next part of the load failed")'
+    reply = game.load("widgets", "none", text=branch, installed=installed)
+    if stop == "partial":
+        assert "preview files failed" in reply and "RELOAD REQUIRED" in reply
+    else:
+        assert reply.startswith("PREVIEW") and game.g.kept.row is None
+        game.open("widgets")
+        assert game.lua.eval("Addon.state.UI.label:IsVisible() and kept.row.text:IsVisible()")
+        if stop == "expiry":
+            game.g.advance(preview.LEASE_S + 1)
+        else:
+            if stop == "combat":
+                game.g.HELD = "combat"
+            if stop == "refused":
+                game.g.Addon.state.UI.label.locked = True
+            reply = game.command("dev-load", "--release", "widgets")[1]
+            if stop == "combat":
+                assert reply == "restore pending until the game is free"
+                assert game.lua.eval("Addon.state.UI.label:IsVisible() and kept.row.text:IsVisible()")
+                game.g.HELD = None
+                game.g.deferred()
+    result = game.g.WCPreview.result
+    assert "RELOAD REQUIRED" in result and "/reload" in result
+    assert game.command("dev-load", "--release", "widgets")[1] == result
+    assert result in game.load("next", "widgets")
+    assert not game.g.win.shown
+    game.lua.execute("""
+        WC.Tap.Fire()
+        WC.Companion.ShowTab("Chat")
+        assert(original == win.pages[1].title and original.text == "Installed" and original:IsVisible())
+        Addon.state.UI.icon:Show()
+        kept.row:Show()
+        assert(not Addon.state.UI.icon:IsVisible() and not kept.row.text:IsVisible())
+    """)
+    if stop == "refused":
+        assert "client refused this parent change" in result and not game.g.Addon.state.UI.label.shown
+    else:
+        game.lua.execute("""
+            Addon.state.UI.label:Show()
+            assert(not Addon.state.UI.label:IsVisible())
+            assert(select("#", win.pages[1]:GetRegions()) == 1 and not win.pages[1]:GetChildren())
+        """)
 
 
 def settling_and_crop(folder):
@@ -256,6 +375,8 @@ if __name__ == "__main__":
         worker(Path(sys.argv[1]), sys.argv[2])
     else:
         lifecycle()
+        for stop in ("release", "expiry", "partial", "combat", "refused"):
+            lazy_widgets(stop)
         with tempfile.TemporaryDirectory() as folder:
             settling_and_crop(Path(folder))
         for stop in ["loaded", "held", "release", "renew"] + (["launcher"] if os.name == "nt" else []):
