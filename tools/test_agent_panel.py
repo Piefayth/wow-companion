@@ -275,10 +275,12 @@ WC.AfterCombat = function(fn) if not COMBAT then fn() end end
 WC.ConvMenu = { Open = function() return false end, Show = function(menu, anchor) LAST_MENU, MENU_ANCHOR = menu, anchor end }
 
 -- Errands / Market / Counter globals for real ErrandsPages.lua & CounterPages.lua!
+local skin = { id = 7, plan = "Silithus", text = "Skin scorpids", done = { have = { item = 8170, count = 20 } },
+	place = { npc = 11735 }, note = "North camp" }
 WC.Errands = {
-	List = function() return { { id = 7, plan = "Silithus", text = "Skin scorpids", item = 8170, place = { npc = 11735 } } } end,
-	Plan = function(p) return p == "Silithus" and { { id = 7, plan = "Silithus", text = "Skin scorpids", item = 8170, place = { npc = 11735 } } } or {} end,
-	Get = function(id) return id == 7 and { id = 7, plan = "Silithus", text = "Skin scorpids", item = 8170, place = { npc = 11735 }, note = "North camp" } or nil end,
+	List = function() return { skin } end,
+	Plan = function(p) return p == skin.plan and { skin } or {} end,
+	Get = function(id) return id == skin.id and skin or nil end,
 	Following = function() return "Silithus" end,
 	CurrentStep = function() return { id = 7, plan = "Silithus", text = "Skin scorpids" } end,
 	Where = function() return { map = 1451, x = 53.3, y = 31.3, name = "Stonelash Scorpid" } end,
@@ -1489,6 +1491,10 @@ end
 if K.built.items[2].state.words ~= "After: Cancel both Light Feather lots" then bad("a wait: %s", K.built.items[2].state.words) end
 if K.built.items[4].state.words ~= "Auction house" then bad("a buy away: %s", K.built.items[4].state.words) end
 
+local post = WC.Pages.Resolve("errand:3", {})
+local subject = false
+for _, it in ipairs(post.items) do if it.to == "item:17056" then subject = true end end
+assert(subject, "post missing from Related")
 -- A saved macro cannot replace the errand's press, even after its errand is removed.
 for _, target in ipairs({ "errand:1", "errand:9000" }) do
 	local entry = { to = target, macro = "/run unrelated()", label = "Custom" }
