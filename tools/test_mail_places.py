@@ -3,8 +3,8 @@
     python -I tools/guard.py tools/test_mail_places.py      (needs lupa)
 
 Walks the jobs the tab is for:
-  - away from a mailbox: the errands done at one, and nothing of the mail;
-  - at a mailbox, the inbox: the errands first, Take all (what Blizzard's Open All would take: a COD's
+  - away from a mailbox: the letters as last read, nothing to press;
+  - at a mailbox, the inbox: Take all first (what Blizzard's Open All would take: a COD's
     and a GM's mail left), then the house's mail by kind (SOLD, BOUGHT, CAME BACK), then every other
     mail; each run's label on its first row; Take all presses WC.Mail.Collect;
   - a mail: its money and each attachment a row whose cross takes it; a COD's row pays it, and has no
@@ -28,7 +28,7 @@ from harness_mail import load  # noqa: E402
 
 WALK = r"""
 -- the Counter's tool, as AuctionCounter.lua makes it, here with the Inbox as its home
-local tool = WC.ToolPage(PAGE, WC.MailPlaces.inbox, "Counter", { "MAIL_TAKE", "MAIL_SEND", "ERRANDS_CHANGED" }, {})
+local tool = WC.ToolPage(PAGE, WC.MailPlaces.inbox, "Counter", { "MAIL_TAKE", "MAIL_SEND" }, {})
 WC.AuctionBuying.tool = tool
 local pad = PAGE.pad
 for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
@@ -56,7 +56,6 @@ do
 			local it = row.entry
 			if it and row.shown ~= false then
 				local press, cant = self.PressOf(it), self.CantOf(it)
-				-- (a state row, an errand, is never dim: only its verb greys, the player, 2026-12-09)
 				if (row.dim and press) or (cant and it.kind ~= "thing" and not row.dim) or (it.kind == "thing" and (row.dim or row.inert))
 					or (row.dim and (self.chosen == it.key or row.chosen or row.lamp:IsShown() or not row.inert)) then
 					out.draw_rule = out.draw_rule .. self:Top().id .. ":" .. tostring(it.key) .. " "
@@ -91,12 +90,9 @@ local function fit()
 	end
 end
 
--- away: the errand at a mailbox a live stop, its verb greyed "Not here"; the waiting rows usable stops
+-- away: the waiting rows usable stops
 tool:Draw()
 out.away = rows()
-out.away_errand_press = tool.PressOf(item("errand:7")) ~= nil
-out.away_errand_state = ("%s|%s|%s"):format(tostring(tool.list:RowOf("errand:7").dim), tostring(tool.list:RowOf("errand:7").stateWords:GetText()),
-	tostring(tool.CantOf(item("errand:7"))))
 out.away_chosen = tool.chosen
 out.away_empty = tool:Top().empty
 fit()
@@ -116,8 +112,8 @@ do
 			assert(#FIT(tool,width)==0, "Take all layout at "..width)
 			local it = item("all")
 			assert(it and it.cant==why and it.detail==detail and it.right==right, "wrong Take all presentation: "..tostring(it and it.detail))
-			local pos=tool.list.tops[2]
-			assert(tool.items[2]==it and pos and (not y or y==pos.y and h==pos.h),"Take all moved")
+			local pos=tool.list.tops[1]
+			assert(tool.items[1]==it and pos and (not y or y==pos.y and h==pos.h),"Take all moved")
 			y,h=pos.y,pos.h
 			-- one status on the page: the row's words say what is still loading, never the band or the
 			-- panel too (the band and the row both said "Loading mail", the panel and the row "Loading
@@ -233,9 +229,6 @@ out.all_words = prompt("PAD1")
 cross()
 out.all_call = TAKECALLS()
 fit()
--- the errand's own button
-choose("errand:7")
-out.errand_button = pressKind()
 -- the COD mail's row in Inbox: still opens to read and Return (not dim, a stop!) even with gold short
 GOLD = 100
 tool:Draw()
@@ -571,7 +564,7 @@ do
 	checkWalk("cod mail short of gold")
 	GOLD = 100000
 	tool:Home()
-	-- away from mailbox: the errand and the waiting rows visited
+	-- away from mailbox: the waiting rows visited
 	MAILOPEN = false
 	tool:Draw()
 	checkWalk("inbox away")
@@ -625,12 +618,12 @@ do
 	end
 	-- a press on a verb's button: its own handlers, as the game calls them
 	local fire = MOUSE_EVENT
-	local errands = WC.Errands.List
-	WC.Errands.List = function() return {} end
+	-- a letter as last read, pressed away; the mailbox opens before the release, its frame now Take all
+	MAILOPEN = false
 	tool:Draw()
-	local recycled = assert(tool.list:RowOf("mail:1:Trader Joe:Your belt"))
+	local recycled = assert(tool.list:RowOf("letter:1"))
 	recycled.scripts.OnMouseDown(recycled,"LeftButton")
-	WC.Errands.List = errands; tool:Draw()
+	MAILOPEN = true; tool:Draw()
 	assert(recycled == tool.list:RowOf("all"), "fixture did not recycle the letter into Take all")
 	recycled.scripts.OnClick(recycled,"LeftButton")
 	assert(TAKECALLS()=="","envelope release collected the mailbox")
@@ -727,13 +720,11 @@ def main():
         if got != expect:
             problems.append("%s:\n    got    %r\n    wanted %r" % (name, got, expect))
 
-    want("away: the errands done at a mailbox, then what waits as last read", o["away"], "errand:7[ERRANDS],letter:1[LAST CHECKED]")
-    want("away: an errand done at a mailbox does not press", o["away_errand_press"], False)
-    want("away: the cursor starts on the errand, a live stop", o["away_chosen"], "errand:7")
-    want("away: the errand live, saying Mailbox, its verb greyed with its word", o["away_errand_state"], "false|Mailbox|Not here")
+    want("away: what waits as last read, no errand", o["away"], "letter:1[LAST CHECKED]")
+    want("away: the cursor starts on the first letter, a live stop", o["away_chosen"], "letter:1")
     want("every draw of mail pages: no dim row chosen/lit/pressing, scroll shown", o["draw_rule"], "")
-    want("at a mailbox: errands, Take all, the house's by kind, then the rest", o["inbox"],
-         "errand:7[ERRANDS],all,"
+    want("at a mailbox: Take all, the house's by kind, then the rest; no errand", o["inbox"],
+         "all,"
          "mail:1:Horde Auction House:Auction successful: Light Leather[SOLD],"
          "mail:2:Horde Auction House:Auction won: Heavy Leather[BOUGHT],"
          "mail:3:Horde Auction House:Auction expired: Stranglekelp[CAME BACK],"
@@ -757,7 +748,6 @@ def main():
          "MAIL=30 d|From=Bank Alt|gold|Money=300c|ATTACHED|Light Leather[5 900c]|Silk Gloves[1 180c]|Total=1080c|LETTER|for the auction house")
     want("beside Take all, what it takes and what it leaves", o["all_preview"],
          "TAKES|Heavy Leather[20 nil]|Stranglekelp[3 nil]|Light Leather[5 nil]|Silk Gloves[1 nil]|Money[nil 1345c]|LEAVES|Trader Joe[nil COD 500c]|Game Master[nil GM]")
-    want("an errand's cross is its own secure action", o["errand_button"], "secure")
     want("a COD mail in Inbox still opens to read/Return (not dim)", o["cod_dim"], False)
     want("a mail's page: its sender", o["mail_title"], "gold")
     want("its rows: money, each attachment, then its end", o["mail_rows"], "money,item:2[ATTACHED],item:7,end[MAIL]")
@@ -874,7 +864,7 @@ def main():
         print("FAIL", p)
     if problems:
         return 1
-    print("mail places: errands, Take all, the house's mail first, a mail's takes, COD paid by its press, return and delete held")
+    print("mail places: Take all, the house's mail first, a mail's takes, COD paid by its press, return and delete held")
     return 0
 
 
