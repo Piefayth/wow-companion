@@ -621,7 +621,8 @@ local function addCompare(out, sec)
 		for _, it in ipairs(items) do
 			local cells = {}
 			for j, met in ipairs(kept) do cells[j] = it.metrics[met] or "—" end
-			tbl[#tbl + 1] = { text = it.name, icon = it.icon, atlas = it.atlas, cells = cells }
+			-- a thing's name wraps under its columns, never cut ("General A…", R3 hoj)
+			tbl[#tbl + 1] = { text = it.name, icon = it.icon, atlas = it.atlas, cells = cells, wrap = true }
 		end
 		normalizeRunIcons(tbl, 2)
 		out.tableLines = out.tableLines or {}
@@ -883,10 +884,12 @@ local function addFacts(out, sec)
 	tbl[1] = { kind = "head", text = heading, cols = true }
 	for k, addr in ipairs(subjects) do
 		local door = addressDoor(addr, nil, nil, "factof:" .. k .. ":")
-		local row = { text = door.name, icon = door.icon, atlas = door.atlas, cells = {} }
+		local row = { text = door.name, icon = door.icon, atlas = door.atlas, cells = {}, wrap = true }
 		for j, label in ipairs(labels) do
 			local c = cells[addr][label]
-			row.cells[j] = c and c[1] or "—"
+			-- a value in its tone (a change green or red, none known dim), as its line would be
+			local tone = c and (c[2] == "dim" and S.CAPTION or S.TONE[c[2]])
+			row.cells[j] = not c and "—" or tone and { c[1], tone } or c[1]
 		end
 		tbl[#tbl + 1] = row
 	end

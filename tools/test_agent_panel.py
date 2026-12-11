@@ -1154,7 +1154,7 @@ do
 	assert(t and #of.lines == 0 and t[1].text == "DROP TABLES" and #t.cols == 2 and t.cols[1].title == "Kills"
 		and t.cols[2].title == "Hand of Justice", "values of things are one table, a column each label")
 	assert(#t == 3 and t[2].cells[1] == "4" and t[2].cells[2] == "—" and t[3].cells[1] == "2"
-		and t[3].cells[2] == "None known", "a row each thing, its own values")
+		and t[3].cells[2][1] == "None known" and t[3].cells[2][2] == WC.Style.CAPTION and t[2].wrap, "a row each thing, its own values in their tone, its name wrapping")
 end
 return "ok"
 """

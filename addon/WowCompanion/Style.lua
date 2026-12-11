@@ -1423,6 +1423,9 @@ Style.CAPTION = { 0.96, 0.92, 0.82, 0.8 }
 -- how many: the chart's volume strip and a rung's depth bar (cool, never the selection's bronze)
 Style.VOLUME = { 0.55, 0.68, 0.82 }
 Style.GOLD = { 1, 0.82, 0 }
+-- a value's tone as a colour where a change is drawn: better green, worse red (WC.Lines' facts and table
+-- cells; Style.GOOD and BAD are text escapes for words)
+Style.TONE = { good = { 0.55, 0.92, 0.55 }, bad = { 1, 0.5, 0.42 } }
 Style.FONT = { title = "WowCompanionFontTitle", row = "WowCompanionFontRow", caption = "WowCompanionFontCaption",
 	caps = "WowCompanionFontCaps" }
 do
