@@ -25,7 +25,8 @@
 --   Cl.Object(id), Cl.Quest(id), Cl.QuestObjectives(id), Cl.Vendor(id), Cl.Trainer(id), Cl.Flight(id)
 --   Cl.Encounter(id), Cl.Roll(key), Cl.Instance(mapId)
 --   Cl.TurnIn(questId), Cl.CreaturePay(npcId), Cl.FactionRep(factionId)
---   Cl.BossEncounters(npcId), Cl.EncounterRolls(encId), Cl.ItemRolls(itemId), Cl.HiddenQuest(questId)
+--   Cl.BossEncounters(npcId), Cl.EncounterRolls(encId), Cl.ItemRolls(itemId), Cl.HiddenQuest(questId),
+--   Cl.QuestsAsking(itemId)
 --   Cl.ItemName(id), Cl.ItemIds()   an item's name (WowCompanion_Items', through Sources); every item others' records name
 --   Cl.QuestsOn(map)    the quests whose log zone is on map (the pack's index, from the client's tables:
 --                       tools/data/eglink_pack.py's area_maps): { { quest, area } }, area the quest's
@@ -596,6 +597,29 @@ end
 function Cl.BossEncounters(npcId)
 	ensureBossIndex()
 	return bossEnc[npcId] or {}
+end
+
+-- the quests whose objectives ask for item itemId (EG Link's quest cache, Cl.Quest's objectives):
+-- { { quest, amount } }, by quest ID; indexed once, at the first ask
+local askedFor
+function Cl.QuestsAsking(itemId)
+	if not askedFor then
+		askedFor = {}
+		local d = data()
+		for q, s in pairs(d and d.quest or {}) do
+			for r in (fields(s)[7] or ""):gmatch("[^;]+") do
+				local it, amount = r:match("^item,(%d+),?(%d*)")
+				if it then
+					it = tonumber(it)
+					local l = askedFor[it] or {}
+					askedFor[it] = l
+					l[#l + 1] = { quest = q, amount = tonumber(amount) or 1 }
+				end
+			end
+		end
+		for _, l in pairs(askedFor) do table.sort(l, function(a, b) return a.quest < b.quest end) end
+	end
+	return askedFor[itemId] or {}
 end
 
 local function ensureRollIndex()

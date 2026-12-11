@@ -1153,6 +1153,11 @@ function M.creditSections()
 	return out
 end
 
+-- a quest's title, from the game, else other players' records
+local function questName(q)
+	local c = C.Claims.Quest(q)
+	return questTitle(q) or (c and c.title) or ("quest %d"):format(q)
+end
 -- whether this character, and another of the player's, knows recipe spell (below)
 local knownBy
 -- The catalog's facts of a recipe (tools/make_profession_spells.py; the design,
@@ -1388,6 +1393,13 @@ function M.itemSections(id)
 	end
 	table.sort(used, function(x, y) return x.name < y.name end)
 	if #used > 0 then out[#out + 1] = { label = "Used in", right = tostring(#used), rows = used } end
+	-- the quests that ask for it (other players' records of the quest cache: an objective, never a reward)
+	local asking = {}
+	for _, a in ipairs(C.Claims.QuestsAsking(id)) do
+		asking[#asking + 1] = { key = "askedby:" .. a.quest, name = questName(a.quest), right = ("%d needed"):format(a.amount),
+			atlas = ART.quest, link = { quest = a.quest }, go = P.thing("quest:" .. a.quest) }
+	end
+	if #asking > 0 then out[#out + 1] = { label = "Quests that ask for it", right = tostring(#asking), rows = asking } end
 	for _, s2 in ipairs(M.craftSections(id)) do out[#out + 1] = s2 end
 	-- what it holds itself (other players' opening of it): no way to get it, so on the page
 	for _, s2 in ipairs(waySections or {}) do if not s2.way and s2.label ~= "Taught by" then out[#out + 1] = s2 end end
@@ -1786,11 +1798,6 @@ function M.makeWays(id)
 end
 local function teacherWords(m)
 	return M.learnShort(m.spell)
-end
--- a quest's title, from the game, else other players' records
-local function questName(q)
-	local c = C.Claims.Quest(q)
-	return questTitle(q) or (c and c.title) or ("quest %d"):format(q)
 end
 -- whether anyone was seen finishing quest q: this character, or other players' records of where it is
 -- handed in (EG Link's enders, recorded from hand-ins)

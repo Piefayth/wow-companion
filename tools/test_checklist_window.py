@@ -1952,6 +1952,12 @@ for _, want in ipairs({ { "npcknown:901", "Drops (EG Link)", "item:159=2 of 5" }
 	local _, words = rowsOf(want[1], want[2])
 	if not words:find(want[3], 1, true) then problem("%s's %s: %s", want[1], want[2], words) end
 end
+-- the quests that ask for an item (EG Link's quest 777 asks for 2 of item 159): its page names them, apart
+-- from Get it (an objective is never a reward)
+do
+	local _, asked = rowsOf("item:159", "Quests that ask for it")
+	if not asked:find("askedby:777=2 needed", 1, true) then problem("item 159's Quests that ask for it: %s", asked) end
+end
 -- the item's page through the window: the cursor down every row (the preview drawn for each), each
 -- row pressed and its place walked the same way, then circle back: nothing throws, no list is empty
 local page = BOOKPAGE
