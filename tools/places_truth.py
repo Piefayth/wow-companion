@@ -3,6 +3,11 @@
 Run with python -I tools/guard.py tools/places_truth.py. 'extract' snapshots
 complete log lines into a name-free CSV. 'score' uses only that CSV, archived
 Harvest chunks, shipped walking maps and local client tables.
+
+The clock below is calibrated to the two observed December 2026 uptimes.
+Example (paths are local directories or files):
+    extract --logs LOGS --prefixes SNAPSHOT.json --data BUILD --truth positions.csv
+    score --truth positions.csv --data BUILD --archive CHUNKS --out RESULTS
 """
 import argparse
 import calendar
@@ -15,6 +20,7 @@ from collections import Counter, defaultdict
 from bisect import bisect_left, bisect_right
 from datetime import date
 from functools import lru_cache
+from itertools import accumulate
 from pathlib import Path
 from statistics import median
 from typing import NamedTuple
@@ -73,7 +79,7 @@ ATTACK = (set(combatlog.DAMAGE) - {"ENVIRONMENTAL_DAMAGE"}) | {
     "SPELL_PERIODIC_MISSED", "DAMAGE_SHIELD_MISSED", "SPELL_INTERRUPT", "SPELL_ABSORBED",
     "SPELL_INSTAKILL", "PARTY_KILL", "SPELL_DRAIN", "SPELL_PERIODIC_DRAIN", "SPELL_PERIODIC_LEECH"}
 POSITION_FIELDS = ("npc", "map", "epoch", "world_x", "world_y", "east_yd", "south_yd",
-                   "fight", "repeated_fixed")
+                   "fight", "repeated_fixed", "attack_free_segment")
 
 
 def positions(lines, maps):
@@ -93,7 +99,7 @@ def positions(lines, maps):
             frame = maps.get(ui)
             for t, x, y in rows:
                 east, south = (frame.west-y, frame.north-x) if frame else (None, None)
-                yield npc, ui, t, x, y, east, south, int(t in hits[guid]), int(fixed)
+                yield npc, ui, t, x, y, east, south, int(t in hits[guid]), int(fixed), int(not hits[guid])
         points.clear()
         hits.clear()
 
@@ -172,13 +178,16 @@ class Exposure:
         self.open = {}
         self.spans = defaultdict(list)
         self.anchors = defaultdict(lambda: defaultdict(set))
-        self.last_record = None
+        self.seconds = defaultdict(set)
+        self.end = -math.inf
 
     def record(self, rec, at, _, reach, scope, events):
-        self.last_record = scope, at, rec.ms
         if rec.ms is not None:
             origin = CALIBRATION[at >= BOOT][0]
             self.anchors[scope][at].add(origin + rec.ms/1000 - at)
+            self.end = max(self.end, origin + rec.ms/1000)
+        else:
+            self.seconds[scope].add(at)
         if rec.kind in ("layer", "instance") or (rec.kind == "session" and
                 (rec.start != "chunk" or rec.instance not in (None, "none"))):
             self.open.clear()
@@ -219,7 +228,9 @@ class Exposure:
                 return at + offsets[i-1]*(1-w) + offsets[i]*w
             return at + (at-ref)*slope + intercept
 
-        self.end = clock(self.last_record)
+        for scope, times in self.seconds.items():
+            self.end = max(self.end, max(clock((scope, at, None)) for at in times))
+        self.seconds.clear()
         self.windows = {}
         for pair, spans in self.spans.items():
             starts, ends = [], []
@@ -248,7 +259,7 @@ def replay(data, archive):
     Walk.lua loads its own shipped data parts on demand through C_AddOns.
     """
     lua = sim_places.luagame.runtime()
-    grid, records, places = sim_places.load(lua)
+    _, records, _ = sim_places.load(lua)
     root = Path(sim_places.ADDON).parent
     g = lua.globals()
     maps = frames(data)
@@ -295,6 +306,184 @@ def replay(data, archive):
     return lua, c, exposure
 
 
+class Display(NamedTuple):
+    spots: list
+    still: set
+    sure: set
+    weak: set
+    areas: int
+    movers: int
+
+
+def display(lua, c, npc, ui):
+    m = c.Map(ui)
+    if not m:
+        return Display([], set(), set(), set(), 0, 0)
+    t, book, facts = c.Places, c.Book, c.Facts()
+    pace = lua.eval("function() end")
+    p = t.Places(facts, ui, m, npc, pace)
+    if p.movers:
+        tiers = t.Tiers(facts, ui, m, npc, p.movers, pace)
+        if tiers:
+            p.sure, p.weak = tiers.sure, tiers.weak
+    drawn = book.Drawn(p, pace)
+    return Display([(s.x, s.y, s.r) for s in p.spots.values()],
+                   sim_places.squares_of(p.apart), sim_places.squares_of(p.sure),
+                   sim_places.squares_of(drawn), len(book.Apart(p)), len(p.movers) if p.movers else 0)
+
+
+def cell(x, y, step):
+    return math.floor(x/step), math.floor(y/step)
+
+
+def disc_cells(x, y, radius, step):
+    """Cells with positive-area intersection with a pin disc; a point occupies one cell."""
+    if radius == 0:
+        return {cell(x, y, step)}
+    cells = set()
+    for i in range(math.floor((x-radius)/step), math.floor((x+radius)/step)+1):
+        dx = max(i*step-x, 0, x-(i+1)*step)
+        for j in range(math.floor((y-radius)/step), math.floor((y+radius)/step)+1):
+            dy = max(j*step-y, 0, y-(j+1)*step)
+            if dx*dx + dy*dy < radius*radius:
+                cells.add((i, j))
+    return cells
+
+
+def assignments(spots, points):
+    """Maximum-cardinality, minimum-total Euclidean distance. No acceptance cutoff."""
+    from scipy.optimize import linear_sum_assignment
+    from scipy.spatial.distance import cdist
+    points = sorted(points)
+    if not spots or not points:
+        return {}
+    d = cdist([s[:2] for s in spots], points)
+    rows, cols = linear_sum_assignment(d)
+    return {i: (*points[j], float(d[i, j])) for i, j in zip(rows, cols)}
+
+
+def summarize(points, ground, spots, raster, step):
+    occupied = Counter()
+    hits = 0
+    for (x, y), n in points.items():
+        q = cell(x, y, step)
+        occupied[q] += n
+        if q in ground or any((cx-x)**2 + (cy-y)**2 <= r*r for cx, cy, r in spots):
+            hits += n
+    total = occupied.total()
+    grid_hits = sum(n for q, n in occupied.items() if q in raster)
+    # Smallest empirical footprint capturing at least as many lines on the
+    # same lattice. Repeated lines retain their weight in both coverages.
+    target = (1 + bisect_left(list(accumulate(sorted(occupied.values(), reverse=True))), grid_hits)
+              if grid_hits else 0)
+    return dict(lines=total, hits=hits, recall=hits/total if total else None,
+                occupied_cells=len(occupied), shown_cells=len(raster), raster_hits=grid_hits,
+                equal_coverage_cells=target, area_ratio=len(raster)/target if target else None)
+
+
+SAMPLES = ("all", "fight", "no_fight", "covered", "other", "fight_covered", "fight_other",
+           "no_fight_covered", "no_fight_other", "calm_candidate", "calm_candidate_covered",
+           "calm_candidate_other", "unresolved", "after_archive")
+
+
+def distribution(out):
+    strata, kinds = defaultdict(list), defaultdict(Counter)
+    with (out/"scores.csv").open(newline="") as src:
+        for r in csv.DictReader(src):
+            if not int(r["lines"]):
+                continue
+            strata[r["tier"], r["sample"]].append(r)
+            k = kinds[r["npc"], r["tier"], r["sample"]]
+            k["lines"] += int(r["lines"])
+            if r["frame"] == "1":
+                k["scored"] += int(r["lines"])
+                k["hits"] += int(r["hits"])
+    with (out/"kinds.csv").open("w", newline="") as dest:
+        w = csv.writer(dest)
+        w.writerow(("npc", "tier", "sample", "lines", "scored_lines", "hits", "recall"))
+        for (npc, tier, sample), k in kinds.items():
+            w.writerow((npc, tier, sample, k["lines"], k["scored"], k["hits"],
+                        k["hits"]/k["scored"] if k["scored"] else None))
+    with (out/"distribution.csv").open("w", newline="") as dest:
+        w = csv.writer(dest)
+        w.writerow(("tier", "sample", "pairs", "kinds", "lines", "scored_pairs", "scored_lines",
+                    "hits", "pooled_recall", "empty_pairs", "ratio_pairs",
+                    "recall_p10", "recall_p50", "recall_p90", "ratio_p10", "ratio_p50", "ratio_p90"))
+        for (tier, sample), rows in strata.items():
+            scored = [r for r in rows if r["frame"] == "1"]
+            scored_lines = sum(int(r["lines"]) for r in scored)
+            hits = sum(int(r["hits"]) for r in scored)
+            ratios = sorted(float(r["area_ratio"]) for r in scored if r["area_ratio"])
+            recalls = sorted(float(r["recall"]) for r in scored)
+            quantiles = [v[math.ceil(p*len(v))-1] if v else None
+                         for v in (recalls, ratios) for p in (.1, .5, .9)]
+            w.writerow((tier, sample, len(rows), len({r["npc"] for r in rows}), sum(int(r["lines"]) for r in rows),
+                        len(scored), scored_lines, hits, hits/scored_lines if scored_lines else None,
+                        sum(r["shown_cells"] == "0" for r in scored), len(ratios), *quantiles))
+
+
+def score_maps(args):
+    lua, c, exposure = replay(args.data, args.archive)
+    step = c.Grid.SHAPE
+    pairs = defaultdict(list)
+    with args.truth.open(encoding="ascii", newline="") as src:
+        for r in csv.DictReader(src):
+            point = (float(r["east_yd"]), float(r["south_yd"])) if r["east_yd"] else None
+            pairs[int(r["npc"]), int(r["map"])].append(
+                (float(r["epoch"]), point, r["fight"] == "1", r["repeated_fixed"] == "1",
+                 r["attack_free_segment"] == "1"))
+    args.out.mkdir(parents=True, exist_ok=True)
+    with (args.out/"scores.csv").open("w", newline="") as sf, (args.out/"spots.csv").open("w", newline="") as pf:
+        score_writer = None
+        spots_writer = csv.writer(pf)
+        spots_writer.writerow(("npc", "map", "pin", "east_yd", "south_yd", "radius_yd", "nearest_yd",
+                               "assigned_east", "assigned_south", "assigned_yd",
+                               "fixed_east", "fixed_south", "fixed_yd"))
+        for (npc, ui), rows in sorted(pairs.items()):
+            d = display(lua, c, npc, ui)
+            pins = set().union(*(disc_cells(*s, step) for s in d.spots))
+            groups = {k: Counter() for k in SAMPLES}
+            fixed = set()
+            for epoch, xy, fight, repeated, quiet in rows:
+                state = "fight" if fight else "no_fight"
+                when = "covered" if exposure.covered((npc, ui), epoch) else "other"
+                for sample in ("all", state, when, state + "_" + when):
+                    groups[sample][xy] += 1
+                if quiet:
+                    groups["calm_candidate"][xy] += 1
+                    groups["calm_candidate_" + when][xy] += 1
+                elif not fight:
+                    groups["unresolved"][xy] += 1
+                if epoch > exposure.end:
+                    groups["after_archive"][xy] += 1
+                if xy and repeated and quiet:
+                    fixed.add(xy)
+            all_xy = groups["all"]
+            available = None not in all_xy
+            matched = assignments(d.spots, all_xy) if available else {}
+            stationary = assignments(d.spots, fixed)
+            for i, s in enumerate(d.spots):
+                nearest = min((math.dist(s[:2], p) for p in all_xy if p is not None), default=None)
+                blank = (None, None, None)
+                spots_writer.writerow((npc, ui, i+1, *s, nearest, *matched.get(i, blank), *stationary.get(i, blank)))
+            for tier, ground in (("full", d.weak), ("sure", d.still | d.sure)):
+                raster = ground | pins
+                for sample, points in groups.items():
+                    metrics = summarize(points if available else {}, ground, d.spots, raster, step)
+                    if not available:
+                        metrics.update(lines=sum(points.values()), hits=None, occupied_cells=None,
+                                       raster_hits=None, equal_coverage_cells=None)
+                    result = dict(npc=npc, map=ui, tier=tier, sample=sample,
+                                  frame=int(available), pins=len(d.spots), apart_areas=d.areas, movers=d.movers,
+                                  fixed_sites=len(fixed), matched_fixed=len(stationary), **metrics)
+                    if score_writer is None:
+                        score_writer = csv.DictWriter(sf, fieldnames=result.keys())
+                        score_writer.writeheader()
+                    score_writer.writerow(result)
+    distribution(args.out)
+    print(len(pairs), "kind-map pairs written to", args.out)
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     commands = cli.add_subparsers(required=True)
@@ -304,6 +493,12 @@ def main():
     read.add_argument("--data", type=Path, required=True, help="local gamedata build directory")
     read.add_argument("--truth", type=Path, required=True)
     read.set_defaults(run=extract)
+    score = commands.add_parser("score")
+    score.add_argument("--data", type=Path, required=True)
+    score.add_argument("--truth", type=Path, required=True)
+    score.add_argument("--archive", type=Path, required=True, help="one install's numbered Harvest chunks")
+    score.add_argument("--out", type=Path, required=True)
+    score.set_defaults(run=score_maps)
     args = cli.parse_args()
     args.run(args)
 

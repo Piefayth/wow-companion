@@ -1,8 +1,11 @@
 """Offline regressions for the combat-log Places score."""
 import io
 import sys
+import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import places_truth as pt
@@ -24,8 +27,63 @@ class TruthTest(unittest.TestCase):
                 raw(cast + "," + block, 2), raw(header, 2), raw(cast + "," + block, 2)]
         rows = list(pt.positions(data, {3: pt.Frame(1, 100, 90, 200, 100)}))
         self.assertEqual(rows[0][:7], (7, 3, 1796839200.001, 12, 31, 59, 88))
-        self.assertEqual([r[7:] for r in rows], [(1, 1), (0, 1), (0, 0)])
+        self.assertEqual([r[7:] for r in rows], [(1, 1, 0), (0, 1, 0), (0, 0, 1)])
         self.assertEqual(list(pt.prefix(io.BytesIO(b"one\ntwo\n"), 6)), [b"one\n"])
+
+    def test_exposure_does_not_bridge_interruptions(self):
+        e = pt.Exposure()
+        def row(edge, ms, **fields):
+            rec = dict(kind="edge", life=1, npc=7, map=3, dead=False, loading=False, edge=edge, ms=ms)
+            rec.update(fields)
+            e.record(SimpleNamespace(**rec), pt.BOOT+1, None, 45, 1, None)
+        row("in", 0)
+        row("near", 100)
+        row("out", 200, loading=True)
+        row("in", 300)
+        row(None, 350, kind="layer")
+        row("out", 400)
+        e.finish()
+        origin = pt.CALIBRATION[1][0]
+        self.assertTrue(e.covered((7, 3), origin+.05))
+        self.assertFalse(e.covered((7, 3), origin+.15))
+        self.assertFalse(e.covered((7, 3), origin+.35))
+        self.assertFalse(e.covered((7, 4), origin))
+
+    def test_recall_area_and_assignment_use_different_evidence(self):
+        pins = [(2, 2, 1), (0, 2, 0)]
+        cells = set().union(*(pt.disc_cells(*s, 4) for s in pins))
+        pts = Counter({(1, 2): 3, (0, 3): 1, (6, 2): 4, (12, 2): 2})
+        scores = pt.summarize(pts, {(1, 0)}, pins, cells | {(1, 0)}, 4)
+        self.assertEqual(scores, dict(lines=10, hits=7, recall=.7, occupied_cells=3,
+                                     shown_cells=2, raster_hits=8, equal_coverage_cells=2, area_ratio=1))
+        assigned = pt.assignments(pins, [(1, 2), (6, 2)])
+        self.assertEqual(assigned, {0: (6, 2, 4), 1: (1, 2, 1)})
+        self.assertEqual(len(pt.assignments(pins, [(1, 2)])), 1)
+        self.assertIsNone(pt.summarize(pts, set(), [], set(), 4)["area_ratio"])
+
+    def test_production_fold_preserves_scope_and_suppresses_instance_positions(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root/"UiMap.csv").write_text("ID,Type\n3,3\n")
+            (root/"UiMapAssignment.csv").write_text(
+                "UiMapID,MapID,UiMin_0,UiMin_1,UiMax_0,UiMax_1,Region_0,Region_1,Region_2,Region_3,Region_4,Region_5\n"
+                "3,42,0,0,1,1,0,0,0,1000,1000,0\n")
+            lua = pt.sim_places.luagame.runtime()
+            pt.sim_places.load(lua)
+            def line(dt, **r):
+                return lua.globals().Harvest.Model.Line(lua.table_from(r), dt)
+            def header(start, dt, instance):
+                return line(0, **dict(pt.sim_places.HEADER, start=start, time=pt.BOOT+dt, instance=instance))
+            def window(npc):
+                return line(1, kind="dialog", src="npc", id=npc, map=3, x=500, y=250, window="gossip")
+            (root/"0.txt").write_text(header("login", 0, "none") + "\n" + window(7))
+            (root/"1.txt").write_text(header("chunk", 2, "party") + "\n" + window(8))
+            lua, c, _ = pt.replay(root, root)
+            self.assertEqual(c.journal.liveScope, pt.BOOT)
+            d = pt.display(lua, c, 7, 3)
+            self.assertEqual(len(d.spots), 1)
+            self.assertEqual(d.spots[0][:2], (500, 250))
+            self.assertEqual(pt.display(lua, c, 8, 3).spots, [])
 
 
 if __name__ == "__main__":

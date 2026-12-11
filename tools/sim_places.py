@@ -32,6 +32,7 @@ import math
 import os
 import random
 import sys
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -263,11 +264,11 @@ def journal(lua, seed, minutes, sessions=2):
 
 def load(lua):
     lua.execute("Harvest = {} HarvestChecklist = {}")
-    lua.execute(open(MODEL, encoding="utf-8").read())
-    G = lua.execute(open(os.path.join(ADDON, "Grid.lua"), encoding="utf-8").read())
-    lua.execute(open(os.path.join(ADDON, "Sources.lua"), encoding="utf-8").read())
-    Rec = lua.execute(open(os.path.join(ADDON, "Records.lua"), encoding="utf-8").read())
-    T = lua.execute(open(os.path.join(ADDON, "Places.lua"), encoding="utf-8").read())
+    lua.execute(Path(MODEL).read_bytes())
+    G = lua.execute((Path(ADDON) / "Grid.lua").read_bytes())
+    lua.execute((Path(ADDON) / "Sources.lua").read_bytes())
+    Rec = lua.execute((Path(ADDON) / "Records.lua").read_bytes())
+    T = lua.execute((Path(ADDON) / "Places.lua").read_bytes())
     return G, Rec, T
 
 
