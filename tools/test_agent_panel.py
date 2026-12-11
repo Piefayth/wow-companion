@@ -1826,7 +1826,14 @@ def test_zone_page_without_claims():
     assert out == "ok", f"unexpected zone test result: {out}"
 
 
+def test_documented_panel_presses():
+    for name in ("ui-style.md", "proposals/agent-panel.md"):
+        with open(os.path.join(ROOT, "docs", name), encoding="utf-8") as guide:
+            assert "WCPanelPress" not in guide.read(), f"{name} directs players to a retired button"
+
+
 def main():
+    test_documented_panel_presses()
     lua = panel_runtime()
     out = lua.execute(TESTS)
     assert out == "ok", f"unexpected result: {out}"

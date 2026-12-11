@@ -237,7 +237,7 @@ Insecure code cannot cast, use, buy, post, send or reload. These are a press of 
   Everything that acts passes Core's gate (`WC.Press`, `WC.Pressing`, Engine.lua), so agent code
   can never act in the player's place.
 - **In the chat:** what the agent leaves to press is its panel's (Panel.lua): an `actions` macro,
-  or the Reload UI a reload puts on top, pressed through `WCPanelPress` or the row's secure overlay.
+  or the Reload UI a reload puts on top, pressed through the window's `WCWinCross` button or the row's secure mouse overlay.
 - Never add a second press path. Never offer a free act as a hold, and never offer a cost as a tap.
 - In a fight, macro presses grey with "Fight" because their text can only be set outside one.
 
