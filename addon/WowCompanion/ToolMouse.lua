@@ -8,7 +8,10 @@ local S = WC.Style
 local PAGE = {} -- the owner of the header's verbs: the place, whichever thing is selected
 
 -- The secure surface a macro verb is clicked through: a clipped button of its own over the verb's
--- button, placed in screen units, so neither its parent nor its anchor protects the page.
+-- button, placed in screen units, so neither its parent nor its anchor protects the page. Every page of
+-- rows presses through it (a tool page, the agent's panel: WC.RowSurface). tool: the page, named
+-- (WC.RowOwner) with Top(), Draw(), Later(), Hover(marker, on) and VerbMenu(entry, marker); marker:
+-- the row or button, with action (WC.RowAction), page (the place it was laid for) and token.
 local function macroSurface(tool, marker, viewport)
 	if InCombatLockdown() then return end
 	local surface = marker.surface
@@ -110,29 +113,38 @@ local function macroSurface(tool, marker, viewport)
 	surface:Position()
 end
 
+WC.RowSurface = macroSurface
+
+-- a verb's action; of, what it is the verb of (its row's identity, a menu command's own key), begins
+-- its token
+local function rowAction(it, press, of)
+	local cant = WC.RowRules.CantOf(it) or it.wait and "Waiting" or press.ready and not press.ready() and "Waiting for the auction house"
+	return { label = press.words, press = press, disabled = cant, secure = press.secure or press.hold or press.macro,
+		token = table.concat({ of, press.words, tostring(press.expect or ""), press.macro or "", tostring(it.mouseToken or "") }, "|"),
+		macro = press.macro, before = press.before and function() press.before(it) end,
+		run = press.fn and function() press.fn(it) end }
+end
+WC.RowAction = rowAction
+
+-- a verb laid on a marker (a command's row, a verb's button) of tool's page: a secure one's surface over
+-- it, armed only by a press begun with the terms it shows; anything else none
+function WC.RowPressSurface(tool, marker, action, viewport)
+	if action and action.secure and not action.disabled then
+		if marker.surface and (marker.page ~= tool:Top() or marker.token ~= action.token) then marker.surface:Disarm() end
+		marker.page, marker.token, marker.action = tool:Top(), action.token, action
+		macroSurface(tool, marker, viewport)
+	elseif marker.surface then
+		marker.action = nil
+		marker.surface:Disarm()
+		if not InCombatLockdown() then marker.surface:Hide() end
+	end
+end
+
 function WC.ToolMouse(tool, p)
 	local body, detail, head = tool.body, tool.detail, tool.head
-	-- a verb's action; of, what it is the verb of (its row's identity, a menu command's own key), begins
-	-- its token
-	local function rowAction(it, press, of)
-		local cant = tool.CantOf(it) or it.wait and "Waiting" or press.ready and not press.ready() and "Waiting for the auction house"
-		return { label = press.words, press = press, disabled = cant, secure = press.secure or press.hold or press.macro,
-			token = table.concat({ of, press.words, tostring(press.expect or ""), press.macro or "", tostring(it.mouseToken or "") }, "|"),
-			macro = press.macro, before = press.before and function() press.before(it) end,
-			run = press.fn and function() press.fn(it) end }
-	end
 	function tool:CommandSurface(row, item, viewport)
 		local press = item.kind == "command" and WC.Mouse() and self.PressOf(item)
-		if press and (press.secure or press.macro or press.hold) then
-			local action = rowAction(item, press, item.ident)
-			if row.surface and (row.page ~= self:Top() or row.token ~= action.token) then row.surface:Disarm() end
-			row.page, row.token, row.action = self:Top(), action.token, action
-			macroSurface(self, row, viewport)
-		elseif row.surface then
-			row.action = nil
-			row.surface:Disarm()
-			if not InCombatLockdown() then row.surface:Hide() end
-		end
+		WC.RowPressSurface(self, row, press and rowAction(item, press, item.ident) or nil, viewport)
 	end
 	-- a verb's button: acts on its release only when its press began on it with the same terms, on
 	-- the same place and thing (a refresh, a scroll or a changed price between them: nothing)
