@@ -121,11 +121,19 @@ one word saying why ("Away", "Fight", "Reading"). A door or command that cannot 
 its words say where it opens. Layout holds still while data arrives: a row that waits says "…"
 in its place, and nothing moves when the value comes.
 
+A row's name and its value (`right`) share the words' width: the value stands beside the name while
+it takes no more of that width than it leaves the name, and a longer one stands on its own line under
+the name, wrapping there (`Style.List`). A value never squeezes a name away and never leaves its row.
+A thing listed outside its own tab is drawn as its tab draws it (`WC.Pages.Row`: an errand is the
+Errands tab's row, `WC.Errands.Row`, wherever it stands), never a second rendering.
+
 ## 4. One cursor, and what each key does
 
 The lit row is the only cursor. The whole page is one stop for Blizzard's pointer, and the page
 walks its own rows. Cross only ever presses the lit row. Never add a second highlight, a selection
-of your own, or a cursor inside a panel that runs beside the list's.
+of your own, or a cursor inside a panel that runs beside the list's. What cross does and what the
+legend calls it are one decision, read by both (the panel's `crossOf`, Chat's `chatCross`), so the
+prompt can never name one act while cross performs another.
 
 | Key | Meaning, on every page |
 |---|---|
