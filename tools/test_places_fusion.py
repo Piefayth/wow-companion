@@ -67,12 +67,26 @@ class FusionTest(unittest.TestCase):
 
     def test_walking_allowance_uses_the_expected_speed_when_still(self):
         v = [edge(0, 0, "in", speed=0.0), edge(4, 9, speed=0.0)]
-        pf.set_blur(v, 4)
-        self.assertAlmostEqual(v[0].blur, 4*pf.WALK*pf.MOVING)
+        pf.set_blur(v, 4, 0.75)
+        self.assertAlmostEqual(v[0].blur, 3.0)
         self.assertEqual(v[1].blur, 0)
         v = [edge(0, 0, "in", speed=2.5), edge(2, 9, speed=0.0)]
-        pf.set_blur(v, 2)
+        pf.set_blur(v, 2, 0.75)
         self.assertAlmostEqual(v[0].blur, 5.0)
+
+    def test_fused_log_lives_use_their_calm_lines_and_skip_placed_twins(self):
+        import numpy as np
+        one = np.ones((1, 1))
+        g = "Creature-0-1-2-3-{}-0000{}"
+        tracks = {
+            g.format(7, 1): [(0, 3, 1.0, 1.0, False, 1, "", ""), (1, 3, 9.0, 9.0, True, 1, "", "")],  # home at (0, 0)
+            g.format(7, 2): [(0, 3, 13.0, 1.0, True, 1, "", "")],                                      # a start at (3, 0)
+            g.format(7, 3): [(0, 3, 21.0, 1.0, False, 1, "", "")],                                     # Harvest placed it
+        }
+        vis = [dict(life="h", npc=7, ui=3, cells={(9, 9): 1.0})]
+        calm, start = pf.fused_maps({(7, 3)}, vis, [], tracks, {"h": g.format(7, 3)}, one, one, 4)[7, 3]
+        self.assertEqual(calm, {(0, 0): 1.0, (3, 0): 1.0, (9, 9): 1.0})
+        self.assertEqual(start, calm)
 
 
 if __name__ == "__main__":

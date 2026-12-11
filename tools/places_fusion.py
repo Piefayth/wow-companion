@@ -493,7 +493,7 @@ class Sensors:
         for key in ("rung_max", "rung_min", "in", "out"):
             self.pooled[key] = robust(self.samples[key, None])
         v = sorted(self.samples["in", None])
-        self.show = v[max(0, math.ceil(.99*len(v))-1)] if v else 47.0
+        self.show = v[math.ceil(.99*len(v))-1]
 
     def ring(self, ring, npc):
         mu, s, eps, _ = self.pooled[ring]
@@ -650,19 +650,20 @@ def posterior(readings, center, half, grid, sensors, rungs, extra=None):
     return X, Y, p / p.sum()
 
 
-WALK = 2.51  # median positive calm GetUnitSpeed, yd/s (measurements.json movement_harvest_speed)
-MOVING = 23993 / 78546  # calm edges with a positive GetUnitSpeed, the same source
+def calm_speed(lives):
+    """A calm creature's expected speed, yd/s: the mean GetUnitSpeed over every calm edge."""
+    v = [e.speed for es in lives.values() for e in es if e.calm() and e.speed is not None]
+    return sum(v) / len(v)
 
 
-def set_blur(visit, t_ref):
+def set_blur(visit, t_ref, expected):
     """Each reading's walking allowance to t_ref: the fastest speed Harvest read on the
-    creature between them, and never less than a calm creature's expected speed (the
-    moving fraction of calm edges times the walking speed), times the time apart. Speeds
-    read only at edges miss a walk begun and ended between two of them."""
+    creature between them, and never less than a calm creature's expected speed, times the
+    time apart. Speeds read only at edges miss a walk begun and ended between two of them."""
     for e in visit:
         lo, hi = sorted((e.t, t_ref))
         known = [x.speed for x in visit if lo <= x.t <= hi and x.speed is not None]
-        e.blur = max(known + [WALK*MOVING]) * (hi - lo)
+        e.blur = max(known + [expected]) * (hi - lo)
 
 
 def map_point(X, Y, p):
@@ -671,50 +672,12 @@ def map_point(X, Y, p):
     return float(X[i, j]), float(Y[i, j])
 
 
-def region_check(paired, lives, sensors, rungs, grid=0.5, max_gap=2.0):
-    """Harvest's own region for a plate visit against the log's position of the same creature
-    at a reading inside that visit (bracketed by log positions at most max_gap apart, the log
-    showing no attack at either end): is the truth inside the 50% and 90% regions?"""
-    import numpy as np
-    out = []
-    seen = set()
-    for r in paired:
-        e = r["e"]
-        if r["gap"] > max_gap or r["a"][4] or r["b"][4] or not e.calm():
-            continue
-        es = lives[r["hg"]]
-        visit = [x for x in visit_of(es, e) if x.calm()]
-        tail = e
-        while True:  # the visit's later calm edges belong to the same visit
-            nxt = next((x for x in es if x.prev is tail), None)
-            if nxt is None:
-                break
-            if nxt.calm():
-                visit.append(nxt)
-            tail = nxt
-        key = (r["hg"], visit[0].t)
-        if key in seen:
-            continue
-        seen.add(key)
-        for x in visit:
-            x.flips = flips(x, rungs)
-        X, Y, p = posterior(visit, e.xy, sensors.show + 2*grid, grid, sensors, rungs)
-        i, j = np.unravel_index(np.argmin(np.hypot(X-r["c"][0], Y-r["c"][1])), X.shape)
-        mx, my = float((p*X).sum()), float((p*Y).sum())
-        out.append(dict(harvest_guid=r["hg"], npc=e.npc, readings=len(visit), visit_s=round(visit[-1].t-visit[0].t, 3),
-                        ring_flips=sum(f[0] in ("A", "B") for x in visit for f in x.flips),
-                        in50=int(hpd_contains(p, i, j, .5)), in90=int(hpd_contains(p, i, j, .9)),
-                        area50=hpd_area(p, grid, .5), area90=hpd_area(p, grid, .9),
-                        error_yd=round(math.dist((mx, my), r["c"]), 2), gap_s=round(r["gap"], 3)))
-    return out
-
-
 def runspeed_of(es, fallback):
     v = [e.runspeed for e in es if e.runspeed]
     return median(v) if v else fallback
 
 
-def pin_lives(lives, tracks, deaths, pairs, sensors, rungs, grid=0.5):
+def pin_lives(lives, tracks, deaths, pairs, sensors, rungs, expected, grid=0.5):
     """Each paired life's undisturbed place just before the pull: its last calm plate visit's
     readings, limited to what it could reach by its first logged position at its own run
     speed (Harvest's GetUnitSpeed) in the time between. Also the same readings alone."""
@@ -738,9 +701,9 @@ def pin_lives(lives, tracks, deaths, pairs, sensors, rungs, grid=0.5):
         reach = run * dt
         last = calm[-1].xy
         half = sensors.show + 2*grid
-        set_blur(visit, t0)
+        set_blur(visit, t0, expected)
         Xh, Yh, at_hit = posterior(visit, last, half, grid, sensors, rungs)
-        set_blur(visit, calm[-1].t)
+        set_blur(visit, calm[-1].t, expected)
         X, Y, alone = posterior(visit, last, half, grid, sensors, rungs)
         mask = np.hypot(X - x0, Y - y0) <= reach + grid
         p = alone * mask
@@ -975,7 +938,7 @@ def cell_mass(X, Y, p, step):
     return {(int(k // w) + i0, int(k % w) + j0): float(mass[k]) for k in keep if mass[k] > 0}
 
 
-def visit_posteriors(lives, sensors, rungs, grid=1.0, cut=math.inf, step=4, want=None):
+def visit_posteriors(lives, sensors, rungs, expected, step, grid=1.0, cut=math.inf, want=None):
     """Every Harvest life's calm visits before cut as regions: summary and, for (npc, ui)
     pairs in want (all when None), the mass on step-yard cells."""
     import numpy as np
@@ -988,7 +951,7 @@ def visit_posteriors(lives, sensors, rungs, grid=1.0, cut=math.inf, step=4, want
             for e in visit:
                 e.flips = flips(e, rungs)
             ref = next((e.t for e in visit if any(f[0] in ("A", "B") for f in e.flips)), visit[-1].t)
-            set_blur(visit, ref)
+            set_blur(visit, ref, expected)
             X, Y, p = visit_posterior(visit, sensors, rungs, grid)
             pair = (visit[0].npc, visit[0].ui)
             a90 = hpd_area(p, grid, .9)
@@ -1058,6 +1021,30 @@ def q(values, ps=(.1, .25, .5, .75, .9)):
     return [None if v is None else round(v, 3) for v in quantiles([v for v in values if v is not None], ps)]
 
 
+def grid_step():
+    """The side of the Compendium's map cell, yards (Grid.lua's SHAPE): the resolution maps are drawn at."""
+    import sim_places
+    G, _, _ = sim_places.load(sim_places.luagame.runtime())
+    return G.SHAPE
+
+
+def revisits(vis, step):
+    """Same-life displacement between calm visits each pinned within one map cell (90% radius
+    at most the cell's side, so a visit's own error is below the resolution a kernel is drawn
+    at): (seconds apart, yards, weight), every life one unit."""
+    by_life = defaultdict(list)
+    for r in vis:
+        if r["r90"] <= step:
+            by_life[r["life"]].append(r)
+    out = []
+    for rs in by_life.values():
+        npairs = len(rs)*(len(rs)-1)//2
+        for i, a in enumerate(rs):
+            for b in rs[i+1:]:
+                out.append((b["t_ref"] - a["t_ref"], math.dist((a["map_east"], a["map_south"]), (b["map_east"], b["map_south"])), 1/npairs))
+    return out
+
+
 def measure(args):
     """The three intersections, every quantity with its count."""
     folder = args.dir
@@ -1108,7 +1095,8 @@ def measure(args):
     report["calibration"]["plates"] = plates
     print("calibrated", flush=True)
 
-    pins = pin_lives(lives, tracks, deaths, pairs, sensors, rungs)
+    expected = calm_speed(lives)
+    pins = pin_lives(lives, tracks, deaths, pairs, sensors, rungs, expected)
     for p in pins:
         p["r90"] = math.sqrt(p["area90"]/math.pi)
         p["alone_r90"] = math.sqrt(p["alone_area90"]/math.pi)
@@ -1162,28 +1150,22 @@ def measure(args):
                     final_from_home=q(r["final_from_home"] for r in mv["return_home"]),
                     walk_speed=q(s for r in mv["return_home"] for s in r["speeds"]),
                     seconds=q(r["seconds"] for r in mv["return_home"])))
-    calm_speed = [e.speed for es in lives.values() for e in es if e.calm() and e.speed is not None]
-    report["movement_harvest_speed"] = dict(n=len(calm_speed), moving=sum(s > 0 for s in calm_speed),
-                                            moving_speed=q(s for s in calm_speed if s > 0))
+    speeds = [e.speed for es in lives.values() for e in es if e.calm() and e.speed is not None]
+    report["movement_harvest_speed"] = dict(n=len(speeds), moving=sum(s > 0 for s in speeds),
+                                            moving_speed=q(s for s in speeds if s > 0), mean=expected)
     print("movement", flush=True)
 
-    vis = visit_posteriors(lives, sensors, rungs, want=set())
+    step = grid_step()
+    vis = visit_posteriors(lives, sensors, rungs, expected, step, want=set())
     write_csv(folder/"visits.csv", ({k: v for k, v in r.items() if k != "cells"} for r in vis))
-    by_life = defaultdict(list)
-    for r in vis:
-        by_life[r["life"]].append(r)
     disp = defaultdict(list)
-    for life, rs in by_life.items():
-        good = [r for r in rs if r["r90"] <= 5]
-        npairs = len(good)*(len(good)-1)//2
-        for i, a in enumerate(good):
-            for b in good[i+1:]:
-                disp[lag_bin(b["t_ref"] - a["t_ref"])].append((math.dist((a["map_east"], a["map_south"]), (b["map_east"], b["map_south"])), 1/npairs))
-    tight = [r for r in vis if r["r90"] <= 5]
+    for lag, d, w in revisits(vis, step):
+        disp[lag_bin(lag)].append((d, w))
+    tight = [r for r in vis if r["r90"] <= step]
     vh = homes([dict(r, life=str(r["life"])) for r in tight])
     report["harvest_visits"] = dict(
-        visits=len(vis), lives=len(by_life), r90=q(r["r90"] for r in vis), area90=q(r["area90"] for r in vis),
-        with_ring_flip=sum(r["ring_flips"] > 0 for r in vis), tight_r90_le5=len(tight),
+        visits=len(vis), lives=len({r["life"] for r in vis}), r90=q(r["r90"] for r in vis), area90=q(r["area90"] for r in vis),
+        with_ring_flip=sum(r["ring_flips"] > 0 for r in vis), within_a_cell=len(tight), cell=step,
         same_life_displacement_by_lag={f"{LAGS[k]}-{LAGS[k+1]}s": [len(v)] + [round(x, 2) for x in weighted_quantiles(v, (.5, .75, .9, .95, .99))]
                                        for k, v in sorted(disp.items())},
         homes_tight=dict(n=len(vh), nearest_other_life=q(h["nearest"] for h in vh),
@@ -1212,9 +1194,9 @@ def load_truth(truth, cut, step):
     with truth.open(newline="") as src:
         for r in csv.DictReader(src):
             t = float(r["epoch"])
-            if t < cut or not r["east"]:
+            if t < cut or not r["east_yd"]:
                 continue
-            c = pt.cell(float(r["east"]), float(r["south"]), step)
+            c = pt.cell(float(r["east_yd"]), float(r["south_yd"]), step)
             d = test[int(r["npc"]), int(r["map"])][day_of(t)]
             d["all"][c] += 1
             if r["attack_free_segment"] == "1":
@@ -1264,21 +1246,24 @@ def add(into, cells, w):
         into[c] += w*m
 
 
-def fused_maps(pairs_wanted, vis, pins, ltracks, paired_log, K, C, step):
+def fused_maps(pairs_wanted, vis, pins, ltracks, pairs, K, C, step):
     """Each wanted pair's predicted calm and fight-start mass on cells: every life one unit.
 
     Harvest-only lives spread their unit over their calm visits' regions; a paired life
-    uses its pin; an unpaired log life its attack-free positions, or the start of its first
-    fight carried back by the measured chase. Calm = (homes) * K, starts = (homes) * K * C,
-    where a logged fight start already is a start (* K only)."""
+    uses its pin; a log life Harvest did not place, its positions before its first attack
+    line (movement's calm), or else its first attack position, a start. Calm = (homes + starts
+    carried back by the measured pull C) * K, starts = homes * K * C + starts * K."""
+    import numpy as np
     pinned = {p["harvest_guid"] for p in pins}
+    placed = pinned | {r["life"] for r in vis}
+    twins = {pairs[h] for h in placed if h in pairs}
     home = defaultdict(Counter)
     starts = defaultdict(Counter)
     by_life = defaultdict(list)
     for r in vis:
         if (r["npc"], r["ui"]) in pairs_wanted and r["life"] not in pinned:
             by_life[r["life"]].append(r)
-    for life, rs in by_life.items():
+    for rs in by_life.values():
         for r in rs:
             add(home[r["npc"], r["ui"]], r["cells"], 1/len(rs))
     for p in pins:
@@ -1286,7 +1271,7 @@ def fused_maps(pairs_wanted, vis, pins, ltracks, paired_log, K, C, step):
         if pair in pairs_wanted:
             add(home[pair], p["cells"], 1.0)
     for g, tr in ltracks.items():
-        if g in paired_log:
+        if g in twins:
             continue
         npc = int(g.split("-")[5])
         by_ui = defaultdict(list)
@@ -1295,21 +1280,18 @@ def fused_maps(pairs_wanted, vis, pins, ltracks, paired_log, K, C, step):
         for ui, ps in by_ui.items():
             if (npc, ui) not in pairs_wanted:
                 continue
-            calm = [p for p in ps if not p[4]]
-            fight_starts = [p for i, p in enumerate(ps) if p[4] and (i == 0 or not ps[i-1][4] or ps[i-1][5] != p[5])]
-            if calm and not fight_starts:
-                add(home[npc, ui], Counter(pt.cell(p[2], p[3], step) for p in calm), 1/len(calm))
-            elif fight_starts:
-                x0 = fight_starts[0]
-                starts[npc, ui][pt.cell(x0[2], x0[3], step)] += 1.0
+            first = next((i for i, p in enumerate(ps) if p[4]), len(ps))
+            if first:
+                add(home[npc, ui], Counter(pt.cell(p[2], p[3], step) for p in ps[:first]), 1/first)
+            else:
+                starts[npc, ui][pt.cell(ps[0][2], ps[0][3], step)] += 1.0
     out = {}
+    pad = max(K.shape[0], C.shape[0])
     for pair in pairs_wanted:
         h, s = home.get(pair, Counter()), starts.get(pair, Counter())
         if not h and not s:
             continue
-        pad = max(K.shape[0], C.shape[0])
         dense = Dense(h + s, pad)
-        import numpy as np
         Ha = np.zeros_like(dense.a)
         Sa = np.zeros_like(dense.a)
         for (i, j), m in h.items():
@@ -1318,7 +1300,7 @@ def fused_maps(pairs_wanted, vis, pins, ltracks, paired_log, K, C, step):
             Sa[i - dense.i0, j - dense.j0] += m
         calm = convolve(Ha + convolve(Sa, C), K)
         start = convolve(convolve(Ha, K), C) + convolve(Sa, K)
-        out[pair] = (dense.cells(calm), dense.cells(start), len([1 for _ in h]) > 0, s.total())
+        out[pair] = dense.cells(calm), dense.cells(start)
     return out
 
 
@@ -1376,7 +1358,7 @@ def places_scores(d, step):
     return scores
 
 
-def score_cut(args, first_day, out_rows, summary, folder, lives, tracks, deaths, pairs, rungs, path):
+def score_cut(args, first_day, out_rows, summary, lives, tracks, deaths, pairs, rungs):
     from datetime import datetime, time, timedelta, timezone
     import numpy as np
     zone = timezone(timedelta(hours=ZONE_HOURS))
@@ -1391,28 +1373,19 @@ def score_cut(args, first_day, out_rows, summary, folder, lives, tracks, deaths,
     pr = [r for r in paired_readings(lv, tr, dth, pairs, rungs) if r["gap"] <= 10]
     stations, sr = station_readings(lv, tr, rungs)
     sensors = Sensors(pr + sr)
-    pins = [p for p in pin_lives(lv, tr, dth, pairs, sensors, rungs) if p["p"] is not None]
+    expected = calm_speed(lv)
+    pins = [p for p in pin_lives(lv, tr, dth, pairs, sensors, rungs, expected) if p["p"] is not None]
     for p in pins:
         n = p["p"].shape[0]
         ax = np.arange(n) * 0.5
         X, Y = np.meshgrid(p["X0"] + ax, p["Y0"] + ax, indexing="ij")
         p["cells"] = cell_mass(X, Y, p["p"], step)
         p["p"] = None
-    vis = visit_posteriors(lv, sensors, rungs, cut=cut, step=step, want=wanted)
-    by_life = defaultdict(list)
-    for r in vis:
-        by_life[r["life"]].append(r)
-    disp = []
-    for rs in by_life.values():
-        good = [r for r in rs if r["r90"] <= 5]
-        npairs = len(good)*(len(good)-1)//2
-        for i, a in enumerate(good):
-            for b in good[i+1:]:
-                disp.append((math.dist((a["map_east"], a["map_south"]), (b["map_east"], b["map_south"])), 1/npairs))
-    K = radial_kernel([d for d, _ in disp], step, [w for _, w in disp]) if disp else np.ones((1, 1))
+    vis = visit_posteriors(lv, sensors, rungs, expected, step, cut=cut, want=wanted)
+    disp = [(d, w) for _, d, w in revisits(vis, step)]
+    K = radial_kernel([d for d, _ in disp], step, [w for _, w in disp])
     C = radial_kernel([p["pin_to_first_log"] for p in pins], step)
-    paired_log = set(pairs.values())
-    fused = fused_maps(wanted, vis, pins, tr, paired_log, K, C, step)
+    fused = fused_maps(wanted, vis, pins, tr, pairs, K, C, step)
     # smoothed log density: the bandwidth with the best equal-size recall on the last training day
     last = max(day_of(p[0]) for v in tr.values() for p in v)
     val_cut = datetime.combine(datetime.fromisoformat(last).date(), time(), zone).timestamp()
@@ -1438,8 +1411,9 @@ def score_cut(args, first_day, out_rows, summary, folder, lives, tracks, deaths,
     logged = kde_maps(wanted, tr, step, 0)
     smooth = kde_maps(wanted, tr, step, sigma)
     summary[str(first_day)] = dict(
-        sensors=sensors.summary(), pins=len(pins), visits=len(vis), harvest_lives=len(by_life),
-        K_pairs=len(disp), K_quantiles=[round(x, 2) for x in weighted_quantiles(disp, (.5, .75, .9, .95, .99))] if disp else None,
+        sensors=sensors.summary(), calm_speed=expected, pins=len(pins), visits=len(vis),
+        harvest_lives=len({r["life"] for r in vis}),
+        K_pairs=len(disp), K_quantiles=[round(x, 2) for x in weighted_quantiles(disp, (.5, .75, .9, .95, .99))],
         C_quantiles=q(p["pin_to_first_log"] for p in pins), validation_day=last,
         kde_choice={str(k): round(v, 4) for k, v in choice.items()}, kde_sigma=sigma,
         last_harvest_before_cut_s=cut - exposure.end, held_out_pairs=len(wanted))
@@ -1451,7 +1425,7 @@ def score_cut(args, first_day, out_rows, summary, folder, lives, tracks, deaths,
             "Places": {s: places_scores(d, step) for s in SAMPLES},
             "logged cells": {s: dict(logged.get((npc, ui), {})) for s in SAMPLES},
             "smoothed log": {s: smooth.get((npc, ui), {}) for s in SAMPLES},
-            "fused": {"calm": f[0], "start": f[1], "all": dict(Counter(f[0]) + Counter(f[1]))} if f else {s: {} for s in SAMPLES},
+            "fused": {"calm": f[0], "start": f[1], "all": dict(Counter(f[0]) + Counter(f[1]))} if f else dict.fromkeys(SAMPLES, {}),
         }
         harvest_lives = len({r["life"] for r in vis if (r["npc"], r["ui"]) == (npc, ui)})
         for sample in SAMPLES:
@@ -1483,14 +1457,13 @@ def score(args):
     tracks, deaths = load_tracks(folder)
     pairs = load_pairs(args.lives)
     rungs = load_rungs(folder)
-    path = load_path(folder)
     summary = {}
     with (folder/"fusion-scores.csv").open("w", newline="") as f:
         w = csv.writer(f)
         w.writerow(("cut", "npc", "map", "open_world", "harvest_lives", "method", "sample", "size", "day",
                     "lines", "hits", "needed_cells", "drawn_cells"))
         for cut in sorted(set(args.cut)):
-            score_cut(args, cut, w, summary, folder, lives, tracks, deaths, pairs, rungs, path)
+            score_cut(args, cut, w, summary, lives, tracks, deaths, pairs, rungs)
             f.flush()
     with (folder/"fusion-cuts.json").open("w") as f:
         json.dump(summary, f, indent=1, default=str)
