@@ -698,6 +698,24 @@ WC.Link.Run({
 })
 WC.Panel.Enter()
 assert(WC.Panel.Chosen().name == "Target Rutgar")
+-- a press shows its label and the agent's detail or note, never its macro (code on the player's page:
+-- "/run WCx=(WCx or 0)+1 WCAHCancel(443086331)" under a Cancel row, 2026-12-10)
+do
+	local built = WC.PanelBuild.Build({ sections = {
+		{ kind = "actions", buttons = { { label = "Cancel 200", macro = "/run SECRET_CODE()" },
+			{ label = "Equip", macro = "/equip SECRET_CODE", detail = "Off hand" } } },
+		{ kind = "list", entries = { { label = "Roll", macro = "/run SECRET_CODE()" } } },
+		{ kind = "plan", steps = { { label = "Mount", macro = "/run SECRET_CODE()" } } },
+	} })
+	for _, row in ipairs(built.items) do
+		for _, field in ipairs({ "name", "detail", "right", "label" }) do
+			assert(not tostring(row[field] or ""):find("SECRET_CODE", 1, true), ("a press row shows its macro in %s: %s"):format(field, tostring(row[field])))
+		end
+		assert(not tostring(row.state and row.state.words or ""):find("SECRET_CODE", 1, true), "a plan step shows its macro")
+		assert(row.press and row.press.macro:find("SECRET_CODE", 1, true), "the press keeps its macro to run")
+	end
+	assert(built.items[2].detail == "Off hand", "the agent's detail is shown")
+end
 assert(pad.crossDown() == "armed")
 local up = pad.crossUp()
 assert(up and up.macro == "/target Rutgar Glyphshaper", "free macro arms on tap")

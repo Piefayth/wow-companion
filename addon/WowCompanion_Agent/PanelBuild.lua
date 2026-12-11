@@ -631,7 +631,7 @@ local function addList(out, sec)
 				kind = "command",
 				key = "list:" .. idx .. ":" .. (e.label or e.macro),
 				name = e.label or "Run",
-				detail = e.note or e.macro,
+				detail = e.note,
 				press = { words = e.label or "Run", macro = e.macro, hold = e.cost and WC.HOLD or nil, cost = e.cost == true },
 			}
 		elseif type(e.page) == "table" then
@@ -781,7 +781,6 @@ local function addActions(out, sec, openInTab)
 		local label = b.label or ("Action " .. i)
 		local row = { kind = "command", key = "act:" .. i .. ":" .. label, name = label, detail = b.detail }
 		if b.macro then
-			row.detail = b.detail or b.macro
 			row.press = { words = label, macro = b.macro, hold = b.cost and WC.HOLD or nil, cost = b.cost == true, times = b.times }
 		elseif b.guide then
 			local spot = resolvePlace(b.guide)
