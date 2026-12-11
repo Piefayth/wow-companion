@@ -12,6 +12,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import harness_compendium  # noqa: E402
 import luagame  # noqa: E402
 from harness_counter import GAME  # noqa: E402
 
@@ -507,10 +508,21 @@ local inventory = WC.LiveValue.Inventory(8170)
 assert(inventory[1].bags == 11 and inventory[1].bank == 7 and inventory[1].inbox == 2)
 assert(inventory[1].parcels[1].quantity == 4 and inventory[1].parcels[1].at == NOW - 30)
 assert(inventory[2].bags == 0 and inventory[2].bank == nil and inventory[2].inbox == nil)
-assert(WC.LiveValue.Read({ kind = "bank_count", id = 8170, need = 10 }).value == "7 / 10 · " .. WC.Style.Ago(NOW - 3600))
+local bankRead = WC.LiveValue.Read({ kind = "bank_count", id = 8170, need = 10 })
+assert(bankRead.value == "7 / 10" and bankRead.rows and bankRead.rows[1].value == "7 / 10"
+	and bankRead.rows[2].label == "Bank read" and bankRead.rows[2].value == WC.Style.Ago(NOW - 3600))
 local held = WC.PanelBuild.Build({ sections = { { kind = "inventory", item = 8170 } } }).lines
-assert(#held == 1 and held[1].value == "A bags 11, A bank 7 · " .. WC.Style.Ago(NOW - 3600) .. ", A inbox 2 · " .. WC.Style.Ago(NOW - 120)
-	.. ", A mail from B 4 · " .. WC.Style.Ago(NOW - 30) .. " · never read: B bank, B inbox", "one line, nonzero places only, unread named: " .. held[1].value)
+local heldMap = {}
+for _, l in ipairs(held) do
+	if l.value then
+		assert(not tostring(l.value):find(" · ", 1, true), "no dot join in inventory row: " .. tostring(l.value))
+		heldMap[l.text] = l.value
+	end
+end
+assert(heldMap["A bags"] == "11" and heldMap["A bank"] == "7" and heldMap["A bank read"] == WC.Style.Ago(NOW - 3600)
+	and heldMap["A inbox"] == "2" and heldMap["A inbox read"] == WC.Style.Ago(NOW - 120)
+	and heldMap["A mail from B"] == "4" and heldMap["A mail from B sent"] == WC.Style.Ago(NOW - 30)
+	and heldMap["Never read"] == "B bank, B inbox", "each holding and read time is its own fact row, unread named")
 WC.Alts, WowCompanionAltsDB = nil, nil
 assert(WC.LiveValue.Held(8170).worn == 1)
 assert(WC.LiveValue.Read({ kind = "bag_count", id = 8170 }).value == "11")
@@ -676,9 +688,28 @@ assert(K.built.viewKey == 2 and K.ui.chart:IsShown(), "view with `to = chart:817
 pad.move(1, 0)
 assert(K.built.viewKey == 3 and K.built.hasLive == true)
 
--- a price is never alone: its house, its floor's depth and when it was read
+-- each live value and detail is its own fact row: no " · " in any fact row's value
 local priced = WC.LiveValue.Read({ kind = "price", id = 8170, house = "Horde" })
-assert(priced.label == "Rugged Leather" and priced.value == WC.Style.Money(1464) .. " · " .. WC.Style.Count(7368) .. " listed · Horde " .. WC.Style.Ago(NOW - 900), priced.value)
+assert(priced.label == "Lowest" and priced.value == WC.Style.Money(1464) and priced.rows
+	and priced.rows[1].label == "Lowest" and priced.rows[1].value == WC.Style.Money(1464)
+	and priced.rows[2].label == "Listed" and priced.rows[2].value == WC.Style.Count(7368)
+	and priced.rows[3].label == "Read" and priced.rows[3].value == "Horde, " .. WC.Style.Ago(NOW - 900))
+local zoneLv = WC.LiveValue.Read({ kind = "zone" })
+assert(zoneLv.value == "Silithus, Cenarion Hold", "zone and sub-zone join with comma: " .. tostring(zoneLv.value))
+local liveBuilt = WC.PanelBuild.Build({ sections = {
+	{ kind = "live", label = "LIVE", values = {
+		{ kind = "bag_count", id = 8170, need = 20 },
+		{ kind = "bank_count", id = 8170, need = 10 },
+		{ kind = "zone" },
+		{ kind = "price", id = 8170, house = "Horde" },
+	} },
+	{ kind = "inventory", item = 8170 },
+} })
+for _, l in ipairs(liveBuilt.lines) do
+	if l.value then
+		assert(not tostring(l.value):find(" · ", 1, true), "fact row value must never contain ' · ': " .. tostring(l.value))
+	end
+end
 local chartPage = WC.PanelBuild.Build({ sections = { { kind = "chart", item = 8170, house = "Horde" } } })
 assert(chartPage.lines[1].text == "Market block for 8170 at Horde", "the chart shows the market capability's own block")
 
@@ -1180,6 +1211,124 @@ do
 	assert(#t == 3 and t[2].cells[1] == "4" and t[2].cells[2] == "—" and t[3].cells[1] == "2"
 		and t[3].cells[2][1] == "None known" and t[3].cells[2][2] == WC.Style.CAPTION and t[2].wrap, "a row each thing, its own values in their tone, its name wrapping")
 end
+
+-- 9. Fix 2: price and scan age shown once per panel (owned by market section; live & facts skip repeats)
+do
+	local mk = WC.Use("market")
+	local origLines = mk.lines
+	mk.lines = function(id, house)
+		local m = mk.item(id, house)
+		return {
+			{ kind = "head", text = (m.house .. " MARKET"):upper(), value = WC.Style.Ago(m.taken) },
+			{ text = "Floor", value = WC.Style.Money(m.floor) },
+			{ text = "Listed", value = WC.Style.Count(m.listed) },
+		}
+	end
+	local floorMoney = WC.Style.Money(1464)
+	local scanAgo = WC.Style.Ago(NOW - 900)
+	local function countValue(lines, needle)
+		local n = 0
+		for _, l in ipairs(lines) do
+			if l.value and tostring(l.value):find(needle, 1, true) then n = n + 1 end
+		end
+		return n
+	end
+	-- live + facts BEFORE chart (like round-R3-earth) AND chart BEFORE live (like round-R3-runecloth)
+	for _, order in ipairs({ "live_first", "chart_first" }) do
+		local liveSec = { kind = "live", label = "Now", values = {
+			{ kind = "bag_count", id = 8170, label = "Bags" },
+			{ kind = "price", id = 8170, house = "Horde", label = "AH floor" },
+			{ kind = "scan_age", house = "Horde", label = "Scan age" },
+		} }
+		local factsSec = { kind = "facts", label = "Horde AH", rows = {
+			{ kind = "money", label = "Main wall (474)", copper = 1653 },
+			{ kind = "date", label = "Bank last read", at = NOW - 86400 },
+		} }
+		local chartSec = { kind = "chart", item = 8170, house = "Horde", span = "7d" }
+		local secs = order == "live_first" and { liveSec, factsSec, chartSec } or { chartSec, liveSec, factsSec }
+		local built = WC.PanelBuild.Build({ sections = secs })
+		assert(countValue(built.lines, floorMoney) == 1, order .. ": floor price must appear once, got " .. countValue(built.lines, floorMoney))
+		assert(countValue(built.lines, scanAgo) == 1, order .. ": scan age must appear once, got " .. countValue(built.lines, scanAgo))
+		local labels = {}
+		for _, l in ipairs(built.lines) do if l.text then labels[l.text] = l.value or true end end
+		assert(labels["Bags"] == "11", "live keeps non-market readings")
+		assert(labels["Main wall (474)"] == WC.Style.Money(1653), "facts keeps non-floor prices")
+		assert(labels["Bank last read"] ~= nil, "facts keeps unrelated dates")
+		assert(not labels["AH floor"] and not labels["Scan age"], "the market section owns the price and scan age live asked for")
+	end
+	-- live section with ONLY market-owned items emits no orphan heading
+	local onlyMarket = WC.PanelBuild.Build({ sections = {
+		{ kind = "live", label = "Market Now", values = {
+			{ kind = "price", id = 8170, house = "Horde" },
+			{ kind = "scan_age", house = "Horde" },
+		} },
+		{ kind = "chart", item = 8170, house = "Horde" },
+	} })
+	for _, l in ipairs(onlyMarket.lines) do
+		assert(l.text ~= "MARKET NOW", "empty live section must not leave an orphan heading")
+	end
+	-- live section with a DIFFERENT item keeps that item's price, still skips repeated house scan age
+	local otherItem = WC.PanelBuild.Build({ sections = {
+		{ kind = "chart", item = 8170, house = "Horde" },
+		{ kind = "live", label = "Also", values = { { kind = "price", id = 14047, house = "Horde" } } },
+	} })
+	assert(countValue(otherItem.lines, WC.Style.Money(950)) == 1, "live keeps price for item not in market section")
+	assert(countValue(otherItem.lines, scanAgo) == 1, "same house scan age still shown once")
+	mk.lines = origLines
+end
+
+-- 10. Fix 4: long words break onto the next line inside narrow table columns; no cell text cut
+do
+	WRAPS = true
+	local host = CreateFrame("Frame")
+	host:SetSize(180, 400)
+	local tbl = {
+		cols = { { title = "Kills recorded" }, { title = "Hand of Justice seen" } },
+		striped = true,
+		{ kind = "head", text = "DROP TABLES KILLS", cols = true },
+		{ text = "General Angerforge", icon = 134256, cells = { "4", "0" }, wrap = true },
+		{ text = "Emperor Dagran Thaurissan,", icon = 134256, cells = { "2", "UnbrokenLongCellValue" }, wrap = true },
+		{ text = "Superlongitemnamewithnospaces", icon = 134256, cells = { "1", "None known" }, wrap = true },
+	}
+	local view = WC.Lines(host)
+	local bottom = view:Lay(tbl, 180, 0)
+	local shown = {}
+	for _, r in ipairs(REGIONS) do
+		if r.parent == host and r.shown and r.text and r.text ~= "" then
+			shown[#shown + 1] = r
+		end
+	end
+	assert(#shown >= 10, "expected header, column titles, names and cells to be drawn")
+	local found = {}
+	for _, fs in ipairs(shown) do
+		local t = fs.text
+		assert(not t:find("…", 1, true) and not t:find("...", 1, true), "no cell text may end in ellipsis: " .. t)
+		if (fs.w or 0) > 0 then
+			for word in t:gmatch("%S+") do
+				assert(#word * 6 <= fs.w, ("word '%s' (%dpx) exceeds column width %dpx"):format(word, #word * 6, fs.w))
+			end
+			assert(fs.wraps, "table cell/name FontString must wrap")
+		end
+		local joined = t:gsub("\n", "")
+		found[joined] = fs
+	end
+	assert(found["General Angerforge"] and found["General Angerforge"].text:find("\n", 1, true),
+		"General Angerforge must break onto multiple lines inside narrow column without losing characters")
+	assert(found["Emperor Dagran Thaurissan,"] and found["Emperor Dagran Thaurissan,"].text:find("\n", 1, true),
+		"Thaurissan, must break inside column without cutting characters")
+	assert(found["Superlongitemnamewithnospaces"] and found["Superlongitemnamewithnospaces"].text:find("\n", 1, true),
+		"unbroken item name with no spaces must break across lines inside column")
+	assert(found["UnbrokenLongCellValue"] and found["UnbrokenLongCellValue"].text:find("\n", 1, true),
+		"long unbroken cell value must break inside its column")
+	-- Rows must not overlap vertically after multi-line wrapping
+	local r1, r2, r3 = found["General Angerforge"], found["Emperor Dagran Thaurissan,"], found["Superlongitemnamewithnospaces"]
+	local y1, y2, y3 = r1.points[1][5], r2.points[1][5], r3.points[1][5]
+	assert(y2 <= y1 - r1:GetStringHeight(), "row 2 must sit below wrapped row 1")
+	assert(y3 <= y2 - r2:GetStringHeight(), "row 3 must sit below wrapped row 2")
+	assert(bottom <= y3 - r3:GetStringHeight(), "table bottom must clear wrapped row 3")
+	view:Hide()
+	WRAPS = false
+end
 return "ok"
 """
 
@@ -1245,10 +1394,88 @@ def panel_runtime():
     return lua
 
 
+def test_zone_page_without_claims():
+    """Fix 3: a zone page draws within 5 frames with claims not loaded, marks loading, then fills in."""
+    lua, _ = harness_compendium.setup(71309, plant=True, claims=True)
+    for path in (
+        os.path.join(CORE, "Pages.lua"),
+        os.path.join(ROOT, "addon", "Harvest_Checklist", "Provide.lua"),
+    ):
+        lua.execute(open(path, encoding="utf-8-sig").read())
+    out = lua.execute(r"""
+        local c, fx = HarvestChecklist, HarvestChecklist.BookFind
+        local owner = {}
+        local function tick(n)
+            for _ = 1, n do
+                for _, f in ipairs(FRAMES) do
+                    if f.scripts.OnUpdate then f.scripts.OnUpdate(f, 0.6) end
+                end
+                local due = TIMERS; TIMERS = {}
+                for _, fn in ipairs(due) do fn() end
+            end
+        end
+        local function hasLoading(lines)
+            for _, l in ipairs(lines or {}) do
+                if l.loading then return l.loading end
+            end
+        end
+        -- Pause global claimWork so EG Link / Drop Tables claims are NOT loaded
+        local origClaim = fx.claimWork
+        fx.claimWork = function() return false end
+
+        -- Frame 0 (before even C.Ready() and with claims not loaded): zone draws ready parts at once
+        local z0 = WC.Pages.Resolve("zone:" .. MAP, { owner = owner })
+        assert(z0 and #z0.items > 0, "zone page draws ready items on frame 0 before claims load")
+        assert(z0.map and z0.map.loading and hasLoading(z0.lines), "still-loading parts are marked as loading")
+        assert(z0.hasLive, "zone page stays live so arriving records fill in")
+
+        -- Finish local journal read (C.Ready()) while claims remain paused (not loaded)
+        for _ = 1, 400 do if c.Ready() then break end tick(1) end
+        assert(c.Ready() and not fx.claimsDone, "journal ready while claims are still not loaded")
+
+        -- Zone page draws its ready parts within 5 frames with claims not loaded
+        local z, drawnFrame
+        for frame = 0, 5 do
+            z = WC.Pages.Resolve("zone:" .. MAP, { owner = owner })
+            if z and #z.items > 0 and z.map and z.map.loading then drawnFrame = frame; break end
+            tick(1)
+        end
+        assert(not fx.claimsDone, "claims must still be unloaded")
+        assert(drawnFrame ~= nil and drawnFrame <= 5, "zone page must draw within 5 frames without claims")
+        assert(#z.items > 0, "zone page has ready items without claims")
+        local load = hasLoading(z.lines)
+        assert(load and load.words == "Reading players' records", "pending claims shown via existing loading state")
+        assert(z.map and z.map.loading and z.map.loading.words == "Reading players' records")
+        assert(z.hasLive, "zone page remains live while claims arrive")
+        local countBefore = #z.items
+
+        -- Unpause claims and let them arrive: zone fills in and clears loading state
+        fx.claimWork = origClaim
+        c.BookWork()
+        for _ = 1, 400 do
+            if fx.claimsDone then break end
+            tick(1)
+        end
+        assert(fx.claimsDone, "claims should finish once unpaused")
+        local zDone
+        for _ = 1, 200 do
+            zDone = WC.Pages.Resolve("zone:" .. MAP, { owner = owner })
+            if not zDone.waiting and not zDone.hasLive then break end
+            tick(1)
+        end
+        assert(zDone and not zDone.waiting and not zDone.hasLive, "zone settles completely once claims finish")
+        assert(not hasLoading(zDone.lines) and not (zDone.map and zDone.map.loading), "loading state clears once claims arrive")
+        assert(#zDone.items > countBefore, ("arriving claims must fill into the zone page (%d -> %d)"):format(countBefore, #zDone.items))
+        return "ok"
+    """)
+    assert out == "ok", f"unexpected zone test result: {out}"
+
+
 def main():
     lua = panel_runtime()
     out = lua.execute(TESTS)
     assert out == "ok", f"unexpected result: {out}"
+    test_zone_page_without_claims()
     print("test_agent_panel: all assertions passed")
 
 

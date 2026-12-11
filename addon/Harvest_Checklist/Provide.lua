@@ -757,7 +757,7 @@ if WC.Pages and WC.Pages.Register then
 		return nil
 	end
 
-	local function attachVisuals(page, parsed, ctx)
+	local function attachVisuals(page, parsed, ctx, model)
 		local kind, sub, arg = parsed.kind, parsed.sub, parsed.arg
 		local num = parsed.itemID or tonumber(arg)
 		if kind == "thing" and sub == "item" and num then
@@ -795,7 +795,8 @@ if WC.Pages and WC.Pages.Register then
 		elseif kind == "zone" and num then
 			local z = zoneSummary(num)
 			local mapSpec = { map = num, marks = {} }
-			if page.waiting then
+			local loading
+			if page.waiting or (model and model.claimsPending) then
 				local words, done, total = "Finding where things stand", 0, 1
 				if C.Ready and not C.Ready() then
 					words = "Reading your journal"
@@ -805,7 +806,8 @@ if WC.Pages and WC.Pages.Register then
 					local cl = C.BookFind.claims
 					done, total = (cl and cl.n) or 0, math.max(1, (cl and cl.total) or 1)
 				end
-				mapSpec.loading = { words = words, done = done, total = math.max(1, total or 1) }
+				loading = { words = words, done = done, total = math.max(1, total or 1) }
+				mapSpec.loading = loading
 			end
 			page.map = mapSpec
 			if z then
@@ -815,6 +817,9 @@ if WC.Pages and WC.Pages.Register then
 				end
 				page.lines[#page.lines + 1] = { text = "Known", value = S.Count(z.known or 0) }
 				page.lines[#page.lines + 1] = { text = "Seen by you", value = S.Count(z.seen or 0) }
+			end
+			if loading then
+				page.lines[#page.lines + 1] = { loading = loading }
 			end
 		end
 		return false
@@ -838,14 +843,14 @@ if WC.Pages and WC.Pages.Register then
 			tab = "Compendium",
 			lines = {},
 			items = {},
-			hasLive = model.waiting == true,
+			hasLive = (model.waiting == true) or (model.claimsPending == true),
 			waiting = model.waiting == true,
 		}
 		if model.chips and #model.chips > 1 then
 			page.views = model.chips
 			page.viewKey = model.chip or model.chips[1].key
 		end
-		attachVisuals(page, parsed, ctx)
+		attachVisuals(page, parsed, ctx, model)
 		local pendingLabel = nil
 		local filled = 0
 		local wantPart = ctx and ctx.part and ctx.part:lower() or nil
@@ -935,8 +940,8 @@ if WC.Pages and WC.Pages.Register then
 				end
 			end
 		end
-		if page.waiting then
-			if #page.lines == 0 and not (page.map and page.map.loading) then
+		if page.waiting or page.hasLive then
+			if page.waiting and #page.lines == 0 and not (page.map and page.map.loading) then
 				page.lines[1] = { loading = { words = "Reading records" } }
 			end
 			C.BookWork()

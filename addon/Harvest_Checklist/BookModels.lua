@@ -258,24 +258,27 @@ end
 -- A list of the things of one map: the player's (Nearby: nearest first, under "Within 100 yd",
 -- "Farther", "Spot not known") or another's (by name, a heading a part of the zone the game names
 -- at each thing's place, "Not placed" last); filter: a kind (Book's B.KINDS) or "all"
-local function onMap(ent, map, filter)
+local function onMap(ent, map, filter, isZone)
 	local pmap, px, py = player()
 	local here = map ~= nil and map == pmap
 	local items = {}
 	for _, e in ipairs(FX.byMap[map] or {}) do
 		if e.maps[map] and B.Holds(e, filter) then items[#items + 1] = M.thingRow(e, map, here, px, py) end
 	end
-	local pending = not M.known()
+	local claimsPending = not FX.claimsDone
+	local pending = isZone and (not C.Ready()) or (not M.known())
 	for _, it in ipairs(items) do pending = pending or it.pending end
 	-- none: said, never a blank well (Nearby in a battleground was an empty page)
-	if #items == 0 and not pending then return { { note = "None seen", key = "note" } }, false end
+	if #items == 0 and not pending and not (isZone and claimsPending) then
+		return { { note = "None seen", key = "note" } }, false, false
+	end
 	if here then
 		local o = M.order(ent, items, byDistance, function(it)
 			if it.dist == nil then return "none" end
 			return it.dist <= NEAR and "near" or "far"
 		end, not pending)
 		return M.grouped(items, o, { { key = "near", name = ("Within %d yd"):format(NEAR) }, { key = "far", name = "Farther" },
-			{ key = "none", name = "Spot not known" } }), pending
+			{ key = "none", name = "Spot not known" } }), pending, isZone and claimsPending or false
 	end
 	-- another map: a part of it the game names at the thing's place, else the zone's own
 	local o = M.order(ent, items, byName, function(it)
@@ -294,7 +297,7 @@ local function onMap(ent, map, filter)
 		end
 	end
 	groups[#groups + 1] = { key = "none", name = "Not placed" }
-	return M.grouped(items, o, groups), pending
+	return M.grouped(items, o, groups), pending, isZone and claimsPending or false
 end
 
 -- The Haul (the window design, 2.5): what play gave, this session or all time (Loot's tallies,
@@ -4636,7 +4639,7 @@ function M.of(ent)
 	end
 	if place.kind == "chart" then return { items = {}, chart = true } end
 	local set = place.set
-	local items, waiting, right
+	local items, waiting, right, claimsPending
 	local chips
 	if set == "nearby" or set == "zone" then
 		chips = KIND_CHIPS
@@ -4650,7 +4653,7 @@ function M.of(ent)
 			end
 			table.sort(items, byName)
 		else
-			items, waiting = onMap(ent, map, ent.filter or "all")
+			items, waiting, claimsPending = onMap(ent, map, ent.filter or "all", set == "zone")
 		end
 	elseif set == "todo" then
 		chips = TODO_CHIPS
@@ -4694,14 +4697,12 @@ function M.of(ent)
 		chips = MK.CHIPS
 		items, waiting, right = MK.list(ent)
 	end
-	-- what the map showed of itself (M.mapSections), whatever its things still wait on
+	-- what the map showed of itself (M.mapSections) and packed quests on this zone, without waiting on FX.claimWork
 	if set == "zone" and type(place.arg) == "number" and (ent.filter or "all") == "all" then
 		for _, s in ipairs(M.mapSections(place.arg)) do
 			items[#items + 1] = { heading = s.label, right = s.right, key = "head:" .. s.label }
 			for _, r in ipairs(s.rows) do items[#items + 1] = r end
 		end
-	end
-	if set == "zone" and type(place.arg) == "number" and (ent.filter or "all") == "all" and not waiting then
 		-- the quests other players' records put in this zone, their first SHOW and a door to all
 		local qs = M.zoneQuestRows(place.arg)
 		if #qs > 0 then
@@ -4715,27 +4716,29 @@ function M.of(ent)
 				items[#items + 1] = r
 			end
 		end
-		-- the catches by the areas the game named where the line was cast (Loot's)
-		local D = Src.Loot()
-		local areas = {}
-		for area, n in pairs(D and D.FishAreas and D.FishAreas(place.arg) or {}) do
-			areas[#areas + 1] = { key = "fisharea:" .. area, name = R.AreaName(area) or "An area the game has not named", right = "", cols = { tostring(n) } }
-		end
-		if #areas > 0 then
-			table.sort(areas, function(a, b) return a.name < b.name or (a.name == b.name and a.key < b.key) end)
-			items[#items + 1] = { heading = "Fished at", right = "", key = "head:fisharea", cols = { "Catches" } }
-			for _, r in ipairs(areas) do items[#items + 1] = r end
-		end
-		local head, rows = haulHere(place.arg)
-		if head then
-			items[#items + 1] = head
-			for i, r in ipairs(rows) do
-				if i > SHOW and #rows > SHOW + 1 then
-					items[#items + 1] = { key = "all:haul", name = ("All %d"):format(#rows), right = "",
-						go = P.list("haulhere", place.arg, ("%s: your haul"):format(zoneName(place.arg))) }
-					break
+		if C.Ready() then
+			-- the catches by the areas the game named where the line was cast (Loot's)
+			local D = Src.Loot()
+			local areas = {}
+			for area, n in pairs(D and D.FishAreas and D.FishAreas(place.arg) or {}) do
+				areas[#areas + 1] = { key = "fisharea:" .. area, name = R.AreaName(area) or "An area the game has not named", right = "", cols = { tostring(n) } }
+			end
+			if #areas > 0 then
+				table.sort(areas, function(a, b) return a.name < b.name or (a.name == b.name and a.key < b.key) end)
+				items[#items + 1] = { heading = "Fished at", right = "", key = "head:fisharea", cols = { "Catches" } }
+				for _, r in ipairs(areas) do items[#items + 1] = r end
+			end
+			local head, rows = haulHere(place.arg)
+			if head then
+				items[#items + 1] = head
+				for i, r in ipairs(rows) do
+					if i > SHOW and #rows > SHOW + 1 then
+						items[#items + 1] = { key = "all:haul", name = ("All %d"):format(#rows), right = "",
+							go = P.list("haulhere", place.arg, ("%s: your haul"):format(zoneName(place.arg))) }
+						break
+					end
+					items[#items + 1] = r
 				end
-				items[#items + 1] = r
 			end
 		end
 	end
@@ -4743,8 +4746,9 @@ function M.of(ent)
 	-- a list whose order or headings wait on what is still arriving (the journal, a row's place never
 	-- found) shows no rows until they are known, its status saying what it waits on (draw): then its
 	-- order is taken once and right, and the rows it showed stay (the player, 2026-12-09: rows shown
-	-- never shift or empty while data arrives; what arrives after goes after them, M.order)
-	if waiting and not ent.shownRows then
+	-- never shift or empty while data arrives; what arrives after goes after them, M.order).
+	-- Zone pages draw what is ready at once and fill in claims as FX.claimWork delivers them.
+	if waiting and not ent.shownRows and set ~= "zone" then
 		return { items = {}, chips = chips, chip = ent.filter or "all", waiting = true, right = right }
 	end
 	local rows = 0
@@ -4752,7 +4756,8 @@ function M.of(ent)
 		if not (it.heading or it.note) then rows = rows + 1 end
 	end
 	if rows > 0 then ent.shownRows = true end
-	return { items = items, chips = chips, chip = ent.filter or "all", waiting = waiting, count = rows, right = right }
+	return { items = items, chips = chips, chip = ent.filter or "all", waiting = waiting,
+		claimsPending = claimsPending or nil, count = rows, right = right }
 end
 
 -- a place's name, for the trail and the back prompt

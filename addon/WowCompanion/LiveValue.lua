@@ -211,13 +211,19 @@ local function countReading(spec)
 		local held = LV.Held(id)
 		have = held and held.bags
 	end
-	local value, progress, done
+	local value, progress, done, rows
 	if have ~= nil then
 		value, progress, done = countWithNeed(have, spec.need)
-		if age then value = value .. " · " .. age end
+		if age then
+			rows = {
+				{ label = itemLabel(id, spec.label), value = value, progress = progress,
+					tone = done and "good" or nil, icon = itemIcon(id) },
+				{ label = "Bank read", value = age, tone = "dim" },
+			}
+		end
 	end
 	return { label = itemLabel(id, spec.label), value = value or "Not recorded", progress = progress,
-		done = done, tone = have == nil and "dim" or (done and "good"), icon = itemIcon(id) }
+		done = done, tone = have == nil and "dim" or (done and "good"), icon = itemIcon(id), age = age, rows = rows }
 end
 
 function LV.Read(spec)
@@ -330,7 +336,7 @@ function LV.Read(spec)
 	if kind == "zone" then
 		local zone = GetZoneText and GetZoneText() or ""
 		local sub = GetSubZoneText and GetSubZoneText() or ""
-		local text = sub ~= "" and (zone .. " · " .. sub) or zone
+		local text = sub ~= "" and (zone ~= "" and (zone .. ", " .. sub) or sub) or zone
 		return { label = label or "Location", value = text ~= "" and text or "…" }
 	end
 
@@ -338,13 +344,26 @@ function LV.Read(spec)
 		local iid = tonumber(id)
 		local mk = iid and WC.Has("market", "item") and WC.Use("market")
 		local item = mk and mk.item(iid, spec.house)
-		-- the house it was read at, how deep the floor is and when it was read: never a price alone
-		local value = "No scan"
+		local icon = itemIcon(iid)
+		local firstLabel = label or "Lowest"
+		-- each market reading is its own fact row: Lowest, Listed, Read (never dot-joined)
 		if item and item.taken then
-			value = item.floor and ("%s · %s listed"):format(S.Money(item.floor), S.Count(item.listed)) or "No listings"
-			value = value .. " · " .. item.house .. " " .. S.Ago(item.taken)
+			local read = item.house and (item.house .. ", " .. S.Ago(item.taken)) or S.Ago(item.taken)
+			local rows = {}
+			if item.floor then
+				local val = S.Money(item.floor)
+				rows[1] = { label = firstLabel, value = val, icon = icon }
+				if item.listed ~= nil then
+					rows[#rows + 1] = { label = "Listed", value = S.Count(item.listed) }
+				end
+				rows[#rows + 1] = { label = "Read", value = read }
+				return { label = firstLabel, value = val, icon = icon, rows = rows }
+			end
+			rows[1] = { label = firstLabel, value = "No listings", icon = icon }
+			rows[2] = { label = "Read", value = read }
+			return { label = firstLabel, value = "No listings", icon = icon, rows = rows }
 		end
-		return { label = itemLabel(iid, label), value = value, icon = itemIcon(iid) }
+		return { label = firstLabel, value = "No scan", icon = icon }
 	end
 
 	if kind == "scan_age" then

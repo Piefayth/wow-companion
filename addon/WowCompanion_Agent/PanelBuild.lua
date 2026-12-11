@@ -314,7 +314,7 @@ local function addMap(out, sec)
 	if view.loading then out.waiting = true end
 end
 
-local function addChart(out, sec)
+local function addChart(out, sec, owned)
 	local itemID = tonumber(sec.item)
 	if not itemID then return end
 	local mk = cap("market")
@@ -325,6 +325,10 @@ local function addChart(out, sec)
 	out.chart = { reads = reads, line = refLine, span = span, words = "none" }
 	if not out.title then out.title = WC.ItemName(itemID) or ("Item " .. itemID) end
 	out.address = out.address or (sec.house and ("chart:" .. itemID .. ":" .. sec.house) or ("chart:" .. itemID))
+	local house = (mk and mk.house and mk.house(sec.house)) or sec.house or ""
+	local key = itemID .. ":" .. house
+	if owned and owned.chartShown[key] then return end
+	if owned then owned.chartShown[key] = true end
 	for _, l in ipairs(mk and mk.lines and mk.lines(itemID, sec.house) or {}) do out.lines[#out.lines + 1] = l end
 end
 
@@ -733,14 +737,14 @@ local function addPlan(out, sec)
 	out.hasLive = true
 end
 
--- what of an item the account holds, one line: each holder's places that hold some, with when each
--- was read (the player, 2026-12-10: no wall of zeros nobody asked for); a place never read is
--- unknown, never none, and is named as such
+-- what of an item the account holds: each holder's non-zero places as its own fact row
+-- (count on the right, read time on its own row when recorded); unread places named separately.
 local function addInventory(out, sec)
-	local said, unread = {}, {}
-	local function place(who, words, n, at)
-		if n == nil then unread[#unread + 1] = (who and (who .. " ") or "") .. words return end
-		if n > 0 then said[#said + 1] = ("%s%s %s%s"):format(who and (who .. " ") or "", words, S.Count(n), at and (" · " .. S.Ago(at)) or "") end
+	local entries, unread = {}, {}
+	local function place(who, words, n, at, verb)
+		local name = (who and (who .. " ") or "") .. words
+		if n == nil then unread[#unread + 1] = name return end
+		if n > 0 then entries[#entries + 1] = { label = name, count = S.Count(n), at = at, verb = verb or "read" } end
 	end
 	local people = WC.LiveValue.Inventory(sec.item)
 	if #people == 0 then
@@ -751,26 +755,130 @@ local function addInventory(out, sec)
 		place(who.name, "bags", who.bags, who.bagsAt)
 		place(who.name, "bank", who.bank, who.bankAt)
 		place(who.name, "inbox", who.inbox, who.mailAt)
-		for _, parcel in ipairs(who.parcels or {}) do place(who.name, "mail from " .. parcel.from, parcel.quantity, parcel.at) end
+		for _, parcel in ipairs(who.parcels or {}) do place(who.name, "mail from " .. parcel.from, parcel.quantity, parcel.at, "sent") end
 	end
-	local value = #said > 0 and table.concat(said, ", ") or "None held"
-	if #unread > 0 then value = value .. " · never read: " .. table.concat(unread, ", ") end
-	if sec.label then out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper() } end
-	out.lines[#out.lines + 1] = { text = WC.ItemName(sec.item), value = value, icon = itemIcon(sec.item) }
+	local icon = itemIcon(sec.item)
+	local itemName = WC.ItemName(sec.item)
+	if sec.label then
+		out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper() }
+	elseif #entries > 0 and itemName then
+		out.lines[#out.lines + 1] = { kind = "head", text = itemName:upper() }
+	end
+	if #entries == 0 then
+		out.lines[#out.lines + 1] = { text = itemName or "Holdings", value = "None held", icon = icon }
+	else
+		for i, e in ipairs(entries) do
+			out.lines[#out.lines + 1] = { text = e.label, value = e.count, icon = i == 1 and icon or nil }
+			if e.at then
+				out.lines[#out.lines + 1] = { text = e.label .. " " .. e.verb, value = S.Ago(e.at), kind = "dim" }
+			end
+		end
+	end
+	if #unread > 0 then
+		out.lines[#out.lines + 1] = { text = "Never read", value = table.concat(unread, ", "), kind = "dim" }
+	end
 	out.hasLive = true
 end
 
-local function addLive(out, sec)
-	if sec.label then out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper() } end
-	for _, v in ipairs(sec.values or {}) do
-		local r = WC.LiveValue.Read(v)
+local function marketKey(itemID, houseArg, mk)
+	local house = (mk and mk.house and mk.house(houseArg)) or houseArg or ""
+	local id = tonumber(itemID)
+	return id and (id .. ":" .. house) or nil, house
+end
+
+-- Market sections (`chart` section or `chart:` page) own price and scan age for their item/house;
+-- live `price` readings own them when no market section covers that item/house.
+local function collectMarketOwned(sections, viewTo)
+	local mk = cap("market")
+	local owned = {
+		marketItems = {},
+		marketHouses = {},
+		livePrices = {},
+		liveHouses = {},
+		seenScanAge = {},
+		chartShown = {},
+	}
+	local function record(itemID, houseArg, fromMarket)
+		local key, house = marketKey(itemID, houseArg, mk)
+		if not key then return end
+		if fromMarket then
+			owned.marketItems[key] = true
+			owned.marketHouses[house] = true
+		end
+	end
+	local function checkAddr(addr)
+		local p = addr and WC.Pages and WC.Pages.Parse and WC.Pages.Parse(addr)
+		if p and p.domain == "chart" then record(p.arg, p.sub, true) end
+	end
+	checkAddr(viewTo)
+	for _, sec in ipairs(sections or {}) do
+		if sec.kind == "chart" then record(sec.item, sec.house, true)
+		elseif sec.kind == "page" then checkAddr(sec.to) end
+	end
+	for _, sec in ipairs(sections or {}) do
+		if sec.kind == "live" then
+			for _, v in ipairs(sec.values or {}) do
+				if v.kind == "price" then
+					local key, house = marketKey(v.id, v.house, mk)
+					if key and not owned.marketItems[key] then
+						record(v.id, v.house, false)
+						owned.liveHouses[house] = true
+					end
+				end
+			end
+		end
+	end
+	return owned
+end
+
+local function addLive(out, sec, owned)
+	local mk = cap("market")
+	local said = false
+	local function addRow(text, value, icon, progress, tone)
+		if not said and sec.label then out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper() } end
+		said = true
 		out.lines[#out.lines + 1] = {
-			text = r.label or "",
-			value = r.value or "",
-			icon = r.icon,
-			progress = r.progress,
-			kind = toneKind(r.tone),
+			text = text or "",
+			value = value or "",
+			icon = icon,
+			progress = progress,
+			kind = toneKind(tone),
 		}
+	end
+	for _, v in ipairs(sec.values or {}) do
+		local skip, skipRead = false, false
+		if v.kind == "price" and owned then
+			local key, house = marketKey(v.id, v.house, mk)
+			if key and (owned.marketItems[key] or owned.livePrices[key]) then
+				skip = true
+			else
+				if key then owned.livePrices[key] = true end
+				if owned.marketHouses[house] or owned.seenScanAge[house] then
+					skipRead = true
+				else
+					owned.seenScanAge[house] = true
+				end
+			end
+		elseif v.kind == "scan_age" and owned then
+			local _, house = marketKey(nil, v.house, mk)
+			if owned.marketHouses[house] or owned.liveHouses[house] or owned.seenScanAge[house] then
+				skip = true
+			else
+				owned.seenScanAge[house] = true
+			end
+		end
+		if not skip then
+			local r = WC.LiveValue.Read(v)
+			if r.rows then
+				for _, row in ipairs(r.rows) do
+					if not (skipRead and row.label == "Read") then
+						addRow(row.label, row.value, row.icon, row.progress, row.tone)
+					end
+				end
+			else
+				addRow(r.label, r.value, r.icon, r.progress, r.tone)
+			end
+		end
 	end
 	out.hasLive = true
 end
@@ -831,7 +939,7 @@ local FACT = {
 -- facts: things as doors with their icons (a run under the section's heading), typed values as lines;
 -- values of things (a value's `of`, an address) a table of those things, a row each with its door's
 -- name and icon, a column each label, as a compare's (ui-style 13: which boss's kills is never a guess)
-local function addFacts(out, sec)
+local function addFacts(out, sec, owned)
 	local heading = (sec.label or "FACTS"):upper()
 	local said, doors = false, #out.items
 	local subjects, labels, cells = {}, {}, {}
@@ -912,6 +1020,7 @@ function PB.Build(spec, viewKey, opts)
 		flowOf(out, function() addPage(out, spec, true, viewKey) end)
 	else
 		local sections = spec.sections or {}
+		local viewTo
 		if spec.views and #spec.views > 0 then
 			local vi = tonumber(viewKey) or 1
 			vi = math.max(1, math.min(vi, #spec.views))
@@ -922,6 +1031,7 @@ function PB.Build(spec, viewKey, opts)
 			out.viewKey = vi
 			local v = spec.views[vi]
 			if v.to then
+				viewTo = v.to
 				flowOf(out, function() addPage(out, v, true, nil) end)
 				sections = v.sections or {}
 			else
@@ -929,20 +1039,34 @@ function PB.Build(spec, viewKey, opts)
 			end
 		end
 
+		local owned = collectMarketOwned(sections, viewTo)
+		if viewTo then
+			local p = WC.Pages and WC.Pages.Parse and WC.Pages.Parse(viewTo)
+			if p and p.domain == "chart" then
+				local key = marketKey(p.arg, p.sub, cap("market"))
+				if key then owned.chartShown[key] = true end
+			end
+		end
 		for i, sec in ipairs(sections) do
 			local first, previousMap = #out.items + 1, out.map
 			local ty = sec.kind
 			flowOf(out, function()
-				if ty == "page" then addPage(out, sec, i == 1, nil)
+				if ty == "page" then
+					local p = sec.to and WC.Pages and WC.Pages.Parse and WC.Pages.Parse(sec.to)
+					if p and p.domain == "chart" then
+						local key = marketKey(p.arg, p.sub, cap("market"))
+						if key then owned.chartShown[key] = true end
+					end
+					addPage(out, sec, i == 1, nil)
 				elseif ty == "map" then addMap(out, sec)
-				elseif ty == "chart" then addChart(out, sec)
+				elseif ty == "chart" then addChart(out, sec, owned)
 				elseif ty == "list" then addList(out, sec)
 				elseif ty == "compare" then addCompare(out, sec)
 				elseif ty == "plan" then addPlan(out, sec)
 				elseif ty == "inventory" then addInventory(out, sec)
-				elseif ty == "live" then addLive(out, sec)
+				elseif ty == "live" then addLive(out, sec, owned)
 				elseif ty == "actions" then addActions(out, sec, opts.openInTab)
-				elseif ty == "facts" then addFacts(out, sec) end
+				elseif ty == "facts" then addFacts(out, sec, owned) end
 			end)
 			local prefix = i .. "/"
 			for j = first, #out.items do
