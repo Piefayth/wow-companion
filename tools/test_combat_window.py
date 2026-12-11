@@ -1543,6 +1543,24 @@ assert(win:IsShown() and pRoot:IsShown() and COUNT_BINDINGS(win) == 11,
 LEAVE_COMBAT()
 WC.Panel.Close()
 assert(not pRoot:IsShown())
+-- Closed panel with saved history: Chat More offers Open panel + Earlier panels (N), both reopening cleanly!
+assert(PRESS_KEY("PAD4", true) and WC.ConvMenu.Open())
+local openEntry, histEntry
+for _, e in ipairs(_G.WCConvMenu.list or {}) do
+	if e[1] == "Open panel: Quiet Arrival" then openEntry = e end
+	if e[1] == "Earlier panels (2)" then histEntry = e end
+end
+assert(openEntry and openEntry.noCombat == true, "Chat More must offer Open panel: <title> when panel is closed")
+assert(histEntry and histEntry.noCombat == true, "Chat More must offer Earlier panels (N) when panel is closed")
+WC.ConvMenu.Close()
+openEntry[2]()
+assert(WC.Panel.IsOpen() and pRoot:IsShown() and WC.Panel.Focused(), "Open panel from Chat More must reopen and focus panel")
+WC.Panel.Close()
+assert(not pRoot:IsShown())
+histEntry[2]()
+assert(WC.Panel.IsOpen() and pRoot:IsShown() and WC.Panel.Focused(), "Earlier panels from Chat More must reopen into history picker")
+WC.Panel.Close()
+assert(not pRoot:IsShown())
 
 -- CopyText closes on combat and window hide
 WC.Transcript.CopyText("hello")

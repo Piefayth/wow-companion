@@ -603,7 +603,7 @@ local function layDock(ui, innerW, built)
 		verbs[#verbs + 1] = { label = built.tab or WC.Pages.TabOf(pageAddr) or "Open tab", run = function() openInTab(pageAddr) end }
 	end
 	local st = slotState()
-	if #st.history > 1 then
+	if #st.history > 1 or (not st.open and #st.history >= 1) then
 		verbs[#verbs + 1] = { label = ("Panels (%d)"):format(#st.history), run = openHistory }
 	end
 	verbs[#verbs + 1] = { label = "Close", run = closePanel }
@@ -968,7 +968,7 @@ function P.RowMenu(it)
 		out[#out + 1] = { "Open in " .. tab, function() openInTab(pageAddr) end, off = openTabOff(pageAddr) }
 	end
 	local st = slotState()
-	if #st.history > 1 then
+	if #st.history > 1 or (not st.open and #st.history >= 1) then
 		out[#out + 1] = { ("Earlier panels (%d)"):format(#st.history), openHistory }
 	end
 	out[#out + 1] = { "Close panel", function() closePanel() end, noCombat = true }
@@ -1077,14 +1077,43 @@ function P.IsOpen(slot)
 	return activeRecord(slot) ~= nil
 end
 
+function P.IsReloadOnly(slot)
+	return activeRecord(slot) == RELOAD_ONLY
+end
+
 function P.Title(slot)
 	local rec = activeRecord(slot)
 	if not rec then return nil end
 	return rec.title or (rec.spec and rec.spec.title) or (K.built and K.built.title) or (rec.spec and rec.spec.to) or "Panel"
 end
 
+function P.LastTitle(slot)
+	local st = slotState(slot)
+	local rec = (st.active and st.history[st.active]) or st.history[#st.history]
+	if not rec then return nil end
+	return rec.title or (rec.spec and (rec.spec.title or rec.spec.to)) or "Panel"
+end
+
 function P.HistoryCount(slot)
 	return #(slotState(slot).history)
+end
+
+function P.Reopen(slot)
+	slot = slot or currentSlot()
+	local st = slotState(slot)
+	if #st.history < 1 then return end
+	st.active = (st.active and st.history[st.active]) and st.active or #st.history
+	st.open = true
+	if slot == currentSlot() then
+		K.nav = nil
+		K.chosen = nil
+		K.hovered = nil
+		layout()
+		draw()
+		if not WC.Mouse() then P.Focus() end
+	else
+		syncCombatAttrs()
+	end
 end
 
 function P.Close(slot)
@@ -1096,7 +1125,16 @@ function P.CancelHold()
 end
 
 function P.OpenHistory()
-	if not P.IsOpen() then return end
+	local st = slotState()
+	if #st.history < 1 then return end
+	if not P.IsOpen() then
+		st.active = (st.active and st.history[st.active]) and st.active or #st.history
+		st.open = true
+		K.nav = nil
+		K.chosen = nil
+		K.hovered = nil
+		layout()
+	end
 	openHistory()
 	if not WC.Mouse() then P.Focus() end
 end

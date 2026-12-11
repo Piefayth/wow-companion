@@ -424,11 +424,23 @@ local function openMore()
 		WowCompanion_Strip.Command("fresh " .. WC.Conversations.Wire(slot))
 		WC.Say(("%s starts over: chat cleared, the conversation forgotten"):format(name))
 	end, off = WC.Link.Unheard }
-	if WC.Panel and WC.Panel.IsOpen() then
-		if WC.Panel.HistoryCount() > 1 then
-			list[#list + 1] = { ("Earlier panels (%d)"):format(WC.Panel.HistoryCount()), WC.Panel.OpenHistory }
+	if WC.Panel then
+		local open = WC.Panel.IsOpen(slot)
+		local hist = WC.Panel.HistoryCount(slot)
+		if open then
+			local onlyReload = WC.Panel.IsReloadOnly and WC.Panel.IsReloadOnly(slot)
+			if hist > 1 or (onlyReload and hist >= 1) then
+				list[#list + 1] = { ("Earlier panels (%d)"):format(hist), WC.Panel.OpenHistory }
+			end
+			list[#list + 1] = { "Close panel", function() WC.Panel.Close(slot) end, noCombat = true }
+		elseif hist >= 1 then
+			local title = WC.Panel.LastTitle and WC.Panel.LastTitle(slot)
+			local label = title and ("Open panel: " .. title) or "Open panel"
+			list[#list + 1] = { label, function() WC.Panel.Reopen(slot) end, noCombat = true }
+			if hist > 1 then
+				list[#list + 1] = { ("Earlier panels (%d)"):format(hist), WC.Panel.OpenHistory, noCombat = true }
+			end
 		end
-		list[#list + 1] = { "Close panel", function() WC.Panel.Close(slot) end, noCombat = true }
 	end
 	follow()
 	show(list, frame.chatWell, frame)
