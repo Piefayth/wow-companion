@@ -181,6 +181,10 @@ end
 -- from this file's last run, its pieces dressed again
 local function pool(frame, p)
 	p = p or { frame = frame, segs = {}, marks = {} }
+	if p.dots then
+		for _, d in ipairs(p.dots) do d.under:Hide() d.core:Hide() end
+		p.dots, p.dot = nil, nil
+	end
 	local function dressSeg(s)
 		dress(s.edge, LINE_ART)
 		dress(s.core, LINE_ART)

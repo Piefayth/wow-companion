@@ -583,6 +583,26 @@ def main():
             or any(t.at for t in texturesOf(world).values())):
         problems.append("4 no way, yet drawn")
 
+    # Dev-load after drawing the retired dot style. Its existing regions belong to the
+    # old pools and stay visible until that renderer releases them.
+    lua.execute("""
+        OLD_DOTS = {}
+        local k = WC.Kept("Route")
+        for _, p in ipairs({ k.miniPool, k.worldPool }) do
+            local dot = { under = p.frame:CreateTexture(), core = p.frame:CreateTexture() }
+            OLD_DOTS[#OLD_DOTS + 1] = dot
+            p.dots, p.dot = { dot }, function() return dot end
+        end
+    """)
+    lua.execute(open(ROUTE, encoding="utf-8").read())
+    lua.execute("""
+        local k = WC.Kept("Route")
+        for i, p in ipairs({ k.miniPool, k.worldPool }) do
+            assert(not (p.dots or p.dot or OLD_DOTS[i].under:IsShown() or OLD_DOTS[i].core:IsShown()),
+                "dev-load retained the previous style's dots")
+        end
+    """)
+
     for p in problems:
         print("FAILED:", p)
     print("route: %s" % ("ok" if not problems else "%d problems" % len(problems)))
