@@ -622,26 +622,20 @@ local function addCompare(out, sec)
 	out.hasLive = true
 end
 
--- An errand address owns its act, including when its saved target no longer exists.
-local function entryMacro(entry, parsed)
-	if not (parsed and parsed.kind == "errand") then return entry.macro end
-end
-
 local function addList(out, sec)
 	local first = true
 	for idx, e in ipairs(sec.entries or {}) do
 		local row
-		local macro = entryMacro(e, e.to and WC.Pages.Parse(e.to))
-		if macro then
+		if e.to then
+			row = addressDoor(e.to, e.label, e.note or e.detail, "list:" .. idx .. ":")
+		elseif e.macro then
 			row = {
 				kind = "command",
-				key = "list:" .. idx .. ":" .. (e.label or macro),
+				key = "list:" .. idx .. ":" .. (e.label or e.macro),
 				name = e.label or "Run",
 				detail = e.note,
-				press = { words = e.label or "Run", macro = macro, hold = e.cost and WC.HOLD or nil, cost = e.cost == true },
+				press = { words = e.label or "Run", macro = e.macro, hold = e.cost and WC.HOLD or nil, cost = e.cost == true },
 			}
-		elseif e.to then
-			row = addressDoor(e.to, e.label, e.note or e.detail, "list:" .. idx .. ":")
 		elseif type(e.page) == "table" then
 			local subTitle = e.page.title or e.label or ("Option " .. idx)
 			row = {
@@ -684,8 +678,8 @@ local function addPlan(out, sec)
 		local p = targetAddr and WC.Pages and WC.Pages.Parse and WC.Pages.Parse(targetAddr)
 		local spot = (st.map and st.x and st.y) and { map = st.map, x = st.x, y = st.y, name = name } or nil
 		-- a step its address's own tab draws as a row (an errand: the Errands tab's) is that row
-		local macro = entryMacro(st, p)
-		local own = targetAddr and not macro and WC.Pages.Row(targetAddr, "planstep:")
+		local macro = not targetAddr and st.macro
+		local own = targetAddr and WC.Pages.Row(targetAddr, "planstep:")
 		if own then
 			name, done, spot = own.name, own.e and own.e.doneAt ~= nil, own.spot or spot
 		elseif p and p.domain == "compendium" and p.kind == "thing" and p.sub == "quest" and tonumber(p.arg) then
@@ -726,7 +720,7 @@ local function addPlan(out, sec)
 			icon = mark or (done and "common-icon-checkmark" or "talents-node-circle-gray"), atlas = true, iconSize = 14,
 			tint = not mark and (done and S.BRONZE_LIT or { S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.6 }) or nil,
 			state = { words = statusWords or (done and "Done" or st.note or ""), tone = tone, count = countText, away = yd and S.Yards(math.floor(yd + 0.5)) or "" },
-			to = not macro and targetAddr or nil,
+			to = targetAddr,
 			spot = spot, mapMarkKey = spot and ("planstep:" .. i) or nil,
 		}
 		if own then

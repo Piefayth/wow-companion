@@ -1496,11 +1496,11 @@ local subject = false
 for _, it in ipairs(post.items) do if it.to == "item:17056" then subject = true end end
 assert(subject, "post missing from Related")
 -- A saved macro cannot replace the errand's press, even after its errand is removed.
-for _, target in ipairs({ "errand:1", "errand:9000" }) do
+for _, target in ipairs({ "errand:1", "errand:9000", "item:8170" }) do
 	local entry = { to = target, macro = "/run unrelated()", label = "Custom" }
 	for _, section in ipairs({ { kind = "plan", steps = { entry } }, { kind = "list", entries = { entry } } }) do
 		local row = WC.PanelBuild.Build({ sections = { section } }).items[1]
-		assert(row.to == target and not (row.press and row.press.macro), "macro replaced an errand address")
+		assert(row.to == target and not (row.press and row.press.macro), "macro replaced an addressed row")
 		if target == "errand:1" then assert(row.name == LIST[1].text and row.e == LIST[1]) end
 	end
 end
