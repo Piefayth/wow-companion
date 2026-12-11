@@ -565,10 +565,11 @@ byKind.unit = function(f, rec, time, scope, reach)
 	return hi < math.huge and sight(f, rec.npc, rec, lo, hi, scope) or false
 end
 byKind.edge = function(f, rec, time, scope, reach)
-	-- one life's bounds at an edge (Harvest's Edges.lua), none during a loading screen: within
-	-- the plates' reach while it has a plate (every edge but its going), the interaction
-	-- distances' and the spell ranges' bounds as read (T.NEAR, T.RANGE: a range with a minimum
-	-- bounds only from within, being beyond it two places at once)
+	-- one life's bounds at an edge (Harvest's Edges.lua: in, out, near, range, or a mid-walk
+	-- "hold" snapshot), none during a loading screen: within the plates' reach while it has a
+	-- plate (every edge but its going), the interaction distances' and the spell ranges' bounds
+	-- as read (T.NEAR, T.RANGE: a range with a minimum bounds only from within, being beyond it
+	-- two places at once); only in and out open/close a plate run or count toward culling bursts
 	local sc = scope and f.scopes[scope]
 	if not (sc and sc.trust) then return false end -- placed only under trusted settings (trusted)
 	if rec.loading then
@@ -622,9 +623,10 @@ byKind.edge = function(f, rec, time, scope, reach)
 	end
 	edgeLife, edgeRec = nil, nil
 	-- its state from here on while its plate shows: a ring round wherever the player stands (the
-	-- interaction distances and spell ranges are the game's from the player's own place)
+	-- interaction distances and spell ranges are the game's from the player's own place); a steady
+	-- "hold" snapshot whose ring did not change keeps the run compact
 	local run = rec.edge ~= "out" and openRun(sc, l, key)
-	if run then
+	if run and (#run == 0 or run[#run - 1] ~= edgeLo or run[#run] ~= edgeHi) then
 		run[#run + 1], run[#run + 2], run[#run + 3] = sc.k, edgeLo, edgeHi
 	end
 	return edgeChanged

@@ -145,7 +145,9 @@ end
 
 -- Every subscriber hears each record Harvest makes (Journal.lua's H.Write): fn(rec, written, line).
 -- Keyed by owner/name so a file run again replaces its own subscriber instead of adding another;
--- an external caller passing fn alone still works.
+-- an external caller passing fn alone still works. Re-entrant writes (a subscriber writing a
+-- derived record, e.g. Edges.lua's mid-walk snapshot on an "at" record) queue behind the record
+-- being told, so every subscriber sees records in the same order the journal writes them.
 H.subscribers = H.subscribers or { order = {}, byKey = {} }
 function H.On(key, fn)
 	if type(key) == "function" then
@@ -156,15 +158,35 @@ function H.On(key, fn)
 	if not subs.byKey[key] then subs.order[#subs.order + 1] = key end
 	subs.byKey[key] = fn
 end
+local telling, queue, tail = false, {}, 0
 function H.Tell(rec, written, line)
-	local subs = H.subscribers
-	for _, k in ipairs(subs.order) do
-		local fn = subs.byKey[k]
-		if fn then
-			local ok, err = pcall(fn, rec, written, line)
-			if not ok then geterrorhandler()(err) end
+	if telling then
+		tail = tail + 1
+		queue[tail] = { rec, written, line }
+		return
+	end
+	telling = true
+	local subs, head = H.subscribers, 0
+	local r, w, l = rec, written, line
+	while r do
+		for _, k in ipairs(subs.order) do
+			local fn = subs.byKey[k]
+			if fn then
+				local ok, err = pcall(fn, r, w, l)
+				if not ok then geterrorhandler()(err) end
+			end
+		end
+		head = head + 1
+		local nextItem = head <= tail and queue[head] or nil
+		if nextItem then
+			queue[head] = nil
+			r, w, l = nextItem[1], nextItem[2], nextItem[3]
+		else
+			r = nil
 		end
 	end
+	tail = 0
+	telling = false
 end
 
 -- fn() each time the player's map changes, as the path records it (Path.lua's at line, written

@@ -46,7 +46,8 @@ H.Events("Kills", {
 			end
 		end
 		local map, x, y = H.Place()
-		local k = M.Kill(H.model, target, GetServerTime(), { npc = npc, group = H.Group(), map = map, x = x, y = y })
+		local k = M.Kill(H.model, target, GetServerTime(), { npc = npc, group = H.Group(), map = map, x = x, y = y,
+			ms = math.floor(GetTime() * 1000 + 0.5) })
 		if not k then return H.Count("kill.again") end
 		H.Tap(target)
 	end,

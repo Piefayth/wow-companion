@@ -393,17 +393,17 @@ end
 -- text, "id,id", is "-" when it holds none). A list (`rows`) is one row after another
 -- joined by ",", each its ROWS values joined by "/", a table among them as "id*n" pairs
 -- joined by "+". The writer, the Compendium and the PC reader share this schema.
-local journalSchema = { version = 27 }
+local journalSchema = { version = 28 }
 M.Schema = journalSchema
 journalSchema.FIELDS = {
-	kill = { "k", "npc", "group", "map", "x", "y", "late" },
+	kill = { "k", "npc", "group", "map", "x", "y", "late", "ms" },
 	corpse = { "k", "npc", "result", "by", "tap" },
 	loot = { "window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid", "facing", "odd", "currencies", "taken",
 		"area", "age" },
 	empty = { "window", "map", "x", "y", "rank", "source" },
 	variant = { "window", "source", "item", "suffix", "bonus" },
 	container = { "id", "copper", "items", "mixed", "busy" },
-	at = { "map", "x", "y", "as", "z", "ze", "area", "art" },
+	at = { "map", "x", "y", "as", "z", "ze", "area", "art", "ms" },
 	unit = { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "attack", "near", "tap", "them", "sex",
 		"pvp", "uclass", "behind", "drunk", "ctype", "related", "quests", "combat", "target", "threat", "life" },
 	dialog ={ "what", "source", "map", "x", "y", "life" },
@@ -574,6 +574,15 @@ end
 for schema = 17, 24 do
 	journalSchema.BEFORE[schema] = journalSchema.BEFORE[schema] or {}
 	journalSchema.BEFORE[schema].entrance = { "map", "rows" }
+end
+-- schema 28 gave at and kill client ms timestamps (GetTime: Path.lua, Kills.lua): every older
+-- schema with no entry of its own had schema 27's
+local AT27 = { "map", "x", "y", "as", "z", "ze", "area", "art" }
+local KILL27 = { "k", "npc", "group", "map", "x", "y", "late" }
+for schema = 1, 27 do
+	journalSchema.BEFORE[schema] = journalSchema.BEFORE[schema] or {}
+	journalSchema.BEFORE[schema].at = journalSchema.BEFORE[schema].at or AT27
+	journalSchema.BEFORE[schema].kill = journalSchema.BEFORE[schema].kill or KILL27
 end
 -- The fields (and rows' values) that are booleans, written "1" and "0": a reader turns them back
 -- into true and false by this set (Records.lua and tools/harvest.py), never by

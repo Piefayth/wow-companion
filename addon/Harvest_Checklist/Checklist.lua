@@ -247,7 +247,9 @@ local function path() return G.Path(function(p) return state.seePoint(p) end) en
 -- one record of a stream at time under plates: its plate edge or path point to the stream's path,
 -- and the points now old enough seen; true when a cell changed
 local WALK = {
-	edge = function(stream, rec, time) stream.edge(time, rec.ms) end,
+	edge = function(stream, rec, time)
+		if rec.edge == "in" or rec.edge == "out" then stream.edge(time, rec.ms) end
+	end,
 	at = function(stream, rec, time, plates, inside)
 		if not inside and rec.x and walking(rec.as) then
 			stream.point(time, { map = rec.map, x = rec.x, y = rec.y, plates = plates, time = time, z = rec.z, ze = rec.ze })

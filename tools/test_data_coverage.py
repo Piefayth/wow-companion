@@ -139,7 +139,7 @@ end
 # branch a reader takes on it is taken. Booleans are Records.lua's FLAGS, lists its TEXT.
 WORDS = {
     "via": ["plate", "target", "mouse", "soft"],
-    "edge": ["in", "out", "near", "range"],
+    "edge": ["in", "out", "near", "range", "hold"],
     "soft": ["enemy", "friend", "interact"],
     "what": ["merchant", "gossip", "quest", "banker", "taxiNode", "binder", "text", "mailInfo", "trainer", "greeting",
              "auction", "stable", "guildbank", "petition", "tabard", "barber"],

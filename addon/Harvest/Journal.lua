@@ -51,7 +51,9 @@ local M = H.Model
 -- server's list has answered (an empty one now the server's: Pois.lua), and no entrance line (its reader
 -- answered nothing on Forever); 26 the empty line's source (what the cast was aimed at: Windows.lua); 27
 -- the variant line's suffix and bonus read from the link's fields by their places (Windows.lua: empty
--- ones were dropped before, every later field read in an earlier one's place)
+-- ones were dropped before, every later field read in an earlier one's place); 28 the at and kill
+-- lines' client clock in milliseconds (ms: Path.lua, Kills.lua) and the edge line's mid-walk "hold"
+-- snapshot (Edges.lua)
 
 local CHUNK = 900 -- seconds a chunk stays open
 
