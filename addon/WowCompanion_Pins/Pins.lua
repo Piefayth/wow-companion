@@ -20,12 +20,17 @@ function WCPins.OnMinimap(north, west, pn, pw, scale, rotate, facing)
 	return ox, oy
 end
 WC.Saved("WowCompanion_Pins", "WowCompanionPinsDB")
+-- What outlives this file's second run (wow-companion dev-load; Engine.lua's header): the layers and their pieces, the
+-- minimap's ticker and the frames listening for login and the world map (WC.Kept)
+local K = WC.Kept("Pins")
 do
 	-- How it works and what went wrong: docs/api-useful.md, "Minimap pins".
-	local layer, pool = nil, {}
+	K.miniPool = K.miniPool or {}
+	local layer, pool = K.miniLayer, K.miniPool
 	local function makeLayer()
 		if layer or not Minimap then return layer end
 		layer = WC.ChildFrame("Frame", Minimap, true) -- (made with no parent: Engine.lua says why)
+		K.miniLayer = layer
 		layer:SetAllPoints(Minimap)
 		layer:SetFrameLevel(Minimap:GetFrameLevel() + 5)
 		-- the minimap is round: anything past its edge is masked away
@@ -116,14 +121,14 @@ do
 		end
 		hideFrom(shown + 1)
 	end
-	-- drawn twenty times a second while there are pins, not at all while there are none
-	local ticker
+	-- drawn twenty times a second while there are pins, not at all while there are none (the ticker kept: run again,
+	-- the last run's stopped and this one's started)
 	local function follow()
-		if ticker then ticker:Cancel() ticker = nil end
+		if K.ticker then K.ticker:Cancel() K.ticker = nil end
 		local pins = WowCompanionPinsDB.pins
 		if not (pins and #pins > 0) then hideFrom(1) return end
 		if not makeLayer() then return end
-		ticker = C_Timer.NewTicker(0.05, function()
+		K.ticker = C_Timer.NewTicker(0.05, function()
 			local ok, err = pcall(draw)
 			-- kept, not printed: twenty a second would bury the window
 			WCPins.lastError = not ok and tostring(err) or nil
@@ -154,9 +159,16 @@ do
 		options = function() return WCPins.ROUTE_STYLES end,
 		get = function() return WCPins.RouteStyle() end,
 		set = function(name) WCPins.RouteStyle(name) end })
-	local boot = CreateFrame("Frame")
-	boot:RegisterEvent("PLAYER_LOGIN")
-	boot:SetScript("OnEvent", follow)
+	-- (a trial: the dots' size the player picks, then one size and this row gone)
+	WC.SettingsPage.Add({ kind = "dropdown", section = "Map", order = 71, label = "Route dot size",
+		text = "How big the dots and glows of the way are drawn.",
+		options = function() return WCPins.ROUTE_DOTS end,
+		get = function() return WCPins.RouteDot() end,
+		set = function(name) WCPins.RouteDot(name) end })
+	K.boot = K.boot or CreateFrame("Frame")
+	K.boot:RegisterEvent("PLAYER_LOGIN")
+	K.boot:SetScript("OnEvent", follow)
+	if K.miniLayer then follow() end
 end
 
 -- The same pins on the world map. Not a data provider: AcquirePin and
@@ -167,7 +179,8 @@ end
 -- A pin given on a zone map is carried to the shown map through world yards:
 -- the nav capability's world, then GetMapPosFromWorldPos(continent, pos, shownMap).
 do
-	local layer, pool, lastKey = nil, {}, nil
+	K.mapPool = K.mapPool or {}
+	local layer, pool = K.mapLayer, K.mapPool
 	local function piece(i)
 		if pool[i] then return pool[i] end
 		local function disc(level, sub)
@@ -245,10 +258,13 @@ do
 		hideFrom(n + 1)
 	end
 	local function attach()
-		if layer or not (WorldMapFrame and WorldMapFrame.GetCanvas) then return end
-		local canvas = WorldMapFrame:GetCanvas()
-		layer = WC.ChildFrame("Frame", canvas, true)
-		layer:SetAllPoints(canvas)
+		if not layer then
+			if not (WorldMapFrame and WorldMapFrame.GetCanvas) then return end
+			local canvas = WorldMapFrame:GetCanvas()
+			layer = WC.ChildFrame("Frame", canvas, true)
+			layer:SetAllPoints(canvas)
+			K.mapLayer = layer
+		end
 		local elapsed = 0
 		layer:SetScript("OnUpdate", function(_, dt)
 			elapsed = elapsed + dt
@@ -265,10 +281,12 @@ do
 			WCPins.mapError = not ok and tostring(err) or nil
 		end)
 	end
-	local f = CreateFrame("Frame")
-	f:RegisterEvent("PLAYER_LOGIN")
-	f:RegisterEvent("ADDON_LOADED")
-	f:SetScript("OnEvent", function(_, event, name)
+	K.mapEvents = K.mapEvents or CreateFrame("Frame")
+	K.mapEvents:RegisterEvent("PLAYER_LOGIN")
+	K.mapEvents:RegisterEvent("ADDON_LOADED")
+	K.mapEvents:SetScript("OnEvent", function(_, event, name)
 		if event == "PLAYER_LOGIN" or name == "Blizzard_WorldMap" then attach() end
 	end)
+	-- (run again: the layer's script from this run's code)
+	if layer then attach() end
 end
