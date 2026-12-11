@@ -58,6 +58,7 @@ local function noMap()
 	hideFrom(shadows, 0)
 	UI.pinShown = {}
 	E.shapes = {}
+	E.fused, E.fusedDim, E.fusedEdge = nil, nil, nil
 	UI.layShapes()
 	if UI.ring then UI.ring:Hide() end
 	UI.arrow:Hide()
@@ -271,7 +272,31 @@ end
 -- place) to heatHigh (by the most). Insides under the heat map, edges over it.
 -- laid.pool: every layer { kind, key (what it draws), look, slot, frame, tex, lines, nt, nl, done,
 -- co, k (the scale its lines were set at), used }; laid.want: { layer, slot } shown now, in order
-local laid = bs.laid or { pool = {}, want = {}, slots = {}, SPAN = 1.4, use = 0, RANK = { fill = 1, heat = 2, edge = 3, open = 4 } }
+local laid = bs.laid or { pool = {}, want = {}, slots = {}, SPAN = 1.4, use = 0, RANK = { fill = 1, fused = 1, heat = 2, edge = 3, open = 4 } }
+laid.RANK.fused = 1
+laid.FUSED_SEEN = laid.FUSED_SEEN or { dim = false }
+laid.FUSED_DIM = laid.FUSED_DIM or { dim = true }
+function laid.blendFused(q, maxQ, dim)
+	local t = maxQ > 1 and (q - 1) / (maxQ - 1) or 1
+	local a, b, u
+	if t <= 0.5 then
+		a, b, u = LOOK.fusedLow, LOOK.fusedMid, t * 2
+	else
+		a, b, u = LOOK.fusedMid, LOOK.fusedHigh, (t - 0.5) * 2
+	end
+	local r = a[1] + (b[1] - a[1]) * u
+	local g = a[2] + (b[2] - a[2]) * u
+	local bl = a[3] + (b[3] - a[3]) * u
+	local al = a[4] + (b[4] - a[4]) * u
+	if dim then
+		local lum = 0.299 * r + 0.587 * g + 0.114 * bl
+		r = r * 0.4 + lum * 0.6
+		g = g * 0.4 + lum * 0.6
+		bl = bl * 0.4 + lum * 0.6
+		al = al * 0.5
+	end
+	return r, g, bl, al
+end
 function laid.texAt(l, i)
 	local t = l.tex[i]
 	if not t then
@@ -453,17 +478,18 @@ function UI.heatView(hk, a, d, placed)
 	local key = hk.npc .. ":" .. hk.map
 	local kept = a and a.views and a.views[k]
 	if kept ~= nil then
-		placed.heat = kept
+		if placed then placed.heat = kept end
 		UI.heatShown = { key = key, v = kept or nil }
 		return kept or nil
 	end
 	if a then
 		bs.want("map", "view:" .. key, bs.RANK.view, function()
-			placed.heat = UI.occView(a, d, pace) or false
+			local v = UI.occView(a, d, pace) or false
+			if placed then placed.heat = v end
 			bs.keep(key)
 		end, a, k)
 	end
-	if placed.heat ~= nil then return placed.heat or nil end
+	if placed and placed.heat ~= nil then return placed.heat or nil end
 	-- the same creature's last, whatever ground it was held to (each re-solve draws a new ground)
 	local last = UI.heatShown
 	return last and last.key == key and last.v or nil
@@ -523,6 +549,10 @@ UI.WHERE = {
 }
 if not UI.where then
 	UI.where = (C.Fused and C.Fused.HasAny()) and #UI.WHERE or 4
+end
+function UI.isFusedEntry(e, map)
+	local w = UI.WHERE[UI.where]
+	return (w and w.fused and e and e.npc and map and C.Fused and C.Fused.Get(e.npc, map) ~= nil) or false
 end
 function C.WhereNext()
 	UI.where = UI.where % #UI.WHERE + 1
@@ -639,6 +669,27 @@ function laid.lay(l)
 			t:SetEndPoint("TOPLEFT", l.frame, x1, -y1)
 			pace()
 		end
+	elseif l.kind == "fused" then
+		local view = l.key
+		local S, maxQ, dim = view.step or 4, view.maxQ or 15, l.look and l.look.dim
+		for j, row in pairs(view.rows) do
+			for q = 1, #row, 3 do
+				nt = nt + 1
+				local t = laid.texAt(l, nt)
+				local r, g, b, al = laid.blendFused(row[q + 2], maxQ, dim)
+				t:SetColorTexture(r, g, b, al)
+				t:ClearAllPoints()
+				t:SetPoint("TOPLEFT", l.frame, "TOPLEFT", row[q] * S, -j * S)
+				t:SetSize((row[q + 1] - row[q] + 1) * S, S)
+				if t.SetVertexOffset then
+					t:SetVertexOffset(1, 0, 0)
+					t:SetVertexOffset(2, 0, 0)
+					t:SetVertexOffset(3, 0, 0)
+					t:SetVertexOffset(4, 0, 0)
+				end
+				pace()
+			end
+		end
 	else
 		local heat = l.key
 		local S = heat.step
@@ -654,6 +705,12 @@ function laid.lay(l)
 				t:ClearAllPoints()
 				t:SetPoint("TOPLEFT", l.frame, "TOPLEFT", row[q] * S, -j * S)
 				t:SetSize((row[q + 1] - row[q] + 1) * S, S)
+				if t.SetVertexOffset then
+					t:SetVertexOffset(1, 0, 0)
+					t:SetVertexOffset(2, 0, 0)
+					t:SetVertexOffset(3, 0, 0)
+					t:SetVertexOffset(4, 0, 0)
+				end
 				pace()
 			end
 		end
@@ -665,7 +722,7 @@ end
 -- what is shown: each wanted layer once laid, else the last laid in its slot (the same thing's), and
 -- the counts the window test reads
 function laid.show()
-	local on, counts = {}, { fills = 0, lines = 0, heats = 0, opens = 0 }
+	local on, counts = {}, { fills = 0, lines = 0, heats = 0, opens = 0, fused = 0 }
 	for _, w in ipairs(laid.want) do
 		local l = w.layer
 		if l.done then
@@ -676,7 +733,7 @@ function laid.show()
 		end
 		if l then on[l] = true end
 	end
-	local name = { fill = "fills", edge = "lines", open = "opens", heat = "heats" }
+	local name = { fill = "fills", fused = "fused", edge = "lines", open = "opens", heat = "heats" }
 	for _, l in ipairs(laid.pool) do
 		l.frame:SetShown(on[l] == true)
 		l.on = on[l] == true
@@ -713,6 +770,7 @@ end
 local function sameLook(a, b)
 	if a == b then return true end
 	if not (a and b) then return false end
+	if a.dim ~= b.dim then return false end
 	for i = 1, 4 do
 		if a[i] ~= b[i] then return false end
 	end
@@ -723,13 +781,20 @@ function UI.layShapes()
 	-- the heat map: its occupancy, held to the ground drawn (occView), and where it moves the edge
 	-- open on ground never looked at (UI.openEdge), the heat map on or off
 	local occ = E.heatKey and f and heatOf(E.heatKey)
-	local heat = UI.heat and E.heatKey and f and UI.heatView(E.heatKey, occ, E.drawn, E.sub.placed) or nil
+	local heat = UI.heat and E.heatKey and f and UI.heatView(E.heatKey, occ, E.drawn, E.sub and E.sub.placed) or nil
 	local open = occ and E.weak and UI.openFor(E.heatKey, occ, E.weak) or nil
 	laid.shapes, laid.heat, laid.drawn = {}, heat, E.drawn
 	local want = {}
 	if f then
+		if E.fused then
+			want[#want + 1] = { kind = "fused", key = E.fused, look = E.fusedDim and laid.FUSED_DIM or laid.FUSED_SEEN, slot = 0 }
+			if E.fused.shape then
+				laid.shapes[1] = E.fused.shape
+				want[#want + 1] = { kind = "edge", key = E.fused.shape, look = E.fusedEdge or LOOK.fusedEdge, slot = 0 }
+			end
+		end
 		for i, sp in ipairs(E.shapes or {}) do
-			laid.shapes[i] = sp.shape
+			laid.shapes[#laid.shapes + 1] = sp.shape
 			want[#want + 1] = { kind = "fill", key = sp.shape, look = sp.fill, slot = i }
 			if sp.edge then want[#want + 1] = { kind = "edge", key = sp.shape, look = sp.edge, slot = i } end
 		end
@@ -808,7 +873,7 @@ end
 -- (cheap: the few jobs and layers).
 UI.WORKING = { shape = "Working out where it is", walks = "Working out where it walks", heat = "Working out the heat" }
 UI.WORKING_ORDER = { "shape", "walks", "heat" }
-local PART = { extent = "shape", fill = "shape", edge = "shape", tiers = "walks" }
+local PART = { extent = "shape", fill = "shape", fused = "shape", outline = "shape", edge = "shape", tiers = "walks" }
 function UI.mapParts()
 	local parts, onMap = {}, nav:Top().place.kind == "map"
 	local placed = E.sub and E.sub.e and E.sub.placed
@@ -817,7 +882,7 @@ function UI.mapParts()
 	for _, l in ipairs(laid.pool) do
 		if l.on then drawn[l.kind] = true end
 	end
-	local missing = { shape = not drawn.fill, walks = bs.walksUnknown(placed), heat = not drawn.heat }
+	local missing = { shape = not (drawn.fill or drawn.fused), walks = bs.walksUnknown(placed), heat = not drawn.heat }
 	local function part(kind)
 		-- the occupancy serves the heat map when it is on, else the Map's open edge; the open edge is the Map's
 		local p
@@ -896,8 +961,7 @@ local function boxOf(map, placed, e)
 	if w and w.fused and e and e.npc and C.Fused then
 		local fp = C.Fused.Get(e.npc, map)
 		if fp then
-			local sh = fp.body or fp.core
-			if sh then shaped({ shape = sh }) end
+			if fp.shape then shaped({ shape = fp.shape }) end
 			local m = C.Map(map)
 			for _, p in ipairs(C.Fused.PinsInYards(fp, m)) do take(p.x, p.y, 10) end
 		end
@@ -955,34 +1019,20 @@ end
 function UI.placeLayers(sub, layers, asker, heat)
 	local placed = sub.placed
 	layers.shapes, layers.heatKey, layers.drawn, layers.weak, layers.one, layers.oneLook = {}, nil, nil, nil, nil, nil
+	layers.fused, layers.fusedDim, layers.fusedEdge = nil, nil, nil
 	layers.thing = sub.e and keyOf(sub.e) .. ":" .. sub.map
 	if asker == "map" then bs.asking(asker, layers.thing) end
 	local w = UI.WHERE[UI.where]
 	local fp = (w and w.fused and sub.e and sub.e.npc and C.Fused) and C.Fused.Get(sub.e.npc, sub.map) or nil
 	if fp then
-		-- Settled fused pack layer (50% core hotspot + 85% soft habitat body + stationary pins).
-		-- Shipped entries with no local sightings render at half strength with other = true.
-		local unseenShipped = fp.source == "shipped" and (sub.e.unseen or not (sub.e.maps and sub.e.maps[sub.map]))
-		local mult = unseenShipped and 0.5 or 1
-		local f, ed = LOOK.area, LOOK.areaEdge
-		local hScale = heat and 1 / 3 or 1
-		if fp.body then
-			layers.shapes[#layers.shapes + 1] = { shape = fp.body, fill = { f[1], f[2], f[3], (f[4] or 1) * 0.45 * mult * hScale } }
-		end
-		if fp.core then
-			layers.shapes[#layers.shapes + 1] = { shape = fp.core,
-				fill = { f[1], f[2], f[3], (f[4] or 1) * mult * hScale },
-				edge = { ed[1], ed[2], ed[3], (ed[4] or 1) * mult } }
-		end
-		layers.drawn = fp.body or fp.core
-		layers.oneLook = true
+		-- Unified continuous density layer (Teal + Gold ramp, subtle outer habitat contour, stationary pins).
+		-- Post-cutoff live Harvest sightings merge mathematically into the same 4-yard density grid via
+		-- C.Fused.MergeLive so baked and live data render in ONE visual language (no separate live layer).
+		-- Shipped entries with zero local sightings render desaturated at half alpha with other = true.
 		local m = C.Map(sub.map)
-		for _, p in ipairs(C.Fused.PinsInYards(fp, m)) do
-			layers.marks[#layers.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true, other = unseenShipped or nil }
-		end
-		-- Live session overlay on top when Harvest has newer observations after the pack's cutoff.
-		-- Solve ONLY post-cutoff lives/sights so historical pre-cutoff blobs never paint over the fused pack.
 		local lastSeen = (not sub.e.unseen and sub.e.maps) and sub.e.maps[sub.map] or nil
+		local unseenShipped = fp.source == "shipped" and (sub.e.unseen or not lastSeen)
+		local view = fp
 		if placed and C.Fused.HasNewerLive(placed, fp.cutoff, lastSeen) then
 			local fresh = placed
 			local facts = C.Facts and C.Facts()
@@ -998,21 +1048,28 @@ function UI.placeLayers(sub, layers, asker, heat)
 			elseif fresh.drawn == nil then
 				prepare(fresh)
 			end
-			if fresh.apart then
-				layers.shapes[#layers.shapes + 1] = { shape = fresh.apart, fill = LOOK.roam, edge = LOOK.roamEdge }
-			end
-			for _, p in ipairs(B.Pins(fresh)) do
-				layers.marks[#layers.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true }
-			end
+			view = C.Fused.MergeLive(fp, fresh, m)
+			if view.merged then unseenShipped = false end
 		end
-		layers.heatKey = { npc = sub.e.npc, map = sub.map }
-		for i, layer in ipairs(layers.shapes) do
-			local shape = layer.shape
-			if not shape.fill then
-				layers.waiting = true
-				bs.want(asker, "fill:" .. tostring(layers.thing) .. ":" .. i, bs.RANK.extent,
-					function() G.Fill(shape, pace) end, shape)
-			end
+		local ed = LOOK.fusedEdge
+		if unseenShipped then
+			local lum = 0.299 * ed[1] + 0.587 * ed[2] + 0.114 * ed[3]
+			ed = { ed[1] * 0.4 + lum * 0.6, ed[2] * 0.4 + lum * 0.6, ed[3] * 0.4 + lum * 0.6, (ed[4] or 1) * 0.5 }
+		end
+		layers.fused = view
+		layers.fusedDim = unseenShipped or false
+		layers.fusedEdge = ed
+		layers.drawn = view.shape
+		layers.oneLook = true
+		-- Continuous density ramp IS the heat map: leave heatKey nil so Show heat stays hidden and legacy T.Occupancy does not run.
+		layers.heatKey = nil
+		for _, p in ipairs(C.Fused.PinsInYards(view, m)) do
+			layers.marks[#layers.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true, other = unseenShipped or nil }
+		end
+		if view.shape and not view.shape.outline then
+			layers.waiting = true
+			bs.want(asker, "outline:" .. tostring(layers.thing), bs.RANK.extent,
+				function() G.Outline(view.shape, pace) end, view.shape)
 		end
 		return
 	end
@@ -1095,11 +1152,11 @@ end
 
 local function drawMap(sub)
 	if not (sub and sub.map and C.Map(sub.map)) then return noMap() end
+	UI.mini:Show()
 	local box = not sub.whole and boxOf(sub.map, sub.placed, sub.e) or nil
 	if not frame(sub.map, box) then return noMap() end
 	E.sub = sub
 	E.atX, E.atY = select(2, player())
-	UI.mini:Show()
 	-- the set's pins (each thing's B.Pins: none for one that moves), the chosen thing's among them (its lit
 	-- ones laid over them last): the set's part the same whichever row is chosen, so a move down the list
 	-- lays only the lit pins

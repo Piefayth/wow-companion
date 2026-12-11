@@ -225,9 +225,11 @@ local function factLines(it, placed)
 			if coin > 0 then out[#out + 1] = ("Coin %s"):format(money(coin)) end
 		end
 	end
-	if UI.heat and e.npc and it.map then
+	if UI.heat and e.npc and it.map and not (UI.isFusedEntry and UI.isFusedEntry(e, it.map)) then
 		local a = heats[e.npc .. ":" .. it.map]
-		local v = a and a.views and a.views[placed and placed.drawn or false] or nil
+		local d = (placed and placed.drawn ~= nil and placed.drawn)
+			or (E.sub and E.sub.e == e and E.sub.map == it.map and E.drawn) or false
+		local v = a and a.views and a.views[d] or nil
 		if v then
 			if v.most then
 				out[#out + 1] = ("Heat: there at most %d of %d looks at one spot"):format(v.most[1], v.most[2])

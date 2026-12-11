@@ -9,12 +9,11 @@ Run with:
         [--namespace mine|shipped] [--addon-name NAME] [--step 4]
 
 Outputs a standalone optional WoW data addon (<AddonName>.toc + Data.lua) registering
-CompendiumPlaces.<namespace> with compact 4-yard RLE shapes matching Harvest_Checklist/Grid.lua:
-  - core: highest-density 50% probability mass contour
-  - body: highest-density 85% probability mass contour
+CompendiumPlaces.<namespace> (schema 2) with compact quantized 4-yard RLE density grids:
+  - meta: lives, log lives, harvest lives, kind ("calm" | "start" | "both"), stationary (0|1), peak cell mass
   - pins: tight settled home points (r90 <= step) for stationary NPCs in map thousandths
-  - meta: lives, log lives, harvest lives, kind ("calm" | "start" | "both")
-  - cutoff: server unix epoch of the last folded Harvest observation (for live overlay in Fused.lua)
+  - cells: quantized 4-bit (1..15, hex 1..f) RLE density levels inside the 85% HPD habitat mask
+  - cutoff: server unix epoch of the last folded Harvest observation (for live merge in Fused.lua)
 """
 import argparse
 import math
@@ -30,7 +29,8 @@ import harvest
 import places_fusion as pf
 import places_truth as pt
 
-SCHEMA = 1
+SCHEMA = 2
+Q_MAX = 15
 PER_FILE = 12000  # entries per Lua file (2 constants each -> 24,000 << Lua 5.1's 262,143 limit)
 
 # Fallback sensor calibration measured on Forever (fusion-report.md), used ONLY when a build
@@ -84,26 +84,46 @@ def hpd_cells(density, mass):
     return out
 
 
-def encode_rle(cells):
-    """Encode 4-yard grid cells {(i, j)} into compact Grid.lua-compatible RLE string:
-    'j:a1-b1,a2;j2:a-b' (i = east column, j = south row)."""
-    if not cells:
+def quantize_density(density, keep_cells, q_max=Q_MAX):
+    """Quantize kept density cells to 1..q_max relative to peak cell mass.
+
+    Returns (peak, {(i, j): q}) so WoW reconstructs life-mass via (q / q_max) * peak.
+    """
+    if not density or not keep_cells:
+        return 0.0, {}
+    peak = max((density[c] for c in keep_cells if density.get(c, 0.0) > 0.0), default=0.0)
+    if peak <= 0.0:
+        return 0.0, {}
+    qcells = {}
+    for c in keep_cells:
+        w = density.get(c, 0.0)
+        if w > 0.0:
+            q = int(round(w / peak * q_max))
+            qcells[c] = max(1, min(q_max, q))
+    return peak, qcells
+
+
+def encode_quantized_rle(qcells):
+    """Encode quantized 4-yard cells {(i, j): q} (q in 1..15) into compact RLE string:
+    'j:a1-b1=q,a2=q;j2:a-b=q' with hex level q in 1..f (i = east column, j = south row)."""
+    if not qcells:
         return ""
     by_row = defaultdict(list)
-    for i, j in cells:
-        by_row[int(j)].append(int(i))
+    for (i, j), q in qcells.items():
+        if q > 0:
+            by_row[int(j)].append((int(i), int(q)))
     parts = []
     for j in sorted(by_row):
-        cols = sorted(set(by_row[j]))
+        cols = sorted(by_row[j])
         runs = []
-        a = b = cols[0]
-        for c in cols[1:]:
-            if c == b + 1:
+        a, b, cur_q = cols[0][0], cols[0][0], cols[0][1]
+        for c, q in cols[1:]:
+            if c == b + 1 and q == cur_q:
                 b = c
             else:
-                runs.append(f"{a}" if a == b else f"{a}-{b}")
-                a = b = c
-        runs.append(f"{a}" if a == b else f"{a}-{b}")
+                runs.append(f"{a}={cur_q:x}" if a == b else f"{a}-{b}={cur_q:x}")
+                a, b, cur_q = c, c, q
+        runs.append(f"{a}={cur_q:x}" if a == b else f"{a}-{b}={cur_q:x}")
         parts.append(f"{j}:{','.join(runs)}")
     return ";".join(parts)
 
@@ -141,8 +161,10 @@ def encode_pins(pins):
     return ";".join(f"{x:g},{y:g}" for x, y in pins)
 
 
-def encode_entry(meta, pins_str, core_str, body_str):
-    return f"{meta['lives']},{meta['log']},{meta['harvest']},{meta['kind']}\t{pins_str}\t{core_str}\t{body_str}"
+def encode_entry(meta, stationary, peak, pins_str, cells_str):
+    stat_flag = 1 if stationary else 0
+    peak_str = f"{peak:.4g}" if peak > 0 else "0"
+    return f"{meta['lives']},{meta['log']},{meta['harvest']},{meta['kind']},{stat_flag},{peak_str}\t{pins_str}\t{cells_str}"
 
 
 def _clip_density(density, frame, step):
@@ -172,9 +194,9 @@ def write_pack(out_dir, entries, cutoff, step, built, namespace="mine", addon_na
             data_files.append(f"Data_{idx}.lua")
     title = "Compendium: Fused places (Local)" if namespace == "mine" else "Compendium: Fused places"
     notes = (
-        "Personal settled creature habitat maps built locally from Harvest and combat logs, for the Compendium."
+        "Personal settled creature density maps built locally from Harvest and combat logs, for the Compendium."
         if namespace == "mine"
-        else "Settled creature habitat maps (50% core, 85% body, stationary pins) built from Harvest and combat-log fusion, for the Compendium."
+        else "Settled creature density maps (quantized 4-yard cells, stationary pins) built from Harvest and combat-log fusion, for the Compendium."
     )
     toc_lines = [
         "## Interface: 16001",
@@ -553,8 +575,12 @@ def build_entries(lives, rungs, kills, walk_path, soft_by_life, tracks, deaths, 
         density = _clip_density(density, frame, step)
         if not density:
             continue
-        core_set = hpd_cells(density, 0.50)
-        body_set = hpd_cells(density, 0.85) | core_set
+        keep_set = hpd_cells(density, 0.85)
+        peak, qcells = quantize_density(density, keep_set, Q_MAX)
+        if not qcells:
+            continue
+        cells_str = encode_quantized_rle(qcells)
+        n_runs = sum(part.count(",") + 1 for part in cells_str.split(";")) if cells_str else 0
 
         # Tight settled home points (r90 <= step) for stationary NPCs
         pin_pts = []
@@ -581,9 +607,8 @@ def build_entries(lives, rungs, kills, walk_path, soft_by_life, tracks, deaths, 
         meta = dict(lives=len(h_set) + len(unpaired_l), log=len(l_set), harvest=len(h_set), kind=kind)
 
         key = f"{npc}:{ui}"
-        entries[key] = encode_entry(meta, encode_pins(pins_th), encode_rle(core_set), encode_rle(body_set))
-        pair_details[pair] = dict(meta=meta, still=still, core_cells=len(core_set), body_cells=len(body_set),
-                                  pins=pins_th)
+        entries[key] = encode_entry(meta, still, peak, encode_pins(pins_th), cells_str)
+        pair_details[pair] = dict(meta=meta, still=still, peak=peak, cells=len(qcells), runs=n_runs, pins=pins_th)
 
     stats = dict(
         entries=len(entries),

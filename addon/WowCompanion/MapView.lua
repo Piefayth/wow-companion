@@ -29,6 +29,10 @@ local DEFAULT_LOOK = {
 	roam = { 0.84, 0.94, 1, 0.28 },
 	roamEdge = { 0.75, 0.9, 1, 1 },
 	weak = { 0.84, 0.94, 1, 0.16 },
+	fusedLow = { 0.08, 0.56, 0.54, 0.24 },
+	fusedMid = { 0.16, 0.78, 0.68, 0.46 },
+	fusedHigh = { 0.98, 0.80, 0.24, 0.76 },
+	fusedEdge = { 0.14, 0.72, 0.66, 0.78 },
 	edge = 1.5,
 	dimSize = 13,
 	arrow = 22,
@@ -38,6 +42,32 @@ local function sameColor(a, b)
 	if a == b then return true end
 	if not (a and b) then return false end
 	return a[1] == b[1] and a[2] == b[2] and a[3] == b[3] and (a[4] or 1) == (b[4] or 1)
+end
+
+local function blendFused(look, q, maxQ, dim)
+	local t = maxQ > 1 and (q - 1) / (maxQ - 1) or 1
+	local a, b, u
+	if t <= 0.5 then
+		a = look.fusedLow or DEFAULT_LOOK.fusedLow
+		b = look.fusedMid or DEFAULT_LOOK.fusedMid
+		u = t * 2
+	else
+		a = look.fusedMid or DEFAULT_LOOK.fusedMid
+		b = look.fusedHigh or DEFAULT_LOOK.fusedHigh
+		u = (t - 0.5) * 2
+	end
+	local r = a[1] + (b[1] - a[1]) * u
+	local g = a[2] + (b[2] - a[2]) * u
+	local bl = a[3] + (b[3] - a[3]) * u
+	local al = a[4] + (b[4] - a[4]) * u
+	if dim then
+		local lum = 0.299 * r + 0.587 * g + 0.114 * bl
+		r = r * 0.4 + lum * 0.6
+		g = g * 0.4 + lum * 0.6
+		bl = bl * 0.4 + lum * 0.6
+		al = al * 0.5
+	end
+	return r, g, bl, al
 end
 
 local function mapArtCap()
@@ -113,7 +143,7 @@ function MV:Draw(spec, width, maxHeight)
 	local shapeEntries = {}
 	local mapSize
 	for _, a in ipairs(spec.areas or {}) do
-		if a.fill or a.outline then
+		if a.fill or a.outline or a.fused then
 			local mw, mh = a.mw, a.mh
 			if not (mw and mh) then
 				if mapSize == nil then mapSize = (cap and cap.size and cap.size(map)) or false end
@@ -127,11 +157,15 @@ function MV:Draw(spec, width, maxHeight)
 				local ec
 				if not a.noEdge then
 					ec = a.edgeColor
+						or (a.fused and (look.fusedEdge or DEFAULT_LOOK.fusedEdge))
 						or (a.tone == "roam" and (look.roamEdge or DEFAULT_LOOK.roamEdge))
 						or (a.tone ~= "weak" and (look.areaEdge or DEFAULT_LOOK.areaEdge))
 						or nil
 				end
-				shapeEntries[#shapeEntries + 1] = { fill = a.fill, outline = a.outline, mw = mw, mh = mh, fc = fc, ec = ec }
+				shapeEntries[#shapeEntries + 1] = {
+					fill = a.fill, outline = a.outline, fused = a.fused, fusedDim = a.fusedDim or false,
+					mw = mw, mh = mh, fc = fc, ec = ec,
+				}
 			end
 		else
 			local x0, y0, x1, y1
@@ -194,7 +228,8 @@ function MV:Draw(spec, width, maxHeight)
 	if sameShapes then
 		for i, cur in ipairs(shapeEntries) do
 			local old = prev.entries[i]
-			if old.fill ~= cur.fill or old.outline ~= cur.outline or old.mw ~= cur.mw or old.mh ~= cur.mh
+			if old.fill ~= cur.fill or old.outline ~= cur.outline or old.fused ~= cur.fused
+				or old.fusedDim ~= cur.fusedDim or old.mw ~= cur.mw or old.mh ~= cur.mh
 				or not sameColor(old.fc, cur.fc) or not sameColor(old.ec, cur.ec) then
 				sameShapes = false
 				break
@@ -208,6 +243,37 @@ function MV:Draw(spec, width, maxHeight)
 		for _, se in ipairs(shapeEntries) do
 			local sx, sy = sxBase / se.mw, syBase / se.mh
 			local fc, ec = se.fc, se.ec
+			if se.fused and se.fused.rows then
+				local step, maxQ, dim = se.fused.step or 4, se.fused.maxQ or 15, se.fusedDim
+				for j, row in pairs(se.fused.rows) do
+					local py0 = -(oy + j * step * sy)
+					local th = step * sy
+					for q = 1, #row, 3 do
+						local px0 = ox + row[q] * step * sx
+						local tw = (row[q + 1] - row[q] + 1) * step * sx
+						if tw > 0 and th > 0 then
+							fillN = fillN + 1
+							local t = shapeFills[fillN]
+							if not t then
+								t = ov:CreateTexture(nil, "ARTWORK", nil, 0)
+								shapeFills[fillN] = t
+							end
+							local r, g, b, al = blendFused(look, row[q + 2], maxQ, dim)
+							t:SetColorTexture(r, g, b, al)
+							t:ClearAllPoints()
+							t:SetPoint("TOPLEFT", ov, "TOPLEFT", px0, py0)
+							t:SetSize(tw, th)
+							if t.SetVertexOffset then
+								t:SetVertexOffset(1, 0, 0)
+								t:SetVertexOffset(2, 0, 0)
+								t:SetVertexOffset(3, 0, 0)
+								t:SetVertexOffset(4, 0, 0)
+							end
+							t:Show()
+						end
+					end
+				end
+			end
 			for _, z in ipairs(se.fill or {}) do
 				local pa0, pa1 = ox + z[3] * sx, ox + z[4] * sx
 				local pb0, pb1 = ox + z[5] * sx, ox + z[6] * sx

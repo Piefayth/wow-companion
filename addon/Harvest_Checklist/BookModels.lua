@@ -1022,9 +1022,11 @@ function M.thingFactRows(it, placed)
 	if it.map and it.map == pmap and not it.pending and placed and bs.walksUnknown(placed) then
 		add("Roam", "working out", "detail")
 	end
-	if UI.heat and e.npc and it.map then
+	if UI.heat and e.npc and it.map and not (UI.isFusedEntry and UI.isFusedEntry(e, it.map)) then
 		local a = bs.heats[e.npc .. ":" .. it.map]
-		local v = a and a.views and a.views[placed and placed.drawn or false] or nil
+		local d = (placed and placed.drawn ~= nil and placed.drawn)
+			or (bs.E and bs.E.sub and bs.E.sub.e == e and bs.E.sub.map == it.map and bs.E.drawn) or false
+		local v = a and a.views and a.views[d] or nil
 		if v then
 			if v.most then add("Heat", ("%d of %d looks"):format(v.most[1], v.most[2]), "detail") end
 			if v.empty > 0 then add("Empty", ("%s (%d+ looks)"):format(plural(v.empty, "spot", "spots"), UI.OCC_EMPTY), "detail") end

@@ -44,6 +44,12 @@ A.LOOK = {
 	heatHigh = { 0.86, 0.08, 0.04, 0.85 },
 	heatEmpty = { 0.55, 0.58, 0.62, 0.1 },
 	heatFloor = 0.45,
+	-- Unified continuous density ramp (Teal + Gold, approved Round 5): deep teal outer habitat ->
+	-- vibrant mid teal -> warm bright gold peak density, with a subtle teal outer habitat contour.
+	fusedLow = { 0.08, 0.56, 0.54, 0.24 },
+	fusedMid = { 0.16, 0.78, 0.68, 0.46 },
+	fusedHigh = { 0.98, 0.80, 0.24, 0.76 },
+	fusedEdge = { 0.14, 0.72, 0.66, 0.78 },
 	dimAlpha = 0.9,                         -- a pin not chosen
 	dimSize = 13,                           -- its side (the chosen: the page's PIN)
 	arrow = 22,                             -- the player's arrow's side

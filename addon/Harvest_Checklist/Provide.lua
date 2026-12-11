@@ -548,8 +548,18 @@ local function thingMap(kind, id, requested)
 			result.marks[i] = { x = pin.x / m.w * 100, y = pin.y / m.h * 100, atlas = pin.atlas,
 				lit = pin.lit, other = pin.other, key = "spot:" .. i, label = result.name }
 		end
-		for i, layer in ipairs(layers.shapes) do
-			result.areas[i] = { mw = m.w, mh = m.h, fill = layer.shape.fill, outline = layer.shape.outline,
+		if layers.fused then
+			result.areas[#result.areas + 1] = {
+				mw = m.w, mh = m.h,
+				fused = layers.fused,
+				fusedDim = layers.fusedDim,
+				outline = layers.fused.shape and layers.fused.shape.outline,
+				edgeColor = layers.fusedEdge,
+				noEdge = not layers.fusedEdge,
+			}
+		end
+		for _, layer in ipairs(layers.shapes) do
+			result.areas[#result.areas + 1] = { mw = m.w, mh = m.h, fill = layer.shape.fill, outline = layer.shape.outline,
 				fillColor = layer.fill, edgeColor = layer.edge, noEdge = not layer.edge }
 		end
 		local spot = B.Middle(placed)
