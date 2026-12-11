@@ -38,11 +38,12 @@
 -- (wow-companion dev-load: Link.lua's dev_load). So what a file builds at load that must outlive
 -- that run (a registry, a frame listening for events, a hook, state a load event or another file's
 -- call fills) is kept, never made anew: in the file's published table, or in WC.Kept(name), the
--- same table at every run of the file, as `K.bus = K.bus or CreateFrame("Frame")`; a frame kept
--- gets its scripts again from the new code, a hook kept calls the newest function. A file that
+-- same table at every run of the file, or via WC.KeptEvents / WC.KeptUpdate / WC.KeptFrame (keyed
+-- replaceable event and OnUpdate frames); a frame kept gets its scripts again from the new code,
+-- a hook kept (WC.KeptHook / WC.KeptSecureHook) calls the newest function. A file that
 -- only defines functions and values needs none of it. `python -I tools/guard.py tools/load_all.py --again` runs
 -- every file a second time and fails on one that leaves the session otherwise than it was.
--- (WC.Kept is Startup.lua's, the first file of ours to load.)
+-- (WC.Kept and its frame/event/hook helpers are Startup.lua's, the first file of ours to load.)
 ---------------------------------------------------------------------------
 WC = WC or {}
 -- gate >>> (tools/luagame.py loads this block for the tests)

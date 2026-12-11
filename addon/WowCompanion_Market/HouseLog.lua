@@ -134,15 +134,13 @@ local function close(ended)
 	while #log > VISITS do table.remove(log, 1) end
 end
 
-local f = CreateFrame("Frame")
 local events = { AUCTION_HOUSE_SHOW = true, AUCTION_HOUSE_CLOSED = true, PLAYER_LOGOUT = true }
 for e in pairs(THROTTLE) do events[e] = true end
 for _, e in ipairs(OTHER) do events[e] = true end
 for _, answers in pairs(SENDS) do
 	for _, e in ipairs(answers) do events[e] = true end
 end
-for e in pairs(events) do f:RegisterEvent(e) end
-f:SetScript("OnEvent", function(_, event, a, b)
+WC.KeptEvents("Market/HouseLog", events, function(_, event, a, b)
 	if event == "AUCTION_HOUSE_SHOW" then
 		if visit then close("closed") end
 		visit = { at = time(), house = WC.House.Here(), who = (UnitName("player")), opened = GetTime(),

@@ -819,7 +819,6 @@ local function dropMacroTerms()
 		end
 	end
 end
-local watch = CreateFrame("Frame")
 -- the kinds' events, the two after which places are looked up again, and the house's visits (E.Visit)
 local events = { PLAYER_LOGIN = true, ZONE_CHANGED_NEW_AREA = true, AUCTION_HOUSE_SHOW = true, AUCTION_HOUSE_CLOSED = true }
 for _, k in pairs(KIND) do
@@ -827,8 +826,7 @@ for _, k in pairs(KIND) do
 		if ev ~= "TICK" then events[ev] = true end
 	end
 end
-for ev in pairs(events) do pcall(watch.RegisterEvent, watch, ev) end
-watch:SetScript("OnEvent", function(_, event)
+WC.KeptEvents("Errands/Watch", events, function(_, event)
 	if not WowCompanionErrandsDB then return end
 	if event == "AUCTION_HOUSE_SHOW" or event == "AUCTION_HOUSE_CLOSED" then return E.Visit() end
 	local ok = pcall(function()
@@ -847,7 +845,7 @@ end)
 -- the first full measure soon after login, then every 10 s (3 s while a time is
 -- owed); a place to reach is looked at every two seconds, only while one is open
 local since, measureAt, fullAt = 0, 2, 9
-watch:SetScript("OnUpdate", function(_, dt)
+WC.KeptUpdate("Errands/Watch", function(_, dt)
 	measureAt, fullAt = measureAt + dt, fullAt + dt
 	if measureAt >= 3 and WowCompanionErrandsDB then
 		local owed = false

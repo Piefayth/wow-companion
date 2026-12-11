@@ -394,11 +394,7 @@ local function read(scan, from, total)
 	end
 end
 
-local f = CreateFrame("Frame")
-f:RegisterEvent("AUCTION_HOUSE_SHOW")
-f:RegisterEvent("AUCTION_HOUSE_CLOSED")
-f:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
-f:SetScript("OnEvent", function(_, event)
+WC.KeptEvents("Market/Market", { "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "REPLICATE_ITEM_LIST_UPDATE" }, function(_, event)
 	if event == "AUCTION_HOUSE_SHOW" then
 		house = WC.House.Here()
 		local map = C_Map.GetBestMapForUnit("player")

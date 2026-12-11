@@ -69,11 +69,14 @@ local REACH = SIDE * 84 / 256 -- units: how far under its middle the arrowhead's
                   -- the sheets: 44 clear pixels at least under it in a frame of 256); the words sit just under that
                   -- (under the frame they were 16 units lower: "a big gap", the player, 2026-12-06)
 
-local frame = CreateFrame("Frame", nil, UIParent)
-frame:SetSize(SIDE, SIDE)
-frame:SetPoint("TOP", UIParent, "TOP", 0, -150)
-frame:SetFrameStrata("MEDIUM")
-frame:Hide()
+local K = WC.Kept("Nav/Arrow")
+local frame = WC.KeptFrame("Nav/Arrow", UIParent)
+if not K.built then
+	frame:SetSize(SIDE, SIDE)
+	frame:SetPoint("TOP", UIParent, "TOP", 0, -150)
+	frame:SetFrameStrata("MEDIUM")
+	frame:Hide()
+end
 -- the needle: the body and over it the highlight, each the sheet's frame nearest the heading, turned
 -- the rest of the way (at most half a frame's step: 2.8 degrees on the ground, 3.6 on the screen) by its texture coordinates about
 -- the frame's own middle: one arrow, exact at every heading. (Two frames crossfaded were two arrows
@@ -82,14 +85,18 @@ frame:Hide()
 -- frames: measured.) The corners reach 11 pixels past the frame, inside its neighbour's empty margin (8 and 8).
 local navClock = 0 -- seconds of the arrow's own frames (GetTime is flat in some suites)
 local needle = {}
-local layers = {}
+local layers = K.layers
 -- The body's frames are 256 pixels in four sheets of sixteen, four a row (each file 1024 a side);
 -- the highlight's, 128, in one sheet of eight a row.
-for n, part in ipairs({ { "Body", "ARTWORK", "BLEND", 4, 4 }, { "Shine", "OVERLAY", "ADD", 1, 8 } }) do
-	local t = frame:CreateTexture(nil, part[2])
-	t:SetAllPoints()
-	t:SetBlendMode(part[3])
-	layers[n] = { tex = t, part = part[1], sheets = part[4], row = part[5] }
+if not layers then
+	layers = {}
+	for n, part in ipairs({ { "Body", "ARTWORK", "BLEND", 4, 4 }, { "Shine", "OVERLAY", "ADD", 1, 8 } }) do
+		local t = frame:CreateTexture(nil, part[2])
+		t:SetAllPoints()
+		t:SetBlendMode(part[3])
+		layers[n] = { tex = t, part = part[1], sheets = part[4], row = part[5] }
+	end
+	K.layers = layers
 end
 local look
 -- the layer's sheet that holds frame i, shown; -> the frame's place in it
@@ -127,7 +134,7 @@ function needle.Visible(on)
 	needle.shown = on
 	for _, l in ipairs(layers) do l.tex:SetShown(on) end
 end
-WC.Arrow = {}
+WC.Arrow = WC.Arrow or {}
 -- the look shown (the player judging Arrowhead and Broad live, through the strip); -> the look now
 function WC.Arrow.Look(name)
 	if LOOKS[name] then
@@ -137,38 +144,47 @@ function WC.Arrow.Look(name)
 	return look
 end
 WC.Arrow.Look("Arrowhead")
-local words = Style.Font(frame, Style.FONT.caption, Style.PARCHMENT)
-words:SetPoint("TOP", frame, "CENTER", 0, -REACH - 2)
-words:SetJustifyH("CENTER")
-local label = Style.Font(frame, Style.FONT.caption, Style.LABEL)
-label:SetPoint("TOP", words, "BOTTOM", 0, -2)
-label:SetWidth(WIDE)
-label:SetJustifyH("CENTER")
--- over the world, not a panel: outlined, or they are lost on bright ground (the player, 2026-12-06)
-for _, fs in ipairs({ words, label }) do
-	local face, size = fs:GetFont()
-	fs:SetFont(face, size, "OUTLINE")
+local words, label = K.words, K.label
+if not words then
+	words = Style.Font(frame, Style.FONT.caption, Style.PARCHMENT)
+	words:SetPoint("TOP", frame, "CENTER", 0, -REACH - 2)
+	words:SetJustifyH("CENTER")
+	label = Style.Font(frame, Style.FONT.caption, Style.LABEL)
+	label:SetPoint("TOP", words, "BOTTOM", 0, -2)
+	label:SetWidth(WIDE)
+	label:SetJustifyH("CENTER")
+	-- over the world, not a panel: outlined, or they are lost on bright ground (the player, 2026-12-06)
+	for _, fs in ipairs({ words, label }) do
+		local face, size = fs:GetFont()
+		fs:SetFont(face, size, "OUTLINE")
+	end
+	K.words, K.label = words, label
 end
 
 local RING = 150 -- units: the Crown's square, its middle the needle's (its bars from 40 to 70 out)
 local WARMTH = { { 0, 0.42, 0.52, 0.62 }, { 0.35, 0.50, 0.50, 0.48 }, { 0.7, 0.84, 0.58, 0.30 }, { 1, 0.98, 0.82, 0.50 } }
 local HOLLOW = Style.BRONZE
-local crown = CreateFrame("Frame", nil, frame)
-crown:SetSize(RING, RING)
-crown:SetPoint("CENTER", frame, "CENTER")
-crown:Hide()
-local bars, notches = {}, {}
-for k = 1, 12 do
-	bars[k] = crown:CreateTexture(nil, "BACKGROUND")
-	bars[k]:SetAllPoints()
-	notches[k] = crown:CreateTexture(nil, "BORDER")
-	notches[k]:SetAllPoints()
-	notches[k]:SetTexture(ART .. "CrownNotch-1")
+local crown, bars, notches, done = K.crown, K.bars, K.notches, K.done
+if not crown then
+	crown = CreateFrame("Frame", nil, frame)
+	crown:SetSize(RING, RING)
+	crown:SetPoint("CENTER", frame, "CENTER")
+	crown:Hide()
+	bars, notches = {}, {}
+	for k = 1, 12 do
+		bars[k] = crown:CreateTexture(nil, "BACKGROUND")
+		bars[k]:SetAllPoints()
+		notches[k] = crown:CreateTexture(nil, "BORDER")
+		notches[k]:SetAllPoints()
+		notches[k]:SetTexture(ART .. "CrownNotch-1")
+	end
+	done = crown:CreateTexture(nil, "BORDER")
+	done:SetSize(68, 68)
+	done:SetPoint("CENTER")
+	done:SetTexture(ART .. "CrownDone-1")
+	K.crown, K.bars, K.notches, K.done = crown, bars, notches, done
 end
-local done = crown:CreateTexture(nil, "BORDER")
-done:SetSize(68, 68)
-done:SetPoint("CENTER")
-done:SetTexture(ART .. "CrownDone-1")
+K.built = true
 -- The compass socket stays put through an uncertain floor or a pending look.
 -- Only its hand has a direction. Never coast on a bearing after losing the fix.
 local socket = frame:CreateTexture(nil, "BACKGROUND")
@@ -1126,7 +1142,7 @@ local function timed(result)
 	if result == "first direction" and WC.StartupMark then WC.StartupMark("Route direction displayed", seconds) end
 	WC.Say(("Route: %s - %s in %.1f s"):format(label:GetText(), result, seconds))
 end
-frame:SetScript("OnUpdate", function(_,elapsed)
+WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 	navClock = navClock + (elapsed or 0.016)
 	-- seen 2026-12-08: this ran with no aim on arriving at a guided NPC (WC.Aim.Release from another frame's
 	-- update lets the aim go and hides this frame); a frame without an aim stops here
@@ -1344,12 +1360,8 @@ end
 -- the nodes the open flight map lists, all the character knows on its continent (Blizzard's own map's
 -- read: C_TaxiMap.GetAllTaxiNodes of the continent), and loading screens (which carry the player without
 -- running OnUpdate frames between start and end)
-frame:RegisterEvent("TAXIMAP_OPENED")
-frame:RegisterEvent("LOADING_SCREEN_ENABLED")
-frame:RegisterEvent("LOADING_SCREEN_DISABLED")
-frame:RegisterEvent("PLAYER_LEAVING_WORLD")
-frame:RegisterEvent("PLAYER_ENTERING_WORLD")
-frame:SetScript("OnEvent", function(_, event)
+WC.KeptEvents("Nav/Arrow", { "TAXIMAP_OPENED", "LOADING_SCREEN_ENABLED", "LOADING_SCREEN_DISABLED",
+	"PLAYER_LEAVING_WORLD", "PLAYER_ENTERING_WORLD" }, function(_, event)
 	if event == "LOADING_SCREEN_ENABLED" or event == "PLAYER_LEAVING_WORLD" then
 		loading, entered = true, false
 		if aim then

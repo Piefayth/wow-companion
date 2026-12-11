@@ -31,6 +31,37 @@ function WC.KeptSecureHook(K, key, t, name, fn)
 	end
 	K.hooks[key] = fn
 end
+-- A keyed listener/updater frame kept across a file's second run: WC.KeptFrame(name[, parent])
+-- returns the same frame each run; WC.KeptEvents(name, events, onEvent) unregisters stale events,
+-- registers current ones (a string, list, or { [event] = true } set) and replaces OnEvent;
+-- WC.KeptUpdate(name, onUpdate) replaces OnUpdate on the keyed frame.
+function WC.KeptFrame(name, parent)
+	local frames = WC.Kept("Frames")
+	local frame = frames[name]
+	if not frame then
+		frame = CreateFrame("Frame", nil, parent)
+		frames[name] = frame
+	end
+	return frame
+end
+function WC.KeptEvents(name, events, onEvent)
+	local frame = WC.KeptFrame(name)
+	if frame.UnregisterAllEvents then frame:UnregisterAllEvents() end
+	if type(events) == "string" then
+		pcall(frame.RegisterEvent, frame, events)
+	elseif type(events) == "table" then
+		for k, v in pairs(events) do
+			if v then pcall(frame.RegisterEvent, frame, type(k) == "number" and v or k) end
+		end
+	end
+	frame:SetScript("OnEvent", onEvent)
+	return frame
+end
+function WC.KeptUpdate(name, onUpdate)
+	local frame = WC.KeptFrame(name)
+	frame:SetScript("OnUpdate", onUpdate)
+	return frame
+end
 -- <<< kept
 local clock = GetTimePreciseSec
 -- this UI run's milestones and watches, kept across this file's second run (WC.Kept)
