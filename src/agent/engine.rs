@@ -105,11 +105,11 @@ struct Answer {
 fn read_stream(
     mut reader: Box<dyn Reader>,
     follow: impl FnOnce(&mut dyn FnMut(&str)) -> io::Result<Followed>,
-    complaints: impl FnOnce() -> String,
+    end: impl FnOnce(Box<dyn Reader>, Ending) -> io::Result<Ended>,
     mut progress: impl FnMut(Progress),
 ) -> io::Result<Option<Answer>> {
     let Followed::Ended(ending) = follow(&mut |line| reader.line(line, &mut progress))? else { return Ok(None) };
-    let (spoken, thread, context) = match reader.end(ending, &complaints())? {
+    let (spoken, thread, context) = match end(reader, ending)? {
         Ended::Answered { answer, thread, context } => (super::spoken(&answer)?, thread, context),
         Ended::OutOfSteps { thread, context } => (
             Spoken { say: String::new(), inbox: None, look: false, fresh: false, modules: Vec::new(), out_of_steps: true },
@@ -354,13 +354,20 @@ impl Session {
         let workspace = workspace(name, &run.slot, run.job, run.round, run.thinking)?;
         let folder = workspace.as_deref().unwrap_or(&runs);
         let resumed = fs::read_to_string(runs.join(format!("round-{}.thread", run.round))).ok();
-        let answer = read_stream(engine.reader(resumed.as_deref(), folder),
-            |line| crate::runs::follow(run, leave, line), || crate::runs::complaints(run), progress);
-        let Some(answer) = answer? else { return Ok(None) };
+        let answer = read_stream(
+            engine.reader(resumed.as_deref(), folder),
+            |line| crate::runs::follow(run, leave, line),
+            |reader, ending| {
+                let result = reader.end(ending, &crate::runs::complaints(run));
+                if let Some(dir) = workspace.as_ref().filter(|_| run.thinking) {
+                    let _ = fs::remove_dir_all(dir);
+                }
+                result
+            },
+            progress,
+        )?;
+        let Some(answer) = answer else { return Ok(None) };
         if run.thinking {
-            if let Some(dir) = workspace.as_ref() {
-                let _ = fs::remove_dir_all(dir);
-            }
             if let Ok(stream) = crate::runs::transcript(run) {
                 super::append_thinking_log(&run.slot, run.job, namespace(name), &engine.thinking_log(stream));
             }

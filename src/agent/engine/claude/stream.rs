@@ -262,7 +262,7 @@ mod tests {
                 }
                 Ok(if left { crate::runs::Followed::Left } else { crate::runs::Followed::Ended(crate::runs::Ending { exit: Some(0xC000_012D), refused: 0 }) })
             },
-            || "its stderr".to_string(),
+            |reader, ending| reader.end(ending, "its stderr"),
             |progress| {
                 if let Progress::Doing(text) = progress {
                     said.push(text.to_string());

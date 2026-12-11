@@ -89,10 +89,7 @@ fn command_of(claude: &Path, dir: &Path, exe: &Path) -> io::Result<Command> {
         // no MCP servers, the claude.ai connectors (Drive, Gmail, Docs) above all:
         // they connected into agents' later turns as tools (an eval, 2026-11-29)
         .arg("--strict-mcp-config")
-        // the reasoning's own words as it goes, not only its size: the API's summaries
-        // of it, streamed as they are written (a think reasoned for hundreds of
-        // seconds with nothing but a count to show, the player 2026-12-03); `read`
-        // puts the latest sentence on the progress line
+        // The stream reader shows the latest sentence from the reasoning summary.
         .args(["--thinking-display", "summarized", "--include-partial-messages"]);
     Ok(claude)
 }

@@ -356,7 +356,6 @@ impl Session {
         self.offered = fresh.map(|context| (seen.to_owned(), context));
         Ok(message)
     }
-
 }
 
 #[cfg(test)]
@@ -388,5 +387,4 @@ mod tests {
              Sections by line: character 2-3, bags 4-6, lua errors 7-8"
         );
     }
-
 }
