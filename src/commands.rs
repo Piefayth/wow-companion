@@ -101,7 +101,8 @@ const COMMANDS: &[Command] = &[
     command("strip", "[--watch <s> <file> <id> | --chat | --look <item ID> ... | --send <lua>]", "the data strip: what it shows now, or an agent's reader", |a| {
         Some(strip::command(a))
     }),
-    command("dev-load", "<worktree> [--restore | --preview <id> <previous> <lease-seconds>]", "run changed addon files, restore installed files, or lend changes to a preview", |a| match a {
+    command("dev-load", "<worktree> [--restore | --preview <id> <previous> <lease-seconds>] | --renew/--release <id>", "run changed addon files, restore installed files, or lend changes to a preview", |a| match a {
+        [op, id] if op == "--renew" || op == "--release" => Some(crate::dev_load::lease(id, op == "--release")),
         [worktree] => Some(crate::dev_load::command(Path::new(worktree), crate::dev_load::Mode::Load)),
         [worktree, flag] if flag == "--restore" => Some(crate::dev_load::command(Path::new(worktree), crate::dev_load::Mode::Restore)),
         [worktree, flag, id, previous, seconds] if flag == "--preview" => Some(crate::dev_load::command(Path::new(worktree),

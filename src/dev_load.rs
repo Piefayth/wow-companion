@@ -54,6 +54,16 @@ pub(crate) enum Mode<'a> {
     Preview { id: &'a str, previous: &'a str, seconds: u32 },
 }
 
+/// Operate on an existing lease even when combat holds sandboxed Lua asks.
+pub(crate) fn lease(id: &str, release: bool) -> io::Result<()> {
+    if !release {
+        permission(&Settings::load())?;
+    }
+    let answer = strip::ask(Ask::Lease { owner: id.into(), release }, SECONDS)?;
+    println!("{}", String::from_utf8_lossy(&answer));
+    Ok(())
+}
+
 pub(crate) fn command(worktree: &Path, mode: Mode<'_>) -> io::Result<()> {
     let settings = Settings::load();
     permission(&settings)?;

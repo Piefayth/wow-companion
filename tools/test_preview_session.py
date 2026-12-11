@@ -61,6 +61,16 @@ class Game:
                                        changes=files, key="k", due=2000), recursive=True)
         return self.g.receive(msg)
 
+    def command(self, command, *args):
+        assert command == "dev-load"
+        if args[0] in ("--renew", "--release"):
+            op, owner = args
+            msg = self.lua.table_from(dict(owner=owner, release=op == "--release", key="k", due=2000))
+            return 0, self.g.receive(msg)
+        tree, flag, owner, previous, seconds = args
+        assert tree == preview.ROOT and flag == "--preview"
+        return 0, self.load(owner, previous, int(seconds))
+
     def send(self, lua):
         self.g.SENT = self.lua.table()
         self.lua.execute(lua)
@@ -101,8 +111,7 @@ def lifecycle():
     assert g.undos == 1 and not g.win.shown
     game.open("second")
     assert game.load("late", "first") == "OWNER second"
-    with patch.object(preview, "send", lambda lua, _: game.send(lua)):
-        assert preview.finish("first") == "no matching preview"
+    assert game.command("dev-load", "--release", "first")[1] == "no matching preview"
     # The player closes and reopens the very same frame.
     g.WC.Tap.Fire()
     g.WC.Tap.Fire()
@@ -113,6 +122,10 @@ def lifecycle():
     assert game.load("third", "second").startswith("PREVIEW")
     game.open("third")
     g.HELD = "combat"
+    for _ in range(4):
+        g.advance(75)
+        assert game.command("dev-load", "--renew", "third")[1] == "RENEWED"
+    assert g.win.shown and not g.deferred
     g.advance(240)
     assert not g.WCPreview.renew() and g.deferred
     g.HELD = None
@@ -120,6 +133,14 @@ def lifecycle():
     assert not g.win.shown and game.lua.eval("WC.Style.Name()") == "old 1"
     assert "preview files failed" in game.load("failed", "third", text=NEW_STYLE + '\nerror("partial")')
     assert game.lua.eval("WC.Style.Name()") == "old 1"
+    assert game.load("released", "failed").startswith("PREVIEW")
+    game.open("released")
+    g.HELD = "combat"
+    assert game.command("dev-load", "--release", "released")[1] == "restore pending until the game is free"
+    assert game.command("dev-load", "--renew", "released")[1] == "preview inactive"
+    g.HELD = None
+    g.deferred()
+    assert not g.win.shown and game.lua.eval("WC.Style.Name()") == "old 1"
 
 
 def settling_and_crop(folder):
@@ -141,11 +162,10 @@ def settling_and_crop(folder):
                 assert game.g.WCPreview.renew()
         yield lambda body: game.send(preview.action(owner, body)), wait
 
-    def load(_, tree, flag, owner, previous, lease):
-        assert tree == preview.ROOT and flag == "--preview"
-        if previous == "none":
-            assert game.load("late-arrival", previous).startswith("PREVIEW")
-        return 0, game.load(owner, previous, int(lease))
+    def load(*args):
+        if args[1] == preview.ROOT and args[4] == "none":
+            assert game.load("late-arrival", "none").startswith("PREVIEW")
+        return game.command(*args)
 
     out = folder / "shot.png"
     with patch.object(preview, "LOCK", str(folder / "lock")), patch.object(preview, "run", load), \
@@ -199,11 +219,11 @@ def process(folder, stop):
                     continue
                 kind, *args = json.loads(line)
                 if kind == "load":
-                    command, _, flag, owner, previous, lease = args
-                    assert (command, flag) == ("dev-load", "--preview")
-                    reply = [0, game.load(owner, previous, int(lease))]
+                    reply = game.command(*args)
                     if stop == "loaded":
                         break
+                    if reply[1] == "RENEWED" and holding and stop == "renew":
+                        (folder / "release").touch()
                 elif kind == "capture":
                     assert args[0] == [1, 748, 10, 763, 1024, 768] and game.g.win.shown
                     if stop == "launcher":
@@ -214,11 +234,9 @@ def process(folder, stop):
                 else:
                     assert kind == "ask" and args[1] == preview.ASK_S
                     reply = game.send(args[0])
-                    if reply == "RENEWED" and holding and stop == "renew":
-                        (folder / "release").touch()
                 holder.stdin.write(json.dumps(reply) + "\n")
                 holder.stdin.flush()
-                if isinstance(reply, str) and reply == "RESTORED":
+                if kind == "load" and reply[1] == "RESTORED":
                     assert holder.wait(timeout=5) == 0 and stop in ("release", "renew")
                     break
         finally:

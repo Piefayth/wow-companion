@@ -380,6 +380,12 @@ local function devLoad(inbox)
 		WowCompanion_Strip.Send(("WCREQ %s\n%s"):format(tostring(inbox.key), text):sub(1, 6000), 8)
 		return text
 	end
+	if inbox.owner then
+		local P = WCPreview
+		if not P or P.id ~= inbox.owner then return answer("no matching preview") end
+		if inbox.release then return answer(P.result or P.restore()) end
+		return answer(P.renew and P.renew() and "RENEWED" or "preview inactive")
+	end
 	local why = WC.Held()
 	if why then return answer("BUSY " .. why) end
 	local back, preview = {}, nil

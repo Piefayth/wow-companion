@@ -289,6 +289,7 @@ pub(crate) enum Ask {
     Look(Vec<u32>),
     DevLoad(Vec<(String, String)>),
     Preview { id: String, previous: String, seconds: u32, build: String, files: Vec<(String, String, String)> },
+    Lease { owner: String, release: bool },
 }
 
 impl Ask {
@@ -304,6 +305,7 @@ impl Ask {
             Ask::DevLoad(files) => format!("{seconds}\ndev_load\n{slot}\n{}", serde_json::json!(files)),
             Ask::Preview { id, previous, seconds: lease, build, files } =>
                 format!("{seconds}\npreview\n{slot}\n{}", serde_json::json!([id, previous, lease, build, files])),
+            Ask::Lease { owner, release } => format!("{seconds}\nlease\n{slot}\n{}", serde_json::json!([owner, release])),
         }
     }
 
@@ -326,6 +328,10 @@ impl Ask {
                 let (id, previous, seconds, build, files) = serde_json::from_str(body).map_err(|err| format!("invalid preview: {err}"))?;
                 Ask::Preview { id, previous, seconds, build, files }
             }
+            "lease" => {
+                let (owner, release) = serde_json::from_str(body).map_err(|err| format!("invalid lease request: {err}"))?;
+                Ask::Lease { owner, release }
+            }
             other => return Err(format!("an ask of no known kind: {other}")),
         };
         Ok((seconds, slot.trim().to_string(), ask))
@@ -347,6 +353,8 @@ impl Ask {
                 .ints("items", items.iter().map(|&item| i128::from(item)).collect())
                 .text("key", id),
             Ask::DevLoad(files) => crate::message::dev_load(files, id, due()),
+            Ask::Lease { owner, release } => crate::message::Msg::new("dev_load").text("owner", owner)
+                .flag("release", *release).text("key", id).int("due", due()),
             Ask::Preview { id: owner, previous, seconds, build, files } => {
                 let changes = files.iter().map(|(path, text, back)| crate::message::Msg::table()
                     .text("path", path).text("text", text).text("installed", back)).collect();
@@ -701,6 +709,12 @@ mod tests {
         assert_eq!(msg.kind(), Some("dev_load"));
         assert!(msg.has("changes") && !msg.has("files"), "an older Link must run nothing");
         assert!(msg.lua().contains(r#"preview = "next", previous = "old", lease = 120, build = "stamp", changes = { { path = "Core/Style.lua", text = "changed", installed = "installed" } }"#));
+        for release in [false, true] {
+            let lease = Ask::Lease { owner: "next".into(), release };
+            let (_, _, parsed) = Ask::parse(&lease.file(30.0, "")).unwrap();
+            assert_eq!(parsed, lease);
+            assert!(parsed.message("", "read", 30.0).lua().contains(&format!(r#"owner = "next", release = {release}"#)));
+        }
     }
 
     #[test]

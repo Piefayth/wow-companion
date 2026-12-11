@@ -115,12 +115,6 @@ def action(run_id, body, seconds=ASK_S):
             (lua_string(run_id), int(time.time()) + math.ceil(seconds), math.ceil(seconds + ASK_S))) + body
 
 
-def finish(run_id):
-    lua = ('local P = WCPreview if P and P.id == %s then '
-           'WowCompanion_Strip.Send(P.result or P.restore()) else WowCompanion_Strip.Send("no matching preview") end')
-    return send(lua % lua_string(run_id), ASK_S)
-
-
 def lock_file(handle, wait):
     """Locks belong to the open handle. The OS releases them even after a kill."""
     if os.name == "nt":
@@ -217,7 +211,7 @@ def renewing(run_id):
                 with channel:
                     if stopped.is_set():
                         return
-                    reply = send(action(run_id, 'WowCompanion_Strip.Send("RENEWED")'), ASK_S)
+                    _, reply = run("dev-load", "--renew", run_id)
                 if reply == "RENEWED":
                     continue
                 problem.append(reply)
@@ -291,10 +285,12 @@ def main(argv=None, *, after_shot=None):
                     while not args.hold.is_file():
                         wait(0.25)
         finally:
-            reply = finish(run_id)
+            _, reply = run("dev-load", "--release", run_id)
             if reply.split("\n", 1)[0] == "RESTORED":
                 for line in reply.splitlines()[1:]:
                     print("LUA ERROR " + line)
+            elif reply == "restore pending until the game is free":
+                print(reply)
             elif reply != "no matching preview":
                 if sys.exc_info()[0] is None:
                     sys.exit("restore unconfirmed: " + reply)
