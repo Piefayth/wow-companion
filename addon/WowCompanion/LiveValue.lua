@@ -346,24 +346,18 @@ function LV.Read(spec)
 		local item = mk and mk.item(iid, spec.house)
 		local icon = itemIcon(iid)
 		local firstLabel = label or "Lowest"
-		-- each market reading is its own fact row: Lowest, Listed, Read (never dot-joined)
+		local value = "No scan"
+		local rows
 		if item and item.taken then
-			local read = item.house and (item.house .. ", " .. S.Ago(item.taken)) or S.Ago(item.taken)
-			local rows = {}
-			if item.floor then
-				local val = S.Money(item.floor)
-				rows[1] = { label = firstLabel, value = val, icon = icon }
-				if item.listed ~= nil then
-					rows[#rows + 1] = { label = "Listed", value = S.Count(item.listed) }
-				end
-				rows[#rows + 1] = { label = "Read", value = read }
-				return { label = firstLabel, value = val, icon = icon, rows = rows }
+			value = item.floor and S.Money(item.floor) or "No listings"
+			rows = { { kind = "price", label = firstLabel, value = value, icon = icon } }
+			if item.floor and item.listed ~= nil then
+				rows[#rows + 1] = { kind = "listed", label = "Listed", value = S.Count(item.listed) }
 			end
-			rows[1] = { label = firstLabel, value = "No listings", icon = icon }
-			rows[2] = { label = "Read", value = read }
-			return { label = firstLabel, value = "No listings", icon = icon, rows = rows }
+			local age = S.Ago(item.taken)
+			rows[#rows + 1] = { kind = "scan_age", label = "Read", value = item.house and (item.house .. ", " .. age) or age }
 		end
-		return { label = firstLabel, value = "No scan", icon = icon }
+		return { label = firstLabel, value = value, icon = icon, rows = rows }
 	end
 
 	if kind == "scan_age" then

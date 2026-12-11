@@ -226,8 +226,29 @@ local function addressDoor(addr, label, detail, keyPrefix)
 	return row
 end
 
--- Merge a resolved WC.Pages page description into the accumulator `out`.
-local function mergePage(out, page, isPrimary)
+local function marketKey(itemID, houseArg, mk)
+	local house = (mk and mk.house and mk.house(houseArg)) or houseArg or ""
+	local id = tonumber(itemID)
+	return id and (id .. ":" .. house) or nil, house
+end
+
+local function marketOf(sec, mk)
+	if sec.kind == "chart" then return marketKey(sec.item, sec.house, mk) end
+	local p = sec.to and WC.Pages.Parse(sec.to)
+	if p and p.domain == "chart" then return marketKey(p.arg, p.sub, mk) end
+end
+
+-- Each item/house contributes its market block once. The first chart occupies the panel's chart slot.
+local function addBlock(out, chart, lines, key, owned)
+	if key and owned then
+		if owned.marketItems[key] == "shown" then return end
+		owned.marketItems[key] = "shown"
+	end
+	out.chart = out.chart or chart
+	for _, ln in ipairs(lines or {}) do out.lines[#out.lines + 1] = ln end
+end
+
+local function mergePage(out, page, isPrimary, key, owned)
 	if not page then return end
 	if isPrimary then
 		out.title = out.title or page.title
@@ -240,11 +261,10 @@ local function mergePage(out, page, isPrimary)
 	end
 	if page.tip and not out.tip then out.tip = page.tip end
 	if page.map and not out.map then out.map = page.map end
-	if page.chart and not out.chart then out.chart = page.chart end
 	if page.placeSpot and not out.placeSpot then out.placeSpot = page.placeSpot end
 	if page.hasLive then out.hasLive = true end
 	if page.waiting then out.waiting = true end
-	for _, ln in ipairs(page.lines or {}) do out.lines[#out.lines + 1] = ln end
+	addBlock(out, page.chart, page.lines, key, owned)
 	for _, tbl in ipairs(page.tableLines or {}) do
 		out.tableLines = out.tableLines or {}
 		out.tableLines[#out.tableLines + 1] = tbl
@@ -252,12 +272,12 @@ local function mergePage(out, page, isPrimary)
 	for _, it in ipairs(page.items or {}) do out.items[#out.items + 1] = it end
 end
 
-local function addPage(out, sec, isPrimary, viewKey)
+local function addPage(out, sec, isPrimary, viewKey, owned)
 	local addr = sec.to
 	if not addr or addr == "" then return end
 	local page = WC.Pages and WC.Pages.Resolve and WC.Pages.Resolve(addr, { viewKey = isPrimary and viewKey or nil, part = sec.part, owner = sec })
 	if page then
-		mergePage(out, page, isPrimary)
+		mergePage(out, page, isPrimary, marketOf(sec, cap("market")), owned)
 	else
 		if isPrimary and not out.title then out.title = addr end
 		out.lines[#out.lines + 1] = { kind = "head", text = "PAGE" }
@@ -319,14 +339,10 @@ local function addChart(out, sec, owned)
 	local m = mk and mk.item and mk.item(itemID, sec.house)
 	local span = SPAN_SEC[sec.span or "7d"]
 	local refLine = sec.line or (m and m.normal) or nil
-	out.chart = { reads = reads, line = refLine, span = span, words = "none" }
+	local chart = { reads = reads, line = refLine, span = span, words = "none" }
 	if not out.title then out.title = WC.ItemName(itemID) or ("Item " .. itemID) end
 	out.address = out.address or (sec.house and ("chart:" .. itemID .. ":" .. sec.house) or ("chart:" .. itemID))
-	local house = (mk and mk.house and mk.house(sec.house)) or sec.house or ""
-	local key = itemID .. ":" .. house
-	if owned and owned.chartShown[key] then return end
-	if owned then owned.chartShown[key] = true end
-	for _, l in ipairs(mk and mk.lines and mk.lines(itemID, sec.house) or {}) do out.lines[#out.lines + 1] = l end
+	addBlock(out, chart, mk and mk.lines and mk.lines(itemID, sec.house), marketOf(sec, mk), owned)
 end
 
 -- Gear compared as the game compares it: each piece its own item tooltip (Style.ItemTip of its own
@@ -602,13 +618,13 @@ local function addCompare(out, sec)
 	if addedTable then
 		local cols = {}
 		for _, met in ipairs(kept) do cols[#cols + 1] = { title = COMPARE_COL[met] or met } end
-		local tbl = { cols = cols, striped = true }
+		local tbl = { cols = cols, striped = true, wrap = true }
 		tbl[#tbl + 1] = { kind = "head", text = (sec.label or "COMPARE"):upper(), cols = true }
 		for _, it in ipairs(items) do
 			local cells = {}
 			for j, met in ipairs(kept) do cells[j] = it.metrics[met] or "—" end
 			-- a thing's name wraps under its columns, never cut ("General A…", R3 hoj)
-			tbl[#tbl + 1] = { text = it.name, icon = it.icon, atlas = it.atlas, cells = cells, wrap = true }
+			tbl[#tbl + 1] = { text = it.name, icon = it.icon, atlas = it.atlas, cells = cells }
 		end
 		out.tableLines = out.tableLines or {}
 		out.tableLines[#out.tableLines + 1] = tbl
@@ -781,15 +797,9 @@ local function addInventory(out, sec)
 	out.hasLive = true
 end
 
-local function marketKey(itemID, houseArg, mk)
-	local house = (mk and mk.house and mk.house(houseArg)) or houseArg or ""
-	local id = tonumber(itemID)
-	return id and (id .. ":" .. house) or nil, house
-end
-
 -- Market sections (`chart` section or `chart:` page) own price and scan age for their item/house;
 -- live `price` readings own them when no market section covers that item/house.
-local function collectMarketOwned(sections, viewTo)
+local function collectMarketOwned(sections, viewPage)
 	local mk = cap("market")
 	local owned = {
 		marketItems = {},
@@ -797,34 +807,23 @@ local function collectMarketOwned(sections, viewTo)
 		livePrices = {},
 		liveHouses = {},
 		seenScanAge = {},
-		chartShown = {},
 	}
-	local function record(itemID, houseArg, fromMarket)
-		local key, house = marketKey(itemID, houseArg, mk)
-		if not key then return end
-		if fromMarket then
-			owned.marketItems[key] = true
+	local function reserve(sec)
+		local key, house = marketOf(sec, mk)
+		if key then
+			owned.marketItems[key] = "reserved"
 			owned.marketHouses[house] = true
 		end
 	end
-	local function checkAddr(addr)
-		local p = addr and WC.Pages and WC.Pages.Parse and WC.Pages.Parse(addr)
-		if p and p.domain == "chart" then record(p.arg, p.sub, true) end
-	end
-	checkAddr(viewTo)
-	for _, sec in ipairs(sections or {}) do
-		if sec.kind == "chart" then record(sec.item, sec.house, true)
-		elseif sec.kind == "page" then checkAddr(sec.to) end
-	end
-	for _, sec in ipairs(sections or {}) do
-		if sec.kind == "live" then
+	if viewPage then reserve(viewPage) end
+	for _, sec in ipairs(sections) do
+		if sec.kind == "chart" or sec.kind == "page" then
+			reserve(sec)
+		elseif sec.kind == "live" then
 			for _, v in ipairs(sec.values or {}) do
 				if v.kind == "price" then
 					local key, house = marketKey(v.id, v.house, mk)
-					if key and not owned.marketItems[key] then
-						record(v.id, v.house, false)
-						owned.liveHouses[house] = true
-					end
+					if key then owned.liveHouses[house] = true end
 				end
 			end
 		end
@@ -847,33 +846,24 @@ local function addLive(out, sec, owned)
 		}
 	end
 	for _, v in ipairs(sec.values or {}) do
-		local skip, skipRead = false, false
-		if v.kind == "price" and owned then
-			local key, house = marketKey(v.id, v.house, mk)
-			if key and (owned.marketItems[key] or owned.livePrices[key]) then
-				skip = true
-			else
-				if key then owned.livePrices[key] = true end
-				if owned.marketHouses[house] or owned.seenScanAge[house] then
-					skipRead = true
-				else
-					owned.seenScanAge[house] = true
-				end
-			end
-		elseif v.kind == "scan_age" and owned then
-			local _, house = marketKey(nil, v.house, mk)
-			if owned.marketHouses[house] or owned.liveHouses[house] or owned.seenScanAge[house] then
-				skip = true
-			else
-				owned.seenScanAge[house] = true
-			end
+		local skip, house
+		if v.kind == "price" then
+			local key
+			key, house = marketKey(v.id, v.house, mk)
+			skip = key and (owned.marketItems[key] or owned.livePrices[key])
+			if key then owned.livePrices[key] = true end
+		elseif v.kind == "scan_age" then
+			local _, h = marketKey(nil, v.house, mk)
+			skip = owned.marketHouses[h] or owned.liveHouses[h] or owned.seenScanAge[h]
+			owned.seenScanAge[h] = true
 		end
 		if not skip then
 			local r = WC.LiveValue.Read(v)
 			if r.rows then
 				for _, row in ipairs(r.rows) do
-					if not (skipRead and row.label == "Read") then
+					if row.kind ~= "scan_age" or not (owned.marketHouses[house] or owned.seenScanAge[house]) then
 						addRow(row.label, row.value, row.icon, row.progress, row.tone)
+						if row.kind == "scan_age" then owned.seenScanAge[house] = true end
 					end
 				end
 			else
@@ -940,7 +930,7 @@ local FACT = {
 -- facts: things as doors with their icons (a run under the section's heading), typed values as lines;
 -- values of things (a value's `of`, an address) a table of those things, a row each with its door's
 -- name and icon, a column each label, as a compare's (ui-style 13: which boss's kills is never a guess)
-local function addFacts(out, sec, owned)
+local function addFacts(out, sec)
 	local heading = (sec.label or "FACTS"):upper()
 	local said, doors = false, #out.items
 	local subjects, labels, cells = {}, {}, {}
@@ -969,11 +959,11 @@ local function addFacts(out, sec, owned)
 	if #subjects == 0 then return end
 	local cols = {}
 	for j, label in ipairs(labels) do cols[j] = { title = label } end
-	local tbl = { cols = cols, striped = true }
+	local tbl = { cols = cols, striped = true, wrap = true }
 	tbl[1] = { kind = "head", text = heading, cols = true }
 	for k, addr in ipairs(subjects) do
 		local door = addressDoor(addr, nil, nil, "factof:" .. k .. ":")
-		local row = { text = door.name, icon = door.icon, atlas = door.atlas, cells = {}, wrap = true }
+		local row = { text = door.name, icon = door.icon, atlas = door.atlas, cells = {} }
 		for j, label in ipairs(labels) do
 			local c = cells[addr][label]
 			-- a value in its tone (a change green or red, none known dim), as its line would be
@@ -1021,7 +1011,7 @@ function PB.Build(spec, viewKey, opts)
 		flowOf(out, function() addPage(out, spec, true, viewKey) end)
 	else
 		local sections = spec.sections or {}
-		local viewTo
+		local viewPage
 		if spec.views and #spec.views > 0 then
 			local vi = tonumber(viewKey) or 1
 			vi = math.max(1, math.min(vi, #spec.views))
@@ -1031,34 +1021,18 @@ function PB.Build(spec, viewKey, opts)
 			end
 			out.viewKey = vi
 			local v = spec.views[vi]
-			if v.to then
-				viewTo = v.to
-				flowOf(out, function() addPage(out, v, true, nil) end)
-				sections = v.sections or {}
-			else
-				sections = v.sections or {}
-			end
+			viewPage = v.to and v
+			sections = v.sections or {}
 		end
 
-		local owned = collectMarketOwned(sections, viewTo)
-		if viewTo then
-			local p = WC.Pages and WC.Pages.Parse and WC.Pages.Parse(viewTo)
-			if p and p.domain == "chart" then
-				local key = marketKey(p.arg, p.sub, cap("market"))
-				if key then owned.chartShown[key] = true end
-			end
-		end
+		local owned = collectMarketOwned(sections, viewPage)
+		if viewPage then flowOf(out, function() addPage(out, viewPage, true, nil, owned) end) end
 		for i, sec in ipairs(sections) do
 			local first, previousMap = #out.items + 1, out.map
 			local ty = sec.kind
 			flowOf(out, function()
 				if ty == "page" then
-					local p = sec.to and WC.Pages and WC.Pages.Parse and WC.Pages.Parse(sec.to)
-					if p and p.domain == "chart" then
-						local key = marketKey(p.arg, p.sub, cap("market"))
-						if key then owned.chartShown[key] = true end
-					end
-					addPage(out, sec, i == 1, nil)
+					addPage(out, sec, i == 1, nil, owned)
 				elseif ty == "map" then addMap(out, sec)
 				elseif ty == "chart" then addChart(out, sec, owned)
 				elseif ty == "list" then addList(out, sec)
@@ -1067,7 +1041,7 @@ function PB.Build(spec, viewKey, opts)
 				elseif ty == "inventory" then addInventory(out, sec)
 				elseif ty == "live" then addLive(out, sec, owned)
 				elseif ty == "actions" then addActions(out, sec, opts.openInTab)
-				elseif ty == "facts" then addFacts(out, sec, owned) end
+				elseif ty == "facts" then addFacts(out, sec) end
 			end)
 			local prefix = i .. "/"
 			for j = first, #out.items do

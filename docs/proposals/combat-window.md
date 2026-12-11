@@ -70,7 +70,7 @@ Whenever the window holds controller focus, `w` binds the exact same 11 fixed ke
 **Why this collapses the problem:**
 - **Zero binding transitions at combat boundaries.** Entering combat (early `Activating` or late locked `PLAYER_REGEN_DISABLED`) requires **zero** binding changes on `w`. Leaving combat (`PLAYER_REGEN_ENABLED` before or after `SecureStateDriver`'s update) requires **zero** binding changes on `w`.
 - **Single Cross button (`WCWinCross`) with decoupled `pad` contract (Finding 3):**
-  - Replaces `WCToolCross*`, `WCToolHold*`, `WCBookPress`, `WCPanelPress`, `WCConvMenuPick`, and `WCWindowFightCross`. Mouse macro surfaces remain separate (avoiding the `/click`-of-macro limitation).
+  - Replaces `WCToolCross*`, `WCToolHold*`, `WCBookPress`, `WCConvMenuPick`, and `WCWindowFightCross`. Mouse macro surfaces remain separate (avoiding the `/click`-of-macro limitation).
   - **No `[combat]` state driver on `WCWinCross`:** `macrotext` is written only in `PreClick(down == false)` when unlocked (`not WC.InCombat() and not InCombatLockdown()`) and cleared immediately in `PostClick` of the same click; `macrotext` is never armed across frames (and `SecureStateDriver` evaluates on `OnUpdate`, not synchronously on `PLAYER_REGEN_DISABLED`).
   - **Decoupled `pad` callbacks (`CLAUDE.md:181` module separation — `ToolPage` in `WowCompanion` and `BookTab` in `Harvest_Checklist` never depend on `WowCompanion_Agent`):**
     - `pad.crossDown()` -> returns `"plain"` (page handled a plain tap immediately on press), `"armed"` (page armed a release action: a hold with row charge ring & `LEGEND_HOLD`, or an out-of-combat non-hold macro/press such as `BookModels` `Target and mark` or `Panel` reload/macro), or `nil` (nothing to do).
@@ -181,7 +181,7 @@ Following the standing rule to remove code first:
 - `WCWindowFightUp/Down/Left/Right/Cross/Back/Square/Triangle` parallel combat buttons and `WindowKeys`' separate out-of-combat `bind()`/`keyMap()`/`WCWindowMove*`/`WCWindowScroll*`/`WCWindowView*`/`WCWindowCross`/`Circle`/`Square`/`Triangle` buttons (replaced by the single 11-button `WCWin*` set).
 - `WCOverrideKeys` and `WC.Keys` / `WC.KeyOwner` layering in `Engine.lua`.
 - `Jobs.lua`'s `WC.Keys("jobs", ...)` binding layer and duplicated combat vs free-play legend branch (moved into `chat.pad` and one unified legend updater).
-- `WCConvMenuPick`, `WCPanelPress`, `WCBookPress`, `WCToolCross*`, `WCToolHold*` (replaced by the single `WCWinCross` button).
+- `WCConvMenuPick`, `WCBookPress`, `WCToolCross*`, `WCToolHold*` (replaced by the single `WCWinCross` button).
 - `WCWindowModeWatch` and all `GamepadMainActionBarFrame` / `GamepadReticle` handling.
 - `WC.HoldsCursor` and the alpha-0 hidden-Settings workaround in `Window.lua` (keeping `WC.AfterCursor` in `Engine.lua` for cold-combat reload gating).
 - `CloseButton`'s `OnClick`/`Hide`-hook workaround and `WCWindowMouseClose`'s `[combat]` visibility state driver (if Check 7 passes with a single always-shown secure close button).

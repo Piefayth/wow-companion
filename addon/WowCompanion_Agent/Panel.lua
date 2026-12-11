@@ -21,7 +21,7 @@
 --     Direct clicks inside panel at any time; Chat header band keeps conversations clickable,
 --     drilled-in sub-places show Style.Trail at the top of the panel well. Doors and commands light
 --     with Lamp on hover and act on one click (a macro or secure act through the tool pages' secure
---     surface, WC.RowSurface, WCToolClick inside the player's press); things
+--     surface, WCToolClick inside the player's press); things
 --     select on click, stay lit, open on double-click, and show named Style.Button verbs anchored to
 --     the panel's bottom (including Open in <Tab>, Panels, Close). Right-click opens More.
 local S = WC.Style
@@ -110,7 +110,7 @@ openInTab = function(addr)
 	return WC.Pages.OpenInTab(addr, from)
 end
 
--- The panel as the owner of its secure surfaces (ToolMouse.lua's, WC.RowSurface and WC.RowPressSurface):
+-- The panel owns its row and dock surfaces through WC.RowPressSurface:
 -- the place a verb was laid for, its draws, the pointer on a command, a right click's menu; named for
 -- WCToolClick, which runs a clicked secure act inside the player's press
 local owner = K.owner or { name = "Panel" }
@@ -343,7 +343,7 @@ local function buildCurrent()
 	local isRoot = nav:Depth() == 1
 	local built
 	if place.address then
-		built = WC.Pages and WC.Pages.Resolve and WC.Pages.Resolve(place.address, { viewKey = top.filter, owner = nav })
+		built = WC.Pages and WC.Pages.Resolve and WC.Pages.Resolve(place.address, { viewKey = top.filter, owner = top })
 		if not built then
 			built = {
 				address = place.address,
@@ -568,7 +568,6 @@ local function layDock(ui, innerW, built)
 			end)
 			ui.dockButtons[i] = b
 		end
-		b.action = v
 		b:SetLabel(v.label)
 		local bw = math.min(innerW, b:GetWidth())
 		b:SetWidth(bw)
@@ -580,12 +579,11 @@ local function layDock(ui, innerW, built)
 		b:ClearAllPoints()
 		b:SetPoint("TOPLEFT", ui.dock, "TOPLEFT", x, -rowY)
 		b:Show()
-		WC.RowPressSurface(owner, b, v.secure and v or nil, ui.dock)
+		WC.RowPressSurface(owner, b, v, ui.dock)
 		x = x + bw + gap
 	end
 	for i = #verbs + 1, #ui.dockButtons do
 		ui.dockButtons[i]:Hide()
-		if ui.dockButtons[i].surface and not InCombatLockdown() then ui.dockButtons[i].surface:Hide() end
 	end
 	local totalH = #verbs > 0 and (rowY + rowH + 4) or 0
 	ui.dock:ClearAllPoints()

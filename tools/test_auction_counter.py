@@ -2888,7 +2888,7 @@ end
 local function heads()
 	local t = {}
 	for _, b in ipairs(REGIONS) do
-		if b.parent == tool.head and type(b.action) == "table" and b:IsVisible() then t[#t + 1] = b.label end
+		if b.parent == tool.head and type(b.action) == "table" and b:IsVisible() then t[#t + 1] = b:GetText() end
 	end
 	return table.concat(t, "|")
 end
@@ -3011,7 +3011,7 @@ assert(post.action.disabled, "a sale out offered Post again")
 fire(post, "OnMouseDown"); fire(post, "OnClick")
 assert(#PRESSED == before + 1, "pending sale posted twice")
 POSTING = { link = PLAN[2].link, state = "warned" }; tool:Draw()
-assert(postButton().label:find("anyway") and not postButton().action.disabled, "missing separate house warning")
+assert(postButton():GetText():find("anyway") and not postButton().action.disabled, "missing separate house warning")
 POSTING = nil; tool:Draw()
 -- the price typed coin by coin
 local was = WC.AuctionAsking("2318")

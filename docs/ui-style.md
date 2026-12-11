@@ -135,7 +135,7 @@ of your own, or a cursor inside a panel that runs beside the list's. What cross 
 legend calls it are one decision, read by both, so the prompt can never name one act while cross
 performs another: on a page of rows `WC.RowCross` (ToolPage.lua: the row's verb, else its way in, else
 why its verb cannot act, greyed), on Chat `chatCross`. Every page of rows (the tool tabs, the agent's
-panel) presses through the same parts: `WC.RowCross` for the pad, `WC.RowSurface` and `WC.RowAction`
+panel) presses through the same parts: `WC.RowCross` for the pad, `WC.RowPressSurface` and `WC.RowAction`
 (ToolMouse.lua) for the mouse. A page never writes its own.
 
 | Key | Meaning, on every page |
@@ -237,7 +237,7 @@ Insecure code cannot cast, use, buy, post, send or reload. These are a press of 
   Everything that acts passes Core's gate (`WC.Press`, `WC.Pressing`, Engine.lua), so agent code
   can never act in the player's place.
 - **In the chat:** what the agent leaves to press is its panel's (Panel.lua): an `actions` macro,
-  or the Reload UI a reload puts on top, pressed through `WCPanelPress` or the row's secure overlay.
+  or the Reload UI a reload puts on top, pressed through the window's `WCWinCross` button or the row's secure mouse overlay.
 - Never add a second press path. Never offer a free act as a hold, and never offer a cost as a tap.
 - In a fight, macro presses grey with "Fight" because their text can only be set outside one.
 
@@ -381,8 +381,8 @@ alt listed with zeros.
   the weights themselves and their source. Never a score alone.
 - **Other things compare as a table of what our records say of each** (level, kills, loot windows,
   place, price): a column no thing has a value for is left out; each thing is also a door.
-- **Holdings are one line**: the places that hold some, each with when it was read, and the
-  places never read named. Never a row of zeros.
+- **Holdings** show each nonzero count on its own row, followed by the read or send time when known.
+  `Never read` names the places still to check.
 - **Market values carry their house and read time**, and the house's evidence is one block
   (`market.lines`) wherever it is shown: what left the house is never called sold.
 - The font has no arrow glyph: say "to".
