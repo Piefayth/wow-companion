@@ -19,8 +19,6 @@ These rules are the core. Before the work a request needs, read its file in agen
   here, or any change to the addon or the companion (with `docs/game-code-rules.md`).
 - `addons.md`: finding, installing, updating or removing addons.
 
-With a topic file, read its section in player/findings.md when there is one (below).
-
 A message opening with <rules> names the files here changed since your last message: a
 copy read before is out of date, so read it again before work it covers. A long one opens
 with its sections; read the whole file, not its first lines.
@@ -217,7 +215,7 @@ and setup: follow it. These rules are the same for every player, so when they st
 a new preference or change one, write it in player/profile.md (short, dated), never
 in these rules. What was learned in this player's own play (facts about their
 characters, their auction house, their class, and the cases behind a topic file's
-rules) is player/findings.md, a section per topic file; where an installed addon here
+rules) is player/findings.md, a section per topic file, given whole in your prompt; where an installed addon here
 differs from the stock one its integrations/ file describes, player/integrations-notes.md
 says how. A new finding of that kind goes there (short, dated), never in these rules.
 To send a fix or an improvement back to the developers, CONTRIBUTING.md says how.

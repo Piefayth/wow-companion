@@ -660,7 +660,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
     /// fresh Main, a resumed `quick` and a thinking time. `default_runs.json` was recorded
     /// from origin/main's agent.rs (a7d3d82c) by this test's child, before any engine
     /// code existed, and `quick`'s start again when that slot's mode went (it runs as any
-    /// conversation now); it is never rewritten to make engine code pass. Needs node on PATH.
+    /// conversation now), and the player's findings when they joined the prompt (2026-12-11); it is never rewritten to make engine code pass. Needs node on PATH.
     #[cfg(windows)]
     #[test]
     fn the_default_slot_runs_claude_exactly_as_before() {

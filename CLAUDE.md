@@ -375,7 +375,7 @@ files to escape a wedged one is a sign the change should not have shipped, not a
 `claude -p`, Claude Code at full strength (`--dangerously-skip-permissions`, every tool that
 works in a turn: agent.rs `TOOLS`; no auto-memory, which is the developers'; repo root as
 working directory), **Opus**, by the player's choice, at medium effort. The prompt goes on
-stdin. Every conversation, on every engine, is given the player's profile; those that
+stdin. Every conversation, on every engine, is given the player's profile and their findings (`player/findings.md`), in the prompt itself, never as a file to open; those that
 settings.toml's `player_rules` names (none unless set) also their own standing rules for work,
 read from their PC at each request (their Claude Code `~/.claude/CLAUDE.md`: agent.rs
 `player_rules`; nothing of it is in this repository or a release). **The character is a file the agent reads, never the prompt** (`character.txt`,
