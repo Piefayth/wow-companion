@@ -203,13 +203,12 @@ function M.order(ent, items, before, groupOf, settled)
 	local o = ent and ent.order
 	if not o or ent.reorder or (not o.settled and settled) or o.sig ~= ent.filter then
 		table.sort(items, before)
-		o = { group = {} }
-		for _, it in ipairs(items) do o.group[it.key] = groupOf(it) end
-		if not ent then return o end
-		o.rank, o.n, o.settled, o.sig = {}, #items, settled, ent.filter
+		o = { group = {}, rank = {}, n = #items, held = #items, settled = settled }
 		for i, it in ipairs(items) do
-			o.rank[it.key] = i
+			o.rank[it.key], o.group[it.key] = i, groupOf(it)
 		end
+		if not ent then return o end
+		o.sig = ent.filter
 		ent.order, ent.reorder = o, nil
 		ent.taken = true -- the cursor goes to the thing it was on (or the first)
 	else
@@ -4647,7 +4646,7 @@ local function zoneRows(ent, items)
 		if not row then return end
 		local h = heads[key]
 		if h and h ~= previous then
-			out[#out + 1] = { key = h.key .. "/" .. key, heading = h.heading, right = h.right, cols = h.cols }
+			out[#out + 1] = { key = h.key, heading = h.heading, right = h.right, cols = h.cols }
 		end
 		out[#out + 1] = row
 		keys[#keys + 1] = key
