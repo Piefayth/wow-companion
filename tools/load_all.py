@@ -685,7 +685,7 @@ PRIVATE = "its addon's private table"
 PUBLISHED = r"""
 local game, frame = {}, getmetatable(UIParent)
 for k in pairs(_G) do game[k] = true end
-local tables, parents, keys, starts, fields = {}, {}, {}, {}, {}
+local nodes, tables, parents, keys, starts, fields = {}, {}, {}, {}, {}, {}
 local function trim(array, count)
     for i = count + 1, #array do array[i] = nil end
 end
@@ -694,7 +694,8 @@ local function source(fn)
     return (debug.getinfo(fn, "S").source:gsub("\\", "/"):gsub("^@Interface/AddOns/", "@"))
 end
 return function(file)
-    local nodes, roots, count, n = {}, {}, 0, 0
+    for _, t in ipairs(tables) do nodes[t] = nil end
+    local roots, count, n = {}, 0, 0
     local function add(t, parent, key)
         if nodes[t] or t == _G or (frame and getmetatable(t) == frame) then return end
         count = count + 1
@@ -731,17 +732,17 @@ return function(file)
     return function()
         -- Resolve object keys through their published bindings too: a module re-registers
         -- under its name and its new object is the key in the bus's listener table.
-        local current = {[_G] = _G}
+        local current = {}
         local function locate(t)
-            if current[t] ~= nil then return current[t] end
             local node = nodes[t]
             if not node then return t end
-            current[t] = false
+            if current[node] ~= nil then return current[node] end
+            current[node] = false
             local p = locate(parents[node])
             local k = keys[node]
             local v = type(p) == "table" and (rawget(p, k) or (nodes[k] and rawget(p, locate(k))))
-            current[t] = type(v) == "table" and v or false
-            return current[t]
+            current[node] = type(v) == "table" and v or false
+            return current[node]
         end
         local comparing = {}
         local function matches(was, now)
@@ -793,7 +794,7 @@ return function(file)
         -- Only reconsider differences caused by the file itself. A module's Enable runs
         -- on the next frame, and unrelated work done during those frames is not a loss.
         return function()
-            current = {[_G] = _G}
+            current = {}
             local first
             for _, loss in ipairs(lost) do
                 local t, k, v = unpack(loss)
@@ -866,7 +867,7 @@ def again(lua, addons, tick, only, snapshot):
             if never:
                 refused.append((file, never.group(1)))
                 continue
-            lua.execute("BORN = BORN + 1")
+            lua.execute("collectgarbage('collect'); BORN = BORN + 1")
             compare = snapshot(file)
             said = str(again_(file, text) or "")
             check_loss = compare()
