@@ -720,8 +720,8 @@ function T.CanPost(item, units, each, length, bid) return posting.Can(item, unit
 -- A fixed-price order's state, never a submit: "House warns" or "Ready" with its deposit and link,
 -- else why not in a word ("Reading" while its listings are read). Its press reads the listings first
 -- itself when none is fresh.
-function T.PostQuote(id, units, each, length)
-	local r, why = posting.Review(id, units, each, length)
+function T.PostQuote(id, units, each, length, bid)
+	local r, why = posting.Review(id, units, each, length, bid)
 	if not r then return why end
 	if r.confirm then return "House warns", r.confirm.deposit, r.confirm.link end
 	return "Ready", r.deposit, r.link

@@ -930,10 +930,9 @@ function E.Progress(e)
 	p.kind = k
 	return p
 end
--- a post's terms: id, units still to post, each, length
 local function postTerms(e)
 	local c = e.done.posted
-	return c.item, c.count - (c.got or 0), c.each, c.length
+	return c.item, c.count - (c.got or 0), c.each, c.length, c.bid
 end
 
 -- The house's listings of what the errands buy or post, read this visit (the player, 2026-12-09: a
@@ -1108,24 +1107,24 @@ end
 -- A fixed post at the house: Do with its deposit, Read while the house's listings of it are read
 -- (asked as it is selected; the post's own press reads them first when they are old), else Blocked
 local function postState(e, s)
-	local id, n, each, length = postTerms(e)
+	local id, n, each, length, bid = postTerms(e)
 	local have = C_Item.GetItemCount(id) or 0
 	if have < 1 then return s("Blocked", "Not in bags") end
 	n = math.min(n, have)
 	local trade = WC.Trade
-	local state, deposit, link = trade.PostQuote(id, n, each, length)
+	local state, deposit, link = trade.PostQuote(id, n, each, length, bid)
 	if state == "Reading" then return s("Read", "Reading listings", { wait = true }) end
 	if not deposit then return s("Blocked", state) end
 	-- a post that failed is posted again by its press: why, in amber, until it is
 	local words = e.failed and ("Failed: " .. e.failed.why) or ("%d × %s"):format(n, WC.Style.Money(each))
+	local token = table.concat({ WC.Market.Open(), id, n, each, length, bid or "", link, deposit, state }, ":")
 	return s("Do", words, { tone = e.failed and "amber" or nil, facts = quoted(e, "Deposit", WC.Style.Money(deposit)),
 		press = { words = ("%s %d for %s"):format(state == "House warns" and "Post anyway" or "Post", n, WC.Style.Money(n * each)), hold = WC.HOLD, secure = true,
-			expect = table.concat({ id, n, each, length, link, deposit, state }, ":"), ready = trade.Ready, fn = function()
-				if e.done.posted.count - (e.done.posted.got or 0) < n then return end
-				local now, cost, item = trade.PostQuote(id, n, each, length)
-				if now ~= state or cost ~= deposit or item ~= link or e.doneAt then return end
+			expect = token, ready = trade.Ready, fn = function()
+				local now = E.Get(e.id) == e and E.State(e).press
+				if not now or now.expect ~= token or not trade.Ready() then return end
 				E.Pressing(e)
-				trade.Post(link, n, each, length, nil, e.done.posted.bid)
+				trade.Post(link, n, each, length, nil, bid)
 			end } })
 end
 
@@ -1185,8 +1184,9 @@ houseOf.bought = { verb = "Buy",
 houseOf.posted = { verb = "Post",
 	progress = function(c) return { item = c.item, got = math.min(c.got or 0, c.count), of = c.count } end,
 	terms = function(e)
-		local _, _, each = postTerms(e)
-		return { { text = "Each", value = WC.Style.Money(each) } }
+		local _, _, each, length, bid = postTerms(e)
+		return { { text = "Each", value = WC.Style.Money(each) }, { text = "Length", value = WC.Trade.Lengths()[length] },
+			bid and { text = "Bid", value = WC.Style.Money(bid) } }
 	end,
 	look = function(e)
 		local id, n = postTerms(e)

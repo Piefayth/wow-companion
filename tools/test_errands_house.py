@@ -147,6 +147,30 @@ assert(#PRESSED == before, "a tap posted")
 hold(1)
 out.posted = ("%s|%s|%s"):format(tostring(PRESSED[#PRESSED]), tostring(PRESSING), tostring(PRESSED_IN[#PRESSED_IN]))
 POSTS.Event("AUCTION_HOUSE_AUCTION_CREATED", 1) -- the house's answer: the post no longer out
+do
+	local e = WC.Errands.Get(4)
+	local c = e.done.posted
+	c.bid = 50
+	assert(WC.Errands.State(e).cant == "No bid", "offered a starting bid on a commodity")
+	KIND[2318] = false
+	local st = WC.Errands.State(e)
+	local facts = {}
+	for _, f in ipairs(st.facts) do facts[f.text] = f.value end
+	assert(facts.Bid == WC.Style.Money(50) and facts.Length == WC.Trade.Lengths()[2])
+	local held = assert(st.press)
+	c.bid = 51
+	assert(WC.Errands.State(e).press.expect ~= held.expect)
+	held.fn()
+	assert(not POSTS.post, "a changed bid was submitted")
+	c.bid = 50
+	WC.Errands.State(e).press.fn()
+	local confirm = assert(WC.Errands.State(e).press, "matching warning lost its confirmation")
+	assert(confirm.words:find("^Post anyway"))
+	confirm.fn()
+	assert(CONFIRMED[2] == 2 and CONFIRMED[3] == 3 and CONFIRMED[4] == 50 and CONFIRMED[5] == 100)
+	POSTS.Event("AUCTION_HOUSE_CLOSED")
+	c.bid, KIND[2318] = nil, nil
+end
 -- a cancel: its next listing still up, for the house's fee, one held press as its errand's
 LISTINGS = { { auction = 78, id = 2318, units = 3, each = 100, total = 300, status = "active" } }
 tool.chosen = "errand:6"
