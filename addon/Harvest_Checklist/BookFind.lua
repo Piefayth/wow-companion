@@ -18,12 +18,13 @@ local ART = {
 	mark = "communities-icon-notification", -- the game's own unread dot (the Communities list's): a visit would read more
 }
 
-local SERVICE = { banker = "Banker", taxiNode = "Flight master", binder = "Innkeeper", mailInfo = "Mailbox",
+local SERVICE = bs.SERVICE or {}
+for key, label in pairs({ banker = "Banker", taxiNode = "Flight master", binder = "Innkeeper", mailInfo = "Mailbox",
 	auctioneer = "Auctioneer", stableMaster = "Stable master", battleMaster = "Battlemaster", guildBanker = "Guild bank",
 	registrar = "Guild registrar", petitionVendor = "Charters", guildTabardVendor = "Guild tabards",
 	talentMaster = "Talents", spiritHealer = "Spirit healer", areaSpiritHealer = "Spirit healer",
 	transmogrifier = "Transmogrifier", characterBanker = "Banker", accountBanker = "Warband bank",
-	blackMarketAuctioneer = "Black market" }
+	blackMarketAuctioneer = "Black market" }) do SERVICE[key] = label end
 -- the records that say the player reached a thing: the aim at it lets go
 local REACHED = { dialog = true, vendor = true, trainer = true, offer = true, handin = true, kill = true, loot = true }
 

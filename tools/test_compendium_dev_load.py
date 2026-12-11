@@ -16,6 +16,7 @@ def main():
         assert(C.LoadLog.read and not C.Ready(), "expected a suspended journal read")
         reader = C.LoadLog.read
         harvest = HARVEST_ON
+        C.BookState.SERVICE.testService = "From a provider"
         function snapshot()
             local u, nav, fx = C.BookUI, C.BookNav, C.BookFind
             local done, total = C.ReadProgress()
@@ -27,6 +28,7 @@ def main():
         function check(before, name)
             local after = snapshot()
             assert(harvest == HARVEST_ON and reader == C.LoadLog.read, name .. " restarted the journal")
+            assert(C.BookM.SERVICE == C.BookState.SERVICE and C.BookM.SERVICE.testService == "From a provider")
             for k, v in pairs(before) do assert(v == after[k], name .. " changed " .. k) end
         end
     """)
