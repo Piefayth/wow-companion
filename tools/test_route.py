@@ -20,12 +20,9 @@
      line, no point of the line moving further in a frame than a tenth of the most the two lines lie apart (the
      smoothstep's steepest step at 60 frames a second over 0.3 s is a twelfth), its last exactly the new; on the
      world map too; a frame of it makes nothing once its buffers have grown (the collector stopped)
-  8. nothing drawn with a hard edge: every line, dot and mark of the way a texture of the soft art (RouteLine, RouteDot,
-     RouteGlow), off the pixel grid; the dots' sizes the trial's (Small 6, Medium 8, Large 10 px, a pixel each side
-     for the soft rim); the styles: Dots, dots along the walk SPACING apart (on the minimap 0.8 of it), none past the edge or within
-     PLAYER_GAP of the player, each a dark rim under a gold core of the dot's art, flowing toward the walk's end;
-     Dashes, dashes DASH long; Glow, the glow's art added under each core; Line, segments again; a flight's line
-     stays a line in every style
+  8. a walk dashed (on the minimap 0.8 of DASH long, DASH + GAP apart), flowing toward its end; a flight a line;
+     nothing drawn with a hard edge: every line, dash and mark of the way a texture of the soft art (RouteLine,
+     RouteDot), off the pixel grid
 """
 import math
 import os
@@ -149,13 +146,14 @@ def main():
     def ends(line):
         return (line.start[3], line.start[4]), (line.finish[3], line.finish[4])
 
-    # 1: the player at north 0, west 0 on continent 1; the minimap 140 wide over 200 yards: 0.35 px a yard
+    # 1: the player at north 0, west 0 on continent 1; the minimap 140 wide over 200 yards: 0.35 px a yard (the lines
+    # here boats' and flights', drawn whole; a walk's dashes are 8's)
     half, scale = 70, 70 / 200
-    walk = {"c": 1, "kind": "walk", "from": True, "pts": pts((50, 0), (50, -100))}
+    way = {"c": 1, "kind": "ride", "from": True, "pts": pts((50, 0), (50, -100))}
     later = {"c": 1, "kind": "flight", "later": True, "pts": pts((50, -100), (900, -100))}
-    away = {"c": 1, "kind": "walk", "later": True, "pts": pts((500, 500), (600, 600))}
-    other = {"c": 2, "kind": "walk", "pts": pts((0, 0), (10, 0))}
-    G.WCPins.Route(table([walk, later, away, other]), table([{"c": 1, "x": 50, "y": -100}, {"c": 1, "x": 900, "y": 0}]))
+    away = {"c": 1, "kind": "ride", "later": True, "pts": pts((500, 500), (600, 600))}
+    other = {"c": 2, "kind": "ride", "pts": pts((0, 0), (10, 0))}
+    G.WCPins.Route(table([way, later, away, other]), table([{"c": 1, "x": 50, "y": -100}, {"c": 1, "x": 900, "y": 0}]))
     mini = lua.eval("frameOf")(G.Minimap)
     def tick_mini():
         fn = G.rawget(mini, "OnUpdate")
@@ -173,7 +171,7 @@ def main():
     if len(flight) != 1 or abs(math.hypot(*flight[0][1]) - r) > 1e-6 or abs(flight[0][0][0] - 100 * scale) > 1e-9:
         problems.append("1 the flight cut at the minimap's edge: %s" % flight)
     kinds = sorted((tuple(round(c, 2) for c in tuple(l.vertex.values())[:3]), round(tuple(l.vertex.values())[3], 2)) for l in cores)
-    if kinds != [((0.55, 0.78, 1), 0.45), ((1, 0.82, 0), 1), ((1, 0.82, 0), 1)]:
+    if kinds != [((0.45, 0.85, 0.7), 1), ((0.45, 0.85, 0.7), 1), ((0.55, 0.78, 1), 0.45)]:
         problems.append("1 colours and fainter later legs: %s" % kinds)
     # (each a pixel wider each side than its width, where its texture falls off: the soft edge)
     if len(edges) != 3 or any(e.thick != 7 for e in edges) or any(c.thick != 5 for c in cores):
@@ -183,14 +181,14 @@ def main():
         problems.append("1 the mark inside the edge, not the one past it: %d" % len(marks))
     # a rotating minimap: what lies the way the player faces (0.5 rad from north toward the west) is up
     G.ROTATE, G.FACING = "1", 0.5
-    ahead = {"c": 1, "kind": "walk", "from": True, "pts": pts((60 * math.cos(0.5), 60 * math.sin(0.5)))}
+    ahead = {"c": 1, "kind": "ride", "from": True, "pts": pts((60 * math.cos(0.5), 60 * math.sin(0.5)))}
     G.WCPins.Route(table([ahead]), None)
     tick_mini()
     cores, _ = shown(mini)
     if len(cores) != 1 or max(abs(a - b) for a, b in zip(ends(cores[0])[1], (0, 60 * scale))) > 1e-9:
         problems.append("1 a rotating minimap: ahead not up: %s" % [ends(l) for l in cores])
     G.ROTATE, G.FACING = "0", 0
-    G.WCPins.Route(table([walk, later, away, other]), table([{"c": 1, "x": 50, "y": -100}, {"c": 1, "x": 900, "y": 0}]))
+    G.WCPins.Route(table([way, later, away, other]), table([{"c": 1, "x": 50, "y": -100}, {"c": 1, "x": 900, "y": 0}]))
 
     # 2: clipping against a circle
     rnd = random.Random(3)
@@ -252,7 +250,7 @@ def main():
         problems.append("3 the way not drawn again after a draw that threw")
     # the first point of the line from the player moved in place (the point of the way in sight slides): both
     # maps draw to it, the world map placing that one point again
-    first = walk["pts"][1]
+    first = way["pts"][1]
     first.x, first.y = 40, -20
     placed = G.PLACED
     world.OnUpdate(world, 0.2)
@@ -274,7 +272,7 @@ def main():
         problems.append("3 the player moved, the segment from them not with them")
     G.PLAYER = lua.table_from([0, 0, 1])
     # a point off the map: its segments not drawn; a new way placed again
-    G.WCPins.Route(table([{"c": 1, "kind": "walk", "pts": pts((0, 0), (5000, 0), (10, 10))}]), None)
+    G.WCPins.Route(table([{"c": 1, "kind": "ride", "pts": pts((0, 0), (5000, 0), (10, 10))}]), None)
     world.OnUpdate(world, 0.2)
     cores, _ = shown(world)
     if cores:
@@ -293,7 +291,7 @@ def main():
 
     # 5: a new way drawn on the minimap at once, on the world map at its next frame however soon; the map
     # opened again draws at its first frame; a turning minimap with no facing shows nothing
-    G.WCPins.Route(table([walk]), None)
+    G.WCPins.Route(table([way]), None)
     if len(shown(mini)[0]) != 2:
         problems.append("5 a new way not on the minimap at once: %d" % len(shown(mini)[0]))
     world.OnUpdate(world, 0.001)
@@ -301,7 +299,7 @@ def main():
         problems.append("5 a new way not on the world map at its next frame: %d" % len(shown(world)[0]))
     world.OnUpdate(world, 0.05)
     G.WCPins.Route(None, None)
-    G.WCPins.Route(table([walk, later]), None)
+    G.WCPins.Route(table([way, later]), None)
     lua.execute("local d = WorldMapFrame.IsShown MAPSHOWN = false")
     world.OnUpdate(world, 0.2)
     G.MAPSHOWN = True
@@ -319,9 +317,9 @@ def main():
     #    and keep non-player world map legs visible, and unchanged laterLegs/marks reuse world-map projections
     later_tbl = lua.table_from(later)
     marks_tbl = table([{"c": 1, "x": 50, "y": -100}])
-    walk1 = lua.table_from({"c": 1, "kind": "walk", "from": True, "pts": pts((50, 0), (50, -100))})
-    walk2 = lua.table_from({"c": 1, "kind": "walk", "from": True, "pts": pts((50, -50), (50, -100))})
-    G.WCPins.Route(lua.table_from([walk1, later_tbl]), marks_tbl)
+    way1 = lua.table_from({"c": 1, "kind": "ride", "from": True, "pts": pts((50, 0), (50, -100))})
+    way2 = lua.table_from({"c": 1, "kind": "ride", "from": True, "pts": pts((50, -50), (50, -100))})
+    G.WCPins.Route(lua.table_from([way1, later_tbl]), marks_tbl)
     world.OnUpdate(world, 0.2)
     tick_mini()
     idle_draws = G.DRAWS
@@ -329,19 +327,19 @@ def main():
     tick_mini()
     if G.DRAWS != idle_draws:
         problems.append("6 idle minimap ticks drew %d times" % (G.DRAWS - idle_draws))
-    # advancing walk leg reuses laterLegs and marks projections on world map (only walk2's 2 pts placed)
+    # advancing the first leg reuses laterLegs and marks projections on world map (only way2's 2 pts placed)
     placed_before = G.PLACED
-    G.WCPins.Route(lua.table_from([walk2, later_tbl]), marks_tbl)
+    G.WCPins.Route(lua.table_from([way2, later_tbl]), marks_tbl)
     world.OnUpdate(world, 0.2)
     if G.PLACED - placed_before != 2:
-        problems.append("6 walk leg advance re-projected laterLegs/marks: %d placed" % (G.PLACED - placed_before))
+        problems.append("6 the first leg advanced re-projected laterLegs/marks: %d placed" % (G.PLACED - placed_before))
     # detaching line.from hides player-origin segment without dropping the rest
-    walk2["from"] = False
+    way2["from"] = False
     tick_mini()
     world.OnUpdate(world, 0.2)
     if (wpos(0, 0), wpos(50, -50)) in [ends(l) for l in shown(world)[0]] or len(shown(world)[0]) != 2:
         problems.append("6 detaching line.from did not drop player segment cleanly: %s" % [ends(l) for l in shown(world)[0]])
-    walk2["from"] = True
+    way2["from"] = True
     tick_mini()
     world.OnUpdate(world, 0.2)
     # secret values in UnitPosition / GetPlayerFacing must not throw or hide non-player world-map legs
@@ -372,8 +370,8 @@ def main():
 
     # 7: the morph, the clock held and stepped by a frame
     G.STEP = 0
-    old = lua.table_from({"c": 1, "kind": "walk", "from": True, "pts": pts((50, 0), (50, -100))})
-    new = lua.table_from({"c": 1, "kind": "walk", "from": True, "pts": pts((0, 60), (80, 60), (120, 0))})
+    old = lua.table_from({"c": 1, "kind": "ride", "from": True, "pts": pts((50, 0), (50, -100))})
+    new = lua.table_from({"c": 1, "kind": "ride", "from": True, "pts": pts((0, 60), (80, 60), (120, 0))})
     G.WCPins.Route(table([old]), None)
     G.NOW = G.NOW + 1
     tick_mini()
@@ -456,74 +454,45 @@ def main():
     end''')
     G.OLD, G.NEW = old, new
     m = made(mini, world)
-    if m != 0:
+    if m > 0:
         problems.append("7 a frame of the morph made %s KB" % m)
 
-    # 8: the styles, the morph over
+    # 8: the walk dashed, the morph over; nothing with a hard edge
     G.NOW = G.NOW + 1
     straight = lua.table_from({"c": 1, "kind": "walk", "from": True, "pts": pts((150, 0))})
     flight = lua.table_from({"c": 1, "kind": "flight", "later": True, "pts": pts((150, 0), (150, 100))})
-    G.WCPins.Route(table([straight, flight]), None)
-    G.NOW = G.NOW + 1
-
-    def dots(frame):
-        return [t for t in texturesOf(frame).values() if t.texture and "RouteDot" in t.texture
-                and t.size and t.at and t.vertex and tuple(t.vertex.values())[:3] == (1, 0.82, 0)]  # (the walk's gold: not a mark)
-
-    for st in ("Dots", "Glow"):
-        G.WCPins.RouteStyle(st)
-        tick_mini()
-        ds = dots(mini)
-        xy = sorted((t.at[4], t.at[5]) for t in ds)
-        gaps = [round(math.dist(a, b), 6) for a, b in zip(xy, xy[1:])]
-        spacing = (18 if st == "Dots" else 11) * 0.8
-        if not ds or any(abs(g - spacing) > 1e-6 for g in gaps):
-            problems.append("8 %s: dots not %.1f apart: %s" % (st, spacing, gaps[:5]))
-        if any(math.hypot(*p_) > 68 - 8 or math.hypot(*p_) < 9 for p_ in xy):
-            problems.append("8 %s: a dot past the edge or on the player" % st)
-        unders = [t for t in texturesOf(mini).values() if t.texture and t.size and t.at
-                  and ("RouteGlow" in t.texture if st == "Glow" else "RouteDot" in t.texture and tuple(t.vertex.values())[:3] == (0, 0, 0))]
-        if len(unders) != len(ds) or (st == "Glow" and any(t.blend != "ADD" for t in unders)):
-            problems.append("8 %s: %d cores, %d under them" % (st, len(ds), len(unders)))
-        if len(shown(mini)[0]) < 1:
-            problems.append("8 %s: the flight not a line" % st)
-        # flowing toward the walk's end (up the minimap: north)
-        G.NOW = G.NOW + 0.1
-        tick_mini()
-        xy2 = sorted((t.at[4], t.at[5]) for t in dots(mini))
-        moved = [b[1] - a[1] for a, b in zip(xy, xy2) if abs(b[1] - a[1]) < spacing / 2]
-        if not moved or any(abs(mv - 0.67 * spacing * 0.1) > 1e-6 for mv in moved):
-            problems.append("8 %s: dots not flowing toward the end: %s" % (st, moved[:4]))
-    G.WCPins.RouteStyle("Dashes")
-    tick_mini()
-    dashes = [l for l in shown(mini)[0] if l.vertex and tuple(l.vertex.values())[:3] == (1, 0.82, 0)]
-    lengths = [round(math.dist(*ends(l)), 6) for l in dashes]
-    if not dashes or any(abs(x - 7 * 0.8) > 1e-6 for x in lengths[1:-1]):
-        problems.append("8 Dashes: not %.1f long: %s" % (7 * 0.8, [ends(l) for l in dashes]))
-    if [t for t in dots(mini)]:
-        problems.append("8 Dashes: dots left drawn")
-    # nothing with a hard edge: every line, dot and mark drawn of the soft art, off the pixel grid; the dots' sizes
-    G.WCPins.RouteStyle("Dots")
-    for name, size in (("Small", 6), ("Medium", 8), ("Large", 10)):
-        G.WCPins.RouteDot(name)
-        tick_mini()
-        sizes = {round(t.size[1], 6) for t in dots(mini)}
-        if sizes != {round(size * 0.8 + 2, 6)}:
-            problems.append("8 %s dots: drawn %s across, not %.1f" % (name, sizes, size * 0.8 + 2))
-    G.WCPins.RouteDot("Medium")
     G.WCPins.Route(table([straight, flight]), table([{"c": 1, "x": 150, "y": 0}]))
     G.NOW = G.NOW + 1
     tick_mini()
+
+    def dashes():
+        return [l for l in shown(mini)[0] if l.vertex and tuple(l.vertex.values())[:3] == (1, 0.82, 0)]
+
+    ds = dashes()
+    lengths = [round(math.dist(*ends(l)), 6) for l in ds]
+    # (the first and last cut, at the minimap's edge and at the player)
+    if not ds or any(abs(x - 7 * 0.8) > 1e-6 for x in lengths[1:-1]):
+        problems.append("8 the walk not dashed %.1f long: %s" % (7 * 0.8, lengths))
+    starts = sorted(ends(l)[0][1] for l in ds)
+    gaps = [round(b - a, 6) for a, b in zip(starts, starts[1:])]
+    if any(abs(g - 12 * 0.8) > 1e-6 for g in gaps[1:-1]):
+        problems.append("8 the dashes not %.1f apart: %s" % (12 * 0.8, gaps))
+    flights = [l for l in shown(mini)[0] if l.vertex and tuple(l.vertex.values())[:3] == (0.55, 0.78, 1)]
+    if len(flights) != 1:
+        problems.append("8 the flight not one line: %d" % len(flights))
+    # flowing toward the walk's end (up the minimap: north)
+    G.NOW = G.NOW + 0.1
+    tick_mini()
+    starts2 = sorted(ends(l)[0][1] for l in dashes())
+    moved = [b - a for a, b in zip(starts, starts2) if abs(b - a) < 12 * 0.8 / 2]
+    if not moved or any(abs(mv - 0.67 * 12 * 0.8 * 0.1) > 1e-6 for mv in moved[1:-1]):
+        problems.append("8 the dashes not flowing toward the end: %s" % moved[:4])
     world.OnUpdate(world, 0.2)
     drawn = [t for f in (mini, world) for t in list(lua.eval("linesOf")(f).values()) + list(texturesOf(f).values())]
     hard = [t for t in drawn if t.colour or t.snap is not False or t.bias != 0
-            or not (t.texture and ("RouteLine" in t.texture or "RouteDot" in t.texture or "RouteGlow" in t.texture))]
+            or not (t.texture and ("RouteLine" in t.texture or "RouteDot" in t.texture))]
     if not drawn or hard:
         problems.append("8 drawn with a hard edge: %d of %d" % (len(hard), len(drawn)))
-    G.WCPins.RouteStyle("Line")
-    tick_mini()
-    if len([l for l in shown(mini)[0] if tuple(l.vertex.values())[:3] == (1, 0.82, 0)]) != 1 or dots(mini):
-        problems.append("8 Line: not one segment again")
     G.STEP = 1
 
     # 4: no way

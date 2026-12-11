@@ -153,18 +153,6 @@ do
 	end
 	WC.SettingsPage.Add({ kind = "button", section = "Clean up", order = 80, label = "Clear map pins", button = "Clear",
 		text = "Remove every pin on your minimap and world map.", onClick = WCPins.Clear })
-	-- (the styles and the drawing: Route.lua's)
-	WC.SettingsPage.Add({ kind = "dropdown", section = "Map", order = 70, label = "Route style",
-		text = "How the way you walk is drawn on the minimap and the world map.",
-		options = function() return WCPins.ROUTE_STYLES end,
-		get = function() return WCPins.RouteStyle() end,
-		set = function(name) WCPins.RouteStyle(name) end })
-	-- (a trial: the dots' size the player picks, then one size and this row gone)
-	WC.SettingsPage.Add({ kind = "dropdown", section = "Map", order = 71, label = "Route dot size",
-		text = "How big the dots and glows of the way are drawn.",
-		options = function() return WCPins.ROUTE_DOTS end,
-		get = function() return WCPins.RouteDot() end,
-		set = function(name) WCPins.RouteDot(name) end })
 	K.boot = K.boot or CreateFrame("Frame")
 	K.boot:RegisterEvent("PLAYER_LOGIN")
 	K.boot:SetScript("OnEvent", follow)
