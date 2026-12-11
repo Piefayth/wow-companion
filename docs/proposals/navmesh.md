@@ -9,7 +9,7 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
 
 - `recast/`: upstream recastnavigation's Recast library at commit 9f4ce644 (2026-02-27), unmodified, under its zlib
   licence (`recast/License.txt`). Vendored, not fetched: the bake needs no network and the exact source is in our
-  history; only `Recast/` is kept (Detour is not used).
+  history; only `Recast/` is kept (Detour's search and corridor are ours in Lua, `Walk.lua`).
 - `rcbake.cpp`, built by `bake.py` with MSVC into `<checkout>/target/nav/rcbake.exe`: one ADT a Recast tile (1024 cells
   of 0.52 yd), with a border holding the longest fall one of its edges starts. Around Recast's calls, ours:
   - **sunk**: a span deeper in the lowest liquid over it than SWIM (water), or under magma or slime at all, is no ground;
@@ -66,6 +66,14 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
 | MARKS (K) | 8 two-direction landmarks (16 `uint16`/node: 8 backward + 8 forward) | pack.py, bound.py | measured on the 41 walks (2026-12-10): Goldberg & Harrelson's `avoid` (SODA 2005 §4.3) 8x2 matches 16x1's byte budget while cutting walk 15 from 497,791 expanded to 282,501 (`10.4 s` CPU vs `17.9 s` with 16x1 on the fast loop, `38.4 s` in round 5) and total 41-walk CPU to `31.5 s` fresh / `30.3 s` one-state (vs `77.9 s` round 5, `63.1 s` today's grid). Bytes: Kalimdor `53.3 MB` (58 addons), Eastern Kingdoms `43.0 MB` (47 addons), under today's `58.5` and `45.6 MB` |
 | ON | 1e-6 cells (ON2, its square) | Walk.lua T.Sight | a point counts as on an edge's line this near it: the rounding of world points carried into cells (about 1e-13 cells at these magnitudes), far under the mesh's own cell. Without it a line along a wall, from one of its corners to the next, was out of sight as often as not (Orgrimmar's streets followed at mount speed: 18 plans and never arrived, against none) |
 | EDGE | 2 yd (4 and 8 off the mesh) | Arrow.lua | the bearing takes over this near the mapped edge (the old maps' 2, 4 and 8 samples) |
+
+Detour's own, taken with its corridor (Walk.lua's `T.Steer`), no choice of ours in them: `RANGE` = 30 x the body's
+radius 0.3056 yd = 9.17 yd (`pathOptimizationRange`, as RecastDemo's `Tool_Crowd.cpp` sets it and `DetourCrowd.h`
+advises, "radius * 30"); `moveAlongSurface`'s 64-node pool and `MAX_STACK` 48; `optimizePathTopology`'s `MAX_ITER` 32 and
+the rays' `MAX_RES` 32; `findCorners`' `MIN_TARGET_DIST` 0.01; the search's `H_SCALE` 0.999. Ours: `optimizePathTopology`
+runs whenever a move takes the player onto a polygon off the corridor, not on the crowd's 0.5 s timer (Detour: "Simply
+adjust the frequency of the call to match the needs to the agent"; a player is never steered by the corridor, and on the
+timer the needle pointed back through the portal just crossed for up to half a second at each cut corner).
 
 Derived, no choice in them: UNREACHED 65535 (a label past any map's yards: the largest is 20,170 on Kalimdor); LAND_REACH
 (bake.py's MAX_ERR, the furthest a landing lies from its polygon); the labels' whole yards (rounded down arc by arc, so
@@ -176,8 +184,11 @@ slice, measured 2026-12-10); the number of part folders is what `pack.py` prints
 - **Straightening**: stretches between fixed points (places, takeoffs, landings, shore portals), each pulled through its
   portals by the simple stupid funnel; each shore crossing slid to where the two speeds' seconds are least; again
   until nothing moves. The way's seconds are never more than the search's.
-- **Point location**: `T.Locate`: the polygon kept from frame to frame while it holds the player, or moved across its
-  portals; else the polygons holding the point, chosen by height range (its vertices', widened by a climb) when there
+- **Point location**: `T.Locate`: the polygon kept from frame to frame while it holds the player, or moved along the
+  surface from where it last located them (Detour's `moveAlongSurface`: across the portals within the circle on the move
+  to the first polygon holding the point; the corridor moves the same way, so the two never disagree: taking any
+  neighbour holding the point, polygons over each other at a vertex three share put the player on one the move never
+  crossed into, and the corridor planned again, Silithus, 2026-12-10); else the polygons holding the point, chosen by height range (its vertices', widened by a climb) when there
   is a height (the nearest height there among those whose range holds it; none holding it, the nearest polygon within
   OFF whose range does), "floors" when more than one and none. Left by an edge no portal crosses, with no height
   given, the height is the kept polygon's where the player left it: a body changes floors only by a portal or a fall,
@@ -185,10 +196,18 @@ slice, measured 2026-12-10); the number of part folders is what `pack.py` prints
   (Taking the only polygon holding the point put the player on the ground under Orgrimmar's gate deck whenever they
   brushed its parapet, kept them there, as it holds the whole courtyard, and the arrow led them along the ground into the
   parapet, 2026-12-10.)
-- **The arrow**: `T.Steer`: the funnel from where the player stands through the rest of its stretch: the needle turns
-  to its first corner; the yards past it are the path's own when the corner is the path's (a fastest way's suffix from
-  one of its corners is the fastest from there), else worked out once and kept. Straight on to a takeoff, it aims over
-  the edge at the landing when the line there leaves by that edge. Off the corridor, the itinerary is planned again.
+- **The arrow**: `T.Steer` follows the walk's corridor as Detour's `dtPathCorridor` is (ported, not vendored): the
+  corridor is the polygons from the player's to the goal's, its start moved along with the player every frame
+  (`movePosition`: `moveAlongSurface` through portals near the move, to the polygon `T.Locate` stands them on, merged by
+  `dtMergeCorridorStartMoved`), so cutting a corner or drifting off the plan's own polygons keeps it attached with no
+  plan; kept straight by `optimizePathVisibility` (a ray toward the second corner, `pathOptimizationRange` long, merged
+  by `dtMergeCorridorStartShortcut`) every frame and `optimizePathTopology` (a 32-expansion search toward the goal, the
+  front cut to the furthest corridor polygon it touched) whenever a move takes the player onto a polygon off the corridor; over a
+  drop by its landing (`moveOverOffmeshConnection`). The needle turns to the first corner of the funnel from the player
+  through the corridor (`findCorners`); the map's line runs from the player through those corners and on along the
+  path. The itinerary is planned again only when the corridor cannot be followed to the player (Detour's guidance:
+  "compare the desired and resulting polygon references. If the two do not match, then path replanning may be
+  needed"): another floor, a fall off the way, a teleport.
 - **The Compendium**: `T.GroundRead` derives the 128 x 128 cells of an ADT from its polygons (a cell holds a polygon
   where the polygon holds one of its 4 x 4 sample points), `T.Reach` seeds components from the player's points.
 
@@ -227,6 +246,11 @@ slice, measured 2026-12-10); the number of part folders is what `pack.py` prints
   across tiles are made when the second tile is added (`connectExtLinks`, `findConnectingPolys` within walkableClimb);
   off-mesh connections are one way unless `DT_OFFMESH_CON_BIDIR`. `dtNavMeshQuery::findPath` reopens closed nodes and
   scales its estimate by `H_SCALE` 0.999; its area costs must be at least 1 (an estimate at the cheapest speed).
+  `dtPathCorridor` (DetourCrowd/Source/DetourPathCorridor.cpp, commit 9f4ce644): `movePosition`, `findCorners`,
+  `optimizePathVisibility`, `optimizePathTopology`, `moveOverOffmeshConnection` and the `dtMergeCorridorStart*` merges;
+  `dtNavMeshQuery::moveAlongSurface`, `raycast`'s path, `initSlicedFindPath`, `updateSlicedFindPath` and
+  `finalizeSlicedFindPathPartial` (DetourNavMeshQuery.cpp); `dtCrowd::update`'s order and `updateTopologyOptimization`
+  (DetourCrowd.cpp).
 - J. S. B. Mitchell and C. H. Papadimitriou, "The weighted region problem", J. ACM 38(1), 1991: the fastest way bends
   at a region's border by Snell's law (the shore crossing's slide); L. Aleksandrov, A. Maheshwari, J.-R. Sack,
   "Determining approximate shortest paths on weighted polyhedral surfaces", J. ACM 52(1), 2005: Steiner points on

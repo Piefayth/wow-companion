@@ -56,6 +56,12 @@ Random players, facings and aims, the arrow's one frame after each:
       frames a second), in a fight for ten seconds and out for ten in turn from the aim on: planned in the fight, the
       needle never more than 90 degrees from the way ahead but past a reversal of the path, never held, never hidden
       (fast_and_starved)
+  19. a mounted player cutting the way's corners (tools/arrow_follow.py --cut: riding at the path's point after the one
+      the line leads on from) from Silithus's south to Gadgetzan and to Cenarion Hold: the walk's corridor followed with
+      them (Travel's T.Steer, Detour's corridor), planned again at most once, the needle never at a corner passed (behind
+      the player along the way, further than their turning circle: nearer, the corner they are turning round), never
+      held or hidden, and the line drawn from the player through the needle's corners and on along the way, never back to
+      a corner passed (corners_cut)
   15. on the shipped maps: the first way's frames and CPU across Orgrimmar, to Durotar's coast and to Thunder
       Bluff, standing and walking (Harvest's height the player's own); 60 frames walking a warm way at the
       Orgrimmar and Stormwind masters under 20 ms; Durotar's leg 11 walked, its needle blank at most 2 of 40 frames
@@ -225,6 +231,8 @@ def challenges(lua):
         frames()
         assert(point(10))
         local function paints() local n=0 for _,r in ipairs(ROUTES) do if r.lines then n=n+1 end end return n end
+        -- (the line drawn now: its head, the needle's point)
+        local function drawnAt(y) local r = ROUTES[#ROUTES] return r.lines and r.lines[1].pts[1].x == 50 and r.lines[1].pts[1].y == y end
         local draws = paints()
         corner(-10)
         P.north, P.run = 1,8
@@ -236,11 +244,12 @@ def challenges(lua):
         assert(point(10) and paints() == draws, "a slower alternate replaced the shown way")
         LOST, P.north = true, 3
         frames()
-        assert(point(-11) and paints() == draws + 1, "a lost way kept out a slower replacement")
+        assert(point(-11) and paints() > draws and drawnAt(-11), "a lost way kept out a slower replacement")
+        draws = paints()
         LOST, P.north, P.run = false, 4,10
         corner(1)
         frames()
-        assert(point(1) and paints() == draws + 2, "a visible incumbent kept out a real shortcut")
+        assert(point(1) and paints() > draws and drawnAt(1), "a visible incumbent kept out a real shortcut")
 
         WALK_MODE, STEER_FN = "straight", nil
         T.Data.transports = { [1] = { stops = {{ c=1, x=0, y=0, wait=0 }, { c=1, x=100, y=0, wait=0 }},
@@ -533,7 +542,8 @@ def walking_cost():
         local leg11 = a.way.path[11]
         -- (the player on the path, at its height there: put there, its ground read by the arrow's own load)
         p.north, p.west, p.speed, p.z = leg11.x, leg11.y, 7, leg11.z
-        a.way.k = 11
+        -- (put there, not walked: no polygon kept from where it stood, whose height a walk would carry)
+        a.way.k, a.at = 11, nil
         local function frame()
             if runner:IsShown() then runner:OnUpdate(1/60) end
             ARROW_FRAME:OnUpdate(1/60)
@@ -569,6 +579,13 @@ def walking_cost():
         -- (the way's own ground read again too, before frames are measured: the reads are a job's, not a frame's)
         for i = 1, 600 do if not a.footing then break end frame() end
         assert(not a.footing, "the way's ground never read again")
+        -- (put there, the way's corridor cannot be followed from where it was planned: planned again from leg 11, as a
+        -- teleport is; the frames measured are the warm way's from there)
+        for i = 1, 1200 do
+            if a.way and a.way.hx and not (a.search or a.continue or a.replan or a.footing or a.paint) then break end
+            frame()
+        end
+        assert(a.way and a.way.hx and not a.replan, "never followed from leg 11")
         collectgarbage()
         local mem0 = collectgarbage("count")
         local blank = 0
@@ -1405,8 +1422,9 @@ def jump_first():
 
 
 def recovery_and_paint():
-    """Verify PLAYER_ENTERING_WORLD clears loading, moving 'no way' retries without stopping,
-    aborted paint() retries on stationary frames, steering gaps detach line.from, and Errands/Route finish() skips dead errands."""
+    """Verify PLAYER_ENTERING_WORLD clears loading, moving 'no way' retries without stopping, the line while the corridor
+    is not followed starts at the held needle's point, a new way's line is drawn in the frame it steers, and Errands/Route
+    finish() skips dead errands."""
     lua = luagame.runtime()
     game(lua)
     lua.execute(open(ARROW, encoding="utf8").read())
@@ -1448,28 +1466,28 @@ def recovery_and_paint():
         p.north = 2
         for i = 1, 4 do tick(0.5) end
         assert(plans == 2 and a.way and a.way.hx == 50, "moving 'no way' did not recover without stopping")
-        -- 2. Steering gap detaches line.from; re-acquiring restores line.from
+        -- 2. The corridor not followed to here: the needle held at its last point while the way is planned again, the
+        -- line from that point on, not from the player; followed again, from the player through the needle's point
         assert(a.way.line and a.way.line.from == true)
         p.west = 5 -- step off the corridor so target() returns nil
         ARROW_FRAME:OnUpdate(1/60)
-        assert(a.way.line.from == true, "a one-frame steering gap detached the map line (flicker)")
-        ARROW_FRAME:OnUpdate(0.2); ARROW_FRAME:OnUpdate(0.2)
-        assert(a.way.line.from == false, "steering gap left player-origin map line attached")
+        assert(a.way.line.from == false and select(26, unpack(select(5, WC.Arrow.Observation()))) == "held",
+            "the corridor not followed: the line still from the player, or the needle not held")
         p.west = 0
         tick()
-        assert(a.way.line.from == true, "re-acquiring target did not re-attach player-origin map line")
-        -- 3. Aborted paint() clears way.mapK so stationary frames retry and paint
-        local beforeRoutes = #ROUTES
-        -- (no later legs built: the paint is the background job's, not the synchronous redraw)
-        a.way.drawn, a.way.mapK, a.way.later = nil, nil, nil
-        -- Queue paint while target is valid, then transiently break target before paint runs
+        local line = ROUTES[#ROUTES].lines[1]
+        assert(line.from == true and line.pts[1].x == a.way.hx, "followed again: the line not from the player through the needle's point")
+        -- 3. A new way: its line drawn in the frame its needle steers, before the job joining the legs after it has run;
+        -- then joined
+        local fresh = { c = 1, walks = 1, k = 1, path = { { x = 2, y = 0 }, goal }, rest = { 48, 0 }, water = { 0, 0 },
+            walk = { path = { { x = 2, y = 0 }, goal } }, legs = { { kind = "walk", to = goal, path = { { x = 2, y = 0 }, goal } } } }
+        a.way = fresh
         ARROW_FRAME:OnUpdate(1/60)
-        p.west = 5
-        RunJobs() -- paint aborts at target() check and clears way.mapK
-        assert(a.way.mapK == nil and #ROUTES == beforeRoutes)
-        p.west = 0 -- stationary on route again
-        tick()
-        assert(#ROUTES > beforeRoutes and a.way.drawn == a.way.k, "aborted paint() stayed wedged on stationary frames")
+        local drawn, n = ROUTES[#ROUTES].lines, #ROUTES
+        assert(drawn and drawn[1] == fresh.line and drawn[1].from == true and drawn[1].pts[1].x == goal.x and not fresh.later,
+            "a new way's line not drawn in the frame its needle steered")
+        RunJobs()
+        assert(fresh.later and #ROUTES > n and ROUTES[#ROUTES].lines[1] == fresh.line, "the legs after the walk never joined")
         -- 4. PLAYER_LEAVING_WORLD -> PLAYER_ENTERING_WORLD without LOADING_SCREEN_DISABLED clears loading
         local pBefore = plans
         ARROW_FRAME:OnEvent("PLAYER_LEAVING_WORLD")
@@ -1564,7 +1582,32 @@ def fast_and_starved():
         print("ok   18 %s: %d frames mounted under a starved slice, %d in fights, the needle never back" % (trip, len(rows), fought))
 
 
+def corners_cut():
+    """19: a mounted player cutting the way's corners: the corridor followed with them, the needle and the line ahead"""
+    import arrow_follow
+    for trip in ("gadgetzan", "silithus"):
+        rows = arrow_follow.run(trip, 14.0, 180.0, 30.0, 400.0, cut=True)
+        # (within the turning circle a needle back is the corner the player is turning round, ridden past it into a wall;
+        # further, a corner passed)
+        R = arrow_follow.circle(14.0, 180.0)
+        back = [r for r in rows if r["back"] and (r["behind"] > R or r["kind"] == "held")]
+        drawn = [r for r in rows if r["drawnBehind"] is not None]
+        behind = [r for r in drawn if r["drawnBehind"] > R]
+        stale = [r for r in drawn if r["stale"] or r["drawnFirst"] > 0]
+        plans = rows[-1]["plans"]
+        states = [(r["kind"], r["shown"] is None) for r in rows]
+        flips = sum(1 for a, b in zip(states, states[1:]) if a != b)
+        assert plans <= 1, "19 %s: planned again %d times" % (trip, plans)
+        assert not back, "19 %s: the needle at a corner passed at %d frames, first at %.2f s" % (trip, len(back), back[0]["t"])
+        assert not behind, "19 %s: the line drawn back to a corner passed at %d frames" % (trip, len(behind))
+        assert not stale and len(drawn) == len(rows), "19 %s: the line not the way's own from the player at %d frames, "             "undrawn at %d" % (trip, len(stale), len(rows) - len(drawn))
+        assert flips <= 2 * plans, "19 %s: the needle held or hidden and back %d times" % (trip, flips)
+        assert rows[-1]["left"] < 5, "19 %s: not followed to its end (%s yd left)" % (trip, rows[-1]["left"])
+        print("ok   19 %s: %d frames cutting corners, %d plans, the needle and the line ahead" % (trip, len(rows), plans))
+
+
 if __name__ == "__main__":
+    corners_cut()
     fast_and_starved()
     footing_and_drawn()
     jump_first()
