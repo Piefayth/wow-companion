@@ -26,8 +26,8 @@ for i, s in ipairs({ { A, true }, { B, true }, { C }, { C }, { D }, { F } }) do
 	STEPS[i] = { id = i, step = i, plan = "Town run", text = ("Step %d at %s"):format(i, s[1].name),
 		place = { npc = s[1].npc }, at = s[1], done = {}, doneAt = s[2] and 1 or nil, added = 0 }
 end
-STEPS[4].press = { label = "Collect 3 sales", macro = "/run WCMailCollect()" }
-STEPS[5].press = { label = "Mail to Bank", macro = "/run WCMailSend(\"Bank Alt\", {})" }
+STEPS[4].done = { collected = { source = "auction" } }
+STEPS[5].done = { bought = { item = 3730, count = 200, got = 0 } }
 STEPS[5].failed = { why = "200 quoted at 1s77c each, limit 1s49c", at = 0 }
 STANDING = { id = 9, text = "Scan the Orgrimmar house", place = { nearest = "auction" }, at = D, done = {}, added = 1 }
 AIMED = nil
@@ -60,7 +60,14 @@ WC.Errands = {
 }
 WC.Market = WC.Market or {}
 WC.Market.Open = WC.Market.Open or function() return nil end
-WC.Mail = WC.Mail or { Open = function() return false end }
+MAILOPEN = true
+WC.Mail.CanCollect = function() return true end
+WC.Mail.CanCompose = function() return true end
+WC.Mail.House = function() end
+WC.Mail.Collect = function(pick)
+	assert(WC.Pressing() and pick == WC.Mail.House)
+	COLLECTED = (COLLECTED or 0) + 1
+end
 """
 
 

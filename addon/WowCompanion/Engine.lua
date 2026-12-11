@@ -56,7 +56,7 @@ WC = WC or {}
 --     the stack (every chunk of agent code is compiled under WC.AGENT_CHUNK, which the stack names:
 --     "[=code]:6: in function", measured 2026-12-06). A query of the house asks this and refuses.
 --   WC.Press(what, fn, ...) runs fn as the player's press: the entry of every press (a tool page's secure
---     buttons' macro, WCAHBid, the press a macro names). Refused, an error saying so, when agent code
+--     button or an errand's action). Refused, an error saying so, when agent code
 --     is running, or when what called the entry is the game's C code or a tail call (a press handed
 --     straight to a timer, a script or a hook, or tail-called out of a callback: its caller is no macro's
 --     chunk and no code of ours). WC.Pressing() -> inside one: an act asks this and does nothing outside.
@@ -915,29 +915,6 @@ do
 		for _, g in ipairs(files[addon].globals) do if g == global then return end end
 		table.insert(saved[addon], global)
 		table.insert(files[addon].globals, global)
-	end
-	-- Legacy agent-module tables formerly stored in WowCompanionDB.mods (migrated once by
-	-- WowCompanion_Agent/ModuleSaves.lua, preserving its two-phase _moved /reload guard;
-	-- Core's Problems stays for Board.lua and PriceChart is discarded).
-	function WC.LegacyMods()
-		local old = WowCompanionDB and WowCompanionDB.mods
-		if not old then return nil end
-		old.PriceChart = nil
-		if next(old) == nil then
-			WowCompanionDB.mods = nil
-			return nil
-		end
-		local out = {}
-		for name, db in pairs(old) do
-			if name ~= "Problems" then out[name] = db end
-		end
-		return next(out) and out or nil
-	end
-	function WC.ClearLegacyMod(name)
-		local old = WowCompanionDB and WowCompanionDB.mods
-		if not old or name == "Problems" then return end
-		old[name] = nil
-		if next(old) == nil then WowCompanionDB.mods = nil end
 	end
 end
 

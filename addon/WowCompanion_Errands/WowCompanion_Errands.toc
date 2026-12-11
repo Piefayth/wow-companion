@@ -10,4 +10,3 @@ Route.lua
 ErrandsTracker.lua
 ErrandsRoute.lua
 ErrandsPages.lua
-MailTake.lua

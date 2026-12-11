@@ -1,7 +1,5 @@
 """Writes addon/Harvest/Summons.lua: every creature a player's spell can summon under its
-control: Kills.lua's answer for a kill with no unit to ask whose it is, and the one-time removal
-of every record Harvest journaled of them before Units.lua and Kills.lua skipped
-player-controlled creatures (Model.lua's Unsummon).
+control. Kills.lua uses the list when a dead creature has no unit token.
 
     python -I tools/guard.py tools/make_summons.py
 
@@ -10,9 +8,8 @@ one a skill line teaches (SkillLineAbility) or an item casts (ItemEffect), and e
 those trigger (SpellEffect's EffectTriggerSpell); its summons are its SpellEffect rows of
 Effect 28 (SUMMON: EffectMiscValue_0 the creature, EffectMiscValue_1 its SummonProperties)
 under a SummonProperties Control of 1 (guardian), 2 (pet) or 3 (possessed), and of Effect 56
-(SUMMON_PET). Build 71139: 288 creatures. The same creature can also be an NPC's (Earthbind
-and Windfury Totem, Voidwalker) or stand in the world (the pet shops' critters): the player
-chose to remove those records too (2026-12-03).
+(SUMMON_PET). Build 71139: 288 creatures. NPCs can summon some of these creatures too, so the list alone
+cannot identify their owner.
 """
 import collections
 import os
@@ -52,9 +49,8 @@ def main():
     ids = summons()
     lines = ["-- Written by tools/make_summons.py from the client's tables, build %s: the %d creatures a"
              % (gamedata.BUILD, len(ids)),
-             "-- player's spell can summon under its control. Read by Kills.lua (a kill with no unit to ask",
-             "-- whose it is: one of these may be a player's) and by Model.lua's Unsummon and Loot.lua's",
-             "-- unsummon, the one-time removal of every record of them. Written again for a new build.",
+             "-- player's spell can summon under its control. Without a unit token, Kills.lua skips these",
+             "-- creatures because the game cannot identify their owner.",
              "Harvest.Summons = {"]
     for i in range(0, len(ids), 12):
         lines.append("\t" + " ".join("[%d] = true," % n for n in ids[i:i + 12]))

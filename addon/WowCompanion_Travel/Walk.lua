@@ -36,7 +36,7 @@
 --                          on the polygons holding it whose height range (their vertices', widened by a climb and
 --                          ze) holds z; on all holding it when it has none; it seeds their components when they are
 --                          one. A handle: .got (the components reached that no walk from a fixed place gets to),
---                          .id, .Step(more): true when done, false to be gone on with, nil when it cannot tell
+--                          .Step(more): true when done, false to be gone on with, nil when it cannot tell
 --                          (an ADT would not load or is not the shape its counts say). nil where inst has no maps
 --   T.GroundRead(inst, key, reach)  ADT key's cells read: false where the map holds nothing there, true while the
 --                          map or the ADT's part is loaded (ask again), nil when it would not load; else a job whose
@@ -46,7 +46,8 @@
 --                          reached count below), .spread (the yards between the cell's highest and lowest
 --                          surface, at most 255) and .floors ({ [cell] = { z, ... } }: the heights of a cell's
 --                          floors when more than one, a floor beginning where a surface is more than FLOOR over
---                          the one under it). A cell holds a polygon where the polygon holds one of the cell's
+--                          the one under it). The map keeps one raster per ADT. Each reach filters its
+--                          component-dependent cells from the same samples. A cell holds a polygon where the polygon holds one of the cell's
 --                          4 x 4 sample points (every 2 cells of the mesh, at their middles); the polygon's
 --                          surface there is its height at those points, their mean
 --   T.WalkFrom(from, speeds) -> a reusable single-source search handle: S.To(to) returns a walk job (T.Walk's shape)
@@ -233,7 +234,7 @@ local function source(d, inst, key)
 	if d.tried[part] then return nil end
 	fresh()
 	-- (another reader may have loaded it while this one waited for its frame)
-	if d.tiles[key] then return d.tiles[key] end
+	if d.tiles[key] then return true end
 	if d.tried[part] then return nil end
 	d.tried[part] = true
 	counted("load", T.Game.LoadAddOn, name(inst, part))
@@ -1221,13 +1222,11 @@ local function need(J, inst, d, key, hold, surface)
 	end
 end
 
-local reaches = 0
 function T.Reach(inst, points)
 	if not T.HasWalkMaps(inst) then return nil end
-	reaches = reaches + 1
 	local walk = reaching(NONE, NONE)
 	walk.beyond = true
-	local handle = { id = reaches, got = walk.got }
+	local handle = { got = walk.got }
 	local J = job(function(J)
 		local d = T.WalkMaps(inst)
 		while d == true do J.pace() d = T.WalkMaps(inst) end
@@ -1235,7 +1234,7 @@ function T.Reach(inst, points)
 		local hold = {}
 		local seeds, cand = {}, {}
 		for _, p in ipairs(points) do
-			local A = need(J, inst, d, select(1, T.TileAt(p.x, p.y)) or -1, hold)
+			local A = need(J, inst, d, select(1, T.TileAt(p.x, p.y)) or -1, hold, true)
 			if A == nil then return nil end
 			if A then
 				local px, pz = (p.y - A.y0) / CS, (p.x - A.x0) / CS
@@ -1279,30 +1278,63 @@ function T.Reach(inst, points)
 	return handle
 end
 
-function T.GroundRead(inst, key, reach)
-	local d = T.WalkMaps(inst)
-	if d == nil or d == true then return d end
-	local part = byte(d.partOf, key + 1)
-	if part == 0 then return false end
-	if not d.tiles[key] then
-		local src = source(d, inst, key)
-		if src == nil then return nil end
-		return true
+-- A cell's surfaces are (signed component, height) pairs. Fixed components share tag 1;
+-- other components use their id + 2. Water has the negative tag.
+local function cellGround(surfaces, got)
+	if #surfaces == 2 and not got then return surfaces[1] > 0 and 1 or 2, 0 end
+	local heights, kind = {}, 2
+	for i = 1, #surfaces, 2 do
+		local tag = surfaces[i]
+		if not got or abs(tag) == 1 or got[abs(tag) - 2] then
+			heights[#heights + 1] = surfaces[i + 1]
+			if tag > 0 then kind = 1 end
+		end
 	end
-	local got, fixed = reach and reach.got, d.fixed
+	if #heights == 0 then return 3, 0 end
+	if #heights == 1 then return kind, 0 end
+	table.sort(heights)
+	local levels
+	for i = 2, #heights do
+		if heights[i] - heights[i - 1] > FLOOR then
+			levels = levels or { heights[1] }
+			levels[#levels + 1] = heights[i]
+		end
+	end
+	return kind, min(255, floor(heights[#heights] - heights[1])), levels
+end
+
+local function groundBytes(cells)
+	local chunks = {}
+	for i = 1, #cells, 4096 do chunks[#chunks + 1] = char(unpack(cells, i, i + 4095)) end
+	return concat(chunks)
+end
+
+local function groundJob(body)
 	local read = {}
-	local J = job(function(J)
-		local hold = {}
-		local A = need(J, inst, d, key, hold)
-		if not A then return nil end
-		-- each polygon's surfaces in the cells it holds sample points of: (cell, sum, count) per polygon and cell
-		local surf = {} -- [cell] = { z, z, ... } one a polygon reached; kind per cell
-		local kinds, missed, work = {}, {}, 0
+	local J = job(function(J) return body(J, read) end)
+	function read.Step(more)
+		if not J then return read.kinds and true end
+		local done, ok = J.resume(more)
+		if not done then return false end
+		J = nil
+		return ok
+	end
+	return read
+end
+
+-- One surface raster per map tile. After sampling, keep packed cells and just the
+-- exceptions a new reach can change. Navigation's vertices and links may be released.
+local function sampleGround(inst, d, key)
+	return groundJob(function(J, read)
+		local A = need(J, inst, d, key, {}, true)
+		if not A then d.ground[key] = nil return nil end
+		local surf = {}
+		local changes, work = {}, 0
 		local vx, vz, vh, pv, pn = A.vx, A.vz, A.vh, A.pv, A.pn
 		for p = 1, A.np do
 			local c = A.pc[p]
-			local reached = not got or got[c] or byte(fixed, c + 1) > 0
-			local kind = A.pw[p] and 2 or 1
+			local component = byte(d.fixed, c + 1) > 0 and 1 or c + 2
+			local tag = A.pw[p] and -component or component
 			local e, n = (p - 1) * NVP, pn[p]
 			local sums, counts = {}, {}
 			local a = pv[e + 1]
@@ -1337,58 +1369,73 @@ function T.GroundRead(inst, key, reach)
 					end
 				end
 			end
-			for cell, s in pairs(sums) do
-				if reached then
-					local list = surf[cell]
-					if not list then list = {} surf[cell] = list end
-					list[#list + 1] = s / counts[cell]
-					if kind == 1 or not kinds[cell] then kinds[cell] = kind end
-				else
-					missed[cell] = true
+			for cell, sum in pairs(sums) do
+				local list = surf[cell]
+				if not list then
+					list = {}
+					surf[cell] = list
 				end
+				list[#list + 1], list[#list + 2] = tag, sum / counts[cell]
 			end
 			work = work + 1
 			if work % 64 == 0 then J.pace() end
 		end
-		local k, s, floors = {}, {}, {}
+		local kinds, spread, floors = {}, {}, {}
 		for cell = 1, COMPENDIUM * COMPENDIUM do
 			local list = surf[cell]
 			if list then
-				table.sort(list)
-				local lo, hi = list[1], list[#list]
-				k[cell], s[cell] = kinds[cell], min(255, floor(hi - lo))
-				local fl
-				for i = 2, #list do
-					if list[i] - list[i - 1] > FLOOR then
-						fl = fl or { list[1] }
-						fl[#fl + 1] = list[i]
-					end
+				kinds[cell], spread[cell], floors[cell] = cellGround(list)
+				local component = abs(list[1])
+				for i = 3, #list, 2 do
+					if abs(list[i]) ~= component then changes[cell] = list break end
 				end
-				-- a floor's height is its lowest surface's
-				if fl then floors[cell] = fl end
+				if not changes[cell] and component > 1 then changes[cell] = component - 2 end
 			else
-				k[cell], s[cell] = missed[cell] and 3 or 0, 0
+				kinds[cell], spread[cell] = 0, 0
 			end
 			if cell % 4096 == 0 then J.pace() end
 		end
-		local ka, sa = {}, {}
-		for i = 1, COMPENDIUM * COMPENDIUM, 4096 do
-			ka[#ka + 1] = char(unpack(k, i, i + 4095))
-			sa[#sa + 1] = char(unpack(s, i, i + 4095))
-		end
-		read.kinds, read.spread, read.floors = concat(ka), concat(sa), floors
+		read.kinds, read.spread, read.floors = groundBytes(kinds), groundBytes(spread), floors
+		read.changes = changes
 		return true
 	end)
-	local failed
-	function read.Step(more)
-		if read.kinds then return true end
-		if failed then return nil end
-		local done, ok = J.resume(more)
-		if not done then return false end
-		if not ok then failed = true return nil end
-		return true
+end
+
+function T.GroundRead(inst, key, reach)
+	local d = T.WalkMaps(inst)
+	if d == nil or d == true then return d end
+	d.ground = d.ground or {}
+	local tile = d.ground[key]
+	if not tile then
+		local src = source(d, inst, key)
+		if not src or src == true then return src end
+		tile = sampleGround(inst, d, key)
+		d.ground[key] = tile
 	end
-	return read
+	if not reach then return tile end
+	return groundJob(function(J, read)
+		local ok = tile.Step(J.more)
+		while ok == false do coroutine.yield() ok = tile.Step(J.more) end
+		if not ok then return nil end
+		if not next(tile.changes) then
+			read.kinds, read.spread, read.floors = tile.kinds, tile.spread, tile.floors
+			return true
+		end
+		local kinds, spread, floors = {}, {}, {}
+		for cell = 1, #tile.kinds do
+			local change = tile.changes[cell]
+			if type(change) == "table" then
+				kinds[cell], spread[cell], floors[cell] = cellGround(change, reach.got)
+			elseif change and not reach.got[change] then
+				kinds[cell], spread[cell] = 3, 0
+			else
+				kinds[cell], spread[cell], floors[cell] = byte(tile.kinds, cell), byte(tile.spread, cell), tile.floors[cell]
+			end
+			if cell % 4096 == 0 then J.pace() end
+		end
+		read.kinds, read.spread, read.floors = groundBytes(kinds), groundBytes(spread), floors
+		return true
+	end)
 end
 
 -- The walk ------------------------------------------------------------------------------------------------------

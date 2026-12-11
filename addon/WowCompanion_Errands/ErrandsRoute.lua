@@ -340,9 +340,9 @@ WC.Companion.AddTab("Errands", function(p)
 	-- the errands changed or were measured again, the house read: the place shown drawn again (the house
 	-- and the mailbox opening and closing change which steps can be pressed; the player's listings come
 	-- and a cancel goes out and is answered; an item's key come, "Loading")
-	tool = WC.ToolPage(p, front, "Errands", { "INPUT_MODE", "ERRANDS_CHANGED", "ERRANDS_MEASURED", "AH_BUY", "AH_LOOK", "AH_CANCEL", "AUCTION_POST", "AUCTION_POST_ENDED" },
+	tool = WC.ToolPage(p, front, "Errands", { "INPUT_MODE", "ERRANDS_CHANGED", "ERRANDS_MEASURED", "AH_BUY", "AH_LOOK", "AH_CANCEL", "AUCTION_POST", "AUCTION_POST_ENDED", "MAIL_TAKE", "MAIL_SEND", "MAIL_COMMAND" },
 		{ "AUCTION_HOUSE_THROTTLED_SYSTEM_READY", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "OWNED_AUCTIONS_UPDATED", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE",
-			"ITEM_KEY_ITEM_INFO_RECEIVED" })
+			"ITEM_KEY_ITEM_INFO_RECEIVED", "MAIL_INBOX_UPDATE", "MAIL_SEND_INFO_UPDATE", "CURSOR_CHANGED" })
 	routeFrame()
 	route.frame:Hide()
 	if WC.Companion.Opens then

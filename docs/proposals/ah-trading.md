@@ -60,10 +60,9 @@ the Agent, the Bags' plan, the Prices tab and the keyboard become its callers.
    and whether it is still the floor (from the last search or scan). A cancel press
    (`WC.Trade.Cancel(auctionID)`) says its cost first (`GetCancelCost`). A
    reprice is a cancel and a post.
-4. **One mail press: `WCMailCollect()` (now `WC.Mail.Collect`, Mail.lua).** At an open mailbox it takes every
-   auction house mail: sale gold (reading each invoice first), expired and
-   cancelled returns, purchases if they come by mail. `WCMailTake` (Errands)
-   becomes a filter on the same taking loop rather than a second one.
+4. **One mail collection loop.** At an open mailbox an auction collection errand takes sale gold
+   after reading each invoice, outbid refunds, returns and purchases. A carry errand filters the
+   same loop to attachments its bags still need.
 5. **One record: `WowCompanionMarketDB.trades[character]`**, forward only, one
    line per event: bought (units, total), posted (auction, units, unit price,
    hours, deposit), cancelled (units, cost), expired, sold (from the mail's

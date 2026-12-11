@@ -894,18 +894,19 @@ function X.ListingOrder(id, auctionID)
 			return nil, T().FailedItem(id) and "No answer" or book and (book.full and "Gone" or "Not listed") or "Reading"
 		end
 		local least = r.minBid or 0
-		local offered = bid and (amount or least) or buyout
-		local buys = not bid or buyout and offered >= buyout
-		local cost = buys and buyout or offered
+		local cost, buys, why
+		if not T().Listed(auctionID) then return nil, T().FailedItem(id) and "No answer" or "Reading" end
+		if bid then
+			if next(errors) then return nil, "Check amount" end
+			cost, buys, why = T().BidQuote(auctionID, amount or least, id)
+		else
+			cost, buys = buyout, true
+			why = r.mine and "Yours" or not cost and "No buyout" or select(2, T().CanBuy(id, 1, cost, nil, auctionID))
+		end
 		local words = cost and ((buys and "Buy for " or "Bid ") .. money(cost)) or nil
-		local why = r.mine and "Yours" or (bid and next(errors) and "Check amount") or
-			(bid and least == 0 and "No bids") or (bid and offered < least and "Below minimum")
-			or (bid and not buys and r.bidder and r.bidder == UnitGUID("player") and "Yours") or not cost and "No buyout"
-		if not why and not T().Listed(auctionID) then why = T().FailedItem(id) and "No answer" or "Reading" end
-		if not why then why = select(2, T().CanBuy(id, 1, cost, nil, auctionID)) end
 		if why then return nil, why, words end
 		return table.concat({ house(), id, auctionID, r.link or "", r.units or 1, buyout or 0, r.bid or 0,
-			least, bid and "bid" or "buy", cost }, "|"), nil, words, cost, buys
+			least, buys and "buy" or "bid", cost }, "|"), nil, words, cost, buys
 	end
 	local function action(bid, r, buyout)
 		local token, why, words = quote(bid, r, buyout)

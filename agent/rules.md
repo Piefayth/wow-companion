@@ -19,8 +19,6 @@ These rules are the core. Before the work a request needs, read its file in agen
   here, or any change to the addon or the companion (with `docs/game-code-rules.md`).
 - `addons.md`: finding, installing, updating or removing addons.
 
-With a topic file, read its section in player/findings.md when there is one (below).
-
 A message opening with <rules> names the files here changed since your last message: a
 copy read before is out of date, so read it again before work it covers. A long one opens
 with its sections; read the whole file, not its first lines.
@@ -178,7 +176,7 @@ for the rest. Each step has a `kind`:
   - `plan`: a checklist with one or more `steps` (`to`, `need`, `map`/`x`/`y`, `label`, `note`, `macro`, `cost`). An addressed step uses the row for its target. Put a standalone macro on a step without `to`. Completion reads live game state. Open a saved plan with a `page` pointing to `plan:<name>`.
   - `inventory` takes an `item` ID. Each character's bags, bank, inbox and incoming parcels have a count row wherever they hold the item. A recorded read or send time follows its count. `Never read` lists places with no reading.
   - `live`: optional `label`, `values` (`kind`: `bag_count`, `bank_count`, `gold`, `currency`, `spell_cd`, `item_cd`, `aura`, `quest`, `skill`, `xp`, `reputation`, `distance`, `zone`, `price`, `scan_age`, `countdown`, `bag_free`, `equipped`, `errand`; plus `id`/`need`/`map`/`x`/`y`/`house`/`label`; `distance` takes `target`, an `npc:`/`object:` address, or `map`/`x`/`y`; `countdown` takes `target`, a `time()` value).
-  - `actions`: optional `label`, `buttons` (`label`, optional `detail`, `macro` + `cost` + `times` for a protected player press, `guide` `{ to | map/x/y/name }`, `pin` `{ to | map/x/y/name }`, or `to` + optional `open_tab: true`). Protected actions and spending remain the player's press (`cost: true` holds). Anything an addon may not do for them but a macro can express (equipping, /console settings, leaving a group, /roll) is such an action: `macro` the macro text, `label` two or three words. An errand's act (a buy, post, send or cancel at its place) is the errand's own press, never a panel macro: a panel names the errand (`errand:<id>` in a `list` or a `plan` step), drawn as the Errands tab draws it: its own words and state (a `label` is not shown for it), cross its press where it can act, else its page. They see the label (and `detail`, when given), never the macro, and press it themselves, so the macro does exactly what its label says and nothing more.
+  - `actions`: optional `label`, `buttons` (`label`, optional `detail`, `macro` + `cost` + `times` for a protected player press, `guide` `{ to | map/x/y/name }`, `pin` `{ to | map/x/y/name }`, or `to` + optional `open_tab: true`). Protected actions and spending remain the player's press (`cost: true` holds). Anything an addon may not do for them but a macro can express (equipping, /console settings, leaving a group, /roll) is such an action: `macro` the macro text, `label` two or three words. An errand's act (a bid, buy, post, cancel or mail step at its place) is the errand's own press, never a panel macro: a panel names the errand (`errand:<id>` in a `list` or a `plan` step), drawn as the Errands tab draws it: its own words and state (a `label` is not shown for it), cross its press where it can act, else its page. They see the label (and `detail`, when given), never the macro, and press it themselves, so the macro does exactly what its label says and nothing more.
   - `facts`: optional `label`, `rows`, each a typed fact the panel draws in our style (never words of yours as a value): `{ kind: "thing", to }` (an address: its page's door with its icon), `{ kind: "count"|"percent", label, n }`, `{ kind: "money", label, copper }`, `{ kind: "date", label, at }` (a `time()` value), `{ kind: "change", label, before, after, money? }` (drawn as the change, green or red), `{ kind: "none", label }` (nothing is known). A value of one thing among several names it with `of` (its address): the values with an `of` are drawn as a table, a row per thing and a column per label. Labels are a few words; what you would explain goes in `say`. A house's price or scan time is never a fact: it is a `live` price or a `chart`, read from the house, shown once.
 - no steps: they asked a question, or nothing needs to change in game.
 
@@ -205,7 +203,7 @@ and setup: follow it. These rules are the same for every player, so when they st
 a new preference or change one, write it in player/profile.md (short, dated), never
 in these rules. What was learned in this player's own play (facts about their
 characters, their auction house, their class, and the cases behind a topic file's
-rules) is player/findings.md, a section per topic file; where an installed addon here
+rules) is player/findings.md, a section per topic file, given whole in your prompt; where an installed addon here
 differs from the stock one its integrations/ file describes, player/integrations-notes.md
 says how. A new finding of that kind goes there (short, dated), never in these rules.
 To send a fix or an improvement back to the developers, CONTRIBUTING.md says how.

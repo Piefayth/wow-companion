@@ -36,8 +36,8 @@ and be ready in well under a second.
    tools/load_all.py), within the loading screen.
 3. **Correct by construction.** `fold`, a hash of the fold's code (Records, Places, Book, Grid, the
    checklist's fold, Harvest's Model), written by install as Build.lua is: any change refolds from
-   scratch. `folded`: each folded chunk's number and length (Model.lua's Unsummon rewrites old chunks):
-   any change refolds. Live folding is already the later read's (2026-12-05: the same scope, time and
+   scratch. `folded` holds the last closed chunk's number. Closed chunks stay unchanged.
+   Live folding is already the later read's (2026-12-05: the same scope, time and
    chunk streams; tools/test_checklist.py case 17), so the fold at logout is the fold of the chunks
    through the session just closed.
 4. **Per session.** The save parsed; a creature unpacked when first asked for (the player's map's
@@ -46,7 +46,7 @@ and be ready in well under a second.
    stores strings already made.
 5. **The gate.** Fold chunks 1..k, pack, unpack, fold k+1..n: equal to folding 1..n (every creature's
    facts and places, Book's entries, the cells), on test_checklist's random worlds and on the real
-   journal at several cuts (book_replay); a code or chunk change refolds.
+   journal at several cuts (book_replay); a fold code change refolds.
 
 ## Expected
 
