@@ -1724,10 +1724,10 @@ function M.srcPlace(src, row)
 	for map in pairs(c and c.points or {}) do if not first or map < first then first = map end end
 	return first and zoneName(first) or nil
 end
--- the names of the first few things, "A, B…"
+-- the names of the first few things, "A, B…" (plain text: captions read in Style.CAPTION)
 local function names(list, n)
 	local out = {}
-	for i = 1, math.min(n, #list) do out[i] = list[i].name end
+	for i = 1, math.min(n, #list) do out[i] = (list[i].name or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") end
 	return table.concat(out, ", ") .. (#list > n and "…" or "")
 end
 -- an NPC's name: the book's, the game's, other players'
@@ -3012,7 +3012,7 @@ function M.lootSection(e)
 	for _, g in ipairs(M.GET) do
 		local l = g.way ~= first and by[g.way]
 		if l then
-			rows[#rows + 1] = { key = "loot:" .. g.way, name = g.one or LOOT_LIST[g.way] or g.list, right = names(l, 2), icon = lootIcon(g.way), go = go }
+			rows[#rows + 1] = { key = "loot:" .. g.way, name = ("%s (%d)"):format(LOOT_LIST[g.way] or g.list, #l), right = names(l, 2), icon = lootIcon(g.way), go = go }
 		end
 	end
 	if #rows == 0 then return nil end
@@ -3034,15 +3034,13 @@ end
 -- How we know: the thing's page's last row, a door to where its facts came from
 function M.thingHowDoor(e)
 	local from = {}
-	if not e.unseen then from[#from + 1] = "your play" end
+	if not e.unseen then from[#from + 1] = "Your play" end
 	local c = e.claims
 	if c and (c.build or (e.npc and (C.Claims.Vendor(e.npc) or C.Claims.Trainer(e.npc))) or #C.Claims.LootOf(e.npc and "npc" or "object", e.npc or e.object) > 0) then
-		from[#from + 1] = "other players' records"
+		from[#from + 1] = #from == 0 and "Other players" or "other players"
 	end
-	if c and c.drops then from[#from + 1] = "Drop Tables' counts" end
-	local words = "Where these facts come from"
-	if #from == 1 then words = "From " .. from[1]
-	elseif #from > 1 then words = ("From %s and %s"):format(table.concat(from, ", ", 1, #from - 1), from[#from]) end
+	if c and c.drops then from[#from + 1] = "Drop Tables" end
+	local words = #from > 0 and table.concat(from, ", ") or "Sources"
 	return { label = "How we know", right = "", how = true, rows = { { key = "how", name = words, right = "", icon = [[Interface\Icons\INV_Misc_Note_01]], go = P.thing(levelKey(e, "known")) } } }
 end
 -- a day as the item page says one: "4 Dec"
