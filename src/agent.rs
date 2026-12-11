@@ -236,7 +236,7 @@ fn notes_age(slot: &str, notes: &std::path::Path) -> Option<String> {
 }
 
 /// The system prompt's second half, written for each run: which conversation this
-/// is (its name as the player gave it, and its key), the player's profile, their standing
+/// is (its name as the player gave it, and its key), the player's profile and findings, their standing
 /// rules for work (`player_rules`), its enabled tool, its notes, and where their character is.
 /// The CLI takes one file to append. `seen`: whose `notes-seen` file counts the requests
 /// (the conversation's, or its thread's on another engine, engine.rs).
@@ -252,6 +252,13 @@ fn appended_prompt(slot: &str, seen: &str, setup: &str) -> io::Result<std::path:
     text.push_str(
         &std::fs::read_to_string(crate::context::profile())
             .unwrap_or_else(|_| "(none yet: player/profile.md does not exist)".to_string()),
+    );
+    // in the prompt itself, as the profile is: a file the rules only point at was not read (the
+    // player's Hand of Justice finding, 2026-12-11: one agent of three opened it)
+    text.push_str("\n\n# What this player's play taught (player/findings.md)\n\n");
+    text.push_str(
+        &std::fs::read_to_string(crate::data::dir().join("findings.md"))
+            .unwrap_or_else(|_| "(none yet: player/findings.md does not exist)".to_string()),
     );
     if crate::settings_page::dev_load(&settings, slot) {
         text.push_str("\n\n");

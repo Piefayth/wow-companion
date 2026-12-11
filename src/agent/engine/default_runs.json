@@ -1,6 +1,6 @@
 [
  {
-  "appended": "# This conversation\n\nMain (key `main`)\n\n# The player's profile (player/profile.md)\n\n(none yet: player/profile.md does not exist)\n\n# Your notes (<HOME>\\player\\notes-main.md; never written; cap 4 KB)\n\n(none yet: the file does not exist)\n\n# Their character\n\nThe game's export as of the player's last UI reload, with the Lua errors since the game launched and the integrations installed, is in <COMPANION>\\character.txt. A message that opens with <character> means it changed since your last one and says where each section is: read the sections the request needs.\n\n# Where things are\n\nSETUP\n",
+  "appended": "# This conversation\n\nMain (key `main`)\n\n# The player's profile (player/profile.md)\n\n(none yet: player/profile.md does not exist)\n\n# What this player's play taught (player/findings.md)\n\n(none yet: player/findings.md does not exist)\n\n# Your notes (<HOME>\\player\\notes-main.md; never written; cap 4 KB)\n\n(none yet: the file does not exist)\n\n# Their character\n\nThe game's export as of the player's last UI reload, with the Lua errors since the game launched and the integrations installed, is in <COMPANION>\\character.txt. A message that opens with <character> means it changed since your last one and says where each section is: read the sections the request needs.\n\n# Where things are\n\nSETUP\n",
   "argv": [
    "--settings",
    "<COMPANION>\\runs\\11\\hooks.json",
@@ -44,7 +44,7 @@
   "stdin": "<character>\nChanged since your last message: WowCompanion context, 2026-12-01 10:00:00\nSections by line: character 2-3, bags 4-5\n</character>\n\n<player>hello</player>"
  },
  {
-  "appended": "# This conversation\n\nSix (key `quick`)\n\n# The player's profile (player/profile.md)\n\n(none yet: player/profile.md does not exist)\n\n# Your notes (<HOME>\\player\\notes-quick.md; never written; cap 4 KB)\n\n(none yet: the file does not exist)\n\n# Their character\n\nThe game's export as of the player's last UI reload, with the Lua errors since the game launched and the integrations installed, is in <COMPANION>\\character-quick.txt. A message that opens with <character> means it changed since your last one and says where each section is: read the sections the request needs.\n\n# Where things are\n\nSETUP\n",
+  "appended": "# This conversation\n\nSix (key `quick`)\n\n# The player's profile (player/profile.md)\n\n(none yet: player/profile.md does not exist)\n\n# What this player's play taught (player/findings.md)\n\n(none yet: player/findings.md does not exist)\n\n# Your notes (<HOME>\\player\\notes-quick.md; never written; cap 4 KB)\n\n(none yet: the file does not exist)\n\n# Their character\n\nThe game's export as of the player's last UI reload, with the Lua errors since the game launched and the integrations installed, is in <COMPANION>\\character-quick.txt. A message that opens with <character> means it changed since your last one and says where each section is: read the sections the request needs.\n\n# Where things are\n\nSETUP\n",
   "argv": [
    "--settings",
    "<COMPANION>\\runs\\12\\hooks.json",
@@ -90,7 +90,7 @@
   "stdin": "<character>\nChanged since your last message: WowCompanion context, 2026-12-01 10:00:00\nSections by line: character 2-3, bags 4-5\n</character>\n\n<companion>carry on</companion>"
  },
  {
-  "appended": "# This conversation\n\nFour (key `r1`)\n\n# The player's profile (player/profile.md)\n\n(none yet: player/profile.md does not exist)\n\n# Your notes (<HOME>\\player\\notes-r1.md; never written; cap 4 KB)\n\n(none yet: the file does not exist)\n\n# Their character\n\nThe game's export as of the player's last UI reload, with the Lua errors since the game launched and the integrations installed, is in <COMPANION>\\character-r1.txt. A message that opens with <character> means it changed since your last one and says where each section is: read the sections the request needs.\n\n# Where things are\n\nSETUP\n",
+  "appended": "# This conversation\n\nFour (key `r1`)\n\n# The player's profile (player/profile.md)\n\n(none yet: player/profile.md does not exist)\n\n# What this player's play taught (player/findings.md)\n\n(none yet: player/findings.md does not exist)\n\n# Your notes (<HOME>\\player\\notes-r1.md; never written; cap 4 KB)\n\n(none yet: the file does not exist)\n\n# Their character\n\nThe game's export as of the player's last UI reload, with the Lua errors since the game launched and the integrations installed, is in <COMPANION>\\character-r1.txt. A message that opens with <character> means it changed since your last one and says where each section is: read the sections the request needs.\n\n# Where things are\n\nSETUP\n",
   "argv": [
    "--settings",
    "<COMPANION>\\runs\\13\\hooks.json",
