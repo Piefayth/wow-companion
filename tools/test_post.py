@@ -418,4 +418,5 @@ def main():
     print(f"ok: scenarios and {runs} random schedules (seed {seed})")
 
 
-main()
+if __name__ == "__main__":
+    main()

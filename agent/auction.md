@@ -64,7 +64,7 @@ press: a panel action whose macro calls it as a statement, never `/run return ..
 code). At a mailbox, `/run WCMailCollect()` takes every auction invoice's money and items and the
 returned posts. Modules hear AH_BOUGHT (itemID, quantity: any purchase the trade record
 saw, ours or Blizzard's window's; the game's COMMODITY_PURCHASED never fires here) and
-AUCTION_POSTED (auctionID, itemID, length), AH_GONE (auctionID, itemID, how: a listing of
+AUCTION_POSTED (the `posted` record with `auction`, `id`, `units`, `each`, `bid`, `length` and `by`), AH_GONE (auctionID, itemID, how: a listing of
 the player's off the house, "cancelled" by our press, "expired" or "unlisted") and AUCTION_POST_ENDED (item link, true
 when posted).
 

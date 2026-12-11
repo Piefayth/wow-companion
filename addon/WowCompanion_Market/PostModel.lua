@@ -111,9 +111,9 @@ function P.New(g)
 			deposit = math.floor(p.deposit / p.total) + (p.made == p.total and p.deposit % p.total or 0)
 		end
 		-- the name, as an invoice names what sold (a reader of the record matches them)
-		g.note("posted", { post = p.n, auction = auctionID, id = p.id, name = p.link:match("%[(.-)%]"), units = units,
+		local receipt = g.note("posted", { post = p.n, auction = auctionID, id = p.id, name = p.link:match("%[(.-)%]"), units = units,
 			each = p.each, bid = p.bid, length = p.length, deposit = deposit, by = p.by })
-		g.send("AUCTION_POSTED", auctionID, p.id, p.length, units, p.by)
+		g.send("AUCTION_POSTED", receipt)
 		if m.post == p and p.made >= (p.total or 1) then
 			finish(p, "created", ("Posted %s x%d at %s each for %s (deposit %s)%s."):format(p.link, p.units,
 				g.coins(p.each), g.lengths()[p.length], g.coins(p.deposit), p.total and (", %d auctions"):format(p.total) or ""))

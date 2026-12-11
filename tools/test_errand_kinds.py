@@ -21,6 +21,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
+import test_post  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 FILE = os.path.join(ROOT, "addon", "WowCompanion_Errands", "Errands.lua")
@@ -275,6 +276,31 @@ WC.Say = say
         WC.Style = { Money = tostring }
         assert(E.State(step).press.words:find("^Post "))
         WC.Market.Open, C_Item.GetItemCount = open, count
+    """)
+
+    # Deliver the real post model's bus messages to Errands, including unassigned receipts.
+    lua.execute(test_post.MODEL)
+    lua.globals().seller = lua.execute(test_post.FAKE)
+    lua.execute("""
+        local E = WC.Errands
+        local id = assert(E.Add{ text = "Post wings", done = {
+            posted = { item = 2672, count = 1, each = 5000, length = 3, bid = 3000 } } })
+        seller.set("status", 1)
+        local function post(each, length, bid)
+            local start = #seller.sent
+            seller.press(2672, 1, each, length, false, bid)
+            seller.event("AUCTION_HOUSE_AUCTION_CREATED", start + 1)
+            for i = start + 1, #seller.sent do
+                local msg = seller.sent[i]
+                if msg[1] == "AUCTION_POSTED" then HEARS.AUCTION_POSTED(unpack(msg, 2)) end
+            end
+        end
+        post(5000, 1, 3000)
+        post(5001, 3, 3000)
+        post(5000, 3, nil)
+        assert(E.Get(id).done.posted.got == 0, "a receipt on different terms counted")
+        post(5000, 3, 3000)
+        assert(E.Get(id).doneAt, "a receipt on the requested terms did not count")
     """)
 
     # a mail sent: counted toward the errand sending to that name, any case; done when all has gone

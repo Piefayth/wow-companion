@@ -225,7 +225,7 @@ kind("bought", {
 		c.got = 0
 	end,
 })
--- that many posted at the auction house since it was added (our AUCTION_POSTED, any post of ours), at
+-- that many posted at the auction house since it was added (our AUCTION_POSTED receipt on these terms), at
 -- each (copper a unit) for length (1..3: 2 h, 8 h, 24 h), the terms its own press posts at; bid: a
 -- starting bid, copper a unit, for an item that is not a commodity (the house takes bids from it)
 kind("posted", {
@@ -1311,14 +1311,14 @@ function Bought:Enable()
 		if e then E.Reread(e) end
 		E.Changed()
 	end)
-	-- units posted by a post of ours, counted toward the pressed errand first, then the rest
-	self:On("AUCTION_POSTED", function(_, id, _, n, by)
-		if not WowCompanionErrandsDB or not n then return end
-		local list = {}
+	-- Credit a receipt once, to its presser first and then to orders on identical terms.
+	self:On("AUCTION_POSTED", function(receipt)
+		if not WowCompanionErrandsDB then return end
+		local list, n = {}, receipt.units
 		for _, e in ipairs(E.List()) do
 			local c = e.done.posted
-			if c and c.item == id then
-				if e.id == by then table.insert(list, 1, e) else list[#list + 1] = e end
+			if c and c.item == receipt.id and c.each == receipt.each and c.length == receipt.length and c.bid == receipt.bid then
+				if e.id == receipt.by then table.insert(list, 1, e) else list[#list + 1] = e end
 			end
 		end
 		for _, e in ipairs(list) do
