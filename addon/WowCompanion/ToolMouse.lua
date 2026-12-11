@@ -64,7 +64,6 @@ local function macroSurface(tool, marker, viewport)
 				if button == "RightButton" and marker.entry then return tool:VerbMenu(marker.entry, marker) end
 				if button ~= "LeftButton" then return end
 				local action = marker.action
-				if action.before then action.before() end
 				marker.changed = nil
 				if not action.macro then tool.clicked = action end
 				self:SetAttribute("macrotext1", action.macro or ("/run WCToolClick(%q)"):format(tool.name))
@@ -119,7 +118,7 @@ local function rowAction(it, press, of)
 	local cant = WC.RowRules.CantOf(it) or it.wait and "Waiting" or press.ready and not press.ready() and "Waiting for the auction house"
 	return { label = press.words, press = press, disabled = cant, secure = press.secure or press.hold or press.macro,
 		token = table.concat({ of, press.words, tostring(press.expect or ""), press.macro or "", tostring(it.mouseToken or "") }, "|"),
-		macro = press.macro, before = press.before and function() press.before(it) end,
+		macro = press.macro,
 		run = press.fn and function() press.fn(it) end }
 end
 WC.RowAction = rowAction

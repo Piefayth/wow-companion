@@ -21,7 +21,7 @@ Proposal, 2026-12-09. Nothing built. One design; where it changes what the playe
 
 | Button | Where | Mode, edge |
 |---|---|---|
-| `WCToolCross<tab>` | `ToolPage.lua:1322` | Controller cross. AnyDown. Macro `/run WCToolPress`, or the errand step's own macro. |
+| `WCToolCross<tab>` | `ToolPage.lua:1322` | Controller cross. AnyDown. Macro `/run WCToolPress` for an errand's own action. |
 | `WCToolHold<tab>` | `ToolPage.lua:1374` | Controller hold. `useOnKeyDown` false, so it acts on release. |
 | Macro surfaces | `ToolMouse.lua:32` | Mouse. A clipped secure button laid over each verb button that has a macro. Acts on LeftButtonUp, hides in a fight. |
 | `WCBookPress` | `BookTab.lua:860` | Controller cross on a Compendium row that has a macro ("Target and mark"). |
@@ -248,9 +248,9 @@ The surface's clipped holder is not a visual part.
 **The order.** Each step ships with the game working and deletes what it replaces. "Live" marks the steps the player must click through in game, in both modes.
 
 1. **Kinds declared.** Every page sets `kind`, and the guessing goes. No behaviour should change. *Live, both modes, each tab:* doors dim away from the auction house and the mailbox; errands are never dim.
-2. **Use, verbs, costs.** A thing's `use` and `verbs` and the place's `verbs`, each verb with its cost as facts, replace `press`, `square`, `more`, `menu`, `commands`, `page = true`, `hold = WC.HOLD`, `expect` and `mouseToken`. The menu entries for confirmations, and Sell's `SET_UP`, go. Scan leaves the list. *Live, both modes:* each key change listed in §5, post, buy, bid, cancel, an errand's macro step, a changed price refusing the commit, and a fight beginning mid-hold.
+2. **Use, verbs, costs.** A thing's `use` and `verbs` and the place's `verbs`, each verb with its cost as facts, replace `press`, `square`, `more`, `menu`, `commands`, `page = true`, `hold = WC.HOLD`, `expect` and `mouseToken`. The menu entries for confirmations, and Sell's `SET_UP`, go. Scan leaves the list. *Live, both modes:* each key change listed in §5, post, buy, bid, cancel, an errand's mail step, a changed price refusing the commit, and a fight beginning mid-hold.
 3. **Fields and forms.** One form per thing, so the second copies of Sell, Send and Buy go. *Live, both modes:* post with a typed price and quantity, bid, commodity quantity, send with COD.
-4. **Presses.** InputPress.lua replaces every button in §1's secure table except the fight's. game-code-rules `:42-56` is rewritten. *Live, both modes:* the offer, a reload offer, an errand macro, Target and mark, and a fight beginning with an offer pending.
+4. **Presses.** InputPress.lua replaces every button in §1's secure table except the fight's. game-code-rules `:42-56` is rewritten. *Live, both modes:* the offer, a reload offer, a mail errand, Target and mark, and a fight beginning with an offer pending.
 5. **Compendium on the page host.** Rows, tiles, details and the two canvases. *Live, both modes:* Home, lists, a thing's page, the map's zoom mode with the sticks, the chart, and a fight beginning on the tab (the sticks must come back).
 6. **The window and Chat.** One key owner, `Style.Drawer`, the fight snippet built from the declaration. *Live, both modes, in and out of a fight:* tabs, conversations, cancel newest, the menu, the offer, minus in a fight.
 7. **Settings.** Rows.lua goes, and rule `:35-41`'s mechanism text is updated. *Live, both modes:* the tab and the standalone window, a dropdown, a slider, a key capture.

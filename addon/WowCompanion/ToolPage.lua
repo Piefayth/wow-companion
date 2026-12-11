@@ -128,7 +128,6 @@ function WC.RowCross(on, host)
 	local function release(it, press)
 		if press.macro or press.secure then
 			if WC.InCombat() or InCombatLockdown() then return nil end
-			if press.before then press.before(it) end
 			if press.macro then return { macro = press.macro } end
 			if not press.fn then return nil end
 			return { label = press.words or "a row's press", press = function()

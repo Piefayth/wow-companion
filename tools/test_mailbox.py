@@ -13,7 +13,7 @@ long shut, read live 2026-12-05) never opens it. The mailbox is read at that sho
 
 Taking, as Blizzard's Open All (MailFrame.lua's OpenAllMailMixin): every money and attachment but a
 COD's and a GM's mail, the next only once the last command is done, a take that came to nothing never
-asked again. Even with full bags, every eligible money take is attempted; WCMailCollect the house's alone; each take of the house's noted in
+asked again. Even with full bags, every eligible money take is attempted; auction collection the house's alone; each take of the house's noted in
 the trade record once it landed, never before; one take of a COD attachment pays it. Returning and
 deleting: refused while a command is out, and for a mail no longer at its place.
 """
@@ -190,6 +190,11 @@ STACKS = {}
 C_Container.GetContainerNumSlots = function() return #STACKS end
 C_Container.GetContainerItemInfo = function(_, slot) return STACKS[slot] end
 C_Container.PickupContainerItem = function(_, slot) CURSOR = STACKS[slot] end
+C_Container.SplitContainerItem = function(_, slot, n)
+	local x = STACKS[slot]
+	assert(x.stackCount > n)
+	CURSOR = { itemID = x.itemID, stackCount = n }
+end
 function CursorHasItem() return CURSOR ~= nil end
 function ClearCursor() CURSOR = nil end
 function HasSendMailItem(i) return SENDSLOTS[i] ~= nil end
@@ -360,9 +365,9 @@ TakeInboxItem = function(i, slot) if INBOX[i] and (INBOX[i].cod or 0) > 0 then A
 -- delete, a draft to send, an auction of ours up, no scan asked. Before every call, so that what one
 -- call left (a take under way, a query out) is never why the next does nothing.
 local cod, sold
-local function house(event)
+local function house(event, ...)
 	for _, f in ipairs(FRAMES) do
-		if f.events.AUCTION_HOUSE_SHOW and f.scripts.OnEvent then f.scripts.OnEvent(f, event) end
+		if f.events.AUCTION_HOUSE_SHOW and f.scripts.OnEvent then f.scripts.OnEvent(f, event, ...) end
 	end
 end
 local function fresh()
@@ -384,6 +389,44 @@ end
 fresh()
 local problems = {}
 if WAY == "control" then
+	-- A search in this visit fixes the bid's item and price. Only the house's answer records it.
+	do
+		local t, ah = WC.Trade, C_AuctionHouse
+		local row = { auctionID = 77, quantity = 1, minBid = 80, buyoutAmount = 120 }
+		ah.GetNumItemSearchResults = function() return 1 end
+		ah.GetItemSearchResultInfo = function() return row end
+		local function read() house("ITEM_SEARCH_RESULTS_UPDATED", { itemID = 25 }) end
+		read()
+		assert(select(3, t.BidQuote(77, 100, 26)) == "Other item")
+		assert(select(3, t.BidQuote(77, 79, 25)) == "Below minimum")
+		row.bidder = UnitGUID("player")
+		read()
+		assert(select(3, t.BidQuote(77, 100, 25)) == "Yours")
+		row.bidder = nil
+		read()
+		local price, buys, why = t.BidQuote(77, 100, 25)
+		assert(price == 100 and not buys and not why)
+		local function bid(amount)
+			WC.Press("Bid", function() t.By(42); t.Bid(77, amount, 25) end)
+		end
+		bid(100)
+		assert(t.Pending().by == 42 and t.Pending().auctionID == 77)
+		house("BID_ADDED")
+		local function receipt(ev, total)
+			for _, r in ipairs(t.Record()) do
+				if r.ev == ev and r.auction == 77 and r.id == 25 and r.by == 42 and r.total == total then return true end
+			end
+		end
+		assert(receipt("bid", 100))
+		assert(select(3, t.BidQuote(77, 100, 25)) == "Not listed")
+		read()
+		price, buys, why = t.BidQuote(77, 150, 25)
+		assert(price == 120 and buys and not why)
+		bid(150)
+		house("AUCTION_HOUSE_PURCHASE_COMPLETED", 77)
+		assert(receipt("bought", 120))
+		fresh()
+	end
 	-- Owned auctions of identical items must not share a deposit. Only an exact post receipt
 	-- from this house is evidence; an unrecorded listing keeps its unknown amount.
 	do
@@ -684,7 +727,7 @@ def main():
     problems = gate_holds()
     # what this test presses is the player's press, as the pages' rows are (Core's gate round each)
     lua.execute("""
-for _, name in ipairs({ "Send", "Return", "Delete", "Take" }) do
+for _, name in ipairs({ "Compose", "Send", "Return", "Delete", "Take" }) do
 	local real = WC.Mail[name]
 	local out
 	local function press(...) WC.Press("the test's press", function(...) out = { real(...) } end, ...) end
@@ -939,7 +982,7 @@ end""")
     # The first attachment consumes the last slot. The remaining cash is still free.
     run("FILL(); FREE=1; INBOX={INBOX[4], INBOX[5], INBOX[1]}; WC.Mail.Collect(); TICK(); FREE=0; TICK(60)")
     want("bag filled mid-job", calls(), "item Auction won: Tangy:5504 | money stuff | money Auction successful: Dew")
-    run("FILL(); FREE=0; WCMailCollect(); TICK(60)")
+    run("FILL(); FREE=0; WC.Mail.Collect(WC.Mail.House); TICK(60)")
     want("house filter not widened", calls(), "money Auction successful: Dew")
     run("FILL(); FREE=0; WC.Mail.CollectLetter(WC.Mail.Inbox()[5]); TICK(60)")
     want("letter filter not widened", calls(), "money stuff")
@@ -975,24 +1018,24 @@ end""")
     """)
     want("overflow: collect newly revealed money without retrying blocked contents", calls(), "money page two")
 
-    # WCMailCollect: the house's alone
-    run("FILL() WowCompanionMarketDB.trades = {} WCMailCollect() TICK(40)")
-    want("WCMailCollect takes the house's mail alone", calls(), "money Auction successful: Dew | item Auction won: Tangy:5504")
-    # WCMailCollect with COD and GM envelopes BEFORE a free-money house envelope when FREE == 0
-    run("FILL() FREE = 0 INBOX = { INBOX[2], INBOX[3], INBOX[1], INBOX[4], INBOX[5] } WCMailCollect() TICK(40)")
-    want("WCMailCollect with COD/GM before house money and full bags", calls(), "money Auction successful: Dew")
-    # WCMailCollect with FAILS and SILENT item refusals
-    run("FILL() WowCompanionMarketDB.trades = {} FAILS[5504] = true WCMailCollect() TICK(40)")
+    # auction collection: the house's alone
+    run("FILL() WowCompanionMarketDB.trades = {} WC.Mail.Collect(WC.Mail.House) TICK(40)")
+    want("auction collection takes the house's mail alone", calls(), "money Auction successful: Dew | item Auction won: Tangy:5504")
+    # auction collection with COD and GM envelopes BEFORE a free-money house envelope when FREE == 0
+    run("FILL() FREE = 0 INBOX = { INBOX[2], INBOX[3], INBOX[1], INBOX[4], INBOX[5] } WC.Mail.Collect(WC.Mail.House) TICK(40)")
+    want("auction collection with COD/GM before house money and full bags", calls(), "money Auction successful: Dew")
+    # auction collection with FAILS and SILENT item refusals
+    run("FILL() WowCompanionMarketDB.trades = {} FAILS[5504] = true WC.Mail.Collect(WC.Mail.House) TICK(40)")
     out = calls()
-    want("WCMailCollect with FAILS refusal: asked once, house money still taken", (out.count("item Auction won: Tangy:5504"), "money Auction successful: Dew" in out), (1, True))
-    want("WCMailCollect with FAILS refusal: refused item not noted", "5504" in lua.eval("COLLECTED()"), False)
-    run("FILL() WowCompanionMarketDB.trades = {} SILENT[5504] = true WCMailCollect() TICK(60)")
+    want("auction collection with FAILS refusal: asked once, house money still taken", (out.count("item Auction won: Tangy:5504"), "money Auction successful: Dew" in out), (1, True))
+    want("auction collection with FAILS refusal: refused item not noted", "5504" in lua.eval("COLLECTED()"), False)
+    run("FILL() WowCompanionMarketDB.trades = {} SILENT[5504] = true WC.Mail.Collect(WC.Mail.House) TICK(60)")
     out = calls()
-    want("WCMailCollect with SILENT refusal: asked once, job ends", (out.count("item Auction won: Tangy:5504"), lua.eval("WC.Mail.Taking() == nil")), (1, True))
-    want("WCMailCollect with SILENT refusal: refused item not noted", "5504" in lua.eval("COLLECTED()"), False)
+    want("auction collection with SILENT refusal: asked once, job ends", (out.count("item Auction won: Tangy:5504"), lua.eval("WC.Mail.Taking() == nil")), (1, True))
+    want("auction collection with SILENT refusal: refused item not noted", "5504" in lua.eval("COLLECTED()"), False)
     # an outbid's refund is the house's to collect (a bid's gold back, no invoice in it), noted as it lands
     run("FILL() WowCompanionMarketDB.trades = {} table.insert(INBOX, { sender = 'House', system = true, subject = 'Outbid on Tangy', money = 250 }) "
-        "WCMailCollect() TICK(40)")
+        "WC.Mail.Collect(WC.Mail.House) TICK(40)")
     want("an outbid's refund is taken with the house's mail", calls().split(" | ")[-1], "money Outbid on Tangy")
     want("and noted: outbid, its gold", lua.eval("COLLECTED()").split(" | ")[-1], "outbid nil xnil 250")
 
@@ -1031,11 +1074,11 @@ end""")
     # sending: the draft, attached stacks, money or COD, the game's answer
     run("FILL() SENDSLOTS = {} STACKS = { { itemID = 4304, stackCount = 20 }, { itemID = 4304, stackCount = 5 }, "
         "{ itemID = 4304, stackCount = 20 }, { itemID = 4291, stackCount = 3, isBound = true }, { itemID = 2318, stackCount = 10 } }")
-    run("WCMailSend('Bank Alt', { [4304] = 20, [4291] = 0, [2318] = 0 })")
-    want("WCMailSend: whole stacks, smallest first, keeping 20; nothing bound", lua.eval(
+    run("WC.Mail.Compose('Bank Alt', { [4304] = 40, [4291] = 10, [2318] = 10 }, 0, { [4304] = 20 })")
+    want("preparing an order: whole stacks, smallest first, keeping 20; nothing bound", lua.eval(
         "(function() local t = {} for i = 1, 12 do local x = SENDSLOTS[i] if x then t[#t + 1] = x.itemID .. 'x' .. x.stackCount end end table.sort(t) return table.concat(t, ',') end)()"),
          "2318x10,4304x20,4304x5")
-    want("WCMailSend names the receiver and opens Send", (lua.eval("WC.Mail.draft.to"), lua.eval("SENT[#SENT]")), ("Bank Alt", "MAIL_COMPOSE"))
+    want("preparing an order names the receiver and opens Send", (lua.eval("WC.Mail.draft.to"), lua.eval("SENT[#SENT]")), ("Bank Alt", "MAIL_COMPOSE"))
     want("the attached as the page reads them", lua.eval("#WC.Mail.Attached()"), 3)
     run("WC.Mail.draft.money = 500 WC.Mail.draft.cod = true MONEY = 1000")
     first = lua.eval("(function() local x = SENDSLOTS[1] return ('item %d (%d)'):format(x.itemID, x.stackCount) end)()")
@@ -1075,20 +1118,28 @@ end""")
     run("SENDSLOTS = { [1] = { itemID = 2318, stackCount = 10 } } WC.Mail.draft.to = 'Bank Alt' WC.Mail.draft.cod = true "
         "WC.Mail.draft.money = 10001 * 10000")
     want("a COD over 10,000 gold", lua.eval("select(2, WC.Mail.Send())"), "COD too high")
-    # WCMailSend: a fresh mail (an abandoned draft's money or COD never carried into it), its slots each once
+    # preparing an order: a fresh mail (an abandoned draft's money or COD never carried into it), its slots each once
     run("SENDSLOTS = {} STACKS = { { itemID = 4304, stackCount = 20 }, { itemID = 4304, stackCount = 20 } } "
-        "WC.Mail.draft.money, WC.Mail.draft.cod = 900, true WCMailSend('Bank Alt', { [4304] = 0 })")
-    want("WCMailSend starts a fresh mail", (lua.eval("WC.Mail.draft.money"), lua.eval("WC.Mail.draft.cod")), (0, False))
+        "WC.Mail.draft.money, WC.Mail.draft.cod = 900, true WC.Mail.Compose('Bank Alt', { [4304] = 40 }, 0)")
+    want("preparing an order starts a fresh mail", (lua.eval("WC.Mail.draft.money"), lua.eval("WC.Mail.draft.cod")), (0, False))
     want("each stack into its own slot", lua.eval("#WC.Mail.Attached()"), 2)
     # a stack refused after one went in: the mail still fresh, its page opened, the refusal said
     run("SENDSLOTS = {} SAID = {} SENT = {} STACKS = { { itemID = 4304, stackCount = 5 }, { itemID = 4304, stackCount = 20, refuse = true } } "
-        "WC.Mail.draft.to, WC.Mail.draft.money = 'Someone Else', 700 WCMailSend('Bank Alt', { [4304] = 0 })")
+        "WC.Mail.draft.to, WC.Mail.draft.money = 'Someone Else', 700 WC.Mail.Compose('Bank Alt', { [4304] = 40 }, 0)")
     want("a refused stack: the mail fresh under its receiver, Send opened, said",
          (lua.eval("WC.Mail.draft.to"), lua.eval("WC.Mail.draft.money"), lua.eval("SENT[#SENT]"), lua.eval("SAID[#SAID]")),
          ("Bank Alt", 0, "MAIL_COMPOSE", "Mail: Refused."))
     run("CURSOR = nil")
-    run("SAID = {} STACKS = {} WCMailSend('Bank Alt', { [4304] = 0 })")
-    want("nothing left to send says so", lua.eval("SAID[#SAID]"), "Mail: nothing left to send to Bank Alt.")
+    run("SAID = {} SENDSLOTS = {} STACKS = {} WC.Mail.Compose('Bank Alt', { [4304] = 40 }, 0)")
+    want("nothing left to send says so", lua.eval("SAID[#SAID]"), "Mail: Nothing left to send to Bank Alt.")
+    run("SENDSLOTS = {} STACKS = { {itemID=4304, stackCount=20} } WC.Mail.Compose('Bank Alt',{[4304]=8},70,nil,42)")
+    want("only the outstanding units and money staged", (lua.eval("SENDSLOTS[1].stackCount"), lua.eval("WC.Mail.draft.money")), (8, 70))
+    run("WC.Mail.Compose('Another Alt', {}, 10)")
+    want("an attached envelope keeps its recipient", lua.eval("WC.Mail.draft.to"), "Bank Alt")
+    run("WC.Mail.Send() PENDING=nil FIRE('MAIL_SEND_SUCCESS')")
+    want("receipt names the preparing errand", lua.eval("BUSHEARD.sent.by"), 42)
+    run("SENDSLOTS={} WC.Mail.Compose('Bank Alt',{},50)")
+    want("money alone ready for review", lua.eval("WC.Mail.CanSend()")[0], True)
     # the mailbox closing: the mail starts fresh, a send out ends
     run("WC.Mail.draft.money = 50 FIRE('PLAYER_INTERACTION_MANAGER_FRAME_HIDE', Enum.PlayerInteractionType.MailInfo)")
     want("the mailbox closing clears the draft", (lua.eval("WC.Mail.draft.money"), lua.eval("WC.Mail.draft.to")), (0, ""))
