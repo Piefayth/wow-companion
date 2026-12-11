@@ -144,6 +144,10 @@ local function close()
 	K.owner = nil
 	catcher:Hide()
 	menu:Hide()
+	local w = WC.Companion and WC.Companion.built and WC.Companion.built()
+	if w and not InCombatLockdown() and w.SetAttribute then
+		w:SetAttribute("menuOpen", false)
+	end
 end
 catcher:SetScript("OnMouseDown", close)
 
@@ -367,6 +371,9 @@ local function show(list, row, owner)
 	end
 	paint()
 	menu:Show()
+	if window and not InCombatLockdown() and window.SetAttribute then
+		window:SetAttribute("menuOpen", true)
+	end
 end
 local bus = WC.Module("ConvMenu")
 bus:On("INPUT_MODE", function() if menu:IsShown() then close() end end)
@@ -382,7 +389,10 @@ end)
 local function follow()
 	local frame = WC.Companion.built()
 	if frame then
-		WC.KeptHook(K, "winHide", frame, "OnHide", close)
+		WC.KeptHook(K, "winHide", frame, "OnHide", function()
+			if frame.GetAttribute and frame:GetAttribute("refocusing") then return end
+			close()
+		end)
 	end
 	local panel = _G.WowCompanionPanel
 	if panel then
@@ -418,7 +428,7 @@ local function openMore()
 		if WC.Panel.HistoryCount() > 1 then
 			list[#list + 1] = { ("Earlier panels (%d)"):format(WC.Panel.HistoryCount()), WC.Panel.OpenHistory }
 		end
-		list[#list + 1] = { "Close panel", function() WC.Panel.Close(slot) end }
+		list[#list + 1] = { "Close panel", function() WC.Panel.Close(slot) end, noCombat = true }
 	end
 	follow()
 	show(list, frame.chatWell, frame)

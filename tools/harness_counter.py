@@ -179,8 +179,8 @@ local methods = {
 					else error("a macro line the stand-in cannot run: " .. line) end
 				end
 			end
-		elseif s.scripts.OnClick then
-			s.scripts.OnClick(s, button, down)
+		else
+			each("OnClick", button, down)
 		end
 		each("PostClick", button, down)
 	end,

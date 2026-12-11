@@ -153,14 +153,11 @@ WC.AfterCombat(function()
 		local panel = self:GetFrameRef("panel")
 		if window:IsShown() then
 			if panel and panel:IsShown() then
-				self:SetAttribute("reopenPanel", true)
 				panel:Hide()
-			else
-				self:SetAttribute("reopenPanel", false)
 			end
 			window:Hide()
 		else
-			if panel and window:GetAttribute("onChat") ~= false and (self:GetAttribute("reopenPanel") or self:GetAttribute("panelWant")) then
+			if panel and window:GetAttribute("onChat") ~= false and window:GetAttribute("panelWant") then
 				panel:Show()
 			end
 			window:Show()

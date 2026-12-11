@@ -568,7 +568,7 @@ WC.Panel.OnTab(WINDOW, 1)
 FOCUS_PANEL()
 assert(WC.Panel.Chosen().name == "Stonelash Scorpid")
 
-WCWinTriangle:GetScript("OnClick")(WCWinTriangle, "LeftButton", true)
+WCWinTriangle:Click("LeftButton", true)
 assert(MENU_ANCHOR == K.ui.panel and MENU_OWNER == _G.WowCompanionPanel and #LAST_MENU > 0, "Triangle must anchor More to the panel frame owned by WowCompanionPanel")
 local _, pad = WC.Panel.Page()
 local prompts = pad.prompts()

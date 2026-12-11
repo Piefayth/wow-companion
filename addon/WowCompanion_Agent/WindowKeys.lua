@@ -224,6 +224,7 @@ end
 local TAB_COMBAT_SNIPPET = [[
 	if not PlayerInCombat() then return end
 	local win = self:GetFrameRef("window")
+	if win and win:GetAttribute("menuOpen") then return end
 	local other = self:GetFrameRef("other")
 	local talk = self:GetFrameRef("talk")
 	if down then
@@ -250,25 +251,88 @@ local TAB_COMBAT_SNIPPET = [[
 	local panel = self:GetFrameRef("panel")
 	if not panel then return end
 	if not onChat then
-		if panel:IsShown() then
-			win:SetAttribute("panelHiddenForTab", true)
-			panel:Hide()
-		end
-	elseif win:GetAttribute("panelHiddenForTab") or win:GetAttribute("panelWant") then
-		win:SetAttribute("panelHiddenForTab", false)
+		if panel:IsShown() then panel:Hide() end
+	elseif win:GetAttribute("panelWant") and not panel:IsShown() then
+		win:SetAttribute("refocusing", true)
 		panel:Show()
+		win:Hide()
+		win:Show()
+		win:SetAttribute("refocusing", false)
 	end
 ]]
 
-local function shoulder(name, key, dir)
+local CONV_COMBAT_SNIPPET = [[
+	if not PlayerInCombat() or not down then return end
+	local win = self:GetFrameRef("window")
+	local winState = self:GetFrameRef("winState")
+	if not (win and win:IsShown() and winState and winState:IsVisible()) then return end
+	if win:GetAttribute("menuOpen") then
+		win:SetAttribute("menuOpen", false)
+		return
+	end
+	if not win:GetAttribute("onChat") then return end
+	local n = win:GetAttribute("convCount") or 0
+	if n < 2 then return end
+	local idx = win:GetAttribute("convIdx") or 1
+	local dir = self:GetAttribute("dir") or 1
+	idx = ((idx - 1 + dir) % n) + 1
+	win:SetAttribute("convIdx", idx)
+	local want = win:GetAttribute("convPanel" .. idx) and true or false
+	win:SetAttribute("panelWant", want)
+	local panel = self:GetFrameRef("panel")
+	if not panel then return end
+	if want then
+		if not panel:IsShown() then
+			win:SetAttribute("refocusing", true)
+			panel:Show()
+			win:Hide()
+			win:Show()
+			win:SetAttribute("refocusing", false)
+		end
+	elseif panel:IsShown() then
+		panel:Hide()
+	end
+]]
+
+local MENU_CLOSE_SNIPPET = [[
+	if not PlayerInCombat() or not down then return end
+	local win = self:GetFrameRef("window")
+	if win and win:GetAttribute("menuOpen") then
+		win:SetAttribute("menuOpen", false)
+	end
+]]
+
+local TRI_COMBAT_SNIPPET = [[
+	if not PlayerInCombat() or not down then return end
+	local win = self:GetFrameRef("window")
+	local winState = self:GetFrameRef("winState")
+	if not (win and win:IsShown()) then return end
+	if win:GetAttribute("menuOpen") then
+		win:SetAttribute("menuOpen", false)
+	elseif winState and winState:IsVisible() and win:GetAttribute("onChat") then
+		win:SetAttribute("menuOpen", true)
+	end
+]]
+
+local function secureClickBtn(name, clicks, fn)
 	local b = _G[name]
 	if not b then
 		local made, created = pcall(CreateFrame, "Button", name, UIParent, "SecureHandlerClickTemplate")
 		b = made and created or CreateFrame("Button", name, UIParent)
 	end
-	b:RegisterForClicks("AnyDown", "AnyUp")
-	if not InCombatLockdown() and b.SetAttribute then b:SetAttribute("dir", dir) end
-	WC.KeptHook(K, name .. "Click", b, "OnClick", function(_, _, down)
+	if clicks == "both" then
+		b:RegisterForClicks("AnyDown", "AnyUp")
+	else
+		b:RegisterForClicks("AnyDown")
+	end
+	WC.KeptHook(K, name .. "Click", b, "OnClick", fn)
+	return b
+end
+
+local tabPrevBtn, tabNextBtn, dirLeftBtn, dirRightBtn, backBtn, squareBtn, triBtn
+
+local function shoulderClick(key, dir)
+	return function(_, _, down)
 		local w = built()
 		if down then
 			if not activeFocus(w) then return end
@@ -281,30 +345,11 @@ local function shoulder(name, key, dir)
 				w.SelectTab(w.NextAvailableTab(w.currentTab or 1, dir))
 			end
 		end
-	end)
-	return b
-end
-local tabPrevBtn = shoulder("WCWinTabPrev", "PADLSHOULDER", -1)
-local tabNextBtn = shoulder("WCWinTabNext", "PADRSHOULDER", 1)
-
-local function wireTabButtons(w, p)
-	w = w or built()
-	if not w or InCombatLockdown() then return end
-	p = p or panelFrame()
-	for _, pair in ipairs({ { tabPrevBtn, tabNextBtn }, { tabNextBtn, tabPrevBtn } }) do
-		local b, other = pair[1], pair[2]
-		if b and b.SetAttribute then
-			pcall(SecureHandlerSetFrameRef, b, "window", w)
-			pcall(SecureHandlerSetFrameRef, b, "other", other)
-			if p then pcall(SecureHandlerSetFrameRef, b, "panel", p) end
-			if _G.WCTalkKey then pcall(SecureHandlerSetFrameRef, b, "talk", _G.WCTalkKey) end
-			b:SetAttribute("_onclick", TAB_COMBAT_SNIPPET)
-		end
 	end
 end
 
-local function dirBtn(name, dx, dy)
-	plainBtn(name, "both", function(_, _, down)
+local function dirHandler(dx, dy)
+	return function(_, _, down)
 		local w = built()
 		if not activeFocus(w) then
 			if not down then clearHeld() end
@@ -338,45 +383,95 @@ local function dirBtn(name, dx, dy)
 			return
 		end
 		if down and dx ~= 0 and pad.step then pad.step(dx) end
-	end)
-end
-dirBtn("WCWinUp", 0, -1)
-dirBtn("WCWinDown", 0, 1)
-dirBtn("WCWinLeft", -1, 0)
-dirBtn("WCWinRight", 1, 0)
-
-plainBtn("WCWinBack", "down", function(_, _, down)
-	if not down then return end
-	local w = built()
-	if not activeFocus(w) then return end
-	if WC.ConvMenu and WC.ConvMenu.Open() then return WC.ConvMenu.Close() end
-	local _, pad = page(w)
-	if pad and pad.circle then return pad.circle() end
-	-- Standing term: Circle is always Back in combat; Minus tap closes the window.
-	if not WC.InCombat() and not InCombatLockdown() then WC.HidePanel(w) end
-end)
-
-plainBtn("WCWinSquare", "down", function(_, _, down)
-	if not down then return end
-	local w = built()
-	if not activeFocus(w) then return end
-	if WC.ConvMenu and WC.ConvMenu.Open() then return WC.ConvMenu.Close() end
-	local _, pad = page(w)
-	if pad and pad.square then pad.square() end
-end)
-
-plainBtn("WCWinTriangle", "down", function(_, _, down)
-	if not down then return end
-	local w = built()
-	local root = focusedRoot(w)
-	if not root then return end
-	if WC.ConvMenu and WC.ConvMenu.Open() then return WC.ConvMenu.Close() end
-	local anchor, pad = page(w)
-	if pad == chat.pad then return WC.ConvMenu.More() end
-	if pad and type(pad.menu) == "function" then
-		local list = pad.menu()
-		if list and #list > 0 then WC.ConvMenu.Show(list, anchor, root) end
 	end
+end
+
+plainBtn("WCWinUp", "both", dirHandler(0, -1))
+plainBtn("WCWinDown", "both", dirHandler(0, 1))
+
+local function wireCombatButtons(w, p)
+	w = w or built()
+	if not w or InCombatLockdown() then return end
+	p = p or panelFrame()
+	for _, pair in ipairs({ { tabPrevBtn, tabNextBtn, -1 }, { tabNextBtn, tabPrevBtn, 1 } }) do
+		local b, other, dir = pair[1], pair[2], pair[3]
+		if b and b.SetAttribute then
+			b:SetAttribute("dir", dir)
+			pcall(SecureHandlerSetFrameRef, b, "window", w)
+			pcall(SecureHandlerSetFrameRef, b, "other", other)
+			if p then pcall(SecureHandlerSetFrameRef, b, "panel", p) end
+			if _G.WCTalkKey then pcall(SecureHandlerSetFrameRef, b, "talk", _G.WCTalkKey) end
+			b:SetAttribute("_onclick", TAB_COMBAT_SNIPPET)
+		end
+	end
+	for _, pair in ipairs({ { dirLeftBtn, -1 }, { dirRightBtn, 1 } }) do
+		local b, dir = pair[1], pair[2]
+		if b and b.SetAttribute then
+			b:SetAttribute("dir", dir)
+			pcall(SecureHandlerSetFrameRef, b, "window", w)
+			if w.windowState then pcall(SecureHandlerSetFrameRef, b, "winState", w.windowState) end
+			if p then pcall(SecureHandlerSetFrameRef, b, "panel", p) end
+			b:SetAttribute("_onclick", CONV_COMBAT_SNIPPET)
+		end
+	end
+	for _, b in ipairs({ backBtn, squareBtn }) do
+		if b and b.SetAttribute then
+			pcall(SecureHandlerSetFrameRef, b, "window", w)
+			b:SetAttribute("_onclick", MENU_CLOSE_SNIPPET)
+		end
+	end
+	if triBtn and triBtn.SetAttribute then
+		pcall(SecureHandlerSetFrameRef, triBtn, "window", w)
+		if w.windowState then pcall(SecureHandlerSetFrameRef, triBtn, "winState", w.windowState) end
+		triBtn:SetAttribute("_onclick", TRI_COMBAT_SNIPPET)
+	end
+	if K.crossBtn and not K.crossBtn.wcMenuWrap then
+		K.crossBtn.wcMenuWrap = true
+		pcall(SecureHandlerWrapScript, K.crossBtn, "PreClick", w, [[
+			if PlayerInCombat() and down and owner:GetAttribute("menuOpen") then
+				owner:SetAttribute("menuOpen", false)
+			end
+		]])
+	end
+end
+
+WC.AfterCombat(function()
+	tabPrevBtn = secureClickBtn("WCWinTabPrev", "both", shoulderClick("PADLSHOULDER", -1))
+	tabNextBtn = secureClickBtn("WCWinTabNext", "both", shoulderClick("PADRSHOULDER", 1))
+	dirLeftBtn = secureClickBtn("WCWinLeft", "both", dirHandler(-1, 0))
+	dirRightBtn = secureClickBtn("WCWinRight", "both", dirHandler(1, 0))
+	backBtn = secureClickBtn("WCWinBack", "down", function(_, _, down)
+		if not down then return end
+		local w = built()
+		if not activeFocus(w) then return end
+		if WC.ConvMenu and WC.ConvMenu.Open() then return WC.ConvMenu.Close() end
+		local _, pad = page(w)
+		if pad and pad.circle then return pad.circle() end
+		-- Standing term: Circle is always Back in combat; Minus tap closes the window.
+		if not WC.InCombat() and not InCombatLockdown() then WC.HidePanel(w) end
+	end)
+	squareBtn = secureClickBtn("WCWinSquare", "down", function(_, _, down)
+		if not down then return end
+		local w = built()
+		if not activeFocus(w) then return end
+		if WC.ConvMenu and WC.ConvMenu.Open() then return WC.ConvMenu.Close() end
+		local _, pad = page(w)
+		if pad and pad.square then pad.square() end
+	end)
+	triBtn = secureClickBtn("WCWinTriangle", "down", function(_, _, down)
+		if not down then return end
+		local w = built()
+		local root = focusedRoot(w)
+		if not root then return end
+		if WC.ConvMenu and WC.ConvMenu.Open() then return WC.ConvMenu.Close() end
+		local anchor, pad = page(w)
+		if pad == chat.pad then return WC.ConvMenu.More() end
+		if pad and type(pad.menu) == "function" then
+			local list = pad.menu()
+			if list and #list > 0 then WC.ConvMenu.Show(list, anchor, root) end
+		end
+	end)
+	wireCombatButtons()
 end)
 
 -- Single Cross button for the entire Companion window (replaces per-page secure Cross buttons).
@@ -427,6 +522,7 @@ WC.AfterCombat(function()
 		if not InCombatLockdown() then self:SetAttribute("macrotext", nil) end
 	end)
 	K.crossBtn = b
+	wireCombatButtons()
 end)
 
 -- The menu of the page in view, as triangle opens it: Chat's (ConvMenu.More) or the page's own.
@@ -480,7 +576,7 @@ local function lit(w, p)
 end
 
 local function syncFocus(w)
-	if not w then return end
+	if not w or (w.GetAttribute and w:GetAttribute("refocusing")) then return end
 	local root, which = focusedRoot(w)
 	if which == K.focusedRoot then return end
 	local prev = K.focusedRoot
@@ -497,6 +593,7 @@ end
 
 local function onFocusLost()
 	local w = built()
+	if w and w.GetAttribute and w:GetAttribute("refocusing") then return end
 	if w then
 		syncFocus(w)
 		if not activeFocus(w) then
@@ -583,7 +680,12 @@ local function installGlowState(owner, stateName)
 		]])
 		state:SetAttribute("_onhide", [[
 			local owner = self:GetFrameRef("owner")
-			if owner then owner:ClearBindings() end
+			if owner then
+				owner:ClearBindings()
+				if not owner:GetAttribute("refocusing") then
+					owner:SetAttribute("menuOpen", false)
+				end
+			end
 		]])
 	end
 	return state
@@ -611,7 +713,9 @@ function WC.Window.FightReady(w)
 		if not w.wcSecureOnHide then
 			w.wcSecureOnHide = true
 			SecureHandlerWrapScript(w, "OnHide", w, [[
+				if self:GetAttribute("refocusing") then return end
 				self:ClearBindings()
+				self:SetAttribute("menuOpen", false)
 				if not self:IsShown() then
 					local panel = self:GetFrameRef("panel")
 					if panel and panel:IsShown() then panel:Hide() end
@@ -622,7 +726,7 @@ function WC.Window.FightReady(w)
 			SecureHandlerSetFrameRef(WCTalkKey, "fightTap", w)
 			if p then SecureHandlerSetFrameRef(WCTalkKey, "panel", p) end
 		end
-		wireTabButtons(w, p)
+		wireCombatButtons(w, p)
 	end)
 end
 
@@ -640,7 +744,7 @@ function WC.Window.PanelFightReady(p, w)
 		local win = w or built()
 		if win then pcall(SecureHandlerSetFrameRef, win, "panel", p) end
 		if WCTalkKey then SecureHandlerSetFrameRef(WCTalkKey, "panel", p) end
-		wireTabButtons(win, p)
+		wireCombatButtons(win, p)
 	end)
 end
 

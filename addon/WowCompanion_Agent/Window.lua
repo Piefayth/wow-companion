@@ -993,7 +993,6 @@ local function buildTabs(frame, messages)
 			frame:SetAttribute("combatTabs", combatTabs)
 			frame:SetAttribute("combatIdx", combatIdx)
 			frame:SetAttribute("onChat", chat)
-			frame:SetAttribute("panelHiddenForTab", false)
 		end
 		if WC.Panel and WC.Panel.OnTab then WC.Panel.OnTab(frame, id) end
 		WC.Window.RefreshPage(frame)
@@ -1197,6 +1196,7 @@ local function buildLog()
 	-- controller instead of needing a mouse.
 	frame.opening = 0
 	frame:HookScript("OnShow", function()
+		if frame.GetAttribute and frame:GetAttribute("refocusing") then return end
 		frame.opening = frame.opening + 1
 		local p = frame.pages and frame.pages[frame.currentTab or 1]
 		if p and p.pad and p.pad.isSettings and not WC.Mouse() then

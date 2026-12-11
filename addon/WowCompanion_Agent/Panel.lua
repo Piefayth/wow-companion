@@ -441,6 +441,24 @@ local function hideSurfaces()
 	end
 end
 
+-- Sync secure combat attributes (per-conversation panel presence, active index, and
+-- panelWant) onto WowCompanionLog whenever unlocked, so WCTalkKey, L1/R1, and D-pad
+-- Left/Right hide/show WowCompanionPanel cleanly during combat lockdown.
+local function syncCombatAttrs(frame)
+	frame = frame or (WC.Companion and WC.Companion.built and WC.Companion.built())
+	if not frame or InCombatLockdown() or not frame.SetAttribute then return end
+	local list = WC.Conversations and WC.Conversations.list or {}
+	local view = currentSlot()
+	local curIdx = 1
+	for i, s in ipairs(list) do
+		if s == view then curIdx = i end
+		frame:SetAttribute("convPanel" .. i, P.IsOpen(s) and true or false)
+	end
+	frame:SetAttribute("convCount", #list)
+	frame:SetAttribute("convIdx", curIdx)
+	frame:SetAttribute("panelWant", P.IsOpen(view) and true or false)
+end
+
 -- Lay out Chat transcript + spine + WowCompanionPanel over the right 45% well.
 layout = function(frame)
 	frame = frame or (WC.Companion and WC.Companion.built and WC.Companion.built())
@@ -454,13 +472,7 @@ layout = function(frame)
 	local askWell, footRule = findAskAndFoot(frame)
 	local locked = InCombatLockdown()
 
-	-- Sync secure attributes for WCTalkKey & combat tab buttons whenever unlocked.
-	if not locked then
-		if frame.SetAttribute then frame:SetAttribute("panelWant", show and true or false) end
-		if _G.WCTalkKey and _G.WCTalkKey.SetAttribute then
-			_G.WCTalkKey:SetAttribute("panelWant", show and true or false)
-		end
-	end
+	if not locked then syncCombatAttrs(frame) end
 
 	local m = _G.GamepadMode and _G.GamepadMode.FrameControlsManager
 	local wantRoot = frame:IsShown() and show
@@ -479,15 +491,18 @@ layout = function(frame)
 				if P.IsOpen() then draw() end
 			end)
 		end
+		if mouse then ui.panel:SetShown(showRoot) end
 	else
+		ui.panel:Show()
+		ui.root:SetFrameStrata(frame:GetFrameStrata() or "DIALOG")
+		ui.root:SetFrameLevel((frame:GetFrameLevel() or 20) + 5)
+		if frame.GetScale and ui.root.SetScale then ui.root:SetScale(frame:GetScale() or 1) end
+		ui.root:ClearAllPoints()
+		-- Anchor protected WowCompanionPanel directly to WowCompanionLog (never to footRule texture).
+		-- Keep anchored even while hidden so secure combat Show() opens in the exact right rect.
+		ui.root:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -RIM, -RULE_FOOT)
+		ui.root:SetPoint("BOTTOMLEFT", frame, "BOTTOMRIGHT", -(RIM + rightW), FOOT_TOP)
 		if showRoot then
-			ui.root:SetFrameStrata(frame:GetFrameStrata() or "DIALOG")
-			ui.root:SetFrameLevel((frame:GetFrameLevel() or 20) + 5)
-			if frame.GetScale and ui.root.SetScale then ui.root:SetScale(frame:GetScale() or 1) end
-			ui.root:ClearAllPoints()
-			-- Anchor protected WowCompanionPanel directly to WowCompanionLog (never to footRule texture).
-			ui.root:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -RIM, -RULE_FOOT)
-			ui.root:SetPoint("BOTTOMLEFT", frame, "BOTTOMRIGHT", -(RIM + rightW), FOOT_TOP)
 			if not ui.root:IsShown() then
 				local keepLog = not mouse and WC.IsFocused(frame)
 				if keepLog then K.returningFocus = true end
@@ -509,7 +524,8 @@ layout = function(frame)
 		end
 	end
 
-	local visible = locked and ui.root:IsShown() or showRoot
+	local visible = showRoot
+	if locked and not mouse then visible = ui.root:IsShown() end
 	if not visible then
 		ui.spineHost:Hide()
 		WC.Window.RefreshPage(frame)
@@ -892,6 +908,8 @@ closePanel = function(slot)
 		K.chosen = nil
 		K.hovered = nil
 		layout()
+	else
+		syncCombatAttrs()
 	end
 end
 
@@ -953,7 +971,7 @@ function P.RowMenu(it)
 	if #st.history > 1 then
 		out[#out + 1] = { ("Earlier panels (%d)"):format(#st.history), openHistory }
 	end
-	out[#out + 1] = { "Close panel", function() closePanel() end }
+	out[#out + 1] = { "Close panel", function() closePanel() end, noCombat = true }
 	return out
 end
 
@@ -1123,6 +1141,8 @@ function P.Open(spec, slot)
 		K.hovered = nil
 		layout()
 		draw()
+	else
+		syncCombatAttrs()
 	end
 	return ("panel opened: %s"):format(saved.title or saved.to or "Panel")
 end
@@ -1172,6 +1192,8 @@ WC.Link.Handle("reload", function(inbox)
 	if slot == currentSlot() then
 		layout()
 		draw()
+	else
+		syncCombatAttrs()
 	end
 	return "reload in the panel"
 end)
@@ -1215,6 +1237,8 @@ mod:On("COMBAT_CHANGED", function(inCombat)
 	if inCombat then
 		cancelHold()
 		hideSurfaces()
+	else
+		syncCombatAttrs()
 	end
 	if P.IsOpen() then draw() end
 end)

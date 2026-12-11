@@ -516,6 +516,14 @@ local methods = {
 			for _, h in ipairs(s.hooks.OnClick or {}) do h(s, btn or "LeftButton", down) end
 			return
 		end
+		if s.wrapped and s.wrapped.PreClick then
+			runSnippet(s, s.wrapped.PreClick.snippet, {
+				owner = makeHandle(s.wrapped.PreClick.header),
+				button = btn or "LeftButton",
+				down = down,
+				PlayerInCombat = function() return LOCKDOWN end,
+			})
+		end
 		if s.scripts.PreClick then s.scripts.PreClick(s, btn or "LeftButton", down) end
 		-- Faithful SecureActionButtonTemplate macro dispatch on useOnKeyDown edge
 		if s.attrs.type == "macro" then
@@ -884,7 +892,10 @@ WowCompanionAgentDB = {}
 WowCompanion_Glyph = function(k) return "[" .. k .. "]" end
 VIEW_SLOT = ""
 function WowCompanion_ViewSlot() return VIEW_SLOT end
-function WowCompanion_SetConversation(slot) VIEW_SLOT = slot end
+function WowCompanion_SetConversation(slot)
+	VIEW_SLOT = slot
+	if WC and WC.Panel and WC.Panel.OnConversation then WC.Panel.OnConversation(slot) end
+end
 STRIP_CMDS = {}
 WowCompanion_Strip = { Command = function(cmd) STRIP_CMDS[#STRIP_CMDS + 1] = cmd end }
 """
@@ -1416,7 +1427,33 @@ assert(PRESS_KEY("PADRSHOULDER", true) and PRESS_KEY("PADRSHOULDER", false))
 assert(win.currentTab ~= chatIdx and not pRoot:IsShown(), "Switching to Compendium in combat must hide Panel cleanly")
 assert(GamepadMode.FrameControlsManager.focusedFrame == win and #GamepadMode.FrameControlsManager.shownFrames == 1)
 assert(PRESS_KEY("PADLSHOULDER", true) and PRESS_KEY("PADLSHOULDER", false))
-assert(win.currentTab == chatIdx and pRoot:IsShown(), "Returning to Chat in combat must restore Panel")
+assert(win.currentTab == chatIdx and pRoot:IsShown() and GamepadMode.FrameControlsManager.focusedFrame == win and win.FrameGlow:IsShown(),
+	"Returning to Chat in combat must restore Panel passively while Chat keeps focus")
+-- D-pad Left/Right conversation switch in combat hides Panel on a slot without one and re-shows passively on a slot with one!
+local panelUI = WC.Kept("Agent/Panel").ui
+assert(WowCompanion_ViewSlot() == "" and pRoot:IsShown() and panelUI.spineHost:IsShown())
+assert(PRESS_KEY("PADDRIGHT", true) and PRESS_KEY("PADDRIGHT", false))
+assert(WowCompanion_ViewSlot() == "l1" and not pRoot:IsShown() and not panelUI.spineHost:IsShown(),
+	"D-pad Right in combat to conversation without panel must immediately hide WowCompanionPanel and spine")
+assert(#GamepadMode.FrameControlsManager.shownFrames == 1 and GamepadMode.FrameControlsManager.focusedFrame == win,
+	"Hiding Panel on conversation switch in combat must keep Log focused with 0 ghost frames")
+-- Minus tap after switching to a no-panel conversation in combat must NOT reopen the old conversation's Panel!
+WCTalkKey:Click("LeftButton", true) WCTalkKey:Click("LeftButton", false)
+assert(not win:IsShown() and not pRoot:IsShown())
+WCTalkKey:Click("LeftButton", true) WCTalkKey:Click("LeftButton", false)
+assert(win:IsShown() and not pRoot:IsShown() and GamepadMode.FrameControlsManager.focusedFrame == win,
+	"Minus reopen in combat on no-panel conversation must keep Panel hidden")
+-- D-pad Left back to Main ("") re-shows Panel passively while Chat keeps focus (so another D-pad would keep stepping conversations)!
+assert(PRESS_KEY("PADDLEFT", true) and PRESS_KEY("PADDLEFT", false))
+assert(WowCompanion_ViewSlot() == "" and pRoot:IsShown() and panelUI.spineHost:IsShown(),
+	"D-pad Left in combat back to conversation with panel must immediately re-show WowCompanionPanel and spine")
+assert(GamepadMode.FrameControlsManager.focusedFrame == win and win.FrameGlow:IsShown() and not pRoot.FrameGlow:IsShown(),
+	"Re-showing Panel on conversation switch in combat must keep focus on Chat, not steal it")
+-- ConvMenu open on Chat in combat: D-pad Right closes ConvMenu without hiding Panel or drifting convIdx!
+assert(PRESS_KEY("PAD4", true) and WC.ConvMenu.Open())
+assert(PRESS_KEY("PADDRIGHT", true) and PRESS_KEY("PADDRIGHT", false))
+assert(not WC.ConvMenu.Open() and WowCompanion_ViewSlot() == "" and pRoot:IsShown(),
+	"D-pad Right while ConvMenu is open in combat must close ConvMenu without switching conversations or hiding Panel")
 -- Minus tap (WCTalkKey) in combat closes BOTH Log and Panel (#shownFrames == 0, 0 bindings) and reopens Log focused!
 WCTalkKey:Click("LeftButton", true) WCTalkKey:Click("LeftButton", false)
 assert(not win:IsShown() and not pRoot:IsShown() and #GamepadMode.FrameControlsManager.shownFrames == 0 and TOTAL_BINDINGS() == 0,
@@ -1427,13 +1464,26 @@ assert(win:IsShown() and pRoot:IsShown() and GamepadMode.FrameControlsManager.fo
 -- Triangle on Chat opens Chat More drawer with Copy last message dimmed
 win.messages.rows = { { raw = { "last line" } } }
 assert(PRESS_KEY("PAD4", true) and WC.ConvMenu.Open())
-local copyEntry
+local copyEntry, closePanelEntry
 for _, e in ipairs(_G.WCConvMenu.list or {}) do
 	if e[1] == "Copy last message" then copyEntry = e end
+	if e[1] == "Close panel" then closePanelEntry = e end
 end
 assert(copyEntry and WC.CombatOff(copyEntry) == "Fight", "Copy last message must dim with Fight")
-WC.ConvMenu.Close()
+assert(closePanelEntry and WC.CombatOff(closePanelEntry) == "Fight", "Close panel must dim with Fight in combat")
+assert(PRESS_KEY("PAD2", true) and not WC.ConvMenu.Open())
 win.messages.rows = {}
+-- Mouse mode in combat: clicking another conversation hides ui.panel + spine immediately!
+SWITCH_TO_MOUSE_REAL()
+WowCompanion_SetConversation("l1")
+assert(not panelUI.panel:IsShown() and not panelUI.spineHost:IsShown(),
+	"Mouse conversation switch in combat must hide panel content and spine immediately")
+WowCompanion_SetConversation("")
+assert(panelUI.panel:IsShown() and panelUI.spineHost:IsShown(),
+	"Mouse conversation switch back in combat must re-show panel content and spine")
+SWITCH_TO_GAMEPAD_REAL()
+GamepadMode.FrameControlsManager.shownFrames = { win, pRoot }
+START_FOCUS(win)
 LEAVE_COMBAT()
 -- Out of combat: Circle at Panel root closes Panel and returns focus to Log!
 assert(GamepadMode.FrameControlsManager:FocusNextFrame() and WC.Panel.Focused())
