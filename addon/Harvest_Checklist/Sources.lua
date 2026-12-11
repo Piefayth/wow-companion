@@ -13,12 +13,10 @@
 --                    handle done): kinds, x0, y0 (the tile's least corner), cell size, C (cells a side),
 --                    spread, floors; false for a tile with nothing; nil when it cannot tell; true while
 --                    the read, ms milliseconds a call, is not done or the maps not yet loaded (ask again).
---                    A cell's byte is s:byte(I * C + J + 1), I cells along x, J along y. The last 4 reads
---                    are kept whole and 8 under way (the Compendium keeps what it reads itself, Checklist's
---                    C.Ground and C.Walk, so these only hand a read to a second caller; a city tile's floors
---                    are up to 1.5 MB, and 32 kept held 6 MB in the replay, 2026-12-05)
+--                    A cell's byte is s:byte(I * C + J + 1), I cells along x, J along y.
+--                    Travel keeps the tile. A reach holds its filtered reads while they are in progress.
 --   S.Reach(inst, points)  where walks get to on inst, for S.Ground: Travel's T.Reach (from the fixed
---                    places and the points, { x, y, z, ze }), its .got and .id, its .Step(ms) working ms
+--                    places and the points, { x, y, z, ze }), its .got, its .Step(ms) working ms
 --                    milliseconds and saying whether it is done (nil: it cannot tell now)
 --   S.EGLink()       EG Link's Forever data (Compendium_EGLink, Efficient Games' players' records,
 --                    CC BY 4.0): its raw table of one string a record (Claims.lua reads it); nil when
@@ -115,36 +113,19 @@ function S.HasGround(inst)
 	return S.TravelWaits()
 end
 
-local done, doneOrder, working, workOrder = {}, {}, {}, {}
-local KEEP, WORKING = 4, 8
--- the reads kept and under way (a memory probe through the strip walks them)
-function S.Stores() return { done = done, working = working } end
-local function remember(list, order, limit, id, v)
-	list[id] = v
-	order[#order + 1] = id
-	while #order > limit do list[table.remove(order, 1)] = nil end
-end
-
 function S.Ground(inst, x, y, reach, ms)
 	local d = maps(inst)
 	if d == nil or d == true then return d end
 	local T = S.Travel()
 	local key, x0, y0 = T.TileAt(x, y)
 	if not key then return false end
-	local id = inst .. ":" .. key .. ":" .. (reach and reach.id or 0)
-	local job = done[id]
-	if not job then
-		job = working[id]
-		if not job then
-			job = T.GroundRead(inst, key, reach)
-			if type(job) ~= "table" then return job end
-			remember(working, workOrder, WORKING, id, job)
-		end
+	local job = reach and reach.pending[key] or T.GroundRead(inst, key, reach)
+	if type(job) ~= "table" then return job end
+	if not job.kinds then
 		local ok = job.Step(clock(ms))
+		if reach then reach.pending[key] = ok == false and job or nil end
 		if ok == false then return true end
-		working[id] = nil
-		if ok == nil then return nil end
-		remember(done, doneOrder, KEEP, id, job)
+		if not ok then return nil end
 	end
 	return job.kinds, x0, y0, T.CELL, T.CELLS, job.spread, job.floors
 end
@@ -154,5 +135,5 @@ function S.Reach(inst, points)
 	local T = S.Travel()
 	local r = T and T.Reach(inst, points)
 	if not r then return nil end
-	return setmetatable({ Step = function(ms) return r.Step(clock(ms)) end }, { __index = r })
+	return { got = r.got, pending = {}, Step = function(ms) return r.Step(clock(ms)) end }
 end

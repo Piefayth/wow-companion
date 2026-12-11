@@ -26,7 +26,7 @@ local K = C.Checkpoint
 local state = C.journal
 if not state then
 	state = {
-		whole = {}, visited = {}, terrain = {}, drafting = {}, tiles = {}, lifted = {}, clear = {}, stamps = {}, points = {},
+		whole = {}, visited = {}, terrain = {}, drafting = {}, lifted = {}, clear = {}, stamps = {}, points = {},
 		listeners = {}, takers = {}, kinds = {}, maps = {}, holding = {}, kept = {}, keptOrder = {},
 		reads = {}, jobs = {}, reaches = {}, mapInstance = {}, changes = {}, total = 0, done = 0,
 	}
@@ -51,7 +51,6 @@ end
 -- Raw visits never depend on terrain. Readers use one published view per map;
 -- only the classified prefix of a view being built subscribes to live changes.
 local terrain, drafting = state.terrain, state.drafting
-local tiles = state.tiles -- instance -> walking tiles C.Ground has read
 local stamps = state.stamps -- uiMapID -> a count grown at each change of its clear cells (C.ClearStamp)
 local listeners = state.listeners
 
@@ -774,8 +773,8 @@ local function readMap(job, stop)
 	return true
 end
 -- Compare reachable components, not seed coordinates. More footsteps on the
--- same floor do not require rasterizing the city. Ground keys tiles by handle
--- identity, so never change a published handle's components in place.
+-- same floor do not require rasterizing the city. Each terrain job uses the components
+-- of its published reach for the whole map.
 local function revise(inst, q, stop)
 	if not q.started then
 		q.replace = q.full
@@ -870,21 +869,9 @@ function C.Ground(map, east, south, ms)
 	local inst, top, left = R.MapOrigin(map)
 	if not inst or not C.Sources.HasGround(inst) then return true end
 	local x, y = top - south, left - east
-	-- a tile read once is kept and answers every point on it (each point read its tile again, 25 ms
-	-- of decoding a call; and two callers reading in slices dropped each other's read, so a moving
-	-- creature's tiers in Orgrimmar never finished, 2026-12-05)
-	local list = tiles[inst] or {}
-	tiles[inst] = list
-	for _, t in ipairs(list) do
-		local i, j = math.floor((x - t[2]) / t[4]), math.floor((y - t[3]) / t[4])
-		if i >= 0 and j >= 0 and i < t[5] and j < t[5] then
-			return t[1] ~= false and t[1]:byte(i * t[5] + j + 1) == 1
-		end
-	end
 	local s, x0, y0, cs, n = C.Sources.Ground(inst, x, y, nil, ms)
 	if s == true then return nil end
 	if s == nil then return true end
-	if x0 and cs and n then list[#list + 1] = { type(s) == "string" and s or false, x0, y0, cs, n } end
 	if type(s) ~= "string" then return false end
 	local i = math.min(n - 1, math.max(0, math.floor((x - x0) / cs)))
 	local j = math.min(n - 1, math.max(0, math.floor((y - y0) / cs)))
@@ -930,6 +917,6 @@ end
 
 -- What the checklist keeps for the session, by name (a memory probe through the strip walks it)
 function C.Stores()
-	return { whole = state.whole, visited = state.visited, terrain = terrain, tiles = tiles, lifted = state.lifted, clear = state.clear, points = state.points, maps = maps, reads = reads, jobs = jobs,
+	return { whole = state.whole, visited = state.visited, terrain = terrain, lifted = state.lifted, clear = state.clear, points = state.points, maps = maps, reads = reads, jobs = jobs,
 		reaches = reaches, stamps = stamps, facts = C.Facts() }
 end
