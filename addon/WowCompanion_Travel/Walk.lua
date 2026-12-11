@@ -113,7 +113,8 @@ local T = WC.Travel
 local byte, char, concat = string.byte, string.char, table.concat
 local floor, ceil, sqrt, abs, min, max = math.floor, math.ceil, math.sqrt, math.abs, math.min, math.max
 
-T.Maps = {}
+-- filled once by each walking map addon's load, which never runs again in a UI session: kept across a second run
+T.Maps = T.Maps or {}
 T.Game = {
 	AddOnExists = function(name)
 		local got, _, _, _, reason = C_AddOns.GetAddOnInfo(name)
