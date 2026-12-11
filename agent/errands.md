@@ -63,8 +63,10 @@ along it is, `[done: cancelled 1/3]`).
 **A plan the player walks through is errands, not a string of panel actions**: each step one
 errand with `plan='<name>'`, `step=n` (`after='<plan>'` when it waits on another plan:
 plans list in that order, never alphabetical or by when made), and, where the step is a
-press, `press={label=, macro=}`. The Errands tab shows the plan as a route, its stops in
-order with their steps under each, and a standard buy reads live listings on selection and shows the remaining quantity and total on the errand itself (hold Buy there on controller, click Buy with mouse); a fixed-price post loads its listings on selection, shows its terms, and commits on one hold. Use one literal four-argument WCAHPost call per post errand, not a compound collect-or-post macro. For other steps Cross does the chosen step's press (as many
+press no kind does itself (a collect, a send), `press={label=, macro=}`. A buy, a post and a cancel
+take no press: their terms are fields of their `done`, and each makes its own press from them (Add
+refuses one given a press). The Errands tab shows the plan as a route, its stops in
+order with their steps under each, and a buy reads live listings on selection and shows the remaining quantity and total on the errand itself (hold Buy there on controller, click Buy with mouse); a post loads its listings on selection, shows its terms, and commits on one hold. For other steps Cross does the chosen step's press (as many
 times as it takes) until the step completes; nothing is lost on a reload. An auction
 house press made there that fails (a quote over its limit, the house's refusal, a post
 refused) leaves the errand open with why, `failed={why=,at=}`, in `== errands ==` as
@@ -73,13 +75,12 @@ until the step is pressed again or completes; the step's row says it until the h
 again for it (a buy) or it is pressed again. Square on a step
 is Guide here: it aims the arrow there and on to each next open step as one completes
 (`WC.Errands.Aim(e)`); Square on a plan in the tab's front follows that plan.
-A step bought at the auction house: `done={bought={item=id,count=n}}` (done when the
-house confirms all `n`, before the mail comes; add `partial=true` for opportunistic buys
-that complete as soon as any available quantity up to `n` is bought),
-`press={label='Buy 20 Heavy Leather',
-macro='/run WCAHBuy(4234, 20)'}`; a `WCAHBuyEach` list step:
-`done={bought={items={id,...}}}`, done when each is bought or held (its list, never its
-last item alone); carrying a list out of the mail: `done={have={items={id,...}}}` (each in
+A step bought at the auction house: `done={bought={item=id,count=n,limit=copper}}` (done when
+the house confirms all `n`, before the mail comes; `limit`, optional, copper each: the most one
+press pays a unit on average, the house's quote checked against it at the press; add `partial=true`
+for opportunistic buys that complete as soon as any available quantity up to `n` is bought); one
+of each of several items: `done={bought={items={id,...},limit=copper}}`, done when each is bought
+or held (its list, never its last item alone); carrying a list out of the mail: `done={have={items={id,...}}}` (each in
 the bags) with `press={label='Take mail', macro='/run WCMailTake(<errand id>)'}`
 (MailTake.lua: at an open mailbox, one of each not carried, nothing else). A step done at a
 mailbox with `place={nearest='mailbox'}` is also a row of the Counter's Inbox, first, its cross the step's button.
@@ -88,8 +89,9 @@ Mailing items to one of the player's characters: `press={label='Mail to Bank', m
 `money=copper`; done when that much has gone to that name, by any send): at an open mailbox the press fills one mail with up to 12 whole stacks,
 leaving at least `keep` of each, and opens the Counter's Send page; the send is the player's own
 press there. Mail on its way counts on the receiver in `WC.Alts` when that addon is installed.
-A post step: `done={posted={item=id,count=n}}` (done when that many are posted through
-`WCAHPost`), `press={label='Post 300 Tangy', macro='/run WCAHPost(5504, 300, 97, 2)'}`; a
+A post step: `done={posted={item=id,count=n,each=copper,length=1..3}}` (each a unit's price,
+length 1 = 2 h, 2 = 8 h, 3 = 24 h; `bid=copper`, a starting bid a unit, for an item that is not a
+commodity), done when that many are posted, by its own press or any post of ours; a
 collect before it: `done={have={item=id,count=n}}` with `/run WCMailCollect()`, split
 in rounds when the bags hold fewer than the mail (a collect, then its post, then the next).
 A cancel step: `done={cancelled={item=id,auctions={auctionID,...}}}`, those listings of the

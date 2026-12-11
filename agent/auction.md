@@ -14,7 +14,7 @@ player's search then ran tainted and the cursor failed in the results (measured
 (`lua`, `module`) reads what the house has answered (results, deposits, item status,
 the throttle); its calls that act (post, confirm, bid, buy, cancel, close, favourites),
 its queries (searches, browses, owned auctions, more results), the presses' globals and
-our own wrappers of them (`WC.Trade.Look`, `Browse`, `Buy`, `BuyListing`, `BuyEach`,
+our own wrappers of them (`WC.Trade.Look`, `Browse`, `Buy`, `BuyListing`, `Post`,
 `Cancel`, `WC.Market.Scan`) are refused there (Sandbox.lua): acting is the player's press,
 and a query sent from agent code went unanswered and held the house's message throttle
 until the game was quit, every press at the house refused (2026-12-05; the same query from
@@ -43,11 +43,15 @@ a Buy page, Buy's shelves and Find), one query at a time, and what they read is 
 **Trading is Market's Trade.lua (`WC.Trade`), one buy, post and cancel, each recorded,
 and the mailbox Market's Mail.lua (`WC.Mail`: `WCMailCollect()` takes the house's, each take recorded)** (`WC.Trade.Text(n, "First Last")` through the strip: that character's record, and its gold and listings
 while it is logged in).
-Buying: a panel action, `/run WCAHBuy(itemID, quantity, limit)`: with `limit` (copper each) one
-press, bought only if the house's price is within it, else nothing and why; without,
-the first press shows the price, the second buys. A commodity (leather,
-cloth, herbs) takes any quantity; any other item (gear, revealed writs) is one listing,
-quantity 1, its cheapest buyout of every version, quoted by its own link (refused over `limit`).
+Buying, posting and cancelling are errands (errands.md): `done={bought=...}`, `{posted=...}`,
+`{cancelled=...}` carry their terms, and each errand's own press acts on them (there is no buy, post
+or cancel macro); a panel shows one by its address, `errand:<id>`. A buy's `limit` (copper each, the
+mean of what one press buys) is checked against the house's quote at the press, else nothing and
+why. A commodity (leather, cloth, herbs) takes any quantity; any other item (gear, revealed writs)
+is one listing at a time, its cheapest buyout of every version, quoted by its own link. A post
+(length 1..3, 2 h/8 h/24 h) makes Blizzard's sell-frame checks first; its deposit and its price
+against the cheapest other listing are said; it is sent once and outstanding until the house
+answers or closes (trading.md); `strip --look <itemID>` reads one item's listings now with no press.
 A bid on one auction (one with no buyout, or one that takes bids: a look's `bids` and rows' `minBid`):
 a press, `/run WCAHBid(auctionID, amount, itemID)`, at least its `minBid`; at or over its buyout
 (as the item's look read it) it buys outright; the house's word that it took it is recorded as `bid`.
@@ -55,18 +59,9 @@ The bids still open and their sum are `WC.Trade.OpenBids()` (from the record: a 
 `bidEnd`, outbid: only what names its auction ends it; one nothing names again is `over` once no auction
 of its time can still run, its outcome not seen, or at a `bought` naming its auction, won); the house's own list of
 them as last read, each the player's or another's high bid, is `WC.Trade.Bids()` (our files ask the
-house for it as it opens and after each bid; agent code never does, and every press here, `WCAHBid`,
-`WCAHBuyListing` and `WCAHPrice` too, is the player's: a panel action whose macro calls it as a statement, never `/run return ...`, refused to agent code). A post of an item that is not
-a commodity may carry a starting bid: `WCAHPost(item, units, each, length, quiet, bid)`. One of each of several items (a
-quest's pages): a panel action, `/run WCAHBuyEach({id, ...})`: each press prices the
-next one not owned, the next buys it. Posting one item: `/run WCAHPost(itemID, units,
-each, length)`, the one way to post (length 1..3, 2 h/8 h/24 h; Blizzard's sell-frame
-checks first; its deposit and its price against the cheapest other listing are said;
-sent once and outstanding until the house answers or closes; trading.md;
-`strip --look <itemID>` reads one item's listings now with no press); cancelling listings: a cancel
-errand (errands.md), whose own press cancels for the house's fee, and which a panel shows by its address,
-`errand:<id>` (there is no cancel macro); at
-a mailbox, `/run WCMailCollect()` takes every auction invoice's money and items and the
+house for it as it opens and after each bid; agent code never does, and `WCAHBid` is the player's
+press: a panel action whose macro calls it as a statement, never `/run return ...`, refused to agent
+code). At a mailbox, `/run WCMailCollect()` takes every auction invoice's money and items and the
 returned posts. Modules hear AH_BOUGHT (itemID, quantity: any purchase the trade record
 saw, ours or Blizzard's window's; the game's COMMODITY_PURCHASED never fires here) and
 AUCTION_POSTED (auctionID, itemID, length), AH_GONE (auctionID, itemID, how: a listing of
@@ -84,7 +79,7 @@ over vendoring it (`WC.BagsEval.Worth`; a no-vendor item counts vendor 0; the pl
 terms in `WC.BagsEval.Rule()`, default 1.25, 2 silver and the game's shortest length
 (2 h), set on the settings page's Auction rows). Give `/run WCAuctionPost()` as a
 panel action (each press posts the plan's first advised item through
-`WCAHPost`;
+`WC.Trade.Post`;
 `WCAuctionPost(key)` one kind, advised or not). Each press reads the bags and prices
 now: no reload. **The Companion window's Counter tab** opens on its Counter; its Sell is the same plan live
 (`WC.AuctionPlan()`: to post, held back with why, posted this visit), beside each item its price
@@ -96,7 +91,7 @@ item opens its form, and cross on a held item puts it back. With the mouse, sele
 the pane and click the named Post button. A post pressed there says its states on the row,
 not in chat (`WC.Trade.Posting()`, `WC.Trade.Posted()`, `WC.Trade.PostRefusal()` read them). Its Posts lists the player's auctions (beaten,
 first in line, running out; hold cross to cancel for the displayed fee), Buy what errands want (a buy
-errand's limit is its own: `WCAHBuy`'s units and mean cap), the Inbox what the mail holds of the house's: point the player there
+errand's limit is its own: its units and mean cap), the Inbox what the mail holds of the house's: point the player there
 instead of reading it for them.
 
 **Prices in the Compendium** (the Companion window's Compendium tab): an item's page shows its

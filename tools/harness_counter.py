@@ -422,12 +422,9 @@ C_AuctionHouse = { GetCancelCost = function() return 12 end,
 ItemLocation = { CreateFromBagAndSlot = function(_, bag, slot) return { bag, slot } end }
 PRESSED = {}
 function WCAuctionPost(key) PRESSED[#PRESSED + 1] = "post " .. tostring(key) end
-function WCAHPrice(id, n, limit, expect) PRESSED[#PRESSED + 1] = ("price %d %d %s"):format(id, n, tostring(expect)) end
-function WCAHBuyListing(a, b, id) PRESSED[#PRESSED + 1] = ("listing %d %d"):format(a, b) end
-function WCAHBid(a, amount, id) PRESSED[#PRESSED + 1] = ("bid %d %d"):format(a, amount) end
 function WCMarketScan() PRESSED[#PRESSED + 1] = "scan" end
 -- the pages call the acts themselves, inside their row's press (Core's gate, loaded for real): here
--- each is the stand-in above, and says whether a press of the player's stood round it
+-- each a stand-in that says whether a press of the player's stood round it
 PRESSED_IN = {}
 local function act(fn)
 	return function(...)
@@ -435,9 +432,9 @@ local function act(fn)
 		return fn(...)
 	end
 end
-ACTS = { Bid = act(function(a, amount, id) WCAHBid(a, amount, id) end),
-	BuyListing = act(function(a, b, id) WCAHBuyListing(a, b, id) end),
-	Buy = act(function(id, n, limit, _, _, expect) WCAHPrice(id, n, limit, expect) end),
+ACTS = { Bid = act(function(a, amount) PRESSED[#PRESSED + 1] = ("bid %d %d"):format(a, amount) end),
+	BuyListing = act(function(a, b) PRESSED[#PRESSED + 1] = ("listing %d %d"):format(a, b) end),
+	Buy = act(function(id, n, _, _, _, expect) PRESSED[#PRESSED + 1] = ("price %d %d %s"):format(id, n, tostring(expect)) end),
 	Cancel = act(function(a) PRESSED[#PRESSED + 1] = "cancel " .. a end) }
 
 BUS = {}
@@ -664,9 +661,8 @@ def load():
     # count, read by Errands' own functions (a list-only reader threw on the one-item one, 2026-12-05)
     lua.execute("local E = { Where = function() return nil end } WC.Errands = E "
                 "local fixtures = { { id = 1, text = 'a list', done = { bought = { items = { 2318, 2319 }, got = { [2318] = true } } } }, "
-                "{ id = 2, text = 'one item', done = { bought = { item = 4234, count = 5, got = 2 } }, press = { label = 'Buy', macro = '/run WCAHBuy(4234, 3)' } }, "
-                "{ id = 4, text = 'post the leather', done = { posted = { item = 2318, count = 4, got = 1 } }, failed = { why = 'house busy', at = 0 }, "
-                "press = { label = 'Post', macro = '/run WCAHPost(2318,3,100,2)' } }, "
+                "{ id = 2, text = 'one item', done = { bought = { item = 4234, count = 5, got = 2 } } }, "
+                "{ id = 4, text = 'post the leather', done = { posted = { item = 2318, count = 4, got = 1, each = 100, length = 2 } }, failed = { why = 'house busy', at = 0 } }, "
                 "{ id = 3, text = 'no purchase', done = { visit = { npc = 5 } } } } function E.List() return fixtures end "
                 "function E.Get(id) for _,e in ipairs(E.List()) do if e.id == id then return e end end end function E.Pressing(e) PRESSING = e.id end")
     luagame.errands_offers(lua)

@@ -56,7 +56,7 @@ WC = WC or {}
 --     the stack (every chunk of agent code is compiled under WC.AGENT_CHUNK, which the stack names:
 --     "[=code]:6: in function", measured 2026-12-06). A query of the house asks this and refuses.
 --   WC.Press(what, fn, ...) runs fn as the player's press: the entry of every press (a tool page's secure
---     buttons' macro, the WCAH... presses a macro names). Refused, an error saying so, when agent code
+--     buttons' macro, WCAHBid, the press a macro names). Refused, an error saying so, when agent code
 --     is running, or when what called the entry is the game's C code or a tail call (a press handed
 --     straight to a timer, a script or a hook, or tail-called out of a callback: its caller is no macro's
 --     chunk and no code of ours). WC.Pressing() -> inside one: an act asks this and does nothing outside.

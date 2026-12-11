@@ -111,7 +111,7 @@ return function(t)
 		WC.Mail = { Open = function() return false end }
 		STEPS[4].place.nearest = "mailbox"
 		local extra = { id = 99, step = 7, plan = "Town run", text = "Nowhere buy", place = {}, done = { bought = { item=3730,count=1 } },
-			press = { label = "Buy", macro = "/run WCAHBuy(3730,1)" }, added = 0 }
+			added = 0 }
 		STEPS[7] = extra
 		t:Draw()
 		local r4, r99 = t.list:RowOf("step:4"), t.list:RowOf("step:99")
@@ -150,7 +150,7 @@ return function(t)
 	-- Selecting the actual route step is the read; no preliminary key edge.
 	do
 		local e = STEPS[3]
-		e.done.posted, e.press = {item=2318,count=3,got=1}, {macro="/run WCAHPost(2318,3,100,2)"}
+		e.done.posted, e.press = {item=2318,count=3,got=1,each=100,length=2}, nil
 		local warm, reads, sent = false, 0, 0
 		local trade = WC.Trade
 		local quote, post, postLook, itemCount = trade.PostQuote, trade.Post, trade.PostLook, C_Item.GetItemCount
@@ -200,9 +200,6 @@ return function(t)
 		gesture(.1); assert(sent==0)
 		gesture(1); assert(sent==1)
 		trade.PostQuote,trade.Post,trade.PostLook,C_Item.GetItemCount=quote,post,postLook,itemCount
-		e.press = {label="Post two",macro="/run custom_post()"}
-		t:Draw()
-		assert(t.PressOf(t:InputRow()).hold == WC.HOLD and WC.Errands.State(e).press.hold==WC.HOLD)
 		e.done.posted, e.done.sent, e.press = nil, {to="Bank",money=100}, {label="Send 100c to Bank",macro="/run custom_send()"}
 		t:Draw()
 		assert(t.PressOf(t:InputRow()).hold == WC.HOLD and WC.Errands.State(e).press.words=="Send 100c to Bank")
@@ -401,8 +398,8 @@ local function churn()
 	for _ = 1, 30 do WC.Send("ERRANDS_MEASURED") WC.Send("ERRANDS_CHANGED") frame() end
 end
 OPEN = "Horde"
-STANDING.done = { bought = { item = 3730, count = 5, got = 0 } }
-STANDING.press = { label = "Buy", macro = "/run WCAHBuy(3730, 5, 120)" }
+STANDING.done = { bought = { item = 3730, count = 5, got = 0, limit = 120 } }
+STANDING.press = nil
 local out, asked = {}, function() return #ASKED_LOOKS end
 t.chosen = "plan:Town run" t:Draw()
 local n = asked()
@@ -438,7 +435,7 @@ local function say(e)
 	local s = E.State(e)
 	return ("%s|%s|%s|%s|%s"):format(s.need, s.words, s.tone, tostring(s.verb or nil), tostring(s.cant))
 end
-local buy = { id = 50, text = "Buy meat", done = { bought = { item = 4000, count = 5, got = 2 } }, press = { label = "Buy", macro = "/run WCAHBuy(4000, 3, 120)" }, added = 0 }
+local buy = { id = 50, text = "Buy meat", done = { bought = { item = 4000, count = 5, got = 2, limit = 120 } }, added = 0 }
 STEPS[#STEPS + 1] = buy
 out.done = say({ id = 51, text = "x", done = {}, doneAt = 1, added = 0 })
 out.wait = say({ id = 52, text = "x", done = {}, needs = { 3 }, press = { label = "Go", macro = "/run x()" }, added = 0 })

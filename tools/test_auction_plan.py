@@ -57,7 +57,7 @@ C_AuctionHouse = {
 	CalculateCommodityDeposit = function(_, length, n) return length * n end,
 	CalculateItemDeposit = function(_, length, n) return 10 * length * n end,
 }
-function WCAHPost(link, units, each, length, quiet, bid)
+function POST(link, units, each, length, quiet, bid)
 	POSTS[#POSTS + 1] = ("%s x%d at %d for %d%s%s"):format(link, units, each, length, quiet and " quiet" or "", bid and (" bid " .. bid) or "")
 end
 local house
@@ -78,7 +78,7 @@ WC = {
 		Rule = function() return { margin = 1.1, gain = 0, length = 1 } end,
 		House = function() return house end, TITLE = {},
 	},
-	Trade = { Post = function(...) WCAHPost(...) end, Listings = function() return LISTINGS end, Lengths = function() return { "2 Hours", "8 Hours", "24 Hours" } end,
+	Trade = { Post = POST, Listings = function() return LISTINGS end, Lengths = function() return { "2 Hours", "8 Hours", "24 Hours" } end,
 		CanPost = function() return true end },
 	AuctionLength = { For = function() return 2 end },
 	SettingsPage = { Add = function() end },

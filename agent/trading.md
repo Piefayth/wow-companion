@@ -77,19 +77,19 @@ in Python (tools/game.py).
   for the 48 h before each house's newest: every tool above reads them beside the game's
   scans. Each is the house at some moment between the fetch before it and its own
   (`taken`); its bands table holds each band's least time left less that lag.
-- **The presses** (the player's; `send` nothing for them):
-  - `/run WCAHBuy(itemID, units, limit)`, `limit` copper each: one press, bought only
-    while the house's price is within it, else nothing and the notice says why.
-    Always pass the limit for a trade.
-  - `/run WCAHPost(itemID, units, each, length)`, the one way to post: length 1 = 2 h,
+- **The presses** (the player's; `send` nothing for them). A buy, a post and a cancel are errands
+  (errands.md), each pressed by its own press, made from its terms; there is no macro for them:
+  - A buy, `done={bought={item=,count=,limit=}}`, `limit` copper each: one press, bought only
+    while the house's price is within it, else nothing and the step says why.
+    Always give the limit for a trade.
+  - A post, `done={posted={item=,count=,each=,length=}}`, the one way to post: length 1 = 2 h,
     2 = 8 h (inferred), 3 = 24 h. It first checks what Blizzard's sell frame checks
     (the house takes the item; the game says whether it sells by quantity; units within
     `C_AuctionHouse.GetAvailablePostCount`; the deposit named and affordable; the
     throttle ready) and sends nothing when one fails, saying which. The notice says the
     deposit and the price against the cheapest other listing in a look under 3 minutes
-    old ("1s24c each, above the cheapest at 69c (x40)"); with none fresh, its first press
-    looks and the second posts (so press it twice, or look first yourself so one press
-    posts). A post is sent once and stays outstanding until the house answers or closes:
+    old ("1s24c each, above the cheapest at 69c (x40)"); the step reads the listings as it is
+    selected, and its press posts against a look under 3 minutes old. A post is sent once and stays outstanding until the house answers or closes:
     presses meanwhile send nothing. A warning from the house (the coming maintenance)
     waits for the same press again.
   - Cancelling is a cancel errand's own press (errands.md; no macro): it says the cost; the
@@ -107,10 +107,10 @@ in Python (tools/game.py).
   read of the house (auction.md, Live listings). What our pages already read, with no new
   read: `strip --send 'WowCompanion_Strip.Send(WC.Trade.LiveText(13760))'`. Look before every
   post and buy; it is the fresh price, the scans are the history. Closed house: it says so.
-- **Several presses are an errands plan** (one press per answer): each buy an errand
-  with `press={label=, macro='/run WCAHBuy(...)'}` and `done={bought={item=,count=}}`,
-  the collect (`done={have=...}`) and each post (`done={posted=...}`) after it (`needs=`), routed;
-  listings to take down, `done={cancelled={item=,auctions={...}}}` (errands.md).
+- **Several presses are an errands plan**: each buy an errand with
+  `done={bought={item=,count=,limit=}}`, the collect (`done={have=...}`) and each post
+  (`done={posted={item=,count=,each=,length=}}`) after it (`needs=`), routed; listings to take
+  down, `done={cancelled={item=,auctions={...}}}` (errands.md).
 
 ## Measured on Forever (2026-11-29)
 
@@ -143,7 +143,7 @@ come only when the player is at the house (a Replicate scan, then the Reload). A
 any time the trading character's gold or holdings change while the newest scan is under an
 hour old: the scan's wake, and as much a sale collected mid-visit (`visit`
 runs again at any time). An old scan is an old market: say so. A buy needs no scan:
-`WCAHBuy`'s limit is checked against the house at the press, and a Look gives the live
+a buy errand's limit is checked against the house at the press, and a Look gives the live
 price. To have the player at the house when you judge the time right, an errand with a
 `due` window (agent/errands.md) puts it on their tracker, on every character (`everyone=true`).
 1. What was scored and what the record shows against what you expected: update the

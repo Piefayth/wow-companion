@@ -23,7 +23,7 @@
 -- this visit, or among the player's auctions the house has shown) is said (e.up), never a reason
 -- to refuse the next (the player, 2026-12-05: one copy at a time must not block a post).
 --
--- The post itself is WCAHPost (Market's Trade.lua), the one post path: one at a time,
+-- The post itself is WC.Trade.Post (Market's Trade.lua), the one post path: one at a time,
 -- its deposit asked and said, and recorded; its end (AUCTION_POST_ENDED, any post's)
 -- marks the kind posted or refused this visit.
 
