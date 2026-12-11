@@ -482,18 +482,23 @@ local function laterLegs(way, pace)
 	return lines, marks
 end
 
--- What the maps draw, handed to the pins capability in one place: the lines last drawn (drawn), so a way that would draw
--- the same lines draws nothing new
-local drawn
+-- The complete route last handed to Pins. A crossing may add a mark without adding a line.
+local drawn, drawnMarks
 local function route(lines, marks)
-	drawn = lines
+	drawn, drawnMarks = lines, marks
 	if WC.Has("pins","route") then WC.Use("pins").route(lines, marks) end
 end
 local function clearMap() route(nil) end
--- whether lines draw what drawn draws: the same lines, each of the same kind, from the player or not alike, and through
--- the same points
-local function same(lines)
+local function same(lines, marks)
 	if not (drawn and #drawn == #lines) then return false end
+	if marks ~= drawnMarks then
+		local n = marks and #marks or 0
+		if n ~= (drawnMarks and #drawnMarks or 0) then return false end
+		for i = 1, n do
+			local a, b = marks[i], drawnMarks[i]
+			if a.c ~= b.c or a.x ~= b.x or a.y ~= b.y then return false end
+		end
+	end
 	for i, l in ipairs(lines) do
 		local d = drawn[i]
 		if d.kind ~= l.kind or d.c ~= l.c or d.later ~= l.later or d.from ~= l.from or #d.pts ~= #l.pts then return false end
@@ -968,7 +973,7 @@ local function paint(a, way, k, hx, hy)
 	for _, l in ipairs(way.later or lines) do if l ~= line then lines[#lines + 1] = l end end
 	way.drawn, way.head = k, head2
 	-- (another way through the same points, a challenge's that won: the line drawn kept, nothing drawn anew)
-	if same(lines) then way.line = drawn[1] else way.line = line route(lines, way.marks) end
+	if same(lines, way.marks) then way.line = drawn[1] else way.line = line route(lines, way.marks) end
 	if not way.later and not a.paint then
 		background(a, "paint", function(_, pace)
 			way.later, way.marks = laterLegs(way, pace)

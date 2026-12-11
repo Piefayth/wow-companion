@@ -1564,6 +1564,16 @@ def recovery_and_paint():
         RunJobs()
         -- (no legs after its walk: joined, the lines are the ones drawn, and nothing is drawn anew)
         assert(fresh.later and #ROUTES == n and ROUTES[#ROUTES].lines[1] == fresh.line, "the legs after the walk never joined")
+        -- An intercontinental crossing adds just a boarding mark to the same walk.
+        fresh.later, fresh.drawn = nil, nil
+        fresh.legs[2] = { kind = "ride", to = { c = 2, x = 0, y = 0 } }
+        tick()
+        local marks = ROUTES[#ROUTES].marks
+        assert(#ROUTES == n + 1 and marks and #marks == 1 and marks[1].c == goal.c
+            and marks[1].x == goal.x and marks[1].y == goal.y, "boarding marker missing from unchanged walk")
+        fresh.later, fresh.drawn, fresh.legs[2] = nil, nil, nil
+        tick()
+        assert(#ROUTES == n + 2 and #ROUTES[#ROUTES].marks == 0, "old boarding marker still drawn")
         -- 4. PLAYER_LEAVING_WORLD -> PLAYER_ENTERING_WORLD without LOADING_SCREEN_DISABLED clears loading
         local pBefore = plans
         ARROW_FRAME:OnEvent("PLAYER_LEAVING_WORLD")
