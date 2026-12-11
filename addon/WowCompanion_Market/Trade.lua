@@ -91,7 +91,8 @@ local T = WC.Trade -- begun by Coins.lua
 local press, pressing, agentCode = WC.Press, WC.Pressing, WC.AgentCode
 
 local openHouse = WC.Market.Open
-local cancel   -- the outstanding request, even if the player closes the house before its reply
+local cancel   -- kept across house visits until a reply or this house's full list settles it
+local reconciledCancel -- an unlabelled reply can still belong to an earlier, list-settled cancel
 local posting -- the one post path (below)
 
 local owned = {}     -- the player's listings as the house last sent them
@@ -476,13 +477,28 @@ local function soldSince(seen)
 	end
 end
 
--- A list the house has not finished sending (HasFullOwnedAuctionResults false: Blizzard's own Auctions
--- tab shows its spinner then) is not a list: one came empty before the query's answer and every listing
--- up was written unlisted (Penny's five, 2026-12-10). Only a full one is read.
+local function finishCancel(why)
+	local c = cancel
+	cancel = nil
+	if why then
+		WC.Say(("Cancel of %s x%d: %s."):format(c.link or name(c.id), c.units, why))
+		WC.Send("AH_PRESS_FAILED", c.by, why)
+	else
+		note("cancelled", { auction = c.auction, id = c.id, units = c.units, total = c.total, cost = c.cost, by = c.by, house = c.house })
+		WC.Send("AH_GONE", c.auction, c.id, "cancelled", c.by)
+		T.Stale(c.id)
+		WC.Say(("Cancelled %s x%d (cost %s; the deposit is lost); it comes back by mail."):format(
+			c.link or name(c.id), c.units, money(c.cost)))
+	end
+	WC.Send("AH_CANCEL")
+end
+
+-- Only a complete list can settle a cancel or show that a listing left the house.
 local function onOwned()
 	if not C_AuctionHouse.HasFullOwnedAuctionResults() then return end
+	local h, through = openHouse(), #trades()
 	wipe(owned)
-	ownedRead = openHouse() ~= nil
+	ownedRead = h ~= nil
 	local active, seen = {}, {} -- seen: auctionID -> { id, sold, soldTotal, listed, each } (soldSince)
 	for i = 1, C_AuctionHouse.GetNumOwnedAuctions() do
 		local a = C_AuctionHouse.GetOwnedAuctionInfo(i)
@@ -501,8 +517,12 @@ local function onOwned()
 			else s.listed, s.each = (s.listed or 0) + a.quantity, each end
 		end
 	end
+	-- Equal journal positions mean no trade was recorded between the press and this update.
+	if cancel and cancel.house == h and cancel.through <= through then
+		reconciledCancel = true
+		finishCancel(active[cancel.auction] and "the listing is still active" or nil)
+	end
 	soldSince(seen)
-	local h = openHouse()
 	-- the listings up at this house as the last list showed them: one no longer up is gone (unlisted)
 	-- unless the record already ended it
 	if h then
@@ -516,7 +536,6 @@ local function onOwned()
 			end
 		end
 		local up = {}
-		local through = #trades()
 		for auction, a in pairs(active) do up[auction] = { id = a.id, units = a.units, through = through } end
 		db.listed[me()][h] = up
 	end
@@ -578,23 +597,10 @@ function T.Cancel(auctionID)
 		if not FOR_NOW[why] then WC.Send("AH_PRESS_FAILED", by, why) end
 		return
 	end
-	cancel = { auction = auctionID, id = a.id, link = a.link, units = a.units, total = a.total, cost = cost, by = by, house = openHouse() }
+	cancel = { auction = auctionID, id = a.id, link = a.link, units = a.units, total = a.total,
+		cost = cost, by = by, house = openHouse(), through = #trades() }
 	ah.CancelAuction(auctionID)
 	WC.Send("AH_CANCEL")
-end
-
--- the event's argument is not the auction (0 in a purchase, 114 for a cancel,
--- measured 2026-11-29): the cancel asked for is the one answered
-local function onCancelled()
-	local c = cancel
-	if not c or purchase.Sending() then return end
-	cancel = nil
-	WC.Send("AH_CANCEL")
-	note("cancelled", { auction = c.auction, id = c.id, units = c.units, total = c.total, cost = c.cost, by = c.by, house = c.house })
-	WC.Send("AH_GONE", c.auction, c.id, "cancelled", c.by)
-	T.Stale(c.id)
-	WC.Say(("Cancelled %s x%d (cost %s; the deposit is lost); it comes back by mail."):format(
-		c.link or name(c.id), c.units, money(c.cost)))
 	T.AskOwned()
 end
 
@@ -797,19 +803,17 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 	elseif event == "AUCTION_HOUSE_SHOW_ERROR" then
 		-- the house's refusal answers the one press waiting: a post, a purchase, else a cancel
 		if not answered and not purchase.Event(event, a) and cancel then
-			local c = cancel
-			cancel = nil
-			WC.Send("AH_CANCEL")
-			local why = ("refused by the house (error %s)"):format(tostring(a))
-			WC.Say(("Cancel of %s x%d: %s."):format(c.link or name(c.id), c.units, why))
-			WC.Send("AH_PRESS_FAILED", c.by, why)
+			finishCancel(("refused by the house (error %s)"):format(tostring(a)))
 			T.AskOwned()
 		end
 	elseif event == "OWNED_AUCTIONS_UPDATED" then
-		reads.Event(event)
 		onOwned()
+		reads.Event(event)
 	elseif event == "AUCTION_CANCELED" then
-		onCancelled()
+		if cancel then
+			if not reconciledCancel then finishCancel() end
+			T.AskOwned()
+		end
 	elseif event == "AUCTION_HOUSE_AUCTIONS_EXPIRED" then
 		onExpired(a)
 	else

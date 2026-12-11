@@ -184,7 +184,7 @@ end
 
 -- the outgoing mail: twelve slots; the bags: one bag of stacks
 SENDSLOTS, CURSOR, SENT_ARGS, SENDMONEY, SENDCOD, SHOWING = {}, nil, nil, 0, 0, nil
-ATTACHMENTS_MAX_SEND, NUM_BAG_SLOTS = 12, 0
+ATTACHMENTS_MAX_SEND, NUM_BAG_SLOTS, NUM_TOTAL_EQUIPPED_BAG_SLOTS = 12, 0, 0
 MAX_COD_AMOUNT, COPPER_PER_GOLD = 10000, 10000
 STACKS = {}
 C_Container.GetContainerNumSlots = function() return #STACKS end
@@ -444,14 +444,19 @@ if WAY == "control" then
 		pcall(WC.Press, "the test's press", function() WC.Trade.By(42) WC.Trade.Cancel(1) end)
 		NOW = NOW + 6
 		house("AUCTION_HOUSE_CLOSED")
+		local here = WC.House.Here
+		WC.House.Here = function() return "Neutral" end
 		house("AUCTION_HOUSE_SHOW")
 		house("OWNED_AUCTIONS_UPDATED")
 		pcall(WC.Press, "second cancel", WC.Trade.Cancel, 2)
-		assert(WC.Trade.Cancelling().auction == 1, "a later press replaced the outstanding cancel")
+		assert(WC.Trade.Cancelling().auction == 1, "another house's list settled the outstanding cancel")
 		house("AUCTION_CANCELED")
 		local record = WC.Trade.Record()
 		local last = record[#record]
-		if not (last.ev == "cancelled" and last.by == 42 and last.units == 3) then problems[#problems + 1] = "the cancel's record does not carry its presser" end
+		assert(last.ev == "cancelled" and last.by == 42 and last.units == 3 and last.house == "Horde")
+		house("AUCTION_HOUSE_CLOSED")
+		WC.House.Here = here
+		house("AUCTION_HOUSE_SHOW")
 		house("OWNED_AUCTIONS_UPDATED")
 		pcall(WC.Press, "the test's press", function() WC.Trade.By(43) WC.Trade.Cancel(1) end)
 		house("AUCTION_HOUSE_SHOW_ERROR")
@@ -487,6 +492,48 @@ if WAY == "control" then
 		if WC.Trade.Gone(3) ~= "unlisted" then problems[#problems + 1] = "a line newer than the list was not how it left" end
 		house("OWNED_AUCTIONS_UPDATED")
 		if WC.Trade.Gone(3) ~= nil then problems[#problems + 1] = "a full list after an unlisted line holding the listing did not say it is up" end
+
+		local function cancelListing(auction, by)
+			WC.Press("cancel listing", function() WC.Trade.By(by) WC.Trade.Cancel(auction) end)
+			assert(WC.Trade.Cancelling().auction == auction)
+		end
+		local function free(auction)
+			assert(not WC.Trade.Cancelling() and WC.Trade.CanCancel(auction))
+			assert(WC.Trade.CanBuy(4234, 1, 9, nil, auction))
+			assert(select(2, WC.Trade.CanPost(4234, 1, 100, 1)) == "Not in bags")
+		end
+		local cost = ah.GetCancelCost
+		ah.GetCancelCost = function() return 7 end
+		ah.GetNumOwnedAuctions = function() return 2 end
+		ah.GetOwnedAuctionInfo = function(i)
+			return { auctionID = i + 2, itemKey = { itemID = 4234 }, quantity = 4, buyoutAmount = 5, status = 0 }
+		end
+		house("OWNED_AUCTIONS_UPDATED")
+		cancelListing(4, 44)
+		lines = #record
+		local notices = #heard
+		ah.GetNumOwnedAuctions = function() return 1 end
+		PARTIAL = true
+		house("OWNED_AUCTIONS_UPDATED")
+		assert(WC.Trade.Cancelling().auction == 4 and select(2, WC.Trade.CanCancel(3)) == "Busy")
+		assert(#record == lines and #heard == notices)
+		PARTIAL = nil
+		house("OWNED_AUCTIONS_UPDATED")
+		free(3)
+		last = record[#record]
+		assert(#record == lines + 1 and last.ev == "cancelled" and last.auction == 4 and last.id == 4234)
+		assert(last.units == 4 and last.total == 20 and last.cost == 7 and last.by == 44 and last.house == "Horde")
+		assert(#heard == notices + 1 and heard[#heard] == "AH_GONE 4 4234 cancelled 44")
+
+		cancelListing(3, 45)
+		house("AUCTION_CANCELED") -- listing 4's delayed reply
+		assert(WC.Trade.Cancelling().auction == 3 and #record == lines + 1 and #heard == notices + 1)
+		house("OWNED_AUCTIONS_UPDATED")
+		free(3)
+		assert(#record == lines + 1 and WC.Trade.Gone(3) == nil)
+		assert(SAID[#SAID]:find("the listing is still active", 1, true))
+		assert(#heard == notices + 2 and heard[#heard] == "AH_PRESS_FAILED 45 the listing is still active nil nil")
+		ah.GetCancelCost = cost
 		ah.GetNumOwnedAuctions, ah.GetOwnedAuctionInfo, WC.Send = num, read, send
 	end
 	pressed("C_AuctionHouse.ReplicateItems", WC.Market.Scan)
