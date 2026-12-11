@@ -594,9 +594,7 @@ local function drawPins()
 end
 
 -- Every change to the errands (added, removed, edited, done, their places found again, the plan
--- followed, the tracker shown or hidden) is told here, once, as ERRANDS_CHANGED on the bus; what shows
--- them listens (the tracker, the Errands tab, Buy's wanted, the Counter tab's Errands). Their distances, measured every few
--- seconds, are ERRANDS_MEASURED.
+-- followed, the tracker shown or hidden) sends ERRANDS_CHANGED. Distance updates send ERRANDS_MEASURED.
 function E.Changed()
 	WC.Safely("errand pins", drawPins)
 	WC.Send("ERRANDS_CHANGED")

@@ -364,6 +364,12 @@ HAUL = WC.Errands.Add{ text = 'Collect the leather', place = { nearest = 'mailbo
         if not re.search(r"\b" + kind + r"\s*=", rules):
             fails.append(f"agent/*.md never names {kind}=")
 
+    with open(os.path.join(ROOT, "docs", "proposals", "ah-trading.md"), encoding="utf-8") as source:
+        design = source.read().split("## The design", 1)[1]
+    retired = re.findall(r"\bWCAH(?:Buy(?:Each)?|Cancel|Post)\b", design + rules)
+    if retired:
+        fails.append("retired auction presses in the trading instructions: " + ", ".join(sorted(set(retired))))
+
     for f in fails:
         print("FAIL", f)
     print(f"errand kinds: {len(CASES)} kinds, {len(fails)} failed")

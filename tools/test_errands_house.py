@@ -1,7 +1,6 @@
 """The Errands tab at the auction house (python -I tools/guard.py tools/test_errands_house.py; needs lupa).
 
-Errands are pressed from the Errands tab alone (the player, 2026-12-10: the Counter's and the mailbox's
-errand rows are gone). This loads the real ErrandsRoute.lua and Errands.lua's offers on the Counter's
+This exercises the Errands tab's shared rows and Errands.lua's offers on the Counter's
 stand-in of the house (tools/harness_counter.py: Market's reads, the real PurchaseModel and PostModel,
 Core's real gate), the tab's standing errands a list buy, a one-item buy, a post that failed, a visit and
 a cancel, and walks each act as the player does it:
