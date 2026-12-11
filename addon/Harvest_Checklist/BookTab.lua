@@ -308,6 +308,11 @@ function C.WalkedShare(map)
 	end
 	return memo.share
 end
+-- the unboxed fact summary under the map or chart, made at its first use (a second run of this file keeps it)
+function UI.factsBlock()
+	UI.factBlock = UI.factBlock or S.FactBlock(UI.preview)
+	return UI.factBlock
+end
 function UI.zoneFacts(map, y)
 	local rows = {}
 	local share = C.WalkedShare(map)
@@ -315,7 +320,7 @@ function UI.zoneFacts(map, y)
 		rows[1] = { "Walked", ("%d%%"):format(math.floor(share * 100 + 0.5)), share }
 		for _, f in ipairs(map == player() and FX.homeFacts or {}) do rows[#rows + 1] = f end
 	end
-	return UI.factBlock:Set(rows, 0, y, UI.preview:GetWidth())
+	return UI.factsBlock():Set(rows, 0, y, UI.preview:GetWidth())
 end
 
 -- A recipe's preview (M.recipePeek; player/research/profession-catalog-design-2026-12-08.md, 2), laid
@@ -489,7 +494,7 @@ local function previewContents()
 		UI.chartShown, UI.previewChartable = nil, false
 		if UI.previewRule then UI.previewRule:Hide() end
 		for _, f in ipairs(UI.facts) do f:Hide() end
-		UI.factBlock:Hide()
+		UI.factsBlock():Hide()
 		UI.peekSpell = spell
 		UI.drawPeek(M.recipePeek(spell), -4)
 		return
@@ -527,7 +532,7 @@ local function previewContents()
 		UI.chartShown = top.place.id
 		local startY = -(UI.chart:GetHeight() + WELL_PAD + (fullChart and WC.Mouse() and 32 or 0))
 		local maxH = math.max(0, UI.preview:GetHeight() + startY - S.CLEAR)
-		local y = UI.factBlock:Set(rows, 0, startY, UI.preview:GetWidth(), maxH) - S.CLEAR
+		local y = UI.factsBlock():Set(rows, 0, startY, UI.preview:GetWidth(), maxH) - S.CLEAR
 		for i = 1, 8 do
 			local fs = UI.facts[i]
 			if lines[i] then
@@ -597,7 +602,7 @@ local function previewContents()
 	-- The list and the preview commands are anchored to the panes, not the map.
 	local room = UI.preview:GetHeight() - WELL_PAD
 	if thingRows and #thingRows > 0 then
-		room = room - UI.factBlock:Measure(thingRows, UI.preview:GetWidth()) - WELL_PAD
+		room = room - UI.factsBlock():Measure(thingRows, UI.preview:GetWidth()) - WELL_PAD
 	else
 		for i = 1, math.min(#UI.facts, #lines) do
 			local face = lines[i]:find("^|cffffd100") and "row" or "caption"
@@ -636,11 +641,11 @@ local function previewContents()
 	UI.previewRule:SetPoint("TOPRIGHT", UI.preview, "TOPRIGHT", -S.CLEAR, y - 3)
 	UI.previewRule:SetShown(top.place.kind == "home")
 	if thingRows then
-		UI.factBlock:Set(thingRows, 0, y, UI.preview:GetWidth())
+		UI.factsBlock():Set(thingRows, 0, y, UI.preview:GetWidth())
 	elseif top.place.kind == "home" and not (it and it.e) then
 		UI.zoneFacts(sub.map, y - 14)
 	else
-		UI.factBlock:Hide()
+		UI.factsBlock():Hide()
 	end
 end
 local function drawPreview()
@@ -1871,7 +1876,7 @@ local function draw()
 	end
 	if onMap then
 		UI.chart:Hide()
-		UI.factBlock:Hide()
+		UI.factsBlock():Hide()
 		UI.stops, UI.sel, UI.hoverAt = {}, 0, nil
 		UI.rowTip(nil)
 		for _, b in ipairs(UI.rowPool) do b:Hide() end
@@ -2772,7 +2777,6 @@ local function build(p)
 		f:Hide()
 		UI.facts[i] = f
 	end
-	UI.factBlock = S.FactBlock(UI.preview) -- unboxed fact summary under the map or chart
 	-- an item's prices over time, in the preview's place or across the page (the Chart)
 	UI.chart = WC.Chart(UI.preview)
 	UI.chart:SetPoint("TOPLEFT", 2, -2)
