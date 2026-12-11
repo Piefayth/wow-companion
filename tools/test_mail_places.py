@@ -229,6 +229,13 @@ out.all_words = prompt("PAD1")
 cross()
 out.all_call = TAKECALLS()
 fit()
+-- a send step's press (an errand's WCMailSend, from the Errands tab) filled the mail: the Send page shown
+-- on the Counter, its send the player's press there
+SHOWN_TAB = nil
+for _, fn in ipairs(BUS.MAIL_COMPOSE or {}) do fn("Bank Alt") end
+out.compose = ("%s|%s"):format(tool:Top().id, tostring(SHOWN_TAB))
+tool:Home()
+choose("all")
 -- the COD mail's row in Inbox: still opens to read and Return (not dim, a stop!) even with gold short
 GOLD = 100
 tool:Draw()
@@ -732,6 +739,7 @@ def main():
     want("Take all counts what Open All takes: no COD, no GM", (o["all_right"], o["all_detail"]), ("1345c", "4 items"))
     want("cross takes only the selected letter", o["letter_call"], "letter 6")
     want("Take all's press", (o["all_words"], o["all_call"]), ("Take all", "collect all"))
+    want("a send step's filled mail opens Send on the Counter", o["compose"], "send|Counter")
     want("a bought mail's side: what, how many, worth, the seller, each and paid; its chart", (o["side_bought"], o["side_bought_chart"]),
          ("BOUGHT=29 d|Units=20|Worth=3600c|Seller=Seller Sam|Each=200c|Paid=4000c", True))
     want("a mail of the house's with one item is its item's row; a letter with one attachment and a mail of several are no item's", o["mail_tips"], "item:3820,nil,nil")
