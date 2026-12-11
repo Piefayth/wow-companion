@@ -3,18 +3,17 @@
 Harvest/Character.lua: its second run left the session broken: events 556 -> events 561
 Harvest/Company.lua: its second run left the session broken: events 538 -> events 542
 Harvest/Containers.lua: its second run left the session broken: events 576 -> events 582
-Harvest/Core.lua: its second run left the session broken: events 533 -> events 534
-Harvest/Edges.lua: its second run left the session broken: events 599 -> events 605; updates 27 -> updates 28
+Harvest/Edges.lua: its second run left the session broken: events 599 -> events 605; updates 25 -> updates 26
 Harvest/Encounters.lua: its second run left the session broken: events 565 -> events 566
 Harvest/Handins.lua: its second run left the session broken: events 623 -> events 626
 Harvest/Height.lua: its second run left the session broken: events 605 -> events 607
-Harvest/Holidays.lua: its second run left the session broken: events 542 -> events 544; updates 26 -> updates 27
+Harvest/Holidays.lua: its second run left the session broken: events 542 -> events 544; updates 24 -> updates 25
 Harvest/Journal.lua: its second run left the session broken: events 534 -> events 538
 Harvest/Kills.lua: its second run left the session broken: events 562 -> events 565
 Harvest/Layers.lua: its second run left the session broken: events 561 -> events 562
 Harvest/Mode.lua: its second run left the session broken: events 655 -> events 658
 Harvest/Offers.lua: its second run left the session broken: events 626 -> events 633
-Harvest/Path.lua: its second run left the session broken: updates 28 -> updates 29
+Harvest/Path.lua: its second run left the session broken: updates 26 -> updates 27
 Harvest/Pois.lua: its second run left the session broken: events 648 -> events 655
 Harvest/Questlines.lua: its second run left the session broken: events 635 -> events 641
 Harvest/Quests.lua: its second run left the session broken: events 545 -> events 556
@@ -24,19 +23,19 @@ Harvest/Skills.lua: its second run left the session broken: events 544 -> events
 Harvest/Soft.lua: its second run left the session broken: events 596 -> events 599
 Harvest/Taxis.lua: its second run left the session broken: events 641 -> events 648
 Harvest/Trainers.lua: its second run left the session broken: events 615 -> events 618
-Harvest/Travel.lua: its second run left the session broken: events 607 -> events 612; updates 29 -> updates 30
+Harvest/Travel.lua: its second run left the session broken: events 607 -> events 612; updates 27 -> updates 28
 Harvest/Units.lua: its second run left the session broken: events 582 -> events 596
 Harvest/Vendors.lua: its second run left the session broken: events 612 -> events 615
 Harvest/Vignettes.lua: its second run left the session broken: events 633 -> events 635
 Harvest/Windows.lua: its second run left the session broken: events 566 -> events 576
 SimpleController/Buttons.lua: its second run left the session broken: events 659 -> events 674
 SimpleController/Core.lua: it uses its addon's private table, which the game hands only to the addon's own load
-SimpleController/Editor.lua: its second run left the session broken: events 674 -> events 676; updates 30 -> updates 31
+SimpleController/Editor.lua: its second run left the session broken: events 674 -> events 676; updates 28 -> updates 29
 SimpleController/Keys.lua: it uses its addon's private table, which the game hands only to the addon's own load
-SimpleController_Bags/Lock.lua: its second run left the session broken: events 819 -> events 822
-SimpleController_Bags/Look.lua: its second run left the session broken: x1 Interface\AddOns\SimpleController_Bags\Look.lua:23: 'for' initial value must be a number; events 824 -> events 834
-SimpleController_Bags/LootReturn.lua: its second run left the session broken: events 834 -> events 836
-SimpleController_Bags/Menu.lua: its second run left the session broken: events 822 -> events 824
+SimpleController_Bags/Lock.lua: its second run left the session broken: events 817 -> events 820
+SimpleController_Bags/Look.lua: its second run left the session broken: x1 Interface\AddOns\SimpleController_Bags\Look.lua:23: 'for' initial value must be a number; events 822 -> events 832; changed published state at SimpleControllerBags.frame
+SimpleController_Bags/LootReturn.lua: its second run left the session broken: events 832 -> events 834
+SimpleController_Bags/Menu.lua: its second run left the session broken: events 820 -> events 822
 SimpleController_Bars/API.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Bars/Bars.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Bars/Extras.lua: it uses its addon's private table, which the game hands only to the addon's own load
@@ -50,40 +49,43 @@ SimpleController_Group/Group.lua: it uses its addon's private table, which the g
 SimpleController_Group/Log.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Group/Model.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Group/Paint.lua: it uses its addon's private table, which the game hands only to the addon's own load
-SimpleController_Interact/Interact.lua: its second run left the session broken: events 836 -> events 837
+SimpleController_Interact/Interact.lua: its second run left the session broken: events 834 -> events 835
 SimpleController_Keyboard/Boxes.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Keyboard/ChatLinks.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Keyboard/ChatSend.lua: its second run left the session broken: x1 ...erface\AddOns\SimpleController_Keyboard\ChatSend.lua:15: attempt to concatenate local 'SEND' (a nil value)
-SimpleController_Keyboard/Keyboard.lua: its second run left the session broken: events 717 -> events 724; updates 31 -> updates 33
+SimpleController_Keyboard/Keyboard.lua: its second run left the session broken: events 717 -> events 724; updates 29 -> updates 31
 SimpleController_Keyboard/Links.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Keyboard/People.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Keyboard/Phrases.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Keyboard/Style.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Keyboard/Words.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Spin/Settings.lua: it uses its addon's private table, which the game hands only to the addon's own load
-SimpleController_Spin/Spin.lua: its second run left the session broken: events 837 -> events 838
-SimpleController_Wheels/Icons.lua: its second run left the session broken: events 727 -> events 735; hooks 25 0 -> hooks 26 1
+SimpleController_Spin/Spin.lua: its second run left the session broken: events 835 -> events 836
+SimpleController_Wheels/Icons.lua: its second run left the session broken: events 725 -> events 733; hooks 25 0 -> hooks 26 1
 SimpleController_Wheels/Place.lua: it uses its addon's private table, which the game hands only to the addon's own load
-SimpleController_Wheels/Ring.lua: its second run left the session broken: events 725 -> events 727
+SimpleController_Wheels/Ring.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Wheels/Settings.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Wheels/Shared.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Wheels/Wheel.lua: it uses its addon's private table, which the game hands only to the addon's own load
-WowCompanion_Agent/Rename.lua: its second run left the session broken: settings rows 50 -> settings rows 51
+WowCompanion/SettingsPage.lua: its second run left the session broken: changed published state at WC.kept.SettingsPage.page
 WowCompanion_Agent/Sandbox.lua: the sandbox: agent code's one environment and its refusals, two of them would run apart
-WowCompanion_Bags/AuctionBuying.lua: its second run left the session broken: events 841 -> events 843
-WowCompanion_Bags/AuctionCounter.lua: its second run left the session broken: events 843 -> events 857; updates 32 -> updates 34
-WowCompanion_Bags/AuctionHouse.lua: its second run left the session broken: events 857 -> events 861
-WowCompanion_Bags/AuctionPost.lua: its second run left the session broken: events 839 -> events 841
-WowCompanion_Bags/BagsEvaluate.lua: its second run left the session broken: events 838 -> events 839
-WowCompanion_Bags/Mailbox.lua: its second run left the session broken: events 861 -> events 864
-WowCompanion_Errands/Errands.lua: its second run left the session broken: events 864 -> events 880; updates 34 -> updates 35; drawn on Errands: 177 parts, b91c7140 -> drawn on Errands: 178 parts, 02d27ac1
-WowCompanion_Errands/ErrandsRoute.lua: its second run left the session broken: events 880 -> events 887; updates 35 -> updates 36
-WowCompanion_Fonts/Fonts.lua: its second run left the session broken: events 887 -> events 888
+WowCompanion_Bags/AuctionBuying.lua: its second run left the session broken: events 839 -> events 841; changed published state at WC.AuctionBuying.cat.at
+WowCompanion_Bags/AuctionCounter.lua: its second run left the session broken: events 841 -> events 855; updates 32 -> updates 34; changed published state at WC.AuctionBuying.tool.Act
+WowCompanion_Bags/AuctionHouse.lua: its second run left the session broken: events 855 -> events 859
+WowCompanion_Bags/AuctionPost.lua: its second run left the session broken: events 837 -> events 839
+WowCompanion_Bags/BagsEvaluate.lua: its second run left the session broken: events 836 -> events 837
+WowCompanion_Bags/Mailbox.lua: its second run left the session broken: events 859 -> events 862
+WowCompanion_Errands/Errands.lua: its second run left the session broken: events 862 -> events 878; updates 34 -> updates 35
+WowCompanion_Errands/ErrandsRoute.lua: its second run left the session broken: events 878 -> events 885; updates 35 -> updates 36; changed published state at WC.kept.Engine.listeners.AH_BUY.<table key>
+WowCompanion_Fonts/Fonts.lua: its second run left the session broken: events 885 -> events 886
+WowCompanion_Link/CompanionSettings.lua: its second run left the session broken: changed published state at WC.kept.SettingsPage.rows.12.frame
 WowCompanion_Link/Link.lua: the channel, never changed in the live game: CLAUDE.md, Changing the channel
 WowCompanion_Link/Status.lua: the heartbeat, the channel's bells, never changed in the live game: CLAUDE.md, The channel
 WowCompanion_Link/Strip.lua: the channel, never changed in the live game: CLAUDE.md, Changing the channel
-WowCompanion_Market/HouseLog.lua: its second run left the session broken: events 735 -> events 769
-WowCompanion_Market/Mail.lua: its second run left the session broken: events 810 -> events 819
-WowCompanion_Market/Market.lua: its second run left the session broken: events 769 -> events 772
-WowCompanion_Market/Trade.lua: its second run left the session broken: events 772 -> events 810; updates 33 -> updates 34
-WowCompanion_Nav/Arrow.lua: its second run left the session broken: events 888 -> events 893
+WowCompanion_Market/HouseLog.lua: its second run left the session broken: events 733 -> events 767
+WowCompanion_Market/Mail.lua: its second run left the session broken: events 808 -> events 817
+WowCompanion_Market/Market.lua: its second run left the session broken: events 767 -> events 770
+WowCompanion_Market/Trade.lua: its second run left the session broken: events 770 -> events 808; updates 31 -> updates 32; changed published state at WC.Trade.Bids
+WowCompanion_Nav/Arrow.lua: its second run left the session broken: events 886 -> events 891
+WowCompanion_Pins/Pins.lua: its second run left the session broken: changed published state at WC.kept.SettingsPage.rows.10.frame
+WowCompanion_Travel/TravelData.lua: generated travel facts and their derived routes load together at a reload
