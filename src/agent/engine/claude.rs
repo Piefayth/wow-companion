@@ -28,9 +28,9 @@ impl Engine for Claude {
     fn differences(&self) -> &'static str { "runs headless with the player's signed-in subscription" }
     fn compacts(&self) -> bool { true }
 
-    fn start(&self, turn: &Turn) -> io::Result<(Command, String)> {
+    fn start(&self, turn: &mut Turn) -> io::Result<(Command, String)> {
         let mut cmd = command_of(&wow_companion_settings::platform::claude()?, turn.folder, turn.exe)?;
-        if let Some(thread) = turn.thread {
+        if let Some(thread) = turn.state.thread.as_deref() {
             cmd.args(["--resume", thread]);
         }
         // A resumed conversation otherwise keeps the system prompt it began with.
@@ -50,7 +50,7 @@ impl Engine for Claude {
         Ok((cmd, claude_input(turn.message)))
     }
 
-    fn reader(&self, _: Option<&str>, _: &Path) -> Box<dyn Reader> {
+    fn reader(&self, _: Option<&str>) -> Box<dyn Reader> {
         Box::new(stream::Stream::new())
     }
 
@@ -105,12 +105,12 @@ fn claude_input(message: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::{agent::Session, runs};
+    use crate::{agent::Session, conversation::Conversation, runs};
     use std::fs;
 
     #[cfg(windows)]
     #[test]
-    fn an_unmarked_round_resumes_on_the_default_after_settings_change() {
+    fn takeover_uses_the_rounds_recorded_engine_and_prompt_state() {
         let cli = r#"
 const args = process.argv.slice(2);
 console.log('{"type":"stream_event","event":{}}');
@@ -126,7 +126,7 @@ console.log(JSON.stringify({type: 'result', session_id: args[args.indexOf('--eff
     }
 
     #[test]
-    #[ignore = "run by an_unmarked_round_resumes_on_the_default_after_settings_change with an isolated CLI"]
+    #[ignore = "run by takeover_uses_the_rounds_recorded_engine_and_prompt_state with an isolated CLI"]
     fn take_over() {
         if std::env::var_os(super::super::tests::OWN).is_none() { return; }
         let dir = wow_companion_settings::made_dir().unwrap();
@@ -135,36 +135,58 @@ console.log(JSON.stringify({type: 'result', session_id: args[args.indexOf('--eff
         fs::write(&settings, configured).unwrap();
         let mut session = Session::resumed_slot("l1");
         session.model = "turn-model".into();
+        let notes = crate::data::notes_file("l1");
+        fs::create_dir_all(notes.parent().unwrap()).unwrap();
+        fs::write(&notes, "remember this").unwrap();
         let run = session.start(41, 1, "hello", None).unwrap();
-        let marker = runs::folder(run.job).unwrap().join("round-1.engine");
-        assert_eq!(fs::read_to_string(&marker).unwrap(), "claude");
-        fs::remove_file(&marker).unwrap();
+        assert_eq!(run.engine, "claude");
+        assert_eq!(Conversation::load("claude", "l1").unwrap(), Conversation::default());
         fs::write(&settings, "agent_cli_l1 = \"unavailable\"\n").unwrap();
         assert!(session.finish(&run, |_| {}, || true).unwrap().is_none());
 
-        let recovered = runs::left().pop().unwrap();
+        let mut recovered = runs::left().pop().unwrap();
         let mut session = Session::resumed_slot("l1");
         let reply = session.finish(&recovered, |_| {}, || false).unwrap().unwrap();
         assert_eq!(reply.say, "turn-model");
         assert_eq!(session.context, Some((120, 1000)));
-        let thread = dir.join("thread-l1.txt");
-        assert_eq!(fs::read_to_string(&thread).unwrap(), "medium");
+        let state = Conversation::load("claude", "l1").unwrap();
+        assert_eq!(state.thread.as_deref(), Some("medium"));
+        assert!(state.rules_seen.is_some());
+        assert_eq!(state.notes.as_ref().unwrap().requests, 1);
+        session.finish(&recovered, |_| {}, || false).unwrap().unwrap();
+        assert_eq!(Conversation::load("claude", "l1").unwrap(), state, "replay cannot advance the prompt stamps twice");
 
-        fs::write(&marker, "unknown").unwrap();
+        recovered.engine = "unknown".into();
         assert!(session.finish(&recovered, |_| {}, || false).err().unwrap().to_string().contains("unknown"));
         fs::write(&settings, configured).unwrap();
         session.context = Some((10, 200));
         session.thinking = "thinking-model".into();
-        let thinking = session.start_thinking(42, "consider").unwrap();
+        let thinking = session.start_thinking(42, "consider", "next request").unwrap();
+        assert!(matches!(runs::left().into_iter().find(|r| r.job == thinking.job).unwrap().phase,
+            runs::Phase::Thinking { then } if then == "next request"));
         let reply = session.finish(&thinking, |_| {}, || false).unwrap().unwrap();
         assert_eq!(reply.say, "thinking-model");
         assert_eq!(session.context, Some((10, 200)));
-        assert_eq!(fs::read_to_string(&thread).unwrap(), "medium");
+        assert_eq!(Conversation::load("claude", "l1").unwrap(), state);
         let log = fs::read_to_string(dir.join("think-l1.log")).unwrap();
         assert!(log.starts_with("\n=== thinking time, job 42 ===\n"));
         assert!(log.contains("thinking-model") && !log.contains("stream_event"));
-        session.forget();
-        assert!(!thread.exists());
+        fs::write(&settings, "agent_cli_l1 = \"unavailable\"\n").unwrap();
+        assert!(session.start(42, 1, "next request", None).is_err());
+        let latest = || runs::left().into_iter().find(|r| r.job == 42).unwrap();
+        assert!(matches!(latest().phase, runs::Phase::Thinking { then } if then == "next request"));
+        fs::write(&settings, configured).unwrap();
+        let next = session.start(42, 1, "next request", None).unwrap();
+        let published = latest();
+        assert_eq!((published.round, published.pid, published.engine.as_str()), (1, next.pid, "claude"));
+        assert!(matches!(published.phase, runs::Phase::Turn(s) if s.thread.as_deref() == Some("medium")));
+        assert!(matches!(&next.phase, runs::Phase::Turn(s) if s.notes.as_ref().unwrap().requests == 2));
+        session.finish(&next, |_| {}, || false).unwrap().unwrap();
+        session.forget().unwrap();
+        let fresh = session.start(44, 0, "start again", None).unwrap();
+        assert!(matches!(&fresh.phase, runs::Phase::Turn(s) if s.thread.is_none() && s.notes.as_ref().unwrap().requests == 1));
+        crate::runs::follow(&fresh, || false, |_| {}).unwrap();
+        assert_eq!(Conversation::load("claude", "l1").unwrap(), Conversation::default());
     }
 
     /// An npm install's claude.cmd (npm's own shim, running node) gets every argument

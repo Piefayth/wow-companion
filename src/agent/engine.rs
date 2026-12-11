@@ -1,12 +1,8 @@
 //! Agent CLIs selected per conversation by `agent_cli_<conversation>` in settings.toml.
-//! A Session starts every round through Engine and finishes it through the reader named
-//! by the round's on-disk engine marker. A missing marker belongs to the default engine.
-//! A thinking round uses a fresh thread and leaves conversation state untouched.
-//!
-//! The default uses the slot's original files and runs from the job folder's inputs.
-//! Additional engines have their own thread and prompt stamps, a persistent workspace
-//! per slot and a temporary workspace for thinking. Their hooks use a linked copy of
-//! the companion executable that remains available across restarts.
+//! Each run records its engine and the conversation snapshot offered to that process.
+//! Finishing a turn publishes its thread and prompt stamps together. Thinking uses
+//! fresh state. Optional engines have a persistent workspace per slot, a temporary
+//! one for thinking, and a linked executable for hooks across restarts.
 
 use std::{
     fs, io,
@@ -19,7 +15,7 @@ use serde_json::Value;
 use wow_companion_settings::Settings;
 
 use super::{Progress, Session, Spoken};
-use crate::runs::{Ending, Followed, Run};
+use crate::{conversation::Conversation, runs::{Ending, Followed, Phase, Run}};
 
 mod claude;
 const DEFAULT: &dyn Engine = &claude::Claude;
@@ -40,20 +36,15 @@ pub(super) trait Engine: Sync {
     /// Whether it compacts a conversation when asked (the message is then COMPACT).
     fn compacts(&self) -> bool;
     /// The process for one round, and what goes on its stdin.
-    fn start(&self, turn: &Turn) -> io::Result<(Command, String)>;
-    /// A reader of one round's stream: `resumed`, the thread it was asked to go on;
-    /// `folder`, the round's own, as `start` left it.
-    fn reader(&self, resumed: Option<&str>, folder: &Path) -> Box<dyn Reader>;
+    fn start(&self, turn: &mut Turn) -> io::Result<(Command, String)>;
+    /// Replay one round on the thread it was asked to resume.
+    fn reader(&self, resumed: Option<&str>) -> Box<dyn Reader>;
     /// `engine-hook <name> <args>`: what its runs call back into the companion for.
     fn hook(&self, args: &[String]) -> io::Result<()> {
         Err(io::Error::other(format!("no {} engine hook {args:?}", self.name())))
     }
     /// Keep the stream suitable for replay in the conversation's thinking log.
     fn thinking_log(&self, stream: String) -> String { stream }
-    /// Called after a non-thinking round succeeds (Answered or OutOfSteps).
-    fn committed(&self, _slot: &str, _folder: &Path, _thread: Option<&str>) {}
-    /// Called when a conversation's thread on this engine is forgotten.
-    fn forgot(&self, _slot: &str) {}
 }
 
 /// One round as an engine is asked to start it.
@@ -61,8 +52,8 @@ pub(super) struct Turn<'a> {
     pub(super) slot: &'a str,
     /// the model asked for; None for the engine's own default
     pub(super) model: Option<&'a str>,
-    /// its thread to go on; None begins one
-    pub(super) thread: Option<&'a str>,
+    /// Resume ID and prompt stamps proposed for this round.
+    pub(super) state: &'a mut Conversation,
     /// the rules: agent/rules.md, or agent/think.md for a thinking time
     pub(super) rules: &'a Path,
     /// the rest of the system prompt (agent.rs `appended_prompt`)
@@ -172,7 +163,7 @@ pub(crate) fn hook(name: &str, args: &[String]) -> io::Result<()> {
     engine(name)?.hook(args)
 }
 
-/// Optional engines have their own files. The default owns the unqualified slot.
+/// Optional engines use a separate workspace and can override the session model.
 fn namespace(name: &str) -> Option<&str> {
     (name != DEFAULT.name()).then_some(name)
 }
@@ -180,34 +171,29 @@ fn namespace(name: &str) -> Option<&str> {
 impl Session {
     /// Start a conversation turn, including an explicit compaction.
     pub fn start(&mut self, job: u64, round: u32, said: &str, context: Option<String>) -> io::Result<Run> {
-        self.start_round(job, round, false, said, context)
+        self.start_round(job, round, None, said, context)
     }
 
     /// Start a fresh thinking thread before the conversation's turn.
-    pub fn start_thinking(&mut self, job: u64, said: &str) -> io::Result<Run> {
-        self.start_round(job, 0, true, said, None)
+    pub fn start_thinking(&mut self, job: u64, said: &str, then: &str) -> io::Result<Run> {
+        self.start_round(job, 0, Some(then), said, None)
     }
 
-    fn start_round(&mut self, job: u64, round: u32, thinking: bool, said: &str, context: Option<String>) -> io::Result<Run> {
+    fn start_round(&mut self, job: u64, round: u32, then: Option<&str>, said: &str, context: Option<String>) -> io::Result<Run> {
+        let thinking = then.is_some();
         let chosen = chosen(self, thinking)?;
         let name = chosen.engine.name();
         if !thinking && said == crate::jobs::COMPACT && !chosen.engine.compacts() {
             return Err(io::Error::other(format!("{name} cannot compact a conversation: start it over instead")));
         }
-        let seen = match namespace(name) {
-            Some(name) if self.slot.is_empty() => name.to_string(),
-            Some(name) => format!("{}-{name}", self.slot),
-            None => self.slot.clone(),
-        };
-        let (rules, thread, message) = if thinking {
-            ("think.md", None, said.to_owned())
+        let (mut state, rules, message) = if thinking {
+            (Conversation::default(), "think.md", said.to_owned())
         } else {
-            let thread = thread_file(name, &self.slot).and_then(|file| fs::read_to_string(file).ok())
-                .map(|text| text.trim().to_owned()).filter(|text| !text.is_empty());
-            let message = self.message(said, context, thread.is_some(), &seen)?;
-            ("rules.md", thread, message)
+            let mut state = Conversation::load(name, &self.slot)?;
+            let message = self.message(said, context, name, &mut state)?;
+            (state, "rules.md", message)
         };
-        let appended = super::appended_prompt(&self.slot, &seen, &self.setup)?;
+        let appended = super::appended_prompt(&self.slot, &mut state.notes, &self.setup)?;
         let rules = wow_companion_settings::home().join("agent").join(rules);
         let runs = crate::runs::folder(job)?;
         let made_runs = !runs.exists();
@@ -217,10 +203,6 @@ impl Session {
             // the job's run folder first (runs::start makes it too), so no other round's
             // pruning below takes this round's folder for one whose job is over
             fs::create_dir_all(&runs)?;
-            fs::write(runs.join(format!("round-{round}.engine")), name)?;
-            if let Some(thread) = &thread {
-                fs::write(runs.join(format!("round-{round}.thread")), thread)?;
-            }
             let folder = workspace.as_deref().unwrap_or(&runs);
             let exe = if workspace.is_some() {
                 prune(job)?;
@@ -232,10 +214,10 @@ impl Session {
             } else {
                 std::env::current_exe()?
             };
-            let (mut command, stdin) = chosen.engine.start(&Turn {
+            let (mut command, stdin) = chosen.engine.start(&mut Turn {
                 slot: &self.slot,
                 model: chosen.model.as_deref(),
-                thread: thread.as_deref(),
+                state: &mut state,
                 rules: &rules,
                 appended: &appended,
                 message: &message,
@@ -247,14 +229,16 @@ impl Session {
             if workspace.is_some() && std::env::var_os(wow_companion_settings::SOURCE_EXE).is_none() {
                 command.env(wow_companion_settings::SOURCE_EXE, std::env::current_exe()?);
             }
-            crate::runs::start(job, &self.slot, round, thinking, command, &stdin)
+            let phase = match then {
+                Some(said) => Phase::Thinking { then: said.to_owned() },
+                None => Phase::Turn(state),
+            };
+            crate::runs::start(job, &self.slot, round, name, phase, command, &stdin)
         })();
         if started.is_err() {
             if let Some(dir) = temporary {
                 let _ = fs::remove_dir_all(dir);
             }
-            let _ = fs::remove_file(runs.join(format!("round-{round}.engine")));
-            let _ = fs::remove_file(runs.join(format!("round-{round}.thread")));
             if made_runs {
                 let _ = fs::remove_dir_all(&runs);
             }
@@ -327,7 +311,7 @@ fn round_folder(job: u64, round: u32) -> io::Result<PathBuf> {
 /// folder is deleted after round 0, and including the engine name prevents collisions
 /// when a slot switches engines.
 fn slot_folder(engine: &str, slot: &str) -> io::Result<PathBuf> {
-    let key = if slot.is_empty() { "main" } else { slot };
+    let key = wow_companion_voice::Slot::named(slot);
     Ok(wow_companion_settings::made_dir()?.join("engines").join(format!("slot-{engine}-{key}")))
 }
 
@@ -336,46 +320,33 @@ fn workspace(name: &str, slot: &str, job: u64, round: u32, thinking: bool) -> io
     namespace(name).map(|name| if thinking { round_folder(job, round) } else { slot_folder(name, slot) }).transpose()
 }
 
-fn recorded_engine(runs: &Path, round: u32) -> io::Result<&'static dyn Engine> {
-    match fs::read_to_string(runs.join(format!("round-{round}.engine"))) {
-        Ok(name) => engine(name.trim()),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(DEFAULT),
-        Err(err) => Err(err),
-    }
-}
-
 impl Session {
     /// Follow the recorded engine even when settings have changed since the round began.
     /// Leaving hands the files and process to the next companion without committing a reply.
     pub fn finish(&mut self, run: &Run, progress: impl FnMut(Progress), leave: impl Fn() -> bool) -> io::Result<Option<Spoken>> {
-        let runs = crate::runs::folder(run.job)?;
-        let engine = recorded_engine(&runs, run.round)?;
+        let engine = engine(&run.engine)?;
         let name = engine.name();
-        let workspace = workspace(name, &run.slot, run.job, run.round, run.thinking)?;
-        let folder = workspace.as_deref().unwrap_or(&runs);
-        let resumed = fs::read_to_string(runs.join(format!("round-{}.thread", run.round))).ok();
+        let resumed = match &run.phase {
+            Phase::Thinking { .. } => None,
+            Phase::Turn(state) => state.thread.as_deref(),
+        };
         let answer = read_stream(
-            engine.reader(resumed.as_deref(), folder),
+            engine.reader(resumed),
             |line| crate::runs::follow(run, leave, line),
             |reader, ending| {
                 let result = reader.end(ending, &crate::runs::complaints(run));
-                if let Some(dir) = workspace.as_ref().filter(|_| run.thinking) {
-                    let _ = fs::remove_dir_all(dir);
+                if matches!(run.phase, Phase::Thinking { .. }) && namespace(name).is_some() {
+                    let _ = fs::remove_dir_all(round_folder(run.job, run.round)?);
                 }
                 result
             },
             progress,
         )?;
         let Some(answer) = answer else { return Ok(None) };
-        if run.thinking {
-            if let Ok(stream) = crate::runs::transcript(run) {
-                super::append_thinking_log(&run.slot, run.job, namespace(name), &engine.thinking_log(stream));
+        if let Phase::Turn(state) = &run.phase {
+            if let Some(thread) = answer.thread.or_else(|| state.thread.clone()) {
+                Conversation { thread: Some(thread), ..state.clone() }.save(name, &run.slot)?;
             }
-        } else {
-            if let (Some(thread), Some(file)) = (answer.thread.as_ref(), thread_file(name, &run.slot)) {
-                fs::write(file, thread)?;
-            }
-            engine.committed(&run.slot, folder, answer.thread.as_deref());
             if let Some(context) = self.offered.take() {
                 self.seen = Some(context);
             }
@@ -383,31 +354,33 @@ impl Session {
                 self.context = answer.context;
             }
             self.answered = Some(std::time::Instant::now());
+        } else if let Ok(stream) = crate::runs::transcript(run) {
+            super::append_thinking_log(&run.slot, run.job, namespace(name), &engine.thinking_log(stream));
         }
         Ok(Some(answer.spoken))
     }
 
-    /// Forget only the thread belonging to the currently selected engine.
-    pub fn forget(&mut self) {
+    /// Start over on the engine selected by the conversation menu.
+    pub fn forget(&mut self) -> io::Result<()> {
+        self.forget_on(chosen(self, false)?.engine.name())
+    }
+
+    pub fn forget_on(&mut self, name: &str) -> io::Result<()> {
+        match fs::remove_file(Conversation::path(name, &self.slot)?) {
+            Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
+            _ => {}
+        }
         self.seen = None;
         self.offered = None;
-        let Ok(chosen) = chosen(self, false) else { return };
-        let name = chosen.engine.name();
-        if let Some(file) = thread_file(name, &self.slot) {
-            let _ = fs::remove_file(file);
+        self.context = None;
+        self.answered = None;
+        if let Some(engine) = namespace(name) {
+            match fs::remove_dir_all(slot_folder(engine, &self.slot)?) {
+                Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
+                _ => {}
+            }
         }
-        chosen.engine.forgot(&self.slot);
-        if let Some(folder) = namespace(name).and_then(|name| slot_folder(name, &self.slot).ok()) {
-            let _ = fs::remove_dir_all(folder);
-        }
-    }
-}
-
-/// Resume and forget use the same thread file that finish writes.
-fn thread_file(engine: &str, slot: &str) -> Option<PathBuf> {
-    match namespace(engine) {
-        Some(name) => super::slot_file(slot, &format!("thread-{name}"), "txt"),
-        None => super::thread_file(slot),
+        Ok(())
     }
 }
 
@@ -480,8 +453,11 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         // another conversation on another engine changes nothing of these
         let others: String = super::ENGINES.iter().map(|engine| format!("agent_cli_l2 = \"{}\"\n", engine.name())).collect();
         std::fs::write(dir.join("settings.toml"), others).unwrap();
-        std::fs::write(dir.join("thread-quick.txt"), "T-quick").unwrap();
-        std::fs::write(dir.join("rules-seen-quick.txt"), "4102444800").unwrap();
+        super::Conversation {
+            thread: Some("T-quick".into()),
+            rules_seen: Some(std::time::SystemTime::now()),
+            ..Default::default()
+        }.save("claude", "quick").unwrap();
         let context = "-- WowCompanion context, 2026-12-01 10:00:00\n== character ==\nDruid 22\n== bags ==\na".to_string();
         let mut records = Vec::new();
         let mut record = |run: crate::runs::Run| {
@@ -498,7 +474,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         let mut thinking = Session::resumed_slot("r1");
         thinking.setup = "SETUP".into();
         thinking.thinking = "sonnet".into();
-        record(thinking.start_thinking(13, "<companion>a scan</companion>").unwrap());
+        record(thinking.start_thinking(13, "<companion>a scan</companion>", "continue").unwrap());
         println!("<<<PIN\n{}PIN>>>", records.concat());
     }
 
@@ -595,7 +571,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
     #[test]
     #[ignore = "run by only_an_enabled_conversation_receives_the_live_edit_topic with isolated settings"]
     fn assemble_gated_requests() {
-        use super::super::{DEV_LOAD_TOPIC, appended_prompt, slot_file};
+        use super::super::{DEV_LOAD_TOPIC, appended_prompt};
         use std::fs;
         if std::env::var_os(OWN).is_none() { return; }
         let home = wow_companion_settings::home();
@@ -623,11 +599,11 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
                 settings.set("dev_load_main", value);
                 Ok(())
             }).unwrap();
-            fs::write(slot_file("", "rules-seen", "txt").unwrap(), "0").unwrap();
-            let request = session.message("hello", None, true, "").unwrap();
+            let mut state = super::Conversation { rules_seen: Some(std::time::UNIX_EPOCH), ..Default::default() };
+            let request = session.message("hello", None, "claude", &mut state).unwrap();
             assert!(request.contains("agent/code.md"));
             hidden(&request);
-            let appended = fs::read_to_string(appended_prompt("", "", "SETUP").unwrap()).unwrap();
+            let appended = fs::read_to_string(appended_prompt("", &mut state.notes, "SETUP").unwrap()).unwrap();
             for rules in ["rules.md", "think.md"] {
                 let prompt = format!("{}\n{appended}\n{request}", fs::read_to_string(topics.join(rules)).unwrap());
                 if enabled {
@@ -700,18 +676,6 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             assert!(on("").is_none() && on("l1").is_none() && on("l2").is_none());
             assert_eq!(on("quick").unwrap().unwrap(), (name, Some("m".to_string())));
             assert!(on("r1").unwrap().unwrap_err().to_string().contains("the names are claude, "));
-        }
-    }
-
-    /// A conversation's thread is its engine's own file, beside the default's.
-    #[test]
-    fn each_engine_keeps_its_own_thread() {
-        for engine in super::ENGINES {
-            let name = engine.name();
-            let quick = super::thread_file(name, "quick").unwrap();
-            assert_eq!(quick.file_name().unwrap().to_string_lossy(), format!("thread-{name}-quick.txt"));
-            assert_eq!(super::thread_file(name, "").unwrap().file_name().unwrap().to_string_lossy(), format!("thread-{name}.txt"));
-            assert_ne!(Some(quick), super::super::thread_file("quick"));
         }
     }
 

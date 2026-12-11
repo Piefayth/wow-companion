@@ -209,14 +209,23 @@ pub(crate) fn lock_file(path: &Path) -> io::Result<fs::File> {
     Ok(file)
 }
 
-pub(crate) fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    use std::io::Write;
-    let part = path.with_extension("part");
-    let mut file = fs::File::create(&part)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(part, path)
+/// Publish a complete file by renaming beside its destination. Each writer owns its staging file.
+pub fn replace_file(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Result<()> {
+    use std::{io::Write, sync::atomic::{AtomicU64, Ordering}};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let path = path.as_ref();
+    let mut part = path.as_os_str().to_owned();
+    part.push(format!(".{}-{}.part", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let write = || {
+        let mut file = fs::File::create(&part)?;
+        file.write_all(bytes.as_ref())?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&part, path)
+    };
+    let result = write();
+    if result.is_err() { let _ = fs::remove_file(&part); }
+    result
 }
 
 #[cfg(test)]
@@ -242,6 +251,37 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         // and the build these tests run is in this checkout (crates/settings is two below it)
         assert_eq!(Some(home().as_path()), Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2));
+    }
+
+    #[test]
+    fn concurrent_replacements_publish_complete_files_and_preserve_open_readers() {
+        use std::io::Read;
+        let dir = env::temp_dir().join(format!("wc-replace-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        fs::write(&path, b"original").unwrap();
+        let mut original = fs::File::open(&path).unwrap();
+        let start = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            for bytes in [b"first".as_slice(), b"second".as_slice()] {
+                let (path, start) = (&path, &start);
+                scope.spawn(move || {
+                    start.wait();
+                    replace_file(path, bytes).unwrap();
+                });
+            }
+        });
+        let mut seen = String::new();
+        original.read_to_string(&mut seen).unwrap();
+        assert_eq!(seen, "original");
+        assert!(matches!(fs::read(&path).unwrap().as_slice(), b"first" | b"second"));
+        let blocked = dir.join("directory");
+        fs::create_dir(&blocked).unwrap();
+        assert!(replace_file(&blocked, b"cannot replace a directory").is_err());
+        assert!(blocked.is_dir());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2, "all staging files are gone");
+        drop(original);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

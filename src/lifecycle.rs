@@ -89,7 +89,7 @@ pub(crate) fn hold() -> io::Result<()> {
         thread::spawn(|| {
             let lock = platform::take_lock(platform::COMPANION_LOCK, true);
             ALONE.store(true, Ordering::SeqCst);
-            let _ = fs::write(pid_file().unwrap_or_default(), std::process::id().to_string());
+            let _ = wow_companion_settings::replace_file(pid_file().unwrap_or_default(), std::process::id().to_string());
             // the lock belongs to this thread: it lives as long as the process
             loop {
                 thread::park();
@@ -105,7 +105,7 @@ pub(crate) fn hold() -> io::Result<()> {
             // held by the main thread, which runs the voice loop until we exit
             std::mem::forget(lock);
             ALONE.store(true, Ordering::SeqCst);
-            let _ = fs::write(pid_file()?, std::process::id().to_string());
+            let _ = wow_companion_settings::replace_file(pid_file()?, std::process::id().to_string());
             // a stale request from before must not stop this start at once
             let _ = fs::remove_file(stop_request()?);
             Ok(())
@@ -120,7 +120,7 @@ pub(crate) fn hold() -> io::Result<()> {
 /// A clean exit, for the watcher: why, and who.
 pub(crate) fn exited(reason: &str) {
     if let Ok(path) = file("exit.txt") {
-        let _ = fs::write(path, format!("{} {reason}", std::process::id()));
+        let _ = wow_companion_settings::replace_file(path, format!("{} {reason}", std::process::id()));
     }
 }
 
@@ -294,7 +294,7 @@ impl Drop for Following {
 }
 
 /// Request threads waiting behind another request in their conversation, their
-/// words on disk (runs::queue): an exit need not wait for them either.
+/// words in the ledger: an exit need not wait for them either.
 pub(crate) static WAITING: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) struct Waiting;

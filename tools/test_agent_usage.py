@@ -35,17 +35,15 @@ class UsageTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             thread = "00000000-0000-0000-0000-000000000001"
-            ref = root / "thread-agy-quick.txt"
-            ref.write_text(thread)
             with u.closing(u.sqlite3.connect(root / (thread + ".db"))) as db:
                 db.execute("CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB)")
                 # estimated_tokens_used=31, max_context_tokens=100; newer non-chat record.
                 db.execute("INSERT INTO gen_metadata VALUES (1, X'0A084A065204081F2064'), (2, X'3800')")
                 db.commit()
-                self.assertEqual(u.agy_context(root, ref), dict(context=69, tokens=31, window=100, estimated=True))
+                self.assertEqual(u.agy_context(root, thread), dict(context=69, tokens=31, window=100, estimated=True))
                 db.execute("INSERT INTO gen_metadata VALUES (3, X'0A064A045202081F')")
                 db.commit()
-                self.assertFalse(u.agy_context(root, ref))
+                self.assertFalse(u.agy_context(root, thread))
 
     def test_context_uses_last_matching_thread_event(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -53,16 +51,16 @@ class UsageTest(unittest.TestCase):
             folder = root / "2026/12/07"
             folder.mkdir(parents=True)
             thread = "00000000-0000-0000-0000-000000000001"
-            ref = root / "thread.txt"
-            ref.write_text(thread)
+            (root / "conversation-codex-main.json").write_text(json.dumps({"thread": thread}))
             f = folder / ("rollout-test-" + thread + ".jsonl")
             def sample(last):
                 return json.dumps({"type": "event_msg", "payload": {"type": "token_count", "info": {
                     "last_token_usage": {"total_tokens": last}, "total_token_usage": {"total_tokens": 2000},
                     "model_context_window": 100}}})
             f.write_text(sample(10) + "\n" + sample(30) + "\n" + " " * 80000)
-            self.assertEqual(u.codex_context(root, ref), dict(context=70, tokens=30, window=100))
-            self.assertIsNone(u.codex_context(root, root / "absent"))
+            with patch.object(u, "codex", return_value=({}, root)):
+                rows = u.collect(root, [("main", "codex", "")], {"codex": "cli"})
+            self.assertEqual(rows, [dict(slot="", engine="codex", context=70, tokens=30, window=100)])
 
     def test_reported_reset_not_a_guess_from_window_length(self):
         self.assertEqual(u.epoch("2026-12-13T19:41:37Z"), u.epoch("2026-12-13T13:41:37-06:00"))

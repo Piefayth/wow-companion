@@ -141,7 +141,7 @@ pub(crate) fn now_ms() -> u128 {
 }
 
 /// Unique and growing across restarts: the clock in ms, or one past the last.
-fn next_id() -> u64 {
+pub(crate) fn next_id() -> u64 {
     let now = now_ms() as u64;
     let mut last = LAST_ID.load(Ordering::SeqCst);
     loop {
@@ -182,25 +182,22 @@ fn put(jobs: &mut BTreeMap<u64, Job>, id: u64, slot: &str, state: State, from: S
 
 /// At a start: the jobs the ledger kept, as they stand (the ledger has already
 /// ended the ones left running). Ids keep growing above them.
-pub(crate) fn restore(kept: &[(u64, String, State)]) {
+pub(crate) fn restore(kept: &[(u64, String, State)], mut words: BTreeMap<u64, (Sender, String)>) -> Vec<(u64, String, Sender, String)> {
     with(|jobs| {
+        let mut queued = Vec::new();
         for (id, slot, state) in kept {
-            put(jobs, *id, slot, *state, Sender::Player, "");
+            let (from, text) = words.remove(id).unwrap_or((Sender::Player, String::new()));
+            put(jobs, *id, slot, *state, from, &text);
             LAST_ID.fetch_max(*id, Ordering::SeqCst);
+            if *state == State::Queued { queued.push((*id, slot.clone(), from, text)); }
         }
+        queued
     })
 }
 
-/// A restored job waiting in a queue gets its words back (src/runs.rs kept
-/// them), for the run that takes it.
-pub(crate) fn requeue(id: u64, from: Sender, text: &str) {
-    with(|jobs| {
-        if let Some(job) = jobs.get_mut(&id) {
-            job.text = text.to_string();
-            job.from = from;
-            job.think = from == Sender::Think;
-        }
-    })
+/// The ledger has committed a new follow-up and its words in one replacement.
+pub(crate) fn add_queued(id: u64, slot: &str, from: Sender, words: &str) {
+    with(|jobs| put(jobs, id, slot, State::Queued, from, words));
 }
 
 /// Requests whose end the game has saved (the ledger's confirmation): gone.
@@ -497,7 +494,8 @@ pub(crate) fn get(ids: &[u64]) -> Vec<Job> {
 
 /// Who a request's words are from, carried with them from where they enter (the
 /// voice loop, a typed file) to the agent: the one place they are framed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Sender {
     /// Spoken by the player.
     Player,
@@ -601,8 +599,10 @@ mod tests {
         assert_eq!(take_thinking("t-think"), Some("a scan was kept".to_string()));
         interrupt("t-think");
         assert_eq!(take_thinking("t-think"), None);
-        let restored = create("t-think-requeued", Sender::Player, "", State::Running);
-        requeue(restored, Sender::Think, "kept before a restart");
+        let restored = next_id();
+        let words = [(restored, (Sender::Think, "kept before a restart".into()))].into();
+        restore(&[(restored, "t-think-requeued".into(), State::Queued)], words);
+        advance(restored, State::Running).unwrap();
         assert_eq!(take_thinking("t-think-requeued"), Some("kept before a restart".to_string()));
     }
     /// A message cancelled while the agent had it is told to the agent once;
@@ -719,7 +719,7 @@ mod tests {
         let b = create("t-handover", Sender::Player, "b", State::Queued);
         take_queued("t-handover", a).unwrap();
         let mirrored = |id| (id, "t-handover".to_string(), state(id).unwrap());
-        restore(&[mirrored(a), mirrored(b)]);
+        restore(&[mirrored(a), mirrored(b)], BTreeMap::new());
         assert_eq!(
             finish("t-handover", State::Answered),
             vec![(a, "t-handover".to_string(), State::Answered), (b, "t-handover".to_string(), State::Answered)]
@@ -729,7 +729,7 @@ mod tests {
     #[test]
     fn restored_jobs_answer_and_new_ids_grow_above_them() {
         let far = next_id() + 1_000_000;
-        restore(&[(far, "t-restore".to_string(), State::Failed)]);
+        restore(&[(far, "t-restore".to_string(), State::Failed)], BTreeMap::new());
         assert_eq!(state(far), Some(State::Failed));
         assert!(cancel(&[far]).ended.is_empty(), "an ended job stays ended");
         assert!(next_id() > far);

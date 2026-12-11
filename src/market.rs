@@ -31,13 +31,13 @@ pub(crate) fn keep(addons: &Path) -> Option<Vec<String>> {
         out.push_str(",\n");
     }
     out.push_str("},\n}\n");
-    fs::write(dir.join(format!("{seconds}.lua")), out).ok()?;
+    wow_companion_settings::replace_file(dir.join(format!("{seconds}.lua")), out).ok()?;
     let mut all = kept;
     for (id, _) in &full {
         all.push_str(id);
         all.push('\n');
     }
-    fs::write(&index, all).ok()?;
+    wow_companion_settings::replace_file(&index, all).ok()?;
     Some(full.into_iter().map(|(id, _)| id).collect())
 }
 
@@ -57,7 +57,7 @@ pub(crate) fn tell_watcher(ids: &[String]) {
         match wake(now, last, &ids, peek, |from, words| crate::typed::tell(from, &slot, words)) {
             Ok(Some(at)) => {
                 *planned = Some(at);
-                if let Some(Err(err)) = stamp.as_ref().map(|p| fs::write(p, at.to_string())) {
+                if let Some(Err(err)) = stamp.as_ref().map(|p| wow_companion_settings::replace_file(p, at.to_string())) {
                     eprintln!("market: scan_watch's planning stamp not written: {err}");
                 }
             }

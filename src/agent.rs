@@ -5,7 +5,8 @@
 //! starts and follows detached rounds. Every engine gets the same character updates,
 //! player notes and response schema. The addon executes the resulting steps.
 
-use std::io;
+use std::{io, time::SystemTime};
+use crate::conversation::{Conversation, Notes};
 
 use crate::jobs::{Sender, COMPACT};
 use crate::{data::notes_file, hook::NOTES_CAP};
@@ -50,7 +51,7 @@ pub enum Progress<'a> {
 
 /// Append a thinking round's stream to `think[-<slot>].log`.
 pub(super) fn append_thinking_log(slot: &str, job: u64, engine: Option<&str>, body: &str) {
-    if let Some(log) = slot_file(slot, "think", "log") {
+    if let Ok(log) = slot_file(slot, "think", "log") {
         use std::io::Write as _;
         if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
             let head = match engine {
@@ -83,7 +84,7 @@ pub struct Session {
     /// the thinking time's `--model`: settings.toml's `think_<conversation>` (`think_main` for
     /// Main), each conversation's own; empty means `model`
     pub thinking: String,
-    /// The thread's file key and the character context last delivered to it.
+    /// The engine name and the character context last delivered to it.
     seen: Option<(String, String)>,
     /// the context in the request now in flight, adopted once it succeeds
     offered: Option<(String, String)>,
@@ -101,22 +102,16 @@ pub struct Session {
 
 /// `<name>.<ext>` for the main conversation, `<name>-<slot>.<ext>` for another,
 /// in the companion's folder.
-fn slot_file(slot: &str, name: &str, ext: &str) -> Option<std::path::PathBuf> {
-    let dir = wow_companion_settings::made_dir().ok()?;
-    Some(dir.join(if slot.is_empty() { format!("{name}.{ext}") } else { format!("{name}-{slot}.{ext}") }))
-}
-
-/// Where the conversation's ID is kept, so a restart of the companion resumes
-/// the same conversation instead of starting a stranger.
-fn thread_file(slot: &str) -> Option<std::path::PathBuf> {
-    slot_file(slot, "thread", "txt")
+fn slot_file(slot: &str, name: &str, ext: &str) -> io::Result<std::path::PathBuf> {
+    let dir = wow_companion_settings::made_dir()?;
+    Ok(dir.join(if slot.is_empty() { format!("{name}.{ext}") } else { format!("{name}-{slot}.{ext}") }))
 }
 
 /// The character as the conversation's agent reads it: the export, Lua errors
 /// and integrations (context.rs), its own file so a conversation's line numbers
 /// are the ones it was told.
 fn character_file(slot: &str) -> io::Result<std::path::PathBuf> {
-    slot_file(slot, "character", "txt").ok_or_else(|| io::Error::other("no LOCALAPPDATA for the character file"))
+    slot_file(slot, "character", "txt")
 }
 
 /// What the message says of a changed character: the export's stamp and where
@@ -143,16 +138,9 @@ fn character_note(context: &str) -> String {
 
 const DEV_LOAD_TOPIC: &str = "dev-load.md";
 
-/// The on-demand topics changed since this conversation's last request, as a line for its message;
-/// the time of this request is kept in `rules-seen-<slot>.txt`. None on a conversation's
-/// first request (nothing read yet) or when none changed. A file read earlier stays in the
-/// conversation as it was then, so an agent works from the old text until told it changed.
-fn rules_note(slot: &str, resumed: bool) -> Option<String> {
-    let seen = slot_file(slot, "rules-seen", "txt")?;
-    let now = std::time::SystemTime::now();
-    let last = std::fs::read_to_string(&seen).ok().and_then(|text| text.trim().parse::<u64>().ok());
-    let _ = std::fs::write(&seen, now.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs().to_string());
-    let since = std::time::UNIX_EPOCH + std::time::Duration::from_secs(last.filter(|_| resumed)?);
+/// Date the topics offered to this thread. The round commits the stamp on success.
+fn rules_note(seen: &mut Option<SystemTime>) -> Option<String> {
+    let since = seen.replace(SystemTime::now())?;
     let mut changed: Vec<String> = std::fs::read_dir(wow_companion_settings::home().join("agent"))
         .ok()?
         .flatten()
@@ -186,21 +174,12 @@ pub(crate) fn setup(addons: &std::path::Path) -> String {
     )
 }
 
-/// How the notes header dates them: when the file was last written and how many of
-/// the conversation's requests have run since (this one counted), kept in
-/// `notes-seen-<slot>.txt` as "<written ms> <requests>". Facts, for the agent to
-/// judge what is stale.
-fn notes_age(slot: &str, notes: &std::path::Path) -> Option<String> {
+/// Count successful turns supplied with this revision of the conversation's notes.
+fn notes_age(seen: &mut Option<Notes>, notes: &std::path::Path) -> Option<String> {
+    let previous = seen.take();
     let written = std::fs::metadata(notes).ok()?.modified().ok()?;
-    let written_ms = written.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
-    let seen = slot_file(slot, "notes-seen", "txt")?;
-    let before = std::fs::read_to_string(&seen).unwrap_or_default();
-    let mut parts = before.split_whitespace();
-    let requests = match (parts.next().and_then(|t| t.parse::<u128>().ok()), parts.next().and_then(|t| t.parse::<u64>().ok())) {
-        (Some(at), Some(count)) if at == written_ms => count + 1,
-        _ => 1,
-    };
-    let _ = std::fs::write(&seen, format!("{written_ms} {requests}"));
+    let requests = previous.filter(|last| last.written == written).map_or(1, |last| last.requests + 1);
+    *seen = Some(Notes { written, requests });
     let minutes = written.elapsed().map(|age| age.as_secs() / 60).unwrap_or(0);
     let age = match minutes {
         0..=59 => format!("{minutes} min"),
@@ -213,9 +192,8 @@ fn notes_age(slot: &str, notes: &std::path::Path) -> Option<String> {
 /// The system prompt's second half, written for each run: which conversation this
 /// is (its name as the player gave it, and its key), the player's profile and findings, their standing
 /// rules for work (`player_rules`), its enabled tool, its notes, and where their character is.
-/// The CLI takes one file to append. `seen`: whose `notes-seen` file counts the requests
-/// (the conversation's, or its thread's on another engine, engine.rs).
-fn appended_prompt(slot: &str, seen: &str, setup: &str) -> io::Result<std::path::PathBuf> {
+/// The CLI takes one file to append.
+fn appended_prompt(slot: &str, seen: &mut Option<Notes>, setup: &str) -> io::Result<std::path::PathBuf> {
     let settings = wow_companion_settings::Settings::load();
     let mut text = String::new();
     text.push_str(&format!(
@@ -259,7 +237,7 @@ fn appended_prompt(slot: &str, seen: &str, setup: &str) -> io::Result<std::path:
         character_file(slot)?.display()
     ));
     text.push_str(&format!("\n# Where things are\n\n{setup}\n"));
-    let file = slot_file(slot, "agent-prompt", "md").ok_or_else(|| io::Error::other("no LOCALAPPDATA for the agent's prompt"))?;
+    let file = slot_file(slot, "agent-prompt", "md")?;
     std::fs::write(&file, text)?;
     Ok(file)
 }
@@ -292,7 +270,7 @@ pub(crate) fn reflect(slot: &str, setup: &str, said: &str, thinking: Option<&str
     session.model = turn.unwrap_or_default().to_string();
     for round in 0..2 {
         let id = crate::jobs::now_ms() as u64;
-        let run = if round == 0 { session.start_thinking(id, &said)? } else { session.start(id, 1, &said, None)? };
+        let run = if round == 0 { session.start_thinking(id, &said, &said)? } else { session.start(id, 1, &said, None)? };
         let answer = session.finish(&run, shown, || false);
         crate::runs::finished(id);
         let answer = answer?.ok_or_else(|| io::Error::other("the run was left"))?;
@@ -305,8 +283,7 @@ pub(crate) fn reflect(slot: &str, setup: &str, said: &str, thinking: Option<&str
 }
 
 impl Session {
-    /// The conversation the companion was last in, if any; delete thread.txt to
-    /// start over.
+    /// Resume Main on its selected engine.
     pub fn resumed() -> Self {
         Self::resumed_slot("")
     }
@@ -328,20 +305,19 @@ impl Session {
     }
 
     /// A conversation of its own for `think`, begun afresh; `forget` it when done.
-    pub fn scratch() -> Self {
+    pub fn scratch() -> io::Result<Self> {
         let mut session = Self::resumed_slot(SCRATCH_SLOT);
-        session.forget();
-        session
+        session.forget()?;
+        Ok(session)
     }
 
     /// The request as its conversation is told it: the character when it changed since
     /// what this conversation was told (offered now, adopted once answered), and the topic
-    /// files changed since its last request (`resumed`: it has a thread to have read them in;
-    /// `seen`: whose `rules-seen` file dates that request, as `appended_prompt`'s).
-    fn message(&mut self, said: &str, context: Option<String>, resumed: bool, seen: &str) -> io::Result<String> {
+    /// files changed since its last successful request.
+    fn message(&mut self, said: &str, context: Option<String>, engine: &str, state: &mut Conversation) -> io::Result<String> {
         // a compaction is the command alone: a changed character waits for the
         // next request
-        let fresh = context.filter(|context| said != COMPACT && !self.seen.as_ref().is_some_and(|(key, last)| key == seen && last == context));
+        let fresh = context.filter(|context| said != COMPACT && !self.seen.as_ref().is_some_and(|(key, last)| state.thread.is_some() && key == engine && last == context));
         let message = match &fresh {
             Some(context) => {
                 std::fs::write(character_file(&self.slot)?, context)?;
@@ -349,11 +325,11 @@ impl Session {
             }
             None => said.to_string(),
         };
-        let message = match (said != COMPACT).then(|| rules_note(seen, resumed)).flatten() {
+        let message = match (said != COMPACT).then(|| rules_note(&mut state.rules_seen)).flatten() {
             Some(rules) => format!("{rules}\n\n{message}"),
             None => message,
         };
-        self.offered = fresh.map(|context| (seen.to_owned(), context));
+        self.offered = fresh.map(|context| (engine.to_owned(), context));
         Ok(message)
     }
 }

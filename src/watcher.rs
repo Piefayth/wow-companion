@@ -100,7 +100,7 @@ fn say(look: Look, tip: &str, said: &mut Option<(Look, String)>) {
     *said = Some((look, tip.to_string()));
     tray::show(look, &format!("WoW Companion: {tip}"));
     if let Ok(path) = file("status.txt") {
-        let _ = fs::write(path, look.name());
+        let _ = wow_companion_settings::replace_file(path, look.name());
     }
 }
 

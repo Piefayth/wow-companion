@@ -131,10 +131,7 @@ def codex(exe):
     return result, Path(home) / "sessions"
 
 
-def codex_context(sessions, thread_file):
-    if not thread_file.exists():
-        return None
-    thread = str(UUID(thread_file.read_text().strip()))
+def codex_context(sessions, thread):
     file = next(sessions.glob("*/*/*/rollout-*-" + thread + ".jsonl"), None)
     if not file:
         return None
@@ -197,9 +194,8 @@ def _field(message, number, wire):
             return value
 
 
-def agy_context(sessions, thread_file):
+def agy_context(sessions, thread):
     """Last model invocation's own context estimate and effective window (agy 1.5.25)."""
-    thread = str(UUID(thread_file.read_text().strip()))
     uri = (sessions / (thread + ".db")).as_uri() + "?mode=ro"
     with closing(sqlite3.connect(uri, uri=True, timeout=0.1)) as db:
         for blob, in db.execute("SELECT data FROM gen_metadata ORDER BY idx DESC"):
@@ -257,14 +253,14 @@ def collect(directory, slots, programs):
                     if pool and (bucket := (data or {}).get(f"{pool}-{suffix}")):
                         vals[k], vals[k + "Reset"] = bucket
             if engine in ("agy", "codex") and sessions is not None:
-                suffix = "" if slot == "main" else "-" + slot
-                ref = directory / f"thread-{engine}{suffix}.txt"
+                record = directory / f"conversation-{engine}-{slot}.json"
                 context = agy_context if engine == "agy" else codex_context
-                if ref.is_file():
-                    try:
-                        vals.update(context(sessions, ref) or {})
-                    except (ValueError, OSError, TypeError, sqlite3.Error):
-                        pass  # Keep valid account windows if this conversation cannot be read.
+                try:
+                    thread = json.loads(record.read_text(encoding="utf-8"))["thread"]
+                    if isinstance(thread, str):
+                        vals.update(context(sessions, str(UUID(thread))) or {})
+                except (ValueError, OSError, KeyError, TypeError, sqlite3.Error):
+                    pass  # Keep valid account windows if this conversation cannot be read.
             vals = {k: n for k, n in vals.items() if n is not None}
             if vals or data is not None:
                 rows.append(dict(slot="" if slot == "main" else slot, engine=engine, **vals))

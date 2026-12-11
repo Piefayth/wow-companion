@@ -328,7 +328,7 @@ pub(crate) fn window() -> io::Result<()> {
                         let _ = view.evaluate_script(&format!("document.documentElement.classList.toggle('wc-captions-out', {under})"));
                         fit(under, &caption);
                         if let Some(file) = captions_file() {
-                            let _ = std::fs::write(file, if under { "under" } else { "on-video" });
+                            let _ = wow_companion_settings::replace_file(file, if under { "under" } else { "on-video" });
                         }
                     }
                     ["place", x, y, w, h] => {
@@ -343,7 +343,7 @@ pub(crate) fn window() -> io::Result<()> {
                             let _ = SetWindowPos(caption_hwnd, Some(HWND_TOPMOST), cx, cy, cw, ch, SWP_NOACTIVATE);
                             let _ = caption_view.set_bounds(bounds(cw, ch));
                             if let Some(file) = place_file() {
-                                let _ = std::fs::write(file, format!("{x} {y} {w} {h}"));
+                                let _ = wow_companion_settings::replace_file(file, format!("{x} {y} {w} {h}"));
                             }
                         }
                     }

@@ -216,7 +216,7 @@ impl Reader for Stream {
 
     fn end(self: Box<Self>, ending: crate::runs::Ending, stderr: &str) -> io::Result<Ended> {
         let envelope = self.envelope.ok_or_else(|| io::Error::other(no_result("claude", ending, stderr, &self.unread)))?;
-        let thread = envelope.get("session_id").and_then(Value::as_str).map(str::to_string);
+        let thread = envelope.get("session_id").and_then(Value::as_str).map(str::trim).filter(|id| !id.is_empty()).map(str::to_owned);
         let window = self.model.and_then(|model| envelope.pointer(&format!("/modelUsage/{model}/contextWindow"))?.as_u64());
         let context = self.size.zip(window);
         if envelope.get("subtype").and_then(Value::as_str) == Some("error_max_turns") {
