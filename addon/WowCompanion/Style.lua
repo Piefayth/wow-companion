@@ -1212,9 +1212,8 @@ end
 -- box-sized icon clear of its container holds them clear); a glyph (an atlas, or a file that is no icon art:
 -- a mailbox, a quest's mark) as it is, the box whole; nil hides it. Style.IconAlpha(tex, a) fades
 -- both. Style.IconKind(icon, atlas) -> "art" (an item's or a spell's picture: a file ID, or a file
--- of Interface\Icons), "glyph", or nil. One set never holds both (the player, 2026-12-05: rimmed
--- pictures beside bare glyphs on the Counter's doors looked bad): a list's run, a tile grid;
--- list.mixed says a run of a Style.List's that does, and the pages' tests fail on it.
+-- of Interface\Icons), "glyph", or nil. A row's icon is its own thing's: a list holding items and
+-- quests shows each its own kind's, in the order given.
 local ICON_CROP, ICON_RIM, ICON_RIMMED = 0.07, 2, 32
 local ICON_LINE = { 0.42, 0.31, 0.18, 1 }
 -- a quest's marks wherever a quest is drawn (the Compendium's rows, a panel's plan), the game's own
@@ -2992,9 +2991,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		self.tail = chevrons and (8 + CHEVRON + 4) or EDGE
 		wipe(self.labelTops)
 		wipe(self.runs)
-		-- a run with pictures and glyphs both (never: Style.IconKind)
-		self.mixed = nil
-		self.laid, self.y, self.top, self.kinds, self.first = 0, y, y, nil, nil
+		self.laid, self.y, self.top, self.first = 0, y, y, nil
 		-- now: what the view reaches (the rest on the frames after)
 		self:Through(nil, debugprofilestop() + LAY_BUDGET, (self.at or 0) + 2 * math.max(1, self.h or 0))
 		self.lo = nil
@@ -3026,17 +3023,6 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			-- a row laid is identified (what is painted and clicked holds its identity)
 			Style.Ident(entries, i)
 			local label = e.label
-			if label or i == 1 then self.kinds = {} end
-			local icon = e.icon
-			local kind = e._mk
-			if e._mic ~= icon then
-				kind = Style.IconKind(icon, e.atlas)
-				e._mic, e._mk = icon, kind
-			end
-			if kind then
-				self.kinds[kind] = true
-				if self.kinds.art and self.kinds.glyph then self.mixed = i end
-			end
 			-- a label, a field, a slab or a room ends a run: a field and a slab are their own
 			local alone = e.slab or e.field or e.room
 			if label or alone then close(i - 1) end

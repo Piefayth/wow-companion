@@ -78,7 +78,7 @@ entire rest of the companion style").
 | a field to type in | `Style.Field`, `Style.FieldBox`, `Style.AreaBox`; money and numbers are `Style.MoneyField` and `Style.NumberField` |
 | an item's tooltip in a pane | `Style.TipBlock` / `Style.ItemTip` |
 | a bar or progress | `Style.Bar`, `Style.Progress` |
-| an icon | `Style.Icon` (with its bark rim); dimmed, `Style.IconDim`. A set never mixes pictures and glyphs (`Style.IconKind`) |
+| an icon | `Style.Icon` (with its bark rim); dimmed, `Style.IconDim`. A row's icon is its own thing's: items and quests in one list each show their own |
 | a heading | `Style.Heading` |
 | dividers | `Style.VineLine`, `Style.VineJoin`, `Style.Spine`, `Style.Hairline`, `Style.Hairframe` |
 | stone | `Style.Stone`, `Style.Well`, `Style.PageRock` |

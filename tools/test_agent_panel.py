@@ -1144,6 +1144,12 @@ do
 	assert(laid and laid[1].to == "item:8170" and laid[2].block and laid[2].block[1].text == "COUNTS",
 		"a facts section after a list stands after its rows")
 	assert(K.list.tops[2].y < K.list.tops[1].y and laid[2].room > 0, "the facts' room is below the rows, as tall as its lines")
+	-- a row's icon is its own thing's: an item's picture and a quest's mark in one list, in the order given
+	local mixed = WC.PanelBuild.Build({ sections = { { kind = "list", label = "Leads", entries = {
+		{ to = "item:8170" }, { to = "quest:9003" },
+	} } } })
+	assert(mixed.items[1].icon ~= nil and not mixed.items[1].atlas and mixed.items[2].icon == WC.Style.QUEST.offered
+		and mixed.items[2].atlas, "items and quests in one list each keep their own icon")
 	-- values of things (of): a table, a row each thing in the order first named, a column each label
 	local of = WC.PanelBuild.Build({ sections = { { kind = "facts", label = "Drop Tables", rows = {
 		{ kind = "count", label = "Kills", n = 4, of = "npc:9033" },

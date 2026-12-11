@@ -20,7 +20,7 @@ local function house() return Mk().Open() or Mk().Home() end
 local itemName, WAIT = WC.ItemName, WC.ITEM_WAIT
 local tool
 local MINE = WC.Style.GOLD -- the player's own auction on a ladder: gold, never a colour box
--- the doors' pictures are all icon art (Style.IconKind: a set never mixes pictures and glyphs)
+-- the doors' pictures: icon art
 local SELLING_ICON, COLLECT_ICON = [[Interface\Icons\INV_Misc_Coin_01]], [[Interface\Icons\INV_Letter_15]]
 
 -- a link's version (Market.Version, the one definition: its bonus IDs, "" with none); nil with no link

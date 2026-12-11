@@ -20,20 +20,6 @@ local function itemIcon(id)
 	return id and C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(id) or nil
 end
 
--- Style.IconKind rule: one Style.List run never mixes rimmed art icons and bare glyphs.
-local function normalizeRunIcons(items, startIdx)
-	local hasArt, hasGlyph = false, false
-	for i = startIdx, #items do
-		local k = S.IconKind and S.IconKind(items[i].icon, items[i].atlas)
-		if k == "art" then hasArt = true elseif k == "glyph" then hasGlyph = true end
-	end
-	if hasArt and hasGlyph then
-		for i = startIdx, #items do
-			items[i].icon, items[i].atlas = nil, nil
-		end
-	end
-end
-
 local function cap(name, method)
 	if not WC.Use then return nil end
 	if method and WC.Has and not WC.Has(name, method) then return nil end
@@ -522,7 +508,6 @@ local function addGearCompare(out, sec)
 			out.items[#out.items + 1] = row
 		end
 	end
-	normalizeRunIcons(out.items, startIdx)
 	out.hasLive = true
 end
 
@@ -624,7 +609,6 @@ local function addCompare(out, sec)
 			-- a thing's name wraps under its columns, never cut ("General A…", R3 hoj)
 			tbl[#tbl + 1] = { text = it.name, icon = it.icon, atlas = it.atlas, cells = cells, wrap = true }
 		end
-		normalizeRunIcons(tbl, 2)
 		out.tableLines = out.tableLines or {}
 		out.tableLines[#out.tableLines + 1] = tbl
 	end
@@ -634,7 +618,6 @@ local function addCompare(out, sec)
 		if i == 1 then row.label = addedTable and "INSPECT" or (sec.label or "INSPECT"):upper() end
 		out.items[#out.items + 1] = row
 	end
-	normalizeRunIcons(out.items, startIdx)
 	out.hasLive = true
 end
 
@@ -681,7 +664,6 @@ local function addList(out, sec)
 			out.items[#out.items + 1] = row
 		end
 	end
-	normalizeRunIcons(out.items, startIdx)
 	out.hasLive = true
 end
 
@@ -876,7 +858,6 @@ local function addFacts(out, sec)
 			out.lines[#out.lines + 1] = { text = r.label, value = value, kind = kind }
 		end
 	end
-	normalizeRunIcons(out.items, doors + 1)
 	if #subjects == 0 then return end
 	local cols = {}
 	for j, label in ipairs(labels) do cols[j] = { title = label } end
@@ -893,7 +874,6 @@ local function addFacts(out, sec)
 		end
 		tbl[#tbl + 1] = row
 	end
-	normalizeRunIcons(tbl, 2)
 	out.tableLines = out.tableLines or {}
 	out.tableLines[#out.tableLines + 1] = tbl
 end
