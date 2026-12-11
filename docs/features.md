@@ -17,7 +17,7 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 ## The Companion window
 
 - **Window** (SHIPS, `WowCompanion_Agent`). Tap the talk button. Tabs: Chat, Settings (Status its last section), plus Compendium, Counter, Errands from the extra addons.
-- **Chat tab** (SHIPS). Transcript, queued and working messages with Cancel / Send now; triangle menu: Clear chat, Compact, Start over.
+- **Chat tab** (SHIPS). Transcript, queued and working messages with Cancel / Send now; triangle menu: Compact, Start over.
 - **Panel** (SHIPS). Beside the chat, what the agent put there to browse and press: its actions, and a Reload UI when a reload is asked for.
 - **Minimap status** (SHIPS). Coloured while the companion hears you, yellow without a mic, grey/red when not running.
 

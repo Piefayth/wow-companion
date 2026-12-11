@@ -324,11 +324,6 @@ asked to carry on by yourself, so finish the job then; never ask the player to p
   `send` step.
 - `WCPins.Set{...}`, `WCPins.Add{map=, x=, y=, r=}`, `WCPins.Clear()`: minimap and
   world map pins (docs/api-useful.md, Minimap pins).
-- Clearing a chat when the player asks: a `lua` step calling `WC.Companion.clear(slot)`
-  ("" is Main, "l1", "r2"...; nil: the one in view) empties that conversation's lines
-  from the window only; the agent keeps its memory. Never empty
-  `WowCompanionAgentDB.log` (every conversation's lines). They can also do it
-  themselves. In Chat, open More with triangle or right-click the transcript or conversation name, then choose Clear chat.
 - Renaming a conversation: a `lua` step calling `WC.Conversations.Rename(key, name)`
   (at most 16 characters; "" gives back its default). The player can too, from its menu.
 - A YouTube video over the game: `& $env:WOW_COMPANION_EXE video open <link or id>`,

@@ -1,9 +1,9 @@
 -- WowCompanion_Agent: the window's menu (WC.ConvMenu.Show). Triangle on the Chat
 -- tab (WindowKeys.lua binds it) opens it for the conversation in view: Send queued
--- now when there is one, the links in view, Clear chat (its lines out of the
--- window; the agent remembers them), Rename (Rename.lua), Compact (a /compact request: the
--- companion's `compact` command) and Start over (its chat emptied and the agent forgets the
--- conversation: the companion's `fresh` command, src/requests.rs). While it is
+-- now when there is one, Copy last message, the links in view, Rename (Rename.lua),
+-- Compact (a /compact request: the companion's `compact` command) and Start over
+-- (its chat emptied and the agent forgets the conversation: the companion's `fresh`
+-- command, src/requests.rs). While it is
 -- open it has the pad (WC.ConvMenu.Open()). With the keyboard and mouse it has
 -- no legend and stands level with the pointer: a click picks a row, Close (the
 -- last row) or a right click closes it.
@@ -388,10 +388,6 @@ local function openMore()
 	local last = WC.Transcript.LastMessage and WC.Transcript.LastMessage(frame.messages)
 	if last then list[#list + 1] = { "Copy last message", function() WC.Transcript.CopyText(last) end, noCombat = true } end
 	for _, entry in ipairs(WC.Transcript.LinksInView(frame.messages.scroll)) do list[#list + 1] = entry end
-	list[#list + 1] = { "Clear chat", function()
-		WC.Companion.clear(slot)
-		WC.Say(("%s: chat cleared"):format(name))
-	end }
 	-- these are the companion's to do: greyed while it is not heard
 	if WC.Companion.CanRename() then
 		list[#list + 1] = { "Rename", function() WC.Companion.Rename(slot) end, noCombat = true, off = WC.Link.Unheard }
