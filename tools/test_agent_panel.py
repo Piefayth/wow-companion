@@ -1489,6 +1489,15 @@ end
 if K.built.items[2].state.words ~= "After: Cancel both Light Feather lots" then bad("a wait: %s", K.built.items[2].state.words) end
 if K.built.items[4].state.words ~= "Auction house" then bad("a buy away: %s", K.built.items[4].state.words) end
 
+-- A saved macro cannot replace the errand's press, even after its errand is removed.
+for _, target in ipairs({ "errand:1", "errand:9000" }) do
+	local entry = { to = target, macro = "/run unrelated()", label = "Custom" }
+	for _, section in ipairs({ { kind = "plan", steps = { entry } }, { kind = "list", entries = { entry } } }) do
+		local row = WC.PanelBuild.Build({ sections = { section } }).items[1]
+		assert(row.to == target and not (row.press and row.press.macro), "macro replaced an errand address")
+		if target == "errand:1" then assert(row.name == LIST[1].text and row.e == LIST[1]) end
+	end
+end
 -- Choosing a buy in the panel starts its quote. Redrawing that selection shares the read.
 do
 	local reads, open = {}, WC.Market.Open
