@@ -9,7 +9,7 @@
 -- ENCOUNTER_END carries everything BOSS_KILL does (a won encounter), so BOSS_KILL is not read.
 local H = Harvest
 
-H.Events({
+H.Events("Encounters", {
 	ENCOUNTER_END = function(encounter, _, difficulty, size, success, units)
 		local creatures = {}
 		units = H.Read("encounter.units", units)

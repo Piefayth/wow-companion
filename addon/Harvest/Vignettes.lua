@@ -47,4 +47,4 @@ local look = H.Calm(function()
 	end
 end)
 
-H.Events({ VIGNETTES_UPDATED = look, VIGNETTE_MINIMAP_UPDATED = look })
+H.Events("Vignettes", { VIGNETTES_UPDATED = look, VIGNETTE_MINIMAP_UPDATED = look })

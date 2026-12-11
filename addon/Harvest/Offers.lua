@@ -48,7 +48,7 @@ local function gossip()
 	write("gossip", "npc", rows, hid)
 end
 
-H.Events({
+H.Events("Offers", {
 	GOSSIP_SHOW = function()
 		gossiping = true
 		gossip()

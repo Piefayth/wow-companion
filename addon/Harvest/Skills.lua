@@ -8,13 +8,13 @@ local H = Harvest
 
 local held -- { [skill line] = rank }, from the header and the records since
 
-H.On(function(rec)
+H.On("Skills", function(rec)
 	if rec.kind ~= "session" then return end
 	held = {}
 	for line, rank in pairs(type(rec.prof) == "table" and rec.prof or {}) do held[line] = rank end
 end)
 
-H.Events({
+H.Events("Skills", {
 	SKILL_LINES_CHANGED = function()
 		if not held then return end
 		H.Professions(function(line, rank)

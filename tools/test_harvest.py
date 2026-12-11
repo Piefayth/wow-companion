@@ -919,7 +919,7 @@ def mode(rng):
         lua.execute("""
             Harvest = {}
             local handlers = {}
-            function Harvest.Events(h) for k, v in pairs(h) do handlers[k] = v end end
+            function Harvest.Events(_, h) for k, v in pairs(h) do handlers[k] = v end end
             function Harvest.Calm(fn) return fn end
             Fire = function(event, ...) if handlers[event] then handlers[event](...) end end
             CV = {}
@@ -1004,8 +1004,8 @@ def graveyards():
         local H = Harvest
         local handlers, onMap = {}, {}
         WRITTEN = {}
-        function H.Events(h) for k, v in pairs(h) do handlers[k] = v end end
-        function H.MapChanged(fn) onMap[#onMap + 1] = fn end
+        function H.Events(_, h) for k, v in pairs(h) do handlers[k] = v end end
+        function H.MapChanged(_, fn) onMap[#onMap + 1] = fn end
         function H.Calm(fn) return fn end
         function H.Count() end
         function H.Read(_, v) return v end
@@ -1096,7 +1096,7 @@ def empty_source():
         local handlers = {}
         WRITTEN = {}
         H.Model = { Shut = function() end, Closed = function() end, EmptyWindow = function() end, Window = function() return 0 end }
-        function H.Events(h) for k, v in pairs(h) do handlers[k] = v end end
+        function H.Events(_, h) for k, v in pairs(h) do handlers[k] = v end end
         function H.Count() end
         function H.Read(_, v) return v end
         function H.Place() return 1454, 500, 600 end

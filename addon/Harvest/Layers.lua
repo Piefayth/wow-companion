@@ -9,7 +9,7 @@
 -- unmeasured.
 local H = Harvest
 
-H.Events({
+H.Events("Layers", {
 	SHARD_TRANSFER = function()
 		local map, x, y = H.Place()
 		H.Write({ kind = "layer", map = map, x = x, y = y })

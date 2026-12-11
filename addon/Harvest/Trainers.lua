@@ -65,7 +65,7 @@ local function read()
 	H.Write(rec)
 end
 
-H.Events({
+H.Events("Trainers", {
 	TRAINER_SHOW = function() last = nil read() end,
 	TRAINER_UPDATE = read,
 	TRAINER_CLOSED = function() last = nil end,

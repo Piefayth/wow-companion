@@ -14,7 +14,7 @@ local H = Harvest
 local asked   -- { quest, items } from the last progress window
 local written -- the quest whose reward window is written, until the window closes
 
-H.Events({
+H.Events("Handins", {
 	QUEST_PROGRESS = function()
 		local quest = H.Read("handin.quest", GetQuestID())
 		local items = {}

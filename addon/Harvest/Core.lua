@@ -143,18 +143,48 @@ function H.Changed(key, rec)
 	return true
 end
 
+-- Every subscriber hears each record Harvest makes (Journal.lua's H.Write): fn(rec, written, line).
+-- Keyed by owner/name so a file run again replaces its own subscriber instead of adding another;
+-- an external caller passing fn alone still works.
+H.subscribers = H.subscribers or { order = {}, byKey = {} }
+function H.On(key, fn)
+	if type(key) == "function" then
+		fn = key
+		key = fn
+	end
+	local subs = H.subscribers
+	if not subs.byKey[key] then subs.order[#subs.order + 1] = key end
+	subs.byKey[key] = fn
+end
+function H.Tell(rec, written, line)
+	local subs = H.subscribers
+	for _, k in ipairs(subs.order) do
+		local fn = subs.byKey[k]
+		if fn then
+			local ok, err = pcall(fn, rec, written, line)
+			if not ok then geterrorhandler()(err) end
+		end
+	end
+end
+
 -- fn() each time the player's map changes, as the path records it (Path.lua's at line, written
 -- at every change of map): the zone events can fire before the player's map has changed, so a list
 -- read at them alone was read on the old map and the new one waited (HereBeDragons re-checks for
--- the same: the Fable audit's 15)
-function H.MapChanged(fn)
-	local last
-	H.On(function(rec)
-		if rec.kind == "at" and rec.map ~= last then
-			last = rec.map
-			fn()
-		end
-	end)
+-- the same: the Fable audit's 15). Keyed by owner/name so a file run again replaces its own listener.
+H.mapListeners = H.mapListeners or { order = {}, byKey = {} }
+H.On("Core.mapChanged", function(rec)
+	local ml = H.mapListeners
+	if rec.kind ~= "at" or rec.map == ml.last then return end
+	ml.last = rec.map
+	for _, k in ipairs(ml.order) do
+		local fn = ml.byKey[k]
+		if fn then fn() end
+	end
+end)
+function H.MapChanged(key, fn)
+	local ml = H.mapListeners
+	if not ml.byKey[key] then ml.order[#ml.order + 1] = key end
+	ml.byKey[key] = fn
 end
 
 -- The game's interaction distances unit is within (CheckInteractDistance's indexes 1 to 4 as
@@ -232,10 +262,41 @@ function H.UnitOf(guid)
 	end
 end
 
+-- A file's persistent frame, keyed by owner/name so a file run again reuses its own frame.
+H.frames = H.frames or {}
+function H.Frame(key)
+	local frame = H.frames[key]
+	if not frame then
+		frame = CreateFrame("Frame")
+		H.frames[key] = frame
+	end
+	return frame
+end
+
+-- A file's persistent state across a second run (dev-load), keyed by owner/name.
+H.state = H.state or {}
+function H.State(key)
+	local s = H.state[key]
+	if not s then
+		s = {}
+		H.state[key] = s
+	end
+	return s
+end
+
+-- A file's OnUpdate handler on a keyed frame, replaced cleanly on a second run.
+function H.Update(key, fn)
+	local frame = H.Frame(key)
+	frame:SetScript("OnUpdate", fn)
+	return frame
+end
+
 -- A file's events: handlers[event](...), once the saved journal is loaded (H.model);
--- units[event] names the one unit an event is wanted for.
-function H.Events(handlers, units)
-	local frame = CreateFrame("Frame")
+-- units[event] names the one unit an event is wanted for. Keyed by owner/name so a second
+-- run reuses its frame, unregisters stale events and replaces its handler.
+function H.Events(key, handlers, units)
+	local frame = H.Frame(key)
+	frame:UnregisterAllEvents()
 	for event in pairs(handlers) do
 		if units and units[event] then frame:RegisterUnitEvent(event, units[event]) else frame:RegisterEvent(event) end
 	end

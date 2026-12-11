@@ -26,7 +26,7 @@ local function note(kind, now)
 	end
 end
 
-H.On(function(rec)
+H.On("Company", function(rec)
 	if rec.kind ~= "session" then return end
 	held.instance = { type = rec.instance, id = rec.iid, difficulty = rec.difficulty }
 	held.group = { size = rec.group, raid = rec.raid }
@@ -35,7 +35,7 @@ end)
 local function instance() note("instance", H.Instance()) end
 local function group() note("group", H.Company()) end
 
-H.Events({
+H.Events("Company", {
 	PLAYER_ENTERING_WORLD = instance,
 	ZONE_CHANGED_NEW_AREA = instance,
 	PLAYER_DIFFICULTY_CHANGED = instance,

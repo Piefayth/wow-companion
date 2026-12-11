@@ -303,7 +303,7 @@ function on.container(rec)
 	tally(sub(d.session.g, "open"), rec)
 end
 
-Harvest.On(function(rec)
+Harvest.On("Loot", function(rec)
 	local handle = on[rec.kind]
 	if not handle then return end
 	handle(rec)

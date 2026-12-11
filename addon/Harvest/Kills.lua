@@ -28,7 +28,7 @@ local function has(guid)
 	return H.Read("can.has", (CanLootUnit(guid)))
 end
 
-H.Events({
+H.Events("Kills", {
 	PARTY_KILL = function(attacker, target)
 		attacker, target = H.Read("kill.attacker", attacker), H.Read("kill.target", target)
 		if not attacker or not target then return end

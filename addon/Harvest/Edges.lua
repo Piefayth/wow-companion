@@ -142,7 +142,7 @@ local function edge(what, p, unit, near, range, dead)
 		tap = tap, combat = combat, target = target, threat = threat, speed = hundredths(speed), runspeed = hundredths(runspeed), mine = own })
 end
 
-H.Events({
+H.Events("Edges", {
 	NAME_PLATE_UNIT_ADDED = function(unit)
 		local guid = H.Read("edge.guid", UnitGUID(unit))
 		local kind, npc = H.Parse(guid)
@@ -173,7 +173,8 @@ H.Events({
 })
 
 -- the loading screens, whether or not the journal has begun (the addon loads inside one)
-local screen = CreateFrame("Frame")
+local screen = H.Frame("Edges.screen")
+screen:UnregisterAllEvents()
 screen:RegisterEvent("PLAYER_LEAVING_WORLD")
 screen:RegisterEvent("LOADING_SCREEN_ENABLED")
 screen:RegisterEvent("LOADING_SCREEN_DISABLED")
