@@ -18,19 +18,27 @@
 -- with no ground, unreachable or elsewhere is under no fog. The journal is read as background work
 -- (WC.Background) from the first entering of the world (C.ReadProgress, C.LoadLog); the path live through
 -- Harvest.On.
--- Every record, read back or live, goes on to C.OnRecord's takers (Creatures.lua, BookTab.lua). The checklist
--- keeps no table of its own.
+-- Record subscribers, the journal cursor and terrain jobs live for the UI session.
 local C = HarvestChecklist
 local G = C.Grid
 local R = C.Game -- every read of the game's (Game.lua)
 local K = C.Checkpoint
+local state = C.journal
+if not state then
+	state = {
+		whole = {}, visited = {}, terrain = {}, drafting = {}, tiles = {}, lifted = {}, clear = {}, stamps = {}, points = {},
+		listeners = {}, takers = {}, kinds = {}, maps = {}, holding = {}, kept = {}, keptOrder = {},
+		reads = {}, jobs = {}, reaches = {}, mapInstance = {}, changes = {}, total = 0, done = 0,
+	}
+	C.journal = state
+end
 WC.Saved("Harvest_Checklist", "HarvestChecklistDB")
 if WC and WC.StartupDeclare then
 	WC.StartupDeclare("Journal folded", "Journal kept", "Shown page settled", "Pack claims ready", "Zone places found",
 		"Item and recipe index ready", "Search index built", "Compendium awaiting zone data", "Compendium warm",
 		"Search first answered", "Search answered", "Walk map complete")
 end
-if WC and WC.StartupWatch then
+if not state.login and WC.StartupWatch then
 	WC.StartupWatch({
 		start = "PLAYER_ENTERING_WORLD",
 		stop = "Compendium warm",
@@ -40,18 +48,12 @@ if WC and WC.StartupWatch then
 	})
 end
 
-local whole = {}    -- uiMapID -> { [cell] = time }: walked, first seen with every creature's plate showing (G.Visit)
-local visited = {}  -- uiMapID -> { [cell] = missing }: partial visits, before masking
 -- Raw visits never depend on terrain. Readers use one published view per map;
 -- only the classified prefix of a view being built subscribes to live changes.
-local terrain, drafting = {}, {}
-local tiles = {}    -- instance -> walking tiles C.Ground has read
-local lifted = {}   -- uiMapID -> { { x, y, z, ze, reach, time }, ... }: the path's points with a
-                    -- height, walked under trusted plates (G.Trusted)
-local clear = {}    -- journal-only boolean walked set, used before the first terrain view
-local stamps = {}   -- uiMapID -> a count grown at each change of its clear cells (C.ClearStamp)
-local points = {}   -- uiMapID -> { [cell] = { x, y, z, ze } }: the first walked point in each cell, or its first with a height (a reach's seeds)
-local listeners = {}
+local terrain, drafting = state.terrain, state.drafting
+local tiles = state.tiles -- instance -> walking tiles C.Ground has read
+local stamps = state.stamps -- uiMapID -> a count grown at each change of its clear cells (C.ClearStamp)
+local listeners = state.listeners
 
 -- fn() runs whenever a cell is walked or visited, and once the journal is read
 function C.OnSeen(fn) listeners[#listeners + 1] = fn end
@@ -69,13 +71,13 @@ end
 -- that began it (this session's too), events the holidays on when it was written, as the
 -- header or the last events line gave them: { [eventID] = icon }, nil when unknown (before schema
 -- 18, or before the calendar answered)); a record reaches each taker once
-local takers = {}
+local takers = state.takers
 -- the record kinds the journal's read hands on: the checklist's own (its headers, holidays,
 -- instances, the path and the plates' edges) and each taker's. A line of another kind is skipped
 -- before its fields are read (a soft target, a craft, a gain: a quarter of the journal's lines,
 -- which nothing here reads). tools/test_data_coverage.py fails on a kind some reader reads that is
 -- not here, so a taker cannot forget one.
-local KINDS = { session = true }
+local KINDS = state.kinds
 -- fn(...) for every record; kinds: the record kinds fn reads, a list (the journal's read skips
 -- every kind no taker names; a live record reaches every taker)
 function C.OnRecord(fn, kinds)
@@ -98,7 +100,7 @@ end
 -- A map's grid (Grid.lua's G.Map), from its size in yards as the game gives it (the
 -- hybrid minimap's C_Map.GetMapWorldSize); false for a map with no size (an instance)
 -- and for a continent or the world, whose ground is their zones'.
-local maps = {}
+local maps = state.maps
 function C.Map(map)
 	if maps[map] ~= nil then return maps[map] end
 	local w, h = R.MapSize(map)
@@ -159,19 +161,19 @@ local changedSeed
 local function see(map, x, y, plates, time, z, ze)
 	local m = C.Map(map)
 	if not m then return false end
-	clear[map], whole[map], visited[map] = clear[map] or {}, whole[map] or {}, visited[map] or {}
-	local shut, full, part = clear[map], whole[map], visited[map]
+	state.clear[map], state.whole[map], state.visited[map] = state.clear[map] or {}, state.whole[map] or {}, state.visited[map] or {}
+	local shut, full, part = state.clear[map], state.whole[map], state.visited[map]
 	local shown, draft = terrain[map], drafting[map]
-	points[map] = points[map] or {}
+	state.points[map] = state.points[map] or {}
 	local here = G.Cell(m, x / 1000 * m.w, y / 1000 * m.h)
 	-- Prefer points with a height, retaining one earliest seed per distinct floor band (>2 yd) in each cell.
 	if here then
-		local entry = points[map][here]
+		local entry = state.points[map][here]
 		local list = entry and (entry.x and { entry } or entry) or nil
-		if entry and entry.x then points[map][here] = list end
+		if entry and entry.x then state.points[map][here] = list end
 		local pt = { x = x, y = y, z = z, ze = ze, t = time }
 		if not list then
-			points[map][here] = { pt }
+			state.points[map][here] = { pt }
 			changedSeed(map, m, pt, nil)
 		elseif z == nil then
 			if #list == 1 and list[1].z == nil then
@@ -227,8 +229,8 @@ local function see(map, x, y, plates, time, z, ze)
 	end)
 	if z and G.Trusted(plates) then
 		local p = { x = x, y = y, z = z, ze = ze, reach = G.REACH, time = time or GetServerTime() }
-		lifted[map] = lifted[map] or {}
-		lifted[map][#lifted[map] + 1] = p
+		state.lifted[map] = state.lifted[map] or {}
+		state.lifted[map][#state.lifted[map] + 1] = p
 		changed = lift(shown and shown.stacked, m, p) or changed
 	end
 	return changed
@@ -241,11 +243,8 @@ local function walking(as) return as == nil or as == "ghost" end
 -- A stream of records (the journal's chunk being read, or the live session) feeds its path's
 -- points through G.Path, which holds each a second and drops those a burst of plate edges came
 -- near (the client's culling: those points saw less than their plates' reach), then sees the rest
-local function path()
-	return G.Path(function(p)
-		return see(p.map, p.x, p.y, p.plates, p.time, p.z, p.ze)
-	end)
-end
+function state.seePoint(p) return see(p.map, p.x, p.y, p.plates, p.time, p.z, p.ze) end
+local function path() return G.Path(function(p) return state.seePoint(p) end) end
 -- one record of a stream at time under plates: its plate edge or path point to the stream's path,
 -- and the points now old enough seen; true when a cell changed
 local WALK = {
@@ -279,7 +278,7 @@ local function settings(get)
 	for _, name in ipairs(PLATES) do out[name] = get(name) end
 	return out
 end
-local plates = G.Plates(settings(R.CVar))
+if not state.plates then state.plates = G.Plates(settings(R.CVar)) end
 -- whether a record of this kind says the player is now inside an instance (nil: it says nothing)
 local WITHIN = {
 	session = function(rec) return rec.instance ~= nil and rec.instance ~= "none" end,
@@ -295,48 +294,51 @@ local HOLIDAYS = { session = true, events = true }
 for _, t in ipairs({ WALK, WITHIN, HOLIDAYS }) do
 	for kind in pairs(t) do KINDS[kind] = true end
 end
-local inside -- the live session's
-local events -- the live session's holidays (nil: unknown)
 -- the holidays on now as Harvest last recorded them ({ [eventID] = icon }; nil: unknown)
-function C.EventsNow() return events end
-local live = path()
+function C.EventsNow() return state.events end
+state.live = state.live or path()
 -- the live path's held points seen once a second has passed, though no record came (the player
 -- standing still); the clock runs only while a point is held
-local clock = CreateFrame("Frame")
-local function tick()
-	local before = live.seen
-	live.flush(GetServerTime())
-	if live.seen ~= before then tell() end
-	if live.held() == 0 then clock:SetScript("OnUpdate", nil) end
+state.clock = state.clock or CreateFrame("Frame")
+local clock = state.clock
+function state.tick()
+	local before = state.live.seen
+	state.live.flush(GetServerTime())
+	if state.live.seen ~= before then tell() end
+	if state.live.held() == 0 then clock:SetScript("OnUpdate", nil) end
 end
 -- Until the closed prefix has been restored or replayed, keep the actual appended lines
 -- in arrival order. They belong after the prefix, even if a new chunk closes during the read.
 local harvestChunks = C.Sources.HarvestChunks
-local before, initChunks = harvestChunks()
-local pending = initChunks and next(initChunks) and {} or nil
-local liveScope, liveWhose
-local liveHead = { current = true }
-local function fold(rec, time)
-	local now = within(rec)
-	if now ~= nil then inside = now end
-	if HOLIDAYS[rec.kind] then events = rec.events end
-	if rec.kind == "session" then
-		plates, liveWhose = G.Plates(rec), rec.character
-		if rec.start == "login" or rec.start == "reload" or not liveScope then liveScope = rec.time end
-		local beforeSeen = live.seen
-		live.flush()
-		if live.seen ~= beforeSeen then tell() end
-		live = path()
-	end
-	if walk(live, rec, time, plates, inside) then tell() end
-	if not pending and live.held() > 0 then clock:SetScript("OnUpdate", tick) end
-	take(rec, time, liveWhose, plates.reach, inside, liveScope, events)
+if not state.liveHead then
+	local cut, chunks = harvestChunks()
+	state.before = cut
+	state.pending = chunks and next(chunks) and {} or nil
+	state.liveHead = { current = true }
 end
-C.Sources.OnHarvest(function(_, written, line)
-	if written then
-		if pending then pending[#pending + 1] = line else C.Records.Line(line, liveHead, fold) end
+function state.fold(rec, time)
+	local now = within(rec)
+	if now ~= nil then state.inside = now end
+	if HOLIDAYS[rec.kind] then state.events = rec.events end
+	if rec.kind == "session" then
+		state.plates, state.liveWhose = G.Plates(rec), rec.character
+		if rec.start == "login" or rec.start == "reload" or not state.liveScope then state.liveScope = rec.time end
+		local beforeSeen = state.live.seen
+		state.live.flush()
+		if state.live.seen ~= beforeSeen then tell() end
+		state.live = path()
 	end
-end)
+	if walk(state.live, rec, time, state.plates, state.inside) then tell() end
+	if not state.pending and state.live.held() > 0 then clock:SetScript("OnUpdate", state.tick) end
+	take(rec, time, state.liveWhose, state.plates.reach, state.inside, state.liveScope, state.events)
+end
+if not state.onHarvest then C.Sources.OnHarvest(function(...) return state.onHarvest(...) end) end
+function state.onHarvest(_, written, line)
+	if written then
+		if state.pending then state.pending[#state.pending + 1] = line else C.Records.Line(line, state.liveHead, state.fold) end
+	end
+end
+if state.live.held() > 0 and not state.pending then clock:SetScript("OnUpdate", state.tick) end
 
 -- The journal read once, from the first entering of the world (below), as background work (Core's
 -- WC.Background: one budget a frame for every slicer, out of a fight; a budget of its own, beside the
@@ -348,19 +350,18 @@ end)
 -- of the whole, for the tabs' waiting bar), and C.LoadLog what the read cost (for a look through
 -- the strip: when it began and ended, its work, its frames).
 
-local reading, ready, readJob
 -- the checkpoint's parts not yet written
-local holding = {}
+local holding = state.holding
 -- what the checkpoint keeps besides the ground, by name: each owner's part (Creatures.lua's places,
 -- BookFind.lua's book and solved places), get() giving it as a tree as its turn to be written comes,
 -- restore(part) taking it back; waited: something applied over the part waits for it to be written
 -- (the book: other players' claims), so it is written first and held no longer. The others are written
 -- after the ground, in the order registered (the places solved last: those solved meanwhile kept too).
 -- written(), when given, once the whole checkpoint holding the part is saved.
-local kept, keptOrder = {}, {}
+local kept, keptOrder = state.kept, state.keptOrder
 function C.Kept(name, get, restore, waited, written)
+	if not kept[name] then keptOrder[#keptOrder + 1] = name end
 	kept[name] = { get = get, restore = restore, waited = waited, written = written }
-	keptOrder[#keptOrder + 1] = name
 end
 -- whether a waited part is still unwritten
 local function waitedOn()
@@ -370,26 +371,24 @@ local function waitedOn()
 	return false
 end
 -- whether the page shown waits on the journal (BookFind.lua's): the read is then the player's direction
-local watched = function() return false end
-function C.ReadWatched(fn) watched = fn end
-local total, done, at = 0, 0, nil -- the journal's bytes, those of the chunks read whole, the chunk in hand's progress
-C.LoadLog = {}
+function C.ReadWatched(fn) state.watched = fn end
+C.LoadLog = C.LoadLog or {}
 function C.ReadProgress()
-	if ready then return total, total end
-	return done + (at and at() or 0), total
+	if state.ready then return state.total, state.total end
+	return state.done + (state.at and state.at() or 0), state.total
 end
 local function readNeed()
-	return (not ready or waitedOn()) and watched() or false
+	return (not state.ready or waitedOn()) and state.watched and state.watched() or false
 end
 function C.Read()
-	if reading then
-		if readJob then
+	if state.reading then
+		if state.readJob then
 			local need = readNeed()
-			WC.Background(readJob, nil, need, need)
+			WC.Background(state.readJob, nil, need, need)
 		end
 		return
 	end
-	reading = true
+	state.reading = true
 	local epoch = debugprofilestop()
 	local log = {began=GetTime(), frames=0, work=0, waitMS=0, maxMS=0, yields=0, phases={}}
 	C.LoadLog.read = log
@@ -417,13 +416,13 @@ function C.Read()
 	end
 	local function inputs()
 		local queue = {}
-		total = 0
+		state.total = 0
 		local _, chunks = harvestChunks()
 		for n, text in pairs(chunks or {}) do
-			if n <= before then queue[#queue+1]=n; total=total+#text end
+			if n <= state.before then queue[#queue+1]=n; state.total=state.total+#text end
 		end
 		table.sort(queue,function(a,b) return a>b end)
-		log.chunks,log.bytes = #queue,total
+		log.chunks,log.bytes = #queue,state.total
 		return queue
 	end
 	local queue = inputs()
@@ -446,7 +445,7 @@ function C.Read()
 	-- the fold kept by an earlier read (Checkpoint.lua), when it holds for this journal and game
 	local _, _, install = harvestChunks()
 	local saved = HarvestChecklistDB.checkpoint
-	local restore = K.Holds(saved, install, before) and K.Reader(saved, mark)
+	local restore = K.Holds(saved, install, state.before) and K.Reader(saved, mark)
 	local drained = 0
 	local size = 0 -- the chunk in hand's bytes
 	local write -- the checkpoint's writer, while it writes
@@ -465,17 +464,17 @@ function C.Read()
 				-- what was laid from it while the checkpoint was read (the fog, a map's share walked) is laid
 				-- again (no terrain view is made before the read ends: readTiles)
 				local grown = {}
-				for _, t in ipairs({ clear, snap.clear }) do
+				for _, t in ipairs({ state.clear, snap.clear }) do
 					for map in pairs(t) do
 						if not grown[map] then grown[map], stamps[map] = true, (stamps[map] or 0) + 1 end
 					end
 				end
-				whole, visited, points, lifted, clear = snap.whole, snap.visited, snap.points, snap.lifted, snap.clear
+				state.whole, state.visited, state.points, state.lifted, state.clear = snap.whole, snap.visited, snap.points, snap.lifted, snap.clear
 				scope, held = snap.scope, snap.held
 				log.restored = 0
 				local _, chunks = harvestChunks()
 				while queue[#queue] and queue[#queue] <= saved.cut do
-					done = done + #chunks[table.remove(queue)]
+					state.done = state.done + #chunks[table.remove(queue)]
 					log.restored = log.restored + 1
 				end
 			end
@@ -485,17 +484,17 @@ function C.Read()
 			if not read then
 				local _, chunks = harvestChunks()
 				local text = chunks[table.remove(queue)]
-				read, at = C.Records.Reader(text, KINDS)
+				read, state.at = C.Records.Reader(text, KINDS)
 				size, chunk, whose, indoors, stream = #text, nil, nil, nil, path()
 			end
 			if read(each, spent) then
 				stream.flush()
 				log.dropped = log.dropped + stream.dropped
-				read, at, done = nil, nil, done + size
+				read, state.at, state.done = nil, nil, state.done + size
 			end
 		end
 		if read or #queue > 0 then return false end
-		if not ready then
+		if not state.ready then
 			log.scope, log.held = scope, held
 			-- the fold is now that of the chunks closed before this session: kept (Checkpoint.lua) when this
 			-- read folded any the checkpoint lacked, written while the live records wait (pending), its
@@ -503,23 +502,23 @@ function C.Read()
 			-- waits on goes first in each frame's slice (BookFind's work, the player's direction while it
 			-- waits), the write in what is left: never ahead of the page, never behind what nobody waits on
 			-- (the live records wait for it: a guide's end, a creature seen now)
-			if pending and log.chunks > (log.restored or 0) then
+			if state.pending and log.chunks > (log.restored or 0) then
 				local parts, rest = {}, {}
 				for _, name in ipairs(keptOrder) do
 					table.insert(kept[name].waited and parts or rest, { name, kept[name].get })
 					holding[name] = true
 				end
-				local ground = { whole = whole, visited = visited, points = points, lifted = lifted, clear = clear, held = held }
+				local ground = { whole = state.whole, visited = state.visited, points = state.points, lifted = state.lifted, clear = state.clear, held = held }
 				for name, t in pairs(ground) do parts[#parts + 1] = { name, function() return t end } end
 				for _, part in ipairs(rest) do parts[#parts + 1] = part end
 				write = K.Writer({ scope = scope }, parts, function(name)
 					holding[name] = nil
 					if kept[name] and kept[name].waited then tell() end -- what waited on it waits no more (BookFind wakes on it)
 				end)
-				log.kept = { began = GetTime(), cut = before }
+				log.kept = { began = GetTime(), cut = state.before }
 			end
 			mark("publish")
-			ready = true
+			state.ready = true
 			if WC.StartupMark then WC.StartupMark("Journal folded", log.chunks) end
 			tell()
 		end
@@ -531,7 +530,7 @@ function C.Read()
 			-- the old checkpoint is replaced only by a whole new one: a logout before this, or a write that
 			-- failed, keeps the old; a failure is said, every part released, and the read goes on
 			if saved then
-				saved.format, saved.install, saved.cut, saved.build = K.FORMAT, install, before, R.Build()
+				saved.format, saved.install, saved.cut, saved.build = K.FORMAT, install, state.before, R.Build()
 				HarvestChecklistDB.checkpoint = saved
 				for _, name in ipairs(keptOrder) do
 					if kept[name].written then kept[name].written() end
@@ -546,18 +545,18 @@ function C.Read()
 				if waited then tell() end
 			end
 		end
-		if pending then
+		if state.pending then
 			-- the live records held go on from where the journal's left off: a header that begins no UI
 			-- session (Record turned on) is in the read's, as the next read will have it
-			if drained == 0 then liveScope, events = scope, held end
+			if drained == 0 then state.liveScope, state.events = scope, held end
 			mark("live drain")
-			while drained < #pending do
+			while drained < #state.pending do
 				if spent() then return false end
 				drained = drained + 1
-				C.Records.Line(pending[drained], liveHead, fold)
+				C.Records.Line(state.pending[drained], state.liveHead, state.fold)
 			end
-			pending = nil
-			if live.held() > 0 then clock:SetScript("OnUpdate", tick) end
+			state.pending = nil
+			if state.live.held() > 0 then clock:SetScript("OnUpdate", state.tick) end
 		end
 		return true
 	end
@@ -582,7 +581,7 @@ function C.Read()
 		log.work,log.maxMS,log.wallMS = log.work+ms,math.max(log.maxMS,ms),since-epoch
 		if not ok then log.error=tostring(result); error(result) end
 		if result then
-			readJob = nil
+			state.readJob = nil
 			log.ended = GetTime()
 		else
 			log.yields=log.yields+1
@@ -592,20 +591,22 @@ function C.Read()
 		end
 		return result
 	end
-	readJob = job
+	state.readJob = job
 	local need = readNeed()
 	WC.Background(job, nil, need, need)
 end
-function C.Ready() return ready end
+function C.Ready() return state.ready end
 -- whether the checkpoint's part name is still to be written (it holds still till then: no claim is
 -- applied over the book)
 function C.Holding(name) return holding[name] == true end
 -- begun as the world first shows after a login or reload, not at the first look at a tab (the
 -- player, 2026-12-04: the Compendium changed beyond recognition when a read begun at its opening
 -- ended), so a tab is normally ready when opened; the same slices, never in a fight
-local login = CreateFrame("Frame")
-login:RegisterEvent("PLAYER_ENTERING_WORLD")
-login:SetScript("OnEvent", function(self)
+if not state.login then
+	state.login = CreateFrame("Frame")
+	state.login:RegisterEvent("PLAYER_ENTERING_WORLD")
+end
+state.login:SetScript("OnEvent", function(self)
 	self:UnregisterAllEvents()
 	C.Read()
 end)
@@ -623,10 +624,10 @@ end)
 -- walking maps give the levels' heights. Where the walking maps
 -- cannot tell (a part that would not load), cells stay as they are and the map is read again
 -- when next asked. Where none are installed (instances), nothing is read and every cell is ground.
-local reads = {}   -- uiMapID -> reading, read, checking updated seeds, or partial
-local jobs = {}    -- { map, m, inst, top, left, tiles, found, unknown, partial, own }, oldest first
-local reaches, mapInstance, changes = {}, {}, {}
-local readTiles
+local reads = state.reads -- uiMapID -> reading, read, checking updated seeds, or partial
+local jobs = state.jobs -- { map, m, inst, top, left, tiles, found, unknown, partial, own }, oldest first
+local reaches, mapInstance, changes = state.reaches, state.mapInstance, state.changes
+state.runTiles = state.runTiles or function(stop) return state.readTiles(stop) end
 -- Adding a seed can add connected ground and one-way drops. Replacing one
 -- can remove them. Collect changes before the next terrain slice.
 changedSeed = function(map, m, p, was)
@@ -647,13 +648,13 @@ changedSeed = function(map, m, p, was)
 		q.add = q.add or {}
 		q.add[#q.add+1] = {x=top-p.y*m.h/1000, y=left-p.x*m.w/1000, z=p.z, ze=p.ze}
 	end
-	WC.Background(readTiles)
+	WC.Background(state.runTiles)
 end
 
 -- the walked points on instance map inst, in its world frame: a reach's seeds
 local function seedsOn(inst)
 	local out = {}
-	for map, cells in pairs(points) do
+	for map, cells in pairs(state.points) do
 		local m = C.Map(map)
 		local i, top, left = R.MapOrigin(map)
 		if m and i == inst then
@@ -689,8 +690,8 @@ local function finish(job, pause, count)
 					v.stacked[cell] = patches and { total=#patches, unseen=patches } or true
 				end
 			end
-			local t = whole[map] and whole[map][cell]
-			local missing = visited[map] and visited[map][cell]
+			local t = state.whole[map] and state.whole[map][cell]
+			local missing = state.visited[map] and state.visited[map][cell]
 			if t or missing then project(v, cell, t, missing) end
 		end
 		v.through = cell
@@ -699,9 +700,9 @@ local function finish(job, pause, count)
 	-- Height observations append even during a yield inside lift. Reaching the
 	-- tail and exchanging the view are one uninterrupted operation.
 	local i = 1
-	while lifted[map] and lifted[map][i] do
+	while state.lifted[map] and state.lifted[map][i] do
 		pause()
-		lift(v.stacked, job.m, lifted[map][i], pause)
+		lift(v.stacked, job.m, state.lifted[map][i], pause)
 		i = i + 1
 	end
 	count("gridMS", "publish masked map")
@@ -814,8 +815,8 @@ local function revise(inst, q, stop)
 	end
 	return true
 end
-readTiles = function(stop)
-	if not ready then return false end
+function state.readTiles(stop)
+	if not state.ready then return false end
 	for inst,q in pairs(changes) do
 		if debugprofilestop() >= stop or not revise(inst,q,stop) then return false end
 	end
@@ -855,7 +856,7 @@ function C.Walk(map)
 	reads[map] = "reading"
 	jobs[#jobs + 1] = job
 	job.queued = debugprofilestop()
-	WC.Background(readTiles)
+	WC.Background(state.runTiles)
 end
 
 -- whether the walking maps put ground one can walk under the point east, south (yards) of map:
@@ -908,13 +909,13 @@ function C.Level(map, cell)
 	return c and { total = c.total, left = #c.unseen, when = c.when }
 end
 -- map's cells under no fog (walked, or off), { [cell] = true }
-function C.Clear(map) return terrain[map] and terrain[map].clear or clear[map] or {} end
+function C.Clear(map) return terrain[map] and terrain[map].clear or state.clear[map] or {} end
 -- a count that grows whenever map's clear cells change (the Compendium's fog is laid again then)
 function C.ClearStamp(map) return stamps[map] or 0 end
 -- map's cells walked (seen whole), { [cell] = time (the server's, first) }, and its cells
 -- visited and never walked, { [cell] = missing } (G.Visit), neither holding an off cell
-function C.Whole(map) return terrain[map] and terrain[map].whole or whole[map] or {} end
-function C.Visited(map) return terrain[map] and terrain[map].visited or visited[map] or {} end
+function C.Whole(map) return terrain[map] and terrain[map].whole or state.whole[map] or {} end
+function C.Visited(map) return terrain[map] and terrain[map].visited or state.visited[map] or {} end
 
 -- Where the player stands: uiMapID, and x, y in yards from the map's top left, on a
 -- gridded map; the map alone elsewhere or when the game gives no place.
@@ -929,6 +930,6 @@ end
 
 -- What the checklist keeps for the session, by name (a memory probe through the strip walks it)
 function C.Stores()
-	return { whole = whole, visited = visited, terrain = terrain, tiles = tiles, lifted = lifted, clear = clear, points = points, maps = maps, reads = reads, jobs = jobs,
+	return { whole = state.whole, visited = state.visited, terrain = terrain, tiles = tiles, lifted = state.lifted, clear = state.clear, points = state.points, maps = maps, reads = reads, jobs = jobs,
 		reaches = reaches, stamps = stamps, facts = C.Facts() }
 end
