@@ -981,19 +981,27 @@ function UI.placeLayers(sub, layers, asker, heat)
 			layers.marks[#layers.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true, other = unseenShipped or nil }
 		end
 		-- Live session overlay on top when Harvest has newer observations after the pack's cutoff.
+		-- Solve ONLY post-cutoff lives/sights so historical pre-cutoff blobs never paint over the fused pack.
 		local lastSeen = (not sub.e.unseen and sub.e.maps) and sub.e.maps[sub.map] or nil
 		if placed and C.Fused.HasNewerLive(placed, fp.cutoff, lastSeen) then
-			if placed.drawn == nil then prepare(placed) end
-			UI.tiersFor(sub.e, sub.map, placed, asker)
-			if placed.apart then
-				layers.shapes[#layers.shapes + 1] = { shape = placed.apart, fill = LOOK.roam, edge = LOOK.roamEdge }
+			local fresh = placed
+			local facts = C.Facts and C.Facts()
+			if facts and m and T and T.Places then
+				local cached = placed.freshOverlay
+				if not cached or cached.cutoff ~= fp.cutoff or cached.last ~= lastSeen then
+					local fplaced = T.Places(facts, sub.map, m, sub.e.npc, nil, fp.cutoff)
+					prepare(fplaced)
+					cached = { cutoff = fp.cutoff, last = lastSeen, placed = fplaced }
+					placed.freshOverlay = cached
+				end
+				fresh = cached.placed
+			elseif fresh.drawn == nil then
+				prepare(fresh)
 			end
-			if placed.sure then
-				layers.shapes[#layers.shapes + 1] = { shape = placed.sure, fill = LOOK.roam, edge = LOOK.roamEdge }
-			elseif placed.weak then
-				layers.shapes[#layers.shapes + 1] = { shape = placed.weak, fill = LOOK.weak }
+			if fresh.apart then
+				layers.shapes[#layers.shapes + 1] = { shape = fresh.apart, fill = LOOK.roam, edge = LOOK.roamEdge }
 			end
-			for _, p in ipairs(B.Pins(placed)) do
+			for _, p in ipairs(B.Pins(fresh)) do
 				layers.marks[#layers.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true }
 			end
 		end

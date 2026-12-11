@@ -152,7 +152,7 @@ local function bound(l, has, rec, lo, hi, rd, ev)
 		if at[i] == lo and at[i + 1] == hi then return false end
 	end
 	at[#at + 1], at[#at + 2] = lo, hi
-	l[#l + 1] = { x = rec.x, y = rec.y, lo = lo, hi = hi, rd = rd or nil }
+	l[#l + 1] = { x = rec.x, y = rec.y, lo = lo, hi = hi, rd = rd or nil, t = not ev and now.t or nil }
 	return true
 end
 -- whether scope's records give their places in whole thousandths (before schema 14)
@@ -848,7 +848,7 @@ local function atOnce(lives)
 	end
 	return most
 end
-function T.Places(f, map, m, id, pace)
+function T.Places(f, map, m, id, pace, after)
 	local rounded = math.sqrt(m.w * m.w + m.h * m.h) / 2000
 	local places, movers = {}, {}
 	local function placed(bounds, l)
@@ -860,7 +860,7 @@ function T.Places(f, map, m, id, pace)
 	local mine, last = {}, nil
 	for _, key in ipairs(f.livesOf[id] or {}) do
 		local l = f.lives[key]
-		if l.map == map then
+		if l.map == map and (not after or (l.last and l.last > after)) then
 			mine[#mine + 1] = l
 			if l.last and (not last or l.last > last) then last = l.last end
 			if placed(l.bounds, l) then movers[#movers + 1] = l end
@@ -870,12 +870,14 @@ function T.Places(f, map, m, id, pace)
 	local moved = #movers > 0
 	local maps = f.sights[id]
 	local sm = maps and maps[map]
-	if sm and sm.last and (not last or sm.last > last) then last = sm.last end
+	if sm and sm.last and (not after or sm.last > after) and (not last or sm.last > last) then last = sm.last end
 	for _, b in ipairs(sm or {}) do
-		local one = singles[b] or { b }
-		singles[b] = one
-		placed(one)
-		if pace then pace() end
+		if not after or (b.t and b.t > after) then
+			local one = singles[b] or { b }
+			singles[b] = one
+			placed(one)
+			if pace then pace() end
+		end
 	end
 	-- smallest first, each kept unless one kept already lies inside its shape (the same place again
 	-- among them; a vendor's crescent beside its window's spot holds no spot, so it stays: the
