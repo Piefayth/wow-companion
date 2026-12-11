@@ -1526,14 +1526,15 @@ local RULE_IN = 10 -- a row's hairline in from its container's sides
 -- A list's rows may carry columns (the player, 2026-12-11: a compare's rows are its things, one cursor,
 -- cross goes in; never a table above a list repeating it): an entry's `cells` (words, one a column)
 -- under a label's `cols` (the columns' titles: a title's words, or { text, left = true } for a column
--- of words, which reads from its left; a column of numbers reads from its right). A run of such rows
--- (from the first with cells, or a label, through the last with cells before the next label) is one
--- grid: each column its widest title or cell, CELL_GAP apart, ending at the rows' values' edge, the
--- titles over their own columns on the line where the cells stand. When a name's longest word has no
--- room beside the columns in any row of the run, every row lays its cells on a line under its name,
--- and the titles stand on a line of their own under the label's words, over that same grid; the
--- titles take that line too when they do not fit beside the label's words. A cell with no value shows
--- Style.UNKNOWN.
+-- of words, which reads from its left; a column of numbers reads from its right), and its `facts`, the
+-- same values in words. A run of such rows (from the first with cells, or a label, through the last
+-- with cells before the next label) is a grid only while every name in it stands on one line beside
+-- the columns: values are then the point and the names short. Each column is its widest title or
+-- cell, CELL_GAP apart, ending at the rows' values' edge, the titles over them on the label's line (on
+-- a line of their own under the label's words when they do not fit beside them). Where a name would
+-- wrap, the run is rows of named things instead: each row's facts on the line under its name (before
+-- its own detail), no grid and no titles (the player, 2026-12-11: names wrapping in a narrow table
+-- look bad). A cell with no value shows Style.UNKNOWN.
 local CELL_GAP = 12
 local function fill(owner, layer, sub)
 	local t = owner:CreateTexture(nil, layer, nil, sub)
@@ -2950,9 +2951,8 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		if g then
 			local size = e.icon and (e.iconSize or ICON) or nil
 			local words = math.max(1, w - INSET - (size and size + 8 or 0) - tail0)
-			local room = g.under and words or math.max(1, words - g.width - CELL_GAP)
+			local room = math.max(1, words - g.width - CELL_GAP)
 			local h = 2 * PAD + high("row", e.name or "", room, 2)
-			if g.under then h = h + GAP + high("row", "0", words, 1) end
 			if (e.detail or "") ~= "" then h = h + GAP + high("caption", e.detail, room, 2) end
 			if size then h = math.max(h, size + 8) end
 			return math.max(e.minHeight or 0, math.floor(h + 0.5))
@@ -3014,7 +3014,12 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		for k = i, #entries do
 			local e = entries[k]
 			if k > i and (e.label or not e.cells) then break end
-			if e.cells then run[#run + 1] = e end
+			if e.cells then
+				run[#run + 1] = e
+				-- its own detail as given, whatever an earlier lay made of it
+				if e._note == nil then e._note = e.detail or false end
+				e.detail = e._note or nil
+			end
 		end
 		-- as many columns as titles, else as the widest row's cells (a cell may be nil: unknown)
 		local n = titles and #titles or 0
@@ -3036,17 +3041,24 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			g.off[j] = g.width + (j < n and CELL_GAP or 0)
 			g.width = g.off[j] + g.w[j]
 		end
-		-- under, when a name's longest word has no room beside the columns in some row of the run
+		-- a grid while every name stands on one line beside it, else rows with their facts in words
+		local fits = true
 		for _, e in ipairs(run) do
 			local size = e.icon and (e.iconSize or ICON) or nil
 			local room = width - INSET - (size and size + 8 or 0) - tail - g.width - CELL_GAP
-			for word in (e.name or ""):gmatch("%S+") do
-				if wide("row", word) > room then g.under = true end
-			end
-			e._cols = g
+			if wide("row", e.name or "") > room then fits = false end
 		end
-		first._cols = g
-		return g
+		for _, e in ipairs(run) do
+			if fits then
+				e._cols = g
+			else
+				e._cols = nil
+				local facts = e.facts ~= "" and e.facts or nil
+				e.detail = facts and e._note and (facts .. "\n" .. e._note) or facts or e._note or nil
+			end
+		end
+		first._cols = fits and g or nil
+		return first._cols
 	end
 	-- An entry { room = h } is h of room between the rows, never a row or a stop (no key: a fact), where
 	-- the page lays what is not rows in its order among them (a panel's facts and tables between its
@@ -3122,7 +3134,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				local g = e._cols
 				if g and g.titles then
 					local words = type(label) == "table" and label.text or label
-					g.lift = g.under or LABEL_X + wide(big and "row" or "caps", words or "") + 16 + g.width > width - tail
+					g.lift = LABEL_X + wide(big and "row" or "caps", words or "") + 16 + g.width > width - tail
 				end
 				-- a small label stands 4 clear of its first row (lit, the row's line touched it)
 				self.labelTops[i] = { y = y, h = room + (big and 26 or 20) + (g and g.lift and 16 or 0) }
@@ -3201,7 +3213,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		if g then
 			local tail = list.tail
 			local words = math.max(1, w - lead - tail)
-			local room = g.under and words or math.max(1, words - g.width - CELL_GAP)
+			local room = math.max(1, words - g.width - CELL_GAP)
 			row.right:Hide()
 			row.text:SetMaxLines(2)
 			row.detail:SetMaxLines(2)
@@ -3209,7 +3221,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			row.detail:SetWidth(room)
 			row.detail:ClearAllPoints()
 			local detail = (row.detail:GetText() or "") ~= ""
-			if g.under or detail then
+			if detail then
 				row.text:SetPoint("TOPLEFT", lead, -PAD + Style.Line(Style.SIZE.row))
 			else
 				row.text:SetPoint("LEFT", lead, Style.Line(Style.SIZE.row))
@@ -3231,16 +3243,16 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				fs:SetWidth(x)
 				fs:SetJustifyH(g.left[j] and "LEFT" or "RIGHT")
 				fs:ClearAllPoints()
-				-- its column's span: right edge off[j] from the grid's end, x wide
-				if g.under then
-					fs:SetPoint("TOPRIGHT", row.text, "BOTTOMLEFT", words - g.off[j], -GAP)
+				-- its column's span: right edge off[j] from the grid's end, x wide, on the name's line
+				if detail then
+					fs:SetPoint("TOPRIGHT", row, "TOPRIGHT", -(tail + g.off[j]), -PAD + Style.Line(Style.SIZE.row))
 				else
 					fs:SetPoint("RIGHT", row, "RIGHT", -(tail + g.off[j]), Style.Line(Style.SIZE.row))
 				end
 				fs:Show()
 			end
 			if detail then
-				row.detail:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -GAP - (g.under and (Style.SIZE.row + GAP) or 0))
+				row.detail:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -GAP)
 			end
 			return
 		end

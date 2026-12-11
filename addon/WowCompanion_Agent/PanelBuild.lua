@@ -536,6 +536,15 @@ local COMPARE_COL = {
 	price = "AH", vendor = "Vendor", bags = "Bags", level = "Lvl", ilvl = "iLvl",
 	kills = "Kills", windows = "Looted", place = "Place", distance = "Away",
 }
+-- each metric's value in words, for a row's line under its name where its run is no grid (Style.List's
+-- facts): the value with what it counts; one not known, its column's title and the unknown mark
+local COMPARE_WORDS = {
+	price = function(v) return "AH " .. v end, vendor = function(v) return "Vendor " .. v end,
+	bags = function(v) return v .. " in bags" end, level = function(v) return "Level " .. v end,
+	ilvl = function(v) return "Item level " .. v end, kills = function(v) return v .. " kills" end,
+	windows = function(v) return v .. " looted" end, place = function(v) return v end,
+	distance = function(v) return v .. " away" end,
+}
 local function compareData(rawAddr, idx, comp, mk)
 	local door = addressDoor(rawAddr, nil, nil, "cmp:" .. idx .. ":")
 	local addr = door.to or rawAddr
@@ -625,7 +634,13 @@ local function addCompare(out, sec)
 		row.label = i == 1 and (#metrics > 0 and { text = text, cols = titles } or text) or nil
 		if #metrics > 0 then
 			row.cells = {}
-			for j, met in ipairs(metrics) do row.cells[j] = it.metrics[met] end
+			local words = {}
+			for j, met in ipairs(metrics) do
+				local v = it.metrics[met]
+				row.cells[j] = v
+				words[j] = v and (COMPARE_WORDS[met] and COMPARE_WORDS[met](v) or v) or ((COMPARE_COL[met] or met) .. " " .. S.UNKNOWN)
+			end
+			row.facts = table.concat(words, ", ")
 			-- its columns say what it is and where: the door's own value and detail would say it twice
 			row.right, row.detail = nil, nil
 		end
@@ -978,9 +993,56 @@ local RELOAD = { buttons = { { label = "Reload UI", macro = "/reload" } } }
 
 -- What a section added, in the answer's order (out.flow, Panel's layContent): its lines, its tables,
 -- then its rows, each a part { lines = list } or { items = first, last } of out's
-local function flowOf(out, fn)
+local function flowOf(out, fn, answer)
 	local l0, t0, i0 = #out.lines, #(out.tableLines or {}), #out.items
 	fn()
+	-- each thing once among the answer's own sections (the player, 2026-12-11): a door to a thing an
+	-- earlier one already opens leaves, its words going under that row's name; its section's label
+	-- passes to the next row. Within one section a thing may stand twice (a page's DROPS and SKINNED,
+	-- 2026-12-10), and an embedded page is the Compendium's own (answer false). Rows are kept by index:
+	-- each section's rows are copied after it is built.
+	out.at = out.at or {}
+	local mine, k = {}, i0 + 1
+	while answer and k <= #out.items do
+		local it = out.items[k]
+		local first = it.to and it.kind == "door" and out.items[out.at[it.to] or 0]
+		if first then
+			local note = it.detail ~= "" and it.detail or nil
+			if note and note ~= first.detail then first.detail = first.detail and (first.detail .. "\n" .. note) or note end
+			if it.label and out.items[k + 1] and not out.items[k + 1].label then out.items[k + 1].label = it.label end
+			table.remove(out.items, k)
+		else
+			if it.to and it.kind == "door" then mine[it.to] = mine[it.to] or k end
+			k = k + 1
+		end
+	end
+	for to, it in pairs(mine) do out.at[to] = it end
+	-- a section's label once, where it first stands; none on a section that is one thing alone; never a
+	-- label an earlier section has (the player, 2026-12-11: "THE ITEM" twice, and useless even once)
+	local function text(l) return type(l) == "table" and l.text or l end
+	local heads, said = {}, nil
+	for n = l0 + 1, #out.lines do
+		if out.lines[n].kind == "head" then heads[#heads + 1] = n end
+	end
+	local alone = #out.items - i0 == 1 and #(out.tableLines or {}) == t0 and #out.lines - l0 == #heads
+	out.labels = out.labels or {}
+	for n = #heads, 1, -1 do
+		local t = out.lines[heads[n]].text
+		if alone or out.labels[t] then table.remove(out.lines, heads[n]) else said = said or t end
+	end
+	for n = i0 + 1, #out.items do
+		local it = out.items[n]
+		local t = text(it.label)
+		if t and (alone or out.labels[t] or (said and t == said)) then
+			-- a grid's titles stay on a label of no words; none to keep, no label
+			it.label = type(it.label) == "table" and it.label.cols and { text = "", cols = it.label.cols } or nil
+		end
+	end
+	for n = l0 + 1, #out.lines do if out.lines[n].kind == "head" then out.labels[out.lines[n].text] = true end end
+	for n = i0 + 1, #out.items do
+		local t = text(out.items[n].label)
+		if t and t ~= "" then out.labels[t] = true end
+	end
 	local flow = out.flow
 	if #out.lines > l0 then
 		local lines = {}
@@ -1038,7 +1100,7 @@ function PB.Build(spec, viewKey, opts)
 				elseif ty == "live" then addLive(out, sec, owned)
 				elseif ty == "actions" then addActions(out, sec, opts.openInTab)
 				elseif ty == "facts" then addFacts(out, sec) end
-			end)
+			end, ty ~= "page")
 			local prefix = i .. "/"
 			for j = first, #out.items do
 				local row = shallow(out.items[j])

@@ -867,31 +867,42 @@ for _, action in ipairs(WC.Panel.RowMenu({spot=spot})) do
 	assert(action[1] ~= "Guide me" and action[1] ~= "Pin on map")
 end
 
--- 5b. A compare drawn: each thing a row of the list carrying its cells at shared widths, the label's
--- line carrying the titles; a cell with no value shows the unknown mark; cross goes in (one cursor)
+-- 5b. A compare drawn. Short names beside short values: a grid, each thing a row carrying its cells at
+-- shared widths, the label carrying the titles, a missing value the unknown mark. Names that would
+-- wrap beside the values: rows of named things, the values in words on the line under each name, no
+-- grid. Cross goes in either way (one cursor).
+WC.Link.Run({ kind = "panel", sections = {
+	{ kind = "compare", label = "Silithus", items = { "npc:11735", "npc:15170" }, metrics = { "level", "kills" } },
+} })
+WC.Panel.Enter()
+do
+	local list = K.ui.list
+	local a, b = list.painted[1], list.painted[2]
+	assert(a and b and a.entry.to == "npc:11735" and b.entry.to == "npc:15170", "the compared things are the list's rows")
+	assert(a.cellFs and a.cellFs[1].text == "54–55" and a.cellFs[2].text == "12" and b.cellFs[1].text == WC.Style.UNKNOWN
+		and b.cellFs[1]:IsShown(), "a grid's cells, the unknown one marked")
+	local g = a.entry._cols
+	assert(g and g == b.entry._cols and a.cellFs[1].w == b.cellFs[1].w, "one grid, its columns' widths shared")
+	local l = list.pool[1]
+	assert(l:IsShown() and l.text.text == "SILITHUS" and l.cols[1].text == "Lvl" and l.cols[2].text == "Kills", "the label carries the titles")
+	assert(not a.right:IsShown() and a.entry.right == nil, "no door value beside the cells")
+	local _, cpad = WC.Panel.Page()
+	assert(WC.Panel.Chosen().to == "npc:11735", "the first thing is the cursor's row")
+	cpad.move(0, 1)
+	assert(WC.Panel.Chosen().to == "npc:15170", "down walks the things, no other stop between")
+end
 WC.Link.Run({ kind = "panel", sections = {
 	{ kind = "compare", label = "Bosses", items = { "encounter:236", "encounter:2790" }, metrics = { "kills", "place", "distance" } },
 } })
 WC.Panel.Enter()
 do
 	local list = K.ui.list
-	local a, b = list.painted[1], list.painted[2]
-	assert(a and b and a.entry.to == "encounter:236" and b.entry.to == "encounter:2790", "the compared things are the list's rows")
-	assert(a.cellFs[1].text == "4" and a.cellFs[2].text == "1 spot in Blackrock Depths" and a.cellFs[3].text == WC.Style.UNKNOWN
-		and a.cellFs[3]:IsShown(), "a row's cells, the unknown one marked")
-	assert(a.cellFs[2].w and a.cellFs[2].w == b.cellFs[2].w and a.cellFs[1].w == b.cellFs[1].w, "a run's columns share their widths")
-	local g = a.entry._cols
-	assert(g == b.entry._cols and g.left[2] == true and not g.left[1] and not g.left[3], "one grid; the place column of words reads from its left")
-	-- titles stand where the cells stand: under the label's words whenever the cells are under the names
-	assert(not g.under or g.lift, "cells under the names put the titles on their own line")
+	local a = list.painted[1]
+	assert(a.entry._cols == nil and a.entry.detail == "4 kills, 1 spot in Blackrock Depths, Away " .. WC.Style.UNKNOWN,
+		"names that would wrap: the values in words under the name, got " .. tostring(a.entry.detail))
+	for _, fs in ipairs(a.cellFs or {}) do assert(not fs:IsShown(), "no grid cells drawn") end
 	local l = list.pool[1]
-	assert(l:IsShown() and l.text.text == "BOSSES" and l.cols[1].text == "Kills" and l.cols[2].text == "Place" and l.cols[3].text == "Away",
-		"the label carries the columns' titles")
-	assert(not a.right:IsShown() and a.entry.right == nil and a.entry.detail == nil, "no door value or detail beside the cells")
-	local _, cpad = WC.Panel.Page()
-	assert(WC.Panel.Chosen().to == "encounter:236", "the first thing is the cursor's row")
-	cpad.move(0, 1)
-	assert(WC.Panel.Chosen().to == "encounter:2790", "down walks the things, no other stop between")
+	for _, fs in ipairs(l.cols or {}) do assert(not fs:IsShown(), "no titles without a grid") end
 end
 
 -- 6. One thing in two places of one list (Rugged Leather under DROPS and again under SKINNED,
@@ -1233,11 +1244,12 @@ do
 	local emptyNpc = WC.PanelBuild.Build({ sections = {
 		{ kind = "compare", label = "Unknown", items = { "npc:99999" }, metrics = { "level", "distance" } },
 	} })
-	assert(#emptyNpc.items == 1 and emptyNpc.items[1].label.text == "UNKNOWN" and #emptyNpc.items[1].label.cols == 2
+	-- (one thing alone: no heading, its grid's titles kept on a label of no words)
+	assert(#emptyNpc.items == 1 and emptyNpc.items[1].label.text == "" and #emptyNpc.items[1].label.cols == 2
 		and emptyNpc.items[1].cells[1] == nil and emptyNpc.items[1].cells[2] == nil, "asked columns are kept with unknown cells")
 	-- none asked and nothing known: the kind's own columns all left out, the row a plain door
 	local bareNpc = WC.PanelBuild.Build({ sections = { { kind = "compare", label = "Unknown", items = { "npc:99999" } } } })
-	assert(bareNpc.items[1].label == "UNKNOWN" and not bareNpc.items[1].cells, "unasked columns nothing fills are not drawn")
+	assert(bareNpc.items[1].label == nil and not bareNpc.items[1].cells, "unasked columns nothing fills are not drawn; one thing alone has no heading")
 
 	-- Typed facts: things are doors with their icons, values are formatted by the panel
 	local typed = WC.PanelBuild.Build({ sections = { { kind = "facts", label = "Bosses", rows = {
@@ -1247,14 +1259,36 @@ do
 		{ kind = "money", label = "Floor", copper = 1464 },
 		{ kind = "change", label = "Armor", before = 104, after = 169 },
 		{ kind = "change", label = "Strength", before = 11, after = 9 },
-		{ kind = "none", label = "Hand of Justice drops" },
+		{ kind = "none", label = "Pulls" },
 	} } } })
 	local said = {}
 	for _, l in ipairs(typed.lines) do if l.text then said[l.text] = l end end
-	assert(typed.items[1].to == "npc:9033" and typed.items[1].label == "BOSSES", "a thing fact is its page's door under the heading")
+	local heads = 0
+	for _, l in ipairs(typed.lines) do if l.kind == "head" and l.text == "BOSSES" then heads = heads + 1 end end
+	assert(typed.items[1].to == "npc:9033" and typed.items[1].label == nil and heads == 1,
+		"a thing fact is its page's door; the section's heading said once (its lines'), never again on the door")
 	assert(said.Kills.value == "4" and said.Share.value == "44%" and said.Floor.value == WC.Style.Money(1464))
 	assert(said.Armor.value == "104 to 169 (+65)" and said.Armor.kind == "good" and said.Strength.value == "11 to 9 (-2)" and said.Strength.kind == "bad")
-	assert(said["Hand of Justice drops"].value == "None known" and said["Hand of Justice drops"].kind == "dim")
+	assert(said.Pulls.value == "None known" and said.Pulls.kind == "dim")
+	-- how a panel's parts are labelled and kept once (the player, 2026-12-11): a section of one thing alone
+	-- has no heading; a label an earlier section has is not drawn again; a thing an earlier section opens
+	-- is not listed again, its words going on that row's line under its name
+	local once = WC.PanelBuild.Build({ sections = {
+		{ kind = "facts", label = "The item", rows = { { kind = "thing", to = "item:8170" } } },
+		{ kind = "list", label = "Creatures", entries = { { to = "npc:11735" }, { to = "npc:15170" } } },
+		{ kind = "list", label = "Creatures", entries = { { to = "npc:9033" } , { to = "npc:9019" } } },
+		{ kind = "list", label = "Pages", entries = { { to = "npc:11735", detail = "Seen north of the camp" }, { to = "quest:9002" } } },
+	} })
+	local byTo = {}
+	for _, it in ipairs(once.items) do
+		assert(not byTo[it.to], "a thing listed twice: " .. tostring(it.to))
+		byTo[it.to] = it
+	end
+	assert(byTo["item:8170"].label == nil, "one thing alone: no heading")
+	assert(byTo["npc:11735"].label == "CREATURES" and byTo["npc:9033"].label == nil, "a label once, never a second section's")
+	assert(byTo["npc:11735"].detail and byTo["npc:11735"].detail:find("Seen north of the camp", 1, true),
+		"the second mention's words go under the first row's name")
+	assert(byTo["quest:9002"].label == nil, "the section left with one thing alone: no heading")
 	-- a quest's step carries its quest's mark (Style.QUEST), as the Compendium draws it; another step the ring
 	local plan = WC.PanelBuild.Build({ sections = { { kind = "plan", steps = {
 		{ to = "quest:9001" }, { to = "quest:9003" }, { label = "Walk there", map = 1451, x = 50, y = 50 },

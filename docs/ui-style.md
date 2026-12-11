@@ -127,10 +127,12 @@ the name, wrapping there (`Style.List`). A value never squeezes a name away and 
 
 **Rows may carry columns** (the player, 2026-12-11): when several things are read across the same
 values, each thing is its row and its values are cells (`cells`), under a label carrying the columns'
-titles (`label = { text, cols }`). A run of such rows shares its columns' widths, right-aligned at the
-values' edge; when a name's longest word has no room beside them in some row, the whole run lays its
-cells on a line under its names. The row stays the thing's stop: one cursor, cross goes in. Never a
-table above a list of the same things repeating it.
+titles (`label = { text, cols }`; a column of words `{ text, left = true }` reads from its left,
+numbers from their right). A run is a grid only while every name in it stands on one line beside the
+columns: values are the point and the names short. Where a name would wrap, the run is rows of named
+things instead, each row's values in words on the line under its name (`facts`), no grid and no
+titles (the player: names wrapping in a narrow table look bad). The row stays the thing's stop: one
+cursor, cross goes in. Never a table above a list of the same things repeating it.
 
 **A column asked for never leaves** (the player, 2026-12-11): a cell with no value shows the
 Compendium's unknown mark, `Style.UNKNOWN` ("?"), in the caption's ink, in every table (`WC.Lines`)
@@ -391,9 +393,18 @@ alt listed with zeros.
 - **Weights are shown with where they came from**: each piece's weighted score, the change, then
   the weights themselves and their source. Never a score alone.
 - **Other things compare as rows carrying columns** (§3) of what our records say of each (level,
-  kills, loot windows, place, distance, price): each thing is its row, a door. The columns asked
-  for are all kept; with none asked, the kind's own, and of those only what some thing has a value
-  for.
+  kills, loot windows, place, distance, price): each thing is its row, a door, a grid while the names
+  fit beside it, else its values in words under its name. The columns asked for are all kept; with
+  none asked, the kind's own, and of those only what some thing has a value for.
+- **A section's label names its things**, a few words, said once: a section that is one thing alone
+  has none, and two sections never share one. A label never carries evidence ("(no loot record links
+  either one)"): what is known or not shows in the rows' values and the lines under their names.
+- **Each thing appears once in a panel**: a thing an earlier section already lists is not listed
+  again; what a later section knows of it goes on its row's line under its name. Within one
+  Compendium page a thing may stand in two of the page's own sections (DROPS and SKINNED).
+- **The answer leads.** What the panel says first is the answer, and what supports it follows, visibly
+  lesser. Our parts do not yet give a panel that difference (every door the same size and weight):
+  a part for it is proposed to the player before it is built (§10).
 - **Holdings** show each nonzero count on its own row, followed by the read or send time when known.
   `Never read` names the places still to check.
 - **Market values carry their house and read time**, and the house's evidence is one block
