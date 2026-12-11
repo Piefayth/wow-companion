@@ -52,16 +52,13 @@ is one listing at a time, its cheapest buyout of every version, quoted by its ow
 (length 1..3, 2 h/8 h/24 h) makes Blizzard's sell-frame checks first; its deposit and its price
 against the cheapest other listing are said; it is sent once and outstanding until the house
 answers or closes (trading.md); `strip --look <itemID>` reads one item's listings now with no press.
-A bid on one auction (one with no buyout, or one that takes bids: a look's `bids` and rows' `minBid`):
-a press, `/run WCAHBid(auctionID, amount, itemID)`, at least its `minBid`; at or over its buyout
-(as the item's look read it) it buys outright; the house's word that it took it is recorded as `bid`.
-The bids still open and their sum are `WC.Trade.OpenBids()` (from the record: a bid is over at a
+A bid errand names one auction from a live look: `done={bid={auction=auctionID,item=itemID,amount=copper}}`.
+Its press shows the exact bid or, when the amount reaches the buyout, the buyout price. A matching
+confirmed bid or a purchase of that auction within the amount completes it. The bids still open and their sum are `WC.Trade.OpenBids()` (from the record: a bid is over at a
 `bidEnd`, outbid: only what names its auction ends it; one nothing names again is `over` once no auction
 of its time can still run, its outcome not seen, or at a `bought` naming its auction, won); the house's own list of
 them as last read, each the player's or another's high bid, is `WC.Trade.Bids()` (our files ask the
-house for it as it opens and after each bid; agent code never does, and `WCAHBid` is the player's
-press: a panel action whose macro calls it as a statement, never `/run return ...`, refused to agent
-code). At a mailbox, `/run WCMailCollect()` takes every auction invoice's money and items and the
+house for it as it opens and after each bid). At a mailbox, `/run WCMailCollect()` takes every auction invoice's money and items and the
 returned posts. Modules hear AH_BOUGHT (itemID, quantity: any purchase the trade record
 saw, ours or Blizzard's window's; the game's COMMODITY_PURCHASED never fires here) and
 AUCTION_POSTED (the `posted` record with `auction`, `id`, `units`, `each`, `bid`, `length` and `by`), AH_GONE (auctionID, itemID, how: a listing of

@@ -102,7 +102,7 @@ function R.New(g)
 	local nextOwned    -- number of the queued owned query, shared by its askers
 	local ownedSent, ownedAnswered = 0, 0 -- a timed-out query can still answer after the next send
 	local browsed = {} -- itemID -> { up, low, at } this visit
-	local listed = {}  -- auctionID -> { id, as, buyout } seen in an item search this visit
+	local listed = {}  -- auctionID -> listing terms seen in an item search this visit
 	local browsingItem = {} -- itemID -> { fn ... } while LookItem is browsing equipment versions
 	local moved = -math.huge -- g.clock() when a query of ours last went out or was answered
 
@@ -616,29 +616,23 @@ function R.New(g)
 				if entry.as == listAs then listed[aid] = nil end
 			end
 			local n = g.ah.GetNumItemSearchResults(a)
-			if not ours then
-				for i = 1, n do
-					local r = g.ah.GetItemSearchResultInfo(a, i)
-					if r and r.auctionID then
-						listed[r.auctionID] = { id = id, as = listAs, buyout = (r.buyoutAmount or 0) > 0 and r.buyoutAmount or nil }
-					end
-				end
-				return
+			if ours then
+				out.key = a
+				l = { id = id, house = h, at = g.now(), commodity = false, rows = {}, bids = {},
+					total = g.ah.GetItemSearchResultsQuantity(a) or 0 }
 			end
-			out.key = a
-			l = { id = id, house = h, at = g.now(), commodity = false, rows = {}, bids = {},
-				total = g.ah.GetItemSearchResultsQuantity(a) or 0 }
 			for i = 1, n do
 				local r = g.ah.GetItemSearchResultInfo(a, i)
 				if r and r.auctionID then
-					listed[r.auctionID] = { id = id, as = listAs, buyout = (r.buyoutAmount or 0) > 0 and r.buyoutAmount or nil }
+					listed[r.auctionID] = { id = id, as = listAs, buyout = (r.buyoutAmount or 0) > 0 and r.buyoutAmount or nil,
+						minBid = r.minBid, mine = r.containsOwnerItem, bidder = r.bidder }
 				end
 				-- an auction with no buyout: a bid is the only way to it (Blizzard's bid frame)
-				if r and (r.buyoutAmount or 0) == 0 and r.minBid and (r.quantity or 0) > 0 then
+				if ours and r and (r.buyoutAmount or 0) == 0 and r.minBid and (r.quantity or 0) > 0 then
 					l.bids[#l.bids + 1] = { auctionID = r.auctionID, link = r.itemLink, left = r.timeLeft, units = r.quantity,
 						bid = r.bidAmount, minBid = r.minBid, bidder = r.bidder, mine = r.containsOwnerItem or false,
 						owner = r.owners and r.owners[1] }
-				elseif r and (r.buyoutAmount or 0) > 0 and (r.quantity or 0) > 0 then
+				elseif ours and r and (r.buyoutAmount or 0) > 0 and (r.quantity or 0) > 0 then
 					-- one row is a group of like auctions: buyoutAmount is one auction's price and
 					-- quantity how many there are (measured 12-02: 3 at 2g19s18c read 21918 / 3)
 					l.rows[#l.rows + 1] = { each = r.buyoutAmount, units = r.quantity,
@@ -647,6 +641,7 @@ function R.New(g)
 						owner = r.owners and r.owners[1], owners = r.totalNumberOfOwners }
 				end
 			end
+			if not ours then return end
 			table.sort(l.rows, function(x, y) return x.each < y.each end)
 			table.sort(l.bids, function(x, y) return x.minBid < y.minBid end)
 			l.full = g.ah.HasFullItemSearchResults(a)

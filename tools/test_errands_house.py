@@ -155,6 +155,36 @@ do
 	assert(crossUp() == nil, "a hold authorized a different errand's macro")
 	e.done, e.press = done, nil
 end
+-- The errand reads the named auction and rechecks its bid or buyout on release.
+do
+	local E, e, trade = WC.Errands, WC.Errands.Get(2), WC.Trade
+	local done, oldBid = e.done, trade.Bid
+	e.done = { bid = { auction = 77, item = 4234, amount = 150 } }
+	local cost, buys, why, sent = 150
+	trade.BidQuote = function(a, n, id)
+		assert(a == 77 and n == 150 and id == 4234)
+		return cost, buys, why
+	end
+	trade.Bid = function(a, n, id)
+		assert(WC.Pressing() and PRESSING == e.id and a == 77 and n == 150 and id == 4234)
+		sent = true
+	end
+	tool:Draw()
+	crossDown() BASE = BASE + 1
+	cost, buys = 120, true
+	crossUp()
+	assert(not sent, "a bid turned into a buyout during the hold")
+	tool:Draw()
+	assert(tool.PressOf(tool:Chosen()).words == "Buy for " .. WC.Style.Money(120))
+	why = "Not listed"
+	hold(1)
+	assert(not sent, "the listing disappeared")
+	why = nil
+	tool:Draw()
+	hold(1)
+	assert(sent, "the held buyout did not reach its errand")
+	trade.Bid, trade.BidQuote, e.done = oldBid, nil, done
+end
 LOOK = nil
 -- a post: its listings read as it is selected, then one held press, as its errand's
 local itemCount = C_Item.GetItemCount

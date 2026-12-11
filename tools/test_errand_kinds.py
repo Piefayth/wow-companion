@@ -97,6 +97,7 @@ C_CurrencyInfo = { GetCurrencyInfo = function(id) if id < 5000 then return { qua
 # each kind: a wrong shape (refused with words naming the kind) and a right one not yet true
 CASES = {
     "have": ("{ item = 'x' }", "{ item = 25, count = 2 }"),
+    "bid": ("{ auction = 60, item = 25, amount = 1.5 }", "{ auction = 60, item = 25, amount = 99 }"),
     "bought": ("{ item = 25 }", "{ items = { 25, 26 }, limit = 90 }"),
     "posted": ("{ item = 25, count = 3 }", "{ item = 25, count = 3, each = 97, length = 2 }"),
     "visit": ("{ npc = 3, kind = 'mailbox' }", "{ npc = 3, kind = 'merchant' }"),
@@ -211,6 +212,21 @@ def main():
 MEAT = WC.Errands.Add{ text = 'Buy 200 Big Bear Meat', done = { bought = { item = 3730, count = 200, limit = 149 } } }
 OTHER = WC.Errands.Add{ text = 'Buy 200 more', done = { bought = { item = 3730, count = 200 } } }
 """)
+    lua.execute("""
+        local E = WC.Errands
+        local id = assert(E.Add{ text = 'Bid', done = { bid = { auction = 700, item = 25, amount = 100 } } })
+        local receipt = HEARS.AH_LISTING_TAKEN
+        for _, r in ipairs({ { auction=701, id=25, total=100 }, { auction=700, id=26, total=100 },
+            { auction=700, id=25, total=101, ev='bought' }, { auction=700, id=25, total=75, ev='bid' } }) do
+            receipt(r)
+            assert(not E.Get(id).doneAt)
+        end
+        receipt({ auction=700, id=25, total=100, ev='bid' })
+        assert(E.Get(id).doneAt)
+        id = assert(E.Add{ text='Buyout', done={ bid={ auction=701, item=25, amount=100 } } })
+        receipt({ auction=701, id=25, total=75, ev='bought' })
+        assert(E.Get(id).doneAt)
+    """)
     # a buy's, a post's and a cancel's press is its own, made from its terms: one given is refused
     for kind, done in (("bought", "{ item = 3730, count = 5 }"), ("posted", "{ item = 25, count = 3, each = 97, length = 2 }"),
                        ("cancelled", "{ item = 25, auctions = { 990 } }")):
