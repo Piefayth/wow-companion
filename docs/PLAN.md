@@ -86,6 +86,15 @@ on one file is how replies got lost.
 
 ## Later
 
+- **Creatures in dungeons** (the player, 2026-12-11: "important"): today the Compendium shows no creature maps in instances (it discards Harvest's instance positions; Blackrock Spire has no UiMap in the client). What exists: the combat log gives exact creature world positions inside instances (synced and proven, S:\wc-think\combatlog-synceport.md) but no height; DungeonNav (All Rights Reserved: called as an integration, never copied) exposes `DungeonNavLocator.Get()` (x, y, height, heading by triangulation) and `DungeonNavData[instanceID]` (floor height cuts, areas, floor art); Harvest's Height.lua solves the player's height the same way. First step: the player goes into a multi-floor dungeon and we read live what the game, DungeonNav and the log give there (the read is ready: S:\wc-think\dungeon-probe\probe.lua). Then: which floor a log position is on, and what to draw on.
+
+- **Shared spawns** (the player, 2026-12-11): which creatures share spawn points. In Classic a
+  spawn point is often one of n creature types; players rarely know it. Find them from Harvest's
+  lives alone: lives of different creature ids placed at the same spot, never at once, one
+  replacing another after a kill. Show on a creature's page the others its spots also spawn, and
+  how often each. Measure first with the places-truth scorer (tools/sim_places.py), with a pool
+  spawn added, before showing anything.
+
 - **The walking maps' body measured in play** (the player, 2026-12-09): `tools/nav/surfaces.py`'s
   DROP (14.57 yd), STEP (1.6), HEIGHT (1.9) and SWIM (1.3) are starting values with no source of
   ours; each is replaced by a measurement: the smallest fall that did damage (Harvest), the steps
