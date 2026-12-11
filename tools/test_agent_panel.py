@@ -1192,6 +1192,74 @@ do
 	assert(#t == 3 and t[2].cells[1] == "4" and t[2].cells[2] == "—" and t[3].cells[1] == "2"
 		and t[3].cells[2][1] == "None known" and t[3].cells[2][2] == WC.Style.CAPTION and t[2].wrap, "a row each thing, its own values in their tone, its name wrapping")
 end
+
+-- 9. Fix 2: price and scan age shown once per panel (owned by market section; live & facts skip repeats)
+do
+	local mk = WC.Use("market")
+	local origLines = mk.lines
+	mk.lines = function(id, house)
+		local m = mk.item(id, house)
+		return {
+			{ kind = "head", text = (m.house .. " MARKET"):upper(), value = WC.Style.Ago(m.taken) },
+			{ text = "Floor", value = WC.Style.Money(m.floor) },
+			{ text = "Listed", value = WC.Style.Count(m.listed) },
+		}
+	end
+	local floorMoney = WC.Style.Money(1464)
+	local scanAgo = WC.Style.Ago(NOW - 900)
+	local function countValue(lines, needle)
+		local n = 0
+		for _, l in ipairs(lines) do
+			if l.value and tostring(l.value):find(needle, 1, true) then n = n + 1 end
+		end
+		return n
+	end
+	-- live + facts BEFORE chart (like round-R3-earth) AND chart BEFORE live (like round-R3-runecloth)
+	for _, order in ipairs({ "live_first", "chart_first" }) do
+		local liveSec = { kind = "live", label = "Now", values = {
+			{ kind = "bag_count", id = 8170, label = "Bags" },
+			{ kind = "price", id = 8170, house = "Horde", label = "AH floor" },
+			{ kind = "scan_age", house = "Horde", label = "Scan age" },
+		} }
+		local factsSec = { kind = "facts", label = "Horde AH", rows = {
+			{ kind = "money", label = "Floor (5 units)", copper = 1464 },
+			{ kind = "money", label = "Main wall (474)", copper = 1653 },
+			{ kind = "date", label = "Last scan", at = NOW - 900 },
+			{ kind = "date", label = "Bank last read", at = NOW - 86400 },
+		} }
+		local chartSec = { kind = "chart", item = 8170, house = "Horde", span = "7d" }
+		local secs = order == "live_first" and { liveSec, factsSec, chartSec } or { chartSec, liveSec, factsSec }
+		local built = WC.PanelBuild.Build({ sections = secs })
+		assert(countValue(built.lines, floorMoney) == 1, order .. ": floor price must appear once, got " .. countValue(built.lines, floorMoney))
+		assert(countValue(built.lines, scanAgo) == 1, order .. ": scan age must appear once, got " .. countValue(built.lines, scanAgo))
+		local labels = {}
+		for _, l in ipairs(built.lines) do if l.text then labels[l.text] = l.value or true end end
+		assert(labels["Bags"] == "11", "live keeps non-market readings")
+		assert(labels["Main wall (474)"] == WC.Style.Money(1653), "facts keeps non-floor prices")
+		assert(labels["Bank last read"] ~= nil, "facts keeps unrelated dates")
+		assert(not labels["AH floor"] and not labels["Scan age"] and not labels["Floor (5 units)"] and not labels["Last scan"],
+			"duplicate price and scan age removed from live and facts")
+	end
+	-- live section with ONLY market-owned items emits no orphan heading
+	local onlyMarket = WC.PanelBuild.Build({ sections = {
+		{ kind = "live", label = "Market Now", values = {
+			{ kind = "price", id = 8170, house = "Horde" },
+			{ kind = "scan_age", house = "Horde" },
+		} },
+		{ kind = "chart", item = 8170, house = "Horde" },
+	} })
+	for _, l in ipairs(onlyMarket.lines) do
+		assert(l.text ~= "MARKET NOW", "empty live section must not leave an orphan heading")
+	end
+	-- live section with a DIFFERENT item keeps that item's price, still skips repeated house scan age
+	local otherItem = WC.PanelBuild.Build({ sections = {
+		{ kind = "chart", item = 8170, house = "Horde" },
+		{ kind = "live", label = "Also", values = { { kind = "price", id = 14047, house = "Horde" } } },
+	} })
+	assert(countValue(otherItem.lines, WC.Style.Money(950)) == 1, "live keeps price for item not in market section")
+	assert(countValue(otherItem.lines, scanAgo) == 1, "same house scan age still shown once")
+	mk.lines = origLines
+end
 return "ok"
 """
 
