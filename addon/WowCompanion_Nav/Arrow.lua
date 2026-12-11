@@ -17,12 +17,14 @@
 -- place in the world is refused (nil) and lets the last aim go, so the arrow never points at an aim
 -- no longer anyone's.
 -- A plan proposes an itinerary (Plan.lua); its first walk is followed on the walking mesh every frame: where the
--- player stands (Travel's T.Locate: the polygon kept from frame to frame and moved across its portals as they cross
--- them; a height asked of Harvest when floors lie over each other there; the ground there, and along the way's first
--- walk, read by a load of the arrow's own whenever T.Locate finds it unread or a new way is shown, and kept) and the way on from there (T.Steer: the funnel along the walk's
--- corridor, and past its first corner the furthest of the path's points in sight; off the corridor, the furthest in
--- sight): the needle turns to that point, the yards are along it and on along the path. With none of the way in sight
--- (or the ground unread) the itinerary is planned again; falling (a drop leaves the mesh under them) plans nothing. A
+-- player stands (Travel's T.Locate: the polygon kept from frame to frame and moved along the surface as they cross its
+-- portals; a height asked of Harvest when floors lie over each other there; the ground there, and along the way's first
+-- walk, read by a load of the arrow's own whenever T.Locate finds it unread or a new way is shown, and kept) and the way on
+-- from there (T.Steer: the walk's corridor followed as Detour's dtPathCorridor is, its start moved along with the player
+-- and kept straight by its local searches, so a cut corner or a drift off the plan's own polygons plans nothing): the
+-- needle turns to its first corner from the player, the yards are along its corners and on along the path. When the
+-- corridor cannot be followed to the player (another floor, a fall off the way, carried, or the ground unread) the
+-- itinerary is planned again; falling (a drop leaves the mesh under them) plans nothing. A
 -- way stays shown until a new one replaces it, its words and its needle one: the way's yards and the needle at the last
 -- point it steered to ("Finding direction..." and the planning circle are never shown over a way); a why no plan answers
 -- ("Need your floor", no footing) rests the needle under it. A plan's way replaces it once the player can follow it from where they stand
@@ -38,7 +40,8 @@
 -- the ground's reads and loads, comparisons, the map's line) opt into WC.Background's combat, the same slice; Harvest's
 -- height alone waits for the fight's end (Height.lua's), and the speeds and cooldowns the game hides there are the last it
 -- showed.
--- The map draws the way shown and nothing else: its walk's line, or none for a way with no walk first (the hearth).
+-- The map draws the way shown and nothing else: its walk's line from the player through the needle's corners and on along
+-- the walk (paint), or none for a way with no walk first (the hearth); while the needle is held, from its last point on.
 -- The Crown (the player's pick, 2026-12-05): inside a creature's area, a ring of twelve bars round the
 -- needle, each way's as the Compendium gives it (Places.lua's T.Crown through WC.Aim.Crown; the
 -- addon draws, never computes it): a bar as long (five steps) and as warm (WARMTH: cold slate blue,
@@ -479,8 +482,26 @@ local function laterLegs(way, pace)
 	return lines, marks
 end
 
-local function clearMap()
-	if WC.Has("pins","route") then WC.Use("pins").route(nil) end
+-- What the maps draw, handed to the pins capability in one place: the lines last drawn (drawn), so a way that would draw
+-- the same lines draws nothing new
+local drawn
+local function route(lines, marks)
+	drawn = lines
+	if WC.Has("pins","route") then WC.Use("pins").route(lines, marks) end
+end
+local function clearMap() route(nil) end
+-- whether lines draw what drawn draws: the same lines, each of the same kind, from the player or not alike, and through
+-- the same points
+local function same(lines)
+	if not (drawn and #drawn == #lines) then return false end
+	for i, l in ipairs(lines) do
+		local d = drawn[i]
+		if d.kind ~= l.kind or d.c ~= l.c or d.later ~= l.later or d.from ~= l.from or #d.pts ~= #l.pts then return false end
+		for j, p in ipairs(l.pts) do
+			if d.pts[j].x ~= p.x or d.pts[j].y ~= p.y then return false end
+		end
+	end
+	return true
 end
 
 -- Each interval belongs to exactly one stage; a queued slice is not CPU work.
@@ -587,7 +608,7 @@ local function distance(x, y, p) return math.sqrt((x - p.x) ^ 2 + (y - p.y) ^ 2)
 -- The initial uninterrupted walk and its suffix lengths. Later walks keep their two terrain lengths
 -- too: all can be priced at either speed without a second path search.
 local function wayOf(legs, cont, now, pace)
-	local way = { legs = legs, c = cont, path = {}, rest = {}, water = {}, k = 1, walks = 0, ci = 1 }
+	local way = { legs = legs, c = cont, path = {}, rest = {}, water = {}, k = 1, walks = 0 }
 	for i, l in ipairs(legs) do
 		pace()
 		if l.kind == "ride" and not l.at then way.untimed = true end
@@ -715,12 +736,12 @@ local function resolveFloor(a,c)
 	end
 end
 
--- The way shown, and so what the map draws: a way with a walk draws its own line (paint, from the needle, replacing
--- the last), any other (a hearth, none) leaves the map empty. (A replan that answered with the hearth left the way it
--- replaced drawn, 2026-12-10.)
+-- The way shown, and so what the map draws: a way with a walk replaces the last way's line with its own in the first
+-- frame its needle steers (paint: no frame without a line between them), any other (a hearth, none) leaves the map
+-- empty. (A replan that answered with the hearth left the way it replaced drawn, 2026-12-10.)
 local function show(a, way)
-	a.way, a.paint = way, nil
 	if not (way and way.walks > 0) then clearMap() end
+	a.way, a.paint = way, nil
 end
 
 local function reset(a)
@@ -892,94 +913,66 @@ local function plan(a, height, reason)
 	go(nil)
 end
 
--- The needle's point on a way, from world point x, y on place at (locate's): the first corner of the funnel along the
--- walk's corridor from there (Travel's T.Steer), the yards along it to the walk's end, the yards of those swum, the
--- path index the corner leads on from (the corner's own when it is one of the path's, else its stretch's end's less
--- one) and the corridor's cell; nil off the corridor
+-- The needle's point on a way, from world point x, y on place at (locate's): the first corner of the walk's corridor
+-- from there (Travel's T.Steer: Detour's corridor, moved along with the player), the yards along it to the walk's end,
+-- the yards of those swum and the path index the corners lead on from; the corners themselves in w.corners (the
+-- line's head); nil when the corridor cannot be followed to the player
 -- (asked again from the same place, the answer kept: a frame with nothing changed makes nothing)
 target = function(w, x, y, at)
 	if not (w.walk and at) then return end
 	local t = w.target
-	if t and t.x == x and t.y == y and t.at == at and t.ci == w.ci and t.walk == w.walk then return t[1], t[2], t[3], t[4], t[5], t[6] end
-	local cx, cy, yards, swum, k, ci = WC.Travel.Steer(w.walk, at, x, y, w.ci)
+	if t and t.x == x and t.y == y and t.at == at and t.walk == w.walk then return t[1], t[2], t[3], t[4], t[5] end
+	local cx, cy, yards, swum, k, mk, corners = WC.Travel.Steer(w.walk, at, x, y)
 	if not cx then return end
-	local mk = k - 1
-	for i = k, 1, -1 do
-		local q = w.path[i]
-		if q.x == cx and q.y == cy then mk = i break end
-		if q.drop and i < k then break end -- (a landing ends its own stretch; one before it began it)
-	end
+	local cs = w.corners or {}
+	w.corners = cs
+	local n = corners and #corners or 0
+	for i = 1, n do cs[i] = corners[i] end
+	for i = #cs, n + 1, -1 do cs[i] = nil end
 	t = t or {}
 	w.target = t
-	t.x, t.y, t.at, t.ci, t.walk = x, y, at, w.ci, w.walk
-	t[1], t[2], t[3], t[4], t[5], t[6] = cx, cy, yards + w.rest[k], (swum and yards or 0) + w.water[k], mk, ci
-	return cx, cy, t[3], t[4], mk, ci
+	t.x, t.y, t.at, t.walk = x, y, at, w.walk
+	t[1], t[2], t[3], t[4], t[5] = cx, cy, yards + w.rest[k], (swum and yards or 0) + w.water[k], mk
+	return cx, cy, t[3], t[4], mk
 end
 
--- The painter coalesces changes to the current walk. A yielded suffix belongs to
--- its way and leg, not to whoever happens to be shown when the painter gets a turn.
--- How far along the walk is left from a head (hx,hy) joining leg k: the line's progress, to compare two heads.
-local function headLeft(way, k, hx, hy)
-	local q = way.path and way.path[(k or way.k or 1) + 1]
-	if not (q and hx and hy and way.rest) then return nil end
-	return math.sqrt((hx - q.x) ^ 2 + (hy - q.y) ^ 2) + (way.rest[(k or way.k or 1) + 1] or 0)
-end
-local paintedWay, paintedLeft, backAt -- the head last painted, and since when one behind it has been offered
-local detachLine, detachAt -- the line whose head the needle has left, and since when
-local function detach(line, off)
-	if not off then detachLine, detachAt = nil, nil; line.from = true; return end
-	if detachLine ~= line then detachLine, detachAt = line, navClock end
-	if navClock - detachAt >= 0.35 then line.from = false end
-end
+-- The way's line on the maps (the pins capability's route), from the player (from) through the corridor's corners
+-- (target's w.corners; none: the needle's point) and on along the walk from path[k + 1], then the legs after the walk
+-- once a job of its own has made them (laterLegs: a flight's tracks take slices). Made again in the frame the corners
+-- or k change, so nothing the corridor has left behind is drawn.
 local function paint(a, way, k, hx, hy)
-	k,hx,hy=k or way.k,hx or way.hx,hy or way.hy
-	-- The line's head steps back along the walk only when that lasts (two heads painted as they came made the first
-	-- segment jump 160-430 yd every other frame: live clips 331, 333, 334, 2026-12-08). Upvalues only: a held frame
-	-- makes nothing.
-	local hl = headLeft(way, k, hx, hy)
-	if hl and paintedWay == way and paintedLeft and way.drawn and hl > paintedLeft + 1 then
-		backAt = backAt or navClock
-		if navClock - backAt < 0.35 then return end
-	end
-	paintedWay, paintedLeft, backAt = way, hl, nil
-	way.mapK,way.mapX,way.mapY=k,hx,hy
-	if not WC.Has("pins","route") then return end
-	if way.drawn == k then
-		way.from.x, way.from.y = hx,hy
-	elseif way.later and hx and hy then
-		local from = { x = hx, y = hy }
-		local pts = { from }
-		for i = k + 1, #way.path do pts[#pts + 1] = way.path[i] end
-		local lines = { { c = way.c, kind = "walk", from = true, pts = pts } }
-		for _, l in ipairs(way.later) do lines[#lines + 1] = l end
-		way.drawn = k
-		way.from, way.line = from, lines[1]
-		WC.Use("pins").route(lines, way.marks)
-	else
-		if way.from then way.from.x, way.from.y = hx, hy end
-		if not a.paint then
-		background(a, "paint", function(_, pace)
-			if not way.later then way.later, way.marks = laterLegs(way, pace) end
-			repeat
-				local k, from = way.mapK, {}
-				local pts = {from}
-				for i=k+1,#way.path do pace(); pts[#pts+1] = way.path[i] end
-				local lines = {{c=way.c,kind="walk",from=true,pts=pts}}
-				for _,l in ipairs(way.later) do pace(); lines[#lines+1] = l end
-				if k == way.mapK then
-					local x,y,_,c = UnitPosition("player")
-					if not known(x,y,c) or c ~= way.c or not target(way,x,y,locate(a,c,x,y)) then
-						way.mapK = nil
-						return
-					end
-					from.x, from.y = way.mapX,way.mapY
-					way.from, way.drawn, way.line = from, k, lines[1]
-					WC.Use("pins").route(lines, way.marks)
-					return
-				end
-			until false
-		end)
+	way.mapK, way.mapX, way.mapY = k, hx, hy
+	if not WC.Has("pins", "route") then return end
+	local cs, head, line = way.corners, way.head, way.line
+	if line and way.drawn == k and head then
+		local n = cs and #cs or 0
+		local same = #head == math.max(1, n)
+		for i = 1, same and #head or 0 do
+			local c = n > 0 and cs[i]
+			if head[i].x ~= (c and c[1] or hx) or head[i].y ~= (c and c[2] or hy) then same = false break end
 		end
+		if same then line.from = true return end
+	end
+	local pts, head2 = {}, {}
+	if cs and #cs > 0 then
+		for i = 1, #cs do pts[i] = { x = cs[i][1], y = cs[i][2] } end
+	else
+		pts[1] = { x = hx, y = hy }
+	end
+	for i = 1, #pts do head2[i] = pts[i] end
+	for i = k + 1, #way.path do pts[#pts + 1] = way.path[i] end
+	line = { c = way.c, kind = "walk", from = true, pts = pts }
+	local lines = { line }
+	for _, l in ipairs(way.later or lines) do if l ~= line then lines[#lines + 1] = l end end
+	way.drawn, way.head = k, head2
+	-- (another way through the same points, a challenge's that won: the line drawn kept, nothing drawn anew)
+	if same(lines) then way.line = drawn[1] else way.line = line route(lines, way.marks) end
+	if not way.later and not a.paint then
+		background(a, "paint", function(_, pace)
+			way.later, way.marks = laterLegs(way, pace)
+			way.drawn = nil
+			if a.way == way then paint(a, way, way.mapK, way.mapX, way.mapY) end
+		end)
 	end
 end
 
@@ -1021,7 +1014,7 @@ local function finishBearing(a,n,w)
 	if near or steppedOff then
 		reset(a)
 		a.bearing = pin
-		if WC.Has("pins","route") then WC.Use("pins").route({{c=pin.c,kind="bearing",from=true,pts={pin}}}) end
+		route({{c=pin.c,kind="bearing",from=true,pts={pin}}})
 	end
 end
 
@@ -1048,6 +1041,12 @@ local function compare(a,way,candidate)
 			else wins = cost(candidate,rest,wet,run,swim,now,pace) + 0.2 < cost(way,left,water,run,swim,now,pace) end
 		end
 		if a.pending ~= candidate or a.way ~= way then return end
+		-- (the legs after its walk made first, so its first paint draws the whole way: drawn without them, the flight's
+		-- line would go for the frames their job took)
+		if wins and candidate.walks > 0 and not candidate.later then
+			candidate.later, candidate.marks = laterLegs(candidate, pace)
+			if a.pending ~= candidate or a.way ~= way then return end
+		end
 		a.pending = nil
 		if wins then show(a, candidate) end
 	end)
@@ -1207,10 +1206,10 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 	if canRoute then finishBearing(aim,north,west) end
 	if canRoute and not aim.bearing then
 		local a,way = aim,aim.way
-		-- on the mesh and off the corridor of the way's first walk (not falling: a drop leaves the mesh under the player):
-		-- planned again. A way that begins with a jump is followed from anywhere, so moving never leaves it; it is
-		-- compared again (planned from here) once the player has moved, and waited where its rival holds a timed ride,
-		-- as far as could let its rival gain the seconds it was behind
+		-- on the mesh where the corridor of the way's first walk cannot be followed to (not falling: a drop leaves the mesh
+		-- under the player): planned again. A way that begins with a jump is followed from anywhere, so moving never leaves
+		-- it; it is compared again (planned from here) once the player has moved, and waited where its rival holds a timed
+		-- ride, as far as could let its rival gain the seconds it was behind
 		if way and way.walks > 0 and a.at and not a.replan and not IsFalling() and not target(way,north,west,a.at) then
 			a.search,a.continue,a.compare,a.challenge,a.pending=nil,nil,nil,nil,nil
 			a.replan=way
@@ -1253,7 +1252,7 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 	if waiting and none then none = not aim.at and aim.why ~= "unread" and footWords(aim.why) or nil end
 	local facing = GetPlayerFacing()
 	local to = aim.way
-	local hx,hy,left,mapK,fallback,kind
+	local hx,hy,left,mapK,held,kind
 	local c, n, w = aim.cont, aim.north, aim.west
 	if to then
 		if to.walks == 0 then
@@ -1264,22 +1263,26 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 			return
 		end
 		c = to.c
-		local wet, ci
+		local wet
 		n, w = nil, nil
-		if here and cont == c then hx,hy,left,wet,mapK,ci = target(to,north,west,aim.at) end
-		fallback = false
+		if here and cont == c then hx,hy,left,wet,mapK = target(to,north,west,aim.at) end
+		held = false
 		if hx then
 			n,w,kind = hx,hy,"corridor"
-			to.ci,to.k,to.hx,to.hy,to.left,to.wet = ci,mapK,hx,hy,left,wet
+			to.k,to.hx,to.hy,to.left,to.wet = mapK,hx,hy,left,wet
+			-- the player off the corridor (onto a polygon it does not hold: T.Steer's count): the way is challenged by one
+			-- planned from here, shown meanwhile, replaced only if the new one is the cheaper (compare)
+			local C = to.walk.corridor
+			if C and C.left and C.left ~= to.leftSeen then to.leftSeen, aim.challenge = C.left, true end
 		else
 			local why = footWords(aim.why)
 			if here and aim.steering then missing(aim.steering,to,north,west,cont,why,aim.steering.frames) end
-			-- none of the way in sight from here (a polygon it neither crosses nor sees, the ground unread): planned again,
-			-- and shown until a new one replaces it, its words and its needle one: the last point it steered to (none yet:
+			-- the corridor not followed to here (another floor, a fall off the way, the ground unread): planned again, and
+			-- shown until a new one replaces it, its words and its needle one: the last point it steered to (none yet:
 			-- its start) and the yards from there (the needle at rest was the planning circle under the way's words, the
 			-- player, 2026-12-10); a why no plan answers (no floor, no footing) at rest under that why
 			if why == "Finding direction..." and here and cont == c then
-				fallback, kind = true, "held"
+				held, kind = true, "held"
 				local p1 = to.path[1]
 				n, w, left, mapK = to.hx or p1.x, to.hy or p1.y, to.left or to.rest[1], to.k
 				hx, hy = n, w
@@ -1309,8 +1312,9 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 	local dn, dw = n - north, w - west
 	local yards
 	if to then
-		if to.line then detach(to.line, fallback) end
-		if not fallback and (to.mapK~=mapK or to.mapX~=hx or to.mapY~=hy or (to.drawn~=mapK and not aim.paint)) then paint(aim,to,mapK,hx,hy) end
+		if held then
+			if to.line then to.line.from = false end
+		else paint(aim,to,mapK,hx,hy) end
 		yards = left
 	else
 		yards = math.sqrt(dn * dn + dw * dw)

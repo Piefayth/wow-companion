@@ -85,8 +85,10 @@
 --     an ADT inflated, a slice of its decoding (DECODE items), 64 of the map's component drops, 64 relaxations of a
 --     region's exits valued, a slice of the straightening.
 --   T.Locate(c, x, y, z, was)  the polygon a body at world point x, y stands on, among ADTs read already (never a
---                          load: a frame's read): was (a place T.Locate gave) kept while it holds the point, or
---                          left for a polygon across one of its portals that does; else of those holding it, with z
+--                          load: a frame's read): was (a place T.Locate gave) kept while it holds the point (its x, y
+--                          then the point's), or left for the first polygon holding it that a move along the surface
+--                          from was's x, y reaches across the portals the move crosses (Detour's moveAlongSurface, the
+--                          walk's corridor's own move: T.Steer); else of those holding it, with z
 --                          the one whose height range (its vertices', widened by a climb) is nearest z, without z
 --                          the only one. Left by an edge no portal crosses, a body with no z given is at was's
 --                          height where it left it (only a fall takes it to another floor, and then that height
@@ -101,9 +103,9 @@
 --   T.Hold(walk, hold)     one unit toward reading every ADT the walk's corridor crosses, kept in hold the same way: true
 --                          once all are read (what T.Locate, T.Sight and T.Steer read along the way, never let go while
 --                          the way is followed), false to ask again
---   T.Steer(walk, at, x, y, from)  the arrow's aim along a walk from world point x, y on place at (T.Locate's): its
---                          header, at the function
---   T.Sight(c, at, x, y, tx, ty)  whether the straight line from x, y on place at to tx, ty lies on the mesh at one
+--   T.Steer(walk, at, x, y)  the arrow's aim along a walk from world point x, y on place at (T.Locate's), the walk's
+--                          corridor followed as Detour's dtPathCorridor is: its header, at the function
+--   T.Sight(c, at, x, y, tx, ty, res)  whether the straight line from x, y on place at to tx, ty lies on the mesh at one
 --                          speed (Detour's raycast): its header, at the function
 --   T.Mesh                 the reader's own (an ADT read, a polygon's neighbours and drops), for tools/test_walkmaps.py and test_arrow.py
 --   T.CELL, T.CELLS        the Compendium's cell (4.17 yd) and an ADT's cells a side (128)
@@ -981,6 +983,84 @@ local function standing(get, x, y, z, out, a, p)
 	return 1
 end
 
+-- Moving along the surface (Detour's dtNavMeshQuery::moveAlongSurface): T.Locate's move from the place it kept, and the
+-- walk's corridor's (T.Steer)
+local NODES, STACK = 64, 48 -- moveAlongSurface's: the tiny node pool's size and MAX_STACK
+-- polygon key (ADT * 65536 + polygon) of map c, read already: its ADT and number
+local function polyAt(c, key)
+	local d = T.Maps[c]
+	local A = d and adt(c, d, floor(key / 65536), nil)
+	if type(A) == "table" then return A, key % 65536 end
+end
+-- the polygons across polygon p of A's edges (Detour's links; map c's ADTs read already), into NB: key and the portal's
+-- ends (ax, ay, bx, by), five a polygon -> how many
+local NB = {}
+local function around(c, A, p)
+	local d = T.Maps[c]
+	neighbours(A, p)
+	local e, n, pv, m = (p - 1) * NVP, A.pn[p], A.pv, 0
+	for j = 1, n do
+		local q = A.nb[e + j]
+		if q then
+			local a, b = pv[e + j], pv[e + j % n + 1]
+			NB[m + 1], NB[m + 2], NB[m + 3], NB[m + 4], NB[m + 5] = A.key * 65536 + q, wx(A, a), wy(A, a), wx(A, b), wy(A, b)
+			m = m + 5
+		end
+		local list = A.seam[e + j]
+		for i = 1, list and #list or 0 do
+			local s = list[i]
+			if type(adt(c, d, s.oa, nil)) == "table" then
+				local ax, ay, _, bx, by = seamEnds(A, s.dir, s)
+				NB[m + 1], NB[m + 2], NB[m + 3], NB[m + 4], NB[m + 5] = s.oa * 65536 + s.op, ax, ay, bx, by
+				m = m + 5
+			end
+		end
+	end
+	return m / 5
+end
+local function segDist2(px, py, ax, ay, bx, by)
+	local ex, ey = bx - ax, by - ay
+	local L = ex * ex + ey * ey
+	local t = L > 0 and max(0, min(1, ((px - ax) * ex + (py - ay) * ey) / L)) or 0
+	local dx, dy = ax + ex * t - px, ay + ey * t - py
+	return dx * dx + dy * dy
+end
+-- from polygon from of map c at x0, y0 toward x, y: breadth first through the portals within the circle on the move
+-- (its middle, half its length), until polygon to, or without to the first polygon holding the point -> into VIS the
+-- polygons from from to it, how many; nil when none is reached
+local QK, QP, VIS = {}, {}, {}
+local function moveAlong(c, from, x0, y0, x, y, to)
+	local cx, cy = (x0 + x) / 2, (y0 + y) / 2
+	local r = sqrt((x - x0) ^ 2 + (y - y0) ^ 2) / 2 + 0.001
+	local r2 = r * r
+	QK[1], QP[1] = from, 0
+	local n, head, found = 1, 1, nil
+	while head <= n do
+		local i = head
+		head = head + 1
+		local key = QK[i]
+		local A, p = polyAt(c, key)
+		if key == to or not to and A and holds(A, p, (y - A.y0) / CS, (x - A.x0) / CS) then found = i break end
+		for k = 0, A and around(c, A, p) - 1 or -1 do
+			local nk = NB[5 * k + 1]
+			local seen = false
+			for s = 1, n do if QK[s] == nk then seen = true break end end
+			if not seen and n < NODES and n - head + 1 < STACK
+				and segDist2(cx, cy, NB[5 * k + 2], NB[5 * k + 3], NB[5 * k + 4], NB[5 * k + 5]) <= r2 then
+				n = n + 1
+				QK[n], QP[n] = nk, i
+			end
+		end
+	end
+	if not found then return nil end
+	local m, i = 0, found
+	while i > 0 do m, i = m + 1, QP[i] end
+	for k = #VIS, m + 1, -1 do VIS[k] = nil end
+	i = found
+	for k = m, 1, -1 do VIS[k], i = QK[i], QP[i] end
+	return m
+end
+
 function T.Locate(c, x, y, z, was)
 	local d = T.Maps[c]
 	if not d or not d.partOf then return nil, none[c] and "no map" or "unread" end
@@ -989,21 +1069,17 @@ function T.Locate(c, x, y, z, was)
 		local A = adt(c, d, was.a, nil)
 		if A then
 			local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
-			if holds(A, was.p, px, pz) then return was end
-			-- across one of its portals: an edge, or a seam into the ADT beyond
-			local e = (was.p - 1) * NVP
-			neighbours(A, was.p)
-			for j = 1, A.pn[was.p] do
-				local q = A.nb[e + j]
-				if q and holds(A, q, px, pz) then return { c = c, a = was.a, p = q, x = x, y = y } end
-				local list = A.seam[e + j]
-				if list then
-					for _, s in ipairs(list) do
-						local key, p = s.oa, s.op
-						local B = adt(c, d, key, nil)
-						if B and holds(B, p, (y - B.y0) / CS, (x - B.x0) / CS) then return { c = c, a = key, p = p, x = x, y = y } end
-					end
-				end
+			-- (kept, its point the one last located on it: the next move begins there)
+			if holds(A, was.p, px, pz) then was.x, was.y = x, y return was end
+			-- moved along the surface from where it was last located, across the portals the move crosses (an edge, or a seam into the
+			-- ADT beyond), to the first polygon holding the point: the walk's corridor moves the same way (T.Steer). (Any
+			-- neighbour holding the point, polygons over each other at a vertex three share put the player on one the move
+			-- never crossed into, and the corridor, moved as Detour's is, could not follow them there: planned again,
+			-- Silithus, tools/arrow_follow.py --busy, 2026-12-10)
+			local n = moveAlong(c, was.a * 65536 + was.p, was.x, was.y, x, y)
+			if n then
+				local key = VIS[n]
+				return { c = c, a = floor(key / 65536), p = key % 65536, x = x, y = y }
 			end
 			-- left by an edge no portal crosses, with no height given: at was's height where it left it (taken as the only
 			-- polygon holding the point, the ground under the Orgrimmar gate's deck stood the player there whenever they
@@ -1944,49 +2020,58 @@ local function centroid(A, p)
 	return sx / n, sy / n
 end
 
--- The simple stupid funnel: the corners ({ x, y, z }) from start to end through the portals items[i0..i1] (each
--- { "P", left, right, ... }, their ends { x, y, z }), into out; with limit, no more than that many; with marks, each
--- corner's portal's index in items at the corner's own. Nothing is made: the corners are the portals' own ends.
--- -> the index in items of the last corner's portal (i0 - 1: none)
+-- The simple stupid funnel: the corners ({ x, y, z }) from start to end through the portals pre[1..] (each { left,
+-- right }) and then items[i0..i1] (each { "P", left, right, ... }; their ends { x, y, z }), into out; with marks, each
+-- corner's portal's index in items at the corner's own; with stop (x to y to a path index), none past the first corner
+-- it holds that is not the start itself (MIN_TARGET2 its square distance). Nothing is made: the corners are the portals'
+-- own ends.
+-- -> the index in items of the last corner's portal (i0 - 1 - #pre: none), and stop's index when it stopped
+local MIN_TARGET2 = 0.01 ^ 2 -- (yards: Detour's findCorners prunes corners this near the start, MIN_TARGET_DIST)
 local function tri(ax, ay, bx, by, cx, cy) return (cx - ax) * (by - ay) - (bx - ax) * (cy - ay) end
-local function funnel(sx, sy, ex, ey, items, i0, i1, out, pace, limit, marks)
+local function funnel(sx, sy, ex, ey, items, i0, i1, out, pace, marks, pre, stop)
 	-- (the ends are this call's own: a funnel paced across a yield never shares them with another)
 	local FROM, TO = { sx, sy }, { ex, ey }
+	local first = i0 - (pre and #pre or 0)
 	local last = i1 + 1 -- the end, as a portal of its own
 	local apex, left, right = FROM, FROM, FROM
-	local ai, li, ri = i0 - 1, i0 - 1, i0 - 1
-	local i, steps = i0, 0
+	local ai, li, ri = first - 1, first - 1, first - 1
+	local i, steps = first, 0
 	while i <= last do
 		steps = steps + 1
 		if steps % 64 == 0 then pace() end
 		local l, r = TO, TO
-		if i <= i1 then l, r = items[i][2], items[i][3] end
-		local restart = false
+		if i < i0 then
+			local pp = pre[i - first + 1]
+			l, r = pp[1], pp[2]
+		elseif i <= i1 then
+			l, r = items[i][2], items[i][3]
+		end
+		local corner
 		if tri(apex[1], apex[2], right[1], right[2], r[1], r[2]) <= 0 then
 			if (apex[1] == right[1] and apex[2] == right[2]) or tri(apex[1], apex[2], left[1], left[2], r[1], r[2]) > 0 then
 				right, ri = r, i
 			else
-				out[#out + 1] = left
-				apex, ai = left, li
-				if marks then marks[#out] = li end
-				if limit and #out >= limit then return ai end
-				left, right, li, ri = apex, apex, ai, ai
-				i, restart = ai + 1, true
+				corner, ai = left, li
 			end
 		end
-		if not restart and tri(apex[1], apex[2], left[1], left[2], l[1], l[2]) >= 0 then
+		if not corner and tri(apex[1], apex[2], left[1], left[2], l[1], l[2]) >= 0 then
 			if (apex[1] == left[1] and apex[2] == left[2]) or tri(apex[1], apex[2], right[1], right[2], l[1], l[2]) < 0 then
 				left, li = l, i
 			else
-				out[#out + 1] = right
-				apex, ai = right, ri
-				if marks then marks[#out] = ri end
-				if limit and #out >= limit then return ai end
-				left, right, li, ri = apex, apex, ai, ai
-				i, restart = ai + 1, true
+				corner, ai = right, ri
 			end
 		end
-		if not restart then i = i + 1 end
+		if corner then
+			out[#out + 1] = corner
+			if marks then marks[#out] = ai end
+			local s = stop and stop[corner[1]]
+			s = s and s[corner[2]]
+			if s and (corner[1] - sx) ^ 2 + (corner[2] - sy) ^ 2 > MIN_TARGET2 then return ai, s end
+			apex, left, right, li, ri = corner, corner, corner, ai, ai
+			i = ai + 1
+		else
+			i = i + 1
+		end
 	end
 	return ai
 end
@@ -2010,17 +2095,17 @@ local function pulled(items, run, pace)
 		end
 	end
 	local f0 = fixed[1]
-	pts[1] = { x = f0[2], y = f0[3], z = f0[4], speed = run, item = f0[1], pos = f0[1] }
+	pts[1] = { x = f0[2], y = f0[3], z = f0[4], speed = run, item = f0[1] }
 	for k = 2, #fixed do
 		local a, b = fixed[k - 1], fixed[k]
 		-- what lies between two fixed points is portals
 		local sp = a[1] + 1 < b[1] and items[a[1] + 1][4] or b[6] or run
 		local corners, marks = {}, {}
-		funnel(a[2], a[3], b[2], b[3], items, a[1] + 1, b[1] - 1, corners, pace, nil, marks)
+		funnel(a[2], a[3], b[2], b[3], items, a[1] + 1, b[1] - 1, corners, pace, marks)
 		local last, lastPos = a, a[1]
 		for ci, c in ipairs(corners) do
 			if not ((c[1] == a[2] and c[2] == a[3]) or (c[1] == b[2] and c[2] == b[3])) then
-				pts[#pts + 1] = { x = c[1], y = c[2], z = c[3], speed = sp, item = a[1] + 0.5, pos = marks[ci] }
+				pts[#pts + 1] = { x = c[1], y = c[2], z = c[3], speed = sp, item = a[1] + 0.5 }
 				last, lastPos = { 0, c[1], c[2] }, marks[ci]
 			end
 			if ci % 8 == 0 then pace() end
@@ -2035,11 +2120,11 @@ local function pulled(items, run, pace)
 				local vx, vy = b[2] - last[2], b[3] - last[3]
 				local den = vx * uy - vy * ux
 				local f = den ~= 0 and max(0, min(1, ((l[1] - last[2]) * vy - (l[2] - last[3]) * vx) / den)) or 0.5
-				pts[#pts + 1] = { x = l[1] + ux * f, y = l[2] + uy * f, z = l[3] + (r[3] - l[3]) * f, speed = sp, item = a[1] + 0.5, pos = b[1] - 1 }
+				pts[#pts + 1] = { x = l[1] + ux * f, y = l[2] + uy * f, z = l[3] + (r[3] - l[3]) * f, speed = sp, item = a[1] + 0.5 }
 			end
-			pts[#pts + 1] = { x = b[2], y = b[3], z = b[4], speed = run, drop = true, item = b[1], pos = b[1] }
+			pts[#pts + 1] = { x = b[2], y = b[3], z = b[4], speed = run, drop = true, item = b[1] }
 		else
-			pts[#pts + 1] = { x = b[2], y = b[3], z = b[4], speed = sp, item = b[1], pos = b[1] }
+			pts[#pts + 1] = { x = b[2], y = b[3], z = b[4], speed = sp, item = b[1] }
 		end
 		if k % 8 == 0 then pace() end
 	end
@@ -2597,11 +2682,9 @@ local function stepWalk(W, to, walk, J)
 		end
 		if i % 8 == 0 then J.pace() end
 	end
-	-- (corner: by stretch, its end's item, each point of the path in it by x and y to its index; pos: each point's place
-	-- among the items, a fixed point's own item, a corner's portal's)
-	local cum, corner, pos = { 0 }, {}, {}
+	-- (corner: by stretch, its end's item, each point of the path in it by x and y to its index)
+	local cum, corner = { 0 }, {}
 	for k, pt in ipairs(pts) do
-		pos[k] = pt.pos
 		if pt.item == floor(pt.item) then at[pt.item] = k end
 		if k > 1 then
 			local dx, dy = pt.x - pts[k - 1].x, pt.y - pts[k - 1].y
@@ -2623,7 +2706,7 @@ local function stepWalk(W, to, walk, J)
 		stretch[pt.x][pt.y] = k
 		if k % 8 == 0 then J.pace() end
 	end
-	walk.corridor = { cells = cells, items = items, at = at, cum = cum, corner = corner, pos = pos, tails = {}, inst = inst,
+	walk.corridor = { cells = cells, items = items, at = at, cum = cum, corner = corner, inst = inst,
 		run = W.run, swim = W.swim, adts = adts }
 end
 
@@ -2679,20 +2762,24 @@ function T.Walk(from, to, speeds)
 end
 
 -- The arrow on a walk's corridor ---------------------------------------------------------------------------------
--- T.Sight(c, at, x, y, tx, ty) -> whether the straight line from world point x, y on place at (T.Locate's) to tx, ty
--- lies on the mesh: polygon after polygon, each the one across the edge the line leaves the last by (an edge two
+-- T.Sight(c, at, x, y, tx, ty, res) -> whether the straight line from world point x, y on place at (T.Locate's) to tx,
+-- ty lies on the mesh: polygon after polygon, each the one across the edge the line leaves the last by (an edge two
 -- share, or a seam's overlap holding the crossing), all ground or all water as at's is (one speed, so the line is the
--- fastest between its ends). Detour's dtNavMeshQuery::raycast. Only ADTs read already (a frame's read): one not read
+-- fastest between its ends); when not, the fraction of the line before what stops it. Detour's
+-- dtNavMeshQuery::raycast: with res (a list, empty), the polygons the line crosses into it (keys ADT * 65536 +
+-- polygon, at's first), at most RES of them, as raycast's path. Only ADTs read already (a frame's read): one not read
 -- is no sight. Nothing is made.
 local seen = {} -- the polygons of a run of crossings that made no way along the line (through a vertex several share)
 -- (a point counts as on an edge's line within 1e-6 cells of it (ON2 its square): the rounding of world points carried through cells, far
 -- under the mesh's own cell, so that a line along a wall, from a corner of it to the next, stays on the mesh)
 local ON2 = 1e-12
-function T.Sight(c, at, x, y, tx, ty)
+local RES = 32 -- polygons a ray's path holds (Detour's optimizePathVisibility and optimizePathTopology: MAX_RES)
+function T.Sight(c, at, x, y, tx, ty, res)
 	local d = T.Maps[c]
 	local A = d and adt(c, d, at.a, nil)
-	if type(A) ~= "table" then return false end
+	if type(A) ~= "table" then return false, 0 end
 	local p, t, run = at.p, 0, 0
+	if res then res[1] = at.a * 65536 + p end
 	local water = A.pw[p]
 	while true do
 		local sx, sz = (y - A.y0) / CS, (x - A.x0) / CS
@@ -2711,7 +2798,7 @@ function T.Sight(c, at, x, y, tx, ty)
 				if f < out then out, jo = f, j end
 			end
 		end
-		if not jo then return true end
+		if not jo then return true, 1 end
 		local dx, dz = fx - sx, fz - sz
 		neighbours(A, p)
 		local B, q = A, A.nb[e + jo]
@@ -2727,13 +2814,14 @@ function T.Sight(c, at, x, y, tx, ty)
 				end
 			end
 		end
-		if not q or B.pw[q] ~= water then return false end
+		if not q or B.pw[q] ~= water then return false, out end
+		if res and #res < RES then res[#res + 1] = B.key * 65536 + q end
 		if out > t then
 			t, run = out, 0
 		else
 			-- no way made along the line (it crosses at a vertex): a polygon met twice in such a run is a loop round it
 			local key = B.key * 65536 + q
-			for i = 1, run do if seen[i] == key then return false end end
+			for i = 1, run do if seen[i] == key then return false, out end end
 			run = run + 1
 			seen[run] = key
 		end
@@ -2741,51 +2829,184 @@ function T.Sight(c, at, x, y, tx, ty)
 	end
 end
 
--- T.Steer(walk, at, x, y, from) -> where a body at world point x, y on place at (T.Locate's) goes next along the walk,
--- within the stretch it is in (to the stretch's end: a takeoff, a landing, a shore crossing, the goal; standing on that
--- end, the next stretch's, but the goal's): the yards from there to the stretch's end that way, whether the stretch is
--- swum, the path index of the stretch's end, and the cell (the corridor's polygons in order) at's polygon is: the
--- first from index from on, else the last before it (they may step back); off the corridor, from.
--- On the corridor, the first corner of the funnel from there through the portals left of the stretch; then the
--- furthest of the path's points past that corner in sight (T.Sight: each in turn, until one is not), when its straight
--- line and the path on from it are the shorter (Detour's optimizePathVisibility: the corridor is the one the plan
--- found from where it began, and from anywhere else it may bend round ground it does not hold, a corner nothing
--- stands at). Off the corridor, the furthest of the path's points from the cell from's on in sight; nil when none is.
--- The yards past a funnel corner are the path's own when the corner is a point of the path in that stretch (a way's
--- suffix from one of its corners is the fastest from there), else the funnel from the corner through the portals past
--- its own, worked out once a stretch and corner and kept. A stretch that ends at a drop's landing crosses the takeoff's
--- piece of edge as a portal, so the needle aims over the edge at the landing wherever the line crosses the piece (the
--- points of the path on that piece are no sight's: the funnel crosses it); off the corridor with the landing in sight
--- the drop is behind: the next stretch's.
-local scratch = {}
+-- T.Steer(walk, at, x, y) -> where a body at world point x, y on place at (T.Locate's) goes next along the walk:
+-- the needle's point, the yards from there to the end of the stretch it is in (a takeoff's landing, a shore crossing,
+-- the goal), whether the stretch is swum, the path index of the stretch's end, the path index the way goes on from
+-- after the corners (the line's: path[mk + 1] on), and the corners (a list of { x, y }, the needle's point first;
+-- Steer's own, read before the next call); nil when the corridor cannot be followed to the player (planned again).
+-- The walk's corridor is Detour's dtPathCorridor (recastnavigation's DetourCrowd/Source/DetourPathCorridor.cpp, zlib):
+-- a list of polygons from the one the player stands on to the goal's, kept as the polygons the player has been led
+-- through off the plan's own (front, theirs first) and the plan's cells from ci on; the position it was last moved to
+-- (x, y). Each call, as Detour's crowd does for an agent (dtCrowd::update):
+--   movePosition: the corridor's start moved along the surface to the player (moveAlongSurface: breadth first from its
+--     first polygon through portals near the move, until the polygon T.Locate stands them on: our dtPointInPolygon,
+--     floors told apart) and the polygons crossed merged into its front (dtMergeCorridorStartMoved): cutting a corner
+--     or drifting off the plan's polygons keeps it from the player, no plan. When the move finds no way there and the
+--     player stands on, or near, the landing of the corridor's next drop, the corridor goes on from that landing
+--     (moveOverOffmeshConnection); else it cannot be followed: a fall elsewhere, another floor, a teleport;
+--   optimizePathTopology, whenever the move took the player onto a polygon off the corridor: a search of ITER
+--     expansions from the player's polygon toward the goal, the corridor's front cut to the furthest of its polygons the
+--     search touched (finalizeSlicedFindPathPartial, dtMergeCorridorStartShortcut). (Detour's crowd runs it every
+--     OPT_TIME_THR 0.5 s, one agent an update; its own words: "The more inaccurate the agent movement, the more
+--     beneficial this function becomes. Simply adjust the frequency of the call to match the needs to the agent." A
+--     player is not steered by the corridor at all: on the timer the needle pointed back through the portal just crossed
+--     for up to half a second each time a cut corner took them off the plan's polygons, tools/arrow_follow.py --cut. Run
+--     at every polygon the player entered, its search by the portals' middles bent corridors the visibility ray had made
+--     straight, and the needle went to corners beside a player riding the straight line, Durotar's coast);
+--   findCorners: the funnel from the player through the front's portals and then the stretch's (findStraightPath), to
+--     the first corner that is a point of the path (the rest of the stretch is the path's own: a fastest way's suffix
+--     from one of its corners is the fastest from there) or the stretch's end; corners at the player pruned;
+--   optimizePathVisibility: a ray (T.Sight) from the player toward the second corner, RANGE yards long; clear, the
+--     corridor's front cut to the furthest of its polygons the ray crossed (dtMergeCorridorStartShortcut), and the
+--     corners found again (Detour's crowd steers by the corners found before; the needle shows the corridor as it is).
+-- A stretch that ends at a drop's landing crosses the takeoff's piece of edge as a portal, so the needle aims over the
+-- edge at the landing wherever the line crosses the piece.
+local RADIUS = 0.3056 -- yards: the body's (tools/nav/bake.py's RADIUS, CreatureModelData's CollisionWidth / 2)
+local RANGE = 30 * RADIUS -- yards: pathOptimizationRange as Detour sets it (RecastDemo's Tool_Crowd.cpp: radius * 30)
+local ITER = 32 -- optimizePathTopology's MAX_ITER
+local H_SCALE = 0.999 -- dtNavMeshQuery's: the search's estimate scaled under the true distance
 local function clear(t) for n = #t, 1, -1 do t[n] = nil end end
--- the first of the path's points 1 .. k whose place among the items is v or past it (pos rises along the path)
-local function firstFrom(pos, v, k)
-	local lo, hi = 1, k
-	while lo < hi do
-		local mid = floor((lo + hi) / 2)
-		if pos[mid] >= v then hi = mid else lo = mid + 1 end
-	end
-	return lo
+
+-- the corridor's path (Detour's m_path): front[1 ..], then cells[ci ..]; the furthest place in it of polygon key, or nil
+local function placeOf(C, key)
+	local idx = C.index[key]
+	local c = idx and idx[#idx]
+	if c and c >= C.ci then return #C.front + c - C.ci + 1 end
+	local f = C.front
+	for i = #f, 1, -1 do if f[i] == key then return i end end
 end
-function T.Steer(walk, at, x, y, from)
-	local C = walk.corridor
-	if not C or not at then return nil end
-	local cells, items, path = C.cells, C.items, walk.path
-	local key = at.a * 65536 + at.p
-	local ci
-	from = min(from or 1, #cells)
-	for i = from, #cells do
-		if cells[i][1] == key then ci = i break end
+-- the furthest polygon of the path among v[1 .. n]: its place in the path and in v (the least of v's, as Detour's)
+local function furthest(C, v, n)
+	local fp, fv
+	for j = 1, n do
+		local i = placeOf(C, v[j])
+		if i and (not fp or i > fp) then fp, fv = i, j end
 	end
-	if not ci then
-		for i = from - 1, 1, -1 do
-			if cells[i][1] == key then ci = i break end
+	return fp, fv
+end
+-- the path from place fp on, after the polygons given (the new front), as the corridor
+local function rejoin(C, fp, front)
+	local nf = #C.front
+	if fp > nf then
+		C.ci = C.ci + fp - nf - 1
+	else
+		for i = fp, nf do front[#front + 1] = C.front[i] end
+	end
+	C.front, C.pre = front, nil
+end
+-- dtMergeCorridorStartMoved: the polygons moved through, the player's first, in place of the path up to the furthest
+-- of them in it -> true when the player's polygon is none of the path's (the move left the corridor)
+local function mergeMoved(C, v, n)
+	local fp, fv = furthest(C, v, n)
+	if not fp or fp == 1 and fv == n then return end
+	local front = {}
+	for k = n, fv + 1, -1 do front[#front + 1] = v[k] end
+	rejoin(C, fp, front)
+	return fv < n
+end
+-- dtMergeCorridorStartShortcut: v (from the corridor's first polygon) in place of the path up to the furthest of
+-- them in it
+local function mergeShortcut(C, v, n)
+	local fp, fv = furthest(C, v, n)
+	if not fp or fv <= 1 then return end
+	local front = {}
+	for k = 1, fv - 1 do front[#front + 1] = v[k] end
+	rejoin(C, fp, front)
+end
+
+-- the front's portals ({ left, right } a polygon, into the next or the plan's cell ci), oriented as straighten's (by
+-- the way from one polygon's middle to the next's); nil when one is not read
+local function portalsOf(C)
+	if C.pre then return C.pre end
+	local pre, front = {}, C.front
+	for i = 1, #front do
+		local from, to = front[i], front[i + 1] or C.cells[C.ci][1]
+		local A, p = polyAt(C.inst, from)
+		local B, q = polyAt(C.inst, to)
+		if not (A and B) then return nil end
+		local m = around(C.inst, A, p)
+		local pa, pb
+		for k = 0, m - 1 do
+			if NB[5 * k + 1] == to then pa, pb = { NB[5 * k + 2], NB[5 * k + 3] }, { NB[5 * k + 4], NB[5 * k + 5] } break end
+		end
+		if not pa then return nil end
+		local cfx, cfy = centroid(A, p)
+		local ctx, cty = centroid(B, q)
+		local dx, dy = ctx - cfx, cty - cfy
+		local mx, my = (pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2
+		if dx * (pa[2] - my) - dy * (pa[1] - mx) <= 0 then pa, pb = pb, pa end
+		pre[i] = { pa, pb }
+	end
+	C.pre = pre
+	return pre
+end
+
+-- optimizePathTopology: dtNavMeshQuery's sliced A* (initSlicedFindPath, updateSlicedFindPath) from the corridor's first
+-- polygon at x, y toward its last at the goal, ITER expansions; its nodes at the portals' middles (getEdgeMidPoint),
+-- costs their distances; then the way to the furthest polygon of the corridor it touched (finalizeSlicedFindPathPartial)
+-- merged (dtMergeCorridorStartShortcut)
+local AK, AP, AC, AT, AX, AY, AF, AI, RESV = {}, {}, {}, {}, {}, {}, {}, {}, {}
+local OPEN, SHUT = 1, 2
+local function topology(C, x, y)
+	local cells = C.cells
+	if #C.front + #cells - C.ci + 1 < 3 then return end
+	local endKey, gx, gy = cells[#cells][1], C.gx, C.gy
+	local n = 1
+	AK[1], AP[1], AC[1], AX[1], AY[1], AF[1] = C.front[1] or cells[C.ci][1], 0, 0, x, y, OPEN
+	AT[1] = sqrt((x - gx) ^ 2 + (y - gy) ^ 2) * H_SCALE
+	AI[AK[1]] = 1
+	for _ = 1, ITER do
+		local best
+		for i = 1, n do
+			if AF[i] == OPEN and (not best or AT[i] < AT[best]) then best = i end
+		end
+		if not best then break end
+		AF[best] = SHUT
+		local key = AK[best]
+		if key == endKey then break end
+		local A, p = polyAt(C.inst, key)
+		local parent = AP[best] > 0 and AK[AP[best]]
+		for k = 0, A and around(C.inst, A, p) - 1 or -1 do
+			local nk = NB[5 * k + 1]
+			local i = AI[nk]
+			if nk ~= parent and not (i and AP[i] ~= 0 and AP[i] == AP[best]) then
+				if not i then
+					n = n + 1
+					i = n
+					AI[nk], AK[i], AF[i] = i, nk, 0
+					AX[i], AY[i] = (NB[5 * k + 2] + NB[5 * k + 4]) / 2, (NB[5 * k + 3] + NB[5 * k + 5]) / 2
+				end
+				local cost = AC[best] + sqrt((AX[i] - AX[best]) ^ 2 + (AY[i] - AY[best]) ^ 2)
+				local h = sqrt((AX[i] - gx) ^ 2 + (AY[i] - gy) ^ 2)
+				if nk == endKey then cost, h = cost + h, 0 else h = h * H_SCALE end
+				local total = cost + h
+				if not (AF[i] ~= 0 and total >= AT[i]) then
+					AP[i], AC[i], AT[i], AF[i] = best, cost, total, OPEN
+				end
+			end
 		end
 	end
-	local on = ci ~= nil
-	ci = ci or from
-	local i0, fx, fy, j = cells[ci][2] + 1, nil, nil, nil
+	-- the furthest polygon of the corridor among the search's nodes, the way to it
+	local fp, fi
+	for i = 1, n do
+		local at = placeOf(C, AK[i])
+		if at and (not fp or at > fp) then fp, fi = at, i end
+	end
+	for i = 1, n do AI[AK[i]] = nil end
+	local m, i = 0, fi
+	while i > 0 do m, i = m + 1, AP[i] end
+	clear(RESV)
+	i = fi
+	for k = m, 1, -1 do RESV[k], i = AK[i], AP[i] end
+	mergeShortcut(C, RESV, min(m, RES))
+end
+
+local CORNERS, RAY = {}, {}
+-- findCorners: into CORNERS -> the stretch's end (its point, item and path index), the path index the corners end at
+-- when they end at one of the path's points, the stretch's first item
+local function corners(C, x, y)
+	local items = C.items
+	local i0, fx, fy, j = C.cells[C.ci][2] + 1, nil, nil, nil
 	local i = i0
 	while i <= #items do
 		local it = items[i]
@@ -2798,88 +3019,92 @@ function T.Steer(walk, at, x, y, from)
 		end
 		if px then
 			fx, fy, j = px, py, i
-			if i == #items or not ((px == x and py == y) or not on and it[5] and T.Sight(C.inst, at, x, y, px, py)) then break end
+			if i == #items or #C.front > 0 or not (px == x and py == y) then break end
 			i0 = i + 1
 		end
 		i = i + 1
 	end
 	if not fx then return nil end
-	local speed = j > i0 and items[i0][4] or (items[j][1] == "F" and items[j][6] or items[j][4])
-	local swum, k = speed == C.swim and C.swim ~= C.run, C.at[j]
-	local cx, cy, tail, m0, ai
-	if on then
-		-- the first corner; one on the start itself (it stands on a portal's end, which may be the end of the next few)
-		-- is no corner: the funnel again from past that portal
-		local first, c = scratch, nil
-		ai = i0 - 1
-		repeat
-			clear(first)
-			ai = funnel(x, y, fx, fy, items, ai + 1, j - 1, first, always, 1)
-			c = first[1]
-		until not (c and c[1] == x and c[2] == y)
-		if c and (c[1] ~= fx or c[2] ~= fy) then
-			cx, cy = c[1], c[2]
-			local mine = C.corner[j]
-			local pk = mine and mine[cx] and mine[cx][cy]
-			m0 = pk and pk + 1 or firstFrom(C.pos, ai, k)
+	local pre = portalsOf(C)
+	if not pre then return nil end
+	clear(CORNERS)
+	local _, pk = funnel(x, y, fx, fy, items, i0, j - 1, CORNERS, always, nil, pre, C.corner[j])
+	while CORNERS[1] and (CORNERS[1][1] - x) ^ 2 + (CORNERS[1][2] - y) ^ 2 <= MIN_TARGET2 do table.remove(CORNERS, 1) end
+	return fx, fy, j, C.at[j], pk, i0
+end
+
+function T.Steer(walk, at, x, y)
+	local C = walk.corridor
+	if not C or not at then return nil end
+	local cells, path = C.cells, walk.path
+	if not C.index then
+		local index, landings = {}, {}
+		for c, cell in ipairs(cells) do
+			local list = index[cell[1]]
+			if not list then list = {} index[cell[1]] = list end
+			list[#list + 1] = c
+			local it = C.items[cell[2]]
+			if it[1] == "F" and it[5] then landings[#landings + 1] = c end
 		end
+		C.index, C.landings, C.front, C.ci, C.x, C.y = index, landings, {}, 1, path[1].x, path[1].y
+		C.gx, C.gy = path[#path].x, path[#path].y
+	end
+	-- movePosition; over the corridor's next drop (moveOverOffmeshConnection) when the player stands on its landing's
+	-- polygon, or the move finds no way to them but one from that landing does
+	local key = at.a * 65536 + at.p
+	local c
+	for _, l in ipairs(C.landings) do if l > C.ci then c = l break end end
+	if c and cells[c][1] == key then
+		C.front, C.ci, C.pre = {}, c, nil
 	else
-		m0 = firstFrom(C.pos, i0 - 1, k)
-	end
-	-- the furthest of the path's points from m0 on in sight (before a drop's takeoff piece)
-	local last = k
-	if items[j][5] then last = firstFrom(C.pos, j - 1, k) - 1 end
-	local seen0
-	for m = m0 or last + 1, last do
-		local q = path[m]
-		if not T.Sight(C.inst, at, x, y, q.x, q.y) then break end
-		seen0 = m
-	end
-	if not on and not seen0 then return nil end
-	local straight
-	if seen0 then
-		local q = path[seen0]
-		local dx, dy = q.x - x, q.y - y
-		straight = sqrt(dx * dx + dy * dy) + C.cum[k] - C.cum[seen0]
-	end
-	if cx then
-		local mine = C.corner[j]
-		local pk = mine and mine[cx] and mine[cx][cy]
-		if pk then
-			tail = C.cum[k] - C.cum[pk]
-		else
-			local tails = C.tails[j]
-			if not tails then tails = {} C.tails[j] = tails end
-			local kept = tails[cx] and tails[cx][cy]
-			if not kept then
-				local corners = {}
-				funnel(cx, cy, fx, fy, items, ai + 1, j - 1, corners, always)
-				local px, py = cx, cy
-				kept = 0
-				for n = 1, #corners do
-					local ddx, ddy = corners[n][1] - px, corners[n][2] - py
-					kept = kept + sqrt(ddx * ddx + ddy * ddy)
-					px, py = corners[n][1], corners[n][2]
-				end
-				local ddx, ddy = fx - px, fy - py
-				kept = kept + sqrt(ddx * ddx + ddy * ddy)
-				tails[cx] = tails[cx] or {}
-				tails[cx][cy] = kept
-			end
-			tail = kept
+		local n = moveAlong(C.inst, C.front[1] or cells[C.ci][1], C.x, C.y, x, y, key)
+		if not n and c then
+			local it = C.items[cells[c][2]]
+			n = moveAlong(C.inst, cells[c][1], it[2], it[3], x, y, key)
+			if n then C.front, C.ci, C.pre = {}, c, nil end
 		end
-		local dx, dy = cx - x, cy - y
-		local yards = sqrt(dx * dx + dy * dy) + tail
-		if not (straight and straight < yards) then return cx, cy, yards, swum, k, ci end
+		if not n then return nil end
+		if mergeMoved(C, VIS, n) then C.left = (C.left or 0) + 1 topology(C, x, y) end
 	end
-	if seen0 and seen0 < k then
-		local q = path[seen0]
-		return q.x, q.y, straight, swum, k, ci
+	C.x, C.y = x, y
+	local fx, fy, j, k, pk, i0 = corners(C, x, y)
+	if not fx then return nil end
+	-- optimizePathVisibility, toward the second corner (Detour's corners go on past the stretch's end: the path's)
+	local nx, ny
+	if CORNERS[2] then nx, ny = CORNERS[2][1], CORNERS[2][2]
+	elseif CORNERS[1] and pk and pk < k then nx, ny = path[pk + 1].x, path[pk + 1].y
+	elseif CORNERS[1] and not pk then nx, ny = fx, fy
+	else
+		local c = CORNERS[1]
+		nx, ny = c and c[1] or fx, c and c[2] or fy
 	end
-	-- straight on to the stretch's end
-	local dx, dy = fx - x, fy - y
-	local dist = sqrt(dx * dx + dy * dy)
-	return fx, fy, dist, swum, k, ci
+	local dist = sqrt((nx - x) ^ 2 + (ny - y) ^ 2)
+	if dist >= 0.01 then
+		local s = RANGE / min(dist + 0.01, RANGE)
+		clear(RAY)
+		local clearLine, t = T.Sight(C.inst, at, x, y, x + (nx - x) * s, y + (ny - y) * s, RAY)
+		if (clearLine or t > 0.99) and #RAY > 1 then
+			local front, ci = C.front, C.ci
+			mergeShortcut(C, RAY, #RAY)
+			if C.front ~= front or C.ci ~= ci then
+				fx, fy, j, k, pk, i0 = corners(C, x, y)
+				if not fx then return nil end
+			end
+		end
+	end
+	local items = C.items
+	local speed = j > i0 and items[i0][4] or (items[j][1] == "F" and items[j][6] or items[j][4])
+	local swum = speed == C.swim and C.swim ~= C.run
+	local yards, px, py = 0, x, y
+	for m = 1, #CORNERS do
+		local c = CORNERS[m]
+		yards = yards + sqrt((c[1] - px) ^ 2 + (c[2] - py) ^ 2)
+		px, py = c[1], c[2]
+	end
+	if pk then yards = yards + C.cum[k] - C.cum[pk]
+	else yards = yards + sqrt((fx - px) ^ 2 + (fy - py) ^ 2) end
+	local c = CORNERS[1]
+	return c and c[1] or fx, c and c[2] or fy, yards, swum, k, pk or (c and k - 1 or k), CORNERS
 end
 
 -- the reader's own, for tools/test_walkmaps.py: an ADT read (adt(inst, d, key, hold)), a polygon's neighbours and

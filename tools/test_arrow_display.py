@@ -36,7 +36,7 @@ WC.Travel=LAB_TRAVEL
 function trip()
  PROVIDED.aim(3000,0,0,'lap')
  assert(not socket:IsShown() and not select(3,WC.Arrow.Display()))
- state().way={k=1,ci=1,walks=1,legs={},path={{x=0,y=0}},rest={0},water={0},c=1,walk={}}
+ state().way={k=1,walks=1,legs={},path={{x=0,y=0}},rest={0},water={0},c=1,walk={}}
  state().hadWalk=true
 -- (a way of the test's own, nothing wanted of the planner, its speeds the plan's: nothing plans)
  local a=state();a.want,a.run,a.swim=nil,7,4.72
@@ -196,7 +196,7 @@ Player.north, Player.west, Player.cont = 0, 0, 1
 PROVIDED.aim(3000, 100, 0, 'combat-route')
 local a; for i=1,60 do local k,v=debug.getupvalue(WC.Arrow.Display,i); if k=='aim' then a=v; break end end
 local path = { {x=0,y=0}, {x=20,y=0}, {x=60,y=0}, {x=100,y=0} }
-a.way = { c = 1, k = 1, ci = 1, walks = 1, hx = 20, hy = 0, left = 80, path = path, walk = { path = path },
+a.way = { c = 1, k = 1, walks = 1, hx = 20, hy = 0, left = 80, path = path, walk = { path = path },
  rest = { 100, 80, 40, 0 }, water = { 0, 0, 0, 0 }, legs = { { kind='walk', to={c=1,x=100,y=0} } } }
 a.hadWalk, a.want, a.run, a.swim = true, nil, 7, 4.72
 -- Move to first waypoint during combat: k must advance and the route paint with from=true
