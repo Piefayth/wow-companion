@@ -183,6 +183,11 @@ for the rest. Each step has a `kind`:
   - `facts`: optional `label`, `rows`, each a typed fact the panel draws in our style (never words of yours as a value): `{ kind: "thing", to }` (an address: its page's door with its icon), `{ kind: "count"|"percent", label, n }`, `{ kind: "money", label, copper }`, `{ kind: "date", label, at }` (a `time()` value), `{ kind: "change", label, before, after, money? }` (drawn as the change, green or red), `{ kind: "none", label }` (nothing is known). A value of one thing among several names it with `of` (its address): the values with an `of` are drawn as a table, a row per thing and a column per label. Labels are a few words; what you would explain goes in `say`. A house's price or scan time is never a fact: it is a `live` price or a `chart`, read from the house, shown once.
 - no steps: they asked a question, or nothing needs to change in game.
 
+**A finding on premises (2026-12-11).** An ask's premise is not evidence. In three runs of one ask
+("which of these two bosses drops it"), every panel titled itself on the question and compared the
+asker's two bosses as the candidates, though no record read linked either boss to the item; the
+player found the answer unfounded.
+
 **Looking.** Your steps run after your answer: what Lua printed, whether a placement
 landed, is in the character file after a reload, and in the live reads
 (`WowCompanion_ExportText("steps run")`, `("action slots")`) once they have run, after
