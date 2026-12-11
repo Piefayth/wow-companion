@@ -40,6 +40,20 @@ def main():
     lua.execute("Registry.nested.callback = function() end", name="@Publisher.lua")
     assert compare()() == "Registry.nested.callback"
 
+    lua.execute("function Wrap(label, fn) return function() return label, fn() end end", name="@Factory.lua")
+    body = "Registry.run = function() end; Registry.wrapped = Wrap('reader', Registry.run)"
+    lua.execute(body, name="@Reader.lua")
+    lua.execute("Registry.alias = Registry.run")
+    compare = snapshot("Reader.lua")
+    lua.execute(body, name="@Reader.lua")
+    assert compare()() is None
+    compare = snapshot("Consumer.lua")
+    lua.execute("Registry.alias = Registry.run", name="@Consumer.lua")
+    assert compare()() is None
+    compare = snapshot("Reader.lua")
+    lua.execute(body.replace("'reader'", "'different'"), name="@Reader.lua")
+    assert compare()() == "Registry.wrapped"
+
     lua.execute("Registry.module = {enabled = true}; Registry.handlers = {[Registry.module] = 7}")
     compare = snapshot("Publisher.lua")
     lua.execute("Registry.handlers[Registry.module] = nil; Registry.module = {}; Registry.handlers[Registry.module] = 7")

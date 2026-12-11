@@ -686,6 +686,7 @@ PUBLISHED = r"""
 local game, frame = {}, getmetatable(UIParent)
 for k in pairs(_G) do game[k] = true end
 local previous = {}
+local refreshed = setmetatable({}, {__mode = "k"})
 local function source(fn)
     return (debug.getinfo(fn, "S").source:gsub("\\", "/"):gsub("^@Interface/AddOns/", "@"))
 end
@@ -732,11 +733,33 @@ return function(file)
             current[t] = type(v) == "table" and v or false
             return current[t]
         end
+        local comparing = {}
         local function matches(was, now)
             if rawequal(was, now) then return true end
             if nodes[was] then return type(now) == "table" and rawequal(locate(was), now) end
             if type(was) == "function" and type(now) == "function" then
-                return source(was) == "@" .. file and source(now) == "@" .. file
+                if source(was) == "@" .. file and source(now) == "@" .. file then
+                    refreshed[was] = now
+                    return true
+                end
+                if refreshed[was] == now then return true end
+                -- A factory (e.g. a timing wrapper) can make this file's callback. Its
+                -- code and every captured value must still match, including the callback.
+                if debug.getinfo(was, "S").what == "C" or debug.getinfo(now, "S").what == "C"
+                    or string.dump(was) ~= string.dump(now) then return false end
+                if comparing[was] then return comparing[was] == now end
+                comparing[was] = now
+                local i, equal, changed = 1, true, false
+                while equal do
+                    local name, old = debug.getupvalue(was, i)
+                    if not name then break end
+                    local _, new = debug.getupvalue(now, i)
+                    equal = matches(old, new)
+                    changed = changed or not rawequal(old, new)
+                    i = i + 1
+                end
+                comparing[was] = nil
+                return equal and changed
             end
             return false
         end
@@ -1016,7 +1039,7 @@ def main():
             if not path.endswith(".lua") or not os.path.exists(path):
                 continue
             text = open(path, encoding="utf-8", errors="replace").read()
-            fn, err, parse = compile_text(text, "@" + name + "/" + rel)
+            fn, err, parse = compile_text(text, "@Interface\\AddOns\\" + name + "\\" + rel.replace("/", "\\"))
             ms, ok = run("load " + rel, name, fn or err, name, ns)
             times.append((parse + ms, f"file {name}/{rel}"))
             t += parse + ms
