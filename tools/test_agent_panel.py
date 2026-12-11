@@ -177,7 +177,7 @@ local CAPS = {
 			if id == 8170 then
 				return { house = "Horde", taken = NOW - 900, floor = 1464, normal = 1653, sold = 1695,
 					listed = 7368, auctions = 214, perDay = 20859.6, gone = 41719, days = 2,
-					seen = 5, weekdays = { 0, 3, 0, 0, 0, 0, 2 },
+					seen = 5, weekdays = { [2] = { reads = 3, floor = 1480 }, [7] = { reads = 2, floor = 1464 } },
 					ladder = { { each = 1464, count = 184 }, { each = 1497, count = 19 } } }
 			end
 			if id == 14047 then
