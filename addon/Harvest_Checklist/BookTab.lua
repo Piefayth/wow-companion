@@ -2999,27 +2999,6 @@ function C.BookWords(it) if it.wordsStale then UI.reword(it) end return it.right
 -- Where the page's time goes, by part (WC.Perf spans: python -I tools/guard.py tools/perf.py names them)
 do
 	local W = WC.Perf.Wrap
-	function bs.profileFind()
-		FX.work, FX.search = W("Compendium find index", FX.work), W("Compendium find", FX.search)
-		FX.fields = W("Compendium find fields", FX.fields)
-		bs.solve, bs.resolve, bs.heatWork = W("Compendium solve", bs.solve), W("Compendium resolve", bs.resolve), W("Compendium heat", bs.heatWork)
-	end
-	function bs.profileMarket()
-		MK.work, MK.list = W("Compendium market read", MK.work), W("Compendium market list", MK.list)
-	end
-	if firstLoad then
-		bs.profileFind()
-		bs.profileMarket()
-		local model, views = M.of, {}
-		function M.of(ent)
-			local kind = ent.place.set or ent.place.kind
-			if not views[kind] then views[kind] = W("Compendium model: " .. kind, model) end
-			return views[kind](ent)
-		end
-		C.Find.Set = W("Compendium find set", C.Find.Set)
-		bs.drawMap, bs.frame = W("Compendium preview map", bs.drawMap), W("Compendium frame", bs.frame)
-		UI.layShapes, UI.drawMapPlace, UI.drawFog = W("Compendium shapes", UI.layShapes), W("Compendium map place", UI.drawMapPlace), W("Compendium fog", UI.drawFog)
-	end
 	layRows, drawPreview = W("Compendium rows", layRows), W("Compendium preview", drawPreview)
 	drawTrail, drawChips = W("Compendium trail", drawTrail), W("Compendium chips", drawChips)
 	UI.retext, UI.wordsMoved, UI.choose = W("Compendium retext", UI.retext), W("Compendium words moved", UI.wordsMoved), W("Compendium choose", UI.choose)

@@ -1445,9 +1445,10 @@ function M.lootKind(l)
 end
 -- An item's sources can be a thousand rows. One sliced job serves every reader.
 -- Open navigation entries retain results. Jobs retain their inputs until completion.
-local ways = setmetatable({}, { __mode = "v" })
-local readers = setmetatable({}, { __mode = "k" })
-local pendingWays = {}
+bs.ways = bs.ways or setmetatable({}, { __mode = "v" })
+bs.wayReaders = bs.wayReaders or setmetatable({}, { __mode = "k" })
+bs.pendingWays = bs.pendingWays or {}
+local ways, readers, pendingWays = bs.ways, bs.wayReaders, bs.pendingWays
 -- whether made ways a and b say the same: each value the same, a table's by what it holds (a
 -- section's rows, a row's columns, door and place, a few levels down; an entry the same one), never
 -- what the layout wrote on a row it laid (its table's columns, whether it took two lines)
@@ -4658,7 +4659,7 @@ local function zoneRows(ent, items)
 end
 
 -- the place's items (each list's, the thing's, Home's)
-function M.of(ent)
+local function model(ent)
 	local place = ent.place
 	-- (Home's waits are said in its status line, never a list's bar: C.BookFinding draws it again)
 	if place.kind == "home" then return { items = (homeItems(ent)) } end
@@ -4900,6 +4901,13 @@ function M.openPoint(b)
 	if it and it.placed then UI.openSubjectMap(it.map, it) end
 end
 
+
+local views = {}
+function M.of(ent)
+	local kind = ent.place.set or ent.place.kind
+	if not views[kind] then views[kind] = WC.Perf.Wrap("Compendium model: " .. kind, model) end
+	return views[kind](ent)
+end
 
 bs.entryAtlas = entryAtlas
 bs.onMap = onMap

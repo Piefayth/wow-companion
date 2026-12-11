@@ -1409,12 +1409,9 @@ function UI.mapOf(ent)
 	return player()
 end
 
--- Rows ----------------------------------------------------------------------------------------
--- A row: its icon, its name, its words at the right, a chevron when it goes deeper; lit while the
--- cursor is on it. Made when first needed (WC.ChildFrame: no frame is made with a parent once the
--- window is built).
-
-
 bs.E, bs.laid, bs.MP = E, laid, MP
 bs.pins, bs.shadows, bs.fogs = pins, shadows, fogs
-bs.drawArrow, bs.noMap, bs.frame, bs.drawMap = drawArrow, noMap, frame, drawMap
+bs.drawArrow, bs.noMap = drawArrow, noMap
+local W = WC.Perf.Wrap
+bs.frame, bs.drawMap = W("Compendium frame", frame), W("Compendium preview map", drawMap)
+UI.layShapes, UI.drawMapPlace, UI.drawFog = W("Compendium shapes", UI.layShapes), W("Compendium map place", UI.drawMapPlace), W("Compendium fog", UI.drawFog)

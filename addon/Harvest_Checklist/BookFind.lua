@@ -1731,7 +1731,7 @@ function FX.work()
 		-- only what some list holds (an object never opened, a fishing bobber: none)
 		-- (a creature or an object only other players saw is no hit: thousands of them, each letter's
 		-- list 52 ms on the real journal; found by its zone's list instead)
-		if e and FX.searchable(e) then C.Find.Set(FX.ix, key, FX.fields(e))
+		if e and FX.searchable(e) then FX.indexSet(FX.ix, key, FX.fields(e))
 		elseif e then C.Find.Remove(FX.ix, key) end
 		if e then FX.answersOf(e) end
 		-- (a built index kept as records come asks nothing again: their rows are patched in place)
@@ -2071,4 +2071,10 @@ function C.BookStores()
 		nav = bs.nav, guide = bs.GD }
 end
 
-if bs.profileFind then bs.profileFind() end
+do
+	local W = WC.Perf.Wrap
+	FX.indexSet = W("Compendium find set", function(...) return C.Find.Set(...) end)
+	FX.work, FX.search = W("Compendium find index", FX.work), W("Compendium find", FX.search)
+	FX.fields = W("Compendium find fields", FX.fields)
+	bs.solve, bs.resolve, bs.heatWork = W("Compendium solve", bs.solve), W("Compendium resolve", bs.resolve), W("Compendium heat", bs.heatWork)
+end
