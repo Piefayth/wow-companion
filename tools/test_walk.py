@@ -600,7 +600,7 @@ def sight():
 local T = WC.Travel
 HOLD = {}
 function PLACE(x, y, z) while not T.Load(1, x, y, HOLD) do end return (T.Locate(1, x, y, z)) end
-function SIGHT(ax, ay, az, bx, by) return T.Sight(1, PLACE(ax, ay, az), ax, ay, bx, by) end
+function SIGHT(ax, ay, az, bx, by) return (T.Sight(1, PLACE(ax, ay, az), ax, ay, bx, by)) end
 function WALK(ax, ay, bx, by)
     local job = T.Walk({ c = 1, x = ax, y = ay }, { c = 1, x = bx, y = by }, { run = 7, swim = 4.72 })
     while not job.Step() do end
@@ -613,7 +613,7 @@ end
 function STEER(x, y)
     JOB.corridor.index = nil
     local p = JOB.path[1]
-    local n = math.ceil(math.sqrt((x - p.x) ^ 2 + (y - p.y) ^ 2) / 0.5)
+    local n = math.max(1, math.ceil(math.sqrt((x - p.x) ^ 2 + (y - p.y) ^ 2) / 0.5))
     local at, cx, cy, yards
     for i = 1, n do
         local sx, sy = p.x + (x - p.x) * i / n, p.y + (y - p.y) * i / n

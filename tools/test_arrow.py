@@ -231,6 +231,8 @@ def challenges(lua):
         frames()
         assert(point(10))
         local function paints() local n=0 for _,r in ipairs(ROUTES) do if r.lines then n=n+1 end end return n end
+        -- (the line drawn now: its head, the needle's point)
+        local function drawnAt(y) local r = ROUTES[#ROUTES] return r.lines and r.lines[1].pts[1].x == 50 and r.lines[1].pts[1].y == y end
         local draws = paints()
         corner(-10)
         P.north, P.run = 1,8
@@ -242,11 +244,12 @@ def challenges(lua):
         assert(point(10) and paints() == draws, "a slower alternate replaced the shown way")
         LOST, P.north = true, 3
         frames()
-        assert(point(-11) and paints() == draws + 1, "a lost way kept out a slower replacement")
+        assert(point(-11) and paints() > draws and drawnAt(-11), "a lost way kept out a slower replacement")
+        draws = paints()
         LOST, P.north, P.run = false, 4,10
         corner(1)
         frames()
-        assert(point(1) and paints() == draws + 2, "a visible incumbent kept out a real shortcut")
+        assert(point(1) and paints() > draws and drawnAt(1), "a visible incumbent kept out a real shortcut")
 
         WALK_MODE, STEER_FN = "straight", nil
         T.Data.transports = { [1] = { stops = {{ c=1, x=0, y=0, wait=0 }, { c=1, x=100, y=0, wait=0 }},
@@ -539,7 +542,8 @@ def walking_cost():
         local leg11 = a.way.path[11]
         -- (the player on the path, at its height there: put there, its ground read by the arrow's own load)
         p.north, p.west, p.speed, p.z = leg11.x, leg11.y, 7, leg11.z
-        a.way.k = 11
+        -- (put there, not walked: no polygon kept from where it stood, whose height a walk would carry)
+        a.way.k, a.at = 11, nil
         local function frame()
             if runner:IsShown() then runner:OnUpdate(1/60) end
             ARROW_FRAME:OnUpdate(1/60)
@@ -575,6 +579,13 @@ def walking_cost():
         -- (the way's own ground read again too, before frames are measured: the reads are a job's, not a frame's)
         for i = 1, 600 do if not a.footing then break end frame() end
         assert(not a.footing, "the way's ground never read again")
+        -- (put there, the way's corridor cannot be followed from where it was planned: planned again from leg 11, as a
+        -- teleport is; the frames measured are the warm way's from there)
+        for i = 1, 1200 do
+            if a.way and a.way.hx and not (a.search or a.continue or a.replan or a.footing or a.paint) then break end
+            frame()
+        end
+        assert(a.way and a.way.hx and not a.replan, "never followed from leg 11")
         collectgarbage()
         local mem0 = collectgarbage("count")
         local blank = 0
