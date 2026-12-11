@@ -481,11 +481,12 @@ def sources(map_id, tiles, head, file_limit=None):
     places_lua = _places_lua(map_id, head.get("places")) if isinstance(head.get("places"), dict) else (head.get("places_raw") or "")
     name = NAMES.get(map_id, "map %d" % map_id)
     main = addon(map_id)
+    registry = f"WC.Travel.Maps[{map_id}]"
     out = {main: [(main + ".toc", toc("WoW Companion: walking maps, " + name,
                                       "Where one can walk, from the game client's own terrain, buildings and models (tools/nav), for finding the way and the Compendium. Loaded when this map is first asked about.",
                                       "WowCompanion, WowCompanion_Travel", ["Map.lua"])),
-                  ("Map.lua", 'WC.Travel.Maps[%d]={reach=%s,drops=%s,parts="%s",marks=%d,tiles={}}\n%s' % (
-                      map_id, _lua_blob(head["reach"]), _lua_blob(head["drops"]), text(which.tobytes()), head["marks"], places_lua))]}
+                  ("Map.lua", '%s=%s or {reach=%s,drops=%s,parts="%s",marks=%d,tiles={}}\n%s' % (
+                      registry, registry, _lua_blob(head["reach"]), _lua_blob(head["drops"]), text(which.tobytes()), head["marks"], places_lua))]}
     for i, part in enumerate(parts, 1):
         out[addon(map_id, i)] = [(addon(map_id, i) + ".toc", toc("WoW Companion: walking maps, %s, part %d" % (name, i),
                                                                 "A stretch of the walking maps of %s, loaded when a tile in it is first asked about." % name,
