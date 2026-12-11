@@ -156,22 +156,24 @@ list:Lay({ { name = "name 1", detail = "detail" }, { name = "name 2", detail = "
 	end)
 WC.Style.VineLine(WC.ChildFrame("Frame", t.content, true), "Thick", true, true, true)
 WC.Style.Button(t.content):SetLabel("Cancel newest")
-assert(WC.Style.FactBlock == nil, "Style.FactBlock must be removed")
-local fg = WC.Style.FactGrid(t.content)
-local frows = {
+assert(WC.Style.FactBlock == nil and WC.Style.FactGrid == nil and WC.Style.FACT_GRID == nil, "Style.FactBlock and Style.FactGrid must be removed")
+local sum = WC.Style.Summary(t.content)
+local srows = {
 	{ "Walked", "8%", 0.08 },
-	{ "Reaction", "Hostile" },
-	{ "Killed", "687" },
-	{ "Kill worth", "42s 97c", kind = "figure" },
-	{ "Skinning", "18s 63c", kind = "figure" },
+	{ "Kill worth", "43s 91c", role = "lead", sub = "Skinning 18s 95c" },
+	{ "Away", "12 yd", role = "secondary", sub = "Roams" },
+	{ "Killed", "721", role = "detail" },
+	{ "", "Hostile", role = "detail" },
 	more = "More…",
 }
-assert(fg:Measure(frows, 600) > 0, "FactGrid:Measure returned 0")
-fg:Set(frows, 0, 0, 600)
-assert(fg.layout and fg.layout.sideBySide and fg.layout.bars == 1 and fg.layout.figures == 2, "wide FactGrid must place bars, cells, and side-by-side figures")
-fg:Set(frows, 0, 0, 180, 90)
-assert(fg.layout and not fg.layout.sideBySide and fg.layout.height <= 90, "narrow FactGrid must stack and obey maxH")
-fg:Hide()
+assert(sum:Measure(srows, 600) > 0, "Summary:Measure returned 0")
+sum:Set(srows, 0, 0, 600)
+assert(sum.layout and sum.layout.beside and sum.layout.bars == 1 and sum.layout.leads == 1 and sum.layout.secondary == 1 and sum.layout.details == 2,
+	"wide Summary must place bars, lead beside secondary, and detail strip")
+assert(sum.box == nil, "Summary must be unboxed (no outer Style.Container)")
+sum:Set(srows, 0, 0, 180, 95)
+assert(sum.layout and not sum.layout.beside and sum.layout.height <= 95, "narrow Summary must stack and obey maxH")
+sum:Hide()
 return MADE
 """
 

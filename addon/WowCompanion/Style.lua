@@ -704,7 +704,6 @@ function Style.Hairline(owner, layer, sub)
 	local line = Style.Unsnapped(owner:CreateTexture(nil, layer or "BACKGROUND", nil, sub))
 	line:SetColorTexture(1, 1, 1, 1)
 	function line:Fit() self:SetHeight(Style.Snap(owner, Style.HAIR)) end
-	function line:FitV() self:SetWidth(Style.Snap(owner, Style.HAIR)) end
 	line:Fit()
 	return line
 end
@@ -1485,40 +1484,48 @@ Style.FACT = {
 	topDrop = (Style.SIZE.row - Style.SIZE.caption) * 0.71, -- 1 - 0.29 from Style.Baseline
 }
 
--- FactGrid: a responsive multi-column summary sheet for a details pane (under a map or chart).
--- Sits inside one quiet recessed Style.Container with subtle bronze hairlines and no alternating
--- stripes, adapting cleanly from wide panes (creature pages) to narrower panes (Home, small
--- windows):
---   - Bar facts ({ label, value, share } with numeric share 0..1) span the full width with a
---     Style.Progress bar underneath (e.g. Home's Walked).
---   - Standard facts ({ label, value }) lay out as label-over-value cells across 1 to 3 measured
---     columns (4 cells use 2x2 to avoid a 3+1 orphan), eliminating the wide empty gap between
---     far-left labels and far-right values.
---   - Aligned figures ({ label, value, kind = "figure" }, e.g. Style.Money figures) stack with
---     right-aligned values so coins stand coin-under-coin whenever 2 or more are present: beside
---     the stat grid in the right third when wide (matching a 3-column rhythm), or stacked cleanly
---     beneath the grid when narrow. A single figure flows into the grid with no lonely column.
--- Combat-safe: uses Style.Container/Hairline textures, FontStrings, and WC.ChildFrame-backed
--- Style.Progress bars (zero parented frames created during draw).
-Style.FACT_GRID = {
-	padX = Style.PANEL_PAD,
-	padY = Style.PANEL_PAD,
+-- Summary: an unboxed, hierarchical readout for a details pane (under a map or chart).
+-- Draws directly on the well's stone with no outer box, no alternating stripes, and no vertical
+-- cell grid — conveying importance through the window's three word sizes (title 20 / row 16 /
+-- caption 13), spatial grouping, and subtle horizontal bronze hairlines between tiers:
+--   - Bar entries ({ label, value, share } with numeric share 0..1): full-width progress band
+--     with Style.Progress (e.g. Home's Walked).
+--   - Lead entry ({ label, value, role = "lead", sub?, tone?, dim? }): large and first — label
+--     in Style.LABEL (caption) over value in title (20 pt, Style.PARCHMENT or Style.TONE[tone]),
+--     with optional subordinate line `sub` (caption, Style.CAPTION) directly underneath.
+--   - Secondary entries ({ label, value, role = "secondary", sub?, tone?, dim? }): medium tier —
+--     label in Style.LABEL (caption) over value in row (16 pt), with optional `sub` underneath.
+--     When a single lead and all secondary entries fit cleanly side-by-side, they share one focal
+--     band; on narrower panes secondary entries sit beneath a subtle hairline and wrap by row.
+--   - Detail entries ({ label, value, role = "detail", tone?, dim? }): small and after — quiet
+--     caption (13 pt) metadata strip beneath a subtle horizontal hairline, pairing Style.LABEL and
+--     Style.CAPTION tightly per item and wrapping across lines without overflow.
+-- When constrained by maxH, sheds lowest-importance bands first (details, then secondary rows,
+-- then lead/bars) and displays optional `items.more` cue.
+-- Combat-safe: uses FontStrings, Style.Hairline textures, and WC.ChildFrame-backed Style.Progress.
+Style.SUMMARY = {
+	padX = Style.CLEAR / 2, -- 2 inside MAP_INSET (2) aligns flush at Style.CLEAR (4) with preview headings/rules
+	padY = Style.CLEAR,
 	labelGap = Style.CLEAR / 2,
-	figGap = Style.PANEL_PAD,
+	subGap = Style.CLEAR / 2,
+	colGap = Style.PANEL_PAD * 2,
+	bandGap = Style.PANEL_PAD,
+	rowGap = Style.PANEL_PAD,
+	detailGap = Style.PANEL_PAD * 2,
+	pairGap = Style.CLEAR + 2,
+	lineGap = Style.CLEAR,
 	barH = 12,
 	barGap = Style.CLEAR,
-	ruleAlpha = 0.14, -- matches BookTab's subtle row hairlines
-	splitAlpha = 0.22, -- between internal cell rules (0.14) and Style.CONTAINER_LINE (0.30)
+	ruleAlpha = 0.16, -- subtle bronze tier divider matching BookTab's row hairlines (0.14-0.22)
 	topDrop = (Style.SIZE.row - Style.SIZE.caption) * 0.71, -- 1 - 0.29 from Style.Baseline
-	maxCols = 3,
-	figMinShare = 1 / 3, -- 1/3 beside 2 stat columns gives an even 3-column rhythm
-	figMaxShare = 1 - Style.SPLIT, -- leaves at least Style.SPLIT (55%) for the stat grid
+	leadShare = 1 / 3, -- minimum lead column share when secondary facts sit beside it
+	leadMaxShare = Style.SPLIT, -- lead never squeezes secondary into less than 1 - Style.SPLIT (45%)
 }
-function Style.FactGrid(owner)
-	local G = Style.FACT_GRID
-	local grid = { items = {}, bars = {}, hRules = {}, vRules = {} }
+function Style.Summary(owner)
+	local G = Style.SUMMARY
+	local summary = { items = {}, bars = {}, rules = {} }
 	local probes = {}
-	for _, face in ipairs({ "row", "caption" }) do
+	for _, face in ipairs({ "title", "row", "caption" }) do
 		local fs = owner:CreateFontString(nil, "OVERLAY", Style.FONT[face])
 		fs:SetAlpha(0)
 		fs:SetPoint("TOPLEFT")
@@ -1533,334 +1540,397 @@ function Style.FactGrid(owner)
 		fs:SetText(text)
 		return math.ceil(w > 0 and fs:GetStringHeight() or fs:GetStringWidth())
 	end
-	local function chooseCols(n, availW, maxC, cellNeed)
-		if n <= 1 then return 1 end
-		local tries
-		if n == 2 or n == 4 then tries = { math.min(2, maxC), 1 }
-		else tries = { math.min(3, maxC), math.min(2, maxC), 1 } end
-		local seen = {}
-		for _, c in ipairs(tries) do
-			if c >= 1 and not seen[c] then
-				seen[c] = true
-				if c == 1 or math.floor(availW / c) - 2 * G.padX >= cellNeed + 1 then return c end
-			end
-		end
-		return 1
+	local function sizeBlock(it, colW)
+		local lh = it.hasLabel and math.max(Style.SIZE.caption, measure("caption", it.label, colW)) or 0
+		local vh = it.hasValue and math.max(Style.SIZE[it.vFace], measure(it.vFace, it.value, colW)) or 0
+		local sh = it.hasSub and math.max(Style.SIZE.caption, measure("caption", it.sub, colW)) or 0
+		local h = lh + (it.hasLabel and it.hasValue and G.labelGap or 0) + vh
+			+ (it.hasSub and ((lh > 0 or vh > 0) and G.subGap or 0) + sh or 0)
+		return { item = it, w = colW, lh = lh, vh = vh, sh = sh, h = h }
 	end
-	local function sizeCells(list, availW, cols)
+	local function layBlockRows(list, availW, xOff)
 		local rows, totalH = {}, 0
-		local baseW = math.floor(availW / cols)
-		local i = 1
-		while i <= #list do
-			local row, rowH = {}, 0
-			local x0 = 0
-			for c = 1, cols do
-				local item = list[i]
-				if not item then break end
-				local colW = c == cols and (availW - x0) or baseW
-				local room = math.max(1, colW - 2 * G.padX)
-				local lh = math.max(Style.SIZE[item.lFace], measure(item.lFace, item.label, room))
-				local vh = item.hasValue and math.max(Style.SIZE.row, measure("row", item.value, room)) or 0
-				local ch = G.padY + lh + (item.hasValue and (G.labelGap + vh) or 0) + G.padY
-				row[c] = { item = item, x0 = x0, colW = colW, room = room, lh = lh, vh = vh }
-				rowH = math.max(rowH, ch)
-				x0 = x0 + colW
-				i = i + 1
-			end
-			rows[#rows + 1] = { cells = row, h = rowH }
-			totalH = totalH + rowH
+		if #list == 0 then return rows, 0 end
+		local sumNeed, maxNeed = 0, 0
+		for i, it in ipairs(list) do
+			sumNeed = sumNeed + it.need + (i > 1 and G.colGap or 0)
+			if it.need > maxNeed then maxNeed = it.need end
 		end
-		return { cols = cols, rows = rows, h = totalH, w = availW }
+		if sumNeed <= availW then
+			local cells, rowH = {}, 0
+			local equalW = math.floor((availW - (#list - 1) * G.colGap) / #list)
+			local useEqual = #list > 1 and maxNeed <= equalW
+			local cx = xOff
+			for i, it in ipairs(list) do
+				local colW = #list == 1 and availW or (useEqual and equalW or it.need)
+				local cell = sizeBlock(it, colW)
+				cell.x = cx
+				cells[i] = cell
+				if cell.h > rowH then rowH = cell.h end
+				cx = cx + colW + G.colGap
+			end
+			rows[1] = { cells = cells, h = rowH }
+			return rows, rowH
+		end
+		local cur, cx, rowH = {}, xOff, 0
+		for _, it in ipairs(list) do
+			local takeW = math.min(it.need, availW)
+			if #cur > 0 and (cx - xOff) + takeW > availW then
+				rows[#rows + 1] = { cells = cur, h = rowH }
+				totalH = totalH + rowH + (#rows > 1 and G.rowGap or 0)
+				cur, cx, rowH = {}, xOff, 0
+			end
+			local colW = it.need > availW and availW or it.need
+			local cell = sizeBlock(it, colW)
+			cell.x = cx
+			cur[#cur + 1] = cell
+			if cell.h > rowH then rowH = cell.h end
+			cx = cx + colW + G.colGap
+		end
+		if #cur > 0 then
+			rows[#rows + 1] = { cells = cur, h = rowH }
+			totalH = totalH + rowH + (#rows > 1 and G.rowGap or 0)
+		end
+		return rows, totalH
 	end
-	local function sizeFigures(list, figW)
-		local room = math.max(1, figW - 2 * G.padX)
-		local out, sumH = {}, 0
-		for idx, item in ipairs(list) do
-			local lw = item.lw
-			local vw = item.vw
-			local below, lh, vh = 0, Style.SIZE.caption, Style.SIZE.row
-			if item.hasValue and lw > 0 and lw + G.figGap + vw + 1 > room then
-				lh = math.max(Style.SIZE.caption, measure("caption", item.label, room))
-				vh = math.max(Style.SIZE.row, measure("row", item.value, room))
-				below = lh + G.labelGap
+	local function layDetails(list, availW)
+		local lines, totalH = {}, 0
+		if #list == 0 then return lines, 0 end
+		local cur, cx, lineH = {}, 0, 0
+		for _, it in ipairs(list) do
+			local pair = it.hasLabel and it.hasValue
+			local fullW = pair and (it.lw + G.pairGap + it.vw) or (it.hasLabel and it.lw or it.vw)
+			if #cur > 0 and cx + fullW > availW then
+				lines[#lines + 1] = { items = cur, h = lineH }
+				totalH = totalH + lineH + (#lines > 1 and G.lineGap or 0)
+				cur, cx, lineH = {}, 0, 0
 			end
-			local lineH = below > 0 and (below + vh) or (item.hasValue and Style.SIZE.row or math.max(Style.SIZE[item.lFace], measure(item.lFace, item.label, room)))
-			out[idx] = { item = item, below = below, lineH = lineH, room = room }
-			sumH = sumH + lineH + (idx > 1 and G.figGap or 0)
+			local cell
+			if fullW <= availW then
+				cell = { item = it, x = cx, inline = true, lw = it.lw, vw = it.vw, h = Style.SIZE.caption }
+				cx = cx + fullW + G.detailGap
+			elseif pair then
+				local lh = math.max(Style.SIZE.caption, measure("caption", it.label, availW))
+				local vh = math.max(Style.SIZE.caption, measure("caption", it.value, availW))
+				cell = { item = it, x = 0, inline = false, lw = availW, vw = availW, lh = lh, h = lh + G.labelGap + vh }
+				cx = availW + G.detailGap
+			else
+				local text = it.hasLabel and it.label or it.value
+				local th = math.max(Style.SIZE.caption, measure("caption", text, availW))
+				cell = { item = it, x = 0, inline = false, lw = availW, vw = 0, lh = th, h = th }
+				cx = availW + G.detailGap
+			end
+			cur[#cur + 1] = cell
+			if cell.h > lineH then lineH = cell.h end
 		end
-		return { items = out, h = #out > 0 and (2 * G.padY + sumH) or 0, w = figW }
+		if #cur > 0 then
+			lines[#lines + 1] = { items = cur, h = lineH }
+			totalH = totalH + lineH + (#lines > 1 and G.lineGap or 0)
+		end
+		return lines, totalH
 	end
 	local function plan(facts, w, maxH)
 		if not facts or #facts == 0 or w < 1 or (maxH and maxH <= 0) then return nil end
-		local bars, rawFigs, rest, allNonBar = {}, {}, {}, {}
+		local innerW = math.max(1, w - 2 * G.padX)
+		local bars, leads, secs, details = {}, {}, {}, {}
 		for _, r in ipairs(facts) do
-			local label, value = r[1] or "", r[2] or ""
+			local label, value, sub = r[1] or "", r[2] or "", r.sub or ""
 			local share = type(r[3]) == "number" and r[3] or (type(r.share) == "number" and r.share or nil)
-			local hasValue = value ~= ""
-			local lFace = (hasValue or r.dim) and "caption" or "row"
-			local entry = {
-				label = label, value = value, hasValue = hasValue, lFace = lFace, dim = r.dim,
-				share = share, kind = r.kind,
-				lw = measure(lFace, label, 0),
-				vw = hasValue and measure("row", value, 0) or 0,
-			}
-			if share then
-				bars[#bars + 1] = entry
-			else
-				allNonBar[#allNonBar + 1] = entry
-				if r.kind == "figure" then rawFigs[#rawFigs + 1] = entry else rest[#rest + 1] = entry end
+			local role = share and "bar" or r.role or "secondary"
+			local hasLabel, hasValue, hasSub = label ~= "", value ~= "", sub ~= ""
+			if hasLabel or hasValue or hasSub then
+				local vFace = role == "lead" and "title" or (role == "detail" and "caption" or "row")
+				local lw = hasLabel and measure("caption", label, 0) or 0
+				local vw = hasValue and measure(vFace, value, 0) or 0
+				local sw = hasSub and measure("caption", sub, 0) or 0
+				local entry = {
+					label = label, value = value, sub = sub,
+					hasLabel = hasLabel, hasValue = hasValue, hasSub = hasSub,
+					role = role, vFace = vFace, share = share, tone = r.tone, dim = r.dim,
+					lw = lw, vw = vw, sw = sw, need = math.max(lw, vw, sw),
+				}
+				if role == "bar" then bars[#bars + 1] = entry
+				elseif role == "lead" then leads[#leads + 1] = entry
+				elseif role == "detail" then details[#details + 1] = entry
+				else secs[#secs + 1] = entry end
 			end
 		end
-		local figures = #rawFigs >= 2 and rawFigs or {}
-		local cells = #rawFigs >= 2 and rest or allNonBar
-		local barPlans, barsH = {}, 0
-		local barRoom = math.max(1, w - 2 * G.padX)
+		if #bars == 0 and #leads == 0 and #secs == 0 and #details == 0 then return nil end
+		local barPlans = {}
 		for _, b in ipairs(bars) do
 			local below, lh, vh = 0, Style.SIZE.caption, Style.SIZE.row
-			if b.hasValue and b.lw > 0 and b.lw + G.figGap + b.vw + 1 > barRoom then
-				lh = math.max(Style.SIZE.caption, measure("caption", b.label, barRoom))
-				vh = math.max(Style.SIZE.row, measure("row", b.value, barRoom))
+			if b.hasLabel and b.hasValue and b.lw + G.pairGap + b.vw + 1 > innerW then
+				lh = math.max(Style.SIZE.caption, measure("caption", b.label, innerW))
+				vh = math.max(Style.SIZE.row, measure("row", b.value, innerW))
 				below = lh + G.labelGap
 			end
-			local headH = below > 0 and (below + vh) or math.max(Style.SIZE.row, measure(b.lFace, b.label, barRoom))
-			local bh = G.padY + headH + G.barGap + G.barH + G.padY
-			barPlans[#barPlans + 1] = { item = b, below = below, headH = headH, h = bh, room = barRoom }
-			barsH = barsH + bh
+			local headH = below > 0 and (below + vh) or math.max(Style.SIZE.row, b.hasLabel and measure("caption", b.label, innerW) or 0)
+			barPlans[#barPlans + 1] = { item = b, below = below, headH = headH, h = headH + G.barGap + G.barH }
 		end
-		local cellNeed, figNeed = 0, 0
-		for _, c in ipairs(cells) do cellNeed = math.max(cellNeed, math.max(c.lw, c.vw)) end
-		for _, f in ipairs(figures) do figNeed = math.max(figNeed, f.lw + (f.hasValue and (G.figGap + f.vw) or 0) + 2 * G.padX) end
-		local sideBySide, laidGrid, laidFigs = false, nil, nil
-		if #cells > 0 and #figures >= 2 then
-			local figW = math.max(figNeed, math.floor(w * G.figMinShare))
-			local leftW = w - figW
-			if figW <= math.floor(w * G.figMaxShare) and leftW > 2 * G.padX then
-				local sc = chooseCols(#cells, leftW, 2, cellNeed)
-				if sc >= math.min(#cells, 2) and math.floor(leftW / sc) - 2 * G.padX >= cellNeed + 1 then
-					sideBySide = true
-					laidGrid = sizeCells(cells, leftW, sc)
-					laidFigs = sizeFigures(figures, figW)
+		local beside, leadRows, secRows = false, {}, {}
+		if #leads == 1 and #secs >= 1 then
+			local lead = leads[1]
+			local leadSlot = math.max(lead.need, math.floor(innerW * G.leadShare))
+			local secAvail = innerW - leadSlot - G.colGap
+			local secSum = 0
+			for i, s in ipairs(secs) do secSum = secSum + s.need + (i > 1 and G.colGap or 0) end
+			if secAvail > 0 and leadSlot <= math.floor(innerW * G.leadMaxShare) and secSum <= secAvail then
+				beside = true
+				local leadCell = sizeBlock(lead, leadSlot)
+				leadCell.x = 0
+				local sRows = layBlockRows(secs, secAvail, leadSlot + G.colGap)
+				local merged, rowH = { leadCell }, leadCell.h
+				for _, c in ipairs(sRows[1].cells) do
+					merged[#merged + 1] = c
+					if c.h > rowH then rowH = c.h end
 				end
+				leadRows = { { cells = merged, h = rowH } }
 			end
 		end
-		if not sideBySide then
-			if #cells > 0 then laidGrid = sizeCells(cells, w, chooseCols(#cells, w, G.maxCols, cellNeed)) end
-			if #figures >= 2 then laidFigs = sizeFigures(figures, w) end
+		if not beside then
+			if #leads > 0 then leadRows = layBlockRows(leads, innerW, 0) end
+			if #secs > 0 then secRows = layBlockRows(secs, innerW, 0) end
 		end
-		local bodyH = sideBySide and math.max(laidGrid.h, laidFigs.h) or ((laidGrid and laidGrid.h or 0) + (laidFigs and laidFigs.h or 0))
-		local totalH = barsH + bodyH
+		local detailLines = layDetails(details, innerW)
+		local function bandHeight(rows, gap)
+			local h = 0
+			for i, r in ipairs(rows) do h = h + r.h + (i > 1 and gap or 0) end
+			return h
+		end
+		local function buildBands()
+			local bands = {}
+			if #barPlans > 0 then bands[#bands + 1] = { kind = "bars", rows = barPlans, h = bandHeight(barPlans, G.rowGap) } end
+			if #leadRows > 0 then bands[#bands + 1] = { kind = "lead", rows = leadRows, h = bandHeight(leadRows, G.rowGap) } end
+			if #secRows > 0 then bands[#bands + 1] = { kind = "secondary", rows = secRows, h = bandHeight(secRows, G.rowGap) } end
+			if #detailLines > 0 then bands[#bands + 1] = { kind = "detail", rows = detailLines, h = bandHeight(detailLines, G.lineGap) } end
+			local total = 0
+			if #bands > 0 then
+				total = 2 * G.padY
+				for i, b in ipairs(bands) do total = total + b.h + (i > 1 and 2 * G.bandGap or 0) end
+			end
+			return bands, total
+		end
+		local bands, totalH = buildBands()
 		local cue, cueH = nil, 0
 		if maxH and totalH > maxH then
 			local needCue = facts.more ~= nil
-			local cH = needCue and (2 * G.padY + Style.SIZE.caption) or 0
-			local budget = maxH - cH
+			local cH = needCue and (2 * G.bandGap + Style.SIZE.caption) or 0
 			local trimmed = false
-			-- drop side-by-side when trimming vertically so rows shed cleanly from the bottom
-			if sideBySide and budget < barsH + bodyH then
-				sideBySide = false
-				laidGrid = sizeCells(cells, w, chooseCols(#cells, w, G.maxCols, cellNeed))
-				laidFigs = sizeFigures(figures, w)
+			-- Shed lowest-importance bands first: detail lines, then secondary rows, then lead/bars
+			local function budget() return maxH - (trimmed and cH or 0) end
+			if beside and totalH > maxH then
+				beside = false
+				leadRows = layBlockRows(leads, innerW, 0)
+				secRows = layBlockRows(secs, innerW, 0)
+				bands, totalH = buildBands()
 			end
-			local keepBars, used = {}, 0
-			for _, bp in ipairs(barPlans) do
-				if used + bp.h <= budget then keepBars[#keepBars + 1] = bp; used = used + bp.h else trimmed = true; break end
-			end
-			barPlans, barsH = keepBars, used
-			if laidGrid then
-				local keepRows, gh = {}, 0
-				for _, r in ipairs(laidGrid.rows) do
-					if not trimmed and used + r.h <= budget then keepRows[#keepRows + 1] = r; gh = gh + r.h; used = used + r.h
-					else trimmed = true; break end
+			local function trimList(list)
+				while #list > 0 and totalH > budget() do
+					table.remove(list)
+					trimmed = true
+					bands, totalH = buildBands()
 				end
-				if #keepRows > 0 then laidGrid.rows, laidGrid.h = keepRows, gh else laidGrid = nil end
 			end
-			if laidFigs then
-				local keepFigs, fh = {}, 0
-				for idx, f in ipairs(laidFigs.items) do
-					local add = (idx == 1 and 2 * G.padY or G.figGap) + f.lineH
-					if not trimmed and used + add <= budget then keepFigs[#keepFigs + 1] = f; fh = fh + add; used = used + add
-					else trimmed = true; break end
-				end
-				if #keepFigs > 0 then laidFigs.items, laidFigs.h = keepFigs, fh else laidFigs = nil end
+			trimList(detailLines)
+			trimList(secRows)
+			trimList(leadRows)
+			trimList(barPlans)
+			if trimmed and needCue and totalH > 0 and totalH + cH <= maxH then
+				cue, cueH = facts.more, cH
+				totalH = totalH + cH
+			elseif totalH > maxH then
+				return nil
 			end
-			if trimmed and needCue and used + cH <= maxH then cue, cueH = facts.more, cH; used = used + cH end
-			bodyH = (laidGrid and laidGrid.h or 0) + (laidFigs and laidFigs.h or 0)
-			totalH = used
 			if totalH <= 0 then return nil end
 		end
 		return {
-			bars = barPlans, barsH = barsH, grid = laidGrid, figs = laidFigs,
-			sideBySide = sideBySide, bodyH = bodyH, cue = cue, cueH = cueH, totalH = totalH,
+			bands = bands, beside = beside, innerW = innerW,
+			cue = cue, cueH = cueH, totalH = totalH,
+			nBars = #barPlans, nLeads = #leads, nSecs = #secs, nDetails = #details,
 		}
 	end
-	function grid:Measure(facts, w)
+	function summary:Measure(facts, w)
 		local p = plan(facts, w)
 		return p and p.totalH or 0
 	end
-	function grid:Hide()
-		if self.box then self.box:Hide() end
-		for _, f in ipairs(self.items) do f.label:Hide(); f.value:Hide() end
+	function summary:Hide()
+		for _, f in ipairs(self.items) do f.label:Hide(); f.value:Hide(); f.sub:Hide() end
 		for _, b in ipairs(self.bars) do b:Hide() end
-		for _, r in ipairs(self.hRules) do r:Hide() end
-		for _, r in ipairs(self.vRules) do r:Hide() end
+		for _, r in ipairs(self.rules) do r:Hide() end
 		self.layout = nil
 	end
-	function grid:Set(facts, x, top, w, maxH)
+	function summary:Set(facts, x, top, w, maxH)
 		local p = plan(facts, w, maxH)
 		if not p then
 			self:Hide()
 			return top
 		end
-		self.box = self.box or Style.Container(owner)
-		self.box:Set(x, top, w, p.totalH)
-		local usedT, usedB, usedH, usedV = 0, 0, 0, 0
-		local function putPair(label, value, lFace, dim, lx, ly, lw, lWrap, vx, vy, vw, vJust, vWrap)
+		local x0 = x + G.padX
+		local usedT, usedB, usedR = 0, 0, 0
+		local function nextSlot()
 			usedT = usedT + 1
 			local f = self.items[usedT]
 			if not f then
 				f = {
 					label = owner:CreateFontString(nil, "OVERLAY", Style.FONT.caption),
 					value = owner:CreateFontString(nil, "OVERLAY", Style.FONT.row),
+					sub = owner:CreateFontString(nil, "OVERLAY", Style.FONT.caption),
 				}
 				self.items[usedT] = f
 			end
-			local hasVal = (value or "") ~= ""
-			f.label:SetFontObject(Style.FONT[lFace])
-			f.label:SetJustifyH("LEFT")
-			f.label:SetWordWrap(lWrap)
-			f.label:SetMaxLines(lWrap and 0 or 1)
-			f.label:SetWidth(lw)
-			f.label:SetText(label)
-			local lc = dim and Style.CAPTION or (hasVal and Style.LABEL or Style.PARCHMENT)
-			f.label:SetTextColor(lc[1], lc[2], lc[3], lc[4] or 1)
-			f.label:ClearAllPoints()
-			f.label:SetPoint("TOPLEFT", owner, "TOPLEFT", lx, ly)
-			f.label:Show()
-			if hasVal then
-				f.value:SetFontObject(Style.FONT.row)
-				f.value:SetJustifyH(vJust)
-				f.value:SetWordWrap(vWrap)
-				f.value:SetMaxLines(vWrap and 0 or 1)
-				f.value:SetWidth(vw)
-				f.value:SetText(value)
-				local vc = dim and Style.CAPTION or Style.PARCHMENT
-				f.value:SetTextColor(vc[1], vc[2], vc[3], vc[4] or 1)
-				f.value:ClearAllPoints()
-				f.value:SetPoint(vJust == "RIGHT" and "TOPRIGHT" or "TOPLEFT", owner, "TOPLEFT", vx, vy)
-				f.value:Show()
-			else
-				f.value:Hide()
-			end
+			return f
 		end
-		local function putHRule(rx, ry, rw, alpha)
-			if rw < 1 then return end
-			usedH = usedH + 1
-			local r = self.hRules[usedH] or Style.Hairline(owner, "ARTWORK")
-			self.hRules[usedH] = r
-			r:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], alpha)
+		local function setFS(fs, face, text, colour, px, py, pw, just, wrap)
+			fs:SetFontObject(Style.FONT[face])
+			fs:SetJustifyH(just or "LEFT")
+			fs:SetWordWrap(wrap and true or false)
+			fs:SetMaxLines(wrap and 0 or 1)
+			fs:SetWidth(pw)
+			fs:SetText(text)
+			fs:SetTextColor(colour[1], colour[2], colour[3], colour[4] or 1)
+			fs:ClearAllPoints()
+			fs:SetPoint(just == "RIGHT" and "TOPRIGHT" or "TOPLEFT", owner, "TOPLEFT", px, py)
+			fs:Show()
+		end
+		local function valueColor(it, fallback)
+			if it.tone and Style.TONE[it.tone] then return Style.TONE[it.tone] end
+			if it.dim then return Style.CAPTION end
+			return fallback
+		end
+		local function putRule(ry)
+			usedR = usedR + 1
+			local r = self.rules[usedR] or Style.Hairline(owner, "ARTWORK")
+			self.rules[usedR] = r
+			r:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], G.ruleAlpha)
 			r:ClearAllPoints()
-			r:SetPoint("TOPLEFT", owner, "TOPLEFT", rx, ry)
-			r:SetWidth(rw)
+			r:SetPoint("TOPLEFT", owner, "TOPLEFT", x0, ry)
+			r:SetWidth(p.innerW)
 			r:Fit()
 			r:Show()
 		end
-		local function putVRule(rx, ry, rh, alpha)
-			if rh < 1 then return end
-			usedV = usedV + 1
-			local r = self.vRules[usedV] or Style.Hairline(owner, "ARTWORK")
-			self.vRules[usedV] = r
-			r:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], alpha)
-			r:ClearAllPoints()
-			r:SetPoint("TOPLEFT", owner, "TOPLEFT", rx, ry)
-			r:SetHeight(rh)
-			r:FitV()
-			r:Show()
-		end
-		local y = top
-		for idx, bp in ipairs(p.bars) do
-			if idx > 1 then putHRule(x + G.padX, y, w - 2 * G.padX, G.ruleAlpha) end
-			local it = bp.item
-			local inline = it.hasValue and bp.below == 0
-			local drop = inline and G.topDrop or 0
-			local lw = inline and math.min(bp.room, it.lw) or bp.room
-			local vx = inline and (x + w - G.padX) or (x + G.padX)
-			local vy = inline and (y - G.padY) or (y - G.padY - bp.below)
-			local vw = inline and math.min(bp.room, it.vw) or bp.room
-			putPair(it.label, it.value, it.lFace, it.dim, x + G.padX, y - G.padY - drop, lw, not inline,
-				vx, vy, vw, inline and "RIGHT" or "LEFT", not inline)
-			usedB = usedB + 1
-			local bar = self.bars[usedB] or Style.Progress(owner)
-			self.bars[usedB] = bar
-			bar:SetHeight(G.barH)
-			bar:ClearAllPoints()
-			bar:SetPoint("TOPLEFT", owner, "TOPLEFT", x + G.padX, y - G.padY - bp.headH - G.barGap)
-			bar:SetWidth(bp.room)
-			bar:Set(it.share * 100, 100, "")
-			bar:Show()
-			y = y - bp.h
-		end
-		if #p.bars > 0 and (p.grid or p.figs or p.cue) then
-			putHRule(x + G.padX, y, w - 2 * G.padX, G.splitAlpha)
-		end
-		local function drawGrid(gx, gy, g)
-			local ry = gy
-			for rIdx, row in ipairs(g.rows) do
-				if rIdx > 1 then putHRule(gx + G.padX, ry, g.w - 2 * G.padX, G.ruleAlpha) end
-				for cIdx, cell in ipairs(row.cells) do
-					if cIdx > 1 then putVRule(gx + cell.x0, ry - G.padY, row.h - 2 * G.padY, G.ruleAlpha) end
-					local it = cell.item
-					local cx = gx + cell.x0 + G.padX
-					putPair(it.label, it.value, it.lFace, it.dim, cx, ry - G.padY, cell.room, true,
-						cx, ry - G.padY - cell.lh - G.labelGap, cell.room, "LEFT", true)
+		local y = top - G.padY
+		for bIdx, band in ipairs(p.bands) do
+			if bIdx > 1 then
+				putRule(y - G.bandGap)
+				y = y - 2 * G.bandGap
+			end
+			if band.kind == "bars" then
+				for rIdx, bp in ipairs(band.rows) do
+					if rIdx > 1 then y = y - G.rowGap end
+					local it, f = bp.item, nextSlot()
+					f.role = it.role
+					local inline = it.hasLabel and it.hasValue and bp.below == 0
+					local drop = inline and G.topDrop or 0
+					if it.hasLabel then
+						setFS(f.label, "caption", it.label, it.dim and Style.CAPTION or Style.LABEL,
+							x0, y - drop, inline and math.min(p.innerW, it.lw) or p.innerW, "LEFT", not inline)
+					else
+						f.label:Hide()
+					end
+					if it.hasValue then
+						setFS(f.value, "row", it.value, valueColor(it, Style.PARCHMENT),
+							inline and (x0 + p.innerW) or x0, inline and y or (y - bp.below),
+							inline and math.min(p.innerW, it.vw) or p.innerW, inline and "RIGHT" or "LEFT", not inline)
+					else
+						f.value:Hide()
+					end
+					f.sub:Hide()
+					usedB = usedB + 1
+					local bar = self.bars[usedB] or Style.Progress(owner)
+					self.bars[usedB] = bar
+					bar:SetHeight(G.barH)
+					bar:ClearAllPoints()
+					bar:SetPoint("TOPLEFT", owner, "TOPLEFT", x0, y - bp.headH - G.barGap)
+					bar:SetWidth(p.innerW)
+					bar:Set(it.share * 100, 100, "")
+					bar:Show()
+					y = y - bp.h
 				end
-				ry = ry - row.h
+			elseif band.kind == "lead" or band.kind == "secondary" then
+				for rIdx, row in ipairs(band.rows) do
+					if rIdx > 1 then y = y - G.rowGap end
+					for _, cell in ipairs(row.cells) do
+						local it, f = cell.item, nextSlot()
+						f.role = it.role
+						local cx, cy = x0 + cell.x, y
+						if it.hasLabel and it.hasValue then
+							setFS(f.label, "caption", it.label, it.dim and Style.CAPTION or Style.LABEL, cx, cy, cell.w, "LEFT", true)
+							cy = cy - cell.lh - G.labelGap
+							setFS(f.value, it.vFace, it.value, valueColor(it, Style.PARCHMENT), cx, cy, cell.w, "LEFT", true)
+							cy = cy - cell.vh
+						elseif it.hasLabel then
+							setFS(f.label, it.vFace, it.label, valueColor(it, Style.PARCHMENT), cx, cy, cell.w, "LEFT", true)
+							f.value:Hide()
+							cy = cy - cell.lh
+						else
+							setFS(f.label, it.vFace, it.value, valueColor(it, Style.PARCHMENT), cx, cy, cell.w, "LEFT", true)
+							f.value:Hide()
+							cy = cy - cell.vh
+						end
+						if it.hasSub then
+							setFS(f.sub, "caption", it.sub, Style.CAPTION, cx, cy - G.subGap, cell.w, "LEFT", true)
+						else
+							f.sub:Hide()
+						end
+					end
+					y = y - row.h
+				end
+			elseif band.kind == "detail" then
+				for lIdx, line in ipairs(band.rows) do
+					if lIdx > 1 then y = y - G.lineGap end
+					for _, cell in ipairs(line.items) do
+						local it, f = cell.item, nextSlot()
+						f.role = "detail"
+						local cx = x0 + cell.x
+						if it.hasLabel and it.hasValue then
+							setFS(f.label, "caption", it.label, it.dim and Style.CAPTION or Style.LABEL,
+								cx, y, cell.lw, "LEFT", not cell.inline)
+							setFS(f.value, "caption", it.value, valueColor(it, Style.CAPTION),
+								cell.inline and (cx + cell.lw + G.pairGap) or cx,
+								cell.inline and y or (y - cell.lh - G.labelGap),
+								cell.vw, "LEFT", not cell.inline)
+						else
+							local text = it.hasLabel and it.label or it.value
+							setFS(f.label, "caption", text, valueColor(it, Style.CAPTION),
+								cx, y, cell.inline and math.max(it.lw, it.vw) or cell.lw, "LEFT", not cell.inline)
+							f.value:Hide()
+						end
+						f.sub:Hide()
+					end
+					y = y - line.h
+				end
 			end
-		end
-		local function drawFigs(fx, fy, fg)
-			local cy = fy - G.padY
-			for idx, f in ipairs(fg.items) do
-				local it = f.item
-				local inline = it.hasValue and f.below == 0
-				local drop = inline and G.topDrop or 0
-				local lw = inline and math.min(f.room, it.lw) or f.room
-				local vx = inline and (fx + fg.w - G.padX) or (fx + G.padX)
-				local vy = inline and cy or (cy - f.below)
-				local vw = inline and math.min(f.room, it.vw) or f.room
-				putPair(it.label, it.value, it.lFace, it.dim, fx + G.padX, cy - drop, lw, not inline,
-					vx, vy, vw, inline and "RIGHT" or "LEFT", not inline)
-				cy = cy - f.lineH - (idx < #fg.items and G.figGap or 0)
-			end
-		end
-		if p.sideBySide then
-			drawGrid(x, y, p.grid)
-			putVRule(x + p.grid.w, y - G.padY, p.bodyH - 2 * G.padY, G.splitAlpha)
-			drawFigs(x + p.grid.w, y, p.figs)
-			y = y - p.bodyH
-		else
-			if p.grid then drawGrid(x, y, p.grid); y = y - p.grid.h end
-			if p.grid and p.figs then putHRule(x + G.padX, y, w - 2 * G.padX, G.splitAlpha) end
-			if p.figs then drawFigs(x, y, p.figs); y = y - p.figs.h end
 		end
 		if p.cue then
-			if #p.bars > 0 or p.grid or p.figs then putHRule(x + G.padX, y, w - 2 * G.padX, G.ruleAlpha) end
-			putPair(p.cue, "", "caption", true, x + G.padX, y - G.padY, math.max(1, w - 2 * G.padX), false, 0, 0, 0, "LEFT", false)
-			y = y - p.cueH
+			putRule(y - G.bandGap)
+			y = y - 2 * G.bandGap
+			local f = nextSlot()
+			f.role = "cue"
+			setFS(f.label, "caption", p.cue, Style.CAPTION, x0, y, p.innerW, "LEFT", false)
+			f.value:Hide()
+			f.sub:Hide()
 		end
-		for i = usedT + 1, #self.items do self.items[i].label:Hide(); self.items[i].value:Hide() end
+		for i = usedT + 1, #self.items do
+			self.items[i].label:Hide()
+			self.items[i].value:Hide()
+			self.items[i].sub:Hide()
+		end
 		for i = usedB + 1, #self.bars do self.bars[i]:Hide() end
-		for i = usedH + 1, #self.hRules do self.hRules[i]:Hide() end
-		for i = usedV + 1, #self.vRules do self.vRules[i]:Hide() end
+		for i = usedR + 1, #self.rules do self.rules[i]:Hide() end
 		self.layout = {
-			cols = p.grid and p.grid.cols or 0,
-			sideBySide = p.sideBySide,
+			beside = p.beside,
 			width = w,
 			height = p.totalH,
-			bars = #p.bars,
-			figures = p.figs and #p.figs.items or 0,
+			bars = p.nBars,
+			leads = p.nLeads,
+			secondary = p.nSecs,
+			details = p.nDetails,
+			bands = #p.bands,
+			rules = usedR,
 		}
 		return top - p.totalH
 	end
-	return grid
+	return summary
 end
 
 -- A scrolling list's rows, each a name (row.text, up to two lines) over a line of detail (row.detail)

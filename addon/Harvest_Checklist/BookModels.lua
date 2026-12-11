@@ -873,57 +873,151 @@ local function unseenUnder(n) return 1 - 0.05 ^ (1 / n) end
 M.unseenUnder = unseenUnder
 M.REACTION = { "Hated", "Hostile", "Unfriendly", "Neutral", "Friendly", "Honored", "Revered", "Exalted" }
 
--- Facts under the map on a creature's or object's own page, as entries for Style.FactGrid:
--- omits what the left column already shows (level, type, class, zone) and never repeats a fact.
--- Combat/record facts lead, then roaming/place facts; currency figures carry kind = "figure" so
--- Style.FactGrid aligns them coin-under-coin in a dedicated column when 2 or more are present.
+-- Facts under the map on a creature's or object's own page, as entries for Style.Summary:
+-- omits what the left column already shows (level, type, class, zone) and omits third-party
+-- spot counts when the player already placed the thing (provenance lives behind How we know).
+-- Importance roles ("lead", "secondary", "detail") are declared explicitly from domain structure
+-- (never inferred from wording):
+--   - Farmed hostile (non-rare combat creature with kill worth): Kill worth leads (with skinning/
+--     coin as its subordinate breakdown); distance is secondary; kills and reaction are details.
+--   - Rare (rare / rareelite, observed or claimed): distance leads (finding it comes first);
+--     kill worth (when known) is secondary; kills, reaction, caveats, and heat are details.
+--   - Utility NPC (vendor, trainer, quest giver, service): distance leads; hostile/unfriendly
+--     reaction or seasonal holiday elevates to secondary; friendly reaction and caveats are details.
+--   - Object: distance leads; opened count and caveats follow as details.
 function M.thingFactRows(it, placed)
 	local rows = {}
 	local e = it and it.e
 	if not e then return rows end
-	if e.npc then
-		local reaction = M.REACTION[e.reaction or 0]
-		if reaction then rows[#rows + 1] = { "Reaction", reaction } end
-		if e.kills > 0 then rows[#rows + 1] = { "Killed", S.Count(e.kills) } end
-		local worth, skin, coin = M.killWorth(e.npc)
-		if worth then
-			rows[#rows + 1] = { "Kill worth", money(worth), kind = "figure" }
-			if skin > 0 then rows[#rows + 1] = { "Skinning", money(skin), kind = "figure" } end
-			if coin > 0 then rows[#rows + 1] = { "Coin", money(coin), kind = "figure" } end
-		end
-	elseif (e.opened or 0) > 0 then
-		rows[#rows + 1] = { "Opened", S.Count(e.opened) }
-	end
 	local pmap, px, py = player()
+	local away, awaySub
 	if it.map and it.map == pmap then
 		UI.previewWhere = not it.pending and whereWords(it.placed, px, py, true, true) or nil
-		rows[#rows + 1] = { "Away", it.pending and "…" or (whereWords(it.placed, px, py) or "…") }
-	elseif not it.map then
-		rows[#rows + 1] = { "Place", "not recorded" }
-	end
-	if e.unseen then
-		rows[#rows + 1] = { "Records", "others only" }
-	elseif it.placed and it.placed.claimed then
-		rows[#rows + 1] = { "Place", "others'" }
-	elseif it.map then
-		local n = #FX.othersAt(e, it.map)
-		if n > 0 then rows[#rows + 1] = { "Others", plural(n, "place", "places") } end
-	end
-	if it.map and it.map == pmap and not it.pending and placed and bs.walksUnknown(placed) then
-		rows[#rows + 1] = { "Roam", "working out" }
+		if it.pending then
+			away = "…"
+		else
+			local k, near = B.Place(it.placed, px, py)
+			if k == "roams" and near then
+				away, awaySub = yards(near), "Roams"
+			else
+				away = whereWords(it.placed, px, py) or "…"
+			end
+		end
 	end
 	local when, on = FX.during(e)
-	if when then rows[#rows + 1] = { "Holiday", ("%s, %s"):format(when, on and "on now" or "off") } end
+	local holiday = when and ("%s, %s"):format(when, on and "on now" or "off") or nil
+	local holidayTone = (when and not on) and "bad" or nil
+	local function add(label, value, role, extra)
+		local r = { label, value, role = role }
+		if extra then
+			for k, v in pairs(extra) do r[k] = v end
+		end
+		rows[#rows + 1] = r
+	end
+	if e.npc then
+		local word = B.Word(e)
+		local cls = e.class or (e.claims and e.claims.class)
+		local isRare = cls == "rare" or cls == "rareelite"
+		local isUtility = word ~= "creature"
+		local worth, skin, coin = M.killWorth(e.npc)
+		local worthParts = {}
+		if skin and skin > 0 then worthParts[#worthParts + 1] = "Skinning " .. money(skin) end
+		if coin and coin > 0 then worthParts[#worthParts + 1] = "Coin " .. money(coin) end
+		local worthSub = #worthParts > 0 and table.concat(worthParts, " · ") or nil
+		local reaction = M.REACTION[e.reaction or 0]
+		local hostileUtility = isUtility and e.reaction and e.reaction <= 3 or false
+		local killedShown = false
+		if not isUtility and not isRare then
+			if worth then
+				add("Kill worth", money(worth), "lead", { sub = worthSub })
+				if away then add("Away", away, "secondary", { sub = awaySub })
+				elseif not it.map then add("Place", "not recorded", "secondary") end
+				if holiday then add("Holiday", holiday, "secondary", { tone = holidayTone }) end
+			elseif away then
+				add("Away", away, "lead", { sub = awaySub })
+				if holiday then add("Holiday", holiday, "secondary", { tone = holidayTone }) end
+			elseif e.kills > 0 then
+				add("Killed", S.Count(e.kills), "lead")
+				killedShown = true
+				if not it.map then add("Place", "not recorded", "secondary") end
+				if holiday then add("Holiday", holiday, "secondary", { tone = holidayTone }) end
+			else
+				if not it.map then add("Place", "not recorded", "lead") end
+				if holiday then add("Holiday", holiday, it.map and "lead" or "secondary", { tone = holidayTone }) end
+			end
+		elseif isRare then
+			if away then
+				add("Away", away, "lead", { sub = awaySub })
+				if worth then add("Kill worth", money(worth), "secondary", { sub = worthSub }) end
+				if holiday then add("Holiday", holiday, "secondary", { tone = holidayTone }) end
+			elseif worth then
+				add("Kill worth", money(worth), "lead", { sub = worthSub })
+				if not it.map then add("Place", "not recorded", "secondary") end
+				if holiday then add("Holiday", holiday, "secondary", { tone = holidayTone }) end
+			elseif holiday then
+				add("Holiday", holiday, "lead", { tone = holidayTone })
+				if not it.map then add("Place", "not recorded", "secondary") end
+			elseif not it.map then
+				add("Place", "not recorded", "lead")
+			elseif e.kills > 0 then
+				add("Killed", S.Count(e.kills), "secondary")
+				killedShown = true
+			end
+		else
+			if away then
+				add("Away", away, "lead", { sub = awaySub })
+				if hostileUtility then add("Reaction", reaction, "secondary", { tone = "bad" }) end
+				if holiday then add("Holiday", holiday, "secondary", { tone = holidayTone }) end
+				if worth then add("Kill worth", money(worth), "secondary", { sub = worthSub }) end
+			elseif holiday then
+				add("Holiday", holiday, "lead", { tone = holidayTone })
+				if hostileUtility then add("Reaction", reaction, "secondary", { tone = "bad" }) end
+				if not it.map then add("Place", "not recorded", "secondary") end
+			elseif not it.map then
+				add("Place", "not recorded", "lead")
+				if hostileUtility then add("Reaction", reaction, "secondary", { tone = "bad" }) end
+			elseif hostileUtility then
+				add("Reaction", reaction, "secondary", { tone = "bad" })
+			elseif worth then
+				add("Kill worth", money(worth), "secondary", { sub = worthSub })
+			end
+		end
+		if e.kills > 0 and not killedShown then add("Killed", S.Count(e.kills), "detail") end
+		if reaction and not hostileUtility then add("", reaction, "detail") end
+	else
+		local openedShown = false
+		if away then
+			add("Away", away, "lead", { sub = awaySub })
+			if holiday then add("Holiday", holiday, "secondary", { tone = holidayTone }) end
+		elseif holiday then
+			add("Holiday", holiday, "lead", { tone = holidayTone })
+			if not it.map then add("Place", "not recorded", "secondary") end
+		elseif not it.map then
+			add("Place", "not recorded", "lead")
+		elseif (e.opened or 0) > 0 then
+			add("Opened", S.Count(e.opened), "secondary")
+			openedShown = true
+		end
+		if (e.opened or 0) > 0 and not openedShown then add("Opened", S.Count(e.opened), "detail") end
+	end
+	if e.unseen then
+		add("", "Others only", "detail")
+	elseif it.placed and it.placed.claimed then
+		add("Place", "others'", "detail")
+	end
+	if it.map and it.map == pmap and not it.pending and placed and bs.walksUnknown(placed) then
+		add("Roam", "working out", "detail")
+	end
 	if UI.heat and e.npc and it.map then
 		local a = bs.heats[e.npc .. ":" .. it.map]
 		local v = a and a.views and a.views[placed and placed.drawn or false] or nil
 		if v then
-			if v.most then rows[#rows + 1] = { "Heat", ("%d of %d looks"):format(v.most[1], v.most[2]) } end
-			if v.empty > 0 then rows[#rows + 1] = { "Empty", ("%s (%d+ looks)"):format(plural(v.empty, "spot", "spots"), UI.OCC_EMPTY) } end
+			if v.most then add("Heat", ("%d of %d looks"):format(v.most[1], v.most[2]), "detail") end
+			if v.empty > 0 then add("Empty", ("%s (%d+ looks)"):format(plural(v.empty, "spot", "spots"), UI.OCC_EMPTY), "detail") end
 		elseif a == nil then
-			rows[#rows + 1] = { "Heat", "counting" }
+			add("Heat", "counting", "detail")
 		else
-			rows[#rows + 1] = { "Heat", "no looks" }
+			add("Heat", "no looks", "detail")
 		end
 	end
 	return rows
@@ -4659,7 +4753,11 @@ local function homeItems(ent)
 	end
 	local placedHere = known and not finding
 	-- what the preview says under this map (UI.zoneFacts)
-	FX.homeFacts = placedHere and { { "Things", S.Count(nHere) }, { "Nearest", nd and yards(nd) or "--" }, { "To do", S.Count(todo) } } or nil
+	FX.homeFacts = placedHere and {
+		{ "Things", S.Count(nHere), role = "secondary" },
+		{ "Nearest", nd and yards(nd) or "--", role = "secondary" },
+		{ "To do", S.Count(todo), role = "secondary" },
+	} or nil
 	out[#out + 1] = { heading = pmap and zoneName(pmap) or "Here", key = "head:here" }
 	out[#out + 1] = { key = "home:nearby", name = "Nearby", go = P.list("nearby", nil, "Nearby"), icon = [[Interface\Icons\INV_Misc_Map_01]],
 		right = not known and "" or (placedHere and nearest) and ("%d   %s"):format(nHere, yards(nd)) or tostring(nHere) }

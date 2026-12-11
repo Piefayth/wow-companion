@@ -1,5 +1,5 @@
 """Passive Compendium facts stay visible, unboxed, and unstriped, never behaving like buttons,
-while commands live in Actions and under-map facts use Style.FactGrid."""
+while commands live in Actions and under-map summaries use hierarchical Style.Summary."""
 from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -9,7 +9,7 @@ if __name__ == "__main__":
     lua, _ = setup(17, plant=True, claims=True)
     lua.execute(r"""
 local c,p=HarvestChecklist,BOOKPAGE
-local u,n,S=c.BookUI,c.BookNav,WC.Style
+local u,n,S,M=c.BookUI,c.BookNav,WC.Style,c.BookM
 p:Show();p:GetScript("OnShow")(p)
 for i=1,150 do
     for _,f in ipairs(FRAMES) do if f.scripts.OnUpdate then f.scripts.OnUpdate(f,.6) end end
@@ -44,59 +44,139 @@ for _,b in ipairs(u.rowPool) do
     end
 end
 assert(count==4,count)
--- Style.FactBlock is completely gone; under-map creature facts render via Style.FactGrid
--- (responsive multi-column cells, side-by-side aligned figures when wide, using "Away" not "Where")
-assert(S.FactBlock == nil and u.factBlock == nil and u.factsBlock == nil, "Style.FactBlock must be completely removed")
-assert(u.factGrid and u.factBox == nil and u.factRows == nil, "under-map facts must render via Style.FactGrid")
-local shownFacts = {}
-for _, f in ipairs(u.factGrid.items) do
-    if f.label:IsShown() then shownFacts[f.label:GetText()] = f.value:GetText() end
+-- Replaced parts (Style.FactBlock and Style.FactGrid) are completely gone; under-map uses Style.Summary
+assert(S.FactBlock == nil and S.FactGrid == nil and S.FACT_GRID == nil, "Style.FactBlock and Style.FactGrid must be completely removed")
+assert(u.factBlock == nil and u.factsBlock == nil and u.factGrid == nil and u.factsGrid == nil, "old fact renderers must be removed from BookTab")
+assert(u.factSummary and u.factSummary.box == nil and u.factBox == nil and u.factRows == nil, "under-map must render via unboxed Style.Summary")
+local shownLabels = {}
+for _, f in ipairs(u.factSummary.items) do
+    if f.label:IsShown() then shownLabels[f.label:GetText()] = f.value:IsShown() and f.value:GetText() or true end
 end
-assert(shownFacts.Away and not shownFacts.Where, "under-map distance must use Away, not Where")
-assert(not shownFacts.Level and not shownFacts.Type and not shownFacts.Class, "under-map must not repeat left-column facts")
+assert(shownLabels.Away and not shownLabels.Where, "under-map distance must use Away, not Where")
+assert(not shownLabels.Others, "under-map must omit Others: N places when player already placed the thing")
+assert(not shownLabels.Level and not shownLabels.Type and not shownLabels.Class, "under-map must not repeat left-column facts")
 
--- Verify Style.FactGrid wide, narrow, Home bar+stats, and Market 2x2/1-col responsive layouts
-local fg = S.FactGrid(u.preview)
+-- Verify explicit model hierarchy across all 4 archetypes via M.thingFactRows
+local function byLabel(rows)
+    local out = {}
+    for _, r in ipairs(rows) do
+        local key = r[1] ~= "" and r[1] or r[2]
+        out[key] = r
+    end
+    return out
+end
+local pmap, px, py = c.BookState.player()
+local roamPlaced = { placeAt = { x = px, y = py, kind = "roams", near = 12 } }
+local spotPlaced = { spots = { { x = px or 100, y = py or 100, r = 0 } } }
+local oldKillWorth = M.killWorth
+M.killWorth = function(npc)
+    if npc == 50001 or npc == 50003 then return 4391, 1895, 215, 474 end
+    return oldKillWorth(npc)
+end
+-- 1. Farmed hostile: Kill worth leads (20 pt) with Skinning/Coin sub, Away is secondary (16 pt) with Roams sub, Killed & Hostile are detail (13 pt), Others omitted
+local farmed = { npc = 50001, reaction = 2, kills = 721, maps = { [pmap] = 1 }, windows = {}, offers = {}, handins = {},
+    claims = { windows = {}, offers = {}, takes = {}, points = { [pmap] = { { x = 100, y = 100 }, { x = 200, y = 200 } } } } }
+local fRows = byLabel(M.thingFactRows({ e = farmed, map = pmap, placed = roamPlaced }, roamPlaced))
+assert(fRows["Kill worth"] and fRows["Kill worth"].role == "lead", "farmed hostile must lead with Kill worth")
+assert(fRows["Kill worth"].sub and fRows["Kill worth"].sub:find("Skinning", 1, true) and fRows["Kill worth"].sub:find("Coin", 1, true),
+    "farmed hostile Kill worth must carry Skinning/Coin as subordinate sub")
+assert(fRows["Away"] and fRows["Away"].role == "secondary" and fRows["Away"].sub == "Roams",
+    "farmed hostile Away must be secondary with Roams sub")
+assert(fRows["Killed"] and fRows["Killed"].role == "detail" and fRows["Hostile"] and fRows["Hostile"].role == "detail",
+    "farmed hostile Killed and Hostile must be quiet details")
+assert(not fRows["Others"] and not fRows["Skinning"], "Others must be omitted and Skinning must not be a peer tile")
+
+-- 2. Vendor / trainer: Away leads, Friendly is quiet detail; hostile vendor elevates Reaction to secondary bad tone
+local friendlyVendor = { npc = 50002, reaction = 5, kills = 0, maps = { [pmap] = 1 }, windows = { merchant = 1 }, offers = {}, handins = {} }
+local vRows = byLabel(M.thingFactRows({ e = friendlyVendor, map = pmap, placed = spotPlaced }, spotPlaced))
+assert(vRows["Away"] and vRows["Away"].role == "lead", "vendor must lead with Away")
+assert(vRows["Friendly"] and vRows["Friendly"].role == "detail", "friendly vendor reaction must be quiet detail")
+local hostileVendor = { npc = 50004, reaction = 2, kills = 0, maps = { [pmap] = 1 }, windows = { merchant = 1 }, offers = {}, handins = {} }
+local hvRows = byLabel(M.thingFactRows({ e = hostileVendor, map = pmap, placed = spotPlaced }, spotPlaced))
+assert(hvRows["Away"] and hvRows["Away"].role == "lead", "hostile vendor must lead with Away")
+assert(hvRows["Reaction"] and hvRows["Reaction"].role == "secondary" and hvRows["Reaction"].tone == "bad",
+    "hostile vendor Reaction must elevate to secondary with bad tone")
+
+-- 3. Rare: Away leads even when Kill worth exists; Kill worth is secondary; unseen caveat is detail
+local rareSeen = { npc = 50003, class = "rare", reaction = 2, kills = 3, maps = { [pmap] = 1 }, windows = {}, offers = {}, handins = {} }
+local rRows = byLabel(M.thingFactRows({ e = rareSeen, map = pmap, placed = roamPlaced }, roamPlaced))
+assert(rRows["Away"] and rRows["Away"].role == "lead", "rare must lead with Away even when Kill worth is known")
+assert(rRows["Kill worth"] and rRows["Kill worth"].role == "secondary" and rRows["Kill worth"].sub:find("Skinning", 1, true),
+    "rare Kill worth must be secondary with subordinate Skinning")
+assert(rRows["Killed"] and rRows["Killed"].role == "detail" and rRows["Hostile"] and rRows["Hostile"].role == "detail",
+    "rare Killed and Hostile must be details")
+local rareUnseen = { npc = 50005, class = "rareelite", unseen = true, reaction = 2, kills = 0, maps = { [pmap] = 1 }, windows = {}, offers = {}, handins = {} }
+local ruRows = byLabel(M.thingFactRows({ e = rareUnseen, map = pmap, placed = spotPlaced }, spotPlaced))
+assert(ruRows["Away"] and ruRows["Away"].role == "lead", "unseen rare must lead with Away")
+assert(ruRows["Others only"] and ruRows["Others only"].role == "detail", "unseen rare must keep Others only caveat as detail")
+
+-- 4. Object: Away leads, Opened is detail
+local obj = { object = 60001, opened = 14, maps = { [pmap] = 1 }, windows = {}, offers = {}, handins = {} }
+local oRows = byLabel(M.thingFactRows({ e = obj, map = pmap, placed = spotPlaced }, spotPlaced))
+assert(oRows["Away"] and oRows["Away"].role == "lead", "object must lead with Away")
+assert(oRows["Opened"] and oRows["Opened"].role == "detail", "object Opened count must be detail")
+M.killWorth = oldKillWorth
+
+-- Verify Style.Summary visual hierarchy (title 20 / row 16 / caption 13), responsiveness, and maxH priority trimming
+local sm = S.Summary(u.preview)
 local wideCreature = {
-    { "Reaction", "Hostile" },
-    { "Killed", "687" },
-    { "Away", "roams, 20 yd" },
-    { "Others", "14 places" },
-    { "Kill worth", S.Money(4297), kind = "figure" },
-    { "Skinning", S.Money(1863), kind = "figure" },
+    { "Kill worth", STYLE_MONEY(4391), role = "lead", sub = "Skinning " .. STYLE_MONEY(1895) },
+    { "Away", "12 yd", role = "secondary", sub = "Roams" },
+    { "Killed", "721", role = "detail" },
+    { "", "Hostile", role = "detail" },
 }
-local wideH = fg:Measure(wideCreature, 605)
-local wideEnd = fg:Set(wideCreature, 2, -100, 605)
-assert(fg.layout.sideBySide and fg.layout.cols == 2 and fg.layout.figures == 2, "wide creature pane must lay 2-col stats beside aligned figures")
+local wideH = sm:Measure(wideCreature, 605)
+local wideEnd = sm:Set(wideCreature, 2, -100, 605)
+assert(sm.layout.beside and sm.layout.leads == 1 and sm.layout.secondary == 1 and sm.layout.details == 2,
+    "wide farmed hostile must lay lead beside secondary over detail strip")
 assert(wideEnd == -100 - wideH, "Measure and Set heights must match")
--- Aligned figures must share the exact same right edge (coin under coin)
-local figRight = {}
-for _, f in ipairs(fg.items) do
-    if f.label:IsShown() and (f.label:GetText() == "Kill worth" or f.label:GetText() == "Skinning") then
-        assert(f.value.pts and f.value.pts.TOPRIGHT, "aligned figures must be right-aligned")
-        figRight[#figRight + 1] = f.value.pts.TOPRIGHT[1]
+-- Check font tiers: lead value uses title (20), secondary value uses row (16), sub and details use caption (13)
+local leadItem, secItem, detailCount = nil, nil, 0
+for _, f in ipairs(sm.items) do
+    if f.label:IsShown() then
+        if f.role == "lead" then leadItem = f
+        elseif f.role == "secondary" then secItem = f
+        elseif f.role == "detail" then detailCount = detailCount + 1 end
     end
 end
-assert(#figRight == 2 and figRight[1] == figRight[2] and figRight[1] == 2 + 605 - S.FACT_GRID.padX, "aligned currency figures must share one right edge")
--- Narrow pane stacks stats above aligned figures
-fg:Set(wideCreature, 2, -100, 224)
-assert(not fg.layout.sideBySide and fg.layout.figures == 2, "narrow creature pane must stack stats above aligned figures")
--- Friendly NPC (no figures) uses full-width 3-column single row
-fg:Set({ { "Reaction", "Friendly" }, { "Away", "0 yd" }, { "Others", "2 places" } }, 2, -100, 605)
-assert(not fg.layout.sideBySide and fg.layout.cols == 3 and fg.layout.figures == 0, "3-fact NPC without figures must lay in 3 columns")
--- Single figure flows into grid instead of leaving a lonely column
-fg:Set({ { "Reaction", "Hostile" }, { "Killed", "12" }, { "Away", "30 yd" }, { "Kill worth", S.Money(1200), kind = "figure" } }, 2, -100, 605)
-assert(not fg.layout.sideBySide and fg.layout.cols == 2 and fg.layout.figures == 0, "lone figure must join balanced 2x2 grid")
--- Home zone facts: full-width Walked bar over 3-column metrics
-fg:Set({ { "Walked", "8%", 0.08 }, { "Things", "69" }, { "Nearest", "0 yd" }, { "To do", "23" } }, 2, -100, 352)
-assert(fg.layout.bars == 1 and fg.layout.cols == 3, "Home zone facts must lay Walked bar over 3-column stats")
--- Market price facts: balanced 2x2 when wide, 1-column when narrow
-local mkt = { { "Cheapest", S.Money(1900) .. "   10 up" }, { "Usual", S.Money(1985) .. " to " .. S.Money(5100) }, { "Leaves", "4 a day" }, { "Read", "Horde   42 min ago" } }
-fg:Set(mkt, 2, -100, 605)
-assert(fg.layout.cols == 2 and not fg.layout.sideBySide, "Market price facts must use balanced 2x2 grid when wide")
-fg:Set(mkt, 2, -100, 200)
-assert(fg.layout.cols == 1, "Market price facts must collapse to 1 column when narrow")
-fg:Hide()
+assert(leadItem and leadItem.value.font == S.FONT.title and leadItem.sub:IsShown() and leadItem.sub.font == S.FONT.caption,
+    "lead must render value in title font (20) and sub in caption font (13)")
+assert(secItem and secItem.value.font == S.FONT.row and secItem.sub:IsShown() and secItem.sub.font == S.FONT.caption,
+    "secondary must render value in row font (16) and sub in caption font (13)")
+assert(detailCount == 2, "detail strip must render Killed and Hostile")
+assert(leadItem.label.pts.TOPLEFT[1] == 2 + S.SUMMARY.padX and secItem.label.pts.TOPLEFT[1] > leadItem.label.pts.TOPLEFT[1],
+    "lead must stand first on the left with secondary to its right on wide pane")
+-- Narrow pane where lead would exceed Style.SPLIT (55%) stacks lead above secondary
+sm:Set(wideCreature, 2, -100, 200)
+assert(not sm.layout.beside, "narrow pane must stack lead above secondary when lead exceeds Style.SPLIT")
+-- Tight maxH sheds details first while preserving lead
+local tightRows = {
+    { "Kill worth", STYLE_MONEY(4391), role = "lead", sub = "Skinning " .. STYLE_MONEY(1895) },
+    { "Away", "12 yd", role = "secondary", sub = "Roams" },
+    { "Killed", "721", role = "detail" },
+    { "", "Hostile", role = "detail" },
+}
+sm:Set(tightRows, 2, -100, 605, 65)
+assert(sm.layout and sm.layout.height <= 65, "Summary must obey maxH")
+local keptLead, keptDetail = false, false
+for _, f in ipairs(sm.items) do
+    if f.label:IsShown() then
+        if f.role == "lead" then keptLead = true end
+        if f.role == "detail" then keptDetail = true end
+    end
+end
+assert(keptLead and not keptDetail, "tight maxH must trim details before lead")
+-- Home zone facts: full-width Walked bar over 3 secondary metrics
+sm:Set({ { "Walked", "8%", 0.08 }, { "Things", "69", role = "secondary" }, { "Nearest", "0 yd", role = "secondary" }, { "To do", "23", role = "secondary" } }, 2, -100, 352)
+assert(sm.layout.bars == 1 and sm.layout.secondary == 3 and not sm.layout.beside, "Home zone facts must lay Walked bar over 3 secondary stats")
+-- Market price facts: Cheapest leads beside Usual/Leaves when wide, stacked when narrow
+local mkt = M.market.priceRows({ cheapest = 1900, up = 10, usualLo = 1985, usualHi = 5100, perDay = 4, read = time() - 2500, house = "Horde" })
+sm:Set(mkt, 2, -100, 605)
+assert(sm.layout.leads == 1 and sm.layout.secondary == 2 and sm.layout.details == 1 and sm.layout.beside,
+    "Market price facts must place Cheapest lead beside Usual and Leaves on wide pane")
+sm:Set(mkt, 2, -100, 224)
+assert(not sm.layout.beside, "Market price facts must stack cleanly on narrow pane")
+sm:Hide()
 
 -- Actions section holds Target and mark (in a container), separate from unboxed Creature facts (controller + mouse parity)
 MOUSE=false; u.push(c.BookPlaces.thing("npc:4")); u.layAll(); u.paint()
@@ -154,4 +234,4 @@ for j,s in ipairs(u.slots) do
 end
 error("expected a trainer lesson with a tooltip but no destination")
 """)
-    print("Passive facts unboxed/unstriped, Actions separate from Creature, Style.FactGrid under map (Style.FactBlock removed), combat command preserved, link-only tooltip kept.")
+    print("Passive facts unboxed/unstriped, Actions separate from Creature, hierarchical Style.Summary under map (Style.FactGrid/FactBlock removed), all 4 archetypes verified.")

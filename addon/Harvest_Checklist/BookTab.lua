@@ -309,10 +309,10 @@ function C.WalkedShare(map)
 	end
 	return memo.share
 end
--- the responsive multi-column fact grid under the map or chart, made at its first use (a second run of this file keeps it)
-function UI.factsGrid()
-	UI.factGrid = UI.factGrid or S.FactGrid(UI.preview)
-	return UI.factGrid
+-- the hierarchical summary under the map or chart, made at its first use (a second run of this file keeps it)
+function UI.summary()
+	UI.factSummary = UI.factSummary or S.Summary(UI.preview)
+	return UI.factSummary
 end
 function UI.zoneFacts(map, y)
 	local rows = {}
@@ -321,7 +321,7 @@ function UI.zoneFacts(map, y)
 		rows[1] = { "Walked", ("%d%%"):format(math.floor(share * 100 + 0.5)), share }
 		for _, f in ipairs(map == player() and FX.homeFacts or {}) do rows[#rows + 1] = f end
 	end
-	return UI.factsGrid():Set(rows, MAP_INSET, y, math.max(1, UI.preview:GetWidth() - 2 * MAP_INSET))
+	return UI.summary():Set(rows, MAP_INSET, y, math.max(1, UI.preview:GetWidth() - 2 * MAP_INSET))
 end
 
 -- A recipe's preview (M.recipePeek; player/research/profession-catalog-design-2026-12-08.md, 2), laid
@@ -495,7 +495,7 @@ local function previewContents()
 		UI.chartShown, UI.previewChartable = nil, false
 		if UI.previewRule then UI.previewRule:Hide() end
 		for _, f in ipairs(UI.facts) do f:Hide() end
-		UI.factsGrid():Hide()
+		UI.summary():Hide()
 		UI.peekSpell = spell
 		UI.drawPeek(M.recipePeek(spell), -4)
 		return
@@ -533,7 +533,7 @@ local function previewContents()
 		UI.chartShown = top.place.id
 		local startY = -(MAP_INSET + UI.chart:GetHeight() + WELL_PAD + (fullChart and WC.Mouse() and 32 or 0))
 		local maxH = math.max(0, UI.preview:GetHeight() + startY - S.CLEAR)
-		local y = UI.factsGrid():Set(rows, MAP_INSET, startY, math.max(1, UI.preview:GetWidth() - 2 * MAP_INSET), maxH) - S.CLEAR
+		local y = UI.summary():Set(rows, MAP_INSET, startY, math.max(1, UI.preview:GetWidth() - 2 * MAP_INSET), maxH) - S.CLEAR
 		for i = 1, 8 do
 			local fs = UI.facts[i]
 			if lines[i] then
@@ -592,19 +592,19 @@ local function previewContents()
 		-- Home's picture names what it shows (the place), never the row's own words ("Find anything")
 		lines = { ("|cffffd100%s|r"):format(zoneName(sub.map) or "") }
 	elseif pageThing and not rowHasOwn then
-		-- A creature's or object's own page shows its structured facts in a responsive Style.FactGrid,
-		-- and keeps showing them while hovering/selecting its own door/command rows.
+		-- A creature's or object's own page shows its hierarchical summary via Style.Summary,
+		-- and keeps showing it while hovering/selecting its own door/command rows.
 		thingRows = M.thingFactRows({ e = pageThing, map = sub and sub.map, placed = sub and sub.placed }, sub.placed)
 		lines = {}
 	else
 		lines = factLines(it or (pageThing and { e = pageThing, map = sub and sub.map, placed = sub and sub.placed }) or nil, sub.placed)
 	end
-	-- Frame the map once, inside the space left by the actual caption lines or fact grid.
+	-- Frame the map once, inside the space left by the actual caption lines or summary.
 	-- The list and the preview commands are anchored to the panes, not the map.
-	local gridW = math.max(1, UI.preview:GetWidth() - 2 * MAP_INSET)
+	local summaryW = math.max(1, UI.preview:GetWidth() - 2 * MAP_INSET)
 	local room = UI.preview:GetHeight() - MAP_INSET - WELL_PAD
 	if thingRows and #thingRows > 0 then
-		room = room - UI.factsGrid():Measure(thingRows, gridW)
+		room = room - UI.summary():Measure(thingRows, summaryW)
 	else
 		for i = 1, math.min(#UI.facts, #lines) do
 			local face = lines[i]:find("^|cffffd100") and "row" or "caption"
@@ -643,11 +643,11 @@ local function previewContents()
 	UI.previewRule:SetPoint("TOPRIGHT", UI.preview, "TOPRIGHT", -S.CLEAR, y - 3)
 	UI.previewRule:SetShown(top.place.kind == "home")
 	if thingRows then
-		UI.factsGrid():Set(thingRows, MAP_INSET, y, gridW)
+		UI.summary():Set(thingRows, MAP_INSET, y, summaryW)
 	elseif top.place.kind == "home" and not (it and it.e) then
 		UI.zoneFacts(sub.map, y - 14)
 	else
-		UI.factsGrid():Hide()
+		UI.summary():Hide()
 	end
 end
 local function drawPreview()
@@ -1878,7 +1878,7 @@ local function draw()
 	end
 	if onMap then
 		UI.chart:Hide()
-		UI.factsGrid():Hide()
+		UI.summary():Hide()
 		UI.stops, UI.sel, UI.hoverAt = {}, 0, nil
 		UI.rowTip(nil)
 		for _, b in ipairs(UI.rowPool) do b:Hide() end

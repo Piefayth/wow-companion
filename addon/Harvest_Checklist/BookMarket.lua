@@ -106,16 +106,18 @@ function MK.usual(f, lows)
 end
 -- a read's age, as every page says one
 MK.ago = S.Ago
--- an item's price facts as the preview's grid entries, a label and its value each (Style.FactGrid). They are
--- the preview's own, made from the item's facts when it is drawn, never a row's words as well (a
--- Market row carried them too and the preview said them twice, the player's photo, 2026-12-05).
+-- an item's price facts as the preview's summary entries (Style.Summary): cheapest price leads
+-- (with count up as subordinate context), usual band and daily rate follow as secondary facts,
+-- and the house/age read sits as quiet trailing detail. Made from the item's facts when drawn,
+-- never a row's words as well (a Market row carried them too and the preview said them twice,
+-- the player's photo, 2026-12-05).
 function MK.priceRows(f, checking)
 	local out = {}
-	if f.cheapest then out[#out + 1] = { checking and "Last scan" or "Cheapest", ("%s   %d up"):format(money(f.cheapest), f.up) }
-	elseif f.read then out[#out + 1] = { checking and "Last scan" or "Cheapest", "No buyout seen" } end
-	if f.usualLo then out[#out + 1] = { "Usual", ("%s to %s"):format(money(f.usualLo), money(f.usualHi)) } end
-	if f.perDay then out[#out + 1] = { "Leaves", f.perDay >= 1 and ("%d a day"):format(math.floor(f.perDay + 0.5)) or "under 1 a day" } end
-	if f.read then out[#out + 1] = { "Read", ("%s   %s"):format(f.house, MK.ago(f.read)) } end
+	if f.cheapest then out[#out + 1] = { checking and "Last scan" or "Cheapest", money(f.cheapest), role = "lead", sub = ("%d up"):format(f.up) }
+	elseif f.read then out[#out + 1] = { checking and "Last scan" or "Cheapest", "No buyout seen", role = "lead" } end
+	if f.usualLo then out[#out + 1] = { "Usual", ("%s to %s"):format(money(f.usualLo), money(f.usualHi)), role = "secondary" } end
+	if f.perDay then out[#out + 1] = { "Leaves", f.perDay >= 1 and ("%d a day"):format(math.floor(f.perDay + 0.5)) or "under 1 a day", role = "secondary" } end
+	if f.read then out[#out + 1] = { "Read", ("%s   %s"):format(f.house, MK.ago(f.read)), role = "detail" } end
 	return out
 end
 -- What each Market list but Yours reads of every item the house has history of, beyond the newest

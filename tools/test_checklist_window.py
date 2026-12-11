@@ -3215,13 +3215,13 @@ do
 		seen[r[1]] = true
 	end
 	if not (seen.Cheapest and seen.Usual and seen.Leaves and seen.Read) then problem("the price facts lack a row") end
-	local fg = UI.factsGrid()
-	fg:Set(rows, 0, 0, UI.preview:GetWidth())
-	fg:Set(rows, 0, 0, UI.preview:GetWidth())
+	local sm = UI.summary()
+	sm:Set(rows, 0, 0, UI.preview:GetWidth())
+	sm:Set(rows, 0, 0, UI.preview:GetWidth())
 	local shown = 0
-	for _, z in ipairs(fg.items) do if z.label:IsShown() then shown = shown + 1 end end
+	for _, z in ipairs(sm.items) do if z.label:IsShown() then shown = shown + 1 end end
 	if shown ~= #rows then problem("laid twice, the preview shows %d fact rows for %d facts", shown, #rows) end
-	fg:Hide()
+	sm:Hide()
 end
 local done = {
 	journal = function() return C.Ready() end,
