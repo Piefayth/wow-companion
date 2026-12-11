@@ -1133,9 +1133,28 @@ function PB.Build(spec, viewKey, opts)
 
 		local owned = collectMarketOwned(sections, viewPage)
 		if viewPage then flowOf(out, function() addPage(out, viewPage, true, nil, owned) end) end
+		-- whether an earlier section lists the thing at addr (a row of it, a door to its page)
+		local function listed(addr)
+			local p = addr and WC.Pages.Parse(addr)
+			local want = p and p.raw or addr
+			for to in pairs(addr and out.at or {}) do
+				local q = WC.Pages.Parse(to)
+				if (q and q.raw or to) == want then return true end
+			end
+			return false
+		end
 		for i, sec in ipairs(sections) do
 			local first, previousMap = #out.items + 1, out.map
 			local ty = sec.kind
+			-- each thing once among the answer's sections (R16 hoj-2: the Emperor a row of the compare,
+			-- then his whole page embedded below it, his place said again): a whole page of a thing an
+			-- earlier section lists is refused, that row being already the door to the page; a part of
+			-- the page (`part`) is what the row does not say, and stays
+			if ty == "page" and not sec.part and listed(sec.to) then
+				out.refused = out.refused or {}
+				out.refused[#out.refused + 1] = { section = i, to = sec.to, why = "listed above: its row is the door to its page" }
+				ty = nil
+			end
 			flowOf(out, function()
 				if ty == "page" then
 					addPage(out, sec, i == 1, nil, owned)

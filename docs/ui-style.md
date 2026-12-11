@@ -422,7 +422,9 @@ alt listed with zeros.
   showing where and the row's right its distance.
 - **Every section belongs to the answer**: an embedded page brings all its sections, so a page is
   embedded whole only when the answer is that page; one part of it is `part`, and a door to it is a
-  row. An embedded page keeps its own labels.
+  row. An embedded page keeps its own labels. A whole page of a thing an earlier section already lists
+  is refused before drawing (that row is already its door; merged into the row it would be a page of
+  sections under one name), and a `part` of it stays.
 - **Each thing appears once in a panel**: a thing an earlier section already lists is not listed
   again; what a later section knows of it goes on its row's line under its name. Within one
   Compendium page a thing may stand in two of the page's own sections (DROPS and SKINNED), but within

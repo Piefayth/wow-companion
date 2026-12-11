@@ -1424,6 +1424,31 @@ do
 	local pageRow
 	for _, it in ipairs(paged.items) do if it.to == "encounter:228" then pageRow = it end end
 	assert(pageRow and pageRow.label == "BOSSES", "the embedded page's own label stays, got " .. tostring(pageRow and pageRow.label))
+	-- each thing once among the answer's sections (R16 hoj-2: the Emperor a row of the compare, then his
+	-- whole page embedded below with its own Location row): a whole page of a thing an earlier section
+	-- lists is refused, the row being its door; a part of that page stays
+	WC.Pages.Resolve = function(address, o)
+		if address == "npc:9019" then
+			local items = { { kind = "thing", key = "loc", name = "Location", right = "Blackrock Depths", label = "WHERE" } }
+			if o and o.part then items = { { kind = "door", key = "d1", name = "Ironfoe", to = "item:11684", label = "DROPS" } } end
+			return { items = items }
+		end
+		return real(address, o)
+	end
+	local again = WC.PanelBuild.Build({ sections = {
+		{ kind = "compare", label = "The two bosses", items = { "npc:9019", "npc:9033" }, metrics = { "kills" } },
+		{ kind = "page", to = "npc:9019" },
+	} })
+	local parted = WC.PanelBuild.Build({ sections = {
+		{ kind = "compare", label = "The two bosses", items = { "npc:9019", "npc:9033" }, metrics = { "kills" } },
+		{ kind = "page", to = "npc:9019", part = "Drops" },
+	} })
+	local alone = WC.PanelBuild.Build({ sections = { { kind = "page", to = "npc:9019" } } })
+	WC.Pages.Resolve = real
+	assert(#again.items == 2 and again.refused and again.refused[1].to == "npc:9019" and again.refused[1].section == 2,
+		"a page of a thing listed above is refused, got " .. #again.items .. " rows")
+	assert(#parted.items == 3 and parted.items[3].to == "item:11684" and not parted.refused, "a part of its page stays")
+	assert(#alone.items == 1 and alone.items[1].name == "Location", "a page the answer is stays whole")
 	-- a section's weight on its rows: lead (the answer's own things) and aside (what it points to)
 	local weighed = WC.PanelBuild.Build({ sections = {
 		{ kind = "list", weight = "lead", entries = { { to = "npc:9019" } } },
