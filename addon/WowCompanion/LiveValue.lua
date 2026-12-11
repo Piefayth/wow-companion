@@ -44,15 +44,16 @@ local function yardsTo(map, x, y)
 	return math.sqrt((a - ha) ^ 2 + (b - hb) ^ 2)
 end
 
+-- a quest's state as a live value, with its mark (Style.QUEST: to take, to hand in, under way, done)
 local function readQuest(id, label)
 	if not (id and C_QuestLog) then return { label = label or "Quest", value = "…" } end
 	local title = label or (C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(id)) or ("Quest " .. id)
 	if C_QuestLog.IsQuestFlaggedCompleted and C_QuestLog.IsQuestFlaggedCompleted(id) then
-		return { label = title, value = "Done", tone = "good", done = true, progress = 1 }
+		return { label = title, value = "Done", tone = "good", done = true, progress = 1, mark = S.QUEST.done }
 	end
 	local logIdx = C_QuestLog.GetLogIndexForQuestID and C_QuestLog.GetLogIndexForQuestID(id)
 	if not logIdx then
-		return { label = title, value = "Not started", tone = "dim", done = false }
+		return { label = title, value = "Not started", tone = "dim", done = false, mark = S.QUEST.offered }
 	end
 	local complete = C_QuestLog.IsComplete and C_QuestLog.IsComplete(id)
 	local objs = C_QuestLog.GetQuestObjectives and C_QuestLog.GetQuestObjectives(id) or {}
@@ -64,12 +65,12 @@ local function readQuest(id, label)
 		total = total + req
 	end
 	if complete then
-		return { label = title, value = "Ready", tone = "gold", done = true, progress = 1 }
+		return { label = title, value = "Ready", tone = "gold", done = true, progress = 1, mark = S.QUEST.ready }
 	end
 	if total > 0 then
-		return { label = title, value = ("%d / %d"):format(got, total), progress = got / total, done = false }
+		return { label = title, value = ("%d / %d"):format(got, total), progress = got / total, done = false, mark = S.QUEST.log }
 	end
-	return { label = title, value = "Active", done = false }
+	return { label = title, value = "Active", done = false, mark = S.QUEST.log }
 end
 
 local function readSkill(id, label)

@@ -1090,7 +1090,7 @@ do
 	} })
 	assert(bossMetrics.tableLines and #bossMetrics.tableLines == 1, "npc compare with real data must build a table")
 	local mt = bossMetrics.tableLines[1]
-	assert(#mt.cols == 3 and mt.cols[1].title == "Kills" and mt.cols[2].title == "Windows" and mt.cols[3].title == "Place",
+	assert(#mt.cols == 3 and mt.cols[1].title == "Kills" and mt.cols[2].title == "Looted" and mt.cols[3].title == "Place",
 		"empty level column must be omitted, leaving Kills, Windows, Place")
 	assert(mt[2].text == "General Angerforge" and mt[2].cells[1] == "4" and mt[2].cells[2] == "4" and mt[2].cells[3] == "Blackrock Depths")
 	assert(mt[3].text == "Emperor Dagran Thaurissan" and mt[3].cells[1] == "2" and mt[3].cells[2] == "2" and mt[3].cells[3] == "Blackrock Depths")
@@ -1128,6 +1128,39 @@ do
 	assert(said.Kills.value == "4" and said.Share.value == "44%" and said.Floor.value == WC.Style.Money(1464))
 	assert(said.Armor.value == "104 to 169 (+65)" and said.Armor.kind == "good" and said.Strength.value == "11 to 9 (-2)" and said.Strength.kind == "bad")
 	assert(said["Hand of Justice drops"].value == "None known" and said["Hand of Justice drops"].kind == "dim")
+	-- a quest's step carries its quest's mark (Style.QUEST), as the Compendium draws it; another step the ring
+	local plan = WC.PanelBuild.Build({ sections = { { kind = "plan", steps = {
+		{ to = "quest:9001" }, { to = "quest:9003" }, { label = "Walk there", map = 1451, x = 50, y = 50 },
+	} } } })
+	assert(plan.items[1].icon == WC.Style.QUEST.done and plan.items[2].icon == WC.Style.QUEST.offered
+		and plan.items[3].icon == "talents-node-circle-gray", "plan steps: quests their marks, others the ring")
+	-- the answer's order kept: a list's rows, then its facts below them, laid in a room among the rows
+	WC.Link.Run({ kind = "panel", sections = {
+		{ kind = "list", label = "Leads", entries = { { to = "item:8170" } } },
+		{ kind = "facts", label = "Counts", rows = { { kind = "count", label = "Kills", n = 4 } } },
+	} })
+	WC.Panel.Enter()
+	local laid = K.built.laid
+	assert(laid and laid[1].to == "item:8170" and laid[2].block and laid[2].block[1].text == "COUNTS",
+		"a facts section after a list stands after its rows")
+	assert(K.list.tops[2].y < K.list.tops[1].y and laid[2].room > 0, "the facts' room is below the rows, as tall as its lines")
+	-- a row's icon is its own thing's: an item's picture and a quest's mark in one list, in the order given
+	local mixed = WC.PanelBuild.Build({ sections = { { kind = "list", label = "Leads", entries = {
+		{ to = "item:8170" }, { to = "quest:9003" },
+	} } } })
+	assert(mixed.items[1].icon ~= nil and not mixed.items[1].atlas and mixed.items[2].icon == WC.Style.QUEST.offered
+		and mixed.items[2].atlas, "items and quests in one list each keep their own icon")
+	-- values of things (of): a table, a row each thing in the order first named, a column each label
+	local of = WC.PanelBuild.Build({ sections = { { kind = "facts", label = "Drop Tables", rows = {
+		{ kind = "count", label = "Kills", n = 4, of = "npc:9033" },
+		{ kind = "count", label = "Kills", n = 2, of = "npc:9019" },
+		{ kind = "none", label = "Hand of Justice", of = "npc:9019" },
+	} } } })
+	local t = of.tableLines and of.tableLines[1]
+	assert(t and #of.lines == 0 and t[1].text == "DROP TABLES" and #t.cols == 2 and t.cols[1].title == "Kills"
+		and t.cols[2].title == "Hand of Justice", "values of things are one table, a column each label")
+	assert(#t == 3 and t[2].cells[1] == "4" and t[2].cells[2] == "—" and t[3].cells[1] == "2"
+		and t[3].cells[2][1] == "None known" and t[3].cells[2][2] == WC.Style.CAPTION and t[2].wrap, "a row each thing, its own values in their tone, its name wrapping")
 end
 return "ok"
 """

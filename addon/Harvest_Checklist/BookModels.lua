@@ -22,7 +22,7 @@ local NO_ICON, COIN_ICON = 134400, 133784
 -- a trainer's kind (Book's fact trainerType: C_Trainer.GetTrainerType, Enum.TrainerType)
 local TRAINER = bs.TRAINER
 
-local ATLAS = { vendor = "crosshair_buy_32", trainer = "crosshair_trainer_32", giver = "questnormal",
+local ATLAS = { vendor = "crosshair_buy_32", trainer = "crosshair_trainer_32", giver = S.QUEST.offered,
 	service = "chatballon", creature = "vignettekill", object = "vignetteloot" }
 local NODES = { [182] = "professions_tracking_herb", [186] = "professions_tracking_ore" }
 local NODE_WORDS, CLASS = bs.NODE_WORDS, bs.CLASS
@@ -1153,6 +1153,11 @@ function M.creditSections()
 	return out
 end
 
+-- a quest's title, from the game, else other players' records
+local function questName(q)
+	local c = C.Claims.Quest(q)
+	return questTitle(q) or (c and c.title) or ("quest %d"):format(q)
+end
 -- whether this character, and another of the player's, knows recipe spell (below)
 local knownBy
 -- The catalog's facts of a recipe (tools/make_profession_spells.py; the design,
@@ -1388,6 +1393,13 @@ function M.itemSections(id)
 	end
 	table.sort(used, function(x, y) return x.name < y.name end)
 	if #used > 0 then out[#out + 1] = { label = "Used in", right = tostring(#used), rows = used } end
+	-- the quests that ask for it (other players' records of the quest cache: an objective, never a reward)
+	local asking = {}
+	for _, a in ipairs(C.Claims.QuestsAsking(id)) do
+		asking[#asking + 1] = { key = "askedby:" .. a.quest, name = questName(a.quest), right = ("%d needed"):format(a.amount),
+			atlas = ART.quest, link = { quest = a.quest }, go = P.thing("quest:" .. a.quest) }
+	end
+	if #asking > 0 then out[#out + 1] = { label = "Quests that ask for it", right = tostring(#asking), rows = asking } end
 	for _, s2 in ipairs(M.craftSections(id)) do out[#out + 1] = s2 end
 	-- what it holds itself (other players' opening of it): no way to get it, so on the page
 	for _, s2 in ipairs(waySections or {}) do if not s2.way and s2.label ~= "Taught by" then out[#out + 1] = s2 end end
@@ -1786,11 +1798,6 @@ function M.makeWays(id)
 end
 local function teacherWords(m)
 	return M.learnShort(m.spell)
-end
--- a quest's title, from the game, else other players' records
-local function questName(q)
-	local c = C.Claims.Quest(q)
-	return questTitle(q) or (c and c.title) or ("quest %d"):format(q)
 end
 -- whether anyone was seen finishing quest q: this character, or other players' records of where it is
 -- handed in (EG Link's enders, recorded from hand-ins)
@@ -4202,10 +4209,13 @@ function M.encounterSections(encId)
 			rows[#rows + 1] = { key = "enc:diff", name = "Difficulties", right = table.concat(ds, ", ") }
 		end
 		if #enc.positions > 0 then
+			-- where it was pulled, by the map's name: an instance's own (no zone map of the client's holds
+			-- its ground: its world yards say nothing a player can find)
 			local p = enc.positions[1]
-			local place = p.uiMap and p.uiMap > 0 and zoneName(p.uiMap) or ("map " .. tostring(p.map))
-			rows[#rows + 1] = { key = "enc:pos", name = "Pull positions",
-				right = ("%s (%s: %d, %d)"):format(plural(#enc.positions, "spot", "spots"), place, p.x, p.y) }
+			local inst = C.Claims.Instance(p.map)
+			local place = p.uiMap and p.uiMap > 0 and zoneName(p.uiMap) or (inst and inst.name)
+			rows[#rows + 1] = { key = "enc:pos", name = "Pulled", right = place and ("%s in %s"):format(plural(#enc.positions, "spot", "spots"), place)
+				or plural(#enc.positions, "spot", "spots") }
 		end
 		out[#out + 1] = { label = "Encounter", right = "", rows = rows }
 		if #enc.bosses > 0 then

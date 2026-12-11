@@ -72,14 +72,15 @@ pub(super) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
             tagged(&["distance"],json!({"target":s,"map":i,"x":n,"y":n}),&[])
         ]},
         "button":object(json!({"label":s,"detail":s,"macro":s,"cost":b,"times":i,"guide":reference("place"),"pin":reference("place"),"to":s,"open_tab":b}),&["label"]),
-        // a fact is a thing (its own door and icon) or a typed value the panel formats: never words
+        // a fact is a thing (its own door and icon) or a typed value the panel formats: never words; a
+        // value's `of` names the thing it is of (an address), so values of several things are a table
         "fact":{"anyOf":[
             object(json!({"kind":{"type":"string","enum":["thing"]},"to":s}),&["kind","to"]),
-            tagged(&["count","percent"],json!({"n":n}),&["label","n"]),
-            tagged(&["money"],json!({"copper":i}),&["label","copper"]),
-            tagged(&["date"],json!({"at":i}),&["label","at"]),
-            tagged(&["change"],json!({"before":n,"after":n,"money":b}),&["label","before","after"]),
-            tagged(&["none"],json!({}),&["label"])
+            tagged(&["count","percent"],json!({"n":n,"of":s}),&["label","n"]),
+            tagged(&["money"],json!({"copper":i,"of":s}),&["label","copper"]),
+            tagged(&["date"],json!({"at":i,"of":s}),&["label","at"]),
+            tagged(&["change"],json!({"before":n,"after":n,"money":b,"of":s}),&["label","before","after"]),
+            tagged(&["none"],json!({"of":s}),&["label"])
         ]},
         "weights":object(json!({"source":{"type":"string","enum":["addon","profile","reasoning"]},"addon":s,"stats":{"type":"array","minItems":1,"items":reference("weight")}}),&["source","stats"]),
         "weight":object(json!({"stat":s,"weight":n}),&["stat","weight"])

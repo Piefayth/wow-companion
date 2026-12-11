@@ -95,16 +95,6 @@ do
 		end
 	end
 end
--- a run of rows never holds pictures and glyphs both (Style.IconKind): every place drawn is asked
-out.mixed = ""
-do
-	local lay = tool.list.Lay
-	tool.list.Lay = function(self, ...)
-		local y = lay(self, ...)
-		if self.mixed then out.mixed = out.mixed .. tool:Top().id .. " " end
-		return y
-	end
-end
 local function rows()
 	local t = {}
 	for _, it in ipairs(tool.formFocus and tool.fields or tool.items) do t[#t + 1] = it.key end
@@ -3670,7 +3660,6 @@ def main():
     want("Posts: the sold under their own label, what each pays, no cancel", o["yours_rows"],
          "BEATEN:Heavy Leather x10:180c:Cancel for 12c|:Heavy Leather x4:190c:Cancel for 12c|FIRST IN LINE:Stranglekelp x5:40c:Cancel for 12c|SOLD:Heavy Leather x2:950c:nil")
     want("Sell's headings on screen", o["sell_labels_shown"], "TO POST,HELD BACK")
-    want("no run of rows mixes pictures and glyphs", o["mixed"], "")
     want("Buy's headings on screen", o["front_labels_shown"], "THE HOUSE")
     want("the cursor held on the page's one stop", o["held"], True)
     want("cross on Sell names it", o["selling_prompt"], "Sell")

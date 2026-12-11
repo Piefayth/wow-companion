@@ -1212,11 +1212,13 @@ end
 -- box-sized icon clear of its container holds them clear); a glyph (an atlas, or a file that is no icon art:
 -- a mailbox, a quest's mark) as it is, the box whole; nil hides it. Style.IconAlpha(tex, a) fades
 -- both. Style.IconKind(icon, atlas) -> "art" (an item's or a spell's picture: a file ID, or a file
--- of Interface\Icons), "glyph", or nil. One set never holds both (the player, 2026-12-05: rimmed
--- pictures beside bare glyphs on the Counter's doors looked bad): a list's run, a tile grid;
--- list.mixed says a run of a Style.List's that does, and the pages' tests fail on it.
+-- of Interface\Icons), "glyph", or nil. A row's icon is its own thing's: a list holding items and
+-- quests shows each its own kind's, in the order given.
 local ICON_CROP, ICON_RIM, ICON_RIMMED = 0.07, 2, 32
 local ICON_LINE = { 0.42, 0.31, 0.18, 1 }
+-- a quest's marks wherever a quest is drawn (the Compendium's rows, a panel's plan), the game's own
+-- atlases, glyphs as every kind's mark is: to take, to hand in, under way, done
+Style.QUEST = { offered = "QuestNormal", ready = "QuestTurnin", log = "Quest-In-Progress-Icon-yellow", done = "common-icon-checkmark" }
 function Style.IconKind(icon, atlas)
 	if not icon then return nil end
 	if atlas then return "glyph" end
@@ -1420,6 +1422,9 @@ Style.CAPTION = { 0.96, 0.92, 0.82, 0.8 }
 -- how many: the chart's volume strip and a rung's depth bar (cool, never the selection's bronze)
 Style.VOLUME = { 0.55, 0.68, 0.82 }
 Style.GOLD = { 1, 0.82, 0 }
+-- a value's tone as a colour where a change is drawn: better green, worse red (WC.Lines' facts and table
+-- cells; Style.GOOD and BAD are text escapes for words)
+Style.TONE = { good = { 0.55, 0.92, 0.55 }, bad = { 1, 0.5, 0.42 } }
 Style.FONT = { title = "WowCompanionFontTitle", row = "WowCompanionFontRow", caption = "WowCompanionFontCaption",
 	caps = "WowCompanionFontCaps" }
 do
@@ -2899,6 +2904,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 	-- an entry's height at the list's width, from its words alone (kept on it while they and the width
 	-- are the same: a list of thousands is measured once, never at every draw)
 	local function measure(e, w, tail0, inline)
+		if e.room then return e.room end
 		if e.slab then return SLAB end
 		if e.slots then return Style.SlotGridHeight(#e.slots.items, w - 2 * INSET + 4) + 2 * SLOT_PAD end
 		-- a text area: always its lines tall, whatever it holds
@@ -2956,6 +2962,9 @@ function Style.List(content, onChoose, onOpen, onMenu)
 	-- the bar came and went each frame (2026-12-09).
 	local LAY_BUDGET = 3
 	local layOn
+	-- An entry { room = h } is h of room between the rows, never a row or a stop (no key: a fact), where
+	-- the page lays what is not rows in its order among them (a panel's facts and tables between its
+	-- sections' rows: list.tops[i] says where)
 	function list:Lay(entries, y, gap, indent, inline, fill, chevrons)
 		indent = indent or 0
 		local width = math.max(1, content:GetWidth() - indent)
@@ -2982,9 +2991,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		self.tail = chevrons and (8 + CHEVRON + 4) or EDGE
 		wipe(self.labelTops)
 		wipe(self.runs)
-		-- a run with pictures and glyphs both (never: Style.IconKind)
-		self.mixed = nil
-		self.laid, self.y, self.top, self.kinds, self.first = 0, y, y, nil, nil
+		self.laid, self.y, self.top, self.first = 0, y, y, nil
 		-- now: what the view reaches (the rest on the frames after)
 		self:Through(nil, debugprofilestop() + LAY_BUDGET, (self.at or 0) + 2 * math.max(1, self.h or 0))
 		self.lo = nil
@@ -3016,19 +3023,8 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			-- a row laid is identified (what is painted and clicked holds its identity)
 			Style.Ident(entries, i)
 			local label = e.label
-			if label or i == 1 then self.kinds = {} end
-			local icon = e.icon
-			local kind = e._mk
-			if e._mic ~= icon then
-				kind = Style.IconKind(icon, e.atlas)
-				e._mic, e._mk = icon, kind
-			end
-			if kind then
-				self.kinds[kind] = true
-				if self.kinds.art and self.kinds.glyph then self.mixed = i end
-			end
-			-- a label, a field or a slab ends a run: a field and a slab are their own
-			local alone = e.slab or e.field
+			-- a label, a field, a slab or a room ends a run: a field and a slab are their own
+			local alone = e.slab or e.field or e.room
 			if label or alone then close(i - 1) end
 			if label then
 				local big = type(label) == "table" and label.big
@@ -3224,7 +3220,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				-- its words changed since it was laid (a name come): the list laid anew
 				return self:Relay(entries, self.top, self.gap, indent, self.inline, self.width, self.chevrons)
 			end
-			if -s.y + s.h >= lo then
+			if -s.y + s.h >= lo and not e.room then
 				nr = nr + 1
 				local row = self.rows[nr] or makeRow()
 				-- painted, and where, before it is filled: what fills it may ask whether it is in sight

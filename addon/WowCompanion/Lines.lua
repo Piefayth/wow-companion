@@ -295,7 +295,7 @@ function WC.Lines(parent)
 				f.left:SetWordWrap(wraps)
 				f.left:SetMaxLines(wraps and 0 or 1)
 				f.left:SetText(l.text or "")
-				local c = kind == "bad" and { 1, 0.5, 0.42 } or kind == "good" and { 0.55, 0.92, 0.55 }
+				local c = S.TONE[kind]
 					or kind == "title" and S.GOLD or nil
 				local v = (kind == "bad" or kind == "good") and c or S.PARCHMENT
 				f.right:SetTextColor(v[1], v[2], v[3])

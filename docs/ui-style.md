@@ -78,7 +78,7 @@ entire rest of the companion style").
 | a field to type in | `Style.Field`, `Style.FieldBox`, `Style.AreaBox`; money and numbers are `Style.MoneyField` and `Style.NumberField` |
 | an item's tooltip in a pane | `Style.TipBlock` / `Style.ItemTip` |
 | a bar or progress | `Style.Bar`, `Style.Progress` |
-| an icon | `Style.Icon` (with its bark rim); dimmed, `Style.IconDim`. A set never mixes pictures and glyphs (`Style.IconKind`) |
+| an icon | `Style.Icon` (with its bark rim); dimmed, `Style.IconDim`. A row's icon is its own thing's: items and quests in one list each show their own |
 | a heading | `Style.Heading` |
 | dividers | `Style.VineLine`, `Style.VineJoin`, `Style.Spine`, `Style.Hairline`, `Style.Hairframe` |
 | stone | `Style.Stone`, `Style.Well`, `Style.PageRock` |
@@ -356,6 +356,12 @@ alt listed with zeros.
 - **No free words as values.** A fact is a thing (an address, drawn as its page's door with its
   icon) or a typed value: a count, money, a percent, a date, a change (before and after, drawn
   green or red), or none known. Labels are a few words. Explanations belong in the chat answer.
+  A value of one of several things names its thing (`of`, an address), and those values are one
+  table, a row per thing and a column per label: whose value it is is never a guess.
+- **A panel keeps the answer's order**: each section's lines and tables stand where the section
+  is among the rows (a room in the list, `Style.List`'s `room`), never all lines first.
+- **A quest is drawn with its mark** (`Style.QUEST`: to take, to hand in, under way, done)
+  wherever it stands, a plan's step too.
 - **Gear compares as the game compares it**: each piece its own item tooltip (`Style.ItemTip`,
   two side by side in `WC.Lines`' tips line), what is worn beside what replaces it, and under them
   the game's own stat changes (`C_TooltipComparison.GetItemComparisonDelta`). Never a table of

@@ -127,28 +127,9 @@ local function held()
 end
 local function under() return UI.items[UI.stops[UI.sel] or 0] end
 -- frames until what the page shows has arrived (bounded: a stalled queue fails)
--- a run of rows, and a tile grid, never holds pictures and glyphs both (Style.IconKind; the player,
--- 2026-12-05)
-local function unmixed(where)
-	local kinds = {}
-	for _, it in ipairs(UI.items) do
-		if it.heading then kinds = {}
-		elseif not it.note then
-			local set = it.tile and "tile" or "row"
-			local kind = it.atlas and WC.HasAtlas(it.atlas) and "glyph" or WC.Style.IconKind(it.icon)
-			if kind then
-				kinds[set] = kinds[set] or {}
-				kinds[set][kind] = it.name
-				if kinds[set].art and kinds[set].glyph then
-					return problem("%s: one run holds a picture (%s) and a glyph (%s)", where, tostring(kinds[set].art), tostring(kinds[set].glyph))
-				end
-			end
-		end
-	end
-end
 local function settle(where)
 	for _ = 1, 400 do
-		if not C.BookFinding() then frames(1) unmixed(where) return end
+		if not C.BookFinding() then frames(1) return end
 		frames(1)
 	end
 	problem("%s: still finding after 400 frames", where)
@@ -1970,6 +1951,12 @@ for _, want in ipairs({ { "npcknown:901", "Drops (EG Link)", "item:159=2 of 5" }
 	{ "objectknown:903", "Gave (EG Link)", "item:159=1 of 7" }, { "item:2589", "Contains", "item:159=4 of 4" } }) do
 	local _, words = rowsOf(want[1], want[2])
 	if not words:find(want[3], 1, true) then problem("%s's %s: %s", want[1], want[2], words) end
+end
+-- the quests that ask for an item (EG Link's quest 777 asks for 2 of item 159): its page names them, apart
+-- from Get it (an objective is never a reward)
+do
+	local _, asked = rowsOf("item:159", "Quests that ask for it")
+	if not asked:find("askedby:777=2 needed", 1, true) then problem("item 159's Quests that ask for it: %s", asked) end
 end
 -- the item's page through the window: the cursor down every row (the preview drawn for each), each
 -- row pressed and its place walked the same way, then circle back: nothing throws, no list is empty

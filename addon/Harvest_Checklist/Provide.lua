@@ -757,25 +757,6 @@ if WC.Pages and WC.Pages.Register then
 		return nil
 	end
 
-	-- Keep every Style.List run icon-homogeneous (art icons vs atlas glyphs never mixed in one run).
-	local function normalizeRuns(items)
-		local i = 1
-		while i <= #items do
-			local j = i + 1
-			while j <= #items and not items[j].label do j = j + 1 end
-			local hasArt, hasGlyph = false, false
-			for k = i, j - 1 do
-				local ik = S and S.IconKind and S.IconKind(items[k].icon, items[k].atlas)
-				if ik == "art" then hasArt = true elseif ik == "glyph" then hasGlyph = true end
-			end
-			if hasArt and hasGlyph then
-				for k = i, j - 1 do items[k].icon, items[k].atlas = nil, nil end
-			end
-			i = j
-		end
-	end
-
-
 	local function attachVisuals(page, parsed, ctx)
 		local kind, sub, arg = parsed.kind, parsed.sub, parsed.arg
 		local num = parsed.itemID or tonumber(arg)
@@ -805,7 +786,7 @@ if WC.Pages and WC.Pages.Register then
 				local marks = {}
 				for i, sp in ipairs(q.spots) do
 					if sp.map == first.map then
-						marks[#marks + 1] = { x = sp.x, y = sp.y, atlas = sp.role == "Ends" and "questturnin" or "questnormal",
+						marks[#marks + 1] = { x = sp.x, y = sp.y, atlas = sp.role == "Ends" and WC.Style.QUEST.ready or WC.Style.QUEST.offered,
 							lit = i == 1, label = sp.name, key = "qspot:" .. i }
 					end
 				end
@@ -954,7 +935,6 @@ if WC.Pages and WC.Pages.Register then
 				end
 			end
 		end
-		normalizeRuns(page.items)
 		if page.waiting then
 			if #page.lines == 0 and not (page.map and page.map.loading) then
 				page.lines[1] = { loading = { words = "Reading records" } }
