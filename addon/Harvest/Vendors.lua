@@ -49,7 +49,8 @@ local function row(i)
 end
 
 -- the items' data arriving, heard while the open window lacks a row
-local arriving = CreateFrame("Frame")
+local arriving = H.Frame("Vendors.arriving")
+arriving:UnregisterAllEvents()
 local function waiting(on)
 	for _, event in ipairs({ "ITEM_DATA_LOAD_RESULT", "GET_ITEM_INFO_RECEIVED" }) do
 		if on then arriving:RegisterEvent(event) else arriving:UnregisterEvent(event) end
@@ -74,7 +75,7 @@ local function read()
 	H.Write(rec)
 end
 
-H.Events({
+H.Events("Vendors", {
 	MERCHANT_SHOW = function()
 		open, last = true, nil
 		read()

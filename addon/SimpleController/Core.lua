@@ -212,3 +212,27 @@ end)
 function SC.AfterCombat(fn)
 	if InCombatLockdown() then afterCombat[#afterCombat + 1] = fn else fn() end
 end
+
+-- Keyed persistent frames and event listeners for addons of the suite (reused on dev-load).
+SC.frames = SC.frames or {}
+function SC.Frame(key, parent)
+	local frame = SC.frames[key]
+	if not frame then
+		frame = CreateFrame("Frame", nil, parent)
+		SC.frames[key] = frame
+	end
+	return frame
+end
+function SC.Events(key, list, onEvent)
+	local frame = SC.Frame(key)
+	if frame.UnregisterAllEvents then frame:UnregisterAllEvents() end
+	if type(list) == "string" then
+		pcall(frame.RegisterEvent, frame, list)
+	elseif type(list) == "table" then
+		for k, v in pairs(list) do
+			if v then pcall(frame.RegisterEvent, frame, type(k) == "number" and v or k) end
+		end
+	end
+	frame:SetScript("OnEvent", onEvent)
+	return frame
+end

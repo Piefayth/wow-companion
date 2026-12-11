@@ -35,8 +35,7 @@ local function look()
 end
 
 local wait = 0
-local frame = CreateFrame("Frame")
-frame:SetScript("OnUpdate", function(self, elapsed)
+H.Update("Path", function(self, elapsed)
 	wait = wait + elapsed
 	if wait < PERIOD or not H.model then return end
 	wait = 0

@@ -68,7 +68,5 @@ do
 	end
 	_G["BINDING_NAME_CLICK WCCombatInteractTap:LeftButton"] = "Combat loot (loot or interact, in combat too)"
 
-	local login = CreateFrame("Frame")
-	login:RegisterEvent("PLAYER_LOGIN")
-	login:SetScript("OnEvent", function() SimpleController.AfterCombat(setup) end)
+	SimpleController.Events("Interact/Login", "PLAYER_LOGIN", function() SimpleController.AfterCombat(setup) end)
 end

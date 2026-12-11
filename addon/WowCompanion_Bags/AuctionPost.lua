@@ -83,10 +83,7 @@ end)
 -- every price of the Counter tab: money in columns (Style.lua)
 local money = WC.Style.Money
 
-local events = CreateFrame("Frame")
-events:RegisterEvent("AUCTION_HOUSE_SHOW")
-events:RegisterEvent("AUCTION_HOUSE_CLOSED")
-events:SetScript("OnEvent", function(_, event)
+WC.KeptEvents("Bags/AuctionPost", { "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED" }, function(_, event)
 	sellPending = nil
 	wipe(failed)
 	wipe(posted)

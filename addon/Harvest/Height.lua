@@ -44,7 +44,7 @@ local broken -- a fix failed with an error, or a give-back failed: none is tried
 local job -- the fix under way: { inst, anchors = { { id, x, y, z } }, n (the one tracked), set (the frame's
           -- time it was tracked), same (the distance read inside the call, when it changed), readings,
           -- kept (the player's tracking), done }
-local frame = CreateFrame("Frame")
+local frame = H.Frame("Height")
 frame:Hide()
 
 local function timed(fn, ...)
@@ -176,6 +176,7 @@ frame:SetScript("OnUpdate", function()
 		error(err, 0)
 	end
 end)
+frame:UnregisterAllEvents()
 frame:RegisterEvent("PLAYER_LOGOUT")
 frame:RegisterEvent("PLAYER_REGEN_DISABLED")
 frame:SetScript("OnEvent", function()

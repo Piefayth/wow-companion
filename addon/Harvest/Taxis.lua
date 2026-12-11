@@ -86,8 +86,8 @@ local function flight()
 	H.Write(rec)
 end
 
-H.MapChanged(look)
-H.Events({
+H.MapChanged("Taxis", look)
+H.Events("Taxis", {
 	PLAYER_ENTERING_WORLD = look,
 	ZONE_CHANGED_NEW_AREA = look,
 	ZONE_CHANGED = look,

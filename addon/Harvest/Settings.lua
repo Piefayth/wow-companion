@@ -11,7 +11,7 @@ local H = Harvest
 
 local LARGE = 20 * 1024 * 1024
 
-H.Events({
+H.Events("Settings", {
 	PLAYER_LOGIN = function()
 		local kept = H.Kept()
 		local name = "Record"

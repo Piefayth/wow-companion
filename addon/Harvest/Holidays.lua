@@ -63,7 +63,7 @@ local function look()
 	H.Write({ kind = "events", events = set })
 end
 
-H.On(function(rec)
+H.On("Holidays", function(rec)
 	if rec.kind == "session" then now = rec.events end
 end)
 
@@ -72,7 +72,7 @@ local asked
 -- the client already holding what the server sent (measured 2026-12-04: no event in 3 s, every
 -- holiday unknown for the whole UI session). So the answer is remembered for the login
 -- (HarvestDB.calendarKnown, cleared at each login) and a reload reads the calendar at once.
-H.Events({
+H.Events("Holidays", {
 	PLAYER_ENTERING_WORLD = function(isLogin, isReload)
 		if isLogin then HarvestDB.calendarKnown = nil end
 		if isReload and HarvestDB.calendarKnown then
@@ -91,8 +91,7 @@ H.Events({
 })
 
 local wait = 0
-local ticker = CreateFrame("Frame")
-ticker:SetScript("OnUpdate", function(_, elapsed)
+H.Update("Holidays.ticker", function(_, elapsed)
 	wait = wait + elapsed
 	if wait < 60 or not H.model then return end
 	wait = 0

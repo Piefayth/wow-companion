@@ -56,8 +56,7 @@ local function sample()
 end
 
 local wait = 0
-local frame = CreateFrame("Frame")
-frame:SetScript("OnUpdate", function(self, elapsed)
+H.Update("Travel.sample", function(self, elapsed)
 	wait = wait + elapsed
 	if wait < SAMPLE or not H.model then return end
 	wait = 0
@@ -69,7 +68,7 @@ frame:SetScript("OnUpdate", function(self, elapsed)
 	end
 end)
 
-H.Events({
+H.Events("Travel", {
 	UNIT_SPELLCAST_SUCCEEDED = function(_, _, spell)
 		spell = H.Read("travel.spell", spell)
 		if spell then M.TravelSpell(travel, GetTime(), spell) end

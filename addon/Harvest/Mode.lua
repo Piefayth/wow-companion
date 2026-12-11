@@ -82,7 +82,7 @@ local function restore()
 	for name, value in pairs(db().modeKept) do set(name, value) end
 end
 
-H.Events({
+H.Events("Mode", {
 	PLAYER_LOGIN = H.ModeApply,
 	PLAYER_LOGOUT = restore,
 	CVAR_UPDATE = function(name, value)

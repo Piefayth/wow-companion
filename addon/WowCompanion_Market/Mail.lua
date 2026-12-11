@@ -175,7 +175,7 @@ end
 -- Blizzard's Open All waits this long between takes, and while a command is out
 local MIN_DELAY = 0.15
 local job
-local loop = CreateFrame("Frame")
+local loop = WC.KeptFrame("Market/Mail.loop")
 loop:Hide()
 
 local function finish(why)
@@ -352,7 +352,7 @@ end)
 local function sendOut() return sending ~= nil and sending.state == "out" end
 -- a command out (a return, a delete, any the game was found busy with): the bus told as the game is
 -- done with it (nothing else says so)
-local commands = CreateFrame("Frame")
+local commands = WC.KeptFrame("Market/Mail.commands")
 commands:Hide()
 commands:SetScript("OnUpdate", function(self)
 	if C_Mail.IsCommandPending() then return end
@@ -501,7 +501,7 @@ function M.Sending() return sending end
 -- a send made in Blizzard's own Send tab (theirs shows while ours does not stand in: a fight, the agents
 -- off) is the same send to the bus: a post-hook on their Lua, read off what it sends, never a hook on the API
 if SendMailFrame_SendMail and SendMailNameEditBox then
-	hooksecurefunc("SendMailFrame_SendMail", function()
+	WC.KeptSecureHook(WC.Kept("Market/Mail"), "sendMail", nil, "SendMailFrame_SendMail", function()
 		local carried = {}
 		for _, it in ipairs(M.Attached()) do carried[it.id] = (carried[it.id] or 0) + it.n end
 		sending = { to = SendMailNameEditBox:GetText(), items = carried, money = GetSendMailMoney() or 0,
@@ -612,17 +612,11 @@ local function keepReading()
 	WowCompanionMarketDB.mailSeen[me()] = { at = time(), letters = letters, more = math.max(0, (total or shown) - shown) }
 end
 
-local f = CreateFrame("Frame")
-f:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_SHOW")
-f:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_HIDE")
-f:RegisterEvent("MAIL_INBOX_UPDATE")
-f:RegisterEvent("MAIL_FAILED")
-f:RegisterEvent("MAIL_SEND_SUCCESS")
-f:RegisterEvent("SECURE_TRANSFER_CANCEL")
-f:RegisterEvent("CLOSE_INBOX_ITEM")
-f:RegisterEvent("UPDATE_PENDING_MAIL")
-f:RegisterEvent("PLAYER_ENTERING_WORLD")
-f:SetScript("OnEvent", function(_, event, a)
+WC.KeptEvents("Market/Mail", {
+	"PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE",
+	"MAIL_INBOX_UPDATE", "MAIL_FAILED", "MAIL_SEND_SUCCESS", "SECURE_TRANSFER_CANCEL",
+	"CLOSE_INBOX_ITEM", "UPDATE_PENDING_MAIL", "PLAYER_ENTERING_WORLD",
+}, function(_, event, a)
 	if event == "UPDATE_PENDING_MAIL" or event == "PLAYER_ENTERING_WORLD" then
 		WC.Style.RedrawHeadIndicators()
 		return
