@@ -728,13 +728,13 @@ return function(file)
             current[t] = false
             local p = locate(node.parent)
             local k = node.key
-            local v = type(p) == "table" and rawget(p, nodes[k] and locate(k) or k)
+            local v = type(p) == "table" and (rawget(p, k) or (nodes[k] and rawget(p, locate(k))))
             current[t] = type(v) == "table" and v or false
             return current[t]
         end
         local function matches(was, now)
-            if nodes[was] then return type(now) == "table" and rawequal(locate(was), now) end
             if rawequal(was, now) then return true end
+            if nodes[was] then return type(now) == "table" and rawequal(locate(was), now) end
             if type(was) == "function" and type(now) == "function" then
                 return source(was) == "@" .. file and source(now) == "@" .. file
             end
@@ -751,8 +751,9 @@ return function(file)
                 local fields = node.fields
                 for i = 1, #fields, 2 do
                     local k, v = fields[i], fields[i+1]
-                    local value = rawget(now, nodes[k] and locate(k) or k)
-                    if nodes[v] or not rawequal(v, value) then field(t, k, v, value) end
+                    local value = rawget(now, k)
+                    if value == nil and nodes[k] then value = rawget(now, locate(k)) end
+                    if not rawequal(v, value) then field(t, k, v, value) end
                 end
             end
         end
@@ -764,7 +765,12 @@ return function(file)
             for _, loss in ipairs(lost) do
                 local t, k, v = unpack(loss)
                 local p = locate(t)
-                if not p or not matches(v, rawget(p, nodes[k] and locate(k) or k)) then
+                local value
+                if p then
+                    value = rawget(p, k)
+                    if value == nil and nodes[k] then value = rawget(p, locate(k)) end
+                end
+                if not matches(v, value) then
                     local name = path(t, k)
                     if not first or name < first then first = name end
                 end

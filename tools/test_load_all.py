@@ -25,6 +25,8 @@ def main():
         WowCompanion_Strip = {Send = function() end}
         Registry = {nested = {value = 7, callback = function() end}}
         Registry.self = Registry
+        local items = {}
+        Registry.kept = {[items] = {items = items}}
     """, name="@Publisher.lua")
     compare = snapshot("Publisher.lua")
     lua.execute("Registry.nested = {value = 7, callback = function() end}", name="@Publisher.lua")
