@@ -158,10 +158,11 @@ function H.On(key, fn)
 	if not subs.byKey[key] then subs.order[#subs.order + 1] = key end
 	subs.byKey[key] = fn
 end
-local telling, queue = false, {}
+local telling, queue, tail = false, {}, 0
 function H.Tell(rec, written, line)
 	if telling then
-		queue[#queue + 1] = { rec, written, line }
+		tail = tail + 1
+		queue[tail] = { rec, written, line }
 		return
 	end
 	telling = true
@@ -176,7 +177,7 @@ function H.Tell(rec, written, line)
 			end
 		end
 		head = head + 1
-		local nextItem = queue[head]
+		local nextItem = head <= tail and queue[head] or nil
 		if nextItem then
 			queue[head] = nil
 			r, w, l = nextItem[1], nextItem[2], nextItem[3]
@@ -184,6 +185,7 @@ function H.Tell(rec, written, line)
 			r = nil
 		end
 	end
+	tail = 0
 	telling = false
 end
 
