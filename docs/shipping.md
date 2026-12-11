@@ -14,7 +14,7 @@ and their DLLs, and the empty folders player/ and models/.
 - `WowCompanion` (106 files): The shared engine of the WoW Companion addons: modules, settings, the Blizzard look, the controller's focus helpers, capabilities, the board.
 - `WowCompanion_Agent` (51 files): The agents' half: the Companion window, conversations, the export, agent code and modules.
 - `WowCompanion_Bags` (14 files): A verdict for every item (Simple Controller: Bags' sections, when it is loaded); auctioning the bags, bag swap and making room; the Counter tab, every service's place, standing in for the auction house and the mailbox.
-- `WowCompanion_Errands` (7 files): Your to-do list, added by the agents, ticked off by the game.
+- `WowCompanion_Errands` (6 files): Your to-do list, added by the agents, ticked off by the game.
 - `WowCompanion_Items` (4 files): Every item of the game by its name, quality and the level it needs, as the game and its server give them, so the companion's pages name an item at once instead of asking the server for each.
 - `WowCompanion_Link` (9 files): The bridge to the companion on your PC: its messages, dictation into the chat box, the data strip, the minimap status.
 - `WowCompanion_Loot` (4 files): What your kills, skinning, gathering and fishing give, per creature, node and zone, from Harvest's records, for the Compendium, the tooltips and the agents.
@@ -204,7 +204,7 @@ and their DLLs, and the empty folders player/ and models/.
 - tools/shot.ps1
 - tools/taint_audit.py
 
-## Source (93)
+## Source (94)
 
 - Cargo.lock
 - Cargo.toml
@@ -248,11 +248,12 @@ and their DLLs, and the empty folders player/ and models/.
 - src/agent/engine/agy/schema_full.jsonl
 - src/agent/engine/agy/tools.jsonl
 - src/agent/engine/agy/unknown.jsonl
+- src/agent/engine/claude.rs
+- src/agent/engine/claude/stream.rs
 - src/agent/engine/codex.rs
 - src/agent/engine/default_runs.json
 - src/agent/panel.rs
 - src/agent/spoken.rs
-- src/agent/stream.rs
 - src/auctions.rs
 - src/audit.rs
 - src/backups.rs

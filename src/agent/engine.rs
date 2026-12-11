@@ -1,42 +1,12 @@
-//! Agent CLIs other than `claude -p`, chosen per conversation in settings.toml:
-//! `agent_cli_<conversation> = "<engine>"` (`main`, `l1`, `l2`, `r1`, `r2`, `quick`, and
-//! `think` for the `think` command) and `agent_model_<conversation> = "<model>"` (unset:
-//! the engine's own default). A conversation set to none (or to `claude`) is agent.rs's
-//! `claude -p`, untouched: `Session`'s start, thinking time and forget hand over to this
-//! module only when the conversation names an engine, and its finish only for a round an
-//! engine started; `the_default_slot_runs_claude_exactly_as_before` holds the default to
-//! what it was. Settings are read per turn so edits to settings.toml take effect without
-//! restarting. What each engine does differently from `claude -p` is its
-//! module's header, and the log says it when a conversation first runs on it. The
-//! `agent=` option, `think` and `reflect`'s models are `claude -p`'s: a conversation on
-//! an engine runs on its `agent_model_`, its thinking time too.
+//! Agent CLIs selected per conversation by `agent_cli_<conversation>` in settings.toml.
+//! A Session starts every round through Engine and finishes it through the reader named
+//! by the round's on-disk engine marker. A missing marker belongs to the default engine.
+//! A thinking round uses a fresh thread and leaves conversation state untouched.
 //!
-//! An engine is a module of its own under engine/ implementing `Engine`, named by two
-//! lines below (its `mod` and its entry in ENGINES). Removing one is deleting its module
-//! (its .rs and its folder of fixtures) and those two lines; nothing else names it
-//! (`nothing_outside_its_module_names_an_engine`). Adding one is a module and two lines.
-//!
-//! What every engine shares, here: a conversation's thread is its engine's own
-//! (`thread-<engine>[-<conversation>].txt` in the companion's folder), so switching
-//! engines starts that engine's thread and switching back resumes the old one; so are
-//! the dates of what that thread was last told (`rules-seen-`, `notes-seen-` with the
-//! same key). The request is told as the default's is (agent.rs `message`: the character
-//! when it changed, the topic files changed since), with the rules (`agent/rules.md`,
-//! `agent/think.md` for a thinking time) and the appended prompt (the conversation, the
-//! profile, its notes, where the character is, the setup) read afresh for every request;
-//! engines that support a model-call limit get Claude's budget (60). The answer is the `say` plus `steps` the
-//! game reads (agent.rs `schema` and `spoken`). A compaction goes to an engine that
-//! `compacts`, and is refused, saying so, by one that does not.
-//!
-//! A round's engine and the thread it was asked to go on are files in its job's run
-//! folder (`round-<n>.engine`, `round-<n>.thread`, src/runs.rs), so they last exactly as
-//! long as the run: a copy that takes over, at any point until the answer is delivered,
-//! reads the round as the engine that started it. What the engine writes to run
-//! (configuration, hooks) goes in a folder of the round's own, `engines\<job>-<round>\`,
-//! with the companion's exe linked into it (`bin\`): its hooks call that copy, which no
-//! restart's clearing of `bin` can take from under a round still running. That folder
-//! goes once the round's process has ended and been read, or, left by a companion that
-//! ended or a start that failed, once its job's run folder has gone.
+//! The default uses the slot's original files and runs from the job folder's inputs.
+//! Additional engines have their own thread and prompt stamps, a persistent workspace
+//! per slot and a temporary workspace for thinking. Their hooks use a linked copy of
+//! the companion executable that remains available across restarts.
 
 use std::{
     fs, io,
@@ -51,7 +21,10 @@ use wow_companion_settings::Settings;
 use super::{Progress, Session, Spoken};
 use crate::runs::{Ending, Followed, Run};
 
-// Every engine: its module and its entry.
+mod claude;
+const DEFAULT: &dyn Engine = &claude::Claude;
+
+// Optional engines can be removed with their module and registry entry.
 mod agy;
 mod codex;
 const ENGINES: &[&dyn Engine] = &[&agy::Agy, &codex::Codex];
@@ -72,7 +45,11 @@ pub(super) trait Engine: Sync {
     /// `folder`, the round's own, as `start` left it.
     fn reader(&self, resumed: Option<&str>, folder: &Path) -> Box<dyn Reader>;
     /// `engine-hook <name> <args>`: what its runs call back into the companion for.
-    fn hook(&self, args: &[String]) -> io::Result<()>;
+    fn hook(&self, args: &[String]) -> io::Result<()> {
+        Err(io::Error::other(format!("no {} engine hook {args:?}", self.name())))
+    }
+    /// Keep the stream suitable for replay in the conversation's thinking log.
+    fn thinking_log(&self, stream: String) -> String { stream }
     /// Called after a non-thinking round succeeds (Answered or OutOfSteps).
     fn committed(&self, _slot: &str, _folder: &Path, _thread: Option<&str>) {}
     /// Called when a conversation's thread on this engine is forgotten.
@@ -98,8 +75,7 @@ pub(super) struct Turn<'a> {
     pub(super) turns: &'a str,
     /// the round's own folder, for what the engine writes to run
     pub(super) folder: &'a Path,
-    /// the companion's exe as linked into the round's folder, for its hooks and the
-    /// agent's strip reader
+    /// The executable for this round's hooks and strip reader.
     pub(super) exe: &'a Path,
 }
 
@@ -117,52 +93,78 @@ pub(super) enum Ended {
     /// the schema'd answer (`say`, `steps`...)
     Answered { thread: Option<String>, answer: Value, context: Option<(u64, u64)> },
     /// the step limit ended it first: the work so far stands, the conversation can go on
-    OutOfSteps { thread: Option<String> },
+    OutOfSteps { thread: Option<String>, context: Option<(u64, u64)> },
+}
+
+struct Answer {
+    pub(super) spoken: Spoken,
+    pub(super) thread: Option<String>,
+    pub(super) context: Option<(u64, u64)>,
+}
+
+fn read_stream(
+    mut reader: Box<dyn Reader>,
+    follow: impl FnOnce(&mut dyn FnMut(&str)) -> io::Result<Followed>,
+    end: impl FnOnce(Box<dyn Reader>, Ending) -> io::Result<Ended>,
+    mut progress: impl FnMut(Progress),
+) -> io::Result<Option<Answer>> {
+    let Followed::Ended(ending) = follow(&mut |line| reader.line(line, &mut progress))? else { return Ok(None) };
+    let (spoken, thread, context) = match end(reader, ending)? {
+        Ended::Answered { answer, thread, context } => (super::spoken(&answer)?, thread, context),
+        Ended::OutOfSteps { thread, context } => (
+            Spoken { say: String::new(), inbox: None, look: false, fresh: false, modules: Vec::new(), out_of_steps: true },
+            thread, context,
+        ),
+    };
+    Ok(Some(Answer { spoken, thread, context }))
 }
 
 /// A conversation's engine and the model asked of it.
-pub(super) struct Chosen {
+struct Chosen {
     engine: &'static dyn Engine,
     model: Option<String>,
 }
 
-/// The engine conversation `slot` is set to, None for `claude -p`; an error when
-/// settings.toml names one there is none of.
-pub(super) fn chosen(slot: &str) -> Option<io::Result<Chosen>> {
+/// Resolve each round afresh so edits to settings take effect on the next request.
+fn chosen(session: &Session, thinking: bool) -> io::Result<Chosen> {
     let settings = Settings::load();
-    let chosen = chosen_in(&settings, slot);
-    if let Some(Ok(chosen)) = &chosen {
-        // what it does differently, once a process for each engine
-        static SAID: Mutex<Vec<&str>> = Mutex::new(Vec::new());
-        let mut said = SAID.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if !said.contains(&chosen.engine.name()) {
-            said.push(chosen.engine.name());
-            println!("agent CLI {}: {}", chosen.engine.name(), chosen.engine.differences());
-        }
+    let Some(chosen) = chosen_in(&settings, &session.slot) else {
+        let model = if thinking && !session.thinking.is_empty() { &session.thinking } else { &session.model };
+        return Ok(Chosen { engine: DEFAULT, model: (!model.is_empty()).then(|| model.clone()) });
+    };
+    let chosen = chosen?;
+    // Announce an optional engine's differences once per companion process.
+    static SAID: Mutex<Vec<&str>> = Mutex::new(Vec::new());
+    let mut said = SAID.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !said.contains(&chosen.engine.name()) {
+        said.push(chosen.engine.name());
+        println!("agent CLI {}: {}", chosen.engine.name(), chosen.engine.differences());
     }
-    chosen
+    Ok(chosen)
 }
 
+// An optional engine overrides the default CLI and its session model together.
 fn chosen_in(settings: &Settings, slot: &str) -> Option<io::Result<Chosen>> {
     let conversation = wow_companion_voice::Slot::named(slot);
-    let name = settings.get(&format!("agent_cli_{conversation}")).filter(|name| *name != "claude")?;
+    let name = settings.get(&format!("agent_cli_{conversation}")).and_then(namespace)?;
     let model = settings.get(&format!("agent_model_{conversation}")).map(str::to_string);
     Some(engine(name).map(|engine| Chosen { engine, model }))
 }
 
+fn engines() -> impl Iterator<Item = &'static dyn Engine> {
+    std::iter::once(DEFAULT).chain(ENGINES.iter().copied())
+}
+
 fn engine(name: &str) -> io::Result<&'static dyn Engine> {
-    ENGINES.iter().copied().find(|engine| engine.name() == name).ok_or_else(|| {
-        let known: Vec<&str> = ENGINES.iter().map(|engine| engine.name()).collect();
-        io::Error::other(format!("there is no agent CLI {name:?}: the names are claude, {}", known.join(", ")))
+    engines().find(|engine| engine.name() == name).ok_or_else(|| {
+        let known: Vec<&str> = engines().map(Engine::name).collect();
+        io::Error::other(format!("there is no agent CLI {name:?}: the names are {}", known.join(", ")))
     })
 }
 
 /// Display label for a configured engine name, if known.
 pub(crate) fn label(name: &str) -> Option<&'static str> {
-    if name == "claude" {
-        return Some("Claude");
-    }
-    ENGINES.iter().copied().find(|engine| engine.name() == name).map(Engine::label)
+    engines().find(|engine| engine.name() == name).map(Engine::label)
 }
 
 /// `engine-hook <engine> <args>`.
@@ -170,109 +172,95 @@ pub(crate) fn hook(name: &str, args: &[String]) -> io::Result<()> {
     engine(name)?.hook(args)
 }
 
-/// The key of a conversation's files on an engine: `<engine>` for Main, else
-/// `<conversation>-<engine>` (agent.rs `slot_file` adds the dash).
-fn key(engine: &str, slot: &str) -> String {
-    if slot.is_empty() { engine.to_string() } else { format!("{slot}-{engine}") }
+/// Optional engines have their own files. The default owns the unqualified slot.
+fn namespace(name: &str) -> Option<&str> {
+    (name != DEFAULT.name()).then_some(name)
 }
 
-/// Round `round` of job `job` on the conversation's engine (agent.rs `Session::start`).
-pub(super) fn start(session: &mut Session, chosen: Chosen, job: u64, round: u32, said: &str, context: Option<String>) -> io::Result<Run> {
-    let name = chosen.engine.name();
-    if said == crate::jobs::COMPACT && !chosen.engine.compacts() {
-        return Err(io::Error::other(format!("{name} cannot compact a conversation: start it over instead")));
+impl Session {
+    /// Start a conversation turn, including an explicit compaction.
+    pub fn start(&mut self, job: u64, round: u32, said: &str, context: Option<String>) -> io::Result<Run> {
+        self.start_round(job, round, false, said, context)
     }
-    let thread = thread_file(name, &session.slot).and_then(|file| fs::read_to_string(file).ok());
-    let thread = thread.map(|text| text.trim().to_string()).filter(|text| !text.is_empty());
-    let seen = key(name, &session.slot);
-    let message = session.message(said, context, thread.is_some(), &seen)?;
-    let rules = wow_companion_settings::home().join("agent");
-    let appended = super::appended_prompt(&session.slot, &seen, &session.setup)?;
-    let turn = |folder: &Path, exe: &Path| -> io::Result<(Command, String)> {
-        chosen.engine.start(&Turn {
-            slot: &session.slot,
-            model: chosen.model.as_deref(),
-            thread: thread.as_deref(),
-            rules: &rules.join("rules.md"),
-            appended: &appended,
-            message: &message,
-            thinking: false,
-            turns: super::TURNS,
-            folder,
-            exe,
-        })
-    };
-    begin(name, &session.slot, job, round, false, thread.as_deref(), turn)
-}
 
-/// The conversation's thinking time on its engine (agent.rs `Session::start_thinking`): a
-/// fresh thread every time, never the conversation's.
-pub(super) fn start_thinking(session: &mut Session, chosen: Chosen, job: u64, said: &str) -> io::Result<Run> {
-    let rules = wow_companion_settings::home().join("agent").join("think.md");
-    let seen = key(chosen.engine.name(), &session.slot);
-    let appended = super::appended_prompt(&session.slot, &seen, &session.setup)?;
-    let turn = |folder: &Path, exe: &Path| -> io::Result<(Command, String)> {
-        chosen.engine.start(&Turn {
-            slot: &session.slot,
-            model: chosen.model.as_deref(),
-            thread: None,
-            rules: &rules,
-            appended: &appended,
-            message: said,
-            thinking: true,
-            turns: super::TURNS,
-            folder,
-            exe,
-        })
-    };
-    begin(chosen.engine.name(), &session.slot, job, 0, true, None, turn)
-}
-
-/// The round's markers and folder made, the engine's process started (src/runs.rs);
-/// whatever a start that failed made is taken away again.
-fn begin(
-    name: &str,
-    slot: &str,
-    job: u64,
-    round: u32,
-    thinking: bool,
-    thread: Option<&str>,
-    turn: impl FnOnce(&Path, &Path) -> io::Result<(Command, String)>,
-) -> io::Result<Run> {
-    let runs = crate::runs::folder(job)?;
-    let made_runs = !runs.exists();
-    let folder = if thinking { round_folder(job, round)? } else { slot_folder(name, slot)? };
-    let started = (|| {
-        // the job's run folder first (runs::start makes it too), so no other round's
-        // pruning below takes this round's folder for one whose job is over
-        fs::create_dir_all(&runs)?;
-        prune(job)?;
-        fs::write(runs.join(format!("round-{round}.engine")), name)?;
-        if let Some(thread) = thread {
-            fs::write(runs.join(format!("round-{round}.thread")), thread)?;
-        }
-        if thinking {
-            let _ = fs::remove_dir_all(&folder);
-        }
-        fs::create_dir_all(&folder)?;
-        let exe = own_exe(&folder, job, round)?;
-        let (mut command, stdin) = turn(&folder, &exe)?;
-        // the hooks' exe finds the companion's files from the build it came from
-        let source = std::env::var_os(wow_companion_settings::SOURCE_EXE).map(PathBuf::from);
-        command.env(wow_companion_settings::SOURCE_EXE, source.map_or_else(std::env::current_exe, Ok)?);
-        crate::runs::start(job, slot, round, thinking, command, &stdin)
-    })();
-    if started.is_err() {
-        if thinking {
-            let _ = fs::remove_dir_all(&folder);
-        }
-        let _ = fs::remove_file(runs.join(format!("round-{round}.engine")));
-        let _ = fs::remove_file(runs.join(format!("round-{round}.thread")));
-        if made_runs {
-            let _ = fs::remove_dir_all(&runs);
-        }
+    /// Start a fresh thinking thread before the conversation's turn.
+    pub fn start_thinking(&mut self, job: u64, said: &str) -> io::Result<Run> {
+        self.start_round(job, 0, true, said, None)
     }
-    started
+
+    fn start_round(&mut self, job: u64, round: u32, thinking: bool, said: &str, context: Option<String>) -> io::Result<Run> {
+        let chosen = chosen(self, thinking)?;
+        let name = chosen.engine.name();
+        if !thinking && said == crate::jobs::COMPACT && !chosen.engine.compacts() {
+            return Err(io::Error::other(format!("{name} cannot compact a conversation: start it over instead")));
+        }
+        let seen = match namespace(name) {
+            Some(name) if self.slot.is_empty() => name.to_string(),
+            Some(name) => format!("{}-{name}", self.slot),
+            None => self.slot.clone(),
+        };
+        let (rules, thread, message) = if thinking {
+            ("think.md", None, said.to_owned())
+        } else {
+            let thread = thread_file(name, &self.slot).and_then(|file| fs::read_to_string(file).ok())
+                .map(|text| text.trim().to_owned()).filter(|text| !text.is_empty());
+            let message = self.message(said, context, thread.is_some(), &seen)?;
+            ("rules.md", thread, message)
+        };
+        let appended = super::appended_prompt(&self.slot, &seen, &self.setup)?;
+        let rules = wow_companion_settings::home().join("agent").join(rules);
+        let runs = crate::runs::folder(job)?;
+        let made_runs = !runs.exists();
+        let workspace = workspace(name, &self.slot, job, round, thinking)?;
+        let temporary = workspace.as_ref().filter(|_| thinking);
+        let started = (|| {
+            // the job's run folder first (runs::start makes it too), so no other round's
+            // pruning below takes this round's folder for one whose job is over
+            fs::create_dir_all(&runs)?;
+            fs::write(runs.join(format!("round-{round}.engine")), name)?;
+            if let Some(thread) = &thread {
+                fs::write(runs.join(format!("round-{round}.thread")), thread)?;
+            }
+            let folder = workspace.as_deref().unwrap_or(&runs);
+            let exe = if workspace.is_some() {
+                prune(job)?;
+                if let Some(dir) = temporary {
+                    let _ = fs::remove_dir_all(dir);
+                }
+                fs::create_dir_all(folder)?;
+                own_exe(folder, job, round)?
+            } else {
+                std::env::current_exe()?
+            };
+            let (mut command, stdin) = chosen.engine.start(&Turn {
+                slot: &self.slot,
+                model: chosen.model.as_deref(),
+                thread: thread.as_deref(),
+                rules: &rules,
+                appended: &appended,
+                message: &message,
+                thinking,
+                turns: super::TURNS,
+                folder,
+                exe: &exe,
+            })?;
+            if workspace.is_some() && std::env::var_os(wow_companion_settings::SOURCE_EXE).is_none() {
+                command.env(wow_companion_settings::SOURCE_EXE, std::env::current_exe()?);
+            }
+            crate::runs::start(job, &self.slot, round, thinking, command, &stdin)
+        })();
+        if started.is_err() {
+            if let Some(dir) = temporary {
+                let _ = fs::remove_dir_all(dir);
+            }
+            let _ = fs::remove_file(runs.join(format!("round-{round}.engine")));
+            let _ = fs::remove_file(runs.join(format!("round-{round}.thread")));
+            if made_runs {
+                let _ = fs::remove_dir_all(&runs);
+            }
+        }
+        started
+    }
 }
 
 /// Round folders left by a companion that ended, or by a start that failed, whose job
@@ -343,88 +331,119 @@ fn slot_folder(engine: &str, slot: &str) -> io::Result<PathBuf> {
     Ok(wow_companion_settings::made_dir()?.join("engines").join(format!("slot-{engine}-{key}")))
 }
 
-/// The engine that started this round, None for `claude -p`.
-pub(super) fn of_run(run: &Run) -> Option<&'static dyn Engine> {
-    let name = fs::read_to_string(crate::runs::folder(run.job).ok()?.join(format!("round-{}.engine", run.round))).ok()?;
-    ENGINES.iter().copied().find(|engine| engine.name() == name.trim())
+/// A separately owned workspace, when the engine needs one beside the run's inputs.
+fn workspace(name: &str, slot: &str, job: u64, round: u32, thinking: bool) -> io::Result<Option<PathBuf>> {
+    namespace(name).map(|name| if thinking { round_folder(job, round) } else { slot_folder(name, slot) }).transpose()
 }
 
-/// Follow an engine's round to its answer (agent.rs `Session::finish`): its thread kept
-/// and the character it was told adopted, as the default's are; a thinking time's stream
-/// appended to `think-<conversation>.log`.
-pub(super) fn finish(
-    session: &mut Session,
-    engine: &dyn Engine,
-    run: &Run,
-    mut progress: impl FnMut(Progress),
-    leave: impl Fn() -> bool,
-) -> io::Result<Option<Spoken>> {
-    let folder = if run.thinking { round_folder(run.job, run.round)? } else { slot_folder(engine.name(), &session.slot)? };
-    let resumed = crate::runs::folder(run.job).ok().and_then(|runs| fs::read_to_string(runs.join(format!("round-{}.thread", run.round))).ok());
-    let mut reader = engine.reader(resumed.as_deref(), &folder);
-    let Followed::Ended(ending) = crate::runs::follow(run, leave, |line| reader.line(line, &mut progress))? else {
-        return Ok(None);
-    };
-    let ended = reader.end(ending, &crate::runs::complaints(run));
-    // thinking rounds are one-shot; conversation folders stay alive across resumed turns
-    if run.thinking {
-        let _ = fs::remove_dir_all(&folder);
+fn recorded_engine(runs: &Path, round: u32) -> io::Result<&'static dyn Engine> {
+    match fs::read_to_string(runs.join(format!("round-{round}.engine"))) {
+        Ok(name) => engine(name.trim()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(DEFAULT),
+        Err(err) => Err(err),
     }
-    let (thread, spoken) = match ended? {
-        Ended::Answered { thread, answer, context } => {
-            if context.is_some() {
-                session.context = context;
+}
+
+impl Session {
+    /// Follow the recorded engine even when settings have changed since the round began.
+    /// Leaving hands the files and process to the next companion without committing a reply.
+    pub fn finish(&mut self, run: &Run, progress: impl FnMut(Progress), leave: impl Fn() -> bool) -> io::Result<Option<Spoken>> {
+        let runs = crate::runs::folder(run.job)?;
+        let engine = recorded_engine(&runs, run.round)?;
+        let name = engine.name();
+        let workspace = workspace(name, &run.slot, run.job, run.round, run.thinking)?;
+        let folder = workspace.as_deref().unwrap_or(&runs);
+        let resumed = fs::read_to_string(runs.join(format!("round-{}.thread", run.round))).ok();
+        let answer = read_stream(
+            engine.reader(resumed.as_deref(), folder),
+            |line| crate::runs::follow(run, leave, line),
+            |reader, ending| {
+                let result = reader.end(ending, &crate::runs::complaints(run));
+                if let Some(dir) = workspace.as_ref().filter(|_| run.thinking) {
+                    let _ = fs::remove_dir_all(dir);
+                }
+                result
+            },
+            progress,
+        )?;
+        let Some(answer) = answer else { return Ok(None) };
+        if run.thinking {
+            if let Ok(stream) = crate::runs::transcript(run) {
+                super::append_thinking_log(&run.slot, run.job, namespace(name), &engine.thinking_log(stream));
             }
-            (thread, super::spoken(&answer)?)
+        } else {
+            if let (Some(thread), Some(file)) = (answer.thread.as_ref(), thread_file(name, &run.slot)) {
+                fs::write(file, thread)?;
+            }
+            engine.committed(&run.slot, folder, answer.thread.as_deref());
+            if let Some(context) = self.offered.take() {
+                self.seen = Some(context);
+            }
+            if answer.context.is_some() {
+                self.context = answer.context;
+            }
+            self.answered = Some(std::time::Instant::now());
         }
-        Ended::OutOfSteps { thread } => {
-            (thread, Spoken { say: String::new(), inbox: None, look: false, fresh: false, modules: Vec::new(), out_of_steps: true })
-        }
-    };
-    if run.thinking {
-        if let Ok(stream) = crate::runs::transcript(run) {
-            super::append_thinking_log(&session.slot, run.job, Some(engine.name()), &stream);
-        }
-        return Ok(Some(spoken));
+        Ok(Some(answer.spoken))
     }
-    if let (Some(thread), Some(file)) = (thread.as_deref(), thread_file(engine.name(), &session.slot)) {
-        let _ = fs::write(file, thread);
-    }
-    engine.committed(&session.slot, &folder, thread.as_deref());
-    if let Some(context) = session.offered.take() {
-        session.seen = Some(context);
-    }
-    session.answered = Some(std::time::Instant::now());
-    Ok(Some(spoken))
-}
 
-/// Forget the conversation's thread on its engine, when it is set to one (agent.rs
-/// `Session::forget`); false for `claude -p`'s. Set to an engine there is none of, no
-/// thread is forgotten: the conversation's thread is on no engine there is.
-pub(super) fn forgot(session: &mut Session) -> bool {
-    let Some(chosen) = chosen(&session.slot) else { return false };
-    session.seen = None;
-    session.offered = None;
-    if let Ok(chosen) = chosen {
-        if let Some(file) = thread_file(chosen.engine.name(), &session.slot) {
+    /// Forget only the thread belonging to the currently selected engine.
+    pub fn forget(&mut self) {
+        self.seen = None;
+        self.offered = None;
+        let Ok(chosen) = chosen(self, false) else { return };
+        let name = chosen.engine.name();
+        if let Some(file) = thread_file(name, &self.slot) {
             let _ = fs::remove_file(file);
         }
-        chosen.engine.forgot(&session.slot);
-        if let Ok(folder) = slot_folder(chosen.engine.name(), &session.slot) {
+        chosen.engine.forgot(&self.slot);
+        if let Some(folder) = namespace(name).and_then(|name| slot_folder(name, &self.slot).ok()) {
             let _ = fs::remove_dir_all(folder);
         }
     }
-    true
 }
 
-/// Where an engine keeps a conversation's thread: its own file, beside `claude -p`'s.
+/// Resume and forget use the same thread file that finish writes.
 fn thread_file(engine: &str, slot: &str) -> Option<PathBuf> {
-    super::slot_file(slot, &format!("thread-{engine}"), "txt")
+    match namespace(engine) {
+        Some(name) => super::slot_file(slot, &format!("thread-{name}"), "txt"),
+        None => super::thread_file(slot),
+    }
 }
 
-/// Why a round gave nothing, from all it left, in the default's words (agent.rs `why_none`).
-pub(super) fn no_result(name: &str, ending: Ending, stderr: &str, unread: &[String]) -> String {
-    format!("{name} gave no result: {}", super::why_none(ending, stderr, unread))
+/// The run's memory limit, when its tree reached it (src/runs.rs, Contained):
+/// first in any error, being the likeliest cause of the rest.
+pub(super) fn memory_limit(ending: crate::runs::Ending) -> Option<String> {
+    (ending.refused > 0).then(|| format!("memory limit: {} allocations refused (src/runs.rs: EACH_GB a process, TOTAL_GB the run)", ending.refused))
+}
+
+/// Why a round ended without a result, using the exit status, stderr and unread output.
+pub(super) fn no_result(name: &str, ending: crate::runs::Ending, complaints: &str, unread: &[String]) -> String {
+    let mut why: Vec<String> = memory_limit(ending).into_iter().collect();
+    let said = why.len();
+    why.push(match ending.exit {
+        // an NTSTATUS (a crash, or killed) reads in hex, as Windows prints it
+        Some(code) if code >= 0xC000_0000 => format!("it exited with 0x{code:08X}"),
+        Some(code) => format!("it exited with {code}"),
+        None => "its exit code could not be read".to_string(),
+    });
+    let complaints = complaints.trim();
+    if !complaints.is_empty() {
+        why.push(format!("stderr: {}", tail(complaints)));
+    }
+    if !unread.is_empty() {
+        why.push(format!("output that was not JSON: {}", tail(&unread.join("\n"))));
+    }
+    if why.len() == said + 1 {
+        why.push("nothing on stderr".to_string());
+    }
+    format!("{name} gave no result: {}", why.join("; "))
+}
+
+/// The last 600 characters of `text`, where its newest words are.
+pub(super) fn tail(text: &str) -> String {
+    let count = text.chars().count();
+    if count <= 600 { text.to_string() } else { format!("...{}", text.chars().skip(count - 600).collect::<String>()) }
 }
 
 #[cfg(test)]

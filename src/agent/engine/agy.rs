@@ -342,11 +342,11 @@ impl Reader for Stream {
             return Err(io::Error::other(format!("agy answered in conversation {thread:?}, not the one it was asked to go on ({:?})", self.resumed)));
         }
         if !succeeded {
-            return Ok(Ended::OutOfSteps { thread: Some(thread) });
+            return Ok(Ended::OutOfSteps { thread: Some(thread), context: None });
         }
         match result.get("structured_output") {
             Some(answer @ Value::Object(_)) => Ok(Ended::Answered { thread: Some(thread), answer: answer.clone(), context: None }),
-            _ => Err(io::Error::other(format!("agy's answer was not the schema: {}", crate::agent::tail(said("response"))))),
+            _ => Err(io::Error::other(format!("agy's answer was not the schema: {}", super::tail(said("response"))))),
         }
     }
 }
@@ -360,8 +360,8 @@ fn refused(error: &str, status: &str, ending: Ending, stderr: &str) -> io::Error
     let words = [error.trim(), field("short_error"), stderr.trim()].into_iter().find(|words| !words.is_empty()).unwrap_or("nothing said");
     let status = [field("status"), status].into_iter().find(|status| !status.is_empty()).unwrap_or("no status");
     let quota = field("status") == "RESOURCE_EXHAUSTED" || detail.get("error_code").and_then(Value::as_u64) == Some(429);
-    let limit = crate::agent::memory_limit(ending).map(|limit| format!("{limit}; ")).unwrap_or_default();
-    let said = format!("{limit}agy reported an error: {} ({status})", crate::agent::tail(words));
+    let limit = super::memory_limit(ending).map(|limit| format!("{limit}; ")).unwrap_or_default();
+    let said = format!("{limit}agy reported an error: {} ({status})", super::tail(words));
     if quota { io::Error::new(io::ErrorKind::QuotaExceeded, said) } else { io::Error::other(said) }
 }
 
@@ -468,7 +468,7 @@ mod tests {
         let (limited, said) = replay(None, include_str!("agy/out_of_steps.jsonl"));
         assert_eq!(said, ["running a command"]);
         let thread = "e684b69d-1f52-4bea-b707-0cddee69cef5";
-        assert!(matches!(limited.unwrap(), Ended::OutOfSteps { thread: Some(id) } if id == thread));
+        assert!(matches!(limited.unwrap(), Ended::OutOfSteps { thread: Some(id), .. } if id == thread));
         // out of steps in another conversation than the one it was asked to go on is no answer
         let other = replay(Some("00000000-0000-0000-0000-000000000000"), include_str!("agy/out_of_steps.jsonl")).0;
         assert!(other.err().unwrap().to_string().contains("not the one it was asked to go on"));
@@ -738,7 +738,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             println!("turns {turns}: said {said:?}; stderr {}", String::from_utf8_lossy(&out.stderr));
             match ended {
                 Ok(Ended::Answered { thread, answer, .. }) if turns == "12" => println!("answered in {thread:?}: {answer}"),
-                Ok(Ended::OutOfSteps { thread }) if turns == "1" => println!("out of steps in {thread:?}"),
+                Ok(Ended::OutOfSteps { thread, .. }) if turns == "1" => println!("out of steps in {thread:?}"),
                 Ok(Ended::Answered { answer, .. }) => panic!("turns {turns}: answered {answer}"),
                 Ok(Ended::OutOfSteps { .. }) => panic!("turns {turns}: out of steps"),
                 Err(err) => panic!("turns {turns}: {err}"),
