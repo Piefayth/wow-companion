@@ -786,26 +786,6 @@ local function marketKey(itemID, houseArg, mk)
 	return id and (id .. ":" .. house) or nil, house
 end
 
-local function isFloorLabel(label)
-	local low = type(label) == "string" and label:lower() or ""
-	if low:find("vendor", 1, true) then return false end
-	return low:find("floor", 1, true) ~= nil
-		or low:find("lowest", 1, true) ~= nil
-		or low:find("cheapest", 1, true) ~= nil
-		or low:find("buyout", 1, true) ~= nil
-		or low:find("ah ", 1, true) ~= nil
-		or low:find(" ah", 1, true) ~= nil
-		or low == "price"
-end
-
-local function isScanLabel(label)
-	local low = type(label) == "string" and label:lower() or ""
-	return low:find("scan", 1, true) ~= nil
-		or low:find("market", 1, true) ~= nil
-		or low:find("ah ", 1, true) ~= nil
-		or low:find(" ah", 1, true) ~= nil
-end
-
 -- Market sections (`chart` section or `chart:` page) own price and scan age for their item/house;
 -- live `price` readings own them when no market section covers that item/house.
 local function collectMarketOwned(sections, viewTo)
@@ -817,8 +797,6 @@ local function collectMarketOwned(sections, viewTo)
 		liveHouses = {},
 		seenScanAge = {},
 		chartShown = {},
-		floors = {},
-		takens = {},
 	}
 	local function record(itemID, houseArg, fromMarket)
 		local key, house = marketKey(itemID, houseArg, mk)
@@ -826,11 +804,6 @@ local function collectMarketOwned(sections, viewTo)
 		if fromMarket then
 			owned.marketItems[key] = true
 			owned.marketHouses[house] = true
-		end
-		local m = mk and mk.item and mk.item(tonumber(itemID), houseArg)
-		if m then
-			if m.floor then owned.floors[m.floor] = true end
-			if m.taken then owned.takens[m.taken] = true end
 		end
 	end
 	local function checkAddr(addr)
@@ -856,22 +829,6 @@ local function collectMarketOwned(sections, viewTo)
 		end
 	end
 	return owned
-end
-
-local function isDuplicateFact(r, owned)
-	if not owned then return false end
-	if r.kind == "money" and r.copper and owned.floors[r.copper] and isFloorLabel(r.label) then
-		return true
-	end
-	if r.kind == "date" and r.at then
-		if owned.takens[r.at] then return true end
-		if isScanLabel(r.label) then
-			for t in pairs(owned.takens) do
-				if math.abs(r.at - t) <= 60 then return true end
-			end
-		end
-	end
-	return false
 end
 
 local function addLive(out, sec, owned)
@@ -1002,7 +959,7 @@ local function addFacts(out, sec, owned)
 				labels[#labels + 1] = r.label
 			end
 			cells[r.of][r.label] = { FACT[r.kind](r) }
-		elseif not isDuplicateFact(r, owned) then
+		else
 			if not said and sec.label then out.lines[#out.lines + 1] = { kind = "head", text = heading } end
 			said = true
 			local value, kind = FACT[r.kind](r)

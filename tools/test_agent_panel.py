@@ -1223,9 +1223,7 @@ do
 			{ kind = "scan_age", house = "Horde", label = "Scan age" },
 		} }
 		local factsSec = { kind = "facts", label = "Horde AH", rows = {
-			{ kind = "money", label = "Floor (5 units)", copper = 1464 },
 			{ kind = "money", label = "Main wall (474)", copper = 1653 },
-			{ kind = "date", label = "Last scan", at = NOW - 900 },
 			{ kind = "date", label = "Bank last read", at = NOW - 86400 },
 		} }
 		local chartSec = { kind = "chart", item = 8170, house = "Horde", span = "7d" }
@@ -1238,8 +1236,7 @@ do
 		assert(labels["Bags"] == "11", "live keeps non-market readings")
 		assert(labels["Main wall (474)"] == WC.Style.Money(1653), "facts keeps non-floor prices")
 		assert(labels["Bank last read"] ~= nil, "facts keeps unrelated dates")
-		assert(not labels["AH floor"] and not labels["Scan age"] and not labels["Floor (5 units)"] and not labels["Last scan"],
-			"duplicate price and scan age removed from live and facts")
+		assert(not labels["AH floor"] and not labels["Scan age"], "the market section owns the price and scan age live asked for")
 	end
 	-- live section with ONLY market-owned items emits no orphan heading
 	local onlyMarket = WC.PanelBuild.Build({ sections = {
