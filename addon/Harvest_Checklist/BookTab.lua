@@ -1416,9 +1416,9 @@ function UI.paintItem(it, s, nh, nr)
 	-- its form set only when it changes (a tile, or a row), its place only when it moved (a page
 	-- drawn again, or scrolled by a row, set every painted row's anchors and texts each time)
 	local lead = (it.tile or it.box or it.colW) and UI.ROW_LEAD or UI.rowLead(it)
-	local form = it.tile and ("tile" .. UI.tileW) or it.box and "box" or it.colW and "cols" or ((it.two and "two" or "row") .. ":" .. lead)
-	if b.form ~= form then
-		b.form, b.at = form, nil
+	local form = it.tile and ("tile" .. UI.tileW) or it.box and "box" or it.colW and "cols" or it.two and "two" or "row"
+	if b.form ~= form or b.lead ~= lead then
+		b.form, b.lead, b.at = form, lead, nil
 		local tile, box = it.tile and true or false, it.box and true or false
 		local art = tile and UI.tileArt(b) or b.art
 		for _, t in ipairs(art and art.all or {}) do t:SetShown(tile) end
