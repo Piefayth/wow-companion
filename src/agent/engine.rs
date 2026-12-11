@@ -344,9 +344,9 @@ impl Session {
         )?;
         let Some(answer) = answer else { return Ok(None) };
         if let Phase::Turn(state) = &run.phase {
-            let mut next = state.clone();
-            next.thread = answer.thread.or(next.thread);
-            next.save(name, &run.slot)?;
+            if let Some(thread) = answer.thread.or_else(|| state.thread.clone()) {
+                Conversation { thread: Some(thread), ..state.clone() }.save(name, &run.slot)?;
+            }
             if let Some(context) = self.offered.take() {
                 self.seen = Some(context);
             }

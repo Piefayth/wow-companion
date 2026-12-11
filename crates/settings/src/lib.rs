@@ -254,6 +254,37 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_replacements_publish_complete_files_and_preserve_open_readers() {
+        use std::io::Read;
+        let dir = env::temp_dir().join(format!("wc-replace-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        fs::write(&path, b"original").unwrap();
+        let mut original = fs::File::open(&path).unwrap();
+        let start = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            for bytes in [b"first".as_slice(), b"second".as_slice()] {
+                let (path, start) = (&path, &start);
+                scope.spawn(move || {
+                    start.wait();
+                    replace_file(path, bytes).unwrap();
+                });
+            }
+        });
+        let mut seen = String::new();
+        original.read_to_string(&mut seen).unwrap();
+        assert_eq!(seen, "original");
+        assert!(matches!(fs::read(&path).unwrap().as_slice(), b"first" | b"second"));
+        let blocked = dir.join("directory");
+        fs::create_dir(&blocked).unwrap();
+        assert!(replace_file(&blocked, b"cannot replace a directory").is_err());
+        assert!(blocked.is_dir());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2, "all staging files are gone");
+        drop(original);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn overlapping_edits_merge_and_a_broken_file_is_preserved() {
         let dir = env::temp_dir().join(format!("wc-settings-update-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();

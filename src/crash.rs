@@ -93,8 +93,8 @@ pub(crate) fn after_start(addons: &Path) {
             crashes.display()
         );
         post(addons, crate::message::Line::new("", "error", &text));
-        let _ = wow_companion_settings::replace_file(&seen, size.to_string());
-    } else if size < known {
+    }
+    if size != known {
         let _ = wow_companion_settings::replace_file(&seen, size.to_string());
     }
 }

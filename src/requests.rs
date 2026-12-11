@@ -158,7 +158,9 @@ pub(crate) fn watch_commands(
             ["WCCMD", _nonce, "fresh", slot] => {
                 let (slot, held, addons) = (main(slot), session(&main(slot)), addons.to_path_buf());
                 thread::spawn(move || {
-                    match held.lock().unwrap_or_else(|p| p.into_inner()).forget() {
+                    let mut held = held.lock().unwrap_or_else(|p| p.into_inner());
+                    let reset = if slot.is_empty() { crate::ledger::forget_look() } else { Ok(()) };
+                    match reset.and_then(|()| held.forget()) {
                         Ok(()) => started_over(&addons, &slot),
                         Err(err) => post(&addons, Line::new(&slot, "error", &format!("Could not start over: {err}"))),
                     }
@@ -420,9 +422,16 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
     voice::mark("agent answered");
     println!("claude: {}", answer.say);
     let _decision = DECISION.lock().unwrap_or_else(|p| p.into_inner());
-    if jobs::interrupted(&session.slot) {
+    if jobs::interrupted(&session.slot) || jobs::state(lead) != Some(crate::message::State::Running) {
         crate::runs::finished(lead);
         return;
+    }
+    // Forget before acknowledging the reset. A takeover before acceptance
+    // replays this same round while it still owns the conversation.
+    if answer.fresh {
+        if let Err(err) = session.forget_on(&engine) {
+            return failed(addons, &session.slot, lead, err);
+        }
     }
     let line = Line::new(&session.slot, "claude", &answer.say).steps(answer.inbox);
     let look = answer.look && !answer.fresh && session.slot.is_empty();
@@ -442,15 +451,9 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
         crate::runs::finished(lead);
         return;
     }
+    if answer.fresh { started_over(addons, &session.slot); }
     crate::channel::numbered(addons, reply);
-    // the reply is in the ledger: the run is done with
     crate::runs::finished(lead);
-    if answer.fresh {
-        match session.forget_on(&engine) {
-            Ok(()) => started_over(addons, &session.slot),
-            Err(err) => post(addons, Line::new(&session.slot, "error", &format!("Could not start over: {err}"))),
-        }
-    }
 }
 
 /// A conversation started over: the game empties its chat and shows its

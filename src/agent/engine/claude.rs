@@ -105,7 +105,7 @@ fn claude_input(message: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::{agent::Session, runs};
+    use crate::{agent::Session, conversation::Conversation, runs};
     use std::fs;
 
     #[cfg(windows)]
@@ -139,7 +139,6 @@ console.log(JSON.stringify({type: 'result', session_id: args[args.indexOf('--eff
         fs::create_dir_all(notes.parent().unwrap()).unwrap();
         fs::write(&notes, "remember this").unwrap();
         let run = session.start(41, 1, "hello", None).unwrap();
-        use crate::conversation::Conversation;
         assert_eq!(run.engine, "claude");
         assert_eq!(Conversation::load("claude", "l1").unwrap(), Conversation::default());
         fs::write(&settings, "agent_cli_l1 = \"unavailable\"\n").unwrap();
@@ -172,7 +171,15 @@ console.log(JSON.stringify({type: 'result', session_id: args[args.indexOf('--eff
         let log = fs::read_to_string(dir.join("think-l1.log")).unwrap();
         assert!(log.starts_with("\n=== thinking time, job 42 ===\n"));
         assert!(log.contains("thinking-model") && !log.contains("stream_event"));
-        let next = session.start(43, 0, "another turn", None).unwrap();
+        fs::write(&settings, "agent_cli_l1 = \"unavailable\"\n").unwrap();
+        assert!(session.start(42, 1, "next request", None).is_err());
+        let latest = || runs::left().into_iter().find(|r| r.job == 42).unwrap();
+        assert!(matches!(latest().phase, runs::Phase::Thinking { then } if then == "next request"));
+        fs::write(&settings, configured).unwrap();
+        let next = session.start(42, 1, "next request", None).unwrap();
+        let published = latest();
+        assert_eq!((published.round, published.pid, published.engine.as_str()), (1, next.pid, "claude"));
+        assert!(matches!(published.phase, runs::Phase::Turn(s) if s.thread.as_deref() == Some("medium")));
         assert!(matches!(&next.phase, runs::Phase::Turn(s) if s.notes.as_ref().unwrap().requests == 2));
         session.finish(&next, |_| {}, || false).unwrap().unwrap();
         session.forget().unwrap();

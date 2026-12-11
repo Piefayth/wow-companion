@@ -31,6 +31,7 @@ use serde_json::{json, Value};
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Look {
     since: Option<u128>,
+    reply: u64,
 }
 
 type Queued = (u64, String, jobs::Sender, String);
@@ -79,6 +80,9 @@ impl Book {
 
     fn outcome(&mut self, id: &(String, u64), why: Option<&str>) -> Option<Line> {
         if !self.actions.remove(id) { return None }
+        if why.is_some() && id.0.is_empty() && self.look.as_ref().is_some_and(|look| look.reply == id.1) {
+            self.look = None;
+        }
         why.map(|why| self.number(Line::new(&id.0, "error", &format!("The action on reply {} {why}. Ask again if you still need it.", id.1))))
     }
 
@@ -106,6 +110,11 @@ impl Book {
             .collect();
         self.jobs.retain(|(id, _, _)| !ended.contains(id));
         ended
+    }
+
+    fn enqueue(&mut self, id: u64, slot: &str, from: jobs::Sender, words: &str, state: State) -> Line {
+        if state == State::Queued { self.queued.insert(id, (from, words.to_owned())); }
+        self.number(Line::new(slot, "you", &from.shown(words)).queued().job(id, state))
     }
 
     /// The jobs as they stand now (src/jobs.rs), mirrored.
@@ -455,7 +464,7 @@ pub(crate) fn number(addons: &Path, line: Line) -> Result<Line, Line> {
 pub(crate) fn accept(line: Line, lead: u64, edits: &[(String, Option<String>)], look: bool) -> io::Result<Option<Line>> {
     let mut guard = LEDGER.lock().unwrap_or_else(|p| p.into_inner());
     let store = guard.as_mut().ok_or_else(|| io::Error::other("the request ledger is closed"))?;
-    let look = look.then(|| Look { since: crate::session::current().map(|s| s.began) });
+    let look = look.then(|| crate::session::current().map(|s| s.began));
     let line = store.accept(line, lead, edits, jobs::snapshot(), look)?;
     if let Some(line) = &line { jobs::finish(&line.slot, State::Answered); }
     Ok(line)
@@ -468,7 +477,7 @@ impl Store {
         Ok(())
     }
 
-    fn accept(&mut self, line: Line, lead: u64, edits: &[(String, Option<String>)], snapshot: Vec<(u64, String, State)>, look: Option<Look>) -> io::Result<Option<Line>> {
+    fn accept(&mut self, line: Line, lead: u64, edits: &[(String, Option<String>)], snapshot: Vec<(u64, String, State)>, look: Option<Option<u128>>) -> io::Result<Option<Line>> {
         let mut next = self.book.clone();
         next.mirror(snapshot);
         if !next.jobs.iter().any(|(id, slot, state)| *id == lead && slot == &line.slot && *state == State::Running) {
@@ -481,14 +490,14 @@ impl Store {
                 ended.push(job.clone());
             }
         }
-        if line.slot.is_empty() {
-            next.look = look.filter(|_| !next.jobs.iter().any(|(_, slot, state)| slot.is_empty() && *state == State::Queued));
-        }
         for (name, code) in edits {
             if !crate::modules::valid_name(name) { return Err(io::Error::other(format!("{name:?} is not a module name"))); }
             next.modules.insert(name.clone(), code.clone());
         }
         let numbered = next.number(line.job(lead, State::Answered).ended(ended));
+        if numbered.slot.is_empty() && !next.jobs.iter().any(|(_, slot, state)| slot.is_empty() && *state == State::Queued) {
+            next.look = look.map(|since| Look { since, reply: numbered.n });
+        }
         self.commit(next)?;
         Ok(Some(numbered))
     }
@@ -501,9 +510,7 @@ pub(crate) fn queue(job: u64, slot: &str, from: jobs::Sender, words: &str) -> io
     let mut next = store.book.clone();
     next.mirror(jobs::snapshot());
     let Some((_, _, state)) = next.jobs.iter().find(|(id, ..)| *id == job) else { return Ok(None) };
-    let line = Line::new(slot, "you", &from.shown(words)).queued().job(job, *state);
-    if *state == State::Queued { next.queued.insert(job, (from, words.to_owned())); }
-    let line = next.number(line);
+    let line = next.enqueue(job, slot, from, words, *state);
     store.commit(next)?;
     Ok(Some(line))
 }
@@ -517,11 +524,21 @@ impl Store {
         let from = jobs::Sender::Companion;
         next.look = None;
         next.jobs.push((id, String::new(), State::Queued));
-        next.queued.insert(id, (from, words.to_owned()));
-        let line = next.number(Line::new("", "you", &from.shown(words)).queued().job(id, State::Queued));
+        let line = next.enqueue(id, "", from, words, State::Queued);
         self.commit(next)?;
         Ok(Some((id, line)))
     }
+}
+
+/// Starting Main over also withdraws its old conversation's follow-up.
+pub(crate) fn forget_look() -> io::Result<()> {
+    let mut guard = LEDGER.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(store) = guard.as_mut().filter(|s| s.book.look.is_some()) {
+        let mut next = store.book.clone();
+        next.look = None;
+        store.commit(next)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn resume_look(words: &str) -> io::Result<Option<u64>> {
@@ -675,12 +692,12 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let mut store = Store { ledger: root.join("ledger.json"), addons: root.clone(), book: Book::default(),
             outlet: Outlet { rewrite: |_, _| unreachable!(), post: |_, _| unreachable!(), numbered: |_, _| unreachable!() } };
-        let answer = || Line::new("", "claude", "Reload to see the result");
+        let answer = || Line::new("", "claude", "Reload to see the result").steps(Some(Msg::new("reload")));
         let state = |state| vec![(1, String::new(), state)];
-        let wait = Some(Look { since: Some(10) });
-        assert!(store.accept(answer(), 1, &[], state(State::Cancelled), wait.clone()).unwrap().is_none());
+        let wait = Some(Look { since: Some(10), reply: 1 });
+        assert!(store.accept(answer(), 1, &[], state(State::Cancelled), Some(Some(10))).unwrap().is_none());
         assert!(store.book.look.is_none());
-        store.accept(answer(), 1, &[], state(State::Running), wait.clone()).unwrap().unwrap();
+        store.accept(answer(), 1, &[], state(State::Running), Some(Some(10))).unwrap().unwrap();
         let reopen = |path: &Path| Book::from_json(&serde_json::from_slice(&fs::read(path).unwrap()).unwrap()).unwrap();
         let waiting = reopen(&store.ledger);
         assert_eq!(waiting.look, wait);
@@ -693,12 +710,15 @@ mod tests {
         assert_eq!(store.book.lines.last(), Some(&line));
         assert!(store.resume_look(12, "continue").unwrap().is_none());
 
+        store.book = waiting.clone();
+        store.book.outcome(&(String::new(), 1), Some("was withheld"));
+        assert!(store.resume_look(11, "continue").unwrap().is_none());
         store.book = waiting;
         store.book.mirror(vec![(2, "l1".into(), State::Queued)]);
         assert_eq!(store.book.look, wait);
         store.book.mirror(vec![(3, String::new(), State::Queued)]);
         assert!(store.resume_look(11, "continue").unwrap().is_none());
-        store.book.look = Some(Look { since: None });
+        store.book.look = Some(Look { since: None, reply: 1 });
         assert!(store.resume_look(0, "first save").unwrap().is_some());
         fs::remove_dir_all(root).unwrap();
     }
@@ -833,15 +853,4 @@ mod tests {
         assert!(held_in("WowCompanionAgentDB = {\n}\n").unwrap().lines.is_none());
     }
 
-    #[test]
-    fn a_file_is_replaced_whole() {
-        let dir = env::temp_dir().join(format!("wc-ledger-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("Mail.lua");
-        fs::write(&path, "old").unwrap();
-        wow_companion_settings::replace_file(&path, b"new").unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
-        let _ = fs::remove_dir_all(dir);
-    }
 }

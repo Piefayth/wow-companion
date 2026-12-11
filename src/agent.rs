@@ -51,7 +51,7 @@ pub enum Progress<'a> {
 
 /// Append a thinking round's stream to `think[-<slot>].log`.
 pub(super) fn append_thinking_log(slot: &str, job: u64, engine: Option<&str>, body: &str) {
-    if let Some(log) = slot_file(slot, "think", "log") {
+    if let Ok(log) = slot_file(slot, "think", "log") {
         use std::io::Write as _;
         if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
             let head = match engine {
@@ -102,16 +102,16 @@ pub struct Session {
 
 /// `<name>.<ext>` for the main conversation, `<name>-<slot>.<ext>` for another,
 /// in the companion's folder.
-fn slot_file(slot: &str, name: &str, ext: &str) -> Option<std::path::PathBuf> {
-    let dir = wow_companion_settings::made_dir().ok()?;
-    Some(dir.join(if slot.is_empty() { format!("{name}.{ext}") } else { format!("{name}-{slot}.{ext}") }))
+fn slot_file(slot: &str, name: &str, ext: &str) -> io::Result<std::path::PathBuf> {
+    let dir = wow_companion_settings::made_dir()?;
+    Ok(dir.join(if slot.is_empty() { format!("{name}.{ext}") } else { format!("{name}-{slot}.{ext}") }))
 }
 
 /// The character as the conversation's agent reads it: the export, Lua errors
 /// and integrations (context.rs), its own file so a conversation's line numbers
 /// are the ones it was told.
 fn character_file(slot: &str) -> io::Result<std::path::PathBuf> {
-    slot_file(slot, "character", "txt").ok_or_else(|| io::Error::other("no LOCALAPPDATA for the character file"))
+    slot_file(slot, "character", "txt")
 }
 
 /// What the message says of a changed character: the export's stamp and where
@@ -237,7 +237,7 @@ fn appended_prompt(slot: &str, seen: &mut Option<Notes>, setup: &str) -> io::Res
         character_file(slot)?.display()
     ));
     text.push_str(&format!("\n# Where things are\n\n{setup}\n"));
-    let file = slot_file(slot, "agent-prompt", "md").ok_or_else(|| io::Error::other("no LOCALAPPDATA for the agent's prompt"))?;
+    let file = slot_file(slot, "agent-prompt", "md")?;
     std::fs::write(&file, text)?;
     Ok(file)
 }
