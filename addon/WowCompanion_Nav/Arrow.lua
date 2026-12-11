@@ -865,7 +865,7 @@ local function plan(a, height, reason)
 				if job.legs and job.legs ~= issued then
 					issued = job.legs
 					local way = wayOf(issued, c, now, pace)
-					way.startX, way.startY, way.moved, way.clock = x, y, moved0, clock0
+					way.moved, way.clock = moved0, clock0
 					local n,w,_,inst=UnitPosition("player")
 					local pos = known(n,w,inst) and inst==c
 					local here = pos and locate(a,c,n,w)

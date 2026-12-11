@@ -110,11 +110,6 @@ local function blend(a, b, e, out)
 	end
 	out.n = n
 end
-local function copy(from, to)
-	for i = 1, from.n do to.x[i], to.y[i] = from.x[i], from.y[i] end
-	to.n = from.n
-end
-
 -- a surface's lines as drawn: by line, the points drawn (the player's own left out for a line from them), and what
 -- the morph began from
 local function surface()
