@@ -280,8 +280,6 @@ WC.Say = say
     want("its progress: the record's cancel had", lua.eval(
         "(function() local p = WC.Errands.Progress(WC.Errands.Get(TAKE)) return p.kind .. ' ' .. p.got .. '/' .. p.of .. ' ' .. p.item end)()"),
         "cancelled 1/4 25")
-    want("a cancel errand is done at the house",
-         lua.eval("(function() for _, e in ipairs(WC.Errands.AtHouse()) do if e.id == TAKE then return true end end return false end)()"), True)
     lua.execute("HEARS.AH_GONE(801, 25, 'cancelled', nil) HEARS.AH_GONE(999, 25, 'cancelled', TAKE)")
     exported = lua.eval("(function() local out = {} EXPORT(function(l) out[#out + 1] = l end) return table.concat(out, '\\n') end)()")
     if not re.search(r"Take down the leather  \[done: cancelled 2/4\]", exported or ""):

@@ -274,21 +274,6 @@ local function mailRow(m)
 end
 function inbox.items()
 	local out = {}
-	local E = WC.Errands
-	if E and E.List then
-		-- the errands done at a mailbox, each a state row (Style.StateRow) saying its one state (WC.Errands.State),
-		-- never dim, with the reason beside an unavailable verb
-		for _, e in ipairs(E.List()) do
-			if not e.doneAt and e.press and e.place and e.place.nearest == "mailbox" then
-				local st = E.State(e)
-				out[#out + 1] = { kind = "thing", key = "errand:" .. e.id, name = e.text or "A step", mouseToken = e.id, e = e,
-					state = { words = st.words, tone = st.tone, count = st.count, away = "" }, wait = st.wait, cant = st.cant,
-					press = st.press or (st.cant and { words = st.verb }) or nil,
-					menu = { { "Remove errand", function() if E.Get(e.id) == e then E.Remove(e.id) end end, hold = WC.HOLD } },
-					icon = [[Interface\Icons\INV_Misc_Note_01]], label = #out == 0 and "ERRANDS" or nil }
-			end
-		end
-	end
 	if not WC.Mail.Open() then
 		inbox.empty = inbox.summary()
 		for i, m in ipairs(WC.Mail.Letters() or {}) do
@@ -383,7 +368,6 @@ local function takeAllLines(row)
 end
 function inbox.panel(t, item)
 	if item and item.key == "all" then return t:Lines(takeAllLines(item)) end
-	if item and item.e then return t:Lines({ { text = item.e.text or "", kind = "title" }, { text = item.state.words } }) end
 	local m = item and item.m
 	if not m then return t:Lines({}) end
 	t:Form(item.ident, m.subject or m.sender or "Mail", item.fields)

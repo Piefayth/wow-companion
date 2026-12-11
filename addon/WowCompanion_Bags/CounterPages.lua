@@ -1,7 +1,7 @@
 -- Shared WC.Pages provider for Counter ("counter", "counter:sell[:<key>]", "counter:buy[:<id>]",
 -- "counter:posts", "counter:bids", "counter:inbox", "counter:send"):
--- renders Counter's live data (active/sold auctions, bids, bag sell plan, wanted/buy market view,
--- mailbox letters) in the shared page language with onward links to items, price charts and errands.
+-- renders Counter's live data (active/sold auctions, bids, bag sell plan, bought this visit and an item's
+-- market view, mailbox letters) in the shared page language with onward links to items and price charts.
 -- Dev-load safe.
 if not (WC.Pages and WC.Pages.Register) then return end
 
@@ -46,9 +46,6 @@ local function buildFront()
 		{ kind = "door", key = "c:send", name = "Send",
 			detail = mb and "Outgoing mail" or "At a mailbox", to = "counter:send" },
 	}
-	if WC.Pages.CanResolve("errands") then
-		items[#items + 1] = { kind = "door", key = "c:errands", label = "ERRANDS", name = "Errands", to = "errands" }
-	end
 	local lines = {
 		{ kind = "head", text = "COUNTER", value = GetMoney and S.Money(GetMoney()) or nil },
 		{ text = "House", value = house() or "—" },
@@ -204,22 +201,22 @@ local function buildBuy(arg)
 			hasLive = true,
 		}
 	end
-	local wanted = WC.AuctionBuying and WC.AuctionBuying.wanted and WC.AuctionBuying.wanted() or {}
+	local bought = WC.AuctionBuying and WC.AuctionBuying.boughtThisVisit and WC.AuctionBuying.boughtThisVisit() or {}
 	local lines = {
 		{ kind = "head", text = "BUY", value = ah and "At house" or "Away" },
-		{ text = "Wanted by errands", value = #wanted > 0 and tostring(#wanted) or "none" },
+		{ text = "Bought this visit", value = #bought > 0 and tostring(#bought) or "none" },
 	}
 	local items = {}
-	for i, w in ipairs(wanted) do
+	for i, t in ipairs(bought) do
 		local row = {
 			kind = "door",
-			key = "buy:want:" .. tostring(w.id or i),
-			name = WC.ItemName(w.id) or ("Item " .. tostring(w.id)),
-			right = w.units and ("x" .. S.Count(w.units)) or "",
-			icon = itemIcon(w.id),
-			to = w.id and ("counter:buy:" .. w.id) or nil,
+			key = "buy:bought:" .. i,
+			name = WC.ItemName(t.id) or ("Item " .. tostring(t.id)),
+			right = S.Money(t.total or 0),
+			icon = itemIcon(t.id),
+			to = "counter:buy:" .. t.id,
 		}
-		if i == 1 then row.label = "WANTED" end
+		if i == 1 then row.label = "BOUGHT THIS VISIT" end
 		items[#items + 1] = row
 	end
 	return { address = "counter:buy", title = "Buy", tab = "Counter", lines = lines, items = items, hasLive = true }

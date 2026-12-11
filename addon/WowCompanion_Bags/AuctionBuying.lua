@@ -1,5 +1,5 @@
 -- The Counter's catalogue and item market. Browse reads are built in bounded slices.
--- Browse, Recent and Bought this visit share a search field. Wanted lists outstanding errand items.
+-- Browse, Recent and Bought this visit share a search field.
 -- A held controller press or a named mouse button accepts the displayed terms through WC.Trade.
 local B = WC.AuctionBuy
 local X = {}
@@ -390,19 +390,6 @@ local function remember(id)
 	for i = #r, 1, -1 do if r[i] == id then table.remove(r, i) end end
 	table.insert(r, 1, id)
 	for i = #r, 15, -1 do r[i] = nil end
-end
-
--- every open errand that is a purchase, with what is left of it (the shopping list)
-local function wanted()
-	local out = {}
-	local E = WC.Errands
-	if not E then return out end
-	for _, e in ipairs(E.List()) do
-		for _, w in ipairs(E.Wanted(e)) do
-			out[#out + 1] = { id = w.id, units = w.units, key = e.id, text = e.plan or e.text }
-		end
-	end
-	return out
 end
 
 -- A list of items (Find, a shelf, under usual, most sold, all recent): its rows, each an item to buy,
@@ -1278,18 +1265,8 @@ local function buyPlace(id)
 end
 
 function X.BuyPlace(id) return buyPlace(id) end
-
-X.wanted = wanted -- the Counter's Buy door says it beside it
+X.boughtThisVisit = boughtThisVisit -- the Counter's Buy door says it beside it
 -- The Buy front ------------------------------------------------------------------------------------
-local wantedPlace = { id = "wanted", title = "Wanted", layout = "full", empty = "Nothing wanted" }
-function wantedPlace.items()
-	local out = {}
-	for _, w in ipairs(wanted()) do
-		out[#out + 1] = { kind = "door", key = "want:" .. w.key .. ":" .. w.id, name = itemName(w.id), detail = ("%d still wanted, for %s"):format(w.units, w.text),
-			icon = itemIcon(w.id), tip = "item:" .. w.id, go = X.BuyPlace(w.id) }
-	end
-	return out
-end
 local frontView = "browse"
 local frontViews = { { key = "browse", name = "Browse" }, { key = "recent", name = "Recent" }, { key = "bought", name = "Bought this visit" } }
 X.front = { id = "buying", title = "Buy", layout = "full", empty = "never read", closed = function() return not open() end,
@@ -1353,8 +1330,6 @@ function X.front.items(tool)
 		icon = [[Interface\Icons\INV_Misc_Coin_02]] }
 	out[#out + 1] = { kind = "door", key = "sold", name = "Most sold", go = soldPlace,
 		icon = [[Interface\Icons\INV_Scroll_03]] }
-	out[#out + 1] = { kind = "door", key = "wanted", name = "Wanted", go = wantedPlace,
-		icon = [[Interface\Icons\INV_Misc_Note_01]] }
 	return out
 end
 -- a new read: the catalogue made again (the page in view is drawn again by the tab's own messages,
