@@ -399,6 +399,11 @@ end
 local function windowOpen()
 	return K.logWindow and WC.PanelShown(K.logWindow)
 end
+function WC.Link.PreviewBusy()
+	return WC.Held() or (windowOpen() and "the player has the Companion window open")
+		or (((AuctionHouseFrame and AuctionHouseFrame:IsShown()) or (MailFrame and MailFrame:IsShown())
+			or (MerchantFrame and MerchantFrame:IsShown())) and "the player is at the auction house, the mailbox or a vendor")
+end
 local function toggleWindow()
 	local frame = logFrame()
 	if not frame then return end

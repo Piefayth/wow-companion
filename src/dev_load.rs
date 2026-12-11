@@ -1,4 +1,4 @@
-//! `wow-companion dev-load <worktree> [--restore]`: a worktree's changed addon files
+//! `wow-companion dev-load`: a worktree's changed addon files
 //! run again in the running game, as the addons' own code, so a builder sees its work
 //! without the player's reload (tools/preview.py's way in; docs/ui-style.md, "Seeing
 //! your work"). Compare the worktree (including local edits) and the installed files
@@ -81,7 +81,9 @@ pub(crate) fn command(worktree: &Path, mode: Mode<'_>) -> io::Result<()> {
     if let Some(why) = answer.strip_prefix("BUSY ") {
         return Err(io::Error::other(format!("nothing run: {why}")));
     }
-    // LOADED <files run>, SKIPPED <file>: why, x<count> <error>
+    if matches!(mode, Mode::Preview { .. }) && answer.starts_with("LOADED") {
+        return Err(io::Error::other("the running Link addon needs preview lease support"));
+    }
     for line in answer.lines() {
         if line.starts_with('x') {
             println!("LUA ERROR {line}");
@@ -92,8 +94,8 @@ pub(crate) fn command(worktree: &Path, mode: Mode<'_>) -> io::Result<()> {
     Ok(())
 }
 
-/// What a dev-load sends (each file's path under AddOns and its text, in the
-/// game's load order) and what it cannot (each path under the worktree, and why).
+/// Load-ordered (path, source, installed rollback source) and each refusal.
+/// Only a lease carries rollback source.
 #[derive(Debug, Default, PartialEq)]
 struct Plan {
     build: String,

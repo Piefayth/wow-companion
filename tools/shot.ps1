@@ -5,6 +5,7 @@
 # a screen copy fails with "The handle is invalid": the capture runs on a fresh thread moved onto
 # the visible (input) desktop. PowerShell's own thread cannot move (it owns windows: error 170).
 # DPI-aware, else Windows hands back 150%-scaled bounds and only the top-left two thirds.
+param([string]$OutFile = (Join-Path $env:LOCALAPPDATA "wow-companion\shots\now.png"))
 Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @"
 using System; using System.Runtime.InteropServices; using System.Threading; using System.Drawing;
 public static class WcShot {
@@ -29,8 +30,8 @@ public static class WcShot {
  }
 }
 "@
-$dir = Join-Path $env:LOCALAPPDATA "wow-companion\shots"
+$dir = Split-Path -Parent ([IO.Path]::GetFullPath($OutFile))
 New-Item -ItemType Directory -Force $dir | Out-Null
-$r = [WcShot]::Take((Join-Path $dir "now.png"))
+$r = [WcShot]::Take($OutFile)
 $r
 if ($r -like "error:*") { exit 1 }

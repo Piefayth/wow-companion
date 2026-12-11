@@ -246,7 +246,9 @@ end
 -- game's (WC.Held), and run never past its due (the PC stopped waiting); a file of an addon the game
 -- has not loaded is skipped. Answered on the strip under its key: "LOADED <files run>", then a line
 -- for each file skipped ("SKIPPED <file>: why") and each error the run raised ("x<count> <error>",
--- as the game's error window counts them); or "BUSY <why>".
+-- as the game's error window counts them); or "BUSY <why>". A preview matches the
+-- owner read under the PC lock, carries both file versions and answers PREVIEW.
+-- OWNER asks the current lock holder to retry a claim overtaken by an earlier write.
 local PRIVATE = setmetatable({}, {
 	__index = function() error("this file reads its addon's private table, which the game hands only to the addon's own load", 2) end,
 	__newindex = function() error("this file writes its addon's private table, which the game hands only to the addon's own load", 2) end,
@@ -312,31 +314,26 @@ local function watchExports()
 		end
 	end
 end
-local function previewBusy()
-	local w = WC.Companion.built()
-	return WC.Held() or (w and w:IsShown() and "the player has the Companion window open")
-		or (((AuctionHouseFrame and AuctionHouseFrame:IsShown()) or (MailFrame and MailFrame:IsShown())
-			or (MerchantFrame and MerchantFrame:IsShown())) and "the player is at the auction house, the mailbox or a vendor")
-end
 -- The PC can disappear after any write. Keep the undo list and installed
 -- chunks here, armed before the first changed chunk or window action runs.
 local function beginPreview(inbox, back)
 	local old = WCPreview
-	if inbox.previous ~= (old and old.id or "none") then return nil, "preview owner changed" end
 	if inbox.build ~= WowCompanion_Build then return nil, "the running game has not loaded the installed build" end
 	if old and old.restore then old.restore() end
 	if WCPreview and WCPreview.result and WCPreview.result:match("^RESTORE FAILED") then return nil, WCPreview.result end
-	local why = previewBusy()
+	local busy = WC.Link and WC.Link.PreviewBusy
+	if not busy then return nil, "the Companion window addon is not loaded" end
+	local why = busy()
 	if why then return nil, why end
 	local errors = ScriptErrorsFrame and ScriptErrorsFrame.errorData or {}
 	local from = #errors
-	local P = { id = inbox.preview, busy = previewBusy }
+	local P = { id = inbox.preview, busy = busy }
 	local seconds = inbox.lease
 	local undo, deadline, closing = {}, GetTime() + seconds, false
 	function P.Undo(fn) undo[#undo + 1] = fn end
 	function P.active() return WCPreview == P and not closing and GetTime() < deadline end
 	function P.restore()
-		if WCPreview ~= P then return end
+		if WCPreview ~= P or not P.restore then return end
 		closing = true
 		if WC.Held() then
 			if not P.deferred then
@@ -345,6 +342,7 @@ local function beginPreview(inbox, back)
 			end
 			return "restore pending until the game is free"
 		end
+		P.restore = nil
 		local result = { "RESTORED" }
 		local function perform(fn)
 			local ok, err = pcall(fn)
@@ -358,14 +356,13 @@ local function beginPreview(inbox, back)
 		for i = from + 1, #errors do
 			result[#result + 1] = ("x%s %s"):format(tostring(errors[i].count), tostring(errors[i].message):sub(1, 600))
 		end
-		P.restore = nil
 		local said = table.concat(result, "\n"):sub(1, 6000)
 		WCPreview = { id = P.id, result = said }
 		return said
 	end
-	function P.renew()
+	function P.renew(minimum)
 		if not P.active() or (P.owns and not P.owns()) then return false end
-		deadline = GetTime() + seconds
+		deadline = GetTime() + math.max(seconds, minimum or 0)
 		return true
 	end
 	local function expire()
@@ -387,6 +384,8 @@ local function devLoad(inbox)
 	if why then return answer("BUSY " .. why) end
 	local back, preview = {}, nil
 	if inbox.preview then
+		local owner = WCPreview and WCPreview.id or "none"
+		if inbox.previous ~= owner then return answer("OWNER " .. owner) end
 		preview, why = beginPreview(inbox, back)
 		if not preview then return answer("BUSY " .. why) end
 	elseif WCPreview and WCPreview.restore then

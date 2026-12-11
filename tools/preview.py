@@ -8,8 +8,8 @@ The running game owns the undo actions and installed code. The holder renews
 its lease while waiting, capturing and holding. A dead holder stops renewing.
 
 Setup runs as sandboxed Lua with P.window, P.page, P.Root() for an overlay and
-P.Undo(fn) for cleanup. A wrapper can pass main(argv, capture=fn) to take more
-than one shot during the same opening. The callback receives (rect, out).
+P.Undo(fn) for cleanup. A wrapper can pass main(argv, after_shot=fn) to inspect
+more pages during the same opening. The callback receives (rect, out, ask).
 """
 from contextlib import contextmanager
 import argparse
@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -107,11 +108,11 @@ WowCompanion_Strip.Send(("SHOWN %.1f %.1f %.1f %.1f %d %d"):format(l * px, ph - 
 """
 
 
-def action(run_id, body):
+def action(run_id, body, seconds=ASK_S):
     return ("local P = WCPreview\n"
-            "if not P or P.id ~= %s or not (P.active and P.active()) or time() > %d then "
+            "if not P or P.id ~= %s or time() > %d or not (P.renew and P.renew(%d)) then "
             'return WowCompanion_Strip.Send("preview inactive") end\n' %
-            (lua_string(run_id), int(time.time()) + ASK_S)) + body
+            (lua_string(run_id), int(time.time()) + math.ceil(seconds), math.ceil(seconds + ASK_S))) + body
 
 
 def finish(run_id):
@@ -182,29 +183,41 @@ def shot(rect, out):
     """The screen, tools/shot.ps1's (halved), cropped to rect (physical pixels: left, top, right,
     bottom, the screen's width and height) and saved at out."""
     from PIL import Image
-    taken = subprocess.run(["powershell", "-NoProfile", "-File", os.path.join(ROOT, "tools", "shot.ps1")],
-                           capture_output=True, text=True, encoding="utf-8").stdout.strip().splitlines()
-    if not taken or taken[-1].startswith("error"):
-        sys.exit("the screenshot failed: %s" % (taken[-1] if taken else "nothing said"))
-    image = Image.open(taken[-1])
     left, top, right, bottom, width, _ = rect
-    k = image.width / width
-    box = (max(0, int(left * k)), max(0, int(top * k)), min(image.width, int(right * k + 1)), min(image.height, int(bottom * k + 1)))
-    Path(out).parent.mkdir(parents=True, exist_ok=True)
-    image.crop(box).save(out)
+    with tempfile.TemporaryDirectory() as folder:
+        full = os.path.join(folder, "screen.png")
+        taken = subprocess.run(["powershell", "-NoProfile", "-File", os.path.join(ROOT, "tools", "shot.ps1"), full],
+                               capture_output=True, text=True, encoding="utf-8")
+        if taken.returncode:
+            sys.exit("the screenshot failed: " + (taken.stderr or taken.stdout).strip())
+        with Image.open(full) as image:
+            k = image.width / width
+            box = (max(0, int(left * k)), max(0, int(top * k)), min(image.width, int(right * k + 1)), min(image.height, int(bottom * k + 1)))
+            Path(out).parent.mkdir(parents=True, exist_ok=True)
+            image.crop(box).save(out)
     return out
 
 
 @contextmanager
 def renewing(run_id):
+    channel = threading.Lock()
     stopped = threading.Event()
     failed = threading.Event()
     problem = []
 
+    def ask(body, seconds=ASK_S):
+        with channel:
+            return send(action(run_id, body, seconds), seconds)
+
     def heartbeat():
         while not stopped.wait(LEASE_S / 2):
             try:
-                reply = send(action(run_id, 'WowCompanion_Strip.Send(P.renew() and "RENEWED" or "preview inactive")'), ASK_S)
+                # The companion serves one ask at a time. A long observation
+                # renews for its declared duration before it occupies the strip.
+                with channel:
+                    if stopped.is_set():
+                        return
+                    reply = send(action(run_id, 'WowCompanion_Strip.Send("RENEWED")'), ASK_S)
                 if reply == "RENEWED":
                     continue
                 problem.append(reply)
@@ -220,14 +233,14 @@ def renewing(run_id):
     worker = threading.Thread(target=heartbeat)
     worker.start()
     try:
-        yield wait
+        yield ask, wait
         wait(0)
     finally:
         stopped.set()
         worker.join()
 
 
-def main(argv=None, capture=shot):
+def main(argv=None, *, after_shot=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("tab")
     ap.add_argument("--setup", type=Path)
@@ -251,20 +264,28 @@ def main(argv=None, capture=shot):
         if not owner.startswith("OWNER "):
             sys.exit("could not read the game's preview owner: " + owner)
         try:
-            code, reply = run("dev-load", ROOT, "--preview", run_id, owner[6:], str(LEASE_S))
+            while True:
+                code, reply = run("dev-load", ROOT, "--preview", run_id, owner[6:], str(LEASE_S))
+                if code or not reply.startswith("OWNER "):
+                    break
+                # A killed predecessor's pending load arrived after our read.
+                # Only this process still holds the lock and can retry.
+                owner = reply
             if code or reply.split(" ", 1)[0] != "PREVIEW":
                 sys.exit("nothing shown: " + reply)
-            with renewing(run_id) as wait:
-                reply = send(action(run_id, opening), ASK_S)
+            with renewing(run_id) as (ask, wait):
+                reply = ask(opening)
                 if reply != "OPENED":
                     sys.exit("nothing shown: " + reply)
                 wait(args.wait)
-                reply = send(action(run_id, BOUNDS), ASK_S)
+                reply = ask(BOUNDS)
                 if not reply.startswith("SHOWN "):
                     sys.exit("nothing captured: " + reply)
                 rect = [float(x) for x in reply.split()[1:]]
                 out = args.out or os.path.join(ROOT, "target", "preview", "%s-%s.png" % (args.tab, time.strftime("%H%M%S")))
-                print("shot: %s" % capture(rect, out), flush=True)
+                print("shot: %s" % shot(rect, out), flush=True)
+                if after_shot:
+                    after_shot(rect, out, ask)
                 if args.hold:
                     print("holding; create %s to release" % args.hold.resolve(), flush=True)
                     while not args.hold.is_file():

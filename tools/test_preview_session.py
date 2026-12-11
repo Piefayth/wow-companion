@@ -6,7 +6,9 @@ import re
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
 from unittest.mock import patch
+from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import guard
@@ -43,7 +45,12 @@ class Game:
             WC.Companion = { built=function() return win end, ShowTab=function(tab) win.currentTab=tab=="Chat" and 1 or 2 end }
             WC.Tap = { Fire=function() win.shown=not win.shown if win.shown then win.opening=win.opening+1 end end }
             WC.HidePanel = function(w) w.shown=false end
+            WC.Link = {}
+            WC.PanelShown = win.IsShown
+            K = { logWindow = win }
         """)
+        agent = (Path(LINK).parents[1] / "WowCompanion_Agent/Agent.lua").read_text(encoding="utf-8")
+        self.lua.execute(re.search(r"(?s)local function windowOpen\(\).*?function WC.Link.PreviewBusy\(\).*?\nend", agent)[0])
         block = re.search(r"(?s)-- dev_load >>>.*?\n(.*?)-- <<< dev_load", Path(LINK).read_text(encoding="utf-8"))
         self.lua.execute(block[1] + "\nreceive = devLoad")
         self.g = self.lua.globals()
@@ -75,6 +82,10 @@ class Game:
 def lifecycle():
     game = Game()
     g = game.g
+    busy = g.WC.Link.PreviewBusy
+    g.WC.Link.PreviewBusy = None
+    assert "window addon is not loaded" in game.load("bad", "none")
+    g.WC.Link.PreviewBusy = busy
     assert "installed build" in game.load("bad", "none", build="different")
     g.WC.Tap.Fire()
     assert "player has the Companion window open" in game.load("bad", "none")
@@ -89,7 +100,7 @@ def lifecycle():
     assert game.load("second", "first").startswith("PREVIEW")
     assert g.undos == 1 and not g.win.shown
     game.open("second")
-    assert "owner changed" in game.load("late", "first")
+    assert game.load("late", "first") == "OWNER second"
     with patch.object(preview, "send", lambda lua, _: game.send(lua)):
         assert preview.finish("first") == "no matching preview"
     # The player closes and reopens the very same frame.
@@ -111,6 +122,42 @@ def lifecycle():
     assert game.lua.eval("WC.Style.Name()") == "old 1"
 
 
+def settling_and_crop(folder):
+    game = Game()
+    seconds = 4 * preview.LEASE_S
+    raw = []
+
+    def screenshot(command, **_):
+        raw.append(Path(command[-1]))
+        Image.new("RGB", (512, 384), "red").save(raw[-1])
+        return subprocess.CompletedProcess(command, 0)
+
+    @contextmanager
+    def renew(owner):
+        def wait(delay):
+            assert delay == seconds and game.g.win.shown
+            for _ in range(8):
+                game.g.advance(preview.LEASE_S / 2)
+                assert game.g.WCPreview.renew()
+        yield lambda body: game.send(preview.action(owner, body)), wait
+
+    def load(_, tree, flag, owner, previous, lease):
+        assert tree == preview.ROOT and flag == "--preview"
+        if previous == "none":
+            assert game.load("late-arrival", previous).startswith("PREVIEW")
+        return 0, game.load(owner, previous, int(lease))
+
+    out = folder / "shot.png"
+    with patch.object(preview, "LOCK", str(folder / "lock")), patch.object(preview, "run", load), \
+         patch.object(preview, "send", lambda body, _: game.send(body)), patch.object(preview, "renewing", renew), \
+         patch.object(subprocess, "run", screenshot):
+        preview.main(["Chat", "--out", str(out), "--wait", str(seconds)])
+    with Image.open(out) as image:
+        assert image.size == (6, 8) and image.getpixel((0, 0)) == (255, 0, 0)
+    assert len(raw) == 1 and not raw[0].exists()
+    game.restored()
+
+
 def worker(folder, mode):
     def exchange(*message):
         print(json.dumps(message), file=sys.__stdout__, flush=True)
@@ -122,9 +169,11 @@ def worker(folder, mode):
     setup = folder / "setup.lua"
     setup.write_text("P.Undo(function() undos=undos+1 end)", encoding="utf-8")
     with patch.object(preview, "send", lambda lua, seconds: exchange("ask", lua, seconds)), \
-         patch.object(preview, "run", lambda *args: exchange("load", *args)):
-        preview.main(["Chat", "--setup", str(setup), "--wait", "0", "--hold", str(folder / "release")],
-                     capture=lambda rect, out: exchange("capture", rect, out))
+         patch.object(preview, "run", lambda *args: exchange("load", *args)), \
+         patch.object(preview, "shot", lambda rect, out: exchange("capture", rect, out)):
+        def observe(rect, out, ask):
+            assert ask('WowCompanion_Strip.Send(P.owns() and "observing")') == "observing"
+        preview.main(["Chat", "--setup", str(setup), "--wait", "0", "--hold", str(folder / "release")], after_shot=observe)
 
 
 def process(folder, stop):
@@ -183,6 +232,8 @@ if __name__ == "__main__":
         worker(Path(sys.argv[1]), sys.argv[2])
     else:
         lifecycle()
+        with tempfile.TemporaryDirectory() as folder:
+            settling_and_crop(Path(folder))
         for stop in ["loaded", "held", "release", "renew"] + (["launcher"] if os.name == "nt" else []):
             with tempfile.TemporaryDirectory() as folder:
                 process(Path(folder), stop)
