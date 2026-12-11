@@ -425,7 +425,6 @@ function WCAuctionPost(key) PRESSED[#PRESSED + 1] = "post " .. tostring(key) end
 function WCAHPrice(id, n, limit, expect) PRESSED[#PRESSED + 1] = ("price %d %d %s"):format(id, n, tostring(expect)) end
 function WCAHBuyListing(a, b, id) PRESSED[#PRESSED + 1] = ("listing %d %d"):format(a, b) end
 function WCAHBid(a, amount, id) PRESSED[#PRESSED + 1] = ("bid %d %d"):format(a, amount) end
-function WCAHCancel(a) PRESSED[#PRESSED + 1] = "cancel " .. a end
 function WCMarketScan() PRESSED[#PRESSED + 1] = "scan" end
 -- the pages call the acts themselves, inside their row's press (Core's gate, loaded for real): here
 -- each is the stand-in above, and says whether a press of the player's stood round it
@@ -439,7 +438,7 @@ end
 ACTS = { Bid = act(function(a, amount, id) WCAHBid(a, amount, id) end),
 	BuyListing = act(function(a, b, id) WCAHBuyListing(a, b, id) end),
 	Buy = act(function(id, n, limit, _, _, expect) WCAHPrice(id, n, limit, expect) end),
-	Cancel = act(function(a) WCAHCancel(a) end) }
+	Cancel = act(function(a) PRESSED[#PRESSED + 1] = "cancel " .. a end) }
 
 BUS = {}
 WowCompanionBagsDB = {}

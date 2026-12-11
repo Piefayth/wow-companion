@@ -63,7 +63,9 @@ next one not owned, the next buys it. Posting one item: `/run WCAHPost(itemID, u
 each, length)`, the one way to post (length 1..3, 2 h/8 h/24 h; Blizzard's sell-frame
 checks first; its deposit and its price against the cheapest other listing are said;
 sent once and outstanding until the house answers or closes; trading.md;
-`strip --look <itemID>` reads one item's listings now with no press); cancelling: `/run WCAHCancel(auctionID)` (ids in the listings); at
+`strip --look <itemID>` reads one item's listings now with no press); cancelling listings: a cancel
+errand (errands.md), whose own press cancels for the house's fee, and which a panel shows by its address,
+`errand:<id>` (there is no cancel macro); at
 a mailbox, `/run WCMailCollect()` takes every auction invoice's money and items and the
 returned posts. Modules hear AH_BOUGHT (itemID, quantity: any purchase the trade record
 saw, ours or Blizzard's window's; the game's COMMODITY_PURCHASED never fires here) and

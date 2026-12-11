@@ -237,31 +237,26 @@ kind("posted", {
 	end,
 	holds = function(c) return (c.got or 0) >= c.count end,
 })
--- those listings of the player's off the house, each as the trade record ends it (Trade's AH_GONE, as the
--- line is written): cancelled by our press, expired, or unlisted (a list of the house's without it: sold
+-- those listings of the player's off the house, each as Trade ends it (WC.Trade.Gone; AH_GONE as it
+-- happens): cancelled by our press, expired, or unlisted (a full list of the house's without it: sold
 -- out, or cancelled in Blizzard's own window; the player, 2026-12-10: gone for any reason counts). auctions:
 -- their auction IDs (one listing's until it is gone: a repost is a new one), all of one item. Its press is
 -- its own (E.State): the next listing still up, cancelled for the house's fee
-local GONE = { cancelled = true, expired = true, unlisted = true }
 kind("cancelled", {
 	usage = "cancelled needs { item = id, auctions = { auctionID, ... } }",
 	check = function(c)
 		if type(c) ~= "table" or not num(c.item) or type(c.auctions) ~= "table" or #c.auctions == 0 then return KIND.cancelled.usage end
 		if not C_Item.GetItemInfoInstant(c.item) then return "cancelled: no item " .. c.item end
-		-- a listing the house last listed as another item's is refused; those the record has ended already
-		-- are had
-		local listed, want = {}, {}
+		-- a listing the house last listed as another item's is refused; those already gone are had
+		local listed = {}
 		for _, a in ipairs(WC.Trade.Listings()) do listed[a.auction] = a.id end
+		c.got = {}
 		for _, auction in ipairs(c.auctions) do
 			if not num(auction) then return KIND.cancelled.usage end
 			if listed[auction] and listed[auction] ~= c.item then
 				return ("cancelled: auction %d is a listing of item %d"):format(auction, listed[auction])
 			end
-			want[auction] = true
-		end
-		c.got = {}
-		for _, t in ipairs(WC.Trade.Record()) do
-			if GONE[t.ev] and want[t.auction] then c.got[t.auction] = true end
+			if WC.Trade.Gone(auction) then c.got[auction] = true end
 		end
 	end,
 	holds = function(c)

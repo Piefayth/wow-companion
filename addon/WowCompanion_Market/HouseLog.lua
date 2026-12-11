@@ -10,7 +10,8 @@
 --   { at (time() as it opened), house, who (the character's first name), ended ("closed", or "logout":
 --     a reload or logout with the house open), cut (lines past LINES, not kept),
 --     lines: one line each, "<seconds since it opened> <what>", what being an event ("THROTTLED_SENT",
---       "COMMODITY_SEARCH_RESULTS_UPDATED 2589") or a send of ours (">SendSearchQuery 2589 busy": the
+--       "COMMODITY_SEARCH_RESULTS_UPDATED 2589",
+--       "OWNED_AUCTIONS_UPDATED 5 full": the listings it held, all sent or partial) or a send of ours (">SendSearchQuery 2589 busy": the
 --       throttle not ready as it was made; "ready" when it was); a run of one event is one line, "x12",
 --     sends: one line a send, "#n <seconds> Name detail ready|busy | throttle: <its events after it,
 --       each +seconds, until the next send> | answer: EVENT +seconds" or "answer: none" }
@@ -91,6 +92,10 @@ local function heard(event, a, b)
 	local item = itemOf(a)
 	if event == "UI_ERROR_MESSAGE" or event == "AUCTION_HOUSE_SHOW_ERROR" then
 		line(("%s %s%s"):format(event, tostring(a), b and (" " .. tostring(b)) or ""))
+	elseif event == "OWNED_AUCTIONS_UPDATED" then
+		-- how many it held, and whether the house had sent them all (Trade reads only a full one)
+		line(("%s %d %s"):format(event, C_AuctionHouse.GetNumOwnedAuctions(),
+			C_AuctionHouse.HasFullOwnedAuctionResults() and "full" or "partial"))
 	else
 		line(event .. (item and (" " .. item) or ""))
 	end
