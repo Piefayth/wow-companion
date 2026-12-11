@@ -471,14 +471,12 @@ local function owns(w, f)
 		f = f:GetParent()
 	end
 end
-local function menuOwnedBy(root)
-	return WC.ConvMenu and WC.ConvMenu.Open() and WC.ConvMenu.Owner and WC.ConvMenu.Owner() == root
-end
-local function lit(w)
-	return WC.Mouse() or WC.IsFocused(w) or menuOwnedBy(w) or owns(w, GetCurrentKeyBoardFocus())
-end
-local function litPanel(p)
-	return WC.Mouse() or WC.IsFocused(p) or menuOwnedBy(p)
+local function lit(w, p)
+	return WC.Mouse()
+		or WC.IsFocused(w)
+		or (p ~= nil and p:IsShown() and WC.IsFocused(p))
+		or (WC.ConvMenu and WC.ConvMenu.Open())
+		or owns(w, GetCurrentKeyBoardFocus())
 end
 
 local function syncFocus(w)
@@ -559,8 +557,9 @@ keys:SetScript("OnUpdate", function(_, elapsed)
 	elseif K.scrolling or K.moving then
 		K.scrolling, K.moving, K.moveWait = nil, nil, nil
 	end
-	stepFade(w, "fade", lit(w), elapsed)
-	stepFade(p, "panelFade", p and litPanel(p), elapsed)
+	local bright = lit(w, p)
+	stepFade(w, "fade", bright, elapsed)
+	stepFade(p, "panelFade", bright, elapsed)
 end)
 
 local function installGlowState(owner, stateName)

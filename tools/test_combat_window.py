@@ -1450,14 +1450,18 @@ assert(WC.Panel.IsOpen() and not pRoot:IsShown() and not GamepadMode.FrameContro
 START_FOCUS(win)
 assert(pRoot:IsShown() and GamepadMode.FrameControlsManager.focusedFrame == win,
 	"Focusing Log must show waiting Panel passively while keeping Log focused")
--- Independent fade & legend brightness: Panel focused -> Log fades to 0.55, Panel stays 1.0, legend ignores parent alpha!
+-- Shared Companion fade: BOTH panes stay at 1.0 whenever either holds focus, and fade together to 0.55 only when neither does!
+tickWindowKeys(1.0)
+assert(math.abs(win:GetAlpha() - 1.0) < 0.02 and math.abs(pRoot:GetAlpha() - 1.0) < 0.02,
+	("Chat focused must keep BOTH panes at 1.0: win=%.2f panel=%.2f"):format(win:GetAlpha(), pRoot:GetAlpha()))
 assert(GamepadMode.FrameControlsManager:FocusNextFrame() and WC.Panel.Focused())
 tickWindowKeys(1.0)
-assert(math.abs(win:GetAlpha() - 0.55) < 0.02 and math.abs(pRoot:GetAlpha() - 1.0) < 0.02,
-	("Independent fade failed: win=%.2f panel=%.2f"):format(win:GetAlpha(), pRoot:GetAlpha()))
-WCJobsKeys:GetScript("OnUpdate")(WCJobsKeys, 0.25)
-assert(win.jobsLegend and win.jobsLegend.foot:IsIgnoringParentAlpha(),
-	"Legend foot must ignore Log parent alpha while Panel holds focus")
+assert(math.abs(win:GetAlpha() - 1.0) < 0.02 and math.abs(pRoot:GetAlpha() - 1.0) < 0.02,
+	("Panel focused must keep BOTH panes at 1.0: win=%.2f panel=%.2f"):format(win:GetAlpha(), pRoot:GetAlpha()))
+END_FOCUS(pRoot)
+tickWindowKeys(1.0)
+assert(math.abs(win:GetAlpha() - 0.55) < 0.02 and math.abs(pRoot:GetAlpha() - 0.55) < 0.02,
+	("Unfocused Companion must fade BOTH panes to 0.55: win=%.2f panel=%.2f"):format(win:GetAlpha(), pRoot:GetAlpha()))
 -- Alt-Z Path A (opened via ShowUIPanel out of combat -> combat -> Alt-Z twice) hides BOTH Log and Panel!
 ShowUIPanel(win)
 START_FOCUS(win)

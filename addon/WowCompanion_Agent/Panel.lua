@@ -9,11 +9,12 @@
 -- Input contract (docs/ui-style.md, docs/proposals/input-ux.md):
 --   Controller (real Blizzard FrameControlsManager focus):
 --     New panels arrive passively while Chat keeps focus (L2/R2 jumps natively between
---       WowCompanionLog and WowCompanionPanel, with Blizzard's jump hints and each frame's own
---       bronze FrameGlow + 55% unfocused fade).
+--       WowCompanionLog and WowCompanionPanel, moving the bronze FrameGlow and Blizzard's
+--       jump hints; both panes stay at full opacity while either holds focus, fading together
+--       only when neither is focused).
 --     Chat focused: no row lamp lit in panel; Cross is free on Chat, Circle closes window,
 --       Square cancels live job, Triangle opens More, D-pad scrolls / changes conversation.
---     Panel focused (WC.Nav): panel glows at 100%, Style.Lamp lights the one cursor row;
+--     Panel focused (WC.Nav): panel glows, Style.Lamp lights the one cursor row;
 --       drilled-in sub-places show Style.Trail inside the panel well; Up/Down walks Style.List
 --       (or scrolls); Left/Right steps views (Style.Chips) at any stack depth; Cross is WC.RowCross;
 --       Circle pops one level (or closes the panel at root out of combat; L2 returns to Chat
@@ -217,7 +218,6 @@ ensureUI = function(frame)
 	ui.rock = root
 
 	local panel = WC.ChildFrame("Frame", root, true)
-	-- Solid panel well: never FadeStacked so the focused panel stays opaque while Log fades to 55%.
 	ui.well = S.Well(panel, "claude")
 	ui.well:SetAllPoints()
 	panel:SetAllPoints()

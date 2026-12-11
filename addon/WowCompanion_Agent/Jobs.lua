@@ -519,7 +519,6 @@ legendUpdate = function()
 		parts = inOrder(parts)
 	end
 	local legend = window.jobsLegend
-	if legend.foot.SetIgnoreParentAlpha then legend.foot:SetIgnoreParentAlpha(panelFocused) end
 	local meters = window.usageMeters
 	local taken = meters and meters:IsShown() and (meters:GetWidth() + 4) or 0
 	local room = window:GetWidth() - 37 - (WC.Style.HEAD_PAD + 6) - taken
