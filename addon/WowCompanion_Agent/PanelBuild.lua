@@ -536,21 +536,6 @@ local COMPARE_COL = {
 	price = "AH", vendor = "Vendor", bags = "Bags", level = "Lvl", ilvl = "iLvl",
 	kills = "Kills", windows = "Looted", place = "Place", distance = "Away",
 }
--- a thing's place and distance, read from its Compendium summary's spots, nearest first (Harvest's
--- own, else others' records': a boss's encounters' pull spots): one way for every kind. Pull spots
--- are counted as the encounter's page says them ("1 spot in Blackrock Depths"); a spot without yards
--- has no distance.
-local function whereOf(info, comp)
-	local spots = (info.spots and info.spots[1] and info.spots) or (info.claimed and info.claimed.spots) or {}
-	local s = spots[1]
-	local zone = s and (s.zone or (s.map and comp.zoneName and comp.zoneName(s.map)))
-	if not zone then return info.place or (info.claimed and info.claimed.place) or nil, nil end
-	if not s.pulled then return zone, s.yards end
-	local n = 0
-	for _, o in ipairs(spots) do if o.pulled and o.zone == s.zone then n = n + 1 end end
-	return ("%d %s in %s"):format(n, n == 1 and "spot" or "spots", zone), s.yards
-end
-
 local function compareData(rawAddr, idx, comp, mk)
 	local door = addressDoor(rawAddr, nil, nil, "cmp:" .. idx .. ":")
 	local addr = door.to or rawAddr
@@ -589,17 +574,15 @@ local function compareData(rawAddr, idx, comp, mk)
 			local wins = (info.corpses and info.corpses > 0 and info.corpses)
 				or (info.claimed and info.claimed.windows and info.claimed.windows > 0 and info.claimed.windows) or nil
 			metrics.windows = wins and S.Count(wins) or nil
-			local place, yd = whereOf(info, comp)
-			metrics.place = place
-			metrics.distance = yd and S.Yards(math.floor(yd + 0.5)) or nil
+			-- its place said as its pages say it (the summary's where), with its distance
+			metrics.place = info.where
+			metrics.distance = info.away and S.Yards(math.floor(info.away + 0.5)) or nil
 		end
 	elseif p and p.domain == "compendium" and p.kind == "thing" and p.sub == "encounter" and tonumber(p.arg) then
 		local info = comp and comp.thing and comp.thing("encounter", tonumber(p.arg))
 		if info then
 			metrics.kills = info.kills and info.kills > 0 and S.Count(info.kills) or nil
-			local place, yd = whereOf(info, comp)
-			metrics.place = place
-			metrics.distance = yd and S.Yards(math.floor(yd + 0.5)) or nil
+			metrics.place = info.where
 		end
 	end
 	return { door = door, name = door.name, icon = door.icon, atlas = door.atlas, metrics = metrics }
@@ -632,7 +615,10 @@ local function addCompare(out, sec)
 	-- each thing is its row, a door carrying its columns (Style.List's cells under the label's titles):
 	-- one cursor, cross goes in; never a table above a list repeating it (the player, 2026-12-11)
 	local titles = {}
-	for j, met in ipairs(metrics) do titles[j] = COMPARE_COL[met] or met end
+	-- a column of words (place) reads from its left, numbers from their right (Style.List's columns)
+	for j, met in ipairs(metrics) do
+		titles[j] = met == "place" and { text = COMPARE_COL[met], left = true } or COMPARE_COL[met] or met
+	end
 	local text = (sec.label or "COMPARE"):upper()
 	for i, it in ipairs(items) do
 		local row = it.door

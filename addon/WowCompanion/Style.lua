@@ -1525,12 +1525,15 @@ local EDGE = 12 -- a row's value from its right edge; a label's own right-hand w
 local RULE_IN = 10 -- a row's hairline in from its container's sides
 -- A list's rows may carry columns (the player, 2026-12-11: a compare's rows are its things, one cursor,
 -- cross goes in; never a table above a list repeating it): an entry's `cells` (words, one a column)
--- under a label's `cols` (the columns' titles, on the label's line). A run of such rows (from the
--- first with cells, or a label, through the last with cells before the next label) shares its
--- columns' widths: each its widest title or cell, in the row face, right-aligned at the rows' values'
--- edge, CELL_GAP apart and from the name (the gap a row's value keeps). When a name's longest word
--- has no room beside them in any row of the run, every row of the run lays its cells on a line under
--- its name, so the columns stay one under another. A cell with no value shows Style.UNKNOWN.
+-- under a label's `cols` (the columns' titles: a title's words, or { text, left = true } for a column
+-- of words, which reads from its left; a column of numbers reads from its right). A run of such rows
+-- (from the first with cells, or a label, through the last with cells before the next label) is one
+-- grid: each column its widest title or cell, CELL_GAP apart, ending at the rows' values' edge, the
+-- titles over their own columns on the line where the cells stand. When a name's longest word has no
+-- room beside the columns in any row of the run, every row lays its cells on a line under its name,
+-- and the titles stand on a line of their own under the label's words, over that same grid; the
+-- titles take that line too when they do not fit beside the label's words. A cell with no value shows
+-- Style.UNKNOWN.
 local CELL_GAP = 12
 local function fill(owner, layer, sub)
 	local t = owner:CreateTexture(nil, layer, nil, sub)
@@ -3020,8 +3023,12 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				for j in pairs(e.cells) do n = math.max(n, j) end
 			end
 		end
+		g.left, g.names = {}, {}
 		for j = 1, n do
-			widen(j, titles and titles[j], "caption")
+			local t = titles and titles[j]
+			g.names[j] = type(t) == "table" and t.text or t
+			g.left[j] = type(t) == "table" and t.left == true
+			widen(j, g.names[j], "caption")
 			for _, e in ipairs(run) do widen(j, e.cells[j] or Style.UNKNOWN, "row") end
 		end
 		g.width = 0
@@ -3115,7 +3122,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				local g = e._cols
 				if g and g.titles then
 					local words = type(label) == "table" and label.text or label
-					g.lift = LABEL_X + wide(big and "row" or "caps", words or "") + 16 + g.width > width - tail
+					g.lift = g.under or LABEL_X + wide(big and "row" or "caps", words or "") + 16 + g.width > width - tail
 				end
 				-- a small label stands 4 clear of its first row (lit, the row's line touched it)
 				self.labelTops[i] = { y = y, h = room + (big and 26 or 20) + (g and g.lift and 16 or 0) }
@@ -3222,7 +3229,9 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				fs:SetText(e.cells[j] or Style.UNKNOWN)
 				if c then fs:SetTextColor(c[1], c[2], c[3], c[4]) else fs:SetTextColor(r, gg, b, a) end
 				fs:SetWidth(x)
+				fs:SetJustifyH(g.left[j] and "LEFT" or "RIGHT")
 				fs:ClearAllPoints()
+				-- its column's span: right edge off[j] from the grid's end, x wide
 				if g.under then
 					fs:SetPoint("TOPRIGHT", row.text, "BOTTOMLEFT", words - g.off[j], -GAP)
 				else
@@ -3362,7 +3371,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				-- its columns' titles over the run's cells (Style.List's columns)
 				for _, fs in ipairs(l.cols or {}) do fs:Hide() end
 				local g = e._cols
-				local titles = g and g.titles
+				local titles = g and g.titles and g.names
 				if titles then
 					l.cols = l.cols or {}
 					for j, t in ipairs(titles) do
@@ -3375,6 +3384,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 						end
 						fs:SetText(t)
 						fs:SetWidth(g.w[j])
+						fs:SetJustifyH(g.left[j] and "LEFT" or "RIGHT")
 						fs:ClearAllPoints()
 						fs:SetPoint("RIGHT", l, "RIGHT", -g.off[j], g.lift and -16 or 0)
 						fs:Show()

@@ -31,6 +31,15 @@ def main():
         -- a boss's claimed places are its encounters' pull spots, beside Harvest's own (none here)
         assert(#npc.spots == 0 and npc.claimed.spots and npc.claimed.spots[1].pulled and npc.claimed.spots[1].zone == "Blackrock Depths",
             "a boss summary must carry its encounters' pull spots as claimed spots")
+        -- one source of a thing's place words: the summary, the encounter page's row and a boss's row say it alike
+        local words = HarvestChecklist.BookM.placeWords(enc.spots)
+        assert(words and words:match(" in Blackrock Depths$") and enc.where == words and npc.where == words,
+            "the encounter's and its boss's place words must be one: " .. tostring(enc.where) .. " / " .. tostring(npc.where))
+        local e = HarvestChecklist.BookState.FX.entry("npc", 9033)
+        if e then
+            local _, seen = HarvestChecklist.BookM.lastSeen(e)
+            assert(seen == words, "a boss's row says where its pulls put it, got " .. tostring(seen))
+        end
         local inst = PROVIDED.compendium.thing("instance", 230)
         assert(inst and inst.name == "Blackrock Depths")
         local sources = PROVIDED.itemSource.sources(11816)

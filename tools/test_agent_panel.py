@@ -202,37 +202,37 @@ local CAPS = {
 		thing = function(kind, id)
 			if kind == "npc" and id == 11735 then
 				return { kind = "npc", id = 11735, name = "Stonelash Scorpid", word = "Creature",
-					level = { lo = 54, hi = 55 }, kills = 12,
+					level = { lo = 54, hi = 55 }, kills = 12, where = "Silithus",
 					spots = { { map = 1451, x = 53.3, y = 31.3, zone = "Silithus" } } }
 			end
 			if kind == "npc" and id == 15170 then
-				return { kind = "npc", id = 15170, name = "Rutgar Glyphshaper", word = "NPC",
+				return { kind = "npc", id = 15170, name = "Rutgar Glyphshaper", word = "NPC", where = "Silithus",
 					spots = { { map = 1451, x = 51.2, y = 38.9, zone = "Silithus" } } }
 			end
 			if kind == "npc" and id == 9033 then
 				return { kind = "npc", id = 9033, name = "General Angerforge", word = "Creature", atlas = "vignettekill",
-					unseen = true, kills = 0, corpses = 0, spots = {},
+					unseen = true, kills = 0, corpses = 0, spots = {}, where = "1 spot in Blackrock Depths",
 					claimed = { kills = 4, windows = 4, place = "Blackrock Depths",
 						spots = { { pulled = true, instance = 230, zone = "Blackrock Depths" } } } }
 			end
 			if kind == "npc" and id == 9019 then
 				return { kind = "npc", id = 9019, name = "Emperor Dagran Thaurissan", word = "Creature", atlas = "vignettekill",
-					unseen = true, kills = 0, corpses = 0, spots = {},
+					unseen = true, kills = 0, corpses = 0, spots = {}, where = "Blackrock Depths",
 					claimed = { kills = 2, windows = 2, place = "Blackrock Depths" } }
 			end
 			if kind == "npc" and id == 99999 then
 				return { kind = "npc", id = 99999, name = "Unseen Target", word = "Creature", spots = {} }
 			end
 			if kind == "encounter" and id == 236 then
-				return { kind = "encounter", id = 236, name = "General Angerforge", kills = 4, place = "Blackrock Depths",
+				return { kind = "encounter", id = 236, name = "General Angerforge", kills = 4, place = "Blackrock Depths", where = "1 spot in Blackrock Depths",
 					spots = { { pulled = true, instance = 230, zone = "Blackrock Depths" } } }
 			end
 			if kind == "encounter" and id == 2790 then
-				return { kind = "encounter", id = 2790, name = "Emperor Dagran Thaurissan", kills = 2, place = "Blackrock Depths",
+				return { kind = "encounter", id = 2790, name = "Emperor Dagran Thaurissan", kills = 2, place = "Blackrock Depths", where = "2 spots in Blackrock Depths",
 					spots = { { pulled = true, instance = 230, zone = "Blackrock Depths" }, { pulled = true, instance = 230, zone = "Blackrock Depths" } } }
 			end
 			if kind == "npc" and id == 11736 then
-				return { kind = "npc", id = 11736, name = "Stonelash Pincer", word = "Creature", kills = 3,
+				return { kind = "npc", id = 11736, name = "Stonelash Pincer", word = "Creature", kills = 3, where = "Silithus", away = 84.4,
 					spots = { { map = 1451, x = 50, y = 30, zone = "Silithus", yards = 84.4 } } }
 			end
 			if kind == "quest" and id == 9002 then
@@ -880,6 +880,10 @@ do
 	assert(a.cellFs[1].text == "4" and a.cellFs[2].text == "1 spot in Blackrock Depths" and a.cellFs[3].text == WC.Style.UNKNOWN
 		and a.cellFs[3]:IsShown(), "a row's cells, the unknown one marked")
 	assert(a.cellFs[2].w and a.cellFs[2].w == b.cellFs[2].w and a.cellFs[1].w == b.cellFs[1].w, "a run's columns share their widths")
+	local g = a.entry._cols
+	assert(g == b.entry._cols and g.left[2] == true and not g.left[1] and not g.left[3], "one grid; the place column of words reads from its left")
+	-- titles stand where the cells stand: under the label's words whenever the cells are under the names
+	assert(not g.under or g.lift, "cells under the names put the titles on their own line")
 	local l = list.pool[1]
 	assert(l:IsShown() and l.text.text == "BOSSES" and l.cols[1].text == "Kills" and l.cols[2].text == "Place" and l.cols[3].text == "Away",
 		"the label carries the columns' titles")
@@ -1183,7 +1187,7 @@ do
 	assert(not bossMetrics.tableLines and #bossMetrics.items == 2, "npc compare: its things are its rows")
 	local function asTable(page)
 		local t = { cols = {} }
-		for j, title in ipairs(page.items[1].label.cols) do t.cols[j] = { title = title } end
+		for j, title in ipairs(page.items[1].label.cols) do t.cols[j] = { title = type(title) == "table" and title.text or title } end
 		t[1] = page.items[1].label
 		for i, it in ipairs(page.items) do t[i + 1] = { text = it.name, cells = it.cells, to = it.to, label = it.label } end
 		return t

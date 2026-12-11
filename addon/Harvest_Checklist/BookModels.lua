@@ -165,10 +165,44 @@ function M.thingBase(e)
 	base.atlas, base.icon = rowIcon(e, base)
 	return base
 end
--- the zone a thing was last seen in, and its words
+-- An encounter's pull spots: where other players' records say it was pulled (EG Link's positions:
+-- the instance and its world yards, with the client's zone map where one holds the ground), each
+-- { pulled, instance, zone }. No yards: whether those x and y are UnitPosition's in the same order is
+-- unproven, so a distance from them would be a guess.
+function M.pullSpots(enc)
+	local inst = enc.map and C.Claims.Instance(enc.map)
+	local out = {}
+	for _, p in ipairs(enc.positions or {}) do
+		out[#out + 1] = { pulled = true, instance = p.map,
+			zone = (p.uiMap and p.uiMap > 0 and zoneName(p.uiMap)) or (inst and inst.name) or nil }
+	end
+	return out
+end
+-- a boss's places in others' records: the pull spots of the encounters it is a boss of
+function M.bossSpots(npc)
+	local out = {}
+	for _, eid in ipairs(npc and C.Claims.BossEncounters(npc) or {}) do
+		local enc = C.Claims.Encounter(eid)
+		for _, sp in ipairs(enc and M.pullSpots(enc) or {}) do out[#out + 1] = sp end
+	end
+	return out
+end
+-- A place's words, the one way every page, row and panel says it: spots (nearest first, each with
+-- a zone) as the zone of the first; pull spots counted ("1 spot in Blackrock Depths"); nil none.
+function M.placeWords(spots)
+	local s = spots and spots[1]
+	if not (s and s.zone) then return nil end
+	if not s.pulled then return s.zone end
+	local n = 0
+	for _, o in ipairs(spots) do if o.pulled and o.zone == s.zone then n = n + 1 end end
+	return ("%s in %s"):format(plural(n, "spot", "spots"), s.zone)
+end
+-- the zone a thing was last seen in, and its words: else where others' records put it (a boss's
+-- encounters' pull spots), else "no place"
 function M.lastSeen(e)
 	local at = lastMap(e)
-	return at, at and zoneName(at) or "no place"
+	if at then return at, zoneName(at) end
+	return nil, M.placeWords(e.npc and M.bossSpots(e.npc)) or "no place"
 end
 -- a thing seen on map as a row (here: on the player's map, its place asked and the distance said);
 -- base: its M.thingBase when made ahead
@@ -4215,13 +4249,9 @@ function M.encounterSections(encId)
 			rows[#rows + 1] = { key = "enc:diff", name = "Difficulties", right = table.concat(ds, ", ") }
 		end
 		if #enc.positions > 0 then
-			-- where it was pulled, by the map's name: an instance's own (no zone map of the client's holds
-			-- its ground: its world yards say nothing a player can find)
-			local p = enc.positions[1]
-			local inst = C.Claims.Instance(p.map)
-			local place = p.uiMap and p.uiMap > 0 and zoneName(p.uiMap) or (inst and inst.name)
-			rows[#rows + 1] = { key = "enc:pos", name = "Pulled", right = place and ("%s in %s"):format(plural(#enc.positions, "spot", "spots"), place)
-				or plural(#enc.positions, "spot", "spots") }
+			-- where it was pulled (M.placeWords: an instance's name where no zone map of the client's
+			-- holds its ground; its world yards say nothing a player can find)
+			rows[#rows + 1] = { key = "enc:pos", name = "Pulled", right = M.placeWords(M.pullSpots(enc)) or plural(#enc.positions, "spot", "spots") }
 		end
 		out[#out + 1] = { label = "Encounter", right = "", rows = rows }
 		if #enc.bosses > 0 then
