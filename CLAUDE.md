@@ -98,6 +98,7 @@ The PC side:
 - `src/settings_page.rs`: the in-game settings page's PC half: `status`, `bind`/`set`, a change taken without a restart
 - `src/restart.rs`: running from a copy in `bin`; `restart` hands over when idle
 - `src/install.rs`: lays down the companion's addons, slots and bells; its ledger; the build stamp
+- `src/conversation.rs`: each engine and slot’s saved thread, prompt stamps and notes age
 - `src/agent.rs`: conversation state and prompt assembly for the agent rules in `agent/`
 - `src/agent/engine.rs`: starts, follows and resumes rounds on the conversation's selected CLI (`agent_cli_<conversation>`)
 - `src/agent/engine/*`: one module per CLI, including the default `src/agent/engine/claude.rs` and its stream reader
@@ -319,8 +320,12 @@ with its reason in `tools/data_coverage_allow.txt` ("gap: Gn" until a page shows
   rows the client cached over them, the ItemProbe's answers; `tools/test_items.py` fails a tool
   that reads the item tables itself). **Blizzard's auction data**: Nothing kept past 30 days (Blizzard's terms);
   the player's client key is `%LOCALAPPDATA%\wow-companion\blizzard.toml`, never the repo.
-- The conversation survives restarts (`%LOCALAPPDATA%\wow-companion\thread.txt`; delete it to
-  start fresh). The agent's rules are `agent/rules.md` (its first section names the topic
+- Each engine resumes its own conversation in `%LOCALAPPDATA%\wow-companion\conversation-<engine>-<slot>.json`
+  (Main on the default engine uses `conversation-claude-main.json`). Delete that file while the
+  slot is idle to start fresh, or use the conversation's start-over command. Its next turn
+  starts a new thread with fresh prompt stamps. When upgrading from the split files, let jobs
+  finish first. Conversations start fresh and the new companion resumes rounds it recorded.
+  The agent's rules are `agent/rules.md` (its first section names the topic
   files in `agent/`), read at every request: an edit applies at
   the next request, with no build.
 

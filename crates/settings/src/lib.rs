@@ -210,13 +210,15 @@ pub(crate) fn lock_file(path: &Path) -> io::Result<fs::File> {
 }
 
 /// Publish a complete file by renaming beside its destination. Each writer owns its staging file.
-pub fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn replace_file(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Result<()> {
     use std::{io::Write, sync::atomic::{AtomicU64, Ordering}};
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let part = path.with_added_extension(format!("{}-{}.part", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let path = path.as_ref();
+    let mut part = path.as_os_str().to_owned();
+    part.push(format!(".{}-{}.part", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     let write = || {
         let mut file = fs::File::create(&part)?;
-        file.write_all(bytes)?;
+        file.write_all(bytes.as_ref())?;
         file.sync_all()?;
         drop(file);
         fs::rename(&part, path)

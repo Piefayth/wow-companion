@@ -4,6 +4,7 @@
 mod agent;
 mod commands;
 mod companion;
+mod conversation;
 mod bells;
 mod doctor;
 mod heartbeat;

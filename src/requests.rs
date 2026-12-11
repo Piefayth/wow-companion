@@ -2,7 +2,7 @@
 //! typed requests, and `tell` (a request from outside the game: Dev's `tell`, the
 //! companion's own `note` and `ponder`, a scan's wake).
 
-use std::{fs, io, path::{Path, PathBuf}, sync::Mutex, thread, time::{Duration, Instant}};
+use std::{fs, io, path::Path, sync::Mutex, thread, time::{Duration, Instant}};
 use crate::{agent, channel::{post, send}, context::agent_context, crash::failed, typed::{asked, conversation}, jobs, lifecycle::{leaving, Delivering, Following}};
 use wow_companion_voice as voice;
 use crate::message::{job_entry, Line, Msg};
@@ -18,50 +18,17 @@ static DECISION: Mutex<()> = Mutex::new(());
 // how many times a request that ran out of steps carries on by itself
 pub(crate) const CONTINUES: u32 = 3;
 
-/// The main conversation's agent waiting to look: when it asked (the save's
-/// time then), until a reload changes it. On disk, so a companion that takes
-/// over goes on waiting.
-fn look_file() -> Option<PathBuf> {
-    wow_companion_settings::made_dir().ok().map(|dir| dir.join("looking.txt"))
-}
-
-fn looking() -> Option<Option<u128>> {
-    let text = fs::read_to_string(look_file()?).ok()?;
-    Some(text.trim().parse().ok())
-}
-
-/// The agent asked to look: its next turn comes after the reload.
-pub(crate) fn look_after_reload() {
-    if let Some(file) = look_file() {
-        let since = crate::session::current().map(|session| session.began.to_string()).unwrap_or_default();
-        if let Err(err) = fs::write(&file, since) {
-            eprintln!("  the look could not be remembered ({}): {err}", file.display());
+/// A reload turns a pending look into a durable queued request. Takeover can
+/// dispatch it whether the previous copy left before or after this transaction.
+pub(crate) fn watch_for_looks(begin: impl Fn(u64, String)) {
+    const NOTE: &str = "the game reloaded so you can look. Your steps' results are in <character>, \
+                        under steps run and the slots; carry on with what the player asked.";
+    for _ in crate::session::subscribe() {
+        match crate::ledger::resume_look(NOTE) {
+            Ok(Some(job)) => begin(job, NOTE.to_owned()),
+            Ok(None) => {}
+            Err(err) => crate::logfile::failed(&format!("cannot resume the look after reload: {err}")),
         }
-    }
-}
-
-/// A new request in the main conversation supersedes a look still waiting.
-pub(crate) fn stop_looking() {
-    if let Some(file) = look_file() {
-        let _ = fs::remove_file(file);
-    }
-}
-
-/// The other half of looking. The agent ran something and asked to see what it
-/// did; the only way results reach disk is a reload, the player's press of the
-/// panel's Reload UI. When the save lands, the agent is handed the refreshed context to
-/// carry on with, a request of the main conversation like any typed one (`begin`),
-/// so one press is all the player does.
-pub(crate) fn watch_for_looks(begin: impl Fn(&str, crate::jobs::Sender, String)) {
-    for session in crate::session::subscribe() {
-        let Some(since) = looking() else { continue };
-        if Some(session.began) == since {
-            continue;
-        }
-        stop_looking();
-        let note = "the game reloaded so you can look. Your steps' results are in <character>, \
-                    under steps run and the slots; carry on with what the player asked.";
-        begin("", crate::jobs::Sender::Companion, note.to_string());
     }
 }
 
@@ -191,9 +158,10 @@ pub(crate) fn watch_commands(
             ["WCCMD", _nonce, "fresh", slot] => {
                 let (slot, held, addons) = (main(slot), session(&main(slot)), addons.to_path_buf());
                 thread::spawn(move || {
-                    held.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).forget();
-                    started_over(&addons, &slot);
-                    println!("  [{slot}] starts over (the conversation menu)");
+                    match held.lock().unwrap_or_else(|p| p.into_inner()).forget() {
+                        Ok(()) => started_over(&addons, &slot),
+                        Err(err) => post(&addons, Line::new(&slot, "error", &format!("Could not start over: {err}"))),
+                    }
                 });
             }
             // a request like any other (crate::jobs::COMPACT), so it waits its turn
@@ -229,18 +197,20 @@ fn started(slot: &str, id: u64) -> Msg {
 }
 
 /// Hand what was said to the agent, show its line in the window, and deliver
-/// what it chose, the reply and its steps in one message. Returns whether the
-/// agent wants to look at the results before it is done. `said`: the request as
+/// what it chose, the reply and its steps in one message. `said`: the request as
 /// the agent is given it, framed by its senders (crate::jobs::Sender). `line`: its
 /// line for the window, None when a queued line already shows it. `lead`: the
 /// request's job, queued or already running (a run taken from the queue).
-pub(crate) fn ask(addons: &Path, session: &mut agent::Session, said: &str, line: Option<&str>, lead: u64) -> bool {
+pub(crate) fn ask(addons: &Path, session: &mut agent::Session, said: &str, line: Option<&str>, lead: u64) {
     println!("asking: {said}");
     // a panic on this thread ends this job failed (src/crash.rs)
     let _working = crate::crash::working_on(lead);
     if let Err(state) = jobs::advance(lead, crate::message::State::Running) {
         println!("  dropped: {} before it started", state.name());
-        return false;
+        return;
+    }
+    if let Err(err) = crate::ledger::checkpoint_jobs() {
+        return failed(addons, &session.slot, lead, err);
     }
     // start the agent before announcing ourselves: the announcement costs a bell
     // wait, the agent costs several seconds, and they may as well run together
@@ -268,8 +238,7 @@ pub(crate) fn ask(addons: &Path, session: &mut agent::Session, said: &str, line:
     // turn follows in the same job (`follow`), with the request kept beside the run for a
     // takeover
     let begun = match jobs::take_thinking(&session.slot) {
-        Some(note) => crate::runs::then(lead, said_with_withdrawn)
-            .and_then(|()| session.start_thinking(lead, &crate::jobs::Sender::Companion.said(&note))),
+        Some(note) => session.start_thinking(lead, &crate::jobs::Sender::Companion.said(&note), said_with_withdrawn),
         None => session.start(lead, 0, said_with_withdrawn, context),
     };
     let run = match begun {
@@ -281,7 +250,7 @@ pub(crate) fn ask(addons: &Path, session: &mut agent::Session, said: &str, line:
         end_processes(&[run.pid]);
         crate::runs::finished(lead);
         println!("  cancelled before it started");
-        return false;
+        return;
     }
     // a queued request already showed its words; now it only starts thinking.
     match line {
@@ -294,11 +263,10 @@ pub(crate) fn ask(addons: &Path, session: &mut agent::Session, said: &str, line:
 }
 
 /// Follow the run led by job `lead` to its answer and deliver it: a run this copy
-/// started, or one a companion left going (src/runs.rs). Returns whether the
-/// agent wants to look at the results before it is done.
-pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run: crate::runs::Run) -> bool {
+/// started, or one a companion left going (src/runs.rs).
+pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run: crate::runs::Run) {
     let _following = Following::start();
-    let answer = {
+    let (answer, engine) = {
         // Progress goes to the window, newest only, every PROGRESS_EVERY at most:
         // each update costs a slot. A line marked `now` (a thinking time's
         // hand-off) goes at once, so the next one cannot replace it unseen. Its own
@@ -360,7 +328,7 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
             let finished = match session.finish(&run, &mut progress, leaving) {
                 Ok(None) => {
                     println!("  left to the next companion: its agent goes on");
-                    return false;
+                    return;
                 }
                 Ok(Some(answer)) => Ok(answer),
                 Err(err) => Err(err),
@@ -369,14 +337,14 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
             if jobs::interrupted(&slot) {
                 println!("  interrupted: the next run takes it");
                 crate::runs::finished(lead);
-                return false;
+                return;
             }
             if jobs::state(lead).is_some_and(crate::message::State::ended) {
                 break Err(io::Error::other("stopped"));
             }
             // the thinking time is over, however it ended: the conversation's own turn,
             // with the request kept for it and the character as it is now
-            if run.thinking {
+            if let crate::runs::Phase::Thinking { then } = run.phase {
                 let handoff = match &finished {
                     Ok(thought) => format!("thought: {}", thought.say),
                     Err(err) => {
@@ -392,9 +360,7 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
                         break Err(err);
                     }
                 }
-                let next = crate::runs::after_thinking(lead)
-                    .map(|said| with_brief(&slot, said))
-                    .and_then(|said| session.start(lead, run.round + 1, &said, agent_context(addons)));
+                let next = session.start(lead, run.round + 1, &with_brief(&slot, then), agent_context(addons));
                 run = match next {
                     Ok(next) if jobs::set_pid(&slot, next.pid) => next,
                     Ok(next) => {
@@ -410,7 +376,7 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
                 Err(err) => break Err(err),
             };
             if !answer.out_of_steps {
-                break Ok(answer);
+                break Ok((answer, run.engine));
             }
             let round = run.round + 1;
             if round > CONTINUES {
@@ -450,18 +416,19 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
     };
     // nothing goes out from a copy that is leaving: the next one follows the
     // finished run and delivers it
-    let Some(_delivering) = Delivering::begin() else { return false };
+    let Some(_delivering) = Delivering::begin() else { return };
     voice::mark("agent answered");
     println!("claude: {}", answer.say);
     let _decision = DECISION.lock().unwrap_or_else(|p| p.into_inner());
     if jobs::interrupted(&session.slot) {
         crate::runs::finished(lead);
-        return false;
+        return;
     }
     let line = Line::new(&session.slot, "claude", &answer.say).steps(answer.inbox);
-    let reply = match crate::ledger::accept(line, lead, &answer.modules) {
+    let look = answer.look && !answer.fresh && session.slot.is_empty();
+    let reply = match crate::ledger::accept(line, lead, &answer.modules, look) {
         Ok(Some(line)) => line,
-        Ok(None) => { crate::runs::finished(lead); return false; }
+        Ok(None) => { crate::runs::finished(lead); return; }
         Err(err) => return failed(addons, &session.slot, lead, err),
     };
     if let Err(err) = crate::ledger::apply_modules(addons) {
@@ -473,24 +440,17 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
         }
         crate::channel::numbered(addons, reply.steps(None));
         crate::runs::finished(lead);
-        return false;
-    }
-    if answer.fresh {
-        started_over(addons, &session.slot);
+        return;
     }
     crate::channel::numbered(addons, reply);
     // the reply is in the ledger: the run is done with
     crate::runs::finished(lead);
-    // asked to start over: the next request begins a new conversation
     if answer.fresh {
-        println!("  this conversation starts over");
-        session.forget();
-        return false;
+        match session.forget_on(&engine) {
+            Ok(()) => started_over(addons, &session.slot),
+            Err(err) => post(addons, Line::new(&session.slot, "error", &format!("Could not start over: {err}"))),
+        }
     }
-    if answer.look {
-        println!("  waiting for the reload to look at the results");
-    }
-    answer.look
 }
 
 /// A conversation started over: the game empties its chat and shows its
@@ -503,7 +463,7 @@ fn started_over(addons: &Path, slot: &str) {
 /// stream and stderr are copied there with `answer.json` (say, the Lua it would
 /// send, its context, seconds), for tools/eval.py.
 pub(crate) fn think(addons: &Path, spoken: &str, keep: Option<&Path>) -> io::Result<()> {
-    let mut session = agent::Session::scratch();
+    let mut session = agent::Session::scratch()?;
     session.setup = agent::setup(addons);
     let started = Instant::now();
     let context = agent_context(addons);
@@ -523,7 +483,7 @@ pub(crate) fn think(addons: &Path, spoken: &str, keep: Option<&Path>) -> io::Res
         crate::runs::keep(id, keep)?;
     }
     crate::runs::finished(id);
-    session.forget();
+    session.forget_on(&run.engine)?;
     let answer = answer?.ok_or_else(|| io::Error::other("the run was left"))?;
     let seconds = started.elapsed().as_secs_f32();
     let lua = answer.inbox.as_ref().map(Msg::lua);

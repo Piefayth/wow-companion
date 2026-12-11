@@ -3,19 +3,12 @@
 //!
 //! Each engine starts with no pipes to this process: its prompt is
 //! a file it reads as stdin, and its stream and its complaints go to files in
-//! the job's folder, `runs\<job>\`. `run.json` there says which conversation it
-//! is for and which process is writing the newest round. Any copy of the
-//! companion can follow the stream to its answer: the one that started it, the
-//! one a restart hands over to, or the one started after a crash. A restart
-//! therefore never waits for an agent, and a reply is never lost with the copy
-//! that asked for it.
+//! the job's folder, `runs\<job>\`. Its atomic run.json holds the current round's process identity, engine and prompt state. A new companion
+//! can replay the stream with exactly the inputs the departing copy used.
 //!
 //! A round is followed until its process has exited and its file is read to the
 //! end: the answer is delivered only then, as with the pipe before (a turn can
 //! wake again after its first result, and that result stays the answer).
-//!
-//! A request waiting behind another in its conversation keeps its words here
-//! too (`queued.json`), so the copy that takes over queues it again.
 //!
 //! Every round runs contained (platform::Contained, a Job Object): the agent and
 //! everything it starts (its shells, its scratch Python) at most EACH_GB a process
@@ -35,7 +28,8 @@ use std::{
     time::Duration,
 };
 
-use serde_json::{json, Value};
+use serde::{Deserialize, Serialize};
+use crate::conversation::Conversation;
 use wow_companion_settings::platform::{Contained, Process};
 
 /// How often a quiet stream is looked at again.
@@ -52,25 +46,44 @@ const KEPT_FAILED: usize = 20;
 
 /// One round of an agent run: the `round`th process of job `job`'s request
 /// (a request that runs out of steps carries on in a new round).
-#[derive(Clone)]
+#[derive(Serialize, Deserialize)]
 pub(crate) struct Run {
+    #[serde(skip)]
     pub(crate) job: u64,
     pub(crate) slot: String,
     pub(crate) round: u32,
     pub(crate) pid: u32,
-    /// the conversation's thinking time (agent.rs `start_thinking`), not its turn
-    pub(crate) thinking: bool,
+    pub(crate) engine: String,
+    pub(crate) phase: Phase,
     /// the process's start time (platform::Process::started): a later process
     /// given the same id is not this one
     started: u64,
     /// the process, held from its start by the copy that started it, so how it
     /// ended can still be read once it is gone; a copy that takes over opens it
+    #[serde(skip)]
     process: Option<Arc<Process>>,
     /// its tree's port as lent into the process (platform::Contained::lent)
     lent: u64,
     /// its tree, held by the copy that started it; a copy that takes over takes
     /// its port back
+    #[serde(skip)]
     tree: Option<Arc<Contained>>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) enum Phase {
+    Thinking { then: String },
+    Turn(Conversation),
+}
+
+impl Run {
+    fn save(&self, dir: &std::path::Path) -> io::Result<()> {
+        wow_companion_settings::replace_file(&dir.join("run.json"), &serde_json::to_vec(self)?)
+    }
+
+    fn read(dir: &std::path::Path) -> io::Result<Self> {
+        Ok(serde_json::from_slice(&fs::read(dir.join("run.json"))?)?)
+    }
 }
 
 /// How a round's process ended.
@@ -101,7 +114,7 @@ fn stream(job: u64, round: u32) -> io::Result<PathBuf> {
 /// Start `agent` as round `round` of job `job`, detached and contained: `prompt`
 /// as its stdin, its stream and complaints to files. It keeps a console of its
 /// own, hidden, so the shells it starts open no window over the game.
-pub(crate) fn start(job: u64, slot: &str, round: u32, thinking: bool, mut agent: Command, prompt: &str) -> io::Result<Run> {
+pub(crate) fn start(job: u64, slot: &str, round: u32, engine: &str, phase: Phase, mut agent: Command, prompt: &str) -> io::Result<Run> {
     agent.env(wow_companion_settings::AGENT_SLOT, slot);
     let dir = folder(job)?;
     fs::create_dir_all(&dir)?;
@@ -121,74 +134,29 @@ pub(crate) fn start(job: u64, slot: &str, round: u32, thinking: bool, mut agent:
     let process = Process::open(pid).map(Arc::new);
     let started = process.as_ref().map(|process| process.started()).unwrap_or_default();
     let lent = tree.lent();
-    let run = Run { job, slot: slot.to_string(), round, pid, thinking, started, process, lent, tree: Some(Arc::new(tree)) };
-    let record = json!({ "slot": slot, "round": round, "pid": pid, "thinking": thinking, "started": started.to_string(), "lent": lent });
-    fs::write(dir.join("run.json"), record.to_string())?;
-    // it was waiting in its conversation's queue; now it runs
-    let _ = fs::remove_file(dir.join("queued.json"));
+    let tree = Arc::new(tree);
+    let run = Run { job, slot: slot.to_owned(), round, pid, engine: engine.to_owned(), phase, started, process, lent, tree: Some(tree.clone()) };
+    if let Err(err) = run.save(&dir) {
+        tree.terminate();
+        return Err(err);
+    }
     Ok(run)
 }
 
-/// Job `job` waits behind another request in conversation `slot`: its words,
-/// kept for a companion that takes over.
-pub(crate) fn queue(job: u64, slot: &str, from: crate::jobs::Sender, text: &str) {
-    let written = folder(job).and_then(|dir| {
-        fs::create_dir_all(&dir)?;
-        fs::write(dir.join("queued.json"), json!({ "slot": slot, "from": from.name(), "text": text }).to_string())
-    });
-    if let Err(err) = written {
-        eprintln!("  the queued request's words could not be kept for a restart: {err}");
-    }
-}
-
-/// Every request a companion left waiting in a queue: job, conversation, sender, words.
-pub(crate) fn queued() -> Vec<(u64, String, crate::jobs::Sender, String)> {
-    let Ok(dir) = wow_companion_settings::made_dir().map(|dir| dir.join("runs")) else { return Vec::new() };
-    let mut found = Vec::new();
-    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
-        let Some(job) = entry.file_name().to_str().and_then(|name| name.parse::<u64>().ok()) else { continue };
-        let Ok(text) = fs::read_to_string(entry.path().join("queued.json")) else { continue };
-        let Ok(record) = serde_json::from_str::<Value>(&text) else { continue };
-        let field = |key: &str| record.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
-        let Some(from) = crate::jobs::Sender::named(&field("from")) else { continue };
-        found.push((job, field("slot"), from, field("text")));
-    }
-    found.sort_by_key(|(job, ..)| *job);
-    found
-}
-
-/// Every run a companion left going: its newest round, whether its agent still
-/// runs or has finished.
+/// Recover the latest published round of each job.
 pub(crate) fn left() -> Vec<Run> {
-    let Ok(dir) = wow_companion_settings::made_dir().map(|dir| dir.join("runs")) else { return Vec::new() };
-    let mut found = Vec::new();
-    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
-        let Some(job) = entry.file_name().to_str().and_then(|name| name.parse::<u64>().ok()) else { continue };
-        let Ok(text) = fs::read_to_string(entry.path().join("run.json")) else { continue };
-        let Ok(record) = serde_json::from_str::<Value>(&text) else { continue };
-        let number = |key: &str| record.get(key).and_then(Value::as_u64);
-        let (Some(round), Some(pid)) = (number("round"), number("pid")) else { continue };
-        let started = record.get("started").and_then(Value::as_str).and_then(|text| text.parse().ok()).unwrap_or_default();
-        let slot = record.get("slot").and_then(Value::as_str).unwrap_or_default().to_string();
-        let thinking = record.get("thinking").and_then(Value::as_bool).unwrap_or_default();
-        let lent = number("lent").unwrap_or_default();
-        found.push(Run { job, slot, round: round as u32, pid: pid as u32, thinking, started, process: None, lent, tree: None });
+    let mut runs = Vec::new();
+    let entries = wow_companion_settings::made_dir().and_then(|dir| fs::read_dir(dir.join("runs")));
+    for entry in entries.into_iter().flatten().flatten() {
+        let Some(job) = entry.file_name().to_str().and_then(|name| name.parse().ok()) else { continue };
+        match Run::read(&entry.path()) {
+            Ok(mut run) => { run.job = job; runs.push(run); }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => eprintln!("  cannot recover request {job}: {err}"),
+        }
     }
-    found.sort_by_key(|run| run.job);
-    found
-}
-
-/// Job `job`'s request as its conversation is given it once its thinking time is over,
-/// kept beside the thinking round for a companion that takes over.
-pub(crate) fn then(job: u64, said: &str) -> io::Result<()> {
-    let dir = folder(job)?;
-    fs::create_dir_all(&dir)?;
-    fs::write(dir.join("then.prompt"), said)
-}
-
-/// What `then` kept for job `job`.
-pub(crate) fn after_thinking(job: u64) -> io::Result<String> {
-    fs::read_to_string(folder(job)?.join("then.prompt"))
+    runs.sort_by_key(|run| run.job);
+    runs
 }
 
 /// A round's stream as written.
@@ -210,9 +178,8 @@ pub(crate) fn keep(job: u64, into: &std::path::Path) -> io::Result<()> {
 /// started an agent (no run.json) wrote nothing.
 pub(crate) fn finished(job: u64) {
     let Ok(dir) = folder(job) else { return };
-    if let Some(record) = fs::read_to_string(dir.join("run.json")).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()) {
-        let slot = record.get("slot").and_then(Value::as_str).unwrap_or_default();
-        crate::data::after_run(job, slot, record.get("thinking").and_then(Value::as_bool).unwrap_or_default());
+    if let Ok(run) = Run::read(&dir) {
+        crate::data::after_run(job, &run.slot, matches!(run.phase, Phase::Thinking { .. }));
     }
     let _ = fs::remove_dir_all(dir);
 }
@@ -285,7 +252,7 @@ pub(crate) fn follow(run: &Run, leave: impl Fn() -> bool, line: impl FnMut(&str)
         let now = before + tree.as_ref().map_or(0, |tree| tree.memory_refused());
         if now != refused.get() {
             refused.set(now);
-            let _ = fs::write(&kept, now.to_string());
+            let _ = wow_companion_settings::replace_file(&kept, now.to_string().as_bytes());
         }
     };
     let alive = || {
