@@ -20,7 +20,9 @@
      line, no point of the line moving further in a frame than a tenth of the most the two lines lie apart (the
      smoothstep's steepest step at 60 frames a second over 0.3 s is a twelfth), its last exactly the new; on the
      world map too; a frame of it makes nothing once its buffers have grown (the collector stopped)
-  8. the styles: Dots, dots along the walk SPACING apart (on the minimap 0.8 of it), none past the edge or within
+  8. nothing drawn with a hard edge: every line, dot and mark of the way a texture of the soft art (RouteLine, RouteDot,
+     RouteGlow), off the pixel grid; the dots' sizes the trial's (Small 6, Medium 8, Large 10 px, a pixel each side
+     for the soft rim); the styles: Dots, dots along the walk SPACING apart (on the minimap 0.8 of it), none past the edge or within
      PLAYER_GAP of the player, each a dark rim under a gold core of the dot's art, flowing toward the walk's end;
      Dashes, dashes DASH long; Glow, the glow's art added under each core; Line, segments again; a flight's line
      stays a line in every style
@@ -52,6 +54,8 @@ local function widget(kind, parent)
     function m.SetVertexColor(self, r, g, b, a) put(self, "vertex", r, g, b, a) end
     function m.SetAlpha(self, a) self.alpha = a end
     function m.SetThickness(self, t) self.thick = t end
+    function m.SetSnapToPixelGrid(self, on) self.snap = on end
+    function m.SetTexelSnappingBias(self, b) self.bias = b end
     function m.SetStartPoint(self, point, rel, x, y) put(self, "start", point, rel, x, y) DRAWS = DRAWS + 1 end
     function m.SetEndPoint(self, point, rel, x, y) put(self, "finish", point, rel, x, y) end
     function m.SetAtlas() end
@@ -138,8 +142,8 @@ def main():
 
     def shown(frame):
         out = list(lua.eval("linesOf")(frame).values())
-        cores = [l for l in out if l.colour and tuple(l.colour.values())[:3] != (0, 0, 0)]
-        edges = [l for l in out if l.colour and tuple(l.colour.values())[:3] == (0, 0, 0)]
+        cores = [l for l in out if l.vertex and tuple(l.vertex.values())[:3] != (0, 0, 0)]
+        edges = [l for l in out if l.vertex and tuple(l.vertex.values())[:3] == (0, 0, 0)]
         return cores, edges
 
     def ends(line):
@@ -168,12 +172,13 @@ def main():
         problems.append("1 the walk's segments where they lie from the player: %s" % got)
     if len(flight) != 1 or abs(math.hypot(*flight[0][1]) - r) > 1e-6 or abs(flight[0][0][0] - 100 * scale) > 1e-9:
         problems.append("1 the flight cut at the minimap's edge: %s" % flight)
-    kinds = sorted((tuple(round(c, 2) for c in tuple(l.colour.values())[:3]), round(tuple(l.colour.values())[3], 2)) for l in cores)
+    kinds = sorted((tuple(round(c, 2) for c in tuple(l.vertex.values())[:3]), round(tuple(l.vertex.values())[3], 2)) for l in cores)
     if kinds != [((0.55, 0.78, 1), 0.45), ((1, 0.82, 0), 1), ((1, 0.82, 0), 1)]:
         problems.append("1 colours and fainter later legs: %s" % kinds)
-    if len(edges) != 3 or any(e.thick != 5 for e in edges) or any(c.thick != 3 for c in cores):
+    # (each a pixel wider each side than its width, where its texture falls off: the soft edge)
+    if len(edges) != 3 or any(e.thick != 7 for e in edges) or any(c.thick != 5 for c in cores):
         problems.append("1 an outline under each core: %d, %s" % (len(edges), [e.thick for e in edges]))
-    marks = list(lua.eval("marksOf")(mini, 7).values())
+    marks = list(lua.eval("marksOf")(mini, 9).values())
     if len(marks) != 1 or (marks[0].at[4], marks[0].at[5]) != (100 * scale, 50 * scale):
         problems.append("1 the mark inside the edge, not the one past it: %d" % len(marks))
     # a rotating minimap: what lies the way the player faces (0.5 rad from north toward the west) is up
@@ -219,9 +224,9 @@ def main():
         return (1000 - w) / 2000 * W, -(1000 - n) / 2000 * H
     want = [(wpos(0, 0), wpos(50, 0)), (wpos(50, 0), wpos(50, -100)), (wpos(50, -100), wpos(900, -100)), (wpos(500, 500), wpos(600, 600))]
     got = [ends(l) for l in cores]
-    if sorted(got) != sorted(want) or any(l.thick != 2 for l in cores):
+    if sorted(got) != sorted(want) or any(l.thick != 4 for l in cores):
         problems.append("3 the world map's segments where the map puts them: %s" % got)
-    wmarks = list(lua.eval("marksOf")(world, 4.5).values())
+    wmarks = list(lua.eval("marksOf")(world, 6.5).values())
     if [(m.at[4], m.at[5]) for m in wmarks] != [wpos(50, -100), wpos(900, 0)]:
         problems.append("3 the world map's marks where the map puts them: %s" % [(m.at[4], m.at[5]) for m in wmarks])
     # nothing changed: nothing placed or drawn again; the canvas zoomed alone: drawn again, nothing placed
@@ -231,14 +236,14 @@ def main():
         problems.append("3 a tick with nothing changed drew %d and placed %d" % (G.DRAWS - draws, G.PLACED - placed))
     G.CANVASSCALE = 4
     world.OnUpdate(world, 0.2)
-    if G.DRAWS == draws or G.PLACED != placed or any(l.thick != 1 for l in shown(world)[0]):
+    if G.DRAWS == draws or G.PLACED != placed or any(l.thick != 3 for l in shown(world)[0]):
         problems.append("3 the canvas zoomed: not drawn again at its width, or placed again")
     G.CANVASSCALE = 2
     # the player's place hidden (the read throws): the way hidden on both maps until it is not
     player, G.PLAYER = G.PLAYER, None
     world.OnUpdate(world, 0.2)
     tick_mini()
-    if shown(world)[0] or shown(mini)[0] or list(lua.eval("marksOf")(world, 4.5).values()):
+    if shown(world)[0] or shown(mini)[0] or list(lua.eval("marksOf")(world, 6.5).values()):
         problems.append("3 a draw that threw left the way drawn")
     G.PLAYER = player
     world.OnUpdate(world, 0.2)
@@ -278,7 +283,7 @@ def main():
     G.CANVASSCALE = 4
     world.OnUpdate(world, 0.2)
     cores, _ = shown(world)
-    if len(cores) != 1 or ends(cores[0]) != (wpos(0, 0), wpos(10, 10)) or cores[0].thick != 1:
+    if len(cores) != 1 or ends(cores[0]) != (wpos(0, 0), wpos(10, 10)) or cores[0].thick != 3:
         problems.append("3 a new way, zoomed: %s" % [ends(l) for l in cores])
     G.SHOWN = 901
     world.OnUpdate(world, 0.2)
@@ -463,7 +468,7 @@ def main():
 
     def dots(frame):
         return [t for t in texturesOf(frame).values() if t.texture and "RouteDot" in t.texture
-                and t.size and t.at and t.vertex and tuple(t.vertex.values())[:3] != (0, 0, 0)]
+                and t.size and t.at and t.vertex and tuple(t.vertex.values())[:3] == (1, 0.82, 0)]  # (the walk's gold: not a mark)
 
     for st in ("Dots", "Glow"):
         G.WCPins.RouteStyle(st)
@@ -471,10 +476,10 @@ def main():
         ds = dots(mini)
         xy = sorted((t.at[4], t.at[5]) for t in ds)
         gaps = [round(math.dist(a, b), 6) for a, b in zip(xy, xy[1:])]
-        spacing = (9 if st == "Dots" else 11) * 0.8
+        spacing = (18 if st == "Dots" else 11) * 0.8
         if not ds or any(abs(g - spacing) > 1e-6 for g in gaps):
             problems.append("8 %s: dots not %.1f apart: %s" % (st, spacing, gaps[:5]))
-        if any(math.hypot(*p_) > 68 - 4 or math.hypot(*p_) < 9 for p_ in xy):
+        if any(math.hypot(*p_) > 68 - 8 or math.hypot(*p_) < 9 for p_ in xy):
             problems.append("8 %s: a dot past the edge or on the player" % st)
         unders = [t for t in texturesOf(mini).values() if t.texture and t.size and t.at
                   and ("RouteGlow" in t.texture if st == "Glow" else "RouteDot" in t.texture and tuple(t.vertex.values())[:3] == (0, 0, 0))]
@@ -491,22 +496,40 @@ def main():
             problems.append("8 %s: dots not flowing toward the end: %s" % (st, moved[:4]))
     G.WCPins.RouteStyle("Dashes")
     tick_mini()
-    dashes = [l for l in shown(mini)[0] if l.colour and tuple(l.colour.values())[:3] == (1, 0.82, 0)]
+    dashes = [l for l in shown(mini)[0] if l.vertex and tuple(l.vertex.values())[:3] == (1, 0.82, 0)]
     lengths = [round(math.dist(*ends(l)), 6) for l in dashes]
     if not dashes or any(abs(x - 7 * 0.8) > 1e-6 for x in lengths[1:-1]):
         problems.append("8 Dashes: not %.1f long: %s" % (7 * 0.8, [ends(l) for l in dashes]))
     if [t for t in dots(mini)]:
         problems.append("8 Dashes: dots left drawn")
+    # nothing with a hard edge: every line, dot and mark drawn of the soft art, off the pixel grid; the dots' sizes
+    G.WCPins.RouteStyle("Dots")
+    for name, size in (("Small", 6), ("Medium", 8), ("Large", 10)):
+        G.WCPins.RouteDot(name)
+        tick_mini()
+        sizes = {round(t.size[1], 6) for t in dots(mini)}
+        if sizes != {round(size * 0.8 + 2, 6)}:
+            problems.append("8 %s dots: drawn %s across, not %.1f" % (name, sizes, size * 0.8 + 2))
+    G.WCPins.RouteDot("Medium")
+    G.WCPins.Route(table([straight, flight]), table([{"c": 1, "x": 150, "y": 0}]))
+    G.NOW = G.NOW + 1
+    tick_mini()
+    world.OnUpdate(world, 0.2)
+    drawn = [t for f in (mini, world) for t in list(lua.eval("linesOf")(f).values()) + list(texturesOf(f).values())]
+    hard = [t for t in drawn if t.colour or t.snap is not False or t.bias != 0
+            or not (t.texture and ("RouteLine" in t.texture or "RouteDot" in t.texture or "RouteGlow" in t.texture))]
+    if not drawn or hard:
+        problems.append("8 drawn with a hard edge: %d of %d" % (len(hard), len(drawn)))
     G.WCPins.RouteStyle("Line")
     tick_mini()
-    if len([l for l in shown(mini)[0] if tuple(l.colour.values())[:3] == (1, 0.82, 0)]) != 1 or dots(mini):
+    if len([l for l in shown(mini)[0] if tuple(l.vertex.values())[:3] == (1, 0.82, 0)]) != 1 or dots(mini):
         problems.append("8 Line: not one segment again")
     G.STEP = 1
 
     # 4: no way
     G.WCPins.Route(None, None)
     world.OnUpdate(world, 0.2)
-    if (G.rawget(mini, "OnUpdate") is not None or shown(mini)[0] or shown(world)[0] or list(lua.eval("marksOf")(mini, 7).values())
+    if (G.rawget(mini, "OnUpdate") is not None or shown(mini)[0] or shown(world)[0] or list(lua.eval("marksOf")(mini, 9).values())
             or any(t.at for t in texturesOf(world).values())):
         problems.append("4 no way, yet drawn")
 
