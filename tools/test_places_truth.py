@@ -1,4 +1,5 @@
 """Offline regressions for the combat-log Places score."""
+import csv
 import io
 import sys
 import tempfile
@@ -27,7 +28,10 @@ class TruthTest(unittest.TestCase):
                 raw(cast + "," + block, 2), raw(header, 2), raw(cast + "," + block, 2)]
         rows = list(pt.positions(data, {3: pt.Frame(1, 100, 90, 200, 100)}))
         self.assertEqual(rows[0][:7], (7, 3, 1796839200.001, 12, 31, 59, 88))
-        self.assertEqual([r[7:] for r in rows], [(1, 1, 0), (0, 1, 0), (0, 0, 1)])
+        self.assertEqual([r[7:] for r in rows], [(1, 1, 0, 1), (0, 1, 0, 1), (0, 0, 1, 1)])
+        fall = line("ENVIRONMENTAL_DAMAGE", "0000000000000000", unit) + "," + block + ",FALLING"
+        [row] = pt.positions([raw(header, 0), raw(fall, 3)], {})
+        self.assertEqual(row[3:], (12, 31, None, None, 0, 0, 1, 1))
         self.assertEqual(list(pt.prefix(io.BytesIO(b"one\ntwo\n"), 6)), [b"one\n"])
 
     def test_exposure_does_not_bridge_interruptions(self):
@@ -65,6 +69,7 @@ class TruthTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root/"UiMap.csv").write_text("ID,Type\n3,3\n")
+            (root/"Map.csv").write_text("ID,InstanceType\n42,0\n")
             (root/"UiMapAssignment.csv").write_text(
                 "UiMapID,MapID,UiMin_0,UiMin_1,UiMax_0,UiMax_1,Region_0,Region_1,Region_2,Region_3,Region_4,Region_5\n"
                 "3,42,0,0,1,1,0,0,0,1000,1000,0\n")
@@ -78,12 +83,26 @@ class TruthTest(unittest.TestCase):
                 return line(1, kind="dialog", src="npc", id=npc, map=3, x=500, y=250, window="gossip")
             (root/"0.txt").write_text(header("login", 0, "none") + "\n" + window(7))
             (root/"1.txt").write_text(header("chunk", 2, "party") + "\n" + window(8))
-            lua, c, _ = pt.replay(root, root)
+            lua, c, _, zones = pt.replay(root, root)
+            self.assertEqual(zones, {3})
             self.assertEqual(c.journal.liveScope, pt.BOOT)
             d = pt.display(lua, c, 7, 3)
             self.assertEqual(len(d.spots), 1)
             self.assertEqual(d.spots[0][:2], (500, 250))
             self.assertEqual(pt.display(lua, c, 8, 3).spots, [])
+
+            truth = root/"positions.csv"
+            with truth.open("w", newline="") as dest:
+                w = csv.writer(dest)
+                w.writerow(pt.POSITION_FIELDS)
+                w.writerows([(7, 3, pt.BOOT, 750, 500, 500, 250, 0, 1, 1, 42),
+                             (8, 3, pt.BOOT, 750, 500, 500, 250, 1, 0, 0, 42),
+                             (8, 0, pt.BOOT, 2, 3, None, None, 1, 0, 0, 229)])
+            pt.score_maps(SimpleNamespace(data=root, archive=root, out=root, truth=truth))
+            with (root/"distribution.csv").open() as src:
+                all_rows = next(r for r in csv.DictReader(src) if r["tier"] == "full" and r["sample"] == "all")
+            self.assertEqual([all_rows[k] for k in ("lines", "scored_lines", "hits", "empty_pairs", "pooled_recall")],
+                             ["3", "2", "1", "1", "0.5"])
 
 
 if __name__ == "__main__":

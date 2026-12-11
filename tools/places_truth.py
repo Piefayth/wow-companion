@@ -79,7 +79,7 @@ ATTACK = (set(combatlog.DAMAGE) - {"ENVIRONMENTAL_DAMAGE"}) | {
     "SPELL_PERIODIC_MISSED", "DAMAGE_SHIELD_MISSED", "SPELL_INTERRUPT", "SPELL_ABSORBED",
     "SPELL_INSTAKILL", "PARTY_KILL", "SPELL_DRAIN", "SPELL_PERIODIC_DRAIN", "SPELL_PERIODIC_LEECH"}
 POSITION_FIELDS = ("npc", "map", "epoch", "world_x", "world_y", "east_yd", "south_yd",
-                   "fight", "repeated_fixed", "attack_free_segment")
+                   "fight", "repeated_fixed", "attack_free_segment", "guid_world_map")
 
 
 def positions(lines, maps):
@@ -94,12 +94,13 @@ def positions(lines, maps):
     def finish():
         for (guid, ui), rows in points.items():
             npc = int(combatlog.creature_id(guid))
+            world_map = int(guid.split("-")[3])
             first, x0, y0 = rows[0]
             fixed = any(t != first for t, x, y in rows) and all((x, y) == (x0, y0) for t, x, y in rows)
             frame = maps.get(ui)
             for t, x, y in rows:
                 east, south = (frame.west-y, frame.north-x) if frame else (None, None)
-                yield npc, ui, t, x, y, east, south, int(t in hits[guid]), int(fixed), int(not hits[guid])
+                yield npc, ui, t, x, y, east, south, int(t in hits[guid]), int(fixed), int(not hits[guid]), world_map
         points.clear()
         hits.clear()
 
@@ -265,6 +266,9 @@ def replay(data, archive):
     maps = frames(data)
     with (data / "UiMap.csv").open(encoding="utf-8-sig") as src:
         types = {int(r["ID"]): int(r["Type"]) for r in csv.DictReader(src)}
+    with (data / "Map.csv").open(encoding="utf-8-sig") as src:
+        world = {int(r["ID"]) for r in csv.DictReader(src) if r["InstanceType"] == "0"}
+    world_zones = {ui for ui, f in maps.items() if types.get(ui, 0) >= 3 and f.instance in world}
     parts = {p.parent.name: p for p in root.glob("WowCompanion_Walk*/*.lua")}
     g.loadPart = lambda name: lua.execute(parts[name].read_bytes()) or True
     g.hasPart = lambda name: name if name in parts else None
@@ -303,7 +307,7 @@ def replay(data, archive):
         records.Read(body, c.journal.fold)
     exposure.finish()
     print(len(chunks), "chunks, SHA-256", digest.hexdigest(), "last log epoch", exposure.end, flush=True)
-    return lua, c, exposure
+    return lua, c, exposure, world_zones
 
 
 class Display(NamedTuple):
@@ -383,7 +387,7 @@ def summarize(points, ground, spots, raster, step):
 
 SAMPLES = ("all", "fight", "no_fight", "covered", "other", "fight_covered", "fight_other",
            "no_fight_covered", "no_fight_other", "calm_candidate", "calm_candidate_covered",
-           "calm_candidate_other", "unresolved", "after_archive")
+           "calm_candidate_other", "unresolved", "after_archive", "open_world")
 
 
 def distribution(out):
@@ -423,7 +427,7 @@ def distribution(out):
 
 
 def score_maps(args):
-    lua, c, exposure = replay(args.data, args.archive)
+    lua, c, exposure, world_zones = replay(args.data, args.archive)
     step = c.Grid.SHAPE
     pairs = defaultdict(list)
     with args.truth.open(encoding="ascii", newline="") as src:
@@ -459,6 +463,8 @@ def score_maps(args):
                 if xy and repeated and quiet:
                     fixed.add(xy)
             all_xy = groups["all"]
+            if ui in world_zones:
+                groups["open_world"] = all_xy
             available = None not in all_xy
             matched = assignments(d.spots, all_xy) if available else {}
             stationary = assignments(d.spots, fixed)
