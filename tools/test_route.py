@@ -289,6 +289,23 @@ def main():
         problems.append("3 another map (where none is placed): drawn")
     G.SHOWN = 900
 
+    # Two visible runs split by an unprojectable waypoint draw exactly as those runs do
+    # individually, including the segment attached to the player.
+    G.STEP = 0
+    def world_walks(lines):
+        G.WCPins.Route(None, None)
+        G.WCPins.Route(table(lines), None)
+        world.OnUpdate(world, 0.2)
+        return sorted(ends(l) for l in shown(world)[0])
+    before_gap = ((100, 0), (500, 0))
+    after_gap = ((200, 300), (600, 300))
+    runs = world_walks([{"c": 1, "kind": "walk", "from": True, "pts": pts(*before_gap)},
+                        {"c": 1, "kind": "walk", "pts": pts(*after_gap)}])
+    partial = world_walks([{"c": 1, "kind": "walk", "from": True,
+                            "pts": pts(*before_gap, (5000, 0), *after_gap)}])
+    assert len(runs) > 3 and partial == runs, (len(partial), len(runs))
+    G.STEP = 1
+
     # 5: a new way drawn on the minimap at once, on the world map at its next frame however soon; the map
     # opened again draws at its first frame; a turning minimap with no facing shows nothing
     G.WCPins.Route(table([way]), None)

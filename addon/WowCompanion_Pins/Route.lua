@@ -145,7 +145,7 @@ local function display(s, i, key, e, from, px, py)
 	local old = s.old[i]
 	local o = 0
 	if from then disp.x[1], disp.y[1], o = px, py, 1 end
-	if e < 1 and old and old.n > 0 and s.oldKey[i] == key then
+	if key and e < 1 and old and old.n > 0 and s.oldKey[i] == key then
 		-- both from the same start: the old drawn points after it, then the new
 		local a, b = s.a, s.b
 		a.n = 0
@@ -159,6 +159,7 @@ local function display(s, i, key, e, from, px, py)
 		for k = 1, tgt.n do disp.x[o + k], disp.y[o + k] = tgt.x[k], tgt.y[k] end
 		disp.n = o + tgt.n
 	end
+	if not key then return disp end
 	-- what was drawn, kept for the next morph (the player's own point left out)
 	local sh = s.shown[i]
 	if not sh then sh = poly() s.shown[i] = sh end
@@ -418,7 +419,6 @@ do
 	local layer, p, placed = K.worldLayer, K.worldLayer and pool(K.worldLayer, K.worldPool), nil
 	local s = surface()
 	local q = poly()
-	local W, H = 0, 0
 	local function place(cont, x, y, shown)
 		local ok, mapID, pos = pcall(C_Map.GetMapPosFromWorldPos, cont, CreateVector2D(x, y), shown)
 		if not (ok and pos and mapID == shown) then return nil end
@@ -500,35 +500,28 @@ do
 			and drawn.scale == scale and drawn.px == px and drawn.py == py then return end
 		drawn = drawn or {}
 		drawn.placed, drawn.w, drawn.h, drawn.scale, drawn.px, drawn.py, drawn.e = placed, w, h, scale, px, py, e
-		W, H = w, h
 		local n, k = 0, 0
 		for i, line in ipairs(lines) do
 			local list = placed.lines[i]
 			local from = line.from and px and line.c == hc and list[1]
-			-- the line's points on the map (a run cut where one is off it), the player's place first when from them
-			local tgt, whole = s.tgt, true
-			for j = 1, #list do
-				if list[j] then tgt.x[j], tgt.y[j] = list[j][1], list[j][2] else whole = false break end
-			end
-			if whole then
-				tgt.n = #list
-				local disp = display(s, i, keyOf(line), e, from, px, py)
-				for j = 1, disp.n do q.x[j], q.y[j] = disp.x[j] * w, -disp.y[j] * h end
-				q.n = disp.n
-				n = drawLine(p, line, q, "TOPLEFT", 4 / scale, 1 / scale, keep, n)
-			else
-				-- (part of it off the map shown: drawn where both ends of a segment are on it, as it is)
-				s.shown[i], s.key[i] = nil, nil
-				if from then
-					n = n + 1
-					drawSeg(p, n, line, px * w, -py * h, list[1][1] * w, -list[1][2] * h, "TOPLEFT", 4 / scale)
-				end
-				for j = 2, #list do
-					local a, b = list[j - 1], list[j]
-					if a and b then
-						n = n + 1
-						drawSeg(p, n, line, a[1] * w, -a[2] * h, b[1] * w, -b[2] * h, "TOPLEFT", 4 / scale)
+			-- A missing projection splits the line. Only an entire line has a matching morph source.
+			local tgt = s.tgt
+			tgt.n = 0
+			for j = 1, #list + 1 do
+				local pt = list[j]
+				if pt then
+					tgt.n = tgt.n + 1
+					tgt.x[tgt.n], tgt.y[tgt.n] = pt[1], pt[2]
+				else
+					local key = tgt.n == #list and keyOf(line)
+					if not key then s.key[i] = nil end
+					if tgt.n > 0 then
+						local disp = display(s, i, key, e, from, px, py)
+						for k = 1, disp.n do q.x[k], q.y[k] = disp.x[k] * w, -disp.y[k] * h end
+						q.n = disp.n
+						n = drawLine(p, line, q, "TOPLEFT", 4 / scale, 1 / scale, keep, n)
 					end
+					tgt.n, from = 0, false
 				end
 			end
 		end
