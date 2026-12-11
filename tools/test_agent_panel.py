@@ -1658,6 +1658,11 @@ else
 	for _, h in ipairs(found.surface.hooks.OnMouseDown or {}) do h(found.surface, "LeftButton") end
 	found.surface:Click("LeftButton", false)
 	if ran ~= true then bad("the mouse: the verb ran %s, not inside the player's press", tostring(ran)) end
+	PRESS = { words = "Free act", fn = function() ran = "free" end }
+	WC.Panel.OnChoose(K.built.items[1])
+	assert(found:IsEnabled() and found:GetText() == "Free act" and not found.surface:IsShown())
+	found:Click("LeftButton", false)
+	assert(ran == "free", "the reused dock button must run its ordinary action")
 end
 MOUSE = false
 

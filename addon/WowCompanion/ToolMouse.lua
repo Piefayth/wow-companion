@@ -9,9 +9,9 @@ local PAGE = {} -- the owner of the header's verbs: the place, whichever thing i
 
 -- The secure surface a macro verb is clicked through: a clipped button of its own over the verb's
 -- button, placed in screen units, so neither its parent nor its anchor protects the page. Every page of
--- rows presses through it (a tool page, the agent's panel: WC.RowSurface). tool: the page, named
+-- rows presses through it. tool: the page, named
 -- (WC.RowOwner) with Top(), Draw(), Later(), Hover(marker, on) and VerbMenu(entry, marker); marker:
--- the row or button, with action (WC.RowAction), page (the place it was laid for) and token.
+-- the row or button, with its action and the page it was laid for.
 local function macroSurface(tool, marker, viewport)
 	if InCombatLockdown() then return end
 	local surface = marker.surface
@@ -46,21 +46,21 @@ local function macroSurface(tool, marker, viewport)
 		end
 		function b:Disarm() self.down, self.downButton = nil, nil end
 		b:HookScript("OnMouseDown", function(self, button)
-			self.down = valid() and (marker.token or true) or nil
+			self.down = valid() and (marker.action.token or true) or nil
 			self.downButton = button
 		end)
 		b:HookScript("OnLeave", b.Disarm)
 		b:HookScript("OnHide", b.Disarm)
 		b:SetScript("PreClick", function(self, button)
 			-- the terms read again as the release comes: a verb whose terms changed is laid anew and
-			-- disarmed (set, below)
+			-- disarmed by RowPressSurface
 			if WC.Mouse() and not InCombatLockdown() then tool:Draw() end
 			self:Position()
 			local down = self.downButton == button and self.down
 			self:Disarm()
 			if InCombatLockdown() then return end
 			self:SetAttribute("macrotext1", nil)
-			if down and self:IsVisible() and valid() and (marker.token or true) == down then
+			if down and self:IsVisible() and valid() and (marker.action.token or true) == down then
 				if button == "RightButton" and marker.entry then return tool:VerbMenu(marker.entry, marker) end
 				if button ~= "LeftButton" then return end
 				local action = marker.action
@@ -113,8 +113,6 @@ local function macroSurface(tool, marker, viewport)
 	surface:Position()
 end
 
-WC.RowSurface = macroSurface
-
 -- a verb's action; of, what it is the verb of (its row's identity, a menu command's own key), begins
 -- its token
 local function rowAction(it, press, of)
@@ -128,15 +126,21 @@ WC.RowAction = rowAction
 
 -- a verb laid on a marker (a command's row, a verb's button) of tool's page: a secure one's surface over
 -- it, armed only by a press begun with the terms it shows; anything else none
-function WC.RowPressSurface(tool, marker, action, viewport)
+function WC.RowPressSurface(tool, marker, action, viewport, owner)
+	local page, old = tool:Top(), marker.action
+	local same = marker.page == page and marker.owner == owner
+	if not (same and old and action and old.token == action.token and old.label == action.label
+		and old.secure == action.secure and old.disabled == action.disabled) then
+		marker.changed = same and old and action and old.label == action.label
+			and (marker.down or marker.surface and marker.surface.down) or nil
+		marker.down = nil
+		if marker.surface then marker.surface:Disarm() end
+	end
+	marker.page, marker.owner, marker.action = page, owner, action
 	if action and action.secure and not action.disabled then
-		if marker.surface and (marker.page ~= tool:Top() or marker.token ~= action.token) then marker.surface:Disarm() end
-		marker.page, marker.token, marker.action = tool:Top(), action.token, action
 		macroSurface(tool, marker, viewport)
-	elseif marker.surface then
-		marker.action = nil
-		marker.surface:Disarm()
-		if not InCombatLockdown() then marker.surface:Hide() end
+	elseif marker.surface and not InCombatLockdown() then
+		marker.surface:Hide()
 	end
 end
 
@@ -152,7 +156,7 @@ function WC.ToolMouse(tool, p)
 		local b = S.Button(parent)
 		WC.MarkIgnored(b)
 		b:HookScript("OnMouseDown", function(self, button)
-			self.down = button == "LeftButton" and self:IsEnabled() and (self.token or true) or nil
+			self.down = button == "LeftButton" and self:IsEnabled() and (self.action.token or true) or nil
 		end)
 		-- a verb that cannot act now keeps its name, greyed; why is its tooltip (a header has no room
 		-- beside it: "Not here" stood where Scan's name belonged, the player, 2026-12-08)
@@ -173,27 +177,18 @@ function WC.ToolMouse(tool, p)
 		b:HookScript("OnHide", function(self) self.down = nil end)
 		b:SetScript("OnClick", function(self, button)
 			-- the terms read again as the release comes: a verb whose terms changed since its press
-			-- is laid anew and disarmed (set)
+			-- is laid anew and disarmed by RowPressSurface
 			if self.down and WC.Mouse() then tool:Draw() end
 			local down, a = self.down, self.action
 			self.down = nil
 			if button ~= "LeftButton" or not a or a.secure or a.disabled or not WC.Mouse() then return end
-			if down ~= (self.token or true) or self.page ~= tool:Top() or (self.owner ~= PAGE and self.owner ~= tool.verbsOf) then return end
+			if down ~= (a.token or true) or self.page ~= tool:Top() or (self.owner ~= PAGE and self.owner ~= tool.verbsOf) then return end
 			self.changed = nil
 			tool:Act(a, self.owner)
 		end)
 		return b
 	end
-	-- a verb laid on a button; a press on it whose terms changed before its release is let go, and
-	-- the button says so until it is pressed again or is another thing's
-	local function set(b, a, owner)
-		local same = b.page == tool:Top() and b.owner == owner
-		if not same or b.token ~= a.token or b.label ~= a.label then
-			b.changed = same and b.label == a.label and (b.down ~= nil or (b.surface and b.surface.down ~= nil)) or nil
-			b.down = nil
-			if b.surface then b.surface:Disarm() end
-		end
-		b.page, b.owner, b.token, b.label, b.action = tool:Top(), owner, a.token, a.label, a
+	local function showVerb(b, a)
 		b:SetLabel(a.label)
 		b:SetEnabled(not a.disabled and not WC.CombatOff(a))
 		b:Show()
@@ -219,9 +214,10 @@ function WC.ToolMouse(tool, p)
 			local b = heads[i] or verbButton(head)
 			b.inHead = true
 			heads[i] = b
-			set(b, v, PAGE)
+			showVerb(b, v)
 			b:ClearAllPoints()
 			b:SetPoint("RIGHT", head, "RIGHT", -(S.HEAD_END + x), 0)
+			WC.RowPressSurface(self, b, v, head, PAGE)
 			x = x + b:GetWidth() + 6
 		end
 		for i = #verbs + 1, #heads do heads[i]:Hide() end
@@ -295,7 +291,27 @@ function WC.ToolMouse(tool, p)
 			buttons[n] = b
 			b:ClearAllPoints()
 			b:SetPoint("TOPLEFT", 8, -y)
-			set(b, a, ident)
+			showVerb(b, a)
+			y = y + b:GetHeight() + 8
+		end
+		for i = n + 1, #buttons do
+			buttons[i]:Hide()
+			if buttons[i].why then buttons[i].why:Hide() end
+		end
+		local high = (n > 0 or asked) and math.min(y, math.max(1, math.floor(body:GetHeight() / 2))) or 0
+		local room = math.max(1, width - (y > high and WC.ScrollBar.ROOM or 0) - 16)
+		dock:ClearAllPoints()
+		dock:SetPoint("BOTTOMLEFT", body, "BOTTOMRIGHT", -self.detailWidth, 0)
+		dock:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, 0)
+		dock:SetHeight(math.max(1, high))
+		dock:SetShown(high > 0)
+		rail:SetShown(y > high and high >= 64)
+		shelf:SetSize(width, y)
+		dock:SetVerticalScroll(changed and 0 or math.min(dock:GetVerticalScroll(), math.max(0, y - high)))
+		for i, a in ipairs(verbs) do
+			local b = buttons[i]
+			b:SetWidth(math.min(room, b:GetWidth()))
+			WC.RowPressSurface(self, b, a, dock, ident)
 			local why = type(a.disabled) == "string" and a.disabled or b.changed and "Terms changed" or a.context
 			if why then
 				local f = b.why or S.Font(shelf, S.FONT.caption)
@@ -305,33 +321,10 @@ function WC.ToolMouse(tool, p)
 				f:SetJustifyH("LEFT")
 				f:SetWordWrap(false)
 				f:SetHeight(20)
+				f:SetWidth(math.max(1, room - b:GetWidth() - 6))
 				f:SetText(why)
 			end
 			if b.why then b.why:SetShown(why ~= nil) end
-			y = y + b:GetHeight() + 8
-		end
-		for i = n + 1, #buttons do
-			buttons[i]:Hide()
-			if buttons[i].why then buttons[i].why:Hide() end
-		end
-		local high = (n > 0 or asked) and math.min(y, math.max(1, math.floor(body:GetHeight() / 2))) or 0
-		local room = math.max(1, width - (y > high and WC.ScrollBar.ROOM or 0) - 16)
-		for i = 1, n do
-			local b = buttons[i]
-			b:SetWidth(math.min(room, b:GetWidth()))
-			if b.why then b.why:SetWidth(math.max(1, room - b:GetWidth() - 6)) end
-		end
-		dock:ClearAllPoints()
-		dock:SetPoint("BOTTOMLEFT", body, "BOTTOMRIGHT", -self.detailWidth, 0)
-		dock:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, 0)
-		dock:SetHeight(math.max(1, high))
-		dock:SetShown(high > 0)
-		rail:SetShown(y > high and high >= 64)
-		shelf:SetSize(width, y)
-		dock:SetVerticalScroll(changed and 0 or math.min(dock:GetVerticalScroll(), math.max(0, y - high)))
-		for i = 1, n do
-			if buttons[i].action.secure then macroSurface(self, buttons[i], dock)
-			elseif buttons[i].surface and not InCombatLockdown() then buttons[i].surface:Hide() end
 		end
 		-- the panel's foot over the dock: what it reads never runs under the buttons
 		self.verbHeight = high > 0 and high + 6 or 0

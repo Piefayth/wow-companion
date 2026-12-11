@@ -101,11 +101,11 @@ event(listing, "OnDoubleClick", "LeftButton")
 assert(t.chosen == "listing" and not listing.surface and count == before)
 local dock, header, guide, inspect
 for _, button in ipairs(REGIONS) do
-    if button.action and button:IsVisible() then
-        if button.label == terms() then dock = button end
-        if button.label == "Guide me" then guide = button end
-        if button.label == "Inspect" then inspect = button end
-        if button.label == "Refresh" and button.parent == t.head then header = button end
+    if type(button.action) == "table" and button:IsVisible() then
+        if button:GetText() == terms() then dock = button end
+        if button:GetText() == "Guide me" then guide = button end
+        if button:GetText() == "Inspect" then inspect = button end
+        if button:GetText() == "Refresh" and button.parent == t.head then header = button end
     end
 end
 assert(dock and header and guide and inspect and #t.verbs == 3)

@@ -135,7 +135,7 @@ of your own, or a cursor inside a panel that runs beside the list's. What cross 
 legend calls it are one decision, read by both, so the prompt can never name one act while cross
 performs another: on a page of rows `WC.RowCross` (ToolPage.lua: the row's verb, else its way in, else
 why its verb cannot act, greyed), on Chat `chatCross`. Every page of rows (the tool tabs, the agent's
-panel) presses through the same parts: `WC.RowCross` for the pad, `WC.RowSurface` and `WC.RowAction`
+panel) presses through the same parts: `WC.RowCross` for the pad, `WC.RowPressSurface` and `WC.RowAction`
 (ToolMouse.lua) for the mouse. A page never writes its own.
 
 | Key | Meaning, on every page |
