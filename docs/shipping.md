@@ -21,7 +21,7 @@ and their DLLs, and the empty folders player/ and models/.
 - `WowCompanion_Mailbox` (1 file): Messages from the companion, and conversation lines the game has not saved yet. Read at every load.
 - `WowCompanion_Market` (13 files): Every auction house listing at each full scan, so what sells can be worked out between scans; trading there, with a record of every buy, post and sale. Its prices are read on the Compendium's item pages and Market list.
 - `WowCompanion_Nav` (20 files): An arrow pointing the way to where the Compendium, Errands or the agents aim.
-- `WowCompanion_Pins` (4 files): Pins and the arrow's way on the minimap and the world map.
+- `WowCompanion_Pins` (6 files): Pins and the arrow's way on the minimap and the world map.
 - `WowCompanion_Travel` (6 files): Travel facts from the game client's own tables (flight paths and their times, boats' and zeppelins' courses, lifts, dungeon entrances) and the walking maps' reader, for finding the way.
 - `WowCompanion_Walk0` (2 files): Where one can walk, from the game client's own terrain, buildings and models (tools/nav), for finding the way and the Compendium. Loaded when this map is first asked about.
 - `WowCompanion_Walk0_1` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
