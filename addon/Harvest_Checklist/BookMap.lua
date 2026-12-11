@@ -200,13 +200,16 @@ placeMarks = function()
 			if t.look ~= look then
 				t.look = look
 				t:SetDrawLayer(k.lit and "OVERLAY" or "ARTWORK", 2)
+				-- a mark of ours drawn as the game atlas it names, with its tint (Style.Mark)
+				local atlas, tint = S.Mark(k.atlas)
 				for _, tex in ipairs({ sh, t }) do
-					if k.atlas and WC.HasAtlas(k.atlas) then tex:SetAtlas(k.atlas)
+					if atlas and WC.HasAtlas(atlas) then tex:SetAtlas(atlas)
 					elseif k.file then tex:SetTexture(k.file)
 					else tex:SetColorTexture(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3], 0.95) end
 					tex:SetSize(size, size)
 				end
-				t:SetVertexColor(1, 1, 1)
+				t:SetDesaturated(tint ~= nil)
+				t:SetVertexColor(tint and tint[1] or 1, tint and tint[2] or 1, tint and tint[3] or 1)
 				t:SetAlpha(k.other and 0.5 or 1)
 				sh:SetVertexColor(0, 0, 0)
 				sh:SetAlpha(0.6)

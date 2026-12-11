@@ -1330,6 +1330,21 @@ do
 	} } } })
 	assert(plan.items[1].icon == WC.Style.QUEST.done and plan.items[2].icon == WC.Style.QUEST.offered
 		and plan.items[3].icon == "talents-node-circle-gray", "plan steps: quests their marks, others the ring")
+	-- a quest under way is drawn with its mark, the game's hand-in "?" greyed (R16 brd-3: quests in the
+	-- log drew the game's in-progress atlas, three yellow dots that read as a row still waiting), and
+	-- never as a name the game has no atlas for
+	C_QuestLog.GetLogIndexForQuestID = function(id) return id == 9002 and 1 or nil end
+	WC.Link.Run({ kind = "panel", sections = { { kind = "list", label = "In your log", entries = { { to = "quest:9002" } } } } })
+	WC.Panel.Enter()
+	local drawn = K.list.rows[1] and K.list.rows[1].icon
+	assert(K.built.items[1].icon == WC.Style.QUEST.log and drawn and drawn.shown and drawn.atlas == WC.Style.QUEST.ready and drawn.desat
+		and drawn.vertexColor[1] < 1 and drawn.vertexColor[1] == drawn.vertexColor[2],
+		"a quest in the log: the hand-in mark greyed, got " .. tostring(drawn and drawn.atlas) .. " " .. tostring(drawn and drawn.desat))
+	WC.Link.Run({ kind = "panel", sections = { { kind = "list", label = "Quests", entries = { { to = "quest:9003" } } } } })
+	WC.Panel.Enter()
+	drawn = K.list.rows[1].icon
+	assert(drawn.atlas == WC.Style.QUEST.offered and not drawn.desat and drawn.vertexColor[1] == 1, "the next mark on that row drawn as it is")
+	C_QuestLog.GetLogIndexForQuestID = nil
 	-- the answer's order kept: a list's rows, then its facts below them, laid in a room among the rows
 	WC.Link.Run({ kind = "panel", sections = {
 		{ kind = "list", label = "Leads", entries = { { to = "item:8170" } } },

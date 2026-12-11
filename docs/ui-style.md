@@ -395,7 +395,10 @@ alt listed with zeros.
 - **A panel keeps the answer's order**: each section's lines and tables stand where the section
   is among the rows (a room in the list, `Style.List`'s `room`), never all lines first.
 - **A quest is drawn with its mark** (`Style.QUEST`: to take, to hand in, under way, done)
-  wherever it stands, a plan's step too.
+  wherever it stands, a plan's step too. Under way is the hand-in "?" greyed, as the game's own quest
+  frames draw a quest not yet complete: the game's in-progress atlas is three dots, our "…" of a row
+  still waiting. A mark of ours that is a game atlas tinted is `Style.Mark`'s, and every drawer of a
+  mark (Style.Icon, a list row, a map pin) asks it.
 - **Gear compares as the game compares it**: each piece its own item tooltip (`Style.ItemTip`,
   two side by side in `WC.Lines`' tips line), what is worn beside what replaces it, and under them
   the game's own stat changes (`C_TooltipComparison.GetItemComparisonDelta`). Never a table of

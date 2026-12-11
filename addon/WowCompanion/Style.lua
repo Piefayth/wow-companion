@@ -1216,9 +1216,21 @@ end
 -- quests shows each its own kind's, in the order given.
 local ICON_CROP, ICON_RIM, ICON_RIMMED = 0.07, 2, 32
 local ICON_LINE = { 0.42, 0.31, 0.18, 1 }
--- a quest's marks wherever a quest is drawn (the Compendium's rows, a panel's plan), the game's own
--- atlases, glyphs as every kind's mark is: to take, to hand in, under way, done
-Style.QUEST = { offered = "QuestNormal", ready = "QuestTurnin", log = "Quest-In-Progress-Icon-yellow", done = "common-icon-checkmark" }
+-- a quest's marks wherever a quest is drawn (the Compendium's rows, a panel's rows and plan), the game's
+-- own atlases, glyphs as every kind's mark is: to take, to hand in, under way, done. Under way is the
+-- hand-in mark greyed, as the game's own quest frames draw a quest taken and not yet complete (the grey
+-- "?"); the game's in-progress atlas draws three yellow dots, which read as a row still waiting ("…",
+-- §3 of ui-style.md: R16 brd-3, "quest rows show ••• instead of quest icons")
+Style.QUEST = { offered = "QuestNormal", ready = "QuestTurnin", log = "wc-quest-under-way", done = "common-icon-checkmark" }
+-- marks of ours that are a game atlas drawn with a tint: Style.Mark(name) -> the atlas the game draws
+-- and the tint ({ r, g, b, a } over it desaturated; nil: drawn as it is). Every drawer of a mark asks it
+-- (Style.Icon, row:SetIcon, the Compendium's rows): a mark of ours is never handed to the game itself
+local MARKS = { [Style.QUEST.log] = { atlas = Style.QUEST.ready, tint = { 0.62, 0.62, 0.62, 1 } } }
+function Style.Mark(name)
+	local m = name and MARKS[name]
+	if m then return m.atlas, m.tint end
+	return name, nil
+end
 function Style.IconKind(icon, atlas)
 	if not icon then return nil end
 	if atlas then return "glyph" end
@@ -1234,13 +1246,24 @@ function Style.Icon(owner, tex, icon, atlas, box)
 	end
 	local art = Style.IconKind(icon, atlas) == "art"
 	local rimmed, lined = art and box >= ICON_RIMMED, art and box < ICON_RIMMED
-	if atlas then tex:SetAtlas(icon)
+	local tint
+	if atlas then
+		local name
+		name, tint = Style.Mark(icon)
+		tex:SetAtlas(name)
 	else
 		tex:SetTexture(icon)
 		if art then tex:SetTexCoord(ICON_CROP, 1 - ICON_CROP, ICON_CROP, 1 - ICON_CROP) else tex:SetTexCoord(0, 1, 0, 1) end
 	end
 	local size = box - (rimmed and 2 * ICON_RIM or lined and 2 * Style.Snap(owner, Style.HAIR) or 0)
 	tex:SetSize(size, size)
+	-- a mark's tint (Style.Mark) is its own; one drawn before on this texture leaves with it
+	if tint or tex.markTint then
+		tex:SetDesaturated(tint ~= nil)
+		local c = tint or { 1, 1, 1, 1 }
+		tex:SetVertexColor(c[1], c[2], c[3], c[4] or 1)
+	end
+	tex.markTint = tint
 	tex:Show()
 	if rimmed and not tex.rim then
 		tex.rim = WC.ChildFrame("Frame", owner, true)
@@ -2630,6 +2653,8 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		function row:SetIcon(icon, atlas, size, tint)
 			if icon and not self.icon then self.icon = self.face:CreateTexture(nil, "ARTWORK") end
 			self.iconSize = size or ICON
+			-- a mark of ours carries its own tint (Style.Mark: a quest under way's greyed "?")
+			tint = tint or (atlas and select(2, Style.Mark(icon))) or nil
 			self.iconTint = tint
 			if self.icon then
 				self.icon:SetPoint("CENTER", self.face, "LEFT", INSET - 4 + self.iconSize / 2, 0)
