@@ -279,8 +279,8 @@ WC.Say = say
     """)
 
     # Deliver the real post model's bus messages to Errands, including unassigned receipts.
-    lua.execute(test_post.MODEL)
-    lua.globals().seller = lua.execute(test_post.FAKE)
+    _, seller = test_post.fresh_world(lua)
+    lua.globals().seller = seller
     lua.execute("""
         local E = WC.Errands
         local id = assert(E.Add{ text = "Post wings", done = {
