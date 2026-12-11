@@ -1076,12 +1076,16 @@ end
 -- kept by what decides them (the words, the faces' sizes, the width), the most recently used
 -- A row of values in columns (it.cols; its section's columns it.colG: UI.layCols) lays them as its
 -- section's mode says (UI.colRows); its height is the name's lines and the lines under it.
+function UI.rowLead(it)
+	return (it.icon or (it.atlas and WC.HasAtlas(it.atlas))) and UI.ROW_LEAD or S.PANEL_PAD
+end
 UI.sizes = UI.memo(4000)
 function UI.rowSize(it, W)
 	local name, right = it.name or "", it.right or ""
 	local g = it.colG
+	local lead = g and UI.ROW_LEAD or UI.rowLead(it)
 	local cols = g and (table.concat(g.w, ",") .. "m" .. g.mode .. "u" .. tostring(g.under) .. "\0" .. table.concat(it.cols or {}, "\1") .. "\0" .. (it.under or "")) or ""
-	local key = name .. "\0" .. right .. "\0" .. W .. "\0" .. cols .. "\0" .. tostring(select(2, UI.probe("row"):GetFont()))
+	local key = name .. "\0" .. right .. "\0" .. W .. "\0" .. lead .. "\0" .. cols .. "\0" .. tostring(select(2, UI.probe("row"):GetFont()))
 		.. "\0" .. tostring(select(2, UI.probe("caption"):GetFont()))
 	local size = UI.recall(UI.sizes, key)
 	if not size and g then
@@ -1092,7 +1096,7 @@ function UI.rowSize(it, W)
 		size = math.max(ROW_H, math.ceil(h)) * 2
 		UI.keep(UI.sizes, key, size)
 	elseif not size then
-		local room = W - UI.ROW_LEAD - UI.ROW_TAIL
+		local room = W - lead - UI.ROW_TAIL
 		size = ROW_H * 2
 		if UI.gauge("row", name, 0) + (right ~= "" and UI.gauge("caption", right, 0) + UI.ROW_GAP or 0) + 1 > room then
 			local words = right ~= "" and UI.gauge("caption", right, room) + UI.ROW_UNDER or 0
@@ -1411,7 +1415,8 @@ function UI.paintItem(it, s, nh, nr)
 	b:GetPushedTexture():SetAlpha(s.stop and 1 or 0)
 	-- its form set only when it changes (a tile, or a row), its place only when it moved (a page
 	-- drawn again, or scrolled by a row, set every painted row's anchors and texts each time)
-	local form = it.tile and ("tile" .. UI.tileW) or it.box and "box" or it.colW and "cols" or it.two and "two" or "row"
+	local lead = (it.tile or it.box or it.colW) and UI.ROW_LEAD or UI.rowLead(it)
+	local form = it.tile and ("tile" .. UI.tileW) or it.box and "box" or it.colW and "cols" or ((it.two and "two" or "row") .. ":" .. lead)
 	if b.form ~= form then
 		b.form, b.at = form, nil
 		local tile, box = it.tile and true or false, it.box and true or false
@@ -1424,7 +1429,7 @@ function UI.paintItem(it, s, nh, nr)
 		-- a tile's name is Small, as the mock's (its picture and its distance carry it); a row's Body
 		b.name:SetFontObject(tile and S.FONT.caption or S.FONT.row)
 		b.name:SetJustifyH(tile and "CENTER" or "LEFT")
-		local two, cols = form == "two", form == "cols"
+		local two, cols = not tile and not box and not it.colW and it.two and true or false, it.colW ~= nil
 		b.right:SetJustifyH(tile and "CENTER" or two and "LEFT" or "RIGHT")
 		b.name:SetWordWrap(tile or two or cols)
 		b.right:SetWordWrap(two)
@@ -1446,7 +1451,7 @@ function UI.paintItem(it, s, nh, nr)
 		elseif two then
 			-- the name over the whole row, the words under it, both wrapped
 			b.icon:SetPoint("CENTER", b, "LEFT", 20, 0)
-			b.name:SetPoint("TOPLEFT", UI.ROW_LEAD, -UI.ROW_PAD)
+			b.name:SetPoint("TOPLEFT", lead, -UI.ROW_PAD)
 			b.name:SetPoint("TOPRIGHT", -UI.ROW_TAIL, -UI.ROW_PAD)
 			b.right:SetPoint("TOPLEFT", b.name, "BOTTOMLEFT", 0, -UI.ROW_UNDER)
 			b.right:SetPoint("TOPRIGHT", b.name, "BOTTOMRIGHT", 0, -UI.ROW_UNDER)
@@ -1454,7 +1459,7 @@ function UI.paintItem(it, s, nh, nr)
 			b.icon:SetPoint("CENTER", b, "LEFT", 20, 0)
 			b.right:SetPoint("RIGHT", box and -36 or -28, S.Line(S.SIZE.row, S.SIZE.caption))
 			if box then b.name:SetPoint("LEFT", 12, S.Line(S.SIZE.row))
-			else b.name:SetPoint("LEFT", 40, S.Line(S.SIZE.row)) end
+			else b.name:SetPoint("LEFT", lead, S.Line(S.SIZE.row)) end
 			b.name:SetPoint("RIGHT", b.right, "LEFT", -8, S.Baseline(S.SIZE.row, S.SIZE.caption))
 		end
 		b.shownDim, b.shownIcon = nil, nil -- its icon's box is the form's
