@@ -905,6 +905,21 @@ do
 	for _, fs in ipairs(l.cols or {}) do assert(not fs:IsShown(), "no titles without a grid") end
 end
 
+-- 5c. Runs and weights drawn: the answer's own row (lead), a section that lost its heading (a run of its
+-- own, no label line), and what the answer points to (aside) each stand in a box of their own
+WC.Link.Run({ kind = "panel", sections = {
+	{ kind = "list", weight = "lead", entries = { { to = "npc:9019", note = string.rep("A long line under the name ", 12) } } },
+	{ kind = "list", entries = { { to = "npc:9033" } } },
+	{ kind = "list", weight = "aside", entries = { { to = "item:8170" }, { to = "quest:9002" } } },
+} })
+WC.Panel.Enter()
+do
+	local list = K.ui.list
+	assert(#list.runs == 3, "three boxes: the lead, the run of its own, the asides, got " .. #list.runs)
+	for _, l in ipairs(list.pool) do assert(not l:IsShown() or (l.text.text or "") ~= "", "no label line without words") end
+	-- (a line's growth is not measurable here: this frame stand-in's words have no height of their own)
+end
+
 -- 6. One thing in two places of one list (Rugged Leather under DROPS and again under SKINNED,
 -- the player's screenshot of 2026-12-10): two rows, one lit, the cursor walks from one to the other
 -- and stays on the one it is on through a redraw and a level in and out
@@ -1285,12 +1300,11 @@ do
 		byTo[it.to] = it
 	end
 	assert(byTo["item:8170"].label == nil, "one thing alone: no heading")
-	local function blank(l) return type(l) == "table" and l.text == "" and not l.cols end
-	assert(byTo["npc:11735"].label == "CREATURES" and blank(byTo["npc:9033"].label),
-		"a label once, never a second section's: its words gone, a line of no words between the runs")
+	assert(byTo["npc:11735"].label == "CREATURES" and byTo["npc:9033"].label == nil and byTo["npc:9033"].run,
+		"a label once, never a second section's: its words gone, its rows a run of their own, no line left over")
 	assert(byTo["npc:11735"].detail and byTo["npc:11735"].detail:find("Seen north of the camp", 1, true),
 		"the second mention's words go under the first row's name")
-	assert(blank(byTo["quest:9002"].label), "the section left with one thing alone: no heading, only the line between runs")
+	assert(byTo["quest:9002"].label == nil and byTo["quest:9002"].run, "the section left with one thing alone: no heading, a run of its own")
 	-- a quest's step carries its quest's mark (Style.QUEST), as the Compendium draws it; another step the ring
 	local plan = WC.PanelBuild.Build({ sections = { { kind = "plan", steps = {
 		{ to = "quest:9001" }, { to = "quest:9003" }, { label = "Walk there", map = 1451, x = 50, y = 50 },

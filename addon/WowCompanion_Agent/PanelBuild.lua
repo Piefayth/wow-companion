@@ -1060,10 +1060,12 @@ local function flowOf(out, fn, answer)
 		local it = out.items[n]
 		local t = text(it.label)
 		if t and t ~= "" and (alone or out.labels[t] or (said and t == said)) then
-			-- the words go; a grid's titles stay, and a section after another's rows keeps a label of no
-			-- words, the line between the two runs (a quest otherwise sat in the bosses' box, R13 hoj)
+			-- the words go; a grid's titles stay, and a section after another's rows begins a run of its
+			-- own (Style.List's run: a box apart, no line or label left over; a quest otherwise sat in the
+			-- bosses' box, R13 hoj; an empty label's rule read as a leftover, R15)
 			local cols = type(it.label) == "table" and it.label.cols or nil
-			it.label = (cols or n > 1) and { text = "", cols = cols } or nil
+			it.label = cols and { text = "", cols = cols } or nil
+			it.run = n > 1 or nil
 		elseif t and t ~= "" then
 			said = said or t
 		end

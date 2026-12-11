@@ -2966,7 +2966,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			local room = math.max(1, words - g.width - CELL_GAP)
 			local nf, df = faces(e)
 			local h = 2 * PAD + high(nf, e.name or "", room, 2)
-			if (e.detail or "") ~= "" then h = h + GAP + high(df, e.detail, room, 2) end
+			if (e.detail or "") ~= "" then h = h + GAP + high(df, e.detail, room, 0) end
 			if size then h = math.max(h, size + 8) end
 			return math.max(e.minHeight or 0, math.floor(h + 0.5))
 		end
@@ -2989,7 +2989,8 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		else
 			local room = math.max(1, words - rw)
 			h = 2 * PAD + high(nf, name, room, 2)
-			if detail ~= "" then h = h + GAP + high(df, detail, room, 2) end
+			-- the line under the name as many lines as it takes: the row grows to fit it (never cut)
+			if detail ~= "" then h = h + GAP + high(df, detail, room, 0) end
 		end
 		if not beside then h = h + GAP + high("row", right, words, 2) end
 		if size then h = math.max(h, size + 8) end
@@ -3136,9 +3137,17 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			-- a row laid is identified (what is painted and clicked holds its identity)
 			Style.Ident(entries, i)
 			local label = e.label
-			-- a label, a field, a slab or a room ends a run: a field and a slab are their own
+			-- a label, a field, a slab or a room ends a run: a field and a slab are their own. So does a
+			-- row that begins one (e.run: a section of rows with no label of its own, after another's),
+			-- and a row of another weight than the one above (the answer's own and what it points to
+			-- never share a box: the player, 2026-12-11)
 			local alone = e.slab or e.field or e.room
-			if label or alone then close(i - 1) end
+			local prev = i > 1 and entries[i - 1] or nil
+			local starts = not label and not alone and prev and not (prev.slab or prev.field or prev.room)
+				and (e.run or prev.weight ~= e.weight)
+			if label or alone or starts then close(i - 1) end
+			-- between two runs with no label between them, the room a label's words would stand over
+			if starts then y = y - PAD end
 			if (e.cells or (type(label) == "table" and label.cols)) and (label or not (i > 1 and entries[i - 1].cells)) then
 				columns(entries, i, width, tail)
 			end
@@ -3234,7 +3243,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			local room = math.max(1, words - g.width - CELL_GAP)
 			row.right:Hide()
 			row.text:SetMaxLines(2)
-			row.detail:SetMaxLines(2)
+			row.detail:SetMaxLines(0)
 			row.text:SetWidth(room)
 			row.detail:SetWidth(room)
 			row.detail:ClearAllPoints()
@@ -3334,7 +3343,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			row.text:SetPoint("TOPLEFT", lead, -PAD + Style.Line(Style.SIZE.row))
 		else
 			row.text:SetMaxLines(2)
-			row.detail:SetMaxLines(2)
+			row.detail:SetMaxLines(0) -- as many lines as measured: the row grew to fit them
 			row.text:SetWidth(room)
 			row.detail:SetWidth(room)
 			-- a name alone in its row's middle; over its detail (and a value under it) from the top

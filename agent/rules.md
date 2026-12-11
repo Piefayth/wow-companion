@@ -161,7 +161,7 @@ for the rest. Each step has a `kind`:
   (each with `to` or `sections`). Rejected sections appear by index in “steps run”.
   Addresses are the same keys the Companion tabs use: `item:<id>`, `npc:<id>`,
   `object:<id>`, `quest:<id>`, `recipe:<id>`, `zone:<mapID>`, `chart:<itemID>[:<house>]`,
-  `instance:<instance map ID>` (a dungeon or raid: its entrances, wings and bosses), `encounter:<id>`
+  `instance:<instance map ID>` (a dungeon or raid; its page's parts: `Entrance`, `Bosses` (or `Wing 1 bosses`, `Wing 2 bosses`...), `Quests inside (NPC hidden)`, `How we know`), `encounter:<id>`
   (a boss encounter by the client's DungeonEncounter ID: its boss, kills and loot), `faction:<id>`,
   `compendium` (`compendium:nearby|todo|zones|recipes[:<line>]|pick:<need>|market|haul`),
   `errands`, `plan:<name>`, `errand:<id>`, `counter`
@@ -169,7 +169,7 @@ for the rest. Each step has a `kind`:
   `equip:<slotID>`. Every section names things by real game IDs or addresses so the addon
   reads live names, tooltips, prices, distances, quests and errands from the game and
   Compendium. Each section is an object whose `kind` names it (`{"kind":"map","map":1451,...}`):
-  - `page`: `to` (any address above), optional `part` (section heading filter). It embeds that page whole, every section of it (an instance page brings its entrance, every boss, its quests, its sources), with its own labels; `part` embeds one section; a list entry with `to` is the page's door alone.
+  - `page`: `to` (any address above), optional `part` (one section of that page by its heading, e.g. an instance's `Entrance`). Without `part` it embeds that page whole, every section of it (an instance page brings its entrance, every boss, its quests, its sources), with its own labels: the right section when the answer is that page. One part of it is `part`; a door to it is a list entry with `to`.
   - `map`: `map` (uiMapID), optional `route: true`, `label`, `marks` (`{ to: "npc:<id>"|"object:<id>" }` or `{ x, y, label }`, 0–100), `areas` (`{ x, y, radius }` or `{ x0, y0, x1, y1 }`, `tone: "area"|"roam"`).
   - `chart`: `item` (itemID), optional `house`, `span` (`24h`, `7d`, `30d`, `all`), `line` (copper).
   - `list`: optional `label`, `entries` (`{ to, label?, note? }`, `{ label, detail?, page: { title?, to?|views?|sections? } }` for browsable option sub-pages, `{ map, x, y, label?, note? }`, or `{ label, macro, cost?, note? }`).

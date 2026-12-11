@@ -121,6 +121,11 @@ one word saying why ("Away", "Fight", "Reading"). A door or command that cannot 
 its words say where it opens. Layout holds still while data arrives: a row that waits says "…"
 in its place, and nothing moves when the value comes.
 
+A row's line under its name is as many lines as it takes: the row grows to fit it, never cut. Rows
+of different weight (a page's hierarchy: `lead`, ordinary, `aside`) never share a box, and a section
+of rows with no label of its own after another's begins a box of its own (an entry's `run`): no
+label line or rule is left where a heading was taken away.
+
 A row's name and its value (`right`) share the words' width: the value stands beside the name while
 it takes no more of that width than it leaves the name, and a longer one stands on its own line under
 the name, wrapping there (`Style.List`). A value never squeezes a name away and never leaves its row.
