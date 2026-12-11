@@ -537,9 +537,14 @@ local function previewContents()
 				local face = lines[i]:find("^|cffffd100") and "row" or "caption"
 				chartRoom = chartRoom - UI.measureText(face, lines[i], math.max(1, UI.preview:GetWidth() - WELL_PAD)) - S.CLEAR
 			end
-			local chartCeil = math.max(UI.mapMax, chartRoom)
+			local chartCeil = math.max(UI.mapMax, math.floor(chartRoom))
 			local chartMin = math.min(chartCeil, math.max(1, math.floor(UI.preview:GetHeight() / 2)))
-			UI.chart:SetHeight(math.min(chartCeil, math.max(chartMin, chartRoom)))
+			local wantChartH = math.floor(math.min(chartCeil, math.max(chartMin, chartRoom)))
+			UI.chart:SetHeight(wantChartH)
+			-- Guard against frame pixel-snapping rounding GetHeight() up past chartRoom and trimming the summary
+			if chartRoom >= chartMin and UI.chart:GetHeight() > chartRoom then
+				UI.chart:SetHeight(math.max(1, wantChartH - math.ceil(UI.chart:GetHeight() - chartRoom)))
+			end
 		end
 		local span = UI.CHART_RANGES[fullChart and (top.range or 3) or 3]
 		UI.chart:Inspect(WC.Mouse() and UI.readTip or nil)
@@ -633,7 +638,12 @@ local function previewContents()
 	if UI.mapMax then
 		local mapCeil = E.maxHeight and E.maxHeight(sub, UI.mini:GetWidth(), room) or UI.mapMax
 		local mapMin = math.min(mapCeil, math.max(1, math.floor(UI.preview:GetHeight() / 2)))
-		UI.mini:SetHeight(math.min(mapCeil, math.max(mapMin, room)))
+		local wantMapH = math.floor(math.min(mapCeil, math.max(mapMin, room)))
+		UI.mini:SetHeight(wantMapH)
+		-- Guard against frame pixel-snapping rounding GetHeight() up past room and silently trimming detail rows
+		if room >= mapMin and UI.mini:GetHeight() > room then
+			UI.mini:SetHeight(math.max(1, wantMapH - math.ceil(UI.mini:GetHeight() - room)))
+		end
 	end
 	if top.place.kind == "home" and not UI.homeRoom then bs.noMap() else bs.drawMap(sub) end
 	local y = -(UI.mini:IsShown() and (MAP_INSET + UI.mini:GetHeight() + WELL_PAD) or S.CLEAR)

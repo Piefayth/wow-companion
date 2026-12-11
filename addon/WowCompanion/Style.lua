@@ -1380,23 +1380,26 @@ end
 -- 2026-12-09: "9s" with a blank beside it, never; 6g 00s 10c, 9s 00c), and none over it (48c);
 -- under a higher coin silver and copper are fields two figures wide; figures are set tabular (the
 -- face's "1" is narrower than its other figures: it is given the difference), the room before a
--- lone figure Blizzard's transparent spacer as a texture in the text. The one money of our pages,
--- in columns and among words alike.
+-- lone figure Blizzard's transparent spacer as a texture in the text. With inline true (standalone
+-- headline or prose values not aligned in a price column), the same zero-coin rule holds without
+-- the column-alignment spacers (which otherwise open a wide gap before a lone figure, especially
+-- at 20 pt title size). The one money of our pages, in columns and among words alike.
 do
 	local COIN = "|TInterface\\MoneyFrame\\UI-%sIcon:14:14:2:0|t"
 	local function gap(w) return ("|TInterface\\Common\\spacer:1:%d|t"):format(w) end
 	local FIGURE, ONE = 8, gap(1) .. "1" .. gap(1) -- a figure's width as a texture in text; a "1" as wide
-	local function figures(n, field)
+	local function figures(n, field, inline)
 		local said = n == 0 and field == 2 and "00" or tostring(n)
+		if inline then return said end
 		return gap(FIGURE):rep(math.max(0, field - #said)) .. (said:gsub("1", ONE))
 	end
-	function Style.Money(copper)
+	function Style.Money(copper, inline)
 		copper = math.max(0, math.floor(copper + 0.5))
 		local g, s, c = math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100
 		local out = {}
-		if g > 0 then out[#out + 1] = figures(g, 0) .. COIN:format("Gold") end
-		if g > 0 or s > 0 then out[#out + 1] = figures(s, g > 0 and 2 or 0) .. COIN:format("Silver") end
-		out[#out + 1] = figures(c, (g > 0 or s > 0) and 2 or 0) .. COIN:format("Copper")
+		if g > 0 then out[#out + 1] = figures(g, 0, inline) .. COIN:format("Gold") end
+		if g > 0 or s > 0 then out[#out + 1] = figures(s, g > 0 and 2 or 0, inline) .. COIN:format("Silver") end
+		out[#out + 1] = figures(c, (g > 0 or s > 0) and 2 or 0, inline) .. COIN:format("Copper")
 		return table.concat(out, " ")
 	end
 end
@@ -1488,22 +1491,23 @@ Style.FACT = {
 -- the window's own visual language: one quiet Style.Container (no spreadsheet gridlines, no
 -- alternating stripes) spanning the full pane width, with an optional domain heading (gold
 -- Style.FONT.caps + Style.VineLine "Thin") only when the caller declares one.
--- Reading follows one direction derived from the window's split layout (Compendium Home, Errands,
--- and the left column's passive facts):
+-- Proximity & deliberate whitespace (docs/ui-style.md §2): every label sits close to its own value
+-- and every group sizes strictly to its own content; whitespace separates distinct groups cleanly
+-- with bounded rhythm (minGroupGap .. maxGroupGap) or breathes outside the final group, never
+-- tearing a label from its value or padding a short block to an arbitrary percentage width:
 --   - Bar entries ({ label, value, share } with numeric share 0..1): full-width progress band
---     with Style.Progress (e.g. Home's Walked).
---   - Two-side composition (wide panes with 1 lead and >=1 supporting entries): the primary hero
---     (`role = "lead"`, 20 pt title value under 13 pt LABEL with optional 13 pt subordinate `sub`)
---     anchors the left zone (1 - Style.SPLIT = 45%), separated by a quiet inset vertical bronze
---     hairline from a single top-to-bottom column of supporting rows in the right zone
---     (Style.SPLIT = 55%, the same compact width as Home and the left column). Every supporting
---     row reads left-to-right as label -> value on a shared baseline (`role = "secondary"` at
---     16 pt PARCHMENT above `role = "detail"` at 13 pt CAPTION), with optional `sub` tucked under
---     its own value. Shorter side centres vertically against the taller side so neither leaves a
---     dead corner.
---   - Stacked composition (no lead, e.g. Home, or narrow panes): bands stack top-to-bottom inside
---     the same container separated by a quiet horizontal bronze hairline, with secondary and detail
---     rows using the same full-width label-left / value-right grammar.
+--     with Style.Progress (e.g. Home's Walked). When bar-led (no lead, as on Home), stacked rows
+--     beneath align values to the bar's right edge, matching ui-refs/Compendium.png.
+--   - Horizontal content-sized strip (wide panes with >=2 groups): each metric (role = "lead" at
+--     20 pt title, role = "secondary" at 16 pt row) sizes to its own content with label over value
+--     and optional subordinate sub directly underneath, sharing one label top, one exact value
+--     baseline (leadDrop = 2.84), and one shared sub baseline. Quiet detail rows (role = "detail"
+--     at 13 pt caption) form one compact content-sized block (shared label column + pairGap + value
+--     column, top-aligned to the label sightline). Distinct groups separate by bounded groupGap
+--     (minGroupGap .. maxGroupGap) with quiet inset vertical bronze hairlines (Style.CONTAINER_LINE).
+--   - Responsive fallback: if all groups exceed innerW, metric groups stay side-by-side in the top
+--     strip while details drop cleanly beneath a horizontal bronze hairline; on narrow panes, bands
+--     stack cleanly top-to-bottom keeping every label tight beside its own value.
 -- When constrained by maxH, sheds lowest-importance entries first (detail, secondary, heading,
 -- lead/bars) and displays optional `facts.more` cue.
 -- Combat-safe: uses FontStrings, Style.Container textures, unsnapped hairlines, and
@@ -1515,23 +1519,24 @@ Style.SUMMARY = {
 	vineGap = Style.PANEL_PAD,                        -- 8: matches Style.List / BookTab vine gap after label
 	padX = Style.PANEL_PAD + Style.CLEAR,             -- 12: matches Style.List INSET (12) and HEAD_PAD row inset
 	padY = Style.PANEL_PAD + Style.CLEAR,             -- 12: symmetric vertical container breathing room
-	splitGap = 2 * (Style.PANEL_PAD + Style.CLEAR),   -- 24: padX on each side of the centred vertical hairline
+	minGroupGap = 2 * (Style.PANEL_PAD + Style.CLEAR), -- 24: padX on each side of a centred vertical hairline
+	maxGroupGap = 4 * (Style.PANEL_PAD + Style.CLEAR), -- 48: calm bounded rhythm between content-sized groups
 	labelGap = Style.CLEAR,                           -- 4: 1-unit step from label to stacked value
-	subGap = Style.CLEAR,                             -- 4: 1-unit step from hero value to subordinate line
+	subGap = Style.CLEAR,                             -- 4: 1-unit step from focal value to subordinate line
 	tightGap = Style.CLEAR / 2,                       -- 2: tight step from KV value to its subordinate line (Style.FACT.wrapGap)
-	bandGap = Style.PANEL_PAD,                        -- 8: breathing room between tiers / around horizontal divider
+	bandGap = Style.PANEL_PAD,                        -- 8: breathing room between stacked bands / around horizontal divider
 	rowGap = Style.CLEAR + 2,                         -- 6: secondary row pitch (16 + 6 = 22 = Style.FACT.rowH)
 	lineGap = Style.CLEAR,                            -- 4: quiet detail row pitch (13 + 4 = 17)
-	pairGap = Style.PANEL_PAD,                        -- 8: minimum clear gap between a KV label and value (Style.FACT.gap)
+	pairGap = Style.PANEL_PAD,                        -- 8: tight gap between a KV label column and its value column (Style.FACT.gap)
 	barH = 12,                                        -- matches Home's Walked Style.Progress bar height
 	barGap = Style.CLEAR,                             -- 4: gap between bar label line and progress bar
 	ruleAlpha = Style.CONTAINER_LINE,                 -- 0.30: quiet bronze divider matching Style.Container
-	topDrop = (Style.SIZE.row - Style.SIZE.caption) * 0.71, -- 2.13: 13 pt caption on 16 pt row baseline (1 - 0.29)
-	rightShare = Style.SPLIT,                         -- 0.55: supporting column takes Style.SPLIT, hero takes 1 - Style.SPLIT
+	leadDrop = (Style.SIZE.title - Style.SIZE.row) * 0.71, -- 2.84: 16 pt secondary value on 20 pt lead baseline (1 - 0.29)
+	topDrop = (Style.SIZE.row - Style.SIZE.caption) * 0.71, -- 2.13: 13 pt caption label on 16 pt row baseline (1 - 0.29)
 }
 function Style.Summary(owner)
 	local G = Style.SUMMARY
-	local summary = { items = {}, bars = {}, rules = {}, box = Style.Container(owner) }
+	local summary = { items = {}, bars = {}, rules = {}, vRules = {}, box = Style.Container(owner) }
 	summary.box:Hide()
 	local probes = {}
 	for _, face in ipairs({ "title", "row", "caption", "caps" }) do
@@ -1566,14 +1571,6 @@ function Style.Summary(owner)
 		summary.head = h
 		return h
 	end
-	local function ensureVRule()
-		if summary.vRule then return summary.vRule end
-		local r = Style.Unsnapped(owner:CreateTexture(nil, "ARTWORK"))
-		r:SetColorTexture(1, 1, 1, 1)
-		r:Hide()
-		summary.vRule = r
-		return r
-	end
 	local function sizeLeadBlock(it, colW)
 		local lh = it.hasLabel and math.max(Style.SIZE.caption, measure(it.hasValue and "caption" or it.vFace, it.label, colW)) or 0
 		local vh = it.hasValue and math.max(Style.SIZE[it.vFace], measure(it.vFace, it.value, colW)) or 0
@@ -1582,11 +1579,25 @@ function Style.Summary(owner)
 			+ (it.hasSub and (G.subGap + sh) or 0)
 		return { item = it, w = colW, lh = lh, vh = vh, sh = sh, h = h }
 	end
-	local function layKVRows(list, availW)
+	-- Content-sized (tight) or bar-anchored full-width (spread) KV rows
+	local function layKVGroup(list, availW, spread)
+		local labelW, valW, unpairedW = 0, 0, 0
+		for _, it in ipairs(list) do
+			if it.hasLabel and it.hasValue then
+				labelW = math.max(labelW, it.lw)
+				valW = math.max(valW, math.max(it.vw, it.sw))
+			else
+				unpairedW = math.max(unpairedW, it.lw, it.vw, it.sw)
+			end
+		end
+		local sharedInline = not spread and labelW > 0 and (labelW + G.pairGap + valW <= availW)
 		local rows = {}
 		for _, it in ipairs(list) do
 			local pair = it.hasLabel and it.hasValue
-			local inline = pair and (it.lw + G.pairGap + it.vw + 1 <= availW)
+			local inline = pair and (spread and (it.lw + G.pairGap + it.vw + 1 <= availW)
+				or (not spread and (sharedInline or (it.lw + G.pairGap + it.vw <= availW))))
+			local colLabelW = (not spread and sharedInline) and labelW or it.lw
+			local valColW = inline and math.max(1, availW - colLabelW - G.pairGap) or availW
 			local lh, vh, sh = 0, 0, 0
 			if inline then
 				lh = Style.SIZE.caption
@@ -1595,22 +1606,56 @@ function Style.Summary(owner)
 				if it.hasLabel then lh = math.max(Style.SIZE.caption, measure(pair and "caption" or it.vFace, it.label, availW)) end
 				if it.hasValue then vh = math.max(Style.SIZE[it.vFace], measure(it.vFace, it.value, availW)) end
 			end
-			if it.hasSub then sh = math.max(Style.SIZE.caption, measure("caption", it.sub, availW)) end
-			local baseH = inline and math.max(Style.SIZE[it.vFace], lh)
-				or (lh + (pair and G.labelGap or 0) + vh)
+			if it.hasSub then sh = math.max(Style.SIZE.caption, measure("caption", it.sub, inline and (spread and availW or valColW) or availW)) end
+			local baseH = inline and math.max(lh, vh) or (pair and (lh + G.labelGap + vh) or (it.hasValue and vh or lh))
 			local h = baseH + (it.hasSub and (G.tightGap + sh) or 0)
-			rows[#rows + 1] = { item = it, inline = inline, lh = lh, vh = vh, sh = sh, baseH = baseH, h = h }
+			rows[#rows + 1] = {
+				item = it, inline = inline, colLabelW = colLabelW, valColW = valColW,
+				lh = lh, vh = vh, sh = sh, baseH = baseH, h = h,
+			}
 		end
-		return rows
+		local natW = math.max(labelW > 0 and (labelW + G.pairGap + valW) or 0, unpairedW)
+		return {
+			rows = rows, spread = spread, labelW = labelW, valW = valW,
+			w = math.min(availW, natW), natW = natW,
+		}
 	end
 	local function rowsHeight(rows, gap)
 		local h = 0
 		for i, r in ipairs(rows) do h = h + r.h + (i > 1 and gap or 0) end
 		return h
 	end
-	local function minInlineW(it)
-		local w = (it.hasLabel and it.hasValue) and (it.lw + G.pairGap + it.vw + 1) or math.max(it.lw, it.vw)
-		return math.max(w, it.sw)
+	local function buildStrip(metricItems, detItems, innerW)
+		local groups = {}
+		local hasLead, hasLabel, hasSub = false, false, false
+		for _, it in ipairs(metricItems) do
+			if it.role == "lead" then hasLead = true end
+			if it.hasLabel then hasLabel = true end
+			if it.hasSub then hasSub = true end
+			groups[#groups + 1] = { kind = "metric", item = it, w = it.need }
+		end
+		local detGroup
+		if detItems and #detItems > 0 then
+			detGroup = layKVGroup(detItems, innerW, false)
+			detGroup.h = rowsHeight(detGroup.rows, G.lineGap)
+			groups[#groups + 1] = { kind = "detail", group = detGroup, w = detGroup.natW }
+		end
+		if #groups < 2 then return nil end
+		local sumW = 0
+		for _, g in ipairs(groups) do sumW = sumW + g.w end
+		local nGaps = #groups - 1
+		if sumW + nGaps * G.minGroupGap > innerW then return nil end
+		local gap = math.min(G.maxGroupGap, math.floor((innerW - sumW) / nGaps))
+		local labelH = hasLabel and Style.SIZE.caption or 0
+		local valH = hasLead and Style.SIZE.title or Style.SIZE.row
+		local subH = hasSub and Style.SIZE.caption or 0
+		local metricH = #metricItems > 0 and ((labelH > 0 and (labelH + G.labelGap) or 0) + valH + (subH > 0 and (G.subGap + subH) or 0)) or 0
+		local detH = detGroup and detGroup.h or 0
+		return {
+			kind = "strip", groups = groups, gap = gap, usedW = sumW + nGaps * gap,
+			hasLead = hasLead, labelH = labelH, valH = valH, subH = subH,
+			h = math.max(metricH, detH),
+		}
 	end
 	local function plan(facts, w, maxH)
 		if not facts or #facts == 0 or w < 1 or (maxH and maxH <= 0) then return nil end
@@ -1652,50 +1697,49 @@ function Style.Summary(owner)
 			local headH = below > 0 and (below + vh) or math.max(Style.SIZE.row, b.hasLabel and measure("caption", b.label, innerW) or 0)
 			barPlans[#barPlans + 1] = { item = b, below = below, headH = headH, h = headH + G.barGap + G.barH }
 		end
-		-- Two-side split when 1 lead and >=1 supporting entries fit cleanly without cramping either column
-		local beside, leftW, rightW = false, innerW, innerW
-		local leadBlocks, secRows, detRows = {}, {}, {}
-		if #leads == 1 and (#secs + #details) >= 1 and innerW > G.splitGap + 2 then
-			local avail = innerW - G.splitGap
-			local natLeft = math.floor(avail * (1 - G.rightShare))
-			local maxLeft = math.floor(avail * G.rightShare)
-			local needLeft = math.max(natLeft, leads[1].need)
-			local rightMin = 0
-			for _, s in ipairs(secs) do rightMin = math.max(rightMin, minInlineW(s)) end
-			for _, d in ipairs(details) do rightMin = math.max(rightMin, minInlineW(d)) end
-			if needLeft <= maxLeft and rightMin <= avail - needLeft then
-				beside, leftW, rightW = true, needLeft, avail - needLeft
-			end
-		end
-		if beside then
-			leadBlocks = { sizeLeadBlock(leads[1], leftW) }
-			secRows = layKVRows(secs, rightW)
-			detRows = layKVRows(details, rightW)
-		else
-			for _, l in ipairs(leads) do leadBlocks[#leadBlocks + 1] = sizeLeadBlock(l, innerW) end
-			secRows = layKVRows(secs, innerW)
-			detRows = layKVRows(details, innerW)
-		end
 		local showHeading = heading ~= nil
 		local function buildBands()
-			local bands = {}
+			local bands, stripBand = {}, nil
 			if #barPlans > 0 then bands[#bands + 1] = { kind = "bars", rows = barPlans, h = rowsHeight(barPlans, G.rowGap) } end
-			local isSplit = beside and #leadBlocks == 1 and (#secRows > 0 or #detRows > 0)
-			if isSplit then
-				local leftH = leadBlocks[1].h
-				local secH = rowsHeight(secRows, G.rowGap)
-				local detH = rowsHeight(detRows, G.lineGap)
-				local midGap = (#secRows > 0 and #detRows > 0) and G.bandGap or 0
-				local rightH = secH + midGap + detH
-				bands[#bands + 1] = {
-					kind = "split", lead = leadBlocks[1], secRows = secRows, detRows = detRows,
-					leftW = leftW, rightW = rightW, leftH = leftH, rightH = rightH,
-					midGap = midGap, h = math.max(leftH, rightH),
-				}
+			-- Bar-led layouts with no lead (e.g. Home) stack right-aligned KV rows under the full-width bar.
+			local barLed = #barPlans > 0 and #leads == 0
+			local metrics = {}
+			for _, l in ipairs(leads) do metrics[#metrics + 1] = l end
+			for _, s in ipairs(secs) do metrics[#metrics + 1] = s end
+			local detUsedInStrip = false
+			if not barLed then
+				-- Tier 1: all metric groups + detail group on one horizontal content-sized strip
+				stripBand = buildStrip(metrics, details, innerW)
+				if stripBand then
+					detUsedInStrip = #details > 0
+				elseif #metrics >= 2 and #details > 0 then
+					-- Tier 2: metric groups side-by-side in the strip, details below a horizontal hairline
+					stripBand = buildStrip(metrics, nil, innerW)
+				end
+			end
+			if stripBand then
+				bands[#bands + 1] = stripBand
+				if #details > 0 and not detUsedInStrip then
+					local dg = layKVGroup(details, innerW, false)
+					dg.h = rowsHeight(dg.rows, G.lineGap)
+					bands[#bands + 1] = { kind = "detail", group = dg, h = dg.h }
+				end
 			else
-				if #leadBlocks > 0 then bands[#bands + 1] = { kind = "lead", rows = leadBlocks, h = rowsHeight(leadBlocks, G.rowGap) } end
-				if #secRows > 0 then bands[#bands + 1] = { kind = "secondary", rows = secRows, h = rowsHeight(secRows, G.rowGap) } end
-				if #detRows > 0 then bands[#bands + 1] = { kind = "detail", rows = detRows, h = rowsHeight(detRows, G.lineGap) } end
+				if #leads > 0 then
+					local leadBlocks = {}
+					for _, l in ipairs(leads) do leadBlocks[#leadBlocks + 1] = sizeLeadBlock(l, innerW) end
+					bands[#bands + 1] = { kind = "lead", rows = leadBlocks, h = rowsHeight(leadBlocks, G.rowGap) }
+				end
+				if #secs > 0 then
+					local sg = layKVGroup(secs, innerW, barLed)
+					sg.h = rowsHeight(sg.rows, G.rowGap)
+					bands[#bands + 1] = { kind = "secondary", group = sg, h = sg.h }
+				end
+				if #details > 0 then
+					local dg = layKVGroup(details, innerW, barLed)
+					dg.h = rowsHeight(dg.rows, G.lineGap)
+					bands[#bands + 1] = { kind = "detail", group = dg, h = dg.h }
+				end
 			end
 			local boxH, headH = 0, 0
 			if #bands > 0 then
@@ -1703,46 +1747,51 @@ function Style.Summary(owner)
 				for i, b in ipairs(bands) do boxH = boxH + b.h + (i > 1 and 2 * G.bandGap or 0) end
 				headH = showHeading and G.headH or 0
 			end
-			return bands, isSplit, headH, boxH, headH + boxH
+			return bands, stripBand, headH, boxH, headH + boxH
 		end
-		local bands, isSplit, headH, boxH, totalH = buildBands()
+		local bands, stripBand, headH, boxH, totalH = buildBands()
 		local cue, cueH = nil, 0
-		if maxH and totalH > maxH then
+		local eps = 1e-3
+		if maxH and totalH > maxH + eps then
 			local needCue = facts.more ~= nil
 			local cH = needCue and (2 * G.bandGap + Style.SIZE.caption) or 0
 			local trimmed = false
 			-- Shed lowest-importance entries first: detail rows, then secondary rows, then heading, then lead/bars
-			local function budget() return maxH - (trimmed and cH or 0) end
+			local function budget() return maxH + eps - (trimmed and cH or 0) end
 			local function trimList(list)
 				while #list > 0 and totalH > budget() do
 					table.remove(list)
 					trimmed = true
-					bands, isSplit, headH, boxH, totalH = buildBands()
+					bands, stripBand, headH, boxH, totalH = buildBands()
 				end
 			end
-			trimList(detRows)
-			trimList(secRows)
+			trimList(details)
+			trimList(secs)
 			if totalH > budget() and showHeading then
 				showHeading = false
-				bands, isSplit, headH, boxH, totalH = buildBands()
+				bands, stripBand, headH, boxH, totalH = buildBands()
 			end
-			trimList(leadBlocks)
+			trimList(leads)
 			trimList(barPlans)
-			if trimmed and needCue and totalH > 0 and totalH + cH <= maxH then
+			if trimmed and needCue and totalH > 0 and totalH + cH <= maxH + eps then
 				cue, cueH = facts.more, cH
 				boxH = boxH + cH
 				totalH = totalH + cH
-			elseif totalH > maxH then
+			elseif totalH > maxH + eps then
 				return nil
 			end
 			if totalH <= 0 then return nil end
 		end
+		local groupWidths = {}
+		if stripBand then
+			for i, g in ipairs(stripBand.groups) do groupWidths[i] = g.w end
+		end
 		return {
-			bands = bands, beside = isSplit, innerW = innerW,
-			leftW = isSplit and leftW or innerW, rightW = isSplit and rightW or innerW,
+			bands = bands, beside = stripBand ~= nil, innerW = innerW,
+			groupGap = stripBand and stripBand.gap or 0, groupWidths = groupWidths,
 			heading = showHeading and heading or nil, headingRight = showHeading and headingRight or nil,
 			headH = headH, boxH = boxH, cue = cue, cueH = cueH, totalH = totalH,
-			nBars = #barPlans, nLeads = #leadBlocks, nSecs = #secRows, nDetails = #detRows,
+			nBars = #barPlans, nLeads = #leads, nSecs = #secs, nDetails = #details,
 		}
 	end
 	function summary:Measure(facts, w)
@@ -1752,10 +1801,10 @@ function Style.Summary(owner)
 	function summary:Hide()
 		self.box:Hide()
 		if self.head then self.head:Hide() end
-		if self.vRule then self.vRule:Hide() end
 		for _, f in ipairs(self.items) do f.label:Hide(); f.value:Hide(); f.sub:Hide() end
 		for _, b in ipairs(self.bars) do b:Hide() end
 		for _, r in ipairs(self.rules) do r:Hide() end
+		for _, r in ipairs(self.vRules) do r:Hide() end
 		self.layout = nil
 	end
 	function summary:Set(facts, x, top, w, maxH)
@@ -1793,7 +1842,7 @@ function Style.Summary(owner)
 		local boxTop = top - p.headH
 		self.box:Set(x, boxTop, w, p.boxH)
 		local x0 = x + G.padX
-		local usedT, usedB, usedR, usedV = 0, 0, 0, false
+		local usedT, usedB, usedR, usedV = 0, 0, 0, 0
 		local function nextSlot()
 			usedT = usedT + 1
 			local f = self.items[usedT]
@@ -1835,6 +1884,20 @@ function Style.Summary(owner)
 			r:Fit()
 			r:Show()
 		end
+		local function putVRule(vx, vy, vh)
+			usedV = usedV + 1
+			local r = self.vRules[usedV]
+			if not r then
+				r = Style.Unsnapped(owner:CreateTexture(nil, "ARTWORK"))
+				r:SetColorTexture(1, 1, 1, 1)
+				self.vRules[usedV] = r
+			end
+			r:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], G.ruleAlpha)
+			r:ClearAllPoints()
+			r:SetPoint("TOPLEFT", owner, "TOPLEFT", vx, vy)
+			r:SetSize(Style.Snap(owner, Style.HAIR), vh)
+			r:Show()
+		end
 		local function drawLead(cell, px, py)
 			local it, f = cell.item, nextSlot()
 			f.role = it.role
@@ -1859,9 +1922,9 @@ function Style.Summary(owner)
 				f.sub:Hide()
 			end
 		end
-		local function drawKVList(rows, gap, rx, ry, rw)
+		local function drawKVGroup(group, gap, rx, ry, rw)
 			local cy = ry
-			for rIdx, row in ipairs(rows) do
+			for rIdx, row in ipairs(group.rows) do
 				if rIdx > 1 then cy = cy - gap end
 				local it, f = row.item, nextSlot()
 				f.role = it.role
@@ -1870,15 +1933,29 @@ function Style.Summary(owner)
 				if row.inline then
 					setFS(f.label, "caption", it.label, it.dim and Style.CAPTION or Style.LABEL,
 						rx, cy - drop, math.min(rw, it.lw), "LEFT", false)
-					setFS(f.value, it.vFace, it.value, valueColor(it, fallback),
-						rx + rw, cy, math.min(rw, it.vw), "RIGHT", false)
-					if it.hasSub then
-						local subFits = it.sw <= rw
-						setFS(f.sub, "caption", it.sub, Style.CAPTION,
-							subFits and (rx + rw) or rx, cy - row.baseH - G.tightGap,
-							subFits and it.sw or rw, subFits and "RIGHT" or "LEFT", not subFits)
+					if group.spread then
+						setFS(f.value, it.vFace, it.value, valueColor(it, fallback),
+							rx + rw, cy, math.min(rw, it.vw), "RIGHT", false)
+						if it.hasSub then
+							local subFits = it.sw <= rw
+							setFS(f.sub, "caption", it.sub, Style.CAPTION,
+								subFits and (rx + rw) or rx, cy - row.baseH - G.tightGap,
+								subFits and it.sw or rw, subFits and "RIGHT" or "LEFT", not subFits)
+						else
+							f.sub:Hide()
+						end
 					else
-						f.sub:Hide()
+						local vx = rx + row.colLabelW + G.pairGap
+						setFS(f.value, it.vFace, it.value, valueColor(it, fallback),
+							vx, cy, math.min(row.valColW, it.vw), "LEFT", false)
+						if it.hasSub then
+							local subFits = it.sw <= row.valColW
+							setFS(f.sub, "caption", it.sub, Style.CAPTION,
+								vx, cy - row.baseH - G.tightGap,
+								subFits and it.sw or row.valColW, "LEFT", not subFits)
+						else
+							f.sub:Hide()
+						end
 					end
 				else
 					local wy = cy
@@ -1941,25 +2018,42 @@ function Style.Summary(owner)
 					bar:Show()
 					y = y - bp.h
 				end
-			elseif band.kind == "split" then
-				local leftOff = math.floor((band.h - band.leftH) / 2)
-				local rightOff = math.floor((band.h - band.rightH) / 2)
-				drawLead(band.lead, x0, y - leftOff)
-				local vr = ensureVRule()
-				vr:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], G.ruleAlpha)
-				vr:ClearAllPoints()
-				vr:SetPoint("TOPLEFT", owner, "TOPLEFT", x0 + band.leftW + math.floor(G.splitGap / 2), y)
-				vr:SetSize(Style.Snap(owner, Style.HAIR), band.h)
-				vr:Show()
-				usedV = true
-				local rx = x0 + band.leftW + G.splitGap
-				local ry = y - rightOff
-				if #band.secRows > 0 then
-					ry = drawKVList(band.secRows, G.rowGap, rx, ry, band.rightW)
-					if #band.detRows > 0 then ry = ry - band.midGap end
-				end
-				if #band.detRows > 0 then
-					drawKVList(band.detRows, G.lineGap, rx, ry, band.rightW)
+			elseif band.kind == "strip" then
+				local gx = x0
+				local valY = y - (band.labelH > 0 and (band.labelH + G.labelGap) or 0)
+				local subY = valY - band.valH - G.subGap
+				for gIdx, g in ipairs(band.groups) do
+					if gIdx > 1 then
+						putVRule(gx + math.floor(band.gap / 2), y, band.h)
+						gx = gx + band.gap
+					end
+					if g.kind == "metric" then
+						local it, f = g.item, nextSlot()
+						f.role = it.role
+						local vDrop = (band.hasLead and it.vFace == "row") and G.leadDrop or 0
+						if it.hasLabel and it.hasValue then
+							setFS(f.label, "caption", it.label, it.dim and Style.CAPTION or Style.LABEL,
+								gx, y, it.lw, "LEFT", false)
+							setFS(f.value, it.vFace, it.value, valueColor(it, Style.PARCHMENT),
+								gx, valY - vDrop, it.vw, "LEFT", false)
+						elseif it.hasLabel then
+							setFS(f.label, it.vFace, it.label, valueColor(it, Style.PARCHMENT),
+								gx, valY - vDrop, it.lw, "LEFT", false)
+							f.value:Hide()
+						else
+							setFS(f.label, it.vFace, it.value, valueColor(it, Style.PARCHMENT),
+								gx, valY - vDrop, it.vw, "LEFT", false)
+							f.value:Hide()
+						end
+						if it.hasSub then
+							setFS(f.sub, "caption", it.sub, Style.CAPTION, gx, subY, it.sw, "LEFT", false)
+						else
+							f.sub:Hide()
+						end
+					else
+						drawKVGroup(g.group, G.lineGap, gx, y, g.w)
+					end
+					gx = gx + g.w
 				end
 				y = y - band.h
 			elseif band.kind == "lead" then
@@ -1969,9 +2063,9 @@ function Style.Summary(owner)
 					y = y - cell.h
 				end
 			elseif band.kind == "secondary" then
-				y = drawKVList(band.rows, G.rowGap, x0, y, p.innerW)
+				y = drawKVGroup(band.group, G.rowGap, x0, y, p.innerW)
 			elseif band.kind == "detail" then
-				y = drawKVList(band.rows, G.lineGap, x0, y, p.innerW)
+				y = drawKVGroup(band.group, G.lineGap, x0, y, p.innerW)
 			end
 		end
 		if p.cue then
@@ -1990,13 +2084,14 @@ function Style.Summary(owner)
 		end
 		for i = usedB + 1, #self.bars do self.bars[i]:Hide() end
 		for i = usedR + 1, #self.rules do self.rules[i]:Hide() end
-		if self.vRule and not usedV then self.vRule:Hide() end
+		for i = usedV + 1, #self.vRules do self.vRules[i]:Hide() end
 		self.layout = {
 			beside = p.beside,
 			width = w,
 			innerW = p.innerW,
-			leftW = p.leftW,
-			rightW = p.rightW,
+			groupGap = p.groupGap,
+			groupWidths = p.groupWidths,
+			groups = #p.groupWidths,
 			height = p.totalH,
 			headH = p.headH,
 			boxH = p.boxH,
@@ -2007,7 +2102,8 @@ function Style.Summary(owner)
 			details = p.nDetails,
 			bands = #p.bands,
 			rules = usedR,
-			hasVRule = usedV,
+			vRules = usedV,
+			hasVRule = usedV > 0,
 		}
 		return top - p.totalH
 	end

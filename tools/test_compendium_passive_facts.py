@@ -132,24 +132,45 @@ assert(oRows["Away"] and oRows["Away"].role == "lead", "object must lead with Aw
 assert(oRows["Opened"] and oRows["Opened"].role == "detail", "object Opened count must be detail")
 M.killWorth = oldKillWorth
 
--- Verify composed Style.Summary: single-direction two-side split (hero left, supporting KV stack right), shared baselines, responsiveness, and maxH trimming
+-- Verify Style.Money inline mode removes tabular column spacers while keeping the exact "00" zero-coin rule
+local function stripCoins(s)
+    return (s:gsub("|TInterface\\MoneyFrame\\UI%-(%a)%a*Icon[^|]*|t", function(k) return k:lower() end))
+end
+assert(STYLE_MONEY(4306):find("Interface\\Common\\spacer", 1, true), "default tabular Style.Money must keep lone-figure spacer for price columns")
+assert(STYLE_MONEY(4195):find("Interface\\Common\\spacer", 1, true), "default tabular Style.Money must keep tabular '1' spacer for price columns")
+assert(not STYLE_MONEY(4306, true):find("Interface\\Common\\spacer", 1, true), "inline Style.Money must omit tabular spacers on lone copper (43s 6c)")
+assert(not STYLE_MONEY(4195, true):find("Interface\\Common\\spacer", 1, true), "inline Style.Money must omit tabular '1' spacers (41s 95c)")
+assert(stripCoins(STYLE_MONEY(4306, true)) == "43s 6c", "inline 4306 must format as 43s 6c")
+assert(stripCoins(STYLE_MONEY(4195, true)) == "41s 95c", "inline 4195 must format as 41s 95c")
+assert(stripCoins(STYLE_MONEY(900, true)) == "9s 00c", "inline 900 must keep 00c")
+assert(stripCoins(STYLE_MONEY(60010, true)) == "6g 00s 10c", "inline 60010 must keep 00s")
+assert(stripCoins(STYLE_MONEY(10000, true)) == "1g 00s 00c", "inline 10000 must keep 00s 00c")
+assert(stripCoins(STYLE_MONEY(48, true)) == "48c" and stripCoins(STYLE_MONEY(0, true)) == "0c", "inline copper-only must stay plain")
+
+-- Verify composed Style.Summary: content-sized horizontal groups, strict label-to-value proximity,
+-- bounded whitespace rhythm, exact shared baselines, responsive fallbacks, and maxH trimming
+assert(S.SUMMARY.rightShare == nil and S.SUMMARY.splitGap == nil, "obsolete fixed-share split metrics must be removed")
 local sm = S.Summary(u.preview)
 local wideCreature = {
-    { "Kill worth", STYLE_MONEY(4391), role = "lead", sub = "Skinning " .. STYLE_MONEY(1895) },
+    { "Kill worth", STYLE_MONEY(4306, true), role = "lead", sub = "Skinning " .. STYLE_MONEY(2029, true) },
     { "Away", "13 yd", role = "secondary", sub = "to 109 yd" },
-    { "Killed", "721", role = "detail" },
+    { "Killed", "734", role = "detail" },
     { "Reaction", "Hostile", role = "detail" },
 }
 local wideH = sm:Measure(wideCreature, 605)
 local wideEnd = sm:Set(wideCreature, 2, -100, 605)
-assert(sm.layout.beside and not sm.layout.hasHeading and sm.layout.hasVRule and sm.layout.rules == 0
-    and sm.layout.leads == 1 and sm.layout.secondary == 1 and sm.layout.details == 2,
-    "wide farmed hostile must lay two-side split inside container with inset vertical hairline and no empty heading")
+assert(sm.layout.beside and not sm.layout.hasHeading and sm.layout.hasVRule and sm.layout.vRules == 2 and sm.layout.rules == 0
+    and sm.layout.groups == 3 and sm.layout.leads == 1 and sm.layout.secondary == 1 and sm.layout.details == 2,
+    "wide farmed hostile must lay 3 content-sized groups on one horizontal strip with 2 inset vertical hairlines and no empty heading")
 assert(wideEnd == -100 - wideH, "Measure and Set heights must match")
-assert(sm.box and sm.box.stone:IsShown() and sm.vRule and sm.vRule:IsShown() and (not sm.head or not sm.head:IsShown()),
-    "composed Summary must show Style.Container and inset vertical hairline without heading")
+assert(sm.box and sm.box.stone:IsShown() and sm.vRules[1]:IsShown() and sm.vRules[2]:IsShown() and (not sm.head or not sm.head:IsShown()),
+    "composed Summary must show Style.Container and 2 inset vertical hairlines without heading")
 assert(S.SUMMARY.ruleAlpha == S.CONTAINER_LINE, "divider must use quiet Style.CONTAINER_LINE bronze alpha")
--- Check font tiers, two-side rail alignment (left hero column and right supporting KV stack), and shared baselines
+assert(sm.layout.groupGap >= S.SUMMARY.minGroupGap and sm.layout.groupGap <= S.SUMMARY.maxGroupGap,
+    "inter-group whitespace must stay bounded between minGroupGap and maxGroupGap")
+assert(sm.layout.groupWidths[1] < 200 and sm.layout.groupWidths[2] < 120 and sm.layout.groupWidths[3] < 180,
+    "every group must size strictly to its own content rather than padding to an arbitrary percentage width")
+-- Check font tiers, strict proximity (no label flung away from its value), and shared baselines
 local leadItem, secItem, detailItems = nil, nil, {}
 for _, f in ipairs(sm.items) do
     if f.label:IsShown() then
@@ -164,26 +185,41 @@ assert(secItem and secItem.value.font == S.FONT.row and secItem.sub:IsShown() an
     "secondary must render value in row font (16) and sub in caption font (13)")
 assert(#detailItems == 2 and detailItems[1].value.font == S.FONT.caption and detailItems[2].value.font == S.FONT.caption,
     "supporting details must render as quiet 13 pt caption KV rows")
-local leftRail, rightRail = 2 + S.SUMMARY.padX, 2 + 605 - S.SUMMARY.padX
-local rightColX = leftRail + sm.layout.leftW + S.SUMMARY.splitGap
-assert(leadItem.label.pts.TOPLEFT[1] == leftRail and leadItem.value.pts.TOPLEFT[1] == leftRail,
-    "lead must align flush to the container left rail")
-assert(secItem.label.pts.TOPLEFT and secItem.label.pts.TOPLEFT[1] == rightColX
-    and secItem.value.pts.TOPRIGHT and secItem.value.pts.TOPRIGHT[1] == rightRail,
-    "secondary must span the right supporting column from rightColX to rightRail")
-assert(math.abs((secItem.value.pts.TOPRIGHT[2] - secItem.label.pts.TOPLEFT[2]) - S.SUMMARY.topDrop) < 1e-6,
-    "13 pt secondary label must sit topDrop below 16 pt value so baselines align")
-assert(secItem.sub.pts.TOPRIGHT and secItem.sub.pts.TOPRIGHT[1] == rightRail,
-    "secondary subordinate range must tuck right-aligned directly under its value")
-assert(detailItems[1].label.pts.TOPLEFT[1] == rightColX and detailItems[1].value.pts.TOPRIGHT[1] == rightRail
-    and detailItems[2].label.pts.TOPLEFT[1] == rightColX and detailItems[2].value.pts.TOPRIGHT[1] == rightRail,
-    "detail rows must align on the same right supporting column rails below secondary")
-assert(secItem.value.pts.TOPRIGHT[2] > detailItems[1].label.pts.TOPLEFT[2]
-    and detailItems[1].label.pts.TOPLEFT[2] > detailItems[2].label.pts.TOPLEFT[2],
-    "right supporting stack must descend strictly top-to-bottom: secondary -> details")
--- Narrow pane stacks lead above full-width key-value secondary and detail rows
+local leftRail = 2 + S.SUMMARY.padX
+local g2X = leftRail + sm.layout.groupWidths[1] + sm.layout.groupGap
+local g3X = g2X + sm.layout.groupWidths[2] + sm.layout.groupGap
+assert(leadItem.label.pts.TOPLEFT[1] == leftRail and leadItem.value.pts.TOPLEFT[1] == leftRail and leadItem.sub.pts.TOPLEFT[1] == leftRail,
+    "lead label, value, and sub must stack flush on the left rail")
+assert(secItem.label.pts.TOPLEFT[1] == g2X and secItem.value.pts.TOPLEFT[1] == g2X and secItem.sub.pts.TOPLEFT[1] == g2X,
+    "secondary label, value, and sub must stack tightly together in their own content-sized group (never flung apart)")
+assert(leadItem.label.pts.TOPLEFT[2] == secItem.label.pts.TOPLEFT[2] and secItem.label.pts.TOPLEFT[2] == detailItems[1].label.pts.TOPLEFT[2],
+    "all 3 groups must share one crisp top label sightline")
+assert(math.abs((leadItem.value.pts.TOPLEFT[2] - secItem.value.pts.TOPLEFT[2]) - S.SUMMARY.leadDrop) < 1e-6,
+    "16 pt secondary value must sit leadDrop below 20 pt lead value so baselines align exactly")
+assert(leadItem.sub.pts.TOPLEFT[2] == secItem.sub.pts.TOPLEFT[2],
+    "lead sub (Skinning) and secondary sub (to 109 yd / Roams) must share one horizontal baseline")
+assert(detailItems[1].label.pts.TOPLEFT[1] == g3X and detailItems[2].label.pts.TOPLEFT[1] == g3X,
+    "detail labels must align on group 3's left rail")
+local detValX = detailItems[1].value.pts.TOPLEFT and detailItems[1].value.pts.TOPLEFT[1]
+assert(detValX and detailItems[2].value.pts.TOPLEFT and detailItems[2].value.pts.TOPLEFT[1] == detValX,
+    "detail values must share one tight left-aligned column immediately beside the widest detail label")
+assert(detValX - g3X < 100, "detail value must sit tight beside its label, never flung across empty space")
+assert(detailItems[1].label.pts.TOPLEFT[2] > detailItems[2].label.pts.TOPLEFT[2],
+    "detail rows must descend top-to-bottom: Killed -> Reaction")
+-- Float/sub-pixel noise in maxH must never silently trim Reaction
+sm:Set(wideCreature, 2, -100, 605, wideH - 0.0005)
+assert(sm.layout and sm.layout.details == 2 and sm.layout.secondary == 1 and sm.layout.leads == 1,
+    "sub-pixel float noise in maxH must never silently trim trailing detail rows")
+-- Medium width (Tier 2): metrics stay side-by-side in strip while details drop cleanly beneath a horizontal hairline
+local tier2W = 2 * S.SUMMARY.padX + sm.layout.groupWidths[1] + S.SUMMARY.minGroupGap + sm.layout.groupWidths[2] + 10
+sm:Set(wideCreature, 2, -100, tier2W)
+assert(sm.layout.beside and sm.layout.groups == 2 and sm.layout.vRules == 1 and sm.layout.rules == 1
+    and sm.layout.leads == 1 and sm.layout.secondary == 1 and sm.layout.details == 2,
+    "medium width must keep lead + secondary side-by-side and drop details beneath a horizontal hairline")
+-- Narrow pane (Tier 3): stacks lead, tight secondary, and tight details without flinging labels to opposite walls
 sm:Set(wideCreature, 2, -100, 200)
-assert(not sm.layout.beside and not sm.layout.hasVRule, "narrow pane must stack without vertical hairline")
+assert(not sm.layout.beside and not sm.layout.hasVRule and sm.layout.rules == 2,
+    "narrow pane must stack bands with horizontal hairlines and no vertical hairlines")
 local narrowSec, narrowDet
 for _, f in ipairs(sm.items) do
     if f.label:IsShown() then
@@ -191,50 +227,64 @@ for _, f in ipairs(sm.items) do
         elseif f.role == "detail" and not narrowDet then narrowDet = f end
     end
 end
-assert(narrowSec and narrowSec.label.pts.TOPLEFT[1] == 2 + S.SUMMARY.padX
-    and narrowSec.value.pts.TOPRIGHT and narrowSec.value.pts.TOPRIGHT[1] == 2 + 200 - S.SUMMARY.padX,
-    "stacked secondary row must span left rail to right rail")
-assert(narrowDet and narrowDet.label.pts.TOPLEFT[1] == 2 + S.SUMMARY.padX
-    and narrowDet.value.pts.TOPRIGHT and narrowDet.value.pts.TOPRIGHT[1] == 2 + 200 - S.SUMMARY.padX,
-    "stacked detail row must span left rail to right rail")
+assert(narrowSec and narrowSec.label.pts.TOPLEFT[1] == leftRail
+    and narrowSec.value.pts.TOPLEFT and narrowSec.value.pts.TOPLEFT[1] - leftRail < 90,
+    "narrow stacked secondary must keep value tight beside its label")
+assert(narrowDet and narrowDet.label.pts.TOPLEFT[1] == leftRail
+    and narrowDet.value.pts.TOPLEFT and narrowDet.value.pts.TOPLEFT[1] - leftRail < 100,
+    "narrow stacked detail must keep value tight beside its label")
 -- Tight maxH trims trailing details first while preserving lead and secondary
-assert(wideH > 82, "wideCreature with 2 details should exceed 82 so trimming is exercised")
-sm:Set(wideCreature, 2, -100, 605, 82)
-assert(sm.layout and sm.layout.height <= 82 and sm.layout.leads == 1 and sm.layout.secondary == 1 and sm.layout.details == 1,
-    "tight maxH on wide split must shed only the trailing detail needed to fit while keeping lead and secondary")
--- Even tighter maxH on narrow stacked layout sheds all details before secondary/lead
-sm:Set(wideCreature, 2, -100, 200, 125)
-assert(sm.layout and sm.layout.height <= 125 and sm.layout.leads == 1 and sm.layout.details == 0,
-    "tight maxH on stacked layout must shed details before lead")
--- Home zone facts: no duplicate heading (Silithus + previewRule sit above), quiet container, Walked bar over full-width key-value rows
+local manyDetails = {
+    { "Kill worth", STYLE_MONEY(4306, true), role = "lead", sub = "Skinning " .. STYLE_MONEY(2029, true) },
+    { "Away", "13 yd", role = "secondary", sub = "to 109 yd" },
+    { "Killed", "734", role = "detail" },
+    { "Reaction", "Hostile", role = "detail" },
+    { "Heat", "2 of 2 looks", role = "detail" },
+    { "Roam", "working out", role = "detail" },
+    { "Place", "others'", role = "detail" },
+}
+local tallH = sm:Measure(manyDetails, 605)
+assert(tallH > 95, "5 details should exceed 95 so wide trimming is exercised")
+sm:Set(manyDetails, 2, -100, 605, 92)
+assert(sm.layout and sm.layout.height <= 92 and sm.layout.leads == 1 and sm.layout.secondary == 1 and sm.layout.details == 4,
+    "tight maxH on wide strip must shed only trailing details needed to fit while keeping lead and secondary")
+-- Tight maxH on narrow stacked layout sheds details before secondary/lead
+sm:Set(wideCreature, 2, -100, 200, 130)
+assert(sm.layout and sm.layout.height <= 130 and sm.layout.leads == 1 and sm.layout.secondary == 1 and sm.layout.details == 0,
+    "tight maxH on stacked layout must shed details before secondary and lead")
+-- Home zone facts: no duplicate heading (Silithus + previewRule sit above), quiet container, Walked bar over full-width right-aligned rows (ui-refs/Compendium.png)
 sm:Set({ { "Walked", "8%", 0.08 }, { "Things", "69", role = "secondary" }, { "Nearest", "0 yd", role = "secondary" }, { "To do", "23", role = "secondary" } }, 2, -100, 352)
 assert(sm.layout.bars == 1 and sm.layout.secondary == 3 and not sm.layout.beside and not sm.layout.hasHeading and not sm.layout.hasVRule,
     "Home zone facts must lay Walked bar over 3 stacked key-value rows inside container with no heading")
 assert(sm.box.stone:IsShown() and (not sm.head or not sm.head:IsShown()), "Home zone facts must show container and hide heading")
--- Market price facts: headed PRICES, Cheapest lead left beside Usual/Leaves/Read stack right when wide, stacked when narrow
+local homeSec
+for _, f in ipairs(sm.items) do if f.label:IsShown() and f.role == "secondary" then homeSec = f break end end
+assert(homeSec and homeSec.value.pts.TOPRIGHT and homeSec.value.pts.TOPRIGHT[1] == 2 + 352 - S.SUMMARY.padX,
+    "bar-led Home zone facts must keep right-aligned values under the full-width Walked bar")
+-- Market price facts: headed PRICES, wide pane lays Cheapest | Usual | Leaves | Read as 4 content-sized groups, narrow pane stacks cleanly
 local mkt = M.market.priceRows({ cheapest = 1900, up = 10, usualLo = 1985, usualHi = 5100, perDay = 4, read = time() - 2500, house = "Horde" })
 assert(mkt.heading == "Prices", "Market priceRows must declare Prices heading")
 sm:Set(mkt, 2, -100, 605)
-assert(sm.layout.leads == 1 and sm.layout.secondary == 2 and sm.layout.details == 1 and sm.layout.beside and sm.layout.hasHeading and sm.layout.hasVRule,
-    "Market price facts must place headed Cheapest lead left beside Usual/Leaves/Read right on wide pane")
-local mktRead, mktRightX = nil, leftRail + sm.layout.leftW + S.SUMMARY.splitGap
-for _, f in ipairs(sm.items) do
-    if f.label:IsShown() and f.role == "detail" then mktRead = f end
-end
-assert(mktRead and mktRead.label.pts.TOPLEFT[1] == mktRightX and mktRead.value.pts.TOPRIGHT and mktRead.value.pts.TOPRIGHT[1] == rightRail,
-    "Market Read detail must align label left and value right inside the right supporting column")
+assert(sm.layout.leads == 1 and sm.layout.secondary == 2 and sm.layout.details == 1 and sm.layout.beside and sm.layout.hasHeading
+    and sm.layout.groups == 4 and sm.layout.vRules == 3,
+    "Market price facts must place headed Cheapest | Usual | Leaves | Read as 4 content-sized groups on wide pane")
 sm:Set(mkt, 2, -100, 224)
-assert(not sm.layout.beside, "Market price facts must stack cleanly on narrow pane")
+assert(not sm.layout.beside and not sm.layout.hasVRule, "Market price facts must stack cleanly on narrow pane")
 sm:Hide()
-assert(not sm.box.stone:IsShown() and (not sm.head or not sm.head:IsShown()) and (not sm.vRule or not sm.vRule:IsShown()),
-    "Summary:Hide must hide container, heading, and vertical hairline")
+assert(not sm.box.stone:IsShown() and (not sm.head or not sm.head:IsShown()) and not sm.vRules[1]:IsShown(),
+    "Summary:Hide must hide container, heading, and vertical hairlines")
 
 -- Map grows cleanly past 3:2 into freed vertical room on creature pages without bare-stone letterboxing or distortion,
--- while Home / whole-zone views keep natural 3:2 proportion
+-- and fractional preview height / pixel-snapped UI.mini:SetHeight must NEVER silently trim Reaction: Hostile
 u.shift:SetSize(968, 612)
-u.preview:SetSize(609, 596)
+u.preview:SetSize(609, 595.714)
 u.lay()
 assert(u.mapMax == math.floor(u.mini:GetWidth() * 2 / 3), "mapMax holds the natural 3:2 baseline for whole-zone previews")
+local realSetHeight = u.mini.SetHeight
+u.mini.SetHeight = function(self, h)
+    -- Simulate WoW pixel-snapping rounding SetHeight upward by 0.48 units (1 physical pixel at 4K 120% scale)
+    return realSetHeight(self, h + 0.48)
+end
 u.push(c.BookPlaces.thing("npc:3"))
 local grownH, grownW = u.mini:GetHeight(), u.mini:GetWidth()
 assert(grownH > u.mapMax, ("framed creature map must grow past 3:2 (%d) into freed room, got %d"):format(u.mapMax, grownH))
@@ -244,6 +294,18 @@ assert(shown and shown.CW + 0.01 >= grownW and shown.CH + 0.01 >= grownH,
 local layers = c.Game.ArtLayers(shown.map)
 local artRatio = layers and layers[1] and (layers[1].layerWidth / layers[1].layerHeight) or 1.5
 assert(math.abs((shown.CW / shown.CH) - artRatio) < 1e-4, "grown map canvas must preserve exact art aspect ratio (no distortion)")
+-- Verify Reaction was NOT silently trimmed off under fractional previewH + pixel-snapped UI.mini height
+local pageShown = {}
+for _, f in ipairs(u.factSummary.items) do
+    if f.label:IsShown() then pageShown[f.label:GetText()] = f.value:IsShown() and f.value:GetText() or true end
+end
+local npc3Rows = M.thingFactRows({ e = c.BookState.book.npcs[3], map = shown.map, placed = u.previewSubject.placed }, u.previewSubject.placed)
+for _, r in ipairs(npc3Rows) do
+    if r[1] ~= "" then
+        assert(pageShown[r[1]] ~= nil, "creature summary fact must not be silently trimmed by room/maxH rounding: " .. r[1])
+    end
+end
+u.mini.SetHeight = realSetHeight
 -- Whole-zone Home view keeps natural 3:2 map height (matching ui-refs/Compendium.png)
 u.pop(); u.pop()
 u.preview:SetSize(352, 596)

@@ -113,9 +113,9 @@ MK.ago = S.Ago
 -- the player's photo, 2026-12-05).
 function MK.priceRows(f, checking)
 	local out = {}
-	if f.cheapest then out[#out + 1] = { checking and "Last scan" or "Cheapest", money(f.cheapest), role = "lead", sub = ("%d up"):format(f.up) }
+	if f.cheapest then out[#out + 1] = { checking and "Last scan" or "Cheapest", money(f.cheapest, true), role = "lead", sub = ("%d up"):format(f.up) }
 	elseif f.read then out[#out + 1] = { checking and "Last scan" or "Cheapest", "No buyout seen", role = "lead" } end
-	if f.usualLo then out[#out + 1] = { "Usual", ("%s to %s"):format(money(f.usualLo), money(f.usualHi)), role = "secondary" } end
+	if f.usualLo then out[#out + 1] = { "Usual", ("%s to %s"):format(money(f.usualLo, true), money(f.usualHi, true)), role = "secondary" } end
 	if f.perDay then out[#out + 1] = { "Leaves", f.perDay >= 1 and ("%d a day"):format(math.floor(f.perDay + 0.5)) or "under 1 a day", role = "secondary" } end
 	if f.read then out[#out + 1] = { "Read", ("%s   %s"):format(f.house, MK.ago(f.read)), role = "detail" } end
 	if #out > 0 then out.heading = "Prices" end

@@ -77,6 +77,7 @@ entire rest of the companion style").
 | a button | `Style.Button` / `Style.ButtonLook` (fixed width with `SetLabel(text, also)`) |
 | a field to type in | `Style.Field`, `Style.FieldBox`, `Style.AreaBox`; money and numbers are `Style.MoneyField` and `Style.NumberField` |
 | an item's tooltip in a pane | `Style.TipBlock` / `Style.ItemTip` |
+| a hierarchical fact summary under a map or chart | `Style.Summary` |
 | a bar or progress | `Style.Bar`, `Style.Progress` |
 | an icon | `Style.Icon` (with its bark rim); dimmed, `Style.IconDim`. A row's icon is its own thing's: items and quests in one list each show their own |
 | a heading | `Style.Heading` |
@@ -92,6 +93,11 @@ entire rest of the companion style").
 Spacing comes from the parts' own constants: `CLEAR` (nothing's ink touches its container's
 edge), `PANEL_PAD`, `HEAD_PAD`, `HEAD_END` and `CHIP_H`. Never use a number of your own. A split
 between rows and details is the tool page's (`SPLIT`), not yours.
+
+**Proximity & deliberate whitespace.** A label sits close to its own value, never flung across an
+empty void to the opposite wall. Empty space separates distinct groups or breathes cleanly around
+content-sized blocks; it never tears a label from its value or pads a short block to hit an
+arbitrary percentage width.
 
 Frames made after the window is built are `WC.ChildFrame`'s, made with no parent and parented
 afterwards. `tools/test_window_frames.py` fails on a parented one.

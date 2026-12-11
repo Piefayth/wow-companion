@@ -936,15 +936,15 @@ function M.thingFactRows(it, placed)
 		local isUtility = word ~= "creature"
 		local worth, skin, coin = M.killWorth(e.npc)
 		local worthParts = {}
-		if skin and skin > 0 then worthParts[#worthParts + 1] = "Skinning " .. money(skin) end
-		if coin and coin > 0 then worthParts[#worthParts + 1] = "Coin " .. money(coin) end
+		if skin and skin > 0 then worthParts[#worthParts + 1] = "Skinning " .. money(skin, true) end
+		if coin and coin > 0 then worthParts[#worthParts + 1] = "Coin " .. money(coin, true) end
 		local worthSub = #worthParts > 0 and table.concat(worthParts, " · ") or nil
 		local reaction = M.REACTION[e.reaction or 0]
 		local hostileUtility = isUtility and e.reaction and e.reaction <= 3 or false
 		local killedShown = false
 		if not isUtility and not isRare then
 			if worth then
-				add("Kill worth", money(worth), "lead", { sub = worthSub })
+				add("Kill worth", money(worth, true), "lead", { sub = worthSub })
 				if away then add("Away", away, "secondary", { sub = awaySub })
 				elseif not it.map then add("Place", "not recorded", "secondary") end
 				if holiday then add("Holiday", holiday, "secondary", { tone = holidayTone }) end
@@ -963,10 +963,10 @@ function M.thingFactRows(it, placed)
 		elseif isRare then
 			if away then
 				add("Away", away, "lead", { sub = awaySub })
-				if worth then add("Kill worth", money(worth), "secondary", { sub = worthSub }) end
+				if worth then add("Kill worth", money(worth, true), "secondary", { sub = worthSub }) end
 				if holiday then add("Holiday", holiday, "secondary", { tone = holidayTone }) end
 			elseif worth then
-				add("Kill worth", money(worth), "lead", { sub = worthSub })
+				add("Kill worth", money(worth, true), "lead", { sub = worthSub })
 				if not it.map then add("Place", "not recorded", "secondary") end
 				if holiday then add("Holiday", holiday, "secondary", { tone = holidayTone }) end
 			elseif holiday then
@@ -983,7 +983,7 @@ function M.thingFactRows(it, placed)
 				add("Away", away, "lead", { sub = awaySub })
 				if hostileUtility then add("Reaction", reaction, "secondary", { tone = "bad" }) end
 				if holiday then add("Holiday", holiday, "secondary", { tone = holidayTone }) end
-				if worth then add("Kill worth", money(worth), "secondary", { sub = worthSub }) end
+				if worth then add("Kill worth", money(worth, true), "secondary", { sub = worthSub }) end
 			elseif holiday then
 				add("Holiday", holiday, "lead", { tone = holidayTone })
 				if hostileUtility then add("Reaction", reaction, "secondary", { tone = "bad" }) end
@@ -994,7 +994,7 @@ function M.thingFactRows(it, placed)
 			elseif hostileUtility then
 				add("Reaction", reaction, "secondary", { tone = "bad" })
 			elseif worth then
-				add("Kill worth", money(worth), "secondary", { sub = worthSub })
+				add("Kill worth", money(worth, true), "secondary", { sub = worthSub })
 			end
 		end
 		if e.kills > 0 and not killedShown then add("Killed", S.Count(e.kills), "detail") end

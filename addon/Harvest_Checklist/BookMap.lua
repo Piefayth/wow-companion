@@ -917,8 +917,8 @@ function E.maxHeight(sub, w, room)
 	local box = m and boxOf(sub.map, sub.placed)
 	if not box then return natural end
 	local needW = (box[3] - box[1]) * (1 + 2 * MARGIN)
-	if needW <= 0 then return room end
-	return math.max(natural, math.min(room, math.floor(natural * m.w / needW)))
+	if needW <= 0 then return math.max(natural, math.floor(room)) end
+	return math.max(natural, math.min(math.floor(room), math.floor(natural * m.w / needW)))
 end
 
 -- each frame while a framing holds the player: the camera's target follows the player's place as

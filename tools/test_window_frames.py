@@ -169,9 +169,9 @@ local srows = {
 }
 assert(sum:Measure(srows, 600) > 0, "Summary:Measure returned 0")
 sum:Set(srows, 0, 0, 600)
-assert(sum.layout and sum.layout.beside and sum.layout.hasHeading and sum.layout.hasVRule and sum.layout.bars == 1 and sum.layout.leads == 1 and sum.layout.secondary == 1 and sum.layout.details == 2,
-	"wide Summary must place heading, bars, and two-side split (lead left, supporting stack right)")
-assert(sum.box ~= nil and sum.head ~= nil and sum.vRule ~= nil, "Summary must use its quiet Style.Container, optional heading, and inset vertical hairline")
+assert(sum.layout and sum.layout.beside and sum.layout.hasHeading and sum.layout.hasVRule and sum.layout.vRules == 2 and sum.layout.bars == 1 and sum.layout.leads == 1 and sum.layout.secondary == 1 and sum.layout.details == 2,
+	"wide Summary must place heading, bars, and content-sized horizontal groups with inset vertical hairlines")
+assert(sum.box ~= nil and sum.head ~= nil and sum.vRules and #sum.vRules >= 2, "Summary must use its quiet Style.Container, optional heading, and inset vertical hairlines")
 sum:Set(srows, 0, 0, 180, 110)
 assert(sum.layout and not sum.layout.beside and not sum.layout.hasVRule and sum.layout.height <= 110, "narrow Summary must stack and obey maxH")
 sum:Hide()
