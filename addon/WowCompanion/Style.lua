@@ -1469,6 +1469,167 @@ function Style.HeadLine(smaller)
 	return -HEAD_CAPS - (smaller and Style.Baseline(Style.SIZE.title, smaller) or 0)
 end
 
+-- Passive key-value facts (Style.FactBlock, and read-only fact rows in a list): unboxed and
+-- unstriped on the well's stone so read-only data never looks like a clickable row in a
+-- Style.Container (docs/ui-style.md §3, §8). Labels stand in Style.LABEL (caption face, baseline-
+-- aligned to the value using Style.Baseline's 0.29 baseline-above-bottom ratio), values in
+-- Style.PARCHMENT (row face, matching Style.Money coins). A line with no right value stands in the
+-- row face (or caption when dim), as in Style.TipBlock.
+Style.FACT = {
+	padX = Style.PANEL_PAD,
+	air = Style.CLEAR / 2,
+	gap = Style.PANEL_PAD,
+	wrapGap = Style.CLEAR / 2,
+	rowH = Style.SIZE.row + Style.CLEAR + 2, -- compact single-line fact pitch (22), shorter than a 32-unit button row
+	iconSize = 18, -- fits inside rowH with CLEAR/2 margin top and bottom
+	barH = 12,
+	barGap = Style.CLEAR,
+	topDrop = (Style.SIZE.row - Style.SIZE.caption) * 0.71, -- 1 - 0.29 from Style.Baseline
+}
+function Style.FactBlock(owner)
+	local block = { rows = {} }
+	local F = Style.FACT
+	local probes = {}
+	for _, face in ipairs({ "row", "caption" }) do
+		local fs = owner:CreateFontString(nil, "OVERLAY", Style.FONT[face])
+		fs:SetAlpha(0)
+		fs:SetPoint("TOPLEFT")
+		probes[face] = fs
+	end
+	local function measure(face, text, w)
+		if (text or "") == "" then return 0 end
+		local fs = probes[face]
+		fs:SetWordWrap(w > 0)
+		fs:SetMaxLines(w > 0 and 0 or 1)
+		fs:SetWidth(w)
+		fs:SetText(text)
+		return math.ceil(w > 0 and fs:GetStringHeight() or fs:GetStringWidth())
+	end
+	local function sizeRow(r, room)
+		local label, value = r[1] or "", r[2] or ""
+		local hasValue = value ~= ""
+		local lFace = (hasValue or r.dim) and "caption" or "row"
+		local lw = measure(lFace, label, 0)
+		local vw = hasValue and measure("row", value, 0) or 0
+		local lh = math.max(Style.SIZE[lFace], measure(lFace, label, room))
+		local below, high
+		if hasValue and lw > 0 and lw + F.gap + vw + 1 > room then
+			below = lh + F.wrapGap
+			high = math.max(Style.SIZE.row, below + math.max(Style.SIZE.row, measure("row", value, room)))
+		else
+			below = 0
+			high = math.max(hasValue and Style.SIZE.row or Style.SIZE[lFace], lh, hasValue and measure("row", value, room) or 0)
+		end
+		local barExtra = r[3] and (F.barGap + F.barH + F.air) or 0
+		return {
+			label = label, value = value, hasValue = hasValue, lFace = lFace, dim = r.dim, share = r[3],
+			labelW = below > 0 and room or math.min(room, lw),
+			valueW = below > 0 and room or math.min(room, vw),
+			below = below, high = high, pitch = high + 2 * F.air + barExtra,
+		}
+	end
+	function block:Measure(rows, w)
+		if not rows or #rows == 0 then return 0 end
+		local room = math.max(1, w - 2 * F.padX)
+		local total = 0
+		for _, r in ipairs(rows) do total = total + sizeRow(r, room).pitch end
+		return total
+	end
+	function block:Hide()
+		for _, f in ipairs(self.rows) do
+			f.label:Hide()
+			f.value:Hide()
+		end
+		if self.bar then self.bar:Hide() end
+	end
+	function block:Set(rows, x, top, w, maxH)
+		rows = rows or {}
+		if #rows == 0 then
+			self:Hide()
+			return top
+		end
+		local room = math.max(1, w - 2 * F.padX)
+		local laid, used, keep = {}, 0, 0
+		local cue = rows.more and sizeRow({ rows.more, "", dim = true }, room)
+		for i, r in ipairs(rows) do
+			local m = sizeRow(r, room)
+			used = used + m.pitch
+			if cue and maxH and used > maxH then
+				for j = #laid, keep + 1, -1 do laid[j] = nil end
+				laid[#laid + 1] = cue
+				break
+			end
+			laid[#laid + 1] = m
+			if cue and maxH and m.hasValue and used + cue.pitch <= maxH then keep = #laid end
+		end
+		local y, hasBar = top, false
+		for i = 1, math.max(#laid, #self.rows) do
+			local m, f = laid[i], self.rows[i]
+			if m and not f then
+				f = {
+					label = owner:CreateFontString(nil, "OVERLAY", Style.FONT.caption),
+					value = owner:CreateFontString(nil, "OVERLAY", Style.FONT.row),
+				}
+				f.label:SetJustifyH("LEFT")
+				f.value:SetJustifyH("RIGHT")
+				self.rows[i] = f
+			end
+			if m then
+				y = y - F.air
+				f.label:SetFontObject(Style.FONT[m.lFace])
+				f.label:SetWordWrap(not m.hasValue or m.below > 0)
+				f.label:SetMaxLines((not m.hasValue or m.below > 0) and 0 or 1)
+				f.label:SetWidth(m.hasValue and m.below == 0 and m.labelW or room)
+				f.label:SetText(m.label)
+				local lc = m.dim and Style.CAPTION or (m.hasValue and Style.LABEL or Style.PARCHMENT)
+				f.label:SetTextColor(lc[1], lc[2], lc[3], lc[4] or 1)
+				f.label:ClearAllPoints()
+				local drop = m.hasValue and m.below == 0 and F.topDrop or 0
+				f.label:SetPoint("TOPLEFT", owner, "TOPLEFT", x + F.padX, y - drop)
+				f.label:Show()
+				if m.hasValue then
+					f.value:SetFontObject(Style.FONT.row)
+					f.value:SetJustifyH(m.below > 0 and "LEFT" or "RIGHT")
+					f.value:SetWordWrap(m.below > 0)
+					f.value:SetMaxLines(m.below > 0 and 0 or 1)
+					f.value:SetWidth(m.valueW)
+					f.value:SetText(m.value)
+					local vc = m.dim and Style.CAPTION or Style.PARCHMENT
+					f.value:SetTextColor(vc[1], vc[2], vc[3], vc[4] or 1)
+					f.value:ClearAllPoints()
+					if m.below > 0 then
+						f.value:SetPoint("TOPLEFT", owner, "TOPLEFT", x + F.padX, y - m.below)
+					else
+						f.value:SetPoint("TOPRIGHT", owner, "TOPLEFT", x + w - F.padX, y)
+					end
+					f.value:Show()
+				else
+					f.value:Hide()
+				end
+				y = y - m.high
+				if m.share then
+					hasBar = true
+					self.bar = self.bar or Style.Progress(owner)
+					self.bar:SetHeight(F.barH)
+					self.bar:ClearAllPoints()
+					self.bar:SetPoint("TOPLEFT", owner, "TOPLEFT", x + F.padX, y - F.barGap)
+					self.bar:SetWidth(room)
+					self.bar:Set(m.share * 100, 100, "")
+					self.bar:Show()
+					y = y - (F.barGap + F.barH + F.air)
+				end
+				y = y - F.air
+			elseif f then
+				f.label:Hide()
+				f.value:Hide()
+			end
+		end
+		if self.bar and not hasBar then self.bar:Hide() end
+		return y
+	end
+	return block
+end
+
 -- A scrolling list's rows, each a name (row.text, up to two lines) over a line of detail (row.detail)
 -- or, inline (a page's full-width rows), the detail in a column of its own on the name's line; an icon
 -- at the left, a value at the right, a chevron when it opens a place. Rows lie on the page's own stone:
