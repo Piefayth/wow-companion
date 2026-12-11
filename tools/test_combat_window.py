@@ -376,6 +376,8 @@ local methods = {
 	GetFrameLevel = function(s) return s.level end, SetFrameLevel = function(s, l) s.level = l end,
 	GetFrameStrata = function(s) return s.strata end, SetFrameStrata = function(s, st) s.strata = st end,
 	GetAlpha = function(s) return s.alpha end, SetAlpha = function(s, a) s.alpha = a end,
+	SetIgnoreParentAlpha = function(s, on) s.ignoreParentAlpha = on and true or false end,
+	IsIgnoringParentAlpha = function(s) return s.ignoreParentAlpha == true end,
 	GetText = function(s) return s.text end, SetText = function(s, t) s.text = t or "" end,
 	GetStringWidth = function(s) return #tostring(s.text or "") * 6 end,
 	GetUnboundedStringWidth = function(s) return #tostring(s.text or "") * 6 end,
@@ -415,7 +417,14 @@ local methods = {
 	SetThickness = function() end, SetStartPoint = function() end, SetEndPoint = function() end,
 	SetBackdrop = function() end,
 	SetOwner = function() end, SetHyperlink = function() end,
-	SetPoint = function(s, ...) checkProtected(s, "SetPoint") s.points[#s.points + 1] = { ... } end,
+	SetPoint = function(s, ...)
+		checkProtected(s, "SetPoint")
+		local a1, a2 = ...
+		if s.isProtected and type(a2) == "table" and a2.kind == "Texture" then
+			error("Protected frame " .. tostring(s.name or s.kind) .. " cannot anchor to a Texture!", 2)
+		end
+		s.points[#s.points + 1] = { ... }
+	end,
 	ClearAllPoints = function(s) checkProtected(s, "ClearAllPoints") s.points = {} end,
 	SetAllPoints = function(s, to) checkProtected(s, "SetAllPoints") s.allPoints = to or true end,
 	GetNumPoints = function(s) return #s.points end, GetPoint = function(s, i) return unpack(s.points[i] or {}) end,
@@ -504,6 +513,7 @@ local methods = {
 				down = down,
 				PlayerInCombat = function() return LOCKDOWN end,
 			})
+			for _, h in ipairs(s.hooks.OnClick or {}) do h(s, btn or "LeftButton", down) end
 			return
 		end
 		if s.scripts.PreClick then s.scripts.PreClick(s, btn or "LeftButton", down) end
@@ -608,6 +618,36 @@ function CreateFrame(kind, name, parent, template)
 		error("Parented CreateFrame(" .. tostring(name or kind) .. ") under built window (must use WC.ChildFrame)!", 2)
 	end
 	local f = makeRegion(parent, kind, name, template)
+	if template and template:find("FocusFramesInterfaceTemplate") then
+		f.FrameGlow = makeRegion(f, "Frame")
+		f.FrameGlow.GlowTexture = makeRegion(f.FrameGlow, "Texture")
+		f.FrameGlow.shown = false
+		f.LeftJumpHint = makeRegion(f, "Frame")
+		f.LeftJumpHint.shown = false
+		f.RightJumpHint = makeRegion(f, "Frame")
+		f.RightJumpHint.shown = false
+		f.FocusJumpHint = makeRegion(f, "Frame")
+		f.FocusJumpHint.shown = false
+		f.EndFocus = function() error("Insecure code must NEVER call EndFocus()!", 2) end
+	end
+	if template and template:find("GamepadBaseDialogTemplate") then
+		f:HookScript("OnShow", function(self)
+			if not MOUSE and not GamepadMode.FrameControlsManager._bypassBaseDialog then
+				local prev = SECURE_EXEC
+				SECURE_EXEC = true
+				GamepadMode.FrameControlsManager:FrameShown(self)
+				SECURE_EXEC = prev
+			end
+		end)
+		f:HookScript("OnHide", function(self)
+			if not self:IsShown() and not MOUSE then
+				local prev = SECURE_EXEC
+				SECURE_EXEC = true
+				GamepadMode.FrameControlsManager:FrameHidden(self)
+				SECURE_EXEC = prev
+			end
+		end)
+	end
 	if template and template:find("ButtonFrameTemplate") then
 		f.NineSlice = makeRegion(f, "Frame")
 		for _, n in ipairs({ "TopLeftCorner", "TopRightCorner", "BottomLeftCorner", "BottomRightCorner",
@@ -657,17 +697,82 @@ GamepadMode = {
 	FrameControlsManager = {
 		isUIFocused = false,
 		focusedFrame = nil,
-		FrameHidden = function(_, f)
-			if LOCKDOWN then error("FrameHidden called in combat lockdown", 2) end
-			if GamepadMode.FrameControlsManager.focusedFrame == f then
-				GamepadMode.FrameControlsManager.isUIFocused = false
-				GamepadMode.FrameControlsManager.focusedFrame = nil
+		shownFrames = {},
+		_focus = function(self, f)
+			local prev = SECURE_EXEC
+			SECURE_EXEC = true
+			if self.focusedFrame and self.focusedFrame ~= f and self.focusedFrame.FrameGlow then
+				self.focusedFrame.FrameGlow:Hide()
+			end
+			self.isUIFocused = f ~= nil
+			self.focusedFrame = f
+			if f and f.FrameGlow then f.FrameGlow:Show() end
+			SECURE_EXEC = prev
+			EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus")
+		end,
+		FrameHidden = function(self, f)
+			if LOCKDOWN and not SECURE_EXEC then error("FrameHidden called in combat lockdown", 2) end
+			for i = #self.shownFrames, 1, -1 do
+				if self.shownFrames[i] == f then table.remove(self.shownFrames, i) end
+			end
+			if self.focusedFrame == f then
+				local prev = SECURE_EXEC
+				SECURE_EXEC = true
+				if f.FrameGlow then f.FrameGlow:Hide() end
+				SECURE_EXEC = prev
+				if #self.shownFrames > 0 and self.isUIFocused then
+					self:_focus(self.shownFrames[1])
+				else
+					self.focusedFrame = nil
+					self.isUIFocused = false
+					EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus")
+				end
+			elseif #self.shownFrames == 0 then
+				self.focusedFrame = nil
+				self.isUIFocused = false
+				EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus")
 			end
 		end,
-		FrameShown = function(_, f)
-			if LOCKDOWN then error("FrameShown called in combat lockdown", 2) end
-			GamepadMode.FrameControlsManager.isUIFocused = true
-			GamepadMode.FrameControlsManager.focusedFrame = f
+		FrameShown = function(self, f, _, shouldFocus)
+			if LOCKDOWN and not SECURE_EXEC then error("FrameShown called in combat lockdown", 2) end
+			for _, cur in ipairs(self.shownFrames) do
+				if cur == f then return false end
+			end
+			self.shownFrames[#self.shownFrames + 1] = f
+			-- Sort left-to-right: WowCompanionLog before WowCompanionPanel
+			table.sort(self.shownFrames, function(a, b)
+				local ax = a.name == "WowCompanionPanel" and 590 or (a.x + a.w / 2)
+				local bx = b.name == "WowCompanionPanel" and 590 or (b.x + b.w / 2)
+				return ax < bx
+			end)
+			if shouldFocus == nil then shouldFocus = true end
+			self.isUIFocused = true
+			if shouldFocus then
+				self:_focus(f)
+			else
+				EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus")
+			end
+			return true
+		end,
+		FocusNextFrame = function(self)
+			for i, f in ipairs(self.shownFrames) do
+				if f == self.focusedFrame and i < #self.shownFrames then
+					local nxt = self.shownFrames[i + 1]
+					if nxt:IsShown() then self:_focus(nxt); return true end
+					return false
+				end
+			end
+			return false
+		end,
+		FocusPreviousFrame = function(self)
+			for i, f in ipairs(self.shownFrames) do
+				if f == self.focusedFrame and i > 1 then
+					local prv = self.shownFrames[i - 1]
+					if prv:IsShown() then self:_focus(prv); return true end
+					return false
+				end
+			end
+			return false
 		end,
 	},
 }
@@ -709,26 +814,26 @@ function SmartNavigation_SetCustomCursorAnchorPointForFrame(f, anchor)
 end
 
 function START_FOCUS(w)
-	GamepadMode.FrameControlsManager.isUIFocused = true
-	GamepadMode.FrameControlsManager.focusedFrame = w
-	local prev = SECURE_EXEC
-	SECURE_EXEC = true
-	w.FrameGlow:Show()
-	SECURE_EXEC = prev
-	EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus")
+	local m = GamepadMode.FrameControlsManager
+	local found = false
+	for _, f in ipairs(m.shownFrames) do if f == w then found = true break end end
+	if not found then m.shownFrames[#m.shownFrames + 1] = w end
+	m:_focus(w)
 end
 function END_FOCUS(w)
-	GamepadMode.FrameControlsManager.isUIFocused = false
-	GamepadMode.FrameControlsManager.focusedFrame = nil
+	local m = GamepadMode.FrameControlsManager
+	m.isUIFocused = false
+	m.focusedFrame = nil
 	local prev = SECURE_EXEC
 	SECURE_EXEC = true
-	w.FrameGlow:Hide()
+	if w and w.FrameGlow then w.FrameGlow:Hide() end
 	SECURE_EXEC = prev
 	EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus")
 end
 function SWITCH_TO_MOUSE_REAL()
 	GamepadMode.FrameControlsManager.isUIFocused = false
 	GamepadMode.FrameControlsManager.focusedFrame = nil
+	GamepadMode.FrameControlsManager.shownFrames = {}
 	MOUSE = true
 	FIRE_EVENT("INPUT_DEVICE_INTERFACE_TRANSITION")
 end
@@ -1261,7 +1366,8 @@ ENTER_COMBAT()
 assert(WowCompanion_ShowItem("|Hitem:8170|h[Rugged Leather]|h") == true)
 LEAVE_COMBAT()
 
--- Panel held Down, live Open in Settings, Reload UI, Copy last message, Chat More via WCWinTriangle
+-- Panel real Blizzard two-pane focus (WowCompanionLog + WowCompanionPanel, L2/R2, passive arrival,
+-- combat hold-cancel across L2/R2, WCTalkKey toggling both, L1/R1 Chat <-> Compendium in combat, Alt-Z)
 START_FOCUS(win)
 win.SelectTab(chatIdx)
 WC.Panel.Open({
@@ -1274,18 +1380,50 @@ WC.Panel.Open({
 		} },
 	},
 })
+local pRoot = _G.WowCompanionPanel
+assert(pRoot and pRoot:GetParent() == UIParent and pRoot:IsProtected(), "WowCompanionPanel must be a protected UIParent sibling")
+assert(pRoot.panelStop and FOCUSABLE_FRAMES[pRoot.panelStop], "WCPanelStop must be MarkFocusable")
+assert(pRoot.panelState == _G.WCPanelState and pRoot.panelState:GetParent() == pRoot.FrameGlow)
+-- Passive arrival: new panel stays on Chat!
+assert(pRoot:IsShown(), "WowCompanionPanel must show beside focused Chat")
+assert(GamepadMode.FrameControlsManager.focusedFrame == win, "New panel must keep focus on Chat (passive arrival)")
+assert(win.FrameGlow:IsShown() and not pRoot.FrameGlow:IsShown(), "Chat glows, Panel does not on passive arrival")
+assert(not WC.Panel.Focused() and not WC.Panel.Chosen(), "No row lit in Panel while Chat holds focus")
+-- Chat Cross is freed (does NOT enter panel!)
+assert(PRESS_KEY("PAD1", true) and GamepadMode.FrameControlsManager.focusedFrame == win and not WC.Panel.Focused())
+assert(PRESS_KEY("PAD1", false))
+-- Enter combat with BOTH Log and Panel registered & shown; R2 jumps focus to Panel in combat!
 ENTER_COMBAT()
-assert(PRESS_KEY("PAD1", true) and WC.Panel.Entered() and WC.Panel.Chosen().name == "First row")
+assert(GamepadMode.FrameControlsManager:FocusNextFrame(), "R2 must move focus from Log to Panel in combat")
+assert(GamepadMode.FrameControlsManager.focusedFrame == pRoot and pRoot.FrameGlow:IsShown() and not win.FrameGlow:IsShown())
+assert(COUNT_BINDINGS(pRoot) == 11 and COUNT_BINDINGS(win) == 0, "WCPanelState binds 11 keys on Panel, WCWindowState clears Log")
+assert(WC.Panel.Focused() and WC.Panel.Chosen().name == "First row")
 assert(PRESS_KEY("PADDDOWN", true) and WC.Panel.Chosen().name == "Second row")
 tickWindowKeys(0.35)
 assert(WC.Panel.Chosen().name == "Third row", "held Down must repeat smoothly across redraws")
-END_FOCUS(win) START_FOCUS(win)
+-- L2 back to Log mid-hold must cancel held Down repeat synchronously!
+assert(GamepadMode.FrameControlsManager:FocusPreviousFrame(), "L2 must return focus from Panel to Log in combat")
+assert(GamepadMode.FrameControlsManager.focusedFrame == win and win.FrameGlow:IsShown() and not pRoot.FrameGlow:IsShown())
+assert(COUNT_BINDINGS(win) == 11 and COUNT_BINDINGS(pRoot) == 0)
 tickWindowKeys(0.35)
-assert(WC.Panel.Chosen().name == "Third row", "focus loss must cancel held Down repeat synchronously")
+assert(not WC.Panel.Focused(), "Panel must lose focus on L2")
 assert(PRESS_KEY("PADDDOWN", false))
--- Exit Panel to Chat via Circle (PAD2) in combat -> stays open on Chat (never closes window!)
-assert(PRESS_KEY("PAD2", true) and not WC.Panel.Entered() and win:IsShown())
-assert(PRESS_KEY("PAD2", true) and win:IsShown(), "Circle at root in combat must NEVER close Companion")
+-- R2 back to Panel: Circle at Panel root in combat must NOT close Panel or Companion!
+assert(GamepadMode.FrameControlsManager:FocusNextFrame() and WC.Panel.Focused())
+assert(PRESS_KEY("PAD2", true) and pRoot:IsShown() and win:IsShown(), "Circle at Panel root in combat must be a no-op")
+-- L1/R1 Chat -> Compendium -> Chat in combat hides and restores Panel cleanly!
+assert(PRESS_KEY("PADRSHOULDER", true) and PRESS_KEY("PADRSHOULDER", false))
+assert(win.currentTab ~= chatIdx and not pRoot:IsShown(), "Switching to Compendium in combat must hide Panel cleanly")
+assert(GamepadMode.FrameControlsManager.focusedFrame == win and #GamepadMode.FrameControlsManager.shownFrames == 1)
+assert(PRESS_KEY("PADLSHOULDER", true) and PRESS_KEY("PADLSHOULDER", false))
+assert(win.currentTab == chatIdx and pRoot:IsShown(), "Returning to Chat in combat must restore Panel")
+-- Minus tap (WCTalkKey) in combat closes BOTH Log and Panel (#shownFrames == 0, 0 bindings) and reopens Log focused!
+WCTalkKey:Click("LeftButton", true) WCTalkKey:Click("LeftButton", false)
+assert(not win:IsShown() and not pRoot:IsShown() and #GamepadMode.FrameControlsManager.shownFrames == 0 and TOTAL_BINDINGS() == 0,
+	"Minus tap in combat must close both Log and Panel cleanly with 0 ghost frames and 0 bindings")
+WCTalkKey:Click("LeftButton", true) WCTalkKey:Click("LeftButton", false)
+assert(win:IsShown() and pRoot:IsShown() and GamepadMode.FrameControlsManager.focusedFrame == win,
+	"Minus reopen in combat must show Panel then Log so Chat gets focus")
 -- Triangle on Chat opens Chat More drawer with Copy last message dimmed
 win.messages.rows = { { raw = { "last line" } } }
 assert(PRESS_KEY("PAD4", true) and WC.ConvMenu.Open())
@@ -1297,6 +1435,60 @@ assert(copyEntry and WC.CombatOff(copyEntry) == "Fight", "Copy last message must
 WC.ConvMenu.Close()
 win.messages.rows = {}
 LEAVE_COMBAT()
+-- Out of combat: Circle at Panel root closes Panel and returns focus to Log!
+assert(GamepadMode.FrameControlsManager:FocusNextFrame() and WC.Panel.Focused())
+assert(PRESS_KEY("PAD2", true) and not pRoot:IsShown() and not WC.Panel.IsOpen())
+assert(GamepadMode.FrameControlsManager.focusedFrame == win and win.FrameGlow:IsShown(),
+	"Circle at Panel root out of combat must close Panel and return focus to Chat")
+-- Passive arrival when world/gameplay owns focus (isUIFocused == false) must NEVER steal focus!
+END_FOCUS(win)
+GamepadMode.FrameControlsManager.shownFrames = { win }
+WC.Panel.Open({ title = "Quiet Arrival", sections = { { kind = "facts", rows = { { kind = "count", label = "N", n = 1 } } } } })
+assert(WC.Panel.IsOpen() and not pRoot:IsShown() and not GamepadMode.FrameControlsManager.isUIFocused,
+	"New panel while world has focus must NOT show or steal UI focus from gameplay")
+-- Focusing Log then shows Panel beside it while keeping Log focused!
+START_FOCUS(win)
+assert(pRoot:IsShown() and GamepadMode.FrameControlsManager.focusedFrame == win,
+	"Focusing Log must show waiting Panel passively while keeping Log focused")
+-- Independent fade & legend brightness: Panel focused -> Log fades to 0.55, Panel stays 1.0, legend ignores parent alpha!
+assert(GamepadMode.FrameControlsManager:FocusNextFrame() and WC.Panel.Focused())
+tickWindowKeys(1.0)
+assert(math.abs(win:GetAlpha() - 0.55) < 0.02 and math.abs(pRoot:GetAlpha() - 1.0) < 0.02,
+	("Independent fade failed: win=%.2f panel=%.2f"):format(win:GetAlpha(), pRoot:GetAlpha()))
+WCJobsKeys:GetScript("OnUpdate")(WCJobsKeys, 0.25)
+assert(win.jobsLegend and win.jobsLegend.foot:IsIgnoringParentAlpha(),
+	"Legend foot must ignore Log parent alpha while Panel holds focus")
+-- Alt-Z Path A (opened via ShowUIPanel out of combat -> combat -> Alt-Z twice) hides BOTH Log and Panel!
+ShowUIPanel(win)
+START_FOCUS(win)
+assert(pRoot:IsShown())
+ENTER_COMBAT()
+do
+	local prev = SECURE_EXEC
+	SECURE_EXEC = true
+	UIParent:Hide()
+	UIParent:Show()
+	SECURE_EXEC = prev
+end
+assert(not win:IsShown() and not pRoot:IsShown() and #GamepadMode.FrameControlsManager.shownFrames == 0 and TOTAL_BINDINGS() == 0,
+	"Alt-Z Path A CloseAllWindows in combat must hide BOTH Log and Panel with 0 ghost frames and 0 bindings")
+-- Alt-Z Path B (opened via WCTalkKey in combat -> UIParent:Hide() flicker) keeps BOTH open and restores bindings!
+WCTalkKey:Click("LeftButton", true) WCTalkKey:Click("LeftButton", false)
+assert(win:IsShown() and pRoot:IsShown() and GamepadMode.FrameControlsManager.focusedFrame == win and COUNT_BINDINGS(win) == 11)
+do
+	local prev = SECURE_EXEC
+	SECURE_EXEC = true
+	UIParent:Hide()
+	assert(win:IsShown() and pRoot:IsShown(), "UIParent:Hide flicker must NOT permanently hide Panel")
+	assert(TOTAL_BINDINGS() == 0)
+	UIParent:Show()
+	SECURE_EXEC = prev
+end
+assert(win:IsShown() and pRoot:IsShown() and COUNT_BINDINGS(win) == 11,
+	"Alt-Z Path B flicker must preserve BOTH Log and Panel and restore bindings")
+LEAVE_COMBAT()
+WC.Panel.Close()
+assert(not pRoot:IsShown())
 
 -- CopyText closes on combat and window hide
 WC.Transcript.CopyText("hello")

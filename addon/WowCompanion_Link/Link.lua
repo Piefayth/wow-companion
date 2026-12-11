@@ -150,7 +150,21 @@ WC.AfterCombat(function()
 		if not self:GetAttribute("held") then return end
 		self:SetAttribute("held", false)
 		if self:GetAttribute("ticks") >= 2 then return end
-		if window:IsShown() then window:Hide() else window:Show() end
+		local panel = self:GetFrameRef("panel")
+		if window:IsShown() then
+			if panel and panel:IsShown() then
+				self:SetAttribute("reopenPanel", true)
+				panel:Hide()
+			else
+				self:SetAttribute("reopenPanel", false)
+			end
+			window:Hide()
+		else
+			if panel and window:GetAttribute("onChat") ~= false and (self:GetAttribute("reopenPanel") or self:GetAttribute("panelWant")) then
+				panel:Show()
+			end
+			window:Show()
+		end
 	]])
 	RegisterStateDriver(clock, "tick", "0")
 	talkButton:HookScript("OnClick", function(_, _, down) talkEdge(down and "down" or "up") end)

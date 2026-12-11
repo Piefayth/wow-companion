@@ -141,6 +141,7 @@ end
 
 local function close()
 	stopHold()
+	K.owner = nil
 	catcher:Hide()
 	menu:Hide()
 end
@@ -301,12 +302,15 @@ end
 
 -- list: { { name, fn, off = why() }, ... }; the drawer level with `row`, the pad its own
 -- until a pick or back. Works in combat too: combat-blocked entries dim and drop out of selection.
-local function show(list, row)
+local function show(list, row, owner)
 	local mouse = WC.Mouse()
 	if mouse then
 		list = { unpack(list) }
 		list[#list + 1] = { "Close", function() end }
 	end
+	local window = WC.Companion.built()
+	local panel = _G.WowCompanionPanel
+	K.owner = owner or (panel and panel:IsShown() and WC.IsFocused(panel) and panel or window)
 	menu.list = list
 	menu.sel = firstUsable()
 	for i = #menu.rows + 1, #menu.list do
@@ -325,7 +329,6 @@ local function show(list, row)
 	local footH = foot(not mouse)
 	local legendW = legend:Set({ { "PAD1", "Select" }, { "PAD2", "Back" } })
 	legendFoot:SetWidth(math.max(1, legendW))
-	local window = WC.Companion.built()
 	local wide = mouse and 0 or legendW + 2 * (RIM + PAD) + 16
 	for i, entry in ipairs(menu.list) do
 		menu.rows[i]:SetText(nameOf(entry))
@@ -333,7 +336,7 @@ local function show(list, row)
 	end
 	menu:SetSize(math.max(W, wide), RIM + PAD + #menu.list * ROW + PAD + footH + RIM)
 	menu:SetScale(window:GetEffectiveScale() / UIParent:GetEffectiveScale())
-	-- over the window (its NineSlice sits at 500+); in mouse mode float above everything with an outside click-catcher
+	-- over both Companion windows (their NineSlice/FrameGlow sit at 500+); in mouse mode float above everything
 	if mouse then
 		catcher:SetFrameStrata("FULLSCREEN_DIALOG")
 		catcher:SetFrameLevel(10)
@@ -342,7 +345,12 @@ local function show(list, row)
 		menu:SetFrameLevel(20)
 	else
 		catcher:Hide()
-		local topLevel = math.max(window:GetFrameLevel(), window.NineSlice and window.NineSlice:GetFrameLevel() or 0)
+		local topLevel = math.max(
+			window:GetFrameLevel(),
+			window.NineSlice and window.NineSlice:GetFrameLevel() or 0,
+			panel and panel:GetFrameLevel() or 0,
+			panel and panel.FrameGlow and panel.FrameGlow:GetFrameLevel() or 0
+		)
 		menu:SetFrameStrata(window:GetFrameStrata())
 		menu:SetFrameLevel(topLevel + 30)
 	end
@@ -370,11 +378,17 @@ bus:On("COMBAT_CHANGED", function()
 	if menu:IsShown() then paint() end
 end)
 
--- the window closing takes the menu with it (kept hook for dev-load safety)
+-- either window closing takes a menu owned by it away (kept hooks for dev-load safety)
 local function follow()
 	local frame = WC.Companion.built()
 	if frame then
 		WC.KeptHook(K, "winHide", frame, "OnHide", close)
+	end
+	local panel = _G.WowCompanionPanel
+	if panel then
+		WC.KeptHook(K, "panelHide", panel, "OnHide", function()
+			if K.owner == panel then close() end
+		end)
 	end
 end
 
@@ -407,13 +421,14 @@ local function openMore()
 		list[#list + 1] = { "Close panel", function() WC.Panel.Close(slot) end }
 	end
 	follow()
-	show(list, frame.chatWell)
+	show(list, frame.chatWell, frame)
 end
 
 WC.ConvMenu = {
 	Open = function() return menu:IsShown() end,
+	Owner = function() return K.owner end,
 	Close = close,
-	Show = function(list, row) follow() show(list, row) end,
+	Show = function(list, row, owner) follow() show(list, row, owner) end,
 	More = openMore,
 	Step = step,
 	CrossDown = function()

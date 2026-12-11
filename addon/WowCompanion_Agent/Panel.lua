@@ -1,29 +1,29 @@
--- Agent side panel in the Chat tab (WC.Panel): opens beside the conversation transcript on
--- Style.SPLIT (55/45) with Style.Spine down the seam, running the Companion window's shared
--- WC.Pages application language in context (Compendium, Errands, Counter, Settings and composed
--- sections) through Core's Style parts, WC.Nav, WC.Lines, WC.MapView, WC.Chart, WC.LiveValue and
--- WC.ConvMenu. Every control acts locally and immediately; nothing in the panel messages the agent.
+-- Agent side panel in the Chat tab (WC.Panel): a sibling Blizzard-focusable frame
+-- (WowCompanionPanel, parented to UIParent and anchored over the right 45% well of
+-- WowCompanionLog on Style.SPLIT = 0.55 with Style.Spine down the seam). Runs the Companion
+-- window's shared WC.Pages application language in context (Compendium, Errands, Counter,
+-- Settings and composed sections) through Core's Style parts, WC.Nav, WC.Lines, WC.MapView,
+-- WC.Chart, WC.LiveValue and WC.ConvMenu. Every control acts locally and immediately; nothing
+-- in the panel messages the agent.
 --
 -- Input contract (docs/ui-style.md, docs/proposals/input-ux.md):
---   Controller:
---     Chat level (panel open): no lamp lit in panel; Cross enters panel (legend names its title),
---       Circle closes window, Square cancels live job, Triangle opens More, D-pad scrolls / changes
---       conversation.
---     Inside panel (WC.Nav): window header band shows Style.Trail (Main > Panel > ...); Style.Lamp
---       lights the one cursor row; Up/Down walks Style.List (or scrolls); Left/Right steps views
---       (Style.Chips) at any stack depth; Cross is the tool pages' own (WC.RowCross): the lit row's
---       one act, the legend's words from the same decision: its verb (macros and secure acts through
---       WCWinCross on the up edge, holds for a cost, the Reload UI action a reload asks for), else its
---       way in (a door, a thing's page), else why its verb cannot act, greyed;
---       Circle pops one level (legend names destination, "Chat" at panel root); Square is Guide me;
---       Triangle is More (row verbs + Open in <Tab> + Earlier panels + Close panel).
+--   Controller (real Blizzard FrameControlsManager focus):
+--     New panels arrive passively while Chat keeps focus (L2/R2 jumps natively between
+--       WowCompanionLog and WowCompanionPanel, with Blizzard's jump hints and each frame's own
+--       bronze FrameGlow + 55% unfocused fade).
+--     Chat focused: no row lamp lit in panel; Cross is free on Chat, Circle closes window,
+--       Square cancels live job, Triangle opens More, D-pad scrolls / changes conversation.
+--     Panel focused (WC.Nav): panel glows at 100%, Style.Lamp lights the one cursor row;
+--       drilled-in sub-places show Style.Trail inside the panel well; Up/Down walks Style.List
+--       (or scrolls); Left/Right steps views (Style.Chips) at any stack depth; Cross is WC.RowCross;
+--       Circle pops one level (or closes the panel at root out of combat; L2 returns to Chat
+--       leaving it open); Square is Guide me; Triangle is More.
 --   Mouse:
 --     Direct clicks inside panel at any time; Chat header band keeps conversations clickable,
 --     drilled-in sub-places show Style.Trail at the top of the panel well. Doors and commands light
---     with Lamp on hover and act on one click (a macro or secure act through the tool pages' secure
---     surface, WCToolClick inside the player's press); things
---     select on click, stay lit, open on double-click, and show named Style.Button verbs anchored to
---     the panel's bottom (including Open in <Tab>, Panels, Close). Right-click opens More.
+--     with Lamp on hover and act on one click (protected macros through WCToolClick inside the
+--     player's press); things select on click, stay lit, open on double-click, and show named
+--     Style.Button verbs anchored to the panel's bottom. Right-click opens More.
 local S = WC.Style
 local PB = WC.PanelBuild
 
@@ -32,12 +32,11 @@ local P = WC.Panel
 
 local K = WC.Kept("Agent/Panel")
 K.historyLimit = 10
-K.entered = K.entered or false
 -- slot -> true: a reload asked for this session (a look's, a `reload` step's, Link's running low),
 -- the Reload UI action on top of that conversation's panel until the reload itself clears it
 K.reload = K.reload or {}
 
-local RIM, RULE_FOOT, ASK_H = 6, 37, 28
+local RIM, RULE_FOOT, FOOT_TOP, ASK_H = 6, 37, 41, 28
 local CHART_LEAST = 110
 local LIVE_TICK = 0.5
 
@@ -87,7 +86,27 @@ end
 local R = WC.Row
 
 -- Forward declarations
-local draw, layout, exitPanel, pushPlace, pushAddress, popPlace, popTo, openHistory, closePanel, selectHistory, openInTab
+local draw, layout, ensureUI, pushPlace, pushAddress, popPlace, popTo, openHistory, closePanel, selectHistory, openInTab
+
+function P.Frame()
+	return K.ui and K.ui.root or _G.WowCompanionPanel
+end
+
+function P.Prepare(frame)
+	return ensureUI(frame or (WC.Companion and WC.Companion.built and WC.Companion.built()))
+end
+
+function P.Focused()
+	if WC.Mouse() then return false end
+	local root = P.Frame()
+	return root ~= nil and root:IsShown() and WC.IsFocused(root)
+end
+
+function P.Focus()
+	local root = P.Frame()
+	if not (root and root:IsShown()) or WC.Mouse() or InCombatLockdown() then return end
+	if WC.ReturnFocus then WC.ReturnFocus(root) end
+end
 
 openInTab = function(addr)
 	if not (addr and WC.Pages and WC.Pages.CanOpenTab and WC.Pages.CanOpenTab(addr)) then return false end
@@ -99,7 +118,7 @@ openInTab = function(addr)
 		trail = { "Chat", title },
 		back = function()
 			if WC.Companion and WC.Companion.ShowTab then WC.Companion.ShowTab("Chat") end
-			if not WC.Mouse() and P.IsOpen() then P.Enter() end
+			if not WC.Mouse() and P.IsOpen() then P.Focus() end
 		end,
 	}
 	return WC.Pages.OpenInTab(addr, from)
@@ -120,7 +139,7 @@ function owner:Hover(marker, on)
 end
 function owner:VerbMenu(entry, marker)
 	local menu = P.RowMenu(entry)
-	if #menu > 0 then WC.ConvMenu.Show(menu, K.panel) end
+	if #menu > 0 then WC.ConvMenu.Show(menu, K.panel, P.Frame()) end
 end
 WC.RowOwner(owner.name, owner)
 
@@ -136,7 +155,7 @@ end
 
 local cross = WC.RowCross(K, {
 	row = function() return P.Chosen() end,
-	active = function() return K.entered and not WC.Mouse() end,
+	active = function() return P.Focused() end,
 	open = rowOpen,
 	draw = function() draw() end,
 	later = function() C_Timer.After(0.1, draw) end,
@@ -154,22 +173,55 @@ local function findAskAndFoot(frame)
 	return frame.askWell, frame.footRule
 end
 
--- Build or reuse all panel frames attached to the Companion window (100% WC.ChildFrame, dev-load safe).
-local function ensureUI(frame)
+-- Build or reuse WowCompanionPanel (UIParent sibling focus root) and its unprotected content
+-- container (dev-load safe; never creates protected frames during combat lockdown).
+ensureUI = function(frame)
 	if not frame then return nil end
 	if K.ui and K.ui.frame == frame then return K.ui end
+	if InCombatLockdown() and not _G.WowCompanionPanel then
+		WC.AfterCombat(function()
+			layout()
+			if P.IsOpen() then draw() end
+		end)
+		return nil
+	end
 
 	local ui = { frame = frame }
-	local rock = WC.ChildFrame("Frame", frame, true)
-	S.PageRock(rock)
-	rock:Hide()
-	WC.MarkIgnored(rock)
-	ui.rock = rock
+	local root = _G.WowCompanionPanel
+	if not root then
+		local made, created = pcall(CreateFrame, "Frame", "WowCompanionPanel", UIParent,
+			"FocusFramesInterfaceTemplate, GamepadBaseDialogTemplate, SecureHandlerStateTemplate")
+		root = made and created or CreateFrame("Frame", "WowCompanionPanel", UIParent)
+		root:Hide()
+	end
+	root:SetFrameStrata(frame:GetFrameStrata() or "DIALOG")
+	root:SetFrameLevel((frame:GetFrameLevel() or 20) + 5)
+	if frame.GetScale and root.SetScale then root:SetScale(frame:GetScale() or 1) end
+	root:EnableMouse(false)
+	if WC.FocusArt and WC.FocusArt.Dress then WC.FocusArt.Dress(root) end
+	-- Single permanent protected 1x1 focus stop for WowCompanionPanel (matches WCWindowStop)
+	local stop = _G.WCPanelStop
+	if not stop then
+		local sm, s = pcall(CreateFrame, "Button", "WCPanelStop", root, "SecureFrameTemplate")
+		stop = sm and s or CreateFrame("Button", "WCPanelStop", root)
+		stop:SetSize(1, 1)
+		stop:SetPoint("BOTTOMLEFT", root, "BOTTOMLEFT")
+		stop:EnableMouse(false)
+	end
+	WC.MarkFocusable(stop)
+	WC.HoldCursor(stop)
+	root.panelStop = stop
+	WC.MarkFocusable(root)
+	if WC.Window and WC.Window.PanelFightReady then WC.Window.PanelFightReady(root, frame) end
+	ui.root = root
+	ui.rock = root
 
-	local panel = WC.ChildFrame("Frame", rock, true)
-	ui.well = WC.FadeStacked(S.Well(panel, "claude"))
+	local panel = WC.ChildFrame("Frame", root, true)
+	-- Solid panel well: never FadeStacked so the focused panel stays opaque while Log fades to 55%.
+	ui.well = S.Well(panel, "claude")
 	ui.well:SetAllPoints()
 	panel:SetAllPoints()
+	WC.MarkIgnored(panel)
 	ui.panel = panel
 
 	-- Spine + covers on the seam, standing over the window's top/bottom shadows (Style.OVER_SHADE).
@@ -185,24 +237,13 @@ local function ensureUI(frame)
 	ui.covers = S.SpineCovers(spineHost, ui.spine)
 	ui.covers:SetFrameLevel(spineHost:GetFrameLevel() + 2)
 
-	-- Controller header band trail (placed in window's real header band while entered).
-	local band = frame.headerBand
-	if band then
-		local head = WC.ChildFrame("Frame", band, true)
-		head:SetAllPoints()
-		head:Hide()
-		ui.head = head
-		ui.header = WC.PageHeader(head, {
-			back = function() popPlace() end, indicators = function() draw() end,
-			inset = S.HEAD_PAD, edge = S.HEAD_END,
-			pick = function(c) if c.at == 1 then exitPanel() elseif c.at then popTo(c.at - 1) end end,
-		})
-	end
-
-	-- Panel title (depth 1) and mouse sub-trail (depth > 1), plain typography inside well (no chrome bar).
+	-- Panel title (depth 1) and breadcrumb trail (depth > 1), inside the well in both input modes.
 	ui.title = S.Font(panel, S.FONT.title)
 	ui.title:SetJustifyH("LEFT")
 	ui.title:SetWordWrap(false)
+	ui.historyCount = S.Font(panel, S.FONT.caption, S.DIM)
+	ui.historyCount:SetJustifyH("RIGHT")
+	ui.historyCount:SetWordWrap(false)
 
 	local subHead = WC.ChildFrame("Frame", panel, true)
 	subHead:SetHeight(24)
@@ -227,7 +268,7 @@ local function ensureUI(frame)
 	panel:SetScript("OnMouseUp", function(_, button)
 		if button == "RightButton" then
 			local menu = P.RowMenu(P.Chosen())
-			if #menu > 0 then WC.ConvMenu.Show(menu, panel) end
+			if #menu > 0 then WC.ConvMenu.Show(menu, panel, root) end
 		end
 	end)
 
@@ -246,7 +287,7 @@ local function ensureUI(frame)
 		function(it) P.OnOpen(it) end,
 		function(it, row)
 			local menu = P.RowMenu(it)
-			if #menu > 0 then WC.ConvMenu.Show(menu, row or panel) end
+			if #menu > 0 then WC.ConvMenu.Show(menu, row or panel, root) end
 		end
 	)
 	-- Mouse verb dock anchored to bottom of panel (targets never shift while data loads).
@@ -260,6 +301,11 @@ local function ensureUI(frame)
 	K.ui, K.panel, K.list = ui, panel, ui.list
 	WC.KeptHook(K, "size", frame, "OnSizeChanged", function()
 		if P.IsOpen() then layout(frame); draw() end
+	end)
+	WC.KeptHook(K, "winHide", frame, "OnHide", function()
+		if not InCombatLockdown() and not frame:IsShown() and root:IsShown() then
+			root:Hide()
+		end
 	end)
 	return ui
 end
@@ -358,7 +404,7 @@ local function activeLit()
 	if WC.Mouse() then
 		return K.hovered or K.chosen
 	end
-	return K.entered and K.chosen or nil
+	return P.Focused() and K.chosen or nil
 end
 
 -- Sync map pin/stop highlight with the currently lit list row: a mark stands for a thing, the lit
@@ -395,7 +441,7 @@ local function hideSurfaces()
 	end
 end
 
--- Lay out Chat transcript + spine + side panel inside the Companion window room.
+-- Lay out Chat transcript + spine + WowCompanionPanel over the right 45% well.
 layout = function(frame)
 	frame = frame or (WC.Companion and WC.Companion.built and WC.Companion.built())
 	if not frame then return end
@@ -406,9 +452,65 @@ layout = function(frame)
 	local mouse = WC.Mouse()
 	local cw = frame.chatWell
 	local askWell, footRule = findAskAndFoot(frame)
+	local locked = InCombatLockdown()
 
-	if not show then
-		ui.rock:Hide()
+	-- Sync secure attributes for WCTalkKey & combat tab buttons whenever unlocked.
+	if not locked then
+		if frame.SetAttribute then frame:SetAttribute("panelWant", show and true or false) end
+		if _G.WCTalkKey and _G.WCTalkKey.SetAttribute then
+			_G.WCTalkKey:SetAttribute("panelWant", show and true or false)
+		end
+	end
+
+	local m = _G.GamepadMode and _G.GamepadMode.FrameControlsManager
+	local wantRoot = frame:IsShown() and show
+	local showRoot = wantRoot and (ui.root:IsShown() or mouse or not m or m.isUIFocused == true)
+
+	local roomW = math.max(200, (frame:GetWidth() or 760) - 2 * RIM)
+	local leftW = math.floor(roomW * S.SPLIT)
+	local seam = S.SEAM
+	local rightW = math.max(120, roomW - leftW - seam)
+	ui.width = rightW
+
+	if locked then
+		if ui.root:IsShown() ~= showRoot then
+			WC.AfterCombat(function()
+				layout()
+				if P.IsOpen() then draw() end
+			end)
+		end
+	else
+		if showRoot then
+			ui.root:SetFrameStrata(frame:GetFrameStrata() or "DIALOG")
+			ui.root:SetFrameLevel((frame:GetFrameLevel() or 20) + 5)
+			if frame.GetScale and ui.root.SetScale then ui.root:SetScale(frame:GetScale() or 1) end
+			ui.root:ClearAllPoints()
+			-- Anchor protected WowCompanionPanel directly to WowCompanionLog (never to footRule texture).
+			ui.root:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -RIM, -RULE_FOOT)
+			ui.root:SetPoint("BOTTOMLEFT", frame, "BOTTOMRIGHT", -(RIM + rightW), FOOT_TOP)
+			if not ui.root:IsShown() then
+				local keepLog = not mouse and WC.IsFocused(frame)
+				if keepLog then K.returningFocus = true end
+				ui.root:Show()
+				-- Passive arrival: keep focus on Chat so R2 jumps to Panel when the player is ready.
+				if keepLog and WC.ReturnFocus then WC.ReturnFocus(frame) end
+				K.returningFocus = nil
+			end
+		elseif ui.root:IsShown() then
+			local wasPanel = not mouse and WC.IsFocused(ui.root)
+			ui.root:Hide()
+			if wasPanel and frame:IsShown() and WC.ReturnFocus and not WC.IsFocused(frame) then
+				WC.ReturnFocus(frame)
+			end
+		end
+		if frame.LeftJumpHint then
+			frame.LeftJumpHint:ClearAllPoints()
+			frame.LeftJumpHint:SetPoint("CENTER", frame, "BOTTOM", showRoot and -math.floor((rightW + seam) / 2) or 0, 4)
+		end
+	end
+
+	local visible = locked and ui.root:IsShown() or showRoot
+	if not visible then
 		ui.spineHost:Hide()
 		WC.Window.RefreshPage(frame)
 		hideSurfaces()
@@ -426,12 +528,6 @@ layout = function(frame)
 		return
 	end
 
-	local roomW = math.max(200, (frame:GetWidth() or 760) - 2 * RIM)
-	local leftW = math.floor(roomW * S.SPLIT)
-	local seam = S.SEAM
-	local rightW = math.max(120, roomW - leftW - seam)
-	ui.width = rightW
-
 	if cw and footRule then
 		cw:ClearAllPoints()
 		cw:SetPoint("TOPLEFT", RIM, -RULE_FOOT)
@@ -444,15 +540,6 @@ layout = function(frame)
 		if frame.messages and frame.messages.Layout then frame.messages:Layout() end
 	end
 
-	ui.rock:ClearAllPoints()
-	ui.rock:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -RIM, -RULE_FOOT)
-	if footRule then
-		ui.rock:SetPoint("BOTTOMLEFT", footRule, "TOPRIGHT", -rightW, 0)
-	else
-		ui.rock:SetPoint("BOTTOMLEFT", frame, "BOTTOMRIGHT", -(RIM + rightW), 38)
-	end
-	ui.rock:Show()
-
 	local spineX = RIM + leftW + seam / 2
 	ui.spineHost:SetFrameLevel(frame:GetFrameLevel() + S.OVER_SHADE)
 	ui.spine:ClearAllPoints()
@@ -460,7 +547,7 @@ layout = function(frame)
 	if footRule then
 		ui.spine:SetPoint("BOTTOM", footRule, "TOPLEFT", spineX - RIM, 0)
 	else
-		ui.spine:SetPoint("BOTTOM", frame, "BOTTOMLEFT", spineX, 38)
+		ui.spine:SetPoint("BOTTOM", frame, "BOTTOMLEFT", spineX, FOOT_TOP)
 	end
 	ui.spineHost:Show()
 end
@@ -508,20 +595,6 @@ local function layDock(ui, innerW, built)
 	ui.verbs:Lay(verbs, it and it.ident, innerW)
 end
 
-local function updateHeader(ui)
-	WC.Window.RefreshPage(ui.frame)
-	if not (ui.head and ui.head:IsShown()) then return end
-	local names = { WC.Conversations.Label(currentSlot()) }
-	if K.nav then
-		for i = 1, K.nav:Depth() do
-			names[#names + 1] = K.nav:Entry(i).place.title or "Panel"
-		end
-	end
-	local st = slotState()
-	local state = #st.history > 1 and ("%d/%d"):format(st.active or 1, #st.history) or ""
-	ui.header:Draw(names, state, nil, S.SIZE.row * 4)
-end
-
 local function selectRow(row)
 	local select = row and row.select
 	if K.selectRow and K.selectRow ~= select then K.selectRow(nil) end
@@ -536,10 +609,10 @@ draw = function()
 	if not ui then return end
 	if not (P.IsOpen() and (frame.currentTab or 1) == 1) then
 		selectRow(nil)
-		updateHeader(ui)
+		WC.Window.RefreshPage(frame)
 		return
 	end
-	if not ui.rock:IsShown() then layout(frame) end
+	if not ui.root:IsShown() and not InCombatLockdown() then layout(frame) end
 	local built = buildCurrent()
 	if built then built = displayPage(built) end
 	K.built = built
@@ -547,45 +620,62 @@ draw = function()
 
 	local items = built.laid
 	local mouse = WC.Mouse()
+	local focused = P.Focused()
 	local chosenAt
 	if mouse then
 		chosenAt = ui.list:Keep(items, K.chosen, function(i) return items[i].kind == "thing" end)
 		K.chosen = chosenAt and items[chosenAt].ident or nil
-	elseif K.entered then
+	elseif focused then
 		chosenAt = ui.list:Pick(items, K.chosen, function(i) return R.IsStop(items[i]) end)
 		K.chosen = chosenAt and items[chosenAt].ident or nil
 	else
-		-- At Chat level in controller mode: no row lit in panel (one cursor rule!).
+		-- When Chat (or world) has focus in controller mode: no row lit in panel.
 		chosenAt = nil
 	end
 
-	selectRow(items[chosenAt])
+	-- the row read for: the chosen one, and with the mouse the one under the pointer (an errand reads its
+	-- listings as the pointer reaches it, as the Errands tab does)
+	local readAt = chosenAt
+	if mouse and K.hovered ~= nil then readAt = ui.list:Find(items, K.hovered) or chosenAt end
+	selectRow(items[readAt])
 	syncMapSelection(built)
-	updateHeader(ui)
+	WC.Window.RefreshPage(frame)
 
 	local pad = S.PANEL_PAD
 	local innerW = math.max(120, (ui.width or ui.panel:GetWidth() or 300) - 2 * pad)
 	local rawH = ui.panel:GetHeight() or 0
-	local panelH = math.max(160, rawH > 40 and rawH or ((ui.frame:GetHeight() or 520) - RULE_FOOT - 38))
+	local panelH = math.max(160, rawH > 40 and rawH or ((ui.frame:GetHeight() or 520) - RULE_FOOT - FOOT_TOP))
 	local y = pad
 
-	-- Top title (depth 1) or mouse sub-trail (depth > 1)
-	local mouseSub = mouse and K.nav and K.nav:Depth() > 1
-	if mouseSub then
+	-- Top title (depth 1) or breadcrumb trail (depth > 1) inside the panel well in both modes.
+	local st = slotState()
+	local state = #st.history > 1 and ("%d/%d"):format(st.active or 1, #st.history) or ""
+	if K.nav and K.nav:Depth() > 1 then
 		ui.title:Hide()
+		ui.historyCount:Hide()
 		ui.subHead:ClearAllPoints()
 		ui.subHead:SetPoint("TOPLEFT", ui.panel, "TOPLEFT", pad, -y)
 		ui.subHead:SetPoint("TOPRIGHT", ui.panel, "TOPRIGHT", -pad, -y)
 		local names = {}
 		for i = 1, K.nav:Depth() do names[i] = K.nav:Entry(i).place.title or "Panel" end
-		ui.subHeader:Draw(names)
+		ui.subHeader:Draw(names, state)
 		ui.subHead:Show()
 		y = y + 24 + 4
 	else
 		ui.subHead:Hide()
 		ui.title:ClearAllPoints()
 		ui.title:SetPoint("TOPLEFT", ui.panel, "TOPLEFT", pad, -y)
-		ui.title:SetWidth(innerW)
+		local stateW = 0
+		if state ~= "" then
+			ui.historyCount:ClearAllPoints()
+			ui.historyCount:SetPoint("TOPRIGHT", ui.panel, "TOPRIGHT", -pad, -y - 3)
+			ui.historyCount:SetText(state)
+			ui.historyCount:Show()
+			stateW = (ui.historyCount:GetStringWidth() or 28) + 8
+		else
+			ui.historyCount:Hide()
+		end
+		ui.title:SetWidth(math.max(40, innerW - stateW))
 		ui.title:SetText(built.title or "Panel")
 		ui.title:Show()
 		y = y + 24 + 4
@@ -732,7 +822,7 @@ draw = function()
 	local scrollH = math.max(1, ui.scroll:GetHeight() or 200)
 	ui.content:SetHeight(layContent(ui.host:Width(innerW)))
 	ui.host:Overflow()
-	if chosenAt and K.entered and not mouse then ui.host:InView(ui.list.tops, ui.list.labelTops, chosenAt) end
+	if chosenAt and focused and not mouse then ui.host:InView(ui.list.tops, ui.list.labelTops, chosenAt) end
 	ui.list:View(ui.scroll:GetVerticalScroll(), scrollH)
 end
 
@@ -756,11 +846,7 @@ end
 
 popPlace = function()
 	local nav = ensureNav()
-	if not nav then exitPanel(); return end
-	if nav:Depth() <= 1 then
-		exitPanel()
-		return
-	end
+	if not nav or nav:Depth() <= 1 then return end
 	local back = nav:Pop()
 	K.chosen = back and back.cursor or nil
 	if K.ui and back then K.ui.scroll:SetVerticalScroll(back.scroll or 0) end
@@ -794,13 +880,6 @@ selectHistory = function(idx)
 	draw()
 end
 
-exitPanel = function()
-	cancelHold()
-	K.entered = false
-	K.hovered = nil
-	draw()
-end
-
 closePanel = function(slot)
 	slot = slot or currentSlot()
 	local st = slotState(slot)
@@ -808,7 +887,6 @@ closePanel = function(slot)
 	K.reload[slot] = nil
 	if slot == currentSlot() then
 		cancelHold()
-		K.entered = false
 		selectRow(nil)
 		K.nav = nil
 		K.chosen = nil
@@ -943,7 +1021,14 @@ local pad = {
 	crossDown = function() return cross.Down() end,
 	crossUp = function() return cross.Up() end,
 	cancelHold = cancelHold,
-	circle = function() popPlace() end,
+	circle = function()
+		local nav = ensureNav()
+		if nav and nav:Depth() > 1 then
+			popPlace()
+		elseif not WC.InCombat() and not InCombatLockdown() then
+			closePanel()
+		end
+	end,
 	square = function()
 		local g = guideTarget()
 		if g and g.fn then g.fn() end
@@ -957,7 +1042,11 @@ local pad = {
 		local out = {}
 		out[#out + 1] = cross.Prompt(P.Chosen())
 		local under = K.nav and K.nav:Under()
-		out[#out + 1] = { "PAD2", under and (under.place.title or "Panel") or "Chat" }
+		if under then
+			out[#out + 1] = { "PAD2", under.place.title or "Panel" }
+		elseif not WC.InCombat() and not InCombatLockdown() then
+			out[#out + 1] = { "PAD2", "Close" }
+		end
 		if K.built and K.built.views and #K.built.views > 1 then
 			out[#out + 1] = { "DIRPADHORIZONTAL", "View" }
 		end
@@ -970,10 +1059,6 @@ function P.IsOpen(slot)
 	return activeRecord(slot) ~= nil
 end
 
-function P.Entered()
-	return K.entered and P.IsOpen() and not WC.Mouse()
-end
-
 function P.Title(slot)
 	local rec = activeRecord(slot)
 	if not rec then return nil end
@@ -984,35 +1069,29 @@ function P.HistoryCount(slot)
 	return #(slotState(slot).history)
 end
 
-function P.Enter()
-	if not P.IsOpen() or WC.Mouse() then return end
-	K.entered = true
-	draw()
-end
-
-function P.Exit()
-	exitPanel()
-end
-
 function P.Close(slot)
 	closePanel(slot)
 end
 
+function P.CancelHold()
+	cancelHold()
+end
+
 function P.OpenHistory()
 	if not P.IsOpen() then return end
-	K.entered = not WC.Mouse()
 	openHistory()
+	if not WC.Mouse() then P.Focus() end
 end
 
 function P.Page()
-	return K.panel, pad, K.ui.head
+	return K.panel, pad
 end
 
 function P.Contains(hit)
-	local panel = K.panel
+	local root, panel = P.Frame(), K.panel
 	if not (panel and panel:IsShown()) then return false end
 	while hit and not hit:IsForbidden() do
-		if hit == panel then return true end
+		if hit == panel or hit == root then return true end
 		hit = hit:GetParent()
 	end
 	return false
@@ -1050,7 +1129,6 @@ end
 
 function P.OnConversation(slot)
 	cancelHold()
-	K.entered = false
 	K.nav = nil
 	K.chosen = nil
 	K.hovered = nil
@@ -1059,12 +1137,20 @@ function P.OnConversation(slot)
 end
 
 function P.OnTab(frame, tabId)
-	if tabId ~= 1 then
-		cancelHold()
-		K.entered = false
-	end
+	if tabId ~= 1 then cancelHold() end
 	layout(frame)
 	if tabId == 1 and P.IsOpen() then draw() end
+end
+
+function P.OnWindowShow(frame)
+	layout(frame)
+	if P.IsOpen() and (frame.currentTab or 1) == 1 then draw() end
+end
+
+function P.OnFocusChanged()
+	if K.returningFocus then return end
+	layout()
+	if P.IsOpen() then draw() end
 end
 
 function P.PlaceRoom(frame)
@@ -1121,10 +1207,7 @@ end)
 
 local mod = WC.Module("AgentPanel")
 mod:On("INPUT_MODE", function()
-	if WC.Mouse() then
-		cancelHold()
-		K.entered = false
-	end
+	if WC.Mouse() then cancelHold() end
 	layout()
 	if P.IsOpen() then draw() end
 end)
