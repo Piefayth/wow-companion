@@ -272,8 +272,10 @@ python -I tools/guard.py tools/preview.py Compendium --setup my-setup.lua --wait
   files in the game, opens the window on the tab, runs your setup, and screenshots the window. It
   crops the shot to `target/preview/<tab>-<time>.png`, then puts everything back and closes the
   window. It prints every Lua error the game recorded meanwhile. Read the shot.
-- **What is live.** The tool compares your worktree's `addon/` with the copy the game runs, so
-  start your worktree from what is installed. Every changed or new `.lua` file a .toc names runs
+- **What is live.** The install's build stamp identifies its Git commit. The tool takes files
+  changed in your worktree since its common base with that commit, including local edits and new
+  files. If the installed copy also differs from the base, the tool reports and skips that file.
+  Each eligible changed or new `.lua` file a .toc names runs
   again in the game as its addon's own code (`wow-companion dev-load <worktree>`), in load order,
   and after the shot the installed copies run again (`dev-load <worktree> --restore`). So a change
   anywhere in a file shows, as far as running the file again reaches:

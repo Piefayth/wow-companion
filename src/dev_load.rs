@@ -1,8 +1,9 @@
 //! `wow-companion dev-load <worktree> [--restore]`: a worktree's changed addon files
 //! run again in the running game, as the addons' own code, so a builder sees its work
 //! without the player's reload (tools/preview.py's way in; docs/ui-style.md, "Seeing
-//! your work"). What changed is the worktree's `addon/` (what git tracks or would)
-//! against the installed copy the game runs: what the game shows is what it loaded.
+//! your work"). Compare the worktree (including local edits) and the installed files
+//! to their common Git base, found from the install's Build.lua. Only a worktree
+//! change whose installed file still matches the base can go.
 //! `--restore` runs the installed copies of the same files, putting the code back.
 //!
 //! The files go as one `dev_load` message (src/message.rs) through the running
@@ -24,7 +25,7 @@
 //! built (docs/ui-style.md §11; Link.lua's dev_load says what running a file again
 //! reaches). A reload clears all of it.
 
-use std::{collections::HashMap, fs, io, path::Path, process::Command};
+use std::{collections::{BTreeMap, HashMap}, fs, io, path::Path, process::Command};
 
 use crate::strip::{self, Ask};
 use wow_companion_settings::Settings;
@@ -88,16 +89,22 @@ fn plan(worktree: &Path, installed: &Path, restore: bool) -> io::Result<Plan> {
     let refused = refused(worktree)?;
     let mut changed: Vec<(usize, String, String)> = Vec::new();
     let mut plan = Plan::default();
-    for path in sources(worktree)? {
+    for (path, blob) in sources(worktree, installed)? {
         let Some((addon, rest)) = path.strip_prefix("addon/").and_then(|p| p.split_once('/')) else { continue };
         let there = installed.join(addon).join(rest);
         let here = worktree.join(&path);
-        let (now, was) = (read(&here), read(&there));
+        let (now, was) = (read(&here)?, read(&there)?);
         if now == was {
             continue;
         }
         let relative = format!("{addon}/{rest}");
-        let why = if NEVER.iter().any(|fixed| relative.eq_ignore_ascii_case(fixed)) {
+        let base = blob.map(|id| git(worktree, &["cat-file", "blob", &id]).map(normalize)).transpose()?;
+        if now == base {
+            continue;
+        }
+        let why = if was != base {
+            Some("refused: both the worktree and the installed file changed since their merge base")
+        } else if NEVER.iter().any(|fixed| relative.eq_ignore_ascii_case(fixed)) {
             Some("refused: the channel and sandbox files cannot be replaced in a running session")
         } else if data_addon(addon) {
             Some("refused: a data addon's file, written by its tool: it reaches the game by an install and a reload")
@@ -180,30 +187,60 @@ fn refused(worktree: &Path) -> io::Result<HashMap<String, String>> {
         .collect())
 }
 
-/// The worktree's addon files as git sees them: tracked or not ignored (never what
-/// the companion writes into a checkout: Modules.lua, Mail.lua, Sales.lua).
-fn sources(worktree: &Path) -> io::Result<Vec<String>> {
+fn git(worktree: &Path, args: &[&str]) -> io::Result<Vec<u8>> {
     let mut command = Command::new("git");
     wow_companion_settings::platform::hide_window(&mut command);
     let out = command
         .arg("-C")
         .arg(worktree)
-        .args(["ls-files", "--cached", "--others", "--exclude-standard", "--", "addon"])
+        .args(args)
         .output()?;
     if !out.status.success() {
-        return Err(io::Error::other(format!("git ls-files in {}: {}", worktree.display(), String::from_utf8_lossy(&out.stderr).trim())));
+        return Err(io::Error::other(format!("git {} in {} failed: {}", args.join(" "), worktree.display(), String::from_utf8_lossy(&out.stderr).trim())));
     }
-    let mut paths: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().map(str::to_string).collect();
-    paths.sort();
-    paths.dedup();
+    Ok(out.stdout)
+}
+
+/// Changed addon paths mapped to their original blob, or None for an addition.
+/// The raw diff covers committed, staged, unstaged and deleted files. Untracked
+/// files follow the same ignore rules as git add.
+fn sources(worktree: &Path, installed: &Path) -> io::Result<BTreeMap<String, Option<String>>> {
+    let build = crate::install::installed_build(installed).ok_or_else(|| io::Error::other("no installed build stamp"))?;
+    let commit = build.split_once('-').filter(|(id, hash)| !id.is_empty() && hash.len() == 16
+        && id.bytes().chain(hash.bytes()).all(|c| c.is_ascii_hexdigit()))
+        .ok_or_else(|| io::Error::other(format!("installed build {build} has no Git commit")))?.0;
+    let base = git(worktree, &["merge-base", "--all", "HEAD", commit])?;
+    let base = std::str::from_utf8(&base).map_err(io::Error::other)?.trim();
+    if base.lines().count() != 1 {
+        return Err(io::Error::other("the worktree and installed build need a single merge base"));
+    }
+    let raw = git(worktree, &["diff", "--raw", "-z", "--no-abbrev", "--no-renames", base, "--", "addon"])?;
+    let mut fields = std::str::from_utf8(&raw).map_err(io::Error::other)?.split_terminator('\0');
+    let mut paths = BTreeMap::new();
+    while let Some(header) = fields.next() {
+        let blob = header.split_whitespace().nth(2).ok_or_else(|| io::Error::other("missing git diff blob"))?;
+        let path = fields.next().ok_or_else(|| io::Error::other("missing git diff path"))?;
+        paths.insert(path.to_owned(), (!blob.bytes().all(|c| c == b'0')).then(|| blob.to_owned()));
+    }
+    let others = git(worktree, &["ls-files", "-z", "--others", "--exclude-standard", "--", "addon"])?;
+    for path in std::str::from_utf8(&others).map_err(io::Error::other)?.split_terminator('\0') {
+        paths.entry(path.to_owned()).or_insert(None);
+    }
     Ok(paths)
 }
 
 /// A file's bytes as Lua reads them (an installed copy may end its lines in CR LF).
-fn read(path: &Path) -> Option<Vec<u8>> {
-    let bytes = fs::read(path).ok()?;
+fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(normalize(bytes))),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+fn normalize(bytes: Vec<u8>) -> Vec<u8> {
     if !bytes.contains(&b'\r') {
-        return Some(bytes);
+        return bytes;
     }
     let mut out = Vec::with_capacity(bytes.len());
     for (at, &byte) in bytes.iter().enumerate() {
@@ -211,7 +248,7 @@ fn read(path: &Path) -> Option<Vec<u8>> {
             out.push(byte);
         }
     }
-    Some(out)
+    out
 }
 
 /// Every addon file a .toc names, ranked in the order the game loads it: an addon
@@ -267,6 +304,16 @@ mod tests {
         fs::write(path, text).unwrap();
     }
 
+    fn commit(tree: &Path) -> String {
+        git(tree, &["add", "-A"]).unwrap();
+        git(tree, &["-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "fixture"]).unwrap();
+        String::from_utf8(git(tree, &["rev-parse", "--short=10", "HEAD"]).unwrap()).unwrap().trim().to_owned()
+    }
+
+    fn stamp(game: &Path, id: &str) {
+        write(game, "WowCompanion_Link/Build.lua", &format!("WowCompanion_Build = \"{id}-0000000000000000\"\n"));
+    }
+
     #[test]
     fn the_command_and_help_use_the_callers_conversation() {
         let local = std::env::temp_dir().join(format!("wc-permission-{}", std::process::id()));
@@ -303,9 +350,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("wc-dev-load-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let (tree, game) = (root.join("tree"), root.join("AddOns"));
-        let git = |args: &[&str]| assert!(Command::new("git").arg("-C").arg(&tree).args(args).output().unwrap().status.success());
         fs::create_dir_all(&tree).unwrap();
-        git(&["init", "-q"]);
+        git(&tree, &["init", "-q"]).unwrap();
         // Core, and Bags after it (it names Core), each file in its .toc's order
         let core_toc = "## Title: Core\n\nStyle.lua\nPage.lua\n";
         let bags_toc = "## Title: Bags\n## Dependencies: Core\n\nCounter.lua\nNew.lua\n";
@@ -323,6 +369,7 @@ mod tests {
         }
         // the installed copy in CR LF is the same file
         write(&game, "Core/Page.lua", "P = 1\r\n");
+        stamp(&game, &commit(&tree));
         write(&tree, "addon/Core/Style.lua", "S = 2\n");
         for path in NEVER {
             let (addon, file) = path.split_once('/').unwrap();
@@ -366,12 +413,58 @@ mod tests {
     }
 
     #[test]
+    fn only_worktree_changes_whose_installed_copy_matches_the_fork_can_go() {
+        let root = std::env::temp_dir().join(format!("wc-dev-load-fork-{}", std::process::id()));
+        let (tree, game) = (root.join("tree"), root.join("AddOns"));
+        fs::create_dir_all(&tree).unwrap();
+        git(&tree, &["init", "-q"]).unwrap();
+        write(&tree, "tools/dev_load_refused.txt", "");
+        write(&tree, "addon/Core/Core.toc", "Behind.lua\nBoth.lua\nBranch.lua\nDirty.lua\nDeleted.lua\n");
+        for name in ["Behind", "Both", "Branch", "Dirty", "Deleted"] {
+            write(&tree, &format!("addon/Core/{name}.lua"), "base\n");
+            write(&game, &format!("Core/{name}.lua"), "base\r\n");
+        }
+        let fork = commit(&tree);
+        for name in ["Behind", "Both"] {
+            write(&tree, &format!("addon/Core/{name}.lua"), "installed\n");
+            write(&game, &format!("Core/{name}.lua"), "installed\n");
+        }
+        let installed = commit(&tree);
+        git(&tree, &["checkout", "-q", "-b", "preview", &fork]).unwrap();
+        write(&tree, "addon/Core/Branch.lua", "committed\n");
+        commit(&tree);
+        write(&tree, "addon/Core/Both.lua", "staged\n");
+        git(&tree, &["add", "addon/Core/Both.lua"]).unwrap();
+        write(&game, "Core/Dirty.lua", "uncommitted at install\n");
+        write(&tree, "addon/Core/Dirty.lua", "local edit\n");
+        fs::remove_file(tree.join("addon/Core/Deleted.lua")).unwrap();
+
+        assert!(plan(&tree, &game, false).is_err());
+        for id in ["nogit", "badc0ffee0"] {
+            stamp(&game, id);
+            assert!(plan(&tree, &game, false).is_err());
+        }
+        stamp(&game, &installed);
+        for restore in [false, true] {
+            let plan = plan(&tree, &game, restore).unwrap();
+            let expected = if restore { "base\n" } else { "committed\n" };
+            assert_eq!(plan.files, [("Core/Branch.lua".into(), expected.into())]);
+            assert_eq!(plan.not_sent.len(), 3);
+            for name in ["Both", "Dirty"] {
+                assert!(plan.not_sent.iter().any(|(path, why)| path == &format!("addon/Core/{name}.lua") && why.contains("merge base")));
+            }
+            assert!(plan.not_sent.iter().any(|(path, why)| path.ends_with("/Deleted.lua") && why.starts_with("removed")));
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn a_data_addons_file_is_refused_and_a_set_past_the_budget_goes_not_at_all() {
         let root = std::env::temp_dir().join(format!("wc-dev-load-data-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let (tree, game) = (root.join("tree"), root.join("AddOns"));
         fs::create_dir_all(&tree).unwrap();
-        assert!(Command::new("git").arg("-C").arg(&tree).args(["init", "-q"]).output().unwrap().status.success());
+        git(&tree, &["init", "-q"]).unwrap();
         for (path, text) in [
             ("addon/Core/Core.toc", "A.lua\nB.lua\n"),
             ("addon/Core/A.lua", "A = 1\n"),
@@ -384,6 +477,7 @@ mod tests {
             write(&game, &path["addon/".len()..], text);
             write(&tree, path, text);
         }
+        stamp(&game, &commit(&tree));
         write(&tree, "tools/dev_load_refused.txt", "# written by the check\n");
         write(&tree, "addon/Core/A.lua", "A = 2\n");
         write(&tree, "addon/WowCompanion_Walk0_1/Tiles.lua", "T = 2\n");

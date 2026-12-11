@@ -1,8 +1,8 @@
 """A builder's look at its own work in the running game, without the player's reload: the worktree's
 changed addon files run again in the game (`wow-companion dev-load`), the Companion window opened on a
 tab, a screenshot cropped to the window, then everything put back (docs/ui-style.md, "Seeing your
-work"). What changed is the worktree's addon/ against the installed copy the game runs, never against a
-branch: what the game shows is what it loaded.
+work"). dev-load compares the worktree and installed files to their common Git base, using the
+install's build stamp. A file changed on both sides is refused.
 
     python -I tools/guard.py tools/preview.py <tab> [--setup FILE.lua] [--wait S] [--out PNG] [--name WHO]
 
