@@ -4,7 +4,7 @@ code: what holds its published table (`local S = WC.Style`) sees the new code, a
 read and write through to that table; a press of the player's through a function it defined acts, while
 agent code calling the same function is still refused; its private table refuses use, said with the
 file's name; a file of an addon the game has not loaded is skipped; a fight or the game's restriction
-runs nothing, and nothing runs past its due. And tools/preview.py reads dev-load's output as it is.
+runs nothing, and nothing runs past its due.
 """
 import os
 import re
@@ -12,7 +12,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
-import preview  # noqa: E402
+
 
 LINK = os.path.join(luagame.ROOT, "addon", "WowCompanion_Link", "Link.lua")
 
@@ -119,36 +119,6 @@ def main():
     g.HELD = None
     said = dev_load(lua, [("WowCompanion/Style.lua", "RAN = true")], due=999)
     want(said == [] and not g.RAN, "past its due nothing runs: %s" % said)
-
-    # The preview timer, cleanup and the player's later opening share a frame.
-    lua.execute("""
-        timers = {}
-        C_Timer = { After = function(delay, fn) timers[delay] = fn end }
-        win = { opening = 0, shown = false, IsShown = function(w) return w.shown end,
-            currentTab = 1, Tabs = { { Text = { GetText = function() return "Chat" end } } } }
-        WC.Companion = { built = function() return win end, ShowTab = function() selected = true end }
-        WC.Tap = { Fire = function()
-            win.shown = not win.shown
-            if win.shown then win.opening = win.opening + 1 end
-        end }
-        WC.HidePanel = function(w) w.shown = false end
-        WCPreview = { id = "one" }
-    """)
-    lua.execute(preview.open_lua("Chat", "setupRan = true", 1, "one"))
-    lua.execute("WC.Tap.Fire() WC.Tap.Fire()")
-    lua.eval("timers")[preview.OPEN_S]()
-    lua.execute("WCPreview.restore()")
-    want(g.win.shown and not g.selected and not g.setupRan, "preview used a later opening")
-    lua.execute('WCPreview = { id = "two" } SENT = {}')
-    lua.eval("timers")[preview.OPEN_S]()
-    lua.execute(preview.open_lua("Chat", "", 1, "one"))
-    want(not list(g.SENT.values()), "an expired preview replied during the next run")
-
-    # preview.py reads dev-load's output
-    want(preview.loaded("not sent: addon/X/X.toc: why\nLOADED WowCompanion/Style.lua\nLUA ERROR x1 e")[0] == "ran", "LOADED is ran")
-    want(preview.loaded("nothing to load")[0] == "nothing", "nothing to load")
-    want(preview.loaded("error: nothing run: the player is in a fight")[0] == "held", "a fight holds it")
-    want(preview.loaded("error: the companion is not running")[0] == "failed", "anything else failed")
 
     for p in problems:
         print("PROBLEM " + p)

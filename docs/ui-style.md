@@ -265,18 +265,34 @@ outside the repository (they show the player's characters), in `S:\wc-worktrees\
 ```
 python -I tools/guard.py tools/preview.py Counter
 python -I tools/guard.py tools/preview.py Compendium --setup my-setup.lua --wait 3
+python -I tools/guard.py tools/preview.py Chat --out held.png --hold round-12.release
 ```
 
 - **What it does.** It takes the game's lock, so one builder drives the game at a time. It refuses
   in a fight, with the window open, or at the house, the mailbox or a vendor. It runs your changed
   files in the game, opens the window on the tab, runs your setup, and screenshots the window. It
-  crops the shot to `target/preview/<tab>-<time>.png`, then puts everything back and closes the
-  window. It prints every Lua error the game recorded meanwhile. Read the shot.
-- **What is live.** The tool compares your worktree's `addon/` with the copy the game runs, so
-  start your worktree from what is installed. Every changed or new `.lua` file a .toc names runs
-  again in the game as its addon's own code (`wow-companion dev-load <worktree>`), in load order,
-  and after the shot the installed copies run again (`dev-load <worktree> --restore`). So a change
-  anywhere in a file shows, as far as running the file again reaches:
+  crops the shot to `target/preview/<tab>-<time>.png`, then closes its window and reports the
+  restore result. With `--hold`, it prints the screenshot path and keeps the tab open until you create
+  the named release file. Choose a fresh path for each run. `--wait` controls settling before the
+  shot. A second preview reports the holder, PID and start time. Read the shot.
+- **What is live.** The install's build stamp identifies its Git commit. The tool takes files
+  changed in your worktree since its common base with that commit, including local edits.
+  A preview requires the game to have loaded that install and every edit to have a restorable
+  installed copy. It reports conflicts and unsupported files before opening the page.
+  Each changed Lua file travels with its installed copy and runs as its addon's own code in load
+  order. After release the game undoes the setup, closes the opening the tool owns and runs the
+  installed copies. It does the same when the holder stops renewing its 120-second lease.
+  Combat or a game restriction defers cleanup until it clears. The holder waits for the result.
+  The game records widget parents before loading the first edit. Before replaying the installed
+  files it parks new attachments to the Companion window under a hidden frame, including regions
+  created by a later draw. Showing one through an old Lua reference still leaves it invisible.
+  A page can keep a retired widget in a private cache and expect to reuse it. In that case the
+  tool can confirm parking alone. It reports **RESTORE UNVERIFIED** for new attachments to the
+  shared window and requires a fresh UI before another preview. A failed cleanup reports
+  **RELOAD REQUIRED**. Both results survive lease expiry. Use the player's normal reload when
+  ready. Changes to the public frame tree outside the window have ambiguous ownership while the
+  player is playing. New outside widgets stay in place and are reported separately.
+  Running a changed file again reaches the following parts of the UI.
   - a table the file publishes (`WC.Style`) stays the one every file holds, with the new fields
     and functions in it, so Style parts and values show wherever they are drawn next;
   - a tab's file run again builds its page anew (`WC.Companion.AddTab` with a name it has: the same
@@ -289,8 +305,9 @@ python -I tools/guard.py tools/preview.py Compendium --setup my-setup.lua --wait
     registry, a frame listening for events, a hook, state a load event or another file filled) is
     kept, in its published table or `WC.Kept(name)` (Engine.lua's header says how; `WC.KeptHook`
     for a hook), never made anew. Write new files so. `python -I tools/guard.py tools/load_all.py --again` runs
-    every file of ours a second time off the game and fails on one that leaves the session otherwise
-    than it was (its listeners, hooks, the window and what each tab draws, the registries); it
+    this checkout's files a second time off the game, after loading our enabled on-demand addons.
+    It checks the listeners, hooks, tabs and registries, and reports the path of any published
+    data a rerun loses. It
     writes `tools/dev_load_refused.txt`, which dev-load refuses (`not sent: refused`), each with
     why: a file found broken so, one that uses its addon's private table (the Simple Controller
     suite's), one marked `-- dev-load: never (why)` (the channel's Link.lua, Strip.lua and
@@ -298,12 +315,20 @@ python -I tools/guard.py tools/preview.py Compendium --setup my-setup.lua --wait
     whole run. `--again <Addon/File.lua>` checks one file.
 - **What is not live.** dev-load lists it as `not sent`: a .toc, an .xml, art, a file of a new
   addon folder, a file no .toc names, a removed file, a file the list above refuses, a data addon's
-  file (the walking maps, Items, the Compendium's claims), and a set past 2 MB (all of it: an
-  install behind the worktree). Those need an install and the player's reload (a new folder, a
+  file (the walking maps, Items, the Compendium's claims), and a set past 2 MB (both versions
+  count for a preview). A new file has no installed version to restore. Those changes need an install and the player's reload (a new folder, a
   restart).
+- **Screenshots from the same opening.** A Python wrapper can call
+  `preview.main(argv, after_shot=observe)`. The tool saves the first crop and then calls
+  `observe(rect, out, ask)`. Use `ask(lua, seconds)` for page observations and
+  `preview.shot(rect, path)` for subsequent crops. Each ask receives the current preview as
+  `P` and checks its owner. For an observation longer than the standard lease, the game
+  allows the declared ask duration plus 30 seconds for the next renewal.
 - **Building for preview.** Write a new part or panel as a function of a parent frame. Your setup
   then draws it into `P.Root()`, a frame of the preview's own over the window, using the live
-  Style parts. The setup can also walk a page with the page's own pad functions (`P.page.pad.move`,
+  Style parts. Anonymous children of this overlay retire together on release. Register undo
+  actions for shared Lua bindings, timers and changes to existing widgets. A permanent hook
+  with no undo needs a reload. The setup can also walk a page with the page's own pad functions (`P.page.pad.move`,
   `.cross`) and register what puts it back (`P.Undo(fn)`). It never sends input to the game.
 
 ## 12. What newcomers got wrong (the agent-panel trials, 2026-12-09)

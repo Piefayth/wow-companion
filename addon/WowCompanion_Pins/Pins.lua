@@ -121,19 +121,20 @@ do
 		end
 		hideFrom(shown + 1)
 	end
-	-- drawn twenty times a second while there are pins, not at all while there are none (the ticker kept: run again,
-	-- the last run's stopped and this one's started)
+	function K.draw()
+		local ok, err = pcall(draw)
+		WCPins.lastError = not ok and tostring(err) or nil
+		WCPins.drawn = ok
+	end
+	-- Keep one ticker for as long as there are pins. Each tick uses the current painter.
 	local function follow()
-		if K.ticker then K.ticker:Cancel() K.ticker = nil end
 		local pins = WowCompanionPinsDB.pins
-		if not (pins and #pins > 0) then hideFrom(1) return end
-		if not makeLayer() then return end
-		K.ticker = C_Timer.NewTicker(0.05, function()
-			local ok, err = pcall(draw)
-			-- kept, not printed: twenty a second would bury the window
-			WCPins.lastError = not ok and tostring(err) or nil
-			WCPins.drawn = ok
-		end)
+		if not (pins and #pins > 0) then
+			if K.ticker then K.ticker:Cancel() K.ticker = nil end
+			hideFrom(1)
+		elseif not K.ticker and makeLayer() then
+			K.ticker = C_Timer.NewTicker(0.05, function() K.draw() end)
+		end
 	end
 	function WCPins.Set(list)
 		WowCompanionPinsDB.pins = list or {}

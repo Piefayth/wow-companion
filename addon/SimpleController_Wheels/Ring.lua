@@ -34,6 +34,7 @@
 --   SimpleControllerRing.Direction(i, four)  slot i's segment: dx, dy, angle
 
 local _, SW = ...
+local glyph, say = SW.Glyph, SW.Say
 local Ring = {}
 SimpleControllerRing = Ring
 Ring.PAGE = 8
@@ -297,7 +298,7 @@ end
 -- Read at each opening: the glyphs follow the controller in use.
 local function promptText(defs)
 	local parts = {}
-	for i, def in ipairs(defs) do parts[i] = SW.Glyph(def[1]) .. " " .. def[2] end
+	for i, def in ipairs(defs) do parts[i] = glyph(def[1]) .. " " .. def[2] end
 	return table.concat(parts, "     ")
 end
 
@@ -426,7 +427,7 @@ function R:Pages(page, pages)
 	self.pageText:SetShown(pages > 1)
 	self.paged = pages > 1
 	self:Under()
-	self.pageText:SetText(("%s  Page %d of %d  %s"):format(SW.Glyph("PADLSHOULDER"), page, pages, SW.Glyph("PADRSHOULDER")))
+	self.pageText:SetText(("%s  Page %d of %d  %s"):format(glyph("PADLSHOULDER"), page, pages, glyph("PADRSHOULDER")))
 end
 
 function R:Icons()
@@ -456,7 +457,7 @@ function R:Cooldowns()
 			local ok, err = pcall(Apply, slot, entry)
 			if not ok and not Ring.cooldownRefused then
 				Ring.cooldownRefused = tostring(err)
-				SW.Say("Wheel: the game kept a cooldown from the wheel (" .. Ring.cooldownRefused .. ")")
+				say("Wheel: the game kept a cooldown from the wheel (" .. Ring.cooldownRefused .. ")")
 			end
 		end
 	end
@@ -496,7 +497,7 @@ function R:States()
 			if not ok then
 				if not Ring.stateRefused then
 					Ring.stateRefused = tostring(far)
-					SW.Say("Wheel: the game kept a button's state from the wheel (" .. Ring.stateRefused .. ")")
+					say("Wheel: the game kept a button's state from the wheel (" .. Ring.stateRefused .. ")")
 				end
 				slot.icon:SetVertexColor(1, 1, 1)
 			elseif far then slot.icon:SetVertexColor(0.64, 0.15, 0.15)

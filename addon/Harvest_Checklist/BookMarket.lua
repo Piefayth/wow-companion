@@ -361,4 +361,4 @@ function MK.arrived(id)
 	end
 end
 
-if bs.profileMarket then bs.profileMarket() end
+MK.work, MK.list = WC.Perf.Wrap("Compendium market read", MK.work), WC.Perf.Wrap("Compendium market list", MK.list)

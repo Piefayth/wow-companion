@@ -11,7 +11,7 @@
 -- The data is one long string (Data.lua), a line an item, "\n<id>\t<name>\t<quality>\t<level>", sorted
 -- by id: a string constant loads in a few ms where 25,000 table assignments took 36 to 50, and an item
 -- is found by halving the string's bytes, no index built.
-WowCompanionItems = { data = "" }
+WowCompanionItems = WowCompanionItems or { data = "" }
 
 local find, sub, floor = string.find, string.sub, math.floor
 
