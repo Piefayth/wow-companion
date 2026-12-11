@@ -896,11 +896,26 @@ function M.thingFactRows(it, placed)
 		if it.pending then
 			away = "…"
 		else
-			local k, near = B.Place(it.placed, px, py)
-			if k == "roams" and near then
-				away, awaySub = yards(near), "Roams"
+			local k, near, far = B.Place(it.placed, px, py)
+			if k == "spot" then
+				away = near and yards(near) or "Known"
+			elseif k == "roams" then
+				if near then away, awaySub = yards(near), "Roams" else away = "Roams" end
+			elseif k == "area" then
+				if near then
+					local n, f = math.floor(near + 0.5), far and math.floor(far + 0.5) or nil
+					if n == 0 then
+						away = yards(0)
+						awaySub = (f and f > 0) and ("within " .. yards(f)) or nil
+					else
+						away = yards(n)
+						awaySub = (f and f > n) and ("to " .. yards(f)) or nil
+					end
+				else
+					away = "In zone"
+				end
 			else
-				away = whereWords(it.placed, px, py) or "…"
+				away = "Unknown"
 			end
 		end
 	end
@@ -983,7 +998,7 @@ function M.thingFactRows(it, placed)
 			end
 		end
 		if e.kills > 0 and not killedShown then add("Killed", S.Count(e.kills), "detail") end
-		if reaction and not hostileUtility then add("", reaction, "detail") end
+		if reaction and not hostileUtility then add("Reaction", reaction, "detail") end
 	else
 		local openedShown = false
 		if away then
@@ -1020,7 +1035,6 @@ function M.thingFactRows(it, placed)
 			add("Heat", "no looks", "detail")
 		end
 	end
-	if #rows > 0 then rows.heading = "Summary" end
 	return rows
 end
 

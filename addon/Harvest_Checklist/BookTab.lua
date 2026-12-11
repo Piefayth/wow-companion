@@ -532,20 +532,21 @@ local function previewContents()
 		UI.chart:Show()
 		local summaryW = math.max(1, UI.preview:GetWidth() - 2 * MAP_INSET)
 		if not fullChart and UI.mapMax then
-			local chartRoom = UI.preview:GetHeight() - MAP_INSET - WELL_PAD - UI.summary():Measure(rows, summaryW)
+			local chartRoom = UI.preview:GetHeight() - MAP_INSET - WELL_PAD - UI.summary():Measure(rows, summaryW) - MAP_INSET
 			for i = 1, math.min(#UI.facts, #lines) do
 				local face = lines[i]:find("^|cffffd100") and "row" or "caption"
 				chartRoom = chartRoom - UI.measureText(face, lines[i], math.max(1, UI.preview:GetWidth() - WELL_PAD)) - S.CLEAR
 			end
-			local chartMin = math.min(UI.mapMax, math.max(1, math.floor(UI.preview:GetHeight() / 2)))
-			UI.chart:SetHeight(math.min(UI.mapMax, math.max(chartMin, chartRoom)))
+			local chartCeil = math.max(UI.mapMax, chartRoom)
+			local chartMin = math.min(chartCeil, math.max(1, math.floor(UI.preview:GetHeight() / 2)))
+			UI.chart:SetHeight(math.min(chartCeil, math.max(chartMin, chartRoom)))
 		end
 		local span = UI.CHART_RANGES[fullChart and (top.range or 3) or 3]
 		UI.chart:Inspect(WC.Mouse() and UI.readTip or nil)
 		UI.chart:Plot(f and f.reads or {}, nil, cursor, span[1], nil, UI.chartShown == top.place.id)
 		UI.chartShown = top.place.id
 		local startY = -(MAP_INSET + UI.chart:GetHeight() + WELL_PAD + (fullChart and WC.Mouse() and 32 or 0))
-		local maxH = math.max(0, UI.preview:GetHeight() + startY - S.CLEAR)
+		local maxH = math.max(0, UI.preview:GetHeight() + startY - MAP_INSET)
 		local y = UI.summary():Set(rows, MAP_INSET, startY, summaryW, maxH) - S.CLEAR
 		for i = 1, 8 do
 			local fs = UI.facts[i]
@@ -613,24 +614,26 @@ local function previewContents()
 	else
 		lines = factLines(it or (pageThing and { e = pageThing, map = sub and sub.map, placed = sub and sub.placed }) or nil, sub.placed)
 	end
-	-- Frame the map once, inside the space left by the actual caption lines or summary,
-	-- up to the map art's natural 3:2 proportion (UI.mapMax) and never below half the preview.
+	-- Frame the map once, inside the space left by the actual caption lines or summary:
+	-- whole-zone views stay at their natural 3:2 proportion (UI.mapMax), while framed previews
+	-- grow cleanly into reclaimed room above the summary (E.maxHeight) without clipping or letterboxing.
 	local summaryW = math.max(1, UI.preview:GetWidth() - 2 * MAP_INSET)
 	local room = UI.preview:GetHeight() - MAP_INSET - WELL_PAD
 	if thingRows and #thingRows > 0 then
-		room = room - UI.summary():Measure(thingRows, summaryW)
+		room = room - UI.summary():Measure(thingRows, summaryW) - MAP_INSET
 	else
 		for i = 1, math.min(#UI.facts, #lines) do
 			local face = lines[i]:find("^|cffffd100") and "row" or "caption"
 			room = room - UI.measureText(face, lines[i], math.max(1, UI.preview:GetWidth() - WELL_PAD)) - S.CLEAR
 		end
 		if zoneRows and #zoneRows > 0 then
-			room = room - 14 - UI.summary():Measure(zoneRows, summaryW)
+			room = room - 14 - UI.summary():Measure(zoneRows, summaryW) - MAP_INSET
 		end
 	end
 	if UI.mapMax then
-		local mapMin = math.min(UI.mapMax, math.max(1, math.floor(UI.preview:GetHeight() / 2)))
-		UI.mini:SetHeight(math.min(UI.mapMax, math.max(mapMin, room)))
+		local mapCeil = E.maxHeight and E.maxHeight(sub, UI.mini:GetWidth(), room) or UI.mapMax
+		local mapMin = math.min(mapCeil, math.max(1, math.floor(UI.preview:GetHeight() / 2)))
+		UI.mini:SetHeight(math.min(mapCeil, math.max(mapMin, room)))
 	end
 	if top.place.kind == "home" and not UI.homeRoom then bs.noMap() else bs.drawMap(sub) end
 	local y = -(UI.mini:IsShown() and (MAP_INSET + UI.mini:GetHeight() + WELL_PAD) or S.CLEAR)
@@ -663,11 +666,11 @@ local function previewContents()
 	UI.previewRule:SetPoint("TOPRIGHT", UI.preview, "TOPRIGHT", -S.CLEAR, y - 3)
 	UI.previewRule:SetShown(top.place.kind == "home")
 	if thingRows then
-		local maxH = math.max(0, UI.preview:GetHeight() + y - S.CLEAR)
+		local maxH = math.max(0, UI.preview:GetHeight() + y - MAP_INSET)
 		UI.summary():Set(thingRows, MAP_INSET, y, summaryW, maxH)
 	elseif zoneRows then
 		local zy = y - 14
-		local maxH = math.max(0, UI.preview:GetHeight() + zy - S.CLEAR)
+		local maxH = math.max(0, UI.preview:GetHeight() + zy - MAP_INSET)
 		UI.summary():Set(zoneRows, MAP_INSET, zy, summaryW, maxH)
 	else
 		UI.summary():Hide()

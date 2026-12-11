@@ -122,6 +122,10 @@ C.BookEase = { frame = E.frame, framing = function() return E.cur, E.target end,
 function E.fit(m, layer, w, h)
 	return math.min(w / m.w, h / (m.w * layer.layerHeight / layer.layerWidth))
 end
+-- Scale that covers the viewport completely (no bare-stone letterboxing and no distortion)
+function E.cover(m, layer, w, h)
+	return math.max(w / m.w, h / (m.w * layer.layerHeight / layer.layerWidth))
+end
 function E.bound(cx, cy, px, m, layer, w, h)
 	local function keep(c, span, extent)
 		local half = span / 2
@@ -150,8 +154,10 @@ local function frame(map, box)
 	else
 		cx, cy, span = m.w / 2, m.h / 2, m.w
 	end
-	local px = math.max(whole, VW / span)
 	local ent = nav:Top()
+	local taller = VH > VW * layer.layerHeight / layer.layerWidth
+	local floorScale = (ent.place.kind ~= "map" and box ~= nil and taller) and E.cover(m, layer, VW, VH) or whole
+	local px = math.max(floorScale, VW / span)
 	local camera = ent.place.kind == "map" and ent.camera
 	if camera then cx, cy, px = camera.x, camera.y, math.max(whole, camera.px) end
 	cx, cy = E.bound(cx, cy, px, m, layer, VW, VH)
@@ -890,6 +896,29 @@ local function boxOf(map, placed)
 	end
 	if not x0 then return nil end
 	return { x0, y0, x1, y1 }
+end
+-- Preview map height ceiling: whole-zone/overview views keep the art's natural ratio so the whole
+-- zone fits without cropping or bare-stone letterboxing; a framed subject (creature, object, pin)
+-- grows into room above the summary as far as its framed width fits without clipping or letterboxing.
+function E.maxHeight(sub, w, room)
+	local ratio = 2 / 3
+	if sub and sub.map then
+		local layers = R.ArtLayers(sub.map)
+		local layer = layers and layers[1]
+		if layer and layer.layerWidth and layer.layerHeight and layer.layerWidth > 0 then
+			ratio = layer.layerHeight / layer.layerWidth
+		end
+	end
+	local natural = math.max(1, math.floor(w * ratio))
+	if not (sub and sub.map and not sub.whole and not sub.overview) or room <= natural then
+		return natural
+	end
+	local m = C.Map(sub.map)
+	local box = m and boxOf(sub.map, sub.placed)
+	if not box then return natural end
+	local needW = (box[3] - box[1]) * (1 + 2 * MARGIN)
+	if needW <= 0 then return room end
+	return math.max(natural, math.min(room, math.floor(natural * m.w / needW)))
 end
 
 -- each frame while a framing holds the player: the camera's target follows the player's place as

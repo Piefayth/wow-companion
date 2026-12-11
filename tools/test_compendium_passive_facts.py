@@ -50,9 +50,8 @@ assert(u.factBlock == nil and u.factsBlock == nil and u.factGrid == nil and u.fa
     "old fact renderers and obsolete FACTS_ROOM must be removed from BookTab/BookFind")
 assert(u.factSummary and u.factSummary.box and u.factBox == nil and u.factRows == nil,
     "under-map must render via composed Style.Summary with its quiet Style.Container")
-assert(u.factSummary.layout and u.factSummary.layout.hasHeading and u.factSummary.head and u.factSummary.head:IsShown(),
-    "creature under-map summary must render its headed section (SUMMARY + thin vine)")
-assert(u.factSummary.head.text:GetText() == "SUMMARY", "creature summary heading must be SUMMARY")
+assert(u.factSummary.layout and not u.factSummary.layout.hasHeading and (not u.factSummary.head or not u.factSummary.head:IsShown()),
+    "creature under-map summary must not render an empty SUMMARY meta-heading")
 local shownLabels = {}
 for _, f in ipairs(u.factSummary.items) do
     if f.label:IsShown() then shownLabels[f.label:GetText()] = f.value:IsShown() and f.value:GetText() or true end
@@ -72,30 +71,41 @@ local function byLabel(rows)
 end
 local pmap, px, py = c.BookState.player()
 local roamPlaced = { placeAt = { x = px, y = py, kind = "roams", near = 12 } }
+local areaPlaced = { placeAt = { x = px, y = py, kind = "area", near = 13, far = 109 } }
+local insidePlaced = { placeAt = { x = px, y = py, kind = "area", near = 0, far = 109 } }
 local spotPlaced = { spots = { { x = px or 100, y = py or 100, r = 0 } } }
 local oldKillWorth = M.killWorth
 M.killWorth = function(npc)
     if npc == 50001 or npc == 50003 then return 4391, 1895, 215, 474 end
     return oldKillWorth(npc)
 end
--- 1. Farmed hostile: Kill worth leads (20 pt) with Skinning/Coin sub, Away is secondary (16 pt) with Roams sub, Killed & Hostile are detail (13 pt), Others omitted
+-- 1. Farmed hostile: Kill worth leads (20 pt) with Skinning/Coin sub, Away is secondary (16 pt) with crisp distance + sub, Killed & Reaction are detail (13 pt), Others omitted, no SUMMARY heading
 local farmed = { npc = 50001, reaction = 2, kills = 721, maps = { [pmap] = 1 }, windows = {}, offers = {}, handins = {},
     claims = { windows = {}, offers = {}, takes = {}, points = { [pmap] = { { x = 100, y = 100 }, { x = 200, y = 200 } } } } }
-local fRows = byLabel(M.thingFactRows({ e = farmed, map = pmap, placed = roamPlaced }, roamPlaced))
+local fList = M.thingFactRows({ e = farmed, map = pmap, placed = roamPlaced }, roamPlaced)
+assert(fList.heading == nil, "creature M.thingFactRows must not set an empty SUMMARY heading")
+local fRows = byLabel(fList)
 assert(fRows["Kill worth"] and fRows["Kill worth"].role == "lead", "farmed hostile must lead with Kill worth")
 assert(fRows["Kill worth"].sub and fRows["Kill worth"].sub:find("Skinning", 1, true) and fRows["Kill worth"].sub:find("Coin", 1, true),
     "farmed hostile Kill worth must carry Skinning/Coin as subordinate sub")
-assert(fRows["Away"] and fRows["Away"].role == "secondary" and fRows["Away"].sub == "Roams",
+assert(fRows["Away"] and fRows["Away"].role == "secondary" and fRows["Away"][2] == "12 yd" and fRows["Away"].sub == "Roams",
     "farmed hostile Away must be secondary with Roams sub")
-assert(fRows["Killed"] and fRows["Killed"].role == "detail" and fRows["Hostile"] and fRows["Hostile"].role == "detail",
-    "farmed hostile Killed and Hostile must be quiet details")
+assert(fRows["Killed"] and fRows["Killed"].role == "detail" and fRows["Reaction"] and fRows["Reaction"][2] == "Hostile" and fRows["Reaction"].role == "detail",
+    "farmed hostile Killed and Reaction must be quiet details")
 assert(not fRows["Others"] and not fRows["Skinning"], "Others must be omitted and Skinning must not be a peer tile")
+-- Area distance formats crisply as nearest value with range as quiet sub (never "13-109 yd")
+local aRows = byLabel(M.thingFactRows({ e = farmed, map = pmap, placed = areaPlaced }, areaPlaced))
+assert(aRows["Away"] and aRows["Away"][2] == "13 yd" and aRows["Away"].sub == "to 109 yd",
+    "area Away must lead with crisp nearest distance '13 yd' and quiet sub 'to 109 yd'")
+local inRows = byLabel(M.thingFactRows({ e = farmed, map = pmap, placed = insidePlaced }, insidePlaced))
+assert(inRows["Away"] and inRows["Away"][2] == "0 yd" and inRows["Away"].sub == "within 109 yd",
+    "inside-area Away must show '0 yd' with quiet sub 'within 109 yd'")
 
--- 2. Vendor / trainer: Away leads, Friendly is quiet detail; hostile vendor elevates Reaction to secondary bad tone
+-- 2. Vendor / trainer: Away leads, Reaction Friendly is quiet detail; hostile vendor elevates Reaction to secondary bad tone
 local friendlyVendor = { npc = 50002, reaction = 5, kills = 0, maps = { [pmap] = 1 }, windows = { merchant = 1 }, offers = {}, handins = {} }
 local vRows = byLabel(M.thingFactRows({ e = friendlyVendor, map = pmap, placed = spotPlaced }, spotPlaced))
 assert(vRows["Away"] and vRows["Away"].role == "lead", "vendor must lead with Away")
-assert(vRows["Friendly"] and vRows["Friendly"].role == "detail", "friendly vendor reaction must be quiet detail")
+assert(vRows["Reaction"] and vRows["Reaction"][2] == "Friendly" and vRows["Reaction"].role == "detail", "friendly vendor reaction must be quiet detail")
 local hostileVendor = { npc = 50004, reaction = 2, kills = 0, maps = { [pmap] = 1 }, windows = { merchant = 1 }, offers = {}, handins = {} }
 local hvRows = byLabel(M.thingFactRows({ e = hostileVendor, map = pmap, placed = spotPlaced }, spotPlaced))
 assert(hvRows["Away"] and hvRows["Away"].role == "lead", "hostile vendor must lead with Away")
@@ -108,8 +118,8 @@ local rRows = byLabel(M.thingFactRows({ e = rareSeen, map = pmap, placed = roamP
 assert(rRows["Away"] and rRows["Away"].role == "lead", "rare must lead with Away even when Kill worth is known")
 assert(rRows["Kill worth"] and rRows["Kill worth"].role == "secondary" and rRows["Kill worth"].sub:find("Skinning", 1, true),
     "rare Kill worth must be secondary with subordinate Skinning")
-assert(rRows["Killed"] and rRows["Killed"].role == "detail" and rRows["Hostile"] and rRows["Hostile"].role == "detail",
-    "rare Killed and Hostile must be details")
+assert(rRows["Killed"] and rRows["Killed"].role == "detail" and rRows["Reaction"] and rRows["Reaction"][2] == "Hostile" and rRows["Reaction"].role == "detail",
+    "rare Killed and Reaction must be details")
 local rareUnseen = { npc = 50005, class = "rareelite", unseen = true, reaction = 2, kills = 0, maps = { [pmap] = 1 }, windows = {}, offers = {}, handins = {} }
 local ruRows = byLabel(M.thingFactRows({ e = rareUnseen, map = pmap, placed = spotPlaced }, spotPlaced))
 assert(ruRows["Away"] and ruRows["Away"].role == "lead", "unseen rare must lead with Away")
@@ -122,24 +132,24 @@ assert(oRows["Away"] and oRows["Away"].role == "lead", "object must lead with Aw
 assert(oRows["Opened"] and oRows["Opened"].role == "detail", "object Opened count must be detail")
 M.killWorth = oldKillWorth
 
--- Verify composed Style.Summary: headed container, edge-to-edge rails, shared baselines across 20/16/13, responsiveness, and maxH trimming
+-- Verify composed Style.Summary: single-direction two-side split (hero left, supporting KV stack right), shared baselines, responsiveness, and maxH trimming
 local sm = S.Summary(u.preview)
 local wideCreature = {
-    heading = "Summary",
     { "Kill worth", STYLE_MONEY(4391), role = "lead", sub = "Skinning " .. STYLE_MONEY(1895) },
-    { "Away", "12 yd", role = "secondary", sub = "Roams" },
+    { "Away", "13 yd", role = "secondary", sub = "to 109 yd" },
     { "Killed", "721", role = "detail" },
-    { "", "Hostile", role = "detail" },
+    { "Reaction", "Hostile", role = "detail" },
 }
 local wideH = sm:Measure(wideCreature, 605)
 local wideEnd = sm:Set(wideCreature, 2, -100, 605)
-assert(sm.layout.beside and sm.layout.hasHeading and sm.layout.leads == 1 and sm.layout.secondary == 1 and sm.layout.details == 2,
-    "wide farmed hostile must lay headed container with lead beside secondary over detail strip")
+assert(sm.layout.beside and not sm.layout.hasHeading and sm.layout.hasVRule and sm.layout.rules == 0
+    and sm.layout.leads == 1 and sm.layout.secondary == 1 and sm.layout.details == 2,
+    "wide farmed hostile must lay two-side split inside container with inset vertical hairline and no empty heading")
 assert(wideEnd == -100 - wideH, "Measure and Set heights must match")
-assert(sm.box and sm.box.stone:IsShown() and sm.head and sm.head:IsShown() and sm.head.text:GetText() == "SUMMARY",
-    "composed Summary must show its Style.Container and SUMMARY heading")
-assert(S.SUMMARY.ruleAlpha == S.CONTAINER_LINE, "tier divider must use visible Style.CONTAINER_LINE bronze alpha")
--- Check font tiers, full-width edge alignment (left rail & right rail), and shared baselines
+assert(sm.box and sm.box.stone:IsShown() and sm.vRule and sm.vRule:IsShown() and (not sm.head or not sm.head:IsShown()),
+    "composed Summary must show Style.Container and inset vertical hairline without heading")
+assert(S.SUMMARY.ruleAlpha == S.CONTAINER_LINE, "divider must use quiet Style.CONTAINER_LINE bronze alpha")
+-- Check font tiers, two-side rail alignment (left hero column and right supporting KV stack), and shared baselines
 local leadItem, secItem, detailItems = nil, nil, {}
 for _, f in ipairs(sm.items) do
     if f.label:IsShown() then
@@ -152,77 +162,95 @@ assert(leadItem and leadItem.value.font == S.FONT.title and leadItem.sub:IsShown
     "lead must render value in title font (20) and sub in caption font (13)")
 assert(secItem and secItem.value.font == S.FONT.row and secItem.sub:IsShown() and secItem.sub.font == S.FONT.caption,
     "secondary must render value in row font (16) and sub in caption font (13)")
-assert(#detailItems == 2, "detail strip must render Killed and Hostile")
+assert(#detailItems == 2 and detailItems[1].value.font == S.FONT.caption and detailItems[2].value.font == S.FONT.caption,
+    "supporting details must render as quiet 13 pt caption KV rows")
 local leftRail, rightRail = 2 + S.SUMMARY.padX, 2 + 605 - S.SUMMARY.padX
+local rightColX = leftRail + sm.layout.leftW + S.SUMMARY.splitGap
 assert(leadItem.label.pts.TOPLEFT[1] == leftRail and leadItem.value.pts.TOPLEFT[1] == leftRail,
     "lead must align flush to the container left rail")
-assert(secItem.label.pts.TOPRIGHT and secItem.label.pts.TOPRIGHT[1] == rightRail
+assert(secItem.label.pts.TOPLEFT and secItem.label.pts.TOPLEFT[1] == rightColX
     and secItem.value.pts.TOPRIGHT and secItem.value.pts.TOPRIGHT[1] == rightRail,
-    "secondary beside lead must anchor flush to the container right rail")
-assert(leadItem.label.pts.TOPLEFT[2] == secItem.label.pts.TOPRIGHT[2],
-    "lead and secondary labels must share the same y")
-assert(math.abs((leadItem.value.pts.TOPLEFT[2] - secItem.value.pts.TOPRIGHT[2]) - S.SUMMARY.leadDrop) < 1e-6,
-    "16 pt secondary value must sit leadDrop below 20 pt lead value so baselines align")
-assert(leadItem.sub.pts.TOPLEFT[2] == secItem.sub.pts.TOPRIGHT[2],
-    "lead and secondary subordinate lines must share the same baseline")
-assert(detailItems[1].label.pts.TOPLEFT and detailItems[1].label.pts.TOPLEFT[1] == leftRail,
-    "first detail item must anchor flush to left rail")
-assert(detailItems[2].label.pts.TOPRIGHT and detailItems[2].label.pts.TOPRIGHT[1] == rightRail,
-    "last detail item on single line must anchor flush to right rail")
--- Narrow pane where lead would exceed Style.SPLIT (55%) stacks lead above full-width key-value secondary
+    "secondary must span the right supporting column from rightColX to rightRail")
+assert(math.abs((secItem.value.pts.TOPRIGHT[2] - secItem.label.pts.TOPLEFT[2]) - S.SUMMARY.topDrop) < 1e-6,
+    "13 pt secondary label must sit topDrop below 16 pt value so baselines align")
+assert(secItem.sub.pts.TOPRIGHT and secItem.sub.pts.TOPRIGHT[1] == rightRail,
+    "secondary subordinate range must tuck right-aligned directly under its value")
+assert(detailItems[1].label.pts.TOPLEFT[1] == rightColX and detailItems[1].value.pts.TOPRIGHT[1] == rightRail
+    and detailItems[2].label.pts.TOPLEFT[1] == rightColX and detailItems[2].value.pts.TOPRIGHT[1] == rightRail,
+    "detail rows must align on the same right supporting column rails below secondary")
+assert(secItem.value.pts.TOPRIGHT[2] > detailItems[1].label.pts.TOPLEFT[2]
+    and detailItems[1].label.pts.TOPLEFT[2] > detailItems[2].label.pts.TOPLEFT[2],
+    "right supporting stack must descend strictly top-to-bottom: secondary -> details")
+-- Narrow pane stacks lead above full-width key-value secondary and detail rows
 sm:Set(wideCreature, 2, -100, 200)
-assert(not sm.layout.beside, "narrow pane must stack lead above secondary when lead exceeds Style.SPLIT")
-local narrowSec
+assert(not sm.layout.beside and not sm.layout.hasVRule, "narrow pane must stack without vertical hairline")
+local narrowSec, narrowDet
 for _, f in ipairs(sm.items) do
-    if f.label:IsShown() and f.role == "secondary" then narrowSec = f end
+    if f.label:IsShown() then
+        if f.role == "secondary" then narrowSec = f
+        elseif f.role == "detail" and not narrowDet then narrowDet = f end
+    end
 end
 assert(narrowSec and narrowSec.label.pts.TOPLEFT[1] == 2 + S.SUMMARY.padX
     and narrowSec.value.pts.TOPRIGHT and narrowSec.value.pts.TOPRIGHT[1] == 2 + 200 - S.SUMMARY.padX,
     "stacked secondary row must span left rail to right rail")
--- Tight maxH sheds details first while preserving lead (and keeps beside if lead+sec fit!)
-local tightRows = {
-    heading = "Summary",
-    { "Kill worth", STYLE_MONEY(4391), role = "lead", sub = "Skinning " .. STYLE_MONEY(1895) },
-    { "Away", "12 yd", role = "secondary", sub = "Roams" },
-    { "Killed", "721", role = "detail" },
-    { "", "Hostile", role = "detail" },
-}
-sm:Set(tightRows, 2, -100, 605, 85)
-assert(sm.layout and sm.layout.height <= 85, "Summary must obey maxH")
-local keptLead, keptDetail = false, false
-for _, f in ipairs(sm.items) do
-    if f.label:IsShown() then
-        if f.role == "lead" then keptLead = true end
-        if f.role == "detail" then keptDetail = true end
-    end
-end
-assert(keptLead and not keptDetail, "tight maxH must trim details before lead")
+assert(narrowDet and narrowDet.label.pts.TOPLEFT[1] == 2 + S.SUMMARY.padX
+    and narrowDet.value.pts.TOPRIGHT and narrowDet.value.pts.TOPRIGHT[1] == 2 + 200 - S.SUMMARY.padX,
+    "stacked detail row must span left rail to right rail")
+-- Tight maxH trims trailing details first while preserving lead and secondary
+assert(wideH > 82, "wideCreature with 2 details should exceed 82 so trimming is exercised")
+sm:Set(wideCreature, 2, -100, 605, 82)
+assert(sm.layout and sm.layout.height <= 82 and sm.layout.leads == 1 and sm.layout.secondary == 1 and sm.layout.details == 1,
+    "tight maxH on wide split must shed only the trailing detail needed to fit while keeping lead and secondary")
+-- Even tighter maxH on narrow stacked layout sheds all details before secondary/lead
+sm:Set(wideCreature, 2, -100, 200, 125)
+assert(sm.layout and sm.layout.height <= 125 and sm.layout.leads == 1 and sm.layout.details == 0,
+    "tight maxH on stacked layout must shed details before lead")
 -- Home zone facts: no duplicate heading (Silithus + previewRule sit above), quiet container, Walked bar over full-width key-value rows
 sm:Set({ { "Walked", "8%", 0.08 }, { "Things", "69", role = "secondary" }, { "Nearest", "0 yd", role = "secondary" }, { "To do", "23", role = "secondary" } }, 2, -100, 352)
-assert(sm.layout.bars == 1 and sm.layout.secondary == 3 and not sm.layout.beside and not sm.layout.hasHeading,
-    "Home zone facts must lay Walked bar over 3 stacked key-value rows inside container with no duplicate heading")
+assert(sm.layout.bars == 1 and sm.layout.secondary == 3 and not sm.layout.beside and not sm.layout.hasHeading and not sm.layout.hasVRule,
+    "Home zone facts must lay Walked bar over 3 stacked key-value rows inside container with no heading")
 assert(sm.box.stone:IsShown() and (not sm.head or not sm.head:IsShown()), "Home zone facts must show container and hide heading")
--- Market price facts: headed PRICES, Cheapest lead left beside Usual/Leaves right when wide, stacked when narrow
+-- Market price facts: headed PRICES, Cheapest lead left beside Usual/Leaves/Read stack right when wide, stacked when narrow
 local mkt = M.market.priceRows({ cheapest = 1900, up = 10, usualLo = 1985, usualHi = 5100, perDay = 4, read = time() - 2500, house = "Horde" })
 assert(mkt.heading == "Prices", "Market priceRows must declare Prices heading")
 sm:Set(mkt, 2, -100, 605)
-assert(sm.layout.leads == 1 and sm.layout.secondary == 2 and sm.layout.details == 1 and sm.layout.beside and sm.layout.hasHeading,
-    "Market price facts must place headed Cheapest lead beside Usual and Leaves on wide pane")
-local mktRead
+assert(sm.layout.leads == 1 and sm.layout.secondary == 2 and sm.layout.details == 1 and sm.layout.beside and sm.layout.hasHeading and sm.layout.hasVRule,
+    "Market price facts must place headed Cheapest lead left beside Usual/Leaves/Read right on wide pane")
+local mktRead, mktRightX = nil, leftRail + sm.layout.leftW + S.SUMMARY.splitGap
 for _, f in ipairs(sm.items) do
     if f.label:IsShown() and f.role == "detail" then mktRead = f end
 end
-assert(mktRead and mktRead.label.pts.TOPLEFT[1] == leftRail and mktRead.value.pts.TOPRIGHT and mktRead.value.pts.TOPRIGHT[1] == rightRail,
-    "single-item Market Read detail must align label left and value right across container rails")
+assert(mktRead and mktRead.label.pts.TOPLEFT[1] == mktRightX and mktRead.value.pts.TOPRIGHT and mktRead.value.pts.TOPRIGHT[1] == rightRail,
+    "Market Read detail must align label left and value right inside the right supporting column")
 sm:Set(mkt, 2, -100, 224)
 assert(not sm.layout.beside, "Market price facts must stack cleanly on narrow pane")
 sm:Hide()
-assert(not sm.box.stone:IsShown() and (not sm.head or not sm.head:IsShown()), "Summary:Hide must hide container and heading")
+assert(not sm.box.stone:IsShown() and (not sm.head or not sm.head:IsShown()) and (not sm.vRule or not sm.vRule:IsShown()),
+    "Summary:Hide must hide container, heading, and vertical hairline")
 
--- Map grows into reclaimed space within its natural 3:2 proportion (no obsolete FACTS_ROOM cap)
-u.shift:SetSize(968, 480)
+-- Map grows cleanly past 3:2 into freed vertical room on creature pages without bare-stone letterboxing or distortion,
+-- while Home / whole-zone views keep natural 3:2 proportion
+u.shift:SetSize(968, 612)
+u.preview:SetSize(609, 596)
 u.lay()
-assert(u.mapMax == math.floor(u.mini:GetWidth() * 2 / 3), "mapMax must reflect the map art's natural 3:2 ceiling")
+assert(u.mapMax == math.floor(u.mini:GetWidth() * 2 / 3), "mapMax holds the natural 3:2 baseline for whole-zone previews")
+u.push(c.BookPlaces.thing("npc:3"))
+local grownH, grownW = u.mini:GetHeight(), u.mini:GetWidth()
+assert(grownH > u.mapMax, ("framed creature map must grow past 3:2 (%d) into freed room, got %d"):format(u.mapMax, grownH))
+local shown = u.shownOn
+assert(shown and shown.CW + 0.01 >= grownW and shown.CH + 0.01 >= grownH,
+    "grown framed map canvas must cover viewport completely with zero bare-stone letterboxing")
+local layers = c.Game.ArtLayers(shown.map)
+local artRatio = layers and layers[1] and (layers[1].layerWidth / layers[1].layerHeight) or 1.5
+assert(math.abs((shown.CW / shown.CH) - artRatio) < 1e-4, "grown map canvas must preserve exact art aspect ratio (no distortion)")
+-- Whole-zone Home view keeps natural 3:2 map height (matching ui-refs/Compendium.png)
+u.pop(); u.pop()
+u.preview:SetSize(352, 596)
+u.lay()
+c.BookRedraw()
+assert(n:Top().place.kind == "home", "expected Home after popping thing pages")
+assert(u.mini:GetHeight() <= u.mapMax, "Home whole-zone overview map must stay within natural 3:2 proportion")
 
 -- Actions section holds Target and mark (in a container), separate from unboxed Creature facts (controller + mouse parity)
 MOUSE=false; u.push(c.BookPlaces.thing("npc:4")); u.layAll(); u.paint()
