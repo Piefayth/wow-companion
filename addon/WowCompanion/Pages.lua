@@ -270,6 +270,14 @@ function Pages.Resolve(addr, ctx)
 	return page
 end
 
+-- An address drawn as a row the way its own tab draws it (the provider's row(parsed, key)), nil where its
+-- domain gives none: one truth for how a thing reads wherever it is listed
+function Pages.Row(addr, key)
+	local p = Pages.Parse(addr)
+	local prov = p and K.providers[p.domain]
+	return prov and prov.row and prov.row(p, key) or nil
+end
+
 function Pages.TabOf(addr)
 	local p = Pages.Parse(addr)
 	local prov = p and K.providers[p.domain]

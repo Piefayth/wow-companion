@@ -11,14 +11,17 @@
 --       conversation.
 --     Inside panel (WC.Nav): window header band shows Style.Trail (Main > Panel > ...); Style.Lamp
 --       lights the one cursor row; Up/Down walks Style.List (or scrolls); Left/Right steps views
---       (Style.Chips) at any stack depth; Cross follows links/doors or runs local acts (protected
---       macros via WCWinCross, holds for cost=true, the Reload UI action a reload asks for);
+--       (Style.Chips) at any stack depth; Cross is the lit row's one act, and the legend names that act
+--       from the same decision (crossOf): a door goes in, a thing's or command's verb acts (macros and
+--       secure acts through WCWinCross on the up edge, holds for a cost, the Reload UI action a reload
+--       asks for), a greyed verb says why and does nothing;
 --       Circle pops one level (legend names destination, "Chat" at panel root); Square is Guide me;
 --       Triangle is More (row verbs + Open in <Tab> + Earlier panels + Close panel).
 --   Mouse:
 --     Direct clicks inside panel at any time; Chat header band keeps conversations clickable,
 --     drilled-in sub-places show Style.Trail at the top of the panel well. Doors and commands light
---     with Lamp on hover and act on one click (macro commands use clipped secure overlays); things
+--     with Lamp on hover and act on one click (a macro or secure act through a clipped secure overlay,
+--     WCPanelPress inside the player's press); things
 --     select on click, stay lit, open on double-click, and show named Style.Button verbs anchored to
 --     the panel's bottom (including Open in <Tab>, Panels, Close). Right-click opens More.
 local S = WC.Style
@@ -93,6 +96,13 @@ local function pressOf(it)
 	return it.press
 end
 
+-- a press that must run as the player's (a macro, a secure act, a hold): with the pad armed on cross's down
+-- edge and run on its up edge, with the mouse clicked through a secure surface; either way through a
+-- secure button, its terms read again as it runs
+local function guarded(press)
+	return press.macro or press.secure or press.hold
+end
+
 local function isDim(it)
 	if not it then return true end
 	return it.kind ~= "thing" and (it.dim or cantOf(it) ~= nil or (it.kind == "command" and (it.wait or not it.press))) or false
@@ -125,7 +135,7 @@ openInTab = function(addr)
 	return WC.Pages.OpenInTab(addr, from)
 end
 
--- Clipped mouse secure overlay for macro command rows and dock buttons (ToolMouse.lua pattern).
+-- Clipped mouse secure overlay for pressing command rows and dock buttons (ToolMouse.lua pattern).
 local function ensureMouseSurface(marker, viewport)
 	if InCombatLockdown() then return end
 	local surface = marker.surface
@@ -161,7 +171,7 @@ local function ensureMouseSurface(marker, viewport)
 		b:Hide()
 		marker.surface, surface = b, b
 		local function valid()
-			return marker:IsVisible() and (marker.panelMacro or marker.panelClickButton) and not InCombatLockdown() and WC.Mouse() and P.IsOpen()
+			return marker:IsVisible() and marker.panelMacro and not InCombatLockdown() and WC.Mouse() and P.IsOpen()
 		end
 		function b:Disarm() self.down, self.downButton = nil, nil end
 		b:HookScript("OnMouseDown", function(self, button)
@@ -175,9 +185,7 @@ local function ensureMouseSurface(marker, viewport)
 			local down = self.downButton == button and self.down
 			self:Disarm()
 			if InCombatLockdown() then return end
-			self:SetAttribute("type1", "macro")
 			self:SetAttribute("macrotext1", nil)
-			self:SetAttribute("clickbutton1", nil)
 			if down and self:IsVisible() and valid() and marker.panelToken == down then
 				if button == "RightButton" and marker.entry then
 					local menu = P.RowMenu(marker.entry)
@@ -185,22 +193,16 @@ local function ensureMouseSurface(marker, viewport)
 					return
 				end
 				if button == "LeftButton" then
-					if marker.panelClickButton and _G[marker.panelClickButton] then
-						self:SetAttribute("type1", "click")
-						self:SetAttribute("clickbutton1", _G[marker.panelClickButton])
-					elseif marker.panelMacro then
-						self:SetAttribute("type1", "macro")
-						self:SetAttribute("macrotext1", marker.panelMacro)
-					end
+					if marker.panelBefore then marker.panelBefore() end
+					K.panelPress = marker.panelPress
+					self:SetAttribute("macrotext1", marker.panelMacro)
 				end
 			end
 		end)
 		b:SetScript("PostClick", function(self)
 			self.down = nil
-			if not InCombatLockdown() then
-				self:SetAttribute("macrotext1", nil)
-				self:SetAttribute("clickbutton1", nil)
-			end
+			K.panelPress = nil
+			if not InCombatLockdown() then self:SetAttribute("macrotext1", nil) end
 			C_Timer.After(0.1, draw)
 		end)
 		function b:Position()
@@ -237,6 +239,32 @@ local function ensureMouseSurface(marker, viewport)
 		surface.at = nil
 	end
 	surface:Position()
+end
+
+-- A press clicked with the mouse through a marker's secure surface: its macro, or its secure act run
+-- inside the player's press (WCPanelPress, as the surface's macro); nil press: the marker presses nothing
+local PANEL_PRESS = "/run WCPanelPress()"
+function WCPanelPress()
+	local p = K.panelPress
+	K.panelPress = nil
+	if not p or InCombatLockdown() then return end
+	WC.Press(p.label, p.fn)
+end
+local function pressSurface(marker, it, press, viewport)
+	if not press then
+		marker.panelMacro, marker.panelPress, marker.panelBefore = nil, nil, nil
+		if marker.surface and not InCombatLockdown() then
+			marker.surface:Disarm()
+			marker.surface:Hide()
+		end
+		return
+	end
+	marker.panelMacro = press.macro or PANEL_PRESS
+	marker.panelPress = not press.macro and { label = press.words, fn = function() press.fn(it) end } or nil
+	marker.panelBefore = press.before and function() press.before(it) end or nil
+	marker.panelLabel = press.words
+	marker.panelToken = table.concat({ it.ident, press.words or "", press.macro or "", tostring(press.expect or "") }, "|")
+	ensureMouseSurface(marker, viewport)
 end
 
 local function cancelHold()
@@ -629,8 +657,10 @@ local function layDock(ui, innerW, built)
 		end
 		local press = pressOf(it)
 		if press and press.words then
-			verbs[#verbs + 1] = { label = press.words, macro = press.macro, run = press.fn and function() press.fn(it) end,
-				disabled = cantOf(it) }
+			verbs[#verbs + 1] = { label = press.words, press = guarded(press) and press or nil, of = it,
+				run = press.fn and function() press.fn(it) end }
+		elseif it.press and cantOf(it) then
+			verbs[#verbs + 1] = { label = it.press.words or cantOf(it), disabled = cantOf(it) }
 		end
 		if it.square then
 			verbs[#verbs + 1] = { label = it.square.words, run = it.square.fn }
@@ -662,7 +692,7 @@ local function layDock(ui, innerW, built)
 			b = S.Button(ui.dock)
 			WC.MarkIgnored(b)
 			b:SetScript("OnClick", function(self)
-				if self.action and not self.action.disabled and not self.action.macro and self.action.run then
+				if self.action and not self.action.disabled and not self.action.press and self.action.run then
 					self.action.run()
 					draw()
 				end
@@ -681,13 +711,7 @@ local function layDock(ui, innerW, built)
 		b:ClearAllPoints()
 		b:SetPoint("TOPLEFT", ui.dock, "TOPLEFT", x, -rowY)
 		b:Show()
-		if v.macro and not v.disabled then
-			b.panelMacro, b.panelLabel, b.panelToken = v.macro, v.label, v.label .. "|" .. v.macro
-			ensureMouseSurface(b, ui.dock)
-		else
-			b.panelMacro = nil
-			if b.surface and not InCombatLockdown() then b.surface:Hide() end
-		end
+		pressSurface(b, v.of, not v.disabled and v.press or nil, ui.dock)
 		x = x + bw + gap
 	end
 	for i = #verbs + 1, #ui.dockButtons do
@@ -899,17 +923,7 @@ draw = function()
 			end)
 		end
 		local press = mouse and it.kind == "command" and pressOf(it)
-		if press and press.macro then
-			row.panelMacro = press.macro
-			row.panelClickButton = nil
-			row.panelToken = it.ident .. "|" .. tostring(press.macro)
-			ensureMouseSurface(row, ui.scroll)
-		elseif row.surface and not InCombatLockdown() then
-			row.panelMacro = nil
-			row.panelClickButton = nil
-			row.surface:Disarm()
-			row.surface:Hide()
-		end
+		pressSurface(row, it, press and guarded(press) and press or nil, ui.scroll)
 	end
 
 	local chevrons = false
@@ -1075,7 +1089,7 @@ function P.OnOpen(it)
 		return
 	end
 	local press = pressOf(it)
-	if press and press.macro then return end
+	if press and guarded(press) then return end
 	if press and press.fn then
 		press.fn(it)
 		draw()
@@ -1097,9 +1111,16 @@ end
 function P.RowMenu(it)
 	local out = {}
 	if it then
+		-- the thing's own verbs first (an errand's Remove errand: the Errands tab's menu), then its page
+		-- where cross is its verb and not its way in
+		for _, m in ipairs(it.menu or {}) do out[#out + 1] = m end
+		if it.press and it.to then
+			local addr, title = it.to, it.name
+			out[#out + 1] = { "Open", function() pushAddress(addr, title) end }
+		end
 		if it.spot then
 			local spot = it.spot
-			local guide, pin = WC.Aim.Guide("Panel", spot), PB.Pin(spot, it.name)
+			local guide, pin = it.square or WC.Aim.Guide("Panel", spot), PB.Pin(spot, it.name)
 			if guide then out[#out + 1] = { guide.words, guide.fn } end
 			if pin then out[#out + 1] = { "Pin on map", pin.fn } end
 		end
@@ -1178,6 +1199,41 @@ local function guideTarget()
 	return nil
 end
 
+-- What cross does on the lit row, and the words the legend says for it: one decision, read by both, so
+-- the prompt and the act never disagree (ui-style.md section 4: a door goes in, a thing's or a command's
+-- verb acts, a verb greyed says why and does nothing). { words, press } | { words, open } |
+-- { words, cant = true } | nil (a press out: its row's glint says so)
+local function crossOf(it)
+	if not it then return nil end
+	if it.press then
+		local press = pressOf(it)
+		if press then return { words = press.words, press = press } end
+		local cant = cantOf(it)
+		return cant and { words = cant, cant = true } or nil
+	end
+	if it.to then return { words = it.name, open = function() pushAddress(it.to, it.name) end } end
+	if it.go then return { words = it.go.title or it.name, open = function() pushPlace(it.go) end } end
+	local cant = cantOf(it)
+	return cant and { words = cant, cant = true } or nil
+end
+P.CrossOf = crossOf
+
+-- the press as the up edge hands it to the window's cross button (WindowKeys.lua): its macro, or its act
+-- inside the player's press (WC.Press, WCWinPress)
+local function released(it, press)
+	if press.before then press.before(it) end
+	C_Timer.After(0.1, draw)
+	if press.macro then return { macro = press.macro } end
+	if press.secure then
+		return { label = press.words, press = function() press.fn(it) end }
+	end
+	press.fn(it)
+	return nil
+end
+local function same(a, it, press)
+	return it.ident == a.ident and press.words == a.words and press.macro == a.macro and press.expect == a.expect
+end
+
 local pad = {
 	move = function(dx, dy)
 		if dy ~= 0 then moveCursor(dy)
@@ -1187,28 +1243,33 @@ local pad = {
 		cancelHold()
 		if WC.Mouse() or not K.entered then return nil end
 		local it = P.Chosen()
-		if not it or (WC.CombatOff and WC.CombatOff(it)) then return nil end
-		local press = pressOf(it)
-		if press and press.macro then
-			if WC.InCombat() or InCombatLockdown() then return nil end
-			if press.hold then
-				K.hold = { ident = it.ident, words = press.words, macro = press.macro, at = GetTime(), need = press.hold }
-				if K.list then
-					local row = K.list:RowOf(it.ident)
-					if row then
-						row.charge = row.charge or S.Charge(row)
-						row.charge:Set(K.hold)
-						K.holdRow = row
-					end
-				end
-				WC.Send("LEGEND_HOLD", press.hold)
-			else
-				K.armed = { ident = it.ident, macro = press.macro }
-			end
-			return "armed"
+		local c = crossOf(it)
+		if not c or c.cant then return nil end
+		if c.open then
+			c.open()
+			return "plain"
 		end
-		P.OnOpen(it)
-		return "plain"
+		local press = c.press
+		if not guarded(press) then
+			press.fn(it)
+			draw()
+			return "plain"
+		end
+		if WC.InCombat() or InCombatLockdown() then return nil end
+		local armed = { ident = it.ident, words = press.words, macro = press.macro, expect = press.expect, at = GetTime(), need = press.hold }
+		if press.hold then
+			K.hold = armed
+			local row = K.list and K.list:RowOf(it.ident)
+			if row then
+				row.charge = row.charge or S.Charge(row)
+				row.charge:Set(K.hold)
+				K.holdRow = row
+			end
+			WC.Send("LEGEND_HOLD", press.hold)
+		else
+			K.armed = armed
+		end
+		return "armed"
 	end,
 	crossUp = function()
 		if WC.Mouse() or not K.entered or WC.InCombat() or InCombatLockdown() then
@@ -1216,23 +1277,14 @@ local pad = {
 			return nil
 		end
 		local it = P.Chosen()
-		local press = it and pressOf(it)
-		if K.hold then
-			local h = K.hold
-			cancelHold()
-			if press and press.macro == h.macro and it.ident == h.ident and S.Held(h, GetTime()) then
-				C_Timer.After(0.1, draw)
-				return { macro = h.macro }
-			end
-		elseif K.armed then
-			local a = K.armed
-			K.armed = nil
-			if press and press.macro == a.macro and it.ident == a.ident then
-				C_Timer.After(0.1, draw)
-				return { macro = a.macro }
-			end
-		end
-		return nil
+		local c = crossOf(it)
+		local press = c and c.press
+		local a = K.hold or K.armed
+		local held = K.hold == nil or S.Held(K.hold, GetTime())
+		cancelHold()
+		if not (a and press and same(a, it, press) and held) then return nil end
+		if press.ready and not press.ready() then return nil end
+		return released(it, press)
 	end,
 	cancelHold = cancelHold,
 	circle = function() popPlace() end,
@@ -1248,16 +1300,15 @@ local pad = {
 	prompts = function()
 		local out = {}
 		local it = P.Chosen()
-		local press = it and pressOf(it)
-		if press and press.words then
-			local full = press.hold and K.hold and K.hold.ident == it.ident and S.Held(K.hold, GetTime())
-			out[#out + 1] = { "PAD1", full and S.RELEASE or press.words, press.hold and true or nil, lit = full or nil }
-		elseif it and it.to then
-			out[#out + 1] = { "PAD1", it.name }
-		elseif it and it.go then
-			out[#out + 1] = { "PAD1", it.go.title or it.name }
-		elseif it and cantOf(it) then
-			out[#out + 1] = { "PAD1", cantOf(it), dim = true, cant = true }
+		local c = crossOf(it)
+		local press = c and c.press
+		if c and c.cant then
+			out[#out + 1] = { "PAD1", c.words, dim = true, cant = true }
+		elseif press and press.hold then
+			local full = K.hold and K.hold.ident == it.ident and S.Held(K.hold, GetTime())
+			out[#out + 1] = { "PAD1", full and S.RELEASE or c.words, true, lit = full or nil }
+		elseif c then
+			out[#out + 1] = { "PAD1", c.words }
 		end
 		local under = K.nav and K.nav:Under()
 		out[#out + 1] = { "PAD2", under and (under.place.title or "Panel") or "Chat" }

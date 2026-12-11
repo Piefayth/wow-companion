@@ -117,7 +117,7 @@ return function(t)
 		local r4, r99 = t.list:RowOf("step:4"), t.list:RowOf("step:99")
 		out.away_mail_step = ("%s|%s|%s|%s"):format(tostring(r4.dim), r4.stateWords:GetText(), tostring(t.CantOf(r4.entry)),
 			tostring(r4.entry.square and r4.entry.square.words))
-		out.away_buy_step = ("%s|%s|%s"):format(tostring(r99.dim), tostring(r99.stateWords:GetText() == "Auction house · 1 left"), tostring(t.CantOf(r99.entry)))
+		out.away_buy_step = ("%s|%s|%s"):format(tostring(r99.dim), tostring(r99.stateWords:GetText() == "Auction house"), tostring(t.CantOf(r99.entry)))
 		t.chosen = "step:99"
 		t:Draw()
 		out.away_buy_chosen = t.chosen == "step:99" and t.PressOf(t:Chosen()) == nil and prompt("PAD1")
@@ -439,10 +439,18 @@ local buy = { id = 50, text = "Buy meat", done = { bought = { item = 4000, count
 STEPS[#STEPS + 1] = buy
 out.done = say({ id = 51, text = "x", done = {}, doneAt = 1, added = 0 })
 out.wait = say({ id = 52, text = "x", done = {}, needs = { 3 }, press = { label = "Go", macro = "/run x()" }, added = 0 })
+-- an order's terms: each its own fact, never joined into the state's words
+local function facts(e)
+	local o = {}
+	for i, f in ipairs(E.State(e).facts) do o[i] = f.text .. "=" .. f.value end
+	return (table.concat(o, ","):gsub(WC.Style.Money(120):gsub("%p", "%%%0"), "CAP"))
+end
 OPEN = nil
-out.go = say(buy):gsub(WC.Style.Money(120):gsub("%p", "%%%0"), "CAP")
+out.go = say(buy)
+out.go_facts = facts(buy)
 OPEN = "Horde"
-out.unread = say(buy):gsub(WC.Style.Money(120):gsub("%p", "%%%0"), "CAP")
+out.unread = say(buy)
+out.unread_facts = facts(buy)
 E.Select(buy)
 out.read = say(buy) .. "|" .. tostring(E.State(buy).wait)
 LOOK = { id = 4000, commodity = true, rows = { { each = 100, units = 10 } } }
@@ -541,7 +549,7 @@ def main():
     want("the cursor walks every step, done ones too", o["plan_walk_all"], True)
     want("a done step: ticked, 'Done' in grey, the row live", o["done_look"], True)
     want("away from the mailbox: live, says Mailbox, its verb greyed 'Not here', Guide me", o["away_mail_step"], "false|Mailbox|Not here|Guide me")
-    want("away from the house: a buy live, its terms, its verb greyed", o["away_buy_step"], "false|true|Not here")
+    want("away from the house: a buy live, the place, its verb greyed", o["away_buy_step"], "false|true|Not here")
     want("a blocked verb: a stop, no press, the legend's cross says why", o["away_buy_chosen"], "Not here")
     stops = str(o["stops"]).split("|")
     if len(stops) != 5 or not all(x.startswith("big:") for x in stops) or not stops[2].startswith("big:Mailbox"):
@@ -608,8 +616,10 @@ def main():
     want("selected anew after no answer: asked again", r["asked_again"], 3)
     want("Done", r["done"], "Done|Done|grey|nil|nil")
     want("Wait", r["wait"], "Wait|After: Step 3 at Mailbox|grey|nil|nil")
-    want("Go", r["go"], "Go|Auction house · 3 left · cap CAP|normal|Buy|Not here")
-    want("Unread", r["unread"], "Unread|3 left · cap CAP|normal|Buy|Not read")
+    want("Go", r["go"], "Go|Auction house|normal|Buy|Not here")
+    want("Go: the order's terms its own facts", r["go_facts"], "Cap=CAP")
+    want("Unread", r["unread"], "Unread|Not read|normal|Buy|Not read")
+    want("Unread: the order's terms its own facts", r["unread_facts"], "Cap=CAP")
     want("Read", r["read"], "Read|Reading listings|normal|Buy|nil|true")
     want("Do", r["do"], "Do|3 for TOTAL|gold|Buy 3 for TOTAL|nil")
     want("Blocked: gold", r["blocked"], "Blocked|Gold|amber|Buy|Gold")

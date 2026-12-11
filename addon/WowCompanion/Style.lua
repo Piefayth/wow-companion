@@ -2903,6 +2903,16 @@ function Style.List(content, onChoose, onOpen, onMenu)
 
 	-- an entry's height at the list's width, from its words alone (kept on it while they and the width
 	-- are the same: a list of thousands is measured once, never at every draw)
+	-- A row's value (entry.right) and its name share the words' width: the value stands beside the name
+	-- while it takes no more of it than it leaves the name; a longer one stands on a line of its own under
+	-- the name, as wide as the words and wrapping there, so no value squeezes a name away or overflows its
+	-- row. vw: the value's own width (0: none). Returns whether it is beside, and the room it takes there.
+	local function valueBeside(vw, words)
+		if vw <= 0 then return true, 0 end
+		local rw = vw + 12
+		if rw <= words - rw then return true, rw end
+		return false, 0
+	end
 	local function measure(e, w, tail0, inline)
 		if e.room then return e.room end
 		if e.slab then return SLAB end
@@ -2928,17 +2938,19 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		local lead = INSET + (size and size + 8 or 0)
 		local tail = tail0 + (e.field == "search" and 28 or 0)
 		local right = (not e.money and e.right) or ""
-		local rw = right ~= "" and math.ceil(wide("row", right)) + 12 or 0
+		local words = math.max(1, w - lead - tail)
+		local beside, rw = valueBeside(right ~= "" and math.ceil(wide("row", right)) or 0, words)
 		local name, detail = e.name or "", e.detail or ""
 		local h
 		if (inline or e.inline) and detail ~= "" then
-			local dw = math.min(math.ceil(wide("caption", detail)), math.floor((w - lead - tail - rw) / 2))
-			h = 2 * PAD + high("row", name, math.max(1, w - tail - rw - dw - lead - 10), 1)
+			local dw = math.min(math.ceil(wide("caption", detail)), math.floor((words - rw) / 2))
+			h = 2 * PAD + high("row", name, math.max(1, words - rw - dw - 10), 1)
 		else
-			local room = math.max(1, w - lead - tail - rw)
+			local room = math.max(1, words - rw)
 			h = 2 * PAD + high("row", name, room, 2)
 			if detail ~= "" then h = h + GAP + high("caption", detail, room, 2) end
 		end
+		if not beside then h = h + GAP + high("row", right, words, 2) end
 		if size then h = math.max(h, size + 8) end
 		h = math.max(e.minHeight or 0, math.floor(h + 0.5))
 		e._mw, e._mt, e._mi, e._mn, e._md, e._mr, e._mh, e._mstate = w, tail0, inline, e.name, e.detail, e.right, h, nil
@@ -3090,6 +3102,8 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			row.text:SetPoint("TOPLEFT", SLAB_X, -12)
 			row.text:SetMaxLines(1)
 			row.right:ClearAllPoints()
+			row.right:SetWidth(0)
+			row.right:SetMaxLines(1)
 			row.right:SetPoint("TOPRIGHT", -SLAB_X, -12 - Style.Baseline(Style.SIZE.row, Style.SIZE.caption) * 2) -- Small, on the name's baseline
 			local rw = row.right:IsShown() and math.ceil(row.right:GetStringWidth()) + 12 or 0
 			row.text:SetWidth(math.max(1, w - 2 * SLAB_X - rw))
@@ -3125,10 +3139,14 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		if row.isSearch then tail = tail + 28 end
 		if row.number and row.number:IsShown() then tail = tail + row.number:GetWidth() + 2 * (FIELD_ARROW + 3) end
 		if row.picker and row.picker:IsShown() then tail = tail + row.picker:GetWidth() + 8 end
+		local words = math.max(1, w - lead - tail)
 		row.right:ClearAllPoints()
-		row.right:SetPoint("RIGHT", -tail, Style.Line(Style.SIZE.row))
-		local rw = row.right:IsShown() and math.ceil(row.right:GetStringWidth()) + 12 or 0
-		local room = math.max(1, w - lead - tail - rw)
+		row.right:SetWidth(0)
+		row.right:SetMaxLines(1)
+		local beside, rw = valueBeside(row.right:IsShown() and math.ceil(row.right:GetStringWidth()) or 0, words)
+		if beside then row.right:SetPoint("RIGHT", -tail, Style.Line(Style.SIZE.row)) end
+		local room = math.max(1, words - rw)
+		local top = not beside or (row.detail:GetText() or "") ~= ""
 		row.detail:ClearAllPoints()
 		if (list.inline or e.inline) and (row.detail:GetText() or "") ~= "" then
 			-- the detail right-aligned on the name's line, one line each, the name taking what
@@ -3136,12 +3154,17 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			row.text:SetMaxLines(1)
 			row.detail:SetMaxLines(1)
 			row.detail:SetWidth(0)
-			local dw = math.min(math.ceil(row.detail:GetStringWidth()), math.floor((w - lead - tail - rw) / 2))
+			local dw = math.min(math.ceil(row.detail:GetStringWidth()), math.floor((words - rw) / 2))
 			local at = w - tail - rw - dw
 			row.text:SetWidth(math.max(1, at - lead - 10))
-			-- on the name's baseline
-			row.text:SetPoint("LEFT", lead, Style.Line(Style.SIZE.row))
-			row.detail:SetPoint("LEFT", row, "LEFT", at, Style.Line(Style.SIZE.row, Style.SIZE.caption))
+			-- on the name's baseline (from the row's top with a value under it)
+			if beside then
+				row.text:SetPoint("LEFT", lead, Style.Line(Style.SIZE.row))
+				row.detail:SetPoint("LEFT", row, "LEFT", at, Style.Line(Style.SIZE.row, Style.SIZE.caption))
+			else
+				row.text:SetPoint("TOPLEFT", lead, -PAD + Style.Line(Style.SIZE.row))
+				row.detail:SetPoint("TOPLEFT", row, "TOPLEFT", at, -PAD + Style.Line(Style.SIZE.row, Style.SIZE.caption))
+			end
 			row.detail:SetWidth(math.max(1, dw))
 		elseif row.isArea then
 			-- a text area: its words from its top, as many lines as it is tall
@@ -3152,14 +3175,24 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			row.text:SetMaxLines(2)
 			row.detail:SetMaxLines(2)
 			row.text:SetWidth(room)
-			row.detail:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -GAP)
 			row.detail:SetWidth(room)
-			-- a name alone in its row's middle; over its detail from the top
-			if (row.detail:GetText() or "") == "" then
-				row.text:SetPoint("LEFT", lead, Style.Line(Style.SIZE.row))
-			else
+			-- a name alone in its row's middle; over its detail (and a value under it) from the top
+			if top then
 				row.text:SetPoint("TOPLEFT", lead, -PAD + Style.Line(Style.SIZE.row))
+			else
+				row.text:SetPoint("LEFT", lead, Style.Line(Style.SIZE.row))
 			end
+		end
+		-- a value too long to stand beside the name: on its own line under it, the detail under that
+		local under = row.text
+		if not beside then
+			row.right:SetMaxLines(2)
+			row.right:SetWidth(words)
+			row.right:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -GAP)
+			under = row.right
+		end
+		if not (list.inline or e.inline) or (row.detail:GetText() or "") == "" then
+			row.detail:SetPoint("TOPLEFT", under, "BOTTOMLEFT", 0, -GAP)
 		end
 		-- from the row's right, at most 40% of it: never under the name or the price
 		if row.barShare then row.bar:SetWidth(math.max(2, w * 0.4 * math.min(1, row.barShare))) end

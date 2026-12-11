@@ -3439,7 +3439,8 @@ do
 	click("errand:6")
 	tool:Draw()
 	local st = WC.Errands.State(e)
-	assert(st.words == "3 × 100c · fee 12c" and st.count == "1/2" and st.tone == "gold", "a cancel's terms: " .. st.words)
+	assert(st.words == "3 × 100c" and st.count == "1/2" and st.tone == "gold", "a cancel's terms: " .. st.words)
+	assert(#st.facts == 1 and st.facts[1].text == "Fee" and st.facts[1].value == "12c", "a cancel's fee is its own fact")
 	local cancel = assert(verb("Cancel 3 for 12c"), "no errand Cancel: " .. verbs())
 	act(cancel)
 	assert(#PRESSED == b4 + 1 and PRESSED[#PRESSED] == "cancel 78" and PRESSING == 6, "one cancel, of its next listing, by its errand")
@@ -3521,7 +3522,7 @@ def main():
     want("cross enters the outbid listing's pane", o["bids_go"], "bid:503")
     want("the Counter's labels", o["labels"], "AT THE HOUSE,AT THE MAILBOX,ERRANDS")
     want("Errands: the house's errands, each its one state and count, never dim; the one selected read", o["errands"],
-         "errand:1[Reading listings~1/2~nil~false],errand:2[3 left~2/5~nil~false],errand:4[Not in bags~1/4~nil~false]")
+         "errand:1[Reading listings~1/2~nil~false],errand:2[Not read~2/5~nil~false],errand:4[Not in bags~1/4~nil~false]")
     want("selecting an errand at the house reads its listings, the glint on its row", o["errand_reading"], "true|Reading listings")
     want("Errands' rows have their panel beside them", o["errands_layout"], "split")
     want("the Errands door counts the open", o["errands_door"], "3 open")

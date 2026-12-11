@@ -315,6 +315,8 @@ WC.Companion = {
 	ShowTab = function(name) SHOWN_TAB = name end,
 	CanOpen = function(kind, arg) return kind == "compendium" or kind == "thing" or kind == "errands" or kind == "counter" or kind == "chart" end,
 	Open = function(kind, arg, from) OPENED_TAB = { kind = kind, arg = arg, from = from } end,
+	-- the Errands tab is never opened here: ErrandsRoute.lua is loaded for the errand's row (WC.Errands.Row)
+	AddTab = function() end,
 }
 """
 
@@ -1380,6 +1382,7 @@ def panel_runtime():
         os.path.join(CORE, "LiveValue.lua"),
         os.path.join(CORE, "Nav.lua"),
         os.path.join(CORE, "Pages.lua"),
+        os.path.join(ERRANDS, "ErrandsRoute.lua"),
         os.path.join(ERRANDS, "ErrandsPages.lua"),
         os.path.join(BAGS, "CounterPages.lua"),
         os.path.join(AGENT, "WindowKeys.lua"),

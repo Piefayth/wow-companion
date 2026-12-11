@@ -912,8 +912,8 @@ function E.BoughtOf(c)
 end
 
 -- The errands done at the auction house, each kind its own entry (filled below its state): verb (the
--- word of doing it), progress(c) -> { item, got, of, list }, terms(e) (its order's terms as said away
--- from where it is done), look(e) -> key, ask, ages (the house's listings its selection reads, E.Select;
+-- word of doing it), progress(c) -> { item, got, of, list }, terms(e) (its order's terms, each its own
+-- fact: { { text, value }, ... }, what an errand's details list under its state), look(e) -> key, ask, ages (the house's listings its selection reads, E.Select;
 -- none: nothing read) and state(e, s) at the house, its press built from its done's terms.
 -- AtHouse, Progress, the reads and State ask them, one way for every kind (a scan's is the house's Scan
 -- itself: none here).
@@ -1025,12 +1025,18 @@ local function objective(e)
 	if d.sent then return "Send to " .. d.sent.to end
 	return ""
 end
--- an order's own terms, as said away from where it is done: "17 left · cap 2s 40c", "20 × 3s"
+-- an order's own terms, each its own fact ({ text, value }: a buy's Cap, a post's Each; what is left is
+-- its progress, said once), never joined into its state's words: those are one value
 local function terms(e)
 	local h = houseKind(e)
-	return h and h.terms(e)
+	return h and h.terms(e) or {}
 end
-local function join(a, b) return (b and b ~= "") and (a .. " · " .. b) or a end
+-- an order's terms and one more fact the house quoted now (a post's deposit, a cancel's fee)
+local function quoted(e, text, value)
+	local out = terms(e)
+	out[#out + 1] = { text = text, value = value }
+	return out
+end
 
 -- The most of `wanted` the listings (cheapest first) sell within `cap` a unit on average, and their total:
 -- an order's cap is its limit, the mean (PurchaseModel: total <= limit * units), so a dearer unit
@@ -1078,7 +1084,7 @@ local function buyState(e, w, s)
 	local check = target or (l and not l.commodity and l.rows[1])
 	-- not read this visit: its order's terms, its press greyed until it is selected and read
 	if not l or check and check.auctionID and not t.Listed(check.auctionID) then
-		return s("Unread", terms(e), { cant = "Not read" })
+		return s("Unread", "Not read", { cant = "Not read" })
 	end
 	local auction, total
 	-- a purchase out (this one's, or another's the house is busy with): its answer awaited, the glint
@@ -1119,8 +1125,8 @@ local function postState(e, s)
 	if state == "Reading" then return s("Read", "Reading listings", { wait = true }) end
 	if not deposit then return s("Blocked", state) end
 	-- a post that failed is posted again by its press: why, in amber, until it is
-	local words = e.failed and ("Failed: " .. e.failed.why) or ("%d × %s · dep %s"):format(n, WC.Style.Money(each), WC.Style.Money(deposit))
-	return s("Do", words, { tone = e.failed and "amber" or nil,
+	local words = e.failed and ("Failed: " .. e.failed.why) or ("%d × %s"):format(n, WC.Style.Money(each))
+	return s("Do", words, { tone = e.failed and "amber" or nil, facts = quoted(e, "Deposit", WC.Style.Money(deposit)),
 		press = { words = ("%s %d for %s"):format(state == "House warns" and "Post anyway" or "Post", n, WC.Style.Money(n * each)), hold = WC.HOLD, secure = true,
 			expect = table.concat({ id, n, each, length, link, deposit, state }, ":"), ready = trade.Ready, fn = function()
 				if e.done.posted.count - (e.done.posted.got or 0) < n then return end
@@ -1151,9 +1157,8 @@ local function cancelState(e, s)
 	if a.id ~= c.item then return s("Blocked", "Other item") end
 	local token = table.concat({ WC.Market.Open(), auction, a.id, a.units, a.each, cost }, ":")
 	-- a cancel that failed is tried again by its press: why, in amber, until it is
-	local words = e.failed and ("Failed: " .. e.failed.why)
-		or ("%d × %s · fee %s"):format(a.units, WC.Style.Money(a.each), WC.Style.Money(cost))
-	return s("Do", words, { tone = e.failed and "amber" or nil,
+	local words = e.failed and ("Failed: " .. e.failed.why) or ("%d × %s"):format(a.units, WC.Style.Money(a.each))
+	return s("Do", words, { tone = e.failed and "amber" or nil, facts = quoted(e, "Fee", WC.Style.Money(cost)),
 		press = { words = ("Cancel %d for %s"):format(a.units, WC.Style.Money(cost)), hold = WC.HOLD, secure = true,
 			expect = token, ready = t.Ready, fn = function()
 				local now = E.Get(e.id) == e and E.State(e).press
@@ -1172,9 +1177,8 @@ houseOf.bought = { verb = "Buy",
 		return { item = c.item, got = math.min(c.got or 0, c.count), of = c.count }
 	end,
 	terms = function(e)
-		local left, limit = 0, e.done.bought.limit
-		for _, w in ipairs(E.Wanted(e)) do left = left + w.units end
-		return ("%d left"):format(left) .. (limit and (" · cap " .. WC.Style.Money(limit)) or "")
+		local limit = e.done.bought.limit
+		return { limit and { text = "Cap", value = WC.Style.Money(limit) } or nil }
 	end,
 	look = function(e)
 		local w = E.Wanted(e)[1]
@@ -1189,8 +1193,8 @@ houseOf.bought = { verb = "Buy",
 houseOf.posted = { verb = "Post",
 	progress = function(c) return { item = c.item, got = math.min(c.got or 0, c.count), of = c.count } end,
 	terms = function(e)
-		local _, n, each = postTerms(e)
-		return ("%d × %s"):format(n, WC.Style.Money(each))
+		local _, _, each = postTerms(e)
+		return { { text = "Each", value = WC.Style.Money(each) } }
 	end,
 	look = function(e)
 		local id, n = postTerms(e)
@@ -1205,23 +1209,21 @@ houseOf.cancelled = { verb = "Cancel",
 		for _, auction in ipairs(c.auctions) do if c.got[auction] then n = n + 1 end end
 		return { item = c.item, got = n, of = #c.auctions }
 	end,
-	terms = function(e)
-		local p = houseOf.cancelled.progress(e.done.cancelled)
-		return ("%d left"):format(p.of - p.got)
-	end,
+	terms = function() return {} end,
 	state = cancelState,
 }
 
 -- An errand's one state, the only one every view of it says (the Errands tab's rows and details, the
 -- tracker, the Counter's Errands, the mailbox's errands, the legend and the mouse's buttons): { need,
--- words (its caption, in tone), tone ("normal", "gold", "amber", "grey"), verb (the word of what doing it
+-- words (its caption, in tone: one value, never facts joined), facts (its order's terms, each its own
+-- { text, value }, for its details: Cap, Each, a quoted Deposit or Fee), tone ("normal", "gold", "amber", "grey"), verb (the word of what doing it
 -- is: Buy, Post, its press's label; nil when nothing does it), press (that verb when it acts now), cant
 -- (the one word why it does not, its verb greyed with it), wait (an answer awaited: the row's glint),
 -- count ("3/20": how far along, nil when it counts nothing) }. Needs, the first that holds:
 --   Done     ticked, grey words
 --   Wait     "After: <step>": an errand it needs is open (needs)
---   Go       not where it is done: the place and the order's own terms; Guide me is the views' (square)
---   Unread   at the house, its listings not read this visit (read as it is selected)
+--   Go       not where it is done: the place; Guide me is the views' (square)
+--   Unread   "Not read": at the house, its listings not read this visit (read as it is selected)
 --   Read     "Reading listings"
 --   Do       the terms its press acts on, in gold (a press that failed: "Failed: <why>"
 --            in amber, its press live: pressing it again is how it is tried again)
@@ -1237,7 +1239,7 @@ function E.State(e)
 	local verb = h and h.verb or e.press and (e.press.label or "Do it")
 	local n = count(e)
 	local function s(need, words, more)
-		local out = { need = need, words = words or "", tone = TONE[need], verb = verb, count = n }
+		local out = { need = need, words = words or "", tone = TONE[need], verb = verb, count = n, facts = terms(e) }
 		for k, v in pairs(more or {}) do out[k] = v end
 		if out.press then out.verb = out.press.words end
 		if need == "Blocked" then out.cant = words end
@@ -1250,7 +1252,7 @@ function E.State(e)
 		if before and not before.doneAt then return s("Wait", "After: " .. before.text, { verb = false }) end
 	end
 	local atHouse, atMail = h or d.scanned, e.place and e.place.nearest == "mailbox"
-	if atHouse and not WC.Market.Open() then return s("Go", join("Auction house", terms(e)), { cant = verb and "Not here" }) end
+	if atHouse and not WC.Market.Open() then return s("Go", "Auction house", { cant = verb and "Not here" }) end
 	if atMail and not WC.Mail.Open() then return s("Go", "Mailbox", { cant = verb and "Not here" }) end
 	if not (verb or atHouse or atMail) then
 		local w = E.Where(e)

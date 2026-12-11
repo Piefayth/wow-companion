@@ -60,7 +60,7 @@ end
 -- title colour, then short indented "- " lines in its objective grey, one fact
 -- each and never wrapped: its state, where and how far.
 local T_TITLE, T_OBJ = { 1, 0.82, 0 }, { 0.8, 0.8, 0.8 }
--- its state as every view says it: "3/20  17 left · cap 2s 40c"
+-- its state as every view says it: "3/20  Auction house"
 local function objectiveLine(e)
 	local st = E.State(e)
 	local words = WC.Style.StateRow.Coloured(st.words, st.tone)
