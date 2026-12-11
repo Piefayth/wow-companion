@@ -100,7 +100,10 @@ local ownedRead      -- the house has sent them since it was opened
 local reads -- the reads of the house (below): every query of ours goes out through their pump
 -- the house as every send here makes it: each recorded (HouseLog.lua)
 local ah = WC.HouseLog.Wrap(C_AuctionHouse)
-function T.AskOwned() reads.Owned() end
+function T.AskOwned()
+	local query = reads.Owned()
+	if cancel and not cancel.query and cancel.house == openHouse() then cancel.query = query end
+end
 
 -- an item for text: its link, else its name (WC.ItemName)
 local function name(id) return select(2, C_Item.GetItemInfo(id)) or WC.ItemName(id) end
@@ -493,7 +496,6 @@ local function finishCancel(why)
 	WC.Send("AH_CANCEL")
 end
 
--- Only a complete list can settle a cancel or show that a listing left the house.
 local function onOwned()
 	if not C_AuctionHouse.HasFullOwnedAuctionResults() then return end
 	local h, through = openHouse(), #trades()
@@ -517,26 +519,26 @@ local function onOwned()
 			else s.listed, s.each = (s.listed or 0) + a.quantity, each end
 		end
 	end
-	-- Equal journal positions mean no trade was recorded between the press and this update.
-	if cancel and cancel.house == h and cancel.through <= through then
+	local query = reads.Event("OWNED_AUCTIONS_UPDATED") -- may send the next query after the rows are copied
+	if query and cancel and cancel.house == h and cancel.query == query then
 		reconciledCancel = true
 		finishCancel(active[cancel.auction] and "the listing is still active" or nil)
 	end
 	soldSince(seen)
-	-- the listings up at this house as the last list showed them: one no longer up is gone (unlisted)
-	-- unless the record already ended it
 	if h then
 		local db = WowCompanionMarketDB
 		db.listed = db.listed or {}
 		db.listed[me()] = db.listed[me()] or {}
-		for auction, a in pairs(db.listed[me()][h] or {}) do
-			if not active[auction] and not find("cancelled", auction) and not find("expired", auction) then
+		local previous, up = db.listed[me()][h] or {}, {}
+		for auction, a in pairs(active) do up[auction] = { id = a.id, units = a.units, through = through } end
+		-- An older reply cannot announce the pending auction's departure to its errand either.
+		if cancel and cancel.house == h and not active[cancel.auction] then up[cancel.auction] = previous[cancel.auction] end
+		for auction, a in pairs(previous) do
+			if not up[auction] and not find("cancelled", auction) and not find("expired", auction) then
 				note("unlisted", { auction = auction, id = a.id, units = a.units })
 				WC.Send("AH_GONE", auction, a.id, "unlisted")
 			end
 		end
-		local up = {}
-		for auction, a in pairs(active) do up[auction] = { id = a.id, units = a.units, through = through } end
 		db.listed[me()][h] = up
 	end
 	-- The owned list omits deposits. Only a post receipt for this exact auction can supply one.
@@ -598,10 +600,10 @@ function T.Cancel(auctionID)
 		return
 	end
 	cancel = { auction = auctionID, id = a.id, link = a.link, units = a.units, total = a.total,
-		cost = cost, by = by, house = openHouse(), through = #trades() }
+		cost = cost, by = by, house = openHouse() }
 	ah.CancelAuction(auctionID)
-	WC.Send("AH_CANCEL")
 	T.AskOwned()
+	WC.Send("AH_CANCEL")
 end
 
 local function onExpired(auctionID)
@@ -792,6 +794,7 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 		T.AskOwned()
 		T.AskBids()
 	elseif event == "AUCTION_HOUSE_CLOSED" then
+		if cancel then cancel.query = nil end -- ask afresh on returning to its house
 		purchase.Event("AUCTION_HOUSE_CLOSED")
 		reads.Event(event)
 	elseif event == "PLAYER_LOGIN" or event == "PLAYER_MONEY" then
@@ -808,7 +811,6 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 		end
 	elseif event == "OWNED_AUCTIONS_UPDATED" then
 		onOwned()
-		reads.Event(event)
 	elseif event == "AUCTION_CANCELED" then
 		if cancel then
 			if not reconciledCancel then finishCancel() end

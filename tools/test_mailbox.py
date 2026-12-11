@@ -414,6 +414,8 @@ if WAY == "control" then
 	pressed("C_AuctionHouse.StartCommoditiesPurchase", WC.Trade.Buy, 4234, 1, 100)
 	pressed("C_AuctionHouse.CancelAuction", WC.Trade.Cancel, 1)
 	house("AUCTION_HOUSE_SHOW_ERROR")
+	house("OWNED_AUCTIONS_UPDATED") -- the cancel's query
+	house("OWNED_AUCTIONS_UPDATED") -- the refresh after the refusal
 	-- a cancel: Reading until this visit's listings are in; the listing's active row, not a sold part under
 	-- its ID; who pressed it carried into its record and AH_GONE; the house's refusal its presser's failure; a
 	-- listing a later list no longer has unlisted (sold out, or cancelled in Blizzard's window), unless the
@@ -458,6 +460,7 @@ if WAY == "control" then
 		WC.House.Here = here
 		house("AUCTION_HOUSE_SHOW")
 		house("OWNED_AUCTIONS_UPDATED")
+		house("BIDS_UPDATED")
 		pcall(WC.Press, "the test's press", function() WC.Trade.By(43) WC.Trade.Cancel(1) end)
 		house("AUCTION_HOUSE_SHOW_ERROR")
 		ah.GetNumOwnedAuctions = function() return 2 end
@@ -504,15 +507,38 @@ if WAY == "control" then
 		end
 		local cost = ah.GetCancelCost
 		ah.GetCancelCost = function() return 7 end
-		ah.GetNumOwnedAuctions = function() return 2 end
+		ah.GetNumOwnedAuctions = function() return 3 end
 		ah.GetOwnedAuctionInfo = function(i)
 			return { auctionID = i + 2, itemKey = { itemID = 4234 }, quantity = 4, buyoutAmount = 5, status = 0 }
 		end
 		house("OWNED_AUCTIONS_UPDATED")
-		cancelListing(4, 44)
+		ACTED = {}
+		WC.Trade.AskOwned()
+		cancelListing(5, 46)
 		lines = #record
 		local notices = #heard
+		local chat = #SAID
+		assert(table.concat(ACTED, "|") == "C_AuctionHouse.QueryOwnedAuctions|C_AuctionHouse.CancelAuction", table.concat(ACTED, "|"))
+		house("OWNED_AUCTIONS_UPDATED") -- the query sent before the press still lists auction 5
+		assert(WC.Trade.Cancelling() and WC.Trade.Cancelling().auction == 5, "a pre-press query settled the cancel")
+		assert(#record == lines and #heard == notices and #SAID == chat)
+		assert(#ACTED == 3 and ACTED[3] == "C_AuctionHouse.QueryOwnedAuctions")
+		house("AUCTION_CANCELED")
+		ah.GetNumOwnedAuctions = function() return 2 end
+		house("OWNED_AUCTIONS_UPDATED")
+		house("OWNED_AUCTIONS_UPDATED")
+		free(4)
+		assert(#record == lines + 1 and record[#record].ev == "cancelled" and record[#record].by == 46)
+		assert(#heard == notices + 1 and heard[#heard] == "AH_GONE 5 4234 cancelled 46")
+
+		WC.Trade.AskBids()
+		WC.Trade.AskOwned() -- queued behind the bids before the press, sent after it
+		cancelListing(4, 44)
+		lines, notices = #record, #heard
 		ah.GetNumOwnedAuctions = function() return 1 end
+		house("OWNED_AUCTIONS_UPDATED") -- missing auction 4 before its settling query was sent
+		assert(WC.Trade.Cancelling().auction == 4 and #record == lines and #heard == notices)
+		house("BIDS_UPDATED")
 		PARTIAL = true
 		house("OWNED_AUCTIONS_UPDATED")
 		assert(WC.Trade.Cancelling().auction == 4 and select(2, WC.Trade.CanCancel(3)) == "Busy")
@@ -533,6 +559,7 @@ if WAY == "control" then
 		assert(#record == lines + 1 and WC.Trade.Gone(3) == nil)
 		assert(SAID[#SAID]:find("the listing is still active", 1, true))
 		assert(#heard == notices + 2 and heard[#heard] == "AH_PRESS_FAILED 45 the listing is still active nil nil")
+		house("OWNED_AUCTIONS_UPDATED") -- the refresh requested by AUCTION_CANCELED
 		ah.GetCancelCost = cost
 		ah.GetNumOwnedAuctions, ah.GetOwnedAuctionInfo, WC.Send = num, read, send
 	end
