@@ -1285,10 +1285,12 @@ do
 		byTo[it.to] = it
 	end
 	assert(byTo["item:8170"].label == nil, "one thing alone: no heading")
-	assert(byTo["npc:11735"].label == "CREATURES" and byTo["npc:9033"].label == nil, "a label once, never a second section's")
+	local function blank(l) return type(l) == "table" and l.text == "" and not l.cols end
+	assert(byTo["npc:11735"].label == "CREATURES" and blank(byTo["npc:9033"].label),
+		"a label once, never a second section's: its words gone, a line of no words between the runs")
 	assert(byTo["npc:11735"].detail and byTo["npc:11735"].detail:find("Seen north of the camp", 1, true),
 		"the second mention's words go under the first row's name")
-	assert(byTo["quest:9002"].label == nil, "the section left with one thing alone: no heading")
+	assert(blank(byTo["quest:9002"].label), "the section left with one thing alone: no heading, only the line between runs")
 	-- a quest's step carries its quest's mark (Style.QUEST), as the Compendium draws it; another step the ring
 	local plan = WC.PanelBuild.Build({ sections = { { kind = "plan", steps = {
 		{ to = "quest:9001" }, { to = "quest:9003" }, { label = "Walk there", map = 1451, x = 50, y = 50 },
@@ -1323,6 +1325,13 @@ do
 	assert(r1.label.text == "DROP TABLES" and r1.label.cols[1] == "Kills" and r1.label.cols[2] == "Pulls", "a column each label")
 	assert(r1.cells[1] == "4" and r1.cells[2] == nil and r2.cells[1] == "2" and r2.cells[2] == "None known"
 		and r1.facts == "Kills 4, Pulls " .. WC.Style.UNKNOWN and r2.facts == "Kills 2, Pulls None known", "each row's own values, cells and words")
+	-- a thing and values of it in one facts section, no label given (R13 hoj): one row, no made-up heading
+	local self = WC.PanelBuild.Build({ sections = { { kind = "facts", rows = {
+		{ kind = "thing", to = "item:8170" }, { kind = "none", label = "Recorded drop source", of = "item:8170" },
+	} } } })
+	assert(#self.items == 1 and self.items[1].to == "item:8170" and self.items[1].cells[1] == "None known"
+		and self.items[1].label.text == "" and self.items[1].label.cols[1] == "Recorded drop source",
+		"one row for the thing, carrying its value; no heading the answer did not give, only its value's title")
 	-- a thing a compare lists and a facts section gives values of: one row, the facts' words under its name
 	local both = WC.PanelBuild.Build({ sections = {
 		{ kind = "compare", label = "Bosses", items = { "npc:9033", "npc:9019" }, metrics = { "kills" } },

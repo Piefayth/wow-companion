@@ -942,14 +942,16 @@ local FACT = {
 -- values of things (a value's `of`, an address) a table of those things, a row each with its door's
 -- name and icon, a column each label, as a compare's (ui-style 13: which boss's kills is never a guess)
 local function addFacts(out, sec)
-	local heading = (sec.label or "FACTS"):upper()
+	-- no heading the answer did not give (a made-up "FACTS" names nothing)
+	local heading = sec.label and sec.label:upper() or nil
 	local said, doors = false, #out.items
-	local subjects, labels, cells = {}, {}, {}
+	local subjects, labels, cells, things = {}, {}, {}, {}
 	for i, r in ipairs(sec.rows or {}) do
 		if r.kind == "thing" then
 			local row = addressDoor(r.to, nil, nil, "fact:" .. i .. ":")
 			if #out.items == doors then row.label = heading end
 			out.items[#out.items + 1] = row
+			things[r.to] = row
 		elseif r.of then
 			if not cells[r.of] then
 				cells[r.of] = {}
@@ -961,7 +963,7 @@ local function addFacts(out, sec)
 			end
 			cells[r.of][r.label] = { FACT[r.kind](r) }
 		else
-			if not said and sec.label then out.lines[#out.lines + 1] = { kind = "head", text = heading } end
+			if not said and heading then out.lines[#out.lines + 1] = { kind = "head", text = heading } end
 			said = true
 			local value, kind = FACT[r.kind](r)
 			out.lines[#out.lines + 1] = { text = r.label, value = value, kind = kind }
@@ -972,7 +974,9 @@ local function addFacts(out, sec)
 	-- cells under the label's titles while the names fit, else in words under its name), so each thing
 	-- is listed once in the panel and its values join its row wherever it first stands
 	for k, addr in ipairs(subjects) do
-		local row = addressDoor(addr, nil, nil, "factof:" .. k .. ":")
+		-- a thing this section lists as a thing carries its values on that row: one row a thing
+		local own = things[addr]
+		local row = own or addressDoor(addr, nil, nil, "factof:" .. k .. ":")
 		row.cells, row.right, row.detail = {}, nil, nil
 		local words = {}
 		for j, label in ipairs(labels) do
@@ -981,8 +985,8 @@ local function addFacts(out, sec)
 			words[#words + 1] = label .. " " .. (c and c[1] or S.UNKNOWN)
 		end
 		row.facts = table.concat(words, ", ")
-		if k == 1 then row.label = { text = heading, cols = labels } end
-		out.items[#out.items + 1] = row
+		if k == 1 then row.label = { text = heading or "", cols = labels } end
+		if not own then out.items[#out.items + 1] = row end
 	end
 end
 
@@ -1033,9 +1037,13 @@ local function flowOf(out, fn, answer)
 	for n = i0 + 1, #out.items do
 		local it = out.items[n]
 		local t = text(it.label)
-		if t and (alone or out.labels[t] or (said and t == said)) then
-			-- a grid's titles stay on a label of no words; none to keep, no label
-			it.label = type(it.label) == "table" and it.label.cols and { text = "", cols = it.label.cols } or nil
+		if t and t ~= "" and (alone or out.labels[t] or (said and t == said)) then
+			-- the words go; a grid's titles stay, and a section after another's rows keeps a label of no
+			-- words, the line between the two runs (a quest otherwise sat in the bosses' box, R13 hoj)
+			local cols = type(it.label) == "table" and it.label.cols or nil
+			it.label = (cols or n > 1) and { text = "", cols = cols } or nil
+		elseif t and t ~= "" then
+			said = said or t
 		end
 	end
 	for n = l0 + 1, #out.lines do if out.lines[n].kind == "head" then out.labels[out.lines[n].text] = true end end
