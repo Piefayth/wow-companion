@@ -381,8 +381,8 @@ alt listed with zeros.
   the weights themselves and their source. Never a score alone.
 - **Other things compare as a table of what our records say of each** (level, kills, loot windows,
   place, price): a column no thing has a value for is left out; each thing is also a door.
-- **Holdings are one line**: the places that hold some, each with when it was read, and the
-  places never read named. Never a row of zeros.
+- **Holdings** show each nonzero count on its own row, followed by the read or send time when known.
+  `Never read` names the places still to check.
 - **Market values carry their house and read time**, and the house's evidence is one block
   (`market.lines`) wherever it is shown: what left the house is never called sold.
 - The font has no arrow glyph: say "to".

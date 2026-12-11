@@ -1832,7 +1832,15 @@ def test_documented_panel_presses():
             assert "WCPanelPress" not in guide.read(), f"{name} directs players to a retired button"
 
 
+def test_documented_inventory():
+    for name, subject in (("agent/rules.md", "`inventory`"), ("docs/ui-style.md", "**Holdings")):
+        with open(os.path.join(ROOT, name), encoding="utf-8") as guide:
+            row = next(line for line in guide if line.lstrip().startswith("- " + subject))
+            assert "one line" not in row.lower(), f"{name} promises a single line for multiple holdings"
+
+
 def main():
+    test_documented_inventory()
     test_documented_panel_presses()
     lua = panel_runtime()
     out = lua.execute(TESTS)
