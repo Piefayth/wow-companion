@@ -83,10 +83,18 @@ FIRE("COMMODITY_SEARCH_RESULTS_UPDATED", 4000)
 FIRE("AUCTION_HOUSE_CLOSED")
 out.answered = WowCompanionMarketDB.houseLog[2]
 out.scanRead = M.Latest("Horde") ~= nil
--- a visit a logout ends, then more visits than are kept
+-- a visit a logout ends, then more visits than are kept; the player's listings as each list came: how
+-- many, and whether the house had sent them all (one came empty before the answer, 2026-12-10)
 FIRE("AUCTION_HOUSE_SHOW")
+local owned, full = 0, false
+C_AuctionHouse.GetNumOwnedAuctions = function() return owned end
+C_AuctionHouse.HasFullOwnedAuctionResults = function() return full end
+FIRE("OWNED_AUCTIONS_UPDATED")
+owned, full = 5, true
+FIRE("OWNED_AUCTIONS_UPDATED")
 FIRE("PLAYER_LOGOUT")
 out.logout = WowCompanionMarketDB.houseLog[3].ended
+out.owned = WowCompanionMarketDB.houseLog[3].lines
 for _ = 1, 30 do FIRE("AUCTION_HOUSE_SHOW") FIRE("AUCTION_HOUSE_CLOSED") end
 out.kept = #WowCompanionMarketDB.houseLog
 -- no house open: nothing recorded
@@ -131,6 +139,8 @@ def main():
         fails.append("the scan was not read as before")
     if r.logout != "logout":
         fails.append(f"a visit a logout ended: {r.logout!r}")
+    if "OWNED_AUCTIONS_UPDATED 0 partial\n" not in (r.owned or "") or "OWNED_AUCTIONS_UPDATED 5 full" not in (r.owned or ""):
+        fails.append(f"the listings' lists: {r.owned!r}")
     if r.kept != 20 or r.keptAfter != 20:
         fails.append(f"visits kept: {r.kept} then {r.keptAfter}, not the last 20")
     for f in fails:
