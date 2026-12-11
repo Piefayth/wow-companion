@@ -90,8 +90,9 @@ Set up and Hold back. Set up focuses the pane's price, quantity and length. Cros
 item opens its form, and cross on a held item puts it back. With the mouse, select the item, edit
 the pane and click the named Post button. A post pressed there says its states on the row,
 not in chat (`WC.Trade.Posting()`, `WC.Trade.Posted()`, `WC.Trade.PostRefusal()` read them). Its Posts lists the player's auctions (beaten,
-first in line, running out; hold cross to cancel for the displayed fee), Buy what errands want (a buy
-errand's limit is its own: its units and mean cap), the Inbox what the mail holds of the house's: point the player there
+first in line, running out; hold cross to cancel for the displayed fee), Buy the house's items to browse and
+what was bought this visit, the Inbox what the mail holds of the house's; errands are done from the Errands tab
+alone: point the player there
 instead of reading it for them.
 
 **Prices in the Compendium** (the Companion window's Compendium tab): an item's page shows its

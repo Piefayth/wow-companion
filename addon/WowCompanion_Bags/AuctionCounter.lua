@@ -5,7 +5,7 @@
 -- right step the asking price, and More offers Set up, Hold back and Refresh. The form
 -- edits the price, quantity, starting bid and length. Returning to the list keeps the item.
 -- The live ladder, deposit and proceeds are shown beside the stock. A warning from the
--- house requires another press with its own terms. Errands stay selectable at every state.
+-- house requires another press with its own terms.
 local B = WC.AuctionBuy
 local X = WC.AuctionBuying
 local ago = X.ago
@@ -17,7 +17,7 @@ local function open() return Mk().Open() ~= nil end
 -- state, the place's own word before it
 local function gold() return money(GetMoney()) end
 local function house() return Mk().Open() or Mk().Home() end
-local itemName, WAIT = WC.ItemName, WC.ITEM_WAIT
+local itemName = WC.ItemName
 local tool
 local MINE = WC.Style.GOLD -- the player's own auction on a ladder: gold, never a colour box
 -- the doors' pictures: icon art
@@ -587,37 +587,6 @@ function bidsPlace.panel(t, item)
 	t:Lines(lines)
 end
 
--- Errands -------------------------------------------------------------------------------------------
--- Each queue entry owns its terms and confirmation; selecting one never opens a shop page.
-local ERRAND_ICON = [[Interface\Icons\INV_Misc_Note_01]]
-local errands = { id = "errands", title = "Errands", empty = "None open",
-	icon = function() return ERRAND_ICON end }
-local function houseErrands() return WC.Errands and WC.Errands.AtHouse() or {} end
-function errands.head() return gold() end
-function errands.items()
-	local out = {}
-	for _, e in ipairs(houseErrands()) do
-		local p = WC.Errands.Progress(e)
-		local st = WC.Errands.State(e)
-		out[#out + 1] = { kind = "thing", key = "errand:" .. e.id, name = e.text or WAIT, icon = C_Item.GetItemIconByID(p.item), tip = "item:" .. p.item,
-			item = p.item, e = e, state = { words = st.words, tone = st.tone, count = st.count, away = "" },
-			square = WC.Errands.Where(e) and { words = "Guide me", fn = function() WC.Errands.Aim(e) end } or nil,
-			wait = st.wait, cant = st.cant, press = st.press or (st.cant and { words = st.verb }) or nil,
-			menu = { { "Remove errand", function() if WC.Errands.Get(e.id) == e then WC.Errands.Remove(e.id) end end, hold = WC.HOLD } } }
-	end
-	return out
-end
--- beside the errand selected: its item and market history. Selecting it reads the house
-function errands.panel(t, item)
-	WC.Errands.Select(item and item.e)
-	if not item then return t:Lines({}) end
-	local state = item.state
-	local lines = { { text = WC.Style.StateRow.Coloured(state.words, state.tone), value = state.count } }
-	for _, f in ipairs(WC.Errands.State(item.e).facts) do lines[#lines + 1] = { text = f.text, value = f.value } end
-	if item.e.note then lines[#lines + 1] = { text = item.e.note, wrap = true } end
-	X.Preview(t, item.item, lines)
-end
-
 -- The Counter -------------------------------------------------------------------------------------
 local counter = { id = "counter", title = "Counter" }
 -- the auction plan as the front's draw built it (its doors are laid, then its panel: one build a draw,
@@ -682,7 +651,7 @@ function counter.items()
 	-- the player's records (Posts, Bids, Inbox) open to read anywhere; Sell and Buy only at the house and
 	-- Send only at a mailbox (the player, 2026-12-08: away "a bunch of labels just change to 'not here'";
 	-- an item looked up away is the Compendium's): away they are dim doors, saying where they open, as
-	-- are Scan when it cannot scan and Errands with none open (dim: no stop, no click)
+	-- is Scan when it cannot scan (dim: no stop, no click)
 	local box, house = WC.Mail.Open(), open()
 	local out = { { kind = "command", key = "scan", name = "Scan", label = "AT THE HOUSE",
 		icon = [[Interface\Icons\INV_Misc_Spyglass_02]], detail = scanWords(), press = SCAN, cant = select(2, Mk().CanScan()) } }
@@ -700,10 +669,10 @@ function counter.items()
 	if #unseen > 0 then bidding[#bidding + 1] = ("%d not seen"):format(#unseen) end
 	out[#out + 1] = { kind = "door", key = "bids", name = "Bids", detail = #bidding > 0 and table.concat(bidding, ", ") or "none",
 		right = onBids > 0 and money(onBids) or nil, icon = BID_ICON, go = bidsPlace }
-	-- its count as its siblings': what errands want (a door with no line under its name stood thinner
-	-- than the rest, the player, 2026-12-05)
-	local wanted = #X.wanted()
-	out[#out + 1] = { kind = "door", key = "buying", name = "Buy", detail = not house and AWAY or wanted > 0 and ("%d wanted"):format(wanted) or "none",
+	-- its count as its siblings': what was bought this visit (a door with no line under its name stood
+	-- thinner than the rest, the player, 2026-12-05)
+	local bought = #X.boughtThisVisit()
+	out[#out + 1] = { kind = "door", key = "buying", name = "Buy", detail = not house and AWAY or bought > 0 and ("%d bought"):format(bought) or "none",
 		icon = [[Interface\Icons\INV_Misc_Bag_10]], go = house and X.front or nil, dim = not house }
 	-- the mailbox's doors (MailPlaces.lua): the one inbox (live at a mailbox, as last read away) and Send
 	local MP = WC.MailPlaces
@@ -720,13 +689,6 @@ function counter.items()
 		out[#out + 1] = { kind = "door", key = "send", name = "Send", icon = [[Interface\Icons\INV_Letter_17]], go = box and MP.send or nil, dim = not box,
 			detail = not box and "At a mailbox" or #draft > 0 and table.concat(draft, "   ") or "none" }
 	end
-	-- the errands done at the house, last (the player, 2026-12-06: "can the last option be an errands
-	-- integration?"); none without Errands
-	if WC.Errands then
-		local list = houseErrands()
-		out[#out + 1] = { kind = "door", key = "errands", name = "Errands", detail = #list > 0 and ("%d open"):format(#list) or "none", icon = ERRAND_ICON,
-			go = #list > 0 and errands or nil, dim = #list == 0, label = "ERRANDS" }
-	end
 	return out
 end
 -- beside the doors, what is behind the one under the cursor (the Counter alone was barren, the
@@ -741,7 +703,7 @@ local function none(lines) lines[#lines + 1] = { text = "none", kind = "dim" } e
 -- panel cuts what runs past its foot: a second run stood under it whenever the first was long, and a
 -- fixed eight a run overran a low panel): each run as many as SHOWN, or as few as lets them all
 -- fit; a run cut says how many more, an empty one "none". The one part of
--- every door's panel (Sell, Posts, Buy, the Inbox, Errands): layRuns(lines, runs), runs = { { label,
+-- every door's panel (Sell, Posts, Bids, Buy, the Inbox): layRuns(lines, runs), runs = { { label,
 -- value (beside the label), items, line = fn(item, k) -> its lines (one, or several: Posts' item over
 -- its prices), pictured (its line carries a picture: taller than a row), high (fn(item, k) -> the
 -- rows an item's lines take, where they are not one line), total (a line after it: a sum on its
@@ -850,7 +812,7 @@ function behind.scan(lines)
 end
 -- A panel that lists items is one table (ToolPage's lines.cols: in a container, each line an item
 -- with its picture and name, its units and its money in columns, every other line banded, a total
--- on a rule), the same part for Sell's door (TO POST) and Buy's (what errands want). `last` names
+-- on a rule), the same part for Sell's door (TO POST) and Buy's (bought this visit). `last` names
 -- the money column (nil: none). -> the line for an item.
 local function itemTable(lines, last)
 	lines.striped, lines.cols = true, { { title = "units" }, last and { title = last } or nil }
@@ -975,9 +937,9 @@ function behind.bids(lines)
 	layRuns(lines, runs)
 end
 function behind.buying(lines)
-	itemTable(lines)
-	layRuns(lines, { { label = "WANTED", items = X.wanted(), pictured = true,
-		line = function(w) return itemLine(w.id, nil, w.units) end } })
+	itemTable(lines, "paid")
+	layRuns(lines, { { label = "BOUGHT THIS VISIT", items = X.boughtThisVisit(), pictured = true,
+		line = function(t) return itemLine(t.id, nil, t.units or 1, money(t.total)) end } })
 end
 function behind.inbox(lines)
 	local letters, more, at = WC.Mail.Letters()
@@ -991,13 +953,6 @@ function behind.inbox(lines)
 	end } })
 	if more > 0 then lines[1].value = ("%d of %d loaded"):format(#letters, #letters + more) end
 end
-function behind.errands(lines)
-	layRuns(lines, { { label = "OPEN", items = houseErrands(), line = function(e)
-		-- one line an errand, its count (its words cut where they are long: the errand's own row says
-		-- them whole, with its state)
-		return { text = e.text or WAIT, value = WC.Errands.State(e).count, wrap = false }
-	end } })
-end
 function counter.panel(t, item)
 	local lines = {}
 	if item and behind[item.key] then behind[item.key](lines) end
@@ -1008,10 +963,10 @@ end
 if WC.Companion and WC.Companion.AddTab then
 	WC.Companion.AddTab("Counter", function(p)
 		-- what the tab's places show changes with the plans, the purchases and posts, the reads, the
-		-- errands (Buy's wanted), the house, the mail, the bags (Sell's rows) and the gold
+		-- house, the mail, the bags (Sell's rows) and the gold
 		tool = WC.ToolPage(p, counter, "Counter",
 			{ "INPUT_MODE", "AUCTION_PLAN_CHANGED", "AH_BUY", "AH_BOUGHT", "AH_LOOK", "AH_BIDS", "AH_CANCEL", "AUCTION_POSTED", "AUCTION_POST_ENDED", "AUCTION_POST", "MARKET_SCAN",
-				"ERRANDS_CHANGED", "MAIL_TAKE", "MAIL_SEND", "MAIL_COMMAND" },
+				"MAIL_TAKE", "MAIL_SEND", "MAIL_COMMAND" },
 			{ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "OWNED_AUCTIONS_UPDATED", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "MAIL_INBOX_UPDATE", "PLAYER_MONEY",
 				"BAG_UPDATE_DELAYED", "COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED", "AUCTION_HOUSE_THROTTLED_SYSTEM_READY",
 				-- (what an item is, come from the game: a row waiting on it, "Loading")

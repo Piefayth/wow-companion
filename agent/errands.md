@@ -82,8 +82,8 @@ for opportunistic buys that complete as soon as any available quantity up to `n`
 of each of several items: `done={bought={items={id,...},limit=copper}}`, done when each is bought
 or held (its list, never its last item alone); carrying a list out of the mail: `done={have={items={id,...}}}` (each in
 the bags) with `press={label='Take mail', macro='/run WCMailTake(<errand id>)'}`
-(MailTake.lua: at an open mailbox, one of each not carried, nothing else). A step done at a
-mailbox with `place={nearest='mailbox'}` is also a row of the Counter's Inbox, first, its cross the step's button.
+(MailTake.lua: at an open mailbox, one of each not carried, nothing else). A `have` is done however the
+items reach the bags (Blizzard's Open All Mail, the Inbox's Take all, one letter at a time).
 Mailing items to one of the player's characters: `press={label='Mail to Bank', macro='/run WCMailSend("First Last", {[itemID]=keep, ...})'}`
 (Mail.lua; the full name), done with `done={sent={to="First Last", items={[itemID]=n, ...}}}` (and/or
 `money=copper`; done when that much has gone to that name, by any send): at an open mailbox the press fills one mail with up to 12 whole stacks,

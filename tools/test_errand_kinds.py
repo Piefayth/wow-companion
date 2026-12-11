@@ -9,7 +9,8 @@ shows the errands draws from; a step's press is the errand's: the auction house'
 named to Market (WC.Trade.By), its failure (AH_PRESS_FAILED) kept on the errand with why, open, in
 E.List() and the export, until it is pressed again or done, and what it buys counts toward it first;
 a cancel is done as each listing it names leaves the house (what the record already ended had at
-Add, a listing of another item refused), its progress in the export;
+Add, a listing of another item refused), its progress in the export; what a step takes out of the
+mail is done by what the bags hold, however it was taken (no press of ours needed);
 and every kind is named, `kind=`, in the agents' rules (agent/*.md),
 so a kind the agents cannot learn of fails here.
 """
@@ -280,8 +281,6 @@ WC.Say = say
     want("its progress: the record's cancel had", lua.eval(
         "(function() local p = WC.Errands.Progress(WC.Errands.Get(TAKE)) return p.kind .. ' ' .. p.got .. '/' .. p.of .. ' ' .. p.item end)()"),
         "cancelled 1/4 25")
-    want("a cancel errand is done at the house",
-         lua.eval("(function() for _, e in ipairs(WC.Errands.AtHouse()) do if e.id == TAKE then return true end end return false end)()"), True)
     lua.execute("HEARS.AH_GONE(801, 25, 'cancelled', nil) HEARS.AH_GONE(999, 25, 'cancelled', TAKE)")
     exported = lua.eval("(function() local out = {} EXPORT(function(l) out[#out + 1] = l end) return table.concat(out, '\\n') end)()")
     if not re.search(r"Take down the leather  \[done: cancelled 2/4\]", exported or ""):
@@ -293,6 +292,23 @@ WC.Say = say
     told("the last listing expired", "HEARS.AH_GONE(802, 25, 'expired')")
     want("every listing off the house: done, its failure gone",
          lua.eval("WC.Errands.Get(TAKE).doneAt ~= nil and WC.Errands.Get(TAKE).failed == nil"), True)
+
+    # taken out of the mail by any means (Blizzard's Open All Mail, the Inbox's Take all, a letter at a
+    # time): a carry list and a collect's count are done by what the bags hold, their presses never run
+    lua.execute("""
+BAGS = {}
+C_Item.GetItemCount = function(id) return BAGS[id] or 0 end
+CARRY = WC.Errands.Add{ text = 'Carry the kit', place = { nearest = 'mailbox' }, done = { have = { items = { 30, 31 } } },
+	press = { label = 'Take mail', macro = '/run WCMailTake(1)' } }
+HAUL = WC.Errands.Add{ text = 'Collect the leather', place = { nearest = 'mailbox' }, done = { have = { item = 32, count = 20 } },
+	press = { label = 'Collect', macro = '/run WCMailCollect()' } }
+""")
+    want("the mail's steps added", lua.eval("CARRY ~= nil and HAUL ~= nil"), True)
+    lua.execute("BAGS[30], BAGS[32] = 1, 12 SCRIPTS.OnEvent(nil, 'BAG_UPDATE_DELAYED')")
+    want("part of the mail taken: neither done", lua.eval("WC.Errands.Get(CARRY).doneAt == nil and WC.Errands.Get(HAUL).doneAt == nil"), True)
+    told("the rest of the mail taken", "BAGS[31], BAGS[32] = 1, 20 SCRIPTS.OnEvent(nil, 'BAG_UPDATE_DELAYED')")
+    want("all of the mail taken, by no press of ours: both done",
+         lua.eval("WC.Errands.Get(CARRY).doneAt ~= nil and WC.Errands.Get(HAUL).doneAt ~= nil"), True)
 
     rules = "".join(open(p, encoding="utf-8").read() for p in glob.glob(os.path.join(ROOT, "agent", "*.md")))
     for kind in CASES:

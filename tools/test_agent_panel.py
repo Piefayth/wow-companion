@@ -294,7 +294,6 @@ WC.Trade = {
 }
 WC.Mail = { Open = function() return false end, Letters = function() return { { subject = "Auction successful", sender = "Auction House", money = 18050, items = { { id = 14047, n = 20 } } } }, 0, NOW - 120 end }
 WC.AuctionPlan = function() return { { key = "8170", id = 8170, name = "Rugged Leather", q = 12, p = 1464, post = true } } end
-WC.AuctionBuying = { wanted = function() return { { id = 8170, units = 20 } } end }
 
 -- Stand-in Companion window frame
 WINDOW = CreateFrame("Frame", "WowCompanionLog", UIParent)

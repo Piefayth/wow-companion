@@ -84,8 +84,7 @@ do
 			local it = row.entry
 			if it and row.shown ~= false then
 				local press, cant = self.PressOf(it), self.CantOf(it)
-				-- (with the mouse a thing is read whether or not it can act now: it is never dim for that; a
-				-- state row, an errand, is never dim at all: only its verb greys, the player, 2026-12-09)
+				-- (with the mouse a thing is read whether or not it can act now: it is never dim for that)
 				if (row.dim and press) or (cant and not it.go and it.kind ~= "thing" and not row.dim)
 					or (it.kind == "thing" and (row.dim or row.inert))
 					or (row.dim and (self.chosen == it.key or row.chosen or row.lamp:IsShown() or not row.inert)) then
@@ -149,17 +148,13 @@ do
 			if not ends then faults[#faults + 1] = "no row ends at a container's foot" end
 		end
 	end
-	if shown ~= 3 then faults[#faults + 1] = "the Counter's three runs have " .. shown .. " containers" end
+	if shown ~= 2 then faults[#faults + 1] = "the Counter's two runs have " .. shown .. " containers" end
 	-- the doors are buttons with a line under their name: none is banded (Style.Band)
 	for i, row in pairs(list.painted) do
 		if row.band.shown then faults[#faults + 1] = "door " .. i .. " is banded" end
 	end
 	out.containers = table.concat(faults, "; ")
 end
-for _, it in ipairs(tool.items) do if it.key == "buying" then out.buying_door = it.detail end end
-local wants = {}
-for _, w in ipairs(WC.AuctionBuying.wanted()) do wants[#wants + 1] = w.id .. "x" .. w.units end
-out.wanted = table.concat(wants, ",")
 local labels = {}
 for _, it in ipairs(tool.items) do if it.label then labels[#labels + 1] = it.label end end
 out.labels = table.concat(labels, ",")
@@ -510,7 +505,7 @@ tool.chosen = "buying"
 tool:Draw()
 pad.crossDown()
 out.buy_trail = header()
-assert(rows() == "find,shelves,under,sold,wanted")
+assert(rows() == "find,shelves,under,sold")
 pad.move(1, 0)
 assert(tool:Top().views().chosen == "recent")
 pad.move(1, 0)
@@ -530,19 +525,12 @@ local function shown(want)
 	end
 	return false
 end
--- A one-unit capped errand suggests this item, but opens the unrestricted market.
+-- An item's Buy page, as the Compendium's link opens it: its stock checked, then read
 do
-	local e = WC.Errands.Get(2)
-	local got, fresh = e.done.bought.got, LOOK
-	e.done.bought.limit, e.done.bought.got, LOOK = 1, 4, nil
+	local fresh = LOOK
+	LOOK = nil
+	tool:Push(WC.AuctionBuying.BuyPlace(4234))
 	tool:Draw()
-	tool.chosen = "wanted"
-	tool:Draw()
-	pad.crossDown()
-	assert(tool:Top().id == "wanted")
-	tool.chosen = "want:2:4234"
-	tool:Draw()
-	pad.crossDown()
 	assert(tool:Top().id == "buy:4234")
 	local function pose()
 		local field = tool.list:RowOf("units").number
@@ -567,7 +555,7 @@ do
 	tool:Draw()
 	local failed, fx = pose()
 	assert(failed == field and fx == offset and rowOf("units").detail == "Read failed" and rowOf("buy").cant)
-	FAILED, LOOK, e.done.bought.limit, e.done.bought.got = nil, fresh, nil, got
+	FAILED, LOOK = nil, fresh
 	tool:Draw()
 	pad.move(-1, 0)
 end
@@ -660,8 +648,7 @@ out.poor_dim, out.poor_button = tool.list:RowOf("buy").dim, PRESS_KIND()
 GOLD = 100000
 PENDING = { id = 4234, n = 32, state = "priced", total = 5920 }
 tool:Pop()
-assert(tool:Top().id == "wanted")
-tool:Pop()
+assert(tool:Top().id == "buying")
 PENDING = nil
 out.cancelled = CANCELLED
 -- an item that is not a commodity: its actual listings, each a row with what is its own; one press
@@ -1034,7 +1021,10 @@ do
 		end
 		return table.concat(t, "|")
 	end
+	RECORD = { { ev = "bought", id = 4234, units = 3, total = 540, at = NOW }, { ev = "posted", id = 2318, units = 1, total = 50, at = NOW } }
 	out.sell_table, out.buy_table, out.collect_table = tableOf("selling"), tableOf("buying"), tableOf("inbox")
+	for _, it in ipairs(tool.items) do if it.key == "buying" then out.buying_door_bought = it.detail end end
+	RECORD = nil
 	-- the Bids door: the house's list of the player's bids as last read (a row with no item named left out)
 	do
 		local function door() for _, it in ipairs(tool.items) do if it.key == "bids" then return it end end end
@@ -1162,25 +1152,24 @@ do
 		end
 		WC.AuctionPlan = plan
 		out.sell_panel_seen = #faults == 0 and "held" or table.concat(faults, "; ", 1, math.min(6, #faults))
-		-- the same part behind every door: long runs behind Buy, the Inbox and Errands, at every height,
-		-- lay no word under the panel's foot, show each run's label, and say what a cut run leaves out
+		-- the same part behind every door: long runs behind Buy and the Inbox, at every height, lay no
+		-- word under the panel's foot, show each run's label, and say what a cut run leaves out
 		local others = {}
-		local letters, atHouse, list = WC.Mail.Letters, WC.Errands.AtHouse, WC.Errands.List
+		local letters, boughtThisVisit = WC.Mail.Letters, WC.AuctionBuying.boughtThisVisit
 		local many = {}
 		for i = 1, 24 do many[i] = { sender = "From", subject = "Letter " .. i } end
 		WC.Mail.Letters = function() return many, 0 end
-		local errs = {}
-		-- an errand's words long enough to wrap in the panel, were they let
-		for i = 1, 12 do errs[i] = { id = 100 + i, text = ("Errand %d %s"):format(i, ("and more of it "):rep(8)), done = { bought = { item = 4234, count = 5, got = 2 } } } end
+		local bought = {}
+		for i = 1, 12 do bought[i] = { ev = "bought", id = 4234, units = i, total = 180 * i, at = NOW } end
 		WRAPS = true
-		WC.Errands.AtHouse, WC.Errands.List = function() return errs end, function() return errs end
+		WC.AuctionBuying.boughtThisVisit = function() return bought end
 		-- Posts beside its door: two items up, twelve sold (seen live: the sold took UP's room, its
 		-- label said "2 more" over no item and the sold ran on under the panel's foot)
 		local listings = LISTINGS
 		LISTINGS = { { auction = 1, id = 4234, units = 10, each = 180, total = 1800, status = "active", left = 7000 },
 			{ auction = 2, id = 3820, units = 5, each = 40, total = 200, status = "active", left = 7000 } }
 		for i = 1, 12 do LISTINGS[#LISTINGS + 1] = { auction = 10 + i, id = 2318, units = i, each = 30, total = 30 * i, status = "sold", left = 1500 } end
-		for _, door in ipairs({ { "buying", { "WANTED" } }, { "inbox", { "INBOX" } }, { "errands", { "OPEN" } }, { "yours", { "UP", "SOLD" } } }) do
+		for _, door in ipairs({ { "buying", { "BOUGHT THIS VISIT" } }, { "inbox", { "INBOX" } }, { "yours", { "UP", "SOLD" } } }) do
 			for high = 60, 640, 20 do
 				detail:SetHeight(high)
 				tool.chosen = door[1]
@@ -1210,7 +1199,7 @@ do
 			end
 		end
 		WRAPS = nil
-		WC.Mail.Letters, WC.Errands.AtHouse, WC.Errands.List, LISTINGS = letters, atHouse, list, listings
+		WC.Mail.Letters, WC.AuctionBuying.boughtThisVisit, LISTINGS = letters, boughtThisVisit, listings
 		out.door_panels_seen = #others == 0 and "held" or table.concat(others, "; ", 1, math.min(6, #others))
 		detail:SetHeight(high0)
 		PLAN = kept
@@ -1656,8 +1645,8 @@ tool:Home()
 -- away from every service a fresh Counter rests on its first usable door (Sell), never dim Scan,
 -- and walking up/down skips dim Scan and Send while stopping on every readable door
 do
-	local was, errands = OPEN, WC.Errands
-	OPEN, WC.Errands = nil, nil
+	local was = OPEN
+	OPEN = nil
 	tool:Home()
 	tool.chosen = nil
 	tool.list:Reset()
@@ -1665,7 +1654,7 @@ do
 	local it
 	for _, x in ipairs(tool.items) do if x.key == tool.chosen then it = x end end
 	out.away_cursor = tostring(tool.chosen) .. ":" .. tostring(it and it.go ~= nil)
-	OPEN, WC.Errands = was, errands
+	OPEN = was
 	tool:Home()
 	tool:Draw()
 end
@@ -1730,96 +1719,6 @@ out.live_version_rows = table.concat(lk, ",")
 tool:Pop()
 tool:Pop()
 LOOK = nil
--- the Errands door, last: the open errands done at the house, each a state row (its words, its count),
--- its own press there; the one selected is read (the first, as the door is gone through), the rest
--- say their order's terms until they are; away, no press
-tool:Home()
-tool.chosen = "errands"
-tool:Draw()
-pad.crossDown()
-tool:Draw() -- the next frame's (the read its selection asked: AH_LOOK)
-local erows = {}
-for _, it in ipairs(tool.items) do
-	erows[#erows + 1] = ("%s[%s~%s~%s~%s]"):format(it.key, tostring(it.state and it.state.words), tostring(it.state and it.state.count),
-		tostring(tool.PressOf(it) and tool.PressOf(it).words), tostring(tool.list:RowOf(it.key).dim))
-end
-out.errands = table.concat(erows, ",")
--- The remaining quantity crosses price levels. Selection and a tap spend nothing; selecting reads.
-LOOK={id=4234, commodity=true,rows={{each=100,units=1},{each=105,units=4}}}
-tool.chosen = "errand:2"
-tool:Draw()
-tool:Draw() -- the next frame's
-out.errand_reading = tostring(tool:Chosen().wait) .. "|" .. tostring(tool:Chosen().state.words)
-ANSWER_ITEM(4234)
-tool:Draw()
-local before = #PRESSED
-HOLD_CROSS(0.1)
-out.errand_review = tool:Top().id
-out.errand_review_spent = #PRESSED - before
-CROSS_DOWN();BASE=BASE+1
-LOOK.rows[1].each=101 -- no redraw between the two edges
-CROSS_UP()
-assert(#PRESSED==before,"changed book spent on the old hold")
-tool:Draw();HOLD_CROSS(1)
-assert(#PRESSED==before+1 and PRESSING==2 and PRESSED_IN[#PRESSED_IN],"no direct held purchase")
-do
-	local E, e = WC.Errands, WC.Errands.Get(2)
-	e.done.bought.limit=105
-	local function now() local st=E.State(e) return st.press, st.words end
-	local p,terms=now()
-	assert(p and terms==("3 for %s"):format(WC.Style.Money(311)) and p.expect:find(":3:311:105:"),"exact remaining book and cap")
-	-- the cap is the mean (PurchaseModel): a dearer unit comes along while the whole stays under it
-	LOOK.rows[2].each=106
-	local p_mean=now()
-	assert(p_mean and p_mean.expect:find(":3:313:105:"),"a dearer unit under the mean cap not taken along")
-	-- past the mean, only what keeps it under: a partial fill
-	LOOK.rows[2].each=110
-	local p_part,t_part=now()
-	assert(p_part and t_part:find("^1 for ") and p_part.expect:find(":1:101:105:"),"partial under-cap depth not offered")
-	LOOK.rows[1].each=106; assert(not now() and select(2,now())=="None under cap","over-cap depth enabled")
-	LOOK.rows[1].each=101; LOOK.rows[2].each=105
-	PENDING={id=4234,n=3,state="priced",total=319}; assert(not now(),"higher server quote ignored cap")
-	PENDING={id=4234,n=3,state="asking"}; assert(not now() and E.State(e).wait,"outstanding request armed twice");PENDING=nil
-	local old=#PRESSED
-	e.done.bought.got=3;p.fn();assert(#PRESSED==old,"stale quantity submitted")
-	e.done.bought.got=2
-	LOOK={id=4234,commodity=false,rows={{each=1,auctionID=10,mine=true},{each=99,auctionID=20,link="specific version"}}}
-	p=now(); assert(p and p.expect:find(":20$"),"wrong listing")
-	LOOK.rows[2].auctionID=21;p.fn();assert(#PRESSED==old,"retargeted listing")
-	e.done.bought.limit=nil
-	-- a held press of an errand's own macro (a send): a hold made on one macro never runs another
-	local done=e.done
-	e.done, e.press = {sent={to="Bank Alt",money=1,got={},gotMoney=0}}, {label="Mail",macro="/run custom_a()"}
-	tool:Draw();CROSS_DOWN();BASE=BASE+1
-	e.press.macro="/run custom_b()"
-	tool:Draw();local res=CROSS_UP()
-	assert(res==nil,"a hold authorized a different errand instruction")
-	e.done, e.press = done, nil
-end
-LOOK=nil
--- beside a row, its item's chart and ladder (the page is split: a full one hid the panel)
-out.errands_layout = tostring(tool.layout)
-tool:Home()
-for _, it in ipairs(tool.items) do if it.key == "errands" then out.errands_door = it.detail end end
-do
-	local real, said = tool.Lines, nil
-	tool.Lines = function(self, lines) said = lines return real(self, lines) end
-	tool.chosen = "errands"
-	tool:Draw()
-	tool.Lines = real
-	local t = {}
-	for _, l in ipairs(said or {}) do t[#t + 1] = tostring(l.text) .. (l.value and "=" .. l.value or "") end
-	out.errands_behind = table.concat(t, "|")
-end
-tool.chosen = "errands"
-tool:Draw()
-pad.crossDown()
-OPEN = nil
-tool:Draw()
-local away = 0
-for _, it in ipairs(tool.items) do if tool.PressOf(it) then away = away + 1 end end
-out.errands_away = away
-OPEN = "Horde"
 tool:Home()
 local misfits = {}
 local function fits(push)
@@ -2625,9 +2524,9 @@ return out
 # With the keyboard and mouse (WC.Mouse()): a click on a row chooses it and opens the level it names,
 # and never spends, posts, cancels or buys; the row under the pointer is what the reason reads; every
 # key the legend would say is a button in the window's foot (WindowKeys.lua's, loaded here) clicking
-# what its key clicks: the post, the buy, a listing's buy, an errand's own macro (its errand named
-# first), a cancel held on its button its time; a value to step is two arrows; a right click is
-# triangle (the bus's PAGE_MENU); a row with nothing to do takes no light.
+# what its key clicks: the post, the buy, a listing's buy, a cancel held on its button its time; a
+# value to step is two arrows; a right click is triangle (the bus's PAGE_MENU); a row with nothing to
+# do takes no light.
 RULE = r"""
 -- The one rule ("dim means can't act now", whole-row disabled look, dim rows are not cursor stops,
 -- doors/rows that open to read are usable stops): for each press of the tab, each refusing state
@@ -2723,21 +2622,17 @@ do
 	local reading, wait = WC.Market.Reading, WC.Market.ScanWait
 	holds("scan, one being read", "scan", function() WC.Market.Reading = function() return 0 end end, "Reading", function() WC.Market.Reading = reading end)
 	holds("scan, the server's wait", "scan", function() WC.Market.ScanWait = function() return 125 end end, "Wait 2:05", function() WC.Market.ScanWait = wait end)
-	-- Counter front away from every service, and with 0 errands: readable doors stay stops, Scan/Send/Errands skipped
+	-- Counter front away from every service: readable doors stay stops, Scan and Send skipped
 	do
-		local wasOpen, wasMail, wasAt = OPEN, MAILOPEN, WC.Errands.AtHouse
+		local wasOpen, wasMail = OPEN, MAILOPEN
 		OPEN, MAILOPEN = nil, false
 		tool:Draw()
 		checkWalk("counter away")
-		WC.Errands.AtHouse = function() return {} end
-		tool:Draw()
-		if not (tool.list:RowOf("errands").dim and tool.chosen ~= "errands") then faults[#faults + 1] = "counter: empty errands not dim" end
-		checkWalk("counter away, 0 errands")
 		MAILOPEN = true
 		tool:Draw()
 		if tool.list:RowOf("send").dim then faults[#faults + 1] = "counter: send dim at mailbox" end
 		checkWalk("counter at mailbox")
-		OPEN, MAILOPEN, WC.Errands.AtHouse = wasOpen, wasMail, wasAt
+		OPEN, MAILOPEN = wasOpen, wasMail
 		tool:Draw()
 	end
 	-- Sell: busy/planted at house are dim & skipped; away from the house Sell is not open
@@ -2843,34 +2738,6 @@ do
 	CANT.buy = nil
 	tool:Draw()
 	assert(tool.PressOf(tool.formList:RowOf("place").entry))
-	-- Neither an absent auctioneer nor combat can turn an errand into a shopping shortcut.
-	into("errands")
-	local savedItemCount = C_Item.GetItemCount
-	C_Item.GetItemCount = function(id) return id == 2318 and 10 or 0 end
-	-- an errand whose verb cannot act: its row a live stop, never dim, its press none, why where cross is said
-	local function thingHolds(name, key, plantIt, word, unplant)
-		plantIt()
-		local it, row = at(key)
-		if not it then faults[#faults + 1] = name .. ": no row " .. key return unplant() end
-		if row and (row.dim or row.inert) then faults[#faults + 1] = name .. ": its row is dim" end
-		if tool.PressOf(it) then faults[#faults + 1] = name .. ": its row still has a press" end
-		if tool.CantOf(it) ~= word then faults[#faults + 1] = ("%s: cant is %s, wanted %s"):format(name, tostring(tool.CantOf(it)), word) end
-		if tool.IsDim(it) then faults[#faults + 1] = name .. ": no stop" end
-		checkWalk(name)
-		unplant()
-		it, row = at(key)
-		if not (it and tool.PressOf(it)) or (row and row.dim) or tool.chosen ~= key then
-			faults[#faults + 1] = name .. ": unplanted, not usable again"
-		end
-	end
-	thingHolds("an errand, away", "errand:4", function() OPEN = nil end, "Not here", function() OPEN = "Horde" end)
-	thingHolds("an errand, short of gold for its deposit", "errand:4", function() GOLD = 1 end, "Gold", function() GOLD = 100000 end)
-	C_Item.GetItemCount = savedItemCount
-	FIGHT = true
-	local buyErr = at("errand:2")
-	assert(not buyErr.go and not tool.PressOf(buyErr),"fight armed a buy or redirected to the shop")
-	checkWalk("errands in fight")
-	FIGHT = false
 	-- Whole-row disabled look check (Style.List's applyRowDim): every element of a row greyed/desaturated
 	-- when dim (never gold/bronze), and cleanly restored when dim is removed
 	do
@@ -3085,7 +2952,7 @@ PLAN = {
 -- a door clicked is entered
 tool:Home()
 assert(#parts() == 0, "pad keys said with the mouse")
-for _, key in ipairs({ "scan", "selling", "yours", "bids", "buying", "inbox", "errands" }) do probe(key) end
+for _, key in ipairs({ "scan", "selling", "yours", "bids", "buying", "inbox" }) do probe(key) end
 OPEN_BIDS = { { auction = 888, id = 4234, total = 15, at = NOW, house = "Horde" } }
 click("bids"); probe("bid:888"); tool:Pop(); OPEN_BIDS = nil
 click("selling")
@@ -3393,69 +3260,6 @@ local menu = PAGE.pad.menu()
 assert(#menu == 1 and menu[1][1] == "Refresh" and not PAGE.pad.squareLabel())
 act(scan)
 assert(#PRESSED == b4 + 1 and PRESSED_IN[#PRESSED_IN] and #parts() == 0, "one click on Scan must scan")
-click("errands")
-probe("errand:2")
-PRESSING = nil
-b4 = #PRESSED
-click("errand:2")
-out.errand_review = tool:Top().id
-assert(#PRESSED == b4 and tool:Top().id == "errands", "selecting an errand navigated or spent")
-LOOK = { id = 4234, commodity = true, rows = { { each = 179, units = 12 } } }
-ANSWER_ITEM(4234)
-tool:Draw()
-local buyErr = assert(verb("Buy 3 for " .. WC.Style.Money(537)), "no errand Buy: " .. verbs())
-act(buyErr)
-out.errand_by = PRESSING
-assert(#PRESSED == b4 + 1 and PRESSING == 2, "buy once with the intended errand")
-tool:Home()
-click("errands")
-LOOK, NOLOOKS, LOOKING = nil, true, nil
-b4 = #PRESSED
-local savedItemCount = C_Item.GetItemCount
-C_Item.GetItemCount = function(id) return id == 2318 and 10 or 0 end
-click("errand:4")
-assert(LOOKING and #PRESSED == b4, "cold post must read, not post")
-NOLOOKS = nil
-LOOK_ANSWER()
-tool:Draw()
-local post4 = assert(verb("Post 3 for " .. WC.Style.Money(300)), "no errand Post: " .. verbs())
-fire(post4, "OnMouseDown"); POST_FEE = 24; fire(post4, "OnClick")
-assert(#PRESSED == b4, "changed deposit submitted")
-tool:Draw()
-act(verb("Post 3 for " .. WC.Style.Money(300)))
-assert(#PRESSED == b4 + 1 and PRESSED[#PRESSED] == "L2318:3:100:2" and PRESSING == 4, "one click on the repriced post")
-C_Item.GetItemCount = savedItemCount
--- A cancel errand presses its own terms: the next listing it names not cancelled, for the house's fee,
--- the errand named as its presser; its own cancel out glints; a listing gone greys its verb, the errand
--- still a stop
-do
-	local list, was = WC.Errands.List(), LISTINGS
-	local e = { id = 6, text = "take down the leather", done = { cancelled = { item = 2318, auctions = { 77, 78 }, got = { [77] = true } } } }
-	list[#list + 1] = e
-	LISTINGS = { { auction = 78, id = 2318, units = 3, each = 100, total = 300, status = "active" } }
-	tool:Home()
-	click("errands")
-	PRESSING, b4 = nil, #PRESSED
-	click("errand:6")
-	tool:Draw()
-	local st = WC.Errands.State(e)
-	assert(st.words == "3 × 100c" and st.count == "1/2" and st.tone == "gold", "a cancel's terms: " .. st.words)
-	assert(#st.facts == 1 and st.facts[1].text == "Fee" and st.facts[1].value == "12c", "a cancel's fee is its own fact")
-	local cancel = assert(verb("Cancel 3 for 12c"), "no errand Cancel: " .. verbs())
-	act(cancel)
-	assert(#PRESSED == b4 + 1 and PRESSED[#PRESSED] == "cancel 78" and PRESSING == 6, "one cancel, of its next listing, by its errand")
-	CANCELLING = { auction = 78, id = 2318, by = 6 }
-	st = WC.Errands.State(e)
-	assert(st.words == "Cancelling" and st.wait and not st.press, "its cancel out: " .. st.words)
-	CANCELLING, LISTINGS = nil, {}
-	tool:Draw()
-	st = WC.Errands.State(e)
-	assert(st.cant == "Gone" and st.verb == "Cancel" and tool.list:RowOf("errand:6"), "a listing gone: " .. tostring(st.cant))
-	table.remove(list)
-	LISTINGS = was
-	tool:Home()
-	click("errands")
-end
 GetTime = realTime
 WC.Mouse = function() return false end
 tool:Home()
@@ -3506,7 +3310,7 @@ def main():
          "6g 00s 10c,1g 30s 00c,9s 00c,48c,0c,1g 3s 4c,1g 00s 00c")
     for m in str(o["misfits"] or "").splitlines():
         problems.append("fit: " + m)
-    want("the Counter's doors, in a visit's order, Errands last", o["counter"], "scan,selling,yours,bids,buying,inbox,send,errands")
+    want("the Counter's doors, in a visit's order; no errands", o["counter"], "scan,selling,yours,bids,buying,inbox,send")
     want("the Bids door with no list read: none", o["bids_none"], "none|nil")
     want("the Bids door: how many lead, how many are outbid, the gold on those that lead", o["bids_door"], "2 leading, 1 outbid, 1 not seen|420c")
     want("a bid of the record the house's list does not name: its sum, its age, its outcome not seen (never guessed ended)",
@@ -3520,24 +3324,15 @@ def main():
          "High bid=120c|Yours|Least bid=125c|Buyout=900c|Left=Long|item:9999:cinch-owl")
     want("beside one outbid: another's", o["bids_panel_outbid"], "High bid=90c|Another's|Least bid=95c")
     want("cross enters the outbid listing's pane", o["bids_go"], "bid:503")
-    want("the Counter's labels", o["labels"], "AT THE HOUSE,AT THE MAILBOX,ERRANDS")
-    want("Errands: the house's errands, each its one state and count, never dim; the one selected read", o["errands"],
-         "errand:1[Reading listings~1/2~nil~false],errand:2[Not read~2/5~nil~false],errand:4[Not in bags~1/4~nil~false]")
-    want("selecting an errand at the house reads its listings, the glint on its row", o["errand_reading"], "true|Reading listings")
-    want("Errands' rows have their panel beside them", o["errands_layout"], "split")
-    want("the Errands door counts the open", o["errands_door"], "3 open")
-    want("behind the Errands door, each with its count", o["errands_behind"],
-         "OPEN|a list=1/2|one item=2/5|post the leather=1/4")
-    want("Errands away from the house: no press", o["errands_away"], 0)
-    want("tap stays on the errand without spending", (o["errand_review"], o["errand_review_spent"]), ("errands", 0))
+    want("the Counter's labels", o["labels"], "AT THE HOUSE,AT THE MAILBOX")
     want("the tap press refuses a held row", o["price_tap_press"], 0)
     want("circle at the Counter closes the window", o["counter_back"], "Close")
     want("each run's container whole", o["containers"], "")
     # the stand-in's letters are 6 wide: "13,170g" is 42, plus its clearances 12; "1s" fits the least room
     if not (o["gutter_wide"] and o["gutter_wide"] >= 54 and o["gutter_narrow"] == 44):
         problems.append("the chart's gutter is %r for prices in the thousands of gold and %r for silver" % (o["gutter_wide"], o["gutter_narrow"]))
-    want("what errands still want, a list's and one item's", o["wanted"], "2319x1,4234x3")
-    want("the Buy door's count", o["buying_door"], "2 wanted")
+    want("the Buy door with nothing bought this visit", o["buying_door"], "none")
+    want("the Buy door counts what was bought this visit", o["buying_door_bought"], "1 bought")
     # the picked table: units at the left and money at the right; an item a header (its sum only when
     # it is up at several prices, a rule over every header but the first), each price a full row,
     # banded afresh under each header (#), "first" marked (*); SOLD apart
@@ -3568,14 +3363,13 @@ def main():
          "sell:a[NO PRICE],sell:c,sell:b[HELD BACK] no deposit named")
     want("beside Sell, in a panel of any height: both runs in sight, nothing under its foot, a run cut says how many more",
          o["sell_panel_seen"], "held")
-    want("the same behind Buy, the Inbox and Errands (the one part)", o["door_panels_seen"], "held")
+    want("the same behind Buy and the Inbox (the one part)", o["door_panels_seen"], "held")
     want("on Sell each is a row under its heading with its reason", o["sell_rows_held"],
          "sell:78[NO PRICE],sell:4234[HELD BACK] under +25%")
     want("beside Sell: the one table part (columns, pictures, cells, bands), the total on its rule", o["sell_table"],
          "striped units,asking|TO POST|@Heavy Leather[18 217602c]|@Light Leather[10 1100c]|@Odd Trinket[1 85c]|Total=218787c")
-    want("beside Buy: the same part for what errands want", o["buy_table"],
-         "striped units|WANTED|@...[1 nil]|@Heavy Leather[3 nil]")
-    want("the Buy door counts what errands want", o["buying_door"], "2 wanted")
+    want("beside Buy: the same part for what was bought this visit", o["buy_table"],
+         "striped units,paid|BOUGHT THIS VISIT|@Heavy Leather[3 540c]")
     want("beside the Inbox: the same part for what waits in the mail", o["collect_table"],
          "striped from|INBOX|Supplies[Bank Alt nil]|Auction sold[Auction House nil]")
     # Scan's panel: today's reads each on a line (when, whose, how many items), the earlier ones by
@@ -3786,8 +3580,6 @@ def main():
     want("editing the commodity quantity spends nothing", mo["buy_clicks"], 0)
     want("drag-off the commodity Buy spends nothing", mo["buy_dragged"], 0)
     want("clicking the named commodity Buy asks the house", (mo["buy_bought"] or "")[:9], "price 423")
-    want("mouse stays in the errand queue", mo["errand_review"], "errands")
-    want("the named Buy click retains its errand", mo["errand_by"], 2)
     want("at the house: Blizzard's classes in its order", o["house_classes"], "shelves:2,shelves:4,shelves:1,shelves:0,shelves:7,shelves:6,shelves:9,shelves:12,shelves:15")
     want("at the house: a class's kinds, Blizzard's", o["house_kinds"], "shelves:7:6,shelves:7:0,shelves:7:5")
     want("a class entered at the house asks the house for it", o["house_class_asked"], "7/nil/nil")

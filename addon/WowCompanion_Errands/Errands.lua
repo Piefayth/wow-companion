@@ -48,7 +48,6 @@
 --   WC.Errands.Select(errand) the errand a view shows selected: at the house, its listings read once
 --     this visit (again on a new selection after one that had no answer); WC.Errands.Reread(errand)
 --     after its buy landed or failed. Nothing else reads the house for an errand.
---   WC.Errands.AtHouse() -> the open errands done at the auction house: a buy, a post, a cancel
 --   WC.Errands.Progress(errand) -> { kind ("bought" | "posted" | "cancelled"), item (the one item, or a
 --     list's next missing), got, of (never more than of), list (one of each of several) }, nil for other kinds
 --   WC.Errands.Wanted(errand) -> what a buy still wants, { { id, units } }; {} for any other errand
@@ -915,7 +914,7 @@ end
 -- word of doing it), progress(c) -> { item, got, of, list }, terms(e) (its order's terms, each its own
 -- fact: { { text, value }, ... }, what an errand's details list under its state), look(e) -> key, ask, ages (the house's listings its selection reads, E.Select;
 -- none: nothing read) and state(e, s) at the house, its press built from its done's terms.
--- AtHouse, Progress, the reads and State ask them, one way for every kind (a scan's is the house's Scan
+-- Progress, the reads and State ask them, one way for every kind (a scan's is the house's Scan
 -- itself: none here).
 local houseOf = {}
 local HOUSE_KINDS = { "bought", "posted", "cancelled" }
@@ -923,13 +922,6 @@ local function houseKind(e)
 	for _, k in ipairs(HOUSE_KINDS) do
 		if e.done[k] then return houseOf[k], e.done[k], k end
 	end
-end
-function E.AtHouse()
-	local out = {}
-	for _, e in ipairs(E.List()) do
-		if houseKind(e) then out[#out + 1] = e end
-	end
-	return out
 end
 function E.Progress(e)
 	local h, c, k = houseKind(e)
@@ -1214,7 +1206,7 @@ houseOf.cancelled = { verb = "Cancel",
 }
 
 -- An errand's one state, the only one every view of it says (the Errands tab's rows and details, the
--- tracker, the Counter's Errands, the mailbox's errands, the legend and the mouse's buttons): { need,
+-- tracker, the legend and the mouse's buttons): { need,
 -- words (its caption, in tone: one value, never facts joined), facts (its order's terms, each its own
 -- { text, value }, for its details: Cap, Each, a quoted Deposit or Fee), tone ("normal", "gold", "amber", "grey"), verb (the word of what doing it
 -- is: Buy, Post, its press's label; nil when nothing does it), press (that verb when it acts now), cant

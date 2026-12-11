@@ -19,7 +19,7 @@ import harness_errands  # noqa: E402
 import harness_mail  # noqa: E402
 import window_cross  # noqa: E402
 
-# the Counter at the house with something to post, bids, posts, errands that want things, and a mailbox
+# the Counter at the house with something to post, bids, posts, an item's Buy page, and a mailbox
 COUNTER = r"""
 OPEN, MAILOPEN = "Horde", true
 PLAN = {
@@ -39,6 +39,10 @@ TAB(PAGE)
 for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
 MISSES = {}
 CROSS_WALK(WC.AuctionBuying.tool, PAGE, "Counter", MISSES, function() if LOOK_ANSWER then LOOK_ANSWER() end end)
+-- an item's Buy page (its buy a held command), as the Compendium's link opens it
+WC.AuctionBuying.tool:Push(WC.AuctionBuying.BuyPlace(4234))
+CROSS_WALK(WC.AuctionBuying.tool, PAGE, "Counter", MISSES, function() if LOOK_ANSWER then LOOK_ANSWER() end end)
+WC.AuctionBuying.tool:Home()
 do
 	local back = 0
 	local from = { tab = "Chat", back = function() back = back + 1 end }
@@ -51,11 +55,11 @@ end
 return table.concat(MISSES, "\n")
 """
 
-# the mailbox's places at a mailbox: the Inbox (letters to take, an errand done here) and Send
+# the mailbox's places at a mailbox: the Inbox (letters to take) and Send
 MAIL = r"""
 MAILOPEN, GOLD = true, 100000
 WC.Mail.draft.to = "Bank Alt"
-local tool = WC.ToolPage(PAGE, WC.MailPlaces.inbox, "Counter", { "MAIL_TAKE", "MAIL_SEND", "ERRANDS_CHANGED" }, {})
+local tool = WC.ToolPage(PAGE, WC.MailPlaces.inbox, "Counter", { "MAIL_TAKE", "MAIL_SEND" }, {})
 WC.AuctionBuying.tool = tool
 WC.Companion.window = function() return WINDOW end
 WINDOW.currentTab, WINDOW.pages = 2, { [2] = PAGE }
@@ -168,7 +172,7 @@ return table.concat(misses, "\n")
 def main():
     # each walk, and the row shapes (WALKED: kind/press/door/field) it must have stood on
     walks = ((harness_counter.load, COUNTER, ("[command/secure//]", "[thing/hold//]", "[command/hold//]", "[thing/fn//]")),
-             (harness_mail.load, MAIL, ("[thing/secure//]", "[thing/hold//]", "[command/hold//]", "[command/fn//]")),
+             (harness_mail.load, MAIL, ("[thing/hold//]", "[command/hold//]", "[command/fn//]")),
              (harness_errands.load, ERRANDS, ("[thing/secure//]",)),
              (lambda: harness_compendium.setup(17, plant=True)[0], COMPENDIUM, ()))
     misses = []

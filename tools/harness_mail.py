@@ -1,5 +1,5 @@
 """The mailbox's places (MailPlaces.lua) on the Counter's stand-in game: Mail.lua's reads and presses
-stood in for (MAIL), errands done at a mailbox, the page (PAGE) placed in the window's well; the
+stood in for (MAIL), the page (PAGE) placed in the window's well; the
 tool is the test's to make (tools/test_mail_places.py, tools/test_window_cross.py)."""
 import os
 import re
@@ -136,14 +136,6 @@ def load():
         sys.exit("WC.ChildFrame not found in Engine.lua")
     lua.execute(child.group(0))
     lua.execute(re.search(r"(?ms)^(\s*)function WC\.Pointed\(.*?^\1end$", engine)[0])
-    # the errands: one done at a mailbox with a button, one elsewhere, one at a mailbox done; their
-    # state is Errands' own (WC.Errands.State: the offers block)
-    lua.execute("local E = {} WC.Errands = E function E.Pressing() end function E.Where() end function E.Get() end "
-                "function E.List() return { "
-                "{ id = 7, text = 'Collect 3 sales', done = {}, place = { nearest = 'mailbox' }, press = { label = 'Collect', macro = '/run WCMailCollect()' } }, "
-                "{ id = 8, text = 'Buy leather', done = {}, place = { nearest = 'auction' }, press = { label = 'Buy', macro = '/run BuyLeather()' } }, "
-                "{ id = 9, text = 'Done one', done = {}, doneAt = 1, place = { nearest = 'mailbox' }, press = { label = 'x', macro = '/run x()' } } } end")
-    luagame.errands_offers(lua)
     for path in (os.path.join(CORE, "ItemNames.lua"), os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"),
                  os.path.join(CORE, "Chart.lua"), os.path.join(CORE, "Lines.lua"), os.path.join(CORE, "MapView.lua"), os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "ToolMouse.lua"), os.path.join(CORE, "Typing.lua"),
                  os.path.join(BAGS, "AuctionBuy.lua"), os.path.join(BAGS, "AuctionBuying.lua"),

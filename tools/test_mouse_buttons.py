@@ -172,7 +172,7 @@ return table.concat(MISSES, "\n"), n
 MAIL = r"""
 MAILOPEN, GOLD = true, 100000
 WC.Mail.draft.to = "Bank Alt"
-local tool = WC.ToolPage(PAGE, WC.MailPlaces.inbox, "Counter", { "INPUT_MODE", "MAIL_TAKE", "MAIL_SEND", "ERRANDS_CHANGED" }, {})
+local tool = WC.ToolPage(PAGE, WC.MailPlaces.inbox, "Counter", { "INPUT_MODE", "MAIL_TAKE", "MAIL_SEND" }, {})
 WC.AuctionBuying.tool = tool
 for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
 MISSES = {}

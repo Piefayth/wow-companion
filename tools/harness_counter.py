@@ -657,8 +657,9 @@ def load():
     if not pointed:
         sys.exit("WC.Pointed not found in Engine.lua")
     lua.execute(pointed.group(0))
-    # the errands Buy reads: a bought errand of each shape, a list of items and one item with a
-    # count, read by Errands' own functions (a list-only reader threw on the one-item one, 2026-12-05)
+    # the errands the Errands tab presses at the house (tools/test_errands_house.py): a bought errand of
+    # each shape, a list of items and one item with a count (a list-only reader threw on the one-item
+    # one, 2026-12-05), a post that failed and a visit, their state Errands' own (the offers block)
     lua.execute("local E = { Where = function() return nil end } WC.Errands = E "
                 "local fixtures = { { id = 1, text = 'a list', done = { bought = { items = { 2318, 2319 }, got = { [2318] = true } } } }, "
                 "{ id = 2, text = 'one item', done = { bought = { item = 4234, count = 5, got = 2 } } }, "
@@ -682,10 +683,11 @@ def load():
                 if item==2318 or item=="L2318" then return loc,{itemID=2318,hyperlink="L2318"} end end,
             open=function() return OPEN end, gold=GetMoney, coins=tostring, lengths=T.Lengths,
             fresh=function(id) return T.Fresh(id) end, now=GetTime, serial=function() return 1 end,
-            say=function() end, send=function() end, note=function() end, by=function() return PRESSING end,
+            say=function() end, send=function() end, note=function() end, by=function() return PRESSING end, owned=function() end,
             look=function() error("the commit gesture tried to read") end
         })
         T.Post=posting.Press
+        POSTS=posting -- the house's answers to a post, a test's to give (POSTS.Event)
     """ + quote)
     # Market's own reader of a link's version (its bonus IDs), as the game's links are read
     market = open(os.path.join(ROOT, "addon", "WowCompanion_Market", "Market.lua"), encoding="utf-8").read()

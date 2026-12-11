@@ -89,12 +89,11 @@ Counts start with the window open on the tab. "Hold" counts as one input.
 3. Scan.
 4. Go to Buy.
 5. Go to Posts or Bids.
-6. Go to Errands.
-7. Go to Send.
+6. Go to Send.
 
 **What they see:** under AT THE HOUSE, a Scan row (a command; its words say the age of the last
 scan and the countdown to the next), then the doors Sell, Posts, Bids and Buy, each with its
-count. Under AT THE MAILBOX are the doors Inbox and Send. Under ERRANDS is the Errands door.
+count. Under AT THE MAILBOX are the doors Inbox and Send. Errands are the Errands tab's alone.
 The labels are never stops. The pane shows what is lit: Sell's runs, the house's age, the
 inbox's summary.
 
@@ -166,7 +165,7 @@ Hold back.
 
 **What the player does here:**
 
-1. Find an item, by search or by Wanted.
+1. Find an item, by search or on a shelf.
 2. Buy a quantity of a commodity.
 3. Buy one gear listing.
 4. Bid.
@@ -175,7 +174,7 @@ Hold back.
 
 - A search field. Cross types in it, and circle clears it first.
 - The view chips are stepped with left and right.
-- The doors Shelves, Under usual, Most sold and Wanted.
+- The doors Shelves, Under usual and Most sold.
 - When words are typed, the matches appear as doors to item pages.
 - Mouse: click the field and type, then click a match.
 
@@ -226,9 +225,8 @@ the mouse.
 2. Take one letter.
 3. Read a letter.
 4. Return or delete a letter.
-5. Do a mailbox errand.
 
-**Inbox. What they see:** first, ERRANDS (things whose state is said, never dim). Then the
+**Inbox. What they see:** the
 Take all command with its sum. Then the letters under SOLD, BOUGHT, CAME BACK, OUTBID and MAIL.
 The pane shows the lit letter in full.
 
