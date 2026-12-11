@@ -22,8 +22,6 @@ local S = WC.Style
 local MAP_SHAPE = 120 / 190
 local MANY, BEAD = 9, 9
 local PIN, DIM_PIN, ARROW = 16, 13, 22
-local LAY_BUDGET_MS = 2.0
-local LAY_CHECK_EVERY = 64
 
 local DEFAULT_LOOK = {
 	area = { 0.8, 0.6, 0.32, 0.38 },
@@ -31,10 +29,6 @@ local DEFAULT_LOOK = {
 	roam = { 0.84, 0.94, 1, 0.28 },
 	roamEdge = { 0.75, 0.9, 1, 1 },
 	weak = { 0.84, 0.94, 1, 0.16 },
-	fusedLow = { 0.08, 0.56, 0.54, 0.24 },
-	fusedMid = { 0.16, 0.78, 0.68, 0.46 },
-	fusedHigh = { 0.98, 0.80, 0.24, 0.76 },
-	fusedEdge = { 0.14, 0.72, 0.66, 0.78 },
 	edge = 1.5,
 	dimSize = 13,
 	arrow = 22,
@@ -46,30 +40,6 @@ local function sameColor(a, b)
 	return a[1] == b[1] and a[2] == b[2] and a[3] == b[3] and (a[4] or 1) == (b[4] or 1)
 end
 
-local function fallbackFusedColor(look, q, maxQ, dim)
-	local t = (maxQ and maxQ > 1) and (q - 1) / (maxQ - 1) or 1
-	if t < 0 then t = 0 elseif t > 1 then t = 1 end
-	local a, b, u
-	if t <= 0.5 then
-		a = look.fusedLow or DEFAULT_LOOK.fusedLow
-		b = look.fusedMid or DEFAULT_LOOK.fusedMid
-		u = t * 2
-	else
-		a = look.fusedMid or DEFAULT_LOOK.fusedMid
-		b = look.fusedHigh or DEFAULT_LOOK.fusedHigh
-		u = (t - 0.5) * 2
-	end
-	local r = a[1] + (b[1] - a[1]) * u
-	local g = a[2] + (b[2] - a[2]) * u
-	local bl = a[3] + (b[3] - a[3]) * u
-	local al = a[4] + (b[4] - a[4]) * u
-	if dim then
-		local lum = 0.299 * r + 0.587 * g + 0.114 * bl
-		return lum, lum, lum, al * 0.5
-	end
-	return r, g, bl, al
-end
-
 local function mapArtCap()
 	return WC.Has and WC.Has("mapArt", "new") and WC.Use("mapArt") or nil
 end
@@ -79,7 +49,7 @@ local MV = WC.MapViewProto
 MV.__index = MV
 
 function MV:StopLay()
-	self.layCo = nil
+	self.layCo, self.layingSig = nil, nil
 	if self.layFrame then self.layFrame:SetScript("OnUpdate", nil) end
 end
 
@@ -90,7 +60,7 @@ function MV:StepLay()
 		return true
 	end
 	local nowFn = debugprofilestop
-	self.layStop = nowFn and (nowFn() + LAY_BUDGET_MS) or nil
+	self.layStop = nowFn and (nowFn() + WC.SLICE) or nil
 	local ok, err = coroutine.resume(co)
 	if not ok then
 		self:StopLay()
@@ -185,7 +155,7 @@ function MV:Draw(spec, width, maxHeight)
 				local ec
 				if not a.noEdge then
 					ec = a.edgeColor
-						or (a.fused and (look.fusedEdge or DEFAULT_LOOK.fusedEdge))
+						or (a.fused and look.fusedEdge)
 						or (a.tone == "roam" and (look.roamEdge or DEFAULT_LOOK.roamEdge))
 						or (a.tone ~= "weak" and (look.areaEdge or DEFAULT_LOOK.areaEdge))
 						or nil
@@ -250,7 +220,7 @@ function MV:Draw(spec, width, maxHeight)
 	end
 
 	-- True polygon/trapezoid shapes (cached by geometry identity + viewport transform)
-	local prev = self.shapeSig
+	local prev = self.layingSig or self.shapeSig
 	local sameShapes = prev and prev.map == map and prev.ox == ox and prev.oy == oy and prev.aw == aw and prev.ah == ah
 		and prev.scale == scale and #prev.entries == #shapeEntries
 	if sameShapes then
@@ -272,25 +242,28 @@ function MV:Draw(spec, width, maxHeight)
 			for i = 1, #shapeLines do shapeLines[i]:Hide() end
 			self.shapeFillCount, self.shapeLineCount = 0, 0
 		end
-		self.shapeSig = { map = map, ox = ox, oy = oy, aw = aw, ah = ah, scale = scale, entries = shapeEntries }
-		if #shapeEntries > 0 then
+		self.shapeSig = nil
+		local sig = { map = map, ox = ox, oy = oy, aw = aw, ah = ah, scale = scale, entries = shapeEntries }
+		if #shapeEntries == 0 then
+			self.shapeSig = sig
+		else
+			self.layingSig = sig
 			local thick = look.edge or 1.5
 			local sxBase, syBase = aw * scale, ah * scale
 			local capColor = cap and cap.fusedColor
 			local mv = self
 			local fillN, lineN = 0, 0
-			local function maybeYield(ops)
-				if ops % LAY_CHECK_EVERY == 0 and mv.layStop and debugprofilestop and debugprofilestop() >= mv.layStop then
+			local function maybeYield()
+				if mv.layStop and debugprofilestop() >= mv.layStop then
 					mv.shapeFillCount, mv.shapeLineCount = fillN, lineN
 					coroutine.yield()
 				end
 			end
 			self.layCo = coroutine.create(function()
-				local ops = 0
 				for _, se in ipairs(shapeEntries) do
 					local sx, sy = sxBase / se.mw, syBase / se.mh
 					local fc, ec = se.fc, se.ec
-					if se.fused and se.fused.rows then
+					if capColor and se.fused and se.fused.rows then
 						local step, maxQ, dim = se.fused.step or 4, se.fused.maxQ or 15, se.fusedDim
 						for j, row in pairs(se.fused.rows) do
 							local py0 = -(oy + j * step * sy)
@@ -305,12 +278,7 @@ function MV:Draw(spec, width, maxHeight)
 										t = ov:CreateTexture(nil, "ARTWORK", nil, 0)
 										shapeFills[fillN] = t
 									end
-									local r, g, b, al
-									if capColor then
-										r, g, b, al = capColor(row[q + 2], maxQ, dim)
-									else
-										r, g, b, al = fallbackFusedColor(look, row[q + 2], maxQ, dim)
-									end
+									local r, g, b, al = capColor(row[q + 2], maxQ, dim)
 									t:SetColorTexture(r, g, b, al)
 									t:ClearAllPoints()
 									t:SetPoint("TOPLEFT", ov, "TOPLEFT", px0, py0)
@@ -322,8 +290,7 @@ function MV:Draw(spec, width, maxHeight)
 										t:SetVertexOffset(4, 0, 0)
 									end
 									t:Show()
-									ops = ops + 1
-									maybeYield(ops)
+									maybeYield()
 								end
 							end
 						end
@@ -352,8 +319,7 @@ function MV:Draw(spec, width, maxHeight)
 								t:SetVertexOffset(4, pb1 - px1, 0)
 							end
 							t:Show()
-							ops = ops + 1
-							maybeYield(ops)
+							maybeYield()
 						end
 					end
 					if ec and se.outline then
@@ -374,8 +340,7 @@ function MV:Draw(spec, width, maxHeight)
 								ln:SetStartPoint("TOPLEFT", ov, ax, ay)
 								ln:SetEndPoint("TOPLEFT", ov, bx, by)
 								ln:Show()
-								ops = ops + 1
-								maybeYield(ops)
+								maybeYield()
 							end
 						end
 					end
@@ -383,6 +348,7 @@ function MV:Draw(spec, width, maxHeight)
 				for i = fillN + 1, #shapeFills do shapeFills[i]:Hide() end
 				for i = lineN + 1, #shapeLines do shapeLines[i]:Hide() end
 				mv.shapeFillCount, mv.shapeLineCount = fillN, lineN
+				mv.shapeSig = sig
 			end)
 			if not self:StepLay() then
 				if not self.layFrame then self.layFrame = WC.ChildFrame("Frame", f, true) end

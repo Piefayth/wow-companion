@@ -8,16 +8,18 @@ Run with:
         --out <output_addon_dir> \\
         [--namespace mine|shipped] [--addon-name NAME] [--step 4]
 
-Outputs a standalone optional WoW data addon (<AddonName>.toc + Data.lua) registering
-CompendiumPlaces.<namespace> (schema 2, fixed 4-yard step) with compact quantized RLE density grids:
-  - meta: lives, log lives, harvest lives, kind ("calm" | "start" | "both"), stationary (0|1), peak cell mass, omitted tail mass
-  - bins: exact mean cell mass per occupied quantization bin ("1=w1,...,f=w15")
-  - pins: tight settled home points (r90 <= step) for stationary NPCs in map thousandths
-  - cells: quantized 4-bit (1..15, hex 1..f) RLE density levels inside the 85% HPD habitat mask (or tight home cells for proven stationary entries)
-  - cutoff: server unix epoch of the last folded Harvest observation (for live merge in Fused.lua)
+Schema 3 holds four-yard HPD display spans, stationary pins and a complete binary32 mass
+field. Personal identities retain the centered distributions and shared displacement kernels
+that contributed to the field. --saved includes the Harvest save and its numbered archive;
+--log-index bounds reads to the byte offsets in combatlog/read.json. verify reloads the
+written addon in Lua 5.1 and audits its mass, HPD spans and pins against the map dimensions.
 """
 import argparse
+import base64
+import json
+import zlib
 import math
+import struct
 import sys
 import time
 from collections import Counter, defaultdict
@@ -30,7 +32,7 @@ import harvest
 import places_fusion as pf
 import places_truth as pt
 
-SCHEMA = 2
+SCHEMA = 3
 STEP = 4
 Q_MAX = 15
 PER_FILE = 12000  # entries per Lua file (2 constants each -> 24,000 << Lua 5.1's 262,143 limit)
@@ -92,7 +94,7 @@ def quantize_density(density, keep_cells, q_max=Q_MAX):
     Returns (peak, qcells, bin_means, tail_mass) where:
       - qcells: {(i, j): q} with q in 1..q_max for shading
       - bin_means: {q: mean_cell_mass} for exact numerical mass reconstruction
-      - tail_mass: total density mass outside keep_cells (for 85% HPD preservation on live merge)
+      - tail_mass: total density mass outside keep_cells (for auditing the display bins against total mass)
     """
     if not density or not keep_cells:
         return 0.0, {}, {}, 0.0
@@ -144,16 +146,13 @@ def encode_quantized_rle(qcells):
     return ";".join(parts)
 
 
-def cluster_pins(points_yd, frame, radius=4.0, with_centers=False):
-    """Cluster tight home points (yards) within `radius` and return map thousandths [(x, y)].
-    When `with_centers=True`, also returns yard cluster centers with weights [(cx, cy, count)]."""
-    if not points_yd or not frame or frame.width <= 0 or frame.height <= 0:
-        return ([], []) if with_centers else []
-    pts = sorted(points_yd)
+def cluster_pins(points_yd, frame, radius):
+    """Each serialized home point and the number of observations it represents."""
+    pts = sorted((x, y) for x, y in points_yd if 0 <= x < frame.width and 0 <= y < frame.height)
     clusters = []  # [sum_x, sum_y, count]
     for x, y in pts:
         best = None
-        best_d = radius + 1e-9
+        best_d = radius
         for cl in clusters:
             cx, cy = cl[0] / cl[2], cl[1] / cl[2]
             d = math.dist((x, y), (cx, cy))
@@ -165,17 +164,18 @@ def cluster_pins(points_yd, frame, radius=4.0, with_centers=False):
             best[2] += 1
         else:
             clusters.append([x, y, 1])
-    paired = []
+    pins = Counter()
     for sx, sy, n in clusters:
         cx, cy = sx / n, sy / n
         tx = max(0.0, min(1000.0, round(cx / frame.width * 1000.0, 1)))
         ty = max(0.0, min(1000.0, round(cy / frame.height * 1000.0, 1)))
-        paired.append(((tx, ty), (cx, cy, n)))
-    paired.sort(key=lambda item: item[0])
-    out = [item[0] for item in paired]
-    if with_centers:
-        return out, [item[1] for item in paired]
-    return out
+        # At an exclusive map edge, use the last representable interior thousandth.
+        if tx == 1000 and frame.width % STEP == 0:
+            tx = 999.9
+        if ty == 1000 and frame.height % STEP == 0:
+            ty = 999.9
+        pins[tx, ty] += n
+    return pins
 
 
 def encode_pins(pins):
@@ -186,40 +186,140 @@ def encode_bins(bin_means):
     return ",".join(f"{q:x}={bin_means[q]:.5g}" for q in sorted(bin_means) if bin_means[q] > 0.0)
 
 
-def encode_entry(meta, stationary, peak, tail_mass, bin_means, pins_str, cells_str):
+def encode_entry(meta, stationary, peak, tail_mass, bin_means, pins_str, cells_str, model):
     if not cells_str:
-        raise ValueError("cannot encode schema-2 entry with empty cells")
+        raise ValueError("cannot encode entry with empty cells")
     if not (math.isfinite(peak) and peak > 0.0):
-        raise ValueError(f"schema-2 entry requires positive finite peak, got {peak!r}")
+        raise ValueError(f"entry requires positive finite peak, got {peak!r}")
     if not (math.isfinite(tail_mass) and tail_mass >= 0.0):
-        raise ValueError(f"schema-2 entry requires nonnegative finite tail_mass, got {tail_mass!r}")
+        raise ValueError(f"entry requires nonnegative finite tail_mass, got {tail_mass!r}")
     bins_str = encode_bins(bin_means)
     if not bins_str:
-        raise ValueError("schema-2 entry requires positive bin weights")
+        raise ValueError("entry requires positive bin weights")
     stat_flag = 1 if stationary else 0
     peak_str = f"{peak:.5g}"
     tail_str = f"{tail_mass:.5g}" if tail_mass > 0.0 else "0"
     return (
         f"{meta['lives']},{meta['log']},{meta['harvest']},{meta['kind']},{stat_flag},{peak_str},{tail_str}"
-        f"\t{bins_str}\t{pins_str}\t{cells_str}"
+        f"\t{bins_str}\t{pins_str}\t{model}\t{cells_str}"
     )
 
 
-def _clip_density(density, frame, step):
-    if not frame:
-        return density
-    nx = max(1, int(math.ceil(frame.width / step)))
-    ny = max(1, int(math.ceil(frame.height / step)))
-    return {(i, j): w for (i, j), w in density.items() if 0 <= i < nx and 0 <= j < ny and w > 0}
+def packed(text):
+    return base64.b64encode(zlib.compress(text.encode("ascii"))).decode("ascii")
+
+
+def pack_mass(density):
+    """Binary32 by contiguous row span. Shuffle the four byte planes for deflate (nearby
+    weights share exponents). Each decoded cell has at most 2**-24 relative rounding error."""
+    import numpy as np
+    cells = sorted((j, i) for i, j in density)
+    header = bytearray()
+    start = 0
+    for end in range(1, len(cells) + 1):
+        j, i = cells[end-1]
+        if end == len(cells) or cells[end] != (j, i+1):
+            header.extend(struct.pack("<III", j, cells[start][1], end-start))
+            start = end
+    words = np.array([density[i,j] for j,i in cells], dtype="<f4")
+    if not math.isclose(float(words.sum(dtype=np.float64)), math.fsum(density.values()), rel_tol=2**-24):
+        raise ValueError("binary32 field mass exceeds its rounding bound")
+    if np.any(words <= 0):
+        raise ValueError("cell mass is outside binary32 range")
+    data = struct.pack("<I", len(header)) + header + words.view("u1").reshape(-1, 4).T.tobytes()
+    return base64.b64encode(zlib.compress(data)).decode("ascii")
+
+
+def kernel_grid(kernel):
+    """Consecutive equal horizontal displacements share a run, including the zero-displacement kernel."""
+    import numpy as np
+    values, indices = np.unique(kernel, return_inverse=True)
+    indices = indices.reshape(kernel.shape)
+    x, y = np.nonzero(kernel)
+    origin = kernel.shape[0] // 2
+    levels = {(int(i)-origin, int(j)-origin): int(indices[i, j])+1 for i, j in zip(x, y)}
+    weights = ",".join(f"{i+1:x}={v!r}" for i, v in enumerate(values.tolist()) if v > 0)
+    return weights + "\t" + encode_quantized_rle(levels)
+
+
+def bake_field(fields, frame, step):
+    """Store the full field factored by life and displacement. The integral of each clipped
+    translated kernel gives its map mass without expanding a kernel for every life."""
+    import numpy as np
+    from scipy.signal import fftconvolve
+    nx, ny = math.ceil(frame.width / step), math.ceil(frame.height / step)
+    lines, density = [], Counter()
+    nlog = nharvest = count = 0
+    kinds = set()
+    for kernel_name, kernel, group in fields:
+        if not group:
+            continue
+        kernel_mass = float(kernel.sum())
+        side = kernel.shape[0]
+        mid = side // 2
+        sources = Counter()
+        lines.append("K\t" + kernel_name)
+        for life, guid, kind, nvis, cells in group:
+            # Keep the whole source posterior. Each display level stores its measured mean weight.
+            _, levels, means, _ = quantize_density(cells, cells)
+            weights = {q: float(f"{v:.5g}") for q, v in means.items()}
+            terms = Counter()
+            for (i, j), level in levels.items():
+                a, b = max(0, mid-i), min(side, nx+mid-i)
+                c, d = max(0, mid-j), min(side, ny+mid-j)
+                if a >= b or c >= d:
+                    continue
+                inside = kernel_mass if (a, b, c, d) == (0, side, 0, side) else float(kernel[a:b, c:d].sum())
+                if inside > 0:
+                    terms[i,j] = weights[level] * inside
+            scale = math.fsum(terms.values())
+            if not scale:
+                continue
+            # Round-trip doubles for the normalizer: the packed model and the display are the same sum.
+            for cell in terms:
+                sources[cell] += weights[levels[cell]] / scale
+            identity = f"{life[0]}:{life[1]}" if isinstance(life, tuple) else life
+            aliases = ",".join(dict.fromkeys(str(x) for x in (identity, guid) if x is not None))
+            lines.append(f"{aliases}\t{nvis}\t{scale!r}\t{encode_bins(weights)}\t{encode_quantized_rle({c: levels[c] for c in terms})}")
+            count += 1
+            nlog += guid is not None
+            nharvest += life is not None
+            kinds.add(kind)
+        if not sources:
+            continue
+        xs, ys = zip(*sources)
+        x0, y0 = min(xs), min(ys)
+        src = np.zeros((max(xs)-x0+1, max(ys)-y0+1))
+        for (i, j), w in sources.items():
+            src[i-x0,j-y0] = w
+        result = fftconvolve(src, kernel)
+        # Integer support convolution distinguishes actual tail cells from FFT roundoff.
+        support = fftconvolve((src > 0).astype(float), (kernel > 0).astype(float)).round() > 0
+        x0 -= mid
+        y0 -= mid
+        for i, j in zip(*np.nonzero(support)):
+            x, y = int(i)+x0, int(j)+y0
+            if 0 <= x < nx and 0 <= y < ny and result[i,j] > 0:
+                density[x,y] += float(result[i,j])
+    # The serialized field's binary32 relative error bound also bounds the pre-encoding sum.
+    if not math.isclose(math.fsum(density.values()), count, rel_tol=2**-24):
+        raise ValueError(f"clipped field mass {sum(density.values())} for {count} lives")
+    meta = dict(lives=count, log=nlog, harvest=nharvest, kind="both" if len(kinds)>1 else next(iter(kinds), "calm"))
+    if not density:
+        return {}, meta, ""
+    field = pack_mass(density)
+    # Rank exactly the weights the Lua reader will see, including ties introduced by binary32.
+    density = dict(zip(density, np.asarray(list(density.values()), dtype=np.float32).tolist()))
+    return density, meta, field + "\t" + packed("\n".join(lines))
 
 
 def _lua_quote(s):
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"').replace("\t", "\\t").replace("\n", "\\n") + '"'
 
 
-def write_pack(out_dir, entries, cutoff, step, built, namespace="mine", addon_name=None):
+def write_pack(out_dir, entries, cutoff, step, built, kernels, namespace="mine", addon_name=None):
     """Write <addon_name>.toc and Data.lua (plus Data_N.lua if > PER_FILE entries)."""
-    if int(step) != STEP:
+    if step != STEP:
         raise ValueError(f"schema {SCHEMA} requires step={STEP}, got {step!r}")
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -256,8 +356,11 @@ def write_pack(out_dir, entries, cutoff, step, built, namespace="mine", addon_na
         f"CompendiumPlaces.{namespace} = {{",
         f"\tschema = {SCHEMA},",
         f"\tcutoff = {int(cutoff)},",
-        f"\tstep = {int(step)},",
+        f"\tstep = {STEP},",
         f"\tbuilt = {_lua_quote(str(built))},",
+        "\tkernels = {",
+        *(f"\t\t[{_lua_quote(k)}] = {_lua_quote(v)}," for k, v in kernels.items()),
+        "\t},",
         "\tentries = {",
     ]
     if not split:
@@ -300,14 +403,14 @@ def extract_harvest(chunks, maps):
 
     for p in chunks:
         began, schema = None, 1
-        for line in p.read_text(encoding="utf-8").split("\n"):
+        for line in (p.read_text(encoding="utf-8") if isinstance(p, Path) else p).splitlines():
             if not line:
                 continue
             r = harvest.parse_line(line, schema)
             if r["kind"] == "session":
                 began, schema = r.get("time"), r.get("schema") or 1
-                if r.get("start") in ("login", "reload"):
-                    scope += 1
+                if r.get("start") in ("login", "reload") or not scope:
+                    scope = began
                 reach = pf.num(r.get("nameplateMaxDistance"))
                 if began and began > cutoff:
                     cutoff = int(began)
@@ -419,32 +522,30 @@ def extract_harvest(chunks, maps):
     return lives, rungs, kills, walk_path, soft_by_life, cutoff
 
 
-def extract_logs(logs_dir, maps):
+def extract_logs(logs_dir, maps, offsets=None):
     """Extract positioned creature tracks and deaths from all WoWCombatLog-*.txt files in logs_dir."""
     tracks = defaultdict(list)
     deaths = defaultdict(list)
     seg = [0]
-    max_epoch = 0.0
-    files = sorted(Path(logs_dir).glob("WoWCombatLog-*.txt"))
+    files = sorted(Path(logs_dir) / name for name in offsets) if offsets is not None else sorted(Path(logs_dir).glob("WoWCombatLog-*.txt"))
     for path in files:
         with path.open("rb") as src:
-            for kind, row in pf.log_lines(src, maps, seg):
+            if offsets is not None and path.stat().st_size < offsets[path.name]:
+                raise ValueError(f"{path.name} is shorter than its indexed prefix")
+            lines = pt.prefix(src, offsets[path.name]) if offsets is not None else src
+            for kind, row in pf.log_lines(lines, maps, seg):
                 if kind == "track":
                     guid, _, seg_id, t, ui, east, south, fight, role, event = row
                     if east is not None:
                         tracks[guid].append((t, ui, east, south, bool(fight), seg_id, event, role))
-                        if t > max_epoch:
-                            max_epoch = t
                 elif kind == "death":
                     guid, _, t = row
                     deaths[guid].append(t)
-                    if t > max_epoch:
-                        max_epoch = t
     for v in tracks.values():
         v.sort()
     for v in deaths.values():
         v.sort()
-    return tracks, deaths, max_epoch, len(files)
+    return tracks, deaths, len(files)
 
 
 def _pair_stationary(npc, ui, stations, pair_vis, pair_pins, pair_tracks, step):
@@ -489,7 +590,7 @@ def _pair_stationary(npc, ui, stations, pair_vis, pair_pins, pair_tracks, step):
 
 def build_entries(lives, rungs, kills, walk_path, soft_by_life, tracks, deaths, maps, step=STEP, verbose=False):
     """Run the fused solver and export compact Lua entries for every seen (npc, uiMapID) pair."""
-    if int(step) != STEP:
+    if step != STEP:
         raise ValueError(f"schema {SCHEMA} requires step={STEP}, got {step!r}")
     import numpy as np
     t0 = time.perf_counter()
@@ -555,22 +656,18 @@ def build_entries(lives, rungs, kills, walk_path, soft_by_life, tracks, deaths, 
 
     # Index per-pair evidence for metadata, stationarity, and tight pins
     vis_by_pair = defaultdict(list)
-    harvest_lives_by_pair = defaultdict(set)
     for r in vis:
         pair = (r["npc"], r["ui"])
         if r["ui"] in maps:
             vis_by_pair[pair].append(r)
-            harvest_lives_by_pair[pair].add(r["life"])
 
     pins_by_pair = defaultdict(list)
     for p in pins_list:
         pair = (p["npc"], p["ui"])
         if p["ui"] in maps:
             pins_by_pair[pair].append(p)
-            harvest_lives_by_pair[pair].add(p["harvest_guid"])
 
     tracks_by_pair = defaultdict(list)
-    log_lives_by_pair = defaultdict(set)
     for g, tr in tracks.items():
         parts = g.split("-")
         if len(parts) < 6 or not parts[5].isdigit():
@@ -582,42 +679,24 @@ def build_entries(lives, rungs, kills, walk_path, soft_by_life, tracks, deaths, 
                 by_ui[pt_row[1]].append(pt_row)
         for ui, pts in by_ui.items():
             tracks_by_pair[npc, ui].append(pts)
-            log_lives_by_pair[npc, ui].add(g)
 
     all_pairs = set(vis_by_pair) | set(pins_by_pair) | set(tracks_by_pair)
-    seen_homes, seen_starts = pf.fused_evidence(all_pairs, vis, pins_list, tracks, pairs, step)
+    evidence = defaultdict(list)
+    for pair, life, guid, kind, nvis, cells in pf.life_fields(all_pairs, vis, pins_list, tracks, pairs, step):
+        evidence[pair].append((life, guid, kind, nvis, cells))
 
-    pinned_h = {p["harvest_guid"] for p in pins_list}
-    placed_h = pinned_h | {r["life"] for r in vis}
-    paired_l = {pairs[h] for h in placed_h if h in pairs}
-
+    from scipy.signal import convolve2d
+    pulled = convolve2d(K, C)
+    shared = {}
     entries = {}
     pair_details = {}
     for pair in sorted(all_pairs):
         npc, ui = pair
         frame = maps.get(ui)
-        h = seen_homes.get(pair, Counter())
-        s = seen_starts.get(pair, Counter())
-        if not h and not s:
-            continue
         p_vis = vis_by_pair.get(pair, ())
         p_pins = pins_by_pair.get(pair, ())
         p_tracks = tracks_by_pair.get(pair, ())
         still = _pair_stationary(npc, ui, stations, p_vis, p_pins, p_tracks, step)
-        calm_d, start_d = pf.fused_map(h, s, delta if still else K, C)
-        if h and s:
-            kind = "both"
-            density = calm_d
-        elif h:
-            kind = "calm"
-            density = calm_d
-        else:
-            kind = "start"
-            density = start_d
-        density = _clip_density(density, frame, step)
-        if not density:
-            continue
-
         # Tight settled home points (r90 <= step) for stationary NPCs
         pin_pts = []
         if still:
@@ -635,45 +714,63 @@ def build_entries(lives, rungs, kills, walk_path, soft_by_life, tracks, deaths, 
                     xs = [q[2] for q in pts[:fi]]
                     ys = [q[3] for q in pts[:fi]]
                     pin_pts.append((median(xs), median(ys)))
-        pins_th, pin_centers = cluster_pins(pin_pts, frame, radius=float(step), with_centers=True) if pin_pts else ([], [])
+        pin_counts = cluster_pins(pin_pts, frame, step)
+        pins_th = sorted(pin_counts)
 
-        # Proven stationary NPCs with settled home pins emit only the tight home cells
-        # around those pins (preserving full life mass without wide unflipped-visit halos).
-        if still and pin_centers:
-            total_mass = sum(density.values())
-            total_w = sum(n for _, _, n in pin_centers)
-            pin_density = Counter()
-            for cx, cy, n in pin_centers:
-                pin_density[pt.cell(cx, cy, step)] += total_mass * (n / total_w)
-            tight_density = _clip_density(pin_density, frame, step)
-            if tight_density:
-                density = tight_density
-                keep_set = set(density)
-            else:
-                keep_set = hpd_cells(density, 0.85)
+        records = evidence[pair]
+        if not records:
+            continue
+        groups = [[], []]
+        kernel = delta if still else K
+        # Fight-start evidence carries back through the measured pull only beside observed homes.
+        has_home = any(rec[2] == "calm" for rec in records)
+        start_kernel = (C if still else pulled) if has_home else kernel
+        if pin_counts:
+            pins = Counter()
+            for (tx, ty), n in pin_counts.items():
+                pins[pt.cell(tx * (frame.width / 1000), ty * (frame.height / 1000), step)] += n
+            nx, ny = math.ceil(frame.width/step), math.ceil(frame.height/step)
+            for life, guid, kind, nvis, cells in records:
+                if any(0 <= i < nx and 0 <= j < ny for i, j in cells):
+                    # Condition this life's location on the measured stationary home cells.
+                    # A start outside their support supplies no preference among the measured homes.
+                    homes = {c: cells[c] * frequency for c, frequency in pins.items() if cells.get(c)}
+                    groups[0].append((life, guid, kind, nvis, homes or pins))
         else:
-            keep_set = hpd_cells(density, 0.85)
-
+            for rec in records:
+                groups[int(rec[2] == "start" and start_kernel is not kernel)].append(rec)
+        field_groups = []
+        for group_kernel, group in zip((kernel, start_kernel), groups):
+            if group:
+                name = "home" if group_kernel is delta else "walk" if group_kernel is K else "pull" if group_kernel is C else "pulledWalk"
+                if name not in shared:
+                    shared[name] = packed(kernel_grid(group_kernel))
+                field_groups.append((name, group_kernel, group))
+        density, meta, model = bake_field(field_groups, frame, step)
+        if not density:
+            continue
+        keep_set = set(density) if pin_counts else hpd_cells(density, 0.85)
         peak, qcells, bin_means, tail_mass = quantize_density(density, keep_set, Q_MAX)
         if not qcells:
             continue
+        # Five significant decimal digits have at most 0.5e-4 relative rounding error.
+        rendered_mass = math.fsum(float(f"{bin_means[q]:.5g}") * n for q,n in Counter(qcells.values()).items())
+        if not math.isclose(rendered_mass + float(f"{tail_mass:.5g}"), meta["lives"], rel_tol=0.5e-4):
+            raise ValueError(f"{pair}: encoded field mass disagrees with life count")
+        if any(pt.cell(x*(frame.width/1000), y*(frame.height/1000), step) not in qcells for x,y in pins_th):
+            raise ValueError(f"{pair}: encoded pin outside tight shape")
         cells_str = encode_quantized_rle(qcells)
         n_runs = sum(part.count(",") + 1 for part in cells_str.split(";")) if cells_str else 0
 
-        h_set = harvest_lives_by_pair.get(pair, set())
-        l_set = log_lives_by_pair.get(pair, set())
-        unpaired_l = l_set - paired_l
-        meta = dict(lives=len(h_set) + len(unpaired_l), log=len(l_set), harvest=len(h_set), kind=kind)
-
         key = f"{npc}:{ui}"
-        entries[key] = encode_entry(meta, still, peak, tail_mass, bin_means, encode_pins(pins_th), cells_str)
+        entries[key] = encode_entry(meta, still, peak, tail_mass, bin_means, encode_pins(pins_th), cells_str, model)
         pair_details[pair] = dict(
             meta=meta, still=still, peak=peak, tail_mass=tail_mass, bin_means=bin_means,
-            cells=len(qcells), runs=n_runs, pins=pins_th,
+            cells=len(qcells), runs=n_runs, field_cells=len(density), pins=pins_th,
         )
 
     stats = dict(
-        entries=len(entries),
+        entries=len(entries), kernels=shared,
         plate_pairs=len(plate_p),
         death_recovered_pairs=len(pairs) - len(plate_p),
         total_pairs=len(pairs),
@@ -691,31 +788,43 @@ def build_entries(lives, rungs, kills, walk_path, soft_by_life, tracks, deaths, 
 
 
 def build_cmd(args):
-    if int(args.step) != STEP:
+    if args.step != STEP:
         raise ValueError(f"schema {SCHEMA} requires --step {STEP}, got {args.step!r}")
     t0 = time.perf_counter()
     maps = pt.frames(args.data)
     lives, rungs, kills, walk_path, soft_by_life, h_cutoff = {}, {}, [], {}, {}, 0
     n_chunks = 0
-    if args.harvest or args.through_chunk:
-        chunks = _archive_chunks(args.harvest, args.through_chunk)
+    if args.saved or args.harvest or args.through_chunk:
+        if args.saved:
+            db, chunks = harvest.journal()
+            if not db:
+                raise ValueError("Harvest SavedVariables not found")
+        else:
+            chunks = _archive_chunks(args.harvest, args.through_chunk)
         n_chunks = len(chunks)
         lives, rungs, kills, walk_path, soft_by_life, h_cutoff = extract_harvest(chunks, maps)
         print(f"harvest: {n_chunks} chunks, {len(lives)} lives, {len(kills)} kills, "
               f"{sum(len(v) for v in soft_by_life.values())} soft, cutoff={h_cutoff}", flush=True)
 
-    tracks, deaths, log_max, n_logs = {}, {}, 0.0, 0
+    tracks, deaths = {}, {}
     if args.logs:
-        tracks, deaths, log_max, n_logs = extract_logs(args.logs, maps)
+        offsets = None
+        if args.log_index:
+            index = json.loads(args.log_index.read_text())
+            offsets = {name: file["offset"] for name, file in index["files"].items()}
+        tracks, deaths, n_logs = extract_logs(args.logs, maps, offsets)
         print(f"logs: {n_logs} files, {len(tracks)} creature tracks, {len(deaths)} death GUIDs", flush=True)
 
-    cutoff = h_cutoff if h_cutoff > 0 else int(log_max)
     entries, stats = build_entries(lives, rungs, kills, walk_path, soft_by_life, tracks, deaths, maps,
                                    step=args.step, verbose=True)
     built = date.today().isoformat()
-    files = write_pack(args.out, entries, cutoff, args.step, built,
+    files = write_pack(args.out, entries, h_cutoff, args.step, built, stats["kernels"],
                        namespace=args.namespace, addon_name=args.addon_name)
     total_bytes = sum(f.stat().st_size for f in files)
+    details = stats["pair_details"].values()
+    print(f"field cells={sum(v['field_cells'] for v in details):,}, "
+          f"display cells={sum(v['cells'] for v in details):,}, display runs={sum(v['runs'] for v in details):,}, "
+          f"pins={sum(len(v['pins']) for v in details)}, stationary={sum(v['still'] for v in details)}")
     dt = time.perf_counter() - t0
     print(f"wrote {len(entries)} entries to {args.out} ({total_bytes:,} bytes, {dt:.1f}s) | "
           f"pairs={stats['total_pairs']} (plate={stats['plate_pairs']}, death=+{stats['death_recovered_pairs']}), "
@@ -723,10 +832,79 @@ def build_cmd(args):
           flush=True)
 
 
+def verify_cmd(args):
+    """Read the written addon in Lua 5.1 and check every numerical cell, display span and pin."""
+    import luagame
+    maps = pt.frames(args.data)
+    lua = luagame.runtime()
+    lua.execute(luagame.ENCODING)
+    addon = Path(__file__).resolve().parents[1] / "addon" / "Harvest_Checklist"
+    for filename in ("Game.lua", "Grid.lua", "Sources.lua", "Fused.lua"):
+        lua.execute((addon / filename).read_bytes())
+    toc, = args.pack.glob("*.toc")
+    files = [(args.pack / name).read_bytes() for name in toc.read_text().splitlines() if name.endswith(".lua")]
+    start = time.perf_counter_ns()
+    for data in files:
+        lua.execute(data)
+    load_ms = (time.perf_counter_ns() - start) / 1e6
+    check = lua.eval("""function(npc,map,w,h)
+        local C = HarvestChecklist
+        local F, G = C.Fused, C.Grid
+        local e = assert(F.Get(npc,map))
+        local runs, cells, spans, mass, kept, weakest, strongest = 0,0,0,0,0,math.huge,0
+        local lastJ, lastI, k
+        F.EachMass(e,function(i,j,v)
+            assert(i>=0 and i*e.step<w and j>=0 and j*e.step<h and v>0)
+            if lastJ~=j then k=1 end
+            if lastJ~=j or lastI+1~=i then spans=spans+1 end
+            lastI,lastJ=i,j
+            cells,mass=cells+1,mass+v
+            local row=e.rows[j]
+            while row and row[k] and row[k+1]<i do k=k+3 end
+            if row and row[k] and row[k]<=i then
+                kept,weakest=kept+v,math.min(weakest,v)
+            else strongest=math.max(strongest,v) end
+        end)
+        for _,row in pairs(e.rows) do runs=runs+#row/3 end
+        local display=F.TotalMass(e)
+        local function relative(x) return math.abs(x/e.meta.lives-1) end
+        assert(relative(mass)<=2^-24 and relative(display)<=0.5e-4,"mass mismatch")
+        -- All serialized weights are binary32. Sum-order error for n double additions is
+        -- bounded by n * machine epsilon times the total.
+        local eps=cells*2^-52*mass
+        if not (e.stationary and #e.pins>0) then
+            assert(weakest>=strongest and kept+eps>=F.HPD_MASS*mass and kept-weakest-eps<F.HPD_MASS*mass,"HPD")
+        end
+        for _,p in ipairs(F.PinsInYards(e,{w=w,h=h})) do assert(G.InShape(e.shape,p.x,p.y),"pin outside") end
+        return cells,spans,e.shape.n,runs,#e.pins,e.stationary and 1 or 0,relative(mass),relative(display)
+    end""")
+    pack = lua.globals().CompendiumPlaces
+    entries = (pack.mine or pack.shipped).entries
+    totals = [0] * 6
+    errors = [0., 0.]
+    keys = list(entries.keys())
+    for key in keys:
+        npc, ui = map(int, key.split(":"))
+        try:
+            result = check(npc, ui, maps[ui].width, maps[ui].height)
+        except Exception as exc:
+            raise ValueError(f"{key}: {exc}") from exc
+        totals = [a+b for a,b in zip(totals, result)]
+        errors = [max(a,b) for a,b in zip(errors,result[6:])]
+    data_bytes = sum(map(len,files))
+    print(f"{len(keys)} entries; full cells/spans {totals[0]:,}/{totals[1]:,}; "
+          f"display cells/runs {totals[2]:,}/{totals[3]:,}; {totals[4]} pins, {totals[5]} stationary")
+    print(f"Maximum relative mass errors: field {errors[0]:.9g}, display {errors[1]:.9g}; "
+          "0 mismatches >=1%, 0 pins outside, all HPD masks verified")
+    print(f"Lua {data_bytes:,} bytes; addon {data_bytes+toc.stat().st_size:,} bytes; Lua load {load_ms:.3f} ms")
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = cli.add_subparsers(required=True)
     b = sub.add_parser("build", help="build a Compendium_Places or Compendium_PlacesLocal addon pack")
+    b.add_argument("--saved", action="store_true", help="use Harvest SavedVariables and its numbered archive")
+    b.add_argument("--log-index", type=Path, help="read only the file prefixes recorded in combatlog/read.json")
     b.add_argument("--harvest", type=Path, help="directory of numbered Harvest .txt chunks")
     b.add_argument("--through-chunk", type=Path, help="optional last numbered .txt chunk to include")
     b.add_argument("--logs", type=Path, help="directory of WoWCombatLog-*.txt files")
@@ -736,6 +914,10 @@ def main():
     b.add_argument("--addon-name", type=str, default=None)
     b.add_argument("--step", type=int, default=4)
     b.set_defaults(run=build_cmd)
+    v = sub.add_parser("verify", help="independently audit all written fields and time their Lua load")
+    v.add_argument("--pack", type=Path, required=True)
+    v.add_argument("--data", type=Path, required=True)
+    v.set_defaults(run=verify_cmd)
     args = cli.parse_args()
     args.run(args)
 

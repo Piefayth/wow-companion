@@ -531,9 +531,12 @@ UI.WHERE = {
 if not UI.where then
 	UI.where = (C.Fused and C.Fused.HasAny()) and #UI.WHERE or 4
 end
-function UI.isFusedEntry(e, map)
+local function fusedPack(e, map)
 	local w = UI.WHERE[UI.where]
-	return (w and w.fused and e and e.npc and map and C.Fused and C.Fused.Get(e.npc, map) ~= nil) or false
+	if w and w.fused and e and e.npc and map and C.Fused then return C.Fused.Lookup(e.npc, map) end
+end
+function UI.isFusedEntry(e, map)
+	return fusedPack(e, map) ~= nil
 end
 function C.WhereNext()
 	UI.where = UI.where % #UI.WHERE + 1
@@ -862,7 +865,7 @@ local PART = { extent = "shape", fill = "shape", fused = "shape", outline = "sha
 function UI.mapParts()
 	local parts, onMap = {}, nav:Top().place.kind == "map"
 	local placed = E.sub and E.sub.e and E.sub.placed
-	if not ((placed or E.fused) and UI.mini:IsShown()) then return parts end
+	if not (UI.mini:IsShown() and (placed or E.fused or (E.sub and UI.isFusedEntry(E.sub.e, E.sub.map)))) then return parts end
 	local drawn = {}
 	for _, l in ipairs(laid.pool) do
 		if l.on then drawn[l.kind] = true end
@@ -927,77 +930,58 @@ end
 C.BookShapes = laid -- the window test counts what is drawn
 C.BookOccView = function(a, d) return UI.occView(a, d) end -- the replay holds it to the ground drawn
 
--- Bounded per-(npc, map) cache of completed paced Baked + Live merged fused views,
--- published atomically by monotonic evidence revision so fresh observations never block a frame.
-UI.FUSED_KEPT = 8
-UI.fusedViews = UI.fusedViews or {}
-UI.fusedOrder = UI.fusedOrder or {}
-local function storeFusedView(key, rec)
-	UI.fusedViews[key] = rec
-	local ord = UI.fusedOrder
-	for i = #ord, 1, -1 do
-		if ord[i] == key then table.remove(ord, i) end
+-- One published view per requesting surface (Book map or side panel). Surfaces showing
+-- the same subject share the record and the worker slot.
+local views = {}
+local function cached(e, map)
+	local pack, key, source = fusedPack(e, map)
+	if not pack then return end
+	local facts = C.Facts and C.Facts()
+	for _, rec in pairs(views) do
+		if rec.pack == pack and rec.key == key and rec.facts == facts then return rec, pack, key, source, facts end
 	end
-	table.insert(ord, 1, key)
-	while #ord > UI.FUSED_KEPT do
-		local gone = table.remove(ord)
-		UI.fusedViews[gone] = nil
-	end
+	return nil, pack, key, source, facts
 end
 
--- Return the latest resolved fused view for (e, map) without scheduling work (for framing / camera).
 function UI.peekFused(e, map)
-	local w = UI.WHERE[UI.where]
-	if not (w and w.fused and e and e.npc and map and C.Fused) then return nil end
-	local fp = C.Fused.Get(e.npc, map)
-	if not fp then return nil end
-	local facts = C.Facts and C.Facts()
-	local after = C.Fused.EffectiveCutoff(fp)
-	local hasFresh = facts and T and T.HasLiveEvidence and T.HasLiveEvidence(facts, map, e.npc, after) or false
-	if not hasFresh then return fp end
-	local rec = UI.fusedViews[e.npc .. ":" .. map]
-	if rec and rec.entry == fp and rec.after == after then return rec.view end
-	return fp
+	local rec = cached(e, map)
+	return rec and rec.view
 end
 
--- Resolve (e, map) in Fused look: reads personal C.Facts() directly by (npc, map) regardless of legacy
--- placed / claimed state, schedules a paced bs.want merge job when live evidence is newer than cached
--- revision, and returns (view, unseenShipped, waiting).
 function UI.resolveFused(e, map, asker)
-	local w = UI.WHERE[UI.where]
-	if not (w and w.fused and e and e.npc and map and C.Fused) then return nil, false, false end
-	local fp = C.Fused.Get(e.npc, map)
-	if not fp then return nil, false, false end
-	local facts = C.Facts and C.Facts()
-	local hasLocal = facts and T and T.HasLiveEvidence and T.HasLiveEvidence(facts, map, e.npc, 0) or false
-	local lastSeen = (not e.unseen and e.maps) and e.maps[map] or nil
-	local unseenShipped = fp.source == "shipped" and not hasLocal and (e.unseen or not lastSeen)
-	local after = C.Fused.EffectiveCutoff(fp)
-	local hasFresh = facts and T and T.HasLiveEvidence and T.HasLiveEvidence(facts, map, e.npc, after) or false
-	if not hasFresh then
-		return fp, unseenShipped, false
+	local rec, pack, key, source, facts = cached(e, map)
+	if not pack then return end
+	local npc = e.npc
+	local rev = T.EvidenceRev(facts, npc, map)
+	local dim = source == "shipped" and not T.HasLiveEvidence(facts, map, npc, 0) and (e.unseen or not (e.maps and e.maps[map]))
+	if rec and rec.rev == rev then
+		if asker then views[asker] = rec end
+		return rec.view, dim, false
 	end
-	local rev = T.EvidenceRev and T.EvidenceRev(facts, e.npc, map) or 0
-	local key = e.npc .. ":" .. map
-	local rec = UI.fusedViews[key]
-	if rec and rec.entry == fp and rec.after == after and rec.rev == rev then
-		local view = rec.view
-		return view, (not view.merged) and unseenShipped or false, false
-	end
-	local fallback = (rec and rec.entry == fp and rec.after == after and rec.view) or fp
 	if asker then
-		local npc = e.npc
-		bs.want(asker, "fused:" .. key, bs.RANK.extent, function()
-			local m = C.Map(map)
-			local ev = m and T.LiveEvidence(facts, map, m, npc, after, pace)
-			local merged = (ev and m) and C.Fused.MergeLive(fp, ev, m, pace) or fp
-			if merged and merged.shape and not merged.shape.outline then
-				G.Outline(merged.shape, pace)
+		local slot = "fused:" .. key
+		bs.want(asker, slot, bs.RANK.extent, function()
+			local fp = rec and rec.entry or C.Fused.Get(npc, map, pace)
+			local view = fp
+			local after = C.Fused.EffectiveCutoff(fp)
+			if fp and T.HasLiveEvidence(facts, map, npc, after) then
+				local m = C.Map(map)
+				local ev = T.LiveEvidence(facts, map, m, npc, after, pace)
+				view = C.Fused.MergeLive(fp, ev, m, pace)
 			end
-			storeFusedView(key, { entry = fp, after = after, rev = rev, view = merged or fp })
-		end, fp, rev)
+			if view then
+				G.ShapeBox(view.shape)
+				G.Outline(view.shape, pace)
+			end
+			if (C.Facts and C.Facts()) ~= facts or T.EvidenceRev(facts, npc, map) ~= rev or C.Fused.Lookup(npc, map) ~= pack then return end
+			local published = { pack=pack, key=key, facts=facts, rev=rev, entry=fp, view=view }
+			for surface, previous in pairs(views) do
+				if previous == rec then views[surface] = published end
+			end
+			for surface in pairs(bs.jobs[slot].askers) do views[surface] = published end
+		end, facts, rev)
 	end
-	return fallback, (not fallback.merged) and unseenShipped or false, true
+	return rec and rec.view, dim, true
 end
 
 -- the yards box round the player (when on map) and the resolved fused view (shape + pins), or for
@@ -1023,7 +1007,7 @@ local function boxOf(map, placed, e, resolvedFused)
 		if not x0 then return nil end
 		return { x0, y0, x1, y1 }
 	end
-	if placed then
+	if placed and not UI.isFusedEntry(e, map) then
 		for _, p in ipairs(placed.spots) do take(p.x, p.y, 10) end
 		for _, p in ipairs(B.Apart(placed)) do shaped(p) end
 		if placed.weak then shaped({ shape = placed.weak }) end
@@ -1075,16 +1059,14 @@ end
 -- make: a creature of a hundred lives is one edge, not a hundred)
 function UI.placeLayers(sub, layers, asker, heat)
 	local placed = sub.placed
-	layers.shapes, layers.heatKey, layers.drawn, layers.weak, layers.one, layers.oneLook = {}, nil, nil, nil, nil, nil
+	layers.shapes, layers.heatKey, layers.drawn, layers.weak, layers.one, layers.oneLook, layers.waiting = {}, nil, nil, nil, nil, nil, nil
 	layers.fused, layers.fusedDim, layers.fusedEdge = nil, nil, nil
 	layers.thing = sub.e and keyOf(sub.e) .. ":" .. sub.map
 	local w = UI.WHERE[UI.where]
-	if asker == "map" then bs.asking(asker, layers.thing and (layers.thing .. ":" .. (w and w.name or "")) or nil) end
+	if asker then bs.asking(asker, layers.thing and (layers.thing .. ":" .. (w and w.name or "")) or nil) end
 	local view, unseenShipped, merging = UI.resolveFused(sub.e, sub.map, asker)
+	if merging and not view then layers.waiting = true; return end
 	if view then
-		-- Unified continuous density layer (Teal + Gold ramp, subtle outer habitat contour, stationary pins).
-		-- Personal Harvest lives merge asynchronously via a paced bs.want job publishing by evidence revision
-		-- (never running synchronous T.Places / legacy trapezoid fill / unpaced merge on a draw frame).
 		local m = C.Map(sub.map)
 		layers.fused = view
 		layers.fusedDim = unseenShipped or false
@@ -1096,11 +1078,6 @@ function UI.placeLayers(sub, layers, asker, heat)
 		layers.heatKey = nil
 		for _, p in ipairs(C.Fused.PinsInYards(view, m)) do
 			layers.marks[#layers.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true, other = unseenShipped or nil }
-		end
-		if view.shape and not view.shape.outline then
-			layers.waiting = true
-			bs.want(asker, "outline:" .. tostring(layers.thing), bs.RANK.extent,
-				function() G.Outline(view.shape, pace) end, view.shape)
 		end
 		return
 	end
@@ -1191,7 +1168,7 @@ local function drawMap(sub)
 	E.atX, E.atY = select(2, player())
 	-- the set's pins (each thing's B.Pins: none for one that moves), skipping the selected creature when
 	-- rendered via a fused view so the resolved fused view is the sole source of the selected creature's marks
-	local selectedKey = (fusedView and sub.e) and keyOf(sub.e) or nil
+	local selectedKey = UI.isFusedEntry(sub.e, sub.map) and keyOf(sub.e) or nil
 	E.marks = {}
 	for _, it in ipairs(sub.set or {}) do
 		if it.e and it.map == sub.map and it.placed and (not selectedKey or keyOf(it.e) ~= selectedKey) then

@@ -1,9 +1,10 @@
-"""Offline tests for tools/places_pack.py (schema 2), addon/Harvest_Checklist/Fused.lua,
+"""Offline tests for tools/places_pack.py (schema 3), addon/Harvest_Checklist/Fused.lua,
 Places.lua live evidence, BookMap unified density hooks, Provide.lua, and WowCompanion/MapView.lua.
 
 Run with:
     python -I tools/guard.py tools/test_places_pack.py
 """
+import re
 import math
 import sys
 import tempfile
@@ -12,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import luagame
+import harness_compendium as book
 import places_fusion as pf
 import places_pack as pp
 import places_truth as pt
@@ -41,9 +43,28 @@ def _make_soft(t, facing, xy=(200.0, 200.0), npc=100, ui=1451, guid="H-1", scope
     return s
 
 
+def _fixture(lua):
+    lua.globals().DELTA = pp.packed("1=1\t0:0=1")
+
+    def entry(meta, bins, pins, cells, full_bins=None, full_cells=None):
+        n = int(meta.split(",")[0])
+        lines = [f"life{i}\t1\t{n}\t{full_bins or bins}\t{full_cells or cells}" for i in range(n)]
+        levels = dict(v.split("=") for v in (full_bins or bins).split(",") if v)
+        weights = {}
+        for row in (full_cells or cells).split(";"):
+            j, spans = row.split(":")
+            for a,b,q in re.findall(r"(\d+)(?:-(\d+))?=(\w+)", spans):
+                for i in range(int(a), int(b or a)+1):
+                    weights[i,int(j)] = float(levels.get(q, 1))
+        return "\t".join((meta, bins, pins, pp.pack_mass(weights), pp.packed("\n".join(["K\thome", *lines])), cells))
+    lua.globals().ENTRY = entry
+
+
 def _load_fused_lua():
     lua = luagame.runtime()
-    lua.execute("HarvestChecklist = {}")
+    _fixture(lua)
+    lua.execute(luagame.ENCODING)
+    lua.execute((ADDON / "Game.lua").read_text(encoding="utf-8"))
     lua.execute((ADDON / "Grid.lua").read_text(encoding="utf-8"))
     lua.execute((ADDON / "Places.lua").read_text(encoding="utf-8"))
     lua.execute("""
@@ -58,197 +79,29 @@ HarvestChecklist.Sources = {
     return lua
 
 
-def _load_bookmap_lua(with_facts=True):
-    lua = luagame.runtime()
+def _load_bookmap_lua():
+    lua, _ = book.setup(20261211, plant=True)
+    _fixture(lua)
     lua.execute("""
-WC = {
-    Style = {
-        BRONZE = { 0.6, 0.45, 0.25, 1 },
-        BRONZE_LIT = { 0.9, 0.7, 0.3, 1 },
-        GOLD = { 1, 0.82, 0, 1 },
-        JOINT = 18,
-    },
-    HasAtlas = function() return false end,
-    InCombat = function() return false end,
-    Mouse = function() return false end,
-    Say = function() end,
-    MarkIgnored = function() end,
-    Perf = { Wrap = function(_, fn) return fn end },
-    ChildFrame = function(kind, parent) return CreateFrame(kind, nil, parent) end,
-    Companion = { AddTab = function() end },
-}
-function CreateFrame(_, _, parent)
-    local lvl = parent and (parent._level + 1) or 1
-    local f = { shown = false, textures = {}, lines = {}, _level = lvl, _w = 400, _h = 300, scripts = {} }
-    function f:SetScript(ev, fn) self.scripts[ev] = fn end
-    function f:GetScript(ev) return self.scripts[ev] end
-    function f:Show() self.shown = true end
-    function f:Hide() self.shown = false end
-    function f:IsShown() return self.shown end
-    function f:SetShown(v) self.shown = v and true or false end
-    function f:SetSize(w, h) self._w, self._h = w or self._w, h or self._h end
-    function f:SetHeight(h) self._h = h end
-    function f:SetWidth(w) self._w = w end
-    function f:ClearAllPoints() end
-    function f:SetPoint() end
-    function f:SetAllPoints() end
-    function f:SetClipsChildren() end
-    function f:SetAlpha() end
-    function f:GetWidth() return self._w end
-    function f:GetHeight() return self._h end
-    function f:GetFrameLevel() return self._level end
-    function f:SetFrameLevel(n) self._level = n end
-    function f:SetScale() end
-    function f:CreateTexture()
-        local t = { offsets = {}, shown = true }
-        function t:Show() self.shown = true end
-        function t:Hide() self.shown = false end
-        function t:IsShown() return self.shown end
-        function t:SetShown(v) self.shown = v and true or false end
-        function t:SetColorTexture(r, g, b, a) self.color = { r, g, b, a } end
-        function t:SetTexture() end
-        function t:SetAtlas() end
-        function t:SetVertexColor() end
-        function t:SetDesaturation() end
-        function t:SetAlpha() end
-        function t:SetDrawLayer() end
-        function t:SetRotation() end
-        function t:ClearAllPoints() end
-        function t:SetPoint(p, rel, rp, x, y) self.pt = { x, y } end
-        function t:SetSize(w, h) self.sz = { w, h } end
-        function t:SetWidth(w) self.w = w end
-        function t:SetHeight(h) self.h = h end
-        function t:SetVertexOffset(i, x, y) self.offsets[i] = { x, y } end
-        self.textures[#self.textures + 1] = t
-        return t
-    end
-    function f:CreateLine()
-        local l = { shown = true }
-        function l:Show() self.shown = true end
-        function l:Hide() self.shown = false end
-        function l:IsShown() return self.shown end
-        function l:SetColorTexture(r, g, b, a) self.color = { r, g, b, a } end
-        function l:SetThickness(w) self.thick = w end
-        function l:SetStartPoint() end
-        function l:SetEndPoint() end
-        self.lines[#self.lines + 1] = l
-        return l
-    end
-    return f
+local C = HarvestChecklist
+local bs = C.BookState
+C.Map = function() return {w=1000,h=1000,cols=50,rows=50} end
+C.Game.ArtLayers = function()
+    if not FAIL_FRAME then return {{layerWidth=1002,layerHeight=668,tileWidth=256,tileHeight=256}} end
 end
-HarvestChecklist = {
-    Game = {
-        ArtLayers = function(map)
-            if FAIL_FRAME then return nil end
-            return { { layerWidth = 1002, layerHeight = 668, tileWidth = 256, tileHeight = 256 } }
-        end,
-        ArtTiles = function()
-            local t = {}
-            for i = 1, 12 do t[i] = 1000 + i end
-            return t
-        end,
-        MapArtID = function() return 0 end,
-        Facing = function() return 0 end,
-    },
-    MapOverlays = {},
-    Book = {
-        Drawn = function(p) return p and p.apart or nil end,
-        Apart = function(p) return (p and p.areas) or {} end,
-        Pins = function(p) return (p and p.spots) or {} end,
-        Middle = function(p) return p and p.spots and p.spots[1] or nil end,
-    },
-    Map = function() return { w = 1000, h = 1000, cols = 50, rows = 50 } end,
-}
-""")
-    for fname in ("Grid.lua", "Places.lua", "Sources.lua", "MapArt.lua", "Fused.lua"):
-        lua.execute((ADDON / fname).read_text(encoding="utf-8"))
-    if with_facts:
-        lua.execute("""
-local _facts = HarvestChecklist.Places.Facts()
-HarvestChecklist.Facts = function() return _facts end
-HarvestChecklist.ResetFacts = function()
-    _facts = HarvestChecklist.Places.Facts()
-    return _facts
-end
-""")
-    lua.execute("""
-local canvas = CreateFrame("Frame")
-local artFrame = CreateFrame("Frame", nil, canvas)
-local shapes = CreateFrame("Frame", nil, canvas)
-shapes:SetFrameLevel(artFrame:GetFrameLevel() + 2)
-local marks = CreateFrame("Frame", nil, canvas)
-marks:SetFrameLevel(shapes:GetFrameLevel() + 5)
-
-local jobs = {}
-local subjectOf = {}
+bs.player = function() end
+bs.entryAtlas = function() return "atlas" end
+local prepare = bs.prepare
 PREPARE_CALLS = 0
-HarvestChecklist.BookState = {
-    FX = { othersAt = function() return {} end },
-    P = {}, L = {}, M = {},
-    UI = {
-        mini = CreateFrame("Frame"),
-        shapes = shapes,
-        marks = marks,
-        arrow = marks:CreateTexture(),
-        ring = marks:CreateTexture(),
-        canvas = canvas,
-        view = CreateFrame("Frame"),
-        art = HarvestChecklist.MapArt.New(artFrame),
-    },
-    nav = { Top = function() return { place = { kind = "thing" } } end },
-    ART = { quest = "q" }, heats = {},
-    RANK = { extent = 1, occupancy = 2, view = 3, keep = 4, tiers = 5, open = 6 },
-    jobs = jobs,
-    subjectOf = subjectOf,
-    want = function(asker, slot, rank, make, id, id2)
-        local j = jobs[slot]
-        if not j then
-            j = { rank = rank, askers = {} }
-            jobs[slot] = j
-        end
-        j.askers[asker] = true
-        if j.run and j.run.id == id and j.run.id2 == id2 then
-            j.next = nil
-        elseif not (j.next and j.next.id == id and j.next.id2 == id2) then
-            j.next = { id = id, id2 = id2, make = make }
-        end
-    end,
-    asking = function(asker, subject)
-        if subjectOf[asker] == subject then return end
-        subjectOf[asker] = subject
-        for slot, j in pairs(jobs) do
-            j.askers[asker] = nil
-            if not next(j.askers) then jobs[slot] = nil end
-        end
-    end,
-    runAllJobs = function()
-        local ran = 0
-        while next(jobs) do
-            local slot, j = next(jobs)
-            if not j.run then
-                j.run, j.next = { id = j.next.id, id2 = j.next.id2, co = coroutine.create(j.next.make) }, nil
-            end
-            local ok, err = coroutine.resume(j.run.co)
-            assert(ok, err)
-            if coroutine.status(j.run.co) == "dead" then
-                j.run = nil
-                if not j.next then jobs[slot] = nil end
-                ran = ran + 1
-            end
-        end
-        return ran
-    end,
-    walksUnknown = function() return false end,
-    keyOf = function(e) return "npc:" .. tostring(e.npc) end,
-    spent = function() return false end,
-    pace = function() end,
-    keep = function() end,
-    prepare = function(p) PREPARE_CALLS = PREPARE_CALLS + 1; return p end,
-    heatOf = function() return nil end,
-    best = function() end, nameOf = function() return "x" end, zoneName = function() return "z" end,
-    lastMap = function() end, player = function() return nil end, yards = function() return "" end,
-    join = function() return "" end, entryAtlas = function() return "atlas" end,
-}
+bs.prepare = function(p) PREPARE_CALLS = PREPARE_CALLS+1; return prepare(p) end
+function bs.runAllJobs()
+    local ran = 0
+    bs.sliceEnd = math.huge
+    while next(bs.jobs) do if bs.heatWork() then ran=ran+1 end end
+    return ran
+end
+WC.Use = function(name) return PROVIDED[name] end
+WC.Has = function(name) return PROVIDED[name] ~= nil end
 """)
     lua.execute((ADDON / "BookMap.lua").read_text(encoding="utf-8"))
     return lua
@@ -279,32 +132,32 @@ class PlacesPackTest(unittest.TestCase):
         encoded_cells = pp.encode_quantized_rle(qcells)
         entry_str = pp.encode_entry(
             dict(lives=3, log=2, harvest=1, kind="both"),
-            False, peak, tail_mass, bin_means, "", encoded_cells,
+            False, peak, tail_mass, bin_means, "", encoded_cells, pp.pack_mass(density) + "\t" + pp.packed("K\thome"),
         )
 
         # Producer rejects nonpositive peak, empty bins, empty cells, and step != 4
         with self.assertRaises(ValueError):
-            pp.encode_entry(dict(lives=1, log=1, harvest=0, kind="calm"), False, 0.0, 0.0, {15: 1.0}, "", encoded_cells)
+            pp.encode_entry(dict(lives=1, log=1, harvest=0, kind="calm"), False, 0.0, 0.0, {15: 1.0}, "", encoded_cells, "invalid")
         with self.assertRaises(ValueError):
-            pp.encode_entry(dict(lives=1, log=1, harvest=0, kind="calm"), False, 1.0, 0.0, {}, "", encoded_cells)
+            pp.encode_entry(dict(lives=1, log=1, harvest=0, kind="calm"), False, 1.0, 0.0, {}, "", encoded_cells, "invalid")
         with self.assertRaises(ValueError):
-            pp.build_entries({}, {}, [], {}, {}, {}, {}, {}, step=8)
+            pp.build_entries({}, {}, [], {}, {}, {}, {}, {}, step=4.5)
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ValueError):
-                pp.write_pack(tmp, {}, cutoff=0, step=8, built="2026-12-11")
+                pp.write_pack(tmp, {}, cutoff=0, step=4.5, built="2026-12-11", kernels={})
 
         # Load into Lua and verify exact total mass reconstruction (< 0.1% error)
         lua.globals().RAW_ENTRY = entry_str
         lua.execute("""
 CompendiumPlaces = {
     mine = {
-        schema = 2, cutoff = 1000, step = 4, built = "2026-12-11",
+        schema = 3, kernels = {home=DELTA}, cutoff = 1000, step = 4, built = "2026-12-11",
         entries = {
             ["100:1451"] = RAW_ENTRY,
-            ["101:1451"] = "1,1,0,calm,0,0,0\\tf=1\\t\\t5:10=f",
-            ["102:1451"] = "1,1,0,calm,0,-2,0\\tf=1\\t\\t5:10=f",
-            ["103:1451"] = "1,1,0,calm,0,1,0\\t\\t\\t5:10=f",
-            ["104:1451"] = "1,1,0,calm,0,1,0\\t1=0.1\\t\\t5:10=f",
+            ["101:1451"] = ENTRY("1,1,0,calm,0,0,0", "f=1", "", "5:10=f"),
+            ["102:1451"] = ENTRY("1,1,0,calm,0,-2,0", "f=1", "", "5:10=f"),
+            ["103:1451"] = ENTRY("1,1,0,calm,0,1,0", "", "", "5:10=f"),
+            ["104:1451"] = ENTRY("1,1,0,calm,0,1,0", "1=0.1", "", "5:10=f"),
         },
     },
 }
@@ -331,7 +184,7 @@ CompendiumPlaces = {
         lua = _load_fused_lua()
         F = lua.globals().HarvestChecklist.Fused
 
-        # Empty shipped shell (schema 2, step 4)
+        # Empty shipped shell (schema 3, step 4)
         lua.execute((ROOT / "addon" / "Compendium_Places" / "Data.lua").read_text(encoding="utf-8"))
         self.assertFalse(F.HasAny())
 
@@ -339,17 +192,17 @@ CompendiumPlaces = {
         lua.execute("""
 CompendiumPlaces.mine = {
     schema = 1, cutoff = 1000, step = 4, built = "2026-12-10",
-    entries = { ["11737:1451"] = "10,8,4,both\\t\\t5:10\\t5:10-11" },
+    entries = { ["11737:1451"] = ENTRY("10,8,4,both", "", "5:10", "5:10-11") },
 }
 """)
         self.assertFalse(F.HasAny())
         self.assertIsNone(F.Get(11737, 1451))
 
-        # Schema 2 with incompatible step = 8 rejected
+        # Schema 3 with incompatible step = 8 rejected
         lua.execute("""
 CompendiumPlaces.mine = {
-    schema = 2, cutoff = 1000, step = 8, built = "2026-12-11",
-    entries = { ["11737:1451"] = "10,8,4,both,0,1.0,0\\tf=1.0\\t\\t10:10=f" },
+    schema = 3, kernels = {home=DELTA}, cutoff = 1000, step = 8, built = "2026-12-11",
+    entries = { ["11737:1451"] = ENTRY("10,8,4,both,0,1.0,0", "f=1.0", "", "10:10=f") },
 }
 """)
         self.assertFalse(F.HasAny())
@@ -361,14 +214,14 @@ CompendiumPlaces.mine = {
         lua.execute("""
 CompendiumPlaces = {
     mine = {
-        schema = 2, cutoff = 2000, step = 4, built = "2026-12-11",
+        schema = 3, kernels = {home=DELTA}, cutoff = 2000, step = 4, built = "2026-12-11",
         entries = {
             -- Baked mass 100 in cell (10,10), zero tail
-            ["201:1451"] = "100,100,0,calm,0,100,0\\tf=100\\t\\t10:10=f",
+            ["201:1451"] = ENTRY("100,100,0,calm,0,100,0", "f=100", "", "10:10=f"),
             -- Baked mass 1 in cell (10,10), zero tail
-            ["202:1451"] = "1,1,0,calm,0,1,0\\tf=1\\t\\t10:10=f",
-            -- Baked mass 85 in cell (10,10) + tailMass 15 (= 100 total, cell (10,10) is right at 85% HPD)
-            ["203:1451"] = "100,100,0,calm,0,85,15\\tf=85\\t\\t10:10=f",
+            ["202:1451"] = ENTRY("1,1,0,calm,0,1,0", "f=1", "", "10:10=f"),
+            -- Baked A=8.5 and B=1.5. Only A is painted before adding C.
+            ["203:1451"] = ENTRY("10,10,0,calm,0,8.5,1.5", "f=8.5", "", "10:10=f", "f=8.5,1=1.5", "10:10=f,11=1"),
         },
     },
 }
@@ -392,9 +245,8 @@ CompendiumPlaces = {
             end
             local mB = F.MergeLive(F.Get(202, 1451), { rev = 2, lives = lives100 }, m)
 
-            -- Tail mass test: Baked 85 + tailMass 15 + 1 live unit spread over 100 cells ->
-            -- total = 101, target = 85.85 -> needs cell (10,10) (85) + 85 of the 100 live cells (0.85) = 86 cells, NOT 101!
-            local mC = F.MergeLive(F.Get(203, 1451), evA, m)
+            local mC = F.MergeLive(F.Get(203, 1451), {lives={lives100[1]}}, m)
+            assert(G.InShape(mC.shape,42,42) and G.InShape(mC.shape,46,42) and not G.InShape(mC.shape,202,202))
 
             return {
                 wide_n = wide100.n,
@@ -419,8 +271,8 @@ CompendiumPlaces = {
         self.assertFalse(res.mB_in_baked)
         self.assertTrue(res.mB_in_live)
         self.assertEqual(res.mB_liveAdded, 100)
-        self.assertEqual(res.mC_cells, 86)
-        self.assertAlmostEqual(res.mC_total, 101.0, places=3)
+        self.assertEqual(res.mC_cells, 2)
+        self.assertAlmostEqual(res.mC_total, 11.0, places=3)
 
     def test_real_places_per_life_counting_inner_radii_same_second_and_cutoff_crossing(self):
         """Exercise real Places.lua T.Add -> T.LiveEvidence -> F.MergeLive:
@@ -433,17 +285,17 @@ CompendiumPlaces = {
         lua.execute("""
 CompendiumPlaces = {
     mine = {
-        schema = 2, cutoff = 2000, step = 4, built = "2026-12-11",
+        schema = 3, kernels = {home=DELTA}, cutoff = 2000, step = 4, built = "2026-12-11",
         entries = {
-            ["300:1451"] = "1,1,0,calm,0,1.0,0\\tf=1.0\\t\\t10:10=f",
-            ["301:1451"] = "1,1,0,calm,0,1.0,0\\tf=1.0\\t\\t10:10=f",
-            ["302:1451"] = "1,1,0,calm,0,1.0,0\\tf=1.0\\t\\t10:10=f",
+            ["300:1451"] = ENTRY("1,1,0,calm,0,1.0,0", "f=1.0", "", "10:10=f"),
+            ["301:1451"] = ENTRY("1,1,0,calm,0,1.0,0", "f=1.0", "", "10:10=f"),
+            ["302:1451"] = ENTRY("1,1,0,calm,0,1.0,0", "f=1.0", "", "10:10=f"),
         },
     },
     shipped = {
-        schema = 2, cutoff = 5000, step = 4, built = "2026-12-11",
+        schema = 3, kernels = {home=DELTA}, cutoff = 5000, step = 4, built = "2026-12-11",
         entries = {
-            ["303:1451"] = "1,1,0,calm,0,1.0,0\\tf=1.0\\t\\t10:10=f",
+            ["303:1451"] = ENTRY("1,1,0,calm,0,1.0,0", "f=1.0", "", "10:10=f"),
         },
     },
 }
@@ -488,7 +340,7 @@ CompendiumPlaces = {
             -- 4. Shipped pack entry (cutoff 5000) + personal sighting at t=1500 (< 5000) -> MUST merge (effectiveCutoff = 0)
             T.Add(f, { kind = "dialog", src = "npc", id = 303, life = 30, map = 1451, x = 600, y = 600 }, 1500, 1, 45)
             local e303 = F.Get(303, 1451)
-            local has303 = F.HasNewerLive(f, 1451, 303, e303)
+            local has303 = T.HasLiveEvidence(f, 1451, 303, F.EffectiveCutoff(e303))
             local m303 = F.MergeLive(e303, T.LiveEvidence(f, 1451, m, 303, F.EffectiveCutoff(e303)), m)
 
             return {
@@ -530,15 +382,15 @@ CompendiumPlaces = {
         self.assertTrue(res.has303)
         self.assertEqual(res.m303_added, 1)
 
-    def test_stationary_guard_precision_per_life_movement_and_weak_cache_gc(self):
+    def test_stationary_guard_precision_per_life_movement_and_view_collection(self):
         lua = _load_fused_lua()
         lua.execute("""
 CompendiumPlaces = {
     mine = {
-        schema = 2, cutoff = 2000, step = 4, built = "2026-12-11",
+        schema = 3, kernels = {home=DELTA}, cutoff = 2000, step = 4, built = "2026-12-11",
         entries = {
             -- Stationary NPC pinned at (300, 400) yards on 1000x1000 map, mass 5.0
-            ["4949:1454"] = "5,5,2,calm,1,5.0,0\\tf=5.0\\t300,400\\t100:75=f",
+            ["4949:1454"] = ENTRY("5,5,2,calm,1,5.0,0", "f=5.0", "300,400", "100:75=f"),
         },
     },
 }
@@ -575,22 +427,15 @@ CompendiumPlaces = {
             } }
             local mMixed = F.MergeLive(thrall, evMixed, m)
 
-            -- 5. Weak-key cache GC test: a guarded standalone entry must be collectible (no self-ref leak)
+            -- Neither hydration nor merging owns a completed view once the caller releases it.
             local probe = setmetatable({}, { __mode = "v" })
             do
-                local tmp = {
-                    rows = { [100] = { 75, 75, 15 } },
-                    shape = { step = 4, rows = { [100] = { 75, 75 } }, j0 = 100, j1 = 100, n = 1 },
-                    step = 4, peak = 5.0, bins = { [15] = 5.0 }, tailMass = 0,
-                    stationary = true, pins = { { x = 300, y = 400 } }, maxQ = 15,
-                }
-                probe[1] = tmp
-                local guarded = F.MergeLive(tmp, ev35, m)
-                assert(guarded == tmp)
+                local tmp = F.Get(4949, 1454)
+                probe[1], probe[2] = tmp, F.MergeLive(tmp, ev7, m)
+                assert(F.MergeLive(tmp, ev35, m) == tmp)
             end
             collectgarbage("collect")
-            collectgarbage("collect")
-            local collected = probe[1] == nil
+            local collected = probe[1] == nil and probe[2] == nil
 
             return {
                 m7_merged = m7.merged == true,
@@ -658,7 +503,7 @@ CompendiumPlaces = {
         self.assertLess(soft_cells_11737, base_cells_11737)
 
         with tempfile.TemporaryDirectory() as tmp:
-            files = pp.write_pack(tmp, entries_soft, cutoff=1797000000, step=4, built="2026-12-11", namespace="mine")
+            files = pp.write_pack(tmp, entries_soft, cutoff=1797000000, step=4, built="2026-12-11", kernels=stats_soft["kernels"], namespace="mine")
             lua = _load_fused_lua()
             for f in files:
                 lua.execute(f.read_text(encoding="utf-8"))
@@ -678,20 +523,20 @@ CompendiumPlaces = {
         - noMap() clears E.heatKey, E.drawn, E.weak, E.fused when frame() fails.
         - Switching looks on the same creature cancels previously queued legacy occupancy jobs.
         """
-        lua = _load_bookmap_lua(with_facts=True)
+        lua = _load_bookmap_lua()
         lua.execute("""
 CompendiumPlaces = {
     shipped = {
-        schema = 2, cutoff = 5000, step = 4, built = "2026-12-10",
+        schema = 3, kernels = {home=DELTA}, cutoff = 5000, step = 4, built = "2026-12-10",
         entries = {
-            ["4949:1454"] = "5,5,2,calm,1,5.0,0\\tf=5.0\\t500,500\\t125:125=f",
-            ["6466:1454"] = "10,10,0,calm,1,10.0,0\\tf=10.0\\t300,400\\t100:75=f",
+            ["4949:1454"] = ENTRY("5,5,2,calm,1,5.0,0", "f=5.0", "500,500", "125:125=f"),
+            ["6466:1454"] = ENTRY("10,10,0,calm,1,10.0,0", "f=10.0", "300,400", "100:75=f"),
         },
     },
     mine = {
-        schema = 2, cutoff = 2000, step = 4, built = "2026-12-11",
+        schema = 3, kernels = {home=DELTA}, cutoff = 2000, step = 4, built = "2026-12-11",
         entries = {
-            ["11737:1451"] = "20,15,8,both,0,2.0,0\\t4=0.5,8=1.0,f=2.0\\t\\t10:9-10=4,11=f;11:9-11=8",
+            ["11737:1451"] = ENTRY("20,15,8,both,0,2.0,0", "4=0.5,8=1.0,f=2.0", "", "10:9-10=4,11=f;11:9-11=8"),
         },
     },
 }
@@ -718,6 +563,7 @@ CompendiumPlaces = {
             local lUnseen = { marks = {} }
             UI.placeLayers({ e = { npc = 4949, unseen = true, maps = {} }, map = 1454, placed = { spots = {}, areas = {}, claimed = true } }, lUnseen, "map", false)
             bs.runAllJobs()
+            UI.placeLayers({e={npc=4949,unseen=true,maps={}},map=1454}, lUnseen, "map")
 
             -- 2. Claim-backed first local visit on shipped entry 4949 (area only, so BookFind hands back placed.claimed=true!)
             --    Record is at t=1200 (< shipped.cutoff 5000), far from home (700, 500) so not guarded.
@@ -736,12 +582,16 @@ CompendiumPlaces = {
             local e6466 = { npc = 6466, maps = { [1454] = 1000 } }
             local p6466 = { spots = { { x = 100, y = 100 } }, areas = { { shape = wideLegacy } } }
             bs.drawMap({ e = e6466, map = 1454, placed = p6466, set = { { e = e6466, map = 1454, placed = p6466 } } })
+            bs.runAllJobs()
+            bs.drawMap(E.sub)
             local marksCount6466 = #E.marks
             local markX6466 = E.marks[1] and E.marks[1].x
             local framedCx6466 = E.target and E.target.cx
 
             -- 4. Framing includes distant live mover once merged (npc 4949 moved to x=700)
             bs.drawMap({ e = { npc = 4949, maps = { [1454] = 1200 } }, map = 1454, placed = { spots = {}, areas = {}, claimed = true } })
+            bs.runAllJobs()
+            bs.drawMap(E.sub)
             local framedCx4949 = E.target and E.target.cx
             local fusedPrepareCalls = PREPARE_CALLS
 
@@ -805,6 +655,8 @@ CompendiumPlaces = {
                     UI.where = #UI.WHERE
                     local lNil = { marks = {} }
                     UI.placeLayers({ e = { npc = 11737, maps = { [1451] = 1900 } }, map = 1451, placed = nil }, lNil, "panel")
+                    bs.runAllJobs()
+                    UI.placeLayers({e={npc=11737,maps={}},map=1451},lNil,"panel")
                     return lNil.fused ~= nil and lNil.heatKey == nil
                 end)(),
             }
@@ -837,26 +689,21 @@ CompendiumPlaces = {
     def test_mapview_paced_fused_rendering_and_shared_color(self):
         """Verify WC.MapView paces large fused grids across OnUpdate frames using cap.fusedColor
         and cancels cleanly on Hide()."""
-        lua = _load_bookmap_lua(with_facts=True)
+        lua = _load_bookmap_lua()
         lua.execute("""
 local _clock = 0
 function debugprofilestop()
     _clock = _clock + 0.8
     return _clock
 end
-local cap = {
-    new = function(parent) return HarvestChecklist.MapArt.New(parent) end,
-    look = function() return HarvestChecklist.MapArt.LOOK end,
-    size = function(map) return HarvestChecklist.Map(map) end,
-    fusedColor = function(q, maxQ, dim) return HarvestChecklist.MapArt.FusedColor(q, maxQ, dim) end,
-}
-WC.Has = function(name) return name == "mapArt" end
-WC.Use = function(name) return name == "mapArt" and cap or nil end
+local rgba = {WC.Use("mapArt").fusedColor(1,15,false)}
+assert(#rgba == 4)
+for _, v in ipairs(rgba) do assert(type(v) == "number") end
 """)
         lua.execute((CORE / "MapView.lua").read_text(encoding="utf-8"))
         res = lua.eval("""(function()
             local mv = WC.MapView(CreateFrame("Frame"))
-            -- Build a synthetic fused view with 300 spans so 0.05 ms/call triggers pacing (> 2 ms)
+            -- Build a synthetic fused view with 300 spans so the advancing clock crosses the draw budget
             local rows = {}
             for j = 1, 30 do
                 local r = {}
@@ -872,10 +719,10 @@ WC.Use = function(name) return name == "mapArt" and cap or nil end
             while mv.layCo do
                 frames = frames + 1
                 mv.layFrame:GetScript("OnUpdate")(mv.layFrame, 0.016)
-                if frames > 50 then break end
+                assert(frames <= 301)
             end
             local fillCount = mv.shapeFillCount
-            local c1 = mv.shapeFills[1] and mv.shapeFills[1].color
+            local c1 = mv.shapeFills[1] and mv.shapeFills[1].colour
             local rExp, gExp, bExp, aExp = HarvestChecklist.MapArt.FusedColor(2, 15, false)
             local colorMatch = c1 and math.abs(c1[1] - rExp) < 1e-6 and math.abs(c1[2] - gExp) < 1e-6
                 and math.abs(c1[3] - bExp) < 1e-6 and math.abs(c1[4] - aExp) < 1e-6
@@ -885,6 +732,10 @@ WC.Use = function(name) return name == "mapArt" and cap or nil end
             local hadCo = mv.layCo ~= nil
             mv:Hide()
             local cancelled = mv.layCo == nil and mv.layFrame:GetScript("OnUpdate") == nil
+            mv:Draw({map=1454, areas={{mw=1000,mh=1000,fused=view,fusedDim=true}}},240,160)
+            while mv.layCo do mv.layFrame:GetScript("OnUpdate")() end
+            assert(mv.shapeFillCount == 300 and mv.shapeSig and not mv.layingSig)
+            for _, t in ipairs(mv.shapeFills) do assert(t:IsShown()) end
 
             return {
                 ok = ok,
@@ -903,6 +754,163 @@ WC.Use = function(name) return name == "mapArt" and cap or nil end
         self.assertTrue(res.colorMatch)
         self.assertTrue(res.hadCo)
         self.assertTrue(res.cancelled)
+
+    def test_registered_panel_discards_superseded_job(self):
+        lua, _ = book.setup(20261211, plant=True)
+        _fixture(lua)
+        lua.globals().RAW = lua.globals().ENTRY(
+            "1,1,0,calm,0,1,0", "f=1", "", "0:0=f")
+        lua.execute("""
+local C = HarvestChecklist
+local bs, T = C.BookState, C.Places
+C.Read()
+while not C.Ready() do TICK(1/60,true) end
+local npc = 4
+local e = assert(bs.book.npcs[npc])
+e.maps[MAP] = nil
+C.BookPlaceOf = function() error("unexpected legacy placement lookup") end
+CompendiumPlaces = {mine={schema=3, step=4, cutoff=NOW, kernels={home=DELTA}, entries={[npc..":"..MAP]=RAW}}}
+bs.UI.where = #bs.UI.WHERE
+local function see(time)
+    T.Add(C.Facts(), {kind="vendor",npc=npc,map=MAP,x=500,y=500},time,1)
+end
+see(NOW+1)
+local first = PROVIDED.compendium.map("npc",npc,MAP)
+assert(first.map == MAP and first.loading and #first.areas == 0)
+local slot = "fused:"..npc..":"..MAP
+-- The real worker advances the harness clock on each budget check.
+bs.sliceEnd = debugprofilestop()+3.1
+bs.heatWork("panel")
+assert(bs.jobs[slot].run and coroutine.status(bs.jobs[slot].run.co) == "suspended")
+see(NOW+2)
+bs.sliceEnd = math.huge
+while bs.jobs[slot] do bs.heatWork("panel") end
+assert(not bs.UI.peekFused(e,MAP), "superseded revision published")
+assert(PROVIDED.compendium.map("npc",npc,MAP).loading)
+-- A replacement facts object can have exactly the same numeric revision.
+bs.sliceEnd = debugprofilestop()+3.1
+bs.heatWork("panel")
+assert(bs.jobs[slot].run)
+local prior = C.Facts()
+local replacement = {}
+for k,v in pairs(prior) do replacement[k]=v end
+C.Facts = function() return replacement end
+bs.sliceEnd = math.huge
+while bs.jobs[slot] do bs.heatWork("panel") end
+C.Facts = function() return prior end
+assert(not bs.UI.peekFused(e,MAP), "superseded facts published")
+assert(PROVIDED.compendium.map("npc",npc,MAP).loading)
+while bs.jobs[slot] do bs.heatWork("panel") end
+local final = PROVIDED.compendium.map("npc",npc,MAP)
+assert(#final.areas == 1 and not final.loading)
+assert(math.abs(C.Fused.TotalMass(final.areas[1].fused)-3) < 1e-8)
+""")
+
+    def test_repeat_visit_weight_speed_and_exact_disc(self):
+        lua = _load_fused_lua()
+        lua.execute("""
+local C, id, map = HarvestChecklist, 4, 1451
+local T, F, m = C.Places, C.Fused, {w=1000,h=1000}
+local f = T.Facts()
+local notifications = {}
+T.PlaceDirty = function(npc, ui) notifications[#notifications+1] = T.EvidenceRev(f,npc,ui) end
+local vendor = {kind="vendor",npc=id,map=map,x=100,y=100}
+T.Add(f,vendor,99,1)
+T.Add(f,vendor,101,1)
+assert(notifications[1] == 1 and notifications[2] == 2 and #f.sights[id][map] == 1)
+assert(#T.LiveEvidence(f,map,m,id,100).lives == 1 and T.HasLiveEvidence(f,map,id,100))
+T.Add(f, {kind="session",schema=22,nameplateShowFriendlyNpcs="1",nameplateShowEnemies="1",
+    nameplateShowEnemyMinus="1",nameplateShowAll="1",nameplateShowOffscreen="1",nameplateMaxDistance="45"},90,1,45)
+local function edge(kind,x,speed,t)
+    T.Add(f,{kind="edge",edge=kind,npc=id,life=2,map=map,x=x,y=202,speed=speed,
+        combat=false,threat=-1,tap=false,mine=false},t,1,45)
+end
+edge("in",202,0,102)
+edge("hold",202,0,103)
+edge("hold",202,0,104)
+edge("out",202,1,105)
+edge("in",802,1,106)
+local lf = T.LiveEvidence(f,map,m,id,101).lives[1]
+assert(lf.moving and #lf.visits == 2 and #lf.visits[1].cons == 3 and #lf.visits[2].cons == 1)
+local motion = T.LiveEvidence(f,map,m,id,104).lives[1]
+assert(motion.moving and #motion.visits == 1)
+edge("out",802,2,107)
+local out = T.LiveEvidence(f,map,m,id,106).lives[1]
+assert(out.moving and #out.visits == 0 and T.HasLiveEvidence(f,map,id,106))
+CompendiumPlaces = {mine={schema=3,step=4,kernels={home=DELTA},entries={
+    ["4:1451"]=ENTRY("1,1,0,calm,0,1,0","f=1","","1:1=f")}}}
+local base = F.Get(id,map)
+local function weight(view,i,j)
+    local row = view.rows[j] or {}
+    for k=1,#row,3 do if row[k]<=i and row[k+1]>=i then return view.bins[row[k+2]] end end
+    return 0
+end
+-- Each visit constrains one cell. Resampling the first three times still contributes half.
+for _,v in ipairs(lf.visits) do for _,c in ipairs(v.cons) do c.lo,c.hi=0,1 end end
+local v = F.MergeLive(base,{lives={lf}},m)
+assert(math.abs(weight(v,50,50)-0.5)<1e-8 and math.abs(weight(v,200,50)-0.5)<1e-8)
+-- The baked cell is guaranteed visible; admitting it to the live disc changes its numerical weight.
+local disc = {visits={{cons={{x=0.979,y=6,lo=0,hi=3}}}}}
+v = F.MergeLive(base,{lives={disc}},m)
+assert(weight(v,1,1) == 1)
+-- Revisit the named folded unit at a different cell.
+lf.id = "life0"
+v = F.MergeLive(base,{lives={lf}},m)
+assert(v.liveAdded==0 and math.abs(F.TotalMass(v)-1)<1e-8)
+assert(math.abs(weight(v,1,1)-1/3)<1e-8 and math.abs(weight(v,200,50)-1/3)<1e-8)
+""")
+
+    def test_clipped_life_mass_and_serialized_pin(self):
+        import numpy as np
+        frame = pt.Frame(1, 1000, 1000, 1000, 1000)
+        delta = np.ones((1, 1))
+        fields = [("home",delta,[
+            ("a",None,"calm",1,{(-1,0):0.96,(0,0):0.04}),
+            ("b",None,"calm",1,{(-1,0):1}),
+            (None,"c","start",1,{(1,0):1})])]
+        density, meta, _ = pp.bake_field(fields,frame,pp.STEP)
+        self.assertEqual(meta,dict(lives=2,harvest=1,log=1,kind="both"))
+        self.assertEqual(density,{(0,0):1,(1,0):1})
+
+        guid = "Creature-0-1-1-1-4949-0001"
+        tracks = {guid:[(10,1,3.99,3.99,False,1,"SPELL_CAST_SUCCESS","src"),
+                        (11,1,3.99,3.99,False,1,"SPELL_CAST_SUCCESS","src")]}
+        entries, info = pp.build_entries({}, {}, [], {}, {}, tracks, {}, {1:frame})
+        lua = _load_fused_lua()
+        with tempfile.TemporaryDirectory() as tmp:
+            files = pp.write_pack(tmp,entries,0,pp.STEP,"test",info["kernels"])
+            lua.execute(files[0].read_bytes())
+        lua.execute("""
+local C = HarvestChecklist
+local e = C.Fused.Get(4949,1)
+assert(e.stationary and #e.pins == 1 and e.pins[1].x == 4 and e.pins[1].y == 4)
+assert(C.Grid.InShape(e.shape,4,4) and C.Fused.TotalMass(e)==1)
+local life = {id="Creature-0-1-1-1-4949-0001", moving=true, visits={{shape=C.Grid.BoxShape(201,201,203,203)}}}
+local revised = C.Fused.MergeLive(e,{lives={life}},{w=1000,h=1000})
+assert(revised.liveAdded==0 and math.abs(C.Fused.TotalMass(revised)-1)<1e-7)
+assert(C.Grid.InShape(revised.shape,4,4) and C.Grid.InShape(revised.shape,202,202))
+""")
+
+    def test_log_only_build_has_zero_harvest_cutoff(self):
+        from argparse import Namespace
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "UiMapAssignment.csv").write_text("UiMapID\n")
+            stamp = "12/11/2026 08:00:00.000-6  "
+            (root / "WoWCombatLog-test.txt").write_text(
+                stamp + "COMBAT_LOG_VERSION,22,ADVANCED_LOG_ENABLED,1\n" +
+                stamp + "UNIT_DIED,0,x,x,x,Creature-0-1-1-1-4949-0001\n")
+            args = Namespace(step=4, data=root, saved=False, harvest=None, through_chunk=None,
+                             logs=root, log_index=None, out=root / "pack", namespace="mine", addon_name=None)
+            with redirect_stdout(StringIO()) as log:
+                pp.build_cmd(args)
+            self.assertIn("1 death GUIDs", log.getvalue())
+            lua = _load_fused_lua()
+            lua.execute((args.out / "Data.lua").read_bytes())
+            self.assertEqual(lua.globals().CompendiumPlaces.mine.cutoff, 0)
 
     def test_pair_stationary_tolerates_rare_ceremony_step_but_detects_patrol(self):
         still_track = [(float(i), 1454, 445.1, 353.8, False, 1, "SPELL_CAST_SUCCESS", "src") for i in range(100)]

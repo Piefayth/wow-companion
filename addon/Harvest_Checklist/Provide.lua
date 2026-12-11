@@ -336,7 +336,7 @@ WC.Provide("mapArt", "Compendium", {
 	new = function(parent) return C.MapArt and C.MapArt.New(parent) or nil end,
 	look = function() return C.MapArt and C.MapArt.LOOK or nil end,
 	size = function(map) return C.Map and C.Map(map) or nil end,
-	fusedColor = function(q, maxQ, dim) return C.MapArt and C.MapArt.FusedColor(q, maxQ, dim) end,
+	fusedColor = function(...) if C.MapArt then return C.MapArt.FusedColor(...) end end,
 }, { rank = 10 })
 
 -- Structured Compendium read-only summary for Core/Agent panels (Harvest vs Claims kept apart).
@@ -538,12 +538,13 @@ local function thingMap(kind, id, requested)
 	if not e then return result end
 	local here = C.BookState.player()
 	local map = requested or (here and e.maps[here] and here) or C.BookState.lastMap(e)
-	local m = map and e.maps[map] and C.Map(map)
+	local UI = C.BookState.UI
+	local isFused = UI and UI.isFusedEntry and UI.isFusedEntry(e, map)
+	local m = map and (isFused or e.maps[map]) and C.Map(map)
 	if not m then return result end
 	result.map = map
-	local placed, pending = C.BookPlaceOf(e, map)
-	local UI = C.BookState and C.BookState.UI
-	local isFused = UI and UI.isFusedEntry and UI.isFusedEntry(e, map) or false
+	local placed, pending
+	if not isFused then placed, pending = C.BookPlaceOf(e, map) end
 	if placed or isFused then
 		local layers = { marks = {} }
 		UI.placeLayers({ e = e, map = map, placed = placed }, layers, "panel")

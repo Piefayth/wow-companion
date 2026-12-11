@@ -22,6 +22,9 @@ end
 function R.Unpack(s)
 	return C_EncodingUtil.DeserializeCBOR(C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), Enum.CompressionMethod.Deflate))
 end
+function R.InflatePlaces(s)
+	return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), Enum.CompressionMethod.Zlib)
+end
 -- the game's build number and locale (what a checkpoint's answers of the game held for)
 function R.Build() return (select(2, GetBuildInfo())) end
 function R.Locale() return GetLocale() end

@@ -24,6 +24,7 @@ The log clock is places_truth.CALIBRATION, the December sync's.
 import argparse
 import csv
 import json
+import itertools
 import math
 import sys
 from bisect import bisect_left
@@ -1730,43 +1731,48 @@ def add(into, cells, w):
         into[c] += w*m
 
 
-def fused_evidence(pairs_wanted, vis, pins, ltracks, pairs, step):
-    """Each wanted pair's homes and starts on cells, every life one unit (fused_map draws them).
-
-    Harvest-only lives spread their unit over their calm visits' regions; a paired life
-    uses its pin; a log life Harvest did not place, its positions before its first attack
-    line (movement's calm), or else its first attack position, a start."""
-    pinned = {p["harvest_guid"] for p in pins}
-    placed = pinned | {r["life"] for r in vis}
-    twins = {pairs[h] for h in placed if h in pairs}
-    home = defaultdict(Counter)
-    starts = defaultdict(Counter)
-    by_life = defaultdict(list)
+def life_fields(pairs_wanted, vis, pins, ltracks, pairs, step):
+    """Yield one home or start distribution per identity and map, with its observation count."""
+    by_map = defaultdict(lambda: defaultdict(list))
     for r in vis:
-        if (r["npc"], r["ui"]) in pairs_wanted and r["life"] not in pinned:
-            by_life[r["life"]].append(r)
-    for rs in by_life.values():
-        for r in rs:
-            add(home[r["npc"], r["ui"]], r["cells"], 1/len(rs))
-    for p in pins:
-        pair = (p["npc"], p["ui"])
+        pair = r["npc"], r["ui"]
         if pair in pairs_wanted:
-            add(home[pair], p["cells"], 1.0)
-    for g, tr in ltracks.items():
-        if g in twins:
-            continue
-        npc = int(g.split("-")[5])
+            by_map[pair][r["life"]].append(r["cells"])
+    for p in pins:
+        pair = p["npc"], p["ui"]
+        if pair in pairs_wanted:
+            by_map[pair][p["harvest_guid"]] = [p["cells"]]
+    represented = set()
+    log_maps = {guid: {p[1] for p in tr} for guid, tr in ltracks.items()}
+    for pair, lives in by_map.items():
+        for identity, visits in lives.items():
+            guid = pairs.get(identity, identity)
+            log = guid if pair[1] in log_maps.get(guid, ()) else None
+            if (pair, guid) in represented:
+                raise ValueError(f"multiple Harvest lives identified as {guid} on {pair}")
+            represented.add((pair, guid))
+            cells = Counter()
+            for v in visits:
+                add(cells, v, 1 / (len(visits) * sum(v.values())))
+            yield pair, identity, log, "calm", len(visits), cells
+    for guid, track in ltracks.items():
+        npc = int(guid.split("-")[5])
         by_ui = defaultdict(list)
-        for p in tr:
+        for p in track:
             by_ui[p[1]].append(p)
-        for ui, ps in by_ui.items():
-            if (npc, ui) not in pairs_wanted:
+        for ui, points in by_ui.items():
+            pair = npc, ui
+            if pair not in pairs_wanted or (pair, guid) in represented:
                 continue
-            first = next((i for i, p in enumerate(ps) if p[4]), len(ps))
-            if first:
-                add(home[npc, ui], Counter(pt.cell(p[2], p[3], step) for p in ps[:first]), 1/first)
-            else:
-                starts[npc, ui][pt.cell(ps[0][2], ps[0][3], step)] += 1.0
+            calm = list(itertools.takewhile(lambda p: not p[4], points))
+            cells = Counter(pt.cell(p[2], p[3], step) for p in calm or points[:1])
+            yield pair, None, guid, "calm" if calm else "start", 1, cells
+
+
+def fused_evidence(pairs_wanted, vis, pins, ltracks, pairs, step):
+    home, starts = defaultdict(Counter), defaultdict(Counter)
+    for pair, _, _, kind, _, cells in life_fields(pairs_wanted, vis, pins, ltracks, pairs, step):
+        add((home if kind == "calm" else starts)[pair], cells, 1 / sum(cells.values()))
     return home, starts
 
 
