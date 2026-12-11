@@ -78,11 +78,7 @@ function L.Toggle(bag, slot)
 	if B.frame and B.frame:IsShown() then B.frame:Paint() end
 end
 
-local f = CreateFrame("Frame")
-f:RegisterEvent("MERCHANT_SHOW")
-f:RegisterEvent("MERCHANT_CLOSED")
-f:RegisterEvent("BAG_UPDATE_DELAYED")
-f:SetScript("OnEvent", function(_, event)
+SimpleController.Events("Bags/Lock", { "MERCHANT_SHOW", "MERCHANT_CLOSED", "BAG_UPDATE_DELAYED" }, function(_, event)
 	if event == "MERCHANT_SHOW" then
 		atVendor = true
 		hold()

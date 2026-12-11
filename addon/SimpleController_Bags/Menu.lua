@@ -231,7 +231,7 @@ local function show()
 end
 
 -- triangle on a slot (bound by its wrapped OnEnter)
-local button = CreateFrame("Button", "SimpleControllerBagsMenuKey", UIParent)
+local button = _G["SimpleControllerBagsMenuKey"] or CreateFrame("Button", "SimpleControllerBagsMenuKey", UIParent)
 button:RegisterForClicks("AnyDown")
 button:SetScript("OnClick", function()
 	if at and not CursorHasItem() and not InRepairMode() and itemID(at[1], at[2]) then show() end
@@ -242,13 +242,22 @@ local function follow(_, _, bag, slot)
 	at = bag and { bag, slot } or nil
 	if moved and menu and menu:IsShown() then close() end
 end
+local function onHide() at = nil close() end
+B.menuFollow = follow
+B.menuHide = onHide
+local function hookBags()
+	if not B.frame or B.menuHooked then return end
+	B.menuHooked = true
+	hooksecurefunc(B.frame, "Mark", function(...) return B.menuFollow(...) end)
+	B.frame:HookScript("OnHide", function() return B.menuHide() end)
+end
 -- the bags are built at load, or when a fight at load ends (Look.lua)
-local watch = CreateFrame("Frame")
-watch:RegisterEvent("PLAYER_LOGIN")
-watch:RegisterEvent("PLAYER_REGEN_ENABLED")
-watch:SetScript("OnEvent", function(self)
-	if not B.frame then return end
-	self:UnregisterAllEvents()
-	hooksecurefunc(B.frame, "Mark", follow)
-	B.frame:HookScript("OnHide", function() at = nil close() end)
-end)
+if B.frame then
+	hookBags()
+else
+	SimpleController.Events("Bags/Menu", { "PLAYER_LOGIN", "PLAYER_REGEN_ENABLED" }, function(self)
+		if not B.frame then return end
+		self:UnregisterAllEvents()
+		hookBags()
+	end)
+end
