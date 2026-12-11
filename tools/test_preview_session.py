@@ -1,0 +1,189 @@
+"""Run the real preview lifecycle against an in-memory Lua game, including hard process death."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+from unittest.mock import patch
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import guard
+import preview
+from test_preview import GAME, LINK, NEW_STYLE, STYLE, luagame
+
+
+class Game:
+    def __init__(self):
+        self.lua = luagame.runtime()
+        self.lua.execute(GAME + STYLE + """
+            now, timers, undos = 0, {}, 0
+            WowCompanion_Build = "stamp"
+            function GetTime() return now end
+            C_Timer = { After = function(s, fn) table.insert(timers, {at=now+s, fn=fn}) end }
+            function advance(s)
+                local until_ = now + s
+                while #timers > 0 do
+                    table.sort(timers, function(a,b) return a.at < b.at end)
+                    if timers[1].at > until_ then break end
+                    local t = table.remove(timers, 1)
+                    now = t.at
+                    t.fn()
+                end
+                now = until_
+            end
+            WC.AfterCombat = function(fn) deferred = fn end
+            win = { shown=false, opening=0, currentTab=2, pages={{},{}},
+                Tabs={{Text={GetText=function() return "Chat" end}}, {Text={GetText=function() return "Settings" end}}},
+                IsShown=function(w) return w.shown end, GetLeft=function() return 1 end, GetRight=function() return 10 end,
+                GetTop=function() return 20 end, GetBottom=function() return 5 end, GetChildren=function() end,
+                GetEffectiveScale=function() return 1 end }
+            function GetPhysicalScreenSize() return 1024,768 end
+            WC.Companion = { built=function() return win end, ShowTab=function(tab) win.currentTab=tab=="Chat" and 1 or 2 end }
+            WC.Tap = { Fire=function() win.shown=not win.shown if win.shown then win.opening=win.opening+1 end end }
+            WC.HidePanel = function(w) w.shown=false end
+        """)
+        block = re.search(r"(?s)-- dev_load >>>.*?\n(.*?)-- <<< dev_load", Path(LINK).read_text(encoding="utf-8"))
+        self.lua.execute(block[1] + "\nreceive = devLoad")
+        self.g = self.lua.globals()
+
+    def load(self, owner, previous, lease=120, build="stamp", text=NEW_STYLE):
+        files = [dict(path="WowCompanion/Style.lua", text='branchOnly=function() end\nWC.Companion.extra=branchOnly\n' + text, installed=STYLE)]
+        msg = self.lua.table_from(dict(preview=owner, previous=previous, lease=lease, build=build,
+                                       changes=files, key="k", due=2000), recursive=True)
+        return self.g.receive(msg)
+
+    def send(self, lua):
+        self.g.SENT = self.lua.table()
+        self.lua.execute(lua)
+        if not len(self.g.SENT):
+            self.g.advance(preview.OPEN_S)
+        return self.g.SENT[1]
+
+    def open(self, owner):
+        body = preview.OPEN % dict(tab='"Chat"', setup="P.Undo(function() undos=undos+1 end)", open_s=preview.OPEN_S)
+        assert self.send(preview.action(owner, body)) == "OPENED"
+
+    def restored(self):
+        assert self.lua.eval('WC.Style.Name()') == "old 1"
+        assert self.lua.eval("WC.Style.NEW") is None
+        assert self.g.branchOnly is None and self.g.WC.Companion.extra is None
+        assert not self.g.win.shown and self.g.win.currentTab == 2
+
+
+def lifecycle():
+    game = Game()
+    g = game.g
+    assert "installed build" in game.load("bad", "none", build="different")
+    g.WC.Tap.Fire()
+    assert "player has the Companion window open" in game.load("bad", "none")
+    g.WC.Tap.Fire()
+    assert game.load("first", "none").startswith("PREVIEW")
+    game.open("first")
+    for _ in range(10):
+        g.advance(75)
+        assert g.WCPreview.renew()
+    assert g.win.shown and game.lua.eval('WC.Style.Name()') == "new 0.5"
+    # A new lock holder can reclaim the tool's opening before the lease expires.
+    assert game.load("second", "first").startswith("PREVIEW")
+    assert g.undos == 1 and not g.win.shown
+    game.open("second")
+    assert "owner changed" in game.load("late", "first")
+    with patch.object(preview, "send", lambda lua, _: game.send(lua)):
+        assert preview.finish("first") == "no matching preview"
+    # The player closes and reopens the very same frame.
+    g.WC.Tap.Fire()
+    g.WC.Tap.Fire()
+    assert "player has the Companion window open" in game.load("third", "second")
+    assert g.win.shown and g.win.currentTab == 1 and g.undos == 2
+    assert game.lua.eval("WC.Style.Name()") == "old 1"
+    g.WC.Tap.Fire()
+    assert game.load("third", "second").startswith("PREVIEW")
+    game.open("third")
+    g.HELD = "combat"
+    g.advance(240)
+    assert not g.WCPreview.renew() and g.deferred
+    g.HELD = None
+    g.deferred()
+    assert not g.win.shown and game.lua.eval("WC.Style.Name()") == "old 1"
+    assert "preview files failed" in game.load("failed", "third", text=NEW_STYLE + '\nerror("partial")')
+    assert game.lua.eval("WC.Style.Name()") == "old 1"
+
+
+def worker(folder, mode):
+    def exchange(*message):
+        print(json.dumps(message), file=sys.__stdout__, flush=True)
+        return json.loads(sys.stdin.readline())
+
+    preview.LOCK = str(folder / "lock")
+    if mode == "renew":
+        preview.LEASE_S = 1
+    setup = folder / "setup.lua"
+    setup.write_text("P.Undo(function() undos=undos+1 end)", encoding="utf-8")
+    with patch.object(preview, "send", lambda lua, seconds: exchange("ask", lua, seconds)), \
+         patch.object(preview, "run", lambda *args: exchange("load", *args)):
+        preview.main(["Chat", "--setup", str(setup), "--wait", "0", "--hold", str(folder / "release")],
+                     capture=lambda rect, out: exchange("capture", rect, out))
+
+
+def process(folder, stop):
+    game = Game()
+    prefix = [sys.executable, "-I", guard.__file__] if stop == "launcher" else guard.child()
+    captured = holding = False
+    with subprocess.Popen(prefix + [__file__, str(folder), stop], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          text=True, encoding="utf-8") as holder:
+        try:
+            while True:
+                line = holder.stdout.readline()
+                assert line, "preview ended before holding"
+                if line.startswith("holding;"):
+                    assert captured and game.g.win.shown
+                    holding = True
+                    if stop in ("held", "launcher"):
+                        break
+                    if stop != "renew":
+                        (folder / "release").touch()
+                    continue
+                if line.startswith("shot:"):
+                    continue
+                kind, *args = json.loads(line)
+                if kind == "load":
+                    command, _, flag, owner, previous, lease = args
+                    assert (command, flag) == ("dev-load", "--preview")
+                    reply = [0, game.load(owner, previous, int(lease))]
+                    if stop == "loaded":
+                        break
+                elif kind == "capture":
+                    assert args[0] == [1, 748, 10, 763, 1024, 768] and game.g.win.shown
+                    captured = True
+                    reply = args[1]
+                else:
+                    assert kind == "ask" and args[1] == preview.ASK_S
+                    reply = game.send(args[0])
+                    if reply == "RENEWED" and holding and stop == "renew":
+                        (folder / "release").touch()
+                holder.stdin.write(json.dumps(reply) + "\n")
+                holder.stdin.flush()
+                if isinstance(reply, str) and reply == "RESTORED":
+                    assert holder.wait(timeout=5) == 0 and stop in ("release", "renew")
+                    break
+        finally:
+            holder.kill()
+            if stop == "launcher":
+                # Only the launcher was killed. The worker closes its inherited stdout on death.
+                assert holder.stdout.read() == ""
+    game.g.advance(preview.LEASE_S + 1)
+    game.restored()
+    assert game.g.undos == (0 if stop == "loaded" else 1)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1:
+        worker(Path(sys.argv[1]), sys.argv[2])
+    else:
+        lifecycle()
+        for stop in ["loaded", "held", "release", "renew"] + (["launcher"] if os.name == "nt" else []):
+            with tempfile.TemporaryDirectory() as folder:
+                process(Path(folder), stop)
+        print("Preview lease, takeover, window ownership, partial load, release and process death passed.")

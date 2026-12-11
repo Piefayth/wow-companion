@@ -5,6 +5,8 @@
 //! to their common Git base, found from the install's Build.lua. Only a worktree
 //! change whose installed file still matches the base can go.
 //! `--restore` runs the installed copies of the same files, putting the code back.
+//! A preview carries the installed text alongside every edit in a single read of
+//! the two trees. The game owns those copies until its preview lease ends.
 //!
 //! The files go as one `dev_load` message (src/message.rs) through the running
 //! companion's channel, an ask like `strip --look` (src/strip.rs), and the game's
@@ -45,22 +47,37 @@ pub(crate) fn permission(settings: &Settings) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn command(worktree: &Path, restore: bool) -> io::Result<()> {
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Mode<'a> {
+    Load,
+    Restore,
+    Preview { id: &'a str, previous: &'a str, seconds: u32 },
+}
+
+pub(crate) fn command(worktree: &Path, mode: Mode<'_>) -> io::Result<()> {
     let settings = Settings::load();
     permission(&settings)?;
     let installed = settings
         .get("addons")
         .map(std::path::PathBuf::from)
         .ok_or_else(|| io::Error::other("no AddOns folder set: run wow-companion-setup"))?;
-    let plan = plan(worktree, &installed, restore)?;
+    let plan = plan(worktree, &installed, mode)?;
     for (path, why) in &plan.not_sent {
         println!("not sent: {path}: {why}");
     }
-    if plan.files.is_empty() {
-        println!("nothing to load");
-        return Ok(());
-    }
-    let answer = String::from_utf8_lossy(&strip::ask(Ask::DevLoad(plan.files), SECONDS)?).into_owned();
+    let ask = if let Mode::Preview { id, previous, seconds } = mode {
+        if !plan.not_sent.is_empty() {
+            return Err(io::Error::other("preview needs every change to have a live, restorable copy"));
+        }
+        Ask::Preview { id: id.into(), previous: previous.into(), seconds, build: plan.build, files: plan.files }
+    } else {
+        if plan.files.is_empty() {
+            println!("nothing to load");
+            return Ok(());
+        }
+        Ask::DevLoad(plan.files.into_iter().map(|(path, text, _)| (path, text)).collect())
+    };
+    let answer = String::from_utf8_lossy(&strip::ask(ask, SECONDS)?).into_owned();
     if let Some(why) = answer.strip_prefix("BUSY ") {
         return Err(io::Error::other(format!("nothing run: {why}")));
     }
@@ -79,17 +96,19 @@ pub(crate) fn command(worktree: &Path, restore: bool) -> io::Result<()> {
 /// game's load order) and what it cannot (each path under the worktree, and why).
 #[derive(Debug, Default, PartialEq)]
 struct Plan {
-    files: Vec<(String, String)>,
+    build: String,
+    files: Vec<(String, String, String)>,
     not_sent: Vec<(String, String)>,
 }
 
-fn plan(worktree: &Path, installed: &Path, restore: bool) -> io::Result<Plan> {
+fn plan(worktree: &Path, installed: &Path, mode: Mode<'_>) -> io::Result<Plan> {
     let suite = worktree.join("addon");
     let rank = load_order(&suite);
     let refused = refused(worktree)?;
-    let mut changed: Vec<(usize, String, String)> = Vec::new();
-    let mut plan = Plan::default();
-    for (path, blob) in sources(worktree, installed)? {
+    let mut changed = Vec::new();
+    let build = crate::install::installed_build(installed).ok_or_else(|| io::Error::other("no installed build stamp"))?;
+    let mut plan = Plan { build, ..Plan::default() };
+    for (path, blob) in sources(worktree, &plan.build)? {
         let Some((addon, rest)) = path.strip_prefix("addon/").and_then(|p| p.split_once('/')) else { continue };
         let there = installed.join(addon).join(rest);
         let here = worktree.join(&path);
@@ -124,29 +143,34 @@ fn plan(worktree: &Path, installed: &Path, restore: bool) -> io::Result<Plan> {
             })
         } else if !rank.contains_key(&path) {
             Some("named by no .toc: the game never loads it")
-        } else if restore && was.is_none() {
-            Some("new: nothing installed to put back; what it made stays until a reload")
+        } else if mode != Mode::Load && was.is_none() {
+            Some("new: nothing installed to put back")
         } else {
             None
         };
         match why {
             Some(why) => plan.not_sent.push((path, why.to_string())),
             None => {
-                let text = if restore { was } else { now }.unwrap_or_default();
-                changed.push((rank[&path], relative, String::from_utf8_lossy(&text).into_owned()));
+                let (text, back) = match mode {
+                    Mode::Load => (now, None),
+                    Mode::Restore => (was, None),
+                    Mode::Preview { .. } => (now, was),
+                };
+                let source = |bytes: Option<Vec<u8>>| String::from_utf8_lossy(&bytes.unwrap_or_default()).into_owned();
+                changed.push((rank[&path], (relative, source(text), source(back))));
             }
         }
     }
     changed.sort();
-    let carried: usize = changed.iter().map(|(_, _, text)| text.len()).sum();
+    let carried: usize = changed.iter().map(|(_, (_, text, back))| text.len() + back.len()).sum();
     if carried > BUDGET {
-        for (_, path, text) in changed {
-            let why = format!("refused, with every file of this dev-load: {} KB of {} KB, past the {} KB one may carry: install and reload", text.len() >> 10, carried >> 10, BUDGET >> 10);
+        for (_, (path, text, back)) in changed {
+            let why = format!("refused, with every file of this dev-load: {} KB of {} KB, past the {} KB one may carry: install and reload", (text.len() + back.len()) >> 10, carried >> 10, BUDGET >> 10);
             plan.not_sent.push((format!("addon/{path}"), why));
         }
         return Ok(plan);
     }
-    plan.files = changed.into_iter().map(|(_, path, text)| (path, text)).collect();
+    plan.files = changed.into_iter().map(|(_, file)| file).collect();
     Ok(plan)
 }
 
@@ -204,8 +228,7 @@ fn git(worktree: &Path, args: &[&str]) -> io::Result<Vec<u8>> {
 /// Changed addon paths mapped to their original blob, or None for an addition.
 /// The raw diff covers committed, staged, unstaged and deleted files. Untracked
 /// files follow the same ignore rules as git add.
-fn sources(worktree: &Path, installed: &Path) -> io::Result<BTreeMap<String, Option<String>>> {
-    let build = crate::install::installed_build(installed).ok_or_else(|| io::Error::other("no installed build stamp"))?;
+fn sources(worktree: &Path, build: &str) -> io::Result<BTreeMap<String, Option<String>>> {
     let commit = build.split_once('-').filter(|(id, hash)| !id.is_empty() && hash.len() == 16
         && id.bytes().chain(hash.bytes()).all(|c| c.is_ascii_hexdigit()))
         .ok_or_else(|| io::Error::other(format!("installed build {build} has no Git commit")))?.0;
@@ -334,8 +357,8 @@ mod tests {
     fn caller() {
         let Ok(outcome) = std::env::var("WC_TEST_PERMISSION") else { return };
         assert_eq!(crate::commands::usage().contains("dev-load"), outcome == "allowed");
-        for restore in [false, true] {
-            let err = command(Path::new("."), restore).unwrap_err();
+        for mode in [Mode::Load, Mode::Restore, Mode::Preview { id: "test", previous: "none", seconds: 120 }] {
+            let err = command(Path::new("."), mode).unwrap_err();
             if outcome == "allowed" {
                 assert!(err.to_string().starts_with("no AddOns folder set"));
             } else {
@@ -386,15 +409,15 @@ mod tests {
         write(&tree, "addon/Core/Loose.lua", "L = 2\n");
         write(&tree, "addon/Fresh/Fresh.toc", "F.lua\n");
         write(&tree, "addon/Fresh/F.lua", "F = 1\n");
-        assert_eq!(plan(&tree, &game, false).unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert_eq!(plan(&tree, &game, Mode::Load).unwrap_err().kind(), io::ErrorKind::NotFound);
         // Even with none of the permanently excluded paths in the worktree's list.
         write(&tree, "tools/dev_load_refused.txt", "# written by the check\nBags/Counter.lua: its second run left the session broken: events 1 -> 2\n");
         // what the companion writes into a checkout is ignored
         write(&tree, ".gitignore", "addon/Core/Modules.lua\n");
         write(&tree, "addon/Core/Modules.lua", "M = 1\n");
 
-        let sent = plan(&tree, &game, false).unwrap();
-        let files: Vec<(&str, &str)> = sent.files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
+        let sent = plan(&tree, &game, Mode::Load).unwrap();
+        let files: Vec<(&str, &str)> = sent.files.iter().map(|(p, t, _)| (p.as_str(), t.as_str())).collect();
         assert_eq!(files, [("Core/Style.lua", "S = 2\n"), ("Bags/New.lua", "N = 1\n")]);
         let said: Vec<&str> = sent.not_sent.iter().map(|(p, _)| p.as_str()).collect();
         assert_eq!(&said[..6], ["addon/Bags/Bags.toc", "addon/Bags/Counter.lua", "addon/Core/Art.tga", "addon/Core/Loose.lua", "addon/Fresh/F.lua", "addon/Fresh/Fresh.toc"]);
@@ -405,8 +428,8 @@ mod tests {
         assert!(sent.not_sent[1].1.starts_with("refused: its second run left the session broken"));
 
         // put back: the installed copies of the same files; a new one has none
-        let back = plan(&tree, &game, true).unwrap();
-        let files: Vec<(&str, &str)> = back.files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
+        let back = plan(&tree, &game, Mode::Restore).unwrap();
+        let files: Vec<(&str, &str)> = back.files.iter().map(|(p, t, _)| (p.as_str(), t.as_str())).collect();
         assert_eq!(files, [("Core/Style.lua", "S = 1\n")]);
         assert!(back.not_sent.iter().any(|(p, why)| p == "addon/Bags/New.lua" && why.starts_with("new")));
         let _ = fs::remove_dir_all(&root);
@@ -439,16 +462,17 @@ mod tests {
         write(&tree, "addon/Core/Dirty.lua", "local edit\n");
         fs::remove_file(tree.join("addon/Core/Deleted.lua")).unwrap();
 
-        assert!(plan(&tree, &game, false).is_err());
+        assert!(plan(&tree, &game, Mode::Load).is_err());
         for id in ["nogit", "badc0ffee0"] {
             stamp(&game, id);
-            assert!(plan(&tree, &game, false).is_err());
+            assert!(plan(&tree, &game, Mode::Load).is_err());
         }
         stamp(&game, &installed);
-        for restore in [false, true] {
-            let plan = plan(&tree, &game, restore).unwrap();
-            let expected = if restore { "base\n" } else { "committed\n" };
-            assert_eq!(plan.files, [("Core/Branch.lua".into(), expected.into())]);
+        for mode in [Mode::Load, Mode::Restore, Mode::Preview { id: "test", previous: "none", seconds: 120 }] {
+            let plan = plan(&tree, &game, mode).unwrap();
+            let expected = if mode == Mode::Restore { "base\n" } else { "committed\n" };
+            let back = if matches!(mode, Mode::Preview { .. }) { "base\n" } else { "" };
+            assert_eq!(plan.files, [("Core/Branch.lua".into(), expected.into(), back.into())]);
             assert_eq!(plan.not_sent.len(), 3);
             for name in ["Both", "Dirty"] {
                 assert!(plan.not_sent.iter().any(|(path, why)| path == &format!("addon/Core/{name}.lua") && why.contains("merge base")));
@@ -482,15 +506,15 @@ mod tests {
         write(&tree, "addon/Core/A.lua", "A = 2\n");
         write(&tree, "addon/WowCompanion_Walk0_1/Tiles.lua", "T = 2\n");
         write(&tree, "addon/WowCompanion_Items/Items.lua", "I = 2\n");
-        let sent = plan(&tree, &game, false).unwrap();
-        assert_eq!(sent.files, [("Core/A.lua".to_string(), "A = 2\n".to_string())]);
+        let sent = plan(&tree, &game, Mode::Load).unwrap();
+        assert_eq!(sent.files, [("Core/A.lua".into(), "A = 2\n".into(), String::new())]);
         let data: Vec<&str> = sent.not_sent.iter().filter(|(_, why)| why.starts_with("refused: a data addon's file")).map(|(p, _)| p.as_str()).collect();
         assert_eq!(data, ["addon/WowCompanion_Items/Items.lua", "addon/WowCompanion_Walk0_1/Tiles.lua"]);
 
         // one file too many bytes: none goes, each said with its size
         write(&tree, "addon/Core/A.lua", &"A".repeat(BUDGET));
         write(&tree, "addon/Core/B.lua", "B = 2\n");
-        let over = plan(&tree, &game, false).unwrap();
+        let over = plan(&tree, &game, Mode::Load).unwrap();
         assert!(over.files.is_empty());
         let refused: Vec<(&str, &str)> = over.not_sent.iter().filter(|(_, why)| why.starts_with("refused, with every file")).map(|(p, w)| (p.as_str(), w.as_str())).collect();
         assert_eq!(refused.iter().map(|(p, _)| *p).collect::<Vec<_>>(), ["addon/Core/A.lua", "addon/Core/B.lua"]);

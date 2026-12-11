@@ -1,41 +1,25 @@
-"""A builder's look at its own work in the running game, without the player's reload: the worktree's
-changed addon files run again in the game (`wow-companion dev-load`), the Companion window opened on a
-tab, a screenshot cropped to the window, then everything put back (docs/ui-style.md, "Seeing your
-work"). dev-load compares the worktree and installed files to their common Git base, using the
-install's build stamp. A file changed on both sides is refused.
+"""Show a worktree's addon changes on a Companion tab and save a cropped screenshot.
 
-    python -I tools/guard.py tools/preview.py <tab> [--setup FILE.lua] [--wait S] [--out PNG] [--name WHO]
+    python -I tools/guard.py tools/preview.py Chat [--setup FILE.lua] [--wait S] [--out PNG]
+        [--name WHO] [--hold RELEASE_FILE]
 
-  <tab>     the tab to show: Chat, Compendium, Counter, Errands, Settings
-  --setup   Lua run after the tab is shown, before the shot (see SETUP below)
-  --wait    seconds from the setup to the shot (default 0.6)
-  --out     where the shot goes (default target/preview/<tab>-<time>.png)
-  --name    who holds the game while it runs (default: the checkout's folder name)
+After the shot, --hold keeps the tab shown until the named file is created.
+The running game owns the undo actions and installed code. The holder renews
+its lease while waiting, capturing and holding. A dead holder stops renewing.
 
-In order: the lock (one holder across worktrees, released by the OS on death); one send that refuses, doing nothing, in a fight, under one of the game's restrictions,
-with the Companion window open (the player is using it) or at the auction house, the mailbox or a
-vendor; the worktree's changed files run in the game as the addons' own code (`wow-companion dev-load
-<worktree>`: src/dev_load.rs, Link.lua's dev_load, which say what a file run again reaches); one send
-that asks the same again, opens the window on the tab, runs the setup and answers the window's place on
-the screen; the screenshot (tools/shot.ps1), cropped to the window and its tabs and foot; one send that
-undoes the setup, shows the tab the window was on and closes it; the installed copies of the same files
-run again (`dev-load <worktree> --restore`, tried until a fight lets it, RESTORE_S at most); the lock let
-go. It prints the shot's path, what dev-load could not send (a .toc, an .xml, art, a new addon folder:
-an install and a reload), and every Lua error the game recorded while the preview ran.
-
-SETUP: Lua of the builder's, run as agent code (`strip --send`: the sandbox, Sandbox.lua) with P, the
-preview: P.Root() a frame of the preview's own over the window (hidden at the end), P.window the
-Companion window, P.page the tab's page frame, P.Undo(fn) a function the putting back runs. It draws a
-new part from the live parts (Style.*), or walks the page with its own pad functions (p.pad, never
-input to the game). A setup the tool never put back puts itself back after RESTORE_S; code dev-load ran
-is put back only by the tool's restore or a reload.
+Setup runs as sandboxed Lua with P.window, P.page, P.Root() for an overlay and
+P.Undo(fn) for cleanup. A wrapper can pass main(argv, capture=fn) to take more
+than one shot during the same opening. The callback receives (rect, out).
 """
 from contextlib import contextmanager
 import argparse
 import datetime
+import math
 import os
+from pathlib import Path
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
@@ -44,7 +28,7 @@ import game  # noqa: E402 (contained, as every tool that imports it)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOCK = os.path.join(game.HOME, "game-preview.lock")  # shared by every worktree on this PC
-RESTORE_S = 120  # a preview left showing puts itself back after this; the code's restore is tried this long
+LEASE_S = 120  # renewed halfway through; every strip ask has its own shorter deadline
 SEND_MOST = 30000  # characters of Lua a send carries: Windows' command line, with its escaping, holds 32,767
 ASK_S = 30  # seconds a preview's ask is good for: one the game runs later (a fight held it) does nothing
 OPEN_S = 0.3  # from the window's open to its tab (the window is shown by its state driver, a frame later)
@@ -64,133 +48,77 @@ def lua_string(text):
     return '"%s"' % text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
 
-# what the player is doing that a preview never runs over: nil, or why
-BUSY = r"""
-local function busy()
-	local w = WC.Companion.built()
-	return WC.Held() or (w and w:IsShown() and "the player has the Companion window open")
-		or (((AuctionHouseFrame and AuctionHouseFrame:IsShown()) or (MailFrame and MailFrame:IsShown())
-			or (MerchantFrame and MerchantFrame:IsShown())) and "the player is at the auction house, the mailbox or a vendor")
-end
-"""
+OWNER = 'WowCompanion_Strip.Send("OWNER " .. (WCPreview and WCPreview.id or "none"))'
 
-# the first send: the player is not using the game, and the errors recorded from now on are the preview's
-CHECK = BUSY + r"""
-if time() > %(due)d then return end -- asked before a fight, run after it: nobody is looking
-local why = busy()
-if why then WowCompanion_Strip.Send("BUSY " .. why) return end
-if WCPreview and WCPreview.restore then WCPreview.restore() end
-WCPreview = { id = %(id)s }
-WCPreview.errorsAt = ScriptErrorsFrame and ScriptErrorsFrame.errorData and #ScriptErrorsFrame.errorData or 0
-WowCompanion_Strip.Send("FREE")
-"""
-
-OPEN = BUSY + r"""
-if time() > %(due)d then return end
-local P = WCPreview
-if not P or P.id ~= %(id)s then return end
-local why = busy()
-if why then WowCompanion_Strip.Send("BUSY " .. why) return end
-local after, problems = {}, {}
-local win, opening
-local function owns()
-	return win and opening and opening == win.opening and win:IsShown()
-end
-P.tab = WC.Companion.built() and WC.Companion.built().currentTab
-local roots = {}
+# Each action answers its own strip ask. Only the opening that the tool
+# actually showed can be measured or closed, even when the same frame reopens.
+OPEN = r"""
+local why = P.busy()
+if why then return WowCompanion_Strip.Send("BUSY " .. why) end
+local win = WC.Companion.built()
+local tab = win and win.currentTab
+local opening
+function P.owns() return win and opening == win.opening and win:IsShown() end
+P.Undo(function() if P.owns() then WC.HidePanel(win) end end)
+P.Undo(function()
+	if P.owns() then
+		local previous = tab and win.Tabs and win.Tabs[tab]
+		if previous and previous.Text then WC.Companion.ShowTab(previous.Text:GetText()) end
+	end
+end)
 function P.Root()
 	local f = CreateFrame("Frame", nil, UIParent)
+	P.Undo(function() f:Hide() end)
 	f:SetFrameStrata("FULLSCREEN")
 	f:SetAllPoints(P.window)
-	roots[#roots + 1] = f
 	return f
 end
-function P.Undo(fn) after[#after + 1] = fn end
-function P.restore()
-	if not P.restore then return end
-	P.restore = nil
-	for i = #after, 1, -1 do pcall(after[i]) end
-	for _, f in ipairs(roots) do f:Hide() end
-	if owns() then
-		local tab = P.tab and win.Tabs and win.Tabs[P.tab]
-		if tab and tab.Text then WC.Companion.ShowTab(tab.Text:GetText()) end
-		WC.HidePanel(win)
-	end
-end
-C_Timer.After(%(restore_s)d, function() if P.restore then P.restore() end end)
 WC.Tap.Fire()
 win = WC.Companion.built()
 opening = win and win.opening
 P.window = win
-local function active()
-	if not P.restore then return end
-	if owns() then return true end
-	WowCompanion_Strip.Send("BUSY preview window closed")
-end
 C_Timer.After(%(open_s)s, function()
-	if not active() then return end
+	if not P.active() or not P.owns() then return WowCompanion_Strip.Send("BUSY preview window closed") end
 	WC.Companion.ShowTab(%(tab)s)
-	if not (win and win:IsShown() and win.Tabs and win.Tabs[win.currentTab] and win.Tabs[win.currentTab].Text:GetText() == %(tab)s) then
-		problems[#problems + 1] = "the window did not open on " .. %(tab)s
+	local selected = win.Tabs and win.Tabs[win.currentTab]
+	if not selected or selected.Text:GetText() ~= %(tab)s then
+		return WowCompanion_Strip.Send("window did not open on " .. %(tab)s)
 	end
-	P.page = win and win.pages and win.pages[win.currentTab]
+	P.page = win.pages and win.pages[win.currentTab]
 	local ok, err = pcall(function()
 %(setup)s
 	end)
-	if not ok then problems[#problems + 1] = "setup: " .. tostring(err) end
-	C_Timer.After(%(wait)s, function()
-		if not active() then return end
-		local l, t, r, b = win:GetLeft(), win:GetTop(), win:GetRight(), win:GetBottom()
-		for _, c in ipairs({ win:GetChildren() }) do
-			if c:IsShown() and c:GetLeft() then
-				l, t, r, b = math.min(l, c:GetLeft()), math.max(t, c:GetTop()), math.max(r, c:GetRight()), math.min(b, c:GetBottom())
-			end
-		end
-		local s = win:GetEffectiveScale()
-		local pw, ph = GetPhysicalScreenSize()
-		local px = s * ph / 768
-		WowCompanion_Strip.Send(("SHOWN %%.1f %%.1f %%.1f %%.1f %%d %%d\n%%s"):format(l * px, ph - t * px, r * px, ph - b * px, pw, ph,
-			table.concat(problems, "\n")))
-	end)
+	WowCompanion_Strip.Send(ok and "OPENED" or ("setup failed: " .. tostring(err)))
 end)
 """
 
-RESTORE = r"""
-local P = WCPreview
-local errors = ScriptErrorsFrame and ScriptErrorsFrame.errorData or {}
-local from = P and P.errorsAt or #errors
-if P and P.id == PREVIEW_ID and P.restore then P.restore() end
-local out = { "RESTORED" }
-for i = from + 1, #errors do
-	local e = errors[i]
-	out[#out + 1] = ("x%s %s"):format(tostring(e.count), tostring(e.message):sub(1, 600))
+BOUNDS = r"""
+if not P.owns() then return WowCompanion_Strip.Send("BUSY preview window closed") end
+local win = P.window
+local l, t, r, b = win:GetLeft(), win:GetTop(), win:GetRight(), win:GetBottom()
+for _, c in ipairs({ win:GetChildren() }) do
+	if c:IsShown() and c:GetLeft() then
+		l, t, r, b = math.min(l, c:GetLeft()), math.max(t, c:GetTop()), math.max(r, c:GetRight()), math.min(b, c:GetBottom())
+	end
 end
-WowCompanion_Strip.Send(table.concat(out, "\n"):sub(1, 6000))
+local pw, ph = GetPhysicalScreenSize()
+local px = win:GetEffectiveScale() * ph / 768
+WowCompanion_Strip.Send(("SHOWN %.1f %.1f %.1f %.1f %d %d"):format(l * px, ph - t * px, r * px, ph - b * px, pw, ph))
 """
 
 
-def check_lua(run_id):
-    return CHECK % {"id": lua_string(run_id), "due": int(time.time()) + ASK_S}
+def action(run_id, body):
+    return ("local P = WCPreview\n"
+            "if not P or P.id ~= %s or not (P.active and P.active()) or time() > %d then "
+            'return WowCompanion_Strip.Send("preview inactive") end\n' %
+            (lua_string(run_id), int(time.time()) + ASK_S)) + body
 
 
-def open_lua(tab, setup, wait, run_id):
-    return OPEN % {"id": lua_string(run_id), "due": int(time.time()) + ASK_S, "restore_s": RESTORE_S, "open_s": OPEN_S, "tab": lua_string(tab),
-                   "setup": setup or "", "wait": wait}
+def finish(run_id):
+    lua = ('local P = WCPreview if P and P.id == %s then '
+           'WowCompanion_Strip.Send(P.result or P.restore()) else WowCompanion_Strip.Send("no matching preview") end')
+    return send(lua % lua_string(run_id), ASK_S)
 
-
-def loaded(said):
-    """dev-load's output: (what it did: "ran", "nothing" to load, "held" by a fight or the game's
-    restriction, or "failed"), its lines."""
-    lines = said.splitlines()
-    if any(line.startswith("LOADED") for line in lines):
-        return "ran", lines
-    if "nothing to load" in lines:
-        return "nothing", lines
-    return ("held" if any("nothing run:" in line for line in lines) else "failed"), lines
-
-
-# ---------------------------------------------------------------------------------------------------
-# the lock
 
 def lock_file(handle, wait):
     """Locks belong to the open handle. The OS releases them even after a kill."""
@@ -201,6 +129,34 @@ def lock_file(handle, wait):
     else:
         import fcntl
         fcntl.flock(handle, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+
+
+@contextmanager
+def launcher_lifetime():
+    """The Windows command's PID belongs to guard.py. Killing it also ends its preview worker."""
+    if os.name != "nt":
+        yield
+        return
+    import _winapi
+    from multiprocessing import Pipe
+    from multiprocessing.connection import wait
+    parent = _winapi.OpenProcess(_winapi.SYNCHRONIZE, False, os.getppid())
+    try:
+        reader, writer = Pipe(duplex=False)
+        with reader, writer:
+            def watch():
+                if parent in wait([reader, parent]):
+                    os._exit(1)
+
+            watcher = threading.Thread(target=watch)
+            watcher.start()
+            try:
+                yield
+            finally:
+                writer.close()
+                watcher.join()
+    finally:
+        _winapi.CloseHandle(parent)
 
 
 @contextmanager
@@ -234,73 +190,94 @@ def shot(rect, out):
     left, top, right, bottom, width, _ = rect
     k = image.width / width
     box = (max(0, int(left * k)), max(0, int(top * k)), min(image.width, int(right * k + 1)), min(image.height, int(bottom * k + 1)))
-    os.makedirs(os.path.dirname(out), exist_ok=True)
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
     image.crop(box).save(out)
     return out
 
 
-def put_back():
-    """The installed copies of the files dev-load ran, run again; tried until a fight lets it."""
-    until = time.time() + RESTORE_S
-    while True:
-        did, lines = loaded(run("dev-load", ROOT, "--restore")[1])
-        for line in lines:
-            if not line.startswith("not sent"):
-                print("restore: " + line)
-        if did != "held":
-            if did == "failed":
-                print("NOT PUT BACK: the worktree's code stays live in the game until the player's next reload")
+@contextmanager
+def renewing(run_id):
+    stopped = threading.Event()
+    failed = threading.Event()
+    problem = []
+
+    def heartbeat():
+        while not stopped.wait(LEASE_S / 2):
+            try:
+                reply = send(action(run_id, 'WowCompanion_Strip.Send(P.renew() and "RENEWED" or "preview inactive")'), ASK_S)
+                if reply == "RENEWED":
+                    continue
+                problem.append(reply)
+            except Exception as err:
+                problem.append(str(err))
+            failed.set()
             return
-        if time.time() > until:
-            print("NOT PUT BACK: the worktree's code stays live in the game until the player's next reload")
-            return
-        time.sleep(5)
+
+    def wait(seconds):
+        if failed.wait(seconds):
+            sys.exit("preview lease lost: " + problem[0])
+
+    worker = threading.Thread(target=heartbeat)
+    worker.start()
+    try:
+        yield wait
+        wait(0)
+    finally:
+        stopped.set()
+        worker.join()
 
 
-def main():
+def main(argv=None, capture=shot):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("tab")
-    ap.add_argument("--setup")
-    ap.add_argument("--wait", type=float, default=0.6)
+    ap.add_argument("--setup", type=Path)
+    ap.add_argument("--wait", type=float, default=0.6, help="seconds to settle after setup, before capture")
     ap.add_argument("--out")
+    ap.add_argument("--hold", type=Path, metavar="RELEASE_FILE", help="keep showing the page until this file is created")
     ap.add_argument("--name", default=os.path.basename(ROOT))
-    args = ap.parse_args()
-
-    setup = open(args.setup, encoding="utf-8").read() if args.setup else ""
+    args = ap.parse_args(argv)
+    if not math.isfinite(args.wait) or args.wait < 0:
+        ap.error("--wait needs a finite, nonnegative number of seconds")
+    setup = args.setup.read_text(encoding="utf-8") if args.setup else ""
     run_id = uuid.uuid4().hex
-    if len(open_lua(args.tab, setup, args.wait, run_id)) > SEND_MOST:
-        sys.exit("too much for one send (%d characters of %d): a smaller setup" % (len(open_lua(args.tab, setup, args.wait, run_id)), SEND_MOST))
+    opening = OPEN % {"open_s": OPEN_S, "tab": lua_string(args.tab), "setup": setup}
+    if len(action(run_id, opening)) > SEND_MOST:
+        sys.exit("setup is too large for one send")
 
-    with game_lock(args.name):
-        answer = send(check_lua(run_id), ASK_S)
-        if answer != "FREE":
-            sys.exit("nothing shown: " + answer.replace("BUSY ", ""))
-        did = None
+    with launcher_lifetime(), game_lock(args.name):
+        if args.hold and (args.hold.exists() or not args.hold.parent.is_dir()):
+            sys.exit("use a fresh release file in an existing directory: " + str(args.hold))
+        owner = send(OWNER, ASK_S)
+        if not owner.startswith("OWNER "):
+            sys.exit("could not read the game's preview owner: " + owner)
         try:
-            did, lines = loaded(run("dev-load", ROOT)[1])
-            for line in lines:
-                print(line)
-            if did not in ("ran", "nothing"):
-                sys.exit("nothing shown: the worktree's files did not run")
-            answer = send(open_lua(args.tab, setup, args.wait, run_id), ASK_S)
-            if answer.startswith(("BUSY", "WAITING")):
-                sys.exit("nothing shown: " + answer.replace("BUSY ", ""))
-            head, _, problems = answer.partition("\n")
-            if not head.startswith("SHOWN"):
-                sys.exit("not shown: " + answer)
-            rect = [float(x) for x in head.split()[1:]]
-            out = args.out or os.path.join(ROOT, "target", "preview", "%s-%s.png" % (args.tab, time.strftime("%H%M%S")))
-            print("shot: %s" % shot(rect, out))
-            for line in problems.splitlines():
-                print("PROBLEM %s" % line)
+            code, reply = run("dev-load", ROOT, "--preview", run_id, owner[6:], str(LEASE_S))
+            if code or reply.split(" ", 1)[0] != "PREVIEW":
+                sys.exit("nothing shown: " + reply)
+            with renewing(run_id) as wait:
+                reply = send(action(run_id, opening), ASK_S)
+                if reply != "OPENED":
+                    sys.exit("nothing shown: " + reply)
+                wait(args.wait)
+                reply = send(action(run_id, BOUNDS), ASK_S)
+                if not reply.startswith("SHOWN "):
+                    sys.exit("nothing captured: " + reply)
+                rect = [float(x) for x in reply.split()[1:]]
+                out = args.out or os.path.join(ROOT, "target", "preview", "%s-%s.png" % (args.tab, time.strftime("%H%M%S")))
+                print("shot: %s" % capture(rect, out), flush=True)
+                if args.hold:
+                    print("holding; create %s to release" % args.hold.resolve(), flush=True)
+                    while not args.hold.is_file():
+                        wait(0.25)
         finally:
-            # whatever the answer was, the game may be showing it: put back
-            restored = send(RESTORE.replace("PREVIEW_ID", lua_string(run_id)), 20)
-            if did == "ran":
-                put_back()
-            errors = restored.splitlines()[1:] if restored.startswith("RESTORED") else ["(not put back: %s)" % restored]
-            for line in errors:
-                print("LUA ERROR %s" % line)
+            reply = finish(run_id)
+            if reply.split("\n", 1)[0] == "RESTORED":
+                for line in reply.splitlines()[1:]:
+                    print("LUA ERROR " + line)
+            elif reply != "no matching preview":
+                if sys.exc_info()[0] is None:
+                    sys.exit("restore unconfirmed: " + reply)
+                print("restore unconfirmed: " + reply, file=sys.stderr)
 
 
 if __name__ == "__main__":

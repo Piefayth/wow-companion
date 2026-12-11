@@ -256,7 +256,7 @@ local function tablesIn(t)
 	for k, v in pairs(t) do if type(v) == "table" then out[k] = v end end
 	return out
 end
--- old takes what new holds, and new becomes a view of old
+-- Keep the published table's identity so its existing consumers see the edit.
 local function adopt(old, new)
 	for k, v in pairs(new) do rawset(old, k, v == new and old or v) end
 	local mt = getmetatable(new)
@@ -264,50 +264,170 @@ local function adopt(old, new)
 	for k in pairs(old) do rawset(new, k, nil) end
 	setmetatable(new, { __index = old, __newindex = old })
 end
-local function keepTables(t, before)
+local function keepTables(t, before, remember)
 	for k, old in pairs(before) do
 		local new = rawget(t, k)
 		if type(new) == "table" and new ~= old then
+			if remember then remember(old) end
 			adopt(old, new)
 			rawset(t, k, old)
 		end
 	end
 end
+local function runFile(fn, addon, remember)
+	local globals, ours = tablesIn(_G), tablesIn(WC)
+	local ok, err = pcall(fn, addon, PRIVATE)
+	keepTables(_G, globals, remember)
+	keepTables(WC, ours, remember)
+	if not ok then error(err, 0) end
+end
+-- An installed file cannot remove an export it never defined. Record the
+-- bindings changed during the synchronous load, before play resumes.
+local function watchExports()
+	local before, metas = {}, {}
+	local function remember(t)
+		if before[t] then return end
+		local fields = {}
+		for k, v in pairs(t) do fields[k] = v end
+		before[t] = fields
+		metas[t] = getmetatable(t)
+	end
+	remember(_G)
+	remember(WC)
+	for _, v in pairs(WC) do if type(v) == "table" then remember(v) end end
+	return remember, function(undo)
+		local function changed(t, k, old, new)
+			undo(function() if rawequal(rawget(t, k), new) then rawset(t, k, old) end end)
+		end
+		for t, fields in pairs(before) do
+			local oldMeta, newMeta = metas[t], getmetatable(t)
+			if not rawequal(oldMeta, newMeta) then
+				undo(function() if rawequal(getmetatable(t), newMeta) then setmetatable(t, oldMeta) end end)
+			end
+			for k, old in pairs(fields) do
+				local new = rawget(t, k)
+				if not rawequal(old, new) then changed(t, k, old, new) end
+			end
+			for k, new in pairs(t) do if fields[k] == nil then changed(t, k, nil, new) end end
+		end
+	end
+end
+local function previewBusy()
+	local w = WC.Companion.built()
+	return WC.Held() or (w and w:IsShown() and "the player has the Companion window open")
+		or (((AuctionHouseFrame and AuctionHouseFrame:IsShown()) or (MailFrame and MailFrame:IsShown())
+			or (MerchantFrame and MerchantFrame:IsShown())) and "the player is at the auction house, the mailbox or a vendor")
+end
+-- The PC can disappear after any write. Keep the undo list and installed
+-- chunks here, armed before the first changed chunk or window action runs.
+local function beginPreview(inbox, back)
+	local old = WCPreview
+	if inbox.previous ~= (old and old.id or "none") then return nil, "preview owner changed" end
+	if inbox.build ~= WowCompanion_Build then return nil, "the running game has not loaded the installed build" end
+	if old and old.restore then old.restore() end
+	if WCPreview and WCPreview.result and WCPreview.result:match("^RESTORE FAILED") then return nil, WCPreview.result end
+	local why = previewBusy()
+	if why then return nil, why end
+	local errors = ScriptErrorsFrame and ScriptErrorsFrame.errorData or {}
+	local from = #errors
+	local P = { id = inbox.preview, busy = previewBusy }
+	local seconds = inbox.lease
+	local undo, deadline, closing = {}, GetTime() + seconds, false
+	function P.Undo(fn) undo[#undo + 1] = fn end
+	function P.active() return WCPreview == P and not closing and GetTime() < deadline end
+	function P.restore()
+		if WCPreview ~= P then return end
+		closing = true
+		if WC.Held() then
+			if not P.deferred then
+				P.deferred = true
+				WC.AfterCombat(P.restore, WC.Held)
+			end
+			return "restore pending until the game is free"
+		end
+		local result = { "RESTORED" }
+		local function perform(fn)
+			local ok, err = pcall(fn)
+			if not ok then
+				result[1] = "RESTORE FAILED"
+				result[#result + 1] = tostring(err)
+			end
+		end
+		for i = #undo, 1, -1 do perform(undo[i]) end
+		for _, fn in ipairs(back) do perform(fn) end
+		for i = from + 1, #errors do
+			result[#result + 1] = ("x%s %s"):format(tostring(errors[i].count), tostring(errors[i].message):sub(1, 600))
+		end
+		P.restore = nil
+		local said = table.concat(result, "\n"):sub(1, 6000)
+		WCPreview = { id = P.id, result = said }
+		return said
+	end
+	function P.renew()
+		if not P.active() or (P.owns and not P.owns()) then return false end
+		deadline = GetTime() + seconds
+		return true
+	end
+	local function expire()
+		if WCPreview ~= P or closing then return end
+		local left = deadline - GetTime()
+		if left > 0 then C_Timer.After(left, expire) else P.restore() end
+	end
+	WCPreview = P
+	C_Timer.After(seconds, expire)
+	return P
+end
 local function devLoad(inbox)
 	if time() > (tonumber(inbox.due) or 0) then return "dev_load: past its due, nothing run" end
-	local function answer(text) WowCompanion_Strip.Send(("WCREQ %s\n%s"):format(tostring(inbox.key), text):sub(1, 6000), 8) end
-	local why = WC.Held()
-	if why then
-		answer("BUSY " .. why)
-		return "dev_load: " .. why
+	local function answer(text)
+		WowCompanion_Strip.Send(("WCREQ %s\n%s"):format(tostring(inbox.key), text):sub(1, 6000), 8)
+		return text
 	end
-	local errors = ScriptErrorsFrame and ScriptErrorsFrame.errorData
-	local from = errors and #errors or 0
+	local why = WC.Held()
+	if why then return answer("BUSY " .. why) end
+	local back, preview = {}, nil
+	if inbox.preview then
+		preview, why = beginPreview(inbox, back)
+		if not preview then return answer("BUSY " .. why) end
+	elseif WCPreview and WCPreview.restore then
+		return answer("BUSY a preview owns the live addon files")
+	end
+	local errors = ScriptErrorsFrame and ScriptErrorsFrame.errorData or {}
+	local from = #errors
 	local out, ran = {}, {}
-	for _, file in ipairs(type(inbox.files) == "table" and inbox.files or {}) do
-		local path = tostring(file.path)
+	local remember, exports
+	if preview and #inbox.changes > 0 then remember, exports = watchExports() end
+	for _, file in ipairs(inbox.changes or inbox.files or {}) do
+		local path = file.path
 		local addon = path:match("^[^/]+")
+		local chunk = "@Interface\\AddOns\\" .. path:gsub("/", "\\")
 		if not C_AddOns.IsAddOnLoaded(addon) then
 			out[#out + 1] = ("SKIPPED %s: %s is not loaded (never run half an addon)"):format(path, addon)
 		else
-			local fn, err = loadstring(tostring(file.text), "@Interface\\AddOns\\" .. (path:gsub("/", "\\")))
-			if fn then
-				local globals, ours = tablesIn(_G), tablesIn(WC)
-				local ok, raised = pcall(fn, addon, PRIVATE)
-				keepTables(_G, globals)
-				keepTables(WC, ours)
-				err = not ok and raised or nil
+			local function apply()
+				local fn = assert(loadstring(file.text, chunk))
+				if preview then
+					local installed = assert(loadstring(file.installed, chunk))
+					back[#back + 1] = function() runFile(installed, addon) end
+				end
+				runFile(fn, addon, remember)
 			end
+			local ok, err = pcall(apply)
 			ran[#ran + 1] = path
-			if err then out[#out + 1] = "x1 " .. tostring(err):sub(1, 600) end
+			if not ok then out[#out + 1] = "x1 " .. tostring(err):sub(1, 600) end
 		end
+		if preview and #out > 0 then break end
 	end
-	for i = from + 1, errors and #errors or 0 do
+	if exports then exports(preview.Undo) end
+	for i = from + 1, #errors do
 		out[#out + 1] = ("x%s %s"):format(tostring(errors[i].count), tostring(errors[i].message):sub(1, 600))
 	end
-	table.insert(out, 1, "LOADED " .. table.concat(ran, " "))
-	answer(table.concat(out, "\n"))
-	return ("dev_load: %d file(s) run"):format(#ran)
+	if preview and #out > 0 then
+		local restored = preview.restore()
+		return answer("BUSY preview files failed\n" .. table.concat(out, "\n") .. "\n" .. restored)
+	end
+	table.insert(out, 1, (preview and "PREVIEW " or "LOADED ") .. table.concat(ran, " "))
+	return answer(table.concat(out, "\n"))
 end
 -- <<< dev_load
 
