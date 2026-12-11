@@ -942,6 +942,7 @@ end
 -- or k change, so nothing the corridor has left behind is drawn.
 local function paint(a, way, k, hx, hy)
 	way.mapK, way.mapX, way.mapY = k, hx, hy
+	if not WC.Has("pins", "route") then return end
 	local cs, head, line = way.corners, way.head, way.line
 	if line and way.drawn == k and head then
 		local n = cs and #cs or 0
