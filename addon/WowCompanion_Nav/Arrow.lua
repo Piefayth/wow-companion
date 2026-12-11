@@ -482,8 +482,26 @@ local function laterLegs(way, pace)
 	return lines, marks
 end
 
-local function clearMap()
-	if WC.Has("pins","route") then WC.Use("pins").route(nil) end
+-- What the maps draw, handed to the pins capability in one place: the lines last drawn (drawn), so a way that would draw
+-- the same lines draws nothing new
+local drawn
+local function route(lines, marks)
+	drawn = lines
+	if WC.Has("pins","route") then WC.Use("pins").route(lines, marks) end
+end
+local function clearMap() route(nil) end
+-- whether lines draw what drawn draws: the same lines, each of the same kind, from the player or not alike, and through
+-- the same points
+local function same(lines)
+	if not (drawn and #drawn == #lines) then return false end
+	for i, l in ipairs(lines) do
+		local d = drawn[i]
+		if d.kind ~= l.kind or d.c ~= l.c or d.later ~= l.later or d.from ~= l.from or #d.pts ~= #l.pts then return false end
+		for j, p in ipairs(l.pts) do
+			if d.pts[j].x ~= p.x or d.pts[j].y ~= p.y then return false end
+		end
+	end
+	return true
 end
 
 -- Each interval belongs to exactly one stage; a queued slice is not CPU work.
@@ -718,11 +736,11 @@ local function resolveFloor(a,c)
 	end
 end
 
--- The way shown, and so what the map draws: the last way's line goes as another is shown, and a way with a walk draws
--- its own from the first frame its needle steers (paint). (A replan that answered with the hearth left the way it
--- replaced drawn, 2026-12-10.)
+-- The way shown, and so what the map draws: a way with a walk replaces the last way's line with its own in the first
+-- frame its needle steers (paint: no frame without a line between them), any other (a hearth, none) leaves the map
+-- empty. (A replan that answered with the hearth left the way it replaced drawn, 2026-12-10.)
 local function show(a, way)
-	if a.way ~= way then clearMap() end
+	if not (way and way.walks > 0) then clearMap() end
 	a.way, a.paint = way, nil
 end
 
@@ -946,8 +964,9 @@ local function paint(a, way, k, hx, hy)
 	line = { c = way.c, kind = "walk", from = true, pts = pts }
 	local lines = { line }
 	for _, l in ipairs(way.later or lines) do if l ~= line then lines[#lines + 1] = l end end
-	way.line, way.drawn, way.head = line, k, head2
-	WC.Use("pins").route(lines, way.marks)
+	way.drawn, way.head = k, head2
+	-- (another way through the same points, a challenge's that won: the line drawn kept, nothing drawn anew)
+	if same(lines) then way.line = drawn[1] else way.line = line route(lines, way.marks) end
 	if not way.later and not a.paint then
 		background(a, "paint", function(_, pace)
 			way.later, way.marks = laterLegs(way, pace)
@@ -995,7 +1014,7 @@ local function finishBearing(a,n,w)
 	if near or steppedOff then
 		reset(a)
 		a.bearing = pin
-		if WC.Has("pins","route") then WC.Use("pins").route({{c=pin.c,kind="bearing",from=true,pts={pin}}}) end
+		route({{c=pin.c,kind="bearing",from=true,pts={pin}}})
 	end
 end
 
@@ -1022,6 +1041,12 @@ local function compare(a,way,candidate)
 			else wins = cost(candidate,rest,wet,run,swim,now,pace) + 0.2 < cost(way,left,water,run,swim,now,pace) end
 		end
 		if a.pending ~= candidate or a.way ~= way then return end
+		-- (the legs after its walk made first, so its first paint draws the whole way: drawn without them, the flight's
+		-- line would go for the frames their job took)
+		if wins and candidate.walks > 0 and not candidate.later then
+			candidate.later, candidate.marks = laterLegs(candidate, pace)
+			if a.pending ~= candidate or a.way ~= way then return end
+		end
 		a.pending = nil
 		if wins then show(a, candidate) end
 	end)
@@ -1245,6 +1270,10 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 		if hx then
 			n,w,kind = hx,hy,"corridor"
 			to.k,to.hx,to.hy,to.left,to.wet = mapK,hx,hy,left,wet
+			-- the player off the corridor (onto a polygon it does not hold: T.Steer's count): the way is challenged by one
+			-- planned from here, shown meanwhile, replaced only if the new one is the cheaper (compare)
+			local C = to.walk.corridor
+			if C and C.left and C.left ~= to.leftSeen then to.leftSeen, aim.challenge = C.left, true end
 		else
 			local why = footWords(aim.why)
 			if here and aim.steering then missing(aim.steering,to,north,west,cont,why,aim.steering.frames) end
