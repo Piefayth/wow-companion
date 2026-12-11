@@ -23,7 +23,8 @@ rcbake as the maps are, joined by mesh.py and packed by pack.py:
      component, neighbour (mesh.py's: Recast's and the weld's, with the edge it is across) and drop (the takeoff where pack.takeoff
      puts it, the landing's cell and polygon); T.GroundRead's kinds, spread and floors are those worked out here
      from the polygons (a cell holds a polygon where the polygon holds one of its 4 x 4 sample points), whole and
-     in slices, with reach (3: no walk gets there); the Compendium's Sources.lua reads them through it
+     in slices. Interleaved creature and terrain reads sample each polygon once, including a new reach
+     (3: no walk gets there); the Compendium's Sources.lua reads the cells through it
   10. the shipped maps (addon/WowCompanion_Walk*): ADTs at random read in Lua as unpack_tile reads them, their
      GroundRead in slices, and the map's part (reach, drops, parts) unpacked
 """
@@ -378,10 +379,22 @@ def bytes_cases(M_flat2, M_reach):
             good = False
     check("9 every drop: its takeoff where pack.takeoff puts it, its landing's cell and polygon", good)
     want = mesh.cells(A)
-    same_cells(want, ground_read(lua, 1, key), "9 T.GroundRead's kinds, spread and floors are the polygons'")
+    # Count visits to the polygons in the sampler. Start the terrain read and suspend it;
+    # the creature read must be able to finish the same tile while that caller is paused.
+    resume = lua.eval("""function(A, key)
+        local water, visits = A.pw, 0
+        A.pw = setmetatable({}, { __index = function(_, p) visits = visits + 1 return water[p] end })
+        local job = WC.Travel.GroundRead(1, key, { got = {} })
+        assert(job.Step(function() return false end) == false)
+        return function() while job.Step() == false do end return visits end
+    end""")(L, key)
     got = ground_read(lua, 1, key, budget=3)
     same_cells(want, got, "9 ... read in slices (%d)" % got[3])
     check("9 ... slices were taken", got[3] > 10)
+    check("9 interleaved reads sample each polygon once", resume() == npl)
+    warm = ground_read(lua, 1, key, budget=1)
+    same_cells(want, warm, "9 the kept tile answers the next creature read")
+    check("9 the kept read is ready on its first step", warm[3] == 1)
     # with reach: the walled-off ground is 3, the pit (a drop's) and the fixed place's count
     handle = lua.eval("function() local r = WC.Travel.Reach(1, {}) while not r.Step() do end return r end")()
     walled = [p for p in range(A.m) if M.reach[M.comp[M.offset[0] + p]] == 0]
@@ -401,6 +414,8 @@ def bytes_cases(M_flat2, M_reach):
 end""")(S)
     check("9 the Compendium's Sources.lua reads them through it", s[0] is not None and luagame._raw(s[0]) == want[0].tobytes() and
           s[1] == 0 and s[2] == 0 and s[4] == 128)
+
+    check("9 changing reach and asking the Compendium for ground never resample a polygon", resume() == npl)
 
     # seams: Lua's the same as Python's
     M = M_flat2
