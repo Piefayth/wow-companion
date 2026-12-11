@@ -1,4 +1,4 @@
--- Plan over standable shores, known flight masters and directed walks (Walk.lua).
+-- Plan over standable shores, known flight masters (knows nil: none, e.g. as a ghost) and directed walks (Walk.lua).
 -- Choose the closest reachable endpoint. For the same endpoint prefer a fully timed
 -- itinerary; with an unmeasured crossing compare only seconds spent walking and flying.
 -- That score is not an arrival time. A measured ride uses its timetable; an untimed
@@ -49,11 +49,13 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 	local places = {}
 	local job = {}
 	local GOAL = 2
-	for n, e in pairs(D.nodes) do
-		if knows(n) then
-			local p = place(e, "n" .. n)
-			p.node = n
-			places[#places + 1] = p
+	if knows then
+		for n, e in pairs(D.nodes) do
+			if knows(n) then
+				local p = place(e, "n" .. n)
+				p.node = n
+				places[#places + 1] = p
+			end
 		end
 	end
 	for id, tr in pairs(D.transports) do

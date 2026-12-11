@@ -51,6 +51,11 @@
 -- while the player stands on ground gone to and found empty. The ways are bearings (way k (k - 1) * 30
 -- degrees clockwise from north), each a texture turned (SetRotation) with the player's facing. Each new aim or
 -- release clears it.
+-- While the player is a ghost (UnitIsGhost("player")), the arrow temporarily overrides any active aim and
+-- points to the player's corpse (found on the player's map, ancestor zones, continent child zones or other
+-- continents via C_DeathInfo.GetCorpseMapPosition), routing without flight paths or jumps (Hearthstone,
+-- class teleports). Underlying aim/release/crown calls update the saved aim without touching
+-- WowCompanionAimDB.target, and resurrection restores the saved aim and Crown (or hides the arrow if none).
 --   nav.aim(map, x, y, label) -> true | nil    x, y the 0-100 map coordinates players quote
 --   nav.release() -> true
 --   nav.crown(ways, centre) -> true            ways as T.Crown's, centre "done" or nil; nil ways: none
@@ -287,6 +292,7 @@ local function ring(ways, centre)
 end
 
 local aim -- one owner for the trip, steering fix, candidate, painter and fixed walks
+local corpse = {} -- { active, saved = { map, x, y, text }, crown = { ways, centre } }
 local secret = issecretvalue or function() return false end
 local function known(...)
 	for i = 1, select("#", ...) do
@@ -294,6 +300,133 @@ local function known(...)
 		if v == nil or secret(v) then return false end
 	end
 	return true
+end
+local function ghostState()
+	if not UnitIsGhost then return false end
+	local g = UnitIsGhost("player")
+	if not known(g) then return nil end
+	return g == true
+end
+local function mapInfo(mapID)
+	if not (known(mapID) and C_Map and C_Map.GetMapInfo) then return nil end
+	local ok, info = pcall(C_Map.GetMapInfo, mapID)
+	if not (ok and type(info) == "table" and not secret(info)) then return nil end
+	return info
+end
+local function corpseAt(mapID)
+	if not known(mapID) then return nil end
+	local ok, pos = pcall(C_DeathInfo.GetCorpseMapPosition, mapID)
+	if not (ok and pos and not secret(pos)) then return nil end
+	local okXY, mx, my = pcall(pos.GetXY, pos)
+	if not (okXY and known(mx, my)) then return nil end
+	local okW, cont, wpos = pcall(C_Map.GetWorldPosFromMapPos, mapID, CreateVector2D(mx, my))
+	if not (okW and known(cont) and wpos and not secret(wpos)) then return nil end
+	local okWXY, north, west = pcall(wpos.GetXY, wpos)
+	if not (okWXY and known(north, west)) then return nil end
+	return cont, north, west
+end
+local function corpseInChildren(parentID, mapType, skipMap, seen)
+	if not (known(parentID) and C_Map and C_Map.GetMapChildrenInfo) then return nil end
+	local ok, list = pcall(C_Map.GetMapChildrenInfo, parentID, mapType, true)
+	if not (ok and type(list) == "table" and not secret(list)) then return nil end
+	for _, child in ipairs(list) do
+		local id = type(child) == "table" and not secret(child) and child.mapID
+		if known(id) and id ~= skipMap and not seen[id] then
+			seen[id] = true
+			local cont, north, west = corpseAt(id)
+			if cont then
+				local name = known(child.name) and child.name or ""
+				if name == "" then
+					local info = mapInfo(id)
+					name = info and known(info.name) and info.name or ""
+				end
+				return cont, north, west, name
+			end
+		end
+	end
+end
+local function corpseLabel(name, sameZone)
+	if sameZone or not name or name == "" then return "Corpse" end
+	return "Corpse (" .. name .. ")"
+end
+local function findCorpse()
+	if not (C_DeathInfo and C_DeathInfo.GetCorpseMapPosition and C_Map and C_Map.GetWorldPosFromMapPos) then return nil end
+	local seen = {}
+	local uiMapType = Enum and Enum.UIMapType
+	local contType = uiMapType and uiMapType.Continent
+	local zoneType = uiMapType and uiMapType.Zone
+	local worldType = uiMapType and uiMapType.World
+	local hereMap = C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+	if not known(hereMap) then hereMap = nil end
+	if hereMap then
+		seen[hereMap] = true
+		local cont, north, west = corpseAt(hereMap)
+		if cont then
+			local info = mapInfo(hereMap)
+			local name = info and known(info.name) and info.name or ""
+			return cont, north, west, name, "Corpse"
+		end
+	end
+	local startMap = hereMap or (C_Map.GetFallbackWorldMapID and C_Map.GetFallbackWorldMapID())
+	if not known(startMap) then return nil end
+	local continent, world, parents = nil, nil, {}
+	local m = startMap
+	for _ = 1, 8 do
+		local info = mapInfo(m)
+		if not info then break end
+		if contType and info.mapType == contType then
+			continent = m
+		elseif worldType and info.mapType == worldType then
+			world = m
+			break
+		elseif m ~= hereMap then
+			parents[#parents + 1] = { id = m, name = known(info.name) and info.name or "" }
+		end
+		local parent = info.parentMapID
+		if not known(parent) or parent == 0 or parent == m then break end
+		m = parent
+	end
+	for _, p in ipairs(parents) do
+		if not seen[p.id] then
+			seen[p.id] = true
+			local cont, north, west = corpseAt(p.id)
+			if cont then return cont, north, west, p.name, corpseLabel(p.name, false) end
+		end
+	end
+	if continent then
+		local cont, north, west, name = corpseInChildren(continent, zoneType, hereMap, seen)
+		if cont then return cont, north, west, name, corpseLabel(name, false) end
+		if not seen[continent] then
+			seen[continent] = true
+			local c, n, w = corpseAt(continent)
+			if c then
+				local info = mapInfo(continent)
+				local cname = info and known(info.name) and info.name or ""
+				return c, n, w, cname, corpseLabel(cname, false)
+			end
+		end
+	end
+	if world and C_Map.GetMapChildrenInfo then
+		local ok, conts = pcall(C_Map.GetMapChildrenInfo, world, contType, true)
+		if ok and type(conts) == "table" and not secret(conts) then
+			for _, entry in ipairs(conts) do
+				local cid = type(entry) == "table" and not secret(entry) and entry.mapID
+				if known(cid) and cid ~= continent then
+					local cont, north, west, name = corpseInChildren(cid, zoneType, hereMap, seen)
+					if cont then return cont, north, west, name, corpseLabel(name, false) end
+					if not seen[cid] then
+						seen[cid] = true
+						local c, n, w = corpseAt(cid)
+						if c then
+							local cname = known(entry.name) and entry.name or ""
+							return c, n, w, cname, corpseLabel(cname, false)
+						end
+					end
+				end
+			end
+		end
+	end
+	return nil
 end
 
 local shown -- the words last set, so a frame sets them only when they change
@@ -758,7 +891,7 @@ local function reset(a)
 end
 
 local function flightsChanged()
-	if not aim then return end
+	if not aim or aim.ghost then return end
 	discarded(aim, "flight chart")
 	reset(aim)
 	aim.want = true
@@ -831,22 +964,25 @@ local function plan(a, height, reason)
 		local o=at and at.p
 		a.planZ,a.planFloor,a.planWhy=z,o,reason
 		local now = GetServerTime()
+		local ghost = ghostState() == true
 		local entry = a.trace and a.trace.starts[a.trace.attempts]
 		if entry then
 			entry.x,entry.y,entry.c,entry.a,entry.o,entry.z,entry.run,entry.swim=x,y,c,at and at.a,o,z,run,swim
 			-- what replays it (tools/plan_replay.py): the aim, the time, the side, the masters known, the jumps (below)
 			entry.to, entry.now, entry.side = { c = a.cont, x = a.north, y = a.west }, now, UnitFactionGroup("player")
-			local known = {}
-			for n in pairs(WowCompanionNavKnown) do known[#known + 1] = n end
-			table.sort(known)
-			entry.known, entry.plan = known, {}
+			local knownNodes = {}
+			if not ghost then
+				for n in pairs(WowCompanionNavKnown) do knownNodes[#knownNodes + 1] = n end
+				table.sort(knownNodes)
+			end
+			entry.known, entry.plan = knownNodes, {}
 		end
-		a.x, a.y, a.c, a.run, a.swim = x, y, c, run, swim
+		a.x, a.y, a.c, a.run, a.swim, a.ghost = x, y, c, run, swim, ghost
 		local moved0, clock0 = a.moved, navClock
 		local job, issued, stale
 		local function search(more, pace)
 			if not job then
-				local jumps = availableJumps(T)
+				local jumps = not ghost and availableJumps(T) or nil
 				if entry then
 					entry.jumps = {}
 					for i, jp in ipairs(jumps or {}) do
@@ -858,7 +994,7 @@ local function plan(a, height, reason)
 				-- may begin on another: in Orgrimmar's auction house the roof's, never steered from the floor, planned
 				-- again and again on "Finding direction...", 2026-12-10)
 				job = T.Plan({ c = c, x = x, y = y, z = z, a = at and at.a, p = o }, { c = a.cont, x = a.north, y = a.west },
-					now, knows, { run = run, swim = swim }, a.walked, UnitFactionGroup("player"), jumps, entry and entry.plan, traceMs)
+					now, not ghost and knows or nil, { run = run, swim = swim }, a.walked, UnitFactionGroup("player"), jumps, entry and entry.plan, traceMs)
 			end
 			while true do
 				local done = job.Step(more)
@@ -1126,11 +1262,16 @@ local function timed(result)
 	if result == "first direction" and WC.StartupMark then WC.StartupMark("Route direction displayed", seconds) end
 	WC.Say(("Route: %s - %s in %.1f s"):format(label:GetText(), result, seconds))
 end
+local syncCorpse
 frame:SetScript("OnUpdate", function(_,elapsed)
 	navClock = navClock + (elapsed or 0.016)
 	-- seen 2026-12-08: this ran with no aim on arriving at a guided NPC (WC.Aim.Release from another frame's
 	-- update lets the aim go and hides this frame); a frame without an aim stops here
 	if not aim then frame:Hide() return end
+	if corpse.active and ghostState() == false then
+		syncCorpse()
+		if not aim then return end
+	end
 	local north, west, _, cont = UnitPosition("player")
 	local here = known(north, west, cont)
 	if loading and entered and here then loading, entered = false, false end
@@ -1215,6 +1356,11 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 			if way and not (a.want or a.replan) and a.run == run and a.swim == swim and cont == a.pending.c
 				and faster(a.pending,way,north,west,a.at,run,swim) then show(a,a.pending) end
 			a.pending = nil
+		end
+		local ghost = ghostState()
+		if ghost ~= nil and (a.ghost == true) ~= ghost and (a.way or a.search or a.continue or a.pending or a.none) then
+			reset(a)
+			a.want = true
 		end
 		if not (a.search or a.continue) then
 			local reason
@@ -1342,13 +1488,18 @@ function WC.Arrow.At()
 end
 
 -- the nodes the open flight map lists, all the character knows on its continent (Blizzard's own map's
--- read: C_TaxiMap.GetAllTaxiNodes of the continent), and loading screens (which carry the player without
--- running OnUpdate frames between start and end)
+-- read: C_TaxiMap.GetAllTaxiNodes of the continent), loading screens (which carry the player without
+-- running OnUpdate frames between start and end), and death/ghost transitions (corpse override)
 frame:RegisterEvent("TAXIMAP_OPENED")
 frame:RegisterEvent("LOADING_SCREEN_ENABLED")
 frame:RegisterEvent("LOADING_SCREEN_DISABLED")
 frame:RegisterEvent("PLAYER_LEAVING_WORLD")
 frame:RegisterEvent("PLAYER_ENTERING_WORLD")
+frame:RegisterEvent("PLAYER_DEAD")
+frame:RegisterEvent("PLAYER_ALIVE")
+frame:RegisterEvent("PLAYER_UNGHOST")
+frame:RegisterEvent("CORPSE_OUT_OF_RANGE")
+frame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 frame:SetScript("OnEvent", function(_, event)
 	if event == "LOADING_SCREEN_ENABLED" or event == "PLAYER_LEAVING_WORLD" then
 		loading, entered = true, false
@@ -1360,12 +1511,20 @@ frame:SetScript("OnEvent", function(_, event)
 	end
 	if event == "LOADING_SCREEN_DISABLED" then
 		loading, entered = false, false
+		syncCorpse()
 		return
 	end
 	if event == "PLAYER_ENTERING_WORLD" then
 		entered = true
+		syncCorpse()
 		return
 	end
+	if event == "PLAYER_DEAD" or event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST"
+		or event == "CORPSE_OUT_OF_RANGE" or event == "ZONE_CHANGED_NEW_AREA" then
+		syncCorpse()
+		return
+	end
+	if event ~= "TAXIMAP_OPENED" then return end
 	local m = C_Map.GetBestMapForUnit("player")
 	for _ = 1, 8 do
 		local info = m and C_Map.GetMapInfo(m)
@@ -1431,13 +1590,71 @@ function WC.Arrow.Observation()
 		nil,needle.toX,needle.toY,needle.atDist,needle.kind} -- 22: the recorder's trigger
 end
 
-local function release()
+local function clearAim()
 	if WC.Rush then WC.Rush(false) end
 	needle.Rest(false)
 	aim, carried, was.cont, was.speed = nil, nil, nil, nil
 	ring(nil)
 	clearMap()
 	frame:Hide()
+end
+
+local function activateTarget(cont, north, west, where, text, isCorpse)
+	local start = GetTimePreciseSec()
+	needle.Rest(false)
+	if WC.Rush then WC.Rush(true) end
+	aim = { trace = { when=GetServerTime(), started=start, since=start, phase="awaiting plan", wall={}, slices={}, discards={}, starts={}, discardedWork=0, attempts=0, frames=0, maxGap=0,
+		share={ frames=0, ms=0, slice=0, before=0, over=0, worst=0 } }, cont = cont, north = north, west = west, where = where or "", want = true, walked = {}, moved = 0, corpse = isCorpse or nil }
+	if WC.StartupMark then WC.StartupMark("Route requested") end
+	ring(nil)
+	clearMap()
+	label:SetText(text or "")
+	shown, yardsShown = nil, nil
+	frame:Show()
+end
+
+local function restoreSavedAim()
+	local saved = corpse.saved
+	if not saved then
+		clearAim()
+		return
+	end
+	local ok, cont, pos = pcall(C_Map.GetWorldPosFromMapPos, saved.map, CreateVector2D(saved.x / 100, saved.y / 100))
+	if not (ok and cont and pos) then
+		corpse.saved, corpse.crown = nil, nil
+		clearAim()
+		return
+	end
+	local north, west = pos:GetXY()
+	local info = mapInfo(saved.map)
+	activateTarget(cont, north, west, info and known(info.name) and info.name or "", saved.text, false)
+	if corpse.crown then ring(corpse.crown.ways, corpse.crown.centre) end
+end
+
+syncCorpse = function()
+	local ghost = ghostState()
+	if ghost == nil then return end
+	if ghost then
+		local cont, north, west, where, text = findCorpse()
+		if not cont then return end
+		if corpse.active and aim and aim.corpse and aim.cont == cont
+			and math.abs(aim.north - north) <= 1 and math.abs(aim.west - west) <= 1 then
+			aim.where = where or ""
+			label:SetText(text)
+			return
+		end
+		corpse.active = true
+		activateTarget(cont, north, west, where, text, true)
+	elseif corpse.active then
+		corpse.active = false
+		restoreSavedAim()
+	end
+end
+
+local function release()
+	corpse.saved, corpse.crown = nil, nil
+	if corpse.active then return true end
+	clearAim()
 	return true
 end
 
@@ -1445,27 +1662,31 @@ WC.Provide("nav", "WowCompanion_Nav", {
 	aim = function(map, x, y, text)
 		local ok, cont, pos = pcall(C_Map.GetWorldPosFromMapPos, map, CreateVector2D(x / 100, y / 100))
 		if not (ok and cont and pos) then
-			release()
+			corpse.saved, corpse.crown = nil, nil
+			if not corpse.active then clearAim() end
 			return nil
 		end
+		corpse.saved = { map = map, x = x, y = y, text = text }
+		corpse.crown = nil
+		if corpse.active then return true end
+		if ghostState() == true then
+			syncCorpse()
+			if corpse.active then return true end
+		end
 		local north, west = pos:GetXY()
-		local info = C_Map.GetMapInfo(map)
-		local start = GetTimePreciseSec()
-		needle.Rest(false)
-		if WC.Rush then WC.Rush(true) end
-		aim = { trace = { when=GetServerTime(), started=start, since=start, phase="awaiting plan", wall={}, slices={}, discards={}, starts={}, discardedWork=0, attempts=0, frames=0, maxGap=0,
-			share={ frames=0, ms=0, slice=0, before=0, over=0, worst=0 } }, cont = cont, north = north, west = west, where = info and info.name or "", want = true, walked = {}, moved = 0 }
-		if WC.StartupMark then WC.StartupMark("Route requested") end
-		ring(nil)
-		clearMap()
-		label:SetText(text or "")
-		shown, yardsShown = nil, nil
-		frame:Show()
+		local info = mapInfo(map)
+		activateTarget(cont, north, west, info and known(info.name) and info.name or "", text, false)
 		return true
 	end,
 	release = release,
 	crown = function(ways, centre)
+		if corpse.active then
+			if not corpse.saved then return nil end
+			corpse.crown = ways and { ways = ways, centre = centre } or nil
+			return true
+		end
 		if not aim then return nil end
+		corpse.crown = ways and { ways = ways, centre = centre } or nil
 		ring(ways, centre)
 		return true
 	end,
