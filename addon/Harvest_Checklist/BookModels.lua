@@ -732,8 +732,8 @@ end
 -- first of the readers: the words the player typed are what the page waits on most, and the places'
 -- share would otherwise take the whole slice while a list's places are solved
 -- (once the index is built: the search's reader says so before it)
-table.insert(L.R, 1, { words = "Finding matches", pending = function(ent) return FX.job ~= nil and FX.built and ent.place.kind == "home" end,
-	progress = function() return FX.job and FX.job.i - 1 or 0, FX.job and FX.job.m and #FX.job.m.keys or 0 end, work = function() return FX.searchWork() end })
+L.reader("matches", { words = "Finding matches", pending = function(ent) return FX.job ~= nil and FX.built and ent.place.kind == "home" end,
+	progress = function() return FX.job and FX.job.i - 1 or 0, FX.job and FX.job.m and #FX.job.m.keys or 0 end, work = function() return FX.searchWork() end }, 1)
 
 -- The search's matches, under Home's search row while words are asked: what they match ranked
 -- (Find.lua's exact rule and order), each row saying why at its right
@@ -1565,13 +1565,13 @@ function M.waysWork()
 end
 -- the page's one status while a page waits on an item's ways (L, the readers): before the journal's
 -- reader so packed per-item facts finish immediately without waiting on unrelated global work
-table.insert(L.R, 2, { words = "Finding where it comes from",
+L.reader("ways", { words = "Finding where it comes from",
 	pending = function(ent)
 		local w = ways[itemOf(ent.place) or false]
 		return w ~= nil and w.job ~= nil and (w.sections == nil or w.sections.localPending)
 	end,
 	progress = function() return 0, 1 end,
-	work = function() return M.waysWork() end })
+	work = function() return M.waysWork() end }, 2)
 function M.itemWaySections(id, pace)
 	local localPending = not FX.localItemsReady()
 	local deferred = not C.Ready() or C.Holding("book")

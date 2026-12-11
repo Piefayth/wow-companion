@@ -39,10 +39,6 @@ bs.UI = bs.UI or { rowPool = {}, headPool = {}, facts = {}, items = {}, stops = 
 	ROW_LEAD = 40, ROW_TAIL = 28, ROW_GAP = 8, ROW_PAD = 8, ROW_UNDER = 2,
 	HEAD_OPEN = 22,
 	FACTS_ROOM = 8 + 8 * 17 }
-bs.E = bs.E or {}
-bs.laid = bs.laid or {}
-bs.MP = bs.MP or {}
-bs.GD = bs.GD or {}
 
 bs.book = bs.book or B.Facts()
 local changed = bs.changed          -- entry key -> true: changed since the details were drawn
@@ -809,11 +805,12 @@ end
 -- the search is asked), the places (found of those the place shown asked for, L.W.awaited), the
 -- market (MK's, BookMarket.lua). C.LoadLog.waits keeps the last 20 waits (what, when, how long), for
 -- a look through the strip.
-function L.reader(key, definition)
+function L.reader(key, definition, position)
 	local reader = L[key]
 	if reader then wipe(reader) else
 		reader = {}
-		L[key], L.R[#L.R + 1] = reader, reader
+		L[key] = reader
+		table.insert(L.R, position or #L.R + 1, reader)
 	end
 	for k, v in pairs(definition) do reader[k] = v end
 end
