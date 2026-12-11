@@ -16,6 +16,14 @@
   5. the layers are made with no parent and parented after (WC.ChildFrame; the stand-in's CreateFrame throws
      on a parent); a new way is on the minimap at once and on the world map at its next frame, as is the map
      opened again; a turning minimap with no facing shows no way
+  7. a new way morphs from the one drawn over MORPH seconds at 60 frames a second: its first frame exactly the old
+     line, no point of the line moving further in a frame than a tenth of the most the two lines lie apart (the
+     smoothstep's steepest step at 60 frames a second over 0.3 s is a twelfth), its last exactly the new; on the
+     world map too; a frame of it makes nothing once its buffers have grown (the collector stopped)
+  8. the styles: Dots, dots along the walk SPACING apart (on the minimap 0.8 of it), none past the edge or within
+     PLAYER_GAP of the player, each a dark rim under a gold core of the dot's art, flowing toward the walk's end;
+     Dashes, dashes DASH long; Glow, the glow's art added under each core; Line, segments again; a flight's line
+     stays a line in every style
 """
 import math
 import os
@@ -38,17 +46,21 @@ local function widget(kind, parent)
     function m.Hide(self) self.shown = false end
     function m.IsShown(self) return self.shown end
     function m.IsVisible(self) return self.visible == nil and self.shown or self.visible end
-    function m.SetColorTexture(self, r, g, b, a) self.colour = { r, g, b, a } end
-    function m.SetVertexColor(self, r, g, b, a) self.vertex = { r, g, b, a } end
+    -- (each write into the widget's own table, made once: a draw's allocations are the code's, not the stand-in's)
+    local function put(self, k, a, b, c, d, e) local t = self[k] or {} t[1], t[2], t[3], t[4], t[5] = a, b, c, d, e self[k] = t end
+    function m.SetColorTexture(self, r, g, b, a) put(self, "colour", r, g, b, a) end
+    function m.SetVertexColor(self, r, g, b, a) put(self, "vertex", r, g, b, a) end
     function m.SetAlpha(self, a) self.alpha = a end
     function m.SetThickness(self, t) self.thick = t end
-    function m.SetStartPoint(self, point, rel, x, y) self.start = { point, rel, x, y } DRAWS = DRAWS + 1 end
-    function m.SetEndPoint(self, point, rel, x, y) self.finish = { point, rel, x, y } end
+    function m.SetStartPoint(self, point, rel, x, y) put(self, "start", point, rel, x, y) DRAWS = DRAWS + 1 end
+    function m.SetEndPoint(self, point, rel, x, y) put(self, "finish", point, rel, x, y) end
     function m.SetAtlas() end
+    function m.SetTexture(self, t) self.texture = t end
+    function m.SetBlendMode(self, b) self.blend = b end
     function m.AddMaskTexture() end
     function m.ClearAllPoints(self) self.at = nil end
-    function m.SetPoint(self, a, rel, b, x, y) self.at = { a, rel, b, x, y } end
-    function m.SetSize(self, w_, h) self.size = { w_, h } end
+    function m.SetPoint(self, a, rel, b, x, y) put(self, "at", a, rel, b, x, y) end
+    function m.SetSize(self, w_, h) put(self, "size", w_, h) end
     function m.SetScript(self, name, fn) self[name] = fn end
     function m.RegisterEvent() end
     function m.CreateLine(self) local l = widget("Line", self) LINES[#LINES + 1] = l return l end
@@ -76,7 +88,13 @@ C_Minimap = { GetViewRadius = function() return RADIUS end }
 function GetCVar() return ROTATE end
 function GetPlayerFacing() return FACING end
 TICK = nil
+-- the game's clock: STEP seconds on at every read (1: any morph of a new way over at once; 0: held at NOW)
+NOW, STEP = 0, 1
+function GetTime() NOW = NOW + STEP return NOW end
 C_Timer = { NewTicker = function(_, fn) TICK = fn return { Cancel = function() if TICK == fn then TICK = nil end end } end }
+-- (the type names the stand-in's type() reads kept, as the game's own C function never makes one: collected, the next
+-- read made the name again, 31 bytes counted as the frame's)
+TYPE_NAMES = { "number", "string", "table", "boolean", "nil", "function" }
 issecretvalue = function(v) return type(v) == "table" and v.secret end
 PLAYER = { 0, 0, 1 }
 function UnitPosition() if not PLAYER then error("hidden") end return PLAYER[1], PLAYER[2], 0, PLAYER[3] end
@@ -110,6 +128,7 @@ def main():
         if f.OnEvent:
             f.OnEvent(None, "PLAYER_LOGIN")
     world = lua.eval("frameOf")(G.CANVAS)
+    texturesOf = lua.eval("function(frame) local out = {} for _, t in ipairs(TEXTURES) do if t.parent == frame and t.shown then out[#out + 1] = t end end return out end")
 
     def table(rows):
         return lua.table_from([lua.table_from(r) if isinstance(r, dict) else r for r in rows])
@@ -346,11 +365,149 @@ def main():
     G.Minimap.visible = True
     G.PLAYER = lua.table_from([0, 0, 1])
 
+    # 7: the morph, the clock held and stepped by a frame
+    G.STEP = 0
+    old = lua.table_from({"c": 1, "kind": "walk", "from": True, "pts": pts((50, 0), (50, -100))})
+    new = lua.table_from({"c": 1, "kind": "walk", "from": True, "pts": pts((0, 60), (80, 60), (120, 0))})
+    G.WCPins.Route(table([old]), None)
+    G.NOW = G.NOW + 1
+    tick_mini()
+    world.OnUpdate(world, 0.2)
+
+    def poly(frame):
+        cores = shown(frame)[0]
+        out = [ends(cores[0])[0]] if cores else []
+        for l in cores:
+            out.append(ends(l)[1])
+        return out
+
+    before, before_w = poly(mini), poly(world)
+    G.WCPins.Route(table([new]), None)
+    frames, frames_w = [poly(mini)], []
+    world.OnUpdate(world, 0.016)
+    frames_w.append(poly(world))
+    for _ in range(int(0.3 * 60) + 3):
+        G.NOW = G.NOW + 1 / 60
+        tick_mini()
+        world.OnUpdate(world, 1 / 60)
+        frames.append(poly(mini))
+        frames_w.append(poly(world))
+    G.NOW = G.NOW + 1
+    G.WCPins.Route(table([new]), None)  # (drawn alone: what the new way draws, to compare the morph's end with)
+    G.NOW = G.NOW + 1
+    tick_mini()
+    world.OnUpdate(world, 0.2)
+    final, final_w = poly(mini), poly(world)
+    def on(pt, line):  # (the distance from pt to polyline line)
+        best = math.inf
+        for a, b in zip(line, line[1:]):
+            ex, ey = b[0] - a[0], b[1] - a[1]
+            l2 = ex * ex + ey * ey
+            t = max(0, min(1, ((pt[0] - a[0]) * ex + (pt[1] - a[1]) * ey) / l2)) if l2 else 0
+            best = min(best, math.dist(pt, (a[0] + ex * t, a[1] + ey * t)))
+        return best
+
+    def same(p1, p2):  # (the same line: each one's points on the other, whatever points it is drawn through)
+        return p1 and p2 and all(on(q, p2) < 1e-6 for q in p1) and all(on(q, p1) < 1e-6 for q in p2)
+
+    for name, fr, first, last in (("minimap", frames, before, final), ("world map", frames_w, before_w, final_w)):
+        if not same(fr[0], first):
+            problems.append("7 %s: the morph's first frame not the old line: %s against %s" % (name, fr[0], first))
+        if not same(fr[-1], last):
+            problems.append("7 %s: the morph's end not the new line: %s against %s" % (name, fr[-1], last))
+        apart = max(math.dist(a, b) for f in fr for a, b in zip(fr[0], f)) if fr else 0
+        steps = [max(math.dist(a, b) for a, b in zip(f0, f1)) for f0, f1 in zip(fr, fr[1:]) if len(f0) == len(f1)]
+        if not steps or max(steps) > apart / 10 + 1e-9:
+            problems.append("7 %s: a frame moved the line %.2f px of %.2f apart" % (name, max(steps or [0]), apart))
+    made = lua.eval('''function(mini, world)
+        local function tick() mini.OnUpdate(mini, 1 / 60) end
+        local route = WCPins.Route
+        local old, new = { OLD }, { NEW }
+        -- (the morph run through once, so the pools and buffers have grown, then again to the same frame)
+        for pass = 1, 2 do
+            NOW = NOW + 1
+            route(old, nil)
+            NOW = NOW + 1
+            tick() world.OnUpdate(world, 0.2)
+            route(new, nil)
+            for f = 1, pass == 1 and 30 or 3 do
+                NOW = NOW + 1 / 60
+                tick() world.OnUpdate(world, 0.016)
+            end
+        end
+        -- (the collection trims Lua's stack, and a frame deeper than the last grows it back, the collector's and not the
+        -- frame's: grown back at once past any frame's need, as test_arrow's QUIET)
+        -- (and the calls' records, which the collection halves too: grown back by calls nested deeper than a frame's)
+        collectgarbage() collectgarbage("stop")
+        unpack({}, 1, 7900)
+        local function deep(n) if n > 0 then return deep(n - 1) + 0 end return 0 end
+        deep(200)
+        local before = collectgarbage("count")
+        NOW = NOW + 1 / 60
+        tick() world.OnUpdate(world, 0.016)
+        local made = collectgarbage("count") - before
+        collectgarbage("restart")
+        return made
+    end''')
+    G.OLD, G.NEW = old, new
+    m = made(mini, world)
+    if m != 0:
+        problems.append("7 a frame of the morph made %s KB" % m)
+
+    # 8: the styles, the morph over
+    G.NOW = G.NOW + 1
+    straight = lua.table_from({"c": 1, "kind": "walk", "from": True, "pts": pts((150, 0))})
+    flight = lua.table_from({"c": 1, "kind": "flight", "later": True, "pts": pts((150, 0), (150, 100))})
+    G.WCPins.Route(table([straight, flight]), None)
+    G.NOW = G.NOW + 1
+
+    def dots(frame):
+        return [t for t in texturesOf(frame).values() if t.texture and "RouteDot" in t.texture
+                and t.size and t.at and t.vertex and tuple(t.vertex.values())[:3] != (0, 0, 0)]
+
+    for st in ("Dots", "Glow"):
+        G.WCPins.RouteStyle(st)
+        tick_mini()
+        ds = dots(mini)
+        xy = sorted((t.at[4], t.at[5]) for t in ds)
+        gaps = [round(math.dist(a, b), 6) for a, b in zip(xy, xy[1:])]
+        spacing = (9 if st == "Dots" else 11) * 0.8
+        if not ds or any(abs(g - spacing) > 1e-6 for g in gaps):
+            problems.append("8 %s: dots not %.1f apart: %s" % (st, spacing, gaps[:5]))
+        if any(math.hypot(*p_) > 68 - 4 or math.hypot(*p_) < 9 for p_ in xy):
+            problems.append("8 %s: a dot past the edge or on the player" % st)
+        unders = [t for t in texturesOf(mini).values() if t.texture and t.size and t.at
+                  and ("RouteGlow" in t.texture if st == "Glow" else "RouteDot" in t.texture and tuple(t.vertex.values())[:3] == (0, 0, 0))]
+        if len(unders) != len(ds) or (st == "Glow" and any(t.blend != "ADD" for t in unders)):
+            problems.append("8 %s: %d cores, %d under them" % (st, len(ds), len(unders)))
+        if len(shown(mini)[0]) < 1:
+            problems.append("8 %s: the flight not a line" % st)
+        # flowing toward the walk's end (up the minimap: north)
+        G.NOW = G.NOW + 0.1
+        tick_mini()
+        xy2 = sorted((t.at[4], t.at[5]) for t in dots(mini))
+        moved = [b[1] - a[1] for a, b in zip(xy, xy2) if abs(b[1] - a[1]) < spacing / 2]
+        if not moved or any(abs(mv - 0.67 * spacing * 0.1) > 1e-6 for mv in moved):
+            problems.append("8 %s: dots not flowing toward the end: %s" % (st, moved[:4]))
+    G.WCPins.RouteStyle("Dashes")
+    tick_mini()
+    dashes = [l for l in shown(mini)[0] if l.colour and tuple(l.colour.values())[:3] == (1, 0.82, 0)]
+    lengths = [round(math.dist(*ends(l)), 6) for l in dashes]
+    if not dashes or any(abs(x - 7 * 0.8) > 1e-6 for x in lengths[1:-1]):
+        problems.append("8 Dashes: not %.1f long: %s" % (7 * 0.8, [ends(l) for l in dashes]))
+    if [t for t in dots(mini)]:
+        problems.append("8 Dashes: dots left drawn")
+    G.WCPins.RouteStyle("Line")
+    tick_mini()
+    if len([l for l in shown(mini)[0] if tuple(l.colour.values())[:3] == (1, 0.82, 0)]) != 1 or dots(mini):
+        problems.append("8 Line: not one segment again")
+    G.STEP = 1
+
     # 4: no way
     G.WCPins.Route(None, None)
     world.OnUpdate(world, 0.2)
     if (G.rawget(mini, "OnUpdate") is not None or shown(mini)[0] or shown(world)[0] or list(lua.eval("marksOf")(mini, 7).values())
-            or any(t.shown and t.at for t in G.TEXTURES.values() if t.parent == world)):
+            or any(t.at for t in texturesOf(world).values())):
         problems.append("4 no way, yet drawn")
 
     for p in problems:

@@ -148,6 +148,12 @@ do
 	end
 	WC.SettingsPage.Add({ kind = "button", section = "Clean up", order = 80, label = "Clear map pins", button = "Clear",
 		text = "Remove every pin on your minimap and world map.", onClick = WCPins.Clear })
+	-- (the styles and the drawing: Route.lua's)
+	WC.SettingsPage.Add({ kind = "dropdown", section = "Map", order = 70, label = "Route style",
+		text = "How the way you walk is drawn on the minimap and the world map.",
+		options = function() return WCPins.ROUTE_STYLES end,
+		get = function() return WCPins.RouteStyle() end,
+		set = function(name) WCPins.RouteStyle(name) end })
 	local boot = CreateFrame("Frame")
 	boot:RegisterEvent("PLAYER_LOGIN")
 	boot:SetScript("OnEvent", follow)
