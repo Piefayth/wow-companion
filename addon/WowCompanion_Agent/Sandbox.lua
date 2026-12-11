@@ -118,7 +118,7 @@ end
 --    measured 2026-12-06), as are the hardware-only calls outside a real press.
 --    What can refuse a real press: a stack that comes back secret (a fight, a restriction of
 --    the game's) reads as agent code, so a press or a query then is refused, never let through;
---    and a macro that names a press with `return` (/run return WCAHBuy(...)) tail-calls it,
+--    and a macro that names a press with `return` (/run return WCAHBid(...)) tail-calls it,
 --    which the entry refuses: a macro calls its press as a statement.
 --  * Taint and crashes. Nothing runs in combat, and an action Blizzard refuses is
 --    recorded with its stack (the blocked-action record above). A C-level crash

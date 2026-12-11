@@ -13,7 +13,7 @@ presses, then walks the jobs with the pad as the window would press it:
   - one cursor: a row that leaves gives the choice to the row now at its place, never the first;
   - buy N of X: a commodity's Buy page, a buy panel: Quantity (stepped, typed) and one Buy press,
     the ladder beside them; a dearer quote held on the row; no press past the gold;
-  - a gear buy: its listings each a row, one Buy press on that very listing (WCAHBuyListing);
+  - a gear buy: its listings each a row, one Buy press on that very listing (WC.Trade.BuyListing);
   - an item's tooltip on the lit row (a listing's own link) and, with the mouse, the hovered row's;
   - Posts: a cancel is held, a tap does nothing;
   - the mailbox's doors (Inbox, Send) and the house's: each dim where its service is not here, never hidden;
@@ -533,8 +533,8 @@ end
 -- A one-unit capped errand suggests this item, but opens the unrestricted market.
 do
 	local e = WC.Errands.Get(2)
-	local cmd, got, fresh = e.press.macro, e.done.bought.got, LOOK
-	e.press.macro, e.done.bought.got, LOOK = "/run WCAHBuy(4234,1,1)", 4, nil
+	local got, fresh = e.done.bought.got, LOOK
+	e.done.bought.limit, e.done.bought.got, LOOK = 1, 4, nil
 	tool:Draw()
 	tool.chosen = "wanted"
 	tool:Draw()
@@ -567,7 +567,7 @@ do
 	tool:Draw()
 	local failed, fx = pose()
 	assert(failed == field and fx == offset and rowOf("units").detail == "Read failed" and rowOf("buy").cant)
-	FAILED, LOOK, e.press.macro, e.done.bought.got = nil, fresh, cmd, got
+	FAILED, LOOK, e.done.bought.limit, e.done.bought.got = nil, fresh, nil, got
 	tool:Draw()
 	pad.move(-1, 0)
 end
@@ -1764,12 +1764,11 @@ tool:Draw();HOLD_CROSS(1)
 assert(#PRESSED==before+1 and PRESSING==2 and PRESSED_IN[#PRESSED_IN],"no direct held purchase")
 do
 	local E, e = WC.Errands, WC.Errands.Get(2)
-	local cmd=e.press.macro
-	e.press.macro="/run WCAHBuy(4234,5,105)"
+	e.done.bought.limit=105
 	local function now() local st=E.State(e) return st.press, st.words end
 	local p,terms=now()
 	assert(p and terms==("3 for %s"):format(WC.Style.Money(311)) and p.expect:find(":3:311:105:"),"exact remaining book and cap")
-	-- the cap is the mean (WCAHBuy): a dearer unit comes along while the whole stays under it
+	-- the cap is the mean (PurchaseModel): a dearer unit comes along while the whole stays under it
 	LOOK.rows[2].each=106
 	local p_mean=now()
 	assert(p_mean and p_mean.expect:find(":3:313:105:"),"a dearer unit under the mean cap not taken along")
@@ -1787,12 +1786,15 @@ do
 	LOOK={id=4234,commodity=false,rows={{each=1,auctionID=10,mine=true},{each=99,auctionID=20,link="specific version"}}}
 	p=now(); assert(p and p.expect:find(":20$"),"wrong listing")
 	LOOK.rows[2].auctionID=21;p.fn();assert(#PRESSED==old,"retargeted listing")
-	e.press.macro="/run custom_a()"
+	e.done.bought.limit=nil
+	-- a held press of an errand's own macro (a send): a hold made on one macro never runs another
+	local done=e.done
+	e.done, e.press = {sent={to="Bank Alt",money=1,got={},gotMoney=0}}, {label="Mail",macro="/run custom_a()"}
 	tool:Draw();CROSS_DOWN();BASE=BASE+1
 	e.press.macro="/run custom_b()"
 	tool:Draw();local res=CROSS_UP()
 	assert(res==nil,"a hold authorized a different errand instruction")
-	e.press.macro=cmd
+	e.done, e.press = done, nil
 end
 LOOK=nil
 -- beside a row, its item's chart and ladder (the page is split: a full one hid the panel)
@@ -3453,29 +3455,6 @@ do
 	tool:Home()
 	click("errands")
 end
--- A custom errand has no unrestricted item order. Its existing macro is armed
--- only on the matching physical release, never when the row or button appears.
-do
-	local e = WC.Errands.Get(2)
-	local saved = e.press
-	e.press = { label = "Fixture errand", macro = "/run fixture_only()" }
-	tool:Draw()
-	click("errand:2")
-	local marker = verb("Fixture errand")
-	local surface = marker and marker.surface
-	assert(surface and not surface:GetAttribute("macrotext1") and tool:Top().id == "errands", "no secure surface for the errand's macro: " .. verbs())
-	local pre, postClick = surface.scripts.PreClick, surface.scripts.PostClick
-	fire(surface, "OnMouseDown")
-	e.press.macro = "/run changed_fixture_only()"
-	pre(surface, "LeftButton")
-	assert(not surface:GetAttribute("macrotext1"), "a different errand instruction was armed")
-	tool:Draw()
-	fire(surface, "OnMouseDown"); pre(surface, "LeftButton")
-	assert(surface:GetAttribute("macrotext1") == e.press.macro and PRESSING == 2)
-	postClick(surface)
-	assert(not surface:GetAttribute("macrotext1"))
-	e.press = saved
-end
 GetTime = realTime
 WC.Mouse = function() return false end
 tool:Home()
@@ -3497,8 +3476,7 @@ def main():
                 "WINDOW.currentTab, WINDOW.pages = 2, { [2] = PAGE } "
                 "WC.Companion.window = function() return WINDOW end "
                 "WC.Companion.built = function() return WINDOW end "
-                "WC.Perf = { Wrap = function(_, fn) return fn end } "
-                "function WCAHBuy(id, n) PRESSED[#PRESSED + 1] = ('errand buy %d %d'):format(id, n) end")
+                "WC.Perf = { Wrap = function(_, fn) return fn end }")
     lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Agent", "WindowKeys.lua"), encoding="utf-8").read())
     link = re.search(r"(?ms)^(\s*)function WC\.ChatLink\(.*?^\1end$", open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read())
     if not link:

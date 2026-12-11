@@ -1,7 +1,7 @@
 -- Posting at the auction house: the one post path, pure (every game call through `g`),
 -- so the same code runs in the game and under tools/test_post.py.
 --
--- A press (WCAHPost, Trade.lua) is the only way in. It first makes the checks Blizzard's
+-- WC.Trade.Post, run inside a press of the player's, is the only way in. It first makes the checks Blizzard's
 -- sell frame makes (Blizzard_AuctionHouseSellFrame.lua CanPostItem, SetItem): the house
 -- takes the item, the game says whether it is a commodity (Unknown: nothing is sent),
 -- the units are at most GetAvailablePostCount, the price is whole silver when the house

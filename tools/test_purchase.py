@@ -439,7 +439,7 @@ def scenarios():
     g.M.Buy(11970, 1)
     check("unknown: nothing sent", calls(lua) == [] and failures(lua) == [(None, "Loading")])
 
-    # an errand step's press (WCAHBuy(3730, 200, 149) from its button: by 832) whose quote came over
+    # an errand's own buy press (3730 x200, limit 149: by 832) whose quote came over
     # its limit: the step that pressed it is told why, at once, and the record keeps why and by
     lua = world()
     g = lua.globals()

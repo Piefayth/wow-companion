@@ -43,27 +43,20 @@
 --             commodity listing sold out may never show as `sold`, measured 2026-11-30)
 -- Its money fields (MONEY, below) hold copper; every text of ours says them in coins, "3s10c".
 --
--- Presses (agents offer them; the record is read with WC.Trade.Text(n, who)). Whoever runs a press's
--- macro may name itself first, in the same frame (WC.Trade.By(who): an errand step's button, its
--- errand's id): the press carries it as `by` into its record, AH_BOUGHT, AUCTION_POSTED and
--- AH_GONE, and its failure, AH_PRESS_FAILED(by, why) on the bus:
---   WCAHBuy(itemID, units, limit)  a commodity at most `limit` each: one press,
---     the house's price confirmed only when within it; with no limit the first
---     press shows the price and the second buys at it. Anything else: units 1,
---     its cheapest buyout (refused over the limit), the second press buys.
---   WCAHPrice(itemID, units, limit, expect) the Counter tab's Buy page (AuctionBuying.lua): the
---     press asks the house's price for that many and buys when it is no more than expect, the sum
---     the page showed; a dearer quote is held, and the next press buys at it (a limit refuses a
---     quote over it; with no expect nothing is confirmed by itself). WC.Trade.Pending() is the purchase
+-- The acts, each run inside a press of the player's (an errand's, a tool page's: WC.Press); the record
+-- is read with WC.Trade.Text(n, who). Whoever presses may name itself first, in the same frame
+-- (WC.Trade.By(who): an errand's press, its errand's id): the act carries it as `by` into its record,
+-- AH_BOUGHT, AUCTION_POSTED and AH_GONE, and its failure, AH_PRESS_FAILED(by, why) on the bus:
+--   WC.Trade.Buy(itemID, units, limit, onDone, hold, expect)  a commodity at most `limit` each (the
+--     mean), the house's price confirmed only when within it, or no more than expect (the sum a page
+--     showed); a dearer quote is held, the next press buys at it. WC.Trade.Pending() is the purchase
 --     open (its total once quoted); the bus says AH_BUY at each change
---   WCAHBuyListing(auctionID, buyout, itemID)  one listing at its buyout (the Buy page's second
---     press, after Take); the house's refusal is WC.Trade.Refusal()
---   WCAHBid(auctionID, amount, itemID)  a bid on one auction (the Bid page's press; at or over the
---     buyout this visit's search read, that buyout); the house's word that it took it ends it, its
---     refusal is WC.Trade.Refusal()
---   WCAHBuyEach({id, ...})         one of each not owned (held anywhere, or bought
---     since this character's mail was last seen), a WCAHBuy press at a time
---   WCAHPost(item, units, each, length, quiet, bid)   the one way to post (PostModel.lua): one post
+--   WC.Trade.BuyListing(auctionID, buyout, itemID)  one listing at its buyout; the house's refusal is
+--     WC.Trade.Refusal()
+--   WCAHBid(auctionID, amount, itemID)  a bid on one auction, the one act a macro names (the Bid page's
+--     and an agent's panel action; no errand bids): at or over the buyout this visit's search read,
+--     that buyout; the house's word that it took it ends it, its refusal is WC.Trade.Refusal()
+--   WC.Trade.Post(item, units, each, length, quiet, bid)   the one way to post (PostModel.lua): one post
 --     from the bags, sent once and outstanding until the house answers or closes; the
 --     price against the cheapest other listing is said with it (with no look under 3
 --     minutes old, the first press looks and the second posts); a warning from the
@@ -81,8 +74,8 @@
 --     WC.Trade.OpenBids(who) -> { rows = { { auction, id, total, at, house, leading, over } }, total } from the record
 -- What here acts at the house is the player's press and what asks it anything our own files', never
 -- agent code, and that is asked once, at the bottom (Core's gate, Engine.lua): the models' presses
--- and T.Cancel do nothing outside a press of the player's (WC.Pressing: opened by the WCAH... presses
--- below and a tool page's, WC.Press), and the reads' asks refuse agent code (WC.AgentCode), whatever
+-- and T.Cancel do nothing outside a press of the player's (WC.Pressing: opened by WCAHBid below, an
+-- errand's and a tool page's, WC.Press), and the reads' asks refuse agent code (WC.AgentCode), whatever
 -- table or name they were reached through. No list of names refuses them.
 -- Whether a press may act now is one question beside each, asked by the page for its row and by the
 -- press as its first line, so the two cannot disagree: WC.Trade.CanBuy(itemID, units, total, limit, auctionID),
@@ -102,7 +95,7 @@ local cancel   -- { auction, id, units, total, cost, by, at } until the house an
 local CANCEL_WAIT = 5 -- seconds a cancel waits on the house's answer before another may be asked
 local function cancelling() return cancel ~= nil and GetTime() - cancel.at < CANCEL_WAIT end
 local posting -- the one post path (below)
-local skipped = {}   -- itemID -> true: not listed or failed this visit (BuyEach)
+
 local owned = {}     -- the player's listings as the house last sent them
 local ownedRead      -- the house has sent them since it was opened
 local listedAt       -- the record's length as they were read: its lines past it are newer than the list
@@ -211,22 +204,7 @@ function T.Buy(itemID, units, limit, onDone, hold, expect)
 	return purchase.Buy(itemID, units, limit, onDone, hold, expect)
 end
 
--- One of each not owned, a press at a time: a press prices the next missing one,
--- the next buys it; one not listed, or failed, is passed over until the house closes.
--- Owned: in this character's bags or bank, or bought since its mailbox was last open
--- (a purchase waits in the mail).
-function T.Owns(id)
-	if C_Item.GetItemCount(id, true) > 0 then return true end
-	local mailAt = WC.Mail.OpenedAt() or 0
-	for _, t in ipairs(trades()) do
-		if t.ev == "bought" and t.id == id and t.at >= mailAt then return true end
-	end
-	return false
-end
-local function wantedForItems(ids)
-	local cap = WC.Use("errandWanted")
-	return cap and cap.forItems(ids) or nil
-end
+
 -- one listing at its buyout (its auction ID from a look this visit): a press; the answer is
 -- AUCTION_HOUSE_PURCHASE_COMPLETED, or the house's refusal (T.Refusal)
 function T.BuyListing(auctionID, buyout, itemID)
@@ -247,21 +225,6 @@ function T.Bid(auctionID, amount, itemID)
 	return purchase.Bid(auctionID, amount, itemID, l.buyout)
 end
 
-function T.BuyEach(ids)
-	local b = purchase.Pending()
-	if b and b.total and b.n == 1 and tContains(ids, b.id) then return T.Buy(b.id, 1) end
-	local wanted = wantedForItems(ids)
-	if wanted then
-		for _, w in ipairs(wanted) do
-			if not skipped[w.id] then return T.Buy(w.id, 1, nil, function(ok) if not ok then skipped[w.id] = true end end) end
-		end
-		return WC.Say("Nothing left to buy: you have one of each, or the rest are not listed.")
-	end
-	for _, id in ipairs(ids) do
-		if not skipped[id] and not T.Owns(id) then return T.Buy(id, 1, nil, function(ok) if not ok then skipped[id] = true end end) end
-	end
-	WC.Say("Nothing left to buy: you have one of each, or the rest are not listed.")
-end
 
 local function onBuyEvent(event, a, b)
 	local ours = purchase.Event(event, a, b)
@@ -429,7 +392,7 @@ end
 -- The game's names of the three lengths, shortest first (a post's `length` is the index)
 function T.Lengths() return { AUCTION_DURATION_ONE, AUCTION_DURATION_TWO, AUCTION_DURATION_THREE } end
 
--- The one post path (PostModel.lua); WCAHPost, a press, is its one way in
+-- The one post path (PostModel.lua); WC.Trade.Post, inside a press, is its one way in
 -- (the first slot holding an item ID or that exact link, from an index of the bags made once a change
 -- of them, BAG_UPDATE: the post's question is asked for every row a page draws; an index that was not
 -- made for this ask is never trusted for a miss or a slot that changed: the bags are read again, once.
@@ -728,13 +691,8 @@ end
 
 -- The presses ---------------------------------------------------------------
 
--- Each is a press's entry (WC.Press: what a macro names; never called by code of ours, whose pages
--- call T's own inside their row's press, nor by agent code)
-function WCAHBuy(itemID, units, limit) press("WCAHBuy", T.Buy, itemID, units or 1, limit) end
-function WCAHBuyEach(ids) press("WCAHBuyEach", T.BuyEach, ids) end
-function WCAHPrice(itemID, units, limit, expect) if itemID then press("WCAHPrice", T.Buy, itemID, units or 1, limit, nil, true, expect) end end
-function WCAHBuyListing(auctionID, buyout, itemID) if auctionID then press("WCAHBuyListing", T.BuyListing, auctionID, buyout, itemID) end end
--- a bid of amount on one auction (the Bid page's held press); at or over its buyout, that buyout
+-- a bid of amount on one auction, as a macro names it (WC.Press: never called by code of ours, whose
+-- pages call T.Bid inside their row's press, nor by agent code); at or over its buyout, that buyout
 function WCAHBid(auctionID, amount, itemID) if auctionID and amount then press("WCAHBid", T.Bid, auctionID, amount, itemID) end end
 -- the last post's steps, one line each, from the record (`who`: nil, the character logged in)
 function T.PostTrace(who)
@@ -756,7 +714,6 @@ end
 -- the one way to post: item an itemID (the first in the bags) or an item link (that
 -- item), units, each (copper a unit), length 1..3 (T.Lengths)
 function T.Post(item, units, each, length, quiet, bid) posting.Press(item, units, each, length, quiet, bid) end
-function WCAHPost(item, units, each, length, quiet, bid) press("WCAHPost", T.Post, item, units, each, length, quiet, bid) end
 -- a post's states, for the page it is pressed on: the post outstanding ({ id, link, units, each,
 -- length, bid, state: sent, warned, confirmed, multisell; made, total }), the one that ended last
 -- ({ ..., how: created, failed, closed; said, ended }), and the last press that sent nothing
@@ -831,7 +788,6 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 		purchase.Event("AUCTION_HOUSE_CLOSED")
 		reads.Event(event)
 		cancel = nil
-		wipe(skipped)
 	elseif event == "PLAYER_LOGIN" or event == "PLAYER_MONEY" then
 		-- each character's gold at every change, read from another character and on the PC;
 		-- GetMoney() at PLAYER_LOGOUT answered 0 for every character (2026-12-02)

@@ -696,8 +696,6 @@ def write_errands(path, steps, data, plan, after, line):
             f["text"] = lua_str("Buy %d %s" % (s["n"], name))
             f["place"] = "{nearest='auction'}"
             f["done"] = "{bought={item=%s,count=%d}}" % (s["item"], s["n"])
-            f["press"] = "{label=%s,macro=%s}" % (lua_str("Buy %d %s" % (s["n"], name)[:40]),
-                                                  lua_str("/run WCAHBuy(%s, %d)" % (s["item"], s["n"])))
         elif k == "vendor":
             f["text"] = lua_str("Buy %d %s" % (s["n"], data.name(s["item"])) +
                                 (" (%d Favor)" % s["favor"] if s.get("favor") else ""))

@@ -95,8 +95,8 @@ C_CurrencyInfo = { GetCurrencyInfo = function(id) if id < 5000 then return { qua
 # each kind: a wrong shape (refused with words naming the kind) and a right one not yet true
 CASES = {
     "have": ("{ item = 'x' }", "{ item = 25, count = 2 }"),
-    "bought": ("{ item = 25 }", "{ items = { 25, 26 } }"),
-    "posted": ("{ item = 25 }", "{ item = 25, count = 3 }"),
+    "bought": ("{ item = 25 }", "{ items = { 25, 26 }, limit = 90 }"),
+    "posted": ("{ item = 25, count = 3 }", "{ item = 25, count = 3, each = 97, length = 2 }"),
     "visit": ("{ npc = 3, kind = 'mailbox' }", "{ npc = 3, kind = 'merchant' }"),
     "reach": ("{ map = 1, x = 500, y = 2 }", "{ map = 1, x = 50, y = 50, r = 10 }"),
     "quest": ("{ id = 7, state = 'begun' }", "{ id = 7 }"),
@@ -206,10 +206,34 @@ def main():
     # a step's press and what became of it
     lua.execute("for _, m in ipairs(MODULES) do if m.Enable then m:Enable() end end")
     lua.execute("""
-MEAT = WC.Errands.Add{ text = 'Buy 200 Big Bear Meat', done = { bought = { item = 3730, count = 200 } },
-	press = { label = 'Buy', macro = '/run WCAHBuy(3730, 200, 149)' } }
+MEAT = WC.Errands.Add{ text = 'Buy 200 Big Bear Meat', done = { bought = { item = 3730, count = 200, limit = 149 } } }
 OTHER = WC.Errands.Add{ text = 'Buy 200 more', done = { bought = { item = 3730, count = 200 } } }
 """)
+    # a buy's, a post's and a cancel's press is its own, made from its terms: one given is refused
+    for kind, done in (("bought", "{ item = 3730, count = 5 }"), ("posted", "{ item = 25, count = 3, each = 97, length = 2 }"),
+                       ("cancelled", "{ item = 25, auctions = { 990 } }")):
+        _, why = lua.eval("function() local id, why = WC.Errands.Add{ text = 'pressed', done = { %s = %s }, "
+                          "press = { label = 'Do', macro = '/run DoIt()' } } return id, why end" % (kind, done))()
+        want(f"a {kind} errand given a press", why, f"{kind}: its press is its own, made from its terms; give no press")
+    # an errand saved in the old shape (its terms a macro's, or a post with none) is dropped at login, said
+    lua.execute("""
+SAID = {}
+local say = WC.Say
+WC.Say = function(text) SAID[#SAID + 1] = text end
+local items = WowCompanionErrandsDB.account.items
+items[#items + 1] = { id = 9001, added = 0, text = 'Old buy', done = { bought = { item = 3730, count = 5, got = 0 } },
+	press = { label = 'Buy', macro = '/run WCAHBuy(3730, 5, 120)' } }
+items[#items + 1] = { id = 9002, added = 0, text = 'Old post', done = { posted = { item = 25, count = 3, got = 0 } } }
+items[#items + 1] = { id = 9003, added = 0, text = 'Old collect', done = { have = { item = 25, count = 9 } },
+	press = { label = 'Collect', macro = '/run WCMailCollect()' } }
+SCRIPTS.OnEvent(nil, 'PLAYER_LOGIN')
+WC.Say = say
+""")
+    want("old-shape errands dropped, a press for what no kind does kept",
+         lua.eval("(WC.Errands.Get(9001) == nil) and (WC.Errands.Get(9002) == nil) and (WC.Errands.Get(9003) ~= nil)"), True)
+    want("each drop said", sorted(lua.eval("table.concat(SAID, '|')").split("|")),
+         ["Errand dropped, its terms were a macro's (add it again): Old buy", "Errand dropped, its terms were a macro's (add it again): Old post"])
+    lua.execute("WC.Errands.Remove(9003)")
     lua.execute("WC.Errands.Pressing(WC.Errands.Get(MEAT))")
     want("a step's press named to Market as its errand's", lua.eval("NAMED == MEAT"), True)
     told("a step's press failed", "HEARS.AH_PRESS_FAILED(MEAT, '200 quoted at 1s77c each, limit 1s49c')")

@@ -27,7 +27,7 @@ for i, s in ipairs({ { A, true }, { B, true }, { C }, { C }, { D }, { F } }) do
 		place = { npc = s[1].npc }, at = s[1], done = {}, doneAt = s[2] and 1 or nil, added = 0 }
 end
 STEPS[4].press = { label = "Collect 3 sales", macro = "/run WCMailCollect()" }
-STEPS[5].press = { label = "Buy 200 Big Bear Meat", macro = "/run WCAHBuy(3730, 200, 149)" }
+STEPS[5].press = { label = "Mail to Bank", macro = "/run WCMailSend(\"Bank Alt\", {})" }
 STEPS[5].failed = { why = "200 quoted at 1s77c each, limit 1s49c", at = 0 }
 STANDING = { id = 9, text = "Scan the Orgrimmar house", place = { nearest = "auction" }, at = D, done = {}, added = 1 }
 AIMED = nil

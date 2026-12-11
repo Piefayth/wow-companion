@@ -27,7 +27,7 @@ deleted when it is empty. Where the code says otherwise, the code is right.
     reads only the scans it asks for, never a hook on the game's API); `Price.lua` the one price
     source of ours, the `price` capability from the house's newest read (the game's scans and
     Blizzard's hourly data), held by `python -I tools/test_market_price.py`;
-    `PostModel.lua` the one post path (`WCAHPost`, a press, its one way in: Blizzard's sell-frame
+    `PostModel.lua` the one post path (`WC.Trade.Post`, inside a press, its one way in: Blizzard's sell-frame
     checks, sent once and outstanding until the house answers or closes, every step recorded),
     pure, tested by `python tools/test_post.py`;
     `PurchaseModel.lua` the one purchase path, its twin (one purchase open, forward only: asking or looking,

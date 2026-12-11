@@ -6,7 +6,7 @@
 --                                         house's quote, Buy (ConfirmCommoditiesPurchase), its answer;
 --                                         with a displayed total, only an identical quote is bought
 --                                         by that press. A changed quote needs another press.
---   looking -> priced -> sent -> ended    an item sold by the listing (WCAHBuy): the search (every
+--   looking -> priced -> sent -> ended    an item sold by the listing (WC.Trade.Buy): the search (every
 --                                         version's listings, Trade's LookItem) finds its cheapest
 --                                         listing, the quote names that listing's own link, and the
 --                                         next press bids on that very auction
