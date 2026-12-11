@@ -118,6 +118,7 @@ function MK.priceRows(f, checking)
 	if f.usualLo then out[#out + 1] = { "Usual", ("%s to %s"):format(money(f.usualLo), money(f.usualHi)), role = "secondary" } end
 	if f.perDay then out[#out + 1] = { "Leaves", f.perDay >= 1 and ("%d a day"):format(math.floor(f.perDay + 0.5)) or "under 1 a day", role = "secondary" } end
 	if f.read then out[#out + 1] = { "Read", ("%s   %s"):format(f.house, MK.ago(f.read)), role = "detail" } end
+	if #out > 0 then out.heading = "Prices" end
 	return out
 end
 -- What each Market list but Yours reads of every item the house has history of, beyond the newest

@@ -1020,6 +1020,7 @@ function M.thingFactRows(it, placed)
 			add("Heat", "no looks", "detail")
 		end
 	end
+	if #rows > 0 then rows.heading = "Summary" end
 	return rows
 end
 

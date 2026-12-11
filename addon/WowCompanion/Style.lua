@@ -1484,48 +1484,59 @@ Style.FACT = {
 	topDrop = (Style.SIZE.row - Style.SIZE.caption) * 0.71, -- 1 - 0.29 from Style.Baseline
 }
 
--- Summary: an unboxed, hierarchical readout for a details pane (under a map or chart).
--- Draws directly on the well's stone with no outer box, no alternating stripes, and no vertical
--- cell grid — conveying importance through the window's three word sizes (title 20 / row 16 /
--- caption 13), spatial grouping, and subtle horizontal bronze hairlines between tiers:
+-- Summary: a composed, hierarchical readout for a details pane (under a map or chart), built from
+-- the window's own visual language: an optional headed section (gold Style.FONT.caps + Style.VineLine
+-- "Thin") over one quiet Style.Container (no vertical spreadsheet gridlines, no alternating stripes)
+-- spanning the full pane width. Importance governs size (title 20 / row 16 / caption 13) and placement,
+-- while content locks to the container's left and right rails with shared baselines across sizes:
+--   - Optional heading (`facts.heading`, optional `facts.headingRight`): small gold capitals with
+--     a thin vine running to the right edge, matching Style.List and Compendium section headers.
 --   - Bar entries ({ label, value, share } with numeric share 0..1): full-width progress band
 --     with Style.Progress (e.g. Home's Walked).
---   - Lead entry ({ label, value, role = "lead", sub?, tone?, dim? }): large and first — label
+--   - Lead entry ({ label, value, role = "lead", sub?, tone?, dim? }): primary hero metric — label
 --     in Style.LABEL (caption) over value in title (20 pt, Style.PARCHMENT or Style.TONE[tone]),
 --     with optional subordinate line `sub` (caption, Style.CAPTION) directly underneath.
---   - Secondary entries ({ label, value, role = "secondary", sub?, tone?, dim? }): medium tier —
---     label in Style.LABEL (caption) over value in row (16 pt), with optional `sub` underneath.
---     When a single lead and all secondary entries fit cleanly side-by-side, they share one focal
---     band; on narrower panes secondary entries sit beneath a subtle hairline and wrap by row.
---   - Detail entries ({ label, value, role = "detail", tone?, dim? }): small and after — quiet
---     caption (13 pt) metadata strip beneath a subtle horizontal hairline, pairing Style.LABEL and
---     Style.CAPTION tightly per item and wrapping across lines without overflow.
+--   - Secondary entries ({ label, value, role = "secondary", sub?, tone?, dim? }): medium tier (16 pt).
+--     When a single lead and secondary entries fit side-by-side (lead <= Style.SPLIT), they share one
+--     focal band spanning both edges (lead flush left, last secondary flush right, intermediate ones
+--     evenly spaced) with all labels, values (20 pt / 16 pt via Style.Baseline's 0.71 ratio), and
+--     subs on shared baselines. When stacked (no lead, e.g. Home, or narrow pane), each secondary
+--     entry renders as a full-width two-edge key-value row (label left on value's baseline, value right).
+--   - Detail entries ({ label, value, role = "detail", tone?, dim? }): quiet caption (13 pt) footer
+--     strip beneath a visible horizontal bronze hairline (Style.CONTAINER_LINE), spanning left-to-right
+--     when on a single line and wrapping cleanly when multi-line.
 -- When constrained by maxH, sheds lowest-importance bands first (details, then secondary rows,
--- then lead/bars) and displays optional `items.more` cue.
--- Combat-safe: uses FontStrings, Style.Hairline textures, and WC.ChildFrame-backed Style.Progress.
+-- then heading if needed, then lead/bars) and displays optional `facts.more` cue.
+-- Combat-safe: uses FontStrings, Style.Container textures, Style.Hairline, and WC.ChildFrame-backed
+-- heading vine and Style.Progress.
 Style.SUMMARY = {
-	padX = Style.CLEAR / 2, -- 2 inside MAP_INSET (2) aligns flush at Style.CLEAR (4) with preview headings/rules
-	padY = Style.CLEAR,
-	labelGap = Style.CLEAR / 2,
-	subGap = Style.CLEAR / 2,
-	colGap = Style.PANEL_PAD * 2,
-	bandGap = Style.PANEL_PAD,
-	rowGap = Style.PANEL_PAD,
-	detailGap = Style.PANEL_PAD * 2,
-	pairGap = Style.CLEAR + 2,
-	lineGap = Style.CLEAR,
-	barH = 12,
-	barGap = Style.CLEAR,
-	ruleAlpha = 0.16, -- subtle bronze tier divider matching BookTab's row hairlines (0.14-0.22)
-	topDrop = (Style.SIZE.row - Style.SIZE.caption) * 0.71, -- 1 - 0.29 from Style.Baseline
-	leadShare = 1 / 3, -- minimum lead column share when secondary facts sit beside it
-	leadMaxShare = Style.SPLIT, -- lead never squeezes secondary into less than 1 - Style.SPLIT (45%)
+	headH = Style.SIZE.caption + Style.CLEAR * 2 + 1, -- 22: matches BookFind's HEAD_OPEN (13 caps + 4 bottom + 5 top)
+	headX = Style.PANEL_PAD,                          -- 8: matches BookTab's section heading inset
+	headGap = Style.CLEAR,                            -- 4: matches BookTab's heading-to-container gap
+	vineGap = Style.PANEL_PAD,                        -- 8: matches Style.List / BookTab vine gap after label
+	padX = Style.PANEL_PAD + Style.CLEAR,             -- 12: matches Style.List INSET (12) and HEAD_PAD row inset
+	padY = Style.PANEL_PAD + Style.CLEAR,             -- 12: symmetric vertical container breathing room
+	labelGap = Style.CLEAR,                           -- 4: consistent 1-unit step from label to value
+	subGap = Style.CLEAR,                             -- 4: consistent 1-unit step from value to subordinate line
+	colGap = Style.PANEL_PAD * 2,                     -- 16: minimum separation between focal-band columns
+	bandGap = Style.PANEL_PAD,                        -- 8: symmetric breathing room above and below tier divider
+	rowGap = Style.CLEAR + 2,                         -- 6: stacked secondary pitch (16 + 6 = 22 = Style.FACT.rowH)
+	detailGap = Style.PANEL_PAD * 2,                  -- 16: separation between wrapped detail items
+	pairGap = Style.CLEAR + 2,                        -- 6: tight gap between a detail's label and value
+	lineGap = Style.CLEAR,                            -- 4: line gap for multi-line wrapped details
+	barH = 12,                                        -- matches Home's Walked Style.Progress bar height
+	barGap = Style.CLEAR,                             -- 4: gap between bar label line and progress bar
+	ruleAlpha = Style.CONTAINER_LINE,                 -- 0.30: visible quiet bronze tier rule matching Style.Container
+	topDrop = (Style.SIZE.row - Style.SIZE.caption) * 0.71, -- 2.13: 13 pt caption on 16 pt row baseline (1 - 0.29)
+	leadDrop = (Style.SIZE.title - Style.SIZE.row) * 0.71,  -- 2.84: 16 pt row on 20 pt title baseline (1 - 0.29)
+	leadMaxShare = Style.SPLIT,                       -- 0.55: lead never squeezes secondary past Style.SPLIT
 }
 function Style.Summary(owner)
 	local G = Style.SUMMARY
-	local summary = { items = {}, bars = {}, rules = {} }
+	local summary = { items = {}, bars = {}, rules = {}, box = Style.Container(owner) }
+	summary.box:Hide()
 	local probes = {}
-	for _, face in ipairs({ "title", "row", "caption" }) do
+	for _, face in ipairs({ "title", "row", "caption", "caps" }) do
 		local fs = owner:CreateFontString(nil, "OVERLAY", Style.FONT[face])
 		fs:SetAlpha(0)
 		fs:SetPoint("TOPLEFT")
@@ -1540,84 +1551,119 @@ function Style.Summary(owner)
 		fs:SetText(text)
 		return math.ceil(w > 0 and fs:GetStringHeight() or fs:GetStringWidth())
 	end
-	local function sizeBlock(it, colW)
+	local function ensureHead()
+		if summary.head then return summary.head end
+		local h = WC.ChildFrame("Frame", owner, true)
+		h:SetHeight(G.headH)
+		h.text = h:CreateFontString(nil, "OVERLAY", Style.FONT.caps)
+		h.text:SetJustifyH("LEFT")
+		h.text:SetWordWrap(false)
+		h.right = h:CreateFontString(nil, "OVERLAY", Style.FONT.caption)
+		h.right:SetJustifyH("RIGHT")
+		h.right:SetWordWrap(false)
+		h.vine = WC.ChildFrame("Frame", h, true)
+		h.vine:SetHeight(16)
+		Style.VineLine(h.vine, "Thin", false, true, true)
+		h:Hide()
+		summary.head = h
+		return h
+	end
+	local function sizeBlock(it, colW, drop)
 		local lh = it.hasLabel and math.max(Style.SIZE.caption, measure("caption", it.label, colW)) or 0
 		local vh = it.hasValue and math.max(Style.SIZE[it.vFace], measure(it.vFace, it.value, colW)) or 0
 		local sh = it.hasSub and math.max(Style.SIZE.caption, measure("caption", it.sub, colW)) or 0
-		local h = lh + (it.hasLabel and it.hasValue and G.labelGap or 0) + vh
-			+ (it.hasSub and ((lh > 0 or vh > 0) and G.subGap or 0) + sh or 0)
-		return { item = it, w = colW, lh = lh, vh = vh, sh = sh, h = h }
+		return { item = it, w = colW, lh = lh, vh = vh, sh = sh, drop = drop or 0 }
 	end
-	local function layBlockRows(list, availW, xOff)
-		local rows, totalH = {}, 0
-		if #list == 0 then return rows, 0 end
-		local sumNeed, maxNeed = 0, 0
-		for i, it in ipairs(list) do
-			sumNeed = sumNeed + it.need + (i > 1 and G.colGap or 0)
-			if it.need > maxNeed then maxNeed = it.need end
+	local function finishFocalRow(cells)
+		local rowLH, rowVH, rowSH = 0, 0, 0
+		for _, c in ipairs(cells) do
+			if c.item.hasLabel and c.item.hasValue and c.lh > rowLH then rowLH = c.lh end
+			local vSpan = (c.item.hasValue and c.vh or c.lh) + (c.drop or 0)
+			if vSpan > rowVH then rowVH = vSpan end
+			if c.item.hasSub and c.sh > rowSH then rowSH = c.sh end
 		end
-		if sumNeed <= availW then
-			local cells, rowH = {}, 0
-			local equalW = math.floor((availW - (#list - 1) * G.colGap) / #list)
-			local useEqual = #list > 1 and maxNeed <= equalW
-			local cx = xOff
-			for i, it in ipairs(list) do
-				local colW = #list == 1 and availW or (useEqual and equalW or it.need)
-				local cell = sizeBlock(it, colW)
-				cell.x = cx
-				cells[i] = cell
-				if cell.h > rowH then rowH = cell.h end
-				cx = cx + colW + G.colGap
+		local h = (rowLH > 0 and (rowLH + G.labelGap) or 0) + rowVH + (rowSH > 0 and (G.subGap + rowSH) or 0)
+		return { cells = cells, rowLH = rowLH, rowVH = rowVH, rowSH = rowSH, h = h }
+	end
+	local function layLeadRows(leads, availW)
+		local rows = {}
+		if #leads == 0 then return rows end
+		if #leads == 1 then
+			local c = sizeBlock(leads[1], availW, 0)
+			c.just, c.anchorX = "LEFT", 0
+			rows[1] = finishFocalRow({ c })
+			return rows
+		end
+		local totalNeed = 0
+		for _, it in ipairs(leads) do totalNeed = totalNeed + it.need end
+		if totalNeed + (#leads - 1) * G.colGap <= availW then
+			local gap = (availW - totalNeed) / (#leads - 1)
+			local cells, cx = {}, 0
+			for i, it in ipairs(leads) do
+				local c = sizeBlock(it, it.need, 0)
+				if i == #leads then
+					c.just, c.anchorX = "RIGHT", availW
+				else
+					c.just, c.anchorX = "LEFT", math.floor(cx + 0.5)
+				end
+				cells[i] = c
+				cx = cx + it.need + gap
 			end
-			rows[1] = { cells = cells, h = rowH }
-			return rows, rowH
+			rows[1] = finishFocalRow(cells)
+			return rows
 		end
-		local cur, cx, rowH = {}, xOff, 0
+		for _, it in ipairs(leads) do
+			local c = sizeBlock(it, availW, 0)
+			c.just, c.anchorX = "LEFT", 0
+			rows[#rows + 1] = finishFocalRow({ c })
+		end
+		return rows
+	end
+	local function layKVRows(list, availW)
+		local rows = {}
 		for _, it in ipairs(list) do
-			local takeW = math.min(it.need, availW)
-			if #cur > 0 and (cx - xOff) + takeW > availW then
-				rows[#rows + 1] = { cells = cur, h = rowH }
-				totalH = totalH + rowH + (#rows > 1 and G.rowGap or 0)
-				cur, cx, rowH = {}, xOff, 0
+			local pair = it.hasLabel and it.hasValue
+			local inline = pair and (it.lw + G.pairGap + it.vw + 1 <= availW)
+			local lh, vh, sh = 0, 0, 0
+			if inline then
+				lh = Style.SIZE.caption
+				vh = Style.SIZE[it.vFace]
+			else
+				if it.hasLabel then lh = math.max(Style.SIZE.caption, measure(pair and "caption" or it.vFace, it.label, availW)) end
+				if it.hasValue then vh = math.max(Style.SIZE[it.vFace], measure(it.vFace, it.value, availW)) end
 			end
-			local colW = it.need > availW and availW or it.need
-			local cell = sizeBlock(it, colW)
-			cell.x = cx
-			cur[#cur + 1] = cell
-			if cell.h > rowH then rowH = cell.h end
-			cx = cx + colW + G.colGap
+			if it.hasSub then sh = math.max(Style.SIZE.caption, measure("caption", it.sub, availW)) end
+			local baseH = inline and math.max(Style.SIZE[it.vFace], lh)
+				or (lh + (pair and G.labelGap or 0) + vh)
+			local h = baseH + (it.hasSub and (G.subGap + sh) or 0)
+			rows[#rows + 1] = { item = it, inline = inline, lh = lh, vh = vh, sh = sh, baseH = baseH, h = h }
 		end
-		if #cur > 0 then
-			rows[#rows + 1] = { cells = cur, h = rowH }
-			totalH = totalH + rowH + (#rows > 1 and G.rowGap or 0)
-		end
-		return rows, totalH
+		return rows
 	end
 	local function layDetails(list, availW)
-		local lines, totalH = {}, 0
-		if #list == 0 then return lines, 0 end
+		local lines = {}
+		if #list == 0 then return lines end
 		local cur, cx, lineH = {}, 0, 0
 		for _, it in ipairs(list) do
 			local pair = it.hasLabel and it.hasValue
 			local fullW = pair and (it.lw + G.pairGap + it.vw) or (it.hasLabel and it.lw or it.vw)
 			if #cur > 0 and cx + fullW > availW then
 				lines[#lines + 1] = { items = cur, h = lineH }
-				totalH = totalH + lineH + (#lines > 1 and G.lineGap or 0)
 				cur, cx, lineH = {}, 0, 0
 			end
 			local cell
 			if fullW <= availW then
-				cell = { item = it, x = cx, inline = true, lw = it.lw, vw = it.vw, h = Style.SIZE.caption }
+				cell = { item = it, x = cx, inline = true, lw = it.lw, vw = it.vw, fullW = fullW, h = Style.SIZE.caption }
 				cx = cx + fullW + G.detailGap
 			elseif pair then
 				local lh = math.max(Style.SIZE.caption, measure("caption", it.label, availW))
 				local vh = math.max(Style.SIZE.caption, measure("caption", it.value, availW))
-				cell = { item = it, x = 0, inline = false, lw = availW, vw = availW, lh = lh, h = lh + G.labelGap + vh }
+				cell = { item = it, x = 0, inline = false, lw = availW, vw = availW, fullW = availW, lh = lh, h = lh + G.labelGap + vh }
 				cx = availW + G.detailGap
 			else
 				local text = it.hasLabel and it.label or it.value
 				local th = math.max(Style.SIZE.caption, measure("caption", text, availW))
-				cell = { item = it, x = 0, inline = false, lw = availW, vw = 0, lh = th, h = th }
+				cell = { item = it, x = 0, inline = false, lw = availW, vw = 0, fullW = availW, lh = th, h = th }
 				cx = availW + G.detailGap
 			end
 			cur[#cur + 1] = cell
@@ -1625,13 +1671,40 @@ function Style.Summary(owner)
 		end
 		if #cur > 0 then
 			lines[#lines + 1] = { items = cur, h = lineH }
-			totalH = totalH + lineH + (#lines > 1 and G.lineGap or 0)
 		end
-		return lines, totalH
+		-- On a single detail line, lock items across both container rails (left and right)
+		if #lines == 1 then
+			local items = lines[1].items
+			local allInline, sumW = true, 0
+			for _, c in ipairs(items) do
+				if not c.inline then allInline = false break end
+				sumW = sumW + c.fullW
+			end
+			if allInline then
+				if #items == 1 and items[1].item.hasLabel and items[1].item.hasValue then
+					items[1].spreadPair = true
+				elseif #items >= 2 then
+					local gap = (availW - sumW) / (#items - 1)
+					local pos = 0
+					for i, c in ipairs(items) do
+						if i == #items then
+							c.rightEdge = true
+							c.x = availW - c.fullW
+						else
+							c.x = math.floor(pos + 0.5)
+						end
+						pos = pos + c.fullW + gap
+					end
+				end
+			end
+		end
+		return lines
 	end
 	local function plan(facts, w, maxH)
 		if not facts or #facts == 0 or w < 1 or (maxH and maxH <= 0) then return nil end
 		local innerW = math.max(1, w - 2 * G.padX)
+		local heading = type(facts.heading) == "string" and facts.heading ~= "" and facts.heading:upper() or nil
+		local headingRight = heading and type(facts.headingRight) == "string" and facts.headingRight ~= "" and facts.headingRight or nil
 		local bars, leads, secs, details = {}, {}, {}, {}
 		for _, r in ipairs(facts) do
 			local label, value, sub = r[1] or "", r[2] or "", r.sub or ""
@@ -1670,28 +1743,34 @@ function Style.Summary(owner)
 		local beside, leadRows, secRows = false, {}, {}
 		if #leads == 1 and #secs >= 1 then
 			local lead = leads[1]
-			local leadSlot = math.max(lead.need, math.floor(innerW * G.leadShare))
-			local secAvail = innerW - leadSlot - G.colGap
-			local secSum = 0
-			for i, s in ipairs(secs) do secSum = secSum + s.need + (i > 1 and G.colGap or 0) end
-			if secAvail > 0 and leadSlot <= math.floor(innerW * G.leadMaxShare) and secSum <= secAvail then
+			local secNeedSum = 0
+			for _, s in ipairs(secs) do secNeedSum = secNeedSum + s.need end
+			local totalNeed = lead.need + secNeedSum
+			if lead.need <= math.floor(innerW * G.leadMaxShare) and totalNeed + #secs * G.colGap <= innerW then
 				beside = true
-				local leadCell = sizeBlock(lead, leadSlot)
-				leadCell.x = 0
-				local sRows = layBlockRows(secs, secAvail, leadSlot + G.colGap)
-				local merged, rowH = { leadCell }, leadCell.h
-				for _, c in ipairs(sRows[1].cells) do
-					merged[#merged + 1] = c
-					if c.h > rowH then rowH = c.h end
+				local gap = (innerW - totalNeed) / #secs
+				local leadCell = sizeBlock(lead, lead.need, 0)
+				leadCell.just, leadCell.anchorX = "LEFT", 0
+				local merged, cx = { leadCell }, lead.need + gap
+				for i, s in ipairs(secs) do
+					local sc = sizeBlock(s, s.need, G.leadDrop)
+					if i == #secs then
+						sc.just, sc.anchorX = "RIGHT", innerW
+					else
+						sc.just, sc.anchorX = "LEFT", math.floor(cx + 0.5)
+					end
+					merged[#merged + 1] = sc
+					cx = cx + s.need + gap
 				end
-				leadRows = { { cells = merged, h = rowH } }
+				leadRows = { finishFocalRow(merged) }
 			end
 		end
 		if not beside then
-			if #leads > 0 then leadRows = layBlockRows(leads, innerW, 0) end
-			if #secs > 0 then secRows = layBlockRows(secs, innerW, 0) end
+			if #leads > 0 then leadRows = layLeadRows(leads, innerW) end
+			if #secs > 0 then secRows = layKVRows(secs, innerW) end
 		end
 		local detailLines = layDetails(details, innerW)
+		local showHeading = heading ~= nil
 		local function bandHeight(rows, gap)
 			local h = 0
 			for i, r in ipairs(rows) do h = h + r.h + (i > 1 and gap or 0) end
@@ -1703,40 +1782,46 @@ function Style.Summary(owner)
 			if #leadRows > 0 then bands[#bands + 1] = { kind = "lead", rows = leadRows, h = bandHeight(leadRows, G.rowGap) } end
 			if #secRows > 0 then bands[#bands + 1] = { kind = "secondary", rows = secRows, h = bandHeight(secRows, G.rowGap) } end
 			if #detailLines > 0 then bands[#bands + 1] = { kind = "detail", rows = detailLines, h = bandHeight(detailLines, G.lineGap) } end
-			local total = 0
+			local boxH, headH = 0, 0
 			if #bands > 0 then
-				total = 2 * G.padY
-				for i, b in ipairs(bands) do total = total + b.h + (i > 1 and 2 * G.bandGap or 0) end
+				boxH = 2 * G.padY
+				for i, b in ipairs(bands) do boxH = boxH + b.h + (i > 1 and 2 * G.bandGap or 0) end
+				headH = showHeading and G.headH or 0
 			end
-			return bands, total
+			return bands, headH, boxH, headH + boxH
 		end
-		local bands, totalH = buildBands()
+		local bands, headH, boxH, totalH = buildBands()
 		local cue, cueH = nil, 0
 		if maxH and totalH > maxH then
 			local needCue = facts.more ~= nil
 			local cH = needCue and (2 * G.bandGap + Style.SIZE.caption) or 0
 			local trimmed = false
-			-- Shed lowest-importance bands first: detail lines, then secondary rows, then lead/bars
+			-- Shed lowest-importance bands first: detail lines, then secondary rows, then heading if needed, then lead/bars
 			local function budget() return maxH - (trimmed and cH or 0) end
-			if beside and totalH > maxH then
-				beside = false
-				leadRows = layBlockRows(leads, innerW, 0)
-				secRows = layBlockRows(secs, innerW, 0)
-				bands, totalH = buildBands()
-			end
 			local function trimList(list)
 				while #list > 0 and totalH > budget() do
 					table.remove(list)
 					trimmed = true
-					bands, totalH = buildBands()
+					bands, headH, boxH, totalH = buildBands()
 				end
 			end
 			trimList(detailLines)
+			if totalH > budget() and beside then
+				beside = false
+				leadRows = layLeadRows(leads, innerW)
+				secRows = layKVRows(secs, innerW)
+				bands, headH, boxH, totalH = buildBands()
+			end
 			trimList(secRows)
+			if totalH > budget() and showHeading then
+				showHeading = false
+				bands, headH, boxH, totalH = buildBands()
+			end
 			trimList(leadRows)
 			trimList(barPlans)
 			if trimmed and needCue and totalH > 0 and totalH + cH <= maxH then
 				cue, cueH = facts.more, cH
+				boxH = boxH + cH
 				totalH = totalH + cH
 			elseif totalH > maxH then
 				return nil
@@ -1745,7 +1830,8 @@ function Style.Summary(owner)
 		end
 		return {
 			bands = bands, beside = beside, innerW = innerW,
-			cue = cue, cueH = cueH, totalH = totalH,
+			heading = showHeading and heading or nil, headingRight = showHeading and headingRight or nil,
+			headH = headH, boxH = boxH, cue = cue, cueH = cueH, totalH = totalH,
 			nBars = #barPlans, nLeads = #leads, nSecs = #secs, nDetails = #details,
 		}
 	end
@@ -1754,6 +1840,8 @@ function Style.Summary(owner)
 		return p and p.totalH or 0
 	end
 	function summary:Hide()
+		self.box:Hide()
+		if self.head then self.head:Hide() end
 		for _, f in ipairs(self.items) do f.label:Hide(); f.value:Hide(); f.sub:Hide() end
 		for _, b in ipairs(self.bars) do b:Hide() end
 		for _, r in ipairs(self.rules) do r:Hide() end
@@ -1765,6 +1853,34 @@ function Style.Summary(owner)
 			self:Hide()
 			return top
 		end
+		if p.heading then
+			local h = ensureHead()
+			h:ClearAllPoints()
+			h:SetPoint("TOPLEFT", owner, "TOPLEFT", x, top)
+			h:SetSize(w, G.headH)
+			local rightW = p.headingRight and measure("caption", p.headingRight, 0) or 0
+			local maxTextW = math.max(1, w - 2 * G.headX - (rightW > 0 and (rightW + G.vineGap) or 0))
+			local textW = math.min(maxTextW, measure("caps", p.heading, 0))
+			h.text:ClearAllPoints()
+			h.text:SetPoint("BOTTOMLEFT", h, "BOTTOMLEFT", G.headX, G.headGap)
+			h.text:SetWidth(textW)
+			h.text:SetText(p.heading)
+			h.right:ClearAllPoints()
+			h.right:SetPoint("BOTTOMRIGHT", h, "BOTTOMRIGHT", -G.headX, G.headGap)
+			h.right:SetText(p.headingRight or "")
+			h.right:SetShown(p.headingRight ~= nil)
+			local vineRoom = w - G.headX - textW - G.vineGap - (rightW > 0 and (G.headX + rightW + G.vineGap) or 0)
+			h.vine:ClearAllPoints()
+			h.vine:SetPoint("LEFT", h.text, "RIGHT", G.vineGap, 0)
+			if p.headingRight then h.vine:SetPoint("RIGHT", h.right, "LEFT", -G.vineGap, 0)
+			else h.vine:SetPoint("RIGHT", h, "RIGHT", 0, 0) end
+			h.vine:SetShown(vineRoom >= 16)
+			h:Show()
+		elseif self.head then
+			self.head:Hide()
+		end
+		local boxTop = top - p.headH
+		self.box:Set(x, boxTop, w, p.boxH)
 		local x0 = x + G.padX
 		local usedT, usedB, usedR = 0, 0, 0
 		local function nextSlot()
@@ -1808,7 +1924,7 @@ function Style.Summary(owner)
 			r:Fit()
 			r:Show()
 		end
-		local y = top - G.padY
+		local y = boxTop - G.padY
 		for bIdx, band in ipairs(p.bands) do
 			if bIdx > 1 then
 				putRule(y - G.bandGap)
@@ -1846,29 +1962,66 @@ function Style.Summary(owner)
 					bar:Show()
 					y = y - bp.h
 				end
-			elseif band.kind == "lead" or band.kind == "secondary" then
+			elseif band.kind == "lead" then
 				for rIdx, row in ipairs(band.rows) do
 					if rIdx > 1 then y = y - G.rowGap end
+					local vy = y - (row.rowLH > 0 and (row.rowLH + G.labelGap) or 0)
+					local sy = vy - row.rowVH - G.subGap
 					for _, cell in ipairs(row.cells) do
 						local it, f = cell.item, nextSlot()
 						f.role = it.role
-						local cx, cy = x0 + cell.x, y
+						local px, just = x0 + cell.anchorX, cell.just or "LEFT"
 						if it.hasLabel and it.hasValue then
-							setFS(f.label, "caption", it.label, it.dim and Style.CAPTION or Style.LABEL, cx, cy, cell.w, "LEFT", true)
-							cy = cy - cell.lh - G.labelGap
-							setFS(f.value, it.vFace, it.value, valueColor(it, Style.PARCHMENT), cx, cy, cell.w, "LEFT", true)
-							cy = cy - cell.vh
+							setFS(f.label, "caption", it.label, it.dim and Style.CAPTION or Style.LABEL, px, y, cell.w, just, true)
+							setFS(f.value, it.vFace, it.value, valueColor(it, Style.PARCHMENT), px, vy - cell.drop, cell.w, just, true)
 						elseif it.hasLabel then
-							setFS(f.label, it.vFace, it.label, valueColor(it, Style.PARCHMENT), cx, cy, cell.w, "LEFT", true)
+							setFS(f.label, it.vFace, it.label, valueColor(it, Style.PARCHMENT), px, vy - cell.drop, cell.w, just, true)
 							f.value:Hide()
-							cy = cy - cell.lh
 						else
-							setFS(f.label, it.vFace, it.value, valueColor(it, Style.PARCHMENT), cx, cy, cell.w, "LEFT", true)
+							setFS(f.label, it.vFace, it.value, valueColor(it, Style.PARCHMENT), px, vy - cell.drop, cell.w, just, true)
 							f.value:Hide()
-							cy = cy - cell.vh
 						end
 						if it.hasSub then
-							setFS(f.sub, "caption", it.sub, Style.CAPTION, cx, cy - G.subGap, cell.w, "LEFT", true)
+							setFS(f.sub, "caption", it.sub, Style.CAPTION, px, sy, cell.w, just, true)
+						else
+							f.sub:Hide()
+						end
+					end
+					y = y - row.h
+				end
+			elseif band.kind == "secondary" then
+				for rIdx, row in ipairs(band.rows) do
+					if rIdx > 1 then y = y - G.rowGap end
+					local it, f = row.item, nextSlot()
+					f.role = it.role
+					if row.inline then
+						setFS(f.label, "caption", it.label, it.dim and Style.CAPTION or Style.LABEL,
+							x0, y - G.topDrop, math.min(p.innerW, it.lw), "LEFT", false)
+						setFS(f.value, it.vFace, it.value, valueColor(it, Style.PARCHMENT),
+							x0 + p.innerW, y, math.min(p.innerW, it.vw), "RIGHT", false)
+						if it.hasSub then
+							local subFits = it.sw <= p.innerW
+							setFS(f.sub, "caption", it.sub, Style.CAPTION,
+								subFits and (x0 + p.innerW) or x0, y - row.baseH - G.subGap,
+								subFits and it.sw or p.innerW, subFits and "RIGHT" or "LEFT", not subFits)
+						else
+							f.sub:Hide()
+						end
+					else
+						local cy = y
+						if it.hasLabel and it.hasValue then
+							setFS(f.label, "caption", it.label, it.dim and Style.CAPTION or Style.LABEL, x0, cy, p.innerW, "LEFT", true)
+							cy = cy - row.lh - G.labelGap
+							setFS(f.value, it.vFace, it.value, valueColor(it, Style.PARCHMENT), x0, cy, p.innerW, "LEFT", true)
+							cy = cy - row.vh
+						else
+							local text = it.hasLabel and it.label or it.value
+							setFS(f.label, it.vFace, text, valueColor(it, Style.PARCHMENT), x0, cy, p.innerW, "LEFT", true)
+							f.value:Hide()
+							cy = cy - row.baseH
+						end
+						if it.hasSub then
+							setFS(f.sub, "caption", it.sub, Style.CAPTION, x0, cy - G.subGap, p.innerW, "LEFT", true)
 						else
 							f.sub:Hide()
 						end
@@ -1882,7 +2035,24 @@ function Style.Summary(owner)
 						local it, f = cell.item, nextSlot()
 						f.role = "detail"
 						local cx = x0 + cell.x
-						if it.hasLabel and it.hasValue then
+						if cell.spreadPair then
+							setFS(f.label, "caption", it.label, it.dim and Style.CAPTION or Style.LABEL,
+								x0, y, cell.lw, "LEFT", false)
+							setFS(f.value, "caption", it.value, valueColor(it, Style.CAPTION),
+								x0 + p.innerW, y, cell.vw, "RIGHT", false)
+						elseif cell.rightEdge then
+							if it.hasLabel and it.hasValue then
+								setFS(f.value, "caption", it.value, valueColor(it, Style.CAPTION),
+									x0 + p.innerW, y, cell.vw, "RIGHT", false)
+								setFS(f.label, "caption", it.label, it.dim and Style.CAPTION or Style.LABEL,
+									x0 + p.innerW - cell.vw - G.pairGap, y, cell.lw, "RIGHT", false)
+							else
+								local text = it.hasLabel and it.label or it.value
+								setFS(f.label, "caption", text, valueColor(it, Style.CAPTION),
+									x0 + p.innerW, y, math.max(it.lw, it.vw), "RIGHT", false)
+								f.value:Hide()
+							end
+						elseif it.hasLabel and it.hasValue then
 							setFS(f.label, "caption", it.label, it.dim and Style.CAPTION or Style.LABEL,
 								cx, y, cell.lw, "LEFT", not cell.inline)
 							setFS(f.value, "caption", it.value, valueColor(it, Style.CAPTION),
@@ -1920,7 +2090,11 @@ function Style.Summary(owner)
 		self.layout = {
 			beside = p.beside,
 			width = w,
+			innerW = p.innerW,
 			height = p.totalH,
+			headH = p.headH,
+			boxH = p.boxH,
+			hasHeading = p.heading ~= nil,
 			bars = p.nBars,
 			leads = p.nLeads,
 			secondary = p.nSecs,

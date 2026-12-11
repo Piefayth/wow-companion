@@ -159,6 +159,7 @@ WC.Style.Button(t.content):SetLabel("Cancel newest")
 assert(WC.Style.FactBlock == nil and WC.Style.FactGrid == nil and WC.Style.FACT_GRID == nil, "Style.FactBlock and Style.FactGrid must be removed")
 local sum = WC.Style.Summary(t.content)
 local srows = {
+	heading = "Summary",
 	{ "Walked", "8%", 0.08 },
 	{ "Kill worth", "43s 91c", role = "lead", sub = "Skinning 18s 95c" },
 	{ "Away", "12 yd", role = "secondary", sub = "Roams" },
@@ -168,11 +169,11 @@ local srows = {
 }
 assert(sum:Measure(srows, 600) > 0, "Summary:Measure returned 0")
 sum:Set(srows, 0, 0, 600)
-assert(sum.layout and sum.layout.beside and sum.layout.bars == 1 and sum.layout.leads == 1 and sum.layout.secondary == 1 and sum.layout.details == 2,
-	"wide Summary must place bars, lead beside secondary, and detail strip")
-assert(sum.box == nil, "Summary must be unboxed (no outer Style.Container)")
-sum:Set(srows, 0, 0, 180, 95)
-assert(sum.layout and not sum.layout.beside and sum.layout.height <= 95, "narrow Summary must stack and obey maxH")
+assert(sum.layout and sum.layout.beside and sum.layout.hasHeading and sum.layout.bars == 1 and sum.layout.leads == 1 and sum.layout.secondary == 1 and sum.layout.details == 2,
+	"wide Summary must place heading, bars, lead beside secondary, and detail strip")
+assert(sum.box ~= nil and sum.head ~= nil, "Summary must use its quiet Style.Container and optional headed section")
+sum:Set(srows, 0, 0, 180, 110)
+assert(sum.layout and not sum.layout.beside and sum.layout.height <= 110, "narrow Summary must stack and obey maxH")
 sum:Hide()
 return MADE
 """

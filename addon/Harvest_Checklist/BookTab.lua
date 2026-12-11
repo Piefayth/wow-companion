@@ -314,14 +314,17 @@ function UI.summary()
 	UI.factSummary = UI.factSummary or S.Summary(UI.preview)
 	return UI.factSummary
 end
-function UI.zoneFacts(map, y)
+function UI.zoneFactRows(map)
 	local rows = {}
 	local share = C.WalkedShare(map)
 	if share then
 		rows[1] = { "Walked", ("%d%%"):format(math.floor(share * 100 + 0.5)), share }
 		for _, f in ipairs(map == player() and FX.homeFacts or {}) do rows[#rows + 1] = f end
 	end
-	return UI.summary():Set(rows, MAP_INSET, y, math.max(1, UI.preview:GetWidth() - 2 * MAP_INSET))
+	return rows
+end
+function UI.zoneFacts(map, y, maxH)
+	return UI.summary():Set(UI.zoneFactRows(map), MAP_INSET, y, math.max(1, UI.preview:GetWidth() - 2 * MAP_INSET), maxH)
 end
 
 -- A recipe's preview (M.recipePeek; player/research/profession-catalog-design-2026-12-08.md, 2), laid
@@ -527,13 +530,23 @@ local function previewContents()
 		end
 		if q then table.insert(lines, 1, MK.quoteLabel(q) .. ": " .. MK.quoteWords(q)) end
 		UI.chart:Show()
+		local summaryW = math.max(1, UI.preview:GetWidth() - 2 * MAP_INSET)
+		if not fullChart and UI.mapMax then
+			local chartRoom = UI.preview:GetHeight() - MAP_INSET - WELL_PAD - UI.summary():Measure(rows, summaryW)
+			for i = 1, math.min(#UI.facts, #lines) do
+				local face = lines[i]:find("^|cffffd100") and "row" or "caption"
+				chartRoom = chartRoom - UI.measureText(face, lines[i], math.max(1, UI.preview:GetWidth() - WELL_PAD)) - S.CLEAR
+			end
+			local chartMin = math.min(UI.mapMax, math.max(1, math.floor(UI.preview:GetHeight() / 2)))
+			UI.chart:SetHeight(math.min(UI.mapMax, math.max(chartMin, chartRoom)))
+		end
 		local span = UI.CHART_RANGES[fullChart and (top.range or 3) or 3]
 		UI.chart:Inspect(WC.Mouse() and UI.readTip or nil)
 		UI.chart:Plot(f and f.reads or {}, nil, cursor, span[1], nil, UI.chartShown == top.place.id)
 		UI.chartShown = top.place.id
 		local startY = -(MAP_INSET + UI.chart:GetHeight() + WELL_PAD + (fullChart and WC.Mouse() and 32 or 0))
 		local maxH = math.max(0, UI.preview:GetHeight() + startY - S.CLEAR)
-		local y = UI.summary():Set(rows, MAP_INSET, startY, math.max(1, UI.preview:GetWidth() - 2 * MAP_INSET), maxH) - S.CLEAR
+		local y = UI.summary():Set(rows, MAP_INSET, startY, summaryW, maxH) - S.CLEAR
 		for i = 1, 8 do
 			local fs = UI.facts[i]
 			if lines[i] then
@@ -585,12 +598,13 @@ local function previewContents()
 	end
 	if not sub then sub = { map = player(), set = UI.items, overview = true } end
 	if not sub.overview or top.place.kind == "home" or top.place.set == "nearby" then UI.previewSubject = sub end
-	local lines, thingRows
+	local lines, thingRows, zoneRows
 	local pageThing = top.place.kind == "thing" and M.thingOf(top.place.key) or nil
 	local rowHasOwn = it and (it.e or it.tile or it.zone or it.why or (it.whyLines and #it.whyLines > 0))
 	if top.place.kind == "home" and not (it and it.e) then
 		-- Home's picture names what it shows (the place), never the row's own words ("Find anything")
 		lines = { ("|cffffd100%s|r"):format(zoneName(sub.map) or "") }
+		zoneRows = UI.zoneFactRows(sub.map)
 	elseif pageThing and not rowHasOwn then
 		-- A creature's or object's own page shows its hierarchical summary via Style.Summary,
 		-- and keeps showing it while hovering/selecting its own door/command rows.
@@ -599,8 +613,8 @@ local function previewContents()
 	else
 		lines = factLines(it or (pageThing and { e = pageThing, map = sub and sub.map, placed = sub and sub.placed }) or nil, sub.placed)
 	end
-	-- Frame the map once, inside the space left by the actual caption lines or summary.
-	-- The list and the preview commands are anchored to the panes, not the map.
+	-- Frame the map once, inside the space left by the actual caption lines or summary,
+	-- up to the map art's natural 3:2 proportion (UI.mapMax) and never below half the preview.
 	local summaryW = math.max(1, UI.preview:GetWidth() - 2 * MAP_INSET)
 	local room = UI.preview:GetHeight() - MAP_INSET - WELL_PAD
 	if thingRows and #thingRows > 0 then
@@ -610,8 +624,14 @@ local function previewContents()
 			local face = lines[i]:find("^|cffffd100") and "row" or "caption"
 			room = room - UI.measureText(face, lines[i], math.max(1, UI.preview:GetWidth() - WELL_PAD)) - S.CLEAR
 		end
+		if zoneRows and #zoneRows > 0 then
+			room = room - 14 - UI.summary():Measure(zoneRows, summaryW)
+		end
 	end
-	if UI.mapMax then UI.mini:SetHeight(math.min(UI.mapMax, math.max(1, room))) end
+	if UI.mapMax then
+		local mapMin = math.min(UI.mapMax, math.max(1, math.floor(UI.preview:GetHeight() / 2)))
+		UI.mini:SetHeight(math.min(UI.mapMax, math.max(mapMin, room)))
+	end
 	if top.place.kind == "home" and not UI.homeRoom then bs.noMap() else bs.drawMap(sub) end
 	local y = -(UI.mini:IsShown() and (MAP_INSET + UI.mini:GetHeight() + WELL_PAD) or S.CLEAR)
 	for i = 1, 8 do
@@ -643,9 +663,12 @@ local function previewContents()
 	UI.previewRule:SetPoint("TOPRIGHT", UI.preview, "TOPRIGHT", -S.CLEAR, y - 3)
 	UI.previewRule:SetShown(top.place.kind == "home")
 	if thingRows then
-		UI.summary():Set(thingRows, MAP_INSET, y, summaryW)
-	elseif top.place.kind == "home" and not (it and it.e) then
-		UI.zoneFacts(sub.map, y - 14)
+		local maxH = math.max(0, UI.preview:GetHeight() + y - S.CLEAR)
+		UI.summary():Set(thingRows, MAP_INSET, y, summaryW, maxH)
+	elseif zoneRows then
+		local zy = y - 14
+		local maxH = math.max(0, UI.preview:GetHeight() + zy - S.CLEAR)
+		UI.summary():Set(zoneRows, MAP_INSET, zy, summaryW, maxH)
 	else
 		UI.summary():Hide()
 	end
@@ -3181,13 +3204,12 @@ function UI.bindPage(p)
 		UI.preview:SetPoint("TOPLEFT", LW + S.SEAM + WELL_PAD, -WELL_PAD)
 		UI.preview:SetPoint("BOTTOMRIGHT", -WELL_PAD, WELL_PAD)
 		local PW = W - LW - S.SEAM - 2 * WELL_PAD
-		-- the map takes the panel's height less its lines' room (UI.FACTS_ROOM; at three fifths of its
-		-- width the panel's lower half stood empty), never taller than the art can fill at its own
-		-- shape (a map's art is 3 wide by 2 high: a taller frame showed a whole zone between bands of
-		-- bare stone); a panel too low for that keeps the old share
+		-- The map art is 3 wide by 2 high: never taller than its natural 3:2 proportion
+		-- (a taller frame shows a whole zone between bands of bare stone). previewContents()
+		-- fits the map into the exact room left above the actual measured summary/lines.
 		local MW = math.max(1, PW - 4)
-		UI.mini:SetSize(MW, math.max(1, math.min(math.floor(PW * 3 / 5), math.floor(H / 2)), math.min(H - 2 * WELL_PAD - 2 - UI.FACTS_ROOM, math.floor(MW * 2 / 3))))
-		UI.mapMax = UI.mini:GetHeight()
+		UI.mapMax = math.max(1, math.floor(MW * 2 / 3))
+		UI.mini:SetSize(MW, math.min(UI.mapMax, math.max(1, math.floor((H - 2 * WELL_PAD) / 2))))
 		local chartMouse = nav:Top().place.kind == "chart" and WC.Mouse()
 		UI.chartHouse:SetShown(chartMouse)
 		UI.chartRange:SetShown(chartMouse)
