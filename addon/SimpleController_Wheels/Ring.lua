@@ -34,10 +34,11 @@
 --   SimpleControllerRing.Direction(i, four)  slot i's segment: dx, dy, angle
 
 local _, SW = ...
-SimpleControllerRing = SimpleControllerRing or {}
-local Ring = SimpleControllerRing
+local glyph, say = SW.Glyph, SW.Say
+local Ring = {}
+SimpleControllerRing = Ring
 Ring.PAGE = 8
-Ring.built = Ring.built or {} -- every ring built, for the cooldown events
+Ring.built = {} -- every ring built, for the cooldown events
 
 local WIDTH, HEIGHT = 540, 541 -- Forever's GamepadRadial, measured by Improved Forever
 local SCALE = 0.8 -- the wheel's body; the words under it stay full size
@@ -120,11 +121,10 @@ end
 -- events, as soon as Movement has gone by, so the blocker eats only Camera,
 -- and the frame's end hides it again. Show and Hide of these plain frames are
 -- allowed in a fight; their propagation is set once, at load.
-Ring.takers = Ring.takers or {}
-local takers = Ring.takers
-local blocker = Ring.blocker or CreateFrame("Frame")
+local takers = {}
+local blocker = CreateFrame("Frame")
 blocker:SetFrameStrata("TOOLTIP")
-local watcher = Ring.watcher or CreateFrame("Frame")
+local watcher = CreateFrame("Frame")
 watcher:SetFrameStrata("BACKGROUND")
 if blocker.EnableGamePadStick then
 	blocker:SetPropagateKeyboardInput(false)
@@ -133,8 +133,8 @@ if blocker.EnableGamePadStick then
 	watcher:SetPropagateKeyboardInput(true)
 	watcher:EnableGamePadStick(true)
 end
-if not Ring.blocker then blocker:Hide() watcher:Hide() end
-Ring.blocker, Ring.watcher = blocker, watcher
+blocker:Hide()
+watcher:Hide()
 local leftSeen, armed = false, false
 watcher:SetScript("OnGamePadStick", function(_, stick, x, y)
 	if stick == "Left" then
@@ -160,8 +160,7 @@ function Ring.Take(r, on)
 	if not any then blocker:Hide() end
 end
 
-local R = Ring.methods or {}
-Ring.methods = R
+local R = {}
 R.__index = R
 
 function Ring.Build(frame, opts)
@@ -299,7 +298,7 @@ end
 -- Read at each opening: the glyphs follow the controller in use.
 local function promptText(defs)
 	local parts = {}
-	for i, def in ipairs(defs) do parts[i] = SW.Glyph(def[1]) .. " " .. def[2] end
+	for i, def in ipairs(defs) do parts[i] = glyph(def[1]) .. " " .. def[2] end
 	return table.concat(parts, "     ")
 end
 
@@ -428,7 +427,7 @@ function R:Pages(page, pages)
 	self.pageText:SetShown(pages > 1)
 	self.paged = pages > 1
 	self:Under()
-	self.pageText:SetText(("%s  Page %d of %d  %s"):format(SW.Glyph("PADLSHOULDER"), page, pages, SW.Glyph("PADRSHOULDER")))
+	self.pageText:SetText(("%s  Page %d of %d  %s"):format(glyph("PADLSHOULDER"), page, pages, glyph("PADRSHOULDER")))
 end
 
 function R:Icons()
@@ -458,13 +457,12 @@ function R:Cooldowns()
 			local ok, err = pcall(Apply, slot, entry)
 			if not ok and not Ring.cooldownRefused then
 				Ring.cooldownRefused = tostring(err)
-				SW.Say("Wheel: the game kept a cooldown from the wheel (" .. Ring.cooldownRefused .. ")")
+				say("Wheel: the game kept a cooldown from the wheel (" .. Ring.cooldownRefused .. ")")
 			end
 		end
 	end
 end
-Ring.cooldownEvents = Ring.cooldownEvents or CreateFrame("Frame")
-local cooldownEvents = Ring.cooldownEvents
+local cooldownEvents = CreateFrame("Frame")
 cooldownEvents:RegisterEvent("SPELL_UPDATE_COOLDOWN")
 cooldownEvents:RegisterEvent("BAG_UPDATE_COOLDOWN")
 cooldownEvents:SetScript("OnEvent", function()
@@ -499,7 +497,7 @@ function R:States()
 			if not ok then
 				if not Ring.stateRefused then
 					Ring.stateRefused = tostring(far)
-					SW.Say("Wheel: the game kept a button's state from the wheel (" .. Ring.stateRefused .. ")")
+					say("Wheel: the game kept a button's state from the wheel (" .. Ring.stateRefused .. ")")
 				end
 				slot.icon:SetVertexColor(1, 1, 1)
 			elseif far then slot.icon:SetVertexColor(0.64, 0.15, 0.15)
