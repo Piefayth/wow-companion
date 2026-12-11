@@ -108,6 +108,68 @@ fn claude_input(message: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use crate::{agent::Session, runs};
+    use std::fs;
+
+    #[cfg(windows)]
+    #[test]
+    fn an_unmarked_round_resumes_on_the_default_after_settings_change() {
+        let cli = r#"
+const args = process.argv.slice(2);
+console.log('{"type":"stream_event","event":{}}');
+console.log(JSON.stringify({type: 'system', subtype: 'init', model: 'm'}));
+console.log(JSON.stringify({type: 'assistant', message: {usage: {input_tokens: 120}}}));
+console.log(JSON.stringify({type: 'result', session_id: args[args.indexOf('--effort') + 1],
+    modelUsage: {m: {contextWindow: 1000}}, structured_output: {say: args[args.indexOf('--model') + 1], steps: []}}));
+"#;
+        let files = [("cli.js", cli), ("claude.cmd", "@node \"%~dp0cli.js\" %*\r\n")];
+        let (out, own) = super::super::tests::in_own_companion("agent::engine::claude::tests::take_over", &files);
+        fs::remove_dir_all(own.root).unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    #[test]
+    #[ignore = "run by an_unmarked_round_resumes_on_the_default_after_settings_change with an isolated CLI"]
+    fn take_over() {
+        if std::env::var_os(super::super::tests::OWN).is_none() { return; }
+        let dir = wow_companion_settings::made_dir().unwrap();
+        let settings = dir.join("settings.toml");
+        let configured = "agent_cli_l1 = \"claude\"\nagent_model_l1 = \"unused\"\n";
+        fs::write(&settings, configured).unwrap();
+        let mut session = Session::resumed_slot("l1");
+        session.model = "turn-model".into();
+        let run = session.start(41, 1, "hello", None).unwrap();
+        let marker = runs::folder(run.job).unwrap().join("round-1.engine");
+        assert_eq!(fs::read_to_string(&marker).unwrap(), "claude");
+        fs::remove_file(&marker).unwrap();
+        fs::write(&settings, "agent_cli_l1 = \"unavailable\"\n").unwrap();
+        assert!(session.finish(&run, |_| {}, || true).unwrap().is_none());
+
+        let recovered = runs::left().pop().unwrap();
+        let mut session = Session::resumed_slot("l1");
+        let reply = session.finish(&recovered, |_| {}, || false).unwrap().unwrap();
+        assert_eq!(reply.say, "turn-model");
+        assert_eq!(session.context, Some((120, 1000)));
+        let thread = dir.join("thread-l1.txt");
+        assert_eq!(fs::read_to_string(&thread).unwrap(), "medium");
+
+        fs::write(&marker, "unknown").unwrap();
+        assert!(session.finish(&recovered, |_| {}, || false).err().unwrap().to_string().contains("unknown"));
+        fs::write(&settings, configured).unwrap();
+        session.context = Some((10, 200));
+        session.thinking = "thinking-model".into();
+        let thinking = session.start_thinking(42, "consider").unwrap();
+        let reply = session.finish(&thinking, |_| {}, || false).unwrap().unwrap();
+        assert_eq!(reply.say, "thinking-model");
+        assert_eq!(session.context, Some((10, 200)));
+        assert_eq!(fs::read_to_string(&thread).unwrap(), "medium");
+        let log = fs::read_to_string(dir.join("think-l1.log")).unwrap();
+        assert!(log.starts_with("\n=== thinking time, job 42 ===\n"));
+        assert!(log.contains("thinking-model") && !log.contains("stream_event"));
+        session.forget();
+        assert!(!thread.exists());
+    }
+
     /// An npm install's claude.cmd (npm's own shim, running node) gets every argument
     /// the agents pass and the prompt on stdin exactly. Needs node on PATH, as an npm
     /// install does.
