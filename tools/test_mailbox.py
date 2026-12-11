@@ -337,7 +337,8 @@ local known = { IsThrottledMessageSystemReady = function() return true end, Make
 	GetItemKeyInfo = function() return { isCommodity = true } end, CanCancelAuction = function() return true end,
 	GetCancelCost = function() return 0 end, GetNumOwnedAuctions = function() return 1 end,
 	GetOwnedAuctionInfo = function() return { auctionID = 1, itemKey = { itemID = 4234 }, quantity = 1, buyoutAmount = 5, status = 0 } end,
-	GetQuoteDurationRemaining = function() return 10 end, GetNumBids = function() return 0 end, HasFullBidResults = function() return true end, IsSellItemValid = function() return true end }
+	GetQuoteDurationRemaining = function() return 10 end, GetNumBids = function() return 0 end, HasFullBidResults = function() return true end, IsSellItemValid = function() return true end,
+	HasFullOwnedAuctionResults = function() return not PARTIAL end }
 C_AuctionHouse = setmetatable({}, { __index = function(_, k)
 	if known[k] then return known[k] end
 	return function() if REFUSED[k] then did("C_AuctionHouse." .. k) end end
@@ -450,6 +451,27 @@ if WAY == "control" then
 		end
 		local said = table.concat(heard, "|")
 		if said ~= "AH_GONE 1 4234 cancelled 42|AH_PRESS_FAILED 43 refused by the house (error nil) nil nil|AH_GONE 2 4234 unlisted nil" then problems[#problems + 1] = "a cancel's bus: " .. said end
+		-- a list the house has not finished sending is no list: it ends nothing and replaces nothing (one came
+		-- empty before the query's answer and wrote every listing up unlisted, Penny's five, 2026-12-10)
+		ah.GetNumOwnedAuctions = function() return 1 end
+		ah.GetOwnedAuctionInfo = function() return { auctionID = 3, itemKey = { itemID = 4234 }, itemLink = "L4234", quantity = 4, buyoutAmount = 5, status = 0 } end
+		house("OWNED_AUCTIONS_UPDATED")
+		local lines = #record
+		PARTIAL = true
+		ah.GetNumOwnedAuctions = function() return 0 end
+		house("OWNED_AUCTIONS_UPDATED")
+		PARTIAL = nil
+		ah.GetNumOwnedAuctions = function() return 1 end
+		if #record ~= lines or #heard ~= 3 then problems[#problems + 1] = "a partial list of the player's listings ended one" end
+		if #WC.Trade.Listings() ~= 1 then problems[#problems + 1] = "a partial list replaced the listings" end
+		-- how each left, the newest fact winning: a full list read after a record's line that holds it says it is up
+		if WC.Trade.Gone(1) ~= "cancelled" or WC.Trade.Gone(2) ~= "unlisted" or WC.Trade.Gone(3) ~= nil then
+			problems[#problems + 1] = ("how listings left: %s %s %s"):format(tostring(WC.Trade.Gone(1)), tostring(WC.Trade.Gone(2)), tostring(WC.Trade.Gone(3)))
+		end
+		WC.Trade.Note("unlisted", { auction = 3, id = 4234, units = 4 })
+		if WC.Trade.Gone(3) ~= "unlisted" then problems[#problems + 1] = "a line newer than the list was not how it left" end
+		house("OWNED_AUCTIONS_UPDATED")
+		if WC.Trade.Gone(3) ~= nil then problems[#problems + 1] = "a full list after an unlisted line holding the listing did not say it is up" end
 		ah.GetNumOwnedAuctions, ah.GetOwnedAuctionInfo, WC.Send = num, read, send
 	end
 	pressed("C_AuctionHouse.ReplicateItems", WC.Market.Scan)
@@ -752,6 +774,7 @@ end""")
         WowCompanionMarketDB.trades = { ['Tester Realm'] = { { ev = 'posted', auction = 77, id = 17056, units = 200, each = 649, at = 0 } } }
         OWNED = {}
         C_AuctionHouse.GetNumOwnedAuctions = function() return #OWNED end
+        C_AuctionHouse.HasFullOwnedAuctionResults = function() return true end
         C_AuctionHouse.GetOwnedAuctionInfo = function(i) return OWNED[i] end
         function OWNED_READ(rows)
             OWNED = {}

@@ -37,8 +37,7 @@ WowCompanionErrandsDB = {}
 SENT = {}
 NPC, MAP, LEVEL, HERE = 0, 1, 10, { 1, 0, 0 }
 LISTINGS = { { auction = 900, id = 26, status = "active" } }
-RECORD = { { ev = "cancelled", auction = 800, id = 25, units = 5 }, { ev = "expired", auction = 803, id = 25, units = 5 },
-	{ ev = "unlisted", auction = 804, id = 25, units = 5 }, { ev = "sold", auction = 805, id = 25, units = 2 } }
+GONE = { [800] = "cancelled", [803] = "expired", [804] = "unlisted" }
 WC = {
 	Saved = function(_, name) _G[name] = _G[name] or {} end,
 	Module = function()
@@ -48,8 +47,8 @@ WC = {
 	end,
 	Send = function(msg) SENT[msg] = (SENT[msg] or 0) + 1 end,
 	Export = { Section = function(_, fn) EXPORT = fn end },
-	-- the player's listings as the house last sent them, and this character's trade record
-	Trade = { By = function(who) NAMED = who end, Listings = function() return LISTINGS end, Record = function() return RECORD end },
+	-- the player's listings as the house last sent them, and how each listing that left did (Trade.Gone)
+	Trade = { By = function(who) NAMED = who end, Listings = function() return LISTINGS end, Gone = function(auction) return GONE[auction] end },
 	Say = function() end,
 	Safely = function(_, f) return f() end,
 	Market = { Latest = function() return nil end, Open = function() return nil end },
@@ -245,7 +244,7 @@ OTHER = WC.Errands.Add{ text = 'Buy 200 more', done = { bought = { item = 3730, 
                 "HEARS.MAIL_SENT({ to = 'Pack Alt', items = { [25] = 5 }, money = 0 })")
     want("one send of 5 does one errand of 5, not both", lua.eval("(WC.Errands.Get(ONE).doneAt ~= nil) ~= (WC.Errands.Get(TWO).doneAt ~= nil)"), True)
 
-    # a cancel: what the record already ended (cancelled, expired, unlisted) is had, a listing of another item
+    # a cancel: what Trade says already left (cancelled, expired, unlisted) is had, a listing of another item
     # refused; done as each listing named leaves the house (AH_GONE), however it left, whoever's press it was
     _, why = add("{ cancelled = { item = 25, auctions = { 800 } } }")
     want("a listing the record has cancelled: already done", why, "already done now: it would vanish at once")

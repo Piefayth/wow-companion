@@ -92,8 +92,9 @@ in Python (tools/game.py).
     posts). A post is sent once and stays outstanding until the house answers or closes:
     presses meanwhile send nothing. A warning from the house (the coming maintenance)
     waits for the same press again.
-  - `/run WCAHCancel(auctionID)`: says the cost; the deposit is lost; the item comes
-    back by mail. The record's `cancelled` line carries `by` as a buy's and a post's do.
+  - Cancelling is a cancel errand's own press (errands.md; no macro): it says the cost; the
+    deposit is lost; the item comes back by mail. The record's `cancelled` line carries `by`
+    as a buy's and a post's do.
   - `/run WCMailCollect()` at a mailbox: every auction invoice's gold and items, and
     the returned posts, each recorded.
   - **The record of each post:** `post` lines with its number and `step` (sent, with

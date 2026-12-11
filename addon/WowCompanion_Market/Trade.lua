@@ -28,8 +28,8 @@
 --             deposit (asked before posting)
 --   cancelled auction, id, units, total (the listing's, as the house gives it), cost, by
 --   expired   auction, id, units
---   unlisted  auction, id, units: a listing of this character's that a list of the house's showed up and a
---             later list at that house no longer does (sold out, expired, or cancelled in Blizzard's own
+--   unlisted  auction, id, units: a listing of this character's that a full list of the house's showed up
+--             and a later full list at that house no longer does (sold out, expired, or cancelled in Blizzard's own
 --             window: the house's AUCTION_CANCELED does not name the auction, measured 2026-11-29),
 --             written unless the record already ended it (cancelled, expired). The listings up as last
 --             read are kept per character and house (WowCompanionMarketDB.listed), so one gone while away
@@ -72,9 +72,10 @@
 --     bid, copper a unit, for an item that is not a commodity: the house takes bids from it)
 --   WC.Trade.Live(itemID, house)  what our pages' reads of the house hold of an item (asks nothing);
 --     LiveText the same as text; a look now is our files' alone (ReadModel.lua, the `look` message)
---   WCAHCancel(auctionID)          one of the player's listings. Every listing leaving the house is said
---     on the bus as its record line is written, AH_GONE(auction, id, how, by): how "cancelled" (our
---     press's, by its presser), "expired" or "unlisted"
+--   WC.Trade.Cancel(auctionID)     one of the player's listings, inside a press of ours (a cancel errand's,
+--     the Counter's Posts): never a macro. Every listing leaving the house is said on the bus as its record
+--     line is written, AH_GONE(auction, id, how, by): how "cancelled" (our press's, by its presser),
+--     "expired" or "unlisted"; WC.Trade.Gone(auction) is how one left, nil while it is up
 --   WC.Trade.Bids(house) the player's bids as the house last listed them ({ at, rows }: ReadModel's;
 --     asked as the house opens and after each bid taken, our files' query alone, never agent code's);
 --     WC.Trade.OpenBids(who) -> { rows = { { auction, id, total, at, house, leading, over } }, total } from the record
@@ -104,6 +105,7 @@ local posting -- the one post path (below)
 local skipped = {}   -- itemID -> true: not listed or failed this visit (BuyEach)
 local owned = {}     -- the player's listings as the house last sent them
 local ownedRead      -- the house has sent them since it was opened
+local listedAt       -- the record's length as they were read: its lines past it are newer than the list
 local reads -- the reads of the house (below): every query of ours goes out through their pump
 -- the house as every send here makes it: each recorded (HouseLog.lua)
 local ah = WC.HouseLog.Wrap(C_AuctionHouse)
@@ -514,9 +516,14 @@ local function soldSince(seen)
 	end
 end
 
+-- A list the house has not finished sending (HasFullOwnedAuctionResults false: Blizzard's own Auctions
+-- tab shows its spinner then) is not a list: one came empty before the query's answer and every listing
+-- up was written unlisted (Penny's five, 2026-12-10). Only a full one is read.
 local function onOwned()
+	if not C_AuctionHouse.HasFullOwnedAuctionResults() then return end
 	wipe(owned)
 	ownedRead = openHouse() ~= nil
+	listedAt = #trades()
 	local active, seen = {}, {} -- seen: auctionID -> { id, sold, soldTotal, listed, each } (soldSince)
 	for i = 1, C_AuctionHouse.GetNumOwnedAuctions() do
 		local a = C_AuctionHouse.GetOwnedAuctionInfo(i)
@@ -577,6 +584,23 @@ function T.CanCancel(auctionID)
 	return true, nil, a, cost
 end
 function T.Cancelling() return cancelling() and cancel or nil end
+
+-- how a listing of this character's left the house: "cancelled", "expired" or "unlisted" as the record
+-- ended it, nil while it is up. The newest fact wins: a full list read after the record's line that still
+-- holds the listing active says it is up
+local GONE = { cancelled = true, expired = true, unlisted = true }
+function T.Gone(auction)
+	local how, at
+	for i, t in ipairs(trades()) do
+		if t.auction == auction and GONE[t.ev] then how, at = t.ev, i end
+	end
+	if how and listedAt and at <= listedAt then
+		for _, a in ipairs(owned) do
+			if a.auction == auction and a.status == "active" then return nil end
+		end
+	end
+	return how
+end
 -- a press refused before anything was sent: said, and a failure of whoever pressed unless only for now
 local FOR_NOW = { Busy = true, Reading = true }
 function T.Cancel(auctionID)
@@ -768,7 +792,6 @@ end
 function T.Ready() return C_AuctionHouse.IsThrottledMessageSystemReady() end
 function T.Posted() return posting.last end
 function T.PostRefusal() return posting.refusal end
-function WCAHCancel(auctionID) press("WCAHCancel", T.Cancel, auctionID) end
 
 -- The events ---------------------------------------------------------------
 
