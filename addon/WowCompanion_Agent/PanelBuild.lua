@@ -846,33 +846,24 @@ local function addLive(out, sec, owned)
 		}
 	end
 	for _, v in ipairs(sec.values or {}) do
-		local skip, skipRead = false, false
-		if v.kind == "price" and owned then
-			local key, house = marketKey(v.id, v.house, mk)
-			if key and (owned.marketItems[key] or owned.livePrices[key]) then
-				skip = true
-			else
-				if key then owned.livePrices[key] = true end
-				if owned.marketHouses[house] or owned.seenScanAge[house] then
-					skipRead = true
-				else
-					owned.seenScanAge[house] = true
-				end
-			end
-		elseif v.kind == "scan_age" and owned then
-			local _, house = marketKey(nil, v.house, mk)
-			if owned.marketHouses[house] or owned.liveHouses[house] or owned.seenScanAge[house] then
-				skip = true
-			else
-				owned.seenScanAge[house] = true
-			end
+		local skip, house
+		if v.kind == "price" then
+			local key
+			key, house = marketKey(v.id, v.house, mk)
+			skip = key and (owned.marketItems[key] or owned.livePrices[key])
+			if key then owned.livePrices[key] = true end
+		elseif v.kind == "scan_age" then
+			local _, h = marketKey(nil, v.house, mk)
+			skip = owned.marketHouses[h] or owned.liveHouses[h] or owned.seenScanAge[h]
+			owned.seenScanAge[h] = true
 		end
 		if not skip then
 			local r = WC.LiveValue.Read(v)
 			if r.rows then
 				for _, row in ipairs(r.rows) do
-					if not (skipRead and row.label == "Read") then
+					if row.kind ~= "scan_age" or not (owned.marketHouses[house] or owned.seenScanAge[house]) then
 						addRow(row.label, row.value, row.icon, row.progress, row.tone)
+						if row.kind == "scan_age" then owned.seenScanAge[house] = true end
 					end
 				end
 			else

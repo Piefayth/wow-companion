@@ -1288,6 +1288,12 @@ do
 	} })
 	assert(countValue(otherItem.lines, WC.Style.Money(950)) == 1, "live keeps price for item not in market section")
 	assert(countValue(otherItem.lines, scanAgo) == 1, "same house scan age still shown once")
+	local prices = WC.PanelBuild.Build({ sections = { { kind = "live", values = {
+		{ kind = "price", id = 8170 }, { kind = "price", id = 14047, label = "Read" },
+	} } } })
+	assert(countValue(prices.lines, scanAgo) == 1, "one house scan time")
+	local floor = prices.lines[4]
+	assert(floor and floor.text == "Read" and floor.value == WC.Style.Money(950), "Read is the second price's label")
 	mk.lines = origLines
 end
 
