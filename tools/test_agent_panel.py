@@ -1261,6 +1261,59 @@ do
 	assert(countValue(otherItem.lines, scanAgo) == 1, "same house scan age still shown once")
 	mk.lines = origLines
 end
+
+-- 10. Fix 4: long words break onto the next line inside narrow table columns; no cell text cut
+do
+	WRAPS = true
+	local host = CreateFrame("Frame")
+	host:SetSize(180, 400)
+	local tbl = {
+		cols = { { title = "Kills recorded" }, { title = "Hand of Justice seen" } },
+		striped = true,
+		{ kind = "head", text = "DROP TABLES KILLS", cols = true },
+		{ text = "General Angerforge", icon = 134256, cells = { "4", "0" }, wrap = true },
+		{ text = "Emperor Dagran Thaurissan,", icon = 134256, cells = { "2", "UnbrokenLongCellValue" }, wrap = true },
+		{ text = "Superlongitemnamewithnospaces", icon = 134256, cells = { "1", "None known" }, wrap = true },
+	}
+	local view = WC.Lines(host)
+	local bottom = view:Lay(tbl, 180, 0)
+	local shown = {}
+	for _, r in ipairs(REGIONS) do
+		if r.parent == host and r.shown and r.text and r.text ~= "" then
+			shown[#shown + 1] = r
+		end
+	end
+	assert(#shown >= 10, "expected header, column titles, names and cells to be drawn")
+	local found = {}
+	for _, fs in ipairs(shown) do
+		local t = fs.text
+		assert(not t:find("…", 1, true) and not t:find("...", 1, true), "no cell text may end in ellipsis: " .. t)
+		if (fs.w or 0) > 0 then
+			for word in t:gmatch("%S+") do
+				assert(#word * 6 <= fs.w, ("word '%s' (%dpx) exceeds column width %dpx"):format(word, #word * 6, fs.w))
+			end
+			assert(fs.wraps, "table cell/name FontString must wrap")
+		end
+		local joined = t:gsub("\n", "")
+		found[joined] = fs
+	end
+	assert(found["General Angerforge"] and found["General Angerforge"].text:find("\n", 1, true),
+		"General Angerforge must break onto multiple lines inside narrow column without losing characters")
+	assert(found["Emperor Dagran Thaurissan,"] and found["Emperor Dagran Thaurissan,"].text:find("\n", 1, true),
+		"Thaurissan, must break inside column without cutting characters")
+	assert(found["Superlongitemnamewithnospaces"] and found["Superlongitemnamewithnospaces"].text:find("\n", 1, true),
+		"unbroken item name with no spaces must break across lines inside column")
+	assert(found["UnbrokenLongCellValue"] and found["UnbrokenLongCellValue"].text:find("\n", 1, true),
+		"long unbroken cell value must break inside its column")
+	-- Rows must not overlap vertically after multi-line wrapping
+	local r1, r2, r3 = found["General Angerforge"], found["Emperor Dagran Thaurissan,"], found["Superlongitemnamewithnospaces"]
+	local y1, y2, y3 = r1.points[1][5], r2.points[1][5], r3.points[1][5]
+	assert(y2 <= y1 - r1:GetStringHeight(), "row 2 must sit below wrapped row 1")
+	assert(y3 <= y2 - r2:GetStringHeight(), "row 3 must sit below wrapped row 2")
+	assert(bottom <= y3 - r3:GetStringHeight(), "table bottom must clear wrapped row 3")
+	view:Hide()
+	WRAPS = false
+end
 return "ok"
 """
 

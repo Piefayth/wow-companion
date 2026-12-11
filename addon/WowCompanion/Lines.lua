@@ -55,6 +55,53 @@ local function hideParts(f)
 	S.Icon(f.owner, f.icon)
 end
 
+-- Next atomic UTF-8 character or WoW escape sequence in s starting at i -> end index j.
+local function nextAtom(s, i)
+	local b = s:byte(i)
+	if not b then return i end
+	if b == 124 then -- '|'
+		local n = s:sub(i + 1, i + 1)
+		if n == "c" then return math.min(#s, i + 9)
+		elseif n == "r" or n == "|" then return math.min(#s, i + 1)
+		elseif n == "T" or n == "A" or n == "H" then
+			local close = s:find("|" .. n:lower(), i + 2, true)
+			if close then return close + 1 end
+		end
+	end
+	if b >= 240 then return math.min(#s, i + 3)
+	elseif b >= 224 then return math.min(#s, i + 2)
+	elseif b >= 192 then return math.min(#s, i + 1) end
+	return i
+end
+
+-- Break only words that are themselves wider than maxW so SetWordWrap(true) never clips or
+-- ellipsizes a long unbroken word inside a narrow column, while normal words stay intact.
+local function breakLongWords(text, maxW, measure)
+	text = tostring(text or "")
+	if text == "" or not maxW or maxW <= 0 or measure(text) <= maxW then return text end
+	local changed = false
+	local out = text:gsub("(%S+)", function(word)
+		if measure(word) <= maxW then return word end
+		changed = true
+		local pieces, piece, i, len = {}, "", 1, #word
+		while i <= len do
+			local j = nextAtom(word, i)
+			local atom = word:sub(i, j)
+			local try = piece .. atom
+			if piece ~= "" and measure(try) > maxW then
+				pieces[#pieces + 1] = piece
+				piece = atom
+			else
+				piece = try
+			end
+			i = j + 1
+		end
+		if piece ~= "" then pieces[#pieces + 1] = piece end
+		return table.concat(pieces, "\n")
+	end)
+	return changed and out or text
+end
+
 function WC.Lines(parent)
 	local view = {
 		LINE_PITCH = LINE_PITCH,
@@ -149,7 +196,16 @@ function WC.Lines(parent)
 		local pad = tabled and TABLE_PAD or 0
 
 		local colEnd, nameEnd, wides = {}, nil, {}
+		local hasWrapped = false
 		if cols then
+			local hasNames, hasIcons = false, false
+			for _, l in ipairs(list) do
+				if l.wrap == true then hasWrapped = true end
+				if l.cells and (l.text or "") ~= "" then
+					hasNames = true
+					if l.icon then hasIcons = true end
+				end
+			end
 			for j, c in ipairs(cols) do
 				local w = wideSmall(c.title)
 				for _, l in ipairs(list) do
@@ -158,6 +214,28 @@ function WC.Lines(parent)
 					if type(l.cols) == "table" and l.cols[j] then w = math.max(w, wideSmall(l.cols[j])) end
 				end
 				wides[j] = w
+			end
+			-- For wrapping tables, cap the widest columns via water-filling when they would squeeze
+			-- the name column or overflow the table, so narrow columns stay intact and wide ones wrap.
+			if hasWrapped then
+				local avail = math.max(1, block - 2 * pad)
+				local minName = hasNames and (math.min(math.floor(avail * 0.35), 96) + (hasIcons and 24 or 0)) or 0
+				local gaps = (#cols - (hasNames and 0 or 1)) * COL_GAP
+				local colBudget = math.max(#cols, avail - minName - gaps)
+				local totalW = 0
+				for j = 1, #cols do totalW = totalW + wides[j] end
+				if totalW > colBudget then
+					local sorted = {}
+					for j = 1, #cols do sorted[j] = wides[j] end
+					table.sort(sorted)
+					local leftOver, cap = colBudget, math.huge
+					for k, w in ipairs(sorted) do
+						local share = leftOver / (#sorted - k + 1)
+						if w > share then cap = math.max(1, math.floor(share)) break end
+						leftOver = leftOver - w
+					end
+					for j = 1, #cols do wides[j] = math.min(wides[j], cap) end
+				end
 			end
 			local x = x0 + pad
 			for j, c in ipairs(cols) do
@@ -188,9 +266,23 @@ function WC.Lines(parent)
 			fs:SetJustifyH(left and "LEFT" or "RIGHT")
 			fs:SetPoint(left and "TOPLEFT" or "TOPRIGHT", parent, "TOPLEFT", left and colEnd[j] - wides[j] or colEnd[j],
 				cy - (small and S.Baseline(S.SIZE.row, S.SIZE.caption) or 0))
-			fs:SetText(said)
+			if hasWrapped then
+				local w = math.max(1, wides[j])
+				fs:SetWidth(w)
+				fs:SetWordWrap(true)
+				if fs.SetNonSpaceWrap then fs:SetNonSpaceWrap(true) end
+				fs:SetMaxLines(0)
+				fs:SetText(breakLongWords(said or "", w, small and wideSmall or wide))
+			else
+				fs:SetWidth(0)
+				fs:SetWordWrap(false)
+				if fs.SetNonSpaceWrap then fs:SetNonSpaceWrap(false) end
+				fs:SetMaxLines(1)
+				fs:SetText(said)
+			end
 			fs:SetTextColor(c[1], c[2], c[3], c[4] or 1)
 			fs:Show()
+			return math.ceil(fs:GetStringHeight())
 		end
 
 		local boxCount, boxTop = 0, nil
@@ -252,10 +344,11 @@ function WC.Lines(parent)
 				f.vine:Show()
 				h = under and 34 or 16
 				if cols and l.cols then
+					local colH = 0
 					for j, c in ipairs(cols) do
-						cell(f, j, type(l.cols) == "table" and (l.cols[j] or "") or c.title, y - 20, S.CAPTION, true)
+						colH = math.max(colH, cell(f, j, type(l.cols) == "table" and (l.cols[j] or "") or c.title, y - 20, S.CAPTION, true))
 					end
-					h = h + 20
+					h = h + math.max(20, colH + 4)
 				end
 				if tabled then h = h + 6 end
 			else
@@ -287,14 +380,17 @@ function WC.Lines(parent)
 				local room = math.max(1, x0 + block - pad - lead)
 				local stacked = l.wrap ~= false and not cols and not l.count and rw > 0
 					and f.left:GetUnboundedStringWidthForText(l.text or "") + rw > room
+				local leftW = math.max(1, (l.cells and (l.text or "") ~= "") and (nameEnd - lead)
+					or (stacked and room or room - rw))
 				f.left:ClearAllPoints()
 				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", lead, y)
-				f.left:SetWidth(math.max(1, (l.cells and (l.text or "") ~= "") and (nameEnd - lead)
-					or (stacked and room or room - rw)))
+				f.left:SetWidth(leftW)
 				local wraps = l.wrap ~= false and (not cols or l.wrap == true)
 				f.left:SetWordWrap(wraps)
+				if f.left.SetNonSpaceWrap then f.left:SetNonSpaceWrap(wraps) end
 				f.left:SetMaxLines(wraps and 0 or 1)
-				f.left:SetText(l.text or "")
+				local leftMeasure = kind == "dim" and wideSmall or wide
+				f.left:SetText(wraps and breakLongWords(l.text or "", leftW, leftMeasure) or (l.text or ""))
 				local c = S.TONE[kind]
 					or kind == "title" and S.GOLD or nil
 				local v = (kind == "bad" or kind == "good") and c or S.PARCHMENT
@@ -305,20 +401,23 @@ function WC.Lines(parent)
 				else f.left:SetTextColor(S.PARCHMENT[1], S.PARCHMENT[2], S.PARCHMENT[3]) end
 				f.left:Show()
 				f.right:SetShown(rw > 0)
+				local cellH = 0
 				if l.cells then
 					for j, col in ipairs(cols) do
 						local said = l.cells[j]
-						if type(said) == "table" then cell(f, j, said[1], y, said[2])
-						elseif said then cell(f, j, said, y, col.dim and S.CAPTION or S.PARCHMENT) end
+						if type(said) == "table" then cellH = math.max(cellH, cell(f, j, said[1], y, said[2]))
+						elseif said then cellH = math.max(cellH, cell(f, j, said, y, col.dim and S.CAPTION or S.PARCHMENT)) end
 					end
 				end
-				h = math.max(l.icon and 20 or 16, f.left:GetStringHeight())
+				h = math.max(l.icon and 20 or 16, f.left:GetStringHeight(), cellH)
 				if stacked then
 					f.right:ClearAllPoints()
 					f.right:SetPoint("TOPLEFT", parent, "TOPLEFT", lead, y - h)
 					f.right:SetJustifyH("LEFT")
 					f.right:SetWidth(room)
 					f.right:SetWordWrap(true)
+					if f.right.SetNonSpaceWrap then f.right:SetNonSpaceWrap(true) end
+					f.right:SetText(breakLongWords(l.count or l.value or "", room, wide))
 					h = h + f.right:GetStringHeight()
 				elseif rw > 0 then
 					h = math.max(h, f.right:GetStringHeight())
