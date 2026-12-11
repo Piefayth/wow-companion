@@ -49,15 +49,15 @@ def lua_string(text):
     return '"%s"' % text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
 
-OWNER = 'WowCompanion_Strip.Send("OWNER " .. (WCPreview and WCPreview.id or "none"))'
+OWNER = '''WowCompanion_Strip.Send(WC.Link.PreviewOwner and ("OWNER " .. WC.Link.PreviewOwner())
+    or "the loaded Link addon lacks preview UI rollback")'''
 
 # Each action answers its own strip ask. Only the opening that the tool
 # actually showed can be measured or closed, even when the same frame reopens.
 OPEN = r"""
-local why = P.busy()
-if why then return WowCompanion_Strip.Send("BUSY " .. why) end
-local win = WC.Companion.built()
-local tab = win and win.currentTab
+local win, why = P.available()
+if not win then return WowCompanion_Strip.Send("BUSY " .. (why or "window unavailable")) end
+local tab = win.currentTab
 local opening
 function P.owns() return win and opening == win.opening and win:IsShown() end
 P.Undo(function() if P.owns() then WC.HidePanel(win) end end)
@@ -68,15 +68,13 @@ P.Undo(function()
 	end
 end)
 function P.Root()
-	local f = CreateFrame("Frame", nil, UIParent)
-	P.Undo(function() f:Hide() end)
-	f:SetFrameStrata("FULLSCREEN")
-	f:SetAllPoints(P.window)
+	local parent = P.overlayParent()
+	local f = CreateFrame("Frame", nil, parent)
+	f:SetAllPoints(parent)
 	return f
 end
 WC.Tap.Fire()
-win = WC.Companion.built()
-opening = win and win.opening
+opening = win.opening
 P.window = win
 C_Timer.After(%(open_s)s, function()
 	if not P.active() or not P.owns() then return WowCompanion_Strip.Send("BUSY preview window closed") end
@@ -242,11 +240,13 @@ def release(run_id):
         while reply == pending:
             time.sleep(ASK_S)  # one status read per strip deadline while combat defers cleanup
             _, reply = run("dev-load", "--release", run_id)
-    if reply.split("\n", 1)[0] == "RESTORED":
-        for line in reply.splitlines()[1:]:
+    if reply.startswith("RESTORED: "):
+        status, *errors = reply.splitlines()
+        print(status)
+        for line in errors:
             print("LUA ERROR " + line)
     elif reply != "no matching preview":
-        message = reply if reply.startswith("RELOAD REQUIRED") else "restore unconfirmed: " + reply
+        message = reply if reply.startswith(("RELOAD REQUIRED", "RESTORE UNVERIFIED")) else "restore unconfirmed: " + reply
         if sys.exc_info()[0] is None:
             sys.exit(message)
         print(message, file=sys.stderr)
@@ -283,8 +283,10 @@ def main(argv=None, *, after_shot=None):
                 # A killed predecessor's pending load arrived after our read.
                 # Only this process still holds the lock and can retry.
                 owner = reply
-            if code or reply.split(" ", 1)[0] != "PREVIEW":
+            if code or reply.partition("\n")[0].partition(" ")[0] != "PREVIEW":
                 sys.exit("nothing shown: " + reply)
+            for line in reply.splitlines()[1:]:
+                print(line, file=sys.stderr)
             with renewing(run_id) as (ask, wait):
                 reply = ask(opening)
                 if reply != "OPENED":

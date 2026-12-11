@@ -6,7 +6,8 @@ import re
 import subprocess
 import sys
 import tempfile
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from io import StringIO
 from unittest.mock import patch
 from PIL import Image
 
@@ -17,8 +18,13 @@ from test_preview import GAME, LINK, NEW_STYLE, STYLE, luagame
 
 
 WIDGETS = """
+function issecretvalue() return false end
 local methods = {}
 function methods:GetLeft() return nil end
+function methods:GetName() return self.name end
+function methods:SetFrameStrata(strata) self.strata = strata end
+function methods:SetAllPoints(frame) self.anchor = frame end
+function methods:ClearAllPoints() self.anchor = nil end
 function methods:GetParent() return self.parent end
 function methods:SetParent(parent)
     assert(not HELD, "changed a protected parent during combat")
@@ -47,7 +53,18 @@ function methods:GetChildren() return owned(self, true) end
 function methods:GetRegions() return owned(self, false) end
 function methods:CreateFontString() return widget("FontString", self) end
 function methods:CreateTexture() return widget("Texture", self) end
-function CreateFrame(kind, name, parent) return widget(kind, parent) end
+function CreateFrame(kind, name, parent)
+    local w = widget(kind, parent)
+    w.name = name
+    return w
+end
+function EnumerateFrames(previous)
+    local found = previous == nil
+    for _, w in ipairs(widgets) do
+        if found and w.kind == "Frame" then return w end
+        if w == previous then found = true end
+    end
+end
 UIParent = CreateFrame("Frame")
 """
 
@@ -82,7 +99,8 @@ class Game:
             function win:GetBottom() return 5 end
             function win:GetEffectiveScale() return 1 end
             function GetPhysicalScreenSize() return 1024,768 end
-            WC.Companion = { window=function() return win end, built=function() return win end,
+            function logFrame() return win end
+            WC.Companion = { built=logFrame,
                 ShowTab=function(tab)
                     win.currentTab=tab=="Chat" and 1 or 2
                     if tab=="Chat" and drawPage then drawPage() end
@@ -94,9 +112,9 @@ class Game:
             K = { logWindow = win }
         """)
         agent = (Path(LINK).parents[1] / "WowCompanion_Agent/Agent.lua").read_text(encoding="utf-8")
-        self.lua.execute(re.search(r"(?s)local function windowOpen\(\).*?function WC.Link.PreviewBusy\(\).*?\nend", agent)[0])
+        self.lua.execute(re.search(r"(?s)local function windowOpen\(\).*?function WC.Link.PreviewWindow\(\).*?\nend", agent)[0])
         block = re.search(r"(?s)-- dev_load >>>.*?\n(.*?)-- <<< dev_load", Path(LINK).read_text(encoding="utf-8"))
-        self.lua.execute(block[1] + "\nreceive = devLoad")
+        self.lua.execute(block[1] + "\nreceive = devLoad; WC.Link.PreviewOwner = previewOwner")
         self.g = self.lua.globals()
 
     def load(self, owner, previous, lease=120, build="stamp", text=NEW_STYLE, installed=STYLE):
@@ -136,10 +154,14 @@ class Game:
 def lifecycle():
     game = Game()
     g = game.g
-    busy = g.WC.Link.PreviewBusy
-    g.WC.Link.PreviewBusy = None
+    owner = g.WC.Link.PreviewOwner
+    g.WC.Link.PreviewOwner = None
+    assert "lacks preview UI rollback" in game.send(preview.OWNER)
+    g.WC.Link.PreviewOwner = owner
+    available = g.WC.Link.PreviewWindow
+    g.WC.Link.PreviewWindow = None
     assert "window addon is not loaded" in game.load("bad", "none")
-    g.WC.Link.PreviewBusy = busy
+    g.WC.Link.PreviewWindow = available
     assert "installed build" in game.load("bad", "none", build="different")
     g.WC.Tap.Fire()
     assert "player has the Companion window open" in game.load("bad", "none")
@@ -221,7 +243,7 @@ def lazy_widgets(stop):
         branch += 'drawPage(); error("next part of the load failed")'
     reply = game.load("widgets", "none", text=branch, installed=installed)
     if stop == "partial":
-        assert "preview files failed" in reply and "RELOAD REQUIRED" in reply
+        assert "preview files failed" in reply and "RESTORE UNVERIFIED" in reply
     else:
         assert reply.startswith("PREVIEW") and game.g.kept.row is None
         game.open("widgets")
@@ -240,7 +262,7 @@ def lazy_widgets(stop):
                 game.g.HELD = None
                 game.g.deferred()
     result = game.g.WCPreview.result
-    assert "RELOAD REQUIRED" in result and "/reload" in result
+    assert result.startswith("RELOAD REQUIRED" if stop == "refused" else "RESTORE UNVERIFIED") and "/reload" in result
     assert game.command("dev-load", "--release", "widgets")[1] == result
     assert result in game.load("next", "widgets")
     assert not game.g.win.shown
@@ -260,6 +282,73 @@ def lazy_widgets(stop):
             assert(not Addon.state.UI.label:IsVisible())
             assert(select("#", win.pages[1]:GetRegions()) == 1 and not win.pages[1]:GetChildren())
         """)
+
+
+def ownership():
+    game = Game()
+    assert game.load("overlay", "none").startswith("PREVIEW")
+    game.open("overlay")
+    game.lua.execute("tip = WCPreview.Root():CreateFontString(); assert(tip:IsVisible())")
+    assert game.command("dev-load", "--release", "overlay")[1].startswith("RESTORED: ")
+    game.lua.execute("tip:GetParent():Show(); tip:Show(); assert(not tip:IsVisible())")
+    game.lua.execute("other = CreateFrame('Frame', nil, UIParent); art = other:CreateTexture(); title = win:CreateFontString()")
+    assert game.load("moved", "overlay").startswith("PREVIEW")
+    game.lua.execute("art:SetParent(win.pages[1]); other:SetParent(win); title:SetParent(nil)")
+    reply = game.command("dev-load", "--release", "moved")[1]
+    assert "changed parents" in reply and "/reload" in reply
+    game.lua.execute("assert(other:GetParent() == UIParent and art:GetParent() == other and art:IsVisible() and title:GetParent() == win)")
+
+    game = Game()
+    assert game.load("shared", "none").startswith("PREVIEW")
+    game.lua.execute("other = CreateFrame('Frame', nil, UIParent); art = other:CreateTexture()")
+    game.g.advance(preview.LEASE_S + 1)
+    assert "outside the preview window" in game.g.WCPreview.result
+    game.lua.execute("assert(other:GetParent() == UIParent and art:IsVisible())")
+    reply = game.load("next", "shared")
+    assert reply.startswith("PREVIEW") and "Previous preview: RESTORE UNVERIFIED" in reply
+
+    game = Game()
+    assert game.load("reused", "none", installed="saved:SetParent(win); saved:Show()").startswith("PREVIEW")
+    game.open("reused")
+    game.lua.execute("saved = WCPreview.Root():CreateTexture()")
+    result = game.command("dev-load", "--release", "reused")[1]
+    assert result.startswith("RELOAD REQUIRED") and "after restoring the installed files" in result
+    game.lua.execute("win:Show(); saved:Show(); assert(not saved:IsVisible())")
+
+
+def setup_error():
+    game = Game()
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "setup.lua"
+        path.write_text('label = P.page:CreateFontString(); error("setup stopped after drawing")', encoding="utf-8")
+        errors = StringIO()
+        with patch.object(preview, "LOCK", str(path.with_suffix(".lock"))), \
+             patch.object(preview, "run", game.command), patch.object(preview, "send", lambda body, _: game.send(body)), \
+             redirect_stderr(errors):
+            try:
+                preview.main(["Chat", "--setup", str(path)])
+            except SystemExit as err:
+                assert "setup stopped after drawing" in str(err)
+            else:
+                raise AssertionError("preview lost the setup error")
+        assert "RESTORE UNVERIFIED" in errors.getvalue() and "/reload" in errors.getvalue()
+        game.lua.execute("win:Show(); label:Show(); assert(not label:IsVisible())")
+
+
+def release_output():
+    pending = "restore pending until the game is free"
+    for status in ("RELOAD REQUIRED", "RESTORE UNVERIFIED"):
+        detail = status + ": Use /reload to rebuild the UI."
+        output = StringIO()
+        with patch.object(preview, "run", side_effect=[(0, pending), (0, detail)]), \
+             patch.object(preview.time, "sleep"), redirect_stdout(output):
+            try:
+                preview.release("held")
+            except SystemExit as err:
+                assert str(err) == detail
+            else:
+                raise AssertionError("preview reported success")
+        assert pending in output.getvalue()
 
 
 def settling_and_crop(folder):
@@ -355,7 +444,7 @@ def process(folder, stop):
                     reply = game.send(args[0])
                 holder.stdin.write(json.dumps(reply) + "\n")
                 holder.stdin.flush()
-                if kind == "load" and reply[1] == "RESTORED":
+                if kind == "load" and reply[1].startswith("RESTORED: "):
                     assert holder.wait(timeout=5) == 0 and stop in ("release", "renew")
                     break
         finally:
@@ -377,9 +466,12 @@ if __name__ == "__main__":
         lifecycle()
         for stop in ("release", "expiry", "partial", "combat", "refused"):
             lazy_widgets(stop)
+        ownership()
+        setup_error()
+        release_output()
         with tempfile.TemporaryDirectory() as folder:
             settling_and_crop(Path(folder))
         for stop in ["loaded", "held", "release", "renew"] + (["launcher"] if os.name == "nt" else []):
             with tempfile.TemporaryDirectory() as folder:
                 process(Path(folder), stop)
-        print("Preview lease, takeover, window ownership, partial load, release and process death passed.")
+        print("Preview lease, lazy widget rollback, overlay ownership, reload reporting and process death passed.")
