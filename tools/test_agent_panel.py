@@ -920,6 +920,25 @@ do
 	-- (a line's growth is not measurable here: this frame stand-in's words have no height of their own)
 end
 
+-- 5d. One section's rows stay one box: a grid's label of no words is no label once the run is words
+-- under the names (R16 hoj: empty boxes between the item and the boss); nothing known said once
+WC.Link.Run({ kind = "panel", sections = {
+	{ kind = "facts", weight = "lead", rows = {
+		{ kind = "thing", to = "item:8170" }, { kind = "thing", to = "npc:9019" },
+		{ kind = "none", label = "Recorded kills", metric = "kills", of = "npc:9019" },
+		{ kind = "none", label = "Recorded place", metric = "place", of = "npc:9019" },
+	} },
+} })
+WC.Panel.Enter()
+do
+	local list = K.ui.list
+	assert(#list.runs == 1, "one section, one box, got " .. #list.runs .. " grid " .. tostring(list.painted[2].entry._cols) .. " label " .. tostring(list.painted[2].entry.label and list.painted[2].entry.label.text))
+	for _, l in ipairs(list.pool) do assert(not l:IsShown(), "no label line in it") end
+	local boss = list.painted[2]
+	assert(boss.entry.to == "npc:9019" and (boss.entry._cols or boss.entry.detail == "None known: recorded kills, recorded place"),
+		"nothing known said once, got " .. tostring(boss.entry.detail))
+end
+
 -- 6. One thing in two places of one list (Rugged Leather under DROPS and again under SKINNED,
 -- the player's screenshot of 2026-12-10): two rows, one lit, the cursor walks from one to the other
 -- and stays on the one it is on through a redraw and a level in and out
@@ -1338,7 +1357,7 @@ do
 	assert(not of.tableLines and #of.lines == 0 and r1.to == "npc:9033" and r2.to == "npc:9019", "values of things are the things' rows")
 	assert(r1.label.text == "DROP TABLES" and r1.label.cols[1] == "Kills" and r1.label.cols[2] == "Pulls", "a column each label")
 	assert(r1.cells[1] == "4" and r1.cells[2] == nil and r2.cells[1] == "2" and r2.cells[2] == "None known"
-		and r1.facts == "Kills 4, Pulls " .. WC.Style.UNKNOWN and r2.facts == "Kills 2, Pulls None known", "each row's own values, cells and words")
+		and r1.facts == "Kills 4, Pulls " .. WC.Style.UNKNOWN and r2.facts == "Kills 2, None known: pulls", "each row's own values, cells and words")
 	-- a row states each meaning once (R14 hoj: "2 kills" and "Kills logged 2" on one row): a value whose
 	-- metric the row already states is not said again; a value of another meaning joins it
 	local meant = WC.PanelBuild.Build({ sections = {

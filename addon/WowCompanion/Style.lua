@@ -3142,15 +3142,18 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			-- and a row of another weight than the one above (the answer's own and what it points to
 			-- never share a box: the player, 2026-12-11)
 			local alone = e.slab or e.field or e.room
+			if (e.cells or (type(label) == "table" and label.cols)) and (label or not (i > 1 and entries[i - 1].cells)) then
+				columns(entries, i, width, tail)
+			end
+			-- a label of no words whose titles are not drawn (its run is no grid) is no label at all: no
+			-- line, no break (R16 hoj: empty boxes between one section's rows)
+			if type(label) == "table" and (label.text or "") == "" and not (e._cols and e._cols.titles) then label = nil end
 			local prev = i > 1 and entries[i - 1] or nil
 			local starts = not label and not alone and prev and not (prev.slab or prev.field or prev.room)
 				and (e.run or prev.weight ~= e.weight)
 			if label or alone or starts then close(i - 1) end
 			-- between two runs with no label between them, the room a label's words would stand over
 			if starts then y = y - PAD end
-			if (e.cells or (type(label) == "table" and label.cols)) and (label or not (i > 1 and entries[i - 1].cells)) then
-				columns(entries, i, width, tail)
-			end
 			if label then
 				local big = type(label) == "table" and label.big
 				local room = i == 1 and LABEL_OPEN or LABEL_ROOM

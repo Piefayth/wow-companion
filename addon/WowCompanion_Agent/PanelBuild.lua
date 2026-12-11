@@ -969,7 +969,8 @@ local function addFacts(out, sec)
 				labels[#labels + 1] = key
 				titles[#titles + 1] = r.metric and COMPARE_COL[r.metric] or r.label
 			end
-			cells[r.of][key] = { FACT[r.kind](r) }
+			local v, tone = FACT[r.kind](r)
+			cells[r.of][key] = { v, tone, none = r.kind == "none", label = r.label }
 		else
 			if not said and heading then out.lines[#out.lines + 1] = { kind = "head", text = heading } end
 			said = true
@@ -986,13 +987,23 @@ local function addFacts(out, sec)
 		local own = things[addr]
 		local row = own or addressDoor(addr, nil, nil, "factof:" .. k .. ":")
 		row.cells, row.right, row.detail, row.parts = {}, nil, nil, {}
-		local words = {}
+		local words, nothing = {}, {}
 		for j, key in ipairs(labels) do
 			local c = cells[addr][key]
 			row.cells[j] = c and c[1] or nil
-			local met = key:match("^label:") == nil and key or nil
-			words[#words + 1] = met and c and COMPARE_WORDS[met](c[1]) or (titles[j] .. " " .. (c and c[1] or S.UNKNOWN))
-			row.parts[j] = { key = c and key or nil, words = words[#words] }
+			if c and c.none then
+				-- what nothing is known of, said once on the row: "None known: recorded kills, drops"
+				nothing[#nothing + 1] = c.label:sub(1, 1):lower() .. c.label:sub(2)
+				row.parts[#row.parts + 1] = { key = key }
+			else
+				local met = key:match("^label:") == nil and key or nil
+				words[#words + 1] = met and c and COMPARE_WORDS[met](c[1]) or (titles[j] .. " " .. (c and c[1] or S.UNKNOWN))
+				row.parts[#row.parts + 1] = { key = c and key or nil, words = words[#words] }
+			end
+		end
+		if #nothing > 0 then
+			words[#words + 1] = "None known: " .. table.concat(nothing, ", ")
+			row.parts[#row.parts + 1] = { words = words[#words] }
 		end
 		row.facts = table.concat(words, ", ")
 		if k == 1 then row.label = { text = heading or "", cols = titles } end
