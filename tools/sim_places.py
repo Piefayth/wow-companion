@@ -292,9 +292,8 @@ def squares_of(shape):
         row = shape.rows[j]
         if row is None:
             continue
-        spans = list(row.values())
-        for k in range(0, len(spans), 2):
-            for i in range(int(spans[k]), int(spans[k + 1]) + 1):
+        for k in range(1, len(row) + 1, 2):
+            for i in range(int(row[k]), int(row[k + 1]) + 1):
                 out.add((i, j))
     return out
 

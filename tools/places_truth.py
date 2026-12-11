@@ -7,17 +7,21 @@ Harvest chunks, shipped walking maps and local client tables.
 import argparse
 import calendar
 import csv
+import hashlib
 import json
 import math
 import sys
 from collections import Counter, defaultdict
+from bisect import bisect_left, bisect_right
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
+from statistics import median
 from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import combatlog
+import sim_places
 
 
 class Frame(NamedTuple):
@@ -152,6 +156,143 @@ def extract(args):
                     counts[row[0], row[7]] += 1
     print(len(sizes), "files,", len({npc for npc, fight in counts}), "kinds,",
           sum(counts.values()), "positions,", sum(n for (_, fight), n in counts.items() if fight), "in witnessed combat")
+
+
+# December sync, timing.py: boot boundary, log-minus-client origins, and
+# the whole-second drift fit outside a scope's first and last edge anchors.
+BOOT = 1796832759
+CALIBRATION = ((1794711866.37, 1796340042, -2.3875448986845513e-5, -15.899595518801682),
+               (1796832296.35, BOOT, -2.4758849425428012e-5, -8.281792868656176))
+
+
+class Exposure:
+    """Observed parts of open plate visits, unioned by kind and map across lives."""
+
+    def __init__(self):
+        self.open = {}
+        self.spans = defaultdict(list)
+        self.anchors = defaultdict(lambda: defaultdict(set))
+        self.last_record = None
+
+    def record(self, rec, at, _, reach, scope, events):
+        self.last_record = scope, at, rec.ms
+        if rec.ms is not None:
+            origin = CALIBRATION[at >= BOOT][0]
+            self.anchors[scope][at].add(origin + rec.ms/1000 - at)
+        if rec.kind in ("layer", "instance") or (rec.kind == "session" and
+                (rec.start != "chunk" or rec.instance not in (None, "none"))):
+            self.open.clear()
+        if rec.kind != "edge" or rec.life is None:
+            return
+        key = scope, rec.life
+        prev = self.open.pop(key, None)
+        if rec.loading or rec.dead or rec.map is None or rec.npc is None:
+            return
+        pair = int(rec.npc), int(rec.map)
+        now = scope, at, rec.ms
+        spans = self.spans[pair]
+        if rec.edge == "in":
+            self.open[key] = pair, now
+        elif prev and prev[0] == pair:
+            spans.append((prev[1], now))
+            if rec.edge != "out":
+                self.open[key] = pair, now
+        spans.append((now, now))
+
+    def finish(self):
+        curves = {}
+        for scope, anchors in self.anchors.items():
+            ts = sorted(anchors)
+            curves[scope] = ts, [median(anchors[t]) for t in ts]
+
+        def clock(row):
+            scope, at, ms = row
+            origin, ref, slope, intercept = CALIBRATION[at >= BOOT]
+            if ms is not None:
+                return origin + ms/1000
+            ts, offsets = curves.get(scope, ([], []))
+            if ts and ts[0] <= at <= ts[-1]:
+                i = bisect_left(ts, at)
+                if ts[i] == at:
+                    return at + offsets[i]
+                w = (at-ts[i-1]) / (ts[i]-ts[i-1])
+                return at + offsets[i-1]*(1-w) + offsets[i]*w
+            return at + (at-ref)*slope + intercept
+
+        self.end = clock(self.last_record)
+        self.windows = {}
+        for pair, spans in self.spans.items():
+            starts, ends = [], []
+            for a, b in sorted((clock(a), clock(b)) for a, b in spans):
+                if b < a:
+                    continue
+                if ends and a <= ends[-1]:
+                    ends[-1] = max(ends[-1], b)
+                else:
+                    starts.append(a)
+                    ends.append(b)
+            self.windows[pair] = starts, ends
+        self.spans.clear()
+        self.anchors.clear()
+
+    def covered(self, pair, t):
+        starts, ends = self.windows.get(pair, ([], []))
+        i = bisect_right(starts, t) - 1
+        return i >= 0 and t <= ends[i]
+
+
+def replay(data, archive):
+    """Feed serialized chunks to Records and Checklist's production record dispatch.
+
+    Only the client APIs used by the offline fold and ground reader are supplied.
+    Walk.lua loads its own shipped data parts on demand through C_AddOns.
+    """
+    lua = sim_places.luagame.runtime()
+    grid, records, places = sim_places.load(lua)
+    root = Path(sim_places.ADDON).parent
+    g = lua.globals()
+    maps = frames(data)
+    with (data / "UiMap.csv").open(encoding="utf-8-sig") as src:
+        types = {int(r["ID"]): int(r["Type"]) for r in csv.DictReader(src)}
+    parts = {p.parent.name: p for p in root.glob("WowCompanion_Walk*/*.lua")}
+    g.loadPart = lambda name: lua.execute(parts[name].read_bytes()) or True
+    g.hasPart = lambda name: name if name in parts else None
+    g.mapInfo = lambda m: lua.table_from({"mapType": types[m]}) if m in types else None
+    g.mapSize = lambda m: maps[m][3:] if m in maps else (None, None)
+    g.mapOrigin = lambda m: maps[m][:3] if m in maps else (None, None, None)
+    lua.execute(sim_places.luagame.ENCODING)
+    lua.execute("""
+        local function noop() end
+        WC = { Travel = {}, Saved = noop }
+        Harvest.Chunks, Harvest.On = noop, noop
+        HarvestChecklist.Game = { CVar = noop, MapInfo = mapInfo, MapSize = mapSize, MapOrigin = mapOrigin }
+        Enum = { UIMapType = { Zone = 3 }, CompressionMethod = { Zlib = 1 } }
+        C_AddOns = { GetAddOnInfo = hasPart, LoadAddOn = loadPart }
+        InCombatLockdown = function() return false end
+        debugprofilestop = CPU_MS
+        CreateFrame = function() return { SetScript = noop, RegisterEvent = noop } end
+    """)
+    for name in ("WowCompanion_Travel/Walk", "Harvest_Checklist/Checklist",
+                 "Harvest_Checklist/Creatures", "Harvest_Checklist/Book"):
+        lua.execute((root / (name + ".lua")).read_bytes())
+    c = g.HarvestChecklist
+    exposure = Exposure()
+    c.OnRecord(exposure.record, lua.table())
+    chunks = sorted(archive.glob("[0-9]*.txt"), key=lambda p: int(p.stem))
+    if not chunks:
+        raise ValueError("archive has no numbered chunks")
+    digest = hashlib.sha256()
+    for i, p in enumerate(chunks):
+        if int(p.stem) != int(chunks[0].stem) + i:
+            raise ValueError("archive has a missing chunk")
+        body = p.read_bytes()
+        if i:
+            digest.update(b"\0")
+        digest.update(body)
+        records.Read(body, c.journal.fold)
+    exposure.finish()
+    print(len(chunks), "chunks, SHA-256", digest.hexdigest(), "last log epoch", exposure.end, flush=True)
+    return lua, c, exposure
 
 
 def main():
