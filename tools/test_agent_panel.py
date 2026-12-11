@@ -1236,6 +1236,17 @@ do
 		end
 		return n
 	end
+	local chart = { kind = "chart", item = 8170, line = 101 }
+	local page = { kind = "page", to = "chart:8170:Horde" }
+	for _, sections in ipairs({ { chart, page }, { page, chart }, { page, page }, { chart, chart } }) do
+		local built = WC.PanelBuild.Build({ sections = sections })
+		assert(countValue(built.lines, floorMoney) == 1, "one floor across chart and linked pages")
+		assert(built.chart.line == (sections[1] == chart and 101 or 1653), "first chart keeps its terms")
+	end
+	local linkedView = WC.PanelBuild.Build({ views = { { to = page.to, sections = { page, chart } } } })
+	assert(countValue(linkedView.lines, floorMoney) == 1 and linkedView.chart.line == 1653)
+	assert(#WC.PanelBuild.Build({ sections = { chart, page } }).items > 0, "linked page keeps its item door")
+
 	-- live + facts BEFORE chart (like round-R3-earth) AND chart BEFORE live (like round-R3-runecloth)
 	for _, order in ipairs({ "live_first", "chart_first" }) do
 		local liveSec = { kind = "live", label = "Now", values = {
