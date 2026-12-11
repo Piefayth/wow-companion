@@ -342,7 +342,7 @@ impl Reader for Stream {
             return Err(io::Error::other(format!("agy answered in conversation {thread:?}, not the one it was asked to go on ({:?})", self.resumed)));
         }
         if !succeeded {
-            return Ok(Ended::OutOfSteps { thread: Some(thread) });
+            return Ok(Ended::OutOfSteps { thread: Some(thread), context: None });
         }
         match result.get("structured_output") {
             Some(answer @ Value::Object(_)) => Ok(Ended::Answered { thread: Some(thread), answer: answer.clone(), context: None }),
@@ -468,7 +468,7 @@ mod tests {
         let (limited, said) = replay(None, include_str!("agy/out_of_steps.jsonl"));
         assert_eq!(said, ["running a command"]);
         let thread = "e684b69d-1f52-4bea-b707-0cddee69cef5";
-        assert!(matches!(limited.unwrap(), Ended::OutOfSteps { thread: Some(id) } if id == thread));
+        assert!(matches!(limited.unwrap(), Ended::OutOfSteps { thread: Some(id), .. } if id == thread));
         // out of steps in another conversation than the one it was asked to go on is no answer
         let other = replay(Some("00000000-0000-0000-0000-000000000000"), include_str!("agy/out_of_steps.jsonl")).0;
         assert!(other.err().unwrap().to_string().contains("not the one it was asked to go on"));
@@ -738,7 +738,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             println!("turns {turns}: said {said:?}; stderr {}", String::from_utf8_lossy(&out.stderr));
             match ended {
                 Ok(Ended::Answered { thread, answer, .. }) if turns == "12" => println!("answered in {thread:?}: {answer}"),
-                Ok(Ended::OutOfSteps { thread }) if turns == "1" => println!("out of steps in {thread:?}"),
+                Ok(Ended::OutOfSteps { thread, .. }) if turns == "1" => println!("out of steps in {thread:?}"),
                 Ok(Ended::Answered { answer, .. }) => panic!("turns {turns}: answered {answer}"),
                 Ok(Ended::OutOfSteps { .. }) => panic!("turns {turns}: out of steps"),
                 Err(err) => panic!("turns {turns}: {err}"),

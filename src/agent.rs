@@ -38,7 +38,7 @@ pub use spoken::Spoken;
 pub use stream::Progress;
 
 use spoken::{schema, spoken};
-use stream::{kept, memory_limit, read, tail, why_none};
+use stream::{kept, memory_limit, tail, why_none};
 
 // Opus by default: Sonnet is quicker and gets chords, bars and multi-step requests
 // wrong too often. `run ... agent=sonnet` trades back.
@@ -540,7 +540,7 @@ impl Session {
         if let Some(engine) = engine::of_run(run) {
             return engine::finish(self, engine, run, progress, leave);
         }
-        let Some(answer) = read(run, progress, leave)? else { return Ok(None) };
+        let Some(answer) = engine::read_stream(Box::new(stream::Stream::new()), |line| crate::runs::follow(run, leave, line), || crate::runs::complaints(run), progress)? else { return Ok(None) };
         if run.thinking {
             if let Ok(stream) = crate::runs::transcript(run) {
                 append_thinking_log(&self.slot, run.job, None, &kept(&stream));

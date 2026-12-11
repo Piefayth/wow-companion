@@ -117,7 +117,30 @@ pub(super) enum Ended {
     /// the schema'd answer (`say`, `steps`...)
     Answered { thread: Option<String>, answer: Value, context: Option<(u64, u64)> },
     /// the step limit ended it first: the work so far stands, the conversation can go on
-    OutOfSteps { thread: Option<String> },
+    OutOfSteps { thread: Option<String>, context: Option<(u64, u64)> },
+}
+
+pub(super) struct Answer {
+    pub(super) spoken: Spoken,
+    pub(super) thread: Option<String>,
+    pub(super) context: Option<(u64, u64)>,
+}
+
+pub(super) fn read_stream(
+    mut reader: Box<dyn Reader>,
+    follow: impl FnOnce(&mut dyn FnMut(&str)) -> io::Result<Followed>,
+    complaints: impl FnOnce() -> String,
+    mut progress: impl FnMut(Progress),
+) -> io::Result<Option<Answer>> {
+    let Followed::Ended(ending) = follow(&mut |line| reader.line(line, &mut progress))? else { return Ok(None) };
+    let (spoken, thread, context) = match reader.end(ending, &complaints())? {
+        Ended::Answered { answer, thread, context } => (super::spoken(&answer)?, thread, context),
+        Ended::OutOfSteps { thread, context } => (
+            Spoken { say: String::new(), inbox: None, look: false, fresh: false, modules: Vec::new(), out_of_steps: true },
+            thread, context,
+        ),
+    };
+    Ok(Some(Answer { spoken, thread, context }))
 }
 
 /// A conversation's engine and the model asked of it.
@@ -356,31 +379,20 @@ pub(super) fn finish(
     session: &mut Session,
     engine: &dyn Engine,
     run: &Run,
-    mut progress: impl FnMut(Progress),
+    progress: impl FnMut(Progress),
     leave: impl Fn() -> bool,
 ) -> io::Result<Option<Spoken>> {
     let folder = if run.thinking { round_folder(run.job, run.round)? } else { slot_folder(engine.name(), &session.slot)? };
     let resumed = crate::runs::folder(run.job).ok().and_then(|runs| fs::read_to_string(runs.join(format!("round-{}.thread", run.round))).ok());
-    let mut reader = engine.reader(resumed.as_deref(), &folder);
-    let Followed::Ended(ending) = crate::runs::follow(run, leave, |line| reader.line(line, &mut progress))? else {
-        return Ok(None);
-    };
-    let ended = reader.end(ending, &crate::runs::complaints(run));
-    // thinking rounds are one-shot; conversation folders stay alive across resumed turns
+    let read = read_stream(engine.reader(resumed.as_deref(), &folder), |line| crate::runs::follow(run, leave, line), || crate::runs::complaints(run), progress);
+    if matches!(read, Ok(None)) { return Ok(None); }
     if run.thinking {
         let _ = fs::remove_dir_all(&folder);
     }
-    let (thread, spoken) = match ended? {
-        Ended::Answered { thread, answer, context } => {
-            if context.is_some() {
-                session.context = context;
-            }
-            (thread, super::spoken(&answer)?)
-        }
-        Ended::OutOfSteps { thread } => {
-            (thread, Spoken { say: String::new(), inbox: None, look: false, fresh: false, modules: Vec::new(), out_of_steps: true })
-        }
-    };
+    let Some(Answer { spoken, thread, context }) = read? else { return Ok(None) };
+    if context.is_some() {
+        session.context = context;
+    }
     if run.thinking {
         if let Ok(stream) = crate::runs::transcript(run) {
             super::append_thinking_log(&session.slot, run.job, Some(engine.name()), &stream);
