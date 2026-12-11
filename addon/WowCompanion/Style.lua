@@ -2529,7 +2529,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 	-- the probes: a row's words measured at a width with no row made for them (one font string a
 	-- face, shown at no alpha: a hidden one's wrapped height is not one to trust)
 	local probe = {}
-	for _, face in ipairs({ "row", "caption" }) do
+	for _, face in ipairs({ "row", "caption", "caps" }) do
 		local fs = content:CreateFontString(nil, "OVERLAY", Style.FONT[face])
 		fs:SetAlpha(0)
 		fs:SetPoint("TOPLEFT")
@@ -3105,15 +3105,21 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			-- a label, a field, a slab or a room ends a run: a field and a slab are their own
 			local alone = e.slab or e.field or e.room
 			if label or alone then close(i - 1) end
+			if (e.cells or (type(label) == "table" and label.cols)) and (label or not (i > 1 and entries[i - 1].cells)) then
+				columns(entries, i, width, tail)
+			end
 			if label then
 				local big = type(label) == "table" and label.big
 				local room = i == 1 and LABEL_OPEN or LABEL_ROOM
+				-- columns' titles that do not fit beside the label's words stand on a line under them
+				local g = e._cols
+				if g and g.titles then
+					local words = type(label) == "table" and label.text or label
+					g.lift = LABEL_X + wide(big and "row" or "caps", words or "") + 16 + g.width > width - tail
+				end
 				-- a small label stands 4 clear of its first row (lit, the row's line touched it)
-				self.labelTops[i] = { y = y, h = room + (big and 26 or 20) }
+				self.labelTops[i] = { y = y, h = room + (big and 26 or 20) + (g and g.lift and 16 or 0) }
 				y = y - self.labelTops[i].h
-			end
-			if (e.cells or (type(label) == "table" and label.cols)) and (label or not (i > 1 and entries[i - 1].cells)) then
-				columns(entries, i, width, tail)
 			end
 			local h = measure(e, width, tail, inline)
 			local t = tops[i] or {}
@@ -3370,14 +3376,14 @@ function Style.List(content, onChoose, onOpen, onMenu)
 						fs:SetText(t)
 						fs:SetWidth(g.w[j])
 						fs:ClearAllPoints()
-						fs:SetPoint("RIGHT", l, "RIGHT", -g.off[j], 0)
+						fs:SetPoint("RIGHT", l, "RIGHT", -g.off[j], g.lift and -16 or 0)
 						fs:Show()
 					end
 				end
 				-- the vine to the rows' right end, or short of the label's own words or titles there
 				l.vine:ClearAllPoints()
 				l.vine:SetPoint("LEFT", l.text, "RIGHT", 8, 0)
-				if titles and titles[1] then l.vine:SetPoint("RIGHT", l.cols[1], "LEFT", -8, 0)
+				if titles and titles[1] and not g.lift then l.vine:SetPoint("RIGHT", l.cols[1], "LEFT", -8, 0)
 				elseif right == "" then l.vine:SetPoint("RIGHT", content, "RIGHT", 0, 0)
 				else l.vine:SetPoint("RIGHT", l.right, "LEFT", -8, 0) end
 				l:SetHeight(big and 24 or 16)

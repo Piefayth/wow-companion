@@ -883,7 +883,7 @@ do
 	local l = list.pool[1]
 	assert(l:IsShown() and l.text.text == "BOSSES" and l.cols[1].text == "Kills" and l.cols[2].text == "Place" and l.cols[3].text == "Away",
 		"the label carries the columns' titles")
-	assert(not a.right:IsShown(), "no value beside the cells")
+	assert(not a.right:IsShown() and a.entry.right == nil and a.entry.detail == nil, "no door value or detail beside the cells")
 	local _, cpad = WC.Panel.Page()
 	assert(WC.Panel.Chosen().to == "encounter:236", "the first thing is the cursor's row")
 	cpad.move(0, 1)

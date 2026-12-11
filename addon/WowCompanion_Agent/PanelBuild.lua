@@ -640,8 +640,8 @@ local function addCompare(out, sec)
 		if #metrics > 0 then
 			row.cells = {}
 			for j, met in ipairs(metrics) do row.cells[j] = it.metrics[met] end
-			-- its columns say where it is: the door's own detail would say it twice
-			row.detail = nil
+			-- its columns say what it is and where: the door's own value and detail would say it twice
+			row.right, row.detail = nil, nil
 		end
 		out.items[#out.items + 1] = row
 	end
