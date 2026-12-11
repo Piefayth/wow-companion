@@ -1,5 +1,4 @@
-//! The checks every agent run carries (Claude Code PreToolUse hooks, set by
-//! agent.rs). Each refusal tells the agent what to do instead; everything else
+//! Claude Code's tool, stop and compaction hooks (agent/engine/claude.rs). Each refusal tells the agent what to do instead; everything else
 //! passes untouched.
 //! - `background`: nothing is started in the background. An agent's turn is one
 //!   process that ends with its answer, so a background helper or command dies

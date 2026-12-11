@@ -1,7 +1,7 @@
 """CLAUDE.md's index of the parts, held to the tree (python -I tools/guard.py tools/test_claude_index.py).
 
 The index is the lines of its "## Parts" section that begin "- `<path>`". Every addon folder
-(addon/*), every crate (crates/*) and every Rust module (src/*.rs) has a line, a family of
+(addon/*), every crate (crates/*) and every top-level Rust module and agent engine has a line, a family of
 folders by one line whose path ends in `*` (`addon/WowCompanion_Walk*/`); every repository path
 written in backticks anywhere in the section exists. A part added without its line, or a line
 left after its part went, fails here.
@@ -31,7 +31,8 @@ def main():
 
     parts = [p.replace(os.sep, "/") for p in
              glob.glob("addon/*/", root_dir=ROOT) + glob.glob("crates/*/", root_dir=ROOT)]
-    parts = [p.rstrip("/") for p in parts] + [p.replace(os.sep, "/") for p in glob.glob("src/*.rs", root_dir=ROOT)]
+    parts = [p.rstrip("/") for p in parts] + [p.replace(os.sep, "/") for pattern in ("src/*.rs", "src/agent/engine/*.rs")
+                                               for p in glob.glob(pattern, root_dir=ROOT)]
     for part in sorted(parts):
         if not indexed(part):
             fails.append(f"{part} has no line in CLAUDE.md's Parts")

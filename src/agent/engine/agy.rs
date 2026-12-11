@@ -346,7 +346,7 @@ impl Reader for Stream {
         }
         match result.get("structured_output") {
             Some(answer @ Value::Object(_)) => Ok(Ended::Answered { thread: Some(thread), answer: answer.clone(), context: None }),
-            _ => Err(io::Error::other(format!("agy's answer was not the schema: {}", crate::agent::tail(said("response"))))),
+            _ => Err(io::Error::other(format!("agy's answer was not the schema: {}", super::tail(said("response"))))),
         }
     }
 }
@@ -360,8 +360,8 @@ fn refused(error: &str, status: &str, ending: Ending, stderr: &str) -> io::Error
     let words = [error.trim(), field("short_error"), stderr.trim()].into_iter().find(|words| !words.is_empty()).unwrap_or("nothing said");
     let status = [field("status"), status].into_iter().find(|status| !status.is_empty()).unwrap_or("no status");
     let quota = field("status") == "RESOURCE_EXHAUSTED" || detail.get("error_code").and_then(Value::as_u64) == Some(429);
-    let limit = crate::agent::memory_limit(ending).map(|limit| format!("{limit}; ")).unwrap_or_default();
-    let said = format!("{limit}agy reported an error: {} ({status})", crate::agent::tail(words));
+    let limit = super::memory_limit(ending).map(|limit| format!("{limit}; ")).unwrap_or_default();
+    let said = format!("{limit}agy reported an error: {} ({status})", super::tail(words));
     if quota { io::Error::new(io::ErrorKind::QuotaExceeded, said) } else { io::Error::other(said) }
 }
 

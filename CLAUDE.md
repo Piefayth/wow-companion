@@ -68,7 +68,7 @@ paddles, back buttons and touchpads are extras a player may use, never required.
 
 One line a part: its job and its entry file, whose header holds the rest
 (`python -I tools/guard.py tools/test_claude_index.py` holds this list to the folders: every addon, crate and
-`src/*.rs` has a line, and every path named exists).
+`src/*.rs` module and agent CLI has a line, and every path named exists).
 
 The PC side:
 
@@ -98,8 +98,9 @@ The PC side:
 - `src/settings_page.rs`: the in-game settings page's PC half: `status`, `bind`/`set`, a change taken without a restart
 - `src/restart.rs`: running from a copy in `bin`; `restart` hands over when idle
 - `src/install.rs`: lays down the companion's addons, slots and bells; its ledger; the build stamp
-- `src/agent.rs`: the agent, `claude -p` with every tool that works in a turn; its rules in `agent/`
-- `src/agent/engine.rs`: other agent CLIs a conversation can run on instead (settings.toml's `agent_cli_<conversation>`), one module each under `src/agent/engine/`
+- `src/agent.rs`: conversation state and prompt assembly for the agent rules in `agent/`
+- `src/agent/engine.rs`: starts, follows and resumes rounds on the conversation's selected CLI (`agent_cli_<conversation>`)
+- `src/agent/engine/*`: one module per CLI, including the default `src/agent/engine/claude.rs` and its stream reader
 - `src/hook.rs`: the agent runs' Claude Code hooks: background, stop, precompact, fetch
 - `src/bells.rs`: every bell file, and the rules the game forced on them
 - `src/heartbeat.rs`: two pulse bells swapping, so the game sees the companion is up
@@ -373,7 +374,7 @@ files to escape a wedged one is a sign the change should not have shipped, not a
 ## The agent
 
 `claude -p`, Claude Code at full strength (`--dangerously-skip-permissions`, every tool that
-works in a turn: agent.rs `TOOLS`; no auto-memory, which is the developers'; repo root as
+works in a turn: `src/agent/engine/claude.rs` defines `TOOLS`; no auto-memory, which is the developers'; repo root as
 working directory), **Opus**, by the player's choice, at medium effort. The prompt goes on
 stdin. Every conversation, on every engine, is given the player's profile and their findings (`player/findings.md`), in the prompt itself, never as a file to open; those that
 settings.toml's `player_rules` names (none unless set) also their own standing rules for work,

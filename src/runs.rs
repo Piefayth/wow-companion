@@ -1,7 +1,7 @@
 //! An agent run on disk, so a request outlives the companion copy that started
 //! it (docs/PLAN.md, 2026-11-12).
 //!
-//! The agent (`claude -p`) starts with no pipes to this process: its prompt is
+//! Each engine starts with no pipes to this process: its prompt is
 //! a file it reads as stdin, and its stream and its complaints go to files in
 //! the job's folder, `runs\<job>\`. `run.json` there says which conversation it
 //! is for and which process is writing the newest round. Any copy of the

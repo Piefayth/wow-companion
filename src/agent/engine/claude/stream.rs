@@ -1,21 +1,11 @@
-//! Stream-JSON reader for `claude -p` runs, progress summaries, and error formatting
-//! shared with other agent CLI engines.
+//! Claude stream-JSON progress, usage, compaction and structured results.
 
 use std::io;
 
 use serde_json::Value;
 
-use super::engine::{Ended, Reader};
-
-/// What a run tells the player while it works.
-pub enum Progress<'a> {
-    /// a progress line: what it is doing now
-    Doing(&'a str),
-    /// its conversation is being compacted (asked for, or at the threshold)
-    Compacting,
-    /// the compaction is done: the conversation's size now, in tokens
-    Compacted(u64),
-}
+use crate::agent::Progress;
+use crate::agent::engine::{Ended, Reader, memory_limit, no_result};
 
 /// One line for the player about a tool call: what, not how. None for a call
 /// with nothing to say to them: a command the agent gave no description (its
@@ -87,49 +77,6 @@ fn thousands(tokens: u64) -> String {
 /// Whether a result carries the schema'd answer.
 fn answers(result: &Value) -> bool {
     matches!(result.get("structured_output"), Some(Value::Object(_)))
-}
-
-/// The run's memory limit, when its tree reached it (src/runs.rs, Contained):
-/// first in any error, being the likeliest cause of the rest.
-pub(super) fn memory_limit(ending: crate::runs::Ending) -> Option<String> {
-    (ending.refused > 0).then(|| format!("memory limit: {} allocations refused (src/runs.rs: EACH_GB a process, TOTAL_GB the run)", ending.refused))
-}
-
-/// Why a round ended with no result, from all it left: its memory limit if it
-/// reached it, how its process exited, what it wrote to stderr, and the last lines
-/// of its output that were not the stream's JSON. A process the system ended (out
-/// of memory, 2026-12-05) leaves only its exit code.
-fn no_result(ending: crate::runs::Ending, complaints: &str, unread: &[String]) -> String {
-    format!("claude gave no result: {}", why_none(ending, complaints, unread))
-}
-
-/// `no_result`'s reasons, joined.
-pub(super) fn why_none(ending: crate::runs::Ending, complaints: &str, unread: &[String]) -> String {
-    let mut why: Vec<String> = memory_limit(ending).into_iter().collect();
-    let said = why.len();
-    why.push(match ending.exit {
-        // an NTSTATUS (a crash, or killed) reads in hex, as Windows prints it
-        Some(code) if code >= 0xC000_0000 => format!("it exited with 0x{code:08X}"),
-        Some(code) => format!("it exited with {code}"),
-        None => "its exit code could not be read".to_string(),
-    });
-    let complaints = complaints.trim();
-    if !complaints.is_empty() {
-        why.push(format!("stderr: {}", tail(complaints)));
-    }
-    if !unread.is_empty() {
-        why.push(format!("output that was not JSON: {}", tail(&unread.join("\n"))));
-    }
-    if why.len() == said + 1 {
-        why.push("nothing on stderr".to_string());
-    }
-    why.join("; ")
-}
-
-/// The last 600 characters of `text`, where its newest words are.
-pub(super) fn tail(text: &str) -> String {
-    let count = text.chars().count();
-    if count <= 600 { text.to_string() } else { format!("...{}", text.chars().skip(count - 600).collect::<String>()) }
 }
 
 pub(super) struct Stream {
@@ -268,7 +215,7 @@ impl Reader for Stream {
     }
 
     fn end(self: Box<Self>, ending: crate::runs::Ending, stderr: &str) -> io::Result<Ended> {
-        let envelope = self.envelope.ok_or_else(|| io::Error::other(no_result(ending, stderr, &self.unread)))?;
+        let envelope = self.envelope.ok_or_else(|| io::Error::other(no_result("claude", ending, stderr, &self.unread)))?;
         let thread = envelope.get("session_id").and_then(Value::as_str).map(str::to_string);
         let window = self.model.and_then(|model| envelope.pointer(&format!("/modelUsage/{model}/contextWindow"))?.as_u64());
         let context = self.size.zip(window);
@@ -360,9 +307,9 @@ mod tests {
     #[test]
     fn a_silent_death_still_says_why() {
         let ended = |exit, refused| crate::runs::Ending { exit, refused };
-        assert_eq!(no_result(ended(Some(1), 0), "", &[]), "claude gave no result: it exited with 1; nothing on stderr");
-        assert_eq!(no_result(ended(None, 0), " \n", &[]), "claude gave no result: its exit code could not be read; nothing on stderr");
-        let limited = no_result(ended(Some(0xC000_0005), 3), "", &[]);
+        assert_eq!(no_result("claude", ended(Some(1), 0), "", &[]), "claude gave no result: it exited with 1; nothing on stderr");
+        assert_eq!(no_result("claude", ended(None, 0), " \n", &[]), "claude gave no result: its exit code could not be read; nothing on stderr");
+        let limited = no_result("claude", ended(Some(0xC000_0005), 3), "", &[]);
         assert!(limited.starts_with("claude gave no result: memory limit: 3 allocations refused"), "{limited}");
         assert!(limited.ends_with("it exited with 0xC0000005; nothing on stderr"), "{limited}");
     }
