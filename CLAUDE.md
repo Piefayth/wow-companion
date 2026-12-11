@@ -145,6 +145,7 @@ The companion's addons (the WowCompanion group, installed and released):
 - `addon/Harvest_Checklist/`: the Compendium tab: what Harvest saw and others claim, creatures' places solved, unwalked ground fogged (`Checklist.lua`)
 - `addon/Compendium_EGLink/`: EG Link players' Forever records (CC BY 4.0), the Compendium's claims, made by `tools/data/eglink_pack.py`
 - `addon/Compendium_DropTables/`: Forever Drop Tables' drop counts (CC BY-SA 4.0), the Compendium's claims, made by `tools/data/droptables_pack.py`
+- `addon/Compendium_Places/`: settled fused creature habitat packs (`CompendiumPlaces.shipped`, empty shell in git; local personal pack `Compendium_PlacesLocal` built offline by `tools/places_pack.py`)
 - `addon/WowCompanion_Walk*/`: our walking maps, one continent each, loaded on demand by Travel, built by `tools/nav/`
 
 Installed by hand, never by the companion:

@@ -167,6 +167,7 @@ local function sight(f, npc, rec, lo, hi, scope)
 	f.sights[npc] = maps
 	local s = maps[rec.map] or { has = {} }
 	maps[rec.map] = s
+	if now.t and (not s.last or now.t > s.last) then s.last = now.t end
 	local added = bound(s, s.has, rec, lo, hi, roundedIn(f, scope))
 	if added and T.PlaceDirty then T.PlaceDirty(npc, rec.map) end
 	return added
@@ -856,18 +857,21 @@ function T.Places(f, map, m, id, pace)
 		if not s.p then return true end -- it moved: where it may be is T.Tiers'
 		places[#places + 1] = s.p
 	end
-	local mine = {}
+	local mine, last = {}, nil
 	for _, key in ipairs(f.livesOf[id] or {}) do
 		local l = f.lives[key]
 		if l.map == map then
 			mine[#mine + 1] = l
+			if l.last and (not last or l.last > last) then last = l.last end
 			if placed(l.bounds, l) then movers[#movers + 1] = l end
 			if pace then pace() end
 		end
 	end
 	local moved = #movers > 0
 	local maps = f.sights[id]
-	for _, b in ipairs(maps and maps[map] or {}) do
+	local sm = maps and maps[map]
+	if sm and sm.last and (not last or sm.last > last) then last = sm.last end
+	for _, b in ipairs(sm or {}) do
 		local one = singles[b] or { b }
 		singles[b] = one
 		placed(one)
@@ -943,7 +947,7 @@ function T.Places(f, map, m, id, pace)
 	-- where the lives that moved may be is T.Tiers', asked of the one creature shown (its cost, 0.2 to
 	-- 0.8 s of slices a mover, made in every solve starved the page's reader in a city, 2026-12-05)
 	return { spots = spots, areas = areas, moved = moved, movers = moved and movers or nil,
-		atOnce = moved and atOnce(mine) or nil }
+		atOnce = moved and atOnce(mine) or nil, last = last }
 end
 
 -- Where a creature that moves may be (the second consultant's model, scratchpad agy/report.md,
