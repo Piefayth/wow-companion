@@ -435,13 +435,14 @@ do
 	-- point, even if thousands of entries use it. No settled-entry scan. A probe's users (d.users,
 	-- entry -> its subscription) are refreshed in the order they came (d.order): a set keyed by entries
 	-- walks in their addresses' order, another each session.
-	local blocked, waiting, subscriptions = {}, {}, {}
-	local timer, running
-	C.LoadLog.pendingClaimZones = 0
+	FX.zoneRetry = FX.zoneRetry or { blocked = {}, waiting = {}, subscriptions = {} }
+	local retry = FX.zoneRetry
+	local blocked, subscriptions = retry.blocked, retry.subscriptions
+	C.LoadLog.pendingClaimZones = C.LoadLog.pendingClaimZones or 0
 	local function arm()
-		if timer or running or not next(waiting) then return end
-		timer = true
-		C_Timer.After(5, function() timer = nil; FX.retryZones() end)
+		if retry.timer or retry.running or not next(retry.waiting) then return end
+		retry.timer = true
+		C_Timer.After(5, function() retry.timer = nil; FX.retryZones() end)
 	end
 	function FX.applyClaim(kind, id, raw, previous, pause)
 		local deps
@@ -474,7 +475,7 @@ do
 			for key,d in pairs(old.deps) do
 				d.users[e] = nil
 				if not (deps and deps[key]) and not next(d.users) and blocked[key] == d then
-					waiting[key], blocked[key] = nil, nil
+					retry.waiting[key], blocked[key] = nil, nil
 				end
 			end
 		end
@@ -483,7 +484,7 @@ do
 			sub = {entry=e, kind=kind, id=id, raw=raw, deps=deps}
 			for key,d in pairs(deps) do
 				if blocked[key] then d = blocked[key]; deps[key] = d
-				else blocked[key], waiting[key] = d, d end
+				else blocked[key], retry.waiting[key] = d, d end
 				if d.users[e] == nil then d.order[#d.order + 1] = e end
 				d.users[e] = sub
 			end
@@ -507,9 +508,9 @@ do
 		return e
 	end
 	function FX.retryZones()
-		if running or not next(waiting) then return end
-		local batch, refresh = waiting, {}
-		waiting, running = {}, true
+		if retry.running or not next(retry.waiting) then return end
+		local batch, refresh = retry.waiting, {}
+		retry.waiting, retry.running = {}, true
 		local stop, published
 		local function pause() if debugprofilestop() >= stop then coroutine.yield() end end
 		local job = coroutine.create(function()
@@ -518,7 +519,7 @@ do
 					local missing
 					if d.x then missing = select(2, FX.zoneOf(d.map,d.x,d.y))
 					else missing = FX.wide(d.map) == nil end
-					if missing then waiting[k] = d
+					if missing then retry.waiting[k] = d
 					else
 						blocked[k] = nil
 						for _, e in ipairs(d.order) do
@@ -542,9 +543,9 @@ do
 		WC.Background(function(deadline)
 			stop = deadline
 			local ok, err = coroutine.resume(job)
-			if not ok then running=nil; error(err) end
+			if not ok then retry.running=nil; error(err) end
 			if coroutine.status(job) ~= "dead" then return false end
-			running=nil; arm()
+			retry.running=nil; arm()
 			if published then C.BookWork() end
 			return true
 		end)
@@ -2072,3 +2073,5 @@ function C.BookStores()
 		loading = bs.L, changed = bs.changed, touched = bs.touched, askedItems = bs.askedItems, askedQuests = bs.askedQuests,
 		nav = bs.nav, guide = bs.GD }
 end
+
+if bs.profileFind then bs.profileFind() end

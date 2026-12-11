@@ -361,4 +361,4 @@ function MK.arrived(id)
 	end
 end
 
-
+if bs.profileMarket then bs.profileMarket() end
