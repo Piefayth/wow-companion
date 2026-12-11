@@ -198,6 +198,7 @@ local CAPS = {
 			end
 		end,
 		zoneName = function(m) return m == 1451 and "Silithus" or ("Zone " .. tostring(m)) end,
+		questName = function(id) return ({ [3981] = "Commander Gor'shak" })[id] end,
 		zone = function(m) return { name = "Silithus", known = 120, seen = 45, walked = 0.62 } end,
 		thing = function(kind, id)
 			if kind == "npc" and id == 11735 then
@@ -1345,6 +1346,15 @@ do
 	drawn = K.list.rows[1].icon
 	assert(drawn.atlas == WC.Style.QUEST.offered and not drawn.desat and drawn.vertexColor[1] == 1, "the next mark on that row drawn as it is")
 	C_QuestLog.GetLogIndexForQuestID = nil
+	-- a quest's name the game has not sent is the Compendium's (R16 brd-3: "Quest 3981" to the last
+	-- frame while the Compendium named it), on a list's row and a plan's step alike
+	local gameTitle = C_QuestLog.GetTitleForQuestID
+	C_QuestLog.GetTitleForQuestID = function(id) if id ~= 3981 then return gameTitle(id) end end
+	local named = WC.PanelBuild.Build({ sections = { { kind = "list", entries = { { to = "quest:3981" } } } } })
+	local stepped = WC.PanelBuild.Build({ sections = { { kind = "plan", steps = { { to = "quest:3981" } } } } })
+	C_QuestLog.GetTitleForQuestID = gameTitle
+	assert(named.items[1].name == "Commander Gor'shak" and stepped.items[1].name == "Commander Gor'shak",
+		"a quest named by the Compendium while the game has not sent it, got " .. tostring(named.items[1].name))
 	-- the answer's order kept: a list's rows, then its facts below them, laid in a room among the rows
 	WC.Link.Run({ kind = "panel", sections = {
 		{ kind = "list", label = "Leads", entries = { { to = "item:8170" } } },

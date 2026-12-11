@@ -13,6 +13,8 @@
 --       spawns = { { map, x, y }, ... } } (x, y 0-100) | nil
 --   itemSource.sources(itemID) -> acquisition records by method, source and conditions. Counts name their denominator.
 --   itemSource.npcName(id) -> the creature's name (the game's, else EG Link's players') | nil
+--   compendium.questName(id) -> a quest's title: the game's (asked for, when it has not sent it),
+--       else the one other players' games were sent (EG Link's) | nil
 --   nav.nearest(kind, line) -> { name, npc | object, map, x, y } | nil: the nearest thing that
 --       answers the need (the Compendium's needs: auction, bank, mailbox, flight, innkeeper, stable,
 --       repair, class; trainer, with line a profession's skill line as other players' lessons
@@ -662,6 +664,7 @@ WC.Provide("compendium", "Compendium", {
 	end,
 	zone = function(mapID) return tonumber(mapID) and zoneSummary(tonumber(mapID)) or nil end,
 	zoneName = zoneName,
+	questName = function(id) return tonumber(id) and C.BookState.questTitle(tonumber(id)) or nil end,
 	bankAge = function()
 		if C.BookState and C.BookState.MK then return C.BookState.MK.bankAge() end
 	end,

@@ -44,10 +44,28 @@ local function yardsTo(map, x, y)
 	return math.sqrt((a - ha) ^ 2 + (b - hb) ^ 2)
 end
 
+-- a quest's name: the game's, else the Compendium's (it asks the game for it, and meanwhile has the
+-- title other players' games were sent); with no Compendium, the game asked once. "Quest n" only while
+-- nobody has one (R16 brd-3: "Quest 3981" to the panel's last frame while the Compendium named it: the
+-- game sends no quest's title unasked, and the panel read the game's alone)
+local askedQuest = {}
+local function questTitle(id)
+	local title = C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(id)
+	if type(title) == "string" and title ~= "" and not (issecretvalue and issecretvalue(title)) then return title end
+	local comp = WC.Has and WC.Has("compendium", "questName") and WC.Use("compendium")
+	title = comp and comp.questName(id)
+	if title then return title end
+	if not comp and not askedQuest[id] and C_QuestLog.RequestLoadQuestByID then
+		askedQuest[id] = true
+		C_QuestLog.RequestLoadQuestByID(id)
+	end
+	return "Quest " .. id
+end
+
 -- a quest's state as a live value, with its mark (Style.QUEST: to take, to hand in, under way, done)
 local function readQuest(id, label)
 	if not (id and C_QuestLog) then return { label = label or "Quest", value = "…" } end
-	local title = label or (C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(id)) or ("Quest " .. id)
+	local title = label or questTitle(id)
 	if C_QuestLog.IsQuestFlaggedCompleted and C_QuestLog.IsQuestFlaggedCompleted(id) then
 		return { label = title, value = "Done", tone = "good", done = true, progress = 1, mark = S.QUEST.done }
 	end
