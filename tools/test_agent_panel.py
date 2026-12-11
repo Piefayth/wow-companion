@@ -1325,6 +1325,12 @@ do
 	assert(r1.label.text == "DROP TABLES" and r1.label.cols[1] == "Kills" and r1.label.cols[2] == "Pulls", "a column each label")
 	assert(r1.cells[1] == "4" and r1.cells[2] == nil and r2.cells[1] == "2" and r2.cells[2] == "None known"
 		and r1.facts == "Kills 4, Pulls " .. WC.Style.UNKNOWN and r2.facts == "Kills 2, Pulls None known", "each row's own values, cells and words")
+	-- the answer's lead: its own line, first, above every section (the player, 2026-12-11)
+	local led = WC.PanelBuild.Build({ lead = "Nothing on record drops it.", sections = {
+		{ kind = "list", label = "Pages", entries = { { to = "npc:9033" }, { to = "npc:9019" } } },
+	} })
+	assert(led.lines[1].kind == "lead" and led.lines[1].text == "Nothing on record drops it." and led.flow[1].lines[1] == led.lines[1],
+		"the lead is the panel's first part")
 	-- a thing and values of it in one facts section, no label given (R13 hoj): one row, no made-up heading
 	local self = WC.PanelBuild.Build({ sections = { { kind = "facts", rows = {
 		{ kind = "thing", to = "item:8170" }, { kind = "none", label = "Recorded drop source", of = "item:8170" },

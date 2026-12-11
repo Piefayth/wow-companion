@@ -1072,6 +1072,10 @@ function PB.Build(spec, viewKey, opts)
 	}
 	if opts.reload then flowOf(out, function() addActions(out, RELOAD) end) end
 	if not spec then return out end
+	-- the answer's lead, said first and above everything that supports it (WC.Lines' lead)
+	if type(spec.lead) == "string" and spec.lead ~= "" then
+		flowOf(out, function() out.lines[#out.lines + 1] = { kind = "lead", text = spec.lead } end)
+	end
 
 	if spec.to and (not spec.views or #spec.views == 0) and (not spec.sections or #spec.sections == 0) then
 		flowOf(out, function() addPage(out, spec, true, viewKey) end)

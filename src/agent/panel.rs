@@ -55,7 +55,7 @@ pub(super) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
     section("actions", json!({"buttons":list(reference("button"))}), &["buttons"]);
     section("facts", json!({"rows":list(reference("fact"))}), &["rows"]);
     json!({
-        "page":object(json!({"to":s,"part":s,"title":s,"sections":sections,"views":list(reference("view"))}),&[]),
+        "page":object(json!({"to":s,"part":s,"title":s,"lead":s,"sections":sections,"views":list(reference("view"))}),&[]),
         "view":object(json!({"label":s,"to":s,"part":s,"sections":sections}), &["label"]),
         "section":{"anyOf":kinds},
         "place":place,

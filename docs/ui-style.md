@@ -211,9 +211,13 @@ hold or stepper. The rule is the same on every tab (`ToolMouse.lua`; the Compend
   - caps (13, gold capitals): a run's label.
 
   Words of two sizes on one line share a baseline (`Style.Baseline`, `Style.Line`, `Style.HeadLine`).
-- **Values, not sentences.** A page shows facts as values: a number, a time, a state word. How to
-  use the page is the legend's job. A box's hint is one word at most. Never write "No data recorded
-  yet.", "Click to set waypoint" or "Source unavailable": an empty value is blank, "none" or "…".
+- **Values, and sentences only where they earn their place** (the player, 2026-12-11). A page shows
+  facts as values: a number, a time, a state word. A sentence may stand on a page (an agent panel's
+  lead, which says what the answer is), and each one must make sense in the page's hierarchy (the
+  answer leads, support follows), look and lay out well, and be concise and direct. Never a hint, a
+  how-to or a status explained in words: how to use the page is the legend's job, a box's hint is
+  one word at most, and "No data recorded yet.", "Click to set waypoint" or "Source unavailable" are
+  never written: an empty value is blank, "none" or "…".
 - **Names are the game's** (`WC.ItemName`, the Compendium's own), never ones you made up. Numbers
   come from the game, Harvest or the Market's records, never from the agent's words.
 - Notices go to chat through `WC.Say` and `WC.Problem`, never into a window of ours. `print` is
@@ -404,8 +408,9 @@ alt listed with zeros.
   again; what a later section knows of it goes on its row's line under its name. Within one
   Compendium page a thing may stand in two of the page's own sections (DROPS and SKINNED).
 - **The answer leads.** What the panel says first is the answer, and what supports it follows, visibly
-  lesser. Our parts do not yet give a panel that difference (every door the same size and weight):
-  a part for it is proposed to the player before it is built (§10).
+  lesser. A panel's `lead` is its own line, first and above every section: one or two sentences at
+  the panel's whole width, in the row face and the lit name's colour (`WC.Lines`' lead). A heavier
+  row for the answer's own thing and lighter "see also" rows are proposed, not yet built.
 - **Holdings** show each nonzero count on its own row, followed by the read or send time when known.
   `Never read` names the places still to check.
 - **Market values carry their house and read time**, and the house's evidence is one block

@@ -339,6 +339,25 @@ function WC.Lines(parent)
 				f.loading:Set(l.loading.done or 0, l.loading.total or 1, l.loading.words)
 				f.loading:Show()
 				h = f.loading:GetHeight()
+			elseif kind == "lead" then
+				-- the answer's lead: a sentence or two at the block's whole width in the row face and the
+				-- lit name's colour, above every section and set apart from them (the player, 2026-12-11)
+				nth = 0
+				if boxTop then
+					closeBox(y + 2)
+					y = y - 6
+				end
+				f.left:SetFontObject(S.FONT.row)
+				f.left:ClearAllPoints()
+				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, y)
+				f.left:SetWidth(block)
+				f.left:SetMaxLines(0)
+				f.left:SetJustifyH("LEFT")
+				f.left:SetText(l.text or "")
+				f.left:SetTextColor(S.NAME_LIT[1], S.NAME_LIT[2], S.NAME_LIT[3])
+				f.left:Show()
+				f.right:Hide()
+				h = f.left:GetStringHeight() + 6
 			elseif kind == "head" then
 				nth = 0
 				if boxTop then
