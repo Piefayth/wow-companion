@@ -28,10 +28,16 @@ class TruthTest(unittest.TestCase):
                 raw(cast + "," + block, 2), raw(header, 2), raw(cast + "," + block, 2)]
         rows = list(pt.positions(data, {3: pt.Frame(1, 100, 90, 200, 100)}))
         self.assertEqual(rows[0][:7], (7, 3, 1796839200.001, 12, 31, 59, 88))
-        self.assertEqual([r[7:] for r in rows], [(1, 1, 0, 1), (0, 1, 0, 1), (0, 0, 1, 1)])
+        self.assertEqual([r[7:] for r in rows],
+                         [(1, 1, 0, 1, 1, rows[0][2]), (0, 1, 0, 1, 0, rows[0][2]),
+                          (0, 0, 1, 1, 0, None)])
+        died = line("UNIT_DIED", "0000000000000000", unit)
+        fight = [cast + "," + block, miss, cast + "," + block, died]
+        data = [raw(header, 0)] + [raw(ev, ms) for ms in (1, 2) for ev in fight]
+        self.assertEqual([r[11] for r in pt.positions(data, {})], [1, 0, 1, 0])
         fall = line("ENVIRONMENTAL_DAMAGE", "0000000000000000", unit) + "," + block + ",FALLING"
         [row] = pt.positions([raw(header, 0), raw(fall, 3)], {})
-        self.assertEqual(row[3:], (12, 31, None, None, 0, 0, 1, 1))
+        self.assertEqual(row[3:], (12, 31, None, None, 0, 0, 1, 1, 0, None))
         self.assertEqual(list(pt.prefix(io.BytesIO(b"one\ntwo\n"), 6)), [b"one\n"])
 
     def test_exposure_does_not_bridge_interruptions(self):

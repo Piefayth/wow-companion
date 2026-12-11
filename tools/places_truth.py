@@ -79,7 +79,8 @@ ATTACK = (set(combatlog.DAMAGE) - {"ENVIRONMENTAL_DAMAGE"}) | {
     "SPELL_PERIODIC_MISSED", "DAMAGE_SHIELD_MISSED", "SPELL_INTERRUPT", "SPELL_ABSORBED",
     "SPELL_INSTAKILL", "PARTY_KILL", "SPELL_DRAIN", "SPELL_PERIODIC_DRAIN", "SPELL_PERIODIC_LEECH"}
 POSITION_FIELDS = ("npc", "map", "epoch", "world_x", "world_y", "east_yd", "south_yd",
-                   "fight", "repeated_fixed", "attack_free_segment", "guid_world_map")
+                   "fight", "repeated_fixed", "attack_free_segment", "guid_world_map",
+                   "fight_start", "first_attack_epoch")
 
 
 def positions(lines, maps):
@@ -90,19 +91,34 @@ def positions(lines, maps):
     """
     points = defaultdict(list)
     hits = defaultdict(set)
+    deaths = defaultdict(list)
 
     def finish():
-        for (guid, ui), rows in points.items():
+        for guid, rows in points.items():
             npc = int(combatlog.creature_id(guid))
             world_map = int(guid.split("-")[3])
-            first, x0, y0 = rows[0]
-            fixed = any(t != first for t, x, y in rows) and all((x, y) == (x0, y0) for t, x, y in rows)
-            frame = maps.get(ui)
-            for t, x, y in rows:
+            first_attack = min(hits[guid], default=None)
+            endpoints = sorted(deaths[guid])
+            started = set()
+            by_map = defaultdict(set)
+            times = defaultdict(set)
+            for t, ui, x, y in rows:
+                by_map[ui].add((x, y))
+                times[ui].add(t)
+            for t, ui, x, y in rows:
+                frame = maps.get(ui)
                 east, south = (frame.west-y, frame.north-x) if frame else (None, None)
-                yield npc, ui, t, x, y, east, south, int(t in hits[guid]), int(fixed), int(not hits[guid]), world_map
+                fight = t in hits[guid]
+                life = bisect_left(endpoints, t)
+                start = fight and life not in started
+                if start:
+                    started.add(life)
+                fixed = len(by_map[ui]) == 1 and len(times[ui]) > 1
+                yield (npc, ui, t, x, y, east, south, int(fight), int(fixed),
+                       int(first_attack is None), world_map, int(start), first_attack)
         points.clear()
         hits.clear()
+        deaths.clear()
 
     advanced = False
     for raw in lines:
@@ -119,18 +135,20 @@ def positions(lines, maps):
             continue
         if not advanced or (b"Creature-" not in body and b"Vehicle-" not in body):
             continue
-        if event not in BLOCK and event not in ATTACK:
+        if event not in BLOCK and event not in ATTACK and event not in ("UNIT_DIED", "UNIT_DESTROYED"):
             continue
         f = next(csv.reader([body.decode("utf-8", "replace").rstrip()]))
         t = timestamp(when)
         src, dst = f[1], f[5]
+        if event in ("UNIT_DIED", "UNIT_DESTROYED"):
+            deaths[dst].append(t)
         if event in ATTACK and src != dst and "0000000000000000" not in (src, dst):
             for guid in (src, dst):
                 if combatlog.creature_id(guid):
                     hits[guid].add(t)
         ix = BLOCK.get(event)
         if ix is not None and combatlog.creature_id(f[ix]):
-            points[f[ix], int(f[ix+16])].append((t, float(f[ix+14]), float(f[ix+15])))
+            points[f[ix]].append((t, int(f[ix+16]), float(f[ix+14]), float(f[ix+15])))
     yield from finish()
 
 
