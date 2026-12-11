@@ -380,8 +380,9 @@ alt listed with zeros.
 - **No free words as values.** A fact is a thing (an address, drawn as its page's door with its
   icon) or a typed value: a count, money, a percent, a date, a change (before and after, drawn
   green or red), or none known. Labels are a few words. Explanations belong in the chat answer.
-  A value of one of several things names its thing (`of`, an address), and those values are one
-  table, a row per thing and a column per label: whose value it is is never a guess.
+  A value of one of several things names its thing (`of`, an address), and each such
+  thing is its row with its values (§3: cells while names fit, else words under its name): whose value
+  it is is never a guess.
 - **A panel keeps the answer's order**: each section's lines and tables stand where the section
   is among the rows (a room in the list, `Style.List`'s `room`), never all lines first.
 - **A quest is drawn with its mark** (`Style.QUEST`: to take, to hand in, under way, done)

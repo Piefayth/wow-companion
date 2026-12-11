@@ -968,23 +968,22 @@ local function addFacts(out, sec)
 		end
 	end
 	if #subjects == 0 then return end
-	local cols = {}
-	for j, label in ipairs(labels) do cols[j] = { title = label } end
-	local tbl = { cols = cols, striped = true, wrap = true }
-	tbl[1] = { kind = "head", text = heading, cols = true }
+	-- values of things: each thing its row, a door carrying its values as a compare's do (Style.List's
+	-- cells under the label's titles while the names fit, else in words under its name), so each thing
+	-- is listed once in the panel and its values join its row wherever it first stands
 	for k, addr in ipairs(subjects) do
-		local door = addressDoor(addr, nil, nil, "factof:" .. k .. ":")
-		local row = { text = door.name, icon = door.icon, atlas = door.atlas, cells = {} }
+		local row = addressDoor(addr, nil, nil, "factof:" .. k .. ":")
+		row.cells, row.right, row.detail = {}, nil, nil
+		local words = {}
 		for j, label in ipairs(labels) do
 			local c = cells[addr][label]
-			-- a value in its tone (a change green or red, none known dim), as its line would be
-			local tone = c and (c[2] == "dim" and S.CAPTION or S.TONE[c[2]])
-			row.cells[j] = c and (tone and { c[1], tone } or c[1]) or nil
+			row.cells[j] = c and c[1] or nil
+			words[#words + 1] = label .. " " .. (c and c[1] or S.UNKNOWN)
 		end
-		tbl[#tbl + 1] = row
+		row.facts = table.concat(words, ", ")
+		if k == 1 then row.label = { text = heading, cols = labels } end
+		out.items[#out.items + 1] = row
 	end
-	out.tableLines = out.tableLines or {}
-	out.tableLines[#out.tableLines + 1] = tbl
 end
 
 -- The reload the player is asked for, a protected press (ReloadUI): an actions button as an agent
@@ -1007,7 +1006,8 @@ local function flowOf(out, fn, answer)
 		local it = out.items[k]
 		local first = it.to and it.kind == "door" and out.items[out.at[it.to] or 0]
 		if first then
-			local note = it.detail ~= "" and it.detail or nil
+			local note = it.facts ~= "" and it.facts or nil
+			if it.detail and it.detail ~= "" then note = note and (note .. "\n" .. it.detail) or it.detail end
 			if note and note ~= first.detail then first.detail = first.detail and (first.detail .. "\n" .. note) or note end
 			if it.label and out.items[k + 1] and not out.items[k + 1].label then out.items[k + 1].label = it.label end
 			table.remove(out.items, k)

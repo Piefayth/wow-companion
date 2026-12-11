@@ -1311,17 +1311,24 @@ do
 	} } } })
 	assert(mixed.items[1].icon ~= nil and not mixed.items[1].atlas and mixed.items[2].icon == WC.Style.QUEST.offered
 		and mixed.items[2].atlas, "items and quests in one list each keep their own icon")
-	-- values of things (of): a table, a row each thing in the order first named, a column each label
+	-- values of things (of): each thing its row, a door in the order first named, carrying its values as
+	-- cells under the label's titles (a column each label) and in words for when its run is no grid
 	local of = WC.PanelBuild.Build({ sections = { { kind = "facts", label = "Drop Tables", rows = {
 		{ kind = "count", label = "Kills", n = 4, of = "npc:9033" },
 		{ kind = "count", label = "Kills", n = 2, of = "npc:9019" },
 		{ kind = "none", label = "Pulls", of = "npc:9019" },
 	} } } })
-	local t = of.tableLines and of.tableLines[1]
-	assert(t and #of.lines == 0 and t[1].text == "DROP TABLES" and #t.cols == 2 and t.cols[1].title == "Kills"
-		and t.cols[2].title == "Pulls", "values of things are one table, a column each label")
-	assert(#t == 3 and t[2].cells[1] == "4" and t[2].cells[2] == nil and t[3].cells[1] == "2"
-		and t[3].cells[2][1] == "None known" and t[3].cells[2][2] == WC.Style.CAPTION and t.wrap, "a row each thing, its own values in their tone, its name wrapping")
+	local r1, r2 = of.items[1], of.items[2]
+	assert(not of.tableLines and #of.lines == 0 and r1.to == "npc:9033" and r2.to == "npc:9019", "values of things are the things' rows")
+	assert(r1.label.text == "DROP TABLES" and r1.label.cols[1] == "Kills" and r1.label.cols[2] == "Pulls", "a column each label")
+	assert(r1.cells[1] == "4" and r1.cells[2] == nil and r2.cells[1] == "2" and r2.cells[2] == "None known"
+		and r1.facts == "Kills 4, Pulls " .. WC.Style.UNKNOWN and r2.facts == "Kills 2, Pulls None known", "each row's own values, cells and words")
+	-- a thing a compare lists and a facts section gives values of: one row, the facts' words under its name
+	local both = WC.PanelBuild.Build({ sections = {
+		{ kind = "compare", label = "Bosses", items = { "npc:9033", "npc:9019" }, metrics = { "kills" } },
+		{ kind = "facts", label = "Drop Tables", rows = { { kind = "count", label = "Pulls", n = 1, of = "npc:9033" } } },
+	} })
+	assert(#both.items == 2 and both.items[1].detail == "Pulls 1", "the later section's values go under the first row, got " .. tostring(both.items[1].detail))
 end
 
 -- 9. Fix 2: price and scan age shown once per panel (owned by market section; live & facts skip repeats)
