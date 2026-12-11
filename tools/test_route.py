@@ -495,6 +495,29 @@ def main():
         problems.append("8 drawn with a hard edge: %d of %d" % (len(hard), len(drawn)))
     G.STEP = 1
 
+    # The whole walk misses the minimap. Clip its one segment once, then idle until the view moves.
+    G.WCPins.Route(None, None)
+    lua.execute("CLIPS = 0 local clip = WCPins.Clip; function WCPins.Clip(...) CLIPS = CLIPS + 1 return clip(...) end")
+    G.PLAYER = lua.table_from([0, 0, 1])
+    G.WCPins.Route(table([{"c": 1, "kind": "walk", "pts": pts((1000, 0), (11000, 0))}]), None)
+    initial = G.CLIPS
+    tick_mini()
+    assert initial == 1 and G.CLIPS == initial and not dashes(), (initial, G.CLIPS)
+    G.PLAYER[1] = 6000
+    G.NOW, G.STEP = 0, 0
+    tick_mini()
+    assert G.CLIPS == initial + 1 and dashes(), "moving into a long walk must reveal its dashes"
+    # At phase zero every dash starts a whole spacing back from the distant endpoint.
+    top = (11000 - 6000) * scale
+    expected = []
+    for i in range(1, math.ceil((top + r) / (12 * 0.8)) + 1):
+        hi = top - i * 12 * 0.8
+        lo = hi - 7 * 0.8
+        if lo < r and hi > -r:
+            expected.append((min(hi, r), max(lo, -r)))
+    actual = [(a[1], b[1]) for a, b in map(ends, dashes())]
+    assert len(actual) == len(expected) and all(math.dist(a, b) < 1e-8 for a, b in zip(actual, expected))
+
     # 4: no way
     G.WCPins.Route(None, None)
     world.OnUpdate(world, 0.2)

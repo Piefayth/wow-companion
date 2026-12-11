@@ -275,46 +275,33 @@ local function drawLine(p, line, q, point, width, k, keep, n)
 		end
 		return n
 	end
-	-- counted back from the end, flowing toward it: the first dash's distance from the end, then every spacing
-	local spacing = (DASH + GAP) * k
-	local length = 0
-	for j = 2, q.n do length = length + math.sqrt((q.x[j] - q.x[j - 1]) ^ 2 + (q.y[j] - q.y[j - 1]) ^ 2) end
-	local phase = (clock() * FLOW * spacing) % spacing
-	local j, left = q.n, 0 -- walking back: the segment ending at point j, and the length from the end to point j
-	local back = spacing - phase
-	while back <= length and j > 1 do
-		local sx, sy = q.x[j] - q.x[j - 1], q.y[j] - q.y[j - 1]
-		local seg = math.sqrt(sx * sx + sy * sy)
-		while j > 1 and back > left + seg do
-			left = left + seg
-			j = j - 1
-			if j > 1 then
-				sx, sy = q.x[j] - q.x[j - 1], q.y[j] - q.y[j - 1]
-				seg = math.sqrt(sx * sx + sy * sy)
-			end
-		end
-		if j <= 1 then break end
-		-- a dash from here back DASH more, a piece on each segment it lies over (round a corner too)
-		local from, to = back, back + DASH * k
-		local jj, lj, dx, dy, dl = j, left, sx, sy, seg
-		while jj > 1 and from < to do
-			local a0, a1 = from - lj, math.min(to - lj, dl)
-			if a1 > a0 and dl > 0 then
-				local x0, y0, x1, y1 = keep(q.x[jj] - dx * a0 / dl, q.y[jj] - dy * a0 / dl, q.x[jj] - dx * a1 / dl, q.y[jj] - dy * a1 / dl)
-				if x0 then
+	-- Walk back from the route end. Invisible lengths still count toward dash phase.
+	local spacing, dash = (DASH + GAP) * k, DASH * k
+	local first = spacing - (clock() * FLOW * spacing) % spacing
+	local left, visible = 0, false
+	for j = q.n, 2, -1 do
+		local x, y = q.x[j], q.y[j]
+		local dx, dy = q.x[j - 1] - x, q.y[j - 1] - y
+		local length = math.sqrt(dx * dx + dy * dy)
+		local ax, ay, bx, by = keep(x, y, q.x[j - 1], q.y[j - 1])
+		if ax and length > 0 then
+			visible = true
+			dx, dy = dx / length, dy / length
+			local lo = (ax - x) * dx + (ay - y) * dy
+			local hi = (bx - x) * dx + (by - y) * dy
+			local back = first + spacing * math.max(0, math.ceil((left + lo - dash - first) / spacing)) - left
+			while back < hi do
+				local a, b = math.max(lo, back), math.min(hi, back + dash)
+				if a < b then
 					n = n + 1
-					drawSeg(p, n, line, x0, y0, x1, y1, point, width)
+					drawSeg(p, n, line, x + dx * a, y + dy * a, x + dx * b, y + dy * b, point, width)
 				end
-			end
-			from, lj, jj = lj + dl, lj + dl, jj - 1
-			if jj > 1 then
-				dx, dy = q.x[jj] - q.x[jj - 1], q.y[jj] - q.y[jj - 1]
-				dl = math.sqrt(dx * dx + dy * dy)
+				back = back + spacing
 			end
 		end
-		back = back + spacing
+		left = left + length
 	end
-	return n
+	return n, visible
 end
 -- whether the way moves by itself (drawn every frame): a walk's dashes flow
 local function flowing()
@@ -352,13 +339,14 @@ do
 		local l1from = l1 and l1.from or false
 		local p1 = l1 and l1.pts and l1.pts[1]
 		local fx, fy = p1 and p1.x, p1 and p1.y
-		if e >= 1 and not flowing() and drawn and drawn.e == 1 and drawn.version == route.version and drawn.pn == pn and drawn.pw == pw
+		if e >= 1 and drawn and not drawn.flow and drawn.e == 1 and drawn.version == route.version and drawn.pn == pn and drawn.pw == pw
 			and drawn.hc == hc and drawn.yards == yards and drawn.half == half and drawn.rotate == rotate
 			and drawn.facing == facing and drawn.fx == fx and drawn.fy == fy and drawn.l1from == l1from then return end
 		drawn = drawn or {}
 		drawn.version, drawn.pn, drawn.pw, drawn.hc = route.version, pn, pw, hc
 		drawn.yards, drawn.half, drawn.rotate, drawn.facing = yards, half, rotate, facing
 		drawn.fx, drawn.fy, drawn.l1from, drawn.e = fx, fy, l1from, e
+		drawn.flow = false
 		local on = WCPins.OnMinimap
 		rr = half - 2
 		local n, k = 0, 0
@@ -371,7 +359,9 @@ do
 				local w = display(s, i, keyOf(line), e, line.from, pn, pw)
 				for j = 1, w.n do q.x[j], q.y[j] = on(w.x[j], w.y[j], pn, pw, scale, rotate, facing) end
 				q.n = w.n
-				n = drawLine(p, line, q, "CENTER", 3, 0.8, keep, n)
+				local visibleWalk
+				n, visibleWalk = drawLine(p, line, q, "CENTER", 3, 0.8, keep, n)
+				if visibleWalk then drawn.flow = true end
 			end
 		end
 		for _, m in ipairs(route.marks or NOMARKS) do
