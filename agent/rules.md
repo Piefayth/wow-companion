@@ -50,7 +50,8 @@ answered by their tool below.
   [--min-demand] [--known] [--sort]`.
 - Is an item really in Forever, and what is it? `items.py <item>` (live, refused, silent,
   shipped-unasked; its name, quality, levels, class, prices, plus client-table base armor,
-  stats, resistances, weapon damage/speed, set membership/bonuses and item effects; `items.py
+  stats, resistances, weapon damage/speed, set membership/bonuses and item effects, and the
+  quests other players recorded asking for it (an objective) apart from those rewarding it; `items.py
   compare <current...> -- <proposed...>` compares one or more pieces with stat and set-bonus
   deltas): the client's shipped tables miss server hotfixes and include withheld items, so check
   it before naming any item to the player; base definitions omit enchants, random suffixes and
@@ -64,7 +65,7 @@ answered by their tool below.
   this character's taxi discovery and charts, recorded durations, transport sides,
   last bind, walked share and dated hostile sightings. Map positions are thousandths,
   world positions are yards. Distance rows accept a target such as `npc:9136`.
-- Quest ID or title: `harvest.py quest <id or title>` joins cache links, common earlier
+- Quest ID or title: `harvest.py quest <id or title>` joins its objectives apart from its rewards, cache links, common earlier
   completions and each character's dated log, completion and giver windows. Add
   `--blizzard` for the server's published quest requirement expression. The Compendium's
   quest summary also reads the offer currently open for this character.
