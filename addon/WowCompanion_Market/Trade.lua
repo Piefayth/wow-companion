@@ -91,9 +91,7 @@ local T = WC.Trade -- begun by Coins.lua
 local press, pressing, agentCode = WC.Press, WC.Pressing, WC.AgentCode
 
 local openHouse = WC.Market.Open
-local cancel   -- { auction, id, units, total, cost, by, at } until the house answers
-local CANCEL_WAIT = 5 -- seconds a cancel waits on the house's answer before another may be asked
-local function cancelling() return cancel ~= nil and GetTime() - cancel.at < CANCEL_WAIT end
+local cancel   -- the outstanding request, even if the player closes the house before its reply
 local posting -- the one post path (below)
 
 local owned = {}     -- the player's listings as the house last sent them
@@ -120,7 +118,7 @@ local function trades(who)
 	return db.trades[who]
 end
 local function note(ev, t)
-	t.ev, t.at, t.house = ev, time(), openHouse()
+	t.ev, t.at, t.house = ev, time(), t.house or openHouse()
 	table.insert(trades(), t)
 	return t
 end
@@ -153,7 +151,7 @@ local purchase = WC.PurchaseModel.New({
 	players = pressing, agent = agentCode,
 	open = function() return openHouse() ~= nil end,
 	bidPlaced = function() return Enum.AuctionHouseNotification and Enum.AuctionHouseNotification.BidPlaced end,
-	busy = function() return posting.Sending() or cancelling() end,
+	busy = function() return posting.Sending() or cancel ~= nil end,
 	note = function(ev, t)
 		local r = note(ev, t)
 		-- the house changed under the look: a buy took a listing, a bid raised the least next
@@ -427,7 +425,7 @@ posting = WC.PostModel.New({
 	ah = ah, status = Enum.ItemCommodityStatus, find = inBags, coins = money, now = time, by = pressedBy,
 	players = pressing,
 	open = function() return openHouse() ~= nil end,
-	busy = function() return purchase.Sending() or cancelling() end,
+	busy = function() return purchase.Sending() or cancel ~= nil end,
 	looking = function(id, loc) return T.Looking(select(2, T.LookKey(id, loc))) end,
 	gold = GetMoney,
 	note = function(ev, t)
@@ -537,7 +535,7 @@ end
 function T.CanCancel(auctionID)
 	if not openHouse() then return false, "Not here" end
 	if not ownedRead then return false, "Reading" end
-	if cancelling() or purchase.Sending() or posting.Sending() then return false, "Busy" end
+	if cancel or purchase.Sending() or posting.Sending() then return false, "Busy" end
 	local a
 	for _, x in ipairs(owned) do if x.auction == auctionID and x.status == "active" then a = x end end
 	if not a then return false, "Gone" end
@@ -546,7 +544,7 @@ function T.CanCancel(auctionID)
 	if cost > GetMoney() then return false, "Gold" end
 	return true, nil, a, cost
 end
-function T.Cancelling() return cancelling() and cancel or nil end
+function T.Cancelling() return cancel end
 
 -- how a listing of this character's left the house: "cancelled", "expired" or "unlisted" as the record
 -- ended it, nil while it is up. The newest fact wins: a full list read after the record's line that still
@@ -575,11 +573,9 @@ function T.Cancel(auctionID)
 		if not FOR_NOW[why] then WC.Send("AH_PRESS_FAILED", by, why) end
 		return
 	end
-	cancel = { auction = auctionID, id = a.id, link = a.link, units = a.units, total = a.total, cost = cost, by = by, at = GetTime() }
+	cancel = { auction = auctionID, id = a.id, link = a.link, units = a.units, total = a.total, cost = cost, by = by, house = openHouse() }
 	ah.CancelAuction(auctionID)
 	WC.Send("AH_CANCEL")
-	-- unanswered, it stops holding the house's presses off: the pages told then
-	C_Timer.After(CANCEL_WAIT, function() WC.Send("AH_CANCEL") end)
 end
 
 -- the event's argument is not the auction (0 in a purchase, 114 for a cancel,
@@ -589,7 +585,7 @@ local function onCancelled()
 	if not c or purchase.Sending() then return end
 	cancel = nil
 	WC.Send("AH_CANCEL")
-	note("cancelled", { auction = c.auction, id = c.id, units = c.units, total = c.total, cost = c.cost, by = c.by })
+	note("cancelled", { auction = c.auction, id = c.id, units = c.units, total = c.total, cost = c.cost, by = c.by, house = c.house })
 	WC.Send("AH_GONE", c.auction, c.id, "cancelled", c.by)
 	T.Stale(c.id)
 	WC.Say(("Cancelled %s x%d (cost %s; the deposit is lost); it comes back by mail."):format(
@@ -787,7 +783,6 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 	elseif event == "AUCTION_HOUSE_CLOSED" then
 		purchase.Event("AUCTION_HOUSE_CLOSED")
 		reads.Event(event)
-		cancel = nil
 	elseif event == "PLAYER_LOGIN" or event == "PLAYER_MONEY" then
 		-- each character's gold at every change, read from another character and on the PC;
 		-- GetMoney() at PLAYER_LOGOUT answered 0 for every character (2026-12-02)

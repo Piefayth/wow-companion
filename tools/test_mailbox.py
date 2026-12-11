@@ -346,6 +346,7 @@ end })
 """
 GATE_WALK = r"""
 MONEY = 1e9
+WC.ItemName = tostring
 for _, name in ipairs({ "SendMail", "DeleteInboxItem", "ReturnInboxItem" }) do _G[name] = function() ACTED[#ACTED + 1] = name end end
 local take = TakeInboxItem
 TakeInboxItem = function(i, slot) if INBOX[i] and (INBOX[i].cod or 0) > 0 then ACTED[#ACTED + 1] = "a COD paid" end return take(i, slot) end
@@ -406,6 +407,7 @@ if WAY == "control" then
 	end
 	pressed("C_AuctionHouse.StartCommoditiesPurchase", WC.Trade.Buy, 4234, 1, 100)
 	pressed("C_AuctionHouse.CancelAuction", WC.Trade.Cancel, 1)
+	house("AUCTION_HOUSE_SHOW_ERROR")
 	-- a cancel: Reading until this visit's listings are in; the listing's active row, not a sold part under
 	-- its ID; who pressed it carried into its record and AH_GONE; the house's refusal its presser's failure; a
 	-- listing a later list no longer has unlisted (sold out, or cancelled in Blizzard's window), unless the
@@ -424,8 +426,9 @@ if WAY == "control" then
 		house("AUCTION_HOUSE_SHOW")
 		local ok, why = WC.Trade.CanCancel(1)
 		if ok or why ~= "Reading" then problems[#problems + 1] = "a cancel before this visit's listings: " .. tostring(why) end
-		ah.GetNumOwnedAuctions = function() return 2 end
+		ah.GetNumOwnedAuctions = function() return 3 end
 		ah.GetOwnedAuctionInfo = function(i)
+			if i == 3 then return { auctionID = 2, itemKey = { itemID = 4234 }, quantity = 1, buyoutAmount = 9, status = 0 } end
 			if i == 1 then return { auctionID = 1, itemKey = { itemID = 4234 }, itemLink = "L4234", quantity = 2, buyoutAmount = 10, status = Enum.AuctionStatus.Sold } end
 			return { auctionID = 1, itemKey = { itemID = 4234 }, itemLink = "L4234", quantity = 3, buyoutAmount = 5, status = 0 }
 		end
@@ -433,6 +436,12 @@ if WAY == "control" then
 		local _, _, a = WC.Trade.CanCancel(1)
 		if not (a and a.status == "active" and a.units == 3) then problems[#problems + 1] = "a cancel took a sold part of its auction" end
 		pcall(WC.Press, "the test's press", function() WC.Trade.By(42) WC.Trade.Cancel(1) end)
+		NOW = NOW + 6
+		house("AUCTION_HOUSE_CLOSED")
+		house("AUCTION_HOUSE_SHOW")
+		house("OWNED_AUCTIONS_UPDATED")
+		pcall(WC.Press, "second cancel", WC.Trade.Cancel, 2)
+		assert(WC.Trade.Cancelling().auction == 1, "a later press replaced the outstanding cancel")
 		house("AUCTION_CANCELED")
 		local record = WC.Trade.Record()
 		local last = record[#record]
