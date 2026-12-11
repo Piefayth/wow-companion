@@ -7,7 +7,7 @@ Harvest chunks, shipped walking maps and local client tables.
 The clock below is calibrated to the two observed December 2026 uptimes.
 Example (paths are local directories or files):
     extract --logs LOGS --prefixes SNAPSHOT.json --data BUILD --truth positions.csv
-    score --truth positions.csv --data BUILD --archive CHUNKS --out RESULTS
+    score --truth positions.csv --data BUILD --through-chunk CHUNKS/1059.txt --out RESULTS
 """
 import argparse
 import calendar
@@ -253,7 +253,7 @@ class Exposure:
         return i >= 0 and t <= ends[i]
 
 
-def replay(data, archive):
+def replay(data, last_chunk):
     """Feed serialized chunks to Records and Checklist's production record dispatch.
 
     Only the client APIs used by the offline fold and ground reader are supplied.
@@ -293,9 +293,10 @@ def replay(data, archive):
     c = g.HarvestChecklist
     exposure = Exposure()
     c.OnRecord(exposure.record, lua.table())
-    chunks = sorted(archive.glob("[0-9]*.txt"), key=lambda p: int(p.stem))
-    if not chunks:
-        raise ValueError("archive has no numbered chunks")
+    if not last_chunk.is_file() or not last_chunk.stem.isdigit() or last_chunk.suffix != ".txt":
+        raise ValueError("specify the last numbered .txt chunk in the snapshot")
+    chunks = sorted((p for p in last_chunk.parent.glob("*.txt")
+                     if p.stem.isdigit() and int(p.stem) <= int(last_chunk.stem)), key=lambda p: int(p.stem))
     digest = hashlib.sha256()
     for i, p in enumerate(chunks):
         if int(p.stem) != int(chunks[0].stem) + i:
@@ -427,7 +428,7 @@ def distribution(out):
 
 
 def score_maps(args):
-    lua, c, exposure, world_zones = replay(args.data, args.archive)
+    lua, c, exposure, world_zones = replay(args.data, args.through_chunk)
     step = c.Grid.SHAPE
     pairs = defaultdict(list)
     with args.truth.open(encoding="ascii", newline="") as src:
@@ -502,7 +503,7 @@ def main():
     score = commands.add_parser("score")
     score.add_argument("--data", type=Path, required=True)
     score.add_argument("--truth", type=Path, required=True)
-    score.add_argument("--archive", type=Path, required=True, help="one install's numbered Harvest chunks")
+    score.add_argument("--through-chunk", type=Path, required=True, help="last numbered archive file, inclusive")
     score.add_argument("--out", type=Path, required=True)
     score.set_defaults(run=score_maps)
     args = cli.parse_args()

@@ -83,7 +83,9 @@ class TruthTest(unittest.TestCase):
                 return line(1, kind="dialog", src="npc", id=npc, map=3, x=500, y=250, window="gossip")
             (root/"0.txt").write_text(header("login", 0, "none") + "\n" + window(7))
             (root/"1.txt").write_text(header("chunk", 2, "party") + "\n" + window(8))
-            lua, c, _, zones = pt.replay(root, root)
+            (root/"2.txt").write_text(header("login", 4, "none") + "\n" + window(8))
+            last = root/"1.txt"
+            lua, c, _, zones = pt.replay(root, last)
             self.assertEqual(zones, {3})
             self.assertEqual(c.journal.liveScope, pt.BOOT)
             d = pt.display(lua, c, 7, 3)
@@ -98,7 +100,7 @@ class TruthTest(unittest.TestCase):
                 w.writerows([(7, 3, pt.BOOT, 750, 500, 500, 250, 0, 1, 1, 42),
                              (8, 3, pt.BOOT, 750, 500, 500, 250, 1, 0, 0, 42),
                              (8, 0, pt.BOOT, 2, 3, None, None, 1, 0, 0, 229)])
-            pt.score_maps(SimpleNamespace(data=root, archive=root, out=root, truth=truth))
+            pt.score_maps(SimpleNamespace(data=root, through_chunk=last, out=root, truth=truth))
             with (root/"distribution.csv").open() as src:
                 all_rows = next(r for r in csv.DictReader(src) if r["tier"] == "full" and r["sample"] == "all")
             self.assertEqual([all_rows[k] for k in ("lines", "scored_lines", "hits", "empty_pairs", "pooled_recall")],
