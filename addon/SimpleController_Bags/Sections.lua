@@ -21,7 +21,7 @@
 SimpleControllerBags = SimpleControllerBags or {}
 local B = SimpleControllerBags
 
-B.sections = {
+B.sections = B.sections or {
 	order = { "items" },
 	title = { items = BAGSLOTTEXT or "Items" },
 	of = function() return "items" end,

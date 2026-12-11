@@ -317,7 +317,7 @@ C_EncodingUtil = {
 	DecodeBase64 = timed(function(s) return PY_B64DEC(s) end),
 }
 Enum = Enum or {}
-Enum.CompressionMethod = { Deflate = 0, Zlib = 1, Gzip = 2 }
+Enum.CompressionMethod = rawget(Enum, "CompressionMethod") or { Deflate = 0, Zlib = 1, Gzip = 2 }
 -- a value as a save holds it (load_all's --keep)
 local function literal(v, out)
 	local t = type(v)

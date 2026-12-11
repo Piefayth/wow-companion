@@ -624,7 +624,6 @@ end
 -- the player's place: Home asks each need's tile, Find each need's row, and each asked alone walked
 -- every entry (ten needs, ten passes, a list per entry per pass: Home's model took 7.5 ms on average
 -- in the game, 2026-12-04)
-FX.nearestMemo = nil
 function M.nearestAll()
 	local pmap, px, py = player()
 	local memo = FX.nearestMemo
@@ -745,8 +744,8 @@ end
 -- first of the readers: the words the player typed are what the page waits on most, and the places'
 -- share would otherwise take the whole slice while a list's places are solved
 -- (once the index is built: the search's reader says so before it)
-table.insert(L.R, 1, { words = "Finding matches", pending = function(ent) return FX.job ~= nil and FX.built and ent.place.kind == "home" end,
-	progress = function() return FX.job and FX.job.i - 1 or 0, FX.job and FX.job.m and #FX.job.m.keys or 0 end, work = function() return FX.searchWork() end })
+L.reader("matches", { words = "Finding matches", pending = function(ent) return FX.job ~= nil and FX.built and ent.place.kind == "home" end,
+	progress = function() return FX.job and FX.job.i - 1 or 0, FX.job and FX.job.m and #FX.job.m.keys or 0 end, work = function() return FX.searchWork() end }, 1)
 
 -- The search's matches, under Home's search row while words are asked: what they match ranked
 -- (Find.lua's exact rule and order), each row saying why at its right
@@ -1629,9 +1628,10 @@ function M.lootKind(l)
 end
 -- An item's sources can be a thousand rows. One sliced job serves every reader.
 -- Open navigation entries retain results. Jobs retain their inputs until completion.
-local ways = setmetatable({}, { __mode = "v" })
-local readers = setmetatable({}, { __mode = "k" })
-local pendingWays = {}
+bs.ways = bs.ways or setmetatable({}, { __mode = "v" })
+bs.wayReaders = bs.wayReaders or setmetatable({}, { __mode = "k" })
+bs.pendingWays = bs.pendingWays or {}
+local ways, readers, pendingWays = bs.ways, bs.wayReaders, bs.pendingWays
 -- whether made ways a and b say the same: each value the same, a table's by what it holds (a
 -- section's rows, a row's columns, door and place, a few levels down; an entry the same one), never
 -- what the layout wrote on a row it laid (its table's columns, whether it took two lines)
@@ -1749,13 +1749,13 @@ function M.waysWork()
 end
 -- the page's one status while a page waits on an item's ways (L, the readers): before the journal's
 -- reader so packed per-item facts finish immediately without waiting on unrelated global work
-table.insert(L.R, 2, { words = "Finding where it comes from",
+L.reader("ways", { words = "Finding where it comes from",
 	pending = function(ent)
 		local w = ways[itemOf(ent.place) or false]
 		return w ~= nil and w.job ~= nil and (w.sections == nil or w.sections.localPending)
 	end,
 	progress = function() return 0, 1 end,
-	work = function() return M.waysWork() end })
+	work = function() return M.waysWork() end }, 2)
 function M.itemWaySections(id, pace)
 	local localPending = not FX.localItemsReady()
 	local deferred = not C.Ready() or C.Holding("book")
@@ -4861,7 +4861,7 @@ local function zoneRows(ent, items)
 end
 
 -- the place's items (each list's, the thing's, Home's)
-function M.of(ent)
+local function model(ent)
 	local place = ent.place
 	-- (Home's waits are said in its status line, never a list's bar: C.BookFinding draws it again)
 	if place.kind == "home" then return { items = (homeItems(ent)) } end
@@ -5103,6 +5103,13 @@ function M.openPoint(b)
 	if it and it.placed then UI.openSubjectMap(it.map, it) end
 end
 
+
+local views = {}
+function M.of(ent)
+	local kind = ent.place.set or ent.place.kind
+	if not views[kind] then views[kind] = WC.Perf.Wrap("Compendium model: " .. kind, model) end
+	return views[kind](ent)
+end
 
 bs.entryAtlas = entryAtlas
 bs.onMap = onMap

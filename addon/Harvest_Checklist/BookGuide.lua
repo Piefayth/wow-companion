@@ -41,7 +41,7 @@ local keyOf, placeOf, best, nameOf, player = bs.keyOf, bs.placeOf, bs.best, bs.n
 -- with none, the arrow gives way as above.
 -- When the thing's nameplate appears (NAME_PLATE_UNIT_ADDED with its creature ID, read through
 -- Game.lua) a line says it is in view. Only reaching a place advances the guide.
-local GD = { frame = CreateFrame("Frame") }
+local GD = bs.GD or { frame = CreateFrame("Frame") }
 -- a thing's places on its map for the guide
 local function guidePlaces(placed)
 	local out = {}

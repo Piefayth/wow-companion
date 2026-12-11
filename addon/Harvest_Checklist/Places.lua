@@ -12,9 +12,9 @@
 -- seen where it was dragged). How often it was there when its ground was looked at is T.Occupancy's. A database never puts a thing
 -- anywhere: its spawns are claims about a world that changes by season, quest state and phase (the
 -- player, 2026-12-03). The Compendium (BookTab.lua) asks it of each creature it shows.
-local T = {}
 HarvestChecklist = HarvestChecklist or {}
-HarvestChecklist.Places = T
+HarvestChecklist.Places = HarvestChecklist.Places or {}
+local T = HarvestChecklist.Places
 
 -- The distances a record bounds, measured on Forever (player/research/plate-triangulation-results.md,
 -- run 10, the truth a circle fitted to interaction distance 1's crossings; a bound too wide only
