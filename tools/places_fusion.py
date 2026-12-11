@@ -10,9 +10,12 @@ Run each command with python -I tools/guard.py tools/places_fusion.py <command> 
     measure  --dir DIR --lives LIVES.csv
              the intersections: pinned undisturbed positions of paired lives, sensor
              calibration per kind, creature movement measured in the log
-    score    --dir DIR --truth HOLDOUT.csv --data BUILD --through-chunk CHUNKS/1059.txt --cut DATE ...
-             today's Places, logged cells, smoothed log density and the fused method at
-             equal size on later days
+    score    --dir DIR --lives LIVES.csv --truth HOLDOUT.csv --data BUILD --through-chunk CHUNKS/1059.txt --cut DATE ...
+             today's Places, logged cells, smoothed log density and the fused method on later
+             days, each at 1, 2, 5 and 10 times the fewest cells holding them, at its own drawn
+             size and at Places' drawn size
+    summarize --dir DIR
+             recall with day-level uncertainty by cut, sample, method, size and group
 
 Coordinates are yards east and south of a UI map's north-west corner (places_truth.frames).
 Harvest's x, y are thousandths of that map: east = x * width / 1000, south = y * height / 1000.
@@ -1435,11 +1438,12 @@ def score_cut(args, first_day, out_rows, summary, lives, tracks, deaths, pairs, 
             if not occupied:
                 continue
             need = len(occupied)
+            places = sum(1 for v in methods["Places"][sample].values() if v > 0)
             for name, scores in methods.items():
                 sc = scores[sample]
                 drawn = sum(1 for v in sc.values() if v > 0)
-                for k in (*SIZES, "drawn"):
-                    budget = drawn if k == "drawn" else k*need
+                for k in (*SIZES, "drawn", "as Places"):
+                    budget = drawn if k == "drawn" else places if k == "as Places" else k*need
                     w = inclusion(sc, budget)
                     for day, counts in sorted(by_day.items()):
                         cs = counts[sample]
@@ -1472,7 +1476,8 @@ def score(args):
 def summarize(args):
     """Pooled recall per cut, sample, method and size, with a whole-day bootstrap (2000
     resamples of the held-out days), leave-one-day-out ranges, one vote per pair, and
-    the pairs each method can draw at all; also by group and for the largest pairs."""
+    the pairs each method can draw at all; also by group and for the largest pairs; and the
+    fused method's gain over each other method on the same resampled days (fusion-gains.csv)."""
     import random
     rows = defaultdict(lambda: defaultdict(lambda: [0, 0.0]))   # key -> day -> [lines, hits]
     pair_rows = defaultdict(lambda: [0, 0.0])
@@ -1482,7 +1487,7 @@ def summarize(args):
     with (args.dir/"fusion-scores.csv").open(newline="") as f:
         for r in csv.DictReader(f):
             pair = (int(r["npc"]), int(r["map"]))
-            meta[pair] = (r["open_world"] == "1", int(r["harvest_lives"]))
+            meta[r["cut"], pair] = (r["open_world"] == "1", int(r["harvest_lives"]))
             groups = ["all pairs", "open world" if r["open_world"] == "1" else "instanced",
                       "Harvest saw the kind" if int(r["harvest_lives"]) else "Harvest never saw it"]
             if r["npc"] != "4949":
@@ -1512,24 +1517,40 @@ def summarize(args):
         lodo = [(tot[1]-days[d][1])/(tot[0]-days[d][0]) for d in ds if tot[0] > days[d][0]]
         cut, sample, method, size, group = key
         votes = sorted(h/n for (c, s, m, z, p), (n, h) in pair_rows.items()
-                       if (c, s, m, z) == key[:4] and n and (group == "all pairs" or _in_group(meta[p], p, group)))
+                       if (c, s, m, z) == key[:4] and n and (group == "all pairs" or _in_group(meta[c, p], p, group)))
         out.append(dict(cut=cut, sample=sample, method=method, size=size, group=group, lines=tot[0],
                         hits=round(tot[1], 1), recall=round(tot[1]/tot[0], 4) if tot[0] else None,
                         ci_lo=round(boots[49], 4), ci_hi=round(boots[1949], 4),
                         lodo_lo=round(min(lodo), 4) if lodo else None, lodo_hi=round(max(lodo), 4) if lodo else None,
                         days=len(ds), pairs=len(votes), vote_median=round(median(votes), 4) if votes else None,
                         vote_p90=round(quantiles(votes, (.9,))[0], 4) if votes else None,
-                        drawn_pairs=len({p for p in drawn[cut, sample, method] if group == "all pairs" or _in_group(meta[p], p, group)})))
+                        drawn_pairs=len({p for p in drawn[cut, sample, method] if group == "all pairs" or _in_group(meta[cut, p], p, group)})))
     write_csv(args.dir/"fusion-summary.csv", out)
+    diffs = []
+    for (cut, sample, method, size, group), days in sorted(rows.items()):
+        if method != "fused":
+            continue
+        for other in ("Places", "logged cells", "smoothed log"):
+            od = rows[cut, sample, other, size, group]
+            ds = sorted(days)
+
+            def gain(pick):
+                n = sum(days[d][0] for d in pick)
+                return (sum(days[d][1] for d in pick) - sum(od[d][1] for d in pick))/n if n else 0
+            boots = sorted(gain([ds[rnd.randrange(len(ds))] for _ in ds]) for _ in range(2000))
+            diffs.append(dict(cut=cut, sample=sample, size=size, group=group, against=other,
+                              gain=round(gain(ds), 4), ci_lo=round(boots[49], 4), ci_hi=round(boots[1949], 4),
+                              days_ahead=sum(days[d][1] > od[d][1] for d in ds), days=len(ds)))
+    write_csv(args.dir/"fusion-gains.csv", diffs)
     big = []
     for (cut, sample), ps in pairs_all.items():
         sizes = {p: pair_rows[(cut, sample, "Places", "1", p)][0] for p in ps}
         for p in sorted(ps, key=lambda p: -sizes[p])[:12]:
-            row = dict(cut=cut, sample=sample, npc=p[0], map=p[1], lines=sizes[p], harvest_lives=meta[p][1])
+            row = dict(cut=cut, sample=sample, npc=p[0], map=p[1], lines=sizes[p], harvest_lives=meta[cut, p][1])
             for m in ("Places", "logged cells", "smoothed log", "fused"):
-                for z in ("1", "10", "drawn"):
+                for z in ("1", "10", "as Places", "drawn"):
                     n, h = pair_rows[(cut, sample, m, z, p)]
-                    row[f"{m} {z}x" if z != "drawn" else f"{m} drawn"] = round(h/n, 3) if n else None
+                    row[f"{m} {z}x" if z.isdigit() else f"{m} {z}"] = round(h/n, 3) if n else None
             big.append(row)
     write_csv(args.dir/"fusion-pairs-top.csv", big)
     print(len(out), "summary rows")
