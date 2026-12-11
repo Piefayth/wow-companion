@@ -3147,7 +3147,7 @@ def world(seed, plant=False):
         # a creature's page carries its loot (the window design, 2.4): the count in the heading, the
         # skinning apart, a group's kills apart, the interval and a kill's worth in the preview, the
         # rare drop's line in To fill in
-        for want in ("of 87 looted", "SKINNED", "IN A GROUP", "between", "A kill is worth", "may not have shown yet",
+        for want in ("of 87 looted", "SKINNED", "IN A GROUP", "between", "Kill worth", "Unseen under",
                      # the Haul (the window design, 2.5): Home's row, its runs, a zone's haul, an object's openings
                      "Haul", "FROM KILLS", "GATHERED", "This session", "All time", "an hour", "YOUR HAUL HERE", "MINED",
                      # the market (the window design, 2.1 to 2.3): Home's row, the Market list, an item's prices
