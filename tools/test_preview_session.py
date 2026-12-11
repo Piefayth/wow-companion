@@ -170,7 +170,7 @@ def worker(folder, mode):
     setup.write_text("P.Undo(function() undos=undos+1 end)", encoding="utf-8")
     with patch.object(preview, "send", lambda lua, seconds: exchange("ask", lua, seconds)), \
          patch.object(preview, "run", lambda *args: exchange("load", *args)), \
-         patch.object(preview, "shot", lambda rect, out: exchange("capture", rect, out)):
+         patch.object(preview, "shot", lambda rect, out: exchange("capture", rect, out, os.getpid())):
         def observe(rect, out, ask):
             assert ask('WowCompanion_Strip.Send(P.owns() and "observing")') == "observing"
         preview.main(["Chat", "--setup", str(setup), "--wait", "0", "--hold", str(folder / "release")], after_shot=observe)
@@ -180,6 +180,7 @@ def process(folder, stop):
     game = Game()
     prefix = [sys.executable, "-I", guard.__file__] if stop == "launcher" else guard.child()
     captured = holding = False
+    worker_handle = None
     with subprocess.Popen(prefix + [__file__, str(folder), stop], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, encoding="utf-8") as holder:
         try:
@@ -205,6 +206,9 @@ def process(folder, stop):
                         break
                 elif kind == "capture":
                     assert args[0] == [1, 748, 10, 763, 1024, 768] and game.g.win.shown
+                    if stop == "launcher":
+                        import _winapi
+                        worker_handle = _winapi.OpenProcess(_winapi.SYNCHRONIZE, False, args[2])
                     captured = True
                     reply = args[1]
                 else:
@@ -219,9 +223,11 @@ def process(folder, stop):
                     break
         finally:
             holder.kill()
-            if stop == "launcher":
-                # Only the launcher was killed. The worker closes its inherited stdout on death.
-                assert holder.stdout.read() == ""
+            if worker_handle is not None:
+                try:
+                    assert _winapi.WaitForSingleObject(worker_handle, 5000) == _winapi.WAIT_OBJECT_0
+                finally:
+                    _winapi.CloseHandle(worker_handle)
     game.g.advance(preview.LEASE_S + 1)
     game.restored()
     assert game.g.undos == (0 if stop == "loaded" else 1)
