@@ -600,6 +600,7 @@ do
 	function proto:Drop()
 		for _, t in pairs(listeners) do t[self] = nil end
 		for _, t in pairs(events) do t[self] = nil end
+		for _, t in pairs(labels) do t[self] = nil end
 	end
 
 	local function enable(m)
@@ -625,9 +626,10 @@ do
 	end
 
 	local function disable(m)
-		if not m.enabled then return end
-		m.enabled = false
-		if m.Disable then WC.Safely("module " .. m.name .. " Disable", m.Disable, m) end
+		if m.enabled then
+			m.enabled = false
+			if m.Disable then WC.Safely("module " .. m.name .. " Disable", m.Disable, m) end
+		end
 		m:Drop()
 	end
 
@@ -700,10 +702,11 @@ do
 		opts = opts or {}
 		local list = providers[cap] or {}
 		providers[cap] = list
-		for i = #list, 1, -1 do
-			if list[i].name == name then table.remove(list, i) end
+		local provider = { name = name, impl = impl, addon = opts.addon, rank = opts.rank or 0, check = opts.check }
+		for i, p in ipairs(list) do
+			if p.name == name then list[i] = provider return end
 		end
-		list[#list + 1] = { name = name, impl = impl, addon = opts.addon, rank = opts.rank or 0, check = opts.check }
+		list[#list + 1] = provider
 	end
 	-- A provider may pass opts.check: a function saying whether the other addon
 	-- still has what the provider calls (ok, or false and why). It runs once its

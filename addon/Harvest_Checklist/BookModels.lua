@@ -612,7 +612,6 @@ end
 -- the player's place: Home asks each need's tile, Find each need's row, and each asked alone walked
 -- every entry (ten needs, ten passes, a list per entry per pass: Home's model took 7.5 ms on average
 -- in the game, 2026-12-04)
-FX.nearestMemo = nil
 function M.nearestAll()
 	local pmap, px, py = player()
 	local memo = FX.nearestMemo

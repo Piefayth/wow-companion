@@ -21,8 +21,8 @@ local G = C.Grid
 -- each kind's pin, the map's own icons (Blizzard's atlases)
 
 
-local E = { EASE = 0.09, FADE = 0.15, frame = CreateFrame("Frame"), marks = {} }
-local pins, shadows = {}, {}
+local E = bs.E or { EASE = 0.09, FADE = 0.15, frame = CreateFrame("Frame"), marks = {} }
+local pins, shadows = bs.pins or {}, bs.shadows or {}
 local function texture(pool, i, layer, sub)
 	local t = pool[i]
 	if not t then
@@ -37,7 +37,7 @@ local function hideFrom(pool, n) for i = n + 1, #pool do pool[i]:Hide() end end
 -- ease only moves each pin in view, its shadow anchored to it once when laid, and shows or hides
 -- only those crossing the view's edge (each pin and shadow anchored again and shown every frame
 -- was most of an ease frame's 18 ms on the Map, book_replay, 2026-12-05)
-UI.pinShown = {}
+UI.pinShown = UI.pinShown or {}
 
 local function drawArrow()
 	local on = UI.shownOn
@@ -265,7 +265,7 @@ end
 -- place) to heatHigh (by the most). Insides under the heat map, edges over it.
 -- laid.pool: every layer { kind, key (what it draws), look, slot, frame, tex, lines, nt, nl, done,
 -- co, k (the scale its lines were set at), used }; laid.want: { layer, slot } shown now, in order
-local laid = { pool = {}, want = {}, slots = {}, SPAN = 1.4, use = 0, RANK = { fill = 1, heat = 2, edge = 3, open = 4 } }
+local laid = bs.laid or { pool = {}, want = {}, slots = {}, SPAN = 1.4, use = 0, RANK = { fill = 1, heat = 2, edge = 3, open = 4 } }
 function laid.texAt(l, i)
 	local t = l.tex[i]
 	if not t then
@@ -309,7 +309,7 @@ UI.OCC_EMPTY = 10
 -- drawn from (the creature shown, the guide's, the one just left), each of the rest let go: kept on
 -- every answer, the creatures browsed in a session held them all (most of 13 MB in the replay, 2026-12-05)
 UI.VIEWS_KEPT = 4
-UI.viewsOn = {}
+UI.viewsOn = UI.viewsOn or {}
 function UI.holdViews(a)
 	local on = UI.viewsOn
 	for i = #on, 1, -1 do
@@ -514,7 +514,7 @@ UI.WHERE = {
 	{ name = "Smoothed", close = 6 }, -- closed by a 24 yd disc (6 squares of 4 yd)
 	{ name = "With other players' records", others = 35 },
 }
-UI.where = 4
+UI.where = UI.where or 4
 function C.WhereNext()
 	UI.where = UI.where % #UI.WHERE + 1
 	WC.Say(("Compendium map: %s (%d of %d)"):format(UI.WHERE[UI.where].name, UI.where, #UI.WHERE))
@@ -1027,10 +1027,10 @@ end
 local FOG_VERSION = 1 -- tools/make_fog_art.py's VERSION
 local FOG_ART = [[Interface\AddOns\Harvest_Checklist\Art\Fog-]]
 local FOG_FILE = { edgeX = "Edge", edgeY = "Edge", mitre = "Mitre", round = "Round" }
-local fogs = {}
+local fogs = bs.fogs or {}
 -- how many of fogs may be shown: the pieces past those laid now are hidden up to it, never the
 -- whole pool again (every draw of a list, the fog off, walked the thousands of a map laid once)
-UI.fogShown = 0
+UI.fogShown = UI.fogShown or 0
 -- a thing of the set's place on map: { x, y } yards (its first spot, else area, else patch)
 local function centreOf(it, map)
 	local p = it.map == map and it.placed
@@ -1052,7 +1052,7 @@ end
 -- at once made the Map's push 8 to 10 ms on the real journal, 5 of them the fog).
 UI.FOG_SPAN = 1.4
 UI.FOG_VIEW_MS = 3 -- the view's share of the frame that pushes the Map
-UI.fogLaid = {}
+UI.fogLaid = UI.fogLaid or {}
 -- one row's pieces from column c0 to c1, after the n laid (UI.fogCtx: the map and the scale laid at)
 function UI.fogRow(row, c0, c1)
 	local x = UI.fogCtx
@@ -1270,7 +1270,7 @@ function UI.mapUnwalked()
 	UI.drawMapPlace(ent)
 end
 -- Mouse coordinates and hit rectangles use the same clipped viewport and art scale as placeMarks.
-local MP = {}
+local MP = bs.MP or {}
 function MP.point()
 	local v = UI.view
 	local l, t = v:GetLeft(), v:GetTop()

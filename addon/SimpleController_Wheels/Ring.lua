@@ -34,10 +34,10 @@
 --   SimpleControllerRing.Direction(i, four)  slot i's segment: dx, dy, angle
 
 local _, SW = ...
-local Ring = {}
-SimpleControllerRing = Ring
+SimpleControllerRing = SimpleControllerRing or {}
+local Ring = SimpleControllerRing
 Ring.PAGE = 8
-Ring.built = {} -- every ring built, for the cooldown events
+Ring.built = Ring.built or {} -- every ring built, for the cooldown events
 
 local WIDTH, HEIGHT = 540, 541 -- Forever's GamepadRadial, measured by Improved Forever
 local SCALE = 0.8 -- the wheel's body; the words under it stay full size
@@ -120,10 +120,11 @@ end
 -- events, as soon as Movement has gone by, so the blocker eats only Camera,
 -- and the frame's end hides it again. Show and Hide of these plain frames are
 -- allowed in a fight; their propagation is set once, at load.
-local takers = {}
-local blocker = CreateFrame("Frame")
+Ring.takers = Ring.takers or {}
+local takers = Ring.takers
+local blocker = Ring.blocker or CreateFrame("Frame")
 blocker:SetFrameStrata("TOOLTIP")
-local watcher = CreateFrame("Frame")
+local watcher = Ring.watcher or CreateFrame("Frame")
 watcher:SetFrameStrata("BACKGROUND")
 if blocker.EnableGamePadStick then
 	blocker:SetPropagateKeyboardInput(false)
@@ -132,8 +133,8 @@ if blocker.EnableGamePadStick then
 	watcher:SetPropagateKeyboardInput(true)
 	watcher:EnableGamePadStick(true)
 end
-blocker:Hide()
-watcher:Hide()
+if not Ring.blocker then blocker:Hide() watcher:Hide() end
+Ring.blocker, Ring.watcher = blocker, watcher
 local leftSeen, armed = false, false
 watcher:SetScript("OnGamePadStick", function(_, stick, x, y)
 	if stick == "Left" then
@@ -159,7 +160,8 @@ function Ring.Take(r, on)
 	if not any then blocker:Hide() end
 end
 
-local R = {}
+local R = Ring.methods or {}
+Ring.methods = R
 R.__index = R
 
 function Ring.Build(frame, opts)
@@ -461,7 +463,8 @@ function R:Cooldowns()
 		end
 	end
 end
-local cooldownEvents = CreateFrame("Frame")
+Ring.cooldownEvents = Ring.cooldownEvents or CreateFrame("Frame")
+local cooldownEvents = Ring.cooldownEvents
 cooldownEvents:RegisterEvent("SPELL_UPDATE_COOLDOWN")
 cooldownEvents:RegisterEvent("BAG_UPDATE_COOLDOWN")
 cooldownEvents:SetScript("OnEvent", function()

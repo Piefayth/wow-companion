@@ -30,14 +30,14 @@
 --
 -- This file: the table the other files share (Harvest), the one boundary every read
 -- of the game goes through (H.Read), and what several of them read.
-Harvest = {}
+Harvest = Harvest or {}
 local H = Harvest
 
 H.VERSION = 1
 
 -- Counted through the chunk and written as its last line: every read site's reads
 -- ("site") and how many of them the game hid ("site!"), and the measurements.
-H.counts = {}
+H.counts = H.counts or {}
 function H.Count(key)
 	H.counts[key] = (H.counts[key] or 0) + 1
 end
@@ -126,20 +126,20 @@ end
 
 -- fn, never in a fight: a call made in one runs once at its end. The map's lists
 -- (vignettes, quest lines, flight masters, POIs) are read only this way.
-local waiting = {}
+H.waiting = H.waiting or {}
 function H.Calm(fn)
 	return function()
-		if InCombatLockdown() then waiting[fn] = true else fn() end
+		if InCombatLockdown() then H.waiting[fn] = true else fn() end
 	end
 end
 
 -- A world list's lines as last written this session, by key: H.Changed says whether
 -- rec (a record of one map's list) differs from it, and keeps it when it does.
-local lists = {}
+H.lists = H.lists or {}
 function H.Changed(key, rec)
 	local line = H.Model.Line(rec, 0)
-	if lists[key] == line then return false end
-	lists[key] = line
+	if H.lists[key] == line then return false end
+	H.lists[key] = line
 	return true
 end
 
@@ -245,10 +245,11 @@ function H.Events(handlers, units)
 	return frame
 end
 
-local calm = CreateFrame("Frame")
+H.calm = H.calm or CreateFrame("Frame")
+local calm = H.calm
 calm:RegisterEvent("PLAYER_REGEN_ENABLED")
 calm:SetScript("OnEvent", function()
-	local due = waiting
-	waiting = {}
+	local due = H.waiting
+	H.waiting = {}
 	for fn in pairs(due) do fn() end
 end)
