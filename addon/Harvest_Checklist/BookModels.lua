@@ -3080,11 +3080,10 @@ local function dayWords(t)
 	if not (t and t > 0) then return nil end
 	return tonumber(date("%d", t)) .. date(" %b", t)
 end
--- other players' read as words: "Efficient Games, game build 1.60.1.71139, 3 or more players' files"
+-- other players' records as the player reads them, plainly and short: "EG Link, 3+ players" (the
+-- player, 2026-12-11: no build or file talk on a page; the Credits page names the source whole)
 local function egWords(build, sources, dataset)
-	local s = C.Claims.Source(build, dataset or "npcs")
-	return join({ s and s.name or "EG Link", "game build " .. tostring(s and s.build or "not known"),
-		sources and ("%d or more players' files"):format(sources) or nil }, ", ")
+	return join({ "EG Link", sources and ("%d+ players"):format(sources) or nil }, ", ")
 end
 -- The How we know level of a thing: plain sentences of where its facts came from (when the player
 -- last saw it and where, what they read of it and when, what other players' records hold of it and
@@ -3485,7 +3484,7 @@ function M.questHowSections(q)
 	local c = C.Claims.Quest(q)
 	local s = c and C.Claims.Source(c.build, "quests.enUS")
 	if s then
-		rows[#rows + 1] = { key = "qhow:theirs", note = ("Other players' records of it come from %s, game build %s."):format(s.name, tostring(s.build or "not known")) }
+		rows[#rows + 1] = { key = "qhow:theirs", name = "Other players' records", right = egWords(c.build, c.sources, "quests.enUS") }
 	end
 	local qo = C.Claims.QuestObjectives(q)
 	if qo then
@@ -4190,7 +4189,8 @@ function M.instanceSections(mapId)
 	if door then
 		out[#out + 1] = { label = "Entrance", right = "", rows = {
 			{ key = "inst:door", name = door.name or inst.name or ("Instance " .. mapId),
-				right = ("outside entrance (world %.0f, %.0f)"):format(door.x or 0, door.y or 0), atlas = "poi-town" } } }
+				-- a place is words or a map door, never raw world yards on a page (the player, 2026-12-11)
+				right = "", atlas = "poi-town" } } }
 	end
 	local wings = instanceWings(inst.encounters)
 	for wi, comp in ipairs(wings) do
@@ -4217,7 +4217,7 @@ function M.instanceSections(mapId)
 			atlas = ART.ready, link = { quest = h.quest }, go = P.thing("quest:" .. h.quest) }
 	end
 	if #qrows > 0 then out[#out + 1] = { label = "Quests inside (NPC hidden)", right = tostring(#qrows), rows = qrows } end
-	local hrows = { { key = "inst:src", note = ("Instance encounters and hidden-NPC quests come from %s."):format(egWords(inst.build, inst.sources, "encounters")) },
+	local hrows = { { key = "inst:src", name = "Bosses and quests inside", right = egWords(inst.build, inst.sources, "encounters") },
 		{ key = "inst:credits", name = "Credits", right = "", go = P.thing("credits:1"), atlas = "poi-town" } }
 	out[#out + 1] = { label = "How we know", right = "", rows = hrows }
 	return out
@@ -4297,8 +4297,8 @@ function M.encounterSections(encId)
 		end
 	end
 	local hrows = {}
-	if enc then hrows[#hrows + 1] = { key = "enc:how", note = ("Encounter combat-log counts come from %s."):format(egWords(enc.build, enc.sources, "encounters")) } end
-	for i, rs in ipairs(rollSrcs) do hrows[#hrows + 1] = { key = "enc:rhow:" .. i, note = ("Group-loot rolls come from %s."):format(rs) } end
+	if enc then hrows[#hrows + 1] = { key = "enc:how", name = "Kills and pulls", right = egWords(enc.build, enc.sources, "encounters") } end
+	for i, rs in ipairs(rollSrcs) do hrows[#hrows + 1] = { key = "enc:rhow:" .. i, name = "Loot rolls", right = rs } end
 	hrows[#hrows + 1] = { key = "enc:credits", name = "Credits", right = "", go = P.thing("credits:1"), atlas = "poi-town" }
 	out[#out + 1] = { label = "How we know", right = "", rows = hrows }
 	return out

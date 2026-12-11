@@ -30,6 +30,8 @@ pub(super) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
     let b = json!({"type":"boolean"});
     let strings = list(s.clone());
     let sections = list(reference("section"));
+    // what a value means, a compare's metric (PanelBuild's COMPARE_COL)
+    let metric = json!({"type":"string","enum":["price","vendor","bags","ilvl","level","kills","windows","place","distance"]});
     let mut kinds = Vec::new();
     let mut section = |kind: &str, mut props: Value, required: &[&str]| {
         for key in required {
@@ -48,12 +50,15 @@ pub(super) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
     );
     section("inventory", json!({"item":i}), &["item"]);
     section("chart", json!({"item":i,"span":s,"line":i,"house":s}), &["item"]);
-    section("list", json!({"entries":list(reference("entry"))}), &["entries"]);
-    section("compare", json!({"items":strings,"current":strings,"metrics":strings,"weights":reference("weights")}), &["items"]);
+    // a section's rows' weight in the panel's hierarchy: `lead` (the answer's own things, heavier) or
+    // `aside` (what it points to, lighter); none, the ordinary weight
+    let weight = json!({"type":"string","enum":["lead","aside"]});
+    section("list", json!({"entries":list(reference("entry")),"weight":weight}), &["entries"]);
+    section("compare", json!({"items":strings,"current":strings,"metrics":strings,"weights":reference("weights"),"weight":weight}), &["items"]);
     section("plan", json!({"steps":list(reference("stop"))}), &["steps"]);
     section("live", json!({"values":list(reference("value"))}), &["values"]);
     section("actions", json!({"buttons":list(reference("button"))}), &["buttons"]);
-    section("facts", json!({"rows":list(reference("fact"))}), &["rows"]);
+    section("facts", json!({"rows":list(reference("fact")),"weight":weight}), &["rows"]);
     json!({
         "page":object(json!({"to":s,"part":s,"title":s,"lead":s,"sections":sections,"views":list(reference("view"))}),&[]),
         "view":object(json!({"label":s,"to":s,"part":s,"sections":sections}), &["label"]),
@@ -73,14 +78,15 @@ pub(super) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
         ]},
         "button":object(json!({"label":s,"detail":s,"macro":s,"cost":b,"times":i,"guide":reference("place"),"pin":reference("place"),"to":s,"open_tab":b}),&["label"]),
         // a fact is a thing (its own door and icon) or a typed value the panel formats: never words; a
-        // value's `of` names the thing it is of (an address), so values of several things are a table
+        // value's `of` names the thing it is of (an address), so its values join that thing's row; its
+        // `metric` (a compare's: what the value means) lets the row state each meaning once
         "fact":{"anyOf":[
             object(json!({"kind":{"type":"string","enum":["thing"]},"to":s}),&["kind","to"]),
-            tagged(&["count","percent"],json!({"n":n,"of":s}),&["label","n"]),
-            tagged(&["money"],json!({"copper":i,"of":s}),&["label","copper"]),
+            tagged(&["count","percent"],json!({"n":n,"of":s,"metric":metric}),&["label","n"]),
+            tagged(&["money"],json!({"copper":i,"of":s,"metric":metric}),&["label","copper"]),
             tagged(&["date"],json!({"at":i,"of":s}),&["label","at"]),
             tagged(&["change"],json!({"before":n,"after":n,"money":b,"of":s}),&["label","before","after"]),
-            tagged(&["none"],json!({"of":s}),&["label"])
+            tagged(&["none"],json!({"of":s,"metric":metric}),&["label"])
         ]},
         "weights":object(json!({"source":{"type":"string","enum":["addon","profile","reasoning"]},"addon":s,"stats":{"type":"array","minItems":1,"items":reference("weight")}}),&["source","stats"]),
         "weight":object(json!({"stat":s,"weight":n}),&["stat","weight"])

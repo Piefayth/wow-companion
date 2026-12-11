@@ -635,10 +635,14 @@ local function addCompare(out, sec)
 		if #metrics > 0 then
 			row.cells = {}
 			local words = {}
+			row.parts = {}
 			for j, met in ipairs(metrics) do
 				local v = it.metrics[met]
 				row.cells[j] = v
 				words[j] = v and (COMPARE_WORDS[met] and COMPARE_WORDS[met](v) or v) or ((COMPARE_COL[met] or met) .. " " .. S.UNKNOWN)
+				-- its parts in order: each value's words and meaning (a value not known means nothing
+				-- another mention could repeat)
+				row.parts[j] = { key = v and met or nil, words = words[j] }
 			end
 			row.facts = table.concat(words, ", ")
 			-- its columns say what it is and where: the door's own value and detail would say it twice
@@ -945,7 +949,7 @@ local function addFacts(out, sec)
 	-- no heading the answer did not give (a made-up "FACTS" names nothing)
 	local heading = sec.label and sec.label:upper() or nil
 	local said, doors = false, #out.items
-	local subjects, labels, cells, things = {}, {}, {}, {}
+	local subjects, labels, cells, things, titles = {}, {}, {}, {}, {}
 	for i, r in ipairs(sec.rows or {}) do
 		if r.kind == "thing" then
 			local row = addressDoor(r.to, nil, nil, "fact:" .. i .. ":")
@@ -957,11 +961,15 @@ local function addFacts(out, sec)
 				cells[r.of] = {}
 				subjects[#subjects + 1] = r.of
 			end
-			if not labels[r.label] then
-				labels[r.label] = #labels + 1
-				labels[#labels + 1] = r.label
+			-- a value's meaning: its metric (a compare's), else its label; its column titled as a
+			-- compare's for a metric
+			local key = r.metric and COMPARE_COL[r.metric] and r.metric or ("label:" .. r.label)
+			if not labels[key] then
+				labels[key] = #labels + 1
+				labels[#labels + 1] = key
+				titles[#titles + 1] = r.metric and COMPARE_COL[r.metric] or r.label
 			end
-			cells[r.of][r.label] = { FACT[r.kind](r) }
+			cells[r.of][key] = { FACT[r.kind](r) }
 		else
 			if not said and heading then out.lines[#out.lines + 1] = { kind = "head", text = heading } end
 			said = true
@@ -977,15 +985,17 @@ local function addFacts(out, sec)
 		-- a thing this section lists as a thing carries its values on that row: one row a thing
 		local own = things[addr]
 		local row = own or addressDoor(addr, nil, nil, "factof:" .. k .. ":")
-		row.cells, row.right, row.detail = {}, nil, nil
+		row.cells, row.right, row.detail, row.parts = {}, nil, nil, {}
 		local words = {}
-		for j, label in ipairs(labels) do
-			local c = cells[addr][label]
+		for j, key in ipairs(labels) do
+			local c = cells[addr][key]
 			row.cells[j] = c and c[1] or nil
-			words[#words + 1] = label .. " " .. (c and c[1] or S.UNKNOWN)
+			local met = key:match("^label:") == nil and key or nil
+			words[#words + 1] = met and c and COMPARE_WORDS[met](c[1]) or (titles[j] .. " " .. (c and c[1] or S.UNKNOWN))
+			row.parts[j] = { key = c and key or nil, words = words[#words] }
 		end
 		row.facts = table.concat(words, ", ")
-		if k == 1 then row.label = { text = heading or "", cols = labels } end
+		if k == 1 then row.label = { text = heading or "", cols = titles } end
 		if not own then out.items[#out.items + 1] = row end
 	end
 end
@@ -1010,7 +1020,16 @@ local function flowOf(out, fn, answer)
 		local it = out.items[k]
 		local first = it.to and it.kind == "door" and out.items[out.at[it.to] or 0]
 		if first then
-			local note = it.facts ~= "" and it.facts or nil
+			-- what the later mention says that the row does not already: each meaning once on a row (a
+			-- metric or a label, never "2 kills" and "Kills logged 2"), in the later row's own order
+			first.has = first.has or {}
+			for _, p in ipairs(first.parts or {}) do if p.key then first.has[p.key] = true end end
+			local said = {}
+			for _, p in ipairs(it.parts or {}) do
+				if not (p.key and first.has[p.key]) then said[#said + 1] = p.words end
+				if p.key then first.has[p.key] = true end
+			end
+			local note = #said > 0 and table.concat(said, ", ") or nil
 			if it.detail and it.detail ~= "" then note = note and (note .. "\n" .. it.detail) or it.detail end
 			if note and note ~= first.detail then first.detail = first.detail and (first.detail .. "\n" .. note) or note end
 			if it.label and out.items[k + 1] and not out.items[k + 1].label then out.items[k + 1].label = it.label end
@@ -1022,7 +1041,9 @@ local function flowOf(out, fn, answer)
 	end
 	for to, it in pairs(mine) do out.at[to] = it end
 	-- a section's label once, where it first stands; none on a section that is one thing alone; never a
-	-- label an earlier section has (the player, 2026-12-11: "THE ITEM" twice, and useless even once)
+	-- label an earlier section has (the player, 2026-12-11: "THE ITEM" twice, and useless even once).
+	-- The answer's own sections: an embedded page keeps its own labels (with its BOSSES taken away, a
+	-- page's list of an instance's other bosses stood unnamed under the answer's, R14 hoj)
 	local function text(l) return type(l) == "table" and l.text or l end
 	local heads, said = {}, nil
 	for n = l0 + 1, #out.lines do
@@ -1030,11 +1051,12 @@ local function flowOf(out, fn, answer)
 	end
 	local alone = #out.items - i0 == 1 and #(out.tableLines or {}) == t0 and #out.lines - l0 == #heads
 	out.labels = out.labels or {}
+	if not answer then heads = {} end
 	for n = #heads, 1, -1 do
 		local t = out.lines[heads[n]].text
 		if alone or out.labels[t] then table.remove(out.lines, heads[n]) else said = said or t end
 	end
-	for n = i0 + 1, #out.items do
+	for n = i0 + 1, answer and #out.items or i0 do
 		local it = out.items[n]
 		local t = text(it.label)
 		if t and t ~= "" and (alone or out.labels[t] or (said and t == said)) then
@@ -1114,8 +1136,14 @@ function PB.Build(spec, viewKey, opts)
 				elseif ty == "facts" then addFacts(out, sec) end
 			end, ty ~= "page")
 			local prefix = i .. "/"
+			-- the section's weight in the panel's hierarchy, on each of its rows (Style.List's weight)
+			local weight = (sec.weight == "lead" or sec.weight == "aside") and sec.weight or nil
 			for j = first, #out.items do
 				local row = shallow(out.items[j])
+				if weight then
+					row.weight = weight
+					if row.icon then row.iconSize = weight == "lead" and S.LEAD_ICON or S.ASIDE_ICON end
+				end
 				if row.key then row.key = prefix .. row.key end
 				if row.mapMarkKey then row.mapMarkKey = prefix .. row.mapMarkKey end
 				out.items[j] = row

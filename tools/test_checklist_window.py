@@ -1658,8 +1658,9 @@ local known900 = SECTIONS_MADE("npcknown:900")
 local said900 = {}
 for _, r in ipairs(known900[1] and known900[1].rows or {}) do said900[#said900 + 1] = r.note or "" end
 said900 = table.concat(said900, " / ")
-for _, want in ipairs({ "You have not visited it.", "Other players read its shop (Efficient Games, game build 1.60.1.71139, 3 or more players' files).",
-	"Other players flew its routes (Efficient Games, game build 1.60.1.71139, 2 or more players' files)." }) do
+-- a source named plainly and short (the player, 2026-12-11): no build or file talk on a page
+for _, want in ipairs({ "You have not visited it.", "Other players read its shop (EG Link, 3+ players).",
+	"Other players flew its routes (EG Link, 2+ players)." }) do
 	if not said900:find(want, 1, true) then problem("the claimed vendor's How we know lacks %q: %s", want, said900) end
 end
 if not (known900[#known900] and known900[#known900].label == "Credits" and known900[#known900].rows[1].go) then problem("the claimed vendor's How we know has no Credits last") end
@@ -1727,7 +1728,7 @@ if not before:find("cq:prev:777=before it", 1, true) then problem("quest 778's Q
 local q777 = SECTIONS_MADE("quest:777")
 if not (q777[#q777].label == "How we know" and q777[#q777].rows[1].go.key == "questknown:777") then problem("quest 777's page ends in %s", q777[#q777].label) end
 local qsaid = SECTIONS_MADE("questknown:777")[1].rows
-if not (qsaid[#qsaid] and (qsaid[#qsaid].note or ""):find("Efficient Games", 1, true)) then problem("quest 777's How we know names no source") end
+if not (qsaid[#qsaid] and qsaid[#qsaid].name == "Other players' records" and (qsaid[#qsaid].right or ""):find("^EG Link")) then problem("quest 777's How we know names no source") end
 -- an item: who sells it and what dropped it, theirs, each with its sample (a way's level's evidence
 -- names whose)
 local sold, soldWords = rowsOf("getsell:159", "Sold by (EG Link)")

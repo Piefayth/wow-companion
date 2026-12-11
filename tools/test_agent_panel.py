@@ -1325,6 +1325,44 @@ do
 	assert(r1.label.text == "DROP TABLES" and r1.label.cols[1] == "Kills" and r1.label.cols[2] == "Pulls", "a column each label")
 	assert(r1.cells[1] == "4" and r1.cells[2] == nil and r2.cells[1] == "2" and r2.cells[2] == "None known"
 		and r1.facts == "Kills 4, Pulls " .. WC.Style.UNKNOWN and r2.facts == "Kills 2, Pulls None known", "each row's own values, cells and words")
+	-- a row states each meaning once (R14 hoj: "2 kills" and "Kills logged 2" on one row): a value whose
+	-- metric the row already states is not said again; a value of another meaning joins it
+	local meant = WC.PanelBuild.Build({ sections = {
+		{ kind = "compare", label = "Bosses", items = { "npc:9033", "npc:9019" }, metrics = { "kills" } },
+		{ kind = "facts", label = "Their loot", rows = {
+			{ kind = "count", label = "Kills logged", metric = "kills", n = 4, of = "npc:9033" },
+			{ kind = "count", label = "Times it dropped", n = 0, of = "npc:9033" },
+		} },
+	} })
+	assert(#meant.items == 2 and meant.items[1].detail == "Times it dropped 0",
+		"the kills said once, the new meaning joining the row, got " .. tostring(meant.items[1].detail))
+	-- an embedded page keeps its own labels, whatever the answer's sections are called
+	local real = WC.Pages.Resolve
+	WC.Pages.Resolve = function(address, o)
+		if address == "instance:230" then
+			return { items = { { kind = "door", key = "b1", name = "Lord Roccor", to = "encounter:228", label = "BOSSES" },
+				{ kind = "door", key = "b2", name = "Ring of Law", to = "encounter:230" } } }
+		end
+		return real(address, o)
+	end
+	local paged = WC.PanelBuild.Build({ sections = {
+		{ kind = "compare", label = "Bosses", items = { "npc:9033", "npc:9019" }, metrics = { "kills" } },
+		{ kind = "page", to = "instance:230" },
+	} })
+	WC.Pages.Resolve = real
+	local pageRow
+	for _, it in ipairs(paged.items) do if it.to == "encounter:228" then pageRow = it end end
+	assert(pageRow and pageRow.label == "BOSSES", "the embedded page's own label stays, got " .. tostring(pageRow and pageRow.label))
+	-- a section's weight on its rows: lead (the answer's own things) and aside (what it points to)
+	local weighed = WC.PanelBuild.Build({ sections = {
+		{ kind = "list", weight = "lead", entries = { { to = "npc:9019" } } },
+		{ kind = "list", label = "See also", weight = "aside", entries = { { to = "quest:9002" }, { to = "item:8170" } } },
+	} })
+	assert(weighed.items[1].weight == "lead" and weighed.items[2].weight == "aside" and weighed.items[3].weight == "aside",
+		"each row carries its section's weight")
+	for _, it in ipairs(weighed.items) do
+		if it.icon then assert(it.iconSize == (it.weight == "lead" and WC.Style.LEAD_ICON or WC.Style.ASIDE_ICON), "its icon sized by its weight") end
+	end
 	-- the answer's lead: its own line, first, above every section (the player, 2026-12-11)
 	local led = WC.PanelBuild.Build({ lead = "Nothing on record drops it.", sections = {
 		{ kind = "list", label = "Pages", entries = { { to = "npc:9033" }, { to = "npc:9019" } } },

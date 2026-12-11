@@ -404,13 +404,23 @@ alt listed with zeros.
 - **A section's label names its things**, a few words, said once: a section that is one thing alone
   has none, and two sections never share one. A label never carries evidence ("(no loot record links
   either one)"): what is known or not shows in the rows' values and the lines under their names.
+- **A row states each value once**: a value's meaning (a compare's metric, or a fact's `metric`) is
+  said once on a thing's row, whichever section brings it ("2 kills" and "Kills logged 2" never both).
+- **A source is named plainly and short** ("EG Link, 2+ players"), or left to its own page (the
+  Credits page names it whole): no build numbers, file counts or dataset names on a page.
+- **A place is words or a map door**: never raw coordinates ("world -7178, -929") on a page.
+- **Every section belongs to the answer**: an embedded page brings all its sections, so a page is
+  embedded whole only when the answer is that page; one part of it is `part`, and a door to it is a
+  row. An embedded page keeps its own labels.
 - **Each thing appears once in a panel**: a thing an earlier section already lists is not listed
   again; what a later section knows of it goes on its row's line under its name. Within one
   Compendium page a thing may stand in two of the page's own sections (DROPS and SKINNED).
 - **The answer leads.** What the panel says first is the answer, and what supports it follows, visibly
   lesser. A panel's `lead` is its own line, first and above every section: one or two sentences at
-  the panel's whole width, in the row face and the lit name's colour (`WC.Lines`' lead). A heavier
-  row for the answer's own thing and lighter "see also" rows are proposed, not yet built.
+  the panel's whole width, in the row face and the lit name's colour (`WC.Lines`' lead). A section's `weight`
+  puts its rows in the hierarchy (`Style.List`'s weight): `lead`, the answer's own things, with a
+  larger icon and the line under the name in the row face; `aside`, what the answer points to, the
+  name in the caption face and a small icon; none, the ordinary row. Title stays the band's alone.
 - **Holdings** show each nonzero count on its own row, followed by the read or send time when known.
   `Never read` names the places still to check.
 - **Market values carry their house and read time**, and the house's evidence is one block

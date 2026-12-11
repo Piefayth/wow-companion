@@ -1536,6 +1536,18 @@ local RULE_IN = 10 -- a row's hairline in from its container's sides
 -- its own detail), no grid and no titles (the player, 2026-12-11: names wrapping in a narrow table
 -- look bad). A cell with no value shows Style.UNKNOWN.
 local CELL_GAP = 12
+-- A row's weight in a page's hierarchy (the player, 2026-12-11: the answer leads, what supports it
+-- follows, visibly lesser): an entry's `weight` "lead" (the answer's own thing) has its line under the
+-- name in the row face, not the caption (Title stays the band's alone: "pretty big" for a list's card,
+-- 2026-12-05), and its icon LEAD_ICON; "aside" (what the answer points to) has its name in the caption
+-- face and its icon ASIDE_ICON; none, the ordinary row.
+local LEAD_ICON, ASIDE_ICON = 36, 16
+Style.LEAD_ICON, Style.ASIDE_ICON = LEAD_ICON, ASIDE_ICON
+local function faces(e)
+	if e.weight == "lead" then return "row", "row" end
+	if e.weight == "aside" then return "caption", "caption" end
+	return "row", "caption"
+end
 local function fill(owner, layer, sub)
 	local t = owner:CreateTexture(nil, layer, nil, sub)
 	t:SetColorTexture(1, 1, 1, 1)
@@ -2952,12 +2964,14 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			local size = e.icon and (e.iconSize or ICON) or nil
 			local words = math.max(1, w - INSET - (size and size + 8 or 0) - tail0)
 			local room = math.max(1, words - g.width - CELL_GAP)
-			local h = 2 * PAD + high("row", e.name or "", room, 2)
-			if (e.detail or "") ~= "" then h = h + GAP + high("caption", e.detail, room, 2) end
+			local nf, df = faces(e)
+			local h = 2 * PAD + high(nf, e.name or "", room, 2)
+			if (e.detail or "") ~= "" then h = h + GAP + high(df, e.detail, room, 2) end
 			if size then h = math.max(h, size + 8) end
 			return math.max(e.minHeight or 0, math.floor(h + 0.5))
 		end
-		if e._mw == w and e._mt == tail0 and e._mi == inline and e._mn == e.name and e._md == e.detail and e._mr == e.right then
+		if e._mw == w and e._mt == tail0 and e._mi == inline and e._mn == e.name and e._md == e.detail and e._mr == e.right
+			and e._mwt == e.weight then
 			return e._mh
 		end
 		local size = e.icon and (e.iconSize or ICON) or nil
@@ -2967,19 +2981,20 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		local words = math.max(1, w - lead - tail)
 		local beside, rw = valueBeside(right ~= "" and math.ceil(wide("row", right)) or 0, words)
 		local name, detail = e.name or "", e.detail or ""
+		local nf, df = faces(e)
 		local h
 		if (inline or e.inline) and detail ~= "" then
-			local dw = math.min(math.ceil(wide("caption", detail)), math.floor((words - rw) / 2))
-			h = 2 * PAD + high("row", name, math.max(1, words - rw - dw - 10), 1)
+			local dw = math.min(math.ceil(wide(df, detail)), math.floor((words - rw) / 2))
+			h = 2 * PAD + high(nf, name, math.max(1, words - rw - dw - 10), 1)
 		else
 			local room = math.max(1, words - rw)
-			h = 2 * PAD + high("row", name, room, 2)
-			if detail ~= "" then h = h + GAP + high("caption", detail, room, 2) end
+			h = 2 * PAD + high(nf, name, room, 2)
+			if detail ~= "" then h = h + GAP + high(df, detail, room, 2) end
 		end
 		if not beside then h = h + GAP + high("row", right, words, 2) end
 		if size then h = math.max(h, size + 8) end
 		h = math.max(e.minHeight or 0, math.floor(h + 0.5))
-		e._mw, e._mt, e._mi, e._mn, e._md, e._mr, e._mh, e._mstate = w, tail0, inline, e.name, e.detail, e.right, h, nil
+		e._mw, e._mt, e._mi, e._mn, e._md, e._mr, e._mh, e._mstate, e._mwt = w, tail0, inline, e.name, e.detail, e.right, h, nil, e.weight
 		return h
 	end
 
@@ -3208,6 +3223,9 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		end
 		local lead = INSET + (row.iconed and row.iconSize + 8 or 0)
 		row.text:ClearAllPoints()
+		local nf, df = faces(e)
+		row.text:SetFontObject(Style.FONT[nf])
+		row.detail:SetFontObject(Style.FONT[df])
 		for _, fs in ipairs(row.cellFs or {}) do fs:Hide() end
 		local g = e.cells and e._cols
 		if g then
