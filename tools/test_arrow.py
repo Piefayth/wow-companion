@@ -1295,7 +1295,7 @@ def footing_and_drawn():
         local function tick()
             ARROW_FRAME:OnUpdate(1/60)
             if words:GetText() == "Finding direction..." then
-                assert(a.footing or a.search or a.continue or a.compare or a.pending ~= nil or a.floorQuery,
+                assert(a.footing or a.search or a.continue or a.pending or a.floorQuery,
                     "Finding direction... with nothing queued (why " .. tostring(a.why) .. ")")
                 assert(not a.way, "Finding direction... over a way shown")
             end
@@ -1342,6 +1342,76 @@ def footing_and_drawn():
         assert(a.way and a.way.walks == 0 and words:GetText() == "Cast Hearthstone", tostring(words:GetText()))
         assert(ROUTES[#ROUTES].lines == false, "the hearth left the replaced walk drawn")
         PROVIDED.release()
+    """)
+
+
+def challenge_costs():
+    """A challenge against a steerable walk prices both itineraries from the player's feet."""
+    lua = luagame.runtime()
+    game(lua)
+    lua.execute(open(ARROW, encoding="utf8").read())
+    lua.execute(r"""
+        Player.cont, Player.north, Player.west, Player.run, Player.speed = 1, 0, 0, 7, 7
+        Maps[3000] = { name = "Goal", cont = 1, north0 = 700, west0 = 0 }
+        local goal, here = { c = 1, x = 700, y = 0 }, { c = 1, a = 0, p = 1 }
+        local function walk(yards)
+            local path = { { x = 0, y = 0 }, goal }
+            return { kind = "walk", to = goal, path = path, walk = { yards = yards } }
+        end
+        local nextLeg
+        WC.Travel = {
+            Data = { nodes = {} }, Locate = function() return here end,
+            Hold = function() return true end, Load = function() return true end,
+            Steer = function(w, at, x)
+                return goal.x, goal.y, math.abs(w.yards - x), false, 2, 1
+            end,
+            Plan = function()
+                return { legs = nextLeg.kind and { nextLeg } or nextLeg, Step = function() return true end }
+            end,
+        }
+        local function tick()
+            ARROW_FRAME:OnUpdate(1/60)
+            RunJobs()
+        end
+        local function challenge(leg, wins, during)
+            nextLeg = walk(700)
+            PROVIDED.aim(3000, 0, 0, "Goal")
+            local a
+            for i = 1, 60 do
+                local key, value = debug.getupvalue(WC.Arrow.Display, i)
+                if key == "aim" then a = value break end
+            end
+            tick() tick()
+            local old = a.way
+            assert(old and old.hx)
+            nextLeg, a.challenge = leg, true
+            if during then during() else tick() tick() tick() end
+            local first = leg.kind and leg or leg[1]
+            assert(a.way.legs[1] == (wins and first or old.legs[1]),
+                "wrong winner against the displayed walk: " .. first.kind .. " " .. tostring(first.seconds or first.walk.yards / 7))
+            PROVIDED.release()
+        end
+        challenge({ kind = "jump", name = "Hearthstone", to = goal, seconds = 10 }, true)
+        challenge({ kind = "jump", name = "Hearthstone", to = goal, seconds = 101, wait = 91 }, false)
+        challenge(walk(699.3), true)
+        challenge(walk(700), false)
+        -- The player reaches the old goal while the candidate's flight track is being prepared
+        -- over several slices. From there the old route has zero seconds left.
+        local preparing = false
+        WC.Travel.Data.nodes[2] = goal
+        WC.Travel.Data.flights = setmetatable({}, { __index = function() preparing = true end })
+        local approach = walk(35)
+        approach.to = { c = 1, x = 35, y = 0, node = 1 }
+        challenge({ approach, { kind = "flight", hops = { 2 }, to = goal, seconds = 5 } }, false, function()
+            repeat
+                ARROW_FRAME:OnUpdate(1/60)
+                local j = table.remove(Jobs, 1)
+                assert(j, "candidate never prepared its flight track")
+                if not j(Clock + 1) then Jobs[#Jobs + 1] = j end
+            until preparing
+            Player.north = 700
+            tick() tick()
+        end)
     """)
 
 
@@ -1483,7 +1553,8 @@ def recovery_and_paint():
         assert(line.from == true and line.pts[1].x == a.way.hx, "followed again: the line not from the player through the needle's point")
         -- 3. A new way: its line drawn in the frame its needle steers, before the job joining the legs after it has run;
         -- then joined
-        local fresh = { c = 1, walks = 1, k = 1, path = { { x = 2, y = 0 }, goal }, rest = { 48, 0 }, water = { 0, 0 },
+        local fresh = { c = 1, walks = 1, k = 1, planned = 0, parts = { { dry = 0, wet = 0, fixed = 0 } },
+            path = { { x = 2, y = 0 }, goal }, rest = { 48, 0 }, water = { 0, 0 },
             walk = { path = { { x = 2, y = 0 }, goal } }, legs = { { kind = "walk", to = goal, path = { { x = 2, y = 0 }, goal } } } }
         a.way = fresh
         ARROW_FRAME:OnUpdate(1/60)
@@ -1493,6 +1564,16 @@ def recovery_and_paint():
         RunJobs()
         -- (no legs after its walk: joined, the lines are the ones drawn, and nothing is drawn anew)
         assert(fresh.later and #ROUTES == n and ROUTES[#ROUTES].lines[1] == fresh.line, "the legs after the walk never joined")
+        -- An intercontinental crossing adds just a boarding mark to the same walk.
+        fresh.later, fresh.drawn = nil, nil
+        fresh.legs[2] = { kind = "ride", to = { c = 2, x = 0, y = 0 } }
+        tick()
+        local marks = ROUTES[#ROUTES].marks
+        assert(#ROUTES == n + 1 and marks and #marks == 1 and marks[1].c == goal.c
+            and marks[1].x == goal.x and marks[1].y == goal.y, "boarding marker missing from unchanged walk")
+        fresh.later, fresh.drawn, fresh.legs[2] = nil, nil, nil
+        tick()
+        assert(#ROUTES == n + 2 and #ROUTES[#ROUTES].marks == 0, "old boarding marker still drawn")
         -- 4. PLAYER_LEAVING_WORLD -> PLAYER_ENTERING_WORLD without LOADING_SCREEN_DISABLED clears loading
         local pBefore = plans
         ARROW_FRAME:OnEvent("PLAYER_LEAVING_WORLD")
@@ -1633,6 +1714,7 @@ def live_points():
 
 
 if __name__ == "__main__":
+    challenge_costs()
     live_points()
     corners_cut()
     fast_and_starved()

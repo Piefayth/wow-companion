@@ -3080,7 +3080,7 @@ function T.Steer(walk, at, x, y)
 	end
 	local dist = sqrt((nx - x) ^ 2 + (ny - y) ^ 2)
 	if dist >= 0.01 then
-		local s = RANGE / min(dist + 0.01, RANGE)
+		local s = RANGE / dist
 		clear(RAY)
 		local clearLine, t = T.Sight(C.inst, at, x, y, x + (nx - x) * s, y + (ny - y) * s, RAY)
 		if (clearLine or t > 0.99) and #RAY > 1 then

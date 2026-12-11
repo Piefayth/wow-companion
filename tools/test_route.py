@@ -63,7 +63,10 @@ local function widget(kind, parent)
     function m.SetPoint(self, a, rel, b, x, y) put(self, "at", a, rel, b, x, y) end
     function m.SetSize(self, w_, h) put(self, "size", w_, h) end
     function m.SetScript(self, name, fn) self[name] = fn end
-    function m.RegisterEvent() end
+    function m.RegisterEvent(self, event)
+        self.events = self.events or {}
+        self.events[event] = true
+    end
     function m.CreateLine(self) local l = widget("Line", self) LINES[#LINES + 1] = l return l end
     function m.CreateTexture(self) local t = widget("Texture", self) TEXTURES[#TEXTURES + 1] = t return t end
     function m.CreateMaskTexture(self) return widget("MaskTexture", self) end
@@ -117,10 +120,30 @@ WorldMapFrame = { IsShown = function() return MAPSHOWN end, GetMapID = function(
 """
 
 
+def saved_route_settings(pins):
+    lua = luagame.runtime()
+    lua.execute(STAND_IN)
+    lua.execute("WC.Saved = function() end; WC.SettingsPage = { Add = function() end, Remove = function() end }")
+    lua.execute(pins)
+    lua.execute("""
+        local places = { { map = 900, x = 50, y = 50 } }
+        WowCompanionPinsDB = { routeStyle = "Glow", routeDot = "Large", pins = places }
+        for _, f in ipairs(FRAMES) do
+            if f.events and f.events.ADDON_LOADED then f:OnEvent("ADDON_LOADED", "WowCompanion_Pins") end
+        end
+        assert(not WowCompanionPinsDB.routeStyle and not WowCompanionPinsDB.routeDot
+            and WowCompanionPinsDB.pins == places, "obsolete route settings survived addon load")
+        WowCompanionPinsDB.routeStyle, WowCompanionPinsDB.routeDot = "Dots", "Small"
+    """)
+    lua.execute(pins)
+    lua.execute("assert(not WowCompanionPinsDB.routeStyle and not WowCompanionPinsDB.routeDot)")
+
+
 def main():
     lua = luagame.runtime()
     lua.execute(STAND_IN)
     pins = open(os.path.join(os.path.dirname(ROUTE), "Pins.lua"), encoding="utf-8").read()
+    saved_route_settings(pins)
     lua.execute(pins[pins.index("-- where a world point"):pins.index("WC.Saved(")])  # WCPins.OnMinimap, Pins.lua's
     lua.execute(open(ROUTE, encoding="utf-8").read())
     G = lua.globals()
@@ -288,6 +311,41 @@ def main():
     if shown(world)[0]:
         problems.append("3 another map (where none is placed): drawn")
     G.SHOWN = 900
+
+    # Two visible runs split by an unprojectable waypoint draw exactly as those runs do
+    # individually, including the segment attached to the player.
+    G.STEP = 0
+    def world_walks(lines):
+        G.WCPins.Route(None, None)
+        G.WCPins.Route(table(lines), None)
+        world.OnUpdate(world, 0.2)
+        return sorted(ends(l) for l in shown(world)[0])
+    before_gap = ((100, 0), (500, 0))
+    after_gap = ((200, 300), (600, 300))
+    runs = world_walks([{"c": 1, "kind": "walk", "from": True, "pts": pts(*before_gap)},
+                        {"c": 1, "kind": "walk", "pts": pts(*after_gap)}])
+    partial = world_walks([{"c": 1, "kind": "walk", "from": True,
+                            "pts": pts(*before_gap, (5000, 0), *after_gap)}])
+    assert len(runs) > 3 and partial == runs, (len(partial), len(runs))
+    # Replace a route on 900, then switch projections before the first frame of its morph.
+    lua.execute("""
+        local project = C_Map.GetMapPosFromWorldPos
+        function C_Map.GetMapPosFromWorldPos(c, v, map)
+            if map ~= 901 then return project(c, v, map) end
+            local _, p = project(c, v, 900)
+            if p then return 901, CreateVector2D(1 - p.x, p.y) end
+        end
+    """)
+    G.WCPins.Route(None, None)
+    G.WCPins.Route(table([{"c": 1, "kind": "ride", "pts": pts((0, 600), (0, 400))}]), None)
+    world.OnUpdate(world, 0.2)
+    assert ends(shown(world)[0][0])[0][0] == 200
+    G.WCPins.Route(table([{"c": 1, "kind": "ride", "pts": pts((0, 420), (0, 200))}]), None)
+    G.SHOWN = 901
+    world.OnUpdate(world, 1 / 60)
+    assert ends(shown(world)[0][0])[0][0] == 710, "new map drew the previous projection"
+    G.SHOWN = 900
+    G.STEP = 1
 
     # 5: a new way drawn on the minimap at once, on the world map at its next frame however soon; the map
     # opened again draws at its first frame; a turning minimap with no facing shows nothing
@@ -495,12 +553,55 @@ def main():
         problems.append("8 drawn with a hard edge: %d of %d" % (len(hard), len(drawn)))
     G.STEP = 1
 
+    # The whole walk misses the minimap. Clip its one segment once, then idle until the view moves.
+    G.WCPins.Route(None, None)
+    lua.execute("CLIPS = 0 local clip = WCPins.Clip; function WCPins.Clip(...) CLIPS = CLIPS + 1 return clip(...) end")
+    G.PLAYER = lua.table_from([0, 0, 1])
+    G.WCPins.Route(table([{"c": 1, "kind": "walk", "pts": pts((1000, 0), (11000, 0))}]), None)
+    initial = G.CLIPS
+    tick_mini()
+    assert initial == 1 and G.CLIPS == initial and not dashes(), (initial, G.CLIPS)
+    G.PLAYER[1] = 6000
+    G.NOW, G.STEP = 0, 0
+    tick_mini()
+    assert G.CLIPS == initial + 1 and dashes(), "moving into a long walk must reveal its dashes"
+    # At phase zero every dash starts a whole spacing back from the distant endpoint.
+    top = (11000 - 6000) * scale
+    expected = []
+    for i in range(1, math.ceil((top + r) / (12 * 0.8)) + 1):
+        hi = top - i * 12 * 0.8
+        lo = hi - 7 * 0.8
+        if lo < r and hi > -r:
+            expected.append((min(hi, r), max(lo, -r)))
+    actual = [(a[1], b[1]) for a, b in map(ends, dashes())]
+    assert len(actual) == len(expected) and all(math.dist(a, b) < 1e-8 for a, b in zip(actual, expected))
+
     # 4: no way
     G.WCPins.Route(None, None)
     world.OnUpdate(world, 0.2)
     if (G.rawget(mini, "OnUpdate") is not None or shown(mini)[0] or shown(world)[0] or list(lua.eval("marksOf")(mini, 9).values())
             or any(t.at for t in texturesOf(world).values())):
         problems.append("4 no way, yet drawn")
+
+    # Dev-load after drawing the retired dot style. Its existing regions belong to the
+    # old pools and stay visible until that renderer releases them.
+    lua.execute("""
+        OLD_DOTS = {}
+        local k = WC.Kept("Route")
+        for _, p in ipairs({ k.miniPool, k.worldPool }) do
+            local dot = { under = p.frame:CreateTexture(), core = p.frame:CreateTexture() }
+            OLD_DOTS[#OLD_DOTS + 1] = dot
+            p.dots, p.dot = { dot }, function() return dot end
+        end
+    """)
+    lua.execute(open(ROUTE, encoding="utf-8").read())
+    lua.execute("""
+        local k = WC.Kept("Route")
+        for i, p in ipairs({ k.miniPool, k.worldPool }) do
+            assert(not (p.dots or p.dot or OLD_DOTS[i].under:IsShown() or OLD_DOTS[i].core:IsShown()),
+                "dev-load retained the previous style's dots")
+        end
+    """)
 
     for p in problems:
         print("FAILED:", p)

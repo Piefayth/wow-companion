@@ -151,6 +151,8 @@ do
 		WowCompanionPinsDB.pins = {}
 		follow()
 	end
+	WC.SettingsPage.Remove("Map", "Route style")
+	WC.SettingsPage.Remove("Map", "Route dot size")
 	WC.SettingsPage.Add({ kind = "button", section = "Clean up", order = 80, label = "Clear map pins", button = "Clear",
 		text = "Remove every pin on your minimap and world map.", onClick = WCPins.Clear })
 	K.boot = K.boot or CreateFrame("Frame")
@@ -272,9 +274,14 @@ do
 	K.mapEvents = K.mapEvents or CreateFrame("Frame")
 	K.mapEvents:RegisterEvent("PLAYER_LOGIN")
 	K.mapEvents:RegisterEvent("ADDON_LOADED")
+	local function cleanSave()
+		WowCompanionPinsDB.routeStyle, WowCompanionPinsDB.routeDot = nil, nil
+	end
 	K.mapEvents:SetScript("OnEvent", function(_, event, name)
+		if name == "WowCompanion_Pins" then cleanSave() end
 		if event == "PLAYER_LOGIN" or name == "Blizzard_WorldMap" then attach() end
 	end)
+	if WowCompanionPinsDB then cleanSave() end
 	-- (run again: the layer's script from this run's code)
 	if layer then attach() end
 end
