@@ -733,14 +733,14 @@ local function addPlan(out, sec)
 	out.hasLive = true
 end
 
--- what of an item the account holds, one line: each holder's places that hold some, with when each
--- was read (the player, 2026-12-10: no wall of zeros nobody asked for); a place never read is
--- unknown, never none, and is named as such
+-- what of an item the account holds: each holder's non-zero places as its own fact row
+-- (count on the right, read time on its own row when recorded); unread places named separately.
 local function addInventory(out, sec)
-	local said, unread = {}, {}
-	local function place(who, words, n, at)
-		if n == nil then unread[#unread + 1] = (who and (who .. " ") or "") .. words return end
-		if n > 0 then said[#said + 1] = ("%s%s %s%s"):format(who and (who .. " ") or "", words, S.Count(n), at and (" · " .. S.Ago(at)) or "") end
+	local entries, unread = {}, {}
+	local function place(who, words, n, at, verb)
+		local name = (who and (who .. " ") or "") .. words
+		if n == nil then unread[#unread + 1] = name return end
+		if n > 0 then entries[#entries + 1] = { label = name, count = S.Count(n), at = at, verb = verb or "read" } end
 	end
 	local people = WC.LiveValue.Inventory(sec.item)
 	if #people == 0 then
@@ -751,12 +751,28 @@ local function addInventory(out, sec)
 		place(who.name, "bags", who.bags, who.bagsAt)
 		place(who.name, "bank", who.bank, who.bankAt)
 		place(who.name, "inbox", who.inbox, who.mailAt)
-		for _, parcel in ipairs(who.parcels or {}) do place(who.name, "mail from " .. parcel.from, parcel.quantity, parcel.at) end
+		for _, parcel in ipairs(who.parcels or {}) do place(who.name, "mail from " .. parcel.from, parcel.quantity, parcel.at, "sent") end
 	end
-	local value = #said > 0 and table.concat(said, ", ") or "None held"
-	if #unread > 0 then value = value .. " · never read: " .. table.concat(unread, ", ") end
-	if sec.label then out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper() } end
-	out.lines[#out.lines + 1] = { text = WC.ItemName(sec.item), value = value, icon = itemIcon(sec.item) }
+	local icon = itemIcon(sec.item)
+	local itemName = WC.ItemName(sec.item)
+	if sec.label then
+		out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper() }
+	elseif #entries > 0 and itemName then
+		out.lines[#out.lines + 1] = { kind = "head", text = itemName:upper() }
+	end
+	if #entries == 0 then
+		out.lines[#out.lines + 1] = { text = itemName or "Holdings", value = "None held", icon = icon }
+	else
+		for i, e in ipairs(entries) do
+			out.lines[#out.lines + 1] = { text = e.label, value = e.count, icon = i == 1 and icon or nil }
+			if e.at then
+				out.lines[#out.lines + 1] = { text = e.label .. " " .. e.verb, value = S.Ago(e.at), kind = "dim" }
+			end
+		end
+	end
+	if #unread > 0 then
+		out.lines[#out.lines + 1] = { text = "Never read", value = table.concat(unread, ", "), kind = "dim" }
+	end
 	out.hasLive = true
 end
 
@@ -764,13 +780,25 @@ local function addLive(out, sec)
 	if sec.label then out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper() } end
 	for _, v in ipairs(sec.values or {}) do
 		local r = WC.LiveValue.Read(v)
-		out.lines[#out.lines + 1] = {
-			text = r.label or "",
-			value = r.value or "",
-			icon = r.icon,
-			progress = r.progress,
-			kind = toneKind(r.tone),
-		}
+		if r.rows then
+			for _, row in ipairs(r.rows) do
+				out.lines[#out.lines + 1] = {
+					text = row.label or "",
+					value = row.value or "",
+					icon = row.icon,
+					progress = row.progress,
+					kind = toneKind(row.tone),
+				}
+			end
+		else
+			out.lines[#out.lines + 1] = {
+				text = r.label or "",
+				value = r.value or "",
+				icon = r.icon,
+				progress = r.progress,
+				kind = toneKind(r.tone),
+			}
+		end
 	end
 	out.hasLive = true
 end

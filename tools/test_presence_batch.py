@@ -280,7 +280,7 @@ def main():
         local held = WC.LiveValue.Read({ kind = "bag_count", id = 101, label = "Bags" })
         local bank = WC.LiveValue.Read({ kind = "bank_count", id = 101, label = "Bank" })
         assert(held.value == "11", "bag_count uses the shared inventory reader split: " .. tostring(held.value))
-        assert(bank.value == "3 · 2 h ago", "bank_count uses the shared inventory reader + MK.bankAge: " .. tostring(bank.value))
+        assert(bank.value == "3" and bank.rows and bank.rows[2].label == "Bank read" and bank.rows[2].value == "2 h ago", "bank_count uses the shared inventory reader + MK.bankAge: " .. tostring(bank.value))
         local wornOnly = WC.LiveValue.Read({ kind = "bag_count", id = 104, label = "Equipped bag" })
         assert(wornOnly.value == "0", "bag_count excludes equipped bag slot 104: " .. tostring(wornOnly.value))
     """)

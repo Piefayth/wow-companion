@@ -507,10 +507,21 @@ local inventory = WC.LiveValue.Inventory(8170)
 assert(inventory[1].bags == 11 and inventory[1].bank == 7 and inventory[1].inbox == 2)
 assert(inventory[1].parcels[1].quantity == 4 and inventory[1].parcels[1].at == NOW - 30)
 assert(inventory[2].bags == 0 and inventory[2].bank == nil and inventory[2].inbox == nil)
-assert(WC.LiveValue.Read({ kind = "bank_count", id = 8170, need = 10 }).value == "7 / 10 · " .. WC.Style.Ago(NOW - 3600))
+local bankRead = WC.LiveValue.Read({ kind = "bank_count", id = 8170, need = 10 })
+assert(bankRead.value == "7 / 10" and bankRead.rows and bankRead.rows[1].value == "7 / 10"
+	and bankRead.rows[2].label == "Bank read" and bankRead.rows[2].value == WC.Style.Ago(NOW - 3600))
 local held = WC.PanelBuild.Build({ sections = { { kind = "inventory", item = 8170 } } }).lines
-assert(#held == 1 and held[1].value == "A bags 11, A bank 7 · " .. WC.Style.Ago(NOW - 3600) .. ", A inbox 2 · " .. WC.Style.Ago(NOW - 120)
-	.. ", A mail from B 4 · " .. WC.Style.Ago(NOW - 30) .. " · never read: B bank, B inbox", "one line, nonzero places only, unread named: " .. held[1].value)
+local heldMap = {}
+for _, l in ipairs(held) do
+	if l.value then
+		assert(not tostring(l.value):find(" · ", 1, true), "no dot join in inventory row: " .. tostring(l.value))
+		heldMap[l.text] = l.value
+	end
+end
+assert(heldMap["A bags"] == "11" and heldMap["A bank"] == "7" and heldMap["A bank read"] == WC.Style.Ago(NOW - 3600)
+	and heldMap["A inbox"] == "2" and heldMap["A inbox read"] == WC.Style.Ago(NOW - 120)
+	and heldMap["A mail from B"] == "4" and heldMap["A mail from B sent"] == WC.Style.Ago(NOW - 30)
+	and heldMap["Never read"] == "B bank, B inbox", "each holding and read time is its own fact row, unread named")
 WC.Alts, WowCompanionAltsDB = nil, nil
 assert(WC.LiveValue.Held(8170).worn == 1)
 assert(WC.LiveValue.Read({ kind = "bag_count", id = 8170 }).value == "11")
@@ -676,9 +687,28 @@ assert(K.built.viewKey == 2 and K.ui.chart:IsShown(), "view with `to = chart:817
 pad.move(1, 0)
 assert(K.built.viewKey == 3 and K.built.hasLive == true)
 
--- a price is never alone: its house, its floor's depth and when it was read
+-- each live value and detail is its own fact row: no " · " in any fact row's value
 local priced = WC.LiveValue.Read({ kind = "price", id = 8170, house = "Horde" })
-assert(priced.label == "Rugged Leather" and priced.value == WC.Style.Money(1464) .. " · " .. WC.Style.Count(7368) .. " listed · Horde " .. WC.Style.Ago(NOW - 900), priced.value)
+assert(priced.label == "Lowest" and priced.value == WC.Style.Money(1464) and priced.rows
+	and priced.rows[1].label == "Lowest" and priced.rows[1].value == WC.Style.Money(1464)
+	and priced.rows[2].label == "Listed" and priced.rows[2].value == WC.Style.Count(7368)
+	and priced.rows[3].label == "Read" and priced.rows[3].value == "Horde, " .. WC.Style.Ago(NOW - 900))
+local zoneLv = WC.LiveValue.Read({ kind = "zone" })
+assert(zoneLv.value == "Silithus, Cenarion Hold", "zone and sub-zone join with comma: " .. tostring(zoneLv.value))
+local liveBuilt = WC.PanelBuild.Build({ sections = {
+	{ kind = "live", label = "LIVE", values = {
+		{ kind = "bag_count", id = 8170, need = 20 },
+		{ kind = "bank_count", id = 8170, need = 10 },
+		{ kind = "zone" },
+		{ kind = "price", id = 8170, house = "Horde" },
+	} },
+	{ kind = "inventory", item = 8170 },
+} })
+for _, l in ipairs(liveBuilt.lines) do
+	if l.value then
+		assert(not tostring(l.value):find(" · ", 1, true), "fact row value must never contain ' · ': " .. tostring(l.value))
+	end
+end
 local chartPage = WC.PanelBuild.Build({ sections = { { kind = "chart", item = 8170, house = "Horde" } } })
 assert(chartPage.lines[1].text == "Market block for 8170 at Horde", "the chart shows the market capability's own block")
 
