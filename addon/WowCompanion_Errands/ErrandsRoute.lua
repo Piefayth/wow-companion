@@ -23,13 +23,14 @@ local SPINE = 34 -- the rows' indent: room for the vine and its joints
 -- an errand's distance, wherever it is said (its row's fixed column, a stop's label, the panel's Away
 -- line, laid whether it is known yet or not: it came with the first measure and moved what was under
 -- it, 2026-12-09): its yards; "…" until it is first measured; blank where it cannot be (no place,
--- another continent, an instance)
-local function away(e)
+-- another continent, an instance). Every view of an errand says it so (E.Away), the panel's too.
+function E.Away(e)
 	if not E.Where(e) then return "" end
 	local m = E.Measured(e.id)
 	if not m then return "…" end
 	return m.yards and S.Yards(m.yards) or ""
 end
+local away = E.Away
 -- a step's place, as a key: steps at one resolved spot (e.at, matching Route.lua) or place in a row are one stop
 local function placeKey(e)
 	local w = e.at
@@ -45,7 +46,8 @@ local function placeKey(e)
 	return "step:" .. e.id
 end
 -- a plan's stops: { { n, key, name, steps = { e, ... }, done (every step done), where } } in step order
-local function stopsOf(plan)
+-- (E.Stops, the panel's pages' too)
+function E.Stops(plan)
 	local stops = {}
 	for _, e in ipairs(E.Plan(plan)) do
 		local key = placeKey(e)
@@ -60,7 +62,9 @@ local function stopsOf(plan)
 	end
 	return stops
 end
-local function headedTo(stops, plan)
+local stopsOf = E.Stops
+-- the stop headed to: the one holding the plan's current step, else its first not done
+function E.HeadedTo(stops, plan)
 	local cur = plan and E.CurrentStep(plan)
 	if cur then
 		for _, s in ipairs(stops) do
@@ -69,6 +73,7 @@ local function headedTo(stops, plan)
 	end
 	for _, s in ipairs(stops) do if not s.done then return s end end
 end
+local headedTo = E.HeadedTo
 -- A plan is not an errand: only an individual row offers removal. The tracker is the page's (its
 -- header button with the mouse, the page's verbs; in the controller's menu of every row).
 local function trackerVerb()
@@ -93,22 +98,27 @@ end
 -- stop, unboxed, a tick when done and an open ring while not, both in the joints' bronze, its state as
 -- WC.Errands.State says it (distance: its fixed column's words). Cross is its verb, greyed with its word
 -- when it cannot act; square guides there.
--- key: "step:" on a plan's page, "errand:" a standing errand on the front
-local function errandRow(e, distance, key)
-	local row = { kind = "thing", key = key .. e.id, name = stepName(e), e = e, menu = menu(e),
+-- key: "step:" on a plan's page, "errand:" a standing errand on the front. E.Row: every view that lists
+-- an errand as the Errands tab does draws this row (the agent's panel, WC.Pages' errand pages), its
+-- address (to) where a view opens an errand's own page.
+function E.Row(e, distance, key)
+	local row = { kind = "thing", key = key .. e.id, name = stepName(e), e = e, menu = menu(e), to = "errand:" .. e.id,
 		icon = e.doneAt and "common-icon-checkmark" or "talents-node-circle-gray", atlas = true, iconSize = 14,
 		tint = e.doneAt and S.BRONZE_LIT or { S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.6 } }
 	local st = E.State(e)
 	row.state = { words = st.words, tone = st.tone, count = st.count, away = distance }
 	row.wait, row.cant = st.wait, st.cant
 	row.press = st.press or (st.cant and { words = st.verb }) or nil
-	if not e.doneAt and E.Where(e) then row.square = { words = "Guide me", fn = function() E.Aim(e) end } end
+	row.spot = E.Where(e)
+	if not e.doneAt and row.spot then row.square = { words = "Guide me", fn = function() E.Aim(e) end } end
 	return row
 end
+local errandRow = E.Row
 -- Beside an errand or a plan, one panel (its route's map over it): the place (a stop's name, a standing
 -- errand's place) as its title, then the errand's state in its tone, and one label and value a fact in
 -- the same order every time, each laid whether its value is known yet or not (the player, 2026-12-09:
--- the panels "misalign when the data differs"): Progress, Away, To do (a stop's steps left), the note.
+-- the panels "misalign when the data differs"): Progress, Away, To do (a stop's steps left), then its
+-- order's terms (WC.Errands.State's facts, which differ by kind), the note.
 -- e: the errand (nil: a plan's next stop alone); place: its name; first: the stop's first step (its
 -- distance); open: the stop's steps not done (nil: no stop)
 local function panelLines(e, place, first, open)
@@ -120,6 +130,8 @@ local function panelLines(e, place, first, open)
 	end
 	lines[#lines + 1] = { text = "Away", value = first and away(first) or "" }
 	if open then lines[#lines + 1] = open == 0 and { text = "Done" } or { text = "To do", value = tostring(open) } end
+	-- its order's terms after the facts every errand has, so those stand still from one errand to the next
+	for _, f in ipairs(st and st.facts or {}) do lines[#lines + 1] = { text = f.text, value = f.value } end
 	if e and e.note then lines[#lines + 1] = { text = e.note, wrap = true } end
 	return lines
 end
@@ -251,7 +263,8 @@ end
 local front = { id = "plans", title = "Plans", empty = "No plans",
 	icon = function() return "Waypoint-MapPin-Untracked", true end }
 function front.verbs() return { trackerVerb() } end
-local function plans()
+-- the plans in the errands' order (E.Plans)
+function E.Plans()
 	local order, seen = {}, {}
 	for _, e in ipairs(E.List()) do
 		if e.plan and not seen[e.plan] then
@@ -282,7 +295,7 @@ function front.items()
 				if e then E.Aim(e) end
 			end } or nil }
 	end
-	for _, plan in ipairs(plans()) do
+	for _, plan in ipairs(E.Plans()) do
 		local row = planRow(plan)
 		if plan == fol then
 			row.label = "FOLLOWING"

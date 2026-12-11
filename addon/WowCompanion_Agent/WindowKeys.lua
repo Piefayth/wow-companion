@@ -98,6 +98,12 @@ function WC.Window.StepConversation(dir)
 	end
 end
 
+-- What cross does on Chat and the words the legend says for it: one decision, read by both. With a panel
+-- open beside the conversation, cross goes into it, named by its title as a door is by where it goes.
+local function chatCross()
+	if WC.Panel and WC.Panel.IsOpen() then return { words = WC.Panel.Title(), act = WC.Panel.Enter } end
+end
+
 local chat = { pad = {
 	step = WC.Window.StepConversation,
 	scroll = function(pixels)
@@ -107,10 +113,10 @@ local chat = { pad = {
 		s:SetVerticalScroll(math.max(0, math.min(s:GetVerticalScrollRange(), s:GetVerticalScroll() + pixels)))
 	end,
 	crossDown = function()
-		if WC.Panel and WC.Panel.IsOpen() then
-			WC.Panel.Enter()
-			return "plain"
-		end
+		local c = chatCross()
+		if not c then return nil end
+		c.act()
+		return "plain"
 	end,
 	square = function()
 		if WC.Jobs and WC.Jobs.CancelNewest then WC.Jobs.CancelNewest() end
@@ -121,10 +127,8 @@ local chat = { pad = {
 	menu = true,
 	prompts = function()
 		local out = { { "DIRPADHORIZONTAL", "Conversation" } }
-		if WC.Panel and WC.Panel.IsOpen() then
-			local title = WC.Panel.Title and WC.Panel.Title()
-			if title then out[#out + 1] = { "PAD1", title } end
-		end
+		local c = chatCross()
+		if c then out[#out + 1] = { "PAD1", c.words } end
 		return out
 	end,
 } }
@@ -185,7 +189,12 @@ function WC.Window.AimPage(w)
 	if w and WC.IsFocused(w) then aim(w) end
 end
 
--- Single-use WC.Press trampoline invoked by WCWinCross's /run WCWinPress() macro.
+-- The press the next /run WCWinPress() runs inside WC.Press: set by WCWinCross's up edge (below), or by
+-- the panel's mouse surface as its click begins (Panel.lua); nil fn clears it.
+function WC.Window.Pend(label, fn)
+	K.pendingPress = fn and { label = label, fn = fn } or nil
+end
+-- Single-use WC.Press trampoline invoked by the /run WCWinPress() macro (WCWinCross's, a panel surface's).
 -- Calls WC.Press as a statement (never `return WC.Press(...)`, which Engine.lua rejects as a tail call).
 function WCWinPress()
 	local p = K.pendingPress

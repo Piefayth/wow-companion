@@ -613,6 +613,7 @@ function errands.panel(t, item)
 	if not item then return t:Lines({}) end
 	local state = item.state
 	local lines = { { text = WC.Style.StateRow.Coloured(state.words, state.tone), value = state.count } }
+	for _, f in ipairs(WC.Errands.State(item.e).facts) do lines[#lines + 1] = { text = f.text, value = f.value } end
 	if item.e.note then lines[#lines + 1] = { text = item.e.note, wrap = true } end
 	X.Preview(t, item.item, lines)
 end

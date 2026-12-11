@@ -1,89 +1,13 @@
 -- Shared WC.Pages provider for Errands ("errands", "plan:<name>", "errand:<id>"):
--- draws the same plans, stops, route maps and live WC.Errands.State rows as ErrandsRoute.lua,
--- with onward links to plans, errands, items, NPCs and objects. Dev-load safe.
+-- draws the same plans, stops and route maps as ErrandsRoute.lua, every errand its row there (E.Row,
+-- and an errand's address drawn as a row: the provider's row), with onward links to plans, errands,
+-- items, NPCs and objects. Dev-load safe.
 if not (WC.Pages and WC.Pages.Register and WC.Errands) then return end
 
 local E = WC.Errands
 local S = WC.Style
 
-local function away(e)
-	if not E.Where(e) then return "" end
-	local m = E.Measured(e.id)
-	if not m then return "…" end
-	return m.yards and S.Yards(m.yards) or ""
-end
-
-local function placeKey(e)
-	local w = e.at
-	if w and w.map and w.x and w.y then
-		return ("at:%d:%.2f:%.2f"):format(w.map, w.x, w.y)
-	end
-	local p = e.place or {}
-	if p.npc then return "npc:" .. p.npc end
-	if p.object then return "object:" .. p.object end
-	if p.sells then return "sells:" .. p.sells end
-	if p.nearest then return "nearest:" .. p.nearest .. ":" .. tostring(p.line or "") end
-	if p.map then return ("point:%s:%d:%d"):format(p.map, math.floor((p.x or 0) + 0.5), math.floor((p.y or 0) + 0.5)) end
-	return "step:" .. e.id
-end
-
-local function stopsOf(plan)
-	local stops = {}
-	for _, e in ipairs(E.Plan(plan)) do
-		local key = placeKey(e)
-		local last = stops[#stops]
-		if not (last and last.key == key) then
-			local w = E.Where(e)
-			last = { n = #stops + 1, key = key, name = w and w.name or e.text, where = w, steps = {}, done = true }
-			stops[#stops + 1] = last
-		end
-		last.steps[#last.steps + 1] = e
-		if not e.doneAt then last.done = false end
-	end
-	return stops
-end
-
-local function headedTo(stops, plan)
-	local cur = plan and E.CurrentStep(plan)
-	if cur then
-		for _, s in ipairs(stops) do
-			for _, e in ipairs(s.steps) do if e == cur then return s end end
-		end
-	end
-	for _, s in ipairs(stops) do if not s.done then return s end end
-end
-
-local function plans()
-	local order, seen = {}, {}
-	for _, e in ipairs(E.List()) do
-		if e.plan and not seen[e.plan] then
-			seen[e.plan] = true
-			order[#order + 1] = e.plan
-		end
-	end
-	return order
-end
-
-local function errandRow(e, distance, keyPrefix)
-	local st = E.State(e)
-	local w = E.Where(e)
-	local row = {
-		kind = "door",
-		key = keyPrefix .. e.id,
-		name = e.text or "A step",
-		to = "errand:" .. e.id,
-		icon = e.doneAt and "common-icon-checkmark" or "talents-node-circle-gray",
-		atlas = true,
-		iconSize = 14,
-		tint = e.doneAt and S.BRONZE_LIT or { S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.6 },
-		state = st and { words = st.words, tone = st.tone, count = st.count, away = distance } or nil,
-		spot = w,
-	}
-	if not e.doneAt and w then
-		row.square = { words = "Guide me", fn = function() E.Aim(e) end }
-	end
-	return row
-end
+local away = E.Away
 
 local function buildFront()
 	local items = {}
@@ -91,8 +15,8 @@ local function buildFront()
 	local first = { following = true, waiting = true, standing = true }
 	local mapData, placeSpot
 	local function planRow(plan)
-		local stops = stopsOf(plan)
-		local to = headedTo(stops, plan)
+		local stops = E.Stops(plan)
+		local to = E.HeadedTo(stops, plan)
 		local states, done = {}, 0
 		for i, s in ipairs(stops) do
 			states[i] = s.done and "done" or s == to and "next" or false
@@ -123,7 +47,7 @@ local function buildFront()
 			end } or nil,
 		}
 	end
-	for _, plan in ipairs(plans()) do
+	for _, plan in ipairs(E.Plans()) do
 		local row = planRow(plan)
 		if plan == fol then
 			row.label = "FOLLOWING"
@@ -135,7 +59,7 @@ local function buildFront()
 	end
 	for _, e in ipairs(E.List()) do
 		if not e.plan then
-			local row = errandRow(e, away(e), "errand:")
+			local row = E.Row(e, away(e), "errand:")
 			if first.standing then row.label, first.standing = "STANDING", false end
 			items[#items + 1] = row
 		end
@@ -158,8 +82,8 @@ local function buildFront()
 end
 
 local function buildPlan(planName)
-	local stops = stopsOf(planName)
-	local to = headedTo(stops, planName)
+	local stops = E.Stops(planName)
+	local to = E.HeadedTo(stops, planName)
 	local mapID = to and to.where and to.where.map
 	if not mapID then
 		for _, s in ipairs(stops) do
@@ -177,7 +101,7 @@ local function buildPlan(planName)
 			placeSpot = placeSpot or s.where
 		end
 		for i, e in ipairs(s.steps) do
-			local row = errandRow(e, i == 1 and away(e) or "", "step:")
+			local row = E.Row(e, i == 1 and away(e) or "", "step:")
 			if i == 1 then row.label = (s.name or ("STOP " .. s.n)):upper() end
 			items[#items + 1] = row
 		end
@@ -225,6 +149,7 @@ local function buildErrand(id)
 		local dist = away(e)
 		if dist ~= "" then lines[#lines + 1] = { text = "Away", value = dist } end
 	end
+	for _, f in ipairs(st and st.facts or {}) do lines[#lines + 1] = { text = f.text, value = f.value } end
 	if e.note and e.note ~= "" then lines[#lines + 1] = { text = e.note, kind = "dim" } end
 
 	local items = {}
@@ -295,6 +220,11 @@ end
 
 WC.Pages.Register("errands", {
 	tab = "Errands",
+	-- an errand's address as a row: the Errands tab's own (E.Row)
+	row = function(parsed, key)
+		local e = parsed.kind == "errand" and E.Get(parsed.arg)
+		return e and E.Row(e, away(e), key) or nil
+	end,
 	build = function(parsed)
 		if parsed.kind == "front" then return buildFront() end
 		if parsed.kind == "plan" then return buildPlan(parsed.arg) end

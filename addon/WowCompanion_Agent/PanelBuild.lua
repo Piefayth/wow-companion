@@ -97,8 +97,12 @@ function PB.Pin(spot, label)
 	end }
 end
 
--- Enrich a canonical Companion address into a Style.List door row using live game/Compendium/Market data.
+-- A canonical Companion address as a Style.List row: the row its own tab draws (WC.Pages.Row: an errand
+-- is the Errands tab's row, its name and state its own, never the agent's label), else a door enriched
+-- with live game/Compendium/Market data.
 local function addressDoor(addr, label, detail, keyPrefix)
+	local own = WC.Pages.Row(addr, keyPrefix or "link:")
+	if own then return own end
 	local parsed = WC.Pages and WC.Pages.Parse and WC.Pages.Parse(addr)
 	local name, right, icon, atlas, spot = label, nil, nil, false, nil
 	local comp = cap("compendium")
@@ -187,13 +191,6 @@ local function addressDoor(addr, label, detail, keyPrefix)
 				local done = 0
 				for _, e in ipairs(steps) do if e.doneAt then done = done + 1 end end
 				right = #steps > 0 and ("%d/%d"):format(done, #steps) or ""
-				atlas, icon = true, "Waypoint-MapPin-Untracked"
-			elseif parsed.kind == "errand" then
-				local e = er and er.get and er.get(parsed.arg)
-				local st = e and er.state and er.state(e)
-				spot = e and er.where and er.where(e)
-				name = name or (e and e.text) or ("Errand " .. parsed.arg)
-				right = st and st.words or ""
 				atlas, icon = true, "Waypoint-MapPin-Untracked"
 			else
 				name = name or "Errands"
@@ -681,8 +678,11 @@ local function addPlan(out, sec)
 		local targetAddr = st.to
 		local p = targetAddr and WC.Pages and WC.Pages.Parse and WC.Pages.Parse(targetAddr)
 		local spot = (st.map and st.x and st.y) and { map = st.map, x = st.x, y = st.y, name = name } or nil
-
-		if p and p.domain == "compendium" and p.kind == "thing" and p.sub == "quest" and tonumber(p.arg) then
+		-- a step its address's own tab draws as a row (an errand: the Errands tab's) is that row
+		local own = targetAddr and not st.macro and WC.Pages.Row(targetAddr, "planstep:")
+		if own then
+			name, done, spot = own.name, own.e and own.e.doneAt ~= nil, own.spot or spot
+		elseif p and p.domain == "compendium" and p.kind == "thing" and p.sub == "quest" and tonumber(p.arg) then
 			local qid = tonumber(p.arg)
 			local lv = WC.LiveValue.Read({ kind = "quest", id = qid, label = name })
 			name, done, statusWords, tone, mark = lv.label, lv.done == true, lv.value, lv.tone or "normal", lv.mark
@@ -697,9 +697,6 @@ local function addPlan(out, sec)
 			name = name or (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(sid)) or ("Spell " .. sid)
 			done = (IsSpellKnown and IsSpellKnown(sid)) or (C_SpellBook and C_SpellBook.IsSpellKnown and C_SpellBook.IsSpellKnown(sid)) or false
 			statusWords = done and "Done" or "Learn"
-		elseif p and p.domain == "errands" and p.kind == "errand" then
-			local lv = WC.LiveValue.Read({ kind = "errand", id = p.arg, label = name })
-			name, done, statusWords, tone = lv.label, lv.done == true, lv.value, lv.tone or "normal"
 		elseif p and p.domain == "compendium" and p.kind == "thing" and (p.sub == "npc" or p.sub == "object") and tonumber(p.arg) then
 			local info = comp and comp.thing and comp.thing(p.sub, tonumber(p.arg))
 			name = name or (info and info.name) or targetAddr
@@ -715,7 +712,7 @@ local function addPlan(out, sec)
 				stops[#stops + 1] = { n = i, x = spot.x, y = spot.y, done = done, chosen = (not done and #stops == 0), key = "planstep:" .. i, label = name }
 			end
 		end
-		local row = {
+		local row = own or {
 			kind = st.macro and "command" or (targetAddr and "door" or "thing"),
 			key = "planstep:" .. i,
 			name = name, detail = st.note,
@@ -726,10 +723,14 @@ local function addPlan(out, sec)
 			to = not st.macro and targetAddr or nil,
 			spot = spot, mapMarkKey = spot and ("planstep:" .. i) or nil,
 		}
-		if st.macro then
-			row.press = { words = name, macro = st.macro, hold = st.cost and WC.HOLD or nil, cost = st.cost == true }
+		if own then
+			row.key, row.mapMarkKey = "planstep:" .. i, spot and ("planstep:" .. i) or nil
+		else
+			if st.macro then
+				row.press = { words = name, macro = st.macro, hold = st.cost and WC.HOLD or nil, cost = st.cost == true }
+			end
+			row.square = WC.Aim.Guide("Panel", spot)
 		end
-		row.square = WC.Aim.Guide("Panel", spot)
 		if i == 1 then row.label = (sec.label or "PLAN"):upper() end
 		out.items[#out.items + 1] = row
 	end
