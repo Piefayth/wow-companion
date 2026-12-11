@@ -261,6 +261,22 @@ WC.Say = say
     want("its failure goes when it is done", lua.eval("WC.Errands.Get(MEAT).failed"), None)
     want("the other errand for that item untouched", lua.eval("WC.Errands.Get(OTHER).doneAt"), None)
 
+    lua.execute("""
+        local E = WC.Errands
+        local id = assert(E.Add{ text = "Buy and post", done = {
+            bought = { item = 25, count = 1 }, posted = { item = 25, count = 1, each = 100, length = 2 } } })
+        HEARS.AH_BOUGHT(25, 1, id)
+        local step = E.Get(id)
+        assert(not step.doneAt and E.Progress(step).kind == "posted", "finished buy stranded its post")
+        local open, count = WC.Market.Open, C_Item.GetItemCount
+        WC.Market.Open, C_Item.GetItemCount = function() return "Horde" end, function() return 1 end
+        WC.Trade.PostQuote = function() return "Ready", 1, "item:25" end
+        WC.Trade.Lengths = function() return { "2 hours", "8 hours", "24 hours" } end
+        WC.Style = { Money = tostring }
+        assert(E.State(step).press.words:find("^Post "))
+        WC.Market.Open, C_Item.GetItemCount = open, count
+    """)
+
     # a mail sent: counted toward the errand sending to that name, any case; done when all has gone
     lua.execute("MAILED = WC.Errands.Add{ text = 'Mail leather to the bank', done = { sent = { to = 'Mule Alt', items = { [25] = 20 }, money = 100 } }, "
                 "place = { nearest = 'mailbox' } }")

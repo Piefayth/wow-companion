@@ -98,6 +98,22 @@ tool:Draw()
 hold(1)
 out.bought = ("%s|%s|%s"):format(tostring(PRESSED[#PRESSED]), tostring(PRESSING), tostring(PRESSED_IN[#PRESSED_IN]))
 assert(#PRESSED == before + 1, "no held purchase")
+-- The second missing item can be bought while the first has no listings.
+do
+	local e = WC.Errands.Get(1)
+	e.done.bought.got = {}
+	local fresh, books = WC.Trade.FreshItem, {}
+	WC.Trade.FreshItem = function(id) return books[id] end
+	WC.Errands.Select(e)
+	books[2318] = { id = 2318, commodity = true, rows = {} }
+	ANSWER_ITEM(2318)
+	books[2319] = { id = 2319, commodity = true, rows = { { each = 34, units = 1 } } }
+	ANSWER_ITEM(2319)
+	local p = WC.Errands.State(e).press
+	assert(p and p.expect:find(":2319:1:34:"), "the later available item has no buy press")
+	e.done.bought.got[2318] = true
+	WC.Trade.FreshItem = fresh
+end
 -- the buy's own terms, as its press is made (E.State)
 do
 	local E, e = WC.Errands, WC.Errands.Get(2)
