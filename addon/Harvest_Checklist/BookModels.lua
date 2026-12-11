@@ -873,37 +873,34 @@ local function unseenUnder(n) return 1 - 0.05 ^ (1 / n) end
 M.unseenUnder = unseenUnder
 M.REACTION = { "Hated", "Hostile", "Unfriendly", "Neutral", "Friendly", "Honored", "Revered", "Exalted" }
 
--- Facts under the map on a creature's or object's own page, as key-value rows for Style.FactBlock:
+-- Facts under the map on a creature's or object's own page, as entries for Style.FactGrid:
 -- omits what the left column already shows (level, type, class, zone) and never repeats a fact.
+-- Combat/record facts lead, then roaming/place facts; currency figures carry kind = "figure" so
+-- Style.FactGrid aligns them coin-under-coin in a dedicated column when 2 or more are present.
 function M.thingFactRows(it, placed)
 	local rows = {}
 	local e = it and it.e
 	if not e then return rows end
-	local pmap, px, py = player()
-	if it.map and it.map == pmap then
-		UI.previewWhere = not it.pending and whereWords(it.placed, px, py, true, true) or nil
-		rows[#rows + 1] = { "Away", it.pending and "…" or (whereWords(it.placed, px, py) or "…") }
-		if not it.pending and placed and bs.walksUnknown(placed) then
-			rows[#rows + 1] = { "Roam", "working out" }
-		end
-	elseif not it.map then
-		rows[#rows + 1] = { "Place", "not recorded" }
-	end
 	if e.npc then
 		local reaction = M.REACTION[e.reaction or 0]
 		if reaction then rows[#rows + 1] = { "Reaction", reaction } end
 		if e.kills > 0 then rows[#rows + 1] = { "Killed", S.Count(e.kills) } end
 		local worth, skin, coin = M.killWorth(e.npc)
 		if worth then
-			rows[#rows + 1] = { "Kill worth", money(worth) }
-			if skin > 0 then rows[#rows + 1] = { "Skinning", money(skin) } end
-			if coin > 0 then rows[#rows + 1] = { "Coin", money(coin) } end
+			rows[#rows + 1] = { "Kill worth", money(worth), kind = "figure" }
+			if skin > 0 then rows[#rows + 1] = { "Skinning", money(skin), kind = "figure" } end
+			if coin > 0 then rows[#rows + 1] = { "Coin", money(coin), kind = "figure" } end
 		end
 	elseif (e.opened or 0) > 0 then
 		rows[#rows + 1] = { "Opened", S.Count(e.opened) }
 	end
-	local when, on = FX.during(e)
-	if when then rows[#rows + 1] = { "Holiday", ("%s, %s"):format(when, on and "on now" or "off") } end
+	local pmap, px, py = player()
+	if it.map and it.map == pmap then
+		UI.previewWhere = not it.pending and whereWords(it.placed, px, py, true, true) or nil
+		rows[#rows + 1] = { "Away", it.pending and "…" or (whereWords(it.placed, px, py) or "…") }
+	elseif not it.map then
+		rows[#rows + 1] = { "Place", "not recorded" }
+	end
 	if e.unseen then
 		rows[#rows + 1] = { "Records", "others only" }
 	elseif it.placed and it.placed.claimed then
@@ -912,6 +909,11 @@ function M.thingFactRows(it, placed)
 		local n = #FX.othersAt(e, it.map)
 		if n > 0 then rows[#rows + 1] = { "Others", plural(n, "place", "places") } end
 	end
+	if it.map and it.map == pmap and not it.pending and placed and bs.walksUnknown(placed) then
+		rows[#rows + 1] = { "Roam", "working out" }
+	end
+	local when, on = FX.during(e)
+	if when then rows[#rows + 1] = { "Holiday", ("%s, %s"):format(when, on and "on now" or "off") } end
 	if UI.heat and e.npc and it.map then
 		local a = bs.heats[e.npc .. ":" .. it.map]
 		local v = a and a.views and a.views[placed and placed.drawn or false] or nil

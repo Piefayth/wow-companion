@@ -1,5 +1,5 @@
 """Passive Compendium facts stay visible, unboxed, and unstriped, never behaving like buttons,
-while commands live in Actions and under-map facts use Style.FactBlock."""
+while commands live in Actions and under-map facts use Style.FactGrid."""
 from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -44,14 +44,59 @@ for _,b in ipairs(u.rowPool) do
     end
 end
 assert(count==4,count)
--- Under-map creature facts render via Style.FactBlock (unboxed, unstriped, using "Away" not "Where")
-assert(u.factBlock and u.factBox==nil and u.factRows==nil,"old striped UI.factRows renderer must be gone")
-local shownFacts={}
-for _,f in ipairs(u.factBlock.rows) do
-    if f.label:IsShown() then shownFacts[f.label:GetText()]=f.value:GetText() end
+-- Style.FactBlock is completely gone; under-map creature facts render via Style.FactGrid
+-- (responsive multi-column cells, side-by-side aligned figures when wide, using "Away" not "Where")
+assert(S.FactBlock == nil and u.factBlock == nil and u.factsBlock == nil, "Style.FactBlock must be completely removed")
+assert(u.factGrid and u.factBox == nil and u.factRows == nil, "under-map facts must render via Style.FactGrid")
+local shownFacts = {}
+for _, f in ipairs(u.factGrid.items) do
+    if f.label:IsShown() then shownFacts[f.label:GetText()] = f.value:GetText() end
 end
-assert(shownFacts.Away and not shownFacts.Where,"under-map distance must use Away, not Where")
-assert(not shownFacts.Level and not shownFacts.Type and not shownFacts.Class,"under-map must not repeat left-column facts")
+assert(shownFacts.Away and not shownFacts.Where, "under-map distance must use Away, not Where")
+assert(not shownFacts.Level and not shownFacts.Type and not shownFacts.Class, "under-map must not repeat left-column facts")
+
+-- Verify Style.FactGrid wide, narrow, Home bar+stats, and Market 2x2/1-col responsive layouts
+local fg = S.FactGrid(u.preview)
+local wideCreature = {
+    { "Reaction", "Hostile" },
+    { "Killed", "687" },
+    { "Away", "roams, 20 yd" },
+    { "Others", "14 places" },
+    { "Kill worth", S.Money(4297), kind = "figure" },
+    { "Skinning", S.Money(1863), kind = "figure" },
+}
+local wideH = fg:Measure(wideCreature, 605)
+local wideEnd = fg:Set(wideCreature, 2, -100, 605)
+assert(fg.layout.sideBySide and fg.layout.cols == 2 and fg.layout.figures == 2, "wide creature pane must lay 2-col stats beside aligned figures")
+assert(wideEnd == -100 - wideH, "Measure and Set heights must match")
+-- Aligned figures must share the exact same right edge (coin under coin)
+local figRight = {}
+for _, f in ipairs(fg.items) do
+    if f.label:IsShown() and (f.label:GetText() == "Kill worth" or f.label:GetText() == "Skinning") then
+        assert(f.value.pts and f.value.pts.TOPRIGHT, "aligned figures must be right-aligned")
+        figRight[#figRight + 1] = f.value.pts.TOPRIGHT[1]
+    end
+end
+assert(#figRight == 2 and figRight[1] == figRight[2] and figRight[1] == 2 + 605 - S.FACT_GRID.padX, "aligned currency figures must share one right edge")
+-- Narrow pane stacks stats above aligned figures
+fg:Set(wideCreature, 2, -100, 224)
+assert(not fg.layout.sideBySide and fg.layout.figures == 2, "narrow creature pane must stack stats above aligned figures")
+-- Friendly NPC (no figures) uses full-width 3-column single row
+fg:Set({ { "Reaction", "Friendly" }, { "Away", "0 yd" }, { "Others", "2 places" } }, 2, -100, 605)
+assert(not fg.layout.sideBySide and fg.layout.cols == 3 and fg.layout.figures == 0, "3-fact NPC without figures must lay in 3 columns")
+-- Single figure flows into grid instead of leaving a lonely column
+fg:Set({ { "Reaction", "Hostile" }, { "Killed", "12" }, { "Away", "30 yd" }, { "Kill worth", S.Money(1200), kind = "figure" } }, 2, -100, 605)
+assert(not fg.layout.sideBySide and fg.layout.cols == 2 and fg.layout.figures == 0, "lone figure must join balanced 2x2 grid")
+-- Home zone facts: full-width Walked bar over 3-column metrics
+fg:Set({ { "Walked", "8%", 0.08 }, { "Things", "69" }, { "Nearest", "0 yd" }, { "To do", "23" } }, 2, -100, 352)
+assert(fg.layout.bars == 1 and fg.layout.cols == 3, "Home zone facts must lay Walked bar over 3-column stats")
+-- Market price facts: balanced 2x2 when wide, 1-column when narrow
+local mkt = { { "Cheapest", S.Money(1900) .. "   10 up" }, { "Usual", S.Money(1985) .. " to " .. S.Money(5100) }, { "Leaves", "4 a day" }, { "Read", "Horde   42 min ago" } }
+fg:Set(mkt, 2, -100, 605)
+assert(fg.layout.cols == 2 and not fg.layout.sideBySide, "Market price facts must use balanced 2x2 grid when wide")
+fg:Set(mkt, 2, -100, 200)
+assert(fg.layout.cols == 1, "Market price facts must collapse to 1 column when narrow")
+fg:Hide()
 
 -- Actions section holds Target and mark (in a container), separate from unboxed Creature facts (controller + mouse parity)
 MOUSE=false; u.push(c.BookPlaces.thing("npc:4")); u.layAll(); u.paint()
@@ -109,4 +154,4 @@ for j,s in ipairs(u.slots) do
 end
 error("expected a trainer lesson with a tooltip but no destination")
 """)
-    print("Passive facts unboxed/unstriped, Actions separate from Creature, Style.FactBlock under map, combat command preserved, link-only tooltip kept.")
+    print("Passive facts unboxed/unstriped, Actions separate from Creature, Style.FactGrid under map (Style.FactBlock removed), combat command preserved, link-only tooltip kept.")

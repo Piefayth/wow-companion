@@ -156,11 +156,22 @@ list:Lay({ { name = "name 1", detail = "detail" }, { name = "name 2", detail = "
 	end)
 WC.Style.VineLine(WC.ChildFrame("Frame", t.content, true), "Thick", true, true, true)
 WC.Style.Button(t.content):SetLabel("Cancel newest")
-local fb = WC.Style.FactBlock(t.content)
-local frows = { { "Walked", "8%", 0.08 }, { "Reaction", "Hostile" }, { "Long label wrapping", "Long value that forces stacking" }, more = "More…" }
-assert(fb:Measure(frows, 180) > 0, "FactBlock:Measure returned 0")
-fb:Set(frows, 0, 0, 180, 60)
-fb:Hide()
+assert(WC.Style.FactBlock == nil, "Style.FactBlock must be removed")
+local fg = WC.Style.FactGrid(t.content)
+local frows = {
+	{ "Walked", "8%", 0.08 },
+	{ "Reaction", "Hostile" },
+	{ "Killed", "687" },
+	{ "Kill worth", "42s 97c", kind = "figure" },
+	{ "Skinning", "18s 63c", kind = "figure" },
+	more = "More…",
+}
+assert(fg:Measure(frows, 600) > 0, "FactGrid:Measure returned 0")
+fg:Set(frows, 0, 0, 600)
+assert(fg.layout and fg.layout.sideBySide and fg.layout.bars == 1 and fg.layout.figures == 2, "wide FactGrid must place bars, cells, and side-by-side figures")
+fg:Set(frows, 0, 0, 180, 90)
+assert(fg.layout and not fg.layout.sideBySide and fg.layout.height <= 90, "narrow FactGrid must stack and obey maxH")
+fg:Hide()
 return MADE
 """
 

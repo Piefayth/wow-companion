@@ -106,7 +106,7 @@ function MK.usual(f, lows)
 end
 -- a read's age, as every page says one
 MK.ago = S.Ago
--- an item's price facts as the preview's rows, a label and its value each (Style.FactBlock). They are
+-- an item's price facts as the preview's grid entries, a label and its value each (Style.FactGrid). They are
 -- the preview's own, made from the item's facts when it is drawn, never a row's words as well (a
 -- Market row carried them too and the preview said them twice, the player's photo, 2026-12-05).
 function MK.priceRows(f, checking)

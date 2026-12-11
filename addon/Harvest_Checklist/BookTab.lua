@@ -70,6 +70,7 @@ local onMap = bs.onMap
 local ROW_H, HEAD_H = 32, 36 -- a row, a heading (16 over its words, 8 under): the window's spacing (Style.lua's lists)
 local PAD = S.HEAD_PAD -- the trail's words from the header band's left end
 local WELL_PAD = S.PANEL_PAD -- a well's contents from its every edge
+local MAP_INSET = 2 -- UI.mini and UI.chart sit 2 units inside UI.preview for their Style.BarkRim
 -- Home's tiles: a tile's height, its least width, the gap between tiles (as many across as fit, up
 -- to five: their width the page's, UI.tileW). A tile reads down its middle: the icon on the stone,
 -- the need's name (two lines' room, never cut: a word too long for its tile has a short name, p.short),
@@ -308,10 +309,10 @@ function C.WalkedShare(map)
 	end
 	return memo.share
 end
--- the unboxed fact summary under the map or chart, made at its first use (a second run of this file keeps it)
-function UI.factsBlock()
-	UI.factBlock = UI.factBlock or S.FactBlock(UI.preview)
-	return UI.factBlock
+-- the responsive multi-column fact grid under the map or chart, made at its first use (a second run of this file keeps it)
+function UI.factsGrid()
+	UI.factGrid = UI.factGrid or S.FactGrid(UI.preview)
+	return UI.factGrid
 end
 function UI.zoneFacts(map, y)
 	local rows = {}
@@ -320,7 +321,7 @@ function UI.zoneFacts(map, y)
 		rows[1] = { "Walked", ("%d%%"):format(math.floor(share * 100 + 0.5)), share }
 		for _, f in ipairs(map == player() and FX.homeFacts or {}) do rows[#rows + 1] = f end
 	end
-	return UI.factsBlock():Set(rows, 0, y, UI.preview:GetWidth())
+	return UI.factsGrid():Set(rows, MAP_INSET, y, math.max(1, UI.preview:GetWidth() - 2 * MAP_INSET))
 end
 
 -- A recipe's preview (M.recipePeek; player/research/profession-catalog-design-2026-12-08.md, 2), laid
@@ -494,7 +495,7 @@ local function previewContents()
 		UI.chartShown, UI.previewChartable = nil, false
 		if UI.previewRule then UI.previewRule:Hide() end
 		for _, f in ipairs(UI.facts) do f:Hide() end
-		UI.factsBlock():Hide()
+		UI.factsGrid():Hide()
 		UI.peekSpell = spell
 		UI.drawPeek(M.recipePeek(spell), -4)
 		return
@@ -530,9 +531,9 @@ local function previewContents()
 		UI.chart:Inspect(WC.Mouse() and UI.readTip or nil)
 		UI.chart:Plot(f and f.reads or {}, nil, cursor, span[1], nil, UI.chartShown == top.place.id)
 		UI.chartShown = top.place.id
-		local startY = -(UI.chart:GetHeight() + WELL_PAD + (fullChart and WC.Mouse() and 32 or 0))
+		local startY = -(MAP_INSET + UI.chart:GetHeight() + WELL_PAD + (fullChart and WC.Mouse() and 32 or 0))
 		local maxH = math.max(0, UI.preview:GetHeight() + startY - S.CLEAR)
-		local y = UI.factsBlock():Set(rows, 0, startY, UI.preview:GetWidth(), maxH) - S.CLEAR
+		local y = UI.factsGrid():Set(rows, MAP_INSET, startY, math.max(1, UI.preview:GetWidth() - 2 * MAP_INSET), maxH) - S.CLEAR
 		for i = 1, 8 do
 			local fs = UI.facts[i]
 			if lines[i] then
@@ -591,18 +592,19 @@ local function previewContents()
 		-- Home's picture names what it shows (the place), never the row's own words ("Find anything")
 		lines = { ("|cffffd100%s|r"):format(zoneName(sub.map) or "") }
 	elseif pageThing and not rowHasOwn then
-		-- A creature's or object's own page shows its structured facts in a container table,
+		-- A creature's or object's own page shows its structured facts in a responsive Style.FactGrid,
 		-- and keeps showing them while hovering/selecting its own door/command rows.
 		thingRows = M.thingFactRows({ e = pageThing, map = sub and sub.map, placed = sub and sub.placed }, sub.placed)
 		lines = {}
 	else
 		lines = factLines(it or (pageThing and { e = pageThing, map = sub and sub.map, placed = sub and sub.placed }) or nil, sub.placed)
 	end
-	-- Frame the map once, inside the space left by the actual caption lines or fact summary.
+	-- Frame the map once, inside the space left by the actual caption lines or fact grid.
 	-- The list and the preview commands are anchored to the panes, not the map.
-	local room = UI.preview:GetHeight() - WELL_PAD
+	local gridW = math.max(1, UI.preview:GetWidth() - 2 * MAP_INSET)
+	local room = UI.preview:GetHeight() - MAP_INSET - WELL_PAD
 	if thingRows and #thingRows > 0 then
-		room = room - UI.factsBlock():Measure(thingRows, UI.preview:GetWidth()) - WELL_PAD
+		room = room - UI.factsGrid():Measure(thingRows, gridW)
 	else
 		for i = 1, math.min(#UI.facts, #lines) do
 			local face = lines[i]:find("^|cffffd100") and "row" or "caption"
@@ -611,7 +613,7 @@ local function previewContents()
 	end
 	if UI.mapMax then UI.mini:SetHeight(math.min(UI.mapMax, math.max(1, room))) end
 	if top.place.kind == "home" and not UI.homeRoom then bs.noMap() else bs.drawMap(sub) end
-	local y = -(UI.mini:IsShown() and UI.mini:GetHeight() + WELL_PAD or S.CLEAR)
+	local y = -(UI.mini:IsShown() and (MAP_INSET + UI.mini:GetHeight() + WELL_PAD) or S.CLEAR)
 	for i = 1, 8 do
 		local f = UI.facts[i]
 		local line = lines[i]
@@ -641,11 +643,11 @@ local function previewContents()
 	UI.previewRule:SetPoint("TOPRIGHT", UI.preview, "TOPRIGHT", -S.CLEAR, y - 3)
 	UI.previewRule:SetShown(top.place.kind == "home")
 	if thingRows then
-		UI.factsBlock():Set(thingRows, 0, y, UI.preview:GetWidth())
+		UI.factsGrid():Set(thingRows, MAP_INSET, y, gridW)
 	elseif top.place.kind == "home" and not (it and it.e) then
 		UI.zoneFacts(sub.map, y - 14)
 	else
-		UI.factsBlock():Hide()
+		UI.factsGrid():Hide()
 	end
 end
 local function drawPreview()
@@ -1876,7 +1878,7 @@ local function draw()
 	end
 	if onMap then
 		UI.chart:Hide()
-		UI.factsBlock():Hide()
+		UI.factsGrid():Hide()
 		UI.stops, UI.sel, UI.hoverAt = {}, 0, nil
 		UI.rowTip(nil)
 		for _, b in ipairs(UI.rowPool) do b:Hide() end
