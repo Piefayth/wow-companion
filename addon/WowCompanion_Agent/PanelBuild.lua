@@ -1169,8 +1169,13 @@ function PB.Build(spec, viewKey, opts)
 				elseif ty == "facts" then addFacts(out, sec) end
 			end, ty ~= "page")
 			local prefix = i .. "/"
-			-- the section's weight in the panel's hierarchy, on each of its rows (Style.List's weight)
+			-- the section's weight in the panel's hierarchy, on each of its rows (Style.List's weight). The
+			-- lead weight is one place in a panel: the first section that asks it and has rows; a later one
+			-- asking it is drawn ordinary (R16 brd: every list weighted lead, so nothing stood out)
 			local weight = (sec.weight == "lead" or sec.weight == "aside") and sec.weight or nil
+			if weight == "lead" then
+				if out.led then weight = nil elseif #out.items >= first then out.led = i end
+			end
 			for j = first, #out.items do
 				local row = shallow(out.items[j])
 				if weight then

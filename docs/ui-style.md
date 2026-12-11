@@ -435,7 +435,10 @@ alt listed with zeros.
   the panel's whole width, in the row face and the lit name's colour (`WC.Lines`' lead). A section's `weight`
   puts its rows in the hierarchy (`Style.List`'s weight): `lead`, the answer's own things, with a
   larger icon and the line under the name in the row face; `aside`, what the answer points to, the
-  name in the caption face and a small icon; none, the ordinary row. Title stays the band's alone.
+  name in the caption face and a small icon; none, the ordinary row. The lead weight is one place in a
+  panel (PanelBuild holds it): the first section asking it that has rows; a later section asking it is
+  drawn ordinary, since a hierarchy where everything leads has nothing standing out (R16 brd). Title
+  stays the band's alone.
 - **Holdings** show each nonzero count on its own row, followed by the read or send time when known.
   `Never read` names the places still to check.
 - **Market values carry their house and read time**, and the house's evidence is one block

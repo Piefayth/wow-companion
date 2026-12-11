@@ -1459,6 +1459,20 @@ do
 	for _, it in ipairs(weighed.items) do
 		if it.icon then assert(it.iconSize == (it.weight == "lead" and WC.Style.LEAD_ICON or WC.Style.ASIDE_ICON), "its icon sized by its weight") end
 	end
+	-- the lead weight is one place in a panel (R16 brd: every list weighted lead, so nothing stood out):
+	-- the first section that asks it and has rows; a later one asking it is drawn ordinary
+	local leads = WC.PanelBuild.Build({ sections = {
+		{ kind = "page", to = "npc:404404", weight = "lead" },
+		{ kind = "list", label = "In your log", weight = "lead", entries = { { to = "quest:9002" } } },
+		{ kind = "list", label = "Kargath", weight = "lead", entries = { { to = "npc:9019" }, { to = "npc:9033" } } },
+		{ kind = "facts", label = "Counts", weight = "lead", rows = { { kind = "count", label = "Kills", n = 4, of = "npc:11735" } } },
+		{ kind = "list", label = "Locked", weight = "aside", entries = { { to = "item:8170" } } },
+	} })
+	local weights = {}
+	for _, it in ipairs(leads.items) do weights[#weights + 1] = tostring(it.weight) end
+	assert(table.concat(weights, ",") == "lead,nil,nil,nil,aside" and leads.led == 2,
+		"one lead section, the first with rows; got " .. table.concat(weights, ","))
+	assert(leads.items[2].iconSize ~= WC.Style.LEAD_ICON, "a later lead's rows at the ordinary size")
 	-- the answer's lead: its own line, first, above every section (the player, 2026-12-11)
 	local led = WC.PanelBuild.Build({ lead = "Nothing on record drops it.", sections = {
 		{ kind = "list", label = "Pages", entries = { { to = "npc:9033" }, { to = "npc:9019" } } },
