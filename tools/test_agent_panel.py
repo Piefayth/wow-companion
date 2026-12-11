@@ -1397,6 +1397,250 @@ def panel_runtime():
     return lua
 
 
+ERRANDS_PANEL = r"""
+-- the errands of the player's photo (2026-12-10, "Penny tonight"), each kind, each after another, as
+-- Errands.lua holds them; their state is Errands.lua's own (its offers block), away from the house
+local E = WC.Errands
+local LIST = {
+	{ id = 1, text = "Cancel both Light Feather lots", place = { nearest = "auction" }, added = 0,
+		done = { cancelled = { item = 17056, auctions = { 11, 12 }, got = {} } } },
+	{ id = 2, text = "Collect the 400 Light Feathers", needs = { 1 }, place = { nearest = "mailbox" }, added = 0,
+		press = { label = "Collect 400 Light Feathers", macro = "/run COLLECTED = true" }, done = {} },
+	{ id = 3, text = "Post 400 Light Feathers at 1s 96c", needs = { 2 }, place = { nearest = "auction" }, added = 0,
+		done = { posted = { item = 17056, count = 400, each = 196, length = 8 } } },
+	{ id = 4, text = "Buy 200 Raw Sunscale Salmon at most 143c", place = { nearest = "auction" }, added = 0,
+		done = { bought = { item = 13756, count = 200, limit = 143 } } },
+	{ id = 5, text = "Post 200 Raw Sunscale Salmon at 1s 89c", needs = { 4 }, place = { nearest = "auction" }, added = 0,
+		done = { posted = { item = 13756, count = 200, each = 189, length = 24 } } },
+	{ id = 6, text = "Buy 170 Tender Crab Meat at most 425c", place = { nearest = "auction" }, added = 0,
+		done = { bought = { item = 12206, count = 170, limit = 425 } } },
+}
+E.List = function() return LIST end
+E.Get = function(id) for _, e in ipairs(LIST) do if e.id == id then return e end end end
+E.Remove = function() end
+E.Pressing = function(e) PRESSING = e.id end
+local MAIL_OPEN = false
+WC.Mail.Open = function() return MAIL_OPEN end
+local entries = {}
+for i, e in ipairs(LIST) do entries[i] = { to = "errand:" .. e.id, label = "an agent's words" } end
+WC.Link.Run({ kind = "panel", title = "Penny tonight", sections = { { kind = "list", label = "Errands", entries = entries } } })
+local K = WC.Kept("Agent/Panel")
+local list = K.list
+local problems = {}
+local function bad(fmt, ...) problems[#problems + 1] = fmt:format(...) end
+
+-- a row's words inside it: the name never under its value's width; a value beside the name only with the
+-- name's room left, else its own line as wide as the words; a state row's columns fixed
+local function fits(row, key)
+	local lead = 12 + (row.iconed and row.iconSize + 8 or 0)
+	local words = list.width - lead - list.tail
+	if row.state then
+		local z = WC.Style.StateRow.Sizes()
+		if row.text.w + z.count > words then bad("%s: its name and count overflow (%d of %d)", key, row.text.w + z.count, words) end
+		if row.stateWords.w + 8 + z.away > words then bad("%s: its state's words overflow", key) end
+		if row.right.shown then bad("%s: a state row shows a value column", key) end
+		return
+	end
+	if not (row.right.shown and (row.right.text or "") ~= "") then return end
+	local vw = row.right:GetStringWidth()
+	local point = row.right.points[1] and row.right.points[1][1]
+	if point == "RIGHT" then
+		if row.text.w + vw + 12 > words then bad("%s: name and value overflow beside each other", key) end
+		if row.text.w < vw then bad("%s: the value squeezes the name (%d under %d)", key, row.text.w, vw) end
+	elseif row.right.w > words then
+		bad("%s: a value under the name overflows the row", key)
+	end
+end
+
+-- each row: the Errands tab's own row for the errand (WC.Errands.Row as the tab's front draws it), painted
+-- with its name and its ring, its state's words, count and distance
+for i, e in ipairs(LIST) do
+	local tab = E.Row(e, E.Away(e), "errand:")
+	local it = K.built.items[i]
+	for _, f in ipairs({ "kind", "name", "icon", "atlas", "iconSize", "to" }) do
+		if it[f] ~= tab[f] then bad("errand %d: %s is %s, the tab's %s", e.id, f, tostring(it[f]), tostring(tab[f])) end
+	end
+	for _, f in ipairs({ "words", "tone", "count", "away" }) do
+		if not (it.state and it.state[f] == tab.state[f]) then
+			bad("errand %d: its state's %s is %s, the tab's %s", e.id, f, tostring(it.state and it.state[f]), tostring(tab.state[f]))
+		end
+	end
+	if (it.press and it.press.words) ~= (tab.press and tab.press.words) or it.cant ~= tab.cant then bad("errand %d: its verb differs from the tab's", e.id) end
+	if tostring(it.tint and table.concat(it.tint, ",")) ~= tostring(tab.tint and table.concat(tab.tint, ",")) then bad("errand %d: its tint differs", e.id) end
+	local row = list.painted[i]
+	if not row then bad("errand %d: not painted", e.id)
+	else
+		if row.text.text ~= e.text then bad("errand %d: painted name %s", e.id, tostring(row.text.text)) end
+		if not (row.icon and row.icon.shown and row.icon.atlas == tab.icon) then bad("errand %d: no ring painted", e.id) end
+		if row.stateWords.text ~= tab.state.words or row.count.text ~= (tab.state.count or "") or row.distance.text ~= tab.state.away then
+			bad("errand %d: painted state %s|%s|%s", e.id, tostring(row.stateWords.text), tostring(row.count.text), tostring(row.distance.text))
+		end
+		fits(row, "errand " .. e.id)
+	end
+end
+-- the waits and the order say themselves as the tab says them: the step it is after, the place
+if K.built.items[2].state.words ~= "After: Cancel both Light Feather lots" then bad("a wait: %s", K.built.items[2].state.words) end
+if K.built.items[4].state.words ~= "Auction house" then bad("a buy away: %s", K.built.items[4].state.words) end
+
+-- nothing anywhere joined with " · "
+for _, r in ipairs(REGIONS) do
+	if r.kind == "FontString" and type(r.text) == "string" and r.text:find(" · ", 1, true) then bad("a ' · ' join: %s", r.text) end
+end
+
+-- the list part itself, any value: a long one stands under the name, a short one beside it, neither overflows
+local content = CreateFrame("Frame", nil, UIParent)
+content:SetWidth(360)
+local plain = WC.Style.List(content)
+local rows = {
+	{ key = "a", kind = "thing", name = "Collect the 400 Light Feathers", right = "After: Cancel both Light Feather lots and wait" },
+	{ key = "b", kind = "thing", name = "Post 400 Light Feathers", right = "12" },
+	{ key = "c", kind = "door", name = "Coll", right = "After: Buy 200 Raw Sunscale Salmon at most 143c", detail = "A detail" },
+	{ key = "d", kind = "thing", name = "Inline", detail = "dt", inline = true, right = "After: Buy 170 Tender Crab Meat at most 425c" },
+}
+plain.at, plain.h = 0, 1000
+plain:Lay(rows, 0, 2, 0, false, function(row, e) row:SetLines(e.name, e.detail) row:SetRight(e.right) end)
+plain:View(0, 1000)
+for i, e in ipairs(rows) do
+	local row = plain.painted[i]
+	local saved = list
+	list = plain
+	fits(row, "list row " .. e.key)
+	list = saved
+	local point = row.right.points[1] and row.right.points[1][1]
+	if (e.key == "b") ~= (point == "RIGHT") then bad("list row %s: its value beside the name is %s", e.key, tostring(point)) end
+	if e.key ~= "b" and plain.tops[i].h < 2 * 12 then bad("list row %s: no room laid for its value's line", e.key) end
+end
+return table.concat(problems, "\n")
+"""
+
+
+CROSS_STATES = r"""
+-- Every state of the panel: the legend's cross is the act cross performs. Cross is pressed as the game
+-- presses it (the window's secure cross button, its down and up edges, its macro run on the up edge).
+local E = WC.Errands
+local K = WC.Kept("Agent/Panel")
+local problems = {}
+local function bad(fmt, ...) problems[#problems + 1] = fmt:format(...) end
+local function crossWords()
+	for _, p in ipairs(WC.Window.KeyPrompts(WINDOW)) do
+		if p[1] == "PAD1" then return p[2], p.cant end
+	end
+end
+local function press()
+	WCWinCross:Click("LeftButton", true)
+	WCWinCross:Click("LeftButton", false)
+end
+local function where()
+	return ("%s|%s|%s"):format(tostring(WC.Panel.Entered()), tostring(K.nav and K.nav:Depth()), tostring(K.built and K.built.address))
+end
+
+-- closed: no cross, and cross does nothing
+WC.Panel.Close()
+if crossWords() then bad("closed: cross says %s", crossWords()) end
+press()
+if WC.Panel.IsOpen() then bad("closed: cross opened the panel") end
+
+LIST = {
+	{ id = 1, text = "Cancel both Light Feather lots", place = { nearest = "auction" }, added = 0,
+		done = { cancelled = { item = 17056, auctions = { 11 }, got = {} } } },
+	{ id = 2, text = "Collect the 400 Light Feathers", place = { nearest = "mailbox" }, added = 0,
+		press = { label = "Collect 400 Light Feathers", macro = "/run COLLECTED = (COLLECTED or 0) + 1" }, done = {} },
+	{ id = 3, text = "Post them", needs = { 1 }, place = { nearest = "auction" }, added = 0,
+		done = { posted = { item = 17056, count = 4, each = 196, length = 8 } } },
+}
+E.List = function() return LIST end
+E.Get = function(id) for _, e in ipairs(LIST) do if e.id == id then return e end end end
+E.Pressing = function(e) PRESSING = e.id end
+WC.Mail.Open = function() return true end
+WC.Link.Run({ kind = "panel", title = "Penny tonight", sections = {
+	{ kind = "list", label = "Errands", entries = { { to = "errand:1" }, { to = "errand:2" }, { to = "errand:3" },
+		{ to = "item:8170", label = "Rugged Leather" }, { label = "Wave", macro = "/run WAVED = (WAVED or 0) + 1" } } } } })
+
+-- open, not entered: cross says the panel's title, and goes into it
+local words = crossWords()
+if words ~= "Penny tonight" then bad("at Chat: cross says %s", tostring(words)) end
+press()
+if not WC.Panel.Entered() or K.nav:Depth() ~= 1 then bad("at Chat: cross did %s, not go into the panel", where()) end
+
+local function on(i)
+	K.chosen = WC.Style.Ident(K.built.items, i)
+	WC.Panel.Enter()
+	return K.built.items[i]
+end
+-- a thing whose verb cannot act here (a cancel away from the house): cross says why, greyed, and does nothing
+local it = on(1)
+local w, cant = crossWords()
+if not (w == "Not here" and cant) then bad("a greyed verb: cross says %s (cant %s)", tostring(w), tostring(cant)) end
+local before = where()
+press()
+if where() ~= before then bad("a greyed verb: cross did %s", where()) end
+
+-- a thing whose verb acts (a collect at the open mailbox): cross says its verb and presses it, its errand named
+it = on(2)
+w = crossWords()
+if w ~= "Collect 400 Light Feathers" then bad("a verb: cross says %s", tostring(w)) end
+COLLECTED, PRESSING = 0, nil
+press()
+if not (COLLECTED == 1 and PRESSING == 2) or where() ~= before then bad("a verb: cross did %s, collected %s, pressing %s", where(), tostring(COLLECTED), tostring(PRESSING)) end
+
+-- a thing with no verb now (after another errand): cross says its name and opens its page
+it = on(3)
+w = crossWords()
+if w ~= "Post them" then bad("a waiting thing: cross says %s", tostring(w)) end
+press()
+if not (K.nav:Depth() == 2 and K.built.address == "errand:3") then bad("a waiting thing: cross did %s", where()) end
+WC.Panel.Page()
+select(2, WC.Panel.Page()).circle()
+
+-- a door: cross says where it goes and goes there
+it = on(4)
+w = crossWords()
+if w ~= it.name then bad("a door: cross says %s, the door is %s", tostring(w), tostring(it.name)) end
+press()
+if not (K.nav:Depth() == 2 and K.built.address == "item:8170") then bad("a door: cross did %s", where()) end
+select(2, WC.Panel.Page()).circle()
+
+-- a command: cross says it and runs its macro
+it = on(5)
+w = crossWords()
+if w ~= "Wave" then bad("a command: cross says %s", tostring(w)) end
+WAVED = 0
+press()
+if WAVED ~= 1 then bad("a command: cross ran its macro %s times", tostring(WAVED)) end
+
+-- a secure act (a post's press at the house): cross says it, and it runs inside the player's press on the up edge
+it = on(1)
+local ran
+it.cant, it.press = nil, { words = "Post 4 for 7s", secure = true, fn = function() ran = WC.Pressing() end }
+w = crossWords()
+if w ~= "Post 4 for 7s" then bad("a secure act: cross says %s", tostring(w)) end
+press()
+if ran ~= true then bad("a secure act: ran %s, not inside the player's press", tostring(ran)) end
+-- held: a tap does nothing, a hold acts on release
+it.press = { words = "Cancel 4 for 12c", secure = true, hold = WC.HOLD, fn = function() ran = "held" end }
+ran = nil
+press()
+if ran then bad("a hold: a tap acted") end
+WCWinCross:Click("LeftButton", true)
+NOW = NOW + 1
+WCWinCross:Click("LeftButton", false)
+if ran ~= "held" then bad("a hold: held past its time, nothing ran") end
+return table.concat(problems, "\n")
+"""
+
+
+def test_errands_in_panel():
+    """An errand in the panel is the Errands tab's row: its name and ring, its state, nothing joined with
+    ' · ', nothing overflowing; and every state of the panel says the act cross performs."""
+    lua = panel_runtime()
+    luagame.gate(lua)
+    luagame.errands_offers(lua)
+    out = lua.execute(ERRANDS_PANEL)
+    assert out == "", "errands in the panel:\n" + out
+    out = lua.execute(CROSS_STATES)
+    assert out == "", "the panel's cross:\n" + out
+
+
 def test_zone_page_without_claims():
     """Fix 3: a zone page draws within 5 frames with claims not loaded, marks loading, then fills in."""
     lua, _ = harness_compendium.setup(71309, plant=True, claims=True)
@@ -1478,6 +1722,7 @@ def main():
     lua = panel_runtime()
     out = lua.execute(TESTS)
     assert out == "ok", f"unexpected result: {out}"
+    test_errands_in_panel()
     test_zone_page_without_claims()
     print("test_agent_panel: all assertions passed")
 
