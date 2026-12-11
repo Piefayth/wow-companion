@@ -91,18 +91,19 @@ local T = WC.Trade -- begun by Coins.lua
 local press, pressing, agentCode = WC.Press, WC.Pressing, WC.AgentCode
 
 local openHouse = WC.Market.Open
-local cancel   -- { auction, id, units, total, cost, by, at } until the house answers
-local CANCEL_WAIT = 5 -- seconds a cancel waits on the house's answer before another may be asked
-local function cancelling() return cancel ~= nil and GetTime() - cancel.at < CANCEL_WAIT end
+local cancel   -- kept across house visits until a reply or this house's full list settles it
+local reconciledCancel -- an unlabelled reply can still belong to an earlier, list-settled cancel
 local posting -- the one post path (below)
 
 local owned = {}     -- the player's listings as the house last sent them
 local ownedRead      -- the house has sent them since it was opened
-local listedAt       -- the record's length as they were read: its lines past it are newer than the list
 local reads -- the reads of the house (below): every query of ours goes out through their pump
 -- the house as every send here makes it: each recorded (HouseLog.lua)
 local ah = WC.HouseLog.Wrap(C_AuctionHouse)
-function T.AskOwned() reads.Owned() end
+function T.AskOwned()
+	local query = reads.Owned()
+	if cancel and not cancel.query and cancel.house == openHouse() then cancel.query = query end
+end
 
 -- an item for text: its link, else its name (WC.ItemName)
 local function name(id) return select(2, C_Item.GetItemInfo(id)) or WC.ItemName(id) end
@@ -120,7 +121,7 @@ local function trades(who)
 	return db.trades[who]
 end
 local function note(ev, t)
-	t.ev, t.at, t.house = ev, time(), openHouse()
+	t.ev, t.at, t.house = ev, time(), t.house or openHouse()
 	table.insert(trades(), t)
 	return t
 end
@@ -153,7 +154,7 @@ local purchase = WC.PurchaseModel.New({
 	players = pressing, agent = agentCode,
 	open = function() return openHouse() ~= nil end,
 	bidPlaced = function() return Enum.AuctionHouseNotification and Enum.AuctionHouseNotification.BidPlaced end,
-	busy = function() return posting.Sending() or cancelling() end,
+	busy = function() return posting.Sending() or cancel ~= nil end,
 	note = function(ev, t)
 		local r = note(ev, t)
 		-- the house changed under the look: a buy took a listing, a bid raised the least next
@@ -427,7 +428,7 @@ posting = WC.PostModel.New({
 	ah = ah, status = Enum.ItemCommodityStatus, find = inBags, coins = money, now = time, by = pressedBy,
 	players = pressing,
 	open = function() return openHouse() ~= nil end,
-	busy = function() return purchase.Sending() or cancelling() end,
+	busy = function() return purchase.Sending() or cancel ~= nil end,
 	looking = function(id, loc) return T.Looking(select(2, T.LookKey(id, loc))) end,
 	gold = GetMoney,
 	note = function(ev, t)
@@ -479,14 +480,27 @@ local function soldSince(seen)
 	end
 end
 
--- A list the house has not finished sending (HasFullOwnedAuctionResults false: Blizzard's own Auctions
--- tab shows its spinner then) is not a list: one came empty before the query's answer and every listing
--- up was written unlisted (Penny's five, 2026-12-10). Only a full one is read.
+local function finishCancel(why)
+	local c = cancel
+	cancel = nil
+	if why then
+		WC.Say(("Cancel of %s x%d: %s."):format(c.link or name(c.id), c.units, why))
+		WC.Send("AH_PRESS_FAILED", c.by, why)
+	else
+		note("cancelled", { auction = c.auction, id = c.id, units = c.units, total = c.total, cost = c.cost, by = c.by, house = c.house })
+		WC.Send("AH_GONE", c.auction, c.id, "cancelled", c.by)
+		T.Stale(c.id)
+		WC.Say(("Cancelled %s x%d (cost %s; the deposit is lost); it comes back by mail."):format(
+			c.link or name(c.id), c.units, money(c.cost)))
+	end
+	WC.Send("AH_CANCEL")
+end
+
 local function onOwned()
 	if not C_AuctionHouse.HasFullOwnedAuctionResults() then return end
+	local h, through = openHouse(), #trades()
 	wipe(owned)
-	ownedRead = openHouse() ~= nil
-	listedAt = #trades()
+	ownedRead = h ~= nil
 	local active, seen = {}, {} -- seen: auctionID -> { id, sold, soldTotal, listed, each } (soldSince)
 	for i = 1, C_AuctionHouse.GetNumOwnedAuctions() do
 		local a = C_AuctionHouse.GetOwnedAuctionInfo(i)
@@ -505,22 +519,26 @@ local function onOwned()
 			else s.listed, s.each = (s.listed or 0) + a.quantity, each end
 		end
 	end
+	local query = reads.Event("OWNED_AUCTIONS_UPDATED") -- may send the next query after the rows are copied
+	if query and cancel and cancel.house == h and cancel.query == query then
+		reconciledCancel = true
+		finishCancel(active[cancel.auction] and "the listing is still active" or nil)
+	end
 	soldSince(seen)
-	local h = openHouse()
-	-- the listings up at this house as the last list showed them: one no longer up is gone (unlisted)
-	-- unless the record already ended it
 	if h then
 		local db = WowCompanionMarketDB
 		db.listed = db.listed or {}
 		db.listed[me()] = db.listed[me()] or {}
-		for auction, a in pairs(db.listed[me()][h] or {}) do
-			if not active[auction] and not find("cancelled", auction) and not find("expired", auction) then
+		local previous, up = db.listed[me()][h] or {}, {}
+		for auction, a in pairs(active) do up[auction] = { id = a.id, units = a.units, through = through } end
+		-- An older reply cannot announce the pending auction's departure to its errand either.
+		if cancel and cancel.house == h and not active[cancel.auction] then up[cancel.auction] = previous[cancel.auction] end
+		for auction, a in pairs(previous) do
+			if not up[auction] and not find("cancelled", auction) and not find("expired", auction) then
 				note("unlisted", { auction = auction, id = a.id, units = a.units })
 				WC.Send("AH_GONE", auction, a.id, "unlisted")
 			end
 		end
-		local up = {}
-		for auction, a in pairs(active) do up[auction] = { id = a.id, units = a.units } end
 		db.listed[me()][h] = up
 	end
 	-- The owned list omits deposits. Only a post receipt for this exact auction can supply one.
@@ -537,7 +555,7 @@ end
 function T.CanCancel(auctionID)
 	if not openHouse() then return false, "Not here" end
 	if not ownedRead then return false, "Reading" end
-	if cancelling() or purchase.Sending() or posting.Sending() then return false, "Busy" end
+	if cancel or purchase.Sending() or posting.Sending() then return false, "Busy" end
 	local a
 	for _, x in ipairs(owned) do if x.auction == auctionID and x.status == "active" then a = x end end
 	if not a then return false, "Gone" end
@@ -546,23 +564,29 @@ function T.CanCancel(auctionID)
 	if cost > GetMoney() then return false, "Gold" end
 	return true, nil, a, cost
 end
-function T.Cancelling() return cancelling() and cancel or nil end
+function T.Cancelling() return cancel end
 
 -- how a listing of this character's left the house: "cancelled", "expired" or "unlisted" as the record
 -- ended it, nil while it is up. The newest fact wins: a full list read after the record's line that still
 -- holds the listing active says it is up
 local GONE = { cancelled = true, expired = true, unlisted = true }
 function T.Gone(auction)
-	local how, at
-	for i, t in ipairs(trades()) do
-		if t.auction == auction and GONE[t.ev] then how, at = t.ev, i end
-	end
-	if how and listedAt and at <= listedAt then
-		for _, a in ipairs(owned) do
-			if a.auction == auction and a.status == "active" then return nil end
+	local record = trades()
+	for i = #record, 1, -1 do
+		local t = record[i]
+		if t.auction == auction and GONE[t.ev] then
+			local lists = WowCompanionMarketDB.listed
+			for house, up in pairs(lists and lists[me()] or {}) do
+				local a = up[auction]
+				if a and (not t.house or t.house == house) then
+					-- Older snapshots have no record position. An unlisting removes its
+					-- auction from that house's snapshot in the same update.
+					if a.through and i <= a.through or not a.through and t.ev == "unlisted" then return nil end
+				end
+			end
+			return t.ev
 		end
 	end
-	return how
 end
 -- a press refused before anything was sent: said, and a failure of whoever pressed unless only for now
 local FOR_NOW = { Busy = true, Reading = true }
@@ -575,26 +599,11 @@ function T.Cancel(auctionID)
 		if not FOR_NOW[why] then WC.Send("AH_PRESS_FAILED", by, why) end
 		return
 	end
-	cancel = { auction = auctionID, id = a.id, link = a.link, units = a.units, total = a.total, cost = cost, by = by, at = GetTime() }
+	cancel = { auction = auctionID, id = a.id, link = a.link, units = a.units, total = a.total,
+		cost = cost, by = by, house = openHouse() }
 	ah.CancelAuction(auctionID)
-	WC.Send("AH_CANCEL")
-	-- unanswered, it stops holding the house's presses off: the pages told then
-	C_Timer.After(CANCEL_WAIT, function() WC.Send("AH_CANCEL") end)
-end
-
--- the event's argument is not the auction (0 in a purchase, 114 for a cancel,
--- measured 2026-11-29): the cancel asked for is the one answered
-local function onCancelled()
-	local c = cancel
-	if not c or purchase.Sending() then return end
-	cancel = nil
-	WC.Send("AH_CANCEL")
-	note("cancelled", { auction = c.auction, id = c.id, units = c.units, total = c.total, cost = c.cost, by = c.by })
-	WC.Send("AH_GONE", c.auction, c.id, "cancelled", c.by)
-	T.Stale(c.id)
-	WC.Say(("Cancelled %s x%d (cost %s; the deposit is lost); it comes back by mail."):format(
-		c.link or name(c.id), c.units, money(c.cost)))
 	T.AskOwned()
+	WC.Send("AH_CANCEL")
 end
 
 local function onExpired(auctionID)
@@ -724,8 +733,8 @@ function T.CanPost(item, units, each, length, bid) return posting.Can(item, unit
 -- A fixed-price order's state, never a submit: "House warns" or "Ready" with its deposit and link,
 -- else why not in a word ("Reading" while its listings are read). Its press reads the listings first
 -- itself when none is fresh.
-function T.PostQuote(id, units, each, length)
-	local r, why = posting.Review(id, units, each, length)
+function T.PostQuote(id, units, each, length, bid)
+	local r, why = posting.Review(id, units, each, length, bid)
 	if not r then return why end
 	if r.confirm then return "House warns", r.confirm.deposit, r.confirm.link end
 	return "Ready", r.deposit, r.link
@@ -785,31 +794,28 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 		T.AskOwned()
 		T.AskBids()
 	elseif event == "AUCTION_HOUSE_CLOSED" then
+		if cancel then cancel.query = nil end -- ask afresh on returning to its house
 		purchase.Event("AUCTION_HOUSE_CLOSED")
 		reads.Event(event)
-		cancel = nil
 	elseif event == "PLAYER_LOGIN" or event == "PLAYER_MONEY" then
 		-- each character's gold at every change, read from another character and on the PC;
 		-- GetMoney() at PLAYER_LOGOUT answered 0 for every character (2026-12-02)
-		WowCompanionMarketDB.postTrace = nil -- the one-post trace before the record held every step
+		if event == "PLAYER_LOGIN" then WowCompanionMarketDB.postTrace, WowCompanionMarketDB.mailAt = nil, nil end
 		WowCompanionMarketDB.gold = WowCompanionMarketDB.gold or {}
 		WowCompanionMarketDB.gold[me()] = GetMoney()
 	elseif event == "AUCTION_HOUSE_SHOW_ERROR" then
 		-- the house's refusal answers the one press waiting: a post, a purchase, else a cancel
 		if not answered and not purchase.Event(event, a) and cancel then
-			local c = cancel
-			cancel = nil
-			WC.Send("AH_CANCEL")
-			local why = ("refused by the house (error %s)"):format(tostring(a))
-			WC.Say(("Cancel of %s x%d: %s."):format(c.link or name(c.id), c.units, why))
-			WC.Send("AH_PRESS_FAILED", c.by, why)
+			finishCancel(("refused by the house (error %s)"):format(tostring(a)))
 			T.AskOwned()
 		end
 	elseif event == "OWNED_AUCTIONS_UPDATED" then
-		reads.Event(event)
 		onOwned()
 	elseif event == "AUCTION_CANCELED" then
-		onCancelled()
+		if cancel then
+			if not reconciledCancel then finishCancel() end
+			T.AskOwned()
+		end
 	elseif event == "AUCTION_HOUSE_AUCTIONS_EXPIRED" then
 		onExpired(a)
 	else

@@ -639,11 +639,12 @@ local function addCompare(out, sec)
 end
 
 local function addList(out, sec)
-	local startIdx = #out.items + 1
 	local first = true
 	for idx, e in ipairs(sec.entries or {}) do
 		local row
-		if e.macro then
+		if e.to then
+			row = addressDoor(e.to, e.label, e.note or e.detail, "list:" .. idx .. ":")
+		elseif e.macro then
 			row = {
 				kind = "command",
 				key = "list:" .. idx .. ":" .. (e.label or e.macro),
@@ -660,8 +661,6 @@ local function addList(out, sec)
 				detail = e.note or e.detail,
 				go = { id = "sub:" .. idx .. ":" .. subTitle, title = subTitle, spec = e.page },
 			}
-		elseif e.to then
-			row = addressDoor(e.to, e.label, e.note or e.detail, "list:" .. idx .. ":")
 		elseif e.map and e.x and e.y then
 			local spot = { map = e.map, x = e.x, y = e.y, name = e.label or spotLabel(e) }
 			local yd = yardsTo(e.map, e.x, e.y)
@@ -695,7 +694,8 @@ local function addPlan(out, sec)
 		local p = targetAddr and WC.Pages and WC.Pages.Parse and WC.Pages.Parse(targetAddr)
 		local spot = (st.map and st.x and st.y) and { map = st.map, x = st.x, y = st.y, name = name } or nil
 		-- a step its address's own tab draws as a row (an errand: the Errands tab's) is that row
-		local own = targetAddr and not st.macro and WC.Pages.Row(targetAddr, "planstep:")
+		local macro = not targetAddr and st.macro
+		local own = targetAddr and WC.Pages.Row(targetAddr, "planstep:")
 		if own then
 			name, done, spot = own.name, own.e and own.e.doneAt ~= nil, own.spot or spot
 		elseif p and p.domain == "compendium" and p.kind == "thing" and p.sub == "quest" and tonumber(p.arg) then
@@ -729,21 +729,21 @@ local function addPlan(out, sec)
 			end
 		end
 		local row = own or {
-			kind = st.macro and "command" or (targetAddr and "door" or "thing"),
+			kind = macro and "command" or (targetAddr and "door" or "thing"),
 			key = "planstep:" .. i,
 			name = name, detail = st.note,
 			-- a quest's step its quest's mark, as the Compendium draws it; another step the errands' ring
 			icon = mark or (done and "common-icon-checkmark" or "talents-node-circle-gray"), atlas = true, iconSize = 14,
 			tint = not mark and (done and S.BRONZE_LIT or { S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.6 }) or nil,
 			state = { words = statusWords or (done and "Done" or st.note or ""), tone = tone, count = countText, away = yd and S.Yards(math.floor(yd + 0.5)) or "" },
-			to = not st.macro and targetAddr or nil,
+			to = targetAddr,
 			spot = spot, mapMarkKey = spot and ("planstep:" .. i) or nil,
 		}
 		if own then
 			row.key, row.mapMarkKey = "planstep:" .. i, spot and ("planstep:" .. i) or nil
 		else
-			if st.macro then
-				row.press = { words = name, macro = st.macro, hold = st.cost and WC.HOLD or nil, cost = st.cost == true }
+			if macro then
+				row.press = { words = name, macro = macro, hold = st.cost and WC.HOLD or nil, cost = st.cost == true }
 			end
 			row.square = WC.Aim.Guide("Panel", spot)
 		end

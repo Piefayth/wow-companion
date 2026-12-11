@@ -275,10 +275,12 @@ WC.AfterCombat = function(fn) if not COMBAT then fn() end end
 WC.ConvMenu = { Open = function() return false end, Show = function(menu, anchor) LAST_MENU, MENU_ANCHOR = menu, anchor end }
 
 -- Errands / Market / Counter globals for real ErrandsPages.lua & CounterPages.lua!
+local skin = { id = 7, plan = "Silithus", text = "Skin scorpids", done = { have = { item = 8170, count = 20 } },
+	place = { npc = 11735 }, note = "North camp" }
 WC.Errands = {
-	List = function() return { { id = 7, plan = "Silithus", text = "Skin scorpids", item = 8170, place = { npc = 11735 } } } end,
-	Plan = function(p) return p == "Silithus" and { { id = 7, plan = "Silithus", text = "Skin scorpids", item = 8170, place = { npc = 11735 } } } or {} end,
-	Get = function(id) return id == 7 and { id = 7, plan = "Silithus", text = "Skin scorpids", item = 8170, place = { npc = 11735 }, note = "North camp" } or nil end,
+	List = function() return { skin } end,
+	Plan = function(p) return p == skin.plan and { skin } or {} end,
+	Get = function(id) return id == skin.id and skin or nil end,
 	Following = function() return "Silithus" end,
 	CurrentStep = function() return { id = 7, plan = "Silithus", text = "Skin scorpids" } end,
 	Where = function() return { map = 1451, x = 53.3, y = 31.3, name = "Stonelash Scorpid" } end,
@@ -289,6 +291,7 @@ WC.Errands = {
 }
 WC.Market = { Open = function() return nil end, Home = function() return "Horde" end }
 WC.Trade = {
+	Lengths = function() return { '2 hours', '8 hours', '24 hours' } end,
 	Listings = function() return { { id = 8170, status = "active", each = 1500, units = 10 }, { id = 14047, status = "sold", each = 950, units = 20, payout = 18050 } } end,
 	Bids = function() return {} end,
 }
@@ -1436,11 +1439,11 @@ local LIST = {
 	{ id = 2, text = "Collect the 400 Light Feathers", needs = { 1 }, place = { nearest = "mailbox" }, added = 0,
 		press = { label = "Collect 400 Light Feathers", macro = "/run COLLECTED = true" }, done = {} },
 	{ id = 3, text = "Post 400 Light Feathers at 1s 96c", needs = { 2 }, place = { nearest = "auction" }, added = 0,
-		done = { posted = { item = 17056, count = 400, each = 196, length = 8 } } },
+		done = { posted = { item = 17056, count = 400, each = 196, length = 2 } } },
 	{ id = 4, text = "Buy 200 Raw Sunscale Salmon at most 143c", place = { nearest = "auction" }, added = 0,
 		done = { bought = { item = 13756, count = 200, limit = 143 } } },
 	{ id = 5, text = "Post 200 Raw Sunscale Salmon at 1s 89c", needs = { 4 }, place = { nearest = "auction" }, added = 0,
-		done = { posted = { item = 13756, count = 200, each = 189, length = 24 } } },
+		done = { posted = { item = 13756, count = 200, each = 189, length = 3 } } },
 	{ id = 6, text = "Buy 170 Tender Crab Meat at most 425c", place = { nearest = "auction" }, added = 0,
 		done = { bought = { item = 12206, count = 170, limit = 425 } } },
 }
@@ -1484,6 +1487,7 @@ end
 -- each row: the Errands tab's own row for the errand (WC.Errands.Row as the tab's front draws it), painted
 -- with its name and its ring, its state's words, count and distance
 for i, e in ipairs(LIST) do
+	if e.done.posted then assert(WC.Trade.Lengths()[e.done.posted.length], "invalid posted duration") end
 	local tab = E.Row(e, E.Away(e), "errand:")
 	local it = K.built.items[i]
 	for _, f in ipairs({ "kind", "name", "icon", "atlas", "iconSize", "to" }) do
@@ -1511,6 +1515,37 @@ end
 if K.built.items[2].state.words ~= "After: Cancel both Light Feather lots" then bad("a wait: %s", K.built.items[2].state.words) end
 if K.built.items[4].state.words ~= "Auction house" then bad("a buy away: %s", K.built.items[4].state.words) end
 
+local post = WC.Pages.Resolve("errand:3", {})
+local subject = false
+for _, it in ipairs(post.items) do if it.to == "item:17056" then subject = true end end
+assert(subject, "post missing from Related")
+-- A saved macro cannot replace the errand's press, even after its errand is removed.
+for _, target in ipairs({ "errand:1", "errand:9000", "item:8170" }) do
+	local entry = { to = target, macro = "/run unrelated()", label = "Custom" }
+	for _, section in ipairs({ { kind = "plan", steps = { entry } }, { kind = "list", entries = { entry } } }) do
+		local row = WC.PanelBuild.Build({ sections = { section } }).items[1]
+		assert(row.to == target and not (row.press and row.press.macro), "macro replaced an addressed row")
+		if target == "errand:1" then assert(row.name == LIST[1].text and row.e == LIST[1]) end
+	end
+end
+-- Choosing a buy in the panel starts its quote. Redrawing that selection shares the read.
+do
+	local reads, open = {}, WC.Market.Open
+	WC.Market.Open = function() return "Horde" end
+	WC.Trade.LookItem = function(id) reads[#reads + 1] = id end
+	WC.Trade.CanCancel = function() return false, "Reading" end
+	WC.Trade.Cancelling = function() end
+	WC.Link.Run({ kind = "panel", title = "Buy", sections = {
+		{ kind = "plan", steps = { { to = "errand:4" }, { to = "errand:6" } } } } })
+	WC.Panel.Enter()
+	assert(#reads == 1 and reads[1] == 13756, "entering on a buy did not request its listings")
+	select(2, WC.Panel.Page()).move(0, 1)
+	assert(#reads == 2 and reads[2] == 12206, "moving to a buy did not request its listings")
+	WC.Panel.OnChoose(WC.Panel.Chosen())
+	assert(#reads == 2)
+	WC.Market.Open = open
+	WC.Panel.Close()
+end
 -- nothing anywhere joined with " · "
 for _, r in ipairs(REGIONS) do
 	if r.kind == "FontString" and type(r.text) == "string" and r.text:find(" · ", 1, true) then bad("a ' · ' join: %s", r.text) end
@@ -1575,7 +1610,7 @@ LIST = {
 	{ id = 2, text = "Collect the 400 Light Feathers", place = { nearest = "mailbox" }, added = 0,
 		press = { label = "Collect 400 Light Feathers", macro = "/run COLLECTED = (COLLECTED or 0) + 1" }, done = {} },
 	{ id = 3, text = "Post them", needs = { 1 }, place = { nearest = "auction" }, added = 0,
-		done = { posted = { item = 17056, count = 4, each = 196, length = 8 } } },
+		done = { posted = { item = 17056, count = 4, each = 196, length = 2 } } },
 }
 E.List = function() return LIST end
 E.Get = function(id) for _, e in ipairs(LIST) do if e.id == id then return e end end end

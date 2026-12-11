@@ -28,7 +28,7 @@ lacks) is in the source repository only:
   kept apart inside the player's gold: the score is its gold, plus what it holds
   and has listed, valued at each floor less the cut.
 
-## Today's pieces, and why they get replaced
+## Before the trading record
 
 Three buy paths: `WCAHBuy` (Agent's `AuctionSearch.lua`; two presses, no cap),
 `WCPriceBuy` (`PricesTab.lua`; one press, code confirms under a cap), and the
@@ -49,9 +49,8 @@ the Agent, the Bags' plan, the Prices tab and the keyboard become its callers.
    purchase; a commodity's quote is confirmed by code only if its unit price is at
    most `limit`, else cancelled and said. A per-listing item (gear) is one listing:
    the first press finds the cheapest buyout, the second bids if it is under
-   `limit`. `WCAHBuy`, `WCPriceBuy` and the keyboard's buy are removed; their
-   callers pass a limit (the keyboard's is the quote it showed).
-2. **One post: the press `WCAHPost(item, units, unitPrice, length)`** (built:
+   `limit`. A buy errand supplies its remaining quantity and unit-price limit.
+2. **One post through `WC.Trade.Post(item, units, each, length, quiet, bid)`** (built:
    PostModel.lua, 2026-12-02). Exactly what the caller asks, after the checks
    Blizzard's sell frame makes, the deposit said first; sent once and outstanding
    until the house answers or closes; the house's warning waits for the same press
@@ -72,8 +71,7 @@ the Agent, the Bags' plan, the Prices tab and the keyboard become its callers.
    average), what has sold and for how much (the first real sale prices we will
    have, which check the scans' inferred sales), the score. It replaces the
    three records above: Market subtracts the player's own trades since a scan from
-   it, `AuctionLength` reads sold and expired per length from it, and the
-   `WCAHBuyEach` list asks it what was bought.
+   it and `AuctionLength` reads sold and expired per length from it.
 6. **The agent's eyes: `python -I tools/guard.py tools/market.py dips [house]`**, the backtest's
    dip rule and its sales measure (the cheapest-first test, units that provably
    left) moved from the scratchpad into the tool. The agent runs it after the
@@ -139,9 +137,6 @@ the whole house). The agent may still find them; nothing is built for them.
 
 ## As built, 2026-11-29
 
-- The presses keep short global names (`WCAHBuy`, `WCAHBuyEach`, `WCAHPost`,
-  `WCAHCancel`, `WCMailCollect`), all `WC.Trade`'s; `WCPriceBuy` stays as the Prices
-  tab's press of a tier and calls `WC.Trade.Buy` with the deal's limit.
 - `Post` takes the length as the house does, 1..3, not hours (lengths are 2 h/8 h/24 h).
 - The keyboard's quantity buy stays its own: Simple Controller: Keyboard needs nothing
   of ours, and it buys the quote it showed. Its purchases reach the record through

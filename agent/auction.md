@@ -64,7 +64,7 @@ press: a panel action whose macro calls it as a statement, never `/run return ..
 code). At a mailbox, `/run WCMailCollect()` takes every auction invoice's money and items and the
 returned posts. Modules hear AH_BOUGHT (itemID, quantity: any purchase the trade record
 saw, ours or Blizzard's window's; the game's COMMODITY_PURCHASED never fires here) and
-AUCTION_POSTED (auctionID, itemID, length), AH_GONE (auctionID, itemID, how: a listing of
+AUCTION_POSTED (the `posted` record with `auction`, `id`, `units`, `each`, `bid`, `length` and `by`), AH_GONE (auctionID, itemID, how: a listing of
 the player's off the house, "cancelled" by our press, "expired" or "unlisted") and AUCTION_POST_ENDED (item link, true
 when posted).
 
@@ -91,9 +91,8 @@ item opens its form, and cross on a held item puts it back. With the mouse, sele
 the pane and click the named Post button. A post pressed there says its states on the row,
 not in chat (`WC.Trade.Posting()`, `WC.Trade.Posted()`, `WC.Trade.PostRefusal()` read them). Its Posts lists the player's auctions (beaten,
 first in line, running out; hold cross to cancel for the displayed fee), Buy the house's items to browse and
-what was bought this visit, the Inbox what the mail holds of the house's; errands are done from the Errands tab
-alone: point the player there
-instead of reading it for them.
+what was bought this visit, and the Inbox what the mail holds of the house's. The player can press an errand
+on the Errands tab or on its row in an agent panel.
 
 **Prices in the Compendium** (the Companion window's Compendium tab): an item's page shows its
 price at the player's faction's house (the cheapest now and how many are up, its usual band: the

@@ -632,12 +632,20 @@ local function inView(ui, idx)
 	elseif y1 > at + h then ui.scroll:SetVerticalScroll(math.max(0, y1 - h)) end
 end
 
+local function selectRow(row)
+	local select = row and row.select
+	if K.selectRow and K.selectRow ~= select then K.selectRow(nil) end
+	K.selectRow = select
+	if select then select(row) end
+end
+
 draw = function()
 	local frame = WC.Companion and WC.Companion.built and WC.Companion.built()
 	if not frame then return end
 	local ui = ensureUI(frame)
 	if not ui then return end
 	if not (P.IsOpen() and (frame.currentTab or 1) == 1) then
+		selectRow(nil)
 		updateHeader(ui)
 		return
 	end
@@ -660,6 +668,7 @@ draw = function()
 		chosenAt = nil
 	end
 
+	selectRow(items[chosenAt])
 	syncMapSelection(built)
 	updateHeader(ui)
 
@@ -932,6 +941,7 @@ closePanel = function(slot)
 	if slot == currentSlot() then
 		cancelHold()
 		K.entered = false
+		selectRow(nil)
 		K.nav = nil
 		K.chosen = nil
 		K.hovered = nil
