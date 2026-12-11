@@ -1873,7 +1873,8 @@ local function draw()
 	UI.body:SetPoint("BOTTOMRIGHT")
 	local onMap = ent.place.kind == "map"
 	local onChart = ent.place.kind == "chart"
-	local mode = onMap and "map" or onChart and "chart" or ent.place.kind == "home" and "home" or "list"
+	local mode = onMap and "map" or onChart and "chart" or ent.place.kind == "home" and "home"
+		or (ent.place.kind == "thing" and M.thingOf(ent.place.key) and "thing") or "list"
 	if UI.wasMode ~= mode then
 		UI.wasMode = mode
 		UI.lay()
@@ -2478,20 +2479,43 @@ local VERB_H, VERB_GAP = 28, 6
 function UI.layVerbs()
 	if not UI.verbDock then return end
 	local dock = UI.verbDock
-	local kind = nav:Top().place.kind
+	local ent = nav:Top()
+	local kind = ent.place.kind
 	-- a door or command under the pointer is shown with none: its click is its act
 	local stop = not UI.overStop() and UI.sel
 	local it = WC.Mouse() and kind ~= "map" and kind ~= "chart" and stop and UI.items[UI.stops[stop] or 0]
 	local verbs = {}
 	if it then
-		local ident, ent = it.ident, nav:Top()
+		local ident = it.ident
 		local function current()
 			local r = UI.items[UI.stops[stop] or 0]
 			if bs.page:IsVisible() and WC.Mouse() and nav:Top() == ent and UI.sel == stop and r and r.ident == ident then return r end
 		end
 		verbs = UI.verbsOf(it, current, it.go and stop)
+	elseif WC.Mouse() and kind == "thing" then
+		-- A creature's or object's own page keeps its verbs as Style.Buttons at the preview's foot.
+		local e = M.thingOf(ent.place.key)
+		local at = e and (e.maps[player() or 0] and player() or lastMap(e))
+		if e and at and C.Map(at) then
+			local function sameThing() return bs.page:IsVisible() and WC.Mouse() and nav:Top() == ent end
+			local words, key, held = GD.label()
+			if words then
+				verbs[#verbs + 1] = { label = words, run = function()
+					local now, subject, active = GD.label()
+					if sameThing() and now == words and subject == key and active == held then GD.toggle() end
+				end }
+			end
+			verbs[#verbs + 1] = { label = "Show on map", run = function()
+				if sameThing() then UI.openSubjectMap(at, { e = e, map = at, placed = placeOf(e, at) }) end
+			end }
+			if e.npc then
+				verbs[#verbs + 1] = { label = UI.heat and "Hide heat" or "Show heat", also = "Show heat", run = function()
+					if sameThing() then UI.toggleHeat() end
+				end }
+			end
+		end
 	end
-	local W = math.max(1, UI.homeRoom and UI.preview:GetWidth() or UI.shift:GetWidth() - 8)
+	local W = math.max(1, UI.homeRoom and UI.preview:GetWidth() or UI.shift:GetWidth() - 2 * WELL_PAD)
 	local x, y = 0, 0
 	for i, v in ipairs(verbs) do
 		local b = UI.verbButtons[i]
@@ -2510,9 +2534,9 @@ function UI.layVerbs()
 			end)
 			UI.verbButtons[i] = b
 		end
-		b.verb, b.id = v, ("%s|%s|%s|%s"):format(tostring(nav:Top().place.id), tostring(stop), tostring(it.ident), v.label)
+		b.verb, b.id = v, ("%s|%s|%s|%s"):format(tostring(ent.place.id), tostring(stop or "page"), tostring(it and it.ident or ent.place.key), v.label)
 		if b.id ~= b.laid then b.down, b.laid = nil, b.id end
-		b:SetLabel(v.label)
+		b:SetLabel(v.label, v.also)
 		if x > 0 and x + b:GetWidth() > W then x, y = 0, y + VERB_H + VERB_GAP end
 		b:ClearAllPoints()
 		b:SetPoint("TOPLEFT", dock, "TOPLEFT", x, -y)
@@ -2520,18 +2544,18 @@ function UI.layVerbs()
 		x = x + b:GetWidth() + VERB_GAP
 	end
 	for i = #verbs + 1, #UI.verbButtons do UI.verbButtons[i]:Hide() end
-	local h = #verbs > 0 and y + VERB_H + 8 or 0
+	local h = #verbs > 0 and y + VERB_H + WELL_PAD or 0
 	dock:SetHeight(math.max(1, h))
 	dock:SetShown(h > 0)
 	dock:ClearAllPoints()
 	if UI.homeRoom then
-		UI.preview:SetPoint("BOTTOMRIGHT", -4, 4 + h)
+		UI.preview:SetPoint("BOTTOMRIGHT", -WELL_PAD, WELL_PAD + h)
 		dock:SetPoint("TOPLEFT", UI.preview, "BOTTOMLEFT", 0, -4)
 		dock:SetPoint("TOPRIGHT", UI.preview, "BOTTOMRIGHT", 0, -4)
 	else
-		dock:SetPoint("BOTTOMLEFT", UI.shift, "BOTTOMLEFT", 4, 4)
-		dock:SetPoint("BOTTOMRIGHT", UI.shift, "BOTTOMRIGHT", -4, 4)
-		UI.scroll:SetPoint("BOTTOMRIGHT", UI.shift, "BOTTOMLEFT", UI.shift:GetWidth() - 4, 4 + h)
+		dock:SetPoint("BOTTOMLEFT", UI.shift, "BOTTOMLEFT", WELL_PAD, WELL_PAD)
+		dock:SetPoint("BOTTOMRIGHT", UI.shift, "BOTTOMRIGHT", -WELL_PAD, WELL_PAD)
+		UI.scroll:SetPoint("BOTTOMRIGHT", UI.shift, "BOTTOMLEFT", UI.shift:GetWidth() - WELL_PAD, WELL_PAD + h)
 	end
 end
 function UI.pageMap()
@@ -2540,10 +2564,12 @@ function UI.pageMap()
 end
 function UI.updatePreviewTools()
 	local kind = nav:Top().place.kind
+	local thingPage = kind == "thing" and M.thingOf(nav:Top().place.key) ~= nil
 	-- The preview is the selection's, never a record's merely under the pointer, so its tools stay
 	-- while the pointer crosses the records on its way to them (they hid on every hover before
-	-- 2026-12-08); a door or command under the pointer shows its own.
-	local show = WC.Mouse() and kind ~= "map" and kind ~= "chart"
+	-- 2026-12-08); a door or command under the pointer shows its own. A creature's or object's own
+	-- page keeps its map actions as Style.Buttons in UI.verbDock instead of a strip above the map.
+	local show = WC.Mouse() and kind ~= "map" and kind ~= "chart" and not thingPage
 	UI.previewTools:SetShown(show and UI.homeRoom)
 	local map = show and UI.pageMap()
 	local mapped = map and C.Map(map) and true or false
@@ -3066,7 +3092,8 @@ local function build(p)
 		UI.scroll:SetPoint("BOTTOMRIGHT", UI.shift, "BOTTOMLEFT", LW - WELL_PAD, WELL_PAD)
 		UI.content:SetWidth(LW - 2 * WELL_PAD)
 		UI.preview:ClearAllPoints()
-		local toolsH = WC.Mouse() and 24 or 0
+		local thingPage = kind == "thing" and M.thingOf(nav:Top().place.key) ~= nil
+		local toolsH = (WC.Mouse() and not thingPage) and 24 or 0
 		UI.preview:SetPoint("TOPLEFT", LW + S.SEAM + WELL_PAD, -WELL_PAD - toolsH)
 		UI.preview:SetPoint("BOTTOMRIGHT", -WELL_PAD, WELL_PAD)
 		local PW = W - LW - S.SEAM - 2 * WELL_PAD
