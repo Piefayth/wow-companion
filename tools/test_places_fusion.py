@@ -84,7 +84,8 @@ class FusionTest(unittest.TestCase):
             g.format(7, 3): [(0, 3, 21.0, 1.0, False, 1, "", "")],                                     # Harvest placed it
         }
         vis = [dict(life="h", npc=7, ui=3, cells={(9, 9): 1.0})]
-        calm, start = pf.fused_maps({(7, 3)}, vis, [], tracks, {"h": g.format(7, 3)}, one, one, 4)[7, 3]
+        home, starts = pf.fused_evidence({(7, 3)}, vis, [], tracks, {"h": g.format(7, 3)}, 4)
+        calm, start = pf.fused_map(home[7, 3], starts[7, 3], one, one)
         self.assertEqual(calm, {(0, 0): 1.0, (3, 0): 1.0, (9, 9): 1.0})
         self.assertEqual(start, calm)
 

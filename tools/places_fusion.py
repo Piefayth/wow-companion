@@ -1246,14 +1246,12 @@ def add(into, cells, w):
         into[c] += w*m
 
 
-def fused_maps(pairs_wanted, vis, pins, ltracks, pairs, K, C, step):
-    """Each wanted pair's predicted calm and fight-start mass on cells: every life one unit.
+def fused_evidence(pairs_wanted, vis, pins, ltracks, pairs, step):
+    """Each wanted pair's homes and starts on cells, every life one unit (fused_map draws them).
 
     Harvest-only lives spread their unit over their calm visits' regions; a paired life
     uses its pin; a log life Harvest did not place, its positions before its first attack
-    line (movement's calm), or else its first attack position, a start. Calm = (homes + starts
-    carried back by the measured pull C) * K, starts = homes * K * C + starts * K."""
-    import numpy as np
+    line (movement's calm), or else its first attack position, a start."""
     pinned = {p["harvest_guid"] for p in pins}
     placed = pinned | {r["life"] for r in vis}
     twins = {pairs[h] for h in placed if h in pairs}
@@ -1285,23 +1283,24 @@ def fused_maps(pairs_wanted, vis, pins, ltracks, pairs, K, C, step):
                 add(home[npc, ui], Counter(pt.cell(p[2], p[3], step) for p in ps[:first]), 1/first)
             else:
                 starts[npc, ui][pt.cell(ps[0][2], ps[0][3], step)] += 1.0
-    out = {}
-    pad = max(K.shape[0], C.shape[0])
-    for pair in pairs_wanted:
-        h, s = home.get(pair, Counter()), starts.get(pair, Counter())
-        if not h and not s:
-            continue
-        dense = Dense(h + s, pad)
-        Ha = np.zeros_like(dense.a)
-        Sa = np.zeros_like(dense.a)
-        for (i, j), m in h.items():
-            Ha[i - dense.i0, j - dense.j0] += m
-        for (i, j), m in s.items():
-            Sa[i - dense.i0, j - dense.j0] += m
-        calm = convolve(Ha + convolve(Sa, C), K)
-        start = convolve(convolve(Ha, K), C) + convolve(Sa, K)
-        out[pair] = dense.cells(calm), dense.cells(start)
-    return out
+    return home, starts
+
+
+def fused_map(h, s, K, C):
+    """One pair's predicted calm and fight-start mass on cells from its homes h and starts s:
+    calm = (homes + starts carried back by the measured pull C) * K, starts = homes * K * C +
+    starts * K."""
+    import numpy as np
+    dense = Dense(h + s, max(K.shape[0], C.shape[0]))
+    Ha = np.zeros_like(dense.a)
+    Sa = np.zeros_like(dense.a)
+    for (i, j), m in h.items():
+        Ha[i - dense.i0, j - dense.j0] += m
+    for (i, j), m in s.items():
+        Sa[i - dense.i0, j - dense.j0] += m
+    calm = convolve(Ha + convolve(Sa, C), K)
+    start = convolve(convolve(Ha, K), C) + convolve(Sa, K)
+    return dense.cells(calm), dense.cells(start)
 
 
 def kde_maps(pairs_wanted, ltracks, step, sigma):
@@ -1385,7 +1384,7 @@ def score_cut(args, first_day, out_rows, summary, lives, tracks, deaths, pairs, 
     disp = [(d, w) for _, d, w in revisits(vis, step)]
     K = radial_kernel([d for d, _ in disp], step, [w for _, w in disp])
     C = radial_kernel([p["pin_to_first_log"] for p in pins], step)
-    fused = fused_maps(wanted, vis, pins, tr, pairs, K, C, step)
+    seen_homes, seen_starts = fused_evidence(wanted, vis, pins, tr, pairs, step)
     # smoothed log density: the bandwidth with the best equal-size recall on the last training day
     last = max(day_of(p[0]) for v in tr.values() for p in v)
     val_cut = datetime.combine(datetime.fromisoformat(last).date(), time(), zone).timestamp()
@@ -1420,7 +1419,8 @@ def score_cut(args, first_day, out_rows, summary, lives, tracks, deaths, pairs, 
     print(first_day, summary[str(first_day)], flush=True)
     for (npc, ui), by_day in sorted(test.items()):
         d = pt.display(lua, c, npc, ui)
-        f = fused.get((npc, ui))
+        h, s = seen_homes.get((npc, ui), Counter()), seen_starts.get((npc, ui), Counter())
+        f = fused_map(h, s, K, C) if h or s else None
         methods = {
             "Places": {s: places_scores(d, step) for s in SAMPLES},
             "logged cells": {s: dict(logged.get((npc, ui), {})) for s in SAMPLES},
