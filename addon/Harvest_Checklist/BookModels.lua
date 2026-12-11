@@ -4202,10 +4202,13 @@ function M.encounterSections(encId)
 			rows[#rows + 1] = { key = "enc:diff", name = "Difficulties", right = table.concat(ds, ", ") }
 		end
 		if #enc.positions > 0 then
+			-- where it was pulled, by the map's name: an instance's own (no zone map of the client's holds
+			-- its ground: its world yards say nothing a player can find)
 			local p = enc.positions[1]
-			local place = p.uiMap and p.uiMap > 0 and zoneName(p.uiMap) or ("map " .. tostring(p.map))
-			rows[#rows + 1] = { key = "enc:pos", name = "Pull positions",
-				right = ("%s (%s: %d, %d)"):format(plural(#enc.positions, "spot", "spots"), place, p.x, p.y) }
+			local inst = C.Claims.Instance(p.map)
+			local place = p.uiMap and p.uiMap > 0 and zoneName(p.uiMap) or (inst and inst.name)
+			rows[#rows + 1] = { key = "enc:pos", name = "Pulled", right = place and ("%s in %s"):format(plural(#enc.positions, "spot", "spots"), place)
+				or plural(#enc.positions, "spot", "spots") }
 		end
 		out[#out + 1] = { label = "Encounter", right = "", rows = rows }
 		if #enc.bosses > 0 then

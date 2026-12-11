@@ -1090,7 +1090,7 @@ do
 	} })
 	assert(bossMetrics.tableLines and #bossMetrics.tableLines == 1, "npc compare with real data must build a table")
 	local mt = bossMetrics.tableLines[1]
-	assert(#mt.cols == 3 and mt.cols[1].title == "Kills" and mt.cols[2].title == "Windows" and mt.cols[3].title == "Place",
+	assert(#mt.cols == 3 and mt.cols[1].title == "Kills" and mt.cols[2].title == "Looted" and mt.cols[3].title == "Place",
 		"empty level column must be omitted, leaving Kills, Windows, Place")
 	assert(mt[2].text == "General Angerforge" and mt[2].cells[1] == "4" and mt[2].cells[2] == "4" and mt[2].cells[3] == "Blackrock Depths")
 	assert(mt[3].text == "Emperor Dagran Thaurissan" and mt[3].cells[1] == "2" and mt[3].cells[2] == "2" and mt[3].cells[3] == "Blackrock Depths")

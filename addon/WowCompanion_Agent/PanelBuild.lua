@@ -532,7 +532,7 @@ end
 
 local COMPARE_COL = {
 	price = "AH", vendor = "Vendor", bags = "Bags", level = "Lvl", ilvl = "iLvl",
-	kills = "Kills", windows = "Windows", place = "Place", distance = "Away",
+	kills = "Kills", windows = "Looted", place = "Place", distance = "Away",
 }
 local function compareData(rawAddr, idx, comp, mk)
 	local door = addressDoor(rawAddr, nil, nil, "cmp:" .. idx .. ":")
