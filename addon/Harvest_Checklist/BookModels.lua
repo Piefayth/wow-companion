@@ -1107,10 +1107,9 @@ M.LOOT_COLS = { "Looted", "A kill", "Each" }
 -- quest's counts, never the key's, which mix every quest's kills. Ways the words cannot tell apart (two
 -- ranks of one spell) are one section, their windows added (and then no share a kill: each key's
 -- corpses are its own). Each item row carries n, its windows; each label ends in suffix (whose: ""
--- where the page says it once, M.EG where How we know shows each record apart). Returns the sections
--- and the build of the first
+-- where the page says it once, M.EG where How we know shows each record apart). Returns the sections.
 function M.claimLootSections(side, id, base, suffix)
-	local by, order, build = {}, {}, nil
+	local by, order = {}, {}
 	local function way(label)
 		local w = by[label]
 		if not w then
@@ -1132,7 +1131,6 @@ function M.claimLootSections(side, id, base, suffix)
 	for _, key in ipairs(C.Claims.LootOf(side, id)) do
 		local l = C.Claims.Loot(key)
 		if l and l.windows > 0 then
-			build = build or l.build
 			local label = (l.spell and verb(R.SpellName(l.spell) or "Gathered") or base) .. M.lootWay(l)
 			local asked = M.questItems(key, l)
 			local w = way(label)
@@ -1176,7 +1174,7 @@ function M.claimLootSections(side, id, base, suffix)
 		end
 		if #rows > 0 then out[#out + 1] = { label = label .. (suffix or ""), right = "", cols = M.columns(M.LOOT_COLS, rows), rows = rows } end
 	end
-	return out, build
+	return out
 end
 
 -- The Credits page: every source the Compendium reads besides Harvest, its licence, the line it asks
@@ -2528,11 +2526,11 @@ function M.howDoorSection(id)
 	elseif #from > 1 then words = ("From %s and %s"):format(table.concat(from, ", ", 1, #from - 1), from[#from]) end
 	return { label = "How we know", right = "", rows = { { key = "how", name = words, right = "", atlas = "poi-town", go = P.thing("known:" .. id) } } }
 end
--- one evidence fact as a plain sentence: names for IDs, a day for a date, the source in brackets
+-- one evidence fact as a plain sentence: names for IDs, a day for a date, the source in brackets,
+-- plainly (no build or file talk on a page: the player, 2026-12-11)
 local function factSentence(line, id)
 	local d = M.dayOf(line:match("(%d+%-%d+%-%d+)$")) or "date not known"
-	local build = line:match("Forever ([%d.]+) dataset")
-	local function eg(words) return ("%s (EG Link, game build %s)."):format(words, build or "not known") end
+	local function eg(words) return ("%s (EG Link)."):format(words) end
 	if line:find("^Auction listing") then return ("Listed at the auction house, %s."):format(d) end
 	if line:find("^Recorded in loot %(EG Link") then return eg("Other players looted it") end
 	if line:find("^Listed by a vendor %(EG Link") then
@@ -2566,7 +2564,7 @@ local function factSentence(line, id)
 end
 M.factSentence = factSentence
 -- the How we know level of item id: each fact a plain sentence, when the facts were gathered, then
--- other players' sources (their builds, the files) and the credits
+-- other players' sources (named plainly: who and how many players) and the credits
 function M.howSections(id)
 	local made = M.itemWays(id)
 	local localPending = not made or made.localPending == true
@@ -2579,10 +2577,10 @@ function M.howSections(id)
 	elseif #f.lines == 0 and not localPending then
 		rows[#rows + 1] = { key = "how:none", note = "No record of this item: no sighting, no listing, no loot." }
 	end
-	local version, when = tostring(f.batch or ""):match("^(%S+) / (%d+%-%d+%-%d+)")
-	if version then
+	local when = tostring(f.batch or ""):match("^%S+ / (%d+%-%d+%-%d+)")
+	if when then
 		local at = tostring(f.batch):match("(%d+:%d+)$")
-		rows[#rows + 1] = { key = "how:batch", note = ("These facts were gathered on %s%s, game build %s."):format(M.dayOf(when), at and (" at " .. at) or "", version) }
+		rows[#rows + 1] = { key = "how:batch", note = ("These facts were gathered on %s%s."):format(M.dayOf(when), at and (" at " .. at) or "") }
 	end
 	if not made then
 		rows[#rows + 1] = { key = "how:checking", note = M.CHECKING, pending = true }
@@ -2627,7 +2625,7 @@ end
 -- player's own last whole look at the shop did not show goes last, in the unseen slate, "Not on sale
 -- when you looked". What it is (its levels, its type, the press that targets it), what went wrong
 -- there and its fights follow, then what a visit would answer, and How we know last: a door to where
--- each fact came from, with its dates, builds and how many players' files (M.thingHowSections)
+-- each fact came from, with its dates and whose records, plainly (M.thingHowSections)
 function M.sections(e)
 	local out = {}
 	local function section(label, right, rows, cols) if #rows > 0 then out[#out + 1] = { label = label, right = right or "", rows = rows, cols = cols } end end
@@ -3205,7 +3203,7 @@ function M.claimItemSections(id, thingRow, pace)
 		out[#out + 1] = { label = label .. M.EG, right = tostring(#rows), rows = rows, cols = titles and M.columns(titles, rows), way = way }
 	end
 	-- each seller's read its own Source row: the seller, how many players' files, its build
-	local sells, reads, builds = {}, {}, {}
+	local sells, reads = {}, {}
 	for _, npc in ipairs(ci.vendors) do
 		local v = C.Claims.Vendor(npc)
 		local prices
@@ -3215,9 +3213,8 @@ function M.claimItemSections(id, thingRow, pace)
 		local row = thingRow({ npc = npc }, prices)
 		row.src, row.cost = "npc:" .. npc, prices
 		sells[#sells + 1] = row
-		local src = v and C.Claims.Source(v.build, "vendors")
-		if src then
-			reads[#reads + 1] = { key = "ci:read:" .. npc, name = row.name, right = join({ v.sources and ("%d+ players"):format(v.sources), src.build }, "  "),
+		if v and C.Claims.Source(v.build, "vendors") then
+			reads[#reads + 1] = { key = "ci:read:" .. npc, name = row.name, right = v.sources and ("%d+ players"):format(v.sources) or "",
 				dim = true, unseen = row.unseen, icon = row.icon, atlas = row.atlas }
 		end
 	end
@@ -3231,7 +3228,6 @@ function M.claimItemSections(id, thingRow, pace)
 			local got
 			for _, it in ipairs(l.items) do if it.item == id then got = it end end
 			if got and M.LOOT_FROM[l.side] then
-				if l.build then builds[l.build] = true end
 				-- the way: a corpse, an object, a container, a zone's fishing (its ID a map's); a
 				-- spell's (skinning, gathering, opening) by the game's own name of the spell; a quest's
 				-- drops and a group's corpses apart
@@ -3270,7 +3266,6 @@ function M.claimItemSections(id, thingRow, pace)
 			local total = rl.kills + rl.unconfirmed
 			for _, it in ipairs(rl.items) do
 				if it.item == id and total > 0 then
-					if rl.build then builds[rl.build] = true end
 					local enc = C.Claims.Encounter(rl.encounter)
 					local ename = M.encounterName(rl.encounter)
 					local inst = enc and enc.map and C.Claims.Instance(enc.map)
@@ -3285,19 +3280,12 @@ function M.claimItemSections(id, thingRow, pace)
 	end
 	section("Rolled in (group loot)", rollRows, { "Rolled", "Threshold", "Each", "Instance" }, "roll")
 	-- a container's: what its windows held
-	local holds, held = M.claimLootSections("item", id, "Contains")
-	for _, s2 in ipairs(holds) do out[#out + 1] = s2 end
-	if held then builds[held] = true end
-	-- the Source: whose, every build the ways came from, each seller's read, the credits
+	for _, s2 in ipairs(M.claimLootSections("item", id, "Contains")) do out[#out + 1] = s2 end
+	-- the Source: whose, each seller's read (how many players), the credits; no builds (the player,
+	-- 2026-12-11: no build or file talk on a page)
 	local src = #out > 0 and C.Claims.Source(nil, "loot")
 	if src then
-		local rows, named, seen = { { key = "ci:src", name = src.name, right = "", dim = true } }, {}, {}
-		for b in pairs(builds) do
-			local n = C.Claims.Source(b, "loot").build
-			if n and not seen[n] then seen[n], named[#named + 1] = true, n end
-		end
-		table.sort(named)
-		for _, n in ipairs(named) do rows[#rows + 1] = { key = "ci:build:" .. n, name = "Build", right = n, dim = true } end
+		local rows = { { key = "ci:src", name = src.name, right = "", dim = true } }
 		for _, r in ipairs(reads) do rows[#rows + 1] = r end
 		rows[#rows + 1] = { key = "ci:credits", name = "Credits", right = "", go = P.thing("credits:1"), atlas = "poi-town" }
 		out[#out + 1] = { label = "Source", right = "", rows = rows, way = "how" }
@@ -3874,15 +3862,6 @@ function M.thingRows(pace)
 		return it
 	end
 end
--- the source row of a claim: whose, which build, how many players' files, and the file
-function M.sourceRows(build, sources, dataset, prefix)
-	local src = C.Claims.Source(build, dataset)
-	if not src then return {} end
-	local rows = { { key = prefix .. ":src", name = src.name, right = sources and ("%s+ players"):format(sources) or "", dim = true } }
-	if src.build then rows[#rows + 1] = { key = prefix .. ":build", name = "Build", right = tostring(src.build), dim = true } end
-	rows[#rows + 1] = { key = prefix .. ":credits", name = "Credits", right = "", go = P.thing("credits:1"), atlas = "poi-town" }
-	return rows
-end
 -- What other players recorded of quest q (Claims.lua), each section under the label of the page's own
 -- it joins (M.questSections): its levels and the quests before and after it, what it asks (each
 -- objective's thing and count), what it gives, who gives and takes it where ours lack them
@@ -4053,7 +4032,9 @@ function M.claimQuestSections(q, gives, takes)
 	local c = C.Claims.Quest(q)
 	local also = C.Claims.AlsoDone(q)
 	if also then
-		local rows = { { key = "also:sample", note = ("%d characters, %d members, build %s"):format(also.characters, also.members, also.source.build) } }
+		-- whose records, plainly: "EG Link, 2+ players" (R16 brd-1: "2 characters, 2 members, build
+		-- 1.60.1.71139")
+		local rows = { { key = "also:sample", note = egWords(nil, also.members) } }
 		for _, id in ipairs(also.before) do
 			rows[#rows + 1] = { key = "also:" .. id, name = questName(id), link = { quest = id }, go = P.thing("quest:" .. id) }
 		end

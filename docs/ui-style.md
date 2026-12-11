@@ -412,7 +412,8 @@ alt listed with zeros.
 - **A row states each value once**: a value's meaning (a compare's metric, or a fact's `metric`) is
   said once on a thing's row, whichever section brings it ("2 kills" and "Kills logged 2" never both).
 - **A source is named plainly and short** ("EG Link, 2+ players"), or left to its own page (the
-  Credits page names it whole): no build numbers, file counts or dataset names on a page.
+  Credits page names it whole): no build numbers, file counts or dataset names on any page, a How we
+  know page's evidence and a quest's "also done" sample too.
 - **A place is words or a map door**: never raw coordinates ("world -7178, -929") on a page.
 - **Every section belongs to the answer**: an embedded page brings all its sections, so a page is
   embedded whole only when the answer is that page; one part of it is `part`, and a door to it is a

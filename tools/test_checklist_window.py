@@ -2092,21 +2092,38 @@ end
 -- highest), never every standing's (they are on the seller's page)
 local _, soldTerse = rowsOf("getsell:159", "Sold by (EG Link)")
 if not soldTerse:find("npc:900=25c to 30c for 5", 1, true) then problem("item 159's Sold by (EG Link), its price at the standing: %s", soldTerse) end
--- a source's build only when known, never "?" (item 99999 only others sold: its source the vendor's)
--- (item 99999, sold by two reads of two builds: each seller's read its own row, never the first's as the
--- item's)
+-- each seller's read its own row, how many players' (item 99999, sold by two reads of two builds: each
+-- seller's read its own row, never the first's as the item's)
 local _, src99999 = rowsOf("known:99999", "Source")
 local vname = C.NpcNamed(900) and C.NpcName(900) or "Claimed Vendor"
-if not (src99999:find("ci:read:900=3+ players  1.60.1.71139", 1, true) and src99999:find("ci:read:8=4+ players  1.60.1.71200", 1, true)
-	and not src99999:find("ci:build", 1, true)) then
+if not (src99999:find("ci:read:900=3+ players", 1, true) and src99999:find("ci:read:8=4+ players", 1, true)) then
 	problem("item 99999's Source: %s", src99999)
 end
-for _, key in ipairs({ "item:159", "item:99999", "npc:900", "quest:777" }) do
-	for _, sec in ipairs(SECTIONS_MADE(key)) do
-		for _, r in ipairs(sec.rows) do
-			if r.name == "Build" and (r.right == "?" or r.right == "") then problem("%s's %s says Build %s", key, sec.label, tostring(r.right)) end
+-- no build numbers or file counts anywhere a player reads, a source named plainly and short (R16 brd-1:
+-- a quest page's also-done line said "2 characters, 2 members, build 1.60.1.71139"): every word of the
+-- pages of what other players' records name, and of their How we know
+do
+	local function talk(words)
+		local w = tostring(words or ""):lower()
+		return w:find("%d+%.%d+%.%d+") or w:find("%f[%a]build%f[%A]") or w:find("%f[%a]files?%f[%A]") or w:find("%f[%a]members%f[%A]")
+	end
+	for _, key in ipairs({ "item:159", "item:99999", "known:159", "known:99999", "npc:900", "npcknown:900", "npc:8", "npcknown:8",
+		"quest:777", "questknown:777", "quest:778" }) do
+		for _, sec in ipairs(SECTIONS_MADE(key)) do
+			if talk(sec.label) or talk(sec.right) then problem("%s's section %q says %q", key, tostring(sec.label), tostring(sec.right)) end
+			for _, r in ipairs(sec.rows) do
+				for _, words in ipairs({ r.name or "", r.right or "", r.note or "", r.cols and table.concat(r.cols, " ") or "" }) do
+					if talk(words) then problem("%s's %s says %q", key, sec.label, words) end
+				end
+			end
 		end
 	end
+	local also = section("quest:777", "These characters had also done")
+	if not (also and also.rows[1].note == "EG Link, 2+ players") then
+		problem("quest 777's also done names its source %q", tostring(also and also.rows[1].note))
+	end
+	local fact = M.factSentence("Recorded in loot (EG Link Forever 1.60.1.71139 dataset) 2026-12-01", 159)
+	if talk(fact) then problem("an item's evidence says %q", fact) end
 end
 -- the page drawn at the window's three sizes: no row's words cut (the player's photo: a seller's name
 -- cut to "J...", a price's standing cut off the row's left edge). Each text's own words measured
