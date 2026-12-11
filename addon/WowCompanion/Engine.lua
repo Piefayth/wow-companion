@@ -702,11 +702,15 @@ do
 		opts = opts or {}
 		local list = providers[cap] or {}
 		providers[cap] = list
-		local provider = { name = name, impl = impl, addon = opts.addon, rank = opts.rank or 0, check = opts.check }
-		for i, p in ipairs(list) do
-			if p.name == name then list[i] = provider return end
+		local provider
+		for _, p in ipairs(list) do
+			if p.name == name then provider = p break end
 		end
-		list[#list + 1] = provider
+		if not provider then
+			provider = { name = name }
+			list[#list + 1] = provider
+		end
+		provider.impl, provider.addon, provider.rank, provider.check = impl, opts.addon, opts.rank or 0, opts.check
 	end
 	-- A provider may pass opts.check: a function saying whether the other addon
 	-- still has what the provider calls (ok, or false and why). It runs once its
