@@ -146,6 +146,7 @@ The companion's addons (the WowCompanion group, installed and released):
 - `addon/Compendium_EGLink/`: EG Link players' Forever records (CC BY 4.0), the Compendium's claims, made by `tools/data/eglink_pack.py`
 - `addon/Compendium_DropTables/`: Forever Drop Tables' drop counts (CC BY-SA 4.0), the Compendium's claims, made by `tools/data/droptables_pack.py`
 - `addon/Compendium_Places/`: settled fused creature habitat packs (`CompendiumPlaces.shipped`, empty shell in git; local personal pack `Compendium_PlacesLocal` built offline by `tools/places_pack.py`)
+- `addon/Compendium_Spells/`: Forever client spells, auras, item effects and talent trees. `tools/spells_pack.py` builds the shipped catalog from DB2 and a separate personal creature-cast addon outside the checkout from combatlog's read.json. `addon/Harvest_Checklist/Spells.lua` reads both through Sources.
 - `addon/WowCompanion_Walk*/`: our walking maps, one continent each, loaded on demand by Travel, built by `tools/nav/`
 
 Installed by hand, never by the companion:

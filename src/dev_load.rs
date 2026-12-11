@@ -193,13 +193,15 @@ fn plan(worktree: &Path, installed: &Path, mode: Mode<'_>) -> io::Result<Plan> {
 /// behind (the incident's 43 code files from a stale install were 1.4 MB).
 const BUDGET: usize = 2 << 20;
 
-/// The data addons: every file in them is written by a tool (the walking maps by
-/// tools/nav/, the items by `tools/items.py pack`, the Compendium's claims by
-/// tools/data/), megabytes at once (the walking maps' tiles were 30 of the
-/// incident's 31.8 MB). They reach the game by an install and a reload.
+/// Generated data addons can carry megabytes per file. Install and reload them as a unit.
 fn data_addon(addon: &str) -> bool {
     addon.starts_with("WowCompanion_Walk")
-        || ["WowCompanion_Items", "Compendium_EGLink", "Compendium_DropTables", "Compendium_Places", "Compendium_PlacesLocal"].contains(&addon)
+        || matches!(
+            addon,
+            "WowCompanion_Items" | "Compendium_EGLink" | "Compendium_DropTables"
+                | "Compendium_Places" | "Compendium_PlacesLocal"
+                | "Compendium_Spells" | "Compendium_SpellsLocal"
+        )
 }
 
 /// These files enforce the channel and sandbox. Their exclusion is independent of the worktree.
