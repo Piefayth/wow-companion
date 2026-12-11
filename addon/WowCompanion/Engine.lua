@@ -710,6 +710,9 @@ do
 			provider = { name = name }
 			list[#list + 1] = provider
 		end
+		if provider.check ~= opts.check or provider.addon ~= opts.addon then
+			provider.ok, provider.checkProblem = nil, nil
+		end
 		provider.impl, provider.addon, provider.rank, provider.check = impl, opts.addon, opts.rank or 0, opts.check
 	end
 	-- A provider may pass opts.check: a function saying whether the other addon
@@ -722,7 +725,7 @@ do
 		if p.ok == nil then
 			local ran, ok, why = pcall(p.check)
 			p.ok = ran and ok ~= false and ok ~= nil
-			p.problem = not p.ok and tostring(ran and why or ok or "check failed") or nil
+			p.checkProblem = not p.ok and tostring(ran and why or ok or "check failed") or nil
 		end
 		return p.ok
 	end
@@ -739,7 +742,8 @@ do
 		for cap, list in pairs(providers) do
 			for _, p in ipairs(list) do
 				if p.addon and select(2, pcall(C_AddOns.IsAddOnLoaded, p.addon)) then checked(p) end
-				if p.problem then out[#out + 1] = { cap = cap, provider = p.name, why = p.problem } end
+				local why = p.checkProblem or p.problem
+				if why then out[#out + 1] = { cap = cap, provider = p.name, why = why } end
 			end
 		end
 		table.sort(out, function(a, b) return a.cap .. a.provider < b.cap .. b.provider end)
