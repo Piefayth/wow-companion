@@ -11,17 +11,17 @@
 --       conversation.
 --     Inside panel (WC.Nav): window header band shows Style.Trail (Main > Panel > ...); Style.Lamp
 --       lights the one cursor row; Up/Down walks Style.List (or scrolls); Left/Right steps views
---       (Style.Chips) at any stack depth; Cross is the lit row's one act, and the legend names that act
---       from the same decision (crossOf): a door goes in, a thing's or command's verb acts (macros and
---       secure acts through WCWinCross on the up edge, holds for a cost, the Reload UI action a reload
---       asks for), a greyed verb says why and does nothing;
+--       (Style.Chips) at any stack depth; Cross is the tool pages' own (WC.RowCross): the lit row's
+--       one act, the legend's words from the same decision: its verb (macros and secure acts through
+--       WCWinCross on the up edge, holds for a cost, the Reload UI action a reload asks for), else its
+--       way in (a door, a thing's page), else why its verb cannot act, greyed;
 --       Circle pops one level (legend names destination, "Chat" at panel root); Square is Guide me;
 --       Triangle is More (row verbs + Open in <Tab> + Earlier panels + Close panel).
 --   Mouse:
 --     Direct clicks inside panel at any time; Chat header band keeps conversations clickable,
 --     drilled-in sub-places show Style.Trail at the top of the panel well. Doors and commands light
---     with Lamp on hover and act on one click (a macro or secure act through a clipped secure overlay,
---     WCWinPress inside the player's press); things
+--     with Lamp on hover and act on one click (a macro or secure act through the tool pages' secure
+--     surface, WC.RowSurface, WCToolClick inside the player's press); things
 --     select on click, stay lit, open on double-click, and show named Style.Button verbs anchored to
 --     the panel's bottom (including Open in <Tab>, Panels, Close). Right-click opens More.
 local S = WC.Style
@@ -84,37 +84,12 @@ local function copyData(v)
 	return out
 end
 
-local function cantOf(it)
-	if not it then return nil end
-	if it.wait then return nil end
-	if it.cant then return it.cant end
-	return WC.CombatOff(it)
-end
-
-local function pressOf(it)
-	if not it or it.dim or it.wait or cantOf(it) then return nil end
-	return it.press
-end
-
--- a press that must run as the player's (a macro, a secure act, a hold): with the pad armed on cross's down
--- edge and run on its up edge, with the mouse clicked through a secure surface; either way through a
--- secure button, its terms read again as it runs
-local function guarded(press)
-	return press.macro or press.secure or press.hold
-end
-
-local function isDim(it)
-	if not it then return true end
-	return it.kind ~= "thing" and (it.dim or cantOf(it) ~= nil or (it.kind == "command" and (it.wait or not it.press))) or false
-end
-
-local function noStop(it)
-	return not it or not it.kind or isDim(it)
-end
-
-local function pointerLit(it)
-	return it and (it.kind == "door" or it.kind == "command")
-end
+-- the rows' rules: the tool pages' own (ToolPage.lua's WC.RowRules); no row is no stop
+local RULES = WC.RowRules
+local cantOf, pressOf = RULES.CantOf, RULES.PressOf
+local function isDim(it) return not it or RULES.IsDim(it) end
+local function noStop(it) return not it or RULES.NoStop(it) end
+local function pointerLit(it) return it and RULES.PointerLit(it) end
 
 -- Forward declarations
 local draw, layout, exitPanel, pushPlace, pushAddress, popPlace, popTo, openHistory, closePanel, selectHistory, openInTab
@@ -135,142 +110,39 @@ openInTab = function(addr)
 	return WC.Pages.OpenInTab(addr, from)
 end
 
--- Clipped mouse secure overlay for pressing command rows and dock buttons (ToolMouse.lua pattern).
-local function ensureMouseSurface(marker, viewport)
-	if InCombatLockdown() then return end
-	local surface = marker.surface
-	if not surface then
-		local clip = WC.ChildFrame("Frame", UIParent, true)
-		clip:SetClipsChildren(true)
-		clip:EnableMouse(false)
-		local b = WC.ChildFrame("Button", clip, true, nil, "SecureActionButtonTemplate,SecureHandlerStateTemplate")
-		if marker.entry then
-			S.RowPressed(b)
-			b:HookScript("OnEnter", function()
-				K.hovered = marker.entry and marker.entry.ident
-				draw()
-			end)
-			b:HookScript("OnLeave", function()
-				if K.hovered == (marker.entry and marker.entry.ident) then K.hovered = nil; draw() end
-			end)
-			b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-			b:EnableMouseWheel(true)
-			b:SetScript("OnMouseWheel", function(_, delta)
-				local fn = viewport:GetScript("OnMouseWheel")
-				if fn then fn(viewport, delta) end
-			end)
-		else
-			S.ButtonLook(b)
-			b:RegisterForClicks("LeftButtonUp")
-		end
-		WC.MarkIgnored(b)
-		b:SetAttribute("type1", "macro")
-		b:SetAttribute("useOnKeyDown", false)
-		b:SetAttribute("_onstate-fight", [[if newstate == "combat" then self:SetAttribute("macrotext1", nil); self:Hide() end]])
-		RegisterStateDriver(b, "fight", "[combat] combat; free")
-		b:Hide()
-		marker.surface, surface = b, b
-		local function valid()
-			return marker:IsVisible() and marker.panelMacro and not InCombatLockdown() and WC.Mouse() and P.IsOpen()
-		end
-		function b:Disarm() self.down, self.downButton = nil, nil end
-		b:HookScript("OnMouseDown", function(self, button)
-			self.down = valid() and marker.panelToken or nil
-			self.downButton = button
-		end)
-		b:HookScript("OnLeave", b.Disarm)
-		b:HookScript("OnHide", b.Disarm)
-		b:SetScript("PreClick", function(self, button)
-			self:Position()
-			local down = self.downButton == button and self.down
-			self:Disarm()
-			if InCombatLockdown() then return end
-			self:SetAttribute("macrotext1", nil)
-			if down and self:IsVisible() and valid() and marker.panelToken == down then
-				if button == "RightButton" and marker.entry then
-					local menu = P.RowMenu(marker.entry)
-					if #menu > 0 then WC.ConvMenu.Show(menu, K.panel) end
-					return
-				end
-				if button == "LeftButton" then
-					if marker.panelBefore then marker.panelBefore() end
-					local p = marker.panelPress
-					WC.Window.Pend(p and p.label, p and p.fn)
-					self:SetAttribute("macrotext1", marker.panelMacro)
-				end
-			end
-		end)
-		b:SetScript("PostClick", function(self)
-			self.down = nil
-			WC.Window.Pend(nil)
-			if not InCombatLockdown() then self:SetAttribute("macrotext1", nil) end
-			C_Timer.After(0.1, draw)
-		end)
-		function b:Position()
-			if InCombatLockdown() then return end
-			if not valid() then return self:Hide() end
-			local x, y, w, h = viewport:GetRect()
-			local l, v, bw, bh = marker:GetRect()
-			if not x or not l or v + bh <= y or v >= y + h then return self:Hide() end
-			local k = viewport:GetEffectiveScale() / UIParent:GetEffectiveScale()
-			local level, layer = marker:GetFrameLevel() + 4, viewport:GetFrameStrata()
-			local at = table.concat({ x, y, w, h, l, v, bw, bh, k, level, layer }, ":")
-			if at ~= self.at then
-				self.down, self.at = nil, at
-				clip:SetScale(k)
-				clip:SetFrameStrata(layer)
-				clip:SetFrameLevel(level)
-				clip:ClearAllPoints()
-				clip:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", x, y)
-				clip:SetSize(w, h)
-				self:ClearAllPoints()
-				self:SetPoint("BOTTOMLEFT", clip, "BOTTOMLEFT", l - x, v - y)
-				self:SetSize(bw, bh)
-			end
-			self:Show()
-		end
-		marker:HookScript("OnHide", function()
-			b:Disarm()
-			if not InCombatLockdown() then b:Hide() end
-		end)
-		marker:HookScript("OnUpdate", function() b:Position() end)
-	end
-	if not marker.entry and marker.panelLabel and surface:GetText() ~= marker.panelLabel then
-		surface:SetLabel(marker.panelLabel)
-		surface.at = nil
-	end
-	surface:Position()
+-- The panel as the owner of its secure surfaces (ToolMouse.lua's, WC.RowSurface and WC.RowPressSurface):
+-- the place a verb was laid for, its draws, the pointer on a command, a right click's menu; named for
+-- WCToolClick, which runs a clicked secure act inside the player's press
+local owner = K.owner or { name = "Panel" }
+K.owner = owner
+function owner:Top() return K.nav and K.nav:Top().place end
+function owner:Draw() draw() end
+function owner:Later() C_Timer.After(0.1, draw) end
+function owner:Hover(marker, on)
+	local ident = marker.entry and marker.entry.ident
+	if on then K.hovered = ident elseif K.hovered == ident then K.hovered = nil end
+	draw()
 end
+function owner:VerbMenu(entry, marker)
+	local menu = P.RowMenu(entry)
+	if #menu > 0 then WC.ConvMenu.Show(menu, K.panel) end
+end
+WC.RowOwner(owner.name, owner)
 
--- A press clicked with the mouse through a marker's secure surface: its macro, or its secure act run
--- inside the player's press (the window's one trampoline, WCWinPress: WindowKeys.lua); nil press: the
--- marker presses nothing
-local WIN_PRESS = "/run WCWinPress()"
-local function pressSurface(marker, it, press, viewport)
-	if not press then
-		marker.panelMacro, marker.panelPress, marker.panelBefore = nil, nil, nil
-		if marker.surface and not InCombatLockdown() then
-			marker.surface:Disarm()
-			marker.surface:Hide()
-		end
-		return
-	end
-	marker.panelMacro = press.macro or WIN_PRESS
-	marker.panelPress = not press.macro and { label = press.words, fn = function() press.fn(it) end } or nil
-	marker.panelBefore = press.before and function() press.before(it) end or nil
-	marker.panelLabel = press.words
-	marker.panelToken = table.concat({ it.ident, press.words or "", press.macro or "", tostring(press.expect or "") }, "|")
-	ensureMouseSurface(marker, viewport)
-end
-
-local function cancelHold()
-	if K.hold then
-		if K.holdRow and K.holdRow.charge then K.holdRow.charge:Set(nil) end
-		K.hold, K.holdRow = nil, nil
-		WC.Send("LEGEND_HOLD", nil)
-	end
-	K.armed = nil
-end
+-- The controller's cross: the tool pages' own (ToolPage.lua's WC.RowCross), its hold and armed tap on K:
+-- a door goes in (its address, or a sub-page), a thing's or a command's verb acts, a greyed verb says why
+local cross = WC.RowCross(K, {
+	row = function() return P.Chosen() end,
+	active = function() return K.entered and not WC.Mouse() end,
+	open = function(it)
+		if it.to then return { words = it.name, fn = function() pushAddress(it.to, it.name) end } end
+		if it.go then return { words = it.go.title or it.name, fn = function() pushPlace(it.go) end } end
+	end,
+	draw = function() draw() end,
+	later = function() C_Timer.After(0.1, draw) end,
+	rowOf = function(ident) return K.list and K.list:RowOf(ident) end,
+})
+local function cancelHold() cross.Cancel() end
 
 local function findAskAndFoot(frame)
 	if frame.askWell and frame.footRule then return frame.askWell, frame.footRule end
@@ -653,10 +525,10 @@ local function layDock(ui, innerW, built)
 		end
 		local press = pressOf(it)
 		if press and press.words then
-			verbs[#verbs + 1] = { label = press.words, press = guarded(press) and press or nil, of = it,
-				run = press.fn and function() press.fn(it) end }
-		elseif it.press and cantOf(it) then
-			verbs[#verbs + 1] = { label = it.press.words or cantOf(it), disabled = cantOf(it) }
+			verbs[#verbs + 1] = WC.RowAction(it, press, it.ident)
+		elseif cantOf(it) then
+			-- a press that cannot act now: why, where its button would stand (as a tool page's)
+			verbs[#verbs + 1] = { label = cantOf(it), disabled = true }
 		end
 		if it.square then
 			verbs[#verbs + 1] = { label = it.square.words, run = it.square.fn }
@@ -688,8 +560,9 @@ local function layDock(ui, innerW, built)
 			b = S.Button(ui.dock)
 			WC.MarkIgnored(b)
 			b:SetScript("OnClick", function(self)
-				if self.action and not self.action.disabled and not self.action.press and self.action.run then
-					self.action.run()
+				local a = self.action
+				if a and not a.disabled and not a.secure and a.run then
+					a.run()
 					draw()
 				end
 			end)
@@ -707,7 +580,7 @@ local function layDock(ui, innerW, built)
 		b:ClearAllPoints()
 		b:SetPoint("TOPLEFT", ui.dock, "TOPLEFT", x, -rowY)
 		b:Show()
-		pressSurface(b, v.of, not v.disabled and v.press or nil, ui.dock)
+		WC.RowPressSurface(owner, b, v.secure and v or nil, ui.dock)
 		x = x + bw + gap
 	end
 	for i = #verbs + 1, #ui.dockButtons do
@@ -919,7 +792,7 @@ draw = function()
 			end)
 		end
 		local press = mouse and it.kind == "command" and pressOf(it)
-		pressSurface(row, it, press and guarded(press) and press or nil, ui.scroll)
+		WC.RowPressSurface(owner, row, press and WC.RowAction(it, press, it.ident) or nil, ui.scroll)
 	end
 
 	local chevrons = false
@@ -1084,16 +957,7 @@ function P.OnOpen(it)
 		elseif it.go then pushPlace(it.go) end
 		return
 	end
-	local press = pressOf(it)
-	if press and guarded(press) then return end
-	if press and press.fn then
-		press.fn(it)
-		draw()
-	elseif it.to then
-		pushAddress(it.to, it.name)
-	elseif it.go then
-		pushPlace(it.go)
-	end
+	cross.Plain(it)
 end
 
 local function openTabOff(addr)
@@ -1195,93 +1059,13 @@ local function guideTarget()
 	return nil
 end
 
--- What cross does on the lit row, and the words the legend says for it: one decision, read by both, so
--- the prompt and the act never disagree (ui-style.md section 4: a door goes in, a thing's or a command's
--- verb acts, a verb greyed says why and does nothing). { words, press } | { words, open } |
--- { words, cant = true } | nil (a press out: its row's glint says so)
-local function crossOf(it)
-	if not it then return nil end
-	if it.press then
-		local press = pressOf(it)
-		if press then return { words = press.words, press = press } end
-		local cant = cantOf(it)
-		return cant and { words = cant, cant = true } or nil
-	end
-	if it.to then return { words = it.name, open = function() pushAddress(it.to, it.name) end } end
-	if it.go then return { words = it.go.title or it.name, open = function() pushPlace(it.go) end } end
-	local cant = cantOf(it)
-	return cant and { words = cant, cant = true } or nil
-end
-P.CrossOf = crossOf
-
--- the press as the up edge hands it to the window's cross button (WindowKeys.lua): its macro, or its act
--- inside the player's press (WC.Press, WCWinPress)
-local function released(it, press)
-	if press.before then press.before(it) end
-	C_Timer.After(0.1, draw)
-	if press.macro then return { macro = press.macro } end
-	if press.secure then
-		return { label = press.words, press = function() press.fn(it) end }
-	end
-	press.fn(it)
-	return nil
-end
-local function same(a, it, press)
-	return it.ident == a.ident and press.words == a.words and press.macro == a.macro and press.expect == a.expect
-end
-
 local pad = {
 	move = function(dx, dy)
 		if dy ~= 0 then moveCursor(dy)
 		elseif dx ~= 0 then stepView(dx) end
 	end,
-	crossDown = function()
-		cancelHold()
-		if WC.Mouse() or not K.entered then return nil end
-		local it = P.Chosen()
-		local c = crossOf(it)
-		if not c or c.cant then return nil end
-		if c.open then
-			c.open()
-			return "plain"
-		end
-		local press = c.press
-		if not guarded(press) then
-			press.fn(it)
-			draw()
-			return "plain"
-		end
-		if WC.InCombat() or InCombatLockdown() then return nil end
-		local armed = { ident = it.ident, words = press.words, macro = press.macro, expect = press.expect, at = GetTime(), need = press.hold }
-		if press.hold then
-			K.hold = armed
-			local row = K.list and K.list:RowOf(it.ident)
-			if row then
-				row.charge = row.charge or S.Charge(row)
-				row.charge:Set(K.hold)
-				K.holdRow = row
-			end
-			WC.Send("LEGEND_HOLD", press.hold)
-		else
-			K.armed = armed
-		end
-		return "armed"
-	end,
-	crossUp = function()
-		if WC.Mouse() or not K.entered or WC.InCombat() or InCombatLockdown() then
-			cancelHold()
-			return nil
-		end
-		local it = P.Chosen()
-		local c = crossOf(it)
-		local press = c and c.press
-		local a = K.hold or K.armed
-		local held = K.hold == nil or S.Held(K.hold, GetTime())
-		cancelHold()
-		if not (a and press and same(a, it, press) and held) then return nil end
-		if press.ready and not press.ready() then return nil end
-		return released(it, press)
-	end,
+	crossDown = function() return cross.Down() end,
+	crossUp = function() return cross.Up() end,
 	cancelHold = cancelHold,
 	circle = function() popPlace() end,
 	square = function()
@@ -1295,17 +1079,7 @@ local pad = {
 	menu = function() return P.RowMenu(P.Chosen()) end,
 	prompts = function()
 		local out = {}
-		local it = P.Chosen()
-		local c = crossOf(it)
-		local press = c and c.press
-		if c and c.cant then
-			out[#out + 1] = { "PAD1", c.words, dim = true, cant = true }
-		elseif press and press.hold then
-			local full = K.hold and K.hold.ident == it.ident and S.Held(K.hold, GetTime())
-			out[#out + 1] = { "PAD1", full and S.RELEASE or c.words, true, lit = full or nil }
-		elseif c then
-			out[#out + 1] = { "PAD1", c.words }
-		end
+		out[#out + 1] = cross.Prompt(P.Chosen())
 		local under = K.nav and K.nav:Under()
 		out[#out + 1] = { "PAD2", under and (under.place.title or "Panel") or "Chat" }
 		if K.built and K.built.views and #K.built.views > 1 then

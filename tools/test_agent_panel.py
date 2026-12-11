@@ -820,6 +820,8 @@ WC.Link.Run({ kind = "reload" })
 assert(WC.Panel.IsOpen() and WC.Panel.Title() == "Reload", "a reload opens a panel when none is open")
 WC.Panel.Enter()
 assert(WC.Panel.Chosen().name == "Reload UI" and #K.built.items == 1)
+-- (a tap after a hold let go earlier: the hold's record, kept for its row's answer, never takes this release)
+assert(K.hold and K.hold.upAt, "a hold let go earlier is still on record")
 assert(pad.crossDown() == "armed")
 up = pad.crossUp()
 assert(up and up.macro == "/reload", "the reload action arms /reload")
@@ -1369,6 +1371,8 @@ def panel_runtime():
     capabilities = engine[engine.index("local providers = kept"):engine.index("-- An addon's own saved table")]
     lua.execute("local kept = function() return {} end\n" + capabilities)
     lua.execute(SETUP)
+    # Core's gate (WC.Press, WC.Pressing), as ToolPage.lua takes it at its load
+    luagame.gate(lua)
     for path in (
         os.path.join(CORE, "Providers", "Pins.lua"),
         os.path.join(CORE, "Aim.lua"),
@@ -1381,6 +1385,8 @@ def panel_runtime():
         os.path.join(CORE, "MapView.lua"),
         os.path.join(CORE, "LiveValue.lua"),
         os.path.join(CORE, "Nav.lua"),
+        os.path.join(CORE, "ToolPage.lua"),
+        os.path.join(CORE, "ToolMouse.lua"),
         os.path.join(CORE, "Pages.lua"),
         os.path.join(ERRANDS, "ErrandsRoute.lua"),
         os.path.join(ERRANDS, "ErrandsPages.lua"),
@@ -1567,13 +1573,15 @@ local function on(i)
 	WC.Panel.Enter()
 	return K.built.items[i]
 end
--- a thing whose verb cannot act here (a cancel away from the house): cross says why, greyed, and does nothing
+-- a thing whose verb cannot act here (a cancel away from the house), as a tool page's: cross is its way in,
+-- its page, and says so; its verb greyed at the page's foot
 local it = on(1)
 local w, cant = crossWords()
-if not (w == "Not here" and cant) then bad("a greyed verb: cross says %s (cant %s)", tostring(w), tostring(cant)) end
-local before = where()
+if not (w == "Cancel both Light Feather lots" and not cant) then bad("a greyed verb: cross says %s (cant %s)", tostring(w), tostring(cant)) end
 press()
-if where() ~= before then bad("a greyed verb: cross did %s", where()) end
+if not (K.nav:Depth() == 2 and K.built.address == "errand:1") then bad("a greyed verb: cross did %s", where()) end
+select(2, WC.Panel.Page()).circle()
+local before = where()
 
 -- a thing whose verb acts (a collect at the open mailbox): cross says its verb and presses it, its errand named
 it = on(2)
@@ -1653,6 +1661,42 @@ else
 	if ran ~= true then bad("the mouse: the verb ran %s, not inside the player's press", tostring(ran)) end
 end
 MOUSE = false
+
+-- the tool pages' terms, on the panel as on them (test_errands_row_input, test_counter_buy_mouse):
+-- terms changed between cross's down and up: nothing runs
+PRESS = { words = "Cancel 4 for 12c", secure = true, expect = "a", fn = function() ran = "stale" end }
+on(1)
+ran = nil
+WCWinCross:Click("LeftButton", true)
+PRESS = { words = "Cancel 4 for 13c", secure = true, expect = "b", fn = function() ran = "stale" end }
+WCWinCross:Click("LeftButton", false)
+if ran then bad("terms changed under cross: the press ran") end
+-- with the mouse, terms changed between the press and its release: nothing runs
+PRESS = { words = "Cancel 4 for 12c", secure = true, expect = "a", fn = function() ran = "stale" end }
+MOUSE = true
+WC.Panel.OnChoose(K.built.items[1])
+found = nil
+for _, b in ipairs(K.ui.dockButtons) do
+	if b:IsShown() and b.action and b.action.label == "Cancel 4 for 12c" then found = b end
+end
+if not (found and found.surface) then bad("the mouse: no secure surface over the verb (stale)")
+else
+	ran = nil
+	found.surface:Position()
+	for _, h in ipairs(found.surface.hooks.OnMouseDown or {}) do h(found.surface, "LeftButton") end
+	PRESS = { words = "Cancel 4 for 13c", secure = true, expect = "b", fn = function() ran = "stale" end }
+	found.surface:Click("LeftButton", false)
+	if ran then bad("the mouse: terms changed under the click, the press ran") end
+end
+MOUSE = false
+-- in a fight: a secure press is refused where it acts; cross arms nothing
+PRESS = { words = "Cancel 4 for 12c", secure = true, fn = function() ran = "fight" end }
+on(1)
+COMBAT, ran = true, nil
+if select(2, WC.Panel.Page()).crossDown() ~= nil then bad("a fight: cross armed a secure press") end
+select(2, WC.Panel.Page()).crossUp()
+if ran then bad("a fight: a secure press ran") end
+COMBAT = false
 E.State = state
 return table.concat(problems, "\n")
 """
@@ -1662,7 +1706,6 @@ def test_errands_in_panel():
     """An errand in the panel is the Errands tab's row: its name and ring, its state, nothing joined with
     ' · ', nothing overflowing; and every state of the panel says the act cross performs."""
     lua = panel_runtime()
-    luagame.gate(lua)
     luagame.errands_offers(lua)
     out = lua.execute(ERRANDS_PANEL)
     assert out == "", "errands in the panel:\n" + out

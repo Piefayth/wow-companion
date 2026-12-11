@@ -168,7 +168,9 @@ function WC.RowCross(on, host)
 	end
 	function c.Up()
 		if not host.active() then return c.Cancel() end
-		if on.hold then
+		-- a hold being held (one let go stays on, upAt, for its row to show its answer: it never takes
+		-- the release of a tap after it)
+		if on.hold and not on.hold.upAt then
 			host.draw()
 			local it = host.row()
 			local press = it and pressOf(it)
@@ -1413,6 +1415,9 @@ function WC.MoneyRow(tool_, key, name, have, set, coin, opts)
 	return row
 end
 
+-- A page that presses through WC.RowSurface without being a tool page (the agent's panel), named for
+-- WCToolClick
+function WC.RowOwner(name, owner) tools[name] = owner end
 -- A mouse command is armed in the named row's secure PreClick and consumed once by its macro.
 function WCToolClick(name)
 	local tool = tools[name]
