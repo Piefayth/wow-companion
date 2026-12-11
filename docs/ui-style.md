@@ -417,7 +417,9 @@ alt listed with zeros.
 - **A source is named plainly and short** ("EG Link, 2+ players"), or left to its own page (the
   Credits page names it whole): no build numbers, file counts or dataset names on any page, a How we
   know page's evidence and a quest's "also done" sample too.
-- **A place is words or a map door**: never raw coordinates ("world -7178, -929") on a page.
+- **A place is words or a map door**: never raw coordinates ("world -7178, -929", "5.8, 47.6") on a
+  page. A thing's row says its zone's name; a map's mark row says the answer's note or nothing, the map
+  showing where and the row's right its distance.
 - **Every section belongs to the answer**: an embedded page brings all its sections, so a page is
   embedded whole only when the answer is that page; one part of it is `part`, and a door to it is a
   row. An embedded page keeps its own labels.

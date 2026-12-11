@@ -36,6 +36,8 @@ local function yardsTo(map, x, y)
 	return math.sqrt((a - ha) ^ 2 + (b - hb) ^ 2)
 end
 
+-- a place in words: its zone's name, never raw coordinates (ui-style 13: a place is words or a map door;
+-- R16 brd-3, a map's marks read "5.8, 47.6"); nil where the game names no zone for it
 local function spotLabel(s)
 	if not s then return nil end
 	local z = s.zone
@@ -47,10 +49,7 @@ local function spotLabel(s)
 			z = info and info.name
 		end
 	end
-	if s.x and s.y then
-		return ("%s (%.1f, %.1f)"):format(z or ("Map " .. tostring(s.map or "")), s.x, s.y)
-	end
-	return z or ""
+	return z
 end
 
 local function resolvePlace(p)
@@ -316,8 +315,10 @@ local function addMap(out, sec)
 			view.stops[#view.stops + 1] = { n = i, x = spot.x, y = spot.y, key = key, label = name, chosen = i == 1 }
 		end
 		local yd = spot and yardsTo(mapID, spot.x, spot.y)
-		local detail = spot and (mark.note or ("%.1f, %.1f"):format(spot.x, spot.y))
-			or (subject and subject.loading and subject.loading.words) or "No recorded position on this map"
+		-- where it is the map shows, and its distance the row's right: the line under its name the
+		-- answer's own words, never its coordinates
+		local detail = spot and mark.note
+			or (not spot and (subject and subject.loading and subject.loading.words or "No recorded position on this map")) or nil
 		out.items[#out.items + 1] = {
 			kind = mark.to and "door" or "thing", key = key, to = mark.to,
 			label = i == 1 and (sec.label or (sec.route and "ROUTE" or "MARKS")) or nil,
@@ -677,7 +678,7 @@ local function addList(out, sec)
 				go = { id = "sub:" .. idx .. ":" .. subTitle, title = subTitle, spec = e.page },
 			}
 		elseif e.map and e.x and e.y then
-			local spot = { map = e.map, x = e.x, y = e.y, name = e.label or spotLabel(e) }
+			local spot = { map = e.map, x = e.x, y = e.y, name = e.label or spotLabel(e) or "A spot on the map" }
 			local yd = yardsTo(e.map, e.x, e.y)
 			row = {
 				kind = "thing",

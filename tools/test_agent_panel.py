@@ -1355,6 +1355,19 @@ do
 	C_QuestLog.GetTitleForQuestID = gameTitle
 	assert(named.items[1].name == "Commander Gor'shak" and stepped.items[1].name == "Commander Gor'shak",
 		"a quest named by the Compendium while the game has not sent it, got " .. tostring(named.items[1].name))
+	-- a place is words or a map door, never raw coordinates (R16 brd-3: a map's giver rows read "5.8,
+	-- 47.6"): a map's marks, a list's things and spots, a guide's button
+	local placed = WC.PanelBuild.Build({ sections = {
+		{ kind = "map", map = 1451, marks = { { to = "npc:15170" }, { x = 40, y = 60, label = "The camp" } } },
+		{ kind = "list", entries = { { to = "npc:11735" }, { map = 1451, x = 50, y = 50 } } },
+		{ kind = "actions", buttons = { { label = "Guide", guide = { to = "npc:11736" } } } },
+	} })
+	assert(#placed.items == 5, "every mark, entry and button a row")
+	for _, it in ipairs(placed.items) do
+		for _, words in ipairs({ it.name or "", it.detail or "", it.right or "" }) do
+			assert(not words:find("%d+%.%d+, %d+%.%d+"), "a place said in coordinates: " .. words)
+		end
+	end
 	-- the answer's order kept: a list's rows, then its facts below them, laid in a room among the rows
 	WC.Link.Run({ kind = "panel", sections = {
 		{ kind = "list", label = "Leads", entries = { { to = "item:8170" } } },
