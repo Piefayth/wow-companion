@@ -1391,7 +1391,7 @@ def score_cut(args, first_day, out_rows, summary, folder, lives, tracks, deaths,
     pr = [r for r in paired_readings(lv, tr, dth, pairs, rungs) if r["gap"] <= 10]
     stations, sr = station_readings(lv, tr, rungs)
     sensors = Sensors(pr + sr)
-    pins = pin_lives(lv, tr, dth, pairs, sensors, rungs)
+    pins = [p for p in pin_lives(lv, tr, dth, pairs, sensors, rungs) if p["p"] is not None]
     for p in pins:
         n = p["p"].shape[0]
         ax = np.arange(n) * 0.5
