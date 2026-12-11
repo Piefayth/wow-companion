@@ -1489,6 +1489,24 @@ end
 if K.built.items[2].state.words ~= "After: Cancel both Light Feather lots" then bad("a wait: %s", K.built.items[2].state.words) end
 if K.built.items[4].state.words ~= "Auction house" then bad("a buy away: %s", K.built.items[4].state.words) end
 
+-- Choosing a buy in the panel starts its quote. Redrawing that selection shares the read.
+do
+	local reads, open = {}, WC.Market.Open
+	WC.Market.Open = function() return "Horde" end
+	WC.Trade.LookItem = function(id) reads[#reads + 1] = id end
+	WC.Trade.CanCancel = function() return false, "Reading" end
+	WC.Trade.Cancelling = function() end
+	WC.Link.Run({ kind = "panel", title = "Buy", sections = {
+		{ kind = "plan", steps = { { to = "errand:4" }, { to = "errand:6" } } } } })
+	WC.Panel.Enter()
+	assert(#reads == 1 and reads[1] == 13756, "entering on a buy did not request its listings")
+	select(2, WC.Panel.Page()).move(0, 1)
+	assert(#reads == 2 and reads[2] == 12206, "moving to a buy did not request its listings")
+	WC.Panel.OnChoose(WC.Panel.Chosen())
+	assert(#reads == 2)
+	WC.Market.Open = open
+	WC.Panel.Close()
+end
 -- nothing anywhere joined with " · "
 for _, r in ipairs(REGIONS) do
 	if r.kind == "FontString" and type(r.text) == "string" and r.text:find(" · ", 1, true) then bad("a ' · ' join: %s", r.text) end
