@@ -1264,7 +1264,7 @@ def main():
         for arg in args[args.index("--again") + 1:]:
             if arg.startswith("--"):
                 break
-            only.append(arg)
+            only.append(arg.replace("\\", "/").removeprefix("addon/"))
         broken = again(lua, addons, tick, only, snapshot)
         del snapshot
     print(f"the collector between frames: {gc_runs} collections, {gc_ms:.0f} ms in all, the longest {gc_most:.1f} ms")

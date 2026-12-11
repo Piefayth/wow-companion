@@ -24,7 +24,7 @@ local home = { id = "home", title = "Home", items = function()
 	local items = {}
 	for _, k in ipairs(rows) do
 		items[#items + 1] = { key = k, name = k, kind = "thing",
-			press = { words = "Cancel " .. k, fn = function() end } }
+			action = { words = "Cancel " .. k, fn = function() end } }
 	end
 	return items
 end }

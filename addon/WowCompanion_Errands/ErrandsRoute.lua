@@ -103,19 +103,28 @@ local function selectErrand(row) E.Select(row and row.e) end
 -- key: "step:" on a plan's page, "errand:" a standing errand on the front. E.Row: every view that lists
 -- an errand as the Errands tab does draws this row (the agent's panel, WC.Pages' errand pages), its
 -- address (to) where a view opens an errand's own page.
-function E.Row(e, distance, key)
-	local row = { kind = "thing", key = key .. e.id, name = stepName(e), e = e, select = selectErrand, menu = menu(e), to = "errand:" .. e.id,
-		icon = e.doneAt and "common-icon-checkmark" or "talents-node-circle-gray", atlas = true, iconSize = 14,
-		tint = e.doneAt and S.BRONZE_LIT or { S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.6 } }
+local function errandRow(e, distance, key)
+	local row = WC.Row.Thing { key = key .. e.id, name = stepName(e), e = e, select = selectErrand, menu = menu(e),
+		icon = { atlas = e.doneAt and "common-icon-checkmark" or "talents-node-circle-gray", size = 14,
+		tint = e.doneAt and S.BRONZE_LIT or { S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.6 } } }
 	local st = E.State(e)
-	row.state = { words = st.words, tone = st.tone, count = st.count, away = distance }
-	row.wait, row.cant = st.wait, st.cant
-	row.press = st.press or (st.cant and { words = st.verb }) or nil
+	row.widget = { type = "state", words = st.words, tone = st.tone, count = st.count, away = distance }
+	if st.press or st.cant or st.wait then
+		row.action = setmetatable({ wait = st.wait, cant = st.cant, words = st.press and st.press.words or st.verb }, { __index = st.press or {} })
+	end
 	row.spot = E.Where(e)
-	if not e.doneAt and row.spot then row.square = { words = "Guide me", fn = function() E.Aim(e) end } end
+	if not e.doneAt and row.spot then row.secondary = { words = "Guide me", fn = function() E.Aim(e) end } end
 	return row
 end
-local errandRow = E.Row
+-- PanelBuild and the address providers still consume the public address field.
+function E.Row(e, distance, key)
+	local row = errandRow(e, distance, key)
+	local icon = row.icon
+	row.icon, row.atlas, row.iconSize, row.tint = icon.atlas, true, icon.size, icon.tint
+	row.state, row.widget = row.widget, nil
+	row.to = "errand:" .. e.id
+	return row
+end
 -- Beside an errand or a plan, one panel (its route's map over it): the place (a stop's name, a standing
 -- errand's place) as its title, then the errand's state in its tone, and one label and value a fact in
 -- the same order every time, each laid whether its value is known yet or not (the player, 2026-12-09:
@@ -154,17 +163,28 @@ end
 -- The route beside a plan: Core's WC.MapView, a joint at each stop, legs between them, player arrow.
 local route = {}
 local function routeFrame()
-	if route.view then return route.view.frame end
-	local mv = WC.MapView(tool.detail)
-	mv.frame:SetPoint("TOPLEFT", 0, 0)
-	mv.frame:SetPoint("TOPRIGHT")
-	route.view, route.frame = mv, mv.frame
-	return mv.frame
+	if route.frame then return route.frame end
+	local frame = WC.ChildFrame("Frame", tool.detail, true)
+	frame:SetPoint("TOPLEFT")
+	frame:SetPoint("TOPRIGHT")
+	route.view = WC.MapView(frame)
+	route.view.frame:SetPoint("TOPLEFT")
+	route.view.frame:SetPoint("TOPRIGHT")
+	route.empty = S.Font(frame, S.FONT.row)
+	route.empty:SetPoint("CENTER")
+	route.empty:SetText("No map position")
+	route.frame = frame
+	return frame
 end
 local function drawRoute(stops, chosen)
-	routeFrame()
+	local frame = routeFrame()
 	local map = chosen and chosen.where and chosen.where.map
-	if not map then route.view:Hide() return false end
+	local height = math.max(1, math.floor(tool.body:GetHeight() * 0.44))
+	frame:SetHeight(height)
+	frame:Show()
+	route.empty:SetShown(not map)
+	tool.linesTop = -(height + 12)
+	if not map then return route.view:Hide() end
 	local pts = {}
 	for _, s in ipairs(stops) do
 		local p = s.where
@@ -172,7 +192,7 @@ local function drawRoute(stops, chosen)
 			pts[#pts + 1] = { n = s.n, x = p.x, y = p.y, done = s.done, chosen = s == chosen }
 		end
 	end
-	return (route.view:Draw({ map = map, stops = pts }, tool.detailWidth))
+	route.view:Draw({ map = map, stops = pts }, tool.detailWidth, height)
 end
 local function stopsDone(stops)
 	local done = 0
@@ -251,9 +271,7 @@ local function planPlace(plan)
 	function place.panel(t, item)
 		local stops = place.stops or stopsOf(plan)
 		local s = item and item.stop or place.to
-		local shown = drawRoute(stops, s)
-		-- the lines start under the route's map
-		t.linesTop = shown and -(route.frame:GetHeight() + 12) or nil
+		drawRoute(stops, s)
 		selectErrand(item)
 		t:Lines(panelLines(item and item.e, s and (s.name or "A stop"), s and s.steps[1], s and openSteps(s)))
 	end
@@ -290,9 +308,9 @@ function front.items()
 			states[i] = s.done and "done" or s == to and "next" or false
 			if s.done then done = done + 1 end
 		end
-		return { kind = "thing", key = "plan:" .. plan, name = plan, right = ("%d of %d"):format(done, #stops), plan = plan,
-			slab = { stops = states, next = to and (to.name or "A stop") or "Done", away = to and away(to.steps[1]) or "" },
-			go = planPlace(plan), square = E.CurrentStep(plan, true) and { words = "Guide me", fn = function()
+		return WC.Row.Thing { key = "plan:" .. plan, name = plan, right = ("%d of %d"):format(done, #stops), plan = plan,
+			widget = { type = "slab", stops = states, next = to and (to.name or "A stop") or "Done", away = to and away(to.steps[1]) or "" },
+			dest = { place = planPlace(plan) }, secondary = E.CurrentStep(plan, true) and { words = "Guide me", fn = function()
 				local e = E.CurrentStep(plan, true)
 				if e then E.Aim(e) end
 			end } or nil }
@@ -324,15 +342,13 @@ function front.panel(t, item)
 	if item and item.plan then
 		local stops = stopsOf(item.plan)
 		local to = headedTo(stops, item.plan)
-		local shown = drawRoute(stops, to)
-		t.linesTop = shown and -(route.frame:GetHeight() + 12) or nil
+		drawRoute(stops, to)
 		return t:Lines(to and panelLines(nil, to.name or "A stop", to.steps[1], openSteps(to)) or {})
 	end
 	local e = item and item.e
 	local w = e and E.Where(e)
-	local map = w and w.map or C_Map.GetBestMapForUnit("player")
-	local shown = map and drawRoute(w and { { where = w, n = 1, done = e.doneAt ~= nil } } or {}, { where = { map = map } })
-	t.linesTop = shown and -(route.frame:GetHeight() + 12) or nil
+	local map = w and w.map or not e and C_Map.GetBestMapForUnit("player")
+	drawRoute(w and { { where = w, n = 1, done = e.doneAt ~= nil } } or {}, { where = { map = map } })
 	t:Lines(e and panelLines(e, w and w.name, e) or {})
 end
 

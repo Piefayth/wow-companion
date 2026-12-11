@@ -20,10 +20,10 @@ end
 local guides, inspections = 0, 0
 local function items()
     local offer = { words = terms(), expect = price, secure = true, hold = WC.HOLD, fn = buy }
-    return { { kind = "thing", key = "listing", name = "Listing", press = offer,
-               square = { words = "Guide me", fn = function() guides = guides + 1 end },
+    return { { kind = "thing", key = "listing", name = "Listing", action = offer,
+               secondary = { words = "Guide me", fn = function() guides = guides + 1 end },
                menu = { { "Inspect", function() inspections = inspections + 1 end } } },
-             { kind = "command", key = "order", name = terms(), press = offer } }
+             { kind = "command", key = "order", name = terms(), action = offer } }
 end
 local reads = 0
 local page = { title = "Trade", items = items, verbs = function()

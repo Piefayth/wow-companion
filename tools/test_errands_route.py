@@ -55,7 +55,7 @@ return function(t)
 	out.plan_right = t.items[1].right
 	out.plan_detail = t.items[1].slab.next .. "|" .. t.items[1].slab.away
 	out.plan_route = table.concat((function() local o = {} for i, st in ipairs(t.items[1].slab.stops) do o[i] = tostring(st) end return o end)(), ",")
-	out.plan_square = t.items[1].square and t.items[1].square.words
+	out.plan_square = t.items[1].secondary and t.items[1].secondary.words
 	t.chosen = "errand:9"
 	t:Draw()
 	local removed
@@ -67,7 +67,7 @@ return function(t)
 	assert(action.hold == WC.HOLD and not removed and t:Top().id == "plans")
 	action[2]()
 	assert(removed == STANDING.id and t:Top().id == "plans")
-	out.standing_square = prompt("PAD3") or (t:Chosen().square and t:Chosen().square.words)
+	out.standing_square = prompt("PAD3") or (t:Chosen().secondary and t:Chosen().secondary.words)
 	t.chosen = "plan:Town run"
 	t:Draw()
 	pad.crossDown()
@@ -84,7 +84,7 @@ return function(t)
 		local function rec()
 			local it = t:Chosen()
 			local row = t.chosen and t.list:RowOf(t.chosen)
-			if it and (t.IsDim(it) or (row and (row.dim or row.inert))) then bad[#bad + 1] = t.chosen end
+			if it and (not WC.Row.IsStop(it) or (row and (row.dim or row.inert))) then bad[#bad + 1] = t.chosen end
 			if t.chosen then visited[t.chosen] = true end
 		end
 		rec()
@@ -113,12 +113,12 @@ return function(t)
 		STEPS[7] = extra
 		t:Draw()
 		local r4, r99 = t.list:RowOf("step:4"), t.list:RowOf("step:99")
-		out.away_mail_step = ("%s|%s|%s|%s"):format(tostring(r4.dim), r4.stateWords:GetText(), tostring(t.CantOf(r4.entry)),
-			tostring(r4.entry.square and r4.entry.square.words))
-		out.away_buy_step = ("%s|%s|%s"):format(tostring(r99.dim), tostring(r99.stateWords:GetText() == "Auction house"), tostring(t.CantOf(r99.entry)))
+		out.away_mail_step = ("%s|%s|%s|%s"):format(tostring(r4.dim), r4.stateWords:GetText(), tostring(WC.Row.Cant(r4.entry)),
+			tostring(r4.entry.secondary and r4.entry.secondary.words))
+		out.away_buy_step = ("%s|%s|%s"):format(tostring(r99.dim), tostring(r99.stateWords:GetText() == "Auction house"), tostring(WC.Row.Cant(r99.entry)))
 		t.chosen = "step:99"
 		t:Draw()
-		out.away_buy_chosen = t.chosen == "step:99" and t.PressOf(t:Chosen()) == nil and prompt("PAD1")
+		out.away_buy_chosen = t.chosen == "step:99" and WC.Row.Action(t:Chosen()) == nil and prompt("PAD1")
 		STEPS[7] = nil
 		STEPS[4].place.nearest = nil
 		WC.Market.Open, WC.Mail = wasOpen, wasMail
@@ -127,7 +127,7 @@ return function(t)
 	-- the cursor on the Mailbox's first step
 	t.chosen = "step:3"
 	t:Draw()
-	out.square = t:Chosen().square and t:Chosen().square.words
+	out.square = t:Chosen().secondary and t:Chosen().secondary.words
 	pad.square()
 	out.aimed = AIMED
 	t.chosen = "step:4"
@@ -178,7 +178,7 @@ return function(t)
 			return true
 		end
 		t:Draw()
-		assert(reads==1 and not t.PressOf(t:InputRow()) and sent==0)
+		assert(reads==1 and not WC.Row.Action(t:InputRow()) and sent==0)
 		t:Draw() t:Draw()
 		assert(reads==1, "a draw asked the house again while its look was out: " .. reads)
 		answer(true)
@@ -194,7 +194,7 @@ return function(t)
 		assert(reads==2, "a fresh read was asked again: " .. reads)
 		warm=true
 		t:Draw()
-		assert(t.PressOf(t:InputRow()).hold == WC.HOLD)
+		assert(WC.Row.Action(t:InputRow()).hold == WC.HOLD)
 		local function gesture(seconds)
 			assert(pad.crossDown() == "armed")
 			BASE=BASE+seconds
@@ -206,7 +206,7 @@ return function(t)
 		trade.PostQuote,trade.Post,trade.PostLook,C_Item.GetItemCount=quote,post,postLook,itemCount
 		e.done.posted, e.done.sent = nil, {to="Bank",money=100,got={}}
 		t:Draw()
-		assert(t.PressOf(t:InputRow()).words=="Prepare mail to Bank")
+		assert(WC.Row.Action(t:InputRow()).words=="Prepare mail to Bank")
 		e.done.sent=nil
 		-- a cancel step: its own press, held, cancels its next listing for the house's fee, its errand named
 		e.done.cancelled = { item = 2318, auctions = { 77 }, got = {} }
@@ -215,7 +215,7 @@ return function(t)
 		trade.Cancel = function(a) cancelled = PRESSING == 3 and a end
 		PRESSING = nil
 		t:Draw()
-		assert(t.PressOf(t:InputRow()).hold == WC.HOLD and WC.Errands.State(e).press.words=="Cancel 3 for " .. WC.Style.Money(12))
+		assert(WC.Row.Action(t:InputRow()).hold == WC.HOLD and WC.Errands.State(e).press.words=="Cancel 3 for " .. WC.Style.Money(12))
 		gesture(.1); assert(not cancelled)
 		gesture(1); assert(cancelled == 77, "the held cancel step cancelled nothing, or not as its errand's")
 		e.done.cancelled, LISTINGS, trade.Cancel = nil, listings, cancel
@@ -235,7 +235,7 @@ return function(t)
 	for _, w in ipairs(PAGE_WIDTHS) do
 		t:Home()
 		for _, b in ipairs(FIT(t, w)) do misfits[#misfits + 1] = b end
-		t:Push(t.items[1].go)
+		t:Push(t.items[1].dest.place)
 		for _, b in ipairs(FIT(t, w)) do misfits[#misfits + 1] = b end
 	end
 	out.misfits = table.concat(misfits, "\n")
@@ -414,7 +414,7 @@ LOOK = { id = 3730, commodity = true, rows = { { each = 100, units = 10 } } }
 ANSWER_ITEM(3730)
 t:Draw()
 local st = E.State(STANDING)
-out.answered = tostring(st.need) .. "|" .. tostring(st.words == ("5 for %s"):format(WC.Style.Money(500))) .. "|" .. tostring(st.tone) .. "|" .. tostring(t.PressOf(t:Chosen()) and t.PressOf(t:Chosen()).words == "Buy 5 for " .. WC.Style.Money(500))
+out.answered = tostring(st.need) .. "|" .. tostring(st.words == ("5 for %s"):format(WC.Style.Money(500))) .. "|" .. tostring(st.tone) .. "|" .. tostring(WC.Row.Action(t:Chosen()) and WC.Row.Action(t:Chosen()).words == "Buy 5 for " .. WC.Style.Money(500))
 t.chosen = "plan:Town run" t:Draw()
 t.chosen = "errand:9" t:Draw()
 out.reselected = asked() - n
@@ -426,7 +426,7 @@ out.new_visit = asked() - n
 ANSWER_ITEM(3730)
 churn()
 st = E.State(STANDING)
-out.no_answer = st.need .. "|" .. st.words .. "|" .. st.tone .. "|" .. tostring(t.CantOf(t:Chosen())) .. "|" .. (asked() - n)
+out.no_answer = st.need .. "|" .. st.words .. "|" .. st.tone .. "|" .. tostring(WC.Row.Cant(t:Chosen())) .. "|" .. (asked() - n)
 t.chosen = "plan:Town run" t:Draw()
 t.chosen = "errand:9" t:Draw()
 out.asked_again = asked() - n

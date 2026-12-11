@@ -1,0 +1,203 @@
+"""Offline row-contract and layout regressions shared by Counter, Errands and the Chat panel."""
+import unittest
+
+import harness_counter
+import harness_errands
+from test_agent_panel import panel_runtime
+
+
+class PageChromeTests(unittest.TestCase):
+    def test_row_precedence_and_purity(self):
+        harness_counter.load().execute("""
+            local R, fight = WC.Row, false
+            WC.InCombat = function() return fight end
+            for _, kind in ipairs({"Door", "Thing", "Field", "Command", "Fact", "Block"}) do
+                for _, terms in ipairs({{}, {wait=true}, {cant="Away"}, {cant="Away", wait=true},
+                        {secure=true}, {macro="/wave"}, {noCombat=true}, {secure=true, cant="Gold", wait=true}}) do
+                    terms.fn = function() error("evaluating a row executed its verb") end
+                    local function immutable(t)
+                        return setmetatable({}, {__index=t, __newindex=function() error("row read wrote a key") end})
+                    end
+                    local action = immutable(terms)
+                    local source = {action=action, key="test"}
+                    local row = immutable(R[kind](source))
+                    assert(source.kind == nil and row.kind == kind:lower())
+                    for _, combat in ipairs({false, true}) do
+                        fight = combat
+                        local cant = terms.cant or combat and (terms.noCombat or terms.secure or terms.macro) and "Fight" or nil
+                        local available = not cant and not terms.wait
+                        assert(R.Cant(row) == cant)
+                        assert(R.Action(row) == (available and action or nil))
+                        local dim = kind ~= "Thing" and (cant ~= nil or kind == "Command" and not available)
+                        assert(R.IsDim(row) == dim)
+                        assert(R.IsStop(row) == (kind ~= "Fact" and kind ~= "Block" and not dim))
+                        assert(R.PointerLit(row) == (kind == "Door" or kind == "Command"))
+                    end
+                end
+            end
+            fight = true
+            for _, kind in ipairs({"search", "field", "area"}) do
+                assert(R.Cant(R.Field {widget={type=kind}}) == "Fight")
+            end
+            assert(not R.Cant(R.Field {widget={type="slots"}}))
+            assert(not R.Action(R.Command {}) and R.IsDim(R.Command {}))
+            assert(not R.IsStop(R.Door {disabled=true}) and R.IsStop(R.Door {tone="dim"}))
+            assert(R.IsStop(R.Thing {disabled=true}))
+            local action = {words="Go"}
+            assert(R.Action(R.Command {disabled=true, action=action}) == action)
+        """)
+
+    def test_tool_chart_header_and_gutter(self):
+        harness_counter.load().execute("""
+            WC.Mouse = function() return true end
+            local R, long, working, old = WC.Row, false, false, "now"
+            local thing = R.Thing {key="x", name="Selected", menu={{"Open notes", function() end}}}
+            local specs = {thing}
+            local place = {title="Stability", items=function() return specs end,
+                head=function() return "1g", old end,
+                progress=function() if working then return 1, 2 end end,
+                panel=function(t)
+                    t:ShowChart(true)
+                    if long then t:Form("x", "Details", {R.Field {key="amount", name="Amount"}}) end
+                    t:Lines(long and {{text="New information"}, {text="Another line"}} or {})
+                end}
+            local t = WC.ToolPage(PAGE, place, "Stability")
+            t.body:SetHeight(500)
+            t.page.scroll:SetHeight(150)
+            t:Draw()
+            assert(t.page.content:GetHeight() <= t.page.scroll:GetHeight())
+            local w, h, dock = t.page.content:GetWidth(), t.chart:GetHeight(), t.verbHeight
+            assert(w == t.page.rows:GetWidth() - WC.ScrollBar.ROOM and h > 0 and dock > 0)
+            local room, lay = nil, t.header.trail.Lay
+            t.header.trail.Lay = function(self, names, x, width) room = width; return lay(self,names,x,width) end
+            t:Draw()
+            local firstRoom = room
+            for i=2,100 do specs[i] = R.Fact {name="Overflow", key=i} end
+            t.chosen, long, working, old = "x", true, true, "several hours ago"
+            t:Draw()
+            assert(t.page.content:GetHeight() > t.page.scroll:GetHeight())
+            assert(#t.verbs == 1 and t.chart:GetHeight() == h and t.verbHeight == dock)
+            assert(t.page.content:GetWidth() == w and room == firstRoom)
+            specs[1], specs[2] = specs[2], R.Thing {key="replacement", name="Replacement"}
+            for i=#specs,3,-1 do specs[i]=nil end
+            t:Draw()
+            assert(#t.items==2 and t.items[2].key=="replacement" and t.page.content:GetWidth()==w)
+            assert(not thing.ident and not thing._mw and not thing.chevron)
+            for k in pairs(thing) do assert(k=="key" or k=="kind" or k=="name" or k=="menu") end
+        """)
+
+    def test_confirmation_revalidates_secure_release(self):
+        harness_counter.load().execute("""
+            WC.Mouse = function() return true end
+            local page, term, count = {}, "A", 0
+            local owner = {name="TestConfirm", Top=function() return page end, Later=function() end}
+            WC.RowOwner(owner.name, owner)
+            local dock = WC.VerbDock(PAGE, owner, {wrap=true})
+            function owner:Draw()
+                dock:Lay({{label="Spend", secure=true, confirm="Spend gold?", token=term,
+                    run=function() count=count+1 end}}, "item", 240)
+            end
+            owner:Draw()
+            local b = dock.buttons[1]
+            local function click()
+                MOUSE_EVENT(b, "OnMouseDown")
+                MOUSE_EVENT(b, "OnClick")
+            end
+            click()
+            assert(count==0 and owner.confirming and b.surface:IsVisible())
+            MOUSE_EVENT(b, "OnMouseDown")
+            term = "B"
+            MOUSE_EVENT(b, "OnClick")
+            assert(count==0 and not owner.confirming)
+            click()
+            assert(count==0 and owner.confirming)
+            click()
+            assert(count==1 and not owner.confirming)
+        """)
+
+    def test_panel_map_chart_and_flow(self):
+        panel_runtime().execute("""
+            local source = {key="x", kind="thing", name="Thing", to="item:8170",
+                press={words="Act", fn=function() end}, square={words="Guide me", fn=function() end}}
+            local door = {key="door", kind="door", name="Open", to="item:8170"}
+            local block = {{text="Facts"}}
+            local page = {title="Panel", items={source, door}, flow={{items={1,2}}, {lines=block}}}
+            WC.PanelBuild.Build = function() return page end
+            MOUSE = true
+            for _, kind in ipairs({"map", "chart"}) do
+                page.map, page.chart = nil, nil
+                page[kind] = kind=="map" and {map=1451} or {reads={}}
+                WC.Panel.Open({title="Stable"})
+                local k = WC.Kept("Agent/Panel")
+                local ui = k.ui
+                local visual = kind=="map" and ui.mapView.frame or ui.chart
+                local h, dock = visual:GetHeight(), ui.dock:GetHeight()
+                local function count()
+                    local n=0
+                    for _, b in ipairs(ui.dockButtons) do if b:IsShown() then n=n+1 end end
+                    return n
+                end
+                local before = count()
+                WC.Panel.OnChoose(k.built.items[1])
+                assert(count() > before and ui.dock:GetHeight()==dock and visual:GetHeight()==h)
+                assert(ui.content:GetWidth()==ui.width - 2*WC.Style.PANEL_PAD - WC.ScrollBar.ROOM)
+                assert(not source.ident and not source._mw and not door.chevron and not door.ident)
+                assert(not page.laid and not page.flow[2].room and not block.room)
+            end
+        """)
+
+    def test_errands_map_without_a_position(self):
+        harness_errands.load().execute("""
+            TAB(PAGE)
+            local t = TOOL
+            t.chosen="errand:9"
+            t:Draw()
+            local function toggle(get, set)
+                local saved = get()
+                local y = t.linesTop
+                assert(y and y < 0)
+                set(nil)
+                t:Draw()
+                assert(t.linesTop==y)
+                local note
+                for _, r in ipairs(REGIONS) do
+                    if r.text=="No map position" then note=r end
+                end
+                assert(note and note:IsVisible() and note:GetParent():GetHeight()==-y-12)
+                set(saved)
+                t:Draw()
+                assert(not note:IsShown() and t.linesTop==y)
+            end
+            toggle(function() return STANDING.at end, function(v) STANDING.at=v end)
+            t.chosen="plan:Town run"; t:Draw(); t:Press()
+            t.chosen="step:3"; t:Draw()
+            toggle(function() return STEPS[3].at end, function(v) STEPS[3].at=v end)
+        """)
+
+    def test_sell_queries_only_during_selected_refresh(self):
+        harness_counter.load().execute("""
+            PLAN = {{key="a",id=4234,name="Stock",q=1,p=100,post=true,link="item:4234",deposit=2}}
+            NOLOOKS = true
+            TAB(PAGE)
+            for _, fn in ipairs(PAGE.hooks.OnShow or {}) do fn(PAGE) end
+            local t, R = WC.AuctionBuying.tool, WC.Row
+            local selling = t.list:RowOf("selling").entry.dest.place
+            local row = selling.items(t)[1]
+            t.chosen = row.key
+            for i=1,5 do
+                R.Action(row); R.Cant(row); R.IsDim(row); R.IsStop(row); R.PointerLit(row)
+            end
+            assert(#ASKED_LOOKS==0 and not row.ident and not row._mw)
+            t:Push(selling)
+            assert(#ASKED_LOOKS==1)
+            for i=1,5 do
+                row=t:Chosen()
+                R.Action(row); R.Cant(row); R.IsDim(row); R.IsStop(row); t:Draw()
+            end
+            assert(#ASKED_LOOKS==1)
+        """)
+
+
+if __name__ == "__main__":
+    cases = unittest.defaultTestLoader.loadTestsFromTestCase(PageChromeTests)
+    raise SystemExit(not unittest.TextTestRunner().run(cases).wasSuccessful())

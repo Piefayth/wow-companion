@@ -79,7 +79,7 @@ end
 -- the verbs shown: in the panel's dock, or the header's
 local function verbs()
     local out={}
-    for _,v in ipairs(t.verbs or {}) do out[#out+1]=v.label end
+    for _,b in ipairs(t.dock.buttons) do if b:IsVisible() then out[#out+1]=b:GetText() end end
     return table.concat(out,"|")
 end
 local function button(label, where)
@@ -114,7 +114,7 @@ assert(t:Top().id=="plan:Town run")
 -- the trail's earlier crumb is a link back (the current one words alone)
 do
     local plans, here
-    for _,b in ipairs(t.crumbs.buttons) do
+    for _,b in ipairs(t.header.trail.buttons) do
         if b.shown and b.text.text=="Plans" then plans=b end
         if b.shown and b.text.text=="Town run" then here=b end
     end
@@ -148,9 +148,9 @@ E.SetTracker=function(shown) trackerHidden=not shown end
 -- panel stays its; a second click keeps it selected (no click-again-to-deselect)
 local function click(key,btn) local r=row(key); point(r); r.scripts.OnMouseDown(r,btn or "LeftButton"); r.scripts.OnClick(r,btn or "LeftButton") end
 click("step:4"); lamps("step:4")
-assert(t.verbsOf=="step:4", "the panel's verbs are not the selection's")
+assert(verbs()=="Collect auction mail|Guide me|Remove errand", "the panel's verbs are not the selection's")
 point(row("step:3")); t:Draw(); lamps("step:4")
-assert(t.verbsOf=="step:4", "hover changed the selected errand's panel")
+assert(verbs()=="Collect auction mail|Guide me|Remove errand", "hover changed the selected errand's panel")
 point(t.detail); lamps("step:4")
 click("step:4"); lamps("step:4")
 click("step:3"); lamps("step:3")
@@ -205,7 +205,7 @@ event(action,"OnMouseDown","LeftButton");fight=true
 assert(loadstring("return function(self,newstate) "..action:GetAttribute("_onstate-fight").." end"))()(action,"combat")
 assert(not action:IsShown() and not action:GetAttribute("macrotext1")); event(action,"OnHide")
 fight=false
-mode(false); assert(t:Top().id=="plan:Town run" and t.verbs==nil, "the dock stayed with the controller")
+mode(false); assert(t:Top().id=="plan:Town run" and not t.dock.frame:IsVisible(), "the dock stayed with the controller")
 mode(true)
 -- A fixed post: one named click on the terms shown; a quote changed between press and release acts on nothing
 local es=E.State
