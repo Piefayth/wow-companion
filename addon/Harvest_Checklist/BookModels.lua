@@ -2610,7 +2610,7 @@ function M.sections(e)
 	rows = e.npc and M.creatureRows(e) or {}
 	for _, r in ipairs(M.claimCreatureRows(e)) do rows[#rows + 1] = r end
 	local target = e.npc and M.targetMacro(e.npc)
-	if target then table.insert(rows, 1, { key = "target", name = "Target and mark", secure = target }) end
+	if target then table.insert(rows, 1, { key = "target", name = "Target and mark", icon = [[Interface\TargetingFrame\UI-RaidTargetingIcon_8]], secure = target }) end
 	section("Creature", nil, rows)
 	-- the game's errors at it (Harvest's balk lines, IDs and numbers only): each the game's own text of
 	-- the error, its blank the number it carried and a blank it carried nothing for shown as "…"; how
@@ -2986,6 +2986,14 @@ end
 -- door row to their list; each other way (skinning, pickpockets, mining, herbs) one door row to the same
 -- list, named as an item's page names the way. nil when nothing is known to come from it
 M.FEW = 3
+local LOOT_SKILL = { skin = 393, mine = 186, herb = 182, fish = 356 }
+local LOOT_ICON = { drop = [[Interface\Icons\INV_Misc_Bag_08]], open = [[Interface\Icons\INV_Misc_Bag_08]],
+	inside = [[Interface\Icons\INV_Misc_Bag_08]], pick = COIN_ICON }
+local function lootIcon(way)
+	local skill = LOOT_SKILL[way]
+	if skill and C.ProfessionIcons and C.ProfessionIcons[skill] then return C.ProfessionIcons[skill] end
+	return LOOT_ICON[way] or [[Interface\Icons\INV_Misc_Bag_08]]
+end
 function M.lootSection(e)
 	local by = M.lootWays(e)
 	if not next(by) then return nil end
@@ -2999,12 +3007,12 @@ function M.lootSection(e)
 	if #list > 0 and #list <= M.FEW then
 		for _, t in ipairs(list) do rows[#rows + 1] = lootRow(t, false) end
 	elseif #list > M.FEW then
-		rows[#rows + 1] = { key = "loot:" .. first, name = ("%d items"):format(#list), right = names(list, 2), atlas = "poi-town", go = go }
+		rows[#rows + 1] = { key = "loot:" .. first, name = ("%d items"):format(#list), right = names(list, 2), icon = lootIcon(first), go = go }
 	end
 	for _, g in ipairs(M.GET) do
 		local l = g.way ~= first and by[g.way]
 		if l then
-			rows[#rows + 1] = { key = "loot:" .. g.way, name = g.one or LOOT_LIST[g.way] or g.list, right = names(l, 2), atlas = "poi-town", go = go }
+			rows[#rows + 1] = { key = "loot:" .. g.way, name = g.one or LOOT_LIST[g.way] or g.list, right = names(l, 2), icon = lootIcon(g.way), go = go }
 		end
 	end
 	if #rows == 0 then return nil end
@@ -3035,7 +3043,7 @@ function M.thingHowDoor(e)
 	local words = "Where these facts come from"
 	if #from == 1 then words = "From " .. from[1]
 	elseif #from > 1 then words = ("From %s and %s"):format(table.concat(from, ", ", 1, #from - 1), from[#from]) end
-	return { label = "How we know", right = "", how = true, rows = { { key = "how", name = words, right = "", atlas = "poi-town", go = P.thing(levelKey(e, "known")) } } }
+	return { label = "How we know", right = "", how = true, rows = { { key = "how", name = words, right = "", icon = [[Interface\Icons\INV_Misc_Note_01]], go = P.thing(levelKey(e, "known")) } } }
 end
 -- a day as the item page says one: "4 Dec"
 local function dayWords(t)
