@@ -685,38 +685,48 @@ PRIVATE = "its addon's private table"
 PUBLISHED = r"""
 local game, frame = {}, getmetatable(UIParent)
 for k in pairs(_G) do game[k] = true end
-local previous = {}
+local tables, parents, keys, starts, fields = {}, {}, {}, {}, {}
+local function trim(array, count)
+    for i = count + 1, #array do array[i] = nil end
+end
 local refreshed = setmetatable({}, {__mode = "k"})
 local function source(fn)
     return (debug.getinfo(fn, "S").source:gsub("\\", "/"):gsub("^@Interface/AddOns/", "@"))
 end
 return function(file)
-    local nodes, roots = {}, {}
-    local function save(t, parent, key)
+    local nodes, roots, count, n = {}, {}, 0, 0
+    local function add(t, parent, key)
         if nodes[t] or t == _G or (frame and getmetatable(t) == frame) then return end
-        local node = previous[t] or {fields = {}}
-        node.parent, node.key = parent, key
-        nodes[t] = node
-        local fields = node.fields
-        local n = 0
-        for k, v in pairs(t) do
-            fields[n+1], fields[n+2] = k, v
-            n = n + 2
-            if type(v) == "table" then save(v, t, k) end
-        end
-        for i = n+1, #fields do fields[i] = nil end
+        count = count + 1
+        nodes[t], tables[count], parents[count], keys[count] = count, t, parent, key
     end
     for k, t in pairs(_G) do
         if not game[k] and type(t) == "table" then
             roots[k] = t
-            save(t, _G, k)
+            add(t, _G, k)
         end
     end
-    previous = nodes
+    -- Store edges contiguously. A populated journal can publish millions of small tables.
+    local i = 1
+    while i <= count do
+        local t = tables[i]
+        starts[i] = n + 1
+        for k, v in pairs(t) do
+            fields[n+1], fields[n+2] = k, v
+            n = n + 2
+            if type(v) == "table" then add(v, t, k) end
+        end
+        i = i + 1
+    end
+    starts[count+1] = n + 1
+    trim(tables, count)
+    trim(parents, count)
+    trim(keys, count)
+    trim(fields, n)
     local function path(t, k)
         local node = nodes[t]
         local name = type(k) == "table" and "<table key>" or tostring(k)
-        return node and (path(node.parent, node.key) .. "." .. name) or name
+        return node and (path(parents[node], keys[node]) .. "." .. name) or name
     end
     return function()
         -- Resolve object keys through their published bindings too: a module re-registers
@@ -727,8 +737,8 @@ return function(file)
             local node = nodes[t]
             if not node then return t end
             current[t] = false
-            local p = locate(node.parent)
-            local k = node.key
+            local p = locate(parents[node])
+            local k = keys[node]
             local v = type(p) == "table" and (rawget(p, k) or (nodes[k] and rawget(p, locate(k))))
             current[t] = type(v) == "table" and v or false
             return current[t]
@@ -768,11 +778,11 @@ return function(file)
             if not matches(v, now) then lost[#lost+1] = {t, k, v} end
         end
         for k, t in pairs(roots) do field(_G, k, t, rawget(_G, k)) end
-        for t, node in pairs(nodes) do
+        for node = 1, count do
+            local t = tables[node]
             local now = locate(t)
             if now then
-                local fields = node.fields
-                for i = 1, #fields, 2 do
+                for i = starts[node], starts[node+1]-1, 2 do
                     local k, v = fields[i], fields[i+1]
                     local value = rawget(now, k)
                     if value == nil and nodes[k] then value = rawget(now, locate(k)) end
