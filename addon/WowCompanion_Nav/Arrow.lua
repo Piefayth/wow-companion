@@ -608,7 +608,7 @@ local function distance(x, y, p) return math.sqrt((x - p.x) ^ 2 + (y - p.y) ^ 2)
 -- The initial uninterrupted walk and its suffix lengths. Later walks keep their two terrain lengths
 -- too: all can be priced at either speed without a second path search.
 local function wayOf(legs, cont, now, pace)
-	local way = { legs = legs, c = cont, path = {}, rest = {}, water = {}, k = 1, walks = 0 }
+	local way = { legs = legs, c = cont, planned = now, path = {}, rest = {}, water = {}, k = 1, walks = 0 }
 	for i, l in ipairs(legs) do
 		pace()
 		if l.kind == "ride" and not l.at then way.untimed = true end
@@ -863,12 +863,9 @@ local function plan(a, height, reason)
 					local pos = known(n,w,inst) and inst==c
 					local here = pos and locate(a,c,n,w)
 					local old=a.way
-					-- the plan from here judges a way that cannot be compared on its corridor (none shown, one the player has
-					-- left, one that begins with a jump); its answer is shown when the player can follow it from where they
-					-- stand now: its first leg no walk, still where it was planned from, or on its walk's corridor. One they
-					-- moved off while it was planned is planned again (shown, it said "Finding direction..." and was planned
-					-- again from a frame later: Silithus, mounted, 2026-12-10)
-					if not old or old.walks == 0 or old == a.replan and not (here and target(old,n,w,here)) then
+					-- A first way or a replacement for a lost corridor must be followable here.
+					-- A challenge to a usable itinerary goes through compare.
+					if not old or old == a.replan and not (here and target(old,n,w,here)) then
 						if way.walks == 0 or pos and n == x and w == y or here and target(way,n,w,here) then
 							a.replan, stale = nil, nil
 							show(a, way)
@@ -976,15 +973,22 @@ local function paint(a, way, k, hx, hy)
 	end
 end
 
--- the seconds left of a way from where its needle's yards left and swum are said
-local function cost(way,left,wet,run,swim,now,pace)
+-- Only a leading walk needs steering. Every later leg contributes its planner cost.
+local function cost(way,x,y,at,run,swim,now,pace)
+	local left, wet = 0, 0
+	if way.walks > 0 then
+		local _, _, yards, water = target(way,x,y,at)
+		if not yards then return end
+		left, wet = yards, water
+	end
 	local seconds = (left-wet)/run + wet/swim
 	for i = way.walks + 1, #way.legs do
 		pace()
 		local l = way.legs[i]
 		if l.kind == "walk" then seconds = seconds + (l.yards - l.swim) / run + l.swim / swim
 		elseif l.kind == "ride" and not way.untimed then seconds = WC.Travel.RideArrival(way.legs[i - 1].to, l.to, now + seconds) - now
-		elseif l.kind == "flight" or l.kind == "lift" then seconds = seconds + l.seconds end
+		elseif l.kind == "jump" then seconds = seconds + l.seconds - math.min(l.wait or 0, now - way.planned)
+		elseif l.seconds then seconds = seconds + l.seconds end
 	end
 	return seconds
 end
@@ -1027,18 +1031,19 @@ local function compare(a,way,candidate)
 		if not known(x,y,c) then return end
 		if c ~= way.c then a.pending = nil return end
 		local at = locate(a,c,x,y)
-		local _,_,left,water = target(way,x,y,at)
-		local hx,_,rest,wet = target(candidate,x,y,at)
 		local _,run,_,swim = GetUnitSpeed("player")
 		if not known(run,swim) or run<=0 or swim<=0 then return end
 		local now = GetServerTime()
 		local wins
-		if hx then
+		local fresh = cost(candidate,x,y,at,run,swim,now,pace)
+		if fresh then
+			local current = cost(way,x,y,at,run,swim,now,pace)
 			local gap, oldgap = candidate.gap or 0, way.gap or 0
-			if gap ~= oldgap then wins = gap < oldgap
+			if not current then wins = true
+			elseif gap ~= oldgap then wins = gap < oldgap
 			elseif candidate.untimed ~= way.untimed then wins = not candidate.untimed
-			elseif not left then wins = true
-			else wins = cost(candidate,rest,wet,run,swim,now,pace) + 0.2 < cost(way,left,water,run,swim,now,pace) end
+			-- An equally fast jump plan also renews the planner's bound for its walking rival.
+			else wins = fresh < current or fresh == current and candidate.walks == 0 and way.walks == 0 end
 		end
 		if a.pending ~= candidate or a.way ~= way then return end
 		-- (the legs after its walk made first, so its first paint draws the whole way: drawn without them, the flight's
@@ -1215,13 +1220,13 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 			a.replan=way
 		end
 		local legs = way and way.legs
-		if way and way.walks == 0 and legs.rival and not (a.search or a.continue)
+		if way and way.walks == 0 and legs.rival and not (a.search or a.continue or a.pending or a.compare)
 			and (a.moved - way.moved) / run + (legs.rivalTimed and navClock - way.clock or 0) >= legs.rival - legs.seconds then
 			a.challenge = true
 		end
 		if way and way.hx then sailing(a,way,north,west,run,swim) end
 		if a.pending and (a.want or a.replan or a.run~=run or a.swim~=swim or not way) then a.pending = nil end
-		if a.pending and not a.compare and way and way.hx then compare(a,way,a.pending) end
+		if a.pending and not a.compare and way then compare(a,way,a.pending) end
 		if not (a.search or a.continue or a.pending or a.compare) then
 			local reason
 			if a.want then reason="request"

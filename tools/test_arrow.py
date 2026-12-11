@@ -1345,6 +1345,56 @@ def footing_and_drawn():
     """)
 
 
+def challenge_costs():
+    """A challenge against a steerable walk prices both itineraries from the player's feet."""
+    lua = luagame.runtime()
+    game(lua)
+    lua.execute(open(ARROW, encoding="utf8").read())
+    lua.execute(r"""
+        Player.cont, Player.north, Player.west, Player.run, Player.speed = 1, 0, 0, 7, 7
+        Maps[3000] = { name = "Goal", cont = 1, north0 = 700, west0 = 0 }
+        local goal, here = { c = 1, x = 700, y = 0 }, { c = 1, a = 0, p = 1 }
+        local function walk(yards)
+            local path = { { x = 0, y = 0 }, goal }
+            return { kind = "walk", to = goal, path = path, walk = { yards = yards } }
+        end
+        local nextLeg
+        WC.Travel = {
+            Data = { nodes = {} }, Locate = function() return here end,
+            Hold = function() return true end, Load = function() return true end,
+            Steer = function(w) return goal.x, goal.y, w.yards, false, 2, 1 end,
+            Plan = function()
+                return { legs = { nextLeg }, Step = function() return true end }
+            end,
+        }
+        local function tick()
+            ARROW_FRAME:OnUpdate(1/60)
+            RunJobs()
+        end
+        local function challenge(leg, wins)
+            nextLeg = walk(700)
+            PROVIDED.aim(3000, 0, 0, "Goal")
+            local a
+            for i = 1, 60 do
+                local key, value = debug.getupvalue(WC.Arrow.Display, i)
+                if key == "aim" then a = value break end
+            end
+            tick() tick()
+            local old = a.way
+            assert(old and old.hx)
+            nextLeg, a.challenge = leg, true
+            tick() tick() tick()
+            assert(a.way.legs[1] == (wins and leg or old.legs[1]),
+                "wrong winner against a 100-second walk: " .. leg.kind .. " " .. tostring(leg.seconds or leg.walk.yards / 7))
+            PROVIDED.release()
+        end
+        challenge({ kind = "jump", name = "Hearthstone", to = goal, seconds = 10 }, true)
+        challenge({ kind = "jump", name = "Hearthstone", to = goal, seconds = 101, wait = 91 }, false)
+        challenge(walk(699.3), true)
+        challenge(walk(700), false)
+    """)
+
+
 def jump_first():
     """A way that begins with a jump (the hearth), the player riding on toward the aim (the player in Silithus,
     2026-12-10): moving never leaves it, so it is not planned again frame after frame ("lost route"); it is compared
@@ -1633,6 +1683,7 @@ def live_points():
 
 
 if __name__ == "__main__":
+    challenge_costs()
     live_points()
     corners_cut()
     fast_and_starved()
