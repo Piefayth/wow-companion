@@ -607,13 +607,15 @@ assert(type(OPENED_TAB.from.back) == "function", "from.back must restore Chat")
 OPENED_TAB.from.back()
 assert(SHOWN_TAB == "Chat", "from.back must return to Chat tab")
 
--- Circle back: depth 3 -> depth 2 -> depth 1 (restores cursor!) -> root Circle closes panel out of combat
+-- Circle back: depth 3 -> depth 2 -> depth 1 (restores cursor!), and at root pad.circle is nil
+-- so WindowKeys falls through to closing the Companion window out of combat (leaving the panel open).
 pad.circle()
 assert(K.nav:Depth() == 2 and K.built.title == "Stonelash Scorpid")
 pad.circle()
 assert(K.nav:Depth() == 1 and K.built.title == "Rugged Leather" and WC.Panel.Chosen().name == "Stonelash Scorpid")
-pad.circle()
-assert(not WC.Panel.IsOpen() and not WC.Panel.Focused(), "Circle at root out of combat closes panel")
+assert(pad.circle == nil, "pad.circle must be nil at panel root so WindowKeys closes the Companion window")
+WC.Panel.Close()
+assert(not WC.Panel.IsOpen() and not WC.Panel.Focused(), "WC.Panel.Close dismisses the panel")
 
 -- 2. Cross-tab addresses: Errands (front, plan, errand), Counter (front, posts, sell, buy, inbox), Settings, Equip
 for _, check in ipairs({
@@ -903,7 +905,8 @@ assert(n == 1 and at.label == "SKINNED", "back from the item, the cursor is on t
 pad.move(0, -1)
 n, at = lit()
 assert(n == 1 and at.label == "DROPS", "and walks back up to the drop row")
-pad.circle()
+assert(pad.circle == nil)
+WC.Panel.Close()
 
 assert(#ROW_PROBLEMS == 0, "a list drawn with rows that are not one each:\n" .. table.concat(ROW_PROBLEMS, "\n", 1, math.min(5, #ROW_PROBLEMS)))
 DRAWING = false

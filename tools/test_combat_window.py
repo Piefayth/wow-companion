@@ -1485,11 +1485,18 @@ SWITCH_TO_GAMEPAD_REAL()
 GamepadMode.FrameControlsManager.shownFrames = { win, pRoot }
 START_FOCUS(win)
 LEAVE_COMBAT()
--- Out of combat: Circle at Panel root closes Panel and returns focus to Log!
+-- Out of combat: Circle at Panel root closes the Companion window (both panes hide cleanly) while keeping the panel open!
 assert(GamepadMode.FrameControlsManager:FocusNextFrame() and WC.Panel.Focused())
-assert(PRESS_KEY("PAD2", true) and not pRoot:IsShown() and not WC.Panel.IsOpen())
-assert(GamepadMode.FrameControlsManager.focusedFrame == win and win.FrameGlow:IsShown(),
-	"Circle at Panel root out of combat must close Panel and return focus to Chat")
+assert(PRESS_KEY("PAD2", true) and not win:IsShown() and not pRoot:IsShown())
+assert(WC.Panel.IsOpen() and #GamepadMode.FrameControlsManager.shownFrames == 0 and TOTAL_BINDINGS() == 0,
+	"Circle at Panel root out of combat must close the Companion window cleanly while keeping the panel open")
+-- Reopening Companion restores BOTH Log and Panel (with focus on Chat)!
+ShowUIPanel(win)
+START_FOCUS(win)
+assert(win:IsShown() and pRoot:IsShown() and GamepadMode.FrameControlsManager.focusedFrame == win,
+	"Reopening Companion after Circle-close at Panel root must restore the panel passively beside Chat")
+WC.Panel.Close()
+assert(not pRoot:IsShown() and not WC.Panel.IsOpen())
 -- Passive arrival when world/gameplay owns focus (isUIFocused == false) must NEVER steal focus!
 END_FOCUS(win)
 GamepadMode.FrameControlsManager.shownFrames = { win }

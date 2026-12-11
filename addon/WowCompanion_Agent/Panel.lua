@@ -17,8 +17,9 @@
 --     Panel focused (WC.Nav): panel glows, Style.Lamp lights the one cursor row;
 --       drilled-in sub-places show Style.Trail inside the panel well; Up/Down walks Style.List
 --       (or scrolls); Left/Right steps views (Style.Chips) at any stack depth; Cross is WC.RowCross;
---       Circle pops one level (or closes the panel at root out of combat; L2 returns to Chat
---       leaving it open); Square is Guide me; Triangle is More.
+--       Circle pops one level (or closes the Companion window at root out of combat, keeping the
+--       panel open; L2 returns to Chat; More -> Close panel dismisses the panel); Square is Guide me;
+--       Triangle is More.
 --   Mouse:
 --     Direct clicks inside panel at any time; Chat header band keeps conversations clickable,
 --     drilled-in sub-places show Style.Trail at the top of the panel well. Doors and commands light
@@ -1039,14 +1040,6 @@ local pad = {
 	crossDown = function() return cross.Down() end,
 	crossUp = function() return cross.Up() end,
 	cancelHold = cancelHold,
-	circle = function()
-		local nav = ensureNav()
-		if nav and nav:Depth() > 1 then
-			popPlace()
-		elseif not WC.InCombat() and not InCombatLockdown() then
-			closePanel()
-		end
-	end,
 	square = function()
 		local g = guideTarget()
 		if g and g.fn then g.fn() end
@@ -1071,6 +1064,15 @@ local pad = {
 		return out
 	end,
 }
+-- Matches ToolPage/BookTab: pad.circle is present only while drilled in (depth > 1);
+-- at root it is nil so WindowKeys closes the Companion window out of combat (leaving the panel open).
+setmetatable(pad, {
+	__index = function(_, k)
+		if k ~= "circle" then return end
+		local nav = ensureNav()
+		if nav and nav:Depth() > 1 then return popPlace end
+	end,
+})
 
 -- Public API -----------------------------------------------------------------
 function P.IsOpen(slot)
