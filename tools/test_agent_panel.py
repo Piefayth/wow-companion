@@ -212,7 +212,8 @@ local CAPS = {
 			if kind == "npc" and id == 9033 then
 				return { kind = "npc", id = 9033, name = "General Angerforge", word = "Creature", atlas = "vignettekill",
 					unseen = true, kills = 0, corpses = 0, spots = {},
-					claimed = { kills = 4, windows = 4, place = "Blackrock Depths" } }
+					claimed = { kills = 4, windows = 4, place = "Blackrock Depths",
+						spots = { { pulled = true, instance = 230, zone = "Blackrock Depths" } } } }
 			end
 			if kind == "npc" and id == 9019 then
 				return { kind = "npc", id = 9019, name = "Emperor Dagran Thaurissan", word = "Creature", atlas = "vignettekill",
@@ -223,7 +224,16 @@ local CAPS = {
 				return { kind = "npc", id = 99999, name = "Unseen Target", word = "Creature", spots = {} }
 			end
 			if kind == "encounter" and id == 236 then
-				return { kind = "encounter", id = 236, name = "General Angerforge", kills = 4, place = "Blackrock Depths" }
+				return { kind = "encounter", id = 236, name = "General Angerforge", kills = 4, place = "Blackrock Depths",
+					spots = { { pulled = true, instance = 230, zone = "Blackrock Depths" } } }
+			end
+			if kind == "encounter" and id == 2790 then
+				return { kind = "encounter", id = 2790, name = "Emperor Dagran Thaurissan", kills = 2, place = "Blackrock Depths",
+					spots = { { pulled = true, instance = 230, zone = "Blackrock Depths" }, { pulled = true, instance = 230, zone = "Blackrock Depths" } } }
+			end
+			if kind == "npc" and id == 11736 then
+				return { kind = "npc", id = 11736, name = "Stonelash Pincer", word = "Creature", kills = 3,
+					spots = { { map = 1451, x = 50, y = 30, zone = "Silithus", yards = 84.4 } } }
 			end
 			if kind == "quest" and id == 9002 then
 				return { kind = "quest", id = 9002, name = "Glyphs of Silithus",
@@ -1147,9 +1157,28 @@ do
 	local mt = bossMetrics.tableLines[1]
 	assert(#mt.cols == 3 and mt.cols[1].title == "Kills" and mt.cols[2].title == "Looted" and mt.cols[3].title == "Place",
 		"empty level column must be omitted, leaving Kills, Windows, Place")
-	assert(mt[2].text == "General Angerforge" and mt[2].cells[1] == "4" and mt[2].cells[2] == "4" and mt[2].cells[3] == "Blackrock Depths")
+	-- a boss's place is its encounters' pull spots (others' records), counted as its encounter page says them
+	assert(mt[2].text == "General Angerforge" and mt[2].cells[1] == "4" and mt[2].cells[2] == "4" and mt[2].cells[3] == "1 spot in Blackrock Depths",
+		"boss place from its encounter's pulls, got " .. tostring(mt[2].cells[3]))
 	assert(mt[3].text == "Emperor Dagran Thaurissan" and mt[3].cells[1] == "2" and mt[3].cells[2] == "2" and mt[3].cells[3] == "Blackrock Depths")
 	assert(bossMetrics.items[1].label == "INSPECT" and bossMetrics.items[1].detail == "Blackrock Depths", "single heading and instance detail on boss inspect doors")
+
+	-- an encounter compare reads place and distance as a creature's does: its pull spots, no yards (unproven axes)
+	local encCmp = WC.PanelBuild.Build({ sections = {
+		{ kind = "compare", label = "Bosses", items = { "encounter:236", "encounter:2790" }, metrics = { "kills", "place", "distance" } },
+	} })
+	local et = encCmp.tableLines[1]
+	assert(#et.cols == 2 and et.cols[1].title == "Kills" and et.cols[2].title == "Place", "no distance column without yards")
+	assert(et[2].cells[2] == "1 spot in Blackrock Depths" and et[3].cells[2] == "2 spots in Blackrock Depths",
+		"encounter place from its pulls, got " .. tostring(et[2].cells[2]) .. " / " .. tostring(et[3].cells[2]))
+
+	-- a spot's yards (the Compendium's) reach the distance column
+	local nearCmp = WC.PanelBuild.Build({ sections = {
+		{ kind = "compare", label = "Near", items = { "npc:11736" }, metrics = { "place", "distance" } },
+	} })
+	local nt = nearCmp.tableLines[1]
+	assert(nt.cols[2].title == "Away" and nt[2].cells[1] == "Silithus" and nt[2].cells[2] == WC.Style.Yards(84),
+		"distance from the summary's spot yards, got " .. tostring(nt[2].cells[2]))
 
 	-- Open-world NPC compare keeps level, kills and place, omitting absent loot windows
 	local worldNpc = WC.PanelBuild.Build({ sections = {

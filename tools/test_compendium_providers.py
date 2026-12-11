@@ -22,6 +22,15 @@ def main():
             "Emperor Dagran Thaurissan summary must expose real claimed kills, loot windows and instance place")
         local enc = PROVIDED.compendium.thing("encounter", 236)
         assert(enc and enc.name == "General Angerforge" and enc.kills == 4 and enc.place == "Blackrock Depths")
+        -- the encounter's pull spots (EG Link's positions), placed as a creature's spots are, with no yards
+        local raw = HarvestChecklist.Claims.Encounter(236)
+        assert(#enc.spots == #raw.positions and #enc.spots > 0, "encounter summary must carry each pull position as a spot")
+        for _, sp in ipairs(enc.spots) do
+            assert(sp.pulled and sp.instance == 230 and sp.zone == "Blackrock Depths" and sp.yards == nil)
+        end
+        -- a boss's claimed places are its encounters' pull spots, beside Harvest's own (none here)
+        assert(#npc.spots == 0 and npc.claimed.spots and npc.claimed.spots[1].pulled and npc.claimed.spots[1].zone == "Blackrock Depths",
+            "a boss summary must carry its encounters' pull spots as claimed spots")
         local inst = PROVIDED.compendium.thing("instance", 230)
         assert(inst and inst.name == "Blackrock Depths")
         local sources = PROVIDED.itemSource.sources(11816)

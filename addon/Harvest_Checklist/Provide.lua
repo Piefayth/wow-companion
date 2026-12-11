@@ -338,6 +338,21 @@ WC.Provide("mapArt", "Compendium", {
 	size = function(map) return C.Map and C.Map(map) or nil end,
 }, { rank = 10 })
 
+-- An encounter's pull spots, each placed as a creature's spot is ({ zone, yards }) so a panel reads
+-- every thing's places one way: where other players' records say it was pulled (EG Link's
+-- positions: the instance and its world yards, and the client's zone map where one holds the
+-- ground). No yards: whether those x and y are UnitPosition's in the same order is unproven, so a
+-- distance from them would be a guess.
+local function pullSpots(enc)
+	local inst = enc.map and C.Claims.Instance and C.Claims.Instance(enc.map)
+	local out = {}
+	for _, p in ipairs(enc.positions or {}) do
+		out[#out + 1] = { pulled = true, instance = p.map,
+			zone = (p.uiMap and p.uiMap > 0 and zoneName(p.uiMap)) or (inst and inst.name) or nil }
+	end
+	return out
+end
+
 -- Structured Compendium read-only summary for Core/Agent panels (Harvest vs Claims kept apart).
 local function creatureSummary(id)
 	local e = entity("npc", id)
@@ -385,7 +400,7 @@ local function creatureSummary(id)
 	if B.Fact(e, "repair") or B.Claimed(e, "repair") then svcs[#svcs + 1] = "Repair" end
 	local c = e.claims
 	local dt = c and c.drops
-	local encounters, encKills, instPlace = {}, 0, nil
+	local encounters, encKills, instPlace, encSpots = {}, 0, nil, {}
 	if C.Claims and C.Claims.BossEncounters then
 		for _, eid in ipairs(C.Claims.BossEncounters(id)) do
 			local enc = C.Claims.Encounter and C.Claims.Encounter(eid)
@@ -394,6 +409,7 @@ local function creatureSummary(id)
 				local pname = inst and inst.name or nil
 				if not instPlace and pname then instPlace = pname end
 				if (enc.kills or 0) > encKills then encKills = enc.kills end
+				for _, sp in ipairs(pullSpots(enc)) do encSpots[#encSpots + 1] = sp end
 				encounters[#encounters + 1] = {
 					id = eid, name = C.BookM.encounterName(eid),
 					map = enc.map, instance = pname, kills = enc.kills, pulls = enc.pulls, runs = enc.runs,
@@ -420,8 +436,10 @@ local function creatureSummary(id)
 	local claimedKills = (dt and (dt.kills or 0) > 0 and dt.kills) or (encKills > 0 and encKills) or nil
 	local claimedWindows = (egWindows > 0 and egWindows) or (dt and (dt.opened or 0) > 0 and dt.opened) or nil
 	local claimedPlace = instPlace or (e.unseen and mapPlace) or nil
-	local claimed = (claimedLevel or claimedKills or claimedWindows or claimedPlace) and {
-		level = claimedLevel, kills = claimedKills, windows = claimedWindows, place = claimedPlace,
+	-- a boss's places are its encounters' pull spots, others' records beside Harvest's own spots
+	local claimedSpots = #encSpots > 0 and encSpots or nil
+	local claimed = (claimedLevel or claimedKills or claimedWindows or claimedPlace or claimedSpots) and {
+		level = claimedLevel, kills = claimedKills, windows = claimedWindows, place = claimedPlace, spots = claimedSpots,
 	} or nil
 	return {
 		kind = "npc", id = id, key = "npc:" .. id,
@@ -616,6 +634,7 @@ local function encounterSummary(id)
 		pulls = enc.pulls or 0,
 		runs = enc.runs or 0,
 		bosses = enc.bosses,
+		spots = pullSpots(enc),
 	}
 end
 
