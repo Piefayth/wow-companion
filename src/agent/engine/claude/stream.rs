@@ -322,6 +322,22 @@ mod tests {
     }
 
     #[test]
+    fn compaction_and_turn_limits_keep_the_last_context_size() {
+        let boundary = r#"{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual","pre_tokens":200000,"post_tokens":50000}}"#;
+        let compacted = r#"{"type":"result","session_id":"s","modelUsage":{"m":{"contextWindow":1000000}}}"#;
+        let answer = read_fixture(&[INIT, boundary, compacted], false).0.unwrap().unwrap();
+        assert_eq!(answer.spoken.say, "Compacted: 200k to 50k tokens.");
+        assert_eq!(answer.context, Some((50000, 1000000)));
+        assert_eq!(answer.thread.as_deref(), Some("s"));
+
+        let limit = r#"{"type":"result","subtype":"error_max_turns","session_id":"s","modelUsage":{"m":{"contextWindow":1000000}}}"#;
+        let answer = read_fixture(&[INIT, READS, limit], false).0.unwrap().unwrap();
+        assert!(answer.spoken.out_of_steps);
+        assert_eq!(answer.context, Some((100, 1000000)));
+        assert_eq!(answer.thread.as_deref(), Some("s"));
+    }
+
+    #[test]
     fn latest_sentence_is_the_last_whole_one() {
         assert_eq!(latest_sentence("Checking the salmon by auction"), None);
         let text = "Two things turned up: someone bought raw salmon overnight. I'm checking both by auction ID now. Then the Bat";
