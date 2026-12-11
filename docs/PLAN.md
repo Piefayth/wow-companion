@@ -56,15 +56,6 @@ on one file is how replies got lost.
   nothing provides it. A clean planner would be ours: our walking maps (WowCompanion_Walk), the
   client's TaxiNodes, the flights' routes and timings other players and Harvest recorded.
 
-- **Delete Harvest's one-time Unsummon** once a release has carried it to the friend and
-  their game has loaded it (the player's install ran it at its first load of 2026-12-03's
-  build; `HarvestDB.unsummoned` is set where it ran): Model.lua's `Unsummon`, its call and
-  `unsummoned` in Journal.lua, Loot.lua's `unsummon` and its `unsummoned`, the `unsummon` test
-  in tools/test_harvest.py, tools/unsummon.py, and Summons.lua's header naming them
-  (`addon/Harvest/Summons.lua` and tools/make_summons.py stay: Kills.lua reads the list). It removed every record of player summons
-  journaled before Units.lua and Kills.lua skipped player-controlled creatures (3c531b3),
-  and Loot's tallies of them.
-
 - **Delete the one-time move of modules' data out of Core's save** once a release has carried
   it to the friend and their game has loaded it (the player's ran it at the first load of
   2026-12-04's build: `WowCompanionDB.mods` is gone where it ran): ModuleSaves.lua's

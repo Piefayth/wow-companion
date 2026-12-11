@@ -637,35 +637,6 @@ local function rows(kind, list)
 	return #out > 0 and table.concat(out, ",") or "."
 end
 
--- The one-time removal (2026-12-03) of what was journaled of player summons before
--- Units.lua and Kills.lua skipped player-controlled creatures (the player: every record of
--- them goes, whoever's they were): in chunks ({ [n] = text }, changed in place) each unit,
--- kill, corpse, back and loot line of a creature in summons (Summons.lua). A dialog line
--- stays (the quest kitten's). Other lines are kept byte for byte. The same function cleans
--- the PC's copies (tools/unsummon.py). Gives { [npc] = lines removed }. Deleted with
--- Summons.lua once a release has carried it to every install (docs/PLAN.md).
-local OF = { "^%d+ unit %S+ (%d+) ", "^%d+ kill %S+ (%d+) ", "^%d+ corpse %S+ (%d+) ", "^%d+ back %S+ (%d+)$",
-	"^%d+ loot %S+ n(%d+) " }
-function M.Unsummon(chunks, summons)
-	local gone = {}
-	for n, text in pairs(chunks) do
-		local kept, cut = {}, false
-		for line in (text .. "\n"):gmatch("(.-)\n") do
-			local npc
-			for _, pattern in ipairs(OF) do
-				npc = npc or tonumber(line:match(pattern))
-			end
-			if npc and summons[npc] then
-				gone[npc], cut = (gone[npc] or 0) + 1, true
-			else
-				kept[#kept + 1] = line
-			end
-		end
-		if cut then chunks[n] = table.concat(kept, "\n") end
-	end
-	return gone
-end
-
 function M.Line(rec, dt)
 	local out = { dt, rec.kind }
 	local fields = journalSchema.FIELDS[rec.kind]

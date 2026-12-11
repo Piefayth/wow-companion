@@ -897,55 +897,6 @@ def height(rng):
     return p
 
 
-def unsummon(rng):
-    """Model.lua's Unsummon on random chunks of lines Model.lua's Line writes (and a schema
-    1 sighting, its health after the reaction): exactly the unit, kill, corpse, back and
-    corpse-loot lines of a listed creature are gone, any reaction; a dialog with one, a
-    fishing loot from an object of the same number and every other line kept in order byte
-    for byte; a second run removes nothing."""
-    lua = Lua()
-    listed = {11, 12, 13}
-    p = []
-    for _ in range(200):
-        chunks, want, expect = {}, {}, {}
-        for n in range(rng.randint(1, 4)):
-            lines = ["0 session schema=%d time=1" % rng.choice((1, 8))]
-            kept = list(lines)
-            for i in range(rng.randint(0, 14)):
-                npc, k = rng.choice((11, 12, 13, 14)), rng.randint(1, 99)
-                rec, ours = rng.choice((
-                    ({"kind": "unit", "via": "plate", "npc": npc, "level": 55, "class": "normal",
-                      "reaction": rng.randint(2, 5), "map": 1452, "x": 4, "y": 5, "dead": False}, True),
-                    ({"kind": "kill", "k": k, "npc": npc, "group": 0, "map": 1452, "x": 1, "y": 2}, True),
-                    ({"kind": "corpse", "k": k, "npc": npc, "result": "empty", "by": "read", "tap": False}, True),
-                    ({"kind": "back", "k": k, "npc": npc}, True),  # schemas 4 to 9 wrote it
-                    ({"kind": "loot", "window": "kill", "src": "npc", "id": npc, "k": k, "group": 0, "copper": 5}, True),
-                    ({"kind": "loot", "window": "fish", "src": "object", "id": npc, "copper": 5}, False),
-                    ({"kind": "dialog", "what": "gossip", "src": "npc", "id": npc, "map": 1454, "x": 1, "y": 2}, False),
-                    ({"kind": "at", "map": 1452, "x": 1, "y": 2}, False),
-                    (None, True)))
-                line = ("%d unit plate %d 55 normal %d - 1452 413 432" % (i, npc, rng.randint(2, 5)) if rec is None
-                        else "%d back %d %d" % (i, rec["k"], npc) if rec["kind"] == "back"
-                        else lua.M.Line(lua.lua.table_from(rec), i))
-                lines.append(line)
-                if ours and npc in listed:
-                    expect[npc] = expect.get(npc, 0) + 1
-                else:
-                    kept.append(line)
-            chunks[n + 1], want[n + 1] = "\n".join(lines), "\n".join(kept)
-        t = lua.lua.table_from(chunks)
-        summons = lua.lua.table_from({i: True for i in listed})
-        gone = {int(k): int(v) for k, v in lua.M.Unsummon(t, summons).items()}
-        got = {n: t[n] for n in chunks}
-        if gone != expect or got != want:
-            p.append(f"unsummon: {chunks} gave {gone} {got}, wanted {expect} {want}")
-            break
-        if dict(lua.M.Unsummon(t, summons).items()):
-            p.append(f"unsummon: a second run removed more from {got}")
-            break
-    return p
-
-
 MODE = os.path.join(HERE, "..", "addon", "Harvest", "Mode.lua")
 MODE_ON = {"nameplateShowFriendlyNpcs": "1", "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1",
            "nameplateShowAll": "1"}
@@ -1383,7 +1334,7 @@ def main():
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 300
     base = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     failed = 0
-    for line in (fixed() + impossible() + height(random.Random(base)) + unsummon(random.Random(base)) + mode(random.Random(base))
+    for line in (fixed() + impossible() + height(random.Random(base)) + mode(random.Random(base))
                  + travel(random.Random(base)) + graveyards() + empty_source() + variants()):
         failed += 1
         print("fixed:", line)
