@@ -1029,13 +1029,13 @@ def grid_step():
 
 
 def revisits(vis, step):
-    """Same-life displacement between calm visits each pinned within one map cell (90% radius
-    at most the cell's side, so a visit's own error is below the resolution a kernel is drawn
-    at): (seconds apart, yards, weight), every life one unit."""
+    """Same-life displacement between calm visits on one UI map, each pinned within one map
+    cell (90% radius at most the cell's side, so a visit's own error is below the resolution a
+    kernel is drawn at): (seconds apart, yards, weight), every life on every map one unit."""
     by_life = defaultdict(list)
     for r in vis:
         if r["r90"] <= step:
-            by_life[r["life"]].append(r)
+            by_life[r["life"], r["ui"]].append(r)
     out = []
     for rs in by_life.values():
         npairs = len(rs)*(len(rs)-1)//2
@@ -1413,7 +1413,7 @@ def score_cut(args, first_day, out_rows, summary, lives, tracks, deaths, pairs, 
     summary[str(first_day)] = dict(
         sensors=sensors.summary(), calm_speed=expected, pins=len(pins), visits=len(vis),
         harvest_lives=len({r["life"] for r in vis}),
-        K_pairs=len(disp), K_quantiles=[round(x, 2) for x in weighted_quantiles(disp, (.5, .75, .9, .95, .99))],
+        K_pairs=len(disp), K_cells=K.shape[0], C_cells=C.shape[0], K_quantiles=[round(x, 2) for x in weighted_quantiles(disp, (.5, .75, .9, .95, .99))],
         C_quantiles=q(p["pin_to_first_log"] for p in pins), validation_day=last,
         kde_choice={str(k): round(v, 4) for k, v in choice.items()}, kde_sigma=sigma,
         last_harvest_before_cut_s=cut - exposure.end, held_out_pairs=len(wanted))

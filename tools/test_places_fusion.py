@@ -88,6 +88,11 @@ class FusionTest(unittest.TestCase):
         self.assertEqual(calm, {(0, 0): 1.0, (3, 0): 1.0, (9, 9): 1.0})
         self.assertEqual(start, calm)
 
+    def test_revisits_pair_only_visits_on_one_map(self):
+        v = lambda t, ui, x, r90=1.0: dict(life="h", ui=ui, t_ref=t, map_east=x, map_south=0.0, r90=r90)
+        out = pf.revisits([v(0, 1, 0.0), v(5, 1, 3.0), v(9, 2, 900.0), v(12, 1, 50.0, r90=9.0)], 4)
+        self.assertEqual(out, [(5, 3.0, 1.0)])
+
 
 if __name__ == "__main__":
     unittest.main()
