@@ -12,8 +12,7 @@ install's build stamp. A file changed on both sides is refused.
   --out     where the shot goes (default target/preview/<tab>-<time>.png)
   --name    who holds the game while it runs (default: the checkout's folder name)
 
-In order: the lock (LOCK: one builder drives the game at a time; a holder older than ten minutes is
-taken over); one send that refuses, doing nothing, in a fight, under one of the game's restrictions,
+In order: the lock (one holder across worktrees, released by the OS on death); one send that refuses, doing nothing, in a fight, under one of the game's restrictions,
 with the Companion window open (the player is using it) or at the auction house, the mailbox or a
 vendor; the worktree's changed files run in the game as the addons' own code (`wow-companion dev-load
 <worktree>`: src/dev_load.rs, Link.lua's dev_load, which say what a file run again reaches); one send
@@ -31,6 +30,7 @@ new part from the live parts (Style.*), or walks the page with its own pad funct
 input to the game). A setup the tool never put back puts itself back after RESTORE_S; code dev-load ran
 is put back only by the tool's restore or a reload.
 """
+from contextlib import contextmanager
 import argparse
 import datetime
 import os
@@ -44,7 +44,6 @@ import game  # noqa: E402 (contained, as every tool that imports it)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOCK = os.path.join(game.HOME, "game-preview.lock")  # shared by every worktree on this PC
-LOCK_STALE_S = 600  # a holder this old is gone: taken over
 RESTORE_S = 120  # a preview left showing puts itself back after this; the code's restore is tried this long
 SEND_MOST = 30000  # characters of Lua a send carries: Windows' command line, with its escaping, holds 32,767
 ASK_S = 30  # seconds a preview's ask is good for: one the game runs later (a fight held it) does nothing
@@ -193,42 +192,35 @@ def loaded(said):
 # ---------------------------------------------------------------------------------------------------
 # the lock
 
-def take_lock(name):
-    said = False
-    while True:
-        try:
-            fd = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
+def lock_file(handle, wait):
+    """Locks belong to the open handle. The OS releases them even after a kill."""
+    if os.name == "nt":
+        import msvcrt
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK if wait else msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(handle, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+
+
+@contextmanager
+def game_lock(name):
+    # Publish the holder before another process can read it. Never unlink a lock
+    # file: a contender could already have its old inode open.
+    with open(LOCK, "a+b") as owner:
+        with open(LOCK + ".gate", "a+b") as gate:
+            lock_file(gate, True)
             try:
-                holder = open(LOCK, encoding="utf-8").read().strip()
-                age = time.time() - os.path.getmtime(LOCK)
-            except OSError:
-                continue
-            if age > LOCK_STALE_S:
-                print("taking the game over from %s (held %d s)" % (holder, age))
-                try:
-                    os.remove(LOCK)
-                except OSError:
-                    pass
-                continue
-            if not said:
-                print("waiting for %s to finish with the game" % holder)
-                said = True
-            time.sleep(2)
-            continue
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write("%s since %s\n" % (name, datetime.datetime.now().strftime("%H:%M:%S")))
-        return
+                lock_file(owner, False)
+            except (PermissionError, BlockingIOError):
+                owner.seek(1)
+                sys.exit("game preview held by " + owner.read().decode("utf-8"))
+            since = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+            owner.truncate(0)
+            owner.write(f" {name} (PID {os.getpid()}) since {since}".encode("utf-8"))
+            owner.flush()
+        yield
 
-
-def drop_lock():
-    try:
-        os.remove(LOCK)
-    except OSError:
-        pass
-
-
-# ---------------------------------------------------------------------------------------------------
 
 def shot(rect, out):
     """The screen, tools/shot.ps1's (halved), cropped to rect (physical pixels: left, top, right,
@@ -279,8 +271,7 @@ def main():
     if len(open_lua(args.tab, setup, args.wait, run_id)) > SEND_MOST:
         sys.exit("too much for one send (%d characters of %d): a smaller setup" % (len(open_lua(args.tab, setup, args.wait, run_id)), SEND_MOST))
 
-    take_lock(args.name)
-    try:
+    with game_lock(args.name):
         answer = send(check_lua(run_id), ASK_S)
         if answer != "FREE":
             sys.exit("nothing shown: " + answer.replace("BUSY ", ""))
@@ -310,8 +301,6 @@ def main():
             errors = restored.splitlines()[1:] if restored.startswith("RESTORED") else ["(not put back: %s)" % restored]
             for line in errors:
                 print("LUA ERROR %s" % line)
-    finally:
-        drop_lock()
 
 
 if __name__ == "__main__":
