@@ -208,13 +208,13 @@ local function trail(where)
 	if (page.pad.circle ~= nil) ~= (nav:Depth() > 1) then problem("%s: circle set %s at depth %d", where, tostring(page.pad.circle ~= nil), nav:Depth()) end
 end
 -- a thing's page: its sections in the design's order, a long one cut to its first rows and a door
-local ORDER = { Creature = 0, Quest = 0, Item = 0, ["Get it"] = 0, ["Learn it"] = 0, ["Make it"] = 1, Makes = 2, ["How we know"] = 9, Records = 0, Credits = 9, ["Made from"] = 0, Gives = 4, Asks = 4, ["For it"] = 5, Where = 7, Yours = 1, Price = 1, ["When it sells"] = 1, ["Used in"] = 5, Services = 1, Sells = 2, Teaches = 3, Quests = 4, Drops = 5, Gave = 5, ["Sold by"] = 2, ["Dropped by"] = 5,
+local ORDER = { Instance = 0, Creature = 0, Quest = 0, Item = 0, ["Get it"] = 0, ["Learn it"] = 0, ["Make it"] = 1, Makes = 2, ["How we know"] = 9, Records = 0, Credits = 9, ["Made from"] = 0, Gives = 4, Asks = 4, ["For it"] = 5, Where = 7, Yours = 1, Price = 1, ["When it sells"] = 1, ["Used in"] = 5, Services = 1, Sells = 2, Teaches = 3, Quests = 4, Drops = 5, Gave = 5, ["Sold by"] = 2, ["Dropped by"] = 5,
 	["Comes from"] = 5, ["Taught by"] = 3, ["Given by"] = 2, ["Handed in at"] = 3, ["To fill in"] = 6, In = 7, ["Seen in"] = 7,
 	["Flies to"] = 2, ["Refused to open"] = 3, Encounter = 3, Made = 5, Crafted = 5, ["Where crafted"] = 5, ["Variants seen"] = 5 }
--- an NPC's or object's page (the design of 2026-12-08): where it is first, what it is for, what it
--- drops, what it is, what a visit would answer, How we know last
-local THING_ORDER = { Where = 0, Sells = 1, Teaches = 2, Services = 3, ["Flies to"] = 4, Quests = 5, Drops = 6, Gives = 6, Creature = 7,
-	["Errors here"] = 8, Encounter = 8, ["To fill in"] = 8, ["How we know"] = 9 }
+-- an NPC's or object's page (the design of 2026-12-08 + round 2 command/fact separation): where it is
+-- first, its actions, what it is for, what it drops, passive creature facts, gaps, How we know last
+local THING_ORDER = { Where = 0, Actions = 1, Sells = 2, Teaches = 3, Services = 4, ["Flies to"] = 5, Quests = 6, Drops = 7, Gives = 7, Creature = 8,
+	["Errors here"] = 9, Encounter = 9, ["To fill in"] = 9, ["How we know"] = 10 }
 -- a level's evidence sections name whose ("Drops (EG Link)"); the sections of a thing's How we know
 local LEVEL_ORDER = { Records = 0, Credits = 9 }
 local doors = 0
@@ -1809,7 +1809,7 @@ if not (taught and taught.right == tostring(#taught.rows)) then problem("the cla
 local order900 = {}
 for _, s in ipairs(SECTIONS_MADE("npc:900")) do order900[#order900 + 1] = s.label end
 order900 = table.concat(order900, ",")
-if not order900:find("^Where,Sells,Teaches,Services,Flies to,") or not order900:find(",How we know$") then problem("the claimed vendor's sections: %s", order900) end
+if not order900:find("^Where,Actions,Sells,Teaches,Services,Flies to,") or not order900:find(",How we know$") then problem("the claimed vendor's sections: %s", order900) end
 local _, lured = rowsOf("getfish:159", "Fished in, Luremaster 2 (EG Link)")
 if not (lured .. ","):find("ci:fishing:" .. MAP .. "|luremaster:2=1 of 3,", 1, true) then problem("item 159's Fished in, Luremaster 2 (EG Link): %s", lured) end
 local _, services = rowsOf("npc:900", "Services")
@@ -1845,11 +1845,14 @@ if offered ~= "q:offer:" .. MAP .. "=Test Zone" then problem("quest 5's Where: %
 -- (levels, kind, type, the side it is for), Drop Tables' levels with its own counts; a quest's side
 local _, ours3 = rowsOf("npc:3", "Creature")
 if ours3 ~= "cr:level=5,cr:type=Humanoid,cr:uclass=Warrior,cr:pvp=flagged" then problem("creature 3's Creature: %s", ours3) end
--- a type or class the game does not name: no row, never its number (its first row Target and mark,
--- the game naming it)
+-- a type or class the game does not name: no row, never its number (Target and mark lives in Actions)
 local _, ours4 = rowsOf("npc:4", "Creature")
 -- (other players' type after ours where the game names none; nothing of theirs where ours says it)
-if ours4 ~= "target=,cr:level=5,ccr:type=Beast" then problem("creature 4's Creature, its type and class unnamed: %s", ours4) end
+if ours4 ~= "cr:level=5,ccr:type=Beast" then problem("creature 4's Creature, its type and class unnamed: %s", ours4) end
+do
+	local _, acts4 = rowsOf("npc:4", "Actions")
+	if acts4 ~= "target=" then problem("creature 4's Actions: %s", acts4) end
+end
 -- type 10 ("Not specified") is no row; theirs only where our row shows nothing
 local _, ours6 = rowsOf("npc:6", "Creature")
 if ours6 ~= "cr:level=5" then problem("creature 6's Creature, of type 10: %s", ours6) end
@@ -2156,7 +2159,7 @@ for _, size in ipairs({ { 740, 400 }, { 530, 254 }, { 950, 600 } }) do
 					checked = checked + 1
 					local s
 					for _, slot in ipairs(UI.slots) do if UI.items[slot.item] == it then s = slot break end end
-					local room = UI.content:GetWidth() - (UI.rowLead and UI.rowLead(it) or 40) - 28
+					local room = UI.content:GetWidth() - (UI.rowLead and UI.rowLead(it) or 40) - (UI.rowTail and UI.rowTail(it) or 28)
 					local nameW, rightW = wide(b.name.text), wide(b.right.text)
 					if (b.name.text or "") == "" then problem("%s: row %s has no name: %s", where, tostring(it.key), tostring(b.right.text)) end
 					-- the long tooltip lines (Use:, Equip:, a set's, the flavour) wrap at every size
@@ -2166,7 +2169,7 @@ for _, size in ipairs({ { 740, 400 }, { 530, 254 }, { 950, 600 } }) do
 					if b.form == "cols" then
 						colRows = colRows + 1
 						checkCols(b, s, where)
-					elseif b.form == "two" then
+					elseif b.form == "two" or b.form == "factTwo" or b.form == "factKVTwo" then
 						local lines = math.ceil(nameW / room) + math.ceil(rightW / room)
 						if b.name.nowrap or b.right.nowrap or (b.name.maxLines or 0) > 0 or (b.right.maxLines or 0) > 0 or (b.name.w or 0) > 0 or (b.right.w or 0) > 0 then
 							problem("%s: two-line row %s cut to a width or a line count", where, tostring(it.key))
@@ -2850,17 +2853,17 @@ do
 		if GD.cur then GD.stop() end
 	end
 end
--- Target and mark (the player's ask): on a creature's page the first row of its own section, the
--- player's press: cross clicks the page's secure button, its macro the creature's name as the game's
--- client gives it, the target cleared first and the skull kept; none for a creature only a player's
--- record names; the button's macro never set in a fight
+-- Target and mark (the player's ask): on a creature's page in its Actions section (never buried in
+-- passive Creature facts), the player's press: cross clicks the page's secure button, its macro the
+-- creature's name as the game's client gives it, the target cleared first and the skull kept; none
+-- for a creature only a player's record names; the button's macro never set in a fight
 do
 	local want = "/cleartarget\n/targetexact Creature 900\n/tm [@target,exists] !8"
 	local own
-	for _, sec in ipairs(SECTIONS_MADE("npc:900")) do if sec.label == "Creature" then own = sec end end
+	for _, sec in ipairs(SECTIONS_MADE("npc:900")) do if sec.label == "Actions" then own = sec end end
 	local r = own and own.rows[1]
-	if not (r and r.key == "target" and r.name == "Target and mark" and r.secure == want) then
-		problem("npc 900's first Creature row: %s %s", tostring(r and r.key), tostring(r and r.secure))
+	if not (r and r.key == "target" and r.kind == "command" and r.name == "Target and mark" and r.secure == want) then
+		problem("npc 900's first Actions row: %s %s", tostring(r and r.key), tostring(r and r.secure))
 	end
 	CompendiumEGLink.npc[906] = "Claimed Ghost\t\tH\t30\t30\t0\tHumanoid\t\t" .. MAP .. ",550,560\t\t\t1\t2\t1\t3\t\tH5"
 	if C.NpcName(906) ~= "Claimed Ghost" or M.targetMacro(906) ~= nil then
@@ -3212,12 +3215,12 @@ do
 		seen[r[1]] = true
 	end
 	if not (seen.Cheapest and seen.Usual and seen.Leaves and seen.Read) then problem("the price facts lack a row") end
-	UI.factRows(rows, 0)
-	UI.factRows(rows, 0)
+	UI.factBlock:Set(rows, 0, 0, UI.preview:GetWidth())
+	UI.factBlock:Set(rows, 0, 0, UI.preview:GetWidth())
 	local shown = 0
-	for _, z in ipairs(UI.zoneRows) do if z.label:IsShown() then shown = shown + 1 end end
+	for _, z in ipairs(UI.factBlock.rows) do if z.label:IsShown() then shown = shown + 1 end end
 	if shown ~= #rows then problem("laid twice, the preview shows %d fact rows for %d facts", shown, #rows) end
-	UI.factRows({}, 0)
+	UI.factBlock:Hide()
 end
 local done = {
 	journal = function() return C.Ready() end,

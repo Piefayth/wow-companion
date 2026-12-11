@@ -156,6 +156,11 @@ list:Lay({ { name = "name 1", detail = "detail" }, { name = "name 2", detail = "
 	end)
 WC.Style.VineLine(WC.ChildFrame("Frame", t.content, true), "Thick", true, true, true)
 WC.Style.Button(t.content):SetLabel("Cancel newest")
+local fb = WC.Style.FactBlock(t.content)
+local frows = { { "Walked", "8%", 0.08 }, { "Reaction", "Hostile" }, { "Long label wrapping", "Long value that forces stacking" }, more = "More…" }
+assert(fb:Measure(frows, 180) > 0, "FactBlock:Measure returned 0")
+fb:Set(frows, 0, 0, 180, 60)
+fb:Hide()
 return MADE
 """
 
