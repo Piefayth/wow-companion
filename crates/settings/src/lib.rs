@@ -209,14 +209,21 @@ pub(crate) fn lock_file(path: &Path) -> io::Result<fs::File> {
     Ok(file)
 }
 
-pub(crate) fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    use std::io::Write;
-    let part = path.with_extension("part");
-    let mut file = fs::File::create(&part)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(part, path)
+/// Publish a complete file by renaming beside its destination. Each writer owns its staging file.
+pub fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::{io::Write, sync::atomic::{AtomicU64, Ordering}};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let part = path.with_added_extension(format!("{}-{}.part", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let write = || {
+        let mut file = fs::File::create(&part)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&part, path)
+    };
+    let result = write();
+    if result.is_err() { let _ = fs::remove_file(&part); }
+    result
 }
 
 #[cfg(test)]

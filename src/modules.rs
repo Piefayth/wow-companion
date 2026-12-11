@@ -40,7 +40,7 @@ pub fn apply(addons: &Path, edits: &std::collections::BTreeMap<String, Option<St
         if !valid_name(name) { return Err(io::Error::other(format!("{name:?} is not a module name"))); }
         let file = dir.join(format!("{name}.lua"));
         match code {
-            Some(code) => replace(&file, code.as_bytes())?,
+            Some(code) => wow_companion_settings::replace_file(&file, code.as_bytes())?,
             None => match fs::remove_file(file) {
                 Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
                 _ => {}
@@ -50,20 +50,14 @@ pub fn apply(addons: &Path, edits: &std::collections::BTreeMap<String, Option<St
     regenerate(Some(addons))
 }
 
-fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let part = path.with_extension(format!("{}.part", std::process::id()));
-    fs::write(&part, bytes)?;
-    fs::rename(part, path)
-}
-
 /// Rebuild Modules.lua from `player/modules/`, in the companion's folder and, given the AddOns
 /// folder, in the installed addon.
 pub fn regenerate(addons: Option<&Path>) -> io::Result<()> {
     let lua = render(&read_all(&dir())?);
-    replace(&generated_in_repo(), lua.as_bytes())?;
+    wow_companion_settings::replace_file(&generated_in_repo(), lua.as_bytes())?;
     if let Some(addons) = addons {
         let installed = addons.join(crate::context::AGENT);
-        replace(&installed.join("Modules.lua"), lua.as_bytes())?;
+        wow_companion_settings::replace_file(&installed.join("Modules.lua"), lua.as_bytes())?;
     }
     Ok(())
 }

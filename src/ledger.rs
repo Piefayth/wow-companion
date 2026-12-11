@@ -305,17 +305,11 @@ fn problem(kind: &'static str, text: Option<String>) -> Option<String> {
     text.filter(|_| changed)
 }
 
-fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let part = path.with_extension("part");
-    fs::write(&part, bytes)?;
-    fs::rename(&part, path)
-}
-
 /// Write the ledger from the book; report what fails. Returns a problem new
 /// since the last write, to say in the window (the caller does, outside the lock).
 fn persist(path: &Path, book: &Book) -> io::Result<()> {
     let bytes = serde_json::to_vec_pretty(&book.to_json()).map_err(io::Error::other)?;
-    write_whole(path, &bytes)
+    wow_companion_settings::replace_file(path, &bytes)
 }
 
 fn save(store: &Store) -> Vec<String> {
@@ -738,9 +732,9 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("Mail.lua");
         fs::write(&path, "old").unwrap();
-        write_whole(&path, b"new").unwrap();
+        wow_companion_settings::replace_file(&path, b"new").unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "new");
-        assert!(!path.with_extension("part").exists(), "no temporary file left behind");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
         let _ = fs::remove_dir_all(dir);
     }
 }
