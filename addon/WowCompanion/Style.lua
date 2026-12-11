@@ -1408,6 +1408,9 @@ function Style.Count(n)
 	return BreakUpLargeNumbers and BreakUpLargeNumbers(n) or tostring(n)
 end
 function Style.Yards(d) return Style.Count(d) .. " yd" end
+-- what a table's cell shows where its value is not known (the Compendium's own mark for the unknown):
+-- a column asked for never leaves a table because nothing fills it (the player, 2026-12-11)
+Style.UNKNOWN = "?"
 
 -- The window's three sizes of words, each 1.25 times the one under it, and no more (the player,
 -- 2026-12-05: sizes a unit apart read as mistakes; Blizzard's own step 10, 12, 14, 16, 20): TITLE
@@ -1520,6 +1523,15 @@ local LABEL_OPEN = 0 -- the room over a label that opens its list: nothing is ov
 local LABEL_ROOM, LABEL_X = 20, 8 -- a label's room above its words (it belongs to the run under it: 20 over, 4 under); its words from the rows' left edge (the icons' line)
 local EDGE = 12 -- a row's value from its right edge; a label's own right-hand words too
 local RULE_IN = 10 -- a row's hairline in from its container's sides
+-- A list's rows may carry columns (the player, 2026-12-11: a compare's rows are its things, one cursor,
+-- cross goes in; never a table above a list repeating it): an entry's `cells` (words, one a column)
+-- under a label's `cols` (the columns' titles, on the label's line). A run of such rows (from the
+-- first with cells, or a label, through the last with cells before the next label) shares its
+-- columns' widths: each its widest title or cell, in the row face, right-aligned at the rows' values'
+-- edge, CELL_GAP apart and from the name (the gap a row's value keeps). When a name's longest word
+-- has no room beside them in any row of the run, every row of the run lays its cells on a line under
+-- its name, so the columns stay one under another. A cell with no value shows Style.UNKNOWN.
+local CELL_GAP = 12
 local function fill(owner, layer, sub)
 	local t = owner:CreateTexture(nil, layer, nil, sub)
 	t:SetColorTexture(1, 1, 1, 1)
@@ -2931,6 +2943,17 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			e._mw, e._mt, e._mn, e._mstate, e._mh = w, tail0, e.name, true, h
 			return h
 		end
+		local g = e.cells and e._cols
+		if g then
+			local size = e.icon and (e.iconSize or ICON) or nil
+			local words = math.max(1, w - INSET - (size and size + 8 or 0) - tail0)
+			local room = g.under and words or math.max(1, words - g.width - CELL_GAP)
+			local h = 2 * PAD + high("row", e.name or "", room, 2)
+			if g.under then h = h + GAP + high("row", "0", words, 1) end
+			if (e.detail or "") ~= "" then h = h + GAP + high("caption", e.detail, room, 2) end
+			if size then h = math.max(h, size + 8) end
+			return math.max(e.minHeight or 0, math.floor(h + 0.5))
+		end
 		if e._mw == w and e._mt == tail0 and e._mi == inline and e._mn == e.name and e._md == e.detail and e._mr == e.right then
 			return e._mh
 		end
@@ -2974,6 +2997,50 @@ function Style.List(content, onChoose, onOpen, onMenu)
 	-- the bar came and went each frame (2026-12-09).
 	local LAY_BUDGET = 3
 	local layOn
+	-- the columns of the run starting at entry i (it has cells, or a label with cols): every entry of
+	-- the run given them (entry._cols = { titles, w, off (each column's right edge from the last's),
+	-- width, under })
+	local function columns(entries, i, width, tail)
+		local first = entries[i]
+		local titles = type(first.label) == "table" and first.label.cols or nil
+		local g = { titles = titles, w = {}, off = {} }
+		local function widen(j, text, face)
+			g.w[j] = math.max(g.w[j] or 0, math.ceil(wide(face, text or "")))
+		end
+		local run = {}
+		for k = i, #entries do
+			local e = entries[k]
+			if k > i and (e.label or not e.cells) then break end
+			if e.cells then run[#run + 1] = e end
+		end
+		-- as many columns as titles, else as the widest row's cells (a cell may be nil: unknown)
+		local n = titles and #titles or 0
+		if not titles then
+			for _, e in ipairs(run) do
+				for j in pairs(e.cells) do n = math.max(n, j) end
+			end
+		end
+		for j = 1, n do
+			widen(j, titles and titles[j], "caption")
+			for _, e in ipairs(run) do widen(j, e.cells[j] or Style.UNKNOWN, "row") end
+		end
+		g.width = 0
+		for j = n, 1, -1 do
+			g.off[j] = g.width + (j < n and CELL_GAP or 0)
+			g.width = g.off[j] + g.w[j]
+		end
+		-- under, when a name's longest word has no room beside the columns in some row of the run
+		for _, e in ipairs(run) do
+			local size = e.icon and (e.iconSize or ICON) or nil
+			local room = width - INSET - (size and size + 8 or 0) - tail - g.width - CELL_GAP
+			for word in (e.name or ""):gmatch("%S+") do
+				if wide("row", word) > room then g.under = true end
+			end
+			e._cols = g
+		end
+		first._cols = g
+		return g
+	end
 	-- An entry { room = h } is h of room between the rows, never a row or a stop (no key: a fact), where
 	-- the page lays what is not rows in its order among them (a panel's facts and tables between its
 	-- sections' rows: list.tops[i] says where)
@@ -3045,6 +3112,9 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				self.labelTops[i] = { y = y, h = room + (big and 26 or 20) }
 				y = y - self.labelTops[i].h
 			end
+			if (e.cells or (type(label) == "table" and label.cols)) and (label or not (i > 1 and entries[i - 1].cells)) then
+				columns(entries, i, width, tail)
+			end
 			local h = measure(e, width, tail, inline)
 			local t = tops[i] or {}
 			t.y, t.h = y, h
@@ -3113,6 +3183,52 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		end
 		local lead = INSET + (row.iconed and row.iconSize + 8 or 0)
 		row.text:ClearAllPoints()
+		for _, fs in ipairs(row.cellFs or {}) do fs:Hide() end
+		local g = e.cells and e._cols
+		if g then
+			local tail = list.tail
+			local words = math.max(1, w - lead - tail)
+			local room = g.under and words or math.max(1, words - g.width - CELL_GAP)
+			row.right:Hide()
+			row.text:SetMaxLines(2)
+			row.detail:SetMaxLines(2)
+			row.text:SetWidth(room)
+			row.detail:SetWidth(room)
+			row.detail:ClearAllPoints()
+			local detail = (row.detail:GetText() or "") ~= ""
+			if g.under or detail then
+				row.text:SetPoint("TOPLEFT", lead, -PAD + Style.Line(Style.SIZE.row))
+			else
+				row.text:SetPoint("LEFT", lead, Style.Line(Style.SIZE.row))
+			end
+			row.cellFs = row.cellFs or {}
+			local r, gg, b, a = row.right:GetTextColor()
+			for j, x in ipairs(g.w) do
+				local fs = row.cellFs[j]
+				if not fs then
+					fs = row.face:CreateFontString(nil, "OVERLAY", Style.FONT.row)
+					fs:SetJustifyH("RIGHT")
+					fs:SetMaxLines(1)
+					row.cellFs[j] = fs
+				end
+				-- unknown in the caption's ink, as a table's (Lines.lua)
+				local c = e.cells[j] == nil and not row.dim and Style.CAPTION
+				fs:SetText(e.cells[j] or Style.UNKNOWN)
+				if c then fs:SetTextColor(c[1], c[2], c[3], c[4]) else fs:SetTextColor(r, gg, b, a) end
+				fs:SetWidth(x)
+				fs:ClearAllPoints()
+				if g.under then
+					fs:SetPoint("TOPRIGHT", row.text, "BOTTOMLEFT", words - g.off[j], -GAP)
+				else
+					fs:SetPoint("RIGHT", row, "RIGHT", -(tail + g.off[j]), Style.Line(Style.SIZE.row))
+				end
+				fs:Show()
+			end
+			if detail then
+				row.detail:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -GAP - (g.under and (Style.SIZE.row + GAP) or 0))
+			end
+			return
+		end
 		if row.state then
 			-- a state row (Style.StateRow): its name and count over its words and distance, fixed columns
 			local z = Style.StateRow.Sizes()
@@ -3237,10 +3353,32 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				if big then l.text:SetTextColor(Style.GOLD[1], Style.GOLD[2], Style.GOLD[3]) end
 				l.text:SetText(text)
 				l.right:SetText(right)
-				-- the vine to the rows' right end, or short of the label's own words there
+				-- its columns' titles over the run's cells (Style.List's columns)
+				for _, fs in ipairs(l.cols or {}) do fs:Hide() end
+				local g = e._cols
+				local titles = g and g.titles
+				if titles then
+					l.cols = l.cols or {}
+					for j, t in ipairs(titles) do
+						local fs = l.cols[j]
+						if not fs then
+							fs = l:CreateFontString(nil, "OVERLAY", Style.FONT.caption)
+							fs:SetJustifyH("RIGHT")
+							fs:SetMaxLines(1)
+							l.cols[j] = fs
+						end
+						fs:SetText(t)
+						fs:SetWidth(g.w[j])
+						fs:ClearAllPoints()
+						fs:SetPoint("RIGHT", l, "RIGHT", -g.off[j], 0)
+						fs:Show()
+					end
+				end
+				-- the vine to the rows' right end, or short of the label's own words or titles there
 				l.vine:ClearAllPoints()
 				l.vine:SetPoint("LEFT", l.text, "RIGHT", 8, 0)
-				if right == "" then l.vine:SetPoint("RIGHT", content, "RIGHT", 0, 0)
+				if titles and titles[1] then l.vine:SetPoint("RIGHT", l.cols[1], "LEFT", -8, 0)
+				elseif right == "" then l.vine:SetPoint("RIGHT", content, "RIGHT", 0, 0)
 				else l.vine:SetPoint("RIGHT", l.right, "LEFT", -8, 0) end
 				l:SetHeight(big and 24 or 16)
 				l:ClearAllPoints()
@@ -3267,7 +3405,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				row.rule:Fit()
 				-- a row read across (its value on its name's line, nothing under it) is banded every
 				-- other one of its run; a row with a line under its name never (Style.Band)
-				row.band:SetShown(s.nth % 2 == 0 and s.nth > 0 and (e.right or e.money or e.number) ~= nil
+				row.band:SetShown(s.nth % 2 == 0 and s.nth > 0 and (e.right or e.money or e.number or e.cells) ~= nil
 					and (e.detail == nil or e.detail == "" or self.inline or e.inline) == true)
 				row:Show()
 				self.painted[i] = row

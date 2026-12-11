@@ -615,39 +615,34 @@ local function addCompare(out, sec)
 	for idx, rawAddr in ipairs(targets) do items[idx] = compareData(rawAddr, idx, comp, mk) end
 	local firstParsed = WC.Pages and WC.Pages.Parse and WC.Pages.Parse(targets[1])
 	local isNpc = firstParsed and (firstParsed.sub == "npc" or firstParsed.sub == "encounter")
+	-- the columns asked for, each kept (a cell nothing fills shows the unknown mark: Style.List); none
+	-- asked, the kind's own, those no thing fills left out
 	local metrics = sec.metrics
 	if not metrics or #metrics == 0 then
-		metrics = isNpc and { "level", "kills", "windows", "place" } or { "price", "vendor", "bags" }
-	end
-	-- a column the data fills for none of the things is left out
-	local kept = {}
-	for _, met in ipairs(metrics) do
-		for _, it in ipairs(items) do
-			if it.metrics[met] ~= nil then
-				kept[#kept + 1] = met
-				break
+		metrics = {}
+		for _, met in ipairs(isNpc and { "level", "kills", "windows", "place" } or { "price", "vendor", "bags" }) do
+			for _, it in ipairs(items) do
+				if it.metrics[met] ~= nil then
+					metrics[#metrics + 1] = met
+					break
+				end
 			end
 		end
 	end
-	local addedTable = #kept > 0
-	if addedTable then
-		local cols = {}
-		for _, met in ipairs(kept) do cols[#cols + 1] = { title = COMPARE_COL[met] or met } end
-		local tbl = { cols = cols, striped = true, wrap = true }
-		tbl[#tbl + 1] = { kind = "head", text = (sec.label or "COMPARE"):upper(), cols = true }
-		for _, it in ipairs(items) do
-			local cells = {}
-			for j, met in ipairs(kept) do cells[j] = it.metrics[met] or "—" end
-			-- a thing's name wraps under its columns, never cut ("General A…", R3 hoj)
-			tbl[#tbl + 1] = { text = it.name, icon = it.icon, atlas = it.atlas, cells = cells }
-		end
-		out.tableLines = out.tableLines or {}
-		out.tableLines[#out.tableLines + 1] = tbl
-	end
-	local startIdx = #out.items + 1
+	-- each thing is its row, a door carrying its columns (Style.List's cells under the label's titles):
+	-- one cursor, cross goes in; never a table above a list repeating it (the player, 2026-12-11)
+	local titles = {}
+	for j, met in ipairs(metrics) do titles[j] = COMPARE_COL[met] or met end
+	local text = (sec.label or "COMPARE"):upper()
 	for i, it in ipairs(items) do
 		local row = it.door
-		if i == 1 then row.label = addedTable and "INSPECT" or (sec.label or "INSPECT"):upper() end
+		row.label = i == 1 and (#metrics > 0 and { text = text, cols = titles } or text) or nil
+		if #metrics > 0 then
+			row.cells = {}
+			for j, met in ipairs(metrics) do row.cells[j] = it.metrics[met] end
+			-- its columns say where it is: the door's own detail would say it twice
+			row.detail = nil
+		end
 		out.items[#out.items + 1] = row
 	end
 	out.hasLive = true
@@ -983,7 +978,7 @@ local function addFacts(out, sec)
 			local c = cells[addr][label]
 			-- a value in its tone (a change green or red, none known dim), as its line would be
 			local tone = c and (c[2] == "dim" and S.CAPTION or S.TONE[c[2]])
-			row.cells[j] = not c and "—" or tone and { c[1], tone } or c[1]
+			row.cells[j] = c and (tone and { c[1], tone } or c[1]) or nil
 		end
 		tbl[#tbl + 1] = row
 	end

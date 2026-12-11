@@ -124,6 +124,17 @@ in its place, and nothing moves when the value comes.
 A row's name and its value (`right`) share the words' width: the value stands beside the name while
 it takes no more of that width than it leaves the name, and a longer one stands on its own line under
 the name, wrapping there (`Style.List`). A value never squeezes a name away and never leaves its row.
+
+**Rows may carry columns** (the player, 2026-12-11): when several things are read across the same
+values, each thing is its row and its values are cells (`cells`), under a label carrying the columns'
+titles (`label = { text, cols }`). A run of such rows shares its columns' widths, right-aligned at the
+values' edge; when a name's longest word has no room beside them in some row, the whole run lays its
+cells on a line under its names. The row stays the thing's stop: one cursor, cross goes in. Never a
+table above a list of the same things repeating it.
+
+**A column asked for never leaves** (the player, 2026-12-11): a cell with no value shows the
+Compendium's unknown mark, `Style.UNKNOWN` ("?"), in the caption's ink, in every table (`WC.Lines`)
+and every row with columns. A blank or a dash is never an unknown.
 A thing listed outside its own tab is drawn as its tab draws it (`WC.Pages.Row`: an errand is the
 Errands tab's row, `WC.Errands.Row`, wherever it stands), never a second rendering.
 
@@ -379,8 +390,10 @@ alt listed with zeros.
   stats re-typed from tooltips.
 - **Weights are shown with where they came from**: each piece's weighted score, the change, then
   the weights themselves and their source. Never a score alone.
-- **Other things compare as a table of what our records say of each** (level, kills, loot windows,
-  place, price): a column no thing has a value for is left out; each thing is also a door.
+- **Other things compare as rows carrying columns** (§3) of what our records say of each (level,
+  kills, loot windows, place, distance, price): each thing is its row, a door. The columns asked
+  for are all kept; with none asked, the kind's own, and of those only what some thing has a value
+  for.
 - **Holdings** show each nonzero count on its own row, followed by the read or send time when known.
   `Never read` names the places still to check.
 - **Market values carry their house and read time**, and the house's evidence is one block

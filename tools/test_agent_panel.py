@@ -644,8 +644,11 @@ WC.Link.Run({ kind = "panel", sections = {
 	{ kind = "compare", items = { "item:8170" }, metrics = { "bags", "level", "ilvl" } },
 	{ kind = "compare", items = { "equip:17" } },
 } })
-local cells = K.built.tableLines[1][2].cells
-assert(cells[1] == "11" and cells[2] == "0" and cells[3] == "50")
+-- a compare's things are its rows, each a door carrying its columns, under a label with their titles
+local cmpRow = K.built.items[1]
+assert(cmpRow.to == "item:8170" and cmpRow.label.cols[1] == "Bags" and cmpRow.label.cols[2] == "Lvl" and cmpRow.label.cols[3] == "iLvl")
+local cells = cmpRow.cells
+assert(cells[1] == "11" and cells[2] == "0" and cells[3] == "50" and not K.built.tableLines, "no table above the rows")
 local emptyHand
 for _, l in ipairs(K.built.lines) do if l.tips then emptyHand = l end end
 assert(emptyHand and emptyHand.tips[1].kind == EMPTY and #K.built.items == 1, "an empty worn slot is the slot's own empty tooltip, no door")
@@ -685,7 +688,8 @@ WC.Link.Run({
 	},
 })
 WC.Panel.Enter()
-assert(K.built.tableLines and #K.built.tableLines[1] == 3, "compare table should have head + 2 rows")
+assert(not K.built.tableLines and K.built.items[1].cells and K.built.items[2].cells and K.built.items[1].label.text == "COMPARE",
+	"a compare is two rows carrying columns, no table")
 -- Walk to "Silithus loop" option door and press Cross -> opens inline sub-page locally!
 pad.move(0, 1)
 pad.move(0, 1)
@@ -861,6 +865,29 @@ for _, row in ipairs(page.items) do
 end
 for _, action in ipairs(WC.Panel.RowMenu({spot=spot})) do
 	assert(action[1] ~= "Guide me" and action[1] ~= "Pin on map")
+end
+
+-- 5b. A compare drawn: each thing a row of the list carrying its cells at shared widths, the label's
+-- line carrying the titles; a cell with no value shows the unknown mark; cross goes in (one cursor)
+WC.Link.Run({ kind = "panel", sections = {
+	{ kind = "compare", label = "Bosses", items = { "encounter:236", "encounter:2790" }, metrics = { "kills", "place", "distance" } },
+} })
+WC.Panel.Enter()
+do
+	local list = K.ui.list
+	local a, b = list.painted[1], list.painted[2]
+	assert(a and b and a.entry.to == "encounter:236" and b.entry.to == "encounter:2790", "the compared things are the list's rows")
+	assert(a.cellFs[1].text == "4" and a.cellFs[2].text == "1 spot in Blackrock Depths" and a.cellFs[3].text == WC.Style.UNKNOWN
+		and a.cellFs[3]:IsShown(), "a row's cells, the unknown one marked")
+	assert(a.cellFs[2].w and a.cellFs[2].w == b.cellFs[2].w and a.cellFs[1].w == b.cellFs[1].w, "a run's columns share their widths")
+	local l = list.pool[1]
+	assert(l:IsShown() and l.text.text == "BOSSES" and l.cols[1].text == "Kills" and l.cols[2].text == "Place" and l.cols[3].text == "Away",
+		"the label carries the columns' titles")
+	assert(not a.right:IsShown(), "no value beside the cells")
+	local _, cpad = WC.Panel.Page()
+	assert(WC.Panel.Chosen().to == "encounter:236", "the first thing is the cursor's row")
+	cpad.move(0, 1)
+	assert(WC.Panel.Chosen().to == "encounter:2790", "down walks the things, no other stop between")
 end
 
 -- 6. One thing in two places of one list (Rugged Leather under DROPS and again under SKINNED,
@@ -1153,22 +1180,31 @@ do
 	local bossMetrics = WC.PanelBuild.Build({ sections = {
 		{ kind = "compare", label = "Bosses", items = { "npc:9033", "npc:9019" } },
 	} })
-	assert(bossMetrics.tableLines and #bossMetrics.tableLines == 1, "npc compare with real data must build a table")
-	local mt = bossMetrics.tableLines[1]
+	assert(not bossMetrics.tableLines and #bossMetrics.items == 2, "npc compare: its things are its rows")
+	local function asTable(page)
+		local t = { cols = {} }
+		for j, title in ipairs(page.items[1].label.cols) do t.cols[j] = { title = title } end
+		t[1] = page.items[1].label
+		for i, it in ipairs(page.items) do t[i + 1] = { text = it.name, cells = it.cells, to = it.to, label = it.label } end
+		return t
+	end
+	local mt = asTable(bossMetrics)
 	assert(#mt.cols == 3 and mt.cols[1].title == "Kills" and mt.cols[2].title == "Looted" and mt.cols[3].title == "Place",
-		"empty level column must be omitted, leaving Kills, Windows, Place")
+		"an unasked level column nothing fills is left out, leaving Kills, Windows, Place")
 	-- a boss's place is its encounters' pull spots (others' records), counted as its encounter page says them
 	assert(mt[2].text == "General Angerforge" and mt[2].cells[1] == "4" and mt[2].cells[2] == "4" and mt[2].cells[3] == "1 spot in Blackrock Depths",
 		"boss place from its encounter's pulls, got " .. tostring(mt[2].cells[3]))
 	assert(mt[3].text == "Emperor Dagran Thaurissan" and mt[3].cells[1] == "2" and mt[3].cells[2] == "2" and mt[3].cells[3] == "Blackrock Depths")
-	assert(bossMetrics.items[1].label == "INSPECT" and bossMetrics.items[1].detail == "Blackrock Depths", "single heading and instance detail on boss inspect doors")
+	assert(bossMetrics.items[1].label.text == "BOSSES" and bossMetrics.items[1].detail == nil and bossMetrics.items[1].to == "npc:9033",
+		"one label with the titles; the place is a column, never the door's detail too")
 
 	-- an encounter compare reads place and distance as a creature's does: its pull spots, no yards (unproven axes)
 	local encCmp = WC.PanelBuild.Build({ sections = {
 		{ kind = "compare", label = "Bosses", items = { "encounter:236", "encounter:2790" }, metrics = { "kills", "place", "distance" } },
 	} })
-	local et = encCmp.tableLines[1]
-	assert(#et.cols == 2 and et.cols[1].title == "Kills" and et.cols[2].title == "Place", "no distance column without yards")
+	local et = asTable(encCmp)
+	assert(#et.cols == 3 and et.cols[3].title == "Away" and et[2].cells[3] == nil and et[3].cells[3] == nil,
+		"an asked distance column stays, its cells unknown (the list shows Style.UNKNOWN)")
 	assert(et[2].cells[2] == "1 spot in Blackrock Depths" and et[3].cells[2] == "2 spots in Blackrock Depths",
 		"encounter place from its pulls, got " .. tostring(et[2].cells[2]) .. " / " .. tostring(et[3].cells[2]))
 
@@ -1176,7 +1212,7 @@ do
 	local nearCmp = WC.PanelBuild.Build({ sections = {
 		{ kind = "compare", label = "Near", items = { "npc:11736" }, metrics = { "place", "distance" } },
 	} })
-	local nt = nearCmp.tableLines[1]
+	local nt = asTable(nearCmp)
 	assert(nt.cols[2].title == "Away" and nt[2].cells[1] == "Silithus" and nt[2].cells[2] == WC.Style.Yards(84),
 		"distance from the summary's spot yards, got " .. tostring(nt[2].cells[2]))
 
@@ -1184,17 +1220,20 @@ do
 	local worldNpc = WC.PanelBuild.Build({ sections = {
 		{ kind = "compare", label = "Silithus", items = { "npc:11735", "npc:15170" } },
 	} })
-	local wt = worldNpc.tableLines[1]
+	local wt = asTable(worldNpc)
 	assert(#wt.cols == 3 and wt.cols[1].title == "Lvl" and wt.cols[2].title == "Kills" and wt.cols[3].title == "Place")
 	assert(wt[2].cells[1] == "54–55" and wt[2].cells[2] == "12" and wt[2].cells[3] == "Silithus")
-	assert(wt[3].cells[1] == "—" and wt[3].cells[2] == "—" and wt[3].cells[3] == "Silithus")
+	assert(wt[3].cells[1] == nil and wt[3].cells[2] == nil and wt[3].cells[3] == "Silithus", "a value not known is no cell: the list marks it")
 
-	-- All-empty metrics leave every column out (no empty table of dashes)
+	-- columns asked for stay, even when nothing fills them: every cell unknown, never a column gone
 	local emptyNpc = WC.PanelBuild.Build({ sections = {
 		{ kind = "compare", label = "Unknown", items = { "npc:99999" }, metrics = { "level", "distance" } },
 	} })
-	assert(not emptyNpc.tableLines and #emptyNpc.items == 1 and emptyNpc.items[1].label == "UNKNOWN",
-		"compare with zero populated columns must omit the empty table and keep inspect doors")
+	assert(#emptyNpc.items == 1 and emptyNpc.items[1].label.text == "UNKNOWN" and #emptyNpc.items[1].label.cols == 2
+		and emptyNpc.items[1].cells[1] == nil and emptyNpc.items[1].cells[2] == nil, "asked columns are kept with unknown cells")
+	-- none asked and nothing known: the kind's own columns all left out, the row a plain door
+	local bareNpc = WC.PanelBuild.Build({ sections = { { kind = "compare", label = "Unknown", items = { "npc:99999" } } } })
+	assert(bareNpc.items[1].label == "UNKNOWN" and not bareNpc.items[1].cells, "unasked columns nothing fills are not drawn")
 
 	-- Typed facts: things are doors with their icons, values are formatted by the panel
 	local typed = WC.PanelBuild.Build({ sections = { { kind = "facts", label = "Bosses", rows = {
@@ -1238,12 +1277,12 @@ do
 	local of = WC.PanelBuild.Build({ sections = { { kind = "facts", label = "Drop Tables", rows = {
 		{ kind = "count", label = "Kills", n = 4, of = "npc:9033" },
 		{ kind = "count", label = "Kills", n = 2, of = "npc:9019" },
-		{ kind = "none", label = "Hand of Justice", of = "npc:9019" },
+		{ kind = "none", label = "Pulls", of = "npc:9019" },
 	} } } })
 	local t = of.tableLines and of.tableLines[1]
 	assert(t and #of.lines == 0 and t[1].text == "DROP TABLES" and #t.cols == 2 and t.cols[1].title == "Kills"
-		and t.cols[2].title == "Hand of Justice", "values of things are one table, a column each label")
-	assert(#t == 3 and t[2].cells[1] == "4" and t[2].cells[2] == "—" and t[3].cells[1] == "2"
+		and t.cols[2].title == "Pulls", "values of things are one table, a column each label")
+	assert(#t == 3 and t[2].cells[1] == "4" and t[2].cells[2] == nil and t[3].cells[1] == "2"
 		and t[3].cells[2][1] == "None known" and t[3].cells[2][2] == WC.Style.CAPTION and t.wrap, "a row each thing, its own values in their tone, its name wrapping")
 end
 

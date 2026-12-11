@@ -427,9 +427,10 @@ function WC.Lines(parent)
 				local cellH = 0
 				if l.cells then
 					for j, col in ipairs(cols) do
+						-- a cell with no value shows the unknown mark (S.UNKNOWN), never a blank
 						local said = l.cells[j]
 						if type(said) == "table" then cellH = math.max(cellH, cell(f, j, said[1], y, said[2]))
-						elseif said then cellH = math.max(cellH, cell(f, j, said, y, col.dim and S.CAPTION or S.PARCHMENT)) end
+						else cellH = math.max(cellH, cell(f, j, said or S.UNKNOWN, y, (col.dim or said == nil) and S.CAPTION or S.PARCHMENT)) end
 					end
 				end
 				h = math.max(l.icon and 20 or 16, f.left:GetStringHeight(), cellH)
