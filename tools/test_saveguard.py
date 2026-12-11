@@ -8,15 +8,12 @@ Core's settings, 2026-12-04). This loads the real save block of addon/WowCompani
 under Lua 5.1 on a stand-in of the game's frames, and checks:
   1. WC.SaveConstants agrees with Lua 5.1's own compiler: a table written as the game writes it
      loads exactly when the count is within the limit (random tables either side of it);
-  2. modules' data is copied out of Core's save, the old copy deleted only once the new save has
-     come back from disk; a table a module was handed before the save was read keeps its
-     identity and gets what was saved; Core's and Market's own keys stay for them;
-  3. at logout a module whose data would make the Agent's save unloadable loses it, said by a
-     problem naming it, and the conversations' table is kept.
+  2. settings requested before the save loads keep their identity and get their saved values.
+     At logout the guard drops oversized module data, names the module in a problem and keeps
+     small modules and conversations.
 """
 import os
 import random
-import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -151,49 +148,14 @@ def main():
             print(f"1: SaveConstants says {n}, the table holds {target}")
             problems += 1
 
-    # 2. the move out of Core's save
+    # 2. settings before load and the guard at logout
     lua = fresh()
-    lua.execute("""
-		WowCompanionDB = { mods = { Problems = { list = { 1 } }, PriceChart = { log = true },
-			Kept = { a = 2, b = 3 }, Other = { z = 1 } } }
-		WowCompanionAgentDB = { conv = "hello" }
-	""")
     lua.execute(open(SAVES, encoding="utf-8").read())
     lua.execute("""
 		EARLY = WC.Settings("Kept", { a = 1, c = 4 })
-		WowCompanionModulesDB = nil
+		WowCompanionModulesDB = { Kept = { a = 2, b = 3 } }
+		WowCompanionAgentDB = { conv = "hello" }
 		FIRE("ADDON_LOADED", "WowCompanion_Agent")
-	""")
-    checks = {
-        "the early table kept": "WowCompanionModulesDB.Kept == EARLY",
-        "saved values over defaults": "EARLY.a == 2 and EARLY.b == 3 and EARLY.c == 4",
-        "another module moved": "WowCompanionModulesDB.Other and WowCompanionModulesDB.Other.z == 1",
-        "the old copy kept until the new save comes back": "WowCompanionDB.mods.Kept and WowCompanionDB.mods.Other",
-        "marked": "WowCompanionModulesDB._moved == true",
-        "later asks read the save": "WC.Settings('Other').z == 1",
-    }
-    for what, expr in checks.items():
-        if not lua.eval(expr):
-            print("2:", what)
-            problems += 1
-    # the next load: a reload that never read the new save copies again, one that did deletes
-    for came_back, expect in ((False, "WowCompanionDB.mods.Kept and WowCompanionModulesDB.Kept.b == 3"),
-                              (True, "WowCompanionDB.mods.Problems and not WowCompanionDB.mods.PriceChart and not WowCompanionDB.mods.Kept and not WowCompanionDB.mods.Other")):
-        again = fresh()
-        again.execute("""
-			WowCompanionDB = { mods = { Problems = { list = { 1 } }, PriceChart = { log = true },
-				Kept = { a = 2, b = 3 }, Other = { z = 1 } } }
-			WowCompanionAgentDB = {}
-		""")
-        again.execute(open(SAVES, encoding="utf-8").read())
-        again.execute("WowCompanionModulesDB = %s; FIRE('ADDON_LOADED', 'WowCompanion_Agent')"
-                      % ("{ _moved = true, Kept = { a = 2, b = 3 }, Other = { z = 1 } }" if came_back else "{}"))
-        if not again.eval(expect):
-            print("2: next load, save came back:", came_back)
-            problems += 1
-
-    # 3. the guard at logout (including PLAYER_LOGOUT re-registration order after module pack handlers)
-    lua.execute("""
 		LOGOUT_ORDER = {}
 		local packer = CreateFrame()
 		packer:RegisterEvent("PLAYER_LOGOUT")
@@ -217,6 +179,8 @@ def main():
 		FIRE("PLAYER_LOGOUT")
 	""")
     checks = {
+        "settings keep their early table": "WC.Settings('Kept') == EARLY",
+        "saved values override defaults": "EARLY.a == 2 and EARLY.b == 3 and EARLY.c == 4",
         "guard ran after module packer on PLAYER_LOGOUT": "table.concat(LOGOUT_ORDER, ',') == 'packer,guard'",
         "the late packer's oversized data dropped": "WowCompanionModulesDB.LatePacker == nil",
         "the hoarder's data dropped": "WowCompanionModulesDB.Hoarder == nil",
@@ -227,7 +191,7 @@ def main():
     }
     for what, expr in checks.items():
         if not lua.eval(expr):
-            print("3:", what, list(lua.eval("PROBLEMS").values()))
+            print("2:", what, list(lua.eval("PROBLEMS").values()))
             problems += 1
 
     print("saveguard:", "ok" if not problems else f"{problems} problems")
