@@ -1729,6 +1729,22 @@ local q777 = SECTIONS_MADE("quest:777")
 if not (q777[#q777].label == "How we know" and q777[#q777].rows[1].go.key == "questknown:777") then problem("quest 777's page ends in %s", q777[#q777].label) end
 local qsaid = SECTIONS_MADE("questknown:777")[1].rows
 if not (qsaid[#qsaid] and qsaid[#qsaid].name == "Other players' records" and (qsaid[#qsaid].right or ""):find("^EG Link")) then problem("quest 777's How we know names no source") end
+-- a quest is one row on a giver's page whatever its roles there (R16 brd: Theodora's page listed The
+-- Rise of the Machines as offered to the player and again as handed in there, by other players'
+-- records); its chain's next part, another quest of the same title, a row of its own
+do
+	local giver = { offers = { [4061] = { [C.Sources.CharacterID()] = "offer" } }, handins = {},
+		claims = { offers = { [4061] = true, [4062] = true }, takes = { [4061] = true } } }
+	local seen, words = {}, {}
+	for _, r in ipairs(M.questRowsOf(giver)) do
+		local q = r.link and r.link.quest
+		if seen[q] then problem("quest %s is two rows on its giver's page", tostring(q)) end
+		seen[q], words[q] = true, r.right
+	end
+	if words[4061] ~= "offered to you, hand-in here" or words[4062] ~= "starts here" then
+		problem("a giver's quests say: 4061 %q, 4062 %q", tostring(words[4061]), tostring(words[4062]))
+	end
+end
 -- an item: who sells it and what dropped it, theirs, each with its sample (a way's level's evidence
 -- names whose)
 local sold, soldWords = rowsOf("getsell:159", "Sold by (EG Link)")

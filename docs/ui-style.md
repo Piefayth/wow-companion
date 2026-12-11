@@ -419,7 +419,9 @@ alt listed with zeros.
   row. An embedded page keeps its own labels.
 - **Each thing appears once in a panel**: a thing an earlier section already lists is not listed
   again; what a later section knows of it goes on its row's line under its name. Within one
-  Compendium page a thing may stand in two of the page's own sections (DROPS and SKINNED).
+  Compendium page a thing may stand in two of the page's own sections (DROPS and SKINNED), but within
+  one section it is one row, its roles there that row's words (a giver's quest offered to you and
+  handed in there by other players' records: "offered to you, hand-in here").
 - **The answer leads.** What the panel says first is the answer, and what supports it follows, visibly
   lesser. A panel's `lead` is its own line, first and above every section: one or two sentences at
   the panel's whole width, in the row face and the lit name's colour (`WC.Lines`' lead). A section's `weight`

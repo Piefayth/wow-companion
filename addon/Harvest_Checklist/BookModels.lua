@@ -2878,7 +2878,12 @@ function M.claimFlightRows(e)
 end
 
 -- Quests: what to hand in and take there first (the player's own lists of it), then the quests other
--- players' records say it gives or takes that the player's lists lack
+-- players' records say it gives or takes that the player's lists lack. A quest is one row whatever its
+-- roles here (R16 brd: Theodora's page listed The Rise of the Machines once as offered to the player and
+-- again as handed in there, by other players' records): the roles other players' records add join the
+-- row's words ("offered to you, hand-in here"). Two quests that share a title (a chain's parts) are two
+-- quests, two rows.
+local STARTS, ENDS = "starts here", "hand-in here"
 function M.questRowsOf(e)
 	local qs, state = questsOf(e), {}
 	for _, q in ipairs(qs) do state[q] = questState(e, q) end
@@ -2887,24 +2892,36 @@ function M.questRowsOf(e)
 		if sa ~= sb then return sa < sb end
 		return a < b
 	end)
-	local rows = {}
+	local c = e.claims or {}
+	local gives, takes = c.offers or {}, c.takes or {}
+	-- what other players' records say of quest q here that the player's own words (s) do not
+	local function claimed(q, s)
+		return gives[q] and not e.offers[q] and STARTS or nil,
+			takes[q] and not e.handins[q] and s ~= "takes" and s ~= "ready" and ENDS or nil
+	end
+	local rows, mine = {}, {}
 	for _, q in ipairs(qs) do
 		local s = state[q]
+		mine[q] = true
 		local by = e.handins[q]
 		local done = s == "done" and by and by[me()]
+		local starts, ends = claimed(q, s)
 		rows[#rows + 1] = { key = "quest:" .. q, name = questTitle(q) or "A quest the game has not sent yet", atlas = ICONS[s] or ART.quest,
-			right = done and ("turned in %s"):format(day(done)) or QUEST_WORDS[s], link = { quest = q }, go = P.thing("quest:" .. q) }
+			right = join({ done and ("turned in %s"):format(day(done)) or QUEST_WORDS[s], starts, ends }, ", "),
+			link = { quest = q }, go = P.thing("quest:" .. q) }
 	end
-	local c = e.claims
-	if not c then return rows end
 	local theirs = {}
-	for q in pairs(c.offers or {}) do if not e.offers[q] then theirs[#theirs + 1] = { q = q, w = "gives" } end end
-	for q in pairs(c.takes or {}) do if not e.handins[q] then theirs[#theirs + 1] = { q = q, w = "takes" } end end
-	table.sort(theirs, function(a, b) return a.q < b.q or (a.q == b.q and a.w < b.w) end)
-	for _, it in ipairs(theirs) do
-		rows[#rows + 1] = { key = "cquest:" .. it.q .. it.w, name = questTitle(it.q) or M.questLabel(it.q),
-			atlas = it.w == "takes" and ART.ready or ART.quest, right = it.w == "takes" and "hand-in here" or "starts here",
-			link = { quest = it.q }, go = P.thing("quest:" .. it.q) }
+	for _, set in ipairs({ gives, takes }) do
+		for q in pairs(set) do
+			if not mine[q] then mine[q], theirs[#theirs + 1] = true, q end
+		end
+	end
+	table.sort(theirs)
+	for _, q in ipairs(theirs) do
+		local starts, ends = claimed(q)
+		rows[#rows + 1] = { key = "cquest:" .. q, name = questTitle(q) or M.questLabel(q),
+			atlas = starts and ART.quest or ART.ready, right = join({ starts, ends }, ", "),
+			link = { quest = q }, go = P.thing("quest:" .. q) }
 	end
 	return rows
 end
