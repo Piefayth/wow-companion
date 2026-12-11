@@ -856,6 +856,61 @@ end
 -- with n corpses looted, the rate under which a drop has a 1 in 20 chance of never having shown
 local function unseenUnder(n) return 1 - 0.05 ^ (1 / n) end
 M.unseenUnder = unseenUnder
+M.REACTION = { "Hated", "Hostile", "Unfriendly", "Neutral", "Friendly", "Honored", "Revered", "Exalted" }
+
+-- Facts under the map on a creature's or object's own page, as key-value rows for UI.factRows:
+-- omits what the left column already shows (level, type, class, zone) and never repeats a fact.
+function M.thingFactRows(it, placed)
+	local rows = {}
+	local e = it and it.e
+	if not e then return rows end
+	local pmap, px, py = player()
+	if it.map and it.map == pmap then
+		UI.previewWhere = not it.pending and whereWords(it.placed, px, py, true, true) or nil
+		rows[#rows + 1] = { "Where", it.pending and "…" or (whereWords(it.placed, px, py) or "…") }
+		if not it.pending and placed and bs.walksUnknown(placed) then
+			rows[#rows + 1] = { "Roam", "working out" }
+		end
+	elseif not it.map then
+		rows[#rows + 1] = { "Place", "not recorded" }
+	end
+	if e.npc then
+		local reaction = M.REACTION[e.reaction or 0]
+		if reaction then rows[#rows + 1] = { "Reaction", reaction } end
+		if e.kills > 0 then rows[#rows + 1] = { "Killed", S.Count(e.kills) } end
+		local worth, skin, coin = M.killWorth(e.npc)
+		if worth then
+			rows[#rows + 1] = { "Kill worth", money(worth) }
+			if skin > 0 then rows[#rows + 1] = { "Skinning", money(skin) } end
+			if coin > 0 then rows[#rows + 1] = { "Coin", money(coin) } end
+		end
+	elseif (e.opened or 0) > 0 then
+		rows[#rows + 1] = { "Opened", S.Count(e.opened) }
+	end
+	local when, on = FX.during(e)
+	if when then rows[#rows + 1] = { "Holiday", ("%s, %s"):format(when, on and "on now" or "off") } end
+	if e.unseen then
+		rows[#rows + 1] = { "Records", "others only" }
+	elseif it.placed and it.placed.claimed then
+		rows[#rows + 1] = { "Place", "others'" }
+	elseif it.map then
+		local n = #FX.othersAt(e, it.map)
+		if n > 0 then rows[#rows + 1] = { "Others", plural(n, "place", "places") } end
+	end
+	if UI.heat and e.npc and it.map then
+		local a = bs.heats[e.npc .. ":" .. it.map]
+		local v = a and a.views and a.views[placed and placed.drawn or false] or nil
+		if v then
+			if v.most then rows[#rows + 1] = { "Heat", ("%d of %d looks"):format(v.most[1], v.most[2]) } end
+			if v.empty > 0 then rows[#rows + 1] = { "Empty", ("%s (%d+ looks)"):format(plural(v.empty, "spot", "spots"), UI.OCC_EMPTY) } end
+		elseif a == nil then
+			rows[#rows + 1] = { "Heat", "counting" }
+		else
+			rows[#rows + 1] = { "Heat", "no looks" }
+		end
+	end
+	return rows
+end
 
 -- an entry's sections: { { label, right, rows } }
 M.SIDE = { A = "Alliance", H = "Horde" }

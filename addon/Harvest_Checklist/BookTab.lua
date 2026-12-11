@@ -187,16 +187,18 @@ local function factLines(it, placed)
 		for _, w in ipairs(it and it.whyLines or {}) do out[#out + 1] = w end
 		return out
 	end
-	if e.unseen then out[#out + 1] = "|cff9d9d9dOthers only|r"
-	elseif it.placed and it.placed.claimed then out[#out + 1] = "|cff9d9d9dPlace: others'|r"
+	if e.unseen then out[#out + 1] = S.GREY .. "Others only|r"
+	elseif it.placed and it.placed.claimed then out[#out + 1] = S.GREY .. "Place: others'|r"
 	elseif it.map then
 		local n = #FX.othersAt(e, it.map)
-		if n > 0 then out[#out + 1] = ("|cff9d9d9dOthers: %s|r"):format(plural(n, "place", "places")) end
+		if n > 0 then out[#out + 1] = ("%sOthers: %s|r"):format(S.GREY, plural(n, "place", "places")) end
 	end
-	local about = says(e, B.Word(e))
+	local word = B.Word(e)
+	-- a creature's level and kills follow below; avoid emitting them twice via says()
+	local about = word == "creature" and join({ bs.titleOf(e), bs.CLASS[e.class or ""] }, ", ") or says(e, word)
 	if about ~= "" then out[#out + 1] = about end
 	local when, on = FX.during(e)
-	if when then out[#out + 1] = ("Seen only during %s, %s"):format(when, on and "on now" or "not on now") end
+	if when then out[#out + 1] = ("Holiday: %s (%s)"):format(when, on and "on now" or "off") end
 	if it.why then out[#out + 1] = it.why end
 	if it.map and it.map == pmap then
 		UI.previewWhere = not it.pending and whereWords(it.placed, px, py, true, true) or nil
@@ -207,17 +209,18 @@ local function factLines(it, placed)
 	elseif it.map then
 		out[#out + 1] = ("In %s"):format(zoneName(it.map))
 	else
-		out[#out + 1] = "Its place was never recorded"
+		out[#out + 1] = "Place not recorded"
 	end
 	if e.npc then
 		local reaction = REACTION[e.reaction or 0]
-		out[#out + 1] = join({ reaction and (reaction:sub(1, 1):upper() .. reaction:sub(2)) or nil, levels(e) }, ", ")
-		if e.kills > 0 then out[#out + 1] = ("Killed %s"):format(plural(e.kills, "time", "times")) end
+		local status = join({ reaction and (reaction:sub(1, 1):upper() .. reaction:sub(2)) or nil, levels(e) }, ", ")
+		if status ~= "" then out[#out + 1] = status end
+		if e.kills > 0 then out[#out + 1] = ("Killed %s"):format(S.Count(e.kills)) end
 		local worth, skin, coin = M.killWorth(e.npc)
 		if worth then
-			out[#out + 1] = ("A kill is worth %s"):format(money(worth))
-			if skin > 0 then out[#out + 1] = ("of that, skinning %s"):format(money(skin)) end
-			if coin > 0 then out[#out + 1] = ("Coin %s a kill"):format(money(coin)) end
+			out[#out + 1] = ("Kill worth %s"):format(money(worth))
+			if skin > 0 then out[#out + 1] = ("Skinning %s"):format(money(skin)) end
+			if coin > 0 then out[#out + 1] = ("Coin %s"):format(money(coin)) end
 		end
 	end
 	if UI.heat and e.npc and it.map then
@@ -664,19 +667,36 @@ local function previewContents()
 	end
 	if not sub then sub = { map = player(), set = UI.items, overview = true } end
 	if not sub.overview or top.place.kind == "home" or top.place.set == "nearby" then UI.previewSubject = sub end
-	local lines
+	local lines, thingRows
+	local pageThing = top.place.kind == "thing" and M.thingOf(top.place.key) or nil
+	local rowHasOwn = it and (it.e or it.tile or it.zone or it.why or (it.whyLines and #it.whyLines > 0))
 	if top.place.kind == "home" and not (it and it.e) then
 		-- Home's picture names what it shows (the place), never the row's own words ("Find anything")
 		lines = { ("|cffffd100%s|r"):format(zoneName(sub.map) or "") }
+	elseif pageThing and not rowHasOwn then
+		-- A creature's or object's own page shows its structured facts in a container table,
+		-- and keeps showing them while hovering/selecting its own door/command rows.
+		thingRows = M.thingFactRows({ e = pageThing, map = sub and sub.map, placed = sub and sub.placed }, sub.placed)
+		lines = {}
 	else
-		lines = factLines(it or (top.place.kind == "thing" and { e = M.thingOf(top.place.key), map = sub and sub.map, placed = sub and sub.placed }) or nil, sub.placed)
+		lines = factLines(it or (pageThing and { e = pageThing, map = sub and sub.map, placed = sub and sub.placed }) or nil, sub.placed)
 	end
-	-- Frame the map once, inside the space left by the actual caption lines.
+	-- Frame the map once, inside the space left by the actual caption lines or fact table.
 	-- The list and the preview commands are anchored to the panes, not the map.
 	local room = UI.preview:GetHeight() - 8
-	for i = 1, math.min(#UI.facts, #lines) do
-		local face = lines[i]:find("^|cffffd100") and "row" or "caption"
-		room = room - UI.measureText(face, lines[i], math.max(1, UI.preview:GetWidth() - 8)) - 4
+	if thingRows and #thingRows > 0 then
+		local W = math.max(1, UI.preview:GetWidth() - 8 - 2 * S.PANEL_PAD)
+		local h = 4
+		for _, r in ipairs(thingRows) do
+			UI.factSize(r, W)
+			h = h + r.high + 10
+		end
+		room = room - h - 6
+	else
+		for i = 1, math.min(#UI.facts, #lines) do
+			local face = lines[i]:find("^|cffffd100") and "row" or "caption"
+			room = room - UI.measureText(face, lines[i], math.max(1, UI.preview:GetWidth() - 8)) - 4
+		end
 	end
 	if UI.mapMax then UI.mini:SetHeight(math.min(UI.mapMax, math.max(1, room))) end
 	if top.place.kind == "home" and not UI.homeRoom then bs.noMap() else bs.drawMap(sub) end
@@ -709,7 +729,11 @@ local function previewContents()
 	UI.previewRule:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", 4, y - 3)
 	UI.previewRule:SetPoint("TOPRIGHT", UI.preview, "TOPRIGHT", -4, y - 3)
 	UI.previewRule:SetShown(top.place.kind == "home")
-	UI.zoneFacts(top.place.kind == "home" and not (it and it.e) and sub.map, y - 14)
+	if thingRows then
+		UI.factRows(thingRows, y)
+	else
+		UI.zoneFacts(top.place.kind == "home" and not (it and it.e) and sub.map, y - 14)
+	end
 end
 local function drawPreview()
 	UI.layVerbs()
