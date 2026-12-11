@@ -97,6 +97,7 @@ C_CurrencyInfo = { GetCurrencyInfo = function(id) if id < 5000 then return { qua
 # each kind: a wrong shape (refused with words naming the kind) and a right one not yet true
 CASES = {
     "have": ("{ item = 'x' }", "{ item = 25, count = 2 }"),
+    "collected": ("{ source = 'all' }", "{ source = 'auction' }"),
     "bid": ("{ auction = 60, item = 25, amount = 1.5 }", "{ auction = 60, item = 25, amount = 99 }"),
     "bought": ("{ item = 25 }", "{ items = { 25, 26 }, limit = 90 }"),
     "posted": ("{ item = 25, count = 3 }", "{ item = 25, count = 3, each = 97, length = 2 }"),
@@ -232,7 +233,7 @@ OTHER = WC.Errands.Add{ text = 'Buy 200 more', done = { bought = { item = 3730, 
                        ("cancelled", "{ item = 25, auctions = { 990 } }")):
         _, why = lua.eval("function() local id, why = WC.Errands.Add{ text = 'pressed', done = { %s = %s }, "
                           "press = { label = 'Do', macro = '/run DoIt()' } } return id, why end" % (kind, done))()
-        want(f"a {kind} errand given a press", why, f"{kind}: its press is its own, made from its terms; give no press")
+        want(f"a {kind} errand given a press", why, "an errand makes its own press; give its terms")
     # an errand saved in the old shape (its terms a macro's, or a post with none) is dropped at login, said
     lua.execute("""
 SAID = {}
@@ -240,25 +241,24 @@ local say = WC.Say
 WC.Say = function(text) SAID[#SAID + 1] = text end
 local items = WowCompanionErrandsDB.account.items
 items[#items + 1] = { id = 9001, added = 0, text = 'Old buy', done = { bought = { item = 3730, count = 5, got = 0 } },
-	press = { label = 'Buy', macro = '/run WCAHBuy(3730, 5, 120)' } }
+	press = { label = 'Buy', macro = '/run old_buy()' } }
 items[#items + 1] = { id = 9002, added = 0, text = 'Old post', done = { posted = { item = 25, count = 3, got = 0 } } }
 items[#items + 1] = { id = 9003, added = 0, text = 'Old collect', done = { have = { item = 25, count = 9 } },
-	press = { label = 'Collect', macro = '/run WCMailCollect()' } }
+	press = { label = 'Collect', macro = '/run old_collect()' } }
 WC.Mail = { Open = function() return true end }
 local E = WC.Errands
 local send = assert(E.Add{ text = 'Send the old buy', needs = 9001, done = { sent = { to = 'Bank Alt', money = 1 } },
-    place = { nearest = 'mailbox' }, press = { label = 'Send', macro = '/run SendIt()' } })
+    place = { nearest = 'mailbox' } })
 assert(E.State(E.Get(send)).need == 'Wait')
 SCRIPTS.OnEvent(nil, 'PLAYER_LOGIN')
 local state = E.State(E.Get(send))
 assert(state.need == 'Wait' and not state.press and state.words:find('9001'), 'missing buy released its send')
 WC.Say = say
 """)
-    want("old-shape errands dropped, a press for what no kind does kept",
-         lua.eval("(WC.Errands.Get(9001) == nil) and (WC.Errands.Get(9002) == nil) and (WC.Errands.Get(9003) ~= nil)"), True)
+    want("old macro errands dropped",
+         lua.eval("(WC.Errands.Get(9001) == nil) and (WC.Errands.Get(9002) == nil) and (WC.Errands.Get(9003) == nil)"), True)
     want("each drop said", sorted(lua.eval("table.concat(SAID, '|')").split("|")),
-         ["Errand dropped, its terms were a macro's (add it again): Old buy", "Errand dropped, its terms were a macro's (add it again): Old post"])
-    lua.execute("WC.Errands.Remove(9003)")
+         ["Errand dropped, its terms were a macro's (add it again): Old buy", "Errand dropped, its terms were a macro's (add it again): Old collect", "Errand dropped, its terms were a macro's (add it again): Old post"])
     lua.execute("WC.Errands.Pressing(WC.Errands.Get(MEAT))")
     want("a step's press named to Market as its errand's", lua.eval("NAMED == MEAT"), True)
     told("a step's press failed", "HEARS.AH_PRESS_FAILED(MEAT, '200 quoted at 1s77c each, limit 1s49c')")
@@ -363,10 +363,8 @@ WC.Say = say
     lua.execute("""
 BAGS = {}
 C_Item.GetItemCount = function(id) return BAGS[id] or 0 end
-CARRY = WC.Errands.Add{ text = 'Carry the kit', place = { nearest = 'mailbox' }, done = { have = { items = { 30, 31 } } },
-	press = { label = 'Take mail', macro = '/run WCMailTake(1)' } }
-HAUL = WC.Errands.Add{ text = 'Collect the leather', place = { nearest = 'mailbox' }, done = { have = { item = 32, count = 20 } },
-	press = { label = 'Collect', macro = '/run WCMailCollect()' } }
+CARRY = WC.Errands.Add{ text = 'Carry the kit', place = { nearest = 'mailbox' }, done = { have = { items = { 30, 31 }, mail = 'items' } } }
+HAUL = WC.Errands.Add{ text = 'Collect the leather', place = { nearest = 'mailbox' }, done = { have = { item = 32, count = 20, mail = 'auction' } } }
 """)
     want("the mail's steps added", lua.eval("CARRY ~= nil and HAUL ~= nil"), True)
     lua.execute("BAGS[30], BAGS[32] = 1, 12 SCRIPTS.OnEvent(nil, 'BAG_UPDATE_DELAYED')")
@@ -374,6 +372,43 @@ HAUL = WC.Errands.Add{ text = 'Collect the leather', place = { nearest = 'mailbo
     told("the rest of the mail taken", "BAGS[31], BAGS[32] = 1, 20 SCRIPTS.OnEvent(nil, 'BAG_UPDATE_DELAYED')")
     want("all of the mail taken, by no press of ours: both done",
          lua.eval("WC.Errands.Get(CARRY).doneAt ~= nil and WC.Errands.Get(HAUL).doneAt ~= nil"), True)
+
+    # Presses use the saved terms and current progress. Only mailbox and house receipts complete orders.
+    lua.execute("""
+        local E, m = WC.Errands, WC.Mail
+        local pick, finish, taken, sent
+        WC.Pressing = function() return true end
+        m.CanCollect, m.CanCompose = function() return true end, function() return true end
+        m.House = function() end
+        m.Collect = function(p, cb, items) pick, finish, taken = p, cb, items end
+        BAGS[30], BAGS[31] = 1, 0
+        local id = assert(E.Add{ text='Take kit', done={have={items={30,31},mail='items'}} })
+        E.State(E.Get(id)).press.fn()
+        assert(taken and not pick(nil,nil) and not pick(nil,{id=30}) and pick(nil,{id=31}) and not pick(nil,{id=32}))
+        local by = assert(E.Add{ text='Check invoices', done={collected={source='auction'}} })
+        E.State(E.Get(by)).press.fn()
+        assert(pick == m.House and not E.Get(by).doneAt)
+        finish("Bags full")
+        assert(not E.Get(by).doneAt)
+        E.State(E.Get(by)).press.fn()
+        finish()
+        assert(E.Get(by).doneAt)
+        m.Compose = function(...) sent = {...} end
+        id = assert(E.Add{ text='Send kit', done={sent={to='Mail Alt',items={[31]=9},money=20,keep={[31]=1}}} })
+        HEARS.MAIL_SENT({to='Mail Alt',items={[31]=4},money=3})
+        local order = E.Get(id)
+        E.State(order).press.fn()
+        assert(sent[1]=='Mail Alt' and sent[2][31]==5 and sent[3]==17 and sent[4][31]==1 and sent[5]==id)
+        assert(not order.doneAt, 'preparing the mail completed the order')
+        local first = assert(E.Add{ text='Also send kit', done={sent={to='Mail Alt',items={[31]=5},money=17}} })
+        HEARS.MAIL_SENT({to='Mail Alt',items={[31]=5},money=17,by=id})
+        assert(order.doneAt and not E.Get(first).doneAt)
+        local press = E.State(E.Get(first)).press
+        sent = nil
+        E.Remove(first)
+        press.fn()
+        assert(not sent, 'a removed errand prepared a draft')
+    """)
 
     rules = "".join(open(p, encoding="utf-8").read() for p in glob.glob(os.path.join(ROOT, "agent", "*.md")))
     for kind in CASES:

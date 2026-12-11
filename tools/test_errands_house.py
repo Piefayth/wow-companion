@@ -8,8 +8,7 @@ a cancel, and walks each act as the player does it:
     hold buys the remaining units once as its errand's press; a book changed between the press and the
     release spends nothing; a post and a cancel each one held press, named as their errand's;
   - the buy's own terms (E.State): the remaining quantity across price levels, a cap as the mean, a
-    partial fill under it, a stale quantity and a retargeted listing refused; a held errand's macro
-    never runs another;
+    partial fill under it, a stale quantity and a retargeted listing refused; a held bid that turns into a buyout requires a new press;
   - a verb that cannot act (away, short of gold, a fight) greys with its word, the row still a stop;
   - with the mouse: a click selects and spends nothing; the named Buy, Post and Cancel buttons press
     once, as their errand's; a deposit changed between press and release posts nothing.
@@ -146,14 +145,6 @@ do
 	p = now(); assert(p and p.expect:find(":20$"), "the wrong listing")
 	LOOK.rows[2].auctionID = 21; p.fn(); assert(#PRESSED == old, "a retargeted listing bought")
 	e.done.bought.limit = nil
-	-- a held press of an errand's own macro (a send): a hold made on one macro never runs another
-	local done = e.done
-	e.done, e.press = { sent = { to = "Bank Alt", money = 1, got = {}, gotMoney = 0 } }, { label = "Mail", macro = "/run custom_a()" }
-	tool:Draw(); crossDown(); BASE = BASE + 1
-	e.press.macro = "/run custom_b()"
-	tool:Draw()
-	assert(crossUp() == nil, "a hold authorized a different errand's macro")
-	e.done, e.press = done, nil
 end
 -- The errand reads the named auction and rechecks its bid or buyout on release.
 do
@@ -390,8 +381,7 @@ def main():
     if problems:
         print("FAIL the Errands tab at the house:\n  " + "\n  ".join(problems))
         return 1
-    print("errands at the house: a buy, a post and a cancel each pressed from the Errands tab, held on the "
-          "controller and clicked with the mouse, once, as their errand's; stale terms spend nothing")
+    print("errands at the house: bid and buyout terms rechecked on release; buys, posts and cancellations held on controller and clicked with mouse")
     return 0
 
 

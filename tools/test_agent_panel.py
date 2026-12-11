@@ -1437,7 +1437,7 @@ local LIST = {
 	{ id = 1, text = "Cancel both Light Feather lots", place = { nearest = "auction" }, added = 0,
 		done = { cancelled = { item = 17056, auctions = { 11, 12 }, got = {} } } },
 	{ id = 2, text = "Collect the 400 Light Feathers", needs = { 1 }, place = { nearest = "mailbox" }, added = 0,
-		press = { label = "Collect 400 Light Feathers", macro = "/run COLLECTED = true" }, done = {} },
+		done = { have = { item = 17056, count = 400, mail = "auction" } } },
 	{ id = 3, text = "Post 400 Light Feathers at 1s 96c", needs = { 2 }, place = { nearest = "auction" }, added = 0,
 		done = { posted = { item = 17056, count = 400, each = 196, length = 2 } } },
 	{ id = 4, text = "Buy 200 Raw Sunscale Salmon at most 143c", place = { nearest = "auction" }, added = 0,
@@ -1608,7 +1608,7 @@ LIST = {
 	{ id = 1, text = "Cancel both Light Feather lots", place = { nearest = "auction" }, added = 0,
 		done = { cancelled = { item = 17056, auctions = { 11 }, got = {} } } },
 	{ id = 2, text = "Collect the 400 Light Feathers", place = { nearest = "mailbox" }, added = 0,
-		press = { label = "Collect 400 Light Feathers", macro = "/run COLLECTED = (COLLECTED or 0) + 1" }, done = {} },
+		done = { have = { item = 17056, count = 400, mail = "auction" } } },
 	{ id = 3, text = "Post them", needs = { 1 }, place = { nearest = "auction" }, added = 0,
 		done = { posted = { item = 17056, count = 4, each = 196, length = 2 } } },
 }
@@ -1616,6 +1616,12 @@ E.List = function() return LIST end
 E.Get = function(id) for _, e in ipairs(LIST) do if e.id == id then return e end end end
 E.Pressing = function(e) PRESSING = e.id end
 WC.Mail.Open = function() return true end
+WC.Mail.CanCollect = function() return true end
+WC.Mail.House = function() end
+WC.Mail.Collect = function(pick)
+	assert(WC.Pressing() and pick == WC.Mail.House)
+	COLLECTED = COLLECTED + 1
+end
 WC.Link.Run({ kind = "panel", title = "Penny tonight", sections = {
 	{ kind = "list", label = "Errands", entries = { { to = "errand:1" }, { to = "errand:2" }, { to = "errand:3" },
 		{ to = "item:8170", label = "Rugged Leather" }, { label = "Wave", macro = "/run WAVED = (WAVED or 0) + 1" } } } } })
@@ -1644,10 +1650,10 @@ local before = where()
 -- a thing whose verb acts (a collect at the open mailbox): cross says its verb and presses it, its errand named
 it = on(2)
 w = crossWords()
-if w ~= "Collect 400 Light Feathers" then bad("a verb: cross says %s", tostring(w)) end
+if w ~= "Collect auction mail" then bad("a verb: cross says %s", tostring(w)) end
 COLLECTED, PRESSING = 0, nil
 press()
-if not (COLLECTED == 1 and PRESSING == 2) or where() ~= before then bad("a verb: cross did %s, collected %s, pressing %s", where(), tostring(COLLECTED), tostring(PRESSING)) end
+if COLLECTED ~= 1 or where() ~= before then bad("a verb: cross did %s, collected %s, pressing %s", where(), tostring(COLLECTED), tostring(PRESSING)) end
 
 -- a thing with no verb now (after another errand): cross says its name and opens its page
 it = on(3)

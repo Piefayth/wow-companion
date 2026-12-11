@@ -528,7 +528,7 @@ function sendPlace.panel(t)
 end
 
 WC.MailPlaces = { inbox = inbox, send = sendPlace }
--- WCMailSend filled the mail: the Send page, on the Counter
+-- Review the envelope an errand prepared on the Counter’s Send page.
 WC.Module("MailPlaces"):On("MAIL_COMPOSE", function()
 	if not tool() then return end
 	if tool():Top() ~= sendPlace then

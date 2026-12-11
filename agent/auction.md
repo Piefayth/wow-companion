@@ -41,7 +41,7 @@ a Buy page, Buy's shelves and Find), one query at a time, and what they read is 
   have the house open for a read.
 
 **Trading is Market's Trade.lua (`WC.Trade`), one buy, post and cancel, each recorded,
-and the mailbox Market's Mail.lua (`WC.Mail`: `WCMailCollect()` takes the house's, each take recorded)** (`WC.Trade.Text(n, "First Last")` through the strip: that character's record, and its gold and listings
+and the mailbox Market's Mail.lua (`WC.Mail`, each auction take recorded)** (`WC.Trade.Text(n, "First Last")` through the strip: that character's record, and its gold and listings
 while it is logged in).
 Buying, posting and cancelling are errands (errands.md): `done={bought=...}`, `{posted=...}`,
 `{cancelled=...}` carry their terms, and each errand's own press acts on them (there is no buy, post
@@ -58,8 +58,7 @@ confirmed bid or a purchase of that auction within the amount completes it. The 
 `bidEnd`, outbid: only what names its auction ends it; one nothing names again is `over` once no auction
 of its time can still run, its outcome not seen, or at a `bought` naming its auction, won); the house's own list of
 them as last read, each the player's or another's high bid, is `WC.Trade.Bids()` (our files ask the
-house for it as it opens and after each bid). At a mailbox, `/run WCMailCollect()` takes every auction invoice's money and items and the
-returned posts. Modules hear AH_BOUGHT (itemID, quantity: any purchase the trade record
+house for it as it opens and after each bid). At a mailbox, a `collected={source='auction'}` errand takes the auction invoices, refunds and returned posts. Modules hear AH_BOUGHT (itemID, quantity: any purchase the trade record
 saw, ours or Blizzard's window's; the game's COMMODITY_PURCHASED never fires here) and
 AUCTION_POSTED (the `posted` record with `auction`, `id`, `units`, `each`, `bid`, `length` and `by`), AH_GONE (auctionID, itemID, how: a listing of
 the player's off the house, "cancelled" by our press, "expired" or "unlisted") and AUCTION_POST_ENDED (item link, true

@@ -62,10 +62,8 @@ along it is, `[done: cancelled 1/3]`).
 
 **A plan the player walks through is errands, not a string of panel actions**: each step one
 errand with `plan='<name>'`, `step=n` (`after='<plan>'` when it waits on another plan:
-plans list in that order, never alphabetical or by when made), and, where the step is a
-press no kind does itself (a collect, a send), `press={label=, macro=}`. A buy, a post and a cancel
-take no press: their terms are fields of their `done`, and each makes its own press from them (Add
-refuses one given a press). The Errands tab shows the plan as a route, its stops in
+plans list in that order, never alphabetical or by when made), and its terms in `done`. Each errand builds its own press.
+The Errands tab shows the plan as a route, its stops in
 order with their steps under each, and a buy reads live listings on selection and shows the remaining quantity and total on the errand itself (hold Buy there on controller, click Buy with mouse); a post loads its listings on selection, shows its terms, and commits on one hold. For other steps Cross does the chosen step's press (as many
 times as it takes) until the step completes; nothing is lost on a reload. An auction
 house press made there that fails (a quote over its limit, the house's refusal, a post
@@ -80,20 +78,26 @@ the house confirms all `n`, before the mail comes; `limit`, optional, copper eac
 press pays a unit on average, the house's quote checked against it at the press; add `partial=true`
 for opportunistic buys that complete as soon as any available quantity up to `n` is bought); one
 of each of several items: `done={bought={items={id,...},limit=copper}}`, done when each is bought
-or held (its list, never its last item alone); carrying a list out of the mail: `done={have={items={id,...}}}` (each in
-the bags) with `press={label='Take mail', macro='/run WCMailTake(<errand id>)'}`
-(MailTake.lua: at an open mailbox, one of each not carried, nothing else). A `have` is done however the
-items reach the bags (Blizzard's Open All Mail, the Inbox's Take all, one letter at a time).
-Mailing items to one of the player's characters: `press={label='Mail to Bank', macro='/run WCMailSend("First Last", {[itemID]=keep, ...})'}`
-(Mail.lua; the full name), done with `done={sent={to="First Last", items={[itemID]=n, ...}}}` (and/or
-`money=copper`; done when that much has gone to that name, by any send): at an open mailbox the press fills one mail with up to 12 whole stacks,
-leaving at least `keep` of each, and opens the Counter's Send page; the send is the player's own
-press there. Mail on its way counts on the receiver in `WC.Alts` when that addon is installed.
+or held (its list, never its last item alone).
+A bid step: `done={bid={auction=auctionID,item=id,amount=copper}}`. Selection reads the item.
+The press shows Bid or Buy for the exact price if the bid reaches the buyout. The house must
+confirm that bid on that auction, or a purchase of that auction within the amount.
+Mail errands use `place={nearest='mailbox'}`.
+
+- `done={have={items={id,...},mail='items'}}` takes attachments for missing items. For a
+  quantity use `have={item=id,count=n,mail='items'}`. Both finish when the bags hold the
+  requested items, however they arrived. Attachments come as whole stacks.
+- `done={collected={source='auction'}}` checks and collects the house's invoices, refunds
+  and returns. It finishes after the mailbox has answered for all pages and takes.
+- `done={sent={to="First Last",items={[itemID]=n},money=copper}}` prepares the remaining
+  items and/or money for the Counter's Send page. Optional `keep={[itemID]=n}` reserves
+  units in the bags. Review and press Send there. Only confirmed sends to that name count.
+  Mail on its way counts on the receiver in `WC.Alts` when that addon is installed.
+
 A post step: `done={posted={item=id,count=n,each=copper,length=1..3}}` (each a unit's price,
 length 1 = 2 h, 2 = 8 h, 3 = 24 h; `bid=copper`, a starting bid a unit, for an item that is not a
 commodity), done when that many are posted, by any post of ours at the requested unit price, starting bid and duration; a
-collect before it: `done={have={item=id,count=n}}` with `/run WCMailCollect()`, split
-in rounds when the bags hold fewer than the mail (a collect, then its post, then the next).
+collect before it: `done={have={item=id,count=n,mail='auction'}}` collects auction mail and completes when the bags hold the quantity. Split into rounds when the bags hold fewer than the mail.
 A cancel step: `done={cancelled={item=id,auctions={auctionID,...}}}`, those listings of the
 player's (auction IDs from the listings in `WC.Trade.Text()` or the record's `posted` lines;
 an ID is its listing's until it is gone: a repost is a new one), done when each is off the

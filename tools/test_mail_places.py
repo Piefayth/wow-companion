@@ -229,7 +229,7 @@ out.all_words = prompt("PAD1")
 cross()
 out.all_call = TAKECALLS()
 fit()
--- a send step's press (an errand's WCMailSend, from the Errands tab) filled the mail: the Send page shown
+-- a send step's press (an errand on the Errands tab) filled the mail: the Send page shown
 -- on the Counter, its send the player's press there
 SHOWN_TAB = nil
 for _, fn in ipairs(BUS.MAIL_COMPOSE or {}) do fn("Bank Alt") end

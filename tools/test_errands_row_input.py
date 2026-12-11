@@ -158,18 +158,17 @@ click("step:3"); lamps("step:3")
 assert(t:Top().id=="plan:Town run" and not PRESSING and not AIMED, "selecting a step took an action or navigated")
 -- a guide-only step: Guide me and Remove errand, never the tracker (the header's)
 assert(verbs()=="Guide me|Remove errand", "guide-only step's verbs: "..verbs())
--- the selected errand's verbs: its press (a macro: through the secure surface), Guide me, Remove
+-- the selected errand's verbs: its collection through the secure surface, Guide me, Remove
 click("step:4")
-assert(verbs()=="Collect 3 sales|Guide me|Remove errand", "step 4's verbs: "..verbs())
+assert(verbs()=="Collect auction mail|Guide me|Remove errand", "step 4's verbs: "..verbs())
 local itinerary=t:Top()
--- the press: one click, no hold; its macro set on the release, never on another errand's
+-- the press: one click, no hold; its collection runs on release
 local action=ERRAND_ACTION
 assert(action and action:GetParent():GetParent()==UIParent, "the secure surface sits in the page's tree")
 event(action,"OnMouseDown","LeftButton"); event(action,"OnLeave"); event(action,"PreClick","LeftButton")
-assert(not PRESSING and not action:GetAttribute("macrotext1"), "a press dragged off acted")
-event(action,"OnMouseDown","LeftButton"); event(action,"PreClick","LeftButton")
-assert(PRESSING==4 and action:GetAttribute("macrotext1")==STEPS[4].press.macro, "one click did not press the errand")
-event(action,"PostClick"); assert(not action:GetAttribute("macrotext1"))
+assert(not COLLECTED and not action:GetAttribute("macrotext1"), "a press dragged off acted")
+press(button("Collect auction mail"))
+assert(COLLECTED==1 and not action:GetAttribute("macrotext1"), "one click did not press the errand")
 assert(t:Top()==itinerary, "the press navigated")
 PRESSING=nil
 -- Guide me: the named button
@@ -190,11 +189,11 @@ click("step:3","RightButton"); lamps("step:3")
 assert(menu.title==STEPS[3].text and not menu["Guide me"] and menu["Remove errand"], "right click's menu")
 press(button("Guide me")); assert(AIMED==3)
 click("step:4","RightButton"); lamps("step:4")
-assert(menu["Collect 3 sales"]==nil, "a press offered in the right click's menu")
+assert(menu["Collect auction mail"]==nil, "a press offered in the right click's menu")
 -- removal: a named confirmation in the panel, Cancel and the verb; never a submenu
 menu["Remove errand"].fire(); assert(not removed, "removal without a confirmation")
 assert(verbs()=="Remove errand|Cancel", "the confirmation: "..verbs())
-press(button("Cancel")); assert(not removed and verbs()=="Collect 3 sales|Guide me|Remove errand")
+press(button("Cancel")); assert(not removed and verbs()=="Collect auction mail|Guide me|Remove errand")
 press(button("Remove errand")); assert(not removed and verbs()=="Remove errand|Cancel")
 STEPS[4].doneAt=3; press(button("Remove errand")); assert(not removed, "removed a done errand"); STEPS[4].doneAt=nil; t:Draw()
 click("step:4"); press(button("Remove errand")); press(button("Remove errand")); assert(removed==4, "confirmed removal did nothing")
