@@ -209,8 +209,13 @@ function follow(r, speed, turn, seconds, busy, fight, cut, track, stand)
 		if w and w.path and line and line.kind == "walk" and not line.later and kind ~= "held" then
 			local pts = line.pts
 			local first = line.from and 0 or math.sqrt((pts[1].x - p.north) ^ 2 + (pts[1].y - p.west) ^ 2)
-			local h = w.head and #w.head or 1
-			local own = w.mapK and (#pts == h or pts[h + 1] == w.path[w.mapK + 1]) and true or false
+			-- Paint reuses a line with identical geometry across plans. Check every rendered point.
+			local h = w.head and #w.head
+			local own = h and w.mapK and #pts == h + #w.path - w.mapK
+			for j = 1, own and #pts or 0 do
+				local want = w.head[j] or w.path[w.mapK + j - h]
+				if pts[j].x ~= want.x or pts[j].y ~= want.y then own = false break end
+			end
 			local path = w.path
 			local pr = progress[path]
 			if not pr then pr = { cumOf(path), 1 } progress[path] = pr end
