@@ -1787,6 +1787,13 @@ def test_zone_page_without_claims():
         assert(load and load.words == "Reading players' records", "pending claims shown via existing loading state")
         assert(z.map and z.map.loading and z.map.loading.words == "Reading players' records")
         assert(z.hasLive, "zone page remains live while claims arrive")
+        local function holds(previous, current)
+            for i, row in ipairs(previous.items) do
+                assert(current.items[i] and current.items[i].key == row.key,
+                    ("zone row %s lost position %d to %s"):format(row.key, i, current.items[i] and current.items[i].key or "nothing"))
+            end
+        end
+        holds(z0, z)
         local countBefore = #z.items
 
         -- Unpause claims and let them arrive: zone fills in and clears loading state
@@ -1806,6 +1813,7 @@ def test_zone_page_without_claims():
         assert(zDone and not zDone.waiting and not zDone.hasLive, "zone settles completely once claims finish")
         assert(not hasLoading(zDone.lines) and not (zDone.map and zDone.map.loading), "loading state clears once claims arrive")
         assert(#zDone.items > countBefore, ("arriving claims must fill into the zone page (%d -> %d)"):format(countBefore, #zDone.items))
+        holds(z, zDone)
         return "ok"
     """)
     assert out == "ok", f"unexpected zone test result: {out}"

@@ -949,6 +949,7 @@ if WC.Pages and WC.Pages.Register then
 		return page
 	end
 
+	local entries = setmetatable({}, { __mode = "k" })
 	WC.Pages.Register("compendium", {
 		tab = "Compendium",
 		build = function(parsed, ctx)
@@ -958,8 +959,14 @@ if WC.Pages and WC.Pages.Register then
 			if parsed.kind == "thing" and (parsed.sub == "npc" or parsed.sub == "object") then
 				C.BookFind.entry(parsed.sub, tonumber(parsed.arg))
 			end
-			if ctx and ctx.owner then M.retainWays(ctx.owner, place) end
-			local ent = { place = place, filter = ctx and ctx.viewKey or nil }
+			local owner = ctx and ctx.owner
+			local ent = owner and entries[owner]
+			if not ent or ent.address ~= parsed.raw then
+				ent = { address = parsed.raw }
+				if owner then entries[owner] = ent end
+			end
+			ent.place, ent.filter = place, ctx and ctx.viewKey
+			if owner then M.retainWays(owner, place) end
 			local model = M.of(ent)
 			if not model then return nil end
 			return convertModel(model, parsed, place, ctx)
