@@ -1,7 +1,7 @@
 -- What other addons tell the checklist, behind one small interface of our own: the only file
 -- here that names another addon. All addons of ours: the items' names (WowCompanion_Items), the
 -- journal (Harvest's schema, chunks, live records and character ID), walking maps
--- (WowCompanion_Travel's reader of them, Walk.lua, loaded here out of a fight; their bytes are its alone),
+-- (WowCompanion_Travel's reader of them, Walk.lua, loaded here out of a fight), optional places and spell packs,
 -- and other players' records (Compendium_EGLink, Compendium_DropTables). Where no walking maps are
 -- installed (an instance map they do not cover, or no WowCompanion_Travel), the ground functions answer
 -- nothing, and every cell is ground; a tile that cannot be told (a part that would not load) is ground too.
@@ -50,6 +50,10 @@ end
 function S.Places()
 	local d = CompendiumPlaces
 	if type(d) == "table" and (type(d.mine) == "table" or type(d.shipped) == "table") then return d end
+end
+function S.Spells()
+	local d = CompendiumSpells
+	if type(d) == "table" then return d end
 end
 -- our own navigation's travel facts and walking maps (WowCompanion_Travel: its client tables' nodes'
 -- names and dungeon entrances, WC.Travel.Data; the maps' reader) once loaded, else nil (S.LoadTravel)

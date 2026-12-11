@@ -1,0 +1,33 @@
+## Interface: 16001
+## Title: Compendium: Forever spells, auras and talents
+## Notes: Forever spells, auras and talents for the Compendium.
+## Group: WowCompanion
+
+Data_Init_c344ee5c6777a1ff.lua
+Data_spells_a633692c0f0ca5bf.lua
+Data_spells_8ff5c79c673bd531.lua
+Data_spells_64992a69d6093a72.lua
+Data_spells_f1e55df7b18e0c71.lua
+Data_spells_ad43849d7d13c2fa.lua
+Data_spells_896b34ed627fe539.lua
+Data_spells_33603fe14199403d.lua
+Data_spells_44fcca4d7a1da20c.lua
+Data_spells_293afcdee3d575e6.lua
+Data_spells_431660938a711ee0.lua
+Data_spells_71819c8c464ea741.lua
+Data_spells_4ac6753f453002bc.lua
+Data_spells_2739393673cf5668.lua
+Data_spells_517380ab341accf6.lua
+Data_spells_a876439f66a0c8c5.lua
+Data_spells_da60f73149a7ac44.lua
+Data_items_85e10f46436222cf.lua
+Data_items_b57d2f6f4edbf50f.lua
+Data_items_b0417e8360dcdca4.lua
+Data_items_87470b03e2523722.lua
+Data_items_7a0f9feff2e73b3c.lua
+Data_itemsOf_4852b9dddb19c131.lua
+Data_itemsOf_86424b0904a35d33.lua
+Data_itemsOf_f050ca0656f5f564.lua
+Data_itemsOf_1f19b51c4a04164f.lua
+Data_talents_68c85f5077c939ae.lua
+Data_talentsOf_e2ad5b6a14d537e5.lua
