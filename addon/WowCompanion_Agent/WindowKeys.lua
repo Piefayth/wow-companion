@@ -189,7 +189,12 @@ function WC.Window.AimPage(w)
 	if w and WC.IsFocused(w) then aim(w) end
 end
 
--- Single-use WC.Press trampoline invoked by WCWinCross's /run WCWinPress() macro.
+-- The press the next /run WCWinPress() runs inside WC.Press: set by WCWinCross's up edge (below), or by
+-- the panel's mouse surface as its click begins (Panel.lua); nil fn clears it.
+function WC.Window.Pend(label, fn)
+	K.pendingPress = fn and { label = label, fn = fn } or nil
+end
+-- Single-use WC.Press trampoline invoked by the /run WCWinPress() macro (WCWinCross's, a panel surface's).
 -- Calls WC.Press as a statement (never `return WC.Press(...)`, which Engine.lua rejects as a tail call).
 function WCWinPress()
 	local p = K.pendingPress

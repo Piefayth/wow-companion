@@ -1608,16 +1608,25 @@ WAVED = 0
 press()
 if WAVED ~= 1 then bad("a command: cross ran its macro %s times", tostring(WAVED)) end
 
--- a secure act (a post's press at the house): cross says it, and it runs inside the player's press on the up edge
-it = on(1)
-local ran
-it.cant, it.press = nil, { words = "Post 4 for 7s", secure = true, fn = function() ran = WC.Pressing() end }
+-- a secure act (a cancel's press at the house, as Errands.lua's state gives it there): cross says it, and it
+-- runs inside the player's press on the up edge
+local ran, PRESS
+local state = E.State
+E.State = function(e)
+	if e.id == 1 and PRESS then
+		return { need = "Do", words = "4 × 1s 96c", tone = "gold", verb = PRESS.words, press = PRESS, count = "0/1", facts = {} }
+	end
+	return state(e)
+end
+PRESS = { words = "Cancel 4 for 12c", secure = true, fn = function() ran = WC.Pressing() end }
+on(1)
 w = crossWords()
-if w ~= "Post 4 for 7s" then bad("a secure act: cross says %s", tostring(w)) end
+if w ~= "Cancel 4 for 12c" then bad("a secure act: cross says %s", tostring(w)) end
 press()
 if ran ~= true then bad("a secure act: ran %s, not inside the player's press", tostring(ran)) end
 -- held: a tap does nothing, a hold acts on release
-it.press = { words = "Cancel 4 for 12c", secure = true, hold = WC.HOLD, fn = function() ran = "held" end }
+PRESS = { words = "Cancel 4 for 12c", secure = true, hold = WC.HOLD, fn = function() ran = "held" end }
+on(1)
 ran = nil
 press()
 if ran then bad("a hold: a tap acted") end
@@ -1625,6 +1634,26 @@ WCWinCross:Click("LeftButton", true)
 NOW = NOW + 1
 WCWinCross:Click("LeftButton", false)
 if ran ~= "held" then bad("a hold: held past its time, nothing ran") end
+
+-- with the mouse, a thing's secure act is its verb at the panel's foot, clicked through its secure surface,
+-- run inside the player's press
+PRESS = { words = "Cancel 4 for 12c", secure = true, fn = function() ran = WC.Pressing() end }
+MOUSE = true
+WC.Panel.OnChoose(K.built.items[1])
+local found
+for _, b in ipairs(K.ui.dockButtons) do
+	if b:IsShown() and b.action and b.action.label == "Cancel 4 for 12c" then found = b end
+end
+if not (found and found.surface) then bad("the mouse: no secure surface over the verb")
+else
+	ran = nil
+	found.surface:Position() -- a frame passes: the surface stands over its verb
+	for _, h in ipairs(found.surface.hooks.OnMouseDown or {}) do h(found.surface, "LeftButton") end
+	found.surface:Click("LeftButton", false)
+	if ran ~= true then bad("the mouse: the verb ran %s, not inside the player's press", tostring(ran)) end
+end
+MOUSE = false
+E.State = state
 return table.concat(problems, "\n")
 """
 

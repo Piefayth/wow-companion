@@ -21,7 +21,7 @@
 --     Direct clicks inside panel at any time; Chat header band keeps conversations clickable,
 --     drilled-in sub-places show Style.Trail at the top of the panel well. Doors and commands light
 --     with Lamp on hover and act on one click (a macro or secure act through a clipped secure overlay,
---     WCPanelPress inside the player's press); things
+--     WCWinPress inside the player's press); things
 --     select on click, stay lit, open on double-click, and show named Style.Button verbs anchored to
 --     the panel's bottom (including Open in <Tab>, Panels, Close). Right-click opens More.
 local S = WC.Style
@@ -194,14 +194,15 @@ local function ensureMouseSurface(marker, viewport)
 				end
 				if button == "LeftButton" then
 					if marker.panelBefore then marker.panelBefore() end
-					K.panelPress = marker.panelPress
+					local p = marker.panelPress
+					WC.Window.Pend(p and p.label, p and p.fn)
 					self:SetAttribute("macrotext1", marker.panelMacro)
 				end
 			end
 		end)
 		b:SetScript("PostClick", function(self)
 			self.down = nil
-			K.panelPress = nil
+			WC.Window.Pend(nil)
 			if not InCombatLockdown() then self:SetAttribute("macrotext1", nil) end
 			C_Timer.After(0.1, draw)
 		end)
@@ -242,14 +243,9 @@ local function ensureMouseSurface(marker, viewport)
 end
 
 -- A press clicked with the mouse through a marker's secure surface: its macro, or its secure act run
--- inside the player's press (WCPanelPress, as the surface's macro); nil press: the marker presses nothing
-local PANEL_PRESS = "/run WCPanelPress()"
-function WCPanelPress()
-	local p = K.panelPress
-	K.panelPress = nil
-	if not p or InCombatLockdown() then return end
-	WC.Press(p.label, p.fn)
-end
+-- inside the player's press (the window's one trampoline, WCWinPress: WindowKeys.lua); nil press: the
+-- marker presses nothing
+local WIN_PRESS = "/run WCWinPress()"
 local function pressSurface(marker, it, press, viewport)
 	if not press then
 		marker.panelMacro, marker.panelPress, marker.panelBefore = nil, nil, nil
@@ -259,7 +255,7 @@ local function pressSurface(marker, it, press, viewport)
 		end
 		return
 	end
-	marker.panelMacro = press.macro or PANEL_PRESS
+	marker.panelMacro = press.macro or WIN_PRESS
 	marker.panelPress = not press.macro and { label = press.words, fn = function() press.fn(it) end } or nil
 	marker.panelBefore = press.before and function() press.before(it) end or nil
 	marker.panelLabel = press.words
