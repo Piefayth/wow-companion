@@ -271,7 +271,7 @@ class Exposure:
         return i >= 0 and t <= ends[i]
 
 
-def replay(data, last_chunk):
+def replay(data, last_chunk, before=None):
     """Feed serialized chunks to Records and Checklist's production record dispatch.
 
     Only the client APIs used by the offline fold and ground reader are supplied.
@@ -311,6 +311,9 @@ def replay(data, last_chunk):
     c = g.HarvestChecklist
     exposure = Exposure()
     c.OnRecord(exposure.record, lua.table())
+    fold = c.journal.fold
+    if before is not None:
+        fold = lua.eval("function(f, cut) return function(r, at) if at < cut then f(r, at) end end end")(fold, before)
     if not last_chunk.is_file() or not last_chunk.stem.isdigit() or last_chunk.suffix != ".txt":
         raise ValueError("specify the last numbered .txt chunk in the snapshot")
     chunks = sorted((p for p in last_chunk.parent.glob("*.txt")
@@ -323,8 +326,10 @@ def replay(data, last_chunk):
         if i:
             digest.update(b"\0")
         digest.update(body)
-        records.Read(body, c.journal.fold)
+        records.Read(body, fold)
     exposure.finish()
+    if before is not None and exposure.end >= before:
+        raise ValueError("Harvest prefix overlaps the holdout on the calibrated log clock")
     print(len(chunks), "chunks, SHA-256", digest.hexdigest(), "last log epoch", exposure.end, flush=True)
     return lua, c, exposure, world_zones
 
@@ -391,16 +396,23 @@ def summarize(points, ground, spots, raster, step):
     for (x, y), n in points.items():
         q = cell(x, y, step)
         occupied[q] += n
-        if q in ground or any((cx-x)**2 + (cy-y)**2 <= r*r for cx, cy, r in spots):
+        if contains(q, x, y, ground, spots):
             hits += n
     total = occupied.total()
+    return dict(lines=total, hits=hits, recall=hits/total if total else None, **footprint(occupied, raster))
+
+
+def contains(q, x, y, ground, spots):
+    return q in ground or any((cx-x)**2 + (cy-y)**2 <= r*r for cx, cy, r in spots)
+
+
+def footprint(occupied, raster):
     grid_hits = sum(n for q, n in occupied.items() if q in raster)
     # Smallest empirical footprint capturing at least as many lines on the
     # same lattice. Repeated lines retain their weight in both coverages.
     target = (1 + bisect_left(list(accumulate(sorted(occupied.values(), reverse=True))), grid_hits)
               if grid_hits else 0)
-    return dict(lines=total, hits=hits, recall=hits/total if total else None,
-                occupied_cells=len(occupied), shown_cells=len(raster), raster_hits=grid_hits,
+    return dict(occupied_cells=len(occupied), shown_cells=len(raster), raster_hits=grid_hits,
                 equal_coverage_cells=target, area_ratio=len(raster)/target if target else None)
 
 

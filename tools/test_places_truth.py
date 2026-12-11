@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import places_truth as pt
+from places_holdout import split
 
 
 class TruthTest(unittest.TestCase):
@@ -111,6 +112,27 @@ class TruthTest(unittest.TestCase):
                 all_rows = next(r for r in csv.DictReader(src) if r["tier"] == "full" and r["sample"] == "all")
             self.assertEqual([all_rows[k] for k in ("lines", "scored_lines", "hits", "empty_pairs", "pooled_recall")],
                              ["3", "2", "1", "1", "0.5"])
+
+            # The final chunk header is admissible but its dialog is exactly at the cut.
+            lua, c, _, _ = pt.replay(root, root/"2.txt", before=pt.BOOT+5)
+            self.assertEqual(len(pt.display(lua, c, 7, 3).spots), 1)
+            self.assertFalse(pt.display(lua, c, 8, 3).spots)
+
+    def test_midnight_attack_cannot_change_the_training_map(self):
+        cut = 200000
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)/"positions.csv"
+            with path.open("w", newline="") as dest:
+                w = csv.writer(dest)
+                w.writerow(pt.POSITION_FIELDS)
+                for t, x, fight in ((cut-1, 0, 0), (cut, 9, 1)):
+                    w.writerow((7, 3, t, 0, 0, x, 0, fight, 0, 0, 1, fight, cut))
+            train, test, _ = split(path, cut, 4)
+            self.assertEqual(train[7, 3].calm, {(0, 0)})
+            self.assertEqual(train[7, 3].all, {(0, 0)})
+            self.assertEqual(train[7, 3].fights, 0)
+            [samples] = test[7, 3].values()
+            self.assertEqual([s.total() for s in samples], [1, 0, 1])
 
 
 if __name__ == "__main__":
