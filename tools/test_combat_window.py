@@ -840,7 +840,7 @@ WC.Companion.AddTab("Errands", function(p)
 		id = "macro_sub", title = "Target Place",
 		items = function()
 			return {
-				{ key = "m1", kind = "command", name = "Target mob", press = { words = "Target", macro = "/targetexact Scorpid" } },
+				{ key = "m1", kind = "command", name = "Target mob", action = { words = "Target", macro = "/targetexact Scorpid" } },
 			}
 		end,
 	}
@@ -849,15 +849,15 @@ WC.Companion.AddTab("Errands", function(p)
 		items = function()
 			return {
 				{ key = "read", kind = "thing", name = "Inspect errand",
-					press = { words = "Buy", secure = true, fn = function()
+					action = { words = "Buy", secure = true, fn = function()
 						assert(WC.Pressing(), "WCWinPress must run inside WC.Press!")
 						SECURE_ACT_COUNT = SECURE_ACT_COUNT + 1
 					end },
 					menu = { { "Remove errand", function() REMOVED_ERRAND = (REMOVED_ERRAND or 0) + 1 end, hold = 0.8 } } },
-				{ key = "door_to_macro", kind = "door", name = "Open target place", go = macroSub },
-				{ key = "cmd_fight", kind = "command", name = "Cast hearth", press = { words = "Cast", macro = "/use Hearthstone" } },
+				{ key = "door_to_macro", kind = "door", name = "Open target place", dest = { place = macroSub } },
+				{ key = "cmd_fight", kind = "command", name = "Cast hearth", action = { words = "Cast", macro = "/use Hearthstone" } },
 				{ key = "nonsec_hold", kind = "thing", name = "Clear note",
-					press = { words = "Clear", hold = 0.6, fn = function() NONSEC_HOLD_RAN = (NONSEC_HOLD_RAN or 0) + 1 end } },
+					action = { words = "Clear", hold = 0.6, fn = function() NONSEC_HOLD_RAN = (NONSEC_HOLD_RAN or 0) + 1 end } },
 			}
 		end,
 	}
@@ -870,7 +870,7 @@ WC.Companion.AddTab("Counter", function(p)
 		id = "counter", title = "Counter",
 		items = function()
 			return {
-				{ key = "posts", kind = "thing", name = "Your posts", press = { words = "Cancel", secure = true, fn = function() end } },
+				{ key = "posts", kind = "thing", name = "Your posts", action = { words = "Cancel", secure = true, fn = function() end } },
 			}
 		end,
 	}
@@ -1544,7 +1544,7 @@ CORE_AND_AGENT_FILES = (
     os.path.join(CORE, "SettingsPage.lua"),
     os.path.join(LINK, "CompanionSettings.lua"),
     os.path.join(CORE, "ToolMouse.lua"),
-    os.path.join(CORE, "ToolPage.lua"),
+    os.path.join(CORE, "Row.lua"), os.path.join(CORE, "PageChrome.lua"), os.path.join(CORE, "ToolPage.lua"),
     os.path.join(AGENT, "FocusArt.lua"),
     os.path.join(AGENT, "ItemView.lua"),
     os.path.join(AGENT, "Transcript.lua"),

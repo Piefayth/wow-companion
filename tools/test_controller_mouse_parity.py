@@ -409,6 +409,7 @@ def test_moneyrow_done_and_errands_header():
             ToolType = function(_, _, _, ch, _, done) CHANGE_FN, DONE_FN = ch, done end,
         }
     """)
+    lua.execute(open(os.path.join(CORE, "Row.lua"), encoding="utf-8").read())
     src = open(os.path.join(CORE, "ToolPage.lua"), encoding="utf-8").read()
     m = re.search(r"(?ms)^local WORTH =.*?^end$", src)
     assert m, "MoneyRow not found"
@@ -425,7 +426,7 @@ def test_moneyrow_done_and_errands_header():
             end,
             done = function(i) errs[i] = nil end,
         })
-        row.money.onCell(2)
+        row.widget.onCell(2)
         CHANGE_FN("999")
         assert(errs[2] == true, "validation error not recorded")
         DONE_FN()
@@ -453,7 +454,8 @@ def test_static_invariants():
     assert 'CreateFrame("EditBox"' not in cm
     assert 'WC.Style.FieldBox("WowCompanionToolBox")' in typing
     assert 'CreateFrame("EditBox", name, UIParent)' in open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read()
-    assert 'type(a.disabled) == "string"' in cm
+    chrome = open(os.path.join(CORE, "PageChrome.lua"), encoding="utf-8").read()
+    assert 'type(a.disabled) == "string"' in chrome
     style = open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read()
     assert 'pcall(WC.ChildFrame, "Frame", foot, true, nil, "InputIconTextureFrameTemplate")' in style
 

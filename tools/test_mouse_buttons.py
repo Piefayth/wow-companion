@@ -41,7 +41,7 @@ function MOUSE_WALK(tool, where, misses, settle)
 	local heard = setmetatable({}, { __mode = "k" })
 	local function hear(list)
 		for _, it in ipairs(list or {}) do
-			local p = it.press
+			local p = it.action
 			if p and p.fn and not heard[p] then
 				local fn = p.fn
 				p.fn = function(...) acted = true return fn(...) end
@@ -93,7 +93,7 @@ function MOUSE_WALK(tool, where, misses, settle)
 			local it = row and row.entry
 			local at = here .. " > " .. tostring(it and (it.name ~= "" and it.name or it.key))
 			if it and it.kind == "thing" then thing = thing or key end
-			if it and (it.kind == "door" or it.kind == "command") and not tool.IsDim(it) then
+			if it and (it.kind == "door" or it.kind == "command") and WC.Row.IsStop(it) then
 				count = count + 1
 				local chosen, top = tool.chosen, tool:Top()
 				if row.chosen then bad(at, "lit with the pointer away") end

@@ -44,7 +44,7 @@ end
 local function PRESS_KIND()
 	local tool = WC.AuctionBuying.tool
 	local it = tool and tool:InputRow()
-	local p = it and tool.PressOf(it)
+	local p = it and WC.Row.Action(it)
 	if not p then return nil end
 	if p.hold then return "hold" end
 	if p.secure or p.macro then return "secure" end
@@ -83,9 +83,9 @@ do
 		for _, row in pairs(self.list.painted) do
 			local it = row.entry
 			if it and row.shown ~= false then
-				local press, cant = self.PressOf(it), self.CantOf(it)
+				local press, cant = WC.Row.Action(it), WC.Row.Cant(it)
 				-- (with the mouse a thing is read whether or not it can act now: it is never dim for that)
-				if (row.dim and press) or (cant and not it.go and it.kind ~= "thing" and not row.dim)
+				if (row.dim and press) or (cant and not it.dest and it.kind ~= "thing" and not row.dim)
 					or (it.kind == "thing" and (row.dim or row.inert))
 					or (row.dim and (self.chosen == it.key or row.chosen or row.lamp:IsShown() or not row.inert)) then
 					out.rule = out.rule .. self:Top().id .. ":" .. tostring(it.key) .. " "
@@ -307,9 +307,9 @@ tool.chosen = "sell:2318"
 tool:Draw()
 if LOOK_ANSWER then LOOK_ANSWER() end -- its own read, asked as it was selected
 tool:Draw()
-out.waiting_right, out.waiting_button = rowOf("sell:2318").right, tool.PressOf(rowOf("sell:2318"))
-out.waiting_says = tool.CantOf(rowOf("sell:2318"))
-out.waiting_readable = not tool.list:RowOf("sell:2318").dim and not tool.IsDim(tool.list:RowOf("sell:2318").entry)
+out.waiting_right, out.waiting_button = rowOf("sell:2318").right, WC.Row.Action(rowOf("sell:2318"))
+out.waiting_says = WC.Row.Cant(rowOf("sell:2318"))
+out.waiting_readable = not tool.list:RowOf("sell:2318").dim and WC.Row.IsStop(tool.list:RowOf("sell:2318").entry)
 tool.chosen = "sell:4234"
 POSTING = { link = "L4234", state = "warned" }
 tool:Draw()
@@ -341,7 +341,7 @@ do
 	local kept = PLAN
 	PLAN = { { key = "g1", id = 9999, link = "cinch-owl", name = "Bandit Cinch of the Owl", q = 1, p = 500, post = true, commodity = false } }
 	tool:Home()
-	tool:Push(tool.items[2].go)
+	tool:Push(tool.items[2].dest.place)
 	tool.chosen = "sell:g1"
 	tool:Draw()
 	pad.menu()[1][2]()
@@ -366,7 +366,7 @@ do
 	BIDS = {}
 	PLAN = kept
 	tool:Home()
-	tool:Push(tool.items[2].go)
+	tool:Push(tool.items[2].dest.place)
 	tool.chosen = "sell:4234"
 	tool:Draw()
 	pad.menu()[1][2]()
@@ -539,22 +539,22 @@ do
 		return field, pt[4]
 	end
 	local field, offset = pose()
-	assert(rowOf("units").detail == "Checking stock" and rowOf("buy").cant)
+	assert(rowOf("units").detail == "Checking stock" and WC.Row.Cant(rowOf("buy")))
 	LOOK = fresh
 	ANSWER_ITEM(4234)
 	tool:Draw()
 	local ready, x = pose()
 	assert(ready == field and x == offset and rowOf("units").detail == "72 available")
 	pad.move(1, 0)
-	assert(rowOf("units").number.text == "2" and not rowOf("buy").cant)
+	assert(rowOf("units").number.text == "2" and not WC.Row.Cant(rowOf("buy")))
 	LOOK = nil
 	tool:Draw()
-	assert(rowOf("units").number.text == "2" and rowOf("buy").cant)
+	assert(rowOf("units").number.text == "2" and WC.Row.Cant(rowOf("buy")))
 	FAILED = {[4234]={why="no answer"}}
 	ANSWER_ITEM(4234)
 	tool:Draw()
 	local failed, fx = pose()
-	assert(failed == field and fx == offset and rowOf("units").detail == "Read failed" and rowOf("buy").cant)
+	assert(failed == field and fx == offset and rowOf("units").detail == "Read failed" and WC.Row.Cant(rowOf("buy")))
 	FAILED, LOOK = nil, fresh
 	tool:Draw()
 	pad.move(-1, 0)
@@ -822,7 +822,7 @@ do
 		for _, it in ipairs(tool.fields) do if it.key == "place" then row = it end end
 		local n = #PRESSED
 		HOLD_CROSS(1)
-		out.bid_unread = ("%s, %d pressed, asked again %s"):format(tostring(row.cant), #PRESSED - n, tostring(#ASKED_LOOKS > looks0 or LOOKED_ITEM == 9999))
+		out.bid_unread = ("%s, %d pressed, asked again %s"):format(tostring(WC.Row.Cant(row)), #PRESSED - n, tostring(#ASKED_LOOKS > looks0 or LOOKED_ITEM == 9999))
 		-- its look read nothing: said, and asked again by Refresh (square) alone, never at every draw
 		ANSWER_ITEM(9999)
 		FAILED = { [9999] = { why = "no answer" } }
@@ -833,7 +833,7 @@ do
 		local drawn = #ASKED_LOOKS - looks1
 		local refresh = pad.menu()[1]
 		refresh[2]()
-		out.bid_unanswered = ("%s, %d asked by draws, %d by %s"):format(tostring(row.cant), drawn, #ASKED_LOOKS - looks1 - drawn, refresh[1])
+		out.bid_unanswered = ("%s, %d asked by draws, %d by %s"):format(tostring(WC.Row.Cant(row)), drawn, #ASKED_LOOKS - looks1 - drawn, refresh[1])
 		FAILED = nil
 		NOT_LISTED = nil
 		tool:Draw()
@@ -842,7 +842,7 @@ do
 	UnitGUID = function() return "Player-1" end
 	LOOK.bids[1].bidder = "Player-1"
 	tool:Draw()
-	out.bid_highest = tostring(tool.formList:RowOf("place").dim) .. " " .. tostring(tool.PressOf(rowOf("place")) ~= nil)
+	out.bid_highest = tostring(tool.formList:RowOf("place").dim) .. " " .. tostring(WC.Row.Action(rowOf("place")) ~= nil)
 	LOOK.bids[1].bidder = nil
 	LOOK.bids[1].minBid = 0
 	tool:Draw()
@@ -937,7 +937,7 @@ do
 	MAILOPEN = mailWas
 	tool:Draw()
 	-- away from a mailbox Send is a dim door saying where it opens
-	out.send_away = MAILOPEN and "at a mailbox" or (rowOf("send").detail .. " " .. tostring(rowOf("send").dim))
+	out.send_away = MAILOPEN and "at a mailbox" or (rowOf("send").detail .. " " .. tostring(WC.Row.IsDim(rowOf("send"))))
 	local was = MAILOPEN
 	MAILOPEN, ATTACHED, WC.Mail.draft.to = true, { {}, {} }, "Ana"
 	tool:Draw()
@@ -983,7 +983,7 @@ do
 	pad.crossDown()
 	tool:Draw()
 	local labels = {}
-	for _, it in ipairs(tool.items) do labels[#labels + 1] = (it.label or "") .. ":" .. it.name .. ":" .. tostring(it.right) .. ":" .. tostring(it.press and it.press.words) end
+	for _, it in ipairs(tool.items) do labels[#labels + 1] = (it.label or "") .. ":" .. it.name .. ":" .. tostring(it.right) .. ":" .. tostring(it.action and it.action.words) end
 	out.yours_rows = table.concat(labels, "|")
 	tool:Home()
 	-- a panel's label stands over nothing too; Scan's panel is the house's reads, newest first; the
@@ -1059,7 +1059,7 @@ do
 		tool:Draw()
 		out.bids_door = ("%s|%s"):format(door().detail, tostring(door().right))
 		out.bids_behind = tableOf("bids")
-		tool:Push(door().go)
+		tool:Push(door().dest.place)
 		local rows = {}
 		for _, it in ipairs(tool.items) do
 			rows[#rows + 1] = ("%s%s %s %s"):format(it.key, it.label and ("[" .. it.label .. "]") or "", it.name, tostring(it.right))
@@ -1103,7 +1103,7 @@ do
 		for _, it in ipairs(tool.items) do if it.key == "selling" then door = it end end
 		out.sell_door_held = door.detail
 		out.sell_table_held = tableOf("selling")
-		tool:Push(door.go)
+		tool:Push(door.dest.place)
 		local rows = {}
 		for _, it in ipairs(tool.items) do rows[#rows + 1] = ("%s[%s]%s"):format(it.key, tostring(it.label), it.detail and (" " .. it.detail) or "") end
 		out.sell_rows_held = table.concat(rows, ",")
@@ -1114,7 +1114,7 @@ do
 			{ key = "b", id = 4234, link = "Lb", name = "B", q = 1, blocked = "no deposit named", why = "no deposit named" },
 			{ key = "c", id = 4234, link = "Lc", name = "C", q = 1, unpriced = true, why = "no price" } }
 		tool:Draw()
-		tool:Push(door.go)
+		tool:Push(door.dest.place)
 		rows = {}
 		for _, it in ipairs(tool.items) do rows[#rows + 1] = ("%s%s%s"):format(it.key, it.label and ("[" .. it.label .. "]") or "", it.detail and (" " .. it.detail) or "") end
 		out.sell_grouped = table.concat(rows, ",")
@@ -1139,9 +1139,10 @@ do
 			if high == 240 then out.front_plans = built end
 			local lowest, seen, shownPosts, shownHeld, mores = 0, {}, 0, 0, {}
 			for _, r in ipairs(REGIONS) do
-				if r.parent == detail and r.kind == "FontString" and r.shown and r.points[1] and r.points[1][2] == detail and (r.text or "") ~= "" then
-					local y = r.points[1][5] or 0
-					if y - 16 < -high then faults[#faults + 1] = ("%d: %s under the foot"):format(high, r.text) end
+				if r.parent == tool.facts.content and r.kind == "FontString" and r:IsVisible() and r.points[1] and r.points[1][2] == r.parent and (r.text or "") ~= "" then
+					local anchor, y = r.points[1][1], r.points[1][5] or 0
+					local below = anchor == "RIGHT" and 8 or 16
+					if y - below < -high then faults[#faults + 1] = ("%d: %s at %s %d extends %d below anchor (width %d)"):format(high, r.text, anchor, y, below, tool.facts.content:GetWidth()) end
 					seen[r.text] = true
 					if r.text:find("^%d+ more$") then mores[#mores + 1] = r.text end
 					if r.text:find("^Post %d") then shownPosts = shownPosts + 1 end
@@ -1155,9 +1156,9 @@ do
 			if shownPosts < 12 then want[#want + 1] = (12 - shownPosts) .. " more" end
 			if shownHeld < 12 then want[#want + 1] = (12 - shownHeld) .. " more" end
 			table.sort(want)
-			local folded = #mores == 0 and seen["12"]
-			if not seen["TO POST"] then faults[#faults + 1] = high .. ": TO POST not in sight" end
-			if not seen["NOT TO POST"] then faults[#faults + 1] = high .. ": NOT TO POST not in sight" end
+			local folded = #mores == 0 and seen["TO POST (12)"] and seen["NOT TO POST (12)"]
+			if not (folded or seen["TO POST"]) then faults[#faults + 1] = high .. ": TO POST not in sight" end
+			if not (folded or seen["NOT TO POST"]) then faults[#faults + 1] = high .. ": NOT TO POST not in sight" end
 			if not folded and table.concat(mores, ",") ~= table.concat(want, ",") then
 				faults[#faults + 1] = ("%d: says %s, leaves out %s"):format(high, table.concat(mores, ","), table.concat(want, ","))
 			end
@@ -1190,7 +1191,7 @@ do
 				tool:Draw()
 				local seen, more, labels = {}, 0, {}
 				for _, r in ipairs(REGIONS) do
-					if r.parent == detail and r.kind == "FontString" and r.shown and r.points[1] and r.points[1][2] == detail and (r.text or "") ~= "" then
+					if r.parent == tool.facts.content and r.kind == "FontString" and r:IsVisible() and r.points[1] and r.points[1][2] == r.parent and (r.text or "") ~= "" then
 						-- each word's own height as laid (wrapped words are taller than a line)
 						if (r.points[1][5] or 0) - math.max(16, r:GetStringHeight()) < -high then
 							others[#others + 1] = ("%s %d: %s under the foot"):format(door[1], high, r.text:sub(1, 20))
@@ -1205,7 +1206,7 @@ do
 					if (labels[label] or 0) > 1 then others[#others + 1] = ("%s %d: %s is %d runs"):format(door[1], high, label, labels[label]) end
 				end
 				-- the Inbox in a panel too low for lines: each kind its label and all it holds
-				if door[1] == "inbox" and high == 60 and not (seen["INBOX"] and (seen["24"] or seen["24 more"])) then
+				if door[1] == "inbox" and high == 60 and not (seen["INBOX (24)"] or seen["INBOX"] and seen["24 more"]) then
 					others[#others + 1] = "inbox 60: did not account for all 24 letters"
 				end
 				if high == 240 and more == 0 then others[#others + 1] = door[1] .. ": a low panel cut nothing, or did not say so" end
@@ -1254,7 +1255,7 @@ do
 	local function band()
 		tool:Draw()
 		local _, age, picture = tool:Top().head(tool)
-		local l = tool.indicators.items
+		local l = tool.header.indicators.items
 		return tostring(age) .. " " .. tostring(picture) .. " " .. tostring(l[1].tex.texture) .. " " .. tostring(l[1].on) .. " " .. tostring(l[2].on)
 	end
 	local wasOpen, wasMail = OPEN, MAILOPEN
@@ -1641,7 +1642,7 @@ tool:Home()
 local function door(key) for _, it in ipairs(tool.items) do if it.key == key then return it end end end
 tool:Push({ id = "dummy", title = "x", items = function() return {} end })
 tool:Home()
-out.box_away = tostring(tool.list:RowOf("inbox").dim) .. "," .. tostring(tool.list:RowOf("send").dim) .. "," .. tostring(door("send").go ~= nil)
+out.box_away = tostring(tool.list:RowOf("inbox").dim) .. "," .. tostring(tool.list:RowOf("send").dim) .. "," .. tostring(door("send").dest ~= nil)
 out.box_label = door("inbox").label
 tool.chosen = "inbox"
 tool:Draw()
@@ -1667,7 +1668,7 @@ do
 	tool:Draw()
 	local it
 	for _, x in ipairs(tool.items) do if x.key == tool.chosen then it = x end end
-	out.away_cursor = tostring(tool.chosen) .. ":" .. tostring(it and it.go ~= nil)
+	out.away_cursor = tostring(tool.chosen) .. ":" .. tostring(it and it.dest ~= nil)
 	OPEN = was
 	tool:Home()
 	tool:Draw()
@@ -1743,12 +1744,12 @@ local function fits(push)
 	end
 end
 fits(nil)
-fits(function() tool:Push(tool.items[2].go) end)
+fits(function() tool:Push(tool.items[2].dest.place) end)
 fits(function() tool:Push(WC.AuctionBuying.front) end)
 fits(function() tool:Push(WC.AuctionBuying.BuyPlace(4234)) end)
 -- a shelf of items, with its views
 local function into(key)
-	for _, it in ipairs(tool.items) do if it.key == key and it.go then return tool:Push(it.go) end end
+	for _, it in ipairs(tool.items) do if it.key == key and it.dest then return tool:Push(it.dest.place) end end
 end
 fits(function()
 	tool:Push(WC.AuctionBuying.front)
@@ -1771,7 +1772,7 @@ WC.Market.ScanWait = function() return WAIT end
 tool:Draw()
 local function scanSays()
 	for i, it in ipairs(tool.items) do
-		if it.key == "scan" then return tool.list.painted[i].detail.text, it.press ~= nil end
+		if it.key == "scan" then return tool.list.painted[i].detail.text, it.action ~= nil end
 	end
 end
 local function second()
@@ -1927,7 +1928,7 @@ local function timed(name, push)
 	if ms > 8 then slow[#slow + 1] = ("%s %.1f ms"):format(name, ms) end
 end
 timed("Counter", nil)
-timed("Sell", function() tool:Push(tool.items[2].go) end)
+timed("Sell", function() tool:Push(tool.items[2].dest.place) end)
 timed("Buy", function() tool:Push(WC.AuctionBuying.front) end)
 timed("Buy page", function() tool:Push(WC.AuctionBuying.BuyPlace(4234)) end)
 -- the catalogue of the whole read, built ahead: no frame of its slices over the room (every item
@@ -2257,7 +2258,7 @@ do
 	local bars, emptied = 0, 0
 	for _ = 1, 3000 do
 		frames(1, "kept")
-		if tool.progress.shown then bars = bars + 1 end
+		if tool.header.progress.shown then bars = bars + 1 end
 		if #tool.items == 0 then emptied = emptied + 1 end
 		if not WC.AuctionBuying.Building() and tool:Top().progress(tool) == nil and tool.items[1].it == cat.items[tool.items[1].id] then break end
 	end
@@ -2447,8 +2448,8 @@ do
 		tool:Draw()
 		tool.Lines = real
 		for _, r in ipairs(REGIONS) do
-			if r.parent == detail and r.kind == "FontString" and r.shown and r.points[1] and r.points[1][2] == detail then
-				lowest = math.min(lowest, r.points[1][5] or 0)
+			if r.parent == tool.facts.content and r.kind == "FontString" and r:IsVisible() and r.points[1] and r.points[1][2] == r.parent then
+				lowest = math.min(lowest, (tool.facts.scroll.points[1][5] or 0) + (r.points[1][5] or 0))
 			end
 		end
 		return table.concat(said, "|"), tool.chart:IsShown() and tool.chart:GetHeight() or nil, lowest
@@ -2469,7 +2470,7 @@ do
 			if (chart ~= nil) ~= (bareChart ~= nil) then fault(at, "the chart", chart and "came" or "went", "with the item") end
 			if chart and chart < 110 then fault(at, "the chart under its least") end
 			local area, block = tool.itemArea, tool.itemBlock
-			local whole = WC.Style.TipHeight(WC.Style.ItemTip(link), tool.detailWidth - 6)
+			local whole = WC.Style.TipHeight(WC.Style.ItemTip(link), tool.detailWidth - WC.ScrollBar.ROOM)
 			if area.shown then
 				local top = area.points[1][5]
 				if top - area.h < -high then fault(at, "the item's area runs under the panel's foot") end
@@ -2506,17 +2507,17 @@ do
 		LISTINGS = { { auction = 7, id = 4234, link = link, units = 20, each = 185, status = "active", left = 7000 } }
 		tool:Home()
 		tool:Draw()
-		for _, it in ipairs(tool.items) do if it.key == "selling" then tool:Push(it.go) end end
+		for _, it in ipairs(tool.items) do if it.key == "selling" then tool:Push(it.dest.place) end end
 		walk("Sell", "sell:k", link)
 		tool:Home()
-		for _, it in ipairs(tool.items) do if it.key == "yours" then tool:Push(it.go) end end
+		for _, it in ipairs(tool.items) do if it.key == "yours" then tool:Push(it.dest.place) end end
 		walk("Posts", "auction:7", link)
 	end
 	-- another item begins at its top
 	detail:SetHeight(560)
 	PLAN = { { key = "a", id = 4234, link = "setpiece", name = "a", q = 1, p = 185, post = true }, { key = "b", id = 4234, link = "pattern", name = "b", q = 1, p = 185, post = true } }
 	tool:Home()
-	for _, it in ipairs(tool.items) do if it.key == "selling" then tool:Push(it.go) end end
+	for _, it in ipairs(tool.items) do if it.key == "selling" then tool:Push(it.dest.place) end end
 	tool.chosen = "sell:a"
 	tool:Draw()
 	tool.itemArea.scripts.OnMouseWheel(tool.itemArea, -1)
@@ -2565,13 +2566,13 @@ do
 		local n = #tool.items
 		local want, visited = {}, {}
 		for _, it in ipairs(tool.items) do
-			if not tool.IsDim(it) then want[#want + 1] = it.key end
+			if WC.Row.IsStop(it) then want[#want + 1] = it.key end
 		end
 		tool:Move(-math.max(1, n))
 		local function record()
 			if tool.chosen then
 				local it = tool:Chosen()
-				if tool.IsDim(it) then
+				if not WC.Row.IsStop(it) then
 					faults[#faults + 1] = tag .. ": cursor landed on dim row " .. tostring(tool.chosen)
 				end
 				if not visited[tool.chosen] then CHECK_ROW_INPUT(tool, pad) end
@@ -2597,8 +2598,8 @@ do
 		local it, row = at(key)
 		if not it then faults[#faults + 1] = name .. ": no row " .. key return unplant() end
 		if not row or row.dim ~= (it.kind ~= "thing") then faults[#faults + 1] = name .. ": wrong row appearance" end
-		if tool.PressOf(it) then faults[#faults + 1] = name .. ": its row still has a press" end
-		if tool.CantOf(it) ~= word then faults[#faults + 1] = ("%s: cant is %s, wanted %s"):format(name, tostring(tool.CantOf(it)), word) end
+		if WC.Row.Action(it) then faults[#faults + 1] = name .. ": its row still has a press" end
+		if WC.Row.Cant(it) ~= word then faults[#faults + 1] = ("%s: cant is %s, wanted %s"):format(name, tostring(WC.Row.Cant(it)), word) end
 		-- a thing is still a stop to read (the player, 2026-12-08: greyed "but you could see what was
 		-- there"), its press none; any other row that cannot act is no stop and inert
 		local thing = it.kind == "thing"
@@ -2619,7 +2620,7 @@ do
 		checkWalk(name)
 		unplant()
 		it, row = at(key)
-		if not (it and tool.PressOf(it)) or (row and row.dim) or tool.chosen ~= key then
+		if not (it and WC.Row.Action(it)) or (row and row.dim) or tool.chosen ~= key then
 			faults[#faults + 1] = name .. ": unplanted, not usable again"
 		end
 	end
@@ -2672,14 +2673,14 @@ do
 	CANT.post = "Busy"
 	at("sell:4234")
 	local refused = tool.list:RowOf("sell:2318")
-	if refused.dim or tool.PressOf(refused.entry) or tool.CantOf(refused.entry) ~= "Busy" then faults[#faults + 1] = "Busy must disable only Post" end
+	if refused.dim or WC.Row.Action(refused.entry) or WC.Row.Cant(refused.entry) ~= "Busy" then faults[#faults + 1] = "Busy must disable only Post" end
 	CANT.post = nil
 	at("sell:4234")
 	if tool.list:RowOf("sell:2318").dim then faults[#faults + 1] = "sell: a row not under the cursor stayed dim" end
 	-- a held-back row acts (Put back): never dim, its word "held"
 	MARKS["2318"] = "hold"
 	local held, heldRow = at("sell:2318")
-	if heldRow.dim or not tool.PressOf(held) or held.right ~= "held" then faults[#faults + 1] = "sell: a held-back row is dim, or has no Put back, or no word" end
+	if heldRow.dim or not WC.Row.Action(held) or held.right ~= "held" then faults[#faults + 1] = "sell: a held-back row is dim, or has no Put back, or no word" end
 	MARKS["2318"] = nil
 	tool.chosen = "sell:4234"
 	tool:Draw()
@@ -2687,7 +2688,7 @@ do
 	CANT.post = "Gold"
 	at("sell:4234")
 	local post = assert(tool.formList:RowOf("post"))
-	assert(post.dim and post.inert and tool.CantOf(post.entry) == "Gold" and not tool.PressOf(post.entry))
+	assert(post.dim and post.inert and WC.Row.Cant(post.entry) == "Gold" and not WC.Row.Action(post.entry))
 	post:GetScript("OnClick")(post, "LeftButton")
 	CANT.post = nil
 	pad.circle()
@@ -2697,7 +2698,7 @@ do
 	holds("cancel, a purchase out", "auction:7", function() PENDING = { id = 1, n = 1, state = "sent" } end, "Busy", function() PENDING = nil end)
 	OPEN = nil
 	local awayPost, awayPostRow = at("auction:7")
-	if not (awayPost and not awayPostRow.dim and not tool.PressOf(awayPost) and tool.chosen == "auction:7") then
+	if not (awayPost and not awayPostRow.dim and not WC.Row.Action(awayPost) and tool.chosen == "auction:7") then
 		faults[#faults + 1] = "posts, away: active row should be a readable stop with no Cancel"
 	end
 	checkWalk("posts away")
@@ -2726,7 +2727,7 @@ do
 			{ minBid = 60, auctionID = 602, link = "cinch-monkey", left = 2 } } }
 	tool:Home()
 	tool:Push(WC.AuctionBuying.BuyPlace(9999))
-	if tool.list:RowOf("bid:601").dim or tool.list:RowOf("bid:601").entry.go or tool.CantOf(tool.list:RowOf("bid:601").entry) ~= "Yours" or not tool.list:RowOf("bid:602").entry.press then
+	if tool.list:RowOf("bid:601").dim or tool.list:RowOf("bid:601").entry.dest or WC.Row.Cant(tool.list:RowOf("bid:601").entry) ~= "Yours" or not tool.list:RowOf("bid:602").entry.action then
 		faults[#faults + 1] = "bid-only listing: own readable, other accepts a bid"
 	end
 	checkWalk("gear listings with own bid")
@@ -2737,7 +2738,7 @@ do
 	at("listing:502")
 	local other = tool.list:RowOf("listing:502")
 	local mine = tool.list:RowOf("listing:501")
-	if other.dim or mine.dim or tool.PressOf(mine.entry) or tool.PressOf(other.entry) or tool.chosen ~= "listing:502" then
+	if other.dim or mine.dim or WC.Row.Action(mine.entry) or WC.Row.Action(other.entry) or tool.chosen ~= "listing:502" then
 		faults[#faults + 1] = "a purchase out: a listing lost selection or allowed another purchase"
 	end
 	PENDING = nil
@@ -2747,11 +2748,11 @@ do
 		CANT.buy = why
 		tool:Draw()
 		local row = tool.formList:RowOf("place")
-		assert(row.dim and row.inert and tool.CantOf(row.entry)==why and not tool.PressOf(row.entry))
+		assert(row.dim and row.inert and WC.Row.Cant(row.entry)==why and not WC.Row.Action(row.entry))
 	end
 	CANT.buy = nil
 	tool:Draw()
-	assert(tool.PressOf(tool.formList:RowOf("place").entry))
+	assert(WC.Row.Action(tool.formList:RowOf("place").entry))
 	-- Whole-row disabled look check (Style.List's applyRowDim): every element of a row greyed/desaturated
 	-- when dim (never gold/bronze), and cleanly restored when dim is removed
 	do
@@ -3057,7 +3058,7 @@ dur.choices.pick(2); assert(LASTS["2318"] == 2)
 -- place on the way left as Pop leaves it; the current one is words alone
 do
 	local function crumb(words)
-		for _, b in ipairs(tool.crumbs.buttons) do if b.shown and b.text.text == words then return b end end
+		for _, b in ipairs(tool.header.trail.buttons) do if b.shown and b.text.text == words then return b end end
 	end
 	tool:Home(); click("buying"); tool:Push(WC.AuctionBuying.BuyPlace(4234))
 	local here = crumb(tool:Top().title)
@@ -3225,7 +3226,7 @@ do
 	assert(field("amount").money.copper==42)
 	local b4 = #PRESSED
 	edit("amount", "125", 3); tool:Draw()
-	assert(command().dim and not tool.PressOf(command().entry) and #PRESSED==b4)
+	assert(command().dim and not WC.Row.Action(command().entry) and #PRESSED==b4)
 	edit("amount", "65", 3); tool:Draw()
 	assert(#PRESSED==b4 and command().entry.name=="Bid 65c")
 	act(command())

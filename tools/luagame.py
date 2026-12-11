@@ -434,6 +434,9 @@ end
 def rows(lua):
     """ROWS_ONE and ROWS_LIST (above) into a test's runtime, after Style.lua: the check every drawn list
     is held to, its rows each their own identity and one of them lit."""
+    for name in ("Row.lua", "PageChrome.lua"):
+        with open(os.path.join(ROOT, "addon", "WowCompanion", name), encoding="utf-8") as source:
+            lua.execute(source.read())
     lua.execute(ROWS)
 
 

@@ -62,7 +62,7 @@ function CROSS_WALK(tool, page, name, misses, settle)
 	local heard = setmetatable({}, { __mode = "k" })
 	local function hear(list)
 		for _, it in ipairs(list or {}) do
-			local p = it.press
+			local p = it.action
 			if p and p.fn and not heard[p] then
 				local fn = p.fn
 				p.fn = function(...)
@@ -90,10 +90,10 @@ function CROSS_WALK(tool, page, name, misses, settle)
 	end
 	local seen = {}
 	local function shape(it)
-		local p = tool.PressOf(it)
+		local p = WC.Row.Action(it)
 		local how = not p and "none" or p.hold and "hold" or p.secure and "secure" or p.macro and "macro" or p.fn and "fn" or "words"
 		-- each door its own: what is behind it is walked
-		return table.concat({ tostring(it.kind), how, it.go and tostring(it.go.id or it.go.title) or "", tool.formFocus and "field" or "" }, "/")
+		return table.concat({ tostring(it.kind), how, it.dest and tostring(it.dest.place.id or it.dest.place.title) or "", tool.formFocus and "field" or "" }, "/")
 	end
 	local function promised()
 		for _, p in ipairs(page.pad.prompts()) do
@@ -145,8 +145,8 @@ function CROSS_WALK(tool, page, name, misses, settle)
 			if not done[sig] then
 				done[sig] = true
 				local here = where .. " > " .. tostring(it.name or it.key) .. " [" .. sig .. "]"
-				WALKED[#WALKED + 1] = here .. (tool.CantOf(it) and (" cant " .. tostring(tool.CantOf(it))) or "")
-				local press = tool.PressOf(it)
+				WALKED[#WALKED + 1] = here .. (WC.Row.Cant(it) and (" cant " .. tostring(WC.Row.Cant(it))) or "")
+				local press = WC.Row.Action(it)
 				local want = "WCWinCross"
 				if BOUND.PAD1 ~= want then
 					misses[#misses + 1] = here .. ": cross bound to " .. tostring(BOUND.PAD1) .. ", wanted " .. want

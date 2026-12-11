@@ -84,12 +84,7 @@ local function copyData(v)
 	return out
 end
 
--- the rows' rules: the tool pages' own (ToolPage.lua's WC.RowRules); no row is no stop
-local RULES = WC.RowRules
-local cantOf, pressOf = RULES.CantOf, RULES.PressOf
-local function isDim(it) return not it or RULES.IsDim(it) end
-local function noStop(it) return not it or RULES.NoStop(it) end
-local function pointerLit(it) return it and RULES.PointerLit(it) end
+local R = WC.Row
 
 -- Forward declarations
 local draw, layout, exitPanel, pushPlace, pushAddress, popPlace, popTo, openHistory, closePanel, selectHistory, openInTab
@@ -129,15 +124,20 @@ function owner:VerbMenu(entry, marker)
 end
 WC.RowOwner(owner.name, owner)
 
--- The controller's cross: the tool pages' own (ToolPage.lua's WC.RowCross), its hold and armed tap on K:
--- a door goes in (its address, or a sub-page), a thing's or a command's verb acts, a greyed verb says why
+local function address(it)
+	return it and it.dest and it.dest.to
+end
+local function rowOpen(it)
+	local addr = address(it)
+	if addr then return { words = it.name, fn = function() pushAddress(addr, it.name) end } end
+	local place = it.dest and it.dest.place
+	if place then return { words = it.dest.title or place.title or it.name, fn = function() pushPlace(place) end } end
+end
+
 local cross = WC.RowCross(K, {
 	row = function() return P.Chosen() end,
 	active = function() return K.entered and not WC.Mouse() end,
-	open = function(it)
-		if it.to then return { words = it.name, fn = function() pushAddress(it.to, it.name) end } end
-		if it.go then return { words = it.go.title or it.name, fn = function() pushPlace(it.go) end } end
-	end,
+	open = rowOpen,
 	draw = function() draw() end,
 	later = function() C_Timer.After(0.1, draw) end,
 	rowOf = function(ident) return K.list and K.list:RowOf(ident) end,
@@ -157,14 +157,7 @@ end
 -- Build or reuse all panel frames attached to the Companion window (100% WC.ChildFrame, dev-load safe).
 local function ensureUI(frame)
 	if not frame then return nil end
-	if K.ui and K.ui.frame == frame then
-		if K.ui.mapView and not K.ui.mapView.overlay then
-			K.ui.mapView:Hide()
-			K.ui.mapView = WC.MapView(K.ui.panel)
-			K.ui.mapView:Hide()
-		end
-		return K.ui
-	end
+	if K.ui and K.ui.frame == frame then return K.ui end
 
 	local ui = { frame = frame }
 	local rock = WC.ChildFrame("Frame", frame, true)
@@ -198,24 +191,12 @@ local function ensureUI(frame)
 		local head = WC.ChildFrame("Frame", band, true)
 		head:SetAllPoints()
 		head:Hide()
-		local back = WC.ChildFrame("Button", head, true)
-		back:SetSize(24, 24)
-		back.art = back:CreateTexture(nil, "ARTWORK")
-		back.art:SetAllPoints()
-		back.art:SetAtlas("common-icon-backarrow")
-		back.art:SetVertexColor(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3])
-		back:SetScript("OnClick", function() popPlace() end)
-		WC.MarkIgnored(back)
-		local ind = S.HeadIndicators(head, function() draw() end)
-		local trail = S.Trail(head, function(c)
-			if c.at == 1 then exitPanel()
-			elseif c.at and c.at > 1 then popTo(c.at - 1) end
-		end)
-		local state = S.Font(head, S.FONT.caption)
-		state:SetJustifyH("RIGHT")
-		state:SetWordWrap(false)
-		state:SetPoint("RIGHT", head, "RIGHT", -S.HEAD_END, S.HeadLine(S.SIZE.caption))
-		ui.head, ui.headBack, ui.headInd, ui.headTrail, ui.headState = head, back, ind, trail, state
+		ui.head = head
+		ui.header = WC.PageHeader(head, {
+			back = function() popPlace() end, indicators = function() draw() end,
+			inset = S.HEAD_PAD, edge = S.HEAD_END,
+			pick = function(c) if c.at == 1 then exitPanel() elseif c.at then popTo(c.at - 1) end end,
+		})
 	end
 
 	-- Panel title (depth 1) and mouse sub-trail (depth > 1), plain typography inside well (no chrome bar).
@@ -226,17 +207,10 @@ local function ensureUI(frame)
 	local subHead = WC.ChildFrame("Frame", panel, true)
 	subHead:SetHeight(24)
 	subHead:Hide()
-	local subBack = WC.ChildFrame("Button", subHead, true)
-	subBack:SetSize(20, 20)
-	subBack:SetPoint("LEFT", 0, 0)
-	subBack.art = subBack:CreateTexture(nil, "ARTWORK")
-	subBack.art:SetAllPoints()
-	subBack.art:SetAtlas("common-icon-backarrow")
-	subBack.art:SetVertexColor(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3])
-	subBack:SetScript("OnClick", function() popPlace() end)
-	WC.MarkIgnored(subBack)
-	local subTrail = S.Trail(subHead, function(c) if c.at then popTo(c.at) end end)
-	ui.subHead, ui.subBack, ui.subTrail = subHead, subBack, subTrail
+	ui.subHead = subHead
+	ui.subHeader = WC.PageHeader(subHead, { back = function() popPlace() end,
+		pick = function(c) if c.at then popTo(c.at) end end })
+
 
 	-- View chips (Style.Chips)
 	ui.chips = S.Chips(panel)
@@ -260,34 +234,9 @@ local function ensureUI(frame)
 	-- Scrollable content area (TipBlock + Lines + Compare tables + Style.List)
 	local scrollHost = WC.ChildFrame("Frame", panel, true)
 	ui.scrollHost = scrollHost
-	local scroll = WC.ChildFrame("ScrollFrame", scrollHost, true)
-	scroll:SetPoint("TOPLEFT")
-	scroll:SetPoint("BOTTOMRIGHT")
-	local content = WC.ChildFrame("Frame", scroll, true)
-	content:SetSize(1, 1)
-	scroll:SetScrollChild(content)
-	local barWell = WC.ChildFrame("Frame", scrollHost, true)
-	barWell:SetPoint("TOPRIGHT", 0, 0)
-	barWell:SetPoint("BOTTOMRIGHT", 0, 0)
-	barWell:SetWidth(40)
-	WC.MarkIgnored((WC.ScrollBar.Build(barWell, scroll, 0, scrollHost:GetFrameLevel())))
-	barWell:Hide()
-	scroll:EnableMouseWheel(true)
-	scroll:SetScript("OnMouseWheel", function(self, delta)
-		local most = math.max(0, content:GetHeight() - self:GetHeight())
-		self:SetVerticalScroll(math.min(most, math.max(0, self:GetVerticalScroll() - delta * 36)))
-		if ui.list then ui.list:View(self:GetVerticalScroll(), self:GetHeight()) end
-	end)
-	local fade = WC.ChildFrame("Frame", scrollHost, true)
-	fade:SetPoint("BOTTOMLEFT")
-	fade:SetPoint("BOTTOMRIGHT")
-	fade:SetHeight(24)
-	fade:SetFrameLevel(scrollHost:GetFrameLevel() + 10)
-	local fadeArt = fade:CreateTexture(nil, "OVERLAY")
-	fadeArt:SetTexture([[Interface\Common\ShadowOverlay-Bottom]])
-	fadeArt:SetAllPoints()
-	fade:Hide()
-	ui.scroll, ui.content, ui.barWell, ui.fade = scroll, content, barWell, fade
+	ui.host = WC.ScrollHost(scrollHost)
+	local content = ui.host.content
+	ui.scroll, ui.content = ui.host.scroll, content
 
 	ui.tipBlock = S.TipBlock(content)
 	ui.lines = WC.Lines(content)
@@ -301,10 +250,12 @@ local function ensureUI(frame)
 		end
 	)
 	-- Mouse verb dock anchored to bottom of panel (targets never shift while data loads).
-	local dock = WC.ChildFrame("Frame", panel, true)
-	dock:Hide()
-	ui.dock = dock
-	ui.dockButtons = {}
+	ui.verbs = WC.VerbDock(panel, owner, { wrap = true })
+	ui.dock, ui.dockButtons = ui.verbs.frame, ui.verbs.buttons
+	ui.dock:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", S.PANEL_PAD, S.PANEL_PAD)
+	ui.dock:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -S.PANEL_PAD, S.PANEL_PAD)
+	ui.dock:Hide()
+	ui.scroll:HookScript("OnVerticalScroll", function(scroll) ui.list:View(scroll:GetVerticalScroll(), scroll:GetHeight()) end)
 
 	K.ui, K.panel, K.list = ui, panel, ui.list
 	WC.KeptHook(K, "size", frame, "OnSizeChanged", function()
@@ -367,27 +318,38 @@ local function buildCurrent()
 	return built
 end
 
--- the list a built page lays: its rows, and where it says its parts' order (built.flow: PanelBuild's,
--- the answer's sections in order) a room among them for each part of lines or a table (Style.List's
--- room), so they stand where the answer put them; made once a build
-local function rowsOf(built)
-	if not (built.flow and #built.flow > 0) then return built.items or {} end
-	if built.laid then return built.laid end
-	local laid = {}
-	for _, part in ipairs(built.flow) do
-		if part.lines then
-			laid[#laid + 1] = { room = 0, block = part.lines }
-		else
-			for k = part.items[1], part.items[2] do laid[#laid + 1] = built.items[k] end
+-- Provider rows and flow ranges belong to PanelBuild. Give Style.List a separate
+-- display row for each position and translate provider actions at this boundary.
+local function displayPage(page)
+	local built = setmetatable({ items = {} }, { __index = page })
+	for i, spec in ipairs(page.items or {}) do
+		local row = R.Display(spec)
+		row.kind = spec.kind or "fact"
+		row.disabled = spec.disabled or spec.dim
+		row.dest, row.secondary = spec.dest or spec.to and { to = spec.to } or spec.go and { place = spec.go }, spec.secondary or spec.square
+		if not spec.action and (spec.press or spec.cant or spec.wait or spec.noCombat or spec.go and spec.go.noCombat) then
+			row.action = setmetatable({ cant = spec.cant, wait = spec.wait,
+				noCombat = spec.noCombat or spec.go and spec.go.noCombat or nil }, { __index = spec.press or {} })
+		end
+		built.items[i] = row
+	end
+	local rows = built.items
+	if page.flow and #page.flow > 0 then
+		rows = {}
+		for _, part in ipairs(page.flow) do
+			if part.lines then rows[#rows + 1] = R.Block { block = part.lines }
+			else
+				for i = part.items[1], part.items[2] do rows[#rows + 1] = built.items[i] end
+			end
 		end
 	end
-	built.laid = laid
-	return laid
+	built.laid = rows
+	return built
 end
 
 function P.Chosen()
 	if not (K.built and K.chosen and K.list) then return nil end
-	local items = rowsOf(K.built)
+	local items = K.built.laid
 	local i = K.list:Find(items, K.chosen)
 	return i and items[i] or nil
 end
@@ -403,7 +365,7 @@ end
 -- row's key (a mark picked lights the thing's first row: its identity is its key)
 local function syncMapSelection(built)
 	if not (built and built.map) then return end
-	local lit, items = activeLit(), rowsOf(built)
+	local lit, items = activeLit(), built.laid
 	local at = lit ~= nil and K.list and K.list:Find(items, lit)
 	local key = at and items[at].key
 	if not key then return end
@@ -507,34 +469,25 @@ end
 local function layDock(ui, innerW, built)
 	if not WC.Mouse() then
 		ui.dock:Hide()
-		for _, b in ipairs(ui.dockButtons) do
-			b:Hide()
-			if b.surface and not InCombatLockdown() then b.surface:Hide() end
-		end
-		return 0
+		return
 	end
 	local verbs = {}
 	local it = P.Chosen()
 	if it and it.kind == "thing" then
-		if it.to then
-			local addr, title = it.to, it.name
-			verbs[#verbs + 1] = { label = "Open", run = function() pushAddress(addr, title) end }
-		elseif it.go then
-			local inside = it.go
-			verbs[#verbs + 1] = { label = "Open", run = function() pushPlace(inside) end }
-		end
-		local press = pressOf(it)
+		local open = rowOpen(it)
+		if open then verbs[#verbs + 1] = { label = "Open", run = open.fn } end
+		local press = R.Action(it)
 		if press and press.words then
 			verbs[#verbs + 1] = WC.RowAction(it, press, it.ident)
-		elseif cantOf(it) then
+		elseif R.Cant(it) then
 			-- a press that cannot act now: why, where its button would stand (as a tool page's)
-			verbs[#verbs + 1] = { label = cantOf(it), disabled = true }
+			verbs[#verbs + 1] = { label = R.Cant(it), disabled = true }
 		end
-		if it.square then
-			verbs[#verbs + 1] = { label = it.square.words, run = it.square.fn }
+		if it.secondary then
+			verbs[#verbs + 1] = { label = it.secondary.words, run = it.secondary.fn }
 		end
-		if it.to and WC.Pages and WC.Pages.CanOpenTab and WC.Pages.CanOpenTab(it.to) then
-			local addr = it.to
+		local addr = address(it)
+		if addr and WC.Pages and WC.Pages.CanOpenTab and WC.Pages.CanOpenTab(addr) then
 			verbs[#verbs + 1] = { label = WC.Pages.TabOf(addr) or "Open tab", run = function() openInTab(addr) end }
 		end
 	elseif built and built.placeSpot then
@@ -543,7 +496,7 @@ local function layDock(ui, innerW, built)
 		if guide then verbs[#verbs + 1] = { label = guide.words, run = guide.fn } end
 	end
 	local pageAddr = built and built.address
-	if pageAddr and not (it and it.kind == "thing" and it.to) and WC.Pages and WC.Pages.CanOpenTab and WC.Pages.CanOpenTab(pageAddr) then
+	if pageAddr and not (it and it.kind == "thing" and address(it)) and WC.Pages and WC.Pages.CanOpenTab and WC.Pages.CanOpenTab(pageAddr) then
 		verbs[#verbs + 1] = { label = built.tab or WC.Pages.TabOf(pageAddr) or "Open tab", run = function() openInTab(pageAddr) end }
 	end
 	local st = slotState()
@@ -552,46 +505,7 @@ local function layDock(ui, innerW, built)
 	end
 	verbs[#verbs + 1] = { label = "Close", run = closePanel }
 
-	local gap, x, rowY = 6, 0, 0
-	local rowH = 26
-	for i, v in ipairs(verbs) do
-		local b = ui.dockButtons[i]
-		if not b then
-			b = S.Button(ui.dock)
-			WC.MarkIgnored(b)
-			b:SetScript("OnClick", function(self)
-				local a = self.action
-				if a and not a.disabled and not a.secure and a.run then
-					a.run()
-					draw()
-				end
-			end)
-			ui.dockButtons[i] = b
-		end
-		b:SetLabel(v.label)
-		local bw = math.min(innerW, b:GetWidth())
-		b:SetWidth(bw)
-		b:SetEnabled(not v.disabled and not WC.CombatOff(v))
-		if x > 0 and x + bw > innerW then
-			x = 0
-			rowY = rowY + rowH + gap
-		end
-		b:ClearAllPoints()
-		b:SetPoint("TOPLEFT", ui.dock, "TOPLEFT", x, -rowY)
-		b:Show()
-		WC.RowPressSurface(owner, b, v, ui.dock)
-		x = x + bw + gap
-	end
-	for i = #verbs + 1, #ui.dockButtons do
-		ui.dockButtons[i]:Hide()
-	end
-	local totalH = #verbs > 0 and (rowY + rowH + 4) or 0
-	ui.dock:ClearAllPoints()
-	ui.dock:SetPoint("BOTTOMLEFT", ui.panel, "BOTTOMLEFT", S.PANEL_PAD, S.PANEL_PAD)
-	ui.dock:SetPoint("BOTTOMRIGHT", ui.panel, "BOTTOMRIGHT", -S.PANEL_PAD, S.PANEL_PAD)
-	ui.dock:SetHeight(math.max(1, totalH))
-	ui.dock:SetShown(totalH > 0)
-	return totalH > 0 and (totalH + S.PANEL_PAD) or 0
+	ui.verbs:Lay(verbs, it and it.ident, innerW)
 end
 
 local function updateHeader(ui)
@@ -603,33 +517,9 @@ local function updateHeader(ui)
 			names[#names + 1] = K.nav:Entry(i).place.title or "Panel"
 		end
 	end
-	local indRoom = ui.headInd and ui.headInd:Draw() or 0
-	local x = S.HEAD_PAD + indRoom
-	ui.headBack:ClearAllPoints()
-	ui.headBack:SetPoint("LEFT", ui.head, "LEFT", x - 6, 0)
-	ui.headBack:Show()
-	x = x + 24
 	local st = slotState()
-	local stateText = #st.history > 1 and ("%d/%d"):format(st.active or 1, #st.history) or ""
-	ui.headState:SetText(stateText)
-	local stateW = stateText ~= "" and (ui.headState:GetStringWidth() + 12) or 0
-	local room = math.max(60, (ui.head:GetWidth() or 400) - x - S.HEAD_END - stateW - 8)
-	ui.headTrail:Lay(WC.Nav.Fold(names, function(texts) return ui.headTrail:Fits(texts, room) end), x, room)
-end
-
-local function inView(ui, idx)
-	if not (ui and ui.list and idx) then return end
-	if idx > (ui.list.laid or 0) then
-		ui.list:Through(idx)
-	end
-	local top = ui.list.tops[idx]
-	if not top then return end
-	local h = ui.scroll:GetHeight()
-	local at = ui.scroll:GetVerticalScroll()
-	local y0 = -top.y - (ui.list.labelTops[idx] and ui.list.labelTops[idx].h or 0)
-	local y1 = -top.y + top.h
-	if y0 < at then ui.scroll:SetVerticalScroll(math.max(0, y0))
-	elseif y1 > at + h then ui.scroll:SetVerticalScroll(math.max(0, y1 - h)) end
+	local state = #st.history > 1 and ("%d/%d"):format(st.active or 1, #st.history) or ""
+	ui.header:Draw(names, state, nil, S.SIZE.row * 4)
 end
 
 local function selectRow(row)
@@ -651,17 +541,18 @@ draw = function()
 	end
 	if not ui.rock:IsShown() then layout(frame) end
 	local built = buildCurrent()
+	if built then built = displayPage(built) end
 	K.built = built
 	if not built then return end
 
-	local items = rowsOf(built)
+	local items = built.laid
 	local mouse = WC.Mouse()
 	local chosenAt
 	if mouse then
 		chosenAt = ui.list:Keep(items, K.chosen, function(i) return items[i].kind == "thing" end)
 		K.chosen = chosenAt and items[chosenAt].ident or nil
 	elseif K.entered then
-		chosenAt = ui.list:Pick(items, K.chosen, function(i) return not noStop(items[i]) end)
+		chosenAt = ui.list:Pick(items, K.chosen, function(i) return R.IsStop(items[i]) end)
 		K.chosen = chosenAt and items[chosenAt].ident or nil
 	else
 		-- At Chat level in controller mode: no row lit in panel (one cursor rule!).
@@ -687,8 +578,7 @@ draw = function()
 		ui.subHead:SetPoint("TOPRIGHT", ui.panel, "TOPRIGHT", -pad, -y)
 		local names = {}
 		for i = 1, K.nav:Depth() do names[i] = K.nav:Entry(i).place.title or "Panel" end
-		local room = math.max(60, innerW - 24)
-		ui.subTrail:Lay(WC.Nav.Fold(names, function(texts) return ui.subTrail:Fits(texts, room) end), 24, room)
+		ui.subHeader:Draw(names)
 		ui.subHead:Show()
 		y = y + 24 + 4
 	else
@@ -725,7 +615,8 @@ draw = function()
 	end
 
 	-- Bottom dock (mouse mode only)
-	local dockH = layDock(ui, innerW, built)
+	local dockH = mouse and (ui.verbs.height + pad) or 0
+	layDock(ui, innerW, built)
 
 	-- Optional upper visual: MapView or Chart
 	local availH = math.max(80, panelH - y - dockH - pad)
@@ -734,13 +625,14 @@ draw = function()
 		ui.mapView.frame:ClearAllPoints()
 		ui.mapView.frame:SetPoint("TOPLEFT", ui.panel, "TOPLEFT", pad, -y)
 		ui.mapView.frame:SetPoint("TOPRIGHT", ui.panel, "TOPRIGHT", -pad, -y)
-		built.map.onPick = function(entry)
+		local map = setmetatable({}, { __index = built.map })
+		map.onPick = function(entry)
 			if entry and entry.key then
 				K.chosen = entry.key
 				draw()
 			end
 		end
-		local shown, mh = ui.mapView:Draw(built.map, innerW, math.floor(availH * 0.44))
+		local shown, mh = ui.mapView:Draw(map, innerW, math.floor(availH * 0.44))
 		if shown and mh > 0 then y = y + mh + pad end
 	elseif built.chart then
 		ui.mapView:Hide()
@@ -765,27 +657,12 @@ draw = function()
 
 	local lit = activeLit()
 	local function fillRow(row, it)
-		local dim = isDim(it)
-		local isLit = (lit ~= nil and it.ident == lit)
-		row:SetLines(it.name or "", it.detail)
-		row:SetIcon(it.icon, it.atlas and true or nil, it.iconSize, it.tint)
-		row:SetRight(it.right)
-		row:SetState(it.state)
-		row:SetChevron(it.chevron and true or false)
-		row:SetBar(it.bar)
-		row:SetMark(type(it.mark) == "table" and it.mark or (it.mark and S.GOLD or nil))
-		row:SetHint(it.hint)
-		row:SetDim(dim)
-		row:SetChosen(not dim and isLit)
-		row.noHover = pointerLit(it)
-		S.HoverRefresh(row)
-		row:SetHold(K.hold and K.hold.ident == it.ident and K.hold or nil, it.wait, nil)
-		row:SetInert(noStop(it))
+		WC.PaintListRow(row, it, { lit = lit ~= nil and it.ident == lit, owner = owner, viewport = ui.scroll, hold = K.hold })
 		if not row.panelHoverHooked then
 			row.panelHoverHooked = true
 			row:HookScript("OnEnter", function(r)
 				local e = r.entry
-				if WC.Mouse() and e and pointerLit(e) and not isDim(e) then
+				if WC.Mouse() and e and R.PointerLit(e) and not R.IsDim(e) then
 					K.hovered = e.ident
 					draw()
 				end
@@ -798,17 +675,14 @@ draw = function()
 				end
 			end)
 		end
-		local press = mouse and it.kind == "command" and pressOf(it)
-		WC.RowPressSurface(owner, row, press and WC.RowAction(it, press, it.ident) or nil, ui.scroll)
 	end
 
 	local chevrons = false
 	for _, it in ipairs(items) do
-		if it.kind == "door" then chevrons = true; it.chevron = true end
+		if it.kind == "door" then chevrons = true break end
 	end
 
 	local function layContent(w)
-		ui.content:SetWidth(w)
 		local cy = 0
 		if built.tip and built.tip.lines and #built.tip.lines > 0 then
 			ui.tipBlock:Set(built.tip.lines, 0, cy, w)
@@ -838,7 +712,7 @@ draw = function()
 			if it.block then
 				local n = #rooms + 1
 				ui.tables[n] = ui.tables[n] or WC.Lines(ui.content)
-				it.room = 6 - ui.tables[n]:Lay(it.block, w, 0)
+				items[i] = R.Block { block = it.block, room = 6 - ui.tables[n]:Lay(it.block, w, 0) }
 				rooms[n] = i
 			end
 		end
@@ -856,15 +730,9 @@ draw = function()
 	end
 
 	local scrollH = math.max(1, ui.scroll:GetHeight() or 200)
-	local totalH = layContent(innerW)
-	local over = totalH > scrollH + 1
-	if over then
-		totalH = layContent(math.max(80, innerW - WC.ScrollBar.ROOM))
-	end
-	ui.content:SetHeight(totalH)
-	ui.fade:SetShown(over)
-	ui.barWell:SetShown(over)
-	if chosenAt and K.entered and not mouse then inView(ui, chosenAt) end
+	ui.content:SetHeight(layContent(ui.host:Width(innerW)))
+	ui.host:Overflow()
+	if chosenAt and K.entered and not mouse then ui.host:InView(ui.list.tops, ui.list.labelTops, chosenAt) end
 	ui.list:View(ui.scroll:GetVerticalScroll(), scrollH)
 end
 
@@ -951,18 +819,18 @@ end
 
 -- Row interaction (shared between controller and mouse) ----------------------
 function P.OnChoose(it)
-	if noStop(it) then return end
+	if not R.IsStop(it) then return end
 	if WC.Mouse() and it.kind ~= "thing" then return end
 	K.chosen = it.ident
 	draw()
 end
 
 function P.OnOpen(it)
-	if not it or noStop(it) then return end
+	if not it or not R.IsStop(it) then return end
 	if WC.Mouse() and it.kind == "thing" then
 		-- Double-click on a thing opens its linked address or inline sub-page
-		if it.to then pushAddress(it.to, it.name)
-		elseif it.go then pushPlace(it.go) end
+		local open = rowOpen(it)
+		if open then open.fn() end
 		return
 	end
 	cross.Plain(it)
@@ -982,24 +850,24 @@ function P.RowMenu(it)
 		-- the thing's own verbs first (an errand's Remove errand: the Errands tab's menu), then its page
 		-- where cross is its verb and not its way in
 		for _, m in ipairs(it.menu or {}) do out[#out + 1] = m end
-		if it.press and it.to then
-			local addr, title = it.to, it.name
-			out[#out + 1] = { "Open", function() pushAddress(addr, title) end }
+		local open = it.action and rowOpen(it)
+		if open then
+			out[#out + 1] = { "Open", open.fn }
 		end
 		if it.spot then
 			local spot = it.spot
-			local guide, pin = it.square or WC.Aim.Guide("Panel", spot), PB.Pin(spot, it.name)
+			local guide, pin = it.secondary or WC.Aim.Guide("Panel", spot), PB.Pin(spot, it.name)
 			if guide then out[#out + 1] = { guide.words, guide.fn } end
 			if pin then out[#out + 1] = { "Pin on map", pin.fn } end
 		end
-		if it.to and WC.Pages and WC.Pages.CanOpenTab and WC.Pages.CanOpenTab(it.to) then
-			local addr = it.to
+		local addr = address(it)
+		if addr and WC.Pages and WC.Pages.CanOpenTab and WC.Pages.CanOpenTab(addr) then
 			local tab = WC.Pages.TabOf(addr) or "Tab"
 			out[#out + 1] = { "Open in " .. tab, function() openInTab(addr) end, off = openTabOff(addr) }
 		end
 	end
 	local pageAddr = K.built and K.built.address
-	if pageAddr and not (it and it.to) and WC.Pages and WC.Pages.CanOpenTab and WC.Pages.CanOpenTab(pageAddr) then
+	if pageAddr and not address(it) and WC.Pages and WC.Pages.CanOpenTab and WC.Pages.CanOpenTab(pageAddr) then
 		local tab = K.built.tab or WC.Pages.TabOf(pageAddr) or "Tab"
 		out[#out + 1] = { "Open in " .. tab, function() openInTab(pageAddr) end, off = openTabOff(pageAddr) }
 	end
@@ -1014,9 +882,9 @@ end
 -- Controller Pad contract (WindowKeys.lua) -----------------------------------
 local function moveCursor(dy)
 	if not K.built or dy == 0 then return end
-	local items = rowsOf(K.built)
+	local items = K.built.laid
 	local stops = 0
-	for _, it in ipairs(items) do if not noStop(it) then stops = stops + 1 end end
+	for _, it in ipairs(items) do if R.IsStop(it) then stops = stops + 1 end end
 	if stops == 0 then
 		if K.ui and K.ui.scroll then
 			local s = K.ui.scroll
@@ -1029,7 +897,7 @@ local function moveCursor(dy)
 	local step = dy > 0 and 1 or -1
 	local i = cur + step
 	while i >= 1 and i <= #items do
-		if not noStop(items[i]) then
+		if R.IsStop(items[i]) then
 			K.chosen = S.Ident(items, i)
 			draw()
 			return
@@ -1059,7 +927,7 @@ end
 
 local function guideTarget()
 	local it = P.Chosen()
-	if it and it.square then return it.square end
+	if it and it.secondary then return it.secondary end
 	if K.built and K.built.placeSpot then
 		local spot = K.built.placeSpot
 		return WC.Aim.Guide("Panel", spot)
