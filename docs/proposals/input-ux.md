@@ -165,7 +165,7 @@ Hold back.
 
 **What the player does here:**
 
-1. Find an item, by search or by Wanted.
+1. Find an item, by search or on a shelf.
 2. Buy a quantity of a commodity.
 3. Buy one gear listing.
 4. Bid.
@@ -174,7 +174,7 @@ Hold back.
 
 - A search field. Cross types in it, and circle clears it first.
 - The view chips are stepped with left and right.
-- The doors Shelves, Under usual, Most sold and Wanted.
+- The doors Shelves, Under usual and Most sold.
 - When words are typed, the matches appear as doors to item pages.
 - Mouse: click the field and type, then click a match.
 
