@@ -96,7 +96,6 @@ local posting -- the one post path (below)
 
 local owned = {}     -- the player's listings as the house last sent them
 local ownedRead      -- the house has sent them since it was opened
-local listedAt       -- the record's length as they were read: its lines past it are newer than the list
 local reads -- the reads of the house (below): every query of ours goes out through their pump
 -- the house as every send here makes it: each recorded (HouseLog.lua)
 local ah = WC.HouseLog.Wrap(C_AuctionHouse)
@@ -484,7 +483,6 @@ local function onOwned()
 	if not C_AuctionHouse.HasFullOwnedAuctionResults() then return end
 	wipe(owned)
 	ownedRead = openHouse() ~= nil
-	listedAt = #trades()
 	local active, seen = {}, {} -- seen: auctionID -> { id, sold, soldTotal, listed, each } (soldSince)
 	for i = 1, C_AuctionHouse.GetNumOwnedAuctions() do
 		local a = C_AuctionHouse.GetOwnedAuctionInfo(i)
@@ -518,7 +516,8 @@ local function onOwned()
 			end
 		end
 		local up = {}
-		for auction, a in pairs(active) do up[auction] = { id = a.id, units = a.units } end
+		local through = #trades()
+		for auction, a in pairs(active) do up[auction] = { id = a.id, units = a.units, through = through } end
 		db.listed[me()][h] = up
 	end
 	-- The owned list omits deposits. Only a post receipt for this exact auction can supply one.
@@ -551,16 +550,22 @@ function T.Cancelling() return cancel end
 -- holds the listing active says it is up
 local GONE = { cancelled = true, expired = true, unlisted = true }
 function T.Gone(auction)
-	local how, at
-	for i, t in ipairs(trades()) do
-		if t.auction == auction and GONE[t.ev] then how, at = t.ev, i end
-	end
-	if how and listedAt and at <= listedAt then
-		for _, a in ipairs(owned) do
-			if a.auction == auction and a.status == "active" then return nil end
+	local record = trades()
+	for i = #record, 1, -1 do
+		local t = record[i]
+		if t.auction == auction and GONE[t.ev] then
+			local lists = WowCompanionMarketDB.listed
+			for house, up in pairs(lists and lists[me()] or {}) do
+				local a = up[auction]
+				if a and (not t.house or t.house == house) then
+					-- Older snapshots have no record position. An unlisting removes its
+					-- auction from that house's snapshot in the same update.
+					if a.through and i <= a.through or not a.through and t.ev == "unlisted" then return nil end
+				end
+			end
+			return t.ev
 		end
 	end
-	return how
 end
 -- a press refused before anything was sent: said, and a failure of whoever pressed unless only for now
 local FOR_NOW = { Busy = true, Reading = true }

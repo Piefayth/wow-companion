@@ -506,6 +506,9 @@ if WAY == "control" then
 		pcall(WC.Mail.Take, m, cod.items[1])
 		if #ACTED > 0 then problems[#problems + 1] = ("a COD taken with no press, its mail lying at read %d: %s"):format(lie, table.concat(ACTED, ",")) end
 	end
+	WC.Trade.Note("unlisted", { auction = 1, id = 4234, units = 1 })
+	house("OWNED_AUCTIONS_UPDATED")
+	assert(WC.Trade.Gone(1) == nil)
 	return problems, 0
 end
 -- every function there is: WC.Trade's, WC.Mail's, WC.Market's, the WC... globals
@@ -582,6 +585,9 @@ def gate_holds():
         for name in ("Market.lua",) + FILES:
             lua.execute(open(os.path.join(MARKET, name), encoding="utf-8").read())
         problems, tried = lua.execute(GATE_WALK)
+        if way == "control":
+            lua.execute(open(os.path.join(MARKET, "Trade.lua"), encoding="utf-8").read())
+            assert lua.eval("WC.Trade.Gone(1)") is None, "reload resurrected a disproved listing record"
         out += ["the gate: " + p for p in problems.values()]
         if way != "control" and tried < 80:
             out.append("the gate: only %d functions found to try" % tried)
