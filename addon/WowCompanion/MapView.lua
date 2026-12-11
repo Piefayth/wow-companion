@@ -22,6 +22,8 @@ local S = WC.Style
 local MAP_SHAPE = 120 / 190
 local MANY, BEAD = 9, 9
 local PIN, DIM_PIN, ARROW = 16, 13, 22
+local LAY_BUDGET_MS = 2.0
+local LAY_CHECK_EVERY = 64
 
 local DEFAULT_LOOK = {
 	area = { 0.8, 0.6, 0.32, 0.38 },
@@ -44,8 +46,9 @@ local function sameColor(a, b)
 	return a[1] == b[1] and a[2] == b[2] and a[3] == b[3] and (a[4] or 1) == (b[4] or 1)
 end
 
-local function blendFused(look, q, maxQ, dim)
-	local t = maxQ > 1 and (q - 1) / (maxQ - 1) or 1
+local function fallbackFusedColor(look, q, maxQ, dim)
+	local t = (maxQ and maxQ > 1) and (q - 1) / (maxQ - 1) or 1
+	if t < 0 then t = 0 elseif t > 1 then t = 1 end
 	local a, b, u
 	if t <= 0.5 then
 		a = look.fusedLow or DEFAULT_LOOK.fusedLow
@@ -62,10 +65,7 @@ local function blendFused(look, q, maxQ, dim)
 	local al = a[4] + (b[4] - a[4]) * u
 	if dim then
 		local lum = 0.299 * r + 0.587 * g + 0.114 * bl
-		r = r * 0.4 + lum * 0.6
-		g = g * 0.4 + lum * 0.6
-		bl = bl * 0.4 + lum * 0.6
-		al = al * 0.5
+		return lum, lum, lum, al * 0.5
 	end
 	return r, g, bl, al
 end
@@ -78,7 +78,34 @@ WC.MapViewProto = WC.MapViewProto or {}
 local MV = WC.MapViewProto
 MV.__index = MV
 
+function MV:StopLay()
+	self.layCo = nil
+	if self.layFrame then self.layFrame:SetScript("OnUpdate", nil) end
+end
+
+function MV:StepLay()
+	local co = self.layCo
+	if not co then
+		self:StopLay()
+		return true
+	end
+	local nowFn = debugprofilestop
+	self.layStop = nowFn and (nowFn() + LAY_BUDGET_MS) or nil
+	local ok, err = coroutine.resume(co)
+	if not ok then
+		self:StopLay()
+		if geterrorhandler then geterrorhandler()(err) else error(err) end
+		return true
+	end
+	if coroutine.status(co) == "dead" then
+		self:StopLay()
+		return true
+	end
+	return false
+end
+
 function MV:Hide()
+	self:StopLay()
 	if self.loading then self.loading:Hide() end
 	self.wasLoadingMap = nil
 	self.frame:Hide()
@@ -99,6 +126,7 @@ function MV:Draw(spec, width, maxHeight)
 	local canvas = self.canvas
 	local map = spec and spec.map
 	if not map then
+		self:StopLay()
 		f:Hide()
 		return false, 0
 	end
@@ -237,20 +265,75 @@ function MV:Draw(spec, width, maxHeight)
 		end
 	end
 	if not sameShapes then
-		local fillN, lineN = 0, 0
-		local thick = look.edge or 1.5
-		local sxBase, syBase = aw * scale, ah * scale
-		for _, se in ipairs(shapeEntries) do
-			local sx, sy = sxBase / se.mw, syBase / se.mh
-			local fc, ec = se.fc, se.ec
-			if se.fused and se.fused.rows then
-				local step, maxQ, dim = se.fused.step or 4, se.fused.maxQ or 15, se.fusedDim
-				for j, row in pairs(se.fused.rows) do
-					local py0 = -(oy + j * step * sy)
-					local th = step * sy
-					for q = 1, #row, 3 do
-						local px0 = ox + row[q] * step * sx
-						local tw = (row[q + 1] - row[q] + 1) * step * sx
+		self:StopLay()
+		-- Clear stale geometry immediately when switching maps or emptying shapes
+		if #shapeEntries == 0 or not (prev and prev.map == map) then
+			for i = 1, #shapeFills do shapeFills[i]:Hide() end
+			for i = 1, #shapeLines do shapeLines[i]:Hide() end
+			self.shapeFillCount, self.shapeLineCount = 0, 0
+		end
+		self.shapeSig = { map = map, ox = ox, oy = oy, aw = aw, ah = ah, scale = scale, entries = shapeEntries }
+		if #shapeEntries > 0 then
+			local thick = look.edge or 1.5
+			local sxBase, syBase = aw * scale, ah * scale
+			local capColor = cap and cap.fusedColor
+			local mv = self
+			local fillN, lineN = 0, 0
+			local function maybeYield(ops)
+				if ops % LAY_CHECK_EVERY == 0 and mv.layStop and debugprofilestop and debugprofilestop() >= mv.layStop then
+					mv.shapeFillCount, mv.shapeLineCount = fillN, lineN
+					coroutine.yield()
+				end
+			end
+			self.layCo = coroutine.create(function()
+				local ops = 0
+				for _, se in ipairs(shapeEntries) do
+					local sx, sy = sxBase / se.mw, syBase / se.mh
+					local fc, ec = se.fc, se.ec
+					if se.fused and se.fused.rows then
+						local step, maxQ, dim = se.fused.step or 4, se.fused.maxQ or 15, se.fusedDim
+						for j, row in pairs(se.fused.rows) do
+							local py0 = -(oy + j * step * sy)
+							local th = step * sy
+							for q = 1, #row, 3 do
+								local px0 = ox + row[q] * step * sx
+								local tw = (row[q + 1] - row[q] + 1) * step * sx
+								if tw > 0 and th > 0 then
+									fillN = fillN + 1
+									local t = shapeFills[fillN]
+									if not t then
+										t = ov:CreateTexture(nil, "ARTWORK", nil, 0)
+										shapeFills[fillN] = t
+									end
+									local r, g, b, al
+									if capColor then
+										r, g, b, al = capColor(row[q + 2], maxQ, dim)
+									else
+										r, g, b, al = fallbackFusedColor(look, row[q + 2], maxQ, dim)
+									end
+									t:SetColorTexture(r, g, b, al)
+									t:ClearAllPoints()
+									t:SetPoint("TOPLEFT", ov, "TOPLEFT", px0, py0)
+									t:SetSize(tw, th)
+									if t.SetVertexOffset then
+										t:SetVertexOffset(1, 0, 0)
+										t:SetVertexOffset(2, 0, 0)
+										t:SetVertexOffset(3, 0, 0)
+										t:SetVertexOffset(4, 0, 0)
+									end
+									t:Show()
+									ops = ops + 1
+									maybeYield(ops)
+								end
+							end
+						end
+					end
+					for _, z in ipairs(se.fill or {}) do
+						local pa0, pa1 = ox + z[3] * sx, ox + z[4] * sx
+						local pb0, pb1 = ox + z[5] * sx, ox + z[6] * sx
+						local py0, py1 = -(oy + z[1] * sy), -(oy + z[2] * sy)
+						local px0, px1 = math.min(pa0, pa1), math.max(pb0, pb1)
+						local tw, th = px1 - px0, py0 - py1
 						if tw > 0 and th > 0 then
 							fillN = fillN + 1
 							local t = shapeFills[fillN]
@@ -258,74 +341,54 @@ function MV:Draw(spec, width, maxHeight)
 								t = ov:CreateTexture(nil, "ARTWORK", nil, 0)
 								shapeFills[fillN] = t
 							end
-							local r, g, b, al = blendFused(look, row[q + 2], maxQ, dim)
-							t:SetColorTexture(r, g, b, al)
+							t:SetColorTexture(fc[1], fc[2], fc[3], fc[4] or 1)
 							t:ClearAllPoints()
 							t:SetPoint("TOPLEFT", ov, "TOPLEFT", px0, py0)
 							t:SetSize(tw, th)
 							if t.SetVertexOffset then
-								t:SetVertexOffset(1, 0, 0)
-								t:SetVertexOffset(2, 0, 0)
-								t:SetVertexOffset(3, 0, 0)
-								t:SetVertexOffset(4, 0, 0)
+								t:SetVertexOffset(1, pa0 - px0, 0)
+								t:SetVertexOffset(2, pa1 - px0, 0)
+								t:SetVertexOffset(3, pb0 - px1, 0)
+								t:SetVertexOffset(4, pb1 - px1, 0)
 							end
 							t:Show()
+							ops = ops + 1
+							maybeYield(ops)
+						end
+					end
+					if ec and se.outline then
+						for _, loop in ipairs(se.outline) do
+							local n = math.floor(#loop / 2)
+							for q = 1, n do
+								local r = q % n + 1
+								local ax, ay = ox + loop[2 * q - 1] * sx, -(oy + loop[2 * q] * sy)
+								local bx, by = ox + loop[2 * r - 1] * sx, -(oy + loop[2 * r] * sy)
+								lineN = lineN + 1
+								local ln = shapeLines[lineN]
+								if not ln then
+									ln = ov:CreateLine(nil, "ARTWORK", nil, 1)
+									shapeLines[lineN] = ln
+								end
+								ln:SetColorTexture(ec[1], ec[2], ec[3], ec[4] or 1)
+								ln:SetThickness(thick)
+								ln:SetStartPoint("TOPLEFT", ov, ax, ay)
+								ln:SetEndPoint("TOPLEFT", ov, bx, by)
+								ln:Show()
+								ops = ops + 1
+								maybeYield(ops)
+							end
 						end
 					end
 				end
-			end
-			for _, z in ipairs(se.fill or {}) do
-				local pa0, pa1 = ox + z[3] * sx, ox + z[4] * sx
-				local pb0, pb1 = ox + z[5] * sx, ox + z[6] * sx
-				local py0, py1 = -(oy + z[1] * sy), -(oy + z[2] * sy)
-				local px0, px1 = math.min(pa0, pa1), math.max(pb0, pb1)
-				local tw, th = px1 - px0, py0 - py1
-				if tw > 0 and th > 0 then
-					fillN = fillN + 1
-					local t = shapeFills[fillN]
-					if not t then
-						t = ov:CreateTexture(nil, "ARTWORK", nil, 0)
-						shapeFills[fillN] = t
-					end
-					t:SetColorTexture(fc[1], fc[2], fc[3], fc[4] or 1)
-					t:ClearAllPoints()
-					t:SetPoint("TOPLEFT", ov, "TOPLEFT", px0, py0)
-					t:SetSize(tw, th)
-					if t.SetVertexOffset then
-						t:SetVertexOffset(1, pa0 - px0, 0)
-						t:SetVertexOffset(2, pa1 - px0, 0)
-						t:SetVertexOffset(3, pb0 - px1, 0)
-						t:SetVertexOffset(4, pb1 - px1, 0)
-					end
-					t:Show()
-				end
-			end
-			if ec and se.outline then
-				for _, loop in ipairs(se.outline) do
-					local n = math.floor(#loop / 2)
-					for q = 1, n do
-						local r = q % n + 1
-						local ax, ay = ox + loop[2 * q - 1] * sx, -(oy + loop[2 * q] * sy)
-						local bx, by = ox + loop[2 * r - 1] * sx, -(oy + loop[2 * r] * sy)
-						lineN = lineN + 1
-						local ln = shapeLines[lineN]
-						if not ln then
-							ln = ov:CreateLine(nil, "ARTWORK", nil, 1)
-							shapeLines[lineN] = ln
-						end
-						ln:SetColorTexture(ec[1], ec[2], ec[3], ec[4] or 1)
-						ln:SetThickness(thick)
-						ln:SetStartPoint("TOPLEFT", ov, ax, ay)
-						ln:SetEndPoint("TOPLEFT", ov, bx, by)
-						ln:Show()
-					end
-				end
+				for i = fillN + 1, #shapeFills do shapeFills[i]:Hide() end
+				for i = lineN + 1, #shapeLines do shapeLines[i]:Hide() end
+				mv.shapeFillCount, mv.shapeLineCount = fillN, lineN
+			end)
+			if not self:StepLay() then
+				if not self.layFrame then self.layFrame = WC.ChildFrame("Frame", f, true) end
+				self.layFrame:SetScript("OnUpdate", function() mv:StepLay() end)
 			end
 		end
-		for i = fillN + 1, #shapeFills do shapeFills[i]:Hide() end
-		for i = lineN + 1, #shapeLines do shapeLines[i]:Hide() end
-		self.shapeFillCount, self.shapeLineCount = fillN, lineN
-		self.shapeSig = { map = map, ox = ox, oy = oy, aw = aw, ah = ah, scale = scale, entries = shapeEntries }
 	end
 
 	-- Route stops (numbered Style.Joint + gold CreateLine legs)

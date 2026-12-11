@@ -96,6 +96,7 @@ function T.Facts()
 		               -- it last looked), or true once a chance was found
 		looks = {},    -- map -> { n (its path points counted), cells = { [j] = { [i] = looks } } }: T.Occupancy's
 		touched = {},  -- npc -> a count of its edges folded (T.Occupancy's answer made again when it grew)
+		rev = {},      -- npc:map -> monotonic revision of folded placement evidence (Fused live merge cache)
 		occ = {},      -- npc:map -> { touched, n, answer }: T.Occupancy's, kept while neither grew
 		               -- (and tiers, T.Tiers' memo of the creature it last made, made when it first asks)
 	}
@@ -160,6 +161,20 @@ local function roundedIn(f, scope)
 	local sc = scope and f.scopes[scope]
 	return sc and sc.rounded or false
 end
+local function bumpRev(f, npc, map)
+	if not (f and npc and map) then return end
+	local rev = f.rev
+	if not rev then
+		rev = {}
+		f.rev = rev
+	end
+	local k = npc .. ":" .. map
+	rev[k] = (rev[k] or 0) + 1
+end
+function T.EvidenceRev(f, npc, map)
+	if not (f and npc and map) then return 0 end
+	return (f.rev and f.rev[npc .. ":" .. map]) or 0
+end
 -- a sighting of creature npc no life names: lo to hi yards from the record's place
 local function sight(f, npc, rec, lo, hi, scope)
 	if not (npc and rec.map and rec.x and rec.y) then return false end
@@ -169,7 +184,10 @@ local function sight(f, npc, rec, lo, hi, scope)
 	maps[rec.map] = s
 	if now.t and (not s.last or now.t > s.last) then s.last = now.t end
 	local added = bound(s, s.has, rec, lo, hi, roundedIn(f, scope))
-	if added and T.PlaceDirty then T.PlaceDirty(npc, rec.map) end
+	if added then
+		bumpRev(f, npc, rec.map)
+		if T.PlaceDirty then T.PlaceDirty(npc, rec.map) end
+	end
 	return added
 end
 -- the life of one creature on the record's map, as scope (the UI session) numbers it: its GUID's
@@ -271,8 +289,9 @@ local function stretch(f, sc, scope)
 end
 
 -- an edge's bounds go on the life being folded (T.Add's edge), without a closure an edge
-local edgeLife, edgeRec, edgeChanged, edgeRd, edgeLo, edgeHi
+local edgeLife, edgeRec, edgeChanged, edgeRd, edgeLo, edgeHi, edgeSaw
 local function addEdge(lo, hi)
+	edgeSaw = true
 	edgeChanged = bound(edgeLife.bounds, edgeLife.has, edgeRec, lo, hi, edgeRd, edgeLife.events) or edgeChanged
 	if lo > edgeLo then edgeLo = lo end
 	if hi < edgeHi then edgeHi = hi end
@@ -559,6 +578,7 @@ byKind.unit = function(f, rec, time, scope, reach)
 		if not l then return false end
 		local changed = wider
 		nearBounds(rec.near, function(lo, hi) changed = bound(l.bounds, l.has, rec, lo, hi, sc.rounded) or changed end)
+		if changed then bumpRev(f, l.npc, rec.map) end
 		return changed
 	end
 	local lo, hi = 0, math.huge
@@ -606,7 +626,7 @@ byKind.edge = function(f, rec, time, scope, reach)
 	-- no one place while watched: its bounds are moments apart, never one place (T.Tiers: where it may be)
 	local moved = (rec.speed or 0) > 0 and not l.moving
 	if moved then l.moving = true end
-	edgeLife, edgeRec, edgeChanged, edgeRd, edgeLo, edgeHi = l, rec, wider or ran or moved, sc.rounded, 0, math.huge
+	edgeLife, edgeRec, edgeChanged, edgeRd, edgeLo, edgeHi, edgeSaw = l, rec, wider or ran or moved, sc.rounded, 0, math.huge, false
 	if rec.edge ~= "out" and reach and reach > 0 and rec.mine ~= true then
 		addEdge(0, reach + (rec.mine == false and T.PLATE or T.PLATE_ANY))
 	end
@@ -623,6 +643,7 @@ byKind.edge = function(f, rec, time, scope, reach)
 		end
 	end
 	edgeLife, edgeRec = nil, nil
+	if edgeSaw or moved then bumpRev(f, l.npc, rec.map) end
 	-- its state from here on while its plate shows: a ring round wherever the player stands (the
 	-- interaction distances and spell ranges are the game's from the player's own place); a steady
 	-- "hold" snapshot whose ring did not change keeps the run compact
@@ -654,7 +675,9 @@ byKind.dialog = function(f, rec, time, scope, reach)
 	if rec.src ~= "npc" then return false end
 	local l, wider = life(f, scope, rec.life, rec.id, rec, time)
 	if l then
-		return bound(l.bounds, l.has, rec, 0, T.WINDOW, roundedIn(f, scope), l.events) or wider
+		local changed = bound(l.bounds, l.has, rec, 0, T.WINDOW, roundedIn(f, scope), l.events) or wider
+		bumpRev(f, l.npc, rec.map)
+		return changed
 	end
 	return sight(f, rec.id, rec, 0, T.WINDOW, scope)
 end
@@ -952,6 +975,166 @@ function T.Places(f, map, m, id, pace, after)
 	-- 0.8 s of slices a mover, made in every solve starved the page's reader in a city, 2026-12-05)
 	return { spots = spots, areas = areas, moved = moved, movers = moved and movers or nil,
 		atOnce = moved and atOnce(mine) or nil, last = last }
+end
+
+-- Fast check: true when facts f hold at least one finite observation for creature id on map
+-- strictly after `after` (or any observation when after is nil or <= 0).
+function T.HasLiveEvidence(f, map, id, after)
+	if not (f and map and id) then return false end
+	local cut = (after and after > 0) and after or nil
+	for _, key in ipairs(f.livesOf[id] or NONE) do
+		local l = f.lives[key]
+		if l and l.map == map and (not cut or (l.last and l.last > cut)) then
+			local evs = l.events
+			if evs and #evs > 0 then
+				for i = #evs, 1, -1 do
+					local e = evs[i]
+					if (not cut or (e.t and e.t > cut)) and e.hi and e.hi < math.huge then return true end
+				end
+			end
+			local bds = l.bounds
+			if bds and #bds > 0 then
+				local wholeNew = (not evs or #evs == 0) and (not cut or (l.first and l.first > cut))
+				for i = #bds, 1, -1 do
+					local b = bds[i]
+					if b.hi and b.hi < math.huge and ((b.t and (not cut or b.t > cut)) or wholeNew) then
+						return true
+					end
+				end
+			end
+		end
+	end
+	local sm = f.sights[id] and f.sights[id][map]
+	if sm then
+		for i = #sm, 1, -1 do
+			local b = sm[i]
+			if b.hi and b.hi < math.huge and (not cut or (b.t and b.t > cut)) then return true end
+		end
+	end
+	return false
+end
+
+-- Per-life live Harvest evidence for (id, map) strictly after `after` (or all when after is nil/<= 0),
+-- built BEFORE T.Places' location deduplication so each distinct life contributes 1.0 unit divided
+-- across its post-cutoff visits using exact observed distance constraints (including inner radii lo).
+-- Returns { rev = EvidenceRev, lives = { { moving = bool, visits = { { cons, p, shape, spot }, ... } }, ... } }.
+function T.LiveEvidence(f, map, m, id, after, pace)
+	local out = { rev = T.EvidenceRev(f, id, map), lives = {} }
+	if not (f and map and m and id) then return out end
+	local cut = (after and after > 0) and after or nil
+	local mw, mh = m.w / 1000, m.h / 1000
+	local rounded = math.sqrt(m.w * m.w + m.h * m.h) / 2000
+	local lives = out.lives
+
+	local function toCon(o)
+		local e = o.rd and rounded or 0
+		return {
+			x = o.x * mw,
+			y = o.y * mh,
+			lo = math.max(0, (o.lo or 0) - e),
+			hi = (o.hi or math.huge) + e,
+			e = e,
+		}
+	end
+
+	for _, key in ipairs(f.livesOf[id] or NONE) do
+		local l = f.lives[key]
+		if l and l.map == map and (not cut or (l.last and l.last > cut)) then
+			local cons, hasFinite, sawSpeed = {}, false, false
+			local evs = l.events
+			if evs and #evs > 0 then
+				for _, e in ipairs(evs) do
+					if not cut or (e.t and e.t > cut) then
+						if (e.speed or 0) > 0 then sawSpeed = true end
+						local c = toCon(e)
+						cons[#cons + 1] = c
+						if c.hi < math.huge then hasFinite = true end
+					end
+				end
+			end
+			local bds = l.bounds
+			if bds and #bds > 0 then
+				local wholeNew = (not evs or #evs == 0) and (not cut or (l.first and l.first > cut))
+				local prevT, prevX, prevY, prevC
+				for _, b in ipairs(bds) do
+					if (b.t and (not cut or b.t > cut)) or wholeNew then
+						local c = toCon(b)
+						if b.t and prevC and prevT == b.t and prevX == b.x and prevY == b.y then
+							prevC.lo = math.max(prevC.lo, c.lo)
+							prevC.hi = math.min(prevC.hi, c.hi)
+							if prevC.hi < math.huge then hasFinite = true end
+						else
+							cons[#cons + 1] = c
+							if c.hi < math.huge then hasFinite = true end
+							prevT, prevX, prevY, prevC = b.t, b.x, b.y, c
+						end
+					end
+				end
+			end
+			if hasFinite then
+				local lifeMoving = sawSpeed or (not cut and l.moving == true)
+				if not lifeMoving then
+					table.sort(cons, conOrder)
+					local p
+					if #cons == 1 then
+						p = cons[1].lo <= cons[1].hi and { x = cons[1].x, y = cons[1].y, r = cons[1].hi } or nil
+					else
+						p = Grid.Region(cons, pace)
+					end
+					if p then
+						p.e = cons[1].e or 0
+						local sh = (#cons >= 2) and Grid.Shape(cons, p.x, p.y, p.r + Grid.SHAPE, pace) or nil
+						local isSpot = p.r <= T.SPOT + p.e
+						lives[#lives + 1] = {
+							moving = false,
+							visits = { { cons = cons, p = p, shape = sh, spot = isSpot } },
+						}
+					else
+						lifeMoving = true
+					end
+				end
+				if lifeMoving then
+					local visits = {}
+					for _, c in ipairs(cons) do
+						if c.hi < math.huge and c.lo <= c.hi then
+							visits[#visits + 1] = {
+								cons = { c },
+								p = { x = c.x, y = c.y, r = c.hi, e = c.e },
+								spot = false,
+							}
+						end
+					end
+					if #visits > 0 then
+						lives[#lives + 1] = { moving = true, visits = visits }
+					end
+				end
+			end
+			if pace then pace() end
+		end
+	end
+
+	local sm = f.sights[id] and f.sights[id][map]
+	if sm then
+		for _, b in ipairs(sm) do
+			if b.hi and b.hi < math.huge and (not cut or (b.t and b.t > cut)) then
+				local c = toCon(b)
+				if c.lo <= c.hi then
+					lives[#lives + 1] = {
+						moving = false,
+						visits = {
+							{
+								cons = { c },
+								p = { x = c.x, y = c.y, r = c.hi, e = c.e },
+								spot = c.hi <= T.SPOT + c.e,
+							},
+						},
+					}
+				end
+				if pace then pace() end
+			end
+		end
+	end
+	return out
 end
 
 -- Where a creature that moves may be (the second consultant's model, scratchpad agy/report.md,

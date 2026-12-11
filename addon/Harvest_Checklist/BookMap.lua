@@ -58,6 +58,7 @@ local function noMap()
 	hideFrom(shadows, 0)
 	UI.pinShown = {}
 	E.shapes = {}
+	E.heatKey, E.drawn, E.weak = nil, nil, nil
 	E.fused, E.fusedDim, E.fusedEdge = nil, nil, nil
 	UI.layShapes()
 	if UI.ring then UI.ring:Hide() end
@@ -276,27 +277,7 @@ local laid = bs.laid or { pool = {}, want = {}, slots = {}, SPAN = 1.4, use = 0,
 laid.RANK.fused = 1
 laid.FUSED_SEEN = laid.FUSED_SEEN or { dim = false }
 laid.FUSED_DIM = laid.FUSED_DIM or { dim = true }
-function laid.blendFused(q, maxQ, dim)
-	local t = maxQ > 1 and (q - 1) / (maxQ - 1) or 1
-	local a, b, u
-	if t <= 0.5 then
-		a, b, u = LOOK.fusedLow, LOOK.fusedMid, t * 2
-	else
-		a, b, u = LOOK.fusedMid, LOOK.fusedHigh, (t - 0.5) * 2
-	end
-	local r = a[1] + (b[1] - a[1]) * u
-	local g = a[2] + (b[2] - a[2]) * u
-	local bl = a[3] + (b[3] - a[3]) * u
-	local al = a[4] + (b[4] - a[4]) * u
-	if dim then
-		local lum = 0.299 * r + 0.587 * g + 0.114 * bl
-		r = r * 0.4 + lum * 0.6
-		g = g * 0.4 + lum * 0.6
-		bl = bl * 0.4 + lum * 0.6
-		al = al * 0.5
-	end
-	return r, g, bl, al
-end
+laid.blendFused = C.MapArt.FusedColor
 function laid.texAt(l, i)
 	local t = l.tex[i]
 	if not t then
@@ -847,6 +828,10 @@ function UI.layShapes()
 		if l.co and not l.done and not taken[l] then l.co, l.key, l.slot = nil, nil, nil end
 	end
 	laid.show()
+	if UI.marks and UI.shapes then
+		local needLevel = UI.shapes:GetFrameLevel() + laid.RANK.open + 1
+		if UI.marks:GetFrameLevel() < needLevel then UI.marks:SetFrameLevel(needLevel) end
+	end
 	if k then UI.scaleShapes(k) end
 end
 -- the canvas at k pixels a yard: the layers scaled to it; their lines set again once the camera
@@ -877,12 +862,12 @@ local PART = { extent = "shape", fill = "shape", fused = "shape", outline = "sha
 function UI.mapParts()
 	local parts, onMap = {}, nav:Top().place.kind == "map"
 	local placed = E.sub and E.sub.e and E.sub.placed
-	if not (placed and UI.mini:IsShown()) then return parts end
+	if not ((placed or E.fused) and UI.mini:IsShown()) then return parts end
 	local drawn = {}
 	for _, l in ipairs(laid.pool) do
 		if l.on then drawn[l.kind] = true end
 	end
-	local missing = { shape = not (drawn.fill or drawn.fused), walks = bs.walksUnknown(placed), heat = not drawn.heat }
+	local missing = { shape = not (drawn.fill or drawn.fused), walks = placed and bs.walksUnknown(placed) or false, heat = not drawn.heat }
 	local function part(kind)
 		-- the occupancy serves the heat map when it is on, else the Map's open edge; the open edge is the Map's
 		local p
@@ -942,9 +927,82 @@ end
 C.BookShapes = laid -- the window test counts what is drawn
 C.BookOccView = function(a, d) return UI.occView(a, d) end -- the replay holds it to the ground drawn
 
--- the yards box round the player (when on map) and a place's spots, areas apart from its spots and
--- where it may be while it moves (Weakly, which holds Sure)
-local function boxOf(map, placed, e)
+-- Bounded per-(npc, map) cache of completed paced Baked + Live merged fused views,
+-- published atomically by monotonic evidence revision so fresh observations never block a frame.
+UI.FUSED_KEPT = 8
+UI.fusedViews = UI.fusedViews or {}
+UI.fusedOrder = UI.fusedOrder or {}
+local function storeFusedView(key, rec)
+	UI.fusedViews[key] = rec
+	local ord = UI.fusedOrder
+	for i = #ord, 1, -1 do
+		if ord[i] == key then table.remove(ord, i) end
+	end
+	table.insert(ord, 1, key)
+	while #ord > UI.FUSED_KEPT do
+		local gone = table.remove(ord)
+		UI.fusedViews[gone] = nil
+	end
+end
+
+-- Return the latest resolved fused view for (e, map) without scheduling work (for framing / camera).
+function UI.peekFused(e, map)
+	local w = UI.WHERE[UI.where]
+	if not (w and w.fused and e and e.npc and map and C.Fused) then return nil end
+	local fp = C.Fused.Get(e.npc, map)
+	if not fp then return nil end
+	local facts = C.Facts and C.Facts()
+	local after = C.Fused.EffectiveCutoff(fp)
+	local hasFresh = facts and T and T.HasLiveEvidence and T.HasLiveEvidence(facts, map, e.npc, after) or false
+	if not hasFresh then return fp end
+	local rec = UI.fusedViews[e.npc .. ":" .. map]
+	if rec and rec.entry == fp and rec.after == after then return rec.view end
+	return fp
+end
+
+-- Resolve (e, map) in Fused look: reads personal C.Facts() directly by (npc, map) regardless of legacy
+-- placed / claimed state, schedules a paced bs.want merge job when live evidence is newer than cached
+-- revision, and returns (view, unseenShipped, waiting).
+function UI.resolveFused(e, map, asker)
+	local w = UI.WHERE[UI.where]
+	if not (w and w.fused and e and e.npc and map and C.Fused) then return nil, false, false end
+	local fp = C.Fused.Get(e.npc, map)
+	if not fp then return nil, false, false end
+	local facts = C.Facts and C.Facts()
+	local hasLocal = facts and T and T.HasLiveEvidence and T.HasLiveEvidence(facts, map, e.npc, 0) or false
+	local lastSeen = (not e.unseen and e.maps) and e.maps[map] or nil
+	local unseenShipped = fp.source == "shipped" and not hasLocal and (e.unseen or not lastSeen)
+	local after = C.Fused.EffectiveCutoff(fp)
+	local hasFresh = facts and T and T.HasLiveEvidence and T.HasLiveEvidence(facts, map, e.npc, after) or false
+	if not hasFresh then
+		return fp, unseenShipped, false
+	end
+	local rev = T.EvidenceRev and T.EvidenceRev(facts, e.npc, map) or 0
+	local key = e.npc .. ":" .. map
+	local rec = UI.fusedViews[key]
+	if rec and rec.entry == fp and rec.after == after and rec.rev == rev then
+		local view = rec.view
+		return view, (not view.merged) and unseenShipped or false, false
+	end
+	local fallback = (rec and rec.entry == fp and rec.after == after and rec.view) or fp
+	if asker then
+		local npc = e.npc
+		bs.want(asker, "fused:" .. key, bs.RANK.extent, function()
+			local m = C.Map(map)
+			local ev = m and T.LiveEvidence(facts, map, m, npc, after, pace)
+			local merged = (ev and m) and C.Fused.MergeLive(fp, ev, m, pace) or fp
+			if merged and merged.shape and not merged.shape.outline then
+				G.Outline(merged.shape, pace)
+			end
+			storeFusedView(key, { entry = fp, after = after, rev = rev, view = merged or fp })
+		end, fp, rev)
+	end
+	return fallback, (not fallback.merged) and unseenShipped or false, true
+end
+
+-- the yards box round the player (when on map) and the resolved fused view (shape + pins), or for
+-- legacy looks a place's spots, areas apart from its spots and where it may be while it moves (Weakly)
+local function boxOf(map, placed, e, resolvedFused)
 	local pmap, px, py = player()
 	local x0, y0, x1, y1
 	local function take(x, y, r)
@@ -957,14 +1015,13 @@ local function boxOf(map, placed, e)
 		take(b[1], b[2], 0)
 		take(b[3], b[4], 0)
 	end
-	local w = UI.WHERE[UI.where]
-	if w and w.fused and e and e.npc and C.Fused then
-		local fp = C.Fused.Get(e.npc, map)
-		if fp then
-			if fp.shape then shaped({ shape = fp.shape }) end
-			local m = C.Map(map)
-			for _, p in ipairs(C.Fused.PinsInYards(fp, m)) do take(p.x, p.y, 10) end
-		end
+	local view = resolvedFused or UI.peekFused(e, map)
+	if view then
+		if view.shape then shaped({ shape = view.shape }) end
+		local m = C.Map(map)
+		for _, p in ipairs(C.Fused.PinsInYards(view, m)) do take(p.x, p.y, 10) end
+		if not x0 then return nil end
+		return { x0, y0, x1, y1 }
 	end
 	if placed then
 		for _, p in ipairs(placed.spots) do take(p.x, p.y, 10) end
@@ -1021,46 +1078,20 @@ function UI.placeLayers(sub, layers, asker, heat)
 	layers.shapes, layers.heatKey, layers.drawn, layers.weak, layers.one, layers.oneLook = {}, nil, nil, nil, nil, nil
 	layers.fused, layers.fusedDim, layers.fusedEdge = nil, nil, nil
 	layers.thing = sub.e and keyOf(sub.e) .. ":" .. sub.map
-	if asker == "map" then bs.asking(asker, layers.thing) end
 	local w = UI.WHERE[UI.where]
-	local fp = (w and w.fused and sub.e and sub.e.npc and C.Fused) and C.Fused.Get(sub.e.npc, sub.map) or nil
-	if fp then
+	if asker == "map" then bs.asking(asker, layers.thing and (layers.thing .. ":" .. (w and w.name or "")) or nil) end
+	local view, unseenShipped, merging = UI.resolveFused(sub.e, sub.map, asker)
+	if view then
 		-- Unified continuous density layer (Teal + Gold ramp, subtle outer habitat contour, stationary pins).
-		-- Post-cutoff live Harvest sightings merge mathematically into the same 4-yard density grid via
-		-- C.Fused.MergeLive so baked and live data render in ONE visual language (no separate live layer).
-		-- Shipped entries with zero local sightings render desaturated at half alpha with other = true.
+		-- Personal Harvest lives merge asynchronously via a paced bs.want job publishing by evidence revision
+		-- (never running synchronous T.Places / legacy trapezoid fill / unpaced merge on a draw frame).
 		local m = C.Map(sub.map)
-		local lastSeen = (not sub.e.unseen and sub.e.maps) and sub.e.maps[sub.map] or nil
-		local unseenShipped = fp.source == "shipped" and (sub.e.unseen or not lastSeen)
-		local view = fp
-		if placed and C.Fused.HasNewerLive(placed, fp.cutoff, lastSeen) then
-			local fresh = placed
-			local facts = C.Facts and C.Facts()
-			if facts and m and T and T.Places then
-				local cached = placed.freshOverlay
-				if not cached or cached.cutoff ~= fp.cutoff or cached.last ~= lastSeen then
-					local fplaced = T.Places(facts, sub.map, m, sub.e.npc, nil, fp.cutoff)
-					prepare(fplaced)
-					cached = { cutoff = fp.cutoff, last = lastSeen, placed = fplaced }
-					placed.freshOverlay = cached
-				end
-				fresh = cached.placed
-			elseif fresh.drawn == nil then
-				prepare(fresh)
-			end
-			view = C.Fused.MergeLive(fp, fresh, m)
-			if view.merged then unseenShipped = false end
-		end
-		local ed = LOOK.fusedEdge
-		if unseenShipped then
-			local lum = 0.299 * ed[1] + 0.587 * ed[2] + 0.114 * ed[3]
-			ed = { ed[1] * 0.4 + lum * 0.6, ed[2] * 0.4 + lum * 0.6, ed[3] * 0.4 + lum * 0.6, (ed[4] or 1) * 0.5 }
-		end
 		layers.fused = view
 		layers.fusedDim = unseenShipped or false
-		layers.fusedEdge = ed
+		layers.fusedEdge = C.MapArt.FusedEdgeColor(unseenShipped)
 		layers.drawn = view.shape
 		layers.oneLook = true
+		layers.waiting = merging or nil
 		-- Continuous density ramp IS the heat map: leave heatKey nil so Show heat stays hidden and legacy T.Occupancy does not run.
 		layers.heatKey = nil
 		for _, p in ipairs(C.Fused.PinsInYards(view, m)) do
@@ -1153,16 +1184,17 @@ end
 local function drawMap(sub)
 	if not (sub and sub.map and C.Map(sub.map)) then return noMap() end
 	UI.mini:Show()
-	local box = not sub.whole and boxOf(sub.map, sub.placed, sub.e) or nil
+	local fusedView = (sub.e and sub.e.npc) and UI.peekFused(sub.e, sub.map) or nil
+	local box = not sub.whole and boxOf(sub.map, sub.placed, sub.e, fusedView) or nil
 	if not frame(sub.map, box) then return noMap() end
 	E.sub = sub
 	E.atX, E.atY = select(2, player())
-	-- the set's pins (each thing's B.Pins: none for one that moves), the chosen thing's among them (its lit
-	-- ones laid over them last): the set's part the same whichever row is chosen, so a move down the list
-	-- lays only the lit pins
+	-- the set's pins (each thing's B.Pins: none for one that moves), skipping the selected creature when
+	-- rendered via a fused view so the resolved fused view is the sole source of the selected creature's marks
+	local selectedKey = (fusedView and sub.e) and keyOf(sub.e) or nil
 	E.marks = {}
 	for _, it in ipairs(sub.set or {}) do
-		if it.e and it.map == sub.map and it.placed then
+		if it.e and it.map == sub.map and it.placed and (not selectedKey or keyOf(it.e) ~= selectedKey) then
 			for _, p in ipairs(B.Pins(it.placed)) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, e = it.e, atlas = entryAtlas(it.e), other = it.placed.claimed } end
 		end
 	end

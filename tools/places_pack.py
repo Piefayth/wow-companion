@@ -9,10 +9,11 @@ Run with:
         [--namespace mine|shipped] [--addon-name NAME] [--step 4]
 
 Outputs a standalone optional WoW data addon (<AddonName>.toc + Data.lua) registering
-CompendiumPlaces.<namespace> (schema 2) with compact quantized 4-yard RLE density grids:
-  - meta: lives, log lives, harvest lives, kind ("calm" | "start" | "both"), stationary (0|1), peak cell mass
+CompendiumPlaces.<namespace> (schema 2, fixed 4-yard step) with compact quantized RLE density grids:
+  - meta: lives, log lives, harvest lives, kind ("calm" | "start" | "both"), stationary (0|1), peak cell mass, omitted tail mass
+  - bins: exact mean cell mass per occupied quantization bin ("1=w1,...,f=w15")
   - pins: tight settled home points (r90 <= step) for stationary NPCs in map thousandths
-  - cells: quantized 4-bit (1..15, hex 1..f) RLE density levels inside the 85% HPD habitat mask
+  - cells: quantized 4-bit (1..15, hex 1..f) RLE density levels inside the 85% HPD habitat mask (or tight home cells for proven stationary entries)
   - cutoff: server unix epoch of the last folded Harvest observation (for live merge in Fused.lua)
 """
 import argparse
@@ -30,6 +31,7 @@ import places_fusion as pf
 import places_truth as pt
 
 SCHEMA = 2
+STEP = 4
 Q_MAX = 15
 PER_FILE = 12000  # entries per Lua file (2 constants each -> 24,000 << Lua 5.1's 262,143 limit)
 
@@ -87,20 +89,34 @@ def hpd_cells(density, mass):
 def quantize_density(density, keep_cells, q_max=Q_MAX):
     """Quantize kept density cells to 1..q_max relative to peak cell mass.
 
-    Returns (peak, {(i, j): q}) so WoW reconstructs life-mass via (q / q_max) * peak.
+    Returns (peak, qcells, bin_means, tail_mass) where:
+      - qcells: {(i, j): q} with q in 1..q_max for shading
+      - bin_means: {q: mean_cell_mass} for exact numerical mass reconstruction
+      - tail_mass: total density mass outside keep_cells (for 85% HPD preservation on live merge)
     """
     if not density or not keep_cells:
-        return 0.0, {}
+        return 0.0, {}, {}, 0.0
+    total_mass = sum(w for w in density.values() if w > 0.0)
     peak = max((density[c] for c in keep_cells if density.get(c, 0.0) > 0.0), default=0.0)
-    if peak <= 0.0:
-        return 0.0, {}
+    if peak <= 0.0 or total_mass <= 0.0:
+        return 0.0, {}, {}, 0.0
     qcells = {}
+    bin_sum = defaultdict(float)
+    bin_cnt = defaultdict(int)
     for c in keep_cells:
         w = density.get(c, 0.0)
         if w > 0.0:
             q = int(round(w / peak * q_max))
-            qcells[c] = max(1, min(q_max, q))
-    return peak, qcells
+            q = max(1, min(q_max, q))
+            qcells[c] = q
+            bin_sum[q] += w
+            bin_cnt[q] += 1
+    if not qcells:
+        return 0.0, {}, {}, 0.0
+    bin_means = {q: bin_sum[q] / bin_cnt[q] for q in sorted(bin_sum)}
+    kept_mass = sum(bin_sum.values())
+    tail_mass = max(0.0, total_mass - kept_mass)
+    return peak, qcells, bin_means, tail_mass
 
 
 def encode_quantized_rle(qcells):
@@ -128,10 +144,11 @@ def encode_quantized_rle(qcells):
     return ";".join(parts)
 
 
-def cluster_pins(points_yd, frame, radius=4.0):
-    """Cluster tight home points (yards) within `radius` and return map thousandths [(x, y)]."""
+def cluster_pins(points_yd, frame, radius=4.0, with_centers=False):
+    """Cluster tight home points (yards) within `radius` and return map thousandths [(x, y)].
+    When `with_centers=True`, also returns yard cluster centers with weights [(cx, cy, count)]."""
     if not points_yd or not frame or frame.width <= 0 or frame.height <= 0:
-        return []
+        return ([], []) if with_centers else []
     pts = sorted(points_yd)
     clusters = []  # [sum_x, sum_y, count]
     for x, y in pts:
@@ -148,12 +165,16 @@ def cluster_pins(points_yd, frame, radius=4.0):
             best[2] += 1
         else:
             clusters.append([x, y, 1])
-    out = []
+    paired = []
     for sx, sy, n in clusters:
-        tx = max(0.0, min(1000.0, round((sx / n) / frame.width * 1000.0, 1)))
-        ty = max(0.0, min(1000.0, round((sy / n) / frame.height * 1000.0, 1)))
-        out.append((tx, ty))
-    out.sort()
+        cx, cy = sx / n, sy / n
+        tx = max(0.0, min(1000.0, round(cx / frame.width * 1000.0, 1)))
+        ty = max(0.0, min(1000.0, round(cy / frame.height * 1000.0, 1)))
+        paired.append(((tx, ty), (cx, cy, n)))
+    paired.sort(key=lambda item: item[0])
+    out = [item[0] for item in paired]
+    if with_centers:
+        return out, [item[1] for item in paired]
     return out
 
 
@@ -161,10 +182,27 @@ def encode_pins(pins):
     return ";".join(f"{x:g},{y:g}" for x, y in pins)
 
 
-def encode_entry(meta, stationary, peak, pins_str, cells_str):
+def encode_bins(bin_means):
+    return ",".join(f"{q:x}={bin_means[q]:.5g}" for q in sorted(bin_means) if bin_means[q] > 0.0)
+
+
+def encode_entry(meta, stationary, peak, tail_mass, bin_means, pins_str, cells_str):
+    if not cells_str:
+        raise ValueError("cannot encode schema-2 entry with empty cells")
+    if not (math.isfinite(peak) and peak > 0.0):
+        raise ValueError(f"schema-2 entry requires positive finite peak, got {peak!r}")
+    if not (math.isfinite(tail_mass) and tail_mass >= 0.0):
+        raise ValueError(f"schema-2 entry requires nonnegative finite tail_mass, got {tail_mass!r}")
+    bins_str = encode_bins(bin_means)
+    if not bins_str:
+        raise ValueError("schema-2 entry requires positive bin weights")
     stat_flag = 1 if stationary else 0
-    peak_str = f"{peak:.4g}" if peak > 0 else "0"
-    return f"{meta['lives']},{meta['log']},{meta['harvest']},{meta['kind']},{stat_flag},{peak_str}\t{pins_str}\t{cells_str}"
+    peak_str = f"{peak:.5g}"
+    tail_str = f"{tail_mass:.5g}" if tail_mass > 0.0 else "0"
+    return (
+        f"{meta['lives']},{meta['log']},{meta['harvest']},{meta['kind']},{stat_flag},{peak_str},{tail_str}"
+        f"\t{bins_str}\t{pins_str}\t{cells_str}"
+    )
 
 
 def _clip_density(density, frame, step):
@@ -181,6 +219,8 @@ def _lua_quote(s):
 
 def write_pack(out_dir, entries, cutoff, step, built, namespace="mine", addon_name=None):
     """Write <addon_name>.toc and Data.lua (plus Data_N.lua if > PER_FILE entries)."""
+    if int(step) != STEP:
+        raise ValueError(f"schema {SCHEMA} requires step={STEP}, got {step!r}")
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     if addon_name is None:
@@ -447,8 +487,10 @@ def _pair_stationary(npc, ui, stations, pair_vis, pair_pins, pair_tracks, step):
     return has_tight or calm_log_pts >= 2
 
 
-def build_entries(lives, rungs, kills, walk_path, soft_by_life, tracks, deaths, maps, step=4, verbose=False):
+def build_entries(lives, rungs, kills, walk_path, soft_by_life, tracks, deaths, maps, step=STEP, verbose=False):
     """Run the fused solver and export compact Lua entries for every seen (npc, uiMapID) pair."""
+    if int(step) != STEP:
+        raise ValueError(f"schema {SCHEMA} requires step={STEP}, got {step!r}")
     import numpy as np
     t0 = time.perf_counter()
 
@@ -575,12 +617,6 @@ def build_entries(lives, rungs, kills, walk_path, soft_by_life, tracks, deaths, 
         density = _clip_density(density, frame, step)
         if not density:
             continue
-        keep_set = hpd_cells(density, 0.85)
-        peak, qcells = quantize_density(density, keep_set, Q_MAX)
-        if not qcells:
-            continue
-        cells_str = encode_quantized_rle(qcells)
-        n_runs = sum(part.count(",") + 1 for part in cells_str.split(";")) if cells_str else 0
 
         # Tight settled home points (r90 <= step) for stationary NPCs
         pin_pts = []
@@ -599,7 +635,30 @@ def build_entries(lives, rungs, kills, walk_path, soft_by_life, tracks, deaths, 
                     xs = [q[2] for q in pts[:fi]]
                     ys = [q[3] for q in pts[:fi]]
                     pin_pts.append((median(xs), median(ys)))
-        pins_th = cluster_pins(pin_pts, frame, radius=float(step)) if pin_pts else []
+        pins_th, pin_centers = cluster_pins(pin_pts, frame, radius=float(step), with_centers=True) if pin_pts else ([], [])
+
+        # Proven stationary NPCs with settled home pins emit only the tight home cells
+        # around those pins (preserving full life mass without wide unflipped-visit halos).
+        if still and pin_centers:
+            total_mass = sum(density.values())
+            total_w = sum(n for _, _, n in pin_centers)
+            pin_density = Counter()
+            for cx, cy, n in pin_centers:
+                pin_density[pt.cell(cx, cy, step)] += total_mass * (n / total_w)
+            tight_density = _clip_density(pin_density, frame, step)
+            if tight_density:
+                density = tight_density
+                keep_set = set(density)
+            else:
+                keep_set = hpd_cells(density, 0.85)
+        else:
+            keep_set = hpd_cells(density, 0.85)
+
+        peak, qcells, bin_means, tail_mass = quantize_density(density, keep_set, Q_MAX)
+        if not qcells:
+            continue
+        cells_str = encode_quantized_rle(qcells)
+        n_runs = sum(part.count(",") + 1 for part in cells_str.split(";")) if cells_str else 0
 
         h_set = harvest_lives_by_pair.get(pair, set())
         l_set = log_lives_by_pair.get(pair, set())
@@ -607,8 +666,11 @@ def build_entries(lives, rungs, kills, walk_path, soft_by_life, tracks, deaths, 
         meta = dict(lives=len(h_set) + len(unpaired_l), log=len(l_set), harvest=len(h_set), kind=kind)
 
         key = f"{npc}:{ui}"
-        entries[key] = encode_entry(meta, still, peak, encode_pins(pins_th), cells_str)
-        pair_details[pair] = dict(meta=meta, still=still, peak=peak, cells=len(qcells), runs=n_runs, pins=pins_th)
+        entries[key] = encode_entry(meta, still, peak, tail_mass, bin_means, encode_pins(pins_th), cells_str)
+        pair_details[pair] = dict(
+            meta=meta, still=still, peak=peak, tail_mass=tail_mass, bin_means=bin_means,
+            cells=len(qcells), runs=n_runs, pins=pins_th,
+        )
 
     stats = dict(
         entries=len(entries),
@@ -629,6 +691,8 @@ def build_entries(lives, rungs, kills, walk_path, soft_by_life, tracks, deaths, 
 
 
 def build_cmd(args):
+    if int(args.step) != STEP:
+        raise ValueError(f"schema {SCHEMA} requires --step {STEP}, got {args.step!r}")
     t0 = time.perf_counter()
     maps = pt.frames(args.data)
     lives, rungs, kills, walk_path, soft_by_life, h_cutoff = {}, {}, [], {}, {}, 0

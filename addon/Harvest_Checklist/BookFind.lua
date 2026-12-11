@@ -1552,6 +1552,12 @@ function T.PlaceDirty(id, map)
 	if places[key] ~= nil then
 		stale[key] = true
 	end
+	-- A new sighting for the currently shown fused entry can leave legacy circles unchanged (same(was, p)),
+	-- so always wake a redraw of the displayed fused map when its evidence revision advances.
+	local sub = bs.E and bs.E.sub
+	if sub and sub.e and sub.e.npc == id and sub.map == map and bs.UI and bs.UI.isFusedEntry and bs.UI.isFusedEntry(sub.e, map) then
+		bs.UI.heated = true
+	end
 end
 
 -- a name arrived (an item's or a quest's: t is FX.waitItem or FX.waitQuest): its holders again
