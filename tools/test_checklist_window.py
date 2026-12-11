@@ -2156,7 +2156,7 @@ for _, size in ipairs({ { 740, 400 }, { 530, 254 }, { 950, 600 } }) do
 					checked = checked + 1
 					local s
 					for _, slot in ipairs(UI.slots) do if UI.items[slot.item] == it then s = slot break end end
-					local room = UI.content:GetWidth() - 40 - 28
+					local room = UI.content:GetWidth() - (UI.rowLead and UI.rowLead(it) or 40) - 28
 					local nameW, rightW = wide(b.name.text), wide(b.right.text)
 					if (b.name.text or "") == "" then problem("%s: row %s has no name: %s", where, tostring(it.key), tostring(b.right.text)) end
 					-- the long tooltip lines (Use:, Equip:, a set's, the flavour) wrap at every size
