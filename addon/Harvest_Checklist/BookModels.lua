@@ -2675,11 +2675,10 @@ function M.sections(e)
 		end
 	end
 	rows = {}
-	for _, g in ipairs(gapsOf(e)) do rows[#rows + 1] = { key = "gap:" .. g.words, name = g.words, right = "?", aimHere = true } end
+	for _, g in ipairs(gapsOf(e)) do rows[#rows + 1] = { key = "gap:" .. g.words, name = g.words, right = "", aimHere = true } end
 	local looted = e.npc and select(4, M.killWorth(e.npc))
 	if looted and looted > 0 then
-		rows[#rows + 1] = { key = "gap:rare", name = ("%s looted: a drop rarer than %s may not have shown yet"):format(plural(looted, "corpse", "corpses"),
-			pct(unseenUnder(looted))), right = "?", aimHere = true }
+		rows[#rows + 1] = { key = "gap:rare", name = "Unseen under", right = ("%s, %s looted"):format(pct(unseenUnder(looted)), S.Count(looted)), aimHere = true }
 	end
 	section("To fill in", nil, rows)
 	out[#out + 1] = M.thingHowDoor(e)
