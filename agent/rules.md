@@ -189,6 +189,11 @@ for the rest. Each step has a `kind`:
 asker's two bosses as the candidates, though no record read linked either boss to the item; the
 player found the answer unfounded.
 
+**A finding on chat and panel (2026-12-11).** In R11's answers to the same ask, the chat text listed
+each boss's kills, drops and place, and the panel beside it showed the same numbers again; the player
+read it as repetition. The say carries the reasoning; the panel carries what the player acts on; a
+fact the panel shows was not needed in the say.
+
 **Looking.** Your steps run after your answer: what Lua printed, whether a placement
 landed, is in the character file after a reload, and in the live reads
 (`WowCompanion_ExportText("steps run")`, `("action slots")`) once they have run, after
