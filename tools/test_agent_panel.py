@@ -12,6 +12,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import harness_compendium  # noqa: E402
 import luagame  # noqa: E402
 from harness_counter import GAME  # noqa: E402
 
@@ -1325,10 +1326,88 @@ def panel_runtime():
     return lua
 
 
+def test_zone_page_without_claims():
+    """Fix 3: a zone page draws within 5 frames with claims not loaded, marks loading, then fills in."""
+    lua, _ = harness_compendium.setup(71309, plant=True, claims=True)
+    for path in (
+        os.path.join(CORE, "Pages.lua"),
+        os.path.join(ROOT, "addon", "Harvest_Checklist", "Provide.lua"),
+    ):
+        lua.execute(open(path, encoding="utf-8-sig").read())
+    out = lua.execute(r"""
+        local c, fx = HarvestChecklist, HarvestChecklist.BookFind
+        local owner = {}
+        local function tick(n)
+            for _ = 1, n do
+                for _, f in ipairs(FRAMES) do
+                    if f.scripts.OnUpdate then f.scripts.OnUpdate(f, 0.6) end
+                end
+                local due = TIMERS; TIMERS = {}
+                for _, fn in ipairs(due) do fn() end
+            end
+        end
+        local function hasLoading(lines)
+            for _, l in ipairs(lines or {}) do
+                if l.loading then return l.loading end
+            end
+        end
+        -- Pause global claimWork so EG Link / Drop Tables claims are NOT loaded
+        local origClaim = fx.claimWork
+        fx.claimWork = function() return false end
+
+        -- Frame 0 (before even C.Ready() and with claims not loaded): zone draws ready parts at once
+        local z0 = WC.Pages.Resolve("zone:" .. MAP, { owner = owner })
+        assert(z0 and #z0.items > 0, "zone page draws ready items on frame 0 before claims load")
+        assert(z0.map and z0.map.loading and hasLoading(z0.lines), "still-loading parts are marked as loading")
+        assert(z0.hasLive, "zone page stays live so arriving records fill in")
+
+        -- Finish local journal read (C.Ready()) while claims remain paused (not loaded)
+        for _ = 1, 400 do if c.Ready() then break end tick(1) end
+        assert(c.Ready() and not fx.claimsDone, "journal ready while claims are still not loaded")
+
+        -- Zone page draws its ready parts within 5 frames with claims not loaded
+        local z, drawnFrame
+        for frame = 0, 5 do
+            z = WC.Pages.Resolve("zone:" .. MAP, { owner = owner })
+            if z and #z.items > 0 and z.map and z.map.loading then drawnFrame = frame; break end
+            tick(1)
+        end
+        assert(not fx.claimsDone, "claims must still be unloaded")
+        assert(drawnFrame ~= nil and drawnFrame <= 5, "zone page must draw within 5 frames without claims")
+        assert(#z.items > 0, "zone page has ready items without claims")
+        local load = hasLoading(z.lines)
+        assert(load and load.words == "Reading players' records", "pending claims shown via existing loading state")
+        assert(z.map and z.map.loading and z.map.loading.words == "Reading players' records")
+        assert(z.hasLive, "zone page remains live while claims arrive")
+        local countBefore = #z.items
+
+        -- Unpause claims and let them arrive: zone fills in and clears loading state
+        fx.claimWork = origClaim
+        c.BookWork()
+        for _ = 1, 400 do
+            if fx.claimsDone then break end
+            tick(1)
+        end
+        assert(fx.claimsDone, "claims should finish once unpaused")
+        local zDone
+        for _ = 1, 200 do
+            zDone = WC.Pages.Resolve("zone:" .. MAP, { owner = owner })
+            if not zDone.waiting and not zDone.hasLive then break end
+            tick(1)
+        end
+        assert(zDone and not zDone.waiting and not zDone.hasLive, "zone settles completely once claims finish")
+        assert(not hasLoading(zDone.lines) and not (zDone.map and zDone.map.loading), "loading state clears once claims arrive")
+        assert(#zDone.items > countBefore, ("arriving claims must fill into the zone page (%d -> %d)"):format(countBefore, #zDone.items))
+        return "ok"
+    """)
+    assert out == "ok", f"unexpected zone test result: {out}"
+
+
 def main():
     lua = panel_runtime()
     out = lua.execute(TESTS)
     assert out == "ok", f"unexpected result: {out}"
+    test_zone_page_without_claims()
     print("test_agent_panel: all assertions passed")
 
 
