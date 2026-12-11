@@ -12,12 +12,13 @@ The game's order: each enabled addon that is not load-on-demand by folder name, 
 first; for each its files, then its saved variables (the account's and the character's, from WTF),
 then ADDON_LOADED. Then PLAYER_LOGIN, PLAYER_ENTERING_WORLD as a reload (Harvest's calendar known),
 and N frames (default 3600, a minute at 60 a second) of every shown frame's OnUpdate and the timers
-due, the game's clock 1/60 s a frame. --repo loads this checkout's addons over the installed copies
+due, the game's clock 1/60 s a frame. --repo (implicit with --again) loads this checkout's addons over the installed copies
 (a change measured before it is installed). --open opens the Companion window on the Compendium tab after
 the first frame (--open nearby on its Nearby; --search WORDS on Home, those words asked; --thing KEY on that
 thing's page, "npc:11737", its map watched each frame: what it draws, in the look picked or another, the stars,
 the heat map with --heat on, what it says it still works out, the frames to each; --keep Harvest_Checklist
-twice in a row is two reloads; --again, after the frames, runs every loaded file of ours (or those named)
+twice in a row is two reloads; --again, after the frames, loads our enabled on-demand addons, then runs
+every loaded file of ours (or those named)
 a second time as `wow-companion dev-load` does, through Link.lua's own dev_load, and says what each one's
 second run raised, then a second of frames, and what the window is after: what a builder's preview of that
 file meets). Every file, handler and frame is timed on this thread's CPU (luagame.CPU_MS); one
@@ -467,14 +468,14 @@ def enabled(addons, character_dir):
         a["enabled"] = states.get(name, a["enabled"])
 
 
-def order(addons, only):
+def order(addons, only, on_demand=False):
     """The game's order: by folder name, each one's required addons first (optional ones too, when
     they load at all)."""
     out, seen = [], set()
 
     def visit(n):
         a = addons.get(n)
-        if n in seen or not a or not a["enabled"] or a["lod"] or not only(n):
+        if n in seen or not a or not a["enabled"] or (a["lod"] and not on_demand) or not only(n):
             return
         seen.add(n)
         for d in a["deps"] + a["optional"]:
@@ -677,23 +678,132 @@ end
 REFUSED = os.path.join(luagame.ROOT, "tools", "dev_load_refused.txt")
 PRIVATE = "its addon's private table"
 
+# Capture the game's globals before the addons load. Snapshot the contents of the tables they
+# publish immediately around each rerun, before a timer or a probe can change them. Compare
+# fields, so rebuilding identical constants or refreshing a file's functions is fine. A frame
+# is a handle; its simulated internals belong to the stand-in.
+PUBLISHED = r"""
+local game, frame = {}, getmetatable(UIParent)
+for k in pairs(_G) do game[k] = true end
+local previous = {}
+local function source(fn)
+    return (debug.getinfo(fn, "S").source:gsub("\\", "/"):gsub("^@Interface/AddOns/", "@"))
+end
+return function(file)
+    local nodes, roots = {}, {}
+    local function save(t, parent, key)
+        if nodes[t] or t == _G or (frame and getmetatable(t) == frame) then return end
+        local node = previous[t] or {fields = {}}
+        node.parent, node.key = parent, key
+        nodes[t] = node
+        local fields = node.fields
+        local n = 0
+        for k, v in pairs(t) do
+            fields[n+1], fields[n+2] = k, v
+            n = n + 2
+            if type(v) == "table" then save(v, t, k) end
+        end
+        for i = n+1, #fields do fields[i] = nil end
+    end
+    for k, t in pairs(_G) do
+        if not game[k] and type(t) == "table" then
+            roots[k] = t
+            save(t, _G, k)
+        end
+    end
+    previous = nodes
+    local function path(t, k)
+        local node = nodes[t]
+        local name = type(k) == "table" and "<table key>" or tostring(k)
+        return node and (path(node.parent, node.key) .. "." .. name) or name
+    end
+    return function()
+        -- Resolve object keys through their published bindings too: a module re-registers
+        -- under its name and its new object is the key in the bus's listener table.
+        local current = {[_G] = _G}
+        local function locate(t)
+            if current[t] ~= nil then return current[t] end
+            local node = nodes[t]
+            if not node then return t end
+            current[t] = false
+            local p = locate(node.parent)
+            local k = node.key
+            local v = type(p) == "table" and rawget(p, nodes[k] and locate(k) or k)
+            current[t] = type(v) == "table" and v or false
+            return current[t]
+        end
+        local function matches(was, now)
+            if nodes[was] then return type(now) == "table" and rawequal(locate(was), now) end
+            if rawequal(was, now) then return true end
+            if type(was) == "function" and type(now) == "function" then
+                return source(was) == "@" .. file and source(now) == "@" .. file
+            end
+            return false
+        end
+        local lost = {}
+        local function field(t, k, v, now)
+            if not matches(v, now) then lost[#lost+1] = {t, k, v} end
+        end
+        for k, t in pairs(roots) do field(_G, k, t, rawget(_G, k)) end
+        for t, node in pairs(nodes) do
+            local now = locate(t)
+            if now then
+                local fields = node.fields
+                for i = 1, #fields, 2 do
+                    local k, v = fields[i], fields[i+1]
+                    local value = rawget(now, nodes[k] and locate(k) or k)
+                    if nodes[v] or not rawequal(v, value) then field(t, k, v, value) end
+                end
+            end
+        end
+        -- Only reconsider differences caused by the file itself. A module's Enable runs
+        -- on the next frame, and unrelated work done during those frames is not a loss.
+        return function()
+            current = {[_G] = _G}
+            local first
+            for _, loss in ipairs(lost) do
+                local t, k, v = unpack(loss)
+                local p = locate(t)
+                if not p or not matches(v, rawget(p, nodes[k] and locate(k) or k)) then
+                    local name = path(t, k)
+                    if not first or name < first then first = name end
+                end
+            end
+            return first
+        end
+    end
+end
+"""
 
-def again(lua, addons, names, tick, only):
+
+def again(lua, addons, tick, only, snapshot):
     """--again: every loaded file of ours (or only those named, "Addon/File.lua") run a second time, in
     load order, as `wow-companion dev-load` runs it (Link.lua's dev_load block, the real one), each
     followed by a few frames and the session asked again (DEVCHECK): a file whose second run raised an
     error or left anything other than it was is broken. A file that uses its addon's private table is not
     sendable (the game hands that table only to the addon's own load). A whole run writes both lists to
     REFUSED, which dev-load refuses; any broken file fails the run. -> the number of broken files."""
+    names = order(addons, lambda n: os.path.isdir(os.path.join(luagame.ROOT, "addon", n)), on_demand=True)
+    for name in names:
+        if not lua.globals().LOADED[name]:
+            lua.globals().LOADADDON(name)
     link = open(os.path.join(luagame.ROOT, "addon", "WowCompanion_Link", "Link.lua"), encoding="utf-8").read()
     lua.execute(re.search(r"(?s)-- dev_load >>>.*?\n(.*?)-- <<< dev_load", link).group(1) + "\nDEV_LOAD_AGAIN = devLoad")
     again_ = lua.eval("""function(path, text)
         local said, send = nil, WowCompanion_Strip.Send
         WowCompanion_Strip.Send = function(t) said = t end
+        -- The calls made by this check are not gameplay timing samples. Leave the accumulated
+        -- measurements in place so losing them is still observable.
+        local perf = WC.Perf
+        local measure = perf and perf.Call
+        local function call(_, fn, ...) return pcall(fn, ...) end
+        if measure then perf.Call = call end
         local ok, err = pcall(DEV_LOAD_AGAIN, { files = { { path = path, text = text } }, key = "again", due = math.huge })
+        if measure and perf.Call == call then perf.Call = measure end
         WowCompanion_Strip.Send = send
         return ok and said or ("x1 " .. tostring(err))
-    end""")
+    end
+""")
     lua.execute(DEVCHECK)
     for _ in range(2):
         tick(1 / 60)
@@ -703,28 +813,33 @@ def again(lua, addons, names, tick, only):
         print("the session asked before: " + " | ".join(was)[:3000])
     print("every file of ours run again (wow-companion dev-load), the session asked after each:")
     ran, refused, broken = 0, [], []
+    missing = set(only)
     for name in names:
-        if not lua.globals().LOADED[name] or not os.path.isdir(os.path.join(luagame.ROOT, "addon", name)):
-            continue
         a = addons[name]
         for rel in a["files"]:
-            path = os.path.join(a.get("generated", {}).get(rel, a["path"]), rel)
+            path = os.path.join(a["path"], rel)
             file = name + "/" + rel.replace("\\", "/")
             if not rel.endswith(".lua") or not os.path.exists(path) or (only and file not in only):
                 continue
+            missing.discard(file)
             text = open(path, encoding="utf-8", errors="replace").read()
             never = re.search(r"^-- dev-load: never \((.+)\)$", text, re.M)
             if never:
                 refused.append((file, never.group(1)))
                 continue
             lua.execute("BORN = BORN + 1")
+            compare = snapshot(file)
             said = str(again_(file, text) or "")
+            check_loss = compare()
+            del compare
             ran += 1
             # the listeners as the run left them, before time moves anything; the rest a few frames
             # on (a module enables on the next frame)
             right = sig()
             for _ in range(3):
                 tick(1 / 60)
+            lost = check_loss()
+            del check_loss
             later = sig()
             # what changed, each line as it can be told from time passing: a listener count both at once
             # and a few frames on (a module re-registered is off until its next frame), what a tab draws at
@@ -737,11 +852,13 @@ def again(lua, addons, names, tick, only):
             errors = [line for line in said.split("\n") if line.startswith("x")]
             if errors and PRIVATE in errors[0]:
                 refused.append((file, "it uses " + PRIVATE + ", which the game hands only to the addon's own load"))
-            elif errors or now != was:
+            elif errors or lost or now != was:
                 changed = [f"{b} -> {c}" for b, c in zip(was, now) if b != c]
+                if lost:
+                    changed.append("changed published state at " + lost)
                 why = "; ".join(([errors[0][:200]] if errors else []) + changed)
                 broken.append((file, "its second run left the session broken: " + why))
-                print(f"  BROKEN {file}: {why}")
+                print(f"  BROKEN {file}: {why}", flush=True)
             was = later
     print(f"{ran} files run again: {len(broken)} broken, {len(refused)} not sendable")
     if not only:
@@ -751,7 +868,9 @@ def again(lua, addons, names, tick, only):
             for file, why in sorted(refused + broken):
                 f.write(f"{file}: {why}\n")
         print(f"written: {os.path.relpath(REFUSED, luagame.ROOT)}")
-    return len(broken)
+    for file in sorted(missing):
+        print(f"  NOT CHECKED {file}: no such file in the loaded addons")
+    return len(broken) + len(missing)
 
 
 def main():
@@ -785,7 +904,7 @@ def main():
     chardir = glob.glob(os.path.join(account, "*", who))[0]
     player, realm = who.split("-", 1)
     addons = tocs(folder)
-    if "--repo" in args:
+    if "--repo" in args or "--again" in args:
         # this checkout's addons in place of the installed copies of them (a change measured before
         # it is installed); what only the AddOns folder holds (the player's own, generated files,
         # other authors') stays the installed one
@@ -830,7 +949,7 @@ def main():
     g.CLIENT_VERSION, _, g.CLIENT_BUILD = gamedata.game_build().rpartition(".")
     g.WATCHDOG, g.HEAPLIMIT = WATCHDOG_MS, HEAP_LIMIT_MB * 1024
     g.FAULTS = page_faults()
-    g.HUNG, g.FIRSTERR, g.GREW, g.WORK = lua.table(), lua.table(), lua.table(), lua.table()
+    g.HUNG, g.FIRSTERR, g.GREW, g.WORK, g.BGMS = (lua.table() for _ in range(5))
     lua.execute("return function(...) " + STAND_IN + " end")(lapi, lua.table_from({k: True for k in known}),
                                                             lua.table_from(blizzard_globals()))
     lua.execute(DRIVE)
@@ -879,7 +998,10 @@ def main():
                 total += ms
         return total
 
+    background = None
+
     def load(name):
+        nonlocal background
         a = addons[name]
         t = 0.0
         ns = lua.table()
@@ -897,9 +1019,9 @@ def main():
         if name == "WowCompanion":
             # each background job timed on its own (WC.Background's runner runs several in a frame):
             # a job over 8 ms said by where it was made
+            background = g.WC.Background
             lua.execute("""
                 local add, wrapped = WC.Background, {}
-                BGMS = {}
                 WC.Background = function(job, ...)
                     local w = wrapped[job]
                     if not w then
@@ -917,7 +1039,8 @@ def main():
                         wrapped[job] = w
                     end
                     return add(w, ...)
-                end""")
+                end
+""")
         t += fire("ADDON_LOADED", name)
         return t
 
@@ -929,7 +1052,8 @@ def main():
             local at = debug.getinfo(2, "Sl")
             if at then rawset(f, "label", (at.short_src or "?"):match("[^/\\]+$") .. ":" .. tostring(at.currentline)) end
             return f
-        end""")
+        end
+""")
     def loadaddon(n):
         if n not in addons:
             return False
@@ -939,6 +1063,7 @@ def main():
             print(f"  loaded on demand at frame {g.FRAMENO}: {n} ({size / 1e6:.1f} MB) in {load(n):.1f} ms")
         return True
     g.LOADADDON = loadaddon
+    snapshot = lua.execute(PUBLISHED) if "--again" in args else None
     began = time.perf_counter()
     per = {}
     for name in names:
@@ -989,7 +1114,8 @@ def main():
             end
         end
         return total, worst, who
-    end""")
+    end
+""")
     longest, over, work, mark = (0, None, 0), 0, 0.0, heap()
     lua.execute("COUNTING = true")
     # the collector between frames, timed apart: a collection runs inside whatever call allocates when
@@ -1000,7 +1126,8 @@ def main():
         local t = CPU_MS()
         collectgarbage("collect")
         return CPU_MS() - t, collectgarbage("count")
-    end""")
+    end
+""")
     lua.execute("collectgarbage('stop')")
     # Lua's table of strings grown ahead: it doubles when the strings it holds outgrow it, rehashing
     # every string in one go, inside whatever call made the string that crossed (on these saves, about
@@ -1035,10 +1162,12 @@ def main():
         local w = bs.UI.working and bs.UI.working:IsShown() and E.work and E.work.words or nil
         return (mine > 0 and "the shape" or "no shape") .. (other > 0 and ", ANOTHER LOOK" or "") .. ", "
             .. stars .. " stars, " .. (heat > 0 and "heat drawn" or "no heat") .. (w and (", says: " .. w) or "")
-    end""") if thing else None
+    end
+""") if thing else None
     # the map's jobs waiting (* the one running)
     jobs = lua.eval("""function() local out = {} for slot, j in pairs(HarvestChecklist.BookState.jobs) do out[#out+1] = slot .. (j.run and "*" or "") end
-        table.sort(out) return table.concat(out, " ") end""")
+        table.sort(out) return table.concat(out, " ") end
+""")
     last_seen, first = None, {}
     for i in range(1, nframes + 1):
         if want_open and i == 2:
@@ -1086,11 +1215,18 @@ def main():
         for what in ("the shape", "heat drawn", "ANOTHER LOOK"):
             at = first.get(what)
             print(f"{thing}'s map: {what} " + (f"first at frame {at} ({(at - 2) / 60:.2f} s after the open)" if at else "never"))
-    lua.execute("collectgarbage('restart')")
+    lua.execute("COUNTING = false; collectgarbage('restart')")
     gc.enable()
     broken = 0
     if "--again" in args:
-        broken = again(lua, addons, names, tick, [a for a in args[args.index("--again") + 1:] if not a.startswith("--")])
+        g.WC.Background = background
+        only = []
+        for arg in args[args.index("--again") + 1:]:
+            if arg.startswith("--"):
+                break
+            only.append(arg)
+        broken = again(lua, addons, tick, only, snapshot)
+        del snapshot
     print(f"the collector between frames: {gc_runs} collections, {gc_ms:.0f} ms in all, the longest {gc_most:.1f} ms")
     print(f"{nframes} frames: {work:.0f} ms of work, {over} over 8 ms, the longest {longest[0]:.1f} ms (frame {longest[1]}, "
           f"its worst {longest[2]}); heap {heap():.0f} MB; {time.perf_counter() - began:.0f} s here")

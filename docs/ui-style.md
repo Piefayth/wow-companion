@@ -291,8 +291,9 @@ python -I tools/guard.py tools/preview.py Compendium --setup my-setup.lua --wait
     registry, a frame listening for events, a hook, state a load event or another file filled) is
     kept, in its published table or `WC.Kept(name)` (Engine.lua's header says how; `WC.KeptHook`
     for a hook), never made anew. Write new files so. `python -I tools/guard.py tools/load_all.py --again` runs
-    every file of ours a second time off the game and fails on one that leaves the session otherwise
-    than it was (its listeners, hooks, the window and what each tab draws, the registries); it
+    this checkout's files a second time off the game, after loading our enabled on-demand addons.
+    It checks the listeners, hooks, tabs and registries, and reports the path of any published
+    data a rerun loses. It
     writes `tools/dev_load_refused.txt`, which dev-load refuses (`not sent: refused`), each with
     why: a file found broken so, one that uses its addon's private table (the Simple Controller
     suite's), one marked `-- dev-load: never (why)` (the channel's Link.lua, Strip.lua and
