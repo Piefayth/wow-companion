@@ -289,6 +289,7 @@ WC.Errands = {
 }
 WC.Market = { Open = function() return nil end, Home = function() return "Horde" end }
 WC.Trade = {
+	Lengths = function() return { '2 hours', '8 hours', '24 hours' } end,
 	Listings = function() return { { id = 8170, status = "active", each = 1500, units = 10 }, { id = 14047, status = "sold", each = 950, units = 20, payout = 18050 } } end,
 	Bids = function() return {} end,
 }
@@ -1412,11 +1413,11 @@ local LIST = {
 	{ id = 2, text = "Collect the 400 Light Feathers", needs = { 1 }, place = { nearest = "mailbox" }, added = 0,
 		press = { label = "Collect 400 Light Feathers", macro = "/run COLLECTED = true" }, done = {} },
 	{ id = 3, text = "Post 400 Light Feathers at 1s 96c", needs = { 2 }, place = { nearest = "auction" }, added = 0,
-		done = { posted = { item = 17056, count = 400, each = 196, length = 8 } } },
+		done = { posted = { item = 17056, count = 400, each = 196, length = 2 } } },
 	{ id = 4, text = "Buy 200 Raw Sunscale Salmon at most 143c", place = { nearest = "auction" }, added = 0,
 		done = { bought = { item = 13756, count = 200, limit = 143 } } },
 	{ id = 5, text = "Post 200 Raw Sunscale Salmon at 1s 89c", needs = { 4 }, place = { nearest = "auction" }, added = 0,
-		done = { posted = { item = 13756, count = 200, each = 189, length = 24 } } },
+		done = { posted = { item = 13756, count = 200, each = 189, length = 3 } } },
 	{ id = 6, text = "Buy 170 Tender Crab Meat at most 425c", place = { nearest = "auction" }, added = 0,
 		done = { bought = { item = 12206, count = 170, limit = 425 } } },
 }
@@ -1460,6 +1461,7 @@ end
 -- each row: the Errands tab's own row for the errand (WC.Errands.Row as the tab's front draws it), painted
 -- with its name and its ring, its state's words, count and distance
 for i, e in ipairs(LIST) do
+	if e.done.posted then assert(WC.Trade.Lengths()[e.done.posted.length], "invalid posted duration") end
 	local tab = E.Row(e, E.Away(e), "errand:")
 	local it = K.built.items[i]
 	for _, f in ipairs({ "kind", "name", "icon", "atlas", "iconSize", "to" }) do
@@ -1551,7 +1553,7 @@ LIST = {
 	{ id = 2, text = "Collect the 400 Light Feathers", place = { nearest = "mailbox" }, added = 0,
 		press = { label = "Collect 400 Light Feathers", macro = "/run COLLECTED = (COLLECTED or 0) + 1" }, done = {} },
 	{ id = 3, text = "Post them", needs = { 1 }, place = { nearest = "auction" }, added = 0,
-		done = { posted = { item = 17056, count = 4, each = 196, length = 8 } } },
+		done = { posted = { item = 17056, count = 4, each = 196, length = 2 } } },
 }
 E.List = function() return LIST end
 E.Get = function(id) for _, e in ipairs(LIST) do if e.id == id then return e end end end
