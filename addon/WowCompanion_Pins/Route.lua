@@ -6,23 +6,17 @@
 --     (x north, y west, as UnitPosition), marks { { c, x, y } } where the way changes (a flight master, a
 --     boat's stop); nil lines: none. The first point of a line from the player may be moved by its owner
 --     (the point of the way in sight, sliding along it): both maps read it as it is
---   WCPins.RouteStyle(name)     the walks drawn as name (one of WCPins.ROUTE_STYLES: "Line", "Dots", "Dashes",
---     "Glow"), kept in WowCompanionPinsDB.routeStyle; -> the style now
---   WCPins.RouteDot(name)       the dots' size (one of WCPins.ROUTE_DOTS: "Small", "Medium", "Large"; a trial, the
---     player's pick), kept in WowCompanionPinsDB.routeDot; -> the size now
 -- Nothing is drawn with a hard edge (the player, 2026-12-10: "I kinda hate the aliasing on all of the options"): a
 -- line is a textured Line, as Blizzard's flight paths are (FM_FlightPathDataProvider.xml's _UI-Taxi-Line), its
--- texture's cross-section falling off to nothing over a pixel at each side (RouteLine), drawn that much wider; a dot
--- or mark is a texture with a soft rim (RouteDot), at most four times the size it is drawn (the client makes no
+-- texture's cross-section falling off to nothing over a pixel at each side (RouteLine), drawn that much wider; a
+-- mark is a texture with a soft rim (RouteDot), at most four times the size it is drawn (the client makes no
 -- mipmaps for our files, so a texture much larger than its place shimmers); none snapped to the pixel grid
--- (SetSnapToPixelGrid, SetTexelSnappingBias, as Blizzard's smooth bars), so a dot flowing along moves smoothly.
+-- (SetSnapToPixelGrid, SetTexelSnappingBias, as Blizzard's smooth bars), so a dash flowing along moves smoothly.
 -- Each segment is a dark outline under a coloured core: walks gold, flights sky blue, boats and zeppelins
--- sea green, unmapped bearings grey, the legs after the one under way fainter. A walk is drawn in the style
--- chosen: a line; dots, a dark rim under a gold core, evenly spaced along it; dashes; or glowing dots, a soft
--- light added under a small core. Dots and dashes are counted back from the walk's end (so they keep their
--- place as the player walks it) and flow toward the goal at FLOW spacings a second (as Polestar's breadcrumbs do:
--- its RouteStrokes, read 2026-12-10: 4 px dots, 9 apart, a 1 px rim, flowing at the pace of its sparkles); none
--- is drawn within PLAYER_GAP px of the minimap's middle, where the game draws the player. On the minimap (one
+-- sea green, unmapped bearings grey, the legs after the one under way fainter. A walk is dashed (the player's pick of
+-- four styles, 2026-12-10: "let's ship the dashes"), DASH on and GAP off, counted back from the walk's end (so they
+-- keep their place as the player walks it) and flowing toward the goal at FLOW spacings a second (as Polestar's
+-- breadcrumbs do: its RouteStrokes, read 2026-12-10); flights, boats and bearings are lines. On the minimap (one
 -- frame of ours over it, its level + 4, under Pins.lua's pins) a segment is cut at its round edge and drawn
 -- only on the player's continent, on every frame anything drawn changes or moves, turned with a rotating
 -- minimap as the pins are (WCPins.OnMinimap); on the world map (a frame on its canvas, just under its points
@@ -41,25 +35,16 @@ local COLOURS = { bearing = { 0.75, 0.70, 0.63 }, walk = { 1, 0.82, 0 }, flight 
 local LATER = 0.45 -- the alpha of the legs after the one under way
 local MORPH = 0.3 -- seconds a change of the way takes to morph, proposed (2026-12-10): the needle's spring, Arrow.lua's
                   -- SPRING_W 24, settles a turn in about as long
-WCPins.ROUTE_STYLES = { "Line", "Dots", "Dashes", "Glow" }
 local ART = [[Interface\AddOns\WowCompanion_Pins\Art\]]
-local DOT_ART, GLOW_ART, LINE_ART = ART .. "RouteDot-2", ART .. "RouteGlow-2", ART .. "RouteLine-2" -- make_route_art.py's
-local SOFT = 1 -- px: the soft edge each side of a line, outside its width
--- the styles' sizes in screen pixels (the world map's kept on screen as its canvas zooms): the dots' size and spacing
--- (DOTS, the player's pick of the trial; Polestar's are 4 and 9), their RIM, dashes DASH on and GAP off, the glow's halo
--- GLOW across round a CORE, all flowing FLOW spacings a second
-WCPins.ROUTE_DOTS = { "Small", "Medium", "Large" }
-local DOTS = { Small = { 6, 14 }, Medium = { 8, 18 }, Large = { 10, 22 } }
-local DOT, SPACING, RIM = 8, 18, 1
-local dotName = "Medium"
+local MARK_ART, LINE_ART = ART .. "RouteDot-2", ART .. "RouteLine-2" -- make_route_art.py's
+local SOFT = 1 -- px: the soft edge each side of a line or mark, outside its width
+-- the walk's dashes in screen pixels (the world map's kept on screen as its canvas zooms): DASH on and GAP off, flowing
+-- FLOW spacings a second
 local DASH, GAP = 7, 5
-local GLOW, CORE, GLOW_SPACING = 14, 3, 11
 local FLOW = 0.67
-local PLAYER_GAP = 9
 local K = WC.Kept("Route")
 K.route = K.route or { lines = nil, marks = nil, version = 0, morphAt = nil }
 local route = K.route
-local style = "Line"
 local secret = issecretvalue or function() return false end
 local function known(...)
 	for i = 1, select("#", ...) do
@@ -190,26 +175,21 @@ local function dress(t, art)
 	t:SetSnapToPixelGrid(false)
 	t:SetTexelSnappingBias(0)
 end
--- a pool of segments (outline and core), dots (rim, or glow, under a core) and marks on a frame; given the pool kept
+-- a pool of segments (outline and core) and marks on a frame; given the pool kept
 -- from this file's last run, its pieces dressed again
 local function pool(frame, p)
-	p = p or { frame = frame, segs = {}, marks = {}, dots = {} }
+	p = p or { frame = frame, segs = {}, marks = {} }
 	local function dressSeg(s)
 		dress(s.edge, LINE_ART)
 		dress(s.core, LINE_ART)
 		s.edge:SetVertexColor(0, 0, 0, 0.75)
 	end
-	local function dressDot(d)
-		dress(d.under, DOT_ART)
-		dress(d.core, DOT_ART)
-	end
 	local function dressMark(m)
-		dress(m.edge, DOT_ART)
-		dress(m.dot, DOT_ART)
+		dress(m.edge, MARK_ART)
+		dress(m.dot, MARK_ART)
 		m.edge:SetVertexColor(0, 0, 0, 0.8)
 	end
 	for _, s in ipairs(p.segs) do dressSeg(s) end
-	for _, d in ipairs(p.dots) do dressDot(d) end
 	for _, m in ipairs(p.marks) do dressMark(m) end
 	function p.seg(i)
 		local s = p.segs[i]
@@ -220,15 +200,6 @@ local function pool(frame, p)
 		end
 		return s
 	end
-	function p.dot(i)
-		local d = p.dots[i]
-		if not d then
-			d = { under = frame:CreateTexture(nil, "ARTWORK", nil, 2), core = frame:CreateTexture(nil, "ARTWORK", nil, 3) }
-			dressDot(d)
-			p.dots[i] = d
-		end
-		return d
-	end
 	function p.mark(i)
 		local m = p.marks[i]
 		if not m then
@@ -238,10 +209,9 @@ local function pool(frame, p)
 		end
 		return m
 	end
-	function p.hideFrom(n, k, d)
+	function p.hideFrom(n, k)
 		for i = n, #p.segs do p.segs[i].edge:Hide() p.segs[i].core:Hide() end
 		for i = k, #p.marks do p.marks[i].edge:Hide() p.marks[i].dot:Hide() end
-		for i = d or 1, #p.dots do p.dots[i].under:Hide() p.dots[i].core:Hide() end
 	end
 	return p
 end
@@ -260,27 +230,6 @@ local function drawSeg(p, i, line, x0, y0, x1, y1, point, width)
 	s.core:SetThickness(width + 2 * SOFT)
 	s.edge:Show()
 	s.core:Show()
-end
-
--- a dot of the style at x, y: a dark rim under a gold core, or a soft light added under a small one
-local function drawDot(p, i, line, x, y, point, k)
-	local d = p.dot(i)
-	local c = COLOURS[line.kind] or COLOURS.walk
-	local a = line.later and LATER or 1
-	local glow = style == "Glow"
-	d.under:SetTexture(glow and GLOW_ART or DOT_ART)
-	d.under:SetBlendMode(glow and "ADD" or "BLEND")
-	if glow then d.under:SetVertexColor(c[1], c[2], c[3], 0.8 * a) else d.under:SetVertexColor(0, 0, 0, 0.75 * a) end
-	local under, core = (glow and GLOW or DOT + 2 * RIM) * k + 2 * SOFT, (glow and CORE or DOT) * k + 2 * SOFT
-	d.under:SetSize(under, under)
-	d.under:ClearAllPoints()
-	d.under:SetPoint("CENTER", p.frame, point, x, y)
-	d.core:SetVertexColor(c[1], c[2], c[3], a)
-	d.core:SetSize(core, core)
-	d.core:ClearAllPoints()
-	d.core:SetPoint("CENTER", p.frame, point, x, y)
-	d.under:Show()
-	d.core:Show()
 end
 
 local function drawMark(p, k, point, x, y, size)
@@ -312,13 +261,11 @@ function WCPins.Clip(ax, ay, bx, by, r)
 	return ax + t0 * dx, ay + t0 * dy, ax + t1 * dx, ay + t1 * dy
 end
 
--- A polyline drawn in screen pixels (q: x, y as the surface draws, y up), the style's for a walk: each segment kept
--- where keep(x0, y0, x1, y1) returns its part (the minimap's edge), each dot where inside(x, y); k scales the
--- style's sizes (the world map's zoom), width the line's. -> the segments and dots drawn, counted on from n and d
-local FLOWING = { Dots = true, Dashes = true, Glow = true }
-local function drawLine(p, line, q, point, width, k, keep, inside, n, d)
-	local walk = line.kind == "walk" and FLOWING[style]
-	if not walk then
+-- A polyline drawn in screen pixels (q: x, y as the surface draws, y up), dashed for a walk: each segment kept where
+-- keep(x0, y0, x1, y1) returns its part (the minimap's edge); k scales the dashes (the world map's zoom), width the
+-- line's. -> the segments drawn, counted on from n
+local function drawLine(p, line, q, point, width, k, keep, n)
+	if line.kind ~= "walk" then
 		for j = 2, q.n do
 			local x0, y0, x1, y1 = keep(q.x[j - 1], q.y[j - 1], q.x[j], q.y[j])
 			if x0 then
@@ -326,10 +273,10 @@ local function drawLine(p, line, q, point, width, k, keep, inside, n, d)
 				drawSeg(p, n, line, x0, y0, x1, y1, point, width)
 			end
 		end
-		return n, d
+		return n
 	end
-	-- counted back from the end, flowing toward it: the first mark's distance from the end, then every spacing
-	local spacing = (style == "Glow" and GLOW_SPACING or style == "Dashes" and DASH + GAP or SPACING) * k
+	-- counted back from the end, flowing toward it: the first dash's distance from the end, then every spacing
+	local spacing = (DASH + GAP) * k
 	local length = 0
 	for j = 2, q.n do length = length + math.sqrt((q.x[j] - q.x[j - 1]) ^ 2 + (q.y[j] - q.y[j - 1]) ^ 2) end
 	local phase = (clock() * FLOW * spacing) % spacing
@@ -347,37 +294,34 @@ local function drawLine(p, line, q, point, width, k, keep, inside, n, d)
 			end
 		end
 		if j <= 1 then break end
-		local u = seg > 0 and (back - left) / seg or 0
-		local x, y = q.x[j] - sx * u, q.y[j] - sy * u
-		if style == "Dashes" then
-			-- a dash from here back DASH more, a piece on each segment it lies over (round a corner too)
-			local from, to = back, back + DASH * k
-			local jj, lj, dx, dy, dl = j, left, sx, sy, seg
-			while jj > 1 and from < to do
-				local a0, a1 = from - lj, math.min(to - lj, dl)
-				if a1 > a0 and dl > 0 then
-					local x0, y0, x1, y1 = keep(q.x[jj] - dx * a0 / dl, q.y[jj] - dy * a0 / dl, q.x[jj] - dx * a1 / dl, q.y[jj] - dy * a1 / dl)
-					if x0 then
-						n = n + 1
-						drawSeg(p, n, line, x0, y0, x1, y1, point, width)
-					end
-				end
-				from, lj, jj = lj + dl, lj + dl, jj - 1
-				if jj > 1 then
-					dx, dy = q.x[jj] - q.x[jj - 1], q.y[jj] - q.y[jj - 1]
-					dl = math.sqrt(dx * dx + dy * dy)
+		-- a dash from here back DASH more, a piece on each segment it lies over (round a corner too)
+		local from, to = back, back + DASH * k
+		local jj, lj, dx, dy, dl = j, left, sx, sy, seg
+		while jj > 1 and from < to do
+			local a0, a1 = from - lj, math.min(to - lj, dl)
+			if a1 > a0 and dl > 0 then
+				local x0, y0, x1, y1 = keep(q.x[jj] - dx * a0 / dl, q.y[jj] - dy * a0 / dl, q.x[jj] - dx * a1 / dl, q.y[jj] - dy * a1 / dl)
+				if x0 then
+					n = n + 1
+					drawSeg(p, n, line, x0, y0, x1, y1, point, width)
 				end
 			end
-		elseif inside(x, y) then
-			d = d + 1
-			drawDot(p, d, line, x, y, point, k)
+			from, lj, jj = lj + dl, lj + dl, jj - 1
+			if jj > 1 then
+				dx, dy = q.x[jj] - q.x[jj - 1], q.y[jj] - q.y[jj - 1]
+				dl = math.sqrt(dx * dx + dy * dy)
+			end
 		end
 		back = back + spacing
 	end
-	return n, d
+	return n
 end
--- whether a style moves by itself (drawn every frame)
-local function flowing() return FLOWING[style] end
+-- whether the way moves by itself (drawn every frame): a walk's dashes flow
+local function flowing()
+	if not route.lines then return false end
+	for _, line in ipairs(route.lines) do if line.kind == "walk" then return true end end
+	return false
+end
 
 -- The minimap
 do
@@ -387,10 +331,6 @@ do
 	local q = poly()
 	local half, rr = 0, 0
 	local function keep(ax, ay, bx, by) return WCPins.Clip(ax, ay, bx, by, rr) end
-	local function inside(x, y)
-		local d2 = x * x + y * y
-		return d2 <= (rr - DOT) * (rr - DOT) and d2 >= PLAYER_GAP * PLAYER_GAP
-	end
 	local function draw()
 		local lines = route.lines
 		if not lines then p.hideFrom(1, 1); drawn = nil; return end
@@ -421,7 +361,7 @@ do
 		drawn.fx, drawn.fy, drawn.l1from, drawn.e = fx, fy, l1from, e
 		local on = WCPins.OnMinimap
 		rr = half - 2
-		local n, k, d = 0, 0, 0
+		local n, k = 0, 0
 		for i, line in ipairs(lines) do
 			if line.c == hc then
 				-- the line's points, in world yards (the player's own first when from them), as the morph has them
@@ -431,7 +371,7 @@ do
 				local w = display(s, i, keyOf(line), e, line.from, pn, pw)
 				for j = 1, w.n do q.x[j], q.y[j] = on(w.x[j], w.y[j], pn, pw, scale, rotate, facing) end
 				q.n = w.n
-				n, d = drawLine(p, line, q, "CENTER", 3, 0.8, keep, inside, n, d)
+				n = drawLine(p, line, q, "CENTER", 3, 0.8, keep, n)
 			end
 		end
 		for _, m in ipairs(route.marks or NOMARKS) do
@@ -443,7 +383,7 @@ do
 				end
 			end
 		end
-		p.hideFrom(n + 1, k + 1, d + 1)
+		p.hideFrom(n + 1, k + 1)
 	end
 	local function tick()
 		local ok, err = pcall(draw)
@@ -474,14 +414,12 @@ do
 			p = pool(layer)
 			K.miniLayer, K.miniPool = layer, p
 		end
-		WCPins.RouteDot(WowCompanionPinsDB and WowCompanionPinsDB.routeDot or dotName)
-		WCPins.RouteStyle(WowCompanionPinsDB and WowCompanionPinsDB.routeStyle or style)
 		route.minimap()
 	end
 	K.miniEvents = K.miniEvents or CreateFrame("Frame")
 	K.miniEvents:RegisterEvent("PLAYER_LOGIN")
 	K.miniEvents:SetScript("OnEvent", login)
-	-- (run again: the kept layer's script and style from this run's code)
+	-- (run again: the kept layer's script from this run's code)
 	if layer then login() end
 end
 
@@ -497,7 +435,6 @@ do
 		return pos:GetXY()
 	end
 	local function keep(ax, ay, bx, by) return ax, ay, bx, by end
-	local function inside() return true end
 	local drawn -- what the segments were drawn for: { placed, w, h, scale, player's place }
 	local here -- the player's place on the map shown, placed once a place and a map: { n, w, c, map, x, y }
 	local function draw()
@@ -574,7 +511,7 @@ do
 		drawn = drawn or {}
 		drawn.placed, drawn.w, drawn.h, drawn.scale, drawn.px, drawn.py, drawn.e = placed, w, h, scale, px, py, e
 		W, H = w, h
-		local n, k, d = 0, 0, 0
+		local n, k = 0, 0
 		for i, line in ipairs(lines) do
 			local list = placed.lines[i]
 			local from = line.from and px and line.c == hc and list[1]
@@ -588,7 +525,7 @@ do
 				local disp = display(s, i, keyOf(line), e, from, px, py)
 				for j = 1, disp.n do q.x[j], q.y[j] = disp.x[j] * w, -disp.y[j] * h end
 				q.n = disp.n
-				n, d = drawLine(p, line, q, "TOPLEFT", 4 / scale, 1 / scale, keep, inside, n, d)
+				n = drawLine(p, line, q, "TOPLEFT", 4 / scale, 1 / scale, keep, n)
 			else
 				-- (part of it off the map shown: drawn where both ends of a segment are on it, as it is)
 				s.shown[i], s.key[i] = nil, nil
@@ -611,7 +548,7 @@ do
 				drawMark(p, k, "TOPLEFT", m[1] * w, -m[2] * h, 9 / scale)
 			end
 		end
-		p.hideFrom(n + 1, k + 1, d + 1)
+		p.hideFrom(n + 1, k + 1)
 	end
 	local function attach()
 		if not layer then
@@ -624,7 +561,7 @@ do
 		end
 		local elapsed = 0
 		-- the map opened, or a new way: drawn at the next frame, not a tenth of a second on (and every frame while the
-		-- way morphs or its style flows)
+		-- way morphs or its dashes flow)
 		function route.world(fresh)
 			if fresh then morphFrom(s) end
 			elapsed = 0.1
@@ -632,7 +569,7 @@ do
 		layer:SetScript("OnShow", route.world)
 		layer:SetScript("OnUpdate", function(_, dt)
 			elapsed = elapsed + dt
-			if elapsed < 0.1 and not (drawn and drawn.e < 1 or flowing() and route.lines) then return end
+			if elapsed < 0.1 and not (drawn and drawn.e < 1 or flowing()) then return end
 			elapsed = 0
 			-- above the map's art and fog, below its points of interest (as Pins.lua's pins)
 			local levels = WorldMapFrame.GetPinFrameLevelsManager and WorldMapFrame:GetPinFrameLevelsManager()
@@ -669,29 +606,3 @@ function WCPins.Route(lines, marks)
 	return true
 end
 
-function WCPins.RouteDot(name)
-	local size = DOTS[name]
-	if size then
-		dotName, DOT, SPACING = name, size[1], size[2]
-		if WowCompanionPinsDB then WowCompanionPinsDB.routeDot = name end
-		if route.lines then
-			route.minimap()
-			if route.world then route.world() end
-		end
-	end
-	return dotName
-end
-
-function WCPins.RouteStyle(name)
-	for _, s in ipairs(WCPins.ROUTE_STYLES) do
-		if s == name then
-			style = name
-			if WowCompanionPinsDB then WowCompanionPinsDB.routeStyle = name end
-			if route.lines then
-				route.minimap()
-				if route.world then route.world() end
-			end
-		end
-	end
-	return style
-end
