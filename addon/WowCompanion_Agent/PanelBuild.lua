@@ -618,13 +618,13 @@ local function addCompare(out, sec)
 	if addedTable then
 		local cols = {}
 		for _, met in ipairs(kept) do cols[#cols + 1] = { title = COMPARE_COL[met] or met } end
-		local tbl = { cols = cols, striped = true }
+		local tbl = { cols = cols, striped = true, wrap = true }
 		tbl[#tbl + 1] = { kind = "head", text = (sec.label or "COMPARE"):upper(), cols = true }
 		for _, it in ipairs(items) do
 			local cells = {}
 			for j, met in ipairs(kept) do cells[j] = it.metrics[met] or "—" end
 			-- a thing's name wraps under its columns, never cut ("General A…", R3 hoj)
-			tbl[#tbl + 1] = { text = it.name, icon = it.icon, atlas = it.atlas, cells = cells, wrap = true }
+			tbl[#tbl + 1] = { text = it.name, icon = it.icon, atlas = it.atlas, cells = cells }
 		end
 		out.tableLines = out.tableLines or {}
 		out.tableLines[#out.tableLines + 1] = tbl
@@ -959,11 +959,11 @@ local function addFacts(out, sec)
 	if #subjects == 0 then return end
 	local cols = {}
 	for j, label in ipairs(labels) do cols[j] = { title = label } end
-	local tbl = { cols = cols, striped = true }
+	local tbl = { cols = cols, striped = true, wrap = true }
 	tbl[1] = { kind = "head", text = heading, cols = true }
 	for k, addr in ipairs(subjects) do
 		local door = addressDoor(addr, nil, nil, "factof:" .. k .. ":")
-		local row = { text = door.name, icon = door.icon, atlas = door.atlas, cells = {}, wrap = true }
+		local row = { text = door.name, icon = door.icon, atlas = door.atlas, cells = {} }
 		for j, label in ipairs(labels) do
 			local c = cells[addr][label]
 			-- a value in its tone (a change green or red, none known dim), as its line would be
