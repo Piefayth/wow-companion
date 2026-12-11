@@ -23,6 +23,7 @@
 --                                key: as button, drawn as Blizzard's key-binding button;
 --                                fact: value() the words in the control's place, nothing to
 --                                change; read again every second while the page is shown }
+--   WC.SettingsPage.Remove(section, key)   withdraw a row by its registration key (or label)
 --   WC.SettingsPage.Refresh()    the rows' values and notes drawn again, for rows
 --                                whose values change by themselves
 --   WC.SettingsPage.Toggle(open) the page in its own window, or that window closed when open
@@ -39,8 +40,6 @@ local K = WC.Kept("SettingsPage")
 K.rows = K.rows or {} -- every row added: { row = the caller's table, frame = once made }
 for _, e in ipairs(K.rows) do e.frame, e.failed = nil, nil end
 local rows = K.rows
-local refreshers = {} -- one per made row whose shown value can change
-local facts = {}      -- one per made fact row: its name and value read again
 local headers = {} -- section name -> its name in the names well
 -- the controls 200 wide: Blizzard's 250 is for a 920-wide Settings window;
 -- in ours it took half of each row and dwarfed the names
@@ -58,8 +57,9 @@ local FACT_X = 180 -- where a fact's long words may start
 local SPINE_WIDE, CONTROL_WIDE, CONTROL_LEAST = 170, 200, 120
 local SPINE, CONTROL_W = SPINE_WIDE, CONTROL_WIDE
 local fitted = {}
-local function onFit(fn)
-	fitted[#fitted + 1] = fn
+local function onFit(fn, list)
+	list = list or fitted
+	list[#list + 1] = fn
 	fn()
 end
 
@@ -205,21 +205,22 @@ local making -- the row frame being made now: hidden when its making fails (make
 local function settingRow(row, step, prompt)
 	local r = CreateFrame("Button", nil, content)
 	making = r
+	r.fit, r.refresh = {}, {}
 	r:SetPoint("RIGHT", content, "RIGHT", -WC.ScrollBar.ROOM, 0)
 	r:SetHeight(ROW_H)
 	local fs = r:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
 	fs:SetPoint("LEFT", LABEL_X, WC.Style.Line(WC.Style.SIZE.row))
-	onFit(function() fs:SetPoint("RIGHT", r, "RIGHT", -(CONTROL_W + VALUE_W + EDGE + 12), 0) end)
+	onFit(function() fs:SetPoint("RIGHT", r, "RIGHT", -(CONTROL_W + VALUE_W + EDGE + 12), 0) end, r.fit)
 	fs:SetJustifyH("LEFT")
 	fs:SetWordWrap(false)
 	fs:SetTextColor(unpack(LABEL))
 	local function name() fs:SetText(textOf(row.label)) end
 	name()
-	if type(row.label) == "function" then refreshers[#refreshers + 1] = name end
+	if type(row.label) == "function" then r.refresh[#r.refresh + 1] = name end
 	if row.off then
 		local function grey() r:SetAlpha(row.off() and 0.5 or 1) end
 		grey()
-		refreshers[#refreshers + 1] = grey
+		r.refresh[#r.refresh + 1] = grey
 	end
 	r:SetScript("OnEnter", function() describe(row) end)
 	r.OnRowFocus = function() describe(row) end
@@ -293,7 +294,7 @@ local function dropdown(row)
 	onFit(function()
 		dd:SetWidth(CONTROL_W + VALUE_W - 50)
 		control:SetSize(CONTROL_W + VALUE_W, 26)
-	end)
+	end, r.fit)
 	place(r, control)
 	control:SetAlpha(0)
 	local face = CreateFrame("Frame", nil, r)
@@ -324,7 +325,7 @@ local function dropdown(row)
 		end
 	end)
 	dd:RegisterCallback(DropdownButtonMixin.Event.OnUpdate, paint, face)
-	refreshers[#refreshers + 1] = function() dd:GenerateMenu() paint() end
+	r.refresh[#r.refresh + 1] = function() dd:GenerateMenu() paint() end
 	control:SetSteppersShown(true)
 	WC.MarkIgnored(control)
 	WC.MarkIgnored(face)
@@ -425,7 +426,7 @@ local function slider(row)
 		s:SetWidth(CONTROL_W)
 		face:SetWidth(CONTROL_W)
 		paint()
-	end)
+	end, r.fit)
 	lightCaps(r, less, more)
 	return r
 end
@@ -439,7 +440,7 @@ local function button(row)
 	b:SetPoint("RIGHT", r, "RIGHT", -EDGE, 0)
 	local function fill() b:SetLabel(textOf(row.button)) end
 	fill()
-	refreshers[#refreshers + 1] = fill
+	r.refresh[#r.refresh + 1] = fill
 	b:SetScript("OnClick", row.onClick)
 	r:SetScript("OnClick", row.onClick)
 	r.OnRowLit = function(on) b:SetLit(on) end
@@ -489,7 +490,7 @@ local function key(row)
 		b:SetWidth(word:GetStringWidth() + 2 * 16 + 16)
 	end
 	fill()
-	refreshers[#refreshers + 1] = fill
+	r.refresh[#r.refresh + 1] = fill
 	b:SetScript("OnClick", row.onClick)
 	r:SetScript("OnClick", row.onClick)
 	r.OnRowLit = function(on)
@@ -517,7 +518,7 @@ local function fact(row)
 		r.name:SetText(textOf(row.label))
 		value:SetText(row.value() or "")
 	end
-	facts[#facts + 1] = read
+	r.readFact = read
 	read()
 	return r
 end
@@ -598,9 +599,11 @@ local function fit()
 	end
 	-- a section's name may stand on two lines: the names well as narrow as its longest word
 	for name, h in pairs(headers) do
-		for word in name:gmatch("%S+") do
-			probe:SetText(word)
-			head = math.max(head, probe:GetUnboundedStringWidth())
+		if h:IsShown() then
+			for word in name:gmatch("%S+") do
+				probe:SetText(word)
+				head = math.max(head, probe:GetUnboundedStringWidth())
+			end
 		end
 	end
 	-- a row runs from the names well to the scroll bar's room; its name from LABEL_X to its control
@@ -611,6 +614,9 @@ local function fit()
 	if spine == SPINE and control == CONTROL_W then return end
 	SPINE, CONTROL_W = spine, control
 	for _, fn in ipairs(fitted) do fn() end
+	for _, e in ipairs(rows) do
+		if e.frame then for _, fn in ipairs(e.frame.fit) do fn() end end
+	end
 end
 -- the rows running on under the page's foot fade into it (a row cut through its control read as broken)
 local fade = CreateFrame("Frame", nil, page)
@@ -648,6 +654,10 @@ local function layout()
 	for _, e in ipairs(rows) do
 		local s = sectionOf(e)
 		first[s] = math.min(first[s] or math.huge, orderOf(e))
+	end
+	for name, h in pairs(headers) do
+		h:SetShown(first[name] ~= nil)
+		if not first[name] then h.top = nil h.band:Hide() h.divider:Hide() end
 	end
 	table.sort(rows, function(a, b)
 		local sa, sb = sectionOf(a), sectionOf(b)
@@ -702,7 +712,9 @@ end
 page:SetScript("OnSizeChanged", function() if page:IsShown() then layout() end end)
 -- the facts read fresh while the page is shown: at once, then every second
 local function readFacts()
-	for _, read in ipairs(facts) do WC.Safely("a settings fact", read) end
+	for _, e in ipairs(rows) do
+		if e.frame and e.frame.readFact then WC.Safely("a settings fact", e.frame.readFact) end
+	end
 	if described and described.kind == "fact" then describe(described) end
 end
 local since = 0
@@ -723,6 +735,21 @@ page:SetScript("OnUpdate", function(_, elapsed)
 	readFacts()
 end)
 
+-- Rows and their controls have one lifetime. Replacement and withdrawal retire the
+-- frame together with its focus, sizing and value callbacks.
+local function withdraw(section, key)
+	for i, e in ipairs(rows) do
+		if e.row.section == section and (e.row.key or e.row.label) == key then
+			if e.frame then e.frame:Hide() end
+			if described == e.row then describe(nil) end
+			table.remove(rows, i)
+			return true
+		end
+	end
+end
+function Page.Remove(section, key)
+	if withdraw(section, key) and page:IsShown() then layout() end
+end
 function Page.Add(row)
 	-- a row that is off takes no change: every way of changing it goes through these
 	if row.off then
@@ -731,17 +758,7 @@ function Page.Add(row)
 			if fn then row[verb] = function(...) if not row.off() then return fn(...) end end end
 		end
 	end
-	-- a row added again (its section and its key, else its name: its file run again, wow-companion
-	-- dev-load) is the same row, made anew from the new table; the old one's frame hidden for good.
-	-- A row whose name is a function gives a key.
-	for _, e in ipairs(rows) do
-		if e.row.section == row.section and (e.row.key or e.row.label) == (row.key or row.label) then
-			if e.frame then e.frame:Hide() end
-			e.row, e.frame, e.failed = row, nil, nil
-			if page:IsShown() then layout() end
-			return
-		end
-	end
+	withdraw(row.section, row.key or row.label)
 	rows[#rows + 1] = { row = row }
 	if page:IsShown() then layout() end
 end
@@ -749,7 +766,11 @@ end
 function Page.Count() return #rows end
 
 function Page.Refresh()
-	for _, refresh in ipairs(refreshers) do WC.Safely("a settings row's refresh", refresh) end
+	for _, e in ipairs(rows) do
+		if e.frame then
+			for _, refresh in ipairs(e.frame.refresh) do WC.Safely("a settings row's refresh", refresh) end
+		end
+	end
 	if described then describe(described) end
 end
 

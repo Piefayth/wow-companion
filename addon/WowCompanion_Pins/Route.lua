@@ -43,6 +43,7 @@ local SOFT = 1 -- px: the soft edge each side of a line or mark, outside its wid
 local DASH, GAP = 7, 5
 local FLOW = 0.67
 local K = WC.Kept("Route")
+WCPins.RouteStyle, WCPins.RouteDot, WCPins.ROUTE_STYLES, WCPins.ROUTE_DOTS = nil, nil, nil, nil
 K.route = K.route or { lines = nil, marks = nil, version = 0, morphAt = nil }
 local route = K.route
 local secret = issecretvalue or function() return false end

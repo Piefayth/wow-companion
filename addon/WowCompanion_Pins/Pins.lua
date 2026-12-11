@@ -151,6 +151,8 @@ do
 		WowCompanionPinsDB.pins = {}
 		follow()
 	end
+	WC.SettingsPage.Remove("Map", "Route style")
+	WC.SettingsPage.Remove("Map", "Route dot size")
 	WC.SettingsPage.Add({ kind = "button", section = "Clean up", order = 80, label = "Clear map pins", button = "Clear",
 		text = "Remove every pin on your minimap and world map.", onClick = WCPins.Clear })
 	K.boot = K.boot or CreateFrame("Frame")

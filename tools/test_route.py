@@ -123,7 +123,7 @@ WorldMapFrame = { IsShown = function() return MAPSHOWN end, GetMapID = function(
 def saved_route_settings(pins):
     lua = luagame.runtime()
     lua.execute(STAND_IN)
-    lua.execute("WC.Saved = function() end; WC.SettingsPage = { Add = function() end }")
+    lua.execute("WC.Saved = function() end; WC.SettingsPage = { Add = function() end, Remove = function() end }")
     lua.execute(pins)
     lua.execute("""
         local places = { { map = 900, x = 50, y = 50 } }
