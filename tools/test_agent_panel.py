@@ -1356,6 +1356,23 @@ do
 		if fs.parent == host and fs.shown and fs.text == value then fits = fs end
 	end
 	assert(fits and fits:GetWidth() >= fits:GetStringWidth(), "a value that fits beside the icon and short name stays on one line")
+	-- R8 hoj's Evidence: three value columns whose titles wrap, and the longest words of every column fit
+	-- side by side, so no word breaks ("Angerfor ge", "Thaurissa n")
+	view:Lay({ cols = { { title = "Drop Tables kills" }, { title = "Hand of Justice seen" }, { title = "Your kills" } },
+		striped = true, wrap = true,
+		{ kind = "head", text = "EVIDENCE", cols = true },
+		{ text = "General Angerforge", icon = 134256, cells = { "4", "0", "0" } },
+		{ text = "Emperor Dagran Thaurissan", icon = 134256, cells = { "2", "0", "0" } },
+	}, 300, 0)
+	local words = {}
+	for _, fs in ipairs(REGIONS) do
+		if fs.parent == host and fs.shown and fs.text then
+			for word in fs.text:gmatch("%S+") do words[word] = true end
+		end
+	end
+	for _, whole in ipairs({ "General", "Angerforge", "Emperor", "Dagran", "Thaurissan", "Tables", "Justice", "kills" }) do
+		assert(words[whole], "a word that fits its column is never broken: " .. whole)
+	end
 	view:Hide()
 	WRAPS = false
 end
