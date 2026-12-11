@@ -46,6 +46,9 @@ TRIPS = {
     # Silithus's south to Gadgetzan: a walk to Cenarion Hold's master and a flight on (the player's masters known; the
     # minimap's triangle, 2026-12-10)
     "gadgetzan": (1, -7619.8, 1392.2, None, 1, -7126.2, -3799.8, True),
+    # the player's live trip of 2026-12-10 (detour shots 1 to 3): from Silithus's west to Gadgetzan, a walk to Cenarion
+    # Hold's master first
+    "silithus-live": (1, -7325.9, 964.4, None, 1, -7126.2, -3799.8, True),
     # Razor Hill along Durotar's coast to Sen'jin
     "coast": (1, 300.0, -4700.0, None, 1, -800.0, -4900.0),
     # the Crossroads down the Barrens' road to Camp Taurajo: a long ride over many ADTs
@@ -112,7 +115,7 @@ local function cumOf(path)
 	for j = 2, #path do cum[j] = cum[j - 1] + math.sqrt((path[j].x - path[j - 1].x) ^ 2 + (path[j].y - path[j - 1].y) ^ 2) end
 	return cum
 end
-function follow(r, speed, turn, seconds, busy, fight, cut)
+function follow(r, speed, turn, seconds, busy, fight, cut, track, stand)
 	WowCompanionNavKnown = {}
 	for _, n in ipairs(r.known) do WowCompanionNavKnown[n] = true end
 	JUMPS = {}
@@ -124,12 +127,17 @@ function follow(r, speed, turn, seconds, busy, fight, cut)
 	local a = aimOf()
 	local rows, dt, frames = {}, 1 / FPS, 0
 	-- fight: seconds in a fight, then as many out, in turn, from the aim on (planned in the first)
+	-- (each frame's CPU: the arrow's own frame, and the jobs' slice, the plans', reads' and paints')
+	local arrowMs, jobsMs = 0, 0
 	local function frame()
 		frames = frames + 1
 		Fight = fight and (frames * dt) % (2 * fight) < fight or false
 		NEXT_FRAME()
+		local t0 = CPU_MS()
 		ARROW_FRAME:OnUpdate(dt)
+		local t1 = CPU_MS()
 		if runner:IsShown() then runner:OnUpdate(dt) end
+		arrowMs, jobsMs = t1 - t0, CPU_MS() - t1
 	end
 	-- planned standing
 	for i = 1, 60 * FPS do
@@ -145,10 +153,29 @@ function follow(r, speed, turn, seconds, busy, fight, cut)
 	if busy then compendium() end
 	local planned, blocked, walled = 0, 0, 0
 	local plan = T.Plan
-	T.Plan = function(...) planned = planned + 1 return plan(...) end
+	-- (the plans by why: "compare trips" a challenge, the way challenged as the player left its corridor)
+	local challenged, swaps, shown = 0, 0, a.way
+	T.Plan = function(...)
+		planned = planned + 1
+		if a.planWhy == "compare trips" then challenged = challenged + 1 end
+		return plan(...)
+	end
 	local progress = {} -- a way's path -> { cum, segment the player is on (never back) }
+	-- track: the player rides the walks from the start through each of its points instead of following the needle, then
+	-- stands stand seconds
+	local ride, ri, stood
+	if track then
+		ride, ri, stood = {}, 1, 0
+		local from = { c = p.cont, x = p.north, y = p.west }
+		for _, q in ipairs(track) do
+			local j = T.Walk(from, { c = p.cont, x = q[1], y = q[2] }, { run = 7, swim = 4.72 })
+			while not j.Step(function() return true end) do end
+			for k, pt in ipairs(j.path or {}) do if k > 1 then ride[#ride + 1] = { pt.x, pt.y } end end
+			from = { c = p.cont, x = q[1], y = q[2] }
+		end
+	end
 	for i = 1, seconds * FPS do
-		p.speed = speed
+		p.speed = (track and not ride[ri]) and 0 or speed
 		frame()
 		local _, mode, angle = WC.Arrow.Display()
 		local obs = { WC.Arrow.Observation() }
@@ -160,7 +187,11 @@ function follow(r, speed, turn, seconds, busy, fight, cut)
 		local row = { i * dt, p.north, p.west, p.facing, tx or false, ty or false, dist or false, raw or false,
 			shownWorld or false, mode, kind or false, socket:IsShown() and 1 or 0, a.at and a.at.p or false, a.why or false,
 			w and w.left or false, w == first and 1 or 0, planned, w and w.k or false, a.replan and 1 or 0, blocked,
-			false, false, Fight and 1 or 0, false, false, 0, 0 }
+			false, false, Fight and 1 or 0, false, false, 0, 0, challenged, swaps, arrowMs, jobsMs }
+		if a.way ~= shown then
+			if shown and a.way then swaps = swaps + 1 row[29] = swaps end
+			shown = a.way
+		end
 		-- whether the polygon the player stands on is one of the way's corridor's cells (on), or not (beside it or off)
 		local C = w and w.walk and w.walk.corridor
 		if C and a.at then
@@ -209,11 +240,23 @@ function follow(r, speed, turn, seconds, busy, fight, cut)
 		end
 		rows[#rows + 1] = row
 		-- (reached: within 3 yd, or within the turning circle of a follower too fast to come nearer)
-		if w and w.left and w.left < math.max(3, turn > 0 and speed / turn or 0) then break end
+		if not track and w and w.left and w.left < math.max(3, turn > 0 and speed / turn or 0) then break end
+		if track and not ride[ri] then
+			stood = stood + dt
+			if stood >= stand then break end
+		end
 		-- turn toward what the needle shows, then run where faced
 		-- (cut: the player rides at the path's point after the one the needle leads on from, cutting its corner; held by
 		-- a wall, as the needle says, as a player does)
 		local want = shownWorld
+		if track then
+			local q = ride[ri]
+			while q and (q[1] - p.north) ^ 2 + (q[2] - p.west) ^ 2 < (speed * dt) ^ 2 do
+				p.north, p.west, ri = q[1], q[2], ri + 1
+				q = ride[ri]
+			end
+			if q then p.facing, want = math.atan2(q[2] - p.west, q[1] - p.north), nil else p.speed, want = 0, nil end
+		end
 		if cut and w and w.path and w.k and blocked == walled then
 			local e = w.path[math.min(w.k + 1, #w.path)]
 			if e.x ~= p.north or e.y ~= p.west then want = math.atan2(e.y - p.west, e.x - p.north) end
@@ -226,7 +269,8 @@ function follow(r, speed, turn, seconds, busy, fight, cut)
 		-- on the mesh only (the game's walls): a step whose straight line leaves the mesh is not taken (blocked), but
 		-- toward a drop's landing, which the player falls to, and onto ground the arrow has not read
 		walled = blocked
-		local nn, nw = p.north + math.cos(p.facing) * speed * dt, p.west + math.sin(p.facing) * speed * dt
+		local go = (track and not ride[ri]) and 0 or speed -- (standing where the track ends)
+		local nn, nw = p.north + math.cos(p.facing) * go * dt, p.west + math.sin(p.facing) * go * dt
 		-- (ground the arrow has not read is no wall: the game walks the player onto it all the same)
 		if not a.at or T.Sight(p.cont, a.at, p.north, p.west, nn, nw) or select(2, T.Locate(p.cont, nn, nw)) == "unread" then
 			p.north, p.west = nn, nw
@@ -272,6 +316,22 @@ function follow(r, speed, turn, seconds, busy, fight, cut)
 		end
 		p.time = r.now + math.floor(i * dt)
 	end
+	-- where the track ends: what the arrow shows (the needle's corners and the walk's yards from there) and a walk planned
+	-- afresh from there to the shown walk's goal
+	if track and a.way and a.way.walk then
+		local w, goal = a.way, a.way.walk.path[#a.way.walk.path]
+		local cs = {}
+		for i, c in ipairs(w.corners or {}) do cs[i] = { c[1], c[2] } end
+		if #cs == 0 then cs[1] = { w.hx, w.hy } end
+		local j = T.Walk({ c = p.cont, x = p.north, y = p.west }, { c = p.cont, x = goal.x, y = goal.y }, { run = 7, swim = 4.72 })
+		while not j.Step(function() return true end) do end
+		local fresh, yards = {}, 0
+		for k, pt in ipairs(j.path or {}) do
+			fresh[k] = { pt.x, pt.y }
+			if k > 1 then yards = yards + math.sqrt((pt.x - j.path[k - 1].x) ^ 2 + (pt.y - j.path[k - 1].y) ^ 2) end
+		end
+		ENDED = { x = p.north, y = p.west, corners = cs, yards = w.left, fresh = fresh, freshYards = yards }
+	end
 	PROVIDED.release()
 	T.Plan, Fight = plan, false
 	return rows
@@ -279,12 +339,13 @@ end
 """
 
 planned_in_fight = False  # the last run's first way was planned in a fight
+ended = None  # the last run with a track: where it ended, the arrow's corners and yards there, and a fresh walk's
 COLUMNS = ["t", "north", "west", "facing", "tx", "ty", "dist", "raw", "shown", "mode", "kind", "socket", "poly", "why",
            "left", "first", "plans", "k", "replan", "blocked", "back", "behind", "fight", "drawnBehind", "drawnFirst",
-           "stale", "on"]
+           "stale", "on", "challenges", "swaps", "arrowMs", "jobsMs"]
 
 
-def run(name, speed, turn, fps, seconds, walk=None, busy=False, fight=None, cut=False):
+def run(name, speed, turn, fps, seconds, walk=None, busy=False, fight=None, cut=False, track=None, stand=5.0):
     lua = plan_replay.runtime(fps, walk)
     g = lua.globals()
     lua.execute(FOLLOW)
@@ -292,7 +353,13 @@ def run(name, speed, turn, fps, seconds, walk=None, busy=False, fight=None, cut=
     r = plan_replay.request((c, x, y, z, tc, tx, ty))
     known = plan_replay.KNOWN if TRIPS[name][7:] else []
     req = lua.table_from({**r, "to": lua.table_from(r["to"]), "known": lua.table_from(known), "jumps": lua.table_from([])})
-    rows = g.follow(req, speed, math.radians(turn), seconds, busy, fight, cut)
+    rows = g.follow(req, speed, math.radians(turn), seconds, busy, fight, cut,
+                    lua.table_from([lua.table_from(q) for q in track]) if track else None, stand)
+    global ended
+    e = g.ENDED
+    ended = e and {"x": e.x, "y": e.y, "yards": e.yards, "freshYards": e.freshYards,
+                   "corners": [tuple(c.values()) for c in e.corners.values()],
+                   "fresh": [tuple(c.values()) for c in e.fresh.values()]}
     global planned_in_fight
     planned_in_fight = bool(g.PLANNED_IN_FIGHT)
     if os.environ.get("FOLLOW_PATH"):
@@ -327,9 +394,15 @@ def report(name, rows, fps, circle):
     offmesh = sum(1 for r in rows if r["poly"] is None)
     walled = rows[-1]["blocked"] if rows else 0
     replans = rows[-1]["plans"] if rows else 0
-    print("%s: %d frames (%.1f s), needle hidden %d (socket %d), held %d, off the mesh %d, plans while following %d, "
-          "steps into a wall %d, left %s" % (name, n, n / fps, rest, sock, held, offmesh, replans, walled,
-                                             rows[-1]["left"] if rows else None))
+    print("%s: %d frames (%.1f s), needle hidden %d (socket %d), held %d, off the mesh %d, plans while following %d "
+          "(challenges %d, ways swapped %d), steps into a wall %d, left %s" % (
+              name, n, n / fps, rest, sock, held, offmesh, replans, rows[-1]["challenges"] if rows else 0,
+              rows[-1]["swaps"] if rows else 0, walled, rows[-1]["left"] if rows else None))
+    if rows:
+        ams = sorted(r["arrowMs"] for r in rows)
+        jms = sorted(r["arrowMs"] + r["jobsMs"] for r in rows)
+        print("  CPU a frame: the arrow's frame mean %.3f, 99%% %.3f, max %.3f ms; with its jobs mean %.3f, 99%% %.3f, "
+              "max %.3f ms" % (sum(ams) / n, ams[int(n * 0.99)], ams[-1], sum(jms) / n, jms[int(n * 0.99)], jms[-1]))
     back = [r for r in rows if r["back"]]
     passed = [r for r in back if r["behind"] > circle or r["kind"] == "held"]
     print("  needle back (behind along the way, over 90 deg from the way ahead): %d frames, %d of them past the turning "

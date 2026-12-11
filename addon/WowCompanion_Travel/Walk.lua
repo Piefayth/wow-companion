@@ -3064,7 +3064,7 @@ function T.Steer(walk, at, x, y)
 			if n then C.front, C.ci, C.pre = {}, c, nil end
 		end
 		if not n then return nil end
-		if mergeMoved(C, VIS, n) then topology(C, x, y) end
+		if mergeMoved(C, VIS, n) then C.left = (C.left or 0) + 1 topology(C, x, y) end
 	end
 	C.x, C.y = x, y
 	local fx, fy, j, k, pk, i0 = corners(C, x, y)

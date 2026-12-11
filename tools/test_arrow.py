@@ -58,10 +58,14 @@ Random players, facings and aims, the arrow's one frame after each:
       (fast_and_starved)
   19. a mounted player cutting the way's corners (tools/arrow_follow.py --cut: riding at the path's point after the one
       the line leads on from) from Silithus's south to Gadgetzan and to Cenarion Hold: the walk's corridor followed with
-      them (Travel's T.Steer, Detour's corridor), planned again at most once, the needle never at a corner passed (behind
+      them (Travel's T.Steer, Detour's corridor), planned again at most once (its challenges apart), the needle never at a corner passed (behind
       the player along the way, further than their turning circle: nearer, the corner they are turning round), never
       held or hidden, and the line drawn from the player through the needle's corners and on along the way, never back to
       a corner passed (corners_cut)
+  20. the player's live Silithus trip, ridden off the corridor to where the line curled (map 42.9, 45.3) and to the road
+      where it zigzagged (46.6, 47.6): the way shown there no longer than a fresh walk from there (the corridor
+      challenged as the player leaves it, the challenger shown only when cheaper), the needle never held or hidden
+      (live_points)
   15. on the shipped maps: the first way's frames and CPU across Orgrimmar, to Durotar's coast and to Thunder
       Bluff, standing and walking (Harvest's height the player's own); 60 frames walking a warm way at the
       Orgrimmar and Stormwind masters under 20 ms; Durotar's leg 11 walked, its needle blank at most 2 of 40 frames
@@ -1487,7 +1491,8 @@ def recovery_and_paint():
         assert(drawn and drawn[1] == fresh.line and drawn[1].from == true and drawn[1].pts[1].x == goal.x and not fresh.later,
             "a new way's line not drawn in the frame its needle steered")
         RunJobs()
-        assert(fresh.later and #ROUTES > n and ROUTES[#ROUTES].lines[1] == fresh.line, "the legs after the walk never joined")
+        -- (no legs after its walk: joined, the lines are the ones drawn, and nothing is drawn anew)
+        assert(fresh.later and #ROUTES == n and ROUTES[#ROUTES].lines[1] == fresh.line, "the legs after the walk never joined")
         -- 4. PLAYER_LEAVING_WORLD -> PLAYER_ENTERING_WORLD without LOADING_SCREEN_DISABLED clears loading
         local pBefore = plans
         ARROW_FRAME:OnEvent("PLAYER_LEAVING_WORLD")
@@ -1594,7 +1599,8 @@ def corners_cut():
         drawn = [r for r in rows if r["drawnBehind"] is not None]
         behind = [r for r in drawn if r["drawnBehind"] > R]
         stale = [r for r in drawn if r["stale"] or r["drawnFirst"] > 0]
-        plans = rows[-1]["plans"]
+        # (planned again: the way lost; challenges, plans that could only replace it with a cheaper one, apart)
+        plans = rows[-1]["plans"] - rows[-1]["challenges"]
         states = [(r["kind"], r["shown"] is None) for r in rows]
         flips = sum(1 for a, b in zip(states, states[1:]) if a != b)
         assert plans <= 1, "19 %s: planned again %d times" % (trip, plans)
@@ -1603,10 +1609,31 @@ def corners_cut():
         assert not stale and len(drawn) == len(rows), "19 %s: the line not the way's own from the player at %d frames, "             "undrawn at %d" % (trip, len(stale), len(rows) - len(drawn))
         assert flips <= 2 * plans, "19 %s: the needle held or hidden and back %d times" % (trip, flips)
         assert rows[-1]["left"] < 5, "19 %s: not followed to its end (%s yd left)" % (trip, rows[-1]["left"])
-        print("ok   19 %s: %d frames cutting corners, %d plans, the needle and the line ahead" % (trip, len(rows), plans))
+        print("ok   19 %s: %d frames cutting corners, %d plans again, %d challenges (%d ways swapped), the needle and the line "
+              "ahead" % (trip, len(rows), plans, rows[-1]["challenges"], rows[-1]["swaps"]))
+
+
+def live_points():
+    """20: the player's live Silithus trip (2026-12-10, the detour shots): ridden off the way's corridor to where the line
+    curled back south (map 42.9, 45.3) and to the road where it zigzagged (46.6, 47.6), then stood: the way shown there no
+    longer than a walk planned afresh from there (the corridor challenged as the player left it, replaced when cheaper),
+    the needle never held or hidden on the way"""
+    import arrow_follow
+    for name, point in (("42.9, 45.3", (-7010.6, 1043.1)), ("46.6, 47.6", (-7064.6, 915.1))):
+        rows = arrow_follow.run("silithus-live", 14.0, 180.0, 60.0, 400.0, track=[point], stand=5.0)
+        e = arrow_follow.ended
+        states = [(r["kind"], r["shown"] is None) for r in rows]
+        flips = sum(1 for a, b in zip(states, states[1:]) if a != b)
+        assert e and math.hypot(e["x"] - point[0], e["y"] - point[1]) < 1, "20 %s: the ride ended elsewhere" % name
+        assert e["yards"] <= e["freshYards"] + 1, "20 %s: the way shown %.1f yd, a fresh walk %.1f (corners %s, fresh %s)" % (
+            name, e["yards"], e["freshYards"], e["corners"], e["fresh"][1:3])
+        assert flips == 0 and not any(r["kind"] == "held" or r["shown"] is None for r in rows),             "20 %s: the needle held or hidden while the way was challenged" % name
+        print("ok   20 %s: the way shown %.1f yd, a fresh walk %.1f; %d challenges, %d ways swapped" % (
+            name, e["yards"], e["freshYards"], rows[-1]["challenges"], rows[-1]["swaps"]))
 
 
 if __name__ == "__main__":
+    live_points()
     corners_cut()
     fast_and_starved()
     footing_and_drawn()
