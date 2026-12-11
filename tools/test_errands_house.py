@@ -108,7 +108,14 @@ do
 	ANSWER_ITEM(2318)
 	books[2319] = { id = 2319, commodity = true, rows = { { each = 34, units = 1 } } }
 	ANSWER_ITEM(2319)
+	local getCount, calls = C_Item.GetItemCount, {}
+	C_Item.GetItemCount = function(id, ...)
+		calls[id] = (calls[id] or 0) + 1
+		return getCount(id, ...)
+	end
 	local p = WC.Errands.State(e).press
+	C_Item.GetItemCount = getCount
+	assert(calls[2318] == 1 and calls[2319] == 1, "a buy row recounted its missing items")
 	assert(p and p.expect:find(":2319:1:34:"), "the later available item has no buy press")
 	e.done.bought.got[2318] = true
 	WC.Trade.FreshItem = fresh
