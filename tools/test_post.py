@@ -105,9 +105,10 @@ EVENTS = ["AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_POST_WARNING", "AUCTIO
 failures = []
 
 
-def fresh_world():
-    lua = luagame.runtime()
-    lua.execute("WC = {}")
+def fresh_world(lua=None):
+    if lua is None:
+        lua = luagame.runtime()
+        lua.execute("WC = {}")
     lua.execute(MODEL)
     return lua, lua.execute(FAKE)
 
@@ -418,4 +419,5 @@ def main():
     print(f"ok: scenarios and {runs} random schedules (seed {seed})")
 
 
-main()
+if __name__ == "__main__":
+    main()

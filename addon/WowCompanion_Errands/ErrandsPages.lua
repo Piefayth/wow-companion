@@ -194,16 +194,32 @@ local function buildErrand(id)
 		items[#items + 1] = row
 	end
 	if e.plan then addLink("er:plan:" .. e.plan, e.plan, "plan:" .. e.plan, "Plan") end
-	local itemID = tonumber(e.item or (e.buy and e.buy.item) or (e.post and e.post.item) or (e.have and e.have.item))
-	if itemID then addLink("er:item:" .. itemID, WC.ItemName(itemID) or ("Item " .. itemID), "item:" .. itemID, "Item") end
-	local p = e.place or {}
+	local d, p = e.done, e.place or {}
+	local subjects, ids = {}, {}
+	for _, kind in ipairs({ "have", "bought", "posted", "cancelled" }) do
+		local c = d[kind]
+		if c then
+			if c.item then subjects[c.item] = true end
+			for _, id in ipairs(c.items or {}) do subjects[id] = true end
+		end
+	end
+	for id in pairs(d.sent and d.sent.items or {}) do subjects[id] = true end
+	if p.sells then subjects[p.sells] = true end
+	for id in pairs(subjects) do ids[#ids + 1] = id end
+	table.sort(ids)
+	for _, id in ipairs(ids) do addLink("er:item:" .. id, WC.ItemName(id), "item:" .. id, "Item") end
 	if tonumber(p.npc) then
 		addLink("er:npc:" .. p.npc, (w and w.name) or ("NPC " .. p.npc), "npc:" .. p.npc, "Creature")
 	elseif tonumber(p.object) then
 		addLink("er:obj:" .. p.object, (w and w.name) or ("Object " .. p.object), "object:" .. p.object, "Object")
 	end
-	if tonumber(e.quest) then
-		addLink("er:quest:" .. e.quest, "Quest " .. e.quest, "quest:" .. e.quest, "Quest")
+	if d.visit and d.visit.npc ~= p.npc then
+		local npc = d.visit.npc
+		addLink("er:npc:" .. npc, "NPC " .. npc, "npc:" .. npc, "Creature")
+	end
+	if d.quest then
+		local id = d.quest.id
+		addLink("er:quest:" .. id, "Quest " .. id, "quest:" .. id, "Quest")
 	end
 
 	return {

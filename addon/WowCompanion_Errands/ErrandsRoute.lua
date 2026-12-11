@@ -93,6 +93,8 @@ local function stepName(e)
 	return e.text or "A step"
 end
 
+local function selectErrand(row) E.Select(row and row.e) end
+
 -- An errand's row, one shape wherever it stands (a plan's step, a standing errand: the player,
 -- 2026-12-09, "standing errands aren't laid out the same as the other errands"): a thing, always a
 -- stop, unboxed, a tick when done and an open ring while not, both in the joints' bronze, its state as
@@ -102,7 +104,7 @@ end
 -- an errand as the Errands tab does draws this row (the agent's panel, WC.Pages' errand pages), its
 -- address (to) where a view opens an errand's own page.
 function E.Row(e, distance, key)
-	local row = { kind = "thing", key = key .. e.id, name = stepName(e), e = e, menu = menu(e), to = "errand:" .. e.id,
+	local row = { kind = "thing", key = key .. e.id, name = stepName(e), e = e, select = selectErrand, menu = menu(e), to = "errand:" .. e.id,
 		icon = e.doneAt and "common-icon-checkmark" or "talents-node-circle-gray", atlas = true, iconSize = 14,
 		tint = e.doneAt and S.BRONZE_LIT or { S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.6 } }
 	local st = E.State(e)
@@ -252,7 +254,7 @@ local function planPlace(plan)
 		local shown = drawRoute(stops, s)
 		-- the lines start under the route's map
 		t.linesTop = shown and -(route.frame:GetHeight() + 12) or nil
-		E.Select(item and item.e)
+		selectErrand(item)
 		t:Lines(panelLines(item and item.e, s and (s.name or "A stop"), s and s.steps[1], s and openSteps(s)))
 	end
 	return place
@@ -318,7 +320,7 @@ end
 -- beside the plans: the route of the plan under the cursor on its next stop's map, and that stop;
 -- a standing errand, where it is; no plans, the map of where the player stands
 function front.panel(t, item)
-	E.Select(item and item.e)
+	selectErrand(item)
 	if item and item.plan then
 		local stops = stopsOf(item.plan)
 		local to = headedTo(stops, item.plan)

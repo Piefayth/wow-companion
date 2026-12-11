@@ -91,7 +91,7 @@ leaving at least `keep` of each, and opens the Counter's Send page; the send is 
 press there. Mail on its way counts on the receiver in `WC.Alts` when that addon is installed.
 A post step: `done={posted={item=id,count=n,each=copper,length=1..3}}` (each a unit's price,
 length 1 = 2 h, 2 = 8 h, 3 = 24 h; `bid=copper`, a starting bid a unit, for an item that is not a
-commodity), done when that many are posted, by its own press or any post of ours; a
+commodity), done when that many are posted, by any post of ours at the requested unit price, starting bid and duration; a
 collect before it: `done={have={item=id,count=n}}` with `/run WCMailCollect()`, split
 in rounds when the bags hold fewer than the mail (a collect, then its post, then the next).
 A cancel step: `done={cancelled={item=id,auctions={auctionID,...}}}`, those listings of the

@@ -281,13 +281,13 @@ function E.Route(plan, quiet)
 				local more, why = waits(x)
 				if not more then return nil, why end
 				for k in pairs(more) do after[e.id][k] = true end
-			elseif E.Get(id) and not E.Get(id).doneAt then
+			elseif not (E.Get(id) or {}).doneAt then
 				return nil, ("%s needs errand %d, which is not in %s"):format(e.text, id, plan)
 			end
 		end
 		return after[e.id]
 	end
-	for _, e in ipairs(placed) do
+	for _, e in pairs(byId) do
 		local ok, why = waits(e)
 		if not ok then return nil, why end
 	end

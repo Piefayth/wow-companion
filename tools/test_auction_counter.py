@@ -1021,7 +1021,21 @@ do
 		end
 		return table.concat(t, "|")
 	end
-	RECORD = { { ev = "bought", id = 4234, units = 3, total = 540, at = NOW }, { ev = "posted", id = 2318, units = 1, total = 50, at = NOW } }
+	local function opened()
+		for _, r in ipairs(REGIONS) do
+			if r.events and r.events.AUCTION_HOUSE_SHOW then r.scripts.OnEvent(r, "AUCTION_HOUSE_SHOW") end
+		end
+	end
+	RECORD = { { ev = "bought", id = 2318, units = 1, total = 50, at = NOW } }
+	local bought = WC.AuctionBuying.boughtThisVisit
+	assert(#bought() == 0, "a previous session counted before the first visit")
+	opened()
+	RECORD[#RECORD + 1] = { ev = "bought", id = 2318, units = 2, total = 100, at = NOW }
+	assert(#bought() == 1)
+	opened()
+	RECORD[#RECORD + 1] = { ev = "bought", id = 4234, units = 3, total = 540, at = NOW }
+	RECORD[#RECORD + 1] = { ev = "posted", id = 2318, units = 1, total = 50, at = NOW }
+	assert(#bought() == 1 and bought()[1].id == 4234, "two visits in one second shared purchases")
 	out.sell_table, out.buy_table, out.collect_table = tableOf("selling"), tableOf("buying"), tableOf("inbox")
 	for _, it in ipairs(tool.items) do if it.key == "buying" then out.buying_door_bought = it.detail end end
 	RECORD = nil

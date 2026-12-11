@@ -1,7 +1,6 @@
 """The Errands tab at the auction house (python -I tools/guard.py tools/test_errands_house.py; needs lupa).
 
-Errands are pressed from the Errands tab alone (the player, 2026-12-10: the Counter's and the mailbox's
-errand rows are gone). This loads the real ErrandsRoute.lua and Errands.lua's offers on the Counter's
+This exercises the Errands tab's shared rows and Errands.lua's offers on the Counter's
 stand-in of the house (tools/harness_counter.py: Market's reads, the real PurchaseModel and PostModel,
 Core's real gate), the tab's standing errands a list buy, a one-item buy, a post that failed, a visit and
 a cancel, and walks each act as the player does it:
@@ -98,6 +97,29 @@ tool:Draw()
 hold(1)
 out.bought = ("%s|%s|%s"):format(tostring(PRESSED[#PRESSED]), tostring(PRESSING), tostring(PRESSED_IN[#PRESSED_IN]))
 assert(#PRESSED == before + 1, "no held purchase")
+-- The second missing item can be bought while the first has no listings.
+do
+	local e = WC.Errands.Get(1)
+	e.done.bought.got = {}
+	local fresh, books = WC.Trade.FreshItem, {}
+	WC.Trade.FreshItem = function(id) return books[id] end
+	WC.Errands.Select(e)
+	books[2318] = { id = 2318, commodity = true, rows = {} }
+	ANSWER_ITEM(2318)
+	books[2319] = { id = 2319, commodity = true, rows = { { each = 34, units = 1 } } }
+	ANSWER_ITEM(2319)
+	local getCount, calls = C_Item.GetItemCount, {}
+	C_Item.GetItemCount = function(id, ...)
+		calls[id] = (calls[id] or 0) + 1
+		return getCount(id, ...)
+	end
+	local p = WC.Errands.State(e).press
+	C_Item.GetItemCount = getCount
+	assert(calls[2318] == 1 and calls[2319] == 1, "a buy row recounted its missing items")
+	assert(p and p.expect:find(":2319:1:34:"), "the later available item has no buy press")
+	e.done.bought.got[2318] = true
+	WC.Trade.FreshItem = fresh
+end
 -- the buy's own terms, as its press is made (E.State)
 do
 	local E, e = WC.Errands, WC.Errands.Get(2)
@@ -147,6 +169,30 @@ assert(#PRESSED == before, "a tap posted")
 hold(1)
 out.posted = ("%s|%s|%s"):format(tostring(PRESSED[#PRESSED]), tostring(PRESSING), tostring(PRESSED_IN[#PRESSED_IN]))
 POSTS.Event("AUCTION_HOUSE_AUCTION_CREATED", 1) -- the house's answer: the post no longer out
+do
+	local e = WC.Errands.Get(4)
+	local c = e.done.posted
+	c.bid = 50
+	assert(WC.Errands.State(e).cant == "No bid", "offered a starting bid on a commodity")
+	KIND[2318] = false
+	local st = WC.Errands.State(e)
+	local facts = {}
+	for _, f in ipairs(st.facts) do facts[f.text] = f.value end
+	assert(facts.Bid == WC.Style.Money(50) and facts.Length == WC.Trade.Lengths()[2])
+	local held = assert(st.press)
+	c.bid = 51
+	assert(WC.Errands.State(e).press.expect ~= held.expect)
+	held.fn()
+	assert(not POSTS.post, "a changed bid was submitted")
+	c.bid = 50
+	WC.Errands.State(e).press.fn()
+	local confirm = assert(WC.Errands.State(e).press, "matching warning lost its confirmation")
+	assert(confirm.words:find("^Post anyway"))
+	confirm.fn()
+	assert(CONFIRMED[2] == 2 and CONFIRMED[3] == 3 and CONFIRMED[4] == 50 and CONFIRMED[5] == 100)
+	POSTS.Event("AUCTION_HOUSE_CLOSED")
+	c.bid, KIND[2318] = nil, nil
+end
 -- a cancel: its next listing still up, for the house's fee, one held press as its errand's
 LISTINGS = { { auction = 78, id = 2318, units = 3, each = 100, total = 300, status = "active" } }
 tool.chosen = "errand:6"
