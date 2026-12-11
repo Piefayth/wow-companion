@@ -195,7 +195,7 @@ function T.Quote(itemID, units, by) return purchase.Quote(itemID, units, by) end
 function T.CancelPurchase(why) purchase.Cancel(why) end
 -- whether a press may buy now (PurchaseModel's Can): total what it would spend, when known; auctionID
 -- the listing bought or bid on (nil: bought by its ID)
-function T.CanBuy(itemID, units, total, limit, auctionID, opts) return purchase.Can(itemID, units, total, limit, auctionID, opts) end
+T.CanBuy = purchase.Can
 -- whether the house sells the item by quantity (the game's answer; nil until it has said)
 function T.Commodity(itemID) return purchase.Commodity(itemID) end
 
@@ -221,8 +221,11 @@ function T.BidQuote(auctionID, amount, itemID)
 	if l.id ~= itemID then return nil, nil, "Other item" end
 	local buys = l.buyout and amount >= l.buyout
 	local cost = buys and l.buyout or amount
-	local _, why = purchase.Can(itemID, 1, cost, nil, auctionID, { mine = l.mine,
-		highest = not buys and l.bidder and l.bidder == UnitGUID("player"), isBid = not buys, minBid = l.minBid })
+	local why
+	if l.mine or not buys and l.bidder and l.bidder == UnitGUID("player") then why = "Yours"
+	elseif not buys and (l.minBid or 0) <= 0 then why = "No bids"
+	elseif not buys and amount < l.minBid then why = "Below minimum"
+	else why = select(2, T.CanBuy(itemID, 1, cost, nil, auctionID)) end
 	return cost, buys, why
 end
 function T.Bid(auctionID, amount, itemID)

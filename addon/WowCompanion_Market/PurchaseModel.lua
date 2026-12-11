@@ -209,19 +209,11 @@ function P.New(g)
 		if info then return info.isCommodity == true end
 	end
 
-	local function can(id, units, total, limit, auction, opts)
+	local function can(id, units, total, limit, auction)
 		if not g.open() then return false, "Not here" end
 		local b = m.buy
 		if (b and b.state == "sent") or (g.busy and g.busy()) or not g.ah.IsThrottledMessageSystemReady() then return false, BUSY end
 		if b and (b.state == "asking" or b.state == "looking") and g.clock() - b.at < ASKING then return false, BUSY end
-		if opts then
-			if opts.mine then return false, opts.mineLabel or "Yours" end
-			if opts.highest then return false, opts.highestLabel or "Yours" end
-			if opts.isBid then
-				if (opts.minBid or 0) <= 0 then return false, "No bids" end
-				if total and total < opts.minBid then return false, "Below the minimum bid" end
-			end
-		end
 		if total and total > g.gold() then return false, "Gold" end
 		if limit and total and total > units * limit then return false, "Over limit" end
 		if not auction then

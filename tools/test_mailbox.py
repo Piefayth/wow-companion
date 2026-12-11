@@ -365,9 +365,9 @@ TakeInboxItem = function(i, slot) if INBOX[i] and (INBOX[i].cod or 0) > 0 then A
 -- delete, a draft to send, an auction of ours up, no scan asked. Before every call, so that what one
 -- call left (a take under way, a query out) is never why the next does nothing.
 local cod, sold
-local function house(event)
+local function house(event, ...)
 	for _, f in ipairs(FRAMES) do
-		if f.events.AUCTION_HOUSE_SHOW and f.scripts.OnEvent then f.scripts.OnEvent(f, event) end
+		if f.events.AUCTION_HOUSE_SHOW and f.scripts.OnEvent then f.scripts.OnEvent(f, event, ...) end
 	end
 end
 local function fresh()
@@ -389,6 +389,44 @@ end
 fresh()
 local problems = {}
 if WAY == "control" then
+	-- A search in this visit fixes the bid's item and price. Only the house's answer records it.
+	do
+		local t, ah = WC.Trade, C_AuctionHouse
+		local row = { auctionID = 77, quantity = 1, minBid = 80, buyoutAmount = 120 }
+		ah.GetNumItemSearchResults = function() return 1 end
+		ah.GetItemSearchResultInfo = function() return row end
+		local function read() house("ITEM_SEARCH_RESULTS_UPDATED", { itemID = 25 }) end
+		read()
+		assert(select(3, t.BidQuote(77, 100, 26)) == "Other item")
+		assert(select(3, t.BidQuote(77, 79, 25)) == "Below minimum")
+		row.bidder = UnitGUID("player")
+		read()
+		assert(select(3, t.BidQuote(77, 100, 25)) == "Yours")
+		row.bidder = nil
+		read()
+		local price, buys, why = t.BidQuote(77, 100, 25)
+		assert(price == 100 and not buys and not why)
+		local function bid(amount)
+			WC.Press("Bid", function() t.By(42); t.Bid(77, amount, 25) end)
+		end
+		bid(100)
+		assert(t.Pending().by == 42 and t.Pending().auctionID == 77)
+		house("BID_ADDED")
+		local function receipt(ev, total)
+			for _, r in ipairs(t.Record()) do
+				if r.ev == ev and r.auction == 77 and r.id == 25 and r.by == 42 and r.total == total then return true end
+			end
+		end
+		assert(receipt("bid", 100))
+		assert(select(3, t.BidQuote(77, 100, 25)) == "Not listed")
+		read()
+		price, buys, why = t.BidQuote(77, 150, 25)
+		assert(price == 120 and buys and not why)
+		bid(150)
+		house("AUCTION_HOUSE_PURCHASE_COMPLETED", 77)
+		assert(receipt("bought", 120))
+		fresh()
+	end
 	-- Owned auctions of identical items must not share a deposit. Only an exact post receipt
 	-- from this house is evidence; an unrecorded listing keeps its unknown amount.
 	do
