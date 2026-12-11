@@ -47,6 +47,10 @@ function S.DropTables()
 	local d = CompendiumDropTables
 	if type(d) == "table" and type(d.mob) == "table" and type(d.item) == "table" then return d end
 end
+function S.Places()
+	local d = CompendiumPlaces
+	if type(d) == "table" and (type(d.mine) == "table" or type(d.shipped) == "table") then return d end
+end
 -- our own navigation's travel facts and walking maps (WowCompanion_Travel: its client tables' nodes'
 -- names and dungeon entrances, WC.Travel.Data; the maps' reader) once loaded, else nil (S.LoadTravel)
 function S.Travel()

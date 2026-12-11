@@ -198,7 +198,8 @@ const BUDGET: usize = 2 << 20;
 /// tools/data/), megabytes at once (the walking maps' tiles were 30 of the
 /// incident's 31.8 MB). They reach the game by an install and a reload.
 fn data_addon(addon: &str) -> bool {
-    addon.starts_with("WowCompanion_Walk") || ["WowCompanion_Items", "Compendium_EGLink", "Compendium_DropTables"].contains(&addon)
+    addon.starts_with("WowCompanion_Walk")
+        || ["WowCompanion_Items", "Compendium_EGLink", "Compendium_DropTables", "Compendium_Places", "Compendium_PlacesLocal"].contains(&addon)
 }
 
 /// These files enforce the channel and sandbox. Their exclusion is independent of the worktree.

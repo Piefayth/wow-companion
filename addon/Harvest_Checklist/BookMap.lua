@@ -519,8 +519,11 @@ UI.WHERE = {
 	{ name = "Outline only", outline = true },
 	{ name = "Smoothed", close = 6 }, -- closed by a 24 yd disc (6 squares of 4 yd)
 	{ name = "With other players' records", others = 35 },
+	{ name = "Fused", fused = true },
 }
-UI.where = UI.where or 4
+if not UI.where then
+	UI.where = (C.Fused and C.Fused.HasAny()) and #UI.WHERE or 4
+end
 function C.WhereNext()
 	UI.where = UI.where % #UI.WHERE + 1
 	WC.Say(("Compendium map: %s (%d of %d)"):format(UI.WHERE[UI.where].name, UI.where, #UI.WHERE))
@@ -876,7 +879,7 @@ C.BookOccView = function(a, d) return UI.occView(a, d) end -- the replay holds i
 
 -- the yards box round the player (when on map) and a place's spots, areas apart from its spots and
 -- where it may be while it moves (Weakly, which holds Sure)
-local function boxOf(map, placed)
+local function boxOf(map, placed, e)
 	local pmap, px, py = player()
 	local x0, y0, x1, y1
 	local function take(x, y, r)
@@ -888,6 +891,16 @@ local function boxOf(map, placed)
 		local b = G.ShapeBox(p.shape)
 		take(b[1], b[2], 0)
 		take(b[3], b[4], 0)
+	end
+	local w = UI.WHERE[UI.where]
+	if w and w.fused and e and e.npc and C.Fused then
+		local fp = C.Fused.Get(e.npc, map)
+		if fp then
+			local sh = fp.body or fp.core
+			if sh then shaped({ shape = sh }) end
+			local m = C.Map(map)
+			for _, p in ipairs(C.Fused.PinsInYards(fp, m)) do take(p.x, p.y, 10) end
+		end
 	end
 	if placed then
 		for _, p in ipairs(placed.spots) do take(p.x, p.y, 10) end
@@ -914,7 +927,7 @@ function E.maxHeight(sub, w, room)
 		return natural
 	end
 	local m = C.Map(sub.map)
-	local box = m and boxOf(sub.map, sub.placed)
+	local box = m and boxOf(sub.map, sub.placed, sub.e)
 	if not box then return natural end
 	local needW = (box[3] - box[1]) * (1 + 2 * MARGIN)
 	if needW <= 0 then return math.max(natural, math.floor(room)) end
@@ -931,7 +944,7 @@ function E.follow()
 	local pmap, px, py = player()
 	if pmap ~= sub.map or not px or (px == E.atX and py == E.atY) then return end
 	E.atX, E.atY = px, py
-	frame(sub.map, not sub.whole and boxOf(sub.map, sub.placed) or nil)
+	frame(sub.map, not sub.whole and boxOf(sub.map, sub.placed, sub.e) or nil)
 end
 -- The chosen thing's layers, the Compendium's map's and the panel's (Provide's thingMap) alike: the same
 -- evidence, look and scheduled geometry. Its pins lit (B.Pins: a thing that moves none); where it may stand
@@ -944,6 +957,66 @@ function UI.placeLayers(sub, layers, asker, heat)
 	layers.shapes, layers.heatKey, layers.drawn, layers.weak, layers.one, layers.oneLook = {}, nil, nil, nil, nil, nil
 	layers.thing = sub.e and keyOf(sub.e) .. ":" .. sub.map
 	if asker == "map" then bs.asking(asker, layers.thing) end
+	local w = UI.WHERE[UI.where]
+	local fp = (w and w.fused and sub.e and sub.e.npc and C.Fused) and C.Fused.Get(sub.e.npc, sub.map) or nil
+	if fp then
+		-- Settled fused pack layer (50% core hotspot + 85% soft habitat body + stationary pins).
+		-- Shipped entries with no local sightings render at half strength with other = true.
+		local unseenShipped = fp.source == "shipped" and (sub.e.unseen or not (sub.e.maps and sub.e.maps[sub.map]))
+		local mult = unseenShipped and 0.5 or 1
+		local f, ed = LOOK.area, LOOK.areaEdge
+		local hScale = heat and 1 / 3 or 1
+		if fp.body then
+			layers.shapes[#layers.shapes + 1] = { shape = fp.body, fill = { f[1], f[2], f[3], (f[4] or 1) * 0.45 * mult * hScale } }
+		end
+		if fp.core then
+			layers.shapes[#layers.shapes + 1] = { shape = fp.core,
+				fill = { f[1], f[2], f[3], (f[4] or 1) * mult * hScale },
+				edge = { ed[1], ed[2], ed[3], (ed[4] or 1) * mult } }
+		end
+		layers.drawn = fp.body or fp.core
+		layers.oneLook = true
+		local m = C.Map(sub.map)
+		for _, p in ipairs(C.Fused.PinsInYards(fp, m)) do
+			layers.marks[#layers.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true, other = unseenShipped or nil }
+		end
+		-- Live session overlay on top when Harvest has newer observations after the pack's cutoff.
+		-- Solve ONLY post-cutoff lives/sights so historical pre-cutoff blobs never paint over the fused pack.
+		local lastSeen = (not sub.e.unseen and sub.e.maps) and sub.e.maps[sub.map] or nil
+		if placed and C.Fused.HasNewerLive(placed, fp.cutoff, lastSeen) then
+			local fresh = placed
+			local facts = C.Facts and C.Facts()
+			if facts and m and T and T.Places then
+				local cached = placed.freshOverlay
+				if not cached or cached.cutoff ~= fp.cutoff or cached.last ~= lastSeen then
+					local fplaced = T.Places(facts, sub.map, m, sub.e.npc, nil, fp.cutoff)
+					prepare(fplaced)
+					cached = { cutoff = fp.cutoff, last = lastSeen, placed = fplaced }
+					placed.freshOverlay = cached
+				end
+				fresh = cached.placed
+			elseif fresh.drawn == nil then
+				prepare(fresh)
+			end
+			if fresh.apart then
+				layers.shapes[#layers.shapes + 1] = { shape = fresh.apart, fill = LOOK.roam, edge = LOOK.roamEdge }
+			end
+			for _, p in ipairs(B.Pins(fresh)) do
+				layers.marks[#layers.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true }
+			end
+		end
+		layers.heatKey = { npc = sub.e.npc, map = sub.map }
+		for i, layer in ipairs(layers.shapes) do
+			local shape = layer.shape
+			if not shape.fill then
+				layers.waiting = true
+				bs.want(asker, "fill:" .. tostring(layers.thing) .. ":" .. i, bs.RANK.extent,
+					function() G.Fill(shape, pace) end, shape)
+			end
+		end
+		return
+	end
+	if w and w.fused then w = UI.WHERE[4] end
 	if placed then
 		if placed.drawn == nil then prepare(placed) end -- one not from the solver (the Map's ground)
 		layers.drawn = B.Drawn(placed)
@@ -953,7 +1026,6 @@ function UI.placeLayers(sub, layers, asker, heat)
 		-- look nothing of another look stands in while its shape is made (no areas, tiers or stars: the
 		-- player, 2026-12-09, saw the old layout and the stars first after every reload): the map draws
 		-- what it has of this look and says what it still works out (UI.drawWorking)
-		local w = UI.WHERE[UI.where]
 		local oneLook = sub.e and w ~= UI.WHERE[1]
 		local one
 		if oneLook then one = UI.extentFor(sub, placed, w, asker) end
@@ -1023,7 +1095,7 @@ end
 
 local function drawMap(sub)
 	if not (sub and sub.map and C.Map(sub.map)) then return noMap() end
-	local box = not sub.whole and boxOf(sub.map, sub.placed) or nil
+	local box = not sub.whole and boxOf(sub.map, sub.placed, sub.e) or nil
 	if not frame(sub.map, box) then return noMap() end
 	E.sub = sub
 	E.atX, E.atY = select(2, player())
