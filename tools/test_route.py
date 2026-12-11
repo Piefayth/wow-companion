@@ -304,6 +304,24 @@ def main():
     partial = world_walks([{"c": 1, "kind": "walk", "from": True,
                             "pts": pts(*before_gap, (5000, 0), *after_gap)}])
     assert len(runs) > 3 and partial == runs, (len(partial), len(runs))
+    # Replace a route on 900, then switch projections before the first frame of its morph.
+    lua.execute("""
+        local project = C_Map.GetMapPosFromWorldPos
+        function C_Map.GetMapPosFromWorldPos(c, v, map)
+            if map ~= 901 then return project(c, v, map) end
+            local _, p = project(c, v, 900)
+            if p then return 901, CreateVector2D(1 - p.x, p.y) end
+        end
+    """)
+    G.WCPins.Route(None, None)
+    G.WCPins.Route(table([{"c": 1, "kind": "ride", "pts": pts((0, 600), (0, 400))}]), None)
+    world.OnUpdate(world, 0.2)
+    assert ends(shown(world)[0][0])[0][0] == 200
+    G.WCPins.Route(table([{"c": 1, "kind": "ride", "pts": pts((0, 420), (0, 200))}]), None)
+    G.SHOWN = 901
+    world.OnUpdate(world, 1 / 60)
+    assert ends(shown(world)[0][0])[0][0] == 710, "new map drew the previous projection"
+    G.SHOWN = 900
     G.STEP = 1
 
     # 5: a new way drawn on the minimap at once, on the world map at its next frame however soon; the map

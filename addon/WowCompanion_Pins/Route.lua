@@ -417,7 +417,6 @@ end
 -- The world map
 do
 	local layer, p, placed = K.worldLayer, K.worldLayer and pool(K.worldLayer, K.worldPool), nil
-	local s = surface()
 	local q = poly()
 	local function place(cont, x, y, shown)
 		local ok, mapID, pos = pcall(C_Map.GetMapPosFromWorldPos, cont, CreateVector2D(x, y), shown)
@@ -438,11 +437,11 @@ do
 		local shown = map:GetMapID()
 		-- each point placed once a map and a way; unchanged later legs and marks keep their map projections
 		if not placed or placed.map ~= shown or placed.version ~= route.version then
-			local prevLines = placed and placed.map == shown and placed.byLine or nil
-			local prevMarks = placed and placed.map == shown and placed.byMarks or nil
-			placed = { map = shown, version = route.version, lines = {}, marks = {}, byLine = {}, byMarks = {} }
+			local prev = placed and placed.map == shown and placed
+			placed = { map = shown, version = route.version, lines = {}, marks = {}, byLine = {}, byMarks = {},
+				surface = prev and prev.surface or surface() }
 			for i, line in ipairs(lines) do
-				local list = line.later and prevLines and prevLines[line]
+				local list = line.later and prev and prev.byLine[line]
 				if not list then
 					list = {}
 					for j, pt in ipairs(line.pts) do
@@ -455,8 +454,8 @@ do
 				if line.later then placed.byLine[line] = list end
 				placed.lines[i] = list
 			end
-			if route.marks and prevMarks and prevMarks[route.marks] then
-				placed.marks = prevMarks[route.marks]
+			if route.marks and prev and prev.byMarks[route.marks] then
+				placed.marks = prev.byMarks[route.marks]
 				placed.byMarks[route.marks] = placed.marks
 			else
 				for i, m in ipairs(route.marks or {}) do
@@ -500,6 +499,7 @@ do
 			and drawn.scale == scale and drawn.px == px and drawn.py == py then return end
 		drawn = drawn or {}
 		drawn.placed, drawn.w, drawn.h, drawn.scale, drawn.px, drawn.py, drawn.e = placed, w, h, scale, px, py, e
+		local s = placed.surface
 		local n, k = 0, 0
 		for i, line in ipairs(lines) do
 			local list = placed.lines[i]
@@ -546,7 +546,7 @@ do
 		-- the map opened, or a new way: drawn at the next frame, not a tenth of a second on (and every frame while the
 		-- way morphs or its dashes flow)
 		function route.world(fresh)
-			if fresh then morphFrom(s) end
+			if fresh and placed then morphFrom(placed.surface) end
 			elapsed = 0.1
 		end
 		layer:SetScript("OnShow", route.world)
