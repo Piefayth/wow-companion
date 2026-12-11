@@ -42,7 +42,7 @@ HarvestDB = {}
 handlers = {}
 Harvest = { model = true,
 	Calm = function(fn) return function() if not fight then fn() end end end,
-	Events = function(h) for k, fn in pairs(h) do handlers[k] = fn end end }
+	Events = function(_, h) for k, fn in pairs(h) do handlers[k] = fn end end }
 function fire(e, ...) handlers[e](...) end
 function get(n) return C_CVar.GetCVar(n) end
 """

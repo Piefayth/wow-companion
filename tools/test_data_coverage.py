@@ -372,7 +372,7 @@ def older(lua, M, line, s, fields_of, rows):
 
 LOOT_LIVE = r"""
 local fns = {}
-Harvest = { On = function(fn) fns[#fns + 1] = fn end, Model = { KEEP = 600 } }
+Harvest = { On = function(a, b) fns[#fns + 1] = b or a end, Model = { KEEP = 600 } }
 WC = {  Saved = function() end, LootData = { Changed = function() end } }
 WowCompanionLootDB = {}
 time = os.time
