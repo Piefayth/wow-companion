@@ -227,7 +227,14 @@ items[#items + 1] = { id = 9001, added = 0, text = 'Old buy', done = { bought = 
 items[#items + 1] = { id = 9002, added = 0, text = 'Old post', done = { posted = { item = 25, count = 3, got = 0 } } }
 items[#items + 1] = { id = 9003, added = 0, text = 'Old collect', done = { have = { item = 25, count = 9 } },
 	press = { label = 'Collect', macro = '/run WCMailCollect()' } }
+WC.Mail = { Open = function() return true end }
+local E = WC.Errands
+local send = assert(E.Add{ text = 'Send the old buy', needs = 9001, done = { sent = { to = 'Bank Alt', money = 1 } },
+    place = { nearest = 'mailbox' }, press = { label = 'Send', macro = '/run SendIt()' } })
+assert(E.State(E.Get(send)).need == 'Wait')
 SCRIPTS.OnEvent(nil, 'PLAYER_LOGIN')
+local state = E.State(E.Get(send))
+assert(state.need == 'Wait' and not state.press and state.words:find('9001'), 'missing buy released its send')
 WC.Say = say
 """)
     want("old-shape errands dropped, a press for what no kind does kept",

@@ -1241,7 +1241,9 @@ function E.State(e)
 	if e.doneAt then return { need = "Done", words = "Done", tone = "grey", count = n } end
 	for _, id in ipairs(type(e.needs) == "table" and e.needs or {}) do
 		local before = E.Get(id)
-		if before and not before.doneAt then return s("Wait", "After: " .. before.text, { verb = false }) end
+		if not (before and before.doneAt) then
+			return s("Wait", before and ("After: " .. before.text) or ("Missing errand " .. id), { verb = false })
+		end
 	end
 	local atHouse, atMail = h or d.scanned, e.place and e.place.nearest == "mailbox"
 	if atHouse and not WC.Market.Open() then return s("Go", "Auction house", { cant = verb and "Not here" }) end
