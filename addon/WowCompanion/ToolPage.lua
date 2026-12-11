@@ -1415,7 +1415,7 @@ function WC.MoneyRow(tool_, key, name, have, set, coin, opts)
 	return row
 end
 
--- A page that presses through WC.RowSurface without being a tool page (the agent's panel), named for
+-- A page that presses through WC.RowPressSurface without being a tool page (the agent's panel), named for
 -- WCToolClick
 function WC.RowOwner(name, owner) tools[name] = owner end
 -- A mouse command is armed in the named row's secure PreClick and consumed once by its macro.

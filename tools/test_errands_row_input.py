@@ -84,7 +84,7 @@ local function verbs()
 end
 local function button(label, where)
     for _,r in ipairs(REGIONS) do
-        if r.action and r.label==label and r:IsVisible() and (where==nil or r.parent==where) then return r end
+        if type(r.action)=="table" and r:GetText()==label and r:IsVisible() and (where==nil or r.parent==where) then return r end
     end
 end
 local function press(b)

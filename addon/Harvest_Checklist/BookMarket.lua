@@ -227,7 +227,7 @@ local function progress()
 	return math.min(n, (MK.reads[list.need] or 1) - 1) + made * n, 2 * n
 end
 -- the market's reader (the page's one status, L): a Market list other than Yours waits on its rows
-L.reader({ words = "Reading the market",
+L.reader("market", { words = "Reading the market",
 	pending = function(ent)
 		local filter = ent.filter or "all"
 		return ent.place.set == "market" and LISTS[filter] ~= nil and Src.Market() ~= nil and MK.queue ~= nil and not MK.made[filter]
@@ -267,16 +267,17 @@ end
 -- What is held is asked of the game once for the house's items (WC.LiveValue.HeldItems) and kept until the bags,
 -- the bank or what is equipped change (asked again at every draw, each push and pop of the Market's
 -- pages asked the game about every item the house had read, 2026-12-09)
-local heldNow -- { queue (the items asked of), bags, bank }
-local heldChanged = CreateFrame("Frame")
+MK.heldChanged = MK.heldChanged or CreateFrame("Frame")
 for _, event in ipairs({ "BAG_UPDATE_DELAYED", "PLAYERBANKSLOTS_CHANGED", "PLAYER_EQUIPMENT_CHANGED", "BANKFRAME_OPENED" }) do
-	heldChanged:RegisterEvent(event)
+	MK.heldChanged:RegisterEvent(event)
 end
-heldChanged:SetScript("OnEvent", function() heldNow = nil end)
+MK.heldChanged:SetScript("OnEvent", function() MK.heldNow = nil end)
 function MK.yours()
 	local q = MK.queue or {}
+	local heldNow = MK.heldNow
 	if not (heldNow and heldNow.queue == q) then
 		heldNow = { queue = q, bags = {}, bank = {} }
+		MK.heldNow = heldNow
 		local held = WC.LiveValue.HeldItems(q)
 		for _, id in ipairs(q) do
 			local h = held[id]
@@ -360,4 +361,4 @@ function MK.arrived(id)
 	end
 end
 
-
+if bs.profileMarket then bs.profileMarket() end

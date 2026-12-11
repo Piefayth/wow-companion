@@ -599,6 +599,11 @@ def sight():
         L.execute("""
 local T = WC.Travel
 HOLD = {}
+local sight = T.Sight
+function T.Sight(c, at, x, y, tx, ty, visited)
+    if visited then RAY_YARDS = math.sqrt((tx - x)^2 + (ty - y)^2) end
+    return sight(c, at, x, y, tx, ty, visited)
+end
 function PLACE(x, y, z) while not T.Load(1, x, y, HOLD) do end return (T.Locate(1, x, y, z)) end
 function SIGHT(ax, ay, az, bx, by) return (T.Sight(1, PLACE(ax, ay, az), ax, ay, bx, by)) end
 function WALK(ax, ay, bx, by)
@@ -625,6 +630,11 @@ function STEER(x, y)
 end""")
         got[name] = L.globals()
     g = got["door"]
+    for distance in (100, 2):
+        g.WALK(100, 100, 100 + distance, 100)
+        g.RAY_YARDS = None
+        g.STEER(100, 100)
+        assert g.RAY_YARDS and math.isclose(g.RAY_YARDS, 30 * 0.3056), (distance, g.RAY_YARDS)
     check("15 sight: not through a wall", not g.SIGHT(200.0, 100.0, None, 300.0, 100.0))
     check("15 ... through its door", g.SIGHT(200.0, 301.5, None, 300.0, 301.5))
     check("15 ... over open ground", g.SIGHT(200.0, 100.0, None, 230.0, 200.0))

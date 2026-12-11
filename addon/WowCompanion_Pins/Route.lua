@@ -43,6 +43,7 @@ local SOFT = 1 -- px: the soft edge each side of a line or mark, outside its wid
 local DASH, GAP = 7, 5
 local FLOW = 0.67
 local K = WC.Kept("Route")
+WCPins.RouteStyle, WCPins.RouteDot, WCPins.ROUTE_STYLES, WCPins.ROUTE_DOTS = nil, nil, nil, nil
 K.route = K.route or { lines = nil, marks = nil, version = 0, morphAt = nil }
 local route = K.route
 local secret = issecretvalue or function() return false end
@@ -109,11 +110,6 @@ local function blend(a, b, e, out)
 	end
 	out.n = n
 end
-local function copy(from, to)
-	for i = 1, from.n do to.x[i], to.y[i] = from.x[i], from.y[i] end
-	to.n = from.n
-end
-
 -- a surface's lines as drawn: by line, the points drawn (the player's own left out for a line from them), and what
 -- the morph began from
 local function surface()
@@ -145,7 +141,7 @@ local function display(s, i, key, e, from, px, py)
 	local old = s.old[i]
 	local o = 0
 	if from then disp.x[1], disp.y[1], o = px, py, 1 end
-	if e < 1 and old and old.n > 0 and s.oldKey[i] == key then
+	if key and e < 1 and old and old.n > 0 and s.oldKey[i] == key then
 		-- both from the same start: the old drawn points after it, then the new
 		local a, b = s.a, s.b
 		a.n = 0
@@ -159,6 +155,7 @@ local function display(s, i, key, e, from, px, py)
 		for k = 1, tgt.n do disp.x[o + k], disp.y[o + k] = tgt.x[k], tgt.y[k] end
 		disp.n = o + tgt.n
 	end
+	if not key then return disp end
 	-- what was drawn, kept for the next morph (the player's own point left out)
 	local sh = s.shown[i]
 	if not sh then sh = poly() s.shown[i] = sh end
@@ -179,6 +176,10 @@ end
 -- from this file's last run, its pieces dressed again
 local function pool(frame, p)
 	p = p or { frame = frame, segs = {}, marks = {} }
+	if p.dots then
+		for _, d in ipairs(p.dots) do d.under:Hide() d.core:Hide() end
+		p.dots, p.dot = nil, nil
+	end
 	local function dressSeg(s)
 		dress(s.edge, LINE_ART)
 		dress(s.core, LINE_ART)
@@ -275,46 +276,33 @@ local function drawLine(p, line, q, point, width, k, keep, n)
 		end
 		return n
 	end
-	-- counted back from the end, flowing toward it: the first dash's distance from the end, then every spacing
-	local spacing = (DASH + GAP) * k
-	local length = 0
-	for j = 2, q.n do length = length + math.sqrt((q.x[j] - q.x[j - 1]) ^ 2 + (q.y[j] - q.y[j - 1]) ^ 2) end
-	local phase = (clock() * FLOW * spacing) % spacing
-	local j, left = q.n, 0 -- walking back: the segment ending at point j, and the length from the end to point j
-	local back = spacing - phase
-	while back <= length and j > 1 do
-		local sx, sy = q.x[j] - q.x[j - 1], q.y[j] - q.y[j - 1]
-		local seg = math.sqrt(sx * sx + sy * sy)
-		while j > 1 and back > left + seg do
-			left = left + seg
-			j = j - 1
-			if j > 1 then
-				sx, sy = q.x[j] - q.x[j - 1], q.y[j] - q.y[j - 1]
-				seg = math.sqrt(sx * sx + sy * sy)
-			end
-		end
-		if j <= 1 then break end
-		-- a dash from here back DASH more, a piece on each segment it lies over (round a corner too)
-		local from, to = back, back + DASH * k
-		local jj, lj, dx, dy, dl = j, left, sx, sy, seg
-		while jj > 1 and from < to do
-			local a0, a1 = from - lj, math.min(to - lj, dl)
-			if a1 > a0 and dl > 0 then
-				local x0, y0, x1, y1 = keep(q.x[jj] - dx * a0 / dl, q.y[jj] - dy * a0 / dl, q.x[jj] - dx * a1 / dl, q.y[jj] - dy * a1 / dl)
-				if x0 then
+	-- Walk back from the route end. Invisible lengths still count toward dash phase.
+	local spacing, dash = (DASH + GAP) * k, DASH * k
+	local first = spacing - (clock() * FLOW * spacing) % spacing
+	local left, visible = 0, false
+	for j = q.n, 2, -1 do
+		local x, y = q.x[j], q.y[j]
+		local dx, dy = q.x[j - 1] - x, q.y[j - 1] - y
+		local length = math.sqrt(dx * dx + dy * dy)
+		local ax, ay, bx, by = keep(x, y, q.x[j - 1], q.y[j - 1])
+		if ax and length > 0 then
+			visible = true
+			dx, dy = dx / length, dy / length
+			local lo = (ax - x) * dx + (ay - y) * dy
+			local hi = (bx - x) * dx + (by - y) * dy
+			local back = first + spacing * math.max(0, math.ceil((left + lo - dash - first) / spacing)) - left
+			while back < hi do
+				local a, b = math.max(lo, back), math.min(hi, back + dash)
+				if a < b then
 					n = n + 1
-					drawSeg(p, n, line, x0, y0, x1, y1, point, width)
+					drawSeg(p, n, line, x + dx * a, y + dy * a, x + dx * b, y + dy * b, point, width)
 				end
-			end
-			from, lj, jj = lj + dl, lj + dl, jj - 1
-			if jj > 1 then
-				dx, dy = q.x[jj] - q.x[jj - 1], q.y[jj] - q.y[jj - 1]
-				dl = math.sqrt(dx * dx + dy * dy)
+				back = back + spacing
 			end
 		end
-		back = back + spacing
+		left = left + length
 	end
-	return n
+	return n, visible
 end
 -- whether the way moves by itself (drawn every frame): a walk's dashes flow
 local function flowing()
@@ -352,13 +340,14 @@ do
 		local l1from = l1 and l1.from or false
 		local p1 = l1 and l1.pts and l1.pts[1]
 		local fx, fy = p1 and p1.x, p1 and p1.y
-		if e >= 1 and not flowing() and drawn and drawn.e == 1 and drawn.version == route.version and drawn.pn == pn and drawn.pw == pw
+		if e >= 1 and drawn and not drawn.flow and drawn.e == 1 and drawn.version == route.version and drawn.pn == pn and drawn.pw == pw
 			and drawn.hc == hc and drawn.yards == yards and drawn.half == half and drawn.rotate == rotate
 			and drawn.facing == facing and drawn.fx == fx and drawn.fy == fy and drawn.l1from == l1from then return end
 		drawn = drawn or {}
 		drawn.version, drawn.pn, drawn.pw, drawn.hc = route.version, pn, pw, hc
 		drawn.yards, drawn.half, drawn.rotate, drawn.facing = yards, half, rotate, facing
 		drawn.fx, drawn.fy, drawn.l1from, drawn.e = fx, fy, l1from, e
+		drawn.flow = false
 		local on = WCPins.OnMinimap
 		rr = half - 2
 		local n, k = 0, 0
@@ -371,7 +360,9 @@ do
 				local w = display(s, i, keyOf(line), e, line.from, pn, pw)
 				for j = 1, w.n do q.x[j], q.y[j] = on(w.x[j], w.y[j], pn, pw, scale, rotate, facing) end
 				q.n = w.n
-				n = drawLine(p, line, q, "CENTER", 3, 0.8, keep, n)
+				local visibleWalk
+				n, visibleWalk = drawLine(p, line, q, "CENTER", 3, 0.8, keep, n)
+				if visibleWalk then drawn.flow = true end
 			end
 		end
 		for _, m in ipairs(route.marks or NOMARKS) do
@@ -426,9 +417,7 @@ end
 -- The world map
 do
 	local layer, p, placed = K.worldLayer, K.worldLayer and pool(K.worldLayer, K.worldPool), nil
-	local s = surface()
 	local q = poly()
-	local W, H = 0, 0
 	local function place(cont, x, y, shown)
 		local ok, mapID, pos = pcall(C_Map.GetMapPosFromWorldPos, cont, CreateVector2D(x, y), shown)
 		if not (ok and pos and mapID == shown) then return nil end
@@ -448,11 +437,11 @@ do
 		local shown = map:GetMapID()
 		-- each point placed once a map and a way; unchanged later legs and marks keep their map projections
 		if not placed or placed.map ~= shown or placed.version ~= route.version then
-			local prevLines = placed and placed.map == shown and placed.byLine or nil
-			local prevMarks = placed and placed.map == shown and placed.byMarks or nil
-			placed = { map = shown, version = route.version, lines = {}, marks = {}, byLine = {}, byMarks = {} }
+			local prev = placed and placed.map == shown and placed
+			placed = { map = shown, version = route.version, lines = {}, marks = {}, byLine = {}, byMarks = {},
+				surface = prev and prev.surface or surface() }
 			for i, line in ipairs(lines) do
-				local list = line.later and prevLines and prevLines[line]
+				local list = line.later and prev and prev.byLine[line]
 				if not list then
 					list = {}
 					for j, pt in ipairs(line.pts) do
@@ -465,8 +454,8 @@ do
 				if line.later then placed.byLine[line] = list end
 				placed.lines[i] = list
 			end
-			if route.marks and prevMarks and prevMarks[route.marks] then
-				placed.marks = prevMarks[route.marks]
+			if route.marks and prev and prev.byMarks[route.marks] then
+				placed.marks = prev.byMarks[route.marks]
 				placed.byMarks[route.marks] = placed.marks
 			else
 				for i, m in ipairs(route.marks or {}) do
@@ -510,35 +499,29 @@ do
 			and drawn.scale == scale and drawn.px == px and drawn.py == py then return end
 		drawn = drawn or {}
 		drawn.placed, drawn.w, drawn.h, drawn.scale, drawn.px, drawn.py, drawn.e = placed, w, h, scale, px, py, e
-		W, H = w, h
+		local s = placed.surface
 		local n, k = 0, 0
 		for i, line in ipairs(lines) do
 			local list = placed.lines[i]
 			local from = line.from and px and line.c == hc and list[1]
-			-- the line's points on the map (a run cut where one is off it), the player's place first when from them
-			local tgt, whole = s.tgt, true
-			for j = 1, #list do
-				if list[j] then tgt.x[j], tgt.y[j] = list[j][1], list[j][2] else whole = false break end
-			end
-			if whole then
-				tgt.n = #list
-				local disp = display(s, i, keyOf(line), e, from, px, py)
-				for j = 1, disp.n do q.x[j], q.y[j] = disp.x[j] * w, -disp.y[j] * h end
-				q.n = disp.n
-				n = drawLine(p, line, q, "TOPLEFT", 4 / scale, 1 / scale, keep, n)
-			else
-				-- (part of it off the map shown: drawn where both ends of a segment are on it, as it is)
-				s.shown[i], s.key[i] = nil, nil
-				if from then
-					n = n + 1
-					drawSeg(p, n, line, px * w, -py * h, list[1][1] * w, -list[1][2] * h, "TOPLEFT", 4 / scale)
-				end
-				for j = 2, #list do
-					local a, b = list[j - 1], list[j]
-					if a and b then
-						n = n + 1
-						drawSeg(p, n, line, a[1] * w, -a[2] * h, b[1] * w, -b[2] * h, "TOPLEFT", 4 / scale)
+			-- A missing projection splits the line. Only an entire line has a matching morph source.
+			local tgt = s.tgt
+			tgt.n = 0
+			for j = 1, #list + 1 do
+				local pt = list[j]
+				if pt then
+					tgt.n = tgt.n + 1
+					tgt.x[tgt.n], tgt.y[tgt.n] = pt[1], pt[2]
+				else
+					local key = tgt.n == #list and keyOf(line)
+					if not key then s.key[i] = nil end
+					if tgt.n > 0 then
+						local disp = display(s, i, key, e, from, px, py)
+						for k = 1, disp.n do q.x[k], q.y[k] = disp.x[k] * w, -disp.y[k] * h end
+						q.n = disp.n
+						n = drawLine(p, line, q, "TOPLEFT", 4 / scale, 1 / scale, keep, n)
 					end
+					tgt.n, from = 0, false
 				end
 			end
 		end
@@ -563,7 +546,7 @@ do
 		-- the map opened, or a new way: drawn at the next frame, not a tenth of a second on (and every frame while the
 		-- way morphs or its dashes flow)
 		function route.world(fresh)
-			if fresh then morphFrom(s) end
+			if fresh and placed then morphFrom(placed.surface) end
 			elapsed = 0.1
 		end
 		layer:SetScript("OnShow", route.world)

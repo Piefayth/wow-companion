@@ -86,6 +86,7 @@ local REACTION = { "hated", "hostile", "unfriendly", "neutral", "friendly", "hon
 -- 5.1's 60 upvalues each otherwise). The rows column's items as drawn (UI.items), the stops among
 -- them (UI.stops: index into UI.items, in order), the page's own cursor (UI.sel: a stop's index).
 local UI = bs.UI
+local firstLoad = UI.mount == nil
 
 
 local function window() local Comp = Src.Companion() return Comp and Comp.window and Comp.window() end
@@ -421,7 +422,7 @@ end
 -- legend's and the mouse's button, never words here. One pool of each part, laid again at every draw
 -- (UI.peekLines: every word shown, the recipe's name first).
 UI.PEEK_LEAST = 90 -- the least a fact's value is given beside its cost
-UI.peekLines, UI.peekIcons, UI.peekBands = {}, {}, {}
+if firstLoad then UI.peekLines, UI.peekIcons, UI.peekBands = {}, {}, {} end
 function UI.hidePeek()
 	for _, f in ipairs(UI.peekLines) do f:Hide() end
 	for _, t in ipairs(UI.peekIcons) do S.Icon(UI.preview, t, nil) end
@@ -776,49 +777,7 @@ function UI.tileArt(b)
 	b.art = art
 	return art
 end
-local function makeRow(i)
-	local solid = UI.solid
-	local b = WC.ChildFrame("Button", UI.content, true)
-	b:SetHeight(ROW_H)
-	-- the search's field (Home's Find, a box to type in), every list's (Style.Field), the magnifier
-	-- at its right
-	b.field = S.Field(b)
-	-- One lamp for the pointer or the controller cursor.
-	b.lit = S.Lamp(b)
-	b.band = S.Band(b)
-	b.band:SetPoint("TOPLEFT", 1, 0) -- inside its container's side lines
-	b.band:SetPoint("BOTTOMRIGHT", -1, 0)
-	b.field:SetShown(false)
-	-- the hairline under a row, as every list's (Style.lua)
-	b.rule = S.Hairline(b, "BACKGROUND", 3)
-	b.rule:SetPoint("BOTTOMLEFT", 10, 0)
-	b.rule:SetPoint("BOTTOMRIGHT", -10, 0)
-	b.rule:SetVertexColor(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.14)
-	b.icon = b:CreateTexture(nil, "ARTWORK")
-	b.icon:SetPoint("CENTER", b, "LEFT", 20, 0)
-	b.chev = b:CreateTexture(nil, "OVERLAY")
-	b.chev:SetSize(16, 16)
-	b.chev:SetPoint("RIGHT", -8, 0)
-	b.chev:SetAtlas("uitools-icon-chevron-right")
-	b.chev:SetVertexColor(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3])
-	b.right = b:CreateFontString(nil, "OVERLAY", S.FONT.caption)
-	b.right:SetPoint("RIGHT", -28, S.Line(S.SIZE.row, S.SIZE.caption))
-	b.right:SetJustifyH("RIGHT")
-	b.right:SetWordWrap(false)
-	b.name = b:CreateFontString(nil, "OVERLAY", S.FONT.row)
-	b.name:SetPoint("LEFT", 40, S.Line(S.SIZE.row))
-	b.name:SetPoint("RIGHT", b.right, "LEFT", -8, S.Baseline(S.SIZE.row, S.SIZE.caption))
-	b.name:SetJustifyH("LEFT")
-	b.name:SetWordWrap(false)
-	b.dot = b:CreateTexture(nil, "OVERLAY")
-	b.dot:SetSize(9, 9)
-	b.dot:SetPoint("LEFT", b.icon, "TOPRIGHT", -3, -1)
-	if WC.HasAtlas(ART.mark) then b.dot:SetAtlas(ART.mark) end
-	b:SetPushedTexture([[Interface\Buttons\WHITE8X8]])
-	b:GetPushedTexture():SetVertexColor(0, 0, 0, 0.35)
-	-- with the mouse, the faint hover every list's rows have (Style.RowHover); the lamp is the selection's
-	S.RowHover(b)
-	b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+local function bindRow(b)
 	b:SetScript("OnMouseDown",function(self,button)
 		if button=="RightButton" then
 			local r=self.item
@@ -860,6 +819,50 @@ local function makeRow(i)
 		local it = self.item
 		if self.stop == UI.sel and it and it.ident == nav:Top().cursor and UI.selects(it) and it.go then UI.cross(self.stop) end
 	end)
+end
+local function makeRow(i)
+	local b = WC.ChildFrame("Button", UI.content, true)
+	b:SetHeight(ROW_H)
+	-- the search's field (Home's Find, a box to type in), every list's (Style.Field), the magnifier
+	-- at its right
+	b.field = S.Field(b)
+	-- One lamp for the pointer or the controller cursor.
+	b.lit = S.Lamp(b)
+	b.band = S.Band(b)
+	b.band:SetPoint("TOPLEFT", 1, 0) -- inside its container's side lines
+	b.band:SetPoint("BOTTOMRIGHT", -1, 0)
+	b.field:SetShown(false)
+	-- the hairline under a row, as every list's (Style.lua)
+	b.rule = S.Hairline(b, "BACKGROUND", 3)
+	b.rule:SetPoint("BOTTOMLEFT", 10, 0)
+	b.rule:SetPoint("BOTTOMRIGHT", -10, 0)
+	b.rule:SetVertexColor(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.14)
+	b.icon = b:CreateTexture(nil, "ARTWORK")
+	b.icon:SetPoint("CENTER", b, "LEFT", 20, 0)
+	b.chev = b:CreateTexture(nil, "OVERLAY")
+	b.chev:SetSize(16, 16)
+	b.chev:SetPoint("RIGHT", -8, 0)
+	b.chev:SetAtlas("uitools-icon-chevron-right")
+	b.chev:SetVertexColor(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3])
+	b.right = b:CreateFontString(nil, "OVERLAY", S.FONT.caption)
+	b.right:SetPoint("RIGHT", -28, S.Line(S.SIZE.row, S.SIZE.caption))
+	b.right:SetJustifyH("RIGHT")
+	b.right:SetWordWrap(false)
+	b.name = b:CreateFontString(nil, "OVERLAY", S.FONT.row)
+	b.name:SetPoint("LEFT", 40, S.Line(S.SIZE.row))
+	b.name:SetPoint("RIGHT", b.right, "LEFT", -8, S.Baseline(S.SIZE.row, S.SIZE.caption))
+	b.name:SetJustifyH("LEFT")
+	b.name:SetWordWrap(false)
+	b.dot = b:CreateTexture(nil, "OVERLAY")
+	b.dot:SetSize(9, 9)
+	b.dot:SetPoint("LEFT", b.icon, "TOPRIGHT", -3, -1)
+	if WC.HasAtlas(ART.mark) then b.dot:SetAtlas(ART.mark) end
+	b:SetPushedTexture([[Interface\Buttons\WHITE8X8]])
+	b:GetPushedTexture():SetVertexColor(0, 0, 0, 0.35)
+	-- with the mouse, the faint hover every list's rows have (Style.RowHover); the lamp is the selection's
+	S.RowHover(b)
+	b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	bindRow(b)
 	UI.rowPool[i] = b
 	return b
 end
@@ -955,7 +958,7 @@ end
 -- comes to them (7,000 rows laid, and every one asked whether it is a stop, in the frame a Market list
 -- came: 31 ms, then 8, 2026-12-09). UI.stops and UI.total are those laid so far, the list's whole once
 -- all of it is (UI.rowsLaid.done).
-UI.slots, UI.slotOf, UI.lines, UI.painted, UI.vscroll, UI.total = {}, {}, {}, {}, 0, 0
+if firstLoad then UI.slots, UI.slotOf, UI.lines, UI.painted, UI.vscroll, UI.total = {}, {}, {}, {}, 0, 0 end
 
 -- the view's height and the farthest the scroll goes (of the rows laid: those asking lay past it first)
 function UI.viewH() return math.max(1, UI.scroll:GetHeight() or 1) end
@@ -1079,7 +1082,7 @@ end
 function UI.rowLead(it)
 	return (it.icon or (it.atlas and WC.HasAtlas(it.atlas))) and UI.ROW_LEAD or S.PANEL_PAD
 end
-UI.sizes = UI.memo(4000)
+UI.sizes = UI.sizes or UI.memo(4000)
 function UI.rowSize(it, W)
 	local name, right = it.name or "", it.right or ""
 	local g = it.colG
@@ -1109,7 +1112,7 @@ function UI.rowSize(it, W)
 	it.two = size % 2 == 1
 	return math.floor(size / 2), it.two
 end
-UI.filled = UI.memo(4000)
+UI.filled = UI.filled or UI.memo(4000)
 -- Columns: a section whose rows are values side by side (a creature's drops: looted, a kill, each)
 -- gives its heading the columns' titles (cols) and each row its values (cols); every column as wide as
 -- the widest of its title and its values, right-aligned at the rows' values' edge, UI.COL_GAP apart:
@@ -1117,7 +1120,7 @@ UI.filled = UI.memo(4000)
 UI.COL_GAP = 12
 -- Intrinsic width (w=0) or wrapped height. Share the same bounded
 -- measurements between the row, its heading and the preview.
-UI.textMeasures = UI.memo(4000)
+UI.textMeasures = UI.textMeasures or UI.memo(4000)
 -- the memo's key for words of face at w, the face's font as it is now (a caller measuring many words at
 -- once, a long table's every value, reads it once)
 local function fontKey(face, w)
@@ -1624,7 +1627,7 @@ end
 -- asked (UI.rowsLaid: where it stands). Kept with its items while they live (UI.kept): a list made once
 -- (the market's) comes back to its layout at a pop, as far as it was laid, never laid again (7,000
 -- rows laid at every pop back to a Market list, 30 ms, 2026-12-09)
-UI.kept = setmetatable({}, { __mode = "k" })
+UI.kept = UI.kept or setmetatable({}, { __mode = "k" })
 -- the layout's tables as the page reads them (UI.stops, UI.slots...) from lay state L
 local function useLay(L)
 	UI.rowsLaid = L
@@ -1834,7 +1837,7 @@ end
 -- The page from the top entry: its model, the trail, the chips, the rows (or the bar while nothing
 -- has arrived), the cursor where the entry says (on its thing by identity, else its row), and the
 -- preview. A slide (UI.slide) when the depth changed.
-C.BookDraws = 0
+C.BookDraws = C.BookDraws or 0
 local function draw()
 	FX.nearestMemo = nil
 	if not (bs.page and bs.page:IsVisible()) then return end
@@ -2114,7 +2117,7 @@ end
 -- 24 units of travel with a fade, on a push; from the left on a pop. A change of filter, which is
 -- not depth, does not slide.
 local SLIDE, TRAVEL = 0.15, 24
-UI.slider = CreateFrame("Frame")
+UI.slider = UI.slider or CreateFrame("Frame")
 local function slid(k)
 	local ease = 1 - (1 - k) * (1 - k)
 	UI.body:SetAlpha(ease)
@@ -2122,15 +2125,17 @@ local function slid(k)
 	UI.shift:SetPoint("TOPLEFT", UI.body, "TOPLEFT", UI.slideDir * TRAVEL * (1 - ease), 0)
 	UI.shift:SetPoint("BOTTOMRIGHT", UI.body, "BOTTOMRIGHT", UI.slideDir * TRAVEL * (1 - ease), 0)
 end
+local function slideTick(self, dt)
+	UI.slideT = UI.slideT + math.max(dt, 0)
+	local k = math.min(1, UI.slideT / SLIDE)
+	slid(k)
+	if k >= 1 then self:SetScript("OnUpdate", nil) end
+end
+if UI.slider:GetScript("OnUpdate") then UI.slider:SetScript("OnUpdate", slideTick) end
 function UI.slide(dir)
 	UI.slideT, UI.slideDir = 0, dir
 	slid(0)
-	UI.slider:SetScript("OnUpdate", function(self, dt)
-		UI.slideT = UI.slideT + math.max(dt, 0)
-		local k = math.min(1, UI.slideT / SLIDE)
-		slid(k)
-		if k >= 1 then self:SetScript("OnUpdate", nil) end
-	end)
+	UI.slider:SetScript("OnUpdate", slideTick)
 end
 C.BookSlide = UI.slider -- the window test steps it
 
@@ -2357,12 +2362,14 @@ bs.subjectRow = subjectRow
 -- Escape clears them, a click elsewhere or the keyboard addon closing on it keeps them (a focused
 -- box keeps the pad's buttons, so it lets go then). Each change of the words searches again
 -- (FX.search) and draws Home, the cursor staying on the box; circle then clears them.
-FX.box = S.FieldBox("WowCompanionFindBox")
+FX.box = FX.box or S.FieldBox("WowCompanionFindBox")
 FX.box:SetMaxLetters(60)
 -- what the box writes into: Home's search (FX.search), or a list's own (a profession's catalog: its
 -- row's key, its words, and what takes them)
-FX.HOME = { key = "home:find", get = function() return FX.want or FX.query end, set = function(text) FX.search(text) end }
-FX.target = FX.HOME
+FX.HOME = FX.HOME or { key = "home:find" }
+function FX.HOME.get() return FX.want or FX.query end
+function FX.HOME.set(text) FX.search(text) end
+FX.target = FX.target or FX.HOME
 function FX.done(keep)
 	if not FX.typing then return end
 	FX.typing = false
@@ -2379,7 +2386,7 @@ FX.box:SetScript("OnTextChanged", function(self)
 end)
 FX.box:SetScript("OnEnterPressed", function() FX.done(true) end)
 FX.box:SetScript("OnEscapePressed", function() FX.done(false) end)
-FX.box:HookScript("OnEditFocusLost", function() FX.done(true) end)
+WC.KeptHook(UI, "findFocus", FX.box, "OnEditFocusLost", function() FX.done(true) end)
 -- the box lives while its row does: the row gone from the screen (the window closed, another tab
 -- or place, the row repainted as another thing) lets it go, the words kept; asked each frame the
 -- box is shown (Buying's stood alone over the world when the window closed, 2026-12-05)
@@ -2387,7 +2394,7 @@ FX.box:SetScript("OnUpdate", function()
 	local b = FX.boxRow
 	if not (b and b:IsVisible() and b.item and b.item.key == FX.target.key) then FX.done(true) end
 end)
-Src.OnKeyboardClosed(function(served) if served == FX.box then FX.done(true) end end)
+if firstLoad then Src.OnKeyboardClosed(function(served) if served == FX.box then FX.done(true) end end) end
 -- circle at Home with words asked: the words cleared, Home's own rows back
 function FX.clear()
 	FX.search("")
@@ -2476,6 +2483,18 @@ end
 -- laid again at every preview, a press acting only on the release over the same verb of the same
 -- thing on the same page
 local VERB_H, VERB_GAP = 28, 6
+local function bindVerb(b)
+	WC.KeptHook(b, "verbDown", b, "OnMouseDown", function(self, button) self.down = button == "LeftButton" and self.id or nil end)
+	WC.KeptHook(b, "verbLeave", b, "OnLeave", function(self) self.down = nil end)
+	b:SetScript("OnClick", function(self, button)
+		local down = self.down
+		self.down = nil
+		if button == "LeftButton" and down and down == self.id and self.verb and WC.Mouse() then
+			self.verb.run()
+			if bs.page:IsVisible() then UI.drawShown() end
+		end
+	end)
+end
 function UI.layVerbs()
 	if not UI.verbDock then return end
 	local dock = UI.verbDock
@@ -2522,16 +2541,7 @@ function UI.layVerbs()
 		if not b then
 			b = S.Button(dock)
 			WC.MarkIgnored(b)
-			b:HookScript("OnMouseDown", function(self, button) self.down = button == "LeftButton" and self.id or nil end)
-			b:HookScript("OnLeave", function(self) self.down = nil end)
-			b:SetScript("OnClick", function(self, button)
-				local down = self.down
-				self.down = nil
-				if button == "LeftButton" and down and down == self.id and self.verb and WC.Mouse() then
-					self.verb.run()
-					if bs.page:IsVisible() then UI.drawShown() end
-				end
-			end)
+			bindVerb(b)
 			UI.verbButtons[i] = b
 		end
 		b.verb, b.id = v, ("%s|%s|%s|%s"):format(tostring(ent.place.id), tostring(stop or "page"), tostring(it and it.ident or ent.place.key), v.label)
@@ -2587,7 +2597,7 @@ function UI.updatePreviewTools()
 	UI.heatControl.word:SetText(UI.heat and "Heat on" or "Heat off")
 end
 function UI.makeMouseControls()
-	local function small(parent, label, atlas, tip, click)
+	local function small(parent, label, atlas, tip)
 		local b = CreateFrame("Button", nil, parent)
 		b:SetSize(atlas and 23 or 46, 22)
 		local art
@@ -2608,7 +2618,7 @@ function UI.makeMouseControls()
 		end)
 		b:SetScript("OnMouseDown",function() paint(0.55) end)
 		b:SetScript("OnMouseUp",function(self) paint(self:IsMouseOver() and 1 or 0.82) end)
-		b:SetScript("OnClick",click); WC.MarkIgnored(b)
+		WC.MarkIgnored(b)
 		return b
 	end
 	-- the selected thing's verbs under the preview (UI.layVerbs)
@@ -2619,11 +2629,36 @@ function UI.makeMouseControls()
 	UI.previewTools:SetPoint("BOTTOMLEFT", UI.preview, "TOPLEFT")
 	UI.previewTools:SetPoint("BOTTOMRIGHT", UI.preview, "TOPRIGHT")
 	UI.previewTools:SetHeight(23)
-	UI.expand = small(bs.page,nil,"common-icon-zoomin","Expand map",function()
+	UI.expand = small(bs.page,nil,"common-icon-zoomin","Expand map")
+	UI.views = small(UI.previewTools,"View",nil,"Preview options")
+	UI.views:SetPoint("LEFT")
+	UI.heatControl=small(UI.previewTools,"Heat",nil,"Toggle heat map")
+	UI.heatControl:SetPoint("RIGHT",-24,0)
+	UI.clearFind=small(UI.content,nil,"common-search-clearbutton","Clear search")
+	UI.clearFind:Hide()
+	-- Keep the secure click target off the scroll rows and page: clip under UIParent
+	-- with a combat state driver, positioned in screen coordinates like ToolMouse's macro surfaces.
+	local clip=CreateFrame("Frame",nil,UIParent)
+	clip:SetClipsChildren(true)
+	clip:EnableMouse(false)
+	local b=CreateFrame("Button",nil,clip,"SecureActionButtonTemplate,SecureHandlerStateTemplate")
+	UI.rowPress, UI.rowPressClip = b, clip
+	b:SetAttribute("type1","macro"); b:SetAttribute("useOnKeyDown",false); b:RegisterForClicks("LeftButtonUp")
+	b:SetAttribute("_onstate-fight", [[if newstate == "combat" then self:SetAttribute("macrotext1", nil); self:Hide() end]])
+	if RegisterStateDriver then RegisterStateDriver(b,"fight","[combat] combat; free") end
+	b:Hide(); WC.MarkIgnored(b)
+	-- it lies over its row and takes the pointer: the row's faint hover is drawn on it
+	S.RowHover(b)
+	b:EnableMouseWheel(true)
+	b:SetPushedTexture([[Interface\Buttons\WHITE8X8]])
+	b:GetPushedTexture():SetVertexColor(0,0,0,0.35)
+end
+local function bindMouseControls()
+	UI.expand:SetScript("OnClick", function()
 		local map,r = UI.pageMap()
 		UI.openSubjectMap(map,r)
 	end)
-	UI.views = small(UI.previewTools,"View",nil,"Preview options",function(self)
+	UI.views:SetScript("OnClick", function(self)
 		local ent=nav:Top()
 		local map,initial=UI.pageMap()
 		local id=initial and initial.e and keyOf(initial.e)
@@ -2655,32 +2690,14 @@ function UI.makeMouseControls()
 			for _, entry in ipairs(list) do menu:CreateButton(entry[1], entry[2]) end
 		end)
 	end)
-	UI.views:SetPoint("LEFT")
-	UI.heatControl=small(UI.previewTools,"Heat",nil,"Toggle heat map",function()
+	UI.heatControl:SetScript("OnClick", function()
 		if E.heatKey then UI.toggleHeat() end
 	end)
-	UI.heatControl:SetPoint("RIGHT",-24,0)
-	UI.clearFind=small(UI.content,nil,"common-search-clearbutton","Clear search",function()
+	UI.clearFind:SetScript("OnClick", function()
 		if FX.typing then FX.box:SetText("") elseif UI.clearFor then UI.clearFor() end
 	end)
-	UI.clearFind:Hide()
-	-- Keep the secure click target off the scroll rows and page: clip under UIParent
-	-- with a combat state driver, positioned in screen coordinates like ToolMouse's macro surfaces.
-	local clip=CreateFrame("Frame",nil,UIParent)
-	clip:SetClipsChildren(true)
-	clip:EnableMouse(false)
-	local b=CreateFrame("Button",nil,clip,"SecureActionButtonTemplate,SecureHandlerStateTemplate")
-	UI.rowPress, UI.rowPressClip = b, clip
-	b:SetAttribute("type1","macro"); b:SetAttribute("useOnKeyDown",false); b:RegisterForClicks("LeftButtonUp")
-	b:SetAttribute("_onstate-fight", [[if newstate == "combat" then self:SetAttribute("macrotext1", nil); self:Hide() end]])
-	if RegisterStateDriver then RegisterStateDriver(b,"fight","[combat] combat; free") end
-	b:Hide(); WC.MarkIgnored(b)
-	-- it lies over its row and takes the pointer: the row's faint hover is drawn on it
-	S.RowHover(b)
-	if UI.scroll:GetScript("OnMouseWheel") then
-		b:EnableMouseWheel(true)
-		b:SetScript("OnMouseWheel",function(_,d) UI.scroll:GetScript("OnMouseWheel")(UI.scroll,d) end)
-	end
+	local b, clip = UI.rowPress, UI.rowPressClip
+	b:SetScript("OnMouseWheel",function(_,d) UI.scroll:GetScript("OnMouseWheel")(UI.scroll,d) end)
 	local function command(self)
 		local row=self.targetRow
 		if not InCombatLockdown() and not WC.InCombat() and WC.Mouse() and self:IsVisible() and row and row.item and row.item.secure
@@ -2714,17 +2731,15 @@ function UI.makeMouseControls()
 	b:SetScript("OnLeave",function(self) self.origin=nil; UI.hover(nil) end)
 	b:SetScript("OnHide",function(self) self.origin=nil end)
 	b:SetScript("OnUpdate",positionRowPress)
-	UI.scroll:HookScript("OnHide",function() b.origin=nil; if not InCombatLockdown() then b:Hide() end end)
-	b:HookScript("PreClick",function(self)
+	WC.KeptHook(UI, "scrollHide", UI.scroll, "OnHide",function() b.origin=nil; if not InCombatLockdown() then b:Hide() end end)
+	WC.KeptHook(UI, "rowPreClick", b, "PreClick",function(self)
 		if InCombatLockdown() then return end
 		positionRowPress()
 		local ent,cmd=command(self)
 		self:SetAttribute("macrotext1",ent and ent==self.origin and cmd==self.cmd and cmd or nil)
 		self.origin=nil
 	end)
-	b:HookScript("PostClick",function(self) if not InCombatLockdown() then self:SetAttribute("macrotext1",nil) end end)
-	b:SetPushedTexture([[Interface\Buttons\WHITE8X8]])
-	b:GetPushedTexture():SetVertexColor(0,0,0,0.35)
+	WC.KeptHook(UI, "rowPostClick", b, "PostClick",function(self) if not InCombatLockdown() then self:SetAttribute("macrotext1",nil) end end)
 end
 function UI.attachRowActions()
 	local field,action
@@ -2765,7 +2780,7 @@ local function build(p)
 	UI.trail = p.host.head
 	UI.indicators = S.HeadIndicators(UI.trail, function()
 		UI.trailKey = nil
-		if nav:Depth() > 0 then drawTrail() end
+		if nav:Depth() > 0 then UI.drawTrail() end
 	end)
 	UI.back = CreateFrame("Button", nil, UI.trail)
 	UI.back:SetSize(24, 24)
@@ -2781,15 +2796,6 @@ local function build(p)
 	lt:SetAtlas("common-icon-backarrow")
 	lt:SetVertexColor(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3])
 	S.Hover(UI.back)
-	UI.back:SetScript("OnClick", function() UI.pop() end)
-	UI.back:SetScript("OnEnter", function(self)
-		local name = nav:BackName(M.name)
-		if not name then return end
-		GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-		GameTooltip:SetText(name)
-		GameTooltip:Show()
-	end)
-	UI.back:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	UI.count = UI.trail:CreateFontString(nil, "OVERLAY", S.FONT.row)
 	UI.count:SetJustifyH("RIGHT")
 	UI.count:SetWordWrap(false)
@@ -2804,7 +2810,7 @@ local function build(p)
 	-- the trail's crumbs (Style.Trail): an earlier one pops back to its place, a path's place not on the
 	-- stack opens across
 	UI.trailCrumbs = S.Trail(UI.trail, function(c)
-		if c.back then handBack() elseif c.at then UI.popTo(c.at) elseif c.place then UI.push(c.place, true) end
+		if c.back then UI.handBack() elseif c.at then UI.popTo(c.at) elseif c.place then UI.push(c.place, true) end
 	end)
 	UI.crumbs = UI.trailCrumbs.buttons
 	UI.chipBar = S.Chips(p)
@@ -2824,9 +2830,6 @@ local function build(p)
 	UI.content:SetSize(1, 1)
 	UI.scroll:SetScrollChild(UI.content)
 	UI.scroll:EnableMouseWheel(true)
-	UI.scroll:SetScript("OnMouseWheel", function(_, delta)
-		UI.setScroll(UI.vscroll - delta * 30)
-	end)
 	-- rows running on under the list's foot fade into it (at Medium Home's tiles were cut through
 	-- with no sign of more)
 	UI.fade = CreateFrame("Frame", nil, UI.scroll) -- the scroll's own: gone with it (the Map)
@@ -2858,70 +2861,9 @@ local function build(p)
 	UI.chartRefresh = S.Button(UI.chart)
 	UI.chartRefresh:SetPoint("BOTTOMRIGHT", UI.chart, "TOPRIGHT", -16, 2)
 	WC.MarkIgnored(UI.chartRefresh)
-	UI.chartRefresh:SetScript("OnClick", function()
-		local ent = nav:Top()
-		if WC.Mouse() and ent.place.kind == "chart" and MK.visit and MK.visit.ent == ent then
-			MK.priceVisit(ent, true); drawPreview()
-		end
-	end)
 	-- Button art extends 16 beyond each hit area; leave 4 between the painted ends.
 	UI.chartHouse:SetPoint("BOTTOMLEFT", UI.chart, "TOPLEFT", 16, 2)
 	UI.chartRange:SetPoint("LEFT", UI.chartHouse, "RIGHT", 36, 0)
-	function UI.chartFilters(ent)
-		UI.chartHouse:SetLabel("House: " .. (ent.place.house or MK.house() or "Unknown"))
-		UI.chartRange:SetLabel("Range: " .. UI.CHART_RANGES[ent.range or 3][2])
-		local q = MK.visit
-		UI.chartRefresh:SetShown(q ~= nil)
-		UI.chartRefresh:SetLabel("Refresh")
-		UI.chartRefresh:SetEnabled(q and not q.wait or false)
-		local room = UI.chart:GetWidth() - (q and UI.chartRefresh:GetWidth()+36 or 0)
-		local separate = UI.chartHouse:GetWidth() + UI.chartRange:GetWidth() + 68 <= room
-		UI.chartRange:SetShown(separate)
-		if not separate then UI.chartHouse:SetLabel("Filters") end
-	end
-	for _, button in ipairs({ UI.chartHouse, UI.chartRange }) do
-		WC.MarkIgnored(button)
-		button:SetScript("OnClick", function(self)
-			local ent = nav:Top()
-			if not WC.Mouse() or ent.place.kind ~= "chart" then return end
-			local both = not UI.chartRange:IsShown()
-			local function pick(house, value)
-				if ent ~= nav:Top() or not WC.Mouse() or not UI.chart:IsVisible() then return end
-				if house then ent.place.house, ent.read = value, nil else ent.range = value end
-				drawPreview()
-			end
-			if WC.InCombat() and WC.ShowMenu then
-				local list = {}
-				if self == UI.chartHouse then
-					for _, h in ipairs(MK.houses()) do
-						list[#list + 1] = { h, function() pick(true, h) end }
-					end
-				end
-				if both or self == UI.chartRange then
-					for i, span in ipairs(UI.CHART_RANGES) do
-						list[#list + 1] = { span[2], function() pick(false, i) end }
-					end
-				end
-				return #list > 0 and WC.ShowMenu(list, self)
-			end
-			MenuUtil.CreateContextMenu(self, function(_, menu)
-				if self == UI.chartHouse then
-					if both then menu:CreateTitle("House") end
-					for _, h in ipairs(MK.houses()) do
-						menu:CreateRadio(h, function(value) return (ent.place.house or MK.house()) == value end,
-							function(value) pick(true, value) end, h)
-					end
-				end
-				if both or self == UI.chartRange then
-					if both then menu:CreateTitle("Range") end
-					for i, span in ipairs(UI.CHART_RANGES) do
-						menu:CreateRadio(span[2], function(value) return (ent.range or 3) == value end,
-							function(value) pick(false, value) end, i)
-					end
-				end
-			end)
-		end)
-	end
 	-- the preview's map, in a bark rim
 	UI.mini = CreateFrame("Button", nil, UI.preview)
 	UI.mini:SetPoint("TOPLEFT", 2, -2)
@@ -2978,31 +2920,256 @@ local function build(p)
 	UI.mapTools:SetPoint("BOTTOMRIGHT", -4, 0)
 	UI.mapTools:SetHeight(28)
 	UI.mapTools:Hide()
-	local options = S.Button(UI.mapTools)
+	UI.mapOptions = S.Button(UI.mapTools)
+	local options = UI.mapOptions
 	options:SetPoint("LEFT")
 	WC.MarkIgnored(options)
 	options:SetLabel("More")
-	options:SetScript("OnClick", function(self) UI.showMore(self, UI.more()) end)
 	UI.mapHeat = S.Button(UI.mapTools)
 	UI.mapHeat:SetPoint("LEFT", options, "RIGHT", 8, 0)
 	WC.MarkIgnored(UI.mapHeat)
-	UI.mapHeat:SetScript("OnClick", UI.toggleHeat)
 	UI.mapGuide = S.Button(UI.mapTools)
 	UI.mapGuide:SetPoint("RIGHT")
 	WC.MarkIgnored(UI.mapGuide)
-	UI.mapGuide:HookScript("OnMouseDown", function(self, button)
+	UI.makeMouseControls()
+	UI.mini:EnableMouse(true)
+	UI.mini:EnableMouseWheel(true)
+	UI.mini:RegisterForDrag("LeftButton")
+	-- Hosted in the Companion window: yield focus stop to the shared protected combat stop so
+	-- SmartNavigation never sits on a hidden page across combat tab switches.
+	UI.stop = p.host and p.host.stop or UI.shift
+	if p.host and p.host.stop then
+		WC.MarkIgnored(UI.shift)
+	else
+		WC.MarkFocusable(UI.shift)
+		WC.HoldCursor(UI.shift)
+	end
+
+end
+
+-- the game sent a name the page asked for, or the quest log changed: the page again, soon
+do
+	local function soon()
+		if not (bs.page and bs.page:IsVisible()) or UI.soonWaiting then return end
+		UI.soonWaiting = true
+		C_Timer.After(0.2, function()
+			UI.soonWaiting = false
+			bs.listDirty = true
+			bs.draw()
+		end)
+	end
+	UI.names = UI.names or CreateFrame("Frame")
+	local names = UI.names
+	names:RegisterEvent("ITEM_DATA_LOAD_RESULT")
+	names:RegisterEvent("QUEST_DATA_LOAD_RESULT")
+	names:RegisterEvent("QUEST_LOG_UPDATE")
+	names:SetScript("OnEvent", function(_, event, id, success)
+		if event == "ITEM_DATA_LOAD_RESULT" then
+			-- an item that came: its index entries and rows again, and the page; one the game cannot
+			-- send ends the wait for every asker (askedItems, above)
+			if not success then
+				if askedItems[id] then askedItems[id] = "failed" end
+				return
+			end
+			FX.arrived(FX.waitItem, id)
+			MK.arrived(id)
+			if askedItems[id] then soon() end
+		elseif event == "QUEST_DATA_LOAD_RESULT" then
+			FX.arrived(FX.waitQuest, id)
+			if askedQuests[id] then soon() end
+		else
+			-- the quest log: what a giver's row or a quest's page says may change
+			for _, it in ipairs(UI.items) do
+				if (it.e and B.QuestsAt(it.e)) or (it.key and it.key:find("^quest:")) then return soon() end
+			end
+			if nav:Top().place.kind == "thing" then soon() end
+		end
+	end)
+end
+function UI.aimChanged() if bs.page and bs.page:IsVisible() then bs.listDirty = true end end
+if firstLoad then WC.Aim.OnChange(function() UI.aimChanged() end) end
+
+-- the tests open a place as a step does: Home, then the List of a door or a filter
+C.BookModes = {}
+C.BookModes[1] = { set = "nearby", filter = "all" }
+for _, k in ipairs(B.KINDS) do C.BookModes[#C.BookModes + 1] = { set = "nearby", filter = k.key } end
+C.BookModes[#C.BookModes + 1] = { set = "todo", filter = "all" }
+for _, t in ipairs(B.TODO) do C.BookModes[#C.BookModes + 1] = { set = "todo", filter = t.key } end
+C.BookModes[#C.BookModes + 1] = { set = "zones" }
+C.BookModes[#C.BookModes + 1] = { set = "market", filter = "all" }
+C.BookModes[#C.BookModes + 1] = { set = "market", filter = "sold" }
+C.BookModes[#C.BookModes + 1] = { set = "market", filter = "every" }
+C.BookModes[#C.BookModes + 1] = { set = "haul", filter = "all" }
+C.BookModes[#C.BookModes + 1] = { set = "haul", filter = "ever" }
+C.BookModes[#C.BookModes + 1] = { home = true }
+-- A link enters a drawable place. Back at that boundary returns to its caller.
+function C.OpenPlace(from, place)
+	nav:Reset()
+	if place then nav:Push(place) end
+	nav:Link(from)
+	UI.restoreScroll = 0
+	local Comp = Src.Companion()
+	if Comp and Comp.ShowTab then Comp.ShowTab("Compendium") end
+	draw()
+end
+function C.OpenFrom(from, key)
+	C.OpenPlace(from, P.thing(key))
+end
+do
+	local Comp = Src.Companion()
+	if Comp and Comp.Opens then
+		Comp.Opens("thing", function(key, from) C.OpenFrom(from, key) end)
+		Comp.Opens("compendium", function(place, from) C.OpenPlace(from, place) end)
+		Comp.Opens("chart", function(arg, from)
+			local id, house = arg, nil
+			if type(arg) == "table" then id, house = arg.item or arg.id, arg.house end
+			if tonumber(id) then C.OpenPlace(from, P.chart(tonumber(id), house)) end
+		end)
+	end
+end
+C.BookUI = UI
+function C.BookMode(i)
+	local m = C.BookModes[i]
+	nav:Reset()
+	if not m.home then
+		local names = { nearby = "Nearby", todo = "To do", zones = "Zones", haul = "Haul", market = "Market" }
+		nav:Push(P.list(m.set, nil, names[m.set]))
+		nav:Top().filter = m.filter
+		nav:Top().order = nil
+	end
+	UI.restoreScroll = 0
+	draw()
+end
+-- the place shown: a List's set ("nearby" ...), "thing", "home"
+function C.BookList()
+	local p = nav:Top().place
+	return p.set or p.kind
+end
+function C.BookHolds(e) return B.Holds(e, nav:Top().filter or "all") end
+function C.BookTodoFilter() return nav:Top().filter or "all" end
+C.BookLevel = function() return nav:Depth() - 1 end
+-- a row's words as painting makes them (a row out of view keeps stale words until painted)
+function C.BookWords(it) if it.wordsStale then UI.reword(it) end return it.right end
+
+-- Where the page's time goes, by part (WC.Perf spans: python -I tools/guard.py tools/perf.py names them)
+do
+	local W = WC.Perf.Wrap
+	function bs.profileFind()
+		FX.work, FX.search = W("Compendium find index", FX.work), W("Compendium find", FX.search)
+		FX.fields = W("Compendium find fields", FX.fields)
+		bs.solve, bs.resolve, bs.heatWork = W("Compendium solve", bs.solve), W("Compendium resolve", bs.resolve), W("Compendium heat", bs.heatWork)
+	end
+	function bs.profileMarket()
+		MK.work, MK.list = W("Compendium market read", MK.work), W("Compendium market list", MK.list)
+	end
+	if firstLoad then
+		bs.profileFind()
+		bs.profileMarket()
+		local model, views = M.of, {}
+		function M.of(ent)
+			local kind = ent.place.set or ent.place.kind
+			if not views[kind] then views[kind] = W("Compendium model: " .. kind, model) end
+			return views[kind](ent)
+		end
+		C.Find.Set = W("Compendium find set", C.Find.Set)
+		bs.drawMap, bs.frame = W("Compendium preview map", bs.drawMap), W("Compendium frame", bs.frame)
+		UI.layShapes, UI.drawMapPlace, UI.drawFog = W("Compendium shapes", UI.layShapes), W("Compendium map place", UI.drawMapPlace), W("Compendium fog", UI.drawFog)
+	end
+	layRows, drawPreview = W("Compendium rows", layRows), W("Compendium preview", drawPreview)
+	drawTrail, drawChips = W("Compendium trail", drawTrail), W("Compendium chips", drawChips)
+	UI.retext, UI.wordsMoved, UI.choose = W("Compendium retext", UI.retext), W("Compendium words moved", UI.wordsMoved), W("Compendium choose", UI.choose)
+	UI.paint = W("Compendium paint", UI.paint)
+end
+UI.drawTrail, UI.handBack = drawTrail, handBack
+
+function UI.bindPage(p)
+	bindMouseControls()
+	for _, row in ipairs(UI.rowPool) do bindRow(row) end
+	for _, button in ipairs(UI.verbButtons) do bindVerb(button) end
+	UI.back:SetScript("OnClick", function() UI.pop() end)
+	UI.back:SetScript("OnEnter", function(self)
+		local name = nav:BackName(M.name)
+		if not name then return end
+		GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+		GameTooltip:SetText(name)
+		GameTooltip:Show()
+	end)
+	UI.back:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	UI.scroll:SetScript("OnMouseWheel", function(_, delta)
+		UI.setScroll(UI.vscroll - delta * 30)
+	end)
+	UI.chartRefresh:SetScript("OnClick", function()
+		local ent = nav:Top()
+		if WC.Mouse() and ent.place.kind == "chart" and MK.visit and MK.visit.ent == ent then
+			MK.priceVisit(ent, true); drawPreview()
+		end
+	end)
+	function UI.chartFilters(ent)
+		UI.chartHouse:SetLabel("House: " .. (ent.place.house or MK.house() or "Unknown"))
+		UI.chartRange:SetLabel("Range: " .. UI.CHART_RANGES[ent.range or 3][2])
+		local q = MK.visit
+		UI.chartRefresh:SetShown(q ~= nil)
+		UI.chartRefresh:SetLabel("Refresh")
+		UI.chartRefresh:SetEnabled(q and not q.wait or false)
+		local room = UI.chart:GetWidth() - (q and UI.chartRefresh:GetWidth()+36 or 0)
+		local separate = UI.chartHouse:GetWidth() + UI.chartRange:GetWidth() + 68 <= room
+		UI.chartRange:SetShown(separate)
+		if not separate then UI.chartHouse:SetLabel("Filters") end
+	end
+	for _, button in ipairs({ UI.chartHouse, UI.chartRange }) do
+		WC.MarkIgnored(button)
+		button:SetScript("OnClick", function(self)
+			local ent = nav:Top()
+			if not WC.Mouse() or ent.place.kind ~= "chart" then return end
+			local both = not UI.chartRange:IsShown()
+			local function pick(house, value)
+				if ent ~= nav:Top() or not WC.Mouse() or not UI.chart:IsVisible() then return end
+				if house then ent.place.house, ent.read = value, nil else ent.range = value end
+				drawPreview()
+			end
+			if WC.InCombat() and WC.ShowMenu then
+				local list = {}
+				if self == UI.chartHouse then
+					for _, h in ipairs(MK.houses()) do
+						list[#list + 1] = { h, function() pick(true, h) end }
+					end
+				end
+				if both or self == UI.chartRange then
+					for i, span in ipairs(UI.CHART_RANGES) do
+						list[#list + 1] = { span[2], function() pick(false, i) end }
+					end
+				end
+				return #list > 0 and WC.ShowMenu(list, self)
+			end
+			MenuUtil.CreateContextMenu(self, function(_, menu)
+				if self == UI.chartHouse then
+					if both then menu:CreateTitle("House") end
+					for _, h in ipairs(MK.houses()) do
+						menu:CreateRadio(h, function(value) return (ent.place.house or MK.house()) == value end,
+							function(value) pick(true, value) end, h)
+					end
+				end
+				if both or self == UI.chartRange then
+					if both then menu:CreateTitle("Range") end
+					for i, span in ipairs(UI.CHART_RANGES) do
+						menu:CreateRadio(span[2], function(value) return (ent.range or 3) == value end,
+							function(value) pick(false, value) end, i)
+					end
+				end
+			end)
+		end)
+	end
+	UI.mapOptions:SetScript("OnClick", function(self) UI.showMore(self, UI.more()) end)
+	UI.mapHeat:SetScript("OnClick", UI.toggleHeat)
+	WC.KeptHook(UI, "guideDown", UI.mapGuide, "OnMouseDown", function(self, button)
 		if button == "LeftButton" then self.key, self.held = GD.intent() end
 	end)
-	UI.mapGuide:HookScript("OnLeave", function(self) self.key = nil end)
+	WC.KeptHook(UI, "guideLeave", UI.mapGuide, "OnLeave", function(self) self.key = nil end)
 	UI.mapGuide:SetScript("OnClick", function(self)
 		local key, held = GD.intent()
 		if key and self.key == key and self.held == held then GD.toggle(); UI.updateMapGuide() end
 		self.key = nil
 	end)
-	UI.makeMouseControls()
-	UI.mini:EnableMouse(true)
-	UI.mini:EnableMouseWheel(true)
-	UI.mini:RegisterForDrag("LeftButton")
 	UI.mini:SetScript("OnEnter", function(self)
 		if WC.Mouse() and nav:Top().place.kind == "map" then self:SetScript("OnUpdate", MP.update); MP.update() end
 	end)
@@ -3054,15 +3221,6 @@ local function build(p)
 		local hits = MP.hits(MP.point())
 		if MP.same(down, hits) then MP.click(ent, hits) end
 	end)
-	-- Hosted in the Companion window: yield focus stop to the shared protected combat stop so
-	-- SmartNavigation never sits on a hidden page across combat tab switches.
-	UI.stop = p.host and p.host.stop or UI.shift
-	if p.host and p.host.stop then
-		WC.MarkIgnored(UI.shift)
-	else
-		WC.MarkFocusable(UI.shift)
-		WC.HoldCursor(UI.shift)
-	end
 	-- the layout at every size (the design, section 6: rows = clamp(width x 0.55, 240, 340), the
 	-- preview the rest, its map the preview's width and the panel's height less its lines' room: a window onto the map's art at the art's own scale both ways, never the art stretched).
 	-- Home's rows hold its tiles, so its preview is the narrower side (UI.homeSplit); where there is
@@ -3137,142 +3295,9 @@ local function build(p)
 		bs.listDirty = true
 	end)
 	UI.lay = lay
-end
 
--- the game sent a name the page asked for, or the quest log changed: the page again, soon
-do
-	local soonWaiting
-	local function soon()
-		if not (bs.page and bs.page:IsVisible()) or soonWaiting then return end
-		soonWaiting = true
-		C_Timer.After(0.2, function()
-			soonWaiting = false
-			bs.listDirty = true
-			draw()
-		end)
-	end
-	local names = CreateFrame("Frame")
-	names:RegisterEvent("ITEM_DATA_LOAD_RESULT")
-	names:RegisterEvent("QUEST_DATA_LOAD_RESULT")
-	names:RegisterEvent("QUEST_LOG_UPDATE")
-	names:SetScript("OnEvent", function(_, event, id, success)
-		if event == "ITEM_DATA_LOAD_RESULT" then
-			-- an item that came: its index entries and rows again, and the page; one the game cannot
-			-- send ends the wait for every asker (askedItems, above)
-			if not success then
-				if askedItems[id] then askedItems[id] = "failed" end
-				return
-			end
-			FX.arrived(FX.waitItem, id)
-			MK.arrived(id)
-			if askedItems[id] then soon() end
-		elseif event == "QUEST_DATA_LOAD_RESULT" then
-			FX.arrived(FX.waitQuest, id)
-			if askedQuests[id] then soon() end
-		else
-			-- the quest log: what a giver's row or a quest's page says may change
-			for _, it in ipairs(UI.items) do
-				if (it.e and B.QuestsAt(it.e)) or (it.key and it.key:find("^quest:")) then return soon() end
-			end
-			if nav:Top().place.kind == "thing" then soon() end
-		end
-	end)
-end
-WC.Aim.OnChange(function() if bs.page and bs.page:IsVisible() then bs.listDirty = true end end)
-
--- the tests open a place as a step does: Home, then the List of a door or a filter
-C.BookModes = {}
-C.BookModes[1] = { set = "nearby", filter = "all" }
-for _, k in ipairs(B.KINDS) do C.BookModes[#C.BookModes + 1] = { set = "nearby", filter = k.key } end
-C.BookModes[#C.BookModes + 1] = { set = "todo", filter = "all" }
-for _, t in ipairs(B.TODO) do C.BookModes[#C.BookModes + 1] = { set = "todo", filter = t.key } end
-C.BookModes[#C.BookModes + 1] = { set = "zones" }
-C.BookModes[#C.BookModes + 1] = { set = "market", filter = "all" }
-C.BookModes[#C.BookModes + 1] = { set = "market", filter = "sold" }
-C.BookModes[#C.BookModes + 1] = { set = "market", filter = "every" }
-C.BookModes[#C.BookModes + 1] = { set = "haul", filter = "all" }
-C.BookModes[#C.BookModes + 1] = { set = "haul", filter = "ever" }
-C.BookModes[#C.BookModes + 1] = { home = true }
--- A link enters a drawable place. Back at that boundary returns to its caller.
-function C.OpenPlace(from, place)
-	nav:Reset()
-	if place then nav:Push(place) end
-	nav:Link(from)
-	UI.restoreScroll = 0
-	local Comp = Src.Companion()
-	if Comp and Comp.ShowTab then Comp.ShowTab("Compendium") end
-	draw()
-end
-function C.OpenFrom(from, key)
-	C.OpenPlace(from, P.thing(key))
-end
-do
-	local Comp = Src.Companion()
-	if Comp and Comp.Opens then
-		Comp.Opens("thing", function(key, from) C.OpenFrom(from, key) end)
-		Comp.Opens("compendium", function(place, from) C.OpenPlace(from, place) end)
-		Comp.Opens("chart", function(arg, from)
-			local id, house = arg, nil
-			if type(arg) == "table" then id, house = arg.item or arg.id, arg.house end
-			if tonumber(id) then C.OpenPlace(from, P.chart(tonumber(id), house)) end
-		end)
-	end
-end
-C.BookUI = UI
-function C.BookMode(i)
-	local m = C.BookModes[i]
-	nav:Reset()
-	if not m.home then
-		local names = { nearby = "Nearby", todo = "To do", zones = "Zones", haul = "Haul", market = "Market" }
-		nav:Push(P.list(m.set, nil, names[m.set]))
-		nav:Top().filter = m.filter
-		nav:Top().order = nil
-	end
-	UI.restoreScroll = 0
-	draw()
-end
--- the place shown: a List's set ("nearby" ...), "thing", "home"
-function C.BookList()
-	local p = nav:Top().place
-	return p.set or p.kind
-end
-function C.BookHolds(e) return B.Holds(e, nav:Top().filter or "all") end
-function C.BookTodoFilter() return nav:Top().filter or "all" end
-C.BookLevel = function() return nav:Depth() - 1 end
--- a row's words as painting makes them (a row out of view keeps stale words until painted)
-function C.BookWords(it) if it.wordsStale then UI.reword(it) end return it.right end
-
--- Where the page's time goes, by part (WC.Perf spans: python -I tools/guard.py tools/perf.py names them)
-do
-	local W = WC.Perf.Wrap
-	-- Keep the page type, not a label per item: one slow draw must identify
-	-- the page that drew it, not whichever page is open when the span is read.
-	local model, views = M.of, {}
-	function M.of(ent)
-		local kind = ent.place.set or ent.place.kind
-		if not views[kind] then views[kind] = W("Compendium model: " .. kind, model) end
-		return views[kind](ent)
-	end
-	MK.work, MK.list = W("Compendium market read", MK.work), W("Compendium market list", MK.list)
-	FX.work, FX.search = W("Compendium find index", FX.work), W("Compendium find", FX.search)
-	-- the index's parts: an entry's words read from the game, and their place in the index (the
-	-- index's work took 89 ms in one frame in the game, 2026-12-04)
-	FX.fields = W("Compendium find fields", FX.fields)
-	C.Find.Set = W("Compendium find set", C.Find.Set)
-	bs.solve, bs.resolve, bs.heatWork = W("Compendium solve", bs.solve), W("Compendium resolve", bs.resolve), W("Compendium heat", bs.heatWork)
-	layRows, drawPreview, bs.drawMap = W("Compendium rows", layRows), W("Compendium preview", drawPreview), W("Compendium preview map", bs.drawMap)
-	bs.frame, drawTrail, drawChips = W("Compendium frame", bs.frame), W("Compendium trail", drawTrail), W("Compendium chips", drawChips)
-	UI.layShapes, UI.drawMapPlace, UI.drawFog = W("Compendium shapes", UI.layShapes), W("Compendium map place", UI.drawMapPlace), W("Compendium fog", UI.drawFog)
-	UI.retext, UI.wordsMoved, UI.choose = W("Compendium retext", UI.retext), W("Compendium words moved", UI.wordsMoved), W("Compendium choose", UI.choose)
-	UI.paint = W("Compendium paint", UI.paint)
-end
-do
-	local Comp = Src.Companion()
-	if Comp and Comp.AddTab then
-	Comp.AddTab("Compendium", function(p)
-	build(p) -- while hidden, where making frames costs the cursor nothing
+	local hadPad = p.pad ~= nil
 	p.pad = {
-
 		move = function(dx, dy) UI.move(dx, dy) end,
 		menu = UI.padMenu,
 		crossDown = function()
@@ -3335,11 +3360,11 @@ do
 	-- circle pops while there is a place under the top; at Home it clears the words asked, else it is
 	-- the window's own
 	local function setCircle() p.pad.circle = (UI.model and UI.model.clear) or ((nav:Depth() > 1 or nav:ReturnTo()) and UI.pop) or (FX.asked() and FX.clear) or nil end
+	if hadPad then setCircle() end
 	-- while shown: the arrow and the map's framing as the player moves and turns (E.follow); the page again when a record of what it
 	-- shows came, the player's map changed, a row's distance would read differently, places it waits
 	-- on were found, or the page was sized; the work in the background's slice (UI.pageWork)
-	local since = 0
-	local solved, heated = false, false
+	UI.since = UI.since or 0
 	-- the page's share of the background (the Compendium's job): the map's jobs first while the shown
 	-- thing's shape or heat map is made (the player looks at them: after a reload the heat waited 50 s
 	-- behind the tiers and the readers, tools/load_all.py --thing, 2026-12-09), else every other turn
@@ -3355,22 +3380,22 @@ do
 		local first = bs.firstRank()
 		local heatFirst = first and (first <= bs.RANK.view or bs.frameNo % 2 == 0)
 		UI.layWork()
-		if heatFirst and bs.heatWork() then heated = true end
+		if heatFirst and bs.heatWork() then UI.heated = true end
 		-- what the shown place waits on first: a reader pending for it
 		local top = nav:Top()
 		for pass = 1, 2 do
 			for _, r in ipairs(L.R) do
 				if r.work and (pass == 1) == (r.pending(top) and true or false) and r.work() then
-					if r == L.places then solved = true else bs.listDirty = true end
+					if r == L.places then UI.solved = true else bs.listDirty = true end
 				end
 			end
 		end
 		UI.fogMore()
 		if bs.resolveWanted then
 			bs.resolveWanted = false
-			solved = bs.resolve() or solved
+			UI.solved = bs.resolve() or UI.solved
 		end
-		if not heatFirst and bs.heatWork() then heated = true end
+		if not heatFirst and bs.heatWork() then UI.heated = true end
 	end
 	p:SetScript("OnUpdate", WC.Perf.Wrap("Compendium tick", function(_, elapsed)
 		-- its work queued in the background while it is shown (a job's error drops it from the queue)
@@ -3378,35 +3403,35 @@ do
 		setCircle()
 		E.follow()
 		bs.drawArrow()
-		if heated then
-			heated = false
+		if UI.heated then
+			UI.heated = false
 			UI.drawShown()
 		end
 		-- (after the redraw a job's end brought, which asks the job after it: never a frame with none)
 		UI.drawWorking()
-		since = since + elapsed
-		if UI.arriving and not C.BookFinding() then since = 0.5 end
-		if since < 0.5 then return end
-		since = 0
+		UI.since = UI.since + elapsed
+		if UI.arriving and not C.BookFinding() then UI.since = 0.5 end
+		if UI.since < 0.5 then return end
+		UI.since = 0
 		UI.updateMapGuide()
 		bs.resolveWanted = true
 		local map, x, y = player()
 		local moved = x and (x ~= UI.drawnX or y ~= UI.drawnY) and UI.wordsMoved(map, x, y)
 		if bs.listDirty or map ~= UI.drawnMap or UI.arriving or p:GetWidth() ~= UI.drawnW or p:GetHeight() ~= UI.drawnH then
-			solved = false
+			UI.solved = false
 			draw()
 			return
 		end
 		-- places solved and records of things shown, while the things listed stayed: their rows made
 		-- again in place (the whole page only when they cannot be)
-		if solved or next(touched) then
-			solved = false
+		if UI.solved or next(touched) then
+			UI.solved = false
 			if not UI.patch(touched) then return draw() end
 			wipe(touched)
 		end
 		if moved then UI.retext(map, x, y) end
 	end))
-	p:HookScript("OnHide", function()
+	WC.KeptHook(UI, "pageHide", p, "OnHide", function()
 		UI.armedMacro = nil
 		if not p:IsShown() and p.host and p.host.clearAnchor then p.host.clearAnchor() end
 		MK.visit = nil
@@ -3416,7 +3441,7 @@ do
 		FX.done(true)
 		C.BookWork()
 	end)
-	p:HookScript("OnShow", function()
+	WC.KeptHook(UI, "pageShow", p, "OnShow", function()
 		if p.host and p.host.setAnchor then p.host.setAnchor(10, rowOf(UI.sel) or UI.shift) end
 		C.Read()
 		-- a place that depends on where the player stands is sorted again as it is looked at anew
@@ -3430,7 +3455,8 @@ do
 	-- purchase, a post, an auction up or gone, what is carried): a Market list's rows and an item's
 	-- page say it, so the page again at the next tick
 	local function again() if p:IsVisible() then bs.listDirty = true end end
-	local bus = WC.Module("Compendium")
+	UI.bus = UI.bus or WC.Module("Compendium")
+	local bus = UI.bus
 	bus:On("INPUT_MODE", function() if p:IsVisible() then MP.stop(UI.mini); UI.lay(); draw() end end)
 	bus:On("COMBAT_CHANGED", function(inCombat)
 		if inCombat then FX.done(true) end
@@ -3441,7 +3467,8 @@ do
 		end
 	end)
 	for _, msg in ipairs({ "MARKET_SCAN", "AH_BOUGHT", "AUCTION_POSTED" }) do bus:On(msg, again) end
-	local changes = CreateFrame("Frame")
+	UI.changes = UI.changes or CreateFrame("Frame")
+	local changes = UI.changes
 	changes:RegisterEvent("AUCTION_HOUSE_SHOW")
 	changes:RegisterEvent("AUCTION_HOUSE_CLOSED")
 	changes:RegisterEvent("BAG_UPDATE_DELAYED")
@@ -3450,8 +3477,16 @@ do
 		if event == "AUCTION_HOUSE_CLOSED" then MK.visit = nil end
 		again()
 	end)
-end, { combat = true })
-	end
+end
+
+function UI.mount(p)
+	build(p)
+	UI.bindPage(p)
+end
+if firstLoad then
+	Src.Companion().AddTab("Compendium", function(p) UI.mount(p) end, { combat = true })
+elseif bs.page then
+	UI.bindPage(bs.page)
 end
 
 

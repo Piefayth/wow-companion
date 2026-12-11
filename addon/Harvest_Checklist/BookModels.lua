@@ -200,14 +200,15 @@ end
 -- before everything arrived and now it has (settled). groupOf(item) -> the item's heading's key,
 -- fixed when the order is taken. Returns the items in order, each under its group.
 function M.order(ent, items, before, groupOf, settled)
-	local o = ent.order
+	local o = ent and ent.order
 	if not o or ent.reorder or (not o.settled and settled) or o.sig ~= ent.filter then
 		table.sort(items, before)
-		o = { rank = {}, group = {}, n = #items, held = #items, settled = settled, sig = ent.filter }
+		o = { group = {}, rank = {}, n = #items, held = #items, settled = settled }
 		for i, it in ipairs(items) do
-			o.rank[it.key] = i
-			o.group[it.key] = groupOf(it)
+			o.rank[it.key], o.group[it.key] = i, groupOf(it)
 		end
+		if not ent then return o end
+		o.sig = ent.filter
 		ent.order, ent.reorder = o, nil
 		ent.taken = true -- the cursor goes to the thing it was on (or the first)
 	else
@@ -266,7 +267,9 @@ local function onMap(ent, map, filter, isZone)
 		if e.maps[map] and B.Holds(e, filter) then items[#items + 1] = M.thingRow(e, map, here, px, py) end
 	end
 	local claimsPending = not FX.claimsDone
-	local pending = isZone and (not C.Ready()) or (not M.known())
+	local pending = not C.Ready() or (not isZone and claimsPending)
+	-- The zone holds its complete list, including the sections following these map rows.
+	if isZone then ent = nil end
 	for _, it in ipairs(items) do pending = pending or it.pending end
 	-- none: said, never a blank well (Nearby in a battleground was an empty page)
 	if #items == 0 and not pending and not (isZone and claimsPending) then
@@ -4682,6 +4685,39 @@ local function homeItems(ent)
 	return out, false
 end
 
+-- A zone can show quests and landmarks before the journal or other players' records arrive.
+-- Keep the sequence of visible keys, reading their current rows and headings on every draw.
+local function zoneRows(ent, items)
+	local order = ent.order
+	if not order or ent.reorder or order.filter ~= ent.filter then
+		order = { filter = ent.filter, keys = {} }
+		ent.order, ent.reorder = order, nil
+	end
+	local rows, heads, head = {}, {}
+	for _, row in ipairs(items) do
+		if row.heading then head = row
+		else
+			rows[row.key], heads[row.key] = row, head
+		end
+	end
+	local out, keys, previous = {}, {}, nil
+	local function append(key)
+		local row = rows[key]
+		if not row then return end
+		local h = heads[key]
+		if h and h ~= previous then
+			out[#out + 1] = { key = h.key, heading = h.heading, right = h.right, cols = h.cols }
+		end
+		out[#out + 1] = row
+		keys[#keys + 1] = key
+		previous, rows[key] = h, nil
+	end
+	for _, key in ipairs(order.keys) do append(key) end
+	for _, row in ipairs(items) do if not row.heading then append(row.key) end end
+	order.keys = keys
+	return out
+end
+
 -- the place's items (each list's, the thing's, Home's)
 function M.of(ent)
 	local place = ent.place
@@ -4803,6 +4839,7 @@ function M.of(ent)
 		end
 	end
 	items = items or {}
+	if set == "zone" then items = zoneRows(ent, items) end
 	-- a list whose order or headings wait on what is still arriving (the journal, a row's place never
 	-- found) shows no rows until they are known, its status saying what it waits on (draw): then its
 	-- order is taken once and right, and the rows it showed stay (the player, 2026-12-09: rows shown

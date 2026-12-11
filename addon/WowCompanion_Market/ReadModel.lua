@@ -99,7 +99,8 @@ function R.New(g)
 	                   -- .more: its next batch is to be asked; .token: the send its answer is awaited for
 	local nextBrowse   -- the newest browse asked while another query was out
 	local nextBids     -- the bids asked while another query was out: { ids, onDone = { fn ... } }
-	local nextOwned    -- the player's auctions are to be asked (m.Owned)
+	local nextOwned    -- number of the queued owned query, shared by its askers
+	local ownedSent, ownedAnswered = 0, 0 -- a timed-out query can still answer after the next send
 	local browsed = {} -- itemID -> { up, low, at } this visit
 	local listed = {}  -- auctionID -> { id, as, buyout } seen in an item search this visit
 	local browsingItem = {} -- itemID -> { fn ... } while LookItem is browsing equipment versions
@@ -236,8 +237,9 @@ function R.New(g)
 			return sent()
 		end
 		if nextOwned then
-			out, nextOwned = { owned = true }, nil
+			out = { owned = nextOwned }
 			g.ah.QueryOwnedAuctions({})
+			ownedSent, nextOwned = nextOwned, nil
 			return sent()
 		end
 		if nextBids then
@@ -329,13 +331,13 @@ function R.New(g)
 		end
 	end
 
-	-- The player's own auctions asked of the house (QueryOwnedAuctions): through the same pump, one
-	-- query of ours at a time and only into a ready throttle (sent straight, half a second after the
-	-- house opened, it met Blizzard's own opening queries and ours); OWNED_AUCTIONS_UPDATED answers it
+	-- Return the number of the next owned query to go out, even when it must wait for the throttle.
 	function m.Owned()
 		if agents() or not g.house() then return end
-		nextOwned = true
+		local query = ownedSent + 1
+		nextOwned = query
 		pump()
+		return query
 	end
 	-- The player's bids asked of the house: ids, the auction IDs their bids were last on; onDone(why)
 	-- once the list is in (why nil) or with why not. One asked while another waits its turn takes its
@@ -730,11 +732,16 @@ function R.New(g)
 			end
 			pump()
 		elseif event == "OWNED_AUCTIONS_UPDATED" then
-			if out and out.owned then
+			-- Trade forwards complete lists only. An unsolicited list with no send pending
+			-- consumes nothing. Otherwise complete replies take their sends' order.
+			if ownedAnswered == ownedSent then return end
+			ownedAnswered = ownedAnswered + 1
+			if out and out.owned == ownedAnswered then
 				out = nil
 				moved = g.clock()
 				pump()
 			end
+			return ownedAnswered
 		elseif event == "BIDS_UPDATED" then
 			if not g.house() then return end
 			readBids()

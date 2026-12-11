@@ -275,10 +275,12 @@ WC.AfterCombat = function(fn) if not COMBAT then fn() end end
 WC.ConvMenu = { Open = function() return false end, Show = function(menu, anchor) LAST_MENU, MENU_ANCHOR = menu, anchor end }
 
 -- Errands / Market / Counter globals for real ErrandsPages.lua & CounterPages.lua!
+local skin = { id = 7, plan = "Silithus", text = "Skin scorpids", done = { have = { item = 8170, count = 20 } },
+	place = { npc = 11735 }, note = "North camp" }
 WC.Errands = {
-	List = function() return { { id = 7, plan = "Silithus", text = "Skin scorpids", item = 8170, place = { npc = 11735 } } } end,
-	Plan = function(p) return p == "Silithus" and { { id = 7, plan = "Silithus", text = "Skin scorpids", item = 8170, place = { npc = 11735 } } } or {} end,
-	Get = function(id) return id == 7 and { id = 7, plan = "Silithus", text = "Skin scorpids", item = 8170, place = { npc = 11735 }, note = "North camp" } or nil end,
+	List = function() return { skin } end,
+	Plan = function(p) return p == skin.plan and { skin } or {} end,
+	Get = function(id) return id == skin.id and skin or nil end,
 	Following = function() return "Silithus" end,
 	CurrentStep = function() return { id = 7, plan = "Silithus", text = "Skin scorpids" } end,
 	Where = function() return { map = 1451, x = 53.3, y = 31.3, name = "Stonelash Scorpid" } end,
@@ -289,6 +291,7 @@ WC.Errands = {
 }
 WC.Market = { Open = function() return nil end, Home = function() return "Horde" end }
 WC.Trade = {
+	Lengths = function() return { '2 hours', '8 hours', '24 hours' } end,
 	Listings = function() return { { id = 8170, status = "active", each = 1500, units = 10 }, { id = 14047, status = "sold", each = 950, units = 20, payout = 18050 } } end,
 	Bids = function() return {} end,
 }
@@ -1212,7 +1215,7 @@ do
 	assert(t and #of.lines == 0 and t[1].text == "DROP TABLES" and #t.cols == 2 and t.cols[1].title == "Kills"
 		and t.cols[2].title == "Hand of Justice", "values of things are one table, a column each label")
 	assert(#t == 3 and t[2].cells[1] == "4" and t[2].cells[2] == "—" and t[3].cells[1] == "2"
-		and t[3].cells[2][1] == "None known" and t[3].cells[2][2] == WC.Style.CAPTION and t[2].wrap, "a row each thing, its own values in their tone, its name wrapping")
+		and t[3].cells[2][1] == "None known" and t[3].cells[2][2] == WC.Style.CAPTION and t.wrap, "a row each thing, its own values in their tone, its name wrapping")
 end
 
 -- 9. Fix 2: price and scan age shown once per panel (owned by market section; live & facts skip repeats)
@@ -1236,6 +1239,17 @@ do
 		end
 		return n
 	end
+	local chart = { kind = "chart", item = 8170, line = 101 }
+	local page = { kind = "page", to = "chart:8170:Horde" }
+	for _, sections in ipairs({ { chart, page }, { page, chart }, { page, page }, { chart, chart } }) do
+		local built = WC.PanelBuild.Build({ sections = sections })
+		assert(countValue(built.lines, floorMoney) == 1, "one floor across chart and linked pages")
+		assert(built.chart.line == (sections[1] == chart and 101 or 1653), "first chart keeps its terms")
+	end
+	local linkedView = WC.PanelBuild.Build({ views = { { to = page.to, sections = { page, chart } } } })
+	assert(countValue(linkedView.lines, floorMoney) == 1 and linkedView.chart.line == 1653)
+	assert(#WC.PanelBuild.Build({ sections = { chart, page } }).items > 0, "linked page keeps its item door")
+
 	-- live + facts BEFORE chart (like round-R3-earth) AND chart BEFORE live (like round-R3-runecloth)
 	for _, order in ipairs({ "live_first", "chart_first" }) do
 		local liveSec = { kind = "live", label = "Now", values = {
@@ -1277,6 +1291,12 @@ do
 	} })
 	assert(countValue(otherItem.lines, WC.Style.Money(950)) == 1, "live keeps price for item not in market section")
 	assert(countValue(otherItem.lines, scanAgo) == 1, "same house scan age still shown once")
+	local prices = WC.PanelBuild.Build({ sections = { { kind = "live", values = {
+		{ kind = "price", id = 8170 }, { kind = "price", id = 14047, label = "Read" },
+	} } } })
+	assert(countValue(prices.lines, scanAgo) == 1, "one house scan time")
+	local floor = prices.lines[4]
+	assert(floor and floor.text == "Read" and floor.value == WC.Style.Money(950), "Read is the second price's label")
 	mk.lines = origLines
 end
 
@@ -1287,11 +1307,11 @@ do
 	host:SetSize(180, 400)
 	local tbl = {
 		cols = { { title = "Kills recorded" }, { title = "Hand of Justice seen" } },
-		striped = true,
+		striped = true, wrap = true,
 		{ kind = "head", text = "DROP TABLES KILLS", cols = true },
-		{ text = "General Angerforge", icon = 134256, cells = { "4", "0" }, wrap = true },
-		{ text = "Emperor Dagran Thaurissan,", icon = 134256, cells = { "2", "UnbrokenLongCellValue" }, wrap = true },
-		{ text = "Superlongitemnamewithnospaces", icon = 134256, cells = { "1", "None known" }, wrap = true },
+		{ text = "General Angerforge", icon = 134256, cells = { "4", "0" } },
+		{ text = "Emperor Dagran Thaurissan,", icon = 134256, cells = { "2", "UnbrokenLongCellValue" } },
+		{ text = "Superlongitemnamewithnospaces", icon = 134256, cells = { "1", "None known" } },
 	}
 	local view = WC.Lines(host)
 	local bottom = view:Lay(tbl, 180, 0)
@@ -1329,6 +1349,13 @@ do
 	assert(y2 <= y1 - r1:GetStringHeight(), "row 2 must sit below wrapped row 1")
 	assert(y3 <= y2 - r2:GetStringHeight(), "row 3 must sit below wrapped row 2")
 	assert(bottom <= y3 - r3:GetStringHeight(), "table bottom must clear wrapped row 3")
+	local value = "ABCDEFGHIJKLMNOPQRST"
+	view:Lay({ wrap = true, cols = { { title = "" } }, { text = "I", icon = 134256, cells = { value } } }, 190, 0)
+	local fits
+	for _, fs in ipairs(REGIONS) do
+		if fs.parent == host and fs.shown and fs.text == value then fits = fs end
+	end
+	assert(fits and fits:GetWidth() >= fits:GetStringWidth(), "a value that fits beside the icon and short name stays on one line")
 	view:Hide()
 	WRAPS = false
 end
@@ -1412,11 +1439,11 @@ local LIST = {
 	{ id = 2, text = "Collect the 400 Light Feathers", needs = { 1 }, place = { nearest = "mailbox" }, added = 0,
 		press = { label = "Collect 400 Light Feathers", macro = "/run COLLECTED = true" }, done = {} },
 	{ id = 3, text = "Post 400 Light Feathers at 1s 96c", needs = { 2 }, place = { nearest = "auction" }, added = 0,
-		done = { posted = { item = 17056, count = 400, each = 196, length = 8 } } },
+		done = { posted = { item = 17056, count = 400, each = 196, length = 2 } } },
 	{ id = 4, text = "Buy 200 Raw Sunscale Salmon at most 143c", place = { nearest = "auction" }, added = 0,
 		done = { bought = { item = 13756, count = 200, limit = 143 } } },
 	{ id = 5, text = "Post 200 Raw Sunscale Salmon at 1s 89c", needs = { 4 }, place = { nearest = "auction" }, added = 0,
-		done = { posted = { item = 13756, count = 200, each = 189, length = 24 } } },
+		done = { posted = { item = 13756, count = 200, each = 189, length = 3 } } },
 	{ id = 6, text = "Buy 170 Tender Crab Meat at most 425c", place = { nearest = "auction" }, added = 0,
 		done = { bought = { item = 12206, count = 170, limit = 425 } } },
 }
@@ -1460,6 +1487,7 @@ end
 -- each row: the Errands tab's own row for the errand (WC.Errands.Row as the tab's front draws it), painted
 -- with its name and its ring, its state's words, count and distance
 for i, e in ipairs(LIST) do
+	if e.done.posted then assert(WC.Trade.Lengths()[e.done.posted.length], "invalid posted duration") end
 	local tab = E.Row(e, E.Away(e), "errand:")
 	local it = K.built.items[i]
 	for _, f in ipairs({ "kind", "name", "icon", "atlas", "iconSize", "to" }) do
@@ -1487,6 +1515,37 @@ end
 if K.built.items[2].state.words ~= "After: Cancel both Light Feather lots" then bad("a wait: %s", K.built.items[2].state.words) end
 if K.built.items[4].state.words ~= "Auction house" then bad("a buy away: %s", K.built.items[4].state.words) end
 
+local post = WC.Pages.Resolve("errand:3", {})
+local subject = false
+for _, it in ipairs(post.items) do if it.to == "item:17056" then subject = true end end
+assert(subject, "post missing from Related")
+-- A saved macro cannot replace the errand's press, even after its errand is removed.
+for _, target in ipairs({ "errand:1", "errand:9000", "item:8170" }) do
+	local entry = { to = target, macro = "/run unrelated()", label = "Custom" }
+	for _, section in ipairs({ { kind = "plan", steps = { entry } }, { kind = "list", entries = { entry } } }) do
+		local row = WC.PanelBuild.Build({ sections = { section } }).items[1]
+		assert(row.to == target and not (row.press and row.press.macro), "macro replaced an addressed row")
+		if target == "errand:1" then assert(row.name == LIST[1].text and row.e == LIST[1]) end
+	end
+end
+-- Choosing a buy in the panel starts its quote. Redrawing that selection shares the read.
+do
+	local reads, open = {}, WC.Market.Open
+	WC.Market.Open = function() return "Horde" end
+	WC.Trade.LookItem = function(id) reads[#reads + 1] = id end
+	WC.Trade.CanCancel = function() return false, "Reading" end
+	WC.Trade.Cancelling = function() end
+	WC.Link.Run({ kind = "panel", title = "Buy", sections = {
+		{ kind = "plan", steps = { { to = "errand:4" }, { to = "errand:6" } } } } })
+	WC.Panel.Enter()
+	assert(#reads == 1 and reads[1] == 13756, "entering on a buy did not request its listings")
+	select(2, WC.Panel.Page()).move(0, 1)
+	assert(#reads == 2 and reads[2] == 12206, "moving to a buy did not request its listings")
+	WC.Panel.OnChoose(WC.Panel.Chosen())
+	assert(#reads == 2)
+	WC.Market.Open = open
+	WC.Panel.Close()
+end
 -- nothing anywhere joined with " · "
 for _, r in ipairs(REGIONS) do
 	if r.kind == "FontString" and type(r.text) == "string" and r.text:find(" · ", 1, true) then bad("a ' · ' join: %s", r.text) end
@@ -1551,7 +1610,7 @@ LIST = {
 	{ id = 2, text = "Collect the 400 Light Feathers", place = { nearest = "mailbox" }, added = 0,
 		press = { label = "Collect 400 Light Feathers", macro = "/run COLLECTED = (COLLECTED or 0) + 1" }, done = {} },
 	{ id = 3, text = "Post them", needs = { 1 }, place = { nearest = "auction" }, added = 0,
-		done = { posted = { item = 17056, count = 4, each = 196, length = 8 } } },
+		done = { posted = { item = 17056, count = 4, each = 196, length = 2 } } },
 }
 E.List = function() return LIST end
 E.Get = function(id) for _, e in ipairs(LIST) do if e.id == id then return e end end end
@@ -1658,6 +1717,11 @@ else
 	for _, h in ipairs(found.surface.hooks.OnMouseDown or {}) do h(found.surface, "LeftButton") end
 	found.surface:Click("LeftButton", false)
 	if ran ~= true then bad("the mouse: the verb ran %s, not inside the player's press", tostring(ran)) end
+	PRESS = { words = "Free act", fn = function() ran = "free" end }
+	WC.Panel.OnChoose(K.built.items[1])
+	assert(found:IsEnabled() and found:GetText() == "Free act" and not found.surface:IsShown())
+	found:Click("LeftButton", false)
+	assert(ran == "free", "the reused dock button must run its ordinary action")
 end
 MOUSE = false
 
@@ -1765,6 +1829,13 @@ def test_zone_page_without_claims():
         assert(load and load.words == "Reading players' records", "pending claims shown via existing loading state")
         assert(z.map and z.map.loading and z.map.loading.words == "Reading players' records")
         assert(z.hasLive, "zone page remains live while claims arrive")
+        local function holds(previous, current)
+            for i, row in ipairs(previous.items) do
+                assert(current.items[i] and current.items[i].key == row.key,
+                    ("zone row %s lost position %d to %s"):format(row.key, i, current.items[i] and current.items[i].key or "nothing"))
+            end
+        end
+        holds(z0, z)
         local countBefore = #z.items
 
         -- Unpause claims and let them arrive: zone fills in and clears loading state
@@ -1784,12 +1855,28 @@ def test_zone_page_without_claims():
         assert(zDone and not zDone.waiting and not zDone.hasLive, "zone settles completely once claims finish")
         assert(not hasLoading(zDone.lines) and not (zDone.map and zDone.map.loading), "loading state clears once claims arrive")
         assert(#zDone.items > countBefore, ("arriving claims must fill into the zone page (%d -> %d)"):format(countBefore, #zDone.items))
+        holds(z, zDone)
         return "ok"
     """)
     assert out == "ok", f"unexpected zone test result: {out}"
 
 
+def test_documented_panel_presses():
+    for name in ("ui-style.md", "proposals/agent-panel.md"):
+        with open(os.path.join(ROOT, "docs", name), encoding="utf-8") as guide:
+            assert "WCPanelPress" not in guide.read(), f"{name} directs players to a retired button"
+
+
+def test_documented_inventory():
+    for name, subject in (("agent/rules.md", "`inventory`"), ("docs/ui-style.md", "**Holdings")):
+        with open(os.path.join(ROOT, name), encoding="utf-8") as guide:
+            row = next(line for line in guide if line.lstrip().startswith("- " + subject))
+            assert "one line" not in row.lower(), f"{name} promises a single line for multiple holdings"
+
+
 def main():
+    test_documented_inventory()
+    test_documented_panel_presses()
     lua = panel_runtime()
     out = lua.execute(TESTS)
     assert out == "ok", f"unexpected result: {out}"

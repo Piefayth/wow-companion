@@ -91,6 +91,18 @@ def bid_scenarios():
     S.answer("OWNED_AUCTIONS_UPDATED")
     check("owned: answered, the bids go out", calls(S) == ["SendSearchQuery", "QueryOwnedAuctions", "QueryBids"] and not violations(S))
     lua, S = fresh_world()
+    first = S.m.Owned()
+    second = S.m.Owned()
+    S.set("ready", True)
+    S.tick(lua.globals().WC.ReadModel.ANSWER)
+    check("owned: both queries sent across a timeout", calls(S) == ["QueryOwnedAuctions"] * 2 and first != second)
+    S.bids(lua.table())
+    S.set("ready", True)
+    check("owned: the late reply answers the first query and keeps the second outstanding",
+          S.m.Event("OWNED_AUCTIONS_UPDATED") == first and calls(S) == ["QueryOwnedAuctions"] * 2)
+    check("owned: only the second reply releases the waiting bids",
+          S.m.Event("OWNED_AUCTIONS_UPDATED") == second and calls(S)[-1] == "QueryBids" and not violations(S))
+    lua, S = fresh_world()
     a = S.look(2672)
     S.bids(lua.table(501, 502))
     S.bids(lua.table(501, 502, 503))

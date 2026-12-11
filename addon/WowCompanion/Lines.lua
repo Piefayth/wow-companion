@@ -12,6 +12,7 @@
 local S = WC.Style
 
 local LINE_PITCH = 24
+local ICON_SIZE, ICON_GAP = 18, 6
 local COL_GAP, TABLE_PAD = 18, 8
 local TABLE_AIR, TABLE_GAP = 5, 10
 local TABLE_PITCH = 16 + 2 * TABLE_AIR + 2
@@ -196,16 +197,7 @@ function WC.Lines(parent)
 		local pad = tabled and TABLE_PAD or 0
 
 		local colEnd, nameEnd, wides = {}, nil, {}
-		local hasWrapped = false
 		if cols then
-			local hasNames, hasIcons = false, false
-			for _, l in ipairs(list) do
-				if l.wrap == true then hasWrapped = true end
-				if l.cells and (l.text or "") ~= "" then
-					hasNames = true
-					if l.icon then hasIcons = true end
-				end
-			end
 			for j, c in ipairs(cols) do
 				local w = wideSmall(c.title)
 				for _, l in ipairs(list) do
@@ -215,26 +207,30 @@ function WC.Lines(parent)
 				end
 				wides[j] = w
 			end
-			-- For wrapping tables, cap the widest columns via water-filling when they would squeeze
-			-- the name column or overflow the table, so narrow columns stay intact and wide ones wrap.
-			if hasWrapped then
-				local avail = math.max(1, block - 2 * pad)
-				local minName = hasNames and (math.min(math.floor(avail * 0.35), 96) + (hasIcons and 24 or 0)) or 0
-				local gaps = (#cols - (hasNames and 0 or 1)) * COL_GAP
-				local colBudget = math.max(#cols, avail - minName - gaps)
-				local totalW = 0
-				for j = 1, #cols do totalW = totalW + wides[j] end
-				if totalW > colBudget then
-					local sorted = {}
-					for j = 1, #cols do sorted[j] = wides[j] end
-					table.sort(sorted)
-					local leftOver, cap = colBudget, math.huge
-					for k, w in ipairs(sorted) do
-						local share = leftOver / (#sorted - k + 1)
-						if w > share then cap = math.max(1, math.floor(share)) break end
-						leftOver = leftOver - w
+			-- Fit all columns, including the name, by their measured ink. Leave short columns
+			-- whole and share the remaining words' width equally among those that must wrap.
+			if list.wrap then
+				local widths = {}
+				for j, w in ipairs(wides) do widths[j] = w end
+				local nameW, inset = 0, 0
+				for _, row in ipairs(list) do
+					if row.cells and (row.text or "") ~= "" then
+						local icon = row.icon and (ICON_SIZE + ICON_GAP) or 0
+						inset = math.max(inset, icon)
+						local measure = row.kind == "dim" and wideSmall or wide
+						nameW = math.max(nameW, icon + measure(row.text))
 					end
-					for j = 1, #cols do wides[j] = math.min(wides[j], cap) end
+				end
+				if nameW > 0 then widths[#widths + 1] = nameW - inset end
+				table.sort(widths)
+				local room = block - 2 * pad - inset - (#widths - 1) * COL_GAP
+				for i, w in ipairs(widths) do
+					local share = room / (#widths - i + 1)
+					if w > share then
+						for j, wanted in ipairs(wides) do wides[j] = math.min(wanted, math.max(1, share)) end
+						break
+					end
+					room = room - w
 				end
 			end
 			local x = x0 + pad
@@ -266,7 +262,7 @@ function WC.Lines(parent)
 			fs:SetJustifyH(left and "LEFT" or "RIGHT")
 			fs:SetPoint(left and "TOPLEFT" or "TOPRIGHT", parent, "TOPLEFT", left and colEnd[j] - wides[j] or colEnd[j],
 				cy - (small and S.Baseline(S.SIZE.row, S.SIZE.caption) or 0))
-			if hasWrapped then
+			if list.wrap then
 				local w = math.max(1, wides[j])
 				fs:SetWidth(w)
 				fs:SetWordWrap(true)
@@ -361,9 +357,9 @@ function WC.Lines(parent)
 				if tabled and not boxTop then boxTop = y + air + 3 end
 				if l.icon then
 					f.icon:ClearAllPoints()
-					f.icon:SetPoint("CENTER", parent, "TOPLEFT", lead + 9, y - 9)
-					S.Icon(parent, f.icon, l.icon, l.atlas or false, 18)
-					lead = lead + 24
+					f.icon:SetPoint("CENTER", parent, "TOPLEFT", lead + ICON_SIZE / 2, y - ICON_SIZE / 2)
+					S.Icon(parent, f.icon, l.icon, l.atlas or false, ICON_SIZE)
+					lead = lead + ICON_SIZE + ICON_GAP
 				end
 				f.right:SetFontObject(S.FONT.row)
 				f.right:ClearAllPoints()
@@ -385,7 +381,7 @@ function WC.Lines(parent)
 				f.left:ClearAllPoints()
 				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", lead, y)
 				f.left:SetWidth(leftW)
-				local wraps = l.wrap ~= false and (not cols or l.wrap == true)
+				local wraps = list.wrap or (not cols and l.wrap ~= false)
 				f.left:SetWordWrap(wraps)
 				if f.left.SetNonSpaceWrap then f.left:SetNonSpaceWrap(wraps) end
 				f.left:SetMaxLines(wraps and 0 or 1)

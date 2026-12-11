@@ -364,16 +364,16 @@ function X.Reading()
 end
 
 -- what was bought this visit (the trade record's, since the house last opened), newest first
-local visitAt = 0
+local visitStart
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("AUCTION_HOUSE_SHOW")
-ev:SetScript("OnEvent", function() visitAt = time() end)
-local function boughtThisVisit()
+ev:SetScript("OnEvent", function() visitStart = #T().Record() + 1 end)
+function X.boughtThisVisit()
 	local out = {}
+	if not visitStart then return out end
 	local list = T().Record()
-	for i = #list, 1, -1 do
+	for i = #list, visitStart, -1 do
 		local t = list[i]
-		if t.at < visitAt then break end
 		if t.ev == "bought" then out[#out + 1] = t end
 	end
 	return out
@@ -1265,7 +1265,6 @@ local function buyPlace(id)
 end
 
 function X.BuyPlace(id) return buyPlace(id) end
-X.boughtThisVisit = boughtThisVisit -- the Counter's Buy door says it beside it
 -- The Buy front ------------------------------------------------------------------------------------
 local frontView = "browse"
 local frontViews = { { key = "browse", name = "Browse" }, { key = "recent", name = "Recent" }, { key = "bought", name = "Bought this visit" } }
@@ -1317,7 +1316,7 @@ function X.front.items(tool)
 		return out
 	end
 	if frontView == "bought" then
-		for i, t in ipairs(boughtThisVisit()) do
+		for i, t in ipairs(X.boughtThisVisit()) do
 			out[#out + 1] = { kind = "door", key = "bought:" .. i, name = ("%s x%d"):format(itemName(t.id), t.units or 1),
 				right = money(t.total), icon = itemIcon(t.id), tip = "item:" .. t.id, go = X.BuyPlace(t.id) }
 		end

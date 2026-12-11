@@ -21,6 +21,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
+import test_post  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 FILE = os.path.join(ROOT, "addon", "WowCompanion_Errands", "Errands.lua")
@@ -227,7 +228,14 @@ items[#items + 1] = { id = 9001, added = 0, text = 'Old buy', done = { bought = 
 items[#items + 1] = { id = 9002, added = 0, text = 'Old post', done = { posted = { item = 25, count = 3, got = 0 } } }
 items[#items + 1] = { id = 9003, added = 0, text = 'Old collect', done = { have = { item = 25, count = 9 } },
 	press = { label = 'Collect', macro = '/run WCMailCollect()' } }
+WC.Mail = { Open = function() return true end }
+local E = WC.Errands
+local send = assert(E.Add{ text = 'Send the old buy', needs = 9001, done = { sent = { to = 'Bank Alt', money = 1 } },
+    place = { nearest = 'mailbox' }, press = { label = 'Send', macro = '/run SendIt()' } })
+assert(E.State(E.Get(send)).need == 'Wait')
 SCRIPTS.OnEvent(nil, 'PLAYER_LOGIN')
+local state = E.State(E.Get(send))
+assert(state.need == 'Wait' and not state.press and state.words:find('9001'), 'missing buy released its send')
 WC.Say = say
 """)
     want("old-shape errands dropped, a press for what no kind does kept",
@@ -253,6 +261,47 @@ WC.Say = say
     want("bought counts toward the errand that pressed", lua.eval("WC.Errands.Get(MEAT).doneAt ~= nil"), True)
     want("its failure goes when it is done", lua.eval("WC.Errands.Get(MEAT).failed"), None)
     want("the other errand for that item untouched", lua.eval("WC.Errands.Get(OTHER).doneAt"), None)
+
+    lua.execute("""
+        local E = WC.Errands
+        local id = assert(E.Add{ text = "Buy and post", done = {
+            bought = { item = 25, count = 1 }, posted = { item = 25, count = 1, each = 100, length = 2 } } })
+        HEARS.AH_BOUGHT(25, 1, id)
+        local step = E.Get(id)
+        assert(not step.doneAt and E.Progress(step).kind == "posted", "finished buy stranded its post")
+        local open, count = WC.Market.Open, C_Item.GetItemCount
+        WC.Market.Open, C_Item.GetItemCount = function() return "Horde" end, function() return 1 end
+        WC.Trade.PostQuote = function() return "Ready", 1, "item:25" end
+        WC.Trade.Lengths = function() return { "2 hours", "8 hours", "24 hours" } end
+        WC.Style = { Money = tostring }
+        assert(E.State(step).press.words:find("^Post "))
+        WC.Market.Open, C_Item.GetItemCount = open, count
+    """)
+
+    # Deliver the real post model's bus messages to Errands, including unassigned receipts.
+    _, seller = test_post.fresh_world(lua)
+    lua.globals().seller = seller
+    lua.execute("""
+        local E = WC.Errands
+        local id = assert(E.Add{ text = "Post wings", done = {
+            posted = { item = 2672, count = 1, each = 5000, length = 3, bid = 3000 } } })
+        seller.set("status", 1)
+        local function post(each, length, bid)
+            local start = #seller.sent
+            seller.press(2672, 1, each, length, false, bid)
+            seller.event("AUCTION_HOUSE_AUCTION_CREATED", start + 1)
+            for i = start + 1, #seller.sent do
+                local msg = seller.sent[i]
+                if msg[1] == "AUCTION_POSTED" then HEARS.AUCTION_POSTED(unpack(msg, 2)) end
+            end
+        end
+        post(5000, 1, 3000)
+        post(5001, 3, 3000)
+        post(5000, 3, nil)
+        assert(E.Get(id).done.posted.got == 0, "a receipt on different terms counted")
+        post(5000, 3, 3000)
+        assert(E.Get(id).doneAt, "a receipt on the requested terms did not count")
+    """)
 
     # a mail sent: counted toward the errand sending to that name, any case; done when all has gone
     lua.execute("MAILED = WC.Errands.Add{ text = 'Mail leather to the bank', done = { sent = { to = 'Mule Alt', items = { [25] = 20 }, money = 100 } }, "
@@ -314,6 +363,12 @@ HAUL = WC.Errands.Add{ text = 'Collect the leather', place = { nearest = 'mailbo
     for kind in CASES:
         if not re.search(r"\b" + kind + r"\s*=", rules):
             fails.append(f"agent/*.md never names {kind}=")
+
+    with open(os.path.join(ROOT, "docs", "proposals", "ah-trading.md"), encoding="utf-8") as source:
+        design = source.read().split("## The design", 1)[1]
+    retired = re.findall(r"\bWCAH(?:Buy(?:Each)?|Cancel|Post)\b", design + rules)
+    if retired:
+        fails.append("retired auction presses in the trading instructions: " + ", ".join(sorted(set(retired))))
 
     for f in fails:
         print("FAIL", f)
