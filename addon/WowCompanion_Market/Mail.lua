@@ -9,7 +9,7 @@
 -- 2026-12-05). Taking works from code (measured 2026-11-29); returning, deleting and a COD's payment
 -- are the player's presses.
 --
--- WC.Mail.Open() -> whether a mailbox is open; WC.Mail.OpenedAt() when this character's last opened.
+-- WC.Mail.Open() -> whether a mailbox is open.
 -- WC.Mail.Inbox() -> mails, more, canLoadMore: every mail the game shows now, in its order, and how many the server
 --   has not shown yet, and whether there is room to request those. A mail: { index, sender, subject, icon, money, cod, days, read, gm, canDelete,
 --   attached (how many attachments), items = { { slot, id, n, name, icon } }, invoice ("seller", "buyer"...),
@@ -129,7 +129,6 @@ end
 
 function M.Revision() return revision end
 function M.Open() return open end
-function M.OpenedAt(who) return (WowCompanionMarketDB.mailAt or {})[who or me()] end
 -- Blizzard_MailFrame's InboxMixin:Update asks for the overflow only below 100 shown.
 local function canLoadMore(shown, total) return total and total > shown and shown < 100 end
 function M.Inbox()
@@ -700,8 +699,6 @@ f:SetScript("OnEvent", function(_, event, a)
 		-- the mailbox read as it stands now: its own update may have come before this show (it is
 		-- then the only reading of this opening, and without one what waits is "unknown")
 		keepReading()
-		WowCompanionMarketDB.mailAt = WowCompanionMarketDB.mailAt or {}
-		WowCompanionMarketDB.mailAt[me()] = time()
 	end
 	WC.Style.RedrawHeadIndicators()
 end)

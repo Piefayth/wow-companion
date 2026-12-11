@@ -791,7 +791,7 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 	elseif event == "PLAYER_LOGIN" or event == "PLAYER_MONEY" then
 		-- each character's gold at every change, read from another character and on the PC;
 		-- GetMoney() at PLAYER_LOGOUT answered 0 for every character (2026-12-02)
-		WowCompanionMarketDB.postTrace = nil -- the one-post trace before the record held every step
+		if event == "PLAYER_LOGIN" then WowCompanionMarketDB.postTrace, WowCompanionMarketDB.mailAt = nil, nil end
 		WowCompanionMarketDB.gold = WowCompanionMarketDB.gold or {}
 		WowCompanionMarketDB.gold[me()] = GetMoney()
 	elseif event == "AUCTION_HOUSE_SHOW_ERROR" then

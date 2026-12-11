@@ -278,8 +278,14 @@ if not frame then return out end
 local MAIL, OTHER = Enum.PlayerInteractionType.MailInfo, Enum.PlayerInteractionType.Auctioneer
 local open = WC.Mail.Open
 out.start = open()
+WowCompanionMarketDB.mailAt = { ["Tester Realm"] = 4 }
+for _, f in ipairs(FRAMES) do
+	if f.events.PLAYER_LOGIN then f.scripts.OnEvent(f, "PLAYER_LOGIN") end
+end
+assert(WowCompanionMarketDB.mailAt == nil, "obsolete mailbox timestamp survived login")
 FIRE("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", MAIL)
 out.shown = open()
+assert(WowCompanionMarketDB.mailAt == nil and WC.Mail.OpenedAt == nil, "opening the mailbox still publishes its timestamp")
 -- The Counter screenshot repro: attachments are not letters; header reads leave both unopened.
 INBOX = { { sender = "A", subject = "One", items = { { id = 1, n = 2 } } }, { sender = "B", subject = "Two" } }
 FIRE("MAIL_INBOX_UPDATE")
