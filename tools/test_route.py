@@ -63,7 +63,10 @@ local function widget(kind, parent)
     function m.SetPoint(self, a, rel, b, x, y) put(self, "at", a, rel, b, x, y) end
     function m.SetSize(self, w_, h) put(self, "size", w_, h) end
     function m.SetScript(self, name, fn) self[name] = fn end
-    function m.RegisterEvent() end
+    function m.RegisterEvent(self, event)
+        self.events = self.events or {}
+        self.events[event] = true
+    end
     function m.CreateLine(self) local l = widget("Line", self) LINES[#LINES + 1] = l return l end
     function m.CreateTexture(self) local t = widget("Texture", self) TEXTURES[#TEXTURES + 1] = t return t end
     function m.CreateMaskTexture(self) return widget("MaskTexture", self) end
@@ -117,10 +120,30 @@ WorldMapFrame = { IsShown = function() return MAPSHOWN end, GetMapID = function(
 """
 
 
+def saved_route_settings(pins):
+    lua = luagame.runtime()
+    lua.execute(STAND_IN)
+    lua.execute("WC.Saved = function() end; WC.SettingsPage = { Add = function() end }")
+    lua.execute(pins)
+    lua.execute("""
+        local places = { { map = 900, x = 50, y = 50 } }
+        WowCompanionPinsDB = { routeStyle = "Glow", routeDot = "Large", pins = places }
+        for _, f in ipairs(FRAMES) do
+            if f.events and f.events.ADDON_LOADED then f:OnEvent("ADDON_LOADED", "WowCompanion_Pins") end
+        end
+        assert(not WowCompanionPinsDB.routeStyle and not WowCompanionPinsDB.routeDot
+            and WowCompanionPinsDB.pins == places, "obsolete route settings survived addon load")
+        WowCompanionPinsDB.routeStyle, WowCompanionPinsDB.routeDot = "Dots", "Small"
+    """)
+    lua.execute(pins)
+    lua.execute("assert(not WowCompanionPinsDB.routeStyle and not WowCompanionPinsDB.routeDot)")
+
+
 def main():
     lua = luagame.runtime()
     lua.execute(STAND_IN)
     pins = open(os.path.join(os.path.dirname(ROUTE), "Pins.lua"), encoding="utf-8").read()
+    saved_route_settings(pins)
     lua.execute(pins[pins.index("-- where a world point"):pins.index("WC.Saved(")])  # WCPins.OnMinimap, Pins.lua's
     lua.execute(open(ROUTE, encoding="utf-8").read())
     G = lua.globals()
