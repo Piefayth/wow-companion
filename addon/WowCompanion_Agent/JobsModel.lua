@@ -33,7 +33,7 @@ M.RANK = RANK
 local RETRY_MS, TRIES = 4000, 3
 
 function M.new(deps)
-	local m = setmetatable({ deps = deps, jobs = {}, views = {}, running = 0 }, M)
+	local m = setmetatable({ deps = deps, jobs = {}, views = {}, drafts = {}, running = 0 }, M)
 	-- both are saved tables the caller owns: a table made here would be lost at
 	-- the next reload, and every line in the mailbox applied again
 	local store = assert(deps.store, "JobsModel: no store")
@@ -102,30 +102,74 @@ local function newer(view, round, revision)
 	return view.round > (round or -1) or (view.round == round and view.revision > revision)
 end
 
-function M:Drop(job)
-	local view = self.views[job.slot]
-	if view and view.lead == job.lead and view.attempt == job.attempt then
-		self.views[job.slot] = nil
+function M:Drop(job, promoting)
+	local slot = job.slot
+	local view = self.views[slot]
+	if view and view.lead == job.lead and view.attempt == job.attempt then self.views[slot] = nil end
+	local draft = self.drafts[slot]
+	if draft and draft.lead == job.lead and draft.attempt == job.attempt then
+		self.drafts[slot] = nil
+		if draft.panelDraft and not promoting then self.deps.panel(slot) end
 	end
 end
 
 function M:Preview(view)
 	if not view then
-		if not next(self.views) then return false end
-		self.views = {}
+		if not next(self.views) and not next(self.drafts) then return false end
+		for slot, draft in pairs(self.drafts) do
+			if draft.panelDraft then self.deps.panel(slot) end
+		end
+		for _, previous in pairs(self.views) do
+			local job = self.jobs[previous.lead]
+			job.round, job.revision = nil, nil
+		end
+		self.views, self.drafts = {}, {}
 		return true
 	end
+	local slot = view.slot
 	local job = self.jobs[view.lead]
-	if not job or job.state ~= "running" or job.closing or job.slot ~= view.slot
-		or job.lead ~= job.id or job.attempt ~= view.attempt or not self:Heard()
-		or not newer(view, job.round, job.revision) or not newer(view, job.mailRound, job.mailRevision) then return false end
-	if not self.views[view.slot] then
-		local count = 0
-		for _ in pairs(self.views) do count = count + 1 end
-		if count >= 6 then return false end
+	if not job or job.state ~= "running" or job.closing or job.slot ~= slot
+		or job.lead ~= job.id or job.attempt ~= view.attempt or not self:Heard() then return false end
+	local draft = self.drafts[slot]
+	if not draft or draft.lead ~= view.lead or draft.attempt ~= view.attempt then
+		draft = { lead = view.lead, attempt = view.attempt }
 	end
+	if view.kind == 2 then
+		if view.revision <= (draft.panelRev or 0) then return false end
+		draft.panelRev, draft.panelDraft = view.revision, view.spec
+		self.drafts[slot] = draft
+		self.deps.panel(slot, view.spec)
+		return true
+	end
+	if view.round < math.max(job.mailRound or 0, job.round or 0, draft.round or 0) then return false end
+	if view.kind == 1 then
+		if draft.round == view.round and view.revision < draft.revision then return false end
+		local text = draft.round == view.round and (draft.pending or draft.chatDraft) or ""
+		if view.offset > 0 then
+			if view.offset < #text then return false end
+			if view.offset > #text or draft.gap then
+				if not draft.gap then self.deps.resync() end
+				draft.gap = true
+				self.drafts[slot] = draft
+				return false
+			end
+		else text = "" end
+		draft.round, draft.revision, draft.gap = view.round, view.revision, nil
+		text = text .. view.text
+		self.drafts[slot] = draft
+		-- A resnapshot must not collapse an already visible answer.
+		if draft.chatDraft and #text < #draft.chatDraft and #text < view.total then
+			draft.pending = text
+			return false
+		end
+		draft.pending, draft.chatDraft, draft.omitted = nil, text, view.omitted
+		return true
+	end
+	if not newer(view, job.round, job.revision)
+		or view.round == job.mailRound and view.revision < job.mailRevision then return false end
+	if draft.round and view.round > draft.round then draft.pending, draft.chatDraft, draft.omitted = nil, nil, nil end
 	job.round, job.revision = view.round, view.revision
-	self.views[view.slot] = view
+	self.views[slot] = view
 	return true
 end
 
@@ -149,13 +193,15 @@ function M:merge(entry, slot)
 		if job.lead ~= id or entry.lead ~= id or entry.attempt ~= job.attempt
 			or not newer(entry, job.mailRound, job.mailRevision) then return end
 		job.mailRound, job.mailRevision = entry.round, entry.revision
-		if newer(entry, job.round, job.revision) then self:Drop(job) end
+		if newer(entry, job.round, job.revision) then self.views[slot] = nil end
+		local draft = self.drafts[slot]
+		if draft and draft.round and entry.round > draft.round then draft.pending, draft.chatDraft, draft.omitted = nil, nil, nil end
 	end
 	return job
 end
 
 -- Between accepting a numbered final and JOB_MESSAGE no refresh may resurrect this group.
-function M:Closing(inbox)
+function M:Closing(inbox, promoting)
 	local slot = inbox.slot or ""
 	local function ends(e)
 		local job = self.jobs[e.job]
@@ -169,7 +215,7 @@ function M:Closing(inbox)
 	for _, job in pairs(self.jobs) do
 		if job.slot == slot and job.state == "running" and (job.lead or job.id) == lead then
 			job.closing = true
-			self:Drop(job)
+			self:Drop(job, promoting)
 		end
 	end
 	return lead

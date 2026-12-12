@@ -1,4 +1,4 @@
-//! Disposable progress snapshots. Producers never own a file or wait on the sender.
+//! Latest per-launch state. Only the stream worker reserves or publishes fonts.
 mod bank;
 mod ttf;
 mod wire;
@@ -14,12 +14,12 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-pub(crate) use wire::{CAPTION, DETAIL, PREVIEW, View, clip};
+pub(crate) use wire::{CAPTION, DETAIL, PANEL, PREVIEW, View, clip};
 
 pub(crate) fn conversation(slot: &str) -> Option<u8> {
     wow_companion_voice::Slot::CONVERSATIONS.iter().position(|s| s.key() == slot).map(|n| n as u8)
 }
-use wire::{CONVERSATIONS, Record};
+use wire::{Batch, CONVERSATIONS};
 
 // Two confirmations, their gap and six frames at 60 Hz. Measure on the trial client.
 const SPACING: Duration = Duration::from_millis(650);
@@ -28,9 +28,80 @@ const COOLDOWN: Duration = Duration::from_millis(1250);
 
 #[derive(Default)]
 struct Cell {
-    latest: Option<Record>,
-    due: Option<Instant>,
-    retired: Option<(u64, u32)>,
+    latest: View,
+    activity: bool,
+    chat: Option<usize>,
+    panel: Vec<u8>,
+    panel_rev: u32,
+    chunk: Option<usize>,
+    retired: (u64, u32),
+}
+
+impl Cell {
+    fn dirty(&self) -> bool {
+        self.activity || self.chat.is_some() || self.chunk.is_some()
+    }
+
+    fn snapshot(&mut self) {
+        self.activity = self.latest.revision > 0;
+        self.chat = self.activity.then_some(0);
+        self.chunk = (self.panel_rev > 0).then_some(0);
+    }
+
+    fn accept(&mut self, v: &View) -> bool {
+        let key = (v.lead_job, v.attempt);
+        let old = (self.latest.lead_job, self.latest.attempt);
+        if key <= self.retired || key < old { return false }
+        if key > old {
+            *self = Self::default();
+            self.latest = View { conv: v.conv, lead_job: v.lead_job, attempt: v.attempt, ..View::default() };
+        }
+        true
+    }
+
+    fn offer(&mut self, v: View) {
+        if !self.accept(&v) { return }
+        let old = &self.latest;
+        if (v.round, v.revision) <= (old.round, old.revision) { return }
+        let offset = self.chat.unwrap_or(old.preview.len());
+        if old.round != v.round || !v.preview.starts_with(&old.preview[..offset])
+            || (v.omitted != old.omitted && v.preview.len() == offset) {
+            self.chat = Some(0);
+        } else if v.preview.len() != offset {
+            self.chat = Some(offset);
+        }
+        self.activity |= old.revision == 0 || old.round != v.round || !old.same_activity(&v);
+        self.latest = v;
+    }
+
+    fn panel(&mut self, v: &View, bytes: Vec<u8>) {
+        if bytes.len() > PANEL || !self.accept(v) || v.round < self.latest.round { return }
+        if self.panel_rev > 0 && self.panel == bytes { return }
+        self.panel = bytes;
+        self.panel_rev += 1;
+        self.chunk = Some(0);
+    }
+
+    fn emit(&mut self, lane: usize, batch: &mut Batch, slots: usize) -> bool {
+        let v = &self.latest;
+        match lane {
+            0 if self.activity => {
+                if !batch.push(&v.activity(), slots) { return false }
+                self.activity = false;
+            }
+            1 if let Some(at) = self.chat => {
+                let (record, end) = v.chat(at);
+                if !batch.push(&record, slots) { return false }
+                self.chat = (end < v.preview.len()).then_some(end);
+            }
+            2 if let Some(i) = self.chunk => {
+                if !batch.push(&v.panel(self.panel_rev, &self.panel, i), slots) { return false }
+                self.chunk = ((i+1)*wire::CHUNK < self.panel.len()).then_some(i+1);
+            }
+            _ => {}
+        }
+        true
+    }
 }
 
 #[derive(Default)]
@@ -42,72 +113,28 @@ struct Queue {
 }
 
 impl Queue {
-    fn offer(&mut self, r: Record, now: Instant) {
-        let v = &r.0;
-        let c = &mut self.cells[v.conv as usize];
-        let key = (v.lead_job, v.attempt);
-        if c.retired.is_some_and(|k| key <= k) {
-            return;
-        }
-        if let Some(old) = &mut c.latest {
-            let o = &mut old.0;
-            if (key, v.round, v.revision) <= ((o.lead_job, o.attempt), o.round, o.revision) {
-                return;
-            }
-            o.revision = v.revision;
-            if o == v {
-                return;
-            }
-        }
-        c.latest = Some(r);
-        c.due.get_or_insert(now);
-    }
-
-    // A reloaded UI can only catch up from a fresh snapshot.
-    fn joined(&mut self, session: u64, now: Instant) {
-        if self.session == Some(session) {
-            return;
-        }
-        self.session = Some(session);
-        for c in &mut self.cells {
-            if c.latest.is_some() {
-                c.due = Some(now);
-            }
-        }
+    fn snapshot(&mut self) {
+        for c in &mut self.cells { c.snapshot() }
     }
 
     fn retire(&mut self, conv: u8, lead: u64, attempt: u32) {
         if let Some(c) = self.cells.get_mut(conv as usize) {
             let key = (lead, attempt);
-            c.retired = c.retired.max(Some(key));
-            if c.latest
-                .as_ref()
-                .is_some_and(|r| (r.0.lead_job, r.0.attempt) <= key)
-            {
-                c.latest = None;
-                c.due = None;
+            if (c.latest.lead_job, c.latest.attempt) <= key {
+                *c = Cell { retired: c.retired.max(key), ..Cell::default() };
             }
         }
     }
 
-    fn due(&self) -> Option<Instant> {
-        self.cells
-            .iter()
-            .filter_map(|c| c.due)
-            .min()
-            .map(|d| self.earliest.map_or(d, |t| t.max(d)))
-    }
-
-    fn freeze(&mut self) -> Vec<Record> {
-        let mut out = Vec::new();
-        for i in 0..CONVERSATIONS {
-            let c = &mut self.cells[(self.first + i) % CONVERSATIONS];
-            if c.due.take().is_some() {
-                out.push(c.latest.clone().unwrap())
-            }
+    // Round robin over all producers, including partially sent snapshots.
+    fn freeze(&mut self, slots: usize) -> Batch {
+        let mut batch = Batch::default();
+        while self.cells.iter().any(Cell::dirty) {
+            let c = &mut self.cells[self.first / 3];
+            if !c.emit(self.first % 3, &mut batch, slots) { break }
+            self.first = (self.first + 1) % (CONVERSATIONS * 3);
         }
-        self.first = (self.first + 1) % CONVERSATIONS;
-        out
+        batch
     }
 }
 
@@ -117,17 +144,38 @@ static WORKER: Mutex<Option<thread::JoinHandle<()>>> = Mutex::new(None);
 
 fn joined(session: u64) {
     if let Some(q) = QUEUE.lock().unwrap().as_mut() {
-        q.joined(session, Instant::now());
+        if q.session != Some(session) {
+            q.session = Some(session);
+            q.snapshot();
+            MOVED.notify_one();
+        }
+    }
+}
+
+pub(crate) fn snapshot() {
+    if let Some(q) = QUEUE.lock().unwrap().as_mut() {
+        q.snapshot();
         MOVED.notify_one();
     }
 }
 
-pub(crate) fn offer(view: View) {
-    if let Some(r) = Record::new(view) {
+pub(crate) fn offer(view: View, panel: Option<Vec<u8>>) {
+    if view.valid() {
         if let Some(q) = QUEUE.lock().unwrap().as_mut() {
-            q.offer(r, Instant::now());
+            let cell = &mut q.cells[view.conv as usize];
+            if let Some(bytes) = panel { cell.panel(&view, bytes) }
+            cell.offer(view);
             MOVED.notify_one();
         }
+    }
+}
+
+pub(crate) fn panel(view: &View, bytes: Vec<u8>) {
+    if let Some(q) = QUEUE.lock().unwrap().as_mut() {
+        if let Some(cell) = q.cells.get_mut(view.conv as usize) {
+            cell.panel(view, bytes);
+        }
+        MOVED.notify_one();
     }
 }
 
@@ -240,8 +288,7 @@ fn run(bank: &mut bank::Bank, mut cleanup: Cleanup) -> io::Result<()> {
             return Ok(());
         }
         let j = bell(bank.state.next_seq);
-        let due = q
-            .due()
+        let due = q.cells.iter().any(Cell::dirty).then_some(q.earliest.unwrap_or(now))
             .filter(|_| bank.state.next_slot <= wire::CAPACITY)
             .map(|d| cleanup[j as usize - 1].map_or(d, |t| t.max(d)));
         if !due.is_some_and(|d| d <= now) {
@@ -256,10 +303,10 @@ fn run(bank: &mut bank::Bank, mut cleanup: Cleanup) -> io::Result<()> {
             }
             continue;
         }
-        let records = q.freeze();
+        let records = q.freeze(6.min((wire::CAPACITY + 1 - bank.state.next_slot) as usize));
         drop(guard);
         let s = &bank.state;
-        let frames = wire::batch(&records, s.generation, s.next_seq, s.next_slot)?;
+        let frames = records.frames(s.generation, s.next_seq, s.next_slot)?;
         let at = publish(bank, &frames, bank::Bank::check, inbox::advertise_stream)?;
         if let Some(q) = QUEUE.lock().unwrap().as_mut() { q.earliest = Some(at + SPACING); }
         cleanup[j as usize - 1] = Some(at + COOLDOWN);
@@ -291,69 +338,84 @@ fn publish(
 }
 
 #[cfg(test)]
+pub(crate) fn fixtures() -> std::path::PathBuf {
+    std::env::temp_dir().join("wc-stream-tests")
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn offers_replace_unreserved_values_until_close() {
-        assert!(QUEUE.lock().unwrap().is_none());
-        *QUEUE.lock().unwrap() = Some(Queue::default());
-        for conv in 0..6 {
-            for revision in 1..50 {
-                offer(View {
-                    revision,
-                    preview: revision.to_string(),
-                    ..wire::example(conv)
-                });
-            }
-        }
-        retire(4, 42, 1);
-        offer(wire::example(4));
-        let frozen = QUEUE
-            .lock()
-            .unwrap()
-            .as_mut()
-            .unwrap()
-            .freeze();
-        assert_eq!(frozen.len(), 5);
-        assert!(frozen.iter().all(|r| r.0.revision == 49 && r.0.conv != 4));
-        close();
-        offer(wire::example(0));
-        assert!(QUEUE.lock().unwrap().is_none());
+    fn growing_replaced_and_joined() {
+        let mut q = Queue::default();
+        let mut v = wire::example(0);
+        v.preview = "a".repeat(PREVIEW - 4);
+        q.cells[0].offer(v.clone());
+        assert_eq!(q.freeze(6).frames(1,1,1).unwrap().len(), 6);
+        assert_eq!(q.cells[0].chat, Some(wire::CHUNK * 5));
+        q.snapshot();
+        assert_eq!(q.cells[0].chat, Some(0));
+        for _ in 0..3 { q.freeze(6); }
+        assert!(!q.cells[0].dirty());
+        v.preview.push('🚀');
+        v.revision += 1;
+        q.cells[0].offer(v.clone());
+        assert_eq!(q.cells[0].chat, Some(PREVIEW-4));
+        assert!(!q.cells[0].activity);
+        q.freeze(6);
+        v.preview = "reset".into();
+        v.revision += 1;
+        q.cells[0].offer(v.clone());
+        assert_eq!(q.cells[0].chat, Some(0));
+        q.retire(0,42,1);
+        q.cells[0].offer(v.clone());
+        assert!(!q.cells[0].dirty());
+        v.attempt += 1;
+        q.cells[0].offer(v);
+        assert!(q.cells[0].dirty());
+        assert_eq!((bell(16), bell(17)), (16,1));
     }
 
     #[test]
-    fn latest_only_rotation_deadlines_and_retirement() {
+    fn six_conversations_share_the_cursor() {
         let mut q = Queue::default();
-        let now = Instant::now();
-        let mut v = wire::example(0);
-        q.offer(Record::new(v.clone()).unwrap(), now);
-        assert_eq!(q.due(), Some(now));
-        q.freeze();
-        q.earliest = Some(now + SPACING);
-        for n in 2..=100 {
-            v.revision = n;
-            v.preview = n.to_string();
-            q.offer(Record::new(v.clone()).unwrap(), now);
+        for (i, cell) in q.cells.iter_mut().enumerate() {
+            let mut v = wire::example(i as u8);
+            v.preview = "x".repeat(PREVIEW);
+            cell.offer(v.clone());
+            cell.panel(&v, vec![1; PANEL]);
         }
-        assert_eq!(q.due(), Some(now + SPACING));
-        q.offer(Record::new(wire::example(1)).unwrap(), now);
-        assert_eq!(q.due(), Some(now + SPACING));
-        let batch = q.freeze();
-        assert_eq!((batch[0].0.conv, batch[1].0.revision), (1, 100));
-        q.retire(0, 42, 1);
-        q.offer(Record::new(v.clone()).unwrap(), now);
-        assert!(q.due().is_none());
-        v.attempt = 2;
-        q.offer(Record::new(v).unwrap(), now);
-        q.retire(0, 42, 1);
-        assert!(q.due().is_some());
-        q.freeze();
-        q.joined(5, now);
-        assert_eq!(q.freeze().len(), 2);
-        q.joined(5, now);
-        assert_eq!(q.due(), None);
-        q.joined(6, now);
-        assert_eq!(q.freeze().len(), 2);
-        assert_eq!((bell(16), bell(17)), (16, 1));
+        for i in 0..3 {
+            assert_eq!(q.freeze(6).frames(1, 1+i, 1+6*i).unwrap().len(), 6);
+        }
+        for cell in q.cells {
+            assert!(!cell.activity);
+            assert_eq!(cell.chat, Some(wire::CHUNK));
+            assert_eq!(cell.chunk, Some(1));
+        }
+    }
+
+    #[test]
+    fn concurrent_drafts() {
+        let mut q = Queue::default();
+        let mut v = wire::example(0);
+        v.preview = "Growing 🚀\n".repeat(180);
+        let panel = crate::agent::panel::draft(&serde_json::json!({"title":"Live","sections":[
+            {"kind":"facts","rows":[{"kind":"count","label":"Found","n":42}]},
+            {"kind":"list","entries":[{"label":"a".repeat(1500)}]}
+        ]})).unwrap();
+        q.cells[0].offer(v.clone());
+        q.cells[0].panel(&v, panel);
+        let frames = q.freeze(6).frames(1,1,1).unwrap();
+        assert!(!q.cells[0].dirty());
+        assert!((2..=6).contains(&frames.len()));
+        fs::create_dir_all(fixtures()).unwrap();
+        fs::write(fixtures().join("drafts.bin"), frames.concat()).unwrap();
+        q.snapshot();
+        assert_eq!(q.cells[0].chunk, Some(0));
+        q.cells[0].panel(&v, vec![]);
+        assert_eq!(q.cells[0].panel_rev, 2);
+        assert_eq!(v.panel(2, &[], 0)[22],1);
     }
 }

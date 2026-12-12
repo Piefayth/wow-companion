@@ -1107,7 +1107,7 @@ function PB.Build(spec, viewKey, opts)
 		flow = {},
 		hasLive = false,
 	}
-	if opts.reload then flowOf(out, function() addActions(out, RELOAD) end) end
+	if opts.reload and not opts.draft then flowOf(out, function() addActions(out, RELOAD) end) end
 	if not spec then return out end
 	-- the answer's lead, said first and above everything that supports it (WC.Lines' lead)
 	if type(spec.lead) == "string" and spec.lead ~= "" then
@@ -1166,7 +1166,7 @@ function PB.Build(spec, viewKey, opts)
 				elseif ty == "plan" then addPlan(out, sec)
 				elseif ty == "inventory" then addInventory(out, sec)
 				elseif ty == "live" then addLive(out, sec, owned)
-				elseif ty == "actions" then addActions(out, sec, opts.openInTab)
+				elseif ty == "actions" and not opts.draft then addActions(out, sec, opts.openInTab)
 				elseif ty == "facts" then addFacts(out, sec) end
 			end
 			if ty == "compare" and isGear(sec) then addGearCompare(out, sec)
@@ -1205,6 +1205,18 @@ function PB.Build(spec, viewKey, opts)
 		end
 	end
 
+	if opts.draft then
+		-- Project display fields only. No row retains a destination, widget,
+		-- protected press, map interaction or callback before Mail commits.
+		for i, row in ipairs(out.items) do
+			out.items[i] = WC.Row.Fact {
+				key = row.key, label = row.label, name = row.name, detail = row.detail,
+				right = row.right, icon = row.icon, atlas = row.atlas, weight = row.weight,
+				cells = row.cells, facts = row.facts, parts = row.parts,
+			}
+		end
+		out.map, out.stages, out.placeSpot, out.address, out.hasLive = nil, nil, nil, nil, false
+	end
 	out.title = out.title or "Panel"
 	return out
 end

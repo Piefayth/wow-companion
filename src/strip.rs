@@ -474,6 +474,11 @@ fn serve_one(slot: &str, what: &Ask, seconds: f64) -> Result<Vec<u8>, String> {
 /// ledger returns its job. On rejection the strip times out with the draft intact.
 fn command_receipt(text: &str, command: &mut impl FnMut(String) -> io::Result<Option<u64>>) -> Option<Msg> {
     let nonce = command_nonce(text)?;
+    // A fresh font snapshot is its own receipt. Never spend Mail on it.
+    if text.split_whitespace().skip(2).eq(["stream"]) {
+        crate::stream::snapshot();
+        return None;
+    }
     Some(match command(text.replace('\n', " ")) {
         Ok(Some(job)) => crate::message::read(nonce).flag("accepted", true).int("job", job),
         Ok(None) => crate::message::read(nonce),
@@ -642,6 +647,7 @@ mod tests {
         assert_eq!(crate::message::read_of(&accepted), Some("17943"));
         assert!(accepted.has("accepted"));
         assert_eq!(accepted.int_of("job"), Some(42));
+        assert!(command_receipt("WCCMD 2 stream", &mut |_| unreachable!()).is_none());
         let transport = command_receipt("WCCMD 1 set speech none", &mut |_| Ok(None)).unwrap();
         assert!(!transport.has("accepted"));
     }

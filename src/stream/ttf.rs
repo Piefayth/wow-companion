@@ -142,7 +142,7 @@ mod tests {
             &FONT.extract(&dst).unwrap()[256..260],
             &[0x29, 5, 0x8c, 0x73]
         );
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/stream-tests");
+        let dir = super::super::fixtures();
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("Cal.ttf"), &dst).unwrap();
         for n in [CELLS, 37, 0] {

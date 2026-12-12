@@ -1,8 +1,9 @@
-"""Offline FSB2 oracle. Run the guarded Rust tests first to produce target/stream-tests/*.ttf."""
+"""Offline FSB2 oracle. Run the guarded Rust tests first with the same temp root."""
 import io
 import random
 import struct
 import unittest
+import tempfile
 import zlib
 from pathlib import Path
 
@@ -13,7 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 LINK = ROOT / "addon/WowCompanion_Link"
 SCALES = (.53, .60, .64, .71, .75, .85, .90, 1, 1.10, 1.15, 1.25, 1.33)
 HEADER = struct.Struct(">4sBIHHHHH")
-PREFIX = struct.Struct(">BBBBHHQIIIHHH")
+PREFIX = struct.Struct(">BBQIIIBBBHHBB")
+FIXTURES = Path(tempfile.gettempdir()) / "wc-stream-tests"
 RAMP = bytes(range(256)) + bytes.fromhex("29058c73")
 STARTUP = (LINK.parent / "WowCompanion/Startup.lua").read_bytes().split(b"-- kept >>>")[1].split(b"\n", 1)[1].split(b"-- <<< kept")[0]
 
@@ -22,13 +24,17 @@ def crc(data):
     return struct.pack(">I", zlib.crc32(data))
 
 
-def record(conv=0, preview=b"Hi", lead=42, detail=b"", caption=b""):
-    return PREFIX.pack(conv, 4, 0, 0, 0, 0, lead, 1, 0, 1, len(detail), len(preview), len(caption)) + detail + preview + caption
+def record(conv=0, detail=b"", lead=42, caption=b"Hi"):
+    return PREFIX.pack(0, conv, lead, 1, 0, 1, 4, 0, 0, 0, 0, len(detail), len(caption)) + detail + caption
+
+
+def chat(data, offset=0, total=None):
+    return struct.pack(">BBQIIIBHHH", 1, 0, 42, 1, 0, 1, 0, offset, len(data) if total is None else total, len(data)) + data
 
 
 def packet(slot=1, seq=1, end=None, raw=None, compress=False):
     end = end or slot
-    raw = raw or b"\1" + record()
+    raw = raw or b"a" + record()
     body = zlib.compress(raw) if compress else raw
     head = HEADER.pack(b"FSB2", 2*(end > slot)+compress, 1, seq, slot, end, len(raw), len(body))
     return head + body + crc(head + body)
@@ -229,7 +235,7 @@ class Channel(unittest.TestCase):
         g = lua.globals()
         blank = (ROOT / "src/stream/blank.ttf").read_bytes()
         for key in ["Cal", "0", "37", "1043", "Batch"]:
-            data = (ROOT / "target/stream-tests" / (key + ".ttf")).read_bytes()
+            data = (FIXTURES / (key + ".ttf")).read_bytes()
             self.assertEqual(len(data), 9996)
             self.assertEqual(sum(struct.unpack(">2499I", data)) & 0xffffffff, 0xb1b0afba)
             table = {name: (start, n) for name, _, start, n in
@@ -255,7 +261,7 @@ class Channel(unittest.TestCase):
                 self.assertEqual((flags, gen, seq, k, end), (1, 1, 1, 1, 1))
                 self.assertEqual(crc(frame[:19+n]), frame[19+n:23+n])
                 raw = zlib.decompress(frame[19:19+n])
-                self.assertEqual(raw, b"\6"+b"".join(record(i) for i in range(6)))
+                self.assertEqual(raw, b"f"+b"".join(record(i) for i in range(6)))
                 self.assertEqual(len(raw), plain)
             else:
                 want = RAMP if key == "Cal" else bytes(i % 256 for i in range(int(key)))
@@ -269,6 +275,53 @@ class Channel(unittest.TestCase):
                     status, views, _ = g.decode(frame, 5)
                     self.assertEqual((status, len(views)), (b"done", 6))
         print("FreeType: 5 Rust fonts x 1,046 cells x 12 scales, 6-record compressed batch decoded")
+
+    def test_rust_drafts(self):
+        lua = runtime()
+        g = lua.globals()
+        frames = (FIXTURES / "drafts.bin").read_bytes()
+        index = 0
+        while frames:
+            index += 1
+            n = HEADER.unpack_from(frames)[-1]+23
+            g.files[index], frames = frames[:n], frames[n:]
+        self.assertIn(index, range(2, 7))
+        g.cost = .02
+        lua.execute((LINK.parent / "WowCompanion_Agent/JobsModel.lua").read_bytes())
+        g.expected = "Growing 🚀\n".encode()*180
+        lua.execute(b"""
+            assert(start(1,1)) calibrated() play(true) play(true) drain(1)
+            local panel
+            local model = WC.JobsModel.new({store={},lines={},now=GetTime,wall=time,heard=function() return true end,
+                panel=function(_,v) panel=v end})
+            model:Mail({{job=42,state="running",slot="",lead=42,attempt=1}})
+            for _,v in ipairs(views) do assert(model:Preview(v)) end
+            assert(model.views[""].caption=="Hi" and model.drafts[""].chatDraft==expected)
+            assert(panel.title=="Live" and panel.sections[1].rows[1].n==42 and #panel.sections[2].entries[1].label==1500)
+            assert(not model.store.jobs[42].chatDraft and not model.store.jobs[42].panelDraft)
+            model:Apply({slot="",list={{job=42,state="failed"}}})
+            assert(not panel and not next(model.drafts))
+        """)
+
+    def test_panel_gap_clear_and_resync(self):
+        lua = runtime()
+        g = lua.globals()
+        def panel(index, count, data, clear=0):
+            return b"a"+struct.pack(">BBQIIIBBBH", 2, 0, 42, 1, 0, 1, clear, index, count, len(data))+data
+        g.files[1] = packet(raw=panel(1, 2, b"x"))
+        g.files[2] = packet(2, 2, raw=panel(0, 1, b"", 1))
+        lua.execute(b"""
+            requests=0
+            WowCompanion_Strip={Command=function(cmd) assert(cmd=="stream") requests=requests+1 end}
+            assert(start(1,1)) calibrated() play(true) play(true) drain(1)
+            assert(requests==1 and #views==0)
+            play(true) play(true) drain(2)
+            assert(#views==1 and views[1].kind==2 and views[1].clear)
+            assert(start(4,4) and requests==2)
+        """)
+        for raw in [panel(0, 0, b""), panel(0, 7, b""), panel(0, 1, b"return 1"),
+                    panel(0, 1, b"invalid", 1), panel(0, 2, b"x"), panel(0, 1, b"\\5\\0\\0")]:
+            self.assertEqual(g.decode(packet(raw=raw), 5)[0], b"reject")
 
     def test_inflate(self):
         lua = runtime()
@@ -297,31 +350,31 @@ class Channel(unittest.TestCase):
         g = lua.globals()
         g.cost = .1
         text = "🐉\n|Hitem:1|h".encode()
-        good = packet(raw=b"\1"+record(lead=2**53-1, preview=text))
+        good = packet(raw=b"a"+record(lead=2**53-1, detail=text))
         status, views, slices = g.decode(good, 1)
-        self.assertEqual((status, views[1].lead, views[1].preview), (b"done", 2**53-1, text))
+        self.assertEqual((status, views[1].lead, views[1].detail), (b"done", 2**53-1, text))
         self.assertGreater(slices, 1)
-        self.assertEqual(packet()[-4:].hex(), "c6035bf9")
+        self.assertEqual(packet()[-4:].hex(), "e210bdbd")
         for off, val in enumerate([b"FSB1", 4, 2, 2, 2, 8, 1025, 1021]):
             fields = list(HEADER.unpack_from(good))
             fields[off] = val
             data = HEADER.pack(*fields) + good[19:-4]
             self.assertEqual(g.decode(data+crc(data), 1)[0], b"reject")
-        for off, val in enumerate([6, 9, 8, 8, 0, 1, 2**53, 0, 0, 0, 161, 697, 113]):
-            if off in (4, 8):
+        for off, val in enumerate([3, 6, 2**53, 0, 0, 0, 9, 8, 4, 0, 1, 161, 113]):
+            if off in (4, 9):
                 continue
             fields = list(PREFIX.unpack_from(record()))
             fields[off] = val
-            self.assertEqual(g.decode(packet(raw=b"\1"+PREFIX.pack(*fields)+b"Hi"), 1)[0], b"reject")
+            self.assertEqual(g.decode(packet(raw=b"a"+PREFIX.pack(*fields)+b"Hi"), 1)[0], b"reject")
         for bad in [b"\0", b"\x7f", b"\t", b"\xc0\x80", b"\xc2\x80", b"\xed\xa0\x80", b"\xf4\x90\x80\x80",
                     b"\xff", b"\xe0\x80\x80", b"\xf0\x80\x80\x80", b"\xf0\x90", b"\xc3a"]:
-            self.assertEqual(g.decode(packet(raw=b"\1"+record(preview=bad)), 1)[0], b"reject")
-        for raw in [b"\0", b"\1"+record(lead=0), b"\1"+record()[:-1], b"\1"+record()+b"!",
-                    b"\2"+record()*2, b"\1"+record(preview=b"x"*697), b"\1"+record(detail=b"x"*161),
-                    b"\1"+record(caption=b"x"*113), b"\1\0\4\0\1"+record()[4:]]:
+            self.assertEqual(g.decode(packet(raw=b"a"+chat(bad)), 1)[0], b"reject")
+        for raw in [b"\0", b"a"+record(lead=0), b"a"+record()[:-1], b"a"+record()+b"!",
+                    b"b"+record()*2, b"a"+chat(b"x", 1, 1), b"a"+chat(b"x", total=16385), b"a"+record(detail=b"x"*161),
+                    b"a"+record(caption=b"x"*113), b"\1\0\4\0\1"+record()[4:]]:
             self.assertEqual(g.decode(packet(raw=raw), 1)[0], b"reject")
         for n in [1020, 1024]:
-            raw = b"\2"+record(preview=b"a"*696, detail=b"b"*160)+record(1, b"z"*(n-925))
+            raw = b"a"+chat(b"a"*(n-30))
             self.assertEqual(len(raw), n)
             self.assertEqual(g.decode(packet(raw=raw, compress=n > 1020), 1)[0], b"done")
         print("FSB2: header, record, UTF-8, pipe, CRC, length and 53-bit boundaries")
@@ -340,7 +393,7 @@ class Channel(unittest.TestCase):
             g.k, g.q, g.last = k, q, end
             g.cost, g.scale = rng.choice([0, .01, .05, .1]), rng.choice(SCALES)
             for slot in range(k, end+1):
-                g.files[slot] = packet(slot, q, end, b"\1"+record(slot-k, b"abc"*80), True)
+                g.files[slot] = packet(slot, q, end, b"a"+record(slot-k, b"abc"*50), True)
             lua.execute(b"""
                 assert(start(k,q))
                 busy=true tick() busy=false
@@ -530,7 +583,7 @@ class Channel(unittest.TestCase):
             model:Mail({{job=42,state="running",slot="",lead=42,attempt=1}})
             assert(WC.Stream.Join(ad(1,1),1))
             calibrated() play(true) play(true) drain(1)
-            assert(model.views[""].preview=="Hi")
+            assert(model.views[""].caption=="Hi")
             stale=true tick()
             assert(not next(model.views) and not WC.Stream.State().armed)
             stale=false

@@ -1,6 +1,6 @@
 """Run Agent's real log and job handlers on the window frame stand-ins.
 
-Check fixed-height preview paints, scroll anchors, mouse and controller job
+Check growing drafts, scroll anchors, mouse and controller job
 targets, heartbeat loss and the final handoff with later messages and combat.
 Run with python -I tools/guard.py tools/test_transcript_live.py (needs lupa).
 """
@@ -31,10 +31,10 @@ local t = WC.Transcript.newTranscript(window)
 debugprofilestop = debugprofilestop or CPU_MS
 t:Add({who="you", text="what is in my bags", job=1})
 local live = t:AddLive("Claude", "0s  reading")
-local placed = live.line.fs:GetStringHeight()
 local below = t.height
-t:SetLive(live, "41s  running python -I tools/guard.py tools/auctions.py tick --house Horde and reading every listing it kept since the last read...")
-return ("%d then %d high, %s"):format(placed, live.line.fs:GetStringHeight(), t.height == below and "nothing under it moved" or "the lines under it moved")
+t:SetLive(live, "Reading", "Claude", ("A paragraph.\n\n"):rep(100))
+assert(t.height > below and live.line.fs:GetText()=="Reading")
+return "grew"
 """
 
 # what Jobs.lua reads of the rest of the addon and the game, stood in
@@ -149,7 +149,8 @@ WC.Link.Handle = function(kind,fn) if kind=="log" then LOG=fn end end
 WC.PanelShown = function() return true end
 WC.Board = {toastBoard=function() end,SetPoster=function() end}
 WC.Clip = function(s) return s end
-WC.Panel = {SetRunCaption=function(_,text) CAPTION=text end}
+WC.Panel = {SetRunCaption=function(_,text) CAPTION=text end,
+    ShowDraft=function(_,spec) PAGE=spec end, ClearDraft=function() PAGE=nil end}
 C_Timer.NewTicker = function() return {Cancel=function() end} end
 WC.Saved = function() end
 WC.CursorLocked = function() return false end
@@ -180,8 +181,9 @@ local function start(id)
     WC.Send("JOB_MESSAGE",{kind="progress",started=true,state="running",job=id,lead=id,attempt=1,slot="",text="thinking"})
 end
 local function draft(id,n,text)
-    WC.Send("STREAM_VIEW",{slot="",lead=id,attempt=1,round=0,revision=n,preview=text,
-        phase=4,caption="writing",detail="",tool=5,active_tools=2,active_helpers=1,omitted=true})
+    WC.Send("STREAM_VIEW",{kind=0,slot="",lead=id,attempt=1,round=0,revision=n,
+        phase=4,caption="writing",detail="Reading",tool=5,active_tools=2,active_helpers=1})
+    WC.Send("STREAM_VIEW",{kind=1,slot="",lead=id,attempt=1,round=0,revision=n,offset=0,total=#text,text=text})
 end
 local function final(id,n)
     return {job=id,state="answered",list={{job=id,state="answered"}},who="claude",text="**Final**",n=n}
@@ -189,76 +191,83 @@ end
 deliver({who="you",text="first",job=10,state="queued",n=1})
 start(10)
 local live=t.live
-local height,previous = t.height,offset
+local height = t.height
 local refresh,place,markdown=WC.Jobs.Refresh,t.Place,t.Markdown
 local function forbidden() error("expensive operation on a delta") end
 WC.Jobs.Refresh,t.Place,t.Markdown=forbidden,forbidden,forbidden
 visible=false
 draft(10,1,"hidden")
-assert(not live.line.fs:GetText():find("hidden"))
+assert(not live.body.fs:GetText():find("hidden"))
 visible=true
 COMBAT=true
 draft(10,2,"combat")
-assert(not live.line.fs:GetText():find("combat"))
+assert(not live.body.fs:GetText():find("combat"))
 COMBAT=false
 WC.Jobs.Refresh=refresh
 t.Place,t.Markdown=place,markdown
 AFTER()
-assert(live.line.fs:GetText()=="...combat")
-WC.Jobs.Refresh,t.Place,t.Markdown=forbidden,forbidden,forbidden
-local function detail(n,phase,body)
-    WC.Send("STREAM_VIEW",{slot="",lead=10,attempt=1,round=0,revision=n,preview="",
-        phase=phase,caption="Reading Stream.lua",detail=body,tool=1,active_tools=1,active_helpers=0,omitted=false})
+assert(live.body.fs:GetText()=="combat")
+local function onlyLive(self,row,...)
+    assert(row==live.line or row==live.body, "history was laid out again")
+    return place(self,row,...)
 end
-for phase=2,3 do
-    detail(phase+1,phase,"Reading Stream.lua\nDone: Searching |T")
-    assert(live.line.fs:GetText()=="Reading Stream.lua" and live.tail.fs:GetText()=="Done: Searching ||T")
-    assert(CAPTION=="Reading Stream.lua")
+WC.Jobs.Refresh,t.Place,t.Markdown=forbidden,onlyLive,forbidden
+local body="# Heading\n\n- **Bold** and `code` |T\n"..("A longer paragraph here.\n\n"):rep(80)
+draft(10,3,body)
+WC.Send("STREAM_VIEW",{kind=2,slot="",lead=10,attempt=1,revision=1,spec={title="First"}})
+assert(PAGE.title=="First" and t.live==live)
+local rendered=live.body.fs:GetText()
+for _,word in ipairs({"|cffffd100Heading","•","|cfff4ecdcBold","|cff9ad5ffcode","||T"}) do
+    assert(rendered:find(word,1,true),word)
 end
-local width=live.line.fs:GetWidth()
-live.line.fs:SetWidth(78)
-live.tail.fs:SetWidth(78)
-detail(5,1,"Checking\nthese files")
-assert(live.line.fs:GetText():match("^Checking%s*$") and live.tail.fs:GetText():match("^%s*these files$"))
-WC.Send("STREAM_VIEW",{slot="",lead=10,attempt=1,round=0,revision=6,preview=("é|"):rep(10).."🚀",
-    phase=4,caption="Writing",detail="",tool=1,active_tools=0,active_helpers=0,omitted=false})
-assert(live.line.fs:GetText():sub(1,3)=="..." and live.tail.fs:GetText():sub(-4)=="🚀")
-for _,row in ipairs({live.line,live.tail}) do
-    local text=row.fs:GetText()
-    assert(#text<=13 and text:gsub("%.%.%.",""):gsub("é",""):gsub("🚀",""):gsub("||","")=="")
-end
-assert(live.head.fs:GetText():find("Writing") and not live.head.fs:GetText():find("Read"))
-live.line.fs:SetWidth(width)
-live.tail.fs:SetWidth(width)
-for i=7,99 do draft(10,i,("é|"):rep(100).."end") end
-assert(live.line.fs:GetText():sub(1,3)=="..." and live.tail.fs:GetText():sub(-3)=="end")
+assert(height<t.height and offset==t.scroll:GetVerticalScrollRange())
 assert(live.head.fs:GetText():find("2 tools") and live.head.fs:GetText():find("1 helper"))
-assert(height==t.height and previous==offset and CAPTION=="writing")
+WC.Send("STREAM_VIEW",{kind=0,slot="",lead=10,attempt=1,round=0,revision=4,phase=2,
+    caption="Reading Stream.lua",detail="Reading Stream.lua\nDone: Searching |T",active_tools=1,active_helpers=0})
+assert(live.line.fs:GetText()=="Reading Stream.lua\nDone: Searching ||T" and live.body.fs:GetText()==rendered)
+offset=t.rows[1].y+3
+local fixed=offset
+for i=5,99 do
+    local more="é|🚀\n"
+    WC.Send("STREAM_VIEW",{kind=1,slot="",lead=10,attempt=1,round=0,revision=i,offset=#body,total=#body+#more,text=more})
+    body=body..more
+    assert(offset==fixed and CAPTION=="Reading Stream.lua")
+end
+assert(live.body.fs:GetText():sub(-9)=="é||🚀\n")
 assert(#WowCompanionAgentDB.log==1 and not WowCompanionAgentDB.unread)
 WC.Jobs.Refresh,t.Place,t.Markdown=refresh,place,markdown
 WC.Send("JOB_MESSAGE",{kind="progress",slot="",job=10,lead=10,attempt=1,round=0,revision=100,text="line\n|Tliteral"})
-assert(live.line.fs:GetText():find("line ||Tliteral",1,true) and live.tail.fs:GetText()=="" and not CAPTION)
+assert(live.line.fs:GetText():find("line ||Tliteral",1,true) and live.body.fs:GetText():find("Heading") and not CAPTION)
 draft(10,101,"pending")
 for id=11,15 do deliver({who="you",text="later",job=id,state="queued",n=id-9}) end
 local stable
 for _,row in ipairs(t.rows) do if row.job==11 then stable=row end end
 offset=stable.y+3
+draft(10,102,("More text "):rep(200))
+assert(offset==stable.y+3)
+WC.Send("STREAM_VIEW",{kind=2,slot="",lead=10,attempt=1,revision=2,spec={title="Second"}})
+assert(PAGE.title=="Second" and t.live==live)
 local answer=final(10,7)
+answer.andThen={kind="batch",steps={{kind="panel",title="Committed"}}}
 assert(LOG(answer)~=WC.Link.HELD)
-assert(not t.live and live.head.released and live.tail.released and t.batching and not CAPTION)
+assert(not t.live and live.head.released and live.body.released and t.batching and not CAPTION)
 WC.Jobs.Refresh()
 assert(not t.live)
 WC.Send("JOB_MESSAGE",answer)
 assert(not t.batching and not t.live and offset==stable.y+3 and stable.job==11)
+assert(PAGE.title=="Second" and not next(WC.Jobs.Model().drafts)) -- until Link runs the step
+PAGE=nil
 assert(#WowCompanionAgentDB.log==7 and WowCompanionAgentDB.log[7].text=="**Final**")
 assert(deliver(answer)==WC.Link.HELD and #WowCompanionAgentDB.log==7)
 start(11)
 draft(11,1,"never commit")
+WC.Send("STREAM_VIEW",{kind=2,slot="",lead=11,attempt=1,revision=1,spec={title="Temporary"}})
+assert(PAGE.title=="Temporary")
 local held=t.live
 offset=t.scroll:GetVerticalScrollRange()-4
 COMBAT=true
 deliver(final(11,8))
-assert(#WowCompanionAgentDB.log==8 and t.live==held)
+assert(#WowCompanionAgentDB.log==8 and t.live==held and not PAGE)
 COMBAT=false
 AFTER()
 assert(not t.live and held.head.released and #WowCompanionAgentDB.log==8)
@@ -328,7 +337,7 @@ def main():
         sys.exit("the stand-in's GetStringHeight or IsEnabled was not found in test_window_frames.GAME")
     failed = 0
     got = window().execute(LIVE)
-    want = "12 then 12 high, nothing under it moved"
+    want = "grew"
     if got != want:
         print("FAIL the work entry's line, as its doing grows: %r, wanted %r" % (got, want))
         failed += 1
@@ -343,7 +352,7 @@ def main():
         window(jobs + [AGENT_GAME, agent, "MOUSE=" + mouse]).execute(ATOMIC)
     if failed:
         return 1
-    print("transcript live: fixed rows, heartbeat, anchored handoff, combat, mouse and controller targets passed")
+    print("transcript live: growing Markdown, heartbeat, anchored handoff, combat, mouse and controller targets passed")
     return 0
 
 

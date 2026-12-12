@@ -151,6 +151,10 @@ for the rest. Each step has a `kind`:
   now and again at every login: a frame, a slash command, an event handler. Same
   name replaces it; `remove: true` deletes it (what it already built stays until a
   reload). Read `code.md` first.
+- **Live panel** During a turn on any CLI, pipe the panel object as JSON to
+  `wow-companion panel-draft <slot>` (use `main` for Main), or add `--file <path>`.
+  Send a complete replacement to update it, or use `--clear`. Keep it small.
+  The preview is read-only. Put the finished panel in `steps[]` to keep it and enable actions.
 - `panel`: open, replace or close the side panel beside this conversation on the Chat
   tab. Every control inside the panel acts locally and immediately for the player
   (browsing, navigating back, switching views, guiding, opening tabs, protected player

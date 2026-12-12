@@ -54,30 +54,93 @@ local function reader(s)
 	return uint, take, function() return pos == #s+1 end
 end
 
-local function records(body, seen, check)
+-- The panel grammar has only scalars, lists and string-keyed tables.
+local function panel(bytes, check)
+	local uint, take, finished = reader(bytes)
+	local function value(depth)
+		check()
+		assert(depth <= 32)
+		local tag = uint(1)
+		if tag <= 1 then return tag == 1 end
+		local n = uint(2)
+		if tag == 2 then return validate(take(n), check) end
+		if tag == 3 then
+			local number = tonumber(take(n))
+			assert(number and math.abs(number) < math.huge)
+			return number
+		end
+		assert(tag == 4 or tag == 5)
+		local out = {}
+		for i = 1, n do
+			local key = i
+			if tag == 5 then
+				key = take(uint(1))
+				assert(key:match("^[a-z][a-z0-9_]*$") and out[key] == nil)
+			end
+			out[key] = value(depth+1)
+		end
+		return out
+	end
+	local spec = value(0)
+	assert(finished() and type(spec) == "table" and (spec.to or spec.sections or spec.views))
+	return spec
+end
+
+local function records(body, e, check)
 	local uint, take, finished = reader(body)
-	local count, views = uint(1), {}
-	assert(count >= 1 and count <= 6)
+	local count, views = uint(1)-96, {}
+	assert(count >= 1 and count <= 18)
+	e.seen, e.panels = e.seen or {}, e.panels or {}
 	for i = 1, count do
 		check()
-		local conv, phase, tool, flags = uint(1), uint(1), uint(1), uint(1)
-		assert(conv <= 5 and not seen[conv] and phase <= 8 and tool <= 7 and flags < 8)
-		assert((tool == 0) == (flags % 4 == 0))
-		seen[conv] = true
-		local tools, helpers, high = uint(2), uint(2), uint(4)
-		assert(helpers <= tools and high <= 0x1fffff)
+		local kind, conv, high = uint(1), uint(1), uint(4)
+		assert(kind <= 2 and conv <= 5 and high <= 0x1fffff)
 		local lead = high*4294967296 + uint(4)
-		check()
 		local attempt, round, revision = uint(4), uint(4), uint(4)
 		assert(lead > 0 and attempt > 0 and revision > 0)
-		local a, b, c = uint(2), uint(2), uint(2)
-		assert(a <= 160 and b <= 696 and c <= 112)
-		views[i] = {
-			slot = WC.Conversations.list[conv+1], phase = phase, tool = tool, tool_event = flags % 4,
-			omitted = flags >= 4, active_tools = tools, active_helpers = helpers, lead = lead,
-			attempt = attempt, round = round, revision = revision,
-			detail = validate(take(a), check), preview = validate(take(b), check), caption = validate(take(c), check),
-		}
+		local v = { kind = kind, slot = WC.Conversations.list[conv+1], lead = lead,
+			attempt = attempt, round = round, revision = revision }
+		if kind == 0 then
+			assert(not e.seen[conv])
+			e.seen[conv] = true
+			v.phase, v.tool, v.tool_event = uint(1), uint(1), uint(1)
+			v.active_tools, v.active_helpers = uint(2), uint(2)
+			assert(v.phase <= 8 and v.tool <= 7 and v.tool_event <= 3)
+			assert((v.tool == 0) == (v.tool_event == 0) and v.active_helpers <= v.active_tools)
+			local a, b = uint(1), uint(1)
+			assert(a <= 160 and b <= 112)
+			v.detail, v.caption = validate(take(a), check), validate(take(b), check)
+		elseif kind == 1 then
+			local flags, offset, total, n = uint(1), uint(2), uint(2), uint(2)
+			assert(flags <= 1 and total <= 16384 and offset+n <= total and (n > 0 or total == 0))
+			v.offset, v.total, v.omitted = offset, total, flags == 1
+			v.text = validate(take(n), check)
+		else
+			local clear, idx, chunks, n = uint(1), uint(1), uint(1), uint(2)
+			assert(clear <= 1 and idx < chunks and chunks <= 6 and n <= 990)
+			assert((n > 0 or clear == 1) and (idx+1 == chunks or n == 990))
+			local part = e.panels[conv]
+			if clear == 1 then
+				assert(chunks == 1 and n == 0)
+				v.clear, e.panels[conv] = true, nil
+			else
+				if idx == 0 then
+					part = { lead = lead, attempt = attempt, revision = revision, count = chunks }
+					e.panels[conv] = part
+				end
+				local data = take(n)
+				if not part or part.lead ~= lead or part.attempt ~= attempt or part.revision ~= revision
+					or part.count ~= chunks or idx ~= #part then
+					e.panels[conv], v.gap = nil, true
+				else
+					part[idx+1] = data
+					if #part == chunks then
+						v.spec, e.panels[conv] = panel(table.concat(part), check), nil
+					else v = nil end
+				end
+			end
+		end
+		views[#views+1] = v
 	end
 	assert(finished())
 	return views
@@ -125,7 +188,7 @@ local function decode(e, meter, check)
 	assert(checksum(4) == bit.bnot(sum)%4294967296)
 	e.last = last
 	if n < plain then body = WC.Inflate.Decode(body, plain, check) end
-	return records(body, e.seen or {}, check)
+	return records(body, e, check)
 end
 
 function D.Start(expected, meter, font)

@@ -616,6 +616,16 @@ mod tests {
     use super::*;
     use std::cell::Cell;
 
+    fn chat_frames(count: u8, gen_id: u32, seq: u16, first: u16) -> io::Result<Vec<Vec<u8>>> {
+        let mut batch = wire::Batch::default();
+        for i in 0..count {
+            let mut v = wire::example(i);
+            v.preview = "x".repeat(wire::CHUNK);
+            assert!(batch.push(&v.chat(0).0, 6));
+        }
+        batch.frames(gen_id, seq, first)
+    }
+
     #[test]
     fn ntfs_launch_races_transactions_and_takeover() -> io::Result<()> {
         let base = std::env::temp_dir().join(format!("wc-stream-{}", std::process::id()));
@@ -664,14 +674,7 @@ mod tests {
         for count in 1..=6 {
             let k = bank.state.next_slot;
             let q = bank.state.next_seq;
-            let records = (0..count)
-                .map(|i| {
-                    let mut v = wire::example(i);
-                    v.preview = "x".repeat(696);
-                    wire::Record::new(v).unwrap()
-                })
-                .collect::<Vec<_>>();
-            let frames = wire::batch(&records, 1, q, k)?;
+            let frames = chat_frames(count, 1, q, k)?;
             assert_eq!(frames.len(), count as usize);
             let end = k + u16::from(count) - 1;
             let mut step = 0;
@@ -711,7 +714,7 @@ mod tests {
         }
         let k = bank.state.next_slot;
         let q = bank.state.next_seq;
-        let frames = wire::batch(&[wire::Record::new(wire::example(1)).unwrap()], 1, q, k)?;
+        let frames = chat_frames(1, 1, q, k)?;
         bank.reserve(1)?;
         bank.swap(k, &frames[0])?;
         drop(bank);
@@ -738,12 +741,7 @@ mod tests {
         }
         let missing = slot(&dir, k + 1);
         fs::remove_file(missing)?;
-        let frames = wire::batch(
-            &[wire::Record::new(wire::example(2)).unwrap()],
-            1,
-            q + 1,
-            k + 1,
-        )?;
+        let frames = chat_frames(1, 1, q+1, k+1)?;
         assert!(super::super::publish(&mut bank, &frames, |_| Ok(()), |_| {}).is_err());
         idle(&bank.bell(q + 1)?)?;
         drop(bank);
@@ -775,14 +773,7 @@ mod tests {
         // Each crash starts with its own clean journal snapshot. A single
         // missing successor or an unpublished first slot forbids recovery.
         let ready = fs::read(&journal)?;
-        let records: Vec<_> = (0..6)
-            .map(|i| {
-                let mut view = wire::example(i);
-                view.preview = "w".repeat(696);
-                wire::Record::new(view).unwrap()
-            })
-            .collect();
-        let frames = wire::batch(&records, 3, 1, 1)?;
+        let frames = chat_frames(6, 3, 1, 1)?;
         let new_owner = || Bank::bind(open()?, account.clone(), 99, u64::MAX);
         let mut bank = new_owner()?;
         bank.reserve(6)?;
