@@ -153,9 +153,12 @@ function Fmt.day(t)
 end
 Fmt.money = S.Money
 function Fmt.pct(x) return x >= 0.1 and ("%.0f%%"):format(100 * x) or ("%.1f%%"):format(100 * x) end
-function Fmt.join(parts, sep)
+function Fmt.join(sep, ...)
 	local out = {}
-	for _, p in pairs(parts) do if p and p ~= "" then out[#out + 1] = p end end
+	for i = 1, select("#", ...) do
+		local p = select(i, ...)
+		if p and p ~= "" then out[#out + 1] = p end
+	end
 	return table.concat(out, sep or " · ")
 end
 function Fmt.plural(n, one, many) return n == 1 and ("1 " .. one) or ("%d %s"):format(n, many) end
@@ -247,18 +250,18 @@ end
 function Fmt.quests(e)
 	local n = Fmt.questCounts(e)
 	local done = n.done > 0 and ("%d turned in"):format(n.done) or nil
-	if not e.read then return Fmt.join({ "quests not read", done }, ", ") end
+	if not e.read then return Fmt.join(", ", "quests not read", done) end
 	-- the icons say there is something; the words say how much
 	if n.offered > 0 or n.ready > 0 then
-		return Fmt.join({ n.ready > 0 and ("%d to hand in"):format(n.ready) or nil, n.offered > 0 and ("%d to take"):format(n.offered) or nil,
-			done }, ", ")
+		return Fmt.join(", ", n.ready > 0 and ("%d to hand in"):format(n.ready) or nil, n.offered > 0 and ("%d to take"):format(n.offered) or nil,
+			done)
 	end
 	local mine = e.read[Fmt.me()]
-	if mine then return Fmt.join({ ("Quests: none (%s)"):format(Fmt.day(mine)), done }, ", ") end
+	if mine then return Fmt.join(", ", ("Quests: none (%s)"):format(Fmt.day(mine)), done) end
 	-- read by another character, or in a session that named none ("?": no claim of whose)
 	local last
 	for _, t in pairs(e.read) do if not last or t > last then last = t end end
-	return Fmt.join({ (e.read["?"] and "quests read %s" or "quests read by an alt %s"):format(Fmt.day(last)), done }, ", ")
+	return Fmt.join(", ", (e.read["?"] and "quests read %s" or "quests read by an alt %s"):format(Fmt.day(last)), done)
 end
 
 -- what the row's second line says of the thing itself, by the list: a creature's title first, the
@@ -282,25 +285,25 @@ end
 function Fmt.says(e, k)
 	local title = Fmt.titleOf(e)
 	local when = Fmt.during(e)
-	if when then title = Fmt.join({ title, "during " .. when }, ", ") end
-	if k == "vendor" then return Fmt.join({ title, B.Fact(e, "repair") and "repairs" or nil, Fmt.wares(e) }, ", ") end
-	if k == "trainer" then return Fmt.join({ title, e.trainer and Fmt.plural(#e.trainer.rows, "lesson", "lessons") or "lessons not read" }, ", ") end
-	if k == "giver" then return Fmt.join({ title, Fmt.quests(e) }, ", ") end
+	if when then title = Fmt.join(", ", title, "during " .. when) end
+	if k == "vendor" then return Fmt.join(", ", title, B.Fact(e, "repair") and "repairs" or nil, Fmt.wares(e)) end
+	if k == "trainer" then return Fmt.join(", ", title, e.trainer and Fmt.plural(#e.trainer.rows, "lesson", "lessons") or "lessons not read") end
+	if k == "giver" then return Fmt.join(", ", title, Fmt.quests(e)) end
 	if k == "creature" then
-		return Fmt.join({ title, Fmt.CLASS[e.class or ""], Fmt.levels(e), e.kills > 0 and ("%d killed"):format(e.kills) or nil }, ", ")
+		return Fmt.join(", ", title, Fmt.CLASS[e.class or ""], Fmt.levels(e), e.kills > 0 and ("%d killed"):format(e.kills) or nil)
 	end
 	if k == "object" then
 		-- its name says what it gave most: the line, how many more kinds and how often it was opened
 		local others = -1
 		for _ in pairs(e.gave) do others = others + 1 end
-		return Fmt.join({ others > 0 and Fmt.plural(others, "more item", "more items") or nil,
-			e.opened == 1 and "opened once" or e.opened > 1 and ("opened %d times"):format(e.opened) or nil }, ", ")
+		return Fmt.join(", ", others > 0 and Fmt.plural(others, "more item", "more items") or nil,
+			e.opened == 1 and "opened once" or e.opened > 1 and ("opened %d times"):format(e.opened) or nil)
 	end
 	if k == "service" then
 		-- the services it gave, in words (an object's name is its service already)
 		local words = {}
 		for _, what in ipairs(B.Services(e)) do words[#words + 1] = Fmt.SERVICE[what] end
-		return Fmt.join({ title, e.npc and table.concat(words, ", ") or nil }, ", ")
+		return Fmt.join(", ", title, e.npc and table.concat(words, ", ") or nil)
 	end
 	return ""
 end
@@ -359,7 +362,7 @@ function Fmt.wareCost(w, own, one)
 			or c.currency and R.CurrencyName(c.currency)
 		parts[#parts + 1] = ("%d %s"):format(c.n, name or "unnamed")
 	end
-	return Fmt.join(parts, "  ")
+	return Fmt.join("  ", unpack(parts))
 end
 -- a limited ware: the most any of them read in stock ("limited, at most 5": stockMax over every read,
 -- never the stock at one moment)
@@ -485,7 +488,7 @@ end
 -- other players' records as the player reads them, plainly and short: "EG Link, 3+ players" (the
 -- player, 2026-12-11: no build or file talk on a page; the Credits page names the source whole)
 function Fmt.egWords(build, sources, dataset)
-	return Fmt.join({ "EG Link", sources and ("%d+ players"):format(sources) or nil }, ", ")
+	return Fmt.join(", ", "EG Link", sources and ("%d+ players"):format(sources) or nil)
 end
 -- a character's newest of a table of reads keyed by character (Book's): this character's, else the
 -- newest any character made, and whether it is another character's; nil for none

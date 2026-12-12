@@ -14,6 +14,64 @@ for i = 1, 150 do TICK(.6) end
 u.shift:SetSize(968, 612)
 u.preview:SetSize(600, 500)
 u.scroll:SetHeight(500)
+-- A remote spell caster and its map must retain the creature and its evidence.
+local store, originalMap = c.BookStore, c.Map
+local flayer = {}
+for k,v in pairs(store.book.npcs[4]) do flayer[k] = v end
+flayer.npc, flayer.name, flayer.maps = 11737, "Stonelash Flayer", { [1451] = NOW }
+store.book.npcs[11737] = flayer
+local habitat = { spots = { { x = 100, y = 100, r = 0 } }, areas = {} }
+store.places["11737:1451"] = habitat
+c.Map = function(id) return originalMap(id == 1451 and MAP or id) end
+local casters = c.Spells.CastersOf
+c.Spells.CastersOf = function(id)
+    assert(id == 5416)
+    return { { npc=11737, start=1, cast=1, aura=0 }, { npc=999999, start=1, cast=0, aura=0 } }
+end
+u.push(P.spell(5416))
+rows.layAll()
+local function hover(key)
+    for i, j in ipairs(u.stops) do if u.items[j].key == key then rows.hover(i) return end end
+    error(key)
+end
+hover("npc:11737")
+assert(u.previewSubject.e == flayer and u.previewSubject.map == 1451 and u.previewSubject.placed == habitat)
+hover("npc:999999")
+assert(not u.previewSubject and not u.mini:IsShown() and u.facts[1]:GetText()=="Location unknown")
+c.Spells.CastersOf = casters
+u.push(P.thing("npc:11737"))
+for _, a in ipairs(u.more()) do if a[1]=="Map" then a[2]() break end end
+assert(c.BookNav:Top().place.map == 1451 and u.mapChosen.e == flayer and u.mapChosen.placed == habitat)
+u.pop()
+u.openSubjectMap(MAP, { travel=true, map=MAP, placed=habitat, key="route", name="Flight" })
+assert(u.mapChosen.travel and not c.BookGuide.label())
+u.pop()
+u.pop()
+u.pop()
+c.Map = originalMap
+for _, mouse in ipairs({true,false}) do
+    MOUSE = mouse
+    u.preview:SetSize(244, 300)
+    u.push(P.chart(101))
+    local height = u.chart:GetHeight()
+    for _, index in ipairs({1,2,3}) do
+        c.BookNav:Top().read = index
+        u.drawShown()
+        assert(u.chart:GetHeight()==height and height>0)
+        local bottom, count = height, 0
+        for _, f in ipairs(u.facts) do
+            if f:IsShown() then
+                local y = -f.pts.TOPLEFT[2]
+                assert(y>=bottom, f:GetText())
+                bottom, count = y + f:GetStringHeight(), count + 1
+            end
+        end
+        assert(bottom<=u.preview:GetHeight() and count==(mouse and 2 or 3), count)
+    end
+    u.pop()
+end
+MOUSE = true
+u.preview:SetSize(600,500)
 local door = WC.Row.Door{key="door", name="Zones", go=P.list("zones"), whyLines={"First", "Second"}}
 local chart = WC.Row.Door{key="prices", name="Prices", item=101, go=P.chart(101), whyLines={"Prices here"}}
 local item = list.marketRow(101, {cheapest=42})

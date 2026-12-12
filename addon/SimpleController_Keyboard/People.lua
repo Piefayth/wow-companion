@@ -10,9 +10,13 @@
 -- (UnitPopupUtils.lua, GetFullPlayerName); so do we.
 local _, KB = ...
 
+local function visible(value)
+	if not issecretvalue(value) then return value end
+end
+
 local function fullUnitName(unit)
 	local name, surname = UnitName(unit)
-	if not name then return nil end
+	if issecretvalue(name) or issecretvalue(surname) or not name then return end
 	if surname and surname ~= "" then
 		local seps = Constants and Constants.CharacterNameSeparatorConsts
 		if RegionalUniqueNamesEnabled and RegionalUniqueNamesEnabled() and seps then
@@ -33,7 +37,7 @@ do
 	frame:RegisterEvent("CHAT_MSG_WHISPER_INFORM")
 	frame:SetScript("OnEvent", function(_, _, _, sender)
 		-- secret in a fight inside an instance: not ours to read
-		if type(sender) ~= "string" or issecretvalue(sender) or sender == "" then return end
+		if issecretvalue(sender) or type(sender) ~= "string" or sender == "" then return end
 		for i = #talkedTo, 1, -1 do
 			if talkedTo[i] == sender then table.remove(talkedTo, i) end
 		end
@@ -53,14 +57,14 @@ login:SetScript("OnEvent", function()
 	SimpleControllerKeyboardDB = SimpleControllerKeyboardDB or {}
 	local alts = SimpleControllerKeyboardDB.alts or {}
 	SimpleControllerKeyboardDB.alts = alts
-	alts[me] = GetNormalizedRealmName()
+	if me then alts[me] = GetNormalizedRealmName() end
 end)
 
 -- { name = what /w takes and chat shows, from = "group"..., also = other names they go by }
 function KB.People()
 	local list, seen = {}, {}
 	local function add(name, from, ...)
-		if not name or name == "" or seen[name] then return end
+		if issecretvalue(name) or not name or name == "" or seen[name] then return end
 		seen[name] = true
 		list[#list + 1] = { name = name, from = from, also = { ... } }
 	end
@@ -70,35 +74,38 @@ function KB.People()
 	end
 	table.sort(alts)
 	for _, name in ipairs(alts) do add(name, "alt", first(name)) end
-	local raid = IsInRaid()
+	local raid = visible(IsInRaid())
 	for i = 1, (raid and GetNumGroupMembers() or GetNumSubgroupMembers()) or 0 do
 		local unit = (raid and "raid" or "party") .. i
-		if UnitExists(unit) and UnitIsPlayer(unit) and not UnitIsUnit(unit, "player") then
-			add(fullUnitName(unit), "group", (UnitName(unit)))
+		local self = UnitIsUnit(unit, "player")
+		if not issecretvalue(self) and not self and visible(UnitExists(unit)) and visible(UnitIsPlayer(unit)) then
+			local name = fullUnitName(unit)
+			if name then add(name, "group", first(name)) end
 		end
 	end
 	for _, name in ipairs(talkedTo) do add(name, "whispers", first(name)) end
 	-- a Battle.net whisper cannot go out from a macro: the character they are on, by name and realm
 	for i = 1, BNGetNumFriends() or 0 do
-		local info = C_BattleNet.GetFriendAccountInfo(i)
-		local game = info and info.gameAccountInfo
-		if game and game.isOnline and game.characterName and game.characterName ~= ""
-			and game.realmName and game.realmName ~= "" then
-			local name = game.characterName
-			if game.realmName ~= GetNormalizedRealmName() then name = name .. "-" .. game.realmName end
-			add(name, (info.battleTag and info.battleTag:match("^[^#]+") or "?") .. " (Battle.net)",
-				info.battleTag and info.battleTag:match("^[^#]+"), game.characterName)
+		local info = visible(C_BattleNet.GetFriendAccountInfo(i))
+		local game = info and visible(info.gameAccountInfo)
+		local name, realm = game and visible(game.characterName), game and visible(game.realmName)
+		if game and visible(game.isOnline) and name and name ~= "" and realm and realm ~= "" then
+			local tag = visible(info.battleTag)
+			local alias = tag and tag:match("^[^#]+")
+			add(realm == GetNormalizedRealmName() and name or name .. "-" .. realm,
+				(alias or "?") .. " (Battle.net)", alias, name)
 		end
 	end
 	for i = 1, C_FriendList.GetNumFriends() or 0 do
-		local info = C_FriendList.GetFriendInfoByIndex(i)
-		if info and info.connected and info.name then add(info.name, "friend", first(info.name)) end
+		local info = visible(C_FriendList.GetFriendInfoByIndex(i))
+		local name = info and visible(info.name)
+		if name and visible(info.connected) then add(name, "friend", first(name)) end
 	end
 	if IsInGuild() then
 		local guild = {}
 		for i = 1, GetNumGuildMembers() or 0 do
 			local name, _, _, _, _, _, _, _, online = GetGuildRosterInfo(i)
-			if name and online then guild[#guild + 1] = name end
+			if visible(name) and visible(online) then guild[#guild + 1] = name end
 		end
 		table.sort(guild)
 		for _, name in ipairs(guild) do add(name, "guild", first(name)) end

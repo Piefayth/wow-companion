@@ -296,6 +296,7 @@ end
 -- A vine run through `owner`: across its middle (vertical false, owner 16
 -- tall) or down it (owner 16 wide), with a round end at its start and end when
 -- asked (none where it runs into a junction). Returns its textures.
+Style.VINE_CAP = 32
 function Style.VineLine(owner, weight, vertical, capStart, capEnd)
 	weight = weight or ""
 	local made = {}
@@ -321,8 +322,8 @@ function Style.VineLine(owner, weight, vertical, capStart, capEnd)
 		mid:SetPoint("TOP", first or owner, first and "BOTTOM" or "TOP")
 		mid:SetPoint("BOTTOM", last or owner, last and "TOP" or "BOTTOM")
 	else
-		first = capStart and piece("Left", 32, 16)
-		last = capEnd and piece("Right", 32, 16)
+		first = capStart and piece("Left", Style.VINE_CAP, 16)
+		last = capEnd and piece("Right", Style.VINE_CAP, 16)
 		mid = Style.Run(owner, Style.Vine(weight .. "Mid"), false, 64)
 		mid:SetHeight(16)
 		made[#made + 1] = mid
@@ -1610,8 +1611,7 @@ function Style.Summary(owner)
 			+ (it.hasSub and (G.subGap + sh) or 0)
 		return { item = it, w = colW, lh = lh, vh = vh, sh = sh, h = h }
 	end
-	-- Content-sized (tight) or bar-anchored full-width (spread) KV rows
-	local function layKVGroup(list, availW, spread)
+	local function layKVGroup(list, availW)
 		local labelW, valW, unpairedW = 0, 0, 0
 		for _, it in ipairs(list) do
 			if it.hasLabel and it.hasValue then
@@ -1621,13 +1621,12 @@ function Style.Summary(owner)
 				unpairedW = math.max(unpairedW, it.lw, it.vw, it.sw)
 			end
 		end
-		local sharedInline = not spread and labelW > 0 and (labelW + G.pairGap + valW <= availW)
+		local sharedInline = labelW > 0 and (labelW + G.pairGap + valW <= availW)
 		local rows = {}
 		for _, it in ipairs(list) do
 			local pair = it.hasLabel and it.hasValue
-			local inline = pair and (spread and (it.lw + G.pairGap + it.vw + 1 <= availW)
-				or (not spread and (sharedInline or (it.lw + G.pairGap + it.vw <= availW))))
-			local colLabelW = (not spread and sharedInline) and labelW or it.lw
+			local inline = pair and (sharedInline or it.lw + G.pairGap + it.vw <= availW)
+			local colLabelW = sharedInline and labelW or it.lw
 			local valColW = inline and math.max(1, availW - colLabelW - G.pairGap) or availW
 			local lh, vh, sh = 0, 0, 0
 			if inline then
@@ -1637,7 +1636,7 @@ function Style.Summary(owner)
 				if it.hasLabel then lh = math.max(Style.SIZE.caption, measure(pair and "caption" or it.vFace, it.label, availW)) end
 				if it.hasValue then vh = textH(it.vFace, it.value, it.sample, availW) end
 			end
-			if it.hasSub then sh = textH("caption", it.sub, it.subSample, inline and not spread and valColW or availW) end
+			if it.hasSub then sh = textH("caption", it.sub, it.subSample, inline and valColW or availW) end
 			local baseH = inline and math.max(lh, vh) or (pair and (lh + G.labelGap + vh) or (it.hasValue and vh or lh))
 			local h = baseH + (it.hasSub and (G.tightGap + sh) or 0)
 			rows[#rows + 1] = {
@@ -1647,7 +1646,7 @@ function Style.Summary(owner)
 		end
 		local natW = math.max(labelW > 0 and (labelW + G.pairGap + valW) or 0, unpairedW)
 		return {
-			rows = rows, spread = spread, labelW = labelW, valW = valW,
+			rows = rows, labelW = labelW, valW = valW,
 			w = math.min(availW, natW), natW = natW,
 		}
 	end
@@ -1667,7 +1666,7 @@ function Style.Summary(owner)
 		end
 		local detGroup
 		if detItems and #detItems > 0 then
-			detGroup = layKVGroup(detItems, innerW, false)
+			detGroup = layKVGroup(detItems, innerW)
 			detGroup.h = rowsHeight(detGroup.rows, G.lineGap)
 			groups[#groups + 1] = { kind = "detail", group = detGroup, w = detGroup.natW }
 		end
@@ -1749,7 +1748,7 @@ function Style.Summary(owner)
 			if stripBand then
 				bands[#bands + 1] = stripBand
 				if #details > 0 and not detUsedInStrip then
-					local dg = layKVGroup(details, innerW, false)
+					local dg = layKVGroup(details, innerW)
 					dg.h = rowsHeight(dg.rows, G.lineGap)
 					bands[#bands + 1] = { kind = "detail", group = dg, h = dg.h }
 				end
@@ -1760,12 +1759,12 @@ function Style.Summary(owner)
 					bands[#bands + 1] = { kind = "lead", rows = leadBlocks, h = rowsHeight(leadBlocks, G.rowGap) }
 				end
 				if #secs > 0 then
-					local sg = layKVGroup(secs, innerW, barLed)
+					local sg = layKVGroup(secs, innerW)
 					sg.h = rowsHeight(sg.rows, G.rowGap)
 					bands[#bands + 1] = { kind = "secondary", group = sg, h = sg.h }
 				end
 				if #details > 0 then
-					local dg = layKVGroup(details, innerW, barLed)
+					local dg = layKVGroup(details, innerW)
 					dg.h = rowsHeight(dg.rows, G.lineGap)
 					bands[#bands + 1] = { kind = "detail", group = dg, h = dg.h }
 				end
@@ -1962,29 +1961,16 @@ function Style.Summary(owner)
 				if row.inline then
 					setFS(f.label, "caption", it.label, it.dim and Style.CAPTION or Style.LABEL,
 						rx, cy - drop, math.min(rw, it.lw), "LEFT", false)
-					if group.spread then
-						setFS(f.value, it.vFace, it.value, valueColor(it, fallback),
-							rx + rw, cy, math.min(rw, it.vw), "RIGHT", false)
-						if it.sub ~= "" then
-							local subFits = it.sw <= rw
-							setFS(f.sub, "caption", it.sub, Style.CAPTION,
-								subFits and (rx + rw) or rx, cy - row.baseH - G.tightGap,
-								subFits and it.sw or rw, subFits and "RIGHT" or "LEFT", not subFits)
-						else
-							f.sub:Hide()
-						end
+					local vx = rx + row.colLabelW + G.pairGap
+					setFS(f.value, it.vFace, it.value, valueColor(it, fallback),
+						vx, cy, math.min(row.valColW, it.vw), "LEFT", false)
+					if it.sub ~= "" then
+						local subFits = it.sw <= row.valColW
+						setFS(f.sub, "caption", it.sub, Style.CAPTION,
+							vx, cy - row.baseH - G.tightGap,
+							subFits and it.sw or row.valColW, "LEFT", not subFits)
 					else
-						local vx = rx + row.colLabelW + G.pairGap
-						setFS(f.value, it.vFace, it.value, valueColor(it, fallback),
-							vx, cy, math.min(row.valColW, it.vw), "LEFT", false)
-						if it.sub ~= "" then
-							local subFits = it.sw <= row.valColW
-							setFS(f.sub, "caption", it.sub, Style.CAPTION,
-								vx, cy - row.baseH - G.tightGap,
-								subFits and it.sw or row.valColW, "LEFT", not subFits)
-						else
-							f.sub:Hide()
-						end
+						f.sub:Hide()
 					end
 				else
 					local wy = cy

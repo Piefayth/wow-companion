@@ -1146,9 +1146,23 @@ def empty_source():
             return WRITTEN[1]
         end
     """)
+    lua.execute(open(MODEL, encoding="utf-8").read())
     lua.execute(open(WINDOWS, encoding="utf-8").read())
     g = lua.globals()
     g.Fire("PLAYER_LOGIN")
+    lua.execute("""
+        Harvest.model = Harvest.Model.new({}, Harvest.Write)
+        C_Timer = { After = function(_, callback) settle = callback end }
+        Fire("LOOT_OPENED")
+        Fire("LOOT_CLOSED")
+        Fire("LOOT_OPENED")
+        local nextWindow = Harvest.model.empty
+        settle()
+        assert(nextWindow and nextWindow == Harvest.model.empty)
+        Fire("LOOT_CLOSED")
+        settle()
+        assert(not Harvest.model.empty)
+    """)
     node, other, wolf = "GameObject-0-1-1-1-1617-0000000001", "GameObject-0-1-1-1-1618-0000000002", "Creature-0-1-1-1-2956-0000000003"
     cases = [
         ("the soft target node", (2366, "Peacebloom", node, "Peacebloom", None, None, node, None), ("object", 1617, 2)),
@@ -1546,6 +1560,10 @@ def snapshots():
     g.FIRE("PLAYER_LOGOUT")
     chunks = list(g.HarvestDB.chunks.values())
     recs = harvest.records(chunks)
+    epoch = chunks[-1].splitlines()
+    first_sample = next(i for i, line in enumerate(epoch) if " at " in line)
+    assert any(" life 1 3242 " in line for line in epoch[:first_sample])
+    assert any(" rungs " in line for line in epoch[:first_sample])
     assert [line for chunk in chunks for line in chunk.splitlines() if " count " not in line] == list(g.LINES.values())
     samples = [r for r in recs if r["kind"] == "at"]
     assert [r["sample"] for r in samples] == list(range(1, len(samples) + 1))

@@ -3,7 +3,7 @@
 local C = HarvestChecklist
 local B, T, R, S = C.Book, C.Places, C.Game, WC.Style
 local Store, Fmt, P = C.BookStore, C.BookFormat, C.BookPlaces
-local keyOf, nameOf, zoneName, lastMap, entryAtlas = Fmt.keyOf, Fmt.nameOf, Fmt.zoneName, Fmt.lastMap, Fmt.entryAtlas
+local keyOf, nameOf, zoneName, entryAtlas = Fmt.keyOf, Fmt.nameOf, Fmt.zoneName, Fmt.entryAtlas
 local player, yards, join, ART = Fmt.player, Fmt.yards, Fmt.join, Fmt.ART
 local spent, pace, prepare, heatOf = Store.spent, Store.pace, Store.prepare, Store.heatOf
 local Map = WC.Kept("HarvestChecklist/BookMap")
@@ -331,33 +331,12 @@ function Map.heatView(hk, a, d, placed)
 	local last = UI.heatShown
 	return last and last.key == key and last.v or nil
 end
--- "Where is it" as one shape (Extent.lua; the player, 2026-12-09: the map answers where it is and, with
--- the heat map, where most of it is, never a layout of our evidence). A trial of looks the player picks
--- among in game (Map.where, a press): 1 as before (areas, the two blue tiers, every star), else one
--- shape over the place's drawn ground. Only the drawing changes: the solve, the tiers and the heat's
--- ground are untouched, and the shape holds all of them (Extent's X.Extent never drops a square).
-Map.WHERE = {
-	{ name = "As before" },
-	{ name = "One shape" },
-	{ name = "Outline only", outline = true },
-	{ name = "Smoothed", close = 6 }, -- closed by a 24 yd disc (6 squares of 4 yd)
-	{ name = "With other players' records", others = 35 },
-	{ name = "Fused", fused = true },
-}
-if not Map.where then
-	Map.where = (C.Fused and C.Fused.HasAny()) and #Map.WHERE or 4
-end
+-- Use fused density wherever the pack covers the subject. Else draw its own evidence.
 local function fusedPack(e, map)
-	local w = Map.WHERE[Map.where]
-	if w and w.fused and e and e.npc and map and C.Fused then return C.Fused.Lookup(e.npc, map) end
+	if e and e.npc and map and C.Fused then return C.Fused.Lookup(e.npc, map) end
 end
 function Map.isFusedEntry(e, map)
 	return fusedPack(e, map) ~= nil
-end
-function C.WhereNext()
-	Map.where = Map.where % #Map.WHERE + 1
-	WC.Say(("Compendium map: %s (%d of %d)"):format(Map.WHERE[Map.where].name, Map.where, #Map.WHERE))
-	if UI and UI.drawShown then UI.drawShown() end
 end
 -- the open edge of hk's creature's Weakly ground d (Store.openEdge) from its occupancy a, made in the heat map's
 -- slice after it; while a new occupancy's is made, the last made for the same shape stays shown (one
@@ -673,7 +652,7 @@ function Map.mapParts()
 		end
 	end
 	for _, l in ipairs(laid.jobs or {}) do
-		local p = part(l.kind)
+		local p = PART[l.kind] or part(l.kind)
 		if p then parts["lay:" .. tostring(l.slot)] = p end
 	end
 	return parts, sizes
@@ -686,10 +665,11 @@ function Map.drawWorking()
 		w = { thing = E.thing, seen = {}, n = 0, shown = 0 }
 		E.work = w
 	end
-	local left, said = 0, {}
+	local left, said, counted = 0, {}, true
 	for name, kind in pairs(parts) do
 		-- a part of parts of its own (the tiers' sightings) counts each of them
 		local s = sizes[name]
+		if not s or s[2] <= 0 then counted = false end
 		local size, done = s and math.max(1, s[2]) or 1, s and s[1] or 0
 		local was = w.seen[name] or 0
 		if size > was then w.seen[name], w.n = size, w.n + size - was end
@@ -707,8 +687,8 @@ function Map.drawWorking()
 	end
 	local f = math.max(w.shown, (w.n - left) / w.n)
 	w.shown = f
-	w.words = ("%s  %d%%"):format(words, math.floor(f * 100))
-	bar:Set(math.floor(f * 1000), 1000, w.words)
+	w.words = counted and ("%s  %d%%"):format(words, math.floor(f * 100)) or words
+	bar:Set(counted and math.floor(f * 1000) or 0, 1000, w.words)
 	bar:Show()
 end
 
@@ -810,19 +790,13 @@ function E.follow()
 	E.atX, E.atY = px, py
 	frame(sub.map, not sub.whole and boxOf(sub.map, sub.placed, sub.e) or nil)
 end
--- The chosen thing's layers, the Compendium's map's and the panel's (Provide's thingMap) alike: the same
--- evidence, look and scheduled geometry. Its pins lit (B.Pins: a thing that moves none); where it may stand
--- apart from them its true shape, an opaque edge round a translucent inside; where it may be while it moves
--- (Places' T.Tiers) the same in blue, Weakly faint and Sure over it at full strength (never a pin at an
--- area's middle, where nothing need stand) (its areas apart from its spots drawn as the one place they
--- make: a creature of a hundred lives is one edge, not a hundred)
+-- Both map surfaces share the fused density view or the subject's solved extent.
 function Map.placeLayers(sub, layers, asker, heat)
 	local placed = sub.placed
-	layers.shapes, layers.heatKey, layers.drawn, layers.weak, layers.one, layers.oneLook, layers.waiting = {}, nil, nil, nil, nil, nil, nil
+	layers.shapes, layers.heatKey, layers.drawn, layers.weak, layers.one, layers.waiting = {}, nil, nil, nil, nil, nil
 	layers.fused, layers.fusedDim, layers.fusedEdge = nil, nil, nil
 	layers.thing = sub.e and keyOf(sub.e) .. ":" .. sub.map
-	local w = Map.WHERE[Map.where]
-	if asker then Store.asking(asker, layers.thing and (layers.thing .. ":" .. (w and w.name or "")) or nil) end
+	if asker then Store.asking(asker, layers.thing) end
 	local view, unseenShipped, merging = Map.resolveFused(sub.e, sub.map, asker)
 	if merging and not view then layers.waiting = true; return end
 	if view then
@@ -831,29 +805,17 @@ function Map.placeLayers(sub, layers, asker, heat)
 		layers.fusedDim = unseenShipped or false
 		layers.fusedEdge = C.MapArt.FusedEdgeColor(unseenShipped)
 		layers.drawn = view.shape
-		layers.oneLook = true
 		layers.waiting = merging or nil
-		-- Continuous density ramp IS the heat map: leave heatKey nil so Show heat stays hidden and legacy T.Occupancy does not run.
-		layers.heatKey = nil
 		for _, p in ipairs(C.Fused.PinsInYards(view, m)) do
 			layers.marks[#layers.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true, other = unseenShipped or nil }
 		end
 		return
 	end
-	if w and w.fused then w = Map.WHERE[4] end
 	if placed then
 		if placed.drawn == nil then prepare(placed) end -- one not from the solver (the Map's ground)
 		layers.drawn = B.Drawn(placed)
-		-- the look picked (Map.WHERE): one shape for where it is, the heat map over it for where most of it
-		-- is; asked before a mover's tiers, so its first shape (where it stands) is drawn in a few frames
-		-- and made again with where it walks once the tiers land (their put() drops it). In a one-shape
-		-- look nothing of another look stands in while its shape is made (no areas, tiers or stars: the
-		-- player, 2026-12-09, saw the old layout and the stars first after every reload): the map draws
-		-- what it has of this look and says what it still works out (Map.drawWorking)
-		local oneLook = sub.e and w ~= Map.WHERE[1]
-		local one
-		if oneLook then one = Store.extentFor(sub, placed, w, asker) end
-		layers.waiting = Store.walksUnknown(placed) or (oneLook and placed.extent[w.name] == nil)
+		local one = sub.e and Store.extentFor(sub, placed, asker)
+		layers.waiting = Store.walksUnknown(placed) or (sub.e and placed.extent == nil)
 		Store.tiersFor(sub.e, sub.map, placed, asker)
 		layers.one = one or nil
 		if placed.weak then layers.weak = placed.weak end
@@ -862,32 +824,10 @@ function Map.placeLayers(sub, layers, asker, heat)
 			local half = placed.claimed and 0.5 or 1
 			-- the heat carries the inside when on: the fill steps back so its amber and red read
 			local fa = (f[4] or 1) * half * (heat and 1 / 3 or 1)
-			if w.outline then fa = heat and 0 or fa / 3 end
 			layers.shapes[#layers.shapes + 1] = { shape = one.shape, fill = { f[1], f[2], f[3], fa }, edge = { ed[1], ed[2], ed[3], (ed[4] or 1) * half } }
-		elseif not oneLook then
-			if placed.apart then
-				-- ground other players' records put it on: the same edge and inside at half their strength
-				local fill, edge = LOOK.area, LOOK.areaEdge
-				if placed.claimed then
-					fill = { fill[1], fill[2], fill[3], (fill[4] or 1) / 2 }
-					edge = { edge[1], edge[2], edge[3], (edge[4] or 1) / 2 }
-				end
-				layers.shapes[#layers.shapes + 1] = { shape = placed.apart, fill = fill, edge = edge }
-			end
-			-- where it may be while it moves: Weakly faint, Sure over it at full strength, two tiers,
-			-- never one outline (the player's approval of the tiers, 2026-12-05)
-			if placed.weak then
-				-- a Weakly ground wider than one plate's circle (508 squares: the most one reading bounds)
-				-- fades by the square root of how much wider, so a district-sized one never carries the eye
-				-- (the critic, 2026-12-05: Kolark's filled most of the Valley of Honor) yet is found without
-				-- hunting (the next critic: the orphan's read as a near-invisible haze); no edge of its own
-				local wk = LOOK.weak
-				local fade = math.min(1, math.floor(math.pi * ((G.SETTING + T.PLATE) / G.SHAPE) ^ 2) / placed.weak.n) ^ 0.5
-				layers.shapes[#layers.shapes + 1] = { shape = placed.weak, fill = { wk[1], wk[2], wk[3], wk[4] * fade } }
-			end
-			if placed.sure then layers.shapes[#layers.shapes + 1] = { shape = placed.sure, fill = LOOK.roam, edge = LOOK.roamEdge } end
+		elseif not sub.e and placed.apart then
+			layers.shapes[1] = { shape = placed.apart, fill = LOOK.area, edge = LOOK.areaEdge }
 		end
-		layers.oneLook = oneLook
 	end
 	if placed and not sub.e then
 		for _, p in ipairs(placed.spots) do layers.marks[#layers.marks + 1] = { x = p.x, y = p.y, atlas = sub.atlas or ART.quest, lit = true } end
@@ -895,16 +835,6 @@ function Map.placeLayers(sub, layers, asker, heat)
 	-- its pins lit (B.Pins: a thing that moves none, in every look: its ground and heat say where it is)
 	if placed and sub.e then
 		for _, p in ipairs(B.Pins(placed)) do layers.marks[#layers.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true, other = placed.claimed } end
-	end
-	-- the first look's stars of a thing that stands: where it died, and where other players saw it (a thing
-	-- placed by us), faint (their records, never its place); one shape's look has none (its records are in
-	-- its details), nor a thing that moves in any look
-	if placed and sub.e and not layers.oneLook and not placed.moved then
-		local killed = placed.killed
-		for i = 1, killed and #killed.x or 0 do layers.marks[#layers.marks + 1] = { x = killed.x[i], y = killed.y[i], e = sub.e, atlas = entryAtlas(sub.e), other = true } end
-		if not placed.claimed then
-			for _, p in ipairs(Store.othersAt(sub.e, sub.map)) do layers.marks[#layers.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), other = true } end
-		end
 	end
 	if placed and sub.e and sub.e.npc then layers.heatKey = { npc = sub.e.npc, map = sub.map } end
 	for i, layer in ipairs(layers.shapes) do
@@ -1133,7 +1063,7 @@ function Map.drawMapPlace(ent)
 		lines = { chosen.name, table.concat(chosen.cols or {}, "  ") }
 	elseif chosen then
 		local all = UI.factLines(chosen, sub.placed)
-		lines = { join({ all[1], all[2] }, "  "), join({ all[3], all[#all] ~= all[3] and all[#all] or nil }, "  ") }
+		lines = { join("  ", all[1], all[2]), join("  ", all[3], all[#all] ~= all[3] and all[#all] or nil) }
 	else
 		lines = { ent.place.fromPointer and (zoneName(map) or "Map") or "None here" }
 	end
@@ -1327,8 +1257,7 @@ function Map.mapOf(ent)
 	if p.set == "zone" and type(p.arg) == "number" then return p.arg end
 	if p.kind == "thing" then
 		local e = P.thingOf(p.key)
-		local pmap = player()
-		if e then return (pmap and e.maps[pmap]) and pmap or lastMap(e) end
+		if e then return P.subjectMap(e) end
 	end
 	return player()
 end

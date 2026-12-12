@@ -38,7 +38,7 @@
 --                          one. A handle: .got (the components reached that no walk from a fixed place gets to),
 --                          .Step(more): true when done, false to be gone on with, nil when it cannot tell
 --                          (an ADT would not load or is not the shape its counts say). nil where inst has no maps
---   T.GroundRead(inst, key, reach)  ADT key's cells read: false where the map holds nothing there, true while the
+--   T.GroundRead(inst, key, reach, more)  ADT key's cells read: false where the map holds nothing there, true while the
 --                          map or the ADT's part is loaded (ask again), nil when it would not load; else a job whose
 --                          .Step(more) is true when read (nil: the bytes cannot be read; false: go on with it),
 --                          then .kinds (T.CELLS * T.CELLS bytes: 1 ground, 2 water swum, 0 neither; with reach, a
@@ -1232,7 +1232,7 @@ function T.Reach(inst, points)
 		while d == true do J.pace() d = T.WalkMaps(inst) end
 		if not d then return nil end
 		local hold = {}
-		local seeds, cand = {}, {}
+		local cand = {}
 		for _, p in ipairs(points) do
 			local A = need(J, inst, d, select(1, T.TileAt(p.x, p.y)) or -1, hold, true)
 			if A == nil then return nil end
@@ -1253,15 +1253,12 @@ function T.Reach(inst, points)
 						if one == nil then one = c elseif one ~= c then one = false end
 					end
 				end
-				if one then seeds[#seeds + 1] = one end
+				if one and not walk.got[one] and byte(d.fixed, one + 1) == 0 then
+					walk.got[one] = true
+					walk.queue[#walk.queue + 1] = one
+				end
 			end
 			J.pace()
-		end
-		for _, c in ipairs(seeds) do
-			if not walk.got[c] and byte(d.fixed, c + 1) == 0 then
-				walk.got[c] = true
-				walk.queue[#walk.queue + 1] = c
-			end
 		end
 		while not reachSome(d, walk, NONE, J.more) do coroutine.yield() end
 		return true
@@ -1303,9 +1300,12 @@ local function cellGround(surfaces, got)
 	return kind, min(255, floor(heights[#heights] - heights[1])), levels
 end
 
-local function groundBytes(cells)
+local function groundBytes(cells, pace)
 	local chunks = {}
-	for i = 1, #cells, 4096 do chunks[#chunks + 1] = char(unpack(cells, i, i + 4095)) end
+	for i = 1, #cells, COMPENDIUM do
+		chunks[#chunks + 1] = char(unpack(cells, i, i + COMPENDIUM - 1))
+		pace()
+	end
 	return concat(chunks)
 end
 
@@ -1359,7 +1359,7 @@ local function sampleGround(inst, d, key)
 							local l2 = (p2 + az2 * dz) / den
 							local l3 = 1 - l1 - l2
 							work = work + 1
-							if work % 4096 == 0 then J.pace() end
+							if work % COMPENDIUM == 0 then J.pace() end
 							if l1 >= 0 and l2 >= 0 and l3 >= 0 then
 								local cell = floor(sz / 4) * COMPENDIUM + col
 								sums[cell] = (sums[cell] or 0) + (l1 * ha + l2 * hb + l3 * hc) * CH
@@ -1370,6 +1370,8 @@ local function sampleGround(inst, d, key)
 				end
 			end
 			for cell, sum in pairs(sums) do
+				work = work + 1
+				if work % COMPENDIUM == 0 then J.pace() end
 				local list = surf[cell]
 				if not list then
 					list = {}
@@ -1393,22 +1395,35 @@ local function sampleGround(inst, d, key)
 			else
 				kinds[cell], spread[cell] = 0, 0
 			end
-			if cell % 4096 == 0 then J.pace() end
+			if cell % COMPENDIUM == 0 then J.pace() end
 		end
-		read.kinds, read.spread, read.floors = groundBytes(kinds), groundBytes(spread), floors
+		read.kinds, read.spread, read.floors = groundBytes(kinds, J.pace), groundBytes(spread, J.pace), floors
 		read.changes = changes
 		return true
 	end)
 end
 
-function T.GroundRead(inst, key, reach)
-	local d = T.WalkMaps(inst)
-	if d == nil or d == true then return d end
+-- Map acquisition uses the same job discipline as sampling. An unready
+-- map can be shared by requests for many cells and tiles.
+local acquiring = {}
+function T.GroundRead(inst, key, reach, more)
+	local d = T.Maps[inst]
+	if not (d and d.partOf) then
+		acquiring[inst] = acquiring[inst] or job(function(J)
+			local map = T.WalkMaps(inst)
+			while map == true do J.pace() map = T.WalkMaps(inst) end
+			return map
+		end)
+		local done, map = acquiring[inst].resume(more)
+		if not done then return true end
+		acquiring[inst] = nil
+		if not map then return nil end
+		d = map
+	end
 	d.ground = d.ground or {}
 	local tile = d.ground[key]
 	if not tile then
-		local src = source(d, inst, key)
-		if not src or src == true then return src end
+		if byte(d.partOf, key + 1) == 0 then return false end
 		tile = sampleGround(inst, d, key)
 		d.ground[key] = tile
 	end
@@ -1431,9 +1446,9 @@ function T.GroundRead(inst, key, reach)
 			else
 				kinds[cell], spread[cell], floors[cell] = byte(tile.kinds, cell), byte(tile.spread, cell), tile.floors[cell]
 			end
-			if cell % 4096 == 0 then J.pace() end
+			if cell % COMPENDIUM == 0 then J.pace() end
 		end
-		read.kinds, read.spread, read.floors = groundBytes(kinds), groundBytes(spread), floors
+		read.kinds, read.spread, read.floors = groundBytes(kinds, J.pace), groundBytes(spread, J.pace), floors
 		return true
 	end)
 end

@@ -1,3 +1,4 @@
+-- dev-load: never (the mounted counter owns the trading controls and their listeners)
 -- The Counter tab, the place of every service (player/research/window-information-design-2026-12-04.md,
 -- section 3). Scan is a command. Sell and Buy open at the house, Send at the mailbox.
 -- Posts, Bids and Inbox can also show the last read away. Refresh asks for posts and bids.
@@ -344,7 +345,7 @@ function selling.items()
 	for _, e in ipairs(sellPlan) do
 		local asking = WC.AuctionAsking(e.key) or e.p
 		-- The stock row and its form share the same post terms.
-		local row = WC.Row.Thing { key = "sell:" .. e.key, name = (e.q > 1 and "%s x%d" or "%s"):format(e.name or itemName(e.id), e.q),
+		local row = WC.Row.Thing { verbRows = 2, key = "sell:" .. e.key, name = (e.q > 1 and "%s x%d" or "%s"):format(e.name or itemName(e.id), e.q),
 			icon = { file = C_Item.GetItemIconByID(e.id) }, tip = e.link or "item:" .. e.id, e = e }
 		if e.post then
 			runs.post[#runs.post + 1] = row

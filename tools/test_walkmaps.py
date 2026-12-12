@@ -409,7 +409,7 @@ def bytes_cases(M_flat2, M_reach):
     check("9 T.Reach from a player's point behind the wall reaches it", kinds2[int(cell)] == 1 and kinds[int(cell)] == 3)
     s = lua.eval("""function(S)
 	local k, x0, y0, cs, C
-	repeat k, x0, y0, cs, C = S.Ground(1, 100, 100, nil, 5) until k ~= true
+	repeat k, x0, y0, cs, C = S.Ground(1, 100, 100, nil, debugprofilestop() + 5) until k ~= true
 	return k, x0, y0, cs, C
 end""")(S)
     check("9 the Compendium's Sources.lua reads them through it", s[0] is not None and luagame._raw(s[0]) == want[0].tobytes() and

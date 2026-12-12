@@ -149,13 +149,11 @@ WC.Link.UNHEARD = "companion not heard from"
 function WC.Link.Unheard() return not up and WC.Link.UNHEARD or nil end
 
 local function show(isUp)
-	-- the channel slows down while the game may be holding sound files (Link.lua)
-	-- and what follows WC.Link.Unheard is drawn again
-	if (up and not isUp) or (up == false and isUp) then
+	if up ~= isUp then
+		up = isUp
 		WC.Link.Heartbeat(isUp)
 		WC.Send("COMPANION_HEARD", isUp)
 	end
-	up = isUp
 	icon:SetDesaturated(not isUp)
 	if isUp and not WC.Link.Mic() then
 		border:SetVertexColor(1, 0.82, 0)

@@ -10,6 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import game
 import luagame
+import harness_compendium
 import spells_pack as pack
 
 ADDON = Path(luagame.ROOT) / "addon"
@@ -133,8 +134,21 @@ class SpellPacks(unittest.TestCase):
             pack.write_pack(shipped, fixture(), "fixture", "fixture-build")
             self.assertNotIn("private", "".join(p.read_text() for p in local.iterdir()))
             for order in ((local, shipped), (shipped, local)):
-                lua = reader()
-                lua.execute("S = HarvestChecklist.Spells; assert(not S.HasAny() and #S.List() == 0 and not S.Get(1))")
+                lua, _ = harness_compendium.setup(17)
+                lua.execute("""
+                    S = HarvestChecklist.Spells
+                    assert(not S.HasAny() and not S.Get(1))
+                    function search(filter, text)
+                        local model = HarvestChecklist.BookSpellModel
+                        local ent = {filter=filter, find=text}
+                        for _=1,100 do
+                            local result = model.list(ent)
+                            if not result.waiting then return result end
+                            TICK(1/60,true)
+                        end
+                        error("catalog never settled")
+                    end
+                """)
                 load_pack(lua, order[0])
                 self.assertTrue(lua.eval("S.HasAny()"))
                 if order[0] == local:
@@ -154,14 +168,14 @@ class SpellPacks(unittest.TestCase):
                     assert(S.CastersOf(1)[1].npc == 10 and S.CastersOf(55)[1].total == 8)
                     assert(S.ItemsOf(1)[2] == 101 and S.OfItem(100)[2] == 2)
                     assert(S.TalentsOf(6)[1].rank == 2 and S.TalentsOf(3)[1].tree == 40)
-                    local results = S.List("all", "AlPhA")
-                    assert(#results == 3 and results[1].id == 2 and results[2].id == 3)
-                    assert(#S.List("all", "[50%]") == 1 and #S.List("all", "missing") == 0)
+                    local results = search("all", "AlPhA")
+                    assert(results.count == 3 and results.items[2].spell == 2 and results.items[3].spell == 3)
+                    assert(search("all", "[50%]").count == 1 and search("all", "missing").count == 0)
                     local n = S.Counts()
                     assert(n.total == 9 and n.spells == 8 and n.auras == 4 and n.talents == 4)
                     assert(n.monster == 3 and n.seen == 3)
                     for key, count in pairs({all=9, spell=8, aura=4, talent=4, monster=3, class=2, profession=2, item=3}) do
-                        assert(#S.List(key) == count, key)
+                        assert(search(key).count == count, key)
                     end
                     r.items[1] = 0
                     S.Get(3).skillLines[1] = 0

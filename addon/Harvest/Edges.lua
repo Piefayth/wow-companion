@@ -60,6 +60,15 @@ function H.Life(guid)
 	return guid and lives[guid]
 end
 
+-- Session identities survive a recording gap. Define them again before any new references.
+function H.RecordEdges()
+	rungs = nil
+	for guid, life in pairs(lives) do
+		local _, npc = H.Parse(guid)
+		H.Write({ kind = "life", life = life, npc = npc, guid = guid })
+	end
+end
+
 -- the spellbook's rungs: one spell for each distinct range, and its "rungs" record
 local function read()
 	local out, rows, seen = {}, {}, {}
@@ -72,9 +81,12 @@ local function read()
 				local s = spell and C_Spell.GetSpellInfo(spell)
 				local max = s and H.Read("rung.max", s.maxRange)
 				if max and max > 0 then
-					local min = H.Read("rung.min", s.minRange) or 0
-					local key = ("%s %s %s %s"):format(min, max, tostring(C_Spell.IsSpellHelpful(spell)), tostring(C_Spell.IsSpellHarmful(spell)))
-					if not seen[key] then
+					local min = H.ReadOr("rung.min", 0, s.minRange)
+					local helpful = H.Read("rung.helpful", C_Spell.IsSpellHelpful(spell))
+					local harmful = H.Read("rung.harmful", C_Spell.IsSpellHarmful(spell))
+					local key = min and helpful ~= nil and harmful ~= nil and
+						("%s %s %s %s"):format(min, max, tostring(helpful), tostring(harmful))
+					if key and not seen[key] then
 						seen[key] = true
 						out[#out + 1] = spell
 						rows[#rows + 1] = { spell = spell, min = math.floor(min * 100 + 0.5) / 100, max = math.floor(max * 100 + 0.5) / 100 }
@@ -173,6 +185,8 @@ end
 
 H.Events("Edges", {
 	NAME_PLATE_UNIT_ADDED = function(unit)
+		unit = H.Read("edge.unit", unit)
+		if not unit then state.incomplete = true return end
 		plates[unit] = false
 		local p = identity(unit)
 		plates[unit] = p
@@ -182,6 +196,8 @@ H.Events("Edges", {
 		end
 	end,
 	NAME_PLATE_UNIT_REMOVED = function(unit)
+		unit = H.Read("edge.unit", unit)
+		if not unit then state.incomplete = true return end
 		local p = plates[unit]
 		plates[unit] = nil
 		if not p then return end
@@ -200,7 +216,10 @@ screen:UnregisterAllEvents()
 screen:RegisterEvent("PLAYER_LEAVING_WORLD")
 screen:RegisterEvent("LOADING_SCREEN_ENABLED")
 screen:RegisterEvent("LOADING_SCREEN_DISABLED")
-screen:SetScript("OnEvent", function(_, event) state.loading = event ~= "LOADING_SCREEN_DISABLED" end)
+screen:SetScript("OnEvent", function(_, event)
+	state.loading = event ~= "LOADING_SCREEN_DISABLED"
+	if state.loading then state.incomplete = nil end
+end)
 
 local function restricted()
 	if InCombatLockdown() then return true end
@@ -237,7 +256,7 @@ function H.Snapshot(rec)
 	rec.eligible = rec.eligible and not state.loading and not rec.restricted
 	rec.complete = false
 	if rec.restricted then return end
-	local rows, missing = {}, 0
+	local rows, missing = {}, state.incomplete and 1 or 0
 	for unit, p in pairs(plates) do
 		local readOK, whole = pcall(snapshot, rows, unit, p)
 		if not readOK or not whole then missing = missing + 1 end

@@ -205,6 +205,14 @@ function R.TryOn(id)
 	if not WC.InCombat() and R.Dressable(id) then ask(DressUpItemLink, "item:" .. id) end
 end
 
+local askedSpells = {}
+function R.LoadSpell(id)
+	if not askedSpells[id] and C_Spell and C_Spell.RequestLoadSpellData and not bool((ask(C_Spell.IsSpellDataCached, id))) then
+		askedSpells[id] = true
+		ask(C_Spell.RequestLoadSpellData, id)
+	end
+end
+function R.ReadySpell(id, ok) return bool(ok) and num(id) end
 function R.SpellDescription(id) return str((ask(C_Spell and C_Spell.GetSpellDescription, id))) end
 function R.SpellInfo(id)
 	local a = tab((ask(C_Spell and C_Spell.GetSpellInfo, id)))

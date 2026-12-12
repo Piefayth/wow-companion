@@ -359,28 +359,30 @@ local function shown(v)
 	return v
 end
 
--- the inventory slot's own name and empty picture (the paper doll's), for a slot holding nothing
-local function emptySlotTip(slot)
+local function slotStatus(slot, state)
 	local info = C_PaperDollInfo and C_PaperDollInfo.GetInventorySlotInfoForInvSlot
 	local ok, _, texture, _, slotName = false, nil, nil, nil, nil
 	if info then ok, _, texture, _, slotName = pcall(info, slot) end
 	local name = ok and type(shown(slotName)) == "string" and shown(_G[slotName]) or nil
 	local lines = { { left = type(name) == "string" and name or ("Slot " .. slot) } }
-	lines.icon, lines.kind = ok and shown(texture) or nil, EMPTY
-	return lines
+	lines.icon, lines.kind = ok and shown(texture) or nil, state == "empty" and EMPTY or "Unavailable"
+	return { tip = lines, state = state }
 end
 
--- one piece of a comparison: { link, addr (its door), tip (Style.ItemTip's lines), state }
--- state: nil (drawn), "pending" (the game is still sending it), "unserved" (it said it cannot,
--- or left it unanswered: WC.ItemAsk's false), "empty" (a slot holding nothing)
+-- Only a readable vacant slot has a zero baseline.
 local function gearPiece(raw)
 	local p = WC.Pages and WC.Pages.Parse and WC.Pages.Parse(raw)
 	if not p then return nil end
 	local link
 	if p.domain == "equip" then
-		link = shown(GetInventoryItemLink("player", p.arg))
-		link = type(link) == "string" and link or nil
-		if not link then return { addr = raw, tip = emptySlotTip(p.arg), state = "empty" } end
+		local ok, value = pcall(GetInventoryItemLink, "player", p.arg)
+		if not ok or secret(value) then return slotStatus(p.arg, "hidden") end
+		if value == nil then
+			local read, id = pcall(GetInventoryItemID, "player", p.arg)
+			return slotStatus(p.arg, read and not secret(id) and id == nil and "empty" or "hidden")
+		end
+		if type(value) ~= "string" or value == "" then return slotStatus(p.arg, "hidden") end
+		link = value
 	elseif p.domain == "compendium" and p.kind == "thing" and p.sub == "item" and (p.itemID or tonumber(p.arg)) then
 		link = p.link or ("item:" .. (p.itemID or p.arg))
 	else
@@ -415,6 +417,7 @@ end
 
 -- the game's own stat changes from worn to new, its own lines; none when it gives none
 local function deltaOf(new, worn)
+	if new.state or worn.state or type(new.score) == "string" or type(worn.score) == "string" then return {} end
 	if not (new.link and worn.link and C_TooltipComparison and C_TooltipComparison.GetItemComparisonDelta) then return {} end
 	local ok, lines = pcall(C_TooltipComparison.GetItemComparisonDelta, { hyperlink = new.link }, { hyperlink = worn.link })
 	lines = ok and shown(lines)
@@ -426,45 +429,37 @@ local function deltaOf(new, worn)
 	return out
 end
 
--- a piece's score under weights the agent gave ({ source, addon, stats = { { stat, weight } } }, each
--- stat a key of C_Item.GetItemStats): the sum of its stats times their weights, nil while the game has
--- not sent the piece, false when it will not. Shown with the weights and where they came from, never a score alone.
+-- A missing key contributes zero. A restricted stat invalidates the whole comparison.
 local function scoreOf(piece, weights)
 	if piece.state == "empty" then return 0 end
-	if piece.state == "unserved" then return false end
-	if piece.state then return nil end
+	if piece.state then return piece.tip.kind end
 	local ok, stats = pcall(C_Item.GetItemStats, piece.link)
 	stats = ok and shown(stats)
-	if type(stats) ~= "table" then return nil end
+	if type(stats) ~= "table" then return "Unavailable" end
 	local sum = 0
 	for _, w in ipairs(weights.stats) do
-		local v = shown(stats[w.stat])
-		if type(v) == "number" then sum = sum + v * w.weight end
+		local v = stats[w.stat]
+		if secret(v) or (v ~= nil and type(v) ~= "number") then return "Unavailable" end
+		if v then sum = sum + v * w.weight end
 	end
 	return sum
 end
-local function scoreText(n)
-	if n == false then return "Not served" end
-	return n and ("%.1f"):format(n) or WC.ITEM_WAIT
-end
 local WEIGHTS_FROM = { profile = "your profile", reasoning = "the agent's reasoning" }
 local function addWeights(out, weights, rows)
-	local name = "Weighted score"
 	for _, r in ipairs(rows) do
-		local a, b = r[1] and scoreOf(r[1], weights), r[2] and scoreOf(r[2], weights)
-		local value, kind
-		if r[1] and r[2] and r.swap then
-			value = scoreText(a) .. " to " .. scoreText(b)
-			if a and b then
-				value = value .. (" (%+.1f)"):format(b - a)
+		local a = r[1].score
+		if r.swap then
+			local b = r[2].score
+			local value, kind
+			if type(a) == "number" and type(b) == "number" then
+				value = ("%.1f to %.1f (%+.1f)"):format(a, b, b - a)
 				kind = b > a and "good" or b < a and "bad" or nil
+			else
+				value = type(a) == "string" and a or b
 			end
-			out.lines[#out.lines + 1] = { text = name, value = value, kind = kind }
+			out.lines[#out.lines + 1] = { text = "Weighted score", value = value, kind = kind }
 		else
-			for c = 1, 2 do
-				local piece = r[c]
-				if piece then out.lines[#out.lines + 1] = { text = piece.tip[1].left, value = scoreText(c == 1 and a or b) } end
-			end
+			out.lines[#out.lines + 1] = { text = r[1].tip[1].left, value = type(a) == "number" and ("%.1f"):format(a) or a }
 		end
 	end
 	local said = {}
@@ -525,12 +520,8 @@ local function compareData(rawAddr, idx, comp, mk)
 				local hi = lv.hi or lv.lo
 				metrics.level = lv.lo == hi and tostring(lv.lo) or ("%d–%d"):format(lv.lo, hi)
 			end
-			local kills = (info.kills and info.kills > 0 and info.kills)
-				or (info.claimed and info.claimed.kills and info.claimed.kills > 0 and info.claimed.kills) or nil
-			metrics.kills = kills and S.Count(kills) or nil
-			local wins = (info.corpses and info.corpses > 0 and info.corpses)
-				or (info.claimed and info.claimed.windows and info.claimed.windows > 0 and info.claimed.windows) or nil
-			metrics.windows = wins and S.Count(wins) or nil
+			metrics.kills = info.kills and S.Count(info.kills)
+			metrics.windows = info.corpses and S.Count(info.corpses)
 			-- its place said as its pages say it (the summary's where), with its distance
 			metrics.place = info.where
 			metrics.distance = info.away and S.Yards(math.floor(info.away + 0.5)) or nil
@@ -538,7 +529,7 @@ local function compareData(rawAddr, idx, comp, mk)
 	elseif p and p.domain == "compendium" and p.kind == "thing" and p.sub == "encounter" and tonumber(p.arg) then
 		local info = comp and comp.thing and comp.thing("encounter", tonumber(p.arg))
 		if info then
-			metrics.kills = info.kills and info.kills > 0 and S.Count(info.kills) or nil
+			metrics.kills = info.kills and S.Count(info.kills)
 			metrics.place = info.where
 		end
 	end
@@ -735,8 +726,7 @@ local function addInventory(out, sec)
 	for _, who in ipairs(people) do
 		place(who.name, "bags", who.bags, who.bagsAt)
 		place(who.name, "bank", who.bank, who.bankAt)
-		place(who.name, "inbox", who.inbox, who.mailAt)
-		for _, parcel in ipairs(who.parcels or {}) do place(who.name, "mail from " .. parcel.from, parcel.quantity, parcel.at, "sent") end
+		place(who.name, "mail", who.mail, who.mailAt)
 	end
 	local icon = itemIcon(sec.item)
 	local itemName = WC.ItemName(sec.item)
@@ -841,35 +831,41 @@ end
 local function addActions(out, sec, openInTab)
 	local first = true
 	for i, b in ipairs(sec.buttons or {}) do
-		local label = b.label or ("Action " .. i)
-		local row = { kind = "command", key = "act:" .. i .. ":" .. label, name = label, detail = b.detail }
-		if b.macro then
-			row.press = { words = label, macro = b.macro, hold = b.cost and WC.HOLD or nil, cost = b.cost == true, times = b.times }
-		elseif b.guide then
-			local spot = resolvePlace(b.guide)
-			row.spot = spot
-			row.detail = b.detail or (spot and spotLabel(spot)) or nil
-			row.press = WC.Aim.Guide("Panel", spot, label)
-			if not row.press then row.cant = spot and "Unavailable" or "Unknown" end
-		elseif b.pin then
-			local spot = resolvePlace(b.pin)
-			row.spot = spot
-			row.detail = b.detail or (spot and spotLabel(spot)) or nil
-			row.press = PB.Pin(spot, label)
-			if not row.press then row.cant = spot and "Unavailable" or "Unknown" end
-		elseif b.to then
-			local addr = b.to
-			row.kind = "door"
-			if b.open_tab then
-				row.press = { words = label, fn = function() if openInTab then openInTab(addr) end end }
-				if not (WC.Pages and WC.Pages.CanOpenTab and WC.Pages.CanOpenTab(addr)) then row.cant = "Unavailable" end
-			else
-				row.to = addr
-				if not (WC.Pages and WC.Pages.CanResolve and WC.Pages.CanResolve(addr)) then row.cant = "Unavailable" end
-			end
+		local n = 0
+		for _, key in ipairs({ "macro", "guide", "pin", "to" }) do
+			if b[key] ~= nil then n = n + 1 end
 		end
-		if first then row.label, first = (sec.label or "ACTIONS"):upper(), false end
-		out.items[#out.items + 1] = row
+		local label = b.label
+		if n == 1 and type(label) == "string" and label:find("%S") and (b.macro == nil or type(b.macro) == "string" and b.macro:find("%S")) then
+			local row = { kind = "command", key = "act:" .. i .. ":" .. label, name = label, detail = b.detail }
+			if b.macro then
+				row.press = { words = label, macro = b.macro, hold = b.cost and WC.HOLD or nil, cost = b.cost == true }
+			elseif b.guide then
+				local spot = resolvePlace(b.guide)
+				row.spot = spot
+				row.detail = b.detail or (spot and spotLabel(spot)) or nil
+				row.press = WC.Aim.Guide("Panel", spot, label)
+				if not row.press then row.cant = spot and "Unavailable" or "Unknown" end
+			elseif b.pin then
+				local spot = resolvePlace(b.pin)
+				row.spot = spot
+				row.detail = b.detail or (spot and spotLabel(spot)) or nil
+				row.press = PB.Pin(spot, label)
+				if not row.press then row.cant = spot and "Unavailable" or "Unknown" end
+			elseif b.to then
+				local addr = b.to
+				row.kind = "door"
+				if b.open_tab then
+					row.press = { words = label, fn = function() if openInTab then openInTab(addr) end end }
+					if not (WC.Pages and WC.Pages.CanOpenTab and WC.Pages.CanOpenTab(addr)) then row.cant = "Unavailable" end
+				else
+					row.to = addr
+					if not (WC.Pages and WC.Pages.CanResolve and WC.Pages.CanResolve(addr)) then row.cant = "Unavailable" end
+				end
+			end
+			if first then row.label, first = (sec.label or "ACTIONS"):upper(), false end
+			out.items[#out.items + 1] = row
+		end
 	end
 end
 
@@ -1048,45 +1044,52 @@ end
 -- The game supplies the number of lines and deltas only once both pieces arrive.
 -- Keep the inspect doors ahead of that variable-height block in the section's flow.
 local function addGearCompare(out, sec)
-	local worn, new = {}, {}
+	local comparisons = {}
+	for i, raw in ipairs(sec.items) do
+		local worn = sec.current and gearPiece(sec.current[i])
+		local new = gearPiece(raw)
+		if new and (not sec.current or worn) then
+			comparisons[#comparisons + 1] = sec.current and { worn, new, swap = true } or { new }
+		end
+	end
+	if #comparisons == 0 then return end
 	flowOf(out, function()
 		local first, index = #out.items + 1, 0
-		local function piece(raw)
-			local g = gearPiece(raw)
-			if not g then return end
+		local function inspect(g)
 			index = index + 1
 			g.tip.compact = true
+			if sec.weights then g.score = scoreOf(g, sec.weights) end
 			if g.state == "pending" then out.waiting = true end
-			if g.state ~= "empty" then
+			if g.addr then
 				local row = addressDoor(g.addr, g.tip[1].left, nil, "cmp:" .. index .. ":")
 				row.minHeight = S.LIST_NAME_H
 				if #out.items + 1 == first then row.label = "INSPECT" end
 				out.items[#out.items + 1] = row
 			end
-			return g
 		end
-		for _, raw in ipairs(sec.current or {}) do worn[#worn + 1] = piece(raw) end
-		for _, raw in ipairs(sec.items) do new[#new + 1] = piece(raw) end
+		for _, pair in ipairs(comparisons) do
+			for _, g in ipairs(pair) do inspect(g) end
+		end
 	end, true)
 	flowOf(out, function()
 		if sec.label then out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper() } end
 		local function pair(a, b)
-			local deltas = sec.current and a and b and deltaOf(b, a) or nil
+			if sec.current and not a.addr then
+				out.lines[#out.lines + 1] = { text = a.tip[1].left, value = a.tip.kind }
+				out.lines[#out.lines + 1] = { tips = { b.tip } }
+				return
+			end
+			local deltas = sec.current and deltaOf(b, a) or nil
 			out.lines[#out.lines + 1] = { tips = { a and a.tip or {}, b and b.tip or {} },
 				heads = sec.current and { EQUIPPED or "Equipped", "" } or nil, deltas = deltas,
 				deltaHead = deltas and #deltas > 0 and ITEM_DELTA_DESCRIPTION or nil }
 		end
-		local scored = {}
 		if sec.current then
-			for i = 1, math.max(#worn, #new) do
-				pair(worn[i], new[i])
-				if sec.weights then scored[i] = { worn[i], new[i], swap = true } end
-			end
+			for _, p in ipairs(comparisons) do pair(p[1], p[2]) end
 		else
-			for i = 1, #new, 2 do pair(new[i], new[i + 1]) end
-			if sec.weights then for i, g in ipairs(new) do scored[i] = { g } end end
+			for i = 1, #comparisons, 2 do pair(comparisons[i][1], comparisons[i + 1] and comparisons[i + 1][1]) end
 		end
-		if sec.weights then addWeights(out, sec.weights, scored) end
+		if sec.weights then addWeights(out, sec.weights, comparisons) end
 	end, true)
 	out.hasLive = true
 end
@@ -1140,7 +1143,10 @@ function PB.Build(spec, viewKey, opts)
 		for i, sec in ipairs(sections) do
 			local first, previousMap = #out.items + 1, out.map
 			local ty = sec.kind
-			if ty == "compare" and not (sec.items and sec.items[1]) then ty = nil end
+			if ty == "compare" then
+				if not (sec.items and sec.items[1]) or (sec.current and #sec.current ~= #sec.items) then ty = nil end
+				for _, metric in ipairs(sec.metrics or {}) do if not COMPARE_COL[metric] then ty = nil end end
+			end
 			-- each thing once among the answer's sections (R16 hoj-2: the Emperor a row of the compare,
 			-- then his whole page embedded below it, his place said again): a whole page of a thing an
 			-- earlier section lists is refused, that row being already the door to the page; a part of

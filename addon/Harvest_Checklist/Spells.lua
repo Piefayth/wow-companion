@@ -53,6 +53,11 @@ local function nameOf(id, raw)
 	return raw and raw[1] or ("Spell #" .. id)
 end
 
+function S.Has(id)
+	local db, mine = packs()
+	return (db and db.spells[id] or mine and mine.bySpell[id]) ~= nil
+end
+
 function S.Name(id)
 	local db = packs()
 	local raw = db and db.spells[id]
@@ -129,31 +134,11 @@ function S.Each(visit)
 	local catalog = db and db.spells or empty
 	local observed = mine and mine.bySpell or empty
 	for id, raw in pairs(catalog) do
-		visit(id, raw[1], raw[2].kinds, observed[id] ~= nil)
+		visit(id, raw[1], raw[2].kinds, observed[id] ~= nil, raw[2].subtext)
 	end
 	for id, rows in pairs(observed) do
 		if not catalog[id] then visit(id, nameOf(id), observedKinds(mine, id, rows), true) end
 	end
-end
-
-function S.List(filter, query)
-	local out = {}
-	local needle = string.lower(query or "")
-	local mask = kinds[filter]
-	if filter and filter ~= "all" and filter ~= "monster" and not mask then return out end
-	S.Each(function(id, name, flags, seen)
-		if filter == "monster" and not seen then return end
-		if mask and bit.band(flags, mask) == 0 then return end
-		if needle == "" or string.find(string.lower(name), needle, 1, true) then
-			out[#out + 1] = { id = id, name = name, kinds = flags, seen = seen }
-		end
-	end)
-	table.sort(out, function(a, b)
-		local x, y = string.lower(a.name), string.lower(b.name)
-		if x == y then return a.id < b.id end
-		return x < y
-	end)
-	return out
 end
 
 function S.Counts()

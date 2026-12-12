@@ -208,7 +208,7 @@ local function trail(where)
 	if (page.pad.circle ~= nil) ~= (nav:Depth() > 1) then problem("%s: circle set %s at depth %d", where, tostring(page.pad.circle ~= nil), nav:Depth()) end
 end
 -- a thing's page: its sections in the design's order, a long one cut to its first rows and a door
-local ORDER = { Instance = 0, Creature = 0, Quest = 0, Item = 0, ["Get it"] = 0, ["Learn it"] = 0, ["Make it"] = 1, Makes = 2, ["How we know"] = 9, Records = 0, Credits = 9, ["Made from"] = 0, Gives = 4, Asks = 4, ["For it"] = 5, Where = 7, Yours = 1, Price = 1, ["When it sells"] = 1, ["Used in"] = 5, Services = 1, Sells = 2, Teaches = 3, Quests = 4, Drops = 5, Gave = 5, ["Sold by"] = 2, ["Dropped by"] = 5,
+local ORDER = { Instance = 0, Creature = 0, Quest = 0, Item = 0, ["Get it"] = 0, ["Learn it"] = 0, ["Make it"] = 1, Makes = 2, ["How we know"] = 9, Records = 0, Credits = 9, ["Made from"] = 0, Gives = 4, Asks = 4, ["For it"] = 5, Where = 7, Yours = 1, Price = 1, ["Units seen gone"] = 1, ["Used in"] = 5, Services = 1, Sells = 2, Teaches = 3, Quests = 4, Drops = 5, Gave = 5, ["Sold by"] = 2, ["Dropped by"] = 5,
 	["Comes from"] = 5, ["Taught by"] = 3, ["Given by"] = 2, ["Handed in at"] = 3, ["To fill in"] = 6, In = 7, ["Seen in"] = 7,
 	["Flies to"] = 2, ["Refused to open"] = 3, Encounter = 3, Made = 5, Crafted = 5, ["Where crafted"] = 5, ["Variants seen"] = 5 }
 -- an NPC's or object's page (the design of 2026-12-08 + round 2 command/fact separation): where it is
@@ -2048,25 +2048,25 @@ end
 if stops > 0 or doors > 0 then problem("item 159's page: %d stops of the item's own lines, %d doors to the rest of them", stops, doors) end
 while C.BookNav:Depth() > 1 do UI.pop() end
 -- an item with a price history (101): every row under Price goes somewhere (its usual price and
--- how fast it leaves are facts under the chart, never stops that open nothing); when it sells is the
--- day's four counts as one block that is no stop, the counts adding up to the units its heading says
+-- how fast it leaves are facts under the chart, never stops that open nothing); units seen gone is the
+-- day's four counts as one block that is no stop, the counts adding up to the observed units
 do
 	local when, idle = nil, {}
 	for _, sec in ipairs(SECTIONS_MADE("item:101")) do
 		for _, r in ipairs(sec.rows) do
 			if (r.key or ""):find("^price:") and not r.go then idle[#idle + 1] = r.key end
 		end
-		if sec.label == "When it sells" then when = sec end
+		if sec.label == "Units seen gone" then when = sec end
 	end
 	if #idle > 0 then problem("item 101's Price rows that go nowhere: %s", table.concat(idle, ", ")) end
 	if when then
 		local block, sum = when.rows[1], 0
 		for _, n in ipairs(block and block.bars or {}) do sum = sum + n end
-		if not (#when.rows == 1 and block.note and block.bars and #block.bars == 4 and sum == tonumber(when.right:match("^(%d+)"))) then
-			problem("item 101's when it sells: %d rows, bars adding to %d under '%s'", #when.rows, sum, when.right)
+		if not (#when.rows == 1 and block.note and block.bars and #block.bars == 4 and sum == 30 and when.right == "By time of scan") then
+			problem("item 101's units seen gone: %d rows, bars adding to %d under '%s'", #when.rows, sum, when.right)
 		end
 	else
-		problem("item 101 has no When it sells section")
+		problem("item 101 has no Units seen gone section")
 	end
 end
 for _, sec in ipairs(SECTIONS_MADE("item:159")) do
@@ -2824,11 +2824,18 @@ if not (near and (near.npc == 900 or near.npc == 8)) then problem("nav.nearest('
 -- bag in a bag slot, the player's photo)
 do
 	local function market()
+		local oldItems, read = WC.Market.Items, C_Item.GetItemCount
+		WC.Market.Items = function() error("Yours enumerated the auction catalogue") end
+		C_Item.GetItemCount = function(id, bank)
+			assert(id == 101, "requested an item not present in inventory")
+			return read(id, bank)
+		end
 		UI.push(C.BookPlaces.list("market", nil, "Market"))
 		frames(3)
 		local got = {}
 		for _, it in ipairs(UI.items) do got[it.key] = it end
 		while C.BookNav:Depth() > 1 do UI.pop() end
+		WC.Market.Items, C_Item.GetItemCount = oldItems, read
 		return got
 	end
 	book.banked = nil

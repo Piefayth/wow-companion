@@ -28,7 +28,9 @@ def main():
         local shape = p.map.areas[1].fill
         assert(shape and #shape>0, "prepared shape needs filled geometry")
         local shown = WC.MapView(WINDOW)
-        assert(shown:Draw(p.map,260,180) and shown.shapeFillCount>0, "shape must be painted")
+        assert(shown:Draw(p.map,260,180))
+        while shown.layCo do TICK(1/60,true) end
+        assert(shown.shapeFillCount>0, "shape must be painted")
         WC.Pages.Resolve("zone:"..MAP,{})
         local back=page(7)
         assert(not back.waiting and back.map.areas[1].fill==shape, "Back must reuse prepared geometry")

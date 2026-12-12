@@ -3,7 +3,6 @@
 local S = WC.Style
 local GAP = 6
 local BUTTON_H = 28 -- Style.ButtonLook height
-local DOCK_H = 2 * (BUTTON_H + GAP) + GAP -- two button rows and their outer padding
 local STATUS_W = 240 -- shared room for the currency, age or progress indicator
 
 function WC.ScrollHost(parent, opts)
@@ -112,7 +111,7 @@ local function macroSurface(tool, marker, viewport)
 		end
 		function b:Disarm() self.down, self.downButton = nil, nil end
 		b:HookScript("OnMouseDown", function(self, button)
-			self.down = valid() and (marker.action.token or true) or nil
+			self.down = valid() and marker.action
 			self.downButton = button
 		end)
 		b:HookScript("OnLeave", b.Disarm)
@@ -126,7 +125,7 @@ local function macroSurface(tool, marker, viewport)
 			self:Disarm()
 			if InCombatLockdown() then return end
 			self:SetAttribute("macrotext1", nil)
-			if down and self:IsVisible() and valid() and (marker.action.token or true) == down then
+			if down and self:IsVisible() and valid() and WC.Row.Same(down, marker.action) then
 				if button == "RightButton" and marker.entry then return tool:VerbMenu(marker.entry, marker) end
 				if button ~= "LeftButton" then return end
 				local action = marker.action
@@ -179,25 +178,21 @@ local function macroSurface(tool, marker, viewport)
 	surface:Position()
 end
 
--- a verb's action; of, what it is the verb of (its row's identity, a menu command's own key), begins
--- its token
-local function rowAction(it, press, of)
-	local cant = WC.Row.Cant(it) or press.wait and "Waiting" or press.ready and not press.ready() and "Waiting for the auction house"
-	return { label = press.words, press = press, disabled = cant, confirm = press.confirm,
-		noCombat = press.noCombat, secure = press.secure or press.hold or press.macro,
-		token = table.concat({ of, press.words, tostring(press.expect or ""), press.macro or "", tostring(it.mouseToken or "") }, "|"),
-		macro = press.macro,
-		run = press.fn and function() press.fn(it) end }
+function WC.RowAction(it, press, of)
+	local a = WC.Row.Terms(it, press, of)
+	a.press = press
+	a.disabled = WC.Row.Cant(it) or press.wait and "Waiting" or press.ready and not press.ready() and "Waiting for the auction house"
+	a.secure = press.secure or press.hold or press.macro
+	a.run = press.fn and function() press.fn(it) end
+	return a
 end
-WC.RowAction = rowAction
 
 -- a verb laid on a marker (a command's row, a verb's button) of tool's page: a secure one's surface over
 -- it, armed only by a press begun with the terms it shows; anything else none
 function WC.RowPressSurface(tool, marker, action, viewport, owner)
 	local page, old = tool:Top(), marker.action
 	local same = marker.page == page and marker.owner == owner
-	if not (same and old and action and old.token == action.token and old.label == action.label
-		and old.secure == action.secure and old.disabled == action.disabled and old.confirm == action.confirm and old.confirmed == action.confirmed) then
+	if not (same and WC.Row.Same(old, action)) then
 		marker.changed = same and old and action and old.label == action.label
 			and (marker.down or marker.surface and marker.surface.down) or nil
 		marker.down = nil
@@ -217,7 +212,7 @@ local function verbButton(parent, owner)
 	b:SetMotionScriptsWhileDisabled(true)
 	b:HookScript("OnMouseDown", function(self, button)
 		self.pressed = true
-		self.down = button == "LeftButton" and self:IsEnabled() and (self.action.token or true) or nil
+		self.down = button == "LeftButton" and self:IsEnabled() and self.action
 	end)
 	b:HookScript("OnEnter", function(self)
 		local why = self.action and self.action.disabled
@@ -236,12 +231,12 @@ local function verbButton(parent, owner)
 		if button and button ~= "LeftButton" or not WC.Mouse() then return end
 		-- Native Button:Click can invoke a plain verb without physical mouse edges.
 		-- Snapshot that activation before the same release-time redraw.
-		if not self.pressed and self.action then self.down = self.action.token or true end
+		if not self.pressed and self.action then self.down = self.action end
 		self.pressed = nil
 		owner:Draw()
 		local down, a = self.down, self.action
 		self.down = nil
-		if a and self:IsVisible() and self.page == owner:Top() and down == (a.token or true)
+		if a and self:IsVisible() and self.page == owner:Top() and WC.Row.Same(down, a)
 			and (not a.secure or a.confirm and not a.confirmed) and not a.disabled and not WC.Row.Fight(a) then
 			self.changed = nil
 			owner:Act(a, self.owner)
@@ -336,10 +331,29 @@ function WC.VerbDock(parent, owner, opts)
 	local dock, shelf = host.scroll, host.content
 	dock:ClearAllPoints()
 	local buttons, note = {}, S.Font(shelf, S.FONT.caption)
-	local d = { frame = dock, buttons = buttons, height = DOCK_H }
+	local d = { frame = dock, buttons = buttons, height = 0 }
+	function d:Reserve(rows)
+		self.height = rows > 0 and math.min(2, rows) * (BUTTON_H + GAP) + GAP or 0
+		return self.height
+	end
+	-- Wrapped docks use the same button font and padding as the painted row.
+	function d:Rows(verbs, width)
+		if #verbs < 2 then return #verbs end
+		if not self.measure then
+			self.measure = S.Button(shelf)
+			self.measure:Hide()
+		end
+		local room = host:Width(width) - GAP
+		for _, a in ipairs(verbs) do
+			self.measure:SetLabel(a.label, a.also)
+			room = room - self.measure:GetWidth() - GAP
+			if room < 0 then return 2 end
+		end
+		return 1
+	end
 	function owner:Act(a, ident)
 		if a.confirm and not a.confirmed then
-			self.confirming = { place = self:Top(), ident = ident, label = a.label, terms = a.confirm, token = a.token }
+			self.confirming = { place = self:Top(), ident = ident, action = a }
 			return self:Draw()
 		end
 		self.confirming = nil
@@ -351,7 +365,7 @@ function WC.VerbDock(parent, owner, opts)
 		if asked then
 			local match
 			for _, a in ipairs(verbs) do
-				if asked.place == owner:Top() and asked.ident == ident and a.confirm == asked.terms and a.label == asked.label and a.token == asked.token and not a.disabled then match = a break end
+				if asked.place == owner:Top() and asked.ident == ident and WC.Row.Same(asked.action, a) and not a.disabled then match = a break end
 			end
 			if match then
 				verbs = { setmetatable({ confirmed = true }, { __index = match }), { label = "Cancel", run = function() owner.confirming = nil end } }
@@ -364,7 +378,7 @@ function WC.VerbDock(parent, owner, opts)
 			note:ClearAllPoints()
 			note:SetPoint("TOPLEFT", GAP, -y)
 			note:SetWidth(room)
-			note:SetText(asked.terms)
+			note:SetText(asked.action.confirm)
 			y = y + note:GetStringHeight() + GAP
 		end
 		for i, a in ipairs(verbs) do
@@ -392,12 +406,12 @@ function WC.VerbDock(parent, owner, opts)
 		end
 		local height = y + BUTTON_H + GAP
 		shelf:SetHeight(height)
-		dock:SetHeight(DOCK_H)
-		dock:Show()
+		dock:SetHeight(math.max(1, self.height))
+		dock:SetShown(self.height > 0)
 		host:Overflow()
 		local changed = self.ident ~= ident or self.place ~= owner:Top()
 		self.ident, self.place = ident, owner:Top()
-		dock:SetVerticalScroll(changed and 0 or math.min(dock:GetVerticalScroll(), math.max(0, height - DOCK_H)))
+		dock:SetVerticalScroll(changed and 0 or math.min(dock:GetVerticalScroll(), math.max(0, height - self.height)))
 	end
 	return d
 end

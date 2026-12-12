@@ -5,6 +5,11 @@
 local _, G = ...
 local secret, probe = G.Secret, G.Probe
 
+local function exists(unit)
+	local present = UnitExists(unit)
+	return not secret(present) and present
+end
+
 -- the unit a cell shows: the vehicle while its player has the vehicle UI (as Blizzard's
 -- CompactUnitFrame_UpdateInVehicle); the secure button swaps its own target (toggleForVehicle)
 local function shown(c)
@@ -12,10 +17,12 @@ local function shown(c)
 	local v = UnitHasVehicleUI(unit)
 	if not secret(v) and v then
 		local inRaid = UnitInRaid(unit)
-		if secret(inRaid) or not inRaid or UnitTargetsVehicleInRaidUI(unit) then
+		if secret(inRaid) then return unit end
+		local vehicle = not inRaid or UnitTargetsVehicleInRaidUI(unit)
+		if not secret(vehicle) and vehicle then
 			local prefix, id = unit:match('^(%a-)(%d*)$')
 			local pet = prefix == 'player' and 'pet' or (prefix .. 'pet' .. id)
-			if UnitExists(pet) then return pet end
+			if exists(pet) then return pet end
 		end
 	end
 	return unit
@@ -48,7 +55,7 @@ function P.name(c)
 	if (c.shown or c.unit) ~= c.unit then c.health:SetStatusBarColor(0, 0.6, 0.2) return end
 	local _, class = UnitClass(c.unit)
 	probe('class', class)
-	local col = class and not secret(class) and RAID_CLASS_COLORS[class]
+	local col = not secret(class) and class and RAID_CLASS_COLORS[class]
 	if col then c.health:SetStatusBarColor(col.r, col.g, col.b) else c.health:SetStatusBarColor(0.2, 0.75, 0.3) end
 end
 
@@ -90,7 +97,7 @@ function P.power(c)
 	if not secret(online) and not online then c.power:SetStatusBarColor(0.5, 0.5, 0.5) return end
 	local col = (not secret(token) and token and PowerBarColor[token]) or (not secret(ptype) and PowerBarColor[ptype])
 	if col then c.power:SetStatusBarColor(col.r, col.g, col.b)
-	elseif ar and not secret(ar) then c.power:SetStatusBarColor(ar, ag, ab)
+	elseif not secret(ar) and not secret(ag) and not secret(ab) and ar then c.power:SetStatusBarColor(ar, ag, ab)
 	else c.power:SetStatusBarColor(0, 0, 1) end
 end
 
@@ -109,12 +116,12 @@ function P.icons(c)
 	local unit = c.unit
 	local role = UnitGroupRolesAssigned(unit)
 	probe('role', role)
-	if role and not secret(role) and ROLE[role] then c.role:SetAtlas(ROLE[role]) c.role:Show() else c.role:Hide() end
+	if not secret(role) and role and ROLE[role] then c.role:SetAtlas(ROLE[role]) c.role:Show() else c.role:Hide() end
 	local i = GetRaidTargetIndex(unit)
 	probe('marker', i)
-	if i and not secret(i) then SetRaidTargetIconTexture(c.marker, i) c.marker:Show() else c.marker:Hide() end
+	if not secret(i) and i then SetRaidTargetIconTexture(c.marker, i) c.marker:Show() else c.marker:Hide() end
 	local r = GetReadyCheckStatus(unit)
-	if r and not secret(r) and READY[r] then c.ready:SetAtlas(READY[r]) c.ready:Show() else c.ready:Hide() end
+	if not secret(r) and r and READY[r] then c.ready:SetAtlas(READY[r]) c.ready:Show() else c.ready:Hide() end
 end
 
 -- centre: summon, incoming resurrection, another phase
@@ -136,7 +143,7 @@ function P.center(c)
 end
 
 function G.Full(c)
-	if not UnitExists(c.unit) then return end
+	if not exists(c.unit) then return end
 	c.shown = shown(c)
 	P.name(c) P.health(c) P.target(c) P.range(c) P.status(c) P.power(c) P.aggro(c) P.icons(c) P.center(c)
 	G.AuraUnit(c)
@@ -172,17 +179,17 @@ function G.StartPainting()
 	f:SetScript('OnEvent', function(_, event, u)
 		local parts = ON[event]
 		if parts then
-			if type(u) ~= 'string' then return end
+			if secret(u) or type(u) ~= 'string' then return end
 			for _, c in ipairs(cellsOf(u)) do
-				if UnitExists(c.unit) then
+				if exists(c.unit) then
 					if parts == 'full' then G.Full(c) else for _, p in ipairs(parts) do p(c) end end
 				end
 			end
 		elseif event == 'PLAYER_TARGET_CHANGED' then
-			for _, c in ipairs(G.cells) do if UnitExists(c.unit) then P.target(c) end end
+			for _, c in ipairs(G.cells) do if exists(c.unit) then P.target(c) end end
 			G.SyncCursor()
 		elseif event == 'RAID_TARGET_UPDATE' or event == 'PLAYER_ROLES_ASSIGNED' or event:match('^READY_CHECK') then
-			for _, c in ipairs(G.cells) do if UnitExists(c.unit) then P.icons(c) end end
+			for _, c in ipairs(G.cells) do if exists(c.unit) then P.icons(c) end end
 			if event == 'READY_CHECK_FINISHED' then
 				C_Timer.After(5, function() for _, c in ipairs(G.cells) do c.ready:Hide() end end)
 			end
@@ -196,6 +203,6 @@ function G.StartPainting()
 	C_Timer.NewTicker(2, G.FadeStrays)
 	C_Timer.NewTicker(0.5, function()
 		if not G.on then return end
-		for _, c in ipairs(G.cells) do if c:IsVisible() and UnitExists(c.unit) then P.range(c) end end
+		for _, c in ipairs(G.cells) do if c:IsVisible() and exists(c.unit) then P.range(c) end end
 	end)
 end

@@ -17,7 +17,12 @@ local function see(spell, npc, name, kind)
 	local source = npc and "npc:" .. npc or name and "name:" .. name or "unknown"
 	local key = spell .. "/" .. source
 	local node = H.byKey[key]
+	if not node or node.value.kind ~= kind then H.revision = (H.revision or 0) + 1 end
 	if node then
+		if node == ring.next and node.value.kind == kind and node.value.name == name then
+			node.value.time = GetTime()
+			return
+		end
 		unlink(node)
 	elseif H.size == H.limit then
 		node = ring.prev
@@ -31,7 +36,7 @@ local function see(spell, npc, name, kind)
 	node.value = { spell = spell, npc = npc, name = name, sourceKey = source, kind = kind, time = GetTime() }
 	node.prev, node.next = ring, ring.next
 	ring.next.prev, ring.next = node, node
-	if H.observer then H.observer() end
+	if H.observer then H.observer(spell, npc) end
 end
 
 local function recent(field, id)

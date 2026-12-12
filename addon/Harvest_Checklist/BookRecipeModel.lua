@@ -504,7 +504,7 @@ function Recipe.makesSection(spell)
 		right = (Recipe.itemWayShort(id))
 		if right == R.SkillLineName(C.ProfessionSpells[spell]) then right = "" end
 	end
-	if (count or 1) > 1 then right = join({ ("x%g"):format(count), right }, "   ") end
+	if (count or 1) > 1 then right = join("   ", ("x%g"):format(count), right) end
 	return { label = "Makes", right = "", rows = { itemRow(id, right) } }
 end
 -- the recipe's run and skill, "Armor Kits · skill 225" (the preview's and the record's head)

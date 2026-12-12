@@ -486,6 +486,8 @@ local function headSize(it, s, W, base)
 	s.valueWidth = math.min(right, valueRoom)
 	s.headLift = right > 0 and 2 * WELL_PAD + title > W - TAIL - right
 		and S.CLEAR + Rows.measureText("caption", s.group and "0" or it.right, valueRoom) or 0
+	local gap = right > 0 and TAIL + right + WELL_PAD or 0
+	s.vine = not it.note and title + 2 * WELL_PAD + 2 * S.VINE_CAP + gap <= W
 	local high = Rows.measureText(face, text, wide)
 	return base + s.headLift + math.max(0, high - Rows.measureText(face, "0", wide))
 end
@@ -608,7 +610,7 @@ local function paintItem(it, s, nh, nr)
 		h.text:SetText(it.note or it.heading:upper())
 		h.text:SetFontObject(it.note and S.FONT.caption or S.FONT.caps)
 		h.text:SetWidth(s.headWidth or 0)
-		h.text:SetPoint("BOTTOMLEFT", 8, 4 + (s.headLift or 0))
+		h.text:SetPoint("BOTTOMLEFT", WELL_PAD, 4 + (s.headLift or 0))
 		h.right:SetText(s.group and "" or it.right or "")
 		h.right:SetWidth(s.valueWidth or 0)
 		local tt, tw = it.cols or {}, s.group and s.group.w
@@ -619,11 +621,11 @@ local function paintItem(it, s, nh, nr)
 		local titles = setCols(h, tt, tw, "BOTTOMRIGHT", 4)
 		-- with no count the vine runs to the rows' edge; with one (or columns' titles), to a gap before it
 		h.line:ClearAllPoints()
-		h.line:SetPoint("LEFT", h.text, "RIGHT", 8, 0)
-		if titles then h.line:SetPoint("RIGHT", titles, "LEFT", -8, 0)
+		h.line:SetPoint("LEFT", h.text, "RIGHT", WELL_PAD, 0)
+		if titles then h.line:SetPoint("RIGHT", titles, "LEFT", -WELL_PAD, 0)
 		elseif (it.right or "") == "" then h.line:SetPoint("RIGHT", h, "RIGHT", 0, 0)
-		else h.line:SetPoint("RIGHT", h.right, "LEFT", -8, 0) end
-		h.line:SetShown(not it.note and s.headLift == 0)
+		else h.line:SetPoint("RIGHT", h.right, "LEFT", -WELL_PAD, 0) end
+		h.line:SetShown(s.vine)
 		h:SetHeight(s.h)
 		h:ClearAllPoints()
 		h:SetPoint("TOPLEFT", UI.content, "TOPLEFT", 0, y)
@@ -804,6 +806,8 @@ function Rows.paint()
 		if s.top > hi then break end
 		if s.top + s.h >= lo then
 			local it = items[s.item]
+			local nextSlot = slots[i + 1]
+			if it.heading and nextSlot and nextSlot.top >= hi and s.top >= lo then break end
 			if it.heading or it.note then nh = nh + 1 else nr = nr + 1 end
 			paintItem(it, s, nh, nr)
 		end
@@ -845,7 +849,10 @@ local function inView(i)
 		if not visibleSlot(s, at) then Rows.setScroll(s.top > at and s.top or s.top + s.h - h) end
 		return
 	end
-	if s.top < at then Rows.setScroll(s.top)
+	local before = UI.slots[s.item - 1]
+	local top = s.top
+	if before and UI.items[before.item].heading and s.h + before.h <= h then top = before.top end
+	if top < at then Rows.setScroll(top)
 	elseif s.top + s.h > at + h then Rows.setScroll(s.top + s.h - h) end
 end
 
@@ -887,7 +894,7 @@ local function layOn(enough)
 		L.run = nil
 	end
 	while L.i < #items do
-		if enough and enough(L) then
+		if enough and enough(L) and not (items[L.i] and items[L.i].heading) then
 			UI.total = L.y
 			return
 		end
@@ -1042,7 +1049,7 @@ end
 -- belongs to the pointed frame and its current link, not to its pool slot.
 function Rows.rowTip(row)
 	local link = row and row.entry and row.entry.link
-	local kind = link and (link.item and "item" or link.spell and "spell" or link.quest and "quest")
+	local kind = link and (link.item and "item" or link.quest and "quest")
 	local id = kind and link[kind]
 	if UI.tipRow == row and UI.tipKind == kind and UI.tipID == id then return end
 	if UI.tipRow and GameTooltip:IsOwned(UI.tipRow) then GameTooltip:Hide() end
@@ -1050,7 +1057,6 @@ function Rows.rowTip(row)
 	if not id then return end
 	GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
 	if kind == "item" then GameTooltip:SetItemByID(id)
-	elseif kind == "spell" then GameTooltip:SetSpellByID(id)
 	else GameTooltip:SetHyperlink(("quest:%d"):format(id)) end
 	GameTooltip:Show()
 end

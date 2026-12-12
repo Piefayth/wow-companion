@@ -75,6 +75,17 @@ local function nextAtom(s, i)
 	return i
 end
 
+function WC.Clip(text, limit)
+	local i, cut = 1, 0
+	for n = 1, limit do
+		if i > #text then return text end
+		i = nextAtom(text, i) + 1
+		if n == limit - 3 then cut = i - 1 end
+	end
+	if i > #text then return text end
+	return text:sub(1, cut) .. "..."
+end
+
 -- the ink of text's widest word: the narrowest a column of it can be without breaking a word
 local function longestWord(text, measure)
 	local w = 0
@@ -136,7 +147,7 @@ function WC.Lines(parent)
 	local function layTips(f, l, x, y, block)
 		f.tipBlocks = f.tipBlocks or { S.TipBlock(parent), S.TipBlock(parent) }
 		f.tipWords = f.tipWords or {}
-		local colW = math.floor((block - TIPS_GAP) / 2)
+		local colW = l.tips[2] and math.floor((block - TIPS_GAP) / 2) or block
 		local n = 0
 		local function say(text, face, at, top, w)
 			n = n + 1
@@ -419,8 +430,13 @@ function WC.Lines(parent)
 				local rw = l.count and (x0 + block - lead - priceW - 2)
 					or (l.value and l.value ~= "") and (f.right:GetUnboundedStringWidthForText(tostring(l.value)) + 14) or 0
 				local room = math.max(1, x0 + block - pad - lead)
+				local labelW = f.left:GetUnboundedStringWidthForText(l.text or "")
 				local stacked = l.wrap ~= false and not cols and not l.count and rw > 0
-					and f.left:GetUnboundedStringWidthForText(l.text or "") + rw > room
+					and labelW + rw > room
+				if not stacked and not cols and not l.count and rw > 0 then
+					f.right:ClearAllPoints()
+					f.right:SetPoint("TOPLEFT", parent, "TOPLEFT", lead + labelW + 14, y)
+				end
 				local leftW = math.max(1, (l.cells and (l.text or "") ~= "") and (nameEnd - lead)
 					or (stacked and room or room - rw))
 				f.left:ClearAllPoints()

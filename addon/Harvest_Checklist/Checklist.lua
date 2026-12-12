@@ -167,9 +167,7 @@ local function see(map, x, y, plates, time, z, ze)
 	local here = G.Cell(m, x / 1000 * m.w, y / 1000 * m.h)
 	-- Prefer points with a height, retaining one earliest seed per distinct floor band (>2 yd) in each cell.
 	if here then
-		local entry = state.points[map][here]
-		local list = entry and (entry.x and { entry } or entry) or nil
-		if entry and entry.x then state.points[map][here] = list end
+		local list = state.points[map][here]
 		local pt = { x = x, y = y, z = z, ze = ze, t = time }
 		if not list then
 			state.points[map][here] = { pt }
@@ -354,16 +352,12 @@ if state.live.held() > 0 and not state.pending then clock:SetScript("OnUpdate", 
 
 -- the checkpoint's parts not yet written
 local holding = state.holding
--- what the checkpoint keeps besides the ground, by name: each owner's part (Creatures.lua's places,
--- BookStore.lua's book and solved places), get() giving it as a tree as its turn to be written comes,
--- restore(part) taking it back; waited: something applied over the part waits for it to be written
--- (the book: other players' claims), so it is written first and held no longer. The others are written
--- after the ground, in the order registered (the places solved last: those solved meanwhile kept too).
--- written(), when given, once the whole checkpoint holding the part is saved.
+-- Checkpoint parts are owned fields. Publication is a set of assignments, with no
+-- callbacks that could fail halfway through installing a decoded snapshot.
 local kept, keptOrder = state.kept, state.keptOrder
-function C.Kept(name, get, restore, waited, written)
+function C.Kept(name, owner, field, project, waited)
 	if not kept[name] then keptOrder[#keptOrder + 1] = name end
-	kept[name] = { get = get, restore = restore, waited = waited, written = written }
+	kept[name] = { owner = owner, field = field, waited = waited, project = project }
 end
 -- whether a waited part is still unwritten
 local function waitedOn()
@@ -447,21 +441,35 @@ function C.Read()
 	-- the fold kept by an earlier read (Checkpoint.lua), when it holds for this journal and game
 	local _, _, install = harvestChunks()
 	local saved = HarvestChecklistDB.checkpoint
-	local restore = K.Holds(saved, install, state.before) and K.Reader(saved, mark)
+	local restore, checksum, matches
+	local prefix = K.Prefix(queue, select(2, harvestChunks()), K.Holds(saved, install, state.before) and saved)
 	local drained = 0
 	local size = 0 -- the chunk in hand's bytes
 	local write -- the checkpoint's writer, while it writes
 	local function work(stop)
 		local function spent() return debugprofilestop() >= stop end
+		if prefix then
+			mark("journal identity")
+			checksum, matches = prefix(stop)
+			if not checksum then return false end
+			prefix = nil
+			if matches then restore = K.Reader(saved, mark) else HarvestChecklistDB.later = nil end
+		end
 		if restore then
 			local finished, snap = restore(spent)
 			if not finished then return false end
 			restore = nil
 			if snap then
-				mark("restore")
-				for name, k in pairs(kept) do
-					if snap[name] ~= nil then k.restore(snap[name]) end
+				for _, name in ipairs({ "whole", "visited", "points", "lifted", "clear", unpack(keptOrder) }) do
+					if type(snap[name]) ~= "table" then
+						C.LoadLog.checkpointError = "missing part " .. name
+						snap = nil
+						break
+					end
 				end
+			end
+			if snap then
+				mark("restore")
 				-- the ground replaced whole: each map's stamp grows (C.ClearStamp), as a walked cell's does, so
 				-- what was laid from it while the checkpoint was read (the fog, a map's share walked) is laid
 				-- again (no terrain view is made before the read ends: readTiles)
@@ -471,14 +479,18 @@ function C.Read()
 						if not grown[map] then grown[map], stamps[map] = true, (stamps[map] or 0) + 1 end
 					end
 				end
+				for name, k in pairs(kept) do k.owner[k.field] = snap[name] end
 				state.whole, state.visited, state.points, state.lifted, state.clear = snap.whole, snap.visited, snap.points, snap.lifted, snap.clear
 				scope, held = snap.scope, snap.held
 				log.restored = 0
-				local _, chunks = harvestChunks()
-				while queue[#queue] and queue[#queue] <= saved.cut do
-					state.done = state.done + #chunks[table.remove(queue)]
-					log.restored = log.restored + 1
-				end
+			end
+		end
+		if log.restored then
+			local _, chunks = harvestChunks()
+			while queue[#queue] and queue[#queue] <= saved.cut do
+				if spent() then return false end
+				state.done = state.done + #chunks[table.remove(queue)]
+				log.restored = log.restored + 1
 			end
 		end
 		if read or #queue>0 then mark(log.restored and "suffix" or "cold fold") end
@@ -507,7 +519,11 @@ function C.Read()
 			if state.pending and log.chunks > (log.restored or 0) then
 				local parts, rest = {}, {}
 				for _, name in ipairs(keptOrder) do
-					table.insert(kept[name].waited and parts or rest, { name, kept[name].get })
+					local k = kept[name]
+					table.insert(k.waited and parts or rest, { name, function()
+						if k.project then return k.project(k.owner[k.field]) end
+						return k.owner[k.field]
+					end })
 					holding[name] = true
 				end
 				local ground = { whole = state.whole, visited = state.visited, points = state.points, lifted = state.lifted, clear = state.clear, held = held }
@@ -533,10 +549,8 @@ function C.Read()
 			-- failed, keeps the old; a failure is said, every part released, and the read goes on
 			if saved then
 				saved.format, saved.install, saved.cut, saved.build = K.FORMAT, install, state.before, R.Build()
+				saved.checksum = checksum
 				HarvestChecklistDB.checkpoint = saved
-				for _, name in ipairs(keptOrder) do
-					if kept[name].written then kept[name].written() end
-				end
 				log.kept.ended, log.kept.pages = GetTime(), #saved.pages
 				if WC.StartupMark then WC.StartupMark("Journal kept", #saved.pages) end
 			else
@@ -581,7 +595,11 @@ function C.Read()
 		mark(nil)
 		local ms = since-start
 		log.work,log.maxMS,log.wallMS = log.work+ms,math.max(log.maxMS,ms),since-epoch
-		if not ok then log.error=tostring(result); error(result) end
+		if not ok then
+			state.readJob, log.error = nil, tostring(result)
+			for name in pairs(holding) do holding[name] = nil end
+			error(result)
+		end
 		if result then
 			state.readJob = nil
 			log.ended = GetTime()
@@ -610,6 +628,9 @@ if not state.login then
 end
 state.login:SetScript("OnEvent", function(self)
 	self:UnregisterAllEvents()
+	-- Travel is required by the terrain reader. Its compiled data loads in one
+	-- indivisible client call, so acquire it while the world is still loading.
+	C.Sources.LoadTravel()
 	C.Read()
 end)
 
@@ -654,19 +675,16 @@ changedSeed = function(map, m, p, was)
 end
 
 -- the walked points on instance map inst, in its world frame: a reach's seeds
-local function seedsOn(inst)
+local function seedsOn(inst, pause)
 	local out = {}
 	for map, cells in pairs(state.points) do
 		local m = C.Map(map)
 		local i, top, left = R.MapOrigin(map)
 		if m and i == inst then
-			for _, entry in pairs(cells) do
-				if entry.x then
-					out[#out + 1] = { x = top - entry.y * m.h / 1000, y = left - entry.x * m.w / 1000, z = entry.z, ze = entry.ze }
-				else
-					for _, p in ipairs(entry) do
-						out[#out + 1] = { x = top - p.y * m.h / 1000, y = left - p.x * m.w / 1000, z = p.z, ze = p.ze }
-					end
+			for _, entries in pairs(cells) do
+				for _, p in ipairs(entries) do
+					out[#out + 1] = { x = top - p.y * m.h / 1000, y = left - p.x * m.w / 1000, z = p.z, ze = p.ze }
+					pause()
 				end
 			end
 		end
@@ -735,14 +753,15 @@ local function readMap(job, stop)
 	local function pause() if left() <= 0 then resumeNextFrame() end end
 	local r = reaches[job.inst]
 	if not r then
-		r = { handle = C.Sources.Reach(job.inst, seedsOn(job.inst)) }
+		r = {}
 		reaches[job.inst] = r
+		r.handle = C.Sources.Reach(job.inst, seedsOn(job.inst, pause))
 	end
 	if r.handle and not r.done then
 		count("reachMS", "reach seeds and drops")
 		repeat
 			pause()
-			r.done = r.handle.Step(left())
+			r.done = r.handle.Step(stop)
 			if r.done == false then resumeNextFrame() end
 		until r.done ~= false
 	end
@@ -758,7 +777,7 @@ local function readMap(job, stop)
 		count("tileMS", "read terrain tile")
 		repeat
 			pause()
-			s, x0, y0, cs, cells, spread, floors = C.Sources.Ground(job.inst, tile.x, tile.y, r.handle, left())
+			s, x0, y0, cs, cells, spread, floors = C.Sources.Ground(job.inst, tile.x, tile.y, r.handle, stop)
 			if s == true then resumeNextFrame() end
 		until s ~= true
 		count("gridMS", "paint terrain row")
@@ -779,28 +798,34 @@ end
 -- same floor do not require rasterizing the city. Each terrain job uses the components
 -- of its published reach for the whole map.
 local function revise(inst, q, stop)
-	if not q.started then
-		q.replace = q.full
-		q.probe = C.Sources.Reach(inst, q.full and seedsOn(inst) or q.add)
-		q.started, q.full, q.add = true, nil, nil
+	local function pause()
+		if debugprofilestop() >= stop then stop = coroutine.yield(false) end
 	end
-	local ok = q.probe and q.probe.Step(stop-debugprofilestop())
-	if ok == false then return false end
+	local replace, add = q.full, q.add
+	q.full, q.add = nil, nil
+	local probe = C.Sources.Reach(inst, replace and seedsOn(inst, pause) or add)
+	local ok
+	repeat
+		pause()
+		ok = probe and probe.Step(stop)
+		if ok == false then stop = coroutine.yield(false) end
+	until ok ~= false
 	local old = reaches[inst]
 	local different = not ok or not old or not old.done
 	if ok and old and old.done then
-		local a,b = old.handle and old.handle.got or {}, q.probe and q.probe.got or {}
-		for k in pairs(b) do if not a[k] then different = true; break end end
-		if q.replace then
-			for k in pairs(a) do if not b[k] then different = true; break end end
-		elseif different and q.probe and q.probe.got then
-			for k in pairs(a) do b[k] = true end
+		local a,b = old.handle and old.handle.got or {}, probe and probe.got or {}
+		for k in pairs(b) do pause() if not a[k] then different = true; break end end
+		if replace then
+			for k in pairs(a) do pause() if not b[k] then different = true; break end end
+		elseif different and probe and probe.got then
+			for k in pairs(a) do pause() b[k] = true end
 		end
 	end
 	if different then
-		reaches[inst] = ok and {handle=q.probe, done=true} or nil
-		for j=#jobs,1,-1 do if jobs[j].inst==inst then table.remove(jobs,j) end end
+		reaches[inst] = ok and {handle=probe, done=true} or nil
+		for j=#jobs,1,-1 do pause() if jobs[j].inst==inst then table.remove(jobs,j) end end
 		for id,i in pairs(mapInstance) do
+			pause()
 			if i==inst then
 				drafting[id], terrain[id], reads[id] = nil, nil, nil
 				stamps[id]=(stamps[id] or 0)+1
@@ -809,8 +834,8 @@ local function revise(inst, q, stop)
 		end
 		tell()
 	end
-	q.started, q.probe = nil, nil
-	if ok and (q.full or q.add) then return false end
+	q.run = nil
+	if q.full or q.add then return false end
 	changes[inst]=nil
 	for id,i in pairs(mapInstance) do
 		if i==inst and reads[id]=="checking" then reads[id]="read" end
@@ -819,8 +844,13 @@ local function revise(inst, q, stop)
 end
 function state.readTiles(stop)
 	if not state.ready then return false end
-	for inst,q in pairs(changes) do
-		if debugprofilestop() >= stop or not revise(inst,q,stop) then return false end
+	local start = debugprofilestop()
+	for inst, q in pairs(changes) do
+		if debugprofilestop() >= stop then return false end
+		q.run = q.run or coroutine.wrap(function(deadline) return revise(inst, q, deadline) end)
+		local done = q.run(stop)
+		C.LoadLog.revisionMaxMS = math.max(C.LoadLog.revisionMaxMS or 0, debugprofilestop() - start)
+		if not done then return false end
 	end
 	while jobs[1] and debugprofilestop() < stop do
 		local job = jobs[1]
@@ -863,16 +893,16 @@ end
 
 -- whether the walking maps put ground one can walk under the point east, south (yards) of map:
 -- true, false (none: a wall, a cliff face, the sea, a tile with nothing), nil while its tile is
--- still read (ms milliseconds of reading a call: ask again); true without walking maps and on a tile
+-- still being read up to deadline stop; true without walking maps and on a tile
 -- they cannot tell (Sources: every cell is ground; a tile they could not tell was called no ground,
 -- and every square of Bounty Hunter Kolark's tiers in Orgrimmar went with it, his own spot too,
 -- 2026-12-05). Their tiles' cells are 4.17 yd, the Compendium's squares' size; C.Off is
 -- of whole cells (G.CELL) only, and Orgrimmar has none of them (2026-12-05).
-function C.Ground(map, east, south, ms)
+function C.Ground(map, east, south, stop)
 	local inst, top, left = R.MapOrigin(map)
 	if not inst or not C.Sources.HasGround(inst) then return true end
 	local x, y = top - south, left - east
-	local s, x0, y0, cs, n = C.Sources.Ground(inst, x, y, nil, ms)
+	local s, x0, y0, cs, n = C.Sources.Ground(inst, x, y, nil, stop)
 	if s == true then return nil end
 	if s == nil then return true end
 	if type(s) ~= "string" then return false end

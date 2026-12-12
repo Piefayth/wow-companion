@@ -184,6 +184,8 @@ function H.Switched()
 	if HarvestDB.on then
 		journal.why = "on"
 		H.State("Path").map = nil
+		H.lists = {}
+		H.RecordEdges()
 	else
 		close()
 	end

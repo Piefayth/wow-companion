@@ -367,7 +367,19 @@ def main():
                 "TalkKey = function() end, Heartbeat = function() end } "
                 "WC.Pad = { State = function() return PAD end, Chord = function() return {} end }")
     for name in ("Conversations.lua", "Status.lua", "CompanionSettings.lua"):
-        lua.execute(open(os.path.join(LINK, name), encoding="utf-8").read())
+        source = open(os.path.join(LINK, name), encoding="utf-8").read()
+        if name == "Status.lua":
+            source += """
+local send, transitions = WC.Send, 0
+WC.Send = function(event, heard)
+    assert(event == "COMPANION_HEARD" and (WC.Link.Unheard() == nil) == heard)
+    transitions = transitions + 1
+end
+show(true) show(true) show(false) show(true) show(false)
+assert(transitions == 4)
+WC.Send = send
+"""
+        lua.execute(source)
     k = lua.execute(LINK_CHECK)
     problems = []
 

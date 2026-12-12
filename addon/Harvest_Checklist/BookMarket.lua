@@ -243,39 +243,37 @@ function MK.fresh()
 	if MK.at ~= at then MK.at, MK.summary, MK.queue, MK.reads, MK.making, MK.made = at, {}, nil, {}, {}, {} end
 	return latest
 end
--- the player's own of items the house has read, by where they are (as the item page's Yours
--- says them): in the bags, in the bank; what is equipped never (the player's photo, 2026-12-06:
--- a pack and a quiver in bag slots, a bow in hand were listed); their auctions up
--- the bank's age as its counts are said: nil while it is open (read as it is) or never opened in
--- Harvest's records; else how long since this character last opened it
-function MK.bankAge()
-	local banked = Store.book.banked and Store.book.banked[me()]
-	if R.BankOpen() then return nil, true end
-	if not banked then return nil end
-	return MK.ago(banked)
+function MK.bankState()
+	if R.BankOpen() then return { open = true } end
+	local at = Store.book.banked and Store.book.banked[me()]
+	if at then return { open = false, at = at, age = MK.ago(at) } end
 end
--- What is held is asked of the game once for the house's items (WC.LiveValue.HeldItems) and kept until the bags,
--- the bank or what is equipped change (asked again at every draw, each push and pop of the Market's
--- pages asked the game about every item the house had read, 2026-12-09)
+-- Closed bank tabs cannot be enumerated. Keep their identities per character
+-- and ask for current counts only for items found there or in the bags.
 WC.KeptEvents("HarvestChecklist/BookMarket",
 	{ "BAG_UPDATE_DELAYED", "PLAYERBANKSLOTS_CHANGED", "PLAYER_EQUIPMENT_CHANGED", "BANKFRAME_OPENED" },
-	function() MK.heldNow = nil end)
-function MK.yours()
-	local q = MK.queue or {}
-	local heldNow = MK.heldNow
-	if not (heldNow and heldNow.queue == q) then
-		heldNow = { queue = q, bags = {}, bank = {} }
-		MK.heldNow = heldNow
-		local held = WC.LiveValue.HeldItems(q)
-		for _, id in ipairs(q) do
-			local h = held[id]
-			if h and h.bags > 0 then heldNow.bags[#heldNow.bags + 1] = { id = id, n = h.bags } end
-			if h and (h.bank or 0) > 0 then heldNow.bank[#heldNow.bank + 1] = { id = id, n = h.bank } end
+	function()
+		MK.heldNow = nil
+		if R.BankOpen() then
+			local ids = WC.LiveValue.BankItems()
+			if ids then
+				local db = HarvestChecklistDB
+				db.bankItems = db.bankItems or {}
+				db.bankItems[me()] = ids
+			end
 		end
-	end
+	end)
+function MK.yours()
+	local bank = HarvestChecklistDB.bankItems
+	MK.heldNow = MK.heldNow or WC.LiveValue.HeldItems(bank and bank[me()])
+	local market, house = Src.Market(), MK.house()
 	local out = { bags = {}, bank = {}, up = {} }
-	for _, k in ipairs({ "bags", "bank" }) do
-		for i, b in ipairs(heldNow[k]) do out[k][i] = b end
+	for id, h in pairs(MK.heldNow) do
+		if market.HasItem(house, id) then
+			for _, key in ipairs({ "bags", "bank" }) do
+				if (h[key] or 0) > 0 then out[key][#out[key] + 1] = { id = id, n = h[key] } end
+			end
+		end
 	end
 	local T = Src.Trade()
 	for _, a in pairs(T and T.Listings and T.Listings() or {}) do
@@ -289,7 +287,6 @@ function MK.list(place, filter, heldRow)
 	if not Mk then return { { note = "Prices not loaded", key = "note" } }, false end
 	local latest = MK.fresh()
 	if not latest then return { { note = "Never read", key = "note" } }, false end
-	if not MK.queue then MK.queue = Mk.Items(MK.house()) end
 	filter = filter or "all"
 	local out = {}
 	-- (Yours says the newest read's cheapest alone)
@@ -304,7 +301,7 @@ function MK.list(place, filter, heldRow)
 	if filter == "all" then
 		local y = MK.yours()
 		-- each place a run, its worth first; the bank's as last read, its age said while it is shut
-		local age = MK.bankAge()
+		local age = (MK.bankState() or {}).age
 		for _, run in ipairs({ { "bags", "In your bags", tostring(#y.bags) },
 			{ "bank", "In your bank", age and ("%d   %s"):format(#y.bank, age) or tostring(#y.bank) } }) do
 			local held = y[run[1]]
@@ -333,6 +330,7 @@ function MK.list(place, filter, heldRow)
 		return out, false, ("%s   %s"):format(MK.house(), MK.ago(latest.taken))
 	end
 	-- its rows not made yet: nothing shown but the page's one status (the market's reader)
+	if not MK.queue then MK.queue = Mk.Items(MK.house()) end
 	local made = MK.made[filter]
 	if not made then return {}, true end
 	return made, false, ("%s   %s"):format(MK.house(), MK.ago(latest.taken))

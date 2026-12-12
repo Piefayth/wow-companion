@@ -21,6 +21,7 @@ local function inRun(slot)
     end
     return false
 end
+u.scroll:SetHeight(500)
 MOUSE=true;u.push(c.BookPlaces.thing("npc:3"))
 local facts={["cr:level"]=true,["cr:type"]=true,["cr:uclass"]=true,["cr:pvp"]=true}
 local function hit() for _,b in ipairs(u.rowPool) do
@@ -292,15 +293,21 @@ assert(sm.layout and sm.layout.height <= 92 and sm.layout.leads == 1 and sm.layo
 sm:Set(wideCreature, 2, -100, 200, 130)
 assert(sm.layout and sm.layout.height <= 130 and sm.layout.leads == 1 and sm.layout.secondary == 1 and sm.layout.details == 0,
     "tight maxH on stacked layout must shed details before secondary and lead")
--- Home zone facts: no duplicate heading (Silithus + previewRule sit above), quiet container, Walked bar over full-width right-aligned rows (ui-refs/Compendium.png)
+-- Home zone facts: no duplicate heading (Silithus + previewRule sit above), quiet container, Walked bar over compact pairs
 sm:Set({ { "Walked", "8%", 0.08 }, { "Things", "69", role = "secondary" }, { "Nearest", "0 yd", role = "secondary" }, { "To do", "23", role = "secondary" } }, 2, -100, 352)
 assert(sm.layout.bars == 1 and sm.layout.secondary == 3 and not sm.layout.beside and not sm.layout.hasHeading and not sm.layout.hasVRule,
     "Home zone facts must lay Walked bar over 3 stacked key-value rows inside container with no heading")
 assert(sm.box.stone:IsShown() and (not sm.head or not sm.head:IsShown()), "Home zone facts must show container and hide heading")
-local homeSec
-for _, f in ipairs(sm.items) do if f.label:IsShown() and f.role == "secondary" then homeSec = f break end end
-assert(homeSec and homeSec.value.pts.TOPRIGHT and homeSec.value.pts.TOPRIGHT[1] == 2 + 352 - S.SUMMARY.padX,
-    "bar-led Home zone facts must keep right-aligned values under the full-width Walked bar")
+local homeSec, widest = nil, 0
+for _, f in ipairs(sm.items) do
+    if f.label:IsShown() and f.role == "secondary" then
+        homeSec = f
+        widest = math.max(widest, f.label:GetWidth())
+    end
+end
+assert(homeSec and homeSec.value.pts.TOPLEFT and homeSec.value.pts.TOPLEFT[1] ==
+    homeSec.label.pts.TOPLEFT[1] + widest + S.SUMMARY.pairGap,
+    "Home values should start beside the widest label")
 -- Market price facts: headed PRICES, wide pane lays Cheapest | Usual | Leaves | Read as 4 content-sized groups, narrow pane stacks cleanly
 local mkt = c.BookMarket.priceRows({ cheapest = 1900, up = 10, usualLo = 1985, usualHi = 5100, perDay = 4, read = time() - 2500, house = "Horde" })
 assert(mkt.heading == "Prices", "Market priceRows must declare Prices heading")
@@ -393,19 +400,19 @@ for _,s in ipairs(u.slots) do
 end
 GameTooltip.SetSpellByID=function(self,id) self.spell=id end
 MOUSE=true;u.push(c.BookPlaces.thing("npc:900"))
-for j,s in ipairs(u.slots) do
+c.BookList.layAll()
+for _,s in ipairs(u.slots) do
     local it=u.items[s.item]
-    if it.link and not (it.go or it.action or it.kind=="field") then
-        HarvestChecklist.BookList.setScroll(s.top);hit();HarvestChecklist.BookList.paint()
-        local b; for _,r in ipairs(u.rowPool) do if r:IsShown() and r.entry==it then b=r end end
-        assert(b and not b.stop and b.accepts and not b.isLit and not inRun(s))
-        b:GetScript("OnEnter")(b); assert(u.tipRow==b and not u.hoverAt and GameTooltip.spell==it.link.spell)
-        local depth=n:Depth()
-        b:GetScript("OnClick")(b,"LeftButton"); assert(n:Depth()==depth)
-        b:GetScript("OnLeave")(b);assert(not u.tipRow)
+    if it.link and it.link.spell then
+        assert(it.go and it.go.key=="spell:"..it.link.spell)
+        c.BookList.setScroll(s.top)
+        local b=assert(u.painted[s.stop])
+        b:GetScript("OnEnter")(b)
+        assert(not u.tipRow and not GameTooltip.spell, "trainer spell covered the preview")
+        b:GetScript("OnLeave")(b)
         return
     end
 end
-error("expected a trainer lesson with a tooltip but no destination")
+error("expected a trainer spell")
 """)
     print("Passive facts unboxed/unstriped, Actions separate from Creature, hierarchical Style.Summary under map (Style.FactGrid/FactBlock removed), all 4 archetypes verified.")

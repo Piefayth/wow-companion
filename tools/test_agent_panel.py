@@ -89,6 +89,8 @@ GetMoney = function() return 123456 end
 GetZoneText = function() return "Silithus" end
 GetSubZoneText = function() return "Cenarion Hold" end
 GetPlayerFacing = function() return 0.5 end
+SECRET = {}
+function issecretvalue(v) return v == SECRET end
 GetInventoryItemID = function(_, slot) return slot == 16 and 8170 or nil end
 GetInventoryItemLink = function(_, slot) return slot == 16 and "item:8170" or nil end
 IsSpellKnown = function(id) return id == 2018 end
@@ -505,7 +507,8 @@ do
 			assert(value.points[1][1] == "TOPLEFT" and y <= -label:GetStringHeight())
 			assert(value:GetWidth() == width and value:GetStringHeight() > 12)
 		else
-			assert(value.points[1][1] == "TOPRIGHT" and y == 0)
+			assert(value.points[1][1] == "TOPLEFT" and y == 0)
+			assert(value.points[1][4] == label.points[1][4] + label:GetUnboundedStringWidthForText(rows[1].text) + 14)
 		end
 		assert(second.points[1][5] <= y - value:GetStringHeight())
 		assert(last.points[1][5] <= second.points[1][5] - second:GetStringHeight())
@@ -533,11 +536,31 @@ WC.Alts = {
 	List = function() return { { name = "A", me = true, bankAt = NOW - 3600, mailAt = NOW - 120 }, { name = "B", seen = NOW } } end,
 	Count = function() return 13, { { name = "A", bank = 7, mail = 6 } } end,
 }
-WowCompanionAltsDB = { chars = { A = { transit = { { items = { [8170] = 4 }, at = NOW - 30, from = "B" } } }, B = {} } }
+do
+	WC.Provide("compendium", "Bank", { bankState = function() return { open = true } end,
+		sparse = function() return nil, true, nil end })
+	local comp = WC.Use("compendium")
+	local a, b = comp.sparse()
+	assert(a == nil and b and select("#", comp.sparse()) == 3)
+	assert(WC.LiveValue.Read({kind="bank_count", id=8170}).value == "13")
+	WC.Provide("compendium", "Bank", {})
+	GetProfessions = function() return nil, nil, 3 end
+	GetProfessionInfo = function(i) assert(i == 3) return "Cooking", nil, 42, 75, nil, nil, 185 end
+	assert(WC.LiveValue.Read({kind="skill", id=185}).value == "42 / 75")
+	GetProfessions = function() return SECRET end
+	assert(WC.LiveValue.Read({kind="skill",id=185}).value~="Unlearned")
+	local hidden = SECRET
+	C_UnitAuras = { GetPlayerAuraBySpellID = function() return hidden end }
+	local function aura() return WC.LiveValue.Read({kind="aura", id=1, label="Test"}) end
+	assert(aura().done == nil)
+	C_UnitAuras.GetPlayerAuraBySpellID = function() error("restricted") end
+	assert(aura().done == nil)
+	C_UnitAuras.GetPlayerAuraBySpellID = function() end
+	assert(aura().done == false)
+end
 local inventory = WC.LiveValue.Inventory(8170)
-assert(inventory[1].bags == 11 and inventory[1].bank == 7 and inventory[1].inbox == 2)
-assert(inventory[1].parcels[1].quantity == 4 and inventory[1].parcels[1].at == NOW - 30)
-assert(inventory[2].bags == 0 and inventory[2].bank == nil and inventory[2].inbox == nil)
+assert(inventory[1].bags == 11 and inventory[1].bank == 7 and inventory[1].mail == 6)
+assert(inventory[2].bags == 0 and inventory[2].bank == nil and inventory[2].mail == nil)
 local bankRead = WC.LiveValue.Read({ kind = "bank_count", id = 8170, need = 10 })
 assert(bankRead.value == "7 / 10" and bankRead.rows and bankRead.rows[1].value == "7 / 10"
 	and bankRead.rows[2].label == "Bank read" and bankRead.rows[2].value == WC.Style.Ago(NOW - 3600))
@@ -550,13 +573,12 @@ for _, l in ipairs(held) do
 	end
 end
 assert(heldMap["A bags"] == "11" and heldMap["A bank"] == "7" and heldMap["A bank read"] == WC.Style.Ago(NOW - 3600)
-	and heldMap["A inbox"] == "2" and heldMap["A inbox read"] == WC.Style.Ago(NOW - 120)
-	and heldMap["A mail from B"] == "4" and heldMap["A mail from B sent"] == WC.Style.Ago(NOW - 30)
-	and heldMap["Never read"] == "B bank, B inbox", "each holding and read time is its own fact row, unread named")
-WC.Alts, WowCompanionAltsDB = nil, nil
+	and heldMap["A mail"] == "6" and heldMap["A mail read"] == WC.Style.Ago(NOW - 120)
+	and heldMap["Never read"] == "B bank, B mail", "each holding and read time is its own fact row, unread named")
+WC.Alts = nil
 assert(WC.LiveValue.Held(8170).worn == 1)
 assert(WC.LiveValue.Read({ kind = "bag_count", id = 8170 }).value == "11")
-assert(WC.LiveValue.HeldItems({8170})[8170].bank == 13)
+assert(WC.LiveValue.HeldItems({ [8170] = true })[8170].bank == 13)
 assert(not K.ui.subHead:IsShown(), "sub-trail stays hidden at panel root")
 for _, row in ipairs(K.list.rows or {}) do
 	assert(not row.chosen, "one cursor rule: no panel row lit while Chat holds focus")
@@ -877,7 +899,7 @@ assert(not WC.Panel.IsOpen())
 
 C_AddOns.IsAddOnLoaded = function() return false end
 local spot = { map=1451, x=51, y=39 }
-local page = WC.PanelBuild.Build({ sections={{ kind="actions", buttons={{guide=spot}, {pin=spot}} }} })
+local page = WC.PanelBuild.Build({ sections={{ kind="actions", buttons={{label="Guide", guide=spot}, {label="Pin", pin=spot}} }} })
 assert(#page.items == 2)
 for _, row in ipairs(page.items) do
 	assert(row.cant == "Unavailable" and not row.press, "an absent provider offered a coordinate action")
@@ -1214,6 +1236,25 @@ do
 	assert(scored and scored.value == "31.4 to 33.4 (+2.0)" and scored.kind == "good", "weighted scores and their change: " .. tostring(scored and scored.value))
 	assert(weighed and weighed.text == "Weights, from your profile: Rüstung 0.1, Ausdauer 1.5", "the weights and their source are shown: " .. tostring(weighed and weighed.text))
 
+	local function weighted(current, proposed)
+		local page = WC.PanelBuild.Build({ sections = { { kind = "compare", current = current, items = { proposed },
+			weights = { source = "profile", stats = { { stat = "RESISTANCE0_NAME", weight = 1 } } } } } })
+		for _, line in ipairs(page.lines) do if line.value then return line.value, line.kind end end
+	end
+	equippedLinks[3] = SECRET
+	assert(weighted({"equip:3"}, "item:252536") == "Unavailable")
+	equippedLinks[3] = WORN_LINK
+	local stats = lookup(WORN_LINK).stats
+	stats.RESISTANCE0_NAME = SECRET
+	local compare, called = C_TooltipComparison.GetItemComparisonDelta, false
+	C_TooltipComparison.GetItemComparisonDelta = function() called = true return { "+1" } end
+	local v, kind = weighted({"equip:3"}, "item:252536")
+	assert(not called and not kind and v == "Unavailable")
+	C_TooltipComparison.GetItemComparisonDelta = compare
+	stats.RESISTANCE0_NAME = 104
+	local valid = tipsOf(WC.PanelBuild.Build({sections={{kind="compare", current={"equip:16","equip:17"}, items={"npc:1","item:12939"}}}}))
+	assert(#valid == 1 and valid[1].tips[1][1].left == "Mirah's Song")
+	assert(#WC.PanelBuild.Build({sections={{kind="actions", buttons={{label="Nothing"}, {label="Both", macro="/x", to="item:1"}}}}}).items == 0)
 	-- Both hands swapped: a pair per slot
 	local pairPage = WC.PanelBuild.Build({ sections = { {
 		kind = "compare", label = "Weapons",
@@ -1231,7 +1272,7 @@ do
 	assert(#empty.flow == 0 and not empty.hasLive)
 	local pd = tipsOf(pendPage)[1]
 	assert(pendPage.waiting == true and #asked > 0, "uncached item must request load and mark waiting")
-	assert(pd.tips[1].kind == EMPTY and pd.tips[2].kind == WC.ITEM_WAIT, "empty slot and loading item must be shown honestly")
+	assert(pendPage.lines[1].value == EMPTY and #pd.tips == 1 and pd.tips[1].kind == WC.ITEM_WAIT, "empty slot and loading item must be shown honestly")
 	for _, line in ipairs(pendPage.lines) do assert(not line.loading, "pending gear added a progress row") end
 	-- A real tooltip grows by several lines. Both inspect targets must keep their coordinates.
 	local ready = items["item:252536"]
@@ -1254,8 +1295,12 @@ do
 	equippedLinks[3] = nil
 	-- an item the game cannot send (or left unanswered) ends, never pending for good
 	unserved["item:999999"] = true
+	assert(weighted(nil, "equip:3") == "0.0")
+	equippedLinks[3] = "item:999999"
+	assert(weighted(nil, "equip:3") == "Not served")
+	equippedLinks[3] = nil
 	local goneCompare = WC.PanelBuild.Build({ sections = { { kind = "compare", current = { "equip:3" }, items = { "item:999999" } } } })
-	assert(not goneCompare.waiting and tipsOf(goneCompare)[1].tips[2].kind == "Not served", "an unserved item must say so")
+	assert(not goneCompare.waiting and tipsOf(goneCompare)[1].tips[1].kind == "Not served", "an unserved item must say so")
 	C_TooltipComparison, C_Item.GetItemInfoInstant = origCompare, origInstant
 
 	-- Restore stubs
@@ -1283,9 +1328,9 @@ do
 	assert(#mt.cols == 3 and mt.cols[1].title == "Kills" and mt.cols[2].title == "Looted" and mt.cols[3].title == "Place",
 		"an unasked level column nothing fills is left out, leaving Kills, Windows, Place")
 	-- a boss's place is its encounters' pull spots (others' records), counted as its encounter page says them
-	assert(mt[2].text == "General Angerforge" and mt[2].cells[1] == "4" and mt[2].cells[2] == "4" and mt[2].cells[3] == "1 spot in Blackrock Depths",
+	assert(mt[2].text == "General Angerforge" and mt[2].cells[1] == "0" and mt[2].cells[2] == "0" and mt[2].cells[3] == "1 spot in Blackrock Depths",
 		"boss place from its encounter's pulls, got " .. tostring(mt[2].cells[3]))
-	assert(mt[3].text == "Emperor Dagran Thaurissan" and mt[3].cells[1] == "2" and mt[3].cells[2] == "2" and mt[3].cells[3] == "Blackrock Depths")
+	assert(mt[3].text == "Emperor Dagran Thaurissan" and mt[3].cells[1] == "0" and mt[3].cells[2] == "0" and mt[3].cells[3] == "Blackrock Depths")
 	assert(bossMetrics.items[1].label.text == "BOSSES" and bossMetrics.items[1].detail == nil and bossMetrics.items[1].to == "npc:9033",
 		"one label with the titles; the place is a column, never the door's detail too")
 

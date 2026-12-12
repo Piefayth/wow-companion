@@ -247,18 +247,14 @@ function inbox.summary()
 	if at then return (new and "New mail; " or "") .. "Last checked " .. WC.Style.Ago(at) .. ": " .. words end
 	return words
 end
--- the band's summary of what was read; mail still loading is Take all's to say, alone
-function inbox.head()
-	if WC.Mail.Open() and not WC.Mail.Letters() then return gold() end
-	return gold(), inbox.summary()
-end
+inbox.head = gold
 -- the runs, each mail in the first it fits, the house's first; MAIL every other
 local KINDS = { { "SOLD", function(m) return m.invoice == "seller" or m.invoice == "seller_temp_invoice" end }, { "BOUGHT", function(m) return m.invoice == "buyer" end },
 	{ "CAME BACK", function(m) return m.returned and not m.invoice end }, { "OUTBID", function(m) return m.houseKind == "outbid" end },
 	{ "MAIL", function() return true end } }
 local function mailRow(m)
 	local first = m.items[1]
-	local row = WC.Row.Thing { key = keyOf(m), icon = { file = first and first.icon or m.icon }, m = m,
+	local row = WC.Row.Thing { verbRows = 2, key = keyOf(m), icon = { file = first and first.icon or m.icon }, m = m,
 		mouseToken = WC.Mail.Revision() }
 	-- the house's by what it carries; an outbid's refund (no item) by its sender and subject
 	if m.house and (m.name or first) then
@@ -280,7 +276,7 @@ function inbox.items()
 	if not WC.Mail.Open() then
 		inbox.empty = inbox.summary()
 		for i, m in ipairs(WC.Mail.Letters() or {}) do
-			out[#out + 1] = WC.Row.Thing { key = "letter:" .. i, name = m.sender or "?", detail = m.subject,
+			out[#out + 1] = WC.Row.Thing { key = "letter:" .. i, cached = m, name = m.sender or "?", detail = m.subject,
 				icon = { file = m.icon }, label = i == 1 and "LAST CHECKED" or nil }
 		end
 		return out
@@ -370,11 +366,26 @@ local function takeAllLines(row)
 	return lines
 end
 function inbox.panel(t, item)
-	if item and item.key == "all" then return t:Lines(takeAllLines(item)) end
+	local summary = { text = inbox.summary(), wrap = true }
+	if item and item.key == "all" then
+		local lines = takeAllLines(item)
+		if item.detail ~= summary.text then table.insert(lines, 1, summary) end
+		return t:Lines(lines)
+	end
+	if item and item.cached then
+		local saved = item.cached
+		local lines = { summary, { text = saved.subject or "", wrap = true }, { text = saved.sender or "?", value = saved.read and "Read" or "Unread" } }
+		if (saved.money or 0) > 0 then lines[#lines + 1] = { text = "Money", value = money(saved.money) } end
+		if (saved.cod or 0) > 0 then lines[#lines + 1] = { text = "COD", value = money(saved.cod) } end
+		if (saved.attached or 0) > 0 then lines[#lines + 1] = { text = "Attachments", value = tostring(saved.attached) } end
+		return t:Lines(lines)
+	end
 	local m = item and item.m
-	if not m then return t:Lines({}) end
+	if not m then return t:Lines(WC.Mail.Letters() and { summary } or {}) end
 	t:Form(item.ident, m.subject or m.sender or "Mail", item.fields)
-	t:Lines(mailLines(t, m, item.tip ~= nil))
+	local lines = mailLines(t, m, item.tip ~= nil)
+	table.insert(lines, 1, summary)
+	t:Lines(lines)
 end
 
 -- Send ---------------------------------------------------------------------------------------------

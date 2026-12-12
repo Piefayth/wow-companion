@@ -100,16 +100,11 @@ renderPending = function()
 	-- the name in its state's colour, the state and
 	-- its seconds, then the detail in grey. Blue is hearing you (Whisper has the
 	-- clip), gold is working, green has answered, red went wrong.
-	local function clip(text, n)
-		text = tostring(text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-		if #text > n then text = text:sub(1, n - 3) .. "..." end
-		return text
-	end
 	local function row(slot, colour, state, detail)
 		local r = tonumber(colour:sub(1, 2), 16) / 255
 		local g = tonumber(colour:sub(3, 4), 16) / 255
 		local b = tonumber(colour:sub(5, 6), 16) / 255
-		return { slotLabel(slot), state, clip(detail, 90), r, g, b }
+		return { slotLabel(slot), state, WC.Clip(tostring(detail or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""), 90), r, g, b }
 	end
 	-- while the Companion key is held: talking, and where it will go (the
 	-- last trigger pulled in the hold, as the PC picks it)
@@ -601,22 +596,19 @@ slash("context", function() say(("context: %d lines; /reload to write it to disk
 slash("log", function() toggleWindow() end)
 
 
--- What the other files may ask of this one, by name. Nothing reads its
--- locals: a file that needs something here calls one of these.
-WC.Companion = {
-	LOG_KEEP = LOG_KEEP,
-	remember = remember,            -- a line in the conversation window (a problem is WC.Problem's)
-	window = logFrame,              -- the Companion window, built on first use
-	modules = effectiveModules,     -- every agent module, name -> code
-	-- the window if it has been built, else nil (never builds it)
-	built = function() return K.logWindow end,
-	-- the conversation the message now being handled belongs to
-	replySlot = replySlot,
-	-- the conversation's news has been seen
-	seen = function(slot) setUnread(slot or "", false) end,
-	-- a compaction is running in the conversation (the `context` message)
-	compacting = function(slot) local c = contextSet()[slot or ""] return c and c.compacting or false end,
-	-- which engine is configured for a conversation (default "claude")
-	engine = engineOf,
-	engineLabel = engineLabel,
-}
+-- Window, Rename and ConvList also publish methods on this shared table.
+WC.Companion = WC.Companion or {}
+local companion = WC.Companion
+companion.LOG_KEEP = LOG_KEEP
+companion.remember = remember
+companion.window = logFrame
+companion.modules = effectiveModules
+companion.engine = engineOf
+companion.engineLabel = engineLabel
+companion.replySlot = replySlot
+function companion.built() return K.logWindow end
+function companion.seen(slot) setUnread(slot or "", false) end
+function companion.compacting(slot)
+	local c = contextSet()[slot or ""]
+	return c and c.compacting or false
+end

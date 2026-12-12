@@ -17,7 +17,7 @@ local function badges(flags)
 end
 
 local function spellDetails(r)
-	r.go, r.link, r.right = P.spell(r.spell), { spell = r.spell }, r.right or "#" .. r.spell
+	r.go, r.link, r.right = P.spell(r.spell), { spell = r.spell }, r.right or Fmt.join(nil, r.subtext, "#" .. r.spell)
 	r.key = r.go.key
 	r.icon = R.SpellIcon(r.spell) or Fmt.NO_ICON
 end
@@ -31,24 +31,18 @@ function M.row(id, name, right, source)
 	return Row.Door(r)
 end
 
-local function recentRows(text, filter)
+local function recentRows(text)
 	local needle = C.Find.Lower(text)
-	local rows, used = {}, {}
+	local rows = {}
 	for _, v in ipairs(H.Recent()) do
-		local id = v.spell
-		local matches = filter == "all" or filter == "monster" and v.npc
-			or filter == "spell" and v.kind == "cast" or filter == "aura" and v.kind ~= "cast"
-		if filter == "recent" or matches and not used[id] then
-			local name = P.spellName(id)
-			local who = v.name or v.npc and C.NpcName(v.npc)
-			if needle == "" or C.Find.Lower(name):find(needle, 1, true) or tostring(id) == needle
-				or who and C.Find.Lower(who):find(needle, 1, true) then
-				used[id] = true
-				rows[#rows + 1] = M.row(id, name, Fmt.join({ v.kind, who }), filter == "recent" and v.sourceKey)
-			end
+		local name = P.spellName(v.spell)
+		local who = v.name or v.npc and C.NpcName(v.npc)
+		if needle == "" or C.Find.Lower(name):find(needle, 1, true) or tostring(v.spell) == needle
+			or who and C.Find.Lower(who):find(needle, 1, true) then
+			rows[#rows + 1] = M.row(v.spell, name, Fmt.join(nil, v.kind, who), v.sourceKey)
 		end
 	end
-	return rows, used
+	return rows
 end
 
 local function field(text)
@@ -59,6 +53,10 @@ end
 -- Keep the sort across keystrokes. Publish complete arrays, one per
 -- unfiltered chip and only the most recent search. Rows shared across
 -- results are specs, never display slots.
+local function before(a, b)
+	if a.lower == b.lower then return a.id < b.id end
+	return a.lower < b.lower
+end
 local function build(c, request)
 	local function pace()
 		if debugprofilestop() >= M.stop then coroutine.yield() end
@@ -72,10 +70,6 @@ local function build(c, request)
 				order[i] = r
 				if i % FX.SPELL_BATCH == 0 then pace() end
 			end
-			local function before(a, b)
-				if a.lower == b.lower then return a.id < b.id end
-				return a.lower < b.lower
-			end
 			c.sort = WC.Sorting(order, before)
 		end
 		-- Same merge quantum as BookMarket.
@@ -85,18 +79,28 @@ local function build(c, request)
 	local text, filter = request.text, request.filter
 	local needle, mask = C.Find.Lower(text), S.Kinds[filter]
 	local items = { field(text) }
+	local live, extra = c.live, c.extra
 	local numeric = tonumber(needle)
-	-- The same combinations of kind bits recur throughout the catalogue.
-	local matches = {}
-	for i, r in ipairs(c.sorted) do
-		if mask and matches[r.kinds] == nil then matches[r.kinds] = bit.band(r.kinds, mask) ~= 0 end
-		if (filter == "all" or filter == "monster" and r.seen or matches[r.kinds])
+	table.sort(extra, before)
+	local function include(r)
+		local observation = live[r.id]
+		if (filter == "all" or filter == "monster" and (r.seen or observation and observation.seen)
+			or mask and bit.band(r.kinds, mask) ~= 0)
 			and (needle == "" or r.lower:find(needle, 1, true) or r.id == numeric) then
-			r.spec = r.spec or M.spec(r.id, r.name)
+			if not r.spec then
+				r.spec = M.spec(r.id, r.name)
+				r.spec.subtext = r.subtext
+			end
 			items[#items + 1] = r.spec
 		end
+	end
+	local j = 1
+	for i, r in ipairs(c.sorted) do
+		while extra[j] and before(extra[j], r) do include(extra[j]) j = j + 1 end
+		include(r)
 		if i % FX.SPELL_BATCH == 0 then request.at = i pace() end
 	end
+	for i = j, #extra do include(extra[i]) end
 	Row.Slots(items, pace)
 	-- The viewport gets the next frame to itself.
 	coroutine.yield()
@@ -106,7 +110,8 @@ local function build(c, request)
 end
 function M.work(stop)
 	-- The catalogue, journal work and the visible page share this frame.
-	M.stop = math.min(stop, WC.Slice() + WC.SLICE / 3)
+	if not M.request then return true end
+	M.stop = math.min(stop, debugprofilestop() + WC.SLICE / 3)
 	if debugprofilestop() >= M.stop then return false end
 	return M.request.run()
 end
@@ -134,32 +139,29 @@ function M.list(ent)
 	}
 	local c = FX.spells()
 	local items
-	if filter == "recent" or c.total == 0 then
-		items = recentRows(text, filter)
+	if filter == "recent" then
+		M.request = nil
+		items = recentRows(text)
 		table.insert(items, 1, field(text))
 	else
 		items = text == "" and c.views[filter] or nil
-		if not items then
+		if items then M.request = nil else
 			local q = M.request
-			if not q or q.catalog ~= c or q.filter ~= filter or q.text ~= text then
-				q = { catalog = c, filter = filter, text = text }
+			if not q or q.live ~= c.live or q.filter ~= filter or q.text ~= text then
+				q = { catalog = c, live = c.live, filter = filter, text = text }
 				q.run = coroutine.wrap(function() return build(c, q) end)
 				M.request = q
 				WC.Background(M.run, nil, true, true)
 			end
 			items = q.items
 		end
-		if items and filter == "monster" then
-			local live, used = recentRows(text, filter)
-			table.insert(live, 1, items[1])
-			for i = 2, #items do
-				if not used[items[i].spell] then live[#live + 1] = items[i] end
-			end
-			items = live
-		end
+	end
+	local count = items and #items - 1
+	if filter == "recent" and H.size == 0 then
+		items[2] = { key = "recent:empty", note = "No spells observed this session." }
 	end
 	return { items = items or { field(text) }, waiting = not items, chips = chips, chip = filter,
-		clear = text ~= "", count = items and #items - 1 }
+		clear = text ~= "", count = count }
 end
 
 -- Counts are combat-log events. A start need not succeed and a live
@@ -191,20 +193,29 @@ function M.ofCreature(npc)
 end
 local function caster(id, right, v)
 	local key = "npc:" .. id
-	return Row.Door{ key = key, name = v and v.name or P.thingName(key), right = right, go = P.thing(key) }
+	local row = P.claimThingRow({ npc = id }, right)
+	row.key, row.go = key, P.thing(key)
+	row.name = v and v.name or P.thingName(key)
+	return Row.Door(row)
 end
 
 function M.tip(id)
 	local packed, info = S.Get(id) or {}, R.SpellInfo(id) or {}
 	local name = P.spellName(id, info, packed)
 	local lines = { { left = name }, icon = info.iconID or R.SpellIcon(id) or Fmt.NO_ICON,
-		kind = Fmt.join({ "#" .. id, packed.subtext, badges(packed.kinds) }) }
+		kind = Fmt.join(nil, "#" .. id, packed.subtext, badges(packed.kinds)) }
+	R.LoadSpell(id)
+	local tip = R.SpellTip(id)
+	if #tip > 1 then
+		for i = 2, #tip do lines[#lines + 1] = tip[i] end
+		return lines
+	end
 	local function fact(label, value)
 		if value and value ~= "" then lines[#lines + 1] = { left = label, right = value } end
 	end
 	if packed.school then fact("School", R.SpellSchool(packed.school) or tostring(packed.school)) end
 	local cast = info.castTime
-	fact("Cast", packed.passive and "Passive" or cast == 0 and "Instant" or cast and (cast / 1000 .. " s"))
+	fact("Cast", packed.passive and "Passive" or cast and cast > 0 and (cast / 1000 .. " s"))
 	if info.maxRange and info.maxRange > 0 then
 		local min = info.minRange
 		fact("Range", (min and min > 0 and (min .. "–") or "") .. info.maxRange .. " yd")
@@ -212,13 +223,7 @@ function M.tip(id)
 	if packed.cdMs then fact("Cooldown", packed.cdMs / 1000 .. " s") end
 	fact("Cost", table.concat(R.SpellCosts(id), ", "))
 	local description = R.SpellDescription(id)
-	local tip = R.SpellTip(id)
-	local said = false
-	for _, line in ipairs(tip) do
-		if line.left ~= name then lines[#lines + 1] = line end
-		if line.left == description then said = true end
-	end
-	if description and not said then lines[#lines + 1] = { left = description } end
+	if description then lines[#lines + 1] = { left = description } end
 	return lines
 end
 
@@ -238,8 +243,8 @@ function M.sections(id)
 			if mask % 2 == 1 then classes[#classes + 1] = R.ClassName(class) or "Class " .. class end
 			mask, class = math.floor(mask / 2), class + 1
 		end
-		talents[#talents + 1] = Row.Fact{ key = t.talent, name = #classes > 0 and table.concat(classes, ", ") or t.talent,
-			right = Fmt.join({ t.tree and "Tree " .. t.tree, t.rank and "Rank " .. t.rank }) }
+		talents[#talents + 1] = Row.Fact{ key = t.talent, name = #classes > 0 and table.concat(classes, ", ") or "Talent",
+			right = t.rank and "Rank " .. t.rank or "" }
 	end
 	section("Talents", talents)
 	section("Taught by", Recipe.teacherSections(id)[1].rows)

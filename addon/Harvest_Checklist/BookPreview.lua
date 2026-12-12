@@ -9,7 +9,7 @@ local E, MP = Map.E, Map.MP
 local Preview = WC.Kept("HarvestChecklist/BookPreview")
 C.BookPreview = Preview
 local UI, nav = Preview.view, Preview.nav
-local placeOf, nameOf, zoneName, lastMap, player = Store.placeOf, Fmt.nameOf, Fmt.zoneName, Fmt.lastMap, Fmt.player
+local placeOf, nameOf, zoneName, player = Store.placeOf, Fmt.nameOf, Fmt.zoneName, Fmt.player
 local yards, money, join, plural = Fmt.yards, Fmt.money, Fmt.join, Fmt.plural
 local levels, whereWords, gapsOf, says, todosOf = Fmt.levels, Fmt.whereWords, Fmt.gapsOf, Fmt.says, Fmt.todosOf
 local WELL_PAD = S.PANEL_PAD -- a well's contents from its every edge
@@ -18,7 +18,7 @@ local ARROW = C.MapArt.LOOK.arrow
 local REACTION = { "hated", "hostile", "unfriendly", "neutral", "friendly", "honored", "revered", "exalted" }
 
 local CONTROL = S.HEAD_H + S.CLEAR -- one button and the gap to the picture
-local FOOT = 2 * S.SIZE.row + WELL_PAD -- two lines of map or chart captions
+local MAP_FOOT = 2 * S.SIZE.row + WELL_PAD -- map captions
 
 local function heatOptions(e, map)
 	return { heat = UI.heat, fused = Map.isFusedEntry(e, map),
@@ -62,7 +62,7 @@ local function factLines(it, placed)
 	end
 	local word = B.Word(e)
 	-- a creature's level and kills follow below; avoid emitting them twice via says()
-	local about = word == "creature" and join({ Fmt.titleOf(e), Fmt.CLASS[e.class or ""] }, ", ") or says(e, word)
+	local about = word == "creature" and join(", ", Fmt.titleOf(e), Fmt.CLASS[e.class or ""]) or says(e, word)
 	if about ~= "" then out[#out + 1] = about end
 	local when, on = Fmt.during(e)
 	if when then out[#out + 1] = ("Holiday: %s (%s)"):format(when, on and "on now" or "off") end
@@ -77,7 +77,7 @@ local function factLines(it, placed)
 	end
 	if e.npc then
 		local reaction = REACTION[e.reaction or 0]
-		local status = join({ reaction and (reaction:sub(1, 1):upper() .. reaction:sub(2)) or nil, levels(e) }, ", ")
+		local status = join(", ", reaction and (reaction:sub(1, 1):upper() .. reaction:sub(2)) or nil, levels(e))
 		if status ~= "" then out[#out + 1] = status end
 		if e.kills > 0 then out[#out + 1] = ("Killed %s"):format(S.Count(e.kills)) end
 		local worth, skin, coin = Loot.killWorth(e.npc)
@@ -134,7 +134,7 @@ local function chartLines(ent, f)
 		out[#out + 1] = ("%s: middle %s    low %s    high %s    %s"):format(span[2], money(lows[math.floor((#lows - 1) / 2) + 1]), money(lows[1]),
 			money(lows[#lows]), plural(#lows, "read", "reads"))
 	end
-	return out, r
+	return out, r, priced
 end
 -- Under Home's map, the zone's facts (the player's pick of three: the mock's): how much of it is
 -- walked, with its bar, then what Home counted there (UI.model.homeFacts); values on one edge. The
@@ -320,18 +320,26 @@ function Preview.drawPeek(peek, y)
 	for i = used + 1, #UI.peekLines do UI.peekLines[i]:Hide() end
 end
 
-local function captions(lines, y, quote)
+local function captions(lines, y, reads)
 	for i, f in ipairs(UI.facts) do
 		local line = lines[i]
 		f:SetShown(line ~= nil)
 		if line then
 			f:SetFontObject(line:find("^|cffffd100") and S.FONT.row or S.FONT.caption)
-			f:SetWordWrap(not (quote and i == 1))
-			f:SetText(line)
+			f:SetWordWrap(true)
 			f:ClearAllPoints()
+			f.captionY = y
 			f:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", S.CLEAR, y)
 			f:SetWidth(UI.preview:GetWidth() - 2 * S.CLEAR)
-			y = y - math.floor(f:GetStringHeight() + S.CLEAR)
+			local height = 0
+			if reads and i == 2 and not WC.Mouse() then
+				for _, read in ipairs(reads) do
+					f:SetText(readWords(read))
+					height = math.max(height, f:GetStringHeight())
+				end
+			end
+			f:SetText(line)
+			y = y - math.ceil(math.max(height, f:GetStringHeight()) + S.CLEAR)
 		end
 	end
 	return y
@@ -367,6 +375,7 @@ local function previewContents()
 	if UI.spellTip then UI.spellTip:Hide() end
 	local target = it and it.go and it.go.key
 	local id = target and tonumber(target:match("^spell:(%d+)$"))
+	UI.previewSpell = id
 	if id or top.place.set == "spells" or top.place.key and top.place.key:match("^spell:") and not target then
 		Map.noMap()
 		Preview.clear()
@@ -399,9 +408,9 @@ local function previewContents()
 		Map.noMap()
 		-- under the chart: the item's price facts as rows, then the row's own words (a bag item's
 		-- count and worth); on the Chart level, the read under the cursor
-		local lines, cursor, rows = {}, nil, {}
+		local lines, cursor, reads, rows = {}, nil, nil, {}
 		if fullChart then
-			lines, cursor = chartLines(top, f or { reads = {} })
+			lines, cursor, reads = chartLines(top, f or { reads = {} })
 			if WC.Mouse() then
 				chartFilters(top)
 			end
@@ -415,20 +424,39 @@ local function previewContents()
 		UI.chart:Show()
 		local summaryW = math.max(1, UI.preview:GetWidth() - 2 * MAP_INSET)
 		local span = Preview.CHART_RANGES[fullChart and (top.range or 3) or 3]
+		if fullChart then
+			local bottom = captions(lines, 0, reads)
+			local inset = MAP_INSET + (WC.Mouse() and CONTROL or 0)
+			local h = math.floor(UI.preview:GetHeight() + bottom - inset - MAP_INSET - WELL_PAD)
+			UI.chart:SetHeight(math.max(1, h))
+			for _, caption in ipairs(UI.facts) do
+				if caption:IsShown() then
+					caption:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", S.CLEAR, caption.captionY - inset - h - WELL_PAD)
+				end
+			end
+		end
 		UI.chart:Inspect(WC.Mouse() and readTip or nil)
 		UI.chart:Plot(f and f.reads or {}, nil, cursor, span[1], nil, UI.chartShown == top.place.id)
 		UI.chartShown = top.place.id
-		local startY = -(MAP_INSET + UI.chart:GetHeight() + WELL_PAD + (fullChart and WC.Mouse() and CONTROL or 0))
+		if fullChart then return end
+		local startY = -(MAP_INSET + UI.chart:GetHeight() + WELL_PAD)
 		local maxH = math.max(0, UI.preview:GetHeight() + startY - MAP_INSET)
 		local y = UI.factSummary:Set(rows, MAP_INSET, startY, summaryW, maxH) - S.CLEAR
-		captions(lines, y, quote)
+		captions(lines, y)
 		return
 	end
 	UI.chart:Hide()
 	UI.chartShown = nil
 	local sub
+	if target and target:match("^npc:") and not (it.e and it.map) then
+		Map.noMap()
+		Preview.clear()
+		captions({ "Location unknown" }, -WELL_PAD)
+		return
+	end
 	if it and it.e and it.map then
-		sub = { e = it.e, map = it.map, placed = it.placed or placeOf(it.e, it.map), set = UI.items }
+		sub = P.subject(it.e, it.map, it.placed)
+		sub.set = UI.items
 	elseif it and it.map and it.placed then
 		-- a place of no thing (where a quest's objective ticked): its spots, marked with the row's art
 		sub = { map = it.map, placed = it.placed, atlas = it.atlas, set = UI.items }
@@ -436,11 +464,7 @@ local function previewContents()
 		sub = { map = it.zone, whole = true }
 	elseif top.place.kind == "thing" then
 		local e = P.thingOf(top.place.key)
-		local at = e and (e.maps[player() or 0] and player() or lastMap(e))
-		if e and at then
-			local placed, pending = placeOf(e, at)
-			sub = { e = e, map = at, placed = placed, pending = pending }
-		end
+		sub = P.subject(e)
 		-- A map-only record is a fallback, not a point to frame in preference
 		-- to a later placed source. The active row above still owns its preview.
 		if not e then
@@ -611,7 +635,7 @@ function Preview.layout(kind, paneW, paneH)
 	-- Preserve the map art's 3:2 aspect ceiling and the original equal split
 	-- between picture and details. Both preview modes use exactly this rectangle.
 	local w = math.max(1, paneW - 2 * MAP_INSET)
-	local h = full and paneH - FOOT - (WC.Mouse() and CONTROL or 0)
+	local h = full and paneH - MAP_FOOT - (WC.Mouse() and CONTROL or 0)
 		or math.min(w * 2 / 3, paneH / 2)
 	h = math.max(1, math.floor(h))
 	UI.mini:SetSize(w, h)

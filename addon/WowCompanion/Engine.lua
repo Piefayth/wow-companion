@@ -769,7 +769,8 @@ do
 			if type(p.impl[method]) == "function" then return p.name end
 		end
 	end
-	-- Return the first answer. Report a crash before trying the next provider.
+	-- No results or a single nil declines. Tuples retain holes, including trailing nils.
+	local function pack(...) return { n = select("#", ...), ... } end
 	local facades = setmetatable({}, { __mode = "k" })
 	function WC.Use(cap)
 		if #ranked(cap) == 0 then return nil end
@@ -780,12 +781,12 @@ do
 					for _, p in ipairs(ranked(cap)) do
 						local fn = p.impl[method]
 						if type(fn) == "function" then
-							local r = { pcall(fn, ...) }
+							local r = pack(pcall(fn, ...))
 							if not r[1] then
 								p.problem = ("%s: %s"):format(method, tostring(r[2]))
 								WC.Problem(("%s/%s: %s"):format(cap, p.name, p.problem))
-							elseif r[2] ~= nil then
-								return select(2, unpack(r))
+							elseif r.n > 2 or r[2] ~= nil then
+								return unpack(r, 2, r.n)
 							end
 						end
 					end

@@ -42,8 +42,8 @@ if firstLoad then
 	Rows.bind(UI, nav)
 end
 local Editor, touched, rowSaid = UI.editor, UI.touched, UI.rowSaid
-local keyOf, placeOf, player = Fmt.keyOf, Store.placeOf, Fmt.player
-local nameOf, lastMap, whereWords, todosOf = Fmt.nameOf, Fmt.lastMap, Fmt.whereWords, Fmt.todosOf
+local keyOf, player = Fmt.keyOf, Fmt.player
+local whereWords, todosOf = Fmt.whereWords, Fmt.todosOf
 local WELL_PAD = S.PANEL_PAD
 local function window() local Comp = Src.Companion() return Comp and Comp.window and Comp.window() end
 
@@ -156,11 +156,11 @@ local function header(ent)
 		if kind == "thing" then e, side = P.thingOf(place.key) end
 		if kind == "home" or place.set == "nearby" or place.set == "zone" or side == "npc" or side == "object" then
 			verbs[#verbs + 1] = { label = "Map", token = map, disabled = not (map and C.Map(map)),
-				run = function() UI.openSubjectMap(map, e and { e = e, name = nameOf(e) }) end }
+				run = function() UI.openSubjectMap(map) end }
 		end
-		if side == "npc" then
+		if side == "npc" and not Map.isFusedEntry(e, map) then
 			verbs[#verbs + 1] = { label = UI.heat and "Hide heat" or "Show heat", also = UI.heat and "Show heat" or "Hide heat",
-				disabled = Map.isFusedEntry(e, map) or not (E.heatKey and e and E.heatKey.npc == e.npc), run = Map.toggleHeat }
+				disabled = not (E.heatKey and e and E.heatKey.npc == e.npc), run = Map.toggleHeat }
 		end
 		if side == "item" and Src.Market() then
 			verbs[#verbs + 1] = { label = UI.previewMap and "Prices" or "Map view", also = UI.previewMap and "Map view" or "Prices",
@@ -170,7 +170,7 @@ local function header(ent)
 	end
 	local count = kind == "home" and model.homeKnown or kind == "list" and (model.right or model.count)
 	local back = WC.Nav.BackLeaves(nav) and trailName(nav:Under().place) or nil
-	UI.header:Draw(WC.Nav.Crumbs(nav, trailName), not UI.waiting and count and tostring(count) or "",
+	UI.header:Draw(WC.Nav.Crumbs(nav, trailName), not UI.waiting and count and (type(count) == "number" and S.Count(count) or count) or "",
 		nil, true, verbs, back)
 end
 
@@ -311,7 +311,8 @@ local function draw()
 	local onMap = ent.place.kind == "map"
 	local onChart = ent.place.kind == "chart"
 	local mode = onMap and "map" or onChart and "chart" or ent.place.kind == "home" and "home" or "list"
-	if UI.wasMode ~= mode or UI.wasMouse ~= WC.Mouse() then
+	if UI.wasMode ~= mode or UI.wasMouse ~= WC.Mouse() or UI.dockItems ~= model.items then
+		UI.dockItems = model.items
 		UI.wasMouse = WC.Mouse()
 		UI.wasMode = mode
 		UI.lay()
@@ -573,11 +574,7 @@ function UI.more(it, current)
 			end)
 		end
 		local map = kind ~= "home" and ent.place.set ~= "spells" and Map.mapOf(ent)
-		if map and C.Map(map) then add("Map", function()
-			local place = P.map(ent)
-			place.map, place.items = map, UI.items
-			UI.push(place)
-		end) end
+		if map and C.Map(map) then add("Map", function() UI.openSubjectMap(map) end) end
 		if UI.mini:IsShown() then heat() end
 	end
 	return entries
@@ -605,17 +602,12 @@ end
 local function subjectRow()
 	if nav:Top().place.kind == "map" then
 		local c = UI.mapChosen
-		if c then return { e = c.e, map = nav:Top().place.map, placed = c.placed, name = nameOf(c.e) } end
-		return nil
+		return c and P.subject(c.e, nav:Top().place.map, c.placed)
 	end
 	local it = UI.items[UI.stops[WC.Mouse() and UI.sel or Rows.padStop()] or 0]
-	if it and it.e and it.map then return { e = it.e, map = it.map, placed = it.placed, name = nameOf(it.e) } end
+	if it and it.e and it.map then return P.subject(it.e, it.map, it.placed) end
 	local top = nav:Top().place
-	if top.kind == "thing" then
-		local e = P.thingOf(top.key)
-		local at = e and (e.maps[player() or 0] and player() or lastMap(e))
-		if e and at then return { e = e, map = at, name = nameOf(e) } end
-	end
+	if top.kind == "thing" then return P.subject((P.thingOf(top.key))) end
 end
 
 GD.subject = function()
@@ -692,11 +684,14 @@ end
 -- Keep the selected location when its map opens, including places without a creature.
 function UI.openSubjectMap(map, r)
 	if not (map and C.Map(map)) then return end
-	local place = P.map(nav:Top())
-	place.map, place.items, place.fromPointer = map, UI.items, true
-	if r then
-		place.subject = { e = r.e, map = map, travel = r.travel, name = r.name, cols = r.cols, atlas = r.atlas, key = r.e and keyOf(r.e) or r.key,
-			placed = r.placed or (r.e and placeOf(r.e, map)) }
+	local top = nav:Top()
+	local place = P.map(top)
+	place.map, place.items, place.fromPointer = map, UI.items, WC.Mouse()
+	if r and not r.e then
+		place.subject = { map = map, travel = r.travel, name = r.name, cols = r.cols, atlas = r.atlas, key = r.key, placed = r.placed }
+	else
+		local e = r and r.e or top.place.kind == "thing" and P.thingOf(top.place.key)
+		place.subject = P.subject(e, map, r and r.placed)
 	end
 	UI.push(place)
 end
@@ -751,8 +746,33 @@ function UI.attachSearch()
 	else x:Hide() end
 end
 
--- Reserve the dock once, even with no selection. On a narrow page it sits
--- below the list instead. Full-page maps and charts supply their own controls.
+-- Measure the combinations available on the whole page. Spell catalogue
+-- rows are doors and never expose a selection.
+local function dockRows(width)
+	local p = nav:Top().place
+	if not UI.model or p.set == "spells" then return 0 end
+	local guide = p.kind == "thing" and P.thingOf(p.key)
+	local n = guide and 1 or 0
+	local seen = {}
+	for _, it in ipairs(UI.model.items) do
+		local open = it.go and it.go.id ~= p.id and (it.kind == "thing" or not it.kind and it.go.record)
+		if open or it.kind == "thing" then
+			local map = it.map or it.zone
+			local canGuide = guide or it.e and it.map
+			local k = (open and 1 or 0) + (map and 2 or 0) + (canGuide and 4 or 0)
+			if not seen[k] then
+				seen[k] = true
+				local verbs = {}
+				if open then verbs[1] = { label = "Open" } end
+				if canGuide then verbs[#verbs + 1] = { label = "Stop guiding" } end
+				if map then verbs[#verbs + 1] = { label = "Show on map" } end
+				n = math.max(n, UI.dock:Rows(verbs, width))
+				if n == 2 then break end
+			end
+		end
+	end
+	return n
+end
 function UI.lay()
 	local W, H = UI.shift:GetWidth(), UI.shift:GetHeight()
 	if W <= 0 or H <= 0 then return end
@@ -764,10 +784,10 @@ function UI.lay()
 	if W - left - gap < Rows.tileMin then left = W end
 	local beside = left < W
 	UI.homeRoom = beside
-	local reserve = WC.Mouse() and not full and UI.dock.height or 0
 	local x = full and 0 or beside and left + S.SEAM or 0
 	local paneW = math.max(1, W - x - 2 * WELL_PAD)
 	UI.dockWidth = paneW
+	local reserve = UI.dock:Reserve(WC.Mouse() and not full and dockRows(paneW) or 0)
 	UI.dark:ClearAllPoints()
 	UI.dark:SetPoint("TOPLEFT")
 	UI.dark:SetPoint("BOTTOMRIGHT", UI.shift, "BOTTOMLEFT", left, 0)
@@ -840,6 +860,10 @@ do
 			draw()
 		end)
 	end
+	WC.KeptEvents("HarvestChecklist/SpellData", "SPELL_DATA_LOAD_RESULT", function(_, _, id, ok)
+		id = R.ReadySpell(id, ok)
+		if id and UI.page:IsVisible() and (UI.previewSpell == id or nav:Top().place.key == "spell:" .. id) then UI.soon() end
+	end)
 	WC.KeptEvents("HarvestChecklist/QuestLog", "QUEST_LOG_UPDATE", function()
 		if not (UI.page and UI.page:IsVisible()) then return end
 		if nav:Top().place.set == "spells" then return end

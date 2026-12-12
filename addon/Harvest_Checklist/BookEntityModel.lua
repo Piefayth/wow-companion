@@ -109,8 +109,8 @@ function Entity.thingFactRows(it, placed, opts)
 		local isUtility = word ~= "creature"
 		local worth, skin, coin = Loot.killWorth(e.npc)
 		local worthParts = {}
-		if skin and skin > 0 then worthParts[#worthParts + 1] = "Skinning " .. money(skin, true) end
-		if coin and coin > 0 then worthParts[#worthParts + 1] = "Coin " .. money(coin, true) end
+		if skin and skin > 0 and skin ~= worth then worthParts[#worthParts + 1] = "Skinning " .. money(skin, true) end
+		if coin and coin > 0 and coin ~= worth then worthParts[#worthParts + 1] = "Coin " .. money(coin, true) end
 		local worthSub = #worthParts > 0 and table.concat(worthParts, " · ") or nil
 		local reaction = Entity.REACTION[e.reaction or 0]
 		local hostileUtility = isUtility and e.reaction and e.reaction <= 3 or false
@@ -303,7 +303,7 @@ function Entity.sections(e)
 			if enc then
 				local inst = enc.map and C.Claims.Instance(enc.map)
 				local ename = Fmt.encounterName(eid)
-				local right = join({ inst and inst.name or nil, ("%d/%d kills"):format(enc.kills, enc.pulls) }, "  ")
+				local right = join("  ", inst and inst.name or nil, ("%d/%d kills"):format(enc.kills, enc.pulls))
 				encRows[#encRows + 1] = { key = "cenc:" .. eid, name = ename, right = right, atlas = ATLAS.creature,
 					go = P.thing("encounter:" .. eid) }
 			end
@@ -315,7 +315,7 @@ function Entity.sections(e)
 			for i, r in ipairs(cp.rep) do
 				local fname = R.FactionName(r.faction) or ("Faction " .. r.faction)
 				local sign = r.change >= 0 and "+" or ""
-				local cond = join({ r.race, r.diplomat and ("Diplomat " .. r.diplomat) or nil, plural(r.count, "kill", "kills") }, ", ")
+				local cond = join(", ", r.race, r.diplomat and ("Diplomat " .. r.diplomat) or nil, plural(r.count, "kill", "kills"))
 				repRows[#repRows + 1] = { key = "crep:" .. i .. ":" .. r.faction, name = fname,
 					right = ("%s%d rep  %s"):format(sign, r.change, cond), atlas = "poi-town",
 					go = P.thing("faction:" .. r.faction) }
@@ -348,7 +348,7 @@ function Entity.whereRows(e)
 	for m, t in pairs(e.maps) do if not isWide(m) then zs[#zs + 1] = { m = m, t = t } end end
 	table.sort(zs, function(a, b) return a.t > b.t or (a.t == b.t and a.m < b.m) end)
 	for _, z in ipairs(zs) do
-		rows[#rows + 1] = { key = "zone:" .. z.m, name = zoneName(z.m), right = "", go = P.list("zone", z.m, zoneName(z.m)), atlas = "poi-town", map = z.m }
+		rows[#rows + 1] = { key = "zone:" .. z.m, name = zoneName(z.m), right = "", go = P.list("zone", z.m, zoneName(z.m)), atlas = "poi-town", map = z.m, e = e }
 	end
 	return rows
 end
@@ -379,8 +379,8 @@ function Entity.sellRows(e)
 			end
 			if w.item then ours[w.item] = true end
 			-- whether it could be bought then (the reading character's), and whether it starts a quest
-			rows[#rows + 1] = itemRow(w.item, join({ price(w), stock, when, w.purchasable == false and "not buyable then" or nil,
-				w.queststart and "starts a quest" or nil }, "  "))
+			rows[#rows + 1] = itemRow(w.item, join("  ", price(w), stock, when, w.purchasable == false and "not buyable then" or nil,
+				w.queststart and "starts a quest" or nil))
 			n = n + 1
 		end
 	end
@@ -392,7 +392,7 @@ function Entity.sellRows(e)
 				if mine and mine.whole then
 					gone[#gone + 1] = itemRow(w.item, "Not on sale when you looked", { unseen = true })
 				else
-					rows[#rows + 1] = itemRow(w.item, join({ Fmt.wareCost(w, own), Fmt.wareStock(w) }, "  "))
+					rows[#rows + 1] = itemRow(w.item, join("  ", Fmt.wareCost(w, own), Fmt.wareStock(w)))
 					n = n + 1
 				end
 			end
@@ -446,10 +446,10 @@ function Entity.teachRows(e)
 	for _, w in ipairs(t.rows) do
 		-- its needs: a level and a skill's rank, each it has ("level 34  Poisons 1"); a skill the
 		-- game does not name, its rank alone ("rank 1")
-		local need = join({ w.level and w.level > 0 and ("level %d"):format(w.level) or nil,
-			w.rank and w.rank > 0 and ("%s %d"):format(w.skill and R.SkillLineName(w.skill) or "rank", w.rank) or nil }, "  ")
+		local need = join("  ", w.level and w.level > 0 and ("level %d"):format(w.level) or nil,
+			w.rank and w.rank > 0 and ("%s %d"):format(w.skill and R.SkillLineName(w.skill) or "rank", w.rank) or nil)
 		rows[#rows + 1] = { key = "cspell:" .. (w.spell or 0), name = w.spell and P.spellName(w.spell) or "Unknown spell",
-			icon = R.SpellIcon(w.spell) or NO_ICON, right = join({ need, Fmt.prices(w.cost, own) }, "  "), link = { spell = w.spell }, go = w.spell and P.spell(w.spell) }
+			icon = R.SpellIcon(w.spell) or NO_ICON, right = join("  ", need, Fmt.prices(w.cost, own)), link = { spell = w.spell }, go = w.spell and P.spell(w.spell) }
 	end
 	return rows, nil, #t.rows
 end
@@ -479,7 +479,7 @@ function Entity.claimFlightRows(e)
 	for _, r in ipairs(CL.Routes(node) or {}) do
 		local master = CL.Master(r.to)
 		local time = r.seconds and ("%d:%02d"):format(math.floor(r.seconds / 60), r.seconds % 60) or nil
-		local words = join({ Fmt.prices(r.cost, own), time, #r.hops > 2 and plural(#r.hops - 2, "stop", "stops") or nil }, "  ")
+		local words = join("  ", Fmt.prices(r.cost, own), time, #r.hops > 2 and plural(#r.hops - 2, "stop", "stops") or nil)
 		local row = master and P.claimThingRow({ npc = master }, words)
 			or { key = "cflight:" .. r.to, name = Zone.nodeName(r.to) or "A flight point not named", right = words, dim = true, unseen = true }
 		row.key = "cflight:" .. r.to
@@ -519,7 +519,7 @@ function Entity.questRowsOf(e)
 		local done = s == "done" and by and by[me()]
 		local starts, ends = claimed(q, s)
 		rows[#rows + 1] = { key = "quest:" .. q, name = questTitle(q) or "A quest the game has not sent yet", atlas = ICONS[s] or ART.quest,
-			right = join({ done and ("turned in %s"):format(day(done)) or QUEST_WORDS[s], starts, ends }, ", "),
+			right = join(", ", done and ("turned in %s"):format(day(done)) or QUEST_WORDS[s], starts, ends),
 			link = { quest = q }, go = P.thing("quest:" .. q) }
 	end
 	local theirs = {}
@@ -532,7 +532,7 @@ function Entity.questRowsOf(e)
 	for _, q in ipairs(theirs) do
 		local starts, ends = claimed(q)
 		rows[#rows + 1] = { key = "cquest:" .. q, name = questTitle(q) or Loot.questLabel(q),
-			atlas = starts and ART.quest or ART.ready, right = join({ starts, ends }, ", "),
+			atlas = starts and ART.quest or ART.ready, right = join(", ", starts, ends),
 			link = { quest = q }, go = P.thing("quest:" .. q) }
 	end
 	return rows
@@ -601,7 +601,7 @@ local function lootRow(t, counted)
 		for _, q in ipairs(t.quests) do if q ~= true then named = q end end
 		only = named and ("only on %s"):format(named) or "only on a quest"
 	end
-	return itemRow(t.id, join({ counted and t.n > 0 and ("%d seen"):format(t.n) or nil, only }, "  "))
+	return itemRow(t.id, join("  ", counted and t.n > 0 and ("%d seen"):format(t.n) or nil, only))
 end
 -- the page's Drops (a creature's; an object's Gives): its corpse's items by name while few, else one
 -- door row to their list; each other way (skinning, pickpockets, mining, herbs) one door row to the same

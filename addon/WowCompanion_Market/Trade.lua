@@ -1,3 +1,4 @@
+-- dev-load: never (pending purchases, posts and reads belong to the transaction models constructed at login)
 -- Trading at the auction house (docs/proposals/ah-trading.md): one buy, one post,
 -- the player's listings and their cancel, and one record of
 -- what happened. Starting a purchase, posting, bidding and cancelling need the
