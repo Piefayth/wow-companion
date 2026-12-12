@@ -8,8 +8,8 @@ if __name__ == "__main__":
     lua, _ = setup(17, plant=True)
     lua.execute(r"""
 local C, p = HarvestChecklist, BOOKPAGE
-local u, n, stores = C.BookUI, C.BookNav, C.BookStores()
-local e = stores.ease
+local u, n, stores = C.BookUI, C.BookNav, C.BookMap
+local e = stores.E
 MOUSE = true
 p:Show(); p.scripts.OnShow(p)
 C.BookMode(1)
@@ -30,7 +30,7 @@ local ent=n:Top()
 local s=e.cur
 s.layer.layerHeight=s.layer.layerWidth*0.85
 ent.camera={x=s.m.w/2,y=s.m.h/2,px=3*s.VW/s.m.w}
-u.drawMapPlace(ent)
+C.BookMap.drawMapPlace(ent)
 local wx,wy=world()
 fire("OnMouseWheel",1)
 local ax,ay=world()
@@ -44,7 +44,7 @@ assert(n:Top()==ent,"drag release activated a pin")
 x,y=x+12000,y+12000
 fire("OnDragStart"); x,y=x-13000,y-13000; fire("OnUpdate"); fire("OnDragStop")
 local ox,oy=u.ox,u.oy
-u.drawMapPlace(ent)
+C.BookMap.drawMapPlace(ent)
 assert(eq(u.ox,ox) and eq(u.oy,oy),"redraw jumped at map edge")
 x,y=110,120
 local chosen={}
@@ -59,8 +59,8 @@ for i=1,3 do
     stores.pins[i].SetBlendMode=function(t, mode) t.blend=mode end
 end
 u.mapSet={{e=a,key="npc:7"},{e=b,key="npc:8"}}
-local realDraw=u.drawMapPlace
-u.drawMapPlace=function(target) assert(target==ent) end
+local realDraw=C.BookMap.drawMapPlace
+C.BookMap.drawMapPlace=function(target) assert(target==ent) end
 u.push=function(place) chosen[#chosen+1]=place.key end
 local menu
 MenuUtil={CreateContextMenu=function(owner,build)
@@ -95,7 +95,7 @@ assert(#chosen==0 and ent.cursor=="npc:8","single click should select")
 fire("OnDoubleClick","LeftButton"); assert(#chosen==1 and chosen[1]=="npc:8")
 x=x+80;fire("OnMouseDown","LeftButton");fire("OnMouseUp","LeftButton")
 assert(#chosen==1,"empty ground activated a record")
-u.drawMapPlace=realDraw
+C.BookMap.drawMapPlace=realDraw
 fire("OnLeave"); assert(not m:GetScript("OnUpdate"),"map pointer ran off map")
 -- Exercise the map's local controls as controls, not via pad aliases.
 local options
@@ -128,7 +128,7 @@ end
 clickGuide(); assert(WC.Aim.Holds("compendium",key),"local guide did not aim at selected ground")
 clickGuide(); assert(not WC.Aim.Holds("compendium",key),"local guide did not stop")
 MOUSE=false
-u.drawMapPlace(ent)
+C.BookMap.drawMapPlace(ent)
 assert(not u.mapTools:IsShown(),"mouse toolbar shown in pad mode")
 """)
     print("Map pointer: activation, anchored zoom, moving drag, edge/redraw, hover, press cancellation, overlaps, stale/single/blank targets and pad mode passed.")

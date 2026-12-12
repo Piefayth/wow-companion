@@ -192,7 +192,7 @@ assert(problems[1]:find("would not pack"), problems[1])
 assert(c.LoadLog.read.kept.error and not c.LoadLog.read.kept.ended)
 assert(HarvestChecklistDB.checkpoint == last, "the last checkpoint replaced")
 assert(not c.Holding("book"), "the book held after a failed write")
-FRAMES_UNTIL(function() return c.BookFind.claimsDone end, 200000)
+FRAMES_UNTIL(function() return c.BookIndex.claimsDone end, 200000)
 """
 
 
@@ -277,9 +277,9 @@ def main():
             a.solved, b.solved = nil, nil
             same(a, b)
             -- claims applied over the live book (as soon as the book was written), none into the book written
-            FRAMES_UNTIL(function() return HarvestChecklist.BookFind.claimsDone end, 200000)
+            FRAMES_UNTIL(function() return HarvestChecklist.BookIndex.claimsDone end, 200000)
             local claimed = false
-            for _, set in ipairs({ HarvestChecklist.BookStores().book.npcs, HarvestChecklist.BookStores().book.objects }) do
+            for _, set in ipairs({ HarvestChecklist.BookStore.book.npcs, HarvestChecklist.BookStore.book.objects }) do
                 for _, e in pairs(set) do claimed = claimed or e.claims ~= nil end
             end
             assert(claimed, "no claim was applied")

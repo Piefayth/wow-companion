@@ -1,4 +1,4 @@
-"""The Compendium's map of a creature across reloads (BookMap.lua, BookFind.lua's kept places): the
+"""The Compendium's map of a creature across reloads (BookMap.lua, BookStore.lua's kept places): the
 player, 2026-12-09, after a /reload, on a creature's page: the old layout of the shapes every time, the
 stars first, the new shape and the heat map each taking ages with no word that they were coming.
 
@@ -10,7 +10,7 @@ kept apart; the third's read of a chunk closed since writes a new checkpoint), e
 reload), the page of creature 4 (known by an area, looked at: a shape and a heat map), of creature 7 (it
 moves: its shape grows with where it walks) and of creature 8 (it stands at a spot, no shape; other
 players' records put it there too: the old look's stars). Every frame of each page:
-  - nothing of another look: every inside drawn is a shape of the look picked (BookMap's UI.WHERE),
+  - nothing of another look: every inside drawn is a shape of the look picked (BookMap's C.BookMap.WHERE),
     never the areas or the blue tiers, and no star (a pin of a kill or of others' records)
   - what is not drawn yet (the shape; where a mover walks; the heat) the map says it works out (a frame
     after it is asked), its bar never going back
@@ -42,8 +42,8 @@ PAGES = (("npc:4", True, True), ("npc:7", True, False), ("npc:8", False, False))
 
 WATCH = r"""
 local C = HarvestChecklist
-local bs = C.BookState
-local E, laid, UI = bs.E, C.BookShapes, bs.UI
+local Store = C.BookStore
+local E, laid, UI = C.BookMap.E, C.BookMap.laid, C.BookUI
 -- every map view a list draws (Nearby's and To do's previews, each row chosen in turn), in every look: no
 -- pin of a thing that moves, in the set's pins or the chosen thing's; and the panel's drawing of a mover's
 -- place (Provide's compendium.map) its ground alone. The problems, and how many movers were seen chosen
@@ -65,9 +65,9 @@ VIEWS = function()
 			if k.e and moving[k.e] then return problem("%s: a pin of a thing that moves", where) end
 		end
 	end
-	local was = UI.where
-	for w = 1, #UI.WHERE do
-		UI.where = w
+	local was = C.BookMap.where
+	for w = 1, #C.BookMap.WHERE do
+		C.BookMap.where = w
 		for i, mode in ipairs(C.BookModes) do
 			if mode.set == "nearby" or mode.set == "todo" then
 				C.BookMode(i)
@@ -80,7 +80,7 @@ VIEWS = function()
 			end
 		end
 	end
-	UI.where = was
+	C.BookMap.where = was
 	-- the panel's map of creature 7 (Provide's compendium.map, the same layers as the Compendium's): its
 	-- ground, no pin
 	local view
@@ -120,7 +120,7 @@ return function(key, hasShape, hasHeat, limit, reloaded, within)
 			answered = i
 			-- the place restored as the last session left it: its shape and where it walks kept with it, and
 			-- its heat map's view (laid from it at once, made again behind it from the occupancy)
-			for slot in pairs(reloaded and bs.jobs or {}) do
+			for slot in pairs(reloaded and Store.jobs or {}) do
 				if slot:find("^extent:") or slot:find("^tiers:") then problem("%s after a reload: %s worked out again", key, slot) end
 			end
 			if reloaded and hasHeat and type(E.sub.placed.heat) ~= "table" then problem("%s after a reload: its heat map not kept with its place", key) end
@@ -138,7 +138,7 @@ return function(key, hasShape, hasHeat, limit, reloaded, within)
 		-- while it works out where it walks, the bar moves with its parts: the share at the stage's first
 		-- frame and its last, and the longest it stood still (it stood at three quarters through all of
 		-- it, the player, 2026-12-10)
-		if working and E.work and E.work.words and E.work.words:find("^" .. UI.WORKING.walks) then
+		if working and E.work and E.work.words and E.work.words:find("^" .. C.BookMap.WORKING.walks) then
 			local w = out.walks or { from = f, frames = 0, still = 0, run = 0 }
 			out.walks = w
 			w.frames, w.to = w.frames + 1, f
@@ -190,7 +190,7 @@ def session(saved, closed):
     if saved is not None:
         lua.globals().HarvestChecklistDB = to_lua(lua, saved)
     lua.execute("""local c = HarvestChecklist
-        c.Read(); c.BookWork()
+        c.Read(); c.BookStore.wake()
         BOOKPAGE.shown = true; BOOKPAGE.scripts.OnShow(BOOKPAGE)
         for _ = 1, 200000 do
             if c.Ready() and not (c.LoadLog.read.kept and not c.LoadLog.read.kept.ended) then break end

@@ -111,7 +111,7 @@ function BOOK_VERB(page, name)
 	for _, entry in ipairs(page.pad.menu() or {}) do if entry[1] == name then return entry[2] end end
 end
 BUILT = true
-local UI, nav, M = C.BookUI, C.BookNav, C.BookM
+local UI, nav = C.BookUI, C.BookNav
 -- the page at the default window's size
 local function size(w, h)
 	page.w, page.h = w, h
@@ -134,7 +134,7 @@ end
 -- when frames were made (the stand-in keeps thousands: walking them all every frame made a replay
 -- minutes long)
 local updaters, scanned = {}, -1
-local EASE = C.BookEase.frame
+local EASE = C.BookMap.E.frame
 local function frames(n, dt)
 	for _ = 1, n do
 		if #FRAMES ~= scanned then
@@ -183,7 +183,7 @@ local function keyOf(e) return (e.npc and "npc:" .. e.npc) or "object:" .. e.obj
 -- frames until the list is no longer finding (and the journal read): how many, -1 for never
 local function settle(limit)
 	for i = 1, limit or 4000 do
-		if C.Ready() and not C.BookFinding() then
+		if C.Ready() and not C.BookStore.finding() then
 			frames(1)
 			return i
 		end
@@ -227,7 +227,7 @@ while not C.Ready() and reading < 20000 do
 	if reading == 80 then InCombatLockdown = fighting end
 	frames(1, 1 / 60)
 	reading = reading + 1
-	local words, d = C.BookWait()
+	local words, d = C.BookStore.loading.W.state()
 	if words and words:find("^Reading your journal") then
 		if d < lastDone then backwards = backwards + 1 end
 		lastDone = d
@@ -279,7 +279,7 @@ for i = 1, #C.BookModes do
 	local n = 0
 	for _ = 1, 4000 do
 		frames(1, 1 / 60)
-		if not C.BookFinding() then break end
+		if not C.BookStore.finding() then break end
 	end
 	while finding() and n < 60 do
 		frames(1, 1 / 60)
@@ -303,17 +303,17 @@ function ZONES_AGREE(when)
 	frames(1)
 	settle()
 	local want, none = {}, 0
-	for _, t in ipairs({ C.BookFacts().npcs, C.BookFacts().objects }) do
+	for _, t in ipairs({ C.BookStore.book.npcs, C.BookStore.book.objects }) do
 		for _, e in pairs(t) do
 			if B.Holds(e, "all") then
 				local narrow, any = false, false
 				for m in pairs(e.maps) do
 					any = true
-					if C.BookFind.wide(m) ~= true then narrow = true end
+					if C.BookFormat.wide(m) ~= true then narrow = true end
 				end
 				local gaps = #B.Gaps(e, e.npc and (C.NpcTitle(e.npc) or (e.claims and e.claims.title)) or nil) > 0
 				for m in pairs(e.maps) do
-					if not narrow or C.BookFind.wide(m) ~= true then
+					if not narrow or C.BookFormat.wide(m) ~= true then
 						local z = want[m] or { n = 0, marks = 0 }
 						want[m] = z
 						z.n, z.marks = z.n + 1, z.marks + (gaps and 1 or 0)
@@ -389,7 +389,7 @@ for v, mode in ipairs(C.BookModes) do
 	-- an item the journal alone decides, under All)
 	if k == "nearby" or k == "todo" then
 		local want = {}
-		for _, t in ipairs({ C.BookFacts().npcs, C.BookFacts().objects }) do
+		for _, t in ipairs({ C.BookStore.book.npcs, C.BookStore.book.objects }) do
 			for _, e in pairs(t) do
 				local todo = false
 				for _, t2 in ipairs(k == "todo" and B.Todo(e, nil, nil, nil) or {}) do
@@ -440,7 +440,7 @@ C.BookMode(creatureMode)
 frames(2)
 settle()
 frames(40, 1 / 60)
-local again, n0 = 0, C.BookDraws
+local again, n0 = 0, C.BookUI.draws
 for _, it in ipairs(stops()) do
 	local e = it.e
 	-- (one only other players saw is no such creature: a record of ours makes it seen, a new row)
@@ -451,7 +451,7 @@ for _, it in ipairs(stops()) do
 	end
 end
 frames(120, 1 / 60)
-local drawn = C.BookDraws - n0
+local drawn = C.BookUI.draws - n0
 say("  %d listed creatures seen again as they were: %d draws", again, drawn)
 if drawn > 0 then wrong("%s: %d draws for records that change no row", TAG, drawn) end
 -- a crowd while the tab is hidden, then a fresh look: how long until nothing is said arriving
@@ -473,7 +473,7 @@ for _ = 1, 4000 do
 	local w = finding()
 	if not w then break end
 	on, waited = w, waited + 1
-	local _, d = C.BookWait()
+	local _, d = C.BookStore.loading.W.state()
 	if d < lastD then barBack = barBack + 1 end
 	lastD = d
 end
@@ -518,7 +518,7 @@ PX = x1
 frames(40, 1 / 60)
 -- no entry on a continent where the game names a zone at its point
 local onContinent = 0
-for _, t in pairs({ C.BookFacts().npcs, C.BookFacts().objects }) do
+for _, t in pairs({ C.BookStore.book.npcs, C.BookStore.book.objects }) do
 	for _, e in pairs(t) do
 		if e.maps[1414] or e.maps[1415] then onContinent = onContinent + 1 end
 	end
@@ -561,7 +561,7 @@ say("  the preview's map on %d spots: %.0f yd across on average, %d wider than t
 if wide > 0 then wrong("%s: %d previews' maps wider than their thing and the player need", TAG, wide) end
 -- a creature a window of which was recorded with its place is a spot there, unless it moved while watched
 if PREREAD then
-	local f, book = C.Facts(), C.BookFacts()
+	local f, book = C.Facts(), C.BookStore.book
 	local function windowed(npc, m)
 		local function is(b) return b.lo == 0 and b.hi == T.WINDOW end
 		for _, b in ipairs(f.sights[npc] and f.sights[npc][m] or {}) do if is(b) then return true end end
@@ -586,7 +586,7 @@ end
 -- the squares every creature's places draw, and the Horde Orphan's (14499: the player's case,
 -- 2026-12-04, "showing up in ranges they are never seen in")
 if PREREAD then
-	local f, book = C.Facts(), C.BookFacts()
+	local f, book = C.Facts(), C.BookStore.book
 	local drawn = 0
 	for npc, e in pairs(book.npcs) do
 		for m in pairs(e.maps) do
@@ -610,10 +610,10 @@ if PREREAD then
 end
 -- the heat map (occupancy, T.Occupancy: how often each square held it when looked at) lies in the
 -- ground drawn where it says it was there (the player, 2026-12-04: "sometimes the heat map is outside
--- of the shape"): every drawn thing's view (C.BookOccView) has no square of it past its ground; the
+-- of the shape"): every drawn thing's view (C.BookStore.occView) has no square of it past its ground; the
 -- Horde Orphan's counts said, and the whole map's making timed
 if PREREAD then
-	local f, book = C.Facts(), C.BookFacts()
+	local f, book = C.Facts(), C.BookStore.book
 	local G = HarvestChecklist.Grid
 	local things, held, worst = 0, 0, 0
 	for npc, e in pairs(book.npcs) do
@@ -626,7 +626,7 @@ if PREREAD then
 					local t0 = CLOCK()
 					local occ = T.Occupancy(f, m, mm, npc)
 					worst = math.max(worst, (CLOCK() - t0) * 1000)
-					local v = occ and C.BookOccView(occ, d)
+					local v = occ and C.BookStore.occView(occ, d)
 					things = things + 1
 					for j, row in pairs(v and v.rows or {}) do
 						for q = 1, #row, 3 do
@@ -658,7 +658,7 @@ if PREREAD then
 		end)
 		say("  the Horde Orphan's occupancy in Orgrimmar: %d squares looked at (%d looks), %d where it was (most %s), %d looked at 10+ times and never",
 			squares, looked, there, best and ("%d of %d"):format(best[1], best[2]) or "none", empty)
-		-- the open edge of where it Weakly may be (BookTab's UI.openEdge), the orphan's and Bounty Hunter
+		-- the open edge of where it Weakly may be (BookStore.openEdge), the orphan's and Bounty Hunter
 		-- Kolark's (the player's shadow walk, 2026-12-05): each side's neighbour outside the shape and
 		-- looked at fewer than 10 times on ground the walking maps hold;
 		-- made in slices in game, its whole time said
@@ -668,7 +668,7 @@ if PREREAD then
 			local d = tw and tw.weak
 			local oc = d and T.Occupancy(f, 1454, mm, who[1])
 			local t0 = CLOCK()
-			local v = oc and C.BookOpenEdge(oc, d, 1454, NOPACE)
+			local v = oc and C.BookStore.openEdge(oc, d, 1454, NOPACE)
 			local ms = (CLOCK() - t0) * 1000
 			local bad, cells = 0, 0
 			local dirs = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }
@@ -779,13 +779,13 @@ do
 		local most = 0
 		for _ = 1, 4000 do
 			most = math.max(most, timed(function() frames(1, 1 / 60) end))
-			if not C.BookFinding() then break end
+			if not C.BookStore.finding() then break end
 		end
 		return math.max(most, timed(function() frames(1, 1 / 60) end))
 	end
 	-- (the ways counted for the check made in the replay, left for the collector before the presses)
 	local want = {}
-	for _, s in ipairs(M.itemWaySections(id)) do want[s.way or ""] = want[s.way or ""] or {} want[s.way or ""][s.label] = #s.rows end
+	for _, s in ipairs(C.BookItemModel.itemWaySections(id)) do want[s.way or ""] = want[s.way or ""] or {} want[s.way or ""][s.label] = #s.rows end
 	collectgarbage("collect")
 	C.BookMode(modeOf["nearby:all"])
 	frames(1)
@@ -818,9 +818,9 @@ do
 		return ms, doors, foot
 	end
 	local ways, worst, rows, short, feet = {}, 0, 0, 0, 0
-	for _, way in pairs(M.GET_KEY) do
+	for _, way in pairs(C.BookPlaces.GET_KEY) do
 		local got = {}
-		local want = want[M.GET_SIDE[way]] or {}
+		local want = want[C.BookPlaces.GET_SIDE[way]] or {}
 		if next(want) then
 			local ms, doors, foot = walk(C.BookPlaces.thing(way .. ":" .. id), got)
 			if not foot then feet = feet + 1 end
@@ -883,13 +883,13 @@ end
 -- Find: the index's size; a search for each entry's name finds it, every match ranked before it of
 -- that name; typing at a player's pace
 do
-	local FX, F = C.BookFind, C.Find
+	local FX, F = C.BookIndex, C.Find
 	local nWords, nEntries = F.Size(FX.ix)
 	collectgarbage("collect")
 	collectgarbage("stop")
 	local kb, t = collectgarbage("count"), CLOCK()
 	local again2 = F.New()
-	for _, tt in ipairs({ C.BookFacts().npcs, C.BookFacts().objects }) do
+	for _, tt in ipairs({ C.BookStore.book.npcs, C.BookStore.book.objects }) do
 		for _, e in pairs(tt) do
 			if B.KindOf(e) then F.Set(again2, keyOf(e), FX.fields(e)) end
 		end
@@ -902,7 +902,7 @@ do
 	-- world-wide), the first 300 by key: each search is a query of the whole index
 	local keys, unseen = {}, {}
 	for key in pairs(FX.ix.entries) do
-		local e = FX.entryOf(key)
+		local e = HarvestChecklist.BookStore.entryOf(key)
 		if e and e.unseen then unseen[#unseen + 1] = key else keys[#keys + 1] = key end
 	end
 	table.sort(unseen)
@@ -915,7 +915,7 @@ do
 			names = names + 1
 			local hits, mine = F.Query(FX.ix, name.text), nil
 			for _, h in ipairs(hits) do
-				local e = FX.entryOf(h.key)
+				local e = HarvestChecklist.BookStore.entryOf(h.key)
 				h.name = e and (e.npc and C.NpcName(e.npc) or "") or ""
 				if h.key == key then mine = h end
 			end
@@ -944,13 +944,13 @@ do
 	UI.choose(1)
 	page.pad.cross()
 	frames(1)
-	-- a letter's cost: the keypress itself and every frame of its scoring (FX.searchWork, a slice a
+	-- a letter's cost: the keypress itself and every frame of its scoring (HarvestChecklist.BookStore.searchWork, a slice a
 	-- frame), each frame timed alone; how many frames until the matches were shown
 	local slowest, slowestFrames = 0, ""
 	for _, q in ipairs({ "g", "gr", "gru", "grun", "grunt", "s", "si", "sil", "silk", "l", "li", "lin", "line", "linen", "o", "or" }) do
 		local t2 = CLOCK()
-		FX.box:SetText(q)
-		FX.box.scripts.OnTextChanged(FX.box)
+		UI.editor.box:SetText(q)
+		UI.editor.box.scripts.OnTextChanged(UI.editor.box)
 		local w = (CLOCK() - t2) * 1000
 		local n = 0
 		repeat
@@ -964,20 +964,20 @@ do
 		if n > tonumber(slowestFrames:match("^%d+") or "0") then slowestFrames = ("%d frames for %q"):format(n, q) end
 	end
 	say("  typing: the matches shown after at most %s", slowestFrames)
-	FX.box.scripts.OnEscapePressed(FX.box)
+	UI.editor.box.scripts.OnEscapePressed(UI.editor.box)
 	frames(2)
 	SimpleControllerKeyboard = nil
 	say("  typing a letter: the longest frame of a search (its keypress or a frame of its scoring) %.1f ms, at %s", worst, word)
 	if worst > 8 then wrong("%s: a frame of typing over 8 ms", TAG) end
 end
--- a moving creature's tiers from scratch (BookTab's UI.tiersFor, in the page's slice), the Horde
+-- a moving creature's tiers from scratch (BookStore.tiersFor, in the page's slice), the Horde
 -- Orphan's and Bounty Hunter Kolark's (the player's shadow walk, 2026-12-05): from its page pushed to
 -- its Sure and Weakly ground drawn on the page's map (every layer the preview wants laid)
 if MAP == 1454 then
-	local SH, book = C.BookShapes, C.BookFacts()
+	local SH, book = C.BookMap.laid, C.BookStore.book
 	for _, who in ipairs({ { 14499, "Horde Orphan" }, { 14182, "Bounty Hunter Kolark" } }) do
 		local e = book.npcs[who[1]]
-		local placed = e and C.BookPlaceOf(e, MAP)
+		local placed = e and C.BookStore.placeOf(e, MAP)
 		if not (placed and placed.moved) then
 			say("  %s: no place on %d where it moves", who[2], MAP)
 		else
@@ -986,7 +986,7 @@ if MAP == 1454 then
 			frames(2)
 			UI.push(C.BookPlaces.thing("npc:" .. who[1]))
 			local n, work, longest = 0, 0, 0
-			-- its Weakly ground (which holds Sure) drawn, or the map's one shape holding it (BookMap's UI.WHERE)
+			-- its Weakly ground (which holds Sure) drawn, or the map's one shape holding it (BookMap's C.BookMap.WHERE)
 			local function drawn()
 				if not (placed.tiers and placed.weak) then return false end
 				local weak = false
@@ -1019,7 +1019,7 @@ say("  the tab's work in all %d frames (the harness's: every zone pushed, every 
 -- disappears"): the Market's lists other than Yours read every item's facts a few milliseconds a
 -- frame, saying so once, then list them with frames for what the view holds
 if MARKET then
-	local MK = M.market
+	local MK = C.BookMarket
 	-- what of the wait the page shows: each status text on it (the bar's, Home's, a list's last line)
 	local function statuses()
 		local n = 0

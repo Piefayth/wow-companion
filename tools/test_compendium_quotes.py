@@ -26,7 +26,7 @@ def world():
         window.GAME = game
     lua.execute(r"""
 C,p=HarvestChecklist,BOOKPAGE
-u,n,MK=C.BookUI,C.BookNav,C.BookM.market
+u,n,MK=C.BookUI,C.BookNav,C.BookMarket
 HOUSE, pending, archived = "Horde", {}, {}
 WC.Market.Open=function() return HOUSE end
 WC.Trade={LookItem=function(id,done) pending[#pending+1]={id=id, house=HOUSE, done=done} end}
@@ -64,10 +64,11 @@ if __name__ == "__main__":
 u.shift:SetSize(WIDTH,360);u.lay()
 item(101); item(102); local req=pending[#pending]
 assert(#pending==2 and req.id==102)
-local fixed=shape()
+local fixed, chartHeight=shape(), u.chart:GetHeight()
 if not MOUSE then local _,s=row("price:history"); u.choose(s.stop) end
 local function stable()
     C.BookRedraw(); assert(shape()==fixed,"quote moved item rows")
+    assert(u.chart:GetHeight()==chartHeight,"quote resized preview")
     if not MOUSE then assert(u.items[u.stops[u.sel]].key=="price:history","completion stole selection") end
 end
 answer(pending[1],NOW,99,1,true); stable()
@@ -81,13 +82,14 @@ local t=NOW; answer(req,t,25,6,true); stable();state("25c each")
 local stamp="Checked "..date("%b %d, %H:%M:%S",t)
 assert(row("head:Price").right==stamp)
 assert(u.facts[1]:GetText()==stamp..": 25c each")
-local reload=row("price:refresh").act
-reload();stable();state("Reading listings");assert(not row("price:refresh").act)
+local refresh=row("price:refresh")
+local function reload() u.runCommand(refresh) end
+reload();stable();state("Reading listings");assert(not row("price:refresh").command)
 assert(#pending==3); local changed=pending[3]
 reload();assert(#pending==3,"old action reissued request")
 changed.done(nil,"timeout");stable();state("No current quote")
 assert(row("head:Price").right~=stamp)
-local function retry() row("price:refresh").act();return pending[#pending] end
+local function retry() u.runCommand(row("price:refresh"));return pending[#pending] end
 answer(retry(),t,nil,0,true);stable();state("None listed")
 answer(retry(),t,nil,nil,true);stable();state("No buyout seen")
 answer(retry(),t,nil,0,false);stable();state("No buyout seen")
@@ -142,7 +144,7 @@ for _,event in ipairs({"MARKET_SCAN","AH_BOUGHT","AUCTION_POSTED"}) do
     assert(#actual==2 and actual[#actual].low==91)
 end
 -- Explicit refresh, house switch, then late answers; neither a check nor navigation buys.
-MK.priceVisit(n:Top(),true);local old=pending[#pending]
+MK.priceVisit(n:Top().place,true);local old=pending[#pending]
 n:Top().place.house="Neutral";C.BookRedraw();assert(not MK.visit)
 HOUSE="Neutral";C.BookRedraw();local other=pending[#pending]
 answer(old,NOW,3,1,true);assert(MK.visit.wait)

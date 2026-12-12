@@ -1,11 +1,11 @@
--- Compendium market adapter (MK): live price visit/quotes, houses, latest scan summary,
--- series/chart facts, and Market list rows. All WC.Market / WC.Trade calls go via Sources.lua.
+-- Auction reads, listings and dated quotes.
 local C = HarvestChecklist
-local bs = C.BookState
-local Src, R = C.Sources, C.Game
-local S = WC.Style
-local P, L, M, nav = bs.P, bs.L, bs.M, bs.nav
-local money, me, spent = bs.money, bs.me, bs.spent
+local Src, R, S = C.Sources, C.Game, WC.Style
+local Fmt, Store = C.BookFormat, C.BookStore
+local me, money = Fmt.me, Fmt.money
+local spent = Store.spent
+local MK = C.BookMarket or { summary = {}, made = {} }
+C.BookMarket = MK
 
 -- The market (the window design, 2.1 to 2.3): what Market's reads say of an item at a house
 -- (WowCompanion_Market, when loaded). An item's facts: the cheapest each and how many are up in the
@@ -14,29 +14,31 @@ local money, me, spent = bs.money, bs.me, bs.spent
 -- (Market's estimate), the reads for the chart. The Market list: Yours (what the bags hold, the
 -- player's auctions up), then the house's every item ordered by a stated
 -- measure; every item's facts made a few milliseconds a frame (MK.work) once asked.
-local MK = bs.MK
-M.market = MK
 MK.USUAL_DAYS = 14
 MK.CHIPS = { { key = "all", name = "Yours" }, { key = "sold", name = "Most sold" }, { key = "under", name = "Under usual" },
 	{ key = "over", name = "Over usual" }, { key = "every", name = "All" } }
 function MK.house() local Mk = Src.Market() return Mk and Mk.Home() end
--- The visit keeps a dated observation, not a current price. Only its own answer may publish.
-function MK.priceVisit(ent, refresh)
-	local p, t, Mk = ent.place, Src.Trade(), Src.Market()
+function MK.chartHouse()
+	local Mk = Src.Market()
+	return Mk and (Mk.Open and Mk.Open() or Mk.Home())
+end
+-- Only the current visit can publish its dated observation.
+function MK.priceVisit(p, refresh)
+	local t, Mk = Src.Trade(), Src.Market()
 	local id = p.kind == "thing" and tonumber(p.key:match("^item:(%d+)$")) or p.kind == "chart" and p.item
 	local house = id and t and t.LookItem and Mk and Mk.Open and Mk.Open()
-	if p.kind == "chart" and not p.house then p.house = house or MK.house() end
 	local q = MK.visit
 	if not house or (p.house and p.house ~= house) then MK.visit = nil; return end
-	if q and q.ent == ent and q.house == house and q.id == id and (not refresh or q.wait) then return end
-	q = { ent = ent, house = house, id = id, wait = true }
-	MK.visit, bs.listDirty = q, true
+	if q and q.place == p and q.house == house and q.id == id and (not refresh or q.wait) then return end
+	q = { place = p, house = house, id = id, wait = true }
+	MK.visit = q
+	Store.dirty("list")
 	t.LookItem(id, function(l, why)
 		local M = Src.Market()
-		if MK.visit ~= q or nav:Top() ~= ent or not M or M.Open() ~= house then return end
+		if MK.visit ~= q or not M or M.Open() ~= house then return end
 		q.wait = false
 		if not why and l and l.at and l.id == id and l.house == house and not l.partial then q.look = l end
-		bs.listDirty = true
+		Store.dirty("list")
 	end)
 end
 function MK.quoteLabel(q)
@@ -164,12 +166,10 @@ local function read(need, house, id, f)
 	end
 end
 -- the shown list's work: true as its rows are made
-function MK.work()
-	local ent = nav:Top()
-	local filter = ent.filter or "all"
+function MK.work(place, filter, row)
 	local list = LISTS[filter]
 	local q = MK.queue
-	if ent.place.set ~= "market" or not list or not q or MK.made[filter] then return false end
+	if place.set ~= "market" or not list or not q or MK.made[filter] then return false end
 	local house = MK.house()
 	local need = list.need
 	local k = MK.reads[need] or 1
@@ -211,7 +211,7 @@ function MK.work()
 	while o.k <= #out do
 		if o.k % STEP == 0 and spent() then return false end
 		local f = out[o.k]
-		local r = MK.row(f.id, f)
+		local r = row(f.id, f)
 		o.rows[#o.rows + 1], o.byId[f.id] = r, r
 		o.k = o.k + 1
 	end
@@ -220,8 +220,8 @@ function MK.work()
 	return true
 end
 -- how far the shown list is, of twice its items: its items read, then gathered, sorted and made into rows
-local function progress()
-	local filter = nav:Top().filter or "all"
+function MK.progress(_, ent)
+	local filter = ent.filter
 	local q, list = MK.queue, LISTS[filter]
 	if not (q and list) then return 0, 0 end
 	local n = #q
@@ -232,13 +232,10 @@ local function progress()
 	elseif o then made = (2 + (o.k - 1) / math.max(1, #o.job.out)) / 3 end
 	return math.min(n, (MK.reads[list.need] or 1) - 1) + made * n, 2 * n
 end
--- the market's reader (the page's one status, L): a Market list other than Yours waits on its rows
-L.reader("market", { words = "Reading the market",
-	pending = function(ent)
-		local filter = ent.filter or "all"
-		return ent.place.set == "market" and LISTS[filter] ~= nil and Src.Market() ~= nil and MK.queue ~= nil and not MK.made[filter]
-	end,
-	progress = progress, work = function() return MK.work() end })
+function MK.pending(ent)
+	local filter = ent.filter
+	return ent.place.set == "market" and LISTS[filter] ~= nil and Src.Market() ~= nil and MK.queue ~= nil and not MK.made[filter]
+end
 -- the reads changed (a new scan or snapshot): every list made again when next asked
 function MK.fresh()
 	local Mk = Src.Market()
@@ -247,25 +244,13 @@ function MK.fresh()
 	if MK.at ~= at then MK.at, MK.summary, MK.queue, MK.reads, MK.making, MK.made = at, {}, nil, {}, {}, {} end
 	return latest
 end
--- an item's row, its words made when it is first painted (MK.fill): the house reads thousands of
--- items, and a row's name, icon and price words for each of them at every draw cost a frame and
--- asked the server for every unnamed item at once (2026-12-04, 7,597 items)
-function MK.row(id, f)
-	return { key = "item:" .. id, item = id, name = "", right = "", link = { item = id }, go = P.thing("item:" .. id),
-		facts = f, fill = MK.fill }
-end
-function MK.fill(it)
-	local f = it.facts
-	local full = M.itemRow(it.item, f.cheapest and money(f.cheapest) or "none up", { item = it.item })
-	it.name, it.icon, it.right = full.name, full.icon, full.right
-end
 -- the player's own of items the house has read, by where they are (as the item page's Yours
 -- says them): in the bags, in the bank; what is equipped never (the player's photo, 2026-12-06:
 -- a pack and a quiver in bag slots, a bow in hand were listed); their auctions up
 -- the bank's age as its counts are said: nil while it is open (read as it is) or never opened in
 -- Harvest's records; else how long since this character last opened it
 function MK.bankAge()
-	local banked = bs.book.banked and bs.book.banked[me()]
+	local banked = Store.book.banked and Store.book.banked[me()]
 	if R.BankOpen() then return nil, true end
 	if not banked then return nil end
 	return MK.ago(banked)
@@ -273,11 +258,9 @@ end
 -- What is held is asked of the game once for the house's items (WC.LiveValue.HeldItems) and kept until the bags,
 -- the bank or what is equipped change (asked again at every draw, each push and pop of the Market's
 -- pages asked the game about every item the house had read, 2026-12-09)
-MK.heldChanged = MK.heldChanged or CreateFrame("Frame")
-for _, event in ipairs({ "BAG_UPDATE_DELAYED", "PLAYERBANKSLOTS_CHANGED", "PLAYER_EQUIPMENT_CHANGED", "BANKFRAME_OPENED" }) do
-	MK.heldChanged:RegisterEvent(event)
-end
-MK.heldChanged:SetScript("OnEvent", function() MK.heldNow = nil end)
+WC.KeptEvents("HarvestChecklist/BookMarket",
+	{ "BAG_UPDATE_DELAYED", "PLAYERBANKSLOTS_CHANGED", "PLAYER_EQUIPMENT_CHANGED", "BANKFRAME_OPENED" },
+	function() MK.heldNow = nil end)
 function MK.yours()
 	local q = MK.queue or {}
 	local heldNow = MK.heldNow
@@ -302,13 +285,13 @@ function MK.yours()
 	end
 	return out
 end
-function MK.list(ent)
+function MK.list(place, filter, heldRow)
 	local Mk = Src.Market()
 	if not Mk then return { { note = "Prices not loaded", key = "note" } }, false end
 	local latest = MK.fresh()
 	if not latest then return { { note = "Never read", key = "note" } }, false end
 	if not MK.queue then MK.queue = Mk.Items(MK.house()) end
-	local filter = ent.filter or "all"
+	filter = filter or "all"
 	local out = {}
 	-- (Yours says the newest read's cheapest alone)
 	local function factsOf(id)
@@ -330,9 +313,7 @@ function MK.list(ent)
 			if #held > 0 then
 				out[#out + 1] = { heading = run[2], right = run[3], key = "head:" .. run[1] }
 				for _, b in ipairs(held) do
-					local r = MK.row(b.id, factsOf(b.id))
-					MK.fill(r)
-					r.fill = nil
+					local r = heldRow(b.id, factsOf(b.id))
 					r.key, r.name = run[1] .. ":" .. r.key, ("%s x%d"):format(r.name, b.n)
 					out[#out + 1] = r
 				end
@@ -344,9 +325,7 @@ function MK.list(ent)
 		if #up > 0 then
 			out[#out + 1] = { heading = "On the house", right = tostring(#up), key = "head:up" }
 			for _, a in ipairs(up) do
-				local r = MK.row(a.id, factsOf(a.id))
-				MK.fill(r)
-				r.fill = nil
+				local r = heldRow(a.id, factsOf(a.id))
 				r.key, r.name = "up:" .. r.key, ("%s x%d"):format(r.name, a.n)
 				out[#out + 1] = r
 			end
@@ -360,10 +339,10 @@ function MK.list(ent)
 	return made.rows, false, ("%s   %s"):format(MK.house(), MK.ago(latest.taken))
 end
 -- the game sent an item's data: its rows in the lists made say it when next painted
-function MK.arrived(id)
+function MK.arrived(id, fill)
 	for _, made in pairs(MK.made) do
 		local r = made.byId[id]
-		if r then r.fill = MK.fill end
+		if r then r.fill = fill end
 	end
 end
 

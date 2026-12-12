@@ -354,7 +354,7 @@ if state.live.held() > 0 and not state.pending then clock:SetScript("OnUpdate", 
 -- the checkpoint's parts not yet written
 local holding = state.holding
 -- what the checkpoint keeps besides the ground, by name: each owner's part (Creatures.lua's places,
--- BookFind.lua's book and solved places), get() giving it as a tree as its turn to be written comes,
+-- BookStore.lua's book and solved places), get() giving it as a tree as its turn to be written comes,
 -- restore(part) taking it back; waited: something applied over the part waits for it to be written
 -- (the book: other players' claims), so it is written first and held no longer. The others are written
 -- after the ground, in the order registered (the places solved last: those solved meanwhile kept too).
@@ -371,7 +371,7 @@ local function waitedOn()
 	end
 	return false
 end
--- whether the page shown waits on the journal (BookFind.lua's): the read is then the player's direction
+-- whether the page shown waits on the journal (BookStore.lua's): the read is then the player's direction
 function C.ReadWatched(fn) state.watched = fn end
 C.LoadLog = C.LoadLog or {}
 function C.ReadProgress()
@@ -500,7 +500,7 @@ function C.Read()
 			-- the fold is now that of the chunks closed before this session: kept (Checkpoint.lua) when this
 			-- read folded any the checkpoint lacked, written while the live records wait (pending), its
 			-- waited parts first (C.Holding); the pages read and drawn from meanwhile. What the page shown
-			-- waits on goes first in each frame's slice (BookFind's work, the player's direction while it
+			-- waits on goes first in each frame's slice (BookStore's work, the player's direction while it
 			-- waits), the write in what is left: never ahead of the page, never behind what nobody waits on
 			-- (the live records wait for it: a guide's end, a creature seen now)
 			if state.pending and log.chunks > (log.restored or 0) then
@@ -514,7 +514,7 @@ function C.Read()
 				for _, part in ipairs(rest) do parts[#parts + 1] = part end
 				write = K.Writer({ scope = scope }, parts, function(name)
 					holding[name] = nil
-					if kept[name] and kept[name].waited then tell() end -- what waited on it waits no more (BookFind wakes on it)
+					if kept[name] and kept[name].waited then tell() end -- what waited on it waits no more (BookStore wakes on it)
 				end)
 				log.kept = { began = GetTime(), cut = state.before }
 			end

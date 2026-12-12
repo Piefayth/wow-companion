@@ -7,7 +7,7 @@ import harness_compendium as b
 def main():
     lua,_=b.setup(71309,chunks=[],packs=True)
     lua.execute(r"""
-local c=HarvestChecklist; local f=c.BookFind; local raw=C_TooltipInfo.GetHyperlink
+local c=HarvestChecklist; local f=c.BookIndex; local raw=C_TooltipInfo.GetHyperlink
 local ids={900021,900022,900023,900024}
 local word={"Orchid","Cobalt","Umber","Silver"}
 local visible,handles,reads,changes={},{},{},{}
@@ -32,8 +32,7 @@ C_TooltipInfo.GetHyperlink=function(link,...)
  if id==ids[4] and not v[1] then return nil end
  return {dataInstanceID=serial,lines={{leftText=v[1] or HIDDEN("hidden")},v[2] and {leftText=v[2],type=v[3]} or nil}}
 end
-local old=c.NpcChanged
-c.NpcChanged=function(id) changes[id]=(changes[id] or 0)+1;old(id) end
+c.OnNpcChanged(function(id) changes[id]=(changes[id] or 0)+1;c.BookStore.npcChanged(id) end)
 local function event(ev,arg)
  for _,fr in ipairs(FRAMES) do if fr.events and fr.events[ev] and fr.scripts.OnEvent then fr.scripts.OnEvent(fr,ev,arg) end end
 end
@@ -52,7 +51,7 @@ end
 local function scored()
  -- Normal page work supplies a deadline. Drive just its scoring slice with an unexpired clock.
  local oldclock=debugprofilestop;debugprofilestop=function() return -1 end
- for i=1,80 do if not f.job then break end; f.searchWork() end
+ for i=1,80 do if not f.job then break end; c.BookStore.searchWork() end
  debugprofilestop=oldclock; assert(not f.job,"query did not complete")
 end
 c.Read();drain();assert(f.built)

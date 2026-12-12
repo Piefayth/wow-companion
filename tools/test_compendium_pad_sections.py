@@ -37,7 +37,7 @@ local function crossWords()
 end
 -- Hold the places back: the list waits on them, showing no rows, its status saying so; let go, its
 -- rows show once, in their order, with nothing left waited on.
-local places=c.BookState.L.places
+local places=c.BookStore.loading.places
 local release=assert(places.work)
 places.work=function() return false end
 WINDOW=CreateFrame("Frame")
@@ -62,7 +62,7 @@ local ready
 for i=1,2000 do
     tick()
     if #u.stops>0 then
-        assert(not u.model.waiting and not c.BookFinding() and not u.status:IsVisible(),"rows shown while the list waits")
+        assert(not u.model.waiting and not c.BookStore.finding() and not u.status:IsVisible(),"rows shown while the list waits")
         ready=i;break
     end
 end
@@ -83,7 +83,7 @@ local function walk(mode,heading)
         local wanted=rows[i]
         local it=assert(lamp(),"no lit row")
         assert(it.key==wanted.key,("height %d: lit %s after moving to %s"):format(HEIGHT,it.key,wanted.key))
-        assert(crossWords()==c.BookM.name(wanted.go),"prompt belongs to another row")
+        assert(crossWords()==c.BookPlaces.name(wanted.go),"prompt belongs to another row")
         assert(p.pad.first():IsVisible() and p.pad.first().held)
     end
     -- a press lands on the next row, or across a passage taller than the view reads toward it a row

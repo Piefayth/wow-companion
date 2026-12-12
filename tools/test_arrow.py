@@ -182,27 +182,27 @@ def guide_arrival(lua):
         lua.execute(open(os.path.join(hc, mod), encoding="utf-8").read())
     book = os.path.join(hc, "BookGuide.lua")
     source = open(book, encoding="utf-8").read()
-    guide = source[source.index("local GD = "):source.index("C.BookGuide = GD")]
     lua.execute("""
-        local C = { Map = function() return { w = 1000, h = 1000 } end }
-        local T, G = HarvestChecklist.Places, HarvestChecklist.Grid
-        local B = { Apart = function() return {} end }
-        local R = { UnitNpc = function() return 7 end, CVar = function() return tostring(G.SETTING) end }
-        local FX = { during = function() end }
-        local bs = { asking = function() end }
-        local UI = { OCC_EMPTY = 10, tiersFor = function() return nil end }
-        local function keyOf(e) return e and e.npc and ("npc:" .. e.npc) or "" end
-        local function nameOf(e) return e and e.name or "trainer" end
-        local function placeOf() return nil end
+        local C = HarvestChecklist
+        C.Map = function() return { w = 1000, h = 1000 } end
+        C.Sources = { Companion = function() return { AddTab = true } end }
+        C.Book = { Apart = function() return {} end }
+        C.Game = { UnitNpc = function() return 7 end, CVar = function() return tostring(C.Grid.SETTING) end }
+        C.BookStore = { asking = function() end, tiersFor = function() end, placeOf = function() end }
         local x = 40
-        local function player() return 3000, x, 100 end
+        C.BookFormat = {
+            OCC_EMPTY = 10, during = function() end,
+            keyOf = function(e) return e and e.npc and ("npc:" .. e.npc) or "" end,
+            nameOf = function(e) return e and e.name or "trainer" end,
+            player = function() return 3000, x, 100 end,
+        }
         local held
         WC.Aim = {
             Hold = function() held = true end, Holds = function() return held end,
             Set = function(_, _, points) local p = points[1] PROVIDED.aim(p.map, p.x, p.y, p.label) end,
             Release = function() held = false PROVIDED.release() end
         }
-    """ + guide + """
+    do\n""" + source + """\nend\n        local GD = C.BookGuide
         GD.start({key = "npc:7", map = 3000, e = {npc = 7}, name = "trainer",
             placed = {spots = {{x = 100, y = 100}}, areas = {}}})
         GD.plate("nameplate1")

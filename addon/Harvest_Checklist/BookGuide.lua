@@ -3,16 +3,15 @@ local C = HarvestChecklist
 local Src = C.Sources
 if not (Src.Companion() and Src.Companion().AddTab) then return end
 
-local bs = C.BookState
 local B, T, G, R = C.Book, C.Places, C.Grid, C.Game
-local FX, UI, nav = bs.FX, bs.UI, bs.nav
-local keyOf, placeOf, best, nameOf, player = bs.keyOf, bs.placeOf, bs.best, bs.nameOf, bs.player
+local Store, Fmt = C.BookStore, C.BookFormat
+local keyOf, placeOf, nameOf, player = Fmt.keyOf, Store.placeOf, Fmt.nameOf, Fmt.player
 
 -- The guide (square, "Guide me"): the one aim (WC.Aim) at a thing's places, one owner of where the
 -- arrow points for the Compendium. A thing's places are its spots (reached within a window's reach,
 -- T.WINDOW), the areas it may stand in apart from them and where it moves, Sure then Weakly (each
 -- reached by walking out of it again without seeing it), or a cell of ground never walked (reached once
--- walked: the cells across where its Weakly ground's edge is open, UI.openEdge, as made for its
+-- walked: the cells across where its Weakly ground's edge is open, Store.openEdge, as made for its
 -- occupancy when its map was shown; each reached standing within G.REACH / 2 of its middle, half a
 -- cell's diagonal, so the look covers it whole: where it may walk unseen is where to look next). By
 -- rank, nearest first in each: its spots (where it stands), then its areas and Sure, then Weakly, then
@@ -29,7 +28,7 @@ local keyOf, placeOf, best, nameOf, player = bs.keyOf, bs.placeOf, bs.best, bs.n
 -- Inside an area whose ground holds heat (the player, 2026-12-04: "once you get into the heat map we
 -- could literally show how hot/cold you are"), the arrow goes on to its warmest square instead
 -- (GD.crown, Places.lua's T.Crown: the square of the area's walkable ground warmest by the map's heat, its
--- share there of its looks weighed by its sample, among the squares looked at UI.OCC_EMPTY times or more;
+-- share there of its looks weighed by its sample, among the squares looked at Fmt.OCC_EMPTY times or more;
 -- a tie the nearest; the square aimed at kept until another is surely warmer, by their Wilson bounds),
 -- else, when any of its ground was looked at enough for the Crown to say something, to its nearest
 -- ground never looked at (not just looked at by the player), with the arrow's Crown
@@ -41,7 +40,7 @@ local keyOf, placeOf, best, nameOf, player = bs.keyOf, bs.placeOf, bs.best, bs.n
 -- with none, the arrow gives way as above.
 -- When the thing's nameplate appears (NAME_PLATE_UNIT_ADDED with its creature ID, read through
 -- Game.lua) a line says it is in view. Only reaching a place advances the guide.
-local GD = bs.GD or { frame = CreateFrame("Frame") }
+local GD = C.BookGuide or { frame = CreateFrame("Frame") }
 -- a thing's places on its map for the guide
 local function guidePlaces(placed)
 	local out = {}
@@ -147,7 +146,7 @@ function GD.crown(g, p, px, py)
 			return cell ~= nil and off[cell] == nil and C.Ground(g.map, x, y, 0) ~= false
 		end
 		local c = want
-		local job = T.CrownJob(p.shape, occ, pi, pj, keep, g.hot, g.seenAt, g.fresh, want.current, UI.OCC_EMPTY)
+		local job = T.CrownJob(p.shape, occ, pi, pj, keep, g.hot, g.seenAt, g.fresh, want.current, Fmt.OCC_EMPTY)
 		g.making = c
 		WC.Background(function(stop)
 			if g.making ~= c then return true end -- another took its place
@@ -180,7 +179,7 @@ local function nearest(g, px, py)
 end
 function GD.stop()
 	GD.cur = nil
-	bs.asking("guide", nil)
+	Store.asking("guide", nil)
 	GD.frame:SetScript("OnUpdate", nil)
 	GD.frame:UnregisterAllEvents()
 	if WC.Aim.Holds("compendium") then WC.Aim.Release("compendium") end
@@ -200,14 +199,14 @@ function GD.step(inView)
 	if not WC.Aim.Holds("compendium", g.key) then
 		-- another page took the aim, or the player let go
 		GD.cur = nil
-		bs.asking("guide", nil)
+		Store.asking("guide", nil)
 		GD.frame:SetScript("OnUpdate", nil)
 		GD.frame:UnregisterAllEvents()
 		return
 	end
-	-- a moving creature's tiers, once made (UI.tiersFor), its places beside its own
-	bs.asking("guide", g.key)
-	if g.placed and g.placed.moved and not g.tiersIn and UI.tiersFor(g.e, g.map, g.placed, "guide") then
+	-- a moving creature's tiers, once made (Store.tiersFor), its places beside its own
+	Store.asking("guide", g.key)
+	if g.placed and g.placed.moved and not g.tiersIn and Store.tiersFor(g.e, g.map, g.placed, "guide") then
 		g.tiersIn = true
 		for _, p in ipairs(guidePlaces({ spots = {}, areas = {}, sure = g.placed.sure, weak = g.placed.weak })) do g.places[#g.places + 1] = p end
 	end
@@ -266,7 +265,7 @@ function GD.step(inView)
 		if not (g.heat and g.heat.k == hot.k) then
 			g.heat = hot
 			local m, u = C.Map(g.map), c.under
-			local here = u and u.looks >= UI.OCC_EMPTY and ("%d of %d looks"):format(u.there, u.looks) or "never looked at"
+			local here = u and u.looks >= Fmt.OCC_EMPTY and ("%d of %d looks"):format(u.there, u.looks) or "never looked at"
 			local label
 			if hot == c.best then
 				say(("%s: here %s; warmest %d of %d, %d yd"):format(g.name, here, hot.there, hot.looks, yd))
@@ -318,7 +317,7 @@ GD.frame:SetScript("OnEvent", function(_, _, unit) GD.plate(unit) end)
 function GD.start(sub)
 	-- a thing only seen during a holiday is not sent to while none of them is on: it is away
 	local when, on
-	if sub.e then when, on = FX.during(sub.e) end
+	if sub.e then when, on = Fmt.during(sub.e) end
 	if when and not on then
 		if WC.Say then WC.Say(("%s: only during %s, not on now"):format(sub.name or nameOf(sub.e), when)) end
 		return
@@ -341,14 +340,10 @@ function GD.start(sub)
 	GD.step()
 end
 C.BookGuide = GD -- the window test walks the player through a guide
-C.BookDuring = FX.during -- and reads what a holiday's creature says
-
 function GD.intent()
-	local ent = nav:Top()
-	local g = ent.place.kind == "map" and UI.mapGround
-	local r = not g and bs.subjectRow()
-	local key = g and ("ground:%d:%d"):format(ent.place.map, g.cell) or r and keyOf(r.e)
-	if key then return key, WC.Aim.Holds("compendium", key), r, g end
+	local r, g, map = GD.subject()
+	local key = g and ("ground:%d:%d"):format(map, g.cell) or r and keyOf(r.e)
+	if key then return key, WC.Aim.Holds("compendium", key), r, g, map end
 end
 function GD.label()
 	local key, held, r, g = GD.intent()
@@ -357,12 +352,9 @@ function GD.label()
 	end
 end
 function GD.toggle()
-	local key, held, r, g = GD.intent()
+	local key, held, r, g, map = GD.intent()
 	if not key then return end
 	if held then GD.stop() else
-		GD.start(r or { key = key, map = nav:Top().place.map, cell = g.cell, x = g.x, y = g.y, name = "Ground never walked" })
+		GD.start(r or { key = key, map = map, cell = g.cell, x = g.x, y = g.y, name = "Ground never walked" })
 	end
 end
-
-
-bs.GD = GD

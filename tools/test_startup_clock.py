@@ -70,8 +70,8 @@ local c=HarvestChecklist
 local warmed=false
 WC.StartupMark=function(k)
  if k=="Compendium warm" then
-  assert(c.BookFind.claimsDone and c.BookFind.namesDone and c.BookFind.built)
-  for id,r in pairs(c.Recipes) do assert(c.BookFind.ix.entries["recipe:"..id],r[1]) end
+  assert(c.BookIndex.claimsDone and c.BookIndex.namesDone and c.BookIndex.built)
+  for id,r in pairs(c.Recipes) do assert(c.BookIndex.ix.entries["recipe:"..id],r[1]) end
   warmed=true
  end
 end
@@ -87,7 +87,7 @@ error("Background stopped before full warm")
 # match a fresh scan, including while another record has invalidated a row.
 game, _ = book.setup(71309, chunks=[], packs=True)
 print(game.execute("""
-local c=HarvestChecklist; local f,b,m=c.BookFind,c.Book,c.BookM
+local c=HarvestChecklist; local f,b=c.BookIndex,c.Book
 c.Read()
 for i=1,60000 do
  for _,g in ipairs(FRAMES) do if g:IsShown() and g.scripts.OnUpdate then g.scripts.OnUpdate(g,.05) end end
@@ -95,7 +95,7 @@ for i=1,60000 do
 end
 assert(f.built)
 local matches,entries=0,0
-for _,set in ipairs({c.BookStores().book.npcs,c.BookStores().book.objects}) do
+for _,set in ipairs({c.BookStore.book.npcs,c.BookStore.book.objects}) do
  for _,e in pairs(set) do
   entries=entries+1
   for _,p in ipairs(f.PICKS) do
@@ -111,13 +111,13 @@ for _,set in ipairs({c.BookStores().book.npcs,c.BookStores().book.objects}) do
   end
  end
 end
-local bk=c.BookStores().book
+local bk=c.BookStore.book
 local id=887777
 local claim={windows={merchant=true},offers={},takes={}}
 local e=b.Claim(bk,"npc",id,claim)
-local initial=m.nearestAll().repair
+local initial=c.BookListModel.nearestAll().repair
 local function changed(plus,unknown)
- f.mark(e);local got=m.nearestAll().repair
+ f.mark(e);local got=c.BookListModel.nearestAll().repair
  assert(got.all==initial.all+plus and got.unchecked==initial.unchecked+unknown,"stale at unchanged player position")
 end
 changed(0,1);claim.repairs=true;changed(1,0);claim.repairs=false;changed(0,0)

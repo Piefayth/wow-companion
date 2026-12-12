@@ -29,10 +29,10 @@ local field
 for _,r in pairs(u.painted) do if r.item.box then field=r end end
 assert(field)
 fire(field,"OnClick","LeftButton")
-local fx=c.BookStores().find
-fx.box:SetText("wolf"); fire(fx.box,"OnTextChanged")
+local fx=c.BookIndex
+u.editor.box:SetText("wolf"); fire(u.editor.box,"OnTextChanged")
 assert(u.clearFind:IsVisible() and u.clearFind:GetParent()==field)
-fire(u.clearFind,"OnClick"); fire(fx.box,"OnTextChanged"); fire(fx.box,"OnEnterPressed")
+fire(u.clearFind,"OnClick"); fire(u.editor.box,"OnTextChanged"); fire(u.editor.box,"OnEnterPressed")
 assert(fx.query=="" and not u.clearFind:IsShown())
 local function pressButton(b)
     b:GetScript("OnMouseDown")(b,"LeftButton")
