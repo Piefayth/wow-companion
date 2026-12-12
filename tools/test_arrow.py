@@ -289,6 +289,10 @@ def challenges(lua):
         assert(trace.result=="first direction" and trace.destination=="across" and trace.seconds>=4.3 and trace.seconds<=GetTimePreciseSec()-requested)
         local total=0; for _,v in pairs(trace.wall) do total=total+v end
         assert(math.abs(total-trace.seconds)<1e-6 and trace.frames>0 and trace.slices.search>0 and trace.attempts==1 and trace.maxGap>=4.3)
+        local legs = WC.Arrow.Display().way.legs
+        assert(#legs == 3 and legs[1].kind == "walk" and legs[1].to.c == 1 and legs[2].kind == "ride"
+            and legs[2].to.c == 0 and legs[3].kind == "walk" and legs[3].to.c == 0)
+        assert(legs[1].at ~= nil and legs[2].at == nil and legs[3].at == nil)
         assert(words("0 yd, wait; board boat to There"))
         ARROW_FRAME:OnEvent("LOADING_SCREEN_ENABLED"); frames()
         assert(words("If aboard, leave when docked at There"))
@@ -330,12 +334,7 @@ def challenges(lua):
     """)
 
 
-def walking_cost():
-    """On the shipped maps, the real scheduler (WC.SLICE a frame), planner and walks timed: from an aim to the
-    first way drawn, across Orgrimmar, to Durotar's coast and to Thunder Bluff (a flight), each with every Horde
-    master of Kalimdor known, the player standing, then the player walking at the aim at 7 yd/s (straight, as
-    the needle points before a way: through what stands there), the words "planning" until the way; then a
-    warm second on each map, 60 frames at 7 yd/s, with no master known."""
+def shipped_mesh():
     lua = luagame.runtime()
     game(lua)
     addon = os.path.dirname(os.path.dirname(ARROW))
@@ -343,7 +342,6 @@ def walking_cost():
     for name in ("TravelData.lua", "Travel.lua", "Plan.lua", "Walk.lua"):
         lua.execute(open(os.path.join(travel, name), encoding="utf-8").read())
     lua.execute(open(ARROW, encoding="utf-8").read())
-    lua.execute(open(os.path.join(addon, "WowCompanion", "Background.lua"), encoding="utf-8").read())
     g = lua.globals()
     loaded = {"loads": 0, "inflates": 0, "ms": 0.0}
 
@@ -363,6 +361,141 @@ def walking_cost():
 
     g.WC.Travel.Game = lua.table(AddOnExists=lambda name: os.path.isdir(os.path.join(addon, name)),
                                  LoadAddOn=load, Inflate=inflate)
+    return lua, loaded
+
+
+def floors():
+    """Orgrimmar tile 1832. Neither lower control is a claim about Kareth's true height."""
+    lua, _ = shipped_mesh()
+    lua.execute("""
+        function WC.Kept() return {} end
+        function WC.Module() return {} end
+        local use = WC.Use
+        function WC.Use(cap) if cap == "nav" then return PROVIDED end return use(cap) end
+        ARROW_FRAME.IsVisible = ARROW_FRAME.IsShown
+        ARROW_FRAME.GetEffectiveAlpha = function(self) return self.alpha end
+        WC.Problem = error
+    """)
+    lua.execute(open(os.path.join(os.path.dirname(os.path.dirname(ARROW)), "WowCompanion", "Aim.lua"), "rb").read())
+    lua.execute("""
+        local T = WC.Travel
+        local x,y = 1753.78555322, -4317.38351367
+        local hold = {}
+        while not T.Load(1,x,y,hold) do end
+        local dataset = T.Dataset(1)
+        local function locate(x,y,z,p,was,ze)
+            local at,why = T.Locate(1,x,y,z,was,ze)
+            assert(at and at.p == p, (at and at.p or tostring(why)) .. " expected " .. p)
+            return at
+        end
+        local low = locate(x,y,6,5223)
+        local roof = locate(x,y,46.22,5314,low)
+        locate(x,y,6,5223,roof)
+        local ambiguous,why = T.Locate(1,x,y,6,low,41)
+        assert(not ambiguous and why == "floors")
+        while not T.Load(1,1444.8,-4420,hold) do end
+        -- Replay the saved polygon from the 9-yard observation, before any
+        -- re-location. Its fan height here is 12.980924425137 on this bake.
+        local under = {c=1,x=1444.8,y=-4420,z=9,a=1832,p=5265,dataset=dataset}
+        local deck = locate(1444.8,-4420,25.2,5233,under)
+        local ground = locate(1444.8,-4420,12.980924425137,5265,deck)
+        locate(1444.8,-4420,25.2,5233,ground)
+        local back = T.Locate(1,1444.8,-4420,9,deck)
+        assert(not back or back.p ~= deck.p)
+        local speed, kept = {run=7,swim=4.72}, {}
+        local function route(start, goal)
+            goal.c,goal.x,goal.y = 1,x,y
+            local j = T.Plan(start,goal,0,nil,speed,kept,"Horde")
+            while not j.Step(function() return true end) do end
+            return j.legs,j.reason
+        end
+        local function check(start,goal,p)
+            local legs,reason = route(start,goal)
+            assert(legs, tostring(reason) .. " from " .. start.p .. " to " .. p)
+            local last = legs[#legs]
+            local walk = last.walk
+            assert(last.kind == "walk" and walk.endpoint.p == p and walk.endpoint.a == 1832)
+            local cells = walk.corridor.cells
+            assert(cells[1][1] == start.a*65536+start.p and cells[#cells][1] == 1832*65536+p)
+            assert(walk.path[#walk.path].x == x and walk.path[#walk.path].y == y)
+            assert(T.Arrived(legs,walk.endpoint) and not T.Arrived(legs,roof))
+            return legs
+        end
+        local explicit = {a=1832,p=5223,dataset=dataset}
+        for _,s in ipairs({{x+30,y,5454},{x,y-30,4964},{x-30,y,3693},{x,y+30,5401},
+                            {1670.7000732422,-4436.8999023438,1891}}) do
+            local start = {c=1,x=s[1],y=s[2],a=1832,p=s[3],dataset=dataset}
+            local legs,reason = route(start,{})
+            assert(not legs and reason == T.UNKNOWN_FLOOR,tostring(reason))
+            local a = check(start,{z=6},5223)
+            local b = check(start,{z=16.35},5350)
+            check(start,{surfaces={explicit}},5223)
+            check(start,{surfaces={explicit,{z=16.35}}},a.seconds < b.seconds and 5223 or 5350)
+        end
+        local other,problem = T.Locate(1,1656.9699707031,-4425.3837890625)
+        assert(not other and problem == "floors", tostring(other and other.p or problem))
+        local legs = check(roof,{z=6},5223)
+        assert(legs.seconds > 0 and not T.Arrived(legs,roof))
+        local wrong,reason = route(roof,{z=6,ze=41})
+        assert(not wrong and reason == T.UNKNOWN_FLOOR)
+        -- The same map pin through Aim, Nav, Plan and Walk. The player's fresh
+        -- observation changes only altitude. Neither the pin nor the player moves.
+        Player.cont,Player.north,Player.west = 1,x,y
+        local function frame()
+            ARROW_FRAME:OnUpdate(1/60)
+            RunJobs()
+            ARROW_FRAME:OnUpdate(1/60)
+        end
+        local height = 46.22
+        Harvest={Height=function(done) done(height,.01) return true end}
+        local point = {map=1454,x=45.4,y=55.6,npc=3331,service="merchant"}
+        WC.Aim.Set("test",3331,{point},"Kareth")
+        assert(not WC.Arrow.At() and WC.Aim.Holds("test",3331))
+        Maps[1454]={cont=1,north0=x+556,west0=y+454,name="Orgrimmar"}
+        ARROW_FRAME:OnEvent("ZONE_CHANGED_NEW_AREA")
+        frame()
+        local aim,mode = WC.Arrow.Display()
+        assert(mode == T.UNKNOWN_FLOOR and not WC.Arrow.At() and not WC.Aim.Arrived("test",3331),mode)
+        point.surfaces={{c=1,x=x,y=y,z=6,ze=.01}}
+        WC.Aim.Set("test",3331,{point},"Kareth")
+        frame()
+        aim,mode = WC.Arrow.Display()
+        assert(mode == "route" and not WC.Aim.Arrived("test",3331),mode)
+        assert(aim.way.legs.destination.point.npc==3331 and aim.way.legs.surface.ze==.01)
+        height=6
+        Harvest.HeightSample={c=1,x=x,y=y,z=height,ze=.01}
+        frame()
+        assert(aim.at.p==5223 and WC.Aim.Arrived("test",3331))
+        height=46.22
+        Harvest.HeightSample={c=1,x=x,y=y,z=height,ze=.01}
+        assert(not WC.Aim.Arrived("test",3331))
+        frame()
+        assert(aim.at.p==5314 and not WC.Aim.Arrived("test",3331))
+        local callback
+        Harvest.Height = function(done) callback=done return true end
+        WC.Aim.Set("test",3331,{point},"Kareth")
+        frame()
+        Player.north = x+30
+        callback(6,.01)
+        assert(not WC.Arrow.Display().z and not WC.Aim.Arrived("test",3331))
+        WC.Aim.Release()
+        local old = T.Maps[1]
+        local replacement = {}
+        for k,v in pairs(old) do if k ~= "dataset" then replacement[k] = v end end
+        T.Maps[1] = replacement
+        assert(not T.Arrived(legs,low))
+        while not T.Load(1,x,y,hold) do end
+        local stale,issue = route(locate(x,y,46.22,5314),{surfaces={explicit}})
+        assert(not stale and issue == "stale surface",tostring(issue))
+    """)
+    print("ok   Kareth from four directions and the AH, both controls, allowed surfaces, gate, uncertainty and bake replacement")
+
+
+def walking_cost():
+    """Time the actual scheduler and walks on the shipped maps, standing and moving."""
+    lua, loaded = shipped_mesh()
+    g = lua.globals()
+    lua.execute(open(os.path.join(os.path.dirname(os.path.dirname(ARROW)), "WowCompanion", "Background.lua"), encoding="utf-8").read())
     lua.execute("""
         local T = WC.Travel
         WALKED = { n = 0, ms = 0 }
@@ -387,7 +520,7 @@ def walking_cost():
         -- from (north, west) on Kalimdor to (n, w): the frames to the first way drawn (nil past limit), their
         -- CPU and the words under the arrow at the frame before it (after the yards), walking at the aim when
         -- walking
-        function firstWay(north, west, n, w, walking, limit)
+        function firstWay(north, west, n, w, walking, limit, z)
             Maps[3001] = { cont = 1, north0 = n, west0 = w, name = "aim" }
             local p, runner = Player, Made[#Made]
             p.cont, p.north, p.west, p.speed, p.facing, p.taxi = 1, north, west, 0, 0, false
@@ -395,17 +528,18 @@ def walking_cost():
             local said
             local traced = #TRACES
             local t = CPU_MS()
-            PROVIDED.aim(3001, 0, 0, "aim")
+            PROVIDED.aim(3001, 0, 0, "aim", {z=z})
             for i = 1, limit do
                 if walking and i > 1 then
                     local dn, dw = n - p.north, w - p.west
                     local d = math.sqrt(dn * dn + dw * dw)
                     p.speed = 7
+                    -- The breadcrumb measures the start only.
+                    p.z = nil
                     if d > 1 then p.north, p.west = p.north + 7 / 60 * dn / d, p.west + 7 / 60 * dw / d end
                 end
                 ARROW_FRAME:OnUpdate(1/60)
                 if runner:IsShown() then runner:OnUpdate(1/60) end
-                local route = ROUTES[#ROUTES]
                 if #TRACES > traced then
                     PROVIDED.release()
                     return i, CPU_MS() - t, said, TRACES[#TRACES].result
@@ -431,11 +565,13 @@ def walking_cost():
     # it, at (1707.015, -4294.942), measured 30.9 yd; in Stormwind (no breadcrumb there) the street's, the flight
     # master's floor 70 yd north of it on the mesh (its polygon over the point, 98.17; a floor at 60 lies under it)
     lua.execute("Player.z = 30.9; Harvest={Height=function(done) done(Player.z);return true end}")
-    for label, (n, w) in (("across Orgrimmar", (1580.0, -4420.0)), ("Durotar's coast", (330.0, -4700.0)),
-                          ("Thunder Bluff", (-1250.0, 60.0))):
+    # Timing controls are explicit mesh contacts (1896/6363 and 2024/3027).
+    for label, (n, w, z) in (("across Orgrimmar", (1580.0, -4420.0, -1.671)),
+                             ("Durotar's coast", (330.0, -4700.0, 17)), ("Thunder Bluff", (-1250.0, 60.0, None))):
         for walking in (False, True):
+            g.Player.z = 30.9
             loaded.update(loads=0, inflates=0, ms=0.0)
-            frames, ms, words, outcome = g.firstWay(org.x + 30, org.y + 20, n, w, walking, 6000)
+            frames, ms, words, outcome = g.firstWay(org.x + 30, org.y + 20, n, w, walking, 6000, z)
             assert outcome=="first direction", (label,outcome,words)
             assert frames, "%s: no way in 6,000 frames" % label
             assert words in ('planning','Finding direction...'), "%s: before the way the words said %r" % (label, words)
@@ -467,7 +603,7 @@ def walking_cost():
             Maps[3000] = { cont=dest.c, north0=dest.x, west0=dest.y, name=dest.name }
             local p, runner = Player, Made[#Made]
             p.cont, p.north, p.west, p.speed, p.z = dest.c, dest.x + 70, dest.y, 0, START_Z[id]
-            PROVIDED.aim(3000, 0, 0, dest.name)
+            PROVIDED.aim(3000, 0, 0, dest.name, {z=dest.z})
             local function frame()
                 ARROW_FRAME:OnUpdate(1/60)
                 if runner:IsShown() then runner:OnUpdate(1/60) end
@@ -535,7 +671,7 @@ def walking_cost():
         p.cont, p.north, p.west, p.speed, p.z = 1, org.x+30, org.y+20, 0, 30.9
         ARROW_FRAME.IsVisible = ARROW_FRAME.IsShown
         ARROW_FRAME.GetEffectiveAlpha = function(self) return self.alpha end
-        PROVIDED.aim(3001, 0, 0, "coast")
+        PROVIDED.aim(3001, 0, 0, "coast", {z=17})
         local a; for i=1,60 do local k,v=debug.getupvalue(WC.Arrow.Display,i);if k=="aim" then a=v;break end end
         for i=1,1200 do
             if runner:IsShown() then runner:OnUpdate(1/60) end
@@ -1242,7 +1378,6 @@ def main():
     challenges(lua)
     carried_stops(lua)
     guide_arrival(lua)
-    walking_cost()
     for p in problems:
         print("FAILED:", p)
     print("arrow: %s" % ("ok" if not problems else "%d problems" % len(problems)))
@@ -1685,11 +1820,23 @@ def fast_and_starved():
         print("ok   18 %s: %d frames mounted under a starved slice, %d in fights, the needle never back" % (trip, len(rows), fought))
 
 
+def follow_gadgetzan(trip, *args, **kwargs):
+    """Give the 2D follower harness an explicit Gadgetzan street contact (tile 2919, polygon 2257)."""
+    import arrow_follow
+    from unittest.mock import patch
+    with patch.object(arrow_follow, "FOLLOW", """
+        local aim = PROVIDED.aim
+        function PROVIDED.aim(map,x,y,name) return aim(map,x,y,name,{z=9.078}) end
+    """ + arrow_follow.FOLLOW):
+        return arrow_follow.run(trip, *args, **kwargs)
+
+
 def corners_cut():
     """19: a mounted player cutting the way's corners: the corridor followed with them, the needle and the line ahead"""
     import arrow_follow
     for trip in ("gadgetzan", "silithus"):
-        rows = arrow_follow.run(trip, 14.0, 180.0, 30.0, 400.0, cut=True)
+        run = follow_gadgetzan if trip == "gadgetzan" else arrow_follow.run
+        rows = run(trip, 14.0, 180.0, 30.0, 400.0, cut=True)
         # (within the turning circle a needle back is the corner the player is turning round, ridden past it into a wall;
         # further, a corner passed)
         R = arrow_follow.circle(14.0, 180.0)
@@ -1718,7 +1865,7 @@ def live_points():
     the needle never held or hidden on the way"""
     import arrow_follow
     for name, point in (("42.9, 45.3", (-7010.6, 1043.1)), ("46.6, 47.6", (-7064.6, 915.1))):
-        rows = arrow_follow.run("silithus-live", 14.0, 180.0, 60.0, 400.0, track=[point], stand=5.0)
+        rows = follow_gadgetzan("silithus-live", 14.0, 180.0, 60.0, 400.0, track=[point], stand=5.0)
         e = arrow_follow.ended
         states = [(r["kind"], r["shown"] is None) for r in rows]
         flips = sum(1 for a, b in zip(states, states[1:]) if a != b)
@@ -1731,6 +1878,8 @@ def live_points():
 
 
 if __name__ == "__main__":
+    floors()
+    walking_cost()
     challenge_costs()
     live_points()
     corners_cut()

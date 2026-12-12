@@ -4,6 +4,10 @@
 -- saying "Stop aiming" and its let-go dropped the other's aim; three pairs of words for one act).
 --   WC.Aim.Set(owner, key, points, label)   points { { map, x, y, label?, color? }, ... } (x, y
 --       0-100): the arrow at the first (the caller puts the nearest first), every point pinned
+--       A point may carry world={c,x,y}, z, ze (yards), a dataset-bound polygon
+--       (dataset,a,p), or surfaces (alternative world observations), and radius
+--       (verified arrival distance on that surface, yards). Only pins use map percentages.
+--   WC.Aim.Arrived(owner, key)             whether this aim reached its final walking surface
 --   WC.Aim.Holds(owner, key)                whether owner's key is aimed at now (key nil: anything of owner's)
 --   WC.Aim.Hold(owner, key)                 owner holds the aim with no point: the arrow and pins give way
 --                                           returns a check for whether this same hold still owns it
@@ -24,7 +28,7 @@ local function draw(points)
 	local nav, pins = WC.Use("nav"), WC.Use("pins")
 	local first = points and points[1]
 	if first then
-		if nav and nav.aim then nav.aim(first.map, first.x, first.y, first.label) end
+		if nav and nav.aim then nav.aim(first.map, first.x, first.y, first.label, first) end
 		if pins and pins.set then pins.set(LAYER, points) end
 	else
 		if nav and nav.release then nav.release() end
@@ -76,11 +80,18 @@ function WC.Aim.Holds(owner, key)
 	return current ~= nil and (key == nil or current == key)
 end
 
+function WC.Aim.Arrived(owner, key)
+	local nav = WC.Use("nav")
+	return WC.Aim.Holds(owner, key) and nav and nav.arrived and nav.arrived() or false
+end
+
 function WC.Aim.Set(owner, key, points, label)
 	if not (points and points[1]) then return end
 	local pins = {}
 	for i, p in ipairs(points) do
-		pins[i] = { map = p.map, x = p.x, y = p.y, color = p.color, label = p.label or label }
+		pins[i] = { map = p.map, x = p.x, y = p.y, color = p.color, label = p.label or label,
+			world=p.world, z=p.z, ze=p.ze, dataset=p.dataset, a=p.a, p=p.p, surfaces=p.surfaces,
+			radius=p.radius, entity=p.entity, npc=p.npc, service=p.service, observation=p.observation }
 	end
 	selectTarget(owner, key, pins)
 end

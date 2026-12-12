@@ -457,7 +457,7 @@ def fixed():
     p = []
     lua = Lua()
     schema = lua.M.Schema
-    if harvest.SCHEMA != 29 or harvest.SCHEMA != schema.version or harvest.SOURCES != plain(schema.SOURCES):
+    if harvest.SCHEMA != 30 or harvest.SCHEMA != schema.version or harvest.SOURCES != plain(schema.SOURCES):
         p.append("6 the PC reader disagrees with Harvest's journal version or source tags")
     fields = {kind: list(names.values()) for kind, names in plain(schema.FIELDS).items()}
     if fields != harvest.FIELDS:
@@ -902,7 +902,7 @@ def height(rng):
     # one reading cannot tell the sign; anchors all level with the player tell nothing
     one = [{"x": 0, "y": 0, "ax": 30, "ay": 40, "az": 10, "d": 51}]
     level = [{"x": 0, "y": 0, "ax": 30, "ay": 40, "az": 5, "d": 50}, {"x": 0, "y": 0, "ax": -60, "ay": 80, "az": 5, "d": 100}]
-    for readings in (one, level):
+    for readings in (one, level, [dict(r, d=r['d'] + 1) for r in level]):
         if solve(readings)[0] is not None:
             p.append(f"height: {readings} gave a height {solve(readings)}")
     return p
@@ -1410,7 +1410,11 @@ def snapshots():
         C_SpellBook = { GetNumSpellBookSkillLines = function() return 1 end,
             GetSpellBookSkillLineInfo = function() return { itemIndexOffset = 0, numSpellBookItems = 1 } end,
             GetSpellBookItemInfo = function() return { itemType = 1, isPassive = false, spellID = 339 } end }
-        Enum = { AddOnRestrictionType = { Combat = 1 }, SpellBookSpellBank = { Player = 0 }, SpellBookItemType = { Spell = 1 }, UIMapType = { Continent = 2 } }
+        function UnitPosition() return 1753.78555322, -4317.38351367, 0, 1 end
+        function GetMerchantNumItems() return 0 end
+        function UnitReaction() return 5 end
+        function CanMerchantRepair() return true end
+        Enum = { PlayerInteractionType = { Banker=1, Merchant=2 }, AddOnRestrictionType = { Combat = 1 }, SpellBookSpellBank = { Player = 0 }, SpellBookItemType = { Spell = 1 }, UIMapType = { Continent = 2 } }
         C_Spell = { GetSpellInfo = function() return { minRange = 0, maxRange = 30 } end,
             IsSpellHelpful = function() return false end, IsSpellHarmful = function() return true end,
             IsSpellInRange = function(_, u) return UNITS[u] and UNITS[u].inRange end }
@@ -1435,6 +1439,7 @@ def snapshots():
             local f = { events = {}, scripts = {} }
             function f:RegisterEvent(e) self.events[e] = true end
             function f:RegisterUnitEvent(e) self.events[e] = true end
+            function f:UnregisterEvent(e) self.events[e] = nil end
             function f:UnregisterAllEvents() self.events = {} end
             function f:SetScript(k, fn) self.scripts[k] = fn end
             FRAMES[#FRAMES + 1] = f
@@ -1446,7 +1451,7 @@ def snapshots():
             end
         end
     """)
-    for file in ("Core", "Model", "Journal", "Edges", "Path", "Layers", "Kills"):
+    for file in ("Core", "Model", "Journal", "Edges", "Path", "Layers", "Kills", "Vendors"):
         lua.execute(open(os.path.join(os.path.dirname(MODEL), file + ".lua"), encoding="utf-8").read())
     lua.execute("""
         local H = Harvest
@@ -1454,6 +1459,8 @@ def snapshots():
         function H.Holidays() end
         function H.Professions() end
         function H.HarvestRank() end
+        function H.CancelHeight() end
+        C_SuperTrack = { GetHighestPrioritySuperTrackingType = function() end }
         function H.Height(cb)
             if WAIT then FIX = cb return true end
             return false, "unplaced"
@@ -1547,6 +1554,20 @@ def snapshots():
     g.TAXI, g.GHOST = False, True
     assert not step()["eligible"]
     g.GHOST, g.WAIT = False, True
+    # Vertical motion with identical x/y. An unchanged interval produces no extra sample.
+    lua.execute("""
+        local f = Harvest.Frame("Path")
+        function VERTICAL(z)
+            f.scripts.OnUpdate(f,.5)
+            FIX(z,.01)
+        end
+    """)
+    g.VERTICAL(9)
+    g.VERTICAL(25.2)
+    before = len(g.LINES)
+    g.VERTICAL(25.2)
+    assert before == len(g.LINES)
+    assert [harvest.parse_line(g.LINES[i])["z"] for i in (before-1,before)] == [9,25.2]
     g.STEP()
     g.HarvestDB.on = False
     g.Harvest.Switched()
@@ -1556,10 +1577,36 @@ def snapshots():
     g.WAIT = False
     resumed = step()
     assert resumed["z"] is None and resumed["complete"]
+    # Identical stock twice. Only successful opens are interactions, and only a
+    # completed height fix belongs to the recorded player observation.
+    g.UNITS.npc = lua.table(guid="Creature-0-1-1-1-3331-0000AB", controlled=False)
+    g.WAIT = True
+    g.FIRE("MERCHANT_SHOW")
+    g.FIRE("MERCHANT_UPDATE")
+    g.FIX(6, .01)
+    g.FIRE("MERCHANT_CLOSED")
+    g.FIRE("MERCHANT_SHOW")
+    g.FIX(None, None)
+    g.FIRE("MERCHANT_CLOSED")
+    g.FIRE("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", 1)
+    g.FIX(16.35, .02)
+    g.UNITS.npc.controlled = True
+    g.FIRE("MERCHANT_SHOW")
+    g.WAIT = False
     g.FIRE("PARTY_KILL", "Player-1", "Creature-0-1-1-1-3242-0000AA")
     g.FIRE("PLAYER_LOGOUT")
     chunks = list(g.HarvestDB.chunks.values())
     recs = harvest.records(chunks)
+    services = [r for r in recs if r["kind"] == "interaction"]
+    assert [(r["what"],r["id"],r["z"],r["ze"]) for r in services] == [
+        ("merchant",3331,6,.01), ("merchant",3331,None,None), ("banker",3331,16.4,.02)]
+    assert services[0]["repair"] and services[0]["inst"] == 1 and services[0]["map"] == 7
+    assert (services[0]["north"], services[0]["west"]) == (1753.78555322,-4317.38351367)
+    surface = g.Harvest.Model.InteractionSurface
+    low = surface(lua.table_from(services[0]))
+    assert (low.c, low.x, low.y, low.z, low.ze) == (1, services[0]["north"], services[0]["west"], 6, .065)
+    assert surface(lua.table_from(services[1])) is None
+    assert len([r for r in recs if r["kind"] == "vendor"]) == 2
     epoch = chunks[-1].splitlines()
     first_sample = next(i for i, line in enumerate(epoch) if " at " in line)
     assert any(" life 1 3242 " in line for line in epoch[:first_sample])

@@ -58,6 +58,7 @@ place of places.travel(map_id), { x, y, z or false, comp, ... } so T.Approach an
 components). Strings are zlib (C_EncodingUtil.DecompressString's) in base64 (DecodeBase64's).
 """
 import base64
+import hashlib
 import math
 import os
 import sys
@@ -465,8 +466,12 @@ def sources(map_id, tiles, head, file_limit=None):
     map is first asked about, a part (into the map's table) when an ADT in it is."""
     limit = FILE if file_limit is None else file_limit
     parts, part, size = [], [], 0
+    # Polygon numbers are local to a bake. Hash the ordered tile identities and contents.
+    digest = hashlib.sha256()
     which = np.zeros(4096, np.uint8)
     for (tx, ty), s in sorted(tiles.items()):
+        digest.update(bytes((tx, ty)))
+        digest.update(hashlib.sha256(read_blob(s)).digest())
         blen = _blob_len(s)
         if part and size + blen > limit:
             parts.append(part)
@@ -485,8 +490,8 @@ def sources(map_id, tiles, head, file_limit=None):
     out = {main: [(main + ".toc", toc("WoW Companion: walking maps, " + name,
                                       "Where one can walk, from the game client's own terrain, buildings and models (tools/nav), for finding the way and the Compendium. Loaded when this map is first asked about.",
                                       "WowCompanion, WowCompanion_Travel", ["Map.lua"])),
-                  ("Map.lua", '%s=%s or {reach=%s,drops=%s,parts="%s",marks=%d,tiles={}}\n%s' % (
-                      registry, registry, _lua_blob(head["reach"]), _lua_blob(head["drops"]), text(which.tobytes()), head["marks"], places_lua))]}
+                  ("Map.lua", '%s=%s or {reach=%s,drops=%s,parts="%s",marks=%d,dataset="%s",tiles={}}\n%s' % (
+                      registry, registry, _lua_blob(head["reach"]), _lua_blob(head["drops"]), text(which.tobytes()), head["marks"], digest.hexdigest(), places_lua))]}
     for i, part in enumerate(parts, 1):
         out[addon(map_id, i)] = [(addon(map_id, i) + ".toc", toc("WoW Companion: walking maps, %s, part %d" % (name, i),
                                                                 "A stretch of the walking maps of %s, loaded when a tile in it is first asked about." % name,

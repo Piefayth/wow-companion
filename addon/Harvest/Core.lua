@@ -113,6 +113,12 @@ function H.Place()
 	return map, H.Point("place", C_Map.GetPlayerMapPosition(map, "player"))
 end
 
+-- World observations use only UnitPosition's horizontal coordinates and instance.
+function H.World()
+	local x, y, _, c = UnitPosition("player")
+	return H.Read("world.inst", c), H.Read("world.x", x), H.Read("world.y", y)
+end
+
 -- The player's continent (the map a flight map's list is of), read at site: the player's map, up
 -- its parents to the first a continent.
 function H.Continent(site)
