@@ -236,12 +236,17 @@ function P.pathOf(place)
 	local home = P.home()
 	if place.kind == "home" then return {} end
 	if place.kind == "list" then
+		local browse = P.list("browse", nil, "Browse")
 		local zones = P.list("zones", nil, "Zones")
-		if place.set == "zone" then return { home, zones } end
+		if place.set == "zones" or place.set == "spells" or place.set == "market" or place.set == "services" or place.set == "dungeons" then return { home, browse } end
+		if place.set == "zone" then return { home, browse, zones } end
 		if place.set == "zonequests" or place.set == "haulhere" then
-			return { home, zones, P.list("zone", place.arg, zoneName(place.arg)) }
+			return { home, browse, zones, P.list("zone", place.arg, zoneName(place.arg)) }
 		end
-		if place.set == "recipes" and place.arg then return { home, P.list("recipes", nil, "Professions") } end
+		if place.set == "recipes" then
+			return place.arg and { home, browse, P.list("recipes", nil, "Professions") } or { home, browse }
+		end
+		if place.set == "haul" or place.set == "recording" then return { home, P.list("session", nil, "Session") } end
 		if place.set == "profession" then
 			local pick = FX.pick("profession")
 			return { home, P.list("pick", "profession", pick and pick.name or "Profession trainers") }

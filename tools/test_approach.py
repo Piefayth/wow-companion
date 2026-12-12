@@ -236,6 +236,36 @@ def shipped():
                        Inflate=lambda s: zlib.decompress(base64.b64decode(s.encode("latin1"))).decode("latin1"))
     known = {22, 23, 25, 29, 30, 38, 40, 42, 44, 48, 53, 55, 58, 61, 69, 72, 77, 79, 80, 559, 3242}
     finish = lua.eval("function(j) while not j.Step(function() return true end) do end; return j.legs end")
+    # Live Silithus contact 12 Dec. The mesh outline puts it at +1.72;
+    # the terrain triangle at -2.178 lies inside the observed interval.
+    lua.eval("""function(finish)
+        local T, hold = WC.Travel, {}
+        local x,y,z,ze = -7937.2001953125,1198.4000244141,-2.1239865309709,.092267043993873
+        while not T.Load(1,x,y,hold) do end
+        local at = assert(T.Locate(1,x,y,z,nil,ze))
+        assert(at.a==2973 and at.p==20 and not at.off)
+        assert(not T.Locate(1,x,y,1.72,nil,ze))
+        local p = {c=1,x=x,y=y,z=z,ze=ze}
+        local q = {c=1,x=x+5,y=y}
+        for _,pair in ipairs({{p,q},{q,p}}) do
+            local l=assert(finish(T.Plan(pair[1],pair[2],0,nil,{run=11.2,swim=4.72},{},"Horde")))
+            local w=l[1].walk
+            assert(w and w.endpoint.x==pair[2].x and w.endpoint.y==pair[2].y)
+        end
+    end""")(finish)
+    check("3 Silithus depression: measured footing, both walks, false outline height rejected",True)
+    for x,y,z,ze,run,swim in [
+        (-7937.2001953125,1198.4000244141,-2.1239865309709,.092267043993873,11.199999809265,4.7222218513489),
+        (-7953,1211.2000732422,-1.0195972672308,.28788402321216,6.3699998855591,3.3055553436279),
+    ]:
+        start = lua.table(c=1, x=x, y=y, z=z, ze=ze)
+        goal = lua.table(c=1, x=-415.94152832031, y=-4928.787109375)
+        job = T.Plan(start, goal, 0, known.__contains__, lua.table(run=run,swim=swim), lua.table(), "Horde")
+        legs = finish(job)
+        at = T.Locate(1,x,y,z,None,ze)
+        check("3 Silithus %.1f, %.1f to Durotar: %s" % (x,y,job.reason or "route"),
+              at is not None and not at.off and at.p == 20 and legs is not None and legs[1].kind=="walk"
+              and (legs[len(legs)].to.x,legs[len(legs)].to.y)==(goal.x,goal.y))
     # Errand 718: the saved XY in Gadgetzan intersects the road and an isolated roof.
     # An actual roof start or jump landing puts that roof back in contention.
     lua.eval("""function(known, finish)

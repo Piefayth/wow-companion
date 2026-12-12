@@ -26,11 +26,8 @@
 -- empty line (counted: empty.tied, empty.none, empty.several). An item whose link carries a suffix or bonus IDs is also a
 -- "variant" line (its source, the item, its suffix ID, its bonus IDs).
 --
--- A world object the game refuses (M24: a node above the character's skill, a locked chest): a
--- "balk" line when an error (UI_ERROR_MESSAGE) arrives while the soft-interact target is a world
--- object: the object, the error's name (GetGameMessageInfo) and the number its message gives
--- (the skill a node needs), and the place. Which errors are refusals of the object is the
--- reader's to say by name; nothing is dropped here.
+-- A "balk" records the world object selected for interaction during UI_ERROR_MESSAGE.
+-- That event names no cause. Its formatted text stays local, outside the journal.
 --
 -- A fishing window's source is the bobber (Fishing Bobber, object 35591, in all of them: the
 -- audit, M17), never the school, and the game gives no object's place, so where the bobber
@@ -250,13 +247,27 @@ local function failed(_, guid)
 	if castGUID and H.Read("cast.guid", guid) == castGUID then cast, castGUID = nil, nil end
 end
 
+-- The journal holds only the error code and an install-local number. A template
+-- like ERR_SPELL_FAILED_S ("%s") cannot reproduce what the player saw.
+local function messageID(words)
+	if not (HarvestDB and HarvestDB.on and words and words ~= "") then return end
+	local messages = HarvestDB.messages or {}
+	HarvestDB.messages = messages
+	for i, text in ipairs(messages) do if text == words then return i end end
+	messages[#messages + 1] = words
+	return #messages
+end
+
+function H.ErrorText(id)
+	return HarvestDB and HarvestDB.messages and HarvestDB.messages[id]
+end
+
 local function balk(kind, message)
 	local src, id = H.Parse(H.Read("balk.guid", UnitGUID("softinteract")))
 	if src ~= "object" then return end
 	local name = H.Read("balk.name", (GetGameMessageInfo(H.Read("balk.type", kind) or -1)))
-	message = H.Read("balk.message", message)
 	local map, x, y = H.Place()
-	H.Write({ kind = "balk", src = src, id = id, error = name, need = message and tonumber(message:match("%d+")), map = map, x = x, y = y })
+	H.Write({ kind = "balk", src = src, id = id, error = name, messageID = messageID(H.Read("balk.message", message)), map = map, x = x, y = y })
 end
 
 H.Events("Windows", {

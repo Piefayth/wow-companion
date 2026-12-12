@@ -633,6 +633,20 @@ function UI.more(it, current)
 		end
 		local map = kind ~= "home" and ent.place.set ~= "spells" and Map.mapOf(ent)
 		if map and C.Map(map) then add("Map", function() UI.openSubjectMap(map) end) end
+		if it and it.tile and it.slot then
+			local slot, curKey = it.slot, it.service
+			for _, p in ipairs(FX.PICKS) do
+				if p.key ~= curKey then
+					local name = p.short or p.name
+					local label = p.icon and ("|T%s:16:16:0:0|t %s"):format(p.icon, name) or name
+					add(label, function()
+						FX.SetHomePick(slot, p.key)
+						UI.listDirty = true
+						draw()
+					end)
+				end
+			end
+		end
 		if UI.mini:IsShown() then heat() end
 	end
 	return entries

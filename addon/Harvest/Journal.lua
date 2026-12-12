@@ -1,5 +1,5 @@
 -- The journal: HarvestDB = { install, schema, seq, on, chunks = { [n] = text }, live,
--- calendarKnown (Holidays.lua) }, account wide. A chunk of plain lines (Model.lua's Line)
+-- messages (local UI errors, Windows.lua), calendarKnown (Holidays.lua) }, account wide. A chunk of plain lines (Model.lua's Line)
 -- starts with a session header and ends with its counts. It closes after 15 minutes or at
 -- logout and stays unchanged. `install` is a random ID made at first run, and HarvestCharacterDB.id one
 -- made at a character's first login (per character), named in every session header as
@@ -54,6 +54,8 @@ local M = H.Model
 -- ones were dropped before, every later field read in an earlier one's place); 28 the at and kill
 -- lines' client clock in milliseconds (ms: Path.lua, Kills.lua) and the edge line's mid-walk "hold"
 -- snapshot (Edges.lua). Schema 29 embeds the synchronous plate readings in at (Path.lua).
+-- Schema 30 adds time-stamped service observations. Schema 31 replaces the number
+-- extracted from an error with the ID of its local message.
 
 local CHUNK = 900 -- seconds a chunk stays open
 

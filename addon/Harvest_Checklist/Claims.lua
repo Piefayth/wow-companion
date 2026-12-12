@@ -643,6 +643,18 @@ function Cl.Instance(mapId)
 			build = num(f[5] or ""), sources = num(f[6] or "") }
 	end)
 end
+function Cl.Instances()
+	local d = data()
+	local out = {}
+	for mapId in pairs(d and d.instance or {}) do
+		local inst = Cl.Instance(mapId)
+		if inst and inst.name then
+			out[#out + 1] = { id = mapId, name = inst.name, bosses = #(inst.encounters or {}) }
+		end
+	end
+	table.sort(out, function(a, b) return a.name < b.name end)
+	return out
+end
 
 local function ensureBossIndex()
 	Cl.Generation()

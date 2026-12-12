@@ -8,7 +8,7 @@
         addon needs WowCompanion_Travel and is in the WowCompanion group.
 
     pack(M, K) -> the strings, with K landmarks' labels (bound.labels, MARKS unless given)
-    tile_bytes(v, P, water, base, drops, comps, nei, regs, seams, groups, K) -> an ADT's bytes before compression;
+    tile_bytes(v, P, water, base, drops, comps, nei, regs, seams, groups, inlands, K, terrain) -> an ADT's bytes before compression;
     read back whole by unpack_tile(b, K) here, and in game by Walk.lua alone (tools/test_walkmaps.py holds each to
     what was packed)
 
@@ -51,6 +51,9 @@ vertex (its winding kept), polygons ordered by that vertex, then by their others
               ALT lower bound)
 So the neighbours are mesh.py's exactly: Walk.lua applies the rule, then the rows. Where a point is (which polygons hold
 it) is not packed: Walk.lua finds it when it locates a place on an ADT.
+The tile ends with the bare terrain's 129² corner and 128² centre heights in two byte planes
+(1/16 yard, biased by 32768; centre 65535 means not bare), then their total count as uint16, zero if absent.
+
 The map's part: reach (a byte a component: 2 walked to from a fixed place, 1 by a drop only, 0 not), drops (pairs
 of uint32 as planes: a component a drop leaves, the one it lands in) and parts (a byte an ADT, 64 x ty + tx, its
 part, 0 none), each zlib then base64, marks (the landmarks the labels are of, K), and places (for each fixed travel
@@ -85,6 +88,21 @@ def planes(a, width):
     return b"".join(b[:, k].tobytes() for k in range(width))
 
 
+def terrain_bytes(outer, inner, valid):
+    if not valid.any():
+        return b"\0\0"
+    corners = np.zeros_like(outer, bool)
+    for i in range(2):
+        for j in range(2):
+            corners[i:i+128, j:j+128] |= valid
+    heights = np.r_[np.where(corners, outer, 0).ravel(), np.where(valid, inner, 0).ravel()]
+    q = np.rint(heights*16) + 32768
+    if not ((q >= 0) & (q < 65535)).all():
+        raise ValueError("unrepresentable bare terrain")
+    q[129*129:][~valid.ravel()] = 65535
+    return planes(q, 2) + len(q).to_bytes(2, "little")
+
+
 def morton(x, z):
     out = np.zeros(len(x), np.int64)
     for bit in range(11):
@@ -109,7 +127,7 @@ def order(A):
     return v[vo], P[po], po, turn
 
 
-def tile_bytes(v, P, water, base, drops, comps, nei, regs, seams, groups, inlands, K):
+def tile_bytes(v, P, water, base, drops, comps, nei, regs, seams, groups, inlands, K, terrain):
     """An ADT's bytes: v (n,3) and P (m, NVP) as order() gives them, water (m bool), base (voxels), drops (rows:
     takeoff polygon, edge, slot, dx, dz, landing polygon, its list: 0 landing in the takeoff's region, 1 in another
     region of the ADT, 2 in another ADT; in order), comps (m) the map's
@@ -159,6 +177,7 @@ def tile_bytes(v, P, water, base, drops, comps, nei, regs, seams, groups, inland
     if len(ipolys):
         parts.append(planes(np.diff(ipolys, prepend=0) & 0xFFFF, 2))
         parts += [planes(np.diff(ilab[:, i].astype(np.int64), prepend=0) & 0xFFFF, 2) for i in range(K)]
+    parts.append(terrain)
     return b"".join(parts)
 
 
@@ -240,9 +259,10 @@ def unpack_tile(b, K):
     if ni:
         ipolys = delta(ni)
         ilab = np.stack([delta(ni) for _ in range(K)], 1) if K else np.zeros((ni, 0), np.int64)
-    if at != len(b):
+    count = int.from_bytes(b[-2:], "little")
+    if count not in (0, 33025) or at + 2*count + 2 != len(b):
         raise ValueError("an ADT's bytes are not the shape its counts say")
-    return dict(verts=np.stack([vx, vy, vz], 1), poly=P, water=(kinds & 4) > 0, comps=cu[local], base=base, drops=drops,
+    return dict(terrain=take(count, 2), verts=np.stack([vx, vy, vz], 1), poly=P, water=(kinds & 4) > 0, comps=cu[local], base=base, drops=drops,
                 nei=nei, regs=regs, seams=(srows, slab), groups=(grows, glab), inlands=(ipolys, ilab))
 
 
@@ -335,6 +355,10 @@ def pack(M, K=None, log=None, B=None, travel=None):
     used[M.comp] = True
     number = np.cumsum(used) - 1
     ordered = {k: order(M.adts[k]) for k in M.keys if M.adts[k].m}
+    terrain = {}
+    if M.map_id is not None:
+        for k, outer, inner, valid in mesh.bake.bare_terrain(M.map_id, ordered):
+            terrain[k] = terrain_bytes(outer, inner, valid)
     renumber = {}
     for k, (_, _, po, _) in ordered.items():
         renumber[k] = np.empty(len(po), np.int64)
@@ -422,8 +446,10 @@ def pack(M, K=None, log=None, B=None, travel=None):
             o = np.argsort(new_q)
             ipolys = new_q[o]
             ilab = fl_l[lnodes[o]]
-        out[k] = chunked(tile_bytes(v, P, A.area[po] == mesh.A_WATER, A.base, rows, number[M.comp[M.offset[ki] + po]],
-                                    across(A, po, turn), B.reg[ki][po], (srows, slab), (grows, glab), (ipolys, ilab), K))
+        body = tile_bytes(v, P, A.area[po] == mesh.A_WATER, A.base, rows, number[M.comp[M.offset[ki] + po]],
+                          across(A, po, turn), B.reg[ki][po], (srows, slab), (grows, glab), (ipolys, ilab), K,
+                          terrain.get(k, b"\0\0"))
+        out[k] = chunked(body)
     if travel is None and getattr(M, "map_id", None) is not None:
         travel = places.travel(M.map_id)
     place_comps = {}

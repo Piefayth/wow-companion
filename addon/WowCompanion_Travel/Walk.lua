@@ -345,7 +345,11 @@ local function decode(A)
 			b = counted("inflate", T.Game.Inflate, A.src)
 			A.src = nil
 		end
-		if not b or #b < 30 then return nil end
+		if not b or #b < 32 then return nil end
+		local heights = u16(b, #b-1)
+		if heights ~= 0 and heights ~= 33025 then return nil end
+		A.endMesh = #b - 2 - heights*2
+		if heights > 0 then A.terrain = A.endMesh end
 		local nv, np = u16(b, 1), u16(b, 3)
 		local base = u32(b, 15)
 		if base >= 2147483648 then base = base - 4294967296 end
@@ -391,7 +395,7 @@ local function decode(A)
 		A.ol[3] = A.ol[2] + 10 * A.nl[2]
 		A.oj = A.ol[3] + 10 * A.nl[3]
 		A.os = A.oj + 6 * A.nj
-		if A.os + 9 * A.ns > #b then return nil end
+		if A.os + 9 * A.ns > A.endMesh then return nil end
 		local loc = {}
 		for i = 1, LSUB * LSUB do loc[i] = false end
 		A.loc = loc
@@ -590,7 +594,7 @@ local function decode(A)
 		A.oglab = o
 		A.ogflab = o + 2 * A.K * ng
 		A.oi = o + 4 * A.K * ng
-		if A.oi + 2 * (1 + A.K) * A.ni ~= #b then return nil end
+		if A.oi + 2 * (1 + A.K) * A.ni ~= A.endMesh then return nil end
 		A.stage, A.at, A.v, A.gpoly = "inlands", 1, 0, nil
 		return true
 	end
@@ -814,24 +818,59 @@ local function holds(A, p, px, pz)
 	return false
 end
 
+-- Recast keeps the outline of a walkable region, not the bumps and
+-- hollows inside it. For bare land use the ADT triangle at the contact.
+-- px runs west, pz north. Each 8-by-8 cell quad has a centre and four
+-- corners. The larger offset from the centre selects the opposite edge.
+local function contactHeight(A, p, px, pz, h)
+	local o = A.terrain
+	if not o or A.pw[p] or px < 0 or px >= CELLS or pz < 0 or pz >= CELLS then return h end
+	local i,j = floor(pz/8), floor(px/8)
+	local b = A.b
+	local center = plane2(b, o, 33025, 16642 + i*128 + j)
+	if center == 65535 then return h end
+	local u,v = pz/8-i-.5, px/8-j-.5
+	local k = 1+i*129+j
+	local d, t, step
+	if abs(u) >= abs(v) then
+		if u > 0 then k = k+129 end
+		d,t,step = abs(u),v,1
+	else
+		if v > 0 then k = k+1 end
+		d,t,step = abs(v),u,129
+	end
+	local a,c = plane2(b,o,33025,k), plane2(b,o,33025,k+step)
+	return (center - 32768 + (d-t)*(a-center) + (d+t)*(c-center)) / (16*CH)
+end
+
 local function compatible(h, z, ze)
 	return not z or abs(h * CH - z) <= CLIMB * CH + (ze or 0)
 end
 
--- Keep all local contacts. Only Approach can rule out isolated geometry for a bare map pin.
-local function holding(A, px, pz, out, z, ze)
+-- A terrain height refines one contact. It must never collapse stacked
+-- polygons onto one level, including when validating an explicit polygon.
+local function holding(A, px, pz, out, z, ze, only)
 	local bx = max(0, min(LSUB - 1, floor(px / LSTEP)))
 	local bz = max(0, min(LSUB - 1, floor(pz / LSTEP)))
 	local list = A.loc[bx * LSUB + bz + 1]
 	if not list then return 0 end
-	local m, level = 0
+	local m, level, single, height = 0
 	for _, p in ipairs(list) do
 		local inside, h = holds(A, p, px, pz)
-		if inside and compatible(h, z, ze) then
+		if inside and z and A.terrain then
+			if single == nil then single, height = p, h else single = false end
+		end
+		if inside and (not only or only == p) and compatible(h, z, ze) then
 			m = m + 1
 			out[m] = p
 			if level == nil then level = h elseif level ~= h then level = false end
 		end
+	end
+	if single and (not only or only == single) then
+		local h = contactHeight(A,single,px,pz,height)
+		if not compatible(h,z,ze) then return 0 end
+		out[1] = single
+		return 1,h
 	end
 	return m, level
 end
@@ -871,8 +910,12 @@ local function standing(get, point, out, allowEdge)
 		local A = get(a)
 		if not A or A == "fail" then return nil, failed(A) end
 		if not A.pn[p] then return nil, "invalid surface" end
-		local inside, h = holds(A, p, (y - A.y0) / CS, (x - A.x0) / CS)
-		if not point.boundary and (not inside or not compatible(h, z, ze)) then return nil, "invalid surface" end
+		if not point.boundary then
+			local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
+			if z then
+				if holding(A, px, pz, out, z, ze, p) == 0 then return nil, "invalid surface" end
+			elseif not holds(A,p,px,pz) then return nil, "invalid surface" end
+		end
 		out[1], out[2], out[3], out[4] = p, a, x, y
 		return 1
 	end

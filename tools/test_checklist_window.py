@@ -216,7 +216,7 @@ local ORDER = { Instance = 0, Creature = 0, Quest = 0, Item = 0, ["Get it"] = 0,
 -- an NPC's or object's page (the design of 2026-12-08 + round 2 command/fact separation): where it is
 -- first, its actions, what it is for, what it drops, passive creature facts, gaps, How we know last
 local THING_ORDER = { Where = 0, Actions = 1, Sells = 2, Teaches = 3, Services = 4, ["Flies to"] = 5, Quests = 6, Drops = 7, Gives = 7, Creature = 8,
-	["Errors here"] = 9, Encounter = 9, ["To fill in"] = 9, ["How we know"] = 10 }
+	Encounter = 9, ["To fill in"] = 9, ["How we know"] = 10 }
 -- a level's evidence sections name whose ("Drops (EG Link)"); the sections of a thing's How we know
 local LEVEL_ORDER = { Records = 0, Credits = 9 }
 local longSections = 0
@@ -2660,17 +2660,22 @@ if not zone:find("#Flight points (another character),map:fl:12=Crossroads, The B
 end
 C_Map.GetMapWorldSize, C_Map.GetWorldPosFromMapPos, C_Map.GetMapRectOnMap, C_Map.GetMapInfoAtPosition = size, origin, rect, at
 C.BookZoneModel.entranceMemo = {}
--- what an object refused (its words with the number they named), a boss's encounters, what crafting
+-- messages while targeting an object, a boss's encounters, what crafting
 -- made and the recipes crafted for it (where, the ranks, the colour last), the variants looted, a
 -- lesson already learned by the character who read the list, each read's own build and players
 do
--- (each the error's game text with the number it carried, a blank it carried nothing for "…")
-HARVEST_ON({ kind = "balk", src = "object", id = 903, error = "ERR_USE_LOCKED_WITH_SPELL_S", need = 150, map = MAP, x = 300, y = 300 })
-HARVEST_ON({ kind = "balk", src = "object", id = 903, error = "ERR_USE_LOCKED_WITH_SPELL_S", map = MAP, x = 300, y = 300 })
-HARVEST_ON({ kind = "balk", src = "object", id = 903, error = "ERR_SPELL_FAILED_S", map = MAP, x = 300, y = 300 })
+-- Replay the Desert Recipe failure and a legacy number equal to a real local ID.
+Harvest.ErrorText = function(id) return ({ "Out of range", "You are moving" })[id] end
+C.Records.Read("0 session schema=30 time=100\n1 balk o903 ERR_USE_LOCKED_WITH_SPELL_S 1 1451 300 300\n2 balk o903 ERR_SPELL_FAILED_S - 1451 300 300", function(rec, t)
+	if rec.kind == "balk" then B.Add(book, rec, t, "c1") end
+end)
+for _, id in ipairs({ 1, 2, 1 }) do
+	HARVEST_ON({ kind = "balk", src = "object", id = 903, error = "ERR_SPELL_FAILED_S", messageID = id, map = MAP, x = 300, y = 300 })
+end
+if section("object:903", "Errors here") or section("object:903", "Errors while targeted") then problem("object blamed for a UI error") end
 local errs = {}
-for _, r in ipairs((section("object:903", "Errors here") or { rows = {} }).rows) do errs[#errs + 1] = r.name .. "|" .. table.concat(r.cols or {}, "|") end
-if table.concat(errs, ",") ~= "…|1,Requires 150|2" then problem("the object's errors: %s", table.concat(errs, ",")) end
+for _, r in ipairs((section("objectknown:903", "Errors while targeted") or { rows = {} }).rows) do errs[#errs + 1] = r.note end
+if table.concat(errs, ",") ~= "Out of range ×2,You are moving,Spell failed (reason not recorded),Locked (requirement not recorded) · Recorded number: 1" then problem("the object's errors: %s", table.concat(errs, ",")) end
 HARVEST_ON({ kind = "encounter", id = 1084, difficulty = 1, size = 5, won = true, creatures = { 901 } })
 HARVEST_ON({ kind = "encounter", id = 1084, difficulty = 99, size = 5, won = false, creatures = { 901 } })
 local _, fought = rowsOf("npc:901", "Onyxia")

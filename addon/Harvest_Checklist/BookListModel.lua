@@ -138,7 +138,7 @@ local function haulRows(t, out, sum)
 			local k = vendor and "vendor" or "auction"
 			sum[k] = (sum[k] or 0) + x.worth
 		end
-		local row = P.itemRow(x.id, ("x%d   %s"):format(x.q, x.worth and "~" .. money(x.worth) or "Unpriced"),
+		local row = P.itemRow(x.id, ("x%d   %s"):format(x.q, x.worth and money(x.worth) or "Unpriced"),
 			{ whyLines = { why or "No price known" } })
 		row.key = t.key .. ":" .. row.key
 		out[#out+1] = row
@@ -148,7 +148,7 @@ local function appraisal(sum, rows)
 	if sum.missing > 0 then
 		table.insert(rows, 1, { key = "haul:missing", note = ("%d unpriced"):format(sum.missing) })
 	end
-	return sum.known and "~" .. money(sum.known) or ""
+	return sum.known and money(sum.known) or ""
 end
 local function haulList(ent)
 	local D = Src.Loot()
@@ -593,32 +593,46 @@ function List.homeItems(ent)
 			end
 		end
 	end
+	local D = Src.Loot()
+	local sessionWorth, sessionStart
+	if D and D.Haul then
+		local _, _, worth = haulList({ filter = "all" })
+		sessionWorth = worth
+		sessionStart = D.Haul("session").at
+	end
+	local function sessionAge()
+		if not sessionStart then return "" end
+		local s = math.max(0, time() - sessionStart)
+		if s < 60 then return "<1m" end
+		local m = math.floor(s / 60)
+		if m < 60 then return ("%dm"):format(m) end
+		return ("%dh %02dm"):format(math.floor(m / 60), m % 60)
+	end
 	local placedHere = known and not finding
 	out[#out + 1] = { heading = pmap and zoneName(pmap) or "Here", key = "head:here" }
 	out[#out + 1] = { key = "home:nearby", name = "Nearby", dest = WC.Row.Place(P.list("nearby", nil, "Nearby")), icon = [[Interface\Icons\INV_Misc_Map_01]],
 		rightSample = S.COUNT_SAMPLE .. "   " .. S.YARD_SAMPLE,
 		right = not known and "" or (placedHere and nearest) and ("%d   %s"):format(nHere, yards(nd)) or tostring(nHere) }
-	out[#out + 1] = { key = "home:todo", name = "To do", dest = WC.Row.Place(P.list("todo", nil, "To do")), icon = [[Interface\Icons\INV_Misc_Note_01]], rightSample = S.COUNT_SAMPLE, right = placedHere and tostring(todo) or "" }
+	out[#out + 1] = { key = "home:session", name = "Session", dest = WC.Row.Place(P.list("session", nil, "Session")), icon = [[Interface\Icons\INV_Misc_PocketWatch_01]],
+		right = join("   ", sessionAge(), sessionWorth) }
+	out[#out + 1] = { key = "home:browse", name = "Browse", dest = WC.Row.Place(P.list("browse", nil, "Browse")), icon = [[Interface\Icons\INV_Misc_Book_09]], right = "" }
 	local function door(key, name, place, filter, right)
 		place.filter = filter
 		out[#out+1] = WC.Row.Door { key = "home:" .. key, name = name, dest = WC.Row.Place(place), right = right }
 	end
 	local npc = not WC.InCombat() and R.UnitNpc("target")
 	if npc then door("target", C.NpcName(npc), P.thing("npc:" .. npc), nil, "Target") end
-	door("quests", "My quests", P.list("quests", nil, "My quests"))
-	door("recent", "Recent effects", P.spells(), "recent", tostring(C.SpellRecent.size))
-	door("gather", "Gathering", P.list("nearby", nil, "Nearby"), "gather")
 	local nearestHead = { heading = "Nearest", key = "head:nearest" }
 	out[#out + 1] = nearestHead
 	local tiles, here = {}, 0
 	-- a tile: the nearest answer here; else the nearest thing here that might answer but no record
 	-- has checked ("?" and its distance; the preview names it and what would check it)
-	for _, p in ipairs(FX.PICKS) do
+	for slotIdx, p in ipairs(FX.HomePicks()) do
 		local best, _, all, near, unchecked, pfinding = List.nearest(p, by)
 		-- its nearest known once the book is and its answers' places here are found
 		local settled = known and not pfinding
 		local sub = settled and (best or near) or nil
-		local tile = { key = "pick:" .. p.key, tile = true, service = p.key, pick = p, name = p.short or p.name, icon = p.icon, dest = WC.Row.Place(P.list("pick", p.key, p.name)),
+		local tile = { key = "pick:" .. p.key, tile = true, slot = slotIdx, service = p.key, pick = p, name = p.short or p.name, icon = p.icon, dest = WC.Row.Place(P.list("pick", p.key, p.name)),
 			e = sub and sub.e, map = sub and sub.map, placed = sub and sub.placed,
 			-- dim once known with no answer on this map (elsewhere, unchecked, none: the mock's): until
 			-- then a tile is "not known yet", never "none" (visual critique r3)
@@ -639,24 +653,6 @@ function List.homeItems(ent)
 			if tile.right == "elsewhere" then tile.right, tile.quiet = "", true end
 		end
 	end
-	out[#out + 1] = { heading = "Browse", key = "head:browse" }
-	out[#out + 1] = { key = "home:professions", name = "Professions", right = "", icon = [[Interface\Icons\Trade_Engineering]], dest = WC.Row.Place(P.list("recipes", nil, "Professions")) }
-	out[#out + 1] = { key = "home:zones", name = "Zones", dest = WC.Row.Place(P.list("zones", nil, "Zones")), icon = [[Interface\Icons\INV_Misc_Map02]], right = "" }
-	out[#out+1] = WC.Row.Door { key = "home:spells", name = "Spells", dest = WC.Row.Place(P.spells()), icon = [[Interface\Icons\INV_Misc_Book_11]] }
-	local Mk = Src.Market()
-	if Mk then
-		local latest = Mk.Latest(Mk.Home())
-		out[#out + 1] = { key = "home:market", name = "Market", dest = WC.Row.Place(P.list("market", nil, "Market")), icon = [[Interface\Icons\INV_Misc_Coin_02]],
-			rightSample = S.AGE_SAMPLE, right = latest and MK.ago(latest.taken) or "never read" }
-	end
-	local D = Src.Loot()
-	if D and D.Haul then
-		local _, _, worth = haulList({ filter = "all" })
-		local k = D.Haul("session").k or 0
-		out[#out + 1] = { key = "home:haul", name = "Haul", dest = WC.Row.Place(P.list("haul", nil, "Haul")), icon = [[Interface\Icons\INV_Misc_Bag_08]],
-			right = join("   ", worth, plural(k, "kill", "kills")) }
-	end
-	door("recording", "Recording", P.list("recording", nil, "Recording"))
 	return { items = out, homeFacts = homeFacts(placedHere, nHere, nd, todo) }
 end
 
@@ -771,6 +767,61 @@ local function model(ent)
 		end
 	elseif set == "profession" then
 		items, waiting = List.professionTrainers(ent, place.arg)
+	elseif set == "browse" then
+		local items = {
+			{ key = "browse:services", name = "Services", right = "", icon = [[Interface\Icons\INV_Misc_Map_01]], dest = WC.Row.Place(P.list("services", nil, "Services")) },
+			{ key = "browse:dungeons", name = "Dungeons", right = "", icon = [[Interface\Icons\INV_Misc_Key_14]], dest = WC.Row.Place(P.list("dungeons", nil, "Dungeons")) },
+			{ key = "home:professions", name = "Professions", right = "", icon = [[Interface\Icons\Trade_Engineering]], dest = WC.Row.Place(P.list("recipes", nil, "Professions")) },
+			{ key = "home:zones", name = "Zones", dest = WC.Row.Place(P.list("zones", nil, "Zones")), icon = [[Interface\Icons\INV_Misc_Map02]], right = "" },
+			WC.Row.Door { key = "home:spells", name = "Spells", dest = WC.Row.Place(P.spells()), icon = [[Interface\Icons\INV_Misc_Book_11]] },
+		}
+		local Mk = Src.Market()
+		if Mk then
+			local latest = Mk.Latest(Mk.Home())
+			items[#items + 1] = { key = "home:market", name = "Market", dest = WC.Row.Place(P.list("market", nil, "Market")), icon = [[Interface\Icons\INV_Misc_Coin_02]],
+				rightSample = S.AGE_SAMPLE, right = latest and MK.ago(latest.taken) or "never read" }
+		end
+		return { items = items }
+	elseif set == "services" then
+		local by = List.nearestAll()
+		local known = Store.known()
+		local items = {}
+		for _, p in ipairs(FX.PICKS) do
+			local best, _, all, near, unchecked, pfinding = List.nearest(p, by)
+			local settled = known and not pfinding
+			local sub = settled and (best or near) or nil
+			local row = { key = "pick:" .. p.key, service = p.key, pick = p, name = p.name, icon = p.icon,
+				dest = WC.Row.Place(P.list("pick", p.key, p.name)), e = sub and sub.e, map = sub and sub.map, placed = sub and sub.placed }
+			if sub and not best then row.unchecked, row.lead = true, "?" end
+			row.right = (not settled and "") or (sub and List.led(row, yards(sub.dist)))
+				or (all > 0 and "elsewhere") or (unchecked > 0 and "unchecked") or "--"
+			items[#items + 1] = row
+		end
+		return { items = items }
+	elseif set == "dungeons" then
+		local items = {}
+		for _, inst in ipairs(C.Claims and C.Claims.Instances and C.Claims.Instances() or {}) do
+			items[#items + 1] = { key = "instance:" .. inst.id, name = inst.name, atlas = "poi-town",
+				right = inst.bosses > 0 and plural(inst.bosses, "boss", "bosses") or "",
+				dest = WC.Row.Place(P.thing("instance:" .. inst.id)) }
+		end
+		return { items = items }
+	elseif set == "session" then
+		local items = {}
+		local D = Src.Loot()
+		if D and D.Haul then
+			local _, _, worth = haulList({ filter = "all" })
+			local k = D.Haul("session").k or 0
+			items[#items + 1] = { key = "session:haul", name = "Haul", dest = WC.Row.Place(P.list("haul", nil, "Haul")),
+				icon = [[Interface\Icons\INV_Misc_Bag_08]], right = join("   ", worth, plural(k, "kill", "kills")) }
+		end
+		local recent = P.spells()
+		recent.filter = "recent"
+		items[#items + 1] = WC.Row.Door { key = "session:recent", name = "Recent effects", dest = WC.Row.Place(recent),
+			icon = [[Interface\Icons\INV_Misc_Book_11]], right = tostring(C.SpellRecent.size) }
+		items[#items + 1] = WC.Row.Door { key = "session:recording", name = "Recording", dest = WC.Row.Place(P.list("recording", nil, "Recording")),
+			icon = [[Interface\Icons\INV_Misc_Note_01]] }
+		return { items = items }
 	elseif set == "haul" then
 		chips = HAUL_CHIPS
 		items, waiting, right = haulList(ent)

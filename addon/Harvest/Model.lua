@@ -403,8 +403,7 @@ end
 -- text, "id,id", is "-" when it holds none). A list (`rows`) is one row after another
 -- joined by ",", each its ROWS values joined by "/", a table among them as "id*n" pairs
 -- joined by "+". The writer, the Compendium and the PC reader share this schema.
--- Schema 30 adds independent, time-stamped service observations. All older lines keep their columns.
-local journalSchema = { version = 30 }
+local journalSchema = { version = 31 }
 M.Schema = journalSchema
 journalSchema.FIELDS = {
 	kill = { "k", "npc", "group", "map", "x", "y", "late", "ms" },
@@ -445,7 +444,7 @@ journalSchema.FIELDS = {
 	turnin = { "quest", "xp", "coin" },
 	progress = { "quest", "objective", "have", "need", "map", "x", "y" },
 	refuse = { "quest", "error" },
-	balk = { "source", "error", "need", "map", "x", "y" },
+	balk = { "source", "error", "messageID", "map", "x", "y" },
 	questmap = { "map", "rows" },
 	craft = { "spell", "color", "line", "rank", "map", "x", "y" },
 	made ={ "item", "quantity" },
@@ -598,8 +597,13 @@ for schema = 1, 27 do
 	journalSchema.BEFORE[schema].at = journalSchema.BEFORE[schema].at or AT27
 	journalSchema.BEFORE[schema].kill = journalSchema.BEFORE[schema].kill or KILL27
 end
-journalSchema.BEFORE[29] = {}
 journalSchema.BEFORE[28] = { at = { "map", "x", "y", "as", "z", "ze", "area", "art", "ms" } }
+-- A number extracted from an old error is never an index into the local messages.
+local BALK30 = { "source", "error", "need", "map", "x", "y" }
+for schema = 11, 30 do
+	journalSchema.BEFORE[schema] = journalSchema.BEFORE[schema] or {}
+	journalSchema.BEFORE[schema].balk = BALK30
+end
 -- The fields (and rows' values) that are booleans, written "1" and "0": a reader turns them back
 -- into true and false by this set (Records.lua and tools/harvest.py), never by
 -- the word ("0" is a true value in Lua)

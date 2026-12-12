@@ -209,6 +209,7 @@ function H.Height(done)
 	end
 	if job then return false, "busy" end
 	if InCombatLockdown() then return false, "fight" end
+	if GameTooltip and GameTooltip:IsShown() then return false, "tooltip" end
 	if DungeonNavLocator and DungeonNavLocator.IsRunning and DungeonNavLocator.IsRunning() then return false, "dungeonnav" end
 	local top = C_SuperTrack.GetHighestPrioritySuperTrackingType()
 	if top and not KEPT[top] then return false, "tracked." .. tostring(KINDS[top] or top) end

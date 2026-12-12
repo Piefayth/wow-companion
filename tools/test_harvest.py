@@ -457,7 +457,7 @@ def fixed():
     p = []
     lua = Lua()
     schema = lua.M.Schema
-    if harvest.SCHEMA != 30 or harvest.SCHEMA != schema.version or harvest.SOURCES != plain(schema.SOURCES):
+    if harvest.SCHEMA != 31 or harvest.SCHEMA != schema.version or harvest.SOURCES != plain(schema.SOURCES):
         p.append("6 the PC reader disagrees with Harvest's journal version or source tags")
     fields = {kind: list(names.values()) for kind, names in plain(schema.FIELDS).items()}
     if fields != harvest.FIELDS:
@@ -492,7 +492,7 @@ def fixed():
                                                                {"option": 51522, "icon": None, "override": None}]},
         {"kind": "gossip", "src": "object", "id": 7, "rows": []},
         {"kind": "object", "src": "object", "id": 1731, "map": 1411, "x": 400, "y": 600},
-        {"kind": "balk", "src": "object", "id": 1732, "error": "ERR_USE_LOCKED_WITH_SPELL_KNOWN_SI", "need": 175, "map": 1411, "x": 1, "y": 2},
+        {"kind": "balk", "src": "object", "id": 1732, "error": "ERR_USE_LOCKED_WITH_SPELL_KNOWN_SI", "messageID": 3, "map": 1411, "x": 1, "y": 2},
         {"kind": "gain", "xp": 312, "rows": [], "pool": 4800, "rested": 4488},
         {"kind": "drunk", "degree": 0},
         {"kind": "turnin", "quest": 91234, "xp": 450, "coin": 3500},
@@ -1098,7 +1098,7 @@ def empty_source():
     sent at, still the same at the window, of the kind the cast opens. A herb cast at the soft target node
     names it with its rank; the target changed before the window, a skinning cast at an object, and a
     herb gathered with the mouse while the soft target was another node name nothing. A UI error at a
-    world object writes the balk line with the error's name and its number, never its words."""
+    world object keeps the words locally, never in the journal."""
     p = []
     lua = luagame.runtime()
     lua.execute("""
@@ -1200,11 +1200,17 @@ def empty_source():
     """)
     g.WRITTEN = lua.table()
     g.GUIDS = lua.eval("{ softinteract = 'GameObject-0-1-1-1-1732-0000000003' }")
-    g.Fire("UI_ERROR_MESSAGE", 1, "Requires Herbalism 175")
+    g.HarvestDB = lua.table(on=True)
+    for words in ("Requires Herbalism 175", "Requires Mining 175", "Requires Herbalism 175", None):
+        g.Fire("UI_ERROR_MESSAGE", 1, words)
+    g.HarvestDB.on = False
+    g.Fire("UI_ERROR_MESSAGE", 1, "Not recording")
     got = [dict(r.items()) for r in g.WRITTEN.values()]
-    if not (got and got[0].get("kind") == "balk" and got[0].get("need") == 175 and got[0].get("error") == "ERR_USE_LOCKED_WITH_SPELL_KNOWN_SI"
-            and "text" not in got[0]):
-        p.append(f"balk: {got}, wanted the error's name and its number alone")
+    if ([r.get("messageID") for r in got] != [1, 2, 1, None, None] or len(g.HarvestDB.messages) != 2
+            or g.Harvest.ErrorText(1) != "Requires Herbalism 175" or g.Harvest.ErrorText(2) != "Requires Mining 175"
+            or any(r.get("kind") != "balk" or r.get("error") != "ERR_USE_LOCKED_WITH_SPELL_KNOWN_SI"
+                   or set(r) - {"kind", "src", "id", "map", "x", "y", "error", "messageID"} for r in got)):
+        p.append(f"balk: {got}, expected local messages and only their IDs on records")
     return p
 
 

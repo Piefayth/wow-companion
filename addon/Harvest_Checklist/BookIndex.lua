@@ -490,7 +490,65 @@ FX.PICKS = {
 	{ key = "class", icon = [[Interface\Icons\INV_Misc_Book_09]], name = "Class and weapon trainers", short = "Class trainers", atlas = "crosshair_trainer_32", of = "trainer", fact = "trainerType", want = TRAINER.general },
 	{ key = "profession", icon = [[Interface\Icons\Trade_Engineering]], name = "Profession trainers", atlas = "Profession", of = "trainer", fact = "trainerType", want = TRAINER.profession },
 	{ key = "pet", icon = [[Interface\Icons\Ability_Hunter_BeastTaming]], name = "Pet trainers", atlas = "crosshair_trainer_32", of = "trainer", fact = "trainerType", want = TRAINER.pet },
+	{ key = "reagent", icon = [[Interface\Icons\INV_Misc_Dust_02]], name = "Reagent vendor", short = "Reagents", atlas = "crosshair_buy_32", of = "vendor", sells = "reagent" },
+	{ key = "general", icon = [[Interface\Icons\INV_Misc_Bag_07]], name = "General goods", short = "General goods", atlas = "crosshair_buy_32", of = "vendor", sells = "general" },
+	{ key = "food", icon = [[Interface\Icons\INV_Drink_07]], name = "Food and drink", short = "Food & Drink", atlas = "crosshair_buy_32", of = "vendor", sells = "food" },
 }
+FX.DEFAULT_PICKS = { "vendor", "repair", "mailbox", "bank", "flight", "inn", "auction", "class", "profession", "stable" }
+local function pickByKey(key)
+	for _, p in ipairs(FX.PICKS) do if p.key == key then return p end end
+end
+function FX.HomePicks()
+	local saved = HarvestChecklistDB and HarvestChecklistDB.homePicks
+	local keys = (type(saved) == "table" and #saved == #FX.DEFAULT_PICKS) and saved or FX.DEFAULT_PICKS
+	local out = {}
+	for i, k in ipairs(keys) do
+		out[i] = pickByKey(k) or pickByKey(FX.DEFAULT_PICKS[i])
+	end
+	return out
+end
+function FX.SetHomePick(slot, key)
+	if not pickByKey(key) or slot < 1 or slot > #FX.DEFAULT_PICKS then return end
+	HarvestChecklistDB = HarvestChecklistDB or {}
+	local cur = HarvestChecklistDB.homePicks
+	if type(cur) ~= "table" or #cur ~= #FX.DEFAULT_PICKS then
+		cur = {}
+		for i, k in ipairs(FX.DEFAULT_PICKS) do cur[i] = k end
+		HarvestChecklistDB.homePicks = cur
+	end
+	for i, k in ipairs(cur) do
+		if k == key then cur[i] = cur[slot]; break end
+	end
+	cur[slot] = key
+end
+local function itemMatchesSells(id, kind)
+	if type(id) ~= "number" or id <= 0 then return false end
+	local _, _, _, _, _, classID, subClassID = C_Item.GetItemInfoInstant(id)
+	if not classID then return false end
+	if kind == "reagent" then return classID == 5 end
+	if kind == "general" then return classID == 7 or classID == 1 end
+	if kind == "food" then return classID == 0 and subClassID == 5 end
+	return false
+end
+local function vendorSells(e, kind)
+	local seen = false
+	if e.vendor and e.vendor.rows then
+		seen = true
+		for _, r in ipairs(e.vendor.rows) do
+			local id = type(r) == "table" and (r.id or r.item) or r
+			if itemMatchesSells(id, kind) then return "yes" end
+		end
+	end
+	local cl = e.npc and C.Claims and C.Claims.Vendor and C.Claims.Vendor(e.npc)
+	if cl and cl.rows then
+		seen = true
+		for _, r in ipairs(cl.rows) do
+			local id = type(r) == "table" and (r.id or r.item) or r
+			if itemMatchesSells(id, kind) then return "yes" end
+		end
+	end
+	return seen and "no" or "unchecked"
+end
 -- whether e answers need p: "yes", "no", or "unchecked" (a thing of the need's kind whose fact no
 -- record has said)
 function FX.answers(e, p)
@@ -501,6 +559,7 @@ function FX.answers(e, p)
 		return "no"
 	end
 	if not B.Holds(e, p.of) then return "no" end
+	if p.sells then return vendorSells(e, p.sells) end
 	if not p.fact then return "yes" end
 	local v = B.Fact(e, p.fact)
 	if v == nil then v = B.Claimed(e, p.fact) end -- other players' word, its row said as theirs

@@ -115,7 +115,7 @@ function Entity.thingFactRows(it, placed, opts)
 		if away and (isUtility or isRare) then addAway("lead") end
 		if worth then
 			local sub = missing > 0 and ("%d unpriced"):format(missing) or ("%d resolved"):format(times)
-			fact("Kill worth", "~" .. money(worth, true), { sub = sub })
+			fact("Est. kill worth", money(worth, true), { sub = sub })
 		elseif missing and missing > 0 then
 			fact("Kill worth", ("%d unpriced"):format(missing))
 		end
@@ -128,7 +128,7 @@ function Entity.thingFactRows(it, placed, opts)
 			add("Reaction", reaction, #rows == 0 and "lead" or hostile and "secondary" or "detail", { tone = hostile and "bad" or nil })
 		end
 		for _, s in ipairs(included or {}) do
-			add("Incl. " .. s.label, s.worth and "~" .. money(s.worth, true) or "Unpriced", "detail",
+			add("Incl. " .. s.label, s.worth and money(s.worth, true) or "Unpriced", "detail",
 				{ sub = s.missing > 0 and ("%d unpriced"):format(s.missing) or ("%d gathers"):format(s.times) })
 		end
 		if coin and coin > 0 then add("Mean coin", money(coin, true), "detail") end
@@ -228,19 +228,6 @@ function Entity.sections(e)
 	rows = e.npc and Entity.creatureRows(e) or {}
 	for _, r in ipairs(Entity.claimCreatureRows(e)) do rows[#rows + 1] = r end
 	section("creature", "Creature", nil, rows, nil, "facts")
-	-- the game's errors at it (Harvest's balk lines, IDs and numbers only): each the game's own text of
-	-- the error, its blank the number it carried and a blank it carried nothing for shown as "…"; how
-	-- many times
-	if e.balks then
-		rows = {}
-		for err, f in pairs(e.balks) do
-			local words = R.GameText(err)
-			words = words and words:gsub("%%[sd]", f.need and tostring(f.need) or "…")
-			rows[#rows + 1] = { key = "balk:" .. err, kind = "fact", name = words or "…", right = "", cols = { tostring(f.n) } }
-		end
-		table.sort(rows, function(a, b) return a.key < b.key end)
-		section("errors-here", "Errors here", nil, rows, { "Times" }, "facts")
-	end
 	-- the boss encounters it was in (Harvest's encounter lines): each one's fights, those won, its
 	-- difficulties by the game's names and the group's size last
 	-- (each by the client's name of the encounter, Encounters.lua; a difficulty the game does not name, none)
@@ -662,6 +649,20 @@ function Entity.thingHowDoor(e)
 	local words = #from > 0 and table.concat(from, ", ") or "Sources"
 	return { part = "how-we-know", label = "How we know", right = "", how = true, rows = { { key = "how", kind = "door", name = words, right = "", icon = NOTE_ICON, dest = WC.Row.Place(P.thing(levelKey(e, "known"))) } } }
 end
+-- A missing message can be read from an unformatted game string, never by
+-- guessing which blanks to fill with a number found anywhere in the text.
+local function errorWords(k, f)
+	local message = type(k) == "number" and C.Sources.ErrorText(k)
+	if message then return message end
+	local words = R.GameText(f.error)
+	if words and words ~= "" and not words:find("%", 1, true) then return words end
+	if f.error == "ERR_SPELL_FAILED_S" then return "Spell failed (reason not recorded)" end
+	if f.error == "ERR_USE_LOCKED_WITH_SPELL_S" or f.error == "ERR_USE_LOCKED_WITH_SPELL_KNOWN_SI" then
+		return "Locked (requirement not recorded)"
+	end
+	return "Error (message not recorded)"
+end
+
 -- The How we know level of a thing: plain sentences of where its facts came from (when the player
 -- last saw it and where, what they read of it and when, what other players' records hold of it and
 -- from which game build and how many players' files, what Drop Tables counted), then the counts its
@@ -743,6 +744,18 @@ function Entity.thingHowSections(e)
 	local cp = e.npc and CL.CreaturePay(e.npc)
 	if cp then say("pay", ("Kill reputation and XP come from %s."):format(egWords(cp.build, cp.sources, "creatures"))) end
 	local out = { { part = "records", label = "Records", right = "", rows = rows } }
+	if e.balks then
+		local messages = {}
+		for k, f in pairs(e.balks) do
+			local words = errorWords(k, f)
+			if f.number then words = words .. " · Recorded number: " .. f.number end
+			if f.n > 1 then words = words .. " ×" .. f.n end
+			messages[#messages + 1] = { key = "balk:" .. k, note = words }
+		end
+		table.sort(messages, function(a, b) return a.key < b.key end)
+		say("target", "WoW reported errors while this was your interaction target. They may be unrelated.")
+		out[#out + 1] = { part = "target-errors", label = "Errors while targeted", right = "", rows = messages }
+	end
 	for _, s in ipairs(Loot.lootCountSections(e)) do out[#out + 1] = C.BookItemModel.observations(s) end
 	out[#out + 1] = { part = "credits", label = "Credits", right = "", rows = { { key = "nhow:credits", kind = "door", name = "Credits", right = "", dest = WC.Row.Place(P.thing("credits:1")), icon = NOTE_ICON } } }
 	return out

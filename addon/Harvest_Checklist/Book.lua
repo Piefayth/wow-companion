@@ -613,20 +613,18 @@ byKind.questmap = function(b, rec, time, character, kind)
 	return nil
 end
 byKind.questline = byKind.questmap
--- What a world object refused (Harvest's balk line: the game's error at the soft target and the number its
--- words named, a skill's rank): e.balks[error] = { n, need (the highest named) }, where the player stood
--- one of its points
+-- The soft target was seen, not necessarily used. Count distinct messages
+-- separately even when WoW reports them all as ERR_SPELL_FAILED_S.
 byKind.balk = function(b, rec, time)
 	if rec.src ~= "object" or not rec.id then return nil end
 	local e = entry(b, nil, rec.id)
 	seen(e, rec, time)
 	point(e, rec, time)
 	e.balks = e.balks or {}
-	local k = rec.error or "?"
-	local was = e.balks[k] or { n = 0 }
+	local k = rec.messageID or ((rec.error or "?") .. ":" .. (rec.need or ""))
+	local was = e.balks[k] or { n = 0, error = rec.error, number = rec.need }
 	e.balks[k] = was
 	was.n = was.n + 1
-	if rec.need and (not was.need or rec.need > was.need) then was.need = rec.need end
 	return "object", rec.id
 end
 -- What each character crafted (Harvest's craft line: the recipe's spell, its colour then, the

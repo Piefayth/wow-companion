@@ -464,7 +464,7 @@ function Recipe.makeItSection(spell)
 		for _, lot in ipairs(x.lots or {}) do
 			why[#why+1] = ("%s · %d for %s"):format(npcName(lot.npc), lot.stack, money(lot.lot))
 		end
-		local priceWords = x.need == 0 and "Ready" or x.cost and (x.estimate and "~" or "") .. money(x.cost) or "Unpriced"
+		local priceWords = x.need == 0 and "Ready" or x.cost and money(x.cost) or "Unpriced"
 		local right = ("%s/%d   %s"):format(x.owned or "?", x.count, priceWords)
 		if x.short > 0 then right = right .. (" · %d short"):format(x.short) end
 		rows[#rows+1] = itemRow(x.id, right, { whyLines = why })

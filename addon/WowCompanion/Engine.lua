@@ -385,6 +385,9 @@ do
 			for _, direction in pairs(SMART_NAV_INPUT_DIRECTION) do
 				SmartNavigation_AddIgnoreInputNavigationOverride(frame, direction)
 			end
+			if SmartNavigation_SetCustomCursorAnchorPointForFrame and CreateAnchor then
+				SmartNavigation_SetCustomCursorAnchorPointForFrame(frame, CreateAnchor("RIGHT", UIParent, "LEFT", -200))
+			end
 		end)
 	end
 	-- the controller's cursor skips frame (and its children)

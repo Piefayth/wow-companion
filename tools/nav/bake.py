@@ -166,6 +166,51 @@ def tile(map_id, tx, ty):
     return cache[key]
 
 
+def bare_terrain(map_id, keys):
+    """Retain the terrain triangles outside projected collision boxes and liquids.
+    A placement can cross tile borders, so mask in world coordinates."""
+    _, tiles = setup(map_id)
+    models = _state["models"]
+    wanted = set(keys)
+    ground, seen, bounds = {}, set(), {}
+    clear = np.ones((64 * 128, 64 * 128), bool)
+    for tx, ty in sorted(tiles):
+        t = tile(map_id, tx, ty)
+        if (tx, ty) in wanted:
+            ground[tx, ty] = t.quads
+        for key, (name, pos, rot, scale, doodads) in t.placements.items():
+            if key in seen:
+                continue
+            seen.add(key)
+            model = (key[0], name, doodads)
+            if model not in bounds:
+                if key[0] == "m2":
+                    tris = models.m2(name)
+                else:
+                    tris = np.concatenate((models.wmo(name, doodads), models.liquid(name)[0]))
+                if not len(tris):
+                    bounds[model] = None
+                else:
+                    lo, hi = tris.min((0, 1)), tris.max((0, 1))
+                    bounds[model] = ((lo.astype(float)+hi)/2, (hi.astype(float)-lo)/2)
+            if bounds[model] is None:
+                continue
+            center, extent = bounds[model]
+            mat, origin = geometry.placement(pos, rot, scale)
+            xy = mat[:2] @ center + origin[:2]
+            radius = np.abs(mat[:2]) @ extent + RADIUS
+            i, j = np.maximum(0, np.floor((xy-radius)/UNIT).astype(int) + 4096)
+            u, v = np.minimum(8192, np.floor((xy+radius)/UNIT).astype(int) + 4097)
+            if i < u and j < v:
+                clear[i:u, j:v] = False
+    for (tx, ty), (outer, inner, there, wet) in ground.items():
+        i, j = (63-ty)*128, (63-tx)*128
+        valid = there & clear[i:i+128, j:j+128]
+        if len(wet):
+            valid[wet[:, 0].astype(int), wet[:, 1].astype(int)] = False
+        yield (tx, ty), outer, inner, valid
+
+
 def widen(around):
     """The tile's quads with PAD more on every side from its neighbours: around[(du, dv)] is the quads of the tile
     du tiles further along u and dv along v (0, 0 the tile itself), None where the map has none. A line or corner

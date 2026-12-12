@@ -17,7 +17,7 @@ H.Events("Settings", {
 			Settings.VarType.Boolean, name, Settings.Default.True)
 		setting:SetValueChangedCallback(H.Switched)
 		Settings.CreateCheckbox(category, setting,
-			"Keeps a journal of what your play shows about the game: kills, loot, the creatures you see, the ground you walk, what vendors sell, trainers teach and hand-ins give, your quests, level and standings, as IDs and numbers. No names, no chat, nothing about your character's name, realm or guild.")
+			"Keeps a journal of your play as IDs and numbers, without names or chat. Game errors shown while targeting world objects are saved locally, outside the journal.")
 
 		local logName = "Write the combat log"
 		if HarvestDB.combatLog ~= false and C_CVar and C_CVar.GetCVar and C_CVar.GetCVar("advancedCombatLogging") ~= "1" then
