@@ -129,10 +129,11 @@ local function decode(e, meter, check)
 end
 
 function D.Start(expected, meter, font)
-	assert(font:SetFont(expected.path, 64, ""))
+	-- On Forever 1.60.1, Font:SetFont() returns nil on success (false on rejection); verify via meter:GetFont().
+	assert(font:SetFont(expected.path, 64, "") ~= false)
 	meter:SetFontObject(font)
 	local path, size = meter:GetFont()
-	assert(size == 64 and path:lower() == expected.path:lower())
+	assert(type(path) == "string" and path:lower() == expected.path:lower() and type(size) == "number" and math.abs(size - 64) < 0.1)
 	return WC.Inflate.Task(function(check) return decode(expected, meter, check) end)
 end
 

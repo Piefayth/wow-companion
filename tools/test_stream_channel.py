@@ -117,8 +117,9 @@ function CreateFont(name)
           binds[#binds+1]=key
         end
       end
+      if failFont then return false end
       self.data, self.path=assert(files[key],"unexpected font"),path
-      return not failFont
+      return nil
     end,
     GetFont=function(self) return self.path,64 end
   }

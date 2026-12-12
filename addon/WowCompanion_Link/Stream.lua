@@ -99,7 +99,7 @@ end
 local function confirm(p)
 	if K.play ~= p then return end
 	local t = now()
-	if not eligible() or t < p.at+0.15 or t >= p.at+0.5 then return S.Stop("late or inactive") end
+	if not eligible() or t < p.at+0.12 or t >= p.at+0.5 then return S.Stop("late or inactive") end
 	local playing = C_Sound.IsPlaying(p.handle)
 	K.play = nil
 	StopSound(p.handle)
