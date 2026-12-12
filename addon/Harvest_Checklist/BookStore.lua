@@ -716,11 +716,13 @@ function Store.onRecord(rec, time, character)
 	rec = onZone(rec)
 	local side, id, bosses = B.Add(Store.book, rec, time, character)
 	if rec.kind == "handin" and side then fileRewards(rec.quest, Store.book.quests[rec.quest]) end
-	if C.Ready() and (rec.kind == "recipes" or rec.kind == "craft" or rec.kind == "trainer" or rec.kind == "handin" or rec.kind == "vendor" or rec.kind == "loot") then
+	if (C.Ready() or FX.namesDone or FX.namesJob) and (rec.kind == "recipes" or rec.kind == "craft" or rec.kind == "trainer" or rec.kind == "handin" or rec.kind == "vendor" or rec.kind == "loot") then
 		if rec.kind ~= "loot" and rec.kind ~= "vendor" then FX.catalog = nil end
 		FX.indexRecord(rec)
-		Store.dirty("list")
-		Store.wake()
+		if C.Ready() then
+			Store.dirty("list")
+			Store.wake()
+		end
 	end
 	if bosses then
 		for _, npc in ipairs(bosses) do
@@ -895,7 +897,10 @@ function Store.localItemWork()
 			end
 			li.done, li.run = true, nil
 			FX.catalog = nil
-			if C.LoadLog.read.restored then FX.indexLocalItems() end
+			if FX.namesDone or FX.namesJob then
+				FX.syncLocalItems()
+				FX.syncSpells()
+			end
 			Store.dirty("list")
 			return true
 		end)
@@ -1087,18 +1092,22 @@ function Store.searchWork()
 		if (item or recipe) and FX.ix.entries[key] then
 			-- An item or recipe matched by name has no place of its own.
 			local hit = F.Score(FX.ix, job.m, key)
-			job.hits[key], job.n = hit, job.n + 1
-			FX.keep(job.heap, { key = key, item = item, recipe = recipe, hit = hit, best = hit.best or 0, whole = hit.whole or 0, exact = hit.exact or false,
-				name = Store.nameIn(key) })
+			if hit then
+				job.hits[key], job.n = hit, job.n + 1
+				FX.keep(job.heap, { key = key, item = item, recipe = recipe, hit = hit, best = hit.best or 0, whole = hit.whole or 0, exact = hit.exact or false,
+					name = Store.nameIn(key) })
+			end
 		elseif e and FX.ix.entries[key] then
 			local hit = F.Score(FX.ix, job.m, key)
-			job.hits[key], job.n = hit, job.n + 1
-			local here = pmap and e.maps[pmap]
-			local placed = here and placeOf(e, pmap)
-			local at = not here and lastMap(e)
-			FX.keep(job.heap, { key = key, e = e, hit = hit, here = here, best = hit.best or 0, whole = hit.whole or 0,
-				exact = hit.exact or false, dist = placed and B.Distance(placed, px, py) or nil,
-				away = (not here) and (at and zoneName(at) or "no place") or nil, name = Store.nameIn(key) or nameOf(e) })
+			if hit then
+				job.hits[key], job.n = hit, job.n + 1
+				local here = pmap and e.maps[pmap]
+				local placed = here and placeOf(e, pmap)
+				local at = not here and lastMap(e)
+				FX.keep(job.heap, { key = key, e = e, hit = hit, here = here, best = hit.best or 0, whole = hit.whole or 0,
+					exact = hit.exact or false, dist = placed and B.Distance(placed, px, py) or nil,
+					away = (not here) and (at and zoneName(at) or "no place") or nil, name = Store.nameIn(key) or nameOf(e) })
+			end
 		end
 	end
 	if job.i <= #keys then return false end
@@ -1463,13 +1472,14 @@ do
 	}, function(_, event, arg, success)
 		if event == "SPELLS_CHANGED" then
 			FX.catalog = nil
-			FX.indexKnownRecipes()
+			FX.syncSpells()
 			Store.dirty("list")
 			Store.wake()
 		elseif event == "ITEM_DATA_LOAD_RESULT" then
 			arg = R.Arrived("item", arg, success)
 			if not arg then return end
-			if FX.arrived(FX.waitItem, arg) then Store.wake() end
+			local woke = FX.arrived(FX.waitItem, arg)
+			if FX.indexItemArrived(arg) or woke then Store.wake() end
 			Store.dirty("item", arg)
 		elseif event == "QUEST_DATA_LOAD_RESULT" then
 			arg = R.Arrived("quest", arg, success)

@@ -349,13 +349,24 @@ end
 -- answer is done (FX.regrow); the first answer of the whole index takes its order anew (settleOrder).
 -- Incremental O(1) index updates for live records, spell changes, and restored local items.
 -- Once the initial catalogue build starts, nothing except a Claims DB generation swap ever
--- discards FX.namesJob or FX.ix; deltas arriving mid-build are queued and flushed on completion.
+-- discards FX.namesJob or FX.ix; deltas arriving mid-build or requiring scans are queued
+-- and processed in sliced FX.work() steps.
+local function isPlaceholderItem(ent, id)
+	if not ent or not ent.texts or #ent.texts ~= 1 then return false end
+	return ent.texts[1].text == ("Item " .. id)
+end
 local function indexItemInto(ix, id)
 	if type(id) ~= "number" or id <= 0 then return false end
 	local key = "item:" .. id
-	if ix.entries[key] then return false end
+	local existing = ix.entries[key]
+	if existing and not isPlaceholderItem(existing, id) then return false end
 	local name = R.ItemName(id)
-	if not name then return false end
+	if not name then
+		FX.waitIndexItems = FX.waitIndexItems or {}
+		FX.waitIndexItems[id] = true
+		return false
+	end
+	if FX.waitIndexItems then FX.waitIndexItems[id] = nil end
 	C.Find.Set(ix, key, { name = { name } })
 	return true
 end
@@ -389,11 +400,26 @@ function FX.indexRecord(rec)
 			FX.pendingRecipes[spell] = true
 		end
 	end
-	if type(rec.items) == "table" then
-		for _, it in ipairs(rec.items) do addItem(type(it) == "table" and (it.id or it.item) or it) end
-	elseif type(rec.items) == "string" then
-		for id in rec.items:gmatch("(%d+)") do addItem(tonumber(id)) end
+	local function addItemList(list)
+		if type(list) == "table" then
+			if #list > 0 then
+				for _, it in ipairs(list) do addItem(type(it) == "table" and (it.id or it.item) or it) end
+			else
+				for k, v in pairs(list) do
+					if type(k) == "number" then addItem(k)
+					elseif type(v) == "table" then addItem(v.id or v.item)
+					elseif type(v) == "number" then addItem(v) end
+				end
+			end
+		elseif type(list) == "string" then
+			for part in list:gmatch("[^,]+") do
+				addItem(tonumber(part:match("^(%d+)")))
+			end
+		end
 	end
+	addItemList(rec.items)
+	addItemList(rec.rewards)
+	addItemList(rec.choices)
 	if type(rec.rows) == "table" then
 		for _, r in ipairs(rec.rows) do
 			if type(r) == "table" then
@@ -409,52 +435,74 @@ function FX.indexRecord(rec)
 	end
 	if added then FX.regrow = true end
 end
-function FX.indexKnownRecipes()
-	if not (FX.namesDone and FX.ix) then
-		FX.pendingSpells = true
-		return
-	end
-	local ix, added = FX.ix, false
-	for spell, r in pairs(C.Recipes or {}) do
-		if not ix.entries["recipe:" .. spell] and r[1] and R.SpellKnown(spell) then
-			C.Find.Set(ix, "recipe:" .. spell, { name = { r[1] } })
-			added = true
+function FX.indexItemArrived(id)
+	if not (FX.waitIndexItems and FX.waitIndexItems[id]) then return false end
+	FX.waitIndexItems[id] = nil
+	if FX.namesDone and FX.ix then
+		if indexItemInto(FX.ix, id) then
+			FX.regrow = true
+			return true
 		end
+	else
+		FX.pendingItems = FX.pendingItems or {}
+		FX.pendingItems[id] = true
 	end
-	if added then FX.regrow = true end
+	return false
 end
-function FX.indexLocalItems()
-	if not (FX.namesDone and FX.ix) then
-		FX.pendingLocalItems = true
-		return
-	end
-	local ix, added = FX.ix, false
-	for id in pairs(FX.byItem or {}) do
-		if indexItemInto(ix, id) then added = true end
-	end
-	if added then FX.regrow = true end
+function FX.syncSpells()
+	FX.pendingSpells = true
 end
-local function flushPendingIndex()
+function FX.syncLocalItems()
+	FX.pendingLocalItems = true
+end
+local function hasPendingSync()
+	return FX.pendingItems or FX.pendingRecipes or FX.pendingLocalItems or FX.pendingSpells
+end
+local function runPendingSync(pace)
 	local ix = FX.ix
-	if not ix then return end
+	if not ix then return true end
+	local changed = false
 	if FX.pendingItems then
 		local items = FX.pendingItems
 		FX.pendingItems = nil
-		for id in pairs(items) do indexItemInto(ix, id) end
+		for id in pairs(items) do
+			if indexItemInto(ix, id) then changed = true end
+			pace()
+		end
 	end
 	if FX.pendingRecipes then
 		local recipes = FX.pendingRecipes
 		FX.pendingRecipes = nil
-		for spell in pairs(recipes) do indexRecipeInto(ix, spell) end
+		for spell in pairs(recipes) do
+			if indexRecipeInto(ix, spell) then changed = true end
+			pace()
+		end
 	end
 	if FX.pendingLocalItems then
 		FX.pendingLocalItems = nil
-		FX.indexLocalItems()
+		for id in pairs(FX.byItem or {}) do
+			if indexItemInto(ix, id) then changed = true end
+			pace()
+		end
 	end
 	if FX.pendingSpells then
 		FX.pendingSpells = nil
-		FX.indexKnownRecipes()
+		for spell, r in pairs(C.Recipes or {}) do
+			local key = "recipe:" .. spell
+			local have = ix.entries[key] ~= nil
+			local witnessed = FX.recipeWitness(spell) ~= nil
+			if witnessed and not have and r[1] then
+				C.Find.Set(ix, key, { name = { r[1] } })
+				changed = true
+			elseif not witnessed and have then
+				C.Find.Remove(ix, key)
+				changed = true
+			end
+			pace()
+		end
 	end
+	if changed then FX.regrow = true end
+	return true
 end
 function FX.work(spent, pace)
 	if spent() then return end
@@ -479,8 +527,11 @@ function FX.work(spent, pace)
 		C.LoadLog.namesMS = (C.LoadLog.namesMS or 0) + debugprofilestop() - start
 		if not ix then return end
 		FX.ix, FX.namesDone, FX.namesJob, FX.regrow = ix, true, nil, true
-		flushPendingIndex()
 		if WC.StartupMark then WC.StartupMark("Item and recipe index ready") end
+	end
+	if not spent() and (FX.syncJob or hasPendingSync()) then
+		FX.syncJob = FX.syncJob or coroutine.wrap(function() return runPendingSync(pace) end)
+		if FX.syncJob() then FX.syncJob = nil end
 	end
 	local start = not FX.built and debugprofilestop()
 	while FX.qh <= FX.qt and not spent() do
