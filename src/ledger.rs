@@ -181,10 +181,21 @@ pub(crate) fn held_in(save: &str) -> Result<Held, String> {
     if !matches!(db, Lua::Table(_)) { return Err("invalid WowCompanionAgentDB".into()) }
     let lines = db.get("lines").map(|lines| {
         let Lua::Table(entries) = lines else { return Err("invalid lines table") };
-        entries.iter().map(|(key, n)| match (key, n.number()) {
-            (Some(Lua::Text(slot)), Some(n)) if n >= 0.0 && n < u64::MAX as f64 && n.fract() == 0.0 => Ok((slot.clone(), n as u64)),
-            _ => Err("invalid saved line number"),
-        }).collect()
+        let mut out = BTreeMap::new();
+        for (key, val) in entries {
+            match (key, val) {
+                // JobsModel.lua stores out-of-order line numbers past a gap under `lines.above`.
+                (Some(Lua::Text(k)), Lua::Table(_)) if k == "above" => continue,
+                (Some(Lua::Text(slot)), v) => match v.number() {
+                    Some(n) if n >= 0.0 && n < u64::MAX as f64 && n.fract() == 0.0 => {
+                        out.insert(slot.clone(), n as u64);
+                    }
+                    _ => return Err("invalid saved line number"),
+                },
+                _ => return Err("invalid saved line number"),
+            }
+        }
+        Ok(out)
     }).transpose()?;
     let ended = db
         .get("jobModel")
@@ -766,6 +777,36 @@ mod tests {
         book.number(Line::new("", "you", "x"));
         book.confirm(&Held { lines: None, ended: vec![] });
         assert_eq!(book.lines.len(), 1);
+    }
+
+    #[test]
+    fn held_in_accepts_jobs_models_above_gap_table_and_rejects_corrupt_entries() {
+        let save = r#"
+WowCompanionAgentDB = {
+    ["lines"] = {
+        [""] = 42,
+        ["above"] = {
+            ["l1"] = {
+                [5] = true,
+            },
+        },
+        ["l1"] = 3,
+    },
+}
+"#;
+        let parsed = held_in(save).expect("lines.above table is valid SavedVariables");
+        assert_eq!(
+            parsed.lines,
+            Some(BTreeMap::from([("".into(), 42), ("l1".into(), 3)]))
+        );
+        let corrupt = r#"
+WowCompanionAgentDB = {
+    ["lines"] = {
+        ["l1"] = "not a number",
+    },
+}
+"#;
+        assert!(held_in(corrupt).is_err());
     }
 
     #[test]
