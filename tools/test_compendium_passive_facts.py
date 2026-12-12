@@ -77,7 +77,7 @@ local insidePlaced = { placeAt = { x = px, y = py, kind = "area", near = 0, far 
 local spotPlaced = { spots = { { x = px or 100, y = py or 100, r = 0 } } }
 local oldKillWorth = c.BookLootModel.killWorth
 c.BookLootModel.killWorth = function(npc)
-    if npc == 50001 or npc == 50003 then return 4391, { worth = 1895, missing = 0 }, 215, 474, 0 end
+    if npc == 50001 or npc == 50003 then return 4391, { { label = "Skinning", worth = 1895, missing = 0, times = 328 } }, 215, 474, 0 end
     return oldKillWorth(npc)
 end
 -- 1. Farmed hostile: Kill worth leads (20 pt) with sample size, Away is secondary (16 pt) with crisp distance + sub, Killed & Reaction are detail (13 pt), Others omitted, no SUMMARY heading
@@ -87,7 +87,8 @@ local fList = c.BookEntityModel.thingFactRows({ e = farmed, map = pmap, placed =
 assert(fList.heading == nil, "creature c.BookEntityModel.thingFactRows must not set an empty SUMMARY heading")
 local fRows = byLabel(fList)
 assert(fRows["Kill worth"] and fRows["Kill worth"].role == "lead", "farmed hostile must lead with Kill worth")
-assert(fRows["Kill worth"].sub=="474 resolved" and fRows["Per skin"].role=="detail" and fRows["Mean coin"].role=="detail")
+assert(fRows["Kill worth"].sub=="474 resolved" and fRows["Incl. Skinning"].role=="detail" and fRows["Mean coin"].role=="detail")
+assert(fRows["Incl. Skinning"].sub=="328 gathers")
 assert(fRows["Away"] and fRows["Away"].role == "secondary" and fRows["Away"][2] == "12 yd" and fRows["Away"].sub == "Roams",
     "farmed hostile Away must be secondary with Roams sub")
 assert(fRows["Killed"] and fRows["Killed"].role == "detail" and fRows["Reaction"] and fRows["Reaction"][2] == "Hostile" and fRows["Reaction"].role == "detail",

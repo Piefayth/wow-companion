@@ -1,7 +1,7 @@
 -- Coin is observed. Item values are projections at the home house, never receipts.
 local D = {}
 WC.LootData = D
-local SOURCES = { { "skin", "Skinning" }, { "herb", "Herbalism" }, { "mine", "Mining" } }
+local SOURCES = { { "skin", "Skinning", 393 }, { "herb", "Herbalism", 182 }, { "mine", "Mining", 186 } }
 local cache = {}
 
 -- The same tally backs the cached loot pages and the Compendium's source rows.
@@ -13,13 +13,17 @@ end
 
 local function cached(key, make)
 	local v = cache[key]
-	if v == nil then v = make() cache[key] = v end
+	if v == nil then
+		v = make()
+		if not (v and v.pendingSkills) then cache[key] = v end
+	end
 	return v
 end
 
 local prices = WC.Module("LootPrices")
 prices:On("MARKET_SCAN", D.Changed)
 prices:Event("ITEM_DATA_LOAD_RESULT", D.Changed)
+prices:Event("SKILL_LINES_CHANGED", D.Changed)
 
 function D.Price(item)
 	local p, ask, house, at = WC.Use("price")
@@ -75,13 +79,28 @@ local function model(id, m)
 	local corpses = m.n + m.e
 	local e = { id = id, m = m, name = D.NpcName(id) or ("Creature " .. id), kills = m.k, last = m.l, corpses = corpses }
 	local body = section("drop", "Drops", m, corpses)
-	e.sections = { body }
+	e.sections, e.included = { body }, {}
 	e.worth, e.missing = body.worth, body.missing
+	-- One resolved kill followed by one gather per learned profession with a sample.
+	-- Each mean uses its own trials; rank splits below are not extra gathers.
+	local skills, complete
 	for _, source in ipairs(SOURCES) do
 		local g = m.g and m.g[source[1]]
-		if g then
+		if g and g.n > 0 then
 			local s = section(source[1], source[2], g, g.n)
 			e.sections[#e.sections + 1] = s
+			if not skills then
+				skills, complete = WC.Professions()
+				e.pendingSkills = not complete
+			end
+			for _, p in ipairs(skills) do
+				if p.line == source[3] then
+					e.included[#e.included + 1] = s
+					if s.worth then e.worth = (e.worth or 0) + s.worth end
+					e.missing = e.missing + s.missing
+					break
+				end
+			end
 			-- its share at each Bountiful Harvest rank, when there is more than one
 			-- (what came before ranks were recorded counts as one)
 			local groups, ranked = 0, 0

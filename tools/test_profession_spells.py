@@ -24,7 +24,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 ROOT = os.path.join(HERE, "..")
 MAP = os.path.join(ROOT, "addon", "Harvest_Checklist", "ProfessionSpells.lua")
-TRAINERS = os.path.join(ROOT, "addon", "Compendium_EGLink", "Data_trainer1.lua")
 
 
 def block(name):
@@ -62,15 +61,15 @@ def main():
         problems.append("ProfessionLines %s are not the client's Profession table's %s" % (sorted(professions), sorted(client)))
     # 1: others' lessons' needs
     agree = 0
-    text = open(TRAINERS, encoding="utf-8").read()
-    for m in re.finditer(r'^d\[(\d+)\]="((?:[^"\\]|\\.)*)"', text, re.M):
-        for row in m.group(2).split("\\t")[0].split(";"):
-            p = row.split(",")
-            if len(p) > 2 and p[0] and p[2] and int(p[0]) in spells:
-                if spells[int(p[0])] != int(p[2]):
-                    problems.append("trainer %s's lesson %s needs line %s, the map says %s" % (m.group(1), p[0], p[2], spells[int(p[0])]))
-                else:
-                    agree += 1
+    import compendium
+    for npc, lesson in compendium.lessons():
+        if lesson.skill and lesson.spell in spells:
+            if spells[lesson.spell] != lesson.skill:
+                problems.append(f"trainer {npc}'s lesson {lesson.spell} needs line {lesson.skill}, the map says {spells[lesson.spell]}")
+            else:
+                agree += 1
+    if not agree:
+        problems.append("no profession lessons read from the shipped pack")
     print("others' lessons: %d profession lessons' needs agree with the map" % agree)
     # 2: our records, where the journal is here
     try:

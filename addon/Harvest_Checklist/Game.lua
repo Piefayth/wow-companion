@@ -393,6 +393,13 @@ function R.QuestLog()
 end
 
 function R.QuestTitle(q) return str((ask(C_QuestLog.GetTitleForQuestID, q))) end
+-- An omitted index would read the selected quest, which may be a different one.
+function R.QuestText(q)
+	local i = num((ask(C_QuestLog.GetLogIndexForQuestID, q)))
+	if not i or i < 1 then return end
+	local description, instructions = ask(GetQuestLogQuestText, i)
+	return str(instructions), str(description)
+end
 -- this character's state of quest q: true, false, or nil when hidden
 function R.CurrentOffer(q)
 	if QuestFrameDetailPanel and QuestFrameDetailPanel:IsVisible() and num((ask(GetQuestID))) == q then return "detail" end

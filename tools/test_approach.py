@@ -236,6 +236,38 @@ def shipped():
                        Inflate=lambda s: zlib.decompress(base64.b64decode(s.encode("latin1"))).decode("latin1"))
     known = {22, 23, 25, 29, 30, 38, 40, 42, 44, 48, 53, 55, 58, 61, 69, 72, 77, 79, 80, 559, 3242}
     finish = lua.eval("function(j) while not j.Step(function() return true end) do end; return j.legs end")
+    # Errand 718: the saved XY in Gadgetzan intersects the road and an isolated roof.
+    # An actual roof start or jump landing puts that roof back in contention.
+    lua.eval("""function(known, finish)
+        local T, cache = WC.Travel, {}
+        local x,y = -7126.2006835938,-3799.8493652344
+        local start = {c=1,x=-6848.5,y=739.79998779297,z=45.184226259174,ze=.047625935793541}
+        local pin = {c=1,x=x,y=y}
+        local roof = {c=1,x=x,y=y,z=17.48668}
+        local function plan(from,to,jumps)
+            local j = T.Plan(from,to,0,known,{run=7,swim=4.72},cache,"Horde",jumps)
+            return finish(j),j.reason
+        end
+        local legs,why = plan(start,pin)
+        assert(legs,tostring(why))
+        local last = legs[#legs]
+        assert(last.kind=="walk" and last.walk.endpoint.p==2257 and last.walk.endpoint.a==2919)
+        assert(last.to.x==x and last.to.y==y and last.at and not pin.a and not pin.z)
+        local at,reason = T.Locate(1,x,y)
+        assert(not at and reason=="floors")
+        assert(not T.Arrived(legs,T.Locate(1,x,y,roof.z)))
+        assert(T.Arrived(legs,T.Locate(1,x,y,9.10137)))
+        local function ambiguous(...)
+            local result,err = plan(...)
+            assert(not result and err==T.UNKNOWN_FLOOR,tostring(err))
+        end
+        ambiguous(roof,pin)
+        ambiguous(start,pin,{roof})
+        ambiguous(start,{c=1,x=x,y=y,z=12,ze=8})
+        ambiguous(start,{c=1,x=x,y=y,surfaces={}})
+        assert(plan(start,pin))
+    end""")(known.__contains__, finish)
+    check("3 Wizzik: isolated roof excluded only for an unqualified pin; start, jump and evidence respected", True)
     cases = [(-200.91667846682867, -4648.549691894563, False), (-415.9416710205405, -4928.787172485385, False),
              (1656.9699707031, -4425.3837890625, True)]
     for x, y, org in cases:

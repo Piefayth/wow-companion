@@ -1,4 +1,4 @@
--- Observed sample sizes and estimated values, including incomplete appraisals.
+-- The Compendium has the sample counts and gathering breakdown.
 local D = WC.LootData
 local secret = issecretvalue or function() return false end
 
@@ -9,9 +9,9 @@ local function creature(tooltip, data)
 	if kind ~= "Creature" then return end
 	local e = D.Mob(tonumber(id))
 	if e then
-		local value = e.worth and WC.Style.Money(e.worth) .. " estimated" or "unpriced"
-		if e.worth and e.missing > 0 then value = value .. (" + %d unpriced"):format(e.missing) end
-		tooltip:AddLine(("Loot: %d resolved corpses, %s each"):format(e.corpses, value), 0.75, 0.68, 0.5)
+		local value = e.worth and "~" .. WC.Style.Money(e.worth) or "unpriced"
+		if e.worth and e.missing > 0 then value = value .. " (partial)" end
+		tooltip:AddLine("Per kill: " .. value, 0.75, 0.68, 0.5)
 		tooltip:Show()
 	end
 end

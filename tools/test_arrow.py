@@ -188,7 +188,8 @@ def guide_arrival(lua):
         C.Sources = { Companion = function() return { AddTab = true } end }
         C.Book = { Apart = function() return {} end }
         C.Game = { UnitNpc = function() return 7 end, CVar = function() return tostring(C.Grid.SETTING) end }
-        C.BookStore = { asking = function() end, tiersFor = function() end, placeOf = function() end }
+        C.BookStore = { asking = function() end, tiersFor = function() end, placeOf = function() end,
+            surfaces = function(e, map) assert(e.npc == 7 and map == 3000) return nil end }
         local x = 40
         C.BookFormat = {
             OCC_EMPTY = 10, during = function() end,
@@ -456,6 +457,14 @@ def floors():
         frame()
         local aim,mode = WC.Arrow.Display()
         assert(mode == T.UNKNOWN_FLOOR and not WC.Arrow.At() and not WC.Aim.Arrived("test",3331),mode)
+        -- Dec 11, the last measured footstep before this merchant window.
+        point.surfaces={{c=1,x=1755.224224,y=-4315.185632,z=5.9,ze=.145,
+                         window={x=1751.737926,y=-4318.515415,span=23.2}}}
+        WC.Aim.Set("test",3331,{point},"Kareth")
+        frame()
+        aim,mode = WC.Arrow.Display()
+        assert(mode=="route" and aim.way.text=="recorded approach",mode)
+        assert(aim.way.legs.surface.window and not WC.Aim.Arrived("test",3331))
         point.surfaces={{c=1,x=x,y=y,z=6,ze=.01}}
         WC.Aim.Set("test",3331,{point},"Kareth")
         frame()
@@ -479,6 +488,40 @@ def floors():
         callback(6,.01)
         assert(not WC.Arrow.Display().z and not WC.Aim.Arrived("test",3331))
         WC.Aim.Release()
+        -- An ordinary walk resumes on the other side of the surveyed
+        -- arch. A player on the lower floor never gets that crossing.
+        local a,b=unpack(T.Data.passages[1].stops)
+        local below=assert(T.Locate(1,a.x,a.y,9))
+        assert(not T.InPassage(below,a.x,a.y,T.Data.passages[1]))
+        Harvest.Height=function(done) done(33.894,.01) return true end
+        local function cross(src,dst,goal,fresh)
+            Player.speed=7
+            local function step(f)
+                Player.north,Player.west=src.x+(dst.x-src.x)*f,src.y+(dst.y-src.y)*f
+                if fresh then Harvest.HeightSample={c=1,x=Player.north,y=Player.west,z=33.894,ze=.01} end
+                frame()
+            end
+            step(0)
+            WC.Aim.Set("test",3332,{{map=1454,x=45.4,y=55.6,surfaces={goal}}},"Road")
+            -- Two frames per step at running speed; a fresh reading on
+            -- every step must not discard a still-valid crossing.
+            for i=0,36 do
+                step(i/44)
+                local c,n,w=WC.Arrow.At()
+                assert(c==1 and n==dst.x and w==dst.y,table.concat({i,tostring(n),tostring(w),(select(2,WC.Arrow.Display()))}," "))
+            end
+            for i=37,44 do step(i/44) end
+            Player.speed=0
+            frame()
+            local reached=WC.Arrow.Display()
+            assert(reached.way and not reached.way.passage and reached.way.legs.surface==goal)
+            WC.Aim.Release()
+        end
+        for _,fresh in ipairs({true,false}) do
+            cross(a,b,{c=1,x=1998.29317,y=-4666.91676,z=22.9,ze=.535,
+                window={x=2002.20414658,y=-4657.823676,entryX=1997.0528,entryY=-4668.5213,span=23.2}},fresh)
+            cross(b,a,{c=1,x=x,y=y,z=6},fresh)
+        end
         local old = T.Maps[1]
         local replacement = {}
         for k,v in pairs(old) do if k ~= "dataset" then replacement[k] = v end end

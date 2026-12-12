@@ -23,7 +23,7 @@ local D = T.Data
 local function number(n) return n and ("%.17g"):format(n) or "-" end
 local function place(e, id)
 	return { c=e.c, x=e.x, y=e.y, z=e.z, ze=e.ze, a=e.a, p=e.p, dataset=e.dataset, id=id,
-		interaction=e.interaction, radius=e.radius,
+		interaction=e.interaction, radius=e.radius, window=e.window,
 		key=table.concat({id, e.c, number(e.x), number(e.y), number(e.z), number(e.ze),
 			e.a or "-", e.p or "-", tostring(e.dataset), tostring(e.interaction)}, "/") }
 end
@@ -81,6 +81,13 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 			places[#places + 1] = p
 		end
 	end
+	for id, link in ipairs(D.passages or {}) do
+		for k, s in ipairs(link.stops) do
+			local p = place(s, "p" .. id .. "." .. k)
+			p.passage, p.stop = id, k
+			places[#places + 1] = p
+		end
+	end
 	for k, jp in ipairs(jumps or {}) do
 		if jp.c and jp.x and jp.y then
 			local p = place(jp, "j" .. k)
@@ -102,6 +109,11 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 			return a.stop < b.stop
 		end
 		if a.lift or b.lift then return a.lift ~= nil end
+		if a.passage and b.passage then
+			if a.passage ~= b.passage then return a.passage < b.passage end
+			return a.stop < b.stop
+		end
+		if a.passage or b.passage then return a.passage ~= nil end
 		return (a.jumpIndex or 0) < (b.jumpIndex or 0)
 	end)
 	table.insert(places, 1, inn and place(inn, "in" .. to.c) or place(to, "to"))
@@ -203,13 +215,16 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 			end
 		end
 	end
-	local function lifts(s, i, t)
-		local id = places[i].lift
-		if not id then return end
-		local sec = D.liftLinks[id].seconds
+	local function links(s, i, t)
+		local a = places[i]
+		if not (a.lift or a.passage) then return end
 		for j, p in ipairs(places) do
-			if p.lift == id and j ~= i then
-				reach(j, t + sec, { kind = "lift", from = s, lift = id, name = p.name, seconds = sec })
+			if j ~= i and a.lift and p.lift == a.lift then
+				local sec = D.liftLinks[a.lift].seconds
+				reach(j, t + sec, {kind="lift",from=s,lift=a.lift,name=p.name,seconds=sec})
+			elseif j ~= i and a.passage and p.passage == a.passage then
+				local sec = math.sqrt((p.x-a.x)^2+(p.y-a.y)^2)/speeds.run
+				reach(j,t+sec,{kind="passage",from=s,seconds=sec})
 			end
 		end
 	end
@@ -223,8 +238,9 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 		if p.node then return "n" .. p.node end
 		if p.transport then return "t" .. p.transport .. "." .. p.stop end
 		if p.lift then return "l" .. p.lift .. "." .. p.stop end
+		if p.passage then return p.id end
 		if p.jump then return "j" .. p.jumpIndex end
-		if p == pin then return inn and "entrance" or "goal" end
+		if not p.boundary then return inn and "entrance" or "goal" end
 		return "near"
 	end
 	if trace then trace.passes = (trace.passes or 0) + 1 end
@@ -343,7 +359,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 							hops = l.hops, seconds = l.seconds, transport = l.transport, lift = l.lift, path = l.path, walk = l.walk, wait = l.wait, icon = l.icon })
 						j = l.from
 					end
-					if places[GOAL].key ~= pin.key then legs[#legs+1] = {kind="bearing", to=pin}
+					if places[GOAL].boundary then legs[#legs+1] = {kind="bearing", to=pin}
 					elseif inn then legs[#legs + 1] = { kind = "enter", to = to } end
 					local elapsed = 0
 					for k,l in ipairs(legs) do
@@ -375,7 +391,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 					end
 					flights(s, i, t)
 					rides(s, i, t)
-					lifts(s, i, t)
+					links(s, i, t)
 				end
 			end
 		end
@@ -460,7 +476,7 @@ function T.Plan(from,to,now,knows,speeds,kept,side,jumps,trace,clock)
 		elseif s then
 			if not current then
 				current = plan({c=s.c or to.c, x=s.x or to.x, y=s.y or to.y, z=s.z, ze=s.ze,
-					a=s.a, p=s.p, dataset=s.dataset, radius=s.radius or to.radius, interaction=true})
+					a=s.a, p=s.p, dataset=s.dataset, radius=s.radius or to.radius, interaction=true, window=s.window})
 				job.scheduled = job.scheduled or current.scheduled
 			end
 			if not current.Step(more) then return false end

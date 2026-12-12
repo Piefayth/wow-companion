@@ -408,7 +408,7 @@ function UI.wordsMoved(map, x, y)
 			if words and words ~= (b.words or it.where and it.cols[it.where] or it.right) then return true end
 		end
 	end
-	local cur = UI.items[UI.stops[UI.sel] or 0]
+	local cur = UI.previewSubject
 	if cur and cur.e and cur.map == map and cur.placed and UI.previewWhere and whereWords(cur.placed, x, y, true, true) ~= UI.previewWhere then return true end
 	return false
 end
@@ -920,7 +920,7 @@ do
 	end
 	WC.KeptEvents("HarvestChecklist/SpellData", "SPELL_DATA_LOAD_RESULT", function(_, _, id, ok)
 		id = R.Arrived("spell", id, ok)
-		if id and UI.page:IsVisible() and (UI.previewSpell == id or nav:Top().place.key == "spell:" .. id) then UI.soon() end
+		if id and UI.page and UI.page:IsVisible() and (UI.previewSpell == id or nav:Top().place.key == "spell:" .. id) then UI.soon() end
 	end)
 	WC.KeptEvents("HarvestChecklist/QuestLog", "QUEST_LOG_UPDATE", function()
 		if not (UI.page and UI.page:IsVisible()) then return end

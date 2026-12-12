@@ -1120,7 +1120,7 @@ REACTIONS = {1: "hated", 2: "hostile", 3: "unfriendly", 4: "neutral", 5: "friend
 def quest_lookup(query, recs, official=False):
     """Its objectives and rewards, a cache link, a build's co-completions, and each character's last reads."""
     import compendium
-    cl = compendium.catalogue("quest", "also").Claims
+    cl = compendium.catalogue("quest", "questText", "also", "instance").Claims
     if query.isdecimal():
         ids = [int(query)]
     else:
@@ -1139,6 +1139,15 @@ def quest_lookup(query, recs, official=False):
     for q in ids:
         row, also = cl.Quest(q), cl.AlsoDone(q)
         print(f"Quest {q}  {row.title if row and row.title else '(title unknown)'}")
+        text, hidden = cl.QuestText(q), cl.HiddenQuest(q)
+        if text and text.instructions:
+            print("Instructions:", text.instructions)
+        if text and text.description and text.description != text.instructions:
+            print("Description:", text.description)
+        recipients = [f"npc:{ref.npc}" if ref.npc else f"object:{ref.object}" for ref in row.enders.values()] if row else []
+        if hidden:
+            recipients.extend(f"instance:{h.instance} (NPC hidden)" for h in hidden.takes.values())
+        print("EG Link hand-in windows:", ", ".join(recipients) or "none recorded")
         if row:
             print("Cache links (EG Link %s): incoming %s, successor %s" %
                   (cl.Source(row.build, "quests.enUS").build, sorted(row.prev.values()), row.next or "unrecorded"))

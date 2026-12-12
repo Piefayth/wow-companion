@@ -81,11 +81,12 @@ def main():
     """ % WALK)
     run, place = lua.eval("run"), lua.eval("place")
     nodes = {int(n): (int(e.c), float(e.x), float(e.y)) for n, e in D.nodes.items()}
-    lift_links = []
-    if D.liftLinks:
-        for lid, lf in D.liftLinks.items():
-            stops = [(int(s.c), float(s.x), float(s.y)) for s in lf.stops.values()]
-            lift_links.append((int(lid), float(lf.seconds), stops))
+    ground_links = []
+    for links in (D.liftLinks, D.passages):
+        for link in links.values():
+            stops = [(int(s.c), float(s.x), float(s.y)) for s in link.stops.values()]
+            sec = float(link.seconds) if link.seconds else math.dist(stops[0][1:], stops[1][1:]) / WALK
+            ground_links.append((sec, stops))
 
     def legs_of(t):
         return [t[i] for i in range(1, len(t) + 1)] if t else None
@@ -116,8 +117,8 @@ def main():
         b = (c, rng.uniform(min(xs), max(xs)), rng.uniform(min(ys), max(ys)))
         pts = [a, b] + [nodes[n] for n in sorted(known)]
         names = [None, None] + sorted(known)
-        lift_edges = []
-        for lid, sec, stops in lift_links:
+        ground_edges = []
+        for sec, stops in ground_links:
             if all(s[0] == c for s in stops):
                 base = len(pts)
                 pts.extend(stops)
@@ -125,7 +126,7 @@ def main():
                 for u in range(len(stops)):
                     for v in range(len(stops)):
                         if u != v:
-                            lift_edges.append((base + u, base + v, sec))
+                            ground_edges.append((base + u, base + v, sec))
         m = len(pts)
         walk = [[math.dist(p[1:], q[1:]) / WALK * detour(p, q) if p != q else 0.0 for q in pts] for p in pts]
         fly = [[None] * m for _ in range(m)]
@@ -140,7 +141,7 @@ def main():
                 f = fl[names[j]]
                 if f and f.seconds:
                     fly[i][j] = float(f.seconds)
-        for u, v, sec in lift_edges:
+        for u, v, sec in ground_edges:
             if fly[u][v] is None or sec < fly[u][v]:
                 fly[u][v] = sec
         # Dijkstra's over (place, come to on foot): a walk only from the start or a place flown to

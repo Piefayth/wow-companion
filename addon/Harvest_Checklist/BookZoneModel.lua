@@ -81,11 +81,101 @@ function Zone.myQuests()
 	return out
 end
 
+-- Live log text has the character's locale and resolved amounts.
+function Zone.questText(q)
+	local instructions, description = R.QuestText(q)
+	if not instructions or not description then
+		local text = C.Claims.QuestText(q)
+		if text then
+			instructions = instructions or text.instructions
+			description = description or text.description
+		end
+	end
+	return instructions, description
+end
+
+-- Reviewed leads only, never filed as hand-ins. No automatic name matching:
+-- a quest can name the target and the recipient in the same instruction.
+Zone.possibleRecipients = {
+	[8320] = { 15270 }, -- "return to Huum Wildmane"; also seen offering the quest
+	[7926] = { 14828 }, -- "Gelvas Grimgate"; Gelvas Grimegate handles Faire ticket redemption
+}
+
+-- Deduplicate within a role, not across roles. A place recorded without
+-- a speaker is evidence of the place only, even if we also know a speaker.
+local function questParties(q, c, hidden, section, pmap, px, py)
+	local function people(role, observed, others)
+		local rows, seen = {}, {}
+		local function add(t, row)
+			local key = keyOf(t)
+			if seen[key] then return end
+			seen[key] = true
+			row = row or P.claimThingRow(t, nil, pmap, px, py)
+			row.key = role .. ":" .. key
+			rows[#rows+1] = row
+		end
+		for _, e in ipairs(FX.byQuest[q] or {}) do
+			if observed(e, q) then
+				local here = pmap and e.maps[pmap]
+				add(e, P.thingRow(e, here and pmap or nil, not not here, px, py))
+			end
+		end
+		for _, t in ipairs(others or {}) do add(t) end
+		table.sort(rows, byDistance)
+		return rows
+	end
+	local function inside(role, visits, unknown)
+		local rows = {}
+		for _, h in ipairs(visits or {}) do
+			local inst = C.Claims.Instance(h.instance)
+			local key = "instance:" .. h.instance
+			rows[#rows+1] = WC.Row.Door{ key = role .. ":" .. key,
+				name = inst and inst.name or ("Instance " .. h.instance), right = unknown,
+				atlas = "poi-town", dest = WC.Row.Place(P.thing(key)) }
+		end
+		return rows
+	end
+	section("given-by", "Given by", people("giver", B.Gives, c and c.givers), "")
+	section("offered-inside", "Offered inside", inside("giver", hidden and hidden.offers, "Giver unknown"), "")
+	local takes = people("recipient", B.Takes, c and c.enders)
+	local places = inside("recipient", hidden and hidden.takes, #takes == 0 and "Recipient unknown" or "")
+	section("handed-in-at", "Turn in to", takes, "")
+	section(#takes > 0 and "turned-in-inside" or "handed-in-at", "Turn in inside", places, "")
+	if #takes > 0 or #places > 0 then return end
+
+	local ready, possible = C.Ready(), {}
+	if ready then
+		for _, id in ipairs(Zone.possibleRecipients[q] or {}) do
+			local row = P.claimThingRow({ npc = id }, nil, pmap, px, py)
+			if row.dest then
+				row.key = "possible:" .. row.key
+				possible[#possible+1] = row
+			end
+		end
+	end
+	if #possible > 0 then
+		section("handed-in-at", #possible == 1 and "Possible recipient" or "Possible recipients", possible, "Not confirmed")
+	else
+		local name = ready and "Recipient unknown" or "Checking records…"
+		section("handed-in-at", "Turn in to", { WC.Row.Fact{ key = "q:recipient", name = name } }, "")
+	end
+end
+
 function Zone.questSections(q)
 	local out = {}
 	local pmap, px, py = player()
 	local Q = B.Quest(Store.book, q)
 	local function section(part, label, rows, right) if #rows > 0 then out[#out + 1] = { part = part, label = label, right = right or tostring(#rows), rows = rows } end end
+	local function prose(part, label, text)
+		if not text then return end
+		local lines = {}
+		for line in text:gmatch("[^\r\n]+") do
+			lines[#lines+1] = WC.Row.Fact{ key = "q:" .. part .. ":" .. (#lines+1), name = line, quiet = true }
+		end
+		section(part, label, lines, "")
+	end
+	local instructions, description = Zone.questText(q)
+	prose("instructions", "Instructions", instructions)
 	local rows = {}
 	if Q then
 		local kind = join(", ", Zone.FREQUENCY[Q.frequency], Q.repeatable and "repeatable" or nil, Q.trivial[me()] and "grey to you" or nil)
@@ -94,18 +184,10 @@ function Zone.questSections(q)
 		if line then rows[#rows + 1] = { key = "q:line", kind = "fact", name = "Quest line", right = line } end
 	end
 	section("quest", "Quest", rows, "")
-	local gives, takes = {}, {}
-	for _, e in ipairs(FX.byQuest[q] or {}) do
-		local here = pmap and e.maps[pmap]
-		if e.offers[q] then gives[#gives + 1] = P.thingRow(e, here and pmap or nil, here and true or false, px, py) end
-		if B.Takes(e, q) then takes[#takes + 1] = P.thingRow(e, here and pmap or nil, here and true or false, px, py) end
-	end
-	table.sort(gives, byDistance)
-	table.sort(takes, byDistance)
-	section("given-by", "Given by", gives)
-	section("handed-in-at", "Handed in at", takes)
 	local h, _, whose = personal(Q)
 	local c, ti = C.Claims.Quest(q), C.Claims.TurnIn(q)
+	local hidden = C.Claims.HiddenQuest(q)
+	questParties(q, c, hidden, section, pmap, px, py)
 	rows = rewardFacts(c, ti)
 	local function items(mine, cached, prefix)
 		local ids = {}
@@ -182,7 +264,7 @@ function Zone.questSections(q)
 	-- once), the page's order kept; where they came from is How we know's
 	local at = {}
 	for i, s2 in ipairs(out) do at[s2.part] = i end
-	local theirs = Zone.claimQuestSections(q, gives, takes)
+	local theirs = Zone.claimQuestSections(q, c)
 	for _, s2 in ipairs(theirs) do
 		local ours = at[s2.part] and out[at[s2.part]]
 		if ours then
@@ -196,14 +278,16 @@ function Zone.questSections(q)
 			out[#out + 1] = s2
 		end
 	end
-	local ORDER = { quest = 1, ["given-by"] = 2, ["handed-in-at"] = 3, rewards = 4, ["choose-one"] = 5, reputation = 6, asks = 7, actions = 8, ["for-it"] = 9, where = 10 }
+	if description ~= instructions then prose("description", "Description", description) end
+	local ORDER = { instructions = 0, quest = 1, ["given-by"] = 2, ["offered-inside"] = 2, ["handed-in-at"] = 3, ["turned-in-inside"] = 3,
+		rewards = 4, ["choose-one"] = 5, reputation = 6, asks = 7, actions = 8, ["for-it"] = 9, where = 10 }
 	for i, s2 in ipairs(out) do s2.at = i end
 	table.sort(out, function(a, b)
 		local x, y = ORDER[a.part] or 11, ORDER[b.part] or 11
 		if x ~= y then return x < y end
 		return a.at < b.at
 	end)
-	local external = c or ti or #theirs > 0
+	local external = c or ti or hidden or #theirs > 0
 	if Q or external then
 		local words = join(" and ", Q and "your play" or nil, external and "other players' records" or nil)
 		out[#out + 1] = { part = "how-we-know", label = "How we know", right = "", how = true, rows = { { key = "how", kind = "door", name = "From " .. words, right = "", icon = NOTE_ICON,
@@ -569,9 +653,7 @@ function Zone.zoneQuestRows(map)
 	return out
 end
 function Zone.questName(it) it.name = questTitle(it.quest) or it.name end
--- What other players recorded of quest q (Claims.lua), each section under the label of the page's own
--- it joins (Zone.questSections): its levels and the quests before and after it, what it asks (each
--- objective's thing and count), what it gives, who gives and takes it where ours lack them
+-- Objective verbs for the quest's Asks section.
 Zone.OBJ = { monster = "Kill", item = "Bring", object = "Use", gameobject = "Use", gameObject = "Use",
 	talkTo = "Talk to", areaTrigger = "Reach", areaTriggerEnter = "Enter", event = "Do", reputation = "Reach", money = "Pay" }
 -- Objective progress, item uses, gossip steps and observed spots for quest q (EG Link's objectives,
@@ -680,9 +762,8 @@ function Zone.standingWords(factionId)
 	return nil
 end
 
-function Zone.claimQuestSections(q, gives, takes)
+function Zone.claimQuestSections(q, c)
 	local out = {}
-	local c = C.Claims.Quest(q)
 	local also = C.Claims.AlsoDone(q)
 	if also then
 		-- whose records, plainly: "EG Link, 2+ players" (R16 brd-1: "2 characters, 2 members, build
@@ -739,47 +820,6 @@ function Zone.claimQuestSections(q, gives, takes)
 	for _, r in ipairs(questLinks) do questRows[#questRows + 1] = r end
 	if #questRows > 0 then out[#out + 1] = { part = "quest", label = "Quest", right = "", rows = questRows } end
 	if #askRows > 0 then out[#out + 1] = { part = "asks", label = "Asks", right = tostring(#askRows), rows = askRows } end
-	if c then
-		local function others(list, ours, part, label)
-			local have = {}
-			for _, r in ipairs(ours) do if r.e then have[keyOf(r.e)] = true end end
-			local rs = {}
-			for _, t in ipairs(list) do
-				local key = t.npc and ("npc:" .. t.npc) or ("object:" .. t.object)
-				if not have[key] then
-					have[key] = true
-					rs[#rs + 1] = P.claimThingRow(t)
-				end
-			end
-			table.sort(rs, byDistance)
-			if #rs > 0 then out[#out + 1] = { part = part, label = label, right = tostring(#rs), rows = rs } end
-		end
-		others(c.givers, gives, "given-by", "Given by")
-		others(c.enders, takes, "handed-in-at", "Handed in at")
-	end
-	local hq = C.Claims.HiddenQuest(q)
-	if hq then
-		local function addHidden(list, part, label, verb)
-			if #list == 0 then return end
-			local target
-			for _, s in ipairs(out) do if s.part == part then target = s break end end
-			if not target then
-				target = { part = part, label = label, right = "", rows = {} }
-				out[#out + 1] = target
-			end
-			for _, h in ipairs(list) do
-				local inst = C.Claims.Instance(h.instance)
-				local iname = (inst and inst.name) or ("Instance " .. h.instance)
-				target.rows[#target.rows + 1] = { key = "chidden:" .. part .. ":" .. h.instance,
-					name = ("%s (NPC hidden)"):format(iname),
-					right = ("%s, %s"):format(verb, plural(h.visits, "visit", "visits")),
-					atlas = "poi-town", dest = WC.Row.Place(P.thing("instance:" .. h.instance)) }
-			end
-			target.right = tostring(#target.rows)
-		end
-		addHidden(hq.offers, "given-by", "Given by", "offered inside")
-		addHidden(hq.takes, "handed-in-at", "Handed in at", "turned in inside")
-	end
 	return out
 end
 

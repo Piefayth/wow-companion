@@ -10,7 +10,8 @@ add up across builds, sets and positions are unions. A record keeps the newest b
 (an index into the addon's builds list) and how many players' files it came from in that build
 (`sources`; across builds the same player may count again, so it is a floor of "at least").
 
-Reduced to what the Compendium reads, never Blizzard's text (quest text, gossip): ids, names, levels,
+Quest instructions and descriptions are separate from the index: no player dialogue or gossip,
+and no recipient inferred from prose. The index holds ids, names, levels,
 places (where the contributing player stood: at an NPC when its window opened, at a corpse when it
 was looted), services, quests given and taken, wares and prices, lessons, loot counts, flight nodes.
 Every name and title is English, from the per-language datasets' enUS files alone (creature_details,
@@ -21,13 +22,13 @@ thing those files do not name has no name here: the game's client names it (Crea
 The addon's files are Lua: each record one string of tab-separated fields (lists ';', parts ','),
 so a file holds two constants a record and stays far under Lua 5.1's limit of one chunk, and the
 game parses a record only when the Compendium first asks for it (Claims.lua in Harvest_Checklist).
-The addon is in the WowCompanion group (install lays it down) and loads at login: about 3.2 MB of
-Lua (at 2.6 MB it was read in 31 ms in Lua 5.1).
+The addon is in the WowCompanion group and loads at login.
 Licence: CC BY 4.0, credited in the addon's LICENSE-DATA.txt and its Credits page.
 """
 from graphlib import TopologicalSorter
 from urllib.parse import quote
 import json
+import re
 import os
 import sys
 
@@ -59,6 +60,15 @@ def bkey(b):
 def clean(s):
     """A name or title as a field: no separators, no WoW escape bar."""
     return (s or "").replace("\t", " ").replace(";", ",").replace("|", "/").replace("\n", " ")
+
+
+def quest_text(s):
+    """The enUS cache has templates, not the character's rendered log. Never invent a value."""
+    s = (s or "").replace("\t", " ").replace("\r", "").replace("|5", "").replace("|", "||")
+    s = re.sub(r"\$[gG]([^:;]*):([^;]*);", lambda m: f"[{m[1].strip()}/{m[2].strip()}]", s)
+    s = re.sub(r"\$\d+oa", "[amount]", s)
+    tokens = {"n": "[name]", "r": "[race]", "c": "[class]", "b": "\n"}
+    return re.sub(r"\$([nrcb])", lambda m: tokens[m[1].lower()], s, flags=re.I).strip()
 
 
 def pts_add(into, positions):
@@ -540,6 +550,7 @@ class Pack:
         if d:
             for i, v in (d.get("quests") or {}).items():
                 q = self.quest.setdefault(int(i), {})
+                q["text"] = "\t".join(quest_text(v.get(k)) for k in ("objectivesText", "description"))
                 for k in ("title", "level", "minLevel", "zoneAreaId", "nextQuestId", "raceMask"):
                     if v.get(k) is not None:
                         q[k] = v[k]
@@ -668,7 +679,7 @@ class Pack:
 
     def records(self):
         """kind -> [(id, string)]"""
-        out = {"npc": [], "object": [], "quest": [], "questObj": [], "vendor": [], "trainer": [], "loot": [], "lootOf": [], "flight": [], "route": [], "item": [],
+        out = {"npc": [], "object": [], "quest": [], "questText": [], "questObj": [], "vendor": [], "trainer": [], "loot": [], "lootOf": [], "flight": [], "route": [], "item": [],
                "zoneQuests": [], "lootQuest": [], "encounter": [], "roll": [], "instance": [],
                "turnIn": [], "creaturePay": [], "factionRep": [], "also": sorted(self.also.items())}
         # who gives and takes each quest, and what comes before it: the reverse of the NPCs' and
@@ -701,7 +712,11 @@ class Pack:
                                                 ";".join(map(str, sorted(r["takes"]))), str(r.get("build", "")),
                                                 str(r.get("sources", "")), pts_str(r["near"])])))
         bits, xps, sides = race_ids(), quest_xp(), race_sides()
-        for i, q in sorted(self.quest.items()):
+        # A recorded quest window is independent of the enUS cache (including object hand-ins).
+        for i in sorted(self.quest.keys() | givers.keys() | enders.keys()):
+            q = self.quest.get(i, {})
+            if q.get("text", "").strip():
+                out["questText"].append((i, q["text"]))
             races = races_of(q.get("raceMask"), bits)
             out["quest"].append((i, "\t".join([clean(q.get("title")), str(q.get("level", "")), str(q.get("minLevel", "")),
                                                str(q.get("zoneAreaId", "")), str(q.get("nextQuestId", "")),
@@ -958,7 +973,7 @@ def main(argv):
     print("total %.0f KB in %s" % (total / 1024, OUT))
 
 
-COMBINED_FORM = 6  # what combined() keeps: a change makes a new cache
+COMBINED_FORM = 7  # what combined() keeps: a change makes a new cache
 
 
 def combined():

@@ -154,7 +154,7 @@ function M.Window(m, now, group, recs)
 					rec.k = l.k
 					if rec.window == "kill" then
 						if l.result ~= "lootable" then settle(m, l, "lootable", "open") end
-					elseif rec.window ~= "pick" and rec.window ~= "living" and not l.result then
+					elseif rec.window == "skin" and not l.result then
 						nothing(m, l, group, "skin")
 					end
 				end

@@ -11,8 +11,11 @@ local function keyPart(v)
 	return tostring(v)
 end
 local function contact(p)
+	local w = p.window
 	return table.concat({keyPart(p.c), keyPart(p.x), keyPart(p.y), keyPart(p.z), keyPart(p.ze),
-		keyPart(p.dataset), keyPart(p.a), keyPart(p.p), keyPart(p.radius)}, "/")
+		keyPart(p.dataset), keyPart(p.a), keyPart(p.p), keyPart(p.radius),
+		keyPart(w and w.x), keyPart(w and w.y), keyPart(w and w.span),
+		keyPart(w and w.entryX), keyPart(w and w.entryY), keyPart(w and w.node)}, "/")
 end
 local function destination(e, p, kind, id, name)
 	local place, node = e.place, {}

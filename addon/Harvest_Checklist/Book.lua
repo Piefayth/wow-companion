@@ -143,6 +143,13 @@ end
 -- window asks of the game's live log)
 function B.QuestsAt(e) return (next(e.offers) or next(e.handins)) and true or false end
 
+-- A window for an active quest is not an offer.
+function B.Gives(e, q)
+	for _, state in pairs(e.offers[q] or {}) do
+		if state == "offer" then return true end
+	end
+	return false
+end
 -- whether giver e takes quest q: a list of it showed the quest active or ready, or its reward
 -- window opened (a quest taken from one NPC may be handed in to another: only these say which)
 function B.Takes(e, q)

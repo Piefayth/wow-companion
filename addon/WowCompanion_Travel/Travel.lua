@@ -52,6 +52,7 @@ T.Data = D
 -- Only the last walk can complete a trip. A caller can supply an evidenced
 -- arrival radius in yards on that surface. By default only the point qualifies.
 function T.Arrived(legs, at)
+	if legs and legs.surface and legs.surface.window then return false end
 	local last = legs and legs[#legs]
 	local e = last and last.kind == "walk" and last.walk and last.walk.endpoint
 	return not not (e and at and not at.off and e.c == at.c and e.dataset == T.Dataset(e.c) and at.dataset == e.dataset
@@ -111,6 +112,14 @@ function T.LiftSeconds(id, cars)
 	end
 	return lf.period / (2000 * (cars or 1)) + ride
 end
+
+-- Surveyed ground missing a mesh connection. XY from consecutive Harvest
+-- footsteps, Z from the client floor. test_passages.py checks the swept
+-- body against client collision throughout the crossing.
+D.passages = {
+	{ halfWidth=1.5, stops={dock(1,1898.86960733,-4601.02941492,33.894),
+		dock(1,1897.72278654,-4610.96827035,33.894)} },
+}
 
 -- Lift links: top and bottom landings from the client's WMO elevator shafts, timed by TransportAnimation (D.lifts).
 local function lift(id, cars, a, b) return { anim = id, seconds = T.LiftSeconds(id, cars), stops = { a, b } } end

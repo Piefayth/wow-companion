@@ -1113,7 +1113,7 @@ def empty_source():
         function H.Place() return 1454, 500, 600 end
         function H.Group() return 0 end
         function H.HarvestRank() return 2 end
-        function H.Professions(fn) fn(182, nil, 1, 0) fn(393, nil, 1, 1) end
+        function H.Professions(fn) fn(182, nil, 1, 0) fn(393, nil, 1, 1) fn(186, nil, 1, 2) end
         function H.Parse(guid)
             if not guid then return nil end
             local kind, id = guid:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)")
@@ -1123,7 +1123,7 @@ def empty_source():
         Fire = function(event, ...) if handlers[event] then handlers[event](...) end end
         wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
         Enum = { SpellBookSpellBank = { Player = 0 } }
-        C_SpellBook = { GetSpellBookItemInfo = function(i) return { spellID = i == 1 and 2366 or 8613 } end }
+        C_SpellBook = { GetSpellBookItemInfo = function(i) return { spellID = ({2366, 8613, 2575})[i] } end }
         GUIDS, NAMES = {}, {}
         UnitGUID = function(unit) return GUIDS[unit] end
         UnitName = function(unit) return NAMES[unit] end
@@ -1166,6 +1166,8 @@ def empty_source():
     node, other, wolf = "GameObject-0-1-1-1-1617-0000000001", "GameObject-0-1-1-1-1618-0000000002", "Creature-0-1-1-1-2956-0000000003"
     cases = [
         ("the soft target node", (2366, "Peacebloom", node, "Peacebloom", None, None, node, None), ("object", 1617, 2)),
+        ("herbed creature", (2366, "Wolf", wolf, "Wolf", None, None, wolf, None), ("npc", 2956, 2)),
+        ("mined creature", (2575, "Wolf", None, None, wolf, "Wolf", None, wolf), ("npc", 2956, 2)),
         ("the target creature skinned", (8613, "Wolf", None, None, wolf, "Wolf", None, wolf), ("npc", 2956, None)),
         ("the target changed before the window", (8613, "Wolf", None, None, wolf, "Wolf", None, "Creature-0-1-1-1-2957-0000000004"), None),
         ("a skinning cast at an object", (8613, "Peacebloom", node, "Peacebloom", None, None, node, None), None),
@@ -1178,6 +1180,24 @@ def empty_source():
             p.append(f"empty source, {what}: no empty line written")
         elif (got[:2] if got and want and want[2] is None else got) != (want[:2] if want and want[2] is None else want):
             p.append(f"empty source, {what}: {got}, wanted {want}")
+    lua.execute("""
+        Enum.LootSlotType = { Item = 1 }
+        GetNumLootItems = function() return 1 end
+        GetLootSlotType = function() return 1 end
+        GetLootSlotLink = function() return "item:101" end
+        GetLootSlotInfo = function() return nil, nil, 2 end
+        C_Item = { GetItemInfoInstant = function() return 101 end }
+        Harvest.Tap = function() end
+        Harvest.UnitOf = function() end
+        local mob = "Creature-0-1-1-1-2956-0000000003"
+        GetLootSourceInfo = function() return mob, 1 end
+        for spell, kind in pairs({[2366]="herb", [2575]="mine"}) do
+            local r = Cast(spell, "Wolf", mob, "Wolf", nil, nil, nil, nil)
+            assert(r.src == "npc" and r.window == kind and r.items[101] == 2 and r.rank == 2)
+        end
+        Cast(2575, "Vein", "GameObject-0-1-1-1-1732-0000000003", "Vein")
+        assert(WRITTEN[#WRITTEN].window == "kill", "node cast leaked onto corpse")
+    """)
     g.WRITTEN = lua.table()
     g.GUIDS = lua.eval("{ softinteract = 'GameObject-0-1-1-1-1732-0000000003' }")
     g.Fire("UI_ERROR_MESSAGE", 1, "Requires Herbalism 175")

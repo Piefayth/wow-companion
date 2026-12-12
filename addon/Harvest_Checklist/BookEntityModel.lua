@@ -22,7 +22,7 @@ Entity.REACTION = { "Hated", "Hostile", "Unfriendly", "Neutral", "Friendly", "Ho
 -- spot counts when the player already placed the thing (provenance lives behind How we know).
 -- Importance roles ("lead", "secondary", "detail") are declared explicitly from domain structure
 -- (never inferred from wording):
---   - Farmed hostile (non-rare combat creature with kill worth): Kill worth leads (with skinning/
+--   - Farmed hostile (non-rare combat creature with kill worth): Kill worth leads (with gathering/
 --     coin as its subordinate breakdown); distance is secondary; kills and reaction are details.
 --   - Rare (rare / rareelite, observed or claimed): distance leads (finding it comes first);
 --     kill worth (when known) is secondary; kills, reaction, caveats, and heat are details.
@@ -107,7 +107,7 @@ function Entity.thingFactRows(it, placed, opts)
 		local cls = e.class or (e.claims and e.claims.class)
 		local isRare = cls == "rare" or cls == "rareelite"
 		local isUtility = word ~= "creature"
-		local worth, skin, coin, times, missing = Loot.killWorth(e.npc)
+		local worth, included, coin, times, missing = Loot.killWorth(e.npc)
 		local reaction = Entity.REACTION[e.reaction or 0]
 		local function fact(label, value, extra)
 			add(label, value, #rows == 0 and "lead" or "secondary", extra)
@@ -127,8 +127,10 @@ function Entity.thingFactRows(it, placed, opts)
 			local hostile = isUtility and e.reaction <= 3
 			add("Reaction", reaction, #rows == 0 and "lead" or hostile and "secondary" or "detail", { tone = hostile and "bad" or nil })
 		end
-		if skin and skin.worth then add("Per skin", "~" .. money(skin.worth, true), "detail",
-			{ sub = skin.missing and skin.missing > 0 and ("%d unpriced"):format(skin.missing) or nil }) end
+		for _, s in ipairs(included or {}) do
+			add("Incl. " .. s.label, s.worth and "~" .. money(s.worth, true) or "Unpriced", "detail",
+				{ sub = s.missing > 0 and ("%d unpriced"):format(s.missing) or ("%d gathers"):format(s.times) })
+		end
 		if coin and coin > 0 then add("Mean coin", money(coin, true), "detail") end
 	else
 		local openedShown = false

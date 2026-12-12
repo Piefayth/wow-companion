@@ -89,7 +89,7 @@ function Cl.Generation()
 	local d, t = data(), dt()
 	if not Cl.cache or d ~= Cl.eg or t ~= Cl.drops then
 		Cl.eg, Cl.drops = d, t
-		Cl.cache = { also = {}, npc = {}, object = {}, quest = {}, questObj = {}, vendor = {}, trainer = {},
+		Cl.cache = { also = {}, npc = {}, object = {}, quest = {}, questText = {}, questObj = {}, vendor = {}, trainer = {},
 			loot = {}, item = {}, route = {}, mob = {}, lootQuest = {}, encounter = {}, roll = {}, instance = {},
 			turnIn = {}, creaturePay = {}, factionRep = {} }
 		masters, bossEnc, encRolls, itemRolls, hiddenQ, askedFor = nil, nil, nil, nil, nil, nil
@@ -210,6 +210,12 @@ function Cl.Quest(id)
 			next = num(f[5]), objectives = obj, money = num(f[8]), items = counted(f[10]), choices = counted(f[11]),
 			side = f[12], build = num(f[13]), givers = things(f[14]), enders = things(f[15]), prev = prev,
 			races = (f[6] == "*" and "*") or (f[6] and f[6] ~= "" and set(f[6])) or nil, xp = num(f[9] or "") }
+	end)
+end
+-- The quest page alone needs prose; searching or indexing a quest never decodes it.
+function Cl.QuestText(id)
+	return cached("questText", id, function(f)
+		return { instructions = f[1] ~= "" and f[1] or nil, description = f[2] ~= "" and f[2] or nil }
 	end)
 end
 -- What other players recorded advancing or ending quest id (EG Link's objectives, item_uses.quests,

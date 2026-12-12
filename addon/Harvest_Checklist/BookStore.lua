@@ -56,9 +56,10 @@ end
 function Store.rewardsFor(item) return Store.rewards[item] or {} end
 function Store.surfaces(e, map, service)
 	if not (e and e.npc and C.Facts().interactions[e.npc]) then return end
-	local inst = R.MapOrigin(map)
+	local inst, top, left = R.MapOrigin(map)
 	local pick = service and FX.pick(service)
-	return T.Surfaces(C.Facts(), e.npc, map, inst, R.MapArtID(map), pick and (pick.services or pick.surface) or service)
+	return T.Surfaces(C.Facts(), e.npc, map, inst, R.MapArtID(map),
+		pick and (pick.services or pick.surface) or service, top, left, C.Map(map))
 end
 function Store.itemSeen(id)
 	if FX.byItem[id] or next(Store.rewardsFor(id)) or C.Claims.ItemSeen(id) then return true end

@@ -17,8 +17,10 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 
 SETUP = r"""
 ASKED = 0
+EVENTS, SKILLS = {}, {}
 WC = {
-	Module = function() return { On = function(_, _, fn) SCAN = fn end, Event = function(_, _, fn) LOADED = fn end } end,
+	Module = function() return { On = function(_, _, fn) SCAN = fn end, Event = function(_, name, fn) EVENTS[name] = fn end } end,
+	Professions = function() return SKILLS, not PENDING end,
 	House = { Cut = function() return 0.05 end },
 	Use = function(cap) if cap == "price" then return { snapshot = function(id) ASKED = ASKED + 1 return id * 10, "Horde" end } end end,
 	Has = function() return false end,
@@ -69,15 +71,36 @@ end
 assert(found.solo == 10 and found.group == 2 and found.skin and ASKED == 0)
 local c = D.Corpses(44)
 out.corpses = c and c.times == 10 and c.items[4401] and c.items[4401].n == 1 and ASKED == 0
+local m = { n = 3, e = 1, c = 40, g = {
+	skin = { n = 2, i = { [2] = { n = 1, q = 3 } }, r = { [1] = { n = 1, i = { [2] = { n = 1, q = 3 } } } } },
+	herb = { n = 3, i = { [3] = { n = 2, q = 2 } } },
+	mine = { n = 5, i = { [5] = { n = 1, q = 2 } } },
+	pick = { n = 1, c = 999 },
+} }
+WowCompanionLootDB.mobs[8] = m
+PENDING = true
+assert(D.Mob(8).worth == 10)
+PENDING, SKILLS = false, { { line = 393 } }
+local skinned = D.Mob(8)
+assert(skinned.worth == 38.5 and #skinned.included == 1 and skinned.included[1].times == 2)
+SKILLS = { { line = 182 }, { line = 186 } }
+EVENTS.SKILL_LINES_CHANGED()
+assert(D.Mob(8).worth == 48 and #D.Mob(8).included == 2 and D.Mob(8).included[1].kind == "herb")
+SKILLS = {}
+EVENTS.SKILL_LINES_CHANGED()
+assert(D.Mob(8).worth == 10 and #D.Mob(8).included == 0)
 WC.Use = function() return { snapshot = function() end } end
 SCAN()
+SKILLS = { { line = 393 } }
+assert(D.Mob(8).worth == 10 and D.Mob(8).missing == 3)
 local unpriced = D.Mob(43)
 assert(unpriced.worth == 5 and unpriced.sections[1].missing == 210)
 local bag = { [2]={n=1,q=3}, [3]={n=1,q=4} }
 local _, total, missing = D.Drops(bag, 1)
 assert(total == nil and missing == 7)
 C_Item.GetItemInfo = function(id) if id ~= 3 then return nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,10 end end
-LOADED()
+EVENTS.ITEM_DATA_LOAD_RESULT()
+assert(D.Mob(8).worth == 25 and D.Mob(8).missing == 0)
 assert(D.Mob(43).worth == 215)
 WC.Use = function() return { snapshot = function(id) if id == 2 then return 20,"Horde",123 end end } end
 local drops, part, unknown = D.Drops(bag, 1)

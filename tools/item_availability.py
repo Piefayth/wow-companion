@@ -11,6 +11,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 import auctions  # noqa: E402
+import compendium
 import eglink  # noqa: E402
 import harvest  # noqa: E402
 import itemdb  # noqa: E402
@@ -67,17 +68,15 @@ def bake():
                         if row.get("sources", 0) > 0:
                             add(row.get("itemId"), "observed:eglink-vendor", "Listed by a vendor " + provenance)
 
-    pack = Path(itemdb.PACK).parent / "Compendium_EGLink"
-    files = sorted(pack.glob("Data_quest[0-9]*.lua"))
-    if not files:
+    cl = compendium.catalogue("quest").Claims
+    quests = sorted(cl.Ids("quest").values())
+    if not quests:
         raise ValueError("Missing quest catalog")
-    for path in files:
-        for line in path.read_text(encoding="utf8").splitlines():
-            m = re.fullmatch(r'd\[(\d+)\]="(.*)"', line)
-            if m:
-                for col in m[2].split(r"\t")[9:11]:
-                    for reward in filter(None, col.split(";")):
-                        add(reward.split(",")[0], "defined:quest", f"Listed in quest {m[1]} reward data (not an observed offer)")
+    for q in quests:
+        quest = cl.Quest(q)
+        for rewards in (quest["items"], quest.choices):
+            for reward in rewards.values():
+                add(reward.item, "defined:quest", f"Listed in quest {q} reward data (not an observed offer)")
     db, chunks = harvest.journal()
     if not db:
         raise ValueError("Missing Harvest journal")

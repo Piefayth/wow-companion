@@ -115,7 +115,9 @@ A farm is worth what its goods fetch at the house; `tools/farm.py` reads both en
 docstring says what it reads and how a figure is made). Rates come from the player's own
 loot record and other players' on Forever (EG Link) counted together, every corpse with a
 known result; a row says how many corpses its figure rests on and marks fewer than 20 as few.
-Name the character (`--character`): its level, side and Skinning price the skins.
+Name the character (`--character`): its learned gathering professions determine which
+per-gather means are already in the kill total. Don't add them again. The estimate assumes
+sufficient skill; a creature's Mining or Herbalism needs a matched cast, not just a spell tag.
 
 - Pace is the player's own (their runs of kills); a creature that hits back or stands
   apart is slower. Say which pace a figure used.

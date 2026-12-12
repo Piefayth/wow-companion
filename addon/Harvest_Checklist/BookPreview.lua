@@ -24,9 +24,10 @@ local function heatOptions(e, map)
 	return { heat = UI.heat, fused = Map.isFusedEntry(e, map),
 		drawn = E.sub and E.sub.e == e and E.sub.map == map and E.drawn }
 end
-local function factLines(it, placed)
+local function factLines(it, subject)
 	local out = {}
-	local e = it and it.e
+	local e = subject and subject.e or it and it.e
+	local map, placed = subject and subject.map, subject and subject.placed
 	local pmap, px, py = player()
 	if it and it.tile then
 		local f = it.pick.fact and B.FACTS[it.pick.fact]
@@ -55,9 +56,9 @@ local function factLines(it, placed)
 		return out
 	end
 	if e.unseen then out[#out + 1] = S.GREY .. "Others only|r"
-	elseif it.placed and it.placed.claimed then out[#out + 1] = S.GREY .. "Place: others'|r"
-	elseif it.map then
-		local n = #Store.othersAt(e, it.map)
+	elseif placed and placed.claimed then out[#out + 1] = S.GREY .. "Place: others'|r"
+	elseif map then
+		local n = #Store.othersAt(e, map)
 		if n > 0 then out[#out + 1] = ("%sOthers: %s|r"):format(S.GREY, plural(n, "place", "places")) end
 	end
 	local word = B.Word(e)
@@ -67,11 +68,11 @@ local function factLines(it, placed)
 	local when, on = Fmt.during(e)
 	if when then out[#out + 1] = ("Holiday: %s (%s)"):format(when, on and "on now" or "off") end
 	if it.why then out[#out + 1] = it.why end
-	if it.map and it.map == pmap then
-		UI.previewWhere = not it.pending and whereWords(it.placed, px, py, true, true) or nil
-		out[#out + 1] = it.pending and "Finding where it stands" or UI.previewWhere
-	elseif it.map then
-		out[#out + 1] = ("In %s"):format(zoneName(it.map))
+	if map and map == pmap then
+		UI.previewWhere = not subject.pending and whereWords(placed, px, py, true, true) or nil
+		out[#out + 1] = subject.pending and "Finding where it stands" or UI.previewWhere
+	elseif map then
+		out[#out + 1] = ("In %s"):format(zoneName(map))
 	else
 		out[#out + 1] = "Place not recorded"
 	end
@@ -80,13 +81,15 @@ local function factLines(it, placed)
 		local status = join(", ", reaction and (reaction:sub(1, 1):upper() .. reaction:sub(2)) or nil, levels(e))
 		if status ~= "" then out[#out + 1] = status end
 		if e.kills > 0 then out[#out + 1] = ("Killed %s"):format(S.Count(e.kills)) end
-		local worth, skin, coin, _, missing = Loot.killWorth(e.npc)
+		local worth, included, coin, _, missing = Loot.killWorth(e.npc)
 		if worth then out[#out+1] = "Kill worth ~" .. money(worth) end
 		if missing and missing > 0 then out[#out+1] = ("%d unpriced"):format(missing) end
-		if skin and skin.worth then out[#out+1] = "Per skin ~" .. money(skin.worth) end
+		for _, s in ipairs(included or {}) do
+			out[#out+1] = "Incl. " .. s.label .. (s.worth and " ~" .. money(s.worth) or " unpriced")
+		end
 		if coin and coin > 0 then out[#out+1] = "Mean coin " .. money(coin) end
 	end
-	local heat = Entity.heatRow(e, it.map, placed, heatOptions(e, it.map))
+	local heat = Entity.heatRow(e, map, placed, heatOptions(e, map))
 	if heat then out[#out + 1] = "Heat: " .. heat[2] end
 	for _, td in ipairs(it.todoWords or {}) do out[#out + 1] = ("? %s"):format(td.words) end
 	if not it.todoWords then
@@ -394,7 +397,8 @@ local function previewContents()
 	end
 	UI.peekSpell = nil
 	if top.place.kind == "chart" then UI.priceVisit(top.place) end
-	local item = Src.Market() and previewItem(it, top)
+	local linked = target and (target:match("^npc:") or target:match("^object:"))
+	local item = not linked and Src.Market() and previewItem(it, top)
 	local q = MK.visit
 	if not (q and q.place == top.place and q.id == item) then q = nil end
 	local f = item and MK.facts(top.place.house or (q and q.house) or MK.house(), item, true)
@@ -446,19 +450,21 @@ local function previewContents()
 	end
 	UI.chart:Hide()
 	UI.chartShown = nil
-	local sub
-	if target and target:match("^npc:") and not (it.e and it.map) then
-		Map.noMap()
-		Preview.clear()
-		captions({ "Location unknown" }, -WELL_PAD)
-		return
-	end
-	if it and it.e and it.map then
-		sub = P.subject(it.e, it.map, it.placed, it.service)
-		sub.set = UI.items
-	elseif it and it.map and it.placed then
-		-- a place of no thing (where a quest's objective ticked): its spots, marked with the row's art
+	-- A specific point (e.g. a flight stop) owns its map even if it links to an NPC.
+	-- Otherwise resolve the selected record once for both the map and its captions.
+	local sub, rowSubject
+	if it and not it.e and it.map and it.placed then
 		sub = { map = it.map, placed = it.placed, atlas = it.atlas, set = UI.items }
+	elseif linked or (it and it.e and it.map) then
+		sub = P.subject(it.e or Store.entryOf(target), it.map, it.placed, it.service)
+		if not sub then
+			Map.noMap()
+			Preview.clear()
+			captions({ Store.known() and "Location unknown" or "Finding location" }, -WELL_PAD)
+			return
+		end
+		sub.set = UI.items
+		rowSubject = sub
 	elseif it and it.zone then
 		sub = { map = it.zone, whole = true }
 	elseif top.place.kind == "thing" then
@@ -486,8 +492,8 @@ local function previewContents()
 	if not sub.overview or top.place.kind == "home" or top.place.set == "nearby" then UI.previewSubject = sub end
 	local lines, thingRows, zoneRows
 	local pageThing = top.place.kind == "thing" and P.thingOf(top.place.key) or nil
-	local rowHasOwn = it and (it.e or it.tile or it.zone or it.why or (it.whyLines and #it.whyLines > 0))
-	if top.place.kind == "home" and not (it and it.e) then
+	local rowHasOwn = rowSubject or it and (it.e or it.tile or it.zone or it.why or (it.whyLines and #it.whyLines > 0))
+	if top.place.kind == "home" and not rowSubject then
 		-- Home's picture names what it shows (the place), never the row's own words ("Find anything")
 		lines = { ("|cffffd100%s|r"):format(zoneName(sub.map) or "") }
 		zoneRows = zoneFactRows(sub.map)
@@ -497,7 +503,7 @@ local function previewContents()
 		thingRows, UI.previewWhere = Entity.thingFactRows({ e = pageThing, map = sub.map, placed = sub.placed, pending = sub.pending }, sub.placed, heatOptions(pageThing, sub.map))
 		lines = {}
 	else
-		lines = factLines(it or (pageThing and { e = pageThing, map = sub and sub.map, placed = sub and sub.placed }) or nil, sub.placed)
+		lines = factLines(it, rowSubject)
 	end
 	local width = UI.mini:GetWidth()
 	local room = UI.preview:GetHeight() - 2 * MAP_INSET - WELL_PAD

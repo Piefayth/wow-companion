@@ -1,9 +1,9 @@
-"""Rank ordinary solo drops per resolved kill with Horde scan estimates.
+"""Rank solo kills including one recorded gather per learned profession at Horde scan estimates.
 
 farm.py [LEVEL] [--zone TEXT] [--character NAME] [--band N] [--top N] [--sort per_kill|corpses]
-farm.py mob NAME_OR_ID
+farm.py mob NAME_OR_ID [--character NAME]
 farm.py sources
-Skinning has its own denominator. Disappearing listings do not establish a sale.
+Each gather has its own denominator. Disappearing listings do not establish a sale.
 """
 import collections
 import glob
@@ -25,6 +25,7 @@ CUT, PRICE_DAYS = 0.05, 3
 CRITTER = 8       # the game's CreatureType for critters
 ZONE = "3"        # the game's UiMap type of a zone (an instance's map is another)
 SORTS = ("per_kill", "corpses")
+GATHERS = {"skin": "Skinning", "herb": "Herbalism", "mine": "Mining"}
 NORMAL = ("normal", 0)  # EG's classification: the creatures dataset's word, the details' number
 
 
@@ -136,13 +137,21 @@ def parse_key(key):
     return kind, int(ident) if ident.isdigit() else ident, flags
 
 
-def gather_line(spell, names):
-    """The profession a gathering spell is ("skin", "herb", "mine", "open"), None for another."""
-    name = (names.get(str(spell)) or "").lower()
-    for word, line in (("skinning", "skin"), ("herbalism", "herb"), ("mining", "mine"), ("opening", "open")):
-        if name.startswith(word):
-            return line
-    return None
+def npc_method(flags, names):
+    # EG Link gives a spell ID, not its target. Only Skinning is corpse-specific:
+    # a Mining tag even occurs on ordinary coin loot. Harvest checks the cast target.
+    if "spell" not in flags:
+        return "drop"
+    if names.get(str(flags["spell"])) == "Skinning":
+        return "skin"
+
+
+def sample():
+    return {"n": 0, "coin": 0, "items": collections.Counter()}
+
+
+def samples():
+    return collections.defaultdict(sample)
 
 
 def ordinary_items(record):
@@ -152,24 +161,17 @@ def ordinary_items(record):
 
 
 def their_totals(pack, names):
-    """{npc: totals} of other players' solo corpses (a group's are another kill: shared loot):
-    corpses with a known result (opened or found empty), coin, {item: quantity}, and skins
-    ({"n": skins taken, "i": {item: quantity}})."""
-    out = {}
+    """Solo trials by creature and method. Quest and group rows are separate populations."""
+    out = collections.defaultdict(samples)
     for key, l in pack.loot.items():
         kind, ident, flags = parse_key(key)
         if kind != "npc" or "group" in flags or "quest" in flags:
             continue
-        t = out.setdefault(ident, {"corpses": 0, "coin": 0, "items": collections.Counter(),
-                                   "skin": {"n": 0, "i": collections.Counter()}})
-        spell = flags.get("spell")
-        if spell:
-            if gather_line(spell, names) == "skin":
-                t["skin"]["n"] += l["windows"]
-                for item, q in ordinary_items(l):
-                    t["skin"]["i"][item] += q
+        method = npc_method(flags, names)
+        if not method:
             continue
-        t["corpses"] += l["windows"] + l["empty"]
+        t = out[ident][method]
+        t["n"] += l["windows"] + (l["empty"] if method == "drop" else 0)
         t["coin"] += l["copper"]
         for item, q in ordinary_items(l):
             t["items"][item] += q
@@ -178,26 +180,22 @@ def their_totals(pack, names):
 
 def my_totals(m):
     """The same totals from a creature's entry in the loot record."""
-    t = {"corpses": m.get("n", 0) + m.get("e", 0), "coin": m.get("c", 0),
-         "items": collections.Counter({item: r["q"] for item, r in (m.get("i") or {}).items()}),
-         "skin": {"n": 0, "i": collections.Counter()}}
-    sk = (m.get("g") or {}).get("skin") or {}
-    t["skin"]["n"] = sk.get("n", 0)
-    for item, r in (sk.get("i") or {}).items():
-        t["skin"]["i"][item] += r["q"]
-    return t
+    out = samples()
+    for method, t in [("drop", m), *(m.get("g") or {}).items()]:
+        if method == "drop" or method in GATHERS:
+            out[method] = {"n": t.get("n", 0) + (t.get("e", 0) if method == "drop" else 0),
+                           "coin": t.get("c", 0),
+                           "items": collections.Counter({i: r["q"] for i, r in (t.get("i") or {}).items()})}
+    return out
 
 
 def pooled(*totals):
-    out = {"corpses": 0, "coin": 0, "items": collections.Counter(), "skin": {"n": 0, "i": collections.Counter()}}
-    for t in totals:
-        if not t:
-            continue
-        out["corpses"] += t["corpses"]
-        out["coin"] += t["coin"]
-        out["items"].update(t["items"])
-        out["skin"]["n"] += t["skin"]["n"]
-        out["skin"]["i"].update(t["skin"]["i"])
+    out = samples()
+    for source in totals:
+        for method, t in (source or {}).items():
+            out[method]["n"] += t["n"]
+            out[method]["coin"] += t["coin"]
+            out[method]["items"].update(t["items"])
     return out
 
 
@@ -301,7 +299,7 @@ def vendors(pack=None):
 # --- the player ---------------------------------------------------------------------------------
 
 def exports():
-    """{first name: (export time, name, level, class, side, Skinning, file)}: the newest export
+    """{first name: (export time, name, level, class, side, gathering ranks, file)}: the newest export
     of each character in the companion's character files (character.txt, the last export, and
     each conversation's copy, character-<slot>.txt). An export's time is its header's, else the
     file's."""
@@ -316,9 +314,10 @@ def exports():
         at = time.mktime(time.strptime(at.group(1), "%Y-%m-%d %H:%M:%S")) if at else os.path.getmtime(path)
         side = re.search(r"^faction: (\w+)", text, re.M)
         cls = re.search(r"^class: (.+)$", text, re.M)
-        skin = re.search(r"^Skinning (\d+)/", text, re.M)
+        skills = {k: int(hit[1]) for k, profession in GATHERS.items()
+                  if (hit := re.search(rf"^{profession} (\d+)/", text, re.M))}
         got = (at, name.group(1).strip(), int(level.group(1)), cls.group(1).strip() if cls else "?",
-               side.group(1) if side else "?", int(skin.group(1)) if skin else 0, os.path.basename(path))
+               side.group(1) if side else "?", skills, os.path.basename(path))
         key = got[1].split()[0].lower()
         if key not in out or at > out[key][0]:
             out[key] = got
@@ -338,39 +337,41 @@ def character(name=None):
     return got, found
 
 
-def skin_needed(level):
-    """The Skinning a creature of this level needs (the game's rule)."""
-    if level <= 10:
-        return 1
-    if level <= 20:
-        return level * 10 - 100
-    return level * 5
+def professions(skills):
+    return ", ".join(f"{GATHERS[k]} {rank}" for k, rank in skills.items()) or "no gathering profession recorded"
 
 
-def worth(t, v):
-    """Value the observed solo sample, retaining unpriced quantities separately."""
-    n = t["corpses"]
-    by, drops, missing = collections.defaultdict(float), [], {}
-    if n and t["coin"]:
-        by["coin"] = t["coin"] / n
-    for item, q in t["items"].items():
-        k = kind(v.item(item))
-        if not k or not n:
+def worth(t, v, skills):
+    """Sum means, not counts. A gather-only record cannot price a kill."""
+    by, drops, missing = {}, [], collections.Counter()
+    if not t.get("drop", {}).get("n"):
+        return None, by, drops, missing
+    for method in ("drop", *skills):
+        s = t.get(method)
+        if not s or not s["n"]:
             continue
-        price, _ = v.each(item)
-        if price is None:
-            missing[item] = q
-            continue
-        contribution = q * price / n
-        by[k] += contribution
-        drops.append((contribution, item, q / n, k))
-    total = sum(by.values()) if n and (by or not missing) else None
-    return total, dict(by), sorted(drops, reverse=True), missing
+        n = s["n"]
+        value = s["coin"] / n if s["coin"] else None
+        partial = False
+        for item, q in s["items"].items():
+            if not kind(v.item(item)):
+                continue
+            price, _ = v.each(item)
+            if price is None:
+                missing[item] += q
+                partial = True
+                continue
+            contribution = q * price / n
+            value = (value or 0) + contribution
+            drops.append((contribution, item, q / n, method))
+        by[method] = value if partial else value or 0
+    known = [x for x in by.values() if x is not None]
+    return sum(known) if known else None, by, sorted(drops, reverse=True), missing
 
 
-def skin_value(t, v):
-    skin = t["skin"]
-    return worth({"corpses": skin["n"], "items": skin["i"], "coin": 0}, v)
+def breakdown(t, by):
+    return "; ".join("%s %s (%d)" % (GATHERS.get(k, "Loot"), game.money(value) if value is not None else "unpriced", t[k]["n"])
+                     for k, value in by.items()) if len(by) > 1 else ""
 
 
 def estimate(value, missing, v):
@@ -452,7 +453,7 @@ def rank(args):
                 sys.exit("--sort takes one of: " + ", ".join(SORTS))
         else:
             rest.append(a)
-    (at, name, own_level, cls, side, skinning, file), found = character(who)
+    (at, name, own_level, cls, side, skills, file), found = character(who)
     level = int(rest[0]) if rest else own_level
     record, saved = loot_record()
     v = Values("Horde")
@@ -463,34 +464,35 @@ def rank(args):
     for nid, r, lv, (zone, centre) in candidates(level, band, zone_text, pack, maps, side):
         mine = my_totals(mobs[nid]) if nid in mobs else None
         t = pooled(mine, theirs.get(nid))
-        if not t["corpses"]:
+        if not t["drop"]["n"]:
             unknown.append((r, lv, zone, centre))
             continue
-        each, _, drops, unpriced = worth(t, v)
-        yours = mine["corpses"] if mine else 0
-        rows.append(dict(per_kill=each, corpses=t["corpses"], yours=yours, name=r.get("name") or f"creature {nid}",
+        each, by, drops, unpriced = worth(t, v, skills)
+        yours = mine["drop"]["n"] if mine else 0
+        rows.append(dict(per_kill=each, corpses=t["drop"]["n"], yours=yours, name=r.get("name") or f"creature {nid}",
                          levels=lv, zone=zone, centre=centre, drops=drops, type=types.get(r.get("ctype"), "type unknown"),
-                         skin=skin_value(t, v) if t["skin"]["n"] and skinning >= skin_needed(lv[-1]) else None,
+                         breakdown=breakdown(t, by),
                          unpriced=unpriced))
     rows.sort(key=lambda r: (r[order] is None, -(r[order] or 0), r["name"]))
     age = (time.time() - v.scanned) / 3600
-    print("Farms for level %d (creatures %d-%d), %s. The character: %s (level %d %s, %s, Skinning %d), its export of %s"
-          % (level, level - band, level + band, side, name, own_level, cls, file, skinning,
+    print("Farms for level %d (creatures %d-%d), %s. The character: %s (level %d %s, %s, %s), its export of %s"
+          % (level, level - band, level + band, side, name, own_level, cls, file, professions(skills),
              time.strftime("%Y-%m-%d %H:%M", time.localtime(at))))
     others_ = [f for k, f in sorted(found.items()) if f[1] != name]
     if others_:
-        print("Other characters exported: " + "; ".join("%s (level %d %s, Skinning %d, %s)" % (
-            f[1], f[2], f[3], f[5], time.strftime("%Y-%m-%d %H:%M", time.localtime(f[0]))) for f in others_)
+        print("Other characters exported: " + "; ".join("%s (level %d %s, %s, %s)" % (
+            f[1], f[2], f[3], professions(f[5]), time.strftime("%Y-%m-%d %H:%M", time.localtime(f[0]))) for f in others_)
               + ". --character NAME takes one.")
     print("Estimated per resolved solo kill, sorted by %s. Horde scan %.1f h old. Loot saved %s." %
           (order, age, time.strftime("%Y-%m-%d %H:%M", time.localtime(saved))))
     print("Others' records from EG Link (Efficient Games, CC BY 4.0). Auction estimates assume sale after cut.")
+    print(GATHER_NOTE)
     for r in rows[:top]:
         lv, centre = r["levels"], r["centre"]
         print("%s (%d-%d %s), %s around %.0f,%.0f" % (r["name"], lv[0], lv[-1], r["type"], r["zone"], centre[0], centre[1]))
         print("   per_kill %s (%d corpses, %d yours)" % (estimate(r["per_kill"], r["unpriced"], v), r["corpses"], r["yours"]))
-        if r["skin"]:
-            print("   per skin " + estimate(r["skin"][0], r["skin"][3], v))
+        if r["breakdown"]:
+            print("   included: " + r["breakdown"])
         print("   top drops: " + "; ".join("%s %.2g a kill %s" % (v.name(i), q, game.money(c)) for c, i, q, _ in r["drops"][:4]))
     if unknown:
         print()
@@ -499,7 +501,18 @@ def rank(args):
             print("  %s (%d-%d), %s around %.0f,%.0f" % (r.get("name") or "?", lv[0], lv[-1], zone, centre[0], centre[1]))
 
 
-def one(what):
+GATHER_NOTE = ("Includes one gather per learned profession with a sample, assuming sufficient skill. "
+               "Herbalism and Mining use only target-matched Harvest records.")
+
+
+def one(args):
+    who = None
+    if "--character" in args:
+        i = args.index("--character")
+        who = args[i + 1]
+        args = args[:i] + args[i + 2:]
+    what = " ".join(args)
+    (_, name, _, _, _, skills, _), _ = character(who)
     record, _ = loot_record()
     v = Values()
     pack = eglink_pack.combined()
@@ -515,17 +528,17 @@ def one(what):
     m = (record.get("mobs") or {}).get(nid)
     print("%s (%d), %s" % (r.get("name") or (m or {}).get("name") or "creature %d" % nid, nid,
                            creature_types().get(r.get("ctype"), "type unknown")))
+    print(f"{name}: {professions(skills)}. {GATHER_NOTE}")
     mine = my_totals(m) if m else None
     theirs = their_totals(pack, gd.spell_names()).get(nid)
     for label, t in (("yours", mine), ("other players' (EG Link)", theirs), ("together", pooled(mine, theirs))):
-        if not t or not t["corpses"]:
+        if not t or not t["drop"]["n"]:
             print("%s: no corpse recorded" % label)
             continue
-        each, _, drops, unpriced = worth(t, v)
-        print("%s: %d corpses, Horde estimate %s per kill" % (label, t["corpses"], estimate(each, unpriced, v)))
-        if t["skin"]["n"]:
-            skin, _, _, missing = skin_value(t, v)
-            print("  %d skins, %s per skin" % (t["skin"]["n"], estimate(skin, missing, v)))
+        each, by, drops, unpriced = worth(t, v, skills)
+        print("%s: %d corpses, Horde estimate %s per kill" % (label, t["drop"]["n"], estimate(each, unpriced, v)))
+        if len(by) > 1:
+            print("  included: " + breakdown(t, by))
         for c, i, q, _ in drops[:10]:
             print("  %s %.2g a kill %s (%s)" % (v.name(i), q, game.money(c), v.each(i)[1]))
 
@@ -544,9 +557,11 @@ def whence(pack, names):
         kind_, ident, flags = parse_key(key)
         if "group" in flags or "quest" in flags:
             continue
-        line = gather_line(flags["spell"], names) if flags.get("spell") else None
         if kind_ == "npc":
-            how, n = ("skin", l["windows"]) if line == "skin" else ("drop", l["windows"] + l["empty"])
+            how = npc_method(flags, names)
+            if not how:
+                continue
+            n = l["windows"] + (l["empty"] if how == "drop" else 0)
         elif kind_ == "object":
             how, n = "node", l["windows"]
         elif kind_ == "fishing":
@@ -653,6 +668,6 @@ if __name__ == "__main__":
     if argv[:1] == ["sources"]:
         sources(argv[1:])
     elif argv[:1] == ["mob"] and len(argv) > 1:
-        one(" ".join(argv[1:]))
+        one(argv[1:])
     else:
         rank(argv)

@@ -27,6 +27,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import harvest
+import compendium
 import gamedata  # noqa: E402
 import recipes  # noqa: E402
 import game
@@ -147,15 +148,11 @@ def main():
     witnesses, trainers, lessons = defaultdict(set), defaultdict(set), defaultdict(set)
     for spell in player_casts((Path(game.need()) / "Logs").glob("WoWCombatLog*.txt")):
         witnesses[spell].add("Cast by a player")
-    for file in Path(OUT).parent.parent.glob("Compendium_EGLink/Data_trainer[0-9]*.lua"):
-        for npc, taught in re.findall(r'^d\[(\d+)\]="([^\\"]*)', file.read_text(encoding="utf8"), re.M):
-            for row in filter(None, taught.split(";")):
-                parts = row.split(",")
-                spell = int(parts[0])
-                if len(parts) > 3 and parts[2] and parts[3].isdigit():
-                    lessons[spell].add(int(parts[3]))
-                witnesses[spell].add("Trainer offered")
-                trainers[spell].add(int(npc))
+    for npc, row in compendium.lessons():
+        if row.skill and row.rank is not None:
+            lessons[row.spell].add(row.rank)
+        witnesses[row.spell].add("Trainer offered")
+        trainers[row.spell].add(npc)
     _, chunks = harvest.journal()
     for chunk in chunks:
         for rec in harvest.records([chunk]):

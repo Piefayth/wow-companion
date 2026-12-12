@@ -16,7 +16,7 @@ import fetch  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 REPO = "JIVESCORP/eg-link-output-wowf"
-COMMIT = "a7aa4e03b3c371c0f7f3f099531f38fe0ce2f417"
+COMMIT = "d74e924305bd6b602a99ee6973e0d3b0c6b6ea89"
 PRODUCT = "wowf"
 RAW = "https://raw.githubusercontent.com/%s/%s/" % (REPO, COMMIT)
 WEB = "https://github.com/%s/blob/%s/" % (REPO, COMMIT)

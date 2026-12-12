@@ -77,12 +77,12 @@ answered by their tool below.
   floor and book over the last 30 scans: `market.py history <item>`; the two faction
   houses' gaps: `market.py gaps`; goods listed well under their floor: `market.py dips`.
   Live in the game: `WC.Market.Evidence(house, id)` (`money.md`).
-- What is killing or gathering worth? Creatures near a level for a named character (its
-  level, side and Skinning), estimated per resolved solo kill at Horde prices.
-  Skinning is measured separately per skin. Missing prices leave partial totals.
+- What is killing or gathering worth? Creatures near a level for a named character,
+  estimated per resolved solo kill at Horde prices. The total includes one observed gather
+  per learned profession, each over its own trials, assuming sufficient skill. Missing prices leave partial totals.
   `farm.py [level] --character <name> --sort <per_kill|corpses>`;
   departures by listed value and recorded item sources with `farm.py sources [item]`; one
-  creature, your corpses beside other players': `farm.py mob <name>`.
+  creature, your corpses beside other players': `farm.py mob <name> --character <name>`.
 - What have we learned about making gold? The money journal, every conversation's to read
   and write: `journal.py show --of money` (`money.md`); a trading conversation's own:
   `journal.py show --of <its key>`.

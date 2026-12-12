@@ -62,9 +62,7 @@ function Loot.killWorth(npc)
 	local D = Src.Loot()
 	local mob = D and D.Mob and D.Mob(npc)
 	if not mob then return end
-	local skin
-	for _, ms in ipairs(mob.sections) do if ms.kind == "skin" then skin = ms end end
-	return mob.worth, skin, mob.sections[1].coin, mob.sections[1].times, mob.missing
+	return mob.worth, mob.included, mob.sections[1].coin, mob.corpses, mob.missing
 end
 -- with n corpses looted, the rate under which a drop has a 1 in 20 chance of never having shown
 local function unseenUnder(n) return 1 - 0.05 ^ (1 / n) end

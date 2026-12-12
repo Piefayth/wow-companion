@@ -431,6 +431,7 @@ local function objectSummary(id)
 end
 
 local function questSummary(id)
+	local instructions, description = Zone.questText(id)
 	local givers, turnins, spots = {}, {}, {}
 	local who, offers = C.Sources.CharacterID(), {}
 	local q = C.Claims.Quest(id)
@@ -444,9 +445,7 @@ local function questSummary(id)
 		local eid, kind = e.npc or e.object, e.npc and "npc" or "object"
 		local states = e.offers[id] or {}
 		if states[who] then offers[#offers + 1] = { kind = kind, id = eid, state = states[who], at = e.offerAt[id][who] } end
-		for _, state in pairs(states) do
-			if state == "offer" then location(givers, "Starts", kind, eid, e, false) break end
-		end
+		if B.Gives(e, id) then location(givers, "Starts", kind, eid, e, false) end
 		if B.Takes(e, id) then location(turnins, "Ends", kind, eid, e, false) end
 	end
 	for _, side in ipairs({ { givers, "Starts", q and q.givers }, { turnins, "Ends", q and q.enders } }) do
@@ -457,6 +456,7 @@ local function questSummary(id)
 	end
 	return {
 		kind = "quest", id = id, key = "quest:" .. id,
+		instructions = instructions, description = description,
 		name = R.QuestTitle(id) or (P.thingName("quest:" .. id)) or ("Quest " .. id),
 		givers = givers, turnins = turnins, spots = spots, offers = offers,
 		prev = q and q.prev, next = q and q.next, source = q and C.Claims.Source(q.build, "quests.enUS"),

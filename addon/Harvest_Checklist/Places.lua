@@ -63,7 +63,7 @@ local NONE = {}
 -- from there; times are the server's when the record was written.
 function T.Facts()
 	return {
-		interactions = {}, -- NPC -> usable positions, distinct from creature sightings
+		interactions = {}, -- NPC -> window fixes and separately qualified approaches
 		lives = {},    -- life:map -> { npc, map, bounds = { bound, ... }, has (bound's, the ones held), events
 		               -- (bound's), first, last }: one creature's life (Harvest's Edges.lua), the bounds its
 		               -- edges and windows set on one map and the server's times of its first and last; life
@@ -567,28 +567,89 @@ end
 -- changed. The table, with SEEN's (where a thing was seen), is the kinds Places reads (T.KINDS): a
 -- kind it handles is declared by having a handler, so the journal's read never skips one it reads.
 local byKind = {}
+local function remember(f, rec, fields)
+	local list = f.interactions[rec.id] or {}
+	f.interactions[rec.id] = list
+	fields.map, fields.service = rec.map, rec.what
+	list[#list+1] = fields
+	return #list
+end
+-- The flight map names both the NPC and the current node. Keep that identity,
+-- not a nearby node inferred from coordinates or from a flight path.
+byKind.flight = function(f, rec)
+	if rec.src ~= "npc" or not (rec.id and rec.node and rec.map and rec.x and rec.y) then return false end
+	for _, v in ipairs(f.interactions[rec.id] or {}) do
+		if v.node == rec.node and v.map == rec.map and v.x == rec.x and v.y == rec.y then return false end
+	end
+	remember(f, rec, {node=rec.node, x=rec.x, y=rec.y})
+	return true
+end
 byKind.interaction = function(f, rec)
 	if rec.src ~= "npc" or not (rec.map and rec.id and rec.what) then return false end
 	local surface = HarvestChecklist.Sources.InteractionSurface(rec)
 	if not surface then return false end
 	-- Keep the map observation and its client timestamp with the measured world surface.
 	surface.mapX, surface.mapY, surface.ms = rec.x, rec.y, rec.ms
-	local list = f.interactions[rec.id] or {}
-	f.interactions[rec.id] = list
-	list[#list+1] = {map=rec.map, art=rec.art, service=rec.what, repair=rec.repair, surface=surface}
+	remember(f, rec, {art=rec.art, repair=rec.repair, surface=surface})
 	return true
 end
-function T.Surfaces(f, npc, map, inst, art, service)
-	local out
+local function offers(v,k)
+	return k == v.service or v.node and k == "taxiNode" or v.services and v.services[k]
+		or k == "repair" and v.service == "merchant" and v.repair
+end
+function T.Surfaces(f, npc, map, inst, art, service, top, left, m)
+	local out, approaches, seen = nil, nil, {}
+	local function add(x,y,z,ze,ms,w)
+		approaches = approaches or {}
+		approaches[#approaches+1] = {c=inst,x=x,y=y,z=z,ze=ze,ms=ms,window=w}
+	end
 	for _, v in ipairs(f.interactions[npc] or {}) do
-		local matches = not service or service == v.service or service == "repair" and v.service == "merchant" and v.repair
-			or type(service) == "table" and service[v.service]
-		if matches and v.map == map and v.surface.c == inst and (not v.art or v.art == art) then
-			out = out or {}
-			out[#out+1] = v.surface
+		local matches = not service or offers(v,service)
+		if type(service) == "table" then
+			for k, wanted in pairs(service) do if wanted and offers(v,k) then matches = true break end end
+		end
+		if matches and v.map == map and (not v.art or v.art == art) then
+			if v.surface and v.surface.c == inst then
+				out = out or {}
+				out[#out+1] = v.surface
+			elseif not out and inst and top and left and m and v.x and v.y then
+				local x, y = top-v.y*m.h/1000, left-v.x*m.w/1000
+				if v.node then
+					local travel = HarvestChecklist.Sources.Travel()
+					local n = travel and travel.Data and travel.Data.nodes and travel.Data.nodes[v.node]
+					if n and n.c == inst and n.z and not seen[v.node] and (n.x-x)^2+(n.y-y)^2 <= T.WINDOW^2 then
+						add(n.x,n.y,n.z,0,nil,{x=x,y=y,node=v.node,span=T.WINDOW})
+						seen[v.node] = true
+					end
+				elseif v.fixes and not f.lives[v.life].moving then
+					local w = {x=x,y=y,entryX=v.enterY and top-v.enterY*m.h/1000,
+						entryY=v.enterX and left-v.enterX*m.w/1000,span=2*T.WINDOW}
+					for _, a in ipairs(v.fixes) do
+						add(top-a.y*m.h/1000,left-a.x*m.w/1000,a.z,a.ze,a.ms,w)
+					end
+				end
+			end
 		end
 	end
-	return out
+	return out or approaches
+end
+-- Keep the measured footsteps inside an uninterrupted close-range interval.
+-- Require a second reading at the actual window for that same life. Neither
+-- the range bits nor a matching XY turn a footstep into an interaction fix.
+local function proximity(sc, rec, row)
+	if not (sc and row.life) then return end
+	local a = sc.close and sc.close[row.life]
+	if rec.loading ~= false or row.dead ~= false or row.near ~= 15 or row.speed ~= 0
+		or not (row.npc and rec.map and calm(row)) or rec.edge == "out" then
+		if a then sc.close[row.life] = nil end
+	elseif not a or a.npc ~= row.npc or a.map ~= rec.map or rec.edge == "in" or rec.edge == "near" then
+		sc.close = sc.close or {}
+		local visit = {npc=row.npc, map=rec.map}
+		-- A plate first seen already in range supplies the same positive
+		-- observation as a range change. Neither puts the NPC on a circle.
+		if rec.edge == "near" or rec.edge == "in" then visit.enterX, visit.enterY = rec.x, rec.y end
+		sc.close[row.life] = visit
+	end
 end
 byKind.unit = function(f, rec, time, scope, reach)
 	-- placed only under trusted settings (trusted), where a plate's sighting is its life's "in"
@@ -598,6 +659,14 @@ byKind.unit = function(f, rec, time, scope, reach)
 	-- its plate had shown), so one moment of a creature that walks never stands as a spot of its
 	-- own beside its life's roaming; else a sighting no life names. Nothing without a bound
 	local sc = scope and f.scopes[scope]
+	local a = sc and sc.close and sc.close[rec.life]
+	if a then
+		if rec.map ~= a.map or rec.npc ~= a.npc or rec.dead ~= false or rec.near ~= 15 or not calm(rec) then
+			sc.close[rec.life] = nil
+		else
+			a.x, a.y = rec.x, rec.y
+		end
+	end
 	if rec.via == "plate" or not (sc and sc.trust and rec.x and rec.y) or not rec.near or not calm(rec) then return false end
 	if rec.life then
 		local l = life(f, scope, rec.life, rec.npc, rec, time)
@@ -686,6 +755,7 @@ local function observation(f, rec, time, scope, reach, row)
 	return edgeSaw or edgeChanged
 end
 byKind.edge = function(f, rec, time, scope, reach)
+	proximity(f.scopes[scope], rec, rec)
 	return observation(f, rec, time, scope, reach, rec)
 end
 byKind.life = function(f, rec, time, scope, reach)
@@ -708,8 +778,21 @@ end
 byKind.dialog = function(f, rec, time, scope, reach)
 	-- within a window's reach (T.WINDOW): of its life when the line names one, else a sighting
 	if rec.src ~= "npc" or not (rec.x and rec.y) then return false end
-	local l = life(f, scope, rec.life, rec.id, rec, time)
+	local l, _, key = life(f, scope, rec.life, rec.id, rec, time)
 	if l then
+		local sc = f.scopes[scope]
+		local a = sc and sc.close and sc.close[rec.life]
+		if a and a.npc == rec.id and a.map == rec.map and a.x == rec.x and a.y == rec.y
+			and not l.moving and rec.what then
+			if a.visit then
+				local v = f.interactions[rec.id][a.visit]
+				if v.x == rec.x and v.y == rec.y then v.services[rec.what] = true end
+			elseif a.fixes then
+				a.visit = remember(f, rec, {art=sc.art, fixes=a.fixes, life=key, x=rec.x, y=rec.y,
+					enterX=a.enterX, enterY=a.enterY, services={}})
+				a.fixes, a.opened = nil, time
+			end
+		end
 		bound(l.bounds, l.has, rec, 0, T.WINDOW, roundedIn(f, scope), l.events)
 		observed(f, l.npc, rec.map, true)
 		return true
@@ -726,6 +809,7 @@ byKind.session = function(f, rec, time, scope, reach)
 	sc.schema, sc.trust, sc.rounded = schema, trust, schema < 14
 	sc.sk = sc.sk or scope .. "#" .. sc.stretch
 	if rec.start == "on" or (rec.instance ~= nil and rec.instance ~= "none") then
+		sc.close = nil
 		stretch(f, sc, scope)
 		changed = true
 	end
@@ -733,7 +817,9 @@ byKind.session = function(f, rec, time, scope, reach)
 end
 byKind.layer = function(f, rec, time, scope, reach)
 	if not scope then return false end
-	stretch(f, scopeOf(f, scope), scope)
+	local sc = scopeOf(f, scope)
+	sc.close = nil
+	stretch(f, sc, scope)
 	return true
 end
 byKind.instance = byKind.layer
@@ -741,18 +827,25 @@ byKind.at = function(f, rec, time, scope, reach)
 	if not scope then return false end
 	local sc = scopeOf(f, scope)
 	if not (rec.map and rec.x and rec.y) then
+		sc.close = nil
 		if rec.sample and sc.lastMap then stretch(f, sc, scope) return true end
 		return false
 	end
 	sc.sk = sc.sk or scope .. "#" .. sc.stretch
 	local usable = sc.trust and not rec.as
+	-- An unavailable plate census ends coverage, not a separately recorded
+	-- range interval. A map change, a taxi, ghost travel or loading invalidates it.
+	local changedMap = sc.lastMap and (rec.map ~= sc.lastMap or rec.art ~= sc.art)
+	if changedMap or rec.as or rec.loading or rec.sample and rec.loading == nil then sc.close = nil end
 	if rec.sample then
 		local distance = tonumber(rec.nameplateMaxDistance)
 		local eligible = rec.eligible and rec.loading == false and distance == Grid.SETTING and trusted(rec)
 		usable = eligible and rec.complete
-		if sc.lastMap and (rec.map ~= sc.lastMap or rec.art ~= sc.art or not eligible) then stretch(f, sc, scope) end
-		sc.art = rec.art
+		if changedMap or sc.lastMap and not eligible then stretch(f, sc, scope) end
 		now.sk = sc.sk
+		if not rec.as then
+			for _, row in ipairs(rec.rows or NONE) do proximity(sc, rec, row) end
+		end
 		-- Harvest freezes eligibility with the sample. A partial scan can still give bounds.
 		if eligible then
 			for _, row in ipairs(rec.rows or NONE) do
@@ -762,6 +855,24 @@ byKind.at = function(f, rec, time, scope, reach)
 				end
 			end
 		end
+	end
+	sc.art = rec.art
+	for _, a in pairs(sc.close or NONE) do
+		if a.map == rec.map and rec.art and rec.z and rec.ze then
+			local fix = {x=rec.x, y=rec.y, z=rec.z, ze=rec.ze+0.055, ms=rec.ms}
+			local v = a.visit and f.interactions[a.npc][a.visit]
+			-- The sample may be written just after the window. Only that
+			-- same tick and exact position corroborate it, never a later pass.
+			if v and time and time == a.opened and v.x == rec.x and v.y == rec.y and v.art == rec.art then
+				v.fixes = {fix}
+			else
+				a.fixes = a.fixes or {}
+				a.fixes[#a.fixes+1] = fix
+			end
+		else
+			a.fixes = nil
+		end
+		a.x, a.y, a.visit, a.opened = nil, nil, nil, nil
 	end
 	sc.k = sc.k + 1
 	local P = f.paths[rec.map]

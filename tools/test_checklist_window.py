@@ -210,7 +210,8 @@ local function trail(where)
 end
 -- a thing's page: its sections in the design's order, all reference rows inline
 local ORDER = { Instance = 0, Creature = 0, Quest = 0, Item = 0, ["Get it"] = 0, ["Learn it"] = 0, ["Make it"] = 1, Makes = 2, ["How we know"] = 9, Records = 0, Credits = 9, ["Made from"] = 0, Rewards = 4, ["Choose one"] = 4, Reputation = 4, Asks = 4, ["For it"] = 5, Where = 7, Yours = 1, Price = 0, ["Units seen gone"] = 1, ["Used in"] = 5, Services = 1, Sells = 2, Teaches = 3, Quests = 4, Drops = 5, Gave = 5, ["Sold by"] = 2, ["Dropped by"] = 5,
-	["Comes from"] = 5, ["Taught by"] = 3, ["Given by"] = 2, ["Handed in at"] = 3, ["To fill in"] = 6, In = 7, ["Seen in"] = 7,
+	["Comes from"] = 5, ["Taught by"] = 3, ["Given by"] = 2, ["Offered inside"] = 2, ["Turn in to"] = 3, ["Turn in inside"] = 3,
+	["Possible recipient"] = 3, ["Possible recipients"] = 3, ["To fill in"] = 6, In = 7, ["Seen in"] = 7,
 	["Flies to"] = 2, ["Refused to open"] = 3, Encounter = 3, Made = 5, Crafted = 5, ["Where crafted"] = 5, ["Variants seen"] = 5 }
 -- an NPC's or object's page (the design of 2026-12-08 + round 2 command/fact separation): where it is
 -- first, its actions, what it is for, what it drops, passive creature facts, gaps, How we know last
@@ -1712,8 +1713,8 @@ local gives, given = rowsOf("quest:777", "Rewards")
 if not (gives and given:find("item:2589", 1, true) and given:find("reward:coin", 1, true) and given:find("reward:xp=1450 XP", 1, true)) then problem("quest 777's Gives: %s", given) end
 local by, byWords = rowsOf("quest:777", "Given by")
 if not (by and byWords:find("npc:900", 1, true)) then problem("quest 777's Given by: %s", byWords) end
-local at, atWords = rowsOf("quest:777", "Handed in at")
-if not (at and atWords:find("npc:8", 1, true)) then problem("quest 777's Handed in at: %s", atWords) end
+local at, atWords = rowsOf("quest:777", "Turn in to")
+if not (at and atWords:find("npc:8", 1, true)) then problem("quest 777's Turn in to: %s", atWords) end
 local chain, chained = rowsOf("quest:777", "Quest")
 if not (chain and chained:find("cq:next=after it", 1, true)) then problem("quest 777's Quest: %s", chained) end
 local _, before = rowsOf("quest:778", "Quest")

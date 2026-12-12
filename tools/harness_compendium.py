@@ -591,10 +591,11 @@ def planted(lua, M):
 # .GroupMob): every creature its corpses, drops and skinning; an even one a group's kills too, apart
 BOOK_LOOT = r"""
 local function model(id, times)
-	return { id = id, missing = 1, worth = 78 + id, sections = {
-		{ kind = "drop", label = "Drops", times = times, coin = 18, worth = 78 + id, drops = {
-			{ id = 101, n = math.floor(times * 0.44), each = 12, basis = "vendor" }, { id = 102, n = 1 } } },
-		{ kind = "skin", label = "Skinning", times = times - 1, coin = 0, worth = 62, drops = { { id = 103, n = times - 2, each = 3, basis = "vendor" } } } } }
+	local body = { kind = "drop", label = "Drops", times = times, coin = 18, worth = 78 + id, missing = 1, drops = {
+		{ id = 101, n = math.floor(times * 0.44), each = 12, basis = "vendor" }, { id = 102, n = 1 } } }
+	local skin = { kind = "skin", label = "Skinning", times = times - 1, coin = 0, worth = 62, missing = 0,
+		drops = { { id = 103, n = times - 2, each = 3, basis = "vendor" } } }
+	return { id = id, corpses = times, missing = 1, worth = body.worth + skin.worth, included = { skin }, sections = { body, skin } }
 end
 -- what play gave (the Haul): kills, gathering and fishing this session and all time, a zone's
 -- kills and fishing, an object's openings

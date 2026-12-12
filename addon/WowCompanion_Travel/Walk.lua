@@ -818,7 +818,7 @@ local function compatible(h, z, ze)
 	return not z or abs(h * CH - z) <= CLIMB * CH + (ze or 0)
 end
 
--- Return only local contacts. Neither component membership nor route cost identifies a floor.
+-- Keep all local contacts. Only Approach can rule out isolated geometry for a bare map pin.
 local function holding(A, px, pz, out, z, ze)
 	local bx = max(0, min(LSUB - 1, floor(px / LSTEP)))
 	local bz = max(0, min(LSUB - 1, floor(pz / LSTEP)))
@@ -885,7 +885,7 @@ local function standing(get, point, out, allowEdge)
 	local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
 	local cand = {}
 	local m, level = holding(A, px, pz, cand, z, ze)
-	if level == false then return nil, "floors" end
+	if level == false then return nil, "floors", A, cand end
 	if m > 0 then
 		for i = 0, m - 1 do out[4 * i + 1], out[4 * i + 2], out[4 * i + 3], out[4 * i + 4] = cand[i + 1], key, x, y end
 		return m
@@ -2798,7 +2798,8 @@ end
 -- T.Sight(c, at, x, y, tx, ty, res) -> whether the straight line from world point x, y on place at (T.Locate's) to tx,
 -- ty lies on the mesh: polygon after polygon, each the one across the edge the line leaves the last by (an edge two
 -- share, or a seam's overlap holding the crossing), all ground or all water as at's is (one speed, so the line is the
--- fastest between its ends); when not, the fraction of the line before what stops it. Detour's
+-- fastest between its ends); when clear, returns true, 1 and the final tile and polygon;
+-- when not, false and the fraction of the line before what stops it. Detour's
 -- dtNavMeshQuery::raycast: with res (a list, empty), the polygons the line crosses into it (keys ADT * 65536 +
 -- polygon, at's first), at most RES of them, as raycast's path. Only ADTs read already (a frame's read): one not read
 -- is no sight. Nothing is made.
@@ -2832,7 +2833,7 @@ function T.Sight(c, at, x, y, tx, ty, res)
 				if f < out then out, jo = f, j end
 			end
 		end
-		if not jo then return true, 1 end
+		if not jo then return true, 1, A.key, p end
 		local dx, dz = fx - sx, fz - sz
 		neighbours(A, p)
 		local B, q = A, A.nb[e + jo]
@@ -3067,6 +3068,18 @@ local function corners(C, x, y)
 	return fx, fy, j, C.at[j], pk, i0
 end
 
+-- Only steer inside a surveyed passage on the level of its floor.
+-- A continuous position can momentarily be projected onto the lip.
+function T.InPassage(at, x, y, link)
+	local a,b = link.stops[1],link.stops[2]
+	if not at.a or not at.p or at.c ~= a.c or at.dataset ~= T.Dataset(a.c)
+		or segDist2(x,y,a.x,a.y,b.x,b.y) > link.halfWidth^2 then return false end
+	local A, p = polyAt(at.c, at.a*65536+at.p)
+	if not A then return false end
+	local inside,h = holds(A,p,(at.y-A.y0)/CS,(at.x-A.x0)/CS)
+	return inside and compatible(h,a.z)
+end
+
 function T.Steer(walk, at, x, y)
 	local C = walk.corridor
 	if not C or not at or at.c ~= C.inst or at.dataset ~= walk.endpoint.dataset
@@ -3146,10 +3159,160 @@ end
 -- its drops worked out
 T.Mesh = { adt = adt, neighbours = neighbours, dropsOf = dropsOf }
 
--- Resolve a goal in component space before pricing a single walk: the pin when a walk from the start's components
--- (by the places on the way: flights, transports) reaches one of its; else the nearest mapped point a walk reaches.
+-- A bare XY can intersect geometry no walk can reach (e.g. a detached roof).
+-- Keep everything reachable from ANY baked travel seed, plus the actual start
+-- and every possible landing on this map, including jumps and one-way drops.
+-- Never rank floors by distance, height or cost. This is not an NPC observation.
+local function pinContact(J, places, src, surface, d, A, cand)
+	local pin = places[2]
+	local contact, level
+	local function include(p)
+		local _, h = holds(A, p, (pin.y - A.y0) / CS, (pin.x - A.x0) / CS)
+		if contact then return level == h and A.pc[contact] == A.pc[p] end
+		contact, level = p, h
+		return true
+	end
+	-- Two already accessible levels settle the question without loading any landings.
+	for _, p in ipairs(cand) do
+		if byte(d.fixed, A.pc[p] + 1) > 0 and not include(p) then return end
+	end
+	local extra = {}
+	local function seed(c)
+		if byte(d.fixed, c + 1) == 0 then extra[c] = true end
+	end
+	if places[1].c == pin.c then for c in pairs(src) do seed(c) end end
+	for i = 3, #places do
+		if places[i].c == pin.c then
+			local set, _, why, tile, possible = surface(places[i])
+			if why == "floors" then
+				for _, p in ipairs(possible) do seed(tile.pc[p]) end
+			elseif why then return
+			else for c in pairs(set) do seed(c) end end
+			J.pace()
+		end
+	end
+	local r = reaching(extra, NONE)
+	r.beyond = true
+	while not reachSome(d, r, NONE, J.more) do coroutine.yield() end
+	for _, p in ipairs(cand) do
+		if r.got[A.pc[p]] and not include(p) then return end
+	end
+	return contact
+end
+
+-- Resolve the exact endpoint before pricing walks. Only an unconstrained pin
+-- outside walking reach can end at a mapped boundary instead.
 T.UNKNOWN_FLOOR = "Destination floor unknown"
 T.NO_FOOTING, T.NO_WALK_MAP = "no mapped footing here", "no walking map here"
+-- A recorded in-range edge, footstep and window in one stationary life constrain
+-- a walk that stayed in range. Every point on it is within two interaction
+-- radii of each observation. Flood every portal and drop that could fit:
+-- a second floor reachable without leaving those bounds is still ambiguous.
+-- A positive witness is stricter: a straight walk, or a chain of ordinary
+-- portals wholly inside the bounds. Convex cells join those crossings.
+local function localFloor(J, get, pin, at, tile, candidates, straight)
+	local w = pin.window
+	if not (w.entryX and w.entryY) then return end
+	local r2 = w.span^2
+	local function inside(x,y,u,v)
+		return segDist2(pin.x,pin.y,x,y,u,v) <= r2 and segDist2(w.x,w.y,x,y,u,v) <= r2
+			and segDist2(w.entryX,w.entryY,x,y,u,v) <= r2
+	end
+	if not inside(w.entryX,w.entryY,w.entryX,w.entryY) then return false end
+	-- Local polygon adjacency alone cannot exclude a floor reached via
+	-- a lift or a surveyed connection across a break in the mesh.
+	for _, links in ipairs({T.Data.liftLinks or {}, T.Data.passages or {}}) do
+		for _, link in pairs(links) do
+			for _, stop in ipairs(link.stops) do
+				if stop.c == pin.c and inside(stop.x,stop.y,stop.x,stop.y) then return false end
+			end
+		end
+	end
+	-- around() only sees decoded seams. Hold every tile the interval touches.
+	for _, x in ipairs({pin.x-w.span, pin.x+w.span}) do
+		for _, y in ipairs({pin.y-w.span, pin.y+w.span}) do
+			local k = T.TileAt(x,y)
+			if not k or type(get(k)) ~= "table" then return false end
+		end
+	end
+	local queue, seen = {}, {}
+	local function add(key, walk)
+		-- A later all-walk witness upgrades a merely possible crossing.
+		if seen[key] == nil or walk and not seen[key] then seen[key],queue[#queue+1] = walk,key end
+	end
+	add(at.a*65536+at.p, true)
+	local i = 1
+	while i <= #queue do
+		J.pace()
+		local key = queue[i]
+		local A, p = polyAt(pin.c,key)
+		if not A or not dropsOf(A,p) then return false end
+		for j = 1, around(pin.c,A,p)*5, 5 do
+			local x,y,u,v = NB[j+1],NB[j+2],NB[j+3],NB[j+4]
+			if inside(x,y,u,v) then add(NB[j], seen[key] and inside(x,y,x,y) and inside(u,v,u,v)) end
+		end
+		for list = 1, 3 do
+			for k = A.r0[list][p] or 1, A.r1[list][p] or 0 do
+				local x, y = A.x0 + A.tz[k]*CS, A.y0 + A.tx[k]*CS
+				if inside(x,y,x,y) then add(A.lk[k]*65536 + A.lq[k], false) end
+			end
+		end
+		i = i+1
+	end
+	local found
+	for _, p in ipairs(candidates) do
+		local walk = seen[tile.key*65536+p]
+		if walk ~= nil or straight == p then
+			if found or not walk and straight ~= p then return end
+			found = p
+		end
+	end
+	return found
+end
+
+-- Stop at a measured approach only with a clear final walk. When the
+-- visit rounds an obstacle, route all the way to the proven dialog cell.
+local function approachContact(J, d, hold, pin)
+	local w, c = pin.window, pin.c
+	if not (pin.z and pin.ze and w.x and w.y and w.span) then return false end
+	if (pin.x-w.x)^2 + (pin.y-w.y)^2 > w.span^2 then return false end
+	local get = contacts(J, c, d, hold)
+	local src, dest = {}, {}
+	if standing(get, pin, src, false) ~= 1 then return false end
+	if w.node then
+		local node = T.Data.nodes[w.node]
+		if not node or node.c ~= c or node.x ~= pin.x or node.y ~= pin.y or node.z ~= pin.z then return false end
+	end
+	-- A footstep at the window itself already fixes its unique surface.
+	if pin.x == w.x and pin.y == w.y then return pin end
+	local n, why, tile, candidates = standing(get, {x=w.x, y=w.y, z=pin.z, ze=pin.ze+w.span}, dest, false)
+	if n ~= 1 and why ~= "floors" then return false end
+	-- At a tile corner the ray can also cross either of the other two tiles.
+	if src[2] ~= (tile and tile.key or dest[2]) then
+		get(T.TileAt(pin.x, w.y))
+		get(T.TileAt(w.x, pin.y))
+	end
+	local at = {c=c, a=src[2], p=src[1], dataset=T.Dataset(c)}
+	local clear, _, a, p = T.Sight(c, at, pin.x, pin.y, w.x, w.y)
+	if w.node then
+		if clear then return pin end
+		return
+	end
+	if n == 1 and clear then
+		if a == dest[2] and p == dest[1] then return pin end
+		return
+	end
+	if n == 1 then tile, candidates = get(dest[2]), {dest[1]} end
+	if clear and a ~= tile.key then return end
+	local floor = localFloor(J, get, pin, at, tile, candidates, clear and p)
+	if not floor then return end
+	if clear then
+		if floor == p then return pin end
+		return
+	end
+	return {c=c,x=w.x,y=w.y,a=tile.key,p=floor,dataset=at.dataset,interaction=true,
+		key=table.concat({pin.key,"window",tile.key,floor,("%.17g"):format(w.x),("%.17g"):format(w.y)}, "/")}
+end
 function T.Approach(places, flights, memo)
 	local J = job(function(J)
 		local hold = {}
@@ -3162,20 +3325,35 @@ function T.Approach(places, flights, memo)
 			local packed = packedComps(d, p)
 			if packed then return packed, d end
 			local out = {}
-			local m, why = standing(contacts(J, p.c, d, hold, true), p, out, p == start or transit(p))
+			local m, why, tile, candidates = standing(contacts(J, p.c, d, hold, true), p, out, p == start or transit(p))
 			local set = {}
 			for i = 0, (m or 0) - 1 do
 				local A = hold[p.c * 4096 + out[4 * i + 2]]
 				set[A.pc[out[4 * i + 1]]] = true
 			end
-			return set, d, why
+			return set, d, why, tile, candidates
 		end
 		local src, startMap, why = surface(start)
 		if why == "unreadable" then return nil, "walking map unreadable here" end
 		if not next(src) then return nil, startMap and T.NO_FOOTING or T.NO_WALK_MAP end
-		local target, d, issue = surface(pin)
+		local target, d, issue, tile, candidates = surface(pin)
 		if not d then return nil, "no destination walking map" end
-		if issue == "floors" then return nil, T.UNKNOWN_FLOOR end
+		if pin.window then
+			if issue then return nil, T.UNKNOWN_FLOOR end
+			local resolved = approachContact(J, d, hold, pin)
+			if not resolved then return nil, T.UNKNOWN_FLOOR end
+			if resolved ~= pin then
+				pin = resolved
+				target, d, issue = surface(pin)
+			end
+		end
+		if issue == "floors" then
+			local p = not pin.z and not pin.interaction and pinContact(J, places, src, surface, d, tile, candidates)
+			if not p then return nil, T.UNKNOWN_FLOOR end
+			pin = { c=pin.c, x=pin.x, y=pin.y, radius=pin.radius, a=tile.key, p=p, dataset=T.Dataset(pin.c),
+				key=pin.key .. "/" .. tile.key .. "/" .. p }
+			target[tile.pc[p]], issue = true, nil
+		end
 		if issue == "unreadable" then return nil, "destination walking map unreadable" end
 		if issue and issue ~= "nowhere" then return nil, issue end
 		if issue and (pin.z or pin.interaction) then return nil, "no mapped destination surface" end
@@ -3264,7 +3442,9 @@ function T.Approach(places, flights, memo)
 					local fl = p.node and flights(i)
 					for j = 3, #places do
 						local q = places[j]
-						if i ~= j and not at[j] and (fl and q.node and fl[q.node] and fl[q.node].seconds or p.transport and p.transport == q.transport or p.lift and p.lift == q.lift) then
+						if i ~= j and not at[j] and (fl and q.node and fl[q.node] and fl[q.node].seconds
+							or p.transport and p.transport == q.transport or p.lift and p.lift == q.lift
+							or p.passage and p.passage == q.passage) then
 							at[j] = true
 						end
 					end

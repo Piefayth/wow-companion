@@ -42,22 +42,24 @@ pack.loot = {
 pack.vendor = {
     1: {"rows": "i100,1,,,250/240/230/220/200,;i101,5,1,3,1000/950///,;i102,1,,,500/////,i9x2;c5,1,,,10/////,"},
 }
-names = {"8613": "Skinning", "2366": "Herbalism"}
+names = {"8613": "Skinning", "2366": "Herbalism", "2575": "Mining"}
 
 check(farm.parse_key("npc:10|quest|spell:10768|bountifulHarvest:2|group")
       == ("npc", 10, {"quest": True, "spell": "10768", "bountifulHarvest": "2", "group": True}), "parse_key")
-check(farm.gather_line("8613", names) == "skin" and farm.gather_line("2366", names) == "herb", "gather_line")
+check(farm.npc_method({"spell": "8613"}, names) == "skin" and
+      all(farm.npc_method({"spell": k}, names) is None for k in ("2366", "2575", "921")), "ambiguous spell tags")
 
 t = farm.their_totals(pack, names)[10]
-check(t["corpses"] == 10, "ordinary solo corpses: %r" % t["corpses"])
-check(t["coin"] == 500, "coin, a group's left out: %r" % t["coin"])
-check(t["items"] == collections.Counter({100: 6, 101: 1}), "items: %r" % t["items"])
-check(t["skin"]["n"] == 4 and t["skin"]["i"] == collections.Counter({200: 5}), "skins by the spell's name: %r" % t["skin"])
+check(t["drop"] == {"n": 10, "coin": 500, "items": collections.Counter({100: 6, 101: 1})}, "ordinary solo only: %r" % t)
+check(t["skin"]["n"] == 4 and t["skin"]["items"] == collections.Counter({200: 5}), "skins: %r" % t["skin"])
 
-mine = farm.my_totals({"n": 7, "e": 1, "c": 400, "i": {100: {"q": 4}}, "g": {"skin": {"n": 6, "i": {200: {"q": 6}}}}})
+mine = farm.my_totals({"n": 7, "e": 1, "c": 400, "i": {100: {"q": 4}}, "g": {
+    "skin": {"n": 6, "i": {200: {"q": 6}}, "r": {1: {"n": 5, "i": {200: {"q": 6}}}}},
+    "mine": {"n": 2, "i": {100: {"q": 3}}}, "herb": {"n": 4, "i": {200: {"q": 1}}},
+    "pick": {"n": 1, "c": 9000}}})
 p = farm.pooled(mine, t, None)
-check(p["corpses"] == 18 and p["coin"] == 900 and p["items"][100] == 10, "pooled: %r" % p)
-check(p["skin"]["n"] == 10 and p["skin"]["i"][200] == 11, "pooled skins: %r" % p["skin"])
+check(p["drop"]["n"] == 18 and p["drop"]["coin"] == 900 and p["drop"]["items"][100] == 10, "pooled: %r" % p)
+check(p["skin"]["n"] == 10 and p["skin"]["items"][200] == 11, "pooled skins: %r" % p["skin"])
 
 
 def item(i, cls, sub, quality):
@@ -72,14 +74,16 @@ class Values:
         return {100: 100, 101: 2000, 200: 50}.get(item, 0), "auction"
 
 
-each, by, drops, unpriced = farm.worth(p, Values())
+each, by, drops, unpriced = farm.worth(p, Values(), {})
 check(unpriced == {}, "every drop priced: %r" % unpriced)
-check(abs(by["coin"] - 50) < 1e-9, "coin a kill: %r" % by)
-check(abs(by["cloth"] - 10 * 100 / 18) < 1e-9 and abs(by["gear"] - 1 * 2000 / 18) < 1e-9, "items a kill: %r" % by)
-check(abs(farm.skin_value(p, Values())[0] - 11 * 50 / 10) < 1e-9, "skins a skin taken: %r" % by)
+check(abs(each - sum(d[0] for d in drops) - 50) < 1e-9, "coin a kill: %r" % by)
+check([d[0] for d in drops] == [2000 / 18, 1000 / 18], "items a kill: %r" % drops)
 check(abs(each - sum(by.values())) < 1e-9, "worth is the kinds' sum")
-check("skin" not in by, "separate activity")
-check(farm.worth(farm.pooled(), Values())[0] is None, "no sample")
+check(set(by) == {"drop"}, "no gathering for a non-gatherer")
+for skills, extra in [({"skin": 300}, 55), ({"herb": 1}, 12.5), ({"mine": 300}, 150), ({"mine": 300, "skin": 300}, 205)]:
+    total, parts, _, missing = farm.worth(p, Values(), skills)
+    check(not missing and abs(total - each - extra) < 1e-9 and set(parts) == set(skills) | {"drop"}, str(parts))
+check(farm.worth({"skin": p["skin"]}, Values(), {"skin": 300})[0] is None, "no corpse sample")
 
 
 class Unpriced(Values):
@@ -87,8 +91,8 @@ class Unpriced(Values):
         return (None, "price unknown") if item == 101 else Values.each(self, item)
 
 
-least, by_least, _, unpriced = farm.worth(p, Unpriced())
-check(unpriced == {101: 1} and "gear" not in by_least and abs(least - (each - 2000 / 18)) < 1e-9,
+least, by_least, _, unpriced = farm.worth(p, Unpriced(), {"skin": 300})
+check(unpriced == {101: 1} and abs(least - (each - 2000 / 18 + 55)) < 1e-9,
       "unpriced units are disclosed separately: %r %r" % (unpriced, by_least))
 # Values.each: the house's price, else the vendor's, else None (never 0 for unknown)
 farm.itemdb.every = lambda: {1: item(1, 7, 5, 1)._replace(sell=5), 2: item(2, 7, 5, 1)}

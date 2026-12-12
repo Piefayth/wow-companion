@@ -16,8 +16,7 @@
 --
 -- A cast's kind is the window's only while nothing says otherwise: the cast failed or was
 -- interrupted (its cast GUID), the player cast again, or the window's sources are not what
--- that cast opens (skin and pick a creature, herb and mine a world object, disenchant an
--- item): then the window is told by its sources, and counted (cast.other). A creature's
+-- that cast opens: then the window is told by its sources, and counted (cast.other). A creature's
 -- window whose creature the game says is alive (UnitIsDead false while a token holds it) is
 -- no corpse: "living" (a pickpocket whose cast was missed), never kill loot. A window with no
 -- slots is an "empty" line (the cast's kind or fishing, and the place): a gather or catch that
@@ -76,8 +75,15 @@ local castGUID   -- and its cast GUID
 local castAt     -- and when it succeeded (GetTime)
 local aim        -- what the cast was sent at (UNIT_SPELLCAST_SENT): its target's name, and the soft
                  -- target's and the target's GUIDs and names then
--- the source each cast kind opens
-local OPENS = { skin = "npc", pick = "npc", herb = "object", mine = "object", disenchant = "item" }
+-- A node cast must not turn the next creature's ordinary loot into ore or herbs.
+-- For a dual-source profession, require that very creature as the cast target.
+local function opens(kind, src, guid)
+	if kind == "herb" or kind == "mine" then
+		return src == "object" or src == "npc" and aim and aim.name and
+			(aim.soft == guid and aim.softName == aim.name or aim.target == guid and aim.targetName == aim.name)
+	end
+	return (kind == "skin" or kind == "pick") and src == "npc" or kind == "disenchant" and src == "item"
+end
 
 -- an item link's suffix ID and bonus IDs ("item:id:enchant:gem1:gem2:gem3:gem4:suffix:unique:
 -- level:spec:modifiers:context:bonuses:bonus1:...", each field by its place: an empty one keeps its
@@ -109,16 +115,15 @@ local windowItem -- and its loot came out of an item (a container)
 -- What the cast that opened an empty window was aimed at: the soft target or the target as the cast
 -- was sent, the one whose name is the name the cast was sent at (a gathering clicked with the mouse is
 -- sent at what was clicked, whatever the soft target), still the same unit at the window, and of the
--- kind the cast opens (OPENS: a node or chest an object, skinning or a pocket a creature); else none
+-- kind the cast opens; else none
 -- (a guess is no source)
 local function aimed()
-	local want = OPENS[cast or ""]
-	if not (aim and aim.name and want) then return nil end
+	if not (aim and aim.name and cast) then return nil end
 	for _, u in ipairs({ { "softinteract", aim.soft, aim.softName }, { "target", aim.target, aim.targetName } }) do
 		local guid, name = u[2], u[3]
 		if guid and name == aim.name and H.Read("empty.now", UnitGUID(u[1])) == guid then
 			local src, id = H.Parse(guid)
-			if src == want then return src, id end
+			if opens(cast, src, guid) then return src, id end
 		end
 	end
 end
@@ -195,9 +200,9 @@ local function read(final)
 		rec.src, rec.id = H.Parse(rec.guid)
 	end
 	-- the cast is this window's only if every source is what that cast opens
-	if spell and OPENS[spell] then
+	if spell then
 		for _, rec in ipairs(recs) do
-			if rec.src ~= OPENS[spell] then
+			if not opens(spell, rec.src, rec.guid) then
 				H.Count("cast.other")
 				spell = nil
 				break
@@ -262,15 +267,16 @@ H.Events("Windows", {
 		spell = H.Read("cast.spell", spell)
 		cast = spell and gatherSpell[spell]
 		castGUID = cast and H.Read("cast.guid", guid)
+		if not castGUID or not aim or aim.cast ~= castGUID then aim = nil end
 		castAt = GetTime()
 		if spell and fishSpell[spell] then
 			local f = H.Read("fish.facing", GetPlayerFacing())
 			facing = f and math.floor(f * 1000 + 0.5) / 1000
 		end
 	end,
-	UNIT_SPELLCAST_SENT = function(_, target)
+	UNIT_SPELLCAST_SENT = function(_, target, guid)
 		cast, castGUID = nil, nil
-		aim = { name = H.Read("aim.name", target),
+		aim = { cast = H.Read("cast.guid", guid), name = H.Read("aim.name", target),
 			soft = H.Read("aim.soft", UnitGUID("softinteract")), softName = H.Read("aim.softname", (UnitName("softinteract"))),
 			target = H.Read("aim.target", UnitGUID("target")), targetName = H.Read("aim.targetname", (UnitName("target"))) }
 	end,

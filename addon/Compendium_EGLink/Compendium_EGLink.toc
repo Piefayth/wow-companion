@@ -4,24 +4,25 @@
 ## Group: WowCompanion
 ## Author: data: Efficient Games (CC BY 4.0); packed by WoW Companion
 
-Data.lua
-Data_npc1.lua
-Data_object1.lua
-Data_quest1.lua
-Data_questObj1.lua
-Data_vendor1.lua
-Data_trainer1.lua
-Data_loot1.lua
-Data_lootOf1.lua
-Data_flight1.lua
-Data_route1.lua
-Data_item1.lua
-Data_zoneQuests1.lua
-Data_lootQuest1.lua
-Data_encounter1.lua
-Data_roll1.lua
-Data_instance1.lua
-Data_turnIn1.lua
-Data_creaturePay1.lua
-Data_factionRep1.lua
-Data_also1.lua
+Data_Init_b92f4a8ea84cea30.lua
+Data_npc_22eddb9bee4dcece.lua
+Data_object_e0f501b5f693d13f.lua
+Data_quest_ccf10ef0837703ba.lua
+Data_questText_20e3fc3cde263d31.lua
+Data_questObj_69cb7d63be8ad18b.lua
+Data_vendor_4e73fcfe92661d76.lua
+Data_trainer_0f680058592ff9c1.lua
+Data_loot_18a58e9da37f701a.lua
+Data_lootOf_e0d069ea0d2d050e.lua
+Data_flight_06b1315ba1df339d.lua
+Data_route_adaf85673736fc1b.lua
+Data_item_a139ea9cf0ce957c.lua
+Data_zoneQuests_967aa4e44fd53e8e.lua
+Data_lootQuest_4f717a5d20a0e5be.lua
+Data_encounter_78cf0537f7cbc0e8.lua
+Data_roll_9c7e60380d5c75a2.lua
+Data_instance_fe85fae44bb2f576.lua
+Data_turnIn_6745d5abee7b0baf.lua
+Data_creaturePay_46615ef1d8a84ef2.lua
+Data_factionRep_ebcc9b393194f3f3.lua
+Data_also_49ca287904e06a7a.lua

@@ -497,7 +497,7 @@ local function sayYards(yards, doing)
 	yardsShown, doingShown = whole, doing
 end
 
-local DOING = { flight = "fly to %s", ride = "board", lift = "take lift to %s", enter = "enter", bearing = "to mapped edge", jump = "Cast %s" } -- what is done where the walk ends
+local DOING = { flight = "fly to %s", ride = "board", lift = "take lift to %s", passage = "through passage", enter = "enter", bearing = "to mapped edge", jump = "Cast %s" }
 
 local TELEPORTS = {
 	{ spell = 18960, name = "Teleport: Moonglade", place = "Nighthaven", cast = 10 },
@@ -537,8 +537,7 @@ local function spellWait(id)
 	return 0
 end
 local function itemCount(id)
-	local count = C_Item and C_Item.GetItemCount or GetItemCount
-	local n = count and count(id)
+	local n = C_Item and C_Item.GetItemCount(id)
 	return known(n) and n or 0
 end
 local function itemWait(id)
@@ -620,6 +619,8 @@ local function laterLegs(way, pace)
 		local l = way.legs[k]
 		if l.kind == "walk" then
 			lines[#lines + 1] = { c = l.to.c, kind = "walk", later = true, pts = l.path }
+		elseif l.kind == "passage" then
+			if l ~= way.passage then lines[#lines+1] = {c=prev.c,kind="walk",later=true,pts={prev,l.to}} end
 		elseif l.kind == "bearing" then
 			lines[#lines+1] = {c=prev.c, kind="bearing", later=true, pts={prev,l.to}}
 		elseif l.kind == "flight" then
@@ -792,7 +793,13 @@ local function wayOf(legs, cont, now, pace)
 	for i, l in ipairs(legs) do
 		pace()
 		if l.kind == "ride" and not l.at then way.untimed = true end
-		if l.kind == "walk" then
+		if l.kind == "passage" then
+			l.yards = distance(l.to.x,l.to.y,legs[i-1].to)
+			if not way.text then
+				way.passage, way.text = l, DOING.passage
+				way.path[#way.path+1] = l.to
+			end
+		elseif l.kind == "walk" then
 			local yards, swim = 0, 0
 			for m, p in ipairs(l.path) do
 				pace()
@@ -837,6 +844,8 @@ local function wayOf(legs, cont, now, pace)
 			if #way.parts == 1 then way.arrival = now + l.at end
 			part = { dry = 0, wet = 0, fixed = 0 }
 			way.parts[#way.parts + 1] = part
+		elseif l.kind == "passage" then
+			if l ~= way.passage then part.dry = part.dry + l.yards end
 		elseif l.kind == "walk" then
 			part.dry, part.wet = part.dry + l.yards - l.swim, part.wet + l.swim
 		elseif l.seconds then
@@ -844,6 +853,7 @@ local function wayOf(legs, cont, now, pace)
 		end
 	end
 	local last = legs[#legs]
+	if not way.text and legs.surface and legs.surface.window then way.text = "recorded approach" end
 	if last.kind == "bearing" then
 		way.gap = distance(last.to.x, last.to.y, legs[#legs-1].to)
 		if way.walks == #legs-1 then way.bearing = last.to end
@@ -1121,6 +1131,17 @@ end
 -- (asked again from the same place, the answer kept: a frame with nothing changed makes nothing)
 target = function(w, x, y, at)
 	if not (w.walk and at) then return end
+	if w.passage then
+		local b = w.passage.to
+		local link = WC.Travel.Data.passages[b.passage]
+		if WC.Travel.InPassage(at,x,y,link) then
+			-- Once across, retire the entrance corridor. The normal replan
+			-- starts from this side, never turning the player back to the arch.
+			if (x-b.x)^2+(y-b.y)^2 <= link.halfWidth^2 then return end
+			w.corners = nil
+			return b.x,b.y,distance(x,y,b),0,#w.path
+		end
+	end
 	local t = w.target
 	if t and t.x == x and t.y == y and t.at == at and t.walk == w.walk then return t[1], t[2], t[3], t[4], t[5] end
 	local cx, cy, yards, swum, k, mk, corners = WC.Travel.Steer(w.walk, at, x, y)
@@ -1460,7 +1481,10 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 			if not falling then fresh = fix(aim,sample.c,sample.x,sample.y,sample.z,sample.ze,sample) end
 		end
 		if not falling then locate(aim,cont,north,west) end
-		if prior and fresh and (not aim.at or prior.p ~= aim.at.p or prior.a ~= aim.at.a) then
+		-- A new polygon isn't necessarily a different floor. Keep the walk
+		-- only if it can still steer from the newly measured surface.
+		if prior and fresh and (not aim.at or prior.p ~= aim.at.p or prior.a ~= aim.at.a)
+			and not (aim.way and target(aim.way,north,west,aim.at)) then
 			reset(aim)
 			aim.want = true
 		end

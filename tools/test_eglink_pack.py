@@ -95,6 +95,8 @@ def main():
     datasets = {
         "quest_scan": {"described": {"500": {"title": "Alliance errand", "factions": {"Alliance": 3, "Horde": 2}}}},
         "quests.enUS": {"quests": {"500": {"title": "Alliance errand", "level": 10, "raceMask": "0000000100000001",
+                                           "objectivesText": "Bring $1oa to Marin; then return.",
+                                           "description": "Hello $n.$B$BGo\tupstairs.",
                                            "rewards": {"xpDifficulty": 4, "xpMultiplier": 1},
                                            "objectives": [{"type": "item", "objectId": 700, "amount": 2}]}}},
         # a |quest key: its loot over every quest the wolf was tied to, and per quest (500 asks for 700; 501
@@ -110,7 +112,7 @@ def main():
                                         "bartered": {"?": {"5": 0}, "2": {"4": 23}}}}}}},
         "trainers": {"trainers": {"600": {"services": {"19": {"abilities": ["A+B, 2"], "step": True,
                                         "profession": False, "bartered": {"1": {"7": 5}}}}}}},
-        "npcs": {"npcs": {"600": {"name": "Wolf"}}},
+        "npcs": {"npcs": {"600": {"name": "Wolf"}}, "objects": {"800": {"takes": {"502": {}}}}},
         "creature_details.enUS": {"creatures": {"600": {"type": 1}}},
     }
     eglink_pack.eglink.dataset = lambda build, name: datasets.get(name)
@@ -120,6 +122,9 @@ def main():
     assert dict(recs["vendor"])[600].split("\t")[0].split(",")[6:] == ["item:8#2", "2:4:23+?:5:0", "1"]
     assert dict(recs["trainer"])[600].split("\t")[0].split(",")[5:] == ["1:7:5", "A%2BB%2C%202", "0", "1", "1"]
     quest = dict(recs["quest"])[500].split("\t")
+    assert dict(recs["questText"])[500] == "Bring [amount] to Marin; then return.\tHello [name].\n\nGo upstairs."
+    assert not quest[14], "a name in text isn't a hand-in observation"
+    assert dict(recs["quest"])[502].split("\t")[14] == "o800", "hand-in lost without cached quest"
     if quest[11] != "A":
         problems.append("a quest both sides scanned, for the Alliance's races: side %r" % quest[11])
     if quest[8] != "500":

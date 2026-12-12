@@ -88,6 +88,75 @@ need(hasInstTick, "quest 214 Where section should not point at giver's Westfall 
 -- Objective ID preserved on quest cache objectives (Quest 2: Sharptalon's Claw, startItem + objectiveId)
 local q2 = Cl.Quest(2)
 need(q2 and q2.objectives[1] and q2.objectives[1].objectiveId == 379945, "quest 2 missing objectiveId 379945")
+
+-- The quest page must not confuse instructions, the giver and the recipient.
+local function section(q, key)
+	for _, s in ipairs(C.BookZoneModel.questSections(q)) do
+		if s.part == key then return s.rows, s.label, s.right end
+	end
+	return {}
+end
+local function mentions(q, key, words)
+	for _, r in ipairs(section(q, key)) do
+		if (r.name or ""):find(words, 1, true) then return true end
+	end
+end
+need(mentions(8283, "instructions", "Vish Kozus"), "Deathclasp: missing written instructions")
+need(mentions(8283, "description", "Watchtower"), "Deathclasp: missing location in description")
+for q, id in pairs({[1125]=13220, [8280]=15191, [5961]=11878}) do
+	local found
+	local rows, title = section(q, "handed-in-at")
+	need(title == "Turn in to", "observed recipient not presented plainly for " .. q)
+	for _, r in ipairs(rows) do
+		if r.dest and r.dest.place.key == "npc:" .. id then found = true end
+	end
+	need(found, "missing observed recipient for " .. q)
+end
+local ready = C.Ready
+C.Ready = function() return false end
+local pending = section(8320, "handed-in-at")[1]
+need(pending and not pending.dest and pending.name:find("Checking"), "premature answer while reading journal")
+C.Ready = function() return true end
+for q, id in pairs({[8320]=15270, [7926]=14828}) do
+	local rows, title, status = section(q, "handed-in-at")
+	local r = rows[1]
+	need(title == "Possible recipient" and status == "Not confirmed" and #rows == 1
+		and r.dest and r.dest.place.key == "npc:" .. id, "missing reviewed lead for " .. q)
+	need(#PROVIDED.compendium.thing("quest", q).turnins == 0, "lead escaped into recorded hand-ins")
+end
+local zone = C.BookZoneModel
+zone.possibleRecipients[987653] = { 15270, 14828, 99999999 }
+local options, title = section(987653, "handed-in-at")
+need(title == "Possible recipients" and #options == 2 and options[1].dest and options[2].dest
+	and options[1].dest.place.key ~= options[2].dest.place.key, "multiple leads not independently browsable")
+zone.possibleRecipients[987653] = nil
+local quest = Cl.Quest(8320)
+local old = quest.enders
+quest.enders = { {npc=15270}, {npc=15270} }
+local confirmed, label = section(8320, "handed-in-at")
+need(label == "Turn in to" and #confirmed == 1 and confirmed[1].dest.place.key == "npc:15270",
+	"new observations must replace leads and deduplicate")
+quest.enders = old
+local dungeon, heading = section(4867, "handed-in-at")
+need(heading == "Turn in inside" and #dungeon == 1 and dungeon[1].dest.place.key == "instance:229"
+	and dungeon[1].right == "Recipient unknown" and not dungeon[1].name:find("hidden"), "dungeon without a speaker")
+local unknown = section(8283, "handed-in-at")
+need(#unknown == 1 and unknown[1].name == "Recipient unknown" and not unknown[1].dest, "unverified external IDs linked")
+local beforeIndex, beforeText = C_QuestLog.GetLogIndexForQuestID, GetQuestLogQuestText
+local index, calls = 9, 0
+C_QuestLog.GetLogIndexForQuestID = function(q) if q == 987654 then return index end end
+GetQuestLogQuestText = function(i)
+	calls = calls + 1
+	if i == 9 then return "A note.", "Take this to Mira." end
+end
+need(mentions(987654, "instructions", "Mira"), "live log without a cached definition")
+local missing = section(987654, "handed-in-at")
+need(#missing == 1 and missing[1].kind == "fact" and not missing[1].dest and missing[1].name == "Recipient unknown",
+	"prose alone must give a read-only unknown, not an observed recipient")
+C.Ready = ready
+index, calls = 0, 0
+need(#section(987654, "instructions") == 0 and calls == 0, "stale log instructions after removal")
+C_QuestLog.GetLogIndexForQuestID, GetQuestLogQuestText = beforeIndex, beforeText
 return errs
 """)
     for e in errs.values():
@@ -153,13 +222,13 @@ need(hq3802 and #hq3802.takes > 0 and hq3802.takes[1].instance == 230, "quest 38
 local qsecs3802 = C.BookZoneModel.questSections(3802)
 local hasBrdTurnin = false
 for _, s in ipairs(qsecs3802) do
-	if s.label == "Handed in at" then
+	if s.label == "Turn in inside" then
 		for _, r in ipairs(s.rows) do
 			if r.dest and r.dest.place.key == "instance:230" then hasBrdTurnin = true end
 		end
 	end
 end
-need(hasBrdTurnin, "quest 3802 Handed in at missing Blackrock Depths (instance:230) door")
+need(hasBrdTurnin, "quest 3802 Turn in inside missing Blackrock Depths (instance:230) door")
 return errs
 """)
     for e in errs.values():
