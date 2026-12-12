@@ -57,6 +57,17 @@ t:SetLive(live, "", "Claude", "replacement")
 assert(fs:GetAlpha()<1)
 t:Clear()
 assert(fs:GetAlpha()==1 and not t.content.OnUpdate and not next(t.motion.ink))
+local original="Café ❤️ 😄 ✓ ✗" .. string.char(7) .. "end"
+local readable="Café [love] :D [ok] [failed] end"
+live=t:AddLive("Claude","Reading")
+t:SetLive(live,"Reading ⚠️","Claude",original)
+assert(live.line.fs:GetText()=="Reading [warning]")
+assert(live.body.fs:GetText()==readable and live.text==original, "draft contains a missing glyph")
+t:Clear()
+local entry={who="claude",text=original}
+t:Add(entry)
+assert(t.rows[#t.rows].fs:GetText()==readable, "saved reply contains a missing glyph")
+assert(entry.text==original and t.currentTurn.raw[1]==original, "source and copy must keep original UTF-8")
 return "grew"
 """
 
@@ -190,6 +201,7 @@ local function activity(steps, event, text, thought, count)
     WC.Jobs.Preview({kind=0,slot="",lead=10,attempt=1,round=0,revision=n,phase=event==0 and 1 or 2,
         tool=event==0 and 0 or 1,tool_event=event,caption=event==0 and "Thinking" or text,detail=text,
         steps=steps,total_steps=count or #steps,active_tools=active,active_helpers=0,thought=thought or ""})
+    assert(line.fs:GetAlpha()==1 and not t.motion.ink[line.fs], "command blink: "..line.fs:GetAlpha())
 end
 local function step(status,label,secs) return {status=status,tool=1,label=label,secs=secs or 0} end
 local a,b,c = step(1,"Reading |T"),step(2,"Searching",2),step(3,"Checking",4)
@@ -204,17 +216,17 @@ live.toggle:OnClick("LeftButton")
 activity({a},1,a.label)
 collapsed()
 local toggle=live.toggle
-assert(toggle.ignored and toggle.label:GetText()=="Details (1) ▸" and line.fs:GetText():find("▸"))
+assert(toggle.ignored and toggle.label:GetText()=="Details (1)" and line.fs:GetText():find("|A:common-icon-forwardarrow:12:12|a",1,true))
 assert(line.fs:GetWidth()+line.reserve==toggle:GetWidth() and toggle.label:GetWidth()<line.reserve)
 activity({a,step(1,"Searching")},1,a.label)
 collapsed()
 assert(line.fs:GetText():find("(+1)",1,true))
 activity({a,b},2,b.label)
 collapsed()
-assert(line.fs:GetText():find("✓"))
+assert(line.fs:GetText():find("|A:common-icon-checkmark:12:12|a",1,true))
 activity({a,c,b},3,c.label)
 collapsed()
-assert(line.fs:GetText():find("✗"))
+assert(line.fs:GetText():find("|A:common-icon-redx:12:12|a",1,true))
 activity({a,c,b},0,"Planning","Planning |H")
 collapsed()
 assert(line.fs:GetText():find("Planning"))
@@ -236,8 +248,8 @@ local function choose(label)
 end
 choose("Show activity details")
 local f=live.drawer
-assert(body.y>y and f:IsVisible() and toggle.label:GetText()=="Hide (3) ▾")
-for i,want in ipairs({"▸","✗","✓","Planning ||H"}) do
+assert(body.y>y and f:IsVisible() and toggle.label:GetText()=="Hide (3)")
+for i,want in ipairs({"|A:common-icon-forwardarrow:12:12|a","|A:common-icon-redx:12:12|a","|A:common-icon-checkmark:12:12|a","Planning ||H"}) do
     assert(f.lines[i].maxLines==1 and f.lines[i]:GetText():find(want,1,true))
 end
 assert(f.lines[1]:GetText():find("Reading ||T",1,true) and f.lines[1]:GetText():find("live"))
