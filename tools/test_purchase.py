@@ -477,9 +477,9 @@ def scenarios():
     g.M.Event("COMMODITY_PRICE_UPDATED", 3730, 35462)
     check("a quote over the limit confirmed", "Confirm" not in calls(lua))
     check("a quote over the limit not told to the step that pressed it: %r" % failures(lua),
-          failures(lua) == [(832, "200 for 35462c total, cap 29800c")])
+          failures(lua) == [(832, "200 for 35462c total, maximum average 149c")])
     check("the failed step's record has no why or by",
-          any(t.get("step") == "failed" and t.get("why") == "200 for 35462c total, cap 29800c" and t.get("by") == 832
+          any(t.get("step") == "failed" and t.get("why") == "200 for 35462c total, maximum average 149c" and t.get("by") == 832
               for t in record(lua)))
     # refused before anything is sent: the house closed
     lua = world()

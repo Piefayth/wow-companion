@@ -48,8 +48,7 @@
 -- is read with WC.Trade.Text(n, who). Whoever presses may name itself first, in the same frame
 -- (WC.Trade.By(who): an errand's press, its errand's id): the act carries it as `by` into its record,
 -- AH_BOUGHT, AUCTION_POSTED and AH_GONE, and its failure, AH_PRESS_FAILED(by, why) on the bus:
---   WC.Trade.Buy(itemID, units, limit, onDone, hold, expect)  a commodity at most `limit` each (the
---     mean). A displayed total (expect) authorizes that exact price. A change needs another press.
+--   WC.Trade.Buy(itemID, units, limit, onDone, hold, expect)  a commodity with a maximum average unit price. A displayed total (expect) authorizes that exact price. A change needs another press.
 --     WC.Trade.Pending() is the purchase
 --     open (its total once quoted); the bus says AH_BUY at each change
 --   WC.Trade.BuyListing(auctionID, buyout, itemID)  one listing at its buyout; the house's refusal is
@@ -96,13 +95,17 @@ local cancel   -- kept across house visits until a reply or this house's full li
 local reconciledCancel -- an unlabelled reply can still belong to an earlier, list-settled cancel
 local posting -- the one post path (below)
 
-local owned = {}     -- the player's listings as the house last sent them
-local ownedRead      -- the house has sent them since it was opened
+local owned, ownedRead, revision = {}, nil, 0
+local function invalidate(status)
+	ownedRead = { status = status, house = openHouse(), complete = false, revision = revision,
+		at = ownedRead and ownedRead.at, character = ownedRead and ownedRead.character }
+end
 local reads -- the reads of the house (below): every query of ours goes out through their pump
 -- the house as every send here makes it: each recorded (HouseLog.lua)
 local ah = WC.HouseLog.Wrap(C_AuctionHouse)
 function T.AskOwned()
 	local query = reads.Owned()
+	if query and not (ownedRead and ownedRead.complete) then invalidate("pending") end
 	if cancel and not cancel.query and cancel.house == openHouse() then cancel.query = query end
 end
 
@@ -173,7 +176,12 @@ local purchase = WC.PurchaseModel.New({
 		WC.Send(event, ...)
 	end,
 	-- an item's listings, every version's (the reads' LookItem: Blizzard's buy flow)
-	search = function(id, done) T.LookItem(id, function(l, why) done(l and l.rows, why) end) end,
+	search = function(id, done)
+		T.LookItem(id, function(l, why)
+			if why or not (l and l.full) then return done(nil, why or "Incomplete listings") end
+			done(l.rows)
+		end)
+	end,
 	after = function(s_, fn) C_Timer.After(s_, fn) end,
 })
 
@@ -261,6 +269,11 @@ end)
 -- (`wow-companion strip --look <id> ...`: the `look` message, below).
 reads = WC.ReadModel.New({
 	ah = ah, order = Enum.AuctionHouseSortOrder, agent = agentCode,
+	ownedTimeout = function(query)
+		if ownedRead and not ownedRead.complete then invalidate("unavailable") end
+		if cancel and cancel.query == query then cancel.query = nil end
+		WC.Send("AH_OWNED")
+	end,
 	house = openHouse,
 	home = function() return UnitFactionGroup("player") end,
 	looks = function(h)
@@ -333,8 +346,8 @@ local function bidsListOf(who)
 	end
 end
 function T.OpenBids(who)
-	local rows, total = WC.PurchaseModel.OpenBids(trades(who), time(), bidsListOf(who))
-	return { rows = rows, total = total }
+	local rows, total, ended = WC.PurchaseModel.OpenBids(trades(who), time(), bidsListOf(who))
+	return { rows = rows, total = total, ended = ended }
 end
 -- whether this visit's search read that auction (its buyout known as the house holds it now): a press
 -- on it acts on nothing read before the house was opened
@@ -466,16 +479,23 @@ posting = WC.PostModel.New({
 -- by: T.Look's key), link, units, total, each, status ("active" or "sold"), left (seconds) }. The
 -- house's buyoutAmount here is a unit's price while the listing is active (8 Smallfish posted at 89c each read 89, 2026-12-05) and the sale's total once sold (a sold row
 -- of 28 Mageweave read 11172, 3s 99c each, 2026-11-30).
-function T.Listings() return owned end
+function T.Listings()
+	local h = openHouse() or UnitFactionGroup("player")
+	if not ownedRead or ownedRead.house ~= h then return {}, { status = "unavailable", complete = false } end
+	return owned, ownedRead
+end
 
 -- Each auction's units sold, as far as the list proves them: its sold rows' units (sales whose money the
 -- house still holds), and its post's units less those still listed, or less those a cancel took back
 -- (posted = sold + listed + taken back). The record's sold lines rise to the most proven, a line each
 -- rise: one line an auction kept a commodity's first part alone (Light Feather 73 of 200, 2026-12-08)
 local function soldSince(seen)
-	local had = {}
+	local had, gross = {}, {}
 	for _, t in ipairs(trades()) do
-		if t.ev == "sold" then had[t.auction] = (had[t.auction] or 0) + t.units end
+		if t.ev == "sold" and seen[t.auction] then
+			had[t.auction] = (had[t.auction] or 0) + t.units
+			gross[t.auction] = (gross[t.auction] or 0) + t.total
+		end
 	end
 	for auction, s in pairs(seen) do
 		local p, c = find("posted", auction), find("cancelled", auction)
@@ -484,8 +504,8 @@ local function soldSince(seen)
 		if p and c then proven = math.max(proven, p.units - c.units) end
 		local units = proven - (had[auction] or 0)
 		if units > 0 then
-			local each = s.sold > 0 and s.soldTotal / s.sold or s.each or p.each
-			note("sold", { auction = auction, id = s.id, units = units, total = math.floor(units * each + 0.5) })
+			local total = proven == s.sold and s.soldTotal - (gross[auction] or 0) or units * (s.each or p.each)
+			if total > 0 then note("sold", { auction = auction, id = s.id, units = units, total = total }) end
 		end
 	end
 end
@@ -507,28 +527,38 @@ local function finishCancel(why)
 end
 
 local function onOwned()
+	local h = openHouse()
+	if not h then return end
+	invalidate("unavailable")
 	if not C_AuctionHouse.HasFullOwnedAuctionResults() then return end
-	local h, through = openHouse(), #trades()
-	wipe(owned)
-	ownedRead = h ~= nil
-	local active, seen = {}, {} -- seen: auctionID -> { id, sold, soldTotal, listed, each } (soldSince)
-	for i = 1, C_AuctionHouse.GetNumOwnedAuctions() do
+	local n = C_AuctionHouse.GetNumOwnedAuctions()
+	if type(n) ~= "number" or n < 0 or n ~= math.floor(n) then return end
+	local through, rows, active, seen = #trades(), {}, {}, {}
+	for i = 1, n do
 		local a = C_AuctionHouse.GetOwnedAuctionInfo(i)
-		if a then
-			local sold = a.status == Enum.AuctionStatus.Sold
-			local n, raw = math.max(1, a.quantity or 1), a.buyoutAmount or 0
-			local each = sold and math.floor(raw / n) or raw
-			local total = sold and raw or raw * n
-			owned[#owned + 1] = { auction = a.auctionID, id = a.itemKey.itemID, key = a.itemKey, link = a.itemLink, units = a.quantity,
-				total = total, each = each, status = sold and "sold" or "active",
-				left = a.timeLeftSeconds }
-			if not sold then active[a.auctionID] = owned[#owned] end
-			local s = seen[a.auctionID] or { id = a.itemKey.itemID, sold = 0, soldTotal = 0 }
-			seen[a.auctionID] = s
-			if sold then s.sold, s.soldTotal = s.sold + a.quantity, s.soldTotal + total
-			else s.listed, s.each = (s.listed or 0) + a.quantity, each end
+		if not (a and a.auctionID and a.auctionID > 0 and a.itemKey and a.itemKey.itemID and a.itemKey.itemID > 0
+			and a.quantity and a.quantity > 0
+			and a.buyoutAmount and a.buyoutAmount > 0) then return end
+		local sold = a.status == Enum.AuctionStatus.Sold
+		if not sold and (a.status ~= Enum.AuctionStatus.Active or active[a.auctionID]) then return end
+		local units, id = a.quantity, a.itemKey.itemID
+		local total = sold and a.buyoutAmount or a.buyoutAmount * units
+		local row = { auction = a.auctionID, id = id, key = a.itemKey, link = a.itemLink, units = units,
+			total = total, each = total % units == 0 and total / units or nil,
+			status = sold and "sold" or "active", left = a.timeLeftSeconds }
+		rows[i] = row
+		local s = seen[a.auctionID] or { id = id, sold = 0, soldTotal = 0 }
+		if s.id ~= id then return end
+		seen[a.auctionID] = s
+		if sold then
+			s.sold, s.soldTotal = s.sold + units, s.soldTotal + total
+		else
+			active[a.auctionID], s.listed, s.each = row, units, row.each
 		end
 	end
+	owned, revision = rows, revision + 1
+	ownedRead = { status = n == 0 and "completed-empty" or "ready", complete = true,
+		house = h, character = me(), at = time(), revision = revision }
 	local query = reads.Event("OWNED_AUCTIONS_UPDATED") -- may send the next query after the rows are copied
 	if query and cancel and cancel.house == h and cancel.query == query then
 		reconciledCancel = true
@@ -564,8 +594,8 @@ end
 -- listing is its active row (a commodity's auction sold in part is also its sold rows, under one ID)
 function T.CanCancel(auctionID)
 	if not openHouse() then return false, "Not here" end
-	if not ownedRead then return false, "Reading" end
 	if cancel or purchase.Sending() or posting.Sending() then return false, "Busy" end
+	if not (ownedRead and ownedRead.complete and ownedRead.house == openHouse()) then return false, "Reading" end
 	local a
 	for _, x in ipairs(owned) do if x.auction == auctionID and x.status == "active" then a = x end end
 	if not a then return false, "Gone" end
@@ -695,8 +725,11 @@ function T.Text(n, who)
 	local here = who == me()
 	local lines = { here and ("%s: %s, house %s"):format(who, money(GetMoney()), openHouse() or "closed")
 		or ("%s (not logged in: gold and listings unknown here)"):format(who), "== listings ==" }
-	for _, a in ipairs(here and owned or {}) do
-		lines[#lines + 1] = ("%d %s x%d at %s each, %s%s"):format(a.auction, name(a.id), a.units or 0, money(a.each),
+	local rows, read = T.Listings()
+	if here and not read.complete then lines[#lines + 1] = "Listings " .. read.status end
+	if here and read.at then lines[#lines + 1] = "Last read " .. date("%m-%d %H:%M", read.at) end
+	for _, a in ipairs(here and rows or {}) do
+		lines[#lines + 1] = ("%d %s x%d for %s total, %s%s"):format(a.auction, name(a.id), a.units, money(a.total),
 			a.status, a.left and (", " .. math.floor(a.left / 60) .. " min left") or "")
 	end
 	lines[#lines + 1] = "== record =="
@@ -794,7 +827,8 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 	if event == "UI_ERROR_MESSAGE" or event == "CHAT_MSG_SYSTEM" then return end
 	if event == "AUCTION_HOUSE_SHOW" then
 		reads.Event(event)
-		ownedRead = false
+		owned, ownedRead = {}, nil
+		invalidate("pending")
 		-- the player's auctions and bids asked, each in its turn (the reads' pump)
 		T.AskOwned()
 		T.AskBids()
@@ -816,6 +850,7 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 		end
 	elseif event == "OWNED_AUCTIONS_UPDATED" then
 		onOwned()
+		WC.Send("AH_OWNED")
 	elseif event == "AUCTION_CANCELED" then
 		if cancel then
 			if not reconciledCancel then finishCancel() end

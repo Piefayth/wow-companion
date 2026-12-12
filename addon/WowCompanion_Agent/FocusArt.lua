@@ -108,11 +108,11 @@ end
 local POINTER = ART:format("Focus-Pointer")
 local SIZE = 24 / 0.8 -- 24 units on screen; the cursor texture is drawn at 0.8
 
-local function ours(button)
+local function root(button)
 	local window, panel = _G.WowCompanionLog, _G.WowCompanionPanel
 	local f = button
 	while f do
-		if f == window or f == panel then return true end
+		if f == window or f == panel then return f end
 		f = f.GetParent and f:GetParent()
 	end
 	return false
@@ -126,7 +126,8 @@ end
 local function sync()
 	local tex, nav = cursor()
 	if not tex then return end
-	if ours(nav.currentButton) then
+	local owner = root(nav.currentButton)
+	if owner then
 		if not K.saved then
 			local r, g, b, a = tex:GetVertexColor()
 			K.saved = { tex:GetAtlas(), r, g, b, a }
@@ -134,7 +135,7 @@ local function sync()
 		tex:SetTexture(POINTER)
 		tex:SetTexCoord(0, 1, 0, 1)
 		tex:SetSize(SIZE, SIZE)
-		tex:SetVertexColor(1, 1, 1, WC.Window.PointerIdle() and 0 or 1)
+		tex:SetVertexColor(1, 1, 1, (owner == _G.WowCompanionPanel or WC.Mouse() or WC.Window.PointerIdle()) and 0 or 1)
 	elseif K.saved then
 		local s = K.saved
 		K.saved = nil
@@ -147,9 +148,17 @@ local function hook()
 	local nav = _G.SmartNavigation
 	if not nav then return end
 	for _, name in ipairs({ "SelectButton", "ClearActiveFrames", "UpdateCursorColor",
-		"SetOverrideIconAtlas", "ClearOverrideIconAtlas" }) do
+		"SetOverrideIconAtlas", "ClearOverrideIconAtlas", "SetTargetButtonForFrame" }) do
 		if type(nav[name]) == "function" then
 			WC.KeptSecureHook(K, name, nav, name, function() WC.Safely("focus art", sync) end)
+		end
+	end
+	local pointer = nav.Pointer
+	if pointer then
+		for _, name in ipairs({ "Show", "SetShown", "SetPoint" }) do
+			if type(pointer[name]) == "function" then
+				WC.KeptSecureHook(K, "pointer" .. name, pointer, name, function() WC.Safely("focus art", sync) end)
+			end
 		end
 	end
 end

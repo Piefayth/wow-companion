@@ -129,18 +129,18 @@ function mailLines(t, m, named, showChart)
 		lines[1] = { text = "SOLD", kind = "head", cols = true, value = left }
 		lines[2] = (itemLine(id, m.name, nil, n))
 		if m.other then lines[#lines + 1] = { text = "Buyer", value = m.other } end
-		local bid, deposit, cut = m.bid or 0, m.deposit or 0, m.cut or 0
-		lines[#lines + 1] = { text = "Sale", value = money(bid) }
-		lines[#lines + 1] = { text = "Deposit", value = money(deposit) }
-		lines[#lines + 1] = { text = "Cut", value = cut > 0 and ("-" .. money(cut)) or money(0), kind = cut > 0 and "bad" or nil }
+		local bid, deposit, cut = m.bid, m.deposit, m.cut
+		lines[#lines + 1] = { text = "Sale", value = bid and money(bid) or "Unknown" }
+		lines[#lines + 1] = { text = "Deposit", value = deposit and money(deposit) or "Unknown" }
+		lines[#lines + 1] = { text = "Cut", value = not cut and "Unknown" or cut > 0 and ("-" .. money(cut)) or money(0), kind = cut and cut > 0 and "bad" or nil }
 		if m.invoice == "seller" then
-			lines[#lines + 1] = { text = "Received", value = money(bid + deposit - cut), kind = "title" }
+			lines[#lines + 1] = { text = "Received", value = money(m.money), kind = "title" }
 		else
-			lines[#lines + 1] = { text = "Coming", value = money(bid + deposit - cut), kind = "title" }
+			lines[#lines + 1] = { text = "Coming", value = m.expected and money(m.expected) or "Unknown", kind = "title" }
 			-- in the player's own clock (Blizzard's GameTime_GetFormattedTime), as every time of ours
 			if m.etaHour then lines[#lines + 1] = { text = "At", value = WC.Style.ClockAt(m.etaHour, m.etaMin or 0) } end
 		end
-		if id then showChart(t, id, math.floor(bid / n)) end
+		if id then showChart(t, id, bid and math.floor(bid / n)) end
 	elseif m.returned then
 		items(lines, m, m.houseKind == "canceled" and "CANCELED" or "EXPIRED", named)
 		if lines[1] then lines[1].value = left end
@@ -236,15 +236,18 @@ end
 local inbox = { id = "inbox", title = "Inbox", layout = "split", icon = function() return MAIL_ICON end }
 -- Live headers or this character's last reading. A pending-mail flag is not a count.
 function inbox.summary()
-	local letters, more, at = WC.Mail.Letters()
-	local new = not WC.Mail.Open() and HasNewMail and HasNewMail()
-	if not letters and WC.Mail.Open() then return "Loading mail" end
-	if not letters then return new and "New mail - visit mailbox" or "Not checked yet" end
-	local n, unread = #letters + (more or 0), 0
+	local letters, more, at, status = WC.Mail.Letters()
+	if status == "new" then return "New mail — visit a mailbox" end
+	if not letters then
+		if not WC.Mail.Open() then return "Not checked yet" end
+		return status == "unavailable" and "Could not read inbox — reopen mailbox" or "Loading mail"
+	end
+	local n, unread = #letters, 0
 	for _, m in ipairs(letters) do if not m.read then unread = unread + 1 end end
 	local words = n == 0 and "No mail" or ("%d %s"):format(n, n == 1 and "letter" or "letters")
-	if unread > 0 then words = words .. (", %d unread%s"):format(unread, more > 0 and " shown" or "") end
-	if at then return (new and "New mail; " or "") .. "Last checked " .. WC.Style.Ago(at) .. ": " .. words end
+	if more > 0 then words = ("%d of %d letters loaded"):format(n, n + more)
+	elseif unread > 0 then words = words .. (", %d unread"):format(unread) end
+	if at then return words .. " (checked " .. WC.Style.Ago(at) .. ")" end
 	return words
 end
 inbox.head = gold
@@ -291,7 +294,7 @@ function inbox.items()
 	end
 	local full = things > 0 and C_Container.CalculateTotalNumberOfFreeBagSlots() == 0
 	local taking, cant = WC.Mail.Taking(), select(2, WC.Mail.CanCollect())
-	local detail = more > 0 and "More mail not shown" or #mails == 0 and "No mail" or "No free contents"
+	local detail = more > 0 and "More mail not shown" or #mails == 0 and inbox.summary() or "No free contents"
 	if full then detail = "Bags full: items stay"
 	elseif missing then detail = "Loading attachments"
 	elseif things == 0 and coins > 0 then detail = "Money only"

@@ -47,7 +47,7 @@ WC = {
 	Saved = function() end, Safely = function(_, f, ...) return f(...) end,
 	Module = function() return { On = function() end } end,
 	Style = quiet(), Use = function() end,
-	Market = { Open = function() return nil end },
+	Market = { Open = function() return MARKET_OPEN end },
 	House = { Here = function() return "Horde" end, Cut = function() return 0.05 end,
 		Pays = function(total) return math.floor(total * 0.95) end },
 }
@@ -296,6 +296,15 @@ assert(#letters == 2 and letters[2].subject == "Two" and not letters[1].read and
 FIRE("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", MAIL)
 local kept, _, at = WC.Mail.Letters()
 assert(#kept == 2 and kept[1].sender == "A" and at)
+local function arrived(n)
+	local revision = WC.Mail.Revision()
+	HasNewMail = function() return true end
+	FIRE("UPDATE_PENDING_MAIL")
+	local saved, _, _, status = WC.Mail.Letters()
+	assert(#saved == n and status == "new" and WC.Mail.Revision() > revision and SENT[#SENT]=="MAIL_CHANGED")
+	HasNewMail = nil
+end
+arrived(2)
 INBOX = {}
 FIRE("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", MAIL)
 assert(WC.Mail.Letters() == nil and select(2,WC.Mail.CanCollect()) == "Loading mail")
@@ -303,6 +312,7 @@ assert(#WowCompanionMarketDB.mailSeen["Tester Realm"].letters == 2) -- cold zero
 FIRE("MAIL_INBOX_UPDATE")
 assert(#WC.Mail.Letters() == 0)
 FIRE("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", MAIL)
+arrived(0)
 FIRE("MAIL_INBOX_UPDATE") -- may precede the interaction's show
 FIRE("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", MAIL)
 assert(#WC.Mail.Letters() == 0)
@@ -502,6 +512,13 @@ if WAY == "control" then
 			if i == 1 then return { auctionID = 1, itemKey = { itemID = 4234 }, itemLink = "L4234", quantity = 2, buyoutAmount = 10, status = Enum.AuctionStatus.Sold } end
 			return { auctionID = 1, itemKey = { itemID = 4234 }, itemLink = "L4234", quantity = 3, buyoutAmount = 5, status = 0 }
 		end
+		house("OWNED_AUCTIONS_UPDATED")
+		local valid = ah.GetOwnedAuctionInfo
+		ah.GetOwnedAuctionInfo = function(i) if i ~= 2 then return valid(i) end end
+		house("OWNED_AUCTIONS_UPDATED")
+		local _, state = WC.Trade.Listings()
+		assert(not state.complete and not WC.Trade.CanCancel(1), "a missing owned row established absence")
+		ah.GetOwnedAuctionInfo = valid
 		house("OWNED_AUCTIONS_UPDATED")
 		local _, _, a = WC.Trade.CanCancel(1)
 		if not (a and a.status == "active" and a.units == 3) then problems[#problems + 1] = "a cancel took a sold part of its auction" end
@@ -875,6 +892,20 @@ end""")
         "items = { [1] = { id = 5504, n = 20 } }, system = true } TICK(5)")
     want("mail shown mid-take leaves the take landed", "buyer 5504 x20" in lua.eval("COLLECTED()"), True)
     calls()
+    run("""
+        FILL() WowCompanionMarketDB.trades = {}
+        local m = WC.Mail.Inbox()[4]
+        WC.Mail.Take(m, m.items[1])
+        local pending = C_Mail.IsCommandPending
+        C_Mail.IsCommandPending = function() return true end
+        PENDING = nil
+        TICK(8)
+        assert(WC.Mail.Collection().status == "interrupted" and not WC.Mail.CanCollect())
+        C_Mail.IsCommandPending = pending
+        FIRE("MAIL_INBOX_UPDATE")
+        assert(WC.Mail.CanCollect() and COLLECTED() == "")
+    """)
+    calls()
     # a MAIL_FAILED naming another item is not this take's
     run("FILL() WowCompanionMarketDB.trades = {} local m = WC.Mail.Inbox()[4] WC.Mail.Take(m, m.items[1]) FIRE('MAIL_FAILED', 999) TICK(5)")
     want("a failure naming another item leaves this take landed", "buyer 5504 x20" in lua.eval("COLLECTED()"), True)
@@ -929,6 +960,7 @@ end""")
     # Feather 73 of 200, 2026-12-08); a sold row is the units whose money the house still holds
     run("""
         WowCompanionMarketDB.trades = { ['Tester Realm'] = { { ev = 'posted', auction = 77, id = 17056, units = 200, each = 649, at = 0 } } }
+        MARKET_OPEN = "Horde"
         OWNED = {}
         C_AuctionHouse.GetNumOwnedAuctions = function() return #OWNED end
         C_AuctionHouse.HasFullOwnedAuctionResults = function() return true end
@@ -965,6 +997,8 @@ end""")
         "OWNED_READ({ { 77, 17056, 30, 19470, 1 } })")
     want("cancelled: the post less what came back", lua.eval("SOLD()"), "77:73:47377 77:67:43483 78:5:500 78:3:300 77:10:6490")
 
+    run("OWNED_READ({{79,2589,3,101,1}}) OWNED_READ({{79,2589,4,136,1}})")
+    assert lua.eval("SOLD()").endswith("79:3:101 79:1:35")
     # a house invoice the game has not given yet is not taken from (taken, its money left no line,
     # 2026-12-08 23:47): said, and taken and noted once it is read
     run("FILL() WowCompanionMarketDB.trades = {} INBOX[1].unloaded = true SAID = {} WC.Mail.Collect() TICK(40)")

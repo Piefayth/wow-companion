@@ -907,10 +907,18 @@ do
 	tool.chosen = "yours"
 	tool:Draw()
 	local whole = said
+	local latest, fresh = WC.Market.Latest, WC.Trade.Fresh
+	WC.Market.Latest, WC.Trade.Fresh = function() end, function() end
+	local depth = WC.AuctionBuying.PostDepth
+	assert(depth(LISTINGS[1]) == "Unchecked")
+	WC.Trade.Fresh = function() return { full=true, rows={ { each=120, units=7 }, { each=100, units=2, mine=true } } } end
+	assert(depth(LISTINGS[1]) == "7")
+	WC.Market.Latest, WC.Trade.Fresh = latest, fresh
+	assert(table.concat(whole[#whole - 2].cols, ",") == "sold,each,gross,expected")
 	tool.TableFit = function() return 12, 0.36, 1.15 end
 	tool:Draw()
 	local cut = {}
-	for _, l in ipairs(said or {}) do if l.kind == "dim" or l.kind == "title" then cut[#cut + 1] = tostring(l.text) .. (l.value and "=" .. l.value or "") end end
+	for _, l in ipairs(said or {}) do if l.kind == "dim" or l.kind == "head" and l.value then cut[#cut + 1] = tostring(l.text) .. (l.value and "=" .. l.value or "") end end
 	out.up_cut = table.concat(cut, "|")
 	said = whole
 	tool.TableFit = fit
@@ -1045,14 +1053,14 @@ do
 		tool:Draw()
 		out.bids_none = ("%s|%s"):format(door().detail, tostring(door().right))
 		AUCTION_TIME_LEFT3 = "Long"
-		BIDS_READ = { at = NOW - 120, rows = {
+		BIDS_READ = { at = NOW - 120, full = true, rows = {
 			{ auctionID = 503, id = 2318, bid = 90, minBid = 95, mine = false },
 			{ auctionID = 501, id = 9999, link = "item:9999:cinch-owl", bid = 120, minBid = 125, buyout = 900, left = 2, mine = true },
 			{ auctionID = 504, bid = 5, mine = true },
 			{ auctionID = 502, id = 4234, bid = 300, minBid = 305, mine = true } } }
 		-- the record's open bids: one the list names (shown as the list says), one it does not (not
 		-- seen), one over, one at another house
-		OPEN_BIDS = { { auction = 501, id = 9999, total = 120, at = NOW - 300, house = "Horde" },
+		OPEN_BIDS = { { leading = true, auction = 501, id = 9999, total = 120, at = NOW - 300, house = "Horde" },
 			{ auction = 600, id = 2318, total = 70, at = NOW - 3600, house = "Horde" },
 			{ auction = 601, id = 2318, total = 80, at = NOW - 99999, house = "Horde", over = true },
 			{ auction = 602, id = 2318, total = 85, at = NOW - 300, house = "Neutral" } }
@@ -1439,7 +1447,7 @@ do
 	tool:Draw()
 	tool.chosen = "auction:7"
 	out.posts_one_out = table.concat(ASKED_LOOKS, ",")
-	LOOK = { id = "4234:7", rows = { { each = 180, units = 5 } } }
+	LOOK = { id = "4234:7", full = true, rows = { { each = 180, units = 5 } } }
 	if LOOK_ANSWER then LOOK_ANSWER() end
 	out.posts_answered = ("%s|%d"):format(seen(), #ASKED_LOOKS)
 	-- a look that read nothing: said in the band, not asked again by a draw; square asks
@@ -3004,7 +3012,7 @@ stock.scripts.OnDoubleClick(stock, "LeftButton")
 out.sell_double = tool:Top().id
 local function postOK()
 	local b = postButton()
-	return b and not b.action.disabled and b.action.token ~= nil
+	return b and not b.action.disabled and b.action.expect ~= nil
 end
 -- selecting a kind reads its listings live (Sell's touchSell): its Post waits on that read
 for _ = 1, 3 do
@@ -3333,7 +3341,7 @@ def main():
     for m in str(o["misfits"] or "").splitlines():
         problems.append("fit: " + m)
     want("the Counter's doors, in a visit's order; no errands", o["counter"], "scan,selling,yours,bids,buying,inbox,send")
-    want("the Bids door with no list read: none", o["bids_none"], "none|nil")
+    want("the Bids door with no list read", o["bids_none"], "Not checked|nil")
     want("the Bids door: how many lead, how many are outbid, the gold on those that lead", o["bids_door"], "2 leading, 1 outbid, 1 not seen|420c")
     want("a bid of the record the house's list does not name: its sum, its age, its outcome not seen (never guessed ended)",
          o["bids_panel_unseen"], "Your bid=70c|Made=60 min ago|Outcome=not seen")
@@ -3357,11 +3365,11 @@ def main():
     want("the Buy door counts what was bought this visit", o["buying_door_bought"], "1 bought")
     # the picked table: units at the left and money at the right; an item a header (its sum only when
     # it is up at several prices, a rule over every header but the first), each price a full row,
-    # banded afresh under each header (#), "first" marked (*); SOLD apart
-    want("beside Posts, too short for every item: what is left out is counted, and still in the total", o["up_cut"], "1 more|Total=2760c")
-    want("beside Posts: the table's columns, units left, money right", o["up_cols"], "up< ahead< each> asking>")
+    # banded afresh under each header (#), with separate sale amounts
+    want("beside Posts, too short for every item: what is left out is counted, and still in the total", o["up_cut"], "UP=2760c|1 more")
+    want("beside Posts: the table's columns, units left, money right", o["up_cols"], "up< cheaper< each> asking>")
     want("beside Posts: an item a header, each price a banded row under it, the totals apart", o["up_table"],
-         "UP|Heavy Leather=2560c|#[10 12 180c 1800c]|[4 72 190c 760c]|_Stranglekelp|#[5 first* 40c 200c]|Total=2760c|SOLD=pays|Heavy Leather|#[2 nil nil 950c]")
+         "UP|Heavy Leather=2560c|#[10 12 at scan 180c 1800c]|[4 72 at scan 190c 760c]|_Stranglekelp|#[5 0 at scan 40c 200c]|Total=2760c|SOLD|Heavy Leather|#[2 500c 1000c 950c]")
     want("the Posts door counts what sold", o["yours_door"], "3 up, 1 sold")
     want("Send's door says its draft: none", o["send_door"], "none")
     want("away from a mailbox Send is a dim door saying where it opens", o["send_away"], "At a mailbox true")
@@ -3453,7 +3461,7 @@ def main():
     want("the band at the mailbox: the read's age, the house light the faction's banner, off; the mailbox's on", o["band_mail"], "10 min ago nil Interface\\Icons\\INV_BannerPVP_01 false true")
     want("the band at neither: both lights off", o["band_neither"], "10 min ago nil Interface\\Icons\\INV_BannerPVP_01 false false")
     want("Posts: the sold under their own label, what each pays, no cancel", o["yours_rows"],
-         "BEATEN:Heavy Leather x10:180c:Cancel for 12c|:Heavy Leather x4:190c:Cancel for 12c|FIRST IN LINE:Stranglekelp x5:40c:Cancel for 12c|SOLD:Heavy Leather x2:950c:nil")
+         "ACTIVE:Heavy Leather x10:180c:Cancel for 12c|:Stranglekelp x5:40c:Cancel for 12c|:Heavy Leather x4:190c:Cancel for 12c|SOLD:Heavy Leather x2:950c:nil")
     want("Sell's headings on screen", o["sell_labels_shown"], "TO POST,HELD BACK")
     want("Buy's headings on screen", o["front_labels_shown"], "THE HOUSE")
     want("the cursor held on the page's one stop", o["held"], True)

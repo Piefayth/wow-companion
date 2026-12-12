@@ -132,11 +132,7 @@ function MV:Draw(spec, width, maxHeight)
 	self.arrow:SetSize(arrowSize, arrowSize)
 
 	-- Shaded areas (0-100 boxes/radii and true Compendium yard shapes with trapezoids + outlines)
-	self.shapeFills = self.shapeFills or {}
-	self.shapeLines = self.shapeLines or {}
-	local shapeFills, shapeLines = self.shapeFills, self.shapeLines
-	local areaN = 0
-	local shapeEntries = {}
+	local shapeEntries, areaN = {}, 0
 	local mapSize
 	for _, a in ipairs(spec.areas or {}) do
 		if a.fill or a.outline or a.fused then
@@ -234,14 +230,25 @@ function MV:Draw(spec, width, maxHeight)
 	end
 	if not sameShapes then
 		self:StopLay()
-		for i = 1, self.shapeFillCount or 0 do shapeFills[i]:Hide() end
-		for i = 1, self.shapeLineCount or 0 do shapeLines[i]:Hide() end
-		self.shapeFillCount, self.shapeLineCount = 0, 0
-		self.shapeSig = nil
+		if self.shapeSig and self.front and (#shapeEntries == 0 or self.shapeSig.map ~= map) then
+			self.front.frame:Hide()
+			self.shapeSig, self.shapeFillCount = nil, 0
+		end
 		local sig = { map = map, ox = ox, oy = oy, aw = aw, ah = ah, scale = scale, entries = shapeEntries }
 		if #shapeEntries == 0 then
-			self.shapeSig = sig
+			self.shapeSig, self.shapeFillCount = sig, 0
 		else
+			-- Only a finished layer is visible. A superseded job can leave any
+			-- number of regions in the hidden pool.
+			if not self.back then
+				local frame = WC.ChildFrame("Frame", f, true)
+				frame:SetAllPoints()
+				frame:SetFrameLevel(ov:GetFrameLevel() - 1)
+				frame:Hide()
+				self.back = { frame = frame, fills = {}, lines = {} }
+			end
+			local layer = self.back
+			local shapeFills, shapeLines = layer.fills, layer.lines
 			self.layingSig = sig
 			local thick = look.edge or 1.5
 			local sxBase, syBase = aw * scale, ah * scale
@@ -250,11 +257,11 @@ function MV:Draw(spec, width, maxHeight)
 			local fillN, lineN = 0, 0
 			local function maybeYield()
 				if mv.layStop and debugprofilestop() >= mv.layStop then
-					mv.shapeFillCount, mv.shapeLineCount = fillN, lineN
 					coroutine.yield()
 				end
 			end
 			self.layCo = coroutine.create(function()
+				local ov = layer.frame
 				for _, se in ipairs(shapeEntries) do
 					local sx, sy = sxBase / se.mw, syBase / se.mh
 					local fc, ec = se.fc, se.ec
@@ -340,7 +347,12 @@ function MV:Draw(spec, width, maxHeight)
 						end
 					end
 				end
-				mv.shapeFillCount, mv.shapeLineCount = fillN, lineN
+				for i = fillN + 1, #shapeFills do shapeFills[i]:Hide() maybeYield() end
+				for i = lineN + 1, #shapeLines do shapeLines[i]:Hide() maybeYield() end
+				if mv.front then mv.front.frame:Hide() end
+				mv.front, mv.back = layer, mv.front
+				layer.frame:Show()
+				mv.shapeFillCount = fillN
 				mv.shapeSig = sig
 			end)
 			self.job = self.job or function(stop) return mv:StepLay(stop) end
@@ -557,10 +569,7 @@ function WC.MapView(parent)
 		joints = {},
 		legs = {},
 		areas = {},
-		shapeFills = {},
-		shapeLines = {},
 		shapeFillCount = 0,
-		shapeLineCount = 0,
 		hits = {},
 	}, MV)
 end

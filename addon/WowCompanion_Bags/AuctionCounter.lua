@@ -31,22 +31,25 @@ local function versionOf(link) return link and Mk().Version(link) or nil end
 -- plain one): that version's alone (its price is that version's: other versions' rungs beside it
 -- read as its competition, the player, 2026-12-06)
 -- as: a version's own look (Sell's: T.As of its bag item's key), read before the item's
+local expires
 local function ladder(id, version, as)
-	local l = open() and (as and T().Fresh(as, 60) or T().Fresh(id, 60))
+	local l = open() and T().Fresh(as or id, WC.ReadModel.FRESH)
 	if l then
+		if l.at then expires = math.min(expires or math.huge, l.at + WC.ReadModel.FRESH) end
 		local bids = 0
 		for _, b in ipairs(l.bids or {}) do bids = bids + b.units end
 		local rows = l.rows
-		if version then
+		if version and not as then
 			rows = {}
 			for _, r in ipairs(l.rows) do
 				if (r.link and Mk().Version(r.link) or "") == version then rows[#rows + 1] = r end
 			end
 		end
-		return B.FromLook(rows), "live", bids
+		return B.FromLook(rows), l.full and "live" or "incomplete", bids, l.full and "ready" or "partial"
 	end
 	local scan = Mk().Latest(house())
-	return B.FromScan(scan and scan.items[id], nil, version), ago(scan and scan.taken), B.BidOnly(scan and scan.items[id])
+	if not scan or as and as ~= id and not version then return {}, "Not checked", 0, "unavailable" end
+	return B.FromScan(scan.items[id], nil, version), ago(scan.taken), B.BidOnly(scan.items[id]), "snapshot"
 end
 local function band(id)
 	local e = Mk().Evidence(house(), id)
@@ -65,12 +68,12 @@ local function reason(id, asking, lines, bare, version, as, stock)
 	if #reads > 0 then
 		X.tool.chart:Plot(reads, asking, nil, 14 * 86400, time(), false)
 	end
-	local rungs, age, bidOnly = ladder(id, version, as)
+	local rungs, age, bidOnly, source = ladder(id, version, as)
 	-- the look of this very item under way, or come back with nothing: said where it is about, on
 	-- the ladder's label, never in the band
 	if as and open() then
 		if T().Looking(as) then age = "reading"
-		elseif T().LookFailed(as) and not T().Fresh(as) then age = "no answer" end
+		elseif T().LookFailed(as) then age = "no answer" end
 	end
 	if not bare then lines[#lines + 1] = { text = "ON THE HOUSE", value = age, kind = "head" } end
 	-- six rungs where the panel has the lines for them and the facts under them (its label, yours,
@@ -94,30 +97,23 @@ local function reason(id, asking, lines, bare, version, as, stock)
 		shown = shown + 1
 	end
 	if asking and not placed then lines[#lines + 1] = yoursLine() end
-	if #rungs == 0 then lines[#lines + 1] = { text = "None up", kind = "dim" } end
+	if #rungs == 0 and bidOnly == 0 then
+		local words = source == "unavailable" and "Check listings" or source == "partial" and "No buyout seen" or "None up"
+		lines[#lines + 1] = { text = words, kind = "dim" }
+	end
 	if bidOnly > 0 then lines[#lines + 1] = { text = "Bid only", count = "x" .. WC.Style.Count(bidOnly) } end
-	if asking and not bare then
-		local ahead = B.Ahead(rungs, asking)
-		local _, _, e = band(id)
-		local perDay = e and e.perDay or 0
-		lines[#lines + 1] = { text = "Ahead", value = WC.Style.Count(ahead) }
-		if perDay > 0 then
-			lines[#lines + 1] = { text = "Leaving a day", value = WC.Style.Count(perDay) }
-			local hours = math.max(1, math.floor(ahead / perDay * 24 + 0.5))
-			lines[#lines + 1] = { text = "Wait", value = hours < 24 and ("%d h"):format(hours) or ("%d d"):format(math.floor(ahead / perDay + 0.5)) }
-		end
+	if asking and not bare and source ~= "unavailable" then
+		local cheaper, equal = B.Depth(rungs, asking)
+		local suffix = source == "snapshot" and " at scan (all sellers)" or source == "partial" and " seen" or ""
+		lines[#lines + 1] = { text = "Cheaper" .. suffix, value = WC.Style.Count(cheaper) }
+		if equal > 0 then lines[#lines + 1] = { text = "At your price" .. suffix, value = WC.Style.Count(equal) } end
 	end
 	return lines
 end
 
--- The house's listings of the item the cursor reads (Sell's row, a listing of yours), asked by both
--- pages here: at the house, its look aged past fresh (T.Fresh), and no look of ours out (one at a time:
--- looks sent together lose answers, Trade.lua); one that read nothing this visit (T.LookFailed) only
--- when the player asks for Refresh. The page draws again as it is asked (its ON THE HOUSE label says
--- reading) and as it answers.
--- key: the exact version's item key, the look kept as T.As(key); nil, the item's.
+-- The exact key and age used for drawing also decide when to refresh.
 local function wantLook(id, key, as, again)
-	if not open() or T().Looking() or (not again and (T().Fresh(as) or T().LookFailed(as))) then return end
+	if not open() or T().Looking(as) or T().Looking() or (not again and (T().Fresh(as) or T().LookFailed(as))) then return end
 	T().Look(id, function()
 		if X.tool then X.tool:Later() end
 	end, key)
@@ -424,12 +420,19 @@ local yours = K.yours or { id = "yours", title = "Posts", empty = "None up",
 	icon = function() return [[Interface\Icons\INV_Scroll_03]] end }
 -- a listing's look: its auction's own item key, the exact version up -> key, as
 local function auctionLook(a) return a.key, a.key and T().As(a.key) or a.id end
-local function beaten(a)
-	local rungs = ladder(a.id, versionOf(a.link), select(2, auctionLook(a)))
-	for _, r in ipairs(rungs) do
-		if not r.mine and r.each < a.each then return true end
+function X.PostDepth(a, request)
+	local key, as = auctionLook(a)
+	if request then wantLook(a.id, key, as) end
+	local rungs, age, _, source = ladder(a.id, versionOf(a.link), as)
+	if source == "unavailable" then
+		if T().Looking(as) then return "Checking" end
+		return T().LookFailed(as) and "Retry" or "Unchecked"
 	end
-	return false
+	local n, equal = B.Depth(rungs, a.each)
+	local words = WC.Style.Count(n)
+	if source == "snapshot" then return words .. " at scan", age .. " (all sellers)" end
+	if source == "partial" then return words .. " seen", "Incomplete" end
+	return words, equal > 0 and (WC.Style.Count(equal) .. " at your price") or nil
 end
 function yours.head() return gold() end
 function yours.verbs(t)
@@ -444,11 +447,8 @@ function yours.verbs(t)
 			end
 		end } }
 end
--- a sold listing's money is on its way by mail: what the sale pays (WC.House.Pays, as the Inbox counts
--- it), and how long the house says is left
-local function pays(a) return WC.House.Pays(a.total, house()) end
 local function span(s) return s < 3600 and ("%d min"):format(math.floor(s / 60)) or ("%d h"):format(math.floor(s / 3600)) end
-local function named(a) return (a.units > 1 and "%s x%d" or "%s"):format(itemName(a.id), a.units) end
+local function named(a) return (a.units > 1 and "%s x%d" or "%s"):format(itemName(a.link or a.id), a.units) end
 local function cancelToken(a, fee)
 	if a and a.status == "active" and type(fee) == "number" then
 		return table.concat({ house(), a.auction, a.id, a.link or "", a.units, a.each, a.deposit or "?", fee }, ":")
@@ -459,35 +459,32 @@ end
 -- Eye auction shared a key and the cursor could not step past the first, 2026-12-09). A sale is its
 -- auction, units and total, and its count among sales the same in all three.
 function yours.items()
-	local runs = { beaten = {}, first = {}, out = {}, sold = {} }
-	local sales = {}
-	for _, a in ipairs(T().Listings()) do
-		if a.status == "sold" then
-			local sale = ("sold:%d:%d:%d"):format(a.auction, a.units, a.total)
-			sales[sale] = (sales[sale] or 0) + 1
-			runs.sold[#runs.sold + 1] = WC.Row.Thing { key = sale .. ":" .. sales[sale], name = named(a), detail = a.left and span(a.left) or nil,
-				right = money(pays(a)), icon = { file = C_Item.GetItemIconByID(a.id) }, tip = a.link or "item:" .. a.id, a = a }
-		elseif a.status == "active" then
-			local row = WC.Row.Thing { key = "auction:" .. a.auction, name = named(a),
-				right = money(a.each), icon = { file = C_Item.GetItemIconByID(a.id) }, tip = a.link or "item:" .. a.id, a = a }
-			local can, why, live, fee = T().CanCancel(a.auction)
-			local terms = can and cancelToken(live, fee)
-			local cant = not open() and "Away" or not terms and (why or "Fee unavailable") or nil
-			row.action = { cant = cant, words = fee and ("Cancel for " .. money(fee)) or "Cancel", hold = WC.HOLD, secure = true,
-				expect = terms, fn = function()
-					local ready, _, current, cost = T().CanCancel(a.auction)
-					if ready and terms and cancelToken(current, cost) == terms then T().Cancel(a.auction) end
-				end }
-			local run = (a.left and a.left < 1800) and runs.out or (beaten(a) and runs.beaten or runs.first)
-			run[#run + 1] = row
-		end
+	local up, sold, status = B.Posts(house())
+	yours.empty = status or "None up"
+	local out, sales = {}, {}
+	for i, a in ipairs(up) do
+		local row = WC.Row.Thing { key = "auction:" .. a.auction, name = named(a),
+			right = money(a.each), icon = { file = C_Item.GetItemIconByID(a.id) }, tip = a.link or "item:" .. a.id, a = a }
+		local can, why, live, fee = T().CanCancel(a.auction)
+		local terms = can and cancelToken(live, fee)
+		local cant = not open() and "Away" or not terms and (why or "Fee unavailable") or nil
+		row.action = { cant = cant, words = fee and ("Cancel for " .. money(fee)) or "Cancel", hold = WC.HOLD, secure = true,
+			expect = terms, fn = function()
+				local ready, _, current, cost = T().CanCancel(a.auction)
+				if ready and terms and cancelToken(current, cost) == terms then T().Cancel(a.auction) end
+			end }
+		local cheaper, note = X.PostDepth(a)
+		row.detail = "Cheaper: " .. cheaper
+		if note then row.detail = row.detail .. " · " .. note end
+		row.label = i == 1 and "ACTIVE" or nil
+		out[#out + 1] = row
 	end
-	local out = {}
-	for _, r in ipairs({ { runs.beaten, "BEATEN" }, { runs.first, "FIRST IN LINE" }, { runs.out, "RUNNING OUT" }, { runs.sold, "SOLD" } }) do
-		for i, row in ipairs(r[1]) do
-			if i == 1 then row.label = r[2] end
-			out[#out + 1] = row
-		end
+	for i, a in ipairs(sold) do
+		local sale = ("sold:%d:%d:%d"):format(a.auction, a.units, a.total)
+		sales[sale] = (sales[sale] or 0) + 1
+		out[#out + 1] = WC.Row.Thing { key = sale .. ":" .. sales[sale], name = named(a), label = i == 1 and "SOLD" or nil,
+			detail = money(a.total) .. " gross", right = money(a.expected), icon = { file = C_Item.GetItemIconByID(a.id) },
+			tip = a.link or "item:" .. a.id, a = a }
 	end
 	return out
 end
@@ -498,8 +495,9 @@ function yours.panel(t, item)
 	end
 	local a = item.a
 	if a.status == "sold" then
-		local lines = { { text = "Sold", value = money(a.total) }, { text = "Cut", value = money(a.total - pays(a)) },
-			{ text = "Pays", value = money(pays(a)), kind = "title" } }
+		local lines = { { text = "Sold", value = money(a.total) }, { text = "Cut", value = money(a.total - a.expected) },
+			{ text = "Expected", value = money(a.expected), kind = "title" } }
+		if a.each then lines[#lines + 1] = { text = "Each", value = money(a.each) } end
 		if a.left then lines[#lines + 1] = { text = "Left", value = span(a.left) } end
 		return t:Lines(lines)
 	end
@@ -525,46 +523,25 @@ end
 -- item itself.
 local BID_ICON = [[Interface\Icons\INV_Misc_Coin_04]]
 local bidsPlace = K.bidsPlace or { id = "bids", title = "Bids", empty = "None", icon = function() return BID_ICON end }
-local function bidsRead() return T().Bids(house()) end
--- the list's rows that name their item, the player's first; then the record's bids at this house the
--- list does not name and that may still run (made through our press, their auction ended or outbid
--- while away, or the list not asked since): what became of them is not known, and they are said so,
--- never guessed ended. -> leading, outbid, unseen
-local function bidRuns()
-	local read = bidsRead()
-	local leading, outbid, unseen, named = {}, {}, {}, {}
-	for _, b in ipairs(read and read.rows or {}) do
-		named[b.auctionID] = true
-		if b.id then
-			local run = b.mine and leading or outbid
-			run[#run + 1] = b
-		end
-	end
-	for _, o in ipairs(T().OpenBids().rows) do
-		if o.house == house() and not o.over and not named[o.auction] then
-			unseen[#unseen + 1] = { auctionID = o.auction, id = o.id, bid = o.total, unseen = true, at = o.at }
-		end
-	end
-	return leading, outbid, unseen
-end
 function bidsPlace.head()
-	local read = bidsRead()
+	local read = T().Bids(house())
 	return gold(), read and ago(read.at) or "never read"
 end
-local BID_LABEL = { "LEADING", "OUTBID", "NOT SEEN" }
 local bidID, bidItem, bidHouse, bidOrder
 function bidsPlace.verbs()
 	return { { label = "Refresh", disabled = not open() and "Away" or nil, run = function() if open() then T().AskBids() end end } }
 end
 function bidsPlace.items()
 	local out = {}
-	for k, run in ipairs({ bidRuns() }) do
+	local bids = B.Bids(house())
+	bidsPlace.empty = bids.status or "None"
+	for k, run in ipairs(bids.runs) do
 		for i, b in ipairs(run) do
 			-- its own version's name where the house gave its link (two versions of one item read alike)
 			out[#out + 1] = WC.Row.Thing { key = "bid:" .. b.auctionID, name = itemName(b.link or b.id),
-				right = money(b.bid or 0), icon = { file = C_Item.GetItemIconByID(b.id) }, tip = b.link or "item:" .. b.id, b = b,
-				action = not b.mine and not b.unseen and { words = "Bid", cant = not open() and "Away" or nil, fn = function() X.tool:EnterForm() end } or nil,
-				label = i == 1 and BID_LABEL[k] or nil }
+				right = b.bid and money(b.bid) or WC.Style.UNKNOWN, icon = { file = C_Item.GetItemIconByID(b.id) }, tip = b.link or "item:" .. b.id, b = b,
+				action = not b.mine and not b.unseen and not b.ended and { words = "Bid", cant = not open() and "Away" or nil, fn = function() X.tool:EnterForm() end } or nil,
+				label = i == 1 and B.BID_LABEL[k] or nil }
 		end
 	end
 	return out
@@ -572,9 +549,10 @@ end
 function bidsPlace.panel(t, item)
 	local b = item and item.b
 	if not b then return t:Lines({}) end
+	if b.ended then return t:Lines({ { text = "Outbid" } }) end
 	if b.unseen then
 		-- a bid of the record the house's list does not name: its sum and age, and that no more is known
-		return t:Lines({ { text = "Your bid", value = money(b.bid or 0) }, { text = "Made", value = ago(b.at) },
+		return t:Lines({ { text = "Your bid", value = b.bid and money(b.bid) or WC.Style.UNKNOWN }, { text = "Made", value = ago(b.at) },
 			{ text = "Outcome", value = "not seen" } })
 	end
 	if open() and not b.mine then
@@ -583,7 +561,7 @@ function bidsPlace.panel(t, item)
 		end
 		bidOrder.form(t, item, b)
 	end
-	local lines = { { text = "High bid", value = money(b.bid or 0) },
+	local lines = { { text = "High bid", value = b.bid and money(b.bid) or WC.Style.UNKNOWN },
 		{ text = b.mine and "Yours" or "Another's", kind = b.mine and "good" or "bad" } }
 	if b.minBid then lines[#lines + 1] = { text = "Least bid", value = money(b.minBid) } end
 	if (b.buyout or 0) > 0 then lines[#lines + 1] = { text = "Buyout", value = money(b.buyout) } end
@@ -605,6 +583,8 @@ local function scanWords()
 	local own = Mk().Latest(house(), true)
 	local wait = math.ceil(Mk().ScanWait())
 	local mine = own and ago(own.taken) or "never"
+	local state = Mk().ScanState and Mk().ScanState()
+	if state and state.house == house() and state.reason then mine = state.reason end
 	if wait > 0 then return ("%s   next in %d:%02d"):format(mine, math.floor(wait / 60), wait % 60) end
 	return mine
 end
@@ -642,43 +622,30 @@ function counter.items()
 	if post > 0 then sells[#sells + 1] = ("%d to post"):format(post) end
 	if unpriced > 0 then sells[#sells + 1] = ("%d no price"):format(unpriced) end
 	if held > 0 then sells[#sells + 1] = ("%d held back"):format(held) end
-	local active, sold = 0, 0
-	for _, a in ipairs(T().Listings()) do
-		if a.status == "active" then
-			active = active + 1
-		elseif a.status == "sold" then
-			sold = sold + 1
-		end
-	end
-	local mine = {}
-	if active > 0 then mine[#mine + 1] = ("%d up"):format(active) end
-	if sold > 0 then mine[#mine + 1] = ("%d sold"):format(sold) end
+	local posts, active = B.PostSummary(house())
 	-- the player's records (Posts, Bids, Inbox) open to read anywhere; Sell and Buy only at the house and
 	-- Send only at a mailbox (the player, 2026-12-08: away "a bunch of labels just change to 'not here'";
 	-- an item looked up away is the Compendium's): away they are dim doors, saying where they open, as
 	-- is Scan when it cannot scan (dim: no stop, no click)
-	local box, house = WC.Mail.Open(), open()
+	local box, atHouse = WC.Mail.Open(), open()
 	local out = { WC.Row.Command { key = "scan", name = "Scan", label = "AT THE HOUSE",
 		icon = { file = [[Interface\Icons\INV_Misc_Spyglass_02]] }, detail = scanWords(), action = { words = "Scan", secure = true, fn = scan, cant = select(2, Mk().CanScan()) } } }
-	out[#out + 1] = WC.Row.Door { key = "selling", name = "Sell", detail = not house and AWAY or #sells > 0 and table.concat(sells, ", ") or "none",
-		right = house and post > 0 and money(about) or nil, icon = { file = SELLING_ICON }, dest = house and { place = selling } or nil, disabled = not house }
-	out[#out + 1] = WC.Row.Door { key = "yours", name = "Posts", detail = #mine > 0 and table.concat(mine, ", ") or "none",
-		right = active > 0 and tostring(active) or nil, icon = { file = [[Interface\Icons\INV_Scroll_03]] }, dest = { place = yours } }
-	-- the player's bids as the house last listed them: how many lead, how many are outbid, the gold on
-	-- those that lead
-	local leading, outbid, unseen = bidRuns()
-	local bidding, onBids = {}, 0
-	for _, b in ipairs(leading) do onBids = onBids + (b.bid or 0) end
-	if #leading > 0 then bidding[#bidding + 1] = ("%d leading"):format(#leading) end
-	if #outbid > 0 then bidding[#bidding + 1] = ("%d outbid"):format(#outbid) end
-	if #unseen > 0 then bidding[#bidding + 1] = ("%d not seen"):format(#unseen) end
-	out[#out + 1] = WC.Row.Door { key = "bids", name = "Bids", detail = #bidding > 0 and table.concat(bidding, ", ") or "none",
-		right = onBids > 0 and money(onBids) or nil, icon = { file = BID_ICON }, dest = { place = bidsPlace } }
+	out[#out + 1] = WC.Row.Door { key = "selling", name = "Sell", detail = not atHouse and AWAY or #sells > 0 and table.concat(sells, ", ") or "none",
+		right = atHouse and post > 0 and money(about) or nil, icon = { file = SELLING_ICON }, dest = atHouse and { place = selling } or nil, disabled = not atHouse }
+	out[#out + 1] = WC.Row.Door { key = "yours", name = "Posts", detail = posts,
+		right = active and active > 0 and tostring(active) or nil, icon = { file = [[Interface\Icons\INV_Scroll_03]] }, dest = { place = yours } }
+	local bids, bidding = B.Bids(house()), {}
+	if #bids.leading > 0 then bidding[#bidding + 1] = ("%d leading"):format(#bids.leading) end
+	if #bids.outbid > 0 then bidding[#bidding + 1] = ("%d outbid"):format(#bids.outbid) end
+	if #bids.pending > 0 then bidding[#bidding + 1] = ("%d not seen"):format(#bids.pending) end
+	if bids.status then bidding[#bidding + 1] = bids.status end
+	out[#out + 1] = WC.Row.Door { key = "bids", name = "Bids", detail = #bidding > 0 and table.concat(bidding, ", ") or "None",
+		right = bids.total > 0 and money(bids.total) or nil, icon = { file = BID_ICON }, dest = { place = bidsPlace } }
 	-- its count as its siblings': what was bought this visit (a door with no line under its name stood
 	-- thinner than the rest, the player, 2026-12-05)
 	local bought = #X.boughtThisVisit()
-	out[#out + 1] = WC.Row.Door { key = "buying", name = "Buy", detail = not house and AWAY or bought > 0 and ("%d bought"):format(bought) or "none",
-		icon = { file = [[Interface\Icons\INV_Misc_Bag_10]] }, dest = house and { place = X.front } or nil, disabled = not house }
+	out[#out + 1] = WC.Row.Door { key = "buying", name = "Buy", detail = not atHouse and AWAY or bought > 0 and ("%d bought"):format(bought) or "none",
+		icon = { file = [[Interface\Icons\INV_Misc_Bag_10]] }, dest = atHouse and { place = X.front } or nil, disabled = not atHouse }
 	-- the mailbox's doors (MailPlaces.lua): the one inbox (live at a mailbox, as last read away) and Send
 	local MP = WC.MailPlaces
 	if MP then
@@ -720,16 +687,19 @@ local function none(lines) lines[#lines + 1] = { text = "none", kind = "dim" } e
 -- line a run, as many runs as it has room for labels (ToolPage's HeadsFit).
 local function layRuns(lines, runs)
 	local fits, gap, pictured = X.tool:TableFit()
+	-- When the first item would not fit, put the total on its heading.
+	local compact
 	local function rows(most)
 		local sum = 0
 		for i, r in ipairs(runs) do
 			local shown = math.min(#r.items, most)
-			sum = sum + (i > 1 and 1.75 or lines.cols and 2 or 1) + (#r.items == 0 and 1 or 0)
-				+ (shown < #r.items and 1 or 0) + (r.total and 1 + gap or 0)
+			sum = sum + (i > 1 and 1.75 or 1) + (shown > 0 and (r.cols or i == 1 and lines.cols) and 1 or 0) + (#r.items == 0 and 1 or 0)
+				+ (shown < #r.items and 1 or 0) + (r.total and not compact and 1 + gap or 0)
 			for k = 1, shown do sum = sum + (r.high and r.high(r.items[k], k) or r.pictured and pictured or 1) end
 		end
 		return sum
 	end
+	compact = rows(1) > fits
 	local most = SHOWN
 	while most > 0 and rows(most) > fits do most = most - 1 end
 	if rows(most) > fits then
@@ -741,13 +711,13 @@ local function layRuns(lines, runs)
 	end
 	for i, r in ipairs(runs) do
 		local shown = math.min(#r.items, most)
-		lines[#lines + 1] = { text = r.label, value = r.value, kind = "head", cols = i == 1 and lines.cols ~= nil or nil }
+		lines[#lines + 1] = { text = r.label, value = compact and r.total and r.total.value or r.value, kind = "head", cols = shown > 0 and (r.cols or i == 1 and lines.cols ~= nil) or nil }
 		if #r.items == 0 then none(lines) end
 		for k = 1, shown do
 			for _, l in ipairs({ r.line(r.items[k], k) }) do lines[#lines + 1] = l end
 		end
 		if shown < #r.items then lines[#lines + 1] = { text = ("%d more"):format(#r.items - shown), kind = "dim" } end
-		if r.total then lines[#lines + 1] = r.total end
+		if r.total and not compact then lines[#lines + 1] = r.total end
 	end
 end
 -- The local calendar day a time falls on, as a count of days (two times on one day give one number)
@@ -849,78 +819,55 @@ function behind.selling(lines)
 	end
 	layRuns(lines, runs)
 end
--- How many units other sellers have up cheaper than a price of ours: the queue in front of it (the
--- house fills the cheapest first). Being undercut is this player's way of posting, so it is said as
--- a count, never as a fault. From the house's live look where there is one (ours told apart), else
--- the newest read, which cannot tell our own cheaper lines from another's.
-local function ahead(id, each)
-	local n = 0
-	for _, r in ipairs((ladder(id))) do
-		if r.each < each and not r.mine then n = n + r.units end
-	end
-	return n
-end
--- Beside Posts, a table read, never a stop (the player's pick, 2026-12-05, after eight rounds: "that
--- first one is fine"): UP, each item a header of its own (its picture, its whole name; its sum when
--- it is up at several prices), under it a full row for each price: how many are up at it and how
--- many cheaper units are ahead of it ("first" when none: being undercut is this player's way of
--- posting, so a count, never a fault), then the price and what the row asks in all. Units stand at
--- the left, money at the right. The rows are banded afresh under each header, the first banded, so
--- a band only ever says "a price of this item". SOLD apart, each sale with what it pays: one is
--- asked, the other coming. A row gathers every auction of ours at that price; one auction is
--- cancelled on the Posts page, where each is a row of its own and the cursor's.
-local UP_COLS = { { title = "up", side = "left" }, { title = "ahead", side = "left" }, { title = "each", dim = true }, { title = "asking" } }
-local FIRST = { 0.89, 0.77, 0.47 } -- "first": pale gold, the one mark in the table
+-- Shared column widths, with a separate header for each financial state.
+local UP_COLS = { { title = "up", side = "left" }, { title = "cheaper", side = "left" }, { title = "each", dim = true }, { title = "asking" } }
 function behind.yours(lines)
+	local active, sold, status, up, coming = B.Posts(house())
+	if status then lines[1] = { text = status, kind = "dim" } return end
 	lines.cols = UP_COLS
-	local items, by, sold = {}, {}, {}
-	for _, a in ipairs(T().Listings()) do
-		if a.status == "sold" then
-			sold[#sold + 1] = a
-		elseif a.status == "active" then
-			local of = by[a.id]
-			if not of then
-				of = { id = a.id, at = {} }
-				by[a.id], items[#items + 1] = of, of
-			end
-			local p = of.at[a.each]
-			if not p then
-				p = { each = a.each, units = 0 }
-				of.at[a.each], of[#of + 1] = p, p
-			end
-			p.units = p.units + a.units
+	local items, by = {}, {}
+	for _, a in ipairs(active) do
+		local _, as = auctionLook(a)
+		local group = tostring(as) .. ":" .. (versionOf(a.link) or "")
+		local of = by[group]
+		if not of then
+			of = { id = a.id, link = a.link, at = {} }
+			by[group], items[#items + 1] = of, of
 		end
+		local p = of.at[a.each]
+		if not p then
+			p = { each = a.each, units = 0, auction = a }
+			of.at[a.each], of[#of + 1] = p, p
+		end
+		p.units = p.units + a.units
 	end
-	local up, coming = 0, 0
 	for _, of in ipairs(items) do
 		table.sort(of, function(a, b) return a.each < b.each end)
 		of.sum = 0
 		for _, p in ipairs(of) do of.sum = of.sum + p.each * p.units end
-		up = up + of.sum
 	end
-	for _, a in ipairs(sold) do coming = coming + pays(a) end
 	-- the panel's one part (layRuns): an item's lines are its header (a picture) and its rows, a
 	-- header after the first on its rule
 	local _, gap, pictured = X.tool:TableFit()
 	local runs = { { label = "UP", items = items,
 		high = function(of, k) return pictured + #of + (k > 1 and gap or 0) end,
 		line = function(of, k)
-			local out = { { text = itemName(of.id), icon = C_Item.GetItemIconByID(of.id),
+			local out = { { text = itemName(of.link or of.id), icon = C_Item.GetItemIconByID(of.id),
 				value = #of > 1 and money(of.sum) or nil, rule = k > 1, band = false } }
 			for i, p in ipairs(of) do
-				local before = ahead(of.id, p.each)
+				local before = X.PostDepth(p.auction, true)
 				out[#out + 1] = { text = "", band = i % 2 == 1,
-					cells = { WC.Style.Count(p.units), before == 0 and { "first", FIRST } or WC.Style.Count(before), money(p.each), money(p.each * p.units) } }
+					cells = { WC.Style.Count(p.units), before, money(p.each), money(p.each * p.units) } }
 			end
 			return unpack(out)
 		end,
 		total = #items > 0 and { text = "Total", value = money(up), kind = "title" } or nil } }
 	if #sold > 0 then
-		runs[2] = { label = "SOLD", value = "pays", items = sold,
+		runs[2] = { label = "SOLD", cols = { "sold", "each", "gross", "expected" }, items = sold,
 			high = function(_, k) return pictured + 1 + (k > 1 and gap or 0) end,
 			line = function(a, k)
 				return { text = itemName(a.id), icon = C_Item.GetItemIconByID(a.id), rule = k > 1, band = false },
-					{ text = "", band = true, cells = { WC.Style.Count(a.units), nil, nil, money(pays(a)) } }
+					{ text = "", band = true, cells = { WC.Style.Count(a.units), a.each and money(a.each) or "Not exact", money(a.total), money(a.expected) } }
 			end,
 			total = #sold > 1 and { text = "Total", value = money(coming), kind = "title" } or nil }
 	end
@@ -930,15 +877,17 @@ function behind.bids(lines)
 	-- one column, the bid (an auction is one of its item)
 	lines.striped, lines.cols = true, { { title = "bid" } }
 	local function line(b)
-		return { text = itemName(b.link or b.id), icon = C_Item.GetItemIconByID(b.id), cells = { money(b.bid or 0) } }
+		return { text = itemName(b.link or b.id), icon = C_Item.GetItemIconByID(b.id), cells = { b.bid and money(b.bid) or WC.Style.UNKNOWN } }
 	end
-	local leading, outbid, unseen = bidRuns()
-	local sum = 0
-	for _, b in ipairs(leading) do sum = sum + (b.bid or 0) end
-	local runs = { { label = "LEADING", items = leading, pictured = true, line = line,
-		total = #leading > 1 and { text = "Total", value = money(sum), kind = "title" } or nil } }
-	if #outbid > 0 then runs[#runs + 1] = { label = "OUTBID", items = outbid, pictured = true, line = line } end
-	if #unseen > 0 then runs[#runs + 1] = { label = "NOT SEEN", items = unseen, pictured = true, line = line } end
+	local bids = B.Bids(house())
+	if bids.count == 0 then lines[1] = { text = bids.status or "None", kind = "dim" } return end
+	local runs = {}
+	for k, items in ipairs(bids.runs) do
+		if #items > 0 then
+			runs[#runs + 1] = { label = B.BID_LABEL[k], items = items, pictured = true, line = line,
+				total = items == bids.leading and #items > 1 and { text = "Total", value = money(bids.total), kind = "title" } or nil }
+		end
+	end
 	layRuns(lines, runs)
 end
 function behind.buying(lines)
@@ -947,8 +896,8 @@ function behind.buying(lines)
 		line = function(t) return itemLine(t.id, nil, t.units or 1, money(t.total)) end } })
 end
 function behind.inbox(lines)
-	local letters, more, at = WC.Mail.Letters()
-	if not letters or #letters == 0 then
+	local letters, more, at, status = WC.Mail.Letters()
+	if status == "new" or not letters or #letters == 0 then
 		lines[1] = { text = WC.MailPlaces.inbox.summary(), kind = "dim" }
 		return
 	end
@@ -973,7 +922,7 @@ if WC.Companion and WC.Companion.AddTab and not K.counter then
 		-- house, the mail, the bags (Sell's rows) and the gold
 		local tool = WC.ToolPage(p, counter, "Counter",
 			{ "INPUT_MODE", "AUCTION_PLAN_CHANGED", "AH_BUY", "AH_BOUGHT", "AH_LOOK", "AH_BIDS", "AH_CANCEL", "AUCTION_POSTED", "AUCTION_POST_ENDED", "AUCTION_POST", "MARKET_SCAN",
-				"MAIL_TAKE", "MAIL_SEND", "MAIL_COMMAND" },
+				"MAIL_CHANGED", "MAIL_TAKE", "MAIL_SEND", "MAIL_COMMAND", "AH_OWNED", "MARKET_SCAN_STATE" },
 			{ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "OWNED_AUCTIONS_UPDATED", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "MAIL_INBOX_UPDATE", "PLAYER_MONEY",
 				"BAG_UPDATE_DELAYED", "COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED", "AUCTION_HOUSE_THROTTLED_SYSTEM_READY",
 				-- (what an item is, come from the game: a row waiting on it, "Loading")
@@ -1025,7 +974,12 @@ WC.KeptUpdate("AuctionCounter", function(_, elapsed)
 	since = since + elapsed
 	if since < 1 then return end
 	since = 0
-	if not (tool and tool.page.scroll:IsVisible() and tool:Top() == counter) then return end
+	if not (tool and tool.page.scroll:IsVisible()) then return end
+	if expires and time() > expires then
+		expires = nil
+		if tool:Top() == yours or tool:Top() == counter or tool:Top() == selling then tool:Later() end
+	end
+	if tool:Top() ~= counter then return end
 	for _, it in ipairs(tool.items or {}) do
 		if it.key == "scan" then
 			local words = scanWords()

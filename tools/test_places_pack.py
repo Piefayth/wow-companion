@@ -862,15 +862,20 @@ for _, v in ipairs(rgba) do assert(type(v) == "number") end
                 assert(frames <= 301)
             end
             local fillCount = mv.shapeFillCount
-            local c1 = mv.shapeFills[1] and mv.shapeFills[1].colour
+            local c1 = mv.front.fills[1] and mv.front.fills[1].colour
             local rExp, gExp, bExp, aExp = HarvestChecklist.MapArt.FusedColor(2, 15, false)
             local colorMatch = c1 and math.abs(c1[1] - rExp) < 1e-6 and math.abs(c1[2] - gExp) < 1e-6
                 and math.abs(c1[3] - bExp) < 1e-6 and math.abs(c1[4] - aExp) < 1e-6
 
-            -- A new generation cannot show even one tail from the old subject.
+            -- Keep the complete layer until the replacement is ready.
+            local front = mv.front
             mv:Draw({ map = 1451, areas = {{mw=1000,mh=1000,fused={rows={rows[1],rows[2]}}}} },240,160)
             FRAME()
-            assert(mv.layCo and not mv.shapeFills[300]:IsShown())
+            assert(mv.layCo and front.frame:IsShown() and not mv.back.frame:IsShown())
+            while mv.layCo do FRAME() end
+            assert(not front.frame:IsShown() and mv.front.frame:IsShown())
+            mv:Draw({map=1451},240,160)
+            assert(not mv.front.frame:IsShown())
             -- Start another lay and cancel mid-flight via Hide()
             mv:Draw({ map = 1454, areas = { { mw = 1000, mh = 1000, fused = view, fusedDim = true } } }, 240, 160)
             local hadCo = mv.layCo ~= nil
@@ -879,7 +884,7 @@ for _, v in ipairs(rgba) do assert(type(v) == "number") end
             mv:Draw({map=1454, areas={{mw=1000,mh=1000,fused=view,fusedDim=true}}},240,160)
             while mv.layCo do FRAME() end
             assert(mv.shapeFillCount == 300 and mv.shapeSig and not mv.layingSig)
-            for _, t in ipairs(mv.shapeFills) do assert(t:IsShown()) end
+            for _, t in ipairs(mv.front.fills) do assert(t:IsShown()) end
 
             return {
                 ok = ok,

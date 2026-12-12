@@ -193,7 +193,8 @@ end
 tick()
 assert(BOUND.PAD3=="WCWinSquare" and BOUND.PAD4=="WCWinTriangle" and BOUND.PAD1=="WCWinCross" and not BOUND.PADLSTICK)
 assert(PROMPTS[1][2]=="Cancel" and PROMPTS[2][2]=="More")
-WCWinSquare:GetScript("OnClick")(WCWinSquare, "LeftButton", true); assert(CANCELLED==3)
+for _, click in ipairs(WCWinSquare.hooks.OnClick) do click(WCWinSquare, "LeftButton", true) end
+assert(CANCELLED==3)
 MOUSE=true; tick(); assert(not next(BOUND) and #PROMPTS==0)
 """)
 

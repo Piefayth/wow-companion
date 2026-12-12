@@ -1563,9 +1563,53 @@ Style.SUMMARY = {
 	leadDrop = (Style.SIZE.title - Style.SIZE.row) * 0.71, -- 2.84: 16 pt secondary value on 20 pt lead baseline (1 - 0.29)
 	topDrop = (Style.SIZE.row - Style.SIZE.caption) * 0.71, -- 2.13: 13 pt caption label on 16 pt row baseline (1 - 0.29)
 }
+-- Four reading roles, using the existing faces and ink.
+Style.TYPE = {
+	display = { font = Style.FONT.title, ink = Style.GOLD },
+	lead = { font = Style.FONT.title, ink = Style.PARCHMENT },
+	body = { font = Style.FONT.row, ink = Style.PARCHMENT },
+	quiet = { font = Style.FONT.caption, ink = Style.CAPTION },
+}
+function Style.Type(fs, role)
+	local t = Style.TYPE[role]
+	fs:SetFontObject(t.font)
+	fs:SetTextColor(unpack(t.ink))
+end
+
+Style.SURFACE = {
+	reading = { 0, 0, 0, 0.28 },
+	band = { 0, 0, 0, 0.13 },
+	rule = { Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], 0.18 },
+}
+function Style.StatWell(owner)
+	local box = Style.Container(owner)
+	box.stone:SetColorTexture(unpack(Style.SURFACE.reading))
+	return box
+end
+function Style.QuietRule(owner, layer, sub)
+	local line = Style.Hairline(owner, layer, sub)
+	line:SetVertexColor(unpack(Style.SURFACE.rule))
+	return line
+end
+function Style.HeaderBand(owner)
+	local band = owner:CreateTexture(nil, "BACKGROUND", nil, 1)
+	band:SetColorTexture(unpack(Style.SURFACE.band))
+	band:SetAllPoints(owner)
+	return band
+end
+function Style.LayHeadingVine(vine, title, trailing, edge, room)
+	vine:ClearAllPoints()
+	if room < 2 * Style.VINE_CAP then return vine:Hide() end
+	local gap = Style.SUMMARY.vineGap
+	vine:SetPoint("LEFT", title, "RIGHT", gap, 0)
+	if trailing then vine:SetPoint("RIGHT", trailing, "LEFT", -gap, 0)
+	else vine:SetPoint("RIGHT", edge, "RIGHT", 0, 0) end
+	vine:Show()
+end
+
 function Style.Summary(owner)
 	local G = Style.SUMMARY
-	local summary = { items = {}, bars = {}, rules = {}, vRules = {}, box = Style.Container(owner) }
+	local summary = { items = {}, bars = {}, rules = {}, vRules = {}, box = Style.StatWell(owner) }
 	summary.box:Hide()
 	local probes = {}
 	for _, face in ipairs({ "title", "row", "caption", "caps" }) do
@@ -1587,7 +1631,9 @@ function Style.Summary(owner)
 		if summary.head then return summary.head end
 		local h = WC.ChildFrame("Frame", owner, true)
 		h:SetHeight(G.headH)
+		h.band = Style.HeaderBand(h)
 		h.text = h:CreateFontString(nil, "OVERLAY", Style.FONT.caps)
+		h.text:SetTextColor(unpack(Style.HEAD))
 		h.text:SetJustifyH("LEFT")
 		h.text:SetWordWrap(false)
 		h.right = h:CreateFontString(nil, "OVERLAY", Style.FONT.caption)
@@ -1858,11 +1904,7 @@ function Style.Summary(owner)
 			h.right:SetText(p.headingRight or "")
 			h.right:SetShown(p.headingRight ~= nil)
 			local vineRoom = w - G.headX - textW - G.vineGap - (rightW > 0 and (G.headX + rightW + G.vineGap) or 0)
-			h.vine:ClearAllPoints()
-			h.vine:SetPoint("LEFT", h.text, "RIGHT", G.vineGap, 0)
-			if p.headingRight then h.vine:SetPoint("RIGHT", h.right, "LEFT", -G.vineGap, 0)
-			else h.vine:SetPoint("RIGHT", h, "RIGHT", 0, 0) end
-			h.vine:SetShown(vineRoom >= 16)
+			Style.LayHeadingVine(h.vine, h.text, p.headingRight and h.right, h, vineRoom)
 			h:Show()
 		elseif self.head then
 			self.head:Hide()

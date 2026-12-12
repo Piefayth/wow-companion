@@ -76,7 +76,7 @@ for _, it in ipairs(tool.items) do
 end
 out.rows = table.concat(rows, ",")
 -- a buy: the remaining quantity crosses price levels. Selecting reads; a tap spends nothing
-LOOK = { id = 4234, commodity = true, rows = { { each = 100, units = 1 }, { each = 105, units = 4 } } }
+LOOK = { id = 4234, commodity = true, full = true, rows = { { each = 100, units = 1 }, { each = 105, units = 4 } } }
 tool.chosen = "errand:2"
 tool:Draw()
 tool:Draw()
@@ -103,9 +103,9 @@ do
 	local fresh, books = WC.Trade.FreshItem, {}
 	WC.Trade.FreshItem = function(id) return books[id] end
 	WC.Errands.Select(e)
-	books[2318] = { id = 2318, commodity = true, rows = {} }
+	books[2318] = { id = 2318, commodity = true, full = true, rows = {} }
 	ANSWER_ITEM(2318)
-	books[2319] = { id = 2319, commodity = true, rows = { { each = 34, units = 1 } } }
+	books[2319] = { id = 2319, commodity = true, full = true, rows = { { each = 34, units = 1 } } }
 	ANSWER_ITEM(2319)
 	local getCount, calls = C_Item.GetItemCount, {}
 	C_Item.GetItemCount = function(id, ...)
@@ -144,7 +144,7 @@ do
 	assert(SAID and SAID:find("changed") and E.State(e).wait, "a stale hold ended in silence, unread")
 	ANSWER_ITEM(4234)
 	e.done.bought.got = 2
-	LOOK = { id = 4234, commodity = false, rows = { { each = 1, auctionID = 10, mine = true }, { each = 99, auctionID = 20, link = "specific version" } } }
+	LOOK = { id = 4234, commodity = false, full = true, rows = { { each = 1, auctionID = 10, mine = true }, { each = 99, auctionID = 20, link = "specific version" } } }
 	p = now(); assert(p and p.expect:find(":20$"), "the wrong listing")
 	LOOK.rows[2].auctionID = 21; p.fn(); assert(#PRESSED == old, "a retargeted listing bought")
 	ANSWER_ITEM(4234)
@@ -156,7 +156,7 @@ do
 	local done, oldBid, oldBook = e.done, trade.Bid, LOOK
 	e.done = { bid = { auction = 77, item = 4234, amount = 150 } }
 	local listing = { auctionID = 77, minBid = 50 }
-	LOOK = { id = 4234, rows = { listing } }
+	LOOK = { id = 4234, full = true, rows = { listing } }
 	local sent
 	trade.Bid = function(a, n, id)
 		assert(WC.Pressing() and PRESSING == e.id and a == 77 and n == 150 and id == 4234)
@@ -291,7 +291,7 @@ PRESSING = nil
 local b4 = #PRESSED
 click("errand:2")
 assert(#PRESSED == b4 and tool:Top().id == "plans", "selecting an errand navigated or spent")
-LOOK = { id = 4234, commodity = true, rows = { { each = 179, units = 12 } } }
+LOOK = { id = 4234, commodity = true, full = true, rows = { { each = 179, units = 12 } } }
 ANSWER_ITEM(4234)
 tool:Draw()
 act(assert(verb("Buy 3 for " .. WC.Style.Money(537)), "no errand Buy: " .. verbs()))
@@ -341,6 +341,8 @@ return out
 
 def main():
     lua = load()
+    lua.execute(open(os.path.join(CORE, "LiveValue.lua"), encoding="utf-8").read())
+    lua.execute("NUM_BAG_SLOTS = 0 GetInventoryItemID = function() end WC.LiveValue.RegisterBank(time)")
     lua.execute(ERRANDS)
     lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Errands", "ErrandsRoute.lua"), encoding="utf-8").read())
     o = lua.execute(WALK)
