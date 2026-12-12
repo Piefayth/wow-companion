@@ -73,11 +73,11 @@ for _, mouse in ipairs({true,false}) do
 end
 MOUSE = true
 u.preview:SetSize(600,500)
-local door = WC.Row.Door{key="door", name="Zones", go=P.list("zones"), whyLines={"First", "Second"}}
-local chart = WC.Row.Door{key="prices", name="Prices", item=101, go=P.chart(101), whyLines={"Prices here"}}
+local door = WC.Row.Door{key="door", name="Zones", dest=WC.Row.Place(P.list("zones")), whyLines={"First", "Second"}}
+local chart = WC.Row.Door{key="prices", name="Prices", item=101, dest=WC.Row.Place(P.chart(101)), whyLines={"Prices here"}}
 local item = list.marketRow(101, {cheapest=42})
 local shared = {key="shared", name="Repeated row name", cols={"1", "1 yd"}, source="caller",
-                where=2, map=MAP, placed={}, go=P.thing("npc:4")}
+                where=2, map=MAP, placed={}, dest=WC.Row.Place(P.thing("npc:4"))}
 local specs = {door, chart, item, {heading="Sources", cols={"Count", P.WHERE}}, shared, shared}
 local originals = {}
 local function remember(t)
@@ -103,7 +103,11 @@ end
 local head = buttons(u.header.buttons)
 assert(head:find("Map") and not head:find("Guide"))
 local function stable()
-    assert(u.mini:GetHeight()==mapH and u.chart:GetHeight()==chartH and mapH>0 and chartH>0)
+    assert(u.mini:GetHeight()>=u.baseMapH and u.chart:GetHeight()==chartH and mapH>0 and chartH>0)
+    if u.mini:IsShown() and u.factSummary.layout then
+        local free = u.preview:GetHeight()-4-S.PANEL_PAD-u.factSummary.layout.height
+        assert(u.mini:GetHeight()==math.floor(math.min(u.mini:GetWidth()*2/3,free)))
+    end
     assert(u.preview.pts.BOTTOMRIGHT[2]==S.PANEL_PAD+u.dock.height)
     assert(u.dock.frame:IsShown() and u.dock.frame:GetHeight()==u.dock.height)
     assert(buttons(u.header.buttons)==head)

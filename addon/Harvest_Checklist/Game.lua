@@ -377,6 +377,21 @@ function R.CurrencyIcon(id)
 	local info = tab((ask(C_CurrencyInfo.GetCurrencyInfo, id)))
 	return info and known(info.iconFileID)
 end
+function R.QuestLog()
+	local n = num((ask(C_QuestLog and C_QuestLog.GetNumQuestLogEntries)))
+	if not n then return end
+	local quests = {}
+	for i = 1, n do
+		local info = tab((ask(C_QuestLog.GetInfo, i)))
+		local id = info and num(info.questID)
+		if id and id > 0 and not bool(info.isHeader) and not bool(info.isHidden) then
+			quests[#quests+1] = { id = id, title = str(info.title), here = bool(info.isOnMap),
+				ready = R.QuestReady(id), failed = bool(info.isFailed) }
+		elseif not info then return end
+	end
+	return quests
+end
+
 function R.QuestTitle(q) return str((ask(C_QuestLog.GetTitleForQuestID, q))) end
 -- this character's state of quest q: true, false, or nil when hidden
 function R.CurrentOffer(q)
@@ -468,6 +483,30 @@ function R.CVar(name) return known((ask(C_CVar.GetCVar, name))) end
 function R.UnitNpc(unit)
 	local guid = str((ask(UnitGUID, unit)))
 	return guid and tonumber(guid:match("^Creature%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")) or nil
+end
+
+function R.Context()
+	if WC.InCombat() then return end
+	local tip, kinds = GameTooltip, Enum.TooltipDataType
+	if tip and kinds and ask(tip.IsShown, tip) then
+		local data = tab((ask(tip.GetTooltipData, tip)))
+		local kind, id = data and num(data.type), data and num(data.id)
+		if kind and id and id > 0 then
+			if kind == kinds.Item then return "item:" .. id end
+			if kind == kinds.Spell then return "spell:" .. id end
+			if kind == kinds.Quest then return "quest:" .. id end
+		end
+		local spell = num((select(2, ask(tip.GetSpell, tip))))
+		if spell then return "spell:" .. spell end
+		local link = str((select(2, ask(tip.GetItem, tip))))
+		local item = link and link:match("item:(%d+)")
+		if item then return "item:" .. item end
+		local unit = str((select(2, ask(tip.GetUnit, tip))))
+		local npc = unit and R.UnitNpc(unit)
+		if npc then return "npc:" .. npc end
+	end
+	local target = R.UnitNpc("target")
+	if target then return "npc:" .. target end
 end
 
 -- Event arguments and aura fields can independently be hidden, even the unit token.

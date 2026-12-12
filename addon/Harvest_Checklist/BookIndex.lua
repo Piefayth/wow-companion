@@ -326,17 +326,14 @@ function FX.fields(e)
 		end
 	end
 	for m in pairs(e.maps) do
-		if not isWide(m) then f.zone[#f.zone + 1] = zoneName(m) end
+		if Fmt.wide(m) == false then f.zone[#f.zone + 1] = zoneName(m) end
 	end
 	return f
 end
 
 -- The index's share of the frame's slice (after the places'): the entries marked, one at a time,
 -- until the slice is spent. Built once every entry was indexed after the journal was read.
-function FX.searchable(e)
-	local k = B.KindOf(e)
-	return k and not (e.unseen and (k == "creature" or k == "object"))
-end
+function FX.searchable(e) return B.KindOf(e) ~= nil end
 -- whether every claim is applied and on its zone (none waiting on the game's maps, the zone retry queue)
 function FX.claimsPlaced()
 	if not FX.claimsMarked and FX.claimsDone and C.LoadLog.pendingClaimZones == 0 then
@@ -419,14 +416,21 @@ end
 function FX.search(text)
 	text = (text or ""):match("^%s*(.-)%s*$")
 	if text == FX.want then return end
+	if text ~= FX.query then FX.pages = {} end
 	FX.want = text
 	if #C.Find.Words(text) == 0 then
 		FX.job, FX.query, FX.hits, FX.n, FX.top = nil, text, {}, 0, {}
 	else
 		-- what the words match is asked in the job's first slice, never in the keypress
-		FX.job = { text = text, i = 1, hits = {}, n = 0, heap = {} }
+		FX.job = { text = text, i = 1, hits = {}, n = 0, heap = { after = FX.pages and FX.pages[#FX.pages] } }
 	end
 	return true
+end
+function FX.page(step)
+	if FX.job then return end
+	if step > 0 then table.insert(FX.pages, FX.top[#FX.top])
+	else table.remove(FX.pages) end
+	FX.rerank()
 end
 function FX.rerank()
 	if FX.query == "" or FX.job then return end
@@ -456,6 +460,8 @@ function FX.heapDown(h, i)
 	end
 end
 function FX.keep(h, it)
+	if h.after and not C.Find.Before(h.after, it) then return end
+	h.count = (h.count or 0) + 1
 	if #h < FX.SHOWN then
 		h[#h + 1] = it
 		FX.heapUp(h, #h)
@@ -473,6 +479,7 @@ function FX.asked() return (FX.want or FX.query or "") ~= "" or FX.job ~= nil en
 -- unmeasured). A need on a fact older records lack is never a dead end: a thing of that kind whose
 -- fact is not known is "unchecked", listed under its own heading with what would check it.
 FX.PICKS = {
+	{ key = "vendor", icon = [[Interface\Icons\INV_Misc_Coin_01]], name = "Vendor", atlas = "crosshair_buy_32", of = "vendor", surface = "merchant" },
 	{ key = "repair", icon = [[Interface\Icons\Trade_BlackSmithing]], name = "Repair", atlas = "crosshair_repairnpc_32", of = "vendor", fact = "repair", want = true },
 	{ key = "mailbox", icon = [[Interface\Icons\INV_Letter_15]], name = "Mailbox", atlas = "Mailbox", services = { mailInfo = true } },
 	{ key = "bank", icon = [[Interface\Icons\INV_Misc_Bag_10]], name = "Bank", atlas = "Banker", services = { banker = true, characterBanker = true, accountBanker = true } },
@@ -494,6 +501,7 @@ function FX.answers(e, p)
 		return "no"
 	end
 	if not B.Holds(e, p.of) then return "no" end
+	if not p.fact then return "yes" end
 	local v = B.Fact(e, p.fact)
 	if v == nil then v = B.Claimed(e, p.fact) end -- other players' word, its row said as theirs
 	if v == nil then return "unchecked" end

@@ -51,7 +51,7 @@ assert(not u.homeRoom and not u.preview:IsShown())
 local mapBtn=assert(headButton("Map"), "narrow list lost header Map button")
 assert(mapBtn:GetParent()==u.page.host.head,"page verb must live in the header band")
 local narrow
-for _,r in pairs(u.painted) do if r.entry.kind=="thing" and r.entry.go then narrow=r; break end end
+for _,r in pairs(u.painted) do if r.entry.kind=="thing" and r.entry.dest then narrow=r; break end end
 assert(narrow)
 fire(narrow,"OnClick","LeftButton")
 assert(u.dock.frame:IsVisible() and u.dock.buttons[1].action.label=="Open","narrow list lost its named actions")

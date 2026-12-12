@@ -97,7 +97,7 @@ local function bindRow(b)
 	b:SetScript("OnDoubleClick", function(self, button)
 		if button ~= "LeftButton" or not WC.Mouse() or not self.stop then return end
 		local it = self.entry
-		if self.stop == UI.sel and it and Rows.ident(self.stop) == nav:Top().cursor and it.kind == "thing" and it.go then UI.cross.Plain(it) end
+		if self.stop == UI.sel and it and Rows.ident(self.stop) == nav:Top().cursor and it.kind == "thing" and it.dest then UI.cross.Plain(it) end
 	end)
 end
 local function makeRow(i)
@@ -149,6 +149,7 @@ local function makeHead(i)
 	f.right:SetPoint("BOTTOMRIGHT", -28, 4) -- on the rows' values' edge
 	f.line = WC.ChildFrame("Frame", f, true)
 	f.line:SetHeight(16)
+	f.line:SetAlpha(0.42)
 	f.line:SetPoint("LEFT", f.text, "RIGHT", 8, 0)
 	f.line:SetPoint("RIGHT", f.right, "LEFT", -8, 0)
 	S.VineLine(f.line, "Thin", false, true, true)
@@ -186,9 +187,11 @@ local function paintRow(b, it, s)
 	local atlas = it.atlas and WC.HasAtlas((S.Mark(it.atlas))) and it.atlas or nil
 	local icon = atlas or it.icon or false
 	local isFact = it.kind == "fact" and not s.group
-	if b.shownIcon ~= icon then
+	local size = it.tile and TILE.icon or isFact and S.FACT.iconSize or 24
+	if b.shownIcon ~= icon or b.iconSize ~= size then
+		b.iconSize = size
 		b.shownIcon = icon
-		S.Icon(b, b.icon, atlas or it.icon, atlas ~= nil, it.tile and TILE.icon or isFact and S.FACT.iconSize or 24)
+		S.Icon(b, b.icon, atlas or it.icon, atlas ~= nil, size)
 	end
 	-- an unseen thing (other players' claims alone): its name a little greyer, its icon fainter
 	local unseen = (it.unseen or (it.e and it.e.unseen)) and true or false
@@ -201,7 +204,7 @@ local function paintRow(b, it, s)
 	elseif b.words then it.right = b.words end
 	local name, right = it.name or "", fightOff or b.under or it.right or ""
 	local factKV = isFact and right ~= ""
-	local dim = (it.dim or Row.IsDim(it)) and "dim" or factKV and "factLabel" or unseen and "unseen" or "plain"
+	local dim = (it.quiet or Row.IsDim(it)) and "dim" or factKV and "factLabel" or unseen and "unseen" or "plain"
 	if b.shownName ~= name then b.shownName = name b.name:SetText(name) end
 	if it.placeholder and not fightOff then dim = "hint" end
 	if b.shownDim ~= dim then
@@ -209,11 +212,12 @@ local function paintRow(b, it, s)
 		b.base = dim == "dim" and Rows.DIM or dim == "factLabel" and S.LABEL or dim == "unseen" and Rows.UNSEEN or dim == "hint" and S.FIELD_HINT or S.PARCHMENT
 		Rows.setLit(b, b.isLit)
 	end
-	local rightTone = factKV and (it.dim and "dim" or "value") or "caption"
+	local rightTone = it.quiet and "dim" or (factKV or it.distance) and "value" or "caption"
 	if b.shownRightTone ~= rightTone then
 		b.shownRightTone = rightTone
 		local rc = rightTone == "value" and S.PARCHMENT or rightTone == "dim" and Rows.DIM or S.CAPTION
-		b.right:SetTextColor(rc[1], rc[2], rc[3], rc[4] or 1)
+		b.rightBase = rc
+		Rows.setLit(b, b.isLit)
 	end
 	local rowAlpha = Row.IsDim(it) and S.DIM_ALPHA or 1
 	if b.shownRowAlpha ~= rowAlpha then b.shownRowAlpha = rowAlpha b:SetAlpha(rowAlpha) end
@@ -225,7 +229,8 @@ end
 -- rim (Style.Field), its words bright
 function Rows.setLit(b, on)
 	on = on and true or false
-	if b.isLit == on and b.litBase == b.base and b.litForm == b.form then return end
+	if b.isLit == on and b.litBase == b.base and b.litForm == b.form and b.litRight == b.rightBase then return end
+	b.litRight = b.rightBase
 	b.isLit, b.litBase, b.litForm = on, b.base, b.form
 	local box, tile = b.form == "box", b.form ~= nil and b.form:find("^tile") ~= nil
 	-- each kind its own state: a row the lamp and its name gold, the field its own rim and its
@@ -240,6 +245,10 @@ function Rows.setLit(b, on)
 	end
 	local c = (on and not tile) and (box and S.PARCHMENT or S.GOLD) or b.base or S.PARCHMENT
 	b.name:SetTextColor(c[1], c[2], c[3], c[4] or 1)
+	local right = on and not tile and S.PARCHMENT or b.rightBase or S.CAPTION
+	b.right:SetTextColor(right[1], right[2], right[3], right[4] or 1)
+	local arrow = on and S.GOLD or S.BRONZE
+	b.chev:SetVertexColor(arrow[1], arrow[2], arrow[3])
 end
 -- a memo of the most recently used: a key used is kept, one unused through a whole generation is let
 -- go; recall(m, k) its value, keep(m, k, v), turn(m) between lays (a generation ends there once it
@@ -370,7 +379,7 @@ local function measureRow(it, s, W)
 	local room = math.max(1, W - Rows.rowLead(it) - Rows.rowTail(it))
 	local name, right = it.name or "", it.right or ""
 	local hasValue = right ~= "" or it.rightSample
-	local face = fact and (right ~= "" or it.dim) and "caption" or "row"
+	local face = fact and (right ~= "" or it.quiet) and "caption" or "row"
 	local value = fact and "row" or "caption"
 	local width = hasValue and metric(it, value, 0, right) + WELL_PAD or 0
 	local base = fact and S.FACT.rowH or ROW_H
@@ -381,7 +390,7 @@ local function measureRow(it, s, W)
 end
 -- A changed record can repaint directly while its measured height holds.
 function Rows.replace(i, spec)
-	local row = Rows.display(spec, UI.items, i, UI.rowsLaid.here)
+	local row = Row.Display(spec, UI.items, i, UI.rowsLaid.here)
 	UI.items[i] = row
 	local s = UI.slots[i]
 	return s and measureRow(row, s, UI.rowsLaid.W) ~= s.h
@@ -646,7 +655,7 @@ local function paintItem(it, s, nh, nr)
 	local lead = (it.tile or it.kind == "field" or s.group) and LEAD or Rows.rowLead(it)
 	local form = it.tile and ("tile" .. UI.tileW) or it.kind == "field" and "box" or s.group and "cols"
 		or factKV and (s.two and "factKVTwo" or "factKV")
-		or isFact and (s.two and "factTwo" or (it.dim and "factDim" or "fact"))
+		or isFact and (s.two and "factTwo" or (it.quiet and "factDim" or "fact"))
 		or s.two and "two" or "row"
 	if b.form ~= form or b.lead ~= lead then
 		b.form, b.lead, b.at = form, lead, nil
@@ -660,7 +669,7 @@ local function paintItem(it, s, nh, nr)
 		-- a tile's name is Small, a passive key-value fact's label is Small (Style.FACT) with Body
 		-- value, an actionable row's name is Body with Small right words
 		local two, cols = not tile and not box and not s.group and s.two and true or false, s.group ~= nil
-		b.name:SetFontObject((tile or factKV or (isFact and it.dim)) and S.FONT.caption or S.FONT.row)
+		b.name:SetFontObject((tile or factKV or (isFact and it.quiet)) and S.FONT.caption or S.FONT.row)
 		b.right:SetFontObject(factKV and S.FONT.row or S.FONT.caption)
 		b.name:SetJustifyH(tile and "CENTER" or "LEFT")
 		b.right:SetJustifyH(tile and "CENTER" or two and "LEFT" or "RIGHT")
@@ -765,7 +774,7 @@ local function paintItem(it, s, nh, nr)
 		b.noHover = still
 		S.HoverRefresh(b)
 	end
-	Rows.setLit(b, s.stop and (s.stop == UI.sel or s.stop == Rows.overStop()))
+	Rows.setLit(b, s.stop and s.stop == Rows.shownStop())
 	if s.stop then UI.painted[s.stop] = b end
 end
 
@@ -857,16 +866,6 @@ local function inView(i)
 end
 
 
--- A slot gets its own display, even when a spec appears at several positions.
--- Navigation is a destination's property. A link back to this place is text.
-function Rows.display(spec, items, i, here)
-	local row = Row.Display(spec, items, i)
-	local to = spec.go
-	if spec.heading or spec.note then row.kind = "block"
-	elseif to and to.id and to.id == here then row.kind = "fact"
-	elseif not spec.kind then row.kind = to and (to.record and "thing" or "door") or "fact" end
-	return row
-end
 -- the layout as numbers: each item's top, height and place (a heading's, a row's, a tile's on its
 -- line), the stops in order, each line's stops (the d-pad's up and down), laid from the top as far as
 -- asked (UI.rowsLaid: where it stands). Kept with its items while they live (Rows.kept): a list made once
@@ -902,7 +901,7 @@ local function layOn(enough)
 		local i, it = L.i, items[L.i]
 		-- Only our display at this exact position survives a reflow.
 		if it.entries ~= items or it.index ~= i then
-			it = Rows.display(List.resolve(it), items, i, L.here)
+			it = Row.Display(List.resolve(it), items, i, L.here)
 			items[i] = it
 		end
 		L.cols.to(i)
@@ -1021,10 +1020,10 @@ function Rows.show(specs, ent)
 				elseif Rows.ident(i) == ent.cursor then at = i
 				else i = i + 1 end
 			end
-			want = at or want
+			if at then want = at elseif mouse or UI.arriving then want = nil end
 		end
 		-- the mouse's selection is never a door, tile or command the cursor stood on
-		if (ent.cursor or visibleSlot(UI.slotOf[want], UI.restoreScroll or UI.vscroll))
+		if want and (ent.cursor or visibleSlot(UI.slotOf[want], UI.restoreScroll or UI.vscroll))
 			and not (mouse and Row.PointerLit(UI.items[UI.stops[want]])) then
 			UI.sel = want
 			ent.row, ent.cursor = want, Rows.ident(want)
@@ -1032,13 +1031,13 @@ function Rows.show(specs, ent)
 	end
 	local pointed = Rows.pointerRow()
 	UI.hoverAt = pointed and pointed.stop
-	local lit, over = UI.sel, Rows.overStop()
-	for stop, b in pairs(UI.painted) do Rows.setLit(b, stop == lit or stop == over) end
+	local lit = Rows.shownStop()
+	for stop, b in pairs(UI.painted) do Rows.setLit(b, stop == lit) end
 	if UI.restoreScroll then
 		Rows.setScroll(UI.restoreScroll)
 		UI.restoreScroll = nil
 	end
-	if not mouse and not visibleSlot(UI.slotOf[UI.sel], UI.vscroll) then inView(UI.sel) end
+	if UI.sel > 0 and not mouse and not visibleSlot(UI.slotOf[UI.sel], UI.vscroll) then inView(UI.sel) end
 end
 -- Include tooltip-only rows in pointer lookup, never in the stop list.
 function Rows.pointerRow()
@@ -1071,23 +1070,23 @@ function Rows.shownStop() return Rows.overStop() or UI.sel end
 -- or command the lamp and the preview.
 function Rows.hover(i)
 	Rows.rowTip(rowOf(i))
-	local was = Rows.overStop()
+	local was = Rows.shownStop()
 	UI.hoverAt = i
-	local now = Rows.overStop()
+	local now = Rows.shownStop()
 	if now == was then return end
 	local left, came = rowOf(was), rowOf(now)
-	if left then Rows.setLit(left, was == UI.sel) end
+	if left then Rows.setLit(left, false) end
 	if came then Rows.setLit(came, true) end
 	UI.drawShown()
 end
 function Rows.choose(i)
 	if i then Rows.layStop(i) end
 	if not i or i < 0 or i > #UI.stops then return end
-	local was = rowOf(UI.sel)
+	local was = rowOf(Rows.shownStop())
 	if was then Rows.setLit(was, false) end
 	UI.sel = i
 	if not WC.Mouse() then inView(i) end
-	local b = rowOf(i)
+	local b = rowOf(Rows.shownStop())
 	if b then Rows.setLit(b, true) end
 	if UI.page and UI.page:IsVisible() and UI.page.host and UI.page.host.setAnchor then
 		UI.page.host.setAnchor(10, b or UI.shift)

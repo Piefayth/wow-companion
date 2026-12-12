@@ -41,10 +41,10 @@ answered by their tool below.
   `docs/wow-ui-source` exists it is this build's interface: read the window there (its
   `Camelot` files where they exist) before describing it; `docs/api-surface.md` gives
   every API name's terms. A memory of Classic or retail is a guess about this build.
-- Is a craft worth making? Every craft priced at the house, one row each (output and
-  count, cooldown, how it is learned, the product's floor and its demand split by what the
-  auction IDs prove, the reagents' cost through the book or a vendor, margin per craft and
-  per day of cooldown), filtered and sorted on any column: `crafts.py [--skill] [--rank]
+- Is a craft worth making? Each row uses historical depth and whole vendor lots for
+  reagents. Check missing units before quoting costs. Margins assume a sale at the
+  stated price after cut and exclude deposits. Departures alone do not prove a sale.
+  The table includes outputs, cooldowns and learning sources, filtered and sorted on any column: `crafts.py [--skill] [--rank]
   [--min-demand] [--known] [--sort]`.
 - Is an item really in Forever, and what is it? `items.py <item>` (live, refused, silent,
   shipped-unasked; its name, quality, levels, class, prices, plus client-table base armor,
@@ -78,10 +78,10 @@ answered by their tool below.
   houses' gaps: `market.py gaps`; goods listed well under their floor: `market.py dips`.
   Live in the game: `WC.Market.Evidence(house, id)` (`money.md`).
 - What is killing or gathering worth? Creatures near a level for a named character (its
-  level, side and Skinning), sorted on any column, each with its expected gold an hour, the
-  spread of an hour's gold and its gear and recipe drops with kills per drop:
-  `farm.py [level] --character <name> --sort <gph|steady_gph|sd_h|per_kill|kills_h|corpses>`;
-  what gold leaves the house and every way each item comes: `farm.py sources [item]`; one
+  level, side and Skinning), estimated per resolved solo kill at Horde prices.
+  Skinning is measured separately per skin. Missing prices leave partial totals.
+  `farm.py [level] --character <name> --sort <per_kill|corpses>`;
+  departures by listed value and recorded item sources with `farm.py sources [item]`; one
   creature, your corpses beside other players': `farm.py mob <name>`.
 - What have we learned about making gold? The money journal, every conversation's to read
   and write: `journal.py show --of money` (`money.md`); a trading conversation's own:
@@ -169,7 +169,7 @@ for the rest. Each step has a `kind`:
   `equip:<slotID>`. Every section names things by real game IDs or addresses so the addon
   reads live names, tooltips, prices, distances, quests and errands from the game and
   Compendium. Each section is an object whose `kind` names it (`{"kind":"map","map":1451,...}`):
-  - `page`: `to` (any address above), optional `part` (one section of that page by its heading, e.g. an instance's `Entrance`). Without `part` it embeds that page whole, every section of it (an instance page brings its entrance, every boss, its quests, its sources), with its own labels: the right section when the answer is that page. One part of it is `part`; a door to it is a list entry with `to`. A whole page of a thing an earlier section already lists is not drawn (that row is already the door to its page); a `part` of it is.
+  - `page`: `to` (any address above), optional `part` (one section of that page by its stable key, e.g. `entrance` or `bosses` on an instance, `drops` or `spells` on a creature, `rewards` on a quest). Without `part` it embeds that page whole, every section of it (an instance page brings its entrance, every boss, its quests, its sources), with its own labels: the right section when the answer is that page. One part of it is `part`; a door to it is a list entry with `to`. A whole page of a thing an earlier section already lists is not drawn (that row is already the door to its page); a `part` of it is.
   - `map`: `map` (uiMapID), optional `route: true`, `label`, `marks` (`{ to: "npc:<id>"|"object:<id>" }` or `{ x, y, label }`, 0–100), `areas` (`{ x, y, radius }` or `{ x0, y0, x1, y1 }`, `tone: "area"|"roam"`).
   - `chart`: `item` (itemID), optional `house`, `span` (`24h`, `7d`, `30d`, `all`), `line` (copper).
   - `list`: optional `label`, `entries` (`{ to, label?, note? }`, `{ label, detail?, page: { title?, to?|views?|sections? } }` for browsable option sub-pages, `{ map, x, y, label?, note? }`, or `{ label, macro, cost?, note? }`).

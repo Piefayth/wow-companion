@@ -330,7 +330,8 @@ C_AddOns = {
 	LoadAddOn = function() return false, "MISSING" end,
 }
 MOUSE = false
-WC = { 
+WC = {
+    House = { Pays = function(c, h) return math.floor(c * (h == "Neutral" and 0.85 or 0.95)) end },
 	Saved = function(_, global) _G[global] = _G[global] or {} end,
 	Mouse = function() return MOUSE end, ChatLink = function() return false end, Pointed = function() return nil end,
 	IsFocused = function(page) return page:IsVisible() end,
@@ -590,10 +591,10 @@ def planted(lua, M):
 # .GroupMob): every creature its corpses, drops and skinning; an even one a group's kills too, apart
 BOOK_LOOT = r"""
 local function model(id, times)
-	return { id = id, worth = 140 + id, sections = {
-		{ label = "Corpses", times = times, coin = 18, worth = 78 + id, drops = {
-			{ id = 101, n = math.floor(times * 0.44), each = 12 }, { id = 102, n = 1, each = 0 } } },
-		{ label = "Skinning", times = times - 1, coin = 0, worth = 62, drops = { { id = 103, n = times - 2, each = 3 } } } } }
+	return { id = id, missing = 1, worth = 78 + id, sections = {
+		{ kind = "drop", label = "Drops", times = times, coin = 18, worth = 78 + id, drops = {
+			{ id = 101, n = math.floor(times * 0.44), each = 12, basis = "vendor" }, { id = 102, n = 1 } } },
+		{ kind = "skin", label = "Skinning", times = times - 1, coin = 0, worth = 62, drops = { { id = 103, n = times - 2, each = 3, basis = "vendor" } } } } }
 end
 -- what play gave (the Haul): kills, gathering and fishing this session and all time, a zone's
 -- kills and fishing, an object's openings
@@ -623,12 +624,15 @@ end, Mob = function(id) return model(id, 87) end,
 	-- the same corpses as Mob's, nothing priced
 	Corpses = function() return { times = 87, items = { [101] = { n = math.floor(87 * 0.44), q = 40 }, [102] = { n = 1, q = 1 } } } end,
 	GroupMob = function(id) if id % 2 == 0 then return model(id, 12) end end,
-	Price = function(id) return id == 102 and 0 or 7 * id end,
 	Drops = function(items, per)
-		local out = {}
-		for id, r in pairs(items) do out[#out + 1] = { id = id, n = r.n, q = r.q, each = 3 } end
+		local out, total, missing = {}, nil, 0
+		for id, r in pairs(items) do
+			local value = id ~= 102 and 7 * id * r.q / per or nil
+			if value then total = (total or 0) + value else missing = missing + r.q end
+			out[#out+1] = { id = id, n = r.n, q = r.q, worth = value, basis = "vendor", each = value }
+		end
 		table.sort(out, function(a, b) return a.id < b.id end)
-		return out, 0
+		return out, total, missing
 	end,
 	Haul = function(scope) return haul[scope] end,
 	HaulHere = function(map) return run("here", 7, 20, { [101] = { n = 4, q = 9 }, [102] = { n = 1, q = 1 }, [103] = { n = 2, q = 2 },
@@ -702,7 +706,7 @@ def setup(seed, plant=False, claims=False, chunks=None, packs=False, closed=0, h
     lua.execute(Path(CORE, "Nav.lua").read_text(encoding="utf-8"))
     lua.execute(Path(CORE, "Chart.lua").read_text(encoding="utf-8"))
     lua.execute(Path(CORE, "Aim.lua").read_text(encoding="utf-8"))
-    M = lua.execute(Path(ROOT, "addon", "Harvest", "Model.lua").read_text(encoding="utf-8"))
+    M = lua.execute(Path(ROOT, "addon", "Harvest", "Model.lua").read_text(encoding="utf-8"), name="@Model.lua")
     if plant:
         chunks, now = planted(lua, M)
         # walking maps: ground everywhere, the game putting MAP's west on a neighbouring map

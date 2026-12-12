@@ -6,6 +6,7 @@ local FX, Store, P, Recipe = C.BookIndex, C.BookStore, C.BookPlaces, C.BookRecip
 local M = WC.Kept("HarvestChecklist/BookSpellModel")
 C.BookSpellModel = M
 
+M.sources = { "Any", "Monster", "Class", "Talent", "Profession", "Item" }
 local kinds = { "spell", "aura", "talent", "class", "profession", "item" }
 local labels = { spell = "Spell", aura = "Aura", talent = "Talent", class = "Class", profession = "Profession", item = "Item" }
 local function badges(flags)
@@ -17,8 +18,8 @@ local function badges(flags)
 end
 
 local function spellDetails(r)
-	r.go, r.link, r.right = P.spell(r.spell), { spell = r.spell }, r.right or Fmt.join(nil, r.subtext, "#" .. r.spell)
-	r.key = r.go.key
+	r.dest, r.link, r.right = WC.Row.Place(P.spell(r.spell)), { spell = r.spell }, r.right or Fmt.join(nil, r.subtext, "#" .. r.spell)
+	r.key = r.dest.place.key
 	r.icon = R.SpellIcon(r.spell) or Fmt.NO_ICON
 end
 function M.spec(id, name, right)
@@ -62,15 +63,18 @@ local function build(c, request)
 	FX.collect(c, pace)
 	local text, filter = request.text, request.filter
 	local needle, mask = C.Find.Lower(text), S.Kinds[filter]
+	local source = request.source
 	local items = { field(text) }
 	local numeric = tonumber(needle)
 	local order = {}
 	for i=1,#c.rows+#c.extra do
 		local r = c.rows[i] or c.extra[i-#c.rows]
 		local live = c.live[r.id]
+		local kinds = bit.bor(r.kinds, live and live.kinds or 0)
 		if (filter == "client" or c.verified[r.id] or live)
-			and (filter == "all" or filter == "client" or filter == "monster" and (r.seen or live and live.seen)
-				or mask and bit.band(bit.bor(r.kinds, live and live.kinds or 0), mask) ~= 0)
+			and (not mask or bit.band(kinds, mask) ~= 0)
+			and (not source or source == "monster" and (r.seen or live and live.seen)
+				or S.Kinds[source] and bit.band(kinds, S.Kinds[source]) ~= 0)
 			and (needle == "" or r.lower:find(needle, 1, true) or r.id == numeric) then
 			order[#order+1] = r
 		end
@@ -91,7 +95,7 @@ local function build(c, request)
 	coroutine.yield()
 	return function()
 		request.items = items
-		if text == "" then c.views[filter] = items end
+		if text == "" then c.views[request.view] = items end
 		Store.dirty("list")
 	end
 end
@@ -99,7 +103,7 @@ Store.loading.reader("spells", {
 	words = "Finding spells",
 	pending = function(ent)
 		local q = M.request
-		return ent.place.set == "spells" and q and Store.pending("spells") and q.filter == (ent.filter or "all") and q.text == (ent.find or "")
+		return ent.place.set == "spells" and q and Store.pending("spells") and q.source == ent.source and q.filter == (ent.filter or "all") and q.text == (ent.find or "")
 	end,
 	progress = function()
 		local c = M.request.catalog
@@ -110,11 +114,10 @@ Store.loading.reader("spells", {
 
 function M.list(ent)
 	local filter, text = ent.filter or "all", ent.find or ""
+	local view = filter .. ":" .. (ent.source or "")
 	local chips = {
 		{ key = "recent", name = "Recent " .. H.size, sample = "Recent " .. H.limit },
 		{ key = "all", name = "Verified" }, { key = "spell", name = "Spells" }, { key = "aura", name = "Auras" },
-		{ key = "talent", name = "Talents" }, { key = "monster", name = "Monster" },
-		{ key = "class", name = "Class" }, { key = "profession", name = "Profession" }, { key = "item", name = "Item" },
 		{ key = "client", name = "All client" },
 	}
 	local c = FX.spells()
@@ -124,12 +127,12 @@ function M.list(ent)
 		items = recentRows(text)
 		table.insert(items, 1, field(text))
 	else
-		items = text == "" and c.views[filter] or nil
+		items = text == "" and c.views[view] or nil
 		if items then M.request = nil else
 			local q = M.request
-			if not q or q.live ~= c.live or q.filter ~= filter or q.text ~= text or not q.items and not Store.pending("spells") then
-				local last = q and q.filter == filter and q.text == text and (q.items or q.last)
-				q = { catalog = c, live = c.live, filter = filter, text = text, last = last }
+			if not q or q.live ~= c.live or q.view ~= view or q.text ~= text or not q.items and not Store.pending("spells") then
+				local last = q and q.view == view and q.text == text and (q.items or q.last)
+				q = { catalog = c, live = c.live, view = view, source = ent.source, filter = filter, text = text, last = last }
 				M.request = q
 				Store.want("spells", "spells", Store.RANK.spells, function() return build(c, q) end, q, nil,
 					function() return M.request == q and c == FX.spells() and q.live == c.live end)
@@ -139,8 +142,8 @@ function M.list(ent)
 		end
 	end
 	local count = items and #items - 1
-	if filter == "recent" and H.size == 0 then
-		items[2] = { key = "recent:empty", note = "No spells observed this session." }
+	if count == 0 then
+		items[2] = { key = "empty", note = filter == "recent" and H.size == 0 and "No spells observed this session." or "No matching spells. Change the filter or search." }
 	end
 	local held = M.request and M.request.last
 	return { items = items or held or { field(text) }, waiting = not items, chips = chips, chip = filter,
@@ -179,7 +182,7 @@ end
 local function caster(id, right, v)
 	local key = "npc:" .. id
 	local row = P.claimThingRow({ npc = id }, right)
-	row.key, row.go = key, P.thing(key)
+	row.key, row.dest = key, WC.Row.Place(P.thing(key))
 	row.name = v and v.name or P.thingName(key)
 	return Row.Door(row)
 end
@@ -214,16 +217,16 @@ function M.tip(id)
 end
 
 function M.sections(id)
-	local out = { { label = "Summary", rows = { Row.Block{ key = "spell:tip", note = "", tip = M.tip(id) } } } }
-	local function section(label, rows)
-		if #rows > 0 then out[#out + 1] = { label = label, right = tostring(#rows), rows = rows } end
+	local out = { { part = "summary", label = "Summary", rows = { Row.Block{ key = "spell:tip", note = "", tip = M.tip(id) } } } }
+	local function section(part, label, rows)
+		if #rows > 0 then out[#out + 1] = { part = part, label = label, right = tostring(#rows), rows = rows } end
 	end
-	section("Cast by", observations(S.CastersOf(id), H.RecentCastersOf(id), H.evidence[id] and H.evidence[id].casters, "npc", caster))
+	section("cast-by", "Cast by", observations(S.CastersOf(id), H.RecentCastersOf(id), H.evidence[id] and H.evidence[id].casters, "npc", caster))
 	local items, talents = {}, {}
 	for _, item in ipairs(S.ItemsOf(id)) do
 		if Store.itemSeen(item) then items[#items + 1] = Row.Door(P.itemRow(item)) end
 	end
-	section("Items", items)
+	section("items", "Items", items)
 	for _, t in ipairs(S.TalentsOf(id)) do
 		local classes = {}
 		local mask, class = t.classMask or (t.classId and 2 ^ (t.classId - 1)) or 0, 1
@@ -234,8 +237,8 @@ function M.sections(id)
 		talents[#talents + 1] = Row.Fact{ key = t.talent, name = #classes > 0 and table.concat(classes, ", ") or "Talent",
 			right = t.rank and "Rank " .. t.rank or "" }
 	end
-	section("Talents", talents)
-	section("Taught by", Recipe.teacherSections(id)[1].rows)
-	if C.Recipes[id] and FX.recipeWitness(id) then section("Recipes", { Row.Door(Recipe.recipeRow(id)) }) end
+	section("talents", "Talents", talents)
+	section("taught-by", "Taught by", Recipe.teacherSections(id)[1].rows)
+	if C.Recipes[id] and FX.recipeWitness(id) then section("recipes", "Recipes", { Row.Door(Recipe.recipeRow(id)) }) end
 	return out
 end

@@ -1881,8 +1881,11 @@ function Style.Summary(owner)
 		for _, r in ipairs(self.vRules) do r:Hide() end
 		self.layout = nil
 	end
+	function summary:Plan(facts, w, maxH) return plan(facts, w, maxH) end
 	function summary:Set(facts, x, top, w, maxH)
-		local p = plan(facts, w, maxH)
+		return self:Paint(plan(facts, w, maxH), x, top, w)
+	end
+	function summary:Paint(p, x, top, w)
 		if not p then
 			self:Hide()
 			return top

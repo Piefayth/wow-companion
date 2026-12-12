@@ -103,7 +103,7 @@ local function selectErrand(row) E.Select(row and row.e) end
 -- when it cannot act; square guides there.
 -- key: "step:" on a plan's page, "errand:" a standing errand on the front. E.Row: every view that lists
 -- an errand as the Errands tab does draws this row (the agent's panel, WC.Pages' errand pages), its
--- address (to) where a view opens an errand's own page.
+-- destination where a view opens an errand's own page.
 local function errandRow(e, distance, key)
 	local row = WC.Row.Thing { key = key .. e.id, name = stepName(e), e = e, select = selectErrand, menu = menu(e),
 		icon = { atlas = e.doneAt and "common-icon-checkmark" or "talents-node-circle-gray", size = 14,
@@ -117,13 +117,9 @@ local function errandRow(e, distance, key)
 	if not e.doneAt and row.spot then row.secondary = { words = "Guide me", fn = function() E.Aim(e) end } end
 	return row
 end
--- PanelBuild and the address providers still consume the public address field.
 function E.Row(e, distance, key)
 	local row = errandRow(e, distance, key)
-	local icon = row.icon
-	row.icon, row.atlas, row.iconSize, row.tint = icon.atlas, true, icon.size, icon.tint
-	row.state, row.widget = row.widget, nil
-	row.to = "errand:" .. e.id
+	row.dest = WC.Row.To("errand:" .. e.id)
 	return row
 end
 -- Beside an errand or a plan, one panel (its route's map over it): the place (a stop's name, a standing

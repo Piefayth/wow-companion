@@ -18,7 +18,9 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 SETUP = r"""
 ASKED = 0
 WC = {
-	Use = function(cap) if cap == "price" then return { auction = function(id) ASKED = ASKED + 1 return id * 10 end } end end,
+	Module = function() return { On = function(_, _, fn) SCAN = fn end, Event = function(_, _, fn) LOADED = fn end } end,
+	House = { Cut = function() return 0.05 end },
+	Use = function(cap) if cap == "price" then return { snapshot = function(id) ASKED = ASKED + 1 return id * 10, "Horde" end } end end,
 	Has = function() return false end,
 }
 C_Item = { GetItemInfo = function() return nil end }
@@ -67,6 +69,19 @@ end
 assert(found.solo == 10 and found.group == 2 and found.skin and ASKED == 0)
 local c = D.Corpses(44)
 out.corpses = c and c.times == 10 and c.items[4401] and c.items[4401].n == 1 and ASKED == 0
+WC.Use = function() return { snapshot = function() end } end
+SCAN()
+local unpriced = D.Mob(43)
+assert(unpriced.worth == 5 and unpriced.sections[1].missing == 210)
+local bag = { [2]={n=1,q=3}, [3]={n=1,q=4} }
+local _, total, missing = D.Drops(bag, 1)
+assert(total == nil and missing == 7)
+C_Item.GetItemInfo = function(id) if id ~= 3 then return nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,10 end end
+LOADED()
+assert(D.Mob(43).worth == 215)
+WC.Use = function() return { snapshot = function(id) if id == 2 then return 20,"Horde",123 end end } end
+local drops, part, unknown = D.Drops(bag, 1)
+assert(part == 57 and unknown == 4 and drops[1].basis == "Horde" and drops[1].at == 123)
 return out
 """
 

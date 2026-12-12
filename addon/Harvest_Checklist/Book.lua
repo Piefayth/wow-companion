@@ -112,12 +112,11 @@ B.KINDS = {
 	{ key = "trainer", name = "Trainers", of = trainer },
 	{ key = "giver", name = "Quest givers", of = function(e) return not e.fish and giver(e) end },
 	{ key = "service", name = "Services", of = function(e) return not e.fish and service(e) end },
-	{ key = "creature", name = "Creatures", of = function(e)
-		return e.npc ~= nil and not (vendor(e) or trainer(e) or giver(e) or service(e))
-	end },
+	{ key = "creature", name = "Creatures", of = function(e) return e.npc ~= nil end },
 	{ key = "object", name = "Objects", of = function(e)
-		return e.object ~= nil and not e.fish and e.opened > 0 and not (service(e) or giver(e))
+		return e.object and not e.fish and (e.opened > 0 or e.unseen)
 	end },
+	{ key = "gather", name = "Gathering", of = function(e) return e.gather ~= nil and not e.fish end },
 }
 
 -- what entry e is, in one word: the first kind (B.KINDS' order) that holds it; nil for one no
@@ -1101,22 +1100,15 @@ end
 local GAP_SHORT = { unseen = "not visited yet", talk = "never spoken to", sells = "shop not read", teaches = "lessons not read", quests = "quests not read",
 	place = "place not recorded" }
 -- To do's sections, in the order it shows them: what a visit, a kill or a walk would answer
-B.TODO = {
+B.TASKS = { todo = {
 	{ key = "handin", name = "To hand in" },
 	{ key = "take", name = "To take" },
+}, recording = {
 	{ key = "visit", name = "To visit" },
 	{ key = "kill", name = "Never killed" },
 	{ key = "pin", name = "Spot not known" },
-}
--- What there is to do about entry e, each { key (its B.TODO section), words (its page's), short (a
--- row's: what the section's name leaves unsaid, a few words) }: quests to hand in
--- and to take there (q: { ready, offered }, this character's, from the game's live log: the window's),
--- every gap a visit answers (B.Gaps), a creature some character could attack and none ever killed
--- (one kill shows its drops and level: the player, 2026-12-04, "kills are perhaps"; drops themselves
--- are a page's facts, never a to-do), and a creature known only to an area (placed: its place on the
--- player's map, T.Places'; nil when not solved or elsewhere: no claim made), which walking near
--- it pins. Nothing ranked: To do orders by distance.
-function B.Todo(e, title, placed, q)
+} }
+function B.Todo(q)
 	local out = {}
 	if q and q.ready > 0 then
 		out[#out + 1] = { key = "handin", words = q.ready == 1 and "1 quest to hand in" or ("%d quests to hand in"):format(q.ready),
@@ -1126,6 +1118,10 @@ function B.Todo(e, title, placed, q)
 		out[#out + 1] = { key = "take", words = q.offered == 1 and "1 quest to take" or ("%d quests to take"):format(q.offered),
 			short = q.offered == 1 and "1 quest" or ("%d quests"):format(q.offered) }
 	end
+	return out
+end
+function B.Recording(e, title, placed)
+	local out = {}
 	for _, g in ipairs(B.Gaps(e, title)) do out[#out + 1] = { key = "visit", words = g.words, short = GAP_SHORT[g.key], gap = g.key } end
 	if e.unseen then return out end -- its place and kills are other players' claims: no walk or kill to-do
 	if e.npc and e.attack and e.kills == 0 then

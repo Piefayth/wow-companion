@@ -29,8 +29,8 @@ def main():
         end
         local recent = C.BookSpellModel.list({place=P.spells(),filter="recent"})
         assert(recent.count==0 and not recent.waiting and recent.items[2].note)
-        local tile = assert(find(C.BookListModel.homeItems({}).items,"home:spells"))
-        assert(tile.go.set=="spells" and tile.right:find("0 recent"))
+        local tile = assert(find(C.BookListModel.homeItems({}).items,"home:recent"))
+        assert(tile.dest.place.set=="spells" and tile.dest.place.filter=="recent" and tile.right=="0")
         function UnitCanAttack(_,u)
             if u=="focus" then return HIDDEN(true) end
             return u=="target" or u=="nameplate1"
@@ -62,7 +62,7 @@ def main():
         a[2].npc=88
         assert(H.Recent()[2].npc==4 and #LEAKS==0)
         for k,n in pairs({recent=4,all=4,monster=4,aura=2,spell=2,talent=0}) do
-            local ent = {place=P.spells(),filter=k}
+            local source = (k=="monster" or k=="talent") and k\n            local ent = {place=P.spells(),filter=source and "all" or k,source=source or nil}
             local result = C.BookListModel.of(ent)
             while result.waiting do TICK(.6) result=C.BookListModel.of(ent) end
             assert(result.count==n)
@@ -78,8 +78,8 @@ def main():
         assert(listener == WC.KeptFrame("HarvestChecklist/SpellRecent"))
         assert(oldListener ~= listener:GetScript("OnEvent") and H.size==4)
         CompendiumSpells.mine = {schema=1,byNpc={[4]={[133]={1,2,3}}},bySpell={[133]={{4,6}}}}
-        local tile=find(C.BookListModel.homeItems({}).items,"home:spells")
-        assert(not tile.right:find("31176") and tile.right:find("4 recent") and #FX.spells().rows==0)
+        local tile=find(C.BookListModel.homeItems({}).items,"home:recent")
+        assert(tile.right=="4" and #FX.spells().rows==0)
         debugprofilestop=function() return CPU_MS() end
         WC.SLICE=3
         local peak, frames = 0,0
@@ -99,7 +99,9 @@ def main():
             end
             error("never settled " .. what)
         end
-        measured("open",function() UI.push(tile.go) end)
+        measured("recent",function() UI.push(tile.dest.place) end)
+        assert(UI.model.chip=="recent" and UI.model.count==4)
+        measured("open",function() UI.setFilter("all") end)
         settle("All")
         local total = 31176
         local extras = {}
@@ -124,13 +126,13 @@ def main():
             assert(x<y or x==y and a.spell<b.spell)
         end
         local chips=UI.model.chips
-        assert(#chips==10 and chips[1].name=="Recent 4")
+        assert(#chips==5 and chips[1].name=="Recent 4")
         for _,chip in ipairs(chips) do
             local k=chip.key
             measured(k,function() UI.setFilter(k) end)
             settle(k)
             local n=0
-            if k=="recent" or k=="monster" then n=4
+            if k=="recent" then n=4
             elseif k=="client" then
                 n=clientTotal
                 assert(find(UI.model.items,"spell:68") and find(UI.model.items,"spell:9743"))
@@ -158,7 +160,7 @@ def main():
         UI.setFilter("recent")
         send("UNIT_SPELLCAST_SUCCEEDED","target",nil,120)
         TICK(.6,true)
-        assert(UI.model.items[2].go.key=="spell:120" and UI.model.items[2].right:find("cast"))
+        assert(UI.model.items[2].dest.place.key=="spell:120" and UI.model.items[2].right:find("cast"))
         UI.pop()
         for _,query in ipairs({"Fireball","f"}) do
             measured("Home "..query,function() FX.search(query) C.BookRedraw() end)
@@ -193,7 +195,7 @@ def main():
         C_Spell.GetSchoolString=function() return "Fire" end
         C_TooltipInfo.GetSpellByID=function() return {lines={{leftText="Live Fireball"},{leftText="Spell tooltip"}}} end
         UI.push(P.thing("npc:4"))
-        assert(find(UI.model.items,"head:Spells"))
+        assert(find(UI.model.items,"head:spells"))
         local row=assert(find(UI.model.items,"spell:133"))
         assert(row.right:find("2 casts") and row.right:find("3 auras") and row.right:find("Recent"))
         send("UNIT_SPELLCAST_START","target",nil,999997)
@@ -228,7 +230,7 @@ def main():
         local page=assert(WC.Pages.Resolve("spell:133"))
         assert(not WC.Pages.Parse("spell:bad"))
         assert(page.title=="Live Fireball" and page.tip and page.tip.lines.icon==33)
-        assert(find(page.items,"npc:4").to=="npc:4")
+        assert(find(page.items,"npc:4").dest.place.key=="npc:4")
         local browse=assert(WC.Pages.Resolve("compendium:spells"))
         assert(browse.waiting)
         for i=1,2000 do
@@ -237,13 +239,13 @@ def main():
             if not browse.waiting then break end
         end
         assert(not browse.waiting and find(C.BookSpellModel.list({place=P.spells()}).items,"spell:999997"))
-        assert(#browse.items==FX.SHOWN and browse.items[FX.SHOWN].to:match("^spell:"))
+        assert(#browse.items==FX.SHOWN+1 and browse.items[FX.SHOWN+1].action.fn and browse.items[FX.SHOWN].dest.place.key:match("^spell:"))
         local function section(id,name)
             for _,s in ipairs(C.BookListModel.sectionsOf("spell:"..id)) do if s.label==name then return s.rows end end
         end
         assert(not section(11083,"Talents")[1].right:find("Tree"))
-        assert(section(901,"Taught by")[1].go)
-        assert(section(19049,"Recipes")[1].go.key=="recipe:19049")
+        assert(section(901,"Taught by")[1].dest)
+        assert(section(19049,"Recipes")[1].dest.place.key=="recipe:19049")
         local item,spell
         for i,ids in pairs(CompendiumSpells.shipped.items) do
             if not C.Recipes[ids[1]] then item,spell=i,ids[1] break end

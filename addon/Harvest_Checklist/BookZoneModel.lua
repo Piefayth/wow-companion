@@ -58,11 +58,34 @@ local function rewardFacts(c, ti)
 	return rows
 end
 
+function Zone.myQuests()
+	local log = R.QuestLog()
+	if not log then return { { key = "log", note = "Quest log unavailable." } } end
+	local groups = { ready = {}, here = {}, active = {}, failed = {} }
+	for _, q in ipairs(log) do
+		local group = q.failed and "failed" or q.ready and "ready" or q.here and "here" or "active"
+		local key = "quest:" .. q.id
+		local rows = groups[group]
+		rows[#rows+1] = WC.Row.Thing { key = key, name = q.title or questName(q.id), quest = q.id,
+			atlas = ART.quest, dest = WC.Row.Place(P.thing(key)) }
+	end
+	local out = {}
+	for _, g in ipairs({ {"ready","Ready to turn in"}, {"here","Active here"}, {"active","Active"}, {"failed","Failed"} }) do
+		local rows = groups[g[1]]
+		if #rows > 0 then
+			out[#out+1] = { key = "head:" .. g[1], heading = g[2], right = tostring(#rows) }
+			for _, r in ipairs(rows) do out[#out+1] = r end
+		end
+	end
+	if #out == 0 then out[1] = { key = "log", note = "No active quests. Nearby lists known quest givers." } end
+	return out
+end
+
 function Zone.questSections(q)
 	local out = {}
 	local pmap, px, py = player()
 	local Q = B.Quest(Store.book, q)
-	local function section(label, rows, right) if #rows > 0 then out[#out + 1] = { label = label, right = right or tostring(#rows), rows = rows } end end
+	local function section(part, label, rows, right) if #rows > 0 then out[#out + 1] = { part = part, label = label, right = right or tostring(#rows), rows = rows } end end
 	local rows = {}
 	if Q then
 		local kind = join(", ", Zone.FREQUENCY[Q.frequency], Q.repeatable and "repeatable" or nil, Q.trivial[me()] and "grey to you" or nil)
@@ -70,7 +93,7 @@ function Zone.questSections(q)
 		local line = Q.line and R.QuestLineName(q, Q.lineMap) -- never a bare ID: a line the game names
 		if line then rows[#rows + 1] = { key = "q:line", kind = "fact", name = "Quest line", right = line } end
 	end
-	section("Quest", rows, "")
+	section("quest", "Quest", rows, "")
 	local gives, takes = {}, {}
 	for _, e in ipairs(FX.byQuest[q] or {}) do
 		local here = pmap and e.maps[pmap]
@@ -79,8 +102,8 @@ function Zone.questSections(q)
 	end
 	table.sort(gives, byDistance)
 	table.sort(takes, byDistance)
-	section("Given by", gives)
-	section("Handed in at", takes)
+	section("given-by", "Given by", gives)
+	section("handed-in-at", "Handed in at", takes)
 	local h, _, whose = personal(Q)
 	local c, ti = C.Claims.Quest(q), C.Claims.TurnIn(q)
 	rows = rewardFacts(c, ti)
@@ -108,25 +131,25 @@ function Zone.questSections(q)
 		for spell in tostring(h.spells or ""):gmatch("%d+") do
 			spell = tonumber(spell)
 			rows[#rows + 1] = { key = "q:spell:" .. spell, name = R.SpellName(spell) or "A spell the game has not sent yet",
-				icon = R.SpellIcon(spell) or NO_ICON, right = "", link = { spell = spell }, go = P.spell(spell) }
+				icon = R.SpellIcon(spell) or NO_ICON, right = "", link = { spell = spell }, dest = WC.Row.Place(P.spell(spell)) }
 		end
 		if (h.skill or 0) > 0 then rows[#rows + 1] = { key = "q:skill", name = "Skill points", right = tostring(h.skill) } end
 	end
-	section("Rewards", rows, whose)
+	section("rewards", "Rewards", rows, whose)
 	rows = {}
 	items(h and h.choices, c and c.choices, "reward:choice:")
-	section("Choose one", rows, whose)
+	section("choose-one", "Choose one", rows, whose)
 	rows = {}
 	for i, rep in ipairs(ti and ti.rewards or {}) do
 		rows[#rows+1] = WC.Row.Door{ key="reward:rep:" .. rep.faction .. ":" .. i,
 			name=R.FactionName(rep.faction) or ("Faction " .. rep.faction),
 			right=rep.amount and ("%+d rep"):format(rep.amount) or WC.Style.UNKNOWN,
-			atlas="poi-town", go=P.thing("faction:" .. rep.faction) }
+			atlas="poi-town", dest = WC.Row.Place(P.thing("faction:" .. rep.faction)) }
 	end
-	section("Reputation", rows, "")
+	section("reputation", "Reputation", rows, "")
 	rows = {}
 	items(h and h.took, nil, "q:took:")
-	section("Asks", rows, whose ~= "" and whose or nil)
+	section("asks", "Asks", rows, whose ~= "" and whose or nil)
 	-- the creatures whose tooltips named it
 	rows = {}
 	for npc in pairs(Q and Q.creatures or {}) do
@@ -137,7 +160,7 @@ function Zone.questSections(q)
 		end
 	end
 	table.sort(rows, byDistance)
-	section("For it", rows)
+	section("for-it", "For it", rows)
 	-- where each objective was done (any character's ticks), by the game's words of it, with this
 	-- character's newest count; where the map put the quest and its offer
 	rows = {}
@@ -154,14 +177,14 @@ function Zone.questSections(q)
 	end
 	for _, r in ipairs(P.placeRows("q:area:", Q and Q.areas or {}, "Quest area", ART.log)) do rows[#rows + 1] = r end
 	for _, r in ipairs(P.placeRows("q:offer:", Q and Q.lines or {}, "Offered", ART.quest)) do rows[#rows + 1] = r end
-	section("Where", rows)
+	section("where", "Where", rows)
 	-- other players' records, each in the page's section of its name (an item ours lists already
 	-- once), the page's order kept; where they came from is How we know's
 	local at = {}
-	for i, s2 in ipairs(out) do at[s2.label] = i end
+	for i, s2 in ipairs(out) do at[s2.part] = i end
 	local theirs = Zone.claimQuestSections(q, gives, takes)
 	for _, s2 in ipairs(theirs) do
-		local ours = at[s2.label] and out[at[s2.label]]
+		local ours = at[s2.part] and out[at[s2.part]]
 		if ours then
 			local have = {}
 			for _, r in ipairs(ours.rows) do if r.link and r.link.item then have[r.link.item] = true end end
@@ -173,18 +196,18 @@ function Zone.questSections(q)
 			out[#out + 1] = s2
 		end
 	end
-	local ORDER = { Quest = 1, ["Given by"] = 2, ["Handed in at"] = 3, Rewards = 4, ["Choose one"] = 5, Reputation = 6, Asks = 7, Actions = 8, ["For it"] = 9, Where = 10 }
+	local ORDER = { quest = 1, ["given-by"] = 2, ["handed-in-at"] = 3, rewards = 4, ["choose-one"] = 5, reputation = 6, asks = 7, actions = 8, ["for-it"] = 9, where = 10 }
 	for i, s2 in ipairs(out) do s2.at = i end
 	table.sort(out, function(a, b)
-		local x, y = ORDER[a.label] or 11, ORDER[b.label] or 11
+		local x, y = ORDER[a.part] or 11, ORDER[b.part] or 11
 		if x ~= y then return x < y end
 		return a.at < b.at
 	end)
 	local external = c or ti or #theirs > 0
 	if Q or external then
 		local words = join(" and ", Q and "your play" or nil, external and "other players' records" or nil)
-		out[#out + 1] = { label = "How we know", right = "", how = true, rows = { { key = "how", kind = "door", name = "From " .. words, right = "", icon = NOTE_ICON,
-			go = P.thing("questknown:" .. q) } } }
+		out[#out + 1] = { part = "how-we-know", label = "How we know", right = "", how = true, rows = { { key = "how", kind = "door", name = "From " .. words, right = "", icon = NOTE_ICON,
+			dest = WC.Row.Place(P.thing("questknown:" .. q)) } } }
 	end
 	return out
 end
@@ -221,6 +244,12 @@ function Zone.questHowSections(q)
 	end
 	local ti = C.Claims.TurnIn(q)
 	if ti and (#ti.obs > 0 or #ti.rewards > 0) then
+		for _, r in ipairs(ti.rewards) do
+			if r.tier or r.override then
+				rows[#rows + 1] = { key = "qhow:rep:" .. r.faction, name = R.FactionName(r.faction) or ("Faction " .. r.faction),
+					right = join(", ", r.tier and "Tier " .. r.tier, r.override and "Override " .. r.override) }
+			end
+		end
 		for _, o in ipairs(ti.obs) do
 			local cond = join(", ", o.level and ("lvl " .. o.level) or nil,
 				o.race,
@@ -240,7 +269,7 @@ function Zone.questHowSections(q)
 					r.bonus and ("%+d bonus"):format(r.bonus) or nil,
 					r.to and ("to %d"):format(r.to) or nil)
 				rows[#rows + 1] = { key = "cq:tirep:" .. o.idx .. ":" .. ri .. ":" .. r.faction,
-					name = "  " .. fname, right = rwords, atlas = "poi-town", go = P.thing("faction:" .. r.faction) }
+					name = "  " .. fname, right = rwords, atlas = "poi-town", dest = WC.Row.Place(P.thing("faction:" .. r.faction)) }
 			end
 		end
 		local src = 0
@@ -248,8 +277,8 @@ function Zone.questHowSections(q)
 		rows[#rows + 1] = { key = "qhow:turnin", note = ("Turn-in payout and faction reward records come from %s."):format(
 			egWords(ti.build, src > 0 and src or nil, "turn_ins")) }
 	end
-	return { { label = "Records", right = "", rows = rows },
-		{ label = "Credits", right = "", rows = { { key = "qhow:credits", kind = "door", name = "Credits", right = "", go = P.thing("credits:1"), icon = NOTE_ICON } } } }
+	return { { part = "records", label = "Records", right = "", rows = rows },
+		{ part = "credits", label = "Credits", right = "", rows = { { key = "qhow:credits", kind = "door", name = "Credits", right = "", dest = WC.Row.Place(P.thing("credits:1")), icon = NOTE_ICON } } } }
 end
 
 -- a flight node's name: the client's own (WowCompanion_Travel's table, Sources' S.Travel), else the game's
@@ -271,7 +300,7 @@ function Zone.nodeRow(node)
 	local it
 	if e then it = P.thingRow(e, nil, false)
 	elseif C.Claims.Master(node) then it = P.claimThingRow({ npc = C.Claims.Master(node) })
-	else it = { name = Zone.nodeName(node) or "A flight point not named", right = "", dim = true } end
+	else it = { name = Zone.nodeName(node) or "A flight point not named", right = "", quiet = true } end
 	it.key = "fl:" .. node
 	return it
 end
@@ -295,7 +324,7 @@ function Zone.flightRows(e)
 	end
 	table.sort(rows, function(a, b) return a.name < b.name or (a.name == b.name and a.key < b.key) end)
 	local cols = P.columns({ "Cost", "Stops", P.WHERE }, rows)
-	if cannot > 0 then rows[#rows + 1] = { key = "fl:cannot", kind = "fact", name = "Can't reach", right = tostring(cannot), dim = true } end
+	if cannot > 0 then rows[#rows + 1] = { key = "fl:cannot", kind = "fact", name = "Can't reach", right = tostring(cannot), quiet = true } end
 	return rows, cols, other
 end
 -- The dungeon entrances on a map, from the client's own table (WowCompanion_Travel's entrances: its
@@ -452,14 +481,14 @@ function Zone.mapSections(map)
 	-- the preview reads it then)
 	local function place(key, name, r, values, go, atlas)
 		local show = not go and r.x and r.y and C.Map(map) and "map" or nil
-		return { key = key, name = name, right = "", cols = #values > 0 and values or nil, map = map, go = go, atlas = atlas,
+		return { key = key, name = name, right = "", cols = #values > 0 and values or nil, map = map, dest = WC.Row.Place(go), atlas = atlas,
 			kind = show and "command", action = show and { command = show, words = "Show on map" },
 			points = (r.x and r.y) and { r } or nil, resolve = locate }
 	end
-	local function section(label, rows, titles)
+	local function section(part, label, rows, titles)
 		if #rows == 0 then return end
 		table.sort(rows, function(a, b) return a.name < b.name or (a.name == b.name and a.key < b.key) end)
-		out[#out + 1] = { label = label, right = tostring(#rows), rows = rows, cols = #titles > 0 and P.columns(titles, rows) or nil }
+		out[#out + 1] = { part = part, label = label, right = tostring(#rows), rows = rows, cols = #titles > 0 and P.columns(titles, rows) or nil }
 	end
 	local rows, theirs = {}, false
 	local taxis, other = Fmt.mineElseNewest(Store.book.taxis and Store.book.taxis[map])
@@ -478,7 +507,7 @@ function Zone.mapSections(map)
 				master and Store.entryOf("npc:" .. master) and P.thing("npc:" .. master) or nil, "FlightMaster")
 		end
 	end
-	section("Flight points" .. (theirs and Fmt.ANOTHER or ""), rows, { "Side", "Known" })
+	section("flight-points", "Flight points" .. (theirs and Fmt.ANOTHER or ""), rows, { "Side", "Known" })
 	rows = {}
 	local pois = Store.book.pois and Store.book.pois[map]
 	for _, r in ipairs(pois and pois.rows or {}) do
@@ -486,20 +515,20 @@ function Zone.mapSections(map)
 			{ r.link and zoneName(r.link) or "", r.faction and R.FactionName(r.faction) or "" },
 			r.link and P.list("zone", r.link, zoneName(r.link)) or nil)
 	end
-	section("Points of interest", rows, { "Leads to", "Faction" })
+	section("points-of-interest", "Points of interest", rows, { "Leads to", "Faction" })
 	rows = {}
 	local graves = Store.book.graveyards and Store.book.graveyards[map]
 	for _, r in ipairs(graves and graves.rows or {}) do
 		rows[#rows + 1] = place("map:gy:" .. r.graveyard, r.poi and R.AreaPoiName(map, r.poi) or "Graveyard", r,
 			{ r.selectable == true and "Yes" or r.selectable == false and "No" or "" })
 	end
-	section("Graveyards", rows, { "Choosable" })
+	section("graveyards", "Graveyards", rows, { "Choosable" })
 	rows = {}
 	for _, d in ipairs(Zone.entrancesOn(map)) do
 		local go = C.Claims.Instance(d.id) and P.thing("instance:" .. d.id) or nil
 		rows[#rows + 1] = place("map:door:" .. d.id, d.name or "A dungeon not named", d, {}, go)
 	end
-	section("Dungeon entrances", rows, {})
+	section("dungeon-entrances", "Dungeon entrances", rows, {})
 	rows = {}
 	local travel = Zone.travelOn(map)
 	local function endpointName(p)
@@ -520,7 +549,7 @@ function Zone.mapSections(map)
 		if row.points and leg.start and leg.finish and leg.finish.x and leg.finish.y then row.points[2] = leg.finish end
 		rows[#rows + 1] = row
 	end
-	section("Travel", rows, { "Access", "Measured" })
+	section("travel", "Travel", rows, { "Access", "Measured" })
 	return out
 end
 -- the quests whose log zone other players' records put on map (Claims' QuestsOn; a quest's log zone,
@@ -534,7 +563,7 @@ function Zone.zoneQuestRows(map)
 		out[#out + 1] = { key = "quest:" .. q, quest = q, name = c and c.title or "A quest the game has not sent yet", atlas = ART.quest,
 			right = join("  ", c and c.level and c.level > 0 and ("level %d"):format(c.level) or nil, z.area and (R.AreaName(z.area) or ("area %d"):format(z.area)) or nil,
 				Fmt.otherSide(c and c.side)),
-			level = c and c.level or 0, link = { quest = q }, go = P.thing("quest:" .. q), dim = true, resolve = Zone.questName }
+			level = c and c.level or 0, link = { quest = q }, dest = WC.Row.Place(P.thing("quest:" .. q)), quiet = true, resolve = Zone.questName }
 	end
 	table.sort(out, function(a, b) return a.level < b.level or (a.level == b.level and (a.name < b.name or (a.name == b.name and a.key < b.key))) end)
 	return out
@@ -632,8 +661,8 @@ local function claimQuestObjectiveRows(q, c, qo, questFacts, questLinks, askRows
 			whereRows[#whereRows + 1] = { key = "cq:end:none", name = "Event ended here", right = plural(qo.completed.times, "time", "times") }
 		end
 	end
-	if #actionRows > 0 then out[#out + 1] = { label = "Actions", right = tostring(#actionRows), rows = actionRows } end
-	if #whereRows > 0 then out[#out + 1] = { label = "Where", right = tostring(#whereRows), rows = whereRows } end
+	if #actionRows > 0 then out[#out + 1] = { part = "actions", label = "Actions", right = tostring(#actionRows), rows = actionRows } end
+	if #whereRows > 0 then out[#out + 1] = { part = "where", label = "Where", right = tostring(#whereRows), rows = whereRows } end
 end
 -- This character's standing with factionId (live C_Reputation, else Harvest/Character.lua's latest
 -- recorded standing), formatted as words ("Friendly 3500"); nil when unknown.
@@ -660,9 +689,9 @@ function Zone.claimQuestSections(q, gives, takes)
 		-- 1.60.1.71139")
 		local rows = { { key = "also:sample", note = egWords(nil, also.members) } }
 		for _, id in ipairs(also.before) do
-			rows[#rows + 1] = { key = "also:" .. id, name = questName(id), link = { quest = id }, go = P.thing("quest:" .. id) }
+			rows[#rows + 1] = { key = "also:" .. id, name = questName(id), link = { quest = id }, dest = WC.Row.Place(P.thing("quest:" .. id)) }
 		end
-		out[#out + 1] = { label = "These characters had also done", right = tostring(#also.before), rows = rows }
+		out[#out + 1] = { part = "these-characters-had-also-done", label = "These characters had also done", right = tostring(#also.before), rows = rows }
 	end
 	local qo = C.Claims.QuestObjectives(q)
 	local ti = C.Claims.TurnIn(q)
@@ -681,12 +710,12 @@ function Zone.claimQuestSections(q, gives, takes)
 		for _, pq in ipairs(c.prev) do
 			if FX.questSeen(pq) then
 				questLinks[#questLinks + 1] = { key = "cq:prev:" .. pq, name = questTitle(pq) or "A quest the game has not sent yet", right = "before it",
-				atlas = ART.quest, link = { quest = pq }, go = P.thing("quest:" .. pq) }
+				atlas = ART.quest, link = { quest = pq }, dest = WC.Row.Place(P.thing("quest:" .. pq)) }
 			end
 		end
 		if c.next and FX.questSeen(c.next) then
 			questLinks[#questLinks + 1] = { key = "cq:next", name = questTitle(c.next) or "A quest the game has not sent yet", right = "after it",
-				atlas = ART.quest, link = { quest = c.next }, go = P.thing("quest:" .. c.next) }
+				atlas = ART.quest, link = { quest = c.next }, dest = WC.Row.Place(P.thing("quest:" .. c.next)) }
 		end
 	end
 	local askRows = {}
@@ -708,10 +737,10 @@ function Zone.claimQuestSections(q, gives, takes)
 	local questRows = {}
 	for _, r in ipairs(questFacts) do questRows[#questRows + 1] = r end
 	for _, r in ipairs(questLinks) do questRows[#questRows + 1] = r end
-	if #questRows > 0 then out[#out + 1] = { label = "Quest", right = "", rows = questRows } end
-	if #askRows > 0 then out[#out + 1] = { label = "Asks", right = tostring(#askRows), rows = askRows } end
+	if #questRows > 0 then out[#out + 1] = { part = "quest", label = "Quest", right = "", rows = questRows } end
+	if #askRows > 0 then out[#out + 1] = { part = "asks", label = "Asks", right = tostring(#askRows), rows = askRows } end
 	if c then
-		local function others(list, ours, label)
+		local function others(list, ours, part, label)
 			local have = {}
 			for _, r in ipairs(ours) do if r.e then have[keyOf(r.e)] = true end end
 			local rs = {}
@@ -723,33 +752,33 @@ function Zone.claimQuestSections(q, gives, takes)
 				end
 			end
 			table.sort(rs, byDistance)
-			if #rs > 0 then out[#out + 1] = { label = label, right = tostring(#rs), rows = rs } end
+			if #rs > 0 then out[#out + 1] = { part = part, label = label, right = tostring(#rs), rows = rs } end
 		end
-		others(c.givers, gives, "Given by")
-		others(c.enders, takes, "Handed in at")
+		others(c.givers, gives, "given-by", "Given by")
+		others(c.enders, takes, "handed-in-at", "Handed in at")
 	end
 	local hq = C.Claims.HiddenQuest(q)
 	if hq then
-		local function addHidden(list, label, verb)
+		local function addHidden(list, part, label, verb)
 			if #list == 0 then return end
 			local target
-			for _, s in ipairs(out) do if s.label == label then target = s break end end
+			for _, s in ipairs(out) do if s.part == part then target = s break end end
 			if not target then
-				target = { label = label, right = "", rows = {} }
+				target = { part = part, label = label, right = "", rows = {} }
 				out[#out + 1] = target
 			end
 			for _, h in ipairs(list) do
 				local inst = C.Claims.Instance(h.instance)
 				local iname = (inst and inst.name) or ("Instance " .. h.instance)
-				target.rows[#target.rows + 1] = { key = "chidden:" .. label .. ":" .. h.instance,
+				target.rows[#target.rows + 1] = { key = "chidden:" .. part .. ":" .. h.instance,
 					name = ("%s (NPC hidden)"):format(iname),
 					right = ("%s, %s"):format(verb, plural(h.visits, "visit", "visits")),
-					atlas = "poi-town", go = P.thing("instance:" .. h.instance) }
+					atlas = "poi-town", dest = WC.Row.Place(P.thing("instance:" .. h.instance)) }
 			end
 			target.right = tostring(#target.rows)
 		end
-		addHidden(hq.offers, "Given by", "offered inside")
-		addHidden(hq.takes, "Handed in at", "turned in inside")
+		addHidden(hq.offers, "given-by", "Given by", "offered inside")
+		addHidden(hq.takes, "handed-in-at", "Handed in at", "turned in inside")
 	end
 	return out
 end
@@ -800,7 +829,7 @@ function Zone.instanceSections(mapId)
 	local T = C.Sources.Travel()
 	local door = T and T.Data and T.Data.entrances and T.Data.entrances[mapId]
 	if door then
-		out[#out + 1] = { label = "Entrance", right = "", kind = "facts", rows = {
+		out[#out + 1] = { part = "entrance", label = "Entrance", right = "", kind = "facts", rows = {
 			{ key = "inst:door", kind = "fact", name = door.name or inst.name or ("Instance " .. mapId),
 				-- a place is words or a map door, never raw world yards on a page (the player, 2026-12-11)
 				right = "", atlas = "poi-town" } } }
@@ -813,26 +842,26 @@ function Zone.instanceSections(mapId)
 			local ename = Fmt.encounterName(eid)
 			local right = enc and ("%d/%d kills, %s"):format(enc.kills, enc.pulls, plural(enc.runs, "run", "runs")) or ""
 			rows[#rows + 1] = { key = "inst:enc:" .. eid, name = ename, right = right, atlas = ATLAS.creature,
-				go = P.thing("encounter:" .. eid) }
+				dest = WC.Row.Place(P.thing("encounter:" .. eid)) }
 		end
 		local label = #wings > 1 and ("Wing %d bosses"):format(wi) or "Bosses"
-		out[#out + 1] = { label = label, right = tostring(#rows), rows = rows }
+		out[#out + 1] = { part = "bosses", label = label, right = tostring(#rows), rows = rows }
 	end
 	local qrows = {}
 	for _, h in ipairs(inst.offers) do
 		qrows[#qrows + 1] = { key = "inst:off:" .. h.quest, name = questName(h.quest),
 			right = ("offered inside (%s)"):format(plural(h.visits, "visit", "visits")),
-			atlas = ART.quest, link = { quest = h.quest }, go = P.thing("quest:" .. h.quest) }
+			atlas = ART.quest, link = { quest = h.quest }, dest = WC.Row.Place(P.thing("quest:" .. h.quest)) }
 	end
 	for _, h in ipairs(inst.takes) do
 		qrows[#qrows + 1] = { key = "inst:take:" .. h.quest, name = questName(h.quest),
 			right = ("turned in inside (%s)"):format(plural(h.visits, "visit", "visits")),
-			atlas = ART.ready, link = { quest = h.quest }, go = P.thing("quest:" .. h.quest) }
+			atlas = ART.ready, link = { quest = h.quest }, dest = WC.Row.Place(P.thing("quest:" .. h.quest)) }
 	end
 	if #qrows > 0 then out[#out + 1] = { label = "Quests inside (NPC hidden)", right = tostring(#qrows), rows = qrows } end
 	local hrows = { { key = "inst:src", kind = "fact", name = "Bosses and quests inside", right = egWords(inst.build, inst.sources, "encounters") },
-		{ key = "inst:credits", kind = "door", name = "Credits", right = "", go = P.thing("credits:1"), icon = NOTE_ICON } }
-	out[#out + 1] = { label = "How we know", right = "", rows = hrows }
+		{ key = "inst:credits", kind = "door", name = "Credits", right = "", dest = WC.Row.Place(P.thing("credits:1")), icon = NOTE_ICON } }
+	out[#out + 1] = { part = "how-we-know", label = "How we know", right = "", rows = hrows }
 	return out
 end
 
@@ -847,9 +876,9 @@ function Zone.encounterSections(encId)
 	if enc then
 		if enc.map then
 			local inst = C.Claims.Instance(enc.map)
-			out[#out + 1] = { label = "Instance", right = "", rows = {
+			out[#out + 1] = { part = "instance", label = "Instance", right = "", rows = {
 				{ key = "enc:inst", name = (inst and inst.name) or ("Instance " .. enc.map),
-					right = "", atlas = "poi-town", go = P.thing("instance:" .. enc.map) } } }
+					right = "", atlas = "poi-town", dest = WC.Row.Place(P.thing("instance:" .. enc.map)) } } }
 		end
 		local rows = {}
 		rows[#rows + 1] = { key = "enc:counts", kind = "fact", name = "Combat log runs",
@@ -867,11 +896,11 @@ function Zone.encounterSections(encId)
 			-- holds its ground; its world yards say nothing a player can find)
 			rows[#rows + 1] = { key = "enc:pos", kind = "fact", name = "Pulled", right = Fmt.placeWords(Fmt.pullSpots(enc)) or plural(#enc.positions, "spot", "spots") }
 		end
-		out[#out + 1] = { label = "Encounter", right = "", kind = "facts", rows = rows }
+		out[#out + 1] = { part = "encounter", label = "Encounter", right = "", kind = "facts", rows = rows }
 		if #enc.bosses > 0 then
 			local brows = {}
 			for _, npc in ipairs(enc.bosses) do brows[#brows + 1] = P.claimThingRow({ npc = npc }) end
-			out[#out + 1] = { label = "Bosses", right = tostring(#brows), rows = brows }
+			out[#out + 1] = { part = "bosses", label = "Bosses", right = tostring(#brows), rows = brows }
 		end
 		if #enc.sameRun > 0 then
 			local sorted = {}
@@ -882,7 +911,7 @@ function Zone.encounterSections(encId)
 				local oname = Fmt.encounterName(sr.encounter)
 				srows[#srows + 1] = { key = "enc:same:" .. sr.encounter, name = oname,
 					right = ("%d of %d runs"):format(sr.runs, enc.runs), atlas = ATLAS.creature,
-					go = P.thing("encounter:" .. sr.encounter) }
+					dest = WC.Row.Place(P.thing("encounter:" .. sr.encounter)) }
 			end
 			out[#out + 1] = { label = "Same run (wing)", right = tostring(#srows), rows = srows }
 		end
@@ -901,11 +930,11 @@ function Zone.encounterSections(encId)
 			for _, it in ipairs(rl.items) do items[#items + 1] = it end
 			table.sort(items, function(a, b) return a.drops > b.drops or (a.drops == b.drops and a.item < b.item) end)
 			for _, it in ipairs(items) do
-				rrows[#rrows + 1] = itemRow(it.item, "", { dim = true, key = "eroll:" .. rl.threshold .. ":" .. it.item,
+				rrows[#rrows + 1] = itemRow(it.item, "", { quiet = true, key = "eroll:" .. rl.threshold .. ":" .. it.item,
 					cols = { total > 0 and ("%d of %d"):format(it.drops, total) or tostring(it.drops), Loot.each(it.drops, it.quantity) } })
 			end
 			if #rrows > 0 then
-				out[#out + 1] = { label = label, right = sub, cols = P.columns({ "Rolled", "Each" }, rrows), rows = rrows }
+				out[#out + 1] = { part = "rolls", label = label, right = sub, cols = P.columns({ "Rolled", "Each" }, rrows), rows = rrows }
 			end
 			rollSrcs[#rollSrcs + 1] = egWords(rl.build, rl.sources, "loot")
 		end
@@ -913,8 +942,8 @@ function Zone.encounterSections(encId)
 	local hrows = {}
 	if enc then hrows[#hrows + 1] = { key = "enc:how", kind = "fact", name = "Kills and pulls", right = egWords(enc.build, enc.sources, "encounters") } end
 	for i, rs in ipairs(rollSrcs) do hrows[#hrows + 1] = { key = "enc:rhow:" .. i, kind = "fact", name = "Loot rolls", right = rs } end
-	hrows[#hrows + 1] = { key = "enc:credits", kind = "door", name = "Credits", right = "", go = P.thing("credits:1"), icon = NOTE_ICON }
-	out[#out + 1] = { label = "How we know", right = "", rows = hrows }
+	hrows[#hrows + 1] = { key = "enc:credits", kind = "door", name = "Credits", right = "", dest = WC.Row.Place(P.thing("credits:1")), icon = NOTE_ICON }
+	out[#out + 1] = { part = "how-we-know", label = "How we know", right = "", rows = hrows }
 	return out
 end
 
@@ -936,7 +965,7 @@ function Zone.factionSections(factionId)
 		srows[#srows + 1] = { key = "fac:mine", kind = "fact", name = "Recorded standing",
 			right = join("  ", label, mine.standing and tostring(mine.standing) or nil, mine.t and dayWords(mine.t) or nil) }
 	end
-	if #srows > 0 then out[#out + 1] = { label = "Your standing", right = "", kind = "facts", rows = srows } end
+	if #srows > 0 then out[#out + 1] = { part = "your-standing", label = "Your standing", right = "", kind = "facts", rows = srows } end
 	local fr = C.Claims.FactionRep(factionId)
 	if fr then
 		if #fr.quests > 0 then
@@ -956,9 +985,9 @@ function Zone.factionSections(factionId)
 				local right = obsVal and ("%s%d rep (observed)"):format(obsVal >= 0 and "+" or "", obsVal)
 					or listVal and ("%s%d rep (listed)"):format(listVal >= 0 and "+" or "", listVal) or ""
 				qrows[#qrows + 1] = { key = "fac:q:" .. qid, name = questName(qid), right = right,
-					atlas = ART.quest, link = { quest = qid }, go = P.thing("quest:" .. qid) }
+					atlas = ART.quest, link = { quest = qid }, dest = WC.Row.Place(P.thing("quest:" .. qid)) }
 			end
-			out[#out + 1] = { label = "Quests" .. Loot.EG, right = tostring(#qrows), rows = qrows }
+			out[#out + 1] = { part = "quests", label = "Quests" .. Loot.EG, right = tostring(#qrows), rows = qrows }
 		end
 		if #fr.creatures > 0 then
 			local crows = {}
@@ -973,7 +1002,7 @@ function Zone.factionSections(factionId)
 				row.key = "fac:npc:" .. nid
 				crows[#crows + 1] = row
 			end
-			out[#out + 1] = { label = "Creatures" .. Loot.EG, right = tostring(#crows), rows = crows }
+			out[#out + 1] = { part = "creatures", label = "Creatures" .. Loot.EG, right = tostring(#crows), rows = crows }
 		end
 	end
 	return out

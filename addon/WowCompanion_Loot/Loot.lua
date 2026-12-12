@@ -47,8 +47,8 @@
 --   spots: { [uiMapID] = { [x * 100 + y] = times } }, where the player stood,
 --          on a 1% grid of the map
 --   session = tally + { at start time, k kills, g = { [run] = tally } }: since the
---          last login; its runs by what gave it: kill (a creature's corpse,
---          skinned, pickpocketed), gather (a world object), fish, open (a container)
+--          last login. Creature runs separate kill, skin, pick, mine and herb,
+--          prefixed with party: for grouped records. Objects, fish and containers have their own runs.
 --   items: [itemID] = { n windows it was in, q total, h = { [stack] = times } }
 --   log: every kill, "time npcID uiMapID"
 --   grouped: [Harvest's number of a kill] = time: a kill in a group, for its corpse's line
@@ -244,7 +244,8 @@ function on.loot(rec)
 	elseif rec.src == "npc" then
 		local kind = CORPSE[rec.window]
 		if not kind then return end
-		run = "kill"
+		run = kind == "loot" and "kill" or kind
+		if rec.group and rec.group > 0 then run = "party:" .. run end
 		local m = mob(rec.id, rec.group)
 		if kind == "loot" then
 			local need = wanted()
@@ -279,10 +280,10 @@ end
 -- bobber (or its map's 0); one that names nothing (before schema 26, or no target) only in the
 -- session's run where the cast says it (skinning and picking a pocket a creature's, opening an
 -- object's), a herb's or ore's none (a node's or a creature's, CORPSE: it does not say which)
-local EMPTY_RUN = { skin = "kill", pick = "kill", open = "gather" }
+local EMPTY_RUN = { skin = "skin", pick = "pick", open = "gather" }
 function on.empty(rec)
 	if rec.window == "fish" or (rec.src and rec.id) then
-		return on.loot({ window = rec.window, src = rec.src, id = rec.id, group = 0, map = rec.map, x = rec.x, y = rec.y, rank = rec.rank,
+		return on.loot({ window = rec.window, src = rec.src, id = rec.id, group = rec.group, map = rec.map, x = rec.x, y = rec.y, rank = rec.rank,
 			items = {}, copper = 0 })
 	end
 	local run = EMPTY_RUN[rec.window or ""]
@@ -345,7 +346,7 @@ function WowCompanion_LootText(npcID)
 		end
 	end
 	table.sort(ids, function(x, y) return x.m.k > y.m.k end)
-	local lines = { "-- where to farm, ranked in gold an hour from this record and the Classic database: python -I tools/guard.py tools/farm.py <level> (farm.py mob <name>: one creature)" }
+	local lines = { "-- where to farm, estimated per resolved solo kill at Horde scan prices: python -I tools/guard.py tools/farm.py <level> (farm.py mob <name>: one creature)" }
 	for _, e in ipairs(ids) do
 		local id, m = e.id, e.m
 		local maps = {}

@@ -100,8 +100,11 @@ def check_margin():
     assert moon["cost_copper"] == 17000 and moon["margin_copper"] == round(630000 * 0.95 - 17000), moon
     assert moon["margin_day_copper"] == round(moon["margin_copper"] * 24 / 95) and moon["cheap_day"] == 0, moon
     # a vendor cheaper than the book is the price; a reagent nowhere leaves the cost blank
-    cheap = crafts.row_of(c["18560"], book, {}, 24, {"14256": (100, "vendor npc 1")}, {}, 0.05)
+    cheap = crafts.row_of(c["18560"], book, {}, 24, {"14256": [(100, 1, "vendor npc 1")]}, {}, 0.05)
     assert cheap["cost_copper"] == 200 and "vendor npc 1" in cheap["inputs"], cheap
+    assert crafts.purchase(5, [(10, 1), (60, 4)], [(100, 4, "shop")]) == (110, ["house x1", "shop x4"], 0)
+    assert crafts.purchase(5, [(10, 1), (60, 2)], []) == (130, ["house x3"], 2)
+    assert crafts.reagent_cost([("14256", 1), ("14256", 3)], {14256: [(50, 2)]}, {})[:2] == (100, 2)
     none = crafts.row_of(c["18560"], {}, {}, 0, {}, {}, 0.05)
     assert none["cost_copper"] is None and "margin_copper" not in none and none["cheap_day"] is None, none
 

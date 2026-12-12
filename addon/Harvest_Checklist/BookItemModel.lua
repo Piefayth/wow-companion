@@ -64,8 +64,8 @@ function Item.craftSections(id)
 		return { { key = prefix .. "n", kind = "fact", name = "Made", right = tostring(m.n) }, { key = prefix .. "units", kind = "fact", name = "Units", right = tostring(m.units) } }
 	end
 	local made, madeTheirs = split(Store.book.made and Store.book.made[id], function(to, x) to.n, to.units = (to.n or 0) + x.n, (to.units or 0) + x.units end)
-	if made then out[#out + 1] = { label = "Made", right = "", kind = "facts", rows = madeRows(made, "made:") } end
-	if madeTheirs then out[#out + 1] = { label = "Made" .. Fmt.ANOTHER, right = "", kind = "facts", rows = madeRows(madeTheirs, "made:o:") } end
+	if made then out[#out + 1] = { part = "made", label = "Made", right = "", kind = "facts", rows = madeRows(made, "made:") } end
+	if madeTheirs then out[#out + 1] = { part = "made", label = "Made" .. Fmt.ANOTHER, right = "", kind = "facts", rows = madeRows(madeTheirs, "made:o:") } end
 	-- each recipe whose schematic makes it: profession, times, the ranks crafted at; this character's
 	-- colour of it the last time it crafted it (another's never: a colour is its crafter's then)
 	local mine, theirs, places = {}, {}, {}
@@ -94,12 +94,12 @@ function Item.craftSections(id)
 	local byName = function(a, b) return a.name < b.name or (a.name == b.name and a.key < b.key) end
 	table.sort(mine, byName)
 	table.sort(theirs, byName)
-	if #mine > 0 then out[#out + 1] = { label = "Crafted", right = "", rows = mine, cols = P.columns({ "Profession", "Times", "Ranks", "Colour last" }, mine) } end
-	if #theirs > 0 then out[#out + 1] = { label = "Crafted" .. Fmt.ANOTHER, right = "", rows = theirs, cols = P.columns({ "Profession", "Times", "Ranks" }, theirs) } end
+	if #mine > 0 then out[#out + 1] = { part = "crafted", label = "Crafted", right = "", rows = mine, cols = P.columns({ "Profession", "Times", "Ranks", "Colour last" }, mine) } end
+	if #theirs > 0 then out[#out + 1] = { part = "crafted", label = "Crafted" .. Fmt.ANOTHER, right = "", rows = theirs, cols = P.columns({ "Profession", "Times", "Ranks" }, theirs) } end
 	local where = {}
 	for _, pr in pairs(places) do where[#where + 1] = pr end
 	table.sort(where, byName)
-	if #where > 0 then out[#out + 1] = { label = "Where crafted", right = tostring(#where), rows = where } end
+	if #where > 0 then out[#out + 1] = { part = "where-crafted", label = "Where crafted", right = tostring(#where), rows = where } end
 	local rows = {}
 	for k, v in pairs(Store.book.variants and Store.book.variants[id] or {}) do
 		-- the link's bonus IDs: their count, then each
@@ -110,7 +110,7 @@ function Item.craftSections(id)
 			cols = { tostring(v.n) }, link = { item = id } }
 	end
 	table.sort(rows, function(a, b) return a.name < b.name or (a.name == b.name and a.key < b.key) end)
-	if #rows > 0 then out[#out + 1] = { label = "Variants seen", right = "", rows = rows, cols = { "Seen" } } end
+	if #rows > 0 then out[#out + 1] = { part = "variants-seen", label = "Variants seen", right = "", rows = rows, cols = { "Seen" } } end
 	return out
 end
 -- an item's page (the design of 2026-12-08, player/research/presence-user-first-2026-12-08.md): what
@@ -123,10 +123,10 @@ function Item.itemSections(id, links)
 	local q = links and links.quote
 	local out, gaps = {}, {}
 	local own = Item.itemRows(id)
-	if #own > 0 then out[1] = { label = "Item", right = "", rows = own } end
+	if #own > 0 then out[1] = { part = "item", label = "Item", right = "", rows = own } end
 	-- (the ways as last made; none before the first: Get it says it is checking)
 	local waySections = Item.itemWays(id)
-	out[#out + 1] = Item.getItSection(id, waySections, links and links.buy)
+	out[#out + 1] = Item.getItSection(id, waySections)
 	-- yours, each place apart: in the bags (a door to Sell when openable, else a fact), equipped,
 	-- in the bank (its age said while it is shut, MK.bankState), and active auctions up.
 	-- Actionable Sell door stands first, passive holdings below, so doors and facts never interleave.
@@ -134,7 +134,7 @@ function Item.itemSections(id, links)
 	local held = WC.LiveValue.Held(id)
 	local sellLink = links and links.sell and { kind = "link", open = "selling", arg = id, name = "Sell" } or nil
 	if held and held.bags > 0 and sellLink then
-		yoursRows[#yoursRows + 1] = { key = "yours:bags", kind = "door", name = ("%d in bags"):format(held.bags), right = "", atlas = "bags-icon", go = sellLink }
+		yoursRows[#yoursRows + 1] = { key = "yours:bags", kind = "door", name = ("%d in bags"):format(held.bags), right = "", atlas = "bags-icon", dest = WC.Row.Place(sellLink) }
 	end
 	if held and held.worn > 0 then yoursRows[#yoursRows + 1] = { key = "yours:worn", kind = "fact", name = ("%d equipped"):format(held.worn), right = "", atlas = "bags-icon" } end
 	if held and held.bags > 0 and not sellLink then
@@ -147,11 +147,11 @@ function Item.itemSections(id, links)
 		if type(a) == "table" and a.status == "active" and a.id == id then up = up + (a.units or 1) end
 	end
 	if up > 0 then yoursRows[#yoursRows + 1] = { key = "yours:up", kind = "fact", name = ("%d up at the house"):format(up), right = "", atlas = "Auctioneer" } end
-	if #yoursRows > 0 then out[#out + 1] = { label = "Yours", right = "", rows = yoursRows } end
+	if #yoursRows > 0 then out[#out + 1] = { part = "yours", label = "Yours", right = "", rows = yoursRows } end
 	-- its price at each house read: the reads as a chart, the facts as rows; a house never read a gap
 	local Mk = Src.Market()
 	if Mk then
-		local house = q and q.house or MK.house()
+		local house = q and q.house or MK.chartHouse()
 		local f = MK.facts(house, id, true)
 		local rows = {}
 		if q then
@@ -160,13 +160,13 @@ function Item.itemSections(id, links)
 				action = { words = "Refresh price", command = "refresh", wait = q.wait }, quote = q }
 		end
 		-- History and the shop are destinations, independent of a pending or empty listing check.
-		if q or f.count > 0 then
-			rows[#rows + 1] = { key = "price:history", name = "History", right = plural(f.count, "scan", "scans"), go = P.chart(id, house) }
-			if (q or f.cheapest) and links and links.buy then
-				rows[#rows + 1] = { key = "price:now", name = "View listings", right = q and "" or ("Last scan: %s, %d up"):format(money(f.cheapest), f.up),
-					go = { kind = "link", open = "buy", arg = id, name = "Buy" } }
+		if q or f.count > 0 or links and links.buy then
+			rows[#rows + 1] = { key = "price:history", name = "History", right = plural(f.count, "scan", "scans"), dest = WC.Row.Place(P.chart(id, house)) }
+			if links and links.buy then
+				rows[#rows + 1] = { key = "price:now", name = "View listings", right = not q and f.cheapest and ("Last scan · %s, %d up"):format(money(f.cheapest), f.up) or "",
+					dest = WC.Row.Place({ kind = "link", open = "buy", arg = id, name = "Buy" }) }
 			end
-			out[#out + 1] = { label = "Price", right = q and MK.quoteLabel(q) or f.read and MK.ago(f.read) or "", rows = rows }
+			table.insert(out, #own > 0 and 2 or 1, { part = "price", label = "Price", right = q and MK.quoteLabel(q) or f.read and MK.ago(f.read) or "", rows = rows })
 		end
 		-- Each disappearance belongs to the scan that observed it.
 		local parts, gone = { 0, 0, 0, 0 }, 0
@@ -181,7 +181,7 @@ function Item.itemSections(id, links)
 		-- rows of "Night, 0 to 6 ... 26%" were "hard to parse"; a share of a few units claims more than
 		-- the sample holds, so the counts)
 		if gone > 0 then
-			out[#out + 1] = { label = "Units seen gone", right = "By time of scan",
+			out[#out + 1] = { part = "units-seen-gone", label = "Units seen gone", right = "By time of scan",
 				rows = { { note = "", bars = parts, key = "sells:bars" } } }
 		end
 		for _, h in ipairs(MK.houses()) do
@@ -196,13 +196,13 @@ function Item.itemSections(id, links)
 	for _, spell in ipairs(C.Spells.OfItem(id)) do
 		if not taught[spell] and FX.spellSeen(spell) then effects[#effects + 1] = C.BookSpellModel.row(spell) end
 	end
-	if #effects > 0 then out[#out + 1] = { label = "Spells", rows = effects } end
+	if #effects > 0 then out[#out + 1] = { part = "spells", label = "Spells", rows = effects } end
 	-- the trainers whose lists hold it (no way to get it: a way to learn it)
-	for _, s2 in ipairs(waySections or {}) do if not s2.way and s2.label == "Taught by" then out[#out + 1] = s2 end end
+	for _, s2 in ipairs(waySections or {}) do if s2.part == "teachers" then out[#out + 1] = s2 end end
 	-- the recipes that take it (the client's), then those the player's characters know (the game's own
 	-- schematic of each); what makes it is Get it's
 	local using = Recipe.recipeRows(C.RecipesUsing[id])
-	if #using > 0 then out[#out + 1] = { label = "Used in", right = tostring(#using), rows = using } end
+	if #using > 0 then out[#out + 1] = { part = "used-in", label = "Used in", right = tostring(#using), rows = using } end
 	local used, seenRecipe = {}, {}
 	for _, known in pairs(Store.book.recipes or {}) do
 		for spell in pairs(known) do
@@ -211,26 +211,26 @@ function Item.itemSections(id, links)
 				local r = Recipe.recipe(spell)
 				if r and r.takes[id] then
 					used[#used + 1] = { key = "usedin:" .. spell, name = r.name or ("Recipe " .. spell), right = ("%d each"):format(r.takes[id]),
-						link = r.makes and { item = r.makes } or nil, go = r.makes and P.thing("item:" .. r.makes) or nil }
+						link = r.makes and { item = r.makes } or nil, dest = WC.Row.Place(r.makes and P.thing("item:" .. r.makes) or nil) }
 				end
 			end
 		end
 	end
 	table.sort(used, function(x, y) return x.name < y.name end)
-	if #used > 0 then out[#out + 1] = { label = "Used in", right = tostring(#used), rows = used } end
+	if #used > 0 then out[#out + 1] = { part = "used-in", label = "Used in", right = tostring(#used), rows = used } end
 	-- the quests that ask for it (other players' records of the quest cache: an objective, never a reward)
 	local asking = {}
 	for _, a in ipairs(C.Claims.QuestsAsking(id)) do
 		if FX.questSeen(a.quest) then
 			asking[#asking + 1] = { key = "askedby:" .. a.quest, name = questName(a.quest), right = ("%d needed"):format(a.amount),
-				atlas = ART.quest, link = { quest = a.quest }, go = P.thing("quest:" .. a.quest) }
+				atlas = ART.quest, link = { quest = a.quest }, dest = WC.Row.Place(P.thing("quest:" .. a.quest)) }
 		end
 	end
-	if #asking > 0 then out[#out + 1] = { label = "Quests that ask for it", right = tostring(#asking), rows = asking } end
+	if #asking > 0 then out[#out + 1] = { part = "quests-that-ask-for-it", label = "Quests that ask for it", right = tostring(#asking), rows = asking } end
 	for _, s2 in ipairs(Item.craftSections(id)) do out[#out + 1] = s2 end
 	-- what it holds itself (other players' opening of it): no way to get it, so on the page
 	for _, s2 in ipairs(waySections or {}) do if not s2.way and s2.label ~= "Taught by" then out[#out + 1] = s2 end end
-	if #gaps > 0 then out[#out + 1] = { label = "To fill in", right = "", kind = "facts", rows = gaps } end
+	if #gaps > 0 then out[#out + 1] = { part = "to-fill-in", label = "To fill in", right = "", kind = "facts", rows = gaps } end
 	out[#out + 1] = Item.howDoorSection(id)
 	return out, gaps
 end
@@ -312,7 +312,7 @@ function Item.itemWaySections(id, pace)
 	local function section(label, rows, way)
 		if #rows == 0 then return end
 		table.sort(rows, byDistance)
-		out[#out + 1] = { label = label, right = tostring(#rows), rows = rows, way = way }
+		out[#out + 1] = { part = way or "teachers", label = label, right = tostring(#rows), rows = rows, way = way }
 	end
 	local sells, drops, teaches, ways = {}, {}, {}, {}
 	local gave = { mine = {}, herb = {}, fish = {}, open = {}, drop = {} }
@@ -386,7 +386,7 @@ function Item.waySources(waySections)
 				if not t then
 					t = { src = src, name = r.name, row = r, n = 0, order = #by[s.way] }
 					at[s.way][src], by[s.way][#by[s.way] + 1] = t, t
-				elseif (r.go and not t.row.go) or (r.cost and not t.row.cost) then
+				elseif (r.dest and not t.row.dest) or (r.cost and not t.row.cost) then
 					t.row, t.name = r, r.name
 				end
 				t.n = math.max(t.n, r.n or 0)
@@ -416,38 +416,15 @@ end
 -- known, once. The source job and an unavailable evidence pack have distinct states.
 Item.CHECKING_LOCAL = "Reading your journal"
 Item.NO_WAY = "No known way to get one."
-function Item.getItSection(id, waySections, buy)
+function Item.getItSection(id, waySections)
 	local rows, notes = {}, {}
-	local sec = { label = "Get it", right = "", rows = rows }
+	local sec = { part = "get-it", label = "Get it", right = "", rows = rows }
 	if not waySections then
 		rows[1] = { key = "get:checking", note = Recipe.CHECKING, pending = true }
 		return sec
 	end
 	local localPending = waySections.localPending == true
 	local f = Recipe.itemFacts(id)
-	-- the auction house: the newest scan's listings, else the last read that held one
-	local Mk = Src.Market()
-	local house = Mk and MK.house()
-	local older
-	if house then
-		local now = MK.latest(house, id)
-		if now.cheapest then
-			rows[#rows + 1] = { key = "get:ah", name = "Buy at the auction house", right = ("from %s · %d up"):format(money(now.cheapest), now.up),
-				atlas = "Auctioneer",
-				go = buy and { kind = "link", open = "buy", arg = id, name = "Buy" } or P.chart(id) }
-		else
-			local last
-			for _, r in ipairs(Mk.Series(house, id)) do if (r.low or 0) > 0 and (not last or r.taken > last.taken) then last = r end end
-			if last then
-				older = { key = "get:ah", name = "Seen at the auction house", right = ("last %s, %s"):format(day(last.taken), money(last.low)),
-					atlas = "Auctioneer", go = P.chart(id) }
-			end
-		end
-	end
-	if not older and #rows == 0 and f.ah then
-		older = { key = "get:ah", name = "Seen at the auction house", right = Recipe.dayOf(f.ah) and ("last " .. Recipe.dayOf(f.ah)) or "",
-			atlas = "Auctioneer", go = Mk and P.chart(id) or nil }
-	end
 	local by = waySections.by or Item.waySources(waySections)
 	-- sellers: each by name and zone while few, else one door to them all
 	local sellers = by.sell or {}
@@ -456,7 +433,7 @@ function Item.getItSection(id, waySections, buy)
 			local place = Recipe.srcPlace(t.src, t.row)
 			rows[#rows + 1] = { key = "get:sell:" .. t.src, name = place and ("%s, %s"):format(t.name, place) or t.name,
 				right = t.row.cost or "", e = t.row.e, map = t.row.map, placed = t.row.placed, icon = t.row.icon, atlas = t.row.atlas,
-				go = t.row.go or P.thing(P.GET_KEY.sell .. ":" .. id) }
+				dest = t.row.dest or WC.Row.Place(P.thing(P.GET_KEY.sell .. ":" .. id)) }
 		end
 		-- two sellers asking different prices (Pattern: Centaur Hoofwarmers, 60 against 15 totems):
 		-- which to visit turns on it, and nothing recorded says why
@@ -466,13 +443,13 @@ function Item.getItSection(id, waySections, buy)
 		if differ then rows[#rows + 1] = { key = "get:sell:differ", note = differ } end
 	elseif #sellers > 3 then
 		rows[#rows + 1] = { key = "get:sell", name = ("Sold by %d vendors"):format(#sellers), right = names(sellers, 2),
-			atlas = ATLAS.vendor, go = P.thing(P.GET_KEY.sell .. ":" .. id) }
+			atlas = ATLAS.vendor, dest = WC.Row.Place(P.thing(P.GET_KEY.sell .. ":" .. id)) }
 	end
 	local listedOnly
 	for _, m in ipairs(Recipe.makeWays(id)) do
 		if m.witness then
 			rows[#rows + 1] = { key = "get:make:" .. m.spell, name = "Make it: " .. m.line, right = Recipe.learnShort(m.spell),
-				link = { spell = m.spell }, go = P.thing("recipe:" .. m.spell) }
+				link = { spell = m.spell }, dest = WC.Row.Place(P.thing("recipe:" .. m.spell)) }
 		else
 			listedOnly = listedOnly or m.line
 		end
@@ -491,21 +468,18 @@ function Item.getItSection(id, waySections, buy)
 				name, right = g.many:format(#list), names(list, 2)
 			end
 			rows[#rows + 1] = { key = "get:" .. g.way, name = name, right = right,
-				go = one and one.row.go or P.thing(P.GET_KEY[g.way] .. ":" .. id),
+				dest = one and one.row.dest or WC.Row.Place(P.thing(P.GET_KEY[g.way] .. ":" .. id)),
 				icon = one and one.row.icon or nil, atlas = one and one.row.atlas or nil, e = one and one.row.e or nil,
 				map = one and one.row.map or nil, placed = one and one.row.placed or nil, zone = one and one.row.zone or nil }
 		end
 	end
-	local qs = {}
-	for q in pairs(Store.rewardsFor(id)) do qs[#qs + 1] = q end
-	table.sort(qs)
+	local qs, personal = Recipe.rewardQuests(id)
 	for _, q in ipairs(qs) do
-		rows[#rows+1] = { key = "get:quest:" .. q, name = "Reward from " .. questName(q),
-			right = choiceWords(q, id), atlas = ART.quest, go = P.thing("quest:" .. q) }
+		rows[#rows+1] = { key = "get:quest:" .. q, unseen = not personal[q], name = "Reward from " .. questName(q),
+			right = choiceWords(q, id), atlas = ART.quest, dest = WC.Row.Place(P.thing("quest:" .. q)) }
 	end
 	local sources = 0
-	for _, r in ipairs(rows) do if r.key ~= "get:ah" and not r.note then sources = sources + 1 end end
-	if older then rows[#rows + 1] = older end
+	for _, r in ipairs(rows) do if not r.note then sources = sources + 1 end end
 	-- the foot: what no record answers, once (never claim a definitive negative while local records are pending)
 	if #rows == 0 then
 		if localPending then
@@ -529,7 +503,7 @@ function Item.getItSection(id, waySections, buy)
 	-- the player's own loot: history, not directions, so a line of its own
 	if f.looted and f.looted ~= true then notes[#notes + 1] = ("You looted one on %s."):format(Recipe.dayOf(f.looted)) end
 	for i, words in ipairs(notes) do rows[#rows + 1] = { key = "get:note:" .. i, note = words } end
-	if localPending then rows[#rows + 1] = { key = "get:local", note = Item.CHECKING_LOCAL, pending = true } end
+	if localPending then rows[#rows + 1] = { key = "get:local", note = Item.CHECKING_LOCAL, pending = "journal" } end
 	return sec
 end
 -- what an item is, short: "Leather hands · level 47 · binds when equipped"; nil while the game has
@@ -605,12 +579,12 @@ function Item.recipePeek(spell)
 	local m = materialsCost(spell)
 	for _, x in ipairs(m.each) do
 		local row = itemRow(x.id)
-		local unseen = not x.each and not x.unread and select(2, Recipe.itemWayShort(x.id)) or nil
-		out.materials[#out.materials + 1] = { icon = row.icon, name = row.name, count = x.count,
-			cost = x.each and x.each * x.count or nil, checking = x.unread, unseen = unseen and true or nil }
+		local unseen = not x.cost and not x.unread and select(2, Recipe.itemWayShort(x.id)) or nil
+		out.materials[#out.materials + 1] = { icon = row.icon, name = row.name, count = x.need,
+			cost = x.cost, checking = x.unread, unseen = unseen and true or nil }
 	end
-	if m.n > 0 and (m.unread or m.missing < m.n) then
-		out.total = { copper = m.total, least = m.missing > 0, checking = m.unread }
+	if m.n > 0 then
+		out.total = { copper = m.total, missing = m.missing, estimate = m.estimate, checking = m.unread }
 	end
 	return out
 end
@@ -630,7 +604,7 @@ function Item.howDoorSection(id)
 	local words = "Where these facts come from"
 	if #from == 1 then words = "From " .. from[1]
 	elseif #from > 1 then words = ("From %s and %s"):format(table.concat(from, ", ", 1, #from - 1), from[#from]) end
-	return { label = "How we know", right = "", rows = { { key = "how", kind = "door", name = words, right = "", icon = NOTE_ICON, go = P.thing("known:" .. id) } } }
+	return { part = "how-we-know", label = "How we know", right = "", rows = { { key = "how", kind = "door", name = words, right = "", icon = NOTE_ICON, dest = WC.Row.Place(P.thing("known:" .. id)) } } }
 end
 -- one evidence fact as a plain sentence: names for IDs, a day for a date, the source in brackets,
 -- plainly (no build or file talk on a page: the player, 2026-12-11)
@@ -691,9 +665,9 @@ function Item.howSections(id)
 	if not made then
 		rows[#rows + 1] = { key = "how:checking", note = Recipe.CHECKING, pending = true }
 	elseif made.localPending then
-		rows[#rows + 1] = { key = "how:local", note = Item.CHECKING_LOCAL, pending = true }
+		rows[#rows + 1] = { key = "how:local", note = Item.CHECKING_LOCAL, pending = "journal" }
 	end
-	out[1] = { label = "Records", right = "", rows = rows }
+	out[1] = { part = "records", label = "Records", right = "", rows = rows }
 	if not made then return out end
 	local credits = false
 	for _, s in ipairs(made) do
@@ -703,7 +677,7 @@ function Item.howSections(id)
 		end
 	end
 	if not credits then
-		out[#out + 1] = { label = "Credits", right = "", rows = { { key = "how:credits", kind = "door", name = "Credits", right = "", go = P.thing("credits:1"), icon = NOTE_ICON } } }
+		out[#out + 1] = { part = "credits", label = "Credits", right = "", rows = { { key = "how:credits", kind = "door", name = "Credits", right = "", dest = WC.Row.Place(P.thing("credits:1")), icon = NOTE_ICON } } }
 	end
 	return out
 end
@@ -717,7 +691,7 @@ function Item.waySections(id, way)
 	end
 	if made.localPending then
 		if #out == 0 then return nil end
-		out[#out + 1] = { label = "Your journal", right = "", rows = { { key = "way:local", note = Item.CHECKING_LOCAL, pending = true } } }
+		out[#out + 1] = { part = "your-journal", label = "Your journal", right = "", rows = { { key = "way:local", note = Item.CHECKING_LOCAL, pending = "journal" } } }
 	end
 	return out
 end
@@ -749,7 +723,7 @@ function Item.claimItemSections(id, thingRow, pace)
 		sells[#sells + 1] = row
 		if v and C.Claims.Source(v.build, "vendors") then
 			reads[#reads + 1] = { key = "ci:read:" .. npc, name = row.name, right = v.sources and ("%d+ players"):format(v.sources) or "",
-				dim = true, unseen = row.unseen, icon = row.icon, atlas = row.atlas }
+				quiet = true, unseen = row.unseen, icon = row.icon, atlas = row.atlas }
 		end
 	end
 	section("Sold by", sells, nil, "sell")
@@ -767,17 +741,17 @@ function Item.claimItemSections(id, thingRow, pace)
 				-- drops and a group's corpses apart
 				local label = (l.spell and (verb(R.SpellName(l.spell) or "Gathered") .. " from") or Loot.LOOT_FROM[l.side]) .. Loot.lootWay(l)
 				-- a quest item of a |quest key by each quest's own counts, never the key's
-				local counts = Loot.itemWindowCounts(id, key, l, got)
+				local counts = Loot.itemWindowCounts(key, l, got, Loot.questItems(key, l))
 				for _, k in ipairs(counts) do
 					local label = k.quest and ("%s, for %s"):format(label, Loot.questLabel(k.quest)) or label
 					if not ways[label] then ways[label], order[#order + 1], wayOf[label] = {}, label, C.Claims.LootKind(l) end
-					local values = { ("%d of %d"):format(k.got.drops, k.windows),
+					local values = { Loot.sampleWords(k.got.drops, k.windows),
 						Loot.each(k.got.drops - k.got.shared, k.got.quantity) }
 					local row
 					if l.side == "item" then
-						row = itemRow(l.id, "", { dim = true })
+						row = itemRow(l.id, "", { quiet = true })
 					elseif l.side == "fishing" then
-						row = { name = zoneName(l.id), right = "", go = P.list("zone", l.id, zoneName(l.id)), atlas = "poi-town", map = l.id, dim = true }
+						row = { name = zoneName(l.id), right = "", dest = WC.Row.Place(P.list("zone", l.id, zoneName(l.id))), atlas = "poi-town", map = l.id, quiet = true }
 					else
 						row = thingRow(l.side == "npc" and { npc = l.id } or { object = l.id })
 					end
@@ -805,7 +779,7 @@ function Item.claimItemSections(id, thingRow, pace)
 					local inst = enc and enc.map and C.Claims.Instance(enc.map)
 					local th = Loot.thresholdName(rl.threshold)
 					local row = { key = "croll:" .. rkey, name = ename, right = "", atlas = ATLAS.creature,
-						go = P.thing("encounter:" .. rl.encounter), src = "encounter:" .. rl.encounter, n = it.drops, dim = true }
+						dest = WC.Row.Place(P.thing("encounter:" .. rl.encounter)), src = "encounter:" .. rl.encounter, n = it.drops, quiet = true }
 					rollRows[#rollRows + 1] = P.valuesRow(row, { ("%d of %d"):format(it.drops, total), th,
 						Loot.each(it.drops, it.quantity), inst and inst.name or "" })
 				end
@@ -819,10 +793,10 @@ function Item.claimItemSections(id, thingRow, pace)
 	-- 2026-12-11: no build or file talk on a page)
 	local src = #out > 0 and C.Claims.Source(nil, "loot")
 	if src then
-		local rows = { { key = "ci:src", kind = "fact", name = src.name, right = "", dim = true } }
+		local rows = { { key = "ci:src", kind = "fact", name = src.name, right = "", quiet = true } }
 		for _, r in ipairs(reads) do rows[#rows + 1] = r end
-		rows[#rows + 1] = { key = "ci:credits", kind = "door", name = "Credits", right = "", go = P.thing("credits:1"), icon = NOTE_ICON }
-		out[#out + 1] = { label = "Source", right = "", rows = rows, way = "how" }
+		rows[#rows + 1] = { key = "ci:credits", kind = "door", name = "Credits", right = "", dest = WC.Row.Place(P.thing("credits:1")), icon = NOTE_ICON }
+		out[#out + 1] = { part = "source", label = "Source", right = "", rows = rows, way = "how" }
 	end
 	-- Drop Tables' corpses that held it, under its own name: each creature's corpses with it of those
 	-- opened (skinned)
@@ -856,7 +830,7 @@ function Item.claimItemSections(id, thingRow, pace)
 				cols = P.columns({ way.title or "Opened", "Each", "Where" }, rows) }
 		end
 	end
-	if next(counted) then out[#out + 1] = { label = "Source" .. DT, right = "", rows = Loot.dropSourceRows({ beta = beta, corpses = corpses }, "cidt"), way = "how" } end
+	if next(counted) then out[#out + 1] = { part = "source", label = "Source" .. DT, right = "", rows = Loot.dropSourceRows({ beta = beta, corpses = corpses }, "cidt"), way = "how" } end
 	return out
 end
 -- a search hit's item row painted: its icon and the game's name (coloured by quality) once sent

@@ -967,7 +967,7 @@ if WC.Pages and WC.Pages.Register then
 						key = "settings:sec:" .. sec,
 						name = sec,
 						right = tostring(#by[sec]),
-						to = "settings:" .. sec,
+						dest = WC.Row.To("settings:" .. sec),
 					}
 					if i == 1 then row.label = "SETTINGS" end
 					items[#items + 1] = row
@@ -999,8 +999,7 @@ if WC.Pages and WC.Pages.Register then
 						name = label,
 						detail = off or callText(r.text),
 						right = callText(r.button) or "",
-						cant = off and "Off" or nil,
-						press = { words = callText(r.button) or label, fn = r.onClick },
+						action = { cant = off and "Off" or nil, words = callText(r.button) or label, fn = r.onClick },
 					}
 					if firstCmd then row.label, firstCmd = "ACTIONS", false end
 					items[#items + 1] = row

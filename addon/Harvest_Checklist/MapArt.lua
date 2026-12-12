@@ -57,6 +57,26 @@ A.LOOK = {
 
 -- BookMap and MapView share the square-root ramp so low densities stay distinct.
 -- Unseen shipped entries (dim = true) use pure Rec.601 luminance desaturation at half alpha.
+-- Runs use inclusive cell ends. Both canvases paint the same rectangles, in their own transforms.
+function A.PaintDensity(view, dim, frame, ox, oy, sx, sy, texture, pace)
+	local step, maxQ = view.step or 4, view.maxQ or 15
+	local w, h = step * sx, step * sy
+	for j, row in pairs(view.rows) do
+		for q = 1, #row, 3 do
+			local t = texture()
+			t:SetColorTexture(A.FusedColor(row[q + 2], maxQ, dim))
+			t:ClearAllPoints()
+			t:SetPoint("TOPLEFT", frame, "TOPLEFT", ox + row[q] * w, -(oy + j * h))
+			t:SetSize((row[q + 1] - row[q] + 1) * w, h)
+			if t.SetVertexOffset then
+				for i = 1, 4 do t:SetVertexOffset(i, 0, 0) end
+			end
+			t:Show()
+			pace()
+		end
+	end
+end
+
 function A.FusedColor(q, maxQ, dim)
 	local look = A.LOOK
 	local t = (maxQ and maxQ > 1) and (q - 1) / (maxQ - 1) or 1

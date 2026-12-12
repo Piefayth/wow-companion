@@ -206,6 +206,14 @@ provided = {
 WC.Provide("market", "Market", provided, { rank = 10 })
 
 WC.Provide("price", "Market", {
+	snapshot = function(item)
+		local h, id = Mk.Home(), idOf(item)
+		local scan = h and Mk.Latest(h)
+		if scan and id then
+			local version = type(item) == "string" and Mk.Version(item) or nil
+			return cheapest(scan, id, version), h, scan.taken
+		end
+	end,
 	auction = function(item)
 		local id = idOf(item)
 		if not id then return nil end

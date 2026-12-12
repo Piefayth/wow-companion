@@ -12,7 +12,7 @@
 --                       "compendium:todo", "compendium:zones", "compendium:recipes[:<line>]",
 --                       "compendium:profession:<line>", "compendium:pick:<need>",
 --                       "compendium:market", "compendium:haul[:<mapID>]",
---                       "compendium:zonequests:<mapID>", "compendium:section:<key>|<label>"
+--                       "compendium:zonequests:<mapID>"
 --   Price chart:        "chart:<itemID>[:<house>]"
 --   Errands:            "errands", "plan:<name>", "errand:<id>"
 --   Counter:            "counter", "counter:sell[:<key>]", "counter:buy[:<id>]",

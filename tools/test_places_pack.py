@@ -828,7 +828,7 @@ CompendiumPlaces = {
         self.assertTrue(res.nilPlacedFused)
 
     def test_mapview_paced_fused_rendering_and_shared_color(self):
-        """Verify WC.MapView paces large fused grids across OnUpdate frames using cap.fusedColor
+        """Verify WC.MapView paces large fused grids across OnUpdate frames using cap.paintDensity
         and cancels cleanly on Hide()."""
         lua = _load_bookmap_lua()
         lua.execute("""
@@ -839,7 +839,7 @@ function debugprofilestop()
     _clock = _clock + 0.8
     return _clock
 end
-local rgba = {WC.Use("mapArt").fusedColor(1,15,false)}
+local rgba = {HarvestChecklist.MapArt.FusedColor(1,15,false)}
 assert(#rgba == 4)
 for _, v in ipairs(rgba) do assert(type(v) == "number") end
 """)
@@ -918,7 +918,7 @@ local Store, T = C.BookStore, C.Places
 C.Read()
 while not C.LoadLog.read.ended do TICK(1/60,true) end
 local npc = 4
-local e = assert(Store.book.npcs[npc])
+local e = assert(Store.catalogue.npcs[npc])
 e.maps[MAP] = nil
 C.BookStore.placeOf = function() error("unexpected legacy placement lookup") end
 CompendiumPlaces = {mine={schema=3, step=4, journal={A=HarvestDB.seq}, kernels={home=DELTA}, entries={[npc..":"..MAP]=RAW}}}
@@ -931,19 +931,21 @@ see(NOW+1)
 local first = PROVIDED.compendium.map("npc",npc,MAP)
 assert(first.map == MAP and first.loading and #first.areas == 0)
 local slot = "fused:"..npc..":"..MAP
--- The real worker advances the harness clock on each budget check.
-Store.sliceEnd = debugprofilestop()+3.1
+-- Suspend in the decoder so replacement always races an active reader.
+local get = C.Fused.Get
+C.Fused.Get = function(...) coroutine.yield(); return get(...) end
+Store.sliceEnd = math.huge
 Store.heatWork("panel")
-assert(Store.jobs[slot].run and coroutine.status(Store.jobs[slot].run.co) == "suspended")
+assert(coroutine.status(Store.jobs[slot].co) == "suspended")
 see(NOW+2)
 Store.sliceEnd = math.huge
 while Store.jobs[slot] do Store.heatWork("panel") end
 assert(not C.BookMap.peekFused(e,MAP), "superseded revision published")
 assert(PROVIDED.compendium.map("npc",npc,MAP).loading)
 -- A replacement facts object can have exactly the same numeric revision.
-Store.sliceEnd = debugprofilestop()+3.1
+Store.sliceEnd = math.huge
 Store.heatWork("panel")
-assert(Store.jobs[slot].run)
+assert(coroutine.status(Store.jobs[slot].co) == "suspended")
 local prior = C.Facts()
 local replacement = {}
 for k,v in pairs(prior) do replacement[k]=v end

@@ -234,7 +234,7 @@ end
 -- one click on a door goes in
 for stop, b in pairs(u.painted) do
 	local it = b.entry
-	if it and WC.Row.PointerLit(it) and it.go and it.go.kind ~= "link" then
+	if it and WC.Row.PointerLit(it) and it.dest and it.dest.place.kind ~= "link" then
 		local depth = nav:Depth()
 		fire(b, "OnEnter"); fire(b, "OnClick", "LeftButton"); frames(2)
 		if nav:Depth() ~= depth + 1 then misses[#misses + 1] = "Compendium > " .. tostring(it.name) .. ": one click did not go in" end

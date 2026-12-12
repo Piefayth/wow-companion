@@ -54,11 +54,16 @@ pub(super) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
     // `aside` (what it points to, lighter); none, the ordinary weight
     let weight = json!({"type":"string","enum":["lead","aside"]});
     section("list", json!({"entries":list(reference("entry")),"weight":weight}), &["entries"]);
-    section("compare", json!({"items":strings,"current":strings,"metrics":strings,"weights":reference("weights"),"weight":weight}), &["items"]);
+    section("compare", json!({"items":strings,"current":strings,"metrics":list(metric.clone()),"weights":reference("weights"),"weight":weight}), &["items"]);
     section("plan", json!({"steps":list(reference("stop"))}), &["steps"]);
     section("live", json!({"values":list(reference("value"))}), &["values"]);
     section("actions", json!({"buttons":list(reference("button"))}), &["buttons"]);
     section("facts", json!({"rows":list(reference("fact")),"weight":weight}), &["rows"]);
+    let buttons: Vec<_> = ["macro", "guide", "pin", "to"].into_iter().map(|key| {
+        let mut props = json!({"label":s,"detail":s,"cost":b,"times":i,"open_tab":b});
+        props[key] = if matches!(key, "guide" | "pin") { reference("place") } else { s.clone() };
+        object(props, &["label", key])
+    }).collect();
     json!({
         "page":object(json!({"to":s,"part":s,"title":s,"lead":s,"sections":sections,"views":list(reference("view"))}),&[]),
         "view":object(json!({"label":s,"to":s,"part":s,"sections":sections}), &["label"]),
@@ -76,7 +81,7 @@ pub(super) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
             tagged(&["xp","zone","bag_free","gold","scan_age"],json!({"need":i,"id":i,"map":i,"x":n,"y":n,"house":s}),&[]),
             tagged(&["distance"],json!({"target":s,"map":i,"x":n,"y":n}),&[])
         ]},
-        "button":object(json!({"label":s,"detail":s,"macro":s,"cost":b,"times":i,"guide":reference("place"),"pin":reference("place"),"to":s,"open_tab":b}),&["label"]),
+        "button":{"anyOf":buttons},
         // a fact is a thing (its own door and icon) or a typed value the panel formats: never words; a
         // value's `of` names the thing it is of (an address), so its values join that thing's row; its
         // `metric` (a compare's: what the value means) lets the row state each meaning once
@@ -117,11 +122,28 @@ fn read(v: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) 
     if let Some(name) = shape["$ref"].as_str().and_then(|s| s.strip_prefix("#/$defs/")) {
         let def = &DEFINITIONS[name];
         if let Some(branches) = def["anyOf"].as_array() {
+            if name == "button" {
+                let mut choices = branches.iter().filter(|b| !v[b["required"][1].as_str().unwrap()].is_null());
+                let branch = choices.next().filter(|_| choices.next().is_none())
+                    .ok_or_else(|| format!("{path}: expected exactly one of macro, guide, pin, to"))?;
+                for key in ["label", "macro", "to"] {
+                    if v[key].as_str().is_some_and(|s| s.trim().is_empty()) {
+                        return Err(format!("{path}.{key}: blank"));
+                    }
+                }
+                return read(v, branch, path, issues);
+            }
             let kind = &v["kind"];
             let branch = branches
                 .iter()
                 .find(|s| s["properties"]["kind"]["enum"].as_array().unwrap().contains(kind))
                 .ok_or_else(|| format!("{path}.kind: unknown or missing {name} kind {kind}"))?;
+            if kind == "compare" {
+                let items = v["items"].as_array();
+                if !v["current"].is_null() && v["current"].as_array().map(Vec::len) != items.map(Vec::len) {
+                    return Err(format!("{path}.current: expected one entry per item"));
+                }
+            }
             return read(v, branch, path, issues);
         }
         let msg = fields(Msg::table(), v, def, path, issues)?;
@@ -156,8 +178,13 @@ fn read(v: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) 
             // an entry that cannot be read is dropped with its indexed issue; its siblings stay
             let mut out = Vec::new();
             for (index, item) in arr.iter().enumerate() {
+                if shape["items"]["type"] == "string" && item.as_str().is_some_and(|s| s.trim().is_empty()) {
+                    return Err(format!("{path}[{}]: blank", index + 1));
+                }
                 match read(item, &shape["items"], &format!("{path}[{}]", index + 1), issues) {
                     Ok(item) => out.push(item),
+                    // A comparison is positional. Dropping one cell would compare the wrong pair.
+                    Err(e) if shape["items"]["type"] == "string" => return Err(e),
                     Err(e) => issues.push(e),
                 }
             }
@@ -194,4 +221,29 @@ pub(super) fn inbox(step: &Value, index: usize) -> Msg {
         msg = msg.texts("issues", issues);
     }
     msg
+}
+
+#[test]
+fn panel_contract() {
+    let answer = super::spoken::spoken(&json!({"say":"", "steps":[{"kind":"panel", "panel":{"sections":[
+        {"kind":"compare","items":["npc:11735"],"metrics":["level"]},
+        {"kind":"actions","buttons":[{"label":"Look","to":"item:8170"}]}
+    ]}}]})).unwrap();
+    assert_eq!(answer.inbox.unwrap().lua(), include_str!("../../tools/panel_contract.txt").trim());
+}
+
+#[test]
+fn malformed_controls_never_reach_history() {
+    let msg = inbox(&json!({"panel":{"sections":[
+        {"kind":"actions","buttons":[{"label":"Nothing"},{"label":"Both","macro":"/x","to":"item:1"},
+            {"label":"Blank","macro":" "},{"label":"Valid","macro":"/target Friend"}]},
+        {"kind":"compare"}, {"kind":"compare","items":[]},
+        {"kind":"compare","items":["a"],"current":["a","b"]},
+        {"kind":"compare","items":["a",false],"current":["a","b"]},
+        {"kind":"compare","items":["a"],"metrics":["level","invented"]}
+    ]}}), 1).lua();
+    assert!(msg.contains("Valid") && !msg.contains("kind = \"compare\"") && !msg.contains("Both"), "{msg}");
+    for field in ["buttons[1]", "buttons[2]", "buttons[3]", "sections[2]", "sections[3]", "sections[4]", "sections[5]", "sections[6]"] {
+        assert!(msg.contains(field), "{msg}");
+    }
 }
