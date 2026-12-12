@@ -1,5 +1,5 @@
 -- The content owns its clock. Measure and commit once; between paints only
--- move the viewport and change the ink, never reflow text or move a hit box.
+-- move the viewport, slide its history and change the ink, never reflow text or move a hit box.
 local Motion = {}
 Motion.__index = Motion
 
@@ -35,6 +35,19 @@ local function shade(fs, fade, p)
 	fade.applied = fs:GetAlpha()
 end
 
+-- The newest steps enter at the top of a clipped, noninteractive strip.
+-- Carry unfinished travel into a burst; the pointer target never moves.
+function Motion:Roll(track, distance, limit)
+	local prior = self.roll
+	if prior and prior.track ~= track then prior.track:SetPoint("TOPLEFT", 0, 0) end
+	self.roll = nil
+	if not track then return end
+	local offset = math.min(limit, distance + (prior and prior.track == track and prior.offset or 0))
+	track:SetPoint("TOPLEFT", 0, offset)
+	self.roll = { track = track, from = offset, offset = offset, time = 0 }
+	self.content:SetScript("OnUpdate", self.tick)
+end
+
 function Motion:Tick(dt)
 	local m = self:Sliding()
 	if m then
@@ -46,6 +59,13 @@ function Motion:Tick(dt)
 		s:SetVerticalScroll(p == 1 and goal or m.from + (goal - m.from) * p)
 		m.last = s:GetVerticalScroll()
 		if p == 1 or goal == m.from then self.slide = nil end
+	end
+	local r = self.roll
+	if r then
+		r.time = r.time + dt
+		r.offset = r.from * (1 - ease(r.time))
+		r.track:SetPoint("TOPLEFT", 0, r.offset)
+		if r.offset == 0 then self.roll = nil end
 	end
 	for fs, fade in pairs(self.ink) do
 		fade.time = fade.time + dt
@@ -59,7 +79,7 @@ function Motion:Tick(dt)
 			if fs:GetAlpha() == fade.applied then shade(fs, fade, p) else self.ink[fs] = nil end
 		end
 	end
-	if not self.slide and not next(self.ink) then self.content:SetScript("OnUpdate", nil) end
+	if not self.slide and not self.roll and not next(self.ink) then self.content:SetScript("OnUpdate", nil) end
 end
 
 function Motion:Follow(instant)
@@ -109,6 +129,7 @@ function Motion:Reveal(fs, before, draft)
 end
 
 function Motion:Reset()
+	self:Roll(nil)
 	self.slide = nil
 	for fs in pairs(self.ink) do self:Finish(fs) end
 	self.content:SetScript("OnUpdate", nil)
