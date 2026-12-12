@@ -1,124 +1,32 @@
-//! Requests to the agent: asking, progress, auto-continue, cancels and stops,
-//! typed requests, and `tell` (a request from outside the game: Dev's `tell`, the
-//! companion's own `note` and `ponder`, a scan's wake).
+//! Request entry points and live delivery of committed replies.
 
-use std::{fs, io, path::Path, sync::Mutex, thread, time::{Duration, Instant}};
-use crate::{agent, channel::{post, send}, context::agent_context, crash::failed, typed::{asked, conversation}, jobs, lifecycle::{leaving, Delivering, Following}};
-use wow_companion_voice as voice;
+use std::{fs, io, path::Path, sync::Mutex, thread, time::Instant};
+use crate::{agent, channel::{post, send}, context::agent_context, typed::{asked, conversation}, jobs, agent::execution};
 use crate::message::{job_entry, Line, Msg};
-
-// how often the window hears what the agent is doing, and how many times per
-// request at most: every update spends one of the session's 512 bells, and the
-// game's slot that reads it
-pub(crate) const PROGRESS_EVERY: Duration = Duration::from_secs(15);
-pub(crate) const PROGRESS_LIMIT: u32 = 16;
-
-// Cancellation, interruption and accepting an answer contend here, away from the pad thread.
-static DECISION: Mutex<()> = Mutex::new(());
-// how many times a request that ran out of steps carries on by itself
-pub(crate) const CONTINUES: u32 = 3;
 
 /// A reload turns a pending look into a durable queued request. Takeover can
 /// dispatch it whether the previous copy left before or after this transaction.
-pub(crate) fn watch_for_looks(begin: impl Fn(u64, String)) {
+pub(crate) fn watch_for_looks(begin: impl Fn(u64)) {
     const NOTE: &str = "the game reloaded so you can look. Your steps' results are in <character>, \
                         under steps run and the slots; carry on with what the player asked.";
     for _ in crate::session::subscribe() {
         match crate::ledger::resume_look(NOTE) {
-            Ok(Some(job)) => begin(job, NOTE.to_owned()),
+            Ok(Some(job)) => begin(job),
             Ok(None) => {}
             Err(err) => crate::logfile::failed(&format!("cannot resume the look after reload: {err}")),
         }
     }
 }
 
-/// End agent processes (each with its whole tree: its shell commands too,
-/// never the companion).
-fn end_processes(pids: &[u32]) {
-    for pid in pids {
-        let mut kill = std::process::Command::new("taskkill");
-        kill.args(["/T", "/F", "/PID", &pid.to_string()]);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            kill.creation_flags(0x0800_0000);
-        }
-        let _ = kill.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
-    }
-}
-
-/// Tell the game where these jobs stand now, after a cancel, whether or not it
-/// changed anything: the game waits on this to resolve its "cancelling...".
-fn tell_states(slot: &str, ids: &[u64]) {
-    let message = Msg::new("stopped").text("slot", slot).list("list", jobs::get(ids).iter().map(|job| job_entry(job.id, &job.slot, job.state)).collect());
-    send(&message);
-}
-
-/// One message's Cancel or Send now (the game names the job). Cancel ends it
-/// wherever it is; on a running one, the run it shares. Send now on a queued
-/// message ends the run in front of it, so the queue goes on at once. Both are
-/// idempotent: the game may repeat them until it sees the job end.
-pub(crate) fn cancel_request(slot: &str, req: u64, send_now: bool) {
-    let _decision = DECISION.lock().unwrap_or_else(|p| p.into_inner());
-    let before = jobs::state(req);
-    println!(
-        "{} [{}] request {req} ({})",
-        if send_now { "send now" } else { "cancel" },
-        wow_companion_voice::Slot::named(&slot),
-        before.map_or("unknown", crate::message::State::name)
-    );
-    if send_now {
-        if before != Some(crate::message::State::Queued) {
-            println!("  send now: request {req} is not waiting; nothing to do");
-            tell_states(slot, &[req]);
-            return;
-        }
-        // the run in front is interrupted, not cancelled: its message joins the
-        // queued ones in the next run (run_queued), which starts as it ends
-        end_processes(&jobs::interrupt(slot));
-        // the press was read: the game stops drawing it again now, not when the
-        // next run starts seconds later (a redraw is only for a missed capture)
-        let ack = Msg::new("ack").text("verb", "now").text("slot", slot).int("job", req);
-        send(&ack);
-        return;
-    }
-    let done = jobs::cancel(&[req]);
-    end_processes(&done.pids);
-    if let Err(err) = crate::ledger::checkpoint_jobs() {
-        eprintln!("could not persist cancellation of {req}: {err}");
-        return;
-    }
-    if before.is_some_and(|state| state.ended()) {
-        println!("  request {req} had already ended: too late");
-    }
-    // the list says each job's state; that is the whole answer
-    let mut ids = vec![req];
-    ids.extend(done.ended.iter().map(|job| job.id).filter(|id| *id != req));
-    tell_states(slot, &ids);
-}
-
-/// Every queued request of this conversation, taken as one run led by `lead`,
-/// as the words to ask; None when another run took `lead`, or it was cancelled.
-pub(crate) fn run_queued(slot: &str, lead: u64) -> Option<String> {
-    let taken = jobs::take_queued(slot, lead)?;
-    // the others' lines leave the queue too: their request starts with this one
-    for job in &taken {
-        if job.id != lead && !job.interrupted {
-            send(&started(slot, job.id));
-        }
-    }
-    if let [job] = taken.as_slice() {
-        return Some(job.from.said(&job.text));
-    }
-    let mut out = crate::jobs::Sender::Companion.said(if taken.iter().any(|job| job.interrupted) {
-        "the player pressed Send now while you were on the first of these: that run was interrupted, not cancelled. Answer them all together:"
+fn cancel_request(slot: &str, req: u64, now: bool) -> io::Result<()> {
+    if now && execution::interrupt(slot, req)? {
+        send(&Msg::new("ack").text("verb", "now").text("slot", slot).int("job", req));
     } else {
-        "several messages came one after another while you were busy; answer them together:"
-    });
-    for (i, job) in taken.iter().enumerate() {
-        out.push_str(&format!("\n{}. {}", i + 1, job.from.said(&job.text)));
+        let states = if now { crate::ledger::state(slot, req) } else { execution::cancel(slot, req)? };
+        send(&Msg::new("stopped").text("slot", slot).list("list",
+            states.iter().map(|(id, slot, state)| job_entry(*id, slot, *state)).collect()));
     }
-    Some(out)
+    Ok(())
 }
 
 /// The game's commands, read off the data strip in this process (src/strip.rs):
@@ -126,319 +34,65 @@ pub(crate) fn run_queued(slot: &str, lead: u64) -> Option<String> {
 /// "fresh <slot>" (the conversation menu's Start over), "compact <slot>",
 /// "ask <slot> <words>" (the Chat tab's request box), and the settings page's
 /// `bind` and `set` (src/settings_page.rs). `session` finds a conversation's
-/// session; `begin` starts a request in one, as a heard clip's is (companion.rs).
+/// session. `submit` returns the durable job for a submission key.
 pub(crate) fn watch_commands(
     addons: &Path,
     session: impl Fn(&str) -> std::sync::Arc<Mutex<agent::Session>>,
-    begin: impl Fn(&str, crate::jobs::Sender, String),
+    submit: impl Fn(&str, &str, &str) -> io::Result<u64>,
 ) {
-    // the game shows one strip at a time and draws the next once this one is
-    // read (Strip.lua), so every strip is answered at once
-    let ack = |key: &str| {
-        send(&crate::message::read(key));
-    };
     // the settings page's answer (src/settings_page.rs), if a command has one
-    let page = |status: Option<crate::message::Msg>| {
+    let page = |key: &str, status: Option<Msg>| {
         if let Some(status) = status {
-            send(&status);
+            send(&status.text("submission", key));
         }
     };
-    crate::strip::serve(ack, |line| {
+    crate::strip::serve(|line| {
         crate::audit::note("cmd", "", &line);
         let words: Vec<&str> = line.split_whitespace().collect();
-        let main = |slot: &str| if slot == "main" { String::new() } else { slot.to_string() };
+        let target = |slot: &str| conversation(slot).ok_or_else(|| io::Error::other(format!("no conversation {slot:?}")));
         match words.as_slice() {
             ["WCCMD", _nonce, verb @ ("cancel" | "now"), slot, req, ..] => {
-                if let Ok(req) = req.parse::<u64>() {
-                    cancel_request(&main(slot), req, *verb == "now");
-                }
+                cancel_request(if *slot == "say" { "say" } else { target(slot)? },
+                    req.parse().map_err(io::Error::other)?, *verb == "now")?;
             }
             // forgotten once a request it is running ends: a session is held for
             // the whole request, so the wait is on a thread of its own
             ["WCCMD", _nonce, "fresh", slot] => {
-                let (slot, held, addons) = (main(slot), session(&main(slot)), addons.to_path_buf());
+                let slot = target(slot)?;
+                let (held, addons) = (session(slot), addons.to_path_buf());
                 thread::spawn(move || {
                     let mut held = held.lock().unwrap_or_else(|p| p.into_inner());
                     let reset = if slot.is_empty() { crate::ledger::forget_look() } else { Ok(()) };
                     match reset.and_then(|()| held.forget()) {
-                        Ok(()) => started_over(&slot),
-                        Err(err) => post(&addons, Line::new(&slot, "error", &format!("Could not start over: {err}"))),
+                        Ok(()) => started_over(slot),
+                        Err(err) => post(&addons, Line::new(slot, "error", &format!("Could not start over: {err}"))),
                     }
                 });
             }
-            // a request like any other (crate::jobs::COMPACT), so it waits its turn
-            ["WCCMD", _nonce, "compact", slot] => match conversation(slot) {
-                Some(slot) => begin(slot, crate::jobs::Sender::Player, crate::jobs::COMPACT.to_string()),
-                None => eprintln!("  compact: no conversation {slot:?}"),
-            },
-            // typed in the game: the words are the rest of the line as drawn
-            ["WCCMD", _nonce, "ask", slot, _, ..] => match (conversation(slot), asked(&line)) {
-                (Some(slot), Some(words)) => begin(slot, crate::jobs::Sender::Player, words.to_string()),
-                _ => eprintln!("  ask: no conversation {slot:?}"),
-            },
+            ["WCCMD", key, "compact", slot] => return submit(key, target(slot)?, jobs::COMPACT).map(Some),
+            ["WCCMD", key, "ask", slot, ..] => {
+                let text = asked(&line).ok_or_else(|| io::Error::other("empty request"))?;
+                return submit(key, target(slot)?, text).map(Some);
+            }
             // the game's video wheel (src/video.rs); with no video open, nothing to do
             #[cfg(windows)]
             ["WCCMD", _nonce, "video", words @ ..] => {
                 let _ = crate::video::send(&words.join(" "));
             }
-            ["WCCMD", _nonce, "bind", key, id, what] => page(crate::settings_page::bind(key, id, what, crate::agent::engine::label)),
+            ["WCCMD", nonce, "bind", key, id, what] => page(nonce, crate::settings_page::bind(key, id, what, crate::agent::engine::label)),
             // the value is the rest of the line as drawn (a mic's name has spaces)
-            ["WCCMD", _nonce, "set", key, ..] => {
+            ["WCCMD", nonce, "set", key, ..] => {
                 let value = line.splitn(5, ' ').nth(4).unwrap_or_default();
-                page(crate::settings_page::set(key, value, crate::agent::engine::label));
+                page(nonce, crate::settings_page::set(key, value, crate::agent::engine::label));
             }
-            _ => {}
+            _ => return Err(io::Error::other("invalid command")),
         }
+        Ok(None)
     })
 }
 
-/// `{ kind = "progress", started = true, ... }`: a request has started; it
-/// ends the queued mark on its line.
-fn started(slot: &str, id: u64) -> Msg {
-    Msg::new("progress").flag("started", true).text("text", "thinking").text("slot", slot).int("job", id).text("state", crate::message::State::Running.name())
-}
-
-/// Hand what was said to the agent, show its line in the window, and deliver
-/// what it chose, the reply and its steps in one message. `said`: the request as
-/// the agent is given it, framed by its senders (crate::jobs::Sender). `line`: its
-/// line for the window, None when a queued line already shows it. `lead`: the
-/// request's job, queued or already running (a run taken from the queue).
-pub(crate) fn ask(addons: &Path, session: &mut agent::Session, said: &str, line: Option<&str>, lead: u64) {
-    println!("asking: {said}");
-    // a panic on this thread ends this job failed (src/crash.rs)
-    let _working = crate::crash::working_on(lead);
-    if let Err(state) = jobs::advance(lead, crate::message::State::Running) {
-        println!("  dropped: {} before it started", state.name());
-        return;
-    }
-    if let Err(err) = crate::ledger::checkpoint_jobs() {
-        return failed(addons, &session.slot, lead, err);
-    }
-    // start the agent before announcing ourselves: the announcement costs a bell
-    // wait, the agent costs several seconds, and they may as well run together
-    voice::mark(&format!("agent starting [{}]", session.slot));
-    let context = agent_context(addons);
-    // what you cancelled after the agent had it is in its conversation; it
-    // must know those words were withdrawn (told at the next request, not a
-    // compaction, whose message is the command alone)
-    let withdrawn = if said == crate::jobs::COMPACT { Vec::new() } else { jobs::take_withdrawn(&session.slot) };
-    let told;
-    let said_with_withdrawn = if withdrawn.is_empty() {
-        said
-    } else {
-        let list: Vec<String> = withdrawn.iter().map(|text| format!("- \"{}\"", text.replace('\n', " "))).collect();
-        told = format!(
-            "{}\n\n{said}",
-            crate::jobs::Sender::Companion.said(&format!(
-                "these earlier messages were cancelled while you were on them; they are withdrawn: do not answer or act on them, and do not count them as said:\n{}",
-                list.join("\n")
-            ))
-        );
-        &told
-    };
-    // a `Sender::Think` note's run begins with the conversation's thinking time; its own
-    // turn follows in the same job (`follow`), with the request kept beside the run for a
-    // takeover
-    let begun = match jobs::take_thinking(&session.slot) {
-        Some(note) => session.start_thinking(lead, &crate::jobs::Sender::Companion.said(&note), said_with_withdrawn),
-        None => session.start(lead, 0, said_with_withdrawn, context),
-    };
-    let run = match begun {
-        Ok(run) => run,
-        Err(err) => return failed(addons, &session.slot, lead, err),
-    };
-    // cancelled before its process existed: end it now
-    if !jobs::set_pid(&session.slot, run.pid) {
-        end_processes(&[run.pid]);
-        crate::runs::finished(lead);
-        println!("  cancelled before it started");
-        return;
-    }
-    // a queued request already showed its words; now it only starts thinking.
-    match line {
-        Some(line) => post(addons, Line::new(&session.slot, "you", line).pending("thinking").job(lead, crate::message::State::Running)),
-        // a `started` progress is never dropped on a busy channel: it is what
-        // ends the queued mark on the request's line
-        None => send(&started(&session.slot, lead)),
-    }
-    follow(addons, session, lead, run)
-}
-
-/// Follow the run led by job `lead` to its answer and deliver it: a run this copy
-/// started, or one a companion left going (src/runs.rs).
-pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run: crate::runs::Run) {
-    let _following = Following::start();
-    let (answer, engine) = {
-        // Progress goes to the window, newest only, every PROGRESS_EVERY at most:
-        // each update costs a slot. A line marked `now` (a thinking time's
-        // hand-off) goes at once, so the next one cannot replace it unseen. Its own
-        // thread, so the agent never waits on the game; it ends the moment the
-        // request does, so a reply never waits on it.
-        let (tell, heard) = std::sync::mpsc::channel::<(String, bool)>();
-        let courier = {
-            let slot = session.slot.clone();
-            thread::spawn(move || {
-                let mut sent = 0;
-                while let Ok((mut latest, mut now)) = heard.recv() {
-                    let due = Instant::now() + PROGRESS_EVERY;
-                    while !now {
-                        match heard.recv_timeout(due.saturating_duration_since(Instant::now())) {
-                            Ok(newer) => (latest, now) = newer,
-                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
-                            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
-                        }
-                    }
-                    if sent < PROGRESS_LIMIT {
-                        let progress = Msg::new("progress").text("text", &latest).text("slot", &slot).int("job", lead);
-                        send(&progress);
-                        sent += 1;
-                    }
-                }
-            })
-        };
-        let slot = session.slot.clone();
-        // the window the conversation's size is of, as its last answer reported
-        let window = session.context.map(|(_, window)| window);
-        let mut progress = |event: agent::Progress| match event {
-            agent::Progress::Doing(doing) => {
-                voice::mark(&format!("agent: {}", doing.chars().take(60).collect::<String>()));
-                println!("  ... {doing}");
-                let _ = tell.send((doing.to_string(), false));
-            }
-            // a compaction is the conversation's state, told at once on the
-            // context message, not a progress line waiting its turn
-            agent::Progress::Compacting => {
-                println!("  ... compacting the conversation");
-                send(&Msg::new("context").text("slot", &slot).flag("compacting", true));
-            }
-            agent::Progress::Compacted(tokens) => {
-                println!("  ... compacted to {tokens} tokens");
-                let mut msg = Msg::new("context").text("slot", &slot).int("tokens", tokens);
-                if let Some(window) = window {
-                    msg = msg.int("window", window);
-                }
-                send(&msg);
-            }
-        };
-        // A request that runs out of steps carries on by itself, a few times: the
-        // work so far stands, and the turn just ended early. Without this, a long
-        // job stops dead until someone says "continue". The step limit still
-        // bounds each round.
-        let mut run = run;
-        let answer = loop {
-            let finished = match session.finish(&run, &mut progress, leaving) {
-                Ok(None) => {
-                    println!("  left to the next companion: its agent goes on");
-                    return;
-                }
-                Ok(Some(answer)) => Ok(answer),
-                Err(err) => Err(err),
-            };
-            // Send now interrupted this run: the next one takes its messages
-            if jobs::interrupted(&slot) {
-                println!("  interrupted: the next run takes it");
-                crate::runs::finished(lead);
-                return;
-            }
-            if jobs::state(lead).is_some_and(crate::message::State::ended) {
-                break Err(io::Error::other("stopped"));
-            }
-            // the thinking time is over, however it ended: the conversation's own turn,
-            // with the request kept for it and the character as it is now
-            if let crate::runs::Phase::Thinking { then } = run.phase {
-                let handoff = match &finished {
-                    Ok(thought) => format!("thought: {}", thought.say),
-                    Err(err) => {
-                        crate::runs::failed(lead, &slot, &format!("its thinking time: {err}"));
-                        format!("the thinking time failed ({err})")
-                    }
-                };
-                println!("  ... {handoff}");
-                let _ = tell.send((handoff, true));
-                // a CLI out of its quota would refuse the turn as well: the request ends here
-                if let Err(err) = finished {
-                    if err.kind() == io::ErrorKind::QuotaExceeded {
-                        break Err(err);
-                    }
-                }
-                let next = session.start(lead, run.round + 1, &with_brief(&slot, then), agent_context(addons));
-                run = match next {
-                    Ok(next) if jobs::set_pid(&slot, next.pid) => next,
-                    Ok(next) => {
-                        end_processes(&[next.pid]);
-                        break Err(io::Error::other("stopped"));
-                    }
-                    Err(err) => break Err(err),
-                };
-                continue;
-            }
-            let answer = match finished {
-                Ok(answer) => answer,
-                Err(err) => break Err(err),
-            };
-            if !answer.out_of_steps {
-                break Ok((answer, run.engine));
-            }
-            let round = run.round + 1;
-            if round > CONTINUES {
-                break Err(io::Error::other(format!(
-                    "ran out of steps {} times in a row; what it did so far stands. Say \"continue\" to carry on.",
-                    CONTINUES + 1
-                )));
-            }
-            println!("  out of steps: continuing ({round} of {CONTINUES})");
-            progress(agent::Progress::Doing(&format!("continuing ({round} of {CONTINUES})")));
-            run = match session.start(
-                lead,
-                round,
-                &crate::jobs::Sender::Companion.said("the step limit ended your last turn before you answered. Carry on where you left off, then answer as usual."),
-                None,
-            ) {
-                Ok(next) => {
-                    if !jobs::set_pid(&slot, next.pid) {
-                        end_processes(&[next.pid]);
-                        break Err(io::Error::other("stopped"));
-                    }
-                    next
-                }
-                Err(err) => break Err(err),
-            };
-        };
-        drop(tell);
-        let _ = courier.join();
-        // how full the conversation is, for its row in game
-        if let Some((tokens, window)) = session.context {
-            send(&Msg::new("context").text("slot", &slot).int("tokens", tokens).int("window", window));
-        }
-        match answer {
-            Ok(answer) => answer,
-            Err(err) => return failed(addons, &slot, lead, err),
-        }
-    };
-    // nothing goes out from a copy that is leaving: the next one follows the
-    // finished run and delivers it
-    let Some(_delivering) = Delivering::begin() else { return };
-    voice::mark("agent answered");
-    println!("claude: {}", answer.say);
-    let _decision = DECISION.lock().unwrap_or_else(|p| p.into_inner());
-    if jobs::interrupted(&session.slot) || jobs::state(lead) != Some(crate::message::State::Running) {
-        crate::runs::finished(lead);
-        return;
-    }
-    // Forget before acknowledging the reset. A takeover before acceptance
-    // replays this same round while it still owns the conversation.
-    if answer.fresh {
-        if let Err(err) = session.forget_on(&engine) {
-            return failed(addons, &session.slot, lead, err);
-        }
-    }
-    let line = Line::new(&session.slot, "claude", &answer.say).steps(answer.inbox);
-    let look = answer.look && !answer.fresh && session.slot.is_empty();
-    let reply = match crate::ledger::accept(line, lead, &answer.modules, look) {
-        Ok(Some(line)) => line,
-        Ok(None) => { crate::runs::finished(lead); return; }
-        Err(err) => return failed(addons, &session.slot, lead, err),
-    };
+/// The only copy of a committed reply with live steps goes to the sender.
+pub(crate) fn deliver(addons: &Path, reply: Line, fresh: bool) {
     if let Err(err) = crate::ledger::apply_modules(addons) {
         let why = format!("was withheld because committed module files are pending ({err})");
         if reply.steps.is_some() {
@@ -447,12 +101,10 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
             post(addons, Line::new(&reply.slot, "error", &format!("Committed module files are pending: {err}")));
         }
         crate::channel::numbered(reply.steps(None));
-        crate::runs::finished(lead);
         return;
     }
-    if answer.fresh { started_over(&session.slot); }
+    if fresh { started_over(&reply.slot); }
     crate::channel::numbered(reply);
-    crate::runs::finished(lead);
 }
 
 /// A conversation started over: the game empties its chat and shows its
@@ -502,16 +154,3 @@ pub(crate) fn think(addons: &Path, spoken: &str, keep: Option<&Path>) -> io::Res
     }
     Ok(())
 }
-
-/// The turn after a thinking time: its request with the brief the thinking left in
-/// the conversation's journal (tools/journal.py's `brief`), so the turn starts from it.
-/// (Found only at the end of `market.py visit`'s long output, it was cut off: a turn
-/// that read only the head of `visit` answered against its own brief.)
-fn with_brief(slot: &str, said: String) -> String {
-    let brief = fs::read_to_string(crate::data::journal(slot)).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
-    match brief.as_ref().and_then(|j| j.get("brief")).and_then(|b| b.get("text")).and_then(|t| t.as_str()) {
-        Some(text) => format!("{said}\n\nThe brief your thinking time left:\n{text}"),
-        None => said,
-    }
-}
-

@@ -26,14 +26,10 @@ pub(crate) fn dir() -> PathBuf {
     wow_companion_settings::dir().unwrap_or_else(|| std::env::temp_dir().join("wow-companion")).join("backups").join("saves")
 }
 
-/// Every save file of ours under WTF\Account: per account and per character
-/// (WowCompanion.lua, WowCompanion_Wheel.lua...), not WoW's .bak copies.
-pub(crate) fn saves(addons: &Path) -> Vec<PathBuf> {
-    let Some(accounts) = addons.parent().and_then(Path::parent).map(|client| client.join("WTF").join("Account")) else {
-        return Vec::new();
-    };
+/// Account and character saves beneath the account selected by Link.
+fn saves(account: &crate::context::Account) -> Vec<PathBuf> {
     let mut found = Vec::new();
-    walk(&accounts, 0, &mut found);
+    walk(&account.0, 1, &mut found);
     found.sort();
     found
 }
@@ -42,7 +38,7 @@ fn walk(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_dir() {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             if depth < 4 {
                 walk(&path, depth + 1, found);
             }
@@ -73,9 +69,9 @@ fn modified_secs(path: &Path) -> Option<u64> {
 
 /// Copy every save file the game has written since the last look. Cheap when
 /// nothing changed (one stat per file); called when a save lands.
-pub(crate) fn snapshot(addons: &Path) -> Vec<String> {
+pub(crate) fn snapshot(account: &crate::context::Account) -> Vec<String> {
     let mut notes = Vec::new();
-    for save in saves(addons) {
+    for save in saves(account) {
         let Some(at) = modified_secs(&save) else { continue };
         let folder = folder_for(&save);
         let copy = folder.join(format!("{at}.lua"));
@@ -270,7 +266,7 @@ mod tests {
     #[ignore]
     fn the_games_own_saves_are_sound() {
         let addons = wow_companion_settings::Settings::load().get("addons").map(PathBuf::from).expect("addons set");
-        let found = saves(&addons);
+        let found = saves(&crate::context::Account::latest(&addons).unwrap().unwrap().0);
         assert!(!found.is_empty());
         for save in found {
             let text = crate::savedvars::read(&save).unwrap();

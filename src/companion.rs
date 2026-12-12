@@ -10,13 +10,7 @@ use std::{
     thread,
 };
 
-use crate::{
-    agent, channel,
-    jobs::{self, Sender},
-    lifecycle::{leaving, InFlight, Waiting},
-    message::Line,
-    requests::{ask, run_queued},
-};
+use crate::{agent::{self, execution}, jobs::Sender, ledger::{self, Submission}, requests};
 
 /// What every request is begun through: the AddOns folder and the conversations.
 #[derive(Clone)]
@@ -57,71 +51,23 @@ impl Companion {
         map.iter().map(|(slot, session)| (slot.clone(), Arc::clone(session))).collect()
     }
 
-    /// Typed words and their transcript line must be durable before dispatch.
-    pub(crate) fn typed(&self, claim: Option<&str>, slot: &str, from: Sender, text: String) -> std::io::Result<()> {
-        if let Some(job) = crate::ledger::typed(claim, slot, from, &text)? {
-            self.begin(slot, from, text, job)?;
+    /// A receipt names the committed job even if the worker cannot start.
+    pub(crate) fn submit(&self, key: Submission, slot: &str, from: Sender, text: &str) -> std::io::Result<u64> {
+        let job = ledger::submit(key, slot, from, text)?;
+        if let Err(err) = self.begin(slot) {
+            crate::logfile::failed(&format!("request {job} stays queued for recovery: {err}"));
         }
-        Ok(())
+        Ok(job)
     }
 
-    /// The job already has its queued words and line in the ledger.
-    pub(crate) fn begin(&self, slot: &str, from: Sender, text: String, job: u64) -> std::io::Result<()> {
-        let (companion, slot, in_flight) = (self.clone(), slot.to_string(), InFlight::start());
-        thread::Builder::new().name(format!("request {job}")).spawn(move || {
-            let _in_flight = in_flight;
-            companion.request(&slot, from, text, job, true);
+    pub(crate) fn begin(&self, slot: &str) -> std::io::Result<()> {
+        let (session, addons) = (self.session(slot), self.addons.clone());
+        thread::Builder::new().name(format!("requests [{slot}]")).spawn(move || {
+            let mut held = session.lock().unwrap_or_else(|p| p.into_inner());
+            if let Err(err) = execution::begin(&addons, &mut held, |line, fresh| requests::deliver(&addons, line, fresh)) {
+                crate::logfile::failed(&format!("request in [{}] could not proceed: {err}", held.slot));
+            }
         })?;
         Ok(())
-    }
-
-    /// A request to the agent in conversation `slot`, as its job `job`, on the
-    /// request's own thread: shown as waiting while one runs in the same
-    /// conversation, its reply sent, a failure said. `from`: who said it.
-    pub(crate) fn request(&self, slot: &str, from: Sender, text: String, job: u64, requeued: bool) {
-        let addons = &self.addons;
-        let session = self.session(slot);
-        // Waiting means this conversation's lock is held (a request in another runs
-        // beside it). Shown at once, as queued on its own line; the first to get the
-        // conversation takes every queued one (jobs::take_queued).
-        // Its words are kept in the ledger while it waits, so a companion
-        // that takes over queues it again; a requeued one goes through the queue
-        // even when the conversation is free, since its line already shows it.
-        let (mut held, queued) = match session.try_lock() {
-            Ok(guard) => (guard, requeued),
-            Err(std::sync::TryLockError::Poisoned(poisoned)) => (poisoned.into_inner(), requeued),
-            Err(std::sync::TryLockError::WouldBlock) => {
-                if !requeued {
-                    match crate::ledger::queue(job, slot, from, &text) {
-                        Ok(Some(line)) => channel::numbered(line),
-                        Ok(None) => return,
-                        Err(err) => channel::post(addons, Line::new(slot, "error", &format!("Could not keep the queued request for restart: {err}"))),
-                    }
-                }
-                let _waiting = Waiting::start();
-                let guard = session.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                // this copy is leaving: the one taking over queues it again
-                if leaving() {
-                    return;
-                }
-                (guard, true)
-            }
-        };
-        // a compaction runs alone, so messages Send now interrupted are answered first
-        if text == jobs::COMPACT {
-            while let Some(all) = jobs::first_interrupted(slot).and_then(|first| Some((first, run_queued(slot, first)?))) {
-                ask(addons, &mut held, &all.1, None, all.0);
-                if leaving() {
-                    return;
-                }
-            }
-        }
-        if queued {
-            if let Some(all) = run_queued(slot, job) {
-                ask(addons, &mut held, &all, None, job);
-            }
-        } else {
-            ask(addons, &mut held, &from.said(&text), Some(&from.shown(&text)), job);
-        }
     }
 }

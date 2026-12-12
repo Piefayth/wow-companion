@@ -11,7 +11,7 @@ use crate::{
     channel::deliver,
     companion::Companion,
     jobs::{self, Sender},
-    lifecycle::InFlight,
+    lifecycle::Gathering,
     message::{Line, Msg, Out, State},
 };
 
@@ -87,7 +87,7 @@ pub(crate) fn on(companion: &Companion, agents: bool, event: Event) -> io::Resul
             }
             // counted from now, not from when the agent starts: gathering and
             // queueing are part of the request
-            let (companion, in_flight) = (companion.clone(), InFlight::start());
+            let (companion, in_flight) = (companion.clone(), Gathering::start());
             thread::spawn(move || {
                 let _in_flight = in_flight;
                 voice::mark("request thread up");
@@ -96,22 +96,13 @@ pub(crate) fn on(companion: &Companion, agents: bool, event: Event) -> io::Resul
                     match jobs::gathered(job, GATHER, voice::HOLDING.load(Ordering::Relaxed)) {
                         None => continue,
                         Some(Ok(words)) => break words,
-                        Some(Err(state)) => {
-                            println!("  dropped: {} while being gathered", state.name());
-                            // cancelled while heard: what was said stays in the
-                            // conversation, marked cancelled (the window draws
-                            // only what the PC numbers, so this is its line)
-                            if state == State::Cancelled {
-                                let said = jobs::get(&[job]).first().map(|j| j.text.trim().to_string()).unwrap_or_default();
-                                let said = if said.is_empty() { "(cancelled while it was still being heard)".to_string() } else { said };
-                                let _ = deliver(Out::Line(Line::new(&slot, "you", &said).job(job, State::Cancelled)));
-                            }
-                            return;
-                        }
+                        Some(Err(_)) => return,
                     }
                 };
                 voice::mark("gathered");
-                companion.request(&slot, Sender::Player, text, job, false);
+                if let Err(err) = companion.submit(crate::ledger::Submission::Voice(job), &slot, Sender::Player, &text) {
+                    let _ = deliver(Out::Line(Line::new(&slot, "error", &format!("Request not accepted: {err}")).job(job, State::Failed)));
+                }
             });
             Ok(())
         }

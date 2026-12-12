@@ -14,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::Ordering,
     thread,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 /// Seconds between swaps; Status.lua calls it down after three missed swaps.
@@ -40,7 +40,7 @@ pub fn start(addons: &Path, ready: fn() -> bool) {
         // and when Wow.exe started, so a fresh launch, which saves nothing, is a
         // new one too; told while the game was closed, it is told again once the
         // game runs
-        let mut told: Option<(Option<String>, bool, usize, Vec<String>, Option<SystemTime>)> = None;
+        let mut told = None;
         // the mics are looked up at each beat (listing them is slow); the session
         // is the watcher's (session.rs)
         let mut stamp = None;

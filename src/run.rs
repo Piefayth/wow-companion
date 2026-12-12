@@ -36,7 +36,7 @@ pub(crate) fn run(addons: &Path, options: &[String]) -> io::Result<()> {
     }
     // what it prints also goes to companion.log; a panic goes to crash.log
     logfile::tee();
-    crash::install(addons);
+    crash::install();
     // the game's UI session, watched once for everything that follows it
     session::watch(addons)?;
     // the names each clip's prompt carries, from the save as it lands

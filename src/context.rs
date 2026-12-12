@@ -14,11 +14,6 @@ pub(crate) const LINK: &str = "WowCompanion_Link";
 /// lines, jobModel, links) and the generated Modules.lua.
 pub(crate) const AGENT: &str = "WowCompanion_Agent";
 
-/// An addon's save file, as text.
-pub(crate) fn saved_variables_text(addons: &Path, addon: &str) -> Option<String> {
-    crate::savedvars::read(&saved_variables(addons, addon)?).ok()
-}
-
 /// `context <AddOns> <out>`: one string of the Agent addon's save (the export,
 /// `context`) into a plain text file.
 pub(crate) fn pull(addons: &Path, key: &str, out: &Path) -> io::Result<()> {
@@ -189,32 +184,49 @@ pub(crate) fn vocabulary(addons: &Path) -> Vec<String> {
     words
 }
 
-/// An addon's account-wide save file (`<addon>.lua`), the newest across accounts.
+/// Only Link selects an account. Every other file is a sibling of that save.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Account(pub(crate) PathBuf);
+
+impl Account {
+    pub(crate) fn save(&self, addon: &str) -> io::Result<Option<PathBuf>> {
+        let path = self.0.join("SavedVariables").join(format!("{addon}.lua"));
+        Ok(path.try_exists()?.then_some(path))
+    }
+
+    pub(crate) fn latest(addons: &Path) -> io::Result<Option<(Self, std::time::SystemTime)>> {
+        let root = addons.parent().and_then(Path::parent).ok_or_else(|| io::Error::other("no game folder above AddOns"))?;
+        let entries = match fs::read_dir(root.join("WTF").join("Account")) {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+            entries => entries?,
+        };
+        let mut links = Vec::new();
+        for entry in entries {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir() { continue }
+            let account = Self(entry.path());
+            if let Some(link) = account.save(LINK)? {
+                links.push((account, fs::metadata(link)?.modified()?));
+            }
+        }
+        links.sort_by_key(|(_, at)| *at);
+        let latest = links.pop();
+        if let (Some((_, a)), Some((_, b))) = (&latest, links.last()) {
+            if a == b { return Err(io::Error::other("ambiguous account: simultaneous Link saves")); }
+        }
+        Ok(latest)
+    }
+}
+
 pub(crate) fn saved_variables(addons: &Path, addon: &str) -> Option<PathBuf> {
     save_path(addons, addon).ok().flatten()
 }
 
-pub(crate) fn save_path(addons: &Path, addon: &str) -> io::Result<Option<PathBuf>> {
-    let root = addons.parent().and_then(Path::parent).ok_or_else(|| io::Error::other("no game folder above AddOns"))?;
-    let accounts = root.join("WTF").join("Account");
-    let entries = match fs::read_dir(accounts) {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-        entries => entries?,
-    };
-    let mut newest = None;
-    for account in entries {
-        let account = account?;
-        if !account.file_type()?.is_dir() { continue }
-        let saved = account.path().join("SavedVariables").join(format!("{addon}.lua"));
-        let at = match fs::metadata(&saved) {
-            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
-            meta => meta?.modified()?,
-        };
-        if newest.as_ref().is_none_or(|(best, _)| at > *best) {
-            newest = Some((at, saved));
-        }
+fn save_path(addons: &Path, addon: &str) -> io::Result<Option<PathBuf>> {
+    match Account::latest(addons)? {
+        Some((account, _)) => account.save(addon),
+        None => Ok(None),
     }
-    Ok(newest.map(|(_, path)| path))
 }
 
 /// The player's profile. A release ships only `profile.template.md`, so unzipping

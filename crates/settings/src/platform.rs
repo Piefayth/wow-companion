@@ -593,11 +593,9 @@ mod tests {
 /// The port is lent into the tree's first process, so a later companion copy can
 /// take it back (`reclaim`) and go on counting while that process lives.
 pub struct Contained {
-    #[allow(dead_code)]
     job: isize,
     port: isize,
-    /// the port's handle in the first process, for `reclaim`
-    lent: u64,
+    lent: (String, u64),
     hits: std::sync::atomic::AtomicU32,
 }
 
@@ -606,7 +604,8 @@ impl Contained {
     /// (`WowCompanionHidden`), with its stdio wired to `stdin`, `stdout`, and
     /// `stderr`. Neither the process nor any descendant it spawns (even with
     /// `CREATE_NEW_CONSOLE` or `AllocConsole`) can show a window on the user's
-    /// desktop or steal focus from the game. Returns the owned child and tree.
+    /// desktop or steal focus from the game. Publish the identity while the child
+    /// is suspended. A failed publication terminates the tree without running it.
     pub fn spawn_hidden(
         command: &Command,
         stdin: &std::fs::File,
@@ -615,19 +614,19 @@ impl Contained {
         flags: u32,
         each: u64,
         total: u64,
+        publish: impl FnOnce(&Process, &Contained) -> io::Result<()>,
     ) -> io::Result<(Process, Contained)> {
-        contain::spawn_hidden(command, stdin, stdout, stderr, flags, each, total)
+        contain::spawn_hidden(command, stdin, stdout, stderr, flags, each, total, publish)
     }
 
-    /// The port lent into the first process, as `lent()` said, taken back by
-    /// another copy; None once that process is gone.
-    pub fn reclaim(pid: u32, lent: u64) -> Option<Contained> {
-        contain::reclaim(pid, lent)
+    /// Reopen the named job only for its verified member. The port is borrowed
+    /// from that same process while its identity is pinned by the handle.
+    pub fn reclaim(process: &Process, lent: &(String, u64)) -> Option<Contained> {
+        contain::reclaim(process, lent)
     }
 
-    /// The port's handle value in the tree's first process.
-    pub fn lent(&self) -> u64 {
-        self.lent
+    pub fn lent(&self) -> &(String, u64) {
+        &self.lent
     }
 
     /// How many allocations the limits refused so far, as this copy has counted.
@@ -637,8 +636,8 @@ impl Contained {
     }
 
     /// End every process in this contained tree.
-    pub fn terminate(&self) {
-        contain::terminate(self.job);
+    pub fn terminate(&self) -> io::Result<()> {
+        contain::terminate(self.job)
     }
 }
 
@@ -691,6 +690,8 @@ mod contain {
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
+        fn OpenJobObjectW(access: u32, inherit: i32, name: *const u16) -> isize;
+        fn IsProcessInJob(process: isize, job: isize, result: *mut i32) -> i32;
         fn CreateJobObjectW(attributes: *const c_void, name: *const u16) -> isize;
         fn SetInformationJobObject(job: isize, class: i32, info: *const c_void, size: u32) -> i32;
         fn InitializeProcThreadAttributeList(list: *mut c_void, count: u32, flags: u32, bytes: *mut usize) -> i32;
@@ -927,22 +928,34 @@ mod contain {
         flags: u32,
         each: u64,
         total: u64,
+        publish: impl FnOnce(&super::Process, &Contained) -> io::Result<()>,
     ) -> io::Result<(super::Process, Contained)> {
         use std::os::windows::ffi::OsStrExt;
         // SAFETY: every Win32 handle created here is either owned by the returned Contained
         // or explicitly closed before returning (including on every error path).
         unsafe {
-            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let name = format!("WowCompanionRun-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+            let wide: Vec<_> = name.encode_utf16().chain([0]).collect();
+            let job = CreateJobObjectW(std::ptr::null(), wide.as_ptr());
             if job == 0 {
                 return Err(last("no job object"));
             }
+            if io::Error::last_os_error().raw_os_error() == Some(183) {
+                CloseHandle(job);
+                return Err(io::Error::other("job name already in use"));
+            }
             let port = CreateIoCompletionPort(-1, 0, 0, 1);
-            let mut tree = Contained { job, port, lent: 0, hits: Default::default() };
+            let mut tree = Contained { job, port, lent: (name, 0), hits: Default::default() };
             if port == 0 {
                 return Err(last("no completion port"));
             }
             let mut limits = Extended::default();
-            limits.basic.flags = PROCESS_MEMORY | JOB_MEMORY | PRIORITY_CLASS;
+            // A crash before publication or resume must leave no orphan, even
+            // a suspended one. Only a published, running tree may outlive us.
+            const KILL_ON_CLOSE: u32 = 0x2000;
+            limits.basic.flags = PROCESS_MEMORY | JOB_MEMORY | PRIORITY_CLASS | KILL_ON_CLOSE;
             limits.basic.priority_class = BELOW_NORMAL;
             limits.process_memory = each as usize;
             limits.job_memory = total as usize;
@@ -1013,33 +1026,52 @@ mod contain {
                 if DuplicateHandle(GetCurrentProcess(), port, process.handle, &mut lent, 0, 0, DUPLICATE_SAME_ACCESS) == 0 {
                     return Err(last("lend completion port"));
                 }
-                tree.lent = lent as u64;
+                tree.lent.1 = lent as u64;
+                publish(&process, &tree)?;
                 match ResumeThread(pi.h_thread) {
-                    1 => Ok(()),
+                    1 => {
+                        // A named job becomes unreachable when its last handle
+                        // closes. Keep its name alive across handover without
+                        // granting the child permission to change its limits.
+                        let mut anchor = 0;
+                        if DuplicateHandle(GetCurrentProcess(), job, process.handle, &mut anchor, 0, 0, 0) == 0 && process.running() {
+                            return Err(last("retain published job"));
+                        }
+                        limits.basic.flags &= !KILL_ON_CLOSE;
+                        if SetInformationJobObject(job, EXTENDED_LIMITS, (&limits as *const Extended).cast(), size_of::<Extended>() as u32) == 0 {
+                            return Err(last("release published job for handover"));
+                        }
+                        Ok(())
+                    }
                     u32::MAX => Err(last("resume child")),
                     count => Err(io::Error::other(format!("unexpected child suspend count {count}"))),
                 }
             })();
             if let Err(err) = launch {
-                tree.terminate();
+                tree.terminate()?;
                 return Err(err);
             }
             Ok((process, tree))
         }
     }
 
-    pub fn reclaim(pid: u32, lent: u64) -> Option<Contained> {
-        // SAFETY: the process handle is closed here; the port duplicated is owned
-        // by the Contained returned
+    pub fn reclaim(member: &super::Process, lent: &(String, u64)) -> Option<Contained> {
+        const JOB_QUERY_TERMINATE: u32 = 0x0004 | 0x0008;
+        let wide: Vec<_> = lent.0.encode_utf16().chain([0]).collect();
+        // SAFETY: the member stays open through the membership and creation
+        // checks. Contained closes both owned handles on every return path.
         unsafe {
-            let process = OpenProcess(PROCESS_DUP_HANDLE, 0, pid);
-            if process == 0 {
-                return None;
-            }
-            let mut port = 0isize;
-            let ok = DuplicateHandle(process, lent as isize, GetCurrentProcess(), &mut port, 0, 0, DUPLICATE_SAME_ACCESS) != 0;
-            CloseHandle(process);
-            ok.then(|| Contained { job: 0, port, lent, hits: Default::default() })
+            let job = OpenJobObjectW(JOB_QUERY_TERMINATE, 0, wide.as_ptr());
+            if job == 0 { return None }
+            let mut tree = Contained { job, port: 0, lent: lent.clone(), hits: Default::default() };
+            let mut inside = 0;
+            if IsProcessInJob(member.handle, job, &mut inside) == 0 || inside == 0 { return None }
+            let source = OpenProcess(PROCESS_DUP_HANDLE | 0x1000, 0, member.pid);
+            if source == 0 { return None }
+            let _source = OwnedHandle::from_raw_handle(source as _);
+            if super::imp::creation(source).ok()? != member.started() { return None }
+            let ok = DuplicateHandle(source, lent.1 as isize, GetCurrentProcess(), &mut tree.port, 0, 0, DUPLICATE_SAME_ACCESS);
+            (ok != 0).then_some(tree)
         }
     }
 
@@ -1057,13 +1089,10 @@ mod contain {
         }
     }
 
-    pub fn terminate(job: isize) {
-        if job != 0 {
-            // SAFETY: valid job handle owned by Contained
-            unsafe {
-                TerminateJobObject(job, 1);
-            }
-        }
+    pub fn terminate(job: isize) -> io::Result<()> {
+        // SAFETY: valid job handle owned by Contained.
+        if unsafe { TerminateJobObject(job, 1) } == 0 { return Err(last("terminate job")); }
+        Ok(())
     }
 
     pub fn close(job: isize, port: isize) {
@@ -1091,16 +1120,17 @@ mod contain {
         _flags: u32,
         _each: u64,
         _total: u64,
+        _publish: impl FnOnce(&super::Process, &Contained) -> io::Result<()>,
     ) -> io::Result<(super::Process, Contained)> {
         Err(io::Error::new(io::ErrorKind::Unsupported, "not supported on this platform yet (Windows only for now)"))
     }
-    pub fn reclaim(_pid: u32, _lent: u64) -> Option<Contained> {
+    pub fn reclaim(_process: &super::Process, _lent: &(String, u64)) -> Option<Contained> {
         None
     }
     pub fn drain(_port: isize) -> u32 {
         0
     }
-    pub fn terminate(_job: isize) {}
+    pub fn terminate(_job: isize) -> io::Result<()> { Err(io::ErrorKind::Unsupported.into()) }
     pub fn close(_job: isize, _port: isize) {}
 }
 
@@ -1158,8 +1188,8 @@ mod live {
         let path = std::env::temp_dir().join(format!("wc-limit-{}", std::process::id()));
         let input = std::fs::File::open("NUL").unwrap();
         let output = std::fs::File::create(&path).unwrap();
-        let (child, tree) = super::Contained::spawn_hidden(&command, &input, &output, &output, 0, 96 * MB, 128 * MB).expect("contained");
-        let taken = super::Contained::reclaim(child.pid, tree.lent());
+        let (child, tree) = super::Contained::spawn_hidden(&command, &input, &output, &output, 0, 96 * MB, 128 * MB, |_, _| Ok(())).expect("contained");
+        let taken = super::Contained::reclaim(&child, tree.lent());
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while child.running() && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(10));
@@ -1213,6 +1243,7 @@ print("err-ok", file=sys.stderr)
             0x0800_0000 | 0x0000_0200,
             256 * MB,
             512 * MB,
+            |_, _| Ok(()),
         )
         .expect("spawn_hidden");
         drop((stdin, stdout, stderr));

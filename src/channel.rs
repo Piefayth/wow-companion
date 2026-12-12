@@ -111,7 +111,6 @@ static MAILBOX: Mutex<Option<mpsc::Sender<Out>>> = Mutex::new(None);
 /// for any other send, and for a bell file the game may hold, and the voice loop is
 /// what reads the pad, so a send from it would freeze the buttons and the cues.
 pub(crate) fn start(addons: &Path, spawn: impl Fn(&str, Box<dyn FnOnce() + Send>) -> io::Result<()>) -> io::Result<()> {
-    spawn("ledger writer", Box::new(|| crate::jobs::write_changes(crate::ledger::mirror)))?;
     let destination = addons.to_path_buf();
     spawn("sender", Box::new(move || sender(&destination)))?;
     let (out, waiting) = mpsc::channel::<Out>();
@@ -122,11 +121,13 @@ pub(crate) fn start(addons: &Path, spawn: impl Fn(&str, Box<dyn FnOnce() + Send>
                 Out::Line(line) => post(&addons, line),
                 Out::Now(msg) => send(&msg),
                 Out::Dictation { job, words } => {
-                    let msg = match crate::ledger::checkpoint_jobs() {
-                        Ok(()) => crate::message::dictated(&words),
-                        Err(err) => Msg::new("notice").text("text", &format!("Dictation was withheld because its job could not be saved ({err}).")),
-                    };
-                    send(&msg.int("job", job).text("slot", voice::Slot::Dictation.key()).text("state", "answered"));
+                    let slot = voice::Slot::Dictation.key();
+                    match crate::ledger::dictate(job) {
+                        Ok(true) => send(&crate::message::dictated(&words).int("job", job).text("slot", slot).text("state", "answered")),
+                        Ok(false) => {}
+                        Err(err) => send(&Msg::new("notice").int("job", job).text("slot", slot).text("state", "failed")
+                            .text("text", &format!("Dictation was withheld because its job could not be saved ({err})."))),
+                    }
                 }
             }
             COURIER.fetch_sub(1, Ordering::SeqCst);
@@ -222,6 +223,7 @@ fn supersede(batch: Vec<Pending>) -> Vec<Pending> {
 /// reply carried run only as it arrives live, so an error line says they did
 /// not, and they never run later.
 fn set_aside(addons: &Path, items: Vec<Pending>, why: &str) {
+    if let Err(err) = crate::inbox::rewrite(addons, crate::ledger::running_mail) { eprintln!("mailbox: {err}"); }
     for item in items {
         match item {
             Pending::Line(line) => {
@@ -326,7 +328,7 @@ mod tests {
 
     #[test]
     fn failed_worker_start_never_opens_delivery() {
-        for failed in ["ledger writer", "sender", "courier"] {
+        for failed in ["sender", "courier"] {
             let error = start(Path::new("."), |name, _| {
                 if name == failed { Err(io::Error::other(name.to_owned())) } else { Ok(()) }
             }).unwrap_err();

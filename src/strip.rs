@@ -11,8 +11,8 @@
 //! The companion is the one reader (`serve`): the game shows one strip at a
 //! time and queues the rest, and each strip with a key stays until the companion
 //! answers `read` with it. Its strips: the game's commands (a cancel, a menu
-//! pick, a setting, a typed request, drawn as "WCCMD <nonce> ..."), handed on as
-//! read; and reads, each opening
+//! pick, a setting, a typed request, drawn as "WCCMD <nonce> ..."), acknowledged
+//! after handling, and reads, each opening
 //! with a fresh id (`WCREQ <id>`, a newline, then the text), filed by that id for
 //! the one waiter registered for it (`Waiter`; a read nobody waits for is dropped):
 //! an ask from another process (`serve_asks`: an
@@ -20,7 +20,7 @@
 //! `dev-load`, put through this companion's channel), or an agent's detached reader (`strip --watch`).
 
 use std::{fs, io, path::{Path, PathBuf}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
-use crate::{cells::{CELL, FULL_HEIGHT, MAGIC_A, MAGIC_B, Shot}, channel};
+use crate::{cells::{CELL, FULL_HEIGHT, MAGIC_A, MAGIC_B, Shot}, channel, message::Msg};
 use wow_companion_settings::platform;
 
 fn number(cell: [u8; 3]) -> usize {
@@ -407,9 +407,9 @@ pub(crate) fn ask(what: Ask, seconds: f64) -> io::Result<Vec<u8>> {
 }
 
 /// Never reissue a claimed Lua action. Its predecessor may already have sent it.
-fn answer(taken: &Path, fresh: bool, run: impl FnOnce(&str) -> Result<Vec<u8>, String>) -> io::Result<()> {
+fn answer(taken: &Path, claim: crate::typed::Claim, run: impl FnOnce(&str) -> Result<Vec<u8>, String>) -> io::Result<()> {
     use std::io::Write;
-    let result = if fresh {
+    let result = if claim == crate::typed::Claim::New {
         fs::read_to_string(taken).map_err(|err| err.to_string()).and_then(|text| run(&text))
     } else {
         Err("companion stopped during this strip request, outcome unknown".into())
@@ -432,8 +432,8 @@ fn answer(taken: &Path, fresh: bool, run: impl FnOnce(&str) -> Result<Vec<u8>, S
 pub(crate) fn serve_asks() -> io::Result<()> {
     let root = wow_companion_settings::made_dir()?.join("strip-asks");
     thread::Builder::new().name("strip asks".into()).spawn(move || loop {
-        if let Err(err) = crate::typed::drain(&root, |taken, fresh| {
-            answer(taken, fresh, |text| {
+        if let Err(err) = crate::typed::drain(&root, |taken, claim| {
+            answer(taken, claim, |text| {
                 let (seconds, slot, what) = Ask::parse(text)?;
                 serve_one(&slot, &what, seconds)
             })
@@ -452,10 +452,10 @@ fn takeover_never_replays_claimed_strip_actions_or_recreates_cancelled_answers()
     let dir = crate::typed::submit(&root, "action").unwrap();
     let taken = dir.join("taken");
     fs::rename(dir.join("ask"), &taken).unwrap();
-    crate::typed::drain(&root, |path, fresh| answer(path, fresh, |_| unreachable!())).unwrap();
+    crate::typed::drain(&root, |path, claim| answer(path, claim, |_| unreachable!())).unwrap();
     assert!(fs::read_to_string(dir.join("err")).unwrap().contains("outcome unknown"));
     fs::write(&taken, "action").unwrap();
-    answer(&taken, true, |_| { fs::remove_file(&taken).unwrap(); Ok(vec![1]) }).unwrap();
+    answer(&taken, crate::typed::Claim::New, |_| { fs::remove_file(&taken).unwrap(); Ok(vec![1]) }).unwrap();
     assert!(!dir.join("out").exists());
     fs::remove_dir_all(root).unwrap();
 }
@@ -477,15 +477,20 @@ fn serve_one(slot: &str, what: &Ask, seconds: f64) -> Result<Vec<u8>, String> {
     })
 }
 
-/// For the running companion, the one reader of the corner: each new strip with
-/// a key is answered `read` with it through `ack` (the game then draws the next),
-/// a read's text is filed by its id for its waiter (`Waiter`), and a command strip ("WCCMD ...",
-/// drawn for a cancel, a menu pick, a setting or a typed request) goes to
-/// `command`, newlines made spaces. Never returns. A look at the bottom row ten
-/// times a second, so a strip waits about 50 ms: with the game kept composited
-/// (composited.rs) a look switches nothing and is one small copy; a full read
-/// only when that row changes.
-pub(crate) fn serve(mut ack: impl FnMut(&str), mut command: impl FnMut(String)) -> ! {
+/// A command is decoded first. A request gets a positive read only after the
+/// ledger returns its job. On rejection the strip times out with the draft intact.
+fn command_receipt(text: &str, command: &mut impl FnMut(String) -> io::Result<Option<u64>>) -> Option<Msg> {
+    let nonce = command_nonce(text)?;
+    Some(match command(text.replace('\n', " ")) {
+        Ok(Some(job)) => crate::message::read(nonce).flag("accepted", true).int("job", job),
+        Ok(None) => crate::message::read(nonce),
+        Err(err) => Msg::new("notice").text("rejected", nonce).text("text", &format!("Command not accepted: {err}. Try again.")),
+    })
+}
+
+/// The bottom row is sampled ten times a second. Only a changed row needs
+/// a full capture. A rejected command may be drawn again with the same key.
+pub(crate) fn serve(mut command: impl FnMut(String) -> io::Result<Option<u64>>) -> ! {
     let mut seen: Option<Vec<u8>> = None;
     let mut last_row: Option<Vec<u8>> = None;
     loop {
@@ -502,11 +507,11 @@ pub(crate) fn serve(mut ack: impl FnMut(&str), mut command: impl FnMut(String)) 
                                     Ok(false) => println!("  strip read {id}: nobody waits for it; dropped ({} bytes)", text.len()),
                                     Err(err) => eprintln!("  strip read {id}: {err}"),
                                 }
-                                ack(id);
+                                channel::send(&crate::message::read(id));
                             } else if let Ok(text) = std::str::from_utf8(&payload) {
-                                if let Some(nonce) = command_nonce(text) {
-                                    ack(nonce);
-                                    command(text.replace('\n', " "));
+                                if let Some(receipt) = command_receipt(text, &mut command) {
+                                    channel::send(&receipt);
+                                    if receipt.has("rejected") { continue }
                                 }
                             }
                             seen = Some(payload);
@@ -630,6 +635,22 @@ mod tests {
             }
         }
         shot
+    }
+
+    #[test]
+    fn decoding_a_command_cannot_acknowledge_an_unaccepted_request() {
+        let bytes = decode(&drawn(b"WCCMD 17943 ask l2 hello", FULL_HEIGHT, [0; 3])).unwrap();
+        let text = std::str::from_utf8(&bytes).unwrap();
+        assert_eq!(command_nonce(text), Some("17943"));
+        let rejected = command_receipt(text, &mut |_| Err(io::Error::other("disk full"))).unwrap();
+        assert!(crate::message::read_of(&rejected).is_none());
+        assert!(rejected.lua().contains("disk full"));
+        let accepted = command_receipt(text, &mut |_| Ok(Some(42))).unwrap();
+        assert_eq!(crate::message::read_of(&accepted), Some("17943"));
+        assert!(accepted.has("accepted"));
+        assert_eq!(accepted.int_of("job"), Some(42));
+        let transport = command_receipt("WCCMD 1 set speech none", &mut |_| Ok(None)).unwrap();
+        assert!(!transport.has("accepted"));
     }
 
     #[test]

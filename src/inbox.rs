@@ -62,11 +62,9 @@ struct Kept(Option<String>, String, Option<u64>);
 #[serde(deny_unknown_fields)]
 struct Writes {
     /// The session they are for (`Session::key`).
-    session: String,
+    session: crate::session::Key,
     /// The live actions issued in these writes; receipts never enter replayable mail.
     actions: std::collections::BTreeSet<(String, u64)>,
-    /// Its number, which the game checks (`Session::number`).
-    number: u64,
     /// Write n is `writes[n - 1]`.
     writes: Vec<Vec<Kept>>,
     /// The asks still unanswered (`Msg::answer`): the read each is answered
@@ -80,13 +78,14 @@ impl Writes {
     /// after a crash, or closed: the next process loads with that number) its
     /// count with every message dropped, so the game runs none again and goes on
     /// from there; else none.
-    fn for_session(kept: Option<Writes>, key: &str, number: u64) -> Writes {
+    fn for_session(kept: Option<Writes>, session: &Session) -> Writes {
+        let key = session.key();
         match kept {
             Some(writes) if writes.session == key => writes,
-            Some(writes) if writes.number == number => {
-                Writes { session: key.to_string(), number, writes: vec![Vec::new(); writes.writes.len()], ..Writes::default() }
+            Some(writes) if writes.session.account == key.account && writes.session.number == key.number => {
+                Writes { session: key, writes: vec![Vec::new(); writes.writes.len()], ..Writes::default() }
             }
-            _ => Writes { session: key.to_string(), number, ..Writes::default() },
+            _ => Writes { session: key, ..Writes::default() },
         }
     }
 
@@ -143,7 +142,7 @@ impl Writes {
              -- the ledger: this session's writes, every conversation line the game has\n\
              -- not saved yet, and every request's state. Do not edit.\n\
              WowCompanion_Mail = {{ written = {written}, session = {}, bell = {}, writes = {}, lines = {}, jobs = {} }}\n",
-            self.number,
+            self.session.number,
             self.writes.len(),
             list(writes),
             list(lines.iter().map(Msg::lua).collect()),
@@ -153,7 +152,8 @@ impl Writes {
 
     fn receipts<'a>(&'a self, session: &'a Session) -> impl Iterator<Item = (&'a (String, u64), Option<&'static str>)> {
         self.actions.iter().map(|id| {
-            let missing = self.number != session.loads || !session.actions.contains(id);
+            let missing = self.session.account != session.account
+                || self.session.number != session.loads || !session.actions.contains(id);
             (id, missing.then_some("expired without a saved receipt"))
         })
     }
@@ -165,11 +165,7 @@ fn state() -> io::Result<PathBuf> {
 
 fn kept(path: &Path) -> io::Result<Option<Writes>> {
     let Some(writes) = ledger::read_store::<Writes>(path)? else { return Ok(None) };
-    let valid_key = writes.session.split_once('|').is_some_and(|(loads, process)| {
-        loads.parse::<u64>().ok().and_then(|n| n.checked_add(1)) == Some(writes.number)
-            && (process.is_empty() || process.parse::<u64>().is_ok())
-    });
-    if !valid_key || writes.writes.len() > SLOTS as usize
+    if writes.session.number == 0 || writes.writes.len() > SLOTS as usize
         || writes.asks.values().any(|n| *n == 0 || *n as usize > writes.writes.len())
         || writes.actions.iter().any(|(_, n)| *n == 0)
     {
@@ -179,15 +175,15 @@ fn kept(path: &Path) -> io::Result<Option<Writes>> {
 }
 
 /// Recover both stores from one reading before any sender or watcher runs.
-pub(crate) fn recover(addons: &Path, agents: bool, runs: &[u64], outlet: ledger::Outlet)
-    -> io::Result<(Vec<crate::message::Line>, Vec<ledger::Queued>)>
+pub(crate) fn recover(addons: &Path, agents: bool, runs: &[(u64, String)], outlet: ledger::Outlet)
+    -> io::Result<(Vec<crate::message::Line>, Vec<String>)>
 {
     let _one = WRITING.lock().unwrap_or_else(|p| p.into_inner());
     let session = Session::now(addons)?;
     let old = kept(&state()?)?;
     let empty = Default::default();
     let issued = old.as_ref().map_or(&empty, |w| &w.actions);
-    let recovered = ledger::open(addons, agents, runs, issued, outlet)?;
+    let recovered = ledger::open(&session, agents, runs, issued, outlet)?;
     if let Some(current) = old.as_ref().filter(|w| w.session == session.key()) {
         let (lines, jobs) = ledger::running_mail();
         publish(addons, current, &lines, &jobs)?;
@@ -266,13 +262,14 @@ pub(crate) fn send(addons: &Path, messages: &[Msg]) -> Result<u32, Refused> {
 /// A new session's set starts empty: a ring left there by a send across a reload
 /// would be heard as a write. Holds the inbox; returns the writes.
 fn settled(addons: &Path, session: &Session, kept: Option<Writes>) -> io::Result<Writes> {
+    crate::ledger::bind(session)?;
     if kept.as_ref().is_some_and(|writes| writes.session == session.key()) {
         return Ok(kept.expect("checked above"));
     }
     if let Some(old) = &kept {
         crate::ledger::outcomes(old.receipts(session))?;
     }
-    let writes = Writes::for_session(kept, &session.key(), session.number());
+    let writes = Writes::for_session(kept, session);
     let signals = addons.join(LINK).join("Signals");
     bells::empty_rung(&signals, (1..=SLOTS).map(|n| bells::bell_name(session.set(), n)), "left rung at the session's start")?;
     // published first: a failure leaves the kept writes another session's, and
@@ -299,15 +296,14 @@ pub(crate) fn settle(addons: &Path, session: &Session) -> io::Result<()> {
 /// reads it at its next ring or load).
 pub(crate) fn rewrite(addons: &Path, mail: impl FnOnce() -> (Vec<Msg>, Vec<Msg>)) -> io::Result<()> {
     let _one = WRITING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let session = Session::now(addons)?;
+    crate::ledger::bind(&session)?;
     let (lines, jobs) = mail();
-    let writes = match kept(&state()?)? {
-        Some(writes) => writes,
-        None => {
-            let session = Session::now(addons)?;
-            Writes::for_session(None, &session.key(), session.number())
-        }
-    };
-    publish(addons, &writes, &lines, &jobs)
+    let old = kept(&state()?)?;
+    if old.as_ref().is_some_and(|w| w.session.account.is_some() && w.session.account != session.account) {
+        return Err(io::Error::other("mailbox belongs to another Link account"));
+    }
+    publish(addons, &Writes::for_session(old, &session), &lines, &jobs)
 }
 
 /// How many writes this UI session has had; None while the game's save does
@@ -348,7 +344,7 @@ mod tests {
 
     #[test]
     fn writes_are_numbered_and_a_progress_line_leaves_the_earlier_writes() {
-        let mut writes = Writes { session: "7|1".into(), number: 8, ..Writes::default() };
+        let mut writes = Writes::for_session(None, &session(7, Some(1)));
         assert_eq!(writes.add(&[progress(1, "reading"), Msg::new("heard").int("job", 2)], 0), 1);
         assert_eq!(writes.add(&[Msg::new("progress").flag("started", true).int("job", 1)], 0), 2);
         assert_eq!(writes.add(&[progress(1, "writing")], 0), 3);
@@ -366,7 +362,7 @@ mod tests {
 
     #[test]
     fn a_dev_load_leaves_the_last_dev_load_alone_of_the_earlier_writes() {
-        let mut writes = Writes { session: "7|1".into(), number: 8, ..Writes::default() };
+        let mut writes = Writes::for_session(None, &session(7, Some(1)));
         let load = |text: &str| crate::message::dev_load(&[("WowCompanion/Style.lua".into(), text.into())], "1", 9);
         writes.add(&[load("preview"), Msg::new("heard").int("job", 2)], 0);
         writes.add(&[load("installed")], 0);
@@ -387,7 +383,7 @@ mod tests {
             writes.add(&[Msg::new("heard").int("job", 2)], 0);
             writes.add(&[progress(1, "reading")], 0);
         };
-        let mut writes = Writes { session: "7|1".into(), number: 8, ..Writes::default() };
+        let mut writes = Writes::for_session(None, &session(7, Some(1)));
         ordinary(&mut writes);
         let baseline = writes.lua(&[], &[]).len();
         assert_eq!(writes.add(&[ask_load("42", 1 << 20, 9)], 0), 3);
@@ -418,7 +414,7 @@ mod tests {
             vec![crate::message::Line::new("l1", "claude", "Done").msg(true).msg("andThen", Msg::new("press"))],
             vec![Msg::new("lua").text("code", "x()").int("job", 2)],
         ];
-        let mut plain = Writes { session: "7|1".into(), number: 8, ..Writes::default() };
+        let mut plain = Writes::for_session(None, &session(7, Some(1)));
         let mut asked = plain.clone();
         for batch in &sequence {
             plain.add(batch, 0);
@@ -439,7 +435,7 @@ mod tests {
 
     #[test]
     fn a_dev_load_past_its_due_leaves_at_the_next_write() {
-        let mut writes = Writes { session: "7|1".into(), number: 8, ..Writes::default() };
+        let mut writes = Writes::for_session(None, &session(7, Some(1)));
         writes.add(&[ask_load("42", 10, 100), Msg::new("heard").int("job", 2)], 99);
         writes.add(&[Msg::new("stopped")], 100);
         assert!(writes.lua(&[], &[]).contains("dev_load"), "due at 100: still run at 100");
@@ -465,15 +461,15 @@ mod tests {
     /// A session's writes, as `Session::key` and `number` name it: `loads` in
     /// Link's save, the game started at `game` (None: closed).
     fn session(loads: u64, game: Option<u64>) -> Session {
-        Session { loads, began: 0, game, actions: Default::default() }
+        Session { account: None, loads, began: 0, game, actions: Default::default() }
     }
 
     fn settle(kept: &Writes, now: &Session) -> Writes {
-        Writes::for_session(Some(kept.clone()), &now.key(), now.number())
+        Writes::for_session(Some(kept.clone()), now)
     }
 
     fn sent_in(at: &Session, count: u64) -> Writes {
-        let mut writes = Writes::for_session(None, &at.key(), at.number());
+        let mut writes = Writes::for_session(None, at);
         for job in 1..=count {
             writes.add(&[Msg::new("lua").text("code", "x").int("job", job)], 0);
         }
@@ -491,6 +487,9 @@ mod tests {
         let mut next = session(8, Some(100));
         next.actions.insert(("main".into(), 1));
         assert_eq!(writes.receipts(&next).filter_map(|(id, why)| why.map(|_| id.clone())).collect::<Vec<_>>(), [("main".into(), 2)]);
+        next.account = Some(crate::context::Account("another".into()));
+        assert_eq!(writes.receipts(&next).filter(|(_, why)| why.is_some()).count(), 2);
+        next.account = None;
         next.loads = 7;
         assert_eq!(writes.receipts(&next).filter(|(_, why)| why.is_some()).count(), 2);
     }
@@ -507,7 +506,7 @@ mod tests {
         let relaunched = session(7, Some(200));
         assert_eq!(relaunched.number(), crashed.number());
         let now = settle(&old, &relaunched);
-        assert_eq!((now.session.as_str(), now.number, now.writes.len(), messages(&now)), (relaunched.key().as_str(), 8, 15, 0));
+        assert_eq!((&now.session, now.session.number, now.writes.len(), messages(&now)), (&relaunched.key(), 8, 15, 0));
         assert!(now.lua(&[], &[]).contains("session = 8, bell = 15,"), "the game takes the count and runs nothing");
         let mut next = now;
         assert_eq!(next.add(&[Msg::new("stopped")], 0), 16, "the next write is one the game asks for");
@@ -517,7 +516,7 @@ mod tests {
     fn a_reload_starts_its_writes_anew() {
         let before = sent_in(&session(7, Some(100)), 15);
         let now = settle(&before, &session(8, Some(100)));
-        assert_eq!((now.number, now.writes.len()), (9, 0));
+        assert_eq!((now.session.number, now.writes.len()), (9, 0));
     }
 
     #[test]
@@ -534,16 +533,16 @@ mod tests {
         let closed = settle(&sent_in(&crashed, 15), &session(7, None));
         assert_eq!((messages(&closed), closed.writes.len()), (0, 15));
         let reopened = settle(&closed, &session(7, Some(300)));
-        assert_eq!((reopened.number, reopened.writes.len(), messages(&reopened)), (8, 15, 0));
+        assert_eq!((reopened.session.number, reopened.writes.len(), messages(&reopened)), (8, 15, 0));
         // a logout saves the count: the next process is a new number, its writes anew
         let logged_out = settle(&sent_in(&crashed, 15), &session(8, None));
         let opened = settle(&logged_out, &session(8, Some(300)));
-        assert_eq!((opened.number, opened.writes.len()), (9, 0));
+        assert_eq!((opened.session.number, opened.writes.len()), (9, 0));
     }
 
     #[test]
     fn the_writes_survive_a_round_trip_through_their_file() {
-        let mut writes = Writes { session: "7|1".into(), number: 8, ..Writes::default() };
+        let mut writes = Writes::for_session(None, &session(7, Some(1)));
         writes.add(&[progress(1794631367206, "a \"quoted\"\nline"), Msg::new("stopped")], 0);
         writes.add(&[], 0);
         let back = serde_json::from_slice::<Writes>(&serde_json::to_vec(&writes).unwrap()).unwrap();

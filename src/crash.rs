@@ -2,25 +2,20 @@
 //!
 //! The hook writes the panic (thread, message, place, backtrace) to
 //! `%LOCALAPPDATA%\wow-companion\crash.log`. Then:
-//! - A panic on a request's own thread kills only that request, and the job it
-//!   ran (src/jobs.rs) would show "working" forever. The thread names its job
-//!   while it runs (`working_on`), and the hook ends that job failed and tells
-//!   the game, from a thread of its own: the panicking thread may hold the
-//!   ledger's lock, so the hook itself takes no lock.
-//! - A panic on the main thread (the voice loop) ends the process. The jobs it
-//!   left in flight are on disk in the ledger (src/ledger.rs), which ends them
-//!   at the next start with a line each.
+//! - The request guard ends the job while unwinding, after the ledger
+//!   lock has been released and before another request owns the conversation.
+//! - A panic on the voice loop ends the process. Takeover resumes published
+//!   rounds and queued work and explains any launch that never published.
 //! - At every start, a crash recorded since the last start is said once in the
 //!   window, so a companion that started again on its own is not a mystery.
 
-use std::{fs, io, path::{Path, PathBuf}, thread, time::Duration};
-use crate::{channel::post, jobs, logfile, message::Line};
-use std::{cell::Cell, sync::OnceLock};
+use std::{fs, io, path::{Path, PathBuf}, thread};
+use crate::{channel::post, ledger, logfile};
+use std::cell::Cell;
 
 thread_local! {
     static WORKING_ON: Cell<Option<u64>> = const { Cell::new(None) };
 }
-static ADDONS: OnceLock<PathBuf> = OnceLock::new();
 
 /// While this lives, a panic on this thread ends `job` failed.
 pub(crate) struct Working(Option<u64>);
@@ -31,7 +26,14 @@ pub(crate) fn working_on(job: u64) -> Working {
 
 impl Drop for Working {
     fn drop(&mut self) {
-        WORKING_ON.with(|working| working.set(self.0));
+        let current = WORKING_ON.with(|working| working.replace(self.0));
+        if thread::panicking() {
+            if let Some(job) = current {
+                if let Err(err) = failed(job, "the companion hit an internal error (see crash.log). Ask again.") {
+                    logfile::failed(&format!("could not record failure for {job}: {err}"));
+                }
+            }
+        }
     }
 }
 
@@ -52,8 +54,7 @@ pub(crate) fn note(text: &str) {
 }
 
 /// Install the hook. Once, at the start of `run`.
-pub(crate) fn install(addons: &Path) {
-    let _ = ADDONS.set(addons.to_path_buf());
+pub(crate) fn install() {
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         // the usual message on stderr (and so in companion.log) first
@@ -64,20 +65,7 @@ pub(crate) fn install(addons: &Path) {
         let backtrace = std::backtrace::Backtrace::force_capture();
         let on = job.map(|job| format!(", on job {job}")).unwrap_or_default();
         note(&format!("panic in thread '{name}' (pid {}){on}: {info}\n{backtrace}\n", std::process::id()));
-        if let (false, Some(job)) = (name == "main", job) {
-            thread::spawn(move || {
-                // after the panicking thread has let go of whatever it held
-                thread::sleep(Duration::from_millis(300));
-                fail(job, "the companion hit an internal error while on it (crash.log has what happened). Ask again.");
-            });
-        }
     }));
-}
-
-fn fail(job: u64, why: &str) {
-    let Some(addons) = ADDONS.get() else { return };
-    let Some(found) = jobs::get(&[job]).into_iter().next() else { return };
-    failed(addons, &found.slot, found.id, io::Error::other(why.to_string()));
 }
 
 /// At a start: a crash recorded since the last start is said once (a line of
@@ -99,23 +87,17 @@ pub(crate) fn after_start(addons: &Path) {
     }
 }
 
-/// The run of job `run` failed: the conversation's running jobs end failed and
-/// the game is told, unless a cancel ended them first (then the failure is only
-/// the kill, and is dropped).
-pub(crate) fn failed(addons: &Path, slot: &str, run: u64, err: io::Error) {
-    let ended = jobs::finish(slot, crate::message::State::Failed);
-    if ended.is_empty() {
-        crate::runs::finished(run);
-        println!("  ended by a cancel");
-        return;
+/// A failure and its numbered explanation commit together. A lost race
+/// produces neither a new terminal state nor another transcript line.
+pub(crate) fn failed(run: u64, why: &str) -> io::Result<()> {
+    if let Some(line) = ledger::fail(run, why)? {
+        crate::runs::failed(run, &line.slot, why);
+        crate::channel::numbered(line);
     }
-    crate::runs::failed(run, slot, &err.to_string());
+    crate::runs::stop(run)?;
     crate::runs::finished(run);
-    eprintln!("  not delivered: {err}");
-    let line = Line::new(slot, "error", &format!("That request failed: {err}")).job(run, crate::message::State::Failed).ended(ended);
-    post(addons, line);
+    Ok(())
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -136,10 +118,15 @@ mod tests {
     fn a_panic_on_a_request_thread_is_written_and_its_job_fails() {
         let base = env::var("LOCALAPPDATA").unwrap_or_default();
         assert!(base.to_lowercase().contains("scratch") || base.to_lowercase().contains("temp"), "point LOCALAPPDATA at a scratch folder: {base}");
-        let addons = PathBuf::from(&base).join("AddOns");
+        let addons = PathBuf::from(&base).join("Interface/AddOns");
         fs::create_dir_all(&addons).unwrap();
-        install(&addons);
-        let job = jobs::create("crashtest", crate::jobs::Sender::Player, "a request that panics", crate::message::State::Running);
+        install();
+        let session = crate::session::Session::now(&addons).unwrap();
+        ledger::open(&session, true, &[], &Default::default(), ledger::Outlet {
+            rewrite: |_, _| Ok(()), post, numbered: |_| {},
+        }).unwrap();
+        let job = ledger::submit(ledger::Submission::Automatic, "l2", crate::jobs::Sender::Player, "a request that panics").unwrap();
+        ledger::begin("l2").unwrap();
         let boom = thread::Builder::new()
             .name("boom".into())
             .spawn(move || {
@@ -148,10 +135,9 @@ mod tests {
             })
             .unwrap();
         assert!(boom.join().is_err());
-        thread::sleep(Duration::from_secs(2));
         let log = fs::read_to_string(log_path().unwrap()).unwrap();
         assert!(log.contains("panic in thread 'boom'") && log.contains(&format!("on job {job}")) && log.contains("deliberate, for the test"), "{log}");
-        assert_eq!(jobs::state(job), Some(crate::message::State::Failed));
+        assert_eq!(ledger::state("l2", job)[0].2, crate::message::State::Failed);
     }
 
     #[test]

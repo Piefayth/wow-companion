@@ -138,11 +138,11 @@ struct Chosen {
     model: Option<String>,
 }
 
-/// Resolve each round afresh so edits to settings take effect on the next request.
-fn chosen(session: &Session, thinking: bool) -> io::Result<Chosen> {
+/// Resolve the engine and main model once per new request.
+fn chosen(session: &Session) -> io::Result<Chosen> {
     let settings = Settings::load();
     let Some(chosen) = chosen_in(&settings, &session.slot) else {
-        let model = if thinking && !session.thinking.is_empty() { &session.thinking } else { &session.model };
+        let model = &session.model;
         return Ok(Chosen { engine: DEFAULT, model: (!model.is_empty()).then(|| model.clone()) });
     };
     let chosen = chosen?;
@@ -193,17 +193,23 @@ fn namespace(name: &str) -> Option<&str> {
 impl Session {
     /// Start a conversation turn, including an explicit compaction.
     pub fn start(&mut self, job: u64, round: u32, said: &str, context: Option<String>) -> io::Result<Run> {
-        self.start_round(job, round, None, said, context)
+        self.start_round(job, round, None, said, context, chosen(self)?)
     }
 
     /// Start a fresh thinking thread before the conversation's turn.
     pub fn start_thinking(&mut self, job: u64, said: &str, then: &str) -> io::Result<Run> {
-        self.start_round(job, 0, Some(then), said, None)
+        self.start_round(job, 0, Some(then), said, None, chosen(self)?)
     }
 
-    fn start_round(&mut self, job: u64, round: u32, then: Option<&str>, said: &str, context: Option<String>) -> io::Result<Run> {
+    /// A thinking handoff and every continuation inherit the recorded choice,
+    /// including when a different companion finishes the request.
+    pub(crate) fn continue_round(&mut self, previous: &Run, said: &str, context: Option<String>) -> io::Result<Run> {
+        let choice = Chosen { engine: engine(&previous.engine)?, model: previous.model.clone() };
+        self.start_round(previous.job, previous.round + 1, None, said, context, choice)
+    }
+
+    fn start_round(&mut self, job: u64, round: u32, then: Option<&str>, said: &str, context: Option<String>, chosen: Chosen) -> io::Result<Run> {
         let thinking = then.is_some();
-        let chosen = chosen(self, thinking)?;
         let name = chosen.engine.name();
         if !thinking && said == crate::jobs::COMPACT && !chosen.engine.compacts() {
             return Err(io::Error::other(format!("{name} cannot compact a conversation: start it over instead")));
@@ -238,7 +244,9 @@ impl Session {
             };
             let (mut command, stdin) = chosen.engine.start(&mut Turn {
                 slot: &self.slot,
-                model: chosen.model.as_deref(),
+                model: if thinking && name == DEFAULT.name() && !self.thinking.is_empty() {
+                    Some(&self.thinking)
+                } else { chosen.model.as_deref() },
                 state: &mut state,
                 rules: &rules,
                 appended: &appended,
@@ -255,7 +263,7 @@ impl Session {
                 Some(said) => Phase::Thinking { then: said.to_owned() },
                 None => Phase::Turn(state),
             };
-            crate::runs::start(job, &self.slot, round, name, phase, command, &stdin)
+            crate::runs::start(job, &self.slot, round, name, chosen.model, phase, command, &stdin)
         })();
         if started.is_err() {
             if let Some(dir) = temporary {
@@ -382,7 +390,7 @@ impl Session {
 
     /// Start over on the engine selected by the conversation menu.
     pub fn forget(&mut self) -> io::Result<()> {
-        self.forget_on(chosen(self, false)?.engine.name())
+        self.forget_on(chosen(self)?.engine.name())
     }
 
     pub fn forget_on(&mut self, name: &str) -> io::Result<()> {
@@ -580,6 +588,26 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
 
     /// Set on a child `in_own_companion` runs: the ignored test does its work only then.
     pub(super) const OWN: &str = "WC_OWN_COMPANION";
+
+    #[cfg(windows)]
+    #[test]
+    fn a_failed_settings_edit_reports_the_key_and_leaves_the_saved_value_intact() {
+        let (out, own) = in_own_companion("agent::engine::tests::refused_setting", &[]);
+        std::fs::remove_dir_all(own.root).unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    #[test]
+    #[ignore = "run with isolated settings by a_failed_settings_edit_reports_the_key_and_leaves_the_saved_value_intact"]
+    fn refused_setting() {
+        if std::env::var_os(OWN).is_none() { return; }
+        let file = wow_companion_settings::made_dir().unwrap().join("settings.toml");
+        let saved = "feedback = \"hands-free\"\n";
+        std::fs::write(&file, saved).unwrap();
+        let refusal = crate::settings_page::set("feedback", "invalid", super::label).unwrap();
+        assert!(refusal.has("set") && refusal.lua().contains("feedback cannot be"));
+        assert_eq!(std::fs::read_to_string(file).unwrap(), saved);
+    }
 
     #[test]
     fn only_an_enabled_conversation_receives_the_live_edit_topic() {
