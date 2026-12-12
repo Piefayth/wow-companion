@@ -249,6 +249,31 @@ def main():
         for id=1,H.limit+1 do send("UNIT_SPELLCAST_START","target",nil,id) end
         assert(#H.Recent()==H.limit and H.Recent()[H.limit].spell==2)
         assert(H.RecentCastersOf(1)[1]==nil and #LEAKS==0)
+        -- Post-combat, target-change, nameplate and updatedAuraInstanceIDs scans
+        local aurasByUnit = {
+            player = { HARMFUL = { { spellId = 5416, isHarmful = true, sourceUnit = "target" } } },
+            target = { HELPFUL = { { spellId = 8001, isHelpful = true, sourceUnit = "target" } } },
+            nameplate1 = { HELPFUL = { { spellId = 8002, isHelpful = true, sourceUnit = "nameplate1" } } },
+        }
+        C_UnitAuras.GetAuraDataByIndex = function(u, i, f)
+            return aurasByUnit[u] and aurasByUnit[u][f] and aurasByUnit[u][f][i] or nil
+        end
+        C_UnitAuras.GetAuraDataByAuraInstanceID = function(u, inst)
+            if u == "player" and inst == 42 then return { spellId = 5417, isHarmful = true, sourceUnit = "target" } end
+            return HIDDEN(1)
+        end
+        send("NAME_PLATE_UNIT_ADDED", "nameplate1")
+        assert(H.Recent()[1].spell == 8002 and H.Recent()[1].kind == "buff")
+        send("PLAYER_TARGET_CHANGED")
+        assert(H.Recent()[1].spell == 8001 and H.Recent()[1].kind == "buff")
+        send("UNIT_AURA", "player", { updatedAuraInstanceIDs = { HIDDEN(99), 42 } })
+        assert(H.Recent()[1].spell == 5417 and H.Recent()[1].kind == "debuff" and #LEAKS == 0)
+        send("PLAYER_REGEN_ENABLED")
+        local seen5416 = false
+        for _, v in ipairs(H.Recent()) do if v.spell == 5416 and v.kind == "debuff" then seen5416 = true end end
+        assert(seen5416)
+        send("NAME_PLATE_UNIT_REMOVED", "nameplate1")
+        assert(H.plates["nameplate1"] == nil)
         print("Spell history, secrets, links, preview, provider and native mouse/pad actions passed.")
     """)
 

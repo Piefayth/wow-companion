@@ -436,10 +436,10 @@ function R.UnitNpc(unit)
 end
 
 -- Event arguments and aura fields can independently be hidden, even the unit token.
--- Only plain IDs, names and kinds reach the session history.
-function R.SpellEvent(see, event, token, update, spell)
-	local unit = str(token)
-	if not unit then return end
+-- Only plain IDs, names and kinds reach the session history. During combat Forever's
+-- secret-value rules hide spell and aura IDs, so leaving combat and changing target or
+-- nameplates re-scan readable auras once secrecy lifts.
+function R.SpellEvent(see, plates, event, token, update, spell)
 	local function enemy(u) return known((ask(UnitCanAttack, "player", u))) == true end
 	local function emit(id, source, kind)
 		if not id or id <= 0 then return end
@@ -447,6 +447,61 @@ function R.SpellEvent(see, event, token, update, spell)
 		local name = source and str((ask(UnitName, source)))
 		see(id, npc, name, kind)
 	end
+	local function aura(a, kind)
+		local source = str(a.sourceUnit)
+		emit(num(a.spellId), source, kind)
+	end
+	local function auraEntry(a, player)
+		if not a then return end
+		if known(a.isHarmful) == true then aura(a, "debuff")
+		elseif not player and known(a.isHelpful) == true then aura(a, "buff") end
+	end
+	local function scanUnit(u)
+		if not u then return end
+		local player = u == "player"
+		if not (player or u == "target" or u == "focus" or u:match("^nameplate%d+$") and enemy(u)) then return end
+		local function scan(filter, kind)
+			local i = 1
+			while true do
+				local a = tab((ask(C_UnitAuras and C_UnitAuras.GetAuraDataByIndex, u, i, filter)))
+				if not a then break end
+				aura(a, kind)
+				i = i + 1
+			end
+		end
+		if not player then scan("HELPFUL", "buff") end
+		scan("HARMFUL", "debuff")
+	end
+	if event == "PLAYER_REGEN_ENABLED" then
+		scanUnit("player")
+		scanUnit("target")
+		scanUnit("focus")
+		for u in pairs(plates or {}) do scanUnit(u) end
+		return
+	elseif event == "PLAYER_TARGET_CHANGED" then
+		scanUnit("target")
+		return
+	elseif event == "PLAYER_FOCUS_CHANGED" then
+		scanUnit("focus")
+		return
+	elseif event == "PLAYER_ENTERING_WORLD" then
+		scanUnit("player")
+		scanUnit("target")
+		return
+	elseif event == "NAME_PLATE_UNIT_ADDED" then
+		local u = str(token)
+		if u then
+			if plates then plates[u] = true end
+			scanUnit(u)
+		end
+		return
+	elseif event == "NAME_PLATE_UNIT_REMOVED" then
+		local u = str(token)
+		if u and plates then plates[u] = nil end
+		return
+	end
+	local unit = str(token)
+	if not unit then return end
 	if event ~= "UNIT_AURA" then
 		local id = num(spell)
 		if id and enemy(unit) then emit(id, unit, "cast") end
@@ -454,32 +509,21 @@ function R.SpellEvent(see, event, token, update, spell)
 	end
 	local player = unit == "player"
 	if not (player or unit == "target" or unit == "focus" or unit:match("^nameplate%d+$") and enemy(unit)) then return end
-	local function aura(a, kind)
-		local source = str(a.sourceUnit)
-		emit(num(a.spellId), source, kind)
-	end
 	if secret(update) then return end
 	local info = tab(update)
 	if info and known(info.isFullUpdate) ~= true then
 		local added = tab(info.addedAuras)
-		for i = 1, added and #added or 0 do
-			local a = tab(added[i])
-			if a and known(a.isHarmful) == true then aura(a, "debuff")
-			elseif a and not player and known(a.isHelpful) == true then aura(a, "buff") end
+		for i = 1, added and #added or 0 do auraEntry(tab(added[i]), player) end
+		local updated = tab(info.updatedAuraInstanceIDs)
+		for i = 1, updated and #updated or 0 do
+			local inst = num(updated[i])
+			if inst then
+				auraEntry(tab((ask(C_UnitAuras and C_UnitAuras.GetAuraDataByAuraInstanceID, unit, inst))), player)
+			end
 		end
 		return
 	end
-	local function scan(filter, kind)
-		local i = 1
-		while true do
-			local a = tab((ask(C_UnitAuras and C_UnitAuras.GetAuraDataByIndex, unit, i, filter)))
-			if not a then break end
-			aura(a, kind)
-			i = i + 1
-		end
-	end
-	if not player then scan("HELPFUL", "buff") end
-	scan("HARMFUL", "debuff")
+	scanUnit(unit)
 end
 
 -- The hyperlink instance owns its update event, not the creature ID. A missing

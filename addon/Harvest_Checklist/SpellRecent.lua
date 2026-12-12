@@ -4,7 +4,7 @@ local C = HarvestChecklist
 local H = WC.Kept("HarvestChecklist/SpellRecent")
 C.SpellRecent = H
 H.limit = 100
-H.byKey, H.size = H.byKey or {}, H.size or 0
+H.byKey, H.size, H.plates = H.byKey or {}, H.size or 0, H.plates or {}
 
 -- A circular list with a sentinel. Its previous node is always the oldest.
 local ring = H.ring or {}
@@ -52,4 +52,6 @@ function H.OnDirty(fn) H.observer = fn end
 
 WC.KeptEvents("HarvestChecklist/SpellRecent", {
 	"UNIT_SPELLCAST_START", "UNIT_SPELLCAST_CHANNEL_START", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_AURA",
-}, function(_, ...) C.Game.SpellEvent(see, ...) end)
+	"PLAYER_REGEN_ENABLED", "PLAYER_TARGET_CHANGED", "PLAYER_FOCUS_CHANGED",
+	"NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "PLAYER_ENTERING_WORLD",
+}, function(_, ...) C.Game.SpellEvent(see, H.plates, ...) end)
