@@ -97,7 +97,9 @@ between rows and details is the tool page's (`SPLIT`), not yours.
 **Proximity & deliberate whitespace.** A label sits close to its own value, never flung across an
 empty void to the opposite wall. Empty space separates distinct groups or breathes cleanly around
 content-sized blocks; it never tears a label from its value or pads a short block to hit an
-arbitrary percentage width.
+arbitrary percentage width. Summary dividers have one inset on each side. For changing values,
+give `Style.Summary` a `sample` on the value face and `Style.List` a `rightSample` on the row
+face. Use `hasSubSlot` for a caption that arrives later and `subSample` for its widest format.
 
 Frames made after the window is built are `WC.ChildFrame`'s, made with no parent and parented
 afterwards. `tools/test_window_frames.py` fails on a parented one.
@@ -433,7 +435,8 @@ alt listed with zeros.
 - **Gear compares as the game compares it**: each piece its own item tooltip (`Style.ItemTip`,
   two side by side in `WC.Lines`' tips line), what is worn beside what replaces it, and under them
   the game's own stat changes (`C_TooltipComparison.GetItemComparisonDelta`). Never a table of
-  stats re-typed from tooltips.
+  stats re-typed from tooltips. Inspect doors precede the tooltips so arriving stats cannot move
+  the cursor targets. The header shows the wait alongside the history count.
 - **Weights are shown with where they came from**: each piece's weighted score, the change, then
   the weights themselves and their source. Never a score alone.
 - **Other things compare as rows carrying columns** (§3) of what our records say of each (level,

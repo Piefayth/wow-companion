@@ -242,17 +242,17 @@ ensureUI = function(frame)
 	ui.title = S.Font(panel, S.FONT.title)
 	ui.title:SetJustifyH("LEFT")
 	ui.title:SetWordWrap(false)
-	ui.historyCount = S.Font(panel, S.FONT.caption, S.DIM)
-	ui.historyCount:SetJustifyH("RIGHT")
-	ui.historyCount:SetWordWrap(false)
-
+	ui.status = S.Font(panel, S.FONT.caption, S.DIM)
+	ui.status:SetJustifyH("RIGHT")
+	ui.status:SetWordWrap(false)
 	local subHead = WC.ChildFrame("Frame", panel, true)
-	subHead:SetHeight(24)
+	subHead:SetHeight(S.SIZE.title + S.CLEAR)
+	ui.status:SetPoint("RIGHT", panel, "TOPRIGHT", -S.PANEL_PAD,
+		-S.PANEL_PAD - subHead:GetHeight() / 2 + S.HeadLine(S.SIZE.caption))
 	subHead:Hide()
 	ui.subHead = subHead
 	ui.subHeader = WC.PageHeader(subHead, { back = function() popPlace() end,
 		pick = function(c) if c.at then popTo(c.at) end end })
-
 
 	-- View chips (Style.Chips)
 	ui.chips = S.Chips(panel)
@@ -370,7 +370,7 @@ end
 local function displayPage(page)
 	local built = setmetatable({ items = {} }, { __index = page })
 	for i, spec in ipairs(page.items or {}) do
-		local row = R.Display(spec)
+		local row = R.Display(spec, built.items, i)
 		row.kind = spec.kind or "fact"
 		row.disabled = spec.disabled or spec.dim
 		row.dest, row.secondary = spec.dest or spec.to and { to = spec.to } or spec.go and { place = spec.go }, spec.secondary or spec.square
@@ -664,39 +664,31 @@ draw = function()
 	local panelH = math.max(160, rawH > 40 and rawH or ((ui.frame:GetHeight() or 520) - RULE_FOOT - FOOT_TOP))
 	local y = pad
 
-	-- Top title (depth 1) or breadcrumb trail (depth > 1) inside the panel well in both modes.
+	-- Both the title and the trail leave the same room for pending items and history.
 	local st = slotState()
-	local state = #st.history > 1 and ("%d/%d"):format(st.active or 1, #st.history) or ""
+	local count = #st.history > 1 and ("%d/%d"):format(st.active or 1, #st.history) or ""
+	local waiting = WC.ITEM_WAIT .. (count ~= "" and "  " or "") .. count
+	ui.status:SetText(waiting)
+	local stateW = math.ceil(ui.status:GetStringWidth()) + pad
+	if not built.waiting then ui.status:SetText(count) end
 	if K.nav and K.nav:Depth() > 1 then
 		ui.title:Hide()
-		ui.historyCount:Hide()
 		ui.subHead:ClearAllPoints()
 		ui.subHead:SetPoint("TOPLEFT", ui.panel, "TOPLEFT", pad, -y)
-		ui.subHead:SetPoint("TOPRIGHT", ui.panel, "TOPRIGHT", -pad, -y)
+		ui.subHead:SetPoint("TOPRIGHT", ui.panel, "TOPRIGHT", -pad - stateW, -y)
 		local names = {}
 		for i = 1, K.nav:Depth() do names[i] = K.nav:Entry(i).place.title or "Panel" end
-		ui.subHeader:Draw(names, state)
+		ui.subHeader:Draw(names)
 		ui.subHead:Show()
-		y = y + 24 + 4
 	else
 		ui.subHead:Hide()
 		ui.title:ClearAllPoints()
 		ui.title:SetPoint("TOPLEFT", ui.panel, "TOPLEFT", pad, -y)
-		local stateW = 0
-		if state ~= "" then
-			ui.historyCount:ClearAllPoints()
-			ui.historyCount:SetPoint("TOPRIGHT", ui.panel, "TOPRIGHT", -pad, -y - 3)
-			ui.historyCount:SetText(state)
-			ui.historyCount:Show()
-			stateW = (ui.historyCount:GetStringWidth() or 28) + 8
-		else
-			ui.historyCount:Hide()
-		end
-		ui.title:SetWidth(math.max(40, innerW - stateW))
+		ui.title:SetWidth(math.max(1, innerW - stateW))
 		ui.title:SetText(built.title or "Panel")
 		ui.title:Show()
-		y = y + 24 + 4
 	end
+	y = y + ui.subHead:GetHeight() + S.CLEAR
 
 	-- Optional view chips (Style.Chips)
 	if built.views and #built.views > 1 then

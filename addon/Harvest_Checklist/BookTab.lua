@@ -322,7 +322,7 @@ function UI.zoneFactRows(map)
 	local rows = {}
 	local share = C.WalkedShare(map)
 	if share then
-		rows[1] = { "Walked", ("%d%%"):format(math.floor(share * 100 + 0.5)), share }
+		rows[1] = { "Walked", ("%d%%"):format(math.floor(share * 100 + 0.5)), share, sample = "100%" }
 		for _, f in ipairs(map == player() and FX.homeFacts or {}) do rows[#rows + 1] = f end
 	end
 	return rows
@@ -587,7 +587,10 @@ local function previewContents()
 	elseif top.place.kind == "thing" then
 		local e = M.thingOf(top.place.key)
 		local at = e and (e.maps[player() or 0] and player() or lastMap(e))
-		if e and at then sub = { e = e, map = at, placed = placeOf(e, at) } end
+		if e and at then
+			local placed, pending = placeOf(e, at)
+			sub = { e = e, map = at, placed = placed, pending = pending }
+		end
 		-- A map-only record is a fallback, not a point to frame in preference
 		-- to a later placed source. The active row above still owns its preview.
 		if not e then
@@ -618,7 +621,7 @@ local function previewContents()
 	elseif pageThing and not rowHasOwn then
 		-- A creature's or object's own page shows its hierarchical summary via Style.Summary,
 		-- and keeps showing it while hovering/selecting its own door/command rows.
-		thingRows = M.thingFactRows({ e = pageThing, map = sub and sub.map, placed = sub and sub.placed }, sub.placed)
+		thingRows = M.thingFactRows({ e = pageThing, map = sub.map, placed = sub.placed, pending = sub.pending }, sub.placed)
 		lines = {}
 	else
 		lines = factLines(it or (pageThing and { e = pageThing, map = sub and sub.map, placed = sub and sub.placed }) or nil, sub.placed)
@@ -732,11 +735,15 @@ function UI.tileArt(b)
 	b.art = art
 	return art
 end
+function UI.ident(stop)
+	local i = UI.stops[stop]
+	return i and S.Ident(UI.items, i)
+end
 local function bindRow(b)
 	b:SetScript("OnMouseDown",function(self,button)
 		if button=="RightButton" then
 			local r=self.item
-			self.menuPage,self.menuIdent,self.menuMap,self.menuObject=nav:Top(),r and r.ident,r and (r.map or r.zone),r and r.e and keyOf(r.e)
+			self.menuPage,self.menuIdent,self.menuMap,self.menuObject=nav:Top(),UI.ident(self.stop),r and (r.map or r.zone),r and r.e and keyOf(r.e)
 		end
 	end)
 	b:SetScript("OnEnter", function(self)
@@ -757,7 +764,7 @@ local function bindRow(b)
 		if not self.stop then return end
 		if button == "RightButton" then
 			local r=self.item
-			local valid=self.menuPage==nav:Top() and r and self.menuIdent==r.ident and self.menuMap==(r.map or r.zone) and self.menuObject==(r.e and keyOf(r.e))
+			local valid=self.menuPage==nav:Top() and r and self.menuIdent==UI.ident(self.stop) and self.menuMap==(r.map or r.zone) and self.menuObject==(r.e and keyOf(r.e))
 			self.menuPage=nil
 			if valid then UI.rowMenu(self) end
 			return
@@ -772,7 +779,7 @@ local function bindRow(b)
 	b:SetScript("OnDoubleClick", function(self, button)
 		if button ~= "LeftButton" or not WC.Mouse() or not self.stop then return end
 		local it = self.item
-		if self.stop == UI.sel and it and it.ident == nav:Top().cursor and UI.selects(it) and it.go then UI.cross(self.stop) end
+		if self.stop == UI.sel and it and UI.ident(self.stop) == nav:Top().cursor and UI.selects(it) and it.go then UI.cross(self.stop) end
 	end)
 end
 local function makeRow(i)
@@ -1668,9 +1675,6 @@ local function layOn(enough)
 		end
 		L.i = L.i + 1
 		local i, it = L.i, items[L.i]
-		-- its identity in the list (Style.Ident: the same thing under two headings is two rows), what
-		-- the cursor, the menus and the verbs hold
-		S.Ident(items, i)
 		L.cols.to(i)
 		local s = { item = i }
 		if it.heading or it.note then
@@ -1956,13 +1960,13 @@ local function draw()
 		local want = math.max(1, math.min(ent.row or 1, #UI.stops))
 		if ent.cursor then
 			-- (its thing where it stood, else among the stops laid, else laid on to it)
-			local at = model.items[UI.stops[want]].ident == ent.cursor and want or nil
+			local at = UI.ident(want) == ent.cursor and want or nil
 			local i = 1
 			while not at do
 				if i > #UI.stops then
 					if UI.rowsLaid.done then break end
 					UI.layStop(i)
-				elseif model.items[UI.stops[i]].ident == ent.cursor then at = i
+				elseif UI.ident(i) == ent.cursor then at = i
 				else i = i + 1 end
 			end
 			want = at or want
@@ -1971,7 +1975,7 @@ local function draw()
 		if (ent.cursor or visibleSlot(UI.slotOf[want], UI.restoreScroll or UI.vscroll))
 			and not UI.pointerLit(model.items[UI.stops[want]]) then
 			UI.sel = want
-			ent.row, ent.cursor = want, model.items[UI.stops[want]].ident
+			ent.row, ent.cursor = want, UI.ident(want)
 		end
 	end
 	local pointed = UI.pointerRow()
@@ -2121,8 +2125,7 @@ function UI.choose(i)
 		bs.page.host.setAnchor(10, b or UI.shift)
 	end
 	local ent = nav:Top()
-	local it = UI.items[UI.stops[i] or 0]
-	ent.cursor, ent.row = it and it.ident, i
+	ent.cursor, ent.row = UI.ident(i), i
 	drawPreview()
 end
 
@@ -2335,10 +2338,10 @@ end
 function UI.padMenu()
 	local stop = UI.padStop()
 	local it = UI.items[UI.stops[stop] or 0]
-	local ident = it and it.ident
+	local ident = UI.ident(stop)
 	return UI.more(it, function()
-		local current = UI.items[UI.stops[UI.padStop()] or 0]
-		return current and current.ident == ident and current
+		local at = UI.padStop()
+		return UI.ident(at) == ident and UI.items[UI.stops[at] or 0]
 	end)
 end
 function UI.showMore(owner, entries)
@@ -2485,10 +2488,10 @@ function UI.rowMenu(b)
 	local it, ent = b.item, nav:Top()
 	if not it then return end
 	if b.stop and b.stop ~= UI.sel and UI.selects(it) then UI.choose(b.stop) end
-	local ident, map, id = it.ident, it.map or it.zone, it.e and keyOf(it.e)
+	local ident, map, id = UI.ident(b.stop), it.map or it.zone, it.e and keyOf(it.e)
 	local function current()
 		local r = b.item
-		if bs.page:IsVisible() and WC.Mouse() and nav:Top() == ent and b:IsVisible() and r and r.ident == ident
+		if bs.page:IsVisible() and WC.Mouse() and nav:Top() == ent and b:IsVisible() and r and UI.ident(b.stop) == ident
 			and (r.map or r.zone) == map and (r.e and keyOf(r.e)) == id then return r end
 	end
 	UI.showMore(b, UI.more(it, current))
@@ -2519,10 +2522,10 @@ function UI.layVerbs()
 	local it = WC.Mouse() and kind ~= "map" and kind ~= "chart" and stop and UI.items[UI.stops[stop] or 0]
 	local verbs = {}
 	if it then
-		local ident = it.ident
+		local ident = UI.ident(stop)
 		local function current()
 			local r = UI.items[UI.stops[stop] or 0]
-			if bs.page:IsVisible() and WC.Mouse() and nav:Top() == ent and UI.sel == stop and r and r.ident == ident then return r end
+			if bs.page:IsVisible() and WC.Mouse() and nav:Top() == ent and UI.sel == stop and r and UI.ident(stop) == ident then return r end
 		end
 		verbs = UI.verbsOf(it, current, it.go and stop)
 	end
@@ -2536,7 +2539,7 @@ function UI.layVerbs()
 			bindVerb(b)
 			UI.verbButtons[i] = b
 		end
-		b.verb, b.id = v, ("%s|%s|%s|%s"):format(tostring(ent.place.id), tostring(stop or "page"), tostring(it and it.ident or ent.place.key), v.label)
+		b.verb, b.id = v, ("%s|%s|%s|%s"):format(tostring(ent.place.id), tostring(stop or "page"), tostring(it and UI.ident(stop) or ent.place.key), v.label)
 		if b.id ~= b.laid then b.down, b.laid = nil, b.id end
 		b:SetLabel(v.label, v.also)
 		if x > 0 and x + b:GetWidth() > W then x, y = 0, y + VERB_H + VERB_GAP end

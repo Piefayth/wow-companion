@@ -1379,6 +1379,7 @@ end
 -- "3 d ago", to the nearest. One time's age: a list of times some hour apart says each by its
 -- clock (Style.Clock), since ages said to the hour repeat and skip whichever way they are rounded
 -- (Blizzard's hourly reads come 47 to 63 minutes apart: the player's list read 8, 8, 10 h ago)
+Style.AGE_SAMPLE = "90 min ago" -- longest minute age before the switch to hours
 function Style.Ago(t)
 	local s = math.max(0, time() - t)
 	if s < 90 then return "just now" end
@@ -1433,6 +1434,8 @@ function Style.Count(n)
 	n = math.floor(n + 0.5)
 	return BreakUpLargeNumbers and BreakUpLargeNumbers(n) or tostring(n)
 end
+-- Use the StateRow distance format on each track's own face.
+Style.YARD_SAMPLE = "99,999 yd"
 function Style.Yards(d) return Style.Count(d) .. " yd" end
 -- what a table's cell shows where its value is not known (the Compendium's own mark for the unknown):
 -- a column asked for never leaves a table because nothing fills it (the player, 2026-12-11)
@@ -1517,10 +1520,9 @@ Style.FACT = {
 -- the window's own visual language: one quiet Style.Container (no spreadsheet gridlines, no
 -- alternating stripes) spanning the full pane width, with an optional domain heading (gold
 -- Style.FONT.caps + Style.VineLine "Thin") only when the caller declares one.
--- Proximity & deliberate whitespace (docs/ui-style.md §2): every label sits close to its own value
--- and every group sizes strictly to its own content; whitespace separates distinct groups cleanly
--- with bounded rhythm (minGroupGap .. maxGroupGap) or breathes outside the final group, never
--- tearing a label from its value or padding a short block to an arbitrary percentage width:
+-- A live metric declares a sample on its value face and, for a delayed caption, hasSubSlot
+-- and an optional subSample. Measure both tracks before deciding which bands fit. Unused
+-- space follows the strip, keeping each label close to its value (docs/ui-style.md §2).
 --   - Bar entries ({ label, value, share } with numeric share 0..1): full-width progress band
 --     with Style.Progress (e.g. Home's Walked). When bar-led (no lead, as on Home), stacked rows
 --     beneath align values to the bar's right edge, matching ui-refs/Compendium.png.
@@ -1529,8 +1531,7 @@ Style.FACT = {
 --     and optional subordinate sub directly underneath, sharing one label top, one exact value
 --     baseline (leadDrop = 2.84), and one shared sub baseline. Quiet detail rows (role = "detail"
 --     at 13 pt caption) form one compact content-sized block (shared label column + pairGap + value
---     column, top-aligned to the label sightline). Distinct groups separate by bounded groupGap
---     (minGroupGap .. maxGroupGap) with quiet inset vertical bronze hairlines (Style.CONTAINER_LINE).
+--     column, top-aligned to the label sightline). A bronze hairline sits midway between groups.
 --   - Responsive fallback: if all groups exceed innerW, metric groups stay side-by-side in the top
 --     strip while details drop cleanly beneath a horizontal bronze hairline; on narrow panes, bands
 --     stack cleanly top-to-bottom keeping every label tight beside its own value.
@@ -1546,7 +1547,6 @@ Style.SUMMARY = {
 	padX = Style.PANEL_PAD + Style.CLEAR,             -- 12: matches Style.List INSET (12) and HEAD_PAD row inset
 	padY = Style.PANEL_PAD + Style.CLEAR,             -- 12: symmetric vertical container breathing room
 	minGroupGap = 2 * (Style.PANEL_PAD + Style.CLEAR), -- 24: padX on each side of a centred vertical hairline
-	maxGroupGap = 4 * (Style.PANEL_PAD + Style.CLEAR), -- 48: calm bounded rhythm between content-sized groups
 	labelGap = Style.CLEAR,                           -- 4: 1-unit step from label to stacked value
 	subGap = Style.CLEAR,                             -- 4: 1-unit step from focal value to subordinate line
 	tightGap = Style.CLEAR / 2,                       -- 2: tight step from KV value to its subordinate line (Style.FACT.wrapGap)
@@ -1597,10 +1597,13 @@ function Style.Summary(owner)
 		summary.head = h
 		return h
 	end
+	local function textH(face, text, sample, w)
+		return math.max(Style.SIZE[face], measure(face, text, w), measure(face, sample, w))
+	end
 	local function sizeLeadBlock(it, colW)
 		local lh = it.hasLabel and math.max(Style.SIZE.caption, measure(it.hasValue and "caption" or it.vFace, it.label, colW)) or 0
-		local vh = it.hasValue and math.max(Style.SIZE[it.vFace], measure(it.vFace, it.value, colW)) or 0
-		local sh = it.hasSub and math.max(Style.SIZE.caption, measure("caption", it.sub, colW)) or 0
+		local vh = it.hasValue and textH(it.vFace, it.value, it.sample, colW) or 0
+		local sh = it.hasSub and textH("caption", it.sub, it.subSample, colW) or 0
 		local h = (it.hasLabel and it.hasValue and (lh + G.labelGap + vh) or (it.hasValue and vh or lh))
 			+ (it.hasSub and (G.subGap + sh) or 0)
 		return { item = it, w = colW, lh = lh, vh = vh, sh = sh, h = h }
@@ -1630,9 +1633,9 @@ function Style.Summary(owner)
 				vh = Style.SIZE[it.vFace]
 			else
 				if it.hasLabel then lh = math.max(Style.SIZE.caption, measure(pair and "caption" or it.vFace, it.label, availW)) end
-				if it.hasValue then vh = math.max(Style.SIZE[it.vFace], measure(it.vFace, it.value, availW)) end
+				if it.hasValue then vh = textH(it.vFace, it.value, it.sample, availW) end
 			end
-			if it.hasSub then sh = math.max(Style.SIZE.caption, measure("caption", it.sub, inline and (spread and availW or valColW) or availW)) end
+			if it.hasSub then sh = textH("caption", it.sub, it.subSample, inline and not spread and valColW or availW) end
 			local baseH = inline and math.max(lh, vh) or (pair and (lh + G.labelGap + vh) or (it.hasValue and vh or lh))
 			local h = baseH + (it.hasSub and (G.tightGap + sh) or 0)
 			rows[#rows + 1] = {
@@ -1669,16 +1672,14 @@ function Style.Summary(owner)
 		if #groups < 2 then return nil end
 		local sumW = 0
 		for _, g in ipairs(groups) do sumW = sumW + g.w end
-		local nGaps = #groups - 1
-		if sumW + nGaps * G.minGroupGap > innerW then return nil end
-		local gap = math.min(G.maxGroupGap, math.floor((innerW - sumW) / nGaps))
+		if sumW + (#groups - 1) * G.minGroupGap > innerW then return nil end
 		local labelH = hasLabel and Style.SIZE.caption or 0
 		local valH = hasLead and Style.SIZE.title or Style.SIZE.row
 		local subH = hasSub and Style.SIZE.caption or 0
 		local metricH = #metricItems > 0 and ((labelH > 0 and (labelH + G.labelGap) or 0) + valH + (subH > 0 and (G.subGap + subH) or 0)) or 0
 		local detH = detGroup and detGroup.h or 0
 		return {
-			kind = "strip", groups = groups, gap = gap, usedW = sumW + nGaps * gap,
+			kind = "strip", groups = groups,
 			hasLead = hasLead, labelH = labelH, valH = valH, subH = subH,
 			h = math.max(metricH, detH),
 		}
@@ -1693,14 +1694,14 @@ function Style.Summary(owner)
 			local label, value, sub = r[1] or "", r[2] or "", r.sub or ""
 			local share = type(r[3]) == "number" and r[3] or (type(r.share) == "number" and r.share or nil)
 			local role = share and "bar" or r.role or "secondary"
-			local hasLabel, hasValue, hasSub = label ~= "", value ~= "", sub ~= ""
+			local hasLabel, hasValue, hasSub = label ~= "", value ~= "", sub ~= "" or r.hasSubSlot
 			if hasLabel or hasValue or hasSub then
 				local vFace = role == "lead" and "title" or (role == "detail" and "caption" or "row")
 				local lw = hasLabel and measure((hasValue or role == "detail") and "caption" or vFace, label, 0) or 0
-				local vw = hasValue and measure(vFace, value, 0) or 0
-				local sw = hasSub and measure("caption", sub, 0) or 0
+				local vw = math.max(measure(vFace, value, 0), measure(vFace, r.sample, 0))
+				local sw = math.max(measure("caption", sub, 0), measure("caption", r.subSample, 0))
 				local entry = {
-					label = label, value = value, sub = sub,
+					label = label, value = value, sub = sub, sample = r.sample, subSample = r.subSample,
 					hasLabel = hasLabel, hasValue = hasValue, hasSub = hasSub,
 					role = role, vFace = vFace, share = share, tone = r.tone, dim = r.dim,
 					lw = lw, vw = vw, sw = sw, need = math.max(lw, vw, sw),
@@ -1717,7 +1718,7 @@ function Style.Summary(owner)
 			local below, lh, vh = 0, Style.SIZE.caption, Style.SIZE.row
 			if b.hasLabel and b.hasValue and b.lw + G.pairGap + b.vw + 1 > innerW then
 				lh = math.max(Style.SIZE.caption, measure("caption", b.label, innerW))
-				vh = math.max(Style.SIZE.row, measure("row", b.value, innerW))
+				vh = textH("row", b.value, b.sample, innerW)
 				below = lh + G.labelGap
 			end
 			local headH = below > 0 and (below + vh) or math.max(Style.SIZE.row, b.hasLabel and measure("caption", b.label, innerW) or 0)
@@ -1814,7 +1815,7 @@ function Style.Summary(owner)
 		end
 		return {
 			bands = bands, beside = stripBand ~= nil, innerW = innerW,
-			groupGap = stripBand and stripBand.gap or 0, groupWidths = groupWidths,
+			groupGap = stripBand and G.minGroupGap or 0, groupWidths = groupWidths,
 			heading = showHeading and heading or nil, headingRight = showHeading and headingRight or nil,
 			headH = headH, boxH = boxH, cue = cue, cueH = cueH, totalH = totalH,
 			nBars = #barPlans, nLeads = #leads, nSecs = #secs, nDetails = #details,
@@ -1942,7 +1943,7 @@ function Style.Summary(owner)
 				f.value:Hide()
 				cy = cy - cell.vh
 			end
-			if it.hasSub then
+			if it.sub ~= "" then
 				setFS(f.sub, "caption", it.sub, Style.CAPTION, px, cy - G.subGap, cell.w, "LEFT", true)
 			else
 				f.sub:Hide()
@@ -1962,7 +1963,7 @@ function Style.Summary(owner)
 					if group.spread then
 						setFS(f.value, it.vFace, it.value, valueColor(it, fallback),
 							rx + rw, cy, math.min(rw, it.vw), "RIGHT", false)
-						if it.hasSub then
+						if it.sub ~= "" then
 							local subFits = it.sw <= rw
 							setFS(f.sub, "caption", it.sub, Style.CAPTION,
 								subFits and (rx + rw) or rx, cy - row.baseH - G.tightGap,
@@ -1974,7 +1975,7 @@ function Style.Summary(owner)
 						local vx = rx + row.colLabelW + G.pairGap
 						setFS(f.value, it.vFace, it.value, valueColor(it, fallback),
 							vx, cy, math.min(row.valColW, it.vw), "LEFT", false)
-						if it.hasSub then
+						if it.sub ~= "" then
 							local subFits = it.sw <= row.valColW
 							setFS(f.sub, "caption", it.sub, Style.CAPTION,
 								vx, cy - row.baseH - G.tightGap,
@@ -1996,7 +1997,7 @@ function Style.Summary(owner)
 						f.value:Hide()
 						wy = wy - row.baseH
 					end
-					if it.hasSub then
+					if it.sub ~= "" then
 						setFS(f.sub, "caption", it.sub, Style.CAPTION, rx, wy - G.tightGap, rw, "LEFT", true)
 					else
 						f.sub:Hide()
@@ -2050,8 +2051,8 @@ function Style.Summary(owner)
 				local subY = valY - band.valH - G.subGap
 				for gIdx, g in ipairs(band.groups) do
 					if gIdx > 1 then
-						putVRule(gx + math.floor(band.gap / 2), y, band.h)
-						gx = gx + band.gap
+						putVRule(gx + G.padX, y, band.h)
+						gx = gx + G.minGroupGap
 					end
 					if g.kind == "metric" then
 						local it, f = g.item, nextSlot()
@@ -2071,7 +2072,7 @@ function Style.Summary(owner)
 								gx, valY - vDrop, it.vw, "LEFT", false)
 							f.value:Hide()
 						end
-						if it.hasSub then
+						if it.sub ~= "" then
 							setFS(f.sub, "caption", it.sub, Style.CAPTION, gx, subY, it.sw, "LEFT", false)
 						else
 							f.sub:Hide()
@@ -2171,7 +2172,7 @@ end
 -- of slots, a field: their own parts light);
 -- row:SetHold(hold, wait, landedAt) the hold on it and its answer (Style.Charge);
 -- row.entry what the callbacks are given. list.painted[i] is entry i's row while it is painted,
--- list:RowOf(ident) the painted row of the entry with that identity (entry.ident, Style.Ident: the
+-- list:RowOf(ident) the painted row of the entry with that identity (Style.Ident: the
 -- key, then "key#2"... the same key's next rows). onChoose(entry) is the row being chosen:
 -- as the cursor arrives or, with the mouse, at a click (as Blizzard's lists select; the pointer over a
 -- row only lights it faintly). A left click chooses, then onOpen(entry) (a door it opens, a field's own
@@ -2180,6 +2181,8 @@ end
 -- (entry.mouseToken), its press began on. An entry's label is a
 -- label over it (never a stop, never opened or closed: the player, 2026-12-04, a group is never a row).
 local PAD, GAP, INSET = 8, 2, 12 -- the words' inset top and bottom, between the lines, from the left
+-- Reserve the full two-line name when the game can deliver it after the row is drawn.
+Style.LIST_NAME_H = 2 * (PAD + Style.SIZE.row)
 local ICON = 24 -- a row's icon
 local CHEVRON = 16
 local LABEL_OPEN = 0 -- the room over a label that opens its list: nothing is over it to stand apart from, and
@@ -2428,7 +2431,7 @@ function Style.StateRow.Sizes()
 	probe.cap = probe.cap or probe[1]:CreateFontString(nil, "OVERLAY", Style.FONT.caption)
 	local row, cap = probe.row, probe.cap
 	row:SetText("999/999")
-	cap:SetText("99,999 yd")
+	cap:SetText(Style.YARD_SAMPLE)
 	stateSizes = { count = math.ceil(row:GetStringWidth()) + 10, away = math.ceil(cap:GetStringWidth()) + 2,
 		line = math.ceil(cap:GetStringHeight()) }
 	return stateSizes
@@ -3109,42 +3112,41 @@ local function applyRowDim(row)
 	end
 end
 
--- A row's identity in its list (entry.ident): its key the first time the key comes, then key.."#2",
+-- A row's identity in its list (Style.Ident): its key the first time the key comes, then key.."#2",
 -- key.."#3"... A key says what a row shows, and one thing stands in two places of a list (an item a
 -- creature drops and is skinned for: both rows lit, the player's screenshot of 2026-12-10), so the
 -- cursor, the lamp, a hold, a click and a level's kept cursor match the identity, never the key. The
 -- first is the key itself: a cursor asked by key (place.cursor, a link) lands on the thing's first
 -- row, and a row keeps its identity through a redraw while the rows above it do. An entry with no
--- key has none (a fact, never a stop). Style.Ident(entries, i) -> entry i's identity, the entries
--- above it given theirs first: a list's identities are worked out from its top as far as asked (a
--- draw reads as far as it shows: a list laid, sought or picked in is identified that far), once for a
--- list as given (each entry a table of its own): a list changed is a new table given.
+-- key has none (a fact, never a stop). Identities belong to positions in a published list.
+-- Compute only through the furthest request, even when a row occurs in several lists.
 local identified = setmetatable({}, { __mode = "k" })
-function Style.Ident(entries, i)
+local function identities(entries, i, want)
 	local s = identified[entries]
 	if not (s and s.n == #entries) then
 		s = { n = #entries, upto = 0, count = {}, taken = {} }
 		identified[entries] = s
 	end
 	local count, taken = s.count, s.taken
+	if taken[want] then return s end
 	for j = s.upto + 1, math.min(i, s.n) do
-		local e = entries[j]
-		local key = e.key
-		if key == nil then
-			e.ident = nil
-		else
+		s.upto = j
+		local key = entries[j].key
+		if key ~= nil then
 			local c = (count[key] or 0) + 1
 			local ident = c == 1 and key or (key .. "#" .. c)
 			while taken[ident] do
 				c = c + 1
 				ident = key .. "#" .. c
 			end
-			count[key], taken[ident], e.ident = c, true, ident
+			count[key], taken[ident], s[j] = c, j, ident
+			if ident == want then break end
 		end
-		s.upto = j
 	end
-	local e = entries[i]
-	return e and e.ident
+	return s
+end
+function Style.Ident(entries, i)
+	return identities(entries, i)[i]
 end
 
 function Style.List(content, onChoose, onOpen, onMenu)
@@ -3158,20 +3160,11 @@ function Style.List(content, onChoose, onOpen, onMenu)
 	-- list:Keep(entries, ident, usable) -> the index of the entry whose identity is ident while
 	-- usable(i) holds, else nil: the mouse's selection, which is the thing clicked or nothing, never
 	-- passed on.
-	-- list:Find(entries, ident) -> the index of the entry whose identity is ident, sought outward from
-	-- the chosen one's last position (list.pickAt): a long list's draw reads as far as the row moved.
-	-- The index Pick and Keep give has its identity (Style.Ident) worked out.
+	-- Identity and reverse lookup grow together during sliced layout. Even a jump
+	-- to the end of a laid catalogue needs no search through its rows.
 	-- list:Reset() forgets the position: a new place starts at its first usable row.
 	function list:Find(entries, ident)
-		local n = #entries
-		if n == 0 then return nil end
-		local from = math.min(n, self.pickAt or 1)
-		for d = 0, n do
-			local a, b = from + d, from - d
-			if a > n and b < 1 then return nil end
-			if a <= n and Style.Ident(entries, a) == ident then return a end
-			if d > 0 and b >= 1 and Style.Ident(entries, b) == ident then return b end
-		end
+		if ident ~= nil then return identities(entries, #entries, ident).taken[ident] end
 	end
 	function list:Pick(entries, ident, usable)
 		local n = #entries
@@ -3191,10 +3184,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		else
 			at = nearest(self.pickAt or 1)
 		end
-		if at then
-			self.pickAt = at
-			Style.Ident(entries, at)
-		end
+		if at then self.pickAt = at end
 		return at
 	end
 	function list:Keep(entries, ident, usable)
@@ -3559,7 +3549,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		end
 		row:SetScript("OnMouseDown", function(b, button)
 			if list.clickContext and WC.Mouse() and b.entry and not b.inert then
-				b.downPage, b.downIdent = list.clickContext(), b.entry.ident
+				b.downPage, b.downIdent = list.clickContext(), b.ident
 				b.downTerms, b.downButton = b.entry.mouseToken, button
 			else forget(b) end
 		end)
@@ -3567,14 +3557,14 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		row:SetScript("OnLeave", forget)
 		row:SetScript("OnClick", function(b, button)
 			local item = b.entry
-			if not item then return end
+			if not item or item ~= list.entries[b.at] then forget(b) return end
 			-- shift-clicked, its link into the chat box the player has open (WC.ChatLink)
 			if button == "LeftButton" and WC.ChatLink and WC.ChatLink(item.tip) then
 				forget(b)
 				return
 			end
 			if list.clickContext and WC.Mouse() then
-				local same = b.downPage == list.clickContext() and b.downIdent == item.ident
+				local same = b.downPage == list.clickContext() and b.downIdent == b.ident
 					and b.downTerms == item.mouseToken and b.downButton == button
 				forget(b)
 				if not same then return end
@@ -3595,79 +3585,69 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		return row
 	end
 
-	-- an entry's height at the list's width, from its words alone (kept on it while they and the width
-	-- are the same: a list of thousands is measured once, never at every draw)
-	-- A row's value (entry.right) and its name share the words' width: the value stands beside the name
-	-- while it takes no more of it than it leaves the name; a longer one stands on a line of its own under
-	-- the name, as wide as the words and wrapping there, so no value squeezes a name away or overflows its
-	-- row. vw: the value's own width (0: none). Returns whether it is beside, and the room it takes there.
-	local function valueBeside(vw, words)
-		if vw <= 0 then return true, 0 end
-		local rw = vw + 12
+	-- A live value reserves its sample's width beside the name. Longer values keep
+	-- their own line below it. Use the same probe and gap for measurement and paint.
+	local function valueBeside(right, sample, words)
+		local vw = math.ceil(math.max(right ~= "" and wide("row", right) or 0, sample and wide("row", sample) or 0))
+		if vw == 0 then return true, 0 end
+		local rw = vw + INSET
 		if rw <= words - rw then return true, rw end
 		return false, 0
 	end
-	local function measure(e, w, tail0, inline)
+	-- The slot owns both its height and the inputs that determine it. A second list
+	-- may show the same entry at a different width, even in a different grid.
+	local function measure(s, e)
+		local w = list.width
 		if e.room then return e.room end
 		if e.slab then return SLAB end
 		if e.slots then return Style.SlotGridHeight(#e.slots.items, w - 2 * INSET + 4) + 2 * SLOT_PAD end
 		-- a text area: always its lines tall, whatever it holds
 		if e.area then return 2 * PAD + math.ceil(Style.AREA_LINES * Style.SIZE.row * 1.25) end
-		-- a state row: its name's height and one caption line, whatever its state says
-		if e.state then
-			if e._mw == w and e._mt == tail0 and e._mn == e.name and e._mstate then return e._mh end
-			local size = e.icon and (e.iconSize or ICON) or nil
-			local z = Style.StateRow.Sizes()
-			local room = math.max(1, w - INSET - (size and size + 8 or 0) - tail0 - z.count)
-			local h = 2 * PAD + high("row", e.name or "", room, 2) + GAP + z.line
-			if size then h = math.max(h, size + 8) end
-			h = math.max(e.minHeight or 0, math.floor(h + 0.5))
-			e._mw, e._mt, e._mn, e._mstate, e._mh = w, tail0, e.name, true, h
-			return h
-		end
-		local g = e.cells and e._cols
-		if g then
-			local size = e.icon and (e.iconSize or ICON) or nil
-			local words = math.max(1, w - INSET - (size and size + 8 or 0) - tail0)
-			local room = math.max(1, words - g.width - CELL_GAP)
-			local nf, df = faces(e)
-			local h = 2 * PAD + high(nf, e.name or "", room, 2)
-			if (e.detail or "") ~= "" then h = h + GAP + high(df, e.detail, room, 0) end
-			if size then h = math.max(h, size + 8) end
-			return math.max(e.minHeight or 0, math.floor(h + 0.5))
-		end
-		if e._mw == w and e._mt == tail0 and e._mi == inline and e._mn == e.name and e._md == e.detail and e._mr == e.right
-			and e._mwt == e.weight then
-			return e._mh
-		end
 		local size = e.icon and (e.iconSize or ICON) or nil
-		local lead = INSET + (size and size + 8 or 0)
-		local tail = tail0 + (e.field == "search" and 28 or 0)
-		local right = (not e.money and e.right) or ""
-		local words = math.max(1, w - lead - tail)
-		local beside, rw = valueBeside(right ~= "" and math.ceil(wide("row", right)) or 0, words)
+		local tail = list.tail + (e.field == "search" and 28 or 0)
+		local words = math.max(1, w - INSET - (size and size + 8 or 0) - tail)
+		local g = e.cells and s.cols
+		local state = e.state and true or false
+		local inline = list.inline or e.inline
+		local right = not e.money and e.right or ""
 		local name, detail = e.name or "", e.detail or ""
+		if e.cells and not g and (e.facts or "") ~= "" then
+			detail = detail ~= "" and (e.facts .. "\n" .. detail) or e.facts
+		end
+		local grid = g and g.width
+		if s.words == words and s.size == size and s.minHeight == e.minHeight and s.grid == grid
+			and s.state == state and s.inline == inline and s.weight == e.weight and s.name == name
+			and s.detail == detail and s.right == right and s.sample == e.rightSample then return s.measured end
+		s.words, s.size, s.minHeight, s.grid = words, size, e.minHeight, grid
+		s.state, s.inline, s.weight, s.name = state, inline, e.weight, name
+		s.detail, s.right, s.sample = detail, right, e.rightSample
 		local nf, df = faces(e)
-		local h
-		if (inline or e.inline) and detail ~= "" then
-			local dw = math.min(math.ceil(wide(df, detail)), math.floor((words - rw) / 2))
-			h = 2 * PAD + high(nf, name, math.max(1, words - rw - dw - 10), 1)
+		local beside, rw = true, 0
+		if state then rw = Style.StateRow.Sizes().count
+		elseif grid then rw = grid + CELL_GAP
+		else beside, rw = valueBeside(right, e.rightSample, words) end
+		local room = math.max(1, words - rw)
+		local h = 2 * PAD
+		if state then
+			h = h + high("row", name, room, 2) + GAP + Style.StateRow.Sizes().line
+		elseif inline and not grid and detail ~= "" then
+			local dw = math.min(math.ceil(wide(df, detail)), math.floor(room / 2))
+			h = h + high(nf, name, math.max(1, room - dw - 10), 1)
 		else
-			local room = math.max(1, words - rw)
-			h = 2 * PAD + high(nf, name, room, 2)
-			-- the line under the name as many lines as it takes: the row grows to fit it (never cut)
+			h = h + high(nf, name, room, 2)
 			if detail ~= "" then h = h + GAP + high(df, detail, room, 0) end
 		end
-		if not beside then h = h + GAP + high("row", right, words, 2) end
+		if not beside then
+			h = h + GAP + math.max(high("row", right, words, 2), e.rightSample and high("row", e.rightSample, words, 2) or 0)
+		end
 		if size then h = math.max(h, size + 8) end
-		h = math.max(e.minHeight or 0, math.floor(h + 0.5))
-		e._mw, e._mt, e._mi, e._mn, e._md, e._mr, e._mh, e._mstate, e._mwt = w, tail0, inline, e.name, e.detail, e.right, h, nil, e.weight
-		return h
+		s.measured = math.max(e.minHeight or 0, math.floor(h + 0.5))
+		return s.measured
 	end
 
 	-- Every entry laid as numbers: its top and height (list.tops[i]), its label's (list.labelTops[i]),
 	-- each run's container (list.runs); frames only for what is in view (list:View). entries: { name,
-	-- detail, icon, atlas, iconSize, right, money, chevron, field, area, slots, slab, inline, tip (its link: a
+	-- detail, icon, atlas, iconSize, right, rightSample, money, chevron, field, area, slots, slab, inline, tip (its link: a
 	-- shift-click puts it in the chat box the player has open), label (its words, or
 	-- { text, big (a stop's name: the title face), right (words at its right end) }) }; fill(row, entry,
 	-- i) sets a row's content as it is given entry i; chevrons: whether any row has a chevron (every
@@ -3682,9 +3662,8 @@ function Style.List(content, onChoose, onOpen, onMenu)
 	-- the bar came and went each frame (2026-12-09).
 	local LAY_BUDGET = 3
 	local layOn
-	-- the columns of the run starting at entry i (it has cells, or a label with cols): every entry of
-	-- the run given them (entry._cols = { titles, w, off (each column's right edge from the last's),
-	-- width, under })
+	-- Measure a run once, including the names. A grid that cannot hold them
+	-- on one line leaves its facts to the detail line under each name.
 	local function columns(entries, i, width, tail)
 		local first = entries[i]
 		local titles = type(first.label) == "table" and first.label.cols or nil
@@ -3692,21 +3671,12 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		local function widen(j, text, face)
 			g.w[j] = math.max(g.w[j] or 0, math.ceil(wide(face, text or "")))
 		end
-		local run = {}
+		local last, n = i - 1, titles and #titles or 0
 		for k = i, #entries do
 			local e = entries[k]
 			if k > i and (e.label or not e.cells) then break end
-			if e.cells then
-				run[#run + 1] = e
-				-- its own detail as given, whatever an earlier lay made of it
-				if e._note == nil then e._note = e.detail or false end
-				e.detail = e._note or nil
-			end
-		end
-		-- as many columns as titles, else as the widest row's cells (a cell may be nil: unknown)
-		local n = titles and #titles or 0
-		if not titles then
-			for _, e in ipairs(run) do
+			last = k
+			if e.cells and not titles then
 				for j in pairs(e.cells) do n = math.max(n, j) end
 			end
 		end
@@ -3716,31 +3686,26 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			g.names[j] = type(t) == "table" and t.text or t
 			g.left[j] = type(t) == "table" and t.left == true
 			widen(j, g.names[j], "caption")
-			for _, e in ipairs(run) do widen(j, e.cells[j] or Style.UNKNOWN, "row") end
+			if type(t) == "table" and t.sample then widen(j, t.sample, "row") end
+			for k = i, last do
+				local cells = entries[k].cells
+				if cells then widen(j, cells[j] or Style.UNKNOWN, "row") end
+			end
 		end
 		g.width = 0
 		for j = n, 1, -1 do
 			g.off[j] = g.width + (j < n and CELL_GAP or 0)
 			g.width = g.off[j] + g.w[j]
 		end
-		-- a grid while every name stands on one line beside it, else rows with their facts in words
-		local fits = true
-		for _, e in ipairs(run) do
-			local size = e.icon and (e.iconSize or ICON) or nil
-			local room = width - INSET - (size and size + 8 or 0) - tail - g.width - CELL_GAP
-			if wide("row", e.name or "") > room then fits = false end
-		end
-		for _, e in ipairs(run) do
-			if fits then
-				e._cols = g
-			else
-				e._cols = nil
-				local facts = e.facts ~= "" and e.facts or nil
-				e.detail = facts and e._note and (facts .. "\n" .. e._note) or facts or e._note or nil
+		for k = i, last do
+			local e = entries[k]
+			if e.cells then
+				local size = e.icon and (e.iconSize or ICON) or nil
+				local room = width - INSET - (size and size + 8 or 0) - tail - g.width - CELL_GAP
+				if wide(faces(e), e.name or "") > room then return end
 			end
 		end
-		first._cols = fits and g or nil
-		return first._cols
+		return g
 	end
 	-- An entry { room = h } is h of room between the rows, never a row or a stop (no key: a fact), where
 	-- the page lays what is not rows in its order among them (a panel's facts and tables between its
@@ -3783,7 +3748,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		local entries = self.entries
 		local n = #entries
 		if self.laid >= n then return end
-		local tops, width, tail, inline, gap = self.tops, self.width, self.tail, self.inline, self.gap
+		local tops, width, tail, gap = self.tops, self.width, self.tail, self.gap
 		local y = self.y
 		local function close(i)
 			local first = self.first
@@ -3800,21 +3765,22 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			if below and -y > below then break end
 			i = i + 1
 			local e = entries[i]
-			-- a row laid is identified (what is painted and clicked holds its identity)
-			Style.Ident(entries, i)
 			local label = e.label
 			-- a label, a field, a slab or a room ends a run: a field and a slab are their own. So does a
 			-- row that begins one (e.run: a section of rows with no label of its own, after another's),
 			-- and a row of another weight than the one above (the answer's own and what it points to
 			-- never share a box: the player, 2026-12-11)
 			local alone = e.slab or e.field or e.room
-			if (e.cells or (type(label) == "table" and label.cols)) and (label or not (i > 1 and entries[i - 1].cells)) then
-				columns(entries, i, width, tail)
+			local prev = entries[i - 1]
+			local g
+			if e.cells and not label and prev and (prev.cells or type(prev.label) == "table" and prev.label.cols) then
+				g = tops[i - 1].cols
+			elseif e.cells or type(label) == "table" and label.cols then
+				g = columns(entries, i, width, tail)
 			end
 			-- a label of no words whose titles are not drawn (its run is no grid) is no label at all: no
 			-- line, no break (R16 hoj: empty boxes between one section's rows)
-			if type(label) == "table" and (label.text or "") == "" and not (e._cols and e._cols.titles) then label = nil end
-			local prev = i > 1 and entries[i - 1] or nil
+			if type(label) == "table" and (label.text or "") == "" and not (g and g.titles) then label = nil end
 			local starts = not label and not alone and prev and not (prev.slab or prev.field or prev.room)
 				and (e.run or prev.weight ~= e.weight)
 			if label or alone or starts then close(i - 1) end
@@ -3824,7 +3790,6 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				local big = type(label) == "table" and label.big
 				local room = i == 1 and LABEL_OPEN or LABEL_ROOM
 				-- columns' titles that do not fit beside the label's words stand on a line under them
-				local g = e._cols
 				if g and g.titles then
 					local words = type(label) == "table" and label.text or label
 					g.lift = LABEL_X + wide(big and "row" or "caps", words or "") + 16 + g.width > width - tail
@@ -3833,14 +3798,14 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				self.labelTops[i] = { y = y, h = room + (big and 26 or 20) + (g and g.lift and 16 or 0) }
 				y = y - self.labelTops[i].h
 			end
-			local h = measure(e, width, tail, inline)
 			local t = tops[i] or {}
-			t.y, t.h = y, h
+			t.cols, t.y, t.ident = g, y, Style.Ident(entries, i)
+			t.h = measure(t, e)
 			tops[i] = t
 			if not alone then self.first = self.first or i end
 			-- its place in its run, for the bands
 			t.nth = alone and 0 or i - self.first + 1
-			y = y - h - (i < n and (gap + (e.slab and 6 or 0)) or 0)
+			y = y - t.h - (i < n and (gap + (e.slab and 6 or 0)) or 0)
 			if alone then close(i) end
 		end
 		self.laid, self.y = i, y
@@ -3905,7 +3870,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		row.text:SetFontObject(Style.FONT[nf])
 		row.detail:SetFontObject(Style.FONT[df])
 		for _, fs in ipairs(row.cellFs or {}) do fs:Hide() end
-		local g = e.cells and e._cols
+		local g = e.cells and s.cols
 		if g then
 			local tail = list.tail
 			local words = math.max(1, w - lead - tail)
@@ -3982,7 +3947,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		row.right:ClearAllPoints()
 		row.right:SetWidth(0)
 		row.right:SetMaxLines(1)
-		local beside, rw = valueBeside(row.right:IsShown() and math.ceil(row.right:GetStringWidth()) or 0, words)
+		local beside, rw = valueBeside(row.right:IsShown() and row.rawRight or "", e.rightSample, words)
 		if beside then row.right:SetPoint("RIGHT", -tail, Style.Line(Style.SIZE.row)) end
 		local room = math.max(1, words - rw)
 		local top = not beside or (row.detail:GetText() or "") ~= ""
@@ -4078,7 +4043,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				l.right:SetText(right)
 				-- its columns' titles over the run's cells (Style.List's columns)
 				for _, fs in ipairs(l.cols or {}) do fs:Hide() end
-				local g = e._cols
+				local g = s.cols
 				local titles = g and g.titles and g.names
 				if titles then
 					l.cols = l.cols or {}
@@ -4111,17 +4076,18 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				l:SetPoint("RIGHT", content, "RIGHT", -self.tail, 0)
 				l:Show()
 			end
-			if -s.y + s.h >= lo and measure(e, self.width, self.tail, self.inline) ~= s.h then
-				-- its words changed since it was laid (a name come): the list laid anew
-				return self:Relay(entries, self.top, self.gap, indent, self.inline, self.width, self.chevrons)
-			end
 			if -s.y + s.h >= lo and not e.room then
+				-- A name may have arrived since layout. Reflow only when the height changed.
+				if measure(s, e) ~= s.h then
+					return self:Relay(entries, self.top, self.gap, indent, self.inline, self.width, self.chevrons)
+				end
 				nr = nr + 1
 				local row = self.rows[nr] or makeRow()
 				-- painted, and where, before it is filled: what fills it may ask whether it is in sight
-				row.entry, row.at = e, i
+				row.entry, row.at, row.ident = e, i, s.ident
 				self.painted[i] = row
 				if self.fill then self.fill(row, e, i) end
+				if e.cells and not s.cols then row:SetLines(e.name, s.detail) end
 				layRow(row, e, i, indent)
 				-- a hairline under each row, none under a run's last (its container's foot), a
 				-- field's or a slab's
@@ -4130,9 +4096,8 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				-- a row read across (its value on its name's line, nothing under it) is banded every
 				-- other one of its run; a row with a line under its name never (Style.Band)
 				row.band:SetShown(s.nth % 2 == 0 and s.nth > 0 and (e.right or e.money or e.number or e.cells) ~= nil
-					and (e.detail == nil or e.detail == "" or self.inline or e.inline) == true)
+					and (row.rawDetail == "" or self.inline or e.inline) == true)
 				row:Show()
-				self.painted[i] = row
 			end
 		end
 		for j = nr + 1, #self.rows do
@@ -4174,7 +4139,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 	-- the row painted for the entry whose identity is ident, if it is in view
 	function list:RowOf(ident)
 		for _, row in pairs(self.painted) do
-			if row.entry and row.entry.ident == ident then return row end
+			if row.ident == ident then return row end
 		end
 	end
 	return list

@@ -1,5 +1,6 @@
 """Offline row-contract and layout regressions shared by Counter, Errands and the Chat panel."""
 import unittest
+from pathlib import Path
 
 import harness_counter
 import harness_errands
@@ -45,6 +46,47 @@ class PageChromeTests(unittest.TestCase):
             assert(R.IsStop(R.Thing {disabled=true}))
             local action = {words="Go"}
             assert(R.Action(R.Command {disabled=true, action=action}) == action)
+        """)
+
+    def test_list_owns_layout(self):
+        harness_counter.load().execute(r"""
+            local S = WC.Style
+            local function frozen(t)
+                return setmetatable({}, {__index=t, __newindex=function(_, k) error("list wrote " .. k) end})
+            end
+            local data = {key="pair", name="Target creature", label={text="HERE", cols={"Count"}},
+                detail="note", cells={"10"}, facts="10 kills"}
+            local pair = frozen(data)
+            local tick = {key="pair", name="B", right="…", rightSample=S.YARD_SAMPLE}
+            local rows = {pair, frozen(tick), frozen({name="C", state={words="Done"}})}
+            local function fill(row, e)
+                row:SetLines(e.name, e.detail)
+                row:SetRight(e.right)
+                row:SetState(e.state)
+            end
+            local function draw(w)
+                local f = CreateFrame("Frame")
+                f:SetWidth(w)
+                local l = S.List(f)
+                l:View(0, 500)
+                assert(l:Pick(rows, "pair#2") == 2)
+                l:Lay(rows, 0, 0, 0, false, fill)
+                l:Through()
+                return l
+            end
+            local wide, narrow = draw(400), draw(120)
+            local h = narrow.tops[2].h
+            for _, value in ipairs({"85 yd", "1,020 yd"}) do
+                tick.right = value
+                wide:Paint()
+                narrow:Paint()
+                assert(wide.tops[1].cols and wide.painted[1].detail:GetText()=="note")
+                assert(not narrow.tops[1].cols and narrow.painted[1].detail:GetText()=="10 kills\nnote")
+                assert(narrow.tops[2].h == h and narrow:RowOf("pair#2").right.points[1][1]=="TOPLEFT")
+                assert(wide:RowOf("pair#2").right.points[1][1]=="RIGHT")
+            end
+            assert(S.Ident({rows[2]}, 1)=="pair" and S.Ident(rows, 2)=="pair#2")
+            for _, row in ipairs(rows) do assert(next(row)==nil) end
         """)
 
     def test_tool_chart_header_and_gutter(self):
@@ -174,6 +216,26 @@ class PageChromeTests(unittest.TestCase):
             toggle(function() return STEPS[3].at end, function(v) STEPS[3].at=v end)
         """)
 
+    def test_counter_reload_keeps_open_search(self):
+        lua = harness_counter.load()
+        lua.execute("""
+            TAB(PAGE)
+            for _, fn in ipairs(PAGE.hooks.OnShow or {}) do fn(PAGE) end
+            local x = WC.AuctionBuying
+            x.query = "cloth"
+            x.tool:Push(x.front)
+            local tab, tool, cat, front, items = TAB, x.tool, x.cat, x.front, x.front.items
+            function checkReload()
+                assert(WC.AuctionBuying == x and TAB == tab and x.cat == cat and x.tool == tool)
+                assert(tool:Top() == front and x.front == front and x.query == "cloth")
+                assert(front.items ~= items)
+                tool:Draw()
+            end
+        """)
+        for name in ("AuctionBuying.lua", "AuctionCounter.lua"):
+            lua.execute(Path(harness_counter.BAGS, name).read_text(encoding="utf-8"))
+        lua.execute("checkReload()")
+
     def test_sell_queries_only_during_selected_refresh(self):
         harness_counter.load().execute("""
             PLAN = {{key="a",id=4234,name="Stock",q=1,p=100,post=true,link="item:4234",deposit=2}}
@@ -188,6 +250,10 @@ class PageChromeTests(unittest.TestCase):
                 R.Action(row); R.Cant(row); R.IsDim(row); R.IsStop(row); R.PointerLit(row)
             end
             assert(#ASKED_LOOKS==0 and not row.ident and not row._mw)
+            POSTING = {link=row.e.link, made=9, total=11}
+            local post = selling.items(t)[1]
+            assert(post.right=="Posting 9 of 11" and post.rightSample=="Posting 99 of 11")
+            POSTING = nil
             t:Push(selling)
             assert(#ASKED_LOOKS==1)
             for i=1,5 do

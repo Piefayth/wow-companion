@@ -42,9 +42,10 @@ function R.PointerLit(row)
 	return row and (row.kind == "door" or row.kind == "command") or false
 end
 
--- Each list position has its own identity and Style.List measurement cache, even
--- when two positions (or two pages) display the same source row.
+-- Display fields belong to one position in a snapshot. Look up its identity lazily,
+-- even when a caller reuses the same source at several positions.
 local function displayValue(row, key)
+	if key == "ident" then return WC.Style.Ident(row.entries, row.index) end
 	local spec = row.source
 	if key == "icon" then
 		local icon = spec.icon
@@ -54,8 +55,8 @@ local function displayValue(row, key)
 	return spec[key]
 end
 local display = { __index = displayValue }
-function R.Display(spec)
-	local row = setmetatable({source = spec}, display)
+function R.Display(spec, entries, index)
+	local row = setmetatable({source = spec, entries = entries, index = index}, display)
 	local icon = rawget(spec, "icon")
 	if type(icon) == "table" then
 		row.icon, row.atlas = icon.file or icon.atlas, icon.atlas ~= nil
@@ -77,7 +78,7 @@ local lists = setmetatable({}, { __mode = "k" })
 local function fill(rows, specs, deadline)
 	for i = #rows + 1, #specs do
 		if deadline and debugprofilestop() >= deadline then return end
-		local row = R.Display(specs[i])
+		local row = R.Display(specs[i], rows, i)
 		rows[i] = row
 		if row.kind == "door" and not row.slab then rows.chevrons = true end
 	end

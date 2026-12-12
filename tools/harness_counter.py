@@ -459,6 +459,7 @@ WC = {
 	Send = function(msg, ...) for _, fn in ipairs(BUS[msg] or {}) do fn(...) end end, Say = function(t) SAID = t end,
 	HasAtlas = function() return true end, Mouse = function() return false end, ChatLink = function() return false end, Pointed = function() end,
 	MarkFocusable = function(f) if f then f.focusable = true end end,
+	AimCursor = function(frame, button) frame.cursor = button end,
 	MarkIgnored = function(f) if f then f.ignored = true end end, RereadCursor = function() end,
 	HoldCursor = function(f) HELD = f end, SetCursorAnchor = function(f, x, to) CURSOR_ANCHOR = { f, x, to } end,
 	AfterCombat = function(f) f() end, Use = function() end, Has = function() end,
