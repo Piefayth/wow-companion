@@ -190,6 +190,7 @@ local function activity(steps, event, text, thought, count)
     WC.Jobs.Preview({kind=0,slot="",lead=10,attempt=1,round=0,revision=n,phase=event==0 and 1 or 2,
         tool=event==0 and 0 or 1,tool_event=event,caption=event==0 and "Thinking" or text,detail=text,
         steps=steps,total_steps=count or #steps,active_tools=active,active_helpers=0,thought=thought or ""})
+    assert(line.fs:GetAlpha()==1 and not t.motion.ink[line.fs], "command blink: "..line.fs:GetAlpha())
 end
 local function step(status,label,secs) return {status=status,tool=1,label=label,secs=secs or 0} end
 local a,b,c = step(1,"Reading |T"),step(2,"Searching",2),step(3,"Checking",4)

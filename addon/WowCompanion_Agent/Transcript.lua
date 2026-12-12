@@ -995,12 +995,10 @@ function Transcript:SetLive(live, detail, header, text, omitted, view)
 	if view == live.view and detail == live.detail and text == live.text and omitted == live.omitted then return end
 	local at = anchor(self)
 	if view ~= live.view or detail ~= live.detail then
-		local before = live.line.fs:GetText()
 		live.view, live.detail = view, detail
 		local parallel = view and view.tool_event == 1 and view.active_tools > 1
 		local tag = parallel and ("(+" .. (view.active_tools - 1) .. ")  ")
 		live.line.fs:SetText(view and statusText(view.tool_event, detail, tag, view.phase) or detail)
-		self.motion:Reveal(live.line.fs, before)
 		paintDetails(self, live)
 	end
 	if text ~= live.text or omitted ~= live.omitted then
@@ -1034,7 +1032,6 @@ function Transcript:EndLive(live, text, answered)
 				-- Only the header and outcome remain on a cancelled or failed turn.
 				releaseCancel(self, row)
 				detachLive(self, live)
-				self.motion:Finish(live.line.fs)
 				row.reserve = nil
 				row.fs:SetText(live.header or row.fs:GetText())
 				live.line.fs:SetText(text)
