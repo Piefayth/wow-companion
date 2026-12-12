@@ -19,6 +19,7 @@ local LOG_KEEP = WC.Companion.LOG_KEEP
 -- cannot do any of that (one font, no hanging indent), so this is a scroll
 -- frame of font strings, one per line, stacked top to bottom.
 local TURN_GAP, PARA_GAP, LINE_SPACING = 14, 7, 2
+local STATUS_GAP, HIT_PAD, DISCLOSURE = 10, 4, 16
 local QUOTE_IN = 20 -- a quote's text in from the line, its vine in the room
 -- The scroll frame is the chat well's transcript rect (Window.lua,
 -- docs/ui-layout.md) and the backings fill it edge to edge; the text keeps
@@ -102,7 +103,13 @@ end
 
 local function closeDrawer(t, live)
 	if live.drawer then
-		give(t.pool.drawer, live.drawer)
+		local f = live.drawer
+		t.motion:Roll(nil)
+		for _, fs in ipairs(f.lines) do t.motion:Finish(fs) end
+		t.motion:Finish(f.thought)
+		t.motion:Finish(f.earlier)
+		f.total = nil
+		give(t.pool.drawer, f)
 		live.drawer = nil
 	end
 end
@@ -481,11 +488,12 @@ function Transcript:Place(row, y, width)
 		height = row.fixed or fs:GetStringHeight()
 		local live = row.live
 		if live and live.toggle then
-			live.toggle:SetSize(room, height)
-			live.toggle.label:SetWidth(math.max(1, math.min(room, row.reserve) - 8))
+			live.toggle:SetSize(room, height + 2 * HIT_PAD)
+			live.toggle.label:SetWidth(math.max(1, math.min(room, row.reserve) - DISCLOSURE - 8))
 			if live.drawer then
 				live.drawer:SetWidth(room)
-				height = height + PARA_GAP + live.drawer:GetHeight()
+				live.drawer.track:SetWidth(math.max(1, room - QUOTE_IN - PARA_GAP))
+				height = height + STATUS_GAP + live.drawer:GetHeight()
 			end
 		end
 	end
@@ -834,9 +842,10 @@ end
 
 function Transcript:AddLive(header, text)
 	local head = self:Row(HEAD_FONT, header, 0, TURN_GAP, nil, nil, nil, "claude", nil, true)
-	local line = self:Row(NOTE_FONT, text, 0, 3, 0.66, 0.70, 0.76, nil, nil, true)
-	local body = self:Row(BODY_FONT, "", 0, 0, 0.86, 0.83, 0.76)
+	local line = self:Row(NOTE_FONT, text, 0, STATUS_GAP, 0.66, 0.70, 0.76, nil, nil, true)
+	local body = self:Row(BODY_FONT, "", 0, STATUS_GAP, 0.86, 0.83, 0.76)
 	local live = { head = head, line = line, body = body }
+	head.part, line.part, body.part = "head", "line", "body"
 	self.live, line.live = live, live
 	return live
 end
@@ -904,7 +913,13 @@ local function detailsButton(t)
 		local b = WC.ChildFrame("Button", t.content, true)
 		WC.MarkIgnored(b)
 		b.label = note(b, "RIGHT")
-		b.label:SetPoint("RIGHT")
+		b.label:SetPoint("RIGHT", -DISCLOSURE, 0)
+		b.arrow = b:CreateTexture(nil, "OVERLAY")
+		b.arrow:SetSize(12, 12)
+		b.arrow:SetPoint("RIGHT")
+		b.arrow:SetAtlas("uitools-icon-chevron-right")
+		b.arrow:SetVertexColor(unpack(WC.Style.BRONZE))
+		WC.Style.Hover(b, nil, nil, 0.23):SetVertexColor(unpack(WC.Style.BRONZE))
 		b.label:SetTextColor(0.86, 0.70, 0.45)
 		b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 		b:SetScript("OnClick", function(_, button)
@@ -915,26 +930,46 @@ local function detailsButton(t)
 	end)
 end
 
-local MAX_LINES = 6
-local function drawer(t, lineHeight)
+local function setDetailsCombat(b, combat)
+	WC.Style.Inert(b, combat)
+	b:SetEnabled(not combat)
+	b:SetAlpha(combat and 0.45 or 1)
+end
+
+WC.Module("ActivityDetails"):On("COMBAT_CHANGED", function(combat)
+	local window = WC.Companion.built()
+	local live = window and window.messages and window.messages.live
+	if live and live.toggle then setDetailsCombat(live.toggle, combat) end
+end)
+
+local MAX_LINES, STEP_GAP, BLEED = 6, 5, 2 -- leave room for icon edges and text shadows
+local function drawer(t, pitch)
 	return take(t.pool.drawer, function()
 		local f = WC.ChildFrame("Frame", t.content, true)
 		local band = f:CreateTexture(nil, "BACKGROUND")
 		band:SetAllPoints()
-		band:SetColorTexture(0.04, 0.06, 0.09, 0.68)
-		local bar = f:CreateTexture(nil, "BORDER")
-		bar:SetPoint("TOPLEFT")
-		bar:SetPoint("BOTTOMLEFT")
-		bar:SetWidth(2)
-		bar:SetColorTexture(0.73, 0.51, 0.27, 0.74)
+		WC.Style.Stone(band, "you")
+		local vine = WC.Style.Run(f, WC.Style.Vine("ThinVMid"), true, 64)
+		vine:SetWidth(16)
+		vine:SetPoint("TOPLEFT")
+		vine:SetPoint("BOTTOMLEFT")
+
+		-- Only the history scrolls. The earlier count and note stay below it.
+		f.clip = WC.ChildFrame("Frame", f, true)
+		f.clip:SetPoint("TOPLEFT", QUOTE_IN, BLEED - PARA_GAP)
+		f.clip:SetPoint("TOPRIGHT", -PARA_GAP, BLEED - PARA_GAP)
+		f.clip:SetClipsChildren(true)
+		f.track = WC.ChildFrame("Frame", f.clip, true)
+		f.track:SetPoint("TOPLEFT", 0, 0)
 		f.lines = {}
 		for i = 1, MAX_LINES do
-			local fs = note(f, "LEFT")
-			local y = -5 - (i - 1) * (lineHeight + LINE_SPACING)
-			fs:SetPoint("TOPLEFT", 10, y)
-			fs:SetPoint("TOPRIGHT", -6, y)
+			local fs = note(f.track, "LEFT")
+			local y = -BLEED - (i - 1) * pitch
+			fs:SetPoint("TOPLEFT", 0, y)
+			fs:SetPoint("TOPRIGHT", 0, y)
 			f.lines[i] = fs
 		end
+		f.earlier, f.thought = note(f, "LEFT"), note(f, "LEFT")
 		return f
 	end)
 end
@@ -948,38 +983,64 @@ local function paintDetails(t, live)
 	end
 	if not live.toggle then
 		live.toggle = detailsButton(t)
-		live.toggle:SetPoint("TOPLEFT", line.fs, "TOPLEFT")
+		live.toggle:SetPoint("TOPLEFT", line.fs, "TOPLEFT", 0, HIT_PAD)
+		setDetailsCombat(live.toggle, InCombatLockdown())
 	end
 	local count = v.total_steps > 0 and (" (" .. v.total_steps .. ")") or ""
 	local label = (live.expanded and "Hide" or "Details") .. count
 	live.toggle.label:SetText(label)
-	line.reserve = math.ceil(live.toggle.label:GetUnboundedStringWidthForText(label)) + 8
+	live.toggle.arrow:SetRotation(live.expanded and -math.pi / 2 or 0)
+	line.reserve = math.ceil(live.toggle.label:GetUnboundedStringWidthForText(label)) + DISCLOSURE + 8
 	if not live.expanded then return closeDrawer(t, live) end
+	local pitch = line.fixed + STEP_GAP
 	if not live.drawer then
-		live.drawer = drawer(t, line.fixed)
-		live.drawer:SetPoint("TOPLEFT", live.toggle, "BOTTOMLEFT", 0, -PARA_GAP)
+		live.drawer = drawer(t, pitch)
+		live.drawer:SetPoint("TOPLEFT", live.toggle, "BOTTOMLEFT", 0, HIT_PAD - STATUS_GAP)
 	end
 	local f = live.drawer
 	local room = MAX_LINES - (v.thought ~= "" and 1 or 0)
 	local shown = v.total_steps > room and room - 1 or v.total_steps
-	local used = 0
-	local function add(text)
-		used = used + 1
-		f.lines[used]:SetText(text)
-		f.lines[used]:Show()
-	end
-	for i = 1, shown do
-		local s = v.steps[i]
-		local tag = s.status == 1 and "live" or s.secs > 0 and (s.secs .. "s")
-		add(statusText(s.status, s.label, tag and (tag .. "  ·  ")))
-	end
 	local earlier = v.total_steps - shown
-	if earlier > 0 then
-		add("|cff909cad+" .. earlier .. (earlier == 1 and " earlier step|r" or " earlier steps|r"))
+	local added = f.total and v.total_steps - f.total or 0
+	f.clip:SetHeight(math.max(1, shown * pitch - STEP_GAP + 2 * BLEED))
+	f.clip:SetShown(shown > 0)
+	f.track:SetHeight(math.max(1, shown * pitch))
+	-- A clipped trailing row carries the oldest step out of a full drawer.
+	for i, fs in ipairs(f.lines) do
+		local s = v.steps[i]
+		if s then
+			local tag = s.status == 1 and "live" or s.secs > 0 and (s.secs .. "s")
+			fs:SetText(statusText(s.status, s.label, tag and (tag .. "  ·  ")))
+			fs:Show()
+			if not f.total or i <= added then t.motion:Reveal(fs) end
+		else
+			fs:Hide()
+		end
 	end
-	if v.thought ~= "" then add(statusText(0, v.thought)) end
-	for i = used + 1, MAX_LINES do f.lines[i]:Hide() end
-	f:SetHeight(10 + used * line.fixed + (used - 1) * LINE_SPACING)
+	if added < 0 then
+		t.motion:Roll(nil)
+	elseif added > 0 and f:IsVisible() then
+		-- Never scroll beyond the buffered lines and expose blank stone during a burst.
+		local travel = earlier > 0 and MAX_LINES - shown or shown
+		t.motion:Roll(f.track, added * pitch, travel * pitch)
+	end
+	local used = shown
+	local function footer(fs, text)
+		fs:SetShown(text ~= nil)
+		if not text then return end
+		local y = -PARA_GAP - used * pitch
+		fs:SetPoint("TOPLEFT", QUOTE_IN, y)
+		fs:SetPoint("TOPRIGHT", -PARA_GAP, y)
+		local before = f.total and fs:GetText()
+		fs:SetText(text)
+		t.motion:Reveal(fs, before)
+		used = used + 1
+	end
+	footer(f.earlier, earlier > 0 and ("|cff909cad+" .. earlier ..
+		(earlier == 1 and " earlier step|r" or " earlier steps|r")) or nil)
+	footer(f.thought, v.thought ~= "" and statusText(0, v.thought) or nil)
+	f.total = v.total_steps
+	f:SetHeight(2 * PARA_GAP + used * pitch - STEP_GAP)
 end
 
 local function reflowLive(t, live, at)
@@ -1016,7 +1077,7 @@ function Transcript:SetLive(live, detail, header, text, omitted, view)
 	if text ~= live.text or omitted ~= live.omitted then
 		local before = live.body.fs:GetText()
 		live.body.fs:SetText(formatDraft(live, text) .. (omitted and "…" or ""))
-		live.body.fixed, live.body.gap = text == "" and 0 or nil, text == "" and 0 or PARA_GAP
+		live.body.fixed = text == "" and 0 or nil
 		self.motion:Reveal(live.body.fs, before, true)
 		live.omitted = omitted
 	end
@@ -1069,32 +1130,38 @@ function Transcript:Batch(on)
 end
 
 function Transcript:SavePosition(slot)
-	local at = anchor(self)
+	local at, live = anchor(self), self.live
 	self.positions = self.positions or {}
-	self.positions[slot] = nil
-	if not at.index then return end
-	for i = at.index, #self.rows do
-		local row = self.rows[i]
-		if row.entry then
-			self.positions[slot] = { entry = row.entry, part = row.part, offset = at.offset }
-			return
-		end
-	end
+	local row = at.row
+	self.positions[slot] = {
+		entry = row and row.entry, part = row and row.part, offset = at.offset,
+		lead = live and live.lead, expanded = live and live.expanded,
+		y = not at.bottom and self.scroll:GetVerticalScroll() or nil,
+	}
 end
 
--- Replaying a conversation places the rows and restores the scroll offset once.
+-- History, the live answer and its drawer share one layout. A returning
+-- reader must never follow the temporary end of a partial transcript.
 function Transcript:Hold(holding, slot)
 	self.holding = holding or nil
 	if holding then return end
-	local at = self.positions and self.positions[slot]
-	if at then
-		for _, row in ipairs(self.rows) do
-			if row.entry == at.entry and row.part == at.part then
-				return self:Layout({ row = row, offset = at.offset })
-			end
+	local at, live = self.positions and self.positions[slot], self.live
+	local row
+	if at and live and live.lead == at.lead then
+		if at.expanded then
+			live.expanded = true
+			paintDetails(self, live)
+		end
+		if not at.entry then row = live[at.part] end
+	end
+	self.motion:Reset()
+	if not at or not at.y then return self:Layout({ bottom = true, restore = true }) end
+	if at.entry then
+		for _, candidate in ipairs(self.rows) do
+			if candidate.entry == at.entry and candidate.part == at.part then row = candidate break end
 		end
 	end
-	self:Layout({ bottom = true, restore = true })
+	self:Layout({ row = row, offset = at.offset, y = at.y })
 end
 
 function Transcript:Clear()
@@ -1106,7 +1173,7 @@ function Transcript:Clear()
 	self.rows, self.height, self.code, self.gap = {}, PAD_TOP, false, nil
 	self.quoting, self.quoteBar = nil, nil
 	self.live, self.extra = nil, nil
-	self.content:SetHeight(1)
+	if not self.holding then self.content:SetHeight(1) end
 end
 
 

@@ -287,6 +287,10 @@ SecureHandlerWrapScript = SecureHandlerWrapScript or function() end
 WC.Perf = { Wrap = function(_, fn) return fn end, Trace = function() end, Describe = function() end }
 FOCUSED_FRAME = nil
 WC.IsFocused = function(f) return FOCUSED_FRAME ~= nil and f == FOCUSED_FRAME end
+WC.ShowPassive = function(f)
+	assert(not InCombatLockdown() and f == WowCompanionPanel)
+	f:Show()
+end
 WC.ReturnFocus = function(f)
 	FOCUSED_FRAME = f
 	if WC.Panel and WC.Panel.OnFocusChanged then WC.Panel.OnFocusChanged() end
@@ -542,6 +546,20 @@ local after
 WC.Link.Run({kind="panel",title="Committed",sections={{kind="facts",rows={{kind="count",label="Found",n=50}}}}})
 assert(P.HistoryCount()==1 and P.Title()=="Committed" and not K.drafts[""])
 assert(FOCUSED_FRAME==focus and P.Frame():IsShown() and offset==35 and not K.ui.status:GetText():find("Live"))
+local function switch(slot)
+    local previous=VIEW_SLOT
+    VIEW_SLOT=slot
+    P.OnConversation(slot,previous)
+end
+scroll.GetVerticalScrollRange=function() return 120 end
+switch("l1")
+P.Open({title="Other",sections={{kind="facts",rows={{kind="count",label="N",n=1}}}}},"l1")
+offset=91
+switch("")
+assert(offset==35 and P.Title()=="Committed","panel borrowed the other conversation's position")
+switch("l1")
+assert(offset==91)
+switch("")
 show("Temporary")
 P.ClearDraft("")
 assert(P.HistoryCount()==1 and P.Title()=="Committed" and P.Frame():IsShown())

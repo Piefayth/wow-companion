@@ -687,8 +687,13 @@ local function buildTabs(frame, messages)
 		foot:SetHeight(mouse and not chat and MOUSE_FOOT or FOOT)
 		askWell:SetShown(mouse and chat)
 		askLine:Fit()
-		chatWell:SetPoint("BOTTOMRIGHT", footRule, "TOPRIGHT", 0, mouse and ASK_H or 0)
-		if WC.Panel and WC.Panel.PlaceRoom then WC.Panel.PlaceRoom(frame) end
+		-- Lay out at the final width only. A temporary full-width transcript
+		-- can shrink its scroll range past the line the reader is on.
+		if frame.chatWell and WC.Panel then
+			WC.Panel.PlaceRoom(frame)
+		else
+			chatWell:SetPoint("BOTTOMRIGHT", footRule, "TOPRIGHT", 0, mouse and ASK_H or 0)
+		end
 	end
 
 	local requestBox = WC.Module("RequestBox")

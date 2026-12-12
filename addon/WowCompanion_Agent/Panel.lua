@@ -174,16 +174,6 @@ local cross = WC.RowCross(K, {
 })
 local function cancelHold() cross.Cancel() end
 
-local function findAskAndFoot(frame)
-	if frame.askWell and frame.footRule then return frame.askWell, frame.footRule end
-	local cw = frame.chatWell
-	if cw then
-		local _, rel = cw:GetPoint(2)
-		if rel then frame.footRule = rel end
-	end
-	return frame.askWell, frame.footRule
-end
-
 -- Build or reuse WowCompanionPanel (UIParent sibling focus root) and its unprotected content
 -- container (dev-load safe; never creates protected frames during combat lockdown).
 ensureUI = function(frame)
@@ -487,7 +477,7 @@ layout = function(frame)
 	local show = chatTab and P.IsOpen()
 	local mouse = WC.Mouse()
 	local cw = frame.chatWell
-	local askWell, footRule = findAskAndFoot(frame)
+	local askWell, footRule = frame.askWell, frame.footRule
 	local locked = InCombatLockdown()
 
 	if not locked then syncCombatAttrs(frame) end
@@ -524,14 +514,7 @@ layout = function(frame)
 		ui.root:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -RIM, -RULE_FOOT)
 		ui.root:SetPoint("BOTTOMLEFT", frame, "BOTTOMRIGHT", -(RIM + rightW), FOOT_TOP)
 		if showRoot then
-			if not ui.root:IsShown() then
-				local keepLog = not mouse and WC.IsFocused(frame)
-				if keepLog then K.returningFocus = true end
-				ui.root:Show()
-				-- Passive arrival: keep focus on Chat so R2 jumps to Panel when the player is ready.
-				if keepLog and WC.ReturnFocus then WC.ReturnFocus(frame) end
-				K.returningFocus = nil
-			end
+			WC.ShowPassive(ui.root)
 		elseif ui.root:IsShown() then
 			local wasPanel = not mouse and WC.IsFocused(ui.root)
 			ui.root:Hide()
@@ -548,34 +531,18 @@ layout = function(frame)
 
 	local visible = showRoot
 	if locked and not mouse then visible = ui.root:IsShown() end
+	-- A hidden Chat keeps its last width, not a temporary full-width layout.
+	if cw and footRule and chatTab and frame:IsShown() then
+		local inset = visible and -(rightW + seam + 6) or 0
+		cw:SetPoint("BOTTOMRIGHT", footRule, "TOPRIGHT", inset, mouse and ASK_H or 0)
+		if askWell then askWell:SetPoint("BOTTOMRIGHT", footRule, "TOPRIGHT", inset, 0) end
+		if frame.messages and frame.messages.Layout then frame.messages:Layout() end
+	end
 	if not visible then
 		ui.spineHost:Hide()
 		WC.Window.RefreshPage(frame)
 		hideSurfaces()
-		if cw and footRule then
-			cw:ClearAllPoints()
-			cw:SetPoint("TOPLEFT", RIM, -RULE_FOOT)
-			cw:SetPoint("BOTTOMRIGHT", footRule, "TOPRIGHT", 0, mouse and ASK_H or 0)
-			if askWell then
-				askWell:ClearAllPoints()
-				askWell:SetPoint("BOTTOMLEFT", footRule, "TOPLEFT")
-				askWell:SetPoint("BOTTOMRIGHT", footRule, "TOPRIGHT")
-			end
-			if frame.messages and frame.messages.Layout then frame.messages:Layout() end
-		end
 		return
-	end
-
-	if cw and footRule then
-		cw:ClearAllPoints()
-		cw:SetPoint("TOPLEFT", RIM, -RULE_FOOT)
-		cw:SetPoint("BOTTOMRIGHT", footRule, "TOPRIGHT", -(rightW + seam + 6), mouse and ASK_H or 0)
-		if askWell then
-			askWell:ClearAllPoints()
-			askWell:SetPoint("BOTTOMLEFT", footRule, "TOPLEFT")
-			askWell:SetPoint("BOTTOMRIGHT", footRule, "TOPRIGHT", -(rightW + seam + 6), 0)
-		end
-		if frame.messages and frame.messages.Layout then frame.messages:Layout() end
 	end
 
 	local spineX = RIM + leftW + seam / 2
@@ -1268,13 +1235,31 @@ function P.Open(spec, slot)
 	return ("panel opened: %s"):format(saved.title or saved.to or "Panel")
 end
 
-function P.OnConversation(slot)
+-- The same scroll frame serves every conversation. Keep its reading state
+-- with the page, never apply an old cursor to a replacement answer.
+local reading = {}
+function P.OnConversation(slot, previous)
 	cancelHold()
-	K.nav = nil
-	K.chosen = nil
-	K.hovered = nil
+	local ui = K.ui
+	if ui then
+		if previous then
+			local record = activeRecord(previous)
+			reading[previous] = record and { record = record, nav = K.nav,
+				chosen = K.chosen, y = ui.scroll:GetVerticalScroll() }
+		end
+		ui.motion:Reset()
+		ui.list:Reset()
+	end
+	local at = reading[slot]
+	reading[slot] = nil
+	if at and at.record ~= activeRecord(slot) then at = nil end
+	K.nav, K.chosen, K.hovered = at and at.nav, at and at.chosen, nil
 	layout()
 	draw()
+	if K.ui and P.IsOpen() then
+		K.ui.scroll:UpdateScrollChildRect()
+		K.ui.scroll:SetVerticalScroll(at and at.y or 0)
+	end
 end
 
 function P.OnTab(frame, tabId)
@@ -1289,7 +1274,6 @@ function P.OnWindowShow(frame)
 end
 
 function P.OnFocusChanged()
-	if K.returningFocus then return end
 	layout()
 	if P.IsOpen() then draw() end
 end

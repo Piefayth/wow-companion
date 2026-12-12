@@ -315,27 +315,28 @@ replayLog = WC.Perf.Wrap("Agent replay", function()
 	if not frame then return end
 	local messages = frame.messages
 	messages:Hold(true)
+	messages:Clear()
 	for _, entry in ipairs(WowCompanionAgentDB.log or {}) do
 		if (entry.slot or "") == K.viewSlot then
 			showLine(entry)
 		end
 	end
+	renderPending()
 	messages:Hold(false, K.viewSlot)
 end)
 
 function WowCompanion_ViewSlot() return K.viewSlot end
 
 function WowCompanion_SetConversation(slot)
-	if K.logWindow then K.logWindow.messages:SavePosition(K.viewSlot) end
+	local previous = K.viewSlot
+	if K.logWindow then K.logWindow.messages:SavePosition(previous) end
 	K.viewSlot = slot or ""
 	local frame = logFrame()
 	if not frame then return end
 	frame.selectAsk(K.viewSlot)
 	setUnread(K.viewSlot, false)
-	if WC.Panel and WC.Panel.OnConversation then WC.Panel.OnConversation(K.viewSlot) end
-	frame.messages:Clear()
+	if WC.Panel and WC.Panel.OnConversation then WC.Panel.OnConversation(K.viewSlot, previous) end
 	replayLog()
-	renderPending()
 end
 
 -- What the helper is allowed to ask for. A dispatch table rather than loadstring on
@@ -549,8 +550,6 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		local function initWindow()
 			if not logFrame() then return end
 			replayLog()
-			paintConversations()
-			renderPending()
 		end
 		-- Gate window + item viewer build on WC.AfterCursor (both lockdown and Combat restriction
 		-- clear) so SmartNavigation marks and WCWindowStop's permanent cursor anchor run synchronously.
