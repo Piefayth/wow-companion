@@ -1,8 +1,9 @@
+-- dev-load: never (the controller input frames and auction buyer are installed once at login)
 -- Simple Controller: Keyboard, an addon of the suite: it needs the core,
 -- SimpleController, for its notices (Say). Saved: SimpleControllerKeyboardDB. Other
 -- addons use it through SimpleControllerKeyboard (below): Toggle, Edit (a box of
 -- theirs, told when the keyboard closes), Search, Links, People, OnClosed (told the box
--- at every close: a box another addon focused lets go then), OnBought, Writable.
+-- at every close: a box another addon focused lets go then), SetBuyer, Writable.
 --
 -- The controller keyboard: its key (Keybindings > Simple Controller), pressed with a
 -- text box focused, or the controller's cursor on one (which it then focuses, no box
@@ -91,7 +92,7 @@ local frame, target, text, shifted, symbols, wrote
 local finishing -- SimpleControllerKeyboard.Edit's caller, told once the keyboard closes
 local closedWatchers = {} -- SimpleControllerKeyboard.OnClosed's: each told the box at every close
 local own -- "search" or "buy": a box the keyboard does the job of, never writing into it
-local quote -- { id, n, total, bought } while a buy is priced, or confirmed and unanswered
+local buyer, quote -- Market owns the transaction when installed. Otherwise the keyboard is standalone.
 local letters, grid, doneKey, symbolsKey = {}, {}, nil, nil
 local layers = {} -- each trigger's shortcuts, shown in the keys' place while it is held; off for the auction boxes
 local function hideLayers() for _, l in pairs(layers) do l:Hide() end end
@@ -206,10 +207,10 @@ local held, nextAt
 
 -- the price asked and not bought goes back to the house
 local function letGo()
-	if quote and not quote.bought then
-		quote = nil
-		C_AuctionHouse.CancelCommoditiesPurchase()
-	end
+	local q = quote
+	if not q or q.state == "sent" and not buyer then return end
+	quote = nil
+	if buyer then buyer.cancel(q) else C_AuctionHouse.CancelCommoditiesPurchase() end
 end
 
 -- the page or search open goes; the keys take the highlight back
@@ -268,9 +269,13 @@ end
 
 local function buy()
 	if quote then
-		if not quote.total then return end -- the house has not priced it yet
-		quote.bought = true
-		C_AuctionHouse.ConfirmCommoditiesPurchase(quote.id, quote.n)
+		if quote.state ~= "priced" then return end
+		if buyer then
+			if not buyer.buy(quote.id, quote.n, quote) then return end
+		else
+			quote.state = "sent"
+			C_AuctionHouse.ConfirmCommoditiesPurchase(quote.id, quote.n)
+		end
 		target:ClearFocus() -- rules: ok the box lets go after the buy, as Blizzard's Buy does
 		close()
 		return
@@ -282,8 +287,13 @@ local function buy()
 		say("Type how many to buy.")
 		return
 	end
-	quote = { id = id, n = n }
-	C_AuctionHouse.StartCommoditiesPurchase(id, n)
+	if buyer then
+		quote = buyer.buy(id, n)
+		if not quote then return end
+	else
+		quote = { id = id, n = n, state = "asking" }
+		C_AuctionHouse.StartCommoditiesPurchase(id, n)
+	end
 	doneLabel("Pricing")
 end
 
@@ -293,9 +303,12 @@ local function done()
 	close()
 end
 
--- told each purchase made here (itemID, quantity, total paid): the game's own
--- COMMODITY_PURCHASED never fires on this client
-local boughtWatchers = {}
+local function refreshQuote()
+	if not quote then return end
+	if quote.state == "ended" then quote = nil end
+	doneLabel(not quote and "Price" or quote.total and "Buy" or "Pricing")
+	draw()
+end
 
 local house = CreateFrame("Frame")
 for _, ev in ipairs({ "COMMODITY_PRICE_UPDATED", "COMMODITY_PRICE_UNAVAILABLE", "COMMODITY_PURCHASE_SUCCEEDED",
@@ -305,15 +318,14 @@ end
 house:SetScript("OnEvent", function(_, ev, _, total)
 	if not quote then return end
 	local name = C_Item.GetItemNameByID(quote.id) or ("item " .. quote.id)
-	if ev == "COMMODITY_PRICE_UPDATED" and not quote.bought then
-		quote.total = total
-		doneLabel("Buy")
-		draw()
-	elseif ev == "COMMODITY_PURCHASE_SUCCEEDED" and quote.bought then
-		for _, fn in ipairs(boughtWatchers) do pcall(fn, quote.id, quote.n, quote.total) end
+	if ev == "COMMODITY_PRICE_UPDATED" and quote.state ~= "sent" then
+		quote.total, quote.state = total, "priced"
+		refreshQuote()
+	elseif ev == "COMMODITY_PURCHASE_SUCCEEDED" and quote.state == "sent" then
 		say(("Bought %s x%d for %s; it comes by mail."):format(name, quote.n, money(quote.total)))
 		quote = nil
-	elseif ev ~= "COMMODITY_PRICE_UPDATED" then
+	elseif ev == "AUCTION_HOUSE_CLOSED" or ev == "COMMODITY_PRICE_UNAVAILABLE" and quote.state ~= "sent"
+		or ev == "COMMODITY_PURCHASE_FAILED" and quote.state == "sent" then
 		if ev == "COMMODITY_PRICE_UNAVAILABLE" then say(("Not %d %s listed any more."):format(quote.n, name)) end
 		if ev == "COMMODITY_PURCHASE_FAILED" then say(("Buying %s x%d failed."):format(name, quote.n)) end
 		quote = nil
@@ -967,7 +979,11 @@ SimpleControllerKeyboard = {
 	Links = function(kind) return KB.ChatLinks(kind) end,
 	-- who can be named now (People.lua), group first: name, from, also (other names they go by)
 	People = function() return KB.People() end,
-	OnBought = function(fn) boughtWatchers[#boughtWatchers + 1] = fn end,
+	SetBuyer = function(owner)
+		house:UnregisterAllEvents()
+		buyer = owner
+		return refreshQuote
+	end,
 	-- fn(box) told each time the keyboard closes, with the box it served: a box of another addon's,
 	-- focused by its owner, lets go of the focus then (a focused box keeps the pad's buttons)
 	OnClosed = function(fn) closedWatchers[#closedWatchers + 1] = fn end,

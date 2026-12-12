@@ -716,7 +716,7 @@ function Map.resolveFused(e, map, asker)
 	if not pack then return end
 	local npc = e.npc
 	local rev = T.EvidenceRev(facts, npc, map)
-	local dim = source == "shipped" and not T.HasLiveEvidence(facts, map, npc, 0) and (e.unseen or not (e.maps and e.maps[map]))
+	local dim = source == "shipped" and not T.HasLiveEvidence(facts, map, npc) and (e.unseen or not (e.maps and e.maps[map]))
 	if rec and rec.rev == rev then
 		if asker then views[asker] = rec end
 		return rec.view, dim, false
@@ -726,10 +726,10 @@ function Map.resolveFused(e, map, asker)
 		Store.want(asker, slot, Store.RANK.extent, function()
 			local fp = rec and rec.entry or C.Fused.Get(npc, map, pace)
 			local view = fp
-			local after = C.Fused.EffectiveCutoff(fp)
-			if fp and T.HasLiveEvidence(facts, map, npc, after) then
+			local through = C.Fused.PackedThrough(fp, facts)
+			if fp and T.HasLiveEvidence(facts, map, npc, through) then
 				local m = C.Map(map)
-				local ev = T.LiveEvidence(facts, map, m, npc, after, pace)
+				local ev = T.LiveEvidence(facts, map, m, npc, through, pace)
 				view = C.Fused.MergeLive(fp, ev, m, pace)
 			end
 			if view then

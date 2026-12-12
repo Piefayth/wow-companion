@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
 from harness_counter import ROOT  # noqa: E402
 from harness_mail import load  # noqa: E402
+import test_errand_kinds  # noqa: E402
 
 
 WALK = r"""
@@ -817,6 +818,9 @@ def main():
     # real Mail.lua: after our own Send succeeds, draft.kept is set so the Send door reads "none"
     # while draft.to still remembers the recipient for the next mail's To field
     ml = luagame.runtime()
+    ml.execute(test_errand_kinds.GAME)
+    test_errand_kinds.load_errands(ml)
+    ml.execute("for _, m in ipairs(MODULES) do if m.Enable then m:Enable() end end")
     ml.execute(r"""
         local events
         function CreateFrame()
@@ -841,25 +845,55 @@ def main():
         SendMail = function() end
         C_Mail = { IsCommandPending = function() return false end }
         WowCompanionMarketDB = {}
-        WC = { 
-            Trade = { Me = function() return "Me" end, Record = function() return {} end },
-            House = { Pays = function(t) return t end },
-            Style = { HeadIndicator = function() end, RedrawHeadIndicators = function() end },
-            Send = function() end, Say = function() end,
-        }
+        WC.Trade.Me = function() return "Me" end
+        WC.Trade.Record = function() return {} end
+        WC.House = { Pays = function(t) return t end }
+        WC.Style = { HeadIndicator = function() end, RedrawHeadIndicators = function() end }
+        local send = WC.Send
+        WC.Send = function(msg, ...)
+            send(msg)
+            if msg == "MAIL_SENT" then HEARS.MAIL_SENT(...) end
+        end
     """)
     luagame.gate(ml)
     ml.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", "Mail.lua"), encoding="utf-8").read())
     ml.execute(r"""
         FIRE("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", Enum.PlayerInteractionType.MailInfo)
         WC.Mail.draft.to, WC.Mail.draft.subject = "Bank Alt", "Hello"
-        local function doSend() return WC.Press("test", function() assert(WC.Mail.Send()) end) end
+        function doSend() return WC.Press("test", function() assert(WC.Mail.Send()) end) end
         doSend()
         FIRE("MAIL_SEND_SUCCESS")
     """)
     want("after our own Send succeeds: recipient kept for next To field, draft marked done (kept)",
          (ml.eval("WC.Mail.draft.to"), ml.eval("WC.Mail.draft.subject"), ml.eval("WC.Mail.draft.kept")),
          ("Bank Alt", "", True))
+
+    ml.execute("""
+        local M, E = WC.Mail, WC.Errands
+        local id = assert(E.Add{ text="Mail", done={sent={to="Bank Alt",items={[25]=3},money=75}} })
+        HasSendMailItem = function(i) return i == 1 end
+        GetSendMailItem = function() return "Kit", 25, nil, 3 end
+        for _, result in ipairs({"MAIL_FAILED", "MAIL_SEND_SUCCESS"}) do
+            M.draft.to, M.draft.money, M.draft.by = "Bank Alt", 75, id
+            doSend()
+            FIRE("MAIL_CLOSED")
+            assert(not M.Open() and M.Sending().state == "out")
+            FIRE("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", 17)
+            assert(M.Sending().state == "out")
+            FIRE("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", 17)
+            M.draft.to = "New draft"
+            assert(not M.CanSend() and M.Sending().by == id)
+            FIRE(result)
+            FIRE("MAIL_SEND_SUCCESS")
+            assert(M.draft.to == "New draft")
+            if result == "MAIL_FAILED" then
+                assert(M.Sending().state == "failed" and M.Sending().why == "Failed")
+                assert(not E.Get(id).doneAt and SENT.MAIL_SENT == 1)
+            else
+                assert(M.Sending().state == "sent" and SENT.MAIL_SENT == 2 and E.Get(id).doneAt)
+            end
+        end
+    """)
 
     # a sold item's id from its exact name, through the real item table
     items = luagame.runtime()

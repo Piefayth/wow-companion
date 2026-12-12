@@ -315,12 +315,16 @@ if not state.liveHead then
 	state.before = cut
 	state.pending = chunks and next(chunks) and {} or nil
 	state.liveHead = { current = true }
+	state.liveSeq = cut
 end
 function state.fold(rec, time)
 	local now = within(rec)
 	if now ~= nil then state.inside = now end
 	if HOLIDAYS[rec.kind] then state.events = rec.events end
 	if rec.kind == "session" then
+		-- Each session header opens one chunk, even when drained after later chunks close.
+		state.liveSeq = state.liveSeq + 1
+		rec.seq = state.liveSeq
 		state.plates, state.liveWhose = G.Plates(rec), rec.character
 		if rec.start == "login" or rec.start == "reload" or not state.liveScope then state.liveScope = rec.time end
 		local beforeSeen = state.live.seen
@@ -422,7 +426,7 @@ function C.Read()
 		return queue
 	end
 	local queue = inputs()
-	local read, chunk, whose, indoors -- the chunk being read, its session's nameplate settings and character, inside an instance
+	local read, seq, chunk, whose, indoors -- the chunk being read, its session's nameplate settings and character, inside an instance
 	local scope -- the UI session being read: the time of the login or reload that began it (chunks run oldest first)
 	local held -- the holidays on as the chunk's header or its last events line gave them (nil: unknown)
 	local stream -- the chunk's path (path(), above)
@@ -432,6 +436,7 @@ function C.Read()
 		if now ~= nil then indoors = now end
 		if HOLIDAYS[rec.kind] then held = rec.events end
 		if rec.kind == "session" then
+			rec.seq = seq
 			chunk, whose = G.Plates(rec), rec.character
 			if rec.start == "login" or rec.start == "reload" or not scope then scope = rec.time end
 		end
@@ -497,7 +502,8 @@ function C.Read()
 		while (read or #queue > 0) and not spent() do
 			if not read then
 				local _, chunks = harvestChunks()
-				local text = chunks[table.remove(queue)]
+				seq = table.remove(queue)
+				local text = chunks[seq]
 				read, state.at = C.Records.Reader(text, KINDS)
 				size, chunk, whose, indoors, stream = #text, nil, nil, nil, path()
 			end

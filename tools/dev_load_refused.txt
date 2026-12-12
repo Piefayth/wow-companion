@@ -1,10 +1,11 @@
 # What wow-companion dev-load refuses (src/dev_load.rs), each with why. Written by
 # python -I tools/guard.py tools/load_all.py --again (a whole run), never by hand.
-SimpleController/Buttons.lua: its second run left the session broken: events 537 -> events 552
+Compendium_Spells/Data_Init_c344ee5c6777a1ff.lua: its second run left the session broken: changed published state at CompendiumSpells.shipped.items.1002
+SimpleController/Buttons.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController/Core.lua: it uses its addon's private table, which the game hands only to the addon's own load
-SimpleController/Editor.lua: its second run left the session broken: events 552 -> events 554; updates 24 -> updates 25
+SimpleController/Editor.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController/Keys.lua: it uses its addon's private table, which the game hands only to the addon's own load
-SimpleController_Bags/Look.lua: its second run left the session broken: x1 Interface\AddOns\SimpleController_Bags\Look.lua:23: 'for' initial value must be a number; events 649 -> events 659; changed published state at SimpleControllerBags.frame
+SimpleController_Bags/Look.lua: its second run left the session broken: x1 Interface\AddOns\SimpleController_Bags\Look.lua:23: 'for' initial value must be a number; events 598 -> events 608; changed published state at SimpleControllerBags.frame
 SimpleController_Bars/API.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Bars/Bars.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Bars/Extras.lua: it uses its addon's private table, which the game hands only to the addon's own load
@@ -21,29 +22,33 @@ SimpleController_Group/Paint.lua: it uses its addon's private table, which the g
 SimpleController_Keyboard/Boxes.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Keyboard/ChatLinks.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Keyboard/ChatSend.lua: its second run left the session broken: x1 ...erface\AddOns\SimpleController_Keyboard\ChatSend.lua:15: attempt to concatenate local 'SEND' (a nil value)
-SimpleController_Keyboard/Keyboard.lua: its second run left the session broken: events 595 -> events 602; updates 25 -> updates 27
+SimpleController_Keyboard/Keyboard.lua: the controller input frames and auction buyer are installed once at login
 SimpleController_Keyboard/Links.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Keyboard/People.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Keyboard/Phrases.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Keyboard/Style.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Keyboard/Words.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Spin/Settings.lua: it uses its addon's private table, which the game hands only to the addon's own load
-SimpleController_Spin/Spin.lua: its second run left the session broken: events 659 -> events 660
-SimpleController_Wheels/Icons.lua: its second run left the session broken: events 603 -> events 611; hooks 25 0 -> hooks 26 1
+SimpleController_Spin/Spin.lua: its second run left the session broken: events 608 -> events 609
+SimpleController_Wheels/Icons.lua: its second run left the session broken: events 590 -> events 598; hooks 26 0 -> hooks 27 1
 SimpleController_Wheels/Place.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Wheels/Ring.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Wheels/Settings.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Wheels/Shared.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Wheels/Wheel.lua: it uses its addon's private table, which the game hands only to the addon's own load
-WowCompanion/SettingsPage.lua: its second run left the session broken: changed published state at WC.kept.SettingsPage.page
+WowCompanion/SettingsPage.lua: the settings page owns mounted frames and their registered callbacks
+WowCompanion/Tap.lua: its second run left the session broken: changed published state at WC.Tap.handler
 WowCompanion_Agent/Sandbox.lua: the sandbox: agent code's one environment and its refusals, two of them would run apart
-WowCompanion_Bags/AuctionBuying.lua: its second run left the session broken: events 660 -> events 662; changed published state at WC.AuctionBuying.cat.at
-WowCompanion_Bags/AuctionCounter.lua: its second run left the session broken: events 662 -> events 676; updates 28 -> updates 30; changed published state at WC.AuctionBuying.tool.Act
-WowCompanion_Errands/ErrandsRoute.lua: its second run left the session broken: events 676 -> events 686; updates 30 -> updates 31; changed published state at WC.kept.Engine.listeners.AH_BUY.<table key>
-WowCompanion_Link/CompanionSettings.lua: its second run left the session broken: changed published state at WC.kept.SettingsPage.rows.12.frame
+WowCompanion_Bags/AuctionCounter.lua: the mounted counter owns the trading controls and their listeners
+WowCompanion_Bags/AuctionPost.lua: its second run left the session broken: changed published state at WC.kept.SettingsPage.rows.3.row.options
+WowCompanion_Errands/ErrandsRoute.lua: the mounted route owns a tool page, event listeners and a map
+WowCompanion_Link/CompanionSettings.lua: its second run left the session broken: changed published state at WC.kept.SettingsPage.rows.11.frame
 WowCompanion_Link/Link.lua: the channel, never changed in the live game: CLAUDE.md, Changing the channel
 WowCompanion_Link/Status.lua: the heartbeat, the channel's bells, never changed in the live game: CLAUDE.md, The channel
 WowCompanion_Link/Strip.lua: the channel, never changed in the live game: CLAUDE.md, Changing the channel
-WowCompanion_Market/Trade.lua: its second run left the session broken: events 611 -> events 649; updates 27 -> updates 28; changed published state at WC.Trade.Bids
+WowCompanion_Market/Coins.lua: its second run left the session broken: changed published state at WC.Trade.As
+WowCompanion_Market/Mail.lua: mailbox commands, draft and outstanding send belong to the session's event handlers
+WowCompanion_Market/Trade.lua: pending purchases, posts and reads belong to the transaction models constructed at login
 WowCompanion_Pins/Pins.lua: its second run left the session broken: changed published state at WC.kept.SettingsPage.rows.10.frame
+WowCompanion_Travel/Travel.lua: its second run left the session broken: changed published state at WC.Travel.Approach
 WowCompanion_Travel/TravelData.lua: generated travel facts and their derived routes load together at a reload

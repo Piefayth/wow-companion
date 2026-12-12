@@ -5,7 +5,7 @@
 
 Catalog membership starts with SpellName.ID and a nonblank Name_lang. Exclusions are the
 client's explicit author labels: Spell.NameSubtext_lang equal to QASpell or TEST, and
-SpellName.Name_lang carrying [DNT], [PH], [TEST], [DOES NOT WORK], the standalone
+SpellName.Name_lang carrying (DNT), (PH), (TEST), their bracketed forms, [DOES NOT WORK], the standalone
 labels DEBUG/UNUSED/NYI/DND, or an initial Deprecated/QA/QAEnchant/QADebug/QATest token.
 No ID ranges, fuzzy name matching, tooltip requirements, or player observations. Hidden
 spellbook entries can be real monster, talent or item spells. SPELL is the base DB2 kind.
@@ -36,7 +36,8 @@ import combatlog
 
 SPELL, AURA, TALENT, PROFESSION, ITEM, CLASS = (1, 2, 4, 8, 16, 32)
 PER_FILE = 2048  # rows per compilation unit; the Lua 5.1 test measures constants and CPU per file
-AUTHOR_LABEL = re.compile(r"\[(?:DNT\s*|PH|TEST|DOES NOT WORK)\]|\b(?:DEBUG|UNUSED|NYI|DND)\b"
+AUTHOR_LABEL = re.compile(r"\[(?:DNT\s*|PH|TEST|DOES NOT WORK)\]|\(\s*(?:DNT|PH|TEST)\s*\)"
+                          r"|\b(?:DEBUG|UNUSED|NYI|DND)\b"
                           r"|^Deprecated\b|^QA(?:Enchant|Debug|Test)?\b", re.I)
 
 

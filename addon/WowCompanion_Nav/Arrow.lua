@@ -329,11 +329,13 @@ end
 
 local aim -- one owner for the trip, steering fix, candidate, painter and fixed walks
 local corpse = {} -- { active, saved = { map, x, y, text }, crown = { ways, centre } }
-local secret = issecretvalue or function() return false end
+local function readable(v)
+	return not (issecretvalue and issecretvalue(v))
+end
 local function known(...)
 	for i = 1, select("#", ...) do
 		local v = select(i, ...)
-		if v == nil or secret(v) then return false end
+		if not readable(v) or v == nil then return false end
 	end
 	return true
 end
@@ -346,27 +348,30 @@ end
 local function mapInfo(mapID)
 	if not (known(mapID) and C_Map and C_Map.GetMapInfo) then return nil end
 	local ok, info = pcall(C_Map.GetMapInfo, mapID)
-	if not (ok and type(info) == "table" and not secret(info)) then return nil end
+	if not (ok and readable(info) and type(info) == "table") then return nil end
 	return info
+end
+local function worldPosition(map, x, y)
+	if not known(map, x, y) then return nil end
+	local ok, cont, pos = pcall(C_Map.GetWorldPosFromMapPos, map, CreateVector2D(x, y))
+	if not (ok and known(cont, pos) and cont and pos) then return nil end
+	local okXY, north, west = pcall(pos.GetXY, pos)
+	if okXY and known(north, west) then return cont, north, west end
 end
 local function corpseAt(mapID)
 	if not known(mapID) then return nil end
 	local ok, pos = pcall(C_DeathInfo.GetCorpseMapPosition, mapID)
-	if not (ok and pos and not secret(pos)) then return nil end
+	if not (ok and readable(pos) and pos) then return nil end
 	local okXY, mx, my = pcall(pos.GetXY, pos)
-	if not (okXY and known(mx, my)) then return nil end
-	local okW, cont, wpos = pcall(C_Map.GetWorldPosFromMapPos, mapID, CreateVector2D(mx, my))
-	if not (okW and known(cont) and wpos and not secret(wpos)) then return nil end
-	local okWXY, north, west = pcall(wpos.GetXY, wpos)
-	if not (okWXY and known(north, west)) then return nil end
-	return cont, north, west
+	if okXY then return worldPosition(mapID, mx, my) end
 end
 local function corpseInChildren(parentID, mapType, skipMap, seen)
 	if not (known(parentID) and C_Map and C_Map.GetMapChildrenInfo) then return nil end
 	local ok, list = pcall(C_Map.GetMapChildrenInfo, parentID, mapType, true)
-	if not (ok and type(list) == "table" and not secret(list)) then return nil end
+	if not (ok and readable(list) and type(list) == "table") then return nil end
 	for _, child in ipairs(list) do
-		local id = type(child) == "table" and not secret(child) and child.mapID
+		local id
+		if readable(child) and type(child) == "table" then id = child.mapID end
 		if known(id) and id ~= skipMap and not seen[id] then
 			seen[id] = true
 			local cont, north, west = corpseAt(id)
@@ -410,6 +415,7 @@ local function findCorpse()
 	for _ = 1, 8 do
 		local info = mapInfo(m)
 		if not info then break end
+		if not known(info.mapType) then break end
 		if contType and info.mapType == contType then
 			continent = m
 		elseif worldType and info.mapType == worldType then
@@ -444,9 +450,10 @@ local function findCorpse()
 	end
 	if world and C_Map.GetMapChildrenInfo then
 		local ok, conts = pcall(C_Map.GetMapChildrenInfo, world, contType, true)
-		if ok and type(conts) == "table" and not secret(conts) then
+		if ok and readable(conts) and type(conts) == "table" then
 			for _, entry in ipairs(conts) do
-				local cid = type(entry) == "table" and not secret(entry) and entry.mapID
+				local cid
+				if readable(entry) and type(entry) == "table" then cid = entry.mapID end
 				if known(cid) and cid ~= continent then
 					local cont, north, west, name = corpseInChildren(cid, zoneType, hereMap, seen)
 					if cont then return cont, north, west, name, corpseLabel(name, false) end
@@ -507,11 +514,12 @@ local TELEPORTS = {
 -- plan made there takes the end it last showed (nil, never read: the spell left out of the plan)
 local cooldownEnds = {}
 local function spellWait(id)
-	if not (IsSpellKnown and IsSpellKnown(id)) then return nil end
+	local learned = IsSpellKnown and IsSpellKnown(id)
+	if not readable(learned) or not learned then return nil end
 	local now = GetTime()
 	if C_Spell and C_Spell.GetSpellCooldown then
 		local info = C_Spell.GetSpellCooldown(id)
-		if info and (secret(info.startTime) or secret(info.duration)) then
+		if not readable(info) or info and not (readable(info.startTime) and readable(info.duration)) then
 			local ends = cooldownEnds[id]
 			return ends and math.max(0, ends - now)
 		end
@@ -524,20 +532,22 @@ local function spellWait(id)
 	end
 	if GetSpellCooldown then
 		local start, dur = GetSpellCooldown(id)
+		if not (readable(start) and readable(dur)) then return nil end
 		if not start or start == 0 or (dur or 0) <= 2 then return 0 end
 		return math.max(0, start + dur - now)
 	end
 	return 0
 end
 local function itemCount(id)
-	if C_Item and C_Item.GetItemCount then return C_Item.GetItemCount(id) or 0 end
-	if GetItemCount then return GetItemCount(id) or 0 end
-	return 0
+	local count = C_Item and C_Item.GetItemCount or GetItemCount
+	local n = count and count(id)
+	return known(n) and n or 0
 end
 local function itemWait(id)
 	if itemCount(id) < 1 then return nil end
 	if C_Container and C_Container.GetItemCooldown then
 		local start, dur = C_Container.GetItemCooldown(id)
+		if not (readable(start) and readable(dur)) then return nil end
 		if not start or start == 0 or (dur or 0) <= 2 then return 0 end
 		return math.max(0, start + dur - GetTime())
 	end
@@ -553,16 +563,15 @@ local function formatWait(sec)
 end
 local function bindPlace(T, side)
 	local loc = GetBindLocation and GetBindLocation()
-	if not loc or loc == "" then return nil end
+	if not readable(loc) or not loc or loc == "" then return nil end
 	local b = WowCompanionNavBind
 	if type(b) == "table" and b.name == loc and b.c and b.x and b.y then
 		return { c = b.c, x = b.x, y = b.y, z = b.z, name = loc }
 	end
 	return T.ResolvePlace and T.ResolvePlace(loc, side) or nil
 end
-local function availableJumps(T)
+local function availableJumps(T, faction)
 	local out = {}
-	local faction = UnitFactionGroup and UnitFactionGroup("player")
 	local side = faction == "Alliance" and "A" or faction == "Horde" and "H" or nil
 	local inn = bindPlace(T, side)
 	if inn then
@@ -894,7 +903,7 @@ local function resolveFloor(a,c)
 		query.ask=function(z)
 			if aim~=a or a.floorQuery~=query then return end
 			local x,y,_,inst=UnitPosition("player")
-			if z and known(x,y,inst) and inst==c then
+			if known(z,x,y,inst) and inst==c then
 				a.z,a.zx,a.zy=z,x,y
 				if locate(a,c,x,y) then return end
 			end
@@ -979,7 +988,8 @@ local function plan(a, height, reason)
 	if height or reason=="mapped footing" then a.none=nil end
 	if not T then
 		local _,run,_,swim = GetUnitSpeed("player")
-		a.run,a.swim,a.none = run,swim,"no way"
+		if known(run, swim) then a.run, a.swim = run, swim end
+		a.none = "no way"
 		return
 	end
 	restoreCharts(T.Data.nodes)
@@ -995,17 +1005,20 @@ local function plan(a, height, reason)
 			a.search, a.want = nil, height or not a.way
 			return
 		end
+		if not readable(z) then z = nil end
 		if z then a.z,a.zx,a.zy=z,x,y elseif x==a.zx and y==a.zy then z=a.z end
 		local at=locate(a,c,x,y)
 		local o=at and at.p
 		a.planZ,a.planFloor,a.planWhy=z,o,reason
 		local now = GetServerTime()
 		local ghost = ghostState() == true
+		local faction = UnitFactionGroup("player")
+		if not readable(faction) then faction = nil end
 		local entry = a.trace and a.trace.starts[a.trace.attempts]
 		if entry then
 			entry.x,entry.y,entry.c,entry.a,entry.o,entry.z,entry.run,entry.swim=x,y,c,at and at.a,o,z,run,swim
 			-- what replays it (tools/plan_replay.py): the aim, the time, the side, the masters known, the jumps (below)
-			entry.to, entry.now, entry.side = { c = a.cont, x = a.north, y = a.west }, now, UnitFactionGroup("player")
+			entry.to, entry.now, entry.side = { c = a.cont, x = a.north, y = a.west }, now, faction
 			local knownNodes = {}
 			if not ghost then
 				for n in pairs(WowCompanionNavKnown) do knownNodes[#knownNodes + 1] = n end
@@ -1018,7 +1031,7 @@ local function plan(a, height, reason)
 		local job, issued, stale
 		local function search(more, pace)
 			if not job then
-				local jumps = not ghost and availableJumps(T) or nil
+				local jumps = not ghost and availableJumps(T, faction) or nil
 				if entry then
 					entry.jumps = {}
 					for i, jp in ipairs(jumps or {}) do
@@ -1030,7 +1043,7 @@ local function plan(a, height, reason)
 				-- may begin on another: in Orgrimmar's auction house the roof's, never steered from the floor, planned
 				-- again and again on "Finding direction...", 2026-12-10)
 				job = T.Plan({ c = c, x = x, y = y, z = z, a = at and at.a, p = o }, { c = a.cont, x = a.north, y = a.west },
-					now, not ghost and knows or nil, { run = run, swim = swim }, a.walked, UnitFactionGroup("player"), jumps, entry and entry.plan, traceMs)
+					now, not ghost and knows or nil, { run = run, swim = swim }, a.walked, faction, jumps, entry and entry.plan, traceMs)
 			end
 			while true do
 				local done = job.Step(more)
@@ -1063,7 +1076,7 @@ local function plan(a, height, reason)
 				if done then
 					if a.replan and a.replan==a.way then
 						local n,w,_,inst=UnitPosition("player")
-						local here=n==x and w==y and inst==c and locate(a,c,n,w)
+						local here=known(n,w,inst) and n==x and w==y and inst==c and locate(a,c,n,w)
 						if not (job.reason and job.reason==T.NO_FOOTING) and not a.pending and here and here.p==o
 							and not target(a.way,n,w,here) then reset(a) end
 						a.replan=nil
@@ -1337,10 +1350,15 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 	-- seen 2026-12-08: this ran with no aim on arriving at a guided NPC (WC.Aim.Release from another frame's
 	-- update lets the aim go and hides this frame); a frame without an aim stops here unless on a flight path
 	local onTaxi = UnitOnTaxi("player")
+	local _, instance = IsInInstance()
+	if not readable(onTaxi) or not readable(instance) then
+		frame:SetAlpha(0)
+		return
+	end
+	local hidden = instance == "pvp" or instance == "arena"
 	if not aim then
 		if onTaxi then
-			local _, instance = IsInInstance()
-			if instance == "pvp" or instance == "arena" then
+			if hidden then
 				hideTaxi()
 				frame:SetAlpha(0)
 			else
@@ -1358,6 +1376,7 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 	end
 	local north, west, _, cont = UnitPosition("player")
 	local here = known(north, west, cont)
+	if not here then north, west, cont = nil, nil, nil end
 	if loading and entered and here then loading, entered = false, false end
 	local dt = elapsed or 0.016
 	if aim.floorWait then aim.floorWait = aim.floorWait - dt; if aim.floorWait <= 0 then aim.floorWait = nil end end
@@ -1371,9 +1390,7 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 	local drift0 = moved and speedKnown and speed == 0 and was.speed == 0
 	if drift0 then was.drift = (was.drift or 0) + dt elseif not (speedKnown and speed == 0) then was.drift = nil end
 	local drifting = drift0 and was.drift >= 0.5
-	local _, instance = IsInInstance()
-	local hidden = instance == "pvp" or instance == "arena"
-	local now = hidden or loading or UnitOnTaxi("player") or not here or jumped or drifting
+	local now = hidden or loading or onTaxi or not here or jumped or drifting
 	if aim.trace then
 		local t, tick = aim.trace, GetTimePreciseSec()
 		t.frames = t.frames + 1
@@ -1392,7 +1409,7 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 	-- hidden on a taxi, and in a battleground or arena (the aim is kept and shows again on leaving:
 	-- the player, 2026-12-07)
 	if aim.trace then
-		local gate = loading and "loading" or UnitOnTaxi("player") and "taxi" or hidden and "instance" or now and "position or movement"
+		local gate = loading and "loading" or onTaxi and "taxi" or hidden and "instance" or now and "position or movement"
 		local t = aim.trace
 		if gate then
 			if not t.resume then t.resume = t.phase end
@@ -1432,7 +1449,8 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 		-- under the player): planned again. A way that begins with a jump is followed from anywhere, so moving never leaves
 		-- it; it is compared again (planned from here) once the player has moved, and waited where its rival holds a timed
 		-- ride, as far as could let its rival gain the seconds it was behind
-		if way and way.walks > 0 and a.at and not a.replan and not IsFalling() and not target(way,north,west,a.at) then
+		local falling = way and IsFalling()
+		if way and way.walks > 0 and a.at and not a.replan and readable(falling) and not falling and not target(way,north,west,a.at) then
 			a.search,a.continue,a.challenge,a.pending=nil,nil,nil,nil
 			a.replan=way
 		end
@@ -1608,14 +1626,16 @@ WC.KeptEvents("Nav/Arrow", { "TAXIMAP_OPENED", "PLAYER_CONTROL_LOST", "LOADING_S
 	if event == "PLAYER_ENTERING_WORLD" then
 		entered = true
 		syncCorpse()
-		if UnitOnTaxi("player") then
+		local taxiing = UnitOnTaxi("player")
+		if known(taxiing) and taxiing then
 			taxi = taxi or { started = GetTime() }
 			frame:Show()
 		end
 		return
 	end
 	if event == "PLAYER_CONTROL_LOST" then
-		if UnitOnTaxi("player") then
+		local taxiing = UnitOnTaxi("player")
+		if known(taxiing) and taxiing then
 			taxi = taxi or {}
 			taxi.started = taxi.started or GetTime()
 			frame:Show()
@@ -1630,8 +1650,8 @@ WC.KeptEvents("Nav/Arrow", { "TAXIMAP_OPENED", "PLAYER_CONTROL_LOST", "LOADING_S
 	if event ~= "TAXIMAP_OPENED" then return end
 	local m = C_Map.GetBestMapForUnit("player")
 	for _ = 1, 8 do
-		local info = m and C_Map.GetMapInfo(m)
-		if not info or info.mapType == Enum.UIMapType.Continent then break end
+		local info = mapInfo(m)
+		if not info or not known(info.mapType) or info.mapType == Enum.UIMapType.Continent then break end
 		m = info.parentMapID
 	end
 	local grew
@@ -1640,14 +1660,16 @@ WC.KeptEvents("Nav/Arrow", { "TAXIMAP_OPENED", "PLAYER_CONTROL_LOST", "LOADING_S
 	-- Always record Current/Reachable as known; only clear a previously-known Unreachable node
 	-- if the flight graph directly connects it to a node reachable from this master (proving
 	-- it would have been Reachable if actually discovered).
-	local list = m and C_TaxiMap.GetAllTaxiNodes(m) or {}
+	if not known(m) then return end
+	local list = C_TaxiMap.GetAllTaxiNodes(m)
+	if not known(list) then return end
 	local reachable, unreachable = {}, {}
 	local fromNode, bySlot = nil, {}
 	for _, n in ipairs(list) do
-		if known(n.nodeID, n.state) then
+		if known(n) and known(n.nodeID, n.state) then
 			if n.state == Enum.FlightPathState.Current then fromNode = n.nodeID end
-			if n.slotIndex then
-				local short = type(n.name) == "string" and (n.name:match("^([^,]+)") or n.name) or nil
+			if known(n.slotIndex) then
+				local short = known(n.name) and type(n.name) == "string" and (n.name:match("^([^,]+)") or n.name) or nil
 				bySlot[n.slotIndex] = { id = n.nodeID, name = short }
 			end
 			if n.state == Enum.FlightPathState.Current or n.state == Enum.FlightPathState.Reachable then
@@ -1740,13 +1762,12 @@ local function restoreSavedAim()
 		clearAim()
 		return
 	end
-	local ok, cont, pos = pcall(C_Map.GetWorldPosFromMapPos, saved.map, CreateVector2D(saved.x / 100, saved.y / 100))
-	if not (ok and cont and pos) then
+	local cont, north, west = worldPosition(saved.map, saved.x / 100, saved.y / 100)
+	if not cont then
 		corpse.saved, corpse.crown = nil, nil
 		clearAim()
 		return
 	end
-	local north, west = pos:GetXY()
 	local info = mapInfo(saved.map)
 	activateTarget(cont, north, west, info and known(info.name) and info.name or "", saved.text, false)
 	if corpse.crown then ring(corpse.crown.ways, corpse.crown.centre) end
@@ -1782,8 +1803,9 @@ end
 
 WC.Provide("nav", "WowCompanion_Nav", {
 	aim = function(map, x, y, text)
-		local ok, cont, pos = pcall(C_Map.GetWorldPosFromMapPos, map, CreateVector2D(x / 100, y / 100))
-		if not (ok and cont and pos) then
+		if not known(map, x, y) then return nil end
+		local cont, north, west = worldPosition(map, x / 100, y / 100)
+		if not cont then
 			corpse.saved, corpse.crown = nil, nil
 			if not corpse.active then clearAim() end
 			return nil
@@ -1795,7 +1817,6 @@ WC.Provide("nav", "WowCompanion_Nav", {
 			syncCorpse()
 			if corpse.active then return true end
 		end
-		local north, west = pos:GetXY()
 		local info = mapInfo(map)
 		activateTarget(cont, north, west, info and known(info.name) and info.name or "", text, false)
 		return true

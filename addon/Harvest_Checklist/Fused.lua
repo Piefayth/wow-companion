@@ -21,7 +21,9 @@ end
 local function packs()
 	local src = C.Sources and C.Sources.Places and C.Sources.Places()
 	if type(src) ~= "table" then return nil, nil end
-	return validPack(src.mine), validPack(src.shipped)
+	local mine = validPack(src.mine)
+	if mine and type(mine.journal) ~= "table" then mine = nil end
+	return mine, validPack(src.shipped)
 end
 
 -- Both display spans and numerical distributions use j:a-b=level,c=level row runs.
@@ -126,7 +128,7 @@ local function hydrate(pack, key, source, pace)
 		tailMass = tailMass,
 		stationary = stationary,
 		pins = parsePins(pinsStr),
-		cutoff = pack.cutoff or 0,
+		journal = source == "mine" and meta.harvest > 0 and pack.journal or nil,
 		source = source,
 		meta = meta,
 		maxQ = F.MAX_Q,
@@ -160,11 +162,9 @@ function F.Get(npc, map, pace)
 	if pack then return hydrate(pack, key, source, pace) end
 end
 
--- Effective personal-facts cutoff for an entry: personal packs fold personal history through cutoff;
--- shipped packs hold other players' data, so personal observations are never filtered by shipped cutoff.
-function F.EffectiveCutoff(entry)
-	if entry and entry.source == "mine" then return entry.cutoff or 0 end
-	return 0
+-- A shipped field or a personal field built solely from logs covers no journal records.
+function F.PackedThrough(entry, facts)
+	return entry and entry.journal and facts and entry.journal[facts.install]
 end
 
 -- Convert an entry's pins (map thousandths) into map yards for BookMap framing and marks.
@@ -588,7 +588,7 @@ function F.MergeLive(entry, evidence, m, pace)
 		tailMass = newTailMass,
 		stationary = entry.stationary and not anyMoved,
 		pins = mergedPins,
-		cutoff = entry.cutoff,
+		journal = entry.journal,
 		source = "mine",
 		meta = { lives = entry.meta.lives + liveAdded, harvest = entry.meta.harvest, log = entry.meta.log, kind = entry.meta.kind },
 		maxQ = maxQ,

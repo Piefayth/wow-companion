@@ -5,11 +5,8 @@
 Loads the Market addon's real Coins, models, Trade.lua and Mail.lua on a stand-in of the game (an
 inbox whose server answers a command a tick later) and feeds Mail's own frames.
 
-Open: from the mail interaction's show to its hide, the signal Blizzard's mail frame registers
-(PLAYER_INTERACTION_MANAGER_FRAME_SHOW and _HIDE with Enum.PlayerInteractionType.MailInfo), and from
-nothing else: another interaction's show or hide changes nothing, and MAIL_SHOW with no MAIL_CLOSED
-after it (the events our truth once followed: it stayed open at the auction house with the mailbox
-long shut, read live 2026-12-05) never opens it. The mailbox is read at that show itself.
+Only the MailInfo interaction opens the mailbox. Its hide or MAIL_CLOSED closes it.
+Another interaction and a stray MAIL_SHOW leave visibility unchanged.
 
 Taking, as Blizzard's Open All (MailFrame.lua's OpenAllMailMixin): every money and attachment but a
 COD's and a GM's mail, the next only once the last command is done, a take that came to nothing never
@@ -322,7 +319,9 @@ FIRE("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", OTHER)
 out.otherHidden = open()
 FIRE("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", MAIL)
 out.shut = open()
-out.oldHeard = frame.events.MAIL_SHOW == true or frame.events.MAIL_CLOSED == true
+FIRE("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", MAIL)
+FIRE("MAIL_CLOSED")
+out.closed = open()
 FIRE("MAIL_SHOW")
 out.oldShow = open()
 FIRE("AUCTION_HOUSE_SHOW")
@@ -342,6 +341,7 @@ return out
 GATE = r"""
 C_Map = { GetBestMapForUnit = function() end } geterrorhandler = function() return function() end end UnitGUID = function() return 'Player-1' end
 UnitFactionGroup = UnitFactionGroup or function() return 'Horde' end
+SimpleControllerKeyboard = { SetBuyer = function(owner) KEYBOARD = owner end }
 ACTED = {}
 local function did(name) ACTED[#ACTED + 1] = name end
 local known = { IsThrottledMessageSystemReady = function() return true end, MakeItemKey = function(id) return { itemID = id } end,
@@ -371,7 +371,8 @@ local function house(event, ...)
 	end
 end
 local function fresh()
-	-- the mailbox shut ends whatever take or send a call began (junk handed to one must not outlive it)
+	-- Settle a send independently of closing the interaction.
+	if WC.Mail.Sending() and WC.Mail.Sending().state == "out" then FIRE("MAIL_FAILED") end
 	pcall(FIRE, "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", 17)
 	pcall(TICK, 40)
 	house("AUCTION_HOUSE_CLOSED")
@@ -425,6 +426,24 @@ if WAY == "control" then
 		bid(150)
 		house("AUCTION_HOUSE_PURCHASE_COMPLETED", 77)
 		assert(receipt("bought", 120))
+		fresh()
+	end
+	do
+		local t = WC.Trade
+		local quote = assert(KEYBOARD.buy(4234, 2))
+		assert(t.Pending() == quote and quote.kind == "commodity")
+		house("COMMODITY_PRICE_UPDATED", 30, 60)
+		assert(quote.total == 60 and not t.Quote(4234, 2))
+		assert(KEYBOARD.buy(4234, 2, quote) == quote and quote.state == "sent")
+		KEYBOARD.cancel(quote)
+		house("COMMODITY_PURCHASE_SUCCEEDED")
+		assert(not t.Pending() and t.Record()[#t.Record()-1].ev == "bought")
+		local function start() WC.Press("shop", t.Buy, 4234, 2) end
+		start()
+		local shop = t.Pending()
+		assert(shop and not KEYBOARD.buy(4234, 2))
+		KEYBOARD.cancel(quote)
+		assert(t.Pending() == shop)
 		fresh()
 	end
 	-- Owned auctions of identical items must not share a deposit. Only an exact post receipt
@@ -756,7 +775,7 @@ end""")
     want("another interaction's show opens nothing", o["otherShown"], False)
     want("another interaction's hide shuts nothing", o["otherHidden"], True)
     want("shut again at the mail interaction's hide", o["shut"], False)
-    want("MAIL_SHOW and MAIL_CLOSED are not what it follows", o["oldHeard"], False)
+    want("MAIL_CLOSED closes the mailbox", o["closed"], False)
     want("a MAIL_SHOW with no close leaves it shut", o["oldShow"], False)
     want("the house opening leaves the mailbox shut", o["atHouse"], False)
 

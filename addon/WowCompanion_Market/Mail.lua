@@ -1,13 +1,11 @@
+-- dev-load: never (mailbox commands, draft and outstanding send belong to the session's event handlers)
 -- The mailbox (WC.Mail): whether one is open, its mail as read, and taking from it, returning and
 -- deleting, as Blizzard's mail window does them (Blizzard_MailFrame/MailFrame.lua). The Counter's
 -- mailbox doors (WowCompanion_Bags' MailPlaces.lua) are its pages; the house's mail is what the trade record
 -- (Trade.lua) owes and notes as collected.
 --
--- The mailbox is open from the mail interaction's show to its hide (PLAYER_INTERACTION_MANAGER_FRAME_
--- SHOW/HIDE with MailInfo, what Blizzard's mail frame registers), and from nothing else: on MAIL_SHOW
--- and MAIL_CLOSED our truth stayed open at the auction house with the mailbox long shut (read live
--- 2026-12-05). Taking works from code (measured 2026-11-29); returning, deleting and a COD's payment
--- are the player's presses.
+-- Only a MailInfo interaction opens the mailbox. Its hide or MAIL_CLOSED ends the visit.
+-- A send waits for its own reply across visits.
 --
 -- WC.Mail.Open() -> whether a mailbox is open.
 -- WC.Mail.Inbox() -> mails, more, canLoadMore: every mail the game shows now, in its order, and how many the server
@@ -509,7 +507,7 @@ function M.Send()
 	local carried = {}
 	for _, it in ipairs(items) do carried[it.id] = (carried[it.id] or 0) + it.n end
 	sending = { to = d.to, items = carried, money = d.cod and 0 or d.money, cod = d.cod and d.money or 0, state = "out",
-		at = GetTime(), ours = true, by = d.by }
+		at = GetTime(), draft = d, by = d.by }
 	SendMail(d.to, subject, d.body)
 	WC.Send("MAIL_SEND")
 	return true
@@ -520,6 +518,7 @@ function M.Sending() return sending end
 -- off) is the same send to the bus: a post-hook on their Lua, read off what it sends, never a hook on the API
 if SendMailFrame_SendMail and SendMailNameEditBox then
 	WC.KeptSecureHook(WC.Kept("Market/Mail"), "sendMail", nil, "SendMailFrame_SendMail", function()
+		if sendOut() then return end
 		local carried = {}
 		for _, it in ipairs(M.Attached()) do carried[it.id] = (carried[it.id] or 0) + it.n end
 		sending = { to = SendMailNameEditBox:GetText(), items = carried, money = GetSendMailMoney() or 0,
@@ -527,12 +526,13 @@ if SendMailFrame_SendMail and SendMailNameEditBox then
 	end)
 end
 local function sendAnswered(state, why)
-	if not (sending and sending.state == "out") then return end
+	if not sendOut() then return end
+	local draft = sending.draft
+	sending.draft = nil
 	sending.state, sending.why, sending.at = state, why, GetTime()
 	if state == "sent" then
-		-- our send's mail starts fresh (recipient remembered for the next To field, draft done); one
-		-- from Blizzard's own tab leaves a draft of ours alone
-		if sending.ours then fresh(M.draft.to, true) end
+		-- Closing and reopening can give the player a new draft before this answer.
+		if draft == M.draft then fresh(sending.to, true) end
 		WC.Send("MAIL_SENT", { to = sending.to, items = sending.items, money = sending.money, cod = sending.cod, by = sending.by })
 	end
 	WC.Send("MAIL_SEND")
@@ -632,7 +632,7 @@ end
 
 WC.KeptEvents("Market/Mail", {
 	"PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE",
-	"MAIL_INBOX_UPDATE", "MAIL_FAILED", "MAIL_SEND_SUCCESS", "SECURE_TRANSFER_CANCEL",
+	"MAIL_CLOSED", "MAIL_INBOX_UPDATE", "MAIL_FAILED", "MAIL_SEND_SUCCESS", "SECURE_TRANSFER_CANCEL",
 	"CLOSE_INBOX_ITEM", "UPDATE_PENDING_MAIL", "PLAYER_ENTERING_WORLD",
 }, function(_, event, a)
 	if event == "UPDATE_PENDING_MAIL" or event == "PLAYER_ENTERING_WORLD" then
@@ -654,7 +654,7 @@ WC.KeptEvents("Market/Mail", {
 		-- money to a stranger asks Blizzard's secure transfer dialog; cancelled there, nothing went
 		sendAnswered("failed", "Cancelled")
 		return
-	elseif event == "MAIL_FAILED" and sending and sending.state == "out" then
+	elseif event == "MAIL_FAILED" and sendOut() then
 		-- the send refused; the game's own words for why are its red error line, as with Blizzard's button
 		sendAnswered("failed", "Failed")
 		return
@@ -682,18 +682,18 @@ WC.KeptEvents("Market/Mail", {
 		WC.Style.RedrawHeadIndicators()
 		return
 	end
-	if a ~= Enum.PlayerInteractionType.MailInfo then return end
-	open = event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW"
+	if event ~= "MAIL_CLOSED" and a ~= Enum.PlayerInteractionType.MailInfo then return end
+	local showing = event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW"
+	if not showing and not open then return end
+	open = showing
 	if not open then
 		revision = revision + 1
 		inboxUpdated = false
 		if job then finish("The mailbox closed.") end
 		wipe(texts)
-		-- a send out as the mailbox closes is not known to have gone; the mail starts fresh, as Blizzard's
-		sendAnswered("failed", "Mailbox closed")
+		-- Only the game can settle an outstanding send.
 		fresh()
-	end
-	if open then
+	else
 		if GetInboxNumItems() > 0 then inboxUpdated = true end
 		-- the mailbox read as it stands now: its own update may have come before this show (it is
 		-- then the only reading of this opening, and without one what waits is "unknown")

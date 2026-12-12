@@ -115,7 +115,7 @@ class PlacesPackTest(unittest.TestCase):
             (out / "Compendium_PlacesLocal.toc").write_text("Data.lua\nData_1.lua\n")
             for name in ("Data.lua", "Data_1.lua", "Data_2.lua"):
                 (out / name).write_text("prior")
-            pp.write_pack(out, {}, 0, 4, "new", {})
+            pp.write_pack(out, {}, {}, 4, "new", {})
             self.assertFalse((out / "Data.lua").exists())
             self.assertFalse((out / "Data_1.lua").exists())
             self.assertEqual((out / "Data_2.lua").read_text(), "prior")
@@ -124,7 +124,7 @@ class PlacesPackTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(pp, "PER_FILE", 1):
             out = Path(tmp) / "places"
             entries = {"1:2": "x", "2:2": "y"}
-            old = pp.write_pack(out, entries, 0, 4, "old", {})
+            old = pp.write_pack(out, entries, {}, 4, "old", {})
             toc, = out.glob("*.toc")
             before = {p: p.read_bytes() for p in [toc, *old]}
             replace = Path.replace
@@ -136,11 +136,11 @@ class PlacesPackTest(unittest.TestCase):
                 return replace(path, target)
 
             with patch.object(Path, "replace", interrupt), self.assertRaisesRegex(OSError, "interrupted"):
-                pp.write_pack(out, {**entries, "3:2": "changed"}, 1, 4, "new", {})
+                pp.write_pack(out, {**entries, "3:2": "changed"}, {}, 4, "new", {})
             self.assertEqual({p: p.read_bytes() for p in before}, before)
             with pp.combatlog.writer(out.with_name(".places.pack-lock")), self.assertRaises(OSError):
-                pp.write_pack(out, {}, 0, 4, "busy", {})
-            latest = pp.write_pack(out, {}, 0, 4, "last", {})
+                pp.write_pack(out, {}, {}, 4, "busy", {})
+            latest = pp.write_pack(out, {}, {}, 4, "last", {})
             self.assertEqual(list(out.glob("*.lua")), latest)
             self.assertIn(latest[0].name, toc.read_text())
 
@@ -159,6 +159,69 @@ class PlacesPackTest(unittest.TestCase):
         for got, want in zip(color(2, 15, True), (lum, lum, lum, a/2)):
             self.assertAlmostEqual(got, want)
 
+    def test_closed_prefix(self):
+        head = "0 session start=login install=000123 time=1000 schema=29"
+        chunk = head + "\n0 count"
+        *_, boundary = pp.extract_harvest([(1, chunk), (2, chunk)], {})
+        self.assertEqual(boundary, {"000123": 2})
+        for bad in ([(1, head)], [(1, chunk), (3, chunk)]):
+            with self.assertRaises(ValueError):
+                pp.extract_harvest(bad, {})
+        with tempfile.TemporaryDirectory() as tmp:
+            lua = _load_fused_lua()
+            for path in pp.write_pack(tmp, {}, boundary, 4, "test", {}):
+                if path.suffix == ".lua":
+                    lua.execute(path.read_bytes())
+            self.assertEqual(dict(lua.globals().CompendiumPlaces.mine.journal), boundary)
+
+    def test_plate_contract(self):
+        from types import SimpleNamespace
+        lua = _load_fused_lua()
+        lua.execute("Harvest = {}")
+        model = lua.execute((ROOT / "addon/Harvest/Model.lua").read_bytes())
+        lua.globals().HarvestChecklist.Sources.RecordSchema = lambda: model.Schema
+        lua.execute((ADDON / "Records.lua").read_bytes())
+        accepted = lua.eval("""function(text)
+            local C = HarvestChecklist
+            local f, reach = C.Places.Facts()
+            C.Records.Read(text, function(rec, t)
+                if rec.kind == "session" then reach = tonumber(rec.nameplateMaxDistance) end
+                C.Places.Add(f, rec, t, 1, reach)
+            end)
+            return C.Places.HasLiveEvidence(f, 7, 123)
+        end""")
+        settings = dict(nameplateMaxDistance="45", nameplateShowAll="1", nameplateShowEnemies="1",
+                        nameplateShowFriendlyNpcs="1", nameplateShowEnemyMinus="1", nameplateShowOffscreen="1")
+        maps = {7: SimpleNamespace(width=1000, height=1000)}
+        for schema, sample in ((28, False), (29, False), (29, True)):
+            cases = [({}, True), ({"mine": None}, not sample)]
+            for field, bad in (("tap", True), ("dead", True), ("combat", True), ("threat", 0), ("loading", True)):
+                cases.extend([({field: bad}, False), ({field: None}, False)])
+            cases.extend([({key: value}, False) for key in settings for value in ("0", None)])
+            if sample:
+                cases.extend([({"eligible": False}, False), ({"eligible": None}, False),
+                              ({"complete": False}, True), ({"nameplateMaxDistance": "44"}, False)])
+            else:
+                cases.append(({"nameplateMaxDistance": "46"}, True))
+            for change, expected in cases:
+                with self.subTest(schema=schema, sample=sample, change=change):
+                    header = dict(settings, kind="session", time=1000, schema=schema, start="login", install="A")
+                    state = dict(life=1, npc=123, near=15, combat=False, threat=-1, dead=False, tap=False, mine=False)
+                    rec = dict(map=7, x=500, y=500, ms=1001, loading=False)
+                    if sample:
+                        rec.update(settings, kind="at", art=1, sample=1, eligible=True, complete=True, rows=[state])
+                    else:
+                        rec.update(kind="edge", edge="in")
+                    for key, value in change.items():
+                        (state if key in state else rec if key in rec else header)[key] = value
+                    if not sample:
+                        rec.update(state)
+                    chunk = "\n".join([model.Line(lua.table_from(header), 0),
+                                       model.Line(lua.table_from(rec, recursive=True), 1), "1 count"])
+                    lives, *_ = pp.extract_harvest([(1, chunk)], maps)
+                    self.assertEqual(accepted(chunk), expected, chunk)
+                    self.assertEqual(any(e.calm() for es in lives.values() for e in es), expected, chunk)
+
     def test_path_rows_by_life_and_stretch(self):
         from types import SimpleNamespace
         head = "0 session start=login time=1000 schema=29 nameplateMaxDistance=45"
@@ -168,7 +231,7 @@ class PlacesPackTest(unittest.TestCase):
         chunk = "\n".join([head, "1 life 1 123 Creature-1", at.format(1, "1 0 " + row + "," + other),
                            at.format(2, "1 0 ."), "1 layer 7 500 500", at.format(3, "0 1 " + row),
                            at.format(4, "0 1 " + row.replace("/0/0/0/", "/-/0/0/"))])
-        lives, _, _, path, _, _ = pp.extract_harvest([chunk], {7: SimpleNamespace(width=1000, height=1000)})
+        lives, _, _, path, _, _ = pp.extract_harvest([(1, chunk)], {7: SimpleNamespace(width=1000, height=1000)}, personal=False)
         self.assertEqual(set(lives), {"Creature-1", (1000, 2)})
         first, second = lives["Creature-1"]
         self.assertEqual((first.edge, first.near, first.range), ("sample", 9, {339: 1, 444: 0}))
@@ -211,14 +274,14 @@ class PlacesPackTest(unittest.TestCase):
             pp.build_entries({}, {}, [], {}, {}, {}, {}, {}, step=4.5)
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ValueError):
-                pp.write_pack(tmp, {}, cutoff=0, step=4.5, built="2026-12-11", kernels={})
+                pp.write_pack(tmp, {}, journal={}, step=4.5, built="2026-12-11", kernels={})
 
         # Load into Lua and verify exact total mass reconstruction (< 0.1% error)
         lua.globals().RAW_ENTRY = entry_str
         lua.execute("""
 CompendiumPlaces = {
     mine = {
-        schema = 3, kernels = {home=DELTA}, cutoff = 1000, step = 4, built = "2026-12-11",
+        schema = 3, kernels = {home=DELTA}, journal = {}, step = 4, built = "2026-12-11",
         entries = {
             ["100:1451"] = RAW_ENTRY,
             ["101:1451"] = ENTRY("1,1,0,calm,0,0,0", "f=1", "", "5:10=f"),
@@ -258,7 +321,7 @@ CompendiumPlaces = {
         # Schema 1 rejected
         lua.execute("""
 CompendiumPlaces.mine = {
-    schema = 1, cutoff = 1000, step = 4, built = "2026-12-10",
+    schema = 1, journal = {}, step = 4, built = "2026-12-10",
     entries = { ["11737:1451"] = ENTRY("10,8,4,both", "", "5:10", "5:10-11") },
 }
 """)
@@ -268,7 +331,7 @@ CompendiumPlaces.mine = {
         # Schema 3 with incompatible step = 8 rejected
         lua.execute("""
 CompendiumPlaces.mine = {
-    schema = 3, kernels = {home=DELTA}, cutoff = 1000, step = 8, built = "2026-12-11",
+    schema = 3, kernels = {home=DELTA}, journal = {}, step = 8, built = "2026-12-11",
     entries = { ["11737:1451"] = ENTRY("10,8,4,both,0,1.0,0", "f=1.0", "", "10:10=f") },
 }
 """)
@@ -281,7 +344,7 @@ CompendiumPlaces.mine = {
         lua.execute("""
 CompendiumPlaces = {
     mine = {
-        schema = 3, kernels = {home=DELTA}, cutoff = 2000, step = 4, built = "2026-12-11",
+        schema = 3, kernels = {home=DELTA}, journal = { A = 2 }, step = 4, built = "2026-12-11",
         entries = {
             -- Baked mass 100 in cell (10,10), zero tail
             ["201:1451"] = ENTRY("100,100,0,calm,0,100,0", "f=100", "", "10:10=f"),
@@ -346,17 +409,17 @@ CompendiumPlaces = {
         - Two distinct lives at the exact same spot contribute 2.0 units (liveAdded=2), even in the same second.
         - Two movers contribute 2.0 units (NOT 1 union), including inner radii lo > 0 and hi >= 150.
         - A life crossing the personal pack cutoff contributes ONLY its post-cutoff bounds (never pre-cutoff).
-        - Shipped pack uses effective cutoff = 0 so local observations at t <= shipped.cutoff still merge.
+        - Shipped packs never suppress personal observations.
         """
         lua = _load_fused_lua()
         lua.execute("""
 CompendiumPlaces = {
     mine = {
-        schema = 3, kernels = {home=DELTA}, cutoff = 2000, step = 4, built = "2026-12-11",
+        schema = 3, kernels = {home=DELTA}, journal = { A = 2 }, step = 4, built = "2026-12-11",
         entries = {
             ["300:1451"] = ENTRY("1,1,0,calm,0,1.0,0", "f=1.0", "", "10:10=f"),
             ["301:1451"] = ENTRY("1,1,0,calm,0,1.0,0", "f=1.0", "", "10:10=f"),
-            ["302:1451"] = ENTRY("1,1,0,calm,0,1.0,0", "f=1.0", "", "10:10=f"),
+            ["302:1451"] = ENTRY("1,0,1,calm,0,1.0,0", "f=1.0", "", "10:10=f"),
         },
     },
     shipped = {
@@ -385,30 +448,38 @@ CompendiumPlaces = {
             T.Add(f, { kind = "dialog", src = "npc", id = 300, life = 1, map = 1451, x = 500, y = 500 }, 2500, 1, 45)
             local rev1 = T.EvidenceRev(f, 300, 1451)
             local e300 = F.Get(300, 1451)
-            local m1 = F.MergeLive(e300, T.LiveEvidence(f, 1451, m, 300, F.EffectiveCutoff(e300)), m)
+            local m1 = F.MergeLive(e300, T.LiveEvidence(f, 1451, m, 300, F.PackedThrough(e300, f)), m)
 
             T.Add(f, { kind = "dialog", src = "npc", id = 300, life = 2, map = 1451, x = 500, y = 500 }, 2500, 1, 45)
             local rev2 = T.EvidenceRev(f, 300, 1451)
-            local m2 = F.MergeLive(e300, T.LiveEvidence(f, 1451, m, 300, F.EffectiveCutoff(e300)), m)
+            local m2 = F.MergeLive(e300, T.LiveEvidence(f, 1451, m, 300, F.PackedThrough(e300, f)), m)
 
             -- 2. Two movers of npc 301 with inner radii (near=0 -> lo=26.4, hi=reach+T.PLATE=50.9) and one with hi>=150
-            T.Add(f, { kind = "edge", edge = "in", npc = 301, life = 10, map = 1451, x = 300, y = 300, near = 0, combat = false, threat = -1, tap = false, mine = false, speed = 2.5 }, 2500, 1, 45)
-            T.Add(f, { kind = "edge", edge = "in", npc = 301, life = 11, map = 1451, x = 700, y = 700, near = 0, combat = false, threat = -1, tap = false, mine = false, speed = 2.5 }, 2501, 1, 160)
+            T.Add(f, { kind = "edge", edge = "in", loading = false, dead = false, npc = 301, life = 10, map = 1451, x = 300, y = 300, near = 0, combat = false, threat = -1, tap = false, mine = false, speed = 2.5 }, 2500, 1, 45)
+            T.Add(f, { kind = "edge", edge = "in", loading = false, dead = false, npc = 301, life = 11, map = 1451, x = 700, y = 700, near = 0, combat = false, threat = -1, tap = false, mine = false, speed = 2.5 }, 2501, 1, 160)
             local e301 = F.Get(301, 1451)
-            local m301 = F.MergeLive(e301, T.LiveEvidence(f, 1451, m, 301, F.EffectiveCutoff(e301)), m)
+            local m301 = F.MergeLive(e301, T.LiveEvidence(f, 1451, m, 301, F.PackedThrough(e301, f)), m)
 
-            -- 3. Life crossing personal pack cutoff (t=1500 before cutoff 2000 at (200,200), t=2500 after cutoff at (800,800))
+            -- Same life and second across two chunks. Only the first was packed.
+            header.install, header.seq = "A", 2
+            T.Add(f, header, 1500, 1, 45)
             T.Add(f, { kind = "dialog", src = "npc", id = 302, life = 20, map = 1451, x = 200, y = 200 }, 1500, 1, 45)
-            T.Add(f, { kind = "dialog", src = "npc", id = 302, life = 20, map = 1451, x = 800, y = 800 }, 2500, 1, 45)
+            local entry = F.Get(302,1451)
+            assert(not T.HasLiveEvidence(f,1451,302,F.PackedThrough(entry,f)))
+            assert(not F.PackedThrough(entry,{install="B"}))
+            assert(not F.PackedThrough(F.Get(300,1451),f), "log-only entry covered journal data")
+            header.seq = 3
+            T.Add(f, header, 1500, 1, 45)
+            T.Add(f, { kind = "dialog", src = "npc", id = 302, life = 20, map = 1451, x = 800, y = 800 }, 1500, 1, 45)
             local e302 = F.Get(302, 1451)
-            local ev302 = T.LiveEvidence(f, 1451, m, 302, F.EffectiveCutoff(e302))
+            local ev302 = T.LiveEvidence(f, 1451, m, 302, F.PackedThrough(e302, f))
             local m302 = F.MergeLive(e302, ev302, m)
 
-            -- 4. Shipped pack entry (cutoff 5000) + personal sighting at t=1500 (< 5000) -> MUST merge (effectiveCutoff = 0)
+            -- 4. Shipped metadata has no authority over personal sightings.
             T.Add(f, { kind = "dialog", src = "npc", id = 303, life = 30, map = 1451, x = 600, y = 600 }, 1500, 1, 45)
             local e303 = F.Get(303, 1451)
-            local has303 = T.HasLiveEvidence(f, 1451, 303, F.EffectiveCutoff(e303))
-            local m303 = F.MergeLive(e303, T.LiveEvidence(f, 1451, m, 303, F.EffectiveCutoff(e303)), m)
+            local has303 = T.HasLiveEvidence(f, 1451, 303, F.PackedThrough(e303, f))
+            local m303 = F.MergeLive(e303, T.LiveEvidence(f, 1451, m, 303, F.PackedThrough(e303, f)), m)
 
             return {
                 rev1 = rev1, rev2 = rev2,
@@ -426,7 +497,7 @@ CompendiumPlaces = {
                 m302_in_post = G.InShape(m302.shape, 800, 800),
                 m302_stationary = not ev302.lives[1].moving,
                 -- Shipped entry merges t=1500 despite shipped.cutoff=5000
-                shipped_cut = F.EffectiveCutoff(e303),
+                shipped_cut = F.PackedThrough(e303, f),
                 has303 = has303,
                 m303_added = m303.liveAdded,
             }
@@ -445,7 +516,7 @@ CompendiumPlaces = {
         self.assertFalse(res.m302_in_pre)
         self.assertTrue(res.m302_in_post)
         self.assertTrue(res.m302_stationary)
-        self.assertEqual(res.shipped_cut, 0)
+        self.assertIsNone(res.shipped_cut)
         self.assertTrue(res.has303)
         self.assertEqual(res.m303_added, 1)
 
@@ -454,7 +525,7 @@ CompendiumPlaces = {
         lua.execute("""
 CompendiumPlaces = {
     mine = {
-        schema = 3, kernels = {home=DELTA}, cutoff = 2000, step = 4, built = "2026-12-11",
+        schema = 3, kernels = {home=DELTA}, journal = { A = 2 }, step = 4, built = "2026-12-11",
         entries = {
             -- Stationary NPC pinned at (300, 400) yards on 1000x1000 map, mass 5.0
             ["4949:1454"] = ENTRY("5,5,2,calm,1,5.0,0", "f=5.0", "300,400", "100:75=f"),
@@ -570,7 +641,7 @@ CompendiumPlaces = {
         self.assertLess(soft_cells_11737, base_cells_11737)
 
         with tempfile.TemporaryDirectory() as tmp:
-            files = pp.write_pack(tmp, entries_soft, cutoff=1797000000, step=4, built="2026-12-11", kernels=stats_soft["kernels"], namespace="mine")
+            files = pp.write_pack(tmp, entries_soft, journal={}, step=4, built="2026-12-11", kernels=stats_soft["kernels"], namespace="mine")
             lua = _load_fused_lua()
             for f in files:
                 lua.execute(f.read_text(encoding="utf-8"))
@@ -601,7 +672,7 @@ CompendiumPlaces = {
         },
     },
     mine = {
-        schema = 3, kernels = {home=DELTA}, cutoff = 2000, step = 4, built = "2026-12-11",
+        schema = 3, kernels = {home=DELTA}, journal = { A = 2 }, step = 4, built = "2026-12-11",
         entries = {
             ["11737:1451"] = ENTRY("20,15,8,both,0,2.0,0", "4=0.5,8=1.0,f=2.0", "", "10:9-10=4,11=f;11:9-11=8"),
         },
@@ -634,7 +705,7 @@ CompendiumPlaces = {
 
             -- 2. Claim-backed first local visit on shipped entry 4949 (area only, so BookStore hands back placed.claimed=true!)
             --    Record is at t=1200 (< shipped.cutoff 5000), far from home (700, 500) so not guarded.
-            T.Add(f, { kind = "edge", edge = "in", npc = 4949, life = 1, map = 1454, x = 700, y = 500, near = 0, combat = false, threat = -1, tap = false, mine = false, speed = 2.5 }, 1200, 1, 45)
+            T.Add(f, { kind = "edge", edge = "in", loading = false, dead = false, npc = 4949, life = 1, map = 1454, x = 700, y = 500, near = 0, combat = false, threat = -1, tap = false, mine = false, speed = 2.5 }, 1200, 1, 45)
             local lBeforeJob = { marks = {} }
             C.BookMap.placeLayers({ e = { npc = 4949, unseen = false, maps = { [1454] = 1200 } }, map = 1454, placed = { spots = {}, areas = {}, claimed = true } }, lBeforeJob, "map", false)
             local waitedBeforeJob = lBeforeJob.waiting == true
@@ -832,17 +903,18 @@ for _, v in ipairs(rgba) do assert(type(v) == "number") end
         lua, _ = book.setup(20261211, plant=True)
         _fixture(lua)
         lua.globals().RAW = lua.globals().ENTRY(
-            "1,1,0,calm,0,1,0", "f=1", "", "0:0=f")
+            "1,0,1,calm,0,1,0", "f=1", "", "0:0=f")
         lua.execute("""
 local C = HarvestChecklist
 local Store, T = C.BookStore, C.Places
 C.Read()
-while not C.Ready() do TICK(1/60,true) end
+while not C.LoadLog.read.ended do TICK(1/60,true) end
 local npc = 4
 local e = assert(Store.book.npcs[npc])
 e.maps[MAP] = nil
 C.BookStore.placeOf = function() error("unexpected legacy placement lookup") end
-CompendiumPlaces = {mine={schema=3, step=4, cutoff=NOW, kernels={home=DELTA}, entries={[npc..":"..MAP]=RAW}}}
+CompendiumPlaces = {mine={schema=3, step=4, journal={A=HarvestDB.seq}, kernels={home=DELTA}, entries={[npc..":"..MAP]=RAW}}}
+HARVEST_ON({kind="session", time=NOW, schema=29, start="login", install="A"})
 
 local function see(time)
     T.Add(C.Facts(), {kind="vendor",npc=npc,map=MAP,x=500,y=500},time,1)
@@ -888,14 +960,16 @@ local f = T.Facts()
 local notifications = {}
 T.PlaceDirty = function(npc, ui) notifications[#notifications+1] = T.EvidenceRev(f,npc,ui) end
 local vendor = {kind="vendor",npc=id,map=map,x=100,y=100}
+T.Add(f,{kind="session",install="A",seq=1},99,1)
 T.Add(f,vendor,99,1)
-T.Add(f,vendor,101,1)
+T.Add(f,{kind="session",install="A",seq=2},99,1)
+T.Add(f,vendor,99,1)
 assert(notifications[1] == 1 and notifications[2] == 2 and #f.sights[id][map] == 1)
-assert(#T.LiveEvidence(f,map,m,id,100).lives == 1 and T.HasLiveEvidence(f,map,id,100))
-T.Add(f, {kind="session",schema=22,nameplateShowFriendlyNpcs="1",nameplateShowEnemies="1",
-    nameplateShowEnemyMinus="1",nameplateShowAll="1",nameplateShowOffscreen="1",nameplateMaxDistance="45"},90,1,45)
+assert(#T.LiveEvidence(f,map,m,id,1).lives == 1 and T.HasLiveEvidence(f,map,id,1))
 local function edge(kind,x,speed,t)
-    T.Add(f,{kind="edge",edge=kind,npc=id,life=2,map=map,x=x,y=202,speed=speed,
+    T.Add(f,{kind="session",install="A",seq=t-99,schema=22,nameplateShowFriendlyNpcs="1",nameplateShowEnemies="1",
+        nameplateShowEnemyMinus="1",nameplateShowAll="1",nameplateShowOffscreen="1",nameplateMaxDistance="45"},t,1)
+    T.Add(f,{kind="edge",edge=kind,loading=false,dead=false,npc=id,life=2,map=map,x=x,y=202,speed=speed,
         combat=false,threat=-1,tap=false,mine=false},t,1,45)
 end
 edge("in",202,0,102)
@@ -903,14 +977,14 @@ edge("hold",202,0,103)
 edge("hold",202,0,104)
 edge("out",202,1,105)
 edge("in",802,1,106)
-local lf = T.LiveEvidence(f,map,m,id,101).lives[1]
+local lf = T.LiveEvidence(f,map,m,id,2).lives[1]
 assert(lf.moving and #lf.visits == 2 and #lf.visits[1].cons == 3 and #lf.visits[2].cons == 1)
-local motion = T.LiveEvidence(f,map,m,id,104).lives[1]
+local motion = T.LiveEvidence(f,map,m,id,5).lives[1]
 assert(motion.moving and #motion.visits == 1)
 edge("out",802,2,107)
-local out = T.LiveEvidence(f,map,m,id,106).lives[1]
-assert(out.moving and #out.visits == 0 and T.HasLiveEvidence(f,map,id,106))
-CompendiumPlaces = {mine={schema=3,step=4,kernels={home=DELTA},entries={
+local out = T.LiveEvidence(f,map,m,id,7).lives[1]
+assert(out.moving and #out.visits == 0 and T.HasLiveEvidence(f,map,id,7))
+CompendiumPlaces = {mine={schema=3,journal={},step=4,kernels={home=DELTA},entries={
     ["4:1451"]=ENTRY("1,1,0,calm,0,1,0","f=1","","1:1=f")}}}
 local base = F.Get(id,map)
 local function weight(view,i,j)
@@ -951,7 +1025,7 @@ assert(math.abs(weight(v,1,1)-1/3)<1e-8 and math.abs(weight(v,200,50)-1/3)<1e-8)
         entries, info = pp.build_entries({}, {}, [], {}, {}, tracks, {}, {1:frame})
         lua = _load_fused_lua()
         with tempfile.TemporaryDirectory() as tmp:
-            files = pp.write_pack(tmp,entries,0,pp.STEP,"test",info["kernels"])
+            files = pp.write_pack(tmp,entries,{},pp.STEP,"test",info["kernels"])
             lua.execute(files[0].read_bytes())
         lua.execute("""
 local C = HarvestChecklist
@@ -964,7 +1038,7 @@ assert(revised.liveAdded==0 and math.abs(C.Fused.TotalMass(revised)-1)<1e-7)
 assert(C.Grid.InShape(revised.shape,4,4) and C.Grid.InShape(revised.shape,202,202))
 """)
 
-    def test_log_only_build_has_zero_harvest_cutoff(self):
+    def test_log_only_build_has_no_journal_prefix(self):
         from argparse import Namespace
         from contextlib import redirect_stdout
         from io import StringIO
@@ -986,7 +1060,7 @@ assert(C.Grid.InShape(revised.shape,4,4) and C.Grid.InShape(revised.shape,202,20
             for name in toc.read_text().splitlines():
                 if name.endswith(".lua"):
                     lua.execute((args.out / name).read_bytes())
-            self.assertEqual(lua.globals().CompendiumPlaces.mine.cutoff, 0)
+            self.assertEqual(dict(lua.globals().CompendiumPlaces.mine.journal), {})
 
     def test_pair_stationary_tolerates_rare_ceremony_step_but_detects_patrol(self):
         still_track = [(float(i), 1454, 445.1, 353.8, False, 1, "SPELL_CAST_SUCCESS", "src") for i in range(100)]

@@ -507,7 +507,7 @@ def planted(lua, M):
     to) and 50 sighted, 8 selling 30 wares (more than a section shows: its "All" door), 7 two lives
     seen over overlapping times that moved (where it roams, at least 2 at once), 9 a trainer seen
     only on the neighbouring map, its lessons read with a filter on."""
-    head = {"kind": "session", "time": 1000, "schema": tc.SCHEMA, "character": "c1", "class": 1, "race": 2, "faction": "Horde",
+    head = {"kind": "session", "install": "A", "time": 1000, "schema": tc.SCHEMA, "character": "c1", "class": 1, "race": 2, "faction": "Horde",
             "level": 10, "events": {}, "nameplateMaxDistance": "45", "nameplateShowFriendlyNpcs": "1", "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1", "nameplateShowAll": "1",
             "nameplateShowOffscreen": "1"}
     def sighted(n, x, y, reaction=5, attack=False):
@@ -522,7 +522,7 @@ def planted(lua, M):
         # Schema 29 freezes the plate at each look. An edge alone gives no occupancy.
         dict(tc.CALM, kind="edge", edge="in", npc=4, life=40, near=9, dead=False, loading=False, map=MAP, x=700, y=700, ms=0),
         *(dict(kind="at", map=MAP, x=x, y=y, sample=i, eligible=True, complete=True, loading=False,
-               nameplateMaxDistance="45", rows=[dict(tc.CALM, npc=4, life=40, near=9, dead=False, mine=False)])
+               **{k: v for k, v in head.items() if k.startswith("nameplate")}, rows=[dict(tc.CALM, npc=4, life=40, near=9, dead=False, mine=False)])
           for i, (x, y) in enumerate(((700, 700), (701, 700), (700, 701)), 1)),
         {"kind": "offer", "src": "npc", "id": 1, "window": "gossip", "rows": []},
         {"kind": "done", "base": True, "add": "1"},

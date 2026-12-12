@@ -110,17 +110,15 @@ end
 -- the game's answers ---------------------------------------------------------
 local function npcID(unit)
 	local guid = UnitGUID(unit)
-	if not guid then return nil end
-	local kind, _, _, _, _, id = strsplit("-", guid)
-	if kind == "Creature" or kind == "Vehicle" then return tonumber(id) end
+	if not (issecretvalue and issecretvalue(guid)) and guid then
+		local kind, _, _, _, _, id = strsplit("-", guid)
+		if kind == "Creature" or kind == "Vehicle" then return tonumber(id) end
+	end
 end
 local function skillRank(name)
 	local want = name:lower()
-	for _, index in ipairs({ GetProfessions() }) do
-		if index then
-			local pname, _, rank = GetProfessionInfo(index)
-			if pname and pname:lower() == want then return rank end
-		end
+	for _, p in ipairs(WC.Professions()) do
+		if p.name:lower() == want then return p.rank end
 	end
 end
 -- every profession's skill line, named by the game: a skill errand may name
@@ -130,7 +128,7 @@ local function professionLine(name)
 	local want = name:lower()
 	for _, line in ipairs(PROFESSION_LINES) do
 		local ok, shown = pcall(C_TradeSkillUI.GetTradeSkillDisplayName, line)
-		if ok and type(shown) == "string" and shown:lower() == want then return line end
+		if ok and not (issecretvalue and issecretvalue(shown)) and type(shown) == "string" and shown:lower() == want then return line end
 	end
 end
 local function isProfession(name) return skillRank(name) ~= nil or professionLine(name) ~= nil end
@@ -456,7 +454,7 @@ end
 -- Compendium's); a nearest service the nearest one. The route picks among them
 -- (`e.at`, Route.lua); until it has, an errand is at the nearest, looked up as the
 -- player moves (at login, on entering a zone, while not found yet)
-local found = {} -- errand id -> the nearest of its spots now
+local found = WC.Kept("Errands/Found")
 local function spawnsOf(kind, id, out)
 	local src = WC.Use("itemSource")
 	local rec = src and src[kind] and src[kind](id)
@@ -513,7 +511,7 @@ end
 
 -- distance and travel time, to decide by: straight-line yards (nav.world/here), travel
 -- time from nav.travel. Measured every few seconds; never part of the route itself.
-local measured = {} -- errand id -> { yards, eta, etaAt }
+local measured = WC.Kept("Errands/Measured")
 local function measure(full)
 	local nav = WC.Use("nav")
 	if not (nav and nav.here and nav.world) then return end

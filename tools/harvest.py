@@ -137,7 +137,7 @@ def parse_line(line, schema=SCHEMA):
             if key in TABLES:
                 rec[key] = value(key, v)  # only schema 18 on writes one
                 continue
-            rec[key] = None if v == "-" else int(v) if v.lstrip("-").isdigit() else v
+            rec[key] = None if v == "-" else int(v) if key != "install" and v.lstrip("-").isdigit() else v
         return rec
     fields = BEFORE.get(schema, {}).get(kind) or FIELDS.get(kind, [])
     for name, word in zip(fields, words):
@@ -173,21 +173,29 @@ def store(db):
     return os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion", "harvest", str(db.get("install")))
 
 
-def journal():
-    """(HarvestDB as Python, its chunks in order) from the newest save: the chunks the
+def numbered_journal():
+    """(HarvestDB as Python, its chunks by sequence) from the newest save: the chunks the
     companion copied (src/harvest.rs, %LOCALAPPDATA%\\wow-companion\\harvest\\<install>),
-    and the save's own not copied yet; (None, []) without a save."""
+    and the save's own not copied yet. Returns (None, {}) without a save."""
     snapshot = saves.saved("Harvest")
     db = snapshot.variables.get("HarvestDB") if snapshot else None
     if db is None:
-        return None, []
+        return None, {}
     chunks = db.get("chunks") or {}
     if isinstance(chunks, list):
         chunks = dict(enumerate(chunks, 1))
     folder = store(db)
     for name in os.listdir(folder) if os.path.isdir(folder) else []:
         if name.endswith(".txt") and name[:-4].isdigit():
-            chunks.setdefault(int(name[:-4]), open(os.path.join(folder, name), encoding="utf-8", newline="").read())
+            seq = int(name[:-4])
+            if seq not in chunks:
+                with open(os.path.join(folder, name), encoding="utf-8", newline="") as src:
+                    chunks[seq] = src.read()
+    return db, chunks
+
+
+def journal():
+    db, chunks = numbered_journal()
     return db, [chunks[k] for k in sorted(chunks)]
 
 

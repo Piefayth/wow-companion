@@ -97,6 +97,13 @@ def observed():
 
 
 class SpellPacks(unittest.TestCase):
+    def test_parenthesized_author_labels(self):
+        keep = ["Test of Faith", "Contest", "Light (Rank 2)", "Trial (Test of Strength)", "Alpha (Phase)"]
+        tags = ["(DNT) Add Threat", "Spell Name (dnt)", "(NYI)", "Magic ( PH )", "Light (TEST)"]
+        rows = [dict(ID=i, Name_lang=name) for i, name in enumerate(keep + tags)]
+        data = pack.catalog(lambda table: rows if table == "SpellName" else [], [])
+        self.assertEqual([s["name"] for s in data["spells"].values()], keep)
+
     def test_db2(self):
         data = fixture()
         s = data["spells"]
