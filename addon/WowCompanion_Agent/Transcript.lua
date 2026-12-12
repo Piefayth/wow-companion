@@ -129,7 +129,10 @@ local function releaseCancel(t, row)
 end
 -- a flowed row's extra lines and its links, given back before it flows again
 local function releaseFlow(t, row)
-	for _, part in ipairs(row.parts or {}) do give(t.pool.text, part) end
+	for _, part in ipairs(row.parts or {}) do
+		t.motion:Finish(part)
+		give(t.pool.text, part)
+	end
 	for _, b in ipairs(row.links or {}) do b.link = nil give(t.pool.link, b) end
 	row.parts, row.links = row.words and {} or nil, row.words and {} or nil
 end
@@ -140,6 +143,8 @@ local function release(t, row)
 	row.released = true
 	if row.live then detachLive(t, row.live) end
 	releaseCancel(t, row)
+	t.motion:Finish(row.fs)
+	if row.marker then t.motion:Finish(row.marker) end
 	releaseFlow(t, row)
 	for _, part in ipairs({ { row.fs, pool.text }, { row.marker, pool.text }, { row.band, pool.band },
 		{ row.turn, pool.turn }, { row.divider, pool.divider }, { row.quoteBar, pool.quote },
@@ -398,6 +403,7 @@ local function newTranscript(parent)
 	local t = setmetatable({ scroll = scroll, content = content, rows = {}, height = PAD_TOP,
 		pool = { text = {}, band = {}, turn = {}, divider = {}, link = {}, quote = {}, rule = {}, pic = {},
 			toggle = {}, drawer = {}, cancel = {} } }, Transcript)
+	t.motion = WC.AnswerMotion(content, scroll)
 	scroll:EnableMouse(true)
 	scroll:SetScript("OnMouseUp", function(_, button)
 		if button == "RightButton" and WC.Mouse() then WC.Window.Menu() end
@@ -423,6 +429,12 @@ function Transcript:Width()
 	local width = self.scroll:GetWidth()
 	width = width and width - WC.ScrollBar.ROOM
 	return width and width > 60 and width or nil
+end
+
+local function revealRow(t, row)
+	t.motion:Reveal(row.fs)
+	if row.marker then t.motion:Reveal(row.marker) end
+	for _, part in ipairs(row.parts or {}) do t.motion:Reveal(part) end
 end
 
 -- place one row below the last; returns the new bottom
@@ -502,6 +514,10 @@ function Transcript:Place(row, y, width)
 		self.turnBand:SetHeight(y + height + math.floor(TURN_GAP / 2) - self.turnTop)
 	end
 	row.y, row.bottom = y, y + height
+	if row.enter then
+		row.enter = nil
+		revealRow(self, row)
+	end
 	return row.bottom
 end
 
@@ -559,14 +575,14 @@ end
 -- work entry leaves its index to the next chronological row.
 local function anchor(t)
 	local y = t.scroll:GetVerticalScroll()
-	if y >= t.scroll:GetVerticalScrollRange() - 4 then return { bottom = true } end
+	if t.motion:AtEnd() then return { bottom = true } end
 	for i, row in ipairs(t.rows) do
 		if row.bottom and row.bottom > y then return { row = row, index = i, offset = y - row.y } end
 	end
 	return { y = y }
 end
 
-local function placeFrom(t, first, width, at)
+local function placeFrom(t, first, width, at, instant)
 	local scroll = t.scroll
 	local before = t.rows[first - 1]
 	local y = before and before.bottom or PAD_TOP
@@ -580,7 +596,7 @@ local function placeFrom(t, first, width, at)
 	t.content:SetHeight(math.max(y + (t.extra or 0), 1))
 	scroll:UpdateScrollChildRect()
 	if at.bottom then
-		t:ToBottom()
+		t.motion:Follow(instant)
 	else
 		local row = at.row
 		if row and row.released then row = t.rows[at.index] end
@@ -596,24 +612,8 @@ function Transcript:Layout(at)
 	if not width then return end
 	at = at or anchor(self)
 	self.content:SetWidth(self.scroll:GetWidth())
-	placeFrom(self, 1, width, at)
+	placeFrom(self, 1, width, at, at.restore)
 	if self.live and WC.Jobs then WC.Jobs.PaintPreview(self.live.slot) end
-end
-
-function Transcript:ToBottom()
-	local scroll = self.scroll
-	scroll:UpdateScrollChildRect()
-	local last = scroll:GetVerticalScrollRange()
-	scroll:SetVerticalScroll(last)
-	if self.following then self.following = last return end
-	self.following = last
-	C_Timer.After(0, function()
-		local target = self.following
-		self.following = nil
-		if scroll:GetVerticalScroll() < target - 4 then return end
-		scroll:UpdateScrollChildRect()
-		scroll:SetVerticalScroll(scroll:GetVerticalScrollRange())
-	end)
 end
 
 -- flow (optional): the row's words, flowed by Flow so its links are buttons.
@@ -649,10 +649,11 @@ function Transcript:Row(font, text, indent, gap, r, g, b, owner, flow, oneLine)
 	local width = not self.holding and not self.batching and self:Width()
 	if width then
 		local scroll = self.scroll
-		local following = scroll:GetVerticalScroll() >= scroll:GetVerticalScrollRange() - 4
+		local following = self.motion:AtEnd()
 		self.height = self:Place(row, self.height, width)
 		self.content:SetHeight(math.max(self.height + (self.extra or 0), 1))
-		if following then self:ToBottom() end
+		scroll:UpdateScrollChildRect()
+		if following then self.motion:Follow() end
 		if self.jobsGhosts and WC.Jobs and WC.Jobs.Refresh then WC.Jobs.Refresh() end
 	end
 	return row
@@ -794,7 +795,11 @@ function Transcript:Add(entry)
 	end
 	-- A saved entry survives a conversation switch. Its frames are pooled.
 	for i = first, #self.rows do
-		self.rows[i].entry, self.rows[i].part = entry, i - first
+		local row = self.rows[i]
+		row.entry, row.part = entry, i - first
+		if not self.holding and who == "claude" and not (self.batching and self.batching.preview == text) then
+			if self.batching then row.enter = true else revealRow(self, row) end
+		end
 	end
 	-- Trim complete turns so the pool never reuses part of a live entry.
 	if #self.rows > LOG_KEEP * 3 then
@@ -990,15 +995,19 @@ function Transcript:SetLive(live, detail, header, text, omitted, view)
 	if view == live.view and detail == live.detail and text == live.text and omitted == live.omitted then return end
 	local at = anchor(self)
 	if view ~= live.view or detail ~= live.detail then
+		local before = live.line.fs:GetText()
 		live.view, live.detail = view, detail
 		local parallel = view and view.tool_event == 1 and view.active_tools > 1
 		local tag = parallel and ("(+" .. (view.active_tools - 1) .. ")  ")
 		live.line.fs:SetText(view and statusText(view.tool_event, detail, tag, view.phase) or detail)
+		self.motion:Reveal(live.line.fs, before)
 		paintDetails(self, live)
 	end
 	if text ~= live.text or omitted ~= live.omitted then
+		local before = live.body.fs:GetText()
 		live.body.fs:SetText(formatDraft(live, text) .. (omitted and "…" or ""))
 		live.body.fixed, live.body.gap = text == "" and 0 or nil, text == "" and 0 or PARA_GAP
+		self.motion:Reveal(live.body.fs, before, true)
 		live.omitted = omitted
 	end
 	reflowLive(self, live, at)
@@ -1015,6 +1024,7 @@ function Transcript:EndLive(live, text, answered)
 			local at = self.batching
 			release(self, table.remove(self.rows, i + 2))
 			if answered then
+				at.preview = live.text
 				release(self, table.remove(self.rows, i + 1))
 				release(self, table.remove(self.rows, i))
 				-- Mail appends the answer after intervening queued turns.
@@ -1024,6 +1034,7 @@ function Transcript:EndLive(live, text, answered)
 				-- Only the header and outcome remain on a cancelled or failed turn.
 				releaseCancel(self, row)
 				detachLive(self, live)
+				self.motion:Finish(live.line.fs)
 				row.reserve = nil
 				row.fs:SetText(live.header or row.fs:GetText())
 				live.line.fs:SetText(text)
@@ -1074,10 +1085,11 @@ function Transcript:Hold(holding, slot)
 			end
 		end
 	end
-	self:Layout({ bottom = true })
+	self:Layout({ bottom = true, restore = true })
 end
 
 function Transcript:Clear()
+	self.motion:Reset()
 	self.deferred, self.batching, self.first = nil, nil, nil
 	for _, row in ipairs(self.rows) do release(self, row) end
 	self.turnBand = nil

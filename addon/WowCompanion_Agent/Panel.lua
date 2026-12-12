@@ -292,6 +292,7 @@ ensureUI = function(frame)
 	ui.host = WC.ScrollHost(scrollHost)
 	local content = ui.host.content
 	ui.scroll, ui.content = ui.host.scroll, content
+	ui.motion = WC.AnswerMotion(content, ui.scroll)
 
 	ui.tipBlock = S.TipBlock(content)
 	ui.lines = WC.Lines(content)
@@ -1181,6 +1182,20 @@ function P.Navigate(addr, title)
 	pushAddress(addr, title)
 end
 
+-- Compare actual painted strings across one publication. Both passes of
+-- table measurement and any virtual row reuse are over before we fade.
+local function panelText(ui, visit)
+	visit(ui.title)
+	ui.lines:EachText(visit)
+	for _, block in ipairs(ui.tables or {}) do block:EachText(visit) end
+	for _, row in pairs(ui.list.painted) do
+		visit(row.text)
+		visit(row.detail)
+		visit(row.right)
+		for _, cell in ipairs(row.cellFs or {}) do visit(cell) end
+	end
+end
+
 -- Transient pages share the window and its row pool, never the saved stack.
 local function present(slot, keep)
 	if InCombatLockdown() then
@@ -1190,13 +1205,33 @@ local function present(slot, keep)
 	if slot ~= currentSlot() then return syncCombatAttrs() end
 	local frame = WC.Companion and WC.Companion.built()
 	local ui = K.ui
-	local scroll = keep and ui and ui.scroll:GetVerticalScroll()
+	local scroll = keep and ui and ui.root:IsShown() and ui.scroll:GetVerticalScroll()
+	local before = {}
+	-- A fresh page starts at the top. Only follow an already scrolled
+	-- draft whose reader is at the end, never a selected action.
+	local follow = scroll and ui.scroll:GetVerticalScrollRange() > 0 and ui.motion:AtEnd()
+	if scroll then
+		panelText(ui, function(fs)
+			if fs:IsShown() then before[fs] = fs:GetText() end
+		end)
+	elseif ui then
+		ui.motion:Reset()
+	end
 	cancelHold()
 	K.nav, K.chosen, K.hovered, K.built = nil, nil, nil, nil
 	if not frame or not frame:IsShown() or (frame.currentTab or 1) ~= 1 then return syncCombatAttrs() end
 	if not keep or not ui or not ui.root:IsShown() then layout(frame) end
 	if P.IsOpen() then draw() end
+	ui = K.ui
+	if not ui or not ui.root:IsShown() then return end
 	if scroll then ui.scroll:SetVerticalScroll(scroll) end
+	if follow then
+		ui.scroll:UpdateScrollChildRect()
+		ui.motion:Follow()
+	end
+	panelText(ui, function(fs)
+		if fs:IsShown() then ui.motion:Reveal(fs, before[fs]) end
+	end)
 end
 
 function P.ShowDraft(slot, spec)

@@ -1857,6 +1857,7 @@ CORE_AND_AGENT_FILES = (
     os.path.join(CORE, "Row.lua"), os.path.join(CORE, "PageChrome.lua"), os.path.join(CORE, "ToolPage.lua"),
     os.path.join(AGENT, "FocusArt.lua"),
     os.path.join(AGENT, "ItemView.lua"),
+    os.path.join(AGENT, "Motion.lua"),
     os.path.join(AGENT, "Transcript.lua"),
     os.path.join(AGENT, "Window.lua"),
     os.path.join(AGENT, "WindowKeys.lua"),
@@ -1889,6 +1890,7 @@ def main():
     for path in (
         os.path.join(CORE, "Rows.lua"),
         os.path.join(CORE, "SettingsPage.lua"),
+        os.path.join(AGENT, "Motion.lua"),
         os.path.join(AGENT, "Transcript.lua"),
         os.path.join(AGENT, "WindowKeys.lua"),
     ):

@@ -362,7 +362,7 @@ refresh = function()
 		end
 	end
 	local scroll = transcript0.scroll
-	local following = scroll:GetVerticalScroll() >= scroll:GetVerticalScrollRange() - 4
+	local following = transcript0.motion:AtEnd()
 	-- a scroll frame only redraws its child's new area when told
 	transcript0.extra = y
 	ghosts.foot:SetHeight(math.max(1, y))
@@ -370,7 +370,7 @@ refresh = function()
 	if math.abs((transcript0.content:GetHeight() or 0) - want) > 0.5 then
 		transcript0.content:SetHeight(want)
 		scroll:UpdateScrollChildRect()
-		if following then scroll:SetVerticalScroll(scroll:GetVerticalScrollRange()) end
+		if following then transcript0.motion:Follow() end
 	end
 	for i, line in ipairs(hearingLines) do
 		local x = hearXs[i]

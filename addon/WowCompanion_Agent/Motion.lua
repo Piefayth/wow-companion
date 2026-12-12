@@ -1,0 +1,125 @@
+-- The content owns its clock. Measure and commit once; between paints only
+-- move the viewport and change the ink, never reflow text or move a hit box.
+local Motion = {}
+Motion.__index = Motion
+
+local function ease(elapsed)
+	return 1 - (1 - math.min(1, elapsed / 0.18)) ^ 3
+end
+
+function Motion:Finish(fs)
+	local fade = self.ink[fs]
+	if not fade then return end
+	if fade.start then
+		fs:ClearAlphaGradient()
+	elseif fs:GetAlpha() == fade.applied then
+		-- A recycled row can already have another style's opacity.
+		fs:SetAlpha(fade.alpha)
+	end
+	self.ink[fs] = nil
+end
+
+-- Wheel, bar, pad and navigation all write the actual scroll position.
+-- Yield to any of them before painting another frame or following a revision.
+function Motion:Sliding()
+	if self.slide and self.slide.last ~= self.scroll:GetVerticalScroll() then self.slide = nil end
+	return self.slide
+end
+
+function Motion:AtEnd()
+	return self:Sliding() ~= nil or self.scroll:GetVerticalScroll() >= self.scroll:GetVerticalScrollRange() - 4
+end
+
+local function shade(fs, fade, p)
+	fs:SetAlpha(fade.alpha * (0.45 + 0.55 * p))
+	fade.applied = fs:GetAlpha()
+end
+
+function Motion:Tick(dt)
+	local m = self:Sliding()
+	if m then
+		local s = self.scroll
+		if m.time == 0 then s:UpdateScrollChildRect() end
+		local goal = s:GetVerticalScrollRange()
+		m.time = m.time + dt
+		local p = ease(m.time)
+		s:SetVerticalScroll(p == 1 and goal or m.from + (goal - m.from) * p)
+		m.last = s:GetVerticalScroll()
+		if p == 1 or goal == m.from then self.slide = nil end
+	end
+	for fs, fade in pairs(self.ink) do
+		fade.time = fade.time + dt
+		local p = ease(fade.time)
+		if p == 1 or not fs:IsShown() or fs:GetText() ~= fade.text then
+			self:Finish(fs)
+		elseif fade.start then
+			fade.edge = fade.start + (fade.stop - fade.start) * p
+			fs:SetAlphaGradient(fade.edge, fade.stop - fade.start)
+		else
+			if fs:GetAlpha() == fade.applied then shade(fs, fade, p) else self.ink[fs] = nil end
+		end
+	end
+	if not self.slide and not next(self.ink) then self.content:SetScript("OnUpdate", nil) end
+end
+
+function Motion:Follow(instant)
+	local s = self.scroll
+	local y, goal = s:GetVerticalScroll(), s:GetVerticalScrollRange()
+	if instant or y >= goal or not s:IsVisible() then
+		s:SetVerticalScroll(goal)
+		y = s:GetVerticalScroll()
+		self.slide = nil
+		if not s:IsVisible() then return end
+	elseif self.slide and self.slide.goal == goal then
+		return
+	end
+	-- Even a replay can gain scroll range on the next frame.
+	self.slide = { from = y, last = y, time = 0, goal = goal }
+	self.content:SetScript("OnUpdate", self.tick)
+end
+
+-- Draft markup contains only escaped pipes and our own colour spans.
+local function letters(text)
+	local plain = text:gsub("||", " "):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+	return strlenutf8 and strlenutf8(plain) or select(2, plain:gsub("[^\128-\191]", ""))
+end
+
+function Motion:Reveal(fs, before, draft)
+	local text = fs:GetText()
+	if text == before then return end
+	local prior = self.ink[fs]
+	if not text or text == "" or not fs:IsVisible() then return self:Finish(fs) end
+	if draft and fs.SetAlphaGradient and fs.ClearAlphaGradient and before and before ~= "" and text:sub(1, #before) == before then
+		local count = prior and prior.stop or letters(before)
+		local start = prior and prior.edge or count
+		local stop = count + letters(text:sub(#before + 1))
+		if stop <= start then return self:Finish(fs) end
+		self:Finish(fs)
+		self.ink[fs] = { time = 0, text = text, start = start, edge = start, stop = stop }
+		fs:SetAlphaGradient(start, stop - start)
+	elseif prior and not prior.start and fs:GetAlpha() == prior.applied then
+		-- Revisions faster than the fade must not keep dimming the same line.
+		prior.text = text
+	else
+		self:Finish(fs)
+		self.ink[fs] = { time = 0, text = text, alpha = fs:GetAlpha() }
+		shade(fs, self.ink[fs], 0)
+	end
+	self.content:SetScript("OnUpdate", self.tick)
+end
+
+function Motion:Reset()
+	self.slide = nil
+	for fs in pairs(self.ink) do self:Finish(fs) end
+	self.content:SetScript("OnUpdate", nil)
+end
+
+function WC.AnswerMotion(content, scroll)
+	local m = setmetatable({ content = content, scroll = scroll, ink = {} }, Motion)
+	m.tick = function(_, dt) m:Tick(dt) end
+	content:SetScript("OnHide", function()
+		if m:Sliding() then scroll:SetVerticalScroll(scroll:GetVerticalScrollRange()) end
+		m:Reset()
+	end)
+	return m
+end

@@ -470,9 +470,9 @@ P.Prepare(WINDOW)
 local scroll, offset = K.ui.scroll, 0
 scroll.SetVerticalScroll = function(_, y) offset = y end
 scroll.GetVerticalScroll = function() return offset end
-local function show(title)
+local function show(title, found)
     P.ShowDraft("", {title=title,lead="A summary",sections={
-        {kind="facts",rows={{kind="count",label="Found",n=42}}},
+        {kind="facts",rows={{kind="count",label="Found",n=found or 42}}},
         {kind="list",entries={{label="Read only",macro="/reload"}}},
         {kind="actions",buttons={{label="Not yet",macro="/reload"}}}
     }})
@@ -498,6 +498,40 @@ offset=37
 show("Third")
 assert(offset==37 and FOCUSED_FRAME==WINDOW and P.Title()=="Third" and calls==LAYOUT_CALLS)
 assert(P.HistoryCount()==0 and not WowCompanionAgentDB.panels[""].open)
+local content, title = K.ui.content, K.ui.title
+local function step(dt)
+    local tick=content:GetScript("OnUpdate")
+    if tick then tick(content,dt) end
+end
+local initial=title:GetAlpha()
+assert(initial>0 and initial<1, "new title should fade in")
+step(0.04)
+assert(title:GetAlpha()>initial and title:GetAlpha()<1)
+step(0.15)
+assert(title:GetAlpha()==1 and not content:GetScript("OnUpdate") and offset==37)
+show("Third")
+assert(not content:GetScript("OnUpdate"), "unchanged page pulsed")
+local range=37
+scroll.GetVerticalScrollRange=function() return range end
+scroll.UpdateScrollChildRect=function() range=120 end
+show("Third",43)
+assert(title:GetAlpha()==1 and next(K.ui.motion.ink), "only the changed fact should fade")
+step(0.04)
+assert(offset>37 and offset<120, "draft did not follow its old end")
+offset=12
+step(0.2)
+assert(offset==12 and not content:GetScript("OnUpdate"), "scrolling up must disengage follow")
+show("Third",44)
+step(0.2)
+assert(offset==12 and FOCUSED_FRAME==WINDOW)
+scroll.GetVerticalScrollRange=function() return 0 end
+local pooled=content:CreateFontString()
+pooled:SetText("one")
+K.ui.motion:Reveal(pooled)
+pooled:SetText("two")
+pooled:SetAlpha(0.55)
+step(0.2)
+assert(pooled:GetAlpha()==0.55 and not content:GetScript("OnUpdate"))
 if not MOUSE then FOCUS_PANEL() end
 local focus=FOCUSED_FRAME
 local _,pad=P.Page()
@@ -1968,6 +2002,7 @@ def panel_runtime():
         os.path.join(BAGS, "CounterPages.lua"),
         os.path.join(AGENT, "WindowKeys.lua"),
         os.path.join(AGENT, "PanelBuild.lua"),
+        os.path.join(AGENT, "Motion.lua"),
         os.path.join(AGENT, "Panel.lua"),
     ):
         lua.execute(open(path, encoding="utf-8").read())
