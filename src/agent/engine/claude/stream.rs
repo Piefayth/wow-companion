@@ -135,7 +135,10 @@ impl Stream {
                     }
                     (Block::Answer(say), Some("input_json_delta")) => {
                         match delta["partial_json"].as_str().ok_or(()).and_then(|s| say.feed(s.as_bytes())) {
-                            Ok((text, omitted)) => progress(Progress::Draft(text, omitted)),
+                            Ok((text, omitted)) => {
+                                progress(Progress::Draft(text, omitted));
+                                if let Some(panel) = say.take_panel() { progress(Progress::Panel(panel)); }
+                            }
                             Err(()) => { self.block = None; progress(Progress::Draft("", false)); }
                         }
                     }
@@ -266,6 +269,26 @@ impl Reader for Stream {
 mod tests {
     use super::*;
     use crate::agent::engine::{Answer, DEFAULT, read_stream};
+
+    #[test]
+    fn complete_panel_before_step_or_answer_ends() {
+        use serde_json::json;
+        let mut stream = Stream::new();
+        let mut panels = Vec::new();
+        let mut text = String::new();
+        let mut push = |event: Value| stream.line(&json!({"type":"stream_event","event":event}).to_string(), &mut |p| match p {
+            Progress::Draft(s, _) => text = s.to_string(),
+            Progress::Panel(bytes) => panels.push(bytes),
+            _ => {}
+        });
+        push(json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","name":"StructuredOutput"}}));
+        let input = r#"{"say":"hi","other":[{"panel":{"to":"hidden"}}],"steps":[{"panel":{}},{"kind":"panel","panel":{"to":"item:1","title":"a}b"}"#;
+        for c in input.chars() {
+            push(json!({"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":c.to_string()}}));
+        }
+        assert_eq!(text, "hi");
+        assert_eq!(panels, [crate::agent::panel::draft(&json!({"to":"item:1","title":"a}b"})).unwrap()]);
+    }
 
     #[test]
     fn tool_fields_enrich_one_call_before_the_input_ends() {

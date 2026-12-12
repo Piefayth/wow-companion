@@ -73,6 +73,7 @@ local function fontString(t, font)
 		return t.content:CreateFontString(nil, "OVERLAY")
 	end)
 	fs:SetFontObject(font)
+	fs:SetMaxLines(0)
 	fs:SetTextColor(_G[font]:GetTextColor())
 	return fs
 end
@@ -128,12 +129,15 @@ local function iconText(kind, id)
 	local icon = iconOf(kind, id)
 	return icon and ("|T%s:0|t"):format(icon) or ""
 end
+local function emphasis(text)
+	text = text:gsub("%*%*([^*\n]+)%*%*", "|cfff4ecdc%1|r")
+	return (text:gsub("`([^`\n]+)`", "|cff9ad5ff%1|r"))
+end
+
 local function inline(text)
 	text = text:gsub("!%[[^%]]*%]%(icon:(%a+):(%d+)%)", iconText)
 	text = text:gsub("!%[[^%]]*%]%(icon:(%d+)%)", function(id) return iconText("", id) end)
-	text = text:gsub("%*%*(.-)%*%*", "|cfff4ecdc%1|r")
-	text = text:gsub("`([^`]+)`", "|cff9ad5ff%1|r")
-	return text
+	return emphasis(text)
 end
 
 -- Game links, [name](kind:id): drawn as the game draws a link in chat (its
@@ -532,7 +536,7 @@ local function placeFrom(t, first, width, at)
 	end
 	for i = first, #t.rows do y = t:Place(t.rows[i], y, width) end
 	t.height = y
-	t.content:SetHeight(math.max(y, 1))
+	t.content:SetHeight(math.max(y + (t.extra or 0), 1))
 	scroll:UpdateScrollChildRect()
 	if at.bottom then
 		t:ToBottom()
@@ -605,7 +609,7 @@ function Transcript:Row(font, text, indent, gap, r, g, b, owner, flow, oneLine)
 		local scroll = self.scroll
 		local following = scroll:GetVerticalScroll() >= scroll:GetVerticalScrollRange() - 4
 		self.height = self:Place(row, self.height, width)
-		self.content:SetHeight(math.max(self.height, 1))
+		self.content:SetHeight(math.max(self.height + (self.extra or 0), 1))
 		if following then self:ToBottom() end
 		if self.jobsGhosts and WC.Jobs and WC.Jobs.Refresh then WC.Jobs.Refresh() end
 	end
@@ -758,7 +762,7 @@ function Transcript:Add(entry)
 		local keep = {}
 		for i, row in ipairs(self.rows) do
 			local live = self.live
-			if i >= first or live and (row == live.head or row == live.line or row == live.tail) then
+			if i >= first or live and (row == live.head or row == live.line or row == live.body) then
 				keep[#keep + 1] = row
 			else
 				release(self, row)
@@ -769,68 +773,62 @@ function Transcript:Add(entry)
 	end
 end
 
--- All three strings reserve their height at insertion, even with an empty body.
 function Transcript:AddLive(header, text)
 	local head = self:Row(HEAD_FONT, header, 0, TURN_GAP, nil, nil, nil, "claude", nil, true)
-	local line = self:Row(BODY_FONT, text, 0, 3, 0.6, 0.6, 0.6, nil, nil, true)
-	local tail = self:Row(BODY_FONT, "", 0, 1, 0.6, 0.6, 0.6, nil, nil, true)
-	return { head = head, line = line, tail = tail }
+	local line = self:Row(NOTE_FONT, text, 0, 3, 0.62, 0.64, 0.67)
+	line.fs:SetMaxLines(2)
+	local body = self:Row(BODY_FONT, "", 0, 0, 0.86, 0.83, 0.76)
+	return { head = head, line = line, body = body }
 end
 
-local function literal(text) return (text:gsub("|", "||")) end
-
--- Search only scalar boundaries. Escape after slicing so literal pipes stay paired.
-local function fits(fs, text)
-	return fs:GetUnboundedStringWidthForText(literal(text)) <= fs:GetWidth()
-end
-
-local function fit(fs, text, prefix)
-	local width = fs:GetWidth()
-	local function suffix(i) return prefix .. literal(text:sub(i)) end
-	local lo, hi = 1, #text + 1
-	while lo < hi do
-		local mid = math.floor((lo + hi) / 2)
-		local i = mid
-		while i > lo and text:byte(i) >= 128 and text:byte(i) < 192 do i = i - 1 end
-		if fs:GetUnboundedStringWidthForText(suffix(i)) <= width then hi = i
-		else
-			lo = mid + 1
-			while lo <= #text and text:byte(lo) >= 128 and text:byte(lo) < 192 do lo = lo + 1 end
-		end
+-- Keep completed paragraphs. Only the last line can acquire a closing mark.
+local function formatDraft(live, text)
+	local start = live.start or 1
+	if not live.text or text:sub(1, #live.text) ~= live.text then
+		start, live.prefix = 1, ""
 	end
-	return text:sub(lo), text:sub(1, lo - 1)
+	local suffix = text:sub(start)
+	local split = suffix:match("^.*()\n")
+	local function format(part)
+		part = ("\n" .. part:gsub("|", "||")):gsub("\n#+ +([^\n]*)", "\n|cffffd100%1|r")
+		part = part:gsub("\n[%-%*] +", "\n|cffffd100•|r  ")
+		return emphasis(part:sub(2))
+	end
+	if split then
+		live.prefix = live.prefix .. format(suffix:sub(1, split))
+		suffix = suffix:sub(split + 1)
+		start = start + split
+	end
+	live.text, live.start = text, start
+	return live.prefix .. format(suffix)
 end
 
-local function wrap(live, text, omitted)
-	local prefix = omitted and "..." or ""
-	if fits(live.line.fs, prefix .. text) then return prefix .. literal(text), "" end
-	local last, rest = fit(live.tail.fs, text, "")
-	-- Keep a word together if moving its end up still fits the first line.
-	if rest:find("%S$") then
-		local word = last:match("^(%S+)%s")
-		if word and fits(live.line.fs, prefix .. rest .. word) then
-			rest, last = rest .. word, last:sub(#word + 2)
-		end
-	end
-	if not fits(live.line.fs, prefix .. rest) then
-		prefix = "..."
-		rest = fit(live.line.fs, rest, prefix)
-	end
-	return prefix .. literal(rest), literal(last)
-end
-
-function Transcript:SetLive(live, text, header, omitted, trail)
-	local first, last = text, ""
-	if header then
+function Transcript:SetLive(live, detail, header, text, omitted)
+	if header and header ~= live.heading then
 		live.head.fs:SetText(header)
-		if trail then
-			first, last = literal(text):match("^([^\n]*)\n?([^\n]*)")
-		else
-			first, last = wrap(live, text:gsub("\n", " "), omitted)
+		live.heading = header
+	end
+	text = text or ""
+	if detail == live.detail and text == live.text and omitted == live.omitted then return end
+	local at = anchor(self)
+	if detail ~= live.detail then
+		live.line.fs:SetText(header and detail:gsub("|", "||") or detail)
+		live.line.fixed, live.line.gap = detail == "" and 0 or nil, detail == "" and 0 or 3
+		live.detail = detail
+	end
+	if text ~= live.text or omitted ~= live.omitted then
+		live.body.fs:SetText(formatDraft(live, text) .. (omitted and "…" or ""))
+		live.body.fixed, live.body.gap = text == "" and 0 or nil, text == "" and 0 or PARA_GAP
+		live.omitted = omitted
+	end
+	local width = not self.holding and not self.batching and self:Width()
+	if not width then return end
+	for i = #self.rows, 1, -1 do
+		if self.rows[i] == live.line then
+			placeFrom(self, i, width, at)
+			break
 		end
 	end
-	live.line.fs:SetText(first)
-	live.tail.fs:SetText(last)
 end
 
 function Transcript:EndLive(live, text, answered)
@@ -847,7 +845,10 @@ function Transcript:EndLive(live, text, answered)
 		if row == live.head then
 			self.first = math.min(self.first, i)
 			local at = self.batching
-			if at.row == live.head or at.row == live.line or at.row == live.tail then at.index = i end
+			-- Mail appends after any intervening user turns. A reader inside
+			-- the answer follows its text, not an intervening queued turn.
+			if at.row == live.head or at.row == live.line then at.index = i end
+			if at.row == live.body then at.index = #self.rows - 1 end
 			for _ = 1, 3 do release(self, table.remove(self.rows, i)) end
 			break
 		end
@@ -904,7 +905,7 @@ function Transcript:Clear()
 	self.currentTurn = nil
 	self.rows, self.height, self.code, self.gap = {}, PAD_TOP, false, nil
 	self.quoting, self.quoteBar = nil, nil
-	self.live = nil
+	self.live, self.extra = nil, nil
 	self.content:SetHeight(1)
 end
 

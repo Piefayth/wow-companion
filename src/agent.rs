@@ -13,7 +13,7 @@ use crate::{data::notes_file, hook::NOTES_CAP};
 
 mod describe;
 pub(crate) mod engine;
-mod panel;
+pub(crate) mod panel;
 mod progress;
 pub use progress::{Progress, Tool};
 mod spoken;
@@ -420,9 +420,15 @@ pub(crate) mod execution {
 
     fn rounds(addons: &Path, session: &mut agent::Session, run: &mut Run) -> io::Result<Option<agent::Spoken>> {
         loop {
+            let dir = runs::folder(run.job)?;
             let stop = || leaving() || !ledger::active(&run.slot, run.job);
+            let poll = || {
+                if stop() { return true }
+                agent::panel::receive(run, &dir);
+                false
+            };
             let mut progress = agent::progress::Round::new(run, session.context.map(|(_, w)| w));
-            let result = session.finish(run, |fact| progress.reduce(fact), stop);
+            let result = session.finish(run, |fact| progress.reduce(fact), poll);
             if stop() { return Ok(None) }
             let (said, context) = match &run.phase {
                 Phase::Thinking { then } => {

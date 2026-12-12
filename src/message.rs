@@ -48,7 +48,7 @@ impl Value {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Msg {
     kind: Option<&'static str>,
-    fields: Vec<(&'static str, Value)>,
+    pub(crate) fields: Vec<(&'static str, Value)>,
     /// The read the game answers it under, for the PC alone (`answered_under`).
     answer: Option<String>,
 }

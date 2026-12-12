@@ -464,6 +464,70 @@ WC.Pages.Register("settings", {
 })
 """
 
+DRAFTS = r"""
+local P, K = WC.Panel, WC.Kept("Agent/Panel")
+P.Prepare(WINDOW)
+local scroll, offset = K.ui.scroll, 0
+scroll.SetVerticalScroll = function(_, y) offset = y end
+scroll.GetVerticalScroll = function() return offset end
+local function show(title)
+    P.ShowDraft("", {title=title,lead="A summary",sections={
+        {kind="facts",rows={{kind="count",label="Found",n=42}}},
+        {kind="list",entries={{label="Read only",macro="/reload"}}},
+        {kind="actions",buttons={{label="Not yet",macro="/reload"}}}
+    }})
+end
+local modal = {}
+WINDOW.currentTab = 2
+FOCUSED_FRAME = modal
+show("First")
+assert(FOCUSED_FRAME==modal and not P.Frame():IsShown() and P.HistoryCount()==0)
+WINDOW.currentTab = 1
+WC.ConvMenu.Open=function() return true end
+show("Second")
+assert(FOCUSED_FRAME==modal and not P.Frame():IsShown())
+WC.ConvMenu.Open=function() return false end
+FOCUS_LOG()
+assert(P.Frame():IsShown() and FOCUSED_FRAME==WINDOW and P.Title()=="Second")
+assert(K.ui.status:GetText():find("Live") and K.built.lines[1].text=="A summary")
+for _,row in ipairs(K.built.laid) do
+    assert(not WC.Row.IsStop(row) and not row.action and not row.dest)
+end
+local calls=LAYOUT_CALLS
+offset=37
+show("Third")
+assert(offset==37 and FOCUSED_FRAME==WINDOW and P.Title()=="Third" and calls==LAYOUT_CALLS)
+assert(P.HistoryCount()==0 and not WowCompanionAgentDB.panels[""].open)
+if not MOUSE then FOCUS_PANEL() end
+local focus=FOCUSED_FRAME
+local _,pad=P.Page()
+pad.move(0,-1)
+assert(offset==0)
+offset=35
+local after
+WC.Link.Run({kind="panel",title="Committed",sections={{kind="facts",rows={{kind="count",label="Found",n=50}}}}})
+assert(P.HistoryCount()==1 and P.Title()=="Committed" and not K.drafts[""])
+assert(FOCUSED_FRAME==focus and P.Frame():IsShown() and offset==35 and not K.ui.status:GetText():find("Live"))
+show("Temporary")
+P.ClearDraft("")
+assert(P.HistoryCount()==1 and P.Title()=="Committed" and P.Frame():IsShown())
+P.Close()
+assert(not P.IsOpen())
+WC.AfterCombat=function(fn) if COMBAT then after=fn else fn() end end
+COMBAT=true
+show("Deferred")
+assert(not P.Frame():IsShown())
+COMBAT=false
+after()
+assert(P.Frame():IsShown() and P.Title()=="Deferred")
+COMBAT=true
+P.ClearDraft("")
+assert(P.Frame():IsShown())
+COMBAT=false
+after()
+assert(not P.Frame():IsShown() and P.HistoryCount()==1 and P.LastTitle()=="Committed")
+"""
+
 TESTS = r"""
 local distance = WC.LiveValue.Read({ kind = "distance", target = "npc:9136" })
 assert(distance.label == "Sha'ni" and distance.value == WC.Style.Yards(50))
@@ -2376,6 +2440,8 @@ def main():
         page = lua.eval("WC.PanelBuild.Build(" + fixture.read() + ")")
         assert len(page["items"]) == 2
         assert page["items"][1].dest.to == "npc:11735" and page["items"][2].dest.to == "item:8170"
+    for mouse in ("false", "true"):
+        panel_runtime().execute("MOUSE="+mouse+"\n"+DRAFTS)
     out = lua.execute(TESTS)
     assert out == "ok", f"unexpected result: {out}"
     test_errands_in_panel()

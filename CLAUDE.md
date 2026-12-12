@@ -85,7 +85,7 @@ The PC side:
 - `src/commands.rs`: every command as one table entry; dispatch and the usage text read it
 - `src/channel.rs`: the sender, the slots and the bells: one sender thread, one write and one bell a batch
 - `src/inbox.rs`: the one inbox (the Mailbox's `Mail.lua`): the session's numbered writes and the ledger's
-- `src/stream/` holds the six disposable snapshots, FSB2, the static font and the process-owned NTFS bank. Only ordinary Mail advertises a cursor.
+- `src/stream/` holds activity, growing chat and panel drafts for six conversations, FSB2, the static font and the process-owned NTFS bank. Only ordinary Mail advertises a cursor.
 - `src/message.rs`: every message to the game as a value, written as Lua in one place
 - `src/ledger.rs` keeps numbered lines, launch attempts and the per-leader Mail progress budget on disk. Send now advances the attempt. Recovery retains it. A committed stop or end retires the producer before terminal delivery.
 - `src/jobs.rs`: each request's one forward-only state; a conversation's running jobs are its one run's
@@ -101,7 +101,7 @@ The PC side:
 - `src/install.rs`: lays down the companion's addons, slots and bells; its ledger; the build stamp
 - `src/conversation.rs`: each engine and slot’s saved thread, prompt stamps and notes age
 - `src/agent.rs` owns turns, handoff and continuations. `src/agent/progress.rs` reduces public engine facts once per stdout record.
-- `src/agent/engine/say.rs` decodes bounded answer tails and selected root tool fields. `src/agent/describe.rs` makes public labels for the two-line activity trail.
+- `src/agent/engine/say.rs` decodes up to 16 KiB of the answer, selected root tool fields and completed panel objects in Claude structured output. `src/agent/describe.rs` makes public labels for the two-line activity trail.
 - `src/agent/engine.rs`: starts, follows and resumes rounds on the conversation's selected CLI (`agent_cli_<conversation>`)
 - `src/agent/engine/*`: one module per CLI, including the default `src/agent/engine/claude.rs` and its stream reader
 - `src/hook.rs`: the agent runs' Claude Code hooks: background, stop, precompact, fetch
@@ -363,7 +363,10 @@ states in the character's `AddOns.txt`, written by `C_AddOns.SaveAddOns()` and r
   spellbook, reach, steps run, Lua errors from non-Blizzard addons, and the channel's counts;
   the agent's `look` asks for a Reload (its panel's Reload UI) and resumes after it.
   The daemon does not sample the screen. Strip commands and answers need a separate uplink.
-  Stream never reads the screen or acknowledges delivery.
+  Stream recovery uses the existing strip uplink to request fresh snapshots without a Mail receipt.
+  Any CLI can pipe panel JSON to `wow-companion panel-draft <slot>` or use `--file <path>` or `--clear`.
+  The running leader consumes the atomic handoff for its attempt. Only the companion writes the bank.
+  Only a final `panel` in `steps[]` enters history and enables actions.
 - **The heartbeat**: while the companion runs, one of two `pulse` bells swaps every 4 s, and
   the minimap button shows it (`Status.lua`).
 - One client per install: two running at once both consume slots and bells.

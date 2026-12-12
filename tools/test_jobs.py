@@ -318,13 +318,15 @@ def previews():
     lua.execute(open(MODEL, encoding="utf-8").read())
     lua.execute(r"""
         local store, lines, demand, changed = {}, {}, {}, 0
+        local panel, resync = nil, 0
         local deps = {store=store, lines=lines, now=function() return 0 end, wall=function() return 0 end,
             heard=function() return true end, changed=function() changed=changed+1 end,
-            demand=function(running) demand[#demand+1]=running end}
+            demand=function(running) demand[#demand+1]=running end,
+            panel=function(_, spec) panel=spec end, resync=function() resync=resync+1 end}
         local m = WC.JobsModel.new(deps)
         local function view(round, revision, attempt, slot, lead)
             return m:Preview({slot=slot or "",lead=lead or 10,attempt=attempt or 1,round=round,revision=revision,
-                caption="editing",preview="unsaved draft"})
+                kind=0,caption="editing"})
         end
         local function start(id, attempt)
             return {kind="progress",started=true,text="thinking",state="running",slot="",lead=10,attempt=attempt,job=id}
@@ -337,17 +339,32 @@ def previews():
         assert(not view(0,1,1,"l2") and not view(0,1,1,"",12))
         assert(view(0,5) and not view(0,4) and not view(0,5) and view(1,1) and not view(0,99))
         local _, work=m:Work("")
-        assert(work.text=="editing" and #work.ids==2 and work.view.preview=="unsaved draft")
+        assert(work.text=="editing" and #work.ids==2 and work.view.revision==1)
+        local function chat(revision, offset, text)
+            return m:Preview({kind=1,slot="",lead=10,attempt=1,round=1,revision=revision,offset=offset,total=offset+#text,text=text})
+        end
+        assert(not chat(1,3,"gap") and resync==1)
+        assert(chat(1,0,"abc") and chat(1,3,"def") and not chat(1,3,"def"))
+        assert(not chat(2,8,"gap") and not chat(2,6,"orphan") and resync==2)
+        assert(chat(2,0,"new") and not chat(1,0,"old") and chat(3,3,"er"))
+        assert(m.drafts[""].chatDraft=="newer" and m.views[""].caption=="editing")
+        local function page(rev, spec)
+            return m:Preview({kind=2,slot="",lead=10,attempt=1,revision=rev,spec=spec})
+        end
+        assert(page(1,{title="First"}) and panel.title=="First")
+        assert(page(2,nil) and not panel and not page(1,{}))
+        assert(page(3,{title="Second"}) and m.drafts[""].chatDraft=="newer")
+        assert(not store.jobs[10].chatDraft and not store.jobs[10].panelDraft)
         assert(changed==before and not next(lines) and store.jobs[10].text=="thinking")
         assert(not store.jobs[10].preview and not store.jobs[10].revision and m:Job(10).text=="thinking")
-        assert(m:Preview(nil) and not m:Preview(nil) and not view(1,1) and view(1,2))
+        assert(m:Preview(nil) and not m:Preview(nil) and not panel and not next(m.drafts) and view(1,1) and view(1,2))
         local fallback={kind="progress",slot="",job=10,lead=10,attempt=1,round=1,revision=3,text="reading"}
         m:Apply(fallback)
-        assert(not next(m.views) and not view(1,3) and view(1,4))
+        assert(not next(m.views) and view(1,3) and view(1,4))
         m:Apply(fallback)
         assert(m.views[""] and store.jobs[10].text=="reading")
         m=WC.JobsModel.new(deps)
-        assert(not next(m.views) and not view(1,3) and view(1,5))
+        assert(not next(m.views) and view(1,3) and view(1,5))
         m:Mail({start(10,2),start(12,2)})
         m:Apply(start(10,1))
         assert(not next(m.views) and not view(2,1) and view(0,1,2))

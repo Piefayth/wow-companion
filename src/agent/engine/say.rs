@@ -1,4 +1,4 @@
-//! Incremental JSON. Only root strings selected by the reader can leave the tokenizer.
+//! Incremental JSON. Capture selected root strings and complete steps[].panel objects.
 use std::collections::HashSet;
 use super::Progress;
 use crate::stream::PREVIEW;
@@ -49,6 +49,9 @@ pub(super) struct Json<T> {
     high: Option<u16>,
     utf8: Vec<u8>,
     capture: bool,
+    steps: bool,
+    panel_key: bool,
+    panel: Option<Vec<u8>>,
     output: T,
 }
 
@@ -56,21 +59,29 @@ pub(super) trait Strings {
     fn select(&mut self, key: &str) -> bool;
     fn push(&mut self, c: char);
     fn finish(&mut self) {}
+    fn panel(&mut self, _bytes: &[u8]) {}
 }
 
 #[derive(Default)]
 pub(super) struct Answer {
-    tail: String,
+    text: String,
+    panel: Option<Vec<u8>>,
     omitted: bool,
 }
 
 impl Strings for Answer {
     fn select(&mut self, key: &str) -> bool { key == "say" }
     fn push(&mut self, c: char) {
-        self.tail.push(c);
-        if self.tail.len() > PREVIEW {
-            self.tail.drain(..self.tail.ceil_char_boundary(self.tail.len() - PREVIEW));
+        if !self.omitted && self.text.len() + c.len_utf8() <= PREVIEW {
+            self.text.push(c);
+        } else {
             self.omitted = true;
+        }
+    }
+
+    fn panel(&mut self, bytes: &[u8]) {
+        if let Ok(value) = serde_json::from_slice(bytes) {
+            if let Ok(panel) = crate::agent::panel::draft(&value) { self.panel = Some(panel); }
         }
     }
 }
@@ -78,16 +89,18 @@ impl Strings for Answer {
 pub(super) type Say = Json<Answer>;
 
 impl Say {
+    pub(super) fn take_panel(&mut self) -> Option<Vec<u8>> { self.output.panel.take() }
+
     pub(super) fn feed(&mut self, bytes: &[u8]) -> Result<(&str, bool), ()> {
         self.parse(bytes)?;
-        Ok((&self.output.tail, self.output.omitted))
+        Ok((&self.output.text, self.output.omitted))
     }
 
     // Item updates and terminal responses are snapshots, even after a partial draft.
     pub(super) fn snapshot(text: &str, done: bool, progress: &mut dyn FnMut(Progress)) {
         let mut say = Say::default();
         if say.parse(text.as_bytes()).is_ok() && (!done || say.complete()) {
-            progress(Progress::Draft(&say.output.tail, say.output.omitted));
+            progress(Progress::Draft(&say.output.text, say.output.omitted));
         } else {
             progress(Progress::Draft("", false));
         }
@@ -97,6 +110,10 @@ impl Say {
 impl<T: Strings> Json<T> {
     pub(super) fn parse(&mut self, bytes: &[u8]) -> Result<&mut T, ()> {
         for &b in bytes {
+            if let Some(panel) = &mut self.panel {
+                if panel.len() < crate::agent::panel::INPUT_LIMIT { panel.push(b) }
+                else { self.panel = None }
+            }
             if self.string {
                 self.character(b)?;
             } else {
@@ -138,10 +155,18 @@ impl<T: Strings> Json<T> {
                 if !matches!((self.stack.pop(), b), (Some(Container::Object(_)), b'}') | (Some(Container::Array), b']')) {
                     return Err(());
                 }
+                if self.stack.len() == 2 { self.panel_key = false; }
+                if self.stack.len() == 3 {
+                    if let Some(bytes) = self.panel.take() { self.output.panel(&bytes); }
+                }
                 self.want = if self.stack.is_empty() { End } else { Separator };
             }
             (Root | Value | FirstElement, b'{') | (Value | FirstElement, b'[') => {
                 if self.stack.len() == 32 || self.capture { return Err(()) }
+                if self.stack.len() == 1 { self.steps &= b == b'['; }
+                if self.stack.len() == 3 && std::mem::take(&mut self.panel_key) && b == b'{' {
+                    self.panel = Some(vec![b]);
+                }
                 if b == b'{' {
                     self.stack.push(Container::Object(HashSet::new()));
                     self.want = FirstKey;
@@ -196,6 +221,10 @@ impl<T: Strings> Json<T> {
                 b'"' => {
                     self.string = false;
                     if self.want == Want::Key {
+                        if self.stack.len() == 1 { self.steps = self.key == "steps"; }
+                        if self.stack.len() == 3 {
+                            self.panel_key = self.steps && matches!(self.stack[2], Container::Object(_)) && self.key == "panel";
+                        }
                         self.capture = self.stack.len() == 1 && self.output.select(&self.key);
                         let Some(Container::Object(keys)) = self.stack.last_mut() else { return Err(()) };
                         if !keys.insert(std::mem::take(&mut self.key)) { return Err(()) }
@@ -265,13 +294,13 @@ mod tests {
         for b in json.bytes() {
             assert!(expected.starts_with(say.feed(&[b]).unwrap().0));
         }
-        assert_eq!(say.output.tail, expected);
+        assert_eq!(say.output.text, expected);
 
         let mut say = Say::default();
-        let mixed = format!(r#"{{"say":"{}🚀"}}"#, "a".repeat(696));
+        let mixed = format!(r#"{{"say":"{}🚀"}}"#, "a".repeat(PREVIEW-1));
         let (tail, omitted) = say.feed(mixed.as_bytes()).unwrap();
-        assert!(omitted && tail.ends_with('🚀'));
-        assert_eq!(tail.len(), 696);
+        assert!(omitted && tail.ends_with('a'));
+        assert_eq!(tail.len(), PREVIEW-1);
     }
 
     #[test]
@@ -284,10 +313,10 @@ mod tests {
         }
         assert!(Say::default().feed(b"{\"say\":\"\xf0X").is_err());
         for n in [31, 32] {
-            let text = format!("{{\"x\":{}{} ,\"say\":\"{}\"}}", "[".repeat(n), "]".repeat(n), "🚀".repeat(300));
+            let text = format!("{{\"x\":{}{} ,\"say\":\"{}\"}}", "[".repeat(n), "]".repeat(n), "🚀".repeat(5000));
             let mut say = Say::default();
             assert_eq!(say.feed(text.as_bytes()).is_ok(), n == 31);
-            if n == 31 { assert_eq!(say.output.tail.len(), 696); assert!(say.output.omitted); }
+            if n == 31 { assert_eq!(say.output.text.len(), PREVIEW); assert!(say.output.omitted); }
         }
     }
 }

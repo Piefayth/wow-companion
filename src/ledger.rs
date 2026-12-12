@@ -164,6 +164,11 @@ impl Book {
         self.jobs.iter().find(|(job, key, _)| *job == id && key == slot).map(|j| j.2)
     }
 
+    pub(crate) fn leader(&self, slot: &str) -> Option<(u64, u32)> {
+        let l = self.leaders.get(slot)?;
+        self.active(l.lead, slot).then_some((l.lead, l.attempt))
+    }
+
     fn active(&self, id: u64, slot: &str) -> bool {
         self.leaders.get(slot).is_some_and(|l| l.lead == id && !l.interrupted) && self.state(id, slot) == Some(State::Running)
     }

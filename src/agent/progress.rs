@@ -15,6 +15,7 @@ pub enum Progress<'a> {
     Thinking(&'a str),
     Commentary(&'a str),
     Draft(&'a str, bool),
+    Panel(Vec<u8>),
     Compacting,
     Compacted(u64),
     Continuing,
@@ -40,6 +41,7 @@ pub(super) struct Round {
     disabled: bool,
     context: Option<Msg>,
     fallback: String,
+    panel: Option<Vec<u8>>,
 }
 
 impl Round {
@@ -65,17 +67,13 @@ impl Round {
         self.view.phase = phase;
         self.view.caption = clip(caption, stream::CAPTION, false).0;
         self.view.detail = clip(detail, stream::DETAIL, true).0;
-        if !matches!(phase, 4 | 7) {
-            self.view.preview.clear();
-            self.view.omitted = false;
-        }
     }
 
     fn activity(&mut self) {
         self.view.active_tools = self.active.len() as u16;
         self.view.active_helpers = self.active.iter().filter(|c| c.tool == Tool::Helper).count() as u16;
         let phase = if self.view.active_helpers > 0 { 3 } else { 2 };
-        // The transcript reserves two lines. Keep current work above the last result.
+        // Keep current work above the last result.
         let mut lines = self.active.iter().rev().chain(&self.recent);
         let action = lines.next().unwrap().label.clone();
         let detail = match lines.next() {
@@ -91,13 +89,18 @@ impl Round {
             Ready => if self.view.phase == 0 { self.show(1, "Thinking", "") },
             Thinking(text) => self.show(1, "Thinking", text),
             Commentary(text) => self.show(2, "Activity", text),
-            Draft("", _) if !self.active.is_empty() || !self.recent.is_empty() => self.activity(),
-            Draft("", _) => self.show(2, "Working", ""),
+            Panel(bytes) => self.panel = Some(bytes),
             Draft(text, omitted) => {
-                self.show(4, "Writing", "");
-                let (tail, clipped) = clip(text, stream::PREVIEW, true);
-                self.view.preview = tail;
+                let (body, clipped) = clip(text, stream::PREVIEW, false);
+                self.view.preview = body;
                 self.view.omitted = omitted || clipped;
+                if text.is_empty() {
+                    if !self.active.is_empty() || !self.recent.is_empty() { self.activity() }
+                    else if self.view.phase != 1 { self.show(2, "Working", "") }
+                } else {
+                    self.view.phase = 4;
+                    self.view.caption = "Writing".into();
+                }
             }
             Start { id, tool, label } => {
                 if self.disabled { return }
@@ -138,7 +141,12 @@ impl Round {
             }
             Continuing => self.show(6, "Continuing", ""),
             Finishing => self.show(7, "Finishing", ""),
-            Problem { quota } => self.show(8, if quota { "Quota reached" } else { "Problem" }, ""),
+            Problem { quota } => {
+                self.view.preview.clear();
+                self.view.omitted = false;
+                self.panel = Some(Vec::new());
+                self.show(8, if quota { "Quota reached" } else { "Problem" }, "");
+            }
             Record => match self.view.revision.checked_add(1) {
                 Some(n) => self.view.revision = n,
                 None => self.disabled = true,
@@ -150,7 +158,7 @@ impl Round {
                     self.fallback.clone_from(&self.view.caption);
                     self.mail(self.fallback.clone(), false);
                 }
-                stream::offer(self.view.clone());
+                stream::offer(self.view.clone(), self.panel.take());
             }
         }
     }
@@ -184,13 +192,14 @@ mod tests {
     #[test]
     fn bounded_fields_and_overflow_disable_only_this_round() {
         let mut r = Round::default();
-        let text = "🚀".repeat(300);
+        let text = "🚀".repeat(5000);
         r.reduce(Progress::Draft(&text, false));
-        assert_eq!((r.view.preview.len(), r.view.omitted), (696, true));
+        assert_eq!((r.view.preview.len(), r.view.omitted), (stream::PREVIEW, true));
         for n in 0..=256 {
             r.reduce(Progress::Start { id: &n.to_string(), tool: Tool::Read, label: &text });
             assert_eq!(r.disabled, n == 256);
         }
+        assert_eq!(r.view.preview.len(), stream::PREVIEW);
         assert_eq!((r.active.len(), r.view.detail.len(), r.view.caption.len()), (256, 137, 68));
         assert!(!Round::default().disabled);
     }

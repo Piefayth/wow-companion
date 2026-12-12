@@ -1,6 +1,6 @@
 //! One grammar for an engine's panel object and the fields admitted to the addon.
 use serde_json::{Value, json};
-use std::sync::LazyLock;
+use std::{fs, io::{self, Read}, path::Path, sync::LazyLock};
 
 use crate::message::{Msg, Value as Lua};
 
@@ -221,6 +221,123 @@ pub(super) fn inbox(step: &Value, index: usize) -> Msg {
         msg = msg.texts("issues", issues);
     }
     msg
+}
+
+// Only validated fields enter the wire. Each scalar has a type tag, tables
+// carry counts, and keys come exclusively from the shared schema.
+fn encode(v: &Lua, out: &mut Vec<u8>, depth: usize) -> Result<()> {
+    fn number(out: &mut Vec<u8>, text: String) {
+        out.push(3);
+        out.extend((text.len() as u16).to_be_bytes());
+        out.extend(text.as_bytes());
+    }
+    if depth > 32 { return Err("panel nesting exceeds 32".into()) }
+    let length = |out: &mut Vec<u8>, n: usize| out.extend((n as u16).to_be_bytes());
+    match v {
+        Lua::Bool(b) => out.push(*b as u8),
+        Lua::Text(s) => {
+            out.push(2);
+            let text = crate::stream::clip(s, s.len(), false).0;
+            length(out, text.len());
+            out.extend(text.as_bytes());
+        }
+        Lua::Int(n) => number(out, n.to_string()),
+        Lua::Float(n) => number(out, n.to_string()),
+        Lua::List(items) => {
+            out.push(4);
+            length(out, items.len());
+            for item in items { encode(item, out, depth+1)? }
+        }
+        Lua::Msg(msg) => {
+            out.push(5);
+            length(out, msg.fields.len());
+            for (key, value) in &msg.fields {
+                out.push(key.len() as u8);
+                out.extend(key.as_bytes());
+                encode(value, out, depth+1)?;
+            }
+        }
+    }
+    if out.len() > crate::stream::PANEL { return Err("panel draft exceeds six font slots".into()) }
+    Ok(())
+}
+
+pub(crate) fn draft(value: &Value) -> Result<Vec<u8>> {
+    let mut issues = Vec::new();
+    let msg = fields(Msg::table(), value, &DEFINITIONS["page"], "panel", &mut issues)?;
+    if !issues.is_empty() { return Err(issues.join(", ")) }
+    if !content(&msg) { return Err("panel: no address or usable sections or views".into()) }
+    let mut bytes = Vec::new();
+    encode(&Lua::Msg(msg), &mut bytes, 0)?;
+    Ok(bytes)
+}
+
+pub(super) const INPUT_LIMIT: usize = 64 * 1024;
+
+fn parse(input: &mut dyn Read) -> io::Result<Value> {
+    let mut bytes = Vec::new();
+    input.take(INPUT_LIMIT as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > INPUT_LIMIT { return Err(io::Error::other("panel JSON exceeds 64 KiB")) }
+    let value: Value = serde_json::from_slice(&bytes)?;
+    draft(&value).map_err(io::Error::other)?;
+    Ok(value)
+}
+
+pub(crate) fn submit(name: &str, input: Option<&mut dyn Read>) -> io::Result<()> {
+    let slot = crate::typed::conversation(name).ok_or_else(|| io::Error::other("unknown conversation"))?;
+    if std::env::var(wow_companion_settings::AGENT_SLOT).is_ok_and(|s| s != slot) {
+        return Err(io::Error::other("panel must belong to this conversation"));
+    }
+    let (job, attempt) = crate::ledger::on_disk()?.leader(slot)
+        .ok_or_else(|| io::Error::other("no running leader for this conversation"))?;
+    write(&crate::runs::folder(job)?, slot, job, attempt, input)
+}
+
+fn write(dir: &Path, slot: &str, job: u64, attempt: u32, input: Option<&mut dyn Read>) -> io::Result<()> {
+    let envelope = (slot, job, attempt, input.map(parse).transpose()?);
+    wow_companion_settings::replace_file(dir.join(format!("panel-{attempt}.json")), &serde_json::to_vec(&envelope)?)
+}
+
+fn take(dir: &Path, slot: &str, job: u64, attempt: u32) -> Option<Vec<u8>> {
+    let file = dir.join(format!("panel-{attempt}.json"));
+    let claimed = file.with_extension("claimed");
+    fs::rename(file, &claimed).ok()?;
+    let data = fs::File::open(&claimed).and_then(|f| {
+        serde_json::from_reader::<_, (String,u64,u32,Value)>(f.take(INPUT_LIMIT as u64 + 128)).map_err(io::Error::other)
+    });
+    let _ = fs::remove_file(claimed);
+    let (s, j, a, value) = data.ok()?;
+    if (s.as_str(),j,a) != (slot,job,attempt) { return None }
+    if value.is_null() { Some(Vec::new()) } else { draft(&value).ok() }
+}
+
+pub(super) fn receive(run: &crate::runs::Run, dir: &Path) {
+    let Some(attempt) = run.attempt() else { return };
+    if let Some(bytes) = take(dir, &run.slot, run.job, attempt) {
+        crate::stream::panel(&crate::stream::View {
+            conv: crate::stream::conversation(&run.slot).unwrap(),
+            lead_job: run.job, attempt, round: run.round, ..Default::default()
+        }, bytes);
+    }
+}
+
+#[test]
+fn draft_handoff() {
+    let dir = crate::stream::fixtures();
+    fs::create_dir_all(&dir).unwrap();
+    let put = |s: &str| write(&dir, "l1", 42, 3, Some(&mut s.as_bytes()));
+    let valid = r#"{"to":"item:1"}"#;
+    put(valid).unwrap();
+    assert!(put(r#"{"sections":[{"kind":"bogus"}]}"#).unwrap_err().to_string().contains("bogus"));
+    assert!(take(&dir,"l1",42,4).is_none());
+    assert_eq!(take(&dir,"l1",42,3), Some(draft(&json!({"to":"item:1"})).unwrap()));
+    assert!(take(&dir,"l1",42,3).is_none());
+    put(valid).unwrap();
+    assert!(take(&dir,"l1",43,3).is_none());
+    assert!(put("null").is_err());
+    write(&dir, "l1", 42, 3, None).unwrap();
+    assert_eq!(take(&dir,"l1",42,3), Some(vec![]));
+    assert!(draft(&json!({"to":"x".repeat(6000)})).is_err());
 }
 
 #[test]

@@ -52,6 +52,13 @@ local function exclude(slot)
 	WowCompanionLinkDB.stream = { generation = K.gen, spent = K.spent }
 end
 
+function S.Resync()
+	local w = K.watch
+	if not w or w.requested or not WowCompanion_Strip then return end
+	w.requested = true
+	WowCompanion_Strip.Command("stream")
+end
+
 local function join(j, write)
 	if not integer(write, 1, 512) or write <= (K.write or 0) then return false end
 	K.write = write
@@ -85,8 +92,10 @@ local function join(j, write)
 	if K.watch and K.first == k then return true end
 	if k <= K.spent then S.Stop("spent") return false end
 	if not cancel() then S.Stop("sound") return false end
+	local resume = K.first ~= nil or k > 1
 	K.first, K.seq, K.reason = k, q, nil
 	K.watch = { slot = k, seq = q, generation = K.gen, capacity = j.capacity, seen = {}, streak = 0 }
+	if resume then S.Resync() end
 	return true
 end
 
@@ -151,6 +160,30 @@ local function tick(busy, deadline)
 		end
 		w.scale = scale
 	end
+	if w.views then
+		while w.views[w.index] do
+			if debugprofilestop() >= deadline then return end
+			local view = w.views[w.index]
+			w.index = w.index + 1
+			if view.gap then
+				S.Resync()
+			else
+				WC.Send("STREAM_VIEW", view)
+			end
+			if K.watch ~= w then return end
+		end
+		w.views = nil
+		if w.slot < w.last then
+			w.slot = w.slot+1
+		elseif w.last == w.capacity then
+			S.Stop("exhausted")
+		else
+			w.slot, w.seq = w.last+1, w.seq+1
+			K.first, K.seq = w.slot, w.seq
+			w.streak, w.last, w.seen, w.requested = 0, nil, {}, nil
+		end
+		return
+	end
 	if not w.task then
 		local cal = K.scale ~= scale
 		if not cal and not w.last and w.streak < 2 then return poll(w) end
@@ -175,20 +208,7 @@ local function tick(busy, deadline)
 		K.scale, w.calibration = scale, nil
 		return
 	end
-	for _, view in ipairs(views) do
-		if K.watch ~= w then return end
-		WC.Send("STREAM_VIEW", view)
-	end
-	if K.watch ~= w then return end
-	if w.slot < w.last then
-		w.slot = w.slot+1
-	elseif w.last == w.capacity then
-		S.Stop("exhausted")
-	else
-		w.slot, w.seq = w.last+1, w.seq+1
-		K.first, K.seq = w.slot, w.seq
-		w.streak, w.last, w.seen = 0, nil, {}
-	end
+	w.views, w.index = views, 1
 end
 
 function S.Tick(elapsed, mailBusy, deadline)

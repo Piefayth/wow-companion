@@ -34,6 +34,7 @@ local P = WC.Panel
 
 local K = WC.Kept("Agent/Panel")
 K.historyLimit = 10
+K.drafts = K.drafts or {}
 -- slot -> true: a reload asked for this session (a look's, a `reload` step's, Link's running low),
 -- the Reload UI action on top of that conversation's panel until the reload itself clears it
 K.reload = K.reload or {}
@@ -67,6 +68,8 @@ end
 -- the open panel's record; with none open, a reload asked for is a panel of its own
 local RELOAD_ONLY = { spec = { title = "Reload" } }
 local function activeRecord(slot)
+	local draft = K.drafts[slot or currentSlot()]
+	if draft and not draft.dismissed then return draft end
 	local st = slotState(slot)
 	if st.open and st.active then return st.history[st.active] end
 	if K.reload[slot or currentSlot()] then return RELOAD_ONLY end
@@ -94,7 +97,7 @@ function P.Frame()
 	return K.ui and K.ui.root or _G.WowCompanionPanel
 end
 
--- No navigation or layout work on a draft. The header reserves its own column.
+-- Activity alone never changes panel geometry.
 function P.SetRunCaption(slot, caption)
 	local ui = K.ui
 	if not ui or not ui.run or slot ~= currentSlot() or not ui.root:IsShown() or not P.IsOpen(slot) then return end
@@ -325,13 +328,25 @@ end
 local function ensureNav()
 	local rec = activeRecord()
 	if not rec then K.nav = nil; return nil end
-	local rootId = rec == RELOAD_ONLY and "root:reload" or "root:" .. tostring(slotState().active)
+	local rootId = rec.draft and "root:live" or rec == RELOAD_ONLY and "root:reload" or "root:" .. tostring(slotState().active)
 	if not K.nav or K.nav:Entry(1).place.id ~= rootId then
 		local title = (rec.spec and (rec.spec.title or rec.spec.to)) or "Panel"
 		K.nav = WC.Nav.New({ id = rootId, title = title, spec = rec.spec })
-		K.nav:Entry(1).filter = slotState().view
+		K.nav:Entry(1).filter = (rec.draft and rec or slotState()).view
 	end
 	return K.nav
+end
+
+local function setView(nav, key)
+	nav:Top().filter = key
+	if nav:Depth() == 1 then
+		local rec = activeRecord()
+		local st = rec.draft and rec or slotState()
+		st.view = key
+	end
+	K.chosen = nil
+	if K.ui then K.ui.list:Reset(); K.ui.scroll:SetVerticalScroll(0) end
+	draw()
 end
 
 local function currentPlace()
@@ -363,6 +378,7 @@ local function buildCurrent()
 		end
 	else
 		built = PB.Build(place.spec, top.filter, {
+			draft = isRoot and place.id == "root:live",
 			reload = isRoot and K.reload[currentSlot()],
 			openInTab = openInTab,
 		})
@@ -478,6 +494,9 @@ layout = function(frame)
 	local m = _G.GamepadMode and _G.GamepadMode.FrameControlsManager
 	local wantRoot = frame:IsShown() and show
 	local showRoot = wantRoot and (ui.root:IsShown() or mouse or not m or m.isUIFocused == true)
+	if showRoot and not ui.root:IsShown() and activeRecord().draft then
+		showRoot = (mouse or WC.IsFocused(frame)) and not (WC.ConvMenu and WC.ConvMenu.Open and WC.ConvMenu.Open())
+	end
 
 	local roomW = math.max(200, (frame:GetWidth() or 760) - 2 * RIM)
 	local leftW = math.floor(roomW * S.SPLIT)
@@ -571,6 +590,7 @@ layout = function(frame)
 end
 
 local function panelVerbs(built, it)
+	if activeRecord().draft then return { { label = "Close", run = closePanel } } end
 	local verbs = {}
 	if it and it.kind == "thing" then
 		local open = rowOpen(it)
@@ -673,7 +693,7 @@ draw = function()
 
 	-- Both the title and the trail leave the same room for pending items and history.
 	local st = slotState()
-	local count = #st.history > 1 and ("%d/%d"):format(st.active or 1, #st.history) or ""
+	local count = activeRecord().draft and "|cffcda86aLive|r" or #st.history > 1 and ("%d/%d"):format(st.active or 1, #st.history) or ""
 	local waiting = WC.ITEM_WAIT .. (count ~= "" and "  " or "") .. count
 	ui.status:SetText(waiting)
 	local stateW = math.ceil(ui.status:GetStringWidth()) + pad
@@ -718,14 +738,7 @@ draw = function()
 		ui.chips:SetWidth(innerW)
 		local chH = ui.chips:Set(built.views, built.viewKey, function(key)
 			local nav = ensureNav()
-			if nav then
-				nav:Top().filter = key
-				if nav:Depth() == 1 then slotState().view = key end
-			end
-			K.chosen = nil
-			ui.list:Reset()
-			ui.scroll:SetVerticalScroll(0)
-			draw()
+			if nav then setView(nav, key) end
 		end)
 		ui.chips:Show()
 		y = y + (chH or S.CHIP_H) + pad
@@ -897,6 +910,7 @@ openHistory = function()
 end
 
 selectHistory = function(idx)
+	K.drafts[currentSlot()] = nil
 	local st = slotState()
 	if not st.history[idx] then return end
 	st.active = idx
@@ -911,6 +925,8 @@ end
 closePanel = function(slot)
 	slot = slot or currentSlot()
 	local st = slotState(slot)
+	local draft = K.drafts[slot]
+	if draft then draft.dismissed = true end
 	st.open = false
 	K.reload[slot] = nil
 	if slot == currentSlot() then
@@ -1024,13 +1040,7 @@ local function stepView(dx)
 	end
 	local nxt = views[((curIdx - 1 + dx) % n) + 1]
 	local nav = ensureNav()
-	if nav then
-		nav:Top().filter = nxt.key
-		if nav:Depth() == 1 then slotState().view = nxt.key end
-	end
-	K.chosen = nil
-	if K.ui then K.ui.list:Reset(); K.ui.scroll:SetVerticalScroll(0) end
-	draw()
+	if nav then setView(nav, nxt.key) end
 end
 
 local function guideTarget()
@@ -1171,8 +1181,41 @@ function P.Navigate(addr, title)
 	pushAddress(addr, title)
 end
 
+-- Transient pages share the window and its row pool, never the saved stack.
+local function present(slot, keep)
+	if InCombatLockdown() then
+		WC.AfterCombat(function() present(slot, keep) end)
+		return
+	end
+	if slot ~= currentSlot() then return syncCombatAttrs() end
+	local frame = WC.Companion and WC.Companion.built()
+	local ui = K.ui
+	local scroll = keep and ui and ui.scroll:GetVerticalScroll()
+	cancelHold()
+	K.nav, K.chosen, K.hovered, K.built = nil, nil, nil, nil
+	if not frame or not frame:IsShown() or (frame.currentTab or 1) ~= 1 then return syncCombatAttrs() end
+	if not keep or not ui or not ui.root:IsShown() then layout(frame) end
+	if P.IsOpen() then draw() end
+	if scroll then ui.scroll:SetVerticalScroll(scroll) end
+end
+
+function P.ShowDraft(slot, spec)
+	local old = K.drafts[slot]
+	if old and old.dismissed then return end
+	K.drafts[slot] = { draft = true, spec = spec, view = old and old.view }
+	present(slot, old ~= nil)
+end
+
+function P.ClearDraft(slot)
+	if not K.drafts[slot] then return end
+	K.drafts[slot] = nil
+	present(slot, P.IsOpen(slot))
+end
+
 function P.Open(spec, slot)
 	slot = slot or WC.Link.Current() or currentSlot()
+	local draft = K.drafts[slot]
+	K.drafts[slot] = nil
 	local st = slotState(slot)
 	if type(spec) ~= "table" or spec.close == true then
 		closePanel(slot)
@@ -1186,15 +1229,7 @@ function P.Open(spec, slot)
 	st.active = #st.history
 	st.view = nil
 	st.open = true
-	if slot == currentSlot() then
-		K.nav = nil
-		K.chosen = nil
-		K.hovered = nil
-		layout()
-		draw()
-	else
-		syncCombatAttrs()
-	end
+	present(slot, draft and not draft.dismissed)
 	return ("panel opened: %s"):format(saved.title or saved.to or "Panel")
 end
 
@@ -1232,7 +1267,10 @@ end
 -- Step dispatch handler: `{ kind = "panel", ... }`
 WC.Link.Handle("panel", function(inbox)
 	for _, issue in ipairs(inbox.issues or {}) do WC.Sandbox.Record("panel", issue) end
-	if inbox.issues and not (inbox.to or inbox.sections or inbox.views) then return "panel declined" end
+	if inbox.issues and not (inbox.to or inbox.sections or inbox.views) then
+		P.ClearDraft(inbox.slot or WC.Link.Current() or currentSlot())
+		return "panel declined"
+	end
 	return P.Open(inbox, inbox.slot)
 end)
 -- `{ kind = "reload" }`: ReloadUI is protected, so a reload is the player's press of the panel's

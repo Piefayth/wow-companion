@@ -5,7 +5,7 @@
 --   queued:  Send now (ends the running request so this one starts), Cancel
 --   working: Cancel (ends the agent)
 -- Commands use Link's command sink. Mail owns job transitions. Stream paints
--- only the existing live strings and never rebuilds controls or changes focus.
+-- only the active entry and its transient panel.
 
 local K = WC.Kept("Agent/Jobs")
 local jobs = {} -- the model's jobs (JobsModel.lua), once it is made
@@ -41,6 +41,11 @@ local function getModel()
 		audit = audit,
 		store = WowCompanionAgentDB.jobModel,
 		lines = WowCompanionAgentDB.lines,
+		resync = function() WC.Stream.Resync() end,
+		panel = function(slot, spec)
+			if spec then WC.Panel.ShowDraft(slot, spec)
+			else WC.Panel.ClearDraft(slot) end
+		end,
 		demand = function(running) WC.Send("STREAM_DEMAND", running) end,
 		changed = function()
 			if WC.Jobs.Refresh then WC.Jobs.Refresh() end
@@ -167,7 +172,7 @@ ticker:SetScript("OnUpdate", function(_, dt)
 	if getModel() then WC.Perf.Call("Jobs tick", WC.Safely, "jobs Tick", model.Tick, model) end
 end)
 
--- A dirty snapshot only changes the three reserved strings and the panel caption.
+-- Activity and chat advance independently, even during a tool call.
 local phases = { [0] = "Starting", "Thinking", "Working", "Helper", "Writing", "Compacting", "Continuing", "Finishing", "Problem" }
 
 local function caption(slot, text)
@@ -190,35 +195,32 @@ end
 function WC.Jobs.PaintPreview(slot)
 	if blocked() then return end
 	local t = transcriptNow()
-	if not t or t.batching or not t.scroll:IsVisible() then return end
+	if not t or t.batching or t.deferred or not t.scroll:IsVisible() then return end
 	local live = t.live
 	if not live or live.slot ~= slot then caption(slot, nil) return end
 	local v = getModel() and model.views[slot]
+	local draft = model.drafts[slot]
+	local body = draft and draft.chatDraft or ""
 	local status = live.status
 	if not v or status then
 		caption(slot, nil)
-		t:SetLive(live, status or live.fallback)
 		live.head.fs:SetText(live.header)
+		live.heading = live.header
+		t:SetLive(live, status or live.fallback, nil, body, draft and draft.omitted)
 		live.painted = nil
 		return
 	end
 	local age = WC.Jobs.Age(live.since)
-	if live.painted == v.revision and live.round == v.round and live.attempt == v.attempt
-		and live.age == age and live.width == live.line.fs:GetWidth() then return end
-	live.width = live.line.fs:GetWidth()
-	live.painted, live.round, live.attempt, live.age = v.revision, v.round, v.attempt, age
-	local activity = v.phase == 2 and v.caption == "Activity"
-	local parts = { live.header, age .. "s", activity and "Activity" or phases[v.phase] }
+	local parts = { live.header, age .. "s", v.phase == 2 and v.caption == "Activity" and "Activity" or phases[v.phase] }
 	if v.active_tools > 0 then parts[#parts + 1] = v.active_tools .. (v.active_tools == 1 and " tool" or " tools") end
 	if v.active_helpers > 0 then parts[#parts + 1] = v.active_helpers .. (v.active_helpers == 1 and " helper" or " helpers") end
-	local body = v.preview ~= "" and v.preview or v.detail
-	local trail = v.phase == 3 or v.phase == 2 and not activity
-	t:SetLive(live, body, table.concat(parts, "  ·  "), v.omitted, trail)
+	live.painted = v.revision
+	t:SetLive(live, v.detail, table.concat(parts, "  ·  "), body, draft and draft.omitted)
 	caption(slot, v.caption)
 end
 
 function WC.Jobs.Preview(view)
-	if not getModel() or not model:Preview(view) then return end
+	if not getModel() or not model:Preview(view) or view and view.kind == 2 then return end
 	WC.Jobs.PaintPreview(view and view.slot or WowCompanion_ViewSlot())
 end
 
@@ -230,7 +232,11 @@ function WC.Jobs.RunCaption(slot)
 end
 
 function WC.Jobs.Invalidate(slot)
-	if getModel() then model.views[slot] = nil end
+	if getModel() then
+		local draft = model.drafts[slot]
+		if draft then model:Drop(draft) end
+		model.views[slot] = nil
+	end
 	caption(slot, nil)
 end
 
@@ -265,18 +271,22 @@ refresh = function()
 	-- each state laid out as a message: the name and time as a header, what is happening under it
 	local ghosts = transcript0.jobsGhosts
 	if not ghosts then
-		ghosts = {}
+		-- Pin hearing rows to the bottom so draft growth moves them as a group.
+		local foot = WC.ChildFrame("Frame", transcript0.content, true)
+		foot:SetPoint("BOTTOMLEFT", transcript0.content, "BOTTOMLEFT")
+		foot:SetPoint("BOTTOMRIGHT", transcript0.content, "BOTTOMRIGHT")
+		ghosts = { foot = foot }
 		for i = 1, 4 do
 			-- the chat's own fonts (Transcript.lua)
-			local head = transcript0.content:CreateFontString(nil, "OVERLAY", "WowCompanionChatHead")
+			local head = foot:CreateFontString(nil, "OVERLAY", "WowCompanionChatHead")
 			head:SetJustifyH("LEFT")
-			local line = transcript0.content:CreateFontString(nil, "OVERLAY", "WowCompanionChatBody")
+			local line = foot:CreateFontString(nil, "OVERLAY", "WowCompanionChatBody")
 			line:SetJustifyH("LEFT")
 			line:SetWordWrap(false)
 			line:SetTextColor(0.6, 0.6, 0.6)
 			head:Hide() line:Hide()
 			-- each pending line is a turn like any other: its backing and divider
-			local band, divider = WC.Transcript.turnBand(transcript0.content, "you")
+			local band, divider = WC.Transcript.turnBand(foot, "you")
 			band:Hide() divider:Hide()
 			ghosts[i] = { head = head, line = line, band = band, divider = divider }
 		end
@@ -303,7 +313,6 @@ refresh = function()
 		end
 		local label = WC.Companion.engineLabel and WC.Companion.engineLabel(view) or "Claude"
 		local header = "|cffffd100" .. label .. "|r" .. live.stamp
-		if header ~= live.header then live.painted = nil end
 		live.header, live.ids, live.lead, live.since = header, entry.ids, entry.lead, entry.since
 		local status = model:WorkStatus(view)
 		live.status = entry.away and (GREY .. WC.Link.UNHEARD .. "|r") or WORDS[status]
@@ -320,7 +329,7 @@ refresh = function()
 	end
 	local base = transcript0.height or 0
 	local width = transcript0.Width and transcript0:Width() or 300
-	local y = base
+	local y = 0
 	local hearingLines = {}
 	for i, g in ipairs(ghosts) do
 		local item = items[i]
@@ -329,21 +338,21 @@ refresh = function()
 			local top = (i == 1 and not transcript0.turnBand) and 0 or y + math.floor(WC.Transcript.TURN_GAP / 2)
 			y = y + WC.Transcript.TURN_GAP
 			g.head:ClearAllPoints()
-			g.head:SetPoint("TOPLEFT", transcript0.content, "TOPLEFT", WC.Transcript.PAD_X, -y)
+			g.head:SetPoint("TOPLEFT", ghosts.foot, "TOPLEFT", WC.Transcript.PAD_X, -y)
 			g.head:SetText(item[1])
 			g.head:Show()
 			g.head.y = y
 			y = y + g.head:GetStringHeight() + 3
 			g.line:ClearAllPoints()
-			g.line:SetPoint("TOPLEFT", transcript0.content, "TOPLEFT", WC.Transcript.PAD_X, -y)
+			g.line:SetPoint("TOPLEFT", ghosts.foot, "TOPLEFT", WC.Transcript.PAD_X, -y)
 			g.line:SetWidth(math.max(50, width - 2 * WC.Transcript.PAD_X))
 			g.line:SetText(item[2])
 			g.line:Show()
 			y = y + g.line:GetStringHeight()
 			WC.Transcript.ownBand(g.band, item[1]:find("You", 1, true) and "you" or "claude")
 			g.band:ClearAllPoints()
-			g.band:SetPoint("TOPLEFT", transcript0.content, "TOPLEFT", 0, -top)
-			g.band:SetPoint("TOPRIGHT", transcript0.content, "TOPRIGHT", 0, -top)
+			g.band:SetPoint("TOPLEFT", ghosts.foot, "TOPLEFT", 0, -top)
+			g.band:SetPoint("TOPRIGHT", ghosts.foot, "TOPRIGHT", 0, -top)
 			g.band:SetHeight(y + math.floor(WC.Transcript.TURN_GAP / 2) - top)
 			g.divider:ClearAllPoints()
 			g.divider:SetPoint("LEFT", g.band, "TOPLEFT", 0, 0)
@@ -359,11 +368,13 @@ refresh = function()
 	local scroll = transcript0.scroll
 	local following = scroll:GetVerticalScroll() >= scroll:GetVerticalScrollRange() - 4
 	-- a scroll frame only redraws its child's new area when told
-	local want = math.max(y, base, 1)
+	transcript0.extra = y
+	ghosts.foot:SetHeight(math.max(1, y))
+	local want = math.max(base + y, 1)
 	if math.abs((transcript0.content:GetHeight() or 0) - want) > 0.5 then
 		transcript0.content:SetHeight(want)
 		scroll:UpdateScrollChildRect()
-		if following and y > base then scroll:SetVerticalScroll(scroll:GetVerticalScrollRange()) end
+		if following then scroll:SetVerticalScroll(scroll:GetVerticalScrollRange()) end
 	end
 	for i, line in ipairs(hearingLines) do
 		local x = hearXs[i]
@@ -373,7 +384,7 @@ refresh = function()
 		end
 		x.job = line.job
 		x:ClearAllPoints()
-		x:SetPoint("TOPRIGHT", transcript0.content, "TOPLEFT", width - WC.Transcript.PAD_X, -(line.head.y - 3))
+		x:SetPoint("TOPRIGHT", ghosts.foot, "TOPLEFT", width - WC.Transcript.PAD_X, -(line.head.y - 3))
 		x:SetFrameLevel(transcript0.content:GetFrameLevel() + 5)
 		x:Show()
 	end
@@ -443,16 +454,6 @@ refresh = function()
 	for i = used + 1, #pairsPool do
 		pairsPool[i].x:Hide()
 		pairsPool[i].go:Hide()
-	end
-	if not scroll.wcJobsHooked then
-		scroll.wcJobsHooked = true
-		local busy
-		scroll:HookScript("OnVerticalScroll", function()
-			if busy then return end
-			busy = true
-			WC.Jobs.Refresh()
-			busy = false
-		end)
 	end
 end
 

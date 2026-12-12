@@ -350,9 +350,22 @@ local function finishLog(t)
 	if not t.deferred then t:Batch(false) end
 end
 
+-- Steps may queue behind an earlier action. Leave a live panel in place
+-- until its replacement actually runs.
+local function commitsPanel(step)
+	if not step then return false end
+	if step.kind == "panel" then return true end
+	if step.kind == "batch" then
+		for _, child in ipairs(step.steps or {}) do
+			if child.kind == "panel" then return true end
+		end
+	end
+	return false
+end
+
 local function beginLog(inbox, slot)
 	local model = WC.Jobs and WC.Jobs.Model()
-	local lead = model and model:Closing(inbox)
+	local lead = model and model:Closing(inbox, commitsPanel(inbox.andThen))
 	local t = slot == K.viewSlot and K.logWindow and K.logWindow.messages
 	if not t then return end
 	if inbox.job or inbox.list then transaction = { inbox = inbox, messages = t } end
@@ -619,8 +632,7 @@ bus:On("TALK_UP", function()
 	talking.slot, talking.on = nil, nil
 	renderPending()
 end)
--- every job's state, as each message that names one is handled, and the
--- mailbox's at load: the model is the window's one truth of what runs
+-- Drafts are scoped to a Mail launch. Only JOB_MESSAGE can finish it.
 bus:On("STREAM_VIEW", function(view) if WC.Jobs then WC.Jobs.Preview(view) end end)
 bus:On("JOB_MESSAGE", function(inbox)
 	local current = transaction
