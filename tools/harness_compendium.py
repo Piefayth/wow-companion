@@ -104,12 +104,12 @@ local methods = {
 		local u = s:GetUnboundedStringWidth()
 		return (s.w or 0) > 0 and math.min(u, s.w) or u
 	end,
-	GetUnboundedStringWidthForText = function(_, t) return #t * 6 end,
+	GetUnboundedStringWidth = function(s) return s:GetUnboundedStringWidthForText(s.text) end,
 	-- a line's own width, 6 a letter (colour codes and a letter's UTF-8 tail bytes none; a texture in
 	-- the text, |Tpath:height:width:x|t, its own width and offset, as the game draws it: a coin)
-	GetUnboundedStringWidth = function(s)
+	GetUnboundedStringWidthForText = function(_, text)
 		local textures = 0
-		local words = tostring(s.text or ""):gsub("|T[^|]*|t", function(t)
+		local words = tostring(text or ""):gsub("|T[^|]*|t", function(t)
 			local h, w, x = t:match("^|T[^:]*:(%d*):?(%d*):?(%-?%d*)")
 			h, w, x = tonumber(h) or 0, tonumber(w) or 0, tonumber(x) or 0
 			textures = textures + (w > 0 and w or h) + x
@@ -519,13 +519,11 @@ def planted(lua, M):
         {"kind": "dialog", "what": "banker", "src": "npc", "id": 2, "map": MAP, "x": 700, "y": 300},
         dict(sighted(3, 300, 700), ctype=7, uclass=1, pvp=True), dict(sighted(4, 700, 700), ctype=99, uclass=99),
         dict(sighted(6, 150, 500, reaction=2, attack=True), ctype=10),
-        # creature 4's plate came (its life's "in" edge, within interaction distances 1 and 4, past 2
-        # and 3): it is known by an area alone; the player stood there a while with its plate up (its
-        # heat: where it was, of the looks)
+        # Schema 29 freezes the plate at each look. An edge alone gives no occupancy.
         dict(tc.CALM, kind="edge", edge="in", npc=4, life=40, near=9, dead=False, loading=False, map=MAP, x=700, y=700, ms=0),
-        {"kind": "at", "map": MAP, "x": 700, "y": 700},
-        {"kind": "at", "map": MAP, "x": 701, "y": 700},
-        {"kind": "at", "map": MAP, "x": 700, "y": 701},
+        *(dict(kind="at", map=MAP, x=x, y=y, sample=i, eligible=True, complete=True, loading=False,
+               nameplateMaxDistance="45", rows=[dict(tc.CALM, npc=4, life=40, near=9, dead=False, mine=False)])
+          for i, (x, y) in enumerate(((700, 700), (701, 700), (700, 701)), 1)),
         {"kind": "offer", "src": "npc", "id": 1, "window": "gossip", "rows": []},
         {"kind": "done", "base": True, "add": "1"},
         {"kind": "log", "rows": [{"quest": 3, "state": "ready"}]},

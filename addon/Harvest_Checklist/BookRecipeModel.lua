@@ -48,11 +48,14 @@ function Recipe.recipeWitness(spell)
 	end
 	if Store.book.trainerSpells and Store.book.trainerSpells[spell] then return "Trainer offered" end
 end
-function Recipe.recipeAnswer(spell)
+local function teachers(spell)
 	local tutors = {}
 	for _, id in ipairs(C.RecipeTrainers[spell] or {}) do tutors[id] = true end
 	for id in pairs(Store.book.trainerSpells and Store.book.trainerSpells[spell] or {}) do tutors[id] = true end
-	return { witness=Recipe.recipeWitness(spell), listedBy=tutors,
+	return tutors
+end
+function Recipe.recipeAnswer(spell)
+	return { witness=Recipe.recipeWitness(spell), listedBy=teachers(spell),
 		patterns=C.RecipePatterns[spell], official=C.RecipeNotices[spell],
 		noticeSource=C.RecipeNotices[spell] and C.RecipeNoticeSource }
 end
@@ -231,7 +234,7 @@ end
 -- one this character has met first: { { npc, met } }
 function Recipe.teachersOf(spell)
 	local list = {}
-	for npc in pairs(Recipe.recipeAnswer(spell).listedBy) do
+	for npc in pairs(teachers(spell)) do
 		local e = Store.entryOf("npc:" .. npc)
 		list[#list + 1] = { npc = npc, met = e ~= nil and not e.unseen }
 	end

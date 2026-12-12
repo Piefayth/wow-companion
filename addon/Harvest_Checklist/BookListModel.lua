@@ -3,7 +3,7 @@ local C = HarvestChecklist
 local Src, B, R, S = C.Sources, C.Book, C.Game, WC.Style
 local Fmt, FX, Store, MK = C.BookFormat, C.BookIndex, C.BookStore, C.BookMarket
 local P, Loot, Recipe, Item = C.BookPlaces, C.BookLootModel, C.BookRecipeModel, C.BookItemModel
-local Zone, Entity = C.BookZoneModel, C.BookEntityModel
+local Zone, Entity, Spell = C.BookZoneModel, C.BookEntityModel, C.BookSpellModel
 local L = Store.loading
 local best, zoneName, player, yards, money = Fmt.best, Fmt.zoneName, Fmt.player, Fmt.yards, Fmt.money
 local join, plural, todosOf, TRAINER, COIN_ICON = Fmt.join, Fmt.plural, Fmt.todosOf, Fmt.TRAINER, Fmt.COIN_ICON
@@ -24,7 +24,7 @@ local NEAR = 100        -- Nearby's first heading: within this many yards
 local function orderRows(ent, items, before, groupOf, settled)
 	local o = ent and ent.order
 	if not o or ent.reorder or (not o.settled and settled) or o.sig ~= ent.filter then
-		table.sort(items, before)
+		if before then table.sort(items, before) end
 		o = { group = {}, rank = {}, n = #items, held = #items, settled = settled }
 		for i, it in ipairs(items) do
 			o.rank[it.key], o.group[it.key] = i, groupOf(it)
@@ -43,7 +43,7 @@ local function orderRows(ent, items, before, groupOf, settled)
 			o = { rank = rank, group = group, sig = o.sig, n = o.n, held = o.held, settled = o.settled }
 			ent.order = o
 		end
-		table.sort(fresh, before)
+		if before then table.sort(fresh, before) end
 		for _, it in ipairs(fresh) do
 			o.n = o.n + 1
 			o.rank[it.key] = o.n
@@ -454,7 +454,9 @@ local function findRows(ent, out)
 	local items = {}
 	for _, l in ipairs(FX.top) do
 		local it
-		if l.recipe then
+		if l.spell then
+			it = Spell.spec(l.spell, l.name, "Spell · #" .. l.spell)
+		elseif l.recipe then
 			it = Recipe.recipeRow(l.recipe)
 			it.why = "recipe"
 		elseif l.item then
@@ -472,7 +474,8 @@ local function findRows(ent, out)
 	if ent.query ~= FX.query then
 		ent.query, ent.order = FX.query, nil
 	end
-	local o = orderRows(ent, items, C.Find.Before, function() return "hits" end, whole)
+	-- Store.searchWork already sorted the heap in Find.Before order.
+	local o = orderRows(ent, items, nil, function() return "hits" end, whole)
 	local count = plural(FX.n, "match", "matches") .. (whole and "" or " so far")
 	for _, it in ipairs(grouped(items, o, { { key = "hits", name = count } })) do out[#out + 1] = it end
 	if FX.n == 0 then out[#out + 1] = { note = whole and "0 matches" or "None so far", key = "note" } end
@@ -481,6 +484,11 @@ end
 function List.sectionsOf(key, links)
 	local e, side, id = P.thingOf(key)
 	if e then return Entity.sections(e) end
+	if side == "spell" then return Spell.sections(id) end
+	if side == "npc" then
+		local rows = Spell.ofCreature(id)
+		if #rows > 0 then return { { label = "Spells", rows = rows } } end
+	end
 	if side == "item" then return Item.itemSections(id, links) end
 	if side == "quest" then return Zone.questSections(id) end
 	if side == "instance" then return Zone.instanceSections(id) end
@@ -605,6 +613,9 @@ function List.homeItems(ent)
 	out[#out + 1] = { heading = "Everywhere", key = "head:everywhere" }
 	out[#out + 1] = { key = "home:professions", name = "Professions", right = "", icon = [[Interface\Icons\Trade_Engineering]], go = P.list("recipes", nil, "Professions") }
 	out[#out + 1] = { key = "home:zones", name = "Zones", go = P.list("zones", nil, "Zones"), icon = [[Interface\Icons\INV_Misc_Map02]], right = "" }
+	out[#out + 1] = WC.Row.Door{ key = "home:spells", name = "Spells", go = P.spells(), icon = [[Interface\Icons\INV_Misc_Book_11]],
+		right = S.Count(FX.spells().total) .. "   " .. C.SpellRecent.size .. " recent",
+		rightSample = S.COUNT_SAMPLE .. "   " .. C.SpellRecent.limit .. " recent" }
 	local Mk = Src.Market()
 	if Mk then
 		local latest = Mk.Latest(Mk.Home())
@@ -739,6 +750,8 @@ local function model(ent)
 	elseif set == "pick" then
 		if place.arg == "profession" then items, waiting = List.professionLevel(ent)
 		else items, waiting = pickList(ent, FX.pick(place.arg)) end
+	elseif set == "spells" then
+		return Spell.list(ent)
 	elseif set == "recipes" then
 		items = {}
 		if place.arg then

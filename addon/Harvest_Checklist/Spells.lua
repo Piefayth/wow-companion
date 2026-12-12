@@ -28,9 +28,12 @@ local function copy(values)
 	return result
 end
 
-local function casters(rows)
+local function casters(mine, id)
 	local out = {}
-	for i, r in ipairs(rows or empty) do out[i] = { npc = r[1], total = r[2] } end
+	for i, r in ipairs(mine and mine.bySpell[id] or empty) do
+		local n = mine.byNpc[r[1]][id]
+		out[i] = { npc = r[1], total = r[2], start = n[1], cast = n[2], aura = n[3] }
+	end
 	return out
 end
 
@@ -50,12 +53,18 @@ local function nameOf(id, raw)
 	return raw and raw[1] or ("Spell #" .. id)
 end
 
+function S.Name(id)
+	local db = packs()
+	local raw = db and db.spells[id]
+	return raw and raw[1]
+end
+
 function S.Get(id)
 	local db, mine = packs()
 	local raw = db and db.spells[id]
 	local rows = mine and mine.bySpell[id]
 	if not raw and not rows then return nil end
-	local record = { id = id, name = nameOf(id, raw), seen = rows ~= nil, casters = casters(rows),
+	local record = { id = id, name = nameOf(id, raw), seen = rows ~= nil, casters = casters(mine, id),
 		items = copy(db and db.itemsOf[id]) }
 	if raw then
 		if raw[2].school ~= nil then record.passive = false end
@@ -70,7 +79,7 @@ end
 
 function S.CastersOf(id)
 	local _, mine = packs()
-	return casters(mine and mine.bySpell[id])
+	return casters(mine, id)
 end
 
 function S.ItemsOf(id)
@@ -113,29 +122,32 @@ function S.OfCreature(npc)
 	return out
 end
 
--- Browsing rows carry only identity, kind and observation status. Equal names sort by ID.
-function S.List(filter, query)
+-- Visit the union once, with no client calls or allocation of detail records.
+-- A browser can yield between visits and order the result under its own deadline.
+function S.Each(visit)
 	local db, mine = packs()
 	local catalog = db and db.spells or empty
 	local observed = mine and mine.bySpell or empty
+	for id, raw in pairs(catalog) do
+		visit(id, raw[1], raw[2].kinds, observed[id] ~= nil)
+	end
+	for id, rows in pairs(observed) do
+		if not catalog[id] then visit(id, nameOf(id), observedKinds(mine, id, rows), true) end
+	end
+end
+
+function S.List(filter, query)
 	local out = {}
 	local needle = string.lower(query or "")
 	local mask = kinds[filter]
 	if filter and filter ~= "all" and filter ~= "monster" and not mask then return out end
-	local function add(id, raw, rows)
-		local flags = raw and raw[2].kinds or observedKinds(mine, id, rows)
+	S.Each(function(id, name, flags, seen)
+		if filter == "monster" and not seen then return end
 		if mask and bit.band(flags, mask) == 0 then return end
-		local name = nameOf(id, raw)
 		if needle == "" or string.find(string.lower(name), needle, 1, true) then
-			out[#out + 1] = { id = id, name = name, kinds = flags, seen = rows ~= nil }
+			out[#out + 1] = { id = id, name = name, kinds = flags, seen = seen }
 		end
-	end
-	if filter ~= "monster" then
-		for id, raw in pairs(catalog) do add(id, raw, observed[id]) end
-	end
-	for id, rows in pairs(observed) do
-		if filter == "monster" or not catalog[id] then add(id, catalog[id], rows) end
-	end
+	end)
 	table.sort(out, function(a, b)
 		local x, y = string.lower(a.name), string.lower(b.name)
 		if x == y then return a.id < b.id end

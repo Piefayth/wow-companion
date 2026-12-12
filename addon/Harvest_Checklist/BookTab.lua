@@ -166,6 +166,7 @@ local function header(ent)
 			verbs[#verbs + 1] = { label = UI.previewMap and "Prices" or "Map view", also = UI.previewMap and "Map view" or "Prices",
 				disabled = not UI.previewChartable, run = function() UI.previewMap = not UI.previewMap end }
 		end
+		verbs[#verbs + 1] = Item.tryOn(place)
 	end
 	local count = kind == "home" and model.homeKnown or kind == "list" and (model.right or model.count)
 	local back = WC.Nav.BackLeaves(nav) and trailName(nav:Under().place) or nil
@@ -213,7 +214,7 @@ function UI.patch(keys)
 	if not next(keys) then return true end
 	local ent = nav:Top()
 	local place = ent.place
-	if place.kind == "chart" then return true end
+	if place.kind == "chart" or place.set == "spells" then return true end
 	if place.kind == "map" then
 		for _, it in ipairs(UI.mapSet or {}) do
 			if it.e and keys[keyOf(it.e)] then
@@ -339,6 +340,7 @@ local function draw()
 	-- (each entry's rows' words as rowSaying says them, from the rows just made: To do's a section
 	-- each, in B.TODO's order; a thing's page's are its own)
 	wipe(rowSaid)
+	if ent.place.set == "spells" then return end
 	local secs = {}
 	for _, it in ipairs(model.items) do
 		local k = it.e and keyOf(it.e)
@@ -561,6 +563,8 @@ function UI.more(it, current)
 			UI.drawShown()
 		end)
 	else
+		local action = Item.tryOn(ent.place)
+		if action and not Row.Fight(action) then add(action.label, action.run) end
 		local spot = it and (it.map or it.zone)
 		if spot and C.Map(spot) then
 			add("Show on map", function()
@@ -568,7 +572,7 @@ function UI.more(it, current)
 				if r then UI.openSubjectMap(spot, r) end
 			end)
 		end
-		local map = kind ~= "home" and Map.mapOf(ent)
+		local map = kind ~= "home" and ent.place.set ~= "spells" and Map.mapOf(ent)
 		if map and C.Map(map) then add("Map", function()
 			local place = P.map(ent)
 			place.map, place.items = map, UI.items
@@ -628,9 +632,7 @@ end
 -- (FX.search) and draws Home, the cursor staying on the box; circle then clears them.
 Editor.box = Editor.box or S.FieldBox("WowCompanionFindBox")
 Editor.box:SetMaxLetters(60)
--- what the box writes into: Home's search (FX.search), or a list's own (a profession's catalog: its
--- row's key, its words, and what takes them)
--- Search focuses a native EditBox. The optional keyboard is one way to type into it.
+-- Home owns the global query. List queries belong to their navigation entry.
 Editor.HOME = Editor.HOME or { key = "home:find" }
 function Editor.HOME.get() return FX.want or FX.query end
 function Editor.HOME.set(text) FX.search(text) end
@@ -660,17 +662,16 @@ Editor.box:SetScript("OnUpdate", function()
 	if not (b and b:IsVisible() and b.entry and b.entry.key == Editor.target.key) then Editor.done(true) end
 end)
 if firstLoad then Src.OnKeyboardClosed(function(served) if served == Editor.box then Editor.done(true) end end) end
--- circle at Home with words asked: the words cleared, Home's own rows back
 function Editor.clear()
 	local ent = nav:Top()
-	if ent.place.set == "recipes" then ent.find = "" else FX.search("") end
+	if ent.place.kind == "list" then ent.find = "" else FX.search("") end
 	if UI.page and UI.page:IsVisible() then draw() end
 end
 -- cross (a click) on the search row b: the box over it, typing into target (Home's search when none)
 function Editor.type(b)
 	if InCombatLockdown() or Editor.typing then return end
 	local ent = nav:Top()
-	Editor.target = ent.place.set == "recipes" and { key = b.entry.key, get = function() return ent.find end,
+	Editor.target = ent.place.kind == "list" and { key = b.entry.key, get = function() return ent.find end,
 		set = function(text) ent.find = text end } or Editor.HOME
 	local w = window()
 	local box = Editor.box
@@ -714,7 +715,7 @@ function UI:VerbMenu(it, b)
 end
 
 local function buildSearch()
-	-- search-box clear glyph inside Home's / profession's search field
+	-- Clear glyph inside the active search field.
 	local clear = CreateFrame("Button", nil, UI.content)
 	clear:SetSize(22, 22)
 	local art = clear:CreateTexture(nil, "ARTWORK")
@@ -841,12 +842,21 @@ do
 	end
 	WC.KeptEvents("HarvestChecklist/QuestLog", "QUEST_LOG_UPDATE", function()
 		if not (UI.page and UI.page:IsVisible()) then return end
+		if nav:Top().place.set == "spells" then return end
 		for _, it in ipairs(UI.items) do
 			if (it.e and B.QuestsAt(it.e)) or (it.key and it.key:find("^quest:")) then return UI.soon() end
 		end
 		if nav:Top().place.kind == "thing" then UI.soon() end
 	end)
 end
+C.SpellRecent.OnDirty(function()
+	if not (UI.page and UI.page:IsVisible()) then return end
+	local place = nav:Top().place
+	local key = place.key or (place.set == "section" and place.arg) or ""
+	if place.kind == "home" or place.set == "spells" or key:match("^npc:") or key:match("^spell:") then
+		UI.listDirty = true
+	end
+end)
 function UI.aimChanged() if UI.page and UI.page:IsVisible() then UI.listDirty = true end end
 if firstLoad then WC.Aim.OnChange(function() UI.aimChanged() end) end
 
@@ -978,6 +988,7 @@ function UI.bindPage(p)
 		if heatFirst and Store.heatWork() then UI.heated = true end
 		-- what the shown place waits on first: a reader pending for it
 		local top = nav:Top()
+		if UI.waiting and not Store.spent() then Rows.reserve() end
 		for pass = 1, 2 do
 			for _, r in ipairs(L.R) do
 				if r.work and (pass == 1) == (r.pending(top) and true or false) and r.work(top) then
@@ -1008,6 +1019,13 @@ function UI.bindPage(p)
 		if UI.arriving and not Store.finding() then UI.since = 0.5 end
 		if UI.since < 0.5 then return end
 		UI.since = 0
+		-- Results publish atomically. A pending query changes only the
+		-- progress indicator until the next result replaces the old one.
+		local place = nav:Top().place
+		if (place.set == "spells" or FX.job and FX.built and place.kind == "home") and UI.waiting and not UI.listDirty then
+			local words, d, t, said = L.W.state()
+			if words then UI.header.progress:Set(d, t, ("%s  %s"):format(words, said)) return end
+		end
 		Preview.updateMapGuide()
 		UI.resolveWanted = true
 		local map, x, y = player()

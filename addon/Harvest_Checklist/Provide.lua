@@ -676,6 +676,10 @@ WC.Provide("compendium", "Compendium", {
 		if kind == "faction" and num then return factionSummary(num) end
 		if kind == "encounter" and num then return encounterSummary(num) end
 		if kind == "instance" and num then return instanceSummary(num) end
+		if kind == "spell" and num then
+			local tip = C.BookSpellModel.tip(num)
+			return { kind = "spell", id = num, key = "spell:" .. num, name = tip[1].left, icon = tip.icon, tip = tip }
+		end
 		if kind == "item" and num then
 			local src = WC.Has("itemSource", "sources") and WC.Use("itemSource")
 			return {
@@ -717,7 +721,7 @@ if WC.Pages and WC.Pages.Register then
 	local S = WC.Style
 	local LIST_TITLES = {
 		nearby = "Nearby", todo = "To do", zones = "Zones",
-		recipes = "Professions", market = "Market", haul = "Haul",
+		recipes = "Professions", spells = "Spells", market = "Market", haul = "Haul",
 	}
 	local CHART_SPANS = {
 		{ key = "24h", name = "24h", sec = 86400 },
@@ -890,6 +894,10 @@ if WC.Pages and WC.Pages.Register then
 		local wantPart = ctx and ctx.part and ctx.part:lower() or nil
 		local curSection = nil
 		for i, r in ipairs(model.items or {}) do
+			if place.set == "spells" and #page.items == FX.SHOWN then
+				page.lines[#page.lines + 1] = { text = "Open Spells to search all " .. model.count }
+				break
+			end
 			if r.heading then
 				curSection = r.heading:lower()
 				if not wantPart or curSection:find(wantPart, 1, true) then
@@ -898,11 +906,14 @@ if WC.Pages and WC.Pages.Register then
 					pendingLabel = nil
 				end
 			elseif r.kind ~= "field" and (not wantPart or not curSection or curSection:find(wantPart, 1, true)) then
-				if r.resolve and filled < 40 then
+				if r.resolve and (place.set == "spells" or filled < 40) then
 					filled = filled + 1
 					r = List.resolve(r)
 				end
-				if r.bars then
+				if r.tip and parsed.sub == "spell" then
+					page.tip = { link = parsed.raw, lines = r.tip }
+					pendingLabel = nil
+				elseif r.bars then
 					local labels = { "Night (00–06)", "Morning (06–12)", "Afternoon (12–18)", "Evening (18–24)" }
 					local wroteHead = false
 					for b = 1, 4 do

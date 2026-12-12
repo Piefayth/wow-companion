@@ -624,6 +624,7 @@ function Style.Chips(parent)
 				local extra = 12 + (marked and Style.CHIP_MARK + 3 or 0)
 				-- a word wider than the whole row: cut to it (the font string ends it with an ellipsis)
 				local word = b.text:GetStringWidth()
+				if c.sample then word = math.max(word, b.text:GetUnboundedStringWidthForText(c.sample)) end
 				if word + extra > room - 6 then
 					word = math.max(1, room - 6 - extra)
 					b.text:SetWidth(word)

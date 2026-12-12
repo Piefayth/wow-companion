@@ -15,6 +15,13 @@ local DT, verb = Loot.DT, Loot.verb
 local Item = WC.Kept("HarvestChecklist/BookItemModel")
 C.BookItemModel = Item
 
+function Item.tryOn(place)
+	local id = place.kind == "thing" and tonumber(place.key:match("^item:(%d+)$"))
+	if id and R.Dressable(id) then
+		return { label = "Try on", token = place.key, noCombat = true, run = function() R.TryOn(id) end }
+	end
+end
+
 -- what an item is, as the game says it (the design: what it is first, as a creature's or a quest's):
 -- its tooltip, Core's block (Style.ItemTip, the one read of the item: it asks the game for one it
 -- has not sent); {} while the game has not answered (its arrival draws the page again)
@@ -174,6 +181,12 @@ function Item.itemSections(id, links)
 	-- a pattern's recipes: what reading it teaches, and what Blizzard said of learning from it
 	local teaches = Recipe.teachesSection(id)
 	if teaches then out[#out + 1] = teaches end
+	local effects, taught = {}, {}
+	for _, spell in ipairs(Recipe.patternRecipes(id) or {}) do taught[spell] = C.Recipes[spell] end
+	for _, spell in ipairs(C.Spells.OfItem(id)) do
+		if not taught[spell] then effects[#effects + 1] = C.BookSpellModel.row(spell) end
+	end
+	if #effects > 0 then out[#out + 1] = { label = "Spells", rows = effects } end
 	-- the trainers whose lists hold it (no way to get it: a way to learn it)
 	for _, s2 in ipairs(waySections or {}) do if not s2.way and s2.label == "Taught by" then out[#out + 1] = s2 end end
 	-- the recipes that take it (the client's), then those the player's characters know (the game's own

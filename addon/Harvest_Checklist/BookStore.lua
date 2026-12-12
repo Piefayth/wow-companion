@@ -651,8 +651,10 @@ function L.reader(key, definition, position)
 	end
 	for k, v in pairs(definition) do reader[k] = v end
 end
--- a place made of the book's things (every one but the Market's and a price chart)
-local function ofBook(ent) return not (ent.place.set == "market" or ent.place.kind == "chart") end
+-- Standalone catalogues don't wait on the journal.
+local function ofBook(ent)
+	return ent.place.set ~= "market" and ent.place.set ~= "spells" and ent.place.kind ~= "chart"
+end
 local function ofItem(ent) return L.ways and L.ways.itemOf(ent.place) ~= nil end
 C.ReadWatched(function() return visible() and ofBook(Store.active()) end)
 L.reader("journal", { words = "Reading your journal",
@@ -1007,6 +1009,12 @@ function Store.searchWork()
 		end
 	end
 	if job.i <= #keys then return false end
+	if not job.spellsDone and C.Spells.HasAny() then
+		if spent() then return false end
+		job.spells = job.spells or coroutine.wrap(function() return FX.spellSearch(job, pace) end)
+		job.spellsDone = job.spells()
+		if not job.spellsDone or spent() then return false end
+	end
 	-- the hits' rows made a slice at a time, what they say wherever the player stands (Fmt.thingBase,
 	-- the reason each matched): made at the draw that showed them, 100 rows were most of a 6 ms frame
 	-- (book_replay, 2026-12-05)
@@ -1018,7 +1026,9 @@ function Store.searchWork()
 	while job.r <= #top and not spent() do
 		local l = top[job.r]
 		job.r = job.r + 1
-		if l.e then
+		if l.spell then
+			job.hits[l.key] = l
+		elseif l.e then
 			l.base, l.why = Fmt.thingBase(l.e), FX.why(l.e, l.hit)
 			if not l.here then l.base.at, l.base.atWords = Fmt.lastSeen(l.e) end
 		end
@@ -1026,10 +1036,8 @@ function Store.searchWork()
 	if job.r <= #top then return false end
 	-- the hits shown, and the page drawn for them, in a frame of their own: after a last slice of
 	-- scoring the same frame ran over the room (8.7 ms at "g" on the real journal, 2026-12-05)
-	if not job.scored then
-		job.scored = true
-		return false
-	end
+	job.scored = job.scored or Store.frameNo
+	if job.scored == Store.frameNo then return false end
 	FX.job, FX.query, FX.hits, FX.n, FX.top = nil, job.text, job.hits, job.n, top
 	if WC.StartupMark and FX.n > 0 then
 		WC.StartupMark("Search first answered", FX.n)
@@ -1042,7 +1050,11 @@ function Store.searchWork()
 end
 -- Typed input gets first use of a slice.
 L.reader("matches", { words = "Finding matches", pending = function(ent) return FX.job ~= nil and FX.built and ent.place.kind == "home" end,
-	progress = function() return FX.job and FX.job.i - 1 or 0, FX.job and FX.job.m and #FX.job.m.keys or 0 end, work = function() return Store.searchWork() end }, 1)
+	progress = function()
+		local j = FX.job
+		if not j or not j.m then return 0, 0 end
+		return j.i - 1 + (j.spellAt or 0), #j.m.keys + FX.spells().total
+	end, work = function() return Store.searchWork() end }, 1)
 -- Bin presence and sample weight separately. Confidence is looks / (looks + OCC_EMPTY).
 -- Only show empty squares within two nameplate reaches of the drawn ground.
 Store.VIEWS_KEPT = 4
@@ -1279,7 +1291,9 @@ do
 		return FX.claimsPlaced() and FX.built and Store.sweep and Store.sweep.done and drained(REST) and Store.during.i >= #Store.during.list and FX.counted()
 	end
 	function Store.background(stop)
-		Store.sliceEnd = stop
+		-- Search shares the frame with the visible page. Leave half the
+		-- normal slice for its status and the rest of the update handlers.
+		Store.sliceEnd = FX.job and math.min(stop, debugprofilestop() + WC.SLICE / 2) or stop
 		Store.frameNo = Store.frameNo + 1
 		-- An open panel requests the same geometry jobs as the map tab. Give those jobs
 		-- their slice before unrelated indexes and queued place solves can spend it. In a fight only

@@ -1,0 +1,257 @@
+"""Exercise Compendium spell pages, the session observer and the native item action offline."""
+from pathlib import Path
+
+from harness_compendium import ADDON, CORE, setup
+
+
+def main():
+    lua, _ = setup(17, plant=True, claims=True)
+    addon = Path(ADDON)
+    lua.execute((Path(CORE) / "Pages.lua").read_bytes())
+    lua.execute((addon / "Provide.lua").read_bytes())
+    lua.execute("""
+        C = HarvestChecklist
+        UI, P, FX, H = C.BookUI, C.BookPlaces, C.BookIndex, C.SpellRecent
+        MOUSE = true
+        function GameTooltip:SetSpellByID(id) self.spell=id end
+        BOOKPAGE:Show()
+        BOOKPAGE.scripts.OnShow(BOOKPAGE)
+        UI.shift:SetSize(968,612)
+        UI.preview:SetSize(600,500)
+        UI.scroll:SetHeight(500)
+        for i=1,10000 do
+            TICK(.6)
+            if FX.built and C.BookStore.known() then break end
+        end
+        assert(FX.built)
+        function find(rows,key)
+            for _,r in ipairs(rows) do if r.key == key then return r end end
+        end
+        local tile = assert(find(C.BookListModel.homeItems({}).items,"home:spells"))
+        assert(tile.go.set=="spells" and tile.right:find("0 recent"))
+        function UnitCanAttack(_,u)
+            if u=="focus" then return HIDDEN(true) end
+            return u=="target" or u=="nameplate1"
+        end
+        function UnitGUID(u)
+            if u=="focus" then return HIDDEN("Creature-0-0-0-0-77-0") end
+            return "Creature-0-0-0-0-4-0"
+        end
+        function UnitName(u) return u=="focus" and HIDDEN("Secret") or "Wolf" end
+        listener = WC.KeptFrame("HarvestChecklist/SpellRecent")
+        function send(...) listener:GetScript("OnEvent")(listener,...) end
+        send("UNIT_SPELLCAST_START","target","guid",133)
+        local t = H.Recent()[1].time
+        CLOCK = CLOCK + 500
+        send("UNIT_SPELLCAST_SUCCEEDED","nameplate1",nil,133)
+        assert(H.size==1 and H.Recent()[1].time>t and H.Recent()[1].name=="Wolf")
+        send("UNIT_SPELLCAST_SUCCEEDED","player",nil,134)
+        send("UNIT_AURA","player",{addedAuras={{spellId=12,isHelpful=true}}})
+        assert(H.size==1 and #LEAKS==0)
+        C_UnitAuras = {GetAuraDataByIndex=function(u,i,f)
+            if i==1 and f=="HELPFUL" then return {spellId=120,sourceUnit=u} end
+        end}
+        send("UNIT_AURA","target",{isFullUpdate=true})
+        send("UNIT_AURA","player",{addedAuras={{spellId=11083,isHarmful=true,sourceUnit="target"}}})
+        send("UNIT_SPELLCAST_CHANNEL_START","target",nil,901)
+        local a=H.RecentOfCreature(4)
+        assert(#a==4 and a[1].kind=="cast" and a[2].kind=="debuff" and a[3].kind=="buff")
+        assert(H.RecentCastersOf(11083)[1].npc==4)
+        a[2].npc=88
+        assert(H.Recent()[2].npc==4 and #LEAKS==0)
+        for k,n in pairs({recent=4,all=4,monster=4,aura=2,spell=2,talent=0}) do
+            assert(C.BookListModel.of({place=P.spells(),filter=k}).count==n)
+        end
+        oldListener=listener:GetScript("OnEvent")
+    """)
+    lua.execute((addon / "SpellRecent.lua").read_bytes())
+    pack = addon.parent / "Compendium_Spells"
+    for name in (pack / "Compendium_Spells.toc").read_text().splitlines():
+        if name.endswith(".lua"):
+            lua.execute((pack / name).read_bytes(), name=name)
+    lua.execute("""
+        assert(listener == WC.KeptFrame("HarvestChecklist/SpellRecent"))
+        assert(oldListener ~= listener:GetScript("OnEvent") and H.size==4)
+        CompendiumSpells.mine = {schema=1,byNpc={[4]={[133]={1,2,3}}},bySpell={[133]={{4,6}}}}
+        local tile=find(C.BookListModel.homeItems({}).items,"home:spells")
+        assert(tile.right:find("31176") and tile.right:find("4 recent") and #FX.spells().rows==0)
+        debugprofilestop=function() return CPU_MS() end
+        WC.SLICE=3
+        local peak, frames = 0,0
+        function measured(label,fn)
+            local start=CPU_MS()
+            fn()
+            local ms=CPU_MS()-start
+            peak=math.max(peak,ms)
+            frames=frames+1
+            if ms>WC.SLICE then error(("%s frame %d took %.3f ms CPU"):format(label,frames,ms)) end
+        end
+        function frame() TICK(1/60,true) end
+        function settle(what)
+            for i=1,2000 do
+                measured(what,frame)
+                if not UI.model.waiting and not FX.job then return end
+            end
+            error("never settled " .. what)
+        end
+        measured("open",function() UI.push(tile.go) end)
+        settle("All")
+        assert(UI.model.chip=="all" and UI.model.count==31176)
+        local all=UI.model.items
+        assert(#all==31177 and all[1].kind=="field" and not all[2].entries)
+        for i=3,#all do
+            local a,b=all[i-1],all[i]
+            local x,y=C.Find.Lower(a.name),C.Find.Lower(b.name)
+            assert(x<y or x==y and a.spell<b.spell)
+        end
+        local chips=UI.model.chips
+        assert(#chips==9 and chips[1].name=="Recent 4")
+        for _,chip in ipairs(chips) do
+            local k=chip.key
+            measured(k,function() UI.setFilter(k) end)
+            settle(k)
+            local n=0
+            if k=="recent" or k=="monster" then n=4
+            else
+                for _,r in pairs(CompendiumSpells.shipped.spells) do
+                    if k=="all" or bit.band(r[2].kinds,C.Spells.Kinds[k])~=0 then n=n+1 end
+                end
+            end
+            assert(UI.model.count==n and UI.model.chip==k,k.." "..tostring(UI.model.count))
+        end
+        UI.setFilter("all")
+        local search=UI.painted[1]
+        search:GetScript("OnClick")(search,"LeftButton")
+        local box=UI.editor.box
+        for _,q in ipairs({"f","fire","Fireball"}) do
+            measured(q,function() box:SetText(q) box:GetScript("OnTextChanged")(box) end)
+        end
+        settle("Fireball")
+        assert(UI.model.count>0 and UI.model.count<31176 and find(UI.model.items,"spell:133") and not FX.asked())
+        box:GetScript("OnEnterPressed")(box)
+        UI.editor.clear()
+        assert(UI.model.items==all)
+        UI.setFilter("recent")
+        send("UNIT_SPELLCAST_SUCCEEDED","target",nil,120)
+        TICK(.6,true)
+        assert(UI.model.items[2].go.key=="spell:120" and UI.model.items[2].right:find("cast"))
+        UI.pop()
+        for _,query in ipairs({"Fireball","f"}) do
+            measured("Home "..query,function() FX.search(query) C.BookRedraw() end)
+            settle("Home "..query)
+            assert(FX.query==query and FX.n>0)
+            if query=="Fireball" then assert(find(UI.model.items,"spell:133")) end
+        end
+        FX.search("")
+        print(("31,176 spells, %d measured frames, %.3f ms CPU peak"):format(frames,peak))
+    """)
+    # HIDDEN enables a leak tracer on every frame method for the remainder of the world.
+    lua.execute("""
+        local n=H.size
+        send("UNIT_SPELLCAST_START",HIDDEN("target"),nil,134)
+        send("UNIT_SPELLCAST_SUCCEEDED","focus",nil,134)
+        send("UNIT_SPELLCAST_CHANNEL_START","target",nil,HIDDEN(134))
+        send("UNIT_AURA","player",HIDDEN({addedAuras={{spellId=1,isHarmful=true}}}))
+        send("UNIT_AURA","target",{addedAuras={HIDDEN(2),{spellId=HIDDEN(2),isHelpful=true}}})
+        send("UNIT_AURA","target",HIDDEN(2))
+        C_UnitAuras.GetAuraDataByIndex=function() return HIDDEN(1) end
+        send("UNIT_AURA","nameplate1",{isFullUpdate=true})
+        assert(n==H.size and #LEAKS==0)
+        send("UNIT_SPELLCAST_START","target",HIDDEN("cast"),133)
+        assert(H.Recent()[1].spell==133 and n==H.size)
+        send("UNIT_AURA","focus",{addedAuras={{spellId=777,isHelpful=true,sourceUnit="focus"}}})
+        assert(H.Recent()[1].spell==777 and not H.Recent()[1].npc and not H.Recent()[1].name)
+        C_Spell.GetSpellInfo=function(id)
+            if id==133 then return {name="Live Fireball", iconID=33,castTime=2500,minRange=5,maxRange=30} end
+        end
+        C_Spell.GetSpellDescription=function(id) if id==133 then return "Burns a target" end end
+        C_Spell.GetSpellPowerCost=function() return {{cost=20,name="Mana"}} end
+        C_Spell.GetSchoolString=function() return "Fire" end
+        C_TooltipInfo.GetSpellByID=function() return {lines={{leftText="Live Fireball"},{leftText="Spell tooltip"}}} end
+        UI.push(P.thing("npc:4"))
+        assert(find(UI.model.items,"head:Spells"))
+        local row=assert(find(UI.model.items,"spell:133"))
+        assert(row.right:find("2 casts") and row.right:find("3 auras") and row.right:find("Recent"))
+        send("UNIT_SPELLCAST_START","target",nil,999997)
+        TICK(.6,true)
+        assert(find(UI.model.items,"spell:999997"))
+        C.BookList.layAll()
+        for i,j in ipairs(UI.stops) do
+            if UI.items[j].key=="spell:133" then
+                C.BookList.hover(i)
+                assert(UI.spellTip.left[1]:GetText()=="Live Fireball")
+                UI.cross.Plain(UI.items[j])
+                break
+            end
+        end
+        assert(C.BookNav:Top().place.key=="spell:133")
+        local tip=assert(find(UI.model.items,"spell:tip")).tip
+        assert(tip.icon==33 and tip[1].left=="Live Fireball")
+        local words={}
+        for _,r in ipairs(tip) do words[r.left]=r.right or true end
+        assert(words.School=="Fire" and words.Cast=="2.5 s" and words.Cost=="20 Mana" and words.Range=="5–30 yd")
+        assert(words["Burns a target"] and words["Spell tooltip"])
+        local page=assert(WC.Pages.Resolve("spell:133"))
+        assert(not WC.Pages.Parse("spell:bad"))
+        assert(page.title=="Live Fireball" and page.tip and page.tip.lines.icon==33)
+        assert(find(page.items,"npc:4").to=="npc:4")
+        local browse=assert(WC.Pages.Resolve("compendium:spells"))
+        assert(#browse.items==FX.SHOWN and browse.items[FX.SHOWN].to:match("^spell:"))
+        local function section(id,name)
+            for _,s in ipairs(C.BookListModel.sectionsOf("spell:"..id)) do if s.label==name then return s.rows end end
+        end
+        assert(section(11083,"Talents")[1].right:find("Tree 41"))
+        assert(section(901,"Taught by")[1].go)
+        assert(section(19049,"Recipes")[1].go.key=="recipe:19049")
+        local item,spell
+        for i,ids in pairs(CompendiumSpells.shipped.items) do
+            if not C.Recipes[ids[1]] then item,spell=i,ids[1] break end
+        end
+        assert(find(section(spell,"Items"),"item:"..item).go.key=="item:"..item)
+        assert(find(C.BookListModel.of({place=P.thing("item:"..item)}).items,"spell:"..spell))
+        C_Spell.GetSpellInfo=function() return HIDDEN({name="forbidden",castTime=2,iconID=2}) end
+        C_TooltipInfo.GetSpellByID=function() return {lines={HIDDEN(1),{leftText=HIDDEN("bad")}}} end
+        assert(C.BookSpellModel.tip(133)[1].left=="Fireball" and #LEAKS==0)
+        local tried, fight={},false
+        InCombatLockdown=function() return fight end
+        C_Item.IsDressableItemByID=function(id) return id==101 end
+        DressUpItemLink=function(link) tried[#tried+1]=link end
+        local function button()
+            for _,b in ipairs(UI.header.buttons) do
+                if b:IsShown() and b.action.label=="Try on" then return b end
+            end
+        end
+        UI.push(P.thing("item:101"))
+        local b=assert(button())
+        function b:SetEnabled(on) self.enabled=on end
+        function b:IsEnabled() return self.enabled end
+        assert(b.action.noCombat and b:GetParent()==BOOKPAGE.host.head)
+        b:GetScript("OnClick")(b,"LeftButton")
+        assert(tried[1]=="item:101")
+        MOUSE=false
+        C.BookRedraw()
+        local run
+        for _,a in ipairs(BOOKPAGE.pad.menu()) do if a[1]=="Try on" then run=a[2] end end
+        assert(run)()
+        assert(#tried==2)
+        fight=true
+        run()
+        MOUSE=true
+        C.BookRedraw()
+        assert(not button():IsEnabled())
+        b:GetScript("OnClick")(b,"LeftButton")
+        assert(#tried==2)
+        fight=false
+        for _,id in ipairs({159,102}) do UI.push(P.thing("item:"..id)) assert(not button()) end
+        C_Item.IsDressableItemByID=function() return HIDDEN(true) end
+        UI.push(P.thing("item:101"))
+        assert(not button() and #LEAKS==0)
+        for id=1,H.limit+1 do send("UNIT_SPELLCAST_START","target",nil,id) end
+        assert(#H.Recent()==H.limit and H.Recent()[H.limit].spell==2)
+        assert(H.RecentCastersOf(1)[1]==nil and #LEAKS==0)
+        print("Spell history, secrets, links, preview, provider and native mouse/pad actions passed.")
+    """)
+
+
+if __name__ == "__main__":
+    main()

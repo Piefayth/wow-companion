@@ -10,6 +10,63 @@ C.BookIndex = FX
 
 FX.SHOWN = 100 -- a search's rows made, in its order (findRows)
 
+-- Spell packs can be replaced independently of the journal. The name pass
+-- is shared by Home and the browser, started only on demand. Keep a dense
+-- vector, avoiding a large hash resize and client calls for packed names.
+function FX.spells()
+	local src = Src.Spells() or {}
+	local c = FX.catalog
+	if not c or c.db ~= src.shipped or c.mine ~= src.mine then
+		c = { db = src.shipped, mine = src.mine, total = C.Spells.Counts().total, rows = {}, views = {} }
+		FX.catalog = c
+	end
+	return c
+end
+-- Check the clock between batches of cheap name comparisons.
+FX.SPELL_BATCH = 100
+function FX.collect(c, pace)
+	if c.ready then return end
+	if not c.read then
+		c.read = coroutine.wrap(function()
+			C.Spells.Each(function(id, name, kinds, seen)
+				local rows = c.rows
+				rows[#rows + 1] = { id = id, name = name, lower = C.Find.Lower(name), kinds = kinds, seen = seen }
+				if #rows % FX.SPELL_BATCH == 0 then coroutine.yield() end
+			end)
+			return true
+		end)
+	end
+	while not c.ready do
+		c.ready = c.read()
+		if c.ready then c.read = nil else pace() end
+	end
+end
+
+-- A catalogue row and a search match both need an address only when
+-- shown or breaking a tie. Interning every address resizes Lua's string
+-- table in one unsliceable step.
+FX.spellAddress = { __index = function(r, k) if k == "key" then return "spell:" .. r.spell end end }
+
+-- Stream name matches into Home's bounded heap. A short prefix can
+-- match thousands of spells. Never materialize their union in F.Match.
+function FX.spellSearch(job, pace)
+	local c, match = FX.spells(), job.m
+	FX.collect(c, pace)
+	for i, r in ipairs(c.rows) do
+		if i % FX.SPELL_BATCH == 0 then job.spellAt = i pace() end
+		if r.lower:find(match.qs[1], 1, true) then
+			local hit = C.Find.NameHit(match, r.lower)
+			if hit then
+				job.n = job.n + 1
+				hit.name, hit.spell = r.name, r.id
+				FX.keep(job.heap, setmetatable(hit, FX.spellAddress))
+				pace()
+			end
+		end
+	end
+	return true
+end
+
 -- The book's entries by the maps they hold (Home's counts and a map's list walk a map's things, never the
 -- whole book: Home's draw walked every entry, 10 ms, tools/load_all.py, 2026-12-09), and how many entries
 -- there are. Filed as they are marked (every record's entry, every entry of a restored book: the claims'

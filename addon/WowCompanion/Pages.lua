@@ -3,7 +3,7 @@
 -- address domain here (no cross-addon coupling; dev-load safe via WC.Kept).
 --
 -- Canonical addresses (derived directly from how the tabs already key their pages):
---   Compendium things:  "item:<id>", "npc:<id>", "object:<id>", "quest:<id>", "recipe:<id>"
+--   Compendium things:  "item:<id>", "npc:<id>", "object:<id>", "quest:<id>", "recipe:<id>", "spell:<id>"
 --                       (plus Compendium sub-levels: "known:<id>", "sell:<id>", "drop:<id>",
 --                       "skin:<id>", "craft:<id>", "questget:<id>", "loot:<id>", "teachers:<id>",
 --                       "learnhow:<id>", "questknown:<id>", "npcloot:<id>", "npcknown:<id>",
@@ -39,7 +39,7 @@ function Pages.ShowTab(name)
 end
 
 local COMPENDIUM_THINGS = {
-	item = true, npc = true, object = true, quest = true, recipe = true,
+	item = true, npc = true, object = true, quest = true, recipe = true, spell = true,
 	instance = true, encounter = true, getroll = true, faction = true,
 	known = true, sell = true, drop = true, skin = true, craft = true,
 	questget = true, loot = true, teachers = true, learnhow = true,
@@ -90,6 +90,7 @@ function Pages.Parse(addr)
 	local lower = (head or addr):lower()
 
 	if COMPENDIUM_THINGS[lower] and rest and rest ~= "" then
+		if lower == "spell" and not rest:match("^%d+$") then return end
 		local out = { raw = lower .. ":" .. rest, domain = "compendium", kind = "thing", sub = lower, arg = rest }
 		if lower == "item" then
 			out.itemID = tonumber(rest:match("^(%d+)"))

@@ -10,10 +10,17 @@ C.BookPlaces = P
 
 function P.home() return { id = "home", kind = "home" } end
 function P.list(set, arg, name) return { id = "list:" .. set .. ":" .. tostring(arg or ""), kind = "list", set = set, arg = arg, name = name } end
-local records = { npc = true, object = true, quest = true, item = true, recipe = true }
+function P.spells() return P.list("spells", nil, "Spells") end
+local records = { npc = true, object = true, quest = true, item = true, recipe = true, spell = true }
 function P.thing(key)
 	local subject = key:match("^([^:]+):%d+$")
 	return { id = "thing:" .. key, kind = "thing", key = key, record = records[subject] }
+end
+function P.spell(id) return P.thing("spell:" .. id) end
+function P.spellName(id, info, packed)
+	info = info or R.SpellInfo(id)
+	if info and info.name then return info.name end
+	return packed and packed.name or C.Spells.Name(id) or R.SpellName(id) or ("Spell #" .. id)
 end
 function P.map(from) return { id = "map:" .. from.place.id, kind = "map", from = from } end
 -- an item's prices over time, given the whole page (the window design, 2.2)
@@ -158,6 +165,11 @@ end
 function P.thingName(key)
 	local e, side, id = P.thingOf(key)
 	if e then return nameOf(e) end
+	if side == "spell" then return P.spellName(id) end
+	if side == "npc" then
+		local last = C.SpellRecent.RecentOfCreature(id)[1]
+		return last and last.name or C.NpcLabel(id) or ("Creature " .. id)
+	end
 	if side == "item" then return R.ItemName(id) or C.Claims.ItemName(id) or "An item" end
 	if side == "quest" then return questTitle(id) or "A quest" end
 	if side == "instance" then
