@@ -9,7 +9,7 @@ use std::{fs, io, path::Path, process::Command};
 use serde_json::{Value, json};
 
 use super::{Ended, Engine, Reader, Turn};
-use crate::{agent::Progress, runs::Ending};
+use crate::{agent::{Progress, Tool}, runs::Ending};
 
 pub(super) struct Codex;
 
@@ -163,25 +163,44 @@ impl Reader for Stream {
         };
         let item = &event["item"];
         match event["type"].as_str() {
-            Some("thread.started") => self.thread = event["thread_id"].as_str().map(str::to_owned),
+            Some("thread.started") => {
+                self.thread = event["thread_id"].as_str().map(str::to_owned);
+                progress(Progress::Ready);
+            }
             Some("item.started") => {
-                let doing = match item["type"].as_str() {
-                    Some("command_execution") => "running a command",
-                    Some("file_change") => "editing files",
-                    Some("web_search") => "searching the web",
+                let Some(id) = item["id"].as_str() else { return };
+                let (tool, label) = match item["type"].as_str() {
+                    Some("command_execution") => (Tool::Command, "running a command"),
+                    Some("file_change") => (Tool::Edit, "editing files"),
+                    Some("web_search") => (Tool::Web, "searching the web"),
                     _ => return,
                 };
-                progress(Progress::Doing(doing));
+                progress(Progress::Start { id, tool, label });
             }
-            Some("item.completed") if item["type"] == "agent_message" => self.message = item["text"].as_str().map(str::to_owned),
-            Some("error") => self.error = event["message"].as_str().map(str::to_owned),
+            Some("item.completed") if item["type"] == "agent_message" => {
+                self.message = item["text"].as_str().map(str::to_owned);
+                if let Some(text) = &self.message { super::draft(text, progress); }
+            }
+            Some("item.completed") => {
+                if let Some(id) = item["id"].as_str() {
+                    progress(Progress::End { id, failed: item["status"] == "failed" || item["exit_code"].as_i64().is_some_and(|n| n != 0) });
+                }
+            }
+            Some("error") => {
+                self.error = event["message"].as_str().map(str::to_owned);
+                progress(Progress::Problem { quota: self.error.as_deref().is_some_and(is_quota_error) });
+            }
             Some("turn.failed") => {
                 self.complete = false;
                 if let Some(message) = event["error"]["message"].as_str() {
                     self.error = Some(message.to_owned());
                 }
+                progress(Progress::Problem { quota: self.error.as_deref().is_some_and(is_quota_error) });
             }
-            Some("turn.completed") => self.complete = true,
+            Some("turn.completed") => {
+                self.complete = true;
+                progress(Progress::Finishing);
+            }
             _ => {}
         }
     }
@@ -206,6 +225,22 @@ impl Reader for Stream {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_items_are_paired_and_a_draft_can_still_fail() {
+        let v = crate::agent::progress::replay(Codex.stream(), r#"{"type":"thread.started","thread_id":"t"}
+{"type":"item.started","item":{"id":"1","type":"command_execution","command":"private"}}
+{"type":"item.started","item":{"id":"2","type":"web_search","query":"private"}}
+{"type":"item.completed","item":{"id":"1","exit_code":5,"aggregated_output":"private"}}
+{"type":"item.completed","item":{"id":"2"}}
+{"type":"item.completed","item":{"type":"agent_message","text":"{\"say\":\"hello\",\"steps\":[]}"}}
+{"type":"turn.failed","error":{"message":"quota private"}}"#);
+        assert!(!format!("{v:?}").contains("private"));
+        assert_eq!((v[2].active_tools, v[3].tool_event, v[4].active_tools), (2, 3, 0));
+        assert_eq!(v[5].preview, "hello");
+        assert_eq!(v[6].caption, "Quota reached");
+        assert!(v[6].preview.is_empty());
+    }
 
     #[test]
     fn only_a_completed_answer_from_the_requested_thread_can_reach_the_game() {

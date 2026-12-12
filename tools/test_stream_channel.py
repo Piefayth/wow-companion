@@ -513,6 +513,33 @@ class Channel(unittest.TestCase):
             end
         """)
 
+    def test_model_demand_and_disarm(self):
+        lua = runtime()
+        lua.execute((LINK.parent / "WowCompanion_Agent/JobsModel.lua").read_bytes())
+        lua.globals().files[1] = packet()
+        lua.execute(b"""
+            local model=WC.JobsModel.new({store={},lines={},now=GetTime,wall=time,
+                heard=function() return not stale end,
+                demand=function(v) WC.Send("STREAM_DEMAND",v) end})
+            local send=WC.Send
+            WC.Send=function(key,v)
+                send(key,v)
+                if key=="STREAM_VIEW" then model:Preview(v) end
+            end
+            model:Mail({{job=42,state="running",slot="",lead=42,attempt=1}})
+            assert(WC.Stream.Join(ad(1,1),1))
+            calibrated() play(true) play(true) drain(1)
+            assert(model.views[""].preview=="Hi")
+            stale=true tick()
+            assert(not next(model.views) and not WC.Stream.State().armed)
+            stale=false
+            assert(WC.Stream.Join(ad(2,2),2))
+            model:Apply({job=42,state="answered",slot=""})
+            local count=#sounds
+            for i=1,100 do t=t+1 tick() end
+            assert(not WC.Stream.State().armed and not next(active) and #sounds==count)
+        """)
+
     def test_blizzard_ownership(self):
         """Run the real Lua walk over the mock's Blizzard-owned roots, with a positive control."""
         lua = runtime()

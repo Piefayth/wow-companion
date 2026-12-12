@@ -135,9 +135,10 @@ pub(crate) fn think(addons: &Path, spoken: &str, keep: Option<&Path>) -> io::Res
     let answer = session.finish(
         &run,
         |event| match event {
-            agent::Progress::Doing(doing) => println!("  ... {doing}"),
+            agent::Progress::Start { label: doing, .. } => println!("  ... {doing}"),
             agent::Progress::Compacting => println!("  ... compacting the conversation"),
             agent::Progress::Compacted(tokens) => println!("  ... compacted to {tokens} tokens"),
+            _ => {}
         },
         || false,
     );

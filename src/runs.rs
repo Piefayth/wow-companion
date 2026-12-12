@@ -50,6 +50,8 @@ const KEPT_FAILED: usize = 20;
 pub(crate) struct Run {
     #[serde(skip)]
     pub(crate) job: u64,
+    #[serde(skip)]
+    recovered: bool,
     pub(crate) slot: String,
     pub(crate) round: u32,
     pid: u32,
@@ -78,15 +80,23 @@ pub(crate) enum Phase {
 }
 
 impl Run {
-    pub(crate) fn request(&self) -> Option<(u64, String)> {
-        matches!(self.owner, RunOwner::Request).then(|| (self.job, self.slot.clone()))
+    pub(crate) fn attempt(&self) -> Option<u32> {
+        match self.owner {
+            RunOwner::Request(attempt) => Some(attempt),
+            RunOwner::Command => None,
+        }
+    }
+
+    pub(crate) fn request(&self) -> Option<(u64, String, u32)> {
+        Some((self.job, self.slot.clone(), self.attempt()?))
     }
 
     pub(crate) fn recover(job: u64, slot: &str) -> io::Result<Self> {
         let mut run = Self::read(&folder(job)?)?;
-        if !matches!(run.owner, RunOwner::Request) || run.slot != slot {
+        if run.attempt().is_none() || run.slot != slot {
             return Err(io::Error::other("run does not belong to this conversation"));
         }
+        run.recovered = true;
         run.job = job;
         run.process = run.verified();
         if let Some(process) = run.process.as_ref().filter(|p| p.running()) {
@@ -170,7 +180,7 @@ pub(crate) fn start(job: u64, slot: &str, round: u32, engine: &str, model: Optio
     // keeps the CPU it wants, and neither the agent nor any descendant it spawns
     // (even with CREATE_NEW_CONSOLE / AllocConsole) can show a window or steal
     // focus from the game.
-    let mut run = Run { job, slot: slot.into(), round, engine: engine.into(), model, phase,
+    let mut run = Run { recovered: false, job, slot: slot.into(), round, engine: engine.into(), model, phase,
         owner: RunOwner::Command, pid: 0, started: 0, lent: Default::default(), process: None, tree: None };
     let (process, tree) = Contained::spawn_hidden(&agent, &stdin, &stdout, &stderr,
         0x0800_0000 | 0x0000_0200, EACH_GB << 30, TOTAL_GB << 30, |process, tree| {
@@ -272,7 +282,7 @@ pub(crate) fn reconcile(runs: Vec<Run>) -> io::Result<()> {
     for run in runs {
         match run.owner {
             RunOwner::Command if run.verified().is_some_and(|p| p.running()) => continue,
-            RunOwner::Request if crate::ledger::active(&run.slot, run.job) => continue,
+            RunOwner::Request(_) if crate::ledger::active(&run.slot, run.job) => continue,
             _ => {
                 run.cancel()?;
                 finished(run.job);
@@ -295,7 +305,7 @@ pub(crate) fn stop(job: u64) -> io::Result<()> {
 /// Hand each line of the round's stream to `line`, from the first, as it is
 /// written, until the process has exited and the file is read to its end, or
 /// `leave()` says this copy is handing over.
-pub(crate) fn follow(run: &Run, leave: impl Fn() -> bool, line: impl FnMut(&str)) -> io::Result<Followed> {
+pub(crate) fn follow(run: &Run, leave: impl Fn() -> bool, line: impl FnMut(Output)) -> io::Result<Followed> {
     let process = run.verified();
     // the port is taken back only from the process it was lent to
     let tree = run.tree.clone().or_else(|| {
@@ -317,7 +327,7 @@ pub(crate) fn follow(run: &Run, leave: impl Fn() -> bool, line: impl FnMut(&str)
         count();
         process.as_ref().is_some_and(|p| p.running())
     };
-    Ok(match follow_file(&stream(run.job, run.round)?, alive, leave, line)? {
+    Ok(match follow_file(&stream(run.job, run.round)?, run.recovered, alive, leave, line)? {
         Followed::Ended(_) => {
             count();
             Followed::Ended(Ending { exit: process.and_then(|process| process.exit_code()), refused: refused.get() })
@@ -326,14 +336,17 @@ pub(crate) fn follow(run: &Run, leave: impl Fn() -> bool, line: impl FnMut(&str)
     })
 }
 
-/// `follow` over the file at `path`, written by a process `alive()` says runs.
-fn follow_file(path: &std::path::Path, mut alive: impl FnMut() -> bool, leave: impl Fn() -> bool, mut line: impl FnMut(&str)) -> io::Result<Followed> {
+/// A flush makes all facts read so far visible. Replayed records share one flush.
+pub(crate) enum Output<'a> {
+    Line(&'a str),
+    Flush,
+}
+
+fn follow_file(path: &std::path::Path, recover: bool, mut alive: impl FnMut() -> bool, leave: impl Fn() -> bool, mut emit: impl FnMut(Output)) -> io::Result<Followed> {
     let mut file = File::open(path)?;
-    let mut pending: Vec<u8> = Vec::new();
+    let mut replay = if recover { file.metadata()?.len() } else { 0 };
+    let mut pending = Vec::new();
     let mut decoded = Ok(());
-    let mut accept = |bytes: &[u8]| {
-        decoded = decoded.and_then(|()| std::str::from_utf8(bytes).map(|text| line(text.trim_end())));
-    };
     let mut chunk = [0u8; 64 * 1024];
     loop {
         if leave() {
@@ -342,18 +355,27 @@ fn follow_file(path: &std::path::Path, mut alive: impl FnMut() -> bool, leave: i
         // looked at before reading: an exit seen here means everything it wrote
         // is in the file, so a read that comes back empty after it is the end
         let writing = alive();
-        let read = file.read(&mut chunk)?;
+        let limit = if replay > 0 { replay.min(chunk.len() as u64) as usize } else { chunk.len() };
+        let read = file.read(&mut chunk[..limit])?;
         if read > 0 {
-            pending.extend_from_slice(&chunk[..read]);
-            while let Some(end) = pending.iter().position(|byte| *byte == b'\n') {
-                let whole: Vec<u8> = pending.drain(..=end).collect();
-                accept(&whole);
+            for part in chunk[..read].split_inclusive(|&b| b == b'\n') {
+                pending.extend_from_slice(part);
+                if part.ends_with(b"\n") {
+                    decoded = decoded.and_then(|()| std::str::from_utf8(&pending).map(|s| emit(Output::Line(s.trim_end()))));
+                    pending.clear();
+                    if replay == 0 { emit(Output::Flush); }
+                }
+            }
+            if replay > 0 {
+                replay -= read as u64;
+                if replay == 0 { emit(Output::Flush); }
             }
             continue;
         }
         if !writing {
             if !pending.is_empty() {
-                accept(&pending);
+                decoded = decoded.and_then(|()| std::str::from_utf8(&pending).map(|s| emit(Output::Line(s.trim_end()))));
+                emit(Output::Flush);
             }
             // Retain ownership until the process exits even if its stream was invalid.
             decoded.map_err(io::Error::other)?;
@@ -381,7 +403,7 @@ mod tests {
         let path = scratch("ended");
         fs::write(&path, "{\"a\":1}\r\n{\"b\":2}\n{\"c\":3}").unwrap();
         let mut lines = Vec::new();
-        let followed = follow_file(&path, || false, || false, |line| lines.push(line.to_string())).unwrap();
+        let followed = follow_file(&path, false, || false, || false, |event| if let Output::Line(line) = event { lines.push(line.to_string()) }).unwrap();
         assert!(matches!(followed, Followed::Ended(_)));
         assert_eq!(lines, ["{\"a\":1}", "{\"b\":2}", "{\"c\":3}"]);
         let _ = fs::remove_file(path);
@@ -405,7 +427,7 @@ mod tests {
             })
         };
         let mut lines = Vec::new();
-        let followed = follow_file(&path, || !writer.is_finished(), || false, |line| lines.push(line.to_string())).unwrap();
+        let followed = follow_file(&path, false, || !writer.is_finished(), || false, |event| if let Output::Line(line) = event { lines.push(line.to_string()) }).unwrap();
         assert!(matches!(followed, Followed::Ended(_)));
         assert_eq!(lines, ["{\"type\":\"system\"}", "{\"type\":\"result\"}"]);
         let _ = fs::remove_file(path);
@@ -433,7 +455,7 @@ mod tests {
     fn a_copy_leaving_stops_following() {
         let path = scratch("leave");
         fs::write(&path, "{}\n").unwrap();
-        let followed = follow_file(&path, || true, || true, |_| panic!("nothing is read once leaving")).unwrap();
+        let followed = follow_file(&path, false, || true, || true, |_| panic!("nothing is read once leaving")).unwrap();
         assert!(matches!(followed, Followed::Left));
         let _ = fs::remove_file(path);
     }
@@ -444,7 +466,7 @@ mod tests {
         fs::write(&path, b"first\npart \xc3").unwrap();
         let read = std::cell::Cell::new(false);
         let mut lines = Vec::new();
-        let left = follow_file(&path, || true, || read.get(), |line| {
+        let left = follow_file(&path, false, || true, || read.get(), |event| if let Output::Line(line) = event {
             lines.push(line.to_string());
             read.set(true);
         }).unwrap();
@@ -452,9 +474,31 @@ mod tests {
         assert_eq!(lines, ["first"]);
         fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(b"\xa9\n").unwrap();
         lines.clear();
-        let done = follow_file(&path, || false, || false, |line| lines.push(line.to_string())).unwrap();
+        let done = follow_file(&path, false, || false, || false, |event| if let Output::Line(line) = event { lines.push(line.to_string()) }).unwrap();
         assert!(matches!(done, Followed::Ended(_)));
         assert_eq!(lines, ["first", "part \u{e9}"]);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn recovery_folds_only_complete_records_before_the_initial_boundary() {
+        let path = scratch("fold");
+        fs::write(&path, b"one\ntwo\nthree \xc3").unwrap();
+        let mut seen = Vec::new();
+        let mut flushes = Vec::new();
+        let mut append = true;
+        follow_file(&path, true, || {
+            if append {
+                fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(b"\xa9\nfour").unwrap();
+                append = false;
+            }
+            false
+        }, || false, |event| match event {
+            Output::Line(s) => seen.push(s.to_owned()),
+            Output::Flush => flushes.push(seen.len()),
+        }).unwrap();
+        assert_eq!(seen, ["one", "two", "three é", "four"]);
+        assert_eq!(flushes, [2, 3, 4]);
         fs::remove_file(path).unwrap();
     }
 
@@ -475,8 +519,8 @@ mod tests {
         command.args(["-e", "setTimeout(()=>{},5000)"]);
         let (process, tree) = Contained::spawn_hidden(&command, &input, &output, &output, 0x0800_0000,
             EACH_GB << 30, TOTAL_GB << 30, |_, _| Ok(())).unwrap();
-        let mut run = Run { job: 1, slot: String::new(), round: 0, engine: "claude".into(), model: None,
-            owner: RunOwner::Request, phase: Phase::Turn(Conversation::default()), pid: process.pid, started: process.started() + 1,
+        let mut run = Run { recovered: false, job: 1, slot: String::new(), round: 0, engine: "claude".into(), model: None,
+            owner: RunOwner::Request(1), phase: Phase::Turn(Conversation::default()), pid: process.pid, started: process.started() + 1,
             process: None, lent: tree.lent().clone(), tree: None };
         drop(tree);
         run.cancel().unwrap();

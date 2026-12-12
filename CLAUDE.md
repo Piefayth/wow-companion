@@ -87,7 +87,7 @@ The PC side:
 - `src/inbox.rs`: the one inbox (the Mailbox's `Mail.lua`): the session's numbered writes and the ledger's
 - `src/stream/` holds the six disposable snapshots, FSB2, the static font and the process-owned NTFS bank. Only ordinary Mail advertises a cursor.
 - `src/message.rs`: every message to the game as a value, written as Lua in one place
-- `src/ledger.rs`: every line until the game has saved it, and every job's state, on disk and in the inbox
+- `src/ledger.rs` keeps numbered lines, launch attempts and the per-leader Mail progress budget on disk. Send now advances the attempt. Recovery retains it. A committed stop or end retires the producer before terminal delivery.
 - `src/jobs.rs`: each request's one forward-only state; a conversation's running jobs are its one run's
 - `src/savedvars.rs`: the game's save files read as values
 - `src/game.rs`: whether the game runs (its process, the clients open) and when it last wrote a file
@@ -100,7 +100,8 @@ The PC side:
 - `src/restart.rs`: running from a copy in `bin`; `restart` hands over when idle
 - `src/install.rs`: lays down the companion's addons, slots and bells; its ledger; the build stamp
 - `src/conversation.rs`: each engine and slot’s saved thread, prompt stamps and notes age
-- `src/agent.rs`: conversation state and prompt assembly for the agent rules in `agent/`
+- `src/agent.rs` owns turns, handoff and continuations. `src/agent/progress.rs` reduces public engine facts once per stdout record.
+- `src/agent/engine/claude/say.rs` incrementally decodes only the root answer string in StructuredOutput.
 - `src/agent/engine.rs`: starts, follows and resumes rounds on the conversation's selected CLI (`agent_cli_<conversation>`)
 - `src/agent/engine/*`: one module per CLI, including the default `src/agent/engine/claude.rs` and its stream reader
 - `src/hook.rs`: the agent runs' Claude Code hooks: background, stop, precompact, fetch
@@ -132,10 +133,10 @@ The companion's addons (the WowCompanion group, installed and released):
 
 - `addon/WowCompanion/`: Core, the shared engine: modules, bus, save guard, focus helpers, capabilities, every page's item names (`ItemNames.lua`), the look, tool pages, settings, the board (`Engine.lua`)
 - `addon/WowCompanion_Link/`: the PC bridge: the inbox's slots and bells, the talk button, dictation into chat, the data strip, the minimap status (`Link.lua`)
-- `addon/WowCompanion_Link/{Inflate,StreamDecode,Stream}.lua` validate disposable views after Mail. `STREAM_DEMAND` controls polling and `STREAM_VIEW` carries a snapshot or clears previews.
+- `addon/WowCompanion_Link/Stream.lua` polls on `STREAM_DEMAND` and publishes or clears previews on `STREAM_VIEW`. `addon/WowCompanion_Link/StreamDecode.lua` and `addon/WowCompanion_Link/Inflate.lua` validate snapshots.
 - `addon/WowCompanion_Mailbox/`: holds the inbox, `Mail.lua`, which the PC writes (`src/inbox.rs`) and the game reads at every load
 - `addon/WowCompanion_Items/`: every named item's name, quality and the level it needs, packed by `tools/items.py pack` so our pages name an item at once (`WowCompanionItems.Get`) (`Items.lua`)
-- `addon/WowCompanion_Agent/`: the agents' half: the Companion window, conversations, answers' steps, agent code and modules, the export (`Agent.lua`)
+- `addon/WowCompanion_Agent/` owns the window, conversations, action steps, agent code, modules and export. JobsModel signals STREAM_DEMAND and accepts STREAM_VIEW for the running leader and attempt. Chat and Panel paint disposable strings. Only Mail commits history, actions and receipts.
 - `addon/WowCompanion_Market/`: every house scan and the price history, the one price source, trading and its record, the mailbox (`Mail.lua`: read, taken, returned, deleted), our live reads of the house (one query at a time, only while its throttle is ready; agent code never sends one: `strip --look` asks Market's own file, `ReadModel.lua`) (`Market.lua`)
 - `addon/WowCompanion_Bags/`: a verdict per bag item, posting the bags, bag swap, make room, and the Counter tab, every service's place, standing in for Blizzard's auction house and mailbox (`BagsEvaluate.lua`)
 - `addon/WowCompanion_Errands/`: the errands the agents add, routed fastest, the tracker and the Errands tab (`Errands.lua`)

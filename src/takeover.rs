@@ -28,7 +28,7 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
         &addons,
         agents,
         &left.iter().filter_map(runs::Run::request).collect::<Vec<_>>(),
-        ledger::Outlet { rewrite: inbox::rewrite, post, numbered: crate::channel::numbered },
+        ledger::Outlet { retire: crate::channel::retire, rewrite: inbox::rewrite, post, numbered: crate::channel::numbered },
     ).map_err(|err| io::Error::new(err.kind(), format!("mailbox recovery failed, publication stopped: {err}")))?;
     if agents {
         if let Err(err) = crate::stream::start(&addons) { eprintln!("stream unavailable: {err}"); }

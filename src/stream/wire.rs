@@ -26,7 +26,7 @@ pub struct View {
     pub caption: String,
 }
 
-fn clip(s: &str, limit: usize, tail: bool) -> (String, bool) {
+pub(crate) fn clip(s: &str, limit: usize, tail: bool) -> (String, bool) {
     let mut out = String::with_capacity(limit);
     let mut chars = s.chars();
     let mut clipped = false;

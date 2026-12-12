@@ -14,11 +14,15 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-pub(crate) use wire::View;
+pub(crate) use wire::{View, clip};
+
+pub(crate) fn conversation(slot: &str) -> Option<u8> {
+    wow_companion_voice::Slot::CONVERSATIONS.iter().position(|s| s.key() == slot).map(|n| n as u8)
+}
 use wire::{CONVERSATIONS, Record};
 
-const TEXT: Duration = Duration::from_millis(300);
-const SPACING: Duration = Duration::from_millis(200);
+// Two confirmations, their gap and six frames at 60 Hz. Measure on the trial client.
+const SPACING: Duration = Duration::from_millis(650);
 // A missed check, two 150 ms confirmations, the idle gaps, and frame delays at 8 FPS.
 const COOLDOWN: Duration = Duration::from_millis(1250);
 
@@ -45,7 +49,6 @@ impl Queue {
         if c.retired.is_some_and(|k| key <= k) {
             return;
         }
-        let mut immediate = true;
         if let Some(old) = &mut c.latest {
             let o = &mut old.0;
             if (key, v.round, v.revision) <= ((o.lead_job, o.attempt), o.round, o.revision) {
@@ -55,32 +58,9 @@ impl Queue {
             if o == v {
                 return;
             }
-            immediate = (
-                o.lead_job,
-                o.attempt,
-                o.round,
-                o.phase,
-                o.tool,
-                o.tool_event,
-                o.active_tools,
-                o.active_helpers,
-            ) != (
-                v.lead_job,
-                v.attempt,
-                v.round,
-                v.phase,
-                v.tool,
-                v.tool_event,
-                v.active_tools,
-                v.active_helpers,
-            );
         }
         c.latest = Some(r);
-        if immediate {
-            c.due = Some(now)
-        } else {
-            c.due.get_or_insert(now + TEXT);
-        }
+        c.due.get_or_insert(now);
     }
 
     // A reloaded UI can only catch up from a fresh snapshot.
@@ -118,7 +98,7 @@ impl Queue {
             .map(|d| self.earliest.map_or(d, |t| t.max(d)))
     }
 
-    fn freeze(&mut self, now: Instant) -> Vec<Record> {
+    fn freeze(&mut self) -> Vec<Record> {
         let mut out = Vec::new();
         for i in 0..CONVERSATIONS {
             let c = &mut self.cells[(self.first + i) % CONVERSATIONS];
@@ -127,7 +107,6 @@ impl Queue {
             }
         }
         self.first = (self.first + 1) % CONVERSATIONS;
-        self.earliest = Some(now + SPACING);
         out
     }
 }
@@ -141,10 +120,6 @@ fn joined(session: u64) {
         q.joined(session, Instant::now());
         MOVED.notify_one();
     }
-}
-
-pub(crate) fn is_active() -> bool {
-    QUEUE.lock().unwrap().is_some()
 }
 
 pub(crate) fn offer(view: View) {
@@ -281,11 +256,12 @@ fn run(bank: &mut bank::Bank, mut cleanup: Cleanup) -> io::Result<()> {
             }
             continue;
         }
-        let records = q.freeze(now);
+        let records = q.freeze();
         drop(guard);
         let s = &bank.state;
         let frames = wire::batch(&records, s.generation, s.next_seq, s.next_slot)?;
         let at = publish(bank, &frames, bank::Bank::check, inbox::advertise_stream)?;
+        if let Some(q) = QUEUE.lock().unwrap().as_mut() { q.earliest = Some(at + SPACING); }
         cleanup[j as usize - 1] = Some(at + COOLDOWN);
     }
 }
@@ -319,7 +295,7 @@ mod tests {
     use super::*;
     #[test]
     fn offers_replace_unreserved_values_until_close() {
-        assert!(!is_active());
+        assert!(QUEUE.lock().unwrap().is_none());
         *QUEUE.lock().unwrap() = Some(Queue::default());
         for conv in 0..6 {
             for revision in 1..50 {
@@ -337,12 +313,12 @@ mod tests {
             .unwrap()
             .as_mut()
             .unwrap()
-            .freeze(Instant::now());
+            .freeze();
         assert_eq!(frozen.len(), 5);
         assert!(frozen.iter().all(|r| r.0.revision == 49 && r.0.conv != 4));
         close();
         offer(wire::example(0));
-        assert!(!is_active());
+        assert!(QUEUE.lock().unwrap().is_none());
     }
 
     #[test]
@@ -352,16 +328,17 @@ mod tests {
         let mut v = wire::example(0);
         q.offer(Record::new(v.clone()).unwrap(), now);
         assert_eq!(q.due(), Some(now));
-        q.freeze(now);
+        q.freeze();
+        q.earliest = Some(now + SPACING);
         for n in 2..=100 {
             v.revision = n;
             v.preview = n.to_string();
             q.offer(Record::new(v.clone()).unwrap(), now);
         }
-        assert_eq!(q.due(), Some(now + TEXT));
+        assert_eq!(q.due(), Some(now + SPACING));
         q.offer(Record::new(wire::example(1)).unwrap(), now);
         assert_eq!(q.due(), Some(now + SPACING));
-        let batch = q.freeze(now + SPACING);
+        let batch = q.freeze();
         assert_eq!((batch[0].0.conv, batch[1].0.revision), (1, 100));
         q.retire(0, 42, 1);
         q.offer(Record::new(v.clone()).unwrap(), now);
@@ -370,13 +347,13 @@ mod tests {
         q.offer(Record::new(v).unwrap(), now);
         q.retire(0, 42, 1);
         assert!(q.due().is_some());
-        q.freeze(now);
+        q.freeze();
         q.joined(5, now);
-        assert_eq!(q.freeze(now).len(), 2);
+        assert_eq!(q.freeze().len(), 2);
         q.joined(5, now);
         assert_eq!(q.due(), None);
         q.joined(6, now);
-        assert_eq!(q.freeze(now).len(), 2);
+        assert_eq!(q.freeze().len(), 2);
         assert_eq!((bell(16), bell(17)), (16, 1));
     }
 }

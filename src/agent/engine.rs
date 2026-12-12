@@ -15,7 +15,7 @@ use serde_json::Value;
 use wow_companion_settings::Settings;
 
 use super::{Progress, Session, Spoken};
-use crate::{conversation::Conversation, runs::{Ending, Followed, Phase, Run}};
+use crate::{conversation::Conversation, runs::{Ending, Followed, Output, Phase, Run}};
 
 mod claude;
 const DEFAULT: &dyn Engine = &claude::Claude;
@@ -24,6 +24,14 @@ const DEFAULT: &dyn Engine = &claude::Claude;
 mod agy;
 mod codex;
 const ENGINES: &[&dyn Engine] = &[&agy::Agy, &codex::Codex];
+
+fn draft(text: &str, progress: &mut dyn FnMut(Progress)) {
+    #[derive(serde::Deserialize)]
+    struct Answer { say: String }
+    if let Ok(answer) = serde_json::from_str::<Answer>(text) {
+        progress(Progress::Draft(&answer.say, false));
+    }
+}
 
 /// An agent CLI the companion can run a conversation on.
 pub(super) trait Engine: Sync {
@@ -117,11 +125,17 @@ struct Answer {
 
 fn read_stream(
     mut reader: Round,
-    follow: impl FnOnce(&mut dyn FnMut(&str)) -> io::Result<Followed>,
+    follow: impl FnOnce(&mut dyn FnMut(Output)) -> io::Result<Followed>,
     end: impl FnOnce(Round, Ending) -> io::Result<Ended>,
     mut progress: impl FnMut(Progress),
 ) -> io::Result<Option<Answer>> {
-    let Followed::Ended(ending) = follow(&mut |line| reader.stream.line(line, &mut progress))? else { return Ok(None) };
+    let Followed::Ended(ending) = follow(&mut |event| match event {
+        Output::Line(line) => {
+            reader.stream.line(line, &mut progress);
+            progress(Progress::Record);
+        }
+        Output::Flush => progress(Progress::Flush),
+    })? else { return Ok(None) };
     let (spoken, thread, context) = match end(reader, ending)? {
         Ended::Answered { answer, thread, context } => (super::spoken(&answer)?, thread, context),
         Ended::OutOfSteps { thread, context } => (

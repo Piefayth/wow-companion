@@ -121,12 +121,21 @@ local reply = {
 	">", "---", "```", "code | line", "```", "![shot](shot:name:200x100)", "plain words",
 }
 local function conversation()
-	t:Add("you", "show me [Moonfire](spell:8921)", false, nil, 7)
+	t:Add({who="you", text="show me [Moonfire](spell:8921)", job=7})
 	local live = t:AddLive("Claude", "reading")
+	local height = t.height
+	t:SetLive(live, ("é|"):rep(100), "working", true)
+	assert(t.height == height and live.line.fs:GetText():sub(1,3) == "...")
+	assert(live.tail.fs:GetText():find("||", 1, true))
+	t:Batch(true)
+	t:Add({who="you", text="a later queued turn", job=8})
+	local nextRow = t.rows[#t.rows]
 	t:EndLive(live, "done", true)
-	for i, line in ipairs(reply) do t:Add("claude", line, i > 1) end
-	t:Add("game", "slot 5 now spell Moonfire (was nothing)")
-	t:Add("error", "nothing heard")
+	t:Batch(false)
+	assert(live.head.released and live.line.released and live.tail.released and t.rows[#t.rows] == nextRow)
+	for i, line in ipairs(reply) do t:Add({who="claude", text=line, continued=i > 1}) end
+	t:Add({who="game", text="slot 5 now spell Moonfire (was nothing)"})
+	t:Add({who="error", text="nothing heard"})
 	t:EndLive(t:AddLive("Claude", "working"), "cancelled", false)
 end
 CHAT = {}

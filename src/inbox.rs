@@ -214,7 +214,7 @@ fn kept(path: &Path) -> io::Result<Option<Writes>> {
 }
 
 /// Recover both stores from one reading before any sender or watcher runs.
-pub(crate) fn recover(addons: &Path, agents: bool, runs: &[(u64, String)], outlet: ledger::Outlet)
+pub(crate) fn recover(addons: &Path, agents: bool, runs: &[(u64, String, u32)], outlet: ledger::Outlet)
     -> io::Result<(Vec<crate::message::Line>, Vec<String>)>
 {
     let cursor = WRITING.lock().unwrap_or_else(|p| p.into_inner());

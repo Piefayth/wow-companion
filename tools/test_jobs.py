@@ -312,7 +312,58 @@ def heartbeat():
     return p
 
 
+def previews():
+    lua = luagame.runtime()
+    lua.execute("WC = {}")
+    lua.execute(open(MODEL, encoding="utf-8").read())
+    lua.execute(r"""
+        local store, lines, demand, changed = {}, {}, {}, 0
+        local deps = {store=store, lines=lines, now=function() return 0 end, wall=function() return 0 end,
+            heard=function() return true end, changed=function() changed=changed+1 end,
+            demand=function(running) demand[#demand+1]=running end}
+        local m = WC.JobsModel.new(deps)
+        local function view(round, revision, attempt, slot, lead)
+            return m:Preview({slot=slot or "",lead=lead or 10,attempt=attempt or 1,round=round,revision=revision,
+                caption="editing",preview="unsaved draft"})
+        end
+        local function start(id, attempt)
+            return {kind="progress",started=true,text="thinking",state="running",slot="",lead=10,attempt=attempt,job=id}
+        end
+        assert(not view(0,1))
+        m:Apply(start(10,1))
+        m:Apply(start(12,1))
+        assert(#demand==3 and not demand[1] and demand[2] and demand[3])
+        local before = changed
+        assert(not view(0,1,1,"l2") and not view(0,1,1,"",12))
+        assert(view(0,5) and not view(0,4) and not view(0,5) and view(1,1) and not view(0,99))
+        local _, work=m:Work("")
+        assert(work.text=="editing" and #work.ids==2 and work.view.preview=="unsaved draft")
+        assert(changed==before and not next(lines) and store.jobs[10].text=="thinking")
+        assert(not store.jobs[10].preview and not store.jobs[10].revision and m:Job(10).text=="thinking")
+        assert(m:Preview(nil) and not m:Preview(nil) and not view(1,1) and view(1,2))
+        local fallback={kind="progress",slot="",job=10,lead=10,attempt=1,round=1,revision=3,text="reading"}
+        m:Apply(fallback)
+        assert(not next(m.views) and not view(1,3) and view(1,4))
+        m:Apply(fallback)
+        assert(m.views[""] and store.jobs[10].text=="reading")
+        m=WC.JobsModel.new(deps)
+        assert(not next(m.views) and not view(1,3) and view(1,5))
+        m:Mail({start(10,2),start(12,2)})
+        m:Apply(start(10,1))
+        assert(not next(m.views) and not view(2,1) and view(0,1,2))
+        local ending={slot="",list={{job=10,state="answered"},{job=12,state="answered"}}}
+        assert(m:Closing(ending)==10 and not view(0,2,2))
+        local _, closing=m:Work("")
+        assert(not closing and not next(m.views))
+        m:Apply(ending)
+        assert(not demand[#demand] and not view(0,3,2))
+        m:Apply(start(10,3))
+        assert(not m:Running(""))
+    """)
+
+
 def main():
+    previews()
     sim = Sim(random.Random(0))
     m = sim.m
     receipt = sim.lua.table_from(dict(kind="read", key="1", job=123, slot="l1"))
