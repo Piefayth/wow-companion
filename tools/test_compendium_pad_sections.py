@@ -72,7 +72,7 @@ local function walk(mode,heading)
     local rows,section,enter={},nil,nil
     for _,it in ipairs(u.items) do
         if it.heading then section=it.heading end
-        if it.go then
+        if it.dest then
             rows[#rows+1]=it
             if section==heading and not enter then enter=#rows end
         end
@@ -82,7 +82,7 @@ local function walk(mode,heading)
         local wanted=rows[i]
         local it=assert(lamp(),"no lit row")
         assert(it.key==wanted.key,("height %d: lit %s after moving to %s"):format(HEIGHT,it.key,wanted.key))
-        assert(crossWords()==c.BookPlaces.name(wanted.go),"prompt belongs to another row")
+        assert(crossWords()==c.BookPlaces.name(wanted.dest.place),"prompt belongs to another row")
         assert(p.pad.first():IsVisible() and p.pad.first().held)
     end
     -- a press lands on the next row, or across a passage taller than the view reads toward it a row
@@ -98,7 +98,7 @@ local function walk(mode,heading)
             local scroll=u.vscroll
             c.BookRedraw(); check(i)
             p.pad.crossDown()
-            assert(n:Depth()==depth+1 and n:Top().place.id==rows[i].go.id,"Cross opened wrong creature")
+            assert(n:Depth()==depth+1 and n:Top().place.id==rows[i].dest.place.id,"Cross opened wrong creature")
             tick();p.pad.circle();tick();check(i)
             assert(n:Depth()==depth and n:Top().filter=="all" and u.vscroll==scroll,"Back lost list position")
             -- Switching input preserves the record and scroll position.
@@ -110,7 +110,7 @@ local function walk(mode,heading)
             assert(pointed); pointed:GetScript("OnClick")(pointed,"LeftButton")
             assert(n:Depth()==depth and lamp() and lamp().key==rows[i].key and u.vscroll==scroll,"a click did not select the creature, or moved")
             pointed:GetScript("OnDoubleClick")(pointed,"LeftButton")
-            assert(n:Top().place.id==rows[i].go.id)
+            assert(n:Top().place.id==rows[i].dest.place.id)
             u.header.back:GetScript("OnClick")(u.header.back);tick()
             -- back: the list where it was, the creature still the one selected
             assert(n:Depth()==depth and lamp() and lamp().key==rows[i].key and u.vscroll==scroll,"mouse Back lost the selection or moved a row")
@@ -122,13 +122,13 @@ local function walk(mode,heading)
 end
 local nearby=walk(1,"Farther")
 for i,m in ipairs(c.BookModes) do
-    if m.set=="todo" and m.filter=="all" then return ready,nearby,walk(i,"Never killed") end
+    if m.set=="recording" and m.filter=="all" then return ready,nearby,walk(i,"Never killed") end
 end
-error("missing To do")
+error("missing Recording")
 """)
 
 
 if __name__ == "__main__":
     for h in (300, 100, 200):
         ready, nearby, todo = run(h)
-        print(f"Viewport {h}: {nearby} Nearby + {todo} To do destinations both ways; rows shown once known, at {ready}; Cross, Back and redraw passed.")
+        print(f"Viewport {h}: {nearby} Nearby + {todo} Recording destinations both ways; rows shown once known, at {ready}; Cross, Back and redraw passed.")

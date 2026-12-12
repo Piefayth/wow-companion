@@ -16,7 +16,7 @@ generator, with edges, object sightings and the game's other interaction windows
      opened from (one per whole thousandth), what its loot windows gave and the interaction
      windows it opened (a mailbox), the services its last gossip list's option icons offer
   2. each kind (B.KINDS, Nearby's filters: B.Holds) holds exactly the entries its statement names:
-     creatures and objects only those no other kind holds, objects only once opened, never a fishing
+     every creature, objects only once opened, gathering independently of role, never a fishing
      bobber; "all" every entry some kind holds; B.KindOf the first kind in B.KINDS' order; B.Takes
      and B.OfferedTo say what the lists and hand-ins said
   3. B.Add says which entry it changed exactly when it folded a record of one
@@ -30,7 +30,7 @@ generator, with edges, object sightings and the game's other interaction windows
      never recorded (no map), a friendly creature with a title never spoken to (no window, list,
      offer or hand-in); never how well a place is known (its row says it) nor its drops (a count of
      kills, no visit). B.Standing the game's three reactions
-  11. B.Todo names exactly what there is to do (To do's items, in B.TODO's sections): quests to hand
+  11. B.Todo names exactly what there is to do (To do's items, in B.TASKS's sections): quests to hand
      in and to take as counted, every gap (B.Gaps), a creature some character could attack none ever
      killed, a creature placed only in areas (no spot, no roaming); nothing else, drops never
   0. the generators make only records Harvest writes: Model.lua's fields and rows, and no dialog
@@ -287,10 +287,11 @@ def kinds_of(key, e):
             out.add("vendor")
         if e.get("trainer") or "trainer" in w:
             out.add("trainer")
-        if not (service or giver or e.get("vendor") or "merchant" in w or e.get("trainer") or "trainer" in w):
-            out.add("creature")
-    elif not service and not giver and not e["fish"] and e["opened"] > 0:
+        out.add("creature")
+    elif not e["fish"] and e["opened"] > 0:
         out.add("object")
+        if e.get("gather"):
+            out.add("gather")
     return out
 
 
@@ -545,8 +546,10 @@ def main():
                 "spots": [{"x": 1, "y": 1, "r": 0}] if shape == "spot" else [],
                 "areas": [shaped({"x": 5, "y": 5, "r": 20})] if shape in ("area", "spot") else [],
                 **({"weak": shaped({"x": 9, "y": 9, "r": 10})["shape"]} if shape == "roams" else {})}
-            todo = [(t["key"], t.get("gap")) for t in plain(B.Todo(e, title, tc.to_lua(lua, pl) if pl else None,
-                                                                    tc.to_lua(lua, q) if q else None)) or []]
+            play = plain(B.Todo(tc.to_lua(lua, q) if q else None)) or []
+            recording = plain(B.Recording(e, title, tc.to_lua(lua, pl) if pl else None)) or []
+            assert all(t["key"] in ("take", "handin") for t in play)
+            todo = [(t["key"], t.get("gap")) for t in play + recording]
             should_t = []
             if q and q["ready"]:
                 should_t.append(("handin", None))
@@ -835,32 +838,37 @@ def main():
         def keyset(v):
             v = plain(v)
             return set(v.keys()) if isinstance(v, dict) else set(range(1, len(v or []) + 1))
+        import harness_compendium
+        world, _ = harness_compendium.setup(1, chunks=[], packs=True)
+        world.execute("HarvestChecklist.Game.MapInfo=function(m) return {mapID=m,mapType=3} end")
+        checklist = world.globals().HarvestChecklist
+        store, joined = checklist.BookStore, checklist.Book
+        unseen = list(ids["npc"])
         for run in range(max(1, runs // 10)):
-            b = B.Facts()
-            sample = rnd.sample(ids["npc"], 20)
+            sample = rnd.sample(unseen, 20)
             for i in sample:
-                B.Claim(b, "npc", i, Cl.Npc(i))
-            for i in sample:
-                e, c = b.npcs[i], Cl.Npc(i)
+                c = checklist.Claims.Npc(i)
+                e = store.applyClaim("npc", i, c)
                 maps = set()
-                for pts in (c.points, c.died, c.drops and c.drops.maps):
+                for pts in (c.points, c.died, c.near, c.drops and c.drops.maps, c.drops and c.drops.cells):
                     maps |= keyset(pts)
                 check(e.unseen and keyset(e.maps) == maps, "claims run %d: npc %d unseen %s maps %s, want %s" % (run, i, e.unseen, plain(e.maps), maps))
-                kind = B.KindOf(e)
-                gaps = [g["key"] for g in lua_list(B.Gaps(e))]
+                kind = joined.KindOf(e)
+                gaps = [g["key"] for g in lua_list(joined.Gaps(e))]
                 want = [] if kind in (None, "creature", "object") else ["unseen"]
                 check(gaps == want, "claims run %d: npc %d (%s) gaps %s, want %s" % (run, i, kind, gaps, want))
-                todo = [t["key"] for t in lua_list(B.Todo(e, None, None, None))]
+                todo = [t["key"] for t in lua_list(joined.Recording(e, None, None))]
                 check(not ({"kill", "pin"} & set(todo)), "claims run %d: unseen npc %d to-dos %s" % (run, i, todo))
                 if "merchant" in keyset(c.windows):
                     check(kind == "vendor", "claims run %d: npc %d with a claimed shop is %s" % (run, i, kind))
-                check(B.Claimed(e, "repair") == c.repairs, "claims run %d: npc %d repair %s, claim %s" % (run, i, B.Claimed(e, "repair"), c.repairs))
+                check(joined.Claimed(e, "repair") == c.repairs, "claims run %d: npc %d repair %s, claim %s" % (run, i, joined.Claimed(e, "repair"), c.repairs))
             # a record of ours: seen, its maps ours alone; a claim after never adds maps
             i = sample[0]
-            B.Add(b, tc.to_lua(lua, {"kind": "unit", "npc": i, "map": 99999, "x": 500, "y": 500, "level": 3}), 10, CHAR)
-            e = b.npcs[i]
+            unseen.remove(i)
+            store.onRecord(tc.to_lua(world, {"kind": "unit", "npc": i, "map": 99999, "x": 500, "y": 500, "level": 3}), 10, CHAR)
+            e = store.catalogue.npcs[i]
             check(not e.unseen and keyset(e.maps) == {99999}, "claims run %d: npc %d after a record: unseen %s maps %s" % (run, i, e.unseen, plain(e.maps)))
-            B.Claim(b, "npc", i, Cl.Npc(i))
+            store.applyClaim("npc", i, checklist.Claims.Npc(i))
             check(keyset(e.maps) == {99999}, "claims run %d: a claim added maps to a seen npc: %s" % (run, plain(e.maps)))
         # G.Discs (an unseen creature's ground: within r of where other players' kills stood): every
         # point within r of a point is in it, and none of its squares lies wholly beyond r of all

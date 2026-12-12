@@ -172,9 +172,9 @@ class PageChromeTests(unittest.TestCase):
 
     def test_panel_map_chart_and_flow(self):
         panel_runtime().execute("""
-            local source = {key="x", kind="thing", name="Thing", to="item:8170",
-                press={words="Act", fn=function() end}, square={words="Guide me", fn=function() end}}
-            local door = {key="door", kind="door", name="Open", to="item:8170"}
+            local source = {key="x", kind="thing", name="Thing", dest=WC.Row.To("item:8170"),
+                action={words="Act", fn=function() end}, secondary={words="Guide me", fn=function() end}}
+            local door = {key="door", kind="door", name="Open", dest=WC.Row.To("item:8170")}
             local block = {{text="Facts"}}
             local page = {title="Panel", items={source, door}, flow={{items={1,2}}, {lines=block}}}
             WC.PanelBuild.Build = function() return page end

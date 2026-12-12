@@ -68,8 +68,8 @@ local function rowSaying(e)
 		local D = Src.Loot()
 		return D and D.Haul and tostring(D.Haul("session")) or rowSaid[key]
 	end
-	if place.kind == "thing" or place.set == "section" then
-		local owner = place.key or (place.arg or ""):match("^(.-)|")
+	if place.kind == "thing" then
+		local owner = place.key
 		if owner == key then return tostring(GetTime()) end
 		return rowSaid[key]
 	end
@@ -87,15 +87,15 @@ local function rowSaying(e)
 			local here = pmap and e.maps[pmap]
 			row = P.thingRow(e, here and pmap or nil, here and true or false, px, py)
 		end
-	elseif place.set == "todo" then
+	elseif B.TASKS[place.set] then
 		if pmap and e.maps[pmap] and B.Holds(e, "all") then
 			local base = P.thingRow(e, pmap, true, px, py)
 			local secs = {}
-			for _, td in ipairs(todosOf(e, base.placed)) do
+			for _, td in ipairs(todosOf(e, base.placed, place.set)) do
 				if (filter == "all" or filter == td.key) and not secs[td.key] then secs[td.key] = true end
 			end
 			local words = {}
-			for _, t in ipairs(B.TODO) do if secs[t.key] then words[#words + 1] = t.key .. "|" .. sig(base) end end
+			for _, t in ipairs(B.TASKS[ent.place.set]) do if secs[t.key] then words[#words + 1] = t.key .. "|" .. sig(base) end end
 			return #words > 0 and table.concat(words, ";") or nil
 		end
 	end
@@ -149,10 +149,16 @@ function UI:Hover(b, on)
 end
 
 -- Header actions belong to the place. Hover changes only the content below.
+local function spellFacet(ent)
+	return ent.place.set == "spells" and ent.filter ~= "recent"
+end
 local function header(ent)
 	local place, model = ent.place, UI.model
 	local kind, verbs = place.kind, {}
 	if WC.Mouse() and kind ~= "map" and kind ~= "chart" then
+		if spellFacet(ent) then
+			verbs[#verbs+1] = { label = "Source · " .. (ent.source or "Any"), run = function() UI.showMore(UI.page.host.head, UI.more()) end }
+		end
 		local map = Map.mapOf(ent)
 		local e, side
 		if kind == "thing" then e, side = P.thingOf(place.key) end
@@ -170,7 +176,7 @@ local function header(ent)
 		end
 		verbs[#verbs + 1] = Item.tryOn(place)
 	end
-	local count = kind == "home" and model.homeKnown or kind == "list" and (model.right or model.count)
+	local count = kind == "list" and (model.right or model.count)
 	local back = WC.Nav.BackLeaves(nav) and trailName(nav:Under().place) or nil
 	UI.header:Draw(WC.Nav.Crumbs(nav, trailName), not UI.waiting and count and (type(count) == "number" and S.Count(count) or count) or "",
 		nil, true, verbs, back)
@@ -183,8 +189,8 @@ local function dock(ent)
 	local it = UI.items[UI.stops[stop] or 0]
 	local ident = it and it.ident or ent.place.id
 	local verbs = {}
-	if it and it.kind == "thing" and it.go then
-		verbs[1] = { label = "Open", token = it.go.id, run = function() UI.cross.Plain(it) end }
+	if it and it.kind == "thing" and it.dest then
+		verbs[1] = { label = "Open", token = it.dest.place.id, run = function() UI.cross.Plain(it) end }
 	end
 	local words, key, held = GD.label()
 	if words and not over then
@@ -236,8 +242,8 @@ function UI.patch(keys)
 		return true
 	end
 	if place.kind ~= "list" then
-		-- a thing's page (or a section of one): drawn again when it is the thing's own
-		local owner = place.key or (place.arg or ""):match("^(.-)|")
+		-- a thing's page: drawn again when it is the thing's own
+		local owner = place.key
 		return not keys[owner or ""]
 	end
 
@@ -312,6 +318,11 @@ local function draw()
 		links = { quote = MK.visit, buy = canOpen and canOpen("buy", id), sell = canOpen and canOpen("selling", id) }
 	end
 	local model = List.of(ent, links)
+	if model.after ~= ent.after then
+		ent.after, ent.row = model.after, 1
+		ent.cursor = not WC.Mouse() and model.query == ent.query and model.first or nil
+		UI.vscroll, UI.restoreScroll = 0, 0
+	end
 	ent.order, ent.query, ent.shownRows, ent.reorder = model.order, model.query, model.shownRows, nil
 	ent.place.items = nil
 	UI.model = model
@@ -360,7 +371,7 @@ local function draw()
 	UI.drawnMap, UI.drawnX, UI.drawnY = player()
 	UI.drawnW, UI.drawnH = UI.page:GetWidth(), UI.page:GetHeight()
 	-- (each entry's rows' words as rowSaying says them, from the rows just made: To do's a section
-	-- each, in B.TODO's order; a thing's page's are its own)
+	-- each, in task order; a thing's page's are its own)
 	wipe(rowSaid)
 	if ent.place.set == "spells" then return end
 	local secs = {}
@@ -375,7 +386,7 @@ local function draw()
 	end
 	for k, by in pairs(secs) do
 		local words = {}
-		for _, t in ipairs(B.TODO) do if by[t.key] then words[#words + 1] = t.key .. "|" .. by[t.key] end end
+		for _, t in ipairs(B.TASKS[ent.place.set]) do if by[t.key] then words[#words + 1] = t.key .. "|" .. by[t.key] end end
 		rowSaid[k] = table.concat(words, ";")
 	end
 end
@@ -436,11 +447,17 @@ C.BookSlide = UI.slider -- the window test steps it
 -- Moving through places -------------------------------------------------------------------------
 -- the top entry's memory kept (its scroll), then a push: the place cross names, going in or across
 -- (P.door; across forced: a path crumb's), across starting a new trail at the place's own path
+local filters = {}
+local function browse(place, options)
+	nav:Push(place, options)
+	local ent = nav:Top()
+	if not ent.filter then ent.filter = place.filter or filters[place.id] end
+end
 function UI.push(place, across)
 	nav:Top().scroll = UI.vscroll
 	local depth = nav:Depth()
 	across = across or P.door(nav:Top().place, place) == "across"
-	nav:Push(place, across and { across = true, path = P.pathOf(place) } or nil)
+	browse(place, across and { across = true, path = P.pathOf(place) } or nil)
 	Editor.done(true)
 	UI.restoreScroll = nav:Depth() <= depth and nav:Top().scroll or 0
 	if nav:Depth() <= depth then nav:Top().reorder = true end
@@ -476,8 +493,12 @@ end
 function UI.setFilter(key)
 	local ent = nav:Top()
 	if ent.filter == key or (not ent.filter and key == "all") then return end
-	ent.filter, ent.order, ent.cursor, ent.row = key, nil, nil, 1
-	UI.vscroll = 0
+	filters[ent.place.id] = key
+	ent.positions = ent.positions or {}
+	ent.positions[ent.filter or "all"] = { cursor = ent.cursor, row = ent.row, scroll = UI.vscroll }
+	local old = ent.positions[key] or {}
+	ent.filter, ent.order, ent.cursor, ent.row, ent.shownRows = key, nil, old.cursor, old.row or 1, nil
+	UI.vscroll, UI.restoreScroll = 0, old.scroll or 0
 	draw()
 end
 
@@ -492,7 +513,7 @@ local function current()
 		end
 	elseif ent.place.kind == "map" then
 		local e = UI.mapChosen and UI.mapChosen.e
-		if e then return Row.Thing({ go = P.thing(keyOf(e)) }) end
+		if e then return Row.Thing({ dest = WC.Row.Place(P.thing(keyOf(e))) }) end
 	else
 		local it = UI.items[UI.stops[Rows.padStop() or 0]]
 		if Row.IsStop(it) then return it end
@@ -508,14 +529,14 @@ local function enter(it)
 		if a.command == "refresh" and it.quote == MK.visit then return UI.priceVisit(nav:Top().place, true) end
 	end
 	-- a link to another tab (the Counter's Sell on this item): that tab, this page beneath it
-	if it.go and it.go.kind == "link" then
+	if it.dest and it.dest.place.kind == "link" then
 		local Comp = Src.Companion()
 		if not Comp then return end
 		local top = nav:Top().place
-		return Comp.Open(it.go.open, it.go.arg, { key = "compendium:" .. top.id, tab = "Compendium", trail = { "Compendium", P.name(top) },
+		return Comp.Open(it.dest.place.open, it.dest.place.arg, { key = "compendium:" .. top.id, tab = "Compendium", trail = { "Compendium", P.name(top) },
 			back = function() if Comp.ShowTab then Comp.ShowTab("Compendium") end draw() end })
 	end
-	if it.go then UI.push(it.go) end
+	if it.dest then UI.push(it.dest.place) end
 end
 
 -- Keep the controller's binding and any armed press. Reload just the
@@ -526,7 +547,7 @@ function host.active() return not WC.Mouse() and WC.IsFocused(UI.page) end
 function host.later() UI:Later() end
 function host.open(it)
 	local action = Row.Action(it)
-	local words = action and action.words or it.kind == "field" and "Search" or it.go and P.name(it.go)
+	local words = action and action.words or it.kind == "field" and "Search" or it.dest and P.name(it.dest.place)
 	if words then return { words = words, fn = function() enter(it) end } end
 end
 function host.rowOf(ident)
@@ -585,6 +606,22 @@ function UI.more(it, current)
 			UI.drawShown()
 		end)
 	else
+		if spellFacet(ent) then
+			for _, label in ipairs(C.BookSpellModel.sources) do
+				local source = label ~= "Any" and label:lower() or nil
+				add("Source · " .. label, function()
+					ent.source, ent.cursor, ent.row, UI.vscroll = source, nil, 1, 0
+					draw()
+				end)
+			end
+			return entries
+		end
+		if it and it.e and it.map and it.placed and WC.Aim.Can() then
+			local sub = P.subject(it.e, it.map, it.placed, it.service)
+			if sub and #GD.places(sub.placed) > 0 then
+				add("Guide me", function() GD.start(sub) end)
+			end
+		end
 		local action = Item.tryOn(ent.place)
 		if action and not Row.Fight(action) then add(action.label, action.run) end
 		local spot = it and (it.map or it.zone)
@@ -626,7 +663,7 @@ local function subjectRow()
 		return c and P.subject(c.e, nav:Top().place.map, c.placed)
 	end
 	local it = UI.items[UI.stops[WC.Mouse() and UI.sel or Rows.padStop()] or 0]
-	if it and it.e and it.map then return P.subject(it.e, it.map, it.placed) end
+	if it and it.e and it.map then return P.subject(it.e, it.map, it.placed, it.service) end
 	local top = nav:Top().place
 	if top.kind == "thing" then return P.subject((P.thingOf(top.key))) end
 end
@@ -712,7 +749,7 @@ function UI.openSubjectMap(map, r)
 		place.subject = { map = map, travel = r.travel, name = r.name, cols = r.cols, atlas = r.atlas, key = r.key, placed = r.placed }
 	else
 		local e = r and r.e or top.place.kind == "thing" and P.thingOf(top.place.key)
-		place.subject = P.subject(e, map, r and r.placed)
+		place.subject = P.subject(e, map, r and r.placed, r and r.service)
 	end
 	UI.push(place)
 end
@@ -776,7 +813,7 @@ local function dockRows(width)
 	local n = guide and 1 or 0
 	local seen = {}
 	for _, it in ipairs(UI.model.items) do
-		local open = it.go and it.go.id ~= p.id and (it.kind == "thing" or not it.kind and it.go.record)
+		local open = Row.Kind(it, p.id) == "thing" and it.dest
 		if open or it.kind == "thing" then
 			local map = it.map or it.zone
 			local canGuide = guide or it.e and it.map
@@ -898,7 +935,7 @@ C.SpellRecent.OnDirty(function()
 	if FX.asked() and FX.catalog and FX.catalog.revision ~= C.SpellRecent.revision then FX.regrow = true end
 	if not (UI.page and UI.page:IsVisible()) then return end
 	local place = nav:Top().place
-	local key = place.key or (place.set == "section" and place.arg) or ""
+	local key = place.key or ""
 	if place.kind == "home" or place.set == "spells" or key:match("^npc:") or key:match("^spell:") then
 		UI.listDirty = true
 	end
@@ -910,11 +947,13 @@ if firstLoad then WC.Aim.OnChange(function() UI.aimChanged() end) end
 C.BookModes = {}
 C.BookModes[1] = { set = "nearby", filter = "all" }
 for _, k in ipairs(B.KINDS) do C.BookModes[#C.BookModes + 1] = { set = "nearby", filter = k.key } end
-C.BookModes[#C.BookModes + 1] = { set = "todo", filter = "all" }
-for _, t in ipairs(B.TODO) do C.BookModes[#C.BookModes + 1] = { set = "todo", filter = t.key } end
-C.BookModes[#C.BookModes + 1] = { set = "zones" }
+for _, set in ipairs({ "todo", "recording" }) do
+	C.BookModes[#C.BookModes+1] = { set = set, filter = "all" }
+	for _, t in ipairs(B.TASKS[set]) do C.BookModes[#C.BookModes+1] = { set = set, filter = t.key } end
+end
+C.BookModes[#C.BookModes+1] = { set = "zones" }
 C.BookModes[#C.BookModes + 1] = { set = "market", filter = "all" }
-C.BookModes[#C.BookModes + 1] = { set = "market", filter = "sold" }
+C.BookModes[#C.BookModes + 1] = { set = "market", filter = "gone" }
 C.BookModes[#C.BookModes + 1] = { set = "market", filter = "every" }
 C.BookModes[#C.BookModes + 1] = { set = "haul", filter = "all" }
 C.BookModes[#C.BookModes + 1] = { set = "haul", filter = "ever" }
@@ -922,7 +961,7 @@ C.BookModes[#C.BookModes + 1] = { home = true }
 -- A link enters a drawable place. Back at that boundary returns to its caller.
 function C.OpenPlace(from, place)
 	nav:Reset()
-	if place then nav:Push(place) end
+	if place then browse(place) end
 	nav:Link(from)
 	UI.restoreScroll = 0
 	local Comp = Src.Companion()
@@ -1037,7 +1076,7 @@ function UI.bindPage(p)
 		setCircle()
 		E.follow()
 		Map.drawArrow()
-		if UI.heated then
+		if UI.heated and UI.model then
 			UI.heated = false
 			UI.drawShown()
 		end
@@ -1106,12 +1145,19 @@ function UI.bindPage(p)
 			draw()
 		end
 	end)
-	for _, msg in ipairs({ "MARKET_SCAN", "AH_BOUGHT", "AUCTION_POSTED" }) do bus:On(msg, again) end
+	bus:On("MARKET_SCAN", function()
+		MK.home = nil
+		again()
+	end)
+	bus:On("AH_BOUGHT", again)
+	bus:On("AUCTION_POSTED", again)
 	UI.changes = UI.changes or CreateFrame("Frame")
 	local changes = UI.changes
 	changes:RegisterEvent("AUCTION_HOUSE_SHOW")
 	changes:RegisterEvent("AUCTION_HOUSE_CLOSED")
 	changes:RegisterEvent("BAG_UPDATE_DELAYED")
+	changes:RegisterEvent("PLAYER_TARGET_CHANGED")
+	changes:RegisterEvent("QUEST_LOG_UPDATE")
 	changes:RegisterEvent("OWNED_AUCTIONS_UPDATED")
 	changes:SetScript("OnEvent", function(_, event)
 		if event == "AUCTION_HOUSE_CLOSED" then MK.visit = nil end

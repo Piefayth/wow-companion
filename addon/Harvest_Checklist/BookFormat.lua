@@ -300,8 +300,9 @@ function Fmt.says(e, k)
 end
 
 -- To do's items of e (Book's B.Todo), with this character's quests at it and its place here
-function Fmt.todosOf(e, placed)
-	return B.Todo(e, Fmt.titleOf(e), placed, B.QuestsAt(e) and Fmt.questCounts(e) or nil)
+function Fmt.todosOf(e, placed, set)
+	if set == "recording" then return B.Recording(e, Fmt.titleOf(e), placed) end
+	return B.Todo(B.QuestsAt(e) and Fmt.questCounts(e) or nil)
 end
 Fmt.NO_ICON, Fmt.COIN_ICON = 134400, 133784
 Fmt.NOTE_ICON = [[Interface\Icons\INV_Misc_Note_01]]

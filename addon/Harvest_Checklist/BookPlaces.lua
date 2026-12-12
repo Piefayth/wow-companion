@@ -31,13 +31,13 @@ function P.subjectMap(e)
 	local here = player()
 	return here and e.maps[here] and here or Fmt.lastMap(e)
 end
-function P.subject(e, map, placed)
+function P.subject(e, map, placed, service)
 	if not e then return end
 	map = map or P.subjectMap(e)
 	if not map then return end
 	local pending
 	if not placed then placed, pending = placeOf(e, map) end
-	return { key = keyOf(e), name = nameOf(e), e = e, map = map, placed = placed, pending = pending }
+	return { key = keyOf(e), name = nameOf(e), e = e, service = service, map = map, placed = placed, pending = pending }
 end
 
 P.WHERE = "Where"
@@ -45,7 +45,7 @@ P.WHERE = "Where"
 -- base: its Fmt.thingBase when made ahead
 function P.thingRow(e, map, here, px, py, keySuffix, base)
 	base = base or Fmt.thingBase(e)
-	local item = { key = keyOf(e) .. (keySuffix or ""), e = e, name = base.name, go = P.thing(keyOf(e)), map = map,
+	local item = { key = keyOf(e) .. (keySuffix or ""), e = e, name = base.name, dest = WC.Row.Place(P.thing(keyOf(e))), map = map,
 		mark = base.mark, unseen = base.unseen, offered = base.offered, ready = base.ready, atlas = base.atlas, icon = base.icon }
 	if map and e.maps[map] then
 		local placed, pending = placeOf(e, map)
@@ -67,7 +67,7 @@ end
 
 local function itemRow(id, right, extra)
 	local it = { key = "item:" .. id, name = itemName(id) or C.Claims.ItemName(id) or "An item the game has not sent yet", icon = R.ItemIcon(id) or NO_ICON,
-		right = right or "", link = { item = id }, go = P.thing("item:" .. id) }
+		right = right or "", link = { item = id }, dest = WC.Row.Place(P.thing("item:" .. id)) }
 	for k, v in pairs(extra or {}) do it[k] = v end
 	return it
 end
@@ -148,7 +148,7 @@ function P.claimThingRow(t, right, pmap, px, py)
 	end
 	local c = t.npc and C.Claims.Npc(t.npc) or (t.object and C.Claims.Object(t.object))
 	local name = (t.npc and C.NpcNamed(t.npc) and C.NpcName(t.npc)) or (c and c.name) or (t.npc and ("Creature %d"):format(t.npc) or ("Object %d"):format(t.object))
-	return { key = "c" .. key, name = name, right = right or "", dim = true, unseen = true, icon = NO_ICON }
+	return { key = "c" .. key, name = name, right = right or "", quiet = true, unseen = true, icon = NO_ICON }
 end
 -- a maker of the rows of things for one page's making (P.claimThingRow's, with right before its own
 -- words): a thing several sections name (a creature in each way others' records say it drops an item
@@ -220,11 +220,11 @@ end
 
 -- Going in or across (player/research/compendium-breadcrumb-audit-2026-12-08.md, rules 1 and 2, the
 -- player's pick of 2026-12-08). A level is a part of the page it is opened from: a thing's level (what
--- it gives, how we know, taught by, a way's list, Credits), a section's "All n", the Prices, the Map.
+-- it gives, how we know, taught by, a way's list, Credits), the Prices, the Map.
 local LEVEL_KEYS = { known = true, learnhow = true, teachers = true, questknown = true, credits = true }
 function P.isLevel(place)
 	if place.kind == "chart" or place.kind == "map" then return true end
-	if place.kind == "list" then return place.set == "section" end
+	if place.kind == "list" then return false end
 	if place.kind ~= "thing" then return false end
 	local side = place.key:match("^(%a+):")
 	return side ~= nil and (LEVEL_KEYS[side] or P.LEVEL_SIDE[side] or P.GET_SIDE[side]) ~= nil
@@ -250,7 +250,7 @@ function P.pathOf(place)
 	return { home }
 end
 -- a door from the page shown to a place: "in" (the trail grows) from Home, to a level of the page,
--- from a List (not a section's) to a row of it, from a Map of a List to its pins, and to a List from
+-- from a List to a row of it, from a Map of a List to its pins, and to a List from
 -- its own parent; else "across" (a new trail at the place's own path)
 function P.door(from, to)
 	if from.kind == "home" or P.isLevel(to) then return "in" end
@@ -280,7 +280,7 @@ function P.placeRows(prefix, maps, name, atlas)
 	local out = {}
 	for map, pts in pairs(maps) do
 		out[#out + 1] = { key = prefix .. map, name = name, right = zoneName(map), map = map, placed = P.pointsPlace(map, pts),
-			atlas = atlas, go = P.list("zone", map, zoneName(map)) }
+			atlas = atlas, dest = WC.Row.Place(P.list("zone", map, zoneName(map))) }
 	end
 	table.sort(out, function(a, b) return a.right < b.right or (a.right == b.right and a.key < b.key) end)
 	return out

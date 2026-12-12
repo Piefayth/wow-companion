@@ -13,7 +13,7 @@ local itemOf = Item.itemOf
 local List = WC.Kept("HarvestChecklist/BookListModel")
 C.BookListModel = List
 
-local SHOW = 5          -- a thing's section shows this many rows, then "All n"
+local SHOW = 5 -- Zone links to dedicated quest and haul lists
 local NEAR = 100        -- Nearby's first heading: within this many yards
 -- The held order of a list (the design, section 5: sorted when entered and when popped back to;
 -- while looked at, rows never move under the cursor; a thing new to the list goes after those
@@ -120,60 +120,63 @@ end
 
 -- The Haul (the window design, 2.5): what play gave, this session or all time (Loot's tallies,
 -- WC.LootData.Haul), a run a way it came (kills, gathering, fishing, containers), an item a row,
--- what each line was worth first; the trail's right the whole's worth, a row's facts its share and
--- the hour's rate. A zone's page ends with what kills and fishing gave there (D.HaulHere).
 local HAUL_CHIPS = { { key = "all", name = "This session" }, { key = "ever", name = "All time" } }
-local RUN_NAME = { kill = "From kills", gather = "Gathered", fish = "Fished", open = "Opened" }
-local RUN_COUNT = { kill = { "corpse", "corpses" }, gather = { "node", "nodes" }, fish = { "catch", "catches" }, open = { "container", "containers" } }
-local function haulRows(t, scope, hours)
-	local D = Src.Loot()
-	local rows, worth = {}, (t.c or 0)
-	local ids = {}
-	for id, r in pairs(t.i) do ids[#ids + 1] = { id = id, q = r.q, worth = r.q * D.Price(id) } end
-	table.sort(ids, function(a, b)
-		if a.worth ~= b.worth then return a.worth > b.worth end
-		return a.id < b.id
-	end)
-	for _, x in ipairs(ids) do
-		worth = worth + x.worth
-		rows[#rows + 1] = P.itemRow(x.id, join("  ", ("x%d"):format(x.q), x.worth > 0 and money(x.worth) or nil), { whyLines = {
-			("%d %s"):format(x.q, scope == "session" and "this session" or "in all"),
-			D.Price(x.id) > 0 and ("Each %s now"):format(money(D.Price(x.id))) or "No price known",
-			hours and x.worth > 0 and ("%s an hour"):format(money(x.worth / hours)) or nil } })
+local RUN_NAME = { kill = "From kills", gather = "Gathered", fish = "Fished", open = "Opened",
+	skin = "Skinned", mine = "Mined", herb = "Herbalism", pick = "Pickpocketed" }
+local function haulRows(t, out, sum)
+	local drops, subtotal, missing = Src.Loot().Drops(t.i, 1)
+	if (t.c or 0) > 0 then
+		out[#out+1] = { key = t.key .. ":coin", name = "Coin received", icon = COIN_ICON, right = money(t.c) }
+		sum.coin = (sum.coin or 0) + t.c
+		subtotal = (subtotal or 0) + t.c
 	end
-	if (t.c or 0) > 0 then table.insert(rows, 1, { key = "coin", name = "Coin", icon = COIN_ICON, right = money(t.c) }) end
-	return rows, worth
+	if subtotal then sum.known = (sum.known or 0) + subtotal end
+	sum.missing = sum.missing + missing
+	for _, x in ipairs(drops) do
+		local vendor = x.basis == "vendor"
+		local why = vendor and "Vendor value" or x.basis and join(" · ", x.basis, "Last scan after cut", x.at and MK.ago(x.at))
+		if x.worth then
+			local k = vendor and "vendor" or "auction"
+			sum[k] = (sum[k] or 0) + x.worth
+		end
+		local row = P.itemRow(x.id, ("x%d   %s"):format(x.q, x.worth and "~" .. money(x.worth) or "Unpriced"),
+			{ whyLines = { why or "No price known" } })
+		row.key = t.key .. ":" .. row.key
+		out[#out+1] = row
+	end
+end
+local function appraisal(sum)
+	return join(" + ", sum.known and "~" .. money(sum.known) or nil,
+		sum.missing > 0 and ("%d unpriced"):format(sum.missing) or nil)
 end
 local function haulList(ent)
 	local D = Src.Loot()
 	if not (D and D.Haul) then return { { note = "Tallies not loaded", key = "note" } }, false, "" end
 	local scope = (ent.filter or "all") == "all" and "session" or "all"
-	local h = D.Haul(scope)
-	local hours = scope == "session" and h.at and math.max(1 / 60, (time() - h.at) / 3600) or nil
-	local out, total = {}, 0
-	for _, r in ipairs(h.runs) do
-		local rows, worth = haulRows(r, scope, hours)
-		if #rows > 0 then
-			total = total + worth
-			local n = RUN_COUNT[r.key]
-			out[#out + 1] = { heading = RUN_NAME[r.key], right = plural(r.n, n[1], n[2]), key = "head:" .. r.key }
-			for _, row in ipairs(rows) do
-				row.key = r.key .. ":" .. row.key
-				out[#out + 1] = row
-			end
+	local out, sum = {}, { missing = 0 }
+	for _, r in ipairs(D.Haul(scope).runs) do
+		if next(r.i) or r.c > 0 then
+			local key, group = r.key:gsub("^party:", "")
+			out[#out+1] = { heading = RUN_NAME[key] .. (group > 0 and " · group" or ""),
+				right = plural(r.n, "window", "windows"), key = "head:" .. r.key }
+			haulRows(r, out, sum)
 		end
 	end
 	if #out == 0 then out[1] = { note = scope == "session" and "Nothing yet this session." or "Nothing on record yet.", key = "note" } end
-	return out, false, money(total)
+	if sum.auction or sum.vendor then
+		out[#out+1] = { key = "basis", note = join(" · ", sum.coin and "Received " .. money(sum.coin),
+			sum.vendor and "Vendor value " .. money(sum.vendor), sum.auction and "If sold after cut ~" .. money(sum.auction)) }
+	end
+	return out, false, appraisal(sum)
 end
 List.haulList = haulList
--- what kills and fishing gave on map: { heading, rows } or nil with nothing
 local function haulHere(map)
 	local D = Src.Loot()
 	local t = D and D.HaulHere and D.HaulHere(map)
-	if not t or not next(t.i) then return nil end
-	local rows, worth = haulRows(t, "all", nil)
-	return { heading = "Your haul here", right = money(worth), key = "head:haul" }, rows
+	if not t or not next(t.i) and t.c == 0 then return nil end
+	local rows, sum = {}, { missing = 0 }
+	haulRows(t, rows, sum)
+	return { heading = "Your haul here", right = appraisal(sum), key = "head:haul" }, rows
 end
 local function haulHereList(ent)
 	local head, rows = haulHere(ent.place.arg)
@@ -183,14 +186,16 @@ local function haulHereList(ent)
 	return out, false
 end
 
--- the chips of Nearby and a zone (B.KINDS), To do's (B.TODO)
+-- the chips of Nearby and a zone (B.KINDS), task lists
 local KIND_CHIPS = { { key = "all", name = "All" } }
 for _, k in ipairs(B.KINDS) do KIND_CHIPS[#KIND_CHIPS + 1] = { key = k.key, name = k.name } end
-local TODO_CHIPS = { { key = "all", name = "All" } }
-for _, t in ipairs(B.TODO) do TODO_CHIPS[#TODO_CHIPS + 1] = { key = t.key, name = t.name } end
+local taskChips = {}
+for set, tasks in pairs(B.TASKS) do
+	local chips = { { key = "all", name = "All" } }
+	for _, t in ipairs(tasks) do chips[#chips+1] = t end
+	taskChips[set] = chips
+end
 
--- To do: every item a visit, a kill or a walk would answer on the player's map, a row a thing and
--- section, under its section's heading, nearest first in each
 local function todoList(ent)
 	local pmap, px, py = player()
 	local filter = ent.filter or "all"
@@ -200,7 +205,7 @@ local function todoList(ent)
 			local tb = Fmt.thingBase(e)
 			local base = P.thingRow(e, pmap, true, px, py, nil, tb)
 			local by, secs = {}, {}
-			for _, td in ipairs(todosOf(e, base.placed)) do
+			for _, td in ipairs(todosOf(e, base.placed, ent.place.set)) do
 				if not by[td.key] then
 					by[td.key] = { td }
 					secs[#secs + 1] = td.key
@@ -227,7 +232,7 @@ local function todoList(ent)
 	for _, it in ipairs(items) do pending = pending or it.pending end
 	local o = orderRows(ent, items, byDistance, function(it) return it.todo end, not pending)
 	local groups = {}
-	for _, t in ipairs(B.TODO) do groups[#groups + 1] = { key = t.key, name = filter == "all" and t.name or nil } end
+	for _, t in ipairs(B.TASKS[ent.place.set]) do groups[#groups + 1] = { key = t.key, name = filter == "all" and t.name or nil } end
 	return grouped(items, o, groups), pending
 end
 
@@ -254,11 +259,11 @@ local function zonesList(ent)
 	local items = {}
 	for map, n in pairs(counts.n) do
 		local cid, cname = continentOf(map)
-		items[#items + 1] = { key = "zone:" .. map, zone = map, name = zoneName(map), right = tostring(n), go = P.list("zone", map, zoneName(map)),
+		items[#items + 1] = { key = "zone:" .. map, zone = map, name = zoneName(map), right = tostring(n), dest = WC.Row.Place(P.list("zone", map, zoneName(map))),
 			map = map, mark = counts.marks[map] > 0, continent = cname or "Elsewhere", cid = cid or 0, n = n, here = map == pmap, atlas = "poi-town" }
 	end
 	if none > 0 then
-		items[#items + 1] = { key = "zone:none", none = true, name = "Place not recorded", right = tostring(none), go = P.list("zone", "none", "Place not recorded"),
+		items[#items + 1] = { key = "zone:none", none = true, name = "Place not recorded", right = tostring(none), dest = WC.Row.Place(P.list("zone", "none", "Place not recorded")),
 			continent = "Not recorded", cid = -1, n = none }
 	end
 	local o = orderRows(ent, items, function(a, b)
@@ -285,6 +290,7 @@ function List.pickRow(e, p, pmap, px, py)
 	if a == "no" then return nil end
 	local here = pmap and e.maps[pmap]
 	local it = P.thingRow(e, here and pmap or nil, here and true or false, px, py)
+	it.service = p.key
 	it.elsewhere = not here
 	if a == "unchecked" then
 		local f = B.FACTS[p.fact]
@@ -361,7 +367,7 @@ function List.professionLevel(ent)
 		local name = R.SkillLineName(line)
 		if name then
 			out[#out + 1] = { key = "prof:" .. line, name = name, right = plural(n, "trainer", "trainers"), atlas = "Profession",
-				go = P.list("profession", line, ("%s trainers"):format(name)) }
+				dest = WC.Row.Place(P.list("profession", line, ("%s trainers"):format(name))) }
 		end
 	end
 	table.sort(out, function(x, y) return x.name < y.name or (x.name == y.name and x.key < y.key) end)
@@ -380,7 +386,7 @@ function List.professionTrainers(ent, line)
 		if whose then
 			local here = pmap and e.maps[pmap]
 			local it = P.thingRow(e, here and pmap or nil, here and true or false, px, py)
-			it.elsewhere = not here
+			it.service, it.elsewhere = "trainer", not here
 			if whose == "theirs" and not e.unseen then it.suffix, it.right = "others", join(", ", it.right, "others") end
 			items[#items + 1] = it
 		end
@@ -406,7 +412,7 @@ function List.nearestAll()
 	local function tally(e, membership)
 		local here = pmap and e.maps[pmap]
 		local placed, d, solved, finding
-		for key, a in pairs(membership or FX.answersOf(e)) do
+		for key, a in pairs(membership) do
 			local r = by[key]
 			if a == "yes" then r.all = r.all + 1 else r.unchecked = r.unchecked + 1 end
 			if here then
@@ -418,10 +424,10 @@ function List.nearestAll()
 				end
 				-- an answer here whose place is still being found: the nearest not known yet
 				if finding then r.finding = true end
-				local was = a == "yes" and r.best or r.near
-				if d and (not was or d < was.dist) then
-					local it = { e = e, dist = d, placed = placed, map = pmap }
-					if a == "yes" then r.best = it else r.near = it end
+				local slot = a == "yes" and "best" or "near"
+				local was = r[slot]
+				if d and (not was or d < was.dist or d == was.dist and Fmt.keyOf(e) < Fmt.keyOf(was.e)) then
+					r[slot] = { e = e, dist = d, placed = placed, map = pmap }
 				end
 			end
 		end
@@ -452,9 +458,11 @@ local function findRows(ent, out)
 	if FX.query == nil or FX.query == "" then return end
 	-- the whole index answered, or what of it is built so far (said in the band, and by the count)
 	local whole = Store.known() and FX.built
-	-- the first FX.SHOWN hits in the search's order (Store.searchWork kept them as they were scored),
-	-- each a row: a first letter matched 1,232 things on the real journal; the rest are said in a
-	-- line, more letters narrowing them. The order taken anew asks the search again (FX.rerank).
+	local function page(step, words)
+		out[#out + 1] = WC.Row.Command { key = "page:" .. step, name = words,
+			action = { words = words, fn = function() FX.page(step) Store.wake() end } }
+	end
+	if FX.top.after then page(-1, "Previous results") end
 	local items = {}
 	for _, l in ipairs(FX.top) do
 		local it
@@ -462,12 +470,12 @@ local function findRows(ent, out)
 			it = Spell.spec(l.spell, l.name, "Spell · #" .. l.spell)
 		elseif l.recipe then
 			it = { key=l.key, name=C.Recipes[l.recipe][1], link={spell=l.recipe},
-				go=P.thing(l.key), resolve=recipeHit, why="recipe" }
+				dest = WC.Row.Place(P.thing(l.key)), resolve=recipeHit, why="recipe" }
 		elseif l.item then
 			-- the packs' name of it (the client's), the game's with its icon and its first way to get it
 			-- once the row is painted (fill: never a hundred items asked of the server at once)
 			it = { key = l.key, item = l.item, name = l.name or "An item", right = "", link = { item = l.item },
-				go = P.thing(l.key), resolve = Item.itemHit, why = "item" }
+				dest = WC.Row.Place(P.thing(l.key)), resolve = Item.itemHit, why = "item" }
 		else
 			it = P.thingRow(l.e, l.here and pmap or nil, l.here and true or false, px, py, nil, l.base)
 			it.why = l.why or FX.why(l.e, l.hit)
@@ -475,15 +483,16 @@ local function findRows(ent, out)
 		it.best, it.whole, it.exact, it.away = l.best, l.whole, l.exact, l.away
 		items[#items + 1] = it
 	end
-	if ent.query ~= FX.query then
+	if ent.query ~= FX.query or ent.after ~= FX.top.after then
 		ent.query, ent.order = FX.query, nil
 	end
+	ent.after, ent.first = FX.top.after, items[1] and items[1].key
 	-- Store.searchWork already sorted the heap in Find.Before order.
 	local o = orderRows(ent, items, nil, function() return "hits" end, whole)
 	local count = plural(FX.n, "match", "matches") .. (whole and "" or " so far")
 	for _, it in ipairs(grouped(items, o, { { key = "hits", name = count } })) do out[#out + 1] = it end
 	if FX.n == 0 then out[#out + 1] = { note = whole and "0 matches" or "None so far", key = "note" } end
-	if FX.n > #FX.top then out[#out + 1] = { note = ("%d more"):format(FX.n - #FX.top), key = "note:more" } end
+	if (FX.top.count or 0) > #FX.top then page(1, "Next results") end
 end
 function List.sectionsOf(key, links)
 	local e, side, id = P.thingOf(key)
@@ -491,7 +500,7 @@ function List.sectionsOf(key, links)
 	if side == "spell" then return Spell.sections(id) end
 	if side == "npc" then
 		local rows = Spell.ofCreature(id)
-		if #rows > 0 then return { { label = "Spells", rows = rows } } end
+		if #rows > 0 then return { { part = "spells", label = "Spells", rows = rows } } end
 	end
 	if side == "item" then return Item.itemSections(id, links) end
 	if side == "quest" then return Zone.questSections(id) end
@@ -521,8 +530,7 @@ function List.resolve(spec)
 	spec.resolve(row)
 	return row
 end
--- a thing's page's items: each section's heading over its first SHOW rows and "All n" (a door to a
--- List of the section), what it is and where in the preview
+-- Reference lists stay on the page. Layout visits only the rows it needs.
 local function thingList(ent)
 	local key = ent.place.key
 	local out = {}
@@ -530,15 +538,10 @@ local function thingList(ent)
 	local sections = List.sectionsOf(key, ent.links)
 	if not sections then return out, true end
 	for _, s in ipairs(sections) do
-		out[#out + 1] = { heading = s.label, right = s.right, key = "head:" .. s.label, cols = s.cols, kind = "block" }
-		for i, r in ipairs(s.rows) do
-			if i > SHOW and #s.rows > SHOW + 1 then
-				out[#out + 1] = { key = "all:" .. s.label, kind = "door", name = ("All %d %s"):format(#s.rows, s.label == "Cast by" and "casters" or s.label:lower()), right = "",
-					go = P.list("section", key .. "|" .. s.label, ("%s: %s"):format(P.thingName(key), s.label)) }
-				break
-			end
-			out[#out + 1] = r
-		end
+		local part = s.part or s.way
+		out[#out + 1] = WC.Row.Block { heading = s.label, part = part, right = s.right,
+			key = "head:" .. (part or s.rows[1] and s.rows[1].key or #out+1), cols = s.cols }
+		for _, r in ipairs(s.rows) do out[#out + 1] = r end
 	end
 	if #out == 0 then
 		local ready = itemOf(ent.place) and FX.localItemsReady() or Store.known()
@@ -546,23 +549,6 @@ local function thingList(ent)
 		out[1] = { note = "Nothing more known", key = "note" }
 	end
 	return out, false
-end
-
--- all of one section of a thing
-local function sectionList(ent)
-	local key, label = ent.place.arg:match("^(.-)|(.*)$")
-	local sections = List.sectionsOf(key)
-	if not sections then return {}, true end
-	for _, s in ipairs(sections) do
-		if s.label == label then
-			local out = { { heading = s.label, right = s.right, key = "head:" .. s.label, cols = s.cols, kind = "block" } }
-			for _, r in ipairs(s.rows) do
-				out[#out + 1] = r
-			end
-			return out, false
-		end
-	end
-	return { { note = "Gone", key = "note" } }, false
 end
 
 local function homeFacts(ready, count, distance, todo)
@@ -579,7 +565,7 @@ function List.homeItems(ent)
 	out[1] = { key = "home:find", name = typed ~= "" and typed or "Search", kind = "field", widget = { type = "search" }, placeholder = typed == "",
 		asked = FX.asked() }
 	if FX.asked() then
-		local result = { items = out, homeFacts = homeFacts(), order = ent.order, query = ent.query, reorder = ent.reorder }
+		local result = { items = out, homeFacts = homeFacts(), after = ent.after, order = ent.order, query = ent.query, reorder = ent.reorder }
 		findRows(result, out)
 		return result
 	end
@@ -589,7 +575,6 @@ function List.homeItems(ent)
 	-- it waits on, in the band)
 	local known = Store.known()
 	local by = List.nearestAll()
-	local homeKnown
 	local nHere, nearest, nd, finding = 0, nil, nil, false
 	local _, px, py = player()
 	local todo = 0
@@ -606,34 +591,22 @@ function List.homeItems(ent)
 				todo = todo + #todosOf(e, placed)
 			end
 		end
-		homeKnown = ("%s known"):format(S.Count(#FX.filed))
 	end
 	local placedHere = known and not finding
 	out[#out + 1] = { heading = pmap and zoneName(pmap) or "Here", key = "head:here" }
-	out[#out + 1] = { key = "home:nearby", name = "Nearby", go = P.list("nearby", nil, "Nearby"), icon = [[Interface\Icons\INV_Misc_Map_01]],
+	out[#out + 1] = { key = "home:nearby", name = "Nearby", dest = WC.Row.Place(P.list("nearby", nil, "Nearby")), icon = [[Interface\Icons\INV_Misc_Map_01]],
 		rightSample = S.COUNT_SAMPLE .. "   " .. S.YARD_SAMPLE,
 		right = not known and "" or (placedHere and nearest) and ("%d   %s"):format(nHere, yards(nd)) or tostring(nHere) }
-	out[#out + 1] = { key = "home:todo", name = "To do", go = P.list("todo", nil, "To do"), icon = [[Interface\Icons\INV_Misc_Note_01]], rightSample = S.COUNT_SAMPLE, right = placedHere and tostring(todo) or "" }
-	out[#out + 1] = { heading = "Everywhere", key = "head:everywhere" }
-	out[#out + 1] = { key = "home:professions", name = "Professions", right = "", icon = [[Interface\Icons\Trade_Engineering]], go = P.list("recipes", nil, "Professions") }
-	out[#out + 1] = { key = "home:zones", name = "Zones", go = P.list("zones", nil, "Zones"), icon = [[Interface\Icons\INV_Misc_Map02]], right = "" }
-	local spells = FX.spells()
-	out[#out + 1] = WC.Row.Door{ key = "home:spells", name = "Spells", go = P.spells(), icon = [[Interface\Icons\INV_Misc_Book_11]],
-		right = (spells.count and S.Count(spells.count) .. "   " or "") .. C.SpellRecent.size .. " recent",
-		rightSample = S.COUNT_SAMPLE .. "   " .. C.SpellRecent.limit .. " recent" }
-	local Mk = Src.Market()
-	if Mk then
-		local latest = Mk.Latest(Mk.Home())
-		out[#out + 1] = { key = "home:market", name = "Market", go = P.list("market", nil, "Market"), icon = [[Interface\Icons\INV_Misc_Coin_02]],
-			rightSample = S.AGE_SAMPLE, right = latest and MK.ago(latest.taken) or "never read" }
+	out[#out + 1] = { key = "home:todo", name = "To do", dest = WC.Row.Place(P.list("todo", nil, "To do")), icon = [[Interface\Icons\INV_Misc_Note_01]], rightSample = S.COUNT_SAMPLE, right = placedHere and tostring(todo) or "" }
+	local function door(key, name, place, filter, right)
+		place.filter = filter
+		out[#out+1] = WC.Row.Door { key = "home:" .. key, name = name, dest = WC.Row.Place(place), right = right }
 	end
-	local D = Src.Loot()
-	if D and D.Haul then
-		local _, _, worth = haulList({ filter = "all" })
-		local k = D.Haul("session").k or 0
-		out[#out + 1] = { key = "home:haul", name = "Haul", go = P.list("haul", nil, "Haul"), icon = [[Interface\Icons\INV_Misc_Bag_08]],
-			right = ("%s   %s"):format(worth ~= "" and worth or money(0), plural(k, "kill", "kills")) }
-	end
+	local npc = not WC.InCombat() and R.UnitNpc("target")
+	if npc then door("target", C.NpcName(npc), P.thing("npc:" .. npc), nil, "Target") end
+	door("quests", "My quests", P.list("quests", nil, "My quests"))
+	door("recent", "Recent effects", P.spells(), "recent", tostring(C.SpellRecent.size))
+	door("gather", "Gathering", P.list("nearby", nil, "Nearby"), "gather")
 	local nearestHead = { heading = "Nearest", key = "head:nearest" }
 	out[#out + 1] = nearestHead
 	local tiles, here = {}, 0
@@ -644,11 +617,11 @@ function List.homeItems(ent)
 		-- its nearest known once the book is and its answers' places here are found
 		local settled = known and not pfinding
 		local sub = settled and (best or near) or nil
-		local tile = { key = "pick:" .. p.key, tile = true, pick = p, name = p.short or p.name, icon = p.icon, go = P.list("pick", p.key, p.name),
+		local tile = { key = "pick:" .. p.key, tile = true, service = p.key, pick = p, name = p.short or p.name, icon = p.icon, dest = WC.Row.Place(P.list("pick", p.key, p.name)),
 			e = sub and sub.e, map = sub and sub.map, placed = sub and sub.placed,
 			-- dim once known with no answer on this map (elsewhere, unchecked, none: the mock's): until
 			-- then a tile is "not known yet", never "none" (visual critique r3)
-			dim = settled and not sub }
+			quiet = settled and not sub }
 		if sub and not best then tile.unchecked, tile.lead = true, "?" end
 		tile.right = (not settled and "") or (sub and List.led(tile, yards(sub.dist)))
 			or (all > 0 and "elsewhere") or (unchecked > 0 and "unchecked") or "--"
@@ -662,10 +635,28 @@ function List.homeItems(ent)
 	if known and here == 0 and not finding then
 		nearestHead.right = "none on this map"
 		for _, tile in ipairs(tiles) do
-			if tile.right == "elsewhere" then tile.right, tile.dim = "", true end
+			if tile.right == "elsewhere" then tile.right, tile.quiet = "", true end
 		end
 	end
-	return { items = out, homeKnown = homeKnown, homeFacts = homeFacts(placedHere, nHere, nd, todo) }
+	out[#out + 1] = { heading = "Browse", key = "head:browse" }
+	out[#out + 1] = { key = "home:professions", name = "Professions", right = "", icon = [[Interface\Icons\Trade_Engineering]], dest = WC.Row.Place(P.list("recipes", nil, "Professions")) }
+	out[#out + 1] = { key = "home:zones", name = "Zones", dest = WC.Row.Place(P.list("zones", nil, "Zones")), icon = [[Interface\Icons\INV_Misc_Map02]], right = "" }
+	out[#out+1] = WC.Row.Door { key = "home:spells", name = "Spells", dest = WC.Row.Place(P.spells()), icon = [[Interface\Icons\INV_Misc_Book_11]] }
+	local Mk = Src.Market()
+	if Mk then
+		local latest = Mk.Latest(Mk.Home())
+		out[#out + 1] = { key = "home:market", name = "Market", dest = WC.Row.Place(P.list("market", nil, "Market")), icon = [[Interface\Icons\INV_Misc_Coin_02]],
+			rightSample = S.AGE_SAMPLE, right = latest and MK.ago(latest.taken) or "never read" }
+	end
+	local D = Src.Loot()
+	if D and D.Haul then
+		local _, _, worth = haulList({ filter = "all" })
+		local k = D.Haul("session").k or 0
+		out[#out + 1] = { key = "home:haul", name = "Haul", dest = WC.Row.Place(P.list("haul", nil, "Haul")), icon = [[Interface\Icons\INV_Misc_Bag_08]],
+			right = join("   ", worth, plural(k, "kill", "kills")) }
+	end
+	door("recording", "Recording", P.list("recording", nil, "Recording"))
+	return { items = out, homeFacts = homeFacts(placedHere, nHere, nd, todo) }
 end
 
 -- A zone can show quests and landmarks before the journal or other players' records arrive.
@@ -705,10 +696,10 @@ end
 -- Market results acquire their links and names here. Unseen items stay lazy.
 function List.marketRow(id, f)
 	return { key = "item:" .. id, item = id, name = "", right = "", link = { item = id },
-		go = P.thing("item:" .. id), facts = f, resolve = List.marketName }
+		dest = WC.Row.Place(P.thing("item:" .. id)), facts = f, resolve = List.marketName }
 end
 function List.heldRow(id, f)
-	return itemRow(id, f.cheapest and money(f.cheapest) or "none up", { item = id, facts = f })
+	return itemRow(id, f.cheapest and money(f.cheapest) or f.read and "No buyout seen" or "No scan", { item = id, facts = f })
 end
 function List.marketName(it)
 	local full = List.heldRow(it.item, it.facts)
@@ -746,8 +737,10 @@ local function model(ent)
 		else
 			items, waiting, claimsPending = onMap(ent, map, ent.filter or "all", set == "zone")
 		end
-	elseif set == "todo" then
-		chips = TODO_CHIPS
+	elseif set == "quests" then
+		items = Zone.myQuests()
+	elseif B.TASKS[set] then
+		chips = taskChips[set]
 		items, waiting = todoList(ent)
 	elseif set == "zones" then
 		items, waiting = zonesList(ent)
@@ -771,14 +764,12 @@ local function model(ent)
 				local confirmed = 0
 				for _, spell in ipairs(ids) do if FX.recipeWitness(spell) then confirmed = confirmed + 1 end end
 				items[#items + 1] = { key = "line:" .. line, name = name, right = plural(confirmed, "recipe", "recipes"),
-					icon = C.ProfessionIcons and C.ProfessionIcons[line] or nil, go = P.list("recipes", line, name) }
+					icon = C.ProfessionIcons and C.ProfessionIcons[line] or nil, dest = WC.Row.Place(P.list("recipes", line, name)) }
 			end
 			table.sort(items, byName)
 		end
 	elseif set == "profession" then
 		items, waiting = List.professionTrainers(ent, place.arg)
-	elseif set == "section" then
-		items, waiting = sectionList(ent)
 	elseif set == "haul" then
 		chips = HAUL_CHIPS
 		items, waiting, right = haulList(ent)
@@ -793,7 +784,7 @@ local function model(ent)
 	-- what the map showed of itself (Zone.mapSections) and packed quests on this zone, without waiting on Store.claimWork
 	if set == "zone" and type(place.arg) == "number" and (ent.filter or "all") == "all" then
 		for _, s in ipairs(Zone.mapSections(place.arg)) do
-			items[#items + 1] = { heading = s.label, right = s.right, key = "head:" .. s.label, cols = s.cols }
+			items[#items + 1] = { heading = s.label, right = s.right, key = "head:" .. (s.part or s.rows[1].key), cols = s.cols }
 			for _, r in ipairs(s.rows) do items[#items + 1] = r end
 		end
 		-- the quests other players' records put in this zone, their first SHOW and a door to all
@@ -803,7 +794,7 @@ local function model(ent)
 			for i, r in ipairs(qs) do
 				if i > SHOW and #qs > SHOW + 1 then
 					items[#items + 1] = { key = "all:zq", name = ("All %d"):format(#qs), right = "",
-						go = P.list("zonequests", place.arg, ("%s: quests"):format(zoneName(place.arg))) }
+						dest = WC.Row.Place(P.list("zonequests", place.arg, ("%s: quests"):format(zoneName(place.arg)))) }
 					break
 				end
 				items[#items + 1] = r
@@ -827,7 +818,7 @@ local function model(ent)
 				for i, r in ipairs(rows) do
 					if i > SHOW and #rows > SHOW + 1 then
 						items[#items + 1] = { key = "all:haul", name = ("All %d"):format(#rows), right = "",
-							go = P.list("haulhere", place.arg, ("%s: your haul"):format(zoneName(place.arg))) }
+							dest = WC.Row.Place(P.list("haulhere", place.arg, ("%s: your haul"):format(zoneName(place.arg)))) }
 						break
 					end
 					items[#items + 1] = r
@@ -850,6 +841,10 @@ local function model(ent)
 		if not (it.heading or it.note) then rows = rows + 1 end
 	end
 	if rows > 0 then ent.shownRows = true end
+	if #items == 0 and not waiting and not claimsPending then
+		items[1] = { key = "empty", note = set == "todo" and "No quests to take or turn in here."
+			or chips and "Nothing in this view. Choose another filter." or "Nothing recorded here yet." }
+	end
 	return { items = items, chips = chips, chip = ent.filter or "all", waiting = waiting,
 		claimsPending = claimsPending or nil, count = rows, right = right }
 end
@@ -868,11 +863,11 @@ function List.rowsOf(ent, e)
 	elseif place.set == "pick" then
 		local it = List.pickRow(e, FX.pick(place.arg), pmap, px, py)
 		if it then out[it.key] = it end
-	elseif place.set == "todo" then
+	elseif B.TASKS[place.set] then
 		if pmap and e.maps[pmap] and B.Holds(e, "all") then
 			local base = P.thingRow(e, pmap, true, px, py)
 			local by = {}
-			for _, td in ipairs(todosOf(e, base.placed)) do
+			for _, td in ipairs(todosOf(e, base.placed, ent.place.set)) do
 				by[td.key] = by[td.key] or {}
 				table.insert(by[td.key], td)
 			end
@@ -894,7 +889,7 @@ function List.of(ent, links)
 	if ent.place.kind == "home" then return List.homeItems(ent) end
 	local kind = ent.place.set or ent.place.kind
 	if not views[kind] then views[kind] = WC.Perf.Wrap("Compendium model: " .. kind, model) end
-	local state = { place = ent.place, filter = ent.filter, find = ent.find, links = links,
+	local state = { place = ent.place, filter = ent.filter, source = ent.source, find = ent.find, links = links,
 		order = ent.order, reorder = ent.reorder, shownRows = ent.shownRows }
 	local result = views[kind](state)
 	result.order, result.shownRows = state.order, state.shownRows

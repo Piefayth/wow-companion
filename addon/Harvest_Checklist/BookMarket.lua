@@ -15,7 +15,7 @@ C.BookMarket = MK
 -- player's auctions up), then the house's every item ordered by a stated
 -- measure; every item's facts made a few milliseconds a frame (MK.work) once asked.
 MK.USUAL_DAYS = 14
-MK.CHIPS = { { key = "all", name = "Yours" }, { key = "sold", name = "Most sold" }, { key = "under", name = "Under usual" },
+MK.CHIPS = { { key = "all", name = "Yours" }, { key = "gone", name = "Most left" }, { key = "under", name = "Under usual" },
 	{ key = "over", name = "Over usual" }, { key = "every", name = "All" } }
 function MK.house() local Mk = Src.Market() return Mk and Mk.Home() end
 function MK.chartHouse()
@@ -37,7 +37,7 @@ function MK.priceVisit(p, refresh)
 		local M = Src.Market()
 		if MK.visit ~= q or not M or M.Open() ~= house then return end
 		q.wait = false
-		if not why and l and l.at and l.id == id and l.house == house and not l.partial then q.look = l end
+		if not why and l and l.at and l.id == id and l.house == house and l.full and not l.partial then q.look = l end
 		Store.dirty("list")
 	end)
 end
@@ -58,6 +58,36 @@ function MK.houses()
 	if not Mk then return {} end
 	return { Mk.Home(), Mk.Neutral() }
 end
+-- A complete fresh look supersedes the snapshot, even when it contains no buyouts.
+function MK.depth(house, id, version)
+	local Mk, trade = Src.Market(), Src.Trade()
+	local open = Mk and Mk.Open and Mk.Open()
+	local look = open == house and trade and trade.FreshItem and trade.FreshItem(id)
+	local rows, units = {}, 0
+	local function add(each, n, variant)
+		if each > 0 and n > 0 and (not version or version == variant) then
+			rows[#rows+1] = { each = each, units = n, variant = variant }
+			units = units + n
+		end
+	end
+	local current = look and look.full and not look.partial and look.house == house and look.id == id and look.at
+	local scan = not current and Mk and Mk.Latest(house)
+	if current then
+		for _, r in ipairs(look.rows) do
+			if not r.mine and (look.commodity or r.auctionID) then
+				add(r.each, r.units, r.link and Mk.Version(r.link) or "")
+			end
+		end
+	elseif scan then
+		for n, amount, bonuses in (scan.items[id] or ""):gmatch("([^,;]+),([^,;]+),[^,;]+,?([^;]*)") do
+			if tonumber(n) > 0 then add(tonumber(amount) / tonumber(n), tonumber(n), bonuses) end
+		end
+	end
+	table.sort(rows, function(a,b) return a.each < b.each end)
+	return { rows = rows, units = units, house = house, current = current ~= nil and current ~= false,
+		at = current or scan and scan.taken }
+end
+
 function MK.latest(house, id)
 	local Mk = Src.Market()
 	local f = { id = id, up = 0, house = house }
@@ -113,28 +143,28 @@ MK.ago = S.Ago
 -- and the house/age read sits as quiet trailing detail. Made from the item's facts when drawn,
 -- never a row's words as well (a Market row carried them too and the preview said them twice,
 -- the player's photo, 2026-12-05).
-function MK.priceRows(f, checking)
+function MK.priceRows(f)
 	local out = {}
-	if f.cheapest then out[#out + 1] = { checking and "Last scan" or "Cheapest", money(f.cheapest, true), role = "lead", sub = ("%d up"):format(f.up) }
-	elseif f.read then out[#out + 1] = { checking and "Last scan" or "Cheapest", "No buyout seen", role = "lead" } end
+	if f.cheapest then out[#out + 1] = { "Last scan", money(f.cheapest, true), role = "lead", sub = ("%d up"):format(f.up) }
+	elseif f.read then out[#out + 1] = { "Last scan", "No buyout seen", role = "lead" } end
 	if f.usualLo then out[#out + 1] = { "Usual", ("%s to %s"):format(money(f.usualLo, true), money(f.usualHi, true)), role = "secondary" } end
 	if f.perDay then out[#out + 1] = { "Leaves", f.perDay >= 1 and ("%d a day"):format(math.floor(f.perDay + 0.5)) or "under 1 a day", role = "secondary" } end
 	if f.read then
 		local prefix = f.house .. "   "
 		out[#out + 1] = { "Read", prefix .. MK.ago(f.read), role = "detail", sample = prefix .. S.AGE_SAMPLE }
 	end
-	if #out > 0 then out.heading = "Prices" end
+	if #out > 0 then out.heading = "Appraisal" end
 	return out
 end
 -- What each Market list but Yours reads of every item the house has history of, beyond the newest
--- read's cheapest (MK.latest): Most sold how many leave a day (Market's Evidence), Under and Over
+-- read's cheapest (MK.latest): Most left how many leave a day (Market's Evidence), Under and Over
 -- usual the usual band, All its name to sort by. A list reads only its own (each read every item's
 -- facts whole, a month of reads made into records an item: 28 s of slices before any list showed,
 -- 2026-12-09), a few milliseconds a frame, then gathers and sorts its items and makes their rows a
 -- slice at a time (WC.Sorting: sorted in the frame the read ended, 135 ms), and keeps them until
 -- the house is read anew (MK.fresh).
 local LISTS = {
-	sold = { need = "sold", keep = function(f) return f.perDay and f.perDay > 0 end,
+	gone = { need = "gone", keep = function(f) return f.perDay and f.perDay > 0 end,
 		before = function(a, b) if a.perDay ~= b.perDay then return a.perDay > b.perDay end return a.id < b.id end },
 	under = { need = "usual", keep = function(f) return f.cheapest and f.usualLo and f.cheapest < f.usualLo end,
 		before = function(a, b)
@@ -156,7 +186,7 @@ local LISTS = {
 local STEP = 64 -- items between looks at the clock
 -- what a list reads of item id into its facts f
 local function read(need, house, id, f)
-	if need == "sold" then
+	if need == "gone" then
 		local ev = Src.Market().Evidence(house, id)
 		f.perDay = ev and ev.perDay
 	elseif need == "usual" then
@@ -238,9 +268,13 @@ end
 -- the reads changed (a new scan or snapshot): every list made again when next asked
 function MK.fresh()
 	local Mk = Src.Market()
-	local latest = Mk and Mk.Latest(MK.house())
+	local house = MK.house()
+	local latest = house and Mk.Latest(house)
 	local at = latest and latest.taken
-	if MK.at ~= at then MK.at, MK.summary, MK.queue, MK.reads, MK.making, MK.made = at, {}, nil, {}, {}, {} end
+	if MK.at ~= at or MK.home ~= house then
+		MK.at, MK.home = at, house
+		MK.summary, MK.queue, MK.reads, MK.making, MK.made = {}, nil, {}, {}, {}
+	end
 	return latest
 end
 function MK.bankState()

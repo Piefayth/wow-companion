@@ -58,7 +58,7 @@ function Store.surfaces(e, map, service)
 	if not (e and e.npc and C.Facts().interactions[e.npc]) then return end
 	local inst = R.MapOrigin(map)
 	local pick = service and FX.pick(service)
-	return T.Surfaces(C.Facts(), e.npc, map, inst, R.MapArtID(map), pick and pick.services or service)
+	return T.Surfaces(C.Facts(), e.npc, map, inst, R.MapArtID(map), pick and (pick.services or pick.surface) or service)
 end
 function Store.itemSeen(id)
 	if FX.byItem[id] or next(Store.rewardsFor(id)) or C.Claims.ItemSeen(id) then return true end
@@ -460,7 +460,6 @@ do
 			Store.others[e] = nil
 			for _, kept in pairs(Store.claimPlaces) do kept[key], kept[key..":seen"] = nil, nil end
 			Store.dirty("list", key)
-			-- An unseen ordinary creature has neither a search row nor a quick pick.
 			-- Remove an old membership too if a replacement is no longer searchable.
 			searchable = searchable or FX.ix.entries[key] or FX.ans[e] ~= nil
 			if searchable then FX.built = false end

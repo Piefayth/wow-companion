@@ -59,7 +59,7 @@ MAP = tw.MAP
 # onZone), whose reads are no reader's.
 PROXY = r"""
 READ, ASKED, QUIET = {}, {}, 0
-local ROUTING = { ["Checklist.lua:take"] = true, ["BookStore.lua:onZone"] = true }
+local ROUTING = { ["Model.lua:Line"] = true, ["Model.lua:rows"] = true, ["Checklist.lua:take"] = true, ["BookStore.lua:onZone"] = true }
 local RAW, PATH = setmetatable({}, { __mode = "k" }), setmetatable({}, { __mode = "k" })
 local rawpairs, rawnext = pairs, next
 local function key(k) return type(k) == "number" and "#" or tostring(k) end
@@ -76,9 +76,13 @@ local function note(path, at)
 	READ[path] = r
 	r[at] = true
 end
+local proxies = {}
 local wrap
 local function proxy(raw, path, deep)
+	local existing = proxies[raw]
+	if existing and PATH[existing] == path then return existing end
 	local p = {}
+	proxies[raw] = p
 	RAW[p], PATH[p] = raw, path
 	return setmetatable(p, {
 		__index = function(_, k)
@@ -420,12 +424,15 @@ for _ = 1, 100000 do
 end
 assert(HarvestChecklist.Ready(), "the journal was never read")
 """)
+    # Exercise a complete service sample through the real surface decoder.
+    g.HARVEST_ON(lua.eval("RECORD")(lua.table_from(dict(kind="interaction", src="npc", id=8, what="merchant",
+        map=MAP, x=300, y=400, inst=1, north=11, west=12, z=20, ze=1, ms=10))))
     for rec in lives:
         g.HARVEST_ON(lua.eval("RECORD")(tc.to_lua(lua, rec)))
     # what was folded is read again as the pages are drawn (a vendor's rows are kept whole): every
     # thing's page, every item and quest a record names, and the lists
     g.SHOW = lua.execute(r"""
-local book, keys, has = HarvestChecklist.BookStore.book, {}, {}
+local book, keys, has = HarvestChecklist.BookStore.catalogue, {}, {}
 local function add(k) if not has[k] then has[k] = true keys[#keys + 1] = k end end
 for i = 1, 20 do add("item:" .. i) add("item:" .. (100 + i)) add("quest:" .. i) end
 add("item:900")
@@ -657,6 +664,8 @@ def claims_reads():
     packs = {"eglink": g.CompendiumEGLink, "droptables": g.CompendiumDropTables}
 
     def ask(fn, id):
+        if fn == "QuestsOn":
+            return Cl.QuestsOn(id, g.HarvestChecklist.BookStore.book.quests)
         if fn == "LootOf":
             side, n = str(id).split(":")
             return Cl.LootOf(side, int(n))
@@ -782,7 +791,7 @@ for _ = 1, 4000 do
 	if C.BookIndex.claimsDone and C.Ready() then break end
 end
 if not C.BookIndex.claimsDone then problems[#problems + 1] = "the claims were never folded" end
-local book = C.BookStore.book
+local book = C.BookStore.catalogue
 local SRC, NAV = PROVIDED.itemSource, PROVIDED.nav
 -- a thing's page and every page of it a level down (its drops' list, How we know): a door's page reads
 -- what the thing's own page only points at
@@ -791,7 +800,7 @@ local function drawn(key, seen)
 	seen[key] = true
 	for _, sec in ipairs(C.BookListModel.sectionsOf(key) or {}) do
 		for _, row in ipairs(sec.rows or {}) do
-			local go = row.go
+			local go = row.dest and row.dest.place
 			if go and go.kind == "thing" and C.BookPlaces.LEVEL_SIDE[go.key:match("^(%a+):") or ""] or go and go.kind == "thing" and go.key:match("^questknown:") then
 				drawn(go.key, seen)
 			end
@@ -810,6 +819,7 @@ for _, key in ipairs(SHOW) do
 		if SRC and side == "object" and SRC.object then SRC.object(id) end
 		UI.push(C.BookPlaces.thing(key))
 		frames(2)
+		if side == "item" then drawn(key, {}) end
 		while C.BookNav:Depth() > 1 do UI.pop() end
 	end)
 	if not ok then problems[#problems + 1] = key .. ": " .. tostring(err) end
@@ -826,7 +836,7 @@ end
 -- the zones whose own lists the journal holds (their flight points, points of interest, graveyards,
 -- dungeon entrances: a zone's list shows them)
 for _, field in ipairs({ "taxis", "pois", "graveyards", "entrances" }) do
-	for m in pairs(book[field] or {}) do places[#places + 1] = P.list("zone", m) end
+	for m in pairs(C.BookStore.book[field] or {}) do places[#places + 1] = P.list("zone", m) end
 end
 for _, place in ipairs(places) do
 	local ok, err = pcall(function()

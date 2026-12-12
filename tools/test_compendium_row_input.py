@@ -11,9 +11,9 @@ local C, p = HarvestChecklist, BOOKPAGE
 local u = C.BookUI
 local P = C.BookPlaces
 for _, key in ipairs({"quest:2", "recipe:3", "npc:4", "object:5", "item:6"}) do
-    assert(C.BookList.display({go=P.thing(key)}).kind == "thing", key .. " must select")
+    assert(WC.Row.Display({dest=WC.Row.Place(P.thing(key))}).kind == "thing", key .. " must select")
 end
-assert(C.BookList.display({go=P.list("zone",17)}).kind == "door" and C.BookList.display({go=P.thing("credits:1")}).kind == "door")
+assert(WC.Row.Display({dest=WC.Row.Place(P.list("zone",17))}).kind == "door" and WC.Row.Display({dest=WC.Row.Place(P.thing("credits:1"))}).kind == "door")
 local pointed
 WC.Pointed = function(frames)
     if MOUSE and pointed then
@@ -42,7 +42,7 @@ local function enter(r) pointed=r; r:GetScript("OnEnter")(r) end
 local function leave(r) pointed=nil; r:GetScript("OnLeave")(r) end
 local function click(r) pointed=r; r:GetScript("OnClick")(r,"LeftButton") end
 local recs={}
-for i,r in pairs(u.painted) do if r.entry.kind=="thing" and r.entry.go then recs[#recs+1]=r end end
+for i,r in pairs(u.painted) do if r.entry.kind=="thing" and r.entry.dest then recs[#recs+1]=r end end
 table.sort(recs,function(x,y) return x.stop<y.stop end)
 assert(#recs>=2, "fewer than two record rows")
 local rec,other=recs[1],recs[2]
@@ -98,7 +98,7 @@ tile.entry.link=orig; HarvestChecklist.BookList.paint()
 owner=p; leave(tile); assert(owner==p,"leave hid unrelated tooltip")
 enter(tile)
 -- a Home tile is a door: one click opens it
-local dest=tile.entry.go
+local dest=tile.entry.dest.place
 tile:GetScript("OnClick")(tile,"LeftButton")
 assert(C.BookNav:Top().place.id==dest.id,"click did not open pointed destination")
 """)

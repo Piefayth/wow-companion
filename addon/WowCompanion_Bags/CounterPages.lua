@@ -30,15 +30,15 @@ local function buildFront()
 	local bids = B.Bids(house())
 	local items = {
 		{ kind = "door", key = "c:sell", label = "AT THE HOUSE", name = "Sell",
-			detail = ah and "Post bag items" or "At the auction house", to = "counter:sell" },
-		{ kind = "door", key = "c:posts", name = "Posts", right = postsRight, to = "counter:posts" },
-		{ kind = "door", key = "c:bids", name = "Bids", right = bids.status or S.Count(bids.count), to = "counter:bids" },
+			detail = ah and "Post bag items" or "At the auction house", dest = WC.Row.To("counter:sell") },
+		{ kind = "door", key = "c:posts", name = "Posts", right = postsRight, dest = WC.Row.To("counter:posts") },
+		{ kind = "door", key = "c:bids", name = "Bids", right = bids.status or S.Count(bids.count), dest = WC.Row.To("counter:bids") },
 		{ kind = "door", key = "c:buy", name = "Buy",
-			detail = ah and "Browse and buy" or "At the auction house", to = "counter:buy" },
+			detail = ah and "Browse and buy" or "At the auction house", dest = WC.Row.To("counter:buy") },
 		{ kind = "door", key = "c:inbox", label = "AT THE MAILBOX", name = "Inbox",
-			detail = WC.MailPlaces.inbox.summary(), to = "counter:inbox" },
+			detail = WC.MailPlaces.inbox.summary(), dest = WC.Row.To("counter:inbox") },
 		{ kind = "door", key = "c:send", name = "Send",
-			detail = mb and "Outgoing mail" or "At a mailbox", to = "counter:send" },
+			detail = mb and "Outgoing mail" or "At a mailbox", dest = WC.Row.To("counter:send") },
 	}
 	local lines = {
 		{ kind = "head", text = "COUNTER", value = GetMoney and S.Money(GetMoney()) or nil },
@@ -70,7 +70,7 @@ local function buildPosts()
 			items[#items + 1] = { kind = "door", key = a.status .. ":" .. a.auction .. ":" .. i,
 				label = i == 1 and (a.expected and "SOLD" or "ACTIVE") or nil,
 				name = WC.ItemName(a.link or a.id) .. " x" .. a.units, detail = detail,
-				right = S.Money(a.expected or a.total), icon = itemIcon(a.id), to = a.link or "item:" .. a.id }
+				right = S.Money(a.expected or a.total), icon = itemIcon(a.id), dest = WC.Row.To(a.link or "item:" .. a.id) }
 		end
 	end
 	return { address = "counter:posts", title = "Posts", tab = "Counter", lines = lines, items = items, hasLive = true }
@@ -85,7 +85,7 @@ local function buildBids()
 		for i, b in ipairs(run) do
 			items[#items + 1] = { kind = "door", key = "bid:" .. b.auctionID, label = i == 1 and B.BID_LABEL[k] or nil,
 				name = WC.ItemName(b.link or b.id), right = b.bid and S.Money(b.bid) or S.UNKNOWN,
-				icon = itemIcon(b.id), to = b.link or "item:" .. b.id }
+				icon = itemIcon(b.id), dest = WC.Row.To(b.link or "item:" .. b.id) }
 		end
 	end
 	return { address = "counter:bids", title = "Bids", tab = "Counter", lines = lines, items = items, hasLive = true }
@@ -111,8 +111,8 @@ local function buildSell(arg)
 		local bags = WC.LiveValue.Holdings(targetId).bags.count
 		lines[#lines + 1] = { text = "In bags", value = bags and S.Count(bags) or S.UNKNOWN, icon = itemIcon(targetId) }
 		marketFacts(lines, targetId)
-		items[#items + 1] = { kind = "door", key = "sell:item:" .. targetId, label = "RELATED", name = name, icon = itemIcon(targetId), to = "item:" .. targetId }
-		items[#items + 1] = { kind = "door", key = "sell:chart:" .. targetId, name = "Price history", to = "chart:" .. targetId }
+		items[#items + 1] = { kind = "door", key = "sell:item:" .. targetId, label = "RELATED", name = name, icon = itemIcon(targetId), dest = WC.Row.To("item:" .. targetId) }
+		items[#items + 1] = { kind = "door", key = "sell:chart:" .. targetId, name = "Price history", dest = WC.Row.To("chart:" .. targetId) }
 		return { address = "counter:sell:" .. targetId, title = "Sell " .. name, tab = "Counter", lines = lines, items = items, hasLive = true }
 	end
 	local plan = WC.AuctionPlan and WC.AuctionPlan() or {}
@@ -130,7 +130,7 @@ local function buildSell(arg)
 			detail = e.q and ("x%d"):format(e.q),
 			right = each and e.q and S.Money(each * e.q) or S.UNKNOWN,
 			icon = itemIcon(e.id),
-			to = e.id and ("item:" .. e.id) or nil,
+			dest = WC.Row.To(e.id and ("item:" .. e.id) or nil),
 		}
 		if i == 1 then row.label = "TO POST" end
 		items[#items + 1] = row
@@ -142,7 +142,7 @@ local function buildSell(arg)
 			name = e.name or WC.ItemName(e.id) or ("Item " .. tostring(e.id)),
 			detail = e.why,
 			icon = itemIcon(e.id),
-			to = e.id and ("item:" .. e.id) or nil,
+			dest = WC.Row.To(e.id and ("item:" .. e.id) or nil),
 		}
 		if i == 1 then row.label = "NOT TO POST" end
 		items[#items + 1] = row
@@ -159,8 +159,8 @@ local function buildBuy(arg)
 		local mk = marketFacts(lines, targetId)
 		local reads = mk and mk.history and mk.history(targetId, house()) or {}
 		local items = {
-			{ kind = "door", key = "buy:item:" .. targetId, label = "RELATED", name = name, icon = itemIcon(targetId), to = "item:" .. targetId },
-			{ kind = "door", key = "buy:chart:" .. targetId, name = "Price history", to = "chart:" .. targetId },
+			{ kind = "door", key = "buy:item:" .. targetId, label = "RELATED", name = name, icon = itemIcon(targetId), dest = WC.Row.To("item:" .. targetId) },
+			{ kind = "door", key = "buy:chart:" .. targetId, name = "Price history", dest = WC.Row.To("chart:" .. targetId) },
 		}
 		return {
 			address = "counter:buy:" .. targetId,
@@ -185,7 +185,7 @@ local function buildBuy(arg)
 			name = WC.ItemName(t.id) or ("Item " .. tostring(t.id)),
 			right = t.total and S.Money(t.total) or S.UNKNOWN,
 			icon = itemIcon(t.id),
-			to = "counter:buy:" .. t.id,
+			dest = WC.Row.To("counter:buy:" .. t.id),
 		}
 		if i == 1 then row.label = "BOUGHT THIS VISIT" end
 		items[#items + 1] = row

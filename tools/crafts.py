@@ -25,9 +25,9 @@ item, a trainer Harvest saw, with the profession, or by using an item), cooldown
 The file's prices are copper, each column saying so (`_copper`), and the printed rows say them
 in coins (game.money), from the house's newest scan (tools/market.py: the game's scans and
 Blizzard's snapshots): out_floor_copper (the product's cheapest listing), out_listed (units listed);
-cost_copper (one craft's reagents, each at the cheaper of the book walked for its count and a vendor
-with unlimited stock: Harvest's lists, seen on Forever, else other players' shop reads on Forever
-(EG Link, Efficient Games, CC BY 4.0); `inputs` names which, ? where neither has it and cost_copper is blank);
+cost_copper is the complete historical replacement estimate, buying whole vendor bundles
+or consuming the scan's depth. priced_copper and missing_units disclose incomplete plans.
+No bag inventory, current stock or completed sale is inferred.
 margin_copper = qty x out_floor_copper x (1 - the house's cut) - cost_copper, before the deposit; margin_bc_copper
 the same at bc_mean_copper; margin_day_copper = margin_copper x 24 / cooldown_h, the most the cooldown lets one character make
 a day, for a cooldown longer than the global cooldown (1.5 s, which every cast waits anyway).
@@ -37,7 +37,7 @@ The product's demand over the last HOURS, units a day by side, from Blizzard's s
 filled_day, cheap_day (buy-consistent), dear_day (a commodity's cancelled), alone_day, and
 bc_mean_copper, bc_median_copper, each unit of filled and cheap. A pair counts when it spans under
 LONG's least time left (2 h), so a long auction gone early is proven gone early; a short or
-medium auction never is, so the counts leave out what sold from those. The hours covered
+medium auction never is, so those departures are excluded. The hours covered
 are printed.
 """
 import os
@@ -47,7 +47,6 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import auctions  # noqa: E402
-import farm  # noqa: E402
 import game  # noqa: E402
 import harvest  # noqa: E402
 import itemdb  # noqa: E402
@@ -56,54 +55,57 @@ import recipes  # noqa: E402
 
 COLUMNS = ("spell", "name", "skill", "learn", "yellow", "grey", "how", "cooldown_h", "shared", "makes",
            "makes_name", "qty", "out_floor_copper", "out_listed", "filled_day", "cheap_day", "dear_day", "alone_day",
-           "bc_mean_copper", "bc_median_copper", "cost_copper", "margin_copper", "margin_bc_copper", "margin_day_copper", "known", "inputs")
+           "bc_mean_copper", "bc_median_copper", "cost_copper", "priced_copper", "missing_units", "net_if_sold_copper", "margin_copper", "margin_bc_copper", "margin_day_copper", "known", "inputs")
 HOURS = 48
 GCD = 1500
 
 
-def walk(levels, n):
-    """Copper for n off a book [(each, units)] cheapest first; None when it holds fewer."""
-    total = 0
-    for each, units in levels:
-        take = min(n, units)
-        total, n = total + take * each, n - take
-        if n <= 0:
-            return total
-    return None
-
-
 def vendors():
-    """{item: (copper each, where)}: the cheapest unlimited offer for gold alone, Harvest's lists
-    (seen on Forever) first, other players' shop reads (EG Link) where Harvest saw none."""
+    """Unlimited, coin-only offers at witnessed standing, in whole purchase lots."""
     out = {}
     for npc, rows in harvest.vendors(harvest.read()).items():
         for item, r in rows.items():
-            if r["stock"] == -1 and not r["items"] and not r["currencies"] and r["price"] > 0:
-                each = r["price"] / max(1, r["stack"])
-                if str(item) not in out or each < out[str(item)][0]:
-                    out[str(item)] = (each, "vendor npc %d" % npc)
-    for npc, item, stock, each, _ in farm.vendors():
-        if stock == 0 and each > 0 and (str(item) not in out or out[str(item)][1].endswith("(EG Link)") and each < out[str(item)][0]):
-            out[str(item)] = (each, "vendor npc %d (EG Link)" % npc)
+            if r["stock"] == -1 and not r["items"] and not r["currencies"] and r["price"] > 0 and r["stack"] > 0:
+                out.setdefault(str(item), []).append((r["price"], r["stack"], f"vendor npc {npc}"))
     return out
 
 
+def purchase(n, levels, offers):
+    """Least cost for at least n units. Each house unit can be used only once."""
+    costs = [(0, [])]
+    for each, units in levels:
+        for _ in range(min(n + 1 - len(costs), units)):
+            costs.append((costs[-1][0] + each, [f"house x{len(costs)}"]))
+        if len(costs) > n:
+            break
+    for need in range(1, n + 1):
+        choices = costs[need:need + 1]
+        for price, stack, seller in offers:
+            subtotal, plan = costs[max(0, need - stack)]
+            choices.append((subtotal + price, plan + [f"{seller} x{stack}"]))
+        if not choices:
+            break
+        costs[need:need + 1] = [min(choices)]
+    return costs[-1][0], costs[-1][1], n + 1 - len(costs)
+
+
 def reagent_cost(reagents, book, shops):
-    """(copper for one craft or None, the inputs as text)."""
-    total, parts = 0, []
+    counts = {}
     for item, n in reagents:
-        ah = walk(book.get(int(item), []), n)
-        shop = shops.get(item)
-        if shop and (ah is None or shop[0] * n <= ah):
-            price, where = shop[0] * n, shop[1]
-        elif ah is not None:
-            price, where = ah, "house"
-        else:
-            total, price, where = None, None, "?"
-        if total is not None:
-            total += price
-        parts.append("%s x%g %s%s" % (itemdb.name(item) or item, n, "" if price is None else game.money(price) + " ", where))
-    return total, "; ".join(parts)
+        counts[item] = counts.get(item, 0) + n
+    total, missing, parts = 0, 0, []
+    for item, n in counts.items():
+        levels = book.get(int(item), [])
+        cost, plan, short = purchase(int(n), levels, shops.get(item, []))
+        missing += short
+        total += cost
+        detail = ", ".join(plan)
+        if plan:
+            detail += " " + game.money(cost)
+        if short:
+            detail += f" short {short}"
+        parts.append(f"{itemdb.name(item) or item} x{n:g} {detail.strip()}")
+    return total if any(counts.values()) and missing < sum(counts.values()) else None, missing, "; ".join(parts)
 
 
 # --- the character ----------------------------------------------------------------------------------
@@ -172,8 +174,9 @@ def row_of(c, book, dem, covered, shops, trainers, cut):
         how.append("with the profession")
     if c["used"]:
         how.append("using item %s (%s)" % (c["used"], itemdb.name(c["used"]) or "?"))
-    cost, inputs = reagent_cost(c["reagents"], book, shops)
-    row = dict(spell=c["spell"], name=c["name"], skill=c["skill"] or ("item" if c["used"] else ""),
+    priced, missing, inputs = reagent_cost(c["reagents"], book, shops)
+    cost = None if missing else priced
+    row = dict(missing_units=missing, priced_copper=priced, spell=c["spell"], name=c["name"], skill=c["skill"] or ("item" if c["used"] else ""),
                used=c["used"], learn=c["learn"] if c["learn"] is not None else min(ranks, default=None), yellow=c["yellow"], grey=c["grey"], how="; ".join(how) or "none seen",
                cooldown_h=float("%.3g" % (c["cooldown"] / 3.6e6)) if c["cooldown"] else None, shared=c["shared"],
                cost_copper=None if cost is None else round(cost), inputs=inputs)
@@ -183,8 +186,10 @@ def row_of(c, book, dem, covered, shops, trainers, cut):
         row.update(makes=item, makes_name=itemdb.name(item) or "?", qty=qty,
                    out_floor_copper=lv[0][0] if lv else None, out_listed=sum(n for _, n in lv),
                    **auctions.demand_row(dem.get(int(item)), covered))
+        if lv:
+            row["net_if_sold_copper"] = int(qty * lv[0][0] * (1 - cut))
         if cost is not None and lv:
-            row["margin_copper"] = round(qty * lv[0][0] * (1 - cut) - cost)
+            row["margin_copper"] = row["net_if_sold_copper"] - cost
             if c["cooldown"] > GCD:
                 row["margin_day_copper"] = round(row["margin_copper"] * 86400000 / c["cooldown"])
         if cost is not None and row["bc_mean_copper"]:
@@ -215,6 +220,7 @@ def main(argv):
             f.write("\t".join("" if r.get(k) is None else str(r[k]) for k in COLUMNS) + "\n")
     print("%s: newest scan %.1f h old; demand from %.1f h of Blizzard's snapshot pairs (the last %d h); cut %d%%"
           % (house, (time.time() - newest["taken"]) / 3600, covered, HOURS, round(market.CUT.get(house, 0.05) * 100)))
+    print("Historical replacement costs. Projected margins assume all output sells, before deposit losses.")
     print("   %d crafts, one row each: %s" % (len(table), path))
     print("   columns: " + ", ".join(COLUMNS))
     keep = table
@@ -255,7 +261,7 @@ def line(r):
     if not r.get("makes"):
         return "%s: makes nothing; cost %s [%s]%s" % (head, m("cost_copper"), r["inputs"], cd)
     return ("%s: makes %d x %s, floor %s, %d listed; a day: filled %s, cheap %s, dear %s, alone %s, bc mean %s; "
-            "cost %s [%s]; margin %s, at bc mean %s%s" % (head, r["qty"], r["makes_name"], m("out_floor_copper"), r["out_listed"],
+            "estimated cost %s [%s]; projected margin %s, at bc mean %s%s" % (head, r["qty"], r["makes_name"], m("out_floor_copper"), r["out_listed"],
                                                           n("filled_day"), n("cheap_day"), n("dear_day"), n("alone_day"),
                                                           m("bc_mean_copper"), m("cost_copper"), r["inputs"], m("margin_copper"), m("margin_bc_copper"), cd))
 

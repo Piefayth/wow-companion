@@ -107,71 +107,29 @@ function Entity.thingFactRows(it, placed, opts)
 		local cls = e.class or (e.claims and e.claims.class)
 		local isRare = cls == "rare" or cls == "rareelite"
 		local isUtility = word ~= "creature"
-		local worth, skin, coin = Loot.killWorth(e.npc)
-		local worthParts = {}
-		if skin and skin > 0 and skin ~= worth then worthParts[#worthParts + 1] = "Skinning " .. money(skin, true) end
-		if coin and coin > 0 and coin ~= worth then worthParts[#worthParts + 1] = "Coin " .. money(coin, true) end
-		local worthSub = #worthParts > 0 and table.concat(worthParts, " · ") or nil
+		local worth, skin, coin, times, missing = Loot.killWorth(e.npc)
 		local reaction = Entity.REACTION[e.reaction or 0]
-		local hostileUtility = isUtility and e.reaction and e.reaction <= 3 or false
-		local killedShown = false
-		if not isUtility and not isRare then
-			if worth then
-				add("Kill worth", money(worth, true), "lead", { sub = worthSub })
-				if away then addAway("secondary")
-				elseif not it.map then add("Place", "not recorded", "secondary") end
-				if holiday then add("Holiday", holiday, "secondary", { tone = holidayTone }) end
-			elseif away then
-				addAway("lead")
-				if holiday then add("Holiday", holiday, "secondary", { tone = holidayTone }) end
-			elseif e.kills > 0 then
-				add("Killed", S.Count(e.kills), "lead")
-				killedShown = true
-				if not it.map then add("Place", "not recorded", "secondary") end
-				if holiday then add("Holiday", holiday, "secondary", { tone = holidayTone }) end
-			else
-				if not it.map then add("Place", "not recorded", "lead") end
-				if holiday then add("Holiday", holiday, it.map and "lead" or "secondary", { tone = holidayTone }) end
-			end
-		elseif isRare then
-			if away then
-				addAway("lead")
-				if worth then add("Kill worth", money(worth, true), "secondary", { sub = worthSub }) end
-				if holiday then add("Holiday", holiday, "secondary", { tone = holidayTone }) end
-			elseif worth then
-				add("Kill worth", money(worth, true), "lead", { sub = worthSub })
-				if not it.map then add("Place", "not recorded", "secondary") end
-				if holiday then add("Holiday", holiday, "secondary", { tone = holidayTone }) end
-			elseif holiday then
-				add("Holiday", holiday, "lead", { tone = holidayTone })
-				if not it.map then add("Place", "not recorded", "secondary") end
-			elseif not it.map then
-				add("Place", "not recorded", "lead")
-			elseif e.kills > 0 then
-				add("Killed", S.Count(e.kills), "secondary")
-				killedShown = true
-			end
-		else
-			if away then
-				addAway("lead")
-				if hostileUtility then add("Reaction", reaction, "secondary", { tone = "bad" }) end
-				if holiday then add("Holiday", holiday, "secondary", { tone = holidayTone }) end
-				if worth then add("Kill worth", money(worth, true), "secondary", { sub = worthSub }) end
-			elseif holiday then
-				add("Holiday", holiday, "lead", { tone = holidayTone })
-				if hostileUtility then add("Reaction", reaction, "secondary", { tone = "bad" }) end
-				if not it.map then add("Place", "not recorded", "secondary") end
-			elseif not it.map then
-				add("Place", "not recorded", "lead")
-				if hostileUtility then add("Reaction", reaction, "secondary", { tone = "bad" }) end
-			elseif hostileUtility then
-				add("Reaction", reaction, "secondary", { tone = "bad" })
-			elseif worth then
-				add("Kill worth", money(worth, true), "secondary", { sub = worthSub })
-			end
+		local function fact(label, value, extra)
+			add(label, value, #rows == 0 and "lead" or "secondary", extra)
 		end
-		if e.kills > 0 and not killedShown then add("Killed", S.Count(e.kills), "detail") end
-		if reaction and not hostileUtility then add("Reaction", reaction, "detail") end
+		if away and (isUtility or isRare) then addAway("lead") end
+		if worth then
+			local sub = missing > 0 and ("%d unpriced"):format(missing) or ("%d resolved"):format(times)
+			fact("Kill worth", "~" .. money(worth, true), { sub = sub })
+		elseif missing and missing > 0 then
+			fact("Kill worth", ("%d unpriced"):format(missing))
+		end
+		if away and not (isUtility or isRare) then addAway(#rows == 0 and "lead" or "secondary") end
+		if holiday then fact("Holiday", holiday, { tone = holidayTone }) end
+		if e.kills > 0 then add("Killed", S.Count(e.kills), #rows == 0 and "lead" or away and "detail" or "secondary") end
+		if not it.map then fact("Place", "not recorded") end
+		if reaction then
+			local hostile = isUtility and e.reaction <= 3
+			add("Reaction", reaction, #rows == 0 and "lead" or hostile and "secondary" or "detail", { tone = hostile and "bad" or nil })
+		end
+		if skin and skin.worth then add("Per skin", "~" .. money(skin.worth, true), "detail",
+			{ sub = skin.missing and skin.missing > 0 and ("%d unpriced"):format(skin.missing) or nil }) end
+		if coin and coin > 0 then add("Mean coin", money(coin, true), "detail") end
 	else
 		local openedShown = false
 		if away then
@@ -246,28 +204,28 @@ end
 -- each fact came from, with its dates and whose records, plainly (Entity.thingHowSections)
 function Entity.sections(e)
 	local out = {}
-	local function section(label, right, rows, cols, kind) if #rows > 0 then out[#out + 1] = { label = label, right = right or "", rows = rows, cols = cols, kind = kind } end end
-	section("Where", nil, Entity.whereRows(e))
+	local function section(part, label, right, rows, cols, kind) if #rows > 0 then out[#out + 1] = { part = part, label = label, right = right or "", rows = rows, cols = cols, kind = kind } end end
+	section("where", "Where", nil, Entity.whereRows(e))
 	local target = e.npc and Entity.targetMacro(e.npc)
 	if target then
-		section("Actions", nil, { { key = "target", kind = "command", name = "Target and mark", icon = [[Interface\TargetingFrame\UI-RaidTargetingIcon_8]], action = { words = "Target and mark", macro = target } } })
+		section("actions", "Actions", nil, { { key = "target", kind = "command", name = "Target and mark", icon = [[Interface\TargetingFrame\UI-RaidTargetingIcon_8]], action = { words = "Target and mark", macro = target } } })
 	end
 	local rows, cols, n = Entity.sellRows(e)
-	section("Sells", n and tostring(n) or nil, rows)
+	section("sells", "Sells", n and tostring(n) or nil, rows)
 	rows, cols, n = Entity.teachRows(e)
-	section("Teaches", n and tostring(n) or nil, rows, cols)
-	if e.npc then section("Spells", nil, C.BookSpellModel.ofCreature(e.npc)) end
-	section("Services", nil, Entity.serviceRows(e), nil, "facts")
+	section("teaches", "Teaches", n and tostring(n) or nil, rows, cols)
+	if e.npc then section("spells", "Spells", nil, C.BookSpellModel.ofCreature(e.npc)) end
+	section("services", "Services", nil, Entity.serviceRows(e), nil, "facts")
 	local flies, flyCols, other = Zone.flightRows(e)
 	if #flies == 0 then flies, flyCols, other = Entity.claimFlightRows(e), nil, false end
-	section("Flies to" .. (other and Fmt.ANOTHER or ""), tostring(#flies), flies, flyCols)
-	section("Quests", nil, Entity.questRowsOf(e))
+	section("flies-to", "Flies to" .. (other and Fmt.ANOTHER or ""), tostring(#flies), flies, flyCols)
+	section("quests", "Quests", nil, Entity.questRowsOf(e))
 	local loot = Entity.lootSection(e)
 	if loot then out[#out + 1] = loot end
 	-- what it is: read-only facts from our read, and theirs where ours says nothing
 	rows = e.npc and Entity.creatureRows(e) or {}
 	for _, r in ipairs(Entity.claimCreatureRows(e)) do rows[#rows + 1] = r end
-	section("Creature", nil, rows, nil, "facts")
+	section("creature", "Creature", nil, rows, nil, "facts")
 	-- the game's errors at it (Harvest's balk lines, IDs and numbers only): each the game's own text of
 	-- the error, its blank the number it carried and a blank it carried nothing for shown as "…"; how
 	-- many times
@@ -279,7 +237,7 @@ function Entity.sections(e)
 			rows[#rows + 1] = { key = "balk:" .. err, kind = "fact", name = words or "…", right = "", cols = { tostring(f.n) } }
 		end
 		table.sort(rows, function(a, b) return a.key < b.key end)
-		section("Errors here", nil, rows, { "Times" }, "facts")
+		section("errors-here", "Errors here", nil, rows, { "Times" }, "facts")
 	end
 	-- the boss encounters it was in (Harvest's encounter lines): each one's fights, those won, its
 	-- difficulties by the game's names and the group's size last
@@ -294,7 +252,7 @@ function Entity.sections(e)
 		table.sort(ds)
 		if #ds > 0 then rows[#rows + 1] = { key = "enc:difficulty", kind = "fact", name = "Difficulty", right = table.concat(ds, ", ") } end
 		if f.size then rows[#rows + 1] = { key = "enc:size", kind = "fact", name = "Group", right = tostring(f.size) } end
-		section(Fmt.encounterName(id), nil, rows, nil, "facts")
+		section("fight:" .. id, Fmt.encounterName(id), nil, rows, nil, "facts")
 	end
 	if e.npc then
 		local encRows = {}
@@ -305,10 +263,10 @@ function Entity.sections(e)
 				local ename = Fmt.encounterName(eid)
 				local right = join("  ", inst and inst.name or nil, ("%d/%d kills"):format(enc.kills, enc.pulls))
 				encRows[#encRows + 1] = { key = "cenc:" .. eid, name = ename, right = right, atlas = ATLAS.creature,
-					go = P.thing("encounter:" .. eid) }
+					dest = WC.Row.Place(P.thing("encounter:" .. eid)) }
 			end
 		end
-		section("Boss encounters" .. Loot.EG, nil, encRows)
+		section("boss-encounters", "Boss encounters" .. Loot.EG, nil, encRows)
 		local cp = C.Claims.CreaturePay(e.npc)
 		if cp then
 			local repRows = {}
@@ -318,16 +276,16 @@ function Entity.sections(e)
 				local cond = join(", ", r.race, r.diplomat and ("Diplomat " .. r.diplomat) or nil, plural(r.count, "kill", "kills"))
 				repRows[#repRows + 1] = { key = "crep:" .. i .. ":" .. r.faction, name = fname,
 					right = ("%s%d rep  %s"):format(sign, r.change, cond), atlas = "poi-town",
-					go = P.thing("faction:" .. r.faction) }
+					dest = WC.Row.Place(P.thing("faction:" .. r.faction)) }
 			end
-			section("Reputation on kill" .. Loot.EG, nil, repRows)
+			section("reputation-on-kill", "Reputation on kill" .. Loot.EG, nil, repRows)
 			local xpRows = {}
 			for i, x in ipairs(cp.xp) do
 				xpRows[#xpRows + 1] = { key = "cxp:" .. i, kind = "fact",
 					name = ("Level %d vs level %d"):format(x.charLevel, x.mobLevel),
 					right = ("%d XP (%s)"):format(x.xp, plural(x.count, "kill", "kills")) }
 			end
-			section("XP on kill" .. Loot.EG, nil, xpRows, nil, "facts")
+			section("xp-on-kill", "XP on kill" .. Loot.EG, nil, xpRows, nil, "facts")
 		end
 	end
 	rows = {}
@@ -336,7 +294,7 @@ function Entity.sections(e)
 	if looted and looted > 0 then
 		rows[#rows + 1] = { key = "gap:rare", kind = "fact", name = ("Unseen under %s"):format(pct(unseenUnder(looted))), right = plural(looted, "corpse", "corpses"), aimHere = true }
 	end
-	section("To fill in", nil, rows, nil, "facts")
+	section("to-fill-in", "To fill in", nil, rows, nil, "facts")
 	out[#out + 1] = Entity.thingHowDoor(e)
 	return out
 end
@@ -348,7 +306,7 @@ function Entity.whereRows(e)
 	for m, t in pairs(e.maps) do if not isWide(m) then zs[#zs + 1] = { m = m, t = t } end end
 	table.sort(zs, function(a, b) return a.t > b.t or (a.t == b.t and a.m < b.m) end)
 	for _, z in ipairs(zs) do
-		rows[#rows + 1] = { key = "zone:" .. z.m, name = zoneName(z.m), right = "", go = P.list("zone", z.m, zoneName(z.m)), atlas = "poi-town", map = z.m, e = e }
+		rows[#rows + 1] = { key = "zone:" .. z.m, name = zoneName(z.m), right = "", dest = WC.Row.Place(P.list("zone", z.m, zoneName(z.m))), atlas = "poi-town", map = z.m, e = e }
 	end
 	return rows
 end
@@ -429,7 +387,7 @@ function Entity.teachRows(e)
 				rows[#rows + 1] = itemRow(w.item, "", { cols = { need, cost, "" } })
 			elseif w.spell then
 				rows[#rows + 1] = WC.Row.Door{ key = "spell:" .. w.spell, name = P.spellName(w.spell),
-					icon = R.SpellIcon(w.spell) or NO_ICON, right = "", cols = { need, cost, known }, link = { spell = w.spell }, go = P.spell(w.spell) }
+					icon = R.SpellIcon(w.spell) or NO_ICON, right = "", cols = { need, cost, known }, link = { spell = w.spell }, dest = WC.Row.Place(P.spell(w.spell)) }
 			end
 		end
 		local cols = P.columns({ "Needs", "Cost", "Known" }, rows)
@@ -449,7 +407,7 @@ function Entity.teachRows(e)
 		local need = join("  ", w.level and w.level > 0 and ("level %d"):format(w.level) or nil,
 			w.rank and w.rank > 0 and ("%s %d"):format(w.skill and R.SkillLineName(w.skill) or "rank", w.rank) or nil)
 		rows[#rows + 1] = { key = "cspell:" .. (w.spell or 0), name = w.spell and P.spellName(w.spell) or "Unknown spell",
-			icon = R.SpellIcon(w.spell) or NO_ICON, right = join("  ", need, Fmt.prices(w.cost, own)), link = { spell = w.spell }, go = w.spell and P.spell(w.spell) }
+			icon = R.SpellIcon(w.spell) or NO_ICON, right = join("  ", need, Fmt.prices(w.cost, own)), link = { spell = w.spell }, dest = WC.Row.Place(w.spell and P.spell(w.spell)) }
 	end
 	return rows, nil, #t.rows
 end
@@ -481,7 +439,7 @@ function Entity.claimFlightRows(e)
 		local time = r.seconds and ("%d:%02d"):format(math.floor(r.seconds / 60), r.seconds % 60) or nil
 		local words = join("  ", Fmt.prices(r.cost, own), time, #r.hops > 2 and plural(#r.hops - 2, "stop", "stops") or nil)
 		local row = master and P.claimThingRow({ npc = master }, words)
-			or { key = "cflight:" .. r.to, name = Zone.nodeName(r.to) or "A flight point not named", right = words, dim = true, unseen = true }
+			or { key = "cflight:" .. r.to, name = Zone.nodeName(r.to) or "A flight point not named", right = words, quiet = true, unseen = true }
 		row.key = "cflight:" .. r.to
 		rows[#rows + 1] = row
 	end
@@ -520,7 +478,7 @@ function Entity.questRowsOf(e)
 		local starts, ends = claimed(q, s)
 		rows[#rows + 1] = { key = "quest:" .. q, name = questTitle(q) or "A quest the game has not sent yet", atlas = ICONS[s] or ART.quest,
 			right = join(", ", done and ("turned in %s"):format(day(done)) or QUEST_WORDS[s], starts, ends),
-			link = { quest = q }, go = P.thing("quest:" .. q) }
+			link = { quest = q }, dest = WC.Row.Place(P.thing("quest:" .. q)) }
 	end
 	local theirs = {}
 	for _, set in ipairs({ gives, takes }) do
@@ -533,7 +491,7 @@ function Entity.questRowsOf(e)
 		local starts, ends = claimed(q)
 		rows[#rows + 1] = { key = "cquest:" .. q, name = questTitle(q) or Loot.questLabel(q),
 			atlas = starts and ART.quest or ART.ready, right = join(", ", starts, ends),
-			link = { quest = q }, go = P.thing("quest:" .. q) }
+			link = { quest = q }, dest = WC.Row.Place(P.thing("quest:" .. q)) }
 	end
 	return rows
 end
@@ -565,10 +523,11 @@ function Entity.lootSamples(item, npc, ci, object)
 	local keys = npc and C.Claims.LootOf("npc", npc) or object and C.Claims.LootOf("object", object) or ci.loot
 	for _, key in ipairs(keys or {}) do
 		local l = C.Claims.Loot(key)
+		local eligible = l and Loot.questItems(key, l)
 		for _, it in ipairs(l and l.items or {}) do
 			if not item or it.item == item then
-				for _, k in ipairs(Loot.itemWindowCounts(it.item, key, l, it)) do
-					local row = { item = it.item, claimed = true, type = C.Claims.LootKind(l), key = key, group = l.group, questLoot = l.quest, quest = k.quest,
+				for _, k in ipairs(Loot.itemWindowCounts(key, l, it, eligible)) do
+					local row = { item = it.item, claimed = true, type = C.Claims.LootKind(l), key = key, group = l.group, questLoot = l.quest or it.quest, quest = k.quest,
 						spell = l.spell, harvest = l.harvest, luremaster = l.luremaster, drops = k.got.drops,
 						of = k.windows, denominator = "windows", quantity = k.got.quantity, shared = k.got.shared,
 						source = C.Claims.Source(l.build, "loot") }
@@ -622,8 +581,9 @@ function Entity.lootWays(e)
 		if quest then t.quests[quest] = true else t.plain = true end
 	end
 	for _, r in ipairs(Entity.lootSamples(nil, e.npc, {}, e.object)) do
-		if r.of and r.of > 0 and not r.map and not r.harvest then
-			local label = join(" ", r.group and "Group", r.quest and Loot.questLabel(r.quest), ("%d of %d %s"):format(r.drops, r.of, r.denominator))
+		if (r.of and r.of > 0 or r.questLoot) and not r.map and not r.harvest then
+			local sample = Loot.sampleWords(r.drops, r.of) .. (r.of and " " .. r.denominator or "")
+			local label = join(" ", r.group and "Group", r.quest and Loot.questLabel(r.quest), sample)
 			add(r.type, r.item, r.drops, label, r.quest or r.questLoot or r.needed)
 		end
 	end
@@ -664,16 +624,16 @@ function Entity.lootSection(e)
 	if #list > 0 and #list <= Entity.FEW then
 		for _, t in ipairs(list) do rows[#rows + 1] = lootRow(t) end
 	elseif #list > Entity.FEW then
-		rows[#rows + 1] = { key = "loot:" .. first, name = ("%d items"):format(#list), right = names(list, 2), icon = lootIcon(first), go = go }
+		rows[#rows + 1] = { key = "loot:" .. first, name = ("%d items"):format(#list), right = names(list, 2), icon = lootIcon(first), dest = WC.Row.Place(go) }
 	end
 	for _, g in ipairs(P.GET) do
 		local l = g.way ~= first and by[g.way]
 		if l then
-			rows[#rows + 1] = { key = "loot:" .. g.way, name = ("%s (%d)"):format(LOOT_LIST[g.way] or g.list, #l), right = names(l, 2), icon = lootIcon(g.way), go = go }
+			rows[#rows + 1] = { key = "loot:" .. g.way, name = ("%s (%d)"):format(LOOT_LIST[g.way] or g.list, #l), right = names(l, 2), icon = lootIcon(g.way), dest = WC.Row.Place(go) }
 		end
 	end
 	if #rows == 0 then return nil end
-	return { label = e.npc and "Drops" or "Gives", right = "", rows = rows }
+	return { part = "drops", label = e.npc and "Drops" or "Gives", right = "", rows = rows }
 end
 -- Each item opens its own evidence, with separate samples in the preview.
 function Entity.lootLevelSections(e)
@@ -698,7 +658,7 @@ function Entity.thingHowDoor(e)
 	end
 	if c and c.drops then from[#from + 1] = "Drop Tables" end
 	local words = #from > 0 and table.concat(from, ", ") or "Sources"
-	return { label = "How we know", right = "", how = true, rows = { { key = "how", kind = "door", name = words, right = "", icon = NOTE_ICON, go = P.thing(levelKey(e, "known")) } } }
+	return { part = "how-we-know", label = "How we know", right = "", how = true, rows = { { key = "how", kind = "door", name = words, right = "", icon = NOTE_ICON, dest = WC.Row.Place(P.thing(levelKey(e, "known"))) } } }
 end
 -- The How we know level of a thing: plain sentences of where its facts came from (when the player
 -- last saw it and where, what they read of it and when, what other players' records hold of it and
@@ -780,8 +740,8 @@ function Entity.thingHowSections(e)
 	if c and c.build then say("record", ("Other players recorded it (%s)."):format(egWords(c.build, c.sources))) end
 	local cp = e.npc and CL.CreaturePay(e.npc)
 	if cp then say("pay", ("Kill reputation and XP come from %s."):format(egWords(cp.build, cp.sources, "creatures"))) end
-	local out = { { label = "Records", right = "", rows = rows } }
+	local out = { { part = "records", label = "Records", right = "", rows = rows } }
 	for _, s in ipairs(Loot.lootCountSections(e)) do out[#out + 1] = C.BookItemModel.observations(s) end
-	out[#out + 1] = { label = "Credits", right = "", rows = { { key = "nhow:credits", kind = "door", name = "Credits", right = "", go = P.thing("credits:1"), icon = NOTE_ICON } } }
+	out[#out + 1] = { part = "credits", label = "Credits", right = "", rows = { { key = "nhow:credits", kind = "door", name = "Credits", right = "", dest = WC.Row.Place(P.thing("credits:1")), icon = NOTE_ICON } } }
 	return out
 end

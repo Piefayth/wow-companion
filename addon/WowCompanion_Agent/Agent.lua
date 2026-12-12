@@ -402,13 +402,16 @@ function WC.Link.PreviewWindow()
 	if why then return nil, why end
 	return logFrame()
 end
-local function toggleWindow()
+local function toggleWindow(context)
 	local frame = logFrame()
 	if not frame then return end
 	if windowOpen() then
 		WowCompanion_HideWindow()
 	else
+		local book = context and WC.Use("compendium")
+		local key = book and book.context and book.context()
 		reveal(frame)
+		if key and WC.Companion.CanOpen("thing", key) then WC.Companion.Open("thing", key) end
 	end
 end
 
@@ -553,7 +556,7 @@ end)
 -- what WowCompanion_Link and the other addons say on the bus
 local bus = WC.Module("Agent")
 -- the Companion button (Core's Tap.lua): a tap toggles the window
-WC.Tap.handler = toggleWindow
+WC.Tap.handler = function() toggleWindow(true) end
 -- a hold is talking: the board's talking row and, with the window open, the
 -- conversation's tab (renderPending) follow the pick each frame (the
 -- companion's rule, Pad.lua's latch), and go when the key is let go

@@ -77,18 +77,17 @@ local insidePlaced = { placeAt = { x = px, y = py, kind = "area", near = 0, far 
 local spotPlaced = { spots = { { x = px or 100, y = py or 100, r = 0 } } }
 local oldKillWorth = c.BookLootModel.killWorth
 c.BookLootModel.killWorth = function(npc)
-    if npc == 50001 or npc == 50003 then return 4391, 1895, 215, 474 end
+    if npc == 50001 or npc == 50003 then return 4391, { worth = 1895, missing = 0 }, 215, 474, 0 end
     return oldKillWorth(npc)
 end
--- 1. Farmed hostile: Kill worth leads (20 pt) with Skinning/Coin sub, Away is secondary (16 pt) with crisp distance + sub, Killed & Reaction are detail (13 pt), Others omitted, no SUMMARY heading
+-- 1. Farmed hostile: Kill worth leads (20 pt) with sample size, Away is secondary (16 pt) with crisp distance + sub, Killed & Reaction are detail (13 pt), Others omitted, no SUMMARY heading
 local farmed = { npc = 50001, reaction = 2, kills = 721, maps = { [pmap] = 1 }, windows = {}, offers = {}, handins = {},
     claims = { windows = {}, offers = {}, takes = {}, points = { [pmap] = { { x = 100, y = 100 }, { x = 200, y = 200 } } } } }
 local fList = c.BookEntityModel.thingFactRows({ e = farmed, map = pmap, placed = roamPlaced }, roamPlaced)
 assert(fList.heading == nil, "creature c.BookEntityModel.thingFactRows must not set an empty SUMMARY heading")
 local fRows = byLabel(fList)
 assert(fRows["Kill worth"] and fRows["Kill worth"].role == "lead", "farmed hostile must lead with Kill worth")
-assert(fRows["Kill worth"].sub and fRows["Kill worth"].sub:find("Skinning", 1, true) and fRows["Kill worth"].sub:find("Coin", 1, true),
-    "farmed hostile Kill worth must carry Skinning/Coin as subordinate sub")
+assert(fRows["Kill worth"].sub=="474 resolved" and fRows["Per skin"].role=="detail" and fRows["Mean coin"].role=="detail")
 assert(fRows["Away"] and fRows["Away"].role == "secondary" and fRows["Away"][2] == "12 yd" and fRows["Away"].sub == "Roams",
     "farmed hostile Away must be secondary with Roams sub")
 assert(fRows["Killed"] and fRows["Killed"].role == "detail" and fRows["Reaction"] and fRows["Reaction"][2] == "Hostile" and fRows["Reaction"].role == "detail",
@@ -117,8 +116,8 @@ assert(hvRows["Reaction"] and hvRows["Reaction"].role == "secondary" and hvRows[
 local rareSeen = { npc = 50003, class = "rare", reaction = 2, kills = 3, maps = { [pmap] = 1 }, windows = {}, offers = {}, handins = {} }
 local rRows = byLabel(c.BookEntityModel.thingFactRows({ e = rareSeen, map = pmap, placed = roamPlaced }, roamPlaced))
 assert(rRows["Away"] and rRows["Away"].role == "lead", "rare must lead with Away even when Kill worth is known")
-assert(rRows["Kill worth"] and rRows["Kill worth"].role == "secondary" and rRows["Kill worth"].sub:find("Skinning", 1, true),
-    "rare Kill worth must be secondary with subordinate Skinning")
+assert(rRows["Kill worth"] and rRows["Kill worth"].role == "secondary" and rRows["Kill worth"].sub=="474 resolved",
+    "rare Kill worth must be secondary with corpse sample")
 assert(rRows["Killed"] and rRows["Killed"].role == "detail" and rRows["Reaction"] and rRows["Reaction"][2] == "Hostile" and rRows["Reaction"].role == "detail",
     "rare Killed and Reaction must be details")
 local rareUnseen = { npc = 50005, class = "rareelite", unseen = true, reaction = 2, kills = 0, maps = { [pmap] = 1 }, windows = {}, offers = {}, handins = {} }
@@ -308,13 +307,13 @@ end
 assert(homeSec and homeSec.value.pts.TOPLEFT and homeSec.value.pts.TOPLEFT[1] ==
     homeSec.label.pts.TOPLEFT[1] + widest + S.SUMMARY.pairGap,
     "Home values should start beside the widest label")
--- Market price facts: headed PRICES, wide pane lays Cheapest | Usual | Leaves | Read as 4 content-sized groups, narrow pane stacks cleanly
+-- Market price facts: headed Appraisal, wide pane lays Last scan | Usual | Leaves | Read as 4 content-sized groups, narrow pane stacks cleanly
 local mkt = c.BookMarket.priceRows({ cheapest = 1900, up = 10, usualLo = 1985, usualHi = 5100, perDay = 4, read = time() - 2500, house = "Horde" })
-assert(mkt.heading == "Prices", "Market priceRows must declare Prices heading")
+assert(mkt.heading == "Appraisal" and mkt[1][1] == "Last scan")
 sm:Set(mkt, 2, -100, 605)
 assert(sm.layout.leads == 1 and sm.layout.secondary == 2 and sm.layout.details == 1 and sm.layout.beside and sm.layout.hasHeading
     and sm.layout.groups == 4 and sm.layout.vRules == 3,
-    "Market price facts must place headed Cheapest | Usual | Leaves | Read as 4 content-sized groups on wide pane")
+    "Market price facts must place headed Last scan | Usual | Leaves | Read as 4 content-sized groups on wide pane")
 sm:Set(mkt, 2, -100, 224)
 assert(not sm.layout.beside and not sm.layout.hasVRule, "Market price facts must stack cleanly on narrow pane")
 sm:Hide()
@@ -324,15 +323,16 @@ assert(not sm.box.stone:IsShown() and (not sm.head or not sm.head:IsShown()) and
 -- The pane owns picture height even at fractional pixel scale.
 u.shift:SetSize(968, 612)
 u.preview:SetSize(609, 595.714)
-local realSetSize = u.mini.SetSize
-u.mini.SetSize = function(self, w, h)
+local realSetHeight = u.mini.SetHeight
+u.mini.SetHeight = function(self, h)
     -- One physical pixel at the test's 4K 120% scale.
-    return realSetSize(self, w, h + 0.48)
+    return realSetHeight(self, h + 0.48)
 end
 u.lay()
 u.push(c.BookPlaces.thing("npc:3"))
 local mapH, mapW = u.mini:GetHeight(), u.mini:GetWidth()
-assert(mapH == math.floor(math.min(mapW * 2 / 3, (612 - 2*S.PANEL_PAD - u.dock.height) / 2)) + 0.48)
+local available = u.preview:GetHeight() - 4 - S.PANEL_PAD
+assert(mapH == math.floor(math.min(mapW*2/3, available-u.factSummary.layout.height)) + 0.48)
 local shown = u.shownOn
 assert(shown and shown.CW + 0.01 >= mapW and shown.CH + 0.01 >= mapH,
     "framed map canvas must cover viewport completely with zero bare-stone letterboxing")
@@ -350,7 +350,7 @@ for _, r in ipairs(npc3Rows) do
         assert(pageShown[r[1]] ~= nil, "creature summary fact must not be silently trimmed by room/maxH rounding: " .. r[1])
     end
 end
-u.mini.SetSize = realSetSize
+u.mini.SetHeight = realSetHeight
 -- Whole-zone Home shares the 3:2 ceiling.
 u.pop(); u.pop()
 u.preview:SetSize(352, 596)
@@ -368,7 +368,7 @@ for _,it in ipairs(u.items) do
 end
 assert(secOf.target=="Actions" and secOf["cr:level"]=="Creature","Target and mark must be in Actions, Level in Creature")
 for i,id in ipairs(u.stops) do
-    local it=u.items[id]; assert(not facts[it.key] and (it.action or it.kind=="field" or it.go),it.key)
+    local it=u.items[id]; assert(not facts[it.key] and (it.action or it.kind=="field" or it.dest),it.key)
 end
 local tgtSlot
 for _,s in ipairs(u.slots) do if u.items[s.item].key=="target" then tgtSlot=s break end end
@@ -383,7 +383,7 @@ assert(combatTgtSlot and not combatTgtSlot.stop and inRun(combatTgtSlot),"combat
 WC.InCombat=oldCombat
 c.BookRedraw()
 
-assert(not WC.Row.IsStop(c.BookList.display({go=n:Top().place}, {}, 1, n:Top().place.id)))
+assert(not WC.Row.IsStop(WC.Row.Display({dest=WC.Row.Place(n:Top().place)}, {}, 1, n:Top().place.id)))
 -- Controller and mouse parity: the same stops and fact/action separation apply in both modes.
 local padStops={}
 for i,id in ipairs(u.stops) do padStops[i]=u.items[id].key end
@@ -404,7 +404,7 @@ c.BookList.layAll()
 for _,s in ipairs(u.slots) do
     local it=u.items[s.item]
     if it.link and it.link.spell then
-        assert(it.go and it.go.key=="spell:"..it.link.spell)
+        assert(it.dest and it.dest.place.key=="spell:"..it.link.spell)
         c.BookList.setScroll(s.top)
         local b=assert(u.painted[s.stop])
         b:GetScript("OnEnter")(b)

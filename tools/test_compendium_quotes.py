@@ -75,12 +75,12 @@ answer(pending[1],NOW,99,1,true); stable()
 assert(MK.visit.wait and not MK.visit.look)
 local function state(words)
     local r,s=row("price:quote"); assert(r and r.note==words and not s.stop,words)
-    assert(row("price:history").go.item==102 and row("price:now").go.arg==102)
+    assert(row("price:history").dest.place.item==102 and row("price:now").dest.place.arg==102)
 end
 state("Reading listings")
 local t=NOW; answer(req,t,25,6,true); stable();state("25c each")
 local stamp="Checked "..date("%b %d, %H:%M:%S",t)
-assert(row("head:Price").right==stamp)
+assert(row("head:price").right==stamp)
 assert(u.facts[1]:GetText()==stamp..": 25c each")
 local refresh=row("price:refresh")
 local function reload() u.cross.Plain(refresh) end
@@ -89,7 +89,7 @@ assert(#pending==3); local changed=pending[3]
 reload();assert(#pending==3,"old action reissued request")
 assert(MK.visit.look and MK.visit.look.at==t)
 changed.done(nil,"timeout");stable();state("25c each")
-assert(row("head:Price").right==stamp)
+assert(row("head:price").right==stamp)
 local function retry() u.cross.Plain(row("price:refresh"));return pending[#pending] end
 answer(retry(),t,nil,0,true);stable();state("None listed")
 answer(retry(),t,nil,nil,true);stable();state("No buyout seen")
@@ -137,7 +137,12 @@ local count=#pending
 NOW=NOW+86400
 archived[2]={taken=NOW,low=91,gone=0}
 for _,event in ipairs({"MARKET_SCAN","AH_BOUGHT","AUCTION_POSTED"}) do
-    if event=="MARKET_SCAN" then EVENTS[event]({house=HOUSE,taken=NOW})
+    if event=="MARKET_SCAN" then
+        MK.fresh()
+        MK.summary[102]=true
+        EVENTS[event]({house=HOUSE,taken=NOW})
+        MK.fresh()
+        assert(not MK.summary[102], "scan publication invalidates even at the same timestamp")
     elseif event=="AH_BOUGHT" then EVENTS[event](102,1)
     else EVENTS[event](77,102,1,2) end
     C.BookRedraw()
@@ -169,7 +174,7 @@ WC.Companion.Opens("selling", function(id) OPENED[#OPENED+1]="sell:"..tostring(i
 function doors()
     local said={}
     for i,r in ipairs(u.items) do
-        if r.go and r.go.kind=="link" then
+        if r.dest and r.dest.place.kind=="link" then
             local before=#OPENED
             u.cross.Plain(r)
             said[#said+1]=r.key..(#OPENED>before and ">"..OPENED[#OPENED] or ">nothing")

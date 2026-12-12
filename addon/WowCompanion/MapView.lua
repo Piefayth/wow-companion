@@ -252,7 +252,7 @@ function MV:Draw(spec, width, maxHeight)
 			self.layingSig = sig
 			local thick = look.edge or 1.5
 			local sxBase, syBase = aw * scale, ah * scale
-			local capColor = cap and cap.fusedColor
+			local paintDensity = cap and cap.paintDensity
 			local mv = self
 			local fillN, lineN = 0, 0
 			local function maybeYield()
@@ -265,37 +265,12 @@ function MV:Draw(spec, width, maxHeight)
 				for _, se in ipairs(shapeEntries) do
 					local sx, sy = sxBase / se.mw, syBase / se.mh
 					local fc, ec = se.fc, se.ec
-					if capColor and se.fused and se.fused.rows then
-						local step, maxQ, dim = se.fused.step or 4, se.fused.maxQ or 15, se.fusedDim
-						for j, row in pairs(se.fused.rows) do
-							local py0 = -(oy + j * step * sy)
-							local th = step * sy
-							for q = 1, #row, 3 do
-								local px0 = ox + row[q] * step * sx
-								local tw = (row[q + 1] - row[q] + 1) * step * sx
-								if tw > 0 and th > 0 then
-									fillN = fillN + 1
-									local t = shapeFills[fillN]
-									if not t then
-										t = ov:CreateTexture(nil, "ARTWORK", nil, 0)
-										shapeFills[fillN] = t
-									end
-									local r, g, b, al = capColor(row[q + 2], maxQ, dim)
-									t:SetColorTexture(r, g, b, al)
-									t:ClearAllPoints()
-									t:SetPoint("TOPLEFT", ov, "TOPLEFT", px0, py0)
-									t:SetSize(tw, th)
-									if t.SetVertexOffset then
-										t:SetVertexOffset(1, 0, 0)
-										t:SetVertexOffset(2, 0, 0)
-										t:SetVertexOffset(3, 0, 0)
-										t:SetVertexOffset(4, 0, 0)
-									end
-									t:Show()
-									maybeYield()
-								end
-							end
-						end
+					if paintDensity and se.fused then
+						paintDensity(se.fused, se.fusedDim, ov, ox, oy, sx, sy, function()
+							fillN = fillN + 1
+							if not shapeFills[fillN] then shapeFills[fillN] = ov:CreateTexture(nil, "ARTWORK", nil, 0) end
+							return shapeFills[fillN]
+						end, maybeYield)
 					end
 					for _, z in ipairs(se.fill or {}) do
 						local pa0, pa1 = ox + z[3] * sx, ox + z[4] * sx

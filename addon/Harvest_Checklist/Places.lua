@@ -571,6 +571,8 @@ byKind.interaction = function(f, rec)
 	if rec.src ~= "npc" or not (rec.map and rec.id and rec.what) then return false end
 	local surface = HarvestChecklist.Sources.InteractionSurface(rec)
 	if not surface then return false end
+	-- Keep the map observation and its client timestamp with the measured world surface.
+	surface.mapX, surface.mapY, surface.ms = rec.x, rec.y, rec.ms
 	local list = f.interactions[rec.id] or {}
 	f.interactions[rec.id] = list
 	list[#list+1] = {map=rec.map, art=rec.art, service=rec.what, repair=rec.repair, surface=surface}

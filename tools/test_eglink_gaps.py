@@ -115,7 +115,7 @@ local hasRollSec = false
 for _, s in ipairs(itemSecs) do
 	if s.way == "roll" and s.label:find("Rolled in", 1, true) then
 		for _, r in ipairs(s.rows) do
-			if r.go and r.go.key == "encounter:236" then hasRollSec = true end
+			if r.dest and r.dest.place.key == "encounter:236" then hasRollSec = true end
 		end
 	end
 end
@@ -155,7 +155,7 @@ local hasBrdTurnin = false
 for _, s in ipairs(qsecs3802) do
 	if s.label == "Handed in at" then
 		for _, r in ipairs(s.rows) do
-			if r.go and r.go.key == "instance:230" then hasBrdTurnin = true end
+			if r.dest and r.dest.place.key == "instance:230" then hasBrdTurnin = true end
 		end
 	end
 end
@@ -194,13 +194,14 @@ for _, o in ipairs(ti77 and ti77.obs or {}) do
 end
 need(sawLegacy, "quest 77 missing withLegacy Diplomat 5 Skyborne observation")
 
--- Quest 8467 page renders Turn-in payouts section
-local qsecs = C.BookZoneModel.questSections(8467)
+-- Payout observations belong to the quest's evidence page.
 local hasTurnin = false
-for _, s in ipairs(qsecs) do
-	if s.label == "Turn-in payouts" and #s.rows > 0 then hasTurnin = true end
+for _, s in ipairs(C.BookZoneModel.questHowSections(8467)) do
+	for _, row in ipairs(s.rows) do
+		if row.key:match("^cq:ti:") and row.right ~= "" then hasTurnin = true end
+	end
 end
-need(hasTurnin, "quest 8467 page missing 'Turn-in payouts' section")
+need(hasTurnin, "quest 8467 missing recorded payouts")
 
 -- Creature 3381 (Southsea Brigand) has measured kill rep; Creature 3247 has measured kill XP
 local cp3381 = Cl.CreaturePay(3381)

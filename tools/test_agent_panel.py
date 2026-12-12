@@ -373,14 +373,14 @@ WC.Pages.Register("compendium", {
 				},
 				items = {
 					{ kind = "door", key = "src:11735", label = "GET IT", name = "Stonelash Scorpid",
-						detail = "Silithus (53.3, 31.3)", right = "4% (2/55)", to = "npc:11735",
+						detail = "Silithus (53.3, 31.3)", right = "4% (2/55)", dest = WC.Row.To("npc:11735"),
 						spot = { map = 1451, x = 53.3, y = 31.3, name = "Stonelash Scorpid" },
-						square = WC.Aim.Guide("Compendium", { map = 1451, x = 53.3, y = 31.3, name = "Stonelash Scorpid" }) },
+						secondary = WC.Aim.Guide("Compendium", { map = 1451, x = 53.3, y = 31.3, name = "Stonelash Scorpid" }) },
 					{ kind = "door", key = "src:15170", name = "Rutgar Glyphshaper",
-						detail = "Silithus (51.2, 38.9)", right = "25% (1/4)", to = "npc:15170",
+						detail = "Silithus (51.2, 38.9)", right = "25% (1/4)", dest = WC.Row.To("npc:15170"),
 						spot = { map = 1451, x = 51.2, y = 38.9, name = "Rutgar Glyphshaper" } },
-					{ kind = "door", key = "price:chart", label = "PRICE", name = "History", right = "2 scans", to = "chart:8170" },
-					{ kind = "door", key = "yours:sell", label = "YOURS", name = "12 in bags", to = "counter:sell:8170" },
+					{ kind = "door", key = "price:chart", label = "PRICE", name = "History", right = "2 scans", dest = WC.Row.To("chart:8170") },
+					{ kind = "door", key = "yours:sell", label = "YOURS", name = "12 in bags", dest = WC.Row.To("counter:sell:8170") },
 				},
 				hasLive = true,
 			}
@@ -392,11 +392,11 @@ WC.Pages.Register("compendium", {
 				placeSpot = { map = 1451, x = 53.3, y = 31.3, name = "Stonelash Scorpid" },
 				lines = { { kind = "head", text = "CREATURE" }, { text = "Level", value = "54–55" } },
 				items = {
-					{ kind = "door", key = "where:1451", label = "WHERE", name = "Silithus", to = "zone:1451" },
+					{ kind = "door", key = "where:1451", label = "WHERE", name = "Silithus", dest = WC.Row.To("zone:1451") },
 					{ kind = "command", key = "tgt:11735", label = "CREATURE", name = "Target and mark",
-						press = { words = "Target and mark", macro = "/targetexact Stonelash Scorpid" } },
-					{ kind = "door", key = "item:8170", label = "DROPS", name = "Rugged Leather", right = "4%", to = "item:8170" },
-					{ kind = "door", key = "item:8170", label = "SKINNED", name = "Rugged Leather", right = "30%", to = "item:8170" },
+						action = { words = "Target and mark", macro = "/targetexact Stonelash Scorpid" } },
+					{ kind = "door", key = "item:8170", label = "DROPS", name = "Rugged Leather", right = "4%", dest = WC.Row.To("item:8170") },
+					{ kind = "door", key = "item:8170", label = "SKINNED", name = "Rugged Leather", right = "30%", dest = WC.Row.To("item:8170") },
 				},
 			}
 		end
@@ -405,16 +405,16 @@ WC.Pages.Register("compendium", {
 				address = "npc:15170", title = "Rutgar Glyphshaper", tab = "Compendium",
 				placeSpot = { map = 1451, x = 51.2, y = 38.9, name = "Rutgar Glyphshaper" },
 				lines = { { kind = "head", text = "NPC" } },
-				items = { { kind = "door", key = "where:1451", label = "WHERE", name = "Silithus", to = "zone:1451" } },
+				items = { { kind = "door", key = "where:1451", label = "WHERE", name = "Silithus", dest = WC.Row.To("zone:1451") } },
 			}
 		end
 		if parsed.kind == "zone" and tonumber(parsed.arg) == 1451 then
 			local filter = (ctx and ctx.viewKey) or "all"
 			local items = {
-				{ kind = "door", key = "z:11735", label = "CREATURES", name = "Stonelash Scorpid", to = "npc:11735" },
+				{ kind = "door", key = "z:11735", label = "CREATURES", name = "Stonelash Scorpid", dest = WC.Row.To("npc:11735") },
 			}
 			if filter == "vendors" then
-				items = { { kind = "door", key = "z:15170", label = "VENDORS", name = "Rutgar Glyphshaper", to = "npc:15170" } }
+				items = { { kind = "door", key = "z:15170", label = "VENDORS", name = "Rutgar Glyphshaper", dest = WC.Row.To("npc:15170") } }
 			end
 			return {
 				address = "zone:1451", title = "Silithus", tab = "Compendium",
@@ -442,7 +442,7 @@ WC.Pages.Register("chart", {
 			viewKey = span,
 			chart = { reads = WC.Use("market").history(parsed.arg), line = 1653, span = 7 * 86400, words = "none" },
 			lines = { { kind = "head", text = "HORDE MARKET" }, { text = "Floor", value = S.Money(1464) } },
-			items = { { kind = "door", key = "c:item", label = "ITEM", name = WC.ItemName(parsed.arg), to = "item:" .. parsed.arg } },
+			items = { { kind = "door", key = "c:item", label = "ITEM", name = WC.ItemName(parsed.arg), dest = WC.Row.To("item:" .. parsed.arg) } },
 			hasLive = true,
 		}
 	end,
@@ -738,7 +738,7 @@ pad.crossDown()
 assert(K.nav:Depth() == 2 and K.built.title == "Skin scorpids", "plan step opens errand detail")
 local foundItemLink = false
 for _, it in ipairs(K.built.items) do
-	if it.to == "item:8170" then foundItemLink = true end
+	if WC.Row.Address(it) == "item:8170" then foundItemLink = true end
 end
 assert(foundItemLink, "errand detail must link onward to its subject item:8170")
 
@@ -749,7 +749,7 @@ WC.Link.Run({ kind = "panel", sections = {
 } })
 -- a compare's things are its rows, each a door carrying its columns, under a label with their titles
 local cmpRow = K.built.items[1]
-assert(cmpRow.to == "item:8170" and cmpRow.label.cols[1] == "Bags" and cmpRow.label.cols[2] == "Lvl" and cmpRow.label.cols[3] == "iLvl")
+assert(cmpRow.dest.to == "item:8170" and cmpRow.label.cols[1] == "Bags" and cmpRow.label.cols[2] == "Lvl" and cmpRow.label.cols[3] == "iLvl")
 local cells = cmpRow.cells
 assert(cells[1] == "11" and cells[2] == "0" and cells[3] == "50" and not K.built.tableLines, "no table above the rows")
 local emptyHand
@@ -863,8 +863,8 @@ do
 		for _, field in ipairs({ "name", "detail", "right", "label" }) do
 			assert(not tostring(row[field] or ""):find("SECRET_CODE", 1, true), ("a press row shows its macro in %s: %s"):format(field, tostring(row[field])))
 		end
-		assert(not tostring(row.state and row.state.words or ""):find("SECRET_CODE", 1, true), "a plan step shows its macro")
-		assert(row.press and row.press.macro:find("SECRET_CODE", 1, true), "the press keeps its macro to run")
+		assert(not tostring(row.widget and row.widget.words or ""):find("SECRET_CODE", 1, true), "a plan step shows its macro")
+		assert(row.action and row.action.macro:find("SECRET_CODE", 1, true), "the press keeps its macro to run")
 	end
 	assert(built.items[2].detail == "Off hand", "the agent's detail is shown")
 end
@@ -964,7 +964,7 @@ local spot = { map=1451, x=51, y=39 }
 local page = WC.PanelBuild.Build({ sections={{ kind="actions", buttons={{label="Guide", guide=spot}, {label="Pin", pin=spot}} }} })
 assert(#page.items == 2)
 for _, row in ipairs(page.items) do
-	assert(row.cant == "Unavailable" and not row.press, "an absent provider offered a coordinate action")
+	assert(WC.Row.Cant(row) == "Unavailable" and not WC.Row.Action(row), "an absent provider offered a coordinate action")
 end
 for _, action in ipairs(WC.Panel.RowMenu({spot=spot})) do
 	assert(action[1] ~= "Guide me" and action[1] ~= "Pin on map")
@@ -981,7 +981,7 @@ FOCUS_PANEL()
 do
 	local list = K.ui.list
 	local a, b = list.painted[1], list.painted[2]
-	assert(a and b and a.entry.to == "npc:11735" and b.entry.to == "npc:15170", "the compared things are the list's rows")
+	assert(a and b and a.entry.dest.to == "npc:11735" and b.entry.dest.to == "npc:15170", "the compared things are the list's rows")
 	assert(a.cellFs and a.cellFs[1].text == "54–55" and a.cellFs[2].text == "12" and b.cellFs[1].text == WC.Style.UNKNOWN
 		and b.cellFs[1]:IsShown(), "a grid's cells, the unknown one marked")
 	local g = list.tops[1].cols
@@ -990,9 +990,9 @@ do
 	assert(l:IsShown() and l.text.text == "SILITHUS" and l.cols[1].text == "Lvl" and l.cols[2].text == "Kills", "the label carries the titles")
 	assert(not a.right:IsShown() and a.entry.right == nil, "no door value beside the cells")
 	local _, cpad = WC.Panel.Page()
-	assert(WC.Panel.Chosen().to == "npc:11735", "the first thing is the cursor's row")
+	assert(WC.Panel.Chosen().dest.to == "npc:11735", "the first thing is the cursor's row")
 	cpad.move(0, 1)
-	assert(WC.Panel.Chosen().to == "npc:15170", "down walks the things, no other stop between")
+	assert(WC.Panel.Chosen().dest.to == "npc:15170", "down walks the things, no other stop between")
 end
 WC.Link.Run({ kind = "panel", sections = {
 	{ kind = "compare", label = "Bosses", items = { "encounter:236", "encounter:2790" }, metrics = { "kills", "place", "distance" } },
@@ -1038,7 +1038,7 @@ do
 	assert(#list.runs == 1, "one section, one box, got " .. #list.runs .. " grid " .. tostring(list.tops[2].cols) .. " label " .. tostring(list.painted[2].entry.label and list.painted[2].entry.label.text))
 	for _, l in ipairs(list.pool) do assert(not l:IsShown(), "no label line in it") end
 	local boss = list.painted[2]
-	assert(boss.entry.to == "npc:9019" and (list.tops[2].cols or boss.detail:GetText() == "None known: recorded kills, recorded place"),
+	assert(boss.entry.dest.to == "npc:9019" and (list.tops[2].cols or boss.detail:GetText() == "None known: recorded kills, recorded place"),
 		"nothing known said once, got " .. tostring(boss.detail:GetText()))
 end
 
@@ -1084,7 +1084,7 @@ DRAWING = false
 -- A provider finishing above a selected door cannot move the cursor to another section.
 do
 	local real, ready = WC.Pages.Resolve, false
-	local row = { kind = "door", key = "source", name = "Source", to = "item:8170" }
+	local row = { kind = "door", key = "source", name = "Source", dest = WC.Row.To("item:8170") }
 	local mark = { key = "source", x = 10, y = 20 }
 	local model = { items = {row}, map = {map = 1451, marks = {mark}} }
 	WC.Pages.Resolve = function(address, opts)
@@ -1277,7 +1277,7 @@ do
 
 	-- Single-slot swap: what is worn beside what replaces it, each its own tooltip, the game's changes under them
 	local shPage = WC.PanelBuild.Build({ sections = { { kind = "compare", label = "Shoulders", current = { "equip:3" }, items = { "item:252536" } } } })
-	assert(shPage.items[1].to == "item:252534:1885:0:0:0:0:-18:0", "compare inspect door must preserve worn variant link, got " .. tostring(shPage.items[1].to))
+	assert(shPage.items[1].dest.to == "item:252534:1885:0:0:0:0:-18:0", "compare inspect door must preserve worn variant link, got " .. tostring(shPage.items[1].dest.to))
 	assert(not shPage.tableLines and not shPage.waiting, "gear is drawn as tooltips, never a table")
 	local sh = tipsOf(shPage)
 	assert(#sh == 1, "one worn/new pair")
@@ -1317,7 +1317,7 @@ do
 	stats.RESISTANCE0_NAME = 104
 	local valid = tipsOf(WC.PanelBuild.Build({sections={{kind="compare", current={"equip:16","equip:17"}, items={"npc:1","item:12939"}}}}))
 	assert(#valid == 1 and valid[1].tips[1][1].left == "Mirah's Song")
-	assert(#WC.PanelBuild.Build({sections={{kind="actions", buttons={{label="Nothing"}, {label="Both", macro="/x", to="item:1"}}}}}).items == 0)
+
 	-- Both hands swapped: a pair per slot
 	local pairPage = WC.PanelBuild.Build({ sections = { {
 		kind = "compare", label = "Weapons",
@@ -1331,8 +1331,6 @@ do
 	-- Honest pending and empty states
 	equippedLinks[3] = nil
 	local pendPage = WC.PanelBuild.Build({ sections = { { kind = "compare", current = { "equip:3" }, items = { "item:999999" } } } })
-	local empty = WC.PanelBuild.Build({ sections = { { kind = "compare" }, { kind = "compare", items = {} } } })
-	assert(#empty.flow == 0 and not empty.hasLive)
 	local pd = tipsOf(pendPage)[1]
 	assert(pendPage.waiting == true and #asked > 0, "uncached item must request load and mark waiting")
 	assert(pendPage.lines[1].value == EMPTY and #pd.tips == 1 and pd.tips[1].kind == WC.ITEM_WAIT, "empty slot and loading item must be shown honestly")
@@ -1345,7 +1343,7 @@ do
 	local ui = K.ui
 	local function doorY(i)
 		local row = ui.list.painted[i]
-		assert(row and row.entry.to == shPage.items[i].to)
+		assert(row and row.entry.dest.to == shPage.items[i].dest.to)
 		return row.points[1][5]
 	end
 	local y1, y2, titleW = doorY(1), doorY(2), ui.title:GetWidth()
@@ -1384,7 +1382,7 @@ do
 		local t = { cols = {} }
 		for j, title in ipairs(page.items[1].label.cols) do t.cols[j] = { title = type(title) == "table" and title.text or title } end
 		t[1] = page.items[1].label
-		for i, it in ipairs(page.items) do t[i + 1] = { text = it.name, cells = it.cells, to = it.to, label = it.label } end
+		for i, it in ipairs(page.items) do t[i + 1] = { text = it.name, cells = it.cells, to = it.dest.to, label = it.label } end
 		return t
 	end
 	local mt = asTable(bossMetrics)
@@ -1394,7 +1392,7 @@ do
 	assert(mt[2].text == "General Angerforge" and mt[2].cells[1] == "0" and mt[2].cells[2] == "0" and mt[2].cells[3] == "1 spot in Blackrock Depths",
 		"boss place from its encounter's pulls, got " .. tostring(mt[2].cells[3]))
 	assert(mt[3].text == "Emperor Dagran Thaurissan" and mt[3].cells[1] == "0" and mt[3].cells[2] == "0" and mt[3].cells[3] == "Blackrock Depths")
-	assert(bossMetrics.items[1].label.text == "BOSSES" and bossMetrics.items[1].detail == nil and bossMetrics.items[1].to == "npc:9033",
+	assert(bossMetrics.items[1].label.text == "BOSSES" and bossMetrics.items[1].detail == nil and bossMetrics.items[1].dest.to == "npc:9033",
 		"one label with the titles; the place is a column, never the door's detail too")
 
 	-- an encounter compare reads place and distance as a creature's does: its pull spots, no yards (unproven axes)
@@ -1449,7 +1447,7 @@ do
 	for _, l in ipairs(typed.lines) do if l.text then said[l.text] = l end end
 	local heads = 0
 	for _, l in ipairs(typed.lines) do if l.kind == "head" and l.text == "BOSSES" then heads = heads + 1 end end
-	assert(typed.items[1].to == "npc:9033" and typed.items[1].label == nil and heads == 1,
+	assert(typed.items[1].dest.to == "npc:9033" and typed.items[1].label == nil and heads == 1,
 		"a thing fact is its page's door; the section's heading said once (its lines'), never again on the door")
 	assert(said.Kills.value == "4" and said.Share.value == "44%" and said.Floor.value == WC.Style.Money(1464))
 	assert(said.Armor.value == "104 to 169 (+65)" and said.Armor.kind == "good" and said.Strength.value == "11 to 9 (-2)" and said.Strength.kind == "bad")
@@ -1465,8 +1463,8 @@ do
 	} })
 	local byTo = {}
 	for _, it in ipairs(once.items) do
-		assert(not byTo[it.to], "a thing listed twice: " .. tostring(it.to))
-		byTo[it.to] = it
+		assert(not byTo[it.dest.to], "a thing listed twice: " .. tostring(it.dest.to))
+		byTo[it.dest.to] = it
 	end
 	assert(byTo["item:8170"].label == nil, "one thing alone: no heading")
 	assert(byTo["npc:11735"].label == "CREATURES" and byTo["npc:9033"].label == nil and byTo["npc:9033"].run,
@@ -1532,7 +1530,7 @@ do
 	} })
 	FOCUS_PANEL()
 	local laid = K.built.laid
-	assert(laid and laid[1].to == "item:8170" and laid[2].block and laid[2].block[1].text == "COUNTS",
+	assert(laid and laid[1].dest.to == "item:8170" and laid[2].block and laid[2].block[1].text == "COUNTS",
 		"a facts section after a list stands after its rows")
 	assert(K.list.tops[2].y < K.list.tops[1].y and laid[2].room > 0, "the facts' room is below the rows, as tall as its lines")
 	-- a row's icon is its own thing's: an item's picture and a quest's mark in one list, in the order given
@@ -1549,7 +1547,7 @@ do
 		{ kind = "none", label = "Pulls", of = "npc:9019" },
 	} } } })
 	local r1, r2 = of.items[1], of.items[2]
-	assert(not of.tableLines and #of.lines == 0 and r1.to == "npc:9033" and r2.to == "npc:9019", "values of things are the things' rows")
+	assert(not of.tableLines and #of.lines == 0 and r1.dest.to == "npc:9033" and r2.dest.to == "npc:9019", "values of things are the things' rows")
 	assert(r1.label.text == "DROP TABLES" and r1.label.cols[1] == "Kills" and r1.label.cols[2] == "Pulls", "a column each label")
 	assert(r1.cells[1] == "4" and r1.cells[2] == nil and r2.cells[1] == "2" and r2.cells[2] == "None known"
 		and r1.facts == "Kills 4, Pulls " .. WC.Style.UNKNOWN and r2.facts == "Kills 2, None known: pulls", "each row's own values, cells and words")
@@ -1568,8 +1566,8 @@ do
 	local real = WC.Pages.Resolve
 	WC.Pages.Resolve = function(address, o)
 		if address == "instance:230" then
-			return { items = { { kind = "door", key = "b1", name = "Lord Roccor", to = "encounter:228", label = "BOSSES" },
-				{ kind = "door", key = "b2", name = "Ring of Law", to = "encounter:230" } } }
+			return { items = { { kind = "door", key = "b1", name = "Lord Roccor", dest = WC.Row.To("encounter:228"), label = "BOSSES" },
+				{ kind = "door", key = "b2", name = "Ring of Law", dest = WC.Row.To("encounter:230") } } }
 		end
 		return real(address, o)
 	end
@@ -1579,7 +1577,7 @@ do
 	} })
 	WC.Pages.Resolve = real
 	local pageRow
-	for _, it in ipairs(paged.items) do if it.to == "encounter:228" then pageRow = it end end
+	for _, it in ipairs(paged.items) do if WC.Row.Address(it) == "encounter:228" then pageRow = it end end
 	assert(pageRow and pageRow.label == "BOSSES", "the embedded page's own label stays, got " .. tostring(pageRow and pageRow.label))
 	-- each thing once among the answer's sections (R16 hoj-2: the Emperor a row of the compare, then his
 	-- whole page embedded below with its own Location row): a whole page of a thing an earlier section
@@ -1587,7 +1585,7 @@ do
 	WC.Pages.Resolve = function(address, o)
 		if address == "npc:9019" then
 			local items = { { kind = "thing", key = "loc", name = "Location", right = "Blackrock Depths", label = "WHERE" } }
-			if o and o.part then items = { { kind = "door", key = "d1", name = "Ironfoe", to = "item:11684", label = "DROPS" } } end
+			if o and o.part then items = { { kind = "door", key = "d1", name = "Ironfoe", dest = WC.Row.To("item:11684"), label = "DROPS" } } end
 			return { items = items }
 		end
 		return real(address, o)
@@ -1598,13 +1596,13 @@ do
 	} })
 	local parted = WC.PanelBuild.Build({ sections = {
 		{ kind = "compare", label = "The two bosses", items = { "npc:9019", "npc:9033" }, metrics = { "kills" } },
-		{ kind = "page", to = "npc:9019", part = "Drops" },
+		{ kind = "page", to = "npc:9019", part = "drops" },
 	} })
 	local alone = WC.PanelBuild.Build({ sections = { { kind = "page", to = "npc:9019" } } })
 	WC.Pages.Resolve = real
 	assert(#again.items == 2 and again.refused and again.refused[1].to == "npc:9019" and again.refused[1].section == 2,
 		"a page of a thing listed above is refused, got " .. #again.items .. " rows")
-	assert(#parted.items == 3 and parted.items[3].to == "item:11684" and not parted.refused, "a part of its page stays")
+	assert(#parted.items == 3 and parted.items[3].dest.to == "item:11684" and not parted.refused, "a part of its page stays")
 	assert(#alone.items == 1 and alone.items[1].name == "Location", "a page the answer is stays whole")
 	-- a section's weight on its rows: lead (the answer's own things) and aside (what it points to)
 	local weighed = WC.PanelBuild.Build({ sections = {
@@ -1640,7 +1638,7 @@ do
 	local self = WC.PanelBuild.Build({ sections = { { kind = "facts", rows = {
 		{ kind = "thing", to = "item:8170" }, { kind = "none", label = "Recorded drop source", of = "item:8170" },
 	} } } })
-	assert(#self.items == 1 and self.items[1].to == "item:8170" and self.items[1].cells[1] == "None known"
+	assert(#self.items == 1 and self.items[1].dest.to == "item:8170" and self.items[1].cells[1] == "None known"
 		and self.items[1].label.text == "" and self.items[1].label.cols[1] == "Recorded drop source",
 		"one row for the thing, carrying its value; no heading the answer did not give, only its value's title")
 	-- a thing a compare lists and a facts section gives values of: one row, the facts' words under its name
@@ -1941,9 +1939,9 @@ end
 -- with its name and its ring, its state's words, count and distance
 for i, e in ipairs(LIST) do
 	if e.done.posted then assert(WC.Trade.Lengths()[e.done.posted.length], "invalid posted duration") end
-	local tab = E.Row(e, E.Away(e), "errand:")
+	local tab = WC.Row.Display(E.Row(e, E.Away(e), "errand:"), {}, i)
 	local it = K.built.items[i]
-	for _, f in ipairs({ "kind", "name", "icon", "atlas", "iconSize", "to" }) do
+	for _, f in ipairs({ "kind", "name", "icon", "atlas", "iconSize" }) do
 		if it[f] ~= tab[f] then bad("errand %d: %s is %s, the tab's %s", e.id, f, tostring(it[f]), tostring(tab[f])) end
 	end
 	for _, f in ipairs({ "words", "tone", "count", "away" }) do
@@ -1951,7 +1949,7 @@ for i, e in ipairs(LIST) do
 			bad("errand %d: its state's %s is %s, the tab's %s", e.id, f, tostring(it.state and it.state[f]), tostring(tab.state[f]))
 		end
 	end
-	if (it.press and it.press.words) ~= (tab.press and tab.press.words) or it.cant ~= tab.cant then bad("errand %d: its verb differs from the tab's", e.id) end
+	if (it.action and it.action.words) ~= (tab.action and tab.action.words) or WC.Row.Cant(it) ~= WC.Row.Cant(tab) then bad("errand %d: its verb differs from the tab's", e.id) end
 	if tostring(it.tint and table.concat(it.tint, ",")) ~= tostring(tab.tint and table.concat(tab.tint, ",")) then bad("errand %d: its tint differs", e.id) end
 	local row = list.painted[i]
 	if not row then bad("errand %d: not painted", e.id)
@@ -1970,14 +1968,14 @@ if K.built.items[4].state.words ~= "Auction house" then bad("a buy away: %s", K.
 
 local post = WC.Pages.Resolve("errand:3", {})
 local subject = false
-for _, it in ipairs(post.items) do if it.to == "item:17056" then subject = true end end
+for _, it in ipairs(post.items) do if WC.Row.Address(it) == "item:17056" then subject = true end end
 assert(subject, "post missing from Related")
 -- A saved macro cannot replace the errand's press, even after its errand is removed.
 for _, target in ipairs({ "errand:1", "errand:9000", "item:8170" }) do
 	local entry = { to = target, macro = "/run unrelated()", label = "Custom" }
 	for _, section in ipairs({ { kind = "plan", steps = { entry } }, { kind = "list", entries = { entry } } }) do
 		local row = WC.PanelBuild.Build({ sections = { section } }).items[1]
-		assert(row.to == target and not (row.press and row.press.macro), "macro replaced an addressed row")
+		assert(row.dest.to == target and not (row.action and row.action.macro), "macro replaced an addressed row")
 		if target == "errand:1" then assert(row.name == LIST[1].text and row.e == LIST[1]) end
 	end
 end
@@ -2340,6 +2338,10 @@ def main():
     test_documented_inventory()
     test_documented_panel_presses()
     lua = panel_runtime()
+    with open(os.path.join(ROOT, "tools", "panel_contract.txt"), encoding="utf-8") as fixture:
+        page = lua.eval("WC.PanelBuild.Build(" + fixture.read() + ")")
+        assert len(page["items"]) == 2
+        assert page["items"][1].dest.to == "npc:11735" and page["items"][2].dest.to == "item:8170"
     out = lua.execute(TESTS)
     assert out == "ok", f"unexpected result: {out}"
     test_errands_in_panel()

@@ -12,6 +12,27 @@ for _, kind in ipairs({ "Door", "Thing", "Field", "Command", "Fact", "Block" }) 
 	end
 end
 
+function R.Place(place)
+	if place then return { place = place } end
+end
+
+function R.To(address)
+	if address then return { to = address } end
+end
+
+function R.Address(row)
+	local d = row and row.dest
+	return d and (d.to or WC.Pages.FromPlace(d.place))
+end
+
+function R.Kind(row, here)
+	if row.heading or row.note then return "block" end
+	local dest = row.dest
+	local place = dest and dest.place
+	if here and place and place.id == here then return "fact" end
+	return row.kind or place and place.record and "thing" or dest and "door" or "fact"
+end
+
 function R.Fight(action)
 	return action and WC.InCombat() and (action.noCombat or action.secure or action.macro) and "Fight" or nil
 end
@@ -70,8 +91,8 @@ local function displayValue(row, key)
 	return spec[key]
 end
 local display = { __index = displayValue }
-function R.Display(spec, entries, index)
-	local row = setmetatable({source = spec, entries = entries, index = index}, display)
+function R.Display(spec, entries, index, here)
+	local row = setmetatable({source = spec, entries = entries, index = index, kind = R.Kind(spec, here)}, display)
 	local icon = rawget(spec, "icon")
 	if type(icon) == "table" then
 		row.icon, row.atlas = icon.file or icon.atlas, icon.atlas ~= nil

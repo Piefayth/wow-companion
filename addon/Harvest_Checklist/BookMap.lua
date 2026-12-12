@@ -268,7 +268,6 @@ local laid = Map.laid or { pool = {}, want = {}, slots = {}, SPAN = 1.4, use = 0
 laid.RANK.fused = 1
 laid.FUSED_SEEN = laid.FUSED_SEEN or { dim = false }
 laid.FUSED_DIM = laid.FUSED_DIM or { dim = true }
-laid.blendFused = C.MapArt.FusedColor
 function laid.texAt(l, i)
 	local t = l.tex[i]
 	if not t then
@@ -413,26 +412,10 @@ function laid.lay(l)
 			pace()
 		end
 	elseif l.kind == "fused" then
-		local view = l.key
-		local S, maxQ, dim = view.step or 4, view.maxQ or 15, l.look and l.look.dim
-		for j, row in pairs(view.rows) do
-			for q = 1, #row, 3 do
-				nt = nt + 1
-				local t = laid.texAt(l, nt)
-				local r, g, b, al = laid.blendFused(row[q + 2], maxQ, dim)
-				t:SetColorTexture(r, g, b, al)
-				t:ClearAllPoints()
-				t:SetPoint("TOPLEFT", l.frame, "TOPLEFT", row[q] * S, -j * S)
-				t:SetSize((row[q + 1] - row[q] + 1) * S, S)
-				if t.SetVertexOffset then
-					t:SetVertexOffset(1, 0, 0)
-					t:SetVertexOffset(2, 0, 0)
-					t:SetVertexOffset(3, 0, 0)
-					t:SetVertexOffset(4, 0, 0)
-				end
-				pace()
-			end
-		end
+		C.MapArt.PaintDensity(l.key, l.look.dim, l.frame, 0, 0, 1, 1, function()
+			nt = nt + 1
+			return laid.texAt(l, nt)
+		end, pace)
 	else
 		local heat = l.key
 		local S = heat.step
@@ -858,7 +841,7 @@ local function drawMap(sub)
 	UI.mini:Show()
 	local fusedView = (sub.e and sub.e.npc) and Map.peekFused(sub.e, sub.map) or nil
 	local box = not sub.whole and boxOf(sub.map, sub.placed, sub.e, fusedView) or nil
-	if not frame(sub.map, box) then return end
+	if not frame(sub.map, box) then return noMap() end
 	E.sub = sub
 	E.atX, E.atY = select(2, player())
 	-- the set's pins (each thing's B.Pins: none for one that moves), skipping the selected creature when

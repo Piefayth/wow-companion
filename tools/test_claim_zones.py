@@ -22,14 +22,13 @@ function step()for _,fr in ipairs(FRAMES) do if fr:IsShown() and fr.scripts.OnUp
 function drain()
  local x=HarvestChecklist.BookIndex; for i=1,90000 do step()
  if x.built and x.qh>x.qt then
-   local active=false;for _,fr in ipairs(FRAMES) do if fr:IsShown() and fr.scripts.OnUpdate then active=true end end
-   if not active then return i end
+   if not WC.Kept('Background').runner:IsShown() then return i end
  end end;error('work did not drain') end
 function timer()local t=TIMERS;TIMERS={};for _,f in ipairs(t)do f()end;return drain() end
 PUBLISHED=0;local apply=c.BookStore.applyClaim;c.BookStore.applyClaim=function(...)PUBLISHED=PUBLISHED+1;return apply(...)end
 c.Read();drain();assert(c.LoadLog.pendingClaimZones>0 and not c.BookIndex.claimsMarked)
 """)
-bk=c.BookStore.book;e=bk.npcs[900011];f=c.BookIndex
+bk=c.BookStore.catalogue;e=bk.npcs[900011];f=c.BookIndex
 print('entries waiting on initial missing map data',c.LoadLog.pendingClaimZones,flush=True)
 beta={11318:(213,4),11319:(213,1),11320:(213,3),3630:(279,2),3631:(279,2),3632:(279,8),
       3633:(279,3),3634:(279,4),3638:(279,1),3641:(279,1),3655:(279,1)}
@@ -41,11 +40,16 @@ for id,(m,kills) in beta.items():
 assert not g.Q['info:213'] and not g.Q['info:279']
 assert c.Claims.Npc(900011).points[1414][1].x==250 and e.maps[1414]==0
 g.Q=L.table();g.PUBLISHED=0;t=time.perf_counter_ns();g.timer();print('unchanged retry',dict(g.Q.items()),g.PUBLISHED,(time.perf_counter_ns()-t)/1e6,flush=True);assert g.PUBLISHED==0 and dict(g.Q.items())=={'info:1414':1,'info:1415':1}
-L.execute("""local c=HarvestChecklist;local f=c.BookIndex;local bk=c.BookStore.book;local e=bk.npcs[900011]
-local m=c.Map(MAP); assert(m and not HarvestChecklist.BookStore.claimPlace(e,MAP,m) and #HarvestChecklist.BookStore.othersAt(e,MAP)==0)
+L.execute("""local c=HarvestChecklist;local f=c.BookIndex;local bk=c.BookStore.catalogue;local e=bk.npcs[900011]
+function resolved(entry)
+ local p,pending=c.BookStore.placeOf(entry,MAP)
+ if pending then c.BookStore.wake();drain();p,pending=c.BookStore.placeOf(entry,MAP) end
+ assert(not pending);return p
+end
+assert(not c.BookStore.book.npcs[900011] and not resolved(e) and #HarvestChecklist.BookStore.othersAt(e,MAP)==0)
 START_HERE=c.BookListModel.nearestAll().repair.here
 f.search("test zone");OLD_QUERY=f.job;assert(OLD_QUERY)
-c.Book.Add(bk,{kind='unit',npc=900012,map=88},10,'tester');assert(not bk.npcs[900012].unseen)
+c.BookStore.onRecord({kind='unit',npc=900012,map=88},10,'tester');assert(not bk.npcs[900012].unseen)
 -- A revised claim stops depending on the old point and must never be resurrected by its pending bucket.
 local other={points={[1415]={{x=901,y=300}}},windows={},offers={},takes={}}
 HarvestChecklist.BookStore.applyClaim('object',990001,other)
@@ -64,10 +68,10 @@ L.execute("""local f=HarvestChecklist.BookIndex;local original=HarvestChecklist.
  end""")
 for stage in (1,2,3):
  g.STAGE=stage;g.PUBLISHED=0;g.Q=L.table();g.timer();print('stage',stage,'pending',c.LoadLog.pendingClaimZones,'rebound',g.PUBLISHED,flush=True)
-L.execute("""local c=HarvestChecklist;local f=c.BookIndex;local bk=c.BookStore.book;local e=bk.npcs[900011]
+L.execute("""local c=HarvestChecklist;local f=c.BookIndex;local bk=c.BookStore.catalogue;local e=bk.npcs[900011]
 assert(c.LoadLog.pendingClaimZones==0 and f.claimsMarked)
 assert(e.maps[MAP]==0 and not e.maps[1414] and e.claims.points[MAP] and c.Claims.Npc(900011).points[1414])
-assert(HarvestChecklist.BookStore.claimPlace(e,MAP,c.Map(MAP)) and #HarvestChecklist.BookStore.othersAt(e,MAP)==1)
+assert(resolved(e) and #HarvestChecklist.BookStore.othersAt(e,MAP)==1)
 assert(c.BookListModel.nearestAll().repair.here>START_HERE)
 -- (the words asked are matched against the index as it is now: asked again, or not matched yet)
 assert(f.job and f.job.text=="test zone" and (f.job~=OLD_QUERY or not f.job.m))
@@ -87,7 +91,13 @@ allids=set()
 for kind,src,rows in [('npc',g.CompendiumEGLink.npc,bk.npcs),('object',g.CompendiumEGLink.object,bk.objects)]:
  ids=set(src.keys())|(set(g.CompendiumDropTables.mob.keys()) if kind=='npc' else set())
  for id in ids:
-  e=rows[id];v=e.claims;ms=set();allids.add((kind,id))
+  e=rows[id]
+  raw=(c.Claims.Npc if kind=="npc" else c.Claims.Object)(id)
+  if not c.Claims.Present(raw):
+   assert e is None, (kind,id)
+   continue
+  assert e is not None,(kind,id)
+  v=e.claims;ms=set();allids.add((kind,id))
   row=src[id].split('\t') if src[id] else ['']*17
   for k,idx in ([('points',8),('died',15)] if kind=='npc' else [('points',3),('near',8)]):
    want=sorted((m,val(x),val(y)) for m,x,y in (xy(*p) for p in fields(row[idx])))
@@ -108,11 +118,11 @@ print('independent full geometry, zones, counts and observations:',len(allids),f
 
 
 # Rebuild every posting from the final book. Recheck quick-pick memberships without its memo.
-L.execute("""local c=HarvestChecklist;local f,b=c.BookIndex,c.Book;local bk=c.BookStore.book
-local fresh=c.Find.Catalogue(c.Claims.ItemIds(),c.Recipes,c.Sources.ItemNames(),function()end)
+L.execute("""local c=HarvestChecklist;local f,b=c.BookIndex,c.Book;local bk=c.BookStore.catalogue
+local fresh=c.Find.Catalogue(c.Claims.ItemIds(),c.Recipes,c.Sources.ItemNames(),function()end,f.recipeWitness)
 for _,set in ipairs({bk.npcs,bk.objects}) do for id,e in pairs(set) do
  local k=b.KindOf(e)
- if k and not(e.unseen and(k=="creature" or k=="object")) then
+ if k then
   c.Find.Set(fresh,(e.npc and "npc:" or "object:")..id,f.fields(e))
  end
  for _,pick in ipairs(f.PICKS) do
@@ -120,8 +130,9 @@ for _,set in ipairs({bk.npcs,bk.objects}) do for id,e in pairs(set) do
   if pick.services then
    for _,service in ipairs(b.Services(e)) do if pick.services[service] then want="yes" end end
   elseif b.Holds(e,pick.of) then
+   if not pick.fact then want="yes" else
    local v=b.Fact(e,pick.fact);if v==nil then v=b.Claimed(e,pick.fact) end
-   want=v==nil and "unchecked" or v==pick.want and "yes" or "no"
+   want=v==nil and "unchecked" or v==pick.want and "yes" or "no" end
   end
   assert((f.ans[e] and f.ans[e][pick.key] or "no")==want)
  end
@@ -140,9 +151,10 @@ assert(eq(fresh,f.ix))
 # Only that current claim may wait for a live map answer, then reproject.
 L.execute("""local c=HarvestChecklist;local f=c.BookIndex;local r=c.Game
 local claim={windows={},offers={},takes={},points={[213]={{x=250,y=400}}}}
-local e=HarvestChecklist.BookStore.applyClaim('object',990003,claim)
+c.Claims.cache.object[990003]=claim
+local e=c.BookStore.applyClaim('object',990003,claim)
 assert(c.LoadLog.pendingClaimZones==1)
 local info=r.MapInfo;r.MapInfo=function(m)if m==213 then return {mapID=m,mapType=2} end;return info(m) end
-timer();assert(c.LoadLog.pendingClaimZones==0 and e.maps[MAP] and not e.maps[213])
-assert(c.Claims.Drops(11318).betaReports[1].kills==4 and not c.BookStore.book.npcs[11318].maps[MAP])
+c.BookStore.wake();timer();assert(c.LoadLog.pendingClaimZones==0 and e.maps[MAP] and not e.maps[213])
+assert(c.Claims.Drops(11318).betaReports[1].kills==4 and not c.BookStore.catalogue.npcs[11318].maps[MAP])
 """)

@@ -326,18 +326,19 @@ function GD.start(sub)
 		if WC.Say then WC.Say(("%s: only during %s, not on now"):format(sub.name or nameOf(sub.e), when)) end
 		return
 	end
+	local placed = sub.placed or sub.e and placeOf(sub.e, sub.map)
 	local places
 	if sub.cell then
 		places = { { kind = "ground", x = sub.x, y = sub.y, r = 0, cell = sub.cell } }
 	else
-		places = guidePlaces(sub.placed or placeOf(sub.e, sub.map))
+		places = guidePlaces(placed)
 	end
-	local moving = not sub.cell and (sub.placed or placeOf(sub.e, sub.map) or {}).moved
+	local moving = placed and placed.moved
 	if (#places == 0 and not moving) or not C.Map(sub.map) then return end
 	GD.cur = { key = sub.key or keyOf(sub.e), npc = sub.e and sub.e.npc, e = sub.e, map = sub.map, name = sub.name, places = places, reached = {}, insides = {}, said = {}, hot = {}, seenAt = {}, fresh = {},
 		service = sub.service, surfaces = Store.surfaces(sub.e, sub.map, sub.service),
 		since = GetServerTime(), -- a record from before this is not the player reaching it now
-		placed = not sub.cell and (sub.placed or placeOf(sub.e, sub.map)) or nil }
+		placed = placed }
 	-- held first, so the step that points the arrow finds the guide its own
 	WC.Aim.Hold("compendium", GD.cur.key)
 	GD.frame:SetScript("OnUpdate", tick)
@@ -352,7 +353,7 @@ function GD.intent()
 end
 function GD.label()
 	local key, held, r, g = GD.intent()
-	if key and WC.Aim.Can() and (held or g or #GD.places(r.placed or placeOf(r.e, r.map)) > 0) then
+	if key and WC.Aim.Can() and (held or g or r.placed and (r.placed.moved or #GD.places(r.placed) > 0)) then
 		return held and "Stop guiding" or "Guide me", key, held
 	end
 end

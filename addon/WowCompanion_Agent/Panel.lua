@@ -145,9 +145,7 @@ function owner:VerbMenu(entry, marker)
 end
 WC.RowOwner(owner.name, owner)
 
-local function address(it)
-	return it and it.dest and it.dest.to
-end
+local address = WC.Row.Address
 local function rowOpen(it)
 	local addr = address(it)
 	if addr then return { words = it.name, fn = function() pushAddress(addr, it.name) end } end
@@ -365,21 +363,8 @@ local function buildCurrent()
 	return built
 end
 
--- Provider rows and flow ranges belong to PanelBuild. Give Style.List a separate
--- display row for each position and translate provider actions at this boundary.
-local function displayPage(page)
-	local built = setmetatable({ items = {} }, { __index = page })
-	for i, spec in ipairs(page.items or {}) do
-		local row = R.Display(spec, built.items, i)
-		row.kind = spec.kind or "fact"
-		row.disabled = spec.disabled or spec.dim
-		row.dest, row.secondary = spec.dest or spec.to and { to = spec.to } or spec.go and { place = spec.go }, spec.secondary or spec.square
-		if not spec.action and (spec.press or spec.cant or spec.wait or spec.noCombat or spec.go and spec.go.noCombat) then
-			row.action = setmetatable({ cant = spec.cant, wait = spec.wait,
-				noCombat = spec.noCombat or spec.go and spec.go.noCombat or nil }, { __index = spec.press or {} })
-		end
-		built.items[i] = row
-	end
+local function layoutRows(page)
+	local built = setmetatable({ items = R.Displays(page.items) }, { __index = page })
 	local rows = built.items
 	if page.flow and #page.flow > 0 then
 		rows = {}
@@ -637,7 +622,7 @@ draw = function()
 	end
 	if not ui.root:IsShown() and not InCombatLockdown() then layout(frame) end
 	local built = buildCurrent()
-	if built then built = displayPage(built) end
+	if built then built = layoutRows(built) end
 	K.built = built
 	if not built then return end
 

@@ -80,12 +80,11 @@ local function factLines(it, placed)
 		local status = join(", ", reaction and (reaction:sub(1, 1):upper() .. reaction:sub(2)) or nil, levels(e))
 		if status ~= "" then out[#out + 1] = status end
 		if e.kills > 0 then out[#out + 1] = ("Killed %s"):format(S.Count(e.kills)) end
-		local worth, skin, coin = Loot.killWorth(e.npc)
-		if worth then
-			out[#out + 1] = ("Kill worth %s"):format(money(worth))
-			if skin > 0 then out[#out + 1] = ("Skinning %s"):format(money(skin)) end
-			if coin > 0 then out[#out + 1] = ("Coin %s"):format(money(coin)) end
-		end
+		local worth, skin, coin, _, missing = Loot.killWorth(e.npc)
+		if worth then out[#out+1] = "Kill worth ~" .. money(worth) end
+		if missing and missing > 0 then out[#out+1] = ("%d unpriced"):format(missing) end
+		if skin and skin.worth then out[#out+1] = "Per skin ~" .. money(skin.worth) end
+		if coin and coin > 0 then out[#out+1] = "Mean coin " .. money(coin) end
 	end
 	local heat = Entity.heatRow(e, it.map, placed, heatOptions(e, it.map))
 	if heat then out[#out + 1] = "Heat: " .. heat[2] end
@@ -265,7 +264,7 @@ function Preview.drawPeek(peek, y)
 			costW = math.max(costW, Rows.measureText("row", costs[i], 0))
 		end
 		local total = peek.total
-		local totalWords = total and (total.checking and "checking" or S.Money(total.copper))
+		local totalWords = total and (total.checking and "checking" or total.copper and S.Money(total.copper) or "Unpriced")
 		if totalWords then costW = math.max(costW, Rows.measureText("row", totalWords, 0)) end
 		-- the rows the height holds, the total's line and a line of how many more kept
 		local foot = total and pitch + 6 or 0
@@ -310,7 +309,7 @@ function Preview.drawPeek(peek, y)
 			UI.peekRule:Fit()
 			UI.peekRule:Show()
 			y = y - AIR
-			words("row", total.least and "At least" or "Total", S.LABEL, nameX, y, nameW, false)
+			words("row", total.missing > 0 and ("%d short"):format(total.missing) or total.estimate and "Estimate" or "To spend", S.LABEL, nameX, y, nameW, false)
 			words("row", totalWords, total.checking and S.CAPTION or S.PARCHMENT, costEnd, y, 0, false, "TOPRIGHT")
 			y = y - S.SIZE.row - AIR
 		end
@@ -373,7 +372,7 @@ local function previewContents()
 	local it = UI.items[UI.stops[Rows.shownStop()] or 0]
 	local top = nav:Top()
 	if UI.spellTip then UI.spellTip:Hide() end
-	local target = it and it.go and it.go.key
+	local target = it and it.dest and it.dest.place.key
 	local id = target and tonumber(target:match("^spell:(%d+)$"))
 	UI.previewSpell = id
 	if id or top.place.set == "spells" or top.place.key and top.place.key:match("^spell:") and not target then
@@ -415,7 +414,7 @@ local function previewContents()
 				chartFilters(top)
 			end
 		else
-			rows = MK.priceRows(f, q)
+			rows = MK.priceRows(f)
 			for _, l in ipairs(it and not it.e and it.whyLines or {}) do lines[#lines + 1] = l end
 		end
 		-- A quote owns one caption throughout the visit, including an unavailable or pending read.
@@ -455,7 +454,7 @@ local function previewContents()
 		return
 	end
 	if it and it.e and it.map then
-		sub = P.subject(it.e, it.map, it.placed)
+		sub = P.subject(it.e, it.map, it.placed, it.service)
 		sub.set = UI.items
 	elseif it and it.map and it.placed then
 		-- a place of no thing (where a quest's objective ticked): its spots, marked with the row's art
@@ -500,6 +499,11 @@ local function previewContents()
 	else
 		lines = factLines(it or (pageThing and { e = pageThing, map = sub and sub.map, placed = sub and sub.placed }) or nil, sub.placed)
 	end
+	local width = UI.mini:GetWidth()
+	local room = UI.preview:GetHeight() - 2 * MAP_INSET - WELL_PAD
+	local card = thingRows and UI.factSummary:Plan(thingRows, width, math.max(0, room - UI.baseMapH))
+	local height = card and math.min(width * 2/3, room - card.totalH) or UI.baseMapH
+	UI.mini:SetHeight(math.max(1, math.floor(height)))
 	if top.place.kind == "home" and not UI.homeRoom then Map.noMap() else Map.drawMap(sub) end
 	local y = -(UI.mini:IsShown() and (MAP_INSET + UI.mini:GetHeight() + WELL_PAD) or S.CLEAR)
 	y = captions(lines, y)
@@ -519,8 +523,8 @@ local function previewContents()
 	local rows = thingRows or zoneRows
 	if rows then
 		if zoneRows then y = y - S.SUMMARY.headH + WELL_PAD end
-		UI.factSummary:Set(rows, MAP_INSET, y, math.max(1, UI.preview:GetWidth() - 2 * MAP_INSET),
-			math.max(0, UI.preview:GetHeight() + y - MAP_INSET))
+		if card and UI.mini:IsShown() then UI.factSummary:Paint(card, MAP_INSET, y, width)
+		else UI.factSummary:Set(rows, MAP_INSET, y, width, math.max(0, UI.preview:GetHeight() + y - MAP_INSET)) end
 	else
 		UI.factSummary:Hide()
 	end
@@ -638,6 +642,7 @@ function Preview.layout(kind, paneW, paneH)
 	local h = full and paneH - MAP_FOOT - (WC.Mouse() and CONTROL or 0)
 		or math.min(w * 2 / 3, paneH / 2)
 	h = math.max(1, math.floor(h))
+	UI.baseMapH = h
 	UI.mini:SetSize(w, h)
 	UI.chart:SetSize(w, h)
 	if chartMouse then chartFilters(nav:Top()) end

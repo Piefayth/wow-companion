@@ -287,7 +287,7 @@ WC.Provide("mapArt", "Compendium", {
 	new = function(parent) return C.MapArt and C.MapArt.New(parent) or nil end,
 	look = function() return C.MapArt and C.MapArt.LOOK or nil end,
 	size = function(map) return C.Map and C.Map(map) or nil end,
-	fusedColor = function(...) if C.MapArt then return C.MapArt.FusedColor(...) end end,
+	paintDensity = C.MapArt.PaintDensity,
 }, { rank = 10 })
 
 -- Structured Compendium read-only summary for Core/Agent panels (Harvest vs Claims kept apart).
@@ -612,6 +612,7 @@ local function instanceSummary(mapId)
 end
 
 WC.Provide("compendium", "Compendium", {
+	context = C.Game.Context,
 	map = thingMap,
 	thing = function(kind, id)
 		local num = tonumber(id)
@@ -714,11 +715,6 @@ if WC.Pages and WC.Pages.Register then
 				local z = tonumber(arg)
 				return P.list("zonequests", z or arg, z and ((zoneName(z) or ("Zone " .. z)) .. ": quests") or "Quests")
 			end
-			if set == "section" and arg then
-				local key, label = tostring(arg):match("^(.-)|(.*)$")
-				local title = (key and P.thingName(key) or "Section") .. (label and (": " .. label) or "")
-				return P.list("section", arg, title)
-			end
 			return P.list(set, arg, LIST_TITLES[set] or set)
 		end
 		return nil
@@ -810,7 +806,7 @@ if WC.Pages and WC.Pages.Register then
 		return false
 	end
 
-	local function convertModel(model, parsed, place, ctx)
+	local function bookPage(model, parsed, place, ctx)
 		local title = P.name(place)
 		if title == "?" and parsed.kind == "thing" then
 			local num = tonumber(parsed.arg)
@@ -837,21 +833,18 @@ if WC.Pages and WC.Pages.Register then
 		attachVisuals(page, parsed, ctx, model)
 		local pendingLabel = nil
 		local filled = 0
-		local wantPart = ctx and ctx.part and ctx.part:lower() or nil
-		local curSection = nil
+		local part = ctx and ctx.part
+		local include = not part
 		for i, r in ipairs(model.items or {}) do
 			if place.set == "spells" and #page.items == FX.SHOWN then
-				page.lines[#page.lines + 1] = { text = model.count and ("Open Spells to search all " .. model.count) or "Updating spells" }
+				page.items[#page.items+1] = WC.Row.Command { key = "spell-search", name = "Search all spells",
+					action = { words = "Search", fn = function() C.OpenPlace(nil, place) end } }
 				break
 			end
 			if r.heading then
-				curSection = r.heading:lower()
-				if not wantPart or curSection:find(wantPart, 1, true) then
-					pendingLabel = r.heading:upper()
-				else
-					pendingLabel = nil
-				end
-			elseif r.kind ~= "field" and (not wantPart or not curSection or curSection:find(wantPart, 1, true)) then
+				include = not part or part == (r.part or r.key)
+				pendingLabel = include and r.heading:upper() or nil
+			elseif include and r.kind ~= "field" then
 				if r.resolve and (place.set == "spells" or filled < 40) then
 					filled = filled + 1
 					r = List.resolve(r)
@@ -876,50 +869,24 @@ if WC.Pages and WC.Pages.Register then
 					if r.pending then
 						page.hasLive, page.waiting = true, true
 						local load = { words = r.note }
-						if r.note == Item.CHECKING_LOCAL then
-							if not C.Ready() then
-								load.done, load.total = C.ReadProgress()
-								C.Read()
-							else
-								load.done, load.total = FX.localItemProgress()
-							end
+						if r.pending == "journal" then
+							load.done, load.total = Store.loading.journal.progress()
+							if not C.Ready() then C.Read() end
 						end
 						page.lines[#page.lines + 1] = { loading = load }
 					else
 						page.lines[#page.lines + 1] = { text = r.note, kind = "dim" }
 					end
 				elseif r.name and r.name ~= "" then
-					local right = r.right
-					if (not right or right == "") and r.cols and #r.cols > 0 then
-						right = table.concat(r.cols, "  ")
-					end
-					local detail = r.under
-					if right and #right > 24 and not right:find("|T", 1, true) and (not detail or detail == "") then
-						detail, right = right, nil
-					end
-					local toAddr = r.go and WC.Pages.FromPlace(r.go) or nil
-					local spot = spotFromBookRow(r)
-					local row = {
-						key = r.key or ("book:" .. i),
-						name = r.name,
-						detail = detail,
-						right = right,
-						icon = r.atlas or r.icon,
-						atlas = r.atlas ~= nil and true or false,
-						mark = type(r.mark) == "table" and r.mark or (r.mark and S.GOLD or nil),
-						dim = r.dim,
-						spot = spot,
-					}
-					if toAddr then
-						row.kind = "door"
-						row.to = toAddr
-					elseif r.action and r.action.macro then
-						row.kind = "command"
-						row.press = r.action
-					end
-					if spot then
-						row.square = WC.Aim.Guide("Compendium", spot)
-						if not page.placeSpot then page.placeSpot = spot end
+					local row = setmetatable({ kind = WC.Row.Kind(r, place.id) }, { __index = r })
+					row.detail = r.under
+					if (not r.right or r.right == "") and r.cols then row.right = table.concat(r.cols, "  ") end
+					if r.atlas then row.icon, row.atlas = r.atlas, true end
+					if r.mark == true then row.mark = S.GOLD end
+					row.spot = spotFromBookRow(r)
+					if row.spot then
+						row.secondary = WC.Aim.Guide("Compendium", row.spot)
+						page.placeSpot = page.placeSpot or row.spot
 					end
 					if pendingLabel then row.label, pendingLabel = pendingLabel, nil end
 					page.items[#page.items + 1] = row
@@ -955,7 +922,7 @@ if WC.Pages and WC.Pages.Register then
 			local model = List.of(ent)
 			ent.order, ent.query, ent.shownRows = model.order, model.query, model.shownRows
 			if not model then return nil end
-			return convertModel(model, parsed, place, ctx)
+			return bookPage(model, parsed, place, ctx)
 		end,
 		canTab = function()
 			local Comp = C.Sources.Companion()
@@ -991,12 +958,12 @@ if WC.Pages and WC.Pages.Register then
 			local lines = mk and mk.lines and mk.lines(id, house) or {}
 			local items = {
 				{ kind = "door", key = "chart:item:" .. id, label = "ITEM", name = WC.ItemName(id) or ("Item " .. id),
-					icon = R.ItemIcon(id), to = "item:" .. id },
+					icon = R.ItemIcon(id), dest = WC.Row.To("item:" .. id) },
 			}
 			local Comp = C.Sources.Companion()
 			if Comp and Comp.CanOpen and Comp.CanOpen("buy", id) then
 				items[#items + 1] = { kind = "door", key = "chart:buy:" .. id, name = "View listings",
-					detail = "Counter", to = "counter:buy:" .. id }
+					detail = "Counter", dest = WC.Row.To("counter:buy:" .. id) }
 			end
 			return {
 				address = parsed.raw,

@@ -1,21 +1,6 @@
--- The loot record read for showing (WC.LootData, for the Compendium's pages and the
--- tooltips): what a creature, node or session is worth (D.Haul: what the session or
--- all time gave, by what gave it).
--- A kill's loot is over its corpses with a known result; skinning, herbs,
--- ore and pickpocketing each over its own windows, since any corpse of a
--- creature gives them (another player's kill too, which has no loot result);
--- a creature's total is its loot plus each gathering; pickpocketing, and a
--- gathering's shares by Bountiful Harvest rank, are apart, as are quest items,
--- each over the corpses seen while a quest needed it. Prices are the price
--- provider's auction price (the player's own scans) after a faction house's cut,
--- or the vendor's when that pays more; a container is worth at least what
--- opening it gives on average (D.Opening).
-
+-- Coin is observed. Item values are projections at the home house, never receipts.
 local D = {}
 WC.LootData = D
-
-local HOME_CUT = 0.05
-D.HOME_CUT = HOME_CUT
 local SOURCES = { { "skin", "Skinning" }, { "herb", "Herbalism" }, { "mine", "Mining" } }
 local cache = {}
 
@@ -32,73 +17,51 @@ local function cached(key, make)
 	return v
 end
 
--- What a sealed writ opens into: one Craftsman's Writ of its tier, at random.
--- The client's own tables say which writ is which tier (each one's name
--- description: Journeyman, Expert, Artisan), and each tier is one run of item
--- ids (tools/gamedata.py, build 71091). Every order of the tier is counted
--- alike: the server's odds are not in the client.
-local POOLS = { [262888] = { 264011, 264055 }, [262889] = { 264056, 264115 }, [262890] = { 264116, 264160 } }
+local prices = WC.Module("LootPrices")
+prices:On("MARKET_SCAN", D.Changed)
+prices:Event("ITEM_DATA_LOAD_RESULT", D.Changed)
 
--- What one opening of a container is worth on average, and what that rests
--- on: a sealed writ by its tier's orders ("orders", how many have an auction
--- price, of how many), anything else by what the player's own openings gave
--- ("opened", times). Nil when nothing is known, or while it is being priced
--- (one inside itself).
-local opening = {}
-function D.Opening(id)
-	if opening[id] then return nil end
-	local pool, rec = POOLS[id], WowCompanionLootDB and WowCompanionLootDB.containers and WowCompanionLootDB.containers[id]
-	if not pool and not (rec and rec.n > 0) then return nil end
-	opening[id] = true
-	local p = WC.Use("price")
-	local worth, priced, of = 0, 0, 0
-	local basis
-	if pool then
-		for item = pool[1], pool[2] do
-			worth, of = worth + D.Price(item), of + 1
-			if p and p.auction and p.auction(item) then priced = priced + 1 end
-		end
-		worth = worth / of
-		basis = ("%d orders, %d priced"):format(of, priced)
-	else
-		worth, of = rec.c or 0, rec.n
-		for item, r in pairs(rec.i) do worth = worth + r.q * D.Price(item) end
-		worth = worth / of
-		basis = ("%d opened"):format(of)
-	end
-	opening[id] = nil
-	return worth, basis
+function D.Price(item)
+	local p, ask, house, at = WC.Use("price")
+	if p and p.snapshot then ask, house, at = p.snapshot(item) end
+	local net = ask and ask * (1 - WC.House.Cut(house))
+	local sell = select(11, C_Item.GetItemInfo(item))
+	if sell and sell > 0 and (not net or sell >= net) then return sell, "vendor" end
+	if net and net > 0 then return net, house, at end
 end
 
-function D.Price(id)
-	return cached("p" .. id, function()
-		local p = WC.Use("price")
-		local auction = p and p.auction and p.auction(id)
-		local sell = select(11, C_Item.GetItemInfo(id))
-		return math.max(auction and auction * (1 - HOME_CUT) or 0, sell or 0, (D.Opening(id)) or 0)
-	end)
-end
-
--- { id, n, q, worth, each } best first: worth is the drops' share over `per` (what they add to
--- a kill), each what one drop is worth (its average stack), which is what a drop's row shows
 function D.Drops(items, per)
-	local out, total = {}, 0
+	local out, total, missing = {}, nil, 0
 	for id, r in pairs(items or {}) do
-		local worth = r.q * D.Price(id) / per
-		total = total + worth
-		out[#out + 1] = { id = id, n = r.n, q = r.q, worth = worth, each = r.n > 0 and r.q / r.n * D.Price(id) or 0 }
+		local price, basis, at = D.Price(id)
+		local amount = price and r.q * price
+		if not price then missing = missing + r.q end
+		if amount and per > 0 then total = (total or 0) + amount / per end
+		out[#out + 1] = { id = id, n = r.n, q = r.q, basis = basis, at = at,
+			worth = amount and per > 0 and amount / per or nil, each = amount and r.n > 0 and amount / r.n or nil }
 	end
 	table.sort(out, function(a, b)
-		if a.worth ~= b.worth then return a.worth > b.worth end
+		if a.worth ~= b.worth then return b.worth == nil or a.worth ~= nil and a.worth > b.worth end
 		return a.id < b.id
 	end)
-	return out, total
+	return out, total, missing
 end
 
-local function section(label, tally, corpses)
-	local drops, worth = D.Drops(tally.i, corpses)
-	local coin = (tally.c or 0) / corpses
-	return { label = label, times = tally.n, coin = coin, drops = drops, worth = coin + worth }
+local function section(kind, label, tally, times)
+	local drops, worth, missing = D.Drops(tally.i, times)
+	local coin = times > 0 and (tally.c or 0) / times or nil
+	if coin and (coin > 0 or missing == 0) then worth = coin + (worth or 0) end
+	return { kind = kind, label = label, times = times, coin = coin, drops = drops, worth = worth, missing = missing }
+end
+
+function D.Opening(id)
+	local rec = WowCompanionLootDB and WowCompanionLootDB.containers and WowCompanionLootDB.containers[id]
+	if not rec or rec.n <= 0 then return end
+	local s = section("open", "Opened", rec, rec.n)
+	local mixed = rec.mixed or 0
+	local basis = ("%d opened, %d unpriced"):format(rec.n, s.missing)
+	if mixed > 0 then basis = basis .. (", %d with unknown contents"):format(mixed) end
+	return (mixed == 0 or s.worth and s.worth > 0) and s.worth or nil, basis, s.missing
 end
 
 -- a creature's name (the record keeps none of its own): the game's, else other players' record of
@@ -111,16 +74,14 @@ end
 local function model(id, m)
 	local corpses = m.n + m.e
 	local e = { id = id, m = m, name = D.NpcName(id) or ("Creature " .. id), kills = m.k, last = m.l, corpses = corpses }
-	local body = section("Corpses", m, corpses)
-	body.times = corpses
+	local body = section("drop", "Drops", m, corpses)
 	e.sections = { body }
-	e.worth = body.worth
+	e.worth, e.missing = body.worth, body.missing
 	for _, source in ipairs(SOURCES) do
 		local g = m.g and m.g[source[1]]
 		if g then
-			local s = section(source[2], g, g.n)
+			local s = section(source[1], source[2], g, g.n)
 			e.sections[#e.sections + 1] = s
-			e.worth = e.worth + s.worth
 			-- its share at each Bountiful Harvest rank, when there is more than one
 			-- (what came before ranks were recorded counts as one)
 			local groups, ranked = 0, 0
@@ -128,32 +89,26 @@ local function model(id, m)
 			if ranked < g.n then groups = groups + 1 end
 			if groups > 1 then
 				for rank, t in pairs(g.r) do
-					local r = section(("%s, Bountiful Harvest %d"):format(source[2], rank), t, t.n)
+					local r = section(source[1] .. rank, ("%s, Bountiful Harvest %d"):format(source[2], rank), t, t.n)
 					r.apart = true
 					e.sections[#e.sections + 1] = r
 				end
 			end
 		end
 	end
-	-- a quest item while a quest needed it: each over the corpses then (without the
-	-- quest, it is an ordinary drop)
-	-- (apart from the creature's worth: while a quest needs it, it goes to the quest)
-	local quest, questWorth = {}, 0
+	local quest = {}
 	for name, of in pairs(m.w or {}) do
 		local r = m.q and m.q[name]
-		if r then
-			local worth = r.q * D.Price(r.id) / of
-			questWorth = questWorth + worth
-			quest[#quest + 1] = { id = r.id, n = r.n, q = r.q, of = of, worth = worth,
-				each = r.n > 0 and r.q / r.n * D.Price(r.id) or 0 }
+		if r and of > 0 then
+			quest[#quest + 1] = { id = r.id, n = r.n, q = r.q, of = of, needed = name }
 		end
 	end
 	if #quest > 0 then
-		table.sort(quest, function(a, b) return a.n / a.of > b.n / b.of end)
-		e.sections[#e.sections + 1] = { label = "While a quest needed it", coin = 0, drops = quest, worth = questWorth, apart = true }
+		table.sort(quest, function(a, b) return a.id < b.id end)
+		e.sections[#e.sections + 1] = { kind = "quest", label = "While a quest needed it", drops = quest }
 	end
 	if m.g and m.g.pick then
-		local s = section("Pickpocket", m.g.pick, m.g.pick.n)
+		local s = section("pick", "Pickpocketed", m.g.pick, m.g.pick.n)
 		s.apart = true
 		e.sections[#e.sections + 1] = s
 	end
@@ -254,7 +209,8 @@ function D.GroupMob(id) return mobOf("party", id) end
 -- Loot.lua's session runs) or "all" (every tally kept: creatures' corpses and gatherings, a group's
 -- too, objects, fishing, containers). { runs = { { key, n windows, c copper, i = items } }, at
 -- (the session's start), k kills }. Items as Loot.lua keeps them: [id] = { n, q }.
-D.RUNS = { "kill", "gather", "fish", "open" }
+D.RUNS = { "kill", "skin", "herb", "mine", "pick", "party:kill", "party:skin", "party:herb",
+	"party:mine", "party:pick", "gather", "fish", "open" }
 local function merge(into, tally)
 	into.n, into.c = into.n + (tally.n or 0), into.c + (tally.c or 0)
 	for id, r in pairs(tally.i or {}) do
@@ -276,11 +232,12 @@ function D.Haul(scope)
 			for key, t in pairs(s.g or {}) do if by[key] then merge(by[key], t) end end
 			return out
 		end
-		for _, of in ipairs({ d.mobs or {}, d.party or {} }) do
+		for i, of in ipairs({ d.mobs or {}, d.party or {} }) do
+			local prefix = i == 1 and "" or "party:"
 			for _, m in pairs(of) do
 				out.k = out.k + (m.k or 0)
-				merge(by.kill, m)
-				for _, g in pairs(m.g or {}) do merge(by.kill, g) end
+				merge(by[prefix .. "kill"], m)
+				for kind, g in pairs(m.g or {}) do merge(by[prefix .. kind], g) end
 			end
 		end
 		for _, o in pairs(d.nodes or {}) do merge(by.gather, o) end

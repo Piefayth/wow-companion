@@ -38,10 +38,10 @@ local function buildFront()
 			key = "plan:" .. plan,
 			name = plan,
 			right = ("%d of %d"):format(done, #stops),
-			to = "plan:" .. plan,
+			dest = WC.Row.To("plan:" .. plan),
 			slab = { stops = states, next = to and (to.name or "A stop") or "Done", away = to and away(to.steps[1]) or "" },
 			spot = w,
-			square = E.CurrentStep(plan, true) and { words = "Guide me", fn = function()
+			secondary = E.CurrentStep(plan, true) and { words = "Guide me", fn = function()
 				local e = E.CurrentStep(plan, true)
 				if e then E.Aim(e) end
 			end } or nil,
@@ -159,7 +159,7 @@ local function buildErrand(id)
 			kind = "command",
 			key = "errand:press:" .. e.id,
 			name = st.press.words or st.verb or "Act",
-			press = st.press,
+			action = st.press,
 		}
 		if firstAct then row.label, firstAct = "ACTIONS", false end
 		items[#items + 1] = row
@@ -168,7 +168,7 @@ local function buildErrand(id)
 			kind = "command",
 			key = "errand:press:" .. e.id,
 			name = st.verb or "Act",
-			cant = st.cant,
+			action = { cant = st.cant },
 		}
 		if firstAct then row.label, firstAct = "ACTIONS", false end
 		items[#items + 1] = row
@@ -180,7 +180,7 @@ local function buildErrand(id)
 			name = "Guide me",
 			detail = w.name,
 			spot = w,
-			press = { words = "Guide me", fn = function() E.Aim(e) end },
+			action = { words = "Guide me", fn = function() E.Aim(e) end },
 		}
 		if firstAct then row.label, firstAct = "ACTIONS", false end
 		items[#items + 1] = row
@@ -189,7 +189,7 @@ local function buildErrand(id)
 	-- Onward links to the errand's plan and subject item / NPC / object / quest
 	local firstLink = true
 	local function addLink(key, name, to, detail)
-		local row = { kind = "door", key = key, name = name, detail = detail, to = to }
+		local row = { kind = "door", key = key, name = name, detail = detail, dest = WC.Row.To(to) }
 		if firstLink then row.label, firstLink = "RELATED", false end
 		items[#items + 1] = row
 	end

@@ -209,10 +209,10 @@ local function addressDoor(addr, label, detail, keyPrefix)
 		right = right, rightSample = rightSample,
 		icon = icon,
 		atlas = atlas,
-		to = addr,
+		dest = WC.Row.To(addr),
 		spot = spot,
 	}
-	row.square = WC.Aim.Guide("Panel", spot)
+	row.secondary = WC.Aim.Guide("Panel", spot)
 	return row
 end
 
@@ -311,11 +311,11 @@ local function addMap(out, sec)
 		local detail = spot and mark.note
 			or (not spot and (subject and subject.loading and subject.loading.words or "No recorded position on this map")) or nil
 		out.items[#out.items + 1] = {
-			kind = mark.to and "door" or "thing", key = key, to = mark.to,
+			kind = mark.to and "door" or "thing", key = key, dest = WC.Row.To(mark.to),
 			label = i == 1 and (sec.label or (sec.route and "ROUTE" or "MARKS")) or nil,
 			name = sec.route and ("%d. %s"):format(i, name) or name, detail = detail,
 			right = yd and S.Yards(yd) or "", rightSample = S.YARD_SAMPLE, icon = atlas, atlas = true,
-			spot = spot, mapMarkKey = key, square = WC.Aim.Guide("Panel", spot),
+			spot = spot, mapMarkKey = key, secondary = WC.Aim.Guide("Panel", spot),
 		}
 		out.placeSpot = out.placeSpot or spot
 	end
@@ -478,7 +478,7 @@ local COMPARE_WORDS = {
 }
 local function compareData(rawAddr, idx, comp, mk)
 	local door = addressDoor(rawAddr, nil, nil, "cmp:" .. idx .. ":")
-	local addr = door.to or rawAddr
+	local addr = WC.Row.Address(door) or rawAddr
 	local p = WC.Pages and WC.Pages.Parse and WC.Pages.Parse(addr)
 	local metrics = {}
 	if p and (p.domain == "equip" or (p.domain == "compendium" and p.kind == "thing" and p.sub == "item")) then
@@ -593,7 +593,7 @@ local function addList(out, sec)
 				key = "list:" .. idx .. ":" .. (e.label or e.macro),
 				name = e.label or "Run",
 				detail = e.note,
-				press = { words = e.label or "Run", macro = e.macro, hold = e.cost and WC.HOLD or nil, cost = e.cost == true },
+				action = { words = e.label or "Run", macro = e.macro, hold = e.cost and WC.HOLD or nil, cost = e.cost == true },
 			}
 		elseif type(e.page) == "table" then
 			local subTitle = e.page.title or e.label or ("Option " .. idx)
@@ -602,7 +602,7 @@ local function addList(out, sec)
 				key = "list:page:" .. idx .. ":" .. subTitle,
 				name = e.label or subTitle,
 				detail = e.note or e.detail,
-				go = { id = "sub:" .. idx .. ":" .. subTitle, title = subTitle, spec = e.page },
+				dest = WC.Row.Place { id = "sub:" .. idx .. ":" .. subTitle, title = subTitle, spec = e.page },
 			}
 		elseif e.map and e.x and e.y then
 			local spot = { map = e.map, x = e.x, y = e.y, name = e.label or spotLabel(e) or "A spot on the map" }
@@ -615,7 +615,7 @@ local function addList(out, sec)
 				right = yd and S.Yards(yd) or "", rightSample = S.YARD_SAMPLE,
 				icon = "Waypoint-MapPin-Untracked", atlas = true,
 				spot = spot,
-				square = WC.Aim.Guide("Panel", spot),
+				secondary = WC.Aim.Guide("Panel", spot),
 			}
 		end
 		if row then
@@ -681,16 +681,16 @@ local function addPlan(out, sec)
 			icon = mark or (done and "common-icon-checkmark" or "talents-node-circle-gray"), atlas = true, iconSize = 14,
 			tint = not mark and (done and S.BRONZE_LIT or { S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.6 }) or nil,
 			state = { words = statusWords or (done and "Done" or st.note or ""), tone = tone, count = countText, away = yd and S.Yards(math.floor(yd + 0.5)) or "" },
-			to = targetAddr,
+			dest = WC.Row.To(targetAddr),
 			spot = spot, mapMarkKey = spot and ("planstep:" .. i) or nil,
 		}
 		if own then
 			row.key, row.mapMarkKey = "planstep:" .. i, spot and ("planstep:" .. i) or nil
 		else
 			if macro then
-				row.press = { words = name, macro = macro, hold = st.cost and WC.HOLD or nil, cost = st.cost == true }
+				row.action = { words = name, macro = macro, hold = st.cost and WC.HOLD or nil, cost = st.cost == true }
 			end
-			row.square = WC.Aim.Guide("Panel", spot)
+			row.secondary = WC.Aim.Guide("Panel", spot)
 		end
 		if i == 1 then row.label = (sec.label or "PLAN"):upper() end
 		out.items[#out.items + 1] = row
@@ -836,41 +836,26 @@ end
 local function addActions(out, sec, openInTab)
 	local first = true
 	for i, b in ipairs(sec.buttons or {}) do
-		local n = 0
-		for _, key in ipairs({ "macro", "guide", "pin", "to" }) do
-			if b[key] ~= nil then n = n + 1 end
-		end
 		local label = b.label
-		if n == 1 and type(label) == "string" and label:find("%S") and (b.macro == nil or type(b.macro) == "string" and b.macro:find("%S")) then
-			local row = { kind = "command", key = "act:" .. i .. ":" .. label, name = label, detail = b.detail }
-			if b.macro then
-				row.press = { words = label, macro = b.macro, hold = b.cost and WC.HOLD or nil, cost = b.cost == true }
-			elseif b.guide then
-				local spot = resolvePlace(b.guide)
-				row.spot = spot
-				row.detail = b.detail or (spot and spotLabel(spot)) or nil
-				row.press = WC.Aim.Guide("Panel", spot, label)
-				if not row.press then row.cant = spot and "Unavailable" or "Unknown" end
-			elseif b.pin then
-				local spot = resolvePlace(b.pin)
-				row.spot = spot
-				row.detail = b.detail or (spot and spotLabel(spot)) or nil
-				row.press = PB.Pin(spot, label)
-				if not row.press then row.cant = spot and "Unavailable" or "Unknown" end
-			elseif b.to then
-				local addr = b.to
-				row.kind = "door"
-				if b.open_tab then
-					row.press = { words = label, fn = function() if openInTab then openInTab(addr) end end }
-					if not (WC.Pages and WC.Pages.CanOpenTab and WC.Pages.CanOpenTab(addr)) then row.cant = "Unavailable" end
-				else
-					row.to = addr
-					if not (WC.Pages and WC.Pages.CanResolve and WC.Pages.CanResolve(addr)) then row.cant = "Unavailable" end
-				end
-			end
-			if first then row.label, first = (sec.label or "ACTIONS"):upper(), false end
-			out.items[#out.items + 1] = row
+		local row = WC.Row.Command { key = "act:" .. i .. ":" .. label, name = label, detail = b.detail }
+		if b.macro then
+			row.action = { words = label, macro = b.macro, hold = b.cost and WC.HOLD or nil, cost = b.cost == true }
+		elseif b.guide or b.pin then
+			local spot = resolvePlace(b.guide or b.pin)
+			row.spot = spot
+			row.detail = b.detail or (spot and spotLabel(spot))
+			if b.guide then row.action = WC.Aim.Guide("Panel", spot, label)
+			else row.action = PB.Pin(spot, label) end
+			if not row.action then row.action = { cant = spot and "Unavailable" or "Unknown" } end
+		elseif b.open_tab then
+			row.action = { words = label, fn = function() openInTab(b.to) end }
+			if not (openInTab and WC.Pages.CanOpenTab(b.to)) then row.action.cant = "Unavailable" end
+		else
+			row.kind, row.dest = "door", WC.Row.To(b.to)
+			if not WC.Pages.CanResolve(b.to) then row.action = { cant = "Unavailable" } end
 		end
+		if first then row.label, first = (sec.label or "ACTIONS"):upper(), false end
+		out.items[#out.items + 1] = row
 	end
 end
 
@@ -979,7 +964,8 @@ local function flowOf(out, fn, answer)
 	local mine, k = {}, i0 + 1
 	while answer and k <= #out.items do
 		local it = out.items[k]
-		local first = it.to and it.kind == "door" and out.items[out.at[it.to] or 0]
+		local addr = WC.Row.Address(it)
+		local first = addr and out.items[out.at[addr] or 0]
 		if first then
 			-- what the later mention says that the row does not already: each meaning once on a row (a
 			-- metric or a label, never "2 kills" and "Kills logged 2"), in the later row's own order
@@ -996,7 +982,7 @@ local function flowOf(out, fn, answer)
 			if it.label and out.items[k + 1] and not out.items[k + 1].label then out.items[k + 1].label = it.label end
 			table.remove(out.items, k)
 		else
-			if it.to and it.kind == "door" then mine[it.to] = mine[it.to] or k end
+			if addr then mine[addr] = mine[addr] or k end
 			k = k + 1
 		end
 	end
@@ -1149,10 +1135,6 @@ function PB.Build(spec, viewKey, opts)
 		for i, sec in ipairs(sections) do
 			local first, previousMap = #out.items + 1, out.map
 			local ty = sec.kind
-			if ty == "compare" then
-				if not (sec.items and sec.items[1]) or (sec.current and #sec.current ~= #sec.items) then ty = nil end
-				for _, metric in ipairs(sec.metrics or {}) do if not COMPARE_COL[metric] then ty = nil end end
-			end
 			-- each thing once among the answer's sections (R16 hoj-2: the Emperor a row of the compare,
 			-- then his whole page embedded below it, his place said again): a whole page of a thing an
 			-- earlier section lists is refused, that row being already the door to the page; a part of
@@ -1225,7 +1207,7 @@ function PB.HistoryPlace(history, activeIdx, onSelect)
 			name = title,
 			detail = i == activeIdx and "Current" or nil,
 			right = h.at and S.Ago(h.at) or "", rightSample = S.AGE_SAMPLE,
-			press = { words = title, fn = function() onSelect(i) end },
+			action = { words = title, fn = function() onSelect(i) end },
 		}
 	end
 	return { id = "panel:history", title = "Panels", items = items, lines = {} }

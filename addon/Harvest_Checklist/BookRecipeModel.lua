@@ -35,7 +35,7 @@ end
 function Recipe.recipeRow(spell, right)
 	local key = "recipe:" .. spell
 	return { key = key, name = C.Recipes[spell][1], right = right or Recipe.learnShort(spell), icon = Recipe.recipeIcon(spell),
-		mark = (knownBy(spell)), link = { spell = spell }, go = P.thing(key) }
+		mark = (knownBy(spell)), link = { spell = spell }, dest = WC.Row.Place(P.thing(key)) }
 end
 local function teachers(spell)
 	local tutors = {}
@@ -131,6 +131,25 @@ function Recipe.makeWays(id)
 	end
 	return out
 end
+function Recipe.rewardQuests(id)
+	local qs, personal, seen = {}, Store.rewardsFor(id), {}
+	for q in pairs(personal) do seen[q] = true end
+	local ci = C.Claims.Item(id)
+	for _, q in ipairs(ci and ci.rewards or {}) do
+		local claim = FX.questSeen(q) and C.Claims.Quest(q)
+		if claim and not personal[q] then
+			for _, list in ipairs({ claim.items or {}, claim.choices or {} }) do
+				for _, reward in ipairs(list) do
+					if (type(reward) == "table" and reward.item or reward) == id then seen[q] = true break end
+				end
+			end
+		end
+	end
+	for q in pairs(seen) do qs[#qs + 1] = q end
+	table.sort(qs)
+	return qs, personal
+end
+
 -- An item's first way to get it, short, for a row in a list or a search (the design's right column:
 -- "AH 1g 88s", "Gorhak, Desolace", "drops", "quest reward", "no known source"): its words and
 -- whether no source is known (the row then in the unseen slate). Cheap: the newest scan, the
@@ -142,7 +161,7 @@ function Recipe.itemWayShort(id)
 	local house = Mk and MK.house()
 	if house then
 		local now = MK.latest(house, id)
-		if now.cheapest then return "AH " .. money(now.cheapest), false end
+		if now.cheapest then return "Last scan " .. money(now.cheapest), false end
 	end
 	local ci = C.Claims.Item(id)
 	local npc = ci and ci.vendors[1]
@@ -157,7 +176,7 @@ function Recipe.itemWayShort(id)
 	local kinds = {}
 	for _, key in ipairs(ci and ci.loot or {}) do
 		local l = C.Claims.Loot(key)
-		if l then kinds[Loot.lootKind(l)] = true end
+		if l then kinds[C.Claims.LootKind(l)] = true end
 	end
 	if ci and #ci.dropped > 0 then kinds.drop = true end
 	if ci and #ci.skinned > 0 then kinds.skin = true end
@@ -167,7 +186,7 @@ function Recipe.itemWayShort(id)
 		if kinds[w[1]] then return w[2], false end
 	end
 	if f.looted then return "drops", false end
-	if next(Store.rewardsFor(id)) then return "quest reward", false end
+	if #Recipe.rewardQuests(id) > 0 then return "quest reward", false end
 	if not localReady then return "", false end
 	if f.ah then return "seen at the auction house", false end
 	if f.seen then return "source not known", false end
@@ -222,29 +241,19 @@ end
 local function wareIn(rows, id)
 	for _, w in ipairs(rows or {}) do if w.item == id then return w end end
 end
--- what ware w costs at seller npc: its words (coin and what it costs besides; nil when none was read)
--- and its copper a unit when coin alone buys it. mine: the journal's read of the shop (Book's rows),
--- else other players' (Claims.Vendor's), at this character's standing (unknown: the lowest)
+-- Keep the actual lot price. Limited stock and an unknown standing cannot fund a plan.
 local function wareTerms(npc, w, mine)
-	if not w then return nil, nil end
+	if not w then return end
+	local standing = not mine and Store.standingWith(npc)
+	local words = mine and price(w) or Fmt.wareCost(w, standing, true)
+	local coin
 	if mine then
-		local words = price(w)
-		local coin = #costsOf(w.currencies) == 0 and #costsOf(w.items) == 0 and (w.price or 0) > 0
-		return words ~= "" and words or nil, coin and w.price / (w.stack or 1) or nil
-	end
-	local own = Store.standingWith(npc)
-	local words = Fmt.wareCost(w, own, true)
-	local c = own and (w.cost[own] or 0) > 0 and w.cost[own] or nil
-	if not c then
-		for st = 4, 8 do
-			local x = w.cost[st] or 0
-			if x > 0 and (not c or x < c) then c = x end
-		end
-	end
-	return words ~= "" and words or nil, #w.costs == 0 and c and c / (w.stack or 1) or nil
+		if w.stock == -1 and #costsOf(w.currencies) == 0 and #costsOf(w.items) == 0 then coin = w.price end
+	elseif standing and not w.limited and #w.costs == 0 then coin = w.cost[standing] end
+	return words ~= "" and words or nil, coin and coin > 0 and coin or nil
 end
 -- every seller of item id the records know, each once, the player's own reads first: { npc, src,
--- cost (its price in words), each (copper a unit, coin alone) }; named: with each its row (its page
+-- cost (its price in words), lot (copper per stack) }; named: with each its row (its page
 -- when it has one), name and zone too. Cheap: the evidence pack's sightings and other players' item
 -- index, never the journal's every entry (a recipe's preview asks it of each material)
 function Recipe.itemSellers(id, named)
@@ -252,8 +261,8 @@ function Recipe.itemSellers(id, named)
 	local function add(npc, w, mine)
 		if had[npc] then return end
 		had[npc] = true
-		local cost, each = wareTerms(npc, w, mine)
-		local s = { npc = npc, src = "npc:" .. npc, cost = cost, each = each }
+		local cost, lot = wareTerms(npc, w, mine)
+		local s = { npc = npc, src = "npc:" .. npc, cost = cost, lot = lot, stack = w and w.stack }
 		if named then
 			s.row = P.claimThingRow({ npc = npc })
 			s.name, s.place = s.row.name, Recipe.srcPlace(s.src, s.row)
@@ -271,45 +280,70 @@ function Recipe.itemSellers(id, named)
 	end
 	return out
 end
--- the cheapest known price of one of item id: the house's newest scan, or a seller's coin price; and
--- whether the records that would say it (the journal's shops) are still to be read: a price still
--- arriving, never "not known" (the 12-07 loading rule)
-function Recipe.cheapestEach(id)
-	local best
-	local house = Src.Market() and MK.house()
-	if house then best = MK.latest(house, id).cheapest end
-	for _, s in ipairs(Recipe.itemSellers(id)) do
-		if s.each and (not best or s.each < best) then best = s.each end
-	end
-	return best, not best and not FX.localItemsReady()
-end
--- recipe spell's materials' cost: { total (copper of those priced), missing, n, unread (a price
--- still arriving), each ({ [i] = { id, count, each, unread } }) }
-local function materialsCost(spell)
-	local r = C.Recipes[spell]
-	local out = { total = 0, missing = 0, n = 0, unread = false, each = {} }
-	for i = 1, #r[3], 2 do
-		local id, count = r[3][i], r[3][i + 1]
-		local each, unread = Recipe.cheapestEach(id)
-		out.n = out.n + 1
-		out.each[#out.each + 1] = { id = id, count = count, each = each, unread = unread }
-		if each then out.total = out.total + each * count
-		else
-			out.missing = out.missing + 1
-			out.unread = out.unread or unread
+-- Prefix costs consume finite house depth once. A vendor purchase always buys a whole lot.
+local function purchase(x, house)
+	local n = x.need
+	if n == 0 then x.cost, x.short = 0, 0 return end
+	local depth = house and MK.depth(house, x.id) or { rows = {}, units = 0 }
+	x.depth = depth
+	local costs, seller, filled = { [0] = 0 }, {}, 0
+	for _, row in ipairs(depth.rows) do
+		for _ = 1, math.min(n - filled, row.units) do
+			costs[filled+1], filled = costs[filled] + row.each, filled+1
 		end
+		if filled == n then break end
 	end
+	local shops = Recipe.itemSellers(x.id)
+	for i = 1, n do
+		for _, shop in ipairs(shops) do
+			if shop.lot and shop.stack and shop.stack > 0 then
+				local c = costs[math.max(0, i - shop.stack)] + shop.lot
+				if not costs[i] or c < costs[i] then costs[i], seller[i] = c, shop end
+			end
+		end
+		if not costs[i] then break end
+		filled = i
+	end
+	x.short, x.cost = n - filled, filled > 0 and costs[filled] or nil
+	x.unread = x.short > 0 and not FX.localItemsReady()
+	while seller[filled] do
+		local shop = seller[filled]
+		x.lots = x.lots or {}
+		x.lots[#x.lots+1] = shop
+		filled = math.max(0, filled - shop.stack)
+	end
+	x.auction = filled
+	x.estimate = x.lots ~= nil or filled > 0 and not depth.current
+end
+
+local function materialsCost(spell)
+	local r, by = C.Recipes[spell], {}
+	local out = { missing = 0, n = 0, each = {}, house = MK.chartHouse() }
+	for i = 1, #r[3], 2 do
+		local id = r[3][i]
+		if not by[id] then
+			local held = WC.LiveValue.Held(id)
+			by[id] = { id = id, count = 0, owned = held and held.bags }
+			out.n = out.n + 1
+			out.each[out.n] = by[id]
+		end
+		by[id].count = by[id].count + r[3][i+1]
+	end
+	for _, x in ipairs(out.each) do
+		x.need = x.owned and math.max(0, x.count - x.owned) or x.count
+		purchase(x, out.house)
+		if x.cost and x.need > 0 then out.total = (out.total or 0) + x.cost end
+		out.missing = out.missing + x.short
+		out.unread = out.unread or x.unread
+		out.estimate = out.estimate or x.estimate or not x.owned
+	end
+	if out.missing == 0 then out.total = out.total or 0 end
 	return out
 end
--- the materials' total in words: "Materials about 2g 62s", "at least" while a price is missing;
--- checking (its words) while one is still arriving
-local function materialsLine(m, checking)
-	if m.unread then return checking end
-	if m.missing == m.n then return "Materials: prices not known" end
-	if m.missing > 0 then
-		return "Materials at least " .. money(m.total >= 10000 and math.floor(m.total / 100) * 100 or math.floor(m.total))
-	end
-	return "Materials about " .. money(m.total >= 10000 and math.floor(m.total / 100 + 0.5) * 100 or m.total)
+local function materialsLine(m)
+	local cost = m.total and (m.estimate and "Estimated " or "To spend ") .. money(m.total) or nil
+	return join(" · ", cost, m.missing > 0 and ("%d short"):format(m.missing) or nil,
+		m.unread and "Checking merchants" or nil)
 end
 -- sellers' prices in words, one each (""; none read): the design's line when they differ, else nil.
 -- Which seller to visit turns on it, and nothing recorded says why (standing, clan, a change)
@@ -366,12 +400,12 @@ local function teacherRow(spell, npc)
 	end
 	return { key = "learn:npc:" .. npc, name = place and ("%s, %s"):format(base.name, place) or base.name, right = cost or "",
 		e = base.e, map = base.map, placed = base.placed, icon = base.e and base.icon or nil, atlas = base.e and base.atlas or ATLAS.trainer,
-		go = base.go, dim = base.dim, unseen = base.unseen }
+		dest = base.dest, quiet = base.quiet, unseen = base.unseen }
 end
 Recipe.LEARN_NONE = "Who teaches it: not known."
 function Recipe.learnItSection(spell)
 	local rows = {}
-	local sec = { label = "Learn it", right = "", rows = rows }
+	local sec = { part = "learn-it", label = "Learn it", right = "", rows = rows }
 	local mine, other = knownBy(spell)
 	if mine then rows[#rows + 1] = { key = "learn:you", note = "You know this." }
 	elseif other then rows[#rows + 1] = { key = "learn:another", note = "Another of your characters knows this." } end
@@ -383,7 +417,7 @@ function Recipe.learnItSection(spell)
 		local few = {}
 		for i = 1, 3 do few[i] = { name = npcName(teachers[i].npc) or "a trainer" } end
 		rows[#rows + 1] = { key = "learn:trainers", name = ("Taught by %d trainers"):format(#teachers), right = names(few, 2),
-			atlas = ATLAS.trainer, go = P.thing("teachers:" .. spell) }
+			atlas = ATLAS.trainer, dest = WC.Row.Place(P.thing("teachers:" .. spell)) }
 	end
 	-- a pattern: a door to it, then its sellers by name, zone and price (a door to them all when many)
 	local patterns = C.RecipePatterns[spell]
@@ -395,15 +429,15 @@ function Recipe.learnItSection(spell)
 			for _, s in ipairs(sellers) do
 				rows[#rows + 1] = { key = "learn:sell:" .. item .. ":" .. s.npc, name = s.place and ("%s, %s"):format(s.name, s.place) or s.name,
 					right = s.cost or "", e = s.row.e, map = s.row.map, placed = s.row.placed, icon = s.row.e and s.row.icon or nil,
-					atlas = s.row.e and s.row.atlas or ATLAS.vendor, go = s.row.go or P.thing(P.GET_KEY.sell .. ":" .. item),
-					dim = s.row.dim, unseen = s.row.unseen }
+					atlas = s.row.e and s.row.atlas or ATLAS.vendor, dest = s.row.dest or WC.Row.Place(P.thing(P.GET_KEY.sell .. ":" .. item)),
+					quiet = s.row.quiet, unseen = s.row.unseen }
 				costs[#costs + 1] = s.cost or ""
 			end
 			local differ = Recipe.pricesDiffer(costs)
 			if differ then rows[#rows + 1] = { key = "learn:differ:" .. item, note = differ } end
 		else
 			rows[#rows + 1] = { key = "learn:sellers:" .. item, name = ("Sold by %d vendors"):format(#sellers), right = names(sellers, 2),
-				atlas = ATLAS.vendor, go = P.thing(P.GET_KEY.sell .. ":" .. item) }
+				atlas = ATLAS.vendor, dest = WC.Row.Place(P.thing(P.GET_KEY.sell .. ":" .. item)) }
 		end
 	end
 	if not FX.localItemsReady() then
@@ -416,44 +450,54 @@ function Recipe.learnItSection(spell)
 	if said then rows[#rows + 1] = { key = "learn:notice", note = said } end
 	return sec
 end
--- Make it: each material, its count and its cheapest known price ("price not known" where none is;
--- "no known way to get it" where nothing answers how), and the total ("about", or "at least" while a
--- price is missing). nil for a recipe that takes nothing
 function Recipe.makeItSection(spell)
 	local m = materialsCost(spell)
 	if m.n == 0 then return nil end
 	local rows = {}
 	for _, x in ipairs(m.each) do
-		local right, none
-		if x.each then
-			right = ("x%g   %s each"):format(x.count, money(x.each))
-		elseif x.unread then
-			right = ("x%g   checking prices…"):format(x.count)
-		else
-			local _, slate = Recipe.itemWayShort(x.id)
-			none = slate
-			right = ("x%g   %s"):format(x.count, none and "no known way to get it" or "price not known")
+		local why = {}
+		local d = x.depth
+		if d and d.at then
+			why[#why+1] = ("%s · %s · %d units"):format(d.house, d.current and "Checked" or MK.ago(d.at), d.units)
+			for _, r in ipairs(d.rows) do why[#why+1] = ("%d × %s"):format(r.units, money(r.each)) end
 		end
-		rows[#rows + 1] = itemRow(x.id, right, none and { unseen = true } or nil)
+		for _, lot in ipairs(x.lots or {}) do
+			why[#why+1] = ("%s · %d for %s"):format(npcName(lot.npc), lot.stack, money(lot.lot))
+		end
+		local priceWords = x.need == 0 and "Ready" or x.cost and (x.estimate and "~" or "") .. money(x.cost) or "Unpriced"
+		local right = ("%s/%d   %s"):format(x.owned or "?", x.count, priceWords)
+		if x.short > 0 then right = right .. (" · %d short"):format(x.short) end
+		rows[#rows+1] = itemRow(x.id, right, { whyLines = why })
 	end
-	rows[#rows + 1] = { key = "make:total", note = materialsLine(m, "Materials: checking prices…") }
-	return { label = "Make it", right = "", rows = rows }
+	rows[#rows+1] = { key = "make:total", note = materialsLine(m) }
+	local product = C.Recipes[spell][2]
+	local id, qty = product[1], product[2]
+	if id and qty and m.house and m.total and m.missing == 0 then
+		local ask = MK.latest(m.house, id).cheapest
+		if ask then
+			local net = WC.House.Pays(qty * ask, m.house)
+			local margin = net - m.total
+			rows[#rows+1] = { key = "make:margin", note = ("If %d sell at the last %s low, %s after cut · projected cash margin %s%s. Excludes lost deposits and owned materials."):format(
+				qty, m.house, money(net), margin < 0 and "-" or "", money(math.abs(margin))) }
+		end
+	end
+	return { part = "make-it", label = "Make it", right = "Bags / needed", rows = rows }
 end
 -- Makes: the item, a door to its page, and the first way to have one otherwise (the house's listings)
 function Recipe.makesSection(spell)
 	local id, count = C.Recipes[spell][2][1], C.Recipes[spell][2][2]
 	if not id then return nil end
 	local right
-	local house = Src.Market() and MK.house()
+	local house = MK.chartHouse()
 	local now = house and MK.latest(house, id)
-	if now and now.cheapest then right = ("%d at the house from %s"):format(now.up, money(now.cheapest))
+	if now and now.cheapest then right = ("Last scan · %d from %s"):format(now.up, money(now.cheapest))
 	else
 		-- another way to have one; this very recipe's profession is not news on its page
 		right = (Recipe.itemWayShort(id))
 		if right == R.SkillLineName(C.ProfessionSpells[spell]) then right = "" end
 	end
 	if (count or 1) > 1 then right = join("   ", ("x%g"):format(count), right) end
-	return { label = "Makes", right = "", rows = { itemRow(id, right) } }
+	return { part = "makes", label = "Makes", right = "", rows = { itemRow(id, right) } }
 end
 -- the recipe's run and skill, "Armor Kits · skill 225" (the preview's and the record's head)
 function Recipe.skillWords(spell)
@@ -474,15 +518,15 @@ function Recipe.recipeSections(spell)
 	local out = { Recipe.recipeHead(spell), Recipe.learnItSection(spell) }
 	out[#out + 1] = Recipe.makeItSection(spell)
 	out[#out + 1] = Recipe.makesSection(spell)
-	out[#out + 1] = { label = "How we know", right = "", how = true, rows = { { key = "how", kind = "door", name = "Who was seen making, knowing or teaching it",
-		right = "", icon = NOTE_ICON, go = P.thing("learnhow:" .. spell) } } }
+	out[#out + 1] = { part = "how-we-know", label = "How we know", right = "", how = true, rows = { { key = "how", kind = "door", name = "Who was seen making, knowing or teaching it",
+		right = "", icon = NOTE_ICON, dest = WC.Row.Place(P.thing("learnhow:" .. spell)) } } }
 	return out
 end
 -- the trainers of spell, every one (Learn it's door when there are many)
 function Recipe.teacherSections(spell)
 	local rows = {}
 	for _, t in ipairs(Recipe.teachersOf(spell)) do rows[#rows + 1] = teacherRow(spell, t.npc) end
-	return { { label = "Taught by", right = tostring(#rows), rows = rows } }
+	return { { part = "taught-by", label = "Taught by", right = tostring(#rows), rows = rows } }
 end
 -- a pattern item's page: the recipes it teaches, and what Blizzard said of learning them
 function Recipe.teachesSection(id)
@@ -497,7 +541,7 @@ function Recipe.teachesSection(id)
 		if said then rows[#rows + 1] = { key = "teach:notice:" .. spell, note = said } end
 	end
 	if #rows == 0 then return nil end
-	return { label = "Teaches", right = "", rows = rows }
+	return { part = "teaches", label = "Teaches", right = "", rows = rows }
 end
 -- the witness phrases (tools/make_profession_spells.py's) as plain sentences, and where each came from
 local WITNESS = {
@@ -533,8 +577,8 @@ function Recipe.recipeHowSections(spell)
 		rows[#rows + 1] = { key = "rhow:notice", note = said }
 		rows[#rows + 1] = { key = "rhow:notice:link", note = "Blizzard's notes: " .. tostring(C.RecipeNoticeSource) }
 	end
-	return { { label = "Records", right = "", rows = rows },
-		{ label = "Credits", right = "", rows = { { key = "rhow:credits", kind = "door", name = "Credits", right = "", go = P.thing("credits:1"), icon = NOTE_ICON } } } }
+	return { { part = "records", label = "Records", right = "", rows = rows },
+		{ part = "credits", label = "Credits", right = "", rows = { { key = "rhow:credits", kind = "door", name = "Credits", right = "", dest = WC.Row.Place(P.thing("credits:1")), icon = NOTE_ICON } } } }
 end
 
 Recipe.CHECKING = "Checking what is known…"

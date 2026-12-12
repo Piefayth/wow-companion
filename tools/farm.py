@@ -1,55 +1,14 @@
-"""Farms for a level: what killing each creature is worth, from the player's own kills and other
-players' kills on Forever (EG Link), never a server emulator's database.
+"""Rank ordinary solo drops per resolved kill with Horde scan estimates.
 
-    python -I tools/guard.py tools/farm.py [level] [--character NAME] [--band N] [--top N] [--zone TEXT] [--sort COLUMN]
-                                         creatures within N levels (default 3) of the level
-                                         (default the character's), sorted on a column (SORTS,
-                                         default gph), most first
-    python -I tools/guard.py tools/farm.py mob <npc id | name>
-                                         one creature: your corpses and other players' side by side
-    python -I tools/guard.py tools/farm.py sources [item id | name] [--top N] [--days N]
-                                         the other way round: what gold left the house in its
-                                         scans of the last days, most first, and where each item
-                                         comes from (creatures, skins, nodes and chests, fishing,
-                                         containers, vendors, the game's recipes); one item: all
-                                         of its sources
-
-What it reads, every time (nothing remembered but EG Link's download, combined once a commit,
-eglink_pack.combined's cache):
-  - the loot recorder (WowCompanion_Loot's saved variables, as of the last reload): kills,
-    corpses opened or found empty with their coin and items, skins, and when each kill was (the pace)
-  - EG Link's Forever data (tools/data/eglink.py, pinned; Efficient Games, CC BY 4.0): what other
-    players' corpses gave (items, coin, skins), how many they opened or found empty, where each
-    creature died, its levels, kind (normal, elite, rare), creature type and reaction to each
-    side; the vendors' wares; what nodes, chests, fishing and containers gave. Every build of the
-    live product combined as the Compendium's data addon combines them (eglink_pack.Pack)
-  - the items' census (tools/items.py): each item's name, class, quality and vendor price; the
-    game's tables (tools/gamedata.py): the creature types' and zones' names, the recipes
-  - the scans of the character's faction's house, the last 3 days (tools/market.py): an item's
-    auction value is the lower of its lowest price each in the newest scan and the mean price
-    each of what left the house between scans (sold or cancelled), after the 5% cut. An item not
-    both listed now and seen leaving is worth its vendor price only (`mob` says which each is)
-  - the character: the newest export of the one named (--character, its first name), else the
-    newest export of any (character.txt, character-<slot>.txt); its level, side and Skinning
-
-A creature's worth per kill: every corpse with a known result, yours and other players', counted
-together (coin and each item per corpse; skins per skin taken, counted on every kill when the
-character's Skinning reaches the creature). Fewer than 20 corpses: the row says so. None anywhere:
-listed apart, as the ones worth 20 kills to measure. What no player's record holds is not known:
-respawn times and spawn counts are the server's, so a farm's pace is never capped by them.
-
-Each farm's columns: gph, the expected gold an hour of every drop; steady_gph, the same without
-gear and recipe drops; sd_h, the standard deviation of one hour's gold (each item's drops taken as
-independent counts whose variance is their mean, Poisson); per_kill; kills_h; corpses (how many
-corpses the worth rests on). Per hour: the creature's own measured pace, else the player's usual
-pace (their runs of kills, one kill within 2 minutes of the last). The usual pace is an
-assumption the output names: a creature that hits back or stands far apart can halve it.
+farm.py [LEVEL] [--zone TEXT] [--character NAME] [--band N] [--top N] [--sort per_kill|corpses]
+farm.py mob NAME_OR_ID
+farm.py sources
+Skinning has its own denominator. Disappearing listings do not establish a sale.
 """
 import collections
 import glob
 import os
 import re
-import statistics
 import sys
 import time
 
@@ -63,15 +22,9 @@ import game  # noqa: E402
 import eglink_pack  # noqa: E402
 
 CUT, PRICE_DAYS = 0.05, 3
-MEASURED = 20     # corpses with a known result before a creature's worth is called measured
-RUN_GAP = 120     # seconds between kills that still make one run
-RUN_KILLS = 10    # kills before a run counts toward a pace
-PACE_DAYS = 7     # the usual pace is the runs of these last days: the level and gear of now
 CRITTER = 8       # the game's CreatureType for critters
 ZONE = "3"        # the game's UiMap type of a zone (an instance's map is another)
-KINDS = ("coin", "grey", "cloth", "trade goods", "gear", "recipe", "other", "skin")
-GEAR_RECIPE = ("gear", "recipe")  # left out of steady_gph
-SORTS = ("gph", "steady_gph", "sd_h", "per_kill", "kills_h", "corpses")
+SORTS = ("per_kill", "corpses")
 NORMAL = ("normal", 0)  # EG's classification: the creatures dataset's word, the details' number
 
 
@@ -192,6 +145,12 @@ def gather_line(spell, names):
     return None
 
 
+def ordinary_items(record):
+    for item, (_, quantity, _, quest) in record["items"].items():
+        if not quest:
+            yield item, quantity
+
+
 def their_totals(pack, names):
     """{npc: totals} of other players' solo corpses (a group's are another kill: shared loot):
     corpses with a known result (opened or found empty), coin, {item: quantity}, and skins
@@ -199,7 +158,7 @@ def their_totals(pack, names):
     out = {}
     for key, l in pack.loot.items():
         kind, ident, flags = parse_key(key)
-        if kind != "npc" or "group" in flags:
+        if kind != "npc" or "group" in flags or "quest" in flags:
             continue
         t = out.setdefault(ident, {"corpses": 0, "coin": 0, "items": collections.Counter(),
                                    "skin": {"n": 0, "i": collections.Counter()}})
@@ -207,12 +166,12 @@ def their_totals(pack, names):
         if spell:
             if gather_line(spell, names) == "skin":
                 t["skin"]["n"] += l["windows"]
-                for item, (_, q, *_) in l["items"].items():
+                for item, q in ordinary_items(l):
                     t["skin"]["i"][item] += q
             continue
         t["corpses"] += l["windows"] + l["empty"]
         t["coin"] += l["copper"]
-        for item, (_, q, *_) in l["items"].items():
+        for item, q in ordinary_items(l):
             t["items"][item] += q
     return out
 
@@ -262,15 +221,19 @@ def kind(it):
     return "other"
 
 
-def left_house(days, house=None):
-    """The house's scans of the last days, oldest first, and {item: [units, copper, pairs]}: what
-    left between each two (sold or cancelled, market.gone) and in how many of the pairs."""
+def house_scans(days, house=None):
     since = time.time() - (days + 1) * 86400
-    house = house or game.house()
+    house = house or "Horde"
     scans = sorted((s for s in market.scans(since).values() if s["house"] == house and s["taken"] >= since + 86400),
                    key=lambda s: s["taken"])
     if not scans:
         sys.exit("no %s auction house scan in the last %d days: scan there first" % (house, days))
+    return scans
+
+
+def left_house(days):
+    """Units, copper and scan pairs with departures, cause unknown."""
+    scans = house_scans(days)
     left = collections.defaultdict(lambda: [0, 0.0, 0])
     for a, b in zip(scans, scans[1:]):
         for item, (units, copper) in market.gone(a, b).items():
@@ -292,15 +255,9 @@ def lowest(scan):
 
 def prices(house=None):
     """{item: (copper each at auction after the cut, how it is known)} and the newest scan's time."""
-    scans, left = left_house(PRICE_DAYS, house)
-    low = lowest(scans[-1])
-    # listed now and seen leaving, both: what left alone can be one joke listing gone
-    # (a Moist Cornbread at 1,000,000 g, 2026-11-29), and the lowest now caps it
-    out = {}
-    for item, (units, copper, _) in left.items():
-        if item in low:
-            out[item] = (min(copper / units, low[item]) * (1 - CUT), "%d left the house in %d scans" % (units, len(scans)))
-    return out, scans[-1]["taken"]
+    latest = house_scans(PRICE_DAYS, house)[-1]
+    out = {item: (ask * (1 - CUT), "last scan after cut") for item, ask in lowest(latest).items()}
+    return out, latest["taken"]
 
 
 class Values:
@@ -308,16 +265,15 @@ class Values:
         self.auction, self.scanned = prices(house)
 
     def each(self, item):
-        """(copper, basis): the better of the house (when seen selling) and the vendor; None when
-        neither is known (the house never seen selling it, its vendor price said by no source)."""
+        """Net listing estimate or vendor proceeds, if either is known."""
         it = itemdb.get(item)
         vendor = it.sell if it else None
         a = self.auction.get(item)
         if a and a[0] > (vendor or 0):
             return a[0], "auction"
-        if vendor is None:
+        if not vendor:
             return None, "price unknown"
-        return vendor, "vendor" if vendor else "nothing"
+        return vendor, "vendor"
 
     def item(self, item):
         return itemdb.get(item)
@@ -327,9 +283,7 @@ class Values:
 
 
 def vendors(pack=None):
-    """[(npc, item, limited stock or 0, copper each at a neutral standing, stack)] of other players'
-    shop reads (EG Link), the wares bought for gold alone (one costing items or a currency is
-    left out): what crafts.py prices a reagent bought from a vendor at."""
+    """Coin-only sources in other players' shop reads (EG Link)."""
     pack = pack or eglink_pack.combined()
     out = []
     for npc, v in pack.vendor.items():
@@ -340,8 +294,7 @@ def vendors(pack=None):
             costs = [c for c in (f[4].split("/") if len(f) > 4 else []) if c]
             if not costs or (len(f) > 5 and f[5]):
                 continue
-            stack = int(f[1] or 1)
-            out.append((npc, int(f[0]), int(f[3] or 0) if f[2] else 0, int(costs[0]) / max(1, stack), stack))
+            out.append((npc, int(f[0]), int(f[3] or 0) if f[2] else 0))
     return out
 
 
@@ -394,62 +347,37 @@ def skin_needed(level):
     return level * 5
 
 
-def paces(log):
-    """({npc: (kills, hours)}, usual kills an hour, runs counted) from the kill log: a run is
-    kills each within RUN_GAP of the last, of RUN_KILLS or more; a creature's pace is its share
-    of the runs it was killed in; the usual pace is over the runs of the last PACE_DAYS."""
-    kills = sorted((int(t), int(npc)) for t, npc, *_ in (e.split() for e in log.values()))
-    runs, cur = [], []
-    for t, npc in kills:
-        if cur and t - cur[-1][0] > RUN_GAP:
-            runs.append(cur)
-            cur = []
-        cur.append((t, npc))
-    runs.append(cur)
-    per = collections.defaultdict(lambda: [0, 0.0])
-    total_k, total_h, counted = 0, 0.0, 0
-    recent = time.time() - PACE_DAYS * 86400
-    for run in runs:
-        if len(run) < RUN_KILLS:
+def worth(t, v):
+    """Value the observed solo sample, retaining unpriced quantities separately."""
+    n = t["corpses"]
+    by, drops, missing = collections.defaultdict(float), [], {}
+    if n and t["coin"]:
+        by["coin"] = t["coin"] / n
+    for item, q in t["items"].items():
+        k = kind(v.item(item))
+        if not k or not n:
             continue
-        hours = (run[-1][0] - run[0][0]) * len(run) / (len(run) - 1) / 3600
-        if run[0][0] >= recent:
-            counted += 1
-            total_k, total_h = total_k + len(run), total_h + hours
-        for npc, k in collections.Counter(n for _, n in run).items():
-            per[npc][0] += k
-            per[npc][1] += hours * k / len(run)
-    return {n: tuple(v) for n, v in per.items()}, (total_k / total_h if total_h else None), counted
+        price, _ = v.each(item)
+        if price is None:
+            missing[item] = q
+            continue
+        contribution = q * price / n
+        by[k] += contribution
+        drops.append((contribution, item, q / n, k))
+    total = sum(by.values()) if n and (by or not missing) else None
+    return total, dict(by), sorted(drops, reverse=True), missing
 
 
-# --- worth --------------------------------------------------------------------------------------
+def skin_value(t, v):
+    skin = t["skin"]
+    return worth({"corpses": skin["n"], "items": skin["i"], "coin": 0}, v)
 
-def worth(t, v, skins):
-    """(copper a kill, {kind: copper}, drops [(copper a kill, item, count a kill, kind)], unpriced
-    [items]) from totals: per corpse with a known result; skins per skin taken, counted on every
-    kill. An item with no price known counts nothing and is in unpriced: the worth is then at least."""
-    by, top, unpriced = collections.defaultdict(float), [], []
 
-    def price(item):
-        copper, basis = v.each(item)
-        if copper is None:
-            unpriced.append(item)
-        return copper or 0
-
-    if t["corpses"]:
-        by["coin"] = t["coin"] / t["corpses"]
-        for item, q in t["items"].items():
-            k = kind(v.item(item))
-            if k:
-                each = q * price(item) / t["corpses"]
-                by[k] += each
-                top.append((each, item, q / t["corpses"], k))
-    if skins and t["skin"]["n"]:
-        for item, q in t["skin"]["i"].items():
-            each = q * price(item) / t["skin"]["n"]
-            by["skin"] += each
-            top.append((each, item, q / t["skin"]["n"], "skin"))
-    return sum(by.values()), dict(by), sorted(top, reverse=True), sorted(set(unpriced))
+def estimate(value, missing, v):
+    parts = [game.money(value)] if value is not None else []
+    if missing:
+        parts.append("%d unpriced in sample (%s)" % (sum(missing.values()), ", ".join(v.name(i) for i in sorted(missing))))
+    return " + ".join(parts) or "unknown"
 
 
 def zones():
@@ -506,7 +434,7 @@ def candidates(level, band, zone_text, pack, maps, side):
 
 
 def rank(args):
-    band, top, zone_text, who, order = 3, 25, None, None, "gph"
+    band, top, zone_text, who, order = 3, 25, None, None, "per_kill"
     rest = []
     it = iter(args)
     for a in it:
@@ -527,10 +455,9 @@ def rank(args):
     (at, name, own_level, cls, side, skinning, file), found = character(who)
     level = int(rest[0]) if rest else own_level
     record, saved = loot_record()
-    v = Values(side)
+    v = Values("Horde")
     pack, maps, types = eglink_pack.combined(), zones(), creature_types()
     theirs = their_totals(pack, gd.spell_names())
-    pace, usual, runs = paces(record.get("log") or {})
     mobs = record.get("mobs") or {}
     rows, unknown = [], []
     for nid, r, lv, (zone, centre) in candidates(level, band, zone_text, pack, maps, side):
@@ -539,25 +466,13 @@ def rank(args):
         if not t["corpses"]:
             unknown.append((r, lv, zone, centre))
             continue
-        skins = skinning >= skin_needed(lv[-1])
-        each, by, drops, unpriced = worth(t, v, skins)
+        each, _, drops, unpriced = worth(t, v)
         yours = mine["corpses"] if mine else 0
-        basis = "%d corpses (%d yours, %d other players')%s" % (
-            t["corpses"], yours, t["corpses"] - yours, "" if t["corpses"] >= MEASURED else ", few")
-        own = pace.get(nid)
-        if own and own[0] >= RUN_KILLS:
-            per_hour, pace_basis = own[0] / own[1], "your pace here"
-        else:
-            per_hour, pace_basis = usual or 0, "your usual pace"
-        steady = each - sum(by.get(k, 0) for k in GEAR_RECIPE)
-        # each drop's value squared times its expected count: an hour's variance (Poisson), over the kills
-        spread = sum(c * c / q for c, _, q, _ in drops if q > 0)
-        rows.append({"gph": each * per_hour, "steady_gph": steady * per_hour, "sd_h": (spread * per_hour) ** 0.5,
-                     "per_kill": each, "kills_h": per_hour, "corpses": t["corpses"], "pace": pace_basis,
-                     "basis": basis, "name": r.get("name") or "creature %d" % nid, "levels": lv, "zone": zone,
-                     "centre": centre, "drops": drops, "rare": [d for d in drops if d[3] in GEAR_RECIPE and d[2] > 0],
-                     "type": types.get(r.get("ctype"), "type unknown"), "unpriced": unpriced})
-    rows.sort(key=lambda r: -r[order])
+        rows.append(dict(per_kill=each, corpses=t["corpses"], yours=yours, name=r.get("name") or f"creature {nid}",
+                         levels=lv, zone=zone, centre=centre, drops=drops, type=types.get(r.get("ctype"), "type unknown"),
+                         skin=skin_value(t, v) if t["skin"]["n"] and skinning >= skin_needed(lv[-1]) else None,
+                         unpriced=unpriced))
+    rows.sort(key=lambda r: (r[order] is None, -(r[order] or 0), r["name"]))
     age = (time.time() - v.scanned) / 3600
     print("Farms for level %d (creatures %d-%d), %s. The character: %s (level %d %s, %s, Skinning %d), its export of %s"
           % (level, level - band, level + band, side, name, own_level, cls, file, skinning,
@@ -567,33 +482,19 @@ def rank(args):
         print("Other characters exported: " + "; ".join("%s (level %d %s, Skinning %d, %s)" % (
             f[1], f[2], f[3], f[5], time.strftime("%Y-%m-%d %H:%M", time.localtime(f[0]))) for f in others_)
               + ". --character NAME takes one.")
-    print("Columns: gph (expected gold an hour, every drop), steady_gph (without gear and recipe drops), sd_h (one hour's")
-    print("standard deviation), per_kill, kills_h, corpses (what the worth rests on). Sorted on %s (--sort: %s)."
-          % (order, ", ".join(SORTS)))
-    print("Prices: the %s house, newest scan %.0f h old; your loot record as of %s; other players' corpses from EG Link"
-          % (side, age, time.strftime("%Y-%m-%d %H:%M", time.localtime(saved))))
-    print("(Efficient Games, CC BY 4.0). Respawn times and spawn counts are the server's: no pace here is capped by them.")
-    print("Your usual pace: %s (%d runs of kills in the last %d days)." % (
-        "%.0f kills an hour" % usual if usual else "unknown", runs, PACE_DAYS))
-    print()
+    print("Estimated per resolved solo kill, sorted by %s. Horde scan %.1f h old. Loot saved %s." %
+          (order, age, time.strftime("%Y-%m-%d %H:%M", time.localtime(saved))))
+    print("Others' records from EG Link (Efficient Games, CC BY 4.0). Auction estimates assume sale after cut.")
     for r in rows[:top]:
         lv, centre = r["levels"], r["centre"]
         print("%s (%d-%d %s), %s around %.0f,%.0f" % (r["name"], lv[0], lv[-1], r["type"], r["zone"], centre[0], centre[1]))
-        least = "at least " if r["unpriced"] else ""
-        print("   gph %s%s, steady_gph %s%s, sd_h %s, per_kill %s%s, kills_h %.0f (%s; %s)" % (
-            least, game.money(r["gph"]), least, game.money(r["steady_gph"]), game.money(r["sd_h"]), least,
-            game.money(r["per_kill"]), r["kills_h"], r["basis"], r["pace"]))
-        if r["unpriced"]:
-            print("   no price known (never seen selling, no vendor price in any source), counted as nothing: "
-                  + ", ".join(v.name(i) for i in r["unpriced"]))
-        if r["rare"]:
-            print("   gear and recipes: " + "; ".join("%s 1 in %.0f kills (%.1f h) at %s" % (
-                v.name(i), 1 / q, 1 / q / r["kills_h"] if r["kills_h"] else float("inf"), game.money(c / q))
-                for c, i, q, _ in r["rare"][:3]))
+        print("   per_kill %s (%d corpses, %d yours)" % (estimate(r["per_kill"], r["unpriced"], v), r["corpses"], r["yours"]))
+        if r["skin"]:
+            print("   per skin " + estimate(r["skin"][0], r["skin"][3], v))
         print("   top drops: " + "; ".join("%s %.2g a kill %s" % (v.name(i), q, game.money(c)) for c, i, q, _ in r["drops"][:4]))
     if unknown:
         print()
-        print("Killed but no corpse recorded opened or found empty, by you or other players: 20 kills of one measures it")
+        print("Killed but no corpse recorded opened or found empty, by you or other players")
         for r, lv, zone, centre in sorted(unknown, key=lambda u: u[0].get("name") or "")[:20]:
             print("  %s (%d-%d), %s around %.0f,%.0f" % (r.get("name") or "?", lv[0], lv[-1], zone, centre[0], centre[1]))
 
@@ -620,10 +521,13 @@ def one(what):
         if not t or not t["corpses"]:
             print("%s: no corpse recorded" % label)
             continue
-        each, _, drops, unpriced = worth(t, v, skins=True)
-        print("%s: %d corpses, %s%s a kill" % (label, t["corpses"], "at least " if unpriced else "", game.money(each)))
+        each, _, drops, unpriced = worth(t, v)
+        print("%s: %d corpses, Horde estimate %s per kill" % (label, t["corpses"], estimate(each, unpriced, v)))
+        if t["skin"]["n"]:
+            skin, _, _, missing = skin_value(t, v)
+            print("  %d skins, %s per skin" % (t["skin"]["n"], estimate(skin, missing, v)))
         for c, i, q, _ in drops[:10]:
-            print("  %s %.2g a kill %s (%s)" % (v.name(i), q, "?" if i in unpriced else game.money(c), v.each(i)[1]))
+            print("  %s %.2g a kill %s (%s)" % (v.name(i), q, game.money(c), v.each(i)[1]))
 
 
 HOW = (("drop", "dropped by", "a kill"), ("skin", "skinned from", "a skin"), ("node", "gathered from", "an opening"),
@@ -638,7 +542,7 @@ def whence(pack, names):
     out = collections.defaultdict(list)
     for key, l in pack.loot.items():
         kind_, ident, flags = parse_key(key)
-        if "group" in flags:
+        if "group" in flags or "quest" in flags:
             continue
         line = gather_line(flags["spell"], names) if flags.get("spell") else None
         if kind_ == "npc":
@@ -652,9 +556,9 @@ def whence(pack, names):
         else:
             continue
         if n:
-            for item, (_, q, *_) in l["items"].items():
+            for item, q in ordinary_items(l):
                 out[item].append((how, ident, q / n))
-    for npc, item, stock, _, _ in vendors(pack):
+    for npc, item, stock in vendors(pack):
         out[item].append(("vendor", npc, stock))
     for c in recipes.crafts().values():
         if c["yellow"] is not None:  # a profession's recipe (recipes.crafts: an item's use has no ranks)
@@ -675,9 +579,6 @@ def sources(args):
     pack, maps, types = eglink_pack.combined(), zones(), creature_types()
     scans, left = left_house(days)
     low = lowest(scans[-1])
-    # what left at its own prices, each capped by the lowest listed now (prices(): one joke
-    # listing gone, a Moist Cornbread at 1,000,000 g, would otherwise top it)
-    value = {i: min(c, n * low[i]) if i in low else c for i, (n, c, _) in left.items()}
     known = whence(pack, gd.spell_names())
     spells = gd.spell_names()
     if wanted:
@@ -687,7 +588,7 @@ def sources(args):
             sys.exit("no item named %r" % what)
         shown = 10
     else:
-        chosen = sorted((i for i in left if kind(itemdb.get(i)) not in (None, "grey")), key=lambda i: -value[i])[:top]
+        chosen = sorted((i for i in left if kind(itemdb.get(i)) not in (None, "grey")), key=lambda i: -left[i][1])[:top]
         shown = 3
 
     def creature(nid):
@@ -714,17 +615,17 @@ def sources(args):
         skill, yellow, grey = amount
         return "%s (%s, yellow at %s, grey at %s)" % (spells.get(s, "spell %s" % s), skill, yellow, grey)
 
-    print("What left the %s house between its scans of the last %d days (%d pairs; sold or cancelled, never an"
-          % (game.house(), days, len(scans) - 1))
-    print("auction that could have expired), most gold first (at its own prices, capped by the lowest listed now), and where")
+    print("What left the %s house between its scans of the last %d days (%d pairs; cause unknown, never an"
+          % ("Horde", days, len(scans) - 1))
+    print("auction that could have expired), highest listed value first, and where")
     print("each comes from: other players' records on Forever (EG Link, Efficient Games, CC BY 4.0: what they looted,")
     print("skinned, gathered, fished and opened, and the shops they read) and the game's own recipes.")
     for item in chosen:
         units, copper, pairs = left.get(item, (0, 0.0, 0))
         name = itemdb.name(item) or "item %d" % item
         print()
-        print("%s (%d): %d left in %d of %d pairs, %s%s; lowest now %s" % (
-            name, item, units, pairs, len(scans) - 1, game.money(value.get(item, 0)),
+        print("%s (%d): %d left in %d of %d pairs, %s%s; last scan low %s" % (
+            name, item, units, pairs, len(scans) - 1, game.money(copper),
             " at %s each" % game.money(copper / units) if units else "", game.money(low[item]) if item in low else "none listed"))
         ways = known.get(item, [])
         if not ways:
