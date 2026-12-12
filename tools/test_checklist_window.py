@@ -3495,9 +3495,11 @@ def secret_first():
     readers = [(core, r"local function shown\(v\)\n(.*?)\nend"),
                (os.path.join(ADDON, "Game.lua"), r"local function known\(v\)\n(.*?)\nend"),
                (os.path.join(ADDON, "Game.lua"), r"local function bool\(v\)\n(.*?)\nend"),
-               (os.path.join(ROOT, "addon", "Harvest", "Core.lua"), r"function H\.Read\(site, v\)\n(.*?)\nend")]
+               (os.path.join(ROOT, "addon", "Harvest", "Core.lua"), r"function H\.ReadOr\(site, absent, v\)\n(.*?)\nend")]
     for path, pattern in readers:
         text = open(path, encoding="utf-8").read().replace("\r\n", "\n")
+        if path.endswith("Core.lua") and not re.search(r"function H\.Read\(site, v\)\s+return H\.ReadOr\(site, nil, v\)\s+end", text):
+            problems.append("secret first: H.Read must delegate its untouched value to ReadOr")
         m = re.search("(?s)" + pattern, text)
         if not m:
             problems.append("secret first: %s has no reader matching %s" % (os.path.basename(path), pattern))

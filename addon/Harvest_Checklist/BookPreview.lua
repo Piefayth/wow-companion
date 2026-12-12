@@ -338,6 +338,7 @@ local function captions(lines, y, quote)
 end
 function Preview.clear()
 	hidePeek()
+	if UI.spellTip then UI.spellTip:Hide() end
 	UI.chart:Hide()
 	UI.chartShown, UI.previewWhere, UI.peekSpell, UI.previewSubject, UI.previewChartable = nil, nil, nil, nil, false
 	if UI.previewRule then UI.previewRule:Hide() end
@@ -363,8 +364,19 @@ local function previewContents()
 	hidePeek()
 	local it = UI.items[UI.stops[Rows.shownStop()] or 0]
 	local top = nav:Top()
+	if UI.spellTip then UI.spellTip:Hide() end
+	local target = it and it.go and it.go.key
+	local id = target and tonumber(target:match("^spell:(%d+)$"))
+	if id or top.place.set == "spells" or top.place.key and top.place.key:match("^spell:") and not target then
+		Map.noMap()
+		Preview.clear()
+		if not id then return end
+		UI.spellTip = UI.spellTip or S.TipBlock(UI.preview)
+		UI.spellTip:Set(C.BookSpellModel.tip(id), WELL_PAD, -WELL_PAD, math.max(1, UI.preview:GetWidth() - 2 * WELL_PAD))
+		return
+	end
 	-- Preview the same recipe from its profession, search, or an item's recipe links.
-	local spell = it and it.go and it.go.key and tonumber(it.go.key:match("^recipe:(%d+)$"))
+	local spell = target and tonumber(target:match("^recipe:(%d+)$"))
 	if spell then
 		Map.noMap()
 		Preview.clear()

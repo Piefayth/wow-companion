@@ -1,5 +1,5 @@
--- List-owned display rows and slots. Only the viewport and one screen on each
--- side get buttons. Column widths span their table, even across section titles.
+-- List-owned display rows and slots. Only the viewport gets buttons.
+-- Column widths span their table, even across section titles.
 local C, S, Row = HarvestChecklist, WC.Style, WC.Row
 local P, List, Fmt = C.BookPlaces, C.BookListModel, C.BookFormat
 local keyOf, ART = Fmt.keyOf, Fmt.ART
@@ -159,6 +159,13 @@ end
 function Rows.viewH() return math.max(1, UI.scroll:GetHeight() or 1) end
 function Rows.most() return math.max(0, UI.total - Rows.viewH()) end
 
+-- While a result is pending, grow the pool one button per frame up to
+-- the number of single-line rows the viewport can show.
+function Rows.reserve()
+	local i = #UI.rowPool + 1
+	if i <= math.ceil(Rows.viewH() / ROW_H) then makeRow(i):Hide() end
+end
+
 -- the row button of stop i, while it is painted
 local function rowOf(i) return UI.painted[i] end
 Rows.DIM = { 0.55, 0.53, 0.5 }
@@ -218,7 +225,8 @@ end
 -- rim (Style.Field), its words bright
 function Rows.setLit(b, on)
 	on = on and true or false
-	b.isLit = on
+	if b.isLit == on and b.litBase == b.base and b.litForm == b.form then return end
+	b.isLit, b.litBase, b.litForm = on, b.base, b.form
 	local box, tile = b.form == "box", b.form ~= nil and b.form:find("^tile") ~= nil
 	-- each kind its own state: a row the lamp and its name gold, the field its own rim and its
 	-- words bright, a tile Ember alone (its name as at rest)
@@ -271,11 +279,12 @@ end
 -- words wrapped at w: their height; w 0: one line's width
 function Rows.gauge(face, text, w)
 	local fs = probe(face)
-	fs:SetWordWrap(w > 0)
+	if w == 0 then return fs:GetUnboundedStringWidthForText(text) end
+	fs:SetWordWrap(true)
 	fs:SetMaxLines(0)
 	fs:SetWidth(w)
 	fs:SetText(text)
-	return w > 0 and fs:GetStringHeight() or fs:GetStringWidth()
+	return fs:GetStringHeight()
 end
 -- Intrinsic width (w=0) or wrapped height. Share the same bounded
 -- measurements between the row, its heading and the preview.
@@ -758,11 +767,12 @@ local function paintItem(it, s, nh, nr)
 	if s.stop then UI.painted[s.stop] = b end
 end
 
--- frames for the items in view and a view's height either side; the rest none
+-- Keep navigation stops on the next screen ready without requesting
+-- offscreen client data. Scrolling resolves the new viewport first.
 function Rows.paint()
 	local h = Rows.viewH()
-	local lo, hi = UI.vscroll - h, UI.vscroll + 2 * h
-	Rows.layTo(hi)
+	local lo, hi = UI.vscroll, UI.vscroll + h
+	Rows.layTo(hi + 1, hi + h)
 	local slots, items = UI.slots, UI.items
 	wipe(UI.painted)
 	UI.fade:SetShown(UI.vscroll < Rows.most() - 1)
@@ -794,10 +804,6 @@ function Rows.paint()
 		if s.top > hi then break end
 		if s.top + s.h >= lo then
 			local it = items[s.item]
-			if it.resolve then
-				it.source = List.resolve(it.source)
-				if measureRow(it, s, UI.content:GetWidth()) ~= s.h then UI.relayRows = true end
-			end
 			if it.heading or it.note then nh = nh + 1 else nr = nr + 1 end
 			paintItem(it, s, nh, nr)
 		end
@@ -808,10 +814,6 @@ function Rows.paint()
 	end
 	for i = nh + 1, #UI.headPool do UI.headPool[i]:Hide() end
 	UI.content:SetHeight(h)
-	if UI.relayRows then
-		UI.relayRows = nil
-		return Rows.layRows()
-	end
 	-- rows dealt anew under a still pointer (a scroll, a list laid again) fire no OnEnter
 	UI.attachSearch()
 	local pointed = Rows.pointerRow()
@@ -893,7 +895,7 @@ local function layOn(enough)
 		local i, it = L.i, items[L.i]
 		-- Only our display at this exact position survives a reflow.
 		if it.entries ~= items or it.index ~= i then
-			it = Rows.display(it, items, i, L.here)
+			it = Rows.display(List.resolve(it), items, i, L.here)
 			items[i] = it
 		end
 		L.cols.to(i)
@@ -928,7 +930,7 @@ local function layOn(enough)
 					L.run.rows = L.run.rows + 1
 					s.nth = L.run.rows
 				end
-				local rh = (it.kind == "field" or it.resolve and not it.cols) and ROW_H or measureRow(it, s, W)
+				local rh = it.kind == "field" and ROW_H or measureRow(it, s, W)
 				s.top, s.h, s.line, s.col = L.y, rh, L.line, 1
 				L.y = L.y + rh
 				if it.kind ~= "field" and not fact then L.lastRow = s end
@@ -948,7 +950,11 @@ local function layOn(enough)
 	UI.total = L.y
 end
 -- laid past y (every item whose top is above it), to stop i, to the end
-function Rows.layTo(y) layOn(function(L) return L.y > y and L.tileCol == 0 end) end
+function Rows.layTo(y, ahead)
+	layOn(function(L)
+		return L.y > y and L.tileCol == 0 and (not ahead or L.y > ahead or L.items[L.i + 1].resolve)
+	end)
+end
 function Rows.layStop(i) layOn(function(L) return #L.stops >= i end) end
 function Rows.layAll() layOn(nil) end
 -- a line's stops, laid to when first asked (the cursor's step down)
@@ -961,10 +967,7 @@ local LINE = { __index = function(_, l)
 end }
 -- the items laid out anew from the top, as far as the view and the scroll ask
 function Rows.layRows(specs)
-	if specs then
-		UI.items = {}
-		for i, spec in ipairs(specs) do UI.items[i] = spec end
-	end
+	if specs then UI.items = Row.Slots(specs) end
 	turn(Rows.textMeasures)
 	local W = UI.content:GetWidth()
 	-- the grid's edges are the containers' and the field's (it stood 6 inside them), its tiles sharing

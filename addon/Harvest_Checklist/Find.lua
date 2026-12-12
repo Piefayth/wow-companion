@@ -41,10 +41,11 @@ F.RANK = { name = 1, title = 2, service = 3, ware = 4, lesson = 4, drop = 4, gav
 -- into another (0xC3 to 0xE3), breaking the letter.
 local LOWER = {}
 for c = 65, 90 do LOWER[string.char(c)] = string.char(c + 32) end
+function F.Lower(text) return (text:gsub("[A-Z]", LOWER)) end
 function F.Words(text)
 	local out = {}
 	if type(text) ~= "string" then return out end
-	text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", " "):gsub("[A-Z]", LOWER)
+	text = F.Lower(text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", " "))
 	for w in text:gmatch("[0-9a-z\128-\255']+") do out[#out + 1] = w end
 	return out
 end
@@ -207,6 +208,19 @@ function F.Score(ix, m, key)
 	for _ in pairs(wholes) do whole = whole + 1 end
 	return { key = key, best = best, field = field, why = why.text, whole = whole,
 		exact = table.concat(why.words, " ") == m.joined }
+end
+
+-- A single name outside the inverted index, with the same prefix and
+-- whole-word ordering as a name field in Match and Score.
+function F.NameHit(m, lower)
+	local whole = 0
+	for _, q in ipairs(m.qs) do
+		-- Query words contain only literal bytes from the word class.
+		local prefix = "%f[0-9a-z\128-\255']" .. q
+		if not lower:find(prefix) then return end
+		if lower:find(prefix .. "%f[^0-9a-z\128-\255']") then whole = whole + 1 end
+	end
+	return { best = F.RANK.name, whole = whole, exact = whole == #m.qs and table.concat(F.Words(lower), " ") == m.joined }
 end
 
 -- What the query matches: every F.Score hit of F.Match's keys, in no order; none for a query of no words.

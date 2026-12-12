@@ -9,7 +9,7 @@
 -- test's and tools/book_replay.py's stand-ins of the game answer with secret values (throwing at any
 -- use but issecretvalue) and tooltips of every shape, so a read past this file fails there.
 HarvestChecklist = HarvestChecklist or {}
-local R = {}
+local R = HarvestChecklist.Game or {}
 HarvestChecklist.Game = R
 
 local secret = issecretvalue or function() return false end
@@ -197,8 +197,44 @@ function R.ItemBasics(id)
 	if str(name) then out.level, out.bind = num(minLevel), num(bindType) end
 	return out
 end
--- a spell's description as the game words it (an enchant's effect), nil when it gives none
-function R.SpellDescription(id) return str((ask(C_Spell.GetSpellDescription, id))) end
+-- Camelot uses the family's DressUpItemLink. Its ShowUIPanel is protected in combat.
+function R.Dressable(id)
+	return type(DressUpItemLink) == "function" and known((ask(C_Item and C_Item.IsDressableItemByID, id))) == true
+end
+function R.TryOn(id)
+	if not WC.InCombat() and R.Dressable(id) then ask(DressUpItemLink, "item:" .. id) end
+end
+
+function R.SpellDescription(id) return str((ask(C_Spell and C_Spell.GetSpellDescription, id))) end
+function R.SpellInfo(id)
+	local a = tab((ask(C_Spell and C_Spell.GetSpellInfo, id)))
+	if a then
+		return { name = str(a.name), iconID = num(a.iconID), castTime = num(a.castTime),
+			minRange = num(a.minRange), maxRange = num(a.maxRange) }
+	end
+end
+function R.SpellSchool(mask) return str((ask(C_Spell and C_Spell.GetSchoolString, mask))) end
+function R.SpellCosts(id)
+	local costs = tab((ask(C_Spell and C_Spell.GetSpellPowerCost, id)))
+	local out = {}
+	for i = 1, costs and #costs or 0 do
+		local c = tab(costs[i])
+		local name, cost = c and str(c.name), c and num(c.cost)
+		if name and cost and cost > 0 then out[#out + 1] = cost .. " " .. (R.GameText(name) or name) end
+	end
+	return out
+end
+function R.SpellTip(id)
+	local data = tab((ask(C_TooltipInfo and C_TooltipInfo.GetSpellByID, id)))
+	local lines = data and tab(data.lines)
+	local out = {}
+	for i = 1, lines and #lines or 0 do
+		local line = tab(lines[i])
+		local left = line and str(line.leftText)
+		if left then out[#out + 1] = { left = left, right = str(line.rightText) } end
+	end
+	return out
+end
 -- the game asked for the item's data (ITEM_DATA_LOAD_RESULT tells when it comes)
 function R.LoadItem(id) ask(C_Item.RequestLoadItemDataByID, id) end
 -- whether the bank's window is open now (its contents then read as they are)
@@ -275,7 +311,7 @@ function R.FlightFactionName(f)
 	if f == num(e.Horde) then return str(FACTION_HORDE) end
 	if f == num(e.Alliance) then return str(FACTION_ALLIANCE) end
 end
-function R.SpellName(id) return str((ask(C_Spell.GetSpellName, id))) end
+function R.SpellName(id) return str((ask(C_Spell and C_Spell.GetSpellName, id))) end
 -- a standing's name as the game shows it (4 "Neutral" .. 8 "Exalted": FACTION_STANDING_LABELn)
 function R.StandingName(n) return str(_G["FACTION_STANDING_LABEL" .. n]) end
 -- a skill line's name as the game shows it ("Leatherworking"), nil when unknown
@@ -297,7 +333,10 @@ function R.Recipe(spell)
 	end
 	return out
 end
-function R.SpellIcon(id) return known((ask(C_Spell.GetSpellTexture, id))) end
+function R.SpellIcon(id)
+	local icon = known((ask(C_Spell and C_Spell.GetSpellTexture, id)))
+	return num(icon) or str(icon)
+end
 -- a currency's icon file
 function R.CurrencyIcon(id)
 	local info = tab((ask(C_CurrencyInfo.GetCurrencyInfo, id)))
@@ -394,6 +433,53 @@ function R.CVar(name) return known((ask(C_CVar.GetCVar, name))) end
 function R.UnitNpc(unit)
 	local guid = str((ask(UnitGUID, unit)))
 	return guid and tonumber(guid:match("^Creature%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")) or nil
+end
+
+-- Event arguments and aura fields can independently be hidden, even the unit token.
+-- Only plain IDs, names and kinds reach the session history.
+function R.SpellEvent(see, event, token, update, spell)
+	local unit = str(token)
+	if not unit then return end
+	local function enemy(u) return known((ask(UnitCanAttack, "player", u))) == true end
+	local function emit(id, source, kind)
+		if not id or id <= 0 then return end
+		local npc = source and R.UnitNpc(source)
+		local name = source and str((ask(UnitName, source)))
+		see(id, npc, name, kind)
+	end
+	if event ~= "UNIT_AURA" then
+		local id = num(spell)
+		if id and enemy(unit) then emit(id, unit, "cast") end
+		return
+	end
+	local player = unit == "player"
+	if not (player or unit == "target" or unit == "focus" or unit:match("^nameplate%d+$") and enemy(unit)) then return end
+	local function aura(a, kind)
+		local source = str(a.sourceUnit)
+		emit(num(a.spellId), source, kind)
+	end
+	if secret(update) then return end
+	local info = tab(update)
+	if info and known(info.isFullUpdate) ~= true then
+		local added = tab(info.addedAuras)
+		for i = 1, added and #added or 0 do
+			local a = tab(added[i])
+			if a and known(a.isHarmful) == true then aura(a, "debuff")
+			elseif a and not player and known(a.isHelpful) == true then aura(a, "buff") end
+		end
+		return
+	end
+	local function scan(filter, kind)
+		local i = 1
+		while true do
+			local a = tab((ask(C_UnitAuras and C_UnitAuras.GetAuraDataByIndex, unit, i, filter)))
+			if not a then break end
+			aura(a, kind)
+			i = i + 1
+		end
+	end
+	if not player then scan("HELPFUL", "buff") end
+	scan("HARMFUL", "debuff")
 end
 
 -- The hyperlink instance owns its update event, not the creature ID. A missing

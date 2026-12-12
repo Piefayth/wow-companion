@@ -10,6 +10,7 @@ Game.lua
 Grid.lua
 Sources.lua
 Spells.lua
+SpellRecent.lua
 Records.lua
 Claims.lua
 ProfessionSpells.lua
@@ -29,6 +30,7 @@ BookMarket.lua
 BookPlaces.lua
 BookLootModel.lua
 BookRecipeModel.lua
+BookSpellModel.lua
 BookItemModel.lua
 BookZoneModel.lua
 BookEntityModel.lua

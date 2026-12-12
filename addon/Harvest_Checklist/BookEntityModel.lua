@@ -256,6 +256,7 @@ function Entity.sections(e)
 	section("Sells", n and tostring(n) or nil, rows)
 	rows, cols, n = Entity.teachRows(e)
 	section("Teaches", n and tostring(n) or nil, rows, cols)
+	if e.npc then section("Spells", nil, C.BookSpellModel.ofCreature(e.npc)) end
 	section("Services", nil, Entity.serviceRows(e), nil, "facts")
 	local flies, flyCols, other = Zone.flightRows(e)
 	if #flies == 0 then flies, flyCols, other = Entity.claimFlightRows(e), nil, false end
@@ -427,8 +428,8 @@ function Entity.teachRows(e)
 			if w.item then
 				rows[#rows + 1] = itemRow(w.item, "", { cols = { need, cost, "" } })
 			elseif w.spell then
-				rows[#rows + 1] = { key = "spell:" .. w.spell, name = R.SpellName(w.spell) or "A spell the game has not sent yet",
-					icon = R.SpellIcon(w.spell) or NO_ICON, right = "", cols = { need, cost, known }, link = { spell = w.spell } }
+				rows[#rows + 1] = WC.Row.Door{ key = "spell:" .. w.spell, name = P.spellName(w.spell),
+					icon = R.SpellIcon(w.spell) or NO_ICON, right = "", cols = { need, cost, known }, link = { spell = w.spell }, go = P.spell(w.spell) }
 			end
 		end
 		local cols = P.columns({ "Needs", "Cost", "Known" }, rows)
@@ -447,8 +448,8 @@ function Entity.teachRows(e)
 		-- game does not name, its rank alone ("rank 1")
 		local need = join({ w.level and w.level > 0 and ("level %d"):format(w.level) or nil,
 			w.rank and w.rank > 0 and ("%s %d"):format(w.skill and R.SkillLineName(w.skill) or "rank", w.rank) or nil }, "  ")
-		rows[#rows + 1] = { key = "cspell:" .. (w.spell or 0), name = R.SpellName(w.spell) or "A spell the game has not sent yet",
-			icon = R.SpellIcon(w.spell) or NO_ICON, right = join({ need, Fmt.prices(w.cost, own) }, "  "), link = { spell = w.spell } }
+		rows[#rows + 1] = { key = "cspell:" .. (w.spell or 0), name = w.spell and P.spellName(w.spell) or "Unknown spell",
+			icon = R.SpellIcon(w.spell) or NO_ICON, right = join({ need, Fmt.prices(w.cost, own) }, "  "), link = { spell = w.spell }, go = w.spell and P.spell(w.spell) }
 	end
 	return rows, nil, #t.rows
 end
