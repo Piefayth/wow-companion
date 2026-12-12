@@ -347,6 +347,50 @@ end
 -- claims were applied. Words asked meanwhile are answered from what is indexed so far (the player,
 -- 2026-12-09: "search never partially works"), and asked again whenever the index grew and the last
 -- answer is done (FX.regrow); the first answer of the whole index takes its order anew (settleOrder).
+-- Incremental O(1) index update for live records (loot, vendor, trainer, handin, craft, recipes)
+-- once the initial catalogue is built, so adding one record never wipes and rebuilds the whole index.
+function FX.indexRecord(rec)
+	if not (FX.namesDone and FX.ix) then return false end
+	local ix, added = FX.ix, false
+	local function addItem(id)
+		if type(id) ~= "number" or id <= 0 then return end
+		local key = "item:" .. id
+		if ix.entries[key] then return end
+		local name = R.ItemName(id)
+		if name then
+			C.Find.Set(ix, key, { name = { name } })
+			added = true
+		end
+	end
+	local function addRecipe(spell)
+		if type(spell) ~= "number" or spell <= 0 then return end
+		local key = "recipe:" .. spell
+		if ix.entries[key] then return end
+		local r = C.Recipes and C.Recipes[spell]
+		if r and r[1] then
+			C.Find.Set(ix, key, { name = { r[1] } })
+			added = true
+		end
+	end
+	if rec.items then
+		for _, it in ipairs(rec.items) do addItem(type(it) == "table" and (it.id or it.item) or it) end
+	end
+	if rec.rows then
+		for _, r in ipairs(rec.rows) do
+			if type(r) == "table" then
+				addItem(r.id or r.item)
+				addRecipe(r.spell)
+			end
+		end
+	end
+	if rec.spell then addRecipe(rec.spell) end
+	if rec.item then addItem(rec.item) end
+	if rec.list then
+		for _, spell in ipairs(rec.list) do addRecipe(spell) end
+	end
+	if added then FX.regrow = true end
+	return true
+end
 function FX.work(spent, pace)
 	if spent() then return end
 	FX.claimsPlaced()

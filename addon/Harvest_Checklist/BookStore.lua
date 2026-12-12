@@ -718,7 +718,9 @@ function Store.onRecord(rec, time, character)
 	if rec.kind == "handin" and side then fileRewards(rec.quest, Store.book.quests[rec.quest]) end
 	if C.Ready() and (rec.kind == "recipes" or rec.kind == "craft" or rec.kind == "trainer" or rec.kind == "handin" or rec.kind == "vendor" or rec.kind == "loot") then
 		if rec.kind ~= "loot" and rec.kind ~= "vendor" then FX.catalog = nil end
-		FX.namesDone, FX.namesJob, FX.built = nil, nil, false
+		if not FX.indexRecord(rec) then
+			FX.namesDone, FX.namesJob, FX.built = nil, nil, false
+		end
 		Store.dirty("list")
 		Store.wake()
 	end
