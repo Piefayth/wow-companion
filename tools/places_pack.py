@@ -386,6 +386,8 @@ def extract_harvest(chunks, maps, *, personal=True):
         lines = (p.read_text(encoding="utf-8") if isinstance(p, Path) else p).splitlines()
         if personal:
             head = harvest.parse_line(lines[0]) if lines else {}
+            if seq == 0 and head.get("kind") == "session" and head.get("start") == "carried":
+                continue
             install = head.get("install")
             if (head.get("kind") != "session" or head.get("time") is None or not install
                     or seq != journal.get(install, 0) + 1
