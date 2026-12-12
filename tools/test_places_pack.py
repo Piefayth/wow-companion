@@ -9,6 +9,7 @@ import math
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -108,6 +109,41 @@ WC.Has = function(name) return PROVIDED[name] ~= nil end
 
 
 class PlacesPackTest(unittest.TestCase):
+    def test_pack_retires_only_its_own_numbered_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / "Compendium_PlacesLocal.toc").write_text("Data.lua\nData_1.lua\n")
+            for name in ("Data.lua", "Data_1.lua", "Data_2.lua"):
+                (out / name).write_text("prior")
+            pp.write_pack(out, {}, 0, 4, "new", {})
+            self.assertFalse((out / "Data.lua").exists())
+            self.assertFalse((out / "Data_1.lua").exists())
+            self.assertEqual((out / "Data_2.lua").read_text(), "prior")
+
+    def test_chunk_failure_keeps_the_complete_prior_generation(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(pp, "PER_FILE", 1):
+            out = Path(tmp) / "places"
+            entries = {"1:2": "x", "2:2": "y"}
+            old = pp.write_pack(out, entries, 0, 4, "old", {})
+            toc, = out.glob("*.toc")
+            before = {p: p.read_bytes() for p in [toc, *old]}
+            replace = Path.replace
+
+            def interrupt(path, target):
+                self.assertEqual(path.parent.parent, out.parent)
+                if path.name.startswith("Data_Entries"):
+                    raise OSError("interrupted chunk")
+                return replace(path, target)
+
+            with patch.object(Path, "replace", interrupt), self.assertRaisesRegex(OSError, "interrupted"):
+                pp.write_pack(out, {**entries, "3:2": "changed"}, 1, 4, "new", {})
+            self.assertEqual({p: p.read_bytes() for p in before}, before)
+            with pp.combatlog.writer(out.with_name(".places.pack-lock")), self.assertRaises(OSError):
+                pp.write_pack(out, {}, 0, 4, "busy", {})
+            latest = pp.write_pack(out, {}, 0, 4, "last", {})
+            self.assertEqual(list(out.glob("*.lua")), latest)
+            self.assertIn(latest[0].name, toc.read_text())
+
     def test_fused_square_root_ramp(self):
         lua = luagame.runtime()
         lua.execute((ADDON / "MapArt.lua").read_bytes())
@@ -940,7 +976,10 @@ assert(C.Grid.InShape(revised.shape,4,4) and C.Grid.InShape(revised.shape,202,20
                 pp.build_cmd(args)
             self.assertIn("1 death GUIDs", log.getvalue())
             lua = _load_fused_lua()
-            lua.execute((args.out / "Data.lua").read_bytes())
+            toc, = args.out.glob("*.toc")
+            for name in toc.read_text().splitlines():
+                if name.endswith(".lua"):
+                    lua.execute((args.out / name).read_bytes())
             self.assertEqual(lua.globals().CompendiumPlaces.mine.cutoff, 0)
 
     def test_pair_stationary_tolerates_rare_ceremony_step_but_detects_patrol(self):

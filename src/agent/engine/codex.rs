@@ -69,8 +69,8 @@ impl Engine for Codex {
         Ok((cmd, turn.message.to_owned()))
     }
 
-    fn reader(&self, resumed: Option<&str>) -> Box<dyn Reader> {
-        Box::new(Stream { resumed: resumed.map(str::to_owned), ..Stream::default() })
+    fn stream(&self) -> Box<dyn Reader> {
+        Box::new(Stream::default())
     }
 
     fn hook(&self, _: &[String]) -> io::Result<()> {
@@ -123,7 +123,6 @@ fn reply_schema() -> Value {
 
 #[derive(Default)]
 struct Stream {
-    resumed: Option<String>,
     thread: Option<String>,
     message: Option<String>,
     error: Option<String>,
@@ -197,13 +196,10 @@ impl Reader for Stream {
             };
             return Err(if quota { io::Error::new(io::ErrorKind::QuotaExceeded, msg) } else { io::Error::other(msg) });
         }
-        let thread = self.thread.filter(|id| !id.is_empty()).ok_or_else(|| io::Error::other("codex omitted its thread id"))?;
-        if self.resumed.as_ref().is_some_and(|expected| expected != &thread) {
-            return Err(io::Error::other(format!("codex answered in an unexpected thread {thread}")));
-        }
+        let thread = self.thread.unwrap_or_default();
         let text = self.message.ok_or_else(|| io::Error::other("codex completed without an answer"))?;
         let answer = serde_json::from_str(&text).map_err(|err| io::Error::other(format!("invalid codex reply: {err}")))?;
-        Ok(Ended::Answered { thread: Some(thread), answer, context: None })
+        Ok(Ended::Answered { thread, answer, context: None })
     }
 }
 
@@ -220,7 +216,7 @@ mod tests {
                 r#"{"type":"item.completed","item":{"type":"agent_message","text":"{\"say\":\"ok\",\"steps\":[]}"}}"#,
                 terminal,
             ] {
-                reader.line(line, &mut |_| {});
+                reader.stream.line(line, &mut |_| {});
             }
             reader.end(Ending::default(), "")
         };
@@ -234,7 +230,7 @@ mod tests {
         assert!(err.to_string().contains("account limit"));
         // non-JSON stdout banners are captured on failure
         let mut reader = Codex.reader(None);
-        reader.line("codex: auth token expired", &mut |_| {});
+        reader.stream.line("codex: auth token expired", &mut |_| {});
         let banner = reader.end(Ending { exit: Some(1), refused: 0 }, "").err().unwrap();
         assert_eq!(banner.kind(), io::ErrorKind::Other);
         assert!(banner.to_string().contains("auth token expired"), "{banner}");

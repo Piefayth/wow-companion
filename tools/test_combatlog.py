@@ -4,6 +4,10 @@ advanced:
 import os
 import sys
 import tempfile
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import combatlog  # noqa: E402
@@ -145,7 +149,57 @@ def check_files():
         assert combatlog.read_file(state, path).startswith("stopped")
         assert os.path.exists(path)
 
+def check_snapshot():
+    with tempfile.TemporaryDirectory() as tmp:
+        state = Path(tmp, "read.json")
+        logs = Path(tmp, "logs")
+        logs.mkdir()
+        path = logs / "WoWCombatLog-test.txt"
+        raw = (HEADER + died(mob(101, 1, "Éclair"))).encode()
+        path.write_bytes(raw)
+        with patch.object(combatlog, "STATE", str(state)), patch.object(combatlog, "folder", return_value=str(logs)):
+            original, _ = combatlog.read()
+            snapshot = state.read_bytes()
+            assert original["creatures"]["101"]["kills"] == 1
+            with combatlog.writer(str(state) + ".lock"):
+                try:
+                    combatlog.read()
+                except OSError:
+                    pass
+                else:
+                    raise AssertionError("two writers acquired the index")
+                with redirect_stdout(StringIO()), patch.object(combatlog, "read", side_effect=AssertionError):
+                    combatlog.main(["status"])
+                    combatlog.main(["creature", "101"])
+            logs.rename(Path(tmp, "away"))
+            assert combatlog.read()[0] == original
+            with patch.object(os, "listdir", side_effect=PermissionError):
+                try:
+                    combatlog.read()
+                except PermissionError:
+                    pass
+                else:
+                    raise AssertionError("unreadable input was treated as empty")
+            assert state.read_bytes() == snapshot
+            logs.mkdir()
+            assert combatlog.read()[0] == original
+            path.write_bytes(raw)
+            assert combatlog.read()[0] == original
+            path.write_bytes(HEADER.encode())
+            try:
+                combatlog.read()
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("a truncated prefix was counted again")
+            assert state.read_bytes() == snapshot
+            path.write_bytes(raw.replace(b"20:31", b"20:32"))
+            assert combatlog.read()[0]["creatures"]["101"]["kills"] == 2
+            path.write_bytes(raw)
+            assert combatlog.read()[0]["creatures"]["101"]["kills"] == 2
 
+
+check_snapshot()
 check()
 check_files()
 print("combatlog: ok")

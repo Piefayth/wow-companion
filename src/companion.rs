@@ -10,13 +10,11 @@ use std::{
     thread,
 };
 
-use wow_companion_voice as voice;
-
 use crate::{
     agent, channel,
     jobs::{self, Sender},
     lifecycle::{leaving, InFlight, Waiting},
-    message::{Line, State},
+    message::Line,
     requests::{ask, run_queued},
 };
 
@@ -59,23 +57,22 @@ impl Companion {
         map.iter().map(|(slot, session)| (slot.clone(), Arc::clone(session))).collect()
     }
 
-    /// A typed request (the Chat tab's box, a compaction, a `tell`): a job in its
-    /// conversation, run as a heard clip's words are.
-    pub(crate) fn typed(&self, slot: &str, from: Sender, text: String) {
-        println!("typed ({}, {}): {text}", from.name(), voice::Slot::named(slot));
-        let job = jobs::create(slot, from, &text, State::Queued);
-        self.begin(slot, from, text, job, false);
+    /// Typed words and their transcript line must be durable before dispatch.
+    pub(crate) fn typed(&self, claim: Option<&str>, slot: &str, from: Sender, text: String) -> std::io::Result<()> {
+        if let Some(job) = crate::ledger::typed(claim, slot, from, &text)? {
+            self.begin(slot, from, text, job)?;
+        }
+        Ok(())
     }
 
-    /// Job `job`'s request on a thread of its own, counted in flight from now.
-    /// `requeued`: one a companion left waiting in a queue, already shown, put back
-    /// by the one that took over.
-    pub(crate) fn begin(&self, slot: &str, from: Sender, text: String, job: u64, requeued: bool) {
+    /// The job already has its queued words and line in the ledger.
+    pub(crate) fn begin(&self, slot: &str, from: Sender, text: String, job: u64) -> std::io::Result<()> {
         let (companion, slot, in_flight) = (self.clone(), slot.to_string(), InFlight::start());
-        thread::spawn(move || {
+        thread::Builder::new().name(format!("request {job}")).spawn(move || {
             let _in_flight = in_flight;
-            companion.request(&slot, from, text, job, requeued);
-        });
+            companion.request(&slot, from, text, job, true);
+        })?;
+        Ok(())
     }
 
     /// A request to the agent in conversation `slot`, as its job `job`, on the
@@ -96,7 +93,7 @@ impl Companion {
             Err(std::sync::TryLockError::WouldBlock) => {
                 if !requeued {
                     match crate::ledger::queue(job, slot, from, &text) {
-                        Ok(Some(line)) => channel::numbered(addons, line),
+                        Ok(Some(line)) => channel::numbered(line),
                         Ok(None) => return,
                         Err(err) => channel::post(addons, Line::new(slot, "error", &format!("Could not keep the queued request for restart: {err}"))),
                     }
@@ -112,7 +109,7 @@ impl Companion {
         };
         // a compaction runs alone, so messages Send now interrupted are answered first
         if text == jobs::COMPACT {
-            while let Some(all) = jobs::first_interrupted(slot).and_then(|first| Some((first, run_queued(addons, slot, first)?))) {
+            while let Some(all) = jobs::first_interrupted(slot).and_then(|first| Some((first, run_queued(slot, first)?))) {
                 ask(addons, &mut held, &all.1, None, all.0);
                 if leaving() {
                     return;
@@ -120,7 +117,7 @@ impl Companion {
             }
         }
         if queued {
-            if let Some(all) = run_queued(addons, slot, job) {
+            if let Some(all) = run_queued(slot, job) {
                 ask(addons, &mut held, &all, None, job);
             }
         } else {

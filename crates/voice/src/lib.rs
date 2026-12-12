@@ -277,7 +277,7 @@ fn load_engine(options: &[String]) -> io::Result<Option<(Engine, std::sync::mpsc
             let (loaded, outcome) = std::sync::mpsc::channel::<Result<(), String>>();
             // the recognizer lives on its own thread from the start: loaded there,
             // the load's outcome reported back before the engine is used
-            std::thread::spawn(move || match stream::load(&dir, stream::THREADS) {
+            std::thread::Builder::new().name("streaming".into()).spawn(move || match stream::load(&dir, stream::THREADS) {
                 Ok(recognizer) => {
                     let _ = loaded.send(Ok(()));
                     stream::run(recognizer, inbox, outbox);
@@ -285,10 +285,10 @@ fn load_engine(options: &[String]) -> io::Result<Option<(Engine, std::sync::mpsc
                 Err(err) => {
                     let _ = loaded.send(Err(err.to_string()));
                 }
-            });
+            })?;
             outcome
-                .recv()
-                .map_err(|_| io::Error::other("the streaming engine's thread ended while loading"))?
+                .recv_timeout(Duration::from_secs(120))
+                .map_err(|err| io::Error::other(format!("loading the streaming engine: {err}")))?
                 .map_err(io::Error::other)?;
             Engine::Streaming(feed)
         }
@@ -414,7 +414,7 @@ impl Event<'_> {
 /// Each clip's prompt carries the vocabulary as `set_vocabulary` last set it.
 pub fn listen(
     options: &[String],
-    take_over: impl FnOnce(),
+    take_over: impl FnOnce() -> io::Result<()>,
     mut heard: impl FnMut(Event) -> io::Result<()>,
 ) -> io::Result<()> {
     let mut options = options.to_vec();
@@ -469,21 +469,9 @@ pub fn listen(
         (Some(_), Some(talk)) => println!("ready: hold {} to talk", talk.spec()),
         (Some(_), None) => println!("ready, with no talk button yet: set it on the game's settings page"),
     }
-    // Started by a restart: any mic is already open (above), so the headset's
-    // hands-free link never dropped between copies. Say so, then wait for the old
-    // copy to close its mic and step away (it deletes the flag) before reading the
-    // keys, so a press is never handled twice.
-    if let Some(flag) = std::env::var_os("WOW_COMPANION_READY_FILE") {
-        let flag = std::path::PathBuf::from(flag);
-        let _ = std::fs::write(&flag, "");
-        let since = Instant::now();
-        while flag.exists() && since.elapsed() < Duration::from_secs(15) {
-            thread::sleep(Duration::from_millis(20));
-        }
-    }
-    // the companion's own start, now that it may read the keys (the ledger, the
-    // runs left going, the game's commands)
-    take_over();
+    // A replacement has opened its microphone. Acquire ownership and
+    // recover the requests before accepting any input.
+    take_over()?;
     publish(&options);
     READY.store(true, Ordering::SeqCst);
     let (mut rumbles, mut beeps) = feedback(&options);

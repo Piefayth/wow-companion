@@ -8,6 +8,8 @@ use std::{fs, io, path::{Path, PathBuf}};
 use crate::{bells::{self, bell_name, SETS, SLOTS}, channel::{slot_name, slot_toc, SLOT_XML}, context::{ADDON, AGENT, LINK}, inbox, modules};
 
 pub(crate) fn install(addons: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    use std::os::windows::fs::OpenOptionsExt;
     let suite = wow_companion_settings::home().join("addon");
     // Modules.lua is built from modules/, never edited by hand
     modules::regenerate(None)?;
@@ -17,6 +19,9 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
     let names = companion_addons(&suite, agents)?;
     for name in &names {
         let (source, installed) = (suite.join(name), ownership.claim(name)?);
+        // Pin the manifest through cleanup so a pack publisher cannot retire its chunks underneath us.
+        #[cfg(windows)]
+        let _manifest = fs::File::options().read(true).share_mode(1).open(source.join(format!("{name}.toc")))?;
         copy_dir(&source, &installed, generated(&name))?;
         remove_stale(&source, &installed, generated(&name))?;
         written.push(installed);
@@ -31,12 +36,11 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
     // only creates what is missing: emptying a bell or rewriting the inbox here
     // would wipe a message the addon has not read yet. They belong to the sender
     // alone.
-    let missing = |path: &Path| !path.exists();
     // every bell exists before the game can ask for it: one it asked for while
     // missing is never heard (bells.rs, rule 3)
     for bell in (0..SETS).flat_map(|set| (1..=SLOTS).map(move |n| bell_name(set, n))) {
         let path = signals.join(bell);
-        if missing(&path) {
+        if !path.try_exists()? {
             bells::empty(&path)?;
         }
     }
@@ -58,11 +62,9 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
     // the inbox (src/inbox.rs), which the client must find at launch and never
     // empty: from the ledger and the session's writes on disk, never the repo's
     let inbox = inbox::path(addons);
-    if missing(&inbox) {
+    if !inbox.try_exists()? {
         let book = crate::ledger::on_disk()?;
-        if let Err(err) = inbox::rewrite(addons, || book.mail()) {
-            println!("warning: the inbox ({}) could not be written: {err}", inbox.display());
-        }
+        inbox::rewrite(addons, || book.mail())?;
     }
     ownership.retire(&written)?;
     println!("installed the companion's addons and {SLOTS} slots into {}", addons.display());
@@ -254,7 +256,7 @@ pub(crate) fn loaded(addons: &Path) -> io::Result<()> {
     let installed = installed_build(addons)
         .ok_or_else(|| io::Error::other(format!("no build stamped in {}: run `wow-companion install` first", addons.display())))?;
     let running = crate::strip::ask(crate::strip::Ask::Lua("WowCompanion_Strip.Send(tostring(WowCompanion_Build or \"none\"))".into()), 10.0)?;
-    let running = String::from_utf8_lossy(&running).trim().to_string();
+    let running = std::str::from_utf8(&running).map_err(io::Error::other)?.trim();
     if running == installed {
         println!("loaded {installed}");
     } else {
@@ -297,8 +299,10 @@ fn remove_stale(source: &Path, installed: &Path, keep: &[&str]) -> io::Result<()
 
 fn copy_dir(from: &Path, to: &Path, generated_roots: &[&str]) -> io::Result<()> {
     fs::create_dir_all(to)?;
-    for entry in fs::read_dir(from)? {
-        let entry = entry?;
+    // Immutable pack chunks must all be in place before their manifest becomes visible.
+    let mut entries = fs::read_dir(from)?.collect::<io::Result<Vec<_>>>()?;
+    entries.sort_by_cached_key(|entry| entry.path().extension().is_some_and(|s| s == "toc"));
+    for entry in entries {
         let target: PathBuf = to.join(entry.file_name());
         if generated_roots.iter().any(|name| target.file_name() == Some(std::ffi::OsStr::new(name))) && target.try_exists()? {
             continue;
@@ -312,7 +316,7 @@ fn copy_dir(from: &Path, to: &Path, generated_roots: &[&str]) -> io::Result<()> 
             if fs::read(&target).is_ok_and(|existing| existing == source) {
                 continue;
             }
-            fs::write(&target, &source)?;
+            wow_companion_settings::replace_file(&target, &source)?;
         }
     }
     Ok(())
@@ -322,6 +326,22 @@ fn copy_dir(from: &Path, to: &Path, generated_roots: &[&str]) -> io::Result<()> 
 mod tests {
     use super::*;
     use wow_companion_settings::changes::Changes;
+
+    #[test]
+    fn a_failed_chunk_copy_keeps_the_installed_manifest() {
+        let root = std::env::temp_dir().join(format!("wc-pack-{}", std::process::id()));
+        let (src, dst) = (root.join("source"), root.join("installed"));
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(dst.join("Data_new.lua")).unwrap();
+        fs::write(dst.join("Pack.toc"), "Data_old.lua").unwrap();
+        fs::write(dst.join("Data_old.lua"), "old").unwrap();
+        fs::write(src.join("Pack.toc"), "Data_new.lua").unwrap();
+        fs::write(src.join("Data_new.lua"), "new").unwrap();
+        assert!(copy_dir(&src, &dst, &[]).is_err());
+        assert_eq!(fs::read(dst.join("Pack.toc")).unwrap(), b"Data_old.lua");
+        assert_eq!(fs::read(dst.join("Data_old.lua")).unwrap(), b"old");
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn a_generated_file_survives_install() {

@@ -216,7 +216,7 @@ impl Reader for Stream {
 
     fn end(self: Box<Self>, ending: crate::runs::Ending, stderr: &str) -> io::Result<Ended> {
         let envelope = self.envelope.ok_or_else(|| io::Error::other(no_result("claude", ending, stderr, &self.unread)))?;
-        let thread = envelope.get("session_id").and_then(Value::as_str).map(str::trim).filter(|id| !id.is_empty()).map(str::to_owned);
+        let thread = envelope.get("session_id").and_then(Value::as_str).unwrap_or_default().to_owned();
         let window = self.model.and_then(|model| envelope.pointer(&format!("/modelUsage/{model}/contextWindow"))?.as_u64());
         let context = self.size.zip(window);
         if envelope.get("subtype").and_then(Value::as_str) == Some("error_max_turns") {
@@ -250,12 +250,12 @@ impl Reader for Stream {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::engine::{Answer, read_stream};
+    use crate::agent::engine::{Answer, DEFAULT, read_stream};
 
     fn read_fixture(lines: &[&str], left: bool) -> (std::io::Result<Option<Answer>>, Vec<String>) {
         let mut said = Vec::new();
         let answer = read_stream(
-            Box::new(Stream::new()),
+            DEFAULT.reader(None),
             |line| {
                 for text in lines {
                     line(text);
@@ -276,6 +276,19 @@ mod tests {
     const READS: &str = r#"{"type":"assistant","message":{"usage":{"input_tokens":10,"cache_read_input_tokens":90},"content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"S:/x/StanceBar.lua"}}]}}"#;
 
     #[test]
+    fn claude_must_confirm_the_resumed_session() {
+        for id in ["", " ", "wrong", "expected"] {
+            for subtype in ["success", "error_max_turns"] {
+                let mut reader = DEFAULT.reader(Some("expected"));
+                let result = serde_json::json!({"type":"result","subtype":subtype,"session_id":id,"structured_output":{"say":"hi","steps":[]}});
+                reader.stream.line(&result.to_string(), &mut |_| {});
+                assert_eq!(reader.end(Default::default(), "").is_ok(), id == "expected");
+            }
+        }
+        assert!(read_fixture(&[r#"{"type":"result","structured_output":{"say":"hi","steps":[]}}"#], false).0.is_err());
+    }
+
+    #[test]
     fn the_answer_is_the_result_that_carries_one() {
         let empty = r#"{"type":"result","subtype":"success","result":"","session_id":"s0"}"#;
         let real = r#"{"type":"result","subtype":"success","session_id":"s1","structured_output":{"say":"Done.","steps":[{"kind":"chat","text":"hi"}]},"modelUsage":{"m":{"contextWindow":200000}}}"#;
@@ -283,7 +296,7 @@ mod tests {
         let answer = answer.unwrap().unwrap();
         assert_eq!(answer.spoken.say, "Done.");
         assert!(answer.spoken.inbox.is_some() && !answer.spoken.out_of_steps);
-        assert_eq!(answer.thread.as_deref(), Some("s1"));
+        assert_eq!(answer.thread, "s1");
         assert_eq!(answer.context, Some((100, 200000)));
         assert_eq!(said, ["reading StanceBar.lua"]);
     }
@@ -328,13 +341,13 @@ mod tests {
         let answer = read_fixture(&[INIT, boundary, compacted], false).0.unwrap().unwrap();
         assert_eq!(answer.spoken.say, "Compacted: 200k to 50k tokens.");
         assert_eq!(answer.context, Some((50000, 1000000)));
-        assert_eq!(answer.thread.as_deref(), Some("s"));
+        assert_eq!(answer.thread, "s");
 
         let limit = r#"{"type":"result","subtype":"error_max_turns","session_id":"s","modelUsage":{"m":{"contextWindow":1000000}}}"#;
         let answer = read_fixture(&[INIT, READS, limit], false).0.unwrap().unwrap();
         assert!(answer.spoken.out_of_steps);
         assert_eq!(answer.context, Some((100, 1000000)));
-        assert_eq!(answer.thread.as_deref(), Some("s"));
+        assert_eq!(answer.thread, "s");
     }
 
     #[test]

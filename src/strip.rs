@@ -87,8 +87,8 @@ fn read_in(payload: &[u8]) -> Option<(&str, &[u8])> {
 }
 
 /// A command strip's nonce, the key it is answered `read` with.
-fn command_nonce(payload: &[u8]) -> Option<&str> {
-    std::str::from_utf8(payload.strip_prefix(b"WCCMD ")?).ok()?.split_whitespace().next()
+fn command_nonce(payload: &str) -> Option<&str> {
+    payload.strip_prefix("WCCMD ")?.split_whitespace().next()
 }
 
 /// Where the companion files each read's text as `<id>`, beside its waiter's
@@ -269,14 +269,6 @@ fn look_seconds(items: usize) -> f64 {
     15.0 + 10.0 * items as f64
 }
 
-/// Where asks wait for the running companion: `<id>.ask` (`Ask::file`), taken
-/// as `<id>.taken`, answered as `<id>.out` (the strip's text) or `<id>.err` (why not).
-fn asks_dir() -> io::Result<PathBuf> {
-    let dir = wow_companion_settings::made_dir()?.join("strip-asks");
-    fs::create_dir_all(&dir)?;
-    Ok(dir)
-}
-
 /// What an ask puts through the channel: Lua that draws a strip (`strip --send`,
 /// `--chat`), items for Market's own reads of the auction house (`strip --look`:
 /// its `look` message, so the house's query is sent by the addon's file, never by
@@ -316,6 +308,9 @@ impl Ask {
             return Err("an ask without its seconds, kind, conversation and body".into());
         };
         let seconds: f64 = seconds.trim().parse().map_err(|_| "an ask without its seconds")?;
+        if !seconds.is_finite() || seconds < 0.0 || Instant::now().checked_add(Duration::try_from_secs_f64(seconds + 60.0).map_err(|e| e.to_string())?).is_none() {
+            return Err("invalid strip timeout".into());
+        }
         let ask = match kind.trim() {
             "lua" => Ask::Lua(body.to_string()),
             "look" => Ask::Look(
@@ -376,76 +371,97 @@ pub(crate) fn ask(what: Ask, seconds: f64) -> io::Result<Vec<u8>> {
     if !crate::lifecycle::serves_here() {
         return Err(io::Error::other("the companion is not running: nothing can reach the game"));
     }
-    let dir = asks_dir()?;
-    let id = SystemTime::now().duration_since(UNIX_EPOCH).map(|at| at.as_nanos()).unwrap_or_default();
-    let part = dir.join(format!("{id}.part"));
     let slot = std::env::var(wow_companion_settings::AGENT_SLOT).unwrap_or_default();
-    fs::write(&part, what.file(seconds, &slot))?;
-    fs::rename(&part, dir.join(format!("{id}.ask")))?;
-    // the send waits for any send ahead of it, then the watch itself: the
-    // deadline covers both, and passing it is said
-    let deadline = Instant::now() + Duration::from_secs_f64(seconds + 60.0);
-    let (out, err) = (dir.join(format!("{id}.out")), dir.join(format!("{id}.err")));
-    while Instant::now() < deadline {
-        if let Ok(payload) = fs::read(&out) {
-            let _ = fs::remove_file(&out);
-            return Ok(payload);
+    let timeout = Duration::try_from_secs_f64(seconds + 60.0).map_err(io::Error::other)?;
+    let deadline = Instant::now().checked_add(timeout).ok_or_else(|| io::Error::other("invalid strip deadline"))?;
+    let dir = crate::typed::submit(&wow_companion_settings::made_dir()?.join("strip-asks"), &what.file(seconds, &slot))?;
+    loop {
+        let expired = Instant::now() >= deadline;
+        // Cancellation and completion compete for the same file. If neither
+        // ask nor taken remains, the worker has already published the result.
+        if expired {
+            for state in ["ask", "taken"] {
+                match fs::remove_file(dir.join(state)) {
+                    Ok(()) => {
+                        fs::remove_dir(&dir)?;
+                        return Err(io::Error::new(io::ErrorKind::TimedOut, format!("the companion did not answer within {timeout:?}")));
+                    }
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                    Err(err) => return Err(err),
+                }
+            }
         }
-        if let Ok(why) = fs::read_to_string(&err) {
-            let _ = fs::remove_file(&err);
-            return Err(io::Error::other(why));
+        for state in ["out", "err"] {
+            let path = dir.join(state);
+            if path.try_exists()? {
+                let bytes = fs::read(&path)?;
+                fs::remove_file(path)?;
+                fs::remove_dir(dir)?;
+                if state == "out" { return Ok(bytes) }
+                return Err(io::Error::other(String::from_utf8(bytes).map_err(io::Error::other)?));
+            }
         }
+        if expired { return Err(io::Error::other("strip request missing at deadline")); }
         thread::sleep(Duration::from_millis(100));
     }
-    // never served: withdraw it; served but late: its answer is not wanted
-    if fs::remove_file(dir.join(format!("{id}.ask"))).is_err() {
-        let _ = fs::write(dir.join(format!("{id}.abandoned")), "");
-    }
-    Err(io::Error::other(format!("the companion did not answer within {:.0} s", seconds + 60.0)))
 }
 
-/// For the running companion: serve asks one at a time, in the order made.
-pub(crate) fn serve_asks(addons: &Path) {
-    let addons = addons.to_path_buf();
-    thread::spawn(move || loop {
-        thread::sleep(Duration::from_millis(200));
-        let Ok(dir) = asks_dir() else { continue };
-        let mut waiting: Vec<PathBuf> = fs::read_dir(&dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|ext| ext == "ask"))
-            .collect();
-        waiting.sort();
-        for path in waiting {
-            let taken = path.with_extension("taken");
-            if fs::rename(&path, &taken).is_err() {
-                continue;
-            }
-            let answer = fs::read_to_string(&taken)
-                .map_err(|err| err.to_string())
-                .and_then(|text| Ask::parse(&text))
-                .and_then(|(seconds, slot, what)| serve_one(&addons, &slot, &what, seconds));
-            let _ = fs::remove_file(&taken);
-            let abandoned = path.with_extension("abandoned");
-            if fs::remove_file(&abandoned).is_ok() {
-                continue;
-            }
-            let (name, body) = match answer {
-                Ok(payload) => ("out", payload),
-                Err(why) => ("err", why.into_bytes()),
-            };
-            let part = path.with_extension("answer");
-            if fs::write(&part, body).and_then(|()| fs::rename(&part, path.with_extension(name))).is_err() {
-                eprintln!("strip ask: could not write its answer in {}", dir.display());
-            }
+/// Never reissue a claimed Lua action. Its predecessor may already have sent it.
+fn answer(taken: &Path, fresh: bool, run: impl FnOnce(&str) -> Result<Vec<u8>, String>) -> io::Result<()> {
+    use std::io::Write;
+    let result = if fresh {
+        fs::read_to_string(taken).map_err(|err| err.to_string()).and_then(|text| run(&text))
+    } else {
+        Err("companion stopped during this strip request, outcome unknown".into())
+    };
+    let (state, bytes) = match result {
+        Ok(bytes) => ("out", bytes),
+        Err(why) => ("err", why.into_bytes()),
+    };
+    // Never create a new file here. A timeout may have withdrawn this one.
+    let publish = || {
+        fs::OpenOptions::new().write(true).truncate(true).open(taken)?.write_all(&bytes)?;
+        fs::rename(taken, taken.with_file_name(state))
+    };
+    match publish() {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
+pub(crate) fn serve_asks() -> io::Result<()> {
+    let root = wow_companion_settings::made_dir()?.join("strip-asks");
+    thread::Builder::new().name("strip asks".into()).spawn(move || loop {
+        if let Err(err) = crate::typed::drain(&root, |taken, fresh| {
+            answer(taken, fresh, |text| {
+                let (seconds, slot, what) = Ask::parse(text)?;
+                serve_one(&slot, &what, seconds)
+            })
+        }) {
+            eprintln!("strip ask: {err}");
         }
-    });
+        thread::sleep(Duration::from_millis(200));
+    })?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn takeover_never_replays_claimed_strip_actions_or_recreates_cancelled_answers() {
+    let root = std::env::temp_dir().join(format!("wc-ask-{}", std::process::id()));
+    let dir = crate::typed::submit(&root, "action").unwrap();
+    let taken = dir.join("taken");
+    fs::rename(dir.join("ask"), &taken).unwrap();
+    crate::typed::drain(&root, |path, fresh| answer(path, fresh, |_| unreachable!())).unwrap();
+    assert!(fs::read_to_string(dir.join("err")).unwrap().contains("outcome unknown"));
+    fs::write(&taken, "action").unwrap();
+    answer(&taken, true, |_| { fs::remove_file(&taken).unwrap(); Ok(vec![1]) }).unwrap();
+    assert!(!dir.join("out").exists());
+    fs::remove_dir_all(root).unwrap();
 }
 
 /// `slot`: the asking agent's conversation, empty for a caller outside one.
-fn serve_one(addons: &Path, slot: &str, what: &Ask, seconds: f64) -> Result<Vec<u8>, String> {
+fn serve_one(slot: &str, what: &Ask, seconds: f64) -> Result<Vec<u8>, String> {
     if !crate::game::running() {
         return Err("the game is closed".into());
     }
@@ -453,7 +469,7 @@ fn serve_one(addons: &Path, slot: &str, what: &Ask, seconds: f64) -> Result<Vec<
     let id = SystemTime::now().duration_since(UNIX_EPOCH).map(|at| at.as_nanos()).unwrap_or_default().to_string();
     let waiter = reads_dir().and_then(|dir| Waiter::register(&dir, &id)).map_err(|err| err.to_string())?;
     let msg = what.message(slot, &id, seconds);
-    channel::send(addons, &msg);
+    channel::send(&msg);
     waiter.wait(seconds).map_err(|why| match msg.kind() {
         Some("look") => format!("no answer in {seconds:.0} s ({why}): WowCompanion_Market answers it, with WowCompanion_Link loaded"),
         Some("dev_load") => format!("no answer in {seconds:.0} s ({why}): WowCompanion_Link answers it from a load that has it (a reload since its install); past that moment the game runs none of it"),
@@ -487,9 +503,11 @@ pub(crate) fn serve(mut ack: impl FnMut(&str), mut command: impl FnMut(String)) 
                                     Err(err) => eprintln!("  strip read {id}: {err}"),
                                 }
                                 ack(id);
-                            } else if let Some(nonce) = command_nonce(&payload) {
-                                ack(nonce);
-                                command(String::from_utf8_lossy(&payload).replace('\n', " "));
+                            } else if let Ok(text) = std::str::from_utf8(&payload) {
+                                if let Some(nonce) = command_nonce(text) {
+                                    ack(nonce);
+                                    command(text.replace('\n', " "));
+                                }
                             }
                             seen = Some(payload);
                         }
@@ -669,9 +687,9 @@ mod tests {
         assert_eq!(read_in(b"WCREQ frostsabre1\n"), Some(("frostsabre1", &b""[..])));
         assert_eq!(read_in(b"WCREQ 9"), None);
         assert_eq!(read_in(b"[General] hi"), None);
-        assert_eq!(command_nonce(b"WCCMD 17943 stop l1"), Some("17943"));
-        assert_eq!(command_nonce(b"WCCMDX"), None);
-        assert_eq!(command_nonce(b"WCREQ 9\nx"), None);
+        assert_eq!(command_nonce("WCCMD 17943 stop l1"), Some("17943"));
+        assert_eq!(command_nonce("WCCMDX"), None);
+        assert_eq!(command_nonce("WCREQ 9\nx"), None);
         // the id names its file, and only a plain word can
         assert!(fileable("frostsabre1") && fileable("1794383554457") && fileable("buzz-spots_2.v1"));
         assert!(!fileable("") && !fileable("..") && !fileable("a/b") && !fileable("a\\b") && !fileable("a b"));

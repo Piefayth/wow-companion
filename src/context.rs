@@ -6,7 +6,6 @@
 /// The PC bridge's addon: its Signals (bells) and its saved table
 /// (`WowCompanionLinkDB`: channel, loads).
 use std::{fs, io, path::{Path, PathBuf}};
-use crate::game::modified_millis;
 
 /// Core, the addon every one of ours needs.
 pub(crate) const ADDON: &str = "WowCompanion";
@@ -31,7 +30,7 @@ pub(crate) fn pull(addons: &Path, key: &str, out: &Path) -> io::Result<()> {
 }
 
 pub(crate) fn saved_string(addons: &Path, key: &str) -> io::Result<String> {
-    let saved = saved_variables(addons, AGENT)
+    let saved = save_path(addons, AGENT)?
         .ok_or_else(|| io::Error::other("no SavedVariables yet: /reload in game first"))?;
     let db = crate::savedvars::global(&crate::savedvars::read(&saved)?, "WowCompanionAgentDB")
         .ok_or_else(|| io::Error::other(format!("{} does not parse (the game may be writing it)", saved.display())))?;
@@ -82,10 +81,10 @@ pub(crate) fn agent_context(addons: &Path) -> Option<String> {
 /// counted, newest last.
 pub(crate) fn lua_errors(addons: &Path) -> String {
     let log = addons.parent().and_then(Path::parent).map(|client| client.join("Logs").join("General.log"));
-    let Some(text) = log.and_then(|log| fs::read(log).ok()) else {
+    let Some(text) = log.and_then(|log| fs::read_to_string(log).ok()) else {
         return r"(the game's log, Logs\General.log, could not be read)".to_string();
     };
-    errors_in(&String::from_utf8_lossy(&text))
+    errors_in(&text)
 }
 
 /// The error handler's lines of a General.log (`[E][Lua] Lua Error: `; other
@@ -192,19 +191,31 @@ pub(crate) fn vocabulary(addons: &Path) -> Vec<String> {
 
 /// An addon's account-wide save file (`<addon>.lua`), the newest across accounts.
 pub(crate) fn saved_variables(addons: &Path, addon: &str) -> Option<PathBuf> {
-    let accounts = addons.parent()?.parent()?.join("WTF").join("Account");
-    let mut newest: Option<(u128, PathBuf)> = None;
-    for account in fs::read_dir(accounts).ok()?.flatten() {
-        let saved = account.path().join("SavedVariables").join(format!("{addon}.lua"));
-        if let Some(at) = modified_millis(&saved) {
-            if newest.as_ref().is_none_or(|(best, _)| at > *best) {
-                newest = Some((at, saved));
-            }
-        }
-    }
-    newest.map(|(_, path)| path)
+    save_path(addons, addon).ok().flatten()
 }
 
+pub(crate) fn save_path(addons: &Path, addon: &str) -> io::Result<Option<PathBuf>> {
+    let root = addons.parent().and_then(Path::parent).ok_or_else(|| io::Error::other("no game folder above AddOns"))?;
+    let accounts = root.join("WTF").join("Account");
+    let entries = match fs::read_dir(accounts) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        entries => entries?,
+    };
+    let mut newest = None;
+    for account in entries {
+        let account = account?;
+        if !account.file_type()?.is_dir() { continue }
+        let saved = account.path().join("SavedVariables").join(format!("{addon}.lua"));
+        let at = match fs::metadata(&saved) {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            meta => meta?.modified()?,
+        };
+        if newest.as_ref().is_none_or(|(best, _)| at > *best) {
+            newest = Some((at, saved));
+        }
+    }
+    Ok(newest.map(|(_, path)| path))
+}
 
 /// The player's profile. A release ships only `profile.template.md`, so unzipping
 /// an update over an install never overwrites what the agent wrote: the profile

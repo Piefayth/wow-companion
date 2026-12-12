@@ -2,8 +2,7 @@
 //!
 //! - One companion: `run` holds a lock (crates/settings/src/platform.rs) that
 //!   dies with its process. A second `run` refuses to start. The copy `restart`
-//!   launches to take over (src/restart.rs) waits for the lock on a thread of
-//!   its own, so the overlap the hand-over needs still happens.
+//!   launches opens its microphone first, then waits for ownership on the main thread.
 //! - Clean exits, each written to `exit.txt` (reason and pid) so the watcher
 //!   (src/watcher.rs) can tell them from a crash: `stop` (a request file, acted
 //!   on when nothing said is unfinished and no button is held, as a restart is;
@@ -14,7 +13,7 @@
 //! - Pause: the tray's "Pause listening" is a file; while it exists the talk
 //!   button does nothing (voice::PAUSED).
 //! - Two game clients at once (multiboxing): said once in the window.
-use std::{env, fs, io, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, AtomicUsize, Ordering}, Mutex}, thread, time::{Duration, Instant}};
+use std::{env, fs, io, path::{Path, PathBuf}, sync::{atomic::{AtomicUsize, Ordering}, Mutex}, thread, time::{Duration, Instant}};
 use crate::{channel::post, game::{self, modified_millis}};
 use wow_companion_voice as voice;
 use wow_companion_settings::platform;
@@ -64,57 +63,22 @@ pub(crate) fn refuse_second() -> io::Result<()> {
     )))
 }
 
-/// The lock is this copy's: no other companion runs (a restart's old copy has
-/// exited), so nothing else follows a run or writes the ledger.
-static ALONE: AtomicBool = AtomicBool::new(false);
-
-/// Wait until this copy is the only companion (`ALONE`).
-pub(crate) fn wait_until_alone() {
-    let since = Instant::now();
-    let mut said = false;
-    while !ALONE.load(Ordering::SeqCst) {
-        if !said && since.elapsed() > Duration::from_secs(15) {
-            println!("waiting for the companion this one replaces to exit");
-            said = true;
+/// The replacement signals readiness with its mic open and the mutex handle
+/// already held. It may serve only after the previous owner releases the mutex.
+pub(crate) fn hold() -> io::Result<platform::Lock> {
+    let flag = env::var_os("WOW_COMPANION_READY_FILE");
+    let wait = if flag.is_some() { Duration::from_secs(180) } else { Duration::ZERO };
+    let lock = platform::take_lock(platform::COMPANION_LOCK, wait, || {
+        if let Some(path) = &flag {
+            fs::File::create_new(path)?;
         }
-        thread::sleep(Duration::from_millis(20));
+        Ok(())
+    })?;
+    wow_companion_settings::replace_file(pid_file()?, std::process::id().to_string())?;
+    if flag.is_none() {
+        let _ = fs::remove_file(stop_request()?);
     }
-}
-
-/// In the copy that runs: take the lock for the life of the process. The
-/// copy a restart started waits for the old one to let go, on its own thread.
-pub(crate) fn hold() -> io::Result<()> {
-    if env::var_os("WOW_COMPANION_READY_FILE").is_some() {
-        // the lock exists from now (this thread's handle), so nothing sees a gap
-        thread::spawn(|| {
-            let lock = platform::take_lock(platform::COMPANION_LOCK, true);
-            ALONE.store(true, Ordering::SeqCst);
-            let _ = wow_companion_settings::replace_file(pid_file().unwrap_or_default(), std::process::id().to_string());
-            // the lock belongs to this thread: it lives as long as the process
-            loop {
-                thread::park();
-                let _ = &lock;
-            }
-        });
-        // give that thread its moment to create the lock before anything looks
-        thread::sleep(Duration::from_millis(50));
-        return Ok(());
-    }
-    match platform::take_lock(platform::COMPANION_LOCK, false) {
-        Some(lock) => {
-            // held by the main thread, which runs the voice loop until we exit
-            std::mem::forget(lock);
-            ALONE.store(true, Ordering::SeqCst);
-            let _ = wow_companion_settings::replace_file(pid_file()?, std::process::id().to_string());
-            // a stale request from before must not stop this start at once
-            let _ = fs::remove_file(stop_request()?);
-            Ok(())
-        }
-        None => Err(io::Error::other(format!(
-            "the companion is already running (PID {})",
-            fs::read_to_string(pid_file()?).unwrap_or_default().trim()
-        ))),
-    }
+    Ok(lock)
 }
 
 /// A clean exit, for the watcher: why, and who.
@@ -159,8 +123,7 @@ pub(crate) fn wind_down() {
     hand_over();
     // what is queued for the game goes out first (lines are in the mailbox
     // anyway); from here this copy sends nothing, since the next one may
-    crate::channel::flush();
-    crate::channel::close();
+    if let Err(err) = crate::channel::close() { eprintln!("{err}"); }
     voice::SHUTDOWN.store(true, Ordering::SeqCst);
     let asked = Instant::now();
     while !voice::STOPPED.load(Ordering::SeqCst) && asked.elapsed() < Duration::from_secs(3) {

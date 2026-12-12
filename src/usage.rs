@@ -2,7 +2,6 @@
 //! once per configured provider, independently of the voice/channel heartbeat.
 use std::{
     fs,
-    path::Path,
     sync::atomic::Ordering,
     thread,
     time::{Duration, Instant},
@@ -34,9 +33,8 @@ fn snapshot() -> Option<Msg> {
     let stdout_f = fs::File::create(&out_p).ok()?;
     let stderr_f = fs::File::create(&err_p).ok()?;
     const GB: u64 = 1 << 30;
-    let (pid, tree) = platform::Contained::spawn_hidden(&cmd, &stdin, &stdout_f, &stderr_f, 0x0800_0000 | 0x0000_0200, 2 * GB, 4 * GB).ok()?;
+    let (proc, tree) = platform::Contained::spawn_hidden(&cmd, &stdin, &stdout_f, &stderr_f, 0x0800_0000 | 0x0000_0200, 2 * GB, 4 * GB).ok()?;
     drop((stdin, stdout_f, stderr_f));
-    let proc = platform::Process::open(pid)?;
     let deadline = Instant::now() + SNAPSHOT_TIMEOUT;
     let ok = loop {
         if !proc.running() {
@@ -68,8 +66,7 @@ fn snapshot() -> Option<Msg> {
     Some(Msg::new("usage").list("rows", rows))
 }
 
-pub(crate) fn start(addons: &Path, ready: fn() -> bool) {
-    let addons = addons.to_owned();
+pub(crate) fn start(ready: fn() -> bool) {
     thread::spawn(move || {
         let mut sent = None;
         let mut next = Instant::now();
@@ -95,7 +92,7 @@ pub(crate) fn start(addons: &Path, ready: fn() -> bool) {
                     }
                     if let Some(ref msg) = report {
                         if sent.as_ref() != Some(&session) && ready() {
-                            crate::channel::send(&addons, msg);
+                            crate::channel::send(msg);
                             sent = Some(session);
                         }
                     }

@@ -40,7 +40,7 @@ use crate::{bells::{self, SLOTS}, context::LINK};
 use wow_companion_voice as voice;
 use crate::message::{self, Msg};
 use crate::session::Session;
-use serde_json::{json, Value};
+use crate::ledger;
 
 /// The mailbox addon's folder in AddOns; the inbox is its `Mail.lua`.
 pub(crate) const MAILBOX: &str = "WowCompanion_Mailbox";
@@ -53,18 +53,13 @@ pub(crate) fn path(addons: &Path) -> PathBuf {
 /// ledger's lock, never while holding it.
 static WRITING: Mutex<()> = Mutex::new(());
 
-/// One message of a write, as the inbox keeps it.
-#[derive(Clone, Debug, PartialEq)]
-struct Kept {
-    /// What a newer message outdates it by (`message::outdated_by`).
-    outdated_by: Option<String>,
-    /// Unix seconds past which the game runs none of it (a `dev_load`'s `due`).
-    due: Option<u64>,
-    lua: String,
-}
+/// Outdating key, Lua message and expiry time, in disk order.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Kept(Option<String>, String, Option<u64>);
 
 /// This session's writes; pure, so its rules are tested without files.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Writes {
     /// The session they are for (`Session::key`).
     session: String,
@@ -107,7 +102,7 @@ impl Writes {
     fn add(&mut self, messages: &[Msg], now: u64) -> u32 {
         for key in messages.iter().filter_map(message::outdated_by) {
             for write in &mut self.writes {
-                write.retain(|kept| kept.outdated_by.as_ref() != Some(&key));
+                write.retain(|Kept(outdated_by, ..)| outdated_by.as_ref() != Some(&key));
             }
         }
         for id in messages.iter().filter_map(message::read_of) {
@@ -117,7 +112,7 @@ impl Writes {
             }
         }
         for write in &mut self.writes {
-            write.retain(|kept| kept.due.is_none_or(|due| due >= now));
+            write.retain(|Kept(.., due)| due.is_none_or(|due| due >= now));
         }
         let n = self.writes.len() as u32 + 1;
         self.asks.extend(messages.iter().filter_map(|msg| Some((msg.answer()?.to_string(), n))));
@@ -125,7 +120,7 @@ impl Writes {
         self.writes.push(
             messages
                 .iter()
-                .map(|msg| Kept { outdated_by: message::outdated_by(msg), due: message::due(msg), lua: msg.lua() })
+                .map(|msg| Kept(message::outdated_by(msg), msg.lua(), message::due(msg)))
                 .collect(),
         );
         n
@@ -140,7 +135,7 @@ impl Writes {
             .writes
             .iter()
             .enumerate()
-            .map(|(at, write)| format!("{{ n = {}, messages = {} }}", at + 1, list(write.iter().map(|kept| kept.lua.clone()).collect())))
+            .map(|(at, write)| format!("{{ n = {}, messages = {} }}", at + 1, list(write.iter().map(|Kept(_, lua, _)| lua.clone()).collect())))
             .collect();
         let written = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or_default();
         format!(
@@ -162,57 +157,48 @@ impl Writes {
             (id, missing.then_some("expired without a saved receipt"))
         })
     }
-
-    fn to_json(&self) -> Value {
-        json!({
-            "session": self.session,
-            "number": self.number,
-            "actions": self.actions,
-            "asks": self.asks,
-            "writes": self.writes.iter().map(|write| write.iter().map(|kept| json!([kept.outdated_by, kept.lua, kept.due])).collect::<Vec<_>>()).collect::<Vec<_>>(),
-        })
-    }
-
-    fn from_json(value: &Value) -> Option<Writes> {
-        let writes = value["writes"]
-            .as_array()?
-            .iter()
-            .map(|write| {
-                write
-                    .as_array()?
-                    .iter()
-                    .map(|message| Some(Kept { outdated_by: message[0].as_str().map(str::to_string), lua: message[1].as_str()?.to_string(), due: message[2].as_u64() }))
-                    .collect()
-            })
-            .collect::<Option<Vec<_>>>()?;
-        let actions = value.get("actions").map(|v| serde_json::from_value(v.clone())).transpose().ok()?.unwrap_or_default();
-        let asks = value.get("asks").map(|v| serde_json::from_value(v.clone())).transpose().ok()?.unwrap_or_default();
-        Some(Writes {
-            actions,
-            asks,
-            session: value["session"].as_str()?.to_string(),
-            number: value["number"].as_u64()?,
-            writes,
-        })
-    }
 }
 
 fn state() -> io::Result<PathBuf> {
     Ok(wow_companion_settings::made_dir()?.join("inbox.json"))
 }
 
-/// The writes kept on disk, whichever session they are for.
-fn kept() -> Option<Writes> {
-    let bytes = fs::read(state().ok()?).ok()?;
-    Writes::from_json(&serde_json::from_slice::<Value>(&bytes).ok()?)
+fn kept(path: &Path) -> io::Result<Option<Writes>> {
+    let Some(writes) = ledger::read_store::<Writes>(path)? else { return Ok(None) };
+    let valid_key = writes.session.split_once('|').is_some_and(|(loads, process)| {
+        loads.parse::<u64>().ok().and_then(|n| n.checked_add(1)) == Some(writes.number)
+            && (process.is_empty() || process.parse::<u64>().is_ok())
+    });
+    if !valid_key || writes.writes.len() > SLOTS as usize
+        || writes.asks.values().any(|n| *n == 0 || *n as usize > writes.writes.len())
+        || writes.actions.iter().any(|(_, n)| *n == 0)
+    {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{}: inconsistent inbox session or write numbers", path.display())));
+    }
+    Ok(Some(writes))
 }
 
-pub(crate) fn issued() -> std::collections::BTreeSet<(String, u64)> {
-    kept().map(|writes| writes.actions).unwrap_or_default()
+/// Recover both stores from one reading before any sender or watcher runs.
+pub(crate) fn recover(addons: &Path, agents: bool, runs: &[u64], outlet: ledger::Outlet)
+    -> io::Result<(Vec<crate::message::Line>, Vec<ledger::Queued>)>
+{
+    let _one = WRITING.lock().unwrap_or_else(|p| p.into_inner());
+    let session = Session::now(addons)?;
+    let old = kept(&state()?)?;
+    let empty = Default::default();
+    let issued = old.as_ref().map_or(&empty, |w| &w.actions);
+    let recovered = ledger::open(addons, agents, runs, issued, outlet)?;
+    if let Some(current) = old.as_ref().filter(|w| w.session == session.key()) {
+        let (lines, jobs) = ledger::running_mail();
+        publish(addons, current, &lines, &jobs)?;
+    } else {
+        settled(addons, &session, old)?;
+    }
+    Ok(recovered)
 }
 
 fn keep(writes: &Writes) -> io::Result<()> {
-    replace(&state()?, &serde_json::to_vec(&writes.to_json()).map_err(io::Error::other)?)
+    replace(&state()?, &serde_json::to_vec(writes).map_err(io::Error::other)?)
 }
 
 /// Why a send did not go out: `Later` is a moment's (the game writing its save
@@ -243,7 +229,8 @@ pub(crate) fn send(addons: &Path, messages: &[Msg]) -> Result<u32, Refused> {
     }
     let signals = addons.join(LINK).join("Signals");
     let set = session.set();
-    let mut writes = settled(addons, &session).map_err(Refused::Later)?;
+    let old = state().and_then(|path| kept(&path)).map_err(Refused::Later)?;
+    let mut writes = settled(addons, &session, old).map_err(Refused::Later)?;
     if writes.writes.len() as u32 >= SLOTS {
         // nothing can reach the game to say so; the pad can
         voice::ALERT.store(true, Ordering::SeqCst);
@@ -278,8 +265,7 @@ pub(crate) fn send(addons: &Path, messages: &[Msg]) -> Result<u32, Refused> {
 /// changed it: before the game loads, so it never reads a dead process's writes.
 /// A new session's set starts empty: a ring left there by a send across a reload
 /// would be heard as a write. Holds the inbox; returns the writes.
-fn settled(addons: &Path, session: &Session) -> io::Result<Writes> {
-    let kept = kept();
+fn settled(addons: &Path, session: &Session, kept: Option<Writes>) -> io::Result<Writes> {
     if kept.as_ref().is_some_and(|writes| writes.session == session.key()) {
         return Ok(kept.expect("checked above"));
     }
@@ -300,7 +286,11 @@ fn settled(addons: &Path, session: &Session) -> io::Result<Writes> {
 /// For the session watcher: the inbox is `session`'s from its start (`settled`).
 pub(crate) fn settle(addons: &Path, session: &Session) -> io::Result<()> {
     let _one = WRITING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    settled(addons, session).map(|_| ())
+    // A newer send can have settled the next session while this notification waited.
+    if Session::now(addons)? != *session {
+        return Err(io::Error::other("session changed while waiting to settle the inbox"));
+    }
+    settled(addons, session, kept(&state()?)?).map(|_| ())
 }
 
 /// The ledger changed: the inbox rewritten with its lines and jobs (`mail`,
@@ -310,14 +300,21 @@ pub(crate) fn settle(addons: &Path, session: &Session) -> io::Result<()> {
 pub(crate) fn rewrite(addons: &Path, mail: impl FnOnce() -> (Vec<Msg>, Vec<Msg>)) -> io::Result<()> {
     let _one = WRITING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let (lines, jobs) = mail();
-    publish(addons, &kept().unwrap_or_default(), &lines, &jobs)
+    let writes = match kept(&state()?)? {
+        Some(writes) => writes,
+        None => {
+            let session = Session::now(addons)?;
+            Writes::for_session(None, &session.key(), session.number())
+        }
+    };
+    publish(addons, &writes, &lines, &jobs)
 }
 
 /// How many writes this UI session has had; None while the game's save does
 /// not read.
 pub(crate) fn sent(addons: &Path) -> Option<u32> {
     let session = Session::now(addons).ok()?;
-    Some(kept().filter(|writes| writes.session == session.key()).map_or(0, |writes| writes.writes.len() as u32))
+    Some(kept(&state().ok()?).ok()?.filter(|writes| writes.session == session.key()).map_or(0, |writes| writes.writes.len() as u32))
 }
 
 fn publish(addons: &Path, writes: &Writes, lines: &[Msg], jobs: &[Msg]) -> io::Result<()> {
@@ -330,9 +327,7 @@ fn publish(addons: &Path, writes: &Writes, lines: &[Msg], jobs: &[Msg]) -> io::R
 
 /// Written beside and renamed over, retried while the game's read is in the way.
 fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let part = path.with_extension("part");
-    fs::write(&part, bytes)?;
-    bells::patiently(path, "replace", || fs::rename(&part, path))
+    bells::patiently(path, "replace", || wow_companion_settings::replace_file(path, bytes))
 }
 
 #[cfg(test)]
@@ -378,7 +373,7 @@ mod tests {
         let lua = writes.lua(&[], &[]);
         assert!(!lua.contains("preview") && lua.contains("installed") && lua.contains("heard"), "{lua}");
         // kept as it was across a companion taking over
-        assert_eq!(Writes::from_json(&writes.to_json()), Some(writes));
+        assert_eq!(serde_json::from_slice::<Writes>(&serde_json::to_vec(&writes).unwrap()).unwrap(), writes);
     }
 
     /// An ask's dev_load, as src/strip.rs sends one: answered under `id`, due at `due`.
@@ -451,7 +446,7 @@ mod tests {
         writes.add(&[Msg::new("stopped")], 101);
         let lua = writes.lua(&[], &[]);
         assert!(!lua.contains("dev_load") && lua.contains("heard"), "{lua}");
-        let back = Writes::from_json(&serde_json::from_slice(&serde_json::to_vec(&writes.to_json()).unwrap()).unwrap()).unwrap();
+        let back = serde_json::from_slice::<Writes>(&serde_json::to_vec(&writes).unwrap()).unwrap();
         assert_eq!(back, writes);
     }
 
@@ -492,7 +487,7 @@ mod tests {
             let line = Msg::new("log").text("slot", "main").int("n", n);
             writes.add(&[if n == 3 { line } else { line.msg("andThen", Msg::new("press")) }], 0);
         }
-        let writes = Writes::from_json(&writes.to_json()).unwrap();
+        let writes = serde_json::from_slice::<Writes>(&serde_json::to_vec(&writes).unwrap()).unwrap();
         let mut next = session(8, Some(100));
         next.actions.insert(("main".into(), 1));
         assert_eq!(writes.receipts(&next).filter_map(|(id, why)| why.map(|_| id.clone())).collect::<Vec<_>>(), [("main".into(), 2)]);
@@ -551,8 +546,33 @@ mod tests {
         let mut writes = Writes { session: "7|1".into(), number: 8, ..Writes::default() };
         writes.add(&[progress(1794631367206, "a \"quoted\"\nline"), Msg::new("stopped")], 0);
         writes.add(&[], 0);
-        let back = Writes::from_json(&serde_json::from_slice(&serde_json::to_vec(&writes.to_json()).unwrap()).unwrap()).unwrap();
+        let back = serde_json::from_slice::<Writes>(&serde_json::to_vec(&writes).unwrap()).unwrap();
         assert_eq!(back, writes);
+    }
+
+    #[test]
+    fn failed_read_preserves_the_inbox_and_next_write() {
+        let dir = env::temp_dir().join(format!("wc-inbox-read-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("inbox.json");
+        assert!(kept(&path).unwrap().is_none());
+        let original = sent_in(&session(7, Some(100)), 20);
+        fs::write(&path, serde_json::to_vec(&original).unwrap()).unwrap();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let _held = fs::File::options().read(true).share_mode(0).open(&path).unwrap();
+            assert!(kept(&path).is_err());
+        }
+        assert!(kept(&dir).is_err());
+        let mut next = kept(&path).unwrap().unwrap();
+        assert_eq!(next.add(&[progress(3, "again")], 0), 21);
+        for bad in ["{", "{}", r#"{"number":8,"session":"7|1","writes":[]}"#] {
+            fs::write(&path, bad).unwrap();
+            assert_eq!(kept(&path).unwrap_err().kind(), io::ErrorKind::InvalidData);
+            assert_eq!(fs::read_to_string(&path).unwrap(), bad);
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -563,7 +583,7 @@ mod tests {
         fs::write(&path, "old").unwrap();
         replace(&path, b"new").unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "new");
-        assert!(!path.with_extension("part").exists(), "no temporary file left behind");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "no temporary file left behind");
         let _ = fs::remove_dir_all(dir);
     }
 }

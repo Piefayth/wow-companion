@@ -8,13 +8,12 @@ every login, as /combatlog does.
     python -I tools/guard.py tools/combatlog.py status               the files, what is read, what is kept
     python -I tools/guard.py tools/combatlog.py read                 only the reading, silent unless it fails
 
-Each command first reads what the game wrote since the last read, from a byte offset per
-file, whole lines only. The watcher (`wow-companion start`, src/combatlog.rs) runs `read`
-every 5 minutes while the game runs, and once after it closes.
+Only `read` folds new whole lines into the index. The watcher (src/combatlog.rs)
+runs it every 5 minutes while the game runs and once after it closes. Queries
+read the last complete snapshot, even when the logs are unavailable.
 
 Files: %WoW%\\_forever_\\Logs\\WoWCombatLog*.txt, only read, never changed or deleted: they
-are the player's (`status` gives their sizes, so the player knows when to clear them). What
-they said is kept here, per creature, and their raw lines nowhere.
+are the player's. The index keeps totals and hashes of consumed prefixes, never raw lines.
 
 Kept: %LOCALAPPDATA%\\wow-companion\\combatlog\\read.json, the offsets beside the results:
   files      per file: its offset, layout version, whether it is advanced, and the units
@@ -42,17 +41,19 @@ known (retail's documented 20 to 22). A file with another version is read no fur
 than that line, and `status` says so. Not yet checked against a real Forever file:
 none existed when this was written (2026-12-02). Tested by tools/test_combatlog.py.
 """
+from contextlib import contextmanager
 import csv
+from hashlib import sha256
 import json
 import os
 import statistics
 import sys
+from tempfile import NamedTemporaryFile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402
 
-STORE = os.path.join(game.HOME, "combatlog")
-STATE = os.path.join(STORE, "read.json")
+STATE = os.path.join(game.HOME, "combatlog", "read.json")
 
 # per COMBAT_LOG_VERSION: the advanced block's length, and in a damage and a heal suffix
 # the places of the amount and of its overkill or overhealing
@@ -175,51 +176,103 @@ def load():
         return {"files": {}, "creatures": {}}
 
 
+@contextmanager
+def writer(lock):
+    """One writer for a complete publication. The OS releases it on exit."""
+    if os.name == "nt":
+        with os.fdopen(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_TEMPORARY | os.O_WRONLY), "wb"):
+            yield
+    else:
+        import fcntl
+        with open(lock, "ab") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            yield
+
+
 def save(state):
-    os.makedirs(STORE, exist_ok=True)
-    with open(STATE + ".new", "w", encoding="utf-8") as f:
-        json.dump(state, f, separators=(",", ":"))
-    os.replace(STATE + ".new", STATE)
+    tmp = NamedTemporaryFile(dir=os.path.dirname(STATE), mode="w", encoding="utf-8", delete=False)
+    try:
+        with tmp:
+            json.dump(state, tmp, separators=(",", ":"))
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.replace(tmp.name, STATE)
+    finally:
+        if os.path.exists(tmp.name):
+            os.unlink(tmp.name)
 
 
 def folder():
     return os.path.join(game.need(), "Logs")
 
 
+def prefix_hash(src, size):
+    if not isinstance(size, int) or size < 0:
+        raise ValueError(f"{src.name}: invalid cursor")
+    digest = sha256()
+    while size:
+        data = src.read(min(size, 1024 * 1024))
+        if not data:
+            raise ValueError(f"{src.name} is shorter than its indexed prefix")
+        digest.update(data)
+        size -= len(data)
+    return digest
+
+
 def read_file(state, path):
-    """Reads what is new in one file; returns what became of it."""
+    """Resume the exact prefix. A different timestamped header starts another generation."""
     name = os.path.basename(path)
-    st = os.stat(path)
-    entry = state["files"].get(name)
-    if entry is None or entry["born"] != st.st_ctime or st.st_size < entry["offset"]:
-        entry = state["files"][name] = {"born": st.st_ctime, "offset": 0, "version": None, "advanced": False, "units": {}, "stopped": None}
-    entry["stopped"] = None
-    reader = Reader(state, name)
-    with open(path, "rb") as f:
-        f.seek(entry["offset"])
-        for raw in f:
+    with open(path, "rb") as src:
+        first = src.readline()
+        if not first.endswith(b"\n"):
+            return "no complete header"
+        header = sha256(first).hexdigest()
+        src.seek(0)
+        entry = state["files"].get(name)
+        if entry and "header" not in entry and entry["born"] != os.fstat(src.fileno()).st_ctime:
+            raise ValueError(f"{name}: cannot verify the original file at the saved cursor")
+        if entry and entry.get("header", header) != header:
+            history = state.setdefault("history", {}).setdefault(name, {})
+            history[entry["header"]] = entry
+            entry = history.pop(header, None)
+        if entry is None:
+            entry = {"offset": 0, "version": None, "advanced": False, "units": {}}
+        digest = prefix_hash(src, entry["offset"])
+        if "header" in entry and entry["sha256"] != digest.hexdigest():
+            raise ValueError(f"{name}: indexed prefix changed under the same header")
+        entry.update(header=header, stopped=None)
+        state["files"][name] = entry
+        reader = Reader(state, name)
+        for raw in src:
             if not raw.endswith(b"\n"):
                 break
-            text = raw.decode("utf-8", "replace")
+            text = raw.decode("utf-8")
             if not reader.line(text):
                 entry["stopped"] = text.split("  ", 1)[-1].strip()[:80]
                 break
+            digest.update(raw)
             entry["offset"] += len(raw)
+        entry["sha256"] = digest.hexdigest()
     if entry["stopped"]:
         return f"stopped at a layout not known here: {entry['stopped']} (LAYOUTS in tools/combatlog.py)"
     return "read"
 
 
 def read():
-    """Reads every log file's new lines; returns (state, what became of each file)."""
-    state = load()
-    logs = folder()
-    names = sorted(n for n in os.listdir(logs) if n.startswith("WoWCombatLog") and n.endswith(".txt")) if os.path.isdir(logs) else []
-    done = {n: read_file(state, os.path.join(logs, n)) for n in names}
-    for gone in set(state["files"]) - set(names):
-        del state["files"][gone]
-    save(state)
-    return state, done
+    """Keep absent files' cursors. A failed listing or fold publishes nothing."""
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    with writer(STATE + ".lock"):
+        state = load()
+        logs = folder()
+        try:
+            names = os.listdir(logs)
+        except FileNotFoundError:
+            return state, {}
+        done = {n: read_file(state, os.path.join(logs, n)) for n in sorted(names)
+                if n.startswith("WoWCombatLog") and n.endswith(".txt")}
+        if done:
+            save(state)
+        return state, done
 
 
 def describe(npc, c):
@@ -243,19 +296,18 @@ def describe(npc, c):
 def main(args):
     if not args or args[0] not in ("creature", "status", "read") or (args[0] == "creature" and len(args) < 2):
         sys.exit(__doc__)
-    state, done = read()
     if args[0] == "read":
+        _, done = read()
         for name, what in done.items():
             if what != "read":
                 sys.exit(f"{name}: {what}")
-    elif args[0] == "status":
-        print(f"{folder()}: {len(done)} combat log files")
-        for name, what in done.items():
-            e = state["files"].get(name)
-            at = (f", {e['offset']:,} bytes read, layout {e['version']}{' advanced' if e['advanced'] else ''},"
-                  f" {len(e['units'])} units alive") if e else ""
-            size = os.path.getsize(os.path.join(folder(), name)) / 1e6
-            print(f"  {name} ({size:.1f} MB, yours to clear): {what}{at}")
+        return
+    state = load()
+    if args[0] == "status":
+        print(f"{len(state['files'])} indexed combat log files")
+        for name, e in sorted(state["files"].items()):
+            print(f"  {name}: {e['offset']:,} bytes read, layout {e['version']}{' advanced' if e['advanced'] else ''},"
+                  f" {len(e['units'])} units alive, {e['stopped'] or 'read'}")
         cs = state["creatures"]
         print(f"kept: {len(cs)} creatures, {sum(c['kills'] for c in cs.values())} kills,"
               f" {sum(1 for c in cs.values() if c['health'] or c['sums'])} with health ({STATE})")

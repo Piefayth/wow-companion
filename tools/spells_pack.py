@@ -22,11 +22,9 @@ Only individual IDs with a unique class or skill line get a singular convenience
 """
 import argparse
 from collections import defaultdict
-from contextlib import contextmanager
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
 import re
 import sys
@@ -34,8 +32,7 @@ from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import game
-import gamedata
-import itemdb
+import combatlog
 
 SPELL, AURA, TALENT, PROFESSION, ITEM, CLASS = (1, 2, 4, 8, 16, 32)
 PER_FILE = 2048  # rows per compilation unit; the Lua 5.1 test measures constants and CPU per file
@@ -209,26 +206,61 @@ def spell_rows(records, keys):
     return "local f\n" + "".join(f"f={meta}\n" + "".join(rows) for meta, rows in groups.items())
 
 
-@contextmanager
-def publishing(out):
-    # The exclusive marker belongs to the writer. Windows drops it on process death.
-    lock = out / ".spells-build"
-    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_TEMPORARY", 0)
-    with os.fdopen(os.open(lock, flags), "wb"):
-        try:
-            with TemporaryDirectory(dir=out) as tmp:
-                yield Path(tmp)
-        finally:
-            if not hasattr(os, "O_TEMPORARY"):
-                lock.unlink()
+def publish_pack(out, addon, title, notes, chunks, personal):
+    """Compile staged Lua first. One TOC rename commits all immutable chunks."""
+    from lupa import lua51
+    out = Path(out).resolve()
+    if not re.fullmatch(r"[A-Za-z0-9_]+", addon):
+        raise ValueError("invalid addon name")
+    if personal and any((p / ".git").exists() for p in (out, *out.parents)):
+        raise ValueError("personal packs belong outside the checkout")
+    live = game.addons()
+    if live and out.is_relative_to(Path(live).resolve()):
+        raise ValueError("build to an offline directory")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    toc = out / (addon + ".toc")
+    lock = out.with_name("." + out.name + ".pack-lock")
+    with combatlog.writer(lock), TemporaryDirectory(dir=out.parent) as tmp:
+        if any(other != toc for other in out.glob("*.toc")):
+            raise ValueError("each optional addon needs its own output directory")
+        previous = set(toc.read_text(encoding="utf-8").splitlines()) if toc.exists() else set()
+        stage = Path(tmp)
+        lua = lua51.LuaRuntime()
+        files = []
+        for label, body in chunks:
+            if not re.fullmatch(r"\w+", label):
+                raise ValueError("invalid chunk label")
+            data = body.encode("utf-8")
+            name = f"Data_{label}_{sha256(data).hexdigest()[:16]}.lua"
+            lua.compile(data, name="@" + name)
+            (stage / name).write_bytes(data)
+            files.append(name)
+        if not files or len(set(files)) != len(files):
+            raise ValueError("empty pack or duplicate chunk")
+        manifest = ["## Interface: 16001", f"## Title: Compendium: {title}", f"## Notes: {notes}",
+                    "## Group: WowCompanion", "", *files, ""]
+        (stage / toc.name).write_bytes("\n".join(manifest).encode())
+        out.mkdir(exist_ok=True)
+        for name in files:
+            target = out / name
+            if target.exists():
+                if target.read_bytes() != (stage / name).read_bytes():
+                    raise ValueError(f"immutable chunk differs: {target}")
+            else:
+                (stage / name).replace(target)
+        (stage / toc.name).replace(toc)
+        for old in out.glob("Data*.lua"):
+            if old.name in files:
+                continue
+            if re.fullmatch(r"Data_\w+_[0-9a-f]{16}\.lua", old.name) or (
+                    old.name in previous and re.fullmatch(r"Data(?:_\d+)?\.lua", old.name)):
+                old.unlink()
+        return [out / name for name in files]
 
 
 def write_pack(out, indexes, built, build=None):
     """Publish complete immutable Lua chunks by replacing their TOC last."""
-    out = Path(out).resolve()
     own = build is None
-    if own and any((p / ".git").exists() for p in (out, *out.parents)):
-        raise ValueError("personal combat-log packs belong outside the checkout")
     addon = "Compendium_SpellsLocal" if own else "Compendium_Spells"
     namespace = "mine" if own else "shipped"
     title = "Observed creature spells" if own else "Forever spells, auras and talents"
@@ -239,35 +271,17 @@ def write_pack(out, indexes, built, build=None):
         fields["counts"] = dict(total=len(flags), spells=sum(bool(f & SPELL) for f in flags),
                                 auras=sum(bool(f & AURA) for f in flags), talents=sum(bool(f & TALENT) for f in flags))
     fields.update((name, {}) for name in indexes)
-    out.mkdir(parents=True, exist_ok=True)
-    toc = out / (addon + ".toc")
-    with publishing(out) as stage:
-        if any(other != toc for other in out.glob("*.toc")):
-            raise ValueError("each optional addon needs its own output directory")
-        files = []
-
-        def chunk(label, body):
-            data = body.encode("utf-8")
-            name = f"Data_{label}_{sha256(data).hexdigest()[:16]}.lua"
-            (stage / name).write_bytes(data)
-            files.append(name)
-
-        chunk("Init", f"CompendiumSpells = CompendiumSpells or {{}}\nCompendiumSpells.{namespace} = {literal(fields)}\n")
+    def chunks():
+        yield "Init", f"CompendiumSpells = CompendiumSpells or {{}}\nCompendiumSpells.{namespace} = {literal(fields)}\n"
         for label, records in indexes.items():
             keys = sorted(records)
             for pos in range(0, len(keys), PER_FILE):
                 part = keys[pos:pos + PER_FILE]
                 body = (spell_rows(records, part) if label == "spells" else
                         "".join(f"d[{literal(k)}]={literal(records[k])}\n" for k in part))
-                chunk(label, f"local d = CompendiumSpells.{namespace}.{label}\n" + body)
-        manifest = ["## Interface: 16001", f"## Title: Compendium: {title}",
-                    f"## Notes: {title} for the Compendium.", "## Group: WowCompanion", "", *files]
-        (stage / toc.name).write_bytes(("\n".join(manifest) + "\n").encode())
-        for name in [*files, toc.name]:
-            (stage / name).replace(out / name)
-        for obsolete in out.glob("Data_*.lua"):
-            if obsolete.name not in files and re.fullmatch(r"Data_\w+_[0-9a-f]{16}\.lua", obsolete.name):
-                obsolete.unlink()
+                yield label, f"local d = CompendiumSpells.{namespace}.{label}\n" + body
+
+    return publish_pack(out, addon, title, f"{title} for the Compendium.", chunks(), own)
 
 
 def main():
@@ -277,13 +291,12 @@ def main():
     local = subs.add_parser("build-local")
     for cmd in (shipped, local):
         cmd.add_argument("--out", type=Path, required=True)
-    local.add_argument("--combatlog", type=Path, default=Path(game.HOME, "combatlog", "read.json"))
+    local.add_argument("--combatlog", type=Path, default=Path(combatlog.STATE))
     args = parser.parse_args()
-    live = game.addons()
-    if live and args.out.resolve().is_relative_to(Path(live).resolve()):
-        parser.error("build to an offline directory")
     build = None
     if args.command == "build-shipped":
+        import gamedata
+        import itemdb
         gamedata.BUILD = build = gamedata.bake_build()
         indexes = catalog(gamedata.table, itemdb.effects())
     else:

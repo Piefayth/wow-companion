@@ -49,16 +49,16 @@ fn end_processes(pids: &[u32]) {
 
 /// Tell the game where these jobs stand now, after a cancel, whether or not it
 /// changed anything: the game waits on this to resolve its "cancelling...".
-fn tell_states(addons: &Path, slot: &str, ids: &[u64]) {
+fn tell_states(slot: &str, ids: &[u64]) {
     let message = Msg::new("stopped").text("slot", slot).list("list", jobs::get(ids).iter().map(|job| job_entry(job.id, &job.slot, job.state)).collect());
-    send(addons, &message);
+    send(&message);
 }
 
 /// One message's Cancel or Send now (the game names the job). Cancel ends it
 /// wherever it is; on a running one, the run it shares. Send now on a queued
 /// message ends the run in front of it, so the queue goes on at once. Both are
 /// idempotent: the game may repeat them until it sees the job end.
-pub(crate) fn cancel_request(addons: &Path, slot: &str, req: u64, send_now: bool) {
+pub(crate) fn cancel_request(slot: &str, req: u64, send_now: bool) {
     let _decision = DECISION.lock().unwrap_or_else(|p| p.into_inner());
     let before = jobs::state(req);
     println!(
@@ -70,7 +70,7 @@ pub(crate) fn cancel_request(addons: &Path, slot: &str, req: u64, send_now: bool
     if send_now {
         if before != Some(crate::message::State::Queued) {
             println!("  send now: request {req} is not waiting; nothing to do");
-            tell_states(addons, slot, &[req]);
+            tell_states(slot, &[req]);
             return;
         }
         // the run in front is interrupted, not cancelled: its message joins the
@@ -79,7 +79,7 @@ pub(crate) fn cancel_request(addons: &Path, slot: &str, req: u64, send_now: bool
         // the press was read: the game stops drawing it again now, not when the
         // next run starts seconds later (a redraw is only for a missed capture)
         let ack = Msg::new("ack").text("verb", "now").text("slot", slot).int("job", req);
-        send(addons, &ack);
+        send(&ack);
         return;
     }
     let done = jobs::cancel(&[req]);
@@ -94,17 +94,17 @@ pub(crate) fn cancel_request(addons: &Path, slot: &str, req: u64, send_now: bool
     // the list says each job's state; that is the whole answer
     let mut ids = vec![req];
     ids.extend(done.ended.iter().map(|job| job.id).filter(|id| *id != req));
-    tell_states(addons, slot, &ids);
+    tell_states(slot, &ids);
 }
 
 /// Every queued request of this conversation, taken as one run led by `lead`,
 /// as the words to ask; None when another run took `lead`, or it was cancelled.
-pub(crate) fn run_queued(addons: &Path, slot: &str, lead: u64) -> Option<String> {
+pub(crate) fn run_queued(slot: &str, lead: u64) -> Option<String> {
     let taken = jobs::take_queued(slot, lead)?;
     // the others' lines leave the queue too: their request starts with this one
     for job in &taken {
         if job.id != lead && !job.interrupted {
-            let _ = send(addons, &started(slot, job.id));
+            send(&started(slot, job.id));
         }
     }
     if let [job] = taken.as_slice() {
@@ -135,12 +135,12 @@ pub(crate) fn watch_commands(
     // the game shows one strip at a time and draws the next once this one is
     // read (Strip.lua), so every strip is answered at once
     let ack = |key: &str| {
-        crate::channel::send(addons, &crate::message::read(key));
+        send(&crate::message::read(key));
     };
     // the settings page's answer (src/settings_page.rs), if a command has one
     let page = |status: Option<crate::message::Msg>| {
         if let Some(status) = status {
-            crate::channel::send(addons, &status);
+            send(&status);
         }
     };
     crate::strip::serve(ack, |line| {
@@ -150,7 +150,7 @@ pub(crate) fn watch_commands(
         match words.as_slice() {
             ["WCCMD", _nonce, verb @ ("cancel" | "now"), slot, req, ..] => {
                 if let Ok(req) = req.parse::<u64>() {
-                    cancel_request(addons, &main(slot), req, *verb == "now");
+                    cancel_request(&main(slot), req, *verb == "now");
                 }
             }
             // forgotten once a request it is running ends: a session is held for
@@ -161,7 +161,7 @@ pub(crate) fn watch_commands(
                     let mut held = held.lock().unwrap_or_else(|p| p.into_inner());
                     let reset = if slot.is_empty() { crate::ledger::forget_look() } else { Ok(()) };
                     match reset.and_then(|()| held.forget()) {
-                        Ok(()) => started_over(&addons, &slot),
+                        Ok(()) => started_over(&slot),
                         Err(err) => post(&addons, Line::new(&slot, "error", &format!("Could not start over: {err}"))),
                     }
                 });
@@ -259,7 +259,7 @@ pub(crate) fn ask(addons: &Path, session: &mut agent::Session, said: &str, line:
         Some(line) => post(addons, Line::new(&session.slot, "you", line).pending("thinking").job(lead, crate::message::State::Running)),
         // a `started` progress is never dropped on a busy channel: it is what
         // ends the queued mark on the request's line
-        None => send(addons, &started(&session.slot, lead)),
+        None => send(&started(&session.slot, lead)),
     }
     follow(addons, session, lead, run)
 }
@@ -276,7 +276,6 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
         // request does, so a reply never waits on it.
         let (tell, heard) = std::sync::mpsc::channel::<(String, bool)>();
         let courier = {
-            let addons = addons.to_path_buf();
             let slot = session.slot.clone();
             thread::spawn(move || {
                 let mut sent = 0;
@@ -291,7 +290,7 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
                     }
                     if sent < PROGRESS_LIMIT {
                         let progress = Msg::new("progress").text("text", &latest).text("slot", &slot).int("job", lead);
-                        send(&addons, &progress);
+                        send(&progress);
                         sent += 1;
                     }
                 }
@@ -310,7 +309,7 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
             // context message, not a progress line waiting its turn
             agent::Progress::Compacting => {
                 println!("  ... compacting the conversation");
-                let _ = send(addons, &Msg::new("context").text("slot", &slot).flag("compacting", true));
+                send(&Msg::new("context").text("slot", &slot).flag("compacting", true));
             }
             agent::Progress::Compacted(tokens) => {
                 println!("  ... compacted to {tokens} tokens");
@@ -318,7 +317,7 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
                 if let Some(window) = window {
                     msg = msg.int("window", window);
                 }
-                let _ = send(addons, &msg);
+                send(&msg);
             }
         };
         // A request that runs out of steps carries on by itself, a few times: the
@@ -409,7 +408,7 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
         let _ = courier.join();
         // how full the conversation is, for its row in game
         if let Some((tokens, window)) = session.context {
-            let _ = send(addons, &Msg::new("context").text("slot", &slot).int("tokens", tokens).int("window", window));
+            send(&Msg::new("context").text("slot", &slot).int("tokens", tokens).int("window", window));
         }
         match answer {
             Ok(answer) => answer,
@@ -447,19 +446,19 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
         } else {
             post(addons, Line::new(&reply.slot, "error", &format!("Committed module files are pending: {err}")));
         }
-        crate::channel::numbered(addons, reply.steps(None));
+        crate::channel::numbered(reply.steps(None));
         crate::runs::finished(lead);
         return;
     }
-    if answer.fresh { started_over(addons, &session.slot); }
-    crate::channel::numbered(addons, reply);
+    if answer.fresh { started_over(&session.slot); }
+    crate::channel::numbered(reply);
     crate::runs::finished(lead);
 }
 
 /// A conversation started over: the game empties its chat and shows its
 /// context as empty.
-fn started_over(addons: &Path, slot: &str) {
-    send(addons, &Msg::new("context").text("slot", slot).flag("fresh", true));
+fn started_over(slot: &str) {
+    send(&Msg::new("context").text("slot", slot).flag("fresh", true));
 }
 
 /// The agent's answer to `spoken`, sent nowhere. `keep`, a folder: the run's

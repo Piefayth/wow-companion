@@ -38,24 +38,24 @@ impl Session {
     /// session.
     pub(crate) fn read(addons: &Path) -> Option<Session> {
         let game = game::started();
-        let Some(path) = saved_variables(addons, LINK) else {
+        let Some(path) = crate::context::save_path(addons, LINK).ok()? else {
             return Some(Session { loads: 0, began: 0, game, actions: Default::default() });
         };
         let began = modified_millis(&path)?;
         let db = savedvars::global(&savedvars::read(&path).ok()?, "WowCompanionLinkDB")?;
-        let loads = db.get("loads").and_then(Lua::number).filter(|n| *n >= 0.0 && n.fract() == 0.0);
+        let loads = db.get("loads")?.number().filter(|n| *n >= 0.0 && *n < u64::MAX as f64 && n.fract() == 0.0)? as u64;
         let mut actions = std::collections::BTreeSet::new();
         if let Some(receipts) = db.get("actionReceipts") {
-            for (slot, numbers) in receipts.entries() {
-                let Some(Lua::Text(slot)) = slot else { continue };
-                for (key, value) in numbers.entries() {
-                    if let (Some(Lua::Text(n)), Lua::Bool(true)) = (key, value) {
-                        if let Ok(n) = n.parse() { actions.insert((slot.clone(), n)); }
-                    }
+            let Lua::Table(slots) = receipts else { return None };
+            for (slot, numbers) in slots {
+                let (Some(Lua::Text(slot)), Lua::Table(numbers)) = (slot, numbers) else { return None };
+                for (key, value) in numbers {
+                    let (Some(Lua::Text(n)), Lua::Bool(true)) = (key, value) else { return None };
+                    actions.insert((slot.clone(), n.parse().ok()?));
                 }
             }
         }
-        Some(Session { loads: loads.unwrap_or(0.0) as u64, began, game, actions })
+        Some(Session { loads, began, game, actions })
     }
 
     /// The session now, read again until the save parses: the game writes it in
@@ -100,7 +100,6 @@ impl Session {
 
 static CURRENT: Mutex<Option<Session>> = Mutex::new(None);
 static SUBSCRIBERS: Mutex<Vec<std::sync::mpsc::Sender<Session>>> = Mutex::new(Vec::new());
-static WATCHING: std::sync::Once = std::sync::Once::new();
 
 /// The session as the watcher last read it; None before its first read.
 pub(crate) fn current() -> Option<Session> {
@@ -120,31 +119,30 @@ pub(crate) fn subscribe() -> std::sync::mpsc::Receiver<Session> {
 }
 
 /// Start the watcher (once per process).
-pub(crate) fn watch(addons: &Path) {
+pub(crate) fn watch(addons: &Path) -> io::Result<()> {
     let addons = addons.to_path_buf();
-    WATCHING.call_once(|| {
-        thread::spawn(move || {
-            let mut looked: Option<(Option<u128>, Option<u64>)> = None;
-            loop {
-                let stamp = (saved_variables(&addons, LINK).and_then(|path| modified_millis(&path)), game::started());
-                if looked.as_ref() != Some(&stamp) {
-                    // None: the game is writing the save; looked at again next time
-                    if let Some(session) = Session::read(&addons) {
-                        looked = Some(stamp);
-                        // the subscribers held first: one subscribing now gets this
-                        // session exactly once, from `current` or from here
-                        let mut subscribers = SUBSCRIBERS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                        let mut current = CURRENT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                        if current.as_ref() != Some(&session) {
-                            *current = Some(session.clone());
-                            subscribers.retain(|tell| tell.send(session.clone()).is_ok());
-                        }
+    thread::Builder::new().name("session".into()).spawn(move || {
+        let mut looked: Option<(Option<u128>, Option<u64>)> = None;
+        loop {
+            let stamp = (saved_variables(&addons, LINK).and_then(|path| modified_millis(&path)), game::started());
+            if looked.as_ref() != Some(&stamp) {
+                // None: the game is writing the save; looked at again next time
+                if let Some(session) = Session::read(&addons) {
+                    looked = Some(stamp);
+                    // the subscribers held first: one subscribing now gets this
+                    // session exactly once, from `current` or from here
+                    let mut subscribers = SUBSCRIBERS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    let mut current = CURRENT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    if current.as_ref() != Some(&session) {
+                        *current = Some(session.clone());
+                        subscribers.retain(|tell| tell.send(session.clone()).is_ok());
                     }
                 }
-                thread::sleep(std::time::Duration::from_millis(250));
             }
-        });
-    });
+            thread::sleep(std::time::Duration::from_millis(250));
+        }
+    })?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -169,6 +167,10 @@ mod tests {
         let core = saved.join(format!("{ADDON}.lua"));
         fs::write(&core, "WowCompanionDB = { }").unwrap();
         let link = saved.join(format!("{LINK}.lua"));
+        for invalid in ["WowCompanionLinkDB = {}", r#"WowCompanionLinkDB = {["loads"]=7,["actionReceipts"]=false}"#] {
+            fs::write(&link, invalid).unwrap();
+            assert!(Session::read(&addons).is_none());
+        }
         save(&link, 7);
         let first = Session::read(&addons).unwrap();
         assert_eq!((first.number(), first.set()), (8, 8 % SETS));

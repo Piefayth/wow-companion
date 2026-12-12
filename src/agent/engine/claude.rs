@@ -50,7 +50,7 @@ impl Engine for Claude {
         Ok((cmd, claude_input(turn.message)))
     }
 
-    fn reader(&self, _: Option<&str>) -> Box<dyn Reader> {
+    fn stream(&self) -> Box<dyn Reader> {
         Box::new(stream::Stream::new())
     }
 

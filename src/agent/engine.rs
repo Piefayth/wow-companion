@@ -38,7 +38,10 @@ pub(super) trait Engine: Sync {
     /// The process for one round, and what goes on its stdin.
     fn start(&self, turn: &mut Turn) -> io::Result<(Command, String)>;
     /// Replay one round on the thread it was asked to resume.
-    fn reader(&self, resumed: Option<&str>) -> Box<dyn Reader>;
+    fn stream(&self) -> Box<dyn Reader>;
+    fn reader(&self, resumed: Option<&str>) -> Round {
+        Round { stream: self.stream(), engine: self.name(), resumed: resumed.map(str::to_owned) }
+    }
     /// `engine-hook <name> <args>`: what its runs call back into the companion for.
     fn hook(&self, args: &[String]) -> io::Result<()> {
         Err(io::Error::other(format!("no {} engine hook {args:?}", self.name())))
@@ -77,29 +80,48 @@ pub(super) trait Reader {
     fn end(self: Box<Self>, ending: Ending, stderr: &str) -> io::Result<Ended>;
 }
 
-/// How a round that gave something ended. `thread`: the thread it is in, None for an
-/// engine that keeps none; `context`: the conversation's size and its model's window,
-/// when the engine reports them.
+/// Every terminal response must identify the conversation before a reply,
+/// turn limit or compacted prompt can advance it.
+pub(super) struct Round {
+    stream: Box<dyn Reader>,
+    engine: &'static str,
+    resumed: Option<String>,
+}
+
+impl Round {
+    fn end(self, ending: Ending, stderr: &str) -> io::Result<Ended> {
+        let result = self.stream.end(ending, stderr)?;
+        let (Ended::Answered { thread, .. } | Ended::OutOfSteps { thread, .. }) = &result;
+        if thread.is_empty() || thread.trim() != thread {
+            return Err(io::Error::other(format!("{} omitted a valid conversation id", self.engine)));
+        }
+        if self.resumed.as_ref().is_some_and(|expected| expected != thread) {
+            return Err(io::Error::other(format!("{} answered in conversation {thread:?}, not the one it was asked to go on ({:?})", self.engine, self.resumed)));
+        }
+        Ok(result)
+    }
+}
+
 pub(super) enum Ended {
     /// the schema'd answer (`say`, `steps`...)
-    Answered { thread: Option<String>, answer: Value, context: Option<(u64, u64)> },
+    Answered { thread: String, answer: Value, context: Option<(u64, u64)> },
     /// the step limit ended it first: the work so far stands, the conversation can go on
-    OutOfSteps { thread: Option<String>, context: Option<(u64, u64)> },
+    OutOfSteps { thread: String, context: Option<(u64, u64)> },
 }
 
 struct Answer {
     pub(super) spoken: Spoken,
-    pub(super) thread: Option<String>,
+    pub(super) thread: String,
     pub(super) context: Option<(u64, u64)>,
 }
 
 fn read_stream(
-    mut reader: Box<dyn Reader>,
+    mut reader: Round,
     follow: impl FnOnce(&mut dyn FnMut(&str)) -> io::Result<Followed>,
-    end: impl FnOnce(Box<dyn Reader>, Ending) -> io::Result<Ended>,
+    end: impl FnOnce(Round, Ending) -> io::Result<Ended>,
     mut progress: impl FnMut(Progress),
 ) -> io::Result<Option<Answer>> {
-    let Followed::Ended(ending) = follow(&mut |line| reader.line(line, &mut progress))? else { return Ok(None) };
+    let Followed::Ended(ending) = follow(&mut |line| reader.stream.line(line, &mut progress))? else { return Ok(None) };
     let (spoken, thread, context) = match end(reader, ending)? {
         Ended::Answered { answer, thread, context } => (super::spoken(&answer)?, thread, context),
         Ended::OutOfSteps { thread, context } => (
@@ -344,9 +366,7 @@ impl Session {
         )?;
         let Some(answer) = answer else { return Ok(None) };
         if let Phase::Turn(state) = &run.phase {
-            if let Some(thread) = answer.thread.or_else(|| state.thread.clone()) {
-                Conversation { thread: Some(thread), ..state.clone() }.save(name, &run.slot)?;
-            }
+            Conversation { thread: Some(answer.thread), ..state.clone() }.save(name, &run.slot)?;
             if let Some(context) = self.offered.take() {
                 self.seen = Some(context);
             }

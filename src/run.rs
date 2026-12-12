@@ -1,6 +1,6 @@
 //! `run`: the companion itself, the list of what it starts, in order: one companion at a
 //! time, its log, the game's session watched, the heartbeat, the conversations
-//! (src/companion.rs), the courier (src/channel.rs), then the voice loop, whose take-over
+//! (src/companion.rs), then the voice loop, whose take-over
 //! (src/takeover.rs) starts what serves the game and whose events become jobs
 //! (src/voice_events.rs).
 
@@ -10,7 +10,7 @@ use wow_companion_settings::Settings;
 use wow_companion_voice as voice;
 
 use crate::{
-    agent, channel, companion::Companion, context, crash, heartbeat, lifecycle, logfile,
+    agent, companion::Companion, context, crash, heartbeat, lifecycle, logfile,
     restart::{run_from_copy, watch_for_restart},
     session, takeover, voice_events,
 };
@@ -37,14 +37,12 @@ pub(crate) fn run(addons: &Path, options: &[String]) -> io::Result<()> {
     // what it prints also goes to companion.log; a panic goes to crash.log
     logfile::tee();
     crash::install(addons);
-    lifecycle::hold()?;
-    lifecycle::watch(addons);
     // the game's UI session, watched once for everything that follows it
-    session::watch(addons);
+    session::watch(addons)?;
     // the names each clip's prompt carries, from the save as it lands
     {
         let addons = addons.to_path_buf();
-        thread::spawn(move || {
+        thread::Builder::new().name("vocabulary".into()).spawn(move || {
             let mut began = None;
             for session in session::subscribe() {
                 if began != Some(session.began) {
@@ -52,21 +50,17 @@ pub(crate) fn run(addons: &Path, options: &[String]) -> io::Result<()> {
                     voice::set_vocabulary(context::vocabulary(&addons));
                 }
             }
-        });
+        })?;
     }
     // dictation only (the setup window's agent "off"): no agent, so no conversation
     // and no ledger; what would be a line in one is said as a notice (channel::post)
     let agents = !options.iter().any(|option| option.strip_prefix("agent=") == Some(wow_companion_settings::AGENT_OFF));
-    {
-        let args: Vec<String> = env::args().skip(1).collect();
-        thread::spawn(move || watch_for_restart(args));
-    }
     // the in-game "companion" mark: beats while the voice loop is up, and stops
     // when a restart hands over
     let ready = || voice::READY.load(Ordering::SeqCst) && !voice::SHUTDOWN.load(Ordering::SeqCst);
     heartbeat::start(addons, ready);
     if agents {
-        crate::usage::start(addons, ready);
+        crate::usage::start(ready);
     }
     // the same conversation as before a restart: it remembers what you were doing
     let mut main = agent::Session::resumed();
@@ -82,11 +76,15 @@ pub(crate) fn run(addons: &Path, options: &[String]) -> io::Result<()> {
         println!("agents off: dictation only, everything said goes to the chat box");
     }
     main.setup = agent::setup(addons);
-    channel::start_courier(addons);
     let companion = Companion::new(addons, main);
-    let take_over = {
-        let companion = companion.clone();
-        move || takeover::take_over(&companion, agents)
+    let mut owner = None;
+    let take_over = || {
+        owner = Some(lifecycle::hold()?);
+        takeover::take_over(&companion, agents)?;
+        lifecycle::watch(addons);
+        let args = env::args().skip(1).collect();
+        thread::Builder::new().name("restart".into()).spawn(move || watch_for_restart(args))?;
+        Ok(())
     };
     voice::listen(options, take_over, |event| voice_events::on(&companion, agents, event))?;
     // a restart closed the voice loop; the restart thread starts the next copy and

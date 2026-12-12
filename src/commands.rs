@@ -153,7 +153,7 @@ const COMMANDS: &[Command] = &[
         [mic] => Some(voice::reconnect(Some(mic.as_str()))),
         _ => None,
     }),
-    command("voice", "[options]", "hold the button and speak", |a| Some(voice::listen(&crate::run::with_settings(a), || {}, |_| Ok(())))),
+    command("voice", "[options]", "hold the button and speak", |a| Some(voice::listen(&crate::run::with_settings(a), || Ok(()), |_| Ok(())))),
     command("transcribe", "<model> <clip.wav>", "Whisper alone on a recorded clip, timed", |a| match a {
         [model, wav] => Some(voice::transcribe_file(Path::new(model), Path::new(wav))),
         _ => None,
