@@ -2,7 +2,8 @@
 -- Browse, Recent and Bought this visit share a search field.
 -- A held controller press or a named mouse button accepts the displayed terms through WC.Trade.
 local B = WC.AuctionBuy
-local X = {}
+local K = WC.Kept("AuctionBuying")
+local X = WC.AuctionBuying or { query = "" }
 WC.AuctionBuying = X
 
 local function T() return WC.Trade end
@@ -38,20 +39,20 @@ function X.VersionName(id, bonus) return itemName(B.VersionLink(id, bonus)) end
 -- an order, never a sort of its own.
 -- `cat` (X.cat) is the catalogue shown, done once it has its orders; cat.version counts the catalogues
 -- shown and cat.ordered the sets of orders made, what a list's rows are kept by. A newer read of the
--- same house (or its history's view changed) is built and sorted behind it (`nxt`) and takes its
+-- same house (or its history's view changed) is built and sorted behind it (`K.nxt`) and takes its
 -- place whole in one frame: the lists shown stand until then (a scan kept emptied every list for a bar
 -- until the new one was built, 2026-12-09). Only a house with no catalogue shown (the first, or
 -- another house) waits on the bar: cat emptied, not done.
 local function blank()
 	return { items = {}, order = {}, shelves = {}, unnamed = {}, waiting = 0, unloadable = 0, named = {}, live = 0, under = 0 }
 end
-local cat = blank()
-cat.version, cat.ordered, cat.done = 0, 0, false
-X.cat = cat
-local nxt -- the catalogue built and sorted behind the one shown
-local pending -- nxt's build: { ids, i, h, blocks, block, rows }
--- the catalogue being built or sorted behind the one shown, while there is one
-function X.Building() return nxt end
+if not X.cat then
+	X.cat = blank()
+	X.cat.version, X.cat.ordered, X.cat.done = 0, 0, false
+end
+local cat = X.cat
+-- The background job and its pending build and sort survive a file reload together.
+function X.Building() return K.nxt end
 -- named: its words, and what is known of it with the name (the level it needs, its quality); the words
 -- are the shown catalogue's for the same name (each read made a read's thousands again)
 local function named(c, it, name, quality, level)
@@ -62,7 +63,6 @@ local function named(c, it, name, quality, level)
 	it.namedAt = #c.named
 end
 local sortOrders, enter -- below: the orders sorted again; an item entered
-local sorting -- the orders being sorted: { c (the catalogue), jobs = { { key, job } }, orders }
 -- the place shown drawn again when it lists the catalogue's items (a list, or the front's matches):
 -- a name or a new order changes its rows, nothing else's
 function X.Lists()
@@ -82,7 +82,7 @@ end
 local function arrived(ids)
 	local changed
 	for id, ok in pairs(ids) do
-		for _, c in ipairs({ cat, nxt }) do
+		for _, c in ipairs({ cat, K.nxt }) do
 			local it = c.items[id]
 			local name, quality, level = item(id)
 			if it and c.unnamed[id] then
@@ -145,7 +145,7 @@ local function joinBrowsed(c)
 		c.seed = nil
 		-- a sort under way read the items as they were: begun again on them as they are (its comparisons
 		-- across the change would disagree, and an item's cheapest may now be none)
-		if sorting and sorting.c == c then sorting = nil end
+		if K.sorting and K.sorting.c == c then K.sorting = nil end
 		if c == cat then
 			sortOrders()
 			X.Lists()
@@ -158,7 +158,7 @@ X.joinBrowsed = joinBrowsed
 -- matched) is Core's, in the frame's one budget for it (WC.Background); BUDGET is a page's own
 -- first slice, made inside its draw
 local BUDGET = 3
-local build
+K.run = K.run or function(stop) return K.build(stop) end
 -- catalogue c shown in place of the last, whole, in one frame
 local function publish(c)
 	local version, ordered = cat.version, cat.ordered
@@ -174,8 +174,8 @@ local function startCatalogue()
 	local scan = h and Mk().Latest(h)
 	if not scan then
 		-- nothing read of this house: an empty catalogue, nothing to wait on
-		nxt, pending = nil, nil
-		if sorting and sorting.c ~= cat then sorting = nil end
+		K.nxt, K.pending = nil, nil
+		if K.sorting and K.sorting.c ~= cat then K.sorting = nil end
 		if cat.scan or not cat.done then
 			local c = blank()
 			c.orders = { named = 0, live = 0 }
@@ -186,37 +186,37 @@ local function startCatalogue()
 	local view = Mk().CatalogueView and Mk().CatalogueView(h)
 	local function of(c) return c and c.scan == scan and c.view == view and c.house == h end
 	if of(cat) and cat.done then
-		nxt, pending = nil, nil
+		K.nxt, K.pending = nil, nil
 		return
 	end
-	if of(nxt) then return end
+	if of(K.nxt) then return end
 	-- a house's first catalogue is waited on: a newer read is built once it is shown, behind it, never in
 	-- its place (the bar began again from nothing, 2026-12-09)
-	if not cat.done and nxt and nxt.house == h then return end
+	if not cat.done and K.nxt and K.nxt.house == h then return end
 	-- another house's catalogue stands for none of this one's: emptied, the lists wait on the bar
 	if cat.house ~= h and (cat.done or cat.scan) then
 		local version, ordered = cat.version, cat.ordered
 		for k in pairs(cat) do cat[k] = nil end
 		for k, v in pairs(blank()) do cat[k] = v end
 		cat.version, cat.ordered, cat.done = version + 1, ordered, false
-		sorting = nil -- its sort was the other house's
+		K.sorting = nil -- its sort was the other house's
 	end
-	if sorting and sorting.c ~= cat then sorting = nil end
-	nxt = blank()
-	nxt.scan, nxt.house, nxt.view, nxt.at = scan, h, view, scan.taken
+	if K.sorting and K.sorting.c ~= cat then K.sorting = nil end
+	K.nxt = blank()
+	K.nxt.scan, K.nxt.house, K.nxt.view, K.nxt.at = scan, h, view, scan.taken
 	local ids = {}
 	for id in pairs(scan.items) do ids[#ids + 1] = id end
 	table.sort(ids)
 	local seed = Mk().CatalogueSeed and Mk().CatalogueSeed(h, scan)
-	nxt.seed = seed and seed.orders
-	pending = { ids = ids, i = 1, h = h, blocks = seed and seed.blocks, block = 1, rows = seed and {} }
-	WC.Background(build)
+	K.nxt.seed = seed and seed.orders
+	K.pending = { ids = ids, i = 1, h = h, blocks = seed and seed.blocks, block = 1, rows = seed and {} }
+	WC.Background(K.run)
 end
 -- the orders sorted: a catalogue built behind first (it is shown once they are), else the one shown,
 -- again, when names or the house's answers came since its last
 function sortOrders()
-	if sorting then return end
-	local c = nxt and not pending and nxt or nil
+	if K.sorting then return end
+	local c = K.nxt and not K.pending and K.nxt or nil
 	if not c then
 		if not cat.done then return end
 		if cat.orders and cat.orders.named == #cat.named and cat.orders.live == cat.live then return end
@@ -224,12 +224,12 @@ function sortOrders()
 	end
 	local jobs = {}
 	for i, o in ipairs(B.Orders) do jobs[i] = { key = o[1], o = o } end
-	sorting = { c = c, jobs = jobs, orders = { named = #c.named, live = c.live } }
-	WC.Background(build)
+	K.sorting = { c = c, jobs = jobs, orders = { named = #c.named, live = c.live } }
+	WC.Background(K.run)
 end
 -- each order's items gathered, sorted, then read off as IDs, a step at a time within stop
 local function sortSome(stop)
-	local s = sorting
+	local s = K.sorting
 	local c = s.c
 	-- first how many are under usual, counted a slice at a time too (all at once, 7,000 items ran the
 	-- slice over as each sort began)
@@ -292,9 +292,9 @@ local function sortSome(stop)
 			end
 		end
 	end
-	sorting = nil
-	if c == nxt then
-		nxt, c.orders = nil, s.orders
+	K.sorting = nil
+	if c == K.nxt then
+		K.nxt, c.orders = nil, s.orders
 		publish(c)
 		startCatalogue() -- a newer read kept while it was built
 	elseif c == cat then
@@ -305,13 +305,13 @@ local function sortSome(stop)
 	sortOrders()
 end
 -- the catalogue built behind, then the orders sorted: done when neither is left
-function build(stop)
-	local p = pending
+function K.build(stop)
+	local p = K.pending
 	if not p then
-		if sorting then sortSome(stop) end
-		return sorting == nil and pending == nil
+		if K.sorting then sortSome(stop) end
+		return K.sorting == nil and K.pending == nil
 	end
-	local c = nxt
+	local c = K.nxt
 	while p.blocks and p.block <= #p.blocks do
 		if debugprofilestop() >= stop then return false end
 		local ok, rows = pcall(Mk().CatalogueBlock, p.h, p.blocks[p.block])
@@ -331,31 +331,37 @@ function build(stop)
 	-- the read's end (the house's answers joined, the orders begun) in a slice of its own when this
 	-- one is spent: run on past it, it overran the slice at the end of every build
 	if p.i > #p.ids and debugprofilestop() < stop then
-		pending = nil
+		K.pending = nil
 		joinBrowsed(c)
 		sortOrders()
 	end
 	return false
 end
--- built ahead, so Find and the lists are ready when opened: once the world is entered and at each
--- scan kept (a page that opens while it builds shows the bar)
-local warm = CreateFrame("Frame")
-warm:RegisterEvent("PLAYER_ENTERING_WORLD")
-warm:SetScript("OnEvent", function(self)
-	self:UnregisterEvent("PLAYER_ENTERING_WORLD")
-	startCatalogue()
+-- Warm once at login. A house visit starts a new slice of the trade record.
+if not K.events then
+	K.events = CreateFrame("Frame")
+	K.events:RegisterEvent("PLAYER_ENTERING_WORLD")
+	K.events:RegisterEvent("AUCTION_HOUSE_SHOW")
+end
+K.events:SetScript("OnEvent", function(self, event)
+	if event == "PLAYER_ENTERING_WORLD" then
+		self:UnregisterEvent(event)
+		startCatalogue()
+	else
+		K.visitStart = #T().Record() + 1
+	end
 end)
 -- How far the catalogue a page waits on is (none shown for this house yet), in its stages: done, total,
 -- stage, 3 (1 the seed's blocks read, 2 the items entered, 3 the orders sorted; a stage with no work
 -- is passed at once); nil while one is shown (a newer one is built behind it, never waited on)
 function X.Reading()
 	startCatalogue()
-	if cat.done or not nxt then return nil end
-	local p = pending
+	if cat.done or not K.nxt then return nil end
+	local p = K.pending
 	if p and p.blocks and p.block <= #p.blocks then return p.block - 1, #p.blocks, 1, 3 end
 	if p then return p.i - 1, #p.ids, 2, 3 end
-	local share, s = 0, sorting
-	if s and s.c == nxt then
+	local share, s = 0, K.sorting
+	if s and s.c == K.nxt then
 		for _, j in ipairs(s.jobs) do
 			share = share + (s.orders[j.key] and 1 or j.job and j.job.share or 0) / #s.jobs
 		end
@@ -364,11 +370,8 @@ function X.Reading()
 end
 
 -- what was bought this visit (the trade record's, since the house last opened), newest first
-local visitStart
-local ev = CreateFrame("Frame")
-ev:RegisterEvent("AUCTION_HOUSE_SHOW")
-ev:SetScript("OnEvent", function() visitStart = #T().Record() + 1 end)
 function X.boughtThisVisit()
+	local visitStart = K.visitStart
 	local out = {}
 	if not visitStart then return out end
 	local list = T().Record()
@@ -579,7 +582,6 @@ end
 -- Typing.lua). Each letter puts the read's named items it matches (exact word starts, AuctionBuy.Match)
 -- in the front's rows under the field, on the same page; circle clears the words, the front's own rows
 -- back. The same box types a Sell page's price and quantity.
-X.query = ""
 local canType = WC.CanType
 -- the words let go of at the house: the house asked for what it lists by them (what was listed since
 -- the read, or a house never read), its answers joining the catalogue
@@ -1199,8 +1201,10 @@ local function buyPlace(id)
 		elseif mine and mine.state == "sent" then
 			buy.right = "Buying"
 		elseif quoted then
-			-- the house asks more than was shown: its sum, and the seconds it is held
-			buy.right = ("%d s   %s"):format(C_AuctionHouse.GetQuoteDurationRemaining(), money(quoted))
+			-- Reserve both seconds digits while the house holds this sum.
+			local suffix = " s   " .. money(quoted)
+			buy.right = ("%d"):format(C_AuctionHouse.GetQuoteDurationRemaining()) .. suffix
+			buy.rightSample = "99" .. suffix
 		elseif mine then
 			buy.right = "Asking"
 		end
@@ -1269,22 +1273,24 @@ end
 
 function X.BuyPlace(id) return buyPlace(id) end
 -- The Buy front ------------------------------------------------------------------------------------
-local frontView = "browse"
+K.frontView = K.frontView or "browse"
 local frontViews = { { key = "browse", name = "Browse" }, { key = "recent", name = "Recent" }, { key = "bought", name = "Bought this visit" } }
-X.front = { id = "buying", title = "Buy", layout = "full", empty = "never read", closed = function() return not open() end,
-	enter = function() frontView = "browse" end,
-	views = function()
-		if X.query == "" then return { chips = frontViews, chosen = frontView, pick = function(key) frontView = key end } end
-	end,
-	head = function() return money(GetMoney()), readAge() end, progress = progress,
-	clear = function(tool)
-		if X.query == "" then return end
-		return { words = "Clear", fn = function()
-			X.query = ""
-			tool:Draw()
-		end }
-	end,
-	icon = function() return [[Interface\Icons\INV_Misc_Bag_10]] end }
+X.front = X.front or { id = "buying", title = "Buy", layout = "full", empty = "never read" }
+X.front.progress = progress
+function X.front.closed() return not open() end
+function X.front.enter() K.frontView = "browse" end
+function X.front.views()
+	if X.query == "" then return { chips = frontViews, chosen = K.frontView, pick = function(key) K.frontView = key end } end
+end
+function X.front.head() return money(GetMoney()), readAge() end
+function X.front.clear(tool)
+	if X.query == "" then return end
+	return { words = "Clear", fn = function()
+		X.query = ""
+		tool:Draw()
+	end }
+end
+function X.front.icon() return [[Interface\Icons\INV_Misc_Bag_10]] end
 -- The header and More can clear the search. Circle clears it before leaving Buy.
 function X.front.verbs(t)
 	if X.query ~= "" then return { { label = "Clear search", run = function()
@@ -1311,14 +1317,14 @@ function X.front.items(tool)
 		end
 		return rows
 	end
-	if frontView == "recent" then
+	if K.frontView == "recent" then
 		for _, id in ipairs(recent()) do
 			out[#out + 1] = WC.Row.Door { key = "recent:" .. id, name = itemName(id), icon = { file = itemIcon(id) },
 				tip = "item:" .. id, dest = { place = X.BuyPlace(id) } }
 		end
 		return out
 	end
-	if frontView == "bought" then
+	if K.frontView == "bought" then
 		for i, t in ipairs(X.boughtThisVisit()) do
 			out[#out + 1] = WC.Row.Door { key = "bought:" .. i, name = ("%s x%d"):format(itemName(t.id), t.units or 1),
 				right = money(t.total), icon = { file = itemIcon(t.id) }, tip = "item:" .. t.id, dest = { place = X.BuyPlace(t.id) } }

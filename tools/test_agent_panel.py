@@ -900,8 +900,8 @@ do
 	assert(a and b and a.entry.to == "npc:11735" and b.entry.to == "npc:15170", "the compared things are the list's rows")
 	assert(a.cellFs and a.cellFs[1].text == "54–55" and a.cellFs[2].text == "12" and b.cellFs[1].text == WC.Style.UNKNOWN
 		and b.cellFs[1]:IsShown(), "a grid's cells, the unknown one marked")
-	local g = a.entry._cols
-	assert(g and g == b.entry._cols and a.cellFs[1].w == b.cellFs[1].w, "one grid, its columns' widths shared")
+	local g = list.tops[1].cols
+	assert(g and g == list.tops[2].cols and a.cellFs[1].w == b.cellFs[1].w, "one grid, its columns' widths shared")
 	local l = list.pool[1]
 	assert(l:IsShown() and l.text.text == "SILITHUS" and l.cols[1].text == "Lvl" and l.cols[2].text == "Kills", "the label carries the titles")
 	assert(not a.right:IsShown() and a.entry.right == nil, "no door value beside the cells")
@@ -917,8 +917,8 @@ FOCUS_PANEL()
 do
 	local list = K.ui.list
 	local a = list.painted[1]
-	assert(a.entry._cols == nil and a.entry.detail == "4 kills, 1 spot in Blackrock Depths, Away " .. WC.Style.UNKNOWN,
-		"names that would wrap: the values in words under the name, got " .. tostring(a.entry.detail))
+	assert(list.tops[1].cols == nil and a.detail:GetText() == "4 kills, 1 spot in Blackrock Depths, Away " .. WC.Style.UNKNOWN,
+		"names that would wrap: the values in words under the name, got " .. tostring(a.detail:GetText()))
 	for _, fs in ipairs(a.cellFs or {}) do assert(not fs:IsShown(), "no grid cells drawn") end
 	local l = list.pool[1]
 	for _, fs in ipairs(l.cols or {}) do assert(not fs:IsShown(), "no titles without a grid") end
@@ -951,11 +951,11 @@ WC.Link.Run({ kind = "panel", sections = {
 FOCUS_PANEL()
 do
 	local list = K.ui.list
-	assert(#list.runs == 1, "one section, one box, got " .. #list.runs .. " grid " .. tostring(list.painted[2].entry._cols) .. " label " .. tostring(list.painted[2].entry.label and list.painted[2].entry.label.text))
+	assert(#list.runs == 1, "one section, one box, got " .. #list.runs .. " grid " .. tostring(list.tops[2].cols) .. " label " .. tostring(list.painted[2].entry.label and list.painted[2].entry.label.text))
 	for _, l in ipairs(list.pool) do assert(not l:IsShown(), "no label line in it") end
 	local boss = list.painted[2]
-	assert(boss.entry.to == "npc:9019" and (boss.entry._cols or boss.entry.detail == "None known: recorded kills, recorded place"),
-		"nothing known said once, got " .. tostring(boss.entry.detail))
+	assert(boss.entry.to == "npc:9019" and (list.tops[2].cols or boss.detail:GetText() == "None known: recorded kills, recorded place"),
+		"nothing known said once, got " .. tostring(boss.detail:GetText()))
 end
 
 -- 6. One thing in two places of one list (Rugged Leather under DROPS and again under SKINNED,
@@ -1227,9 +1227,31 @@ do
 	-- Honest pending and empty states
 	equippedLinks[3] = nil
 	local pendPage = WC.PanelBuild.Build({ sections = { { kind = "compare", current = { "equip:3" }, items = { "item:999999" } } } })
+	local empty = WC.PanelBuild.Build({ sections = { { kind = "compare" }, { kind = "compare", items = {} } } })
+	assert(#empty.flow == 0 and not empty.hasLive)
 	local pd = tipsOf(pendPage)[1]
 	assert(pendPage.waiting == true and #asked > 0, "uncached item must request load and mark waiting")
 	assert(pd.tips[1].kind == EMPTY and pd.tips[2].kind == WC.ITEM_WAIT, "empty slot and loading item must be shown honestly")
+	for _, line in ipairs(pendPage.lines) do assert(not line.loading, "pending gear added a progress row") end
+	-- A real tooltip grows by several lines. Both inspect targets must keep their coordinates.
+	local ready = items["item:252536"]
+	items["item:252536"] = nil
+	equippedLinks[3] = WORN_LINK
+	WC.Panel.Open({title="Gear", sections={{kind="compare", current={"equip:3"}, items={"item:252536"}}}})
+	local ui = K.ui
+	local function doorY(i)
+		local row = ui.list.painted[i]
+		assert(row and row.entry.to == shPage.items[i].to)
+		return row.points[1][5]
+	end
+	local y1, y2, titleW = doorY(1), doorY(2), ui.title:GetWidth()
+	assert(K.built.waiting and ui.status:GetText():find(WC.ITEM_WAIT, 1, true))
+	items["item:252536"] = ready
+	WC.Panel.OnFocusChanged()
+	assert(not K.built.waiting and not ui.status:GetText():find(WC.ITEM_WAIT, 1, true))
+	assert(#tipsOf(K.built)[1].tips[2] > 1 and #tipsOf(K.built)[1].deltas > 0 and ui.title:GetWidth() == titleW)
+	assert(doorY(1) == y1 and doorY(2) == y2, "item data moved an inspect door")
+	equippedLinks[3] = nil
 	-- an item the game cannot send (or left unanswered) ends, never pending for good
 	unserved["item:999999"] = true
 	local goneCompare = WC.PanelBuild.Build({ sections = { { kind = "compare", current = { "equip:3" }, items = { "item:999999" } } } })

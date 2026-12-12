@@ -18,7 +18,7 @@ local function open() return Mk().Open() ~= nil end
 local function gold() return money(GetMoney()) end
 local function house() return Mk().Open() or Mk().Home() end
 local itemName = WC.ItemName
-local tool
+local K = WC.Kept("AuctionCounter")
 local MINE = WC.Style.GOLD -- the player's own auction on a ladder: gold, never a colour box
 -- the doors' pictures: icon art
 local SELLING_ICON, COLLECT_ICON = [[Interface\Icons\INV_Misc_Coin_01]], [[Interface\Icons\INV_Letter_15]]
@@ -60,9 +60,9 @@ end
 local function reason(id, asking, lines, bare, version, as, stock)
 	local reads = {}
 	for _, r in ipairs(Mk().Series(house(), id)) do reads[#reads + 1] = { t = r.taken, low = r.low > 0 and r.low or nil, gone = r.gone } end
-	tool:ShowChart(#reads > 0)
+	X.tool:ShowChart(#reads > 0)
 	if #reads > 0 then
-		tool.chart:Plot(reads, asking, nil, 14 * 86400, time(), false)
+		X.tool.chart:Plot(reads, asking, nil, 14 * 86400, time(), false)
 	end
 	local rungs, age, bidOnly = ladder(id, version, as)
 	-- the look of this very item under way, or come back with nothing: said where it is about, on
@@ -74,7 +74,7 @@ local function reason(id, asking, lines, bare, version, as, stock)
 	if not bare then lines[#lines + 1] = { text = "ON THE HOUSE", value = age, kind = "head" } end
 	-- six rungs where the panel has the lines for them and the facts under them (its label, yours,
 	-- up to six facts); in a lower panel the far rungs go first, never the facts
-	local RUNGS = math.max(1, math.min(6, tool:LinesFit() - 8))
+	local RUNGS = math.max(1, math.min(6, X.tool:LinesFit() - 8))
 	local most = 1
 	for i = 1, math.min(RUNGS, #rungs) do most = math.max(most, rungs[i].units) end
 	local shown, placed = 0, false
@@ -88,7 +88,7 @@ local function reason(id, asking, lines, bare, version, as, stock)
 		lines[#lines + 1] = { text = money(r.each), count = "x" .. WC.Style.Count(r.units),
 			bar = r.units / most, mark = r.mine and MINE or nil,
 			pick = stock and { key = stock .. ":" .. r.each, run = function()
-				if tool.chosen == "sell:" .. stock then WC.AuctionAsking(stock, r.each); tool:Draw() end
+				if X.tool.chosen == "sell:" .. stock then WC.AuctionAsking(stock, r.each); X.tool:Draw() end
 			end } }
 		shown = shown + 1
 	end
@@ -118,9 +118,9 @@ end
 local function wantLook(id, key, as, again)
 	if not open() or T().Looking() or (not again and (T().Fresh(as) or T().LookFailed(as))) then return end
 	T().Look(id, function()
-		if tool then tool:Later() end
+		if X.tool then X.tool:Later() end
 	end, key)
-	if tool then tool:Later() end
+	if X.tool then X.tool:Later() end
 end
 
 -- Sell ---------------------------------------------------------------------------------------
@@ -142,21 +142,13 @@ end
 -- send a search a row as it opened): once as it is selected, a fresh read or a failed one before it or
 -- not (touchSell), and never again by itself while it stays selected (No answer: Refresh, or the press,
 -- asks again); a row not selected waits silently.
--- a kind's own post out, in its row's word; nil when it is not
-local function postingWords(e)
-	local p = T().Posting()
-	if p and p.link == e.link and p.state ~= "warned" then
-		return p.total and ("Posting %d of %d"):format(p.made or 0, p.total) or "Posting"
-	end
-end
-local function postState(e, asking, chosen)
-	local p = T().Posting()
-	local posting = postingWords(e)
-	if posting then return nil, posting, true end
+local function postState(row, chosen)
+	local e, asking = row.e, row.asking
+	local p = row.posting
+	if p and p.state ~= "warned" then return nil, row.right, true end
 	local _, as = lookOf(e)
 	local unread = open() and (T().Looking(as) or not T().Fresh(as))
-	if unread and not (p and p.link == e.link and p.state == "warned") then
-
+	if unread and not p then
 		if T().LookFailed(as) and not T().Looking(as) then return nil, "No answer" end
 		if chosen or T().Looking(as) then return nil, "Reading", true end
 		return nil
@@ -164,7 +156,7 @@ local function postState(e, asking, chosen)
 	local can, why = WC.AuctionCanPost(e)
 	if not can then return nil, nil, nil, why end
 	local sum = money(asking * e.q)
-	if p and p.link == e.link then return ("Post %d anyway for %s"):format(e.q, sum), "House warns" end
+	if p then return ("Post %d anyway for %s"):format(e.q, sum), "House warns" end
 	return ("Post %d for %s"):format(e.q, sum)
 end
 local RETRY_LOOK = { words = "Retry listings", fn = function(row) wantSell(row.e, true) end }
@@ -232,7 +224,8 @@ local function stepPrice(e, from, dir)
 end
 
 -- Each stock item owns its draft. Both inputs edit the same price, bid, quantity and length.
-local sales = {}
+K.sales = K.sales or {}
+local sales = K.sales
 local function draft(key)
 	local d = sales[key]
 	if not d then
@@ -292,27 +285,26 @@ local function saleFields(t, row)
 		e = e, action = row.action and row.action.hold and row.action or row.action and row.action.cant and { cant = row.action.cant } }
 	return fields
 end
-local function setUp() tool:EnterForm() end
+local function setUp() X.tool:EnterForm() end
 local function holdBack(it) WC.AuctionMark(it.e.key, "hold") end
 local PUT_BACK = { words = "Put back", fn = function(it) WC.AuctionMark(it.e.key, "post") end }
 local SET_UP = { words = "Set up", fn = setUp }
 local SELL_MENU = { { "Set up", setUp, form = true }, { "Hold back", holdBack } }
 local function postRow(it) WC.AuctionPost(it.e.key) end
 -- the selected kind read live once per selection (the player, 2026-12-08: a price from the house as
--- it is now, not the scan's): lastSellKey is the kind it was asked for, cleared as Sell is left
-local lastSellKey
+-- it is now, not the scan's): K.lastSellKey is the kind it was asked for, cleared as Sell is left
 local function touchSell(e)
 	if not (open() and e) then return end
 	local key, as = lookOf(e)
-	if lastSellKey == e.key then return wantLook(e.id, key, as) end
-	if T().Looking(as) then lastSellKey = e.key; return end
+	if K.lastSellKey == e.key then return wantLook(e.id, key, as) end
+	if T().Looking(as) then K.lastSellKey = e.key; return end
 	if T().Looking() then return end
-	lastSellKey = e.key
+	K.lastSellKey = e.key
 	wantLook(e.id, key, as, true)
 end
 local function standing(row, chosen)
 	local e, asking = row.e, row.asking
-	local words, state, wait, cant = postState(e, asking, chosen)
+	local words, state, wait, cant = postState(row, chosen)
 	local sale = sales[e.key]
 	local invalid
 	if sale then
@@ -331,9 +323,9 @@ end
 
 -- what a door of the house says away from it
 local AWAY = "At the auction house"
-local selling = { id = "selling", title = "Sell", empty = "Nothing to sell",
+local selling = K.selling or { id = "selling", title = "Sell", empty = "Nothing to sell",
 	icon = function() return SELLING_ICON end, closed = function() return not open() end,
-	undecorate = function() lastSellKey = nil end }
+	undecorate = function() K.lastSellKey = nil end }
 -- The header totals the stock already read for this draw.
 local sellPlan = {}
 function selling.head()
@@ -345,6 +337,7 @@ function selling.head()
 end
 function selling.items()
 	sellPlan = WC.AuctionPlan()
+	local posting = T().Posting()
 	-- each row under its own heading: grouped by what the heading says (the plan's order is by post,
 	-- worth and value, in which a blocked kind with no price stood among the unpriced, under NO PRICE)
 	local runs = { post = {}, unpriced = {}, held = {} }
@@ -356,6 +349,17 @@ function selling.items()
 		if e.post then
 			runs.post[#runs.post + 1] = row
 			row.asking, row.right = asking, money(asking)
+			row.posting = posting and posting.link == e.link and posting or nil
+			if row.posting and posting.state ~= "warned" then
+				local total = posting.total
+				row.right = "Posting"
+				if total then
+					-- A 1 is narrower than the other digits. Reserve the full digit count.
+					local suffix = " of " .. total
+					row.right = "Posting " .. (posting.made or 0) .. suffix
+					row.rightSample = "Posting " .. ("9"):rep(#tostring(total)) .. suffix
+				end
+			end
 			row.step = function(dir) WC.AuctionAsking(e.key, stepPrice(e, asking, dir)) end
 			row.stepWords, row.menu = "Price", SELL_MENU
 		elseif e.unpriced then
@@ -397,7 +401,7 @@ function selling.resolve(row, chosen)
 end
 function selling.panel(t, item)
 	if not (item and item.e) then
-		lastSellKey = nil
+		K.lastSellKey = nil
 		return t:Lines({})
 	end
 	if item.e.post or item.e.unpriced then
@@ -406,7 +410,7 @@ function selling.panel(t, item)
 	sellPanel(t, item.e)
 end
 -- what was typed for a kind's post is the panel's while Sell is shown
-function selling.leave() sales = {} end
+function selling.leave() wipe(sales) end
 function selling.verbs(t)
 	return { { label = "Refresh", disabled = not t:Chosen() and "Select an item" or nil, run = function()
 		local it = t:Chosen()
@@ -415,7 +419,7 @@ function selling.verbs(t)
 end
 
 -- Posts -------------------------------------------------------------------------------------------
-local yours = { id = "yours", title = "Posts", empty = "None up",
+local yours = K.yours or { id = "yours", title = "Posts", empty = "None up",
 	icon = function() return [[Interface\Icons\INV_Scroll_03]] end }
 -- a listing's look: its auction's own item key, the exact version up -> key, as
 local function auctionLook(a) return a.key, a.key and T().As(a.key) or a.id end
@@ -519,7 +523,7 @@ end
 -- Beside a row: whose the high bid is, the least the next may be, the buyout, the time left, and the
 -- item itself.
 local BID_ICON = [[Interface\Icons\INV_Misc_Coin_04]]
-local bidsPlace = { id = "bids", title = "Bids", empty = "None", icon = function() return BID_ICON end }
+local bidsPlace = K.bidsPlace or { id = "bids", title = "Bids", empty = "None", icon = function() return BID_ICON end }
 local function bidsRead() return T().Bids(house()) end
 -- the list's rows that name their item, the player's first; then the record's bids at this house the
 -- list does not name and that may still run (made through our press, their auction ended or outbid
@@ -558,7 +562,7 @@ function bidsPlace.items()
 			-- its own version's name where the house gave its link (two versions of one item read alike)
 			out[#out + 1] = WC.Row.Thing { key = "bid:" .. b.auctionID, name = itemName(b.link or b.id),
 				right = money(b.bid or 0), icon = { file = C_Item.GetItemIconByID(b.id) }, tip = b.link or "item:" .. b.id, b = b,
-				action = not b.mine and not b.unseen and { words = "Bid", cant = not open() and "Away" or nil, fn = function() tool:EnterForm() end } or nil,
+				action = not b.mine and not b.unseen and { words = "Bid", cant = not open() and "Away" or nil, fn = function() X.tool:EnterForm() end } or nil,
 				label = i == 1 and BID_LABEL[k] or nil }
 		end
 	end
@@ -588,7 +592,7 @@ function bidsPlace.panel(t, item)
 end
 
 -- The Counter -------------------------------------------------------------------------------------
-local counter = { id = "counter", title = "Counter" }
+local counter = K.counter or { id = "counter", title = "Counter" }
 -- the auction plan as the front's draw built it (its doors are laid, then its panel: one build a draw,
 -- where the door and the panel's two runs each walked the bags and asked the house their own)
 local frontPlan = {}
@@ -714,7 +718,7 @@ local function none(lines) lines[#lines + 1] = { text = "none", kind = "dim" } e
 -- line under it (the window at its least) says each run as its label and how many it holds, one
 -- line a run, as many runs as it has room for labels (ToolPage's HeadsFit).
 local function layRuns(lines, runs)
-	local fits, gap, pictured = tool:TableFit()
+	local fits, gap, pictured = X.tool:TableFit()
 	local function rows(most)
 		local sum = 0
 		for i, r in ipairs(runs) do
@@ -729,7 +733,7 @@ local function layRuns(lines, runs)
 	while most > 0 and rows(most) > fits do most = most - 1 end
 	if rows(most) > fits then
 		lines.cols, lines.striped = nil, nil
-		for i = 1, math.min(#runs, tool:HeadsFit()) do
+		for i = 1, math.min(#runs, X.tool:HeadsFit()) do
 			lines[#lines + 1] = { text = ("%s (%s)"):format(runs[i].label, WC.Style.Count(#runs[i].items)), kind = "head" }
 		end
 		return
@@ -790,7 +794,7 @@ function behind.scan(lines)
 	-- reads summed in the same columns (it had ended "5 more", a list cut short)
 	-- (the room in the table's rows: today's label and its titles are two, EARLIER's with the gap
 	-- over it three)
-	local room = math.floor((tool:TableFit())) - (#lines + 1) - 3
+	local room = math.floor((X.tool:TableFit())) - (#lines + 1) - 3
 	-- today's reads have filled the panel: no label of EARLIER cut off at the well's foot (seen
 	-- live, late in a day of sixteen reads)
 	if room < 1 then return end
@@ -896,7 +900,7 @@ function behind.yours(lines)
 	for _, a in ipairs(sold) do coming = coming + pays(a) end
 	-- the panel's one part (layRuns): an item's lines are its header (a picture) and its rows, a
 	-- header after the first on its rule
-	local _, gap, pictured = tool:TableFit()
+	local _, gap, pictured = X.tool:TableFit()
 	local runs = { { label = "UP", items = items,
 		high = function(of, k) return pictured + #of + (k > 1 and gap or 0) end,
 		line = function(of, k)
@@ -959,12 +963,14 @@ function counter.panel(t, item)
 	t:Lines(lines)
 end
 
--- the tab lives in the Agent's window (OptionalDeps): with the Agent off there is no tab, never an error
-if WC.Companion and WC.Companion.AddTab then
+-- Rebind the places above in place. The tab, its stack and its listeners live for the session.
+K.selling, K.yours, K.bidsPlace = selling, yours, bidsPlace
+if WC.Companion and WC.Companion.AddTab and not K.counter then
+	K.counter = counter
 	WC.Companion.AddTab("Counter", function(p)
 		-- what the tab's places show changes with the plans, the purchases and posts, the reads, the
 		-- house, the mail, the bags (Sell's rows) and the gold
-		tool = WC.ToolPage(p, counter, "Counter",
+		local tool = WC.ToolPage(p, counter, "Counter",
 			{ "INPUT_MODE", "AUCTION_PLAN_CHANGED", "AH_BUY", "AH_BOUGHT", "AH_LOOK", "AH_BIDS", "AH_CANCEL", "AUCTION_POSTED", "AUCTION_POST_ENDED", "AUCTION_POST", "MARKET_SCAN",
 				"MAIL_TAKE", "MAIL_SEND", "MAIL_COMMAND" },
 			{ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "OWNED_AUCTIONS_UPDATED", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "MAIL_INBOX_UPDATE", "PLAYER_MONEY",
@@ -1012,8 +1018,9 @@ end
 
 -- Update the displayed countdown each second. Crossing the availability boundary
 -- redraws the list so its cursor and command surface move together.
-local countdown, since = CreateFrame("Frame"), 0
-countdown:SetScript("OnUpdate", function(_, elapsed)
+local since = 0
+WC.KeptUpdate("AuctionCounter", function(_, elapsed)
+	local tool = X.tool
 	since = since + elapsed
 	if since < 1 then return end
 	since = 0

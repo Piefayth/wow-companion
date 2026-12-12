@@ -103,7 +103,7 @@ local function addressDoor(addr, label, detail, keyPrefix)
 	local own = WC.Pages.Row(addr, keyPrefix or "link:")
 	if own then return own end
 	local parsed = WC.Pages and WC.Pages.Parse and WC.Pages.Parse(addr)
-	local name, right, icon, atlas, spot = label, nil, nil, false, nil
+	local name, right, icon, atlas, spot, rightSample = label, nil, nil, false, nil, nil
 	local comp = cap("compendium")
 	local mk = cap("market")
 	local er = cap("errands")
@@ -143,7 +143,8 @@ local function addressDoor(addr, label, detail, keyPrefix)
 				atlas, icon = true, (info and info.atlas) or (parsed.sub == "object" and "vignetteloot" or "vignettekill")
 				spot = info and info.spots and info.spots[1]
 				local yd = spot and yardsTo(spot.map, spot.x, spot.y)
-				right = yd and S.Yards(math.floor(yd + 0.5)) or ""
+				right = yd and S.Yards(yd) or ""
+				rightSample = S.YARD_SAMPLE
 				detail = detail or (spot and spotLabel(spot)) or (info and (info.place or (info.claimed and info.claimed.place))) or nil
 			elseif parsed.sub == "encounter" and num then
 				local info = comp and comp.thing and comp.thing("encounter", num)
@@ -215,7 +216,7 @@ local function addressDoor(addr, label, detail, keyPrefix)
 		key = (keyPrefix or "link:") .. tostring(addr or name or ""),
 		name = name or tostring(addr or ""),
 		detail = detail,
-		right = right,
+		right = right, rightSample = rightSample,
 		icon = icon,
 		atlas = atlas,
 		to = addr,
@@ -323,7 +324,7 @@ local function addMap(out, sec)
 			kind = mark.to and "door" or "thing", key = key, to = mark.to,
 			label = i == 1 and (sec.label or (sec.route and "ROUTE" or "MARKS")) or nil,
 			name = sec.route and ("%d. %s"):format(i, name) or name, detail = detail,
-			right = yd and S.Yards(math.floor(yd + 0.5)) or "", icon = atlas, atlas = true,
+			right = yd and S.Yards(yd) or "", rightSample = S.YARD_SAMPLE, icon = atlas, atlas = true,
 			spot = spot, mapMarkKey = key, square = WC.Aim.Guide("Panel", spot),
 		}
 		out.placeSpot = out.placeSpot or spot
@@ -475,60 +476,6 @@ local function addWeights(out, weights, rows)
 	out.lines[#out.lines + 1] = { text = "Weights, from " .. from .. ": " .. table.concat(said, ", "), kind = "dim" }
 end
 
-local function addGearCompare(out, sec)
-	local pieces, worn, new = {}, {}, {}
-	for _, raw in ipairs(sec.current or {}) do worn[#worn + 1] = gearPiece(raw) end
-	for _, raw in ipairs(sec.items) do new[#new + 1] = gearPiece(raw) end
-	local rows = {}
-	if sec.current then
-		-- worn beside new, pair by pair (a slot's piece beside what replaces it)
-		for i = 1, math.max(#worn, #new) do
-			local a, b = worn[i], new[i]
-			rows[#rows + 1] = { a and a.tip or {}, b and b.tip or {}, deltas = a and b and deltaOf(b, a) or nil,
-				heads = { EQUIPPED or "Equipped", "" } }
-		end
-	else
-		for i = 1, #new, 2 do
-			rows[#rows + 1] = { new[i].tip, new[i + 1] and new[i + 1].tip or {} }
-		end
-	end
-	if sec.label then out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper() } end
-	local waiting = false
-	for _, set in ipairs({ worn, new }) do
-		for _, g in ipairs(set) do
-			pieces[#pieces + 1] = g
-			if g.state == "pending" then waiting = true end
-		end
-	end
-	for _, pair in ipairs(rows) do
-		out.lines[#out.lines + 1] = { tips = { pair[1], pair[2] }, heads = pair.heads, deltas = pair.deltas,
-			deltaHead = pair.deltas and #pair.deltas > 0 and ITEM_DELTA_DESCRIPTION or nil }
-	end
-	if sec.weights then
-		local scored = {}
-		if sec.current then
-			for i = 1, math.max(#worn, #new) do scored[#scored + 1] = { worn[i], new[i], swap = true } end
-		else
-			for i = 1, #new do scored[#scored + 1] = { new[i] } end
-		end
-		addWeights(out, sec.weights, scored)
-	end
-	if waiting then
-		out.waiting = true
-		out.lines[#out.lines + 1] = { loading = { words = WC.ITEM_WAIT } }
-	end
-	-- each piece's own page, a door the cursor lands on
-	local startIdx = #out.items + 1
-	for i, g in ipairs(pieces) do
-		if g.state ~= "empty" then
-			local row = addressDoor(g.addr, g.tip[1].left, nil, "cmp:" .. i .. ":")
-			if #out.items + 1 == startIdx then row.label = "INSPECT" end
-			out.items[#out.items + 1] = row
-		end
-	end
-	out.hasLive = true
-end
-
 local function toneKind(tone)
 	return tone == "good" and "good" or tone == "bad" and "bad" or tone == "gold" and "title" or tone == "dim" and "dim" or nil
 end
@@ -599,9 +546,7 @@ local function compareData(rawAddr, idx, comp, mk)
 end
 
 local function addCompare(out, sec)
-	local targets = sec.items or {}
-	if #targets == 0 then return end
-	if isGear(sec) then return addGearCompare(out, sec) end
+	local targets = sec.items
 	local mk = cap("market")
 	local comp = cap("compendium")
 	local items = {}
@@ -627,7 +572,10 @@ local function addCompare(out, sec)
 	local titles = {}
 	-- a column of words (place) reads from its left, numbers from their right (Style.List's columns)
 	for j, met in ipairs(metrics) do
-		titles[j] = met == "place" and { text = COMPARE_COL[met], left = true } or COMPARE_COL[met] or met
+		local title = COMPARE_COL[met] or met
+		if met == "place" then title = { text = title, left = true }
+		elseif met == "distance" then title = { text = title, sample = S.YARD_SAMPLE } end
+		titles[j] = title
 	end
 	local text = (sec.label or "COMPARE"):upper()
 	for i, it in ipairs(items) do
@@ -647,7 +595,7 @@ local function addCompare(out, sec)
 			end
 			row.facts = table.concat(words, ", ")
 			-- its columns say what it is and where: the door's own value and detail would say it twice
-			row.right, row.detail = nil, nil
+			row.right, row.rightSample, row.detail = nil, nil, nil
 		end
 		out.items[#out.items + 1] = row
 	end
@@ -685,7 +633,7 @@ local function addList(out, sec)
 				key = ("list:%d:spot:%d:%.1f:%.1f"):format(idx, e.map, e.x, e.y),
 				name = e.label or spot.name,
 				detail = e.note or spotLabel(spot),
-				right = yd and S.Yards(math.floor(yd + 0.5)) or "",
+				right = yd and S.Yards(yd) or "", rightSample = S.YARD_SAMPLE,
 				icon = "Waypoint-MapPin-Untracked", atlas = true,
 				spot = spot,
 				square = WC.Aim.Guide("Panel", spot),
@@ -987,7 +935,7 @@ local function addFacts(out, sec)
 		-- a thing this section lists as a thing carries its values on that row: one row a thing
 		local own = things[addr]
 		local row = own or addressDoor(addr, nil, nil, "factof:" .. k .. ":")
-		row.cells, row.right, row.detail, row.parts = {}, nil, nil, {}
+		row.cells, row.right, row.rightSample, row.detail, row.parts = {}, nil, nil, nil, {}
 		local words, nothing = {}, {}
 		for j, key in ipairs(labels) do
 			local c = cells[addr][key]
@@ -1097,6 +1045,52 @@ local function flowOf(out, fn, answer)
 	if #out.items > i0 then flow[#flow + 1] = { items = { i0 + 1, #out.items } } end
 end
 
+-- The game supplies the number of lines and deltas only once both pieces arrive.
+-- Keep the inspect doors ahead of that variable-height block in the section's flow.
+local function addGearCompare(out, sec)
+	local worn, new = {}, {}
+	flowOf(out, function()
+		local first, index = #out.items + 1, 0
+		local function piece(raw)
+			local g = gearPiece(raw)
+			if not g then return end
+			index = index + 1
+			g.tip.compact = true
+			if g.state == "pending" then out.waiting = true end
+			if g.state ~= "empty" then
+				local row = addressDoor(g.addr, g.tip[1].left, nil, "cmp:" .. index .. ":")
+				row.minHeight = S.LIST_NAME_H
+				if #out.items + 1 == first then row.label = "INSPECT" end
+				out.items[#out.items + 1] = row
+			end
+			return g
+		end
+		for _, raw in ipairs(sec.current or {}) do worn[#worn + 1] = piece(raw) end
+		for _, raw in ipairs(sec.items) do new[#new + 1] = piece(raw) end
+	end, true)
+	flowOf(out, function()
+		if sec.label then out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper() } end
+		local function pair(a, b)
+			local deltas = sec.current and a and b and deltaOf(b, a) or nil
+			out.lines[#out.lines + 1] = { tips = { a and a.tip or {}, b and b.tip or {} },
+				heads = sec.current and { EQUIPPED or "Equipped", "" } or nil, deltas = deltas,
+				deltaHead = deltas and #deltas > 0 and ITEM_DELTA_DESCRIPTION or nil }
+		end
+		local scored = {}
+		if sec.current then
+			for i = 1, math.max(#worn, #new) do
+				pair(worn[i], new[i])
+				if sec.weights then scored[i] = { worn[i], new[i], swap = true } end
+			end
+		else
+			for i = 1, #new, 2 do pair(new[i], new[i + 1]) end
+			if sec.weights then for i, g in ipairs(new) do scored[i] = { g } end end
+		end
+		if sec.weights then addWeights(out, sec.weights, scored) end
+	end, true)
+	out.hasLive = true
+end
+
 function PB.Build(spec, viewKey, opts)
 	opts = opts or {}
 	local out = {
@@ -1146,6 +1140,7 @@ function PB.Build(spec, viewKey, opts)
 		for i, sec in ipairs(sections) do
 			local first, previousMap = #out.items + 1, out.map
 			local ty = sec.kind
+			if ty == "compare" and not (sec.items and sec.items[1]) then ty = nil end
 			-- each thing once among the answer's sections (R16 hoj-2: the Emperor a row of the compare,
 			-- then his whole page embedded below it, his place said again): a whole page of a thing an
 			-- earlier section lists is refused, that row being already the door to the page; a part of
@@ -1155,7 +1150,7 @@ function PB.Build(spec, viewKey, opts)
 				out.refused[#out.refused + 1] = { section = i, to = sec.to, why = "listed above: its row is the door to its page" }
 				ty = nil
 			end
-			flowOf(out, function()
+			local function addSection()
 				if ty == "page" then
 					addPage(out, sec, i == 1, nil, owned)
 				elseif ty == "map" then addMap(out, sec)
@@ -1167,7 +1162,9 @@ function PB.Build(spec, viewKey, opts)
 				elseif ty == "live" then addLive(out, sec, owned)
 				elseif ty == "actions" then addActions(out, sec, opts.openInTab)
 				elseif ty == "facts" then addFacts(out, sec) end
-			end, ty ~= "page")
+			end
+			if ty == "compare" and isGear(sec) then addGearCompare(out, sec)
+			else flowOf(out, addSection, ty ~= "page") end
 			local prefix = i .. "/"
 			-- the section's weight in the panel's hierarchy, on each of its rows (Style.List's weight). The
 			-- lead weight is one place in a panel: the first section that asks it and has rows; a later one
@@ -1215,7 +1212,7 @@ function PB.HistoryPlace(history, activeIdx, onSelect)
 			key = "hist:" .. i,
 			name = title,
 			detail = i == activeIdx and "Current" or nil,
-			right = h.at and S.Ago(h.at) or "",
+			right = h.at and S.Ago(h.at) or "", rightSample = S.AGE_SAMPLE,
 			press = { words = title, fn = function() onSelect(i) end },
 		}
 	end

@@ -962,6 +962,10 @@ function M.thingFactRows(it, placed)
 		end
 		rows[#rows + 1] = r
 	end
+	local function addAway(role)
+		add("Away", away, role, { sample = S.YARD_SAMPLE, hasSubSlot = true,
+			sub = awaySub, subSample = "within " .. S.YARD_SAMPLE })
+	end
 	if e.npc then
 		local word = B.Word(e)
 		local cls = e.class or (e.claims and e.claims.class)
@@ -978,11 +982,11 @@ function M.thingFactRows(it, placed)
 		if not isUtility and not isRare then
 			if worth then
 				add("Kill worth", money(worth, true), "lead", { sub = worthSub })
-				if away then add("Away", away, "secondary", { sub = awaySub })
+				if away then addAway("secondary")
 				elseif not it.map then add("Place", "not recorded", "secondary") end
 				if holiday then add("Holiday", holiday, "secondary", { tone = holidayTone }) end
 			elseif away then
-				add("Away", away, "lead", { sub = awaySub })
+				addAway("lead")
 				if holiday then add("Holiday", holiday, "secondary", { tone = holidayTone }) end
 			elseif e.kills > 0 then
 				add("Killed", S.Count(e.kills), "lead")
@@ -995,7 +999,7 @@ function M.thingFactRows(it, placed)
 			end
 		elseif isRare then
 			if away then
-				add("Away", away, "lead", { sub = awaySub })
+				addAway("lead")
 				if worth then add("Kill worth", money(worth, true), "secondary", { sub = worthSub }) end
 				if holiday then add("Holiday", holiday, "secondary", { tone = holidayTone }) end
 			elseif worth then
@@ -1013,7 +1017,7 @@ function M.thingFactRows(it, placed)
 			end
 		else
 			if away then
-				add("Away", away, "lead", { sub = awaySub })
+				addAway("lead")
 				if hostileUtility then add("Reaction", reaction, "secondary", { tone = "bad" }) end
 				if holiday then add("Holiday", holiday, "secondary", { tone = holidayTone }) end
 				if worth then add("Kill worth", money(worth, true), "secondary", { sub = worthSub }) end
@@ -1035,7 +1039,7 @@ function M.thingFactRows(it, placed)
 	else
 		local openedShown = false
 		if away then
-			add("Away", away, "lead", { sub = awaySub })
+			addAway("lead")
 			if holiday then add("Holiday", holiday, "secondary", { tone = holidayTone }) end
 		elseif holiday then
 			add("Holiday", holiday, "lead", { tone = holidayTone })
@@ -4802,7 +4806,7 @@ local function homeItems(ent)
 	-- what the preview says under this map (UI.zoneFacts)
 	FX.homeFacts = placedHere and {
 		{ "Things", S.Count(nHere), role = "secondary" },
-		{ "Nearest", nd and yards(nd) or "--", role = "secondary" },
+		{ "Nearest", nd and yards(nd) or "--", role = "secondary", sample = S.YARD_SAMPLE },
 		{ "To do", S.Count(todo), role = "secondary" },
 	} or nil
 	out[#out + 1] = { heading = pmap and zoneName(pmap) or "Here", key = "head:here" }

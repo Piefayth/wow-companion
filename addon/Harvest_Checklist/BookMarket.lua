@@ -117,7 +117,10 @@ function MK.priceRows(f, checking)
 	elseif f.read then out[#out + 1] = { checking and "Last scan" or "Cheapest", "No buyout seen", role = "lead" } end
 	if f.usualLo then out[#out + 1] = { "Usual", ("%s to %s"):format(money(f.usualLo, true), money(f.usualHi, true)), role = "secondary" } end
 	if f.perDay then out[#out + 1] = { "Leaves", f.perDay >= 1 and ("%d a day"):format(math.floor(f.perDay + 0.5)) or "under 1 a day", role = "secondary" } end
-	if f.read then out[#out + 1] = { "Read", ("%s   %s"):format(f.house, MK.ago(f.read)), role = "detail" } end
+	if f.read then
+		local prefix = f.house .. "   "
+		out[#out + 1] = { "Read", prefix .. MK.ago(f.read), role = "detail", sample = prefix .. S.AGE_SAMPLE }
+	end
 	if #out > 0 then out.heading = "Prices" end
 	return out
 end

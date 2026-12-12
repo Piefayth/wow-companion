@@ -148,9 +148,34 @@ assert(stripCoins(STYLE_MONEY(10000, true)) == "1g 00s 00c", "inline 10000 must 
 assert(stripCoins(STYLE_MONEY(48, true)) == "48c" and stripCoins(STYLE_MONEY(0, true)) == "0c", "inline copper-only must stay plain")
 
 -- Verify composed Style.Summary: content-sized horizontal groups, strict label-to-value proximity,
--- bounded whitespace rhythm, exact shared baselines, responsive fallbacks, and maxH trimming
+-- fixed group gaps, exact shared baselines, responsive fallbacks, and maxH trimming
 assert(S.SUMMARY.rightShare == nil and S.SUMMARY.splitGap == nil, "obsolete fixed-share split metrics must be removed")
 local sm = S.Summary(u.preview)
+-- Use the real Away contract at the exact strip boundary and one pixel below it.
+do
+    local rows = M.thingFactRows({e=hostileVendor, map=pmap, pending=true})
+    local away = rows[1]
+    assert(away[2] == "…" and away.hasSubSlot and away.sample and fRows.Away.hasSubSlot and oRows.Away.hasSubSlot)
+    rows[3] = oRows.Opened
+    sm:Set(rows, 0, 0, 605)
+    local w = 2 * S.SUMMARY.padX + 2 * sm.layout.groupGap
+    for _, width in ipairs(sm.layout.groupWidths) do w = w + width end
+    for _, width in ipairs({w, w - 1, w - sm.layout.groupWidths[3] - sm.layout.groupGap - 1}) do
+        local h, xs = nil, {}
+        for _, tick in ipairs({{"…"}, {"85 yd"}, {"1,020 yd"}, {"1,020 yd", "Roams"}, {"0 yd", "within 1,020 yd"}}) do
+            away[2], away.sub = tick[1], tick[2]
+            h = h or sm:Measure(rows, width)
+            assert(sm:Measure(rows, width) == h and sm:Set(rows, 0, 0, width, h) == -h)
+            assert(sm.layout.vRules == (width == w and 2 or width == w - 1 and 1 or 0))
+            for i=1,sm.layout.vRules do
+                local x = sm.vRules[i].pts.TOPLEFT[1]
+                xs[i] = xs[i] or x
+                assert(x == xs[i], "Away moved a divider")
+            end
+            assert(sm.items[1].sub:IsShown() == (tick[2] ~= nil))
+        end
+    end
+end
 local wideCreature = {
     { "Kill worth", STYLE_MONEY(4306, true), role = "lead", sub = "Skinning " .. STYLE_MONEY(2029, true) },
     { "Away", "13 yd", role = "secondary", sub = "to 109 yd" },
@@ -166,8 +191,7 @@ assert(wideEnd == -100 - wideH, "Measure and Set heights must match")
 assert(sm.box and sm.box.stone:IsShown() and sm.vRules[1]:IsShown() and sm.vRules[2]:IsShown() and (not sm.head or not sm.head:IsShown()),
     "composed Summary must show Style.Container and 2 inset vertical hairlines without heading")
 assert(S.SUMMARY.ruleAlpha == S.CONTAINER_LINE, "divider must use quiet Style.CONTAINER_LINE bronze alpha")
-assert(sm.layout.groupGap >= S.SUMMARY.minGroupGap and sm.layout.groupGap <= S.SUMMARY.maxGroupGap,
-    "inter-group whitespace must stay bounded between minGroupGap and maxGroupGap")
+assert(sm.layout.groupGap == 2 * S.SUMMARY.padX, "each side of a divider gets one inset")
 assert(sm.layout.groupWidths[1] < 200 and sm.layout.groupWidths[2] < 120 and sm.layout.groupWidths[3] < 180,
     "every group must size strictly to its own content rather than padding to an arbitrary percentage width")
 -- Check font tiers, strict proximity (no label flung away from its value), and shared baselines
