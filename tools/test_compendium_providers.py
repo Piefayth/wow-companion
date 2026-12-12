@@ -22,6 +22,24 @@ def main():
             "Emperor Dagran Thaurissan summary must expose real claimed kills, loot windows and instance place")
         local enc = PROVIDED.compendium.thing("encounter", 236)
         assert(enc and enc.name == "General Angerforge" and enc.kills == 4 and enc.place == "Blackrock Depths")
+        -- the encounter's pull spots (EG Link's positions), placed as a creature's spots are, with no yards
+        local raw = HarvestChecklist.Claims.Encounter(236)
+        assert(#enc.spots == #raw.positions and #enc.spots > 0, "encounter summary must carry each pull position as a spot")
+        for _, sp in ipairs(enc.spots) do
+            assert(sp.pulled and sp.instance == 230 and sp.zone == "Blackrock Depths" and sp.yards == nil)
+        end
+        -- a boss's claimed places are its encounters' pull spots, beside Harvest's own (none here)
+        assert(#npc.spots == 0 and npc.claimed.spots and npc.claimed.spots[1].pulled and npc.claimed.spots[1].zone == "Blackrock Depths",
+            "a boss summary must carry its encounters' pull spots as claimed spots")
+        -- one source of a thing's place words: the summary, the encounter page's row and a boss's row say it alike
+        local words = HarvestChecklist.BookM.placeWords(enc.spots)
+        assert(words and words:match(" in Blackrock Depths$") and enc.where == words and npc.where == words,
+            "the encounter's and its boss's place words must be one: " .. tostring(enc.where) .. " / " .. tostring(npc.where))
+        local e = HarvestChecklist.BookState.FX.entry("npc", 9033)
+        if e then
+            local _, seen = HarvestChecklist.BookM.lastSeen(e)
+            assert(seen == words, "a boss's row says where its pulls put it, got " .. tostring(seen))
+        end
         local inst = PROVIDED.compendium.thing("instance", 230)
         assert(inst and inst.name == "Blackrock Depths")
         local sources = PROVIDED.itemSource.sources(11816)
@@ -45,6 +63,12 @@ def main():
         assert(q.prev[1] == 4903 and q.next == 4974 and q.source.build)
         local a = PROVIDED.compendium.thing("quest", 376).alsoDone
         assert(a.members >= 2 and a.characters >= a.members and a.before[1] == 363)
+        -- a quest's title while the game has sent none: the one other players' games were sent, the
+        -- game asked for its own (R16 brd-3: the panel's "Quest 3981" while the Compendium named it)
+        local asks = QUEST_ASKS or 0
+        assert(PROVIDED.compendium.questName(4061) == HarvestChecklist.Claims.Quest(4061).title and (QUEST_ASKS or 0) > asks,
+            "a quest's name from other players' records, the game asked for its own: " .. tostring(PROVIDED.compendium.questName(4061)))
+        assert(PROVIDED.compendium.questName(999999) == nil, "a quest nobody names has no name")
     """)
     lua.execute("""
         local c = HarvestChecklist

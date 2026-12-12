@@ -127,9 +127,27 @@ one word saying why ("Away", "Fight", "Reading"). A door or command that cannot 
 its words say where it opens. Layout holds still while data arrives: a row that waits says "…"
 in its place, and nothing moves when the value comes.
 
+A row's line under its name is as many lines as it takes: the row grows to fit it, never cut. Rows
+of different weight (a page's hierarchy: `lead`, ordinary, `aside`) never share a box, and a section
+of rows with no label of its own after another's begins a box of its own (an entry's `run`): no
+label line or rule is left where a heading was taken away.
+
 A row's name and its value (`right`) share the words' width: the value stands beside the name while
 it takes no more of that width than it leaves the name, and a longer one stands on its own line under
 the name, wrapping there (`Style.List`). A value never squeezes a name away and never leaves its row.
+
+**Rows may carry columns** (the player, 2026-12-11): when several things are read across the same
+values, each thing is its row and its values are cells (`cells`), under a label carrying the columns'
+titles (`label = { text, cols }`; a column of words `{ text, left = true }` reads from its left,
+numbers from their right). A run is a grid only while every name in it stands on one line beside the
+columns: values are the point and the names short. Where a name would wrap, the run is rows of named
+things instead, each row's values in words on the line under its name (`facts`), no grid and no
+titles (the player: names wrapping in a narrow table look bad). The row stays the thing's stop: one
+cursor, cross goes in. Never a table above a list of the same things repeating it.
+
+**A column asked for never leaves** (the player, 2026-12-11): a cell with no value shows the
+Compendium's unknown mark, `Style.UNKNOWN` ("?"), in the caption's ink, in every table (`WC.Lines`)
+and every row with columns. A blank or a dash is never an unknown.
 A thing listed outside its own tab is drawn as its tab draws it (`WC.Pages.Row`: an errand is the
 Errands tab's row, `WC.Errands.Row`, wherever it stands), never a second rendering.
 
@@ -204,9 +222,13 @@ hold or stepper. The rule is the same on every tab (`ToolMouse.lua`; the Compend
   - caps (13, gold capitals): a run's label.
 
   Words of two sizes on one line share a baseline (`Style.Baseline`, `Style.Line`, `Style.HeadLine`).
-- **Values, not sentences.** A page shows facts as values: a number, a time, a state word. How to
-  use the page is the legend's job. A box's hint is one word at most. Never write "No data recorded
-  yet.", "Click to set waypoint" or "Source unavailable": an empty value is blank, "none" or "…".
+- **Values, and sentences only where they earn their place** (the player, 2026-12-11). A page shows
+  facts as values: a number, a time, a state word. A sentence may stand on a page (an agent panel's
+  lead, which says what the answer is), and each one must make sense in the page's hierarchy (the
+  answer leads, support follows), look and lay out well, and be concise and direct. Never a hint, a
+  how-to or a status explained in words: how to use the page is the legend's job, a box's hint is
+  one word at most, and "No data recorded yet.", "Click to set waypoint" or "Source unavailable" are
+  never written: an empty value is blank, "none" or "…".
 - **Names are the game's** (`WC.ItemName`, the Compendium's own), never ones you made up. Numbers
   come from the game, Harvest or the Market's records, never from the agent's words.
 - Notices go to chat through `WC.Say` and `WC.Problem`, never into a window of ours. `print` is
@@ -398,20 +420,56 @@ alt listed with zeros.
 - **No free words as values.** A fact is a thing (an address, drawn as its page's door with its
   icon) or a typed value: a count, money, a percent, a date, a change (before and after, drawn
   green or red), or none known. Labels are a few words. Explanations belong in the chat answer.
-  A value of one of several things names its thing (`of`, an address), and those values are one
-  table, a row per thing and a column per label: whose value it is is never a guess.
+  A value of one of several things names its thing (`of`, an address), and each such
+  thing is its row with its values (§3: cells while names fit, else words under its name): whose value
+  it is is never a guess.
 - **A panel keeps the answer's order**: each section's lines and tables stand where the section
   is among the rows (a room in the list, `Style.List`'s `room`), never all lines first.
 - **A quest is drawn with its mark** (`Style.QUEST`: to take, to hand in, under way, done)
-  wherever it stands, a plan's step too.
+  wherever it stands, a plan's step too. Under way is the hand-in "?" greyed, as the game's own quest
+  frames draw a quest not yet complete: the game's in-progress atlas is three dots, our "…" of a row
+  still waiting. A mark of ours that is a game atlas tinted is `Style.Mark`'s, and every drawer of a
+  mark (Style.Icon, a list row, a map pin) asks it.
 - **Gear compares as the game compares it**: each piece its own item tooltip (`Style.ItemTip`,
   two side by side in `WC.Lines`' tips line), what is worn beside what replaces it, and under them
   the game's own stat changes (`C_TooltipComparison.GetItemComparisonDelta`). Never a table of
   stats re-typed from tooltips.
 - **Weights are shown with where they came from**: each piece's weighted score, the change, then
   the weights themselves and their source. Never a score alone.
-- **Other things compare as a table of what our records say of each** (level, kills, loot windows,
-  place, price): a column no thing has a value for is left out; each thing is also a door.
+- **Other things compare as rows carrying columns** (§3) of what our records say of each (level,
+  kills, loot windows, place, distance, price): each thing is its row, a door, a grid while the names
+  fit beside it, else its values in words under its name. The columns asked for are all kept; with
+  none asked, the kind's own, and of those only what some thing has a value for.
+- **A section's label names its things**, a few words, said once: a section that is one thing alone
+  has none, and two sections never share one. A label never carries evidence ("(no loot record links
+  either one)"): what is known or not shows in the rows' values and the lines under their names.
+- **A row states each value once**: a value's meaning (a compare's metric, or a fact's `metric`) is
+  said once on a thing's row, whichever section brings it ("2 kills" and "Kills logged 2" never both).
+- **A source is named plainly and short** ("EG Link, 2+ players"), or left to its own page (the
+  Credits page names it whole): no build numbers, file counts or dataset names on any page, a How we
+  know page's evidence and a quest's "also done" sample too.
+- **A place is words or a map door**: never raw coordinates ("world -7178, -929", "5.8, 47.6") on a
+  page. A thing's row says its zone's name; a map's mark row says the answer's note or nothing, the map
+  showing where and the row's right its distance.
+- **Every section belongs to the answer**: an embedded page brings all its sections, so a page is
+  embedded whole only when the answer is that page; one part of it is `part`, and a door to it is a
+  row. An embedded page keeps its own labels. A whole page of a thing an earlier section already lists
+  is refused before drawing (that row is already its door; merged into the row it would be a page of
+  sections under one name), and a `part` of it stays.
+- **Each thing appears once in a panel**: a thing an earlier section already lists is not listed
+  again; what a later section knows of it goes on its row's line under its name. Within one
+  Compendium page a thing may stand in two of the page's own sections (DROPS and SKINNED), but within
+  one section it is one row, its roles there that row's words (a giver's quest offered to you and
+  handed in there by other players' records: "offered to you, hand-in here").
+- **The answer leads.** What the panel says first is the answer, and what supports it follows, visibly
+  lesser. A panel's `lead` is its own line, first and above every section: one or two sentences at
+  the panel's whole width, in the row face and the lit name's colour (`WC.Lines`' lead). A section's `weight`
+  puts its rows in the hierarchy (`Style.List`'s weight): `lead`, the answer's own things, with a
+  larger icon and the line under the name in the row face; `aside`, what the answer points to, the
+  name in the caption face and a small icon; none, the ordinary row. The lead weight is one place in a
+  panel (PanelBuild holds it): the first section asking it that has rows; a later section asking it is
+  drawn ordinary, since a hierarchy where everything leads has nothing standing out (R16 brd). Title
+  stays the band's alone.
 - **Holdings** show each nonzero count on its own row, followed by the read or send time when known.
   `Never read` names the places still to check.
 - **Market values carry their house and read time**, and the house's evidence is one block

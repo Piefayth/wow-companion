@@ -27,7 +27,7 @@
                                           crossed, in yards from where its dialog opened, and how they spread
     python -I tools/guard.py tools/harvest.py recipes [character]  the recipes each character knows per
                                           profession, its rank, and when each cooldown is ready
-    python -I tools/guard.py tools/harvest.py quest <ids or title> [--blizzard]  cache links, observed order and dated personal state
+    python -I tools/guard.py tools/harvest.py quest <ids or title> [--blizzard]  objectives apart from rewards, cache links, observed order and dated personal state
     python -I tools/guard.py tools/harvest.py quests [character]   each character's completed quests and when,
                                           its level-ups, and its quest log as last read
     python -I tools/guard.py tools/harvest.py reps [character]     each character's reputation standings, and
@@ -1082,7 +1082,7 @@ REACTIONS = {1: "hated", 2: "hostile", 3: "unfriendly", 4: "neutral", 5: "friend
 
 
 def quest_lookup(query, recs, official=False):
-    """A cache link, a build's co-completions, and each character's last reads."""
+    """Its objectives and rewards, a cache link, a build's co-completions, and each character's last reads."""
     import compendium
     cl = compendium.catalogue("quest", "also").Claims
     if query.isdecimal():
@@ -1106,6 +1106,12 @@ def quest_lookup(query, recs, official=False):
         if row:
             print("Cache links (EG Link %s): incoming %s, successor %s" %
                   (cl.Source(row.build, "quests.enUS").build, sorted(row.prev.values()), row.next or "unrecorded"))
+            asks = ["%s %s x%s" % (o.kind, o.id, o.amount or 1) for o in row.objectives.values()]
+            gives = ["item %d x%d" % (r.item, r.count) for r in row["items"].values()]
+            print("Asks for (objectives): %s; rewards: %s%s%s" % (
+                ", ".join(asks) or "none recorded", ", ".join(gives) or "no item",
+                ", a choice of " + ", ".join("item %d x%d" % (r.item, r.count) for r in row.choices.values()) if len(row.choices) else "",
+                ", %d copper" % row.money if row.money else ""))
         if also:
             print(f"These {also.characters} characters ({also.members} members, EG Link {also.source.build}) "
                   f"had also done (direct observed links): {sorted(also.before.values())}")

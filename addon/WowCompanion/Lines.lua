@@ -75,6 +75,13 @@ local function nextAtom(s, i)
 	return i
 end
 
+-- the ink of text's widest word: the narrowest a column of it can be without breaking a word
+local function longestWord(text, measure)
+	local w = 0
+	for word in tostring(text or ""):gmatch("%S+") do w = math.max(w, measure(word)) end
+	return w
+end
+
 -- Break only words that are themselves wider than maxW so SetWordWrap(true) never clips or
 -- ellipsizes a long unbroken word inside a narrow column, while normal words stay intact.
 local function breakLongWords(text, maxW, measure)
@@ -207,30 +214,50 @@ function WC.Lines(parent)
 				end
 				wides[j] = w
 			end
-			-- Fit all columns, including the name, by their measured ink. Leave short columns
-			-- whole and share the remaining words' width equally among those that must wrap.
+			-- Fit all columns, the name's too: each first gets its longest word (a word is never
+			-- broken while the longest words fit side by side: "Angerfor ge", R8 hoj), then the room
+			-- left is shared equally toward each one's whole ink, the narrowest filled first.
 			if list.wrap then
-				local widths = {}
-				for j, w in ipairs(wides) do widths[j] = w end
-				local nameW, inset = 0, 0
+				local mins = {}
+				for j, c in ipairs(cols) do
+					local m = longestWord(c.title, wideSmall)
+					for _, l in ipairs(list) do
+						local said = l.cells and l.cells[j]
+						if said then m = math.max(m, longestWord(type(said) == "table" and said[1] or said, wide)) end
+						if type(l.cols) == "table" and l.cols[j] then m = math.max(m, longestWord(l.cols[j], wideSmall)) end
+					end
+					mins[j] = m
+				end
+				local nameW, nameMin, inset = 0, 0, 0
 				for _, row in ipairs(list) do
 					if row.cells and (row.text or "") ~= "" then
-						local icon = row.icon and (ICON_SIZE + ICON_GAP) or 0
-						inset = math.max(inset, icon)
+						inset = math.max(inset, row.icon and (ICON_SIZE + ICON_GAP) or 0)
 						local measure = row.kind == "dim" and wideSmall or wide
-						nameW = math.max(nameW, icon + measure(row.text))
+						nameW = math.max(nameW, measure(row.text))
+						nameMin = math.max(nameMin, longestWord(row.text, measure))
 					end
 				end
-				if nameW > 0 then widths[#widths + 1] = nameW - inset end
-				table.sort(widths)
-				local room = block - 2 * pad - inset - (#widths - 1) * COL_GAP
-				for i, w in ipairs(widths) do
-					local share = room / (#widths - i + 1)
-					if w > share then
-						for j, wanted in ipairs(wides) do wides[j] = math.min(wanted, math.max(1, share)) end
-						break
-					end
-					room = room - w
+				local parts = {}
+				for j, w in ipairs(wides) do parts[j] = { min = mins[j], want = w, col = j } end
+				if nameW > 0 then parts[#parts + 1] = { min = nameMin, want = nameW } end
+				local room = block - 2 * pad - inset - (#parts - 1) * COL_GAP
+				for _, p in ipairs(parts) do room = room - p.min end
+				-- the longest words side by side are wider than the block: each part gets its share of
+				-- the block by its longest word, and breakLongWords breaks what is still too wide
+				if room < 0 then
+					local total = 0
+					for _, p in ipairs(parts) do total = total + p.min end
+					for _, p in ipairs(parts) do p.min = p.min * (total + room) / total end
+					room = 0
+				end
+				table.sort(parts, function(a, b) return a.want - a.min < b.want - b.min end)
+				for i, p in ipairs(parts) do
+					local grow = math.min(p.want - p.min, room / (#parts - i + 1))
+					p.got = p.min + math.max(0, grow)
+					room = room - math.max(0, grow)
+				end
+				for _, p in ipairs(parts) do
+					if p.col then wides[p.col] = math.max(1, p.got) end
 				end
 			end
 			local x = x0 + pad
@@ -312,6 +339,25 @@ function WC.Lines(parent)
 				f.loading:Set(l.loading.done or 0, l.loading.total or 1, l.loading.words)
 				f.loading:Show()
 				h = f.loading:GetHeight()
+			elseif kind == "lead" then
+				-- the answer's lead: a sentence or two at the block's whole width in the row face and the
+				-- lit name's colour, above every section and set apart from them (the player, 2026-12-11)
+				nth = 0
+				if boxTop then
+					closeBox(y + 2)
+					y = y - 6
+				end
+				f.left:SetFontObject(S.FONT.row)
+				f.left:ClearAllPoints()
+				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, y)
+				f.left:SetWidth(block)
+				f.left:SetMaxLines(0)
+				f.left:SetJustifyH("LEFT")
+				f.left:SetText(l.text or "")
+				f.left:SetTextColor(S.NAME_LIT[1], S.NAME_LIT[2], S.NAME_LIT[3])
+				f.left:Show()
+				f.right:Hide()
+				h = f.left:GetStringHeight() + 6
 			elseif kind == "head" then
 				nth = 0
 				if boxTop then
@@ -400,9 +446,10 @@ function WC.Lines(parent)
 				local cellH = 0
 				if l.cells then
 					for j, col in ipairs(cols) do
+						-- a cell with no value shows the unknown mark (S.UNKNOWN), never a blank
 						local said = l.cells[j]
 						if type(said) == "table" then cellH = math.max(cellH, cell(f, j, said[1], y, said[2]))
-						elseif said then cellH = math.max(cellH, cell(f, j, said, y, col.dim and S.CAPTION or S.PARCHMENT)) end
+						else cellH = math.max(cellH, cell(f, j, said or S.UNKNOWN, y, (col.dim or said == nil) and S.CAPTION or S.PARCHMENT)) end
 					end
 				end
 				h = math.max(l.icon and 20 or 16, f.left:GetStringHeight(), cellH)

@@ -117,19 +117,23 @@ def main():
         WC.Market.Open = function() return nil end
         WC.Market.Latest = function() return { taken = 1796900000, items = { [5] = '20,2000,2;10,1500,2' } } end
         WC.Market.Evidence = function() return { normal = 120, sold = 110, gone = 30, perDay = 15, days = 2 } end
-        WC.Market.Series = function() return { { taken = 1796900000 }, { taken = 1796900000 + 86400 }, { taken = 1796900000 + 7 * 86400 } } end
+        WC.Market.Series = function() return { { taken = 1796900000, low = 100 }, { taken = 1796900000 + 86400, low = 120 },
+            { taken = 1796900000 + 7 * 86400, low = 140 }, { taken = 1796900000 + 86400 + 3600 } } end
     """)
-    said = {}
+    said, counted = {}, {}
     for l in market.lines(5, "Horde").values():
         said[l.text] = l.value if l.value is not None else True
-    wday = lambda t: lua.eval('function(t) return date("%a", t) end')(t)
+        counted[l.text] = l.count
+    wday = lambda t: lua.eval('function(t) return date("%A", t) end')(t)
     want = {"HORDE MARKET": "1 h ago", "Floor": "100c", "Usual": "120c", "Listed": "30 (2)", "Left the house": "30 in 2 d",
             "Left at (median)": "110c", "Sold, expired or cancelled": True}
     for k, v in want.items():
         if said.get(k) != v:
             problems.append("market lines: %s is %s, wanted %s" % (k, said.get(k), v))
-    if said.get("Reads by weekday", "").count(" 2") != 1 or wday(1796900000) not in said.get("Reads by weekday", ""):
-        problems.append("market lines: reads by weekday %s" % said.get("Reads by weekday"))
+    # a row a weekday: the reads and the median of their floors (a read with none listed counts, no floor)
+    first, second = wday(1796900000), wday(1796900000 + 86400)
+    if (counted.get(first), said.get(first)) != ("2 reads", "120c") or (counted.get(second), said.get(second)) != ("2 reads", "120c")             or "FLOOR BY WEEKDAY" not in said or "Reads by weekday" in said:
+        problems.append("market lines: by weekday %s %s, %s %s" % (counted.get(first), said.get(first), counted.get(second), said.get(second)))
     lua.execute("WC.Market.Latest = function() return nil end")
     unread = [l.text for l in market.lines(5, "Horde").values()]
     if "No read of this house yet" not in unread:

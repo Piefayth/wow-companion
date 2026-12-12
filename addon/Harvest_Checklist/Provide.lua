@@ -13,6 +13,8 @@
 --       spawns = { { map, x, y }, ... } } (x, y 0-100) | nil
 --   itemSource.sources(itemID) -> acquisition records by method, source and conditions. Counts name their denominator.
 --   itemSource.npcName(id) -> the creature's name (the game's, else EG Link's players') | nil
+--   compendium.questName(id) -> a quest's title: the game's (asked for, when it has not sent it),
+--       else the one other players' games were sent (EG Link's) | nil
 --   nav.nearest(kind, line) -> { name, npc | object, map, x, y } | nil: the nearest thing that
 --       answers the need (the Compendium's needs: auction, bank, mailbox, flight, innkeeper, stable,
 --       repair, class; trainer, with line a profession's skill line as other players' lessons
@@ -386,7 +388,7 @@ local function creatureSummary(id)
 	if B.Fact(e, "repair") or B.Claimed(e, "repair") then svcs[#svcs + 1] = "Repair" end
 	local c = e.claims
 	local dt = c and c.drops
-	local encounters, encKills, instPlace = {}, 0, nil
+	local encounters, encKills, instPlace, encSpots = {}, 0, nil, {}
 	if C.Claims and C.Claims.BossEncounters then
 		for _, eid in ipairs(C.Claims.BossEncounters(id)) do
 			local enc = C.Claims.Encounter and C.Claims.Encounter(eid)
@@ -395,6 +397,7 @@ local function creatureSummary(id)
 				local pname = inst and inst.name or nil
 				if not instPlace and pname then instPlace = pname end
 				if (enc.kills or 0) > encKills then encKills = enc.kills end
+				for _, sp in ipairs(C.BookM.pullSpots(enc)) do encSpots[#encSpots + 1] = sp end
 				encounters[#encounters + 1] = {
 					id = eid, name = C.BookM.encounterName(eid),
 					map = enc.map, instance = pname, kills = enc.kills, pulls = enc.pulls, runs = enc.runs,
@@ -421,11 +424,17 @@ local function creatureSummary(id)
 	local claimedKills = (dt and (dt.kills or 0) > 0 and dt.kills) or (encKills > 0 and encKills) or nil
 	local claimedWindows = (egWindows > 0 and egWindows) or (dt and (dt.opened or 0) > 0 and dt.opened) or nil
 	local claimedPlace = instPlace or (e.unseen and mapPlace) or nil
-	local claimed = (claimedLevel or claimedKills or claimedWindows or claimedPlace) and {
-		level = claimedLevel, kills = claimedKills, windows = claimedWindows, place = claimedPlace,
+	-- a boss's places are its encounters' pull spots, others' records beside Harvest's own spots
+	local claimedSpots = #encSpots > 0 and encSpots or nil
+	local claimed = (claimedLevel or claimedKills or claimedWindows or claimedPlace or claimedSpots) and {
+		level = claimedLevel, kills = claimedKills, windows = claimedWindows, place = claimedPlace, spots = claimedSpots,
 	} or nil
+	-- where it is, said one way (BookModels' M.placeWords): Harvest's spots, else its encounters' pulls
+	local placeSpots = spots[1] and spots or claimedSpots
 	return {
 		kind = "npc", id = id, key = "npc:" .. id,
+		where = C.BookM.placeWords(placeSpots) or (not e.unseen and mapPlace) or claimedPlace,
+		away = placeSpots and placeSpots[1] and placeSpots[1].yards or nil,
 		name = nameOf(e) or C.NpcLabel(id) or ("NPC " .. id),
 		title = C.NpcTitle and (C.NpcTitle(id) or (e.claims and e.claims.title)) or nil,
 		word = B.Word(e),
@@ -640,6 +649,8 @@ local function encounterSummary(id)
 		pulls = enc.pulls or 0,
 		runs = enc.runs or 0,
 		bosses = enc.bosses,
+		spots = C.BookM.pullSpots(enc),
+		where = C.BookM.placeWords(C.BookM.pullSpots(enc)) or (inst and inst.name) or nil,
 	}
 end
 
@@ -677,6 +688,7 @@ WC.Provide("compendium", "Compendium", {
 	end,
 	zone = function(mapID) return tonumber(mapID) and zoneSummary(tonumber(mapID)) or nil end,
 	zoneName = zoneName,
+	questName = function(id) return tonumber(id) and C.BookState.questTitle(tonumber(id)) or nil end,
 	bankAge = function()
 		if C.BookState and C.BookState.MK then return C.BookState.MK.bankAge() end
 	end,
@@ -800,7 +812,10 @@ if WC.Pages and WC.Pages.Register then
 				page.hasLive, page.waiting = true, true
 				if not view.map then page.lines[#page.lines + 1] = { loading = view.loading } end
 			elseif #view.marks == 0 and #view.areas == 0 then
-				page.lines[#page.lines + 1] = { text = "Location", value = "No location recorded", kind = "dim" }
+				-- where others' records put it when Harvest has no spot to draw (a boss's encounters' pulls)
+				local where = sub == "npc" and C.BookM.placeWords(C.BookM.bossSpots(num))
+				page.lines[#page.lines + 1] = where and { text = "Location", value = where }
+					or { text = "Location", value = "No location recorded", kind = "dim" }
 			end
 		elseif kind == "thing" and sub == "quest" and num then
 			local q = questSummary(num)

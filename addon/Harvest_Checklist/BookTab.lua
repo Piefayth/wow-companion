@@ -945,7 +945,8 @@ end
 function UI.isFact(it) return M.rowKind(it) == "fact" end
 function UI.paintRow(b, it)
 	if it.wordsStale then UI.reword(it) end
-	local atlas = it.atlas and WC.HasAtlas(it.atlas) and it.atlas or nil
+	-- a mark of ours (Style.Mark) is drawn by Style.Icon as the game atlas it names
+	local atlas = it.atlas and WC.HasAtlas((S.Mark(it.atlas))) and it.atlas or nil
 	local icon = atlas or it.icon or false
 	local isFact = UI.isFact(it) and not it.tile and not it.box and not it.colW
 	if b.shownIcon ~= icon then

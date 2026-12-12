@@ -36,6 +36,8 @@ local function yardsTo(map, x, y)
 	return math.sqrt((a - ha) ^ 2 + (b - hb) ^ 2)
 end
 
+-- a place in words: its zone's name, never raw coordinates (ui-style 13: a place is words or a map door;
+-- R16 brd-3, a map's marks read "5.8, 47.6"); nil where the game names no zone for it
 local function spotLabel(s)
 	if not s then return nil end
 	local z = s.zone
@@ -47,10 +49,7 @@ local function spotLabel(s)
 			z = info and info.name
 		end
 	end
-	if s.x and s.y then
-		return ("%s (%.1f, %.1f)"):format(z or ("Map " .. tostring(s.map or "")), s.x, s.y)
-	end
-	return z or ""
+	return z
 end
 
 local function resolvePlace(p)
@@ -316,8 +315,10 @@ local function addMap(out, sec)
 			view.stops[#view.stops + 1] = { n = i, x = spot.x, y = spot.y, key = key, label = name, chosen = i == 1 }
 		end
 		local yd = spot and yardsTo(mapID, spot.x, spot.y)
-		local detail = spot and (mark.note or ("%.1f, %.1f"):format(spot.x, spot.y))
-			or (subject and subject.loading and subject.loading.words) or "No recorded position on this map"
+		-- where it is the map shows, and its distance the row's right: the line under its name the
+		-- answer's own words, never its coordinates
+		local detail = spot and mark.note
+			or (not spot and (subject and subject.loading and subject.loading.words or "No recorded position on this map")) or nil
 		out.items[#out.items + 1] = {
 			kind = mark.to and "door" or "thing", key = key, to = mark.to,
 			label = i == 1 and (sec.label or (sec.route and "ROUTE" or "MARKS")) or nil,
@@ -536,6 +537,15 @@ local COMPARE_COL = {
 	price = "AH", vendor = "Vendor", bags = "Bags", level = "Lvl", ilvl = "iLvl",
 	kills = "Kills", windows = "Looted", place = "Place", distance = "Away",
 }
+-- each metric's value in words, for a row's line under its name where its run is no grid (Style.List's
+-- facts): the value with what it counts; one not known, its column's title and the unknown mark
+local COMPARE_WORDS = {
+	price = function(v) return "AH " .. v end, vendor = function(v) return "Vendor " .. v end,
+	bags = function(v) return v .. " in bags" end, level = function(v) return "Level " .. v end,
+	ilvl = function(v) return "Item level " .. v end, kills = function(v) return v .. " kills" end,
+	windows = function(v) return v .. " looted" end, place = function(v) return v end,
+	distance = function(v) return v .. " away" end,
+}
 local function compareData(rawAddr, idx, comp, mk)
 	local door = addressDoor(rawAddr, nil, nil, "cmp:" .. idx .. ":")
 	local addr = door.to or rawAddr
@@ -574,17 +584,15 @@ local function compareData(rawAddr, idx, comp, mk)
 			local wins = (info.corpses and info.corpses > 0 and info.corpses)
 				or (info.claimed and info.claimed.windows and info.claimed.windows > 0 and info.claimed.windows) or nil
 			metrics.windows = wins and S.Count(wins) or nil
-			local spot = info.spots and info.spots[1]
-			metrics.place = (spot and (spot.zone or (spot.map and comp.zoneName and comp.zoneName(spot.map))))
-				or info.place or (info.claimed and info.claimed.place) or nil
-			local yd = spot and yardsTo(spot.map, spot.x, spot.y)
-			metrics.distance = yd and S.Yards(math.floor(yd + 0.5)) or nil
+			-- its place said as its pages say it (the summary's where), with its distance
+			metrics.place = info.where
+			metrics.distance = info.away and S.Yards(math.floor(info.away + 0.5)) or nil
 		end
 	elseif p and p.domain == "compendium" and p.kind == "thing" and p.sub == "encounter" and tonumber(p.arg) then
 		local info = comp and comp.thing and comp.thing("encounter", tonumber(p.arg))
 		if info then
 			metrics.kills = info.kills and info.kills > 0 and S.Count(info.kills) or nil
-			metrics.place = info.place or nil
+			metrics.place = info.where
 		end
 	end
 	return { door = door, name = door.name, icon = door.icon, atlas = door.atlas, metrics = metrics }
@@ -600,39 +608,47 @@ local function addCompare(out, sec)
 	for idx, rawAddr in ipairs(targets) do items[idx] = compareData(rawAddr, idx, comp, mk) end
 	local firstParsed = WC.Pages and WC.Pages.Parse and WC.Pages.Parse(targets[1])
 	local isNpc = firstParsed and (firstParsed.sub == "npc" or firstParsed.sub == "encounter")
+	-- the columns asked for, each kept (a cell nothing fills shows the unknown mark: Style.List); none
+	-- asked, the kind's own, those no thing fills left out
 	local metrics = sec.metrics
 	if not metrics or #metrics == 0 then
-		metrics = isNpc and { "level", "kills", "windows", "place" } or { "price", "vendor", "bags" }
-	end
-	-- a column the data fills for none of the things is left out
-	local kept = {}
-	for _, met in ipairs(metrics) do
-		for _, it in ipairs(items) do
-			if it.metrics[met] ~= nil then
-				kept[#kept + 1] = met
-				break
+		metrics = {}
+		for _, met in ipairs(isNpc and { "level", "kills", "windows", "place" } or { "price", "vendor", "bags" }) do
+			for _, it in ipairs(items) do
+				if it.metrics[met] ~= nil then
+					metrics[#metrics + 1] = met
+					break
+				end
 			end
 		end
 	end
-	local addedTable = #kept > 0
-	if addedTable then
-		local cols = {}
-		for _, met in ipairs(kept) do cols[#cols + 1] = { title = COMPARE_COL[met] or met } end
-		local tbl = { cols = cols, striped = true, wrap = true }
-		tbl[#tbl + 1] = { kind = "head", text = (sec.label or "COMPARE"):upper(), cols = true }
-		for _, it in ipairs(items) do
-			local cells = {}
-			for j, met in ipairs(kept) do cells[j] = it.metrics[met] or "—" end
-			-- a thing's name wraps under its columns, never cut ("General A…", R3 hoj)
-			tbl[#tbl + 1] = { text = it.name, icon = it.icon, atlas = it.atlas, cells = cells }
-		end
-		out.tableLines = out.tableLines or {}
-		out.tableLines[#out.tableLines + 1] = tbl
+	-- each thing is its row, a door carrying its columns (Style.List's cells under the label's titles):
+	-- one cursor, cross goes in; never a table above a list repeating it (the player, 2026-12-11)
+	local titles = {}
+	-- a column of words (place) reads from its left, numbers from their right (Style.List's columns)
+	for j, met in ipairs(metrics) do
+		titles[j] = met == "place" and { text = COMPARE_COL[met], left = true } or COMPARE_COL[met] or met
 	end
-	local startIdx = #out.items + 1
+	local text = (sec.label or "COMPARE"):upper()
 	for i, it in ipairs(items) do
 		local row = it.door
-		if i == 1 then row.label = addedTable and "INSPECT" or (sec.label or "INSPECT"):upper() end
+		row.label = i == 1 and (#metrics > 0 and { text = text, cols = titles } or text) or nil
+		if #metrics > 0 then
+			row.cells = {}
+			local words = {}
+			row.parts = {}
+			for j, met in ipairs(metrics) do
+				local v = it.metrics[met]
+				row.cells[j] = v
+				words[j] = v and (COMPARE_WORDS[met] and COMPARE_WORDS[met](v) or v) or ((COMPARE_COL[met] or met) .. " " .. S.UNKNOWN)
+				-- its parts in order: each value's words and meaning (a value not known means nothing
+				-- another mention could repeat)
+				row.parts[j] = { key = v and met or nil, words = words[j] }
+			end
+			row.facts = table.concat(words, ", ")
+			-- its columns say what it is and where: the door's own value and detail would say it twice
+			row.right, row.detail = nil, nil
+		end
 		out.items[#out.items + 1] = row
 	end
 	out.hasLive = true
@@ -662,7 +678,7 @@ local function addList(out, sec)
 				go = { id = "sub:" .. idx .. ":" .. subTitle, title = subTitle, spec = e.page },
 			}
 		elseif e.map and e.x and e.y then
-			local spot = { map = e.map, x = e.x, y = e.y, name = e.label or spotLabel(e) }
+			local spot = { map = e.map, x = e.x, y = e.y, name = e.label or spotLabel(e) or "A spot on the map" }
 			local yd = yardsTo(e.map, e.x, e.y)
 			row = {
 				kind = "thing",
@@ -931,49 +947,69 @@ local FACT = {
 -- values of things (a value's `of`, an address) a table of those things, a row each with its door's
 -- name and icon, a column each label, as a compare's (ui-style 13: which boss's kills is never a guess)
 local function addFacts(out, sec)
-	local heading = (sec.label or "FACTS"):upper()
+	-- no heading the answer did not give (a made-up "FACTS" names nothing)
+	local heading = sec.label and sec.label:upper() or nil
 	local said, doors = false, #out.items
-	local subjects, labels, cells = {}, {}, {}
+	local subjects, labels, cells, things, titles = {}, {}, {}, {}, {}
 	for i, r in ipairs(sec.rows or {}) do
 		if r.kind == "thing" then
 			local row = addressDoor(r.to, nil, nil, "fact:" .. i .. ":")
 			if #out.items == doors then row.label = heading end
 			out.items[#out.items + 1] = row
+			things[r.to] = row
 		elseif r.of then
 			if not cells[r.of] then
 				cells[r.of] = {}
 				subjects[#subjects + 1] = r.of
 			end
-			if not labels[r.label] then
-				labels[r.label] = #labels + 1
-				labels[#labels + 1] = r.label
+			-- a value's meaning: its metric (a compare's), else its label; its column titled as a
+			-- compare's for a metric
+			local key = r.metric and COMPARE_COL[r.metric] and r.metric or ("label:" .. r.label)
+			if not labels[key] then
+				labels[key] = #labels + 1
+				labels[#labels + 1] = key
+				titles[#titles + 1] = r.metric and COMPARE_COL[r.metric] or r.label
 			end
-			cells[r.of][r.label] = { FACT[r.kind](r) }
+			local v, tone = FACT[r.kind](r)
+			cells[r.of][key] = { v, tone, none = r.kind == "none", label = r.label }
 		else
-			if not said and sec.label then out.lines[#out.lines + 1] = { kind = "head", text = heading } end
+			if not said and heading then out.lines[#out.lines + 1] = { kind = "head", text = heading } end
 			said = true
 			local value, kind = FACT[r.kind](r)
 			out.lines[#out.lines + 1] = { text = r.label, value = value, kind = kind }
 		end
 	end
 	if #subjects == 0 then return end
-	local cols = {}
-	for j, label in ipairs(labels) do cols[j] = { title = label } end
-	local tbl = { cols = cols, striped = true, wrap = true }
-	tbl[1] = { kind = "head", text = heading, cols = true }
+	-- values of things: each thing its row, a door carrying its values as a compare's do (Style.List's
+	-- cells under the label's titles while the names fit, else in words under its name), so each thing
+	-- is listed once in the panel and its values join its row wherever it first stands
 	for k, addr in ipairs(subjects) do
-		local door = addressDoor(addr, nil, nil, "factof:" .. k .. ":")
-		local row = { text = door.name, icon = door.icon, atlas = door.atlas, cells = {} }
-		for j, label in ipairs(labels) do
-			local c = cells[addr][label]
-			-- a value in its tone (a change green or red, none known dim), as its line would be
-			local tone = c and (c[2] == "dim" and S.CAPTION or S.TONE[c[2]])
-			row.cells[j] = not c and "—" or tone and { c[1], tone } or c[1]
+		-- a thing this section lists as a thing carries its values on that row: one row a thing
+		local own = things[addr]
+		local row = own or addressDoor(addr, nil, nil, "factof:" .. k .. ":")
+		row.cells, row.right, row.detail, row.parts = {}, nil, nil, {}
+		local words, nothing = {}, {}
+		for j, key in ipairs(labels) do
+			local c = cells[addr][key]
+			row.cells[j] = c and c[1] or nil
+			if c and c.none then
+				-- what nothing is known of, said once on the row: "None known: recorded kills, drops"
+				nothing[#nothing + 1] = c.label:sub(1, 1):lower() .. c.label:sub(2)
+				row.parts[#row.parts + 1] = { key = key }
+			else
+				local met = key:match("^label:") == nil and key or nil
+				words[#words + 1] = met and c and COMPARE_WORDS[met](c[1]) or (titles[j] .. " " .. (c and c[1] or S.UNKNOWN))
+				row.parts[#row.parts + 1] = { key = c and key or nil, words = words[#words] }
+			end
 		end
-		tbl[#tbl + 1] = row
+		if #nothing > 0 then
+			words[#words + 1] = "None known: " .. table.concat(nothing, ", ")
+			row.parts[#row.parts + 1] = { words = words[#words] }
+		end
+		row.facts = table.concat(words, ", ")
+		if k == 1 then row.label = { text = heading or "", cols = titles } end
+		if not own then out.items[#out.items + 1] = row end
 	end
-	out.tableLines = out.tableLines or {}
-	out.tableLines[#out.tableLines + 1] = tbl
 end
 
 -- The reload the player is asked for, a protected press (ReloadUI): an actions button as an agent
@@ -982,9 +1018,75 @@ local RELOAD = { buttons = { { label = "Reload UI", macro = "/reload" } } }
 
 -- What a section added, in the answer's order (out.flow, Panel's layContent): its lines, its tables,
 -- then its rows, each a part { lines = list } or { items = first, last } of out's
-local function flowOf(out, fn)
+local function flowOf(out, fn, answer)
 	local l0, t0, i0 = #out.lines, #(out.tableLines or {}), #out.items
 	fn()
+	-- each thing once among the answer's own sections (the player, 2026-12-11): a door to a thing an
+	-- earlier one already opens leaves, its words going under that row's name; its section's label
+	-- passes to the next row. Within one section a thing may stand twice (a page's DROPS and SKINNED,
+	-- 2026-12-10), and an embedded page is the Compendium's own (answer false). Rows are kept by index:
+	-- each section's rows are copied after it is built.
+	out.at = out.at or {}
+	local mine, k = {}, i0 + 1
+	while answer and k <= #out.items do
+		local it = out.items[k]
+		local first = it.to and it.kind == "door" and out.items[out.at[it.to] or 0]
+		if first then
+			-- what the later mention says that the row does not already: each meaning once on a row (a
+			-- metric or a label, never "2 kills" and "Kills logged 2"), in the later row's own order
+			first.has = first.has or {}
+			for _, p in ipairs(first.parts or {}) do if p.key then first.has[p.key] = true end end
+			local said = {}
+			for _, p in ipairs(it.parts or {}) do
+				if not (p.key and first.has[p.key]) then said[#said + 1] = p.words end
+				if p.key then first.has[p.key] = true end
+			end
+			local note = #said > 0 and table.concat(said, ", ") or nil
+			if it.detail and it.detail ~= "" then note = note and (note .. "\n" .. it.detail) or it.detail end
+			if note and note ~= first.detail then first.detail = first.detail and (first.detail .. "\n" .. note) or note end
+			if it.label and out.items[k + 1] and not out.items[k + 1].label then out.items[k + 1].label = it.label end
+			table.remove(out.items, k)
+		else
+			if it.to and it.kind == "door" then mine[it.to] = mine[it.to] or k end
+			k = k + 1
+		end
+	end
+	for to, it in pairs(mine) do out.at[to] = it end
+	-- a section's label once, where it first stands; none on a section that is one thing alone; never a
+	-- label an earlier section has (the player, 2026-12-11: "THE ITEM" twice, and useless even once).
+	-- The answer's own sections: an embedded page keeps its own labels (with its BOSSES taken away, a
+	-- page's list of an instance's other bosses stood unnamed under the answer's, R14 hoj)
+	local function text(l) return type(l) == "table" and l.text or l end
+	local heads, said = {}, nil
+	for n = l0 + 1, #out.lines do
+		if out.lines[n].kind == "head" then heads[#heads + 1] = n end
+	end
+	local alone = #out.items - i0 == 1 and #(out.tableLines or {}) == t0 and #out.lines - l0 == #heads
+	out.labels = out.labels or {}
+	if not answer then heads = {} end
+	for n = #heads, 1, -1 do
+		local t = out.lines[heads[n]].text
+		if alone or out.labels[t] then table.remove(out.lines, heads[n]) else said = said or t end
+	end
+	for n = i0 + 1, answer and #out.items or i0 do
+		local it = out.items[n]
+		local t = text(it.label)
+		if t and t ~= "" and (alone or out.labels[t] or (said and t == said)) then
+			-- the words go; a grid's titles stay, and a section after another's rows begins a run of its
+			-- own (Style.List's run: a box apart, no line or label left over; a quest otherwise sat in the
+			-- bosses' box, R13 hoj; an empty label's rule read as a leftover, R15)
+			local cols = type(it.label) == "table" and it.label.cols or nil
+			it.label = cols and { text = "", cols = cols } or nil
+			it.run = n > 1 or nil
+		elseif t and t ~= "" then
+			said = said or t
+		end
+	end
+	for n = l0 + 1, #out.lines do if out.lines[n].kind == "head" then out.labels[out.lines[n].text] = true end end
+	for n = i0 + 1, #out.items do
+		local t = text(out.items[n].label)
+		if t and t ~= "" then out.labels[t] = true end
+	end
 	local flow = out.flow
 	if #out.lines > l0 then
 		local lines = {}
@@ -1006,6 +1108,10 @@ function PB.Build(spec, viewKey, opts)
 	}
 	if opts.reload then flowOf(out, function() addActions(out, RELOAD) end) end
 	if not spec then return out end
+	-- the answer's lead, said first and above everything that supports it (WC.Lines' lead)
+	if type(spec.lead) == "string" and spec.lead ~= "" then
+		flowOf(out, function() out.lines[#out.lines + 1] = { kind = "lead", text = spec.lead } end)
+	end
 
 	if spec.to and (not spec.views or #spec.views == 0) and (not spec.sections or #spec.sections == 0) then
 		flowOf(out, function() addPage(out, spec, true, viewKey) end)
@@ -1027,9 +1133,28 @@ function PB.Build(spec, viewKey, opts)
 
 		local owned = collectMarketOwned(sections, viewPage)
 		if viewPage then flowOf(out, function() addPage(out, viewPage, true, nil, owned) end) end
+		-- whether an earlier section lists the thing at addr (a row of it, a door to its page)
+		local function listed(addr)
+			local p = addr and WC.Pages.Parse(addr)
+			local want = p and p.raw or addr
+			for to in pairs(addr and out.at or {}) do
+				local q = WC.Pages.Parse(to)
+				if (q and q.raw or to) == want then return true end
+			end
+			return false
+		end
 		for i, sec in ipairs(sections) do
 			local first, previousMap = #out.items + 1, out.map
 			local ty = sec.kind
+			-- each thing once among the answer's sections (R16 hoj-2: the Emperor a row of the compare,
+			-- then his whole page embedded below it, his place said again): a whole page of a thing an
+			-- earlier section lists is refused, that row being already the door to the page; a part of
+			-- the page (`part`) is what the row does not say, and stays
+			if ty == "page" and not sec.part and listed(sec.to) then
+				out.refused = out.refused or {}
+				out.refused[#out.refused + 1] = { section = i, to = sec.to, why = "listed above: its row is the door to its page" }
+				ty = nil
+			end
 			flowOf(out, function()
 				if ty == "page" then
 					addPage(out, sec, i == 1, nil, owned)
@@ -1042,10 +1167,21 @@ function PB.Build(spec, viewKey, opts)
 				elseif ty == "live" then addLive(out, sec, owned)
 				elseif ty == "actions" then addActions(out, sec, opts.openInTab)
 				elseif ty == "facts" then addFacts(out, sec) end
-			end)
+			end, ty ~= "page")
 			local prefix = i .. "/"
+			-- the section's weight in the panel's hierarchy, on each of its rows (Style.List's weight). The
+			-- lead weight is one place in a panel: the first section that asks it and has rows; a later one
+			-- asking it is drawn ordinary (R16 brd: every list weighted lead, so nothing stood out)
+			local weight = (sec.weight == "lead" or sec.weight == "aside") and sec.weight or nil
+			if weight == "lead" then
+				if out.led then weight = nil elseif #out.items >= first then out.led = i end
+			end
 			for j = first, #out.items do
 				local row = shallow(out.items[j])
+				if weight then
+					row.weight = weight
+					if row.icon then row.iconSize = weight == "lead" and S.LEAD_ICON or S.ASIDE_ICON end
+				end
 				if row.key then row.key = prefix .. row.key end
 				if row.mapMarkKey then row.mapMarkKey = prefix .. row.mapMarkKey end
 				out.items[j] = row

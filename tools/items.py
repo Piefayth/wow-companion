@@ -1,6 +1,7 @@
 """Look up a Forever item: what the client knows and, separately, what players have seen.
 
-    python -I tools/guard.py tools/items.py <item id | name> ...            state, stats, damage, set, effects, provenance
+    python -I tools/guard.py tools/items.py <item id | name> ...            state, stats, damage, set, effects, provenance,
+                                                                            the quests asking for it and rewarding it
     python -I tools/guard.py tools/items.py compare <cur...> -- <prop...>   compare 1+ worn items vs 1+ candidate items with deltas
     python -I tools/guard.py tools/items.py bake                            rebuild separate availability evidence from saved observations
     python -I tools/guard.py tools/items.py summary                         counts per state
@@ -63,6 +64,22 @@ def _format_gear_lines(st):
     if st["description"]:
         lines.append("    description: %s" % st["description"])
     return lines
+
+
+def _quests(i):
+    """The quests other players recorded asking for item i (an objective) and giving it (a reward), as the
+    Compendium's item page reads them (Claims.QuestsAsking, Claims.Item): an objective is never a reward."""
+    import compendium
+    cl = compendium.catalogue("quest", "item").Claims
+
+    def named(q):
+        row = cl.Quest(q)
+        return "%d %s" % (q, row.title if row and row.title else "(title unknown)")
+    asking = ["%s (x%d)" % (named(a.quest), a.amount) for a in cl.QuestsAsking(i).values()]
+    claim = cl.Item(i)
+    giving = [named(q) for q in (claim.rewards.values() if claim else [])]
+    return "quests (EG Link): asked for by %s; rewarded by %s" % (", ".join(asking) or "none recorded",
+                                                                 ", ".join(giving) or "none recorded")
 
 
 def _resolve_one(token):
@@ -152,6 +169,7 @@ def main(argv):
                 print("%d %s: %s (%s)" % (i, it.name or "?", it.state, it.why))
             evidence, at = availability(i)
             print("    availability (%s): %s" % (at, "; ".join(f"{k}: {v}" for k, v in evidence.items())))
+            print("    " + _quests(i))
             if not it:
                 continue
             details = ["%s %s" % (f, getattr(it, f)) for f in _BASIC_FIELDS if getattr(it, f) is not None]

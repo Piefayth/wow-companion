@@ -1216,9 +1216,21 @@ end
 -- quests shows each its own kind's, in the order given.
 local ICON_CROP, ICON_RIM, ICON_RIMMED = 0.07, 2, 32
 local ICON_LINE = { 0.42, 0.31, 0.18, 1 }
--- a quest's marks wherever a quest is drawn (the Compendium's rows, a panel's plan), the game's own
--- atlases, glyphs as every kind's mark is: to take, to hand in, under way, done
-Style.QUEST = { offered = "QuestNormal", ready = "QuestTurnin", log = "Quest-In-Progress-Icon-yellow", done = "common-icon-checkmark" }
+-- a quest's marks wherever a quest is drawn (the Compendium's rows, a panel's rows and plan), the game's
+-- own atlases, glyphs as every kind's mark is: to take, to hand in, under way, done. Under way is the
+-- hand-in mark greyed, as the game's own quest frames draw a quest taken and not yet complete (the grey
+-- "?"); the game's in-progress atlas draws three yellow dots, which read as a row still waiting ("…",
+-- §3 of ui-style.md: R16 brd-3, "quest rows show ••• instead of quest icons")
+Style.QUEST = { offered = "QuestNormal", ready = "QuestTurnin", log = "wc-quest-under-way", done = "common-icon-checkmark" }
+-- marks of ours that are a game atlas drawn with a tint: Style.Mark(name) -> the atlas the game draws
+-- and the tint ({ r, g, b, a } over it desaturated; nil: drawn as it is). Every drawer of a mark asks it
+-- (Style.Icon, row:SetIcon, the Compendium's rows): a mark of ours is never handed to the game itself
+local MARKS = { [Style.QUEST.log] = { atlas = Style.QUEST.ready, tint = { 0.62, 0.62, 0.62, 1 } } }
+function Style.Mark(name)
+	local m = name and MARKS[name]
+	if m then return m.atlas, m.tint end
+	return name, nil
+end
 function Style.IconKind(icon, atlas)
 	if not icon then return nil end
 	if atlas then return "glyph" end
@@ -1234,13 +1246,24 @@ function Style.Icon(owner, tex, icon, atlas, box)
 	end
 	local art = Style.IconKind(icon, atlas) == "art"
 	local rimmed, lined = art and box >= ICON_RIMMED, art and box < ICON_RIMMED
-	if atlas then tex:SetAtlas(icon)
+	local tint
+	if atlas then
+		local name
+		name, tint = Style.Mark(icon)
+		tex:SetAtlas(name)
 	else
 		tex:SetTexture(icon)
 		if art then tex:SetTexCoord(ICON_CROP, 1 - ICON_CROP, ICON_CROP, 1 - ICON_CROP) else tex:SetTexCoord(0, 1, 0, 1) end
 	end
 	local size = box - (rimmed and 2 * ICON_RIM or lined and 2 * Style.Snap(owner, Style.HAIR) or 0)
 	tex:SetSize(size, size)
+	-- a mark's tint (Style.Mark) is its own; one drawn before on this texture leaves with it
+	if tint or tex.markTint then
+		tex:SetDesaturated(tint ~= nil)
+		local c = tint or { 1, 1, 1, 1 }
+		tex:SetVertexColor(c[1], c[2], c[3], c[4] or 1)
+	end
+	tex.markTint = tint
 	tex:Show()
 	if rimmed and not tex.rim then
 		tex.rim = WC.ChildFrame("Frame", owner, true)
@@ -1411,6 +1434,9 @@ function Style.Count(n)
 	return BreakUpLargeNumbers and BreakUpLargeNumbers(n) or tostring(n)
 end
 function Style.Yards(d) return Style.Count(d) .. " yd" end
+-- what a table's cell shows where its value is not known (the Compendium's own mark for the unknown):
+-- a column asked for never leaves a table because nothing fills it (the player, 2026-12-11)
+Style.UNKNOWN = "?"
 
 -- The window's three sizes of words, each 1.25 times the one under it, and no more (the player,
 -- 2026-12-05: sizes a unit apart read as mistakes; Blizzard's own step 10, 12, 14, 16, 20): TITLE
@@ -2161,6 +2187,31 @@ local LABEL_OPEN = 0 -- the room over a label that opens its list: nothing is ov
 local LABEL_ROOM, LABEL_X = 20, 8 -- a label's room above its words (it belongs to the run under it: 20 over, 4 under); its words from the rows' left edge (the icons' line)
 local EDGE = 12 -- a row's value from its right edge; a label's own right-hand words too
 local RULE_IN = 10 -- a row's hairline in from its container's sides
+-- A list's rows may carry columns (the player, 2026-12-11: a compare's rows are its things, one cursor,
+-- cross goes in; never a table above a list repeating it): an entry's `cells` (words, one a column)
+-- under a label's `cols` (the columns' titles: a title's words, or { text, left = true } for a column
+-- of words, which reads from its left; a column of numbers reads from its right), and its `facts`, the
+-- same values in words. A run of such rows (from the first with cells, or a label, through the last
+-- with cells before the next label) is a grid only while every name in it stands on one line beside
+-- the columns: values are then the point and the names short. Each column is its widest title or
+-- cell, CELL_GAP apart, ending at the rows' values' edge, the titles over them on the label's line (on
+-- a line of their own under the label's words when they do not fit beside them). Where a name would
+-- wrap, the run is rows of named things instead: each row's facts on the line under its name (before
+-- its own detail), no grid and no titles (the player, 2026-12-11: names wrapping in a narrow table
+-- look bad). A cell with no value shows Style.UNKNOWN.
+local CELL_GAP = 12
+-- A row's weight in a page's hierarchy (the player, 2026-12-11: the answer leads, what supports it
+-- follows, visibly lesser): an entry's `weight` "lead" (the answer's own thing) has its line under the
+-- name in the row face, not the caption (Title stays the band's alone: "pretty big" for a list's card,
+-- 2026-12-05), and its icon LEAD_ICON; "aside" (what the answer points to) has its name in the caption
+-- face and its icon ASIDE_ICON; none, the ordinary row.
+local LEAD_ICON, ASIDE_ICON = 36, 16
+Style.LEAD_ICON, Style.ASIDE_ICON = LEAD_ICON, ASIDE_ICON
+local function faces(e)
+	if e.weight == "lead" then return "row", "row" end
+	if e.weight == "aside" then return "caption", "caption" end
+	return "row", "caption"
+end
 local function fill(owner, layer, sub)
 	local t = owner:CreateTexture(nil, layer, nil, sub)
 	t:SetColorTexture(1, 1, 1, 1)
@@ -3158,7 +3209,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 	-- the probes: a row's words measured at a width with no row made for them (one font string a
 	-- face, shown at no alpha: a hidden one's wrapped height is not one to trust)
 	local probe = {}
-	for _, face in ipairs({ "row", "caption" }) do
+	for _, face in ipairs({ "row", "caption", "caps" }) do
 		local fs = content:CreateFontString(nil, "OVERLAY", Style.FONT[face])
 		fs:SetAlpha(0)
 		fs:SetPoint("TOPLEFT")
@@ -3243,6 +3294,8 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		function row:SetIcon(icon, atlas, size, tint)
 			if icon and not self.icon then self.icon = self.face:CreateTexture(nil, "ARTWORK") end
 			self.iconSize = size or ICON
+			-- a mark of ours carries its own tint (Style.Mark: a quest under way's greyed "?")
+			tint = tint or (atlas and select(2, Style.Mark(icon))) or nil
 			self.iconTint = tint
 			if self.icon then
 				self.icon:SetPoint("CENTER", self.face, "LEFT", INSET - 4 + self.iconSize / 2, 0)
@@ -3572,7 +3625,19 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			e._mw, e._mt, e._mn, e._mstate, e._mh = w, tail0, e.name, true, h
 			return h
 		end
-		if e._mw == w and e._mt == tail0 and e._mi == inline and e._mn == e.name and e._md == e.detail and e._mr == e.right then
+		local g = e.cells and e._cols
+		if g then
+			local size = e.icon and (e.iconSize or ICON) or nil
+			local words = math.max(1, w - INSET - (size and size + 8 or 0) - tail0)
+			local room = math.max(1, words - g.width - CELL_GAP)
+			local nf, df = faces(e)
+			local h = 2 * PAD + high(nf, e.name or "", room, 2)
+			if (e.detail or "") ~= "" then h = h + GAP + high(df, e.detail, room, 0) end
+			if size then h = math.max(h, size + 8) end
+			return math.max(e.minHeight or 0, math.floor(h + 0.5))
+		end
+		if e._mw == w and e._mt == tail0 and e._mi == inline and e._mn == e.name and e._md == e.detail and e._mr == e.right
+			and e._mwt == e.weight then
 			return e._mh
 		end
 		local size = e.icon and (e.iconSize or ICON) or nil
@@ -3582,19 +3647,21 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		local words = math.max(1, w - lead - tail)
 		local beside, rw = valueBeside(right ~= "" and math.ceil(wide("row", right)) or 0, words)
 		local name, detail = e.name or "", e.detail or ""
+		local nf, df = faces(e)
 		local h
 		if (inline or e.inline) and detail ~= "" then
-			local dw = math.min(math.ceil(wide("caption", detail)), math.floor((words - rw) / 2))
-			h = 2 * PAD + high("row", name, math.max(1, words - rw - dw - 10), 1)
+			local dw = math.min(math.ceil(wide(df, detail)), math.floor((words - rw) / 2))
+			h = 2 * PAD + high(nf, name, math.max(1, words - rw - dw - 10), 1)
 		else
 			local room = math.max(1, words - rw)
-			h = 2 * PAD + high("row", name, room, 2)
-			if detail ~= "" then h = h + GAP + high("caption", detail, room, 2) end
+			h = 2 * PAD + high(nf, name, room, 2)
+			-- the line under the name as many lines as it takes: the row grows to fit it (never cut)
+			if detail ~= "" then h = h + GAP + high(df, detail, room, 0) end
 		end
 		if not beside then h = h + GAP + high("row", right, words, 2) end
 		if size then h = math.max(h, size + 8) end
 		h = math.max(e.minHeight or 0, math.floor(h + 0.5))
-		e._mw, e._mt, e._mi, e._mn, e._md, e._mr, e._mh, e._mstate = w, tail0, inline, e.name, e.detail, e.right, h, nil
+		e._mw, e._mt, e._mi, e._mn, e._md, e._mr, e._mh, e._mstate, e._mwt = w, tail0, inline, e.name, e.detail, e.right, h, nil, e.weight
 		return h
 	end
 
@@ -3615,6 +3682,66 @@ function Style.List(content, onChoose, onOpen, onMenu)
 	-- the bar came and went each frame (2026-12-09).
 	local LAY_BUDGET = 3
 	local layOn
+	-- the columns of the run starting at entry i (it has cells, or a label with cols): every entry of
+	-- the run given them (entry._cols = { titles, w, off (each column's right edge from the last's),
+	-- width, under })
+	local function columns(entries, i, width, tail)
+		local first = entries[i]
+		local titles = type(first.label) == "table" and first.label.cols or nil
+		local g = { titles = titles, w = {}, off = {} }
+		local function widen(j, text, face)
+			g.w[j] = math.max(g.w[j] or 0, math.ceil(wide(face, text or "")))
+		end
+		local run = {}
+		for k = i, #entries do
+			local e = entries[k]
+			if k > i and (e.label or not e.cells) then break end
+			if e.cells then
+				run[#run + 1] = e
+				-- its own detail as given, whatever an earlier lay made of it
+				if e._note == nil then e._note = e.detail or false end
+				e.detail = e._note or nil
+			end
+		end
+		-- as many columns as titles, else as the widest row's cells (a cell may be nil: unknown)
+		local n = titles and #titles or 0
+		if not titles then
+			for _, e in ipairs(run) do
+				for j in pairs(e.cells) do n = math.max(n, j) end
+			end
+		end
+		g.left, g.names = {}, {}
+		for j = 1, n do
+			local t = titles and titles[j]
+			g.names[j] = type(t) == "table" and t.text or t
+			g.left[j] = type(t) == "table" and t.left == true
+			widen(j, g.names[j], "caption")
+			for _, e in ipairs(run) do widen(j, e.cells[j] or Style.UNKNOWN, "row") end
+		end
+		g.width = 0
+		for j = n, 1, -1 do
+			g.off[j] = g.width + (j < n and CELL_GAP or 0)
+			g.width = g.off[j] + g.w[j]
+		end
+		-- a grid while every name stands on one line beside it, else rows with their facts in words
+		local fits = true
+		for _, e in ipairs(run) do
+			local size = e.icon and (e.iconSize or ICON) or nil
+			local room = width - INSET - (size and size + 8 or 0) - tail - g.width - CELL_GAP
+			if wide("row", e.name or "") > room then fits = false end
+		end
+		for _, e in ipairs(run) do
+			if fits then
+				e._cols = g
+			else
+				e._cols = nil
+				local facts = e.facts ~= "" and e.facts or nil
+				e.detail = facts and e._note and (facts .. "\n" .. e._note) or facts or e._note or nil
+			end
+		end
+		first._cols = fits and g or nil
+		return first._cols
+	end
 	-- An entry { room = h } is h of room between the rows, never a row or a stop (no key: a fact), where
 	-- the page lays what is not rows in its order among them (a panel's facts and tables between its
 	-- sections' rows: list.tops[i] says where)
@@ -3676,14 +3803,34 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			-- a row laid is identified (what is painted and clicked holds its identity)
 			Style.Ident(entries, i)
 			local label = e.label
-			-- a label, a field, a slab or a room ends a run: a field and a slab are their own
+			-- a label, a field, a slab or a room ends a run: a field and a slab are their own. So does a
+			-- row that begins one (e.run: a section of rows with no label of its own, after another's),
+			-- and a row of another weight than the one above (the answer's own and what it points to
+			-- never share a box: the player, 2026-12-11)
 			local alone = e.slab or e.field or e.room
-			if label or alone then close(i - 1) end
+			if (e.cells or (type(label) == "table" and label.cols)) and (label or not (i > 1 and entries[i - 1].cells)) then
+				columns(entries, i, width, tail)
+			end
+			-- a label of no words whose titles are not drawn (its run is no grid) is no label at all: no
+			-- line, no break (R16 hoj: empty boxes between one section's rows)
+			if type(label) == "table" and (label.text or "") == "" and not (e._cols and e._cols.titles) then label = nil end
+			local prev = i > 1 and entries[i - 1] or nil
+			local starts = not label and not alone and prev and not (prev.slab or prev.field or prev.room)
+				and (e.run or prev.weight ~= e.weight)
+			if label or alone or starts then close(i - 1) end
+			-- between two runs with no label between them, the room a label's words would stand over
+			if starts then y = y - PAD end
 			if label then
 				local big = type(label) == "table" and label.big
 				local room = i == 1 and LABEL_OPEN or LABEL_ROOM
+				-- columns' titles that do not fit beside the label's words stand on a line under them
+				local g = e._cols
+				if g and g.titles then
+					local words = type(label) == "table" and label.text or label
+					g.lift = LABEL_X + wide(big and "row" or "caps", words or "") + 16 + g.width > width - tail
+				end
 				-- a small label stands 4 clear of its first row (lit, the row's line touched it)
-				self.labelTops[i] = { y = y, h = room + (big and 26 or 20) }
+				self.labelTops[i] = { y = y, h = room + (big and 26 or 20) + (g and g.lift and 16 or 0) }
 				y = y - self.labelTops[i].h
 			end
 			local h = measure(e, width, tail, inline)
@@ -3754,6 +3901,57 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		end
 		local lead = INSET + (row.iconed and row.iconSize + 8 or 0)
 		row.text:ClearAllPoints()
+		local nf, df = faces(e)
+		row.text:SetFontObject(Style.FONT[nf])
+		row.detail:SetFontObject(Style.FONT[df])
+		for _, fs in ipairs(row.cellFs or {}) do fs:Hide() end
+		local g = e.cells and e._cols
+		if g then
+			local tail = list.tail
+			local words = math.max(1, w - lead - tail)
+			local room = math.max(1, words - g.width - CELL_GAP)
+			row.right:Hide()
+			row.text:SetMaxLines(2)
+			row.detail:SetMaxLines(0)
+			row.text:SetWidth(room)
+			row.detail:SetWidth(room)
+			row.detail:ClearAllPoints()
+			local detail = (row.detail:GetText() or "") ~= ""
+			if detail then
+				row.text:SetPoint("TOPLEFT", lead, -PAD + Style.Line(Style.SIZE.row))
+			else
+				row.text:SetPoint("LEFT", lead, Style.Line(Style.SIZE.row))
+			end
+			row.cellFs = row.cellFs or {}
+			local r, gg, b, a = row.right:GetTextColor()
+			for j, x in ipairs(g.w) do
+				local fs = row.cellFs[j]
+				if not fs then
+					fs = row.face:CreateFontString(nil, "OVERLAY", Style.FONT.row)
+					fs:SetJustifyH("RIGHT")
+					fs:SetMaxLines(1)
+					row.cellFs[j] = fs
+				end
+				-- unknown in the caption's ink, as a table's (Lines.lua)
+				local c = e.cells[j] == nil and not row.dim and Style.CAPTION
+				fs:SetText(e.cells[j] or Style.UNKNOWN)
+				if c then fs:SetTextColor(c[1], c[2], c[3], c[4]) else fs:SetTextColor(r, gg, b, a) end
+				fs:SetWidth(x)
+				fs:SetJustifyH(g.left[j] and "LEFT" or "RIGHT")
+				fs:ClearAllPoints()
+				-- its column's span: right edge off[j] from the grid's end, x wide, on the name's line
+				if detail then
+					fs:SetPoint("TOPRIGHT", row, "TOPRIGHT", -(tail + g.off[j]), -PAD + Style.Line(Style.SIZE.row))
+				else
+					fs:SetPoint("RIGHT", row, "RIGHT", -(tail + g.off[j]), Style.Line(Style.SIZE.row))
+				end
+				fs:Show()
+			end
+			if detail then
+				row.detail:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -GAP)
+			end
+			return
+		end
 		if row.state then
 			-- a state row (Style.StateRow): its name and count over its words and distance, fixed columns
 			local z = Style.StateRow.Sizes()
@@ -3814,7 +4012,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			row.text:SetPoint("TOPLEFT", lead, -PAD + Style.Line(Style.SIZE.row))
 		else
 			row.text:SetMaxLines(2)
-			row.detail:SetMaxLines(2)
+			row.detail:SetMaxLines(0) -- as many lines as measured: the row grew to fit them
 			row.text:SetWidth(room)
 			row.detail:SetWidth(room)
 			-- a name alone in its row's middle; over its detail (and a value under it) from the top
@@ -3878,10 +4076,33 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				if big then l.text:SetTextColor(Style.GOLD[1], Style.GOLD[2], Style.GOLD[3]) end
 				l.text:SetText(text)
 				l.right:SetText(right)
-				-- the vine to the rows' right end, or short of the label's own words there
+				-- its columns' titles over the run's cells (Style.List's columns)
+				for _, fs in ipairs(l.cols or {}) do fs:Hide() end
+				local g = e._cols
+				local titles = g and g.titles and g.names
+				if titles then
+					l.cols = l.cols or {}
+					for j, t in ipairs(titles) do
+						local fs = l.cols[j]
+						if not fs then
+							fs = l:CreateFontString(nil, "OVERLAY", Style.FONT.caption)
+							fs:SetJustifyH("RIGHT")
+							fs:SetMaxLines(1)
+							l.cols[j] = fs
+						end
+						fs:SetText(t)
+						fs:SetWidth(g.w[j])
+						fs:SetJustifyH(g.left[j] and "LEFT" or "RIGHT")
+						fs:ClearAllPoints()
+						fs:SetPoint("RIGHT", l, "RIGHT", -g.off[j], g.lift and -16 or 0)
+						fs:Show()
+					end
+				end
+				-- the vine to the rows' right end, or short of the label's own words or titles there
 				l.vine:ClearAllPoints()
 				l.vine:SetPoint("LEFT", l.text, "RIGHT", 8, 0)
-				if right == "" then l.vine:SetPoint("RIGHT", content, "RIGHT", 0, 0)
+				if titles and titles[1] and not g.lift then l.vine:SetPoint("RIGHT", l.cols[1], "LEFT", -8, 0)
+				elseif right == "" then l.vine:SetPoint("RIGHT", content, "RIGHT", 0, 0)
 				else l.vine:SetPoint("RIGHT", l.right, "LEFT", -8, 0) end
 				l:SetHeight(big and 24 or 16)
 				l:ClearAllPoints()
@@ -3908,7 +4129,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				row.rule:Fit()
 				-- a row read across (its value on its name's line, nothing under it) is banded every
 				-- other one of its run; a row with a line under its name never (Style.Band)
-				row.band:SetShown(s.nth % 2 == 0 and s.nth > 0 and (e.right or e.money or e.number) ~= nil
+				row.band:SetShown(s.nth % 2 == 0 and s.nth > 0 and (e.right or e.money or e.number or e.cells) ~= nil
 					and (e.detail == nil or e.detail == "" or self.inline or e.inline) == true)
 				row:Show()
 				self.painted[i] = row

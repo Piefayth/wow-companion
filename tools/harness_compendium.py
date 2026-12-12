@@ -736,7 +736,7 @@ def setup(seed, plant=False, claims=False, chunks=None, packs=False, closed=0):
 # (where they stood as it died), never seen by us; 8 the planted journal's vendor (seen, its shop
 # read whole by us), their read of it holding one ware ours lacks and one ours holds
 CLAIMS = r"""
-CompendiumEGLink = { npc = {}, object = {}, quest = {}, vendor = {}, trainer = {}, loot = {}, lootOf = {}, flight = {}, route = {}, item = {},
+CompendiumEGLink = { npc = {}, object = {}, quest = {}, vendor = {}, trainer = {}, loot = {}, lootOf = {}, flight = {}, route = {}, item = {}, also = {},
 	builds = { "1.60.1.71139" }, repo = "JIVESCORP/eg-link-output-wowf", commit = "c0ffee", product = "wowf",
 	credit = "Data from Efficient Games (https://efficient.games), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)." }
 local m = MAP
@@ -771,6 +771,8 @@ local many = { "777", "778@14" }
 for q = 1000, 1299 do many[#many + 1] = tostring(q) end
 CompendiumEGLink.zoneQuests = { [m] = table.concat(many, ";") }
 CompendiumEGLink.quest[778] = "Claimed Errand Two\t13\t9\t\t\t95\t\t\t\t\t\tA\t1\t\t\t777"
+-- (the characters who took 777, 3 of 2 players', had done quest 1000 before it)
+CompendiumEGLink.also[777] = "3\t2\t1\t1000"
 -- item 159: sold by the claimed vendor, dropped by the wolf (2 of 5 looted), from a clam they
 -- opened (an object Harvest never saw: it becomes an unseen entry no list holds), from an object
 -- they record nothing else of (no entry: a row with its ID), and from a container item; the wolf's

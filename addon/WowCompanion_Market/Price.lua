@@ -13,7 +13,8 @@
 -- The market capability: item(item, house) -> { house, taken (its newest read), floor, ladder,
 -- listed (units) and auctions in that read; normal, sold (the median price of what left), gone (units
 -- that left: sold, expired or cancelled, never told apart here), perDay, days (WC.Market.Evidence);
--- seen (the reads that saw it) and weekdays (those reads by weekday, 1 Sunday) }, nil with no house;
+-- seen (the reads that saw it) and weekdays (those reads by weekday, 1 Sunday: { reads, floor, the
+-- median of their cheapest listings, nil when none listed one }) }, nil with no house;
 -- lines(item, house) -> those facts as WC.Lines rows, the one block every page shows them by.
 local Mk = WC.Market
 -- one listing with its bonuses: count, buyout, band, bonuses ("" when none)
@@ -103,12 +104,19 @@ provided = {
 		local ev = Mk.Evidence(h, id)
 		local rungs, listed, auctions = ladderOf(latest, id, 8)
 		local floor = rungs[1] and rungs[1].each or nil
-		-- the reads that saw it, by weekday (date's wday: 1 is Sunday), so a weekday pattern is never
-		-- claimed from a day seen once
-		local weekdays, seen = { 0, 0, 0, 0, 0, 0, 0 }, 0
+		-- the reads that saw it by weekday (date's wday: 1 is Sunday), each day's read count beside its
+		-- median floor, so a weekday pattern is read from prices and never from a day seen once
+		local lows, weekdays, seen = { {}, {}, {}, {}, {}, {}, {} }, {}, 0
 		for _, r in ipairs(Mk.Series(h, id) or {}) do
 			local d = date("*t", r.taken).wday
-			weekdays[d], seen = weekdays[d] + 1, seen + 1
+			if r.low and r.low > 0 then lows[d][#lows[d] + 1] = r.low end
+			weekdays[d] = { reads = (weekdays[d] and weekdays[d].reads or 0) + 1 }
+			seen = seen + 1
+		end
+		for d, day in pairs(weekdays) do
+			local l = lows[d]
+			table.sort(l)
+			if #l > 0 then day.floor = (l[math.floor((#l + 1) / 2)] + l[math.floor(#l / 2) + 1]) / 2 end
 		end
 		return {
 			id = id, house = h,
@@ -145,12 +153,17 @@ provided = {
 			out[#out + 1] = { text = "Sold, expired or cancelled", kind = "dim" }
 		end
 		if m.seen > 0 then
-			local days = {}
+			-- a row a weekday: its reads and the median of their floors (never one string of days, R8 runecloth)
+			out[#out + 1] = { kind = "head", text = "FLOOR BY WEEKDAY" }
 			for d = 1, 7 do
+				local day = m.weekdays[d]
 				-- a day of a week that began on a Sunday (2026-11-01), named by the game's own date
-				if m.weekdays[d] > 0 then days[#days + 1] = date("%a", time({ year = 2026, month = 11, day = d, hour = 12 })) .. " " .. m.weekdays[d] end
+				if day then
+					out[#out + 1] = { text = date("%A", time({ year = 2026, month = 11, day = d, hour = 12 })),
+						count = ("%d %s"):format(day.reads, day.reads == 1 and "read" or "reads"),
+						value = day.floor and S.Money(math.floor(day.floor + 0.5)) or "None listed" }
+				end
 			end
-			out[#out + 1] = { text = "Reads by weekday", value = table.concat(days, " · ") }
 		end
 		if #m.ladder > 0 then
 			out[#out + 1] = { kind = "head", text = "LADDER" }
