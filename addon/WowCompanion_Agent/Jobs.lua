@@ -353,7 +353,7 @@ refresh = function()
 	transcript0.extra = y
 	ghosts.foot:SetHeight(math.max(1, y))
 	local want = math.max(base + y, 1)
-	if math.abs((transcript0.content:GetHeight() or 0) - want) > 0.5 then
+	if not transcript0.holding and math.abs((transcript0.content:GetHeight() or 0) - want) > 0.5 then
 		transcript0.content:SetHeight(want)
 		scroll:UpdateScrollChildRect()
 		if following then transcript0.motion:Follow() end
@@ -422,7 +422,7 @@ end
 local refreshing = false
 WC.Jobs.Refresh = function()
 	local t = transcriptNow()
-	if refreshing or t and (t.batching or t.deferred or t.holding) then return end
+	if refreshing or t and (t.batching or t.deferred) then return end
 	refreshing = true
 	WC.Perf.Call("Jobs refresh", refresh)
 	refreshing = false

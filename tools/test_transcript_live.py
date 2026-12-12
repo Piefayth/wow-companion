@@ -514,14 +514,27 @@ local restored
 for _,row in ipairs(t.rows) do if row.job==16 then restored=row end end
 assert(restored and restored~=successor and offset==restored.y+2)
 start(13)
-draft(13,1,"temporary")
+draft(13,1,("long draft "):rep(300))
 local old=t.live
 old.toggle:OnClick("LeftButton")
+frame(0.3)
+local reading = old.body.y+31
+assert(reading<t.scroll:GetVerticalScrollRange()-4)
+offset=reading
 WowCompanion_SetConversation("r1")
 assert(not old.drawer and not old.toggle and old.line.released)
 WowCompanion_SetConversation("")
-assert(t.live and t.live.toggle and not t.live.drawer)
-t.live.toggle:OnClick("LeftButton")
+assert(offset==reading, "returning to a live reply lost the reading position")
+assert(t.live and t.live.toggle and t.live.drawer and t.live.body.fs:GetAlpha()==1)
+frame(0.3)
+assert(offset==reading and not t.motion:Sliding(), "return started an unwanted scroll")
+draft(13,2,("long draft "):rep(350))
+frame(0.3)
+assert(offset==reading)
+offset=t.scroll:GetVerticalScrollRange()
+WowCompanion_SetConversation("r1")
+WowCompanion_SetConversation("")
+assert(offset==t.scroll:GetVerticalScrollRange() and t.live.drawer)
 local commands={}
 WowCompanion_Strip.Command=function(s) commands[#commands+1]=s end
 local function click(atlas, id)

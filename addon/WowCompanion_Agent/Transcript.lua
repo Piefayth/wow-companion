@@ -845,6 +845,7 @@ function Transcript:AddLive(header, text)
 	local line = self:Row(NOTE_FONT, text, 0, STATUS_GAP, 0.66, 0.70, 0.76, nil, nil, true)
 	local body = self:Row(BODY_FONT, "", 0, STATUS_GAP, 0.86, 0.83, 0.76)
 	local live = { head = head, line = line, body = body }
+	head.part, line.part, body.part = "head", "line", "body"
 	self.live, line.live = live, live
 	return live
 end
@@ -1129,32 +1130,38 @@ function Transcript:Batch(on)
 end
 
 function Transcript:SavePosition(slot)
-	local at = anchor(self)
+	local at, live = anchor(self), self.live
 	self.positions = self.positions or {}
-	self.positions[slot] = nil
-	if not at.index then return end
-	for i = at.index, #self.rows do
-		local row = self.rows[i]
-		if row.entry then
-			self.positions[slot] = { entry = row.entry, part = row.part, offset = at.offset }
-			return
-		end
-	end
+	local row = at.row
+	self.positions[slot] = {
+		entry = row and row.entry, part = row and row.part, offset = at.offset,
+		lead = live and live.lead, expanded = live and live.expanded,
+		y = not at.bottom and self.scroll:GetVerticalScroll() or nil,
+	}
 end
 
--- Replaying a conversation places the rows and restores the scroll offset once.
+-- History, the live answer and its drawer share one layout. A returning
+-- reader must never follow the temporary end of a partial transcript.
 function Transcript:Hold(holding, slot)
 	self.holding = holding or nil
 	if holding then return end
-	local at = self.positions and self.positions[slot]
-	if at then
-		for _, row in ipairs(self.rows) do
-			if row.entry == at.entry and row.part == at.part then
-				return self:Layout({ row = row, offset = at.offset })
-			end
+	local at, live = self.positions and self.positions[slot], self.live
+	local row
+	if at and live and live.lead == at.lead then
+		if at.expanded then
+			live.expanded = true
+			paintDetails(self, live)
+		end
+		if not at.entry then row = live[at.part] end
+	end
+	self.motion:Reset()
+	if not at or not at.y then return self:Layout({ bottom = true, restore = true }) end
+	if at.entry then
+		for _, candidate in ipairs(self.rows) do
+			if candidate.entry == at.entry and candidate.part == at.part then row = candidate break end
 		end
 	end
-	self:Layout({ bottom = true, restore = true })
+	self:Layout({ row = row, offset = at.offset, y = at.y })
 end
 
 function Transcript:Clear()
@@ -1166,7 +1173,7 @@ function Transcript:Clear()
 	self.rows, self.height, self.code, self.gap = {}, PAD_TOP, false, nil
 	self.quoting, self.quoteBar = nil, nil
 	self.live, self.extra = nil, nil
-	self.content:SetHeight(1)
+	if not self.holding then self.content:SetHeight(1) end
 end
 
 
