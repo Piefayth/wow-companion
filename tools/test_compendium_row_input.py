@@ -16,7 +16,9 @@ end
 assert(C.BookList.display({go=P.list("zone",17)}).kind == "door" and C.BookList.display({go=P.thing("credits:1")}).kind == "door")
 local pointed
 WC.Pointed = function(frames)
-    if MOUSE and pointed and frames[pointed.stop] == pointed then return pointed end
+    if MOUSE and pointed then
+        for _,frame in pairs(frames) do if frame==pointed then return pointed end end
+    end
 end
 p:Show(); p:GetScript("OnShow")(p); C.BookMode(1)
 for i=1,100 do
@@ -72,15 +74,18 @@ rec:GetScript("OnDoubleClick")(rec,"LeftButton")
 assert(C.BookNav:Depth()==depth+1, "a double-click on the selected thing did not open it")
 u.pop(); C.BookRedraw()
 MOUSE=true; C.BookMode(#C.BookModes); C.BookRedraw(); expect(1)
-local field,tile
-for _,r in pairs(u.painted) do
-    if r.form=="box" then field=r elseif r.entry.tile then tile=r end
-end
-assert(field and tile)
-assert(field.noHover, "the search field lights under the pointer (its rim is its light)")
+local field=assert(u.painted[1])
+assert(field.form=="box" and field.noHover, "the search field lights under the pointer (its rim is its light)")
+enter(field); leave(field)
+-- Home's tiles may be below the viewport. Exercise the real scroll and paint path.
+C.BookList.setScroll(C.BookList.most())
+C.BookRedraw()
+local tile
+for _,r in pairs(u.painted) do if r.entry.tile then tile=r break end end
+assert(tile, "no tile in the scrolled viewport")
 -- a tile is a door: the pointer on it lights it with its own lamp (Ember) and the preview is its own,
 -- never a selection (the player, 2026-12-09)
-enter(field); enter(tile); assert(tile.isLit and u.sel ~= tile.stop and HarvestChecklist.BookList.shownStop() == tile.stop, "the pointer on a tile does not light it")
+enter(tile); assert(tile.isLit and u.sel ~= tile.stop and HarvestChecklist.BookList.shownStop() == tile.stop, "the pointer on a tile does not light it")
 leave(tile); assert(not tile.isLit, "a tile stays lit with the pointer gone"); enter(tile)
 local owner,tip,orig= nil,nil,tile.entry.link
 GameTooltip.SetOwner=function(_,r) owner=r end

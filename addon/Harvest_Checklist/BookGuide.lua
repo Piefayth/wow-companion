@@ -82,15 +82,18 @@ local function within(p, px, py)
 	if p.kind == "area" then return G.InShape(p.shape, px, py) end
 	return (px - p.x) ^ 2 + (py - p.y) ^ 2 <= p.r ^ 2
 end
--- the arrow at place i of the guide (an area's nearest point from the player, a spot or a cell's
--- middle), or held with none while the player stands inside it
+local function aim(g, x, y, label)
+	local m = C.Map(g.map)
+	WC.Aim.Set("compendium", g.key, { { map = g.map, surfaces = g.surfaces, npc = g.npc,
+		service = g.service, x = x / m.w * 100, y = y / m.h * 100, label = label } }, g.name)
+end
 local function point(g, i, px, py)
 	local p = g.places[i]
 	local m = C.Map(g.map)
 	if not (p and m) then return end
 	local x, y = p.x, p.y
 	if p.kind == "area" then
-		if px and within(p, px, py) then return WC.Aim.Hold("compendium", g.key) end
+		if not g.surfaces and px and within(p, px, py) then return WC.Aim.Hold("compendium", g.key) end
 		if px then
 			local _, nx, ny = apart(p, px, py)
 			x, y = nx, ny
@@ -102,7 +105,7 @@ local function point(g, i, px, py)
 	end
 	local label = p.kind == "area" and ("%s: the edge of where it may stand"):format(g.name)
 		or p.unknown and ("%s: never looked"):format(g.name) or g.name
-	WC.Aim.Set("compendium", g.key, { { map = g.map, x = x / m.w * 100, y = y / m.h * 100, label = label } }, g.name)
+	aim(g, x, y, label)
 end
 -- The Crown of area place p for the player at px, py (T.Crown, from the middle of the player's square):
 -- { ways, best, under, unlooked, centre }, nil with no heat kept for it. Over the area's ground one can
@@ -204,6 +207,7 @@ function GD.step(inView)
 		GD.frame:UnregisterAllEvents()
 		return
 	end
+	if g.surfaces and WC.Aim.Arrived("compendium", g.key) then return GD.found() end
 	-- a moving creature's tiers, once made (Store.tiersFor), its places beside its own
 	Store.asking("guide", g.key)
 	if g.placed and g.placed.moved and not g.tiersIn and Store.tiersFor(g.e, g.map, g.placed, "guide") then
@@ -226,7 +230,7 @@ function GD.step(inView)
 			elseif here then
 				local inside = within(p, px, py)
 				if p.kind == "spot" then
-					if inside then g.reached[i], g.last = true, i end
+					if inside and not g.surfaces then g.reached[i], g.last = true, i end
 				elseif inside then
 					g.insides[i] = true
 				elseif g.insides[i] then
@@ -264,7 +268,7 @@ function GD.step(inView)
 		local yd = math.floor(math.sqrt(hot.d2) + 0.5)
 		if not (g.heat and g.heat.k == hot.k) then
 			g.heat = hot
-			local m, u = C.Map(g.map), c.under
+			local u = c.under
 			local here = u and u.looks >= Fmt.OCC_EMPTY and ("%d of %d looks"):format(u.there, u.looks) or "never looked at"
 			local label
 			if hot == c.best then
@@ -274,7 +278,7 @@ function GD.step(inView)
 				say(("%s: here %s; nearest never looked at, %d yd"):format(g.name, here, yd))
 				label = ("%s: never looked at"):format(g.name)
 			end
-			WC.Aim.Set("compendium", g.key, { { map = g.map, x = hot.x / m.w * 100, y = hot.y / m.h * 100, label = label } }, g.name)
+			aim(g, hot.x, hot.y, label)
 			c.sent = false
 		end
 		if not c.sent then
@@ -331,6 +335,7 @@ function GD.start(sub)
 	local moving = not sub.cell and (sub.placed or placeOf(sub.e, sub.map) or {}).moved
 	if (#places == 0 and not moving) or not C.Map(sub.map) then return end
 	GD.cur = { key = sub.key or keyOf(sub.e), npc = sub.e and sub.e.npc, e = sub.e, map = sub.map, name = sub.name, places = places, reached = {}, insides = {}, said = {}, hot = {}, seenAt = {}, fresh = {},
+		service = sub.service, surfaces = Store.surfaces(sub.e, sub.map, sub.service),
 		since = GetServerTime(), -- a record from before this is not the player reaching it now
 		placed = not sub.cell and (sub.placed or placeOf(sub.e, sub.map)) or nil }
 	-- held first, so the step that points the arrow finds the guide its own

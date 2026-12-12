@@ -20,6 +20,7 @@ local flayer = {}
 for k,v in pairs(store.book.npcs[4]) do flayer[k] = v end
 flayer.npc, flayer.name, flayer.maps = 11737, "Stonelash Flayer", { [1451] = NOW }
 store.book.npcs[11737] = flayer
+flayer = assert(store.entry("npc",11737))
 local habitat = { spots = { { x = 100, y = 100, r = 0 } }, areas = {} }
 store.places["11737:1451"] = habitat
 c.Map = function(id) return originalMap(id == 1451 and MAP or id) end

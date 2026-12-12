@@ -7,7 +7,7 @@
 -- tab-separated fields; it is parsed the first time it is asked for and kept. No game calls (pure,
 -- as Book.lua's rules).
 --
--- A claim is never a record of ours: Book.lua keeps it beside an entry (e.claims) and an entry
+-- BookStore joins decoded claims to catalogue entries (e.claims). An entry
 -- known from claims alone is "unseen" until Harvest records it. Every claim says where it came from
 -- (Cl.Source): the source's name, the build it was last recorded on, how many players' files it
 -- came from (at least: the same player may count again across builds), and the link to the file it
@@ -47,8 +47,8 @@
 --   Cl.Source(build, dataset)   { name, build, link } for an EG Link claim's build index
 --   Cl.DropSource()     { name, link, built } of Drop Tables' counts
 --   Cl.CREDITS()        the credit lines of every source loaded: { { name, line, link, licence } }
-local Cl = {}
 HarvestChecklist = HarvestChecklist or {}
+local Cl = HarvestChecklist.Claims or {}
 HarvestChecklist.Claims = Cl
 
 local function data() return HarvestChecklist.Sources.EGLink() end
@@ -83,15 +83,26 @@ end
 -- the game's classification numbers (creature cache) as Harvest's words (UnitClassification's)
 local CLASS = { [0] = "normal", [1] = "elite", [2] = "rareelite", [3] = "worldboss", [4] = "rare", [5] = "trivial", [6] = "minus" }
 
-local cache = { also = {}, npc = {}, object = {}, quest = {}, questObj = {}, vendor = {}, trainer = {}, loot = {}, item = {}, route = {}, mob = {}, lootQuest = {},
-	encounter = {}, roll = {}, instance = {}, turnIn = {}, creaturePay = {}, factionRep = {} }
+-- The two source tables own a generation, including across code reloads.
+local masters, bossEnc, encRolls, itemRolls, hiddenQ, askedFor
+function Cl.Generation()
+	local d, t = data(), dt()
+	if not Cl.cache or d ~= Cl.eg or t ~= Cl.drops then
+		Cl.eg, Cl.drops = d, t
+		Cl.cache = { also = {}, npc = {}, object = {}, quest = {}, questObj = {}, vendor = {}, trainer = {},
+			loot = {}, item = {}, route = {}, mob = {}, lootQuest = {}, encounter = {}, roll = {}, instance = {},
+			turnIn = {}, creaturePay = {}, factionRep = {} }
+		masters, bossEnc, encRolls, itemRolls, hiddenQ, askedFor = nil, nil, nil, nil, nil, nil
+	end
+	return Cl.cache
+end
 local function cached(kind, id, parse, from, as)
-	local c = cache[as or kind][id]
+	local c = Cl.Generation()[as or kind][id]
 	if c ~= nil then return c or nil end
 	local d = (from or data)()
 	local s = d and d[kind] and d[kind][id]
-	c = s and parse(fields(s)) or false
-	cache[as or kind][id] = c
+	c = s and parse(fields(s))
+	Cl.cache[as or kind][id] = c
 	return c or nil
 end
 
@@ -132,7 +143,7 @@ function Cl.Drops(id)
 end
 
 function Cl.Npc(id)
-	local c = cache.npc[id]
+	local c = Cl.Generation().npc[id]
 	if c ~= nil then return c or nil end
 	local d = data()
 	local s = d and d.npc and d.npc[id]
@@ -152,7 +163,7 @@ function Cl.Npc(id)
 		-- known to Drop Tables alone: where it died (its counts' cells), nothing of EG Link's
 		c = { windows = {}, points = {}, offers = {}, takes = {}, died = {}, react = {}, drops = drops }
 	end
-	cache.npc[id] = c or false
+	Cl.cache.npc[id] = c
 	return c or nil
 end
 
@@ -324,18 +335,39 @@ function Cl.AlsoDone(id)
 	end)
 end
 function Cl.Item(id)
-	local c = cache.item[id]
+	local c = Cl.Generation().item[id]
 	if c ~= nil then return c or nil end
 	local d, t = data(), dt()
-	local s = d and d.item[id]
-	local s2 = t and t.item[id]
+	local s = d and d.item and d.item[id]
+	local s2 = t and t.item and t.item[id]
 	if s or s2 then
 		local f, f2 = fields(s or "\t"), fields(s2 or "\t")
-		local loot = {}
-		for key in (f[2] or ""):gmatch("[^;]+") do loot[#loot + 1] = key end
-		c = { vendors = ids(f[1]), loot = loot, rewards = ids(f[3]), dropped = ids(f2[1]), skinned = ids(f2[2]) }
+		-- Reverse indexes are addresses. Only the underlying sample can establish a source.
+		c = { vendors = {}, loot = {}, rewards = ids(f[3]), dropped = {}, skinned = {} }
+		local function include(list, key, rows, of)
+			if not of or of <= 0 then return end
+			for _, row in ipairs(rows or {}) do
+				if row.item == id and (row.drops or 1) > 0 then list[#list+1] = key return end
+			end
+		end
+		for _, npc in ipairs(ids(f[1])) do
+			local v = Cl.Vendor(npc)
+			if v then include(c.vendors, npc, v.rows, #v.rows) end
+		end
+		for key in (f[2] or ""):gmatch("[^;]+") do
+			local sample = Cl.Loot(key)
+			if sample then include(c.loot, key, sample.items, sample.windows) end
+		end
+		for _, npc in ipairs(ids(f2[1])) do
+			local sample = Cl.Drops(npc)
+			if sample then include(c.dropped, npc, sample.items, sample.opened) end
+		end
+		for _, npc in ipairs(ids(f2[2])) do
+			local sample = Cl.Drops(npc)
+			if sample then include(c.skinned, npc, sample.skins, sample.skinned) end
+		end
 	end
-	cache.item[id] = c or false
+	Cl.cache.item[id] = c
 	return c or nil
 end
 
@@ -359,8 +391,8 @@ function Cl.Routes(node)
 	end)
 end
 
-local masters -- node -> NPC, made once from the masters recorded
 function Cl.Master(node)
+	Cl.Generation()
 	if not masters then
 		masters = {}
 		local d = data()
@@ -446,7 +478,7 @@ end
 -- a |quest loot key's counts per quest the creature was tied to when it died (a window counts for each
 -- of them): { [quest] = { deaths, empty, unknown, windows, items } }, nil for a key with none
 function Cl.LootQuests(key)
-	local c = cache.lootQuest[key]
+	local c = Cl.Generation().lootQuest[key]
 	if c ~= nil then return c or nil end
 	local d = data()
 	local s = d and d.lootQuest and d.lootQuest[key]
@@ -459,13 +491,21 @@ function Cl.LootQuests(key)
 			end
 		end
 	end
-	cache.lootQuest[key] = c or false
+	Cl.cache.lootQuest[key] = c
 	return c or nil
 end
 -- a loot source by EG Link's key ("npc:ID" a corpse, "npc:ID|spell:ID" skinning, "object:ID|spell:ID",
 -- "item:ID" a container, "|quest", "|group" and talent ranks after): { deaths, empty, unknown,
 -- windows, items = { { item, drops, quantity, shared (drops whose units went uncounted: quantity is
 -- the others') } }, build, sources }
+local gathering = { [2366]="herb", [2368]="herb", [3570]="herb", [11993]="herb",
+	[2575]="mine", [2576]="mine", [3564]="mine", [10248]="mine",
+	[8613]="skin", [8617]="skin", [8618]="skin", [10768]="skin", [921]="pick" }
+function Cl.LootKind(l)
+	if l.side == "item" then return "inside" end
+	if l.side == "fishing" then return "fish" end
+	return gathering[l.spell] or (l.side == "npc" and "drop" or "open")
+end
 function Cl.Loot(key)
 	return cached("loot", key, function(f)
 		local deaths, empty, unknown, windows = f[1]:match("^(%d+),(%d+),(%d+),(%d+)$")
@@ -484,7 +524,7 @@ end
 function Cl.LootOf(side, id)
 	local d = data()
 	local head = side .. ":" .. id
-	local ways = d and d.lootOf[head]
+	local ways = d and d.lootOf and d.lootOf[head]
 	local out = {}
 	if ways then
 		for way in (ways .. ";"):gmatch("([^;]*);") do out[#out + 1] = head .. way end
@@ -495,28 +535,47 @@ end
 -- an item's name as WowCompanion_Items packs it (Sources.ItemName: the game's own, in English); nil
 -- for one it does not hold
 function Cl.ItemName(id) return HarvestChecklist.Sources.ItemName(id) end
--- Sources with item records, plus historical holdings absent from either drop/vendor index.
+-- A reference in a reward definition or a zone table alone is never a witness.
+function Cl.Present(c)
+	return c and ((c.sources or 0) > 0 or next(c.points or {}) or next(c.died or {}) or next(c.near or {})
+		or next(c.windows or {}) or next(c.offers or {}) or next(c.takes or {})
+		or c.drops and (c.drops.kills > 0 or c.drops.opened > 0))
+end
+function Cl.QuestSeen(id)
+	local C = HarvestChecklist
+	local q = Cl.Quest(id)
+	if q and (#q.givers > 0 or #q.enders > 0)
+		or C.Game.OnQuest(id) or C.Game.QuestDone(id) then return true end
+	local ti, obj, also = Cl.TurnIn(id), Cl.QuestObjectives(id), Cl.AlsoDone(id)
+	return ti and #ti.obs > 0 or also and also.characters > 0 or obj and (obj.completed or obj.failed
+		or next(obj.ticks) or next(obj.gossip) or next(obj.itemUses))
+end
+function Cl.ItemSeen(id)
+	local c = Cl.Item(id)
+	if c and (#c.vendors > 0 or #c.loot > 0 or #c.dropped > 0 or #c.skinned > 0) then return true end
+	return false
+end
 function Cl.ItemIds(pace)
 	local d, t = data(), dt()
 	local has = {}
 	for _, index in ipairs({ d and d.item or {}, t and t.item or {} }) do
 		for id in pairs(index) do
-			has[id] = true
+			if Cl.ItemSeen(id) then has[id] = true end
 			if pace then pace() end
 		end
 	end
-	for id, label in HarvestChecklist.Sources.ItemEvidenceRows() do
-		if label == "Recorded in play" or label == "Seen at auction" then has[tonumber(id)] = "witnessed" end
+	for id, observed in HarvestChecklist.Sources.ItemEvidenceRows() do
+		if observed then has[id] = "witnessed" end
 		if pace then pace() end
 	end
 	return has
 end
 
-function Cl.QuestsOn(map)
+function Cl.QuestsOn(map, journal)
 	local d = data()
 	local out = {}
 	for q, area in (d and d.zoneQuests and d.zoneQuests[map] or ""):gmatch("(%d+)@?(%d*)") do
-		out[#out + 1] = { quest = tonumber(q), area = tonumber(area) }
+		if journal[tonumber(q)] or Cl.QuestSeen(tonumber(q)) then out[#out + 1] = { quest = tonumber(q), area = tonumber(area) } end
 	end
 	return out
 end
@@ -579,8 +638,8 @@ function Cl.Instance(mapId)
 	end)
 end
 
-local bossEnc, encRolls, itemRolls, hiddenQ
 local function ensureBossIndex()
+	Cl.Generation()
 	if bossEnc then return end
 	bossEnc = {}
 	local d = data()
@@ -601,8 +660,8 @@ end
 
 -- the quests whose objectives ask for item itemId (EG Link's quest cache, Cl.Quest's objectives):
 -- { { quest, amount } }, by quest ID; indexed once, at the first ask
-local askedFor
 function Cl.QuestsAsking(itemId)
+	Cl.Generation()
 	if not askedFor then
 		askedFor = {}
 		local d = data()
@@ -623,6 +682,7 @@ function Cl.QuestsAsking(itemId)
 end
 
 local function ensureRollIndex()
+	Cl.Generation()
 	if encRolls then return end
 	encRolls, itemRolls = {}, {}
 	local d = data()
@@ -654,6 +714,7 @@ function Cl.ItemRolls(itemId)
 end
 
 local function ensureHiddenIndex()
+	Cl.Generation()
 	if hiddenQ then return end
 	hiddenQ = {}
 	local d = data()
@@ -767,13 +828,17 @@ function Cl.FactionRep(factionId)
 	end)
 end
 
-function Cl.Ids(kind)
+function Cl.Ids(kind, pace)
 	local d, t = data(), dt()
 	local out = {}
-	for id in pairs(d and d[kind] or {}) do out[#out + 1] = id end
+	for id in pairs(d and d[kind] or {}) do
+		out[#out + 1] = id
+		if pace then pace() end
+	end
 	if kind == "npc" then
 		for id in pairs(t and t.mob or {}) do
 			if not (d and d.npc[id]) then out[#out + 1] = id end
+			if pace then pace() end
 		end
 	end
 	return out
@@ -814,6 +879,6 @@ function Cl.CREDITS()
 end
 
 -- the records parsed so far, by kind (a memory probe through the strip walks it)
-function Cl.Stores() return cache end
+function Cl.Stores() return Cl.Generation() end
 
 return Cl

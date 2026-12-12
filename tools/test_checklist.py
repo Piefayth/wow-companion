@@ -1069,8 +1069,8 @@ def regions(lua, G, T, rnd, check):
             if p.movers:
                 nop = lua.eval("function() end")
                 again = T.Tiers(f, 7, m, 9, p.movers, nop)
-                f.tiers = None
-                fresh = T.Tiers(f, 7, m, 9, p.movers, nop)
+                uncached = lua.table_from(f)
+                fresh = T.Tiers(uncached, 7, m, 9, p.movers, nop)
                 same = lua.eval("""function(a, b)
                     local function rows(s)
                         if not s then return "" end

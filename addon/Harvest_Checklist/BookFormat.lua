@@ -36,22 +36,15 @@ function Fmt.wide(map)
 	end
 	return w
 end
--- the names the page asked the game for: an answer for one of them redraws the page. An item is
--- asked for once by whoever wants it first (a row, the index, the item's page): true while the game
--- may still send it, "failed" once the game has said it cannot (ITEM_DATA_LOAD_RESULT, false), which
--- ends the wait for every asker: nothing asks for it again and nothing is drawn or indexed again for
--- it (cleared at its answer, the index's waiting entry asked for it again and was answered again,
--- the window shut too)
+-- Page interests control redraws only. Game owns request lifetimes.
 Fmt.askedItems, Fmt.askedQuests = Fmt.askedItems or {}, Fmt.askedQuests or {}
 local askedItems, askedQuests = Fmt.askedItems, Fmt.askedQuests
--- an item's name in its quality's colour; nil while the game has not sent it (asked for, once)
+-- an item's name in its quality's colour; nil while the game has not sent it
 function Fmt.itemName(id)
 	local name = R.ItemName(id)
 	if not name then
-		if not askedItems[id] then
-			askedItems[id] = true
-			R.LoadItem(id)
-		end
+		askedItems[id] = true
+		R.LoadItem(id)
 		return nil
 	end
 	local colour = ITEM_QUALITY_COLORS[R.ItemQuality(id) or 1]
@@ -60,10 +53,8 @@ end
 function Fmt.questTitle(q)
 	local title = R.QuestTitle(q)
 	if title then return title end
-	if not askedQuests[q] then
-		askedQuests[q] = true
-		R.LoadQuest(q)
-	end
+	askedQuests[q] = true
+	R.LoadQuest(q)
 	-- while the game has not sent it: the title other players' games were sent (EG Link's)
 	local c = C.Claims.Quest(q)
 	return c and c.title or nil

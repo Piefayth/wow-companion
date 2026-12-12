@@ -106,7 +106,9 @@ end
 local REACHED = { dialog = true, vendor = true, trainer = true, offer = true, handin = true, kill = true, loot = true }
 Store.OnDirty(function(kind, key, e, record, at)
 	local place = nav:Top().place
-	if kind == "item" then
+	if kind == "geometry" then
+		UI.heated = true
+	elseif kind == "item" then
 		wipe(Rows.kept)
 		if Fmt.askedItems[key] then UI.soon() end
 	elseif kind == "quest" then
@@ -274,14 +276,33 @@ function UI.patch(keys)
 	return true
 end
 
+-- The last dated quote belongs to this visit until a complete reply replaces it.
+function UI.priceVisit(place, refresh)
+	local last = MK.visit
+	if WC.InCombat() then
+		if last and last.place ~= place then MK.visit = nil end
+		UI.deferredQuote = place
+		return
+	end
+	UI.deferredQuote = nil
+	MK.priceVisit(place, refresh)
+	local q = MK.visit
+	if q and last and q.place == last.place and q.house == last.house and q.id == last.id and not q.look then
+		q.look = last.look
+	end
+end
+WC.KeptEvents("HarvestChecklist/Price", "PLAYER_REGEN_ENABLED", function()
+	if UI.page and UI.page:IsVisible() and UI.deferredQuote == nav:Top().place then UI.priceVisit(UI.deferredQuote, true) end
+end)
+
 UI.draws = UI.draws or 0
 local function draw()
 	if not (UI.page and UI.page:IsVisible()) then return end
 	UI.draws = UI.draws + 1
-	UI.resolveWanted = true
+
 	local ent = nav:Top()
 	L.W.at(ent)
-	MK.priceVisit(ent.place)
+	UI.priceVisit(ent.place)
 	Item.retainWays(ent, ent.place)
 	if ent.place.kind == "home" and ent.reorder and ent.order and ent.query == FX.query then FX.rerank() end
 	local links
@@ -467,7 +488,7 @@ local function current()
 	if ent.place.kind == "chart" then
 		if MK.visit then
 			return Row.Command({ action = { words = "Refresh", wait = MK.visit.wait,
-				fn = function() MK.priceVisit(ent.place, true) end } })
+				fn = function() UI.priceVisit(ent.place, true) end } })
 		end
 	elseif ent.place.kind == "map" then
 		local e = UI.mapChosen and UI.mapChosen.e
@@ -484,7 +505,7 @@ local function enter(it)
 	if a then
 		if a.command == "filter" then return UI.setFilter(it.setFilter) end
 		if a.command == "map" then return UI.openSubjectMap(it.map, it) end
-		if a.command == "refresh" and it.quote == MK.visit then return MK.priceVisit(nav:Top().place, true) end
+		if a.command == "refresh" and it.quote == MK.visit then return UI.priceVisit(nav:Top().place, true) end
 	end
 	-- a link to another tab (the Counter's Sell on this item): that tab, this page beneath it
 	if it.go and it.go.kind == "link" then
@@ -861,7 +882,7 @@ do
 		end)
 	end
 	WC.KeptEvents("HarvestChecklist/SpellData", "SPELL_DATA_LOAD_RESULT", function(_, _, id, ok)
-		id = R.ReadySpell(id, ok)
+		id = R.Arrived("spell", id, ok)
 		if id and UI.page:IsVisible() and (UI.previewSpell == id or nav:Top().place.key == "spell:" .. id) then UI.soon() end
 	end)
 	WC.KeptEvents("HarvestChecklist/QuestLog", "QUEST_LOG_UPDATE", function()
@@ -874,6 +895,7 @@ do
 	end)
 end
 C.SpellRecent.OnDirty(function()
+	if FX.asked() and FX.catalog and FX.catalog.revision ~= C.SpellRecent.revision then FX.regrow = true end
 	if not (UI.page and UI.page:IsVisible()) then return end
 	local place = nav:Top().place
 	local key = place.key or (place.set == "section" and place.arg) or ""
@@ -1003,29 +1025,11 @@ function UI.bindPage(p)
 	local function setCircle() p.pad.circle = (UI.model and UI.model.clear and Editor.clear) or ((nav:Depth() > 1 or nav:ReturnTo()) and UI.pop) or (FX.asked() and Editor.clear) or nil end
 	if hadPad then setCircle() end
 	UI.since = UI.since or 0
-	-- Alternate visible heat work with pending readers. Resolve new places
-	-- after the rows have asked for them, then patch the next frame.
 	Store.watch(function() return nav:Top() end, function() return p:IsVisible() end, function()
-		local first = Store.firstRank()
-		local heatFirst = first and (first <= Store.RANK.view or Store.frameNo % 2 == 0)
+		Store.prioritize(E.sub, UI.painted)
 		Map.layWork()
-		if heatFirst and Store.heatWork() then UI.heated = true end
-		-- what the shown place waits on first: a reader pending for it
-		local top = nav:Top()
 		if UI.waiting and not Store.spent() then Rows.reserve() end
-		for pass = 1, 2 do
-			for _, r in ipairs(L.R) do
-				if r.work and (pass == 1) == (r.pending(top) and true or false) and r.work(top) then
-					if r == L.places then UI.solved = true else UI.listDirty = true end
-				end
-			end
-		end
 		Map.fogMore()
-		if UI.resolveWanted then
-			UI.resolveWanted = false
-			UI.solved = Store.resolve() or UI.solved
-		end
-		if not heatFirst and Store.heatWork() then UI.heated = true end
 	end)
 	p:SetScript("OnUpdate", WC.Perf.Wrap("Compendium tick", function(_, elapsed)
 		-- its work queued in the background while it is shown (a job's error drops it from the queue)
@@ -1051,7 +1055,7 @@ function UI.bindPage(p)
 			if words then UI.header.progress:Set(d, t, ("%s  %s"):format(words, said)) return end
 		end
 		Preview.updateMapGuide()
-		UI.resolveWanted = true
+
 		local map, x, y = player()
 		local moved = x and (x ~= UI.drawnX or y ~= UI.drawnY) and UI.wordsMoved(map, x, y)
 		if UI.listDirty or map ~= UI.drawnMap or UI.arriving or p:GetWidth() ~= UI.drawnW or p:GetHeight() ~= UI.drawnH then
@@ -1071,7 +1075,7 @@ function UI.bindPage(p)
 	WC.KeptHook(UI, "pageHide", p, "OnHide", function()
 		UI.cross.Cancel()
 		if not p:IsShown() and p.host and p.host.clearAnchor then p.host.clearAnchor() end
-		MK.visit = nil
+		MK.visit, UI.deferredQuote = nil, nil
 		UI.hoverAt = nil
 		Rows.rowTip(nil)
 		L.W.reset()

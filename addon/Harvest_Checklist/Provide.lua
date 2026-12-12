@@ -30,34 +30,28 @@ local R = C.Game
 
 local Fmt, Store, FX, MK = C.BookFormat, C.BookStore, C.BookIndex, C.BookMarket
 local P, List, Map = C.BookPlaces, C.BookListModel, C.BookMap
-local Item, Loot, Recipe, Zone = C.BookItemModel, C.BookLootModel, C.BookRecipeModel, C.BookZoneModel
--- A cold lookup can read a packed claim before the book's background index reaches it.
-local function entity(kind, id)
-	local b = Store.book
-	local e = (kind == "npc" and b.npcs or b.objects)[id]
-	if e then return e end
-	local claim = (kind == "npc" and C.Claims.Npc or C.Claims.Object)(id)
-	return claim and B.Claim(B.Facts(), kind, id, claim)
-end
+local Item, Recipe, Zone = C.BookItemModel, C.BookRecipeModel, C.BookZoneModel
+local entity = Store.entry
 local keyOf = Fmt.keyOf
 
 -- where e stands on map: its spots (0-100), else the middle of its place; asks the solver for a
 -- creature's place not solved yet
-local function spotsOn(e, map, out)
+local function spotsOn(e, map, out, service)
 	local m = C.Map(map)
 	if not m then return end
 	local placed, pending = Store.placeOf(e, map)
 	if pending then Store.wake() end
 	if not placed then return end
+	local surfaces = Store.surfaces(e, map, service)
 	local list = placed.spots
 	if #list == 0 then list = { B.Middle(placed) } end
 	for _, s in ipairs(list) do
-		out[#out + 1] = { map = map, x = s.x / m.w * 100, y = s.y / m.h * 100 }
+		out[#out + 1] = { map = map, surfaces = surfaces, service = service, npc = e.npc, x = s.x / m.w * 100, y = s.y / m.h * 100 }
 	end
 end
-local function spotsOf(e)
+local function spotsOf(e, service)
 	local out = {}
-	for map in pairs(e.maps) do spotsOn(e, map, out) end
+	for map in pairs(e.maps) do spotsOn(e, map, out, service) end
 	return out
 end
 
@@ -80,51 +74,6 @@ local function nameOf(e)
 	return Store.nameIn(key) or (e.unseen and e.claims and e.claims.name) or P.thingName(key)
 end
 
--- The same samples answer both directions: what gave an item and what came from a creature.
-local function lootSamples(item, npc, ci)
-	local D = C.Sources.Loot()
-	local out = D and D.LootSamples and D.LootSamples(item, npc) or {}
-	local keys = npc and C.Claims.LootOf("npc", npc) or ci.loot
-	for _, key in ipairs(keys or {}) do
-		local l = C.Claims.Loot(key)
-		for _, it in ipairs(l and l.items or {}) do
-			if not item or it.item == item then
-				for _, k in ipairs(Loot.itemWindowCounts(it.item, key, l, it)) do
-					local row = { item = it.item, claimed = true, type = Loot.lootKind(l), key = key, group = l.group, questLoot = l.quest, quest = k.quest,
-						spell = l.spell, harvest = l.harvest, luremaster = l.luremaster, drops = k.got.drops,
-						of = k.windows, denominator = "windows", quantity = k.got.quantity, shared = k.got.shared,
-						source = C.Claims.Source(l.build, "loot") }
-					local side = l.side == "fishing" and "map" or l.side == "item" and "container" or l.side
-					row[side] = l.id
-					row.windowMaps = l.maps
-					out[#out + 1] = row
-				end
-			end
-		end
-	end
-	local function counted(id, items, of, denominator, method, group, maps)
-		for _, it in ipairs(items) do
-			if not item or it.item == item then
-				out[#out + 1] = { type = method, npc = id, item = it.item, drops = it.drops, quantity = it.qty,
-					of = of, denominator = denominator, group = group, sourceMaps = maps, claimed = true, source = C.Claims.DropSource() }
-			end
-		end
-	end
-	local one = npc and { npc }
-	for _, id in ipairs(one or ci.dropped or {}) do
-		local dt = C.Claims.Drops(id)
-		if dt then
-			counted(id, dt.solo.items, dt.solo.opened, "opened", "drop", false)
-			counted(id, dt.items, dt.opened, "opened", "drop", nil, dt.maps)
-		end
-	end
-	for _, id in ipairs(one or ci.skinned or {}) do
-		local dt = C.Claims.Drops(id)
-		if dt then counted(id, dt.skins, dt.skinned, "skinned", "skin", nil, dt.maps) end
-	end
-	return out
-end
-
 WC.Provide("itemSource", "Compendium", {
 	npc = function(id)
 		local e = entity("npc", id)
@@ -137,22 +86,22 @@ WC.Provide("itemSource", "Compendium", {
 		return { name = nameOf(e), spawns = spotsOf(e) }
 	end,
 	sources = function(item)
-		local b, ci = Store.book, C.Claims.Item(item) or {}
-		local out = lootSamples(item, nil, ci)
+		local ci = C.Claims.Item(item) or {}
+		local out = C.BookEntityModel.lootSamples(item, nil, ci)
 		local function add(row) out[#out + 1] = row end
 		local function vendor(npc, v, source)
 			for _, w in ipairs(v and v.rows or {}) do
 				if w.item == item then add({ type = "vendor", npc = npc, offer = w, source = source, at = v.time, standing = v.reaction, character = v.by }) end
 			end
 		end
-		for _, e in ipairs(FX.byItem[item] or {}) do
+		for _, e in ipairs(Store.itemSources(item)) do
 			if e.npc then vendor(e.npc, e.vendor, "Harvest") end
 		end
 		for _, npc in ipairs(ci.vendors or {}) do
 			local v = C.Claims.Vendor(npc)
 			if v then vendor(npc, v, C.Claims.Source(v.build, "vendors")) end
 		end
-		for quest, rec in pairs(b.quests) do
+		for quest, rec in pairs(Store.rewardsFor(item)) do
 			for who, handin in pairs(rec.handin) do
 				for _, field in ipairs({ "rewards", "choices" }) do
 					local qty = handin[field] and handin[field][item]
@@ -161,18 +110,11 @@ WC.Provide("itemSource", "Compendium", {
 				end
 			end
 		end
-		for _, quest in ipairs(ci.rewards or {}) do
-			local q = C.Claims.Quest(quest)
-			for _, field in ipairs({ "items", "choices" }) do
-				for _, reward in ipairs(q[field]) do
-					if reward.item == item then add({ type = "reward", quest = quest, choice = field == "choices",
-						quantity = reward.count, source = C.Claims.Source(q.build, "quests.enUS") }) end
-				end
-			end
-		end
 		for _, m in ipairs(Recipe.makeWays(item)) do
-			m.type, m.source = "recipe", "Client recipe"
-			add(m)
+			if m.witness then
+				m.type, m.source = "recipe", m.witness
+				add(m)
+			end
 		end
 		return #out > 0 and out or nil
 	end,
@@ -270,19 +212,19 @@ WC.Provide("nav", "Compendium", {
 	nearest = function(kind, line)
 		local list = {}
 		local function consider(e)
-			if answers(e, kind, line) then list[#list + 1] = { e = e, spots = spotsOf(e) } end
+			if answers(e, kind, line) then list[#list + 1] = { e = e, spots = spotsOf(e, NEED[kind] or (kind == "vendor" and "merchant" or kind)) } end
 		end
 		if NEED[kind] and FX.claimsDone then
-			for _, e in ipairs(FX.services[NEED[kind]] or {}) do consider(e) end
+			for _, e in ipairs(Store.services(NEED[kind])) do consider(e) end
 		else
-			for _, t in ipairs({ Store.book.npcs, Store.book.objects }) do
+			for _, t in ipairs({ Store.catalogue.npcs, Store.catalogue.objects }) do
 				for _, e in pairs(t) do consider(e) end
 			end
 		end
 		local best = nearestOf(list)
 		if not best then return nil end
 		local e = best.it.e
-		return { name = nameOf(e), npc = e.npc, object = e.object, map = best.s.map, x = best.s.x, y = best.s.y }
+		return { name = nameOf(e), npc = e.npc, object = e.object, map = best.s.map, x = best.s.x, y = best.s.y, surfaces = best.s.surfaces, service = best.s.service }
 	end,
 	find = function(q)
 		local kind = q.kind or "npc"
@@ -298,7 +240,7 @@ WC.Provide("nav", "Compendium", {
 			if #spots > 0 then found[#found + 1] = { e = e, spots = spots, title = title } end
 		end
 		if kind == "quest" then
-			for _, t in ipairs({ Store.book.npcs, Store.book.objects }) do
+			for _, t in ipairs({ Store.catalogue.npcs, Store.catalogue.objects }) do
 				for _, e in pairs(t) do
 					local qs = {}
 					for qid in pairs(e.offers) do qs[qid] = true end
@@ -310,7 +252,7 @@ WC.Provide("nav", "Compendium", {
 				end
 			end
 		else
-			for id, e in pairs(kind == "object" and Store.book.objects or Store.book.npcs) do
+			for id, e in pairs(kind == "object" and Store.catalogue.objects or Store.catalogue.npcs) do
 				-- A recorded name still locates its NPC; the result displays the current name.
 				if hasAny(rolesOf(e), q.role) and (has(nameOf(e), q.name) or (e.unseen and e.claims and has(e.claims.name, q.name))) then
 					local title = e.npc and (C.NpcTitle(id) or (e.claims and e.claims.title)) or nil
@@ -459,7 +401,7 @@ local function creatureSummary(id)
 		wares = offers("vendor", C.Claims.Vendor(id), "vendors"),
 		lessons = offers("trainer", C.Claims.Trainer(id), "trainers"),
 		quests = quests,
-		drops = lootSamples(nil, id),
+		drops = C.BookEntityModel.lootSamples(nil, id),
 	}
 end
 
@@ -549,7 +491,6 @@ local function thingMap(kind, id, requested)
 	if not C.Ready() then
 		loading("Reading your journal", C.ReadProgress())
 		C.Read()
-		return result
 	end
 	if not e then return result end
 	local here = Fmt.player()
@@ -592,7 +533,7 @@ local function thingMap(kind, id, requested)
 		elseif placed then
 			spot = B.Middle(placed)
 		end
-		if spot then result.place = { map = map, x = spot.x / m.w * 100, y = spot.y / m.h * 100, name = result.name } end
+		if spot then result.place = { map = map, surfaces = Store.surfaces(e, map), npc = e.npc, x = spot.x / m.w * 100, y = spot.y / m.h * 100, name = result.name } end
 		if layers.waiting then loading((placed and placed.moved) and "Finding where it walks" or "Finding its ground") end
 	elseif pending then loading("Finding where it stands") end
 	return result
@@ -788,12 +729,12 @@ if WC.Pages and WC.Pages.Register then
 			local m = C.Map(r.map)
 			if m then
 				local s = (r.placed.spots and r.placed.spots[1]) or B.Middle(r.placed)
-				if s then return { map = r.map, x = s.x / m.w * 100, y = s.y / m.h * 100, name = r.name } end
+				if s then return { map = r.map, surfaces = Store.surfaces(r.e, r.map, r.service), x = s.x / m.w * 100, y = s.y / m.h * 100, name = r.name } end
 			end
 		end
 		if r.e then
 			local sp = spotsOf(r.e)
-			if sp[1] then return { map = sp[1].map, x = sp[1].x, y = sp[1].y, name = r.name or nameOf(r.e) } end
+			if sp[1] then sp[1].name = r.name or nameOf(r.e) return sp[1] end
 		end
 		return nil
 	end
@@ -900,7 +841,7 @@ if WC.Pages and WC.Pages.Register then
 		local curSection = nil
 		for i, r in ipairs(model.items or {}) do
 			if place.set == "spells" and #page.items == FX.SHOWN then
-				page.lines[#page.lines + 1] = { text = "Open Spells to search all " .. model.count }
+				page.lines[#page.lines + 1] = { text = model.count and ("Open Spells to search all " .. model.count) or "Updating spells" }
 				break
 			end
 			if r.heading then

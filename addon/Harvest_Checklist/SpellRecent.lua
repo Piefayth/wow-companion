@@ -13,11 +13,23 @@ ring.next, ring.prev = ring.next or ring, ring.prev or ring
 local function unlink(node)
 	node.prev.next, node.next.prev = node.next, node.prev
 end
+-- Session relationships outlive the bounded chronological view.
+H.evidence, H.byNpc = H.evidence or {}, H.byNpc or {}
 local function see(spell, npc, name, kind)
+	local obs = H.evidence[spell] or { id=spell, kinds=0, casters={} }
+	H.evidence[spell] = obs
+	local flag = kind == "cast" and C.Spells.Kinds.spell or C.Spells.Kinds.aura
+	if bit.band(obs.kinds, flag) == 0 or npc and not obs.casters[npc] then
+		obs.kinds = bit.bor(obs.kinds, flag)
+		if npc then
+			H.byNpc[npc] = H.byNpc[npc] or {}
+			H.byNpc[npc][spell], obs.casters[npc], obs.seen = true, true, true
+		end
+		H.revision = (H.revision or 0) + 1
+	end
 	local source = npc and "npc:" .. npc or name and "name:" .. name or "unknown"
 	local key = spell .. "/" .. source
 	local node = H.byKey[key]
-	if not node or node.value.kind ~= kind then H.revision = (H.revision or 0) + 1 end
 	if node then
 		if node == ring.next and node.value.kind == kind and node.value.name == name then
 			node.value.time = GetTime()

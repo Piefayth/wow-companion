@@ -20,7 +20,7 @@ local PIN, DIM_PIN = 16, C.MapArt.LOOK.dimSize
 local LOOK = C.MapArt.LOOK -- the maps' one palette: a place's inside and edge, the heat map
 local G = C.Grid
 
-local E = Map.E or { EASE = 0.09, FADE = 0.15, frame = CreateFrame("Frame"), marks = {} }
+local E = Map.E or { EASE = 0.09, frame = CreateFrame("Frame"), marks = {} }
 local pins, shadows = Map.pins or {}, Map.shadows or {}
 local function texture(pool, i, layer, sub)
 	local t = pool[i]
@@ -86,15 +86,7 @@ function E.apply(s)
 end
 local placeMarks
 function E.step(_, dt)
-	if E.fading then
-		E.fading = E.fading + math.max(dt, 0)
-		UI.canvas:SetAlpha(math.min(1, E.fading / E.FADE))
-		if E.fading >= E.FADE then E.fading = nil end
-	end
-	if not (E.cur and E.target) then
-		if not E.fading then E.frame:SetScript("OnUpdate", nil) end
-		return
-	end
+	if not (E.cur and E.target) then return end
 	local k = 1 - math.exp(-math.max(dt, 0) / E.EASE)
 	E.cur.cx = E.cur.cx + (E.target.cx - E.cur.cx) * k
 	E.cur.cy = E.cur.cy + (E.target.cy - E.cur.cy) * k
@@ -103,7 +95,7 @@ function E.step(_, dt)
 		and math.abs(E.target.px / E.cur.px - 1) * math.max(E.cur.VW, E.cur.VH) < 0.5
 	if settled then
 		E.cur.cx, E.cur.cy, E.cur.px = E.target.cx, E.target.cy, E.target.px
-		if not E.fading then E.frame:SetScript("OnUpdate", nil) end
+		E.frame:SetScript("OnUpdate", nil)
 	end
 	-- mid-ease the fog and the shapes are only scaled, at any scale; laid again as it settles
 	E.easing = not settled
@@ -117,7 +109,7 @@ end
 
 -- the view of map framing box (yards: x0, y0, x1, y1, or nil for the whole map): the box with a
 -- fifth of margin, never closer than the art's own pixels, never wider than the whole map; eased to
--- from the framing shown on the same map and size, else shown at once (the art fading in)
+-- from the framing shown on the same map and size, else shown at once
 function E.fit(m, layer, w, h)
 	return math.min(w / m.w, h / (m.w * layer.layerHeight / layer.layerWidth))
 end
@@ -162,19 +154,14 @@ local function frame(map, box)
 	cx, cy = E.bound(cx, cy, px, m, layer, VW, VH)
 	E.target = { map = map, m = m, layer = layer, VW = VW, VH = VH, cx = cx, cy = cy, px = px }
 	if camera and E.cur and sameMap then
-		E.cur = E.target
+		E.cur.cx, E.cur.cy, E.cur.px, E.cur.VW, E.cur.VH = cx, cy, px, VW, VH
 	elseif E.cur and sameMap and E.cur.VW == VW and E.cur.layer == layer then
 		E.cur.VH = VH
-		E.frame:SetScript("OnUpdate", E.step)
 	else
 		E.cur = { map = map, m = m, layer = layer, VW = VW, VH = VH, cx = cx, cy = cy, px = E.target.px }
-		if not sameMap then
-			E.fading = 0
-			UI.canvas:SetAlpha(0)
-			E.frame:SetScript("OnUpdate", E.step)
-		end
 	end
 	E.easing = E.cur.cx ~= E.target.cx or E.cur.cy ~= E.target.cy or E.cur.px ~= E.target.px
+	E.frame:SetScript("OnUpdate", E.easing and E.step or nil)
 	E.apply(E.cur)
 	return UI.shownOn
 end
@@ -186,6 +173,10 @@ end
 placeMarks = function()
 	local f = UI.shownOn
 	if not f then return end
+	if E.laid == E.marks and E.paintW == f.CW and E.paintH == f.CH and E.paintMap == f.map
+		and E.paintX == UI.ox and E.paintY == UI.oy and E.paintVW == E.cur.VW and E.paintVH == E.cur.VH then return end
+	E.paintW, E.paintH, E.paintMap = f.CW, f.CH, f.map
+	E.paintX, E.paintY, E.paintVW, E.paintVH = UI.ox, UI.oy, E.cur.VW, E.cur.VH
 	local m = f.m
 	Map.scaleShapes(f.CW / m.w)
 	local marks = E.marks
@@ -322,9 +313,11 @@ function Map.heatView(hk, a, d, placed)
 	if a then
 		Store.want("map", "view:" .. key, Store.RANK.view, function()
 			local v = Store.occView(a, d, pace) or false
-			if placed then placed.heat = v end
-			Store.keep(key)
-		end, a, k)
+			return function()
+				if placed then placed.heat = v end
+				Store.keep(key)
+			end
+		end, a, k, function() return Store.heats[key] == a and E.drawn == d and E.sub and E.sub.placed == placed end)
 	end
 	if placed and placed.heat ~= nil then return placed.heat or nil end
 	-- the same creature's last, whatever ground it was held to (each re-solve draws a new ground)
@@ -469,19 +462,13 @@ function laid.lay(l)
 	for i = nl + 1, #l.lines do l.lines[i]:Hide() end
 	l.nt, l.nl, l.done = nt, nl, true
 end
--- what is shown: each wanted layer once laid, else the last laid in its slot (the same thing's), and
--- the counts the window test reads
+-- Swap the complete layer set at once, including a switch from shapes to fused art.
 function laid.show()
+	if laid.shown == laid.subject and (#laid.jobs > 0 or E.waiting and #laid.want == 0) then return end
 	local on, counts = {}, { fills = 0, lines = 0, heats = 0, opens = 0, fused = 0 }
+	laid.shown = laid.subject
 	for _, w in ipairs(laid.want) do
-		local l = w.layer
-		if l.done then
-			laid.slots[w.slot] = l
-		else
-			l = laid.slots[w.slot]
-			if not (l and l.done and l.slot == w.slot) then l = nil end
-		end
-		if l then on[l] = true end
+		if w.layer.done then on[w.layer] = true end
 	end
 	local name = { fill = "fills", fused = "fused", edge = "lines", open = "opens", heat = "heats" }
 	for _, l in ipairs(laid.pool) do
@@ -552,15 +539,17 @@ function Map.layShapes()
 	-- each wanted layer: the one laid of it, else a layer neither wanted nor standing in for one (the
 	-- longest unshown first), else a new one, laid in the page's slice
 	local thing = E.thing or ""
+	laid.subject = thing .. ":" .. tostring(f and f.map)
 	local taken = {}
+	for _, l in ipairs(laid.pool) do
+		if l.on and laid.shown == laid.subject then taken[l] = true end
+	end
 	for _, w in ipairs(want) do
 		w.slot = thing .. ":" .. w.kind .. ":" .. w.slot
 		for _, l in ipairs(laid.pool) do
 			if l.kind == w.kind and l.key == w.key and sameLook(l.look, w.look) and l.slot == w.slot then w.layer = l break end
 		end
 		if w.layer then taken[w.layer] = true end
-		local old = laid.slots[w.slot]
-		if old and old.slot == w.slot then taken[old] = true end
 	end
 	local k = f and f.CW / f.m.w
 	for _, w in ipairs(want) do
@@ -571,6 +560,7 @@ function Map.layShapes()
 			end
 			if not l then
 				l = { frame = WC.ChildFrame("Frame", UI.shapes, true), tex = {}, lines = {}, used = 0 }
+				l.frame:Hide()
 				l.frame:SetPoint("TOPLEFT")
 				l.frame:SetSize(1, 1)
 				laid.pool[#laid.pool + 1] = l
@@ -644,13 +634,13 @@ function Map.mapParts()
 		return p and missing[p] and p or nil
 	end
 	local sizes = {}
-	for slot, j in pairs(Store.jobs) do
-		local p = j.askers.map and part(slot:match("^(%a+):"))
+	Store.eachJob("map", function(slot, size)
+		local p = part(slot:match("^(%a+):"))
 		if p then
 			parts["job:" .. slot] = p
-			sizes["job:" .. slot] = j.parts
+			sizes["job:" .. slot] = size
 		end
-	end
+	end)
 	for _, l in ipairs(laid.jobs or {}) do
 		local p = PART[l.kind] or part(l.kind)
 		if p then parts["lay:" .. tostring(l.slot)] = p end
@@ -736,13 +726,13 @@ function Map.resolveFused(e, map, asker)
 				G.ShapeBox(view.shape)
 				G.Outline(view.shape, pace)
 			end
-			if (C.Facts and C.Facts()) ~= facts or T.EvidenceRev(facts, npc, map) ~= rev or C.Fused.Lookup(npc, map) ~= pack then return end
 			local published = { pack=pack, key=key, facts=facts, rev=rev, entry=fp, view=view }
-			for surface, previous in pairs(views) do
-				if previous == rec then views[surface] = published end
+			return function(askers)
+				for surface in pairs(askers) do views[surface] = published end
 			end
-			for surface in pairs(Store.jobs[slot].askers) do views[surface] = published end
-		end, facts, rev)
+		end, facts, rev, function()
+			return C.Facts() == facts and T.EvidenceRev(facts, npc, map) == rev and C.Fused.Lookup(npc, map) == pack
+		end)
 	end
 	return rec and rec.view, dim, true
 end
@@ -790,6 +780,18 @@ function E.follow()
 	E.atX, E.atY = px, py
 	frame(sub.map, not sub.whole and boxOf(sub.map, sub.placed, sub.e) or nil)
 end
+-- Compare the actual pin stream. Rows and their enclosing lists may be new on every draw.
+local function pin(layers, p, e, atlas, lit, other)
+	if layers == E then
+		E.pinCount = E.pinCount + 1
+		local old = E.marks[E.pinCount]
+		if old and old.x == p.x and old.y == p.y and old.e == e and old.atlas == atlas and old.lit == lit and old.other == other then return end
+		E.laid = nil
+		E.marks[E.pinCount] = { x=p.x, y=p.y, e=e, atlas=atlas, lit=lit, other=other }
+	else
+		layers.marks[#layers.marks + 1] = { x=p.x, y=p.y, e=e, atlas=atlas, lit=lit, other=other }
+	end
+end
 -- Both map surfaces share the fused density view or the subject's solved extent.
 function Map.placeLayers(sub, layers, asker, heat)
 	local placed = sub.placed
@@ -807,7 +809,7 @@ function Map.placeLayers(sub, layers, asker, heat)
 		layers.drawn = view.shape
 		layers.waiting = merging or nil
 		for _, p in ipairs(C.Fused.PinsInYards(view, m)) do
-			layers.marks[#layers.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true, other = unseenShipped or nil }
+			pin(layers, p, sub.e, entryAtlas(sub.e), true, unseenShipped or nil)
 		end
 		return
 	end
@@ -830,11 +832,11 @@ function Map.placeLayers(sub, layers, asker, heat)
 		end
 	end
 	if placed and not sub.e then
-		for _, p in ipairs(placed.spots) do layers.marks[#layers.marks + 1] = { x = p.x, y = p.y, atlas = sub.atlas or ART.quest, lit = true } end
+		for _, p in ipairs(placed.spots) do pin(layers, p, nil, sub.atlas or ART.quest, true) end
 	end
 	-- its pins lit (B.Pins: a thing that moves none, in every look: its ground and heat say where it is)
 	if placed and sub.e then
-		for _, p in ipairs(B.Pins(placed)) do layers.marks[#layers.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true, other = placed.claimed } end
+		for _, p in ipairs(B.Pins(placed)) do pin(layers, p, sub.e, entryAtlas(sub.e), true, placed.claimed) end
 	end
 	if placed and sub.e and sub.e.npc then layers.heatKey = { npc = sub.e.npc, map = sub.map } end
 	for i, layer in ipairs(layers.shapes) do
@@ -848,23 +850,29 @@ function Map.placeLayers(sub, layers, asker, heat)
 end
 
 local function drawMap(sub)
-	if not (sub and sub.map and C.Map(sub.map)) then return noMap() end
+	if not (sub and sub.map and C.Map(sub.map)) then
+		if UI.arriving and E.page == nav:Top() then return end
+		return noMap()
+	end
+	E.page = nav:Top()
 	UI.mini:Show()
 	local fusedView = (sub.e and sub.e.npc) and Map.peekFused(sub.e, sub.map) or nil
 	local box = not sub.whole and boxOf(sub.map, sub.placed, sub.e, fusedView) or nil
-	if not frame(sub.map, box) then return noMap() end
+	if not frame(sub.map, box) then return end
 	E.sub = sub
 	E.atX, E.atY = select(2, player())
 	-- the set's pins (each thing's B.Pins: none for one that moves), skipping the selected creature when
 	-- rendered via a fused view so the resolved fused view is the sole source of the selected creature's marks
 	local selectedKey = Map.isFusedEntry(sub.e, sub.map) and keyOf(sub.e) or nil
-	E.marks = {}
+	E.pinCount = 0
 	for _, it in ipairs(sub.set or {}) do
 		if it.e and it.map == sub.map and it.placed and (not selectedKey or keyOf(it.e) ~= selectedKey) then
-			for _, p in ipairs(B.Pins(it.placed)) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, e = it.e, atlas = entryAtlas(it.e), other = it.placed.claimed } end
+			for _, p in ipairs(B.Pins(it.placed)) do pin(E, p, it.e, entryAtlas(it.e), nil, it.placed.claimed) end
 		end
 	end
 	Map.placeLayers(sub, E, "map", UI.heat)
+	for i = #E.marks, E.pinCount + 1, -1 do E.marks[i], E.laid = nil, nil end
+	if E.laid ~= E.marks then E.pinRevision = (E.pinRevision or 0) + 1 end
 	Map.layShapes()
 	placeMarks()
 	drawArrow()
@@ -906,7 +914,6 @@ end
 -- from its middle out, then the margin round them, a few milliseconds a frame (Map.fogMore; the whole
 -- at once made the Map's push 8 to 10 ms on the real journal, 5 of them the fog).
 Map.FOG_SPAN = 1.4
-Map.FOG_VIEW_MS = 3 -- the view's share of the frame that pushes the Map
 -- one row's pieces from column c0 to c1, after the n laid (UI.fogCtx: the map and the scale laid at)
 function Map.fogRow(row, c0, c1)
 	local x = UI.fogCtx
@@ -945,23 +952,24 @@ function Map.fogRow(row, c0, c1)
 		t:SetPoint("BOTTOMRIGHT", UI.fog, "TOPLEFT", math.min((b + 1) * x.cw / 2, x.CW), -math.min(top + x.ch / 2, x.CH))
 	end)
 end
--- the rows still to lay (UI.fogCtx.left: { row, c0, c1 } each), ms of them at once (the view's), else
--- in the background's slice; the laid bounds grown to the whole once none is left
-function Map.fogMore(ms)
+-- Paint the visible rows first, under the same deadline as the rest of the page.
+function Map.fogMore()
 	local x = UI.fogCtx
 	if not (x and x.left) then return end
-	local t0 = debugprofilestop()
-	while x.at <= #x.left and (ms and debugprofilestop() - t0 < ms or not ms and not spent()) do
+	while x.at <= #x.left and not spent() do
 		local seg = x.left[x.at]
 		x.at = x.at + 1
 		Map.fogRow(seg[1], seg[2], seg[3])
 	end
-	if x.at > #x.left then x.left = nil end
+	if x.at > #x.left then
+		x.left = nil
+		for i = x.n + 1, UI.fogShown do fogs[i]:Hide() end
+		UI.fogShown = x.n
+	end
 end
 function Map.drawFog()
 	local f, map = UI.shownOn, UI.fogMap
 	local m = map and C.Map(map)
-	local n = 0
 	if f and m and f.map == map then
 		local s = G.CELL
 		local cw, ch = s / m.w * f.CW, s / m.h * f.CH
@@ -987,9 +995,6 @@ function Map.drawFog()
 		L.map, L.stamp, L.kb, L.c0, L.c1, L.r0, L.r1 = map, stamp, kb, C0, C1, R0, R1
 		local x = { m = m, clear = C.Clear(map), cw = cw, ch = ch, CW = f.CW, CH = f.CH, n = 0, left = {}, at = 1 }
 		UI.fogCtx = x
-		-- the view's rows first, from its middle out, then the margin: as many as Map.FOG_VIEW_MS of this
-		-- frame holds now, the rest in the background's slice after (cells of REACH / sqrt 2, three times the
-		-- old count, made laying the whole view 8 ms of the Map's push on the real journal)
 		local mid = math.floor((r0 + r1) / 2)
 		for k = 0, 2 * (r1 - r0) do
 			local row = k % 2 == 0 and mid + k / 2 or mid - (k + 1) / 2
@@ -1002,14 +1007,11 @@ function Map.drawFog()
 				if C1 > c1 then x.left[#x.left + 1] = { row, c1 + 1, C1 } end
 			end
 		end
-		Map.fogMore(Map.FOG_VIEW_MS)
-		n = x.n
 	else
-		UI.fogCtx = nil
+		UI.fogCtx, UI.fogLaid.map = nil, nil
+		for i = 1, UI.fogShown do fogs[i]:Hide() end
+		UI.fogShown = 0
 	end
-	for i = n + 1, UI.fogShown do fogs[i]:Hide() end
-	UI.fogShown = n
-	if n == 0 and not (UI.fogCtx and UI.fogCtx.left and #UI.fogCtx.left > 0) then UI.fogLaid.map = nil end
 end
 -- the Map drawn: the chosen thing (or ground) framed with the player, every thing of the set a pin,
 -- the chosen lit, the fog, the band
@@ -1165,9 +1167,9 @@ end
 function MP.hover(x, y)
 	local f = UI.shownOn
 	if not f then return MP.clear() end
-	if MP.x == x and MP.y == y and MP.ox == UI.ox and MP.oy == UI.oy and MP.cw == f.CW and MP.marks == E.marks then return end
+	if MP.x == x and MP.y == y and MP.ox == UI.ox and MP.oy == UI.oy and MP.cw == f.CW and MP.marks == E.pinRevision then return end
 	MP.clear()
-	MP.x, MP.y, MP.ox, MP.oy, MP.cw, MP.marks = x, y, UI.ox, UI.oy, f.CW, E.marks
+	MP.x, MP.y, MP.ox, MP.oy, MP.cw, MP.marks = x, y, UI.ox, UI.oy, f.CW, E.pinRevision
 	local hits = MP.hits(x, y)
 	MP.over = hits
 	if MP.down and not MP.same(MP.down, hits) then MP.down = nil end

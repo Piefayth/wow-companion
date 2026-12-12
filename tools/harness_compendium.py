@@ -242,7 +242,7 @@ GetServerTime = function() return NOW end
 -- runs over several frames as in the game, never all in the frame that draws (the critique's
 -- third round: a stand-in that solved every place at once hid a queue that stalled the list)
 CLOCK = 0
-debugprofilestop = function() CLOCK = CLOCK + 1.5 return CLOCK end
+debugprofilestop = function() CLOCK = CLOCK + 0.01 return CLOCK end
 -- the game's seconds: the clock's (book_replay makes CLOCK the wall's own, a function)
 GetTime = function() if type(CLOCK) == "number" then return CLOCK / 1000 end return CLOCK() end
 InCombatLockdown = function() return false end
@@ -604,7 +604,20 @@ local haul = {
 		run("gather", 3, 0, { [104] = { n = 3, q = 6 } }), run("fish", 0, 0, {}), run("open", 0, 0, {}) } },
 	all = { k = 90, runs = { run("kill", 90, 2400, { [101] = { n = 40, q = 120 }, [102] = { n = 1, q = 1 } }),
 		run("gather", 14, 0, { [104] = { n = 14, q = 30 } }), run("fish", 5, 0, { [105] = { n = 5, q = 5 } }), run("open", 1, 40, {}) } } }
-WC.LootData = { Mob = function(id) return model(id, 87) end,
+WC.LootData = { LootSamples = function(item, npc)
+	local samples = {}
+	if npc then
+		for i, section in ipairs(model(npc,87).sections) do
+			for _, d in ipairs(section.drops) do
+				if not item or d.id == item then
+					samples[#samples+1] = { type=i==1 and "drop" or "skin", npc=npc, item=d.id,
+						drops=d.n, of=section.times, denominator="windows" }
+				end
+			end
+		end
+	end
+	return samples
+end, Mob = function(id) return model(id, 87) end,
 	-- the catches on MAP by the areas the game named (Durotar, and one it names not)
 	FishAreas = function(map) if map == MAP then return { [14] = 3, [99] = 1 } end return {} end,
 	-- the same corpses as Mob's, nothing priced
@@ -677,10 +690,7 @@ def setup(seed, plant=False, claims=False, chunks=None, packs=False, closed=0, h
         part = re.search(r"(?ms)^(\s*)function WC\.%s\(.*?^\1end$" % name, engine)
         lua.execute(part.group(0))
     lua.execute(Path(CORE, "Background.lua").read_text(encoding="utf-8"))
-    # the background's one budget in this clock's units: it moves 1.5 a reading, so the game's 3 ms
-    # would be two readings a frame, every job's turn spent before it began; twelve is the share the
-    # journal, the places and the index each had of a frame before they were one budget (4 each)
-    lua.execute("WC.SLICE = 12")
+    # The synthetic clock advances 10 microseconds per probe under the actual frame budget.
     # a background job that throws is a problem of Core's (Board.lua): here, the test's failure
     lua.execute("WC.Problem = WC.Problem or function(text) error(text, 0) end")
     lua.execute(Path(CORE, "ItemNames.lua").read_text(encoding="utf-8"))

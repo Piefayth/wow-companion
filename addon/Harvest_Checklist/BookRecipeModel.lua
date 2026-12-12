@@ -37,17 +37,6 @@ function Recipe.recipeRow(spell, right)
 	return { key = key, name = C.Recipes[spell][1], right = right or Recipe.learnShort(spell), icon = Recipe.recipeIcon(spell),
 		mark = (knownBy(spell)), link = { spell = spell }, go = P.thing(key) }
 end
--- All entry points use the same distinction: a cast can prove the recipe but
--- cannot identify a teacher; a pattern in the client does not prove a lesson.
-function Recipe.recipeWitness(spell)
-	local baked = C.Recipes[spell][4]
-	if baked then return baked end
-	if Store.book.crafts and Store.book.crafts[spell] then return "Cast by a player" end
-	for _, known in pairs(Store.book.recipes or {}) do
-		if known[spell] then return "Known by a player" end
-	end
-	if Store.book.trainerSpells and Store.book.trainerSpells[spell] then return "Trainer offered" end
-end
 local function teachers(spell)
 	local tutors = {}
 	for _, id in ipairs(C.RecipeTrainers[spell] or {}) do tutors[id] = true end
@@ -55,13 +44,15 @@ local function teachers(spell)
 	return tutors
 end
 function Recipe.recipeAnswer(spell)
-	return { witness=Recipe.recipeWitness(spell), listedBy=teachers(spell),
+	return { witness=FX.recipeWitness(spell), listedBy=teachers(spell),
 		patterns=C.RecipePatterns[spell], official=C.RecipeNotices[spell],
 		noticeSource=C.RecipeNotices[spell] and C.RecipeNoticeSource }
 end
 function Recipe.recipeRows(ids, right)
 	local rows = {}
-	for _, spell in ipairs(ids or {}) do rows[#rows + 1] = Recipe.recipeRow(spell, right) end
+	for _, spell in ipairs(ids or {}) do
+		if FX.recipeWitness(spell) then rows[#rows + 1] = Recipe.recipeRow(spell, right) end
+	end
 	return rows
 end
 -- The game can answer a schematic after its profession data finishes loading.
@@ -70,12 +61,6 @@ function Recipe.recipe(spell)
 	if not Recipe.recipes[spell] then Recipe.recipes[spell] = R.Recipe(spell) end
 	return Recipe.recipes[spell]
 end
--- The evidence pack's facts of item id (WowCompanion_Items' Availability; its reader drops each
--- fact's typed key, so a fact's kind is told here by its words, tools/item_availability.py's):
--- { loaded (the pack is), batch (its stamp), lines (each fact's words), seen (a copy was: any
--- observed fact), ah (the newest day a listing was read), vendors (NPC IDs the player saw selling
--- it), quests ({ [quest] = the day it was offered | true: only listed }), recipes (spells the client
--- lists), looted, made (the newest day of each), used }
 local MONTHS = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
 -- "2026-12-04" as "4 Dec"; nil for other words
 function Recipe.dayOf(s)
@@ -89,31 +74,18 @@ local function newer(a, b)
 end
 local factsMemo = {}
 function Recipe.itemFacts(id)
-	local evidence, batch = Src.ItemAvailability(id)
+	local evidence, batch, _, types = Src.ItemAvailability(id)
 	local f = factsMemo[id]
-	if f and f.evidence == evidence and f.batch == batch then return f end
-	f = { evidence = evidence, loaded = batch ~= nil, batch = batch, lines = {}, seen = false, vendors = {}, quests = {}, recipes = {} }
-	for line in (evidence or ""):gmatch("[^\t]+") do
-		f.lines[#f.lines + 1] = line
-		local d = line:match("(%d+%-%d+%-%d+)$")
-		local listed = line:match("^Listed in quest (%d+) reward data")
-		local given, gd = line:match("^Reward offered by quest (%d+) (%S+)")
-		local npc = line:match("^Listed by vendor (%d+)")
-		local spells = line:match("^Recipe in client data: ([%d, ]+)")
-		if listed then
-			listed = tonumber(listed)
-			if f.quests[listed] == nil then f.quests[listed] = true end
-		elseif given then
-			f.seen, f.quests[tonumber(given)] = true, gd
-		elseif spells then
-			for s in spells:gmatch("%d+") do f.recipes[#f.recipes + 1] = tonumber(s) end
-		else
+	if f and f.types == types and f.batch == batch then return f end
+	f = { evidence=evidence, loaded=batch ~= nil, batch=batch, types=types, lines={}, seen=false }
+	for _, fact in ipairs(types or {}) do
+		f.lines[#f.lines+1] = fact.text
+		local kind = fact.key:match("^observed:(.+)")
+		if kind then
 			f.seen = true
-			if line:find("^Auction listing") then f.ah = newer(f.ah, d)
-			elseif npc then f.vendors[#f.vendors + 1] = tonumber(npc)
-			elseif line:find("^Recorded in loot %d") then f.looted = newer(f.looted, d)
-			elseif line:find("^Crafted") then f.made = newer(f.made, d)
-			elseif line:find("^Used by a player") then f.used = true end
+			local date = fact.text:match("(%d%d%d%d%-%d%d%-%d%d)$")
+			if kind == "ah" then f.ah = newer(f.ah, date)
+			elseif kind == "harvest-loot" then f.looted = newer(f.looted, date) end
 		end
 	end
 	factsMemo[id] = f
@@ -159,14 +131,6 @@ function Recipe.makeWays(id)
 	end
 	return out
 end
--- whether anyone was seen finishing quest q: this character, or other players' records of where it is
--- handed in (EG Link's enders, recorded from hand-ins)
-local function questFinished(q)
-	if R.QuestDone(q) then return true end
-	local c = C.Claims.Quest(q)
-	return c ~= nil and #(c.enders or {}) > 0
-end
-
 -- An item's first way to get it, short, for a row in a list or a search (the design's right column:
 -- "AH 1g 88s", "Gorhak, Desolace", "drops", "quest reward", "no known source"): its words and
 -- whether no source is known (the row then in the unseen slate). Cheap: the newest scan, the
@@ -181,14 +145,14 @@ function Recipe.itemWayShort(id)
 		if now.cheapest then return "AH " .. money(now.cheapest), false end
 	end
 	local ci = C.Claims.Item(id)
-	local npc = (ci and ci.vendors[1]) or f.vendors[1]
+	local npc = ci and ci.vendors[1]
 	if npc then
 		local name, place = npcName(npc), Recipe.srcPlace("npc:" .. npc)
 		if name then return place and ("%s, %s"):format(name, place) or name, false end
 		return "sold by a vendor", false
 	end
 	for _, m in ipairs(Recipe.makeWays(id)) do
-		if m.witness or #m.teachers > 0 or m.known or f.seen then return m.line, false end
+		if m.witness then return m.line, false end
 	end
 	local kinds = {}
 	for _, key in ipairs(ci and ci.loot or {}) do
@@ -203,13 +167,8 @@ function Recipe.itemWayShort(id)
 		if kinds[w[1]] then return w[2], false end
 	end
 	if f.looted then return "drops", false end
-	local listed, given = false, false
-	for q, v in pairs(f.quests) do
-		if v ~= true or questFinished(q) then given = true else listed = true end
-	end
-	if given then return "quest reward", false end
+	if next(Store.rewardsFor(id)) then return "quest reward", false end
 	if not localReady then return "", false end
-	if listed then return "quest reward, quest not seen done", true end
 	if f.ah then return "seen at the auction house", false end
 	if f.seen then return "source not known", false end
 	if not f.loaded then return "", false end
@@ -301,22 +260,15 @@ function Recipe.itemSellers(id, named)
 		end
 		out[#out + 1] = s
 	end
-	for _, e in ipairs(FX.byItem[id] or {}) do
+	for _, e in ipairs(Store.itemSources(id)) do
 		local w = e.npc and e.vendor and wareIn(e.vendor.rows, id)
 		if w then add(e.npc, w, true) end
-	end
-	local f = Recipe.itemFacts(id)
-	for _, npc in ipairs(f.vendors) do
-		local e = Store.entryOf("npc:" .. npc)
-		local w = e and e.vendor and wareIn(e.vendor.rows, id)
-		if w then add(npc, w, true) end
 	end
 	local ci = C.Claims.Item(id)
 	for _, npc in ipairs(ci and ci.vendors or {}) do
 		local v = C.Claims.Vendor(npc)
 		add(npc, v and wareIn(v.rows, id), false)
 	end
-	for _, npc in ipairs(f.vendors) do add(npc, nil, false) end
 	return out
 end
 -- the cheapest known price of one of item id: the house's newest scan, or a seller's coin price; and
@@ -420,12 +372,6 @@ Recipe.LEARN_NONE = "Who teaches it: not known."
 function Recipe.learnItSection(spell)
 	local rows = {}
 	local sec = { label = "Learn it", right = "", rows = rows }
-	-- the journal read and its own vendors indexed: the trainers and sellers others recorded are read
-	-- from their packs directly, never waiting on every claim being filed (26 s, round 21)
-	if not (C.Ready() and FX.localItemsReady()) then
-		rows[1] = { key = "learn:checking", note = Recipe.CHECKING, pending = true }
-		return sec
-	end
 	local mine, other = knownBy(spell)
 	if mine then rows[#rows + 1] = { key = "learn:you", note = "You know this." }
 	elseif other then rows[#rows + 1] = { key = "learn:another", note = "Another of your characters knows this." } end
@@ -460,7 +406,9 @@ function Recipe.learnItSection(spell)
 				atlas = ATLAS.vendor, go = P.thing(P.GET_KEY.sell .. ":" .. item) }
 		end
 	end
-	if #teachers == 0 and not patterns and not mine then
+	if not FX.localItemsReady() then
+		rows[#rows+1] = { key = "learn:checking", note = Recipe.CHECKING, pending = true }
+	elseif #teachers == 0 and not patterns and not mine then
 		rows[#rows + 1] = { key = "learn:none", note = Recipe.LEARN_NONE }
 		rows[#rows + 1] = { key = "learn:none:why", note = "No trainer has been seen offering it, and the game lists no pattern for it." }
 	end
@@ -519,7 +467,7 @@ Recipe.NOBODY = "Nobody has been seen making or teaching it."
 function Recipe.recipeHead(spell)
 	local _, group = Recipe.recipeGroupOf(spell)
 	local rows = { { key = "head:recipe", kind = "fact", name = C.Recipes[spell][1], right = "", icon = Recipe.recipeIcon(spell), link = { spell = spell } } }
-	if not Recipe.recipeWitness(spell) then rows[2] = { key = "head:nobody", note = Recipe.NOBODY } end
+	if not FX.recipeWitness(spell) then rows[2] = { key = "head:nobody", note = Recipe.NOBODY } end
 	return { label = group[1], right = "skill " .. Recipe.skillWords(spell), head = true, rows = rows }
 end
 function Recipe.recipeSections(spell)
@@ -542,7 +490,7 @@ function Recipe.teachesSection(id)
 	if not spells then return nil end
 	local rows = {}
 	for _, spell in ipairs(spells) do
-		if C.Recipes[spell] then rows[#rows + 1] = Recipe.recipeRow(spell, R.SkillLineName(C.ProfessionSpells[spell]) or "") end
+		if C.Recipes[spell] and FX.recipeWitness(spell) then rows[#rows + 1] = Recipe.recipeRow(spell, R.SkillLineName(C.ProfessionSpells[spell]) or "") end
 	end
 	for _, spell in ipairs(spells) do
 		local said = Recipe.noticeWords(spell)
@@ -591,4 +539,4 @@ end
 
 Recipe.CHECKING = "Checking what is known…"
 Recipe.npcName, Recipe.teacherRow, Recipe.knownBy = npcName, teacherRow, knownBy
-Recipe.questFinished, Recipe.materialsCost = questFinished, materialsCost
+Recipe.materialsCost = materialsCost

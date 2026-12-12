@@ -37,9 +37,8 @@ local function crossWords()
 end
 -- Hold the places back: the list waits on them, showing no rows, its status saying so; let go, its
 -- rows show once, in their order, with nothing left waited on.
-local places=c.BookStore.loading.places
-local release=assert(places.work)
-places.work=function() return false end
+local release=c.BookStore.solve
+c.BookStore.solve=function() return false end
 WINDOW=CreateFrame("Frame")
 p:Show(); p.scripts.OnShow(p)
 u.scroll:SetHeight(HEIGHT)
@@ -57,7 +56,7 @@ for i=1,3 do
     p.pad.move(0,1); p.pad.crossDown(); c.BookRedraw()
     assert(n:Depth()==depth and u.vscroll==0 and chrome()==initialChrome)
 end
-places.work=release
+c.BookStore.solve=release
 local ready
 for i=1,2000 do
     tick()

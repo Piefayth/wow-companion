@@ -58,74 +58,53 @@ local function before(a, b)
 	return a.lower < b.lower
 end
 local function build(c, request)
-	local function pace()
-		if debugprofilestop() >= M.stop then coroutine.yield() end
-	end
+	local pace = Store.pace
 	FX.collect(c, pace)
-	if not c.sorted then
-		if not c.sort then
-			-- Home can read the index during any merge pass.
-			local order = {}
-			for i, r in ipairs(c.rows) do
-				order[i] = r
-				if i % FX.SPELL_BATCH == 0 then pace() end
-			end
-			c.sort = WC.Sorting(order, before)
-		end
-		-- Same merge quantum as BookMarket.
-		while not WC.SortSome(c.sort, 400) do pace() end
-		c.sorted, c.sort = c.sort.out, nil
-	end
 	local text, filter = request.text, request.filter
 	local needle, mask = C.Find.Lower(text), S.Kinds[filter]
 	local items = { field(text) }
-	local live, extra = c.live, c.extra
 	local numeric = tonumber(needle)
-	table.sort(extra, before)
-	local function include(r)
-		local observation = live[r.id]
-		if (filter == "all" or filter == "monster" and (r.seen or observation and observation.seen)
-			or mask and bit.band(r.kinds, mask) ~= 0)
+	local order = {}
+	for i=1,#c.rows+#c.extra do
+		local r = c.rows[i] or c.extra[i-#c.rows]
+		local live = c.live[r.id]
+		if (filter == "client" or c.verified[r.id] or live)
+			and (filter == "all" or filter == "client" or filter == "monster" and (r.seen or live and live.seen)
+				or mask and bit.band(bit.bor(r.kinds, live and live.kinds or 0), mask) ~= 0)
 			and (needle == "" or r.lower:find(needle, 1, true) or r.id == numeric) then
-			if not r.spec then
-				r.spec = M.spec(r.id, r.name)
-				r.spec.subtext = r.subtext
-			end
-			items[#items + 1] = r.spec
+			order[#order+1] = r
 		end
-	end
-	local j = 1
-	for i, r in ipairs(c.sorted) do
-		while extra[j] and before(extra[j], r) do include(extra[j]) j = j + 1 end
-		include(r)
 		if i % FX.SPELL_BATCH == 0 then request.at = i pace() end
 	end
-	for i = j, #extra do include(extra[i]) end
+	local sort = WC.Sorting(order, before)
+	while not WC.SortSome(sort, 400) do request.share = sort.share pace() end
+	for i, r in ipairs(sort.out) do
+		if not r.spec then
+			r.spec = M.spec(r.id, r.name)
+			r.spec.subtext = r.subtext
+		end
+		items[#items+1] = r.spec
+		if i % FX.SPELL_BATCH == 0 then pace() end
+	end
 	Row.Slots(items, pace)
-	-- The viewport gets the next frame to itself.
+	-- Publish in a fresh frame so laying out the viewport has the full slice.
 	coroutine.yield()
-	request.items = items
-	if text == "" then c.views[filter] = items end
-	return true
+	return function()
+		request.items = items
+		if text == "" then c.views[filter] = items end
+		Store.dirty("list")
+	end
 end
-function M.work(stop)
-	-- The catalogue, journal work and the visible page share this frame.
-	if not M.request then return true end
-	M.stop = math.min(stop, debugprofilestop() + WC.SLICE / 3)
-	if debugprofilestop() >= M.stop then return false end
-	return M.request.run()
-end
-M.run = M.run or function(stop) return M.work(stop) end
 Store.loading.reader("spells", {
 	words = "Finding spells",
 	pending = function(ent)
 		local q = M.request
-		return ent.place.set == "spells" and q and not q.items and q.filter == (ent.filter or "all") and q.text == (ent.find or "")
+		return ent.place.set == "spells" and q and Store.pending("spells") and q.filter == (ent.filter or "all") and q.text == (ent.find or "")
 	end,
 	progress = function()
 		local c = M.request.catalog
 		-- Three phases: names, sort, membership.
-		return #c.rows + c.total * (c.sorted and 1 or c.sort and c.sort.share or 0) + (M.request.at or 0), 3 * c.total
+		return #c.rows + c.total * (M.request.share or 0) + (M.request.at or 0), 3 * c.total
 	end,
 })
 
@@ -133,9 +112,10 @@ function M.list(ent)
 	local filter, text = ent.filter or "all", ent.find or ""
 	local chips = {
 		{ key = "recent", name = "Recent " .. H.size, sample = "Recent " .. H.limit },
-		{ key = "all", name = "All" }, { key = "spell", name = "Spells" }, { key = "aura", name = "Auras" },
+		{ key = "all", name = "Verified" }, { key = "spell", name = "Spells" }, { key = "aura", name = "Auras" },
 		{ key = "talent", name = "Talents" }, { key = "monster", name = "Monster" },
 		{ key = "class", name = "Class" }, { key = "profession", name = "Profession" }, { key = "item", name = "Item" },
+		{ key = "client", name = "All client" },
 	}
 	local c = FX.spells()
 	local items
@@ -147,11 +127,13 @@ function M.list(ent)
 		items = text == "" and c.views[filter] or nil
 		if items then M.request = nil else
 			local q = M.request
-			if not q or q.live ~= c.live or q.filter ~= filter or q.text ~= text then
-				q = { catalog = c, live = c.live, filter = filter, text = text }
-				q.run = coroutine.wrap(function() return build(c, q) end)
+			if not q or q.live ~= c.live or q.filter ~= filter or q.text ~= text or not q.items and not Store.pending("spells") then
+				local last = q and q.filter == filter and q.text == text and (q.items or q.last)
+				q = { catalog = c, live = c.live, filter = filter, text = text, last = last }
 				M.request = q
-				WC.Background(M.run, nil, true, true)
+				Store.want("spells", "spells", Store.RANK.spells, function() return build(c, q) end, q, nil,
+					function() return M.request == q and c == FX.spells() and q.live == c.live end)
+				Store.wake()
 			end
 			items = q.items
 		end
@@ -160,13 +142,14 @@ function M.list(ent)
 	if filter == "recent" and H.size == 0 then
 		items[2] = { key = "recent:empty", note = "No spells observed this session." }
 	end
-	return { items = items or { field(text) }, waiting = not items, chips = chips, chip = filter,
+	local held = M.request and M.request.last
+	return { items = items or held or { field(text) }, waiting = not items, chips = chips, chip = filter,
 		clear = text ~= "", count = count }
 end
 
 -- Counts are combat-log events. A start need not succeed and a live
 -- observation may be the very same cast, so neither inflates cast counts.
-local function observations(packed, live, key, row)
+local function observations(packed, live, session, key, row)
 	local out, seen = {}, {}
 	local function add(id, p, v)
 		local words = {}
@@ -175,19 +158,21 @@ local function observations(packed, live, key, row)
 			if p.cast > 0 then words[#words + 1] = Fmt.plural(p.cast, "cast", "casts") end
 			if p.aura > 0 then words[#words + 1] = Fmt.plural(p.aura, "aura", "auras") end
 		end
-		if v then words[#words + 1] = "Recent " .. v.kind end
+		if v then words[#words + 1] = "Recent " .. v.kind
+		elseif session and session[id] then words[#words + 1] = "This session" end
 		out[#out + 1] = row(id, table.concat(words, " · "), v)
 	end
 	for _, p in ipairs(packed) do seen[p[key]] = p end
 	for _, v in ipairs(live) do
 		local id = v[key]
-		if id then add(id, seen[id], v) seen[id] = nil end
+		if id then add(id, seen[id], v) seen[id] = false end
 	end
 	for _, p in ipairs(packed) do if seen[p[key]] then add(p[key], p) end end
+	for id in pairs(session or {}) do if seen[id] == nil then add(id) end end
 	return out
 end
 function M.ofCreature(npc)
-	return observations(S.OfCreature(npc), H.RecentOfCreature(npc), "spell", function(id, right)
+	return observations(S.OfCreature(npc), H.RecentOfCreature(npc), H.byNpc[npc], "spell", function(id, right)
 		return M.row(id, nil, right)
 	end)
 end
@@ -204,6 +189,7 @@ function M.tip(id)
 	local name = P.spellName(id, info, packed)
 	local lines = { { left = name }, icon = info.iconID or R.SpellIcon(id) or Fmt.NO_ICON,
 		kind = Fmt.join(nil, "#" .. id, packed.subtext, badges(packed.kinds)) }
+	if not FX.spellSeen(id) then lines[#lines+1] = {left="Game data only"} end
 	R.LoadSpell(id)
 	local tip = R.SpellTip(id)
 	if #tip > 1 then
@@ -232,9 +218,11 @@ function M.sections(id)
 	local function section(label, rows)
 		if #rows > 0 then out[#out + 1] = { label = label, right = tostring(#rows), rows = rows } end
 	end
-	section("Cast by", observations(S.CastersOf(id), H.RecentCastersOf(id), "npc", caster))
+	section("Cast by", observations(S.CastersOf(id), H.RecentCastersOf(id), H.evidence[id] and H.evidence[id].casters, "npc", caster))
 	local items, talents = {}, {}
-	for _, item in ipairs(S.ItemsOf(id)) do items[#items + 1] = Row.Door(P.itemRow(item)) end
+	for _, item in ipairs(S.ItemsOf(id)) do
+		if Store.itemSeen(item) then items[#items + 1] = Row.Door(P.itemRow(item)) end
+	end
 	section("Items", items)
 	for _, t in ipairs(S.TalentsOf(id)) do
 		local classes = {}
@@ -248,6 +236,6 @@ function M.sections(id)
 	end
 	section("Talents", talents)
 	section("Taught by", Recipe.teacherSections(id)[1].rows)
-	if C.Recipes[id] then section("Recipes", { Row.Door(Recipe.recipeRow(id)) }) end
+	if C.Recipes[id] and FX.recipeWitness(id) then section("Recipes", { Row.Door(Recipe.recipeRow(id)) }) end
 	return out
 end

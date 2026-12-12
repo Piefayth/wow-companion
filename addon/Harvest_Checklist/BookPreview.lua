@@ -394,7 +394,7 @@ local function previewContents()
 		return
 	end
 	UI.peekSpell = nil
-	if top.place.kind == "chart" then MK.priceVisit(top.place) end
+	if top.place.kind == "chart" then UI.priceVisit(top.place) end
 	local item = Src.Market() and previewItem(it, top)
 	local q = MK.visit
 	if not (q and q.place == top.place and q.id == item) then q = nil end
@@ -641,7 +641,6 @@ function Preview.layout(kind, paneW, paneH)
 	UI.mini:SetSize(w, h)
 	UI.chart:SetSize(w, h)
 	if chartMouse then chartFilters(nav:Top()) end
-	E.cur = nil
 end
 
 function Preview.updateMapGuide()
@@ -661,7 +660,7 @@ function Preview.bind(view, stack)
 	UI.chartRefresh:SetScript("OnClick", function()
 		local ent = nav:Top()
 		if WC.Mouse() and ent.place.kind == "chart" and MK.visit and MK.visit.place == ent.place then
-			MK.priceVisit(ent.place, true); UI.drawShown()
+			UI.priceVisit(ent.place, true); UI.drawShown()
 		end
 	end)
 	for _, button in ipairs({ UI.chartHouse, UI.chartRange }) do

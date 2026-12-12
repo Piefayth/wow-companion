@@ -208,7 +208,7 @@ local function trail(where)
 	if (page.pad.circle ~= nil) ~= (nav:Depth() > 1) then problem("%s: circle set %s at depth %d", where, tostring(page.pad.circle ~= nil), nav:Depth()) end
 end
 -- a thing's page: its sections in the design's order, a long one cut to its first rows and a door
-local ORDER = { Instance = 0, Creature = 0, Quest = 0, Item = 0, ["Get it"] = 0, ["Learn it"] = 0, ["Make it"] = 1, Makes = 2, ["How we know"] = 9, Records = 0, Credits = 9, ["Made from"] = 0, Gives = 4, Asks = 4, ["For it"] = 5, Where = 7, Yours = 1, Price = 1, ["Units seen gone"] = 1, ["Used in"] = 5, Services = 1, Sells = 2, Teaches = 3, Quests = 4, Drops = 5, Gave = 5, ["Sold by"] = 2, ["Dropped by"] = 5,
+local ORDER = { Instance = 0, Creature = 0, Quest = 0, Item = 0, ["Get it"] = 0, ["Learn it"] = 0, ["Make it"] = 1, Makes = 2, ["How we know"] = 9, Records = 0, Credits = 9, ["Made from"] = 0, Rewards = 4, ["Choose one"] = 4, Reputation = 4, Asks = 4, ["For it"] = 5, Where = 7, Yours = 1, Price = 1, ["Units seen gone"] = 1, ["Used in"] = 5, Services = 1, Sells = 2, Teaches = 3, Quests = 4, Drops = 5, Gave = 5, ["Sold by"] = 2, ["Dropped by"] = 5,
 	["Comes from"] = 5, ["Taught by"] = 3, ["Given by"] = 2, ["Handed in at"] = 3, ["To fill in"] = 6, In = 7, ["Seen in"] = 7,
 	["Flies to"] = 2, ["Refused to open"] = 3, Encounter = 3, Made = 5, Crafted = 5, ["Where crafted"] = 5, ["Variants seen"] = 5 }
 -- an NPC's or object's page (the design of 2026-12-08 + round 2 command/fact separation): where it is
@@ -267,7 +267,7 @@ local function check(where, press)
 	-- a list of this map's things holds every thing of its filter seen here
 	if p.kind == "list" and p.set == "nearby" then
 		local seenHere, listed = 0, 0
-		for _, t in ipairs({ C.BookStore.book.npcs, C.BookStore.book.objects }) do
+		for _, t in ipairs({ C.BookStore.catalogue.npcs, C.BookStore.catalogue.objects }) do
 			for _, e in pairs(t) do if e.maps[MAP] and B.Holds(e, nav:Top().filter or "all") then seenHere = seenHere + 1 end end
 		end
 		local last, group
@@ -416,7 +416,7 @@ if depthSeen < 2 then problem("no place deeper than a list was reached") end
 -- the page names what it drops, its counts and rates a level down): the cursor down every row, the
 -- preview drawn for each (a rate's interval)
 do
-	local facts, picks = C.BookStore.book, {}
+	local facts, picks = C.BookStore.catalogue, {}
 	for id, e in pairs(facts.npcs) do
 		if not e.unseen and id % 2 == 0 and C.BookLootModel.killWorth(id) and (not picks.npc or id < picks.npc) then picks.npc = id end
 	end
@@ -480,13 +480,13 @@ if WEST and not UNCHECKED_TILE then problem("home: no tile showed the nearest un
 -- the planted holiday creature (60, only seen while event 141 was on, none on since): known as the
 -- holiday's, said so on its row and preview, and the guide never sent there while it is not on
 if WEST then
-	local e = C.BookStore.book.npcs[60]
+	local e = C.BookStore.catalogue.npcs[60]
 	local when, on = e and C.BookFormat.during(e)
 	if not (when == "Children's Week" and not on) then problem("holiday: creature 60 reads %s, on %s", tostring(when), tostring(on)) end
 	if e then
 		C.BookGuide.start({ e = e, map = MAP, key = "npc:60", name = "Holiday creature" })
 		if C.BookGuide.cur then problem("holiday: the guide went to a holiday's creature while its holiday is not on") end
-		local seen = C.BookStore.book.npcs[3]
+		local seen = C.BookStore.catalogue.npcs[3]
 		if seen and C.BookFormat.during(seen) then problem("holiday: creature 3, seen with no holiday on, reads as a holiday's") end
 	end
 end
@@ -614,6 +614,8 @@ end
 if a and b then
 	C.BookList.choose(a)
 	while E.frame.scripts.OnUpdate do E.frame.scripts.OnUpdate(E.frame, 1 / 60) end
+	local initial = E.cur
+	local x, y, px = initial.cx, initial.cy, initial.px
 	C.BookList.choose(b)
 	local cur, target = E.cur, E.target
 	if not (cur and target) then problem("an ease: no framing")
@@ -633,7 +635,7 @@ if a and b then
 			gx, gy, gp = nx, ny, np
 		end
 		if E.frame.scripts.OnUpdate then problem("an ease still running after %d frames", steps)
-		elseif steps == 0 then problem("an ease: a new framing was shown at once")
+		elseif steps == 0 and (x ~= target.cx or y ~= target.cy or px ~= target.px) then problem("an ease: a new framing was shown at once")
 		elseif steps > 60 then problem("an ease took %d frames, over a second", steps) end
 		EASED = steps
 	end
@@ -840,7 +842,7 @@ do
 		local row = s.rows[s.j0]
 		return (row[1] + 0.5) * s.step, (s.j0 + 0.5) * s.step
 	end
-	local e4 = C.BookStore.book.npcs[4]
+	local e4 = C.BookStore.catalogue.npcs[4]
 	local p4 = e4 and C.Places.Places(C.Facts(), MAP, m, 4)
 	if p4 and #p4.spots == 0 and p4.areas[1] then
 		local places = GD.places(p4)
@@ -914,9 +916,12 @@ do
 							looks[q.j], there[q.j] = looks[q.j] or {}, there[q.j] or {}
 							looks[q.j][q.i], there[q.j][q.i] = counts[n][2], counts[n][1]
 						end
-						local f = C.Facts()
-						local kept = f.occ["4:" .. MAP]
-						f.occ["4:" .. MAP] = { answer = { step = S, looks = looks, there = there } }
+						local kept = C.Places.OccupancyKept
+						local sample = { step = S, looks = looks, there = there }
+						C.Places.OccupancyKept = function(f, map, id)
+							if map == MAP and id == 4 then return sample, true end
+							return kept(f, map, id)
+						end
 						local sx, sy = picked[5].x, picked[5].y -- inside, on the cold square
 						stand(sx, sy)
 						SAID = {}
@@ -987,7 +992,7 @@ do
 						end
 						GD.stop()
 						WC.Aim.Crown = handOn
-						f.occ["4:" .. MAP] = kept
+						C.Places.OccupancyKept = kept
 					end
 				end
 			end
@@ -995,7 +1000,7 @@ do
 	elseif WEST then
 		problem("planted creature 4 is not known by an area alone")
 	end
-	local e13 = C.BookStore.book.npcs[13]
+	local e13 = C.BookStore.catalogue.npcs[13]
 	local p13 = e13 and C.Places.Places(C.Facts(), MAP, m, 13)
 	if p13 and #p13.spots == 2 then
 		local places = GD.places(p13)
@@ -1174,7 +1179,7 @@ end
 -- moves, so its page's preview lays its Weakly ground, made from scratch, with a reader that never
 -- finishes spending every frame's slice
 do
-	local e7 = C.BookStore.book.npcs[7]
+	local e7 = C.BookStore.catalogue.npcs[7]
 	local p7 = e7 and C.BookStore.placeOf(e7, MAP)
 	if p7 and p7.moved then
 		local busy = { words = "Busy", pending = function() return false end, progress = function() return 0, 1 end,
@@ -1351,7 +1356,7 @@ do
 		-- B.FACTS): the need's list holds the yeses, then under "Not checked yet" the unchecked, each
 		-- saying what would check it; never an empty list while either is there
 		local n, want_ = 0, {}
-		for _, t in ipairs({ C.BookStore.book.npcs, C.BookStore.book.objects }) do
+		for _, t in ipairs({ C.BookStore.catalogue.npcs, C.BookStore.catalogue.objects }) do
 			for _, e in pairs(t) do
 				local a = FX.answers(e, p)
 				-- Profession trainers is a level (its professions, doors): the things on it are the
@@ -1603,7 +1608,7 @@ for _ = 1, 600 do
 end
 if not C.BookIndex.claimsDone then problem("claims never folded") end
 local book = C.BookStore.book
-local v, w, s8 = book.npcs[900], book.npcs[901], book.npcs[8]
+local v, w, s8 = C.BookStore.catalogue.npcs[900], C.BookStore.catalogue.npcs[901], C.BookStore.catalogue.npcs[8]
 if not (v and v.unseen and B.KindOf(v) == "vendor") then problem("claimed vendor 900: unseen %s kind %s", tostring(v and v.unseen), tostring(v and B.KindOf(v))) end
 if not (w and w.unseen and B.KindOf(w) == "creature") then problem("claimed wolf 901: unseen %s kind %s", tostring(w and w.unseen), tostring(w and B.KindOf(w))) end
 if not (s8 and not s8.unseen and s8.claims) then problem("seen vendor 8: unseen %s, claims %s", tostring(s8 and s8.unseen), tostring(s8 and s8.claims)) end
@@ -1706,8 +1711,8 @@ local function rowsOf(key, label)
 end
 local asks, asked = rowsOf("quest:777", "Asks")
 if not (asks and #asks.rows == 2 and asked:find("Kill x3", 1, true) and asked:find("Bring x2", 1, true)) then problem("quest 777's Asks: %s", asked) end
-local gives, given = rowsOf("quest:777", "Gives")
-if not (gives and given:find("item:2589", 1, true) and given:find("cq:money", 1, true)) then problem("quest 777's Gives: %s", given) end
+local gives, given = rowsOf("quest:777", "Rewards")
+if not (gives and given:find("item:2589", 1, true) and given:find("reward:coin", 1, true) and given:find("reward:xp=1450 XP", 1, true)) then problem("quest 777's Gives: %s", given) end
 local by, byWords = rowsOf("quest:777", "Given by")
 if not (by and byWords:find("npc:900", 1, true)) then problem("quest 777's Given by: %s", byWords) end
 local at, atWords = rowsOf("quest:777", "Handed in at")
@@ -1824,12 +1829,15 @@ local _, services = rowsOf("npc:900", "Services")
 if not services:find("svc:blackMarketAuctioneer", 1, true) then problem("the claimed vendor's Services: %s", services) end
 local _, fished = rowsOf("getfish:159", "Fished in (EG Link)")
 if not (fished .. ","):find("ci:fishing:" .. MAP .. "=2 of 6,", 1, true) then problem("item 159's Fished in (EG Link): %s", fished) end
--- our quests: what quest 1 gave (its turn-in's coin and experience over its window's) and took; the
--- creature quest 3's tooltip named, where its objective ticked and its area; quest 5's kind and line
-local _, gave = rowsOf("quest:1", "Gives")
-for _, want in ipairs({ "q:reward:105=", "q:choice:106=a choice", "q:choice:107=a choice  x2", "q:currency:5=x2", "q:spell:900=", "q:skill=5",
-	"q:coin=160c", "q:xp=950" }) do
-	if not ("," .. gave .. ","):find("," .. want .. ",", 1, true) then problem("quest 1's Gives lacks %s: %s", want, gave) end
+do
+local _, gave = rowsOf("quest:1", "Rewards")
+for _, want in ipairs({ "reward:item:105=", "q:currency:5=x2", "q:spell:900=", "q:skill=5" }) do
+	if not ("," .. gave .. ","):find("," .. want .. ",", 1, true) then problem("quest 1's Rewards lacks %s: %s", want, gave) end
+end
+local _, choices = rowsOf("quest:1","Choose one")
+assert(choices == "reward:choice:106=,reward:choice:107=x2",choices)
+local _, paid = rowsOf("questknown:1","Records")
+assert(paid:find("qhow:personal=950 XP",1,true) and paid:find("160c",1,true),paid)
 end
 local _, took = rowsOf("quest:1", "Asks")
 if took ~= "q:took:104=x3" then problem("quest 1's Asks: %s", took) end
@@ -1919,13 +1927,13 @@ if six:find("q:line", 1, true) then problem("quest 6's unnamed line shown: %s", 
 -- Gives: this character's records alone; another's newer window never mixed in, and a quest only
 -- another character handed in says so
 B.Add(book, { kind = "handin", src = "npc", id = 2, quest = 1, rewards = { [108] = 1 }, coin = 999, xp = 1 }, NOW + 40, "c2")
-local _, gave1 = rowsOf("quest:1", "Gives")
-if gave1:find("108", 1, true) or not gave1:find("q:coin=160c", 1, true) then problem("quest 1's Gives mixed in another character's: %s", gave1) end
+local _, gave1 = rowsOf("quest:1", "Rewards")
+if gave1:find("108", 1, true) or gave1:find("reward:coin", 1, true) then problem("quest 1's Gives mixed in another character's: %s", gave1) end
 B.Add(book, { kind = "handin", src = "npc", id = 2, quest = 9, coin = 50, xp = 300 }, NOW + 50, "c2")
-local nine = section("quest:9", "Gives")
-if not (nine and nine.right == "another character" and #nine.rows == 2) then problem("quest 9's Gives, another character's: %s", tostring(nine and nine.right)) end
+local nine = section("questknown:9", "Records")
+assert(nine.rows[1].name=="Other character's offer" and nine.rows[1].right:find("300 XP",1,true))
 local _, theirs = rowsOf("quest:777", "Quest")
-for _, want in ipairs({ "cq:zone=Durotar", "cq:race=yours", "cq:xp=1450" }) do
+for _, want in ipairs({ "cq:zone=Durotar", "cq:race=yours" }) do
 	if not theirs:find(want, 1, true) then problem("quest 777's Quest lacks %s: %s", want, theirs) end
 end
 local _, theirs8 = rowsOf("quest:778", "Quest")
@@ -1939,7 +1947,7 @@ end
 QUEST_ASKS = 0
 local zq = {}
 for i, r in ipairs(C.BookZoneModel.zoneQuestRows(MAP)) do if i <= 2 then zq[#zq + 1] = r.key .. "=" .. r.right end end
-if table.concat(zq, ",") ~= "quest:1000=,quest:1001=" then problem("the zone's quests by level: %s", table.concat(zq, ",")) end
+if table.concat(zq, ",") ~= "quest:1000=,quest:1003=" then problem("the zone's quests by level: %s", table.concat(zq, ",")) end
 local named = {}
 for _, r in ipairs(C.BookZoneModel.zoneQuestRows(MAP)) do if r.quest == 777 or r.quest == 778 then named[#named + 1] = r.key .. "=" .. r.right end end
 if table.concat(named, ",") ~= "quest:777=level 12,quest:778=level 13  Durotar  Alliance" then problem("the zone's quests logged here: %s", table.concat(named, ",")) end
@@ -1952,7 +1960,7 @@ UI.push(C.BookPlaces.list("zonequests", MAP, "Test Zone: quests"))
 frames(2)
 if QUEST_ASKS > 60 then problem("a zone's %d quests asked the game for %d titles at once", #C.BookZoneModel.zoneQuestRows(MAP), QUEST_ASKS) end
 while C.BookNav:Depth() > 1 do UI.pop() end
-local clam = book.objects[903]
+local clam = C.BookStore.catalogue.objects[903]
 if not (clam and clam.unseen) then problem("the claimed clam 903: %s", tostring(clam and clam.unseen)) end
 local _, opened = rowsOf("getopen:159", "Comes from (EG Link)")
 if not (opened:find("ci:object:903", 1, true) and opened:find("ci:object:904", 1, true)) then problem("item 159's Comes from (EG Link): %s", opened) end
@@ -2272,6 +2280,11 @@ do
 	C.BookRedraw()
 	frames(1)
 	if asks ~= 1 then problem("a draw of item 159's page asked the game what it is %d times", asks) end
+	-- Resolve any earlier shared index request before simulating a cache miss.
+	for _, f in ipairs(FRAMES) do
+		if f.events and f.events.ITEM_DATA_LOAD_RESULT then f.scripts.OnEvent(f, "ITEM_DATA_LOAD_RESULT", 159, true) end
+	end
+	frames(30)
 	asks, UNSENT = 0, true
 	C.BookRedraw()
 	frames(1)
@@ -2291,16 +2304,14 @@ do
 	asks, loads = 0, 0
 	answer(false)
 	if asks ~= 0 or loads ~= 0 then problem("an item the game cannot send: its answer drew the page and asked again (%d reads, %d asks)", asks, loads) end
-	-- and its page drawn again, or opened again, asks for it no more (asked once, whoever asks)
+	-- Reopening during the shared cooldown must not send another request.
 	C.BookRedraw()
 	frames(1)
 	UI.pop()
 	UI.push(C.BookPlaces.thing("item:159"))
 	frames(2)
 	if loads ~= 0 then problem("an item the game cannot send was asked for %d times more as its page was drawn and opened again", loads) end
-	-- and the index: an entry waiting on an item's name asks for it once; the game's answer that it
-	-- cannot send it ends that wait for good (the entry indexed again asked again, answered again,
-	-- with the window shut too)
+	-- Failed answers must not create a request loop in the index either.
 	do
 		local FX = C.BookIndex
 		local waiting, any = nil, 0
@@ -2323,11 +2334,15 @@ do
 			if asked ~= 0 then problem("an item the game cannot send was asked for %d times more by the index", asked) end
 		end
 	end
+	CLOCK = CLOCK + 11000
 	C.BookRedraw()
 	frames(1)
+	if loads ~= 1 then problem("item retry after cooldown made %d requests", loads) end
 	asks, loads = 0, 0
+	UNSENT = nil
 	answer(true)
-	if asks ~= 1 then problem("an item's arrival drew its page %d times", asks) end
+	-- One read by ItemNames validates the arriving data, one paints its page.
+	if asks ~= 2 then problem("expected validation and repaint after item arrival, got %d reads", asks) end
 	UNSENT = nil
 	C_Item.GetItemInfo, C_Item.RequestLoadItemDataByID = info, load
 	C.BookRedraw()
@@ -2440,9 +2455,9 @@ do
 	-- words only All recipes answers, under Made or taught: one row that switches the chip
 	local only
 	for _, spell in ipairs(C.LineRecipes[LW]) do
-		if not C.BookRecipeModel.recipeWitness(spell) then
+		if not C.BookIndex.recipeWitness(spell) then
 			local q, other = C.Recipes[spell][1]:lower(), false
-			for _, s2 in ipairs(C.LineRecipes[LW]) do if C.BookRecipeModel.recipeWitness(s2) and C.BookItemModel.recipeMatch(s2, q) then other = true break end end
+			for _, s2 in ipairs(C.LineRecipes[LW]) do if C.BookIndex.recipeWitness(s2) and C.BookItemModel.recipeMatch(s2, q) then other = true break end end
 			if not other then only = C.Recipes[spell][1] break end
 		end
 	end
@@ -2701,22 +2716,19 @@ if not (flies and #flies.rows == 1 and flown:find("cflight:6", 1, true) and flow
 -- a seen thing: where other players saw it, hints beside its own places
 if #C.BookStore.othersAt(s8, MAP) ~= 1 then problem("the seen vendor's others' places: %d, want 1", #C.BookStore.othersAt(s8, MAP)) end
 -- Drop Tables' counts: their own sections beside EG Link's, the beta's share said, never summed
--- drops a kill, as values: others' corpses (with loot of those looked at, unknown; a group's corpses
--- alone, its share from the lone corpses), each item's looted, a kill and each in columns; a quest
--- item by its own quest's counts, never the key's; Drop Tables' with loot from its solo kills, groups
--- apart, its coin a kill; nothing a kill where no kills are counted
+-- Keep observed windows, quantities and corpse coverage separate.
 local function sec(key, label) local s = section(key, label) return s and table.concat(s.cols or {}, "|") or "none" end
 local _, theirDrops = rowsOf("npcknown:901", "Drops (EG Link)")
-for _, want in ipairs({ "ckills:npc:901=9 of 11", "cunknown:npc:901=1", "item:159=2 of 5|33%|3" }) do
+for _, want in ipairs({ "ckills:npc:901=9 of 11", "cunknown:npc:901=1", "item:159=2 of 5|3" }) do
 	if not theirDrops:find(want, 1, true) then problem("the wolf's Drops (others) lack %s: %s", want, theirDrops) end
 end
-if sec("npcknown:901", "Drops (EG Link)") ~= "Looted|A kill|Each" then problem("the wolf's Drops (others) columns: %s", sec("npcknown:901", "Drops (EG Link)")) end
+if sec("npcknown:901", "Drops (EG Link)") ~= "Looted|Each" then problem("the wolf's Drops (others) columns: %s", sec("npcknown:901", "Drops (EG Link)")) end
 local _, groupDrops = rowsOf("npcknown:901", "Drops, in groups (EG Link)")
-for _, want in ipairs({ "ckills:npc:901|group=3", "item:159=1 of 3|27%" }) do
-	if not groupDrops:find(want, 1, true) then problem("the wolf's Drops, in groups (others) lack %s: %s", want, groupDrops) end
+for _, want in ipairs({ "ckills:npc:901|group=3", "item:159=1 of 3" }) do
+	if groupDrops:find("%%") or not groupDrops:find(want, 1, true) then problem("the wolf's Drops, in groups (others) lack %s: %s", want, groupDrops) end
 end
 local _, onQuest = rowsOf("npcknown:901", "Drops, on its quest (EG Link)")
-if onQuest:find("item:159", 1, true) or not onQuest:find("item:2934=5 of 20|25%", 1, true) then
+if onQuest:find("item:159", 1, true) or not onQuest:find("item:2934=5 of 20", 1, true) then
 	problem("the wolf's Drops, on its quest (others): its quest item by the key's mixed counts, or its other drop missing: %s", onQuest)
 end
 local forQuest
@@ -2725,21 +2737,21 @@ for _, s in ipairs(SECTIONS_MADE("npcknown:901")) do
 		for _, r in ipairs(s.rows) do if r.key == "item:159" then forQuest = table.concat(r.cols, "|") end end
 	end
 end
-if forQuest ~= "3 of 4|60%" then problem("the wolf's quest item by its quest's own counts: %s", tostring(forQuest)) end
+if forQuest ~= "3 of 4" then problem("the wolf's quest item by its quest's own counts: %s", tostring(forQuest)) end
 local _, byWords2 = rowsOf("getdrop:159", "Dropped by (EG Link)")
-if not byWords2:find("ci:npc:901=2 of 5|33%|3|", 1, true) then problem("item 159's Dropped by (EG Link): %s", byWords2) end
+if not byWords2:find("ci:npc:901=2 of 5|3|", 1, true) then problem("item 159's Dropped by (EG Link): %s", byWords2) end
 local qBy
 for _, s in ipairs(SECTIONS_MADE("getdrop:159")) do
 	if s.label:find("^Dropped by, on its quest, for ") then qBy = select(2, rowsOf("getdrop:159", s.label)) end
 end
-if not (qBy and qBy:find("ci:npc:901|quest|q777=3 of 4|60%", 1, true)) then problem("item 159's Dropped by its quest: %s", tostring(qBy)) end
+if not (qBy and qBy:find("ci:npc:901|quest|q777=3 of 4", 1, true)) then problem("item 159's Dropped by its quest: %s", tostring(qBy)) end
 local _, fromWords = rowsOf("getopen:159", "Comes from (EG Link)")
 if fromWords:find("%%") or not fromWords:find("ci:object:904=3 of 3|2|", 1, true) then
 	problem("item 159's Comes from (EG Link), no kills there, a shared slot's units uncounted: %s", fromWords)
 end
 -- Drop Tables' solo kills throughout (with loot, coin, looted, a kill), its groups' apart with no share
 local _, dtDrops = rowsOf("npcknown:901", "Drops (Drop Tables)")
-for _, want in ipairs({ "cdt:kills=6 of 7", "cdt:coin=6c", "cdt:withcoin=5 of 6", "item:159=2 of 6|29%|2" }) do
+for _, want in ipairs({ "cdt:kills=6 of 7", "cdt:coin=6c", "cdt:withcoin=5 of 6", "item:159=2 of 6|2" }) do
 	if not dtDrops:find(want, 1, true) then problem("the wolf's Drops (Drop Tables) lack %s: %s", want, dtDrops) end
 end
 local _, dtGroups = rowsOf("npcknown:901", "Drops, in groups (Drop Tables)")
@@ -2747,7 +2759,7 @@ if not (dtGroups:find("cdt:groups=3", 1, true) and (dtGroups .. ","):find("item:
 	problem("the wolf's Drops, in groups (Drop Tables): %s", dtGroups)
 end
 local _, dtBy2 = rowsOf("getdrop:159", "Dropped by (Drop Tables)")
-if not dtBy2:find("cdt:opened:901=2 of 6|29%|2|", 1, true) then problem("item 159's Dropped by (Drop Tables): %s", dtBy2) end
+if not dtBy2:find("cdt:opened:901=2 of 6|2|", 1, true) then problem("item 159's Dropped by (Drop Tables): %s", dtBy2) end
 local _, dtByGroups = rowsOf("getdrop:159", "Dropped by, in groups (Drop Tables)")
 if not dtByGroups:find("cdt:groups:901=1 of 2|2|", 1, true) then problem("item 159's Dropped by, in groups (Drop Tables): %s", dtByGroups) end
 -- a quest item by EG Link's flag with no quest's own counts: no share a kill, never the key's mixed one
@@ -2755,7 +2767,7 @@ local flagged
 for _, r in ipairs((section("npcknown:901", "Drops, on its quest (EG Link)") or { rows = {} }).rows) do
 	if r.key == "item:3000" then flagged = r.cols end
 end
-if not (flagged and flagged[1] == "2 of 20" and flagged[2] == "") then problem("the quest-flagged item 3000: %s", flagged and table.concat(flagged, "|") or "none") end
+if not (flagged and flagged[1] == "2 of 20" and not flagged[2]) then problem("the quest-flagged item 3000: %s", flagged and table.concat(flagged, "|") or "none") end
 -- values, never phrases (others', Drop Tables' and our own counts)
 for _, key in ipairs({ "npc:901", "item:159", "npcknown:901", "npcloot:901" }) do
 	for _, s in ipairs(SECTIONS_MADE(key)) do
@@ -2788,7 +2800,7 @@ for _, s in ipairs(SECTIONS_MADE("npc:901")) do
 	for _, r in ipairs(s.rows) do if (r.right or ""):find("%", 1, true) then problem("the wolf's %s row %s gives a rate: %s", s.label, tostring(r.key), r.right) end end
 end
 if C.BookPlaces.thingName("npcloot:901") ~= C.BookPlaces.thingName("npc:901") .. ": what it gives" then problem("the wolf's drops' level is called %s", C.BookPlaces.thingName("npcloot:901")) end
-local only = book.npcs[902]
+local only = C.BookStore.catalogue.npcs[902]
 if not (only and only.unseen and B.KindOf(only) == "creature") then problem("Drop Tables' creature 902: unseen %s", tostring(only and only.unseen)) end
 local oit = only and C.BookPlaces.thingRow(only, MAP, true, 500, 500)
 if not (oit and oit.placed and oit.placed.claimed and #oit.placed.areas == 1) then problem("Drop Tables' creature 902's place: %s", tostring(oit and oit.placed)) end
@@ -2867,7 +2879,7 @@ do
 	local m = C.Map(MAP)
 	local ours = C.Places.Places(C.Facts(), MAP, m, 907)
 	if ours and #ours.spots > 0 then problem("the glimpsed vendor: Harvest's place has spots, the case untested") end
-	local e = C.BookStore.book.npcs[907]
+	local e = C.BookStore.catalogue.npcs[907]
 	if not (e and not e.unseen and e.claims) then problem("the glimpsed vendor: not seen, or no claim") else
 		local GD = C.BookGuide
 		for _ = 1, 60 do
@@ -3227,7 +3239,10 @@ C.Records.Reader = function(text)
 	local read, at = reader(text)
 	return function(fn, stop) if held.journal then return false end return read(fn, stop) end, at
 end
-local NAMES = { ["Building the search"] = "search", ["Finding where things stand"] = "places", ["Reading the market"] = "market" }
+local solve, index = C.BookStore.solve, C.BookIndex.work
+C.BookStore.solve = function(...) if not held.places then return solve(...) end end
+C.BookIndex.work = function(...) if not held.search then return index(...) end end
+local NAMES = { ["Reading the market"] = "market" }
 for _, r in ipairs(C.BookStore.loading.R) do
 	local name, work = NAMES[r.words], r.work
 	if name and work then r.work = function(ent) if held[name] then return false end return work(ent) end end
@@ -3419,6 +3434,12 @@ def hidden_loading():
         local c = HarvestChecklist
         c.Read(); c.BookStore.wake()
         local atFirstClaim
+        local solve = c.Places.Places
+        c.Places.Places = function(...)
+            CLOCK = CLOCK + WC.SLICE
+            coroutine.yield()
+            return solve(...)
+        end
         for i = 1, 6000 do
             startupFrame(1/60)
             local fx = c.BookIndex
@@ -3440,15 +3461,11 @@ def cold_search():
         local fx = c.BookIndex
         local tried, work = false, c.BookStore.searchWork
         c.BookStore.searchWork = function()
-            if c.Ready() and fx.job and c.NpcIndexReady() then tried = true end
+            if fx.job and not fx.built then tried = true end
             return work()
         end
-        for _, r in ipairs(c.BookStore.loading.R) do
-            if r.words == "Building the search" then
-                local fill = r.work
-                r.work = function() if tried then return fill() end end
-            end
-        end
+        local index = fx.work
+        fx.work = function(...) if tried then return index(...) end end
         BOOKPAGE.shown = true; BOOKPAGE.scripts.OnShow(BOOKPAGE)
         fx.search("claimed cloth")
         for i = 1, 6000 do

@@ -63,6 +63,7 @@ local NONE = {}
 -- from there; times are the server's when the record was written.
 function T.Facts()
 	return {
+		interactions = {}, -- NPC -> usable positions, distinct from creature sightings
 		lives = {},    -- life:map -> { npc, map, bounds = { bound, ... }, has (bound's, the ones held), events
 		               -- (bound's), first, last }: one creature's life (Harvest's Edges.lua), the bounds its
 		               -- edges and windows set on one map and the server's times of its first and last; life
@@ -92,22 +93,19 @@ function T.Facts()
 		               -- where the player stood at each sighting of it (T.When's chances outside its holidays)
 		reads = {},    -- npc -> { holidays, ... }: the holidays on at each read of its shop whole (an index in
 		               -- holidays; T.When's for a ware)
-		chance = {},   -- key -> { set, [map] = { pos, pts } } how far T.When has looked under set (its holidays as
-		               -- it last looked), or true once a chance was found
-		looks = {},    -- map -> { n (its path points counted), cells = { [j] = { [i] = looks } } }: T.Occupancy's
 		touched = {},  -- npc -> a count of its edges folded (T.Occupancy's answer made again when it grew)
 		rev = {},      -- npc:map -> revision and latest located chunk
-		occ = {},      -- npc:map -> { touched, n, answer }: T.Occupancy's, kept while neither grew
-		               -- (and tiers, T.Tiers' memo of the creature it last made, made when it first asks)
 	}
 end
--- facts f as the records made them, for the journal's checkpoint (Checkpoint.lua): the same tables but
--- the readers' memos (chance, looks, occ, tiers), which a reader makes again when it asks
-function T.Kept(f)
-	local out = {}
-	for k, v in pairs(f) do out[k] = v end
-	out.chance, out.looks, out.occ, out.tiers = {}, {}, {}, nil
-	return out
+-- Derived readers share work for one installed fold without writing into it.
+local readers = setmetatable({}, { __mode = "k" })
+local function derived(f)
+	local memo = readers[f]
+	if not memo then
+		memo = { chance={}, looks={}, occ={} }
+		readers[f] = memo
+	end
+	return memo
 end
 -- a UI session's state as its records are folded in order (its header first)
 local function scopeOf(f, scope)
@@ -450,7 +448,7 @@ end
 -- measured to come in) of a place the player stood at a sighting of it; for a ware, a whole read of
 -- its shop with none of set on. Without one, being seen only during set proves nothing: a holiday on
 -- through every record (a week's Call to Arms: every creature seen that week was "its") is no
--- holiday's creature. Looked for incrementally (f.chance: the places and points already compared
+-- holiday's creature. Looked for incrementally (derived(f).chance: the places and points already compared
 -- under set; a narrower set looks again, since a point under a holiday it dropped is outside it), and
 -- once found it holds (a point outside a set is outside every narrower one). Only the points in the
 -- squares round the thing's places are looked at, and of them only those walked under holidays none
@@ -458,13 +456,13 @@ end
 -- creature's first ask walked the map's whole path, and To do's first open stood for seconds on a
 -- town's holiday creatures, 2026-12-09).
 local function chance(f, key, set)
-	local c = f.chance[key]
+	local c = derived(f).chance[key]
 	if c == true then return true end
 	if key:sub(1, 5) == "ware:" then
 		local npc = tonumber(key:match("^ware:(%d+):"))
 		for _, i in ipairs(f.reads[npc] or {}) do
 			if not T.During(set, f.holidays[i]) then
-				f.chance[key] = true
+				derived(f).chance[key] = true
 				return true
 			end
 		end
@@ -473,7 +471,7 @@ local function chance(f, key, set)
 	if not sizeOf then return false end
 	if not c or c.set ~= set then
 		c = { set = set }
-		f.chance[key] = c
+		derived(f).chance[key] = c
 	end
 	for map, at in pairs(f.seenAt[key] or {}) do
 		local P, m = f.paths[map], sizeOf(map)
@@ -508,7 +506,7 @@ local function chance(f, key, set)
 										local q = places[k2]
 										if n <= pts and q <= pos then break end
 										if near(P, n, at, q, m) then
-											f.chance[key] = true
+											derived(f).chance[key] = true
 											return true
 										end
 									end
@@ -569,6 +567,27 @@ end
 -- changed. The table, with SEEN's (where a thing was seen), is the kinds Places reads (T.KINDS): a
 -- kind it handles is declared by having a handler, so the journal's read never skips one it reads.
 local byKind = {}
+byKind.interaction = function(f, rec)
+	if rec.src ~= "npc" or not (rec.map and rec.id and rec.what) then return false end
+	local surface = HarvestChecklist.Sources.InteractionSurface(rec)
+	if not surface then return false end
+	local list = f.interactions[rec.id] or {}
+	f.interactions[rec.id] = list
+	list[#list+1] = {map=rec.map, art=rec.art, service=rec.what, repair=rec.repair, surface=surface}
+	return true
+end
+function T.Surfaces(f, npc, map, inst, art, service)
+	local out
+	for _, v in ipairs(f.interactions[npc] or {}) do
+		local matches = not service or service == v.service or service == "repair" and v.service == "merchant" and v.repair
+			or type(service) == "table" and service[v.service]
+		if matches and v.map == map and v.surface.c == inst and (not v.art or v.art == art) then
+			out = out or {}
+			out[#out+1] = v.surface
+		end
+	end
+	return out
+end
 byKind.unit = function(f, rec, time, scope, reach)
 	-- placed only under trusted settings (trusted), where a plate's sighting is its life's "in"
 	-- edge too (Harvest's Units.lua and Edges.lua read the same NAME_PLATE_UNIT_ADDED): the edge
@@ -1122,7 +1141,7 @@ local scratch = { ax = {}, ay = {}, lo = {}, hi = {}, t = {}, ms = {}, keys = {}
 	cells = {}, kx0 = {}, kx1 = {}, ky0 = {}, ky1 = {}, kcx = {}, kcy = {}, kr = {}, ke = {},
 	rates = {}, seen = {}, part = {} } -- T.Tiers' flat arrays and tables, emptied, never made anew
 local function empty(t) for k in pairs(t) do t[k] = nil end end
--- What T.Tiers keeps of the creature it last made (f.tiers, a reader's memo: T.Kept drops it), so the
+-- What T.Tiers keeps of the creature it last made (one memo per fold), so the
 -- next solve of the same creature (its records grew: a new sighting, a kill while farming) works out only
 -- what changed: { id, map, runs = { [life] = { [stretch] = run } }, floor = { [square] = ground } }. A run
 -- is one stretch of one life's sightings worked out: { n (its sightings), v (its life's speed), cells (the
@@ -1131,10 +1150,10 @@ local function empty(t) for k in pairs(t) do t[k] = nil end end
 -- grows with every look) is made again each time. One creature's alone (every creature's kept was what a
 -- session's browsing piled up, T.Occupancy's lesson).
 local function memoOf(f, map, id)
-	local memo = f.tiers
+	local memo = derived(f).tiers
 	if not (memo and memo.id == id and memo.map == map) then
 		memo = { id = id, map = map, runs = setmetatable({}, { __mode = "k" }), floor = {} }
-		f.tiers = memo
+		derived(f).tiers = memo
 	end
 	return memo
 end
@@ -1145,7 +1164,7 @@ end
 -- tier's fragments dropped, each made a shape)
 T.TIERS_LAST = 4
 function T.TiersParts(f, map, movers)
-	local P, L = f.paths[map], f.looks[map]
+	local P, L = f.paths[map], derived(f).looks[map]
 	local total = T.TIERS_LAST + (P and #P.x - (L and L.n or 0) or 0)
 	for _, l in ipairs(movers or NONE) do
 		for _, e in ipairs(l.events) do
@@ -1517,12 +1536,12 @@ end
 -- sampled interaction distances, spell ranges and plate reach put the square's middle in its ring.
 -- Older journals carry calm edge state forward until disturbed (l.from) or the plate leaves. A
 -- holiday's creature only counts the looks made while its holiday was on. Counts, never a probability
--- without its sample: { step, looks (the map's looks, f.looks[map].cells, shared by every creature),
+-- without its sample: { step, looks (the map's looks, derived(f).looks[map].cells, shared by every creature),
 -- outs (the looks of the stretches it was seen disturbed on, each the map's layer of that stretch,
--- f.looks[map].of[stretch], shared too), less (with a holiday: every look it does not count), there },
+-- derived(f).looks[map].of[stretch], shared too), less (with a holiday: every look it does not count), there },
 -- each { [j] = { [i] = n } }, read through T.OccAt and T.OccEach; nil when nothing was looked at. pace as T.Places';
--- counted(n), when given, as each n of the map's path points not counted before is (T.Tiers' parts). Kept (f.occ) until its edges
--- or the path grow: the looks of the map's path are counted once for every creature (f.looks), each new
+-- counted(n), when given, as each n of the map's path points not counted before is (T.Tiers' parts). Kept (derived(f).occ) until its edges
+-- or the path grow: the looks of the map's path are counted once for every creature (derived(f).looks), each new
 -- point added; a creature keeps only its own counts (each kept a copy of every square looked at, 1 to
 -- 2.4 MB a creature, and a session's browsing kept them all: 103 MB in the replay, 2026-12-05). A kept
 -- answer reads the map's looks as they stand, a point or two ahead of its own counts until made again.
@@ -1706,7 +1725,7 @@ function T.Crown(...)
 end
 -- T.Occupancy's answer kept for id on map and whether it still holds (true: nothing grew since)
 function T.OccupancyKept(f, map, id)
-	local c = f.occ[id .. ":" .. map]
+	local c = derived(f).occ[id .. ":" .. map]
 	local P = f.paths[map]
 	if not c then return nil, false end
 	return c.answer, c.touched == (f.touched[id] or 0) and c.n == (P and #P.x or 0) and c.during == T.When(f, "npc:" .. id)
@@ -1716,12 +1735,12 @@ function T.Occupancy(f, map, m, id, pace, only, counted)
 	if not P then return nil end
 	local G = HarvestChecklist.Grid
 	local S, R = G.SHAPE, G.REACH
-	local N = #P.x
+	local N, touched = #P.x, f.touched[id] or 0
 	-- the map's looks, every creature's, each point counted once
-	local L = f.looks[map]
+	local L = derived(f).looks[map]
 	if not L then
 		L = { n = 0, cells = {}, of = {} }
-		f.looks[map] = L
+		derived(f).looks[map] = L
 	end
 	local told = L.n
 	while L.n < N do
@@ -1740,7 +1759,7 @@ function T.Occupancy(f, map, m, id, pace, only, counted)
 	if pace then pace() end
 	local key = id .. ":" .. map .. (only and ":moving" or "")
 	local during = T.When(f, "npc:" .. id)
-	local c = f.occ[key]
+	local c = derived(f).occ[key]
 	if c and c.touched == (f.touched[id] or 0) and c.n == N and c.during == during then return c.answer end
 	-- this creature's: the stretches it was seen disturbed on, and its holiday
 	local lives, out = {}, {}
@@ -1835,7 +1854,7 @@ function T.Occupancy(f, map, m, id, pace, only, counted)
 		if any then break end
 	end
 	if not any then answer = nil end
-	f.occ[key] = { touched = f.touched[id] or 0, n = N, during = during, answer = answer }
+	derived(f).occ[key] = { touched = touched, n = N, during = during, answer = answer }
 	return answer
 end
 
