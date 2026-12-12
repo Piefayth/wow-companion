@@ -718,9 +718,7 @@ function Store.onRecord(rec, time, character)
 	if rec.kind == "handin" and side then fileRewards(rec.quest, Store.book.quests[rec.quest]) end
 	if C.Ready() and (rec.kind == "recipes" or rec.kind == "craft" or rec.kind == "trainer" or rec.kind == "handin" or rec.kind == "vendor" or rec.kind == "loot") then
 		if rec.kind ~= "loot" and rec.kind ~= "vendor" then FX.catalog = nil end
-		if not FX.indexRecord(rec) then
-			FX.namesDone, FX.namesJob, FX.built = nil, nil, false
-		end
+		FX.indexRecord(rec)
 		Store.dirty("list")
 		Store.wake()
 	end
@@ -896,7 +894,8 @@ function Store.localItemWork()
 				end
 			end
 			li.done, li.run = true, nil
-			FX.catalog, FX.namesDone, FX.namesJob, FX.built = nil, nil, nil, false
+			FX.catalog = nil
+			if C.LoadLog.read.restored then FX.indexLocalItems() end
 			Store.dirty("list")
 			return true
 		end)
@@ -1463,7 +1462,8 @@ do
 		"PLAYER_REGEN_ENABLED", "TOOLTIP_DATA_UPDATE", "UNIT_NAME_UPDATE", "NAME_PLATE_UNIT_ADDED",
 	}, function(_, event, arg, success)
 		if event == "SPELLS_CHANGED" then
-			FX.catalog, FX.namesDone, FX.namesJob, FX.built = nil, nil, nil, false
+			FX.catalog = nil
+			FX.indexKnownRecipes()
 			Store.dirty("list")
 			Store.wake()
 		elseif event == "ITEM_DATA_LOAD_RESULT" then
