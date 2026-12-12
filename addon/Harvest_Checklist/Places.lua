@@ -96,7 +96,7 @@ function T.Facts()
 		               -- it last looked), or true once a chance was found
 		looks = {},    -- map -> { n (its path points counted), cells = { [j] = { [i] = looks } } }: T.Occupancy's
 		touched = {},  -- npc -> a count of its edges folded (T.Occupancy's answer made again when it grew)
-		rev = {},      -- npc:map -> revision and latest observation time
+		rev = {},      -- npc:map -> revision and latest located chunk
 		occ = {},      -- npc:map -> { touched, n, answer }: T.Occupancy's, kept while neither grew
 		               -- (and tiers, T.Tiers' memo of the creature it last made, made when it first asks)
 	}
@@ -125,7 +125,7 @@ local heldEvents -- index of this record's holidays in f.holidays
 local function bound(l, has, rec, lo, hi, rd, ev)
 	local e = now.event
 	if not e then
-		e = { t = now.t, visit = now.visit, ms = rec.ms, sk = now.sk, x = rec.x, y = rec.y,
+		e = { seq = now.seq, t = now.t, visit = now.visit, ms = rec.ms, sk = now.sk, x = rec.x, y = rec.y,
 			lo = lo, hi = hi, rd = rd or nil }
 		ev[#ev + 1], now.event = e, e
 	else
@@ -157,16 +157,20 @@ local function observed(f, npc, map, located)
 	local r = f.rev[key] or { n = 0 }
 	f.rev[key] = r
 	r.n = r.n + 1
-	if located then r.last = math.max(now.t or 0, r.last or 0) end
+	if located then r.located = now.seq or false end
 	if T.PlaceDirty then T.PlaceDirty(npc, map) end
 end
 function T.EvidenceRev(f, npc, map)
 	local r = f and npc and map and f.rev[npc .. ":" .. map]
 	return r and r.n or 0
 end
-function T.HasLiveEvidence(f, map, id, after)
+-- One facts tree belongs to one installation. Only numbered observations can be packed.
+local function unpacked(seq, through)
+	return not through or not seq or seq > through
+end
+function T.HasLiveEvidence(f, map, id, through)
 	local r = f and id and map and f.rev[id .. ":" .. map]
-	return r ~= nil and r.last ~= nil and (not after or after <= 0 or r.last > after)
+	return r ~= nil and r.located ~= nil and unpacked(r.located, through)
 end
 -- a sighting of creature npc no life names: lo to hi yards from the record's place
 local function sight(f, npc, rec, lo, hi, scope)
@@ -553,7 +557,7 @@ end
 local add
 function T.Add(f, rec, time, scope, reach, events)
 	local sc = scope and f.scopes[scope]
-	now.t, now.sk = time, sc and sc.sk or scope
+	now.t, now.sk, now.seq = time, sc and sc.sk or scope, f.seq
 	now.visit, now.event = nil, nil
 	heldEvents = holidayOf(f, events)
 	local when = seenWhen(f, rec, events)
@@ -590,8 +594,8 @@ end
 local function observation(f, rec, time, scope, reach, row)
 	local sc = scope and f.scopes[scope]
 	if not sc or not (rec.sample or sc.trust) then return false end
-	if rec.loading then
-		-- no bound, but a run it ends is ended
+	if rec.loading ~= false then
+		-- Only a known non-loading observation can give a bound.
 		local id = scope and rec.life and ("%s:%s"):format(scope, rec.life)
 		local key = id and rec.map and ("%s:%s"):format(f.guids[id] or id, rec.map)
 		local l = key and f.lives[key]
@@ -609,7 +613,7 @@ local function observation(f, rec, time, scope, reach, row)
 	f.touched[l.npc] = (f.touched[l.npc] or 0) + 1
 	sc.sk = sc.sk or scope .. "#" .. sc.stretch
 	local ran = rec.edge and plate(f, sc, l, key, rec)
-	if sc.schema >= 29 and row.dead ~= false then
+	if row.dead ~= false then
 		l.visit = nil
 		return wider or ran
 	end
@@ -628,7 +632,7 @@ local function observation(f, rec, time, scope, reach, row)
 	-- a life its own edge read moving (Harvest's speed, schema 21: GetUnitSpeed's current speed) stood in
 	-- no one place while watched: its bounds are moments apart, never one place (T.Tiers: where it may be)
 	local moved = (row.speed or 0) > 0
-	if moved then l.moving, l.movedAt = true, math.max(time or 0, l.movedAt or 0) end
+	if moved then l.moving, l.movedSeq = true, now.seq end
 	edgeLife, edgeRec, edgeChanged, edgeRd, edgeLo, edgeHi, edgeSaw = l, rec, wider or ran or moved, sc.rounded, 0, math.huge, false
 	if rec.edge ~= "out" and reach and reach > 0 and row.mine ~= true then
 		addEdge(0, reach + (row.mine == false and T.PLATE or T.PLATE_ANY))
@@ -692,7 +696,7 @@ byKind.dialog = function(f, rec, time, scope, reach)
 	return sight(f, rec.id, rec, 0, T.WINDOW, scope)
 end
 byKind.session = function(f, rec, time, scope, reach)
-	-- its header: the schema and nameplate settings the records after it were written under
+	f.install, f.seq = rec.install, rec.seq
 	if not scope then return false end
 	local had = f.scopes[scope]
 	local sc = scopeOf(f, scope)
@@ -720,14 +724,16 @@ byKind.at = function(f, rec, time, scope, reach)
 		return false
 	end
 	sc.sk = sc.sk or scope .. "#" .. sc.stretch
+	local usable = sc.trust and not rec.as
 	if rec.sample then
-		if sc.lastMap and (rec.map ~= sc.lastMap or rec.art ~= sc.art or not rec.eligible) then stretch(f, sc, scope) end
+		local distance = tonumber(rec.nameplateMaxDistance)
+		local eligible = rec.eligible and rec.loading == false and distance == Grid.SETTING and trusted(rec)
+		usable = eligible and rec.complete
+		if sc.lastMap and (rec.map ~= sc.lastMap or rec.art ~= sc.art or not eligible) then stretch(f, sc, scope) end
 		sc.art = rec.art
 		now.sk = sc.sk
-		-- Keep measured bounds even on partial scans. Only a complete,
-		-- eligible scan contributes a look, including a known empty list.
-		if rec.eligible and not rec.loading then
-			local distance = tonumber(rec.nameplateMaxDistance)
+		-- Harvest freezes eligibility with the sample. A partial scan can still give bounds.
+		if eligible then
 			for _, row in ipairs(rec.rows or NONE) do
 				if row.dead ~= nil and row.combat ~= nil and row.threat ~= nil and row.tap ~= nil and row.mine ~= nil then
 					now.event, now.visit = nil, nil
@@ -744,8 +750,6 @@ byKind.at = function(f, rec, time, scope, reach)
 	end
 	local i = #P.x + 1
 	P.x[i], P.y[i], P.sk[i], P.k[i] = rec.x, rec.y, sc.sk, sc.k
-	local usable = sc.trust and not rec.as
-	if rec.sample then usable = rec.eligible and rec.complete end
 	P.ok[i] = usable and not sc.pending or false
 	P.ev[i] = heldEvents or false -- the holidays on as it was walked (an index in f.holidays; false: unknown)
 	P.rd[i] = sc.rounded or false
@@ -902,7 +906,7 @@ local function atOnce(lives)
 	end
 	return most
 end
-function T.Places(f, map, m, id, pace, after)
+function T.Places(f, map, m, id, pace)
 	local rounded = math.sqrt(m.w * m.w + m.h * m.h) / 2000
 	local places, movers = {}, {}
 	local function placed(bounds, l)
@@ -914,7 +918,7 @@ function T.Places(f, map, m, id, pace, after)
 	local mine, last = {}, nil
 	for _, key in ipairs(f.livesOf[id] or {}) do
 		local l = f.lives[key]
-		if l.map == map and (not after or (l.last and l.last > after)) then
+		if l.map == map then
 			mine[#mine + 1] = l
 			if l.last and (not last or l.last > last) then last = l.last end
 			if placed(l.bounds, l) then movers[#movers + 1] = l end
@@ -924,14 +928,12 @@ function T.Places(f, map, m, id, pace, after)
 	local moved = #movers > 0
 	local maps = f.sights[id]
 	local sm = maps and maps[map]
-	if sm and sm.last and (not after or sm.last > after) and (not last or sm.last > last) then last = sm.last end
-	for _, b in ipairs(sm and (after and sm.events or sm) or NONE) do
-		if not after or (b.t and b.t > after) then
-			local one = singles[b] or { b }
-			singles[b] = one
-			placed(one)
-			if pace then pace() end
-		end
+	if sm and sm.last and (not last or sm.last > last) then last = sm.last end
+	for _, b in ipairs(sm or NONE) do
+		local one = singles[b] or { b }
+		singles[b] = one
+		placed(one)
+		if pace then pace() end
 	end
 	-- smallest first, each kept unless one kept already lies inside its shape (the same place again
 	-- among them; a vendor's crescent beside its window's spot holds no spot, so it stays: the
@@ -1006,14 +1008,11 @@ function T.Places(f, map, m, id, pace, after)
 		atOnce = moved and atOnce(mine) or nil, last = last }
 end
 
--- Per-life live Harvest evidence for (id, map) strictly after `after` (or all when after is nil/<= 0),
--- built BEFORE T.Places' location deduplication so each distinct life contributes 1.0 unit divided
--- across its post-cutoff visits using exact observed distance constraints (including inner radii lo).
+-- Filter each observation before location deduplication, including on a returning life.
 -- Returns { rev = EvidenceRev, lives = { { moving = bool, visits = { { cons, p, shape, spot }, ... } }, ... } }.
-function T.LiveEvidence(f, map, m, id, after, pace)
+function T.LiveEvidence(f, map, m, id, through, pace)
 	local out = { rev = T.EvidenceRev(f, id, map), lives = {} }
 	if not (f and map and m and id) then return out end
-	local cut = (after and after > 0) and after or nil
 	local mw, mh = m.w / 1000, m.h / 1000
 	local rounded = math.sqrt(m.w * m.w + m.h * m.h) / 2000
 	local lives = out.lives
@@ -1031,11 +1030,11 @@ function T.LiveEvidence(f, map, m, id, after, pace)
 
 	for _, key in ipairs(f.livesOf[id] or NONE) do
 		local l = f.lives[key]
-		if l and l.map == map and (not cut or (l.last and l.last > cut)) then
+		if l and l.map == map then
 			local visits, all, current = {}, {}, nil
-			local moving = l.moving and (not cut or (l.movedAt and l.movedAt > cut)) or false
+			local moving = l.moving and unpacked(l.movedSeq, through) or false
 			for _, event in ipairs(l.events) do
-				if not cut or (event.t and event.t > cut) then
+				if unpacked(event.seq, through) then
 					if not current or current.id ~= event.visit then
 						current = { id = event.visit, cons = {} }
 						visits[#visits + 1] = current
@@ -1073,7 +1072,7 @@ function T.LiveEvidence(f, map, m, id, after, pace)
 	local sm = f.sights[id] and f.sights[id][map]
 	if sm then
 		for _, b in ipairs(sm.events) do
-			if b.hi and b.hi < math.huge and (not cut or (b.t and b.t > cut)) then
+			if b.hi and b.hi < math.huge and unpacked(b.seq, through) then
 				local c = toCon(b)
 				if c.lo <= c.hi then
 					lives[#lives + 1] = {

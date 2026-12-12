@@ -185,7 +185,7 @@ function P.New(g)
 		g.send("AH_BUY")
 	end
 
-	-- the purchase open: { id, n, limit, total (once priced), auctionID (a listing), link (its version), state, at }
+	-- kind and player terms stay fixed. Only a commodity can receive revised quotes.
 	function m.Pending() return m.buy end
 	-- the house's last refusal of a purchase: { auctionID, id, err, at }
 	function m.Refusal() return m.refusal end
@@ -196,7 +196,7 @@ function P.New(g)
 	function m.Quote(id, n, by)
 		local b = m.buy
 		if b and b.state == "priced" and b.id == id and b.n == n and b.by == by and b.total
-			and (b.auctionID or g.ah.GetQuoteDurationRemaining() > 0) then
+			and (b.kind == "listing" or b.kind == "commodity" and g.ah.GetQuoteDurationRemaining() > 0) then
 			return b.total
 		end
 	end
@@ -226,11 +226,10 @@ function P.New(g)
 	end
 	m.Can = can
 
-	local function new(id, n, limit, onDone, hold, state, expect, by)
+	local function start(b)
 		m.serial = m.serial + 1
 		m.refusal = nil
-		local b = { n_ = m.serial, id = id, n = n, limit = limit, onDone = onDone, hold = hold, state = state, at = g.clock(),
-			expect = expect, by = by }
+		b.n_, b.at = m.serial, g.clock()
 		m.buy = b
 		return b
 	end
@@ -256,7 +255,7 @@ function P.New(g)
 		b.waitReady = nil
 		b.state = "sent"
 		step(b, "sent", { total = b.total, auction = b.auctionID })
-		if b.auctionID then g.ah.PlaceBid(b.auctionID, b.total) else g.ah.ConfirmCommoditiesPurchase(b.id, b.n) end
+		if b.kind == "commodity" then g.ah.ConfirmCommoditiesPurchase(b.id, b.n) else g.ah.PlaceBid(b.auctionID, b.total) end
 		g.send("AH_BUY")
 	end
 
@@ -278,13 +277,14 @@ function P.New(g)
 		if b then m.Cancel("another") end
 		if m.Commodity(id) then
 			if not g.ah.IsThrottledMessageSystemReady() then return refused(by, id, BUSY) end
-			b = new(id, n, limit, onDone, hold, "asking", expect, by)
+			b = start({ kind = "commodity", state = "asking", id = id, n = n, by = by, limit = limit,
+				onDone = onDone, expect = expect, hold = hold })
 			step(b, "asked", { limit = limit, expect = expect })
 			g.ah.StartCommoditiesPurchase(id, n)
 			g.send("AH_BUY")
 			return true
 		end
-		b = new(id, n, limit, onDone, hold, "looking", nil, by)
+		b = start({ kind = "listing", state = "looking", id = id, n = n, by = by, limit = limit, onDone = onDone })
 		step(b, "asked", { limit = limit, search = true })
 		g.say(("Looking for %s on the house..."):format(g.name(id)))
 		g.search(id, function(rows, why)
@@ -313,40 +313,27 @@ function P.New(g)
 		return true
 	end
 
-	-- one listing at its buyout: one press
-	-- (by: who pressed, when the caller here has taken it already: a bid at or over the buyout)
-	function m.BuyListing(auctionID, buyout, id, by)
-		if not pressed(id) then return end
-		by = by or (g.by and g.by())
-		local ok, why = can(id, 1, buyout, buyout, auctionID)
+	local function place(kind, auctionID, total, id, by)
+		local ok, why = can(id, 1, total, total, auctionID)
 		if not ok then return refused(by, id, why) end
-		-- sent only into a house that takes a message now (one sent into its throttle may be dropped,
-		-- and a purchase sent waits on an answer for good): the page's hold waits on it, a press that
-		-- meets it sends nothing
-		if not g.ah.IsThrottledMessageSystemReady() then return refused(by, id, BUSY) end
 		if m.buy then m.Cancel("another") end
-		local b = new(id, 1, nil, nil, true, "priced", nil, by)
-		b.auctionID, b.total = auctionID, buyout
-		confirm(b)
+		confirm(start({ kind = kind, auctionID = auctionID, total = total, id = id, n = 1, by = by, state = "priced" }))
 		return true
 	end
 
-	-- a bid on one auction: one press (held on the page); at or over its buyout it is that buyout
+	function m.BuyListing(auctionID, buyout, id)
+		if not pressed(id) then return end
+		return place("listing", auctionID, buyout, id, g.by and g.by())
+	end
+
 	function m.Bid(auctionID, amount, id, buyout)
 		if not pressed(id) then return end
 		local by = g.by and g.by()
 		if type(amount) ~= "number" or amount < 1 or amount ~= math.floor(amount) then
 			return refuse(by, ("%s: %s is no bid in copper."):format(g.name(id), tostring(amount)), "no bid in copper")
 		end
-		if buyout and buyout > 0 and amount >= buyout then return m.BuyListing(auctionID, buyout, id, by) end
-		local ok, why = can(id, 1, amount, amount, auctionID)
-		if not ok then return refused(by, id, why) end
-		if not g.ah.IsThrottledMessageSystemReady() then return refused(by, id, BUSY) end
-		if m.buy then m.Cancel("another") end
-		local b = new(id, 1, nil, nil, true, "priced", nil, by)
-		b.auctionID, b.total, b.bid = auctionID, amount, true
-		confirm(b)
-		return true
+		if buyout and buyout > 0 and amount >= buyout then return place("listing", auctionID, buyout, id, by) end
+		return place("bid", auctionID, amount, id, by)
 	end
 
 	-- let the purchase go: a quote held or asked is cancelled at the house (as Blizzard's buy dialog
@@ -356,7 +343,7 @@ function P.New(g)
 		if g.agent and g.agent() then return end
 		local b = m.buy
 		if not b or b.state == "sent" then return end
-		if not b.auctionID and b.state ~= "looking" then g.ah.CancelCommoditiesPurchase() end
+		if b.kind == "commodity" then g.ah.CancelCommoditiesPurchase() end
 		finish(b, "cancelled", nil, nil, nil, { why = why })
 	end
 
@@ -365,7 +352,7 @@ function P.New(g)
 	function m.Tick()
 		local b = m.buy
 		if b and (b.state == "asking" or b.state == "looking") then return g.send("AH_BUY") end
-		if not (b and b.state == "priced" and not b.auctionID) then return end
+		if not (b and b.state == "priced" and b.kind == "commodity") then return end
 		if b.waitReady and g.ah.GetQuoteDurationRemaining() > 0 and g.ah.IsThrottledMessageSystemReady() then
 			return confirm(b, true)
 		end
@@ -387,7 +374,7 @@ function P.New(g)
 		end
 		if not b then return false end
 		if event == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" then
-			if b.state == "priced" and b.waitReady and not b.auctionID and g.ah.GetQuoteDurationRemaining() > 0 then
+			if b.state == "priced" and b.waitReady and b.kind == "commodity" and g.ah.GetQuoteDurationRemaining() > 0 then
 				confirm(b, true)
 			end
 			return false
@@ -397,8 +384,13 @@ function P.New(g)
 			finish(b, "refused", false, ("The auction house refused %s x%d (its error %s)."):format(g.name(b.id), b.n, tostring(a)),
 				("refused by the house (error %s)"):format(tostring(a)), { err = a })
 			return true
-		elseif event == "COMMODITY_PRICE_UPDATED" then
-			if b.state ~= "asking" and b.state ~= "priced" then return false end
+		elseif event == "COMMODITY_PRICE_UPDATED" or event == "COMMODITY_PRICE_UNAVAILABLE" then
+			if b.kind ~= "commodity" or (b.state ~= "asking" and b.state ~= "priced") then return false end
+			if event == "COMMODITY_PRICE_UNAVAILABLE" then
+				finish(b, "unavailable", false, ("%s: not %d listed at any price."):format(g.name(b.id), b.n), ("not %d listed"):format(b.n))
+				return true
+			end
+			local authorized = b.state == "asking" or b.waitReady
 			local total = b_
 			if b.limit and total > b.limit * b.n then
 				g.ah.CancelCommoditiesPurchase()
@@ -409,40 +401,35 @@ function P.New(g)
 			b.total = total
 			b.state = "priced"
 			step(b, "quoted", { total = total })
-			if b.expect and total ~= b.expect then
-				-- said, never silent: the press that asked bought nothing, and the next buys this quote
-				-- (2026-12-11: every camp errand's first hold "failed silently", its read 1-2% off the quote)
+			-- Once a price changes, returning to the original amount cannot revive that press.
+			if authorized and b.expect and total ~= b.expect then
 				g.say(("%s x%d is %s now, not %s. Press again to buy at the new price."):format(
 					g.name(b.id), b.n, g.coins(total), g.coins(b.expect)))
-				b.expect, b.waitReady, b.hold = nil, nil, true
-			end
-			if b.expect or b.limit and not b.hold then
+				b.waitReady = nil
+			elseif authorized and (b.expect or b.limit and not b.hold) then
 				confirm(b, true)
 			elseif not b.hold then
 				g.say(("%s x%d for %s. Press again to buy."):format(g.name(b.id), b.n, g.coins(total)))
 			end
 			g.send("AH_BUY")
 			return true
-		elseif event == "COMMODITY_PRICE_UNAVAILABLE" then
-			finish(b, "unavailable", false, ("%s: not %d listed at any price."):format(g.name(b.id), b.n), ("not %d listed"):format(b.n))
-			return true
 		elseif event == "COMMODITY_PURCHASE_SUCCEEDED" then
-			if b.auctionID or b.state ~= "sent" then return false end
+			if b.kind ~= "commodity" or b.state ~= "sent" then return false end
 			g.note("bought", { id = b.id, units = b.n, total = b.total, commodity = true, by = b.by })
 			finish(b, "bought", true, ("Bought %s x%d for %s; it comes by mail."):format(g.name(b.id), b.n, g.coins(b.total)))
 			return true
 		elseif event == "COMMODITY_PURCHASE_FAILED" then
-			if b.auctionID or b.state ~= "sent" then return false end
+			if b.kind ~= "commodity" or b.state ~= "sent" then return false end
 			finish(b, "failed", false, ("Buying %s x%d failed; press Price again for a new price."):format(g.name(b.id), b.n),
 				"the house failed it: press again")
 			return true
-		elseif b.bid and b.state == "sent" and (event == "BID_ADDED" or event == "AUCTION_HOUSE_SHOW_NOTIFICATION"
+		elseif b.kind == "bid" and b.state == "sent" and (event == "BID_ADDED" or event == "AUCTION_HOUSE_SHOW_NOTIFICATION"
 			and g.bidPlaced and a == g.bidPlaced() or event == "AUCTION_HOUSE_PURCHASE_COMPLETED" and a == b.auctionID) then
 			g.note("bid", { id = b.id, total = b.total, auction = b.auctionID, by = b.by })
 			finish(b, "bid", true, ("Bid %s on %s."):format(g.coins(b.total), g.name(b.id)))
 			return true
 		elseif event == "AUCTION_HOUSE_PURCHASE_COMPLETED" then
-			if not (b.auctionID and b.auctionID == a and b.state == "sent" and not b.bid) then return false end
+			if not (b.kind == "listing" and b.auctionID == a and b.state == "sent") then return false end
 			g.note("bought", { id = b.id, units = 1, total = b.total, commodity = false, by = b.by, link = b.link, auction = b.auctionID })
 			finish(b, "bought", true, ("Bought %s for %s; it comes by mail."):format(b.link or g.name(b.id), g.coins(b.total)))
 			return true

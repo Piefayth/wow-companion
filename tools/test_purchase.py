@@ -380,12 +380,41 @@ def scenarios():
     g = lua.globals()
     g.M.Bid(601, 900, 9999, 800)
     rec = [t for t in record(lua) if t.get("ev") == "buy" and t.get("step") == "sent"]
-    check("a bid at or over the buyout is that buyout", len(rec) == 1 and rec[0].get("total") == 800 and not g.M.Pending().bid)
+    check("a bid at or over the buyout is that buyout", len(rec) == 1 and rec[0].get("total") == 800 and g.M.Pending().kind == "listing")
     lua = world()
     g = lua.globals()
     g.GOLD = 100
     g.M.Bid(601, 150, 9999, None)
     check("a bid past the gold: nothing sent", calls(lua) == [])
+
+    # Price events carry no auction or request identity.
+    for kind in ("listing", "bid", "commodity"):
+        lua = world()
+        g = lua.globals()
+        def unrelated():
+            before = dict(g.M.Pending())
+            assert before["kind"] == kind
+            for ev in ("COMMODITY_PRICE_UPDATED", "COMMODITY_PRICE_UNAVAILABLE"):
+                assert not g.M.Event(ev, 1, 1)
+                assert dict(g.M.Pending()) == before and not failures(lua)
+        if kind == "listing":
+            g.COMMODITY = False
+            g.M.Buy(11970, 1)
+            unrelated()
+            lua.execute("ANSWER({{auctionID=502, each=1990, units=1}})")
+            unrelated()
+            g.M.Buy(11970, 1)
+            assert list(g.BID_SUMS.values()) == [1990]
+        elif kind == "bid":
+            g.M.Bid(502, 150, 11970, None)
+        else:
+            g.M.Buy(4234, 1, 100)
+            g.M.Event("COMMODITY_PRICE_UPDATED", 50, 50)
+        assert g.M.Pending().state == "sent"
+        unrelated()
+        assert g.M.Event({"listing": "AUCTION_HOUSE_PURCHASE_COMPLETED", "bid": "BID_ADDED",
+                          "commodity": "COMMODITY_PURCHASE_SUCCEEDED"}[kind], 502)
+        assert g.M.Pending() is None
 
     # a purchase by item ID through the real reads: every version, its cheapest quoted by its own link
     lua, S = harness_reads.fresh_world()
@@ -512,6 +541,7 @@ def scenarios():
     g = lua.globals()
     g.M.Buy(4234, 25, 10, None, False, 80)
     g.M.Event("COMMODITY_PRICE_UPDATED", 4234, 76)
+    assert (g.M.Pending().expect, g.M.Pending().hold, g.M.Pending().limit) == (80, False, 10)
     check("changed quote under the cap spent", calls(lua) == ["Start"])
     g.M.Buy(4234, 25, 10, None, True, 80)
     check("old release accepted a cheaper quote", calls(lua) == ["Start"])

@@ -4,10 +4,12 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import harness_compendium as book
+from test_places_pack import _fixture
 
 
 def main():
     lua, _ = book.setup(7, plant=True, claims=True)
+    _fixture(lua)
     for path in (Path(book.CORE) / "Pages.lua", Path(book.CORE) / "MapView.lua", Path(book.ADDON) / "Provide.lua"):
         lua.execute(path.read_text(encoding="utf-8"))
     lua.execute("""
@@ -36,6 +38,22 @@ def main():
         assert(not back.waiting and back.map.areas[1].fill==shape, "Back must reuse prepared geometry")
         local stationary = settle(8)
         assert(stationary.map and #stationary.map.marks>0, "stationary creature needs its recorded pin")
+        local facts = C.Facts()
+        local cut = HarvestDB.seq
+        assert(facts.install == "A" and facts.seq == cut)
+        local function packed(install)
+            CompendiumPlaces = {mine={schema=3,step=4,journal={[install]=cut},kernels={home=DELTA},
+                entries={["8:"..MAP]=ENTRY("1,0,1,calm,0,1,0","f=1","","1:1=f")}}}
+            return settle(8).map.areas[1].fused
+        end
+        assert(not packed("A").merged, "packed evidence counted again")
+        assert(packed("B").merged, "another installation suppressed our journal")
+        local before = NOW
+        NOW = facts.sights[8][MAP].last
+        HARVEST_ON({kind="session",time=NOW,install="A",schema=29,start="chunk"})
+        HARVEST_ON({kind="vendor",npc=8,map=MAP,x=500,y=500})
+        NOW = before
+        assert(facts.seq == cut+1 and packed("A").liveAdded == 1, "new chunk disappeared")
         local missing = settle(123456)
         assert(not missing.map, "missing creature got a map")
         local words = false

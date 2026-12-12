@@ -70,8 +70,8 @@ function GetNormalizedRealmName() return "Realm" end
 function UnitGUID(unit) if unit == "npc" and NPC > 0 then return "Creature-0-0-0-0-" .. NPC .. "-0" end end
 function UnitLevel() return LEVEL end
 function UnitFactionGroup() return "Horde" end
-function GetProfessions() return 1 end
-function GetProfessionInfo() return "Skinning", nil, 50 end
+function GetProfessions() return 1, nil, 2, 3, 4 end
+function GetProfessionInfo(i) return ({"Skinning", "Cooking", "First Aid", "Fishing"})[i], nil, 50, 300 end
 function InCombatLockdown() return false end
 function GetTime() return 0 end
 function tContains(t, v) for _, x in ipairs(t) do if x == v then return true end end end
@@ -114,6 +114,14 @@ CASES = {
 }
 
 
+def load_errands(lua):
+    for name in ("LiveValue", "Aim"):
+        with open(os.path.join(ROOT, "addon", "WowCompanion", name + ".lua"), encoding="utf-8") as source:
+            lua.execute(source.read())
+    with open(FILE, encoding="utf-8") as source:
+        lua.execute(source.read())
+
+
 def main():
     lua = luagame.runtime()
     lua.execute(GAME)
@@ -129,9 +137,7 @@ def main():
         end
         WC.Has = function(cap, method) return (WC.Use(cap) or {})[method] end
     """)
-    aim = open(os.path.join(ROOT, "addon", "WowCompanion", "Aim.lua"), encoding="utf-8").read()
-    lua.execute(aim)
-    lua.execute(open(FILE, encoding="utf-8").read())
+    load_errands(lua)
     lua.execute("""
         local E = WC.Errands
         MODULES[1]:Enable()
@@ -184,6 +190,16 @@ def main():
     def open_kinds():
         return [re.match(r"\{ (\w+)", e.text).group(1) for e in lua.eval("WC.Errands.List()").values()]
 
+    for name in ("Cooking", "First Aid", "Fishing"):
+        want(name, lua.globals().WC.Errands.SkillRank(name), 50)
+    lua.execute("""
+        local guid, secret = UnitGUID, {}
+        issecretvalue = function(v) return v == secret end
+        UnitGUID = function() return secret end
+        SCRIPTS.OnEvent(nil, "MERCHANT_SHOW")
+        UnitGUID = guid
+    """)
+    want("a secret GUID leaves the visit open", "visit" in open_kinds(), True)
     # a merchant window with another NPC sees nothing; with the visit's NPC it is done
     lua.execute("NPC = 4 SCRIPTS.OnEvent(nil, 'MERCHANT_SHOW')")
     want("a visit to another NPC", "visit" in open_kinds(), True)

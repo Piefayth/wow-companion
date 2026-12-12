@@ -49,8 +49,8 @@
 -- (WC.Trade.By(who): an errand's press, its errand's id): the act carries it as `by` into its record,
 -- AH_BOUGHT, AUCTION_POSTED and AH_GONE, and its failure, AH_PRESS_FAILED(by, why) on the bus:
 --   WC.Trade.Buy(itemID, units, limit, onDone, hold, expect)  a commodity at most `limit` each (the
---     mean), the house's price confirmed only when within it, or no more than expect (the sum a page
---     showed); a dearer quote is held, the next press buys at it. WC.Trade.Pending() is the purchase
+--     mean). A displayed total (expect) authorizes that exact price. A change needs another press.
+--     WC.Trade.Pending() is the purchase
 --     open (its total once quoted); the bus says AH_BUY at each change
 --   WC.Trade.BuyListing(auctionID, buyout, itemID)  one listing at its buyout; the house's refusal is
 --     WC.Trade.Refusal()
@@ -144,12 +144,7 @@ end
 
 -- Buying -------------------------------------------------------------------
 
-local function bought(id, units, total, isCommodity, auction)
-	note("bought", { id = id, units = units, total = total, commodity = isCommodity, auction = auction })
-	WC.Send("AH_BOUGHT", id, units)
-end
-
--- The one purchase path (PurchaseModel.lua): one purchase open at a time, every step in the record
+local refreshKeyboard
 local purchase = WC.PurchaseModel.New({
 	stale = function(id) reads.Stale(id) end,
 	ah = ah, clock = GetTime, gold = GetMoney, name = name, coins = money, by = pressedBy,
@@ -173,7 +168,10 @@ local purchase = WC.PurchaseModel.New({
 		return r
 	end,
 	say = function(text) WC.Say(text) end,
-	send = WC.Send,
+	send = function(event, ...)
+		if event == "AH_BUY" and refreshKeyboard then refreshKeyboard() end
+		WC.Send(event, ...)
+	end,
 	-- an item's listings, every version's (the reads' LookItem: Blizzard's buy flow)
 	search = function(id, done) T.LookItem(id, function(l, why) done(l and l.rows, why) end) end,
 	after = function(s_, fn) C_Timer.After(s_, fn) end,
@@ -186,7 +184,7 @@ function T.Record(who) return trades(who) end
 -- a line in this character's record (Mail.lua's collected)
 function T.Note(ev, t) return note(ev, t) end
 
--- the purchase open: { id, n, limit, total (once priced), auctionID (a listing), state, at }
+-- The active commodity, listing or bid.
 function T.Pending() return purchase.Pending() end
 -- the house's last refusal of a purchase: { auctionID, id, err, at }
 function T.Refusal() return purchase.Refusal() end
@@ -241,7 +239,10 @@ local function onBuyEvent(event, a, b)
 	if event == "AUCTION_HOUSE_PURCHASE_COMPLETED" then
 		-- a listing seen this visit bought by Blizzard's window (ours is the purchase's own record)
 		local l = reads.Unlist(a)
-		if l and l.buyout and not ours then bought(l.id, 1, l.buyout, false, a) end
+		if l and l.buyout and not ours then
+			note("bought", { id = l.id, units = 1, total = l.buyout, commodity = false, auction = a })
+			WC.Send("AH_BOUGHT", l.id, 1)
+		end
 	end
 end
 local tick = CreateFrame("Frame")
@@ -829,8 +830,24 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 	end
 end)
 
--- the controller keyboard's own quantity buy (Simple Controller: Keyboard, which
--- needs nothing of ours) is recorded as any other
-if SimpleControllerKeyboard and SimpleControllerKeyboard.OnBought then
-	SimpleControllerKeyboard.OnBought(function(id, units, total) bought(id, units, total, true) end)
+-- A keyboard press can act only on its own quote. Market alone listens for the answer.
+if SimpleControllerKeyboard then
+	local press = WC.Press
+	refreshKeyboard = SimpleControllerKeyboard.SetBuyer({
+		buy = function(id, n, quote)
+			if purchase.Pending() ~= quote then
+				WC.Say("Auction house busy.")
+				return
+			end
+			if not purchase.Commodity(id) then return end
+			if quote and not purchase.Quote(id, n, "keyboard") then return end
+			T.By("keyboard")
+			if press("Keyboard buy", purchase.Buy, id, n, nil, nil, true, quote and quote.total) then
+				return purchase.Pending()
+			end
+		end,
+		cancel = function(quote)
+			if purchase.Pending() == quote then purchase.Cancel("keyboard closed") end
+		end,
+	})
 end

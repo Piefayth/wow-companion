@@ -760,6 +760,22 @@ def main():
     def step():
         frame.OnUpdate(frame, 0.016)
 
+    lua.execute("""
+        local secret = setmetatable({secret=true}, {__index=function() error("secret read") end})
+        local world = C_Map.GetWorldPosFromMapPos
+        C_Map.GetWorldPosFromMapPos = function() return 1, secret end
+        assert(not PROVIDED.aim(1440, 50, 50, "unreadable"))
+        C_Map.GetWorldPosFromMapPos = world
+        assert(PROVIDED.aim(1440, 50, 50, "test"))
+        Player.north, Player.speed, Player.run = secret, secret, secret
+        ARROW_FRAME:OnUpdate(0.016)
+        Player.north, Player.speed, Player.run = 0, nil, nil
+        Player.taxi = secret
+        ARROW_FRAME:OnUpdate(0.016)
+        assert(ARROW_FRAME.alpha == 0)
+        Player.taxi = false
+        PROVIDED.release()
+    """)
     for case in range(2000):
         map_ = rng.choice([1440] * 17 + [1429, 1429, 2000])
         x, y = rng.uniform(0, 100), rng.uniform(0, 100)

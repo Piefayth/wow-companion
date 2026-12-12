@@ -186,6 +186,19 @@ def flag(v):
     return "" if v is None else int(v)
 
 
+def plate_reach(record):
+    """Grid.Trusted uses the session header for edges and the frozen settings for samples."""
+    reach = num(record.get("nameplateMaxDistance"))
+    if record.get("sample") is not None:
+        if record.get("eligible") is not True or record.get("loading") is not False or reach != 45:
+            return None
+    elif (record.get("schema") or 0) < 13 or reach is None or reach < 45:
+        return None
+    if all(str(record.get(k)) == "1" for k in ("nameplateShowAll", "nameplateShowEnemies",
+           "nameplateShowFriendlyNpcs", "nameplateShowEnemyMinus", "nameplateShowOffscreen")):
+        return reach
+
+
 def journal(args):
     """Edges with the life's GUID, the path and kills, as journal.py joined them for the sync:
     a life number is the UI session's (a login or reload starts a new scope)."""
@@ -205,7 +218,7 @@ def journal(args):
                 began, schema = r.get("time"), r.get("schema") or 1
                 if r.get("start") in ("login", "reload"):
                     scope += 1
-                reach = r.get("nameplateMaxDistance")
+                reach = plate_reach(r)
                 continue
             if began is None:
                 continue
@@ -218,6 +231,8 @@ def journal(args):
             elif kind == "rungs":
                 rungs_id += 1
                 rungs[rungs_id] = {row["spell"]: (row["min"], row["max"]) for row in r["rows"] or []}
+            elif kind == "edge" and reach is None:
+                continue
             elif kind in ("edge", "at", "kill", "soft"):
                 recs.append((scope, at, reach, rungs_id, r))
     clock.finish()
@@ -278,8 +293,8 @@ class Edge:
     def calm(self):
         """Undisturbed as Harvest says it (Core.lua's H.Disturbed): out of combat, off the
         player's threat list, not tapped by another, alive, not loading, with a place."""
-        return (self.combat == 0 and self.threat == -1 and self.tap != 1 and self.dead != 1
-                and self.loading != 1 and self.xy is not None)
+        return (self.combat == 0 and self.threat == -1 and self.tap == 0 and self.dead == 0
+                and self.loading == 0 and self.xy is not None and self.reach is not None and self.reach >= 45)
 
 
 class Soft:

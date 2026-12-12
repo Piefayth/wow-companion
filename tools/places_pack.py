@@ -315,7 +315,7 @@ def bake_field(fields, frame, step):
     return density, meta, field + "\t" + packed("\n".join(lines))
 
 
-def write_pack(out_dir, entries, cutoff, step, built, kernels, namespace="mine", addon_name=None):
+def write_pack(out_dir, entries, journal, step, built, kernels, namespace="mine", addon_name=None):
     """Publish a single generation of the place index and all of its entries."""
     if step != STEP:
         raise ValueError(f"schema {SCHEMA} requires step={STEP}, got {step!r}")
@@ -336,7 +336,11 @@ def write_pack(out_dir, entries, cutoff, step, built, kernels, namespace="mine",
         "CompendiumPlaces = CompendiumPlaces or {}",
         f"CompendiumPlaces.{namespace} = {{",
         f"\tschema = {SCHEMA},",
-        f"\tcutoff = {int(cutoff)},",
+    ]
+    if namespace == "mine":
+        prefix = ", ".join(f"[{spells_pack.literal(k)}] = {n}" for k, n in sorted(journal.items()))
+        header_lines.append(f"\tjournal = {{{prefix}}},")
+    header_lines += [
         f"\tstep = {STEP},",
         f"\tbuilt = {spells_pack.literal(str(built))},",
         "\tkernels = {",
@@ -363,9 +367,9 @@ def _archive_chunks(harvest_dir, through_chunk=None):
     return sorted((p for p in harvest_dir.glob("*.txt") if p.stem.isdigit()), key=lambda p: int(p.stem))
 
 
-def extract_harvest(chunks, maps):
+def extract_harvest(chunks, maps, *, personal=True):
     """Parse Harvest chunks directly into edges (by life), rungs, kills, walk_path, soft_by_life,
-    and max server epoch `cutoff`. Only historical paths feed the solver's interpolation.
+    and the closed prefix of each personal journal. Only historical paths feed the solver's interpolation.
     Schema 29 has an observed list at every sample, including unknown and empty scans."""
     clock = pf.Clock()
     raw_recs = []
@@ -373,12 +377,21 @@ def extract_harvest(chunks, maps):
     last_map = None
     scope, reach, rungs_id, rungs = 0, None, 0, {}
     life_guids = {}
-    cutoff = 0
+    journal = {}
     scope_anchors = defaultdict(list)
 
-    for p in chunks:
+    for seq, p in chunks:
         began, schema = None, 1
-        for line in (p.read_text(encoding="utf-8") if isinstance(p, Path) else p).splitlines():
+        lines = (p.read_text(encoding="utf-8") if isinstance(p, Path) else p).splitlines()
+        if personal:
+            head = harvest.parse_line(lines[0]) if lines else {}
+            install = head.get("install")
+            if (head.get("kind") != "session" or head.get("time") is None or not install
+                    or seq != journal.get(install, 0) + 1
+                    or harvest.parse_line(lines[-1])["kind"] != "count"):
+                raise ValueError(f"expected a contiguous, closed personal journal at chunk {seq}")
+            journal[install] = seq
+        for line in lines:
             if not line:
                 continue
             r = harvest.parse_line(line, schema)
@@ -389,15 +402,11 @@ def extract_harvest(chunks, maps):
                 if r.get("start") != "chunk":
                     stretch += 1
                     last_map = None
-                reach = pf.num(r.get("nameplateMaxDistance"))
-                if began and began > cutoff:
-                    cutoff = int(began)
+                reach = pf.plate_reach(r)
                 continue
             if began is None:
                 continue
             at = began + r["dt"]
-            if at > cutoff:
-                cutoff = int(at)
             if r.get("ms") is not None:
                 clock.anchor(scope, at, r["ms"])
                 scope_anchors[scope].append(at - r["ms"] / 1000.0)
@@ -411,17 +420,20 @@ def extract_harvest(chunks, maps):
                 stretch += 1
             elif schema >= 29 and kind == "at":
                 place = r["map"], r["art"]
-                if (last_map is not None and last_map != place) or not r["eligible"]:
+                distance = pf.plate_reach(r)
+                if (last_map is not None and last_map != place) or distance is None:
                     stretch += 1
                 last_map = place
-                if not r["eligible"]:
+                if distance is None:
                     continue
-                for row in r["rows"] or ():
-                    if any(row[k] is None for k in ("life", "npc", "tap", "dead", "combat", "threat", "mine")):
+                for row in r.get("rows") or ():
+                    if any(row.get(k) is None for k in ("life", "npc", "tap", "dead", "combat", "threat", "mine")):
                         continue
                     reading = dict(row, edge="sample", kind="edge", loading=r["loading"],
                                    map=r["map"], x=r["x"], y=r["y"], ms=r["ms"])
-                    raw_recs.append((scope, at, float(r["nameplateMaxDistance"]), rungs_id, reading, stretch))
+                    raw_recs.append((scope, at, distance, rungs_id, reading, stretch))
+            elif kind == "edge" and reach is None:
+                continue
             elif kind in ("edge", "at", "kill", "soft"):
                 raw_recs.append((scope, at, reach, rungs_id, r, stretch if schema >= 29 else None))
     clock.finish()
@@ -516,7 +528,7 @@ def extract_harvest(chunks, maps):
         v.sort()
     for v in soft_by_life.values():
         v.sort(key=lambda s: s.t)
-    return lives, rungs, kills, walk_path, soft_by_life, cutoff
+    return lives, rungs, kills, walk_path, soft_by_life, journal
 
 
 def extract_logs(logs_dir, maps, offsets=None):
@@ -799,19 +811,20 @@ def build_cmd(args):
         raise ValueError(f"schema {SCHEMA} requires --step {STEP}, got {args.step!r}")
     t0 = time.perf_counter()
     maps = pt.frames(args.data)
-    lives, rungs, kills, walk_path, soft_by_life, h_cutoff = {}, {}, [], {}, {}, 0
+    lives, rungs, kills, walk_path, soft_by_life, journal = {}, {}, [], {}, {}, {}
     n_chunks = 0
     if args.saved or args.harvest or args.through_chunk:
         if args.saved:
-            db, chunks = harvest.journal()
+            db, saved = harvest.numbered_journal()
             if not db:
                 raise ValueError("Harvest SavedVariables not found")
+            chunks = sorted(saved.items())
         else:
-            chunks = _archive_chunks(args.harvest, args.through_chunk)
+            chunks = [(int(p.stem), p) for p in _archive_chunks(args.harvest, args.through_chunk)]
         n_chunks = len(chunks)
-        lives, rungs, kills, walk_path, soft_by_life, h_cutoff = extract_harvest(chunks, maps)
+        lives, rungs, kills, walk_path, soft_by_life, journal = extract_harvest(chunks, maps, personal=args.namespace == "mine")
         print(f"harvest: {n_chunks} chunks, {len(lives)} lives, {len(kills)} kills, "
-              f"{sum(len(v) for v in soft_by_life.values())} soft, cutoff={h_cutoff}", flush=True)
+              f"{sum(len(v) for v in soft_by_life.values())} soft, journal={journal}", flush=True)
 
     tracks, deaths = {}, {}
     if args.logs:
@@ -825,7 +838,7 @@ def build_cmd(args):
     entries, stats = build_entries(lives, rungs, kills, walk_path, soft_by_life, tracks, deaths, maps,
                                    step=args.step, verbose=True)
     built = date.today().isoformat()
-    files = write_pack(args.out, entries, h_cutoff, args.step, built, stats["kernels"],
+    files = write_pack(args.out, entries, journal, args.step, built, stats["kernels"],
                        namespace=args.namespace, addon_name=args.addon_name)
     total_bytes = sum(f.stat().st_size for f in files)
     details = stats["pair_details"].values()
