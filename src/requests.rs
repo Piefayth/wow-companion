@@ -29,66 +29,74 @@ fn cancel_request(slot: &str, req: u64, now: bool) -> io::Result<()> {
     Ok(())
 }
 
-/// The game's commands, read off the data strip in this process (src/strip.rs):
+/// Dispatch one decoded command. No screen reader runs in the daemon.
 /// "WCCMD <nonce> cancel|now <slot> <job>", a message's Cancel or Send now,
 /// "fresh <slot>" (the conversation menu's Start over), "compact <slot>",
 /// "ask <slot> <words>" (the Chat tab's request box), and the settings page's
 /// `bind` and `set` (src/settings_page.rs). `session` finds a conversation's
 /// session. `submit` returns the durable job for a submission key.
-pub(crate) fn watch_commands(
+pub(crate) fn command(
+    line: &str,
     addons: &Path,
     session: impl Fn(&str) -> std::sync::Arc<Mutex<agent::Session>>,
     submit: impl Fn(&str, &str, &str) -> io::Result<u64>,
-) {
+) -> io::Result<Option<u64>> {
     // the settings page's answer (src/settings_page.rs), if a command has one
     let page = |key: &str, status: Option<Msg>| {
         if let Some(status) = status {
             send(&status.text("submission", key));
         }
     };
-    crate::strip::serve(|line| {
-        crate::audit::note("cmd", "", &line);
-        let words: Vec<&str> = line.split_whitespace().collect();
-        let target = |slot: &str| conversation(slot).ok_or_else(|| io::Error::other(format!("no conversation {slot:?}")));
-        match words.as_slice() {
-            ["WCCMD", _nonce, verb @ ("cancel" | "now"), slot, req, ..] => {
-                cancel_request(if *slot == "say" { "say" } else { target(slot)? },
-                    req.parse().map_err(io::Error::other)?, *verb == "now")?;
-            }
-            // forgotten once a request it is running ends: a session is held for
-            // the whole request, so the wait is on a thread of its own
-            ["WCCMD", _nonce, "fresh", slot] => {
-                let slot = target(slot)?;
-                let (held, addons) = (session(slot), addons.to_path_buf());
-                thread::spawn(move || {
-                    let mut held = held.lock().unwrap_or_else(|p| p.into_inner());
-                    let reset = if slot.is_empty() { crate::ledger::forget_look() } else { Ok(()) };
-                    match reset.and_then(|()| held.forget()) {
-                        Ok(()) => started_over(slot),
-                        Err(err) => post(&addons, Line::new(slot, "error", &format!("Could not start over: {err}"))),
-                    }
-                });
-            }
-            ["WCCMD", key, "compact", slot] => return submit(key, target(slot)?, jobs::COMPACT).map(Some),
-            ["WCCMD", key, "ask", slot, ..] => {
-                let text = asked(&line).ok_or_else(|| io::Error::other("empty request"))?;
-                return submit(key, target(slot)?, text).map(Some);
-            }
-            // the game's video wheel (src/video.rs); with no video open, nothing to do
-            #[cfg(windows)]
-            ["WCCMD", _nonce, "video", words @ ..] => {
-                let _ = crate::video::send(&words.join(" "));
-            }
-            ["WCCMD", nonce, "bind", key, id, what] => page(nonce, crate::settings_page::bind(key, id, what, crate::agent::engine::label)),
-            // the value is the rest of the line as drawn (a mic's name has spaces)
-            ["WCCMD", nonce, "set", key, ..] => {
-                let value = line.splitn(5, ' ').nth(4).unwrap_or_default();
-                page(nonce, crate::settings_page::set(key, value, crate::agent::engine::label));
-            }
-            _ => return Err(io::Error::other("invalid command")),
+    crate::audit::note("cmd", "", line);
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let target = |slot: &str| conversation(slot).ok_or_else(|| io::Error::other(format!("no conversation {slot:?}")));
+    match words.as_slice() {
+        ["WCCMD", _nonce, verb @ ("cancel" | "now"), slot, req, ..] => {
+            cancel_request(if *slot == "say" { "say" } else { target(slot)? },
+                req.parse().map_err(io::Error::other)?, *verb == "now")?;
         }
-        Ok(None)
-    })
+        // forgotten once a request it is running ends: a session is held for
+        // the whole request, so the wait is on a thread of its own
+        ["WCCMD", _nonce, "fresh", slot] => {
+            let slot = target(slot)?;
+            let (held, addons) = (session(slot), addons.to_path_buf());
+            thread::spawn(move || {
+                let mut held = held.lock().unwrap_or_else(|p| p.into_inner());
+                let reset = if slot.is_empty() { crate::ledger::forget_look() } else { Ok(()) };
+                match reset.and_then(|()| held.forget()) {
+                    Ok(()) => started_over(slot),
+                    Err(err) => post(&addons, Line::new(slot, "error", &format!("Could not start over: {err}"))),
+                }
+            });
+        }
+        ["WCCMD", key, "compact", slot] => return submit(key, target(slot)?, jobs::COMPACT).map(Some),
+        ["WCCMD", key, "ask", slot, ..] => {
+            let text = asked(line).ok_or_else(|| io::Error::other("empty request"))?;
+            return submit(key, target(slot)?, text).map(Some);
+        }
+        // the game's video wheel (src/video.rs); with no video open, nothing to do
+        #[cfg(windows)]
+        ["WCCMD", _nonce, "video", words @ ..] => {
+            let _ = crate::video::send(&words.join(" "));
+        }
+        ["WCCMD", nonce, "bind", key, id, what] => page(nonce, crate::settings_page::bind(key, id, what, crate::agent::engine::label)),
+        // the value is the rest of the line as drawn (a mic's name has spaces)
+        ["WCCMD", nonce, "set", key, ..] => {
+            let value = line.splitn(5, ' ').nth(4).unwrap_or_default();
+            page(nonce, crate::settings_page::set(key, value, crate::agent::engine::label));
+        }
+        _ => return Err(io::Error::other("invalid command")),
+    }
+    Ok(None)
+}
+
+#[test]
+fn command_submission_keeps_the_original_key_without_a_screen_reader() {
+    let job = command("WCCMD 17943 ask l2 hello", Path::new("."), |_| unreachable!(), |key, slot, text| {
+        assert_eq!((key, slot, text), ("17943", "l2", "hello"));
+        Ok(42)
+    });
+    assert_eq!(job.unwrap(), Some(42));
 }
 
 /// The only copy of a committed reply with live steps goes to the sender.

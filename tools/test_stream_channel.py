@@ -1,0 +1,600 @@
+"""Offline FSB2 oracle. Run the guarded Rust tests first to produce target/stream-tests/*.ttf."""
+import io
+import random
+import struct
+import unittest
+import zlib
+from pathlib import Path
+
+from lupa import lua51
+from PIL import ImageFont
+
+ROOT = Path(__file__).resolve().parents[1]
+LINK = ROOT / "addon/WowCompanion_Link"
+SCALES = (.53, .60, .64, .71, .75, .85, .90, 1, 1.10, 1.15, 1.25, 1.33)
+HEADER = struct.Struct(">4sBIHHHHH")
+PREFIX = struct.Struct(">BBBBHHQIIIHHH")
+RAMP = bytes(range(256)) + bytes.fromhex("29058c73")
+STARTUP = (LINK.parent / "WowCompanion/Startup.lua").read_bytes().split(b"-- kept >>>")[1].split(b"\n", 1)[1].split(b"-- <<< kept")[0]
+
+
+def crc(data):
+    return struct.pack(">I", zlib.crc32(data))
+
+
+def record(conv=0, preview=b"Hi", lead=42, detail=b"", caption=b""):
+    return PREFIX.pack(conv, 4, 0, 0, 0, 0, lead, 1, 0, 1, len(detail), len(preview), len(caption)) + detail + preview + caption
+
+
+def packet(slot=1, seq=1, end=None, raw=None, compress=False):
+    end = end or slot
+    raw = raw or b"\1" + record()
+    body = zlib.compress(raw) if compress else raw
+    head = HEADER.pack(b"FSB2", 2*(end > slot)+compress, 1, seq, slot, end, len(raw), len(body))
+    return head + body + crc(head + body)
+
+
+# Exact Lua 5.1, signed bit results and only the widget methods used by the
+# receiver. Touching UIParent, a foreign font or an unknown method fails.
+MOCK = rb"""
+local function noop() end
+function reset()
+  t, cpu, cost, prior, busy = 0, 0, 0, 0, false
+  combat, held, stale, focus, volume, sound, bg = false, false, false, true, "1", "1", "1"
+  listeners, files, binds, active, sounds, views, timers, attempts = {}, {}, {}, {}, {}, {}, {}, {}
+  frames, creates, clears, scale, writes, serial = {}, 0, 0, 1, 0, 0
+  WowCompanionLinkDB, WowCompanion_Build = {}, "build"
+  WC.kept = {}
+  WC.Link = { Unheard=function() return stale end }
+  WC.Conversations = {list={"","l1","l2","r1","r2","quick"}, Wire=function() return "main" end}
+  WC.Perf = {Call=function(_, fn, ...) return pcall(fn, ...) end, Used=function() return prior,0 end}
+  WC.Module = function() return { On=function(_, key, fn) listeners[key]=fn end } end
+  WC.Send = function(key, v)
+    if key == "STREAM_VIEW" then
+      if v then views[#views+1]=v else clears=clears+1 end
+    elseif listeners[key] then listeners[key](v) end
+  end
+  WC.AfterCombat, WC.Saved, WC.Held = noop, noop, function() return held end
+  WC.Problem, WC.Say = error, error
+  SlashCmdList = {}
+  files.Cal = ramp
+  mask, lastPlay, maxUsed, seenBind = false, -1, 0, false
+end
+function GetBuildInfo() return "1.60.1", "71346", "", 16001 end
+function GetTimePreciseSec() return t end
+GetTime, time = GetTimePreciseSec, GetTimePreciseSec
+function debugprofilestop() cpu=cpu+cost return cpu end
+function InCombatLockdown() return combat end
+function IsWindowFocused() return focus end
+C_CVar = {GetCVar=function(k)
+  return ({Sound_MasterVolume=volume, Sound_EnableAllSound=sound, Sound_EnableSoundWhenGameIsInBG=bg})[k]
+end}
+UIParent = setmetatable({GetEffectiveScale=function() return scale end},{__newindex=error})
+local meter = {
+  SetPoint=noop, SetWordWrap=function(_,v) assert(v==false) end,
+  SetNonSpaceWrap=function(_,v) assert(v==false) end, SetAlpha=function(_,a) assert(a==0) end,
+  GetFont=function(m) return m.font:GetFont() end,
+  SetFontObject=function(m,f) assert(f==owned) m.font=f end,
+  SetText=function(m,v) m.text=v end,
+  GetStringWidth=function(m)
+    if widthCost then
+      assert(cpu < limit, "started a width past deadline")
+      cpu = cpu + widthCost
+    end
+    local a,b,c=m.text:byte(1,3)
+    assert(a==238 and m.text:sub(4)==string.char(238,128,130))
+    local i=(b-128)*64+c-128
+    if widths then return widths[i+1] end
+    local v=({[0]=0,[1]=255,[2]=16})[i] or assert(m.font.data:byte(i-2),"past end")
+    return (64+4*v)*scale+7.375
+  end
+}
+function CreateFrame(kind,name,parent)
+  assert(kind=="Frame" and name==nil and (parent==nil or parent==UIParent))
+  local f = {RegisterEvent=noop, UnregisterEvent=noop, UnregisterAllEvents=noop,
+    SetSize=function(self,x,y) self.sized=x>0 and y>0 end,
+    SetPoint=function(self,_,p) assert(p==UIParent) self.anchored=true end,
+    Show=function(self) assert(self.sized and self.anchored) self.shown=true end,
+    SetScript=function(self,k,v) self[k]=v end,
+    CreateFontString=function(self) meter.parent=self return meter end}
+  frames[#frames+1]=f
+  return f
+end
+function CreateFont(name)
+  assert(name=="WowCompanionStreamMeterFont" and not combat)
+  creates=creates+1
+  owned = {
+    SetFont=function(self,path,size,flags)
+      assert(size==64 and flags=="" and not combat and not held)
+      local key=path:match("([^\\]+)%.ttf$")
+      if key~="test" then
+        assert(meter.parent.shown and not seenBind)
+        seenBind=true
+        if key~="Cal" then
+          key=tonumber(key)
+          assert(WowCompanionLinkDB.stream.spent>=key and not attempts[key])
+          attempts[key]=true
+          binds[#binds+1]=key
+        end
+      end
+      self.data, self.path=assert(files[key],"unexpected font"),path
+      return not failFont
+    end,
+    GetFont=function(self) return self.path,64 end
+  }
+  return owned
+end
+function PlaySoundFile(path,channel)
+  assert(channel=="Master")
+  if not path:find("s%-%d%d%.wav$") then return true,-1 end
+  assert(next(active)==nil and t-lastPlay>=0.399999)
+  lastPlay=t
+  serial=serial+1
+  sounds[serial]=tonumber(path:match("s%-(%d+)%.wav$"))
+  if missing then return false,nil end
+  active[serial]=t
+  return true,serial
+end
+function StopSound(h)
+  if h==-1 then return end
+  assert(active[h],"double stop")
+  active[h]=nil
+end
+C_Sound = {IsPlaying=function(h)
+  if h==-1 then return true end
+  assert(t-active[h]>=0.149999)
+  if failSound then error("sound failure") end
+  return mask
+end}
+C_Timer = {After=function(delay,call)
+  assert(delay==0.15)
+  timers[#timers+1]=call
+end}
+function tick()
+  cpu, seenBind = 0, false
+  WC.Stream.Tick(0.016,busy,math.min(5,8-prior))
+  maxUsed=math.max(maxUsed,cpu)
+  assert(cpu<=5+cost*2+0.0001,"over budget")
+end
+function start(k,q)
+  WC.Send("STREAM_DEMAND",true)
+  writes=writes+1
+  return WC.Stream.Join(ad(k,q),writes)
+end
+function ad(k,q)
+  return {v=2,capacity=8192,generation=1,build="build",next_slot=k,next_seq=q}
+end
+function play(v,delay)
+  t=t+0.251
+  tick()
+  assert(#timers==1,WC.Stream.State().reason or "no timer")
+  t=t+(delay or 0.151)
+  mask=v
+  table.remove(timers,1)()
+  assert(next(active)==nil)
+end
+function calibrated()
+  tick()
+  for i=1,200 do
+    if not WC.Stream.State().decoding then break end
+    tick()
+  end
+  assert(WC.Stream.State().calibrated==scale,WC.Stream.State().reason)
+end
+function drain(n)
+  for i=1,500 do
+    local s=WC.Stream.State()
+    if not s.armed or s.next_seq~=n then return end
+    tick()
+  end
+  error("drain stalled")
+end
+function run(task,slice)
+  for i=1,20000 do
+    cpu=0
+    local status,v=WC.Inflate.Step(task,slice)
+    if status~="pending" then return status,v,i end
+  end
+  error("no progress")
+end
+function decode(data,slice)
+  files.test=data
+  local e={slot=1,generation=1,seq=1,capacity=8192,path="test.ttf"}
+  return run(WC.StreamDecode.Start(e,meter,CreateFont("WowCompanionStreamMeterFont")),slice)
+end
+function inflate(data,limit,slice)
+  return run(WC.Inflate.Start(data,limit),slice)
+end
+reset()
+"""
+
+
+def runtime():
+    lua = lua51.LuaRuntime(encoding=None, unpack_returned_tuples=True)
+    g = lua.globals()
+    g.ramp = RAMP
+    g.bxor = lambda a, b: ((int(a) ^ int(b)) + 2**31) % 2**32 - 2**31
+    lua.execute(b"bit={bxor=bxor,bnot=function(a) return bxor(a,-1) end,rshift=function(a,n) return math.floor(a%2^32/2^n) end}; WC={}")
+    lua.execute(STARTUP)
+    lua.execute(MOCK)
+    for name in ("Inflate", "StreamDecode", "Stream"):
+        lua.execute((LINK / (name + ".lua")).read_bytes())
+    return lua
+
+
+class Channel(unittest.TestCase):
+    def test_fonts(self):
+        lua = runtime()
+        g = lua.globals()
+        blank = (ROOT / "src/stream/blank.ttf").read_bytes()
+        for key in ["Cal", "0", "37", "1043", "Batch"]:
+            data = (ROOT / "target/stream-tests" / (key + ".ttf")).read_bytes()
+            self.assertEqual(len(data), 9996)
+            self.assertEqual(sum(struct.unpack(">2499I", data)) & 0xffffffff, 0xb1b0afba)
+            table = {name: (start, n) for name, _, start, n in
+                     struct.iter_unpack(">4sIII", data[12:12+16*struct.unpack_from(">H", data, 4)[0]])}
+            cmap, length = table[b"cmap"]
+            self.assertEqual(length, 2144)
+            self.assertEqual(struct.unpack_from(">5I", data, cmap), (2, 3, 20, 0x30001, 20))
+            gids = struct.unpack_from(">1046H", data, cmap+52)
+            changed = bytearray(data)
+            head = table[b"head"][0]
+            changed[head+8:head+12] = bytes(4)
+            checksum = sum(struct.unpack(">2499I", changed))
+            self.assertEqual((0xb1b0afba-checksum) & 0xffffffff, struct.unpack_from(">I", data, head+8)[0])
+            directory = data.index(b"cmap", 12, 172)
+            for start, stop in [(directory+4, directory+8), (head+8, head+12), (cmap+58, cmap+2144)]:
+                changed[start:stop] = blank[start:stop]
+            self.assertEqual(changed, blank)
+            actual = bytes(v-1 for v in gids)
+            self.assertEqual(actual[:3], b"\0\xff\x10")
+            if key == "Batch":
+                frame = actual[3:]
+                _, flags, gen, seq, k, end, plain, n = HEADER.unpack_from(frame)
+                self.assertEqual((flags, gen, seq, k, end), (1, 1, 1, 1, 1))
+                self.assertEqual(crc(frame[:19+n]), frame[19+n:23+n])
+                raw = zlib.decompress(frame[19:19+n])
+                self.assertEqual(raw, b"\6"+b"".join(record(i) for i in range(6)))
+                self.assertEqual(len(raw), plain)
+            else:
+                want = RAMP if key == "Cal" else bytes(i % 256 for i in range(int(key)))
+                self.assertEqual(actual[3:], want.ljust(1043, b"\0"))
+            for scale in SCALES:
+                f = ImageFont.truetype(io.BytesIO(data), round(64*scale), layout_engine=ImageFont.Layout.BASIC)
+                widths = [f.getlength(chr(0xe000+i)+"\ue002") for i in range(1046)]
+                self.assertEqual(bytes(round((w-widths[0])*255/(widths[1]-widths[0])) for w in widths), actual)
+                if key == "Batch":
+                    g.widths = lua.table_from(widths)
+                    status, views, _ = g.decode(frame, 5)
+                    self.assertEqual((status, len(views)), (b"done", 6))
+        print("FreeType: 5 Rust fonts x 1,046 cells x 12 scales, 6-record compressed batch decoded")
+
+    def test_inflate(self):
+        lua = runtime()
+        g = lua.globals()
+        rng = random.Random(71346)
+        kinds = set()
+        for i in range(128):
+            raw = bytes(rng.randrange(4+i % 32) for _ in range(1+8*i))
+            wire = zlib.compress(raw, i % 10)
+            kinds.add(wire[2] >> 1 & 3)
+            g.cost = 0
+            self.assertEqual(g.inflate(wire, len(raw), 5)[:2], (b"done", raw))
+            g.cost = 0.125
+            self.assertEqual(g.inflate(wire, len(raw), 1)[:2], (b"done", raw))
+            for bad in (wire[:-1], wire[:-1]+bytes([wire[-1] ^ 1])):
+                self.assertEqual(g.inflate(bad, len(raw), 1)[0], b"reject")
+        self.assertEqual(kinds, {0, 1, 2})
+        for bad, n in [(zlib.compress(bytes(1025)), 1025), (wire+wire, len(raw)), (wire+b"!", len(raw)),
+                       (zlib.compress(bytes(100000)), 1024), (wire, len(raw)-1), (b"\x78\x9c\x03\x02\0"+bytes(4), 3),
+                       (b"\x78\x20"+wire[2:], len(raw)), (b"\x88\x1c"+wire[2:], len(raw))]:
+            self.assertEqual(g.inflate(bad, n, 1)[0], b"reject")
+        print("Inflate: 128 sliced and unsliced, 257 hostile plus 7 boundary cases")
+
+    def test_records(self):
+        lua = runtime()
+        g = lua.globals()
+        g.cost = .1
+        text = "🐉\n|Hitem:1|h".encode()
+        good = packet(raw=b"\1"+record(lead=2**53-1, preview=text))
+        status, views, slices = g.decode(good, 1)
+        self.assertEqual((status, views[1].lead, views[1].preview), (b"done", 2**53-1, text))
+        self.assertGreater(slices, 1)
+        self.assertEqual(packet()[-4:].hex(), "c6035bf9")
+        for off, val in enumerate([b"FSB1", 4, 2, 2, 2, 8, 1025, 1021]):
+            fields = list(HEADER.unpack_from(good))
+            fields[off] = val
+            data = HEADER.pack(*fields) + good[19:-4]
+            self.assertEqual(g.decode(data+crc(data), 1)[0], b"reject")
+        for off, val in enumerate([6, 9, 8, 8, 0, 1, 2**53, 0, 0, 0, 161, 697, 113]):
+            if off in (4, 8):
+                continue
+            fields = list(PREFIX.unpack_from(record()))
+            fields[off] = val
+            self.assertEqual(g.decode(packet(raw=b"\1"+PREFIX.pack(*fields)+b"Hi"), 1)[0], b"reject")
+        for bad in [b"\0", b"\x7f", b"\t", b"\xc0\x80", b"\xc2\x80", b"\xed\xa0\x80", b"\xf4\x90\x80\x80",
+                    b"\xff", b"\xe0\x80\x80", b"\xf0\x80\x80\x80", b"\xf0\x90", b"\xc3a"]:
+            self.assertEqual(g.decode(packet(raw=b"\1"+record(preview=bad)), 1)[0], b"reject")
+        for raw in [b"\0", b"\1"+record(lead=0), b"\1"+record()[:-1], b"\1"+record()+b"!",
+                    b"\2"+record()*2, b"\1"+record(preview=b"x"*697), b"\1"+record(detail=b"x"*161),
+                    b"\1"+record(caption=b"x"*113), b"\1\0\4\0\1"+record()[4:]]:
+            self.assertEqual(g.decode(packet(raw=raw), 1)[0], b"reject")
+        for n in [1020, 1024]:
+            raw = b"\2"+record(preview=b"a"*696, detail=b"b"*160)+record(1, b"z"*(n-925))
+            self.assertEqual(len(raw), n)
+            self.assertEqual(g.decode(packet(raw=raw, compress=n > 1020), 1)[0], b"done")
+        print("FSB2: header, record, UTF-8, pipe, CRC, length and 53-bit boundaries")
+
+    def test_schedules(self):
+        rng = random.Random(1600171346)
+        lua = runtime()
+        g = lua.globals()
+        receiver = (LINK / "Stream.lua").read_bytes()
+        for i in range(500):
+            g.reset()
+            lua.execute(receiver)
+            q, size = rng.randrange(1, 1025), rng.randrange(1, 7)
+            k = rng.randint(q, 1+(q-1)*6)
+            end = k+size-1
+            g.k, g.q, g.last = k, q, end
+            g.cost, g.scale = rng.choice([0, .01, .05, .1]), rng.choice(SCALES)
+            for slot in range(k, end+1):
+                g.files[slot] = packet(slot, q, end, b"\1"+record(slot-k, b"abc"*80), True)
+            lua.execute(b"""
+                assert(start(k,q))
+                busy=true tick() busy=false
+                prior=4 tick() prior=0
+                assert(creates==0)
+                calibrated()
+                play(false) play(true) play(false) play(true)
+                assert(#binds==0 and WC.Stream.State().streak==1 and sounds[1]==1+(q-1)%16)
+            """)
+            case = i % 10
+            if case == 0:
+                g.files[k] = bytes(4)
+                lua.execute(b"""
+                    play(true) drain(q)
+                    assert(WC.Stream.State().reason=="blank" and #binds==1 and clears==1)
+                    assert(not start(k,q))
+                    tick()
+                    assert(#binds==1 and #views==0 and start(last+1,q+1))
+                """)
+                g.files[end+1] = packet(end+1, q+1)
+                lua.execute(b"play(true) play(true) drain(q+1) assert(#views==1 and #binds==2)")
+            elif case in [1, 2, 3]:
+                failed = k if case != 3 else rng.randint(k, end)
+                body = g.files[failed]
+                g.files[failed] = b"FSB1"+body[4:] if case == 2 else body[:-1]+bytes([body[-1] ^ 1])
+                lua.execute(b"play(true) drain(q) assert(not WC.Stream.State().armed)")
+                self.assertEqual((len(g.binds), len(g.views)), (failed-k+1, failed-k))
+            elif case == 4:
+                lua.execute(b"""
+                    t=t+.26 tick()
+                    assert(start(last+1,q+1))
+                    t=t+.16 mask=true table.remove(timers,1)()
+                    assert(next(active)==nil and WC.Stream.State().streak==0 and #binds==0)
+                """)
+            elif case == 5:
+                mode = rng.choice([b"combat=true", b"held=true", b"stale=true", b"volume='0'", b"sound='0'",
+                                   b"bg='0' focus=false", b"WC.Send('STREAM_DEMAND',false)",
+                                   b"frames[1]:OnEvent('LOADING_SCREEN_ENABLED')", b"failSound=true"])
+                lua.execute(b"t=t+.26 tick() "+mode+b"""
+                    t=t+.16 mask=true table.remove(timers,1)()
+                    tick()
+                    assert(not WC.Stream.State().armed and next(active)==nil and #binds==0 and clears==1)
+                    failSound=nil
+                """)
+            elif case == 6:
+                lua.execute(b"play(true,.51) assert(not WC.Stream.State().armed and #binds==0)")
+            elif case == 7:
+                lua.execute(b"""
+                    play(true) tick()
+                    scale=scale+0.1 tick()
+                    assert(#binds==1 and not WC.Stream.State().armed and not start(k,q))
+                    assert(start(last+1,q+1))
+                    calibrated()
+                    assert(creates==1)
+                """)
+            else:
+                lua.execute(b"""
+                    play(true) drain(q)
+                    assert(#views==last-k+1 and #binds==#views and WC.Stream.State().next_slot==last+1)
+                    WC.Send("STREAM_DEMAND",false) tick()
+                    assert(not WC.Stream.State().armed and next(active)==nil)
+                """)
+        print("500 adversarial schedules, seed 1600171346")
+
+    def test_fail_closed(self):
+        lua = runtime()
+        g = lua.globals()
+        g.files[1] = packet()
+        lua.execute(b"""
+            files.Cal=string.rep("a",260)
+            assert(start(1,1))
+            tick() tick()
+            assert(not WC.Stream.State().armed and #binds==0 and serial==0)
+            files.Cal=ramp
+            assert(start(1,1)) calibrated()
+            play(true)
+            missing=true t=t+.26 tick() missing=false
+            assert(WC.Stream.State().streak==0 and #timers==0)
+            t=t+.16 play(true) play(true)
+            failFont=true tick() failFont=nil
+            assert(WC.Stream.State().spent==1 and not start(1,1) and #views==0)
+            assert(start(2,2))
+            assert(not WC.Stream.Join(nil,6) and not WC.Stream.State().armed)
+            assert(not WC.Stream.Join(ad(2,2),6))
+            local wrong=ad(2,2)
+            wrong.generation=2
+            assert(not WC.Stream.Join(wrong,7))
+            wrong.generation=1 wrong.build="wrong"
+            assert(not WC.Stream.Join(wrong,8))
+            assert(not WC.Stream.Join(ad(12,3),9))
+            bg="0" IsWindowFocused=nil
+            assert(not WC.Stream.Join(ad(2,2),10))
+        """)
+
+    def test_wrap_exhaustion_and_floors(self):
+        lua = runtime()
+        g = lua.globals()
+        for i in range(1, 19):
+            g.files[i] = packet(i, i)
+        lua.execute(b"""
+            assert(start(1,1)) calibrated()
+            for q=1,18 do
+                play(true) play(true) drain(q)
+                assert(sounds[2*q-1]==1+(q-1)%16 and sounds[2*q]==sounds[2*q-1])
+                assert(#views==q)
+            end
+            assert(not start(21,19) and not start(18,18))
+        """)
+        g.files[8192] = packet(8192, 8192)
+        lua.execute(b"assert(start(8192,8192)) play(true) play(true) drain(8192) assert(not WC.Stream.State().armed and #binds==19)")
+        for boot, spent in [(b"true,nil", b"nil"), (b"false,ad(1,1)", b"nil"), (b"false,nil", b"{generation=1,spent=1}")]:
+            g.reset()
+            lua.execute((LINK/"Stream.lua").read_bytes())
+            lua.execute(b"WowCompanionLinkDB.stream="+spent+b" WC.Stream.Bootstrap("+boot+b") assert(not start(1,1) and start(2,2))")
+        print("16-bell wrap, exhaustion, lost and repeated save exclusion")
+
+    def test_frame_budget(self):
+        lua = runtime()
+        lua.execute(b"Enum={}")
+        lua.execute((LINK.parent / "WowCompanion/Perf.lua").read_bytes())
+        lua.globals().files[1] = packet()
+        lua.execute(b"""
+            WC.Perf.Call("outer",function()
+                cpu=cpu+1
+                WC.Perf.Call("inner",function() cpu=cpu+2 end)
+                cpu=cpu+1
+            end)
+            assert(WC.Perf.Used()==4)
+            assert(start(1,1))
+            WC.Stream.Tick(.016,false,8)
+            assert(creates==0)
+            t=t+1
+            assert(WC.Perf.Used()==0)
+            calibrated()
+            play(true) play(true)
+            tick()
+            assert(WC.Stream.State().decoding)
+            widthCost=.25
+            for i=1,20 do
+                t=t+.016 cpu=0
+                WC.Perf.Call("Link stream",function() cpu=cpu+1 end)
+                WC.Perf.Call("layout",function() cpu=cpu+4 end)
+                local used,stream=WC.Perf.Used("Link stream")
+                assert(used==5 and stream==1)
+                limit=cpu+math.min(5-stream,8-used)
+                WC.Stream.Tick(.016,false,limit)
+                used,stream=WC.Perf.Used("Link stream")
+                assert(used<=8 and stream<=5 and cpu<=limit)
+                if #views==1 then break end
+            end
+            assert(#views==1 and #binds==1 and t>1.86)
+        """)
+        print("Current-frame budgets: nested calls counted once, 5 ms stream / 8 ms total")
+
+    def test_cancellation(self):
+        lua = runtime()
+        wire = zlib.compress(b"hello"*60)
+        lua.globals().wire = wire
+        lua.execute(b"""
+            cost=.125
+            local status,expected,n=inflate(wire,300,.5)
+            assert(status=="done" and n>1)
+            for stop=1,n-1 do
+                local task=WC.Inflate.Start(wire,300)
+                for i=1,stop do
+                    cpu=0
+                    assert(WC.Inflate.Step(task,.5)=="pending")
+                end
+                task=nil
+                assert(select(2,inflate(wire,300,.5))==expected)
+            end
+        """)
+
+    def test_blizzard_ownership(self):
+        """Run the real Lua walk over the mock's Blizzard-owned roots, with a positive control."""
+        lua = runtime()
+        lua.execute((LINK.parent / "WowCompanion_Agent/TaintAudit.lua").read_bytes())
+        lua.globals().files[1] = packet()
+        lua.execute(b"""
+            local secure = {UIParent=UIParent, C_Sound=C_Sound, C_Timer=C_Timer, C_CVar=C_CVar}
+            local before = {}
+            for name,root in pairs(secure) do
+                before[root]={}
+                for k,v in pairs(root) do before[root][k]=v end
+            end
+            function issecretvalue() return false end
+            function issecurevariable(root,key)
+                if key==nil then return secure[root]~=nil end
+                if before[root] and before[root][key]==root[key] then return true end
+                return false,"test writer"
+            end
+            local runner = frames[#frames]
+            local function audit()
+                WowCompanion_TaintAudit.Start()
+                while runner.OnUpdate do runner:OnUpdate() end
+                local a=WowCompanion_TaintAudit.result
+                assert(a.done and a.tables==4 and a.entries>0)
+                return a.count
+            end
+            C_Sound.control=true
+            assert(audit()==1)
+            C_Sound.control=nil
+            assert(start(1,1)) calibrated() play(true) play(true) drain(1)
+            WC.Send("STREAM_DEMAND",false)
+            for name,root in pairs(secure) do
+                assert(_G[name]==root)
+                for k,v in pairs(before[root]) do assert(root[k]==v) end
+            end
+            assert(audit()==0)
+        """)
+        print("Offline TaintAudit.lua walk: positive control detected, zero writes to mock Blizzard roots")
+
+    def test_link_and_reload(self):
+        lua = runtime()
+        lua.execute((LINK/"Link.lua").read_bytes())
+        lua.execute(b"""
+            WC.Link.Unheard=function() return nil end
+            local poll, link=frames[2],frames[3]
+            link:OnEvent("ADDON_LOADED","WowCompanion_Link")
+            WowCompanion_Mail={session=1,bell=3,stream=ad(1,1)}
+            C_AddOns={GetNumAddOns=function() return 8 end,GetAddOnInfo=function() return "WowCompanion_S001" end,
+                LoadAddOn=function() WowCompanion_Mail=mail return true end}
+            link:OnEvent("PLAYER_ENTERING_WORLD")
+            WC.Send("STREAM_DEMAND",true)
+            assert(not WC.Stream.State().armed)
+            local function receive(n,k)
+                mail={session=1,bell=n,stream=ad(k,k)}
+                t=t+.11 poll:OnUpdate(.11)
+                t=t+.03 poll:OnUpdate(.03)
+            end
+            receive(3,1)
+            assert(WC.Stream.State().next_slot==nil)
+            receive(4,2)
+            assert(not WC.Stream.State().armed and WC.Stream.State().spent==2)
+            receive(4,3)
+            assert(not WC.Stream.State().armed)
+            receive(5,3)
+            assert(WC.Stream.State().armed and WC.Stream.State().next_slot==3 and creates==0)
+            calibrated()
+            play(true)
+            t=t+.26 tick()
+            assert(WC.Stream.State().streak==1 and next(active) and #timers==1)
+        """)
+        for name in ["Inflate", "StreamDecode", "Stream"]:
+            lua.execute((LINK/(name + ".lua")).read_bytes())
+        lua.execute(b"""
+            assert(WC.Stream.State().next_slot==3 and creates==1 and next(active)==nil)
+            t=t+.16 table.remove(timers,1)()
+            assert(WC.Stream.State().streak==0)
+            play(true) play(true)
+        """)
+        lua.globals().files[3] = packet(3, 3)
+        lua.execute(b"drain(3) assert(#views==1 and creates==1)")
+        print("Link Mail floor, busy frame, stale writes, repeat-load with live cursor")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

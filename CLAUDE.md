@@ -85,6 +85,7 @@ The PC side:
 - `src/commands.rs`: every command as one table entry; dispatch and the usage text read it
 - `src/channel.rs`: the sender, the slots and the bells: one sender thread, one write and one bell a batch
 - `src/inbox.rs`: the one inbox (the Mailbox's `Mail.lua`): the session's numbered writes and the ledger's
+- `src/stream/` holds the six disposable snapshots, FSB2, the static font and the process-owned NTFS bank. Only ordinary Mail advertises a cursor.
 - `src/message.rs`: every message to the game as a value, written as Lua in one place
 - `src/ledger.rs`: every line until the game has saved it, and every job's state, on disk and in the inbox
 - `src/jobs.rs`: each request's one forward-only state; a conversation's running jobs are its one run's
@@ -119,7 +120,7 @@ The PC side:
 - `src/audit.rs`: audit.log, one line per thing that happened to a request
 - `src/crash.rs`: crash.log; a request ended failed (a panic's too); a crash said in game at the next start
 - `src/logfile.rs`: companion.log mirroring the console; failures.log
-- `src/strip.rs`: the data strip read off the screen; the companion is its one reader
+- `src/strip.rs` decodes explicit screen reads. The daemon has no background strip reader.
 - `src/dev_load.rs`: `dev-load`, a worktree's changed addon files run again as the addons' own code, available to developers and conversations enabled in Settings
 - `src/cells.rs`: the data strip's cells: their layout, the corner a read takes, a capture read cell by cell
 - `src/duplication.rs`: the strip's corner read through DXGI Desktop Duplication, SDR or HDR undone
@@ -131,6 +132,7 @@ The companion's addons (the WowCompanion group, installed and released):
 
 - `addon/WowCompanion/`: Core, the shared engine: modules, bus, save guard, focus helpers, capabilities, every page's item names (`ItemNames.lua`), the look, tool pages, settings, the board (`Engine.lua`)
 - `addon/WowCompanion_Link/`: the PC bridge: the inbox's slots and bells, the talk button, dictation into chat, the data strip, the minimap status (`Link.lua`)
+- `addon/WowCompanion_Link/{Inflate,StreamDecode,Stream}.lua` validate disposable views after Mail. `STREAM_DEMAND` controls polling and `STREAM_VIEW` carries a snapshot or clears previews.
 - `addon/WowCompanion_Mailbox/`: holds the inbox, `Mail.lua`, which the PC writes (`src/inbox.rs`) and the game reads at every load
 - `addon/WowCompanion_Items/`: every named item's name, quality and the level it needs, packed by `tools/items.py pack` so our pages name an item at once (`WowCompanionItems.Get`) (`Items.lua`)
 - `addon/WowCompanion_Agent/`: the agents' half: the Companion window, conversations, answers' steps, agent code and modules, the export (`Agent.lua`)
@@ -358,12 +360,9 @@ states in the character's `AddOns.txt`, written by `C_AddOns.SaveAddOns()` and r
 - **Game to PC** is SavedVariables, written at `/reload` and logout only (measured: nothing
   else reaches disk while playing). The export carries character, bars, chords, macros,
   spellbook, reach, steps run, Lua errors from non-Blizzard addons, and the channel's counts;
-  the agent's `look` asks for a Reload (its panel's Reload UI) and resumes after it. **The data strip** reads kilobytes
-  off the screen: `WowCompanion_Strip.Send(text)` draws colour cells, and the companion is the
-  one reader (`src/strip.rs`, `src/duplication.rs`); within a turn `strip --chat` and
-  `strip --send <lua>` put Lua through the channel and read the answer, `strip --look <item>...`
-  Market's live reads of the auction house. **A process that reads
-  the screen keeps the game composited** (`src/composited.rs`), or each capture costs frames.
+  the agent's `look` asks for a Reload (its panel's Reload UI) and resumes after it.
+  The daemon does not sample the screen. Strip commands and answers need a separate uplink.
+  Stream never reads the screen or acknowledges delivery.
 - **The heartbeat**: while the companion runs, one of two `pulse` bells swaps every 4 s, and
   the minimap button shows it (`Status.lua`).
 - One client per install: two running at once both consume slots and bells.

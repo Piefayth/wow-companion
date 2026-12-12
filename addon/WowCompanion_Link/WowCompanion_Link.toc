@@ -13,6 +13,9 @@ Build.lua
 Conversations.lua
 Pad.lua
 Link.lua
+Inflate.lua
+StreamDecode.lua
+Stream.lua
 Strip.lua
 Chat.lua
 ChatWheel.lua

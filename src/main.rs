@@ -25,6 +25,7 @@ mod inbox;
 mod message;
 mod savedvars;
 mod session;
+mod stream;
 mod audit;
 mod strip;
 mod dev_load;

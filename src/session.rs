@@ -22,7 +22,7 @@ use crate::savedvars::{self, Lua};
 pub(crate) struct Key {
     pub(crate) account: Option<Account>,
     pub(crate) number: u64,
-    game: Option<u64>,
+    pub(crate) game: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -81,6 +81,16 @@ impl Session {
             }
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
+    }
+
+    pub(crate) fn owner(&self, addons: &Path) -> io::Result<(Account, u32, u64)> {
+        let account = Account::sole(addons)?;
+        if let game::Identity::Single { pid, created } = game::identity(addons) {
+            if self.game == Some(created) && self.account.as_ref() == Some(&account) {
+                return Ok((account, pid, created));
+            }
+        }
+        Err(io::Error::other("no single game process for this Link session"))
     }
 
     /// This session's number: the game's own load count while it runs (the save

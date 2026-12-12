@@ -16,7 +16,7 @@ use crate::{
     ledger::{self, Submission},
     market,
     message::Line,
-    requests::{watch_commands, watch_for_looks},
+    requests::watch_for_looks,
     runs, session, strip,
     typed,
 };
@@ -30,6 +30,9 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
         &left.iter().filter_map(runs::Run::request).collect::<Vec<_>>(),
         ledger::Outlet { rewrite: inbox::rewrite, post, numbered: crate::channel::numbered },
     ).map_err(|err| io::Error::new(err.kind(), format!("mailbox recovery failed, publication stopped: {err}")))?;
+    if agents {
+        if let Err(err) = crate::stream::start(&addons) { eprintln!("stream unavailable: {err}"); }
+    }
     crate::channel::start(&addons, |name, work| {
         thread::Builder::new().name(name.into()).spawn(work)
             .map(|_| ()).map_err(|err| io::Error::new(err.kind(), format!("starting {name}: {err}")))
@@ -63,17 +66,6 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
                 eprintln!("starting look {job}: {err}");
             }
         }))?;
-    }
-    // Cancel and Send now in the window, the request box and the settings
-    // page: the game's commands, read off the data strip
-    {
-        let companion = companion.clone();
-        thread::Builder::new().name("commands".into()).spawn(move || {
-            let sessions = companion.clone();
-            watch_commands(&companion.addons, move |slot| sessions.session(slot), |key, slot, text| {
-                companion.submit(Submission::Claim(key), slot, Sender::Player, text)
-            })
-        })?;
     }
     // the bells of the sets no session uses, emptied (docs/proposals/reliable-channel.md)
     {

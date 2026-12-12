@@ -5,7 +5,7 @@
 
 
 use std::{fs, io, path::{Path, PathBuf}};
-use crate::{bells::{self, bell_name, SETS, SLOTS}, channel::{slot_name, slot_toc, SLOT_XML}, context::{ADDON, AGENT, LINK}, inbox, modules};
+use crate::{bells::{self, bell_name, SETS, SLOTS}, channel::{slot_name, slot_toc, SLOT_XML}, context::{ADDON, AGENT, LINK, BUILD_FILE, installed_build}, inbox, modules};
 
 pub(crate) fn install(addons: &Path) -> io::Result<()> {
     #[cfg(windows)]
@@ -67,6 +67,7 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
         inbox::rewrite(addons, || book.mail())?;
     }
     ownership.retire(&written)?;
+    if agents { crate::stream::maintain(addons); }
     println!("installed the companion's addons and {SLOTS} slots into {}", addons.display());
     let game = wow_companion_settings::platform::Process::find("Wow.exe").map(|wow| wow.started_at());
     println!("{}", restart_or_reload(&unseen(&written, game)));
@@ -170,7 +171,7 @@ fn needs_agent(suite: &Path, name: &str) -> bool {
 /// missing. Once created, its producer owns its contents, including on update.
 fn generated(addon: &str) -> &'static [&'static str] {
     match addon {
-        LINK => &["Signals", BUILD_FILE],
+        LINK => &["Signals", "Stream", BUILD_FILE],
         crate::inbox::MAILBOX => &["Mail.lua"],
         // Blizzard's sales for the item tooltip, written by tools/auctions.py
         "WowCompanion_Market" => &["Sales.lua"],
@@ -179,10 +180,6 @@ fn generated(addon: &str) -> &'static [&'static str] {
         _ => &[],
     }
 }
-
-/// The build stamp in the installed Link: `WowCompanion_Build = "<id>"`, which the
-/// game holds from the load that read it until the next.
-const BUILD_FILE: &str = "Build.lua";
 
 /// What an install lays down, named: the source's commit (`git rev-parse`, or
 /// "nogit"), then a 64-bit FNV-1a hash of every file of the addons installed
@@ -193,6 +190,7 @@ pub(crate) fn build_id(suite: &Path, names: &[String]) -> io::Result<String> {
     fn files(dir: &Path, rel: String, out: &mut Vec<(String, PathBuf)>) -> io::Result<()> {
         for entry in fs::read_dir(dir)? {
             let entry = entry?;
+            if rel == LINK && entry.file_name().eq_ignore_ascii_case("Stream") { continue }
             let rel = format!("{rel}/{}", entry.file_name().to_string_lossy());
             if entry.file_type()?.is_dir() {
                 files(&entry.path(), rel, out)?;
@@ -242,14 +240,6 @@ fn stamp(addons: &Path, build: &str) -> io::Result<()> {
     fs::write(file, lua)
 }
 
-/// The build the last install stamped into `addons`, if any.
-pub(crate) fn installed_build(addons: &Path) -> Option<String> {
-    let lua = fs::read_to_string(addons.join(LINK).join(BUILD_FILE)).ok()?;
-    let start = lua.find("WowCompanion_Build = \"")? + "WowCompanion_Build = \"".len();
-    let end = start + lua[start..].find('"')?;
-    Some(lua[start..end].to_string())
-}
-
 /// `wow-companion loaded`: whether the running game has loaded the last install,
 /// its UI session's `WowCompanion_Build` read through the strip.
 pub(crate) fn loaded(addons: &Path) -> io::Result<()> {
@@ -273,7 +263,7 @@ fn remove_stale(source: &Path, installed: &Path, keep: &[&str]) -> io::Result<()
         for entry in fs::read_dir(installed)? {
             let entry = entry?;
             let name = entry.file_name();
-            if top && (name == wow_companion_settings::changes::OWNER || keep.iter().any(|kept| name == *kept)) {
+            if top && (name == wow_companion_settings::changes::OWNER || keep.iter().any(|kept| name.eq_ignore_ascii_case(kept))) {
                 continue;
             }
             let (from, at) = (source.join(&name), entry.path());
@@ -304,6 +294,7 @@ fn copy_dir(from: &Path, to: &Path, generated_roots: &[&str]) -> io::Result<()> 
     entries.sort_by_cached_key(|entry| entry.path().extension().is_some_and(|s| s == "toc"));
     for entry in entries {
         let target: PathBuf = to.join(entry.file_name());
+        if generated_roots.contains(&"Stream") && entry.file_name().eq_ignore_ascii_case("Stream") { continue }
         if generated_roots.iter().any(|name| target.file_name() == Some(std::ffi::OsStr::new(name))) && target.try_exists()? {
             continue;
         }

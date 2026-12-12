@@ -9,6 +9,49 @@ use wow_companion_settings::platform::Process;
 /// when no game is held or it has exited.
 static GAME: Mutex<Option<Process>> = Mutex::new(None);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Identity {
+    None,
+    Single { pid: u32, created: u64 },
+    Multiple,
+    Unknown,
+}
+
+/// A window count misses loading clients. A cached handle alone misses a second client.
+pub(crate) fn identity(addons: &Path) -> Identity {
+    let Ok(ids) = Process::matching("Wow.exe") else { return Identity::Unknown };
+    let pid = match ids.as_slice() {
+        [] => return Identity::None,
+        [pid] => *pid,
+        _ => return Identity::Multiple,
+    };
+    let mut held = GAME.lock().unwrap_or_else(|p| p.into_inner());
+    if !held.as_ref().is_some_and(|p| p.pid == pid && p.running()) {
+        *held = Process::open(pid);
+    }
+    let Some(process) = held.as_ref() else { return Identity::Unknown };
+    let Some(root) = addons.parent().and_then(Path::parent) else { return Identity::Unknown };
+    let Ok(expected) = root.join("Wow.exe").canonicalize() else { return Identity::Unknown };
+    if !process.executable().and_then(fs::canonicalize).is_ok_and(|p| p == expected) || !process.running() {
+        return Identity::Unknown;
+    }
+    Identity::Single { pid, created: process.started() }
+}
+
+/// The active Forever product in the launcher's local build manifest.
+pub(crate) fn supported(addons: &Path) -> std::io::Result<bool> {
+    let Some(root) = addons.ancestors().nth(3) else { return Ok(false) };
+    let text = fs::read_to_string(root.join(".build.info"))?;
+    let mut lines = text.trim_start_matches('\u{feff}').lines();
+    let fields: Vec<_> = lines.next().unwrap_or_default().split('|').map(|s| s.split('!').next().unwrap()).collect();
+    let mut active = lines.filter_map(|line| {
+        let row = fields.iter().copied().zip(line.split('|'));
+        let get = |key| row.clone().find(|(name, _)| *name == key).map(|(_, value)| value);
+        (get("Product") == Some("wowf") && get("Active") == Some("1")).then(|| get("Version"))
+    });
+    Ok(active.next() == Some(Some("1.60.1.71346")) && active.next().is_none())
+}
+
 /// When the running game started, or None when it does not run.
 pub(crate) fn started() -> Option<u64> {
     started_of(&mut GAME.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), "Wow.exe")
@@ -49,6 +92,24 @@ pub(crate) fn modified_millis(path: &Path) -> Option<u128> {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_launcher_must_identify_one_supported_forever_build() {
+        let dir = std::env::temp_dir().join(format!("wc-product-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let addons = dir.join("_forever_/Interface/AddOns");
+        let manifest = dir.join(".build.info");
+        for (rows, ok) in [
+            ("wowf|1|1.60.1.71346", true),
+            ("wowf|0|1.60.1.71346", false),
+            ("wow|1|1.60.1.71346", false),
+            ("wowf|1|1.60.1.71346\nwowf|1|1.60.1.71347", false),
+        ] {
+            fs::write(&manifest, format!("Product!STRING|Active!DEC|Version!STRING\n{rows}")).unwrap();
+            assert_eq!(supported(&addons).unwrap(), ok);
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     /// A process with no window (as a game ghosted while it loads shows none of its
     /// own) runs until it has exited, and only then reads as gone.
