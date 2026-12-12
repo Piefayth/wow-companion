@@ -26,7 +26,7 @@ MenuUtil={CreateContextMenu=function(_,build)
 end}
 c.BookMode(#c.BookModes); frames(); nofoot()
 local field
-for _,r in pairs(u.painted) do if r.item.box then field=r end end
+for _,r in pairs(u.painted) do if r.entry.kind=="field" then field=r end end
 assert(field)
 fire(field,"OnClick","LeftButton")
 local fx=c.BookIndex
@@ -40,8 +40,8 @@ local function pressButton(b)
     fire(b,"OnClick","LeftButton")
 end
 local function headButton(label)
-    for _,b in ipairs(u.headButtons or {}) do
-        if b:IsShown() and b.verb and b.verb.label==label then return b end
+    for _,b in ipairs(u.header.buttons or {}) do
+        if b:IsShown() and b.action and b.action.label==label then return b end
     end
 end
 c.BookMode(1); frames(); nofoot()
@@ -49,19 +49,19 @@ u.shift:SetSize(270,100); u.lay(); u.drawShown()
 assert(u.previewTools==nil and u.expand==nil,"old previewTools strip must be deleted")
 assert(not u.homeRoom and not u.preview:IsShown())
 local mapBtn=assert(headButton("Map"), "narrow list lost header Map button")
-assert(mapBtn:GetParent()==u.trail,"page verb must live in the header band")
+assert(mapBtn:GetParent()==u.page.host.head,"page verb must live in the header band")
 local narrow
-for _,r in pairs(u.painted) do if u.selects(r.item) and r.item.go then narrow=r; break end end
+for _,r in pairs(u.painted) do if r.entry.kind=="thing" and r.entry.go then narrow=r; break end end
 assert(narrow)
 fire(narrow,"OnClick","LeftButton")
-assert(u.verbDock:IsVisible() and u.verbButtons[1].verb.label=="Open","narrow list lost its named actions")
+assert(u.dock.frame:IsVisible() and u.dock.buttons[1].action.label=="Open","narrow list lost its named actions")
 pressButton(mapBtn); assert(n:Top().place.kind=="map" and u.mini:IsVisible(),"narrow map failed")
 u.pop(); u.shift:SetSize(690,360); u.lay(); u.drawShown()
 local row
-for _,r in pairs(u.painted) do if r.item.e and r.item.map and r.item.placed then row=r; break end end
-assert(row); local original,map=row.item.e,row.item.map
+for _,r in pairs(u.painted) do if r.entry.e and r.entry.map and r.entry.placed then row=r; break end end
+assert(row); local original,map=row.entry.e,row.entry.map
 fire(row,"OnMouseDown","RightButton"); fire(row,"OnClick","RightButton"); local show=assert(menu["Show on map"])
-local old=row.item; row.item={key="unrelated"}; show(); assert(n:Top().place.kind~="map"); row.item=old
+local old=row.entry; row.entry={key="unrelated"}; show(); assert(n:Top().place.kind~="map"); row.entry=old
 fire(row,"OnMouseDown","RightButton"); fire(row,"OnClick","RightButton"); menu["Show on map"](); nofoot()
 assert(n:Top().place.map==map and u.mapChosen.e==original,"wrong expanded subject")
 c.BookRedraw(); assert(u.mapChosen.e==original)
@@ -70,11 +70,11 @@ u.pop()
 fire(row,"OnClick","LeftButton")
 assert(u.sel==row.stop and n:Top().place.kind~="map","a click on a thing did not select it")
 local labels={}
-for _,v in ipairs(u.verbButtons) do if v:IsShown() then labels[#labels+1]=v.verb.label end end
+for _,v in ipairs(u.dock.buttons) do if v:IsShown() then labels[#labels+1]=v.action.label end end
 assert(labels[1]=="Open" and labels[#labels]=="Show on map" and (#labels==2 or labels[2]=="Guide me"), "the preview's verbs: "..table.concat(labels,"|"))
-assert(u.verbDock:IsShown(), "no verbs under the preview")
-local open=u.verbButtons[1]
-fire(open,"OnClick","LeftButton"); assert(n:Top().place.kind~="thing" or n:Depth()==1, "a release with no press opened")
+assert(u.dock.frame:IsShown(), "no verbs under the preview")
+local open=u.dock.buttons[1]
+fire(open,"OnMouseDown","LeftButton"); fire(open,"OnLeave"); fire(open,"OnClick","LeftButton"); assert(n:Top().place.kind~="thing" or n:Depth()==1, "a cancelled press opened")
 local depth=n:Depth()
 open:GetScript("OnMouseDown")(open,"LeftButton")
 for _,h in ipairs(open.hooks and open.hooks.OnMouseDown or {}) do h(open,"LeftButton") end
@@ -83,18 +83,27 @@ assert(n:Depth()==depth+1, "Open did not go into the thing")
 u.pop(); frames()
 u.push(c.BookPlaces.thing("npc:900")); frames(); nofoot()
 -- Actions (Target and mark) stands near the top of the creature page, immediately visible without scrolling.
-local b=u.rowPress
-assert(b:IsVisible() and b.targetRow and b.targetRow.item.secure and b.targetRow.item.kind=="command" and b:GetParent()~=b.targetRow)
--- Page-level verbs (Map, etc.) sit in the header band in mouse mode, not in the preview verbDock.
-assert(headButton("Map") and not u.verbDock:IsShown(),"thing page verbs belong in the header band")
-local want=b.targetRow.item.secure
+local target
+for _,r in pairs(u.painted) do if r.entry.key=="target" then target=r end end
+local b=assert(target.surface)
+assert(b:IsVisible() and b.drivers.fight and target.entry.kind=="command" and b:GetParent()~=target)
+assert(headButton("Map") and headButton("Map"):GetParent()==p.host.head)
+local want=target.entry.action.macro
 fire(b,"OnMouseDown","LeftButton"); fire(b,"PreClick","LeftButton",false)
 assert(b:GetAttribute("macrotext1")==want)
 fire(b,"PostClick"); assert(not b:GetAttribute("macrotext1"))
-fire(b,"OnMouseDown","LeftButton"); fire(b,"OnLeave"); fire(b,"PreClick"); assert(not b:GetAttribute("macrotext1"))
-fire(b,"OnMouseDown","LeftButton"); local oldPage=n:Top()
+fire(b,"OnMouseDown","LeftButton"); fire(b,"OnLeave"); fire(b,"PreClick","LeftButton",false); assert(not b:GetAttribute("macrotext1"))
+fire(b,"OnMouseDown","LeftButton")
+local fight=WC.InCombat
+WC.InCombat=function() return true end
+fire(b,"PreClick","LeftButton",false)
+assert(not b:IsShown() and not b:GetAttribute("macrotext1"),"Activating left a protected command armed")
+WC.InCombat=fight
+c.BookRedraw()
+assert(b:IsVisible())
+fire(b,"OnMouseDown","LeftButton")
 u.pop(); u.push(c.BookPlaces.thing("npc:8")); frames()
-fire(b,"PreClick"); assert(not b:GetAttribute("macrotext1"),"retargeted secure press")
+fire(b,"PreClick","LeftButton",false); assert(not b:GetAttribute("macrotext1"),"retargeted secure press")
 u.push(c.BookPlaces.chart(101)); nofoot()
 assert(not headButton("Map"),"chart page must not show map header verb")
 MOUSE=false; c.BookRedraw(); assert(#p.pad.prompts()>0,"pad legend gone")

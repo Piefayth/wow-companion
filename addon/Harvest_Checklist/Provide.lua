@@ -897,12 +897,10 @@ if WC.Pages and WC.Pages.Register then
 				else
 					pendingLabel = nil
 				end
-			elseif not r.box and (not wantPart or not curSection or curSection:find(wantPart, 1, true)) then
-				if r.fill and filled < 40 then
+			elseif r.kind ~= "field" and (not wantPart or not curSection or curSection:find(wantPart, 1, true)) then
+				if r.resolve and filled < 40 then
 					filled = filled + 1
-					local fn = r.fill
-					r.fill = nil
-					pcall(fn, r)
+					r = List.resolve(r)
 				end
 				if r.bars then
 					local labels = { "Night (00–06)", "Morning (06–12)", "Afternoon (12–18)", "Evening (18–24)" }
@@ -958,9 +956,9 @@ if WC.Pages and WC.Pages.Register then
 					if toAddr then
 						row.kind = "door"
 						row.to = toAddr
-					elseif r.secure then
+					elseif r.action and r.action.macro then
 						row.kind = "command"
-						row.press = { words = r.name, macro = r.secure }
+						row.press = r.action
 					end
 					if spot then
 						row.square = WC.Aim.Guide("Compendium", spot)

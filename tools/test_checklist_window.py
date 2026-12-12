@@ -88,7 +88,7 @@ local function shown()
 	local out = {}
 	for i = 1, #UI.stops do
 		local s = UI.slotOf[i]
-		out[i] = UI.painted[i] or { stop = i, item = UI.items[UI.stops[i]], line = s.line, col = s.col, lit = { shown = false }, unpainted = true }
+		out[i] = UI.painted[i] or { stop = i, entry = UI.items[UI.stops[i]], line = s.line, col = s.col, lit = { shown = false }, unpainted = true }
 	end
 	return out
 end
@@ -96,7 +96,7 @@ end
 -- for a stop out of the view's reach, and never more row frames than the view's height holds
 -- three times over (the view and a view either side; tiles a line of them a row's height)
 local function painted(where)
-	local h = UI.viewH()
+	local h = C.BookList.viewH()
 	for i = 1, #UI.stops do
 		local s, b = UI.slotOf[i], UI.painted[i]
 		local inView = s.top + s.h > UI.vscroll and s.top < UI.vscroll + h
@@ -114,14 +114,14 @@ local function painted(where)
 end
 local function keys()
 	local t = {}
-	for _, b in ipairs(shown()) do t[#t + 1] = b.item.key end
+	for _, b in ipairs(shown()) do t[#t + 1] = b.entry.key end
 	return table.concat(t, ",")
 end
 -- which rows a list holds (the rule: a press never changes which rows; popping back to a list that
 -- depends on where the player stands sorts it again, the design's section 5)
 local function held()
 	local t = {}
-	for _, b in ipairs(shown()) do t[#t + 1] = b.item.key end
+	for _, b in ipairs(shown()) do t[#t + 1] = b.entry.key end
 	table.sort(t)
 	return table.concat(t, ",")
 end
@@ -165,13 +165,13 @@ end
 -- path): each place's name, the last in the title face (the tool pages' header), folded only into "n more"
 local function trail(where)
 	local got = {}
-	for _, b in ipairs(UI.crumbs) do if b.shown then got[#got + 1] = b.text.text end end
+	for _, b in ipairs(UI.header.trail.buttons) do if b.shown then got[#got + 1] = b.text.text end end
 	local names = {}
 	for i, c in ipairs(WC.Nav.Crumbs(nav, C.BookPlaces.name)) do names[i] = c.text end
 	if nav:Depth() == 1 then
 		-- Home's header is its name alone, no way back
 		if #got ~= 1 or got[1] ~= names[1] then problem("%s: Home's header says %s", where, table.concat(got, " > ")) end
-		if UI.back.shown then problem("%s: Home shows a back arrow", where) end
+		if UI.header.back.shown then problem("%s: Home shows a back arrow", where) end
 	else
 		if got[1] ~= names[1] or got[#got] ~= names[#names] then
 			problem("%s: the trail says %s for %s", where, table.concat(got, " > "), table.concat(names, " > "))
@@ -185,7 +185,7 @@ local function trail(where)
 		-- a draw that changes nothing leaves the trail's frames alone (the head stuttered)
 		local moved = 0
 		local saved = {}
-		for _, b in ipairs(UI.crumbs) do
+		for _, b in ipairs(UI.header.trail.buttons) do
 			saved[b] = { b.ClearAllPoints, b.text.SetText }
 			b.ClearAllPoints = function(self, ...) moved = moved + 1 return saved[b][1](self, ...) end
 			b.text.SetText = function(self, ...) moved = moved + 1 return saved[b][2](self, ...) end
@@ -262,7 +262,7 @@ local function check(where, press)
 	local p = nav:Top().place
 	-- headings and notes are never stops
 	for _, b in ipairs(shown()) do
-		if b.item.heading or b.item.note then problem("%s: a heading %s is a stop", where, tostring(b.item.heading or b.item.note)) end
+		if b.entry.heading or b.entry.note then problem("%s: a heading %s is a stop", where, tostring(b.entry.heading or b.entry.note)) end
 	end
 	-- a list of this map's things holds every thing of its filter seen here
 	if p.kind == "list" and p.set == "nearby" then
@@ -316,16 +316,16 @@ local function check(where, press)
 	local before, id = held(), p.id
 	for i = 1, math.min(n, 30) do
 		local item = UI.items[UI.stops[i]]
-		if item and (item.box or item.command) then
+		if item and (item.kind=="field" or item.kind=="command") then
 			-- a row's one action (the search box's typing) is no place: Find's own test types
 		elseif MOUSE then
 			-- (a row out of view is scrolled to, as the wheel would, and clicked)
-			if not UI.painted[i] then UI.setScroll(UI.slotOf[i].top) end
+			if not UI.painted[i] then C.BookList.setScroll(UI.slotOf[i].top) end
 			local b = UI.painted[i]
 			if not b then problem("%s: stop %d not painted once scrolled to", where, i) break end
 			b.scripts.OnClick(b, "LeftButton")
 		else
-			UI.choose(i)
+			C.BookList.choose(i)
 			page.pad.crossDown()
 		end
 		local it = nav:Top().place.id ~= id and nav:Under() and nav:Under().cursor
@@ -358,7 +358,7 @@ frames(3)
 local SIZES = { { false, 740, 400 }, { false, 530, 254 }, { false, 950, 600 }, { true, 740, 400 } }
 local function size(w, h)
 	page.w, page.h = w, h
-	UI.trail.w, UI.chipBar.w, UI.body.w, UI.body.h, UI.shift.w, UI.shift.h = w, w, w, h - 48, w, h - 48
+	UI.page.host.head.w, UI.chipBar.w, UI.body.w, UI.body.h, UI.shift.w, UI.shift.h = w, w, w, h - 48, w, h - 48
 	UI.lay()
 	frames(1)
 end
@@ -388,7 +388,7 @@ for _, pass in ipairs(SIZES) do
 	for i = 1, #C.BookModes do
 		C.BookMode(i)
 		frames(1)
-		local where = ("%s %dx%d, %s"):format(MOUSE and "mouse" or "controller", pass[2], pass[3], C.BookList() .. ":" .. tostring(nav:Top().filter))
+		local where = ("%s %dx%d, %s"):format(MOUSE and "mouse" or "controller", pass[2], pass[3], C.BookSet() .. ":" .. tostring(nav:Top().filter))
 		check(where, pass[2] == 740)
 		chipsFit(where)
 		-- left and right turn a list's filter (no slide, the order anew, the place the same)
@@ -407,7 +407,7 @@ local tallest = 0
 for i = 1, #C.BookModes do
 	C.BookMode(i)
 	frames(1)
-	tallest = math.max(tallest, chipsFit("narrow 200, " .. C.BookList()) or 0)
+	tallest = math.max(tallest, chipsFit("narrow 200, " .. C.BookSet()) or 0)
 end
 if tallest <= WC.Style.CHIP_H then problem("narrow 200: no list's chips took a second line (%d tall)", tallest) end
 size(740, 400)
@@ -427,7 +427,7 @@ do
 		UI.push(C.BookPlaces.thing(side .. "known:" .. id))
 		frames(1)
 		thingPage(side .. "known:" .. id)
-		for i = 1, #UI.stops do UI.choose(i) frames(1) end
+		for i = 1, #UI.stops do C.BookList.choose(i) frames(1) end
 		while nav:Depth() > 1 do UI.pop() end
 	end
 end
@@ -437,7 +437,7 @@ frames(1)
 settle("home")
 if nav:Depth() ~= 1 then problem("home: depth %d", nav:Depth()) end
 local tiles = 0
-for _, b in ipairs(shown()) do if b.item.tile then tiles = tiles + 1 end end
+for _, b in ipairs(shown()) do if b.entry.tile then tiles = tiles + 1 end end
 if tiles < 7 then problem("home: %d tiles", tiles) end
 -- Home's words in the tool pages' three sizes (and the headings' capitals), none smaller
 local faces = {}
@@ -457,14 +457,14 @@ end
 -- a need with no answer here but things of its kind here unchecked: the tile names the nearest
 -- unchecked ("?" and its distance; the preview its name and what would check it), never a dead end
 for _, b in ipairs(shown()) do
-	local it = b.item
+	local it = b.entry
 	if it.tile and it.pick.fact then
 		local best, _, _, near = C.BookListModel.nearest(it.pick)
 		if not best and near then
 			if not (it.unchecked and it.e == near.e and (it.right or ""):find("^%?")) then
 				problem("home: the %s tile says %q with %s unchecked here", it.pick.key, tostring(it.right), tostring(near.e.npc or near.e.object))
 			end
-			UI.choose(b.stop)
+			C.BookList.choose(b.stop)
 			frames(1)
 			local said = {}
 			for _, f in ipairs(UI.facts) do if f.shown and f.text then said[#said + 1] = f.text end end
@@ -491,13 +491,13 @@ if WEST then
 	end
 end
 for _, b in ipairs(shown()) do
-	if b.item.tile then
+	if b.entry.tile then
 		-- its line read first: choosing it may scroll, and the frame then shows another row
 		local line = b.line
-		UI.choose(b.stop)
+		C.BookList.choose(b.stop)
 		page.pad.move(1, 0)
 		local now = shown()[UI.sel]
-		if now and now.item.tile and now.line ~= line then problem("home: right from a tile left its line") end
+		if now and now.entry.tile and now.line ~= line then problem("home: right from a tile left its line") end
 		break
 	end
 end
@@ -509,7 +509,7 @@ do
 		for i = 1, #UI.stops do
 			local it = UI.items[UI.stops[i]]
 			if it.go and it.go.id ~= nav:Top().place.id then
-				UI.choose(i)
+				C.BookList.choose(i)
 				page.pad.crossDown()
 				frames(1)
 				break
@@ -517,14 +517,14 @@ do
 		end
 	end
 	if nav:Depth() >= 3 then
-		local was = UI.trail.w
-		UI.trail.w = 160
+		local was = UI.page.host.head.w
+		UI.page.host.head.w = 160
 		C.BookRedraw()
 		local folded = false
-		for _, b in ipairs(UI.crumbs) do if b.shown and b.text.text:find("^%d+ more$") then folded = true end end
+		for _, b in ipairs(UI.header.trail.buttons) do if b.shown and b.text.text:find("^%d+ more$") then folded = true end end
 		if not folded then problem("a trail of %d in 160 did not fold", nav:Depth()) end
 		trail("folded")
-		UI.trail.w = was
+		UI.page.host.head.w = was
 		C.BookRedraw()
 	end
 end
@@ -612,9 +612,9 @@ for i, idx in ipairs(UI.stops) do
 	end
 end
 if a and b then
-	UI.choose(a)
+	C.BookList.choose(a)
 	while E.frame.scripts.OnUpdate do E.frame.scripts.OnUpdate(E.frame, 1 / 60) end
-	UI.choose(b)
+	C.BookList.choose(b)
 	local cur, target = E.cur, E.target
 	if not (cur and target) then problem("an ease: no framing")
 	else
@@ -644,7 +644,7 @@ if WEST and not EASED then problem("an ease: no two things of the map with spots
 -- the camera's target moved with them (never held for the page's half-second redraws and then
 -- jumped), and standing still the ease ends and its frame runs nothing
 if a then
-	UI.choose(a)
+	C.BookList.choose(a)
 	rest()
 	local s = UI.items[UI.stops[a]].placed.spots[1]
 	local mm = C.Map(MAP)
@@ -679,7 +679,7 @@ do
 	frames(1)
 	local it
 	for i = 1, #UI.stops do
-		if UI.items[UI.stops[i]].go then UI.choose(i) it = true break end
+		if UI.items[UI.stops[i]].go then C.BookList.choose(i) it = true break end
 	end
 	if it then
 		page.pad.crossDown()
@@ -738,7 +738,7 @@ C.BookMode(1)
 frames(1)
 settle("live")
 if #UI.stops > 0 then
-	UI.choose(#UI.stops)
+	C.BookList.choose(#UI.stops)
 	local cur = under().key
 	local was = keys()
 	for _, idx in ipairs(UI.stops) do
@@ -768,7 +768,7 @@ for i = 1, #C.BookModes do
 	if aimedOne then break end
 end
 if aimedOne then
-	UI.choose(aimedOne)
+	C.BookList.choose(aimedOne)
 	local r = under()
 	local key = (r.e.npc and "npc:" .. r.e.npc) or "object:" .. r.e.object
 	local s = r.placed.spots[1]
@@ -1110,7 +1110,7 @@ do
 		if at then break end
 	end
 	if at then
-		UI.choose(at)
+		C.BookList.choose(at)
 		-- its layers laid in the page's slice, a few frames
 		for _ = 1, 200 do
 			frames(1)
@@ -1188,7 +1188,7 @@ do
 		UI.push(C.BookPlaces.thing("npc:7"))
 		frames(1)
 		for s = 1, math.max(1, #UI.stops) do
-			if #UI.stops > 0 then UI.choose(s) end
+			if #UI.stops > 0 then C.BookList.choose(s) end
 			local it = UI.items[UI.stops[s] or 0]
 			frames(1, 1 / 60)
 			local own = (it and it.e and it.map and it.e ~= e7) or UI.chart:IsShown()
@@ -1224,7 +1224,7 @@ do
 	WINDOW = CreateFrame("Frame")
 	local findMode
 	for i = 1, #C.BookModes do if C.BookModes[i].home then findMode = i end end
-	local function box() for _, b in ipairs(shown()) do if b.item.box then return b end end end
+	local function box() for _, b in ipairs(shown()) do if b.entry.kind=="field" then return b end end end
 	-- the words typed, then the frames their scoring takes (a slice a frame, C.BookStore.searchWork): the rows
 	-- shown meanwhile are the last search's whole, never emptied (a list scored in parts)
 	local function type_(text)
@@ -1253,11 +1253,11 @@ do
 		local where = ("find %dx%d"):format(sz[1], sz[2])
 		local b = box()
 		if not b then problem("%s: no search row", where) break end
-		UI.choose(b.stop)
+		C.BookList.choose(b.stop)
 		page.pad.crossDown()
 		frames(1)
 		if not (UI.editor.typing and UI.editor.box:IsVisible()) then problem("%s: Cross did not open the Search editor", where) break end
-		if C.BookList() ~= "home" then problem("%s: the search pushed a place (%s)", where, tostring(C.BookList())) end
+		if C.BookSet() ~= "home" then problem("%s: the search pushed a place (%s)", where, tostring(C.BookSet())) end
 		local tried = 0
 		for key, ent in pairs(FX.ix.entries) do
 			local name
@@ -1270,9 +1270,9 @@ do
 					typedAt = typedAt + 1
 					if not FX.hits[key] then problem("%s: %s not found by %q (its name %q)", where, key, q, name.text) end
 					local cur = under()
-					if not (cur and cur.box) then problem("%s: typing %q moved the cursor off the search row", where, q) end
+					if not (cur and cur.kind=="field") then problem("%s: typing %q moved the cursor off the search row", where, q) end
 					local prev, n = nil, 0
-					UI.layAll() -- (the list laid to its foot, as a walk down it lays it)
+					C.BookList.layAll() -- (the list laid to its foot, as a walk down it lays it)
 					for _, idx in ipairs(UI.stops) do
 						local r = UI.items[idx]
 						if r.go then
@@ -1311,7 +1311,7 @@ do
 		UI.editor.box.scripts.OnEnterPressed(UI.editor.box)
 		frames(1)
 		if UI.editor.typing or FX.query ~= kept or UI.editor.box.shown then problem("%s: letting the box go lost the words or left the box", where) end
-		if C.BookList() ~= "home" then problem("%s: the matches are not on Home", where) end
+		if C.BookSet() ~= "home" then problem("%s: the matches are not on Home", where) end
 		if kept ~= "" then
 			page.pad.circle()
 			frames(1)
@@ -1366,7 +1366,7 @@ do
 		if not at then
 			problem("find: no %s need", p.key)
 		else
-			UI.choose(at)
+			C.BookList.choose(at)
 			local key = under().key
 			page.pad.crossDown()
 			frames(1)
@@ -1433,7 +1433,7 @@ if WEST then
 	C.OpenFrom(from, "npc:8")
 	frames(1)
 	local got = {}
-	for _, b in ipairs(UI.crumbs) do if b.shown then got[#got + 1] = b.text.text end end
+	for _, b in ipairs(UI.header.trail.buttons) do if b.shown then got[#got + 1] = b.text.text end end
 	local said = table.concat(got, " > ")
 	if said ~= "Auction > Sell > " .. C.BookPlaces.name(nav:Top().place) then problem("a tool's link: the trail says %s", said) end
 	local back
@@ -1445,7 +1445,7 @@ if WEST then
 	-- a crumb of the tool's hands back too
 	C.OpenFrom(from, "npc:8")
 	frames(1)
-	for _, b in ipairs(UI.crumbs) do if b.shown and b.text.text == "Auction" then b.scripts.OnClick(b) break end end
+	for _, b in ipairs(UI.header.trail.buttons) do if b.shown and b.text.text == "Auction" then b.scripts.OnClick(b) break end end
 	frames(1)
 	if backed ~= 2 or nav:Depth() ~= 1 then problem("a tool's link: its crumb handed back %d times in all, the stack %d deep", backed, nav:Depth()) end
 end
@@ -1612,7 +1612,7 @@ if not (v and w) then return problems end
 C.BookMode(1)
 frames(2)
 local row
-for i, b in pairs(UI.painted) do if b.item and b.item.key == "npc:900" then row = b end end
+for i, b in pairs(UI.painted) do if b.entry and b.entry.key == "npc:900" then row = b end end
 if not row then
 	local keys = {}
 	for i = 1, #UI.stops do keys[#keys + 1] = tostring(UI.items[UI.stops[i]].key) end
@@ -1621,10 +1621,10 @@ else
 	if math.abs((row.icon.alpha or 1) - 0.6) > 0.01 then problem("the claimed vendor's icon at alpha %s, not fainter", tostring(row.icon.alpha)) end
 	-- the game's name first; theirs while the game has none
 	local want = C.NpcNamed(900) and C.NpcName(900) or "Claimed Vendor"
-	if row.item.name ~= want then problem("the claimed vendor's row named %s, want %s", tostring(row.item.name), want) end
+	if row.entry.name ~= want then problem("the claimed vendor's row named %s, want %s", tostring(row.entry.name), want) end
 end
 for i, b in pairs(UI.painted) do
-	if b.item and b.item.key == "npc:8" and math.abs((b.icon.alpha or 1) - 1) > 0.01 then problem("a seen vendor's icon at alpha %s", tostring(b.icon.alpha)) end
+	if b.entry and b.entry.key == "npc:8" and math.abs((b.icon.alpha or 1) - 1) > 0.01 then problem("a seen vendor's icon at alpha %s", tostring(b.icon.alpha)) end
 end
 -- pages (the design of 2026-12-08): one list a section, ours and other players' never told apart by
 -- a label ("(others)" nowhere); where each came from How we know's, the page's last row
@@ -1979,9 +1979,9 @@ local function walk(where, depth)
 	if n == 0 then
 		local seen = {}
 		for _, slot in ipairs(UI.slots) do
-			UI.setScroll(slot.top)
+			C.BookList.setScroll(slot.top)
 			for _, b in ipairs(UI.rowPool) do
-				if b:IsVisible() and not b.stop and b.item and (b.name:GetText() or "") ~= "" then seen[b.item] = true end
+				if b:IsVisible() and not b.stop and b.entry and (b.name:GetText() or "") ~= "" then seen[b.entry] = true end
 			end
 			if UI.items[slot.item].heading or UI.items[slot.item].note then
 				for _, h in ipairs(UI.headPool) do
@@ -1994,7 +1994,7 @@ local function walk(where, depth)
 		return
 	end
 	for i = 1, n do
-		ok, err = pcall(UI.choose, i)
+		ok, err = pcall(C.BookList.choose, i)
 		if ok then ok, err = pcall(frames, 1) end
 		if not ok then problem("%s, row %d (%s): %s", where, i, tostring(UI.items[UI.stops[i]].key), tostring(err)) end
 	end
@@ -2003,7 +2003,7 @@ local function walk(where, depth)
 		local it = UI.items[UI.stops[i]]
 		if it.go then
 			local top = C.BookNav:Top().place.id
-			ok, err = pcall(function() UI.choose(i) page.pad.crossDown() end)
+			ok, err = pcall(function() C.BookList.choose(i) page.pad.crossDown() end)
 			if not ok then problem("%s, row %d (%s) pressed: %s", where, i, tostring(it.key), tostring(err))
 			elseif C.BookNav:Top().place.id ~= top then
 				walk(where .. " > " .. tostring(it.key), depth + 1)
@@ -2041,7 +2041,7 @@ end
 UI.push(C.BookPlaces.thing("item:159"))
 local stops, doors = 0, 0
 for _, it in ipairs(UI.items) do
-	if it.tip and not (it.note and UI.tipHigh(it, 300) > #it.tip * WC.Style.TIP_LINE) then problem("item 159's block is a stop or has no height for its lines") end
+	if it.tip and not (it.note and C.BookList.tipHigh(it, 300) > #it.tip * WC.Style.TIP_LINE) then problem("item 159's block is a stop or has no height for its lines") end
 	if (it.key or ""):find("^it:") and not it.note then stops = stops + 1 end
 	if (it.key or "") == "all:Item" then doors = doors + 1 end
 end
@@ -2128,7 +2128,7 @@ end
 local function wide(text) return #(tostring(text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("[\128-\191]", "")) * 6 end
 local function sized(w, h)
 	BOOKPAGE.w, BOOKPAGE.h = w, h
-	UI.trail.w, UI.chipBar.w, UI.body.w, UI.body.h, UI.shift.w, UI.shift.h = w, w, w, h - 48, w, h - 48
+	UI.page.host.head.w, UI.chipBar.w, UI.body.w, UI.body.h, UI.shift.w, UI.shift.h = w, w, w, h - 48, w, h - 48
 	UI.lay()
 	frames(1)
 end
@@ -2137,12 +2137,12 @@ end
 -- its longest word (unless one word is wider than the whole row), wrapped when it must; the row as high
 -- as its lines
 local function checkCols(b, s, where)
-	local it = b.item
+	local it = b.entry
 	local room = UI.content:GetWidth() - 40 - 28
 	local floor = 0
 	for word in tostring(it.name or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gmatch("%S+") do floor = math.max(floor, wide(word)) end
 	local colsW, below, drawn = 0, false, {}
-	for j, w in ipairs(it.colW) do
+	for j, w in ipairs(s.group.w) do
 		local fs = b.colFs[j]
 		if fs and fs.shown and (fs.text or "") ~= "" then
 			colsW = colsW + w + 12
@@ -2178,13 +2178,13 @@ for _, size in ipairs({ { 740, 400 }, { 530, 254 }, { 950, 600 } }) do
 		local seen, checked, colRows = {}, 0, 0
 		for _ = 1, 200 do
 			for _, b in ipairs(UI.rowPool) do
-				local it = b.item
-				if b:IsShown() and it and not it.tile and not it.box and not seen[it] then
+				local it = b.entry
+				if b:IsShown() and it and not it.tile and it.kind~="field" and not seen[it] then
 					seen[it] = true
 					checked = checked + 1
 					local s
 					for _, slot in ipairs(UI.slots) do if UI.items[slot.item] == it then s = slot break end end
-					local room = UI.content:GetWidth() - (UI.rowLead and UI.rowLead(it) or 40) - (UI.rowTail and UI.rowTail(it) or 28)
+					local room = UI.content:GetWidth() - C.BookList.rowLead(it) - C.BookList.rowTail(it)
 					local nameW, rightW = wide(b.name.text), wide(b.right.text)
 					if (b.name.text or "") == "" then problem("%s: row %s has no name: %s", where, tostring(it.key), tostring(b.right.text)) end
 					-- the long tooltip lines (Use:, Equip:, a set's, the flavour) wrap at every size
@@ -2206,8 +2206,8 @@ for _, size in ipairs({ { 740, 400 }, { 530, 254 }, { 950, 600 } }) do
 					end
 				end
 			end
-			if UI.vscroll >= UI.most() then break end
-			UI.setScroll(UI.vscroll + UI.viewH())
+			if UI.vscroll >= C.BookList.most() then break end
+			C.BookList.setScroll(UI.vscroll + C.BookList.viewH())
 		end
 		if checked == 0 then problem("%s painted no rows", where) end
 		if key == "npcknown:901" and colRows == 0 then problem("%s painted no row of values in columns", where) end
@@ -2218,16 +2218,15 @@ end
 sized(530, 254)
 do
 	local keptItems = UI.items
-	UI.items = { { heading = "Dropped by (EG Link)", key = "head:long", cols = { "Looted", "A kill", "Each", "Where" } },
+	C.BookList.layRows({ { heading = "Dropped by (EG Link)", key = "head:long", cols = { "Looted", "A kill", "Each", "Where" } },
 		{ key = "long:1", name = "Thunderhead Hippogryph", cols = { "12 of 120", "33%", "2.5", "The Southern Barrens of the Farthest East" } },
-		{ key = "long:2", name = "Supercalifragilisticexpialidocious Brute", cols = { "1 of 2", "50%", "", "Durotar" } } }
-	UI.layRows()
+		{ key = "long:2", name = "Supercalifragilisticexpialidocious Brute", cols = { "1 of 2", "50%", "", "Durotar" } } })
 	local n = 0
 	for _, b in ipairs(UI.rowPool) do
-		if b:IsShown() and b.item and b.item.cols then
+		if b:IsShown() and b.entry and b.entry.cols then
 			n = n + 1
 			local slot
-			for _, s in ipairs(UI.slots) do if UI.items[s.item] == b.item then slot = s break end end
+			for _, s in ipairs(UI.slots) do if UI.items[s.item] == b.entry then slot = s break end end
 			checkCols(b, slot, "a long name and zone at 530x254")
 		end
 	end
@@ -2237,17 +2236,16 @@ end
 sized(740, 400)
 -- a list longer than the size memo's generation (7,500 rows, each its own words) laid twice: the
 -- second lay measures nothing (the memo turns between lays, never within one)
-local keptItems, gauge, measured = UI.items, UI.gauge, 0
-UI.gauge = function(...) measured = measured + 1 return gauge(...) end
+local keptItems, gauge, measured = UI.items, C.BookList.gauge, 0
+C.BookList.gauge = function(...) measured = measured + 1 return gauge(...) end
 local long = {}
 for i = 1, 7500 do long[i] = { key = "long:" .. i, name = "Row " .. i, right = i .. " yd" } end
-UI.items = long
-UI.layRows()
+C.BookList.layRows(long)
 local first = measured
 measured = 0
-UI.layRows()
+C.BookList.layRows(long)
 if first == 0 or measured > 0 then problem("a 7,500-row list laid twice measured %d then %d", first, measured) end
-UI.gauge, UI.items = gauge, keptItems
+C.BookList.gauge, UI.items = gauge, keptItems
 while C.BookNav:Depth() > 1 do UI.pop() end
 UI.push(C.BookPlaces.thing("item:159"))
 frames(2)
@@ -2256,7 +2254,7 @@ frames(300) -- (its ways made again for the draws that asked: each a slice at a 
 -- its name, the page's title, in its quality's colour
 C.BookRedraw()
 local title
-for _, b in ipairs(UI.crumbs) do if b:IsShown() then title = b.text.text end end
+for _, b in ipairs(UI.header.trail.buttons) do if b:IsShown() then title = b.text.text end end
 if not (title or ""):find("^|cff1eff00") then problem("item 159's title not in its quality's colour: %s", tostring(title)) end
 -- a draw of the page asks the game what the item is once (Core's block is the one read of it), and an
 -- item the game has not sent is asked for once (the page read it and asked, then the block did)
@@ -2340,7 +2338,7 @@ do
 	-- its first recipe (Used in, below Get it), chosen as the pad would
 	for i, at in ipairs(UI.stops) do
 		local x = UI.items[at]
-		if x and x.go and x.go.key == "recipe:6499" then UI.choose(i) break end
+		if x and x.go and x.go.key == "recipe:6499" then C.BookList.choose(i) break end
 	end
 	local cur = UI.items[UI.stops[UI.sel] or 0]
 	if not (cur and cur.go and cur.go.key == "recipe:6499" and not UI.mini:IsShown() and UI.peekSpell == 6499 and UI.peekLines[1]:GetText() == cur.name) then
@@ -2351,7 +2349,7 @@ do
 	assert(UI.peekSpell == 6499, "changing input lost the selected recipe")
 	for i, index in ipairs(UI.stops) do
 		local row = UI.items[index]
-		if row.e and row.e.npc == 900 then UI.choose(i); break end
+		if row.e and row.e.npc == 900 then C.BookList.choose(i); break end
 	end
 	local sub = C.BookMap.E.sub
 	if not (UI.mini:IsVisible() and sub and sub.e and sub.e.npc == 900 and sub.map == MAP and sub.placed and #sub.placed.spots > 0) then
@@ -2395,20 +2393,21 @@ do
 	-- every run in one table, its columns beside the name, its words under it in the name's room
 	local function oneLayout(why)
 		local W, g, room = UI.content:GetWidth(), nil, nil
-		for _, it in ipairs(UI.items) do
+		C.BookList.layAll()
+		for i, it in ipairs(UI.items) do
 			if it.key and it.key:find("^recipe:") then
-				local lay = UI.colRows(it, W)
-				g, room = g or it.colG, room or lay.nameRoom
-				if it.colG ~= g or lay.numsBelow or lay.nameRoom ~= room or (it.under and lay.under ~= it.under) then
+				local lay = UI.slots[i].columns
+				g, room = g or UI.slots[i].group, room or lay.nameRoom
+				if UI.slots[i].group ~= g or lay.numsBelow or lay.nameRoom ~= room or (it.under and lay.under ~= it.under) then
 					problem("%s: %s lays out apart from the rows above it (mode %s, name's room %s of %s)", why, it.name,
-						tostring(it.colG and it.colG.mode), tostring(lay.nameRoom), tostring(room))
+						tostring(UI.slots[i].group and UI.slots[i].group.mode), tostring(lay.nameRoom), tostring(room))
 				end
 			end
 		end
 	end
 	oneLayout("Made or taught")
 	local first, second = UI.items[1], UI.items[2]
-	if not (first and first.box and first.key == "recipes:find" and first.name == "Search " .. lwName) then problem("the catalog's first row is no search box: %s", tostring(first and first.name)) end
+	if not (first and first.kind=="field" and first.key == "recipes:find" and first.name == "Search " .. lwName) then problem("the catalog's first row is no search box: %s", tostring(first and first.name)) end
 	if not (second and second.heading and second.cols and second.cols[1] == "Skill") then problem("the catalog's first run titles no Skill column") end
 	local heads, bad = runs()
 	if #heads < 2 or bad or table.concat(heads, "|"):find("Season of Discovery", 1, true) then
@@ -2455,7 +2454,7 @@ do
 	if not (only and more and more.key == "recipes:more" and more.name:find("^%d+ more in All recipes$") and more.setFilter == "catalog") then
 		problem("searching %q under Made or taught: no row to All recipes (%s)", tostring(only), tostring(more and more.name))
 	else
-		UI.runCommand(more)
+		UI.cross.Plain(more)
 		frames(1)
 		if C.BookNav:Top().filter ~= "catalog" then problem("the row to All recipes did not switch the chip") end
 	end
@@ -2489,7 +2488,7 @@ do
 			{ icon = 1, name = "Coal", count = 2, checking = true } },
 		total = { copper = 5580, least = true } }
 	local function laid(peek, why)
-		UI.drawPeek(peek, -4)
+		C.BookPreview.drawPeek(peek, -4)
 		local lefts, rights, texts, at = {}, {}, {}, {}
 		for _, f in ipairs(UI.peekLines) do
 			if f.shown ~= false and f:IsShown() then
@@ -2577,12 +2576,11 @@ local function zoneSaid(map)
 	while C.BookNav:Depth() > 1 do UI.pop() end
 	UI.push(P.list("zone", map or MAP, "Zone"))
 	frames(3)
-	-- (a row's spot is made as it is painted: the rows below the view painted here)
-	for _, it in ipairs(UI.items) do if it.key and it.key:find("^map:") and it.fill then it.fill(it) end end
 	local said = {}
 	for _, it in ipairs(UI.items) do
 		if it.heading then said[#said + 1] = "#" .. it.heading
 		elseif it.key and it.key:find("^map:") then
+			it = C.BookListModel.resolve(it)
 			said[#said + 1] = it.key .. "=" .. it.name .. "|" .. table.concat(it.cols or {}, "|") .. (it.placed and "|placed" or "") .. (it.go and "|go" or "")
 		end
 	end
@@ -2887,8 +2885,8 @@ do
 	local own
 	for _, sec in ipairs(SECTIONS_MADE("npc:900")) do if sec.label == "Actions" then own = sec end end
 	local r = own and own.rows[1]
-	if not (r and r.key == "target" and r.kind == "command" and r.name == "Target and mark" and r.secure == want) then
-		problem("npc 900's first Actions row: %s %s", tostring(r and r.key), tostring(r and r.secure))
+	if not (r and r.key == "target" and r.kind == "command" and r.name == "Target and mark" and r.action.macro == want) then
+		problem("npc 900's first Actions row: %s %s", tostring(r and r.key), tostring(r and r.action and r.action.macro))
 	end
 	CompendiumEGLink.npc[906] = "Claimed Ghost\t\tH\t30\t30\t0\tHumanoid\t\t" .. MAP .. ",550,560\t\t\t1\t2\t1\t3\t\tH5"
 	if C.NpcName(906) ~= "Claimed Ghost" or C.BookEntityModel.targetMacro(906) ~= nil then
@@ -2896,8 +2894,8 @@ do
 	end
 	UI.push(C.BookPlaces.thing("npc:900"))
 	frames(2)
-	UI.layAll()
-	for i, idx in ipairs(UI.stops) do if UI.items[idx].key == "target" then UI.choose(i) end end
+	C.BookList.layAll()
+	for i, idx in ipairs(UI.stops) do if UI.items[idx].key == "target" then C.BookList.choose(i) end end
 	do
 		local armed, up = BOOKPAGE.pad.crossDown(), BOOKPAGE.pad.crossUp()
 		if armed ~= "armed" or not up or up.macro ~= want then
@@ -2910,12 +2908,14 @@ do
 	-- Controller binding and direct mouse hardware action are distinct; neither uses a footer proxy.
 	MOUSE = true
 	C.BookRedraw()
-	local press = UI.rowPress
-	if not (press:IsShown() and press.targetRow and press.targetRow.item.secure == want and press:GetParent() ~= press.targetRow) then problem("mouse action not attached off-row to the named row") end
+	local target
+	for _, b in pairs(UI.painted) do if b.entry.key == "target" then target = b end end
+	local press = target and target.surface
+	if not (press and press:IsShown() and target.entry.action.macro == want and press:GetParent() ~= target) then problem("mouse action not attached off-row to the named row") end
 	if #BOOKPAGE.pad.prompts() ~= 0 then problem("mouse command still offered in the footer") end
 	MOUSE = false
 	C.BookRedraw()
-	for i, idx in ipairs(UI.stops) do if UI.items[idx].key == "target" then UI.choose(i) end end
+	for i, idx in ipairs(UI.stops) do if UI.items[idx].key == "target" then C.BookList.choose(i) end end
 	InCombatLockdown = function() return true end
 	if BOOKPAGE.pad.crossDown() ~= nil or BOOKPAGE.pad.crossUp() ~= nil then problem("the press's macro armed in a fight") end
 	InCombatLockdown = function() return false end
@@ -2926,7 +2926,7 @@ do
 		local ahOn, mailOn, mailNew = false, false, true
 		WC.Style.HeadIndicator({ key = "house", order = 1, icon = [[Interface\Icons\INV_Hammer_15]], state = function() return ahOn end })
 		WC.Style.HeadIndicator({ key = "mail", order = 2, icon = [[Interface\Icons\INV_Letter_15]], state = function() return mailOn, mailNew end })
-		local ind = UI.indicators
+		local ind = UI.header.indicators
 		if not (ind and #ind.items == 2) then
 			problem("Compendium header missing service indicators")
 		else
@@ -2949,27 +2949,27 @@ do
 				problem("Compendium header indicators did not update on redraw")
 			end
 			local indMarkRight = mail.offset + mail.size / 2 + 3.5
-			local wasW = UI.trail.w
+			local wasW = UI.page.host.head.w
 			local function checkHeader(label, bandW)
-				local cntPt = UI.count.pts and UI.count.pts.RIGHT
+				local cntPt = UI.header.state.pts and UI.header.state.pts.RIGHT
 				local cntDx = cntPt and cntPt[1] or 0
 				if not (cntPt and cntDx == -WC.Style.HEAD_END) then
 					problem("Compendium %s at %d: count right end not restored to -HEAD_END", label, bandW)
 				end
 				local cntRight = bandW + cntDx
-				local cntLeft = (UI.count.text or "") ~= "" and (cntRight - UI.count:GetStringWidth()) or cntRight
+				local cntLeft = (UI.header.state.text or "") ~= "" and (cntRight - UI.header.state:GetStringWidth()) or cntRight
 				local firstLeft = indMarkRight
-				if UI.back:IsShown() then
-					local bp = UI.back.pts and UI.back.pts.LEFT
+				if UI.header.back:IsShown() then
+					local bp = UI.header.back.pts and UI.header.back.pts.LEFT
 					local bx = bp and bp[1] or 0
 					if bx < indMarkRight then
 						problem("Compendium %s at %d: back chevron overlaps indicators (%g < %g)", label, bandW, bx, indMarkRight)
 					end
-					firstLeft = bx + UI.back:GetWidth()
+					firstLeft = bx + UI.header.back:GetWidth()
 				end
 				local prevEnd = firstLeft
 				local lastEnd = firstLeft
-				for _, b in ipairs(UI.crumbs) do
+				for _, b in ipairs(UI.header.trail.buttons) do
 					if b:IsShown() then
 						local pt = b.pts and b.pts.LEFT
 						local bx = pt and pt[1] or 0
@@ -2986,7 +2986,7 @@ do
 			end
 			for _, winW in ipairs({ 560, 760, 980 }) do
 				local bandW = winW - 6 - (6 + 6 + 14)
-				UI.trail.w = bandW
+				UI.page.host.head.w = bandW
 				-- Home (depth 1) with count at right
 				while C.BookNav:Depth() > 1 do UI.pop() end
 				C.BookRedraw()
@@ -2997,13 +2997,13 @@ do
 				C.BookNav:Push({ id = "test:npc", kind = "list", title = "Quartermaster Miranda Breechlock" })
 				C.BookNav:Push({ id = "test:all", kind = "list", title = "All 42 wares of the Argent Dawn" })
 				UI.model = { count = 1234, right = "1,234 items" }
-				UI.back:Show()
+				UI.header.back:Show()
 				C.BookRedraw()
 				checkHeader("deep", bandW)
 				while C.BookNav:Depth() > 1 do C.BookNav:Pop() end
 			end
-			UI.trail.w = wasW
-			UI.back:Hide()
+			UI.page.host.head.w = wasW
+			UI.header.back:Hide()
 			C.BookRedraw()
 		end
 		WC.Style.RemoveHeadIndicator("house")
@@ -3232,7 +3232,7 @@ local MK = C.BookMarket
 do
 	local f = { cheapest = 1900, up = 10, usualLo = 1985, usualHi = 5100, perDay = 4, read = time() - 2500, house = "Horde" }
 	local row = C.BookListModel.marketRow(5001, f)
-	row.fill(row)
+	row = C.BookListModel.resolve(row)
 	if row.whyLines then problem("a Market row carries %d lines of its own beside the preview's facts", #row.whyLines) end
 	local rows, seen = MK.priceRows(f), {}
 	for _, r in ipairs(rows) do
@@ -3240,7 +3240,7 @@ do
 		seen[r[1]] = true
 	end
 	if not (seen.Cheapest and seen.Usual and seen.Leaves and seen.Read) then problem("the price facts lack a row") end
-	local sm = UI.summary()
+	local sm = UI.factSummary
 	sm:Set(rows, 0, 0, UI.preview:GetWidth())
 	sm:Set(rows, 0, 0, UI.preview:GetWidth())
 	local shown = 0
@@ -3276,10 +3276,10 @@ local function look(where)
 		end
 	end
 	if words and words:find(",") then problem("%s: one status names more than one wait: %s", where, words) end
-	if model.waiting and not UI.status.shown then problem("%s: a list held for what it waits on says nothing", where) end
-	if words and not UI.status.shown then problem("%s: waiting on %s, no status shown", where, words) end
-	if not words and UI.status.shown then problem("%s: a status shown with nothing arriving", where) end
-	if UI.status.shown and UI.count.shown and (UI.count.text or "") ~= "" then problem("%s: the status and a count both in the band", where) end
+	if model.waiting and not UI.header.progress.shown then problem("%s: a list held for what it waits on says nothing", where) end
+	if words and not UI.header.progress.shown then problem("%s: waiting on %s, no status shown", where, words) end
+	if not words and UI.header.progress.shown then problem("%s: a status shown with nothing arriving", where) end
+	if UI.header.progress.shown and UI.header.state.shown and (UI.header.state.text or "") ~= "" then problem("%s: the status and a count both in the band", where) end
 	local key = tostring(nav:Top().place.set or nav:Top().place.kind) .. ":" .. tostring(nav:Top().filter)
 	-- Home holds still while its values arrive: the same rows, each where it was
 	if nav:Top().place.kind == "home" and not C.BookIndex.asked() then
@@ -3335,8 +3335,8 @@ local function look(where)
 	-- a list's frames are what its view holds, never one a row (the Market's 7,597 made 7,597)
 	local shownRows = 0
 	for _, b in ipairs(UI.rowPool) do if b.shown then shownRows = shownRows + 1 end end
-	local bound = math.ceil(3 * UI.viewH() / 20 + 2) * math.max(1, math.floor((UI.content:GetWidth() - 8) / 76))
-	if shownRows > bound then problem("%s: %d row frames for %d rows, a view %d high", where, shownRows, stops, UI.viewH()) end
+	local bound = math.ceil(3 * C.BookList.viewH() / 20 + 2) * math.max(1, math.floor((UI.content:GetWidth() - 8) / 76))
+	if shownRows > bound then problem("%s: %d row frames for %d rows, a view %d high", where, shownRows, stops, C.BookList.viewH()) end
 end
 WINDOW = CreateFrame("Frame")
 BOOKPAGE.shown = true

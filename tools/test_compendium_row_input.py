@@ -11,9 +11,9 @@ local C, p = HarvestChecklist, BOOKPAGE
 local u = C.BookUI
 local P = C.BookPlaces
 for _, key in ipairs({"quest:2", "recipe:3", "npc:4", "object:5", "item:6"}) do
-    assert(u.selects({go=P.thing(key)}), key .. " must select")
+    assert(C.BookList.display({go=P.thing(key)}).kind == "thing", key .. " must select")
 end
-assert(not u.selects({map=17,go=P.list("zone",17)}) and not u.selects({go=P.thing("credits:1")}))
+assert(C.BookList.display({go=P.list("zone",17)}).kind == "door" and C.BookList.display({go=P.thing("credits:1")}).kind == "door")
 local pointed
 WC.Pointed = function(frames)
     if MOUSE and pointed and frames[pointed.stop] == pointed then return pointed end
@@ -33,14 +33,14 @@ local function expect(stop)
     end
     assert(u.sel == (stop or 0), ("lit stop %s wanted %s, %d rows"):format(tostring(u.sel), tostring(stop), #u.stops))
 end
-u.choose(2); expect(2)
+HarvestChecklist.BookList.choose(2); expect(2)
 MOUSE=true; C.BookRedraw()
 expect(2); assert(#p.pad.prompts()==0 and not p.pad.squareLabel())
 local function enter(r) pointed=r; r:GetScript("OnEnter")(r) end
 local function leave(r) pointed=nil; r:GetScript("OnLeave")(r) end
 local function click(r) pointed=r; r:GetScript("OnClick")(r,"LeftButton") end
 local recs={}
-for i,r in pairs(u.painted) do if u.selects(r.item) and r.item.go then recs[#recs+1]=r end end
+for i,r in pairs(u.painted) do if r.entry.kind=="thing" and r.entry.go then recs[#recs+1]=r end end
 table.sort(recs,function(x,y) return x.stop<y.stop end)
 assert(#recs>=2, "fewer than two record rows")
 local rec,other=recs[1],recs[2]
@@ -55,10 +55,10 @@ leave(other); expect(rec.stop)
 click(other); expect(other.stop)
 assert(not other.chev:IsShown(), "a thing shows a door's chevron")
 C.BookRedraw(); expect(other.stop)
-if u.most()>0 then
-    u.setScroll(u.most()); local scroll=u.vscroll
+if HarvestChecklist.BookList.most()>0 then
+    HarvestChecklist.BookList.setScroll(HarvestChecklist.BookList.most()); local scroll=u.vscroll
     C.BookRedraw(); assert(u.vscroll==scroll, "mouse redraw snapped to a cursor")
-    u.setScroll(0); C.BookRedraw()
+    HarvestChecklist.BookList.setScroll(0); C.BookRedraw()
 end
 MOUSE=false; C.BookRedraw(); expect(other.stop)
 MOUSE=true; C.BookRedraw(); expect(other.stop)
@@ -74,26 +74,26 @@ u.pop(); C.BookRedraw()
 MOUSE=true; C.BookMode(#C.BookModes); C.BookRedraw(); expect(1)
 local field,tile
 for _,r in pairs(u.painted) do
-    if r.form=="box" then field=r elseif r.item.tile then tile=r end
+    if r.form=="box" then field=r elseif r.entry.tile then tile=r end
 end
 assert(field and tile)
 assert(field.noHover, "the search field lights under the pointer (its rim is its light)")
 -- a tile is a door: the pointer on it lights it with its own lamp (Ember) and the preview is its own,
 -- never a selection (the player, 2026-12-09)
-enter(field); enter(tile); assert(tile.isLit and u.sel ~= tile.stop and u.shownStop() == tile.stop, "the pointer on a tile does not light it")
+enter(field); enter(tile); assert(tile.isLit and u.sel ~= tile.stop and HarvestChecklist.BookList.shownStop() == tile.stop, "the pointer on a tile does not light it")
 leave(tile); assert(not tile.isLit, "a tile stays lit with the pointer gone"); enter(tile)
-local owner,tip,orig= nil,nil,tile.item.link
+local owner,tip,orig= nil,nil,tile.entry.link
 GameTooltip.SetOwner=function(_,r) owner=r end
 GameTooltip.IsOwned=function(_,r) return owner==r end
 GameTooltip.Hide=function() owner,tip=nil,nil end
 GameTooltip.SetItemByID=function(_,id) tip=id end
-tile.item.link={item=90001}; u.paint(); assert(owner==tile and tip==90001)
-tile.item.link={item=90002}; u.paint(); assert(owner==tile and tip==90002)
-tile.item.link=orig; u.paint()
+tile.entry.link={item=90001}; HarvestChecklist.BookList.paint(); assert(owner==tile and tip==90001)
+tile.entry.link={item=90002}; HarvestChecklist.BookList.paint(); assert(owner==tile and tip==90002)
+tile.entry.link=orig; HarvestChecklist.BookList.paint()
 owner=p; leave(tile); assert(owner==p,"leave hid unrelated tooltip")
 enter(tile)
 -- a Home tile is a door: one click opens it
-local dest=tile.item.go
+local dest=tile.entry.go
 tile:GetScript("OnClick")(tile,"LeftButton")
 assert(C.BookNav:Top().place.id==dest.id,"click did not open pointed destination")
 """)

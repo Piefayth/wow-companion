@@ -26,8 +26,8 @@ local function lamp()
     for _,b in ipairs(u.rowPool) do
         if b:IsVisible() and b.lit:IsShown() then
             assert(not lit,"two rows lit")
-            assert(-b.oy<u.viewH() and -b.oy+b:GetHeight()>0,"unseen row lit")
-            lit=b.item
+            assert(-b.oy<HarvestChecklist.BookList.viewH() and -b.oy+b:GetHeight()>0,"unseen row lit")
+            lit=b.entry
         end
     end
     return lit
@@ -48,12 +48,12 @@ c.BookMode(1)
 local depth=n:Depth()
 local function chrome()
     local pos=u.body.pts.TOPLEFT
-    return table.concat({pos[1],pos[2],u.back:GetWidth(),u.scroll:GetHeight(),u.content:GetWidth()},":")
+    return table.concat({pos[1],pos[2],u.header.back:GetWidth(),u.scroll:GetHeight(),u.content:GetWidth()},":")
 end
 local initialChrome=chrome()
 for i=1,3 do
     tick()
-    assert(u.model.waiting and u.status:IsVisible() and #u.stops==0 and not lamp() and not crossWords())
+    assert(u.model.waiting and u.header.progress:IsVisible() and #u.stops==0 and not lamp() and not crossWords())
     p.pad.move(0,1); p.pad.crossDown(); c.BookRedraw()
     assert(n:Depth()==depth and u.vscroll==0 and chrome()==initialChrome)
 end
@@ -62,7 +62,7 @@ local ready
 for i=1,2000 do
     tick()
     if #u.stops>0 then
-        assert(not u.model.waiting and not c.BookStore.finding() and not u.status:IsVisible(),"rows shown while the list waits")
+        assert(not u.model.waiting and not c.BookStore.finding() and not u.header.progress:IsVisible(),"rows shown while the list waits")
         ready=i;break
     end
 end
@@ -106,13 +106,13 @@ local function walk(mode,heading)
             MOUSE=true;c.BookRedraw()
             assert(lamp() and lamp().key==rows[i].key and not crossWords() and u.vscroll==scroll)
             local pointed
-            for _,b in ipairs(u.rowPool) do if b:IsVisible() and b.item and b.item.key==rows[i].key then pointed=b end end
+            for _,b in ipairs(u.rowPool) do if b:IsVisible() and b.entry and b.entry.key==rows[i].key then pointed=b end end
             -- a creature is a thing: a click selects it (lit, the list where it was), a double-click opens it
             assert(pointed); pointed:GetScript("OnClick")(pointed,"LeftButton")
             assert(n:Depth()==depth and lamp() and lamp().key==rows[i].key and u.vscroll==scroll,"a click did not select the creature, or moved")
             pointed:GetScript("OnDoubleClick")(pointed,"LeftButton")
             assert(n:Top().place.id==rows[i].go.id)
-            u.back:GetScript("OnClick")(u.back);tick()
+            u.header.back:GetScript("OnClick")(u.header.back);tick()
             -- back: the list where it was, the creature still the one selected
             assert(n:Depth()==depth and lamp() and lamp().key==rows[i].key and u.vscroll==scroll,"mouse Back lost the selection or moved a row")
             MOUSE=false;c.BookRedraw();check(i)

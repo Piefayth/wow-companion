@@ -73,7 +73,7 @@ VIEWS = function()
 				C.BookMode(i)
 				for _ = 1, 3 do TICK(1 / 60, true) end
 				for k = 1, #UI.stops do
-					UI.choose(k)
+					HarvestChecklist.BookList.choose(k)
 					for _ = 1, 3 do TICK(1 / 60, true) end
 					check(("%s %s, look %d, row %d"):format(mode.set, tostring(mode.filter), w, k))
 				end

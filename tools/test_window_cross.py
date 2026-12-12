@@ -100,7 +100,7 @@ return table.concat(MISSES, "\n")
 
 
 # the Compendium on a creature's page (its Target and mark the player's press) and every stop of
-# it: the Compendium's pad is its own (BookTab.lua), its legend the same contract
+# it through the shared RowCross binding and legend
 COMPENDIUM = r"""
 local C, p = HarvestChecklist, BOOKPAGE
 local u, P, nav = C.BookUI, C.BookPlaces, C.BookNav
@@ -127,10 +127,10 @@ u.push(P.thing("npc:4"))
 frames(20)
 local secure = false
 for i = 1, #u.stops do
-	u.choose(i)
+	C.BookList.choose(i)
 	frames(1)
 	CROSS_TICK()
-	local it = u.items[u.stops[u.padStop()] or 0]
+	local it = u.items[u.stops[C.BookList.padStop()] or 0]
 	local here = "Compendium > npc:4 > " .. tostring(it and (it.name or it.key))
 	-- the list as drawn: its rows each their own identity, one of them lit (luagame.rows)
 	local lit = 0
@@ -149,8 +149,8 @@ for i = 1, #u.stops do
 		CROSS_SCRIPT(b, "PreClick", "LeftButton", true)
 		CROSS_SCRIPT(b, "PostClick", "LeftButton", true)
 		CROSS_SCRIPT(b, "PreClick", "LeftButton", false)
-		if it and it.secure then
-			acted = b:GetAttribute("macrotext") == it.secure
+		if it and it.action and it.action.macro then
+			acted = b:GetAttribute("macrotext") == it.action.macro
 			secure = secure or acted
 		else
 			frames(2)

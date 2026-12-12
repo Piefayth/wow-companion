@@ -20,12 +20,14 @@ def main():
             local u, nav, fx = C.BookUI, C.BookNav, C.BookIndex
             local done, total = C.ReadProgress()
             return {frames=#FRAMES, tabs=#TABS, done=done, total=total, ready=C.Ready() or false,
+                    list=C.BookList, preview=C.BookPreview, header=u.header, dock=u.dock, slots=u.slots, cross=u.cross,
                     facts=C.Facts(), book=C.BookStore.book, page=nav:Top(), rows=u.items, scroll=u.vscroll, editor=u.editor.box,
                     index=fx.ix, solves=C.BookStore.solves, draws=C.BookUI.draws, readers=#C.BookStore.loading.R,
                     unpack(C.BookStore.loading.R)}
         end
         function check(before, name)
             local after = snapshot()
+            after.chartClick = C.BookUI.chartHouse:GetScript("OnClick")
             assert(harvest == HARVEST_ON and reader == C.LoadLog.read, name .. " restarted the journal")
             assert(C.BookFormat.SERVICE.testService == "From a provider")
             for k, v in pairs(before) do assert(v == after[k], name .. " changed " .. k) end
@@ -44,6 +46,8 @@ def main():
             """)
         for name in files:
             before = lua.eval("snapshot()")
+            if name == "BookTab.lua":
+                before["chartClick"] = lua.eval('C.BookUI.chartHouse:GetScript("OnClick")')
             lua.execute((Path(ADDON) / name).read_text(encoding="utf-8"), name=name)
             lua.globals().check(before, name)
     lua.execute("""

@@ -250,7 +250,7 @@ function Entity.sections(e)
 	section("Where", nil, Entity.whereRows(e))
 	local target = e.npc and Entity.targetMacro(e.npc)
 	if target then
-		section("Actions", nil, { { key = "target", kind = "command", name = "Target and mark", icon = [[Interface\TargetingFrame\UI-RaidTargetingIcon_8]], secure = target } })
+		section("Actions", nil, { { key = "target", kind = "command", name = "Target and mark", icon = [[Interface\TargetingFrame\UI-RaidTargetingIcon_8]], action = { words = "Target and mark", macro = target } } })
 	end
 	local rows, cols, n = Entity.sellRows(e)
 	section("Sells", n and tostring(n) or nil, rows)

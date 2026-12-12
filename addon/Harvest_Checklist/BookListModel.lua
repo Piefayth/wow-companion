@@ -216,7 +216,7 @@ local function todoList(ent)
 					it.todo, it.todoWords = sec, by[sec]
 					if when and not on then
 						it.right = "only during " .. when
-						it.away = true
+						it.distance = nil
 					end
 					items[#items + 1] = it
 				end
@@ -296,6 +296,8 @@ function List.pickRow(e, p, pmap, px, py)
 end
 -- a row's words with its lead (List.pickRow's) before them
 function List.led(it, words)
+	if it.prefix then return join({ it.prefix, words }, "  ") end
+	if it.suffix then return join({ words, it.suffix }, ", ") end
 	if not it.lead then return words end
 	if it.tile then return it.lead .. " " .. words end
 	return (words and words ~= "") and (it.lead .. ", " .. words) or it.lead
@@ -379,7 +381,7 @@ function List.professionTrainers(ent, line)
 			local here = pmap and e.maps[pmap]
 			local it = P.thingRow(e, here and pmap or nil, here and true or false, px, py)
 			it.elsewhere = not here
-			if whose == "theirs" and not e.unseen then it.right = join({ it.right, "others" }, ", ") end
+			if whose == "theirs" and not e.unseen then it.suffix, it.right = "others", join({ it.right, "others" }, ", ") end
 			items[#items + 1] = it
 		end
 	end
@@ -459,7 +461,7 @@ local function findRows(ent, out)
 			-- the packs' name of it (the client's), the game's with its icon and its first way to get it
 			-- once the row is painted (fill: never a hundred items asked of the server at once)
 			it = { key = l.key, item = l.item, name = l.name or "An item", right = "", link = { item = l.item },
-				go = P.thing(l.key), fill = Item.itemHitFill, why = "item" }
+				go = P.thing(l.key), resolve = Item.itemHit, why = "item" }
 		else
 			it = P.thingRow(l.e, l.here and pmap or nil, l.here and true or false, px, py, nil, l.base)
 			it.why = l.why or FX.why(l.e, l.hit)
@@ -499,14 +501,16 @@ function List.sectionsOf(key, links)
 	return {}
 end
 
+-- Hydrate only the requested rows. Providers and list slots own their result.
+function List.resolve(spec)
+	if not spec.resolve then return spec end
+	local row = {}
+	for k, v in pairs(spec) do if k ~= "resolve" then row[k] = v end end
+	spec.resolve(row)
+	return row
+end
 -- a thing's page's items: each section's heading over its first SHOW rows and "All n" (a door to a
 -- List of the section), what it is and where in the preview
-local function sectionRow(section, row)
-	local it = {}
-	for k, v in pairs(row) do it[k] = v end
-	if not (it.heading or it.note) then it.kind = it.kind or (section.kind == "facts" and "fact" or P.rowKind(it)) end
-	return it
-end
 local function thingList(ent)
 	local key = ent.place.key
 	local out = {}
@@ -514,14 +518,14 @@ local function thingList(ent)
 	local sections = List.sectionsOf(key, ent.links)
 	if not sections then return out, true end
 	for _, s in ipairs(sections) do
-		out[#out + 1] = { heading = s.label, right = s.right, key = "head:" .. s.label, cols = s.cols, kind = s.kind }
+		out[#out + 1] = { heading = s.label, right = s.right, key = "head:" .. s.label, cols = s.cols, kind = "block" }
 		for i, r in ipairs(s.rows) do
 			if i > SHOW and #s.rows > SHOW + 1 then
 				out[#out + 1] = { key = "all:" .. s.label, kind = "door", name = ("All %d %s"):format(#s.rows, s.label:lower()), right = "",
 					go = P.list("section", key .. "|" .. s.label, ("%s: %s"):format(P.thingName(key), s.label)) }
 				break
 			end
-			out[#out + 1] = sectionRow(s, r)
+			out[#out + 1] = r
 		end
 	end
 	if #out == 0 then
@@ -539,9 +543,9 @@ local function sectionList(ent)
 	if not sections then return {}, true end
 	for _, s in ipairs(sections) do
 		if s.label == label then
-			local out = { { heading = s.label, right = s.right, key = "head:" .. s.label, cols = s.cols, kind = s.kind } }
+			local out = { { heading = s.label, right = s.right, key = "head:" .. s.label, cols = s.cols, kind = "block" } }
 			for _, r in ipairs(s.rows) do
-				out[#out + 1] = sectionRow(s, r)
+				out[#out + 1] = r
 			end
 			return out, false
 		end
@@ -560,8 +564,8 @@ function List.homeItems(ent)
 	local pmap = player()
 	local out = {}
 	local typed = FX.want or FX.query
-	out[1] = { key = "home:find", name = typed ~= "" and typed or "Search", box = true, placeholder = typed == "",
-		actWords = "Search", asked = FX.asked() }
+	out[1] = { key = "home:find", name = typed ~= "" and typed or "Search", kind = "field", widget = { type = "search" }, placeholder = typed == "",
+		asked = FX.asked() }
 	if FX.asked() then
 		local result = { items = out, homeFacts = homeFacts(), order = ent.order, query = ent.query, reorder = ent.reorder }
 		findRows(result, out)
@@ -595,8 +599,9 @@ function List.homeItems(ent)
 	local placedHere = known and not finding
 	out[#out + 1] = { heading = pmap and zoneName(pmap) or "Here", key = "head:here" }
 	out[#out + 1] = { key = "home:nearby", name = "Nearby", go = P.list("nearby", nil, "Nearby"), icon = [[Interface\Icons\INV_Misc_Map_01]],
+		rightSample = S.COUNT_SAMPLE .. "   " .. S.YARD_SAMPLE,
 		right = not known and "" or (placedHere and nearest) and ("%d   %s"):format(nHere, yards(nd)) or tostring(nHere) }
-	out[#out + 1] = { key = "home:todo", name = "To do", go = P.list("todo", nil, "To do"), icon = [[Interface\Icons\INV_Misc_Note_01]], right = placedHere and tostring(todo) or "" }
+	out[#out + 1] = { key = "home:todo", name = "To do", go = P.list("todo", nil, "To do"), icon = [[Interface\Icons\INV_Misc_Note_01]], rightSample = S.COUNT_SAMPLE, right = placedHere and tostring(todo) or "" }
 	out[#out + 1] = { heading = "Everywhere", key = "head:everywhere" }
 	out[#out + 1] = { key = "home:professions", name = "Professions", right = "", icon = [[Interface\Icons\Trade_Engineering]], go = P.list("recipes", nil, "Professions") }
 	out[#out + 1] = { key = "home:zones", name = "Zones", go = P.list("zones", nil, "Zones"), icon = [[Interface\Icons\INV_Misc_Map02]], right = "" }
@@ -604,7 +609,7 @@ function List.homeItems(ent)
 	if Mk then
 		local latest = Mk.Latest(Mk.Home())
 		out[#out + 1] = { key = "home:market", name = "Market", go = P.list("market", nil, "Market"), icon = [[Interface\Icons\INV_Misc_Coin_02]],
-			right = latest and MK.ago(latest.taken) or "never read" }
+			rightSample = S.AGE_SAMPLE, right = latest and MK.ago(latest.taken) or "never read" }
 	end
 	local D = Src.Loot()
 	if D and D.Haul then
@@ -684,12 +689,12 @@ end
 -- Market results acquire their links and names here. Unseen items stay lazy.
 function List.marketRow(id, f)
 	return { key = "item:" .. id, item = id, name = "", right = "", link = { item = id },
-		go = P.thing("item:" .. id), facts = f, fill = List.marketFill }
+		go = P.thing("item:" .. id), facts = f, resolve = List.marketName }
 end
 function List.heldRow(id, f)
 	return itemRow(id, f.cheapest and money(f.cheapest) or "none up", { item = id, facts = f })
 end
-function List.marketFill(it)
+function List.marketName(it)
 	local full = List.heldRow(it.item, it.facts)
 	it.name, it.icon, it.right = full.name, full.icon, full.right
 end
@@ -771,7 +776,7 @@ local function model(ent)
 	-- what the map showed of itself (Zone.mapSections) and packed quests on this zone, without waiting on Store.claimWork
 	if set == "zone" and type(place.arg) == "number" and (ent.filter or "all") == "all" then
 		for _, s in ipairs(Zone.mapSections(place.arg)) do
-			items[#items + 1] = { heading = s.label, right = s.right, key = "head:" .. s.label }
+			items[#items + 1] = { heading = s.label, right = s.right, key = "head:" .. s.label, cols = s.cols }
 			for _, r in ipairs(s.rows) do items[#items + 1] = r end
 		end
 		-- the quests other players' records put in this zone, their first SHOW and a door to all

@@ -20,16 +20,6 @@ function P.map(from) return { id = "map:" .. from.place.id, kind = "map", from =
 function P.chart(id, house) return { id = "chart:" .. id, kind = "chart", item = id, house = house or C.BookMarket.chartHouse() } end
 
 P.WHERE = "Where"
--- Explicit row kind (docs/ui-style.md §3): "field", "command", "thing", "door", or "fact".
--- Declared on rows/sections or read strictly from action fields, never inferred from wording.
-function P.rowKind(it)
-	if not it then return "fact" end
-	if it.kind then return it.kind end
-	if it.box then return "field" end
-	if it.secure or it.command then return "command" end
-	if it.go then return it.go.record and "thing" or "door" end
-	return "fact"
-end
 -- a thing seen on map as a row (here: on the player's map, its place asked and the distance said);
 -- base: its Fmt.thingBase when made ahead
 function P.thingRow(e, map, here, px, py, keySuffix, base)
@@ -40,6 +30,7 @@ function P.thingRow(e, map, here, px, py, keySuffix, base)
 		local placed, pending = placeOf(e, map)
 		item.placed, item.pending = placed, pending
 		if here then
+			item.distance = true
 			item.dist = not pending and B.Distance(placed, px, py) or nil
 			item.right = pending and "finding" or whereWords(placed, px, py)
 		else
@@ -53,7 +44,6 @@ function P.thingRow(e, map, here, px, py, keySuffix, base)
 	return item
 end
 
--- than SHOW its first rows and "All n", and the facts the preview says
 local function itemRow(id, right, extra)
 	local it = { key = "item:" .. id, name = itemName(id) or C.Claims.ItemName(id) or "An item the game has not sent yet", icon = R.ItemIcon(id) or NO_ICON,
 		right = right or "", link = { item = id }, go = P.thing("item:" .. id) }
@@ -73,8 +63,12 @@ function P.columns(titles, rows)
 	for _, r in ipairs(rows) do
 		if r.cols then
 			local v = {}
-			for _, j in ipairs(keep) do v[#v + 1] = r.cols[j] or "" end
-			r.cols = v
+			local where
+			for index, j in ipairs(keep) do
+				v[index] = r.cols[j] or ""
+				if j == r.where then where = index end
+			end
+			r.cols, r.where = v, where
 		end
 	end
 	return out
@@ -82,7 +76,8 @@ end
 -- a row of another's thing as values in columns: the values, then where it is (the row's own words)
 function P.valuesRow(row, values)
 	values[#values + 1] = row.right or ""
-	row.cols, row.right = values, ""
+	row.cols, row.right, row.where = values, "", row.distance and #values
+	row.distance = nil
 	return row
 end
 -- Get it's ways after buying, selling and making, in its order (most direct first): the row's words
@@ -127,7 +122,7 @@ function P.claimThingRow(t, right, pmap, px, py)
 	if e then
 		local here = pmap and e.maps[pmap]
 		local it = P.thingRow(e, here and pmap or nil, here and true or false, px, py)
-		if right then it.right = join({ right, it.right }, "  ") end
+		if right then it.prefix, it.right = right, join({ right, it.right }, "  ") end
 		return it
 	end
 	local c = t.npc and C.Claims.Npc(t.npc) or (t.object and C.Claims.Object(t.object))
@@ -149,7 +144,7 @@ function P.thingRows(pace)
 		end
 		local it = {}
 		for k, v in pairs(base) do it[k] = v end
-		if right then it.right = join({ right, it.right }, "  ") end
+		if right then it.prefix, it.right = right, join({ right, it.right }, "  ") end
 		return it
 	end
 end

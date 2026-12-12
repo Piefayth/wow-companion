@@ -14,7 +14,7 @@ mailbox's places and Errands, each door and command painted is walked:
     or left lit;
 and a thing, clicked, is selected and stays lit with the pointer gone. Each walk must have met a door
 or a command (one that met none would prove nothing), except Errands, whose rows are all things.
-The Compendium's rows are its own (BookTab.lua): a door under the pointer takes the lamp and the
+The Compendium's virtual rows (BookList.lua) use the same input rules: a door under the pointer takes the lamp and the
 preview, leaves both as the pointer goes, is never selected (a right click neither), and one click
 goes in.
 """
@@ -211,30 +211,30 @@ frames(100)
 local misses, doors = {}, 0
 local keys = {}
 for stop, b in pairs(u.painted) do
-	if b.item and u.pointerLit(b.item) then keys[#keys + 1] = stop end
+	if b.entry and WC.Row.PointerLit(b.entry) then keys[#keys + 1] = stop end
 end
 table.sort(keys)
 for _, stop in ipairs(keys) do
 	local b = u.painted[stop]
-	local it = b.item
+	local it = b.entry
 	local here = "Compendium > " .. tostring(it.name or it.key)
 	doors = doors + 1
 	local sel = u.sel
 	if b.isLit then misses[#misses + 1] = here .. ": lit with the pointer away" end
 	fire(b, "OnEnter")
 	if not b.isLit then misses[#misses + 1] = here .. ": the pointer on it does not light it" end
-	if u.shownStop() ~= stop then misses[#misses + 1] = here .. ": the preview is not its own under the pointer" end
+	if HarvestChecklist.BookList.shownStop() ~= stop then misses[#misses + 1] = here .. ": the preview is not its own under the pointer" end
 	if u.sel ~= sel then misses[#misses + 1] = here .. ": the pointer on it changed the selection" end
 	fire(b, "OnLeave")
 	if b.isLit then misses[#misses + 1] = here .. ": still lit with the pointer gone" end
-	if u.shownStop() ~= u.sel then misses[#misses + 1] = here .. ": the preview still its own with the pointer gone" end
+	if HarvestChecklist.BookList.shownStop() ~= u.sel then misses[#misses + 1] = here .. ": the preview still its own with the pointer gone" end
 	fire(b, "OnMouseDown", "RightButton"); fire(b, "OnClick", "RightButton")
 	if u.sel == stop then misses[#misses + 1] = here .. ": a right click selected it" end
 end
 -- one click on a door goes in
 for stop, b in pairs(u.painted) do
-	local it = b.item
-	if it and u.pointerLit(it) and it.go and it.go.kind ~= "link" then
+	local it = b.entry
+	if it and WC.Row.PointerLit(it) and it.go and it.go.kind ~= "link" then
 		local depth = nav:Depth()
 		fire(b, "OnEnter"); fire(b, "OnClick", "LeftButton"); frames(2)
 		if nav:Depth() ~= depth + 1 then misses[#misses + 1] = "Compendium > " .. tostring(it.name) .. ": one click did not go in" end

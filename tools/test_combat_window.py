@@ -1808,6 +1808,7 @@ CORE_AND_AGENT_FILES = (
     os.path.join(CORE, "Chart.lua"),
     os.path.join(CORE, "Lines.lua"),
     os.path.join(CORE, "MapView.lua"),
+    os.path.join(CORE, "ItemNames.lua"),
     os.path.join(CORE, "LiveValue.lua"),
     os.path.join(CORE, "Nav.lua"),
     os.path.join(CORE, "Pages.lua"),
@@ -1886,11 +1887,9 @@ def main():
     assert "WC.InCombat()" in bookmap_src and "WC.ShowMenu(list, UI.mini)" in bookmap_src, \
         "BookMap.lua MP.click must route overlapping pins through WC.ShowMenu in combat"
 
-    booktab_src = open(os.path.join(CHECKLIST, "BookTab.lua"), encoding="utf-8").read()
-    assert "not InCombatLockdown() and not WC.InCombat() and WC.Mouse()" in booktab_src, \
-        "BookTab.lua rowPress command must check not WC.InCombat() during Activating"
-    assert "row and not WC.InCombat() and WC.Mouse()" in booktab_src, \
-        "BookTab.lua positionRowPress must hide overlay during Activating"
+    chrome = open(os.path.join(CORE, "PageChrome.lua"), encoding="utf-8").read()
+    assert "WC.Mouse() and not WC.InCombat() and not InCombatLockdown()" in chrome, \
+        "Shared row surfaces must disarm during Activating, before lockdown"
 
     # Part 4: Verify every template passed to WC.ChildFrame across addon/ is parentless-safe
     # (never inherits PanelTabButtonTemplate or indexes self:GetParent() in OnLoad/OnShow).

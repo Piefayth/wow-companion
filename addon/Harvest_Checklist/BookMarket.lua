@@ -200,7 +200,7 @@ function MK.work(place, filter, row)
 			if list.keep(f) then o.items[#o.items + 1] = f end
 			o.k = o.k + 1
 		end
-		o.job, o.k, o.rows, o.byId = WC.Sorting(o.items, list.before), 1, {}, {}
+		o.job, o.k, o.rows = WC.Sorting(o.items, list.before), 1, {}
 	end
 	if not o.job.out then
 		repeat
@@ -211,12 +211,11 @@ function MK.work(place, filter, row)
 	while o.k <= #out do
 		if o.k % STEP == 0 and spent() then return false end
 		local f = out[o.k]
-		local r = row(f.id, f)
-		o.rows[#o.rows + 1], o.byId[f.id] = r, r
+		o.rows[#o.rows + 1] = row(f.id, f)
 		o.k = o.k + 1
 	end
 	if #o.rows == 0 then o.rows[1] = { note = "None", key = "note" } end
-	MK.made[filter], MK.making[filter] = { rows = o.rows, byId = o.byId }, nil
+	MK.made[filter], MK.making[filter] = o.rows, nil
 	return true
 end
 -- how far the shown list is, of twice its items: its items read, then gathered, sorted and made into rows
@@ -336,14 +335,7 @@ function MK.list(place, filter, heldRow)
 	-- its rows not made yet: nothing shown but the page's one status (the market's reader)
 	local made = MK.made[filter]
 	if not made then return {}, true end
-	return made.rows, false, ("%s   %s"):format(MK.house(), MK.ago(latest.taken))
-end
--- the game sent an item's data: its rows in the lists made say it when next painted
-function MK.arrived(id, fill)
-	for _, made in pairs(MK.made) do
-		local r = made.byId[id]
-		if r then r.fill = fill end
-	end
+	return made, false, ("%s   %s"):format(MK.house(), MK.ago(latest.taken))
 end
 
 MK.work, MK.list = WC.Perf.Wrap("Compendium market read", MK.work), WC.Perf.Wrap("Compendium market list", MK.list)

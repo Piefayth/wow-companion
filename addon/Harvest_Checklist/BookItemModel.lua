@@ -138,8 +138,8 @@ function Item.itemSections(id, links)
 		local rows = {}
 		if q then
 			rows[1] = { key = "price:quote", note = MK.quoteWords(q) }
-			rows[2] = { key = "price:refresh", kind = "command", name = "Refresh price", dim = q.wait,
-				command = not q.wait and "refresh" or nil, quote = q }
+			rows[2] = { key = "price:refresh", kind = "command", name = "Refresh price",
+				action = { words = "Refresh price", command = "refresh", wait = q.wait }, quote = q }
 		end
 		-- History and the shop are destinations, independent of a pending or empty listing check.
 		if q or f.count > 0 then
@@ -927,7 +927,7 @@ function Item.claimItemSections(id, thingRow, pace)
 	return out
 end
 -- a search hit's item row painted: its icon and the game's name (coloured by quality) once sent
-function Item.itemHitFill(it)
+function Item.itemHit(it)
 	local full = itemRow(it.item, "")
 	it.icon = full.icon
 	if full.name ~= "An item the game has not sent yet" then it.name = full.name end
@@ -965,8 +965,8 @@ function Item.professionCatalog(ent, line, name)
 	local all = ent.filter == "catalog"
 	local typed = ent.find or ""
 	local q = typed:lower():match("^%s*(.-)%s*$")
-	local out = { { key = "recipes:find", name = typed ~= "" and typed or ("Search " .. name), box = true, placeholder = typed == "",
-		actWords = "Search", asked = typed ~= "" } }
+	local out = { { key = "recipes:find", name = typed ~= "" and typed or ("Search " .. name), kind = "field", widget = { type = "search" }, placeholder = typed == "",
+		asked = typed ~= "" } }
 	local runs, order, n, more = {}, {}, 0, 0
 	for _, spell in ipairs(C.LineRecipes[line] or {}) do
 		local witnessed = Recipe.recipeWitness(spell) ~= nil
@@ -1019,7 +1019,7 @@ function Item.professionCatalog(ent, line, name)
 	if n == 0 and q ~= "" then
 		if more > 0 then
 			out[#out + 1] = { key = "recipes:more", name = ("%d more in All recipes"):format(more), right = "",
-				kind = "command", command = "filter", setFilter = "catalog", actWords = "All recipes" }
+				kind = "command", action = { command = "filter", words = "All recipes" }, setFilter = "catalog" }
 		else
 			out[#out + 1] = { key = "recipes:none", note = ("No %s recipe matches \"%s\"."):format(name, typed) }
 		end

@@ -115,7 +115,7 @@ local UI, nav = C.BookUI, C.BookNav
 -- the page at the default window's size
 local function size(w, h)
 	page.w, page.h = w, h
-	UI.trail.w, UI.chipBar.w, UI.body.w, UI.body.h, UI.shift.w, UI.shift.h = w, w, w, h - 48, w, h - 48
+	UI.page.host.head.w, UI.chipBar.w, UI.body.w, UI.body.h, UI.shift.w, UI.shift.h = w, w, w, h - 48, w, h - 48
 	UI.lay()
 end
 size(740, 400)
@@ -174,7 +174,7 @@ local function inBook(f)
 end
 -- the page's stops' items, in order (the list laid whole, as a walk to its foot lays it)
 local function stops()
-	UI.layAll()
+	HarvestChecklist.BookList.layAll()
 	local o = {}
 	for _, idx in ipairs(UI.stops) do o[#o + 1] = UI.items[idx] end
 	return o
@@ -349,10 +349,10 @@ local function zonesReach(f)
 	frames(1)
 	settle()
 	local got = {}
-	UI.layAll()
+	HarvestChecklist.BookList.layAll()
 	for i = 1, #UI.stops do
-		UI.choose(i)
-		page.pad.cross()
+		HarvestChecklist.BookList.choose(i)
+		page.pad.crossDown(); page.pad.crossUp()
 		nav:Top().filter, nav:Top().order = f, nil
 		C.BookRedraw()
 		settle()
@@ -425,8 +425,8 @@ for i, it in ipairs(stops()) do
 	if n > bn then biggest, bn = i, n end
 end
 if biggest then
-	UI.choose(biggest)
-	page.pad.cross()
+	HarvestChecklist.BookList.choose(biggest)
+	page.pad.crossDown(); page.pad.crossUp()
 	page.pad.move(0, 1)
 	local s = settle()
 	say("  a zone of %d things pushed and stepped down at once: settled in %d frames", bn, s)
@@ -503,7 +503,7 @@ for _, it in ipairs(stops()) do
 	if it.e and it.placed and not it.pending and it.map == MAP then
 		local k, near = B.Place(it.placed, hx, hy)
 		-- the words a row says as it is painted (rows out of view are worded when scrolled to)
-		local said2 = tonumber((C.BookWords(it) or ""):match("^(%d+) yd"))
+		local said2 = tonumber((C.BookList.words(it, C.BookFormat.player()) or it.right or ""):match("^(%d+) yd"))
 		if k == "spot" and near and said2 and said2 ~= math.floor(near + 0.5) then staleRows = staleRows + 1 end
 	end
 end
@@ -532,7 +532,7 @@ local mini = UI.mini
 local wide, spans, sum = 0, 0, 0
 for i, it in ipairs(stops()) do
 	if it.e and it.placed and it.map == MAP and #it.placed.spots > 0 and spans < 60 then
-		UI.choose(i)
+		HarvestChecklist.BookList.choose(i)
 		for _ = 1, 120 do
 			if not EASE.scripts.OnUpdate then break end
 			frames(1, 1 / 60)
@@ -752,11 +752,11 @@ do
 	frames(1)
 	settle()
 	local pages, worst = 0, 0
-	UI.layAll()
+	HarvestChecklist.BookList.layAll()
 	for i = 1, math.min(#UI.stops, 60) do
-		UI.choose(i)
+		HarvestChecklist.BookList.choose(i)
 		local t = CLOCK()
-		page.pad.cross()
+		page.pad.crossDown(); page.pad.crossUp()
 		local ms = (CLOCK() - t) * 1000
 		if ms > worst then worst = ms end
 		pages = pages + 1
@@ -813,8 +813,8 @@ do
 		for _, it in ipairs(UI.items) do if (it.key or ""):find("^all:") then doors[#doors + 1] = it.go end end
 		local shown = UI.items[#UI.items]
 		local foot = false
-		for _, b in pairs(UI.painted) do if b.item == shown then foot = true end end
-		for _, b in ipairs(UI.rowPool) do if b.shown and b.item == shown then foot = true end end
+		for _, b in pairs(UI.painted) do if b.entry == shown then foot = true end end
+		for _, b in ipairs(UI.rowPool) do if b.shown and b.entry == shown then foot = true end end
 		return ms, doors, foot
 	end
 	local ways, worst, rows, short, feet = {}, 0, 0, 0, 0
@@ -941,8 +941,8 @@ do
 	frames(3)
 	SimpleControllerKeyboard = { Edit = function() end }
 	local worst, word = 0, ""
-	UI.choose(1)
-	page.pad.cross()
+	HarvestChecklist.BookList.choose(1)
+	page.pad.crossDown(); page.pad.crossUp()
 	frames(1)
 	-- a letter's cost: the keypress itself and every frame of its scoring (HarvestChecklist.BookStore.searchWork, a slice a
 	-- frame), each frame timed alone; how many frames until the matches were shown
@@ -1067,21 +1067,21 @@ if MARKET then
 			if two > 0 then wrong("%s: the market's read showed two statuses at once in %d frames", TAG, two) end
 			if #UI.stops == 0 and readFrames > 0 then wrong("%s: the market's %s list holds no rows once read", TAG, m.filter) end
 			if worst > 8 then wrong("%s: a frame of the market's %s read took %.1f ms", TAG, m.filter, worst) end
-			local bound = math.ceil(3 * UI.viewH() / 20 + 2)
+			local bound = math.ceil(3 * HarvestChecklist.BookList.viewH() / 20 + 2)
 			if rows > bound then wrong("%s: the market's %s list shows %d row frames, a view holds %d", TAG, m.filter, rows, bound) end
 			if draw > 8 then wrong("%s: the market's %s list drawn again in %.1f ms", TAG, m.filter, draw) end
 			-- into each of its first items' pages and back, as the player steps through the list (the
 			-- player, 2026-12-09: "laggy on every screen transition"): each press's work under 8 ms, and
 			-- the list drawn again asks the game nothing (what it read when made is kept)
 			local push, pop, popAsks, items = 0, 0, 0, 0
-			UI.layStop(20)
+			HarvestChecklist.BookList.layStop(20)
 			for k = 1, math.min(20, #UI.stops) do
 				local it = UI.items[UI.stops[k]]
 				if it and it.item then
 					items = items + 1
-					UI.choose(k)
+					HarvestChecklist.BookList.choose(k)
 					local t1 = CLOCK()
-					page.pad.cross()
+					page.pad.crossDown(); page.pad.crossUp()
 					push = math.max(push, (CLOCK() - t1) * 1000)
 					frames(2, 1 / 60)
 					local a0 = asks

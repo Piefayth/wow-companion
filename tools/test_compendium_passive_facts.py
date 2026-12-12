@@ -26,19 +26,19 @@ local facts={["cr:level"]=true,["cr:type"]=true,["cr:uclass"]=true,["cr:pvp"]=tr
 local function hit() for _,b in ipairs(u.rowPool) do
     b.EnableMouse=function(self,on) self.accepts=on end
 end end
-hit(); u.paint()
+hit(); HarvestChecklist.BookList.paint()
 local count,depth=0,n:Depth()
 for _,b in ipairs(u.rowPool) do
-    if b:IsShown() and b.item and facts[b.item.key] then
+    if b:IsShown() and b.entry and facts[b.entry.key] then
         count=count+1
-        assert(b.item.kind=="fact",b.item.key)
-        assert(not b.stop and b.accepts==false and not b.isLit and not b.chev:IsShown(),b.item.key)
-        assert(not b.rule:IsShown() and not b.band:IsShown(),"passive fact must have no hairline or band: "..b.item.key)
-        assert(b:GetHeight()==S.FACT.rowH,"passive fact must use compact Style.FACT.rowH: "..b.item.key)
-        assert(b.base==S.LABEL,"key-value fact label must use Style.LABEL: "..b.item.key)
+        assert(b.entry.kind=="fact",b.entry.key)
+        assert(not b.stop and b.accepts==false and not b.isLit and not b.chev:IsShown(),b.entry.key)
+        assert(not b.rule:IsShown() and not b.band:IsShown(),"passive fact must have no hairline or band: "..b.entry.key)
+        assert(b:GetHeight()==S.FACT.rowH,"passive fact must use compact Style.FACT.rowH: "..b.entry.key)
+        assert(b.base==S.LABEL,"key-value fact label must use Style.LABEL: "..b.entry.key)
         local slot
-        for _,s in ipairs(u.slots) do if u.items[s.item]==b.item then slot=s break end end
-        assert(slot and not inRun(slot),"passive fact must not sit in a Style.Container run: "..b.item.key)
+        for _,s in ipairs(u.slots) do if u.items[s.item]==b.entry then slot=s break end end
+        assert(slot and not inRun(slot),"passive fact must not sit in a Style.Container run: "..b.entry.key)
         b:GetScript("OnEnter")(b);assert(not u.hoverAt)
         b:GetScript("OnClick")(b,"LeftButton");assert(n:Depth()==depth)
     end
@@ -314,26 +314,24 @@ sm:Hide()
 assert(not sm.box.stone:IsShown() and (not sm.head or not sm.head:IsShown()) and not sm.vRules[1]:IsShown(),
     "Summary:Hide must hide container, heading, and vertical hairlines")
 
--- Map grows cleanly past 3:2 into freed vertical room on creature pages without bare-stone letterboxing or distortion,
--- and fractional preview height / pixel-snapped UI.mini:SetHeight must NEVER silently trim Reaction: Hostile
+-- The pane owns picture height even at fractional pixel scale.
 u.shift:SetSize(968, 612)
 u.preview:SetSize(609, 595.714)
-u.lay()
-assert(u.mapMax == math.floor(u.mini:GetWidth() * 2 / 3), "mapMax holds the natural 3:2 baseline for whole-zone previews")
-local realSetHeight = u.mini.SetHeight
-u.mini.SetHeight = function(self, h)
-    -- Simulate WoW pixel-snapping rounding SetHeight upward by 0.48 units (1 physical pixel at 4K 120% scale)
-    return realSetHeight(self, h + 0.48)
+local realSetSize = u.mini.SetSize
+u.mini.SetSize = function(self, w, h)
+    -- One physical pixel at the test's 4K 120% scale.
+    return realSetSize(self, w, h + 0.48)
 end
+u.lay()
 u.push(c.BookPlaces.thing("npc:3"))
-local grownH, grownW = u.mini:GetHeight(), u.mini:GetWidth()
-assert(grownH > u.mapMax, ("framed creature map must grow past 3:2 (%d) into freed room, got %d"):format(u.mapMax, grownH))
+local mapH, mapW = u.mini:GetHeight(), u.mini:GetWidth()
+assert(mapH == math.floor(math.min(mapW * 2 / 3, (612 - 2*S.PANEL_PAD - u.dock.height) / 2)) + 0.48)
 local shown = u.shownOn
-assert(shown and shown.CW + 0.01 >= grownW and shown.CH + 0.01 >= grownH,
-    "grown framed map canvas must cover viewport completely with zero bare-stone letterboxing")
+assert(shown and shown.CW + 0.01 >= mapW and shown.CH + 0.01 >= mapH,
+    "framed map canvas must cover viewport completely with zero bare-stone letterboxing")
 local layers = c.Game.ArtLayers(shown.map)
 local artRatio = layers and layers[1] and (layers[1].layerWidth / layers[1].layerHeight) or 1.5
-assert(math.abs((shown.CW / shown.CH) - artRatio) < 1e-4, "grown map canvas must preserve exact art aspect ratio (no distortion)")
+assert(math.abs((shown.CW / shown.CH) - artRatio) < 1e-4, "map canvas must preserve exact art aspect ratio (no distortion)")
 -- Verify Reaction was NOT silently trimmed off under fractional previewH + pixel-snapped UI.mini height
 local pageShown = {}
 for _, f in ipairs(u.factSummary.items) do
@@ -345,17 +343,17 @@ for _, r in ipairs(npc3Rows) do
         assert(pageShown[r[1]] ~= nil, "creature summary fact must not be silently trimmed by room/maxH rounding: " .. r[1])
     end
 end
-u.mini.SetHeight = realSetHeight
--- Whole-zone Home view keeps natural 3:2 map height (matching ui-refs/Compendium.png)
+u.mini.SetSize = realSetSize
+-- Whole-zone Home shares the 3:2 ceiling.
 u.pop(); u.pop()
 u.preview:SetSize(352, 596)
 u.lay()
 c.BookRedraw()
 assert(n:Top().place.kind == "home", "expected Home after popping thing pages")
-assert(u.mini:GetHeight() <= u.mapMax, "Home whole-zone overview map must stay within natural 3:2 proportion")
+assert(u.mini:GetHeight() <= math.floor(u.mini:GetWidth() * 2 / 3), "Home whole-zone overview map must stay within natural 3:2 proportion")
 
 -- Actions section holds Target and mark (in a container), separate from unboxed Creature facts (controller + mouse parity)
-MOUSE=false; u.push(c.BookPlaces.thing("npc:4")); u.layAll(); u.paint()
+MOUSE=false; u.push(c.BookPlaces.thing("npc:4")); HarvestChecklist.BookList.layAll(); HarvestChecklist.BookList.paint()
 local secOf, head = {}, nil
 for _,it in ipairs(u.items) do
     if it.heading then head=it.heading
@@ -363,7 +361,7 @@ for _,it in ipairs(u.items) do
 end
 assert(secOf.target=="Actions" and secOf["cr:level"]=="Creature","Target and mark must be in Actions, Level in Creature")
 for i,id in ipairs(u.stops) do
-    local it=u.items[id]; assert(not facts[it.key] and (it.secure or it.command or it.box or it.go),it.key)
+    local it=u.items[id]; assert(not facts[it.key] and (it.action or it.kind=="field" or it.go),it.key)
 end
 local tgtSlot
 for _,s in ipairs(u.slots) do if u.items[s.item].key=="target" then tgtSlot=s break end end
@@ -371,22 +369,22 @@ assert(tgtSlot and inRun(tgtSlot),"Target and mark command must sit in an action
 -- In combat, Target and mark remains a command inside its container (dimmed), never turning into a passive fact
 local oldCombat=WC.InCombat
 WC.InCombat=function() return true end
-c.BookRedraw(); u.layAll(); u.paint()
+c.BookRedraw(); HarvestChecklist.BookList.layAll(); HarvestChecklist.BookList.paint()
 local combatTgtSlot
 for _,s in ipairs(u.slots) do if u.items[s.item].key=="target" then combatTgtSlot=s break end end
 assert(combatTgtSlot and not combatTgtSlot.stop and inRun(combatTgtSlot),"combat-disabled command stays in its container")
 WC.InCombat=oldCombat
 c.BookRedraw()
 
-assert(not u.rowAction({go=n:Top().place}))
+assert(not WC.Row.IsStop(c.BookList.display({go=n:Top().place}, {}, 1, n:Top().place.id)))
 -- Controller and mouse parity: the same stops and fact/action separation apply in both modes.
 local padStops={}
 for i,id in ipairs(u.stops) do padStops[i]=u.items[id].key end
-MOUSE=true; c.BookRedraw(); u.layAll(); u.paint()
+MOUSE=true; c.BookRedraw(); HarvestChecklist.BookList.layAll(); HarvestChecklist.BookList.paint()
 assert(#u.stops==#padStops,"stop count must match across controller and mouse")
 for i,id in ipairs(u.stops) do assert(u.items[id].key==padStops[i],"stop order must match across modes") end
 -- Quest and item thing pages keep passive facts unboxed and use the note icon on How we know.
-u.push(c.BookPlaces.thing("quest:777")); u.layAll(); u.paint()
+u.push(c.BookPlaces.thing("quest:777")); HarvestChecklist.BookList.layAll(); HarvestChecklist.BookList.paint()
 for _,s in ipairs(u.slots) do
     local it=u.items[s.item]
     if it.key=="cq:side" then assert(it.kind=="fact" and not inRun(s),"quest passive fact must be unboxed")
@@ -397,9 +395,9 @@ GameTooltip.SetSpellByID=function(self,id) self.spell=id end
 MOUSE=true;u.push(c.BookPlaces.thing("npc:900"))
 for j,s in ipairs(u.slots) do
     local it=u.items[s.item]
-    if it.link and not (it.go or it.command or it.box or it.secure) then
-        u.setScroll(s.top);hit();u.paint()
-        local b; for _,r in ipairs(u.rowPool) do if r:IsShown() and r.item==it then b=r end end
+    if it.link and not (it.go or it.action or it.kind=="field") then
+        HarvestChecklist.BookList.setScroll(s.top);hit();HarvestChecklist.BookList.paint()
+        local b; for _,r in ipairs(u.rowPool) do if r:IsShown() and r.entry==it then b=r end end
         assert(b and not b.stop and b.accepts and not b.isLit and not inRun(s))
         b:GetScript("OnEnter")(b); assert(u.tipRow==b and not u.hoverAt and GameTooltip.spell==it.link.spell)
         local depth=n:Depth()

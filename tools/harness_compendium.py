@@ -246,6 +246,10 @@ debugprofilestop = function() CLOCK = CLOCK + 1.5 return CLOCK end
 -- the game's seconds: the clock's (book_replay makes CLOCK the wall's own, a function)
 GetTime = function() if type(CLOCK) == "number" then return CLOCK / 1000 end return CLOCK() end
 InCombatLockdown = function() return false end
+function RegisterStateDriver(frame, state, conditions)
+    frame.drivers = frame.drivers or {}
+    frame.drivers[state] = conditions
+end
 GetPhysicalScreenSize = function() return 1920, 1080 end
 GetCursorPosition = function() return 0, 0 end
 GetPlayerFacing = function() return 0 end
@@ -329,6 +333,7 @@ MOUSE = false
 WC = { 
 	Saved = function(_, global) _G[global] = _G[global] or {} end,
 	Mouse = function() return MOUSE end, ChatLink = function() return false end, Pointed = function() return nil end,
+	IsFocused = function(page) return page:IsVisible() end,
 	Has = function() return false end, Use = function() return {} end,
 	Provide = function(cap, _, impl) PROVIDED[cap] = impl end,
 	Safely = function(_, fn, ...) return fn(...) end,
