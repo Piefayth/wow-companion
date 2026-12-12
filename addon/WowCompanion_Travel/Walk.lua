@@ -33,8 +33,7 @@
 --                          T.GroundRead says of it
 --   T.Reach(inst, points)  where walks get to on inst: from the fixed places and from the points ({ x, y, z, ze }:
 --                          world points a player walked, z the height where known, ze its error). A point stands
---                          on the polygons holding it whose height range (their vertices', widened by a climb and
---                          ze) holds z; on all holding it when it has none; it seeds their components when they are
+--                          on polygons compatible with the local height and error, seeding their components when they are
 --                          one. A handle: .got (the components reached that no walk from a fixed place gets to),
 --                          .Step(more): true when done, false to be gone on with, nil when it cannot tell
 --                          (an ADT would not load or is not the shape its counts say). nil where inst has no maps
@@ -60,11 +59,8 @@
 --                          from the point before), job.corridor (what the arrow follows: T.Steer) and job.reason
 --                          when there is no way. from and to are places ({ c, x, y, z }: c the instance map, x north
 --                          and y west, z the height when known); speeds { run, swim }, yards a second.
---     A place stands on the polygons holding its point: with a height, the one T.Locate chooses; without, every
---     one, each a start (or each a goal); a place naming its polygon (a, p: T.Approach's point on it) on that one,
---     whatever is over or under it. A place on none stands on the nearest point of the nearest polygon within
---     OFF yards, joined at run speed; further than that it has no way. A goal no walk and drop from the start's
---     components reaches (the map's component drops) has no way, found before any search.
+--     A position resolves only on a single local floor, or with a polygon of this dataset. The player
+--     and fixed transit nodes can stand within OFF of a boundary. A destination requires actual support.
 --     The search (A*) is over crossing points: a portal (an edge two polygons share, or a seam's overlap) has one
 --     every CROSS yards, at the middles of its equal pieces; a drop's takeoff and landing are points too. From a
 --     point, every point of each polygon it is in (for a portal, the side other than the one crossed to reach it: by
@@ -85,16 +81,9 @@
 --     Between two askings of more() a walk does one unit of work at most: a load, a piece (up to CHUNK raw bytes) of
 --     an ADT inflated, a slice of its decoding (DECODE items), 64 of the map's component drops, 64 relaxations of a
 --     region's exits valued, a slice of the straightening.
---   T.Locate(c, x, y, z, was)  the polygon a body at world point x, y stands on, among ADTs read already (never a
---                          load: a frame's read): was (a place T.Locate gave) kept while it holds the point (its x, y
---                          then the point's), or left for the first polygon holding it that a move along the surface
---                          from was's x, y reaches across the portals the move crosses (Detour's moveAlongSurface, the
---                          walk's corridor's own move: T.Steer); else of those holding it, with z
---                          the one whose height range (its vertices', widened by a climb) is nearest z, without z
---                          the only one. Left by an edge no portal crosses, a body with no z given is at was's
---                          height where it left it (only a fall takes it to another floor, and then that height
---                          finds none: "nowhere", and the next locate, with no was, the floor under it).
---                          -> a place { c, a (ADT key), p (polygon), x, y } or nil, and why: "floors"
+--   T.Locate(c, x, y, z, was, ze)  A new measurement always resolves afresh against local contact heights.
+--                          Without one, continuity follows portals from was until a discontinuity.
+--                          -> a place { c, a (ADT key), p (polygon), dataset, x, y } or nil, and why: "floors"
 --                          (more than one, no height to choose by), "nowhere" (none within OFF), "unread" (not read
 --                          yet, or read and let go: T.Load reads it), "unreadable" (its bytes would not read), "no map"
 --                          (no walking map of c is installed, or it would not load)
@@ -179,6 +168,15 @@ local function inflateStep(holder, src)
 	end
 	fresh()
 	return counted("inflate", T.Game.Inflate, src)
+end
+
+-- A pack without a content digest has session-only identity. Saving and reloading
+-- the empty token cannot make an old polygon valid in a different session.
+function T.Dataset(c)
+	local d = T.Maps[c]
+	if not d then return end
+	if not d.dataset then d.dataset = {} end
+	return d.dataset
 end
 
 local none = {}
@@ -753,6 +751,7 @@ local function adt(inst, d, key, hold, surface)
 	if key < 0 or key > 4095 then return false end
 	local id = inst * 4096 + key
 	local A = hold and hold[id] or adts[id]
+	if A and A.map ~= d then A = nil end
 	if A and (A.stage == "ready" or surface and A.surfaced) then
 		tick = tick + 1
 		A.tick = tick
@@ -772,7 +771,7 @@ local function adt(inst, d, key, hold, surface)
 		if src == true then return nil end
 		if src == false then return false end
 		if not src then return "fail" end
-		A = { src = src, stage = "src", id = id, key = key, inst = inst, txi = key % 64, ty = floor(key / 64), K = d.marks or 0 }
+		A = { map = d, src = src, stage = "src", id = id, key = key, inst = inst, txi = key % 64, ty = floor(key / 64), K = d.marks or 0 }
 		A.x0, A.y0 = (31 - A.ty) * TILE, (31 - A.txi) * TILE
 		adts[id] = A
 	end
@@ -793,19 +792,7 @@ end
 -- Point location -------------------------------------------------------------------------------------------------
 -- Every ADT builds its 16 x 16 locate bucket index A.loc incrementally during "polys" decoding, so T.Locate,
 -- T.Approach, T.Walk and T.Reach all query point location in O(1) without ever stalling a frame.
--- polygon p of A's vertices' least and greatest height (voxels)
-local function heights(A, p)
-	local e, n, pv, vh = (p - 1) * NVP, A.pn[p], A.pv, A.vh
-	local lo, hi = vh[pv[e + 1]], vh[pv[e + 1]]
-	for j = 2, n do
-		local h = vh[pv[e + j]]
-		if h < lo then lo = h end
-		if h > hi then hi = h end
-	end
-	return lo, hi
-end
--- whether polygon p of A holds the point (px, pz in A's cells; its edges count), and its height there (voxels:
--- the triangle of its fan from vertex 0 holding it), its vertices' least and greatest height
+-- Triangle fan contact height in voxels at this point, including boundary edges.
 local function holds(A, p, px, pz)
 	local e, n, pv, vx, vz, vh = (p - 1) * NVP, A.pn[p], A.pv, A.vx, A.vz, A.vh
 	for j = 1, n do
@@ -814,52 +801,39 @@ local function holds(A, p, px, pz)
 		if (vx[c] - vx[a]) * (pz - vz[a]) - (vz[c] - vz[a]) * (px - vx[a]) > 0 then return false end
 	end
 	local a = pv[e + 1]
-	local lo, hi = heights(A, p)
-	local h
 	for t = 2, n - 1 do
 		local b, c = pv[e + t], pv[e + t + 1]
 		local den = (vz[b] - vz[c]) * (vx[a] - vx[c]) + (vx[c] - vx[b]) * (vz[a] - vz[c])
 		if den ~= 0 then
 			local l1 = ((vz[b] - vz[c]) * (px - vx[c]) + (vx[c] - vx[b]) * (pz - vz[c])) / den
 			local l2 = ((vz[c] - vz[a]) * (px - vx[c]) + (vx[a] - vx[c]) * (pz - vz[c])) / den
-			local l3 = 1 - l1 - l2
-			if l1 >= 0 and l2 >= 0 and l3 >= 0 then h = l1 * vh[a] + l2 * vh[b] + l3 * vh[c] break end
+			local l3 = ((vz[a] - vz[b]) * (px - vx[b]) + (vx[b] - vx[a]) * (pz - vz[b])) / den
+			if l1 >= 0 and l2 >= 0 and l3 >= 0 then return true, l1 * vh[a] + l2 * vh[b] + l3 * vh[c] end
 		end
 	end
-	if not h then
-		h = 0
-		for j = 1, n do h = h + vh[pv[e + j]] end
-		h = h / n
-	end
-	return true, h, lo, hi
+	return false
 end
--- the polygons of A holding point (px, pz; cells), into out (polygon, height, least, greatest four a polygon): how many
-local function holding(A, px, pz, out)
-	local g = A.loc
+
+local function compatible(h, z, ze)
+	return not z or abs(h * CH - z) <= CLIMB * CH + (ze or 0)
+end
+
+-- Return only local contacts. Neither component membership nor route cost identifies a floor.
+local function holding(A, px, pz, out, z, ze)
 	local bx = max(0, min(LSUB - 1, floor(px / LSTEP)))
 	local bz = max(0, min(LSUB - 1, floor(pz / LSTEP)))
-	local list = g[bx * LSUB + bz + 1]
+	local list = A.loc[bx * LSUB + bz + 1]
 	if not list then return 0 end
-	local pn, pv, vx, vz = A.pn, A.pv, A.vx, A.vz
-	local m = 0
-	for i = 1, #list do
-		local p = list[i]
-		local e, n = (p - 1) * NVP, pn[p]
-		local inside = true
-		for j = 1, n do
-			local a, c = pv[e + j], pv[e + j % n + 1]
-			if (vx[c] - vx[a]) * (pz - vz[a]) - (vz[c] - vz[a]) * (px - vx[a]) > 0 then
-				inside = false
-				break
-			end
-		end
-		if inside then
-			local _, h, lo, hi = holds(A, p, px, pz)
-			out[m + 1], out[m + 2], out[m + 3], out[m + 4] = p, h, lo, hi
-			m = m + 4
+	local m, level = 0
+	for _, p in ipairs(list) do
+		local inside, h = holds(A, p, px, pz)
+		if inside and compatible(h, z, ze) then
+			m = m + 1
+			out[m] = p
+			if level == nil then level = h elseif level ~= h then level = false end
 		end
 	end
-	return m / 4
+	return m, level
 end
 -- the nearest point of polygon p of A's edges to (px, pz), its distance (cells) and its height there (voxels)
 local function nearestOn(A, p, px, pz)
@@ -877,17 +851,6 @@ local function nearestOn(A, p, px, pz)
 	end
 	return bx, bz, sqrt(best), bh
 end
--- by a height (voxels) the candidate standing there: of those whose height range widened by a climb holds it, the
--- nearest height there; none when none holds it (the point is then off the mesh at that height)
-local function byHeight(out, m, h)
-	local best, bd, bh
-	for i = 0, m - 1 do
-		local p, ph, lo, hi = out[4 * i + 1], out[4 * i + 2], out[4 * i + 3] - CLIMB, out[4 * i + 4] + CLIMB
-		if h >= lo and h <= hi and (not best or abs(ph - h) < bh) then best, bh = p, abs(ph - h) end
-	end
-	return best
-end
-
 -- the point px, pz (cells) of an ADT in the cells of the one dx, dz over from it (dx along vx), where it is within OFF
 -- yards of that one: the ADTs a place off the mesh is looked for in (standing, T.Load)
 local function within(px, pz, dx, dz)
@@ -895,15 +858,21 @@ local function within(px, pz, dx, dz)
 	local qx, qz = px - dx * CELLS, pz - dz * CELLS
 	if qx >= -r and qx <= CELLS + r and qz >= -r and qz <= CELLS + r then return qx, qz end
 end
--- the place a point stands on, from the ADTs given by get(key) -> A or not (adt()'s answers): the polygons it may be
--- on, into out (polygon, its key, x, y four a place; x, y snapped to the polygon off it): how many, or nil, why
--- ("nowhere", "unread", "unreadable"). A place that names its polygon (a, p: ADT key and polygon, a point
--- T.Approach found on it) stands on that one
-local function standing(get, x, y, z, out, a, p)
+local function transit(p) return p.node or p.transport or p.lift or p.jump end
+
+-- Surface references are meaningful only for their map, bake and contact point.
+-- A computed boundary from Approach already lies on its edge (subject to rounding).
+local function standing(get, point, out, allowEdge)
+	local x, y, z, ze = point.x, point.y, point.z, point.ze
+	local a, p = point.a, point.p
 	local function failed(A) return A == "fail" and "unreadable" or A == false and "nowhere" or "unread" end
-	if a then
+	if a or p then
+		if not (a and p and point.dataset and point.dataset == T.Dataset(point.c)) then return nil, "stale surface" end
 		local A = get(a)
 		if not A or A == "fail" then return nil, failed(A) end
+		if not A.pn[p] then return nil, "invalid surface" end
+		local inside, h = holds(A, p, (y - A.y0) / CS, (x - A.x0) / CS)
+		if not point.boundary and (not inside or not compatible(h, z, ze)) then return nil, "invalid surface" end
 		out[1], out[2], out[3], out[4] = p, a, x, y
 		return 1
 	end
@@ -911,22 +880,17 @@ local function standing(get, x, y, z, out, a, p)
 	if tx < 0 or tx > 63 or ty < 0 or ty > 63 then return nil, "nowhere" end
 	local key = ty * 64 + tx
 	local A = get(key)
+	if A == false and not allowEdge then return nil, "no destination walking tile" end
 	if not A or A == "fail" then return nil, failed(A) end
 	local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
 	local cand = {}
-	local m = holding(A, px, pz, cand)
+	local m, level = holding(A, px, pz, cand, z, ze)
+	if level == false then return nil, "floors" end
 	if m > 0 then
-		if z then
-			local p = byHeight(cand, m, z / CH)
-			if p then
-				out[1], out[2], out[3], out[4] = p, key, x, y
-				return 1
-			end
-		else
-			for i = 0, m - 1 do out[4 * i + 1], out[4 * i + 2], out[4 * i + 3], out[4 * i + 4] = cand[4 * i + 1], key, x, y end
-			return m
-		end
+		for i = 0, m - 1 do out[4 * i + 1], out[4 * i + 2], out[4 * i + 3], out[4 * i + 4] = cand[i + 1], key, x, y end
+		return m
 	end
+	if not allowEdge then return nil, "nowhere" end
 	-- off the mesh: the nearest point within OFF yards, of the polygons of the ADTs it reaches
 	local r, best, bd = OFF / CS, nil, nil
 	for dx = -1, 1 do
@@ -953,14 +917,8 @@ local function standing(get, x, y, z, out, a, p)
 						if zv < z0 then z0 = zv elseif zv > z1 then z1 = zv end
 					end
 					if x1 >= qx0 and x0 <= qx1 and z1 >= qz0 and z0 <= qz1 then
-						local sx, sz, dd = nearestOn(B, q, qx, qz)
-						local okz = true
-						if z then
-							-- (the nearest point is on the polygon's edge, which rounding may put outside it)
-							local lo, hi = heights(B, q)
-							okz = z / CH >= lo - CLIMB and z / CH <= hi + CLIMB
-						end
-						if dd <= r and okz and (not bd or dd < bd) then
+						local sx, sz, dd, h = nearestOn(B, q, qx, qz)
+						if dd <= r and compatible(h, z, ze) and (not bd or dd < bd) then
 							best, bd = { q, B.key, B.x0 + sz * CS, B.y0 + sx * CS }, dd
 						end
 					end
@@ -1063,16 +1021,20 @@ local function moveAlong(c, from, x0, y0, x, y, to)
 	return m
 end
 
-function T.Locate(c, x, y, z, was)
+function T.Locate(c, x, y, z, was, ze)
 	local d = T.Maps[c]
 	if not d or not d.partOf then return nil, none[c] and "no map" or "unread" end
 	local function get(key) return adt(c, d, key, nil) end
-	if was and was.c == c then
+	local dataset = T.Dataset(c)
+	if not z and was and was.c == c and was.dataset == dataset then
 		local A = adt(c, d, was.a, nil)
-		if A then
+		if A and A ~= "fail" then
 			local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
 			-- (kept, its point the one last located on it: the next move begins there)
-			if holds(A, was.p, px, pz) then was.x, was.y = x, y return was end
+			if holds(A, was.p, px, pz) then
+				was.x, was.y, was.off = x, y, nil
+				return was
+			end
 			-- moved along the surface from where it was last located, across the portals the move crosses (an edge, or a seam into the
 			-- ADT beyond), to the first polygon holding the point: the walk's corridor moves the same way (T.Steer). (Any
 			-- neighbour holding the point, polygons over each other at a vertex three share put the player on one the move
@@ -1081,22 +1043,19 @@ function T.Locate(c, x, y, z, was)
 			local n = moveAlong(c, was.a * 65536 + was.p, was.x, was.y, x, y)
 			if n then
 				local key = VIS[n]
-				return { c = c, a = floor(key / 65536), p = key % 65536, x = x, y = y }
+				return { c = c, dataset = dataset, a = floor(key / 65536), p = key % 65536, x = x, y = y }
 			end
 			-- left by an edge no portal crosses, with no height given: at was's height where it left it (taken as the only
 			-- polygon holding the point, the ground under the Orgrimmar gate's deck stood the player there whenever they
 			-- brushed its parapet, and the arrow sent them along the ground, 2026-12-10)
-			if not z then
-				local _, _, _, h = nearestOn(A, was.p, px, pz)
-				z = h * CH
-			end
+			local _, _, _, h = nearestOn(A, was.p, px, pz)
+			z = h * CH
 		end
 	end
 	local out = {}
-	local m, why = standing(get, x, y, z, out)
+	local m, why = standing(get, { x=x, y=y, z=z, ze=ze }, out, true)
 	if not m then return nil, why end
-	if m > 1 then return nil, "floors" end
-	return { c = c, a = out[2], p = out[1], x = out[3], y = out[4] }
+	return { c=c, dataset=dataset, a=out[2], p=out[1], x=out[3], y=out[4], off=x~=out[3] or y~=out[4] }
 end
 
 -- one unit toward reading what T.Locate reads at world point x, y of map c (the ADT under it and those within OFF of
@@ -1222,6 +1181,15 @@ local function need(J, inst, d, key, hold, surface)
 	end
 end
 
+-- A completed read that returned nil failed. Only nonblocking reads can still be pending.
+local function contacts(J, inst, d, hold, surface)
+	return function(key)
+		local A = need(J, inst, d, key, hold, surface)
+		if A == nil then return "fail" end
+		return A
+	end
+end
+
 function T.Reach(inst, points)
 	if not T.HasWalkMaps(inst) then return nil end
 	local walk = reaching(NONE, NONE)
@@ -1238,20 +1206,12 @@ function T.Reach(inst, points)
 			if A == nil then return nil end
 			if A then
 				local px, pz = (p.y - A.y0) / CS, (p.x - A.x0) / CS
-				local m = holding(A, px, pz, cand)
+				local m, level = holding(A, px, pz, cand, p.z, p.ze)
 				local one
-				for i = 0, m - 1 do
-					local q = cand[4 * i + 1]
-					local fits = true
-					if p.z then
-						local h = p.z / CH
-						local e = (p.ze or 0) / CH + CLIMB
-						fits = h >= cand[4 * i + 3] - e and h <= cand[4 * i + 4] + e
-					end
-					if fits then
-						local c = A.pc[q]
-						if one == nil then one = c elseif one ~= c then one = false end
-					end
+				if level == false then m = 0 end
+				for i = 1, m do
+					local c = A.pc[cand[i]]
+					if one == nil then one = c elseif one ~= c then one = false end
 				end
 				if one and not walk.got[one] and byte(d.fixed, one + 1) == 0 then
 					walk.got[one] = true
@@ -2258,7 +2218,12 @@ local function straighten(W, chain, pace)
 			local function at(f)
 				return { A.x0 + (A.vz[a] + f * ez) * CS, A.y0 + (A.vx[a] + f * ex) * CS, (A.vh[a] + f * eh) * CH }
 			end
-			local nx, ny, nz = getField(W.PX, n), getField(W.PY, n), getField(W.PZ, n)
+			local nx, ny = getField(W.PX, n), getField(W.PY, n)
+			local land, q = W.adtOf(getField(W.PA1,n)), getField(W.PP1,n)
+			local px,pz = (ny-land.y0)/CS, (nx-land.x0)/CS
+			local _, h = holds(land,q,px,pz)
+			if not h then h = select(4, nearestOn(land,q,px,pz)) end
+			local nz = h * CH
 			local pa, pb = at(t - half), at(t + half)
 			local cfx, cfy = centroid(A, p)
 			local dx, dy = nx - cfx, ny - cfy
@@ -2344,7 +2309,7 @@ end
 -- Packed standing components for a fixed travel place (d.places[id] = { x, y, z or false, comp, ... },
 -- written offline by pack.py); verified against coordinates so stale or synthetic places fall back to standing().
 local function packedComps(d, p)
-	if not (p and p.id and d and d.places) then return nil end
+	if not (p and transit(p) and p.id and d and d.places) then return nil end
 	local e = d.places[p.id]
 	if not (e and e[1] == p.x and e[2] == p.y and e[3] == (p.z or false)) then return nil end
 	local set = {}
@@ -2420,6 +2385,7 @@ local function relaxClosedGoal(W, via, gp, pace)
 end
 
 local function stepWalk(W, to, walk, J)
+	if to.c ~= W.inst then walk.reason = "different maps" return end
 	local d = W.d
 	if not d then
 		d = T.WalkMaps(W.inst)
@@ -2437,11 +2403,12 @@ local function stepWalk(W, to, walk, J)
 	end
 	local inst, hold = W.inst, W.hold
 	local function get(key) return need(J, inst, d, key, hold) end
+	local contact = contacts(J, inst, d, hold)
 	if not W.fromComps then
 		local out = {}
-		local m, why = standing(get, W.from.x, W.from.y, W.from.z, out, W.from.a, W.from.p)
+		local m, why = standing(contact, W.from, out, true)
 		if not m then
-			W.fromFail = why == "nowhere" and T.NO_FOOTING or "unreadable"
+			W.fromFail = why == "nowhere" and T.NO_FOOTING or why
 			walk.reason = W.fromFail
 			return
 		end
@@ -2450,9 +2417,9 @@ local function stepWalk(W, to, walk, J)
 		W.fromStands, W.fromComps = { m = m, out = out }, fromComps
 	end
 	local gout = {}
-	local gm, gwhy = standing(get, to.x, to.y, to.z, gout, to.a, to.p)
+	local gm, gwhy = standing(contact, to, gout, transit(to))
 	if not gm then
-		walk.reason = gwhy == "nowhere" and T.NO_FOOTING or "unreadable"
+		walk.reason = gwhy == "nowhere" and T.NO_FOOTING or gwhy
 		return
 	end
 	-- the goal's polygons: the point on each and the seconds from it to the goal (run, off the mesh)
@@ -2732,7 +2699,6 @@ local function stepWalk(W, to, walk, J)
 		path[i] = q
 		if i % 8 == 0 then J.pace() end
 	end
-	walk.seconds, walk.path = seconds, path
 	-- the corridor: the polygons crossed in order (cells: { key * 65536 + polygon, the item it is entered at }), the
 	-- items, and each fixed item's point in the path
 	local cells, at = { { getField(PA1, chain[1]) * 65536 + getField(PP1, chain[1]), W.startItem } }, {}
@@ -2769,6 +2735,10 @@ local function stepWalk(W, to, walk, J)
 		stretch[pt.x][pt.y] = k
 		if k % 8 == 0 then J.pace() end
 	end
+	if d ~= T.Maps[inst] then walk.reason = "stale surface" return end
+	local last = getField(W.PVIA, goal)
+	walk.seconds, walk.path = seconds, path
+	walk.endpoint = { c=inst, dataset=T.Dataset(inst), a=floor(last / 65536), p=last % 65536, x=to.x, y=to.y }
 	walk.corridor = { cells = cells, items = items, at = at, cum = cum, corner = corner, inst = inst,
 		run = W.run, swim = W.swim, adts = adts }
 end
@@ -2838,6 +2808,7 @@ local seen = {} -- the polygons of a run of crossings that made no way along the
 local ON2 = 1e-12
 local RES = 32 -- polygons a ray's path holds (Detour's optimizePathVisibility and optimizePathTopology: MAX_RES)
 function T.Sight(c, at, x, y, tx, ty, res)
+	if at.c ~= c or at.dataset ~= T.Dataset(c) then return false, 0 end
 	local d = T.Maps[c]
 	local A = d and adt(c, d, at.a, nil)
 	if type(A) ~= "table" then return false, 0 end
@@ -3098,7 +3069,8 @@ end
 
 function T.Steer(walk, at, x, y)
 	local C = walk.corridor
-	if not C or not at then return nil end
+	if not C or not at or at.c ~= C.inst or at.dataset ~= walk.endpoint.dataset
+		or at.dataset ~= T.Dataset(C.inst) then return nil end
 	local cells, path = C.cells, walk.path
 	if not C.index then
 		local index, landings = {}, {}
@@ -3176,10 +3148,8 @@ T.Mesh = { adt = adt, neighbours = neighbours, dropsOf = dropsOf }
 
 -- Resolve a goal in component space before pricing a single walk: the pin when a walk from the start's components
 -- (by the places on the way: flights, transports) reaches one of its; else the nearest mapped point a walk reaches.
+T.UNKNOWN_FLOOR = "Destination floor unknown"
 T.NO_FOOTING, T.NO_WALK_MAP = "no mapped footing here", "no walking map here"
--- the components a keyed place (a master's, a dock's, a jump's: Plan.lua's place(), its key its point and floor)
--- stands on, read once a session: the maps do not change under it
-local standsOn = {}
 function T.Approach(places, flights, memo)
 	local J = job(function(J)
 		local hold = {}
@@ -3189,30 +3159,26 @@ function T.Approach(places, flights, memo)
 			local d = T.WalkMaps(p.c)
 			while d == true do J.pace() d = T.WalkMaps(p.c) end
 			if not d then return {} end
-			if p.key and standsOn[p.key] then return standsOn[p.key], d end
 			local packed = packedComps(d, p)
-			if packed then
-				if p.key then standsOn[p.key] = packed end
-				return packed, d
-			end
+			if packed then return packed, d end
 			local out = {}
-			local m = standing(function(key)
-				local A = need(J, p.c, d, key, hold, true)
-				if A == nil then return false end
-				return A
-			end, p.x, p.y, p.z, out, p.a, p.p)
+			local m, why = standing(contacts(J, p.c, d, hold, true), p, out, p == start or transit(p))
 			local set = {}
 			for i = 0, (m or 0) - 1 do
 				local A = hold[p.c * 4096 + out[4 * i + 2]]
 				set[A.pc[out[4 * i + 1]]] = true
 			end
-			if p.key and m then standsOn[p.key] = set end
-			return set, d
+			return set, d, why
 		end
-		local src, startMap = surface(start)
+		local src, startMap, why = surface(start)
+		if why == "unreadable" then return nil, "walking map unreadable here" end
 		if not next(src) then return nil, startMap and T.NO_FOOTING or T.NO_WALK_MAP end
-		local target, d = surface(pin)
+		local target, d, issue = surface(pin)
 		if not d then return nil, "no destination walking map" end
+		if issue == "floors" then return nil, T.UNKNOWN_FLOOR end
+		if issue == "unreadable" then return nil, "destination walking map unreadable" end
+		if issue and issue ~= "nowhere" then return nil, issue end
+		if issue and (pin.z or pin.interaction) then return nil, "no mapped destination surface" end
 		local function touches(a, b)
 			for c in pairs(a) do if b[c] then return true end end
 		end
@@ -3224,8 +3190,8 @@ function T.Approach(places, flights, memo)
 		local sig = { start.c, table.concat(ids, ","), pin.key }
 		for i = 3, #places do sig[#sig + 1] = places[i].key end
 		local key = table.concat(sig, ":")
-		if memo.key == key then return memo.result or nil end
-		local function finish(p) memo.key, memo.result = key, p return p end
+		if memo.key == key and memo.map == d and memo.start == startMap then return memo.result or nil end
+		local function finish(p) memo.key, memo.map, memo.start, memo.result = key, d, startMap, p return p end
 
 		-- the nearest point of a polygon whose component is allowed (any, without), ADTs nearest first: a place on that
 		-- polygon (its height there, and the polygon itself: a point on its edge may be held by a polygon over or under it)
@@ -3260,7 +3226,8 @@ function T.Approach(places, flights, memo)
 					end
 				end
 			end
-			if bx then return { c = pin.c, x = bx, y = by, z = bz, a = ba, p = bp, key = "s" .. pin.c .. "/" .. bx .. "/" .. by }, found end
+			if bx then return { c = pin.c, x = bx, y = by, z = bz, a = ba, p = bp, dataset = T.Dataset(pin.c), boundary = true,
+				key = ("s%d/%d/%d/%.17g/%.17g"):format(pin.c, ba, bp, bx, by) }, found end
 		end
 		local nearestAny, comps
 		if not next(target) then
@@ -3344,6 +3311,7 @@ function T.Approach(places, flights, memo)
 			J.pace()
 		until not step()
 		local r = reaches[pin.c]
+		if pin.interaction or pin.a or pin.z then return nil, "no route to destination surface" end
 		return finish(r and nearest(r.got))
 	end)
 	return function(more) return J.resume(more) end

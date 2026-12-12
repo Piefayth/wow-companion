@@ -18,9 +18,15 @@
 local T = WC.Travel
 local D = T.Data
 
--- Fixed walks share a key only for the same endpoints, including floor; the approach can change under one aim.
-local function place(e, key) return { c=e.c, x=e.x, y=e.y, z=e.z, id=key,
-	key=("%s:%d/%.17g/%.17g/%s"):format(key,e.c,e.x,e.y,e.z and ("%.17g"):format(e.z) or "-") } end
+-- Cache by the complete geometric constraint. The caller's destination stays on the
+-- itinerary even when an entrance or a boundary is the last routable point.
+local function number(n) return n and ("%.17g"):format(n) or "-" end
+local function place(e, id)
+	return { c=e.c, x=e.x, y=e.y, z=e.z, ze=e.ze, a=e.a, p=e.p, dataset=e.dataset, id=id,
+		interaction=e.interaction, radius=e.radius,
+		key=table.concat({id, e.c, number(e.x), number(e.y), number(e.z), number(e.ze),
+			e.a or "-", e.p or "-", tostring(e.dataset), tostring(e.interaction)}, "/") }
+end
 
 function T.RideArrival(from, to, time)
 	local tr = D.transports[from.transport]
@@ -294,7 +300,8 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 					else
 						local key = a.key .. ">" .. b.key
 						was = kept[key]
-						kept[key] = kept[key] or walkOf()
+						if was and T.Dataset and (not was.endpoint or was.endpoint.dataset ~= T.Dataset(b.c)) then was = nil end
+						kept[key] = was or walkOf()
 						w.job = kept[key]
 					end
 					if trace then
@@ -320,6 +327,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 				end
 				if w.rec then w.rec.expanded, w.rec.seconds, w.rec.reason = w.job.expanded, w.job.seconds, w.job.reason end
 				table.remove(open, wk)
+				if w.job.reason == "unreadable" then job.reason = "walking map unreadable" end
 				if w.job.seconds then
 					reach(w.to + N, w.t + w.job.seconds, { kind = "walk", from = w.from, seconds = w.job.seconds, path = w.job.path, walk = w.job })
 				end
@@ -347,8 +355,8 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 						elseif elapsed then elapsed = elapsed + (l.seconds or 0) end
 						l.at = elapsed
 					end
-					legs.seconds, legs.goal = t, places[GOAL].key
-					job.legs = legs
+					legs.seconds, legs.goal, legs.destination = t, places[GOAL].key, to
+					job.legs, job.reason = legs, nil
 					closeSources()
 					settled()
 					return true
@@ -377,7 +385,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 	return job
 end
 
-function T.Plan(from,to,now,knows,speeds,kept,side,jumps,trace,clock)
+local function itinerary(from,to,now,knows,speeds,kept,side,jumps,trace,clock)
 	kept = kept or {}
 	if trace then trace.stages, trace.walks = trace.stages or {}, trace.walks or {} end
 	clock = trace and clock
@@ -428,6 +436,49 @@ function T.Plan(from,to,now,knows,speeds,kept,side,jumps,trace,clock)
 			rivalling, current = true, pass(scoredAll,scoredGap,nil)
 			return false
 		end
+		return true
+	end
+	return job
+end
+
+-- Each surface is an independent observation in world yards. Never mix a
+-- height from one observation with the coordinates of another.
+function T.Plan(from,to,now,knows,speeds,kept,side,jumps,trace,clock)
+	local surfaces = to.surfaces
+	local function plan(p)
+		return itinerary(from,p,now,knows,speeds,kept,side,jumps,trace,clock)
+	end
+	if not surfaces then return plan(to) end
+	kept = kept or {}
+	local job, i, current, best = {}, 1
+	function job.Step(more)
+		local s = surfaces[i]
+		if s and ((s.x == nil) ~= (s.y == nil) or s.c and s.c ~= to.c) then
+			job.reason = "invalid surface"
+			i = i+1
+			if surfaces[i] then return false end
+		elseif s then
+			if not current then
+				current = plan({c=s.c or to.c, x=s.x or to.x, y=s.y or to.y, z=s.z, ze=s.ze,
+					a=s.a, p=s.p, dataset=s.dataset, radius=s.radius or to.radius, interaction=true})
+				job.scheduled = job.scheduled or current.scheduled
+			end
+			if not current.Step(more) then return false end
+			local legs = current.legs
+			if legs then
+				local timed = legs[#legs].at ~= nil
+				local priorTimed = best and best[#best].at ~= nil
+				if not best or timed and not priorTimed or timed == priorTimed and legs.seconds < best.seconds then
+					best = legs
+					best.destination, best.surface = to, s
+				end
+			end
+			job.reason = current.reason or job.reason
+			i, current = i+1, nil
+			if surfaces[i] then return false end
+		end
+		if best then job.legs, job.reason = best, nil
+		else job.reason = job.reason or T.UNKNOWN_FLOOR end
 		return true
 	end
 	return job

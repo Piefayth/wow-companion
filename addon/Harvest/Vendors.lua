@@ -1,3 +1,4 @@
+-- Each opening records the player's interaction position independently of inventory.
 -- Merchant windows: one "vendor" record when one opens and again whenever what it lists
 -- changes while it is open (rows arrive late: about 4 in 10 have no data at
 -- MERCHANT_SHOW; a purchase changes a stock). A list with rows still unread is read again as
@@ -22,7 +23,7 @@ local H = Harvest
 local M = H.Model
 
 local last -- the open window's last list, as a line without its time and place
-local open -- a merchant window is open
+local open -- the observation taken when this window opened
 
 local function costs(i, row)
 	for c = 1, H.Read("vendor.costs", GetMerchantItemCostInfo(i)) or 0 do
@@ -58,26 +59,26 @@ local function waiting(on)
 end
 
 local function read()
-	local src, npc = H.Parse(H.Read("vendor.guid", UnitGUID("npc")))
-	if src ~= "npc" then return end
+	if not open or open.src ~= "npc" then return end
 	local rows, hid = {}, 0
 	for i = 1, H.Read("vendor.rows", GetMerchantNumItems()) or 0 do
 		local r = row(i)
 		if r then rows[#rows + 1] = r else hid = hid + 1 end
 	end
-	waiting(hid > 0 and open)
-	local rec = { kind = "vendor", npc = npc, rows = rows, hid = hid > 0 and hid or nil,
-		reaction = H.Read("vendor.reaction", UnitReaction("npc", "player")), repair = H.Read("vendor.repair", CanMerchantRepair()) }
+	waiting(hid > 0)
+	local rec = { kind = "vendor", npc = open.id, rows = rows, hid = hid > 0 and hid or nil,
+		reaction = H.Read("vendor.reaction", UnitReaction("npc", "player")), repair = open.repair }
 	local line = M.Line(rec, 0)
 	if line == last then return end
 	last = line
-	rec.map, rec.x, rec.y = H.Place()
+	rec.map, rec.x, rec.y = open.map, open.x, open.y
 	H.Write(rec)
 end
 
 H.Events("Vendors", {
 	MERCHANT_SHOW = function()
-		open, last = true, nil
+		last = nil
+		open = H.Interaction("merchant", "npc", H.Read("vendor.repair", CanMerchantRepair()))
 		read()
 	end,
 	MERCHANT_UPDATE = read,

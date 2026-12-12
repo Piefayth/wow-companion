@@ -317,11 +317,14 @@ end
 function M.Height(readings)
 	local n = #readings
 	if n < 2 then return nil end
-	local h2, near = {}, 1
+	local h2, near, distinct = {}, 1
 	for i, r in ipairs(readings) do
 		h2[i] = (r.x - r.ax) ^ 2 + (r.y - r.ay) ^ 2
 		if r.d < readings[near].d then near = i end
+		if r.az ~= readings[1].az then distinct = true end
 	end
+	-- Equal-height anchors give identical ranges at both mirrored heights.
+	if not distinct then return nil end
 	local function fit(z)
 		local sum, slope
 		for _ = 1, 30 do
@@ -347,6 +350,13 @@ function M.Height(readings)
 	if sum2 < sum then z, sum, slope = z2, sum2, slope2 end
 	if slope == 0 then return nil end
 	return z, math.sqrt(sum / (n - 1) / slope)
+end
+
+-- A service was usable at the player's position. This says nothing about the
+-- NPC's centre or a radius. Include both rounding bounds from Journal.Fixed.
+function M.InteractionSurface(rec)
+	if rec.kind ~= "interaction" or not (rec.src and rec.id and rec.inst and rec.north and rec.west and rec.z and rec.ze) then return end
+	return { c=rec.inst, x=rec.north, y=rec.west, z=rec.z, ze=rec.ze + 0.5/10 + 0.5/100 }
 end
 
 -- The character's state as journal records: what differs from what the journal last held for
@@ -393,7 +403,8 @@ end
 -- text, "id,id", is "-" when it holds none). A list (`rows`) is one row after another
 -- joined by ",", each its ROWS values joined by "/", a table among them as "id*n" pairs
 -- joined by "+". The writer, the Compendium and the PC reader share this schema.
-local journalSchema = { version = 29 }
+-- Schema 30 adds independent, time-stamped service observations. All older lines keep their columns.
+local journalSchema = { version = 30 }
 M.Schema = journalSchema
 journalSchema.FIELDS = {
 	kill = { "k", "npc", "group", "map", "x", "y", "late", "ms" },
@@ -425,6 +436,7 @@ journalSchema.FIELDS = {
 	group = { "size", "raid" },
 	skill = { "line", "rank" },
 	encounter = { "id", "difficulty", "size", "won", "creatures" },
+	interaction = { "what", "source", "map", "x", "y", "art", "inst", "north", "west", "ms", "z", "ze", "repair" },
 	vendor = { "npc", "map", "x", "y", "hid", "rows", "reaction", "repair" },
 	trainer = { "npc", "map", "x", "y", "filtered", "hid", "rows", "reaction", "type" },
 	handin = { "quest", "source", "items", "currencies", "rewards", "choices", "coin", "xp", "spells", "skill" },
@@ -586,6 +598,7 @@ for schema = 1, 27 do
 	journalSchema.BEFORE[schema].at = journalSchema.BEFORE[schema].at or AT27
 	journalSchema.BEFORE[schema].kill = journalSchema.BEFORE[schema].kill or KILL27
 end
+journalSchema.BEFORE[29] = {}
 journalSchema.BEFORE[28] = { at = { "map", "x", "y", "as", "z", "ze", "area", "art", "ms" } }
 -- The fields (and rows' values) that are booleans, written "1" and "0": a reader turns them back
 -- into true and false by this set (Records.lua and tools/harvest.py), never by

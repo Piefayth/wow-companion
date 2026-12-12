@@ -665,10 +665,7 @@ def cells(A, polys=None):
 
 
 def standing(M, x, y, z=None):
-    """The global polygons standing at world point x, y (Walk.lua's exact standing() rule):
-    polygons holding (x, y), chosen by vertex height range [lo - CLIMB, hi + CLIMB] and nearest
-    surface height when z is given; else the single nearest polygon within OFF yards (with the
-    same height range check when z is given)."""
+    """Fixed transit contacts as in Walk.lua. Reject vertically ambiguous contacts."""
     tx, ty = 31 - math.floor(y / geometry.TILE), 31 - math.floor(x / geometry.TILE)
     if tx < 0 or tx > 63 or ty < 0 or ty > 63:
         return []
@@ -677,20 +674,11 @@ def standing(M, x, y, z=None):
         return []
     px, pz = (y - A.y0) / CS, (x - A.x0) / CS
     held = A.holding(np.array([px]), np.array([pz]))[0]
-    if held:
-        if z is not None:
-            hz = z / CH
-            best = None
-            for q, h in held:
-                lo, hi = A.base + int(A.lo[q, 1]) - CLIMB, A.base + int(A.hi[q, 1]) + CLIMB
-                if lo <= hz <= hi:
-                    d = abs((A.base + h) - hz)
-                    if best is None or d < best[0]:
-                        best = (d, q)
-            if best is not None:
-                return [int(M.offset[M.index[tx, ty]] + best[1])]
-        else:
-            return [int(M.offset[M.index[tx, ty]] + q) for q, _ in held]
+    contacts = [(q, h) for q, h in held if z is None or abs((A.base + h) * CH - z) <= CLIMB * CH]
+    if contacts:
+        if len({h for _, h in contacts}) != 1:
+            return []
+        return [int(M.offset[M.index[tx, ty]] + q) for q, _ in contacts]
     r = OFF / CS
     best = None
     for dx in (-1, 0, 1):
@@ -701,12 +689,9 @@ def standing(M, x, y, z=None):
                 B = M.adts.get(nk)
                 if B is None or not B.m:
                     continue
-                for q, sx, sz, _ in B.nearest(qx, qz, r):
-                    if z is not None:
-                        hz = z / CH
-                        lo, hi = B.base + int(B.lo[q, 1]) - CLIMB, B.base + int(B.hi[q, 1]) + CLIMB
-                        if not (lo <= hz <= hi):
-                            continue
+                for q, sx, sz, h in B.nearest(qx, qz, r):
+                    if z is not None and abs((B.base + h) * CH - z) > CLIMB * CH:
+                        continue
                     dd = math.hypot(sx - qx, sz - qz)
                     if dd <= r and (best is None or dd < best[0]):
                         best = (dd, int(M.offset[M.index[nk]] + q))

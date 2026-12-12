@@ -45,8 +45,18 @@
 --   T.FlightSeconds(from, hops) -> the seconds and yards of flying from from through hops
 --   T.FlightsFrom(from, knows) -> { [to] = { seconds, hops, yards } }: every node flown to from from
 local D = WowCompanionNavData
-local T = { Data = D }
-WC.Travel = T
+WC.Travel = WC.Travel or {}
+local T = WC.Travel
+T.Data = D
+
+-- Only the last walk can complete a trip. A caller can supply an evidenced
+-- arrival radius in yards on that surface. By default only the point qualifies.
+function T.Arrived(legs, at)
+	local last = legs and legs[#legs]
+	local e = last and last.kind == "walk" and last.walk and last.walk.endpoint
+	return not not (e and at and not at.off and e.c == at.c and e.dataset == T.Dataset(e.c) and at.dataset == e.dataset
+		and at.a == e.a and at.p == e.p and (at.x-e.x)^2 + (at.y-e.y)^2 <= (last.to.radius or 0)^2)
+end
 
 -- Shore anchors, not vehicle origins. Harvest's on-foot tracks across these
 -- services (Unix times below), on the dry dock/platform floor of build 71309.

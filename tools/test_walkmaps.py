@@ -255,6 +255,24 @@ def scenes():
     s45 = ground(0.0, x1=108) + ramp(108, 316, -20, TILE + 20, 0, 208) + ground(208.0, x0=316)
     M = one(s45)
     check("2 ground at 45 degrees is walked", bool(at(M, 200, 200)) and len(comp(M, 50, 200) | comp(M, 200, 200)) == 1)
+    stacked = one(s45 + slab(180, 220, 180, 220, 125, 124))
+    lua, _ = lua_maps({1: pack.pack(stacked)})
+    lua.execute("""
+        local T = WC.Travel
+        local hold = {}
+        local at, why = T.Locate(1,200,200)
+        assert(not at and why == "unread")
+        while not T.Load(1,200,200,hold) do end
+        at, why = T.Locate(1,200,200)
+        assert(not at and why == "floors")
+        local ramp = assert(T.Locate(1,200,200,92))
+        local roof = assert(T.Locate(1,200,200,125,ramp))
+        assert(ramp.p ~= roof.p and not T.Locate(1,200,200,40,roof))
+        local w = T.Walk(ramp,{c=1,x=800,y=200},{run=7,swim=4.72})
+        while not w.Step() do end
+        assert(w.reason == "no destination walking tile", tostring(w.reason))
+    """)
+    check("2 overlapping ramp and roof use local height, missing tile stays distinct", True)
     rise = math.tan(math.radians(55))
     bank = ground(10 * rise, x1=108) + ramp(108, 118, -20, TILE + 20, 10 * rise, 0) + ground(0.0, x0=118)
     M = one(bank)
@@ -343,6 +361,12 @@ def bytes_cases(M_flat2, M_reach):
     M = M_reach
     tiles, head = pack.pack(M)
     lua, S = lua_maps({1: (tiles, head)})
+
+    def dataset(tiles):
+        source = dict(pack.sources(1, tiles, head)[pack.addon(1)])["Map.lua"]
+        return lua.execute("local WC = {Travel={Maps={}}}\n" + source + "return WC.Travel.Maps[1].dataset")
+
+    check("9 dataset binds polygon numbers to the same tiles", dataset(tiles) == dataset(tiles.copy()) != dataset({}))
     key = 31 * 64 + 31
     A = M.adts[31, 31]
     v, P, po, turn = pack.order(A)

@@ -15,18 +15,16 @@
 -- player's is no longer set, the kind that was on top last so that it is on top again. Anything
 -- the player sets during a fix ends it at once, and is set again after the rest, so it stays on
 -- top. The give-back is read back: a kind of the player's not set again, or another on top, is
--- counted (height.restore_fail) and no fix is tried again this session ("broken"). Blizzard's
--- arrow goes transparent for 0.2 s at every change of what is tracked, so it blinks once a fix
--- (a fix comes with each "at" record of Path.lua, one per 0.5% of the map moved). Never while
--- DungeonNav's locator runs (it holds the slot in a dungeon; the game gives no position there).
+-- counted (height.restore_fail). A failed give-back blocks new borrowing until
+-- the player restores their tracking. Interruptions invalidate the whole fix.
 -- The cost of the game's own work on each change (its quest tracker redraws) is summed in
 -- height.set_us, microseconds.
---   H.Height(done)  starts a fix; done(z, ze) once it is over, z the height in yards and ze its
+--   H.Height(done) starts a fix. done(z, ze, sample) receives height in yards and its
 --                   standard error, both nil when none was taken. false and why when none can start
 --                   now: "busy" (a fix is in flight), "fight", "dungeonnav", "tracked.<kind>" (what is on top is a kind a
 --                   give-back cannot set again, Enum.SuperTrackingType's name: Corpse), "unplaced" (the game gives no position: an
---                   instance), "anchorless" (no flight master on that map), "broken" (a fix failed
---                   with an error, or a give-back failed, this session).
+--                   instance), "anchorless" or "restore". H.HeightSample is the last
+--                   completed measurement at its own world position and frame.
 local H = Harvest
 local M = H.Model
 
@@ -40,7 +38,7 @@ local KEPT = { [TRACK.Quest] = true, [TRACK.UserWaypoint] = true, [TRACK.Content
 local KINDS = {} -- Enum.SuperTrackingType's names by value
 for name, value in pairs(TRACK) do KINDS[value] = name end
 
-local broken -- a fix failed with an error, or a give-back failed: none is tried again this session
+local pendingRestore
 local job -- the fix under way: { inst, anchors = { { id, x, y, z } }, n (the one tracked), set (the frame's
           -- time it was tracked), same (the distance read inside the call, when it changed), readings,
           -- kept (the player's tracking), done }
@@ -123,10 +121,7 @@ local function track(id)
 	job.set = GetTime()
 end
 
-local function finish()
-	local j = job
-	job = nil
-	frame:Hide()
+local function giveBack(j)
 	local id = j.anchors[j.n].id
 	-- what the player set meanwhile: set again after the rest, so it stays on top
 	local theirs = not ours(id) and remember(id) or nil
@@ -134,25 +129,45 @@ local function finish()
 	local kind, pin = C_SuperTrack.GetSuperTrackedMapPin()
 	if kind == PIN and pin == id then timed(C_SuperTrack.ClearSuperTrackedMapPin) end
 	local fine = restore(j.kept)
-	if theirs then fine = restore(theirs) end
+	if theirs then fine = restore(theirs) and fine end
 	if not fine then
 		H.Count("height.restore_fail")
-		broken = true
+		pendingRestore = theirs or j.kept
 	end
-	local z, ze = M.Height(j.readings)
+end
+
+local function finish(reason)
+	local j = job
+	job = nil
+	frame:Hide()
+	local ok, err = pcall(giveBack, j)
+	if not ok then pendingRestore = j.kept end
+	if pendingRestore then reason = "restore" end
+	local z, ze
+	if not reason then z, ze = M.Height(j.readings) end
 	H.Count(z and "height" or "height.none")
-	j.done(z, ze)
+	local sample = {c=j.inst, x=j.x, y=j.y, map=j.map, time=j.time, z=z, ze=ze, reason=reason}
+	if z then H.HeightSample = sample end
+	j.done(z, ze, sample)
+	if not ok then error(err, 0) end
+end
+
+-- An interaction has a fixed start frame. End any older request first so its
+-- journal reservation is released before the service line is reserved.
+function H.CancelHeight()
+	if job then finish("interrupted") end
 end
 
 local function step()
 	-- the frame that tracked it answers for the one before: a pin is read from the next frame on
 	if GetTime() == job.set then return end
 	local a = job.anchors[job.n]
-	if InCombatLockdown() or not ours(a.id) then return finish() end
-	local x, y, _, inst = UnitPosition("player")
-	x, y = H.Read("height.x", x), H.Read("height.y", y)
+	if InCombatLockdown() or not ours(a.id) then return finish("interrupted") end
+	local inst,x,y = H.World()
+	if inst ~= job.inst or x ~= job.x or y ~= job.y or H.Read("height.falling", IsFalling()) ~= false
+		or H.Read("height.map", C_Map.GetBestMapForUnit("player")) ~= job.map then return finish("moved") end
 	local d = distance()
-	if x and y and inst == job.inst and d and d > 0 then
+	if d and d > 0 then
 		job.readings[#job.readings + 1] = { x = x, y = y, ax = a.x, ay = a.y, az = a.z, d = d }
 		if job.same then
 			H.Count("height.same")
@@ -171,28 +186,35 @@ end
 frame:SetScript("OnUpdate", function()
 	local ok, err = pcall(step)
 	if not ok then
-		broken = true
-		if job then pcall(finish) end
+		if job then pcall(finish, "error") end
 		error(err, 0)
 	end
 end)
 frame:UnregisterAllEvents()
-frame:RegisterEvent("PLAYER_LOGOUT")
-frame:RegisterEvent("PLAYER_REGEN_DISABLED")
-frame:SetScript("OnEvent", function()
-	if job then finish() end
+for _, event in ipairs({"PLAYER_LOGOUT", "PLAYER_REGEN_DISABLED", "PLAYER_LEAVING_WORLD", "LOADING_SCREEN_ENABLED"}) do
+	frame:RegisterEvent(event)
+end
+frame:SetScript("OnEvent", function(_, event)
+	H.HeightSample = nil
+	if job then finish(event) end
 end)
 
 function H.Height(done)
-	if broken then return false, "broken" end
+	if pendingRestore then
+		for _, e in ipairs(pendingRestore.entries) do
+			if not e.isSet() then return false, "restore" end
+		end
+		if pendingRestore.top ~= C_SuperTrack.GetHighestPrioritySuperTrackingType() then return false, "restore" end
+		pendingRestore = nil
+	end
 	if job then return false, "busy" end
 	if InCombatLockdown() then return false, "fight" end
 	if DungeonNavLocator and DungeonNavLocator.IsRunning and DungeonNavLocator.IsRunning() then return false, "dungeonnav" end
 	local top = C_SuperTrack.GetHighestPrioritySuperTrackingType()
 	if top and not KEPT[top] then return false, "tracked." .. tostring(KINDS[top] or top) end
-	local x, y, _, inst = UnitPosition("player")
-	x, y = H.Read("height.x", x), H.Read("height.y", y)
-	if not (x and y) then return false, "unplaced" end
+	local inst,x,y = H.World()
+	if not (inst and x and y) then return false, "unplaced" end
+	if H.Read("height.falling", IsFalling()) ~= false then return false, "falling" end
 	local list = H.Anchors[inst]
 	if not list then return false, "anchorless" end
 	local near = {}
@@ -203,8 +225,14 @@ function H.Height(done)
 	if #near < 2 then return false, "anchorless" end
 	table.sort(near, function(a, b) return a.h < b.h end)
 	for i = COUNT + 1, #near do near[i] = nil end
-	job = { inst = inst, anchors = near, n = 1, readings = {}, done = done, kept = remember() }
-	track(near[1].id)
+	job = { inst=inst, x=x, y=y, map=H.Read("height.map", C_Map.GetBestMapForUnit("player")), time=GetTime(),
+		anchors=near, n=1, readings={}, done=done, kept=remember() }
+	local ok, err = pcall(track, near[1].id)
+	if not ok then
+		job.done = function() end
+		finish("error")
+		error(err, 0)
+	end
 	frame:Show()
 	return true
 end
