@@ -108,6 +108,37 @@ WC.Has = function(name) return PROVIDED[name] ~= nil end
 
 
 class PlacesPackTest(unittest.TestCase):
+    def test_fused_square_root_ramp(self):
+        lua = luagame.runtime()
+        lua.execute((ADDON / "MapArt.lua").read_bytes())
+        color = lua.globals().HarvestChecklist.MapArt.FusedColor
+        low, mid, high = (.08, .56, .54, .24), (.16, .78, .68, .46), (.98, .80, .24, .76)
+        for q, expected in ((0, low), (1, low), (5, mid), (10, tuple((a+b)/2 for a, b in zip(mid, high))),
+                            (17, high), (18, high)):
+            for got, want in zip(color(q, 17, False), expected):
+                self.assertAlmostEqual(got, want)
+        r, g, b, a = color(2, 15, False)
+        self.assertAlmostEqual(a, low[3] + 2 * math.sqrt(1 / 14) * (mid[3] - low[3]))
+        lum = .299*r + .587*g + .114*b
+        for got, want in zip(color(2, 15, True), (lum, lum, lum, a/2)):
+            self.assertAlmostEqual(got, want)
+
+    def test_path_rows_by_life_and_stretch(self):
+        from types import SimpleNamespace
+        head = "0 session start=login time=1000 schema=29 nameplateMaxDistance=45"
+        at = "1 at 7 500 500 - - - - 4 1001 {} 0 1 0 0 45 1 1 1 1 1 {}"
+        row = "1/123/0/0/0/-1/9/339*1+444*0/0/0/7"
+        other = "2/123/0/0/0/-1/0/./0/0/7"
+        chunk = "\n".join([head, "1 life 1 123 Creature-1", at.format(1, "1 0 " + row + "," + other),
+                           at.format(2, "1 0 ."), "1 layer 7 500 500", at.format(3, "0 1 " + row),
+                           at.format(4, "0 1 " + row.replace("/0/0/0/", "/-/0/0/"))])
+        lives, _, _, path, _, _ = pp.extract_harvest([chunk], {7: SimpleNamespace(width=1000, height=1000)})
+        self.assertEqual(set(lives), {"Creature-1", (1000, 2)})
+        first, second = lives["Creature-1"]
+        self.assertEqual((first.edge, first.near, first.range), ("sample", 9, {339: 1, 444: 0}))
+        self.assertIsNone(second.prev)
+        self.assertFalse(path)  # no interpolated observations at empty or unavailable samples
+
     def test_quantized_bins_total_mass_accuracy_and_rejection_of_malformed_entries(self):
         lua = _load_fused_lua()
         G = lua.globals().HarvestChecklist.Grid

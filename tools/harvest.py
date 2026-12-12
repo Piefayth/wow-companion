@@ -91,6 +91,8 @@ def _journal_schema():
 SCHEMA, FIELDS, ROWS, BEFORE, FLAGS, SOURCES = _journal_schema()
 HEADERS = {"session", "count"}  # key=value lines
 WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state", "error", "edge", "guid", "soft"}  # kept as text
+VISIBILITY = [name for name in FIELDS["at"] if name.startswith("nameplate")]
+WORDS.update(VISIBILITY)
 TABLES = {"items", "currencies", "rewards", "choices", "range", "events"}  # {id: n}, empty for "-"
 LISTS = {"add", "drop", "objectives", "creatures", "area", "bonus", "shiftedBonus", "quests", "spells", "hops"}  # numbers joined by "," (a row's by "+"), empty for "-"
 Z95, Z975 = 1.959964, 2.241403
@@ -681,6 +683,26 @@ def print_edges(recs, only=None):
     print_edge_summary(edge_stats(found, size))
 
 
+def snapshot_counts(recs):
+    """Attempts by recording conditions. Missing counts affected identities only for scans
+    that could run. A restricted scan has no known upper bound on omitted identities."""
+    groups = defaultdict(Counter)
+    for r in recs:
+        if r["kind"] != "at" or "sample" not in r:
+            continue
+        key = (r["map"], r["art"], r["mounted"], r["as"], r["loading"], r["restricted"], r["eligible"],
+               *(r[name] for name in VISIBILITY))
+        counts = groups[key]
+        counts["attempts"] += 1
+        if r["complete"]:
+            counts["complete"] += 1
+        elif r["missing"] is None:
+            counts["unavailable"] += 1
+        else:
+            counts["missing"] += r["missing"]
+    return groups
+
+
 def print_path(recs):
     maps = defaultdict(lambda: {"n": 0, "xs": [], "ys": [], "zs": [], "walked": 0.0, "as": Counter()})
     before = None
@@ -691,7 +713,7 @@ def print_path(recs):
             continue
         m = maps[rec["map"]]
         m["n"] += 1
-        m["as"][rec["as"] or "on foot"] += 1
+        m["as"][rec["as"] or ("mounted" if rec.get("mounted") else "on foot")] += 1
         if rec.get("z") is not None:
             m["zs"].append(rec["z"])
         if rec["x"] is not None:
@@ -707,6 +729,12 @@ def print_path(recs):
         height = ", %d with a height (%.1f to %.1f yd)" % (len(m["zs"]), min(m["zs"]), max(m["zs"])) if m["zs"] else ""
         print("map %s: %d breadcrumbs (%s)%s, %s, path %.1f%% of the map's width" % (
             where, m["n"], ", ".join("%s %d" % e for e in sorted(m["as"].items())), height, extent, m["walked"] / 10))
+
+    for key, counts in snapshot_counts(recs).items():
+        ui, art, mounted, travel, loading, restricted, eligible, *settings = key
+        print(f"map {ui} art {art} mounted={mounted} travel={travel} loading={loading} restricted={restricted} "
+              f"eligible={eligible} plates={settings}: {counts['complete']}/{counts['attempts']} complete, "
+              f"{counts['unavailable']} unavailable, {counts['missing']} partial or unread plates in attempted scans")
 
 
 def print_compare(recs):

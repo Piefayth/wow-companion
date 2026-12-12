@@ -457,7 +457,7 @@ def fixed():
     p = []
     lua = Lua()
     schema = lua.M.Schema
-    if harvest.SCHEMA != schema.version or harvest.SOURCES != plain(schema.SOURCES):
+    if harvest.SCHEMA != 29 or harvest.SCHEMA != schema.version or harvest.SOURCES != plain(schema.SOURCES):
         p.append("6 the PC reader disagrees with Harvest's journal version or source tags")
     fields = {kind: list(names.values()) for kind, names in plain(schema.FIELDS).items()}
     if fields != harvest.FIELDS:
@@ -517,9 +517,6 @@ def fixed():
         {"kind": "edge", "edge": "in", "npc": 3242, "life": 18, "near": None, "dead": None, "loading": False, "map": None, "x": None,
          "y": None, "ms": 5, "alpha": None, "range": None, "tap": None, "combat": None, "target": None, "threat": None,
          "speed": None, "runspeed": None, "mine": None},
-        {"kind": "edge", "edge": "hold", "npc": 3242, "life": 18, "near": 0, "dead": False, "loading": False, "map": 1413, "x": 510.5,
-         "y": 499.25, "ms": 2500, "alpha": 1, "range": {339: 0}, "tap": False, "combat": False, "target": False, "threat": -1,
-         "speed": 0, "runspeed": 7, "mine": False},
         {"kind": "soft", "soft": "interact", "src": "npc", "id": 3242, "life": 17, "map": 1413, "x": 501.25, "y": 499.003,
          "facing": 2.13, "arc": 1, "reach": 20, "near": 9, "combat": False, "target": False, "threat": -1},
         {"kind": "soft", "soft": "enemy", "src": None, "id": None, "life": None, "map": 1413, "x": 501, "y": 499,
@@ -587,9 +584,11 @@ def fixed():
          "y": 420, "copper": 0, "items": {6291: 1}, "rank": None, "hid": None, "facing": 4.712, "odd": 1, "currencies": {3402: 2}, "taken": 1, "area": [1519, 5148], "age": None},
         {"kind": "encounter", "id": 1084, "difficulty": 1, "size": 5, "won": True, "creatures": [11502, 12118]},
         {"kind": "encounter", "id": 1085, "difficulty": None, "size": None, "won": False, "creatures": []},
-        {"kind": "at", "map": 1454, "x": 500, "y": 420, "as": None, "z": 17.1, "ze": 0.01, "area": [1519, 5148], "art": 1453, "ms": 123456},
-        {"kind": "at", "map": 1411, "x": 3, "y": 998, "as": "taxi", "z": -40.5, "ze": 0, "area": [], "art": None, "ms": 789},
-        {"kind": "at", "map": 1454, "x": None, "y": None, "as": "ghost", "z": None, "ze": None, "area": [], "art": None, "ms": None},
+        {"kind": "at", "map": 1454, "x": 500, "y": 420, "as": None, "z": 17.1, "ze": 0.01, "area": [1519, 5148],
+         "art": 1453, "ms": 123456, "sample": 5, "mounted": True, "eligible": True, "loading": False, "restricted": False,
+         **dict.fromkeys(harvest.VISIBILITY, "1"), "nameplateMaxDistance": "45.000000", "complete": False, "missing": 1,
+         "rows": [{"life": 2, "npc": 3242, "dead": False, "tap": False, "combat": False, "threat": None,
+                   "near": 9, "range": {339: 1, 123: 0}, "mine": False, "speed": 0, "runspeed": 7}]},
         {"kind": "kill", "k": 1, "npc": 3242, "group": 0, "map": 1413, "x": 500.5, "y": 499.25, "late": None, "ms": 987654},
         {"kind": "kill", "k": 2, "npc": 3242, "group": 4, "map": 1413, "x": 500.5, "y": 499.25, "late": True, "ms": None},
     ):
@@ -1343,17 +1342,39 @@ def travel(rng):
 
 
 def snapshots():
-    """Edges.lua's mid-walk "hold" snapshot (schema 28) on Core.lua's FIFO H.Tell, plus Path.lua
-    and Kills.lua client ms timestamps and Settings.lua's Advanced Combat Logging warning."""
+    """Drive the real event handlers, journal and subscriber, including a delayed height."""
     p = []
-    # 1. Edges.lua mid-walk "hold" snapshots + Core.lua FIFO delivery order
     lua = luagame.runtime()
     lua.execute("""
         TOOLTIP_UPDATE_TIME = 0.2
         NOW = 10.0
         COMBAT = false
         PX, PY = 0.500, 0.500
-        UNITS = {}
+        UNITS, SECRET, MAP = {}, {}, 1413
+        function issecretvalue(v) return rawequal(v, SECRET) end
+        function wipe(t) for k in pairs(t) do t[k] = nil end end
+        function GetServerTime() return 1000 + math.floor(NOW) end
+        function UnitOnTaxi() return TAXI == true end
+        function UnitIsGhost() return GHOST == true end
+        function IsMounted() return MOUNTED == true end
+        function GetBuildInfo() return "1", "2" end
+        function UnitRace() end
+        function UnitClass() end
+        function UnitFactionGroup() end
+        function GetLocale() end
+        function UnitLevel() end
+        function GetNumGroupMembers() return 0 end
+        function IsInRaid() return false end
+        function GetInstanceInfo() return nil, "none" end
+        C_GameRules = { GetForeverExperiencePreset = function() end, GetCurrentGameModeRecordID = function() end }
+        C_CVar = { GetCVar = function(name)
+            if name == "nameplateMaxDistance" then return "45.000000" end
+            if name == "nameplateShowEnemies" and HIDDEN then return "0" end
+            return "1"
+        end }
+        C_Secrets = { HasSecretRestrictions = function() return SECRETS == true end }
+        C_RestrictedActions = { IsAddOnRestrictionActive = function() return RESTRICTED == true end }
+        C_MapExplorationInfo = { GetExploredAreaIDsAtPosition = function() return {17} end }
         GetTime = function() return NOW end
         InCombatLockdown = function() return COMBAT end
         geterrorhandler = function() return error end
@@ -1364,19 +1385,30 @@ def snapshots():
         end
         CreateVector2D = function(x, y) return { x = x, y = y } end
         C_Map = {
-            GetBestMapForUnit = function() return 1413 end,
+            GetBestMapForUnit = function() return MAP end, GetMapArtID = function() return MAP+1 end,
             GetPlayerMapPosition = function() return { x = PX, y = PY } end,
         }
-        C_NamePlate = { GetNamePlateForUnit = function() return { GetAlpha = function() return 1 end } end }
+        C_NamePlate = { GetNamePlateForUnit = function(u, includeForbidden)
+            assert(includeForbidden == false)
+            if UNITS[u].hidden then return nil end
+            return { GetAlpha = function() return 1 end }
+        end }
         C_SpellBook = { GetNumSpellBookSkillLines = function() return 1 end,
             GetSpellBookSkillLineInfo = function() return { itemIndexOffset = 0, numSpellBookItems = 1 } end,
             GetSpellBookItemInfo = function() return { itemType = 1, isPassive = false, spellID = 339 } end }
-        Enum = { SpellBookSpellBank = { Player = 0 }, SpellBookItemType = { Spell = 1 }, UIMapType = { Continent = 2 } }
+        Enum = { AddOnRestrictionType = { Combat = 1 }, SpellBookSpellBank = { Player = 0 }, SpellBookItemType = { Spell = 1 }, UIMapType = { Continent = 2 } }
         C_Spell = { GetSpellInfo = function() return { minRange = 0, maxRange = 30 } end,
             IsSpellHelpful = function() return false end, IsSpellHarmful = function() return true end,
             IsSpellInRange = function(_, u) return UNITS[u] and UNITS[u].inRange end }
-        CheckInteractDistance = function(u, i) return UNITS[u] and UNITS[u].near and (UNITS[u].near % (2 ^ i) >= 2 ^ (i - 1)) or false end
-        UnitGUID = function(u) return UNITS[u] and UNITS[u].guid end
+        CheckInteractDistance = function(u, i)
+            if i == 3 and UNITS[u].hiddenRing then return SECRET end
+            return UNITS[u] and UNITS[u].near and (UNITS[u].near % (2 ^ i) >= 2 ^ (i - 1)) or false end
+        UnitGUID = function(u)
+            if u == "player" then return "Player-1" end
+            READS = (READS or 0) + 1
+            if UNITS[u] and UNITS[u].forbidden then error("forbidden") end
+            return UNITS[u] and UNITS[u].guid
+        end
         UnitPlayerControlled = function(u) return UNITS[u] and UNITS[u].controlled end
         UnitIsDead = function(u) return UNITS[u] and UNITS[u].dead end
         UnitIsTapDenied = function(u) return UNITS[u] and UNITS[u].tap end
@@ -1400,67 +1432,128 @@ def snapshots():
             end
         end
     """)
-    lua.execute(open(os.path.join(HERE, "..", "addon", "Harvest", "Core.lua"), encoding="utf-8").read())
-    lua.execute(open(MODEL, encoding="utf-8").read())
+    for file in ("Core", "Model", "Journal", "Edges", "Path", "Layers", "Kills"):
+        lua.execute(open(os.path.join(os.path.dirname(MODEL), file + ".lua"), encoding="utf-8").read())
     lua.execute("""
         local H = Harvest
-        H.model = true
-        WRITTEN, TOLD = {}, {}
-        function H.Write(rec)
-            WRITTEN[#WRITTEN + 1] = rec
-            H.Tell(rec, true)
+        H.Summons = {}
+        function H.Holidays() end
+        function H.Professions() end
+        function H.HarvestRank() end
+        function H.Height(cb)
+            if WAIT then FIX = cb return true end
+            return false, "unplaced"
         end
-    """)
-    lua.execute(open(os.path.join(HERE, "..", "addon", "Harvest", "Edges.lua"), encoding="utf-8").read())
-    # Downstream subscriber registered AFTER Edges.lua (as Harvest_Checklist is)
-    lua.execute("""
-        Harvest.On("Downstream", function(rec)
-            TOLD[#TOLD + 1] = rec.kind .. ":" .. (rec.edge or "")
+        LINES = {}
+        H.On("test", function(rec, written, line)
+            if written then LINES[#LINES+1] = line end
         end)
+        function STEP()
+            PX = PX + .01
+            local f = H.Frame("Path")
+            f.scripts.OnUpdate(f, .5)
+        end
+        function POLL()
+            local f = H.Frame("Edges.screen")
+            f.scripts.OnUpdate(f, .2)
+        end
+        FIRE("ADDON_LOADED", "Harvest")
+        FIRE("PLAYER_ENTERING_WORLD", true)
+        FIRE("LOADING_SCREEN_DISABLED")
     """)
     g = lua.globals()
+
+    def step():
+        g.STEP()
+        return harvest.parse_line(g.LINES[len(g.LINES)])
+
+    empty = step()
+    assert empty["complete"] and empty["eligible"] and empty["rows"] == [] and empty["missing"] == 0
+    g.COMBAT = True
+    unavailable = step()
+    assert unavailable["restricted"] and not unavailable["complete"] and unavailable["rows"] is None
+    g.COMBAT, g.SECRETS = False, True
+    assert step()["rows"] is None
+    g.SECRETS = False
+    for i in (1, 2, 3):
+        token = f"nameplate{i}"
+        g.UNITS[token] = lua.table_from(dict(guid=f"Creature-0-1-1-1-3242-00000{i}", controlled=False, dead=i == 3,
+                                              tap=False, combat=i == 2, threat=3 if i == 2 else None, near=0, inRange=False))
+        g.FIRE("NAME_PLATE_UNIT_ADDED", token)
+    one, two = g.UNITS.nameplate1, g.UNITS.nameplate2
+    one.hidden = True
+    assert step()["missing"] == 1
+    one.hidden = False
+    g.RESTRICTED, g.READS = True, 0
+    blocked = step()
+    assert blocked["rows"] is None and blocked["missing"] is None and not blocked["eligible"] and g.READS == 0
+    g.RESTRICTED = False
+    g.NOW, g.WAIT, g.MOUNTED = 12.345, True, True
+    one.near, one.inRange = 9, True
+    before = len(g.LINES)
+    g.STEP()
+    g.POLL()
+    one.inRange = False
+    g.POLL()
+    one.combat, one.tap, one.threat, one.dead = True, True, 2, True
+    g.FIRE("NAME_PLATE_UNIT_REMOVED", "nameplate2")
+    g.FIRE("SHARD_TRANSFER")
+    assert len(g.LINES) == before
+    g.MAP, g.MOUNTED, g.NOW, g.WAIT = 7, False, 14.5, False
+    g.FIX(12.34, .051)
+    after = [harvest.parse_line(g.LINES[i]) for i in range(before + 1, len(g.LINES) + 1)]
+    assert [r.get("edge", r["kind"]) for r in after] == ["at", "near", "range", "out", "layer"]
+    frozen = after[0]
+    assert frozen["complete"] and frozen["mounted"] and frozen["z"] == 12.3 and frozen["ze"] == .05
+    assert frozen["map"] == 1413 and frozen["art"] == 1414 and frozen["ms"] == after[3]["ms"] == 12345
+    assert [(r["npc"], r["life"], r["dead"]) for r in frozen["rows"]] == [(3242, 1, False), (3242, 2, False), (3242, 3, True)]
+    first, second, _ = frozen["rows"]
+    assert first["near"] == 9 and first["range"] == {339: 1} and not first["combat"] and not first["tap"] and first["threat"] == -1
+    assert second["combat"] and second["threat"] == 3
+    g.FIRE("LOADING_SCREEN_ENABLED")
+    loading = step()
+    assert loading["map"] == 7 and loading["loading"] and not loading["eligible"] and not loading["complete"]
+    assert loading["rows"][0]["dead"] and loading["rows"][0]["tap"]
     g.FIRE("LOADING_SCREEN_DISABLED")
-    g.UNITS["nameplate1"] = lua.table_from({"guid": "Creature-0-1-1-1-3242-000001", "controlled": False, "dead": False,
-                                            "tap": False, "combat": False, "threat": None, "near": 0, "inRange": False, "speed": 0})
-    g.UNITS["nameplate2"] = lua.table_from({"guid": "Creature-0-1-1-1-3243-000002", "controlled": False, "dead": False,
-                                            "tap": False, "combat": True, "threat": 3, "near": 0, "inRange": False, "speed": 0})
-    g.UNITS["nameplate3"] = lua.table_from({"guid": "Creature-0-1-1-1-3244-000003", "controlled": False, "dead": True,
-                                            "tap": False, "combat": False, "threat": None, "near": 0, "inRange": False, "speed": 0})
-    g.FIRE("NAME_PLATE_UNIT_ADDED", "nameplate1")
+    one.threat, one.hiddenRing, one.inRange = g.SECRET, True, g.SECRET
+    two.guid = g.SECRET
     g.FIRE("NAME_PLATE_UNIT_ADDED", "nameplate2")
-    g.FIRE("NAME_PLATE_UNIT_ADDED", "nameplate3")
-    g.WRITTEN, g.TOLD = lua.table(), lua.table()
-
-    # Same position as "in": no "hold" written
-    g.Harvest.Write(lua.table_from({"kind": "at", "map": 1413, "x": 500, "y": 500, "ms": 10000}))
-    got = [(r["kind"], r["edge"], r["npc"]) for r in g.WRITTEN.values()]
-    if got != [("at", None, None)]:
-        p.append(f"snapshots: same position wrote {got}, wanted only at")
-
-    # Moved to new position: only calm living nameplate1 gets "hold"; FIFO order delivers "at" before "hold"
-    g.WRITTEN, g.TOLD = lua.table(), lua.table()
-    g.PX, g.PY, g.NOW = 0.510, 0.500, 12.5
-    g.Harvest.Write(lua.table_from({"kind": "at", "map": 1413, "x": 510, "y": 500, "ms": 12500}))
-    got = [(r["kind"], r["edge"], r["npc"], r["ms"], r["x"]) for r in g.WRITTEN.values()]
-    told = list(g.TOLD.values())
-    if got != [("at", None, None, 12500, 510), ("edge", "hold", 3242, 12500, 510)] or told != ["at:", "edge:hold"]:
-        p.append(f"snapshots: moved wrote {got}, told {told}")
-
-    # Taxi "at" does not emit "hold"
-    g.WRITTEN = lua.table()
-    g.PX, g.NOW = 0.520, 14.0
-    g.Harvest.Write(lua.table_from({"kind": "at", "map": 1413, "x": 520, "y": 500, "as": "taxi", "ms": 14000}))
-    if len(list(g.WRITTEN.values())) != 1:
-        p.append("snapshots: taxi at emitted a hold edge")
-
-    # Ring changed at "at": emits "near" instead of "hold"
-    g.WRITTEN = lua.table()
-    g.PX, g.NOW = 0.525, 15.0
-    g.UNITS["nameplate1"]["near"] = 1
-    g.Harvest.Write(lua.table_from({"kind": "at", "map": 1413, "x": 525, "y": 500, "ms": 15000}))
-    got = [(r["kind"], r["edge"], r["npc"]) for r in g.WRITTEN.values()]
-    if got != [("at", None, None), ("edge", "near", 3242)]:
-        p.append(f"snapshots: near flip at path tick wrote {got}")
+    partial = step()
+    assert partial["eligible"] and not partial["complete"] and partial["missing"] == 2
+    assert all(partial["rows"][0][k] is None for k in ("threat", "near", "range"))
+    one.forbidden = True
+    assert step()["missing"] == 2
+    one.forbidden, one.threat, one.hiddenRing, one.inRange = False, None, False, False
+    g.FIRE("NAME_PLATE_UNIT_REMOVED", "nameplate2")
+    g.HIDDEN = True
+    hidden = step()
+    assert not hidden["eligible"] and hidden["nameplateShowEnemies"] == "0"
+    g.HIDDEN, g.TAXI = False, True
+    assert not step()["eligible"]
+    g.TAXI, g.GHOST = False, True
+    assert not step()["eligible"]
+    g.GHOST, g.WAIT = False, True
+    g.STEP()
+    g.HarvestDB.on = False
+    g.Harvest.Switched()
+    g.HarvestDB.on = True
+    g.Harvest.Switched()
+    g.FIX(99, 1)
+    g.WAIT = False
+    resumed = step()
+    assert resumed["z"] is None and resumed["complete"]
+    g.FIRE("PARTY_KILL", "Player-1", "Creature-0-1-1-1-3242-0000AA")
+    g.FIRE("PLAYER_LOGOUT")
+    chunks = list(g.HarvestDB.chunks.values())
+    recs = harvest.records(chunks)
+    assert [line for chunk in chunks for line in chunk.splitlines() if " count " not in line] == list(g.LINES.values())
+    samples = [r for r in recs if r["kind"] == "at"]
+    assert [r["sample"] for r in samples] == list(range(1, len(samples) + 1))
+    assert [r["ms"] for r in samples] == sorted(r["ms"] for r in samples)
+    assert samples[-2]["z"] is None and samples[-1]["sample"] == resumed["sample"]
+    assert harvest.layered(recs)[-1] == 3 and next(r for r in recs if r["kind"] == "kill")["ms"] == 14500
+    counts = harvest.snapshot_counts(recs).values()
+    assert sum(c["attempts"] for c in counts) == len(samples) and sum(c["missing"] for c in counts) == 5
 
     # "hold" does not pollute harvest.edge_stats ring crossings or plate reach stats
     chunks = ["0 session start=login schema=28 time=1000 nameplateMaxDistance=45\n"
@@ -1473,52 +1566,10 @@ def snapshots():
     if st["in"] != [(45.0, None)] or st["out"] != [(44.0, None)] or dict(st["near"]) != {} or dict(st["rung"]) != {}:
         p.append(f"snapshots: hold affected edge_stats: {st}")
 
-    # 2. Path.lua captures ms BEFORE async H.Height wait, and Kills.lua captures ms on PARTY_KILL
-    lua2 = luagame.runtime()
-    lua2.execute("""
-        NOW = 100.25
-        GetTime = function() return NOW end
-        GetServerTime = function() return 1800000000 end
-        UnitOnTaxi = function() return false end
-        UnitIsGhost = function() return false end
-        UnitGUID = function(u) return u == "player" and "Player-1-0001" or nil end
-        C_Map = { GetMapArtID = function() return 42 end }
-        Harvest = { model = true, Summons = {} }
-        local H = Harvest
-        WRITTEN = {}
-        HEIGHT_CB = nil
-        UPDATES, HANDLERS = {}, {}
-        function H.Place() return 1413, 500, 500 end
-        function H.Areas() return "17" end
-        function H.Read(_, v) return v end
-        function H.Count() end
-        function H.Group() return 0 end
-        function H.UnitOf() return nil end
-        function H.Parse(g)
-            local id = g:match("Creature%-0%-1%-1%-1%-(%d+)")
-            return id and "npc", tonumber(id)
-        end
-        function H.Height(cb) HEIGHT_CB = cb return true, "free" end
-        function H.Write(rec) WRITTEN[#WRITTEN + 1] = rec end
-        function H.Update(k, fn) UPDATES[k] = fn end
-        function H.Events(k, h) HANDLERS[k] = h end
-    """)
-    lua2.execute(open(MODEL, encoding="utf-8").read())
-    lua2.execute("Harvest.model = Harvest.Model.new({}, Harvest.Write)")
-    lua2.execute(open(os.path.join(HERE, "..", "addon", "Harvest", "Path.lua"), encoding="utf-8").read())
-    lua2.execute(open(os.path.join(HERE, "..", "addon", "Harvest", "Kills.lua"), encoding="utf-8").read())
-    g2 = lua2.globals()
-    g2.UPDATES["Path"](lua2.table(), 0.6)
-    g2.NOW = 105.75  # clock advances while waiting for height fix
-    g2.HEIGHT_CB(12.3, 0.05)
-    g2.HANDLERS["Kills"]["PARTY_KILL"]("Player-1-0001", "Creature-0-1-1-1-3242-0000AA")
-    written = list(g2.WRITTEN.values())
-    if len(written) != 2 or written[0]["kind"] != "at" or written[0]["ms"] != 100250:
-        p.append(f"timestamps: Path.lua wrote {plain(written[0]) if written else written}, wanted ms=100250 before height wait")
-    if len(written) != 2 or written[1]["kind"] != "kill" or written[1]["ms"] != 105750:
-        p.append(f"timestamps: Kills.lua wrote {plain(written[1]) if len(written) > 1 else written}, wanted ms=105750")
+    old = harvest.records(["0 session schema=28 time=100\n3 at 1413 500 510 - - - 17 42 789"])
+    assert old[1]["ms"] == 789 and "sample" not in old[1] and "rows" not in old[1]
 
-    # 3. Settings.lua Advanced Combat Logging status warning (never touches CVar)
+    # Settings.lua Advanced Combat Logging status warning (never touches CVar)
     for case, combat_log, acl, has_cvar, want_warn, want_log in (
         ("off while enabled", None, "0", True, True, True),
         ("on while enabled", True, "1", True, False, True),

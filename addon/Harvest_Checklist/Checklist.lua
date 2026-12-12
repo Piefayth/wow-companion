@@ -251,6 +251,10 @@ local WALK = {
 		if rec.edge == "in" or rec.edge == "out" then stream.edge(time, rec.ms) end
 	end,
 	at = function(stream, rec, time, plates, inside)
+		if rec.sample then
+			if not rec.complete or rec.loading then return end
+			plates = G.Plates(rec)
+		end
 		if not inside and rec.x and walking(rec.as) then
 			stream.point(time, { map = rec.map, x = rec.x, y = rec.y, plates = plates, time = time, z = rec.z, ze = rec.ze })
 		end
@@ -268,10 +272,7 @@ local function walk(stream, rec, time, plates, inside)
 	return false
 end
 
--- The nameplate settings of this session, from its header as Harvest tells it (at login,
--- a reload, Record turned on, each new chunk): Harvest reads them only then, so a change
--- in between counts from the next header, as the journal's chunks have it. Until the first
--- header the schema is unknown, so nothing walked counts as seen whole (G.Plates).
+-- Header settings for historical points and edge reach. New points carry their own.
 local PLATES = { "nameplateShowFriendlyNpcs", "nameplateShowEnemies", "nameplateShowEnemyMinus", "nameplateShowAll",
 	"nameplateShowOffscreen", "nameplateMaxDistance" }
 local function settings(get)

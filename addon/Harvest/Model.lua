@@ -393,7 +393,7 @@ end
 -- text, "id,id", is "-" when it holds none). A list (`rows`) is one row after another
 -- joined by ",", each its ROWS values joined by "/", a table among them as "id*n" pairs
 -- joined by "+". The writer, the Compendium and the PC reader share this schema.
-local journalSchema = { version = 28 }
+local journalSchema = { version = 29 }
 M.Schema = journalSchema
 journalSchema.FIELDS = {
 	kill = { "k", "npc", "group", "map", "x", "y", "late", "ms" },
@@ -403,7 +403,9 @@ journalSchema.FIELDS = {
 	empty = { "window", "map", "x", "y", "rank", "source" },
 	variant = { "window", "source", "item", "suffix", "bonus" },
 	container = { "id", "copper", "items", "mixed", "busy" },
-	at = { "map", "x", "y", "as", "z", "ze", "area", "art", "ms" },
+	at = { "map", "x", "y", "as", "z", "ze", "area", "art", "ms", "sample", "mounted", "eligible", "loading",
+		"restricted", "nameplateMaxDistance", "nameplateShowAll", "nameplateShowEnemies", "nameplateShowFriendlyNpcs",
+		"nameplateShowEnemyMinus", "nameplateShowOffscreen", "complete", "missing", "rows" },
 	unit = { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "attack", "near", "tap", "them", "sex",
 		"pvp", "uclass", "behind", "drunk", "ctype", "related", "quests", "combat", "target", "threat", "life" },
 	dialog ={ "what", "source", "map", "x", "y", "life" },
@@ -584,16 +586,18 @@ for schema = 1, 27 do
 	journalSchema.BEFORE[schema].at = journalSchema.BEFORE[schema].at or AT27
 	journalSchema.BEFORE[schema].kill = journalSchema.BEFORE[schema].kill or KILL27
 end
+journalSchema.BEFORE[28] = { at = { "map", "x", "y", "as", "z", "ze", "area", "art", "ms" } }
 -- The fields (and rows' values) that are booleans, written "1" and "0": a reader turns them back
 -- into true and false by this set (Records.lua and tools/harvest.py), never by
 -- the word ("0" is a true value in Lua)
 journalSchema.FLAGS = {}
 for _, name in ipairs({ "tap", "mixed", "filtered", "usable", "repair", "known", "dead", "base", "attack", "raid", "won", "busy",
 	"pvp", "behind", "late", "loading", "purchasable", "queststart", "related", "trivial", "repeatable", "selectable", "combat",
-	"target", "mine", "mounted", "ghost" }) do
+	"target", "mine", "mounted", "ghost", "eligible", "restricted", "complete" }) do
 	journalSchema.FLAGS[name] = true
 end
 journalSchema.ROWS = {
+	at = { "life", "npc", "dead", "combat", "tap", "threat", "near", "range", "mine", "speed", "runspeed" },
 	vendor = { "item", "price", "stack", "stock", "usable", "items", "currencies", "purchasable", "queststart" },
 	trainer = { "spell", "cost", "level", "rank", "state", "item" },
 	questline = { "quest", "line", "x", "y" },

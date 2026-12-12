@@ -326,6 +326,14 @@ def harvest_shapes(lua, M):
                 for kind, fields in by_schema[s]:
                     stream = streams.setdefault((s, kind), random.Random("%d:%s" % (s, kind)))
                     rec = make(stream, kind, fields, rows.get(kind), False)
+                    # A complete sample needs a coherent set of player and plate fields.
+                    if kind == "at" and "sample" in fields and i == 0:
+                        rec.update({k: v for k, v in tc.TRUSTED.items() if k.startswith("nameplate")})
+                        rec.update(x=500, y=500, art=1, sample=1, ms=1000, eligible=True, complete=True, missing=0,
+                                   loading=False, restricted=False, mounted=False,
+                                   rows=[dict(life=1, npc=9, dead=False, tap=False, combat=False, threat=-1,
+                                              near=9, range={101: 1}, speed=0, runspeed=7, mine=False)])
+                        rec.pop("as", None)
                     # the last of each chunk: a row without each of its cells in turn (a reader may read
                     # one cell only where another is missing: a lesson's level where it needs no rank)
                     cells = rows.get(kind)

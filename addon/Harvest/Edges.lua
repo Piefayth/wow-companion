@@ -1,9 +1,8 @@
 -- A creature's edges, for its place (Harvest_Checklist solves it): each time its nameplate came
 -- ("in") or went ("out"), each time, while it had one, the game's interaction distances it
--- is within changed ("near") or the character's spell ranges it is within did ("range"), and
--- mid-walk snapshots ("hold", schema 28) triggered by Path.lua's "at" records for each open,
--- living, calm plate out of a fight whose position changed without crossing a ring, with
--- where the player stood. For a creature standing still each edge is a sphere round the player
+-- is within changed ("near") or a spell range changed ("range"). Path.lua also reads
+-- every open plate synchronously, without advancing the edge detector.
+-- For a creature standing still each edge is a sphere round the player
 -- that its place lies on, and the state at every edge (near, range) a bound inside or outside
 -- each. Measured 2026-12-03 (player/research/plate-triangulation-results.md, runs 1 to 10, the
 -- truth a circle fitted to interaction distance 1's crossings): the interaction distances and the
@@ -52,7 +51,7 @@ local H = Harvest
 local state = H.State("Edges")
 state.lives = state.lives or {}   -- GUID -> life, this UI session
 state.count = state.count or 0
-state.plates = state.plates or {} -- unit token -> { guid, npc, life, near, range, map, x, y }
+state.plates = state.plates or {} -- unit -> identity and last rings, false while identity unread
 if state.loading == nil then state.loading = true end
 local lives, plates = state.lives, state.plates
 local rungs                       -- the spells asked, { spell, ... }; nil until read, again after SPELLS_CHANGED
@@ -96,14 +95,14 @@ local function ranges(unit)
 	rungs = rungs or read()
 	local out = {}
 	for _, spell in ipairs(rungs) do
-		local r = H.Read("edge.range", C_Spell.IsSpellInRange(spell, unit))
-		if r ~= nil then out[spell] = r and 1 or 0 end
+		local r = H.ReadOr("edge.range", "none", C_Spell.IsSpellInRange(spell, unit))
+		if r == nil then return nil end
+		if r ~= "none" then out[spell] = r and 1 or 0 end
 	end
 	return out
 end
 
 local function same(a, b)
-	if not a or not b then return a == b end
 	for k, v in pairs(a) do if b[k] ~= v then return false end end
 	for k in pairs(b) do if a[k] == nil then return false end end
 	return true
@@ -111,7 +110,7 @@ end
 
 -- the plate's alpha, two decimals
 local function alpha(unit)
-	local plate = C_NamePlate.GetNamePlateForUnit(unit, false)
+	local plate = H.Read("edge.plate", C_NamePlate.GetNamePlateForUnit(unit, false))
 	local a = plate and H.Read("edge.alpha", plate:GetAlpha())
 	return a and math.floor(a * 100 + 0.5) / 100
 end
@@ -122,7 +121,9 @@ local MINE = { "target", "softenemy", "softfriend", "softinteract" }
 local function mine(guid)
 	if not guid then return nil end
 	for _, token in ipairs(MINE) do
-		if H.Read("edge.mine", UnitExists(token)) then
+		local exists = H.ReadOr("edge.mine", false, UnitExists(token))
+		if exists == nil then return nil end
+		if exists then
 			local g = H.Read("edge.mine", UnitGUID(token))
 			if g == nil then return nil end
 			if g == guid then return true end
@@ -130,57 +131,65 @@ local function mine(guid)
 	end
 	return false
 end
--- near, range and dead as read at the edge (nil: unread); with the unit, whether it was disturbed
--- (tap, combat, target, threat: Core.lua's H.Disturbed), unread without it
-local function emitEdge(what, p, unit, near, range, dead, map, x, y, tap, combat, target, threat)
-	local speed, runspeed, own
-	if unit then
-		speed, runspeed = GetUnitSpeed(unit)
-		speed, runspeed = H.Read("edge.speed", speed), H.Read("edge.runspeed", runspeed)
-		own = mine(p.guid)
+-- A hidden addition stays in the scan until removed or positively identified.
+-- Only a known world creature gets an identity. Players and their units leave no row.
+local function identity(unit)
+	local guid = H.Read("edge.guid", UnitGUID(unit))
+	if not guid then return false end
+	local kind, npc = H.Parse(guid)
+	if kind ~= "npc" then return nil end
+	local controlled = H.Read("edge.controlled", UnitPlayerControlled(unit))
+	if controlled == nil then return false end
+	if controlled then return nil end
+	if not lives[guid] then
+		state.count = state.count + 1
+		lives[guid] = state.count
+		H.Write({ kind = "life", life = state.count, npc = npc, guid = guid })
 	end
-	if map and x then p.map, p.x, p.y = map, x, y end
-	H.Write({ kind = "edge", edge = what, npc = p.npc, life = p.life, near = near, dead = dead, loading = state.loading,
-		map = map, x = x, y = y, ms = math.floor(GetTime() * 1000 + 0.5), alpha = unit and alpha(unit), range = range,
-		tap = tap, combat = combat, target = target, threat = threat, speed = hundredths(speed), runspeed = hundredths(runspeed), mine = own })
+	return { guid = guid, npc = npc, life = lives[guid] }
 end
 
-local function edge(what, p, unit, near, range, dead)
+local function readPlate(row, unit, guid)
+	row.dead = H.Read("edge.dead", UnitIsDead(unit))
+	row.tap = H.Read("edge.tap", UnitIsTapDenied(unit))
+	local target
+	row.combat, target, row.threat = H.Disturbed(unit, "edge")
+	if row.kind == "edge" then row.target = target end
+	row.mine = mine(guid)
+	local speed, run = GetUnitSpeed(unit)
+	row.speed, row.runspeed = hundredths(H.Read("edge.speed", speed)), hundredths(H.Read("edge.runspeed", run))
+end
+
+local function edge(what, p, unit, near, range)
 	local map, x, y = H.Place()
-	local tap, combat, target, threat
+	local rec = { kind = "edge", edge = what, npc = p.npc, life = p.life, loading = state.loading,
+		map = map, x = x, y = y, ms = math.floor(GetTime() * 1000 + 0.5), near = near, range = range }
 	if unit then
-		tap = H.Read("edge.tap", UnitIsTapDenied(unit))
-		combat, target, threat = H.Disturbed(unit, "edge")
+		readPlate(rec, unit, p.guid)
+		rec.alpha = alpha(unit)
 	end
-	emitEdge(what, p, unit, near, range, dead, map, x, y, tap, combat, target, threat)
+	H.Write(rec)
 end
 
 H.Events("Edges", {
 	NAME_PLATE_UNIT_ADDED = function(unit)
-		local guid = H.Read("edge.guid", UnitGUID(unit))
-		local kind, npc = H.Parse(guid)
-		if kind ~= "npc" or H.Read("edge.controlled", UnitPlayerControlled(unit)) ~= false then
-			plates[unit] = nil
-			return
-		end
-		if not lives[guid] then
-			state.count = state.count + 1
-			lives[guid] = state.count
-			H.Write({ kind = "life", life = state.count, npc = npc, guid = guid })
-		end
-		local p = { guid = guid, npc = npc, life = lives[guid], near = H.Near(unit, "edge.near"), range = ranges(unit) }
+		plates[unit] = false
+		local p = identity(unit)
 		plates[unit] = p
-		edge("in", p, unit, p.near, p.range, H.Read("edge.dead", UnitIsDead(unit)))
+		if p then
+			p.near, p.range = H.Near(unit, "edge.near"), ranges(unit)
+			edge("in", p, unit, p.near, p.range)
+		end
 	end,
 	NAME_PLATE_UNIT_REMOVED = function(unit)
 		local p = plates[unit]
-		if not p then return end
 		plates[unit] = nil
+		if not p then return end
 		if H.Read("edge.guid", UnitGUID(unit)) ~= p.guid then
 			H.Count("edge.gone")
 			return edge("out", p)
 		end
-		edge("out", p, unit, H.Near(unit, "edge.near"), ranges(unit), H.Read("edge.dead", UnitIsDead(unit)))
+		edge("out", p, unit, H.Near(unit, "edge.near"), ranges(unit))
 	end,
 	SPELLS_CHANGED = function() rungs = nil end,
 })
@@ -193,43 +202,61 @@ screen:RegisterEvent("LOADING_SCREEN_ENABLED")
 screen:RegisterEvent("LOADING_SCREEN_DISABLED")
 screen:SetScript("OnEvent", function(_, event) state.loading = event ~= "LOADING_SCREEN_DISABLED" end)
 
--- Mid-walk snapshots triggered by Path.lua's "at" record (already spaced by MOVED = 5 thousandths,
--- under half of interaction distance 1's radius): for each open, living, undisturbed plate out of a
--- fight whose position moved without crossing a ring, record a "hold" edge so Places.lua keeps the
--- intermediate distance bounds instead of only the plate's in and out.
-H.On("Edges.at", function(rec)
-	if rec.kind ~= "at" or not rec.x or rec.as == "taxi" or state.loading or InCombatLockdown() or not next(plates) then return end
-	local map, x, y = H.Place()
-	if not (map and x) then return end
-	for unit, p in pairs(plates) do
-		if H.Read("edge.guid", UnitGUID(unit)) == p.guid then
-			local near, range = H.Near(unit, "edge.near"), ranges(unit)
-			local moved = near and p.near and near ~= p.near
-			local dead = H.Read("edge.dead", UnitIsDead(unit))
-			if moved or (range and p.range and not same(range, p.range)) then
-				local tap = H.Read("edge.tap", UnitIsTapDenied(unit))
-				local combat, target, threat = H.Disturbed(unit, "edge")
-				emitEdge(moved and "near" or "range", p, unit, near, range, dead, map, x, y, tap, combat, target, threat)
-			elseif dead == false and not (p.map == map and p.x == x and p.y == y) then
-				local tap = H.Read("edge.tap", UnitIsTapDenied(unit))
-				local combat, target, threat = H.Disturbed(unit, "edge")
-				if combat == false and threat == -1 and tap == false then
-					emitEdge("hold", p, unit, near, range, dead, map, x, y, tap, combat, target, threat)
-				end
-			end
-			p.near, p.range = near, range
-		end
+local function restricted()
+	if InCombatLockdown() then return true end
+	if C_Secrets and H.Read("path.secrets", C_Secrets.HasSecretRestrictions()) ~= false then return true end
+	for name, id in pairs(Enum.AddOnRestrictionType or {}) do
+		if name ~= "Chat" and H.Read("path.restricted", C_RestrictedActions.IsAddOnRestrictionActive(id)) ~= false then return true end
 	end
-end)
+	return false
+end
+
+local function snapshot(rows, unit, p)
+	-- includeForbidden=false. Never access a forbidden frame or infer absence from it.
+	if not H.Read("path.plate", C_NamePlate.GetNamePlateForUnit(unit, false)) then return false end
+	if not p then
+		p = identity(unit)
+		plates[unit] = p
+		if not p then return p == nil end
+	elseif H.Read("edge.guid", UnitGUID(unit)) ~= p.guid or H.Read("edge.controlled", UnitPlayerControlled(unit)) ~= false then
+		return false
+	end
+	local row = { npc = p.npc, life = p.life }
+	rows[#rows + 1] = row
+	readPlate(row, unit, p.guid)
+	row.near, row.range = H.Near(unit, "edge.near"), ranges(unit)
+	return row.dead ~= nil and row.combat ~= nil and row.tap ~= nil and row.threat ~= nil
+		and row.near ~= nil and row.range ~= nil and row.mine ~= nil and row.speed ~= nil and row.runspeed ~= nil
+end
+
+-- Loading applies to the whole list. A restricted scan has no list or count.
+-- Otherwise missing counts unread tokens and partial rows, once per plate.
+function H.Snapshot(rec)
+	local ok, held = pcall(restricted)
+	rec.loading, rec.restricted = state.loading, not ok or held
+	rec.eligible = rec.eligible and not state.loading and not rec.restricted
+	rec.complete = false
+	if rec.restricted then return end
+	local rows, missing = {}, 0
+	for unit, p in pairs(plates) do
+		local readOK, whole = pcall(snapshot, rows, unit, p)
+		if not readOK or not whole then missing = missing + 1 end
+	end
+	table.sort(rows, function(a, b) return a.life < b.life end)
+	rec.complete, rec.missing = missing == 0 and not state.loading, missing
+	if rec.complete or #rows > 0 then rec.rows = rows end
+end
 
 local function look()
 	for unit, p in pairs(plates) do
-		local near, range = H.Near(unit, "edge.near"), ranges(unit)
-		local moved = near and p.near and near ~= p.near
-		if moved or (range and p.range and not same(range, p.range)) then
-			edge(moved and "near" or "range", p, unit, near, range, H.Read("edge.dead", UnitIsDead(unit)))
+		if p and H.Read("edge.guid", UnitGUID(unit)) == p.guid then
+			local near, range = H.Near(unit, "edge.near"), ranges(unit)
+			local moved = near and p.near and near ~= p.near
+			if moved or (range and p.range and not same(range, p.range)) then
+				edge(moved and "near" or "range", p, unit, near, range)
+			end
+			p.near, p.range = near, range
 		end
-		p.near, p.range = near, range
 	end
 end
 
