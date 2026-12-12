@@ -893,7 +893,7 @@ end
 WC.Link.Run({ kind = "panel", sections = {
 	{ kind = "compare", label = "Silithus", items = { "npc:11735", "npc:15170" }, metrics = { "level", "kills" } },
 } })
-WC.Panel.Enter()
+FOCUS_PANEL()
 do
 	local list = K.ui.list
 	local a, b = list.painted[1], list.painted[2]
@@ -913,7 +913,7 @@ end
 WC.Link.Run({ kind = "panel", sections = {
 	{ kind = "compare", label = "Bosses", items = { "encounter:236", "encounter:2790" }, metrics = { "kills", "place", "distance" } },
 } })
-WC.Panel.Enter()
+FOCUS_PANEL()
 do
 	local list = K.ui.list
 	local a = list.painted[1]
@@ -931,7 +931,7 @@ WC.Link.Run({ kind = "panel", sections = {
 	{ kind = "list", entries = { { to = "npc:9033" } } },
 	{ kind = "list", weight = "aside", entries = { { to = "item:8170" }, { to = "quest:9002" } } },
 } })
-WC.Panel.Enter()
+FOCUS_PANEL()
 do
 	local list = K.ui.list
 	assert(#list.runs == 3, "three boxes: the lead, the run of its own, the asides, got " .. #list.runs)
@@ -948,7 +948,7 @@ WC.Link.Run({ kind = "panel", sections = {
 		{ kind = "none", label = "Recorded place", metric = "place", of = "npc:9019" },
 	} },
 } })
-WC.Panel.Enter()
+FOCUS_PANEL()
 do
 	local list = K.ui.list
 	assert(#list.runs == 1, "one section, one box, got " .. #list.runs .. " grid " .. tostring(list.painted[2].entry._cols) .. " label " .. tostring(list.painted[2].entry.label and list.painted[2].entry.label.text))
@@ -1355,13 +1355,13 @@ do
 	-- never as a name the game has no atlas for
 	C_QuestLog.GetLogIndexForQuestID = function(id) return id == 9002 and 1 or nil end
 	WC.Link.Run({ kind = "panel", sections = { { kind = "list", label = "In your log", entries = { { to = "quest:9002" } } } } })
-	WC.Panel.Enter()
+	FOCUS_PANEL()
 	local drawn = K.list.rows[1] and K.list.rows[1].icon
 	assert(K.built.items[1].icon == WC.Style.QUEST.log and drawn and drawn.shown and drawn.atlas == WC.Style.QUEST.ready and drawn.desat
 		and drawn.vertexColor[1] < 1 and drawn.vertexColor[1] == drawn.vertexColor[2],
 		"a quest in the log: the hand-in mark greyed, got " .. tostring(drawn and drawn.atlas) .. " " .. tostring(drawn and drawn.desat))
 	WC.Link.Run({ kind = "panel", sections = { { kind = "list", label = "Quests", entries = { { to = "quest:9003" } } } } })
-	WC.Panel.Enter()
+	FOCUS_PANEL()
 	drawn = K.list.rows[1].icon
 	assert(drawn.atlas == WC.Style.QUEST.offered and not drawn.desat and drawn.vertexColor[1] == 1, "the next mark on that row drawn as it is")
 	C_QuestLog.GetLogIndexForQuestID = nil
