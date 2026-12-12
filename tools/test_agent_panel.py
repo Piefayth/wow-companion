@@ -1485,9 +1485,31 @@ do
 	local ready = WC.LiveValue.Read({kind="quest",id=9002})
 	assert(ready.value=="Ready" and not ready.done)
 	local route = WC.PanelBuild.Build({sections={{kind="plan",steps={
-		{to="quest:9001",map=1,x=2,y=3},{to="quest:9002",map=2,x=5,y=6}
+		{to="quest:9001",map=1,x=2,y=3},{to="quest:9002",map=2,x=5,y=6},{map=1,x=2,y=3}
 	}}}})
 	assert(route.map.map==2 and route.map.stops[1].chosen and route.map.stops[1].n==2)
+	assert(#route.stages==3 and route.stages[2]==route.map)
+	for i, stage in ipairs(route.stages) do
+		assert(#stage.stops==1 and stage.stops[1].n==i and stage.stops[1].key==route.items[i].key)
+	end
+	local comp = WC.Use("compendium")
+	local map = comp.map
+	comp.map = function(kind,id,map,service)
+		assert(kind=="npc" and id==11735)
+		return {name=service, place={map=1451,x=50,y=50,npc=id,service=service,stop=service,surfaces={{p=id}}}}
+	end
+	local pair = WC.PanelBuild.Build({sections={{kind="plan",steps={{to="npc:11735",service="merchant"},{to="npc:11735",service="trainer"}}}}})
+	comp.map = map
+	assert(#pair.stages==1 and #pair.map.stops==2)
+	for i, service in ipairs({"merchant","trainer"}) do
+		local stop = pair.map.stops[i]
+		assert(stop.service==service and stop.stop==service and stop.surfaces[1].p==stop.npc)
+		assert(stop.surfaces==pair.items[i].spot.surfaces and stop.key==pair.items[i].key)
+		pair.items[i].secondary.fn()
+		local pin = WowCompanionAimDB.target.points[1]
+		assert(WC.Aim.Key("Panel")==service and pin.service==service and pin.surfaces[1].p==11735)
+	end
+	WC.Aim.Release("Panel")
 	C_QuestLog.IsComplete = nil
 	WC.Link.Run({ kind = "panel", sections = { { kind = "list", label = "In your log", entries = { { to = "quest:9002" } } } } })
 	FOCUS_PANEL()

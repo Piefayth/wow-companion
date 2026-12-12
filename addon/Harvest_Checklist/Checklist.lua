@@ -873,20 +873,14 @@ function C.Walk(map)
 	WC.Background(state.runTiles)
 end
 
--- whether the walking maps put ground one can walk under the point east, south (yards) of map:
--- true, false (none: a wall, a cliff face, the sea, a tile with nothing), nil while its tile is
--- still being read up to deadline stop; true without walking maps and on a tile
--- they cannot tell (Sources: every cell is ground; a tile they could not tell was called no ground,
--- and every square of Bounty Hunter Kolark's tiers in Orgrimmar went with it, his own spot too,
--- 2026-12-05). Their tiles' cells are 4.17 yd, the Compendium's squares' size; C.Off is
--- of whole cells (G.CELL) only, and Orgrimmar has none of them (2026-12-05).
+-- Unknown ground stays nil. Only a tile still loading asks for another slice.
 function C.Ground(map, east, south, stop)
 	local inst, top, left = R.MapOrigin(map)
-	if not inst or not C.Sources.HasGround(inst) then return true end
+	if not (inst and top and left and C.Sources.HasGround(inst)) then return nil end
 	local x, y = top - south, left - east
 	local s, x0, y0, cs, n = C.Sources.Ground(inst, x, y, nil, stop)
-	if s == true then return nil end
-	if s == nil then return true end
+	if s == true then return nil, true end
+	if s == nil then return nil end
 	if type(s) ~= "string" then return false end
 	local i = math.min(n - 1, math.max(0, math.floor((x - x0) / cs)))
 	local j = math.min(n - 1, math.max(0, math.floor((y - y0) / cs)))

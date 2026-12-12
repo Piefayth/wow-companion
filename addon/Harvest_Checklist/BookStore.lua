@@ -61,8 +61,10 @@ function Store.surfaces(e, map, service)
 	return T.Surfaces(C.Facts(), e.npc, map, inst, R.MapArtID(map),
 		pick and (pick.services or pick.surface) or service, top, left, C.Map(map))
 end
-function Store.itemSeen(id)
+function Store.itemSeen(id, held)
 	if FX.byItem[id] or next(Store.rewardsFor(id)) or C.Claims.ItemSeen(id) then return true end
+	held = held or WC.LiveValue.Holdings(id)
+	if (held.carried.count or 0) > 0 or (held.equipped.count or 0) > 0 or (held.bank.count or 0) > 0 then return true end
 	local _, _, _, facts = Src.ItemAvailability(id)
 	for _, f in ipairs(facts or {}) do if f.key:match("^observed:") then return true end end
 	return false
@@ -155,7 +157,14 @@ local function onZone(rec)
 end
 -- Solves and all readers share the frame deadline. A record during a solve marks it stale again.
 C.LoadLog.solves = C.LoadLog.solves or {} -- tier -> { n solved, ms }, most = { key, ms }: the places' cost (work, below)
-T.Floor(function(map, x, y) return C.Ground(map, x, y, Store.sliceEnd) end)
+local function groundAt(map, x, y)
+	while true do
+		local ground, pending = C.Ground(map, x, y, Store.sliceEnd)
+		if not pending then return ground end
+		coroutine.yield()
+	end
+end
+T.Floor(groundAt)
 local function spent() return debugprofilestop() >= Store.sliceEnd end
 local function pace()
 	if spent() then coroutine.yield() end
@@ -744,7 +753,10 @@ end
 local function ofBook(ent)
 	return ent.place.set ~= "market" and ent.place.set ~= "spells" and ent.place.kind ~= "chart"
 end
-local function ofItem(ent) return L.ways and L.ways.itemOf(ent.place) ~= nil end
+-- Direct pages read their own claims by ID.
+local function directPage(ent)
+	return ent.place.kind == "thing" or L.ways and L.ways.itemOf(ent.place)
+end
 C.ReadWatched(function() return visible() and ofBook(Store.active()) end)
 L.reader("journal", { words = "Reading your journal",
 	pending = function(ent) return ofBook(ent) and not FX.localItemsReady() end,
@@ -753,7 +765,7 @@ L.reader("journal", { words = "Reading your journal",
 		return 0, 1
 	end })
 L.reader("claims", { words = "Reading players' records",
-	pending = function(ent) return ofBook(ent) and not ofItem(ent) and C.Ready() and not FX.claimsDone end,
+	pending = function(ent) return ofBook(ent) and not directPage(ent) and C.Ready() and not FX.claimsDone end,
 	progress = function()
 		if not FX.claims then return 0, 1 end
 		return FX.claims.n, FX.claims.total
@@ -805,11 +817,13 @@ L.reader("places", { words = "Finding where things stand",
 function L.W.reset()
 	L.W.shown, L.W.lead, L.W.awaited = nil, nil, {}
 end
--- the place drawn: a wait of its own when it is not the one waited for
+-- A redraw can replace a claim with a personal spot while the journal loads.
 function L.W.at(ent)
 	if L.W.place ~= ent then
 		L.W.place = ent
 		L.W.reset()
+	else
+		wipe(L.W.awaited)
 	end
 end
 -- the status: its words, how far (0 to 1000 of 1000), and that as words; nil with nothing arriving
@@ -1222,10 +1236,7 @@ function Store.openEdge(a, d, map, pace)
 	local function walkable(i, j)
 		local k = j * W + i
 		local g = ground[k]
-		while g == nil do
-			g = C.Ground(map, (i + 0.5) * S, (j + 0.5) * S, Store.sliceEnd)
-			if g == nil then pace() end
-		end
+		if g == nil then g = groundAt(map, (i + 0.5) * S, (j + 0.5) * S) end
 		ground[k] = g
 		return g
 	end
@@ -1389,7 +1400,11 @@ do
 		end
 		if fight then return not tab end
 		if spent() then return false end
-		if FX.asked() then FX.work(spent, pace) end
+		-- Leave the rest of a cold direct page's slice to the journal. Its
+		-- inverse indexes are filed on replay or once after checkpoint restore.
+		local direct = top and directPage(top)
+		if direct and not C.Ready() then return false end
+		if FX.asked() and not direct then FX.work(spent, pace) end
 		if not C.Ready() then
 			if tab then
 				Store.claimWork()
@@ -1398,7 +1413,7 @@ do
 			end
 			return not tab and not next(jobs) and drained(SHOWN)
 		end
-		Store.localItemWork()
+		if Store.localItemWork() and direct then return false end
 		if not spent() then prefetch() end
 		local log = C.LoadLog.warm
 		if log and not log.ended then log.frames = log.frames + 1 end

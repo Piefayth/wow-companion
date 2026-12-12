@@ -777,21 +777,19 @@ if aimedOne then
 		C_Map.GetPlayerMapPosition = function(map) if map == MAP then return { x = (s.x + dx) / m.w, y = s.y / m.h } end end
 		frames(2)
 	end
-	-- pressed standing at the thing: its one place is reached at once, said, and nothing held
-	stand(C.Places.WINDOW - 3)
+	-- Pins alone cannot certify a floor, even at the final spot.
+	stand(C.Places.WINDOW + 3)
 	SAID = {}
 	page.pad.square()
-	if WC.Aim.Holds("compendium", key) then problem("square at %s itself held an aim", r.key) end
-	local there = false
-	for _, t in ipairs(SAID) do if t:find("you're there", 1, true) then there = true end end
-	if not there then problem("square at %s itself said nothing (said %s)", r.key, table.concat(SAID, " | ")) end
-	-- pressed from beyond a window's reach: held until reached
-	stand(C.Places.WINDOW + 3)
-	page.pad.square()
-	if not WC.Aim.Holds("compendium", key) then problem("square on %s aimed at nothing", r.key) end
-	if not WC.Aim.Holds("compendium", key) then problem("the aim at %s let go %d yd off its spot", r.key, C.Places.WINDOW + 3) end
-	stand(C.Places.WINDOW - 3)
-	if WC.Aim.Holds("compendium", key) then problem("the aim at %s held with the player %d yd from its spot", r.key, C.Places.WINDOW - 3) end
+	assert(WC.Aim.Holds("compendium", key))
+	stand(0)
+	assert(WC.Aim.Holds("compendium", key))
+	for _, t in ipairs(SAID) do assert(not t:find("you're there", 1, true)) end
+	local arrived = WC.Aim.Arrived
+	WC.Aim.Arrived = function(owner, id) return owner=="compendium" and id==key end
+	frames(1)
+	WC.Aim.Arrived = arrived
+	assert(not WC.Aim.Holds("compendium", key) and SAID[#SAID]:find("you're there", 1, true))
 	C_Map.GetPlayerMapPosition = was
 	WC.Aim.Release("compendium")
 	frames(2)
@@ -1011,6 +1009,11 @@ do
 			local t = places[want]
 			stand(t.x, t.y)
 			if t.kind == "spot" then
+				assert(GD.cur.target == want and not GD.cur.reached[want])
+				local arrived = WC.Aim.Arrived
+				WC.Aim.Arrived = function() return true end
+				GD.step()
+				WC.Aim.Arrived = arrived
 				local reached = { [want] = true }
 				local nxt = nearestOf(places, reached, t.x, t.y)
 				if not GD.cur then
@@ -1158,14 +1161,22 @@ do
 		problem("planted creature 4's area is not listed apart from a spot")
 	end
 end
--- A tile the walking maps cannot tell (Sources.Ground answering nil) is ground, as with no
--- walking maps at all, never "no ground" (that cut every square of Bounty Hunter Kolark's tiers in
--- Orgrimmar, his own spot too, live, 2026-12-05); a tile with nothing (false) is none
+-- Missing terrain, a pending read and a known empty tile are distinct.
 if WALK then
 	local Src = HarvestChecklist.Sources
-	local was = Src.Ground
+	local was, origin, has = Src.Ground, C.Game.MapOrigin, Src.HasGround
+	C.Game.MapOrigin = function() end
+	assert(C.Ground(MAP, 0, 0, 1)==nil)
+	C.Game.MapOrigin = origin
+	Src.HasGround = function() return false end
+	assert(C.Ground(MAP, 0, 0, 1)==nil)
+	Src.HasGround = has
 	Src.Ground = function() return nil end
-	if C.Ground(MAP, -90000, -90000, 1) ~= true then problem("a tile the walking maps cannot tell is not ground") end
+	local ground, pending = C.Ground(MAP, -90000, -90000, 1)
+	assert(ground==nil and not pending)
+	Src.Ground = function() return true end
+	ground, pending = C.Ground(MAP, 0, 0, 1)
+	assert(ground==nil and pending)
 	Src.Ground = function(_, x, y) return false, x - 1, y - 1, 2, 1 end
 	if C.Ground(MAP, -80000, -80000, 1) ~= false then problem("a tile the walking maps hold nothing on is ground") end
 	Src.Ground = was

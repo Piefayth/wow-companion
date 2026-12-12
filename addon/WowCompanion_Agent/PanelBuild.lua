@@ -319,7 +319,7 @@ local function addMap(out, sec)
 		}
 		out.placeSpot = out.placeSpot or spot
 	end
-	out.map, out.hasLive = view, true
+	out.map, out.stages, out.hasLive = view, nil, true
 	if view.loading then out.waiting = true end
 end
 
@@ -629,13 +629,14 @@ end
 local function addPlan(out, sec)
 	local steps = sec.steps or {}
 	local comp = cap("compendium")
-	local stages, first, nextSpot, mapped = {}, nil, nil, 0
+	local stages, current, selected, nextSpot = {}
 	for i, st in ipairs(steps) do
 		local done, statusWords, tone, countText, mark = false, nil, "normal", nil, nil
 		local name = st.label
 		local targetAddr = st.to
 		local p = targetAddr and WC.Pages and WC.Pages.Parse and WC.Pages.Parse(targetAddr)
-		local spot = (st.map and st.x and st.y) and { map = st.map, x = st.x, y = st.y, name = name } or nil
+		local spot = st.map and st.x and st.y and shallow(st) or nil
+		if spot then spot.name = name end
 		-- a step its address's own tab draws as a row (an errand: the Errands tab's) is that row
 		local macro = not targetAddr and st.macro
 		local own = targetAddr and WC.Pages.Row(targetAddr, "planstep:")
@@ -645,8 +646,16 @@ local function addPlan(out, sec)
 			local qid = tonumber(p.arg)
 			local lv = WC.LiveValue.Read({ kind = "quest", id = qid, label = name })
 			name, done, statusWords, tone, mark = lv.label, lv.done == true, lv.value, lv.tone or "normal", lv.mark
-			local qinfo = comp and comp.thing and comp.thing("quest", qid)
-			if not spot and qinfo and qinfo.spots and qinfo.spots[1] then spot = qinfo.spots[1] end
+			if not spot and comp and comp.thing then
+				local quest = comp.thing("quest", qid)
+				local role = lv.state == "complete" and "Ends" or lv.status == "completed-empty" and "Starts"
+				for _, point in ipairs(quest and quest.spots or {}) do
+					if role and point.role == role then
+						if spot then spot = nil break end
+						spot = point
+					end
+				end
+			end
 		elseif p and p.domain == "compendium" and p.kind == "thing" and p.sub == "item" and tonumber(p.arg) then
 			local lv = WC.LiveValue.Read({ kind = "bag_count", id = tonumber(p.arg), need = st.need or 1, label = name })
 			name, done = lv.label, lv.done == true
@@ -658,20 +667,26 @@ local function addPlan(out, sec)
 			done = (IsSpellKnown and IsSpellKnown(sid)) or (C_SpellBook and C_SpellBook.IsSpellKnown and C_SpellBook.IsSpellKnown(sid)) or false
 			statusWords = done and "Done" or "Learn"
 		elseif p and p.domain == "compendium" and p.kind == "thing" and (p.sub == "npc" or p.sub == "object") and tonumber(p.arg) then
-			local info = comp and comp.thing and comp.thing(p.sub, tonumber(p.arg))
-			name = name or (info and info.name) or targetAddr
-			if not spot and info and info.spots and info.spots[1] then spot = info.spots[1] end
+			local view = comp and comp.map and comp.map(p.sub, tonumber(p.arg), st.map, st.service)
+			name = name or (view and view.name) or targetAddr
+			spot = spot or view and view.place
 		end
 
 		name = name or ("Step " .. i)
 		local yd = spot and WC.YardsTo(spot.map, spot.x, spot.y)
 		if spot and spot.map then
-			first = first or spot
-			local chosen = not done and not nextSpot
-			if chosen then nextSpot = spot end
-			local stops = stages[spot.map] or {}
-			stages[spot.map], mapped = stops, mapped + 1
-			stops[#stops + 1] = { n = i, x = spot.x, y = spot.y, done = done, chosen = chosen, key = "planstep:" .. i, label = name }
+			if not current or current.map ~= spot.map then
+				current = { map = spot.map, stops = {} }
+				stages[#stages + 1] = current
+			end
+			local chosen = not done and not selected
+			if chosen then selected, nextSpot = current, spot end
+			local stop = shallow(spot)
+			stop.n, stop.done, stop.chosen = i, done, chosen
+			stop.key, stop.label = "planstep:" .. i, name
+			current.stops[#current.stops + 1] = stop
+		else
+			current = nil
 		end
 		local row = own or {
 			kind = macro and "command" or (targetAddr and "door" or "thing"),
@@ -695,12 +710,9 @@ local function addPlan(out, sec)
 		if i == 1 then row.label = (sec.label or "PLAN"):upper() end
 		out.items[#out.items + 1] = row
 	end
-	local spot = nextSpot or first
-	if spot and not out.map then
-		out.placeSpot = spot
-		local stops = stages[spot.map]
-		out.map = { map = spot.map, stops = stops }
-		if mapped > #stops then out.lines[#out.lines + 1] = { text = "Stops on other maps", value = S.Count(mapped - #stops) } end
+	if #stages > 0 and not out.map then
+		out.stages, out.map, out.placeSpot = stages, selected or stages[1], nextSpot
+		if #stages > 1 then out.lines[#out.lines + 1] = { text = "Route stages", value = S.Count(#stages) } end
 	end
 	out.hasLive = true
 end
@@ -1178,16 +1190,17 @@ function PB.Build(spec, viewKey, opts)
 				out.items[j] = row
 			end
 			if out.map and out.map ~= previousMap then
-				local map = shallow(out.map)
-				for _, field in ipairs({ "marks", "stops" }) do
-					local points = {}
-					for j, point in ipairs(map[field] or {}) do
-						points[j] = shallow(point)
-						if point.key then points[j].key = prefix .. point.key end
+				if not out.stages then out.map = shallow(out.map) end
+				for _, map in ipairs(out.stages or { out.map }) do
+					for _, field in ipairs({ "marks", "stops" }) do
+						local points = {}
+						for j, point in ipairs(map[field] or {}) do
+							points[j] = shallow(point)
+							if point.key then points[j].key = prefix .. point.key end
+						end
+						map[field] = points
 					end
-					map[field] = points
 				end
-				out.map = map
 			end
 		end
 	end

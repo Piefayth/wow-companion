@@ -8,8 +8,8 @@ local Store, Fmt = C.BookStore, C.BookFormat
 local keyOf, placeOf, nameOf, player = Fmt.keyOf, Store.placeOf, Fmt.nameOf, Fmt.player
 
 -- The guide (square, "Guide me"): the one aim (WC.Aim) at a thing's places, one owner of where the
--- arrow points for the Compendium. A thing's places are its spots (reached within a window's reach,
--- T.WINDOW), the areas it may stand in apart from them and where it moves, Sure then Weakly (each
+-- arrow points for the Compendium. Only Nav can verify arrival at a spot.
+-- The other places are areas, including Sure then Weakly ground (each
 -- reached by walking out of it again without seeing it), or a cell of ground never walked (reached once
 -- walked: the cells across where its Weakly ground's edge is open, Store.openEdge, as made for its
 -- occupancy when its map was shown; each reached standing within G.REACH / 2 of its middle, half a
@@ -78,14 +78,10 @@ local function apart(p, px, py)
 	if p.kind == "area" then return G.ShapeNear(p.shape, px, py) end
 	return math.max(0, math.sqrt((px - p.x) ^ 2 + (py - p.y) ^ 2) - p.r), p.x, p.y
 end
-local function within(p, px, py)
-	if p.kind == "area" then return G.InShape(p.shape, px, py) end
-	return (px - p.x) ^ 2 + (py - p.y) ^ 2 <= p.r ^ 2
-end
-local function aim(g, x, y, label)
+local function aim(g, x, y, label, radius)
 	local m = C.Map(g.map)
 	WC.Aim.Set("compendium", g.key, { { map = g.map, surfaces = g.surfaces, npc = g.npc,
-		service = g.service, x = x / m.w * 100, y = y / m.h * 100, label = label } }, g.name)
+		service = g.service, radius = radius, x = x / m.w * 100, y = y / m.h * 100, label = label } }, g.name)
 end
 local function point(g, i, px, py)
 	local p = g.places[i]
@@ -93,7 +89,7 @@ local function point(g, i, px, py)
 	if not (p and m) then return end
 	local x, y = p.x, p.y
 	if p.kind == "area" then
-		if not g.surfaces and px and within(p, px, py) then return WC.Aim.Hold("compendium", g.key) end
+		if not g.surfaces and px and G.InShape(p.shape, px, py) then return WC.Aim.Hold("compendium", g.key) end
 		if px then
 			local _, nx, ny = apart(p, px, py)
 			x, y = nx, ny
@@ -105,7 +101,7 @@ local function point(g, i, px, py)
 	end
 	local label = p.kind == "area" and ("%s: the edge of where it may stand"):format(g.name)
 		or p.unknown and ("%s: never looked"):format(g.name) or g.name
-	aim(g, x, y, label)
+	aim(g, x, y, label, p.kind == "spot" and p.r or nil)
 end
 -- The Crown of area place p for the player at px, py (T.Crown, from the middle of the player's square):
 -- { ways, best, under, unlooked, centre }, nil with no heat kept for it. Over the area's ground one can
@@ -146,7 +142,7 @@ function GD.crown(g, p, px, py)
 		local m, off = C.Map(g.map), C.Off(g.map)
 		local function keep(x, y)
 			local cell = G.Cell(m, x, y)
-			return cell ~= nil and off[cell] == nil and C.Ground(g.map, x, y, 0) ~= false
+			return cell ~= nil and off[cell] == nil and C.Ground(g.map, x, y, 0) == true
 		end
 		local c = want
 		local job = T.CrownJob(p.shape, occ, pi, pj, keep, g.hot, g.seenAt, g.fresh, want.current, Fmt.OCC_EMPTY)
@@ -207,7 +203,11 @@ function GD.step(inView)
 		GD.frame:UnregisterAllEvents()
 		return
 	end
-	if g.surfaces and WC.Aim.Arrived("compendium", g.key) then return GD.found() end
+	local target = g.places[g.target]
+	if target and (g.surfaces or target.kind == "spot") and WC.Aim.Arrived("compendium", g.key) then
+		if g.surfaces then return GD.found() end
+		g.reached[g.target], g.last = true, g.target
+	end
 	-- a moving creature's tiers, once made (Store.tiersFor), its places beside its own
 	Store.asking("guide", g.key)
 	if g.placed and g.placed.moved and not g.tiersIn and Store.tiersFor(g.e, g.map, g.placed, "guide") then
@@ -227,11 +227,8 @@ function GD.step(inView)
 				if p.unknown then
 					if here and (px - p.x) ^ 2 + (py - p.y) ^ 2 <= (G.REACH / 2) ^ 2 then g.reached[i] = true end
 				elseif C.Whole(g.map)[p.cell] then g.reached[i] = true end
-			elseif here then
-				local inside = within(p, px, py)
-				if p.kind == "spot" then
-					if inside and not g.surfaces then g.reached[i], g.last = true, i end
-				elseif inside then
+			elseif here and p.kind == "area" then
+				if G.InShape(p.shape, px, py) then
 					g.insides[i] = true
 				elseif g.insides[i] then
 					-- walked out of it without seeing it: searched

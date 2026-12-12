@@ -332,7 +332,7 @@ local function draw()
 	UI.header.progress:SetShown(UI.waiting)
 	UI.arriving = UI.waiting or model.waiting or false
 	L.W.log(UI.waiting)
-	if WC.StartupMark and not UI.waiting then WC.StartupMark("Shown page settled", ent.place.id) end
+	if WC.StartupMark and not UI.arriving then WC.StartupMark("Shown page settled", ent.place.id) end
 	UI.listDirty = false
 	UI.chipBar:SetShown(model.chips ~= nil)
 	if model.chips then UI.chipBar:Set(model.chips, model.chip, UI.setFilter) end

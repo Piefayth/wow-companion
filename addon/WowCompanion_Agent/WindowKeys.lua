@@ -548,8 +548,7 @@ function WC.Window.KeyGlyph(parent, key)
 	return g
 end
 
--- Hide the SmartNavigation bronze pointer on custom-cursor pages (Chat, Panel, Compendium,
--- Errands, Counter, ConvMenu), but keep it visible on Settings so fact rows stay indicated.
+-- Only Settings needs Blizzard's pointer. focusedRoot excludes mouse and capture.
 function WC.Window.PointerIdle()
 	local w = built()
 	local _, which = focusedRoot(w)

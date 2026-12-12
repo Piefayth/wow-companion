@@ -56,6 +56,24 @@ def main():
         assert(#sections > 0 and gaps and not C.BookMarket.gaps)
         store.heatWork("item")
         assert(item.itemWays(159) and #item.itemSections(159) > 0)
+        C.Sources.ItemAvailability = function() return nil, "loaded" end
+        for _, where in ipairs({"bags","worn","bank"}) do
+            C_Item.GetItemCount = function(id, bank) return (bank or where~="bank") and 1 or 0 end
+            GetInventoryItemID = function(_,slot) if where=="worn" and slot==1 then return 6948 end end
+            assert(store.itemSeen(6948),where)
+            local section = item.getItSection(6948, {})
+            assert(section.rows[1].note=="Where it comes from: not known.",where)
+        end
+        C.Sources.Loot = function() return {
+            Haul=function(scope)
+                assert(scope=="all")
+                return {runs={{key="kill",n=4752,c=842550,i={[42]=636}}}}
+            end,
+            Drops=function() return {},11324500,636 end,
+        } end
+        local items, waiting, right = list.haulList({filter="ever"})
+        assert(not waiting and items[1].note=="636 unpriced")
+        assert(right=="~12167050c",right)
     """)
     print("Headless Home, Heat, Fused suppression and item jobs passed.")
 

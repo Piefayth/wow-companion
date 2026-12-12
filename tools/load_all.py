@@ -602,13 +602,6 @@ function DEVCHECK_HASH(text)
 end
 function DEVCHECK_SIG()
 	local s = {}
-	local n = 0
-	for _, set in pairs(EVENTS) do for f in pairs(set) do if f.scripts.OnEvent then n = n + 1 end end end
-	s[#s + 1] = "events " .. n
-	n = 0
-	for f in pairs(UPDATERS) do if f.scripts.OnUpdate and SHOWN(f) then n = n + 1 end end
-	s[#s + 1] = "updates " .. n
-	s[#s + 1] = "hooks " .. #HOOKS .. " " .. HOOKED
 	DEVCHECK_BUS = 0
 	WC.Send("DEVCHECK")
 	s[#s + 1] = "bus " .. DEVCHECK_BUS
@@ -671,6 +664,14 @@ function DEVCHECK_SIG()
 	end
 	if WC.Export and WC.Export.Sections then s[#s + 1] = "export " .. #WC.Export.Sections() end
 	if WC.SettingsPage and WC.SettingsPage.Count then s[#s + 1] = "settings rows " .. WC.SettingsPage.Count() end
+	-- Drawing the tabs can start listeners, including the item name timer on first use.
+	local n = 0
+	for _, set in pairs(EVENTS) do for f in pairs(set) do if f.scripts.OnEvent then n = n + 1 end end end
+	s[#s + 1] = "events " .. n
+	n = 0
+	for f in pairs(UPDATERS) do if f.scripts.OnUpdate and SHOWN(f) then n = n + 1 end end
+	s[#s + 1] = "updates " .. n
+	s[#s + 1] = "hooks " .. #HOOKS .. " " .. HOOKED
 	return s
 end
 """

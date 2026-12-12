@@ -66,7 +66,9 @@ function WC.Aim.Can() return WC.Has("nav", "aim") or WC.Has("pins", "set") end
 function WC.Aim.Guide(owner, spot, words)
 	if not (spot and spot.map and spot.x and spot.y and WC.Aim.Can()) then return end
 	return { words = words or "Guide me", fn = function()
-		WC.Aim.Set(owner, table.concat({ spot.map, spot.x, spot.y }, ":"), { spot }, spot.name)
+		local key = spot.stop or table.concat({ spot.map, spot.x, spot.y, spot.entity or "", spot.npc or "",
+			spot.object or "", spot.service or "" }, ":")
+		WC.Aim.Set(owner, key, { spot }, spot.name)
 	end }
 end
 
@@ -91,7 +93,7 @@ function WC.Aim.Set(owner, key, points, label)
 	for i, p in ipairs(points) do
 		pins[i] = { map = p.map, x = p.x, y = p.y, color = p.color, label = p.label or label,
 			world=p.world, z=p.z, ze=p.ze, dataset=p.dataset, a=p.a, p=p.p, surfaces=p.surfaces,
-			radius=p.radius, entity=p.entity, npc=p.npc, service=p.service, observation=p.observation }
+			radius=p.radius, entity=p.entity, npc=p.npc, object=p.object, stop=p.stop, service=p.service, observation=p.observation }
 	end
 	selectTarget(owner, key, pins)
 end

@@ -126,21 +126,22 @@ function Item.itemSections(id, links)
 	if #own > 0 then out[1] = { part = "item", label = "Item", right = "", rows = own } end
 	-- (the ways as last made; none before the first: Get it says it is checking)
 	local waySections = Item.itemWays(id)
-	out[#out + 1] = Item.getItSection(id, waySections)
+	local held = WC.LiveValue.Holdings(id)
+	out[#out + 1] = Item.getItSection(id, waySections, held)
 	-- yours, each place apart: in the bags (a door to Sell when openable, else a fact), equipped,
 	-- in the bank (its age said while it is shut, MK.bankState), and active auctions up.
 	-- Actionable Sell door stands first, passive holdings below, so doors and facts never interleave.
 	local yoursRows = {}
-	local held = WC.LiveValue.Held(id)
+	local bags, worn, bank = held.bags.count or 0, held.equipped.count or 0, held.bank.count or 0
 	local sellLink = links and links.sell and { kind = "link", open = "selling", arg = id, name = "Sell" } or nil
-	if held and held.bags > 0 and sellLink then
-		yoursRows[#yoursRows + 1] = { key = "yours:bags", kind = "door", name = ("%d in bags"):format(held.bags), right = "", atlas = "bags-icon", dest = WC.Row.Place(sellLink) }
+	if bags > 0 and sellLink then
+		yoursRows[#yoursRows + 1] = { key = "yours:bags", kind = "door", name = ("%d in bags"):format(bags), right = "", atlas = "bags-icon", dest = WC.Row.Place(sellLink) }
 	end
-	if held and held.worn > 0 then yoursRows[#yoursRows + 1] = { key = "yours:worn", kind = "fact", name = ("%d equipped"):format(held.worn), right = "", atlas = "bags-icon" } end
-	if held and held.bags > 0 and not sellLink then
-		yoursRows[#yoursRows + 1] = { key = "yours:bags", kind = "fact", name = ("%d in bags"):format(held.bags), right = "", atlas = "bags-icon" }
+	if worn > 0 then yoursRows[#yoursRows + 1] = { key = "yours:worn", kind = "fact", name = ("%d equipped"):format(worn), right = "", atlas = "bags-icon" } end
+	if bags > 0 and not sellLink then
+		yoursRows[#yoursRows + 1] = { key = "yours:bags", kind = "fact", name = ("%d in bags"):format(bags), right = "", atlas = "bags-icon" }
 	end
-	if held and (held.bank or 0) > 0 then yoursRows[#yoursRows + 1] = { key = "yours:bank", kind = "fact", name = ("%d in bank"):format(held.bank), right = (MK.bankState() or {}).age or "", atlas = "bags-icon" } end
+	if bank > 0 then yoursRows[#yoursRows + 1] = { key = "yours:bank", kind = "fact", name = ("%d in bank"):format(bank), right = (MK.bankState() or {}).age or "", atlas = "bags-icon" } end
 	local T = Src.Trade()
 	local up = 0
 	for _, a in pairs(T and T.Listings and T.Listings() or {}) do
@@ -252,7 +253,6 @@ local function itemOf(place)
 	local side, id = tostring(place.key or place.arg or ""):match("^(%a+):(%d+)")
 	if side == "item" or side == "known" or P.GET_SIDE[side] then return tonumber(id) end
 end
-Item.itemOf = itemOf
 function Item.retainWays(owner, place)
 	local id = itemOf(place)
 	if not (owner and id) then return end
@@ -416,7 +416,7 @@ end
 -- known, once. The source job and an unavailable evidence pack have distinct states.
 Item.CHECKING_LOCAL = "Reading your journal"
 Item.NO_WAY = "No known way to get one."
-function Item.getItSection(id, waySections)
+function Item.getItSection(id, waySections, held)
 	local rows, notes = {}, {}
 	local sec = { part = "get-it", label = "Get it", right = "", rows = rows }
 	if not waySections then
@@ -490,7 +490,7 @@ function Item.getItSection(id, waySections)
 			rows[1] = { key = "get:evidence", note = "No source recorded. The item evidence pack is unavailable." }
 			return sec
 		end
-		if f.seen then
+		if f.seen or Store.itemSeen(id, held) then
 			notes[#notes + 1] = "Where it comes from: not known."
 		else
 			notes[#notes + 1] = Item.NO_WAY

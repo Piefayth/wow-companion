@@ -182,9 +182,12 @@ function Rows.words(it, map, x, y)
 	end
 end
 
+local function rowAtlas(it)
+	if it.atlas and WC.HasAtlas((S.Mark(it.atlas))) then return it.atlas end
+end
+
 local function paintRow(b, it, s)
-	-- a mark of ours (Style.Mark) is drawn by Style.Icon as the game atlas it names
-	local atlas = it.atlas and WC.HasAtlas((S.Mark(it.atlas))) and it.atlas or nil
+	local atlas = rowAtlas(it)
 	local icon = atlas or it.icon or false
 	local isFact = it.kind == "fact" and not s.group
 	local size = it.tile and TILE.icon or isFact and S.FACT.iconSize or 24
@@ -355,7 +358,7 @@ local function metric(it, face, w, value)
 	return size
 end
 function Rows.rowLead(it)
-	local hasIcon = it.icon or (it.atlas and WC.HasAtlas(it.atlas))
+	local hasIcon = it.icon or rowAtlas(it)
 	if it.kind == "fact" and not it.cols then
 		return hasIcon and (S.FACT.padX + S.FACT.iconSize + S.PANEL_PAD) or S.FACT.padX
 	end

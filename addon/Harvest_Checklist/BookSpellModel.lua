@@ -51,6 +51,14 @@ local function field(text)
 		asked = text ~= "", widget = { type = "search" } }
 end
 
+local function finish(items, recent)
+	items.count = #items - 1
+	if items.count == 0 then
+		items[2] = { key = "empty", note = recent and H.size == 0 and "No spells observed this session."
+			or "No matching spells. Change the filter or search." }
+	end
+end
+
 -- Keep the sort across keystrokes. Publish complete arrays, one per
 -- unfiltered chip and only the most recent search. Rows shared across
 -- results are specs, never display slots.
@@ -90,6 +98,7 @@ local function build(c, request)
 		items[#items+1] = r.spec
 		if i % FX.SPELL_BATCH == 0 then pace() end
 	end
+	finish(items)
 	Row.Slots(items, pace)
 	-- Publish in a fresh frame so laying out the viewport has the full slice.
 	coroutine.yield()
@@ -126,6 +135,7 @@ function M.list(ent)
 		M.request = nil
 		items = recentRows(text)
 		table.insert(items, 1, field(text))
+		finish(items, true)
 	else
 		items = text == "" and c.views[view] or nil
 		if items then M.request = nil else
@@ -141,13 +151,9 @@ function M.list(ent)
 			items = q.items
 		end
 	end
-	local count = items and #items - 1
-	if count == 0 then
-		items[2] = { key = "empty", note = filter == "recent" and H.size == 0 and "No spells observed this session." or "No matching spells. Change the filter or search." }
-	end
 	local held = M.request and M.request.last
 	return { items = items or held or { field(text) }, waiting = not items, chips = chips, chip = filter,
-		clear = text ~= "", count = count }
+		clear = text ~= "", count = items and items.count }
 end
 
 -- Counts are combat-log events. A start need not succeed and a live
