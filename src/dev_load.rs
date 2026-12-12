@@ -118,10 +118,11 @@ fn plan(worktree: &Path, installed: &Path, mode: Mode<'_>) -> io::Result<Plan> {
     let rank = load_order(&suite);
     let refused = refused(worktree)?;
     let mut changed = Vec::new();
-    let build = crate::install::installed_build(installed).ok_or_else(|| io::Error::other("no installed build stamp"))?;
+    let build = crate::context::installed_build(installed).ok_or_else(|| io::Error::other("no installed build stamp"))?;
     let mut plan = Plan { build, ..Plan::default() };
     for (path, blob) in sources(worktree, &plan.build)? {
         let Some((addon, rest)) = path.strip_prefix("addon/").and_then(|p| p.split_once('/')) else { continue };
+        if addon.eq_ignore_ascii_case(crate::context::LINK) && rest.split('/').next().is_some_and(|p| p.eq_ignore_ascii_case("Stream")) { continue }
         let there = installed.join(addon).join(rest);
         let here = worktree.join(&path);
         let (now, was) = (read(&here)?, read(&there)?);

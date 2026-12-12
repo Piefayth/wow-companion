@@ -2,8 +2,8 @@
 //! is sent goes into the one inbox (src/inbox.rs), which every slot reads. One
 //! sender thread takes everything pending into one write and one bell.
 
-use std::{io, path::Path, sync::{atomic::{AtomicUsize, Ordering}, mpsc, Mutex}, thread, time::Duration};
-use crate::{bells::{bell_name, empty_rung, SETS, SLOTS}, context::{ADDON, LINK}, game, message::progress_job};
+use std::{io, path::Path, sync::{atomic::{AtomicUsize, Ordering}, mpsc, Mutex}, thread, time::{Duration, Instant}};
+use crate::{bells::{bell_name, empty_rung, SETS, SLOTS}, context::{ADDON, LINK}, game};
 use wow_companion_voice as voice;
 use crate::message::{Line, Msg, Out};
 
@@ -30,6 +30,7 @@ pub(crate) const SLOT_XML: &str =
 enum Pending {
     Line(Line),
     Now(Msg),
+    Progress(Summary),
 }
 
 impl Pending {
@@ -37,18 +38,75 @@ impl Pending {
         match self {
             Pending::Line(line) => line.msg(true),
             Pending::Now(msg) => msg.clone(),
+            Pending::Progress(s) => s.message(),
         }
     }
 
-    fn progress_of(&self) -> Option<i128> {
-        match self {
-            Pending::Now(msg) => progress_job(msg),
-            Pending::Line(_) => None,
-        }
+    fn progress_of(&self) -> Option<u64> {
+        if let Pending::Progress(s) = self { Some(s.lead) } else { None }
     }
 }
 
+struct Summary {
+    due: Option<Instant>,
+    slot: String,
+    lead: u64,
+    attempt: u32,
+    order: (u32, u32),
+    text: String,
+}
+
+impl Summary {
+    fn message(&self) -> Msg {
+        Msg::new("progress").text("slot", &self.slot).int("job", self.lead)
+            .launch(self.lead, self.attempt).int("round", self.order.0)
+            .int("revision", self.order.1).text("text", &self.text)
+    }
+}
+
+#[derive(Default)]
+struct Cell {
+    latest: Option<Summary>,
+    retired: Option<(u64, u32)>,
+}
+
+impl Cell {
+    fn accepts(&self, s: &Summary) -> bool {
+        self.retired.is_none_or(|key| (s.lead, s.attempt) > key)
+    }
+
+    fn update(&mut self, mut new: Summary) {
+        if !self.accepts(&new) { return }
+        if let Some(old) = &self.latest {
+            if old.due.is_none() { return }
+            new.due = new.due.min(old.due);
+        }
+        self.latest = Some(new);
+    }
+}
+
+pub(crate) fn progress(slot: &str, lead: u64, attempt: u32, order: (u32, u32), text: String, immediate: bool) {
+    let Some(conv) = crate::stream::conversation(slot) else { return };
+    let mut q = queue();
+    if q.closed { return }
+    let due = (!immediate).then(|| Instant::now() + Duration::from_secs(15));
+    q.progress[conv as usize].update(Summary { slot: slot.into(), lead, attempt, order, text, due });
+    MOVED.notify_one();
+}
+
+/// Called by the ledger on the committed transition, before any terminal post.
+pub(crate) fn retire(slot: &str, lead: u64, attempt: u32) {
+    let Some(conv) = crate::stream::conversation(slot) else { return };
+    crate::stream::retire(conv, lead, attempt);
+    let mut q = queue();
+    let cell = &mut q.progress[conv as usize];
+    cell.retired = Some((lead, attempt));
+    cell.latest = None;
+    q.waiting.retain(|p| p.progress_of() != Some(lead));
+}
+
 struct Queue {
+    progress: [Cell; 6],
     waiting: Vec<Pending>,
     /// A batch is being delivered (taken off `waiting`, its bell not yet silent).
     delivering: bool,
@@ -57,7 +115,7 @@ struct Queue {
     closed: bool,
 }
 
-static QUEUE: Mutex<Queue> = Mutex::new(Queue { waiting: Vec::new(), delivering: false, closed: false });
+static QUEUE: Mutex<Queue> = Mutex::new(Queue { progress: [const { Cell { latest: None, retired: None } }; 6], waiting: Vec::new(), delivering: false, closed: false });
 static MOVED: std::sync::Condvar = std::sync::Condvar::new();
 
 fn queue() -> std::sync::MutexGuard<'static, Queue> {
@@ -157,6 +215,7 @@ pub(crate) fn queued() -> usize {
 pub(crate) fn close() -> io::Result<()> {
     let mut queue = queue();
     queue.closed = true;
+    MOVED.notify_all();
     let (_guard, timeout) = MOVED.wait_timeout_while(queue, RETRY_FOR + Duration::from_secs(5),
         |queue| !queue.waiting.is_empty() || queue.delivering).unwrap_or_else(|p| p.into_inner());
     if timeout.timed_out() {
@@ -171,21 +230,44 @@ pub(crate) fn close() -> io::Result<()> {
 const RETRY_FOR: Duration = Duration::from_secs(60);
 
 fn sender(addons: &Path) {
-    let mut refused_since: Option<std::time::Instant> = None;
+    let mut refused_since: Option<Instant> = None;
     loop {
-        let batch = {
-            let mut queue = queue();
-            while queue.waiting.is_empty() {
-                queue = MOVED.wait(queue).unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (mut batch, due) = {
+            let mut q = queue();
+            loop {
+                let now = Instant::now();
+                let deadline = q.progress.iter().filter_map(|c| c.latest.as_ref().map(|s| s.due.unwrap_or(now))).min();
+                if !q.waiting.is_empty() || deadline.is_some_and(|d| d <= now) {
+                    q.delivering = true;
+                    let due = q.progress.iter_mut().filter_map(|cell|
+                        cell.latest.take_if(|s| s.due.is_none_or(|d| d <= now))).collect::<Vec<_>>();
+                    break (std::mem::take(&mut q.waiting), due);
+                }
+                if q.closed { return }
+                q = match deadline {
+                    Some(d) => MOVED.wait_timeout(q, d - now).unwrap_or_else(|p| p.into_inner()).0,
+                    None => MOVED.wait(q).unwrap_or_else(|p| p.into_inner()),
+                };
             }
-            queue.delivering = true;
-            std::mem::take(&mut queue.waiting)
         };
-        let since = *refused_since.get_or_insert_with(std::time::Instant::now);
+        // Never acquire the ledger under the queue lock. Only the sender pays for persistence.
+        for s in due {
+            match crate::ledger::reserve_progress(&s.slot, s.lead, s.attempt, s.order) {
+                Ok(true) => batch.push(Pending::Progress(s)),
+                Ok(false) => {}
+                Err(err) => eprintln!("cannot reserve progress: {err}"),
+            }
+        }
+        let since = *refused_since.get_or_insert_with(Instant::now);
         match deliver_batch(addons, batch, since.elapsed() < RETRY_FOR) {
-            // tried again, first, with whatever was posted meanwhile behind it
-            Some(again) => {
+            Some(mut again) => {
                 let mut queue = queue();
+                // A launch can end while the sender is outside the lock.
+                again.retain(|item| match item {
+                    Pending::Progress(s) => crate::stream::conversation(&s.slot)
+                        .is_some_and(|i| queue.progress[i as usize].accepts(s)),
+                    _ => true,
+                });
                 let newer = std::mem::take(&mut queue.waiting);
                 queue.waiting = again;
                 queue.waiting.extend(newer);
@@ -205,7 +287,7 @@ fn sender(addons: &Path) {
 /// The batch without what it supersedes, exactly: of the progress lines about
 /// one request, only the newest stays. Order is kept.
 fn supersede(batch: Vec<Pending>) -> Vec<Pending> {
-    let mut newest: std::collections::HashMap<i128, usize> = std::collections::HashMap::new();
+    let mut newest: std::collections::HashMap<u64, usize> = std::collections::HashMap::new();
     for (at, item) in batch.iter().enumerate() {
         if let Some(job) = item.progress_of() {
             newest.insert(job, at);
@@ -232,7 +314,7 @@ fn set_aside(addons: &Path, items: Vec<Pending>, why: &str) {
                     crate::ledger::withheld(addons, &line.slot, line.n, &format!("did not run because {why}"));
                 }
             }
-            Pending::Now(msg) => println!("  not sent ({why}): {}", msg.lua().chars().take(120).collect::<String>()),
+            item => println!("  not sent ({why}): {}", item.msg().lua().chars().take(120).collect::<String>()),
         }
     }
 }
@@ -243,6 +325,7 @@ fn set_aside(addons: &Path, items: Vec<Pending>, why: &str) {
 /// asked for).
 fn deliver_batch(addons: &Path, batch: Vec<Pending>, retry: bool) -> Option<Vec<Pending>> {
     let mut batch = supersede(batch);
+    if batch.is_empty() { return None }
     if !game::running() {
         set_aside(addons, batch, "the game is closed");
         return None;
@@ -327,6 +410,30 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn summaries_keep_the_first_deadline_and_latest_order_until_retirement() {
+        let now = Instant::now();
+        let summary = |n, due| Summary { due, slot: "r1".into(), lead: 8, attempt: 2, order: (1, n), text: n.to_string() };
+        let mut cell = Cell::default();
+        for n in 1..100 {
+            cell.update(summary(n, Some(now + Duration::from_secs(14 + n as u64))));
+        }
+        let latest = cell.latest.as_ref().unwrap();
+        assert_eq!(latest.due, Some(now + Duration::from_secs(15)));
+        assert_eq!(latest.message().int_of("revision"), Some(99));
+        assert_eq!(latest.message().int_of("attempt"), Some(2));
+        cell.update(summary(100, None));
+        cell.update(summary(101, Some(now)));
+        assert_eq!(cell.latest.take().unwrap().order, (1, 100));
+        cell.retired = Some((8, 2));
+        cell.update(summary(101, Some(now)));
+        assert!(cell.latest.is_none());
+        let mut retry = summary(100, None);
+        assert!(!cell.accepts(&retry));
+        retry.attempt += 1;
+        assert!(cell.accepts(&retry));
+    }
+
+    #[test]
     fn failed_worker_start_never_opens_delivery() {
         for failed in ["sender", "courier"] {
             let error = start(Path::new("."), |name, _| {
@@ -357,7 +464,7 @@ mod tests {
     }
 
     fn progress(job: u64, text: &str) -> Pending {
-        Pending::Now(Msg::new("progress").text("text", text).int("job", job))
+        Pending::Progress(Summary { slot: "l1".into(), lead: job, attempt: 1, order: (0, 1), text: text.into(), due: None })
     }
 
     #[test]

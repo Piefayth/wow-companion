@@ -37,6 +37,14 @@ pub struct Process {
 }
 
 impl Process {
+    pub fn matching(image: &str) -> io::Result<Vec<u32>> {
+        imp::pids(image)
+    }
+
+    pub fn executable(&self) -> io::Result<PathBuf> {
+        imp::executable(self.handle)
+    }
+
     /// The oldest running process with this image name (e.g. "Wow.exe").
     pub fn find(image: &str) -> Option<Process> {
         imp::find(image)
@@ -117,20 +125,31 @@ mod imp {
         fn Process32FirstW(snapshot: isize, entry: *mut ProcessEntry) -> i32;
         fn Process32NextW(snapshot: isize, entry: *mut ProcessEntry) -> i32;
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
+        fn QueryFullProcessImageNameW(process: isize, flags: u32, name: *mut u16, len: *mut u32) -> i32;
         fn GetProcessTimes(process: isize, creation: *mut u64, exit: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
         fn GetExitCodeProcess(process: isize, code: *mut u32) -> i32;
     }
 
     const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 
-    /// The ids of the running processes with this image name.
-    fn pids(image: &str) -> Vec<u32> {
+    pub fn executable(handle: isize) -> io::Result<std::path::PathBuf> {
+        use std::os::windows::ffi::OsStringExt;
+        let mut buf = vec![0; 32768];
+        let mut len = buf.len() as u32;
+        // SAFETY: the caller holds the process and len is the writable buffer capacity.
+        if unsafe { QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut len) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(std::ffi::OsString::from_wide(&buf[..len as usize]).into())
+    }
+
+    pub fn pids(image: &str) -> io::Result<Vec<u32>> {
         let mut found = Vec::new();
         // SAFETY: a process snapshot walked with a sized entry, then closed
         unsafe {
             let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
             if snapshot == -1 || snapshot == 0 {
-                return found;
+                return Err(io::Error::last_os_error());
             }
             let mut entry: ProcessEntry = std::mem::zeroed();
             entry.size = std::mem::size_of::<ProcessEntry>() as u32;
@@ -142,14 +161,16 @@ mod imp {
                 }
                 more = Process32NextW(snapshot, &mut entry) != 0;
             }
+            let end = io::Error::last_os_error();
             CloseHandle(snapshot);
+            if end.raw_os_error() != Some(18) { return Err(end) } // ERROR_NO_MORE_FILES
         }
-        found
+        Ok(found)
     }
 
     /// The started time is the creation FILETIME (100 ns since 1601).
     pub fn find(image: &str) -> Option<Process> {
-        pids(image)
+        pids(image).unwrap_or_default()
             .into_iter()
             .filter_map(open_process)
             // the others are dropped, which closes them
@@ -243,7 +264,7 @@ mod imp {
     }
 
     pub fn process_count(image: &str) -> usize {
-        pids(image).len()
+        pids(image).unwrap_or_default().len()
     }
 
     #[link(name = "user32")]
@@ -276,7 +297,7 @@ mod imp {
         unsafe {
             EnumWindows(note_window, &mut owners as *mut Vec<u32> as isize);
         }
-        pids(image).into_iter().filter(|pid| owners.contains(pid)).count()
+        pids(image).unwrap_or_default().into_iter().filter(|pid| owners.contains(pid)).count()
     }
 
     pub fn hide_window(command: &mut Command) -> &mut Command {
@@ -336,6 +357,8 @@ mod imp {
     pub fn windowed_count(_image: &str) -> usize {
         0
     }
+    pub fn pids(_image: &str) -> io::Result<Vec<u32>> { Err(unsupported()) }
+    pub fn executable(_handle: isize) -> io::Result<std::path::PathBuf> { Err(unsupported()) }
     pub fn open_process(_pid: u32) -> Option<Process> {
         None
     }

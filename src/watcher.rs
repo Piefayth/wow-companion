@@ -111,6 +111,7 @@ fn watch(choices: mpsc::Receiver<Choice>) {
     let mut launched: Option<Instant> = None;
     let mut relaunches: Vec<Instant> = Vec::new();
     let mut was_running = false;
+    let mut played = false;
     let mut gave_up = false;
     // stopped on purpose (`stop`) while the game runs: not again until it restarts
     let mut quiet = false;
@@ -157,6 +158,16 @@ fn watch(choices: mpsc::Receiver<Choice>) {
             return;
         }
         let game = platform::process_count("Wow.exe") > 0;
+        played |= game;
+        if played && !game && !running {
+            played = false;
+            let settings = wow_companion_settings::Settings::load();
+            if settings.get("agent") != Some(wow_companion_settings::AGENT_OFF) {
+                if let Some(path) = settings.get("addons") {
+                    crate::stream::maintain(std::path::Path::new(path));
+                }
+            }
+        }
         if !game {
             // a new game session gets a fresh start
             quiet = false;

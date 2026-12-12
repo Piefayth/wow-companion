@@ -51,7 +51,45 @@ pub(crate) fn path(addons: &Path) -> PathBuf {
 
 /// Sends and ledger changes write the inbox one at a time. Taken before the
 /// ledger's lock, never while holding it.
-static WRITING: Mutex<()> = Mutex::new(());
+static WRITING: Mutex<Option<Join>> = Mutex::new(None);
+
+/// This cursor belongs to the current writer alone. It never enters Writes.
+#[derive(Clone)]
+pub(crate) struct Join {
+    pub addons: PathBuf,
+    pub account: crate::context::Account,
+    pub pid: u32,
+    pub created: u64,
+    pub build: String,
+    pub generation: u32,
+    pub capacity: u16,
+    pub next_slot: u16,
+    pub next_seq: u16,
+    pub on_write: fn(u64),
+}
+
+pub(crate) fn advertise_stream(join: Option<Join>) {
+    *WRITING.lock().unwrap_or_else(|p| p.into_inner()) = join;
+}
+
+impl Join {
+    fn matches(&self, addons: &Path, key: &crate::session::Key) -> bool {
+        addons == self.addons && key.account.as_ref() == Some(&self.account)
+            && key.game == Some(self.created)
+            && self.live()
+    }
+
+    pub(crate) fn live(&self) -> bool {
+        crate::context::installed_build(&self.addons).as_ref() == Some(&self.build)
+            && crate::context::Account::sole(&self.addons).as_ref().ok() == Some(&self.account)
+            && crate::game::identity(&self.addons) == crate::game::Identity::Single { pid: self.pid, created: self.created }
+    }
+
+    fn lua(&self) -> String {
+        format!("stream = {{ v = 2, build = {}, generation = {}, capacity = {}, next_slot = {}, next_seq = {} }}, ",
+            message::lua_string(&self.build), self.generation, self.capacity, self.next_slot, self.next_seq)
+    }
+}
 
 /// Outdating key, Lua message and expiry time, in disk order.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -128,7 +166,8 @@ impl Writes {
     /// The whole file: the session, its last write and every write (a write
     /// left with nothing still says its number), then the ledger's `lines` and
     /// `jobs`.
-    fn lua(&self, lines: &[Msg], jobs: &[Msg]) -> String {
+    fn lua(&self, lines: &[Msg], jobs: &[Msg], join: Option<&Join>) -> String {
+        let stream = join.map(Join::lua).unwrap_or_default();
         let list = |items: Vec<String>| if items.is_empty() { "{ }".to_string() } else { format!("{{ {} }}", items.join(", ")) };
         let writes: Vec<String> = self
             .writes
@@ -141,7 +180,7 @@ impl Writes {
             "-- Written by the companion (src/inbox.rs) at every send and every change of\n\
              -- the ledger: this session's writes, every conversation line the game has\n\
              -- not saved yet, and every request's state. Do not edit.\n\
-             WowCompanion_Mail = {{ written = {written}, session = {}, bell = {}, writes = {}, lines = {}, jobs = {} }}\n",
+             WowCompanion_Mail = {{ {stream}written = {written}, session = {}, bell = {}, writes = {}, lines = {}, jobs = {} }}\n",
             self.session.number,
             self.writes.len(),
             list(writes),
@@ -175,10 +214,10 @@ fn kept(path: &Path) -> io::Result<Option<Writes>> {
 }
 
 /// Recover both stores from one reading before any sender or watcher runs.
-pub(crate) fn recover(addons: &Path, agents: bool, runs: &[(u64, String)], outlet: ledger::Outlet)
+pub(crate) fn recover(addons: &Path, agents: bool, runs: &[(u64, String, u32)], outlet: ledger::Outlet)
     -> io::Result<(Vec<crate::message::Line>, Vec<String>)>
 {
-    let _one = WRITING.lock().unwrap_or_else(|p| p.into_inner());
+    let cursor = WRITING.lock().unwrap_or_else(|p| p.into_inner());
     let session = Session::now(addons)?;
     let old = kept(&state()?)?;
     let empty = Default::default();
@@ -186,9 +225,9 @@ pub(crate) fn recover(addons: &Path, agents: bool, runs: &[(u64, String)], outle
     let recovered = ledger::open(&session, agents, runs, issued, outlet)?;
     if let Some(current) = old.as_ref().filter(|w| w.session == session.key()) {
         let (lines, jobs) = ledger::running_mail();
-        publish(addons, current, &lines, &jobs)?;
+        publish(cursor.as_ref(), addons, current, &lines, &jobs)?;
     } else {
-        settled(addons, &session, old)?;
+        settled(cursor.as_ref(), addons, &session, old)?;
     }
     Ok(recovered)
 }
@@ -218,7 +257,7 @@ impl std::fmt::Display for Refused {
 /// number. Every bell up to it is rung after, so one that could not be rung at
 /// its own send rings with the next and the game, asking it, goes on.
 pub(crate) fn send(addons: &Path, messages: &[Msg]) -> Result<u32, Refused> {
-    let _one = WRITING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let cursor = WRITING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let session = Session::now(addons).map_err(Refused::Later)?;
     if !path(addons).parent().is_some_and(Path::is_dir) {
         return Err(Refused::Never(io::Error::other(format!("the {MAILBOX} addon is not installed (`wow-companion install`)"))));
@@ -226,7 +265,7 @@ pub(crate) fn send(addons: &Path, messages: &[Msg]) -> Result<u32, Refused> {
     let signals = addons.join(LINK).join("Signals");
     let set = session.set();
     let old = state().and_then(|path| kept(&path)).map_err(Refused::Later)?;
-    let mut writes = settled(addons, &session, old).map_err(Refused::Later)?;
+    let mut writes = settled(cursor.as_ref(), addons, &session, old).map_err(Refused::Later)?;
     if writes.writes.len() as u32 >= SLOTS {
         // nothing can reach the game to say so; the pad can
         voice::ALERT.store(true, Ordering::SeqCst);
@@ -237,7 +276,7 @@ pub(crate) fn send(addons: &Path, messages: &[Msg]) -> Result<u32, Refused> {
     let (lines, jobs) = crate::ledger::running_mail();
     keep(&writes).map_err(Refused::Later)?;
     // the inbox never got this write: neither has the record of it
-    if let Err(err) = publish(addons, &writes, &lines, &jobs) {
+    if let Err(err) = publish(cursor.as_ref(), addons, &writes, &lines, &jobs) {
         return Err(match keep(&before) {
             Ok(()) => Refused::Later(err),
             Err(undo) => Refused::Never(io::Error::other(format!("{err}; and inbox.json could not be put back: {undo}"))),
@@ -261,7 +300,7 @@ pub(crate) fn send(addons: &Path, messages: &[Msg]) -> Result<u32, Refused> {
 /// changed it: before the game loads, so it never reads a dead process's writes.
 /// A new session's set starts empty: a ring left there by a send across a reload
 /// would be heard as a write. Holds the inbox; returns the writes.
-fn settled(addons: &Path, session: &Session, kept: Option<Writes>) -> io::Result<Writes> {
+fn settled(cursor: Option<&Join>, addons: &Path, session: &Session, kept: Option<Writes>) -> io::Result<Writes> {
     crate::ledger::bind(session)?;
     if kept.as_ref().is_some_and(|writes| writes.session == session.key()) {
         return Ok(kept.expect("checked above"));
@@ -275,19 +314,19 @@ fn settled(addons: &Path, session: &Session, kept: Option<Writes>) -> io::Result
     // published first: a failure leaves the kept writes another session's, and
     // the next call does it all again
     let (lines, jobs) = crate::ledger::running_mail();
-    publish(addons, &writes, &lines, &jobs)?;
+    publish(cursor, addons, &writes, &lines, &jobs)?;
     keep(&writes)?;
     Ok(writes)
 }
 
 /// For the session watcher: the inbox is `session`'s from its start (`settled`).
 pub(crate) fn settle(addons: &Path, session: &Session) -> io::Result<()> {
-    let _one = WRITING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let cursor = WRITING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     // A newer send can have settled the next session while this notification waited.
     if Session::now(addons)? != *session {
         return Err(io::Error::other("session changed while waiting to settle the inbox"));
     }
-    settled(addons, session, kept(&state()?)?).map(|_| ())
+    settled(cursor.as_ref(), addons, session, kept(&state()?)?).map(|_| ())
 }
 
 /// The ledger changed: the inbox rewritten with its lines and jobs (`mail`,
@@ -295,7 +334,7 @@ pub(crate) fn settle(addons: &Path, session: &Session) -> io::Result<()> {
 /// older ledger) and this session's writes as they stand; no bell (the game
 /// reads it at its next ring or load).
 pub(crate) fn rewrite(addons: &Path, mail: impl FnOnce() -> (Vec<Msg>, Vec<Msg>)) -> io::Result<()> {
-    let _one = WRITING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let cursor = WRITING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let session = Session::now(addons)?;
     crate::ledger::bind(&session)?;
     let (lines, jobs) = mail();
@@ -303,7 +342,7 @@ pub(crate) fn rewrite(addons: &Path, mail: impl FnOnce() -> (Vec<Msg>, Vec<Msg>)
     if old.as_ref().is_some_and(|w| w.session.account.is_some() && w.session.account != session.account) {
         return Err(io::Error::other("mailbox belongs to another Link account"));
     }
-    publish(addons, &Writes::for_session(old, &session), &lines, &jobs)
+    publish(cursor.as_ref(), addons, &Writes::for_session(old, &session), &lines, &jobs)
 }
 
 /// How many writes this UI session has had; None while the game's save does
@@ -313,12 +352,17 @@ pub(crate) fn sent(addons: &Path) -> Option<u32> {
     Some(kept(&state().ok()?).ok()?.filter(|writes| writes.session == session.key()).map_or(0, |writes| writes.writes.len() as u32))
 }
 
-fn publish(addons: &Path, writes: &Writes, lines: &[Msg], jobs: &[Msg]) -> io::Result<()> {
+fn publish(cursor: Option<&Join>, addons: &Path, writes: &Writes, lines: &[Msg], jobs: &[Msg]) -> io::Result<()> {
     let at = path(addons);
     if !at.parent().is_some_and(Path::is_dir) {
         return Err(io::Error::other(format!("the {MAILBOX} addon is not installed (`wow-companion install`)")));
     }
-    replace(&at, writes.lua(lines, jobs).as_bytes())
+    let join = cursor.filter(|j| j.matches(addons, &writes.session));
+    replace(&at, writes.lua(lines, jobs, join).as_bytes())?;
+    if let Some(j) = join.filter(|_| !writes.writes.is_empty()) {
+        (j.on_write)(writes.session.number);
+    }
+    Ok(())
 }
 
 /// Written beside and renamed over, retried while the game's read is in the way.
@@ -331,13 +375,24 @@ mod tests {
     use super::*;
     use std::env;
 
+    #[test]
+    fn a_join_is_only_in_the_live_mail_render() {
+        let writes = Writes::for_session(None, &session(3, Some(10)));
+        let join = Join { addons: "addons".into(), account: crate::context::Account("A".into()), pid: 3, created: 10,
+            build: "a-b".into(), generation: 7, capacity: 8192, next_slot: 12, next_seq: 5, on_write: |_| {} };
+        let live = writes.lua(&[], &[], Some(&join));
+        assert!(live.contains(r#"stream = { v = 2, build = "a-b", generation = 7, capacity = 8192, next_slot = 12, next_seq = 5 }"#));
+        assert!(!writes.lua(&[], &[], None).contains("stream"));
+        assert!(!serde_json::to_string(&writes).unwrap().contains("stream"));
+    }
+
     fn progress(job: u64, text: &str) -> Msg {
         Msg::new("progress").text("text", text).int("job", job)
     }
 
     /// The file without its `written` time.
     fn body(writes: &Writes, lines: &[Msg], jobs: &[Msg]) -> String {
-        let lua = writes.lua(lines, jobs);
+        let lua = writes.lua(lines, jobs, None);
         let start = lua.find("session = ").unwrap();
         lua[start..].to_string()
     }
@@ -357,7 +412,7 @@ mod tests {
         );
         // a write left with nothing still says its number, so a gap is a loss
         writes.add(&[progress(1, "done")], 0);
-        assert!(writes.lua(&[], &[]).contains("{ n = 3, messages = { } }"));
+        assert!(writes.lua(&[], &[], None).contains("{ n = 3, messages = { } }"));
     }
 
     #[test]
@@ -366,7 +421,7 @@ mod tests {
         let load = |text: &str| crate::message::dev_load(&[("WowCompanion/Style.lua".into(), text.into())], "1", 9);
         writes.add(&[load("preview"), Msg::new("heard").int("job", 2)], 0);
         writes.add(&[load("installed")], 0);
-        let lua = writes.lua(&[], &[]);
+        let lua = writes.lua(&[], &[], None);
         assert!(!lua.contains("preview") && lua.contains("installed") && lua.contains("heard"), "{lua}");
         // kept as it was across a companion taking over
         assert_eq!(serde_json::from_slice::<Writes>(&serde_json::to_vec(&writes).unwrap()).unwrap(), writes);
@@ -385,11 +440,11 @@ mod tests {
         };
         let mut writes = Writes::for_session(None, &session(7, Some(1)));
         ordinary(&mut writes);
-        let baseline = writes.lua(&[], &[]).len();
+        let baseline = writes.lua(&[], &[], None).len();
         assert_eq!(writes.add(&[ask_load("42", 1 << 20, 9)], 0), 3);
         // until the game answers, it waits for the game's slot like any write
         writes.add(&[Msg::new("stopped")], 0);
-        assert!(writes.lua(&[], &[]).len() > baseline + (1 << 20));
+        assert!(writes.lua(&[], &[], None).len() > baseline + (1 << 20));
         let unanswered = writes.clone();
         // another strip read (a command's nonce) is no answer to it
         writes.add(&[crate::message::read("17969287765925")], 0);
@@ -404,7 +459,7 @@ mod tests {
              { n = 5, messages = { { kind = \"read\", key = \"17969287765925\" } } }, \
              { n = 6, messages = { { kind = \"read\", key = \"42\" } } } }, lines = { }, jobs = { } }\n"
         );
-        assert!(writes.lua(&[], &[]).len() < baseline + 300, "the inbox is back to its size, give or take three numbered writes");
+        assert!(writes.lua(&[], &[], None).len() < baseline + 300, "the inbox is back to its size, give or take three numbered writes");
     }
 
     #[test]
@@ -438,9 +493,9 @@ mod tests {
         let mut writes = Writes::for_session(None, &session(7, Some(1)));
         writes.add(&[ask_load("42", 10, 100), Msg::new("heard").int("job", 2)], 99);
         writes.add(&[Msg::new("stopped")], 100);
-        assert!(writes.lua(&[], &[]).contains("dev_load"), "due at 100: still run at 100");
+        assert!(writes.lua(&[], &[], None).contains("dev_load"), "due at 100: still run at 100");
         writes.add(&[Msg::new("stopped")], 101);
-        let lua = writes.lua(&[], &[]);
+        let lua = writes.lua(&[], &[], None);
         assert!(!lua.contains("dev_load") && lua.contains("heard"), "{lua}");
         let back = serde_json::from_slice::<Writes>(&serde_json::to_vec(&writes).unwrap()).unwrap();
         assert_eq!(back, writes);
@@ -455,7 +510,7 @@ mod tests {
             "session = 0, bell = 0, writes = { }, lines = { { kind = \"log\", slot = \"l1\", n = 0, who = \"you\", text = \"hi\" } }, \
              jobs = { { job = 5, slot = \"l1\", state = \"running\" } } }\n"
         );
-        assert!(Writes::default().lua(&[], &[]).contains("WowCompanion_Mail = { written = "));
+        assert!(Writes::default().lua(&[], &[], None).contains("WowCompanion_Mail = { written = "));
     }
 
     /// A session's writes, as `Session::key` and `number` name it: `loads` in
@@ -507,7 +562,7 @@ mod tests {
         assert_eq!(relaunched.number(), crashed.number());
         let now = settle(&old, &relaunched);
         assert_eq!((&now.session, now.session.number, now.writes.len(), messages(&now)), (&relaunched.key(), 8, 15, 0));
-        assert!(now.lua(&[], &[]).contains("session = 8, bell = 15,"), "the game takes the count and runs nothing");
+        assert!(now.lua(&[], &[], None).contains("session = 8, bell = 15,"), "the game takes the count and runs nothing");
         let mut next = now;
         assert_eq!(next.add(&[Msg::new("stopped")], 0), 16, "the next write is one the game asks for");
     }

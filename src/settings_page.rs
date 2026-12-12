@@ -1,8 +1,8 @@
 //! The game's settings page, the companion's half
 //! (docs/proposals/settings-in-game.md). The companion is the one truth for its
 //! settings: `status` shows the page what this companion runs with and the mics
-//! there are, and the page's `bind` and `set` commands, read off the strip
-//! (requests.rs `watch_commands`), change them. A change is written to
+//! there are. The command sink in requests.rs handles `bind` and `set`
+//! when an uplink delivers them. A change is written to
 //! settings.toml and handed to the voice loop, which takes it between presses
 //! (`voice::change`): no restart, so a request in flight never holds one up.
 //! Conversation names and permissions are saved directly. The page receives their

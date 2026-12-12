@@ -29,7 +29,7 @@ impl Drop for Working {
         let current = WORKING_ON.with(|working| working.replace(self.0));
         if thread::panicking() {
             if let Some(job) = current {
-                if let Err(err) = failed(job, "the companion hit an internal error (see crash.log). Ask again.") {
+                if let Err(err) = failed(job, &io::Error::other("the companion hit an internal error (see crash.log)")) {
                     logfile::failed(&format!("could not record failure for {job}: {err}"));
                 }
             }
@@ -89,9 +89,9 @@ pub(crate) fn after_start(addons: &Path) {
 
 /// A failure and its numbered explanation commit together. A lost race
 /// produces neither a new terminal state nor another transcript line.
-pub(crate) fn failed(run: u64, why: &str) -> io::Result<()> {
-    if let Some(line) = ledger::fail(run, why)? {
-        crate::runs::failed(run, &line.slot, why);
+pub(crate) fn failed(run: u64, why: &io::Error) -> io::Result<()> {
+    if let Some(line) = ledger::fail(run, why.kind() == io::ErrorKind::QuotaExceeded)? {
+        crate::runs::failed(run, &line.slot, &why.to_string());
         crate::channel::numbered(line);
     }
     crate::runs::stop(run)?;
@@ -122,7 +122,7 @@ mod tests {
         fs::create_dir_all(&addons).unwrap();
         install();
         let session = crate::session::Session::now(&addons).unwrap();
-        ledger::open(&session, true, &[], &Default::default(), ledger::Outlet {
+        ledger::open(&session, true, &[], &Default::default(), ledger::Outlet { retire: |_,_,_| {},
             rewrite: |_, _| Ok(()), post, numbered: |_| {},
         }).unwrap();
         let job = ledger::submit(ledger::Submission::Automatic, "l2", crate::jobs::Sender::Player, "a request that panics").unwrap();

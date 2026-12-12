@@ -59,7 +59,7 @@ use std::{fs, io, io::Read as _, process::Command};
 use serde_json::{json, Value};
 
 use super::{Ended, Engine, Reader, Turn};
-use crate::{agent::Progress, runs::Ending};
+use crate::{agent::{Progress, Tool}, runs::Ending};
 
 pub(super) struct Agy;
 
@@ -281,12 +281,15 @@ impl Reader for Stream {
             return;
         };
         match event.get("event").and_then(Value::as_str) {
-            Some("step_update") => {
-                if let Some(doing) = doing(&event["step_update"]) {
-                    progress(Progress::Doing(&doing));
-                }
+            Some("init") => progress(Progress::Ready),
+            Some("step_update") => step(&event["step_update"], progress),
+            Some("result") => {
+                let result = event["result"].take();
+                progress(if result["status"] == "SUCCESS" { Progress::Finishing }
+                    else if result["error"] == OUT_OF_STEPS { Progress::Continuing }
+                    else { Progress::Problem { quota: result["status"] == "RESOURCE_EXHAUSTED" || result["error_code"] == 429 } });
+                self.result = Some(result);
             }
-            Some("result") => self.result = Some(event["result"].take()),
             _ => {}
         }
     }
@@ -323,36 +326,52 @@ fn refused(error: &str, status: &str, ending: Ending, stderr: &str) -> io::Error
     if quota { io::Error::new(io::ErrorKind::QuotaExceeded, said) } else { io::Error::other(said) }
 }
 
-/// A line for the player about a step under way: what, not how (agent.rs `describe`).
-/// The parameters read are the ones the recorded streams show (read_file's `Path`,
-/// run_command's `CommandLine`); a step whose parameter is not there is said plainly.
-fn doing(step: &Value) -> Option<String> {
-    if step.get("state").and_then(Value::as_str) != Some("ACTIVE") || step.get("step_type").and_then(Value::as_str) != Some("tool") {
-        return None;
+fn step(step: &Value, progress: &mut dyn FnMut(Progress)) {
+    let done = step["state"] == "DONE";
+    match step["step_type"].as_str() {
+        Some("agent_response") if done => {
+            if let Some(text) = step["text_delta"].as_str() { super::draft(text, progress); }
+        }
+        Some("finish") if done => progress(Progress::Finishing),
+        Some("tool") => {
+            let (Some(thread), Some(index)) = (step["conversation_id"].as_str(), step["step_index"].as_u64()) else { return };
+            let id = &format!("{thread}/{index}");
+            if done {
+                progress(Progress::End { id, failed: step["is_error"] == true });
+            } else if step["state"] == "ACTIVE" {
+                let file = step["tool_info"]["parameters"]["Path"].as_str().unwrap_or("").rsplit(['/', '\\']).next().unwrap_or("");
+                let (tool, action) = match step["tool_name"].as_str() {
+                    Some("read_file") => (Tool::Read, "reading"),
+                    Some("edit_file" | "write_file") => (Tool::Edit, "editing"),
+                    Some("grep_search" | "find_by_name") => (Tool::Search, "searching"),
+                    Some("search_web" | "read_url_content") => (Tool::Web, "searching the web"),
+                    Some("run_command") => (Tool::Command, "running a command"),
+                    Some("invoke_subagent") => (Tool::Helper, "asking a helper"),
+                    _ => (Tool::Other, "using a tool"),
+                };
+                let label = if matches!(tool, Tool::Read | Tool::Edit) { format!("{action} {file}") } else { action.into() };
+                progress(Progress::Start { id, tool, label: label.trim_end() });
+            }
+        }
+        _ => {}
     }
-    let get = |key: &str| step.pointer(&format!("/tool_info/parameters/{key}")).and_then(Value::as_str).unwrap_or("");
-    let short = |text: &str| -> String {
-        let text = text.lines().next().unwrap_or("").trim();
-        if text.chars().count() > 70 { format!("{}...", text.chars().take(70).collect::<String>()) } else { text.to_string() }
-    };
-    let file = |path: &str| path.rsplit(['/', '\\']).next().unwrap_or(path).to_string();
-    let with = |plain: &str, what: String| if what.is_empty() { plain.to_string() } else { format!("{plain} {what}") };
-    Some(match step.get("tool_name").and_then(Value::as_str)? {
-        "read_file" => with("reading", file(get("Path"))),
-        "edit_file" | "write_file" => with("editing", file(get("Path"))),
-        "grep_search" => with("searching for", short(get("Query"))),
-        "find_by_name" => with("looking for", short(get("Pattern"))),
-        "search_web" => with("searching the web:", short(get("query"))),
-        "read_url_content" => with("reading", short(get("Url").trim_start_matches("https://"))),
-        "run_command" => "running a command".to_string(),
-        "invoke_subagent" => "asking a helper".to_string(),
-        _ => return None,
-    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agy_pairs_by_thread_and_step_and_reads_only_completed_responses() {
+        let v = crate::agent::progress::replay(Agy.stream(), include_str!("agy/command_answer.jsonl"));
+        assert_eq!((v[3].active_tools, v[4].active_tools), (1, 0));
+        assert_eq!(v[5].preview, "measured");
+        assert_eq!(v.last().unwrap().phase, 7);
+        let v = crate::agent::progress::replay(Agy.stream(), r#"{"event":"step_update","step_update":{"conversation_id":"a","step_index":3,"state":"ACTIVE","step_type":"tool","tool_name":"invoke_subagent"}}
+{"event":"step_update","step_update":{"conversation_id":"b","step_index":3,"state":"DONE","step_type":"tool"}}
+{"event":"step_update","step_update":{"conversation_id":"a","step_index":3,"state":"DONE","step_type":"tool"}}"#);
+        assert_eq!((v[1].active_helpers, v[2].active_tools), (1, 0));
+    }
 
     /// A recorded stream through the reader as a round's is: every line, then its end.
     fn replay(resumed: Option<&str>, stream: &str) -> (io::Result<Ended>, Vec<String>) {
@@ -364,7 +383,7 @@ mod tests {
         let mut said = Vec::new();
         for line in stream.lines() {
             reader.stream.line(line, &mut |progress| {
-                if let Progress::Doing(doing) = progress {
+                if let Progress::Start { label: doing, .. } = progress {
                     said.push(doing.to_string());
                 }
             });

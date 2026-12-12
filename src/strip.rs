@@ -8,19 +8,11 @@
 //! the bytes and the sum of the running sums (both mod 2^24); then 3 bytes a cell,
 //! zero padded. Every cell is a colour (r, g, b) read at its centre.
 //!
-//! The companion is the one reader (`serve`): the game shows one strip at a
-//! time and queues the rest, and each strip with a key stays until the companion
-//! answers `read` with it. Its strips: the game's commands (a cancel, a menu
-//! pick, a setting, a typed request, drawn as "WCCMD <nonce> ..."), acknowledged
-//! after handling, and reads, each opening
-//! with a fresh id (`WCREQ <id>`, a newline, then the text), filed by that id for
-//! the one waiter registered for it (`Waiter`; a read nobody waits for is dropped):
-//! an ask from another process (`serve_asks`: an
-//! agent's `strip --chat` or `strip --look <item> ...`, a developer's `strip --send <lua>` or
-//! `dev-load`, put through this companion's channel), or an agent's detached reader (`strip --watch`).
+//! Screen reads are explicit. Command receipts and registered waiters have no
+//! background screen sampler. The stream downlink does not use this protocol.
 
 use std::{fs, io, path::{Path, PathBuf}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
-use crate::{cells::{CELL, FULL_HEIGHT, MAGIC_A, MAGIC_B, Shot}, channel, message::Msg};
+use crate::{cells::{FULL_HEIGHT, MAGIC_A, MAGIC_B, Shot}, channel, message::Msg};
 use wow_companion_settings::platform;
 
 fn number(cell: [u8; 3]) -> usize {
@@ -488,44 +480,6 @@ fn command_receipt(text: &str, command: &mut impl FnMut(String) -> io::Result<Op
     })
 }
 
-/// The bottom row is sampled ten times a second. Only a changed row needs
-/// a full capture. A rejected command may be drawn again with the same key.
-pub(crate) fn serve(mut command: impl FnMut(String) -> io::Result<Option<u64>>) -> ! {
-    let mut seen: Option<Vec<u8>> = None;
-    let mut last_row: Option<Vec<u8>> = None;
-    loop {
-        if let Ok(look) = capture(CELL) {
-            if look.magic_shows() {
-                let row = look.bottom_row().to_vec();
-                if last_row.as_ref() != Some(&row) {
-                    if let Ok(payload) = capture(FULL_HEIGHT).map_err(|err| err.to_string()).and_then(|shot| decode(&shot)) {
-                        last_row = Some(row);
-                        if seen.as_ref() != Some(&payload) {
-                            if let Some((id, text)) = read_in(&payload) {
-                                match reads_dir().and_then(|dir| file_read(&dir, id, text)) {
-                                    Ok(true) => {}
-                                    Ok(false) => println!("  strip read {id}: nobody waits for it; dropped ({} bytes)", text.len()),
-                                    Err(err) => eprintln!("  strip read {id}: {err}"),
-                                }
-                                channel::send(&crate::message::read(id));
-                            } else if let Ok(text) = std::str::from_utf8(&payload) {
-                                if let Some(receipt) = command_receipt(text, &mut command) {
-                                    channel::send(&receipt);
-                                    if receipt.has("rejected") { continue }
-                                }
-                            }
-                            seen = Some(payload);
-                        }
-                    }
-                }
-            } else {
-                last_row = None;
-            }
-        }
-        thread::sleep(Duration::from_millis(100));
-    }
-}
-
 fn print(payload: &[u8]) -> io::Result<()> {
     use std::io::Write;
     let mut stdout = io::stdout();
@@ -591,7 +545,7 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cells::COLS;
+    use crate::cells::{CELL,COLS};
 
     /// The cells Strip.lua draws for `text`, in order: the magic, the length, the
     /// two sums, the bytes three to a cell, and the last row's unused cells black.

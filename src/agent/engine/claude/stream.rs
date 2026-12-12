@@ -4,69 +4,34 @@ use std::io;
 
 use serde_json::Value;
 
-use crate::agent::Progress;
+use crate::agent::{Progress, Tool};
+use super::say::Say;
 use crate::agent::engine::{Ended, Reader, memory_limit, no_result};
 
-/// One line for the player about a tool call: what, not how. None for a call
-/// with nothing to say to them: a command the agent gave no description (its
-/// first line is `python - <<'EOF'` or `cd \`), a tool they would not know.
-fn describe(tool: &str, input: &Value) -> Option<String> {
-    let get = |key: &str| input.get(key).and_then(Value::as_str).unwrap_or("");
-    let short = |text: &str| -> String {
-        let text = text.lines().next().unwrap_or("").trim();
-        if text.chars().count() > 70 { format!("{}...", text.chars().take(70).collect::<String>()) } else { text.to_string() }
+/// Only a basename or an explicit description may qualify a known action.
+fn describe(part: &Value, progress: &mut dyn FnMut(Progress)) {
+    let Some(id) = part["id"].as_str().filter(|s| !s.is_empty()) else { return };
+    let input = &part["input"];
+    let file = input["file_path"].as_str().unwrap_or("").rsplit(['/', '\\']).next().unwrap_or("");
+    let description = input["description"].as_str().unwrap_or("").lines().next().unwrap_or("");
+    let (tool, action, what) = match part["name"].as_str() {
+        Some("StructuredOutput") => return,
+        Some("Read") => (Tool::Read, "reading", file),
+        Some("Grep" | "Glob") => (Tool::Search, "searching", ""),
+        Some("WebSearch" | "WebFetch") => (Tool::Web, "searching the web", ""),
+        Some("Edit" | "Write" | "MultiEdit") => (Tool::Edit, "editing", file),
+        Some("Bash" | "PowerShell") => (Tool::Command, "running a command", description),
+        Some("Agent" | "Task") => (Tool::Helper, "asking a helper", description),
+        _ => (Tool::Other, "using a tool", ""),
     };
-    let file = |path: &str| path.rsplit(['/', '\\']).next().unwrap_or(path).to_string();
-    Some(match tool {
-        "Read" => format!("reading {}", file(get("file_path"))),
-        "Grep" => format!("searching for {}", short(get("pattern"))),
-        "Glob" => format!("looking for {}", short(get("pattern"))),
-        "WebSearch" => format!("searching the web: {}", short(get("query"))),
-        "WebFetch" => format!("reading {}", short(get("url").trim_start_matches("https://"))),
-        "Edit" | "Write" | "MultiEdit" => format!("editing {}", file(get("file_path"))),
-        "Bash" | "PowerShell" if !get("description").is_empty() => format!("running: {}", short(get("description"))),
-        "Agent" | "Task" => format!("asking a helper: {}", short(get("description"))),
-        _ => return None,
-    })
-}
-
-/// `12345` as `12,345`.
-fn grouped(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
+    let label = format!("{action} {what}");
+    progress(Progress::Start { id, tool, label: label.trim_end() });
 }
 
 /// A run's stream without its partial events (each token of text and reasoning as it
 /// streamed): the whole messages hold the same, and the log stays readable.
 pub(super) fn kept(stream: &str) -> String {
     stream.lines().filter(|line| !line.starts_with("{\"type\":\"stream_event\"")).map(|line| format!("{line}\n")).collect()
-}
-
-/// The last whole sentence of a reasoning summary still being written, at most
-/// about 110 characters; None before the first one ends.
-fn latest_sentence(text: &str) -> Option<String> {
-    let mut end = None;
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
-    for (i, &(at, c)) in chars.iter().enumerate() {
-        let next = chars.get(i + 1).map(|&(_, n)| n);
-        if (matches!(c, '.' | '?' | '!' | ':') && next.map_or(false, char::is_whitespace)) || c == '\n' {
-            end = Some(at + c.len_utf8());
-        }
-    }
-    let upto = &text[..end?];
-    let start = upto.trim_end().trim_end_matches(['.', '?', '!', ':', '\n']).rfind(['.', '?', '!', ':', '\n']).map_or(0, |at| at + 1);
-    let sentence = upto[start..].trim().trim_matches(['*', '#', '-', ' ']).trim();
-    if sentence.len() < 12 {
-        return None;
-    }
-    Some(if sentence.chars().count() > 110 { format!("{}…", sentence.chars().take(109).collect::<String>().trim_end()) } else { sentence.to_string() })
 }
 
 /// `939,512` as `940k`.
@@ -84,29 +49,80 @@ pub(super) struct Stream {
     size: Option<u64>,
     model: Option<String>,
     compacted: Option<(u64, u64, bool)>,
-    last_line: String,
-    live_at: std::time::Instant,
-    running: Vec<(String, String)>,
-    thought: String,
-    thought_at: Option<std::time::Instant>,
+    block: Option<(u64, Block)>,
     unread: Vec<String>,
+}
+
+enum Block {
+    Summary(String),
+    Text(String),
+    Answer(Say),
 }
 
 impl Stream {
     pub(super) fn new() -> Self {
-        Self { envelope: None, size: None, model: None, compacted: None, last_line: String::new(),
-            live_at: std::time::Instant::now(), running: Vec::new(), thought: String::new(), thought_at: None, unread: Vec::new() }
+        Self { envelope: None, size: None, model: None, compacted: None, block: None, unread: Vec::new() }
+    }
+
+    fn partial(&mut self, event: &Value, progress: &mut dyn FnMut(Progress)) {
+        let Some(index) = event["index"].as_u64() else { return };
+        let part = &event["content_block"];
+        let delta = &event["delta"];
+        match event["type"].as_str() {
+            Some("content_block_start") => {
+                self.block = match part["type"].as_str() {
+                    Some("thinking") => {
+                        progress(Progress::Thinking(""));
+                        Some((index, Block::Summary(String::new())))
+                    }
+                    Some("text") => Some((index, Block::Text(String::new()))),
+                    Some("tool_use") if part["name"] == "StructuredOutput" => {
+                        progress(Progress::Draft("", false));
+                        Some((index, Block::Answer(Say::default())))
+                    }
+                    Some("tool_use") => { describe(part, progress); None }
+                    _ => None,
+                };
+            }
+            Some("content_block_stop") if self.block.as_ref().is_some_and(|(i, _)| *i == index) => {
+                if let Some((_, Block::Answer(say))) = self.block.take() {
+                    if !say.complete() { progress(Progress::Draft("", false)); }
+                }
+            }
+            Some("content_block_delta") => {
+                let Some((_, block)) = self.block.as_mut().filter(|(i, _)| *i == index) else { return };
+                match (block, delta["type"].as_str()) {
+                    (Block::Answer(say), Some("input_json_delta")) => {
+                        match delta["partial_json"].as_str().ok_or(()).and_then(|s| say.feed(s.as_bytes())) {
+                            Ok((text, omitted)) => progress(Progress::Draft(text, omitted)),
+                            Err(()) => { self.block = None; progress(Progress::Draft("", false)); }
+                        }
+                    }
+                    (Block::Summary(buf), Some("thinking_delta")) => {
+                        append(buf, &delta["thinking"]);
+                        progress(Progress::Thinking(buf));
+                    }
+                    (Block::Text(buf), Some("text_delta")) => {
+                        append(buf, &delta["text"]);
+                        progress(Progress::Commentary(buf));
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
     }
 }
 
-fn summary(running: &[(String, String)]) -> Option<String> {
-    let (_, newest) = running.last()?;
-    Some(if running.len() == 1 { newest.clone() } else { format!("{} steps at once · newest: {newest}", running.len()) })
+fn append(buf: &mut String, delta: &Value) {
+    let text = delta.as_str().unwrap_or("");
+    if text.len() >= 160 { buf.clear(); }
+    buf.push_str(&text[text.ceil_char_boundary(text.len().saturating_sub(160))..]);
+    buf.drain(..buf.ceil_char_boundary(buf.len().saturating_sub(160)));
 }
 
 impl Reader for Stream {
     fn line(&mut self, line: &str, progress: &mut dyn FnMut(Progress)) {
-        const LIVE: std::time::Duration = std::time::Duration::from_secs(10);
         let Ok(event) = serde_json::from_str::<Value>(line) else {
             if !line.trim().is_empty() {
                 if self.unread.len() == 5 {
@@ -116,51 +132,27 @@ impl Reader for Stream {
             }
             return;
         };
+        if !event["parent_tool_use_id"].is_null() { return }
         match (event.get("type").and_then(Value::as_str), event.get("subtype").and_then(Value::as_str)) {
             (Some("system"), Some("init")) => {
+                progress(Progress::Ready);
                 self.model = event.get("model").and_then(Value::as_str).map(str::to_string);
             }
             (Some("system"), Some("status")) if event.get("status").and_then(Value::as_str) == Some("compacting") => {
                 progress(Progress::Compacting);
             }
             (Some("system"), Some("thinking_tokens")) => {
-                let tokens = event.get("estimated_tokens").and_then(Value::as_u64).unwrap_or(0);
-                let quiet = self.thought_at.map_or(true, |at| at.elapsed() >= LIVE * 3);
-                if quiet && self.live_at.elapsed() >= LIVE && tokens >= 200 {
-                    self.live_at = std::time::Instant::now();
-                    let words = format!("reasoning, ~{} words", grouped(tokens * 3 / 4 / 50 * 50));
-                    let shown = if self.last_line.is_empty() { words } else { format!("{} · then {words}", self.last_line) };
-                    progress(Progress::Doing(&shown));
-                }
-            }
-            (Some("stream_event"), _) => {
-                let kind = |key: &str| event.pointer(&format!("/event/{key}/type")).and_then(Value::as_str);
-                if kind("content_block") == Some("thinking") {
-                    self.thought.clear();
-                }
-                if kind("delta") == Some("thinking_delta") {
-                    self.thought.push_str(event.pointer("/event/delta/thinking").and_then(Value::as_str).unwrap_or(""));
-                    self.thought_at = Some(std::time::Instant::now());
-                    if self.live_at.elapsed() >= LIVE {
-                        if let Some(sentence) = latest_sentence(&self.thought) {
-                            self.live_at = std::time::Instant::now();
-                            progress(Progress::Doing(&format!("thinking: {sentence}")));
-                        }
+                if !matches!(&self.block, Some((_, Block::Summary(text))) if !text.is_empty()) {
+                    if let Some(n) = event["estimated_tokens"].as_u64() {
+                        progress(Progress::Thinking(&format!("~{n} tokens")));
                     }
                 }
             }
+            (Some("stream_event"), _) => self.partial(&event["event"], progress),
             (Some("user"), _) => {
-                let content = event.pointer("/message/content").and_then(Value::as_array);
-                let before = self.running.len();
-                for part in content.into_iter().flatten() {
-                    if let Some(id) = part.get("tool_use_id").and_then(Value::as_str) {
-                        self.running.retain(|(r, _)| r != id);
-                    }
-                }
-                if self.running.len() < before && self.running.len() > 1 {
-                    if let Some(shown) = summary(&self.running) {
-                        progress(Progress::Doing(&shown));
-                        self.last_line = shown;
+                for part in event["message"]["content"].as_array().into_iter().flatten() {
+                    if let Some(id) = part["tool_use_id"].as_str() {
+                        progress(Progress::End { id, failed: part["is_error"] == true });
                     }
                 }
             }
@@ -179,36 +171,21 @@ impl Reader for Stream {
                 let content = event.pointer("/message/content").and_then(Value::as_array);
                 for part in content.into_iter().flatten() {
                     match part.get("type").and_then(Value::as_str) {
-                        Some("tool_use") => {
-                            let name = part.get("name").and_then(Value::as_str).unwrap_or("");
-                            if name != "StructuredOutput" {
-                                if let Some(line) = describe(name, part.get("input").unwrap_or(&Value::Null)) {
-                                    let id = part.get("id").and_then(Value::as_str).unwrap_or("").to_string();
-                                    self.running.push((id, line));
-                                    let shown = summary(&self.running).unwrap_or_default();
-                                    progress(Progress::Doing(&shown));
-                                    self.last_line = shown;
-                                    self.live_at = std::time::Instant::now();
-                                }
-                            }
-                        }
+                        Some("tool_use") => describe(part, progress),
                         Some("text") => {
-                            let text = part.get("text").and_then(Value::as_str).unwrap_or("").trim();
-                            if !text.is_empty() {
-                                let first = text.lines().next().unwrap_or(text);
-                                progress(Progress::Doing(first));
-                                self.last_line = first.chars().take(70).collect();
-                                self.live_at = std::time::Instant::now();
+                            if let Some(text) = part["text"].as_str() {
+                                progress(Progress::Commentary(text));
                             }
                         }
                         _ => {}
                     }
                 }
             }
-            (Some("result"), _) if self.envelope.as_ref().map_or(true, |kept| !answers(kept)) => self.envelope = Some(event),
-            (Some("result"), _) => {
-                let later = event.get("result").and_then(Value::as_str).unwrap_or("");
-                println!("  a later result from the same turn, not delivered: {}", later.chars().take(160).collect::<String>());
+            (Some("result"), _) if self.envelope.as_ref().is_none_or(|kept| !answers(kept)) => {
+                progress(if event["subtype"] == "error_max_turns" { Progress::Continuing }
+                    else if event["is_error"] == true { Progress::Problem { quota: event["api_error_status"] == 429 } }
+                    else { Progress::Finishing });
+                self.envelope = Some(event);
             }
             _ => {}
         }
@@ -252,19 +229,55 @@ mod tests {
     use super::*;
     use crate::agent::engine::{Answer, DEFAULT, read_stream};
 
+    #[test]
+    fn claude_public_blocks_and_multiple_calls_are_reduced_together() {
+        use serde_json::json;
+        let lines = [
+            json!({"type":"system","subtype":"thinking_tokens","estimated_tokens":234}),
+            json!({"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"thinking"}}}),
+            json!({"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"public"}}}),
+            json!({"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"text"}}}),
+            json!({"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"comment"}}}),
+            json!({"type":"assistant","message":{"content":[{"type":"text","text":"whole"},{"type":"thinking","thinking":"private"}]}}),
+            json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Bash","input":{"command":"private"}},{"type":"tool_use","id":"b","name":"Task","input":{"prompt":"private"}}]}}),
+            json!({"type":"user","message":{"content":[{"tool_use_id":"b","is_error":true,"content":"private"}]}}),
+            json!({"type":"user","message":{"content":[{"tool_use_id":"a"}]}}),
+            json!({"type":"stream_event","event":{"type":"content_block_start","index":4,"content_block":{"type":"tool_use","name":"StructuredOutput"}}}),
+            json!({"type":"stream_event","event":{"type":"content_block_delta","index":3,"delta":{"type":"input_json_delta","partial_json":"{\"say\":\"private"}}}),
+            json!({"type":"stream_event","event":{"type":"content_block_delta","index":4,"delta":{"type":"input_json_delta","partial_json":"{\"say\":\"hello"}}}),
+            json!({"type":"stream_event","event":{"type":"content_block_delta","index":4,"delta":{"type":"input_json_delta","partial_json":"\",\"say\":\"private\"}"}}}),
+            json!({"type":"system","subtype":"status","status":"compacting"}),
+            json!({"type":"system","subtype":"compact_boundary","compact_metadata":{"post_tokens":5}}),
+            json!({"type":"result","subtype":"error_max_turns"}),
+        ];
+        let v = crate::agent::progress::replay(Box::new(Stream::new()), &lines.map(|l| l.to_string()).join("\n"));
+        assert!(!format!("{v:?}").contains("private"));
+        assert_eq!(v[0].detail, "~234 tokens");
+        assert!(v[1].detail.is_empty());
+        assert_eq!(v[2].detail, "public");
+        assert_eq!(v[4].detail, "comment");
+        assert_eq!(v[5].detail, "whole");
+        assert_eq!((v[6].revision, v[6].active_tools, v[6].active_helpers), (7, 2, 1));
+        assert_eq!((v[7].tool_event, v[7].active_tools, v[7].active_helpers), (3, 1, 0));
+        assert_eq!((v[8].tool_event, v[8].active_tools), (2, 0));
+        assert_eq!(v[11].preview, "hello");
+        assert!(v[12].preview.is_empty());
+        assert_eq!((v[13].phase, v[14].phase, v[15].phase), (5, 2, 6));
+    }
+
     fn read_fixture(lines: &[&str], left: bool) -> (std::io::Result<Option<Answer>>, Vec<String>) {
         let mut said = Vec::new();
         let answer = read_stream(
             DEFAULT.reader(None),
             |line| {
                 for text in lines {
-                    line(text);
+                    line(crate::runs::Output::Line(text));
                 }
                 Ok(if left { crate::runs::Followed::Left } else { crate::runs::Followed::Ended(crate::runs::Ending { exit: Some(0xC000_012D), refused: 0 }) })
             },
             |reader, ending| reader.end(ending, "its stderr"),
             |progress| {
-                if let Progress::Doing(text) = progress {
+                if let Progress::Start { label: text, .. } = progress {
                     said.push(text.to_string());
                 }
             },
@@ -350,11 +363,4 @@ mod tests {
         assert_eq!(answer.thread, "s");
     }
 
-    #[test]
-    fn latest_sentence_is_the_last_whole_one() {
-        assert_eq!(latest_sentence("Checking the salmon by auction"), None);
-        let text = "Two things turned up: someone bought raw salmon overnight. I'm checking both by auction ID now. Then the Bat";
-        assert_eq!(latest_sentence(text).as_deref(), Some("I'm checking both by auction ID now."));
-        assert_eq!(latest_sentence("**Weighing the post**\n\nThe floor is 3s 85c").as_deref(), Some("Weighing the post"));
-    }
 }

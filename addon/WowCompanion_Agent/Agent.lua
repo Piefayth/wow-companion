@@ -2,7 +2,7 @@
 -- its conversations, the log, the board's rows, the conversation message kinds,
 -- /wc's agent commands, and what the other files of this addon ask of it
 -- (WC.Companion). Beside it: Steps.lua (an answer's steps), Panel.lua (the side
--- panel, the player's presses). The channel is Link's.
+-- panel, the player's presses). Link owns delivery. Only numbered Mail commits text.
 -- The Agent needs Link. Modules.lua is generated (src/modules.rs, from player/modules/).
 -- Saved: WowCompanionAgentDB, WowCompanionModulesDB (ModuleSaves.lua).
 
@@ -53,9 +53,15 @@ local function reveal(frame)
 	WC.ShowPanel(frame)
 end
 
-local function showLine(who, text, continued, at, job)
+local function showLine(entry)
 	local frame = logFrame()
-	if frame then frame.messages:Add(who, text, continued, at, job) end
+	if not frame then return end
+	local t = frame.messages
+	if t.deferred then
+		t.deferred[#t.deferred + 1] = entry
+	else
+		t:Add(entry)
+	end
 end
 
 -- What each conversation is doing comes from the jobs (JobsModel.lua, Work):
@@ -89,12 +95,9 @@ local paintHook -- the conversations' painter, set once they exist
 local function work(slot)
 	if WC.Jobs and WC.Jobs.Work then return WC.Jobs.Work(slot) end
 end
-local turn = 0
 renderPending = function()
 	local frame = logFrame()
 	local lines = {}
-	turn = turn + 1
-	local dots = ("."):rep(turn % 4)
 	local now = GetTime()
 	-- One row per conversation with something going on, readable at a glance:
 	-- the name in its state's colour, the state and
@@ -104,7 +107,7 @@ renderPending = function()
 		local r = tonumber(colour:sub(1, 2), 16) / 255
 		local g = tonumber(colour:sub(3, 4), 16) / 255
 		local b = tonumber(colour:sub(5, 6), 16) / 255
-		return { slotLabel(slot), state, WC.Clip(tostring(detail or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""), 90), r, g, b }
+		return { slotLabel(slot), state, WC.Clip(detail or "", 90), r, g, b }
 	end
 	-- while the Companion key is held: talking, and where it will go (the
 	-- last trigger pulled in the hold, as the PC picks it)
@@ -116,18 +119,19 @@ renderPending = function()
 	end
 	for _, slot in ipairs(SLOT_ORDER) do
 		local heard, running = work(slot)
+		local action = running and running.text and running.text:gsub("[\r\n]", " "):gsub("|", "||")
 		local done = recent[slot]
 		if done and not done.keep and now - done.at > RECENT_FOR then recent[slot] = nil done = nil end
 		local line
 		if heard then
-			line = row(slot, "9ad5ff", ("hearing %ds"):format(WC.Jobs.Age(heard.since)), running and running.text)
+			line = row(slot, "9ad5ff", ("hearing %ds"):format(WC.Jobs.Age(heard.since)), action)
 		elseif running and running.away then
 			line = row(slot, "9d9d9d", "waiting", WC.Link.UNHEARD)
 		elseif running then
-			line = row(slot, "ffd100", ("working %ds"):format(WC.Jobs.Age(running.since)), running.text .. dots)
+			line = row(slot, "ffd100", ("working %ds"):format(WC.Jobs.Age(running.since)), action)
 		elseif done then
 			line = row(slot, done.state == "problem" and "ff6060" or done.state and "ffd100" or "40ff40",
-				done.state or "replied", done.text)
+				done.state or "replied", tostring(done.text):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
 		end
 		if line then lines[#lines + 1] = line end
 	end
@@ -294,7 +298,7 @@ local function remember(who, text, continued, slot, job, quiet)
 		table.remove(entries, 1)
 	end
 	if slot == K.viewSlot then
-		showLine(who, text, continued, entries[#entries].at, job)
+		showLine(entries[#entries])
 	end
 	-- news nobody has seen yet: a reply in another conversation, or in this one
 	-- while the window is closed; the minimap button shows it (Status.lua)
@@ -313,25 +317,25 @@ replayLog = WC.Perf.Wrap("Agent replay", function()
 	messages:Hold(true)
 	for _, entry in ipairs(WowCompanionAgentDB.log or {}) do
 		if (entry.slot or "") == K.viewSlot then
-			showLine(entry.who or "claude", entry.text or "", entry.continued, entry.at, entry.job)
+			showLine(entry)
 		end
 	end
-	messages:Hold(false)
+	messages:Hold(false, K.viewSlot)
 end)
 
 function WowCompanion_ViewSlot() return K.viewSlot end
 
 function WowCompanion_SetConversation(slot)
+	if K.logWindow then K.logWindow.messages:SavePosition(K.viewSlot) end
 	K.viewSlot = slot or ""
 	local frame = logFrame()
 	if not frame then return end
 	frame.selectAsk(K.viewSlot)
 	setUnread(K.viewSlot, false)
 	if WC.Panel and WC.Panel.OnConversation then WC.Panel.OnConversation(K.viewSlot) end
-	if renderPending then renderPending() end
 	frame.messages:Clear()
 	replayLog()
-	paintConversations()
+	renderPending()
 end
 
 -- What the helper is allowed to ask for. A dispatch table rather than loadstring on
@@ -339,8 +343,46 @@ end
 local handlers = {}
 
 
--- A line for the conversation window. Opens it out of combat so a reply is not
--- missed, but never steals the screen mid-fight.
+-- A held line and its JOB_MESSAGE are one synchronous Link dispatch. Combat
+-- defers display only. The log, job merge and action receipt still commit now.
+local transaction
+local function finishLog(t)
+	if not t.deferred then t:Batch(false) end
+end
+
+local function beginLog(inbox, slot)
+	local model = WC.Jobs and WC.Jobs.Model()
+	local lead = model and model:Closing(inbox)
+	local t = slot == K.viewSlot and K.logWindow and K.logWindow.messages
+	if not t then return end
+	if inbox.job or inbox.list then transaction = { inbox = inbox, messages = t } end
+	if InCombatLockdown() then
+		if not t.deferred then
+			local lines = {}
+			t.deferred = lines
+			WC.AfterCombat(function()
+				if t.deferred ~= lines then return end
+				t.deferred = nil
+				t:Batch(true)
+				local ok, err = pcall(function()
+					if t.live and t.live.ending then t:EndLive(t.live, nil, true) end
+					for _, line in ipairs(lines) do t:Add(line) end
+				end)
+				t:Batch(false)
+				if not ok then error(err) end
+			end)
+		end
+	else
+		t:Batch(true)
+	end
+	local live = t.live
+	if lead and live and live.slot == slot and (live.lead == lead or not live.lead and tContains(live.ids, lead)) then
+		if t.deferred then live.ending = true else t:EndLive(live, nil, true) end
+		if WC.Panel then WC.Panel.SetRunCaption(slot, nil) end
+	end
+	return t
+end
+
 function handlers.log(inbox)
 	if inbox.submission then WC.Strip.Receipt(inbox) end
 	local text = inbox.text or ""
@@ -355,21 +397,15 @@ function handlers.log(inbox)
 	-- end is applied (after this handler, JOB_MESSAGE).
 	local was = WC.Jobs and inbox.job and WC.Jobs.State(inbox.job)
 	local quiet = who == "error" and was ~= "running"
-	-- a reply arrives as one message but reads as many lines, and AddMessage takes
-	-- one line at a time; blank lines are kept because they carry the paragraphs
-	local messages = K.logWindow and K.logWindow.messages
-	if messages and messages.Batch then messages:Batch(true) end
-	for line in (text .. "\n"):gmatch("([^\n]*)\n") do
-		remember(who, line, lines > 0, islot, lines == 0 and who == "you" and inbox.job or nil, quiet)
-		lines = lines + 1
-	end
-	if messages and messages.Batch then messages:Batch(false) end
-	if lines == 0 then
-		remember(who, text, nil, islot, who == "you" and inbox.job or nil, quiet)
-	end
-	-- reveal, not Show: ShowUIPanel returns at once for a frame already shown, so a
-	-- window opened by a plain Show never becomes a panel and the controller's
-	-- window toggle cannot reach it until it is closed and opened again
+	local messages = beginLog(inbox, islot)
+	local ok, err = pcall(function()
+		for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+			remember(who, line, lines > 0, islot, lines == 0 and who == "you" and inbox.job or nil, quiet)
+			lines = lines + 1
+		end
+	end)
+	if messages and not transaction then finishLog(messages) end
+	if not ok then error(err) end
 	-- never opens the window: a reply's first line shows as a toast, errors in
 	-- red, and step results only go in the log
 	if not (K.logWindow and WC.PanelShown(K.logWindow)) then
@@ -424,6 +460,7 @@ end
 -- Empty one conversation's saved and visible transcript lines (used by Start over / `fresh`).
 local function clearConversation(slot)
 	slot = slot or K.viewSlot
+	if WC.Jobs then WC.Jobs.Invalidate(slot) end
 	local key = slot ~= "" and slot or nil
 	local kept = {}
 	for _, e in ipairs(WowCompanionAgentDB.log or {}) do
@@ -584,7 +621,14 @@ bus:On("TALK_UP", function()
 end)
 -- every job's state, as each message that names one is handled, and the
 -- mailbox's at load: the model is the window's one truth of what runs
-bus:On("JOB_MESSAGE", function(inbox) if WC.Jobs then WC.Safely("jobs Apply", WC.Jobs.Apply, inbox) end end)
+bus:On("STREAM_VIEW", function(view) if WC.Jobs then WC.Jobs.Preview(view) end end)
+bus:On("JOB_MESSAGE", function(inbox)
+	local current = transaction
+	if current and current.inbox == inbox then transaction = nil else current = nil end
+	local ok, err = pcall(WC.Jobs.Apply, inbox)
+	if current then finishLog(current.messages) end
+	if not ok then error(err) end
+end)
 -- the model changed: the board, the list and the working line follow at once
 -- (a message on the bus: Jobs.lua loads after this file)
 bus:On("JOBS_CHANGED", function() renderPending() end)

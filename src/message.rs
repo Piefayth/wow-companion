@@ -69,6 +69,10 @@ impl Msg {
         self
     }
 
+    pub(crate) fn launch(self, lead: u64, attempt: u32) -> Self {
+        self.int("lead", lead).int("attempt", attempt)
+    }
+
     pub(crate) fn int(mut self, key: &'static str, value: impl Into<i128>) -> Msg {
         self.fields.push((key, Value::Int(value.into())));
         self
@@ -282,7 +286,7 @@ pub(crate) fn lua_string(text: &str) -> String {
 /// The request a progress line says what is doing now: a newer one for the
 /// same request makes it worthless. A `started` one is not: it ends the queued
 /// mark on its request's line.
-pub(crate) fn progress_job(msg: &Msg) -> Option<i128> {
+fn progress_job(msg: &Msg) -> Option<i128> {
     (msg.kind() == Some("progress") && !msg.has("started")).then(|| msg.int_of("job")).flatten()
 }
 

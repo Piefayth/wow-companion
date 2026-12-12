@@ -6,6 +6,7 @@ use std::{io, path::Path, process::Command};
 use super::{Engine, Reader, Turn};
 use crate::agent::{AUTOCOMPACT_PCT, DEFAULT_MODEL, ROUND_ENV, schema};
 
+mod say;
 mod stream;
 
 /// Every tool that works in a turn that ends with its answer. Left out, each
@@ -89,7 +90,7 @@ fn command_of(claude: &Path, dir: &Path, exe: &Path) -> io::Result<Command> {
         // no MCP servers, the claude.ai connectors (Drive, Gmail, Docs) above all:
         // they connected into agents' later turns as tools (an eval, 2026-11-29)
         .arg("--strict-mcp-config")
-        // The stream reader shows the latest sentence from the reasoning summary.
+        // The reader accepts thinking deltas only from this summarized stream.
         .args(["--thinking-display", "summarized", "--include-partial-messages"]);
     Ok(claude)
 }
@@ -219,7 +220,7 @@ console.log(JSON.stringify(result));
             let left = runs::left();
             let ids: Vec<_> = left.iter().filter_map(runs::Run::request).collect();
             let (lines, slots) = ledger::open(&ui, true, &ids, &Default::default(),
-                ledger::Outlet { rewrite: |_, _| Ok(()), post: |_, _| {}, numbered: |_| {} }).unwrap();
+                ledger::Outlet { retire: |_,_,_| {}, rewrite: |_, _| Ok(()), post: |_, _| {}, numbered: |_| {} }).unwrap();
             assert!(lines.is_empty());
             slots
         };

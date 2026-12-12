@@ -52,6 +52,20 @@ STAND_IN = r"""
 local API, KNOWN, BLIZZARD = ...
 GAMETIME, FRAMES, EVENTS, TIMERS, HOOKS, UPDATERS, MADE = 0, {}, {}, {}, {}, {}, {}
 BORN, HOOKED = 0, 0
+-- Core registers its SavedVariables initializer before an addon's own ADDON_LOADED.
+local order = 0
+local function register(f, e)
+	EVENTS[e] = EVENTS[e] or {}
+	if EVENTS[e][f] then return end
+	order = order + 1
+	EVENTS[e][f] = order
+end
+function Listeners(e)
+	local set, list = EVENTS[e] or {}, {}
+	for f in pairs(set) do list[#list + 1] = f end
+	table.sort(list, function(a, b) return set[a] < set[b] end)
+	return list
+end
 local Frame = {}
 local NOOP = {}
 local function noop(k)
@@ -122,11 +136,11 @@ local M = {
 		s.scripts[k] = was and function(...) was(...) return fn(...) end or fn
 		if k == "OnUpdate" then UPDATERS[s] = true end
 	end,
-	RegisterEvent = function(s, e) EVENTS[e] = EVENTS[e] or {} EVENTS[e][s] = true end,
-	RegisterUnitEvent = function(s, e) EVENTS[e] = EVENTS[e] or {} EVENTS[e][s] = true end,
+	RegisterEvent = register,
+	RegisterUnitEvent = register,
 	UnregisterEvent = function(s, e) if EVENTS[e] then EVENTS[e][s] = nil end end,
 	UnregisterAllEvents = function(s) for _, set in pairs(EVENTS) do set[s] = nil end end,
-	IsEventRegistered = function(s, e) return EVENTS[e] and EVENTS[e][s] or false end,
+	IsEventRegistered = function(s, e) return EVENTS[e] and EVENTS[e][s] ~= nil or false end,
 	SetAttribute = function(s, k, v) s.attrs[k] = v end, GetAttribute = function(s, k) return s.attrs[k] end,
 	GetChildren = function(s) return unpack(s.children) end, GetNumChildren = function(s) return #s.children end,
 	GetRegions = function() end,
@@ -215,6 +229,12 @@ end
 WorldMapFrame.ScrollContainer = frame("Frame")
 SmartNavigation.Pointer = frame("Frame")
 UIPanelWindows, UISpecialFrames, StaticPopupDialogs = {}, {}, {}
+-- The offline player has no active bindings, focused edit box or spells.
+function GetBindingAction() return "" end
+function GetCurrentKeyBoardFocus() return nil end
+function C_SpellBook.GetNumSpellBookSkillLines() return 0 end
+DropdownButtonMixin = { Event = { OnUpdate = "OnUpdate" } }
+MinimalSliderWithSteppersMixin = { Event = { OnValueChanged = "OnValueChanged" } }
 GamepadMode = { FrameControlsManager = setmetatable({}, { __index = function(_, k) return noop("gpm." .. k) end }) }
 EventRegistry = setmetatable({}, { __index = function(_, k) return noop("er." .. k) end })
 Settings = setmetatable({}, { __index = function(_, k) return noop("settings." .. k) end })
@@ -1028,7 +1048,7 @@ def main():
                 times.append((parse + ms, "saved variables of " + name + (" (%.1f MB)" % (len(text) / 1e6))))
 
     def fire(event, *a):
-        handlers = lua.eval("function(e) local out = {} for f in pairs(EVENTS[e] or {}) do out[#out + 1] = f end return out end")(event)
+        handlers = lua.globals().Listeners(event)
         total = 0
         for f in handlers.values():
             onevent = f.scripts.OnEvent

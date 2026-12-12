@@ -1,0 +1,800 @@
+//! One install lock spans either closed-game maintenance or the writer's entire lifetime.
+//! Only a complete, older-than-the-client Ready journal grants a new owner any paths.
+
+use super::{
+    ttf::{BLANK, FONT},
+    wire,
+};
+use crate::{
+    bells::{self, STREAM_BELLS},
+    context::{self, Account, LINK},
+    game,
+    inbox::Join,
+    session::Session,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashSet,
+    fs::{self, File},
+    io,
+    path::{Path, PathBuf},
+};
+use wow_companion_settings::{
+    changes::{OWNER, STREAM_STAGE},
+    replace_file,
+};
+
+use wire::CAPACITY;
+const GROUP: u16 = 512;
+
+fn require(ok: bool, why: &'static str) -> io::Result<()> {
+    if ok {
+        Ok(())
+    } else {
+        Err(io::Error::other(why))
+    }
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
+#[serde(deny_unknown_fields)]
+struct Install {
+    path: PathBuf,
+    volume: u32,
+    id: u64,
+}
+
+#[cfg(windows)]
+mod ntfs {
+    use super::*;
+    use std::os::windows::{
+        fs::{MetadataExt, OpenOptionsExt},
+        io::AsRawHandle,
+    };
+    use windows::Win32::{
+        Foundation::HANDLE,
+        Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle, GetVolumeInformationByHandleW,
+        },
+    };
+
+    pub fn plain(path: &Path) -> io::Result<()> {
+        require(
+            fs::symlink_metadata(path)?.file_attributes() & 0x400 == 0,
+            "stream path is a reparse point",
+        )
+    }
+
+    pub fn info(path: &Path, root: bool) -> io::Result<(u32, u64, u32)> {
+        // BACKUP_SEMANTICS opens directories too. OPEN_REPARSE_POINT never follows the last component.
+        let file = File::options()
+            .read(true)
+            .custom_flags(0x02200000)
+            .open(path)?;
+        let h = HANDLE(file.as_raw_handle());
+        let mut x = BY_HANDLE_FILE_INFORMATION::default();
+        // SAFETY: file owns h through both calls, buffers are sized by the bindings.
+        unsafe {
+            GetFileInformationByHandle(h, &mut x).map_err(io::Error::other)?;
+            if root {
+                let mut name = [0u16; 32];
+                GetVolumeInformationByHandleW(h, None, None, None, None, Some(&mut name))
+                    .map_err(io::Error::other)?;
+                require(
+                    name.split(|c| *c == 0)
+                        .next()
+                        .unwrap()
+                        .iter()
+                        .copied()
+                        .eq("NTFS".encode_utf16()),
+                    "stream bank requires NTFS",
+                )?;
+            }
+        }
+        require(x.dwFileAttributes & 0x400 == 0, "stream path redirected")?;
+        Ok((
+            x.dwVolumeSerialNumber,
+            (u64::from(x.nFileIndexHigh) << 32) | u64::from(x.nFileIndexLow),
+            x.nNumberOfLinks,
+        ))
+    }
+
+    pub fn lock(path: &Path) -> io::Result<File> {
+        File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .share_mode(0)
+            .custom_flags(0x00200000)
+            .open(path)
+    }
+    pub fn stamp(path: &Path) -> io::Result<u64> {
+        Ok(fs::metadata(path)?.last_write_time())
+    }
+}
+
+#[cfg(not(windows))]
+mod ntfs {
+    use super::*;
+    fn unsupported<T>() -> io::Result<T> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    pub fn plain(_: &Path) -> io::Result<()> {
+        unsupported()
+    }
+    pub fn info(_: &Path, _: bool) -> io::Result<(u32, u64, u32)> {
+        unsupported()
+    }
+    pub fn lock(_: &Path) -> io::Result<File> {
+        unsupported()
+    }
+    pub fn stamp(_: &Path) -> io::Result<u64> {
+        unsupported()
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Owner {
+    pid: u32,
+    created: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum Mode {
+    Building,
+    Ready,
+    Active,
+    Disabled,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Copy)]
+#[serde(deny_unknown_fields)]
+struct Pending {
+    seq: u16,
+    first: u16,
+    count: u16,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct State {
+    v: u8,
+    install: Install,
+    build: String,
+    pub generation: u32,
+    capacity: u16,
+    owner: Option<Owner>,
+    account: Option<Account>,
+    mode: Mode,
+    pub next_slot: u16,
+    pub next_seq: u16,
+    pending: Option<Pending>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    crc32: Option<String>,
+}
+
+impl State {
+    fn crc(&self) -> io::Result<String> {
+        Ok(format!(
+            "{:08x}",
+            crc32fast::hash(&serde_json::to_vec(self)?)
+        ))
+    }
+
+    fn save(&mut self, path: &Path) -> io::Result<()> {
+        self.crc32 = Some(self.crc()?);
+        let bytes = serde_json::to_vec(self);
+        self.crc32 = None;
+        replace_file(path, bytes?)
+    }
+
+    fn read(path: &Path) -> io::Result<Self> {
+        ntfs::plain(path)?;
+        require(
+            fs::metadata(path)?.len() <= 65536,
+            "oversize stream journal",
+        )?;
+        let bytes = fs::read(path)?;
+        let mut s: Self = serde_json::from_slice(&bytes)?;
+        require(
+            serde_json::to_vec(&s)? == bytes,
+            "noncanonical stream journal",
+        )?;
+        let crc = s.crc32.take();
+        require(
+            crc == Some(s.crc()?)
+                && s.v == 2
+                && s.generation != 0
+                && s.capacity == CAPACITY
+                && !s.build.is_empty(),
+            "invalid stream journal",
+        )?;
+        let cursor = |slot: u16, seq: u16| {
+            seq > 0 && seq <= slot && slot <= CAPACITY + 1 && slot - 1 <= 6 * (seq - 1)
+        };
+        require(cursor(s.next_slot, s.next_seq), "invalid stream cursor")?;
+        if let Some(p) = s.pending {
+            require(
+                cursor(p.first, p.seq)
+                    && (1..=6).contains(&p.count)
+                    && p.first + p.count == s.next_slot
+                    && p.seq + 1 == s.next_seq,
+                "invalid pending batch",
+            )?;
+        }
+        let bound = s.account.is_some()
+            && s.owner.as_ref().is_some_and(|o| {
+                o.pid > 0
+                    && o.created
+                        .parse::<u64>()
+                        .is_ok_and(|n| n > 0 && n.to_string() == o.created)
+            });
+        require(
+            match s.mode {
+                Mode::Active | Mode::Disabled => bound,
+                Mode::Building | Mode::Ready => {
+                    s.account.is_none()
+                        && s.owner.is_none()
+                        && s.next_slot == 1
+                        && s.pending.is_none()
+                }
+            },
+            "inconsistent stream owner",
+        )?;
+        Ok(s)
+    }
+}
+
+struct Root {
+    addons: PathBuf,
+    stream: PathBuf,
+    signals: PathBuf,
+    journal: PathBuf,
+    _locks: [File; 2],
+}
+
+impl Root {
+    fn open(addons: &Path, data: &Path) -> io::Result<Self> {
+        let link = addons.join(LINK);
+        let signals = link.join("Signals");
+        for p in link.ancestors().chain([signals.as_path(), data]) {
+            if !p.as_os_str().is_empty() {
+                ntfs::plain(p)?
+            }
+        }
+        require(
+            link.join(OWNER).is_file() && addons.join(context::AGENT).join(OWNER).is_file(),
+            "stream requires installed Link and Agent",
+        )?;
+        let locks = [
+            ntfs::lock(&signals.join("stream.lock"))?,
+            ntfs::lock(&data.join("stream.lock"))?,
+        ];
+        Ok(Self {
+            addons: addons.into(),
+            stream: link.join("Stream"),
+            signals,
+            journal: data.join("stream.json"),
+            _locks: locks,
+        })
+    }
+
+    fn install(&self) -> io::Result<Install> {
+        let (volume, id, _) = ntfs::info(&self.addons, true)?;
+        Ok(Install {
+            path: self.addons.canonicalize()?,
+            volume,
+            id,
+        })
+    }
+
+    fn build(&self) -> io::Result<String> {
+        context::installed_build(&self.addons)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| io::Error::other("missing Link build stamp"))
+    }
+
+    fn bell(&self, j: u16) -> PathBuf {
+        self.signals.join(bells::stream_name(j))
+    }
+
+    fn provision(&self, closed: impl Fn() -> io::Result<()>) -> io::Result<()> {
+        closed()?;
+        if !self.stream.try_exists()? {
+            fs::create_dir(&self.stream)?;
+        }
+        ntfs::plain(&self.stream)?;
+        let install = self.install()?;
+        let mut highest = State::read(&self.journal).map_or(0, |s| s.generation);
+        let mut old = Vec::new();
+        for entry in fs::read_dir(&self.stream)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.len() != 8 {
+                continue;
+            }
+            if let Ok(g) = u32::from_str_radix(&name, 16) {
+                highest = highest.max(g);
+                ntfs::plain(&entry.path())?;
+                if entry.path().join(OWNER).is_file() {
+                    old.push(entry.path())
+                }
+            }
+        }
+        let generation = highest
+            .checked_add(1)
+            .ok_or_else(|| io::Error::other("generation exhausted"))?;
+        let mut state = State {
+            v: 2,
+            install,
+            build: self.build()?,
+            generation,
+            capacity: CAPACITY,
+            owner: None,
+            account: None,
+            mode: Mode::Building,
+            next_slot: 1,
+            next_seq: 1,
+            pending: None,
+            crc32: None,
+        };
+        let stage = self.addons.parent().unwrap().join(STREAM_STAGE);
+        closed()?;
+        state.save(&self.journal)?;
+        if stage.try_exists()? {
+            ntfs::plain(&stage)?;
+            require(stage.join(OWNER).is_file(), "foreign stream staging path")?;
+            closed()?;
+            fs::remove_dir_all(&stage)?;
+        }
+        fs::create_dir(&stage)?;
+        File::create_new(stage.join(OWNER))?;
+        replace_file(stage.join("Cal.ttf"), FONT.calibration())?;
+        let bank = stage.join("Bank");
+        fs::create_dir(&bank)?;
+        let mut groups = HashSet::new();
+        for first in (1..=CAPACITY).step_by(GROUP.into()) {
+            let base = slot(&bank, first);
+            replace_file(&base, BLANK)?;
+            for i in first + 1..first + GROUP {
+                fs::hard_link(&base, slot(&bank, i))?;
+            }
+            let (volume, id, links) = ntfs::info(&base, false)?;
+            require(
+                volume == state.install.volume
+                    && groups.insert(id)
+                    && links == u32::from(GROUP)
+                    && fs::metadata(&base)?.len() == BLANK.len() as u64,
+                "bad stream hard-link group",
+            )?;
+        }
+        for j in 1..=STREAM_BELLS {
+            closed()?;
+            let path = self.bell(j);
+            ntfs::plain(&self.signals)?;
+            if path.try_exists()? {
+                single(&path)?;
+            }
+            bells::empty(&path)?;
+            idle(&path)?;
+        }
+        closed()?;
+        fs::rename(&stage, self.stream.join(format!("{generation:08x}")))?;
+        closed()?;
+        for path in old {
+            closed()?;
+            fs::rename(path, &stage)?;
+            closed()?;
+            fs::remove_dir_all(&stage)?;
+        }
+        require(
+            self.build()? == state.build && self.install()? == state.install,
+            "install changed while provisioning",
+        )?;
+        closed()?;
+        state.mode = Mode::Ready;
+        state.save(&self.journal)
+    }
+}
+
+pub fn maintain(addons: &Path) -> io::Result<()> {
+    let closed = || {
+        require(
+            game::identity(addons) == game::Identity::None,
+            "game started during stream maintenance",
+        )
+    };
+    if closed().is_err() {
+        return Ok(());
+    }
+    Root::open(addons, &wow_companion_settings::made_dir()?)?.provision(closed)
+}
+
+fn slot(bank: &Path, n: u16) -> PathBuf {
+    bank.join(format!("{n:05}.ttf"))
+}
+
+fn single(path: &Path) -> io::Result<()> {
+    require(ntfs::info(path, false)?.2 == 1, "stream file is shared")
+}
+
+pub fn idle(path: &Path) -> io::Result<()> {
+    single(path)?;
+    require(fs::metadata(path)?.len() == 0, "stream bell is busy")
+}
+
+pub struct Bank {
+    root: Root,
+    dir: PathBuf,
+    pub state: State,
+    font: Vec<u8>,
+}
+
+impl Bank {
+    pub fn open(addons: &Path) -> io::Result<Self> {
+        let data = wow_companion_settings::made_dir()?;
+        for p in [
+            data.join("stream.lock"),
+            addons.join(LINK).join("Signals/stream.lock"),
+        ] {
+            ntfs::plain(&p)?;
+        }
+        let root = Root::open(addons, &data)?;
+        let (account, pid, created) = Session::now(addons)?.owner(addons)?;
+        require(game::supported(addons)?, "unsupported client build")?;
+        Self::bind(root, account, pid, created)
+    }
+
+    fn bind(root: Root, account: Account, pid: u32, created: u64) -> io::Result<Self> {
+        let mut state = State::read(&root.journal)?;
+        require(pid != 0 && created != 0, "missing game identity")?;
+        require(
+            state.install == root.install()? && state.build == root.build()?,
+            "wrong stream install",
+        )?;
+        let owner = Owner {
+            pid,
+            created: created.to_string(),
+        };
+        match state.mode {
+            Mode::Ready => {
+                require(
+                    ntfs::stamp(&root.journal)? < created,
+                    "game started before bank was ready",
+                )?;
+                state.owner = Some(owner);
+                state.account = Some(account);
+                state.mode = Mode::Active;
+            }
+            Mode::Active => require(
+                state.owner.as_ref() == Some(&owner) && state.account.as_ref() == Some(&account),
+                "wrong stream owner",
+            )?,
+            _ => return Err(io::Error::other("stream bank unavailable")),
+        }
+        let generation = root.stream.join(format!("{:08x}", state.generation));
+        let dir = generation.join("Bank");
+        for p in [&root.stream, &generation, &dir] {
+            ntfs::plain(p)?
+        }
+        let cal = generation.join("Cal.ttf");
+        single(&cal)?;
+        require(
+            generation.join(OWNER).is_file() && fs::read(cal)? == FONT.calibration(),
+            "stream calibration changed",
+        )?;
+        let mut bank = Self {
+            root,
+            dir,
+            state,
+            font: vec![0; BLANK.len()],
+        };
+        if let Some(p) = bank.state.pending {
+            let end = p.first + p.count - 1;
+            for i in p.first..=end {
+                let path = slot(&bank.dir, i);
+                let valid = single(&path)
+                    .and_then(|()| fs::read(path))
+                    .and_then(|f| FONT.extract(&f))
+                    .is_ok_and(|bytes| wire::valid(&bytes, bank.state.generation, p.seq, i, end));
+                if !valid {
+                    bank.disable()?;
+                    return Err(io::Error::other("incomplete stream transaction"));
+                }
+            }
+        }
+        bank.finish()?;
+        Ok(bank)
+    }
+
+    pub fn check(&self) -> io::Result<()> {
+        let s = &self.state;
+        require(
+            self.join().live()
+                && self.root.install()? == s.install
+                && State::read(&self.root.journal)? == *s,
+            "stream ownership changed",
+        )
+    }
+
+    pub fn join(&self) -> Join {
+        let s = &self.state;
+        let owner = s.owner.as_ref().unwrap();
+        Join {
+            addons: self.root.addons.clone(),
+            account: s.account.clone().unwrap(),
+            pid: owner.pid,
+            created: owner.created.parse().unwrap(),
+            build: s.build.clone(),
+            generation: s.generation,
+            capacity: s.capacity,
+            next_slot: s.next_slot,
+            next_seq: s.next_seq,
+            on_write: super::joined,
+        }
+    }
+
+    pub fn bell(&self, j: u16) -> io::Result<PathBuf> {
+        ntfs::plain(&self.root.signals)?;
+        let path = self.root.bell(j);
+        bells::patiently(&path, "inspect stream bell", || single(&path))?;
+        Ok(path)
+    }
+
+    pub fn reserve(&mut self, count: u16) -> io::Result<()> {
+        let s = &mut self.state;
+        require(
+            s.pending.is_none() && (1..=6).contains(&count) && s.next_slot + count <= CAPACITY + 1,
+            "stream bank exhausted",
+        )?;
+        s.pending = Some(Pending {
+            first: s.next_slot,
+            count,
+            seq: s.next_seq,
+        });
+        s.next_slot += count;
+        s.next_seq += 1;
+        s.save(&self.root.journal)
+    }
+
+    pub fn swap(&mut self, n: u16, frame: &[u8]) -> io::Result<()> {
+        for p in self.dir.ancestors().take_while(|p| *p != self.root.addons) {
+            ntfs::plain(p)?;
+        }
+        let path = slot(&self.dir, n);
+        ntfs::plain(&path)?;
+        require(fs::read(&path)? == BLANK, "stream slot is not blank")?;
+        FONT.encode(frame, &mut self.font)?;
+        bells::patiently(&path, "publish font", || replace_file(&path, &self.font))
+    }
+
+    pub fn finish(&mut self) -> io::Result<()> {
+        self.state.pending = None;
+        self.state.save(&self.root.journal)
+    }
+
+    pub fn disable(&mut self) -> io::Result<()> {
+        self.state.mode = Mode::Disabled;
+        self.state.save(&self.root.journal)
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn ntfs_launch_races_transactions_and_takeover() -> io::Result<()> {
+        let base = std::env::temp_dir().join(format!("wc-stream-{}", std::process::id()));
+        fs::create_dir(&base)?;
+        let addons = base.join("Interface/AddOns");
+        let link = addons.join(LINK);
+        fs::create_dir_all(link.join("Signals"))?;
+        fs::create_dir(addons.join(context::AGENT))?;
+        File::create_new(addons.join(context::AGENT).join(OWNER))?;
+        File::create_new(link.join(OWNER))?;
+        fs::write(link.join("Build.lua"), "WowCompanion_Build = \"test\"")?;
+        let open = || Root::open(&addons, &base);
+        let root = open()?;
+        assert!(open().is_err());
+        assert!(
+            root.provision(|| Err(io::Error::other("live install")))
+                .is_err()
+        );
+        assert!(!root.journal.exists());
+        root.provision(|| Ok(()))?;
+        let dir = root.stream.join("00000001/Bank");
+        let mut groups = HashSet::new();
+        let mut id = 0;
+        for n in 1..=CAPACITY {
+            let path = slot(&dir, n);
+            let (_, file, links) = ntfs::info(&path, false)?;
+            if (n - 1) % GROUP == 0 {
+                id = file;
+                assert!(groups.insert(id))
+            }
+            assert_eq!(
+                (file, links, fs::metadata(path)?.len()),
+                (id, 512, BLANK.len() as u64)
+            );
+        }
+        assert_eq!(groups.len(), 16);
+        for j in 1..=16 {
+            idle(&root.bell(j))?;
+        }
+        let journal = root.journal.clone();
+        let account = Account(base.join("account"));
+        let created = ntfs::stamp(&journal)? + 1;
+        let bind = |root| Bank::bind(root, account.clone(), 77, created);
+        assert!(Bank::bind(root, account.clone(), 77, created - 1).is_err());
+        let mut bank = bind(open()?)?;
+        for count in 1..=6 {
+            let k = bank.state.next_slot;
+            let q = bank.state.next_seq;
+            let records = (0..count)
+                .map(|i| {
+                    let mut v = wire::example(i);
+                    v.preview = "x".repeat(696);
+                    wire::Record::new(v).unwrap()
+                })
+                .collect::<Vec<_>>();
+            let frames = wire::batch(&records, 1, q, k)?;
+            assert_eq!(frames.len(), count as usize);
+            let end = k + u16::from(count) - 1;
+            let mut step = 0;
+            let advanced = Cell::new(false);
+            let bell = bank.bell(q)?;
+            super::super::publish(
+                &mut bank,
+                &frames,
+                |_| {
+                    idle(&bell)?;
+                    if step > 0 {
+                        assert!(advanced.get());
+                        assert_eq!(
+                            State::read(&journal)?.pending,
+                            Some(Pending {
+                                seq: q,
+                                first: k,
+                                count: count.into()
+                            })
+                        );
+                        for i in k..=end {
+                            assert_eq!(fs::read(slot(&dir, i))? != BLANK, end - i < step - 1);
+                        }
+                    }
+                    step += 1;
+                    Ok(())
+                },
+                |join| {
+                    let j = join.unwrap();
+                    assert_eq!((j.next_slot, j.next_seq), (end + 1, q + 1));
+                    advanced.set(true);
+                },
+            )?;
+            assert_eq!(step, u16::from(count) + 2);
+            assert_eq!(fs::read(bell)?, bells::bell());
+            assert!(State::read(&journal)?.pending.is_none());
+        }
+        let k = bank.state.next_slot;
+        let q = bank.state.next_seq;
+        let frames = wire::batch(&[wire::Record::new(wire::example(1)).unwrap()], 1, q, k)?;
+        bank.reserve(1)?;
+        bank.swap(k, &frames[0])?;
+        drop(bank);
+        assert!(Bank::bind(open()?, account.clone(), 77, created + 1).is_err());
+        assert!(Bank::bind(open()?, Account(base.clone()), 77, created).is_err());
+        let mut bank = bind(open()?)?;
+        assert_eq!(bank.state.next_slot, k + 1);
+        assert!(bank.state.pending.is_none());
+        idle(&bank.bell(q)?)?;
+        let before = std::time::Instant::now();
+        let mut cleanup = super::super::leftover(&bank)?;
+        let latest = cleanup.iter().copied().flatten().max().unwrap();
+        super::super::clean(
+            &mut bank,
+            &mut cleanup,
+            before + super::super::COOLDOWN - std::time::Duration::from_millis(1),
+        )?;
+        for j in 1..=6 {
+            assert_eq!(fs::metadata(bank.bell(j)?)?.len(), 192044);
+        }
+        super::super::clean(&mut bank, &mut cleanup, latest)?;
+        for j in 1..=16 {
+            idle(&bank.bell(j)?)?;
+        }
+        let missing = slot(&dir, k + 1);
+        fs::remove_file(missing)?;
+        let frames = wire::batch(
+            &[wire::Record::new(wire::example(2)).unwrap()],
+            1,
+            q + 1,
+            k + 1,
+        )?;
+        assert!(super::super::publish(&mut bank, &frames, |_| Ok(()), |_| {}).is_err());
+        idle(&bank.bell(q + 1)?)?;
+        drop(bank);
+        assert!(bind(open()?).is_err());
+        assert_eq!(State::read(&journal)?.mode, Mode::Disabled);
+        let bytes = fs::read_to_string(&journal)?;
+        for bad in [
+            bytes.replace("test", "evil"),
+            bytes.replace("\"v\":2", "\"v\":2,\"extra\":1"),
+            "{}".to_owned(),
+        ] {
+            fs::write(&journal, bad)?;
+            assert!(bind(open()?).is_err());
+        }
+        fs::remove_file(&journal)?;
+        assert!(bind(open()?).is_err());
+        let root = open()?;
+        assert!(
+            root.provision(|| require(!root.stream.join("00000002").exists(), "racing launch"))
+                .is_err()
+        );
+        assert_eq!(State::read(&journal)?.mode, Mode::Building);
+        assert!(dir.exists());
+        root.provision(|| Ok(()))?;
+        assert!(!dir.exists());
+        assert_eq!(State::read(&journal)?.generation, 3);
+        drop(root);
+
+        // Each crash starts with its own clean journal snapshot. A single
+        // missing successor or an unpublished first slot forbids recovery.
+        let ready = fs::read(&journal)?;
+        let records: Vec<_> = (0..6)
+            .map(|i| {
+                let mut view = wire::example(i);
+                view.preview = "w".repeat(696);
+                wire::Record::new(view).unwrap()
+            })
+            .collect();
+        let frames = wire::batch(&records, 3, 1, 1)?;
+        let new_owner = || Bank::bind(open()?, account.clone(), 99, u64::MAX);
+        let mut bank = new_owner()?;
+        bank.reserve(6)?;
+        let reservation = fs::read(&journal)?;
+        for n in (1..=6).rev() {
+            drop(bank);
+            assert!(new_owner().is_err());
+            // Restore the pre-crash image and continue the interrupted writer.
+            fs::write(&journal, &reservation)?;
+            let root = open()?;
+            let state = State::read(&journal)?;
+            bank = Bank {
+                dir: root.stream.join("00000003/Bank"),
+                root,
+                state,
+                font: vec![0; BLANK.len()],
+            };
+            bank.swap(n, &frames[n as usize - 1])?;
+        }
+        drop(bank);
+        let bank = new_owner()?;
+        assert_eq!(bank.state.next_slot, 7);
+        let path = bank.bell(1)?;
+        idle(&path)?;
+        bells::ring(&path)?;
+        drop(bank);
+        fs::write(&journal, &reservation)?;
+        let mut bank = new_owner()?;
+        assert_eq!(bank.state.next_seq, 2);
+        let mut cleanup = super::super::leftover(&bank)?;
+        let due = cleanup[0].unwrap();
+        use std::os::windows::fs::OpenOptionsExt;
+        let held = File::options().read(true).share_mode(1).open(&path)?;
+        assert!(super::super::clean(&mut bank, &mut cleanup, due).is_err());
+        assert_eq!(State::read(&journal)?.mode, Mode::Disabled);
+        drop(held);
+        drop(bank);
+        fs::write(&journal, &ready)?;
+        let mut invalid = State::read(&journal)?;
+        invalid.next_slot = 8;
+        invalid.save(&journal)?;
+        assert!(new_owner().is_err());
+        fs::remove_dir_all(base)
+    }
+}

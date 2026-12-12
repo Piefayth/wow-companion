@@ -23,6 +23,8 @@ fn ledger() -> Option<PathBuf> {
 }
 
 pub const OWNER: &str = ".wow-companion-owner";
+/// A generation interrupted before promotion lives outside AddOns.
+pub const STREAM_STAGE: &str = ".wow-companion-stream";
 
 /// Keep one open throughout install. A staged folder is ours before its name
 /// becomes visible, and a retired folder leaves its name before it is erased.
@@ -161,6 +163,11 @@ impl Changes {
             let folders = owned(&root).unwrap_or_default();
             changes.saved.extend(saved_data(&root, &folders));
             changes.folders.extend(folders);
+            if let Some(stage) = root.parent().map(|dir| dir.join(STREAM_STAGE)) {
+                if fs::symlink_metadata(&stage).is_ok_and(|m| m.is_dir() && !m.is_symlink()) && stage.join(OWNER).is_file() {
+                    changes.folders.push(stage);
+                }
+            }
         }
         changes.folders.sort();
         changes.folders.dedup();

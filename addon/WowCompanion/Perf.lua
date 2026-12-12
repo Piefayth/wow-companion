@@ -29,13 +29,31 @@ do
 	K.spans = K.spans or {}                         -- label -> { n, total, max, at }
 	K.frame, K.last = K.frame or {}, K.last or {}  -- label -> ms in this frame, and in the one before
 
+	-- GetTime is constant during a rendered frame, including timer callbacks
+	-- before OnUpdate. Charge only outer calls to the current frame.
+	function P.Used(label)
+		local frame = GetTime()
+		if K.at ~= frame then K.at, K.used = frame, 0 end
+		local span = K.spans[label]
+		return K.used, span and span.frame == frame and span.used or 0
+	end
+
 	function P.Call(label, fn, ...)
-		local t = clock()
-		local ok, a, b, c, d = pcall(fn, ...)
-		local ms = clock() - t
 		label = label or "?"
 		local s = K.spans[label]
 		if not s then s = { n = 0, total = 0, max = 0 }; K.spans[label] = s end
+		local outer, first = not K.timing, not s.timing
+		if outer then P.Used() end
+		K.timing, s.timing = true, true
+		local t = clock()
+		local ok, a, b, c, d = pcall(fn, ...)
+		local ms = clock() - t
+		if outer then K.timing, K.used = nil, K.used + ms end
+		if first then
+			s.timing = nil
+			s.used = (s.frame == K.at and s.used or 0) + ms
+			s.frame = K.at
+		end
 		s.n, s.total = s.n + 1, s.total + ms
 		if ms > s.max then s.max, s.at = ms, time() end
 		K.frame[label] = (K.frame[label] or 0) + ms

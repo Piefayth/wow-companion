@@ -117,6 +117,7 @@ pub(crate) fn wind_down() {
         thread::sleep(Duration::from_millis(100));
     }
     crate::agent::execution::hand_over();
+    crate::stream::close();
     // what is queued for the game goes out first (lines are in the mailbox
     // anyway); from here this copy sends nothing, since the next one may
     if let Err(err) = crate::channel::close() { eprintln!("{err}"); }

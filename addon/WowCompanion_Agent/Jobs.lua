@@ -4,22 +4,8 @@
 --   hearing: Cancel (the words are dropped when they arrive)
 --   queued:  Send now (ends the running request so this one starts), Cancel
 --   working: Cancel (ends the agent)
--- The game cannot write to the PC while it runs, so a button draws a command on
--- the data strip ("WCCMD <nonce> <verb> <slot> [job]"), which the companion
--- watches (src/strip.rs serve, src/requests.rs watch_commands). So while the
--- companion is not heard (its heartbeat) every live job reads "companion not
--- heard from", with no seconds or progress, and its buttons are greyed.
---
--- The PC's ledger (src/jobs.rs) is the truth: every request is a job whose id
--- never repeats, moving one way, hearing -> queued -> running -> answered |
--- cancelled | failed, and every message about one carries `job` and `state`.
--- Here the whole rule is: keep each job's state, and take a message's state
--- only when it ranks above what is held, never once an end is held. A late,
--- repeated or reordered message then changes nothing; none can undo another.
--- Everything shown (queued marks, the running X, tombstones) derives from it.
--- A cancel is a pending intent on top, resolved by whatever end the job reaches.
--- This file draws JobsModel.lua's model, and the window's one legend: every tab's keys, in one
--- order.
+-- Commands use Link's command sink. Mail owns job transitions. Stream paints
+-- only the existing live strings and never rebuilds controls or changes focus.
 
 local K = WC.Kept("Agent/Jobs")
 local jobs = {} -- the model's jobs (JobsModel.lua), once it is made
@@ -55,6 +41,7 @@ local function getModel()
 		audit = audit,
 		store = WowCompanionAgentDB.jobModel,
 		lines = WowCompanionAgentDB.lines,
+		demand = function(running) WC.Send("STREAM_DEMAND", running) end,
 		changed = function()
 			if WC.Jobs.Refresh then WC.Jobs.Refresh() end
 			WC.Send("JOBS_CHANGED")
@@ -69,7 +56,11 @@ local RANK_LIVE = { hearing = true, queued = true, running = true }
 local refresh
 WC.Jobs = WC.Jobs or {}
 -- the companion heard again, or lost: every live line redrawn (Link's Status.lua)
-WC.Module("Jobs"):On("COMPANION_HEARD", function() if model then model:changed() end end)
+WC.Module("Jobs"):On("COMPANION_HEARD", function(heard)
+	if not model then return end
+	if not heard then model:Preview(nil) end
+	model:changed()
+end)
 
 -- small icon buttons on the lines that already say what is going on: the
 -- game's own art, named in a tooltip; one family of flat icons from the game's
@@ -176,9 +167,73 @@ ticker:SetScript("OnUpdate", function(_, dt)
 	if getModel() then WC.Perf.Call("Jobs tick", WC.Safely, "jobs Tick", model.Tick, model) end
 end)
 
--- the waiting line (hearing you / working) gets an X at its end; each queued
--- message's own header line in the transcript gets a play and an X
--- one X per clip being heard, cancelling its job
+-- A dirty snapshot only changes the three reserved strings and the panel caption.
+local phases = { [0] = "Starting", "Thinking", "Working", "Helper", "Writing", "Compacting", "Continuing", "Finishing", "Problem" }
+local tools = { "Read", "Search", "Web", "Command", "Edit", "Helper", "Tool" }
+
+local function caption(slot, text)
+	if WC.Panel and WC.Panel.SetRunCaption then WC.Panel.SetRunCaption(slot, text) end
+end
+
+local deferred
+local function blocked()
+	if not InCombatLockdown() then return false end
+	if not deferred then
+		deferred = true
+		WC.AfterCombat(function()
+			deferred = nil
+			WC.Jobs.Refresh()
+		end)
+	end
+	return true
+end
+
+function WC.Jobs.PaintPreview(slot)
+	if blocked() then return end
+	local t = transcriptNow()
+	if not t or t.batching or not t.scroll:IsVisible() then return end
+	local live = t.live
+	if not live or live.slot ~= slot then caption(slot, nil) return end
+	local v = getModel() and model.views[slot]
+	local status = live.status
+	if not v or status then
+		caption(slot, nil)
+		t:SetLive(live, status or live.fallback)
+		live.head.fs:SetText(live.header)
+		live.painted = nil
+		return
+	end
+	local age = WC.Jobs.Age(live.since)
+	if live.painted == v.revision and live.round == v.round and live.attempt == v.attempt
+		and live.age == age and live.width == live.line.fs:GetWidth() then return end
+	live.width = live.line.fs:GetWidth()
+	live.painted, live.round, live.attempt, live.age = v.revision, v.round, v.attempt, age
+	local parts = { live.header, age .. "s", v.phase == 2 and v.caption == "Activity" and "Activity" or phases[v.phase] }
+	if v.tool > 0 then parts[#parts + 1] = tools[v.tool] end
+	if v.active_tools > 0 then parts[#parts + 1] = v.active_tools .. (v.active_tools == 1 and " tool" or " tools") end
+	if v.active_helpers > 0 then parts[#parts + 1] = v.active_helpers .. (v.active_helpers == 1 and " helper" or " helpers") end
+	local body = v.preview ~= "" and v.preview or v.detail
+	t:SetLive(live, body, table.concat(parts, "  "), v.omitted)
+	caption(slot, v.caption)
+end
+
+function WC.Jobs.Preview(view)
+	if not getModel() or not model:Preview(view) then return end
+	WC.Jobs.PaintPreview(view and view.slot or WowCompanion_ViewSlot())
+end
+
+function WC.Jobs.RunCaption(slot)
+	local t = transcriptNow()
+	local live = t and t.live
+	local view = live and live.slot == slot and live.painted and model and model.views[slot]
+	return view and view.caption
+end
+
+function WC.Jobs.Invalidate(slot)
+	if getModel() then model.views[slot] = nil end
+	caption(slot, nil)
+end
+
 local hearXs = {}
 local pairsPool = {}
 
@@ -234,45 +289,29 @@ refresh = function()
 	-- changed in place, holding the ids of every job it ran
 	local _, entry = model:Work(view)
 	local live = transcript0.live
-	if live and (live.slot ~= view or not entry) then
-		-- its end word is its jobs' (EndOf); a reply takes the entry's place.
-		-- None when the view moved while it still runs: the transcript is redrawn
+	if live and (live.slot ~= view or not entry or live.lead and entry.lead and live.lead ~= entry.lead) then
 		local word = live.slot == view and model:EndOf(live.ids)
-		if word then
-			local ended = word == "answered" and (GREY .. "answered below|r") or WORDS[word]
-			transcript0:EndLive(live, ended, word == "answered" or word == "too late")
-		end
-		transcript0.live, live = nil, nil
+		caption(live.slot, nil)
+		transcript0:EndLive(live, WORDS[word], not word or word == "answered" or word == "too late")
+		live = nil
 	end
 	if entry then
-		local text
-		if entry.away then
-			text = GREY .. WC.Link.UNHEARD .. "|r"
-		else
-			local doing = tostring(entry.text):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-			-- a compaction holds the run up until it ends (Agent.lua's context)
-			if WC.Companion.compacting(view) then doing = "compacting the conversation" end
-			-- the seconds first: a line cut short keeps them, so a long doing never looks stuck
-			text = ("%ds  %s%s"):format(WC.Jobs.Age(entry.since), doing, dots)
-			local status = model:WorkStatus(view)
-			if status then text = WORDS[status] end
+		if not live then
+			live = transcript0:AddLive("", "")
+			live.slot, live.stamp = view, stamp
+			transcript0.live = live
 		end
 		local label = WC.Companion.engineLabel and WC.Companion.engineLabel(view) or "Claude"
-		if not live then
-			live = transcript0:AddLive("|cffffd100" .. label .. "|r" .. stamp, text)
-			live.slot, live.ids, live.label = view, {}, label
-			transcript0.live = live
-		else
-			if live.label ~= label and live.head and live.head.fs then
-				live.label = label
-				live.head.fs:SetText("|cffffd100" .. label .. "|r" .. stamp)
-			end
-			transcript0:SetLive(live, text)
-		end
-		live.held = live.held or {}
-		for _, id in ipairs(entry.ids) do
-			if not live.held[id] then live.held[id], live.ids[#live.ids + 1] = true, id end
-		end
+		local header = "|cffffd100" .. label .. "|r" .. live.stamp
+		if header ~= live.header then live.painted = nil end
+		live.header, live.ids, live.lead, live.since = header, entry.ids, entry.lead, entry.since
+		local status = model:WorkStatus(view)
+		live.status = entry.away and (GREY .. WC.Link.UNHEARD .. "|r") or WORDS[status]
+			or WC.Companion.compacting(view) and "compacting the conversation"
+		local leader = model:Job(entry.lead)
+		local doing = leader and leader.text or (not entry.view and entry.text) or "thinking"
+		live.fallback = ("%ds  %s"):format(WC.Jobs.Age(entry.since), doing:gsub("[\r\n]", " "):gsub("|", "||"))
+		WC.Jobs.PaintPreview(view)
 	end
 	for _, job in ipairs(heard) do
 		if #items >= #ghosts then break end
@@ -318,7 +357,7 @@ refresh = function()
 		end
 	end
 	local scroll = transcript0.scroll
-	local following = scroll:GetVerticalScroll() >= scroll:GetVerticalScrollRange() - 30
+	local following = scroll:GetVerticalScroll() >= scroll:GetVerticalScrollRange() - 4
 	-- a scroll frame only redraws its child's new area when told
 	local want = math.max(y, base, 1)
 	if math.abs((transcript0.content:GetHeight() or 0) - want) > 0.5 then
@@ -420,7 +459,8 @@ end
 -- not re-entered: adding the work's entry adds rows, and rows ask to refresh
 local refreshing = false
 WC.Jobs.Refresh = function()
-	if refreshing then return end
+	local t = transcriptNow()
+	if refreshing or t and (t.batching or t.deferred or t.holding) or blocked() then return end
 	refreshing = true
 	WC.Perf.Call("Jobs refresh", refresh)
 	refreshing = false

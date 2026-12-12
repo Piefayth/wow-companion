@@ -1,5 +1,5 @@
--- WowCompanion_Link: the bridge to the companion on the PC. The companion writes
--- everything it sends into one inbox, the mailbox's Mail.lua (src/inbox.rs), and
+-- Link delivers authoritative Mail first. Stream.lua reads disposable previews
+-- only after joining from a fresh write. The companion writes Mail.lua and
 -- "rings" a bell sound file; we hear the bell and load the next slot addon
 -- (WowCompanion_S001...), which reads the inbox. Every message is handed to the
 -- handler registered for its kind (WC.Link.Handle): this file handles the
@@ -661,6 +661,7 @@ end
 -- docs/proposals/reliable-channel.md): a slot spent, nothing lost. Writes of an
 -- earlier session are never handled again. `bell` is what the poll saw when it
 -- took the slot (check); every take is audited with it.
+local floor
 local function receive(bell)
 	local slot = nextSlot
 	nextSlot = nextSlot + 1
@@ -688,6 +689,7 @@ local function receive(bell)
 			end
 		end
 	end
+	if floor and last > floor then WC.Stream.Join(inbox.stream, last) end
 	askReload()
 end
 
@@ -801,6 +803,13 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		-- src/inbox.rs), its lines (every one the game has not saved yet) applied
 		-- as a write's; then the bells, polled until the session ends
 		local mail = WowCompanion_Mail
+		if type(mail) == "table" and type(mail.session) == "number" and mail.session >= 1
+			and mail.session % 1 == 0 and type(mail.bell) == "number" and mail.bell % 1 == 0
+			and mail.bell >= 0 and mail.bell <= BELLS and WC.Stream then
+			local repeated = mail.session == WowCompanionLinkDB.loads
+			floor = repeated and mail.bell or 0
+			WC.Stream.Bootstrap(repeated, mail.stream)
+		end
 		WowCompanion_Mail = nil
 		if type(mail) == "table" then
 			for _, line in ipairs(type(mail.lines) == "table" and mail.lines or {}) do
@@ -814,7 +823,12 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		end
 		enteredAt = GetTime()
 		pollFrame:SetScript("OnUpdate", function(_, elapsed)
+			local slot = nextSlot
 			WC.Perf.Call("Link bells", safely, "slot bells", check, elapsed)
+			if floor then
+				local used, stream = WC.Perf.Used("Link stream")
+				WC.Stream.Tick(elapsed, nextSlot ~= slot, debugprofilestop() + math.min(5-stream, 8-used))
+			end
 		end)
 		frame:UnregisterEvent("PLAYER_ENTERING_WORLD")
 	elseif event == "PLAYER_LOGOUT" then

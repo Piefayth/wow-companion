@@ -94,6 +94,14 @@ function P.Frame()
 	return K.ui and K.ui.root or _G.WowCompanionPanel
 end
 
+-- No navigation or layout work on a draft. The header reserves its own column.
+function P.SetRunCaption(slot, caption)
+	local ui = K.ui
+	if not ui or not ui.run or slot ~= currentSlot() or not ui.root:IsShown() or not P.IsOpen(slot) then return end
+	local literal = (caption or ""):gsub("[\r\n]", " "):gsub("|", "||")
+	ui.run:SetText(literal)
+end
+
 function P.Prepare(frame)
 	return ensureUI(frame or (WC.Companion and WC.Companion.built and WC.Companion.built()))
 end
@@ -240,6 +248,10 @@ ensureUI = function(frame)
 	ui.title = S.Font(panel, S.FONT.title)
 	ui.title:SetJustifyH("LEFT")
 	ui.title:SetWordWrap(false)
+	ui.run = S.Font(panel, S.FONT.caption, S.DIM)
+	ui.run:SetJustifyH("RIGHT")
+	ui.run:SetWordWrap(false)
+	ui.run:SetWidth(112)
 	ui.status = S.Font(panel, S.FONT.caption, S.DIM)
 	ui.status:SetJustifyH("RIGHT")
 	ui.status:SetWordWrap(false)
@@ -666,13 +678,26 @@ draw = function()
 	ui.status:SetText(waiting)
 	local stateW = math.ceil(ui.status:GetStringWidth()) + pad
 	if not built.waiting then ui.status:SetText(count) end
+	local runW = ui.run:GetWidth()
+	local room = innerW - stateW - runW - pad
+	local names
+	local fits = room >= ui.title:GetUnboundedStringWidthForText(built.title or "Panel")
 	if K.nav and K.nav:Depth() > 1 then
+		names = {}
+		for i = 1, K.nav:Depth() do names[i] = K.nav:Entry(i).place.title or "Panel" end
+		-- PageHeader reserves 24 for Back and a 6-unit gap before the trail.
+		fits = ui.subHeader.trail:Fits(names, room - 30)
+	end
+	ui.run:SetShown(fits)
+	ui.run:ClearAllPoints()
+	ui.run:SetPoint("RIGHT", ui.panel, "TOPRIGHT", -pad - stateW, -pad - ui.subHead:GetHeight() / 2 + S.HeadLine(S.SIZE.caption))
+	if fits then stateW = stateW + runW + pad end
+	P.SetRunCaption(currentSlot(), WC.Jobs and WC.Jobs.RunCaption(currentSlot()))
+	if names then
 		ui.title:Hide()
 		ui.subHead:ClearAllPoints()
 		ui.subHead:SetPoint("TOPLEFT", ui.panel, "TOPLEFT", pad, -y)
 		ui.subHead:SetPoint("TOPRIGHT", ui.panel, "TOPRIGHT", -pad - stateW, -y)
-		local names = {}
-		for i = 1, K.nav:Depth() do names[i] = K.nav:Entry(i).place.title or "Panel" end
 		ui.subHeader:Draw(names)
 		ui.subHead:Show()
 	else

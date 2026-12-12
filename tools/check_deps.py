@@ -324,9 +324,14 @@ def _strip_rust_tests(text):
 def _rust_crate(src_dir, prefix="", check_root=False):
     def read(p):
         return open(p, encoding="utf-8", errors="replace").read()
-    mods = {os.path.basename(p)[:-3]: "\n".join([read(p)] + [read(sub) for sub in sorted(
-                glob.glob(os.path.join(src_dir, os.path.basename(p)[:-3], "**", "*.rs"), recursive=True))])
-            for p in glob.glob(os.path.join(src_dir, "*.rs"))}
+    names = {os.path.basename(p)[:-3] for p in glob.glob(os.path.join(src_dir, "*.rs"))}
+    names.update(os.path.basename(os.path.dirname(p)) for p in glob.glob(os.path.join(src_dir, "*", "mod.rs")))
+    mods = {}
+    for name in names:
+        root = os.path.join(src_dir, name)
+        paths = ([root + ".rs"] if os.path.isfile(root + ".rs") else [])
+        paths.extend(sorted(glob.glob(os.path.join(root, "**", "*.rs"), recursive=True)))
+        mods[name] = "\n".join(map(read, paths))
     graph, out = {}, []
     for name, raw in mods.items():
         text = _strip_rust_tests(raw)

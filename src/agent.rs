@@ -13,6 +13,8 @@ use crate::{data::notes_file, hook::NOTES_CAP};
 
 pub(crate) mod engine;
 mod panel;
+mod progress;
+pub use progress::{Progress, Tool};
 mod spoken;
 
 pub use spoken::Spoken;
@@ -38,16 +40,6 @@ const ROUND_ENV: &str = "WOW_COMPANION_ROUND";
 // Real work (researching and installing an addon, restarting the game, changing
 // the addon) takes many tool calls; a short answer still takes one.
 const TURNS: &str = "60";
-
-/// What a run tells the player while it works.
-pub enum Progress<'a> {
-    /// a progress line: what it is doing now
-    Doing(&'a str),
-    /// its conversation is being compacted (asked for, or at the threshold)
-    Compacting,
-    /// the compaction is done: the conversation's size now, in tokens
-    Compacted(u64),
-}
 
 /// Append a thinking round's stream to `think[-<slot>].log`.
 pub(super) fn append_thinking_log(slot: &str, job: u64, engine: Option<&str>, body: &str) {
@@ -265,7 +257,7 @@ pub(crate) fn reflect(slot: &str, setup: &str, said: &str, thinking: Option<&str
     let mut session = Session::resumed_slot(slot);
     session.setup = setup.to_string();
     let said = Sender::Companion.said(said);
-    let shown = |event: Progress| if let Progress::Doing(doing) = event { println!("  ... {doing}") };
+    let shown = |event: Progress| if let Progress::Start { label: doing, .. } = event { println!("  ... {doing}") };
     session.thinking = thinking.unwrap_or_default().to_string();
     session.model = turn.unwrap_or_default().to_string();
     for round in 0..2 {
@@ -338,12 +330,10 @@ pub(crate) mod execution {
     //! One conversation owner drains its ledger queue, following an existing
     //! round first. Handover waits for owners to leave at durable boundaries.
 
-    use std::{fs, io, path::Path, sync::{RwLock, atomic::{AtomicBool, Ordering}}, thread, time::{Duration, Instant}};
+    use std::{fs, io, path::Path, sync::{RwLock, atomic::{AtomicBool, Ordering}}};
     use crate::{agent, channel::send, context::agent_context, crash, jobs, ledger::{self, Work}, message::Msg, runs::{self, Phase, Run}};
     use wow_companion_voice as voice;
 
-    const PROGRESS_EVERY: Duration = Duration::from_secs(15);
-    const PROGRESS_LIMIT: u32 = 16;
     const CONTINUES: u32 = 3;
 
     static LEAVING: AtomicBool = AtomicBool::new(false);
@@ -374,7 +364,10 @@ pub(crate) mod execution {
             let lead = match &work { Work::Resume(id) => *id, Work::Launch { lead, .. } => *lead };
             let _working = crash::working_on(lead);
             let run = match work {
-                Work::Resume(_) => Run::recover(lead, &slot)?,
+                Work::Resume(_) => match Run::recover(lead, &slot) {
+                    Ok(run) => run,
+                    Err(err) => { crash::failed(lead, &err)?; continue }
+                },
                 Work::Launch { jobs, said, think, .. } => {
                     voice::mark(&format!("agent starting [{slot}]"));
                     let started = match think {
@@ -383,11 +376,11 @@ pub(crate) mod execution {
                     };
                     let run = match started {
                         Ok(run) => run,
-                        Err(err) => { crash::failed(lead, &err.to_string())?; continue }
+                        Err(err) => { crash::failed(lead, &err)?; continue }
                     };
                     for id in jobs {
                         send(&Msg::new("progress").flag("started", true).text("text", "thinking")
-                            .text("slot", &slot).int("job", id).text("state", "running"));
+                            .text("slot", &slot).int("job", id).text("state", "running").launch(lead, run.attempt().unwrap()));
                     }
                     run
                 }
@@ -402,7 +395,7 @@ pub(crate) mod execution {
                     runs::finished(lead);
                     reset?;
                 }
-                Err(err) => crash::failed(lead, &err.to_string())?,
+                Err(err) => crash::failed(lead, &err)?,
             }
         }
         Ok(())
@@ -411,62 +404,7 @@ pub(crate) mod execution {
     fn follow(addons: &Path, session: &mut agent::Session, mut run: Run) -> io::Result<Option<crate::message::Line>> {
         let slot = session.slot.clone();
         let lead = run.job;
-        let result = {
-            // Progress goes to the window, newest only, every PROGRESS_EVERY at most:
-            // each update costs a slot. A line marked `now` (a thinking time's
-            // hand-off) goes at once, so the next one cannot replace it unseen. Its own
-            // thread, so the agent never waits on the game; it ends the moment the
-            // request does, so a reply never waits on it.
-            let (tell, heard) = std::sync::mpsc::channel::<(String, bool)>();
-            let courier = {
-                let slot = session.slot.clone();
-                thread::spawn(move || {
-                    let mut sent = 0;
-                    while let Ok((mut latest, mut now)) = heard.recv() {
-                        let due = Instant::now() + PROGRESS_EVERY;
-                        while !now {
-                            match heard.recv_timeout(due.saturating_duration_since(Instant::now())) {
-                                Ok(newer) => (latest, now) = newer,
-                                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
-                                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
-                            }
-                        }
-                        if sent < PROGRESS_LIMIT {
-                            let progress = Msg::new("progress").text("text", &latest).text("slot", &slot).int("job", lead);
-                            send(&progress);
-                            sent += 1;
-                        }
-                    }
-                })
-            };
-            // the window the conversation's size is of, as its last answer reported
-            let window = session.context.map(|(_, window)| window);
-            let mut progress = |event: agent::Progress| match event {
-                agent::Progress::Doing(doing) => {
-                    voice::mark(&format!("agent: {}", doing.chars().take(60).collect::<String>()));
-                    println!("  ... {doing}");
-                    let _ = tell.send((doing.to_string(), false));
-                }
-                // a compaction is the conversation's state, told at once on the
-                // context message, not a progress line waiting its turn
-                agent::Progress::Compacting => {
-                    println!("  ... compacting the conversation");
-                    send(&Msg::new("context").text("slot", &slot).flag("compacting", true));
-                }
-                agent::Progress::Compacted(tokens) => {
-                    println!("  ... compacted to {tokens} tokens");
-                    let mut msg = Msg::new("context").text("slot", &slot).int("tokens", tokens);
-                    if let Some(window) = window {
-                        msg = msg.int("window", window);
-                    }
-                    send(&msg);
-                }
-            };
-            let result = rounds(addons, session, &mut run, &mut progress, |text| { let _ = tell.send((text, true)); });
-            drop(tell);
-            let _ = courier.join();
-            result
-        };
+        let result = rounds(addons, session, &mut run);
         if !ledger::active(&slot, lead) || result.is_err() {
             run.cancel()?;
         }
@@ -479,21 +417,21 @@ pub(crate) mod execution {
         ledger::accept(line, lead, &answer.modules, look, answer.fresh.then_some(run.engine.as_str()))
     }
 
-    fn rounds(addons: &Path, session: &mut agent::Session, run: &mut Run, mut progress: impl FnMut(agent::Progress),
-              handoff: impl Fn(String)) -> io::Result<Option<agent::Spoken>> {
+    fn rounds(addons: &Path, session: &mut agent::Session, run: &mut Run) -> io::Result<Option<agent::Spoken>> {
         loop {
             let stop = || leaving() || !ledger::active(&run.slot, run.job);
-            let result = session.finish(run, &mut progress, stop);
+            let mut progress = agent::progress::Round::new(run, session.context.map(|(_, w)| w));
+            let result = session.finish(run, |fact| progress.reduce(fact), stop);
             if stop() { return Ok(None) }
             let (said, context) = match &run.phase {
                 Phase::Thinking { then } => {
                     match result {
-                        Ok(Some(thought)) => handoff(format!("thought: {}", thought.say)),
+                        Ok(Some(thought)) => progress.handoff(&format!("thought: {}", thought.say)),
                         Ok(None) => return Ok(None),
                         Err(err) if err.kind() == io::ErrorKind::QuotaExceeded => return Err(err),
                         Err(err) => {
                             runs::failed(run.job, &run.slot, &format!("its thinking time: {err}"));
-                            handoff(format!("the thinking time failed ({err})"));
+                            progress.handoff("Thinking failed. Starting the turn.");
                         }
                     }
                     (with_brief(&run.slot, then), agent_context(addons))
@@ -506,7 +444,6 @@ pub(crate) mod execution {
                         return Err(io::Error::other(format!(
                             "ran out of steps {} times in a row; what it did so far stands. Say \"continue\" to carry on.", CONTINUES + 1)));
                     }
-                    progress(agent::Progress::Doing(&format!("continuing ({round} of {CONTINUES})")));
                     (jobs::Sender::Companion.said("the step limit ended your last turn before you answered. Carry on where you left off, then answer as usual."), None)
                 }
             };

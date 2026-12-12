@@ -3,6 +3,7 @@
 -- under Lua 5.1 against thousands of random schedules (delivery reordered,
 -- repeated, dropped) and checks its invariants (needs lupa). Jobs.lua draws from it.
 --
+-- Only Mail advances jobs. A font can update a known leader's unsaved view.
 -- The design (docs/proposals/ledger.md, conversation-sync.md):
 -- * Job states are a join-semilattice: hearing < queued < running < an end,
 --   the first end wins. A message's state is taken only when it ranks higher.
@@ -32,7 +33,7 @@ M.RANK = RANK
 local RETRY_MS, TRIES = 4000, 3
 
 function M.new(deps)
-	local m = setmetatable({ deps = deps, jobs = {} }, M)
+	local m = setmetatable({ deps = deps, jobs = {}, views = {}, running = 0 }, M)
 	-- both are saved tables the caller owns: a table made here would be lost at
 	-- the next reload, and every line in the mailbox applied again
 	local store = assert(deps.store, "JobsModel: no store")
@@ -45,28 +46,45 @@ function M.new(deps)
 			store.jobs[id] = nil
 		else
 			m.jobs[id] = { id = id, slot = e.slot or "", state = e.state, asked = e.asked, at = deps.now(),
-				since = e.since, text = e.text }
+				since = e.since, text = e.text, lead = e.lead, attempt = e.attempt,
+				mailRound = e.mailRound, mailRevision = e.mailRevision }
+			if e.state == "running" then m.running = m.running + 1 end
 		end
 	end
+	if deps.demand then deps.demand(m.running > 0) end
 	return m
 end
 
 function M:audit(what, slot, detail) if self.deps.audit then self.deps.audit(what, slot, detail) end end
-function M:changed() if self.deps.changed then self.deps.changed() end end
+function M:changed()
+	if self.membership then
+		self.membership = nil
+		if self.deps.demand then self.deps.demand(self.running > 0) end
+	end
+	if self.deps.changed then self.deps.changed() end
+end
 
 function M:save(job)
 	self.store.jobs[job.id] = { slot = job.slot, state = job.state, asked = job.asked or nil,
-		since = job.since, text = job.text }
+		since = job.since, text = job.text, lead = job.lead, attempt = job.attempt,
+		mailRound = job.mailRound, mailRevision = job.mailRevision }
 end
 
 -- the one way a job's state changes
 function M:advance(id, slot, state)
 	if not id or not RANK[state] then return false end
 	local job = self.jobs[id]
-	if job and RANK[job.state] >= RANK[state] then return false end
+	if job and (slot and job.slot ~= slot or RANK[job.state] >= RANK[state]) then return false end
 	if not job then
 		job = { id = id, slot = slot or "", at = self.deps.now() }
 		self.jobs[id] = job
+	end
+	if job.state == "running" then
+		self.running, self.membership = self.running - 1, true
+		self:Drop(job)
+		job.closing = nil
+	elseif state == "running" then
+		self.running, self.membership = self.running + 1, true
 	end
 	job.state = state
 	-- when it began being heard, or worked on (wall ms): the board's seconds
@@ -78,6 +96,83 @@ function M:advance(id, slot, state)
 	if state ~= "queued" then job.sending = nil end
 	self:save(job)
 	return true
+end
+
+local function newer(view, round, revision)
+	return view.round > (round or -1) or (view.round == round and view.revision > revision)
+end
+
+function M:Drop(job)
+	local view = self.views[job.slot]
+	if view and view.lead == job.lead and view.attempt == job.attempt then
+		self.views[job.slot] = nil
+	end
+end
+
+function M:Preview(view)
+	if not view then
+		if not next(self.views) then return false end
+		self.views = {}
+		return true
+	end
+	local job = self.jobs[view.lead]
+	if not job or job.state ~= "running" or job.closing or job.slot ~= view.slot
+		or job.lead ~= job.id or job.attempt ~= view.attempt or not self:Heard()
+		or not newer(view, job.round, job.revision) or not newer(view, job.mailRound, job.mailRevision) then return false end
+	if not self.views[view.slot] then
+		local count = 0
+		for _ in pairs(self.views) do count = count + 1 end
+		if count >= 6 then return false end
+	end
+	job.round, job.revision = view.round, view.revision
+	self.views[view.slot] = view
+	return true
+end
+
+-- A started message and a load snapshot can supply identity at equal rank.
+function M:merge(entry, slot)
+	local id = tonumber(entry.job)
+	slot = entry.slot or slot or ""
+	self:advance(id, slot, entry.state)
+	local job = self.jobs[id]
+	if not job or job.slot ~= slot or RANK[job.state] == 3 then return end
+	if entry.state == "running" and entry.lead and entry.attempt then
+		if job.lead and (job.lead ~= entry.lead or job.attempt > entry.attempt) then return end
+		if job.attempt ~= entry.attempt then
+			self:Drop(job)
+			job.lead, job.attempt = entry.lead, entry.attempt
+			job.round, job.revision, job.mailRound, job.mailRevision, job.text = nil, nil, nil, nil, nil
+			self:save(job)
+		elseif entry.started then return end
+	end
+	if entry.revision then
+		if job.lead ~= id or entry.lead ~= id or entry.attempt ~= job.attempt
+			or not newer(entry, job.mailRound, job.mailRevision) then return end
+		job.mailRound, job.mailRevision = entry.round, entry.revision
+		if newer(entry, job.round, job.revision) then self:Drop(job) end
+	end
+	return job
+end
+
+-- Between accepting a numbered final and JOB_MESSAGE no refresh may resurrect this group.
+function M:Closing(inbox)
+	local slot = inbox.slot or ""
+	local function ends(e)
+		local job = self.jobs[e.job]
+		if job and job.slot == slot and job.state == "running" and RANK[e.state] == 3 then
+			return job.lead or job.id
+		end
+	end
+	local lead = ends(inbox)
+	for _, e in ipairs(inbox.list or {}) do lead = lead or ends(e) end
+	if not lead then return end
+	for _, job in pairs(self.jobs) do
+		if job.slot == slot and job.state == "running" and (job.lead or job.id) == lead then
+			job.closing = true
+			self:Drop(job)
+		end
+	end
+	return lead
 end
 
 -- lines ---------------------------------------------------------------------
@@ -112,19 +207,16 @@ end
 -- long (`since`: seconds it has already run, retold after a reload)
 function M:Apply(inbox)
 	local slot = inbox.slot
-	local id = tonumber(inbox.job)
-	-- A bare read acknowledges bytes only. The accepted read has no state
-	-- on the wire and may follow the numbered line or even a running job.
+	local job
 	if inbox.kind == "read" then
 		if inbox.accepted ~= true or not slot then return end
-		self:advance(id, slot, "queued")
-	elseif id and inbox.state then
-		self:advance(id, slot, inbox.state)
+		self:advance(tonumber(inbox.job), slot, "queued")
+	else
+		job = self:merge(inbox, slot)
 	end
 	for _, e in ipairs(type(inbox.list) == "table" and inbox.list or {}) do
-		if type(e) == "table" and tonumber(e.job) then self:advance(tonumber(e.job), e.slot or slot, e.state) end
+		if type(e) == "table" then self:merge(e, slot) end
 	end
-	local job = id and self.jobs[id]
 	local doing = inbox.kind == "progress" and inbox.text or inbox.pending
 	if job and RANK[job.state] < 3 and doing then
 		job.text = tostring(doing)
@@ -138,7 +230,7 @@ end
 function M:Mail(jobs)
 	for _, e in ipairs(type(jobs) == "table" and jobs or {}) do
 		local id = type(e) == "table" and tonumber(e.job)
-		if id then self:advance(id, e.slot, e.state) end
+		if id then self:merge(e) end
 	end
 	self:changed()
 end
@@ -266,7 +358,7 @@ function M:Work(slot)
 	if not self:Heard() then
 		local away
 		for _, job in pairs(self.jobs) do
-			if job.slot == slot and (job.state == "hearing" or job.state == "running") then
+			if not job.closing and job.slot == slot and (job.state == "hearing" or job.state == "running") then
 				away = away or { ids = {}, away = true }
 				away.ids[#away.ids + 1] = job.id
 			end
@@ -277,17 +369,19 @@ function M:Work(slot)
 	local hearing = self:Hearing(slot)[1]
 	local work, textId
 	for _, job in pairs(self.jobs) do
-		if job.slot == slot and job.state == "running" then
+		if not job.closing and job.slot == slot and job.state == "running" then
 			work = work or { ids = {} }
 			work.ids[#work.ids + 1] = job.id
 			if not work.since or (job.since or 0) < work.since then work.since = job.since end
-			-- the newest job's words
+			if job.lead == job.id then work.lead = job.id end
 			if job.text and (not textId or job.id > textId) then work.text, textId = job.text, job.id end
 		end
 	end
 	if work then
 		table.sort(work.ids)
-		work.text = work.text or "thinking"
+		local leader = self.jobs[work.lead]
+		work.view = self.views[slot]
+		work.text = work.view and work.view.caption or leader and leader.text or work.text or "thinking"
 	end
 	return hearing, work
 end

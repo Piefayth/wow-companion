@@ -375,7 +375,10 @@ local function newTranscript(parent)
 	end)
 	-- wrapping depends on width, so a resize lays everything out again
 	scroll:SetScript("OnSizeChanged", function() t:Layout() end)
-	scroll:SetScript("OnShow", function() t:Layout() end)
+	scroll:SetScript("OnShow", function()
+		t:Layout()
+		if WC.Jobs then WC.Jobs.Refresh() end
+	end)
 	return t
 end
 
@@ -405,7 +408,7 @@ function Transcript:Place(row, y, width)
 		row.divider:SetPoint("LEFT", row.turn, "TOPLEFT", 0, 0)
 		row.divider:SetPoint("RIGHT", row.turn, "TOPRIGHT", 0, 0)
 		row.divider:SetShown(self.turnBand ~= nil)
-		self.turnBand, self.turnTop = row.turn, top
+		self.turnBand, self.turnTop, row.turnTop = row.turn, top, top
 	end
 	local fs = row.fs
 	fs:ClearAllPoints()
@@ -414,8 +417,8 @@ function Transcript:Place(row, y, width)
 	if row.words then
 		height = self:Flow(row, y, width - 2 * PAD_X - row.indent)
 	else
-		fs:SetWidth(width - 2 * PAD_X - row.indent)
-		height = fs:GetStringHeight()
+		fs:SetWidth(math.max(1, width - 2 * PAD_X - row.indent - (row.reserve or 0)))
+		height = row.fixed or fs:GetStringHeight()
 	end
 	if row.rule then
 		row.rule:ClearAllPoints()
@@ -453,7 +456,8 @@ function Transcript:Place(row, y, width)
 	if self.turnBand then
 		self.turnBand:SetHeight(y + height + math.floor(TURN_GAP / 2) - self.turnTop)
 	end
-	return y + height
+	row.y, row.bottom = y, y + height
+	return row.bottom
 end
 
 -- A line holding links is broken into lines here, not by the font string, so
@@ -506,41 +510,62 @@ function Transcript:Flow(row, y, width)
 	return #lines * lineHeight + (#lines - 1) * LINE_SPACING
 end
 
--- A resize rewraps every line, so the content gets shorter or taller under a
--- scroll offset measured against the old height: widening left the offset past
--- the new end and the window showed nothing. So keep the reader's place by
--- fraction, and stay pinned to the bottom if that is where they were.
-function Transcript:Layout()
+-- Keep the first visible row and its pixel offset across a reflow. A removed
+-- work entry leaves its index to the next chronological row.
+local function anchor(t)
+	local y = t.scroll:GetVerticalScroll()
+	if y >= t.scroll:GetVerticalScrollRange() - 4 then return { bottom = true } end
+	for i, row in ipairs(t.rows) do
+		if row.bottom and row.bottom > y then return { row = row, index = i, offset = y - row.y } end
+	end
+	return { y = y }
+end
+
+local function placeFrom(t, first, width, at)
+	local scroll = t.scroll
+	local before = t.rows[first - 1]
+	local y = before and before.bottom or PAD_TOP
+	t.turnBand = nil
+	for i = first - 1, 1, -1 do
+		local row = t.rows[i]
+		if row.turn then t.turnBand, t.turnTop = row.turn, row.turnTop break end
+	end
+	for i = first, #t.rows do y = t:Place(t.rows[i], y, width) end
+	t.height = y
+	t.content:SetHeight(math.max(y, 1))
+	scroll:UpdateScrollChildRect()
+	if at.bottom then
+		t:ToBottom()
+	else
+		local row = at.row
+		if row and row.released then row = t.rows[at.index] end
+		local pos = row and row.y + at.offset or at.y or y
+		scroll:SetVerticalScroll(math.max(0, math.min(scroll:GetVerticalScrollRange(), pos)))
+	end
+end
+
+function Transcript:Layout(at)
 	if self.holding then return end
+	if self.batching then self.first = 1 return end
 	local width = self:Width()
 	if not width then return end
-	local scroll = self.scroll
-	local range = scroll:GetVerticalScrollRange()
-	local offset = scroll:GetVerticalScroll()
-	local following = range <= 0 or offset >= range - 4
-	local fraction = range > 0 and offset / range or 1
-	self.content:SetWidth(scroll:GetWidth())
-	self.turnBand = nil
-	local y = PAD_TOP
-	for _, row in ipairs(self.rows) do
-		y = self:Place(row, y, width)
-	end
-	self.height = y
-	self.content:SetHeight(math.max(y, 1))
-	scroll:UpdateScrollChildRect()
-	if following then
-		self:ToBottom()
-	else
-		scroll:SetVerticalScroll(math.floor(scroll:GetVerticalScrollRange() * fraction))
-	end
+	at = at or anchor(self)
+	self.content:SetWidth(self.scroll:GetWidth())
+	placeFrom(self, 1, width, at)
+	if self.live and WC.Jobs then WC.Jobs.PaintPreview(self.live.slot) end
 end
 
 function Transcript:ToBottom()
 	local scroll = self.scroll
 	scroll:UpdateScrollChildRect()
-	scroll:SetVerticalScroll(scroll:GetVerticalScrollRange())
-	-- the range settles a frame later; follow it there too
+	local last = scroll:GetVerticalScrollRange()
+	scroll:SetVerticalScroll(last)
+	if self.following then self.following = last return end
+	self.following = last
 	C_Timer.After(0, function()
+		local target = self.following
+		self.following = nil
+		if scroll:GetVerticalScroll() < target - 4 then return end
 		scroll:UpdateScrollChildRect()
 		scroll:SetVerticalScroll(scroll:GetVerticalScrollRange())
 	end)
@@ -561,29 +586,28 @@ function Transcript:Row(font, text, indent, gap, r, g, b, owner, flow, oneLine)
 	fs:SetText(text)
 	local row = { fs = fs, indent = indent or 0, gap = self.gap or gap or 0,
 		header = owner and true or nil, words = flow, parts = flow and {}, links = flow and {}, font = font }
+	if oneLine then
+		fs:SetText("Ag")
+		row.fixed = fs:GetStringHeight()
+		fs:SetText(text)
+		if owner then row.reserve = 22 end
+	end
 	if owner then row.turn, row.divider = turnParts(self, owner) end
 	if self.nextPic then
 		row.pic, row.picW, row.picH = unpack(self.nextPic)
 		self.nextPic = nil
 	end
 	self.gap = nil
-	-- Confirmed lines are only ever appended, so the conversation never jumps. What is still to come is shown
-	-- below, as the waiting lines (Jobs.lua), and replaced there in place.
 	self.rows[#self.rows + 1] = row
 	-- appended rows are placed alone; only a resize walks them all
-	local width = not self.holding and self:Width()
+	local width = not self.holding and not self.batching and self:Width()
 	if width then
 		local scroll = self.scroll
 		local following = scroll:GetVerticalScroll() >= scroll:GetVerticalScrollRange() - 4
 		self.height = self:Place(row, self.height, width)
 		self.content:SetHeight(math.max(self.height, 1))
 		if following then self:ToBottom() end
-		-- the progress lines after the last message move down at once, not
-		-- on the next tick, so none covers the agent's working line
-		-- (a reply's lines in one batch move them once, at its end: once a
-		-- row cost 1.2 ms a line, measured 2026-12-03)
-		if self.batching then self.refreshOwed = true
-		elseif self.jobsGhosts and WC.Jobs and WC.Jobs.Refresh then WC.Jobs.Refresh() end
+		if self.jobsGhosts and WC.Jobs and WC.Jobs.Refresh then WC.Jobs.Refresh() end
 	end
 	return row
 end
@@ -689,7 +713,10 @@ local WHO = {
 	claude = { "Claude", "|cffffd100", 0.86, 0.83, 0.76 },
 }
 
-function Transcript:Add(who, text, continued, at, job)
+function Transcript:Add(entry)
+	local first = #self.rows + 1
+	local who, text = entry.who or "claude", entry.text or ""
+	local continued, at, job = entry.continued, entry.at, entry.job
 	local voice = WHO[who]
 	if not continued then
 		self.code = false
@@ -719,64 +746,141 @@ function Transcript:Add(who, text, continued, at, job)
 		row.marker = fontString(self, NOTE_FONT)
 		row.marker:SetText(who == "error" and "|cffff7777!|r" or "|cff5c6370›|r")
 	end
-	-- a long session would grow without end; keep the newest rows
+	-- A saved entry survives a conversation switch. Its frames are pooled.
+	for i = first, #self.rows do
+		self.rows[i].entry, self.rows[i].part = entry, i - first
+	end
+	-- Trim complete turns so the pool never reuses part of a live entry.
 	if #self.rows > LOG_KEEP * 3 then
-		for i = 1, LOG_KEEP do
-			release(self, table.remove(self.rows, 1))
+		local first = LOG_KEEP + 1
+		while self.rows[first] and not self.rows[first].header do first = first + 1 end
+		if not self.rows[first] then first = LOG_KEEP + 1 end
+		local keep = {}
+		for i, row in ipairs(self.rows) do
+			local live = self.live
+			if i >= first or live and (row == live.head or row == live.line or row == live.tail) then
+				keep[#keep + 1] = row
+			else
+				release(self, row)
+			end
 		end
+		self.rows = keep
 		self:Layout()
 	end
 end
 
--- The agent at work, as an entry of the conversation (one order, nothing
--- jumps): added at the moment the work
--- began, like any line, and only ever changed in place. Its text updates as
--- the work goes on; at the end it is taken away if nothing came after it
--- (the reply takes its place), else it says how the work ended and stays.
--- Its line is one line whatever it says (cut short with "..."): its words change as the work goes on,
--- and a line placed at one height that wrapped onto a second ran over the waiting lines under it.
+-- All three strings reserve their height at insertion, even with an empty body.
 function Transcript:AddLive(header, text)
-	local head = self:Row(HEAD_FONT, header, 0, TURN_GAP, nil, nil, nil, "claude")
-	self.gap = 3
-	local line = self:Row(BODY_FONT, text, 0, 2, 0.6, 0.6, 0.6, nil, nil, true)
-	return { head = head, line = line }
+	local head = self:Row(HEAD_FONT, header, 0, TURN_GAP, nil, nil, nil, "claude", nil, true)
+	local line = self:Row(BODY_FONT, text, 0, 3, 0.6, 0.6, 0.6, nil, nil, true)
+	local tail = self:Row(BODY_FONT, "", 0, 1, 0.6, 0.6, 0.6, nil, nil, true)
+	return { head = head, line = line, tail = tail }
 end
-function Transcript:SetLive(live, text) live.line.fs:SetText(text) end
--- The work entry ends with `text`. `answered`: the reply follows it, so an
--- entry still last is taken out and the reply stands in its place; any other
--- end (cancelled, stopped) stays, saying so.
+
+-- Find the longest fitting suffix by measuring at scalar boundaries. Escape
+-- after slicing so the two pipes of a literal can never be split.
+local function fit(fs, text, prefix)
+	local width = fs:GetWidth()
+	local function suffix(i) return prefix .. text:sub(i):gsub("|", "||") end
+	local lo, hi = 1, #text + 1
+	while lo < hi do
+		local mid = math.floor((lo + hi) / 2)
+		local i = mid
+		while i > lo and text:byte(i) >= 128 and text:byte(i) < 192 do i = i - 1 end
+		if fs:GetUnboundedStringWidthForText(suffix(i)) <= width then hi = i
+		else
+			lo = mid + 1
+			while lo <= #text and text:byte(lo) >= 128 and text:byte(lo) < 192 do lo = lo + 1 end
+		end
+	end
+	return suffix(lo), text:sub(1, lo - 1)
+end
+
+function Transcript:SetLive(live, text, header, omitted)
+	if header then
+		live.head.fs:SetText(header)
+		text = text:gsub("\n", " ")
+		local last, rest = fit(live.tail.fs, text, "")
+		if rest == "" and not omitted then
+			text = last
+		else
+			if rest == "" then rest, last = text, "" end
+			text = fit(live.line.fs, rest, omitted and "..." or "")
+			live.tail.fs:SetText(last)
+			live.line.fs:SetText(text)
+			return
+		end
+	end
+	live.line.fs:SetText(text)
+	live.tail.fs:SetText("")
+end
+
 function Transcript:EndLive(live, text, answered)
-	local n = #self.rows
-	if answered and self.rows[n] == live.line and self.rows[n - 1] == live.head then
-		release(self, live.head)
-		release(self, live.line)
-		self.rows[n] = nil
-		self.rows[n - 1] = nil
-		self:Layout()
-	else
+	if self.live == live then self.live = nil end
+	if live.head.released then return end
+	if not answered then
+		live.head.fs:SetText(live.header or live.head.fs:GetText())
 		self:SetLive(live, text)
+		return
 	end
+	local own = not self.batching
+	if own then self:Batch(true) end
+	for i, row in ipairs(self.rows) do
+		if row == live.head then
+			self.first = math.min(self.first, i)
+			local at = self.batching
+			if at.row == live.head or at.row == live.line or at.row == live.tail then at.index = i end
+			for _ = 1, 3 do release(self, table.remove(self.rows, i)) end
+			break
+		end
+	end
+	if own then self:Batch(false) end
 end
 
--- a message's lines added together: the waiting lines below move once, at the end
 function Transcript:Batch(on)
-	self.batching = on or nil
-	if not on and self.refreshOwed then
-		self.refreshOwed = nil
-		if self.jobsGhosts and WC.Jobs and WC.Jobs.Refresh then WC.Jobs.Refresh() end
+	if on then
+		self.batching, self.first = anchor(self), #self.rows + 1
+	elseif self.batching then
+		local width = self:Width()
+		local ok, err = true
+		if width and not self.holding then ok, err = pcall(placeFrom, self, self.first, width, self.batching) end
+		self.batching, self.first = nil, nil
+		if not ok then error(err) end
+		if WC.Jobs then WC.Jobs.Refresh() end
 	end
 end
 
--- replaying hundreds of saved lines places them once at the end, not one by one
-function Transcript:Hold(holding)
-	self.holding = holding or nil
-	if not holding then
-		self:Layout()
-		self:ToBottom()
+function Transcript:SavePosition(slot)
+	local at = anchor(self)
+	self.positions = self.positions or {}
+	self.positions[slot] = nil
+	if not at.index then return end
+	for i = at.index, #self.rows do
+		local row = self.rows[i]
+		if row.entry then
+			self.positions[slot] = { entry = row.entry, part = row.part, offset = at.offset }
+			return
+		end
 	end
+end
+
+-- Replaying a conversation places the rows and restores the scroll offset once.
+function Transcript:Hold(holding, slot)
+	self.holding = holding or nil
+	if holding then return end
+	local at = self.positions and self.positions[slot]
+	if at then
+		for _, row in ipairs(self.rows) do
+			if row.entry == at.entry and row.part == at.part then
+				return self:Layout({ row = row, offset = at.offset })
+			end
+		end
+	end
+	self:Layout({ bottom = true })
 end
 
 function Transcript:Clear()
+	self.deferred, self.batching, self.first = nil, nil, nil
 	for _, row in ipairs(self.rows) do release(self, row) end
 	self.turnBand = nil
 	self.currentTurn = nil

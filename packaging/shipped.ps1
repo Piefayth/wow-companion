@@ -90,6 +90,7 @@ function Get-ShippedFiles([string] $Root) {
         if ($listed -notin $tracked) { throw "$listed is listed to ship but git does not track it" }
     }
     foreach ($file in $tracked) {
+        if ($file -match '^addon/WowCompanion_Link/Stream/') { continue }
         $include = ($file -match '^addon/([^/]+)/' -and $Matches[1] -in $addons) -or
                    ($file -match '^(agent|integrations|src|crates)/') -or
                    ($file -in $Docs) -or

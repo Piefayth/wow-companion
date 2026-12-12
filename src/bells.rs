@@ -154,6 +154,13 @@ pub(crate) const SLOTS: u32 = 512;
 // the last write it applied every 0.1 s.
 pub(crate) const SETS: u64 = 3;
 
+pub(crate) const STREAM_BELLS: u16 = 16;
+
+pub(crate) fn stream_name(j: u16) -> String {
+    assert!((1..=STREAM_BELLS).contains(&j));
+    format!("s-{j:02}.wav")
+}
+
 pub(crate) fn bell_name(set: u64, n: u32) -> String {
     format!("g{set}-{n:03}.wav")
 }

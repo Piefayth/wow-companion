@@ -7,6 +7,14 @@
 /// (`WowCompanionLinkDB`: channel, loads).
 use std::{fs, io, path::{Path, PathBuf}};
 
+pub(crate) const BUILD_FILE: &str = "Build.lua";
+
+pub(crate) fn installed_build(addons: &Path) -> Option<String> {
+    let lua = fs::read_to_string(addons.join(LINK).join(BUILD_FILE)).ok()?;
+    let line = lua.lines().find_map(|l| l.strip_prefix("WowCompanion_Build = \""))?;
+    Some(line.strip_suffix('"')?.to_owned())
+}
+
 /// Core, the addon every one of ours needs.
 pub(crate) const ADDON: &str = "WowCompanion";
 pub(crate) const LINK: &str = "WowCompanion_Link";
@@ -194,10 +202,10 @@ impl Account {
         Ok(path.try_exists()?.then_some(path))
     }
 
-    pub(crate) fn latest(addons: &Path) -> io::Result<Option<(Self, std::time::SystemTime)>> {
+    fn links(addons: &Path) -> io::Result<Vec<(Self, std::time::SystemTime)>> {
         let root = addons.parent().and_then(Path::parent).ok_or_else(|| io::Error::other("no game folder above AddOns"))?;
         let entries = match fs::read_dir(root.join("WTF").join("Account")) {
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             entries => entries?,
         };
         let mut links = Vec::new();
@@ -209,6 +217,17 @@ impl Account {
                 links.push((account, fs::metadata(link)?.modified()?));
             }
         }
+        Ok(links)
+    }
+
+    pub(crate) fn sole(addons: &Path) -> io::Result<Self> {
+        let mut links = Self::links(addons)?;
+        if links.len() != 1 { return Err(io::Error::other("stream requires one Link account")) }
+        Ok(links.pop().unwrap().0)
+    }
+
+    pub(crate) fn latest(addons: &Path) -> io::Result<Option<(Self, std::time::SystemTime)>> {
+        let mut links = Self::links(addons)?;
         links.sort_by_key(|(_, at)| *at);
         let latest = links.pop();
         if let (Some((_, a)), Some((_, b))) = (&latest, links.last()) {

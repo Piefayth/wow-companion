@@ -18,7 +18,7 @@ and their DLLs, and the empty folders player/ and models/.
 - `WowCompanion_Bags` (14 files): A verdict for every item (Simple Controller: Bags' sections, when it is loaded); auctioning the bags, bag swap and making room; the Counter tab, every service's place, standing in for the auction house and the mailbox.
 - `WowCompanion_Errands` (6 files): Your to-do list, added by the agents, ticked off by the game.
 - `WowCompanion_Items` (4 files): Every item of the game by its name, quality and the level it needs, as the game and its server give them, so the companion's pages name an item at once instead of asking the server for each.
-- `WowCompanion_Link` (9 files): The bridge to the companion on your PC: its messages, dictation into the chat box, the data strip, the minimap status.
+- `WowCompanion_Link` (12 files): The bridge to the companion on your PC: its messages, dictation into the chat box, the data strip, the minimap status.
 - `WowCompanion_Loot` (4 files): What your kills, skinning, gathering and fishing give, per creature, node and zone, from Harvest's records, for the Compendium, the tooltips and the agents.
 - `WowCompanion_Mailbox` (1 file): Messages from the companion, and conversation lines the game has not saved yet. Read at every load.
 - `WowCompanion_Market` (13 files): Every auction house listing at each full scan, so what sells can be worked out between scans; trading there, with a record of every buy, post and sale. Its prices are read on the Compendium's item pages and Market list.
@@ -206,7 +206,7 @@ and their DLLs, and the empty folders player/ and models/.
 - tools/shot.ps1
 - tools/taint_audit.py
 
-## Source (95)
+## Source (102)
 
 - Cargo.lock
 - Cargo.toml
@@ -251,10 +251,12 @@ and their DLLs, and the empty folders player/ and models/.
 - src/agent/engine/agy/tools.jsonl
 - src/agent/engine/agy/unknown.jsonl
 - src/agent/engine/claude.rs
+- src/agent/engine/claude/say.rs
 - src/agent/engine/claude/stream.rs
 - src/agent/engine/codex.rs
 - src/agent/engine/default_runs.json
 - src/agent/panel.rs
+- src/agent/progress.rs
 - src/agent/spoken.rs
 - src/auctions.rs
 - src/audit.rs
@@ -295,6 +297,11 @@ and their DLLs, and the empty folders player/ and models/.
 - src/savedvars.rs
 - src/session.rs
 - src/settings_page.rs
+- src/stream/bank.rs
+- src/stream/blank.ttf
+- src/stream/mod.rs
+- src/stream/ttf.rs
+- src/stream/wire.rs
 - src/strip.rs
 - src/takeover.rs
 - src/tray.rs
