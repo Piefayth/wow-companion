@@ -43,8 +43,8 @@ pub(crate) fn upload_pending() {
 
 /// Copy the save's chunks not copied yet; gives how many it copied. Cheap otherwise:
 /// called when a save lands.
-pub(crate) fn keep(addons: &Path) -> Result<usize, String> {
-    let Some(save) = crate::context::saved_variables(addons, "Harvest") else { return Ok(0) };
+pub(crate) fn keep(account: &crate::context::Account) -> Result<usize, String> {
+    let Some(save) = account.save("Harvest").map_err(|e| e.to_string())? else { return Ok(0) };
     let base = wow_companion_settings::dir().ok_or("LOCALAPPDATA is not set")?;
     copy(&save, &base.join("harvest"))
 }

@@ -7,19 +7,16 @@
 
 use std::{io, path::Path, thread, time::Duration};
 
-use wow_companion_voice as voice;
-
 use crate::{
     backups,
     channel::{post, send, tend_bells},
     companion::Companion,
     crash, harvest, inbox,
-    jobs::{self, Sender, COMPACT},
-    ledger,
-    lifecycle::InFlight,
+    jobs::{Sender, COMPACT},
+    ledger::{self, Submission},
     market,
-    message::{Line, State},
-    requests::{follow, watch_commands, watch_for_looks},
+    message::Line,
+    requests::{watch_commands, watch_for_looks},
     runs, session, strip,
     typed,
 };
@@ -30,7 +27,7 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
     let (recovered, queued) = inbox::recover(
         &addons,
         agents,
-        &left.iter().map(|run| run.job).collect::<Vec<_>>(),
+        &left.iter().filter_map(runs::Run::request).collect::<Vec<_>>(),
         ledger::Outlet { rewrite: inbox::rewrite, post, numbered: crate::channel::numbered },
     ).map_err(|err| io::Error::new(err.kind(), format!("mailbox recovery failed, publication stopped: {err}")))?;
     crate::channel::start(&addons, |name, work| {
@@ -49,41 +46,9 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
             crash::after_start(&addons);
         })?;
     }
-    // each run takes its conversation before any queued request is put
-    // back, so a queue never starts a run beside one still going
-    let (took, taken) = std::sync::mpsc::channel::<()>();
-    let mut following = 0;
-    for run in left {
-        // a run with no job of the ledger is a command's (`think`, `reflect`):
-        // not ours to follow, nor to clear while it runs
-        if jobs::state(run.job).is_none() && runs::alive(&run) {
-            continue;
-        }
-        if jobs::state(run.job) != Some(State::Running) || !jobs::set_pid(&run.slot, run.pid) {
-            runs::finished(run.job);
-            continue;
-        }
-        println!("following request {} [{}] where the last companion left it", run.job, voice::Slot::named(&run.slot));
-        let (addons, session, took) = (addons.clone(), companion.session(&run.slot), took.clone());
-        let in_flight = InFlight::start();
-        following += 1;
-        thread::Builder::new().name("run follower".into()).spawn(move || {
-            let _in_flight = in_flight;
-            let mut held = session.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            let _ = took.send(());
-            follow(&addons, &mut held, run.job, run);
-        })?;
-    }
-    drop(took);
-    for _ in 0..following {
-        taken.recv_timeout(Duration::from_secs(10)).map_err(|err| io::Error::other(format!("starting run follower: {err}")))?;
-    }
-    for (job, slot, from, text) in queued {
-        if jobs::state(job) != Some(State::Queued) {
-            continue;
-        }
-        println!("queueing request {job} [{}] again where the last companion left it", voice::Slot::named(&slot));
-        companion.begin(&slot, from, text, job)?;
+    if agents {
+        runs::reconcile(left)?;
+        for slot in queued { companion.begin(&slot)?; }
     }
     // a save landed: what the game now holds, and copies of what it saved
     {
@@ -93,8 +58,8 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
     // the main conversation's look, resumed after the reload it asked for
     if agents {
         let companion = companion.clone();
-        thread::Builder::new().name("looks".into()).spawn(move || watch_for_looks(|job, text| {
-            if let Err(err) = companion.begin("", Sender::Companion, text, job) {
+        thread::Builder::new().name("looks".into()).spawn(move || watch_for_looks(|job| {
+            if let Err(err) = companion.begin("") {
                 eprintln!("starting look {job}: {err}");
             }
         }))?;
@@ -105,8 +70,8 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
         let companion = companion.clone();
         thread::Builder::new().name("commands".into()).spawn(move || {
             let sessions = companion.clone();
-            watch_commands(&companion.addons, move |slot| sessions.session(slot), |slot, from, text| {
-                if let Err(err) = companion.typed(None, slot, from, text) { eprintln!("typed request: {err}"); }
+            watch_commands(&companion.addons, move |slot| sessions.session(slot), |key, slot, text| {
+                companion.submit(Submission::Claim(key), slot, Sender::Player, text)
             })
         })?;
     }
@@ -123,8 +88,8 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
             for (slot, session) in companion.sessions() {
                 // held: a request of its own is under way
                 let due = session.try_lock().map(|session| session.idle_compaction_due()).unwrap_or(false);
-                if due && !jobs::busy(&slot) {
-                    if let Err(err) = companion.typed(None, &slot, Sender::Companion, COMPACT.to_string()) {
+                if due && !ledger::busy(&slot) {
+                    if let Err(err) = companion.submit(Submission::Automatic, &slot, Sender::Companion, COMPACT) {
                         eprintln!("starting compaction: {err}");
                     }
                 }
@@ -138,7 +103,7 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
         let companion = companion.clone();
         thread::Builder::new().name("typed requests".into()).spawn(move || loop {
             if let Err(err) = typed::receive(&root, |id, slot, from, text| {
-                companion.typed(Some(id), slot, from, text)
+                companion.submit(Submission::Claim(id), slot, from, &text).map(|_| ())
             }) {
                 eprintln!("typed request: {err}");
             }
@@ -155,18 +120,22 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
 fn keep_saves(addons: &Path) {
     let mut began = None;
     for session in session::subscribe() {
-        if began == Some(session.began) {
+        let Some(account) = &session.account else { continue };
+        let save = (account.clone(), session.began, session.loads);
+        if began.as_ref() == Some(&save) { continue }
+        if let Err(err) = ledger::bind(&session) {
+            eprintln!("save ignored: {err}");
             continue;
         }
-        began = Some(session.began);
-        ledger::confirm(addons);
-        for note in backups::snapshot(addons) {
+        began = Some(save);
+        ledger::confirm(addons, account);
+        for note in backups::snapshot(account) {
             println!("  {note}");
             if note.starts_with("Your companion") {
                 let _ = post(addons, Line::new("", "error", &note));
             }
         }
-        match harvest::keep(addons) {
+        match harvest::keep(account) {
             Ok(0) => {}
             Ok(n) => println!("  harvest: copied {n} chunk{}", if n == 1 { "" } else { "s" }),
             Err(err) => eprintln!("  harvest: {err}"),
@@ -175,7 +144,7 @@ fn keep_saves(addons: &Path) {
         // Kept, never a wake (the player, 2026-12-09): a reload after a manual scan
         // woke Trade too often, on data older than Blizzard's hourly snapshot. Only
         // the snapshot (auctions.rs `wake`) wakes the scan_watch conversation.
-        if let Some(ids) = market::keep(addons) {
+        if let Some(ids) = market::keep(account) {
             println!("  market: kept {}", ids.join(", "));
         }
     }

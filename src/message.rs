@@ -171,10 +171,9 @@ pub(crate) struct Line {
     pub(crate) slot: String,
     /// Its number in its conversation, 1, 2, 3... with no gaps (the ledger gives it).
     pub(crate) n: u64,
+    pub(crate) submission: Option<String>,
     pub(crate) who: String,
     pub(crate) text: String,
-    /// What the spinner says until the next line ("thinking").
-    pub(crate) pending: Option<String>,
     /// The request this line is about, and the state it had reached.
     pub(crate) job: Option<(u64, State)>,
     /// Every request a reply or failure ended, each with its state.
@@ -192,19 +191,14 @@ impl Line {
         Line {
             slot: slot.to_string(),
             n: 0,
+            submission: None,
             who: who.to_string(),
             text: text.to_string(),
-            pending: None,
             job: None,
             ended: Vec::new(),
             queued: false,
             steps: None,
         }
-    }
-
-    pub(crate) fn pending(mut self, label: &str) -> Line {
-        self.pending = Some(label.to_string());
-        self
     }
 
     pub(crate) fn job(mut self, id: u64, state: State) -> Line {
@@ -231,9 +225,7 @@ impl Line {
     /// never carries steps).
     pub(crate) fn msg(&self, with_steps: bool) -> Msg {
         let mut msg = Msg::new("log").text("slot", &self.slot).int("n", self.n).text("who", &self.who).text("text", &self.text);
-        if let Some(label) = &self.pending {
-            msg = msg.text("pending", label);
-        }
+        if let Some(key) = &self.submission { msg = msg.text("submission", key); }
         if let Some((id, state)) = self.job {
             msg = msg.int("job", id).text("state", state.name());
         }

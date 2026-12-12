@@ -178,7 +178,8 @@ console.log(JSON.stringify({type: 'result', session_id: args[args.indexOf('--eff
         fs::write(&settings, configured).unwrap();
         let next = session.start(42, 1, "next request", None).unwrap();
         let published = latest();
-        assert_eq!((published.round, published.pid, published.engine.as_str()), (1, next.pid, "claude"));
+        assert!(published.same_process(&next));
+        assert_eq!((published.round, published.engine.as_str()), (1, "claude"));
         assert!(matches!(published.phase, runs::Phase::Turn(s) if s.thread.as_deref() == Some("medium")));
         assert!(matches!(&next.phase, runs::Phase::Turn(s) if s.notes.as_ref().unwrap().requests == 2));
         session.finish(&next, |_| {}, || false).unwrap().unwrap();
@@ -187,6 +188,84 @@ console.log(JSON.stringify({type: 'result', session_id: args[args.indexOf('--eff
         assert!(matches!(&fresh.phase, runs::Phase::Turn(s) if s.thread.is_none() && s.notes.as_ref().unwrap().requests == 1));
         crate::runs::follow(&fresh, || false, |_| {}).unwrap();
         assert_eq!(Conversation::load("claude", "l1").unwrap(), Conversation::default());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn handover_between_thinking_and_turn_and_during_continuation_preserves_settings() {
+        let cli = r#"
+const args = process.argv.slice(2);
+const value = key => args[args.indexOf(key) + 1];
+const result = {type:'result',session_id:'same-thread'};
+if (value('--effort') === 'medium' && !args.includes('--resume')) result.subtype = 'error_max_turns';
+else result.structured_output = {say:value('--model'),steps:[]};
+console.log(JSON.stringify(result));
+"#;
+        let files = [("cli.js", cli), ("claude.cmd", "@node \"%~dp0cli.js\" %*\r\n")];
+        let (out, own) = super::super::tests::in_own_companion("agent::engine::claude::tests::round_handover", &files);
+        fs::remove_dir_all(own.root).unwrap();
+        assert!(out.status.success(), "{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    }
+
+    #[test]
+    #[ignore = "run in an isolated companion by handover_between_thinking_and_turn_and_during_continuation_preserves_settings"]
+    fn round_handover() {
+        if std::env::var_os(super::super::tests::OWN).is_none() { return; }
+        use crate::{agent::execution, jobs::Sender, ledger::{self, Submission, Work}, message::State};
+        let dir = wow_companion_settings::made_dir().unwrap();
+        let settings = dir.join("settings.toml");
+        let ui = crate::session::Session { account: None, loads: 0, game: None, began: 0, actions: Default::default() };
+        let reopen = || {
+            let left = runs::left();
+            let ids: Vec<_> = left.iter().filter_map(runs::Run::request).collect();
+            let (lines, slots) = ledger::open(&ui, true, &ids, &Default::default(),
+                ledger::Outlet { rewrite: |_, _| Ok(()), post: |_, _| {}, numbered: |_| {} }).unwrap();
+            assert!(lines.is_empty());
+            slots
+        };
+        assert!(reopen().is_empty());
+        let cancelled = ledger::submit(Submission::Claim("cancel"), "r1", Sender::Player, "stop").unwrap();
+        ledger::begin("r1").unwrap();
+        execution::cancel("r1", cancelled).unwrap();
+        let mut stopped = Session::resumed_slot("r1");
+        assert!(stopped.start(cancelled, 0, "stop", None).is_err());
+        assert!(runs::left().is_empty());
+        assert!(reopen().is_empty());
+        assert_eq!(ledger::state("r1", cancelled)[0].2, State::Cancelled);
+
+        for slot in ["l1", "l2"] {
+            fs::write(&settings, "").unwrap();
+            let mut session = Session::resumed_slot(slot);
+            session.model = "original".into();
+            session.thinking = "thinking".into();
+            let id = ledger::submit(Submission::Claim(slot), slot, Sender::Think, "hello").unwrap();
+            let Some(Work::Launch { think: Some(note), said, .. }) = ledger::begin(slot).unwrap() else { panic!() };
+            let thinking = session.start_thinking(id, &note, &said).unwrap();
+            assert_eq!(session.finish(&thinking, |_| {}, || false).unwrap().unwrap().say, "thinking");
+            fs::write(&settings, format!("agent_cli_{slot} = \"unavailable\"\n")).unwrap();
+            if slot == "l2" {
+                let main = session.continue_round(&thinking, &said, None).unwrap();
+                assert!(session.finish(&main, |_| {}, || false).unwrap().unwrap().out_of_steps);
+                let continuation = session.continue_round(&main, "continue", None).unwrap();
+                assert!(session.finish(&continuation, |_| {}, || true).unwrap().is_none());
+            }
+            assert_eq!(reopen(), [slot]);
+            let mut next = Session::resumed_slot(slot);
+            next.model = "changed".into();
+            let delivered = std::cell::Cell::new(0);
+            execution::begin(&dir, &mut next, |reply, _| {
+                assert_eq!(reply.text, "original");
+                assert_eq!(reply.job, Some((id, State::Answered)));
+                assert!(reopen().is_empty(), "after commit the surviving stream has no work");
+                delivered.set(delivered.get() + 1);
+            }).unwrap();
+            assert_eq!(delivered.get(), 1);
+            let new_id = ledger::submit(Submission::Automatic, slot, Sender::Player, "new").unwrap();
+            ledger::begin(slot).unwrap();
+            let error = next.start(new_id, 0, "new request", None).err().unwrap();
+            assert!(error.to_string().contains("unavailable"), "new work reads the new setting");
+            execution::cancel(slot, new_id).unwrap();
+        }
     }
 
     /// An npm install's claude.cmd (npm's own shim, running node) gets every argument

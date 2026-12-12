@@ -29,7 +29,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use crate::conversation::Conversation;
+use crate::{conversation::Conversation, ledger::RunOwner};
 use wow_companion_settings::platform::{Contained, Process};
 
 /// How often a quiet stream is looked at again.
@@ -52,7 +52,9 @@ pub(crate) struct Run {
     pub(crate) job: u64,
     pub(crate) slot: String,
     pub(crate) round: u32,
-    pub(crate) pid: u32,
+    pid: u32,
+    owner: RunOwner,
+    pub(crate) model: Option<String>,
     pub(crate) engine: String,
     pub(crate) phase: Phase,
     /// the process's start time (platform::Process::started): a later process
@@ -62,10 +64,9 @@ pub(crate) struct Run {
     /// ended can still be read once it is gone; a copy that takes over opens it
     #[serde(skip)]
     process: Option<Arc<Process>>,
-    /// its tree's port as lent into the process (platform::Contained::lent)
-    lent: u64,
-    /// its tree, held by the copy that started it; a copy that takes over takes
-    /// its port back
+    /// Named job and completion port lent into its first process.
+    lent: (String, u64),
+    /// The owned tree, opened again for a verified member on takeover.
     #[serde(skip)]
     tree: Option<Arc<Contained>>,
 }
@@ -77,6 +78,47 @@ pub(crate) enum Phase {
 }
 
 impl Run {
+    pub(crate) fn request(&self) -> Option<(u64, String)> {
+        matches!(self.owner, RunOwner::Request).then(|| (self.job, self.slot.clone()))
+    }
+
+    pub(crate) fn recover(job: u64, slot: &str) -> io::Result<Self> {
+        let mut run = Self::read(&folder(job)?)?;
+        if !matches!(run.owner, RunOwner::Request) || run.slot != slot {
+            return Err(io::Error::other("run does not belong to this conversation"));
+        }
+        run.job = job;
+        run.process = run.verified();
+        if let Some(process) = run.process.as_ref().filter(|p| p.running()) {
+            run.tree = Contained::reclaim(process, &run.lent).map(Arc::new);
+            if run.tree.is_none() && process.running() {
+                return Err(io::Error::other("could not reclaim the running agent's containment"));
+            }
+        }
+        Ok(run)
+    }
+
+    fn verified(&self) -> Option<Arc<Process>> {
+        self.process.clone().or_else(|| Process::open(self.pid).map(Arc::new))
+            .filter(|p| p.started() == self.started)
+    }
+
+    pub(crate) fn cancel(&self) -> io::Result<()> {
+        let Some(process) = self.verified() else { return Ok(()) };
+        if let Some(tree) = &self.tree { return tree.terminate() }
+        if let Some(tree) = Contained::reclaim(&process, &self.lent) {
+            tree.terminate()?;
+        } else if process.running() {
+            return Err(io::Error::other("cannot cancel without the agent's containment"));
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn same_process(&self, other: &Self) -> bool {
+        (self.pid, self.started) == (other.pid, other.started)
+    }
+
     fn save(&self, dir: &std::path::Path) -> io::Result<()> {
         wow_companion_settings::replace_file(&dir.join("run.json"), &serde_json::to_vec(self)?)
     }
@@ -114,7 +156,7 @@ fn stream(job: u64, round: u32) -> io::Result<PathBuf> {
 /// Start `agent` as round `round` of job `job`, detached and contained: `prompt`
 /// as its stdin, its stream and complaints to files. It keeps a console of its
 /// own, hidden, so the shells it starts open no window over the game.
-pub(crate) fn start(job: u64, slot: &str, round: u32, engine: &str, phase: Phase, mut agent: Command, prompt: &str) -> io::Result<Run> {
+pub(crate) fn start(job: u64, slot: &str, round: u32, engine: &str, model: Option<String>, phase: Phase, mut agent: Command, prompt: &str) -> io::Result<Run> {
     agent.env(wow_companion_settings::AGENT_SLOT, slot);
     let dir = folder(job)?;
     fs::create_dir_all(&dir)?;
@@ -128,17 +170,20 @@ pub(crate) fn start(job: u64, slot: &str, round: u32, engine: &str, phase: Phase
     // keeps the CPU it wants, and neither the agent nor any descendant it spawns
     // (even with CREATE_NEW_CONSOLE / AllocConsole) can show a window or steal
     // focus from the game.
-    let (process, tree) = Contained::spawn_hidden(&agent, &stdin, &stdout, &stderr, 0x0800_0000 | 0x0000_0200, EACH_GB << 30, TOTAL_GB << 30)?;
-    let pid = process.pid;
-    let started = process.started();
-    let process = Some(Arc::new(process));
-    let lent = tree.lent();
-    let tree = Arc::new(tree);
-    let run = Run { job, slot: slot.to_owned(), round, pid, engine: engine.to_owned(), phase, started, process, lent, tree: Some(tree.clone()) };
-    if let Err(err) = run.save(&dir) {
-        tree.terminate();
-        return Err(err);
-    }
+    let mut run = Run { job, slot: slot.into(), round, engine: engine.into(), model, phase,
+        owner: RunOwner::Command, pid: 0, started: 0, lent: Default::default(), process: None, tree: None };
+    let (process, tree) = Contained::spawn_hidden(&agent, &stdin, &stdout, &stderr,
+        0x0800_0000 | 0x0000_0200, EACH_GB << 30, TOTAL_GB << 30, |process, tree| {
+            run.pid = process.pid;
+            run.started = process.started();
+            run.lent = tree.lent().clone();
+            crate::ledger::publish_run(slot, job, |owner| {
+                run.owner = owner;
+                run.save(&dir)
+            })
+        })?;
+    run.process = Some(Arc::new(process));
+    run.tree = Some(Arc::new(tree));
     Ok(run)
 }
 
@@ -221,26 +266,40 @@ pub(crate) fn complaints(run: &Run) -> String {
     folder(run.job).and_then(|dir| fs::read_to_string(dir.join(format!("round-{}.err", run.round)))).unwrap_or_default()
 }
 
-/// Whether the round's process still runs.
-pub(crate) fn alive(run: &Run) -> bool {
-    running(Process::open(run.pid).as_ref(), run)
+/// A cancelled or interrupted round may still be running when the old
+/// companion exits. Independent command-line runs have no ledger entry.
+pub(crate) fn reconcile(runs: Vec<Run>) -> io::Result<()> {
+    for run in runs {
+        match run.owner {
+            RunOwner::Command if run.verified().is_some_and(|p| p.running()) => continue,
+            RunOwner::Request if crate::ledger::active(&run.slot, run.job) => continue,
+            _ => {
+                run.cancel()?;
+                finished(run.job);
+            }
+        }
+    }
+    Ok(())
 }
 
-/// Whether the round's process still runs (and is the one that started it).
-fn running(process: Option<&Process>, run: &Run) -> bool {
-    process.is_some_and(|process| process.started() == run.started && process.running())
+/// A panic may have unwound the original handles. Never erase a published
+/// identity until the tree is stopped or known to have exited.
+pub(crate) fn stop(job: u64) -> io::Result<()> {
+    match Run::read(&folder(job)?) {
+        Ok(run) => run.cancel(),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err),
+    }
 }
 
 /// Hand each line of the round's stream to `line`, from the first, as it is
 /// written, until the process has exited and the file is read to its end, or
 /// `leave()` says this copy is handing over.
 pub(crate) fn follow(run: &Run, leave: impl Fn() -> bool, line: impl FnMut(&str)) -> io::Result<Followed> {
-    let process = run.process.clone().or_else(|| Process::open(run.pid).map(Arc::new));
-    let process = process.filter(|process| process.started() == run.started);
+    let process = run.verified();
     // the port is taken back only from the process it was lent to
     let tree = run.tree.clone().or_else(|| {
-        process.as_ref()?;
-        Contained::reclaim(run.pid, run.lent).map(Arc::new)
+        Contained::reclaim(process.as_ref()?, &run.lent).map(Arc::new)
     });
     // each refusal is counted as it comes and kept beside the stream, so the
     // copy a handover leaves it to counts on from there
@@ -256,7 +315,7 @@ pub(crate) fn follow(run: &Run, leave: impl Fn() -> bool, line: impl FnMut(&str)
     };
     let alive = || {
         count();
-        running(process.as_deref(), run)
+        process.as_ref().is_some_and(|p| p.running())
     };
     Ok(match follow_file(&stream(run.job, run.round)?, alive, leave, line)? {
         Followed::Ended(_) => {
@@ -377,5 +436,57 @@ mod tests {
         let followed = follow_file(&path, || true, || true, |_| panic!("nothing is read once leaving")).unwrap();
         assert!(matches!(followed, Followed::Left));
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn takeover_replays_an_incomplete_utf8_line_once_after_exit() {
+        let path = scratch("split");
+        fs::write(&path, b"first\npart \xc3").unwrap();
+        let read = std::cell::Cell::new(false);
+        let mut lines = Vec::new();
+        let left = follow_file(&path, || true, || read.get(), |line| {
+            lines.push(line.to_string());
+            read.set(true);
+        }).unwrap();
+        assert!(matches!(left, Followed::Left));
+        assert_eq!(lines, ["first"]);
+        fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(b"\xa9\n").unwrap();
+        lines.clear();
+        let done = follow_file(&path, || false, || false, |line| lines.push(line.to_string())).unwrap();
+        assert!(matches!(done, Followed::Ended(_)));
+        assert_eq!(lines, ["first", "part \u{e9}"]);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn publication_failure_and_reused_pid_cannot_run_or_kill_the_wrong_child() {
+        let marker = scratch("publication");
+        let mut command = Command::new("cmd.exe");
+        command.args(["/d", "/c", "echo started"]);
+        let input = File::open("NUL").unwrap();
+        let output = File::create(&marker).unwrap();
+        let failed = Contained::spawn_hidden(&command, &input, &output, &output, 0x0800_0000,
+            EACH_GB << 30, TOTAL_GB << 30, |_, _| Err(io::Error::other("publication refused")));
+        assert_eq!(failed.err().unwrap().to_string(), "publication refused");
+        assert_eq!(fs::metadata(&marker).unwrap().len(), 0);
+
+        let mut command = Command::new("node");
+        command.args(["-e", "setTimeout(()=>{},5000)"]);
+        let (process, tree) = Contained::spawn_hidden(&command, &input, &output, &output, 0x0800_0000,
+            EACH_GB << 30, TOTAL_GB << 30, |_, _| Ok(())).unwrap();
+        let mut run = Run { job: 1, slot: String::new(), round: 0, engine: "claude".into(), model: None,
+            owner: RunOwner::Request, phase: Phase::Turn(Conversation::default()), pid: process.pid, started: process.started() + 1,
+            process: None, lent: tree.lent().clone(), tree: None };
+        drop(tree);
+        run.cancel().unwrap();
+        assert!(process.running());
+        run.started = process.started();
+        run.cancel().unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        while process.running() && std::time::Instant::now() < deadline { thread::yield_now(); }
+        assert!(!process.running());
+        drop(output);
+        fs::remove_file(marker).unwrap();
     }
 }

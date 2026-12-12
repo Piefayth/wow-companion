@@ -632,6 +632,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
                 0x0800_0000 | 0x0000_0200,
                 2 * GB,
                 4 * GB,
+                |_, _| Ok(()),
             )
             .expect("spawn_hidden agy");
             drop((stdin, stdout, stderr));

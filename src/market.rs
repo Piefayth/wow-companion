@@ -8,12 +8,12 @@
 
 use crate::jobs::Sender;
 use crate::savedvars::{self, Lua};
-use std::{fs, path::Path};
+use std::fs;
 
 /// Write out the scans of the Market save not kept yet. Cheap otherwise:
 /// called when a save lands. Gives the ids it kept.
-pub(crate) fn keep(addons: &Path) -> Option<Vec<String>> {
-    let save = crate::context::saved_variables(addons, "WowCompanion_Market")?;
+pub(crate) fn keep(account: &crate::context::Account) -> Option<Vec<String>> {
+    let save = account.save("WowCompanion_Market").ok()??;
     let text = crate::savedvars::read(&save).ok()?;
     let dir = wow_companion_settings::dir()?.join("market");
     fs::create_dir_all(&dir).ok()?;

@@ -1,6 +1,6 @@
 //! Typed requests: what another process (Dev's `tell`, an agent's `strip --then`, the
-//! companion's own tools) leaves for the running companion. Typed and strip
-//! submissions reserve their own directory before publishing a complete ask.
+//! companion's own tools) leaves for the running companion. A typed request's
+//! directory name is its submission key. Strip commands use their nonce.
 
 use std::{fs, io::{self, Write}, path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
 
@@ -18,7 +18,7 @@ fn typed_request(file: &str) -> Option<(Sender, String, String)> {
     let mut parts = file.splitn(3, '\n');
     let from = Sender::named(parts.next()?.trim())?;
     let (slot, words) = (parts.next()?.trim(), parts.next()?.trim());
-    Some((from, slot.to_string(), words.to_string())).filter(|_| !words.is_empty())
+    Some((from, conversation(slot)?.to_string(), words.to_string())).filter(|_| !words.is_empty())
 }
 
 #[cfg(test)]
@@ -50,6 +50,7 @@ mod typed_tests {
         }
         assert_eq!(typed_request(&typed_file(Sender::Dev, "l2", "  ")), None);
         assert_eq!(typed_request("l2\nhello\n"), None, "no sender");
+        assert_eq!(typed_request(&typed_file(Sender::Dev, "say", "hello")), None);
     }
 }
 
@@ -80,9 +81,21 @@ fn reserve(root: &Path, text: &str, stamp: u128) -> io::Result<PathBuf> {
     Ok(dir)
 }
 
+/// A recovered transport claim can resume a durable submission. Running
+/// an arbitrary live action again would repeat any effects before the crash.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Claim {
+    Recovered,
+    New,
+}
+
+pub(crate) fn outstanding(local: &Path, id: &str) -> io::Result<bool> {
+    local.join("typed").join(id).join("taken").try_exists()
+}
+
 /// A single consumer finishes any previous claim before taking another.
 /// Failed acknowledgement leaves that same claim first on the next pass.
-pub(crate) fn drain(root: &Path, mut serve: impl FnMut(&Path, bool) -> io::Result<()>) -> io::Result<()> {
+pub(crate) fn drain(root: &Path, mut serve: impl FnMut(&Path, Claim) -> io::Result<()>) -> io::Result<()> {
     fs::create_dir_all(root)?;
     let mut pending = Vec::new();
     for entry in fs::read_dir(root)? {
@@ -91,19 +104,19 @@ pub(crate) fn drain(root: &Path, mut serve: impl FnMut(&Path, bool) -> io::Resul
         let dir = entry.path();
         let claimed = dir.join("taken").try_exists()?;
         if claimed || dir.join("ask").try_exists()? {
-            pending.push((!claimed, dir));
+            pending.push((if claimed { Claim::Recovered } else { Claim::New }, dir));
         }
     }
     pending.sort();
-    for (fresh, dir) in pending {
+    for (claim, dir) in pending {
         let taken = dir.join("taken");
-        if fresh {
+        if claim == Claim::New {
             match fs::rename(dir.join("ask"), &taken) {
                 Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
                 result => result?,
             }
         }
-        serve(&taken, fresh)?;
+        serve(&taken, claim)?;
     }
     Ok(())
 }

@@ -15,11 +15,19 @@
 //! the vocabulary the voice loop's prompts carry.
 
 use std::{io, path::Path, sync::Mutex, thread};
-use crate::{bells::SETS, context::{LINK, saved_variables}, game::{self, modified_millis}};
+use crate::{bells::SETS, context::{LINK, Account}, game};
 use crate::savedvars::{self, Lua};
+
+#[derive(Clone, Default, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Key {
+    pub(crate) account: Option<Account>,
+    pub(crate) number: u64,
+    game: Option<u64>,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Session {
+    pub(crate) account: Option<Account>,
     /// Link's count of its loads in the save: the session before this one (the
     /// addon adds its one at load, in memory)
     pub(crate) loads: u64,
@@ -38,11 +46,13 @@ impl Session {
     /// session.
     pub(crate) fn read(addons: &Path) -> Option<Session> {
         let game = game::started();
-        let Some(path) = crate::context::save_path(addons, LINK).ok()? else {
-            return Some(Session { loads: 0, began: 0, game, actions: Default::default() });
+        let Some((account, at)) = Account::latest(addons).ok()? else {
+            return Some(Session { account: None, loads: 0, began: 0, game, actions: Default::default() });
         };
-        let began = modified_millis(&path)?;
+        let path = account.save(LINK).ok()??;
+        let began = at.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
         let db = savedvars::global(&savedvars::read(&path).ok()?, "WowCompanionLinkDB")?;
+        if std::fs::metadata(path).ok()?.modified().ok()? != at { return None }
         let loads = db.get("loads")?.number().filter(|n| *n >= 0.0 && *n < u64::MAX as f64 && n.fract() == 0.0)? as u64;
         let mut actions = std::collections::BTreeSet::new();
         if let Some(receipts) = db.get("actionReceipts") {
@@ -55,7 +65,7 @@ impl Session {
                 }
             }
         }
-        Some(Session { loads, began, game, actions })
+        Some(Session { account: Some(account), loads, began, game, actions })
     }
 
     /// The session now, read again until the save parses: the game writes it in
@@ -67,7 +77,7 @@ impl Session {
                 return Ok(session);
             }
             if std::time::Instant::now() >= deadline {
-                return Err(io::Error::other(format!("the game's save ({LINK}.lua) has not parsed for 2 s")));
+                return Err(io::Error::other(format!("no unambiguous readable {LINK}.lua save for 2 s")));
             }
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
@@ -87,8 +97,8 @@ impl Session {
 
     /// What tells one session from the next: a reload changes the count, a
     /// relaunch (after a crash, the count unchanged) the game's start.
-    pub(crate) fn key(&self) -> String {
-        format!("{}|{}", self.loads, self.game.map(|at| at.to_string()).unwrap_or_default())
+    pub(crate) fn key(&self) -> Key {
+        Key { account: self.account.clone(), number: self.number(), game: self.game }
     }
 }
 
@@ -122,9 +132,9 @@ pub(crate) fn subscribe() -> std::sync::mpsc::Receiver<Session> {
 pub(crate) fn watch(addons: &Path) -> io::Result<()> {
     let addons = addons.to_path_buf();
     thread::Builder::new().name("session".into()).spawn(move || {
-        let mut looked: Option<(Option<u128>, Option<u64>)> = None;
+        let mut looked = None;
         loop {
-            let stamp = (saved_variables(&addons, LINK).and_then(|path| modified_millis(&path)), game::started());
+            let stamp = (Account::latest(&addons).ok(), game::started());
             if looked.as_ref() != Some(&stamp) {
                 // None: the game is writing the save; looked at again next time
                 if let Some(session) = Session::read(&addons) {
@@ -185,5 +195,41 @@ mod tests {
         assert_ne!(next.key(), first.key());
         assert_eq!((next.number(), next.set()), (9, 9 % SETS));
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn interleaved_sibling_saves_never_choose_another_account() {
+        let root = env::temp_dir().join(format!("wc-accounts-{}", std::process::id()));
+        let addons = root.join("Interface/AddOns");
+        let a = root.join("WTF/Account/A/SavedVariables");
+        let b = root.join("WTF/Account/B/SavedVariables");
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let stamp = |path: &Path, seconds| fs::File::options().write(true).open(path).unwrap()
+            .set_modified(at + Duration::from_secs(seconds)).unwrap();
+        for (dir, link, sibling) in [(&a, 3, 1), (&b, 2, 4)] {
+            fs::create_dir_all(dir).unwrap();
+            let path = dir.join(format!("{LINK}.lua"));
+            save(&path, 7);
+            stamp(&path, link);
+            for addon in [crate::context::AGENT, "Harvest", "WowCompanion_Market"] {
+                let path = dir.join(format!("{addon}.lua"));
+                fs::write(&path, "data").unwrap();
+                stamp(&path, sibling);
+            }
+        }
+        let first = Session::read(&addons).unwrap();
+        let account = first.account.as_ref().unwrap();
+        for addon in [crate::context::AGENT, "Harvest", "WowCompanion_Market"] {
+            assert_eq!(account.save(addon).unwrap(), Some(a.join(format!("{addon}.lua"))));
+        }
+        fs::remove_file(a.join("Harvest.lua")).unwrap();
+        assert!(account.save("Harvest").unwrap().is_none());
+        let link = b.join(format!("{LINK}.lua"));
+        stamp(&link, 3);
+        assert!(Session::read(&addons).is_none(), "a tie is ambiguous");
+        stamp(&link, 5);
+        assert_ne!(Session::read(&addons).unwrap().key(), first.key());
+        assert_eq!(account.save(LINK).unwrap(), Some(a.join(format!("{LINK}.lua"))));
+        fs::remove_dir_all(root).unwrap();
     }
 }
