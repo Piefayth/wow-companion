@@ -18,6 +18,8 @@ use std::{
     fs::{self, File},
     io,
     path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
 };
 use wow_companion_settings::{
     changes::{OWNER, STREAM_STAGE},
@@ -346,8 +348,7 @@ impl Root {
         if stage.try_exists()? {
             ntfs::plain(&stage)?;
             require(stage.join(OWNER).is_file(), "foreign stream staging path")?;
-            closed()?;
-            fs::remove_dir_all(&stage)?;
+            retry_closed(&stage, "clear stage", &closed, || fs::remove_dir_all(&stage))?;
         }
         fs::create_dir(&stage)?;
         File::create_new(stage.join(OWNER))?;
@@ -380,14 +381,12 @@ impl Root {
             bells::empty(&path)?;
             idle(&path)?;
         }
-        closed()?;
-        fs::rename(&stage, self.stream.join(format!("{generation:08x}")))?;
+        let dest = self.stream.join(format!("{generation:08x}"));
+        retry_closed(&stage, "promote bank", &closed, || fs::rename(&stage, &dest))?;
         closed()?;
         for path in old {
-            closed()?;
-            fs::rename(path, &stage)?;
-            closed()?;
-            fs::remove_dir_all(&stage)?;
+            retry_closed(&path, "retire bank", &closed, || fs::rename(&path, &stage))?;
+            retry_closed(&stage, "remove retired bank", &closed, || fs::remove_dir_all(&stage))?;
         }
         require(
             self.build()? == state.build && self.install()? == state.install,
@@ -410,6 +409,37 @@ pub fn maintain(addons: &Path) -> io::Result<()> {
         return Ok(());
     }
     Root::open(addons, &wow_companion_settings::made_dir()?)?.provision(closed)
+}
+
+fn retry_closed(
+    path: &Path,
+    what: &str,
+    closed: &impl Fn() -> io::Result<()>,
+    mut attempt: impl FnMut() -> io::Result<()>,
+) -> io::Result<()> {
+    let start = Instant::now();
+    let limit = Duration::from_secs(5);
+    let mut tries = 0u32;
+    loop {
+        closed()?;
+        tries += 1;
+        match attempt() {
+            Ok(()) => {
+                if tries > 1 {
+                    println!("  {} was held; {what} after {tries} tries ({:?})", path.display(), start.elapsed());
+                }
+                return Ok(());
+            }
+            Err(err)
+                if start.elapsed() < limit
+                    && (err.kind() == io::ErrorKind::PermissionDenied
+                        || matches!(err.raw_os_error(), Some(5 | 32))) =>
+            {
+                thread::sleep(Duration::from_millis(25));
+            }
+            Err(err) => return Err(err),
+        }
+    }
 }
 
 fn slot(bank: &Path, n: u16) -> PathBuf {
