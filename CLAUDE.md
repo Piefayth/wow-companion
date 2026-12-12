@@ -364,9 +364,11 @@ states in the character's `AddOns.txt`, written by `C_AddOns.SaveAddOns()` and r
   the agent's `look` asks for a Reload (its panel's Reload UI) and resumes after it.
   The daemon does not sample the screen. Strip commands and answers need a separate uplink.
   Stream recovery uses the existing strip uplink to request fresh snapshots without a Mail receipt.
-  Any CLI can pipe panel JSON to `wow-companion panel-draft <slot>` or use `--file <path>` or `--clear`.
-  The running leader consumes the atomic handoff for its attempt. Only the companion writes the bank.
-  Only a final `panel` in `steps[]` enters history and enables actions.
+  For progressive multi-step answers (not quick one-liners), agents on every CLI can
+  alternate `wow-companion chat-draft <slot>` (UTF-8 Markdown, replace or `--append`, 16 KiB)
+  and `wow-companion panel-draft <slot>` (replace panel JSON). Both take stdin, `--file <path>`
+  or `--clear`. The running leader consumes its attempt's snapshots; only the stream worker
+  writes fonts. Final `say` and `steps[]` in Mail own history and actions.
 - **The heartbeat**: while the companion runs, one of two `pulse` bells swaps every 4 s, and
   the minimap button shows it (`Status.lua`).
 - One client per install: two running at once both consume slots and bells.
@@ -397,7 +399,7 @@ the background while idle, never inside the player's next request. Its answer is
 as one batch; what the player presses is the panel's (its actions, a reload's Reload UI). Requests run off the voice loop. **The voice loop
 must never wait on anything a request can hold** (a session's lock, a send): it reads the pad,
 so a wait there is a dead controller; locks, sends and lookups go on the request's own thread.
-The agent must never wait for the player inside a turn (its answer is invisible until done):
+The agent must never wait for the player inside a turn (drafts are read-only):
 waiting goes to a detached process.
 
 ## Designing for the agents (the player's terms)

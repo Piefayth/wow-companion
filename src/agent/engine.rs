@@ -130,6 +130,7 @@ fn read_stream(
     mut progress: impl FnMut(Progress),
 ) -> io::Result<Option<Answer>> {
     let Followed::Ended(ending) = follow(&mut |event| match event {
+        Output::Poll => progress(Progress::Poll),
         Output::Line(line) => {
             reader.stream.line(line, &mut progress);
             progress(Progress::Record);

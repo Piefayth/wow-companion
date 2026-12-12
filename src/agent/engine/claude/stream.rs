@@ -225,7 +225,7 @@ impl Reader for Stream {
             (Some("result"), _) if self.envelope.as_ref().is_none_or(|kept| !answers(kept)) => {
                 progress(if event["subtype"] == "error_max_turns" { Progress::Continuing }
                     else if event["is_error"] == true { Progress::Problem { quota: event["api_error_status"] == 429 } }
-                    else { Progress::Finishing });
+                    else { Progress::Finishing(event["structured_output"]["say"].as_str()) });
                 self.envelope = Some(event);
             }
             _ => {}

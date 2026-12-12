@@ -12,6 +12,7 @@ use crate::jobs::{Sender, COMPACT};
 use crate::{data::notes_file, hook::NOTES_CAP};
 
 mod describe;
+pub(crate) mod draft;
 pub(crate) mod engine;
 pub(crate) mod panel;
 mod progress;
@@ -406,7 +407,7 @@ pub(crate) mod execution {
         let slot = session.slot.clone();
         let lead = run.job;
         let result = rounds(addons, session, &mut run);
-        if !ledger::active(&slot, lead) || result.is_err() {
+        if !ledger::active(&run) || result.is_err() {
             run.cancel()?;
         }
         let Some(answer) = result? else { return Ok(None) };
@@ -421,14 +422,9 @@ pub(crate) mod execution {
     fn rounds(addons: &Path, session: &mut agent::Session, run: &mut Run) -> io::Result<Option<agent::Spoken>> {
         loop {
             let dir = runs::folder(run.job)?;
-            let stop = || leaving() || !ledger::active(&run.slot, run.job);
-            let poll = || {
-                if stop() { return true }
-                agent::panel::receive(run, &dir);
-                false
-            };
-            let mut progress = agent::progress::Round::new(run, session.context.map(|(_, w)| w));
-            let result = session.finish(run, |fact| progress.reduce(fact), poll);
+            let stop = || leaving() || !ledger::active(run);
+            let mut progress = agent::progress::Round::new(run, session.context.map(|(_, w)| w), dir);
+            let result = session.finish(run, |fact| progress.reduce(fact), stop);
             if stop() { return Ok(None) }
             let (said, context) = match &run.phase {
                 Phase::Thinking { then } => {

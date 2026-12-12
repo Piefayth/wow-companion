@@ -283,22 +283,12 @@ fn parse(input: &mut dyn Read) -> io::Result<Value> {
     Ok(value)
 }
 
-pub(crate) fn submit(name: &str, input: Option<&mut dyn Read>) -> io::Result<()> {
-    let slot = crate::typed::conversation(name).ok_or_else(|| io::Error::other("unknown conversation"))?;
-    if std::env::var(wow_companion_settings::AGENT_SLOT).is_ok_and(|s| s != slot) {
-        return Err(io::Error::other("panel must belong to this conversation"));
-    }
-    let (job, attempt) = crate::ledger::on_disk()?.leader(slot)
-        .ok_or_else(|| io::Error::other("no running leader for this conversation"))?;
-    write(&crate::runs::folder(job)?, slot, job, attempt, input)
-}
-
-fn write(dir: &Path, slot: &str, job: u64, attempt: u32, input: Option<&mut dyn Read>) -> io::Result<()> {
+pub(super) fn write(dir: &Path, slot: &str, job: u64, attempt: u32, input: Option<&mut dyn Read>) -> io::Result<()> {
     let envelope = (slot, job, attempt, input.map(parse).transpose()?);
     wow_companion_settings::replace_file(dir.join(format!("panel-{attempt}.json")), &serde_json::to_vec(&envelope)?)
 }
 
-fn take(dir: &Path, slot: &str, job: u64, attempt: u32) -> Option<Vec<u8>> {
+pub(super) fn take(dir: &Path, slot: &str, job: u64, attempt: u32) -> Option<Vec<u8>> {
     let file = dir.join(format!("panel-{attempt}.json"));
     let claimed = file.with_extension("claimed");
     fs::rename(file, &claimed).ok()?;
@@ -309,16 +299,6 @@ fn take(dir: &Path, slot: &str, job: u64, attempt: u32) -> Option<Vec<u8>> {
     let (s, j, a, value) = data.ok()?;
     if (s.as_str(),j,a) != (slot,job,attempt) { return None }
     if value.is_null() { Some(Vec::new()) } else { draft(&value).ok() }
-}
-
-pub(super) fn receive(run: &crate::runs::Run, dir: &Path) {
-    let Some(attempt) = run.attempt() else { return };
-    if let Some(bytes) = take(dir, &run.slot, run.job, attempt) {
-        crate::stream::panel(&crate::stream::View {
-            conv: crate::stream::conversation(&run.slot).unwrap(),
-            lead_job: run.job, attempt, round: run.round, ..Default::default()
-        }, bytes);
-    }
 }
 
 #[test]

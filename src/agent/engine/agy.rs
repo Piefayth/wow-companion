@@ -319,7 +319,7 @@ impl Reader for Stream {
             Some("step_update") => self.step(&event["step_update"], progress),
             Some("result") => {
                 let result = event["result"].take();
-                progress(if result["status"] == "SUCCESS" { Progress::Finishing }
+                progress(if result["status"] == "SUCCESS" { Progress::Finishing(result["structured_output"]["say"].as_str()) }
                     else if result["error"] == OUT_OF_STEPS { Progress::Continuing }
                     else { Progress::Problem { quota: result["status"] == "RESOURCE_EXHAUSTED" || result["error_code"] == 429 } });
                 self.result = Some(result);
@@ -386,7 +386,7 @@ impl Stream {
                 }
                 self.response.feed(text, progress);
             }
-            Some("finish") if done => progress(Progress::Finishing),
+            Some("finish") if done => progress(Progress::Finishing(None)),
             Some("tool") if done => progress(Progress::End { id, failed: step["is_error"] == true }),
             Some("tool") => {
                 let info = &step["tool_info"];

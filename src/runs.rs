@@ -168,6 +168,11 @@ fn stream(job: u64, round: u32) -> io::Result<PathBuf> {
 /// own, hidden, so the shells it starts open no window over the game.
 pub(crate) fn start(job: u64, slot: &str, round: u32, engine: &str, model: Option<String>, phase: Phase, mut agent: Command, prompt: &str) -> io::Result<Run> {
     agent.env(wow_companion_settings::AGENT_SLOT, slot);
+    let owner = crate::ledger::with_owner(slot, job, Ok)?;
+    agent.env_remove(crate::agent::draft::LAUNCH);
+    if let RunOwner::Request(attempt) = owner {
+        agent.env(crate::agent::draft::LAUNCH, crate::agent::draft::launch(slot, job, attempt));
+    }
     let dir = folder(job)?;
     fs::create_dir_all(&dir)?;
     let asked = dir.join(format!("round-{round}.prompt"));
@@ -181,14 +186,14 @@ pub(crate) fn start(job: u64, slot: &str, round: u32, engine: &str, model: Optio
     // (even with CREATE_NEW_CONSOLE / AllocConsole) can show a window or steal
     // focus from the game.
     let mut run = Run { recovered: false, job, slot: slot.into(), round, engine: engine.into(), model, phase,
-        owner: RunOwner::Command, pid: 0, started: 0, lent: Default::default(), process: None, tree: None };
+        owner, pid: 0, started: 0, lent: Default::default(), process: None, tree: None };
     let (process, tree) = Contained::spawn_hidden(&agent, &stdin, &stdout, &stderr,
         0x0800_0000 | 0x0000_0200, EACH_GB << 30, TOTAL_GB << 30, |process, tree| {
             run.pid = process.pid;
             run.started = process.started();
             run.lent = tree.lent().clone();
-            crate::ledger::publish_run(slot, job, |owner| {
-                run.owner = owner;
+            crate::ledger::with_owner(slot, job, |current| {
+                if current != owner { return Err(io::Error::other("launch changed before publication")) }
                 run.save(&dir)
             })
         })?;
@@ -282,7 +287,7 @@ pub(crate) fn reconcile(runs: Vec<Run>) -> io::Result<()> {
     for run in runs {
         match run.owner {
             RunOwner::Command if run.verified().is_some_and(|p| p.running()) => continue,
-            RunOwner::Request(_) if crate::ledger::active(&run.slot, run.job) => continue,
+            RunOwner::Request(_) if crate::ledger::active(&run) => continue,
             _ => {
                 run.cancel()?;
                 finished(run.job);
@@ -338,6 +343,7 @@ pub(crate) fn follow(run: &Run, leave: impl Fn() -> bool, line: impl FnMut(Outpu
 
 /// A flush makes all facts read so far visible. Replayed records share one flush.
 pub(crate) enum Output<'a> {
+    Poll,
     Line(&'a str),
     Flush,
 }
@@ -352,6 +358,7 @@ fn follow_file(path: &std::path::Path, recover: bool, mut alive: impl FnMut() ->
         if leave() {
             return Ok(Followed::Left);
         }
+        if replay == 0 { emit(Output::Poll); }
         // looked at before reading: an exit seen here means everything it wrote
         // is in the file, so a read that comes back empty after it is the end
         let writing = alive();
@@ -494,6 +501,7 @@ mod tests {
             }
             false
         }, || false, |event| match event {
+            Output::Poll => {}
             Output::Line(s) => seen.push(s.to_owned()),
             Output::Flush => flushes.push(seen.len()),
         }).unwrap();

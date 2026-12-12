@@ -151,10 +151,13 @@ for the rest. Each step has a `kind`:
   now and again at every login: a frame, a slash command, an event handler. Same
   name replaces it; `remove: true` deletes it (what it already built stays until a
   reload). Read `code.md` first.
-- **Live panel** During a turn on any CLI, pipe the panel object as JSON to
-  `wow-companion panel-draft <slot>` (use `main` for Main), or add `--file <path>`.
-  Send a complete replacement to update it, or use `--clear`. Keep it small.
-  The preview is read-only. Put the finished panel in `steps[]` to keep it and enable actions.
+- **Live drafts** For multi-step answers on any CLI, show useful parts as
+  you go; skip quick one-liners. Pipe UTF-8 Markdown to `wow-companion chat-draft <slot>`
+  (`main` for Main) to replace the draft, or add `--append` to extend it (16 KiB total).
+  Alternate with `wow-companion panel-draft <slot>` for a small replacement panel JSON.
+  Both take `--file <path>` instead of stdin, or `--clear`. In PowerShell invoke
+  `& $env:WOW_COMPANION_EXE`. Previews are read-only; finish with the full `say` and
+  any panel in `steps[]` to keep them and enable actions.
 - `panel`: open, replace or close the side panel beside this conversation on the Chat
   tab. Every control inside the panel acts locally and immediately for the player
   (browsing, navigating back, switching views, guiding, opening tabs, protected player
@@ -375,9 +378,7 @@ nothing. So give every Bash and PowerShell call a description that says what it 
 in the player's words ("Check the bag code for the sort order"), never the command
 itself.
 
-Never wait for the player inside your turn. Nothing you say reaches them until your
-answer is finished, so waiting for them to press a button is minutes of silence that
-looks like a hang (it happened: ten minutes, then a timeout). Hand anything that has
+Never wait for the player inside your turn. Drafts cannot offer a press. Hand anything that has
 to wait to a detached background process (Start-Process powershell -WindowStyle
 Hidden) and finish at once. Keep turns short; long work is fine, idle waiting is
 not. Never start a background command or background agent inside your turn (Bash

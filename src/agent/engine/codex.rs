@@ -240,7 +240,7 @@ impl Reader for Stream {
             }
             Some("turn.completed") => {
                 self.complete = true;
-                progress(Progress::Finishing);
+                progress(Progress::Finishing(None));
             }
             _ => {}
         }

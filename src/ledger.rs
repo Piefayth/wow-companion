@@ -655,25 +655,26 @@ pub(crate) fn reserve_progress(slot: &str, lead: u64, attempt: u32, order: (u32,
     }))
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum RunOwner {
     Command,
     Request(u32),
 }
 
-/// Order cancellation and interruption against publication while the child
-/// is suspended. A standalone command runs without a companion ledger.
-pub(crate) fn publish_run(slot: &str, id: u64, publish: impl FnOnce(RunOwner) -> io::Result<()>) -> io::Result<()> {
+/// Bind the command before spawn and check the same launch again while suspended.
+pub(crate) fn with_owner<T>(slot: &str, id: u64, f: impl FnOnce(RunOwner) -> io::Result<T>) -> io::Result<T> {
     let guard = LEDGER.lock().unwrap_or_else(|p| p.into_inner());
     match guard.as_ref() {
-        None => publish(RunOwner::Command),
-        Some(store) if store.book.active(id, slot) => publish(RunOwner::Request(store.book.leaders[slot].attempt)),
+        None => f(RunOwner::Command),
+        Some(store) if store.book.active(id, slot) => f(RunOwner::Request(store.book.leaders[slot].attempt)),
         Some(_) => Err(io::Error::other("request stopped before launch")),
     }
 }
 
-pub(crate) fn active(slot: &str, lead: u64) -> bool {
-    LEDGER.lock().unwrap_or_else(|p| p.into_inner()).as_ref().is_some_and(|store| store.book.active(lead, slot))
+pub(crate) fn active(run: &crate::runs::Run) -> bool {
+    let Some(attempt) = run.attempt() else { return false };
+    LEDGER.lock().unwrap_or_else(|p| p.into_inner()).as_ref()
+        .is_some_and(|store| store.book.leader(&run.slot) == Some((run.job, attempt)))
 }
 
 pub(crate) fn state(slot: &str, id: u64) -> Vec<(u64, String, State)> {

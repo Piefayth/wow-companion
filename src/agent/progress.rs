@@ -1,4 +1,5 @@
-//! One reducer per stdout round. Only a flush can publish a snapshot or Mail summary.
+//! One reducer for stdout and explicit drafts. Only stdout flushes send Mail summaries.
+use std::path::PathBuf;
 use crate::{channel, message::Msg, runs::{Phase, Run}, stream::{self, View, clip}};
 
 const FAILED: &str = "Failed: ";
@@ -19,8 +20,9 @@ pub enum Progress<'a> {
     Compacting,
     Compacted(u64),
     Continuing,
-    Finishing,
+    Finishing(Option<&'a str>),
     Problem { quota: bool },
+    Poll,
     Record,
     Flush,
 }
@@ -32,7 +34,17 @@ struct Call {
 }
 
 #[derive(Default)]
+enum Chat {
+    #[default]
+    Open,
+    Published(u32),
+    Answer,
+}
+
+#[derive(Default)]
 pub(super) struct Round {
+    dir: PathBuf,
+    chat: Chat,
     slot: String,
     window: Option<u64>,
     active: Vec<Call>,
@@ -45,9 +57,9 @@ pub(super) struct Round {
 }
 
 impl Round {
-    pub(super) fn new(run: &Run, window: Option<u64>) -> Self {
+    pub(super) fn new(run: &Run, window: Option<u64>, dir: PathBuf) -> Self {
         let mut state = Self {
-            slot: run.slot.clone(), window,
+            slot: run.slot.clone(), window, dir,
             view: View {
                 conv: stream::conversation(&run.slot).unwrap(),
                 lead_job: run.job, attempt: run.attempt().unwrap(), round: run.round,
@@ -60,7 +72,37 @@ impl Round {
             Phase::Turn(_) if run.round > 0 => state.show(6, "Continuing", ""),
             Phase::Turn(_) => state.show(0, "Starting", ""),
         }
+        // Restore the explicit base before replaying stdout. Otherwise its
+        // first flush could erase the draft or rewind the revision counter.
+        state.read_chat(true);
         state
+    }
+
+    fn poll(&mut self) {
+        let v = &mut self.view;
+        if self.disabled || v.attempt == 0 { return }
+        if let Some(panel) = super::panel::take(&self.dir, &self.slot, v.lead_job, v.attempt) {
+            stream::panel(v, panel);
+        }
+        if self.read_chat(false) { stream::offer(self.view.clone(), None); }
+    }
+
+    fn read_chat(&mut self, restore: bool) -> bool {
+        let v = &mut self.view;
+        let seen = match self.chat {
+            Chat::Open => 0,
+            Chat::Published(n) => n,
+            Chat::Answer => return false,
+        };
+        let Some((serial, body)) = super::draft::take(&self.dir, &self.slot, v.lead_job, v.attempt, restore) else { return false };
+        if serial <= seen { return false }
+        // Count even coalesced edits so replay reconstructs the same order.
+        let Some(revision) = v.revision.checked_add(serial - seen) else { self.disabled = true; return false };
+        self.chat = Chat::Published(serial);
+        v.revision = revision;
+        v.preview = body;
+        v.omitted = false;
+        true
     }
 
     fn show(&mut self, phase: u8, caption: &str, detail: &str) {
@@ -86,11 +128,16 @@ impl Round {
     pub(super) fn reduce(&mut self, fact: Progress) {
         use Progress::*;
         match fact {
+            Poll => self.poll(),
             Ready => if self.view.phase == 0 { self.show(1, "Thinking", "") },
             Thinking(text) => self.show(1, "Thinking", text),
             Commentary(text) => self.show(2, "Activity", text),
             Panel(bytes) => self.panel = Some(bytes),
             Draft(text, omitted) => {
+                // Tool boundaries and the opening of StructuredOutput can
+                // supply empty snapshots before the first real say delta.
+                if text.is_empty() && matches!(self.chat, Chat::Published(_)) { return }
+                if !text.is_empty() { self.chat = Chat::Answer; }
                 let (body, clipped) = clip(text, stream::PREVIEW, false);
                 self.view.preview = body;
                 self.view.omitted = omitted || clipped;
@@ -140,8 +187,15 @@ impl Round {
                 self.context = Some(msg);
             }
             Continuing => self.show(6, "Continuing", ""),
-            Finishing => self.show(7, "Finishing", ""),
+            Finishing(say) => {
+                self.chat = Chat::Answer;
+                if let Some(text) = say {
+                    (self.view.preview, self.view.omitted) = clip(text, stream::PREVIEW, false);
+                }
+                self.show(7, "Finishing", "");
+            }
             Problem { quota } => {
+                self.chat = Chat::Answer;
                 self.view.preview.clear();
                 self.view.omitted = false;
                 self.panel = Some(Vec::new());
@@ -188,6 +242,48 @@ pub(super) fn replay(mut reader: Box<dyn super::engine::Reader>, lines: &str) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_edits_survive_tools_until_the_answer_takes_over() {
+        use Progress::*;
+        let dir = stream::fixtures().join(format!("chat-round-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let put = |s: &str, append| crate::agent::draft::write(&dir, "", 42, 1, Some(&mut s.as_bytes()), append).unwrap();
+        let round = || Round { dir: dir.clone(), view: View { lead_job: 42, attempt: 1, ..View::default() }, ..Round::default() };
+        let mut r = round();
+        put("one", false);
+        r.reduce(Poll);
+        assert_eq!(r.view.preview, "one");
+        r.reduce(Start { id: "x", tool: Tool::Command, label: "Reading" });
+        r.reduce(Record);
+        r.reduce(Commentary("still working"));
+        r.reduce(Draft("", false));
+        assert_eq!(r.view.preview, "one");
+        put("two", false);
+        put("\n\nmore", true);
+        r.reduce(Poll);
+        assert_eq!(r.view.preview, "two\n\nmore");
+        assert_eq!(r.view.revision, 4);
+        let mut resumed = round();
+        assert!(resumed.read_chat(true));
+        resumed.reduce(Record);
+        resumed.reduce(Poll);
+        assert_eq!(resumed.view.preview, r.view.preview);
+        assert_eq!(resumed.view.revision, r.view.revision);
+        r.reduce(End { id: "x", failed: false });
+        r.reduce(Draft("", false));
+        assert_eq!(r.view.preview, "two\n\nmore");
+        r.reduce(Draft("Final", false));
+        put("late edit", false);
+        r.reduce(Poll);
+        assert_eq!(r.view.preview, "Final");
+        r.reduce(Finishing(Some("Final answer")));
+        assert_eq!(r.view.preview, "Final answer");
+        r.reduce(Problem { quota: false });
+        r.reduce(Poll);
+        assert!(r.view.preview.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn bounded_fields_and_overflow_disable_only_this_round() {
