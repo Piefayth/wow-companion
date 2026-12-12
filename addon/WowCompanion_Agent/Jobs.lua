@@ -179,21 +179,7 @@ local function caption(slot, text)
 	if WC.Panel and WC.Panel.SetRunCaption then WC.Panel.SetRunCaption(slot, text) end
 end
 
-local deferred
-local function blocked()
-	if not InCombatLockdown() then return false end
-	if not deferred then
-		deferred = true
-		WC.AfterCombat(function()
-			deferred = nil
-			WC.Jobs.Refresh()
-		end)
-	end
-	return true
-end
-
 function WC.Jobs.PaintPreview(slot)
-	if blocked() then return end
 	local t = transcriptNow()
 	if not t or t.batching or t.deferred or not t.scroll:IsVisible() then return end
 	local live = t.live
@@ -436,7 +422,7 @@ end
 local refreshing = false
 WC.Jobs.Refresh = function()
 	local t = transcriptNow()
-	if refreshing or t and (t.batching or t.deferred or t.holding) or blocked() then return end
+	if refreshing or t and (t.batching or t.deferred or t.holding) then return end
 	refreshing = true
 	WC.Perf.Call("Jobs refresh", refresh)
 	refreshing = false
