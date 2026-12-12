@@ -410,6 +410,10 @@ function P.New(g)
 			b.state = "priced"
 			step(b, "quoted", { total = total })
 			if b.expect and total ~= b.expect then
+				-- said, never silent: the press that asked bought nothing, and the next buys this quote
+				-- (2026-12-11: every camp errand's first hold "failed silently", its read 1-2% off the quote)
+				g.say(("%s x%d is %s now, not %s. Press again to buy at the new price."):format(
+					g.name(b.id), b.n, g.coins(total), g.coins(b.expect)))
 				b.expect, b.waitReady, b.hold = nil, nil, true
 			end
 			if b.expect or b.limit and not b.hold then

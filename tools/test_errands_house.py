@@ -140,10 +140,14 @@ do
 	PENDING = { id = 4234, n = 3, state = "asking" }; assert(not now() and E.State(e).wait, "an outstanding request armed twice"); PENDING = nil
 	local old = #PRESSED
 	e.done.bought.got = 3; p.fn(); assert(#PRESSED == old, "a stale quantity submitted")
+	-- a hold that cannot act says why and reads the listings again for the next (2026-12-11: it was silent)
+	assert(SAID and SAID:find("changed") and E.State(e).wait, "a stale hold ended in silence, unread")
+	ANSWER_ITEM(4234)
 	e.done.bought.got = 2
 	LOOK = { id = 4234, commodity = false, rows = { { each = 1, auctionID = 10, mine = true }, { each = 99, auctionID = 20, link = "specific version" } } }
 	p = now(); assert(p and p.expect:find(":20$"), "the wrong listing")
 	LOOK.rows[2].auctionID = 21; p.fn(); assert(#PRESSED == old, "a retargeted listing bought")
+	ANSWER_ITEM(4234)
 	e.done.bought.limit = nil
 end
 -- The errand reads the named auction and rechecks its bid or buyout on release.

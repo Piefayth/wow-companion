@@ -740,7 +740,7 @@ def main():
                     return None  # not one whole frame
                 return int(round(r)) * row + int(round(q)), math.atan2(ury - uly, urx - ulx)
             body, shine = frame(layers[0], 4), frame(layers[1], 8)
-            sheet = re.search(r"Body(\d)-4$", layers[0].texture or "")
+            sheet = re.search(r"Body(\d)-5$", layers[0].texture or "")
             if not (body and shine and sheet):
                 return None
             i, turned = (int(sheet.group(1)) - 1) * 16 + body[0], body[1]
@@ -809,14 +809,15 @@ def main():
         if not needle.shown or abs(off) > 1e-3 or words.text != "%d yd, planning" % int(yards):
             problems.append("1 case %d: needle %s, off by %.4f rad, words %r for %.1f yd" % (case, needle.shown, off, words.text, yards))
         if rng.random() < 0.05:
+            flight_icon = [w for w in made if w.kind == "Texture"][-1]
             P.taxi = True
             step()
-            if frame.alpha != 0:
-                problems.append("3 case %d: on a taxi the arrow is seen" % case)
+            if needle.shown or not flight_icon.shown or frame.alpha != 1:
+                problems.append("3 case %d: on a taxi the arrow did not switch to flight icon" % case)
             P.taxi = False
             step()
-            if frame.alpha != 1:
-                problems.append("3 case %d: off the taxi the arrow is not seen again" % case)
+            if flight_icon.shown or frame.alpha != 1 or label.text != text:
+                problems.append("3 case %d: off the taxi the arrow did not restore" % case)
         if rng.random() < 0.05:
             impl.release()
             if frame.shown:
@@ -828,8 +829,8 @@ def main():
     bars, notches, done = textures[2:26:2], textures[3:26:2], textures[26]
     # the looks the player judges: each its own sheets on every layer; a name of none changes nothing
     for look in ("Broad", "Arrowhead"):
-        if lua.eval("WC.Arrow.Look")(look) != look or not (re.search(look + r"Body\d-4$", layers[0].texture)
-                                                         and layers[1].texture.endswith(look + "Shine-4")):
+        if lua.eval("WC.Arrow.Look")(look) != look or not (re.search(look + r"Body\d-5$", layers[0].texture)
+                                                         and layers[1].texture.endswith(look + "Shine-5")):
             problems.append("7: the look %s is not shown on the needle's layers" % look)
     if lua.eval("WC.Arrow.Look")("Barbed") != "Arrowhead":
         problems.append("7: a look of none changed the needle")
@@ -845,11 +846,11 @@ def main():
     CELL, MARGIN = 256, 8
     art = os.path.join(os.path.dirname(HERE), "addon", "WowCompanion_Nav", "Art")
     for look in ("Arrowhead", "Broad"):
-        sheets = [Image.open(os.path.join(art, "%sBody%d-4.tga" % (look, k))).convert("RGBA") for k in (1, 2, 3, 4)]
+        sheets = [Image.open(os.path.join(art, "%sBody%d-5.tga" % (look, k))).convert("RGBA") for k in (1, 2, 3, 4)]
         if any(sheet.size != (4 * CELL, 4 * CELL) for sheet in sheets):
             problems.append("8: %s's sheets are %s, not 16 frames of %d each" % (look, [sheet.size for sheet in sheets], CELL))
             continue
-        if Image.open(os.path.join(art, "%sShine-4.tga" % look)).size != (4 * CELL, 4 * CELL):
+        if Image.open(os.path.join(art, "%sShine-5.tga" % look)).size != (4 * CELL, 4 * CELL):
             problems.append("8: %s's highlight is not 64 frames of %d" % (look, CELL // 2))
         alphas = [sheet.getchannel("A") for sheet in sheets]
         mid = (CELL - 1) / 2.0

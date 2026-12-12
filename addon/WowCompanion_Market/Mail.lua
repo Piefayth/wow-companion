@@ -174,6 +174,11 @@ end
 -- Collecting -------------------------------------------------------------------------------------
 -- Blizzard's Open All waits this long between takes, and while a command is out
 local MIN_DELAY = 0.15
+local SETTLE_TIMEOUT = 1.0
+function M.Refusals()
+	WowCompanionMarketDB.mailRefusals = WowCompanionMarketDB.mailRefusals or {}
+	return WowCompanionMarketDB.mailRefusals
+end
 local job
 local loop = WC.KeptFrame("Market/Mail.loop")
 loop:Hide()
@@ -194,7 +199,7 @@ local function moneyKey(m) return "money\0" .. tostring(m.sender) .. "\0" .. tos
 -- and where: the mail's place and slot, read again once the command is done
 local function take(c, m, it, due)
 	local shown, total = GetInboxNumItems()
-	local l = { index = m.index, sender = m.sender, subject = m.subject, shown = shown, total = total }
+	local l = { index = m.index, sender = m.sender, subject = m.subject, shown = shown, total = total, at = GetTime() }
 	if not it then
 		l.key, l.rec = moneyKey(m), (m.invoice or m.houseKind == "outbid")
 			and { kind = m.invoice or "outbid", name = m.name, count = m.count, money = m.money }
@@ -293,6 +298,16 @@ local function settle(c)
 		c.letter.revision = revision
 	end
 	if not landed(l) then
+		local shown, total = GetInboxNumItems()
+		local _, _, s2, sub2, m2 = GetInboxHeaderInfo(l.index)
+		local log = M.Refusals()
+		log[#log + 1] = {
+			at = time(), failed = l.failed == true, elapsed = GetTime() - (l.at or 0),
+			index = l.index, subject = l.subject, id = l.id, slot = l.slot,
+			shown = shown, lShown = l.shown, total = total, lTotal = l.total,
+			nowSender = s2, nowSubject = sub2, nowMoney = m2,
+		}
+		if #log > 25 then table.remove(log, 1) end
 		c.failed[l.key] = true
 		return false
 	end
@@ -324,8 +339,11 @@ loop:SetScript("OnUpdate", function()
 	end
 	c.next = GetTime() + MIN_DELAY
 	if c.land then
-		local landed = settle(c)
-		if c.one then return finish(not landed and "Failed" or nil) end
+		if not c.land.failed and not landed(c.land) and GetTime() - c.land.at < SETTLE_TIMEOUT then
+			return
+		end
+		local ok = settle(c)
+		if c.one then return finish(not ok and "Failed" or nil) end
 	end
 	local sent, why = takeNext(c)
 	if sent then c.checked = nil return end

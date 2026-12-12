@@ -84,6 +84,20 @@ on one file is how replies got lost.
   DROP (14.57 yd), STEP (1.6), HEIGHT (1.9) and SWIM (1.3) are starting values with no source of
   ours; each is replaced by a measurement: the smallest fall that did damage (Harvest), the steps
   up and the room the player's walked points show, the water depth they swam at.
+- **Cheapest path to a profession level** (the player, 2026-12-08: "eventually"):
+  show the cheapest recipe/step to gain a profession skill point in game using
+  live AH prices and owned mats, with a direct handoff to Buy Errands.
+- **Waylaid Crates & Craftsman's Writs ranker with buying** (the player,
+  2026-12-08: "eventually"): rank crates (cost per Merchant's Favor, counting
+  crate + cheapest fill goods) and writs (cost per rep point + customer zone),
+  and wire it into Counter/Errands so it also lets the player buy all the
+  needed pieces.
+- **Verify and aggregate Disenchant recording** (the player, 2026-12-08):
+  `Harvest/Windows.lua` already watches spell `13262`, but there are zero live
+  records yet — confirm on Forever that `GetLootSourceInfo` +
+  `C_Item.GetItemIDByGUID` still resolves the disenchanted item ID at
+  `LOOT_READY`, then tally `window == "disenchant"` in
+  `WowCompanion_Loot/Loot.lua` so personal disenchant data is aggregated.
 - **Ground targeting** (the player, 2026-11-29: "eventually"): the campfire and
   sleeping bag (24 reports, "you just have to aim weird"), then ground spells in
   general; the druid's Hurricane once trained gives a character to test on.

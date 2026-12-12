@@ -926,6 +926,10 @@ end
 -- WC.Trade.LookItem), a post's "post:<item ID>" (its own version) -> { n (the order it was asked in),
 -- reading, failed (no answer) }.
 local reads, asked, failedAt = {}, 0, {}
+-- seconds a buy's read stays good for a selection anew: older, moving onto the errand reads it again, so
+-- its hold buys the total it shows (2026-12-11: reads kept for the visit were 1-2% off the house's quote,
+-- and every first hold bought nothing). Only a selection asks: never a draw or a clock (12-09's flicker).
+local FRESH = 60
 -- the house opened or closed: a new visit, nothing read in it yet
 function E.Visit() wipe(reads) end
 -- ask(done) asks the house, done(failed) as it answers; false: nothing was asked
@@ -951,7 +955,7 @@ local function read(e, again, force)
 	if not (h and h.look) then return end
 	h.look(p, function(key, ask, ages)
 		local r = reads[key]
-		if r and (r.reading or not (force or again and (r.failed or ages or not WC.Trade.FreshItem(key, math.huge)))) then return end
+		if r and (r.reading or not (force or again and (r.failed or ages or not WC.Trade.FreshItem(key, FRESH)))) then return end
 		look(key, ask)
 	end)
 end
@@ -1033,6 +1037,11 @@ local function housePress(e, words, token, act)
 		if now and now.expect == token and ready() then
 			E.Pressing(e)
 			act()
+		elseif E.Get(e.id) == e then
+			-- never a hold that ends in nothing: why, and its read asked again for the next hold
+			WC.Say(not ready() and "The auction house is busy: hold again in a moment."
+				or "The listings changed while you held: reading them again, then hold again.")
+			if ready() then E.Reread(e) end
 		end
 	end }
 end

@@ -64,7 +64,7 @@ local Style = WC.Style
 if WC.StartupDeclare then WC.StartupDeclare("Route requested", "Route direction displayed") end
 local ART = [[Interface\AddOns\WowCompanion_Nav\Art\]]
 local LOOKS = { Arrowhead = true, Broad = true }
-local FRAMES, VERSION = 64, 4 -- tools/make_arrow_art.py's FRAMES, HEAD_VERSION
+local FRAMES, VERSION = 64, 5 -- tools/make_arrow_art.py's FRAMES, HEAD_VERSION
 local TILT = math.sin(math.rad(52))             -- its ELEVATION: the ground's depth as the sheets show it
 local SIDE = 96   -- units: the arrow's frame, the arrowhead about 50 across (the player, live: "kinda small"; Polestar's,
                   -- at its default scale, about 43). 173 pixels on the player's screen: the sheets are 256 a frame
@@ -103,16 +103,22 @@ if not layers then
 	end
 	K.layers = layers
 end
-local look
+local look, pitch = nil, ""
 -- the layer's sheet that holds frame i, shown; -> the frame's place in it
 local function sheetOf(l, i)
 	local per = FRAMES / l.sheets
 	local k = math.floor(i / per)
-	if l.at ~= k or l.look ~= look then
-		l.at, l.look = k, look
-		l.tex:SetTexture(ART .. look .. l.part .. (l.sheets > 1 and (k + 1) or "") .. "-" .. VERSION)
+	if l.at ~= k or l.look ~= look or l.pitch ~= pitch then
+		l.at, l.look, l.pitch = k, look, pitch
+		l.tex:SetTexture(ART .. look .. pitch .. l.part .. (l.sheets > 1 and (k + 1) or "") .. "-" .. VERSION)
 	end
 	return i % per
+end
+function needle.Pitch(p)
+	local want = (look == "Arrowhead" and (p == "Up" or p == "Down")) and p or ""
+	if pitch == want then return end
+	pitch = want
+	for _, l in ipairs(layers) do sheetOf(l, l.at and l.at * FRAMES / l.sheets or 0) end
 end
 local was -- the heading last shown
 -- the needle turned to heading (radians counterclockwise from up); nothing done for the heading shown
@@ -202,6 +208,16 @@ if not socket then
 	socket:Hide()
 	K.socket = socket
 end
+local flightIcon = K.flightIcon
+if not flightIcon then
+	flightIcon = frame:CreateTexture(nil, "ARTWORK")
+	flightIcon:SetSize(42, 42)
+	flightIcon:SetPoint("CENTER")
+	flightIcon:SetAtlas("FlightMaster")
+	flightIcon:Hide()
+	K.flightIcon = flightIcon
+end
+local taxi, taxiMap
 local walk, worldAngle, worldVel, seated
 local SPRING_W = 24 -- critically damped spring angular frequency (rad/s)
 local function setAlpha(a)
@@ -1280,14 +1296,62 @@ local function timed(result)
 	WC.Perf.Trace("plan", t)
 	aim.trace = nil
 	if result == "first direction" and WC.StartupMark then WC.StartupMark("Route direction displayed", seconds) end
-	WC.Say(("Route: %s - %s in %.1f s"):format(label:GetText(), result, seconds))
+	WC.Say(("Route: %s - %s in %.1f s"):format(label:GetText() or "", result, seconds))
+end
+local function flightWords(t)
+	if not t or not t.started then return "In flight" end
+	local elapsed = GetTime() - t.started
+	if t.duration then
+		local rem = math.max(0, math.ceil(t.duration - elapsed))
+		if rem >= 60 then return ("%dm %02ds"):format(math.floor(rem / 60), rem % 60) end
+		return ("%ds"):format(rem)
+	end
+	local el = math.max(0, math.floor(elapsed))
+	if el >= 60 then return ("%dm %02ds"):format(math.floor(el / 60), el % 60) end
+	return ("%ds"):format(el)
+end
+local function showTaxi()
+	if not taxi then taxi = {} end
+	if not taxi.started then taxi.started = GetTime() end
+	if not flightIcon:IsShown() then
+		needle.Rest(false)
+		crown:SetAlpha(0)
+		flightIcon:Show()
+	end
+	frame:SetAlpha(1)
+	say(flightWords(taxi))
+	label:SetText(taxi.name and ("Flying to " .. taxi.name) or "In flight")
+end
+local function hideTaxi()
+	if flightIcon:IsShown() then
+		flightIcon:Hide()
+		if aim then label:SetText(aim.label or "") end
+	end
+	if taxi and (taxi.started or (taxi.queued and GetTime() - taxi.queued > 2)) then
+		taxi = nil
+	end
 end
 local syncCorpse
 WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 	navClock = navClock + (elapsed or 0.016)
 	-- seen 2026-12-08: this ran with no aim on arriving at a guided NPC (WC.Aim.Release from another frame's
-	-- update lets the aim go and hides this frame); a frame without an aim stops here
-	if not aim then frame:Hide() return end
+	-- update lets the aim go and hides this frame); a frame without an aim stops here unless on a flight path
+	local onTaxi = UnitOnTaxi("player")
+	if not aim then
+		if onTaxi then
+			local _, instance = IsInInstance()
+			if instance == "pvp" or instance == "arena" then
+				hideTaxi()
+				frame:SetAlpha(0)
+			else
+				showTaxi()
+			end
+			return
+		end
+		hideTaxi()
+		if not taxi then frame:Hide() end
+		return
+	end
 	if corpse.active and ghostState() == false then
 		syncCorpse()
 		if not aim then return end
@@ -1338,11 +1402,17 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 			phase(aim, t.resume); t.resume = nil
 		end
 	end
-	if UnitOnTaxi("player") or hidden then
+	if hidden then
+		hideTaxi()
 		needle.Rest(false)
 		frame:SetAlpha(0)
 		return
 	end
+	if onTaxi then
+		showTaxi()
+		return
+	end
+	hideTaxi()
 	frame:SetAlpha(1)
 	-- (the speeds the game hides, it may in a fight: the plan's own, the last it read)
 	if not known(run, swim) then run, swim = aim.run, aim.swim end
@@ -1415,6 +1485,15 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 	local hx,hy,left,mapK,held,kind
 	local c, n, w = aim.cont, aim.north, aim.west
 	if to then
+		local pz = aim.at and aim.at.z
+		local path = to.walk and to.walk.path
+		local gz = path and path[#path] and path[#path].z
+		if pz and gz then
+			local dz = gz - pz
+			needle.Pitch(dz > 6 and "Up" or dz < -6 and "Down" or "")
+		else
+			needle.Pitch("")
+		end
 		if to.walks == 0 then
 			needle.Rest(false)
 			crown:SetAlpha(0)
@@ -1510,7 +1589,7 @@ end
 -- the nodes the open flight map lists, all the character knows on its continent (Blizzard's own map's
 -- read: C_TaxiMap.GetAllTaxiNodes of the continent), loading screens (which carry the player without
 -- running OnUpdate frames between start and end), and death/ghost transitions (corpse override)
-WC.KeptEvents("Nav/Arrow", { "TAXIMAP_OPENED", "LOADING_SCREEN_ENABLED", "LOADING_SCREEN_DISABLED",
+WC.KeptEvents("Nav/Arrow", { "TAXIMAP_OPENED", "PLAYER_CONTROL_LOST", "LOADING_SCREEN_ENABLED", "LOADING_SCREEN_DISABLED",
 	"PLAYER_LEAVING_WORLD", "PLAYER_ENTERING_WORLD", "PLAYER_DEAD", "PLAYER_ALIVE",
 	"PLAYER_UNGHOST", "CORPSE_OUT_OF_RANGE", "ZONE_CHANGED_NEW_AREA" }, function(_, event)
 	if event == "LOADING_SCREEN_ENABLED" or event == "PLAYER_LEAVING_WORLD" then
@@ -1529,6 +1608,18 @@ WC.KeptEvents("Nav/Arrow", { "TAXIMAP_OPENED", "LOADING_SCREEN_ENABLED", "LOADIN
 	if event == "PLAYER_ENTERING_WORLD" then
 		entered = true
 		syncCorpse()
+		if UnitOnTaxi("player") then
+			taxi = taxi or { started = GetTime() }
+			frame:Show()
+		end
+		return
+	end
+	if event == "PLAYER_CONTROL_LOST" then
+		if UnitOnTaxi("player") then
+			taxi = taxi or {}
+			taxi.started = taxi.started or GetTime()
+			frame:Show()
+		end
 		return
 	end
 	if event == "PLAYER_DEAD" or event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST"
@@ -1551,8 +1642,14 @@ WC.KeptEvents("Nav/Arrow", { "TAXIMAP_OPENED", "LOADING_SCREEN_ENABLED", "LOADIN
 	-- it would have been Reachable if actually discovered).
 	local list = m and C_TaxiMap.GetAllTaxiNodes(m) or {}
 	local reachable, unreachable = {}, {}
+	local fromNode, bySlot = nil, {}
 	for _, n in ipairs(list) do
 		if known(n.nodeID, n.state) then
+			if n.state == Enum.FlightPathState.Current then fromNode = n.nodeID end
+			if n.slotIndex then
+				local short = type(n.name) == "string" and (n.name:match("^([^,]+)") or n.name) or nil
+				bySlot[n.slotIndex] = { id = n.nodeID, name = short }
+			end
 			if n.state == Enum.FlightPathState.Current or n.state == Enum.FlightPathState.Reachable then
 				reachable[n.nodeID] = true
 				if WowCompanionNavKnown[n.nodeID] ~= true then
@@ -1577,7 +1674,18 @@ WC.KeptEvents("Nav/Arrow", { "TAXIMAP_OPENED", "LOADING_SCREEN_ENABLED", "LOADIN
 			end
 		end
 	end
+	taxiMap = fromNode and { from = fromNode, bySlot = bySlot } or nil
 	if grew then flightsChanged() end
+end)
+
+WC.KeptSecureHook(K, "takeTaxi", nil, "TakeTaxiNode", function(slot)
+	local dest = taxiMap and taxiMap.bySlot[slot]
+	if not dest then return end
+	if not WC.Travel then C_AddOns.LoadAddOn("WowCompanion_Travel") end
+	local T = WC.Travel
+	local sec = T and taxiMap.from and T.Flight(taxiMap.from, dest.id, function(n) return WowCompanionNavKnown[n] == true end) or nil
+	taxi = { name = dest.name, duration = sec, queued = GetTime() }
+	frame:Show()
 end)
 
 -- Read already-computed guidance. Never ask for a walk, a tile or a height
@@ -1620,7 +1728,8 @@ local function activateTarget(cont, north, west, where, text, isCorpse)
 	if WC.StartupMark then WC.StartupMark("Route requested") end
 	ring(nil)
 	clearMap()
-	label:SetText(text or "")
+	aim.label = text or ""
+	label:SetText(aim.label)
 	shown, yardsShown = nil, nil
 	frame:Show()
 end
@@ -1652,7 +1761,8 @@ syncCorpse = function()
 		if corpse.active and aim and aim.corpse and aim.cont == cont
 			and math.abs(aim.north - north) <= 1 and math.abs(aim.west - west) <= 1 then
 			aim.where = where or ""
-			label:SetText(text)
+			aim.label = text or ""
+			label:SetText(aim.label)
 			return
 		end
 		corpse.active = true

@@ -15,6 +15,7 @@ import struct
 import sys
 
 import numpy as np
+from PIL import Image
 
 _ART = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [_ART, os.path.dirname(_ART)]
@@ -98,7 +99,9 @@ HEADS = {
     "Arrowhead": dict(tip=26, wing=(16.2, -11.4), notch=-3.2, curve=2.0, shine=60, gloss=0.55),
     "Broad": dict(tip=25, wing=(18.0, -10.6), notch=-4.9, curve=1.5, shine=45, gloss=0.5),
 }
-HEAD_VERSION = 4  # 2: drawn 19% smaller; 3: 256 a frame; 4: pivoted on the polygon's area centroid
+HEAD_VERSION = 5  # 2: drawn 19% smaller; 3: 256 a frame; 4: pivoted on centroid; 5: lossless RLE + pitched up/down
+PITCH_UP = math.radians(30)
+PITCH_DOWN = math.radians(-30)
 # pixels round every frame no heading draws in (2 of the design's): sampling never bleeds a neighbour
 # in, nor does a frame turned half a step about its middle (Arrow.lua: 3.6 degrees on the screen, its
 # corners 11.3 past it, into its neighbour's margin)
@@ -149,9 +152,9 @@ def _height(look, x, y):
     return np.where(d < 0, z, 0.0), d
 
 
-def arrowhead(look, heading, size=FRAME):
+def arrowhead(look, heading, size=FRAME, pitch=0.0):
     """One heading (radians, counterclockwise from straight ahead) of a look, size pixels square: body (rgba),
-    shine (white, its alpha the highlight) and a preview of both."""
+    shine (white, its alpha the highlight) and a preview of both. pitch > 0 tilts the tip upward."""
     k = DESIGN / float(size)   # design pixels a pixel
     fine = k * size / 128.0    # an outline's design width for one as wide on the texture at any size
     SS = HEAD_SS
@@ -161,32 +164,64 @@ def arrowhead(look, heading, size=FRAME):
     sy = (size / 2.0 - yy) * k
     se, ce = math.sin(ELEVATION), math.cos(ELEVATION)
     s, c = math.sin(heading), math.cos(heading)
+    sp, cp = math.sin(pitch), math.cos(pitch)
 
     def local(gx, gy):
         return gx * c + gy * s, -gx * s + gy * c   # the ground point in the arrow's own frame
 
+    def unpitch(gx, gy, gz):
+        hx, hy = local(gx, gy)
+        return hx, hy * cp + gz * sp, -hy * sp + gz * cp
+
     # the ray through each pixel, marched down from above the ridge: the first height where it is inside
     # the solid (a high ridge foreshortened: a fixed point of the height would not settle)
-    top = RIDGE * 2 * HEADS[look]["wing"][0] + 1.0
-    z = np.zeros_like(sx)
-    found = np.zeros(sx.shape, bool)
-    for t in np.linspace(top, 0.0, 48):
-        gy_t = (sy - t * ce) / se
-        h, _ = _height(look, *local(sx, gy_t))
-        hit = ~found & (h >= t) & (h > 0)
-        z = np.where(hit, h, z)
-        found |= hit
-    gx, gy = sx, (sy - z * ce) / se
-    z, d = _height(look, *local(gx, gy))
-    lx, ly = local(gx, gy)
-    inside = d < 0
-    e = 0.2
-    zx = (_height(look, *local(gx + e, gy))[0] - _height(look, *local(gx - e, gy))[0]) / (2 * e)
-    zy = (_height(look, *local(gx, gy + e))[0] - _height(look, *local(gx, gy - e))[0]) / (2 * e)
-    normal = np.dstack([-zx, -zy, np.ones_like(zx)])
-    normal /= np.linalg.norm(normal, axis=2, keepdims=True)
-    diff = np.clip(normal @ GROUND_LIGHT, 0, 1)
     p = HEADS[look]
+    ridge_top = RIDGE * 2 * p["wing"][0] + 1.0
+    if pitch == 0.0:
+        z = np.zeros_like(sx)
+        found = np.zeros(sx.shape, bool)
+        for t in np.linspace(ridge_top, 0.0, 48):
+            gy_t = (sy - t * ce) / se
+            h, _ = _height(look, *local(sx, gy_t))
+            hit = ~found & (h >= t) & (h > 0)
+            z = np.where(hit, h, z)
+            found |= hit
+        gx, gy = sx, (sy - z * ce) / se
+        z, d = _height(look, *local(gx, gy))
+        lx, ly = local(gx, gy)
+        inside = d < 0
+        e = 0.2
+        zx = (_height(look, *local(gx + e, gy))[0] - _height(look, *local(gx - e, gy))[0]) / (2 * e)
+        zy = (_height(look, *local(gx, gy + e))[0] - _height(look, *local(gx, gy - e))[0]) / (2 * e)
+        normal = np.dstack([-zx, -zy, np.ones_like(zx)])
+        normal /= np.linalg.norm(normal, axis=2, keepdims=True)
+    else:
+        span_z = max(abs(p["tip"]), abs(p["wing"][1])) * abs(sp) + ridge_top
+        gz = np.zeros_like(sx)
+        found = np.zeros(sx.shape, bool)
+        for t in np.linspace(span_z, -span_z, 64):
+            gy_t = (sy - t * ce) / se
+            lx_t, ly_t, lz_t = unpitch(sx, gy_t, t)
+            h, _ = _height(look, lx_t, ly_t)
+            hit = ~found & (h > 0) & (lz_t <= h) & (lz_t >= -0.6)
+            gz = np.where(hit, t, gz)
+            found |= hit
+        gx, gy = sx, (sy - gz * ce) / se
+        lx, ly, _ = unpitch(gx, gy, gz)
+        _, d = _height(look, lx, ly)
+        inside = found & (d < 0)
+        e = 0.2
+        dlx = (_height(look, lx + e, ly)[0] - _height(look, lx - e, ly)[0]) / (2 * e)
+        dly = (_height(look, lx, ly + e)[0] - _height(look, lx, ly - e)[0]) / (2 * e)
+        # local normal (-dlx, -dly, 1), pitched forward by +pitch then turned by +heading
+        nx0, ny0, nz0 = -dlx, -dly, np.ones_like(dlx)
+        ny1 = ny0 * cp - nz0 * sp
+        nz1 = ny0 * sp + nz0 * cp
+        nx2 = nx0 * c - ny1 * s
+        ny2 = nx0 * s + ny1 * c
+        normal = np.dstack([nx2, ny2, nz1])
+        normal /= np.linalg.norm(normal, axis=2, keepdims=True)
+    diff = np.clip(normal @ GROUND_LIGHT, 0, 1)
     lit = np.clip((diff - 0.15) / 0.75, 0, 1)
     pts = _outline(look)
     lo_y, hi_y = min(y for _, y in pts), max(y for _, y in pts)
@@ -223,22 +258,22 @@ def arrowhead(look, heading, size=FRAME):
 
 
 def _heading(job):
-    look, i = job
-    b, s, _ = arrowhead(look, 2 * math.pi * i / FRAMES)
+    look, i, pitch = job
+    b, s, _ = arrowhead(look, 2 * math.pi * i / FRAMES, pitch=pitch)
     return i, b, s
 
 
-def head_frames(look, pool):
+def head_frames(look, pool, pitch=0.0):
     """The look's two sheets (body, shine): FRAMES headings, frame i turned i / FRAMES of a turn counterclockwise.
     A frame is ten seconds to draw: two at a time (pool)."""
     rows = FRAMES // FRAMES_ROW
     body = np.zeros((rows * FRAME, FRAMES_ROW * FRAME, 4), np.uint8)
     shine = body.copy()
-    for i, b, s in pool.imap_unordered(_heading, [(look, i) for i in range(FRAMES)]):
+    for i, b, s in pool.imap_unordered(_heading, [(look, i, pitch) for i in range(FRAMES)]):
         r, q = divmod(i, FRAMES_ROW)
         edge = np.ones(b.shape[:2], bool)
         edge[MARGIN:-MARGIN, MARGIN:-MARGIN] = False
-        if b[edge, 3].max() > TAIL:
+        if pitch == 0.0 and b[edge, 3].max() > TAIL:
             sys.exit("%s heading %d draws within %d px of its frame's edge" % (look, i, MARGIN))
         b[edge] = 0  # the shadow's faintest tail, under TAIL, cut
         s[edge] = 0
@@ -267,10 +302,7 @@ def body_sheets(body):
 
 
 def write_tga(path, rgba):
-    h, w = rgba.shape[:2]
-    with open(path, "wb") as f:
-        f.write(struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, w, h, 32, 8 | 0x20))
-        f.write(np.ascontiguousarray(rgba[..., [2, 1, 0, 3]]).tobytes())
+    Image.fromarray(np.ascontiguousarray(rgba), "RGBA").save(path, format="TGA", compression="tga_rle")
 
 
 # -- the Crown (the player picked it of the warmth concepts, 2026-12-05: "that top one is kinda sick"): a
@@ -351,14 +383,35 @@ CROWN_PARTS = dict({"Bar%d" % n: (lambda n=n: crown_bar(n)) for n in range(1, le
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    artout.clear(OUT, "*.tga")
+    pitched_only = "--pitched-only" in sys.argv
     import multiprocessing
-    with multiprocessing.Pool(2) as pool:
+    workers = 4
+    if pitched_only:
+        # Lossless RLE-convert existing -4.tga level sheets to -5.tga without re-rendering
         for look in HEADS:
-            body, shine = head_frames(look, pool)
-            for k, sheet in enumerate(body_sheets(body)):
-                write_tga(os.path.join(OUT, "%sBody%d-%d.tga" % (look, k + 1, HEAD_VERSION)), sheet)
-            write_tga(os.path.join(OUT, "%sShine-%d.tga" % (look, HEAD_VERSION)), shine)
+            for k in range(1, BODY_SHEETS + 1):
+                src = os.path.join(OUT, "%sBody%d-4.tga" % (look, k))
+                if os.path.exists(src):
+                    write_tga(os.path.join(OUT, "%sBody%d-%d.tga" % (look, k, HEAD_VERSION)), np.array(Image.open(src).convert("RGBA")))
+            src = os.path.join(OUT, "%sShine-4.tga" % look)
+            if os.path.exists(src):
+                write_tga(os.path.join(OUT, "%sShine-%d.tga" % (look, HEAD_VERSION)), np.array(Image.open(src).convert("RGBA")))
+        with multiprocessing.Pool(workers) as pool:
+            for suffix, pitch in (("Up", PITCH_UP), ("Down", PITCH_DOWN)):
+                body, shine = head_frames("Arrowhead", pool, pitch=pitch)
+                for k, sheet in enumerate(body_sheets(body)):
+                    write_tga(os.path.join(OUT, "Arrowhead%sBody%d-%d.tga" % (suffix, k + 1, HEAD_VERSION)), sheet)
+                write_tga(os.path.join(OUT, "Arrowhead%sShine-%d.tga" % (suffix, HEAD_VERSION)), shine)
+        print("wrote RLE -5.tga level sheets and Arrowhead Up/Down pitched sheets")
+        return
+    artout.clear(OUT, "*.tga")
+    with multiprocessing.Pool(workers) as pool:
+        for look in HEADS:
+            for suffix, pitch in (("", 0.0), ("Up", PITCH_UP), ("Down", PITCH_DOWN)):
+                body, shine = head_frames(look, pool, pitch=pitch)
+                for k, sheet in enumerate(body_sheets(body)):
+                    write_tga(os.path.join(OUT, "%s%sBody%d-%d.tga" % (look, suffix, k + 1, HEAD_VERSION)), sheet)
+                write_tga(os.path.join(OUT, "%s%sShine-%d.tga" % (look, suffix, HEAD_VERSION)), shine)
     for name, fn in CROWN_PARTS.items():
         write_tga(os.path.join(OUT, "Crown%s-%d.tga" % (name, CROWN_VERSION)), fn())
     print("wrote %s and the Crown's parts" % ", ".join("%sBody1..%d/Shine-%d.tga" % (n, BODY_SHEETS, HEAD_VERSION) for n in HEADS))

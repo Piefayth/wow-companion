@@ -14,6 +14,7 @@ local function widget(kind)
 	local methods = {
 		SetSize = function() end, SetWidth = function() end, SetPoint = function() end, SetFrameStrata = function() end,
 		SetAllPoints = function() end, SetTexture = function(self, t) self.texture = t end,
+		SetAtlas = function(self, a) self.atlas = a end,
 		SetJustifyH = function() end, SetJustifyV = function() end, SetTextColor = function() end,
 		Show = function(self) self.shown = true end, Hide = function(self) self.shown = false end,
 		IsShown = function(self) return self.shown end, SetAlpha = function(self, a) self.alpha = a end,
@@ -66,7 +67,9 @@ Fight = false
 function InCombatLockdown() return Fight end
 function GetServerTime() return Player.time or 0 end
 Clock = 0
+function GetTime() return Clock / 1000 end
 function GetTimePreciseSec() return Clock / 1000 end
+function hooksecurefunc() end
 function WC.Say() end
 function debugprofilestop() Clock = Clock + 1 return Clock end
 -- the runner's slice this frame (Background.lua's WC.Slice): RunJobs' own, begun at its call

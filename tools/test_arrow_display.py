@@ -21,7 +21,7 @@ Maps[3000]={name="lab",cont=1,north0=100,west0=200}
 WC.Has=function() return false end
 ARROW_FRAME.IsVisible=ARROW_FRAME.IsShown
 ARROW_FRAME.GetEffectiveAlpha=function(self) return self.alpha end
-local socket=Made[#Made]
+local socket=Made[#Made-1]
 local function state()
  for i=1,60 do local k,v=debug.getupvalue(WC.Arrow.Display,i);if k=='aim' then return v end end
 end
