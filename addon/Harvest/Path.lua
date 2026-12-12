@@ -1,38 +1,35 @@
--- The ground walked: an "at" record (uiMapID, and the place in thousandths of the map) each time
--- the player has moved more than 0.5% of the map from the last one, and at every change of map;
--- "as" says when it was on a taxi or as a ghost; area the game's area IDs at the place (H.Areas);
--- art the map's art ID (C_Map.GetMapArtID: a phased version of a map draws other
--- art); ms the client's clock (GetTime) in milliseconds captured when the place was read (before
--- any height wait, schema 28); z and ze the height and its error when a fix
--- could be taken for it (Height.lua: the record waits the fix's few frames). So a height is
--- read only on the move, and as often as the place is: at most 0.5% of a map (about 25 yd on
--- the largest zones) apart, under a nameplate's 45 yd reach. Each record counts in the chunk's
--- counts as "path.free" (a fix started) or "path.<why not>" (H.Height's why: "path.fight",
--- "path.dungeonnav"...), so the journal says how much of the path could have a height. What a cell of the map is, the
--- pipeline decides from the path.
+-- At map changes and each move over five thousandths, freeze the player and open
+-- plates together. Only the height waits. Journal.lua reserves the sample's place
+-- before later records can cross it, even when their client clocks tie.
 local H = Harvest
+local state = H.State("Path")
+local PERIOD = 0.5
+local MOVED = 5
 
-local PERIOD = 0.5 -- seconds between looks
-local MOVED = 5    -- thousandths of the map
-
-local map, x, y -- the last record's
-local fixing    -- a record waits for its height
 local function look()
-	if fixing then return end
-	local m, px, py = H.Place()
+	if state.fixing then return end
+	local m, x, y = H.Place()
 	if not m then return end
-	if m == map and (not px or (x and (px - x) ^ 2 + (py - y) ^ 2 <= MOVED ^ 2)) then return end
-	map, x, y = m, px, py
-	local rec = { kind = "at", map = m, x = px, y = py, as = UnitOnTaxi("player") and "taxi" or UnitIsGhost("player") and "ghost" or nil,
-		area = H.Areas(m, px, py), art = H.Read("path.art", C_Map.GetMapArtID(m)), ms = math.floor(GetTime() * 1000 + 0.5) }
+	if m == state.map and (not x or (state.x and (x - state.x) ^ 2 + (y - state.y) ^ 2 <= MOVED ^ 2)) then return end
+	state.map, state.x, state.y = m, x, y
+	state.sample = (state.sample or 0) + 1
+	local taxi = H.Read("path.taxi", UnitOnTaxi("player"))
+	local ghost = H.Read("path.ghost", UnitIsGhost("player"))
+	local rec = { kind = "at", map = m, x = x, y = y, sample = state.sample, ms = math.floor(GetTime() * 1000 + 0.5),
+		as = taxi and "taxi" or ghost and "ghost" or nil, mounted = H.Read("path.mounted", IsMounted()),
+		area = H.Areas(m, x, y), art = H.Read("path.art", C_Map.GetMapArtID(m)) }
+	H.PlateSettings(rec)
+	rec.eligible = x ~= nil and rec.art ~= nil and taxi == false and ghost == false
+		and rec.nameplateShowAll == "1" and rec.nameplateShowEnemies == "1" and rec.nameplateShowFriendlyNpcs == "1"
+		and rec.nameplateShowEnemyMinus == "1" and rec.nameplateShowOffscreen == "1" and tonumber(rec.nameplateMaxDistance) == 45
+	H.Snapshot(rec)
 	local why
-	fixing, why = H.Height(function(z, ze)
-		fixing = nil
-		rec.z, rec.ze = z and math.floor(z * 10 + 0.5) / 10, ze and math.floor(ze * 100 + 0.5) / 100
-		H.Write(rec)
+	state.fixing, why = H.Height(function(z, ze)
+		state.fixing = nil
+		H.Fixed(rec, z, ze)
 	end)
-	H.Count("path." .. (fixing and "free" or why))
-	if not fixing then H.Write(rec) end
+	H.Count("path." .. (state.fixing and "free" or why))
+	H.Write(rec, state.fixing)
 end
 
 local wait = 0

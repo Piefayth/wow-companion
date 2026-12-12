@@ -8,14 +8,16 @@ HarvestChecklist.Records = R
 
 local schema = HarvestChecklist.Sources.RecordSchema()
 -- lists Harvest writes as text ("id,id", "1+2"), one ID alone included
-local TEXT = { add = true, drop = true, objectives = true, creatures = true, area = true, bonus = true, shiftedBonus = true }
+local TEXT = { add = true, drop = true, objectives = true, creatures = true, area = true, bonus = true, shiftedBonus = true,
+	nameplateShowFriendlyNpcs = true, nameplateShowEnemies = true, nameplateShowEnemyMinus = true, nameplateShowAll = true,
+	nameplateShowOffscreen = true, nameplateMaxDistance = true }
 
--- tables Harvest writes as "id:n,id:n" ("." none): read back as Harvest held them, { [id] = n }
-local TABLES = { events = true }
+-- ID counts and spell ranges written as "id:n,id:n" or a row's "id*n+id*n" ("." none): read back as Harvest held them, { [id] = n }
+local TABLES = { events = true, range = true }
 local function tableOf(word)
 	if word == nil or word == "-" then return nil end
 	local out = {}
-	for id, n in word:gmatch("(%-?%d+):(%-?%d+)") do out[tonumber(id)] = tonumber(n) end
+	for id, n in word:gmatch("(%-?%d+)[:*](%-?%d+)") do out[tonumber(id)] = tonumber(n) end
 	return out
 end
 
@@ -44,7 +46,7 @@ local function readingOf(name)
 	return fn
 end
 
--- a list's rows: { [name] = value } each, a table among them left as its text; nil when the list
+-- a list's rows: { [name] = value } each; nil when the list
 -- is unknown ("-"), never the empty list one known to hold nothing (".") is
 local function rows(kind, word)
 	local out, names = {}, schema.ROWS[kind]

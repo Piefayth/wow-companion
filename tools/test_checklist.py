@@ -427,6 +427,7 @@ def main():
     absences(lua, G, Rules, rnd, check)
     occupancy(lua, G, Rules, rnd, check)
     hold_snapshots(lua, G, Rules, rnd, check)
+    plate_samples(check)
     inside(check)
     for run in range(max(4, runs // 50)):
         live_read(random.Random(rnd.randrange(1 << 30)), run, check)
@@ -1374,12 +1375,46 @@ def occupancy(lua, G, T, rnd, check):
         check(not (tiers and tiers.sure and G.InShape(tiers.sure, far[0] / 1000 * m.w, far[1] / 1000 * m.h)), "15b run %d: the far ground, never holding it, is Sure" % run)
 
 
+def plate_samples(check):
+    """The same list live and replayed, including a burst-sized crowd of one species.
+    No edge can carry its previous ring into an empty or unread sample."""
+    head = dict(TRUSTED, schema=SCHEMA, time=1, character="c1", instance="none")
+    settings = {k: v for k, v in head.items() if k.startswith("nameplate")}
+    rows = [dict(npc=9, life=i, near=15, dead=False, tap=False, combat=False, threat=-1, mine=False,
+                 speed=0, runspeed=7, range={339: 1}) for i in range(1, 7)]
+    sample = dict(settings, kind="at", map=7, art=1, x=500, y=500, ms=20000, sample=1, mounted=False,
+                  eligible=True, restricted=False, complete=True, loading=False, missing=0, rows=rows)
+    recs = [(1, head), (2, dict(kind="rungs", rows=[dict(spell=339, min=0, max=5)])), (20, sample),
+            (21, dict(sample, sample=2, rows=[])),
+            (22, dict(sample, sample=3, x=800, complete=False, missing=1, rows=[dict(rows[0], tap=None)])),
+            (23, dict(sample, sample=4, x=800, restricted=True, eligible=False, complete=False, missing=None, rows=None)),
+            (24, dict(kind="layer", map=7)), (24, dict(sample, sample=5, rows=[dict(rows[0], dead=True)])),
+            (25, dict(sample, sample=6, art=2, rows=[])),
+            (26, dict(head, time=26, start="on")), (27, dict(sample, sample=7, art=2, rows=[]))]
+    for journal, live in ((recs, []), ([], recs)):
+        g = fold_world(journal, live)
+        c = g.HarvestChecklist
+        f = c.Facts()
+        path = f.paths[7]
+        check(plain(path.ok) == [True, True, False, False, True, True, True], "snapshot completeness or burst")
+        check(plain(path.sk) == ["1#1", "1#1", "1#1", "1#2", "1#3", "1#4", "1#5"],
+              "snapshot did not split on restriction, layer, art and recording boundaries")
+        check(len(f.livesOf[9]) == 6, "identical species collapsed")
+        for life in f.lives.values():
+            check(len(life.events) == 1 and life.events[1].hi == 8.7, "stale plate or lost spell range")
+        check(bool(plain(c.Whole(7))), "the six simultaneous rows tripped Checklist culling")
+        m = c.Grid.Map(600, 600)
+        occ = c.Places.Occupancy(f, 7, m, 9)
+        i = int(300 / c.Grid.SHAPE)
+        check(c.Places.OccAt(occ, i, i) == (5, 1), "snapshot rings leaked across samples")
+
+
 def hold_snapshots(lua, G, T, rnd, check):
     """Mid-walk "hold" snapshots shrink the solved region of a calm mob walked past without crossing
     Ring A (near == 0 throughout), while keeping the true spot inside, and simultaneous "hold" edges
     across many open plates never trigger a culling burst in Places.lua or Checklist.lua."""
     m = G.Map(1000, 1000)
-    head = dict(TRUSTED, schema=SCHEMA)
+    head = dict(TRUSTED, schema=28)
     # 1. Walking straight past a stationary mob at perpendicular distance 32..36 yd (always > 30.6 yd
     # Ring A, < 41 yd plate reach): only "in" and "out" leave a wide blur; mid-walk "hold" snapshots
     # add intermediate exclusion circles (near == 0 -> > 26.4 yd) and plate-reach upper bounds

@@ -53,7 +53,7 @@ local M = H.Model
 -- the variant line's suffix and bonus read from the link's fields by their places (Windows.lua: empty
 -- ones were dropped before, every later field read in an earlier one's place); 28 the at and kill
 -- lines' client clock in milliseconds (ms: Path.lua, Kills.lua) and the edge line's mid-walk "hold"
--- snapshot (Edges.lua)
+-- snapshot (Edges.lua). Schema 29 embeds the synchronous plate readings in at (Path.lua).
 
 local CHUNK = 900 -- seconds a chunk stays open
 
@@ -74,6 +74,10 @@ local CVARS = { "nameplateMaxDistance", "nameplateShowAll", "nameplateShowEnemie
 local PLATES = {}
 for _, name in ipairs(CVARS) do PLATES[name] = true end
 
+function H.PlateSettings(rec)
+	for _, name in ipairs(CVARS) do rec[name] = H.Read("plates.setting", C_CVar.GetCVar(name)) end
+end
+
 local function session()
 	local version, build = GetBuildInfo()
 	local _, _, race = UnitRace("player")
@@ -91,13 +95,41 @@ local function session()
 		instance = instance.type, iid = instance.id, difficulty = instance.difficulty,
 		region = C_CVar.GetCVar("portal"), events = H.Holidays(),
 	}
-	for _, name in ipairs(CVARS) do rec[name] = C_CVar.GetCVar(name) end
+	H.PlateSettings(rec)
 	journal.why = "chunk"
 	return rec
 end
 
+-- One FIFO for height waits and nested writes. Reserve the path line at read time, so
+-- even a same-ms out or layer marker remains after it in the file and for subscribers.
+journal.queue = journal.queue or {}
+local queue, telling = journal.queue, false
+local function deliver(rec, written, line)
+	if journal.fix or telling then
+		queue[#queue + 1] = { rec, written, line }
+		return
+	end
+	telling = true
+	H.Tell(rec, written, line)
+	for _, item in ipairs(queue) do H.Tell(item[1], item[2], item[3]) end
+	if #queue > 0 then wipe(queue) end
+	telling = false
+end
+
+function H.Fixed(rec, z, ze)
+	local fix = journal.fix
+	if not fix or fix.rec ~= rec then return end
+	journal.fix = nil
+	rec.z, rec.ze = z and math.floor(z * 10 + 0.5) / 10, ze and math.floor(ze * 100 + 0.5) / 100
+	local line = M.Line(rec, fix.dt)
+	journal.lines[fix.index] = line
+	deliver(rec, true, line)
+end
+
 local function close()
 	if not journal.lines then return end
+	-- A settings change or recording stop seals this sample under its original header.
+	if journal.fix then H.Fixed(journal.fix.rec) end
 	local rec = H.counts
 	H.counts = {}
 	rec.kind = "count"
@@ -112,23 +144,29 @@ local function open(now)
 	journal.start, journal.lines = now, {}
 	local rec = session()
 	journal.lines[1] = M.Line(rec, 0)
-	H.Tell(rec, true, journal.lines[1])
+	deliver(rec, true, journal.lines[1])
 	M.Expire(H.model, now)
 end
 
 -- true when the record joins the journal (recording on)
-function H.Write(rec)
+function H.Write(rec, waiting)
 	if not journal.why then
 		journal.early[#journal.early + 1] = rec
 		return HarvestDB.on
 	end
 	if HarvestDB.on then
 		local now = GetServerTime()
-		if journal.lines and now - journal.start >= CHUNK then close() end
+		if journal.lines and not journal.fix and now - journal.start >= CHUNK then close() end
 		if not journal.lines then open(now) end
-		journal.lines[#journal.lines + 1] = M.Line(rec, now - journal.start)
+		local i, dt = #journal.lines + 1, now - journal.start
+		if waiting then
+			journal.fix = { rec = rec, index = i, dt = dt }
+			journal.lines[i] = false
+			return true
+		end
+		journal.lines[i] = M.Line(rec, dt)
 	end
-	H.Tell(rec, HarvestDB.on == true, HarvestDB.on and journal.lines[#journal.lines] or nil)
+	deliver(rec, HarvestDB.on == true, HarvestDB.on and journal.lines[#journal.lines] or nil)
 	return HarvestDB.on
 end
 
@@ -143,7 +181,12 @@ end
 
 -- the Record setting changed
 function H.Switched()
-	if HarvestDB.on then journal.why = "on" else close() end
+	if HarvestDB.on then
+		journal.why = "on"
+		H.State("Path").map = nil
+	else
+		close()
+	end
 end
 
 -- how many bytes of journal are kept
@@ -202,7 +245,7 @@ frame:SetScript("OnEvent", function(_, event, a)
 		if HarvestDB.on then
 			open(now)
 		else
-			H.Tell(session(), false)
+			deliver(session(), false)
 			M.Expire(H.model, now)
 		end
 		for _, rec in ipairs(journal.early) do H.Write(rec) end

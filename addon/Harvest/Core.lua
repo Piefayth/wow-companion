@@ -24,9 +24,7 @@
 -- vendors, trainers, hand-ins and givers showed; `check`, the lines no game could write, listed and
 -- never dropped), and tools/plan.py and tools/gamedata.py read it through that.
 --
--- No names, no text, no chat; no character, realm, account or guild: a character is
--- told apart only by a random ID of its own (Journal.lua). A GUID is read for its kind
--- and ID only (H.Parse), and the journal never holds one.
+-- Only a world creature's life line keeps its GUID. Players have random journal IDs.
 --
 -- This file: the table the other files share (Harvest), the one boundary every read
 -- of the game goes through (H.Read), and what several of them read.
@@ -45,15 +43,18 @@ end
 -- A value read from the game: nil when it gave none or hid it. A hidden value is
 -- unknown, never 0, and whoever needed it leaves out what it was for.
 local secret = issecretvalue or function() return false end
-function H.Read(site, v)
+-- A site's default applies only to an ordinary nil (e.g. no threat entry).
+function H.ReadOr(site, absent, v)
 	H.Count(site)
 	-- asked whether it is secret before anything else is done with it, a comparison with nil too
 	if secret(v) then
 		H.Count(site .. "!")
 		return nil
 	end
+	if v == nil then return absent end
 	return v
 end
+function H.Read(site, v) return H.ReadOr(site, nil, v) end
 
 -- "Creature-0-server-instance-zone-npcID-spawn": its kind and ID, nothing else (the
 -- spawn part names one life, never the place it stands: plan.md, m3).
@@ -145,9 +146,7 @@ end
 
 -- Every subscriber hears each record Harvest makes (Journal.lua's H.Write): fn(rec, written, line).
 -- Keyed by owner/name so a file run again replaces its own subscriber instead of adding another;
--- an external caller passing fn alone still works. Re-entrant writes (a subscriber writing a
--- derived record, e.g. Edges.lua's mid-walk snapshot on an "at" record) queue behind the record
--- being told, so every subscriber sees records in the same order the journal writes them.
+-- Journal.lua delivers nested writes in journal order.
 H.subscribers = H.subscribers or { order = {}, byKey = {} }
 function H.On(key, fn)
 	if type(key) == "function" then
@@ -158,35 +157,12 @@ function H.On(key, fn)
 	if not subs.byKey[key] then subs.order[#subs.order + 1] = key end
 	subs.byKey[key] = fn
 end
-local telling, queue, tail = false, {}, 0
 function H.Tell(rec, written, line)
-	if telling then
-		tail = tail + 1
-		queue[tail] = { rec, written, line }
-		return
+	local subs = H.subscribers
+	for _, k in ipairs(subs.order) do
+		local ok, err = pcall(subs.byKey[k], rec, written, line)
+		if not ok then geterrorhandler()(err) end
 	end
-	telling = true
-	local subs, head = H.subscribers, 0
-	local r, w, l = rec, written, line
-	while r do
-		for _, k in ipairs(subs.order) do
-			local fn = subs.byKey[k]
-			if fn then
-				local ok, err = pcall(fn, r, w, l)
-				if not ok then geterrorhandler()(err) end
-			end
-		end
-		head = head + 1
-		local nextItem = head <= tail and queue[head] or nil
-		if nextItem then
-			queue[head] = nil
-			r, w, l = nextItem[1], nextItem[2], nextItem[3]
-		else
-			r = nil
-		end
-	end
-	tail = 0
-	telling = false
 end
 
 -- fn() each time the player's map changes, as the path records it (Path.lua's at line, written
@@ -215,7 +191,9 @@ function H.Near(unit, site)
 	if InCombatLockdown() then return nil end
 	local bits = 0
 	for i = 1, 4 do
-		if H.Read(site, CheckInteractDistance(unit, i)) then bits = bits + 2 ^ (i - 1) end
+		local within = H.Read(site, CheckInteractDistance(unit, i))
+		if within == nil then return nil end
+		if within then bits = bits + 2 ^ (i - 1) end
 	end
 	return bits
 end
@@ -230,8 +208,7 @@ end
 -- UnitHealthMax secret), so it is not read; nor is "tagged by anyone": this build has no
 -- UnitIsTapped, only UnitIsTapDenied (tagged by someone not of the player's group: `tap`).
 function H.Disturbed(unit, site)
-	local raw = UnitThreatSituation("player", unit)
-	local threat = raw == nil and -1 or H.Read(site .. ".threat", raw)
+	local threat = H.ReadOr(site .. ".threat", -1, UnitThreatSituation("player", unit))
 	return H.Read(site .. ".combat", UnitAffectingCombat(unit)), H.Read(site .. ".target", UnitExists(unit .. "target")), threat
 end
 

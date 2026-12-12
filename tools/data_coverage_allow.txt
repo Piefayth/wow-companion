@@ -8,7 +8,7 @@ harvest:gossip.rows.option	deliberate: a gossip option's ID: its icon (and overr
 harvest:back.* harvest:quest.*	deliberate: a kind no longer written (back before schema 10, quest before 7), kept for old chunks
 harvest:layer.*	deliberate: a layer move cuts the creatures' stretches (Places.lua reads the line); where it happened places nothing
 harvest:loot.age harvest:loot.facing harvest:loot.odd	deliberate: a window's measurement (fishing's facing, a cast's age, a slot whose sources disagreed): tools/harvest.py measure
-harvest:edge.alpha harvest:edge.dead harvest:edge.runspeed harvest:edge.target	deliberate: plate measurement (alpha, dead at its going, running speed, target): tools/harvest.py edges; the place reads speed, mine and calm
+harvest:edge.alpha harvest:edge.runspeed harvest:edge.target	deliberate: plate measurement (alpha, running speed, target): tools/harvest.py edges; the place reads speed, mine, dead and calm
 harvest:corpse.by harvest:corpse.tap harvest:kill.late harvest:life.npc harvest:loot.k	deliberate: provenance of a result or a link between records (how a corpse's result was learned, a kill made at the loot, a window's kill, a life's creature: its edges name it)
 harvest:unit.behind harvest:unit.dead harvest:unit.drunk harvest:unit.sex harvest:unit.target	deliberate: sighting measurement: tools/harvest.py measure
 harvest:drunk.* harvest:gain.* harvest:level.* harvest:skill.*	deliberate: the character's own state (experience, level, profession ranks, drunkenness), never a thing's: tools/harvest.py quests/reps, tools/plan.py
@@ -16,7 +16,9 @@ harvest:recipes.filtered harvest:recipes.line harvest:recipes.rank harvest:recip
 harvest:done.* harvest:log.* harvest:refuse.*	deliberate: the character's quest log, completed set and refusals: the page asks the game's live log for the character playing (C_QuestLog); tools/harvest.py quests
 harvest:group.* harvest:instance.difficulty harvest:instance.id	deliberate: the company and instance a stretch was in: only whether it is inside an instance (instance.type) decides a place; tools/harvest.py measure cuts stretches by them
 harvest:count	deliberate: the developers' counters of hidden values (Core.lua's H.counts): tools/harvest.py measure
-harvest:at.area harvest:at.art harvest:at.ms	deliberate: the path's area and art IDs (tools/harvest.py path) and client ms clock (schema 28, PC combat-log pairing); the checklist asks the game which map a point is on
+harvest:at.area	deliberate: geographic provenance of the path, read by tools/harvest.py
+harvest:at.missing harvest:at.mounted harvest:at.restricted	deliberate: tools/harvest.py path reports attempts and incomplete observations by stratum. The checklist uses eligibility and completeness.
+harvest:at.rows.runspeed	deliberate: movement bound for offline track pairing in tools/places_pack.py. The live solver uses current speed.
 harvest:kill.ms	deliberate: client ms clock at PARTY_KILL (schema 28, PC combat-log death-time pairing)
 harvest:session.addon harvest:session.build harvest:session.class harvest:session.difficulty harvest:session.faction harvest:session.group harvest:session.harvest harvest:session.iid harvest:session.install harvest:session.level harvest:session.locale harvest:session.mode harvest:session.prof harvest:session.race harvest:session.raid harvest:session.region harvest:session.xp	deliberate: the session's provenance (build, addon, character, race, class...), read by tools/harvest.py; the Compendium reads only the plate settings, schema, instance, holidays and when
 harvest:soft.*	deliberate: the soft target cone's measurement: tools/soft_cone.py

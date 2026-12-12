@@ -60,7 +60,7 @@ function G.Seen(m, x, y, fn, radius, arg)
 end
 
 -- What a walk recorded, by the nameplate settings it was walked with (Harvest's session
--- header, the strings the game gives): which units get a plate is nameplateShowFriendlyNpcs
+-- header, or a synchronous path sample, the strings the game gives): which units get a plate is nameplateShowFriendlyNpcs
 -- (friendly NPCs), nameplateShowEnemies (enemies), nameplateShowEnemyMinus (the minor ones,
 -- critters: classification "minus", which ShowEnemies alone leaves out), nameplateShowAll
 -- (plates out of a fight too: off, they show only in one), nameplateShowOffscreen (off, a plate
@@ -81,7 +81,7 @@ function G.Plates(header)
 	header = header or {}
 	return { friendly = header.nameplateShowFriendlyNpcs == "1", enemies = header.nameplateShowEnemies == "1",
 		minor = header.nameplateShowEnemyMinus == "1", all = header.nameplateShowAll == "1",
-		offscreen = header.nameplateShowOffscreen == "1" and (tonumber(header.schema) or 0) >= 13,
+		offscreen = header.nameplateShowOffscreen == "1" and (header.sample ~= nil or (tonumber(header.schema) or 0) >= 13),
 		reach = tonumber(header.nameplateMaxDistance) or 0 }
 end
 -- whether plates show every unit wherever it stands (FAR aside)

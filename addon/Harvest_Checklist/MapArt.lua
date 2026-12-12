@@ -55,12 +55,12 @@ A.LOOK = {
 	arrow = 22,                             -- the player's arrow's side
 }
 
--- Shared Teal + Gold continuous density color helper for Compendium BookMap and Core MapView.
+-- BookMap and MapView share the square-root ramp so low densities stay distinct.
 -- Unseen shipped entries (dim = true) use pure Rec.601 luminance desaturation at half alpha.
 function A.FusedColor(q, maxQ, dim)
 	local look = A.LOOK
 	local t = (maxQ and maxQ > 1) and (q - 1) / (maxQ - 1) or 1
-	if t < 0 then t = 0 elseif t > 1 then t = 1 end
+	t = math.sqrt(math.max(0, math.min(t, 1)))
 	local a, b, u
 	if t <= 0.5 then
 		a, b, u = look.fusedLow, look.fusedMid, t * 2

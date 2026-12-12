@@ -393,9 +393,12 @@ def _archive_chunks(harvest_dir, through_chunk=None):
 
 def extract_harvest(chunks, maps):
     """Parse Harvest chunks directly into edges (by life), rungs, kills, walk_path, soft_by_life,
-    and max server epoch `cutoff`."""
+    and max server epoch `cutoff`. Only historical paths feed the solver's interpolation.
+    Schema 29 has an observed list at every sample, including unknown and empty scans."""
     clock = pf.Clock()
     raw_recs = []
+    stretch = 0
+    last_map = None
     scope, reach, rungs_id, rungs = 0, None, 0, {}
     life_guids = {}
     cutoff = 0
@@ -411,6 +414,9 @@ def extract_harvest(chunks, maps):
                 began, schema = r.get("time"), r.get("schema") or 1
                 if r.get("start") in ("login", "reload") or not scope:
                     scope = began
+                if r.get("start") != "chunk":
+                    stretch += 1
+                    last_map = None
                 reach = pf.num(r.get("nameplateMaxDistance"))
                 if began and began > cutoff:
                     cutoff = int(began)
@@ -429,8 +435,23 @@ def extract_harvest(chunks, maps):
             elif kind == "rungs":
                 rungs_id += 1
                 rungs[rungs_id] = {row["spell"]: (row["min"], row["max"]) for row in r["rows"] or []}
+            elif kind in ("layer", "instance"):
+                stretch += 1
+            elif schema >= 29 and kind == "at":
+                place = r["map"], r["art"]
+                if (last_map is not None and last_map != place) or not r["eligible"]:
+                    stretch += 1
+                last_map = place
+                if not r["eligible"]:
+                    continue
+                for row in r["rows"] or ():
+                    if any(row[k] is None for k in ("life", "npc", "tap", "dead", "combat", "threat", "mine")):
+                        continue
+                    reading = dict(row, edge="sample", kind="edge", loading=r["loading"],
+                                   map=r["map"], x=r["x"], y=r["y"], ms=r["ms"])
+                    raw_recs.append((scope, at, float(r["nameplateMaxDistance"]), rungs_id, reading, stretch))
             elif kind in ("edge", "at", "kill", "soft"):
-                raw_recs.append((scope, at, reach, rungs_id, r))
+                raw_recs.append((scope, at, reach, rungs_id, r, stretch if schema >= 29 else None))
     clock.finish()
 
     # Check whether Dec calibration applies to each scope; if a scope is from another PC uptime
@@ -453,7 +474,8 @@ def extract_harvest(chunks, maps):
     kills = []
     soft_by_life = defaultdict(list)
 
-    for sc, at, rch, rid, r in raw_recs:
+    stretches = {}
+    for sc, at, rch, rid, r, segment in raw_recs:
         ui = r.get("map")
         frame = maps.get(ui)
         xy = None
@@ -506,14 +528,17 @@ def extract_harvest(chunks, maps):
         e.pos_sigma = 0.0
         key = e.guid or (e.scope, e.life)
         lives[key].append(e)
-        if xy is not None and ui is not None:
+        if segment is not None:
+            stretches[e] = segment
+        elif xy is not None and ui is not None:
             walk_path[sc].append((epoch, ui, xy[0], xy[1], ms is not None))
 
     for es in lives.values():
         es.sort(key=lambda e: e.t)
         prev = None
         for e in es:
-            e.prev = prev if prev is not None and e.edge != "in" and prev.ui == e.ui else None
+            e.prev = (prev if prev is not None and e.edge != "in" and prev.ui == e.ui
+                      and stretches.get(prev) == stretches.get(e) else None)
             prev = None if e.edge == "out" or e.loading == 1 else e
     for v in walk_path.values():
         v.sort()
