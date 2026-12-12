@@ -128,11 +128,10 @@ pub(crate) fn start(job: u64, slot: &str, round: u32, engine: &str, phase: Phase
     // keeps the CPU it wants, and neither the agent nor any descendant it spawns
     // (even with CREATE_NEW_CONSOLE / AllocConsole) can show a window or steal
     // focus from the game.
-    let (pid, tree) = Contained::spawn_hidden(&agent, &stdin, &stdout, &stderr, 0x0800_0000 | 0x0000_0200, EACH_GB << 30, TOTAL_GB << 30)?;
-    // the process was just made: if it is gone already, started is 0 and the
-    // follower finds it ended, which it is
-    let process = Process::open(pid).map(Arc::new);
-    let started = process.as_ref().map(|process| process.started()).unwrap_or_default();
+    let (process, tree) = Contained::spawn_hidden(&agent, &stdin, &stdout, &stderr, 0x0800_0000 | 0x0000_0200, EACH_GB << 30, TOTAL_GB << 30)?;
+    let pid = process.pid;
+    let started = process.started();
+    let process = Some(Arc::new(process));
     let lent = tree.lent();
     let tree = Arc::new(tree);
     let run = Run { job, slot: slot.to_owned(), round, pid, engine: engine.to_owned(), phase, started, process, lent, tree: Some(tree.clone()) };
@@ -272,6 +271,10 @@ pub(crate) fn follow(run: &Run, leave: impl Fn() -> bool, line: impl FnMut(&str)
 fn follow_file(path: &std::path::Path, mut alive: impl FnMut() -> bool, leave: impl Fn() -> bool, mut line: impl FnMut(&str)) -> io::Result<Followed> {
     let mut file = File::open(path)?;
     let mut pending: Vec<u8> = Vec::new();
+    let mut decoded = Ok(());
+    let mut accept = |bytes: &[u8]| {
+        decoded = decoded.and_then(|()| std::str::from_utf8(bytes).map(|text| line(text.trim_end())));
+    };
     let mut chunk = [0u8; 64 * 1024];
     loop {
         if leave() {
@@ -285,14 +288,16 @@ fn follow_file(path: &std::path::Path, mut alive: impl FnMut() -> bool, leave: i
             pending.extend_from_slice(&chunk[..read]);
             while let Some(end) = pending.iter().position(|byte| *byte == b'\n') {
                 let whole: Vec<u8> = pending.drain(..=end).collect();
-                line(String::from_utf8_lossy(&whole).trim_end());
+                accept(&whole);
             }
             continue;
         }
         if !writing {
             if !pending.is_empty() {
-                line(String::from_utf8_lossy(&pending).trim_end());
+                accept(&pending);
             }
+            // Retain ownership until the process exits even if its stream was invalid.
+            decoded.map_err(io::Error::other)?;
             return Ok(Followed::Ended(Ending::default()));
         }
         thread::sleep(LOOK);

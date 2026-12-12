@@ -60,7 +60,7 @@ pub(crate) fn lease(id: &str, release: bool) -> io::Result<()> {
         permission(&Settings::load())?;
     }
     let answer = strip::ask(Ask::Lease { owner: id.into(), release }, SECONDS)?;
-    println!("{}", String::from_utf8_lossy(&answer));
+    println!("{}", std::str::from_utf8(&answer).map_err(io::Error::other)?);
     Ok(())
 }
 
@@ -87,7 +87,7 @@ pub(crate) fn command(worktree: &Path, mode: Mode<'_>) -> io::Result<()> {
         }
         Ask::DevLoad(plan.files.into_iter().map(|(path, text, _)| (path, text)).collect())
     };
-    let answer = String::from_utf8_lossy(&strip::ask(ask, SECONDS)?).into_owned();
+    let answer = String::from_utf8(strip::ask(ask, SECONDS)?).map_err(io::Error::other)?;
     if let Some(why) = answer.strip_prefix("BUSY ") {
         return Err(io::Error::other(format!("nothing run: {why}")));
     }
@@ -164,12 +164,11 @@ fn plan(worktree: &Path, installed: &Path, mode: Mode<'_>) -> io::Result<Plan> {
             Some(why) => plan.not_sent.push((path, why.to_string())),
             None => {
                 let (text, back) = match mode {
-                    Mode::Load => (now, None),
-                    Mode::Restore => (was, None),
-                    Mode::Preview { .. } => (now, was),
+                    Mode::Load => (source(&here, now)?, String::new()),
+                    Mode::Restore => (source(&there, was)?, String::new()),
+                    Mode::Preview { .. } => (source(&here, now)?, source(&there, was)?),
                 };
-                let source = |bytes: Option<Vec<u8>>| String::from_utf8_lossy(&bytes.unwrap_or_default()).into_owned();
-                changed.push((rank[&path], (relative, source(text), source(back))));
+                changed.push((rank[&path], (relative, text, back)));
             }
         }
     }
@@ -274,6 +273,21 @@ fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(err),
     }
+}
+
+fn source(path: &Path, bytes: Option<Vec<u8>>) -> io::Result<String> {
+    let bytes = bytes.ok_or_else(|| io::Error::other(format!("missing source {}", path.display())))?;
+    String::from_utf8(bytes).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {err}", path.display())))
+}
+
+#[cfg(test)]
+#[test]
+fn executable_source_is_never_repaired() {
+    let path = Path::new("café.lua");
+    let lua = "return '雪'";
+    assert_eq!(source(path, Some(lua.as_bytes().to_vec())).unwrap(), lua);
+    let err = source(path, Some(vec![0xff])).unwrap_err();
+    assert!(err.to_string().contains("café.lua") && err.to_string().contains("utf-8"));
 }
 
 fn normalize(bytes: Vec<u8>) -> Vec<u8> {

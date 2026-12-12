@@ -15,17 +15,23 @@ use std::{
     process::Command,
 };
 
-/// A held lock: while this value lives, `lock_exists(name)` is true for every
-/// process. The OS releases it when the process ends, crash included.
+/// A named mutex belongs to the thread that acquired it.
 pub struct Lock {
-    #[allow(dead_code)]
     handle: isize,
+    owner: std::marker::PhantomData<*mut ()>,
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        imp::release(self.handle);
+    }
 }
 
 /// A running process, held open: whether it still runs and when it started are
 /// asked of its handle, in microseconds, where finding it walks every process
 /// on the machine (about 50 ms).
 pub struct Process {
+    pub pid: u32,
     handle: isize,
     started: u64,
 }
@@ -81,7 +87,6 @@ mod imp {
     const WAIT_OBJECT_0: u32 = 0;
     const WAIT_TIMEOUT: u32 = 0x102;
     const WAIT_ABANDONED: u32 = 0x80;
-    const INFINITE: u32 = u32::MAX;
     const TH32CS_SNAPPROCESS: u32 = 2;
     const NO_WINDOW: u32 = 0x0800_0000;
     const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
@@ -104,6 +109,7 @@ mod imp {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn CreateMutexW(attributes: *const c_void, initial_owner: i32, name: *const u16) -> isize;
+        fn ReleaseMutex(handle: isize) -> i32;
         fn OpenMutexW(access: u32, inherit: i32, name: *const u16) -> isize;
         fn WaitForSingleObject(handle: isize, millis: u32) -> u32;
         fn CloseHandle(handle: isize) -> i32;
@@ -158,13 +164,19 @@ mod imp {
             if handle == 0 {
                 return None;
             }
-            let (mut creation, mut exit, mut kernel, mut user) = (0u64, 0u64, 0u64, 0u64);
-            if GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) == 0 {
-                CloseHandle(handle);
-                return None;
+            match creation(handle) {
+                Ok(started) => Some(Process { handle, pid, started }),
+                Err(_) => { close(handle); None }
             }
-            Some(Process { handle, started: creation })
         }
+    }
+
+    pub(super) fn creation(handle: isize) -> io::Result<u64> {
+        let (mut creation, mut exit, mut kernel, mut user) = (0, 0, 0, 0);
+        if unsafe { GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(creation)
     }
 
     pub fn running(handle: isize) -> bool {
@@ -209,25 +221,25 @@ mod imp {
         }
     }
 
-    pub fn take_lock(name: &str, wait: bool) -> Option<Lock> {
+    pub fn take_lock(name: &str, timeout: u32, created: impl FnOnce() -> io::Result<()>) -> io::Result<Lock> {
         let name = local(name);
-        // SAFETY: a NUL-terminated name. The mutex belongs to the thread whose
-        // wait succeeds; the handle stays open for the life of the Lock (and the
-        // process), so the lock is held until the process ends.
-        unsafe {
-            let handle = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
-            if handle == 0 {
-                return None;
-            }
-            match WaitForSingleObject(handle, if wait { INFINITE } else { 0 }) {
-                // abandoned: the holder ended without letting go (a crash); ours now
-                WAIT_OBJECT_0 | WAIT_ABANDONED => Some(Lock { handle }),
-                _ => {
-                    CloseHandle(handle);
-                    None
-                }
-            }
-        }
+        // SAFETY: the name lives through CreateMutexW and the owned handle
+        // stays open across the readiness signal and the wait.
+        let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+        if handle == 0 { return Err(io::Error::last_os_error()) }
+        let result = created().and_then(|()| match unsafe { WaitForSingleObject(handle, timeout) } {
+            WAIT_OBJECT_0 | WAIT_ABANDONED => Ok(Lock { handle, owner: std::marker::PhantomData }),
+            WAIT_TIMEOUT => Err(io::Error::new(io::ErrorKind::TimedOut, "another process holds the mutex")),
+            _ => Err(io::Error::last_os_error()),
+        });
+        if result.is_err() { close(handle); }
+        result
+    }
+
+    pub fn release(handle: isize) {
+        // SAFETY: Lock cannot leave its acquiring thread.
+        unsafe { ReleaseMutex(handle); }
+        close(handle);
     }
 
     pub fn process_count(image: &str) -> usize {
@@ -314,9 +326,10 @@ mod imp {
     pub fn lock_exists(_name: &str) -> bool {
         false
     }
-    pub fn take_lock(_name: &str, _wait: bool) -> Option<Lock> {
-        Some(Lock { handle: 0 })
+    pub fn take_lock(_name: &str, _timeout: u32, _created: impl FnOnce() -> io::Result<()>) -> io::Result<Lock> {
+        Err(unsupported())
     }
+    pub fn release(_handle: isize) {}
     pub fn process_count(_image: &str) -> usize {
         0
     }
@@ -359,11 +372,9 @@ pub fn lock_exists(name: &str) -> bool {
     imp::lock_exists(name)
 }
 
-/// Take the lock `name`: at once or not at all, or (`wait`) whenever its holder
-/// lets go. Hold the returned value for as long as the lock should be held, on
-/// a thread that lives as long (the lock belongs to the thread that took it).
-pub fn take_lock(name: &str, wait: bool) -> Option<Lock> {
-    imp::take_lock(name, wait)
+/// Signal creation before waiting. Only the owning thread receives a guard.
+pub fn take_lock(name: &str, wait: std::time::Duration, created: impl FnOnce() -> io::Result<()>) -> io::Result<Lock> {
+    imp::take_lock(name, wait.as_millis().min(u128::from(u32::MAX - 1)) as u32, created)
 }
 
 /// How many processes run the program `image` (e.g. "Wow.exe").
@@ -521,15 +532,18 @@ mod tests {
     fn a_lock_is_seen_by_everyone_and_taken_once() {
         let name = format!("WowCompanionTest{}", std::process::id());
         assert!(!lock_exists(&name));
-        let held = take_lock(&name, false).expect("free");
+        let held = take_lock(&name, std::time::Duration::ZERO, || Ok(())).expect("free");
         assert!(lock_exists(&name));
         // another thread (as another process would) cannot take it
         let again = std::thread::spawn({
             let name = name.clone();
-            move || take_lock(&name, false).is_some()
+            move || take_lock(&name, std::time::Duration::ZERO, || Ok(())).err().unwrap().kind()
         });
-        assert!(!again.join().unwrap());
+        assert_eq!(again.join().unwrap(), io::ErrorKind::TimedOut);
         drop(held);
+        assert!(!lock_exists(&name));
+        assert!(take_lock(&name, std::time::Duration::ZERO, || Err(io::Error::other("signal failed"))).is_err());
+        assert!(!lock_exists(&name));
     }
 
     #[test]
@@ -588,19 +602,11 @@ pub struct Contained {
 }
 
 impl Contained {
-    /// Start `command` inside a new contained tree, with `flags` its creation
-    /// flags: it is made suspended, put in the tree, then let run, so nothing it
-    /// starts is ever outside. Never started uncontained: a tree the OS refuses
-    /// is an error, and the process is ended.
-    pub fn spawn(command: &mut Command, flags: u32, each: u64, total: u64) -> io::Result<(std::process::Child, Contained)> {
-        contain::spawn(command, flags, each, total)
-    }
-
     /// Start `command` inside a new contained tree on a hidden Win32 desktop
     /// (`WowCompanionHidden`), with its stdio wired to `stdin`, `stdout`, and
     /// `stderr`. Neither the process nor any descendant it spawns (even with
     /// `CREATE_NEW_CONSOLE` or `AllocConsole`) can show a window on the user's
-    /// desktop or steal focus from the game. Returns the child's PID and tree.
+    /// desktop or steal focus from the game. Returns the owned child and tree.
     pub fn spawn_hidden(
         command: &Command,
         stdin: &std::fs::File,
@@ -609,7 +615,7 @@ impl Contained {
         flags: u32,
         each: u64,
         total: u64,
-    ) -> io::Result<(u32, Contained)> {
+    ) -> io::Result<(Process, Contained)> {
         contain::spawn_hidden(command, stdin, stdout, stderr, flags, each, total)
     }
 
@@ -648,8 +654,8 @@ mod contain {
     use std::{
         ffi::c_void,
         io,
-        os::windows::{io::AsRawHandle, process::CommandExt},
-        process::{Child, Command},
+        os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        process::Command,
     };
 
     #[repr(C)]
@@ -683,33 +689,19 @@ mod contain {
         port: isize,
     }
 
-    #[repr(C)]
-    struct ThreadEntry {
-        size: u32,
-        usage: u32,
-        thread: u32,
-        owner: u32,
-        base_priority: i32,
-        delta_priority: i32,
-        flags: u32,
-    }
-
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn CreateJobObjectW(attributes: *const c_void, name: *const u16) -> isize;
         fn SetInformationJobObject(job: isize, class: i32, info: *const c_void, size: u32) -> i32;
-        fn AssignProcessToJobObject(job: isize, process: isize) -> i32;
+        fn InitializeProcThreadAttributeList(list: *mut c_void, count: u32, flags: u32, bytes: *mut usize) -> i32;
+        fn UpdateProcThreadAttribute(list: *mut c_void, flags: u32, key: usize, value: *const c_void, bytes: usize, old: *mut c_void, size: *mut usize) -> i32;
+        fn DeleteProcThreadAttributeList(list: *mut c_void);
         fn CreateIoCompletionPort(file: isize, existing: isize, key: usize, threads: u32) -> isize;
         fn GetQueuedCompletionStatus(port: isize, bytes: *mut u32, key: *mut usize, overlapped: *mut *mut c_void, millis: u32) -> i32;
         fn DuplicateHandle(from: isize, handle: isize, to: isize, out: *mut isize, access: u32, inherit: i32, options: u32) -> i32;
         fn GetCurrentProcess() -> isize;
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
-        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> isize;
-        fn Thread32First(snapshot: isize, entry: *mut ThreadEntry) -> i32;
-        fn Thread32Next(snapshot: isize, entry: *mut ThreadEntry) -> i32;
-        fn OpenThread(access: u32, inherit: i32, thread: u32) -> isize;
         fn ResumeThread(thread: isize) -> u32;
-        fn TerminateProcess(process: isize, exit_code: u32) -> i32;
         fn TerminateJobObject(job: isize, exit_code: u32) -> i32;
         fn CloseHandle(handle: isize) -> i32;
         fn CreateProcessW(
@@ -746,6 +738,7 @@ mod contain {
         h_std_input: isize,
         h_std_output: isize,
         h_std_error: isize,
+        attributes: *mut c_void,
     }
 
     #[repr(C)]
@@ -784,73 +777,25 @@ mod contain {
     const MSG_JOB_MEMORY_LIMIT: u32 = 10;
     const DUPLICATE_SAME_ACCESS: u32 = 2;
     const PROCESS_DUP_HANDLE: u32 = 0x40;
-    const SNAPTHREAD: u32 = 4;
-    const THREAD_SUSPEND_RESUME: u32 = 2;
+    const EXTENDED_STARTUPINFO_PRESENT: u32 = 0x80000;
+    const HANDLE_LIST: usize = 0x20002;
+    const JOB_LIST: usize = 0x2000d;
 
     fn last(what: &str) -> io::Error {
         let err = io::Error::last_os_error();
         io::Error::new(err.kind(), format!("{what}: {err}"))
     }
 
-    pub fn spawn(command: &mut Command, flags: u32, each: u64, total: u64) -> io::Result<(Child, Contained)> {
-        // SAFETY: each handle made here is owned by the Contained returned, or
-        // closed by its drop on an error; the structs are the documented layouts
-        unsafe {
-            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-            if job == 0 {
-                return Err(last("no job object"));
-            }
-            let port = CreateIoCompletionPort(-1, 0, 0, 1);
-            let mut tree = Contained { job, port, lent: 0, hits: Default::default() };
-            if port == 0 {
-                return Err(last("no completion port"));
-            }
-            let mut limits = Extended::default();
-            limits.basic.flags = PROCESS_MEMORY | JOB_MEMORY | PRIORITY_CLASS;
-            limits.basic.priority_class = BELOW_NORMAL;
-            limits.process_memory = each as usize;
-            limits.job_memory = total as usize;
-            if SetInformationJobObject(job, EXTENDED_LIMITS, (&limits as *const Extended).cast(), size_of::<Extended>() as u32) == 0 {
-                return Err(last("the job's limits refused"));
-            }
-            let info = PortInfo { key: std::ptr::null_mut(), port };
-            if SetInformationJobObject(job, COMPLETION_PORT, (&info as *const PortInfo).cast(), size_of::<PortInfo>() as u32) == 0 {
-                return Err(last("the job's port refused"));
-            }
-            let mut child = command.creation_flags(flags | CREATE_SUSPENDED).spawn()?;
-            let handle = child.as_raw_handle() as isize;
-            let mut lent = 0isize;
-            let held = AssignProcessToJobObject(job, handle) != 0
-                && DuplicateHandle(GetCurrentProcess(), port, handle, &mut lent, 0, 0, DUPLICATE_SAME_ACCESS) != 0;
-            if !held {
-                let err = last("not put in its job");
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(err);
-            }
-            tree.lent = lent as u64;
-            resume(child.id());
-            Ok((child, tree))
-        }
-    }
-
-    /// Lazily create (or open) the process-wide hidden desktop `WowCompanionHidden`.
-    /// Its handle stays open for the lifetime of this process so the desktop remains
-    /// valid for every child spawned onto it.
-    fn hidden_desktop() -> Option<&'static [u16]> {
-        use std::sync::OnceLock;
-        static DESKTOP: OnceLock<Option<(isize, Vec<u16>)>> = OnceLock::new();
-        DESKTOP
-            .get_or_init(|| {
-                let name: Vec<u16> = "WowCompanionHidden".encode_utf16().chain([0]).collect();
-                // SAFETY: NUL-terminated desktop name; handle is intentionally kept open for process lifetime.
-                let handle = unsafe {
-                    CreateDesktopW(name.as_ptr(), std::ptr::null(), std::ptr::null(), 0, DESKTOP_ALL_ACCESS, std::ptr::null())
-                };
-                (handle != 0).then_some((handle, name))
-            })
-            .as_ref()
-            .map(|(_, name)| name.as_slice())
+    fn hidden_desktop() -> io::Result<&'static [u16]> {
+        static DESKTOP: std::sync::OnceLock<Result<Vec<u16>, i32>> = std::sync::OnceLock::new();
+        let desktop = DESKTOP.get_or_init(|| {
+            let name: Vec<u16> = "WowCompanionHidden".encode_utf16().chain([0]).collect();
+            // Keep the desktop open for every descendant for this process's lifetime.
+            let handle = unsafe { CreateDesktopW(name.as_ptr(), std::ptr::null(), std::ptr::null(), 0, DESKTOP_ALL_ACCESS, std::ptr::null()) };
+            if handle == 0 { return Err(io::Error::last_os_error().raw_os_error().unwrap()) }
+            Ok(name)
+        });
+        desktop.as_deref().map_err(|code| io::Error::other(format!("hidden desktop: {}", io::Error::from_raw_os_error(*code))))
     }
 
     /// Quote one argument per Windows `CommandLineToArgvW` rules.
@@ -963,14 +908,15 @@ mod contain {
         block
     }
 
-    fn dup_inheritable(file: &std::fs::File) -> io::Result<isize> {
+    fn dup_inheritable(file: &std::fs::File) -> io::Result<OwnedHandle> {
         let mut out = 0isize;
         // SAFETY: duplicating a valid open File handle into the current process as inheritable.
         let ok = unsafe {
             let me = GetCurrentProcess();
             DuplicateHandle(me, file.as_raw_handle() as isize, me, &mut out, 0, 1, DUPLICATE_SAME_ACCESS)
         };
-        if ok == 0 { Err(last("duplicate stdio handle")) } else { Ok(out) }
+        if ok == 0 { return Err(last("duplicate stdio handle")) }
+        Ok(unsafe { OwnedHandle::from_raw_handle(out as _) })
     }
 
     pub fn spawn_hidden(
@@ -981,7 +927,7 @@ mod contain {
         flags: u32,
         each: u64,
         total: u64,
-    ) -> io::Result<(u32, Contained)> {
+    ) -> io::Result<(super::Process, Contained)> {
         use std::os::windows::ffi::OsStrExt;
         // SAFETY: every Win32 handle created here is either owned by the returned Contained
         // or explicitly closed before returning (including on every error path).
@@ -1008,31 +954,42 @@ mod contain {
                 return Err(last("the job's port refused"));
             }
 
-            let h_in = dup_inheritable(stdin)?;
-            let h_out = match dup_inheritable(stdout) {
-                Ok(h) => h,
-                Err(e) => { CloseHandle(h_in); return Err(e); }
-            };
-            let h_err = match dup_inheritable(stderr) {
-                Ok(h) => h,
-                Err(e) => { CloseHandle(h_in); CloseHandle(h_out); return Err(e); }
-            };
+            let mut desktop = hidden_desktop()?.to_vec();
+            let stdio = [dup_inheritable(stdin)?, dup_inheritable(stdout)?, dup_inheritable(stderr)?];
+            let handles = stdio.each_ref().map(|h| h.as_raw_handle() as isize);
+            // STARTUPINFOEX installs both constraints in CreateProcessW itself.
+            // The list and its borrowed arrays live through that call.
+            let mut bytes = 0;
+            InitializeProcThreadAttributeList(std::ptr::null_mut(), 2, 0, &mut bytes);
+            if bytes == 0 { return Err(last("size process attributes")) }
+            let mut storage = vec![0usize; bytes.div_ceil(size_of::<usize>())];
+            let list = storage.as_mut_ptr().cast();
+            if InitializeProcThreadAttributeList(list, 2, 0, &mut bytes) == 0 {
+                return Err(last("initialize process attributes"));
+            }
+            struct Attributes(*mut c_void);
+            impl Drop for Attributes {
+                fn drop(&mut self) { unsafe { DeleteProcThreadAttributeList(self.0); } }
+            }
+            let _attributes = Attributes(list);
+            for (key, values) in [(HANDLE_LIST, handles.as_slice()), (JOB_LIST, std::slice::from_ref(&job))] {
+                if UpdateProcThreadAttribute(list, 0, key, values.as_ptr().cast(), std::mem::size_of_val(values),
+                    std::ptr::null_mut(), std::ptr::null_mut()) == 0 {
+                    return Err(last("restrict child handles and assign job"));
+                }
+            }
 
             let (app, mut cmdline) = build_cmdline(command);
             let env = build_env(command);
             let cwd: Option<Vec<u16>> = command.get_current_dir().map(|p| p.as_os_str().encode_wide().chain([0]).collect());
-            let mut desktop_buf: Option<Vec<u16>> = hidden_desktop().map(|s| s.to_vec());
 
             let mut si: StartupInfoW = std::mem::zeroed();
             si.cb = size_of::<StartupInfoW>() as u32;
             si.dw_flags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
             si.w_show_window = SW_HIDE;
-            si.h_std_input = h_in;
-            si.h_std_output = h_out;
-            si.h_std_error = h_err;
-            if let Some(ref mut d) = desktop_buf {
-                si.lp_desktop = d.as_mut_ptr();
-            }
+            [si.h_std_input, si.h_std_output, si.h_std_error] = handles;
+            si.lp_desktop = desktop.as_mut_ptr();
+            si.attributes = list;
 
             let mut pi: ProcessInformation = std::mem::zeroed();
             let created = CreateProcessW(
@@ -1041,60 +998,33 @@ mod contain {
                 std::ptr::null(),
                 std::ptr::null(),
                 1,
-                flags | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
+                flags | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
                 env.as_ptr().cast(),
                 cwd.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()),
                 &si,
                 &mut pi,
             );
-            CloseHandle(h_in);
-            CloseHandle(h_out);
-            CloseHandle(h_err);
-            if created == 0 {
-                return Err(last("CreateProcessW failed"));
-            }
-
-            let mut lent = 0isize;
-            let held = AssignProcessToJobObject(job, pi.h_process) != 0
-                && DuplicateHandle(GetCurrentProcess(), port, pi.h_process, &mut lent, 0, 0, DUPLICATE_SAME_ACCESS) != 0;
-            if !held {
-                let err = last("not put in its job");
-                TerminateProcess(pi.h_process, 1);
-                CloseHandle(pi.h_thread);
-                CloseHandle(pi.h_process);
+            if created == 0 { return Err(last("CreateProcessW failed")); }
+            let _thread = OwnedHandle::from_raw_handle(pi.h_thread as _);
+            let mut process = super::Process { handle: pi.h_process, pid: pi.dw_process_id, started: 0 };
+            let launch = (|| {
+                process.started = super::imp::creation(process.handle)?;
+                let mut lent = 0;
+                if DuplicateHandle(GetCurrentProcess(), port, process.handle, &mut lent, 0, 0, DUPLICATE_SAME_ACCESS) == 0 {
+                    return Err(last("lend completion port"));
+                }
+                tree.lent = lent as u64;
+                match ResumeThread(pi.h_thread) {
+                    1 => Ok(()),
+                    u32::MAX => Err(last("resume child")),
+                    count => Err(io::Error::other(format!("unexpected child suspend count {count}"))),
+                }
+            })();
+            if let Err(err) = launch {
+                tree.terminate();
                 return Err(err);
             }
-            tree.lent = lent as u64;
-            ResumeThread(pi.h_thread);
-            CloseHandle(pi.h_thread);
-            CloseHandle(pi.h_process);
-            Ok((pi.dw_process_id, tree))
-        }
-    }
-
-    /// Let every thread of process `pid` run (it was made suspended).
-    fn resume(pid: u32) {
-        // SAFETY: a thread snapshot walked with a sized entry; each thread opened
-        // is resumed once and closed; the snapshot is closed
-        unsafe {
-            let snapshot = CreateToolhelp32Snapshot(SNAPTHREAD, 0);
-            if snapshot == -1 || snapshot == 0 {
-                return;
-            }
-            let mut entry: ThreadEntry = std::mem::zeroed();
-            entry.size = size_of::<ThreadEntry>() as u32;
-            let mut more = Thread32First(snapshot, &mut entry) != 0;
-            while more {
-                if entry.owner == pid {
-                    let thread = OpenThread(THREAD_SUSPEND_RESUME, 0, entry.thread);
-                    if thread != 0 {
-                        ResumeThread(thread);
-                        CloseHandle(thread);
-                    }
-                }
-                more = Thread32Next(snapshot, &mut entry) != 0;
-            }
-            CloseHandle(snapshot);
+            Ok((process, tree))
         }
     }
 
@@ -1153,9 +1083,6 @@ mod contain {
     use super::Contained;
     use std::{io, process::Command};
 
-    pub fn spawn(_command: &mut Command, _flags: u32, _each: u64, _total: u64) -> io::Result<(std::process::Child, Contained)> {
-        Err(io::Error::new(io::ErrorKind::Unsupported, "not supported on this platform yet (Windows only for now)"))
-    }
     pub fn spawn_hidden(
         _command: &Command,
         _stdin: &std::fs::File,
@@ -1164,7 +1091,7 @@ mod contain {
         _flags: u32,
         _each: u64,
         _total: u64,
-    ) -> io::Result<(u32, Contained)> {
+    ) -> io::Result<(super::Process, Contained)> {
         Err(io::Error::new(io::ErrorKind::Unsupported, "not supported on this platform yet (Windows only for now)"))
     }
     pub fn reclaim(_pid: u32, _lent: u64) -> Option<Contained> {
@@ -1227,12 +1154,19 @@ mod live {
         const MB: u64 = 1 << 20;
         let grow = "x = []\ntry:\n    while True: x.append(bytearray(8 << 20))\nexcept MemoryError:\n    print(len(x) * 8)";
         let mut command = std::process::Command::new("python");
-        command.args(["-I", "-c", grow]).stdout(std::process::Stdio::piped());
-        let (child, tree) = super::Contained::spawn(&mut command, 0, 96 * MB, 128 * MB).expect("contained");
-        let taken = super::Contained::reclaim(child.id(), tree.lent());
-        let out = child.wait_with_output().unwrap();
-        assert!(out.status.success(), "the refused allocation was the process's own MemoryError");
-        let grown: u64 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
+        command.args(["-I", "-c", grow]);
+        let path = std::env::temp_dir().join(format!("wc-limit-{}", std::process::id()));
+        let input = std::fs::File::open("NUL").unwrap();
+        let output = std::fs::File::create(&path).unwrap();
+        let (child, tree) = super::Contained::spawn_hidden(&command, &input, &output, &output, 0, 96 * MB, 128 * MB).expect("contained");
+        let taken = super::Contained::reclaim(child.pid, tree.lent());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while child.running() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(child.exit_code(), Some(0), "the refused allocation was the process's own MemoryError");
+        let grown: u64 = std::fs::read_to_string(&path).unwrap().trim().parse().unwrap();
+        std::fs::remove_file(path).unwrap();
         assert!((40..96).contains(&grown), "it grew to {grown} MB and no further");
         // the port taken back while it ran is the same port: a copy that took over
         // counts what happened after the first let go
@@ -1271,7 +1205,7 @@ print("err-ok", file=sys.stderr)
         let stdin = std::fs::File::open(&in_path).unwrap();
         let stdout = std::fs::File::create(&out_path).unwrap();
         let stderr = std::fs::File::create(&err_path).unwrap();
-        let (pid, _tree) = super::Contained::spawn_hidden(
+        let (proc, _tree) = super::Contained::spawn_hidden(
             &command,
             &stdin,
             &stdout,
@@ -1282,7 +1216,6 @@ print("err-ok", file=sys.stderr)
         )
         .expect("spawn_hidden");
         drop((stdin, stdout, stderr));
-        let proc = super::Process::open(pid).expect("process handle");
         for _ in 0..100 {
             if !proc.running() {
                 break;

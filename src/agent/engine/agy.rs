@@ -143,8 +143,8 @@ impl Engine for Agy {
         Ok((agy, stdin(turn)?))
     }
 
-    fn reader(&self, resumed: Option<&str>) -> Box<dyn Reader> {
-        Box::new(Stream { resumed: resumed.map(str::to_string), result: None, unread: Vec::new() })
+    fn stream(&self) -> Box<dyn Reader> {
+        Box::new(Stream { result: None, unread: Vec::new() })
     }
 
     fn hook(&self, args: &[String]) -> io::Result<()> {
@@ -265,7 +265,6 @@ fn stop(call: &Value, over: Option<String>) -> Value {
 
 /// One round's stream: its result, and the newest lines that were not JSON.
 struct Stream {
-    resumed: Option<String>,
     result: Option<Value>,
     unread: Vec<String>,
 }
@@ -300,14 +299,11 @@ impl Reader for Stream {
         if !succeeded && said("error") != OUT_OF_STEPS {
             return Err(refused(said("error"), said("status"), ending, stderr));
         }
-        if thread.is_empty() || self.resumed.as_deref().is_some_and(|resumed| resumed != thread) {
-            return Err(io::Error::other(format!("agy answered in conversation {thread:?}, not the one it was asked to go on ({:?})", self.resumed)));
-        }
         if !succeeded {
-            return Ok(Ended::OutOfSteps { thread: Some(thread), context: None });
+            return Ok(Ended::OutOfSteps { thread, context: None });
         }
         match result.get("structured_output") {
-            Some(answer @ Value::Object(_)) => Ok(Ended::Answered { thread: Some(thread), answer: answer.clone(), context: None }),
+            Some(answer @ Value::Object(_)) => Ok(Ended::Answered { thread, answer: answer.clone(), context: None }),
             _ => Err(io::Error::other(format!("agy's answer was not the schema: {}", super::tail(said("response"))))),
         }
     }
@@ -367,7 +363,7 @@ mod tests {
         let mut reader = Agy.reader(resumed);
         let mut said = Vec::new();
         for line in stream.lines() {
-            reader.line(line, &mut |progress| {
+            reader.stream.line(line, &mut |progress| {
                 if let Progress::Doing(doing) = progress {
                     said.push(doing.to_string());
                 }
@@ -378,7 +374,7 @@ mod tests {
 
     fn answered(ended: io::Result<Ended>) -> (String, Value) {
         match ended.unwrap() {
-            Ended::Answered { thread, answer, .. } => (thread.unwrap(), answer),
+            Ended::Answered { thread, answer, .. } => (thread, answer),
             Ended::OutOfSteps { .. } => panic!("out of steps"),
         }
     }
@@ -430,7 +426,7 @@ mod tests {
         let (limited, said) = replay(None, include_str!("agy/out_of_steps.jsonl"));
         assert_eq!(said, ["running a command"]);
         let thread = "e684b69d-1f52-4bea-b707-0cddee69cef5";
-        assert!(matches!(limited.unwrap(), Ended::OutOfSteps { thread: Some(id), .. } if id == thread));
+        assert!(matches!(limited.unwrap(), Ended::OutOfSteps { thread: id, .. } if id == thread));
         // out of steps in another conversation than the one it was asked to go on is no answer
         let other = replay(Some("00000000-0000-0000-0000-000000000000"), include_str!("agy/out_of_steps.jsonl")).0;
         assert!(other.err().unwrap().to_string().contains("not the one it was asked to go on"));
@@ -628,7 +624,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             let stdin = fs::File::open(&in_path).unwrap();
             let stdout = fs::File::create(&out_path).unwrap();
             let stderr = fs::File::create(&err_path).unwrap();
-            let (pid, _tree) = wow_companion_settings::platform::Contained::spawn_hidden(
+            let (proc, _tree) = wow_companion_settings::platform::Contained::spawn_hidden(
                 &cmd,
                 &stdin,
                 &stdout,
@@ -639,7 +635,6 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             )
             .expect("spawn_hidden agy");
             drop((stdin, stdout, stderr));
-            let proc = wow_companion_settings::platform::Process::open(pid).expect("process handle");
             for _ in 0..300 {
                 if !proc.running() {
                     break;

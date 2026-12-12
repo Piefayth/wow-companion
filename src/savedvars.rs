@@ -1,12 +1,21 @@
 //! The game's SavedVariables, read as values: the one reader of the save file
 //! (the session, the ledger's confirmations, the agent's export, the backups).
 
-/// A save file's text. The game writes Lua strings as bytes and cuts them by
-/// bytes, so a save need not be UTF-8: a character cut in two reads as U+FFFD.
-/// (Read as UTF-8, one log line cut inside a "→" made Link's save unreadable,
-/// and every send failed until the next save, 2026-11-13.)
+/// A save can contain a Lua byte string cut inside a character. Represent
+/// malformed bytes with Lua decimal escapes until the string is decoded.
+pub(crate) fn source(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
+    use std::fmt::Write;
+    if let Ok(text) = std::str::from_utf8(bytes) { return text.into() }
+    let mut text = String::with_capacity(bytes.len());
+    for chunk in bytes.utf8_chunks() {
+        text.push_str(chunk.valid());
+        for byte in chunk.invalid() { write!(text, "\\{byte:03}").unwrap(); }
+    }
+    text.into()
+}
+
 pub(crate) fn read(path: &std::path::Path) -> std::io::Result<String> {
-    Ok(String::from_utf8_lossy(&std::fs::read(path)?).into_owned())
+    Ok(source(&std::fs::read(path)?).into_owned())
 }
 
 /// Every `Name = value` of a save file, in order; an error when any part does
@@ -48,6 +57,7 @@ pub(crate) fn global(text: &str, global: &str) -> Option<Lua> {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Lua {
     Text(String),
+    Bytes(Vec<u8>),
     Number(f64),
     Bool(bool),
     Nil,
@@ -64,7 +74,7 @@ pub(crate) fn table<'a>(text: &'a str, visit: &mut dyn FnMut(Option<Lua>, &'a st
         }
         let (key, after_key) = if let Some(inner) = rest.strip_prefix('[') {
             let (key, after) = Lua::parse(inner)?;
-            if !matches!(key, Lua::Number(_) | Lua::Text(_)) { return Err("expected a string or number key".into()) }
+            if !matches!(key, Lua::Number(_) | Lua::Text(_) | Lua::Bytes(_)) { return Err("expected a string or number key".into()) }
             let after = skip(after).strip_prefix(']').ok_or("a key is not closed")?;
             let after = skip(after).strip_prefix('=').ok_or("a key has no value")?;
             (Some(key), after)
@@ -105,8 +115,11 @@ impl Lua {
                 while at < bytes.len() {
                     match bytes[at] {
                         b'"' => {
-                            let text_out = String::from_utf8_lossy(&out).into_owned();
-                            return Ok((Lua::Text(text_out), &text[at + 1..]));
+                            let value = match String::from_utf8(out) {
+                                Ok(text) => Lua::Text(text),
+                                Err(err) => Lua::Bytes(err.into_bytes()),
+                            };
+                            return Ok((value, &text[at + 1..]));
                         }
                         // Lua refuses a raw line break in a quoted string, so the
                         // game cannot load a save that has one
@@ -178,6 +191,7 @@ impl Lua {
     pub(crate) fn text(&self) -> String {
         match self {
             Lua::Text(text) => text.clone(),
+            Lua::Bytes(bytes) => source(bytes).into_owned(),
             Lua::Number(n) if n.fract() == 0.0 && n.abs() < 1e15 => format!("{}", *n as i64),
             Lua::Number(n) => format!("{n:.3}"),
             Lua::Bool(b) => b.to_string(),
@@ -263,5 +277,7 @@ mod tests {
         let db = global(&read(&path).unwrap(), "DB").unwrap();
         let _ = std::fs::remove_file(&path);
         assert_eq!(db.get("loads").and_then(Lua::number), Some(308.0));
+        assert_eq!(db.get("log").unwrap().entries()[0].1, Lua::Bytes(b"Settings \xe2".to_vec()));
+        assert_eq!(Lua::parse(r#""雪\195\169""#).unwrap().0, Lua::Text("雪é".into()));
     }
 }

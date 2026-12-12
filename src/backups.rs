@@ -179,7 +179,7 @@ fn link_copy(folder: &Path, path: &Path) -> io::Result<(PathBuf, Vec<u8>, u64)> 
         return Err(io::Error::other("choose a Link backup from this account's backup folder"));
     }
     let bytes = fs::read(&path)?;
-    let globals = crate::savedvars::globals(&String::from_utf8_lossy(&bytes)).map_err(io::Error::other)?;
+    let globals = crate::savedvars::globals(&crate::savedvars::source(&bytes)).map_err(io::Error::other)?;
     let count = match globals.as_slice() {
         [(name, db)] if name == "WowCompanionLinkDB" => db.get("loads").and_then(|v| v.number()),
         _ => None,

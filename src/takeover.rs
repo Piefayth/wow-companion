@@ -5,7 +5,7 @@
 //! left queued are queued again, and the jobs it left with no run end, each with a line.
 //! Then what serves the game starts.
 
-use std::{fs, path::Path, thread, time::Duration};
+use std::{io, path::Path, thread, time::Duration};
 
 use wow_companion_voice as voice;
 
@@ -16,36 +16,38 @@ use crate::{
     crash, harvest, inbox,
     jobs::{self, Sender, COMPACT},
     ledger,
-    lifecycle::{self, InFlight},
+    lifecycle::InFlight,
     market,
     message::{Line, State},
     requests::{follow, watch_commands, watch_for_looks},
     runs, session, strip,
-    typed::{typed_dir, typed_request},
+    typed,
 };
 
-pub(crate) fn take_over(companion: &Companion, agents: bool) {
+pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
     let addons = companion.addons.clone();
-    lifecycle::wait_until_alone();
     let left = runs::left();
-    let (recovered, queued) = ledger::open(
+    let (recovered, queued) = inbox::recover(
         &addons,
         agents,
         &left.iter().map(|run| run.job).collect::<Vec<_>>(),
-        &inbox::issued(),
         ledger::Outlet { rewrite: inbox::rewrite, post, numbered: crate::channel::numbered },
-    );
+    ).map_err(|err| io::Error::new(err.kind(), format!("mailbox recovery failed, publication stopped: {err}")))?;
+    crate::channel::start(&addons, |name, work| {
+        thread::Builder::new().name(name.into()).spawn(work)
+            .map(|_| ()).map_err(|err| io::Error::new(err.kind(), format!("starting {name}: {err}")))
+    })?;
     if let Err(err) = ledger::apply_modules(&addons) {
         post(&addons, Line::new("", "error", &format!("Committed module files are still pending: {err}")));
     }
     {
         let addons = addons.clone();
-        thread::spawn(move || {
+        thread::Builder::new().name("recovery".into()).spawn(move || {
             for line in recovered {
-                send_line_now(&addons, line);
+                send_line_now(line);
             }
             crash::after_start(&addons);
-        });
+        })?;
     }
     // each run takes its conversation before any queued request is put
     // back, so a queue never starts a run beside one still going
@@ -65,84 +67,85 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) {
         let (addons, session, took) = (addons.clone(), companion.session(&run.slot), took.clone());
         let in_flight = InFlight::start();
         following += 1;
-        thread::spawn(move || {
+        thread::Builder::new().name("run follower".into()).spawn(move || {
             let _in_flight = in_flight;
             let mut held = session.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             let _ = took.send(());
             follow(&addons, &mut held, run.job, run);
-        });
+        })?;
     }
+    drop(took);
     for _ in 0..following {
-        let _ = taken.recv();
+        taken.recv_timeout(Duration::from_secs(10)).map_err(|err| io::Error::other(format!("starting run follower: {err}")))?;
     }
     for (job, slot, from, text) in queued {
         if jobs::state(job) != Some(State::Queued) {
             continue;
         }
         println!("queueing request {job} [{}] again where the last companion left it", voice::Slot::named(&slot));
-        companion.begin(&slot, from, text, job, true);
+        companion.begin(&slot, from, text, job)?;
     }
     // a save landed: what the game now holds, and copies of what it saved
     {
         let addons = addons.clone();
-        thread::spawn(move || keep_saves(&addons));
+        thread::Builder::new().name("saves".into()).spawn(move || keep_saves(&addons))?;
     }
     // the main conversation's look, resumed after the reload it asked for
-    {
+    if agents {
         let companion = companion.clone();
-        thread::spawn(move || watch_for_looks(|job, text| companion.begin("", Sender::Companion, text, job, true)));
+        thread::Builder::new().name("looks".into()).spawn(move || watch_for_looks(|job, text| {
+            if let Err(err) = companion.begin("", Sender::Companion, text, job) {
+                eprintln!("starting look {job}: {err}");
+            }
+        }))?;
     }
     // Cancel and Send now in the window, the request box and the settings
     // page: the game's commands, read off the data strip
     {
         let companion = companion.clone();
-        thread::spawn(move || {
+        thread::Builder::new().name("commands".into()).spawn(move || {
             let sessions = companion.clone();
-            watch_commands(&companion.addons, move |slot: &str| sessions.session(slot), |slot: &str, from: Sender, text: String| companion.typed(slot, from, text))
-        });
+            watch_commands(&companion.addons, move |slot| sessions.session(slot), |slot, from, text| {
+                if let Err(err) = companion.typed(None, slot, from, text) { eprintln!("typed request: {err}"); }
+            })
+        })?;
     }
     // the bells of the sets no session uses, emptied (docs/proposals/reliable-channel.md)
     {
         let addons = addons.clone();
-        thread::spawn(move || tend_bells(&addons));
+        thread::Builder::new().name("bells".into()).spawn(move || tend_bells(&addons))?;
     }
-    // an idle conversation compacts now, not inside the player's next request
-    {
+    // Compact an idle conversation before the player's next request.
+    if agents {
         let companion = companion.clone();
-        thread::spawn(move || loop {
+        thread::Builder::new().name("compaction".into()).spawn(move || loop {
             thread::sleep(Duration::from_secs(60));
             for (slot, session) in companion.sessions() {
                 // held: a request of its own is under way
                 let due = session.try_lock().map(|session| session.idle_compaction_due()).unwrap_or(false);
                 if due && !jobs::busy(&slot) {
-                    companion.typed(&slot, Sender::Companion, COMPACT.to_string());
+                    if let Err(err) = companion.typed(None, &slot, Sender::Companion, COMPACT.to_string()) {
+                        eprintln!("starting compaction: {err}");
+                    }
                 }
             }
-        });
+        })?;
     }
     // other processes' asks to read the game (an agent's `strip --chat`)
-    strip::serve_asks(&addons);
-    // Typed requests from other processes (`wow-companion tell <slot> <text>`, a
-    // strip's follow-up, a scan): a file per request in
-    // %LOCALAPPDATA%\wow-companion\typed, its sender, slot and words, begun here
-    // (the spoken shortcuts are for speech only).
-    {
+    strip::serve_asks()?;
+    if agents {
+        let root = wow_companion_settings::made_dir()?.join("typed");
         let companion = companion.clone();
-        thread::spawn(move || loop {
-            thread::sleep(Duration::from_secs(2));
-            let Some(dir) = typed_dir() else { continue };
-            let mut waiting: Vec<_> = fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "txt")).collect();
-            waiting.sort();
-            for path in waiting {
-                let Ok(text) = fs::read_to_string(&path) else { continue };
-                if fs::remove_file(&path).is_err() {
-                    continue;
-                }
-                let Some((from, slot, text)) = typed_request(&text) else { continue };
-                companion.typed(&slot, from, text);
+        thread::Builder::new().name("typed requests".into()).spawn(move || loop {
+            if let Err(err) = typed::receive(&root, |id, slot, from, text| {
+                companion.typed(Some(id), slot, from, text)
+            }) {
+                eprintln!("typed request: {err}");
             }
-        });
+            thread::sleep(Duration::from_secs(2));
+        })?;
     }
+    Ok(())
 }
 
 /// At every save that lands (a reload, a logout; and at the start): the ledger
@@ -180,8 +183,8 @@ fn keep_saves(addons: &Path) {
 
 /// A line the ledger has numbered already (the ones it made at the start):
 /// sent live if the game runs; it is in the mailbox either way.
-fn send_line_now(addons: &Path, line: Line) {
+fn send_line_now(line: Line) {
     if crate::game::running() {
-        send(addons, &line.msg(false));
+        send(&line.msg(false));
     }
 }

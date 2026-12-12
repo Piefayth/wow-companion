@@ -17,14 +17,13 @@
 //! so neither is ever half written. A failure is reported (the window, `doctor`,
 //! the tray), never retried in the dark.
 
-use std::{env, fs, io, path::{Path, PathBuf}, sync::Mutex};
+use std::{fs, io, path::{Path, PathBuf}, sync::Mutex};
 use crate::{context::{AGENT, saved_variables_text}, jobs};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::message::State;
 use crate::message::{job_entry, Line, Msg};
 use crate::savedvars::{self, Lua};
-use serde_json::{json, Value};
 
 /// Main's accepted request to look after the save changes. Before the first
 /// observed session, any save satisfies the wait.
@@ -34,12 +33,15 @@ struct Look {
     reply: u64,
 }
 
-type Queued = (u64, String, jobs::Sender, String);
+pub(crate) type Queued = (u64, String, jobs::Sender, String);
 
 /// What the ledger holds; pure, so its rules are tested without files.
-#[derive(Clone, Default, Debug, PartialEq)]
+#[derive(Clone, Default, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Book {
     look: Option<Look>,
+    /// The typed consumer retires one claim before accepting the next.
+    last_typed: Option<String>,
     /// Queued requests with words ready to run, indexed by job ID.
     queued: BTreeMap<u64, (jobs::Sender, String)>,
     /// Accepted module revisions still to be written to the player's files.
@@ -171,93 +173,19 @@ impl Book {
             self.jobs.iter().map(|(id, slot, state)| job_entry(*id, slot, *state)).collect(),
         )
     }
-
-    pub(crate) fn to_json(&self) -> Value {
-        json!({
-            "next": self.next,
-            "queued": self.queued,
-            "look": self.look,
-            "modules": self.modules,
-            "actions": self.actions,
-            "lines": self.lines.iter().map(line_json).collect::<Vec<_>>(),
-            "jobs": self.jobs.iter().map(|(id, slot, state)| json!([id, slot, state.name()])).collect::<Vec<_>>(),
-        })
-    }
-
-    pub(crate) fn from_json(value: &Value) -> Result<Book, String> {
-        let counts = |key: &str| -> Result<BTreeMap<String, u64>, String> {
-            value[key]
-                .as_object()
-                .ok_or(format!("no {key}"))?
-                .iter()
-                .map(|(slot, n)| n.as_u64().map(|n| (slot.clone(), n)).ok_or(format!("{key}[{slot}] is not a number")))
-                .collect()
-        };
-        let lines = value["lines"].as_array().ok_or("no lines")?.iter().map(line_from_json).collect::<Result<Vec<_>, _>>()?;
-        let jobs = value["jobs"]
-            .as_array()
-            .ok_or("no jobs")?
-            .iter()
-            .map(|job| {
-                let id = job[0].as_u64().ok_or("a job without an id")?;
-                let slot = job[1].as_str().ok_or("a job without a conversation")?.to_string();
-                let state = State::from_name(job[2].as_str().unwrap_or_default()).ok_or("a job with no known state")?;
-                Ok((id, slot, state))
-            })
-            .collect::<Result<Vec<_>, String>>()?;
-        let modules = value.get("modules").map(|v| serde_json::from_value(v.clone())).transpose()
-            .map_err(|err| err.to_string())?.unwrap_or_default();
-        let actions = value.get("actions").map(|v| serde_json::from_value(v.clone())).transpose()
-            .map_err(|err| err.to_string())?.unwrap_or_default();
-        let queued = value.get("queued").map(|v| serde_json::from_value(v.clone())).transpose()
-            .map_err(|err| err.to_string())?.unwrap_or_default();
-        let look = serde_json::from_value(value["look"].clone()).map_err(|err| err.to_string())?;
-        Ok(Book { next: counts("next")?, lines, jobs, modules, actions, queued, look })
-    }
-}
-
-fn line_json(line: &Line) -> Value {
-    json!({
-        "slot": line.slot,
-        "n": line.n,
-        "who": line.who,
-        "text": line.text,
-        "pending": line.pending,
-        "job": line.job.map(|(id, state)| json!([id, state.name()])),
-        "ended": line.ended.iter().map(|(id, slot, state)| json!([id, slot, state.name()])).collect::<Vec<_>>(),
-        "queued": line.queued,
-    })
-}
-
-fn line_from_json(value: &Value) -> Result<Line, String> {
-    let text = |key: &str| value[key].as_str().map(str::to_string).ok_or(format!("a line without {key}"));
-    let state = |value: &Value| State::from_name(value.as_str().unwrap_or_default()).ok_or("a line with no known state".to_string());
-    let mut line = Line::new(&text("slot")?, &text("who")?, &text("text")?);
-    line.n = value["n"].as_u64().ok_or("a line without a number")?;
-    line.pending = value["pending"].as_str().map(str::to_string);
-    if let Some(job) = value["job"].as_array() {
-        line.job = Some((job[0].as_u64().ok_or("a line's job without an id")?, state(&job[1])?));
-    }
-    for entry in value["ended"].as_array().into_iter().flatten() {
-        line.ended.push((entry[0].as_u64().ok_or("an ended job without an id")?, entry[1].as_str().unwrap_or_default().to_string(), state(&entry[2])?));
-    }
-    line.queued = value["queued"].as_bool().unwrap_or(false);
-    Ok(line)
 }
 
 /// What a save holds, read from its text.
 pub(crate) fn held_in(save: &str) -> Result<Held, String> {
     let db = savedvars::global(save, "WowCompanionAgentDB").ok_or("no WowCompanionAgentDB in the save")?;
+    if !matches!(db, Lua::Table(_)) { return Err("invalid WowCompanionAgentDB".into()) }
     let lines = db.get("lines").map(|lines| {
-        lines
-            .entries()
-            .iter()
-            .filter_map(|(key, n)| match (key, n.number()) {
-                (Some(Lua::Text(slot)), Some(n)) if n >= 0.0 => Some((slot.clone(), n as u64)),
-                _ => None,
-            })
-            .collect()
-    });
+        let Lua::Table(entries) = lines else { return Err("invalid lines table") };
+        entries.iter().map(|(key, n)| match (key, n.number()) {
+            (Some(Lua::Text(slot)), Some(n)) if n >= 0.0 && n < u64::MAX as f64 && n.fract() == 0.0 => Ok((slot.clone(), n as u64)),
+            _ => Err("invalid saved line number"),
+        }).collect()
+    }).transpose()?;
     let ended = db
         .get("jobModel")
         .and_then(|model| model.get("jobs"))
@@ -290,7 +218,7 @@ struct Store {
 pub(crate) struct Outlet {
     pub(crate) rewrite: fn(&Path, fn() -> (Vec<Msg>, Vec<Msg>)) -> io::Result<()>,
     pub(crate) post: fn(&Path, Line),
-    pub(crate) numbered: fn(&Path, Line),
+    pub(crate) numbered: fn(Line),
 }
 
 fn outlet() -> Option<Outlet> {
@@ -338,7 +266,7 @@ fn problem(kind: &'static str, text: Option<String>) -> Option<String> {
 /// Write the ledger from the book; report what fails. Returns a problem new
 /// since the last write, to say in the window (the caller does, outside the lock).
 fn persist(path: &Path, book: &Book) -> io::Result<()> {
-    let bytes = serde_json::to_vec_pretty(&book.to_json()).map_err(io::Error::other)?;
+    let bytes = serde_json::to_vec_pretty(book).map_err(io::Error::other)?;
     wow_companion_settings::replace_file(path, &bytes)
 }
 
@@ -393,41 +321,40 @@ fn say(addons: &Path, news: Vec<String>) {
     }
 }
 
-/// When the companion takes over, before any request: load the ledger, number
-/// above what the game holds, end the jobs the last companion left running
-/// except those whose runs are `going` (they are followed again), and put every
-/// job and its queued words back in the jobs table. Returns the waiting requests and the lines to send
-/// (they are in the mailbox already). With the agents off there is no
-/// conversation, so no ledger: nothing is loaded.
-pub(crate) fn open(addons: &Path, agents: bool, runs: &[u64], issued: &BTreeSet<(String, u64)>, outlet: Outlet) -> (Vec<Line>, Vec<Queued>) {
-    // what is wrong now is this companion's to say: only a change rewrites the
-    // file, so one left by an earlier companion, or by a check since removed,
-    // would stand for good
-    if let Some(path) = problems_path() {
-        let _ = fs::remove_file(path);
-    }
-    if !agents {
-        return (Vec::new(), Vec::new());
-    }
-    let dir = wow_companion_settings::made_dir().unwrap_or_else(|_| env::temp_dir());
-    let ledger_path = dir.join("ledger.json");
-    let mut news = Vec::new();
-    let mut book = match fs::read(&ledger_path) {
-        Ok(bytes) => match serde_json::from_slice::<Value>(&bytes).map_err(|err| err.to_string()).and_then(|value| Book::from_json(&value)) {
-            Ok(book) => book,
-            Err(err) => {
-                let kept = ledger_path.with_extension("json.unreadable");
-                let _ = fs::rename(&ledger_path, &kept);
-                news.extend(problem(
-                    "read",
-                    Some(format!("the ledger could not be read ({err}); it is kept as {} and a new one started: the lines it held are not in the mailbox.", kept.display())),
-                ));
-                Book::default()
-            }
-        },
-        Err(_) => Book::default(),
+/// Only absence permits initialization. A broken store stays at its original
+/// path so a second startup cannot mistake failed recovery for a fresh install.
+pub(crate) fn read_store<T: serde::de::DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
+    let bytes = match fs::read(path) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        result => result.map_err(|err| io::Error::new(err.kind(), format!("{}: {err}", path.display())))?,
     };
-    if let Some(Ok(held)) = saved_variables_text(addons, AGENT).map(|save| held_in(&save)) {
+    serde_json::from_slice(&bytes).map(Some)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {err}", path.display())))
+}
+
+fn load(path: &Path) -> io::Result<Option<Book>> {
+    let Some(book) = read_store::<Book>(path)? else { return Ok(None) };
+    let numbered = |slot: &String, n: u64| n > 0 && book.next.get(slot).is_some_and(|next| n < *next);
+    if book.jobs.iter().any(|(id, _, _)| *id == 0 || *id == u64::MAX)
+        || book.next.values().any(|n| *n == 0 || *n == u64::MAX)
+        || book.lines.iter().any(|line| !numbered(&line.slot, line.n))
+        || book.actions.iter().any(|(slot, n)| !numbered(slot, *n))
+    {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{}: inconsistent job or line numbers", path.display())));
+    }
+    Ok(Some(book))
+}
+
+/// Called with the inbox locked. Its owner publishes only after reconciling
+/// the recovered ledger with the current session.
+pub(crate) fn open(addons: &Path, agents: bool, runs: &[u64], issued: &BTreeSet<(String, u64)>, outlet: Outlet) -> io::Result<(Vec<Line>, Vec<Queued>)> {
+    if !agents {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let ledger_path = wow_companion_settings::made_dir()?.join("ledger.json");
+    let mut book = load(&ledger_path)?.unwrap_or_default();
+    if let Some(path) = crate::context::save_path(addons, AGENT)? {
+        let held = held_in(&savedvars::read(&path)?).map_err(|err| io::Error::other(format!("{}: {err}", path.display())))?;
         if let Some(lines) = &held.lines {
             book.continue_above(lines);
         }
@@ -436,14 +363,14 @@ pub(crate) fn open(addons: &Path, agents: bool, runs: &[u64], issued: &BTreeSet<
         book.outcome(&id, Some("expired before the companion recorded its delivery"));
     }
     let recovered = book.recover(runs);
+    persist(&ledger_path, &book)?;
     let queued = jobs::restore(book.jobs(), book.queued.clone());
     let store = Store { book, ledger: ledger_path, addons: addons.to_path_buf(), outlet };
-    news.extend(save(&store));
     *LEDGER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(store);
-    jobs::mirror_to(mirror);
-    news.extend(publish(addons));
-    say(addons, news);
-    (recovered, queued)
+    if let Some(path) = problems_path() {
+        let _ = fs::remove_file(path);
+    }
+    Ok((recovered, queued))
 }
 
 /// Number `line` in its conversation and keep it; handed back unnumbered when
@@ -519,15 +446,38 @@ impl Store {
     /// Exchange the wait for a recoverable job and its queued transcript line.
     fn resume_look(&mut self, began: u128, words: &str) -> io::Result<Option<(u64, Line)>> {
         if !self.book.look.as_ref().is_some_and(|look| look.since != Some(began)) { return Ok(None); }
+        self.request("", jobs::Sender::Companion, words, None)
+    }
+
+    /// A claim and its queued job commit in the same ledger replacement.
+    fn request(&mut self, slot: &str, from: jobs::Sender, words: &str, claim: Option<&str>) -> io::Result<Option<(u64, Line)>> {
+        if claim.is_some() && self.book.last_typed.as_deref() == claim { return Ok(None) }
         let mut next = self.book.clone();
         let id = jobs::next_id();
-        let from = jobs::Sender::Companion;
-        next.look = None;
-        next.jobs.push((id, String::new(), State::Queued));
-        let line = next.enqueue(id, "", from, words, State::Queued);
+        if let Some(claim) = claim { next.last_typed = Some(claim.to_owned()); }
+        if slot.is_empty() { next.look = None; }
+        next.jobs.push((id, slot.into(), State::Queued));
+        let line = next.enqueue(id, slot, from, words, State::Queued);
         self.commit(next)?;
         Ok(Some((id, line)))
     }
+}
+
+pub(crate) fn typed(claim: Option<&str>, slot: &str, from: jobs::Sender, words: &str) -> io::Result<Option<u64>> {
+    enqueue(slot, from, words, |store| store.request(slot, from, words, claim))
+}
+
+fn enqueue(slot: &str, from: jobs::Sender, words: &str,
+           commit: impl FnOnce(&mut Store) -> io::Result<Option<(u64, Line)>>) -> io::Result<Option<u64>> {
+    let mut guard = LEDGER.lock().unwrap_or_else(|p| p.into_inner());
+    let store = guard.as_mut().ok_or_else(|| io::Error::other("the request ledger is closed"))?;
+    store.book.mirror(jobs::snapshot());
+    let Some((id, line)) = commit(store)? else { return Ok(None) };
+    jobs::add_queued(id, slot, from, words);
+    let outlet = store.outlet;
+    drop(guard);
+    (outlet.numbered)(line);
+    Ok(Some(id))
 }
 
 /// Starting Main over also withdraws its old conversation's follow-up.
@@ -542,18 +492,8 @@ pub(crate) fn forget_look() -> io::Result<()> {
 }
 
 pub(crate) fn resume_look(words: &str) -> io::Result<Option<u64>> {
-    let mut guard = LEDGER.lock().unwrap_or_else(|p| p.into_inner());
-    let Some(store) = guard.as_mut() else { return Ok(None) };
-    if store.book.look.is_none() { return Ok(None); }
     let Some(session) = crate::session::current() else { return Ok(None) };
-    let began = session.began;
-    store.book.mirror(jobs::snapshot());
-    let Some((id, line)) = store.resume_look(began, words)? else { return Ok(None) };
-    jobs::add_queued(id, "", jobs::Sender::Companion, words);
-    let (addons, outlet) = (store.addons.clone(), store.outlet);
-    drop(guard);
-    (outlet.numbered)(&addons, line);
-    Ok(Some(id))
+    enqueue("", jobs::Sender::Companion, words, |store| store.resume_look(session.began, words))
 }
 
 /// Idempotent after an interruption. Startup and answer delivery serialize application.
@@ -574,7 +514,7 @@ pub(crate) fn withheld(addons: &Path, slot: &str, n: u64, why: &str) {
         Ok(lines) => {
             say(addons, publish(addons));
             if let Some(outlet) = outlet() {
-                for line in lines { (outlet.numbered)(addons, line); }
+                for line in lines { (outlet.numbered)(line); }
             }
         }
         Err(err) => eprintln!("reply {n}: could not record the withheld action ({why}): {err}"),
@@ -650,27 +590,64 @@ pub(crate) fn confirm(addons: &Path) {
 /// The ledger as the running companion last wrote it, for other processes
 /// (`install`, `doctor`); empty when there is none.
 pub(crate) fn on_disk() -> io::Result<Book> {
-    match fs::read(wow_companion_settings::made_dir()?.join("ledger.json")) {
-        Ok(bytes) => serde_json::from_slice::<Value>(&bytes)
-            .map_err(io::Error::other)
-            .and_then(|value| Book::from_json(&value).map_err(io::Error::other)),
-        Err(_) => Ok(Book::default()),
-    }
+    Ok(load(&wow_companion_settings::made_dir()?.join("ledger.json"))?.unwrap_or_default())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::env;
+
+    #[test]
+    fn unreadable_or_corrupt_ledger_is_never_a_new_book() {
+        let dir = env::temp_dir().join(format!("wc-ledger-read-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        assert!(load(&dir).is_err());
+        let file = dir.join("ledger.json");
+        assert!(load(&file).unwrap().is_none());
+        for bytes in ["{", "{}", r#"{"next":{},"lines":[],"jobs":[]}"#] {
+            fs::write(&file, bytes).unwrap();
+            assert_eq!(load(&file).unwrap_err().kind(), io::ErrorKind::InvalidData);
+            assert_eq!(fs::read_to_string(&file).unwrap(), bytes);
+        }
+        let mut book = Book::default();
+        book.continue_above(&BTreeMap::from([(String::new(), 20)]));
+        persist(&file, &book).unwrap();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let _held = fs::File::options().read(true).share_mode(0).open(&file).unwrap();
+            assert!(load(&file).is_err());
+        }
+        assert_eq!(load(&file).unwrap().unwrap().number(Line::new("", "you", "test")).n, 21);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     fn held(lines: &[(&str, u64)], ended: &[u64]) -> Held {
         Held { lines: Some(lines.iter().map(|(slot, n)| (slot.to_string(), *n)).collect()), ended: ended.to_vec() }
     }
 
     #[test]
+    fn takeover_recovers_a_committed_typed_claim_once() {
+        let root = env::temp_dir().join(format!("wc-claim-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let mut store = Store { ledger: root.join("ledger.json"), addons: root.clone(), book: Book::default(),
+            outlet: Outlet { rewrite: |_, _| unreachable!(), post: |_, _| unreachable!(), numbered: |_| unreachable!() } };
+        let submit = |store: &mut Store| store.request("l2", jobs::Sender::Dev, "héllo", Some("claim")).unwrap();
+        let (job, _) = submit(&mut store).unwrap();
+        store.book = load(&store.ledger).unwrap().unwrap();
+        assert!(store.book.recover(&[]).is_empty());
+        assert!(submit(&mut store).is_none());
+        assert_eq!(store.book.jobs, [(job, "l2".into(), State::Queued)]);
+        assert_eq!(store.book.queued[&job].1, "héllo");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn only_a_durably_accepted_answer_owns_module_changes() {
         let root = env::temp_dir().join(format!("wc-accept-{}", std::process::id()));
         let mut store = Store { ledger: root.join("ledger.json"), addons: root.clone(), book: Book::default(),
-            outlet: Outlet { rewrite: |_, _| unreachable!(), post: |_, _| unreachable!(), numbered: |_, _| unreachable!() } };
+            outlet: Outlet { rewrite: |_, _| unreachable!(), post: |_, _| unreachable!(), numbered: |_| unreachable!() } };
         let answer = || Line::new("l2", "claude", "installed");
         let edit = [("Example".into(), Some("return 1".into()))];
         let state = |s| vec![(42, "l2".into(), s)];
@@ -679,7 +656,7 @@ mod tests {
         assert_eq!(store.book, Book::default());
         fs::create_dir(&root).unwrap();
         let reply = store.accept(answer(), 42, &edit, state(State::Running), None).unwrap().unwrap();
-        let book = Book::from_json(&serde_json::from_slice(&fs::read(&store.ledger).unwrap()).unwrap()).unwrap();
+        let book = load(&store.ledger).unwrap().unwrap();
         assert_eq!(book.jobs, state(State::Answered));
         assert_eq!(book.lines, vec![reply]);
         assert_eq!(book.modules["Example"].as_deref(), Some("return 1"));
@@ -691,14 +668,14 @@ mod tests {
         let root = env::temp_dir().join(format!("wc-look-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         let mut store = Store { ledger: root.join("ledger.json"), addons: root.clone(), book: Book::default(),
-            outlet: Outlet { rewrite: |_, _| unreachable!(), post: |_, _| unreachable!(), numbered: |_, _| unreachable!() } };
+            outlet: Outlet { rewrite: |_, _| unreachable!(), post: |_, _| unreachable!(), numbered: |_| unreachable!() } };
         let answer = || Line::new("", "claude", "Reload to see the result").steps(Some(Msg::new("reload")));
         let state = |state| vec![(1, String::new(), state)];
         let wait = Some(Look { since: Some(10), reply: 1 });
         assert!(store.accept(answer(), 1, &[], state(State::Cancelled), Some(Some(10))).unwrap().is_none());
         assert!(store.book.look.is_none());
         store.accept(answer(), 1, &[], state(State::Running), Some(Some(10))).unwrap().unwrap();
-        let reopen = |path: &Path| Book::from_json(&serde_json::from_slice(&fs::read(path).unwrap()).unwrap()).unwrap();
+        let reopen = |path: &Path| load(path).unwrap().unwrap();
         let waiting = reopen(&store.ledger);
         assert_eq!(waiting.look, wait);
         store.book = waiting.clone();
@@ -728,7 +705,7 @@ mod tests {
         let mut book = Book::default();
         let line = book.number(Line::new("l1", "claude", "Ready").steps(Some(Msg::new("reload"))));
         let id = (line.slot, line.n);
-        let mut saved = Book::from_json(&book.to_json()).unwrap();
+        let mut saved = serde_json::from_slice::<Book>(&serde_json::to_vec(&book).unwrap()).unwrap();
         assert!(saved.actions.contains(&id));
         assert!(saved.mail().0.iter().all(|msg| !msg.has("andThen")));
         assert!(saved.outcome(&id, Some("expired before delivery")).unwrap().text.contains("reply 1"));
@@ -839,8 +816,8 @@ mod tests {
         book.number(Line::new("l1", "claude", "done").job(5, State::Answered).ended(vec![(5, "l1".into(), State::Answered)]));
         book.mirror(vec![(5, "l1".into(), State::Answered)]);
         book.confirm(&held(&[], &[]));
-        let text = serde_json::to_string(&book.to_json()).unwrap();
-        let back = Book::from_json(&serde_json::from_str(&text).unwrap()).unwrap();
+        let text = serde_json::to_string(&book).unwrap();
+        let back = serde_json::from_str::<Book>(&text).unwrap();
         assert_eq!(back, book);
     }
 

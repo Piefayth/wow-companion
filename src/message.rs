@@ -164,7 +164,8 @@ pub(crate) fn job_entry(id: u64, slot: &str, state: State) -> Msg {
 
 /// A line of a conversation, as the Companion window shows it: what you said,
 /// a reply, a failure, a notice.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Line {
     /// Its conversation: "" is the main one, "l1".."r2" the trigger slots.
     pub(crate) slot: String,
@@ -182,6 +183,7 @@ pub(crate) struct Line {
     pub(crate) queued: bool,
     /// The changes a reply carries (macros, bars, code), run as it arrives.
     /// Live only: never kept, never in the mailbox.
+    #[serde(skip)]
     pub(crate) steps: Option<Msg>,
 }
 
@@ -337,7 +339,8 @@ pub(crate) fn due(msg: &Msg) -> Option<u64> {
     (msg.kind() == Some("dev_load")).then(|| msg.int_of("due")?.try_into().ok()).flatten()
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub(crate) enum State {
     /// Clips released, words still on their way from Whisper.
     Hearing,

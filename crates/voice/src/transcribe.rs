@@ -167,35 +167,58 @@ fn whisper_device() -> Option<String> {
 /// A WAV file's samples as f32, with its channel count and rate: 16-bit PCM or
 /// 32-bit float, the two formats anything records.
 pub(crate) fn read_wav(bytes: &[u8]) -> io::Result<(Vec<f32>, u16, u32)> {
-    let bad = |why: &str| io::Error::other(format!("not a usable WAV: {why}"));
-    if bytes.len() < 12 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
-        return Err(bad("no RIFF/WAVE header"));
+    let bad = |why: &str| io::Error::new(io::ErrorKind::InvalidData, format!("unusable WAV: {why}"));
+    let (header, mut chunks) = bytes.split_first_chunk::<12>().ok_or_else(|| bad("short header"))?;
+    let word = |b: &[u8]| u16::from_le_bytes([b[0], b[1]]);
+    let dword = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+    if &header[..4] != b"RIFF" || &header[8..] != b"WAVE" || dword(&header[4..]) as usize != bytes.len() - 8 {
+        return Err(bad("invalid RIFF/WAVE header or size"));
     }
-    let u16_at = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
-    let u32_at = |at: usize| u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
-    let (mut format, mut channels, mut rate, mut bits, mut data) = (0, 0, 0, 0, None);
-    let mut at = 12;
-    while at + 8 <= bytes.len() {
-        let size = u32_at(at + 4) as usize;
-        let body = at + 8;
-        let end = (body + size).min(bytes.len());
-        match &bytes[at..at + 4] {
-            b"fmt " if size >= 16 => {
-                format = u16_at(body);
-                channels = u16_at(body + 2);
-                rate = u32_at(body + 4);
-                bits = u16_at(body + 14);
-            }
-            b"data" => data = Some(&bytes[body..end]),
+    let (mut fmt, mut data) = (None, None);
+    while !chunks.is_empty() {
+        let (head, rest) = chunks.split_first_chunk::<8>().ok_or_else(|| bad("short chunk header"))?;
+        let size = dword(&head[4..]) as usize;
+        let (body, rest) = rest.split_at_checked(size).ok_or_else(|| bad("truncated chunk"))?;
+        chunks = rest.get(size % 2..).ok_or_else(|| bad("missing padding"))?;
+        match &head[..4] {
+            b"fmt " if fmt.is_none() => fmt = Some(body.first_chunk::<16>().ok_or_else(|| bad("short format"))?),
+            b"data" if data.is_none() => data = Some(body),
+            b"fmt " | b"data" => return Err(bad("duplicate chunk")),
             _ => {}
         }
-        at = body + size + (size & 1);
     }
-    let data = data.ok_or_else(|| bad("no data chunk"))?;
-    let samples = match (format, bits) {
-        (1, 16) => data.chunks_exact(2).map(|s| i16::from_le_bytes([s[0], s[1]]) as f32 / i16::MAX as f32).collect(),
-        (3, 32) => data.chunks_exact(4).map(|s| f32::from_le_bytes([s[0], s[1], s[2], s[3]])).collect(),
-        _ => return Err(bad(&format!("format {format} at {bits} bits (16-bit PCM or 32-bit float only)"))),
+    let fmt = fmt.ok_or_else(|| bad("no format"))?;
+    let data = data.ok_or_else(|| bad("no data"))?;
+    let (format, channels, rate, bits) = (word(fmt), word(&fmt[2..]), dword(&fmt[4..]), word(&fmt[14..]));
+    if !matches!((format, bits), (1, 16) | (3, 32)) {
+        return Err(bad("expected 16-bit PCM or 32-bit float"));
+    }
+    let frame = channels.checked_mul(bits / 8).filter(|n| *n > 0).ok_or_else(|| bad("invalid channel count"))?;
+    if rate < 10 || rate > i32::MAX as u32 || word(&fmt[12..]) != frame || rate.checked_mul(u32::from(frame)) != Some(dword(&fmt[8..])) {
+        return Err(bad("invalid sample rate or frame size"));
+    }
+    if data.is_empty() || data.len() % usize::from(frame) != 0 { return Err(bad("incomplete audio frames")); }
+    let samples = if format == 1 {
+        data.chunks_exact(2).map(|s| i16::from_le_bytes([s[0], s[1]]) as f32 / i16::MAX as f32).collect()
+    } else {
+        data.chunks_exact(4).map(|s| f32::from_bits(dword(s))).collect()
     };
-    Ok((samples, channels.max(1), rate))
+    Ok((samples, channels, rate))
+}
+
+#[cfg(test)]
+#[test]
+fn wav_rejects_truncation_and_invalid_format_before_transcription() {
+    let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\x3e\0\0\0\x7d\0\0\x02\0\x10\0data\x02\0\0\0\0\0";
+    assert_eq!(read_wav(wav).unwrap(), (vec![0.0], 1, 16000));
+    for len in 0..wav.len() {
+        let mut cut = wav[..len].to_vec();
+        if len >= 8 { cut[4..8].copy_from_slice(&((len - 8) as u32).to_le_bytes()); }
+        assert_eq!(read_wav(&cut).unwrap_err().kind(), io::ErrorKind::InvalidData);
+    }
+    for range in [22..24, 24..28, 32..34] {
+        let mut bad = *wav;
+        bad[range].fill(0);
+        assert!(read_wav(&bad).is_err());
+    }
 }

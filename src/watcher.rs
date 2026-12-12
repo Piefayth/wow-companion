@@ -48,11 +48,10 @@ pub(crate) fn start() -> io::Result<()> {
         println!("started: the companion wakes when WoW starts; its icon is in the notification area");
         return Ok(());
     }
-    let Some(lock) = platform::take_lock(platform::WATCHER_LOCK, false) else {
-        // another watcher won the race
-        return Ok(());
+    let _lock = match platform::take_lock(platform::WATCHER_LOCK, Duration::ZERO, || Ok(())) {
+        Err(err) if err.kind() == io::ErrorKind::TimedOut => return Ok(()),
+        result => result?,
     };
-    std::mem::forget(lock);
     let _ = fs::remove_file(file("quit.request")?);
     crate::auctions::start();
     crate::combatlog::start();

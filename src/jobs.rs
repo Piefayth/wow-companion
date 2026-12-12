@@ -25,7 +25,7 @@
 //! states on disk and in the mailbox; a job leaves this table when a save shows
 //! the game has its end (`forget`).
 
-use std::{sync::{atomic::Ordering, Mutex}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
+use std::{sync::{atomic::Ordering, Mutex}, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
 use std::collections::BTreeMap;
 use crate::message::State;
 
@@ -72,15 +72,6 @@ struct Written {
 
 static WRITTEN: Mutex<Written> = Mutex::new(Written { changed: false, audit: Vec::new() });
 static WROTE: std::sync::Condvar = std::sync::Condvar::new();
-static WRITER: std::sync::Once = std::sync::Once::new();
-/// Where the writer hands each table: the ledger once it is open (`mirror_to`; a
-/// test puts its own here); none until then.
-static MIRROR: Mutex<Option<fn()>> = Mutex::new(None);
-
-/// Every table from now on goes to `mirror` (the ledger, at its opening).
-pub(crate) fn mirror_to(mirror: fn()) {
-    *MIRROR.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(mirror);
-}
 
 /// Every state change, whichever function made it, goes to the audit trail and
 /// the ledger, both written by one thread of their own: nothing that holds the
@@ -109,14 +100,11 @@ fn with<R>(f: impl FnOnce(&mut BTreeMap<u64, Job>) -> R) -> R {
         written.changed = true;
         written.audit.extend(audit);
         WROTE.notify_one();
-        WRITER.call_once(|| {
-            let _ = thread::Builder::new().name("ledger writer".into()).spawn(write_changes);
-        });
     }
     out
 }
 
-fn write_changes() {
+pub(crate) fn write_changes(mirror: fn()) {
     loop {
         let audit = {
             let mut written = WRITTEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -129,10 +117,7 @@ fn write_changes() {
         for (slot, line) in audit {
             crate::audit::note("job", &slot, &line);
         }
-        let mirror = *MIRROR.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(mirror) = mirror {
-            mirror();
-        }
+        mirror();
     }
 }
 
@@ -195,7 +180,7 @@ pub(crate) fn restore(kept: &[(u64, String, State)], mut words: BTreeMap<u64, (S
     })
 }
 
-/// The ledger has committed a new follow-up and its words in one replacement.
+/// The ledger has committed a queued request and its words in one replacement.
 pub(crate) fn add_queued(id: u64, slot: &str, from: Sender, words: &str) {
     with(|jobs| put(jobs, id, slot, State::Queued, from, words));
 }
@@ -214,7 +199,7 @@ pub(crate) fn forget(ids: &[u64]) {
     })
 }
 
-/// A new request that skipped hearing (typed, or a resumed look).
+#[cfg(test)]
 pub(crate) fn create(slot: &str, from: Sender, text: &str, state: State) -> u64 {
     with(|jobs| insert(jobs, slot, state, from, text))
 }
@@ -571,7 +556,7 @@ mod tests {
     #[test]
     fn the_table_never_waits_on_the_ledgers_writing() {
         let gate = GATE.lock().unwrap();
-        *MIRROR.lock().unwrap() = Some(held_writer);
+        std::thread::spawn(|| write_changes(held_writer));
         create("t-gate", Sender::Player, "first, to wake the writer", State::Running);
         std::thread::sleep(Duration::from_millis(100));
         let (done, finished) = std::sync::mpsc::channel();
@@ -583,7 +568,6 @@ mod tests {
             let _ = done.send(());
         });
         let returned = finished.recv_timeout(Duration::from_secs(2)).is_ok();
-        *MIRROR.lock().unwrap() = Some(crate::ledger::mirror);
         drop(gate);
         assert!(returned, "the table's calls waited on the ledger's writer");
     }

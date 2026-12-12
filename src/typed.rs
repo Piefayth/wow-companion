@@ -1,8 +1,8 @@
 //! Typed requests: what another process (Dev's `tell`, an agent's `strip --then`, the
-//! companion's own tools) leaves for the running companion, a file each in
-//! `%LOCALAPPDATA%\wow-companion	yped`, and the conversation a name means.
+//! companion's own tools) leaves for the running companion. Typed and strip
+//! submissions reserve their own directory before publishing a complete ask.
 
-use std::{fs, io, path::PathBuf, time::{SystemTime, UNIX_EPOCH}};
+use std::{fs, io::{self, Write}, path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
 
 use wow_companion_voice as voice;
 
@@ -14,7 +14,7 @@ fn typed_file(from: Sender, slot: &str, words: &str) -> String {
 }
 
 /// A typed request's file read back: None for one with no words.
-pub(crate) fn typed_request(file: &str) -> Option<(Sender, String, String)> {
+fn typed_request(file: &str) -> Option<(Sender, String, String)> {
     let mut parts = file.splitn(3, '\n');
     let from = Sender::named(parts.next()?.trim())?;
     let (slot, words) = (parts.next()?.trim(), parts.next()?.trim());
@@ -24,6 +24,21 @@ pub(crate) fn typed_request(file: &str) -> Option<(Sender, String, String)> {
 #[cfg(test)]
 mod typed_tests {
     use super::*;
+
+    #[test]
+    fn simultaneous_requests_and_interrupted_claims_survive_takeover() {
+        let root = std::env::temp_dir().join(format!("wc-typed-{}", std::process::id()));
+        let first = reserve(&root, &typed_file(Sender::Dev, "", "one"), 42).unwrap();
+        let second = reserve(&root, &typed_file(Sender::Dev, "", "two"), 42).unwrap();
+        assert_ne!(first, second);
+        assert!(receive(&root, |_, _, _, _| Err(io::Error::other("ledger unavailable"))).is_err());
+        assert!(first.join("taken").exists() && second.join("ask").exists());
+        let mut seen = Vec::new();
+        receive(&root, |id, _, _, words| { seen.push((id.to_string(), words)); Ok(()) }).unwrap();
+        assert_ne!(seen[0].0, seen[1].0);
+        assert_eq!(seen.into_iter().map(|(_, s)| s).collect::<Vec<_>>(), ["one", "two"]);
+        fs::remove_dir(root).unwrap();
+    }
 
     #[test]
     fn a_typed_request_reads_back_as_written() {
@@ -38,11 +53,74 @@ mod typed_tests {
     }
 }
 
-/// Where typed requests wait for the running companion.
-pub(crate) fn typed_dir() -> Option<PathBuf> {
-    let dir = wow_companion_settings::dir()?.join("typed");
-    fs::create_dir_all(&dir).ok()?;
-    Some(dir)
+pub(crate) fn submit(root: &Path, text: &str) -> io::Result<PathBuf> {
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(io::Error::other)?.as_nanos();
+    reserve(root, text, stamp)
+}
+
+fn reserve(root: &Path, text: &str, stamp: u128) -> io::Result<PathBuf> {
+    fs::create_dir_all(root)?;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let dir = loop {
+        let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = root.join(format!("{stamp:039}-{}-{sequence:020}", std::process::id()));
+        match fs::create_dir(&dir) {
+            Ok(()) => break dir,
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err),
+        }
+    };
+    let part = dir.join("part");
+    let mut file = fs::File::create_new(&part)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(part, dir.join("ask"))?;
+    Ok(dir)
+}
+
+/// A single consumer finishes any previous claim before taking another.
+/// Failed acknowledgement leaves that same claim first on the next pass.
+pub(crate) fn drain(root: &Path, mut serve: impl FnMut(&Path, bool) -> io::Result<()>) -> io::Result<()> {
+    fs::create_dir_all(root)?;
+    let mut pending = Vec::new();
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() { continue }
+        let dir = entry.path();
+        let claimed = dir.join("taken").try_exists()?;
+        if claimed || dir.join("ask").try_exists()? {
+            pending.push((!claimed, dir));
+        }
+    }
+    pending.sort();
+    for (fresh, dir) in pending {
+        let taken = dir.join("taken");
+        if fresh {
+            match fs::rename(dir.join("ask"), &taken) {
+                Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+                result => result?,
+            }
+        }
+        serve(&taken, fresh)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn receive(root: &Path, mut dispatch: impl FnMut(&str, &str, Sender, String) -> io::Result<()>) -> io::Result<()> {
+    drain(root, |taken, _| {
+        let dir = taken.parent().unwrap();
+        let id = dir.file_name().and_then(|s| s.to_str()).ok_or_else(|| io::Error::other("invalid request id"))?;
+        let Some((from, slot, words)) = typed_request(&fs::read_to_string(taken)?) else {
+            fs::rename(taken, dir.join("invalid"))?;
+            eprintln!("invalid typed request retained in {}", dir.display());
+            return Ok(());
+        };
+        dispatch(id, &slot, from, words)?;
+        fs::remove_file(taken)?;
+        fs::remove_dir(dir)
+    })
 }
 
 /// A conversation by its name ("main" for the main one), as `voice::Slot` keys it.
@@ -80,12 +158,8 @@ mod command_tests {
 pub(crate) fn tell(from: Sender, slot: &str, words: &str) -> io::Result<()> {
     let slot = conversation(slot)
         .ok_or_else(|| io::Error::other(format!("no conversation {:?}: main, l1, l2, r1, r2 or quick", slot.to_lowercase())))?;
-    let dir = typed_dir().ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))?;
-    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|at| at.as_millis()).unwrap_or_default();
-    // written whole under another name, then renamed: never read half-written
-    let part = dir.join(format!("{stamp}.part"));
-    fs::write(&part, typed_file(from, slot, words))?;
-    fs::rename(&part, dir.join(format!("{stamp}.txt")))?;
+    if words.trim().is_empty() { return Err(io::Error::other("empty typed request")); }
+    submit(&wow_companion_settings::made_dir()?.join("typed"), &typed_file(from, slot, words))?;
     println!("left for the companion: [{}] {words}", wow_companion_voice::Slot::named(&slot));
     Ok(())
 }

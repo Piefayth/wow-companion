@@ -52,13 +52,12 @@ struct Queue {
     waiting: Vec<Pending>,
     /// A batch is being delivered (taken off `waiting`, its bell not yet silent).
     delivering: bool,
-    sender: bool,
     /// This copy is leaving (lifecycle::wind_down): it sends nothing more, since
     /// the companion taking over may already be sending.
     closed: bool,
 }
 
-static QUEUE: Mutex<Queue> = Mutex::new(Queue { waiting: Vec::new(), delivering: false, sender: false, closed: false });
+static QUEUE: Mutex<Queue> = Mutex::new(Queue { waiting: Vec::new(), delivering: false, closed: false });
 static MOVED: std::sync::Condvar = std::sync::Condvar::new();
 
 fn queue() -> std::sync::MutexGuard<'static, Queue> {
@@ -68,18 +67,13 @@ fn queue() -> std::sync::MutexGuard<'static, Queue> {
 /// Everything goes through one sender thread (one per process), which takes
 /// all that is waiting when it is free: one write and one bell per batch, not
 /// per message.
-fn enqueue(addons: &Path, item: Pending) {
+fn enqueue(item: Pending) {
     let mut queue = queue();
     if queue.closed {
         println!("  not sent (this companion is leaving): {}", item.msg().lua().chars().take(120).collect::<String>());
         return;
     }
     queue.waiting.push(item);
-    if !queue.sender {
-        queue.sender = true;
-        let addons = addons.to_path_buf();
-        let _ = thread::Builder::new().name("sender".into()).spawn(move || sender(&addons));
-    }
     MOVED.notify_all();
 }
 
@@ -90,52 +84,56 @@ fn enqueue(addons: &Path, item: Pending) {
 /// the Link addon shows on its own.
 pub(crate) fn post(addons: &Path, line: Line) {
     match crate::ledger::number(addons, line) {
-        Ok(line) => numbered(addons, line),
-        Err(line) => enqueue(addons, Pending::Now(Msg::new("notice").text("text", &line.text))),
+        Ok(line) => numbered(line),
+        Err(line) => enqueue(Pending::Now(Msg::new("notice").text("text", &line.text))),
     }
 }
 
 /// Enqueue a line whose transcript is already committed.
-pub(crate) fn numbered(addons: &Path, line: Line) {
-    enqueue(addons, Pending::Line(line));
+pub(crate) fn numbered(line: Line) {
+    enqueue(Pending::Line(line));
 }
 
 /// A message about now (progress, a stop's answer, steps of chat): lost when
 /// the game is closed, since nothing would read it.
-pub(crate) fn send(addons: &Path, msg: &Msg) {
-    enqueue(addons, Pending::Now(msg.clone()));
+pub(crate) fn send(msg: &Msg) {
+    enqueue(Pending::Now(msg.clone()));
 }
 
 /// Messages handed to the courier and not yet sent: an exit waits for none
 /// (lifecycle::idle).
 static COURIER: AtomicUsize = AtomicUsize::new(0);
-/// The courier's mailbox, once `start_courier` has made it.
+/// The courier's mailbox, published only after all delivery workers start.
 static MAILBOX: Mutex<Option<mpsc::Sender<Out>>> = Mutex::new(None);
 
 /// The courier: one thread delivering, in order, what the voice loop and the request
 /// threads hand it (`deliver`). The voice loop never sends anything itself: a send waits
 /// for any other send, and for a bell file the game may hold, and the voice loop is
 /// what reads the pad, so a send from it would freeze the buttons and the cues.
-pub(crate) fn start_courier(addons: &Path) {
+pub(crate) fn start(addons: &Path, spawn: impl Fn(&str, Box<dyn FnOnce() + Send>) -> io::Result<()>) -> io::Result<()> {
+    spawn("ledger writer", Box::new(|| crate::jobs::write_changes(crate::ledger::mirror)))?;
+    let destination = addons.to_path_buf();
+    spawn("sender", Box::new(move || sender(&destination)))?;
     let (out, waiting) = mpsc::channel::<Out>();
-    *MAILBOX.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(out);
     let addons = addons.to_path_buf();
-    thread::spawn(move || {
+    spawn("courier", Box::new(move || {
         for message in waiting {
             match message {
                 Out::Line(line) => post(&addons, line),
-                Out::Now(msg) => send(&addons, &msg),
+                Out::Now(msg) => send(&msg),
                 Out::Dictation { job, words } => {
                     let msg = match crate::ledger::checkpoint_jobs() {
                         Ok(()) => crate::message::dictated(&words),
                         Err(err) => Msg::new("notice").text("text", &format!("Dictation was withheld because its job could not be saved ({err}).")),
                     };
-                    send(&addons, &msg.int("job", job).text("slot", voice::Slot::Dictation.key()).text("state", "answered"));
+                    send(&msg.int("job", job).text("slot", voice::Slot::Dictation.key()).text("state", "answered"));
                 }
             }
             COURIER.fetch_sub(1, Ordering::SeqCst);
         }
-    });
+    }))?;
+    *MAILBOX.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(out);
+    Ok(())
 }
 
 /// `message` handed to the courier, counted until it is delivered.
@@ -154,18 +152,16 @@ pub(crate) fn queued() -> usize {
     COURIER.load(Ordering::SeqCst)
 }
 
-/// Wait until everything queued so far is delivered or set aside (before a
-/// process exits, and for the `send` command).
-pub(crate) fn flush() {
+/// Stop accepting work and give the sender its retry window to drain.
+pub(crate) fn close() -> io::Result<()> {
     let mut queue = queue();
-    while !queue.waiting.is_empty() || queue.delivering {
-        queue = MOVED.wait(queue).unwrap_or_else(|poisoned| poisoned.into_inner());
+    queue.closed = true;
+    let (_guard, timeout) = MOVED.wait_timeout_while(queue, RETRY_FOR + Duration::from_secs(5),
+        |queue| !queue.waiting.is_empty() || queue.delivering).unwrap_or_else(|p| p.into_inner());
+    if timeout.timed_out() {
+        return Err(io::Error::new(io::ErrorKind::TimedOut, "sender failed to drain before shutdown"));
     }
-}
-
-/// Send nothing more from this copy (after `flush`, as it leaves).
-pub(crate) fn close() {
-    queue().closed = true;
+    Ok(())
 }
 
 /// How long a batch the game cannot take *now* is tried again before it is set
@@ -327,6 +323,18 @@ mod tests {
     use super::*;
     use crate::{bells, message::State};
     use std::fs;
+
+    #[test]
+    fn failed_worker_start_never_opens_delivery() {
+        for failed in ["ledger writer", "sender", "courier"] {
+            let error = start(Path::new("."), |name, _| {
+                if name == failed { Err(io::Error::other(name.to_owned())) } else { Ok(()) }
+            }).unwrap_err();
+            assert_eq!(error.to_string(), failed);
+            assert!(deliver(Out::Now(Msg::new("test"))).is_err());
+            assert_eq!(queued(), 0);
+        }
+    }
 
     #[test]
     fn only_the_idle_sets_bells_are_emptied() {
