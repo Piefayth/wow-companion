@@ -206,7 +206,7 @@ and their DLLs, and the empty folders player/ and models/.
 - tools/shot.ps1
 - tools/taint_audit.py
 
-## Source (102)
+## Source (103)
 
 - Cargo.lock
 - Cargo.toml
@@ -239,6 +239,7 @@ and their DLLs, and the empty folders player/ and models/.
 - crates/voice/src/transcribe.rs
 - rust-toolchain.toml
 - src/agent.rs
+- src/agent/describe.rs
 - src/agent/engine.rs
 - src/agent/engine/agy.rs
 - src/agent/engine/agy/command_answer.jsonl
@@ -251,10 +252,10 @@ and their DLLs, and the empty folders player/ and models/.
 - src/agent/engine/agy/tools.jsonl
 - src/agent/engine/agy/unknown.jsonl
 - src/agent/engine/claude.rs
-- src/agent/engine/claude/say.rs
 - src/agent/engine/claude/stream.rs
 - src/agent/engine/codex.rs
 - src/agent/engine/default_runs.json
+- src/agent/engine/say.rs
 - src/agent/panel.rs
 - src/agent/progress.rs
 - src/agent/spoken.rs

@@ -206,7 +206,31 @@ t.Place,t.Markdown=place,markdown
 AFTER()
 assert(live.line.fs:GetText()=="...combat")
 WC.Jobs.Refresh,t.Place,t.Markdown=forbidden,forbidden,forbidden
-for i=3,99 do draft(10,i,("é|"):rep(100).."end") end
+local function detail(n,phase,body)
+    WC.Send("STREAM_VIEW",{slot="",lead=10,attempt=1,round=0,revision=n,preview="",
+        phase=phase,caption="Reading Stream.lua",detail=body,tool=1,active_tools=1,active_helpers=0,omitted=false})
+end
+for phase=2,3 do
+    detail(phase+1,phase,"Reading Stream.lua\nDone: Searching |T")
+    assert(live.line.fs:GetText()=="Reading Stream.lua" and live.tail.fs:GetText()=="Done: Searching ||T")
+    assert(CAPTION=="Reading Stream.lua")
+end
+local width=live.line.fs:GetWidth()
+live.line.fs:SetWidth(78)
+live.tail.fs:SetWidth(78)
+detail(5,1,"Checking\nthese files")
+assert(live.line.fs:GetText():match("^Checking%s*$") and live.tail.fs:GetText():match("^%s*these files$"))
+WC.Send("STREAM_VIEW",{slot="",lead=10,attempt=1,round=0,revision=6,preview=("é|"):rep(10).."🚀",
+    phase=4,caption="Writing",detail="",tool=1,active_tools=0,active_helpers=0,omitted=false})
+assert(live.line.fs:GetText():sub(1,3)=="..." and live.tail.fs:GetText():sub(-4)=="🚀")
+for _,row in ipairs({live.line,live.tail}) do
+    local text=row.fs:GetText()
+    assert(#text<=13 and text:gsub("%.%.%.",""):gsub("é",""):gsub("🚀",""):gsub("||","")=="")
+end
+assert(live.head.fs:GetText():find("Writing") and not live.head.fs:GetText():find("Read"))
+live.line.fs:SetWidth(width)
+live.tail.fs:SetWidth(width)
+for i=7,99 do draft(10,i,("é|"):rep(100).."end") end
 assert(live.line.fs:GetText():sub(1,3)=="..." and live.tail.fs:GetText():sub(-3)=="end")
 assert(live.head.fs:GetText():find("2 tools") and live.head.fs:GetText():find("1 helper"))
 assert(height==t.height and previous==offset and CAPTION=="writing")

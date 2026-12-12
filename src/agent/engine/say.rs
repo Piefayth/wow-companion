@@ -1,5 +1,7 @@
-//! Incremental StructuredOutput input. Keep only keys, one scalar, and the answer tail.
+//! Incremental JSON. Only root strings selected by the reader can leave the tokenizer.
 use std::collections::HashSet;
+use super::Progress;
+use crate::stream::PREVIEW;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Want {
@@ -36,7 +38,7 @@ enum Escape {
 }
 
 #[derive(Default)]
-pub(super) struct Say {
+pub(super) struct Json<T> {
     stack: Vec<Container>,
     want: Want,
     key: String,
@@ -47,12 +49,53 @@ pub(super) struct Say {
     high: Option<u16>,
     utf8: Vec<u8>,
     capture: bool,
+    output: T,
+}
+
+pub(super) trait Strings {
+    fn select(&mut self, key: &str) -> bool;
+    fn push(&mut self, c: char);
+    fn finish(&mut self) {}
+}
+
+#[derive(Default)]
+pub(super) struct Answer {
     tail: String,
     omitted: bool,
 }
 
+impl Strings for Answer {
+    fn select(&mut self, key: &str) -> bool { key == "say" }
+    fn push(&mut self, c: char) {
+        self.tail.push(c);
+        if self.tail.len() > PREVIEW {
+            self.tail.drain(..self.tail.ceil_char_boundary(self.tail.len() - PREVIEW));
+            self.omitted = true;
+        }
+    }
+}
+
+pub(super) type Say = Json<Answer>;
+
 impl Say {
     pub(super) fn feed(&mut self, bytes: &[u8]) -> Result<(&str, bool), ()> {
+        self.parse(bytes)?;
+        Ok((&self.output.tail, self.output.omitted))
+    }
+
+    // Item updates and terminal responses are snapshots, even after a partial draft.
+    pub(super) fn snapshot(text: &str, done: bool, progress: &mut dyn FnMut(Progress)) {
+        let mut say = Say::default();
+        if say.parse(text.as_bytes()).is_ok() && (!done || say.complete()) {
+            progress(Progress::Draft(&say.output.tail, say.output.omitted));
+        } else {
+            progress(Progress::Draft("", false));
+        }
+    }
+}
+
+impl<T: Strings> Json<T> {
+    pub(super) fn parse(&mut self, bytes: &[u8]) -> Result<&mut T, ()> {
         for &b in bytes {
             if self.string {
                 self.character(b)?;
@@ -60,7 +103,7 @@ impl Say {
                 self.token(b)?;
             }
         }
-        Ok((&self.tail, self.omitted))
+        Ok(&mut self.output)
     }
 
     pub(super) fn complete(&self) -> bool {
@@ -153,12 +196,13 @@ impl Say {
                 b'"' => {
                     self.string = false;
                     if self.want == Want::Key {
-                        self.capture = self.stack.len() == 1 && self.key == "say";
+                        self.capture = self.stack.len() == 1 && self.output.select(&self.key);
                         let Some(Container::Object(keys)) = self.stack.last_mut() else { return Err(()) };
                         if !keys.insert(std::mem::take(&mut self.key)) { return Err(()) }
                         self.keys += 1;
                         self.want = Want::Colon;
                     } else {
+                        if self.capture { self.output.finish(); }
                         self.capture = false;
                         self.want = Want::Separator;
                     }
@@ -197,11 +241,7 @@ impl Say {
             if self.keys > 32768 { return Err(()) }
             self.key.push(c);
         } else if self.capture {
-            self.tail.push(c);
-            if self.tail.len() > 696 {
-                self.tail.drain(..self.tail.ceil_char_boundary(self.tail.len() - 696));
-                self.omitted = true;
-            }
+            self.output.push(c);
         }
         Ok(())
     }
@@ -225,7 +265,7 @@ mod tests {
         for b in json.bytes() {
             assert!(expected.starts_with(say.feed(&[b]).unwrap().0));
         }
-        assert_eq!(say.tail, expected);
+        assert_eq!(say.output.tail, expected);
 
         let mut say = Say::default();
         let mixed = format!(r#"{{"say":"{}🚀"}}"#, "a".repeat(696));
@@ -247,7 +287,7 @@ mod tests {
             let text = format!("{{\"x\":{}{} ,\"say\":\"{}\"}}", "[".repeat(n), "]".repeat(n), "🚀".repeat(300));
             let mut say = Say::default();
             assert_eq!(say.feed(text.as_bytes()).is_ok(), n == 31);
-            if n == 31 { assert_eq!(say.tail.len(), 696); assert!(say.omitted); }
+            if n == 31 { assert_eq!(say.output.tail.len(), 696); assert!(say.output.omitted); }
         }
     }
 }

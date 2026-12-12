@@ -14,7 +14,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-pub(crate) use wire::{View, clip};
+pub(crate) use wire::{CAPTION, DETAIL, PREVIEW, View, clip};
 
 pub(crate) fn conversation(slot: &str) -> Option<u8> {
     wow_companion_voice::Slot::CONVERSATIONS.iter().position(|s| s.key() == slot).map(|n| n as u8)

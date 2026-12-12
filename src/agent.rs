@@ -11,6 +11,7 @@ use crate::conversation::{Conversation, Notes};
 use crate::jobs::{Sender, COMPACT};
 use crate::{data::notes_file, hook::NOTES_CAP};
 
+mod describe;
 pub(crate) mod engine;
 mod panel;
 mod progress;

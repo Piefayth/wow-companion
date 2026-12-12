@@ -17,21 +17,21 @@ use wow_companion_settings::Settings;
 use super::{Progress, Session, Spoken};
 use crate::{conversation::Conversation, runs::{Ending, Followed, Output, Phase, Run}};
 
+mod say;
 mod claude;
 const DEFAULT: &dyn Engine = &claude::Claude;
+
+fn append(buf: &mut String, text: &str) {
+    use crate::stream::DETAIL;
+    if text.len() >= DETAIL { buf.clear(); }
+    buf.push_str(&text[text.ceil_char_boundary(text.len().saturating_sub(DETAIL))..]);
+    buf.drain(..buf.ceil_char_boundary(buf.len().saturating_sub(DETAIL)));
+}
 
 // Optional engines can be removed with their module and registry entry.
 mod agy;
 mod codex;
 const ENGINES: &[&dyn Engine] = &[&agy::Agy, &codex::Codex];
-
-fn draft(text: &str, progress: &mut dyn FnMut(Progress)) {
-    #[derive(serde::Deserialize)]
-    struct Answer { say: String }
-    if let Ok(answer) = serde_json::from_str::<Answer>(text) {
-        progress(Progress::Draft(&answer.say, false));
-    }
-}
 
 /// An agent CLI the companion can run a conversation on.
 pub(super) trait Engine: Sync {

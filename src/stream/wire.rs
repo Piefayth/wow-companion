@@ -7,6 +7,9 @@ pub const CONVERSATIONS: usize = 6;
 pub const CAPACITY: u16 = 8192;
 const PLAIN: usize = 1024;
 const WIRE: usize = 1020;
+pub(crate) const DETAIL: usize = 160;
+pub(crate) const PREVIEW: usize = 696;
+pub(crate) const CAPTION: usize = 112;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct View {
@@ -76,11 +79,11 @@ impl Record {
         {
             return None;
         }
-        v.detail = clip(&v.detail, 160, false).0;
-        let (preview, clipped) = clip(&v.preview, 696, true);
+        v.detail = clip(&v.detail, DETAIL, true).0;
+        let (preview, clipped) = clip(&v.preview, PREVIEW, true);
         v.preview = preview;
         v.omitted |= clipped;
-        v.caption = clip(&v.caption, 112, false).0;
+        v.caption = clip(&v.caption, CAPTION, false).0;
         Some(Self(v))
     }
 
@@ -248,6 +251,13 @@ mod tests {
 
     #[test]
     fn limits_and_unicode() {
+        let full = Record::new(View {
+            detail: "a".repeat(200), preview: "b".repeat(700), caption: "c".repeat(120), ..example(0)
+        }).unwrap();
+        let mut raw = vec![1];
+        full.write(&mut raw);
+        assert_eq!(raw.len(), 1 + 34 + 160 + 696 + 112);
+        assert!(raw.len() <= WIRE && raw.len() <= PLAIN);
         let mut v = example(0);
         v.preview = format!("a😀{}", "x".repeat(695));
         v.detail = "ab\r\nc\t\0|".into();
