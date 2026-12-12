@@ -1431,14 +1431,7 @@ function T.Tiers(f, map, m, id, movers, pace, told)
 	local function ground(q)
 		if not floorOf or floor[q] ~= nil then return end
 		local x, y = (q % nx + 0.5) * S, (math.floor(q / nx) + 0.5) * S
-		local g = floorOf(map, x, y)
-		-- a square whose walking-map tile is still read is asked again once it is (kept unread, the
-		-- orphan's Weakly held 2 squares of wall, 2026-12-05)
-		while g == nil do
-			pace() -- a walking-map tile read in steps
-			g = floorOf(map, x, y)
-		end
-		floor[q] = g
+		floor[q] = floorOf(map, x, y)
 	end
 	local sure, weak = {}, {}
 	for _, run in ipairs(runs) do
@@ -1467,7 +1460,7 @@ function T.Tiers(f, map, m, id, movers, pace, told)
 		end
 		tell(run.n - run.sights)
 	end
-	-- only ground one can walk (T.Floor), and no fragment smaller than the narrowest band a reading
+	-- Exclude known walls and fragments smaller than the narrowest band a reading
 	-- gives: an interaction ring changes over T.NEAR[2]'s 4.2 yd (11.6 less 7.4, measured), so a
 	-- disc of that radius, pi * 4.2^2 / 16, 3.5 squares, is the least a reading can tell apart; a
 	-- fragment of 3 squares or fewer is the squares' rounding, never a place (the critic, 2026-12-05:

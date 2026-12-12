@@ -144,6 +144,7 @@ local function close()
 	K.owner = nil
 	catcher:Hide()
 	menu:Hide()
+	WC.FocusArt.Sync()
 	local w = WC.Companion and WC.Companion.built and WC.Companion.built()
 	if w and not InCombatLockdown() and w.SetAttribute then
 		w:SetAttribute("menuOpen", false)
@@ -371,6 +372,7 @@ local function show(list, row, owner)
 	end
 	paint()
 	menu:Show()
+	WC.FocusArt.Sync()
 	if window and not InCombatLockdown() and window.SetAttribute then
 		window:SetAttribute("menuOpen", true)
 	end

@@ -402,8 +402,11 @@ local function syncMapSelection(built)
 	local key = at and items[at].key
 	if not key then return end
 	local matched = false
-	for _, s in ipairs(built.map.stops or {}) do
-		if s.key == key then matched = true break end
+	for _, stage in ipairs(built.stages or { built.map }) do
+		for _, s in ipairs(stage.stops or {}) do
+			if s.key == key then built.map, matched = stage, true break end
+		end
+		if matched then break end
 	end
 	for _, m in ipairs(built.map.marks or {}) do
 		if m.key == key then matched = true break end
@@ -505,8 +508,9 @@ layout = function(frame)
 			end
 		end
 		if frame.LeftJumpHint then
+			frame.LeftJumpHint:SetAlpha(mouse and 0 or 1)
 			frame.LeftJumpHint:ClearAllPoints()
-			frame.LeftJumpHint:SetPoint("CENTER", frame, "BOTTOM", showRoot and -math.floor((rightW + seam) / 2) or 0, 4)
+			frame.LeftJumpHint:SetPoint("CENTER", frame, "BOTTOM", showRoot and -math.floor((rightW + seam) / 2) or 0, WC.Window.FOOT_MID)
 		end
 	end
 

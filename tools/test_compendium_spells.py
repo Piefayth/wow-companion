@@ -67,6 +67,12 @@ def main():
             while result.waiting do TICK(.6) result=C.BookListModel.of(ent) end
             assert(result.count==n)
         end
+        local empty = {place=P.spells(), filter="all", find="DNT"}
+        local result = C.BookListModel.of(empty)
+        while result.waiting do TICK(.6) result=C.BookListModel.of(empty) end
+        local first = WC.Row.Slots(result.items)
+        assert(#first==2 and first[2].note=="No matching spells. Change the filter or search.")
+        assert(result.count==0 and C.BookListModel.of(empty).count==0)
         oldListener=listener:GetScript("OnEvent")
     """)
     lua.execute((addon / "SpellRecent.lua").read_bytes())
@@ -149,6 +155,12 @@ def main():
         local search=UI.painted[1]
         search:GetScript("OnClick")(search,"LeftButton")
         local box=UI.editor.box
+        for _,q in ipairs({"DNT","Test"}) do
+            measured(q,function() box:SetText(q) box:GetScript("OnTextChanged")(box) end)
+            settle(q)
+            assert(UI.model.count==0 and UI.items[2].note=="No matching spells. Change the filter or search.")
+            assert(not UI.mini:IsShown())
+        end
         for _,q in ipairs({"f","fire","Fireball"}) do
             measured(q,function() box:SetText(q) box:GetScript("OnTextChanged")(box) end)
         end

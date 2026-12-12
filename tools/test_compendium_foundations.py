@@ -3,6 +3,35 @@ from harness_compendium import setup
 
 
 def main():
+    lua, _ = setup(17, plant=True, claims=True, closed=50)
+    lua.execute("""
+        local c = HarvestChecklist
+        local ui, fx, store = c.BookUI, c.BookIndex, c.BookStore
+        WC.SLICE = 0.3
+        BOOKPAGE:Show()
+        BOOKPAGE.scripts.OnShow(BOOKPAGE)
+        ui.push(c.BookPlaces.thing("quest:777"))
+        local function reward()
+            for _, row in ipairs(ui.model.items) do
+                if row.key == "reward:item:2589" then return row.right end
+            end
+        end
+        assert(reward() and not c.Ready() and store.catalogue.npcs[901])
+        assert(not store.book.npcs[901])
+        for i=1,10000 do
+            TICK(.05,true)
+            if not ui.arriving then break end
+        end
+        assert(not ui.arriving and c.Ready() and not fx.claimsDone and reward(),
+            ("waiting=%s ready=%s bulk=%s reason=%s error=%s"):format(tostring(ui.arriving), tostring(c.Ready()),
+                tostring(fx.claimsDone), tostring(store.loading.W.state()), tostring(c.LoadLog.jobError)))
+        local shown = reward()
+        for i=1,10000 do
+            TICK(.05,true)
+            if fx.claimsDone then break end
+        end
+        assert(fx.claimsDone and reward()==shown and not store.book.npcs[901])
+    """)
     lua, _ = setup(17, plant=True, claims=True)
     lua.execute("""
         local C = HarvestChecklist

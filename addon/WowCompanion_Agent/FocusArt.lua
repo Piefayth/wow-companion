@@ -123,7 +123,7 @@ local function cursor()
 	return nav and nav.Pointer and nav.Pointer.Icon and nav.Pointer.Icon.Cursor, nav
 end
 
-local function sync()
+local function paintPointer()
 	local tex, nav = cursor()
 	if not tex then return end
 	local owner = root(nav.currentButton)
@@ -135,7 +135,7 @@ local function sync()
 		tex:SetTexture(POINTER)
 		tex:SetTexCoord(0, 1, 0, 1)
 		tex:SetSize(SIZE, SIZE)
-		tex:SetVertexColor(1, 1, 1, (owner == _G.WowCompanionPanel or WC.Mouse() or WC.Window.PointerIdle()) and 0 or 1)
+		tex:SetVertexColor(1, 1, 1, (owner == _G.WowCompanionPanel or WC.Window.PointerIdle()) and 0 or 1)
 	elseif K.saved then
 		local s = K.saved
 		K.saved = nil
@@ -144,23 +144,31 @@ local function sync()
 	end
 end
 
+-- Painting the texture also fires its secure post-hook.
+local painting
+local function sync()
+	if painting then return end
+	painting = true
+	WC.Safely("focus art", paintPointer)
+	painting = nil
+end
+
+local function watch(target, prefix, names)
+	for _, name in ipairs(names) do
+		if target and type(target[name]) == "function" then
+			WC.KeptSecureHook(K, prefix .. name, target, name, sync)
+		end
+	end
+end
+
 local function hook()
-	local nav = _G.SmartNavigation
+	local tex, nav = cursor()
 	if not nav then return end
-	for _, name in ipairs({ "SelectButton", "ClearActiveFrames", "UpdateCursorColor",
-		"SetOverrideIconAtlas", "ClearOverrideIconAtlas", "SetTargetButtonForFrame" }) do
-		if type(nav[name]) == "function" then
-			WC.KeptSecureHook(K, name, nav, name, function() WC.Safely("focus art", sync) end)
-		end
-	end
-	local pointer = nav.Pointer
-	if pointer then
-		for _, name in ipairs({ "Show", "SetShown", "SetPoint" }) do
-			if type(pointer[name]) == "function" then
-				WC.KeptSecureHook(K, "pointer" .. name, pointer, name, function() WC.Safely("focus art", sync) end)
-			end
-		end
-	end
+	watch(nav, "", { "SelectButton", "ClearActiveFrames", "UpdateCursorColor",
+		"SetOverrideIconAtlas", "ClearOverrideIconAtlas", "SetTargetButtonForFrame", "ShowCursor" })
+	watch(nav.Pointer, "pointer", { "Show", "SetShown", "SetPoint", "SetAlpha" })
+	watch(tex, "cursor", { "Show", "SetAlpha", "SetVertexColor" })
+	sync()
 end
 
 if not K.events then
@@ -175,5 +183,5 @@ WC.FocusArt = {
 	-- Window.lua dresses the window's glow with it, and moves it with the chosen tab
 	Dress = glow,
 	-- WindowKeys.lua, as the keys it holds change
-	Sync = function() WC.Safely("focus art", sync) end,
+	Sync = sync,
 }

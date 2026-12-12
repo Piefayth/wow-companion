@@ -626,7 +626,7 @@ function CreateFrame(kind, name, parent, template)
 		error("Parented CreateFrame(" .. tostring(name or kind) .. ") under built window (must use WC.ChildFrame)!", 2)
 	end
 	local f = makeRegion(parent, kind, name, template)
-	if template and template:find("FocusFramesInterfaceTemplate") then
+	if template and (template:find("FocusFramesInterfaceTemplate") or template:find("ButtonFrameTemplate")) then
 		f.FrameGlow = makeRegion(f, "Frame")
 		f.FrameGlow.GlowTexture = makeRegion(f.FrameGlow, "Texture")
 		f.FrameGlow.shown = false
@@ -666,11 +666,7 @@ function CreateFrame(kind, name, parent, template)
 		f.Inset = makeRegion(f, "Frame")
 		f.TitleContainer = makeRegion(f, "Frame")
 		f.CloseButton = makeRegion(f, "Button")
-		f.FrameGlow = makeRegion(f, "Frame")
-		f.FrameGlow.GlowTexture = makeRegion(f.FrameGlow, "Texture")
-		f.FrameGlow.shown = false
 		f.SetTitle = function() end
-		f.EndFocus = function() error("Insecure code must NEVER call w:EndFocus()!", 2) end
 	end
 	if template and parent == nil then
 		-- WC.ChildFrame creates parentless before SetParent; any template whose OnLoad/OnShow
@@ -787,7 +783,7 @@ GamepadMode = {
 SMART_NAV_INPUT_DIRECTION = { Up = 1, Down = 2, Left = 3, Right = 4 }
 SmartNavigation = {
 	currentButton = nil,
-	Pointer = { Icon = { Cursor = makeRegion(UIParent, "Texture") }, Show = function() end, SetPoint = function() end },
+	Pointer = makeRegion(UIParent, "Frame"),
 	UpdateParent = function()
 		if LOCKDOWN or RESTRICTED[1] then error("SmartNavigation:UpdateParent called under combat restriction", 2) end
 	end,
@@ -804,6 +800,7 @@ SmartNavigation = {
 	SetOverrideIconAtlas = function() end,
 	ClearOverrideIconAtlas = function() end,
 }
+SmartNavigation.Pointer.Icon = { Cursor = makeRegion(SmartNavigation.Pointer, "Texture") }
 function SmartNavigation_MarkFrameFocusable(f)
 	if LOCKDOWN or RESTRICTED[1] then error("MarkFrameFocusable under combat restriction", 2) end
 	FOCUSABLE_FRAMES[f] = true
@@ -1141,13 +1138,37 @@ tickWindowKeys(0.05)
 assert(WC.Window.PointerIdle() == false, "Settings tab must keep bronze pointer visible (for fact rows too)!")
 assert(SmartNavigation.currentButton == win.windowStop, "Settings tab keeps SmartNavigation on WCWindowStop")
 do
-    local mouse, pointer = WC.Mouse, SmartNavigation.Pointer
-    WC.Mouse = function() return true end
-    pointer:Show()
-    assert(WC.Window.PointerIdle() and select(4, pointer.Icon.Cursor:GetVertexColor()) == 0)
-    WC.Mouse = mouse
-    pointer:SetPoint()
-    assert(select(4, pointer.Icon.Cursor:GetVertexColor()) == 1)
+	local mouse, focused, pointer = WC.Mouse, WC.IsFocused, SmartNavigation.Pointer
+	local tex = pointer.Icon.Cursor
+	local function repaint(label, alpha)
+		pointer:Show()
+		assert(select(4, tex:GetVertexColor()) == alpha, label)
+		pointer:SetPoint()
+		pointer:SetAlpha(1)
+		tex:SetAlpha(1)
+		assert(select(4, tex:GetVertexColor()) == alpha, label)
+		tex:SetVertexColor(1, 1, 1, 1)
+		assert(select(4, tex:GetVertexColor()) == alpha, label)
+	end
+	repaint("Settings", 1)
+	WC.Mouse = function() return true end
+	repaint("mouse", 0)
+	WC.Mouse = mouse
+	WC.IsFocused = function() return false end
+	repaint("focus lost on Settings", 0)
+	WC.IsFocused = focused
+	repaint("focus restored", 1)
+	WC.ConvMenu.Show({ { "Close", function() end } }, win)
+	assert(select(4, tex:GetVertexColor()) == 0)
+	repaint("More", 0)
+	WC.ConvMenu.Close()
+	assert(select(4, tex:GetVertexColor()) == 1)
+	win.SelectTab(chatIdx)
+	repaint("Chat", 0)
+	win.SelectTab(tabByName("Compendium"))
+	repaint("Compendium: Thrall", 0)
+	win.SelectTab(setIdx)
+	repaint("back to Settings", 1)
 end
 -- Companion Rows.lua must ignore rows inside WowCompanionLog!
 tickRows(0.1)
@@ -1413,6 +1434,7 @@ assert(pRoot.panelStop and FOCUSABLE_FRAMES[pRoot.panelStop], "WCPanelStop must 
 assert(pRoot.panelState == _G.WCPanelState and pRoot.panelState:GetParent() == pRoot.FrameGlow)
 -- Passive arrival: new panel stays on Chat!
 assert(pRoot:IsShown(), "WowCompanionPanel must show beside focused Chat")
+assert(win.LeftJumpHint.points[1][5] == WC.Window.FOOT_MID and WC.Window.FOOT_MID >= 16)
 assert(GamepadMode.FrameControlsManager.focusedFrame == win, "New panel must keep focus on Chat (passive arrival)")
 assert(win.FrameGlow:IsShown() and not pRoot.FrameGlow:IsShown(), "Chat glows, Panel does not on passive arrival")
 assert(not WC.Panel.Focused() and not WC.Panel.Chosen(), "No row lit in Panel while Chat holds focus")

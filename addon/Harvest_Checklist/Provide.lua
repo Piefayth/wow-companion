@@ -46,7 +46,7 @@ local function spotsOn(e, map, out, service)
 	local list = placed.spots
 	if #list == 0 then list = { B.Middle(placed) } end
 	for _, s in ipairs(list) do
-		out[#out + 1] = { map = map, surfaces = surfaces, service = service, npc = e.npc, x = s.x / m.w * 100, y = s.y / m.h * 100 }
+		out[#out + 1] = { map = map, surfaces = surfaces, service = service, npc = e.npc, object = e.object, x = s.x / m.w * 100, y = s.y / m.h * 100 }
 	end
 end
 local function spotsOf(e, service)
@@ -431,14 +431,21 @@ local function objectSummary(id)
 end
 
 local function questSummary(id)
-	local givers, turnins, spots = {}, {}, {}
+	local givers, turnins, spots, seen = {}, {}, {}, {}
 	local who, offers = C.Sources.CharacterID(), {}
 	local q = C.Claims.Quest(id)
 	local function location(list, role, kind, eid, e, claimed)
+		local key = role .. ":" .. kind .. ":" .. eid
+		if seen[key] then return end
+		seen[key] = true
 		local name = e and nameOf(e) or (kind .. " " .. eid)
-		local spot = e and spotsOf(e)[1]
-		list[#list + 1] = { kind = kind, id = eid, name = name, spot = spot, claimed = claimed, unseen = not e or e.unseen == true }
-		if spot then spots[#spots + 1] = { map = spot.map, x = spot.x, y = spot.y, name = name, kind = kind, id = eid, role = role } end
+		local points = e and spotsOf(e) or {}
+		list[#list + 1] = { kind = kind, id = eid, name = name, spot = #points == 1 and points[1] or nil,
+			claimed = claimed, unseen = not e or e.unseen == true }
+		for _, spot in ipairs(points) do
+			spot.name, spot.kind, spot.id, spot.role = name, kind, eid, role
+			spots[#spots + 1] = spot
+		end
 	end
 	for _, e in ipairs(FX.byQuest[id] or {}) do
 		local eid, kind = e.npc or e.object, e.npc and "npc" or "object"
@@ -481,7 +488,7 @@ local function zoneSummary(mapID)
 end
 
 -- Place geometry is expressed in the same map and yard coordinates the tab draws.
-local function thingMap(kind, id, requested)
+local function thingMap(kind, id, requested, service)
 	local e = Store.entry(kind, id)
 	local result = { marks = {}, areas = {}, name = e and nameOf(e) }
 	local function loading(words, done, total)
@@ -533,7 +540,8 @@ local function thingMap(kind, id, requested)
 		elseif placed then
 			spot = B.Middle(placed)
 		end
-		if spot then result.place = { map = map, surfaces = Store.surfaces(e, map), npc = e.npc, x = spot.x / m.w * 100, y = spot.y / m.h * 100, name = result.name } end
+		if spot then result.place = { map = map, surfaces = Store.surfaces(e, map, service), service = service,
+			npc = e.npc, object = e.object, x = spot.x / m.w * 100, y = spot.y / m.h * 100, name = result.name } end
 		if layers.waiting then loading((placed and placed.moved) and "Finding where it walks" or "Finding its ground") end
 	elseif pending then loading("Finding where it stands") end
 	return result
@@ -763,7 +771,7 @@ if WC.Pages and WC.Pages.Register then
 			local q = questSummary(num)
 			local first = q and q.spots and q.spots[1]
 			if first then
-				page.placeSpot = { map = first.map, x = first.x, y = first.y, name = first.name }
+				page.placeSpot = first
 				local marks = {}
 				for i, sp in ipairs(q.spots) do
 					if sp.map == first.map then

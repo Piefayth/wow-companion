@@ -384,7 +384,7 @@ function inbox.panel(t, item)
 		return t:Lines(lines)
 	end
 	local m = item and item.m
-	if not m then return t:Lines(WC.Mail.Letters() and { summary } or {}) end
+	if not m then return t:Lines({}) end
 	t:Form(item.ident, m.subject or m.sender or "Mail", item.fields)
 	local lines = mailLines(t, m, item.tip ~= nil)
 	table.insert(lines, 1, summary)

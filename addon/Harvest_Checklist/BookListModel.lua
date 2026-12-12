@@ -9,7 +9,6 @@ local best, zoneName, player, yards, money = Fmt.best, Fmt.zoneName, Fmt.player,
 local join, plural, todosOf, TRAINER, COIN_ICON = Fmt.join, Fmt.plural, Fmt.todosOf, Fmt.TRAINER, Fmt.COIN_ICON
 local placeOf = Store.placeOf
 local itemRow, byDistance, byName = P.itemRow, P.byDistance, P.byName
-local itemOf = Item.itemOf
 local List = WC.Kept("HarvestChecklist/BookListModel")
 C.BookListModel = List
 
@@ -145,9 +144,11 @@ local function haulRows(t, out, sum)
 		out[#out+1] = row
 	end
 end
-local function appraisal(sum)
-	return join(" + ", sum.known and "~" .. money(sum.known) or nil,
-		sum.missing > 0 and ("%d unpriced"):format(sum.missing) or nil)
+local function appraisal(sum, rows)
+	if sum.missing > 0 then
+		table.insert(rows, 1, { key = "haul:missing", note = ("%d unpriced"):format(sum.missing) })
+	end
+	return sum.known and "~" .. money(sum.known) or ""
 end
 local function haulList(ent)
 	local D = Src.Loot()
@@ -167,7 +168,7 @@ local function haulList(ent)
 		out[#out+1] = { key = "basis", note = join(" · ", sum.coin and "Received " .. money(sum.coin),
 			sum.vendor and "Vendor value " .. money(sum.vendor), sum.auction and "If sold after cut ~" .. money(sum.auction)) }
 	end
-	return out, false, appraisal(sum)
+	return out, false, appraisal(sum, out)
 end
 List.haulList = haulList
 local function haulHere(map)
@@ -176,7 +177,8 @@ local function haulHere(map)
 	if not t or not next(t.i) and t.c == 0 then return nil end
 	local rows, sum = {}, { missing = 0 }
 	haulRows(t, rows, sum)
-	return { heading = "Your haul here", right = appraisal(sum), key = "head:haul" }, rows
+	local count = #rows
+	return { heading = "Your haul here", right = appraisal(sum, rows), key = "head:haul" }, rows, count
 end
 local function haulHereList(ent)
 	local head, rows = haulHere(ent.place.arg)
@@ -544,8 +546,7 @@ local function thingList(ent)
 		for _, r in ipairs(s.rows) do out[#out + 1] = r end
 	end
 	if #out == 0 then
-		local ready = itemOf(ent.place) and FX.localItemsReady() or Store.known()
-		if not ready then return out, true end
+		if not FX.localItemsReady() then return out, true end
 		out[1] = { note = "Nothing more known", key = "note" }
 	end
 	return out, false
@@ -812,12 +813,12 @@ local function model(ent)
 				items[#items + 1] = { heading = "Fished at", right = "", key = "head:fisharea", cols = { "Catches" } }
 				for _, r in ipairs(areas) do items[#items + 1] = r end
 			end
-			local head, rows = haulHere(place.arg)
+			local head, rows, count = haulHere(place.arg)
 			if head then
 				items[#items + 1] = head
 				for i, r in ipairs(rows) do
-					if i > SHOW and #rows > SHOW + 1 then
-						items[#items + 1] = { key = "all:haul", name = ("All %d"):format(#rows), right = "",
+					if i > SHOW and count > SHOW + 1 then
+						items[#items + 1] = { key = "all:haul", name = ("All %d"):format(count), right = "",
 							dest = WC.Row.Place(P.list("haulhere", place.arg, ("%s: your haul"):format(zoneName(place.arg)))) }
 						break
 					end

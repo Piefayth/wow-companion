@@ -378,7 +378,12 @@ local function previewContents()
 	if id or top.place.set == "spells" or top.place.key and top.place.key:match("^spell:") and not target then
 		Map.noMap()
 		Preview.clear()
-		if not id then return end
+		if not id then
+			if top.place.set == "spells" and UI.model.count and UI.model.count > 0 then
+				captions({ "Select a spell to see its details." }, -WELL_PAD)
+			end
+			return
+		end
 		UI.spellTip = UI.spellTip or S.TipBlock(UI.preview)
 		UI.spellTip:Set(C.BookSpellModel.tip(id), WELL_PAD, -WELL_PAD, math.max(1, UI.preview:GetWidth() - 2 * WELL_PAD))
 		return
@@ -415,6 +420,9 @@ local function previewContents()
 			end
 		else
 			rows = MK.priceRows(f)
+			if top.place.kind == "thing" and top.place.key:match("^recipe:") then
+				rows.heading = P.thingName("item:" .. item)
+			end
 			for _, l in ipairs(it and not it.e and it.whyLines or {}) do lines[#lines + 1] = l end
 		end
 		-- A quote owns one caption throughout the visit, including an unavailable or pending read.
@@ -446,6 +454,8 @@ local function previewContents()
 	end
 	UI.chart:Hide()
 	UI.chartShown = nil
+	local pageThing = top.place.kind == "thing" and P.thingOf(top.place.key)
+	local habitat = pageThing and it and it.zone and pageThing.maps[it.zone]
 	local sub
 	if target and target:match("^npc:") and not (it.e and it.map) then
 		Map.noMap()
@@ -460,13 +470,10 @@ local function previewContents()
 		-- a place of no thing (where a quest's objective ticked): its spots, marked with the row's art
 		sub = { map = it.map, placed = it.placed, atlas = it.atlas, set = UI.items }
 	elseif it and it.zone then
-		sub = { map = it.zone, whole = true }
+		sub = habitat and P.subject(pageThing, it.zone) or { map = it.zone, whole = true }
 	elseif top.place.kind == "thing" then
-		local e = P.thingOf(top.place.key)
-		sub = P.subject(e)
-		-- A map-only record is a fallback, not a point to frame in preference
-		-- to a later placed source. The active row above still owns its preview.
-		if not e then
+		sub = P.subject(pageThing)
+		if not pageThing then
 			for _, x in ipairs(UI.items) do
 				if x.e and x.map then
 					local placed = x.placed or placeOf(x.e, x.map)
@@ -482,29 +489,31 @@ local function previewContents()
 	if not sub and top.place.kind == "list" and top.place.set == "zone" and type(top.place.arg) == "number" then
 		sub = { map = top.place.arg, whole = true, set = UI.items }
 	end
-	if not sub then sub = { map = player(), set = UI.items, overview = true } end
-	if not sub.overview or top.place.kind == "home" or top.place.set == "nearby" then UI.previewSubject = sub end
+	if not sub and (top.place.kind == "home" or top.place.set == "nearby") then
+		sub = { map = player(), set = UI.items, overview = true }
+	end
+	UI.previewSubject = sub
 	local lines, thingRows, zoneRows
-	local pageThing = top.place.kind == "thing" and P.thingOf(top.place.key) or nil
 	local rowHasOwn = it and (it.e or it.tile or it.zone or it.why or (it.whyLines and #it.whyLines > 0))
 	if top.place.kind == "home" and not (it and it.e) then
 		-- Home's picture names what it shows (the place), never the row's own words ("Find anything")
 		lines = { ("|cffffd100%s|r"):format(zoneName(sub.map) or "") }
 		zoneRows = zoneFactRows(sub.map)
-	elseif pageThing and not rowHasOwn then
-		-- A creature's or object's own page shows its hierarchical summary via Style.Summary,
-		-- and keeps showing it while hovering/selecting its own door/command rows.
-		thingRows, UI.previewWhere = Entity.thingFactRows({ e = pageThing, map = sub.map, placed = sub.placed, pending = sub.pending }, sub.placed, heatOptions(pageThing, sub.map))
+	elseif pageThing and (not rowHasOwn or it.e == pageThing or habitat) then
+		-- Keep the headline facts when selecting a habitat.
+		local subject = sub or { e = pageThing }
+		thingRows, UI.previewWhere = Entity.thingFactRows(subject, subject.placed, heatOptions(pageThing, subject.map))
 		lines = {}
 	else
-		lines = factLines(it or (pageThing and { e = pageThing, map = sub and sub.map, placed = sub and sub.placed }) or nil, sub.placed)
+		lines = factLines(it, sub and sub.placed)
+		if not sub and #lines == 0 and top.place.kind == "thing" then lines[1] = "Location unknown" end
 	end
 	local width = UI.mini:GetWidth()
 	local room = UI.preview:GetHeight() - 2 * MAP_INSET - WELL_PAD
 	local card = thingRows and UI.factSummary:Plan(thingRows, width, math.max(0, room - UI.baseMapH))
 	local height = card and math.min(width * 2/3, room - card.totalH) or UI.baseMapH
 	UI.mini:SetHeight(math.max(1, math.floor(height)))
-	if top.place.kind == "home" and not UI.homeRoom then Map.noMap() else Map.drawMap(sub) end
+	if not sub or top.place.kind == "home" and not UI.homeRoom then Map.noMap() else Map.drawMap(sub) end
 	local y = -(UI.mini:IsShown() and (MAP_INSET + UI.mini:GetHeight() + WELL_PAD) or S.CLEAR)
 	y = captions(lines, y)
 	if not UI.previewRule then

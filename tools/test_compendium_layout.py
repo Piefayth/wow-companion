@@ -40,7 +40,17 @@ assert(u.previewSubject.e == flayer and u.previewSubject.map == 1451 and u.previ
 hover("npc:999999")
 assert(not u.previewSubject and not u.mini:IsShown() and u.facts[1]:GetText()=="Location unknown")
 c.Spells.CastersOf = casters
+MOUSE = false
+local worth = c.BookLootModel.killWorth
+c.BookLootModel.killWorth = function() return 1788, {worth=1978}, 0, 762, 0 end
+flayer.kills = 992
 u.push(P.thing("npc:11737"))
+assert(u.items[u.stops[1]].key=="zone:1451")
+assert(u.previewSubject.e==flayer and u.previewSubject.placed==habitat)
+assert(u.factSummary.layout and u.factSummary.layout.leads==1, "initial habitat must show the creature card")
+assert(u.factSummary.items[1].label:GetText()=="Kill worth")
+c.BookLootModel.killWorth = worth
+MOUSE = true
 for _, a in ipairs(u.more()) do if a[1]=="Map" then a[2]() break end end
 assert(c.BookNav:Top().place.map == 1451 and u.mapChosen.e == flayer and u.mapChosen.placed == habitat)
 u.pop()
@@ -50,6 +60,23 @@ u.pop()
 u.pop()
 u.pop()
 c.Map = originalMap
+u.push(P.thing("npc:10162"))
+assert(not u.mini:IsShown() and not u.previewSubject)
+u.pop()
+u.push(P.thing("quest:7461"))
+assert(not u.mini:IsShown() and not u.previewSubject)
+u.pop()
+local loot = c.Sources.Loot
+c.Sources.Loot = function() return {Haul=function() return {runs={}} end} end
+u.push(P.list("haul"))
+assert(not u.mini:IsShown() and not u.previewSubject and u.items[1].note=="Nothing yet this session.")
+u.pop()
+c.Sources.Loot = loot
+local hasAtlas = WC.HasAtlas
+WC.HasAtlas = function(name) return name==S.QUEST.ready end
+assert(rows.rowLead({atlas=S.QUEST.log})==rows.rowLead({atlas=S.QUEST.ready}))
+assert(rows.rowLead({atlas=S.QUEST.log})>S.PANEL_PAD)
+WC.HasAtlas = hasAtlas
 for _, mouse in ipairs({true,false}) do
     MOUSE = mouse
     u.preview:SetSize(244, 300)
@@ -153,6 +180,10 @@ for t,before in pairs(originals) do
     for k,v in pairs(t) do assert(before[k]==v, "wrote "..k) end
     for k,v in pairs(before) do assert(t[k]==v, "removed "..k) end
 end
+u.push(P.thing("recipe:16729"))
+rows.choose(3)
+assert(u.chart:IsShown() and u.factSummary.head.text:GetText()==P.thingName("item:101"):upper())
+u.pop()
 u.push(P.list("nearby"))
 local room = u.header.trail.room
 assert(room and room>0 and u.header.state:GetText()==tostring(#specs))

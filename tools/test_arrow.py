@@ -174,43 +174,23 @@ def charts(lua):
     """)
 
 
-def guide_arrival(lua):
-    """Drive BookTab's guide through its nameplate event, with the real nav provider as its aim."""
+def load_guide(lua):
     hc = os.path.join(os.path.dirname(HERE), "addon", "Harvest_Checklist")
-    lua.execute("HarvestChecklist = HarvestChecklist or {}")
-    for mod in ("Grid.lua", "Places.lua"):
-        lua.execute(open(os.path.join(hc, mod), encoding="utf-8").read())
-    book = os.path.join(hc, "BookGuide.lua")
-    source = open(book, encoding="utf-8").read()
     lua.execute("""
-        local C = HarvestChecklist
-        C.Map = function() return { w = 1000, h = 1000 } end
-        C.Sources = { Companion = function() return { AddTab = true } end }
-        C.Book = { Apart = function() return {} end }
-        C.Game = { UnitNpc = function() return 7 end, CVar = function() return tostring(C.Grid.SETTING) end }
-        C.BookStore = { asking = function() end, tiersFor = function() end, placeOf = function() end }
-        local x = 40
-        C.BookFormat = {
-            OCC_EMPTY = 10, during = function() end,
-            keyOf = function(e) return e and e.npc and ("npc:" .. e.npc) or "" end,
-            nameOf = function(e) return e and e.name or "trainer" end,
-            player = function() return 3000, x, 100 end,
+        HarvestChecklist = {
+            Map = function() return { w=1000,h=1000 } end,
+            Sources = { Companion=function() return {AddTab=true} end },
+            Book = { Apart=function() return {} end },
+            Places = { WINDOW=5 },
+            Game = { UnitNpc=function() return 3331 end },
+            BookStore = { asking=function() end, surfaces=function() return SURFACES end },
+            BookFormat = { during=function() end, player=function()
+                return 1454, Maps[1454].west0-Player.west, Maps[1454].north0-Player.north
+            end },
         }
-        local held
-        WC.Aim = {
-            Hold = function() held = true end, Holds = function() return held end,
-            Set = function(_, _, points) local p = points[1] PROVIDED.aim(p.map, p.x, p.y, p.label) end,
-            Release = function() held = false PROVIDED.release() end
-        }
-    do\n""" + source + """\nend\n        local GD = C.BookGuide
-        GD.start({key = "npc:7", map = 3000, e = {npc = 7}, name = "trainer",
-            placed = {spots = {{x = 100, y = 100}}, areas = {}}})
-        GD.plate("nameplate1")
-        assert(held and ARROW_FRAME:IsShown(), "plate at 60 yd released the guide")
-        x = 100
-        GD.step()
-        assert(not held and not ARROW_FRAME:IsShown(), "reaching the spot kept the guide")
+        WC.Say = function(words) if words:find("^Kareth") then SAID=words end end
     """)
+    lua.execute(open(os.path.join(hc, "BookGuide.lua"), "rb").read())
 
 
 def challenges(lua):
@@ -377,6 +357,7 @@ def floors():
         WC.Problem = error
     """)
     lua.execute(open(os.path.join(os.path.dirname(os.path.dirname(ARROW)), "WowCompanion", "Aim.lua"), "rb").read())
+    load_guide(lua)
     lua.execute("""
         local T = WC.Travel
         local x,y = 1753.78555322, -4317.38351367
@@ -422,8 +403,9 @@ def floors():
             return legs
         end
         local explicit = {a=1832,p=5223,dataset=dataset}
-        for _,s in ipairs({{x+30,y,5454},{x,y-30,4964},{x-30,y,3693},{x,y+30,5401},
-                            {1670.7000732422,-4436.8999023438,1891}}) do
+        local starts = {{x+30,y,5454},{x,y-30,4964},{x-30,y,3693},{x,y+30,5401},
+                        {1670.7000732422,-4436.8999023438,1891}}
+        for _,s in ipairs(starts) do
             local start = {c=1,x=s[1],y=s[2],a=1832,p=s[3],dataset=dataset}
             local legs,reason = route(start,{})
             assert(not legs and reason == T.UNKNOWN_FLOOR,tostring(reason))
@@ -471,6 +453,40 @@ def floors():
         assert(not WC.Aim.Arrived("test",3331))
         frame()
         assert(aim.at.p==5314 and not WC.Aim.Arrived("test",3331))
+        local GD = HarvestChecklist.BookGuide
+        local function stand(n,w,z)
+            Player.north, Player.west, height = n,w,z
+            Harvest.HeightSample = {c=1,x=n,y=w,z=z,ze=.01}
+        end
+        for _, s in ipairs(starts) do
+            for _, z in ipairs({false,6,16.35}) do
+                stand(s[1],s[2],nil)
+                Harvest.HeightSample = nil
+                SAID, SURFACES = nil, z and {{c=1,x=x,y=y,z=z,ze=.01}} or nil
+                GD.start({key="npc:3331",e={npc=3331},map=1454,service="merchant",name="Kareth",
+                    placed={spots={{x=454,y=556}},areas={}}})
+                frame()
+                GD.plate("nameplate1")
+                assert(GD.cur and SAID=="Kareth in view")
+                stand(x,y,46.22)
+                frame()
+                GD.step()
+                assert(GD.cur and not GD.cur.reached[1] and WC.Aim.Holds("compendium","npc:3331"), tostring(SAID))
+                assert(SAID=="Kareth in view", tostring(SAID))
+                if z then
+                    stand(x,y,z)
+                    frame()
+                    GD.step()
+                    local a,m = WC.Arrow.Display()
+                    assert(not GD.cur and SAID=="Kareth: you're there" and not WC.Aim.Holds("compendium"),
+                        table.concat({s[3],z,SAID or "-",m or "-",a and a.at and a.at.p or "-"}, " "))
+                else
+                    GD.stop()
+                end
+            end
+        end
+        stand(x,y,46.22)
+        Harvest.HeightSample = nil
         local callback
         Harvest.Height = function(done) callback=done return true end
         WC.Aim.Set("test",3331,{point},"Kareth")
@@ -1377,7 +1393,6 @@ def main():
         problems.append("8: a frame turned half a step reaches past its neighbour's margin")
     challenges(lua)
     carried_stops(lua)
-    guide_arrival(lua)
     for p in problems:
         print("FAILED:", p)
     print("arrow: %s" % ("ok" if not problems else "%d problems" % len(problems)))
