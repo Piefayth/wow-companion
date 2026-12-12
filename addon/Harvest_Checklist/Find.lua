@@ -203,6 +203,7 @@ function F.Score(ix, m, key)
 			if not best or r < best or (r == best and n > most) then best, why, field, most = r, t, t.field, n end
 		end
 	end
+	if not why then return nil end
 	for _ in pairs(wholes) do whole = whole + 1 end
 	return { key = key, best = best, field = field, why = why.text, whole = whole,
 		exact = table.concat(why.words, " ") == m.joined }
