@@ -27,6 +27,13 @@ WC.Mouse = function() return true end
 """)
     lua.execute(keys)
     lua.execute("""
+local window = CreateFrame("Frame", nil, UIParent)
+window.pages = { [3] = PAGE }
+WC.IsFocused = function(f) return f == window end
+local function prompts(i)
+    window.currentTab = i
+    return WC.Window.KeyPrompts(window)
+end
 local mouse = true
 WC.Mouse = function() return mouse end
 C_Map.GetBestMapForUnit = function() return 1454 end
@@ -39,11 +46,11 @@ for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
 tick()
 local t=TOOL
 -- no pad key is said or turned into a button with the mouse, on any tab
-assert(#WC.Window.KeyPrompts({currentTab=3,pages={[3]=PAGE}})==0, "mouse footer duplicated Errands controls")
-assert(#WC.Window.KeyPrompts({currentTab=1,pages={[3]=PAGE}})==0, "chat tab's pad keys said with the mouse")
+assert(#prompts(3)==0, "mouse footer duplicated Errands controls")
+assert(#prompts(1)==0, "chat tab's pad keys said with the mouse")
 mouse = false
-assert(#WC.Window.KeyPrompts({currentTab=3,pages={[3]=PAGE}}) > 0, "controller mode lost Errands prompts")
-assert(#WC.Window.KeyPrompts({currentTab=1,pages={[3]=PAGE}}) > 0, "controller mode lost the chat tab's prompts")
+assert(#prompts(3) > 0, "controller mode lost Errands prompts")
+assert(#prompts(1) > 0, "controller mode lost the chat tab's prompts")
 mouse = true
 local function row(key) return assert(t.list:RowOf(key), key) end
 local function lamps(expected)

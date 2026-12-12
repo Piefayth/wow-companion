@@ -40,8 +40,8 @@
 --   invoice not read yet), "Busy" (a
 --   collect or a take running, a send out, a command the game has not finished), "Bags full", "Gold"...
 --   The bus says MAIL_COMMAND as a return or a delete goes out and as the game is done with it.
--- WC.Mail.Waiting() what the mail holds of the house's (MailModel.lua): the mailbox's own while it is
---   open, else its last reading and what the record says came since.
+-- WC.Mail.Letters() returns headers, overflow, snapshot time and status.
+-- MAIL_CHANGED publishes a revision whenever a new observation invalidates the old one.
 -- Sending (the Counter's Send page): WC.Mail.draft { to, subject, body, money, cod, kept }, Attached() ->
 --   { { slot, id, name, icon, n } }, Click(i) (Blizzard's click on attachment slot i: put, swap or take
 --   with the cursor), Postage(), Composing(on) (a bag item
@@ -58,10 +58,16 @@ WC.Mail = M
 
 local open, revision = false, 0
 -- A 0/0 before the first inbox update isn't evidence of an empty mailbox.
-local inboxUpdated = false
+local inboxUpdated, readFailed, interrupted
+local function changed()
+	revision = revision + 1
+	WC.Style.RedrawHeadIndicators()
+	WC.Send("MAIL_CHANGED", revision)
+end
+local function newMail() return HasNewMail and HasNewMail() or false end
 local function loading()
 	local shown, total = GetInboxNumItems()
-	return shown == 0 and (not inboxUpdated or (total or 0) > 0)
+	return not shown or not total or total < shown or shown == 0 and (not inboxUpdated or total > 0 or newMail())
 end
 local sending -- the last send: { to, items, money, cod, state = "out" | "sent" | "failed", why, at }
 local function me() return WC.Trade.Me() end
@@ -100,6 +106,7 @@ local pressing = WC.Pressing
 
 local function header(i)
 	local packageIcon, stationeryIcon, sender, subject, money, cod, days, count, wasRead, _, _, canReply, isGM = GetInboxHeaderInfo(i)
+	if not subject and not sender and not stationeryIcon and not packageIcon then return end
 	local kind = houseKind(subject, canReply)
 	return { index = i, sender = sender, subject = subject, money = money or 0, cod = cod or 0, days = days,
 		read = wasRead, gm = isGM, attached = count, returned = kind == "expired" or kind == "canceled",
@@ -108,6 +115,7 @@ local function header(i)
 end
 local function read(i)
 	local m = header(i)
+	if not m then return end
 	m.revision = revision
 	m.canDelete = InboxItemCanDelete(i)
 	local kind, count = m.houseKind, m.attached
@@ -116,11 +124,12 @@ local function read(i)
 	if kind == "invoice" and select(5, GetInboxText(i)) then
 		local invoice, itemName, other, bid, _, deposit, cut, _, etaHour, etaMin, n = GetInboxInvoiceInfo(i)
 		m.invoice, m.name, m.count = invoice, itemName, n
+		m.expected = bid and deposit and cut and bid + deposit - cut
 		m.other, m.bid, m.deposit, m.cut, m.etaHour, m.etaMin = other, bid, deposit, cut, etaHour, etaMin
 	end
 	for slot = 1, count and ATTACHMENTS_MAX_RECEIVE or 0 do
 		local name, id, icon, n = GetInboxItem(i, slot)
-		if id then m.items[#m.items + 1] = { slot = slot, id = id, n = n, name = name, icon = icon } end
+		if id and n and n > 0 then m.items[#m.items + 1] = { slot = slot, id = id, n = n, name = name, icon = icon } end
 	end
 	return m
 end
@@ -132,8 +141,12 @@ local function canLoadMore(shown, total) return total and total > shown and show
 function M.Inbox()
 	local out = {}
 	local shown, total = GetInboxNumItems()
-	for i = 1, shown do out[i] = read(i) end
-	return out, math.max(0, (total or shown) - shown), canLoadMore(shown, total)
+	if loading() then return out, 0, false end
+	for i = 1, shown do
+		local m = read(i)
+		if m then out[#out + 1] = m end
+	end
+	return out, total - #out, canLoadMore(shown, total)
 end
 local texts = {} -- a mail's place -> { sender, subject, text }: asked once, never at each draw
 function M.Text(m)
@@ -177,7 +190,8 @@ function M.Refusals()
 	WowCompanionMarketDB.mailRefusals = WowCompanionMarketDB.mailRefusals or {}
 	return WowCompanionMarketDB.mailRefusals
 end
-local job
+local job, result
+function M.Collection() return result end
 local loop = WC.KeptFrame("Market/Mail.loop")
 loop:Hide()
 
@@ -185,9 +199,12 @@ local function finish(why)
 	local c = job
 	job = nil
 	loop:Hide()
+	if c.land then interrupted = c.land end
+	result = { status = interrupted and "interrupted" or not why and "collected" or c.took > 0 and "partial" or "blocked",
+		took = c.took, reason = why }
 	if not c.one then WC.Say(("Mail: took %d.%s"):format(c.took, why and (" " .. why) or "")) end
 	WC.Send("MAIL_TAKE")
-	if c.onDone then c.onDone(why) end
+	if c.onDone then c.onDone(why, result) end
 end
 -- a mail's money as a thing the game may refuse: its mail's sender, subject and sum (a commodity sold in
 -- parts is a mail a part, alike but for their sums)
@@ -197,6 +214,7 @@ local function moneyKey(m) return "money\0" .. tostring(m.sender) .. "\0" .. tos
 -- and where: the mail's place and slot, read again once the command is done
 local function take(c, m, it, due)
 	local shown, total = GetInboxNumItems()
+	result = { status = "pending", took = c.took }
 	local l = { index = m.index, sender = m.sender, subject = m.subject, shown = shown, total = total, at = GetTime() }
 	if not it then
 		l.key, l.rec = moneyKey(m), (m.invoice or m.houseKind == "outbid")
@@ -204,7 +222,7 @@ local function take(c, m, it, due)
 		c.land = l
 		TakeInboxMoney(m.index)
 	else
-		l.key, l.id, l.slot = it.id, it.id, it.slot
+		l.key, l.id, l.slot, l.attached = it.id, it.id, it.slot, m.attached
 		l.rec = (m.house or c.errand or (due[it.id] or 0) > 0)
 			and { kind = m.invoice or (m.returned and "returned") or (c.errand and "taken") or "returned", id = it.id, count = it.n }
 		c.land = l
@@ -229,6 +247,7 @@ end
 -- the game's refusal (its own red line says why), a COD (paid at its own row, the player's press) or a
 -- GM's mail (opened by the player, as Blizzard's Open All leaves it), still loading.
 local function takeNext(c)
+	if readFailed or loading() then return false, "Inbox unavailable." end
 	local due = owed()
 	local shown = GetInboxNumItems()
 	local letter = c.letter
@@ -237,6 +256,8 @@ local function takeNext(c)
 	local blocked, refused, missing, unread, cod, gm = 0, 0, false, 0, 0, 0
 	for i = letter and letter.index or 1, letter and letter.index or shown do
 		local m = read(i)
+		if not m then return false, "Headers still loading." end
+		if (m.attached or 0) > #m.items then missing = true end
 		if letter and (letter.revision ~= revision or not expected(letter, m)) then return false, "Letter changed." end
 		if unreadInvoice(m) then
 			if m.money > 0 or (m.attached or 0) > 0 then unread = unread + 1 end
@@ -256,7 +277,6 @@ local function takeNext(c)
 					else take(c, m, it, due) return true end
 				end
 			end
-			if (m.attached or 0) > #m.items then missing = true end
 		end
 	end
 	local left = {}
@@ -281,11 +301,12 @@ local function landed(l)
 	if l.failed then return false end
 	if l.closed then return true end
 	local shown, total = GetInboxNumItems()
+	if not shown or not total or shown > total then return false end
 	if shown < l.shown or total < l.total then return true end
-	local _, _, sender, subject, money = GetInboxHeaderInfo(l.index)
+	local _, _, sender, subject, money, _, _, attached = GetInboxHeaderInfo(l.index)
 	if sender ~= l.sender or subject ~= l.subject then return false end
-	if not l.id then return (money or 0) == 0 end
-	return select(2, GetInboxItem(l.index, l.slot)) ~= l.id
+	if not l.id then return money == 0 end
+	return l.attached and (attached or 0) < l.attached and select(2, GetInboxItem(l.index, l.slot)) ~= l.id
 end
 local function settle(c)
 	local l = c.land
@@ -332,6 +353,7 @@ loop:SetScript("OnUpdate", function()
 	if not c then return loop:Hide() end
 	if GetTime() < c.next then return end
 	if C_Mail.IsCommandPending() then
+		if c.land and GetTime() - c.land.at >= SETTLE_TIMEOUT then return finish("Awaiting inbox confirmation.") end
 		c.next = GetTime() + MIN_DELAY
 		return
 	end
@@ -386,12 +408,15 @@ end
 function M.CanCollect()
 	if not open then return false, "Not here" end
 	if job or sendOut() then return false, "Busy" end
+	if interrupted then return false, "Awaiting inbox confirmation" end
+	if readFailed then return false, "Reopen mailbox" end
 	if loading() then return false, "Loading mail" end
 	return true
 end
 local function collect(pick, onDone, errand, letter)
 	local ok, why = M.CanCollect()
 	if not ok then return WC.Say(("Mail: %s."):format(why)) end
+	result = { status = "pending", took = 0 }
 	job = { letter = letter, pick = pick or function() return true end, onDone = onDone, errand = errand,
 		took = 0, failed = {}, next = 0 }
 	loop:Show()
@@ -403,11 +428,12 @@ function M.Collect(pick, onDone, errand) collect(pick, onDone, errand) end
 function M.CollectLetter(m)
 	if not open or m.revision ~= revision or m.gm or m.cod > 0 or m.index > GetInboxNumItems() then return end
 	local live = read(m.index)
-	if expected(m, live) then collect(nil, nil, nil, live) end
+	if live and expected(m, live) then collect(nil, nil, nil, live) end
 end
 function M.Taking() return job and { took = job.took } or nil end
 function M.CanTake(m, it)
 	if not open then return false, "Not here" end
+	if interrupted then return false, "Awaiting inbox confirmation" end
 	if not same(m) then return false, "Changed" end
 	if unreadInvoice(m) then return false, "Loading" end
 	if busy() then return false, "Busy" end
@@ -422,7 +448,7 @@ function M.Take(m, it, onDone)
 	-- m's (a table can answer a second read differently). A COD's take pays: the player's press, or
 	-- nothing (Core's gate)
 	local live = read(m.index)
-	if unreadInvoice(live) then return false, "Loading" end
+	if not live or unreadInvoice(live) then return false, "Loading" end
 	if live.cod > 0 and not pressing() then return false, "Press" end
 	-- taken now, inside the press; the loop waits for the game's answer
 	job = { one = true, onDone = onDone, took = 0, failed = {}, next = GetTime() + MIN_DELAY }
@@ -589,6 +615,7 @@ end
 -- Returning and deleting: Blizzard's own calls, a press each -----------------------------------
 function M.CanAct(m)
 	if not open then return false, "Not here" end
+	if interrupted then return false, "Awaiting inbox confirmation" end
 	if not same(m) then return false, "Changed" end
 	if busy() then return false, "Busy" end
 	return true
@@ -607,27 +634,38 @@ function M.Return(m) return act(m, ReturnInboxItem) end
 function M.Delete(m) return act(m, DeleteInboxItem) end
 
 -- What waits ---------------------------------------------------------------------------------------
--- each reading of the open mailbox kept, this character's: what is left in it when it closes is the
--- last one (MailModel.Waiting's seen)
--- The Inbox lists envelopes, not auction transactions or individual attachments.
-function M.Letters()
-	if open then
-		if loading() then return end
-		local shown, total = GetInboxNumItems()
-		local letters = {}
-		for i = 1, shown do letters[i] = header(i) end
-		return letters, math.max(0, (total or shown) - shown)
-	end
-	local seen = (WowCompanionMarketDB.mailSeen or {})[me()]
-	if seen and seen.letters then return seen.letters, seen.more, seen.at end
-end
-local function keepReading()
-	if loading() then return end
+-- Only a verified live read may replace the snapshot. The arrival signal
+-- supersedes its count while preserving its historical envelopes.
+local function envelopes()
+	if readFailed then return nil, nil, nil, "unavailable" end
+	if loading() then return nil, nil, nil, "pending" end
 	local shown, total = GetInboxNumItems()
 	local letters = {}
-	for i = 1, shown do letters[i] = header(i) end
+	for i = 1, shown do
+		local m = header(i)
+		if m then letters[#letters + 1] = m end
+	end
+	local more = total - #letters
+	return letters, more, nil, more > 0 and "partial" or total == 0 and "completed-empty" or "ready"
+end
+function M.Letters()
+	if open then return envelopes() end
+	local seen = (WowCompanionMarketDB.mailSeen or {})[me()]
+	local new = newMail()
+	if not seen then return nil, nil, nil, new and "new" or "unavailable" end
+	return seen.letters, seen.more, seen.at, new and "new" or "snapshot"
+end
+
+local function keepReading()
+	local letters, more = envelopes()
+	if not letters or #letters ~= GetInboxNumItems() then return end
 	WowCompanionMarketDB.mailSeen = WowCompanionMarketDB.mailSeen or {}
-	WowCompanionMarketDB.mailSeen[me()] = { at = time(), letters = letters, more = math.max(0, (total or shown) - shown) }
+	WowCompanionMarketDB.mailSeen[me()] = { at = time(), letters = letters, more = more }
+	if interrupted and not C_Mail.IsCommandPending() then
+		local l = interrupted
+		interrupted = nil
+		if landed(l) and l.rec then WC.Trade.Note("collected", l.rec) end
+	end
 end
 
 WC.KeptEvents("Market/Mail", {
@@ -636,16 +674,15 @@ WC.KeptEvents("Market/Mail", {
 	"CLOSE_INBOX_ITEM", "UPDATE_PENDING_MAIL", "PLAYER_ENTERING_WORLD",
 }, function(_, event, a)
 	if event == "UPDATE_PENDING_MAIL" or event == "PLAYER_ENTERING_WORLD" then
-		WC.Style.RedrawHeadIndicators()
+		changed()
 		return
 	elseif event == "MAIL_INBOX_UPDATE" then
-		revision = revision + 1
-		inboxUpdated = true
+		inboxUpdated, readFailed = true, nil
 		if job and job.checked then job.next = 0 end
 		-- the letters kept are this reading's: a mail come in moves every place
 		wipe(texts)
 		if open then keepReading() end
-		WC.Style.RedrawHeadIndicators()
+		changed()
 		return
 	elseif event == "MAIL_SEND_SUCCESS" then
 		sendAnswered("sent")
@@ -661,16 +698,16 @@ WC.KeptEvents("Market/Mail", {
 	elseif event == "MAIL_FAILED" then
 		-- the take out failed (Blizzard's Open All skips the item it names from then on); one naming
 		-- another item is not this take's
-		local l = job and job.land
-		if l and (a == nil or a == l.id) then l.failed = true end
+		local l = job and job.land or interrupted
+		if l and (a == nil or a == l.id) then l.failed = true
+		elseif open and loading() then readFailed = true; changed() end
 		return
 	elseif event == "CLOSE_INBOX_ITEM" then
-		revision = revision + 1
 		wipe(texts)
 		if job and job.letter and a <= job.letter.index then job.closed = true end
 		-- the take out: its mail closed, or another gone (the mails under it each up a place, the inbox
 		-- one fewer)
-		local l = job and job.land
+		local l = job and job.land or interrupted
 		if l then
 			if a == l.index then l.closed = true
 			else
@@ -679,7 +716,7 @@ WC.KeptEvents("Market/Mail", {
 			end
 		end
 		WC.Send("MAIL_CLOSED_ITEM", a)
-		WC.Style.RedrawHeadIndicators()
+		changed()
 		return
 	end
 	if event ~= "MAIL_CLOSED" and a ~= Enum.PlayerInteractionType.MailInfo then return end
@@ -687,24 +724,23 @@ WC.KeptEvents("Market/Mail", {
 	if not showing and not open then return end
 	open = showing
 	if not open then
-		revision = revision + 1
-		inboxUpdated = false
+		inboxUpdated, readFailed = false, nil
 		if job then finish("The mailbox closed.") end
 		wipe(texts)
 		-- Only the game can settle an outstanding send.
 		fresh()
 	else
-		if GetInboxNumItems() > 0 then inboxUpdated = true end
+		if (GetInboxNumItems() or 0) > 0 then inboxUpdated = true end
 		-- the mailbox read as it stands now: its own update may have come before this show (it is
 		-- then the only reading of this opening, and without one what waits is "unknown")
 		keepReading()
 	end
-	WC.Style.RedrawHeadIndicators()
+	changed()
 end)
 
 -- Mailbox indicator in every tab's header band (Core's Style.HeadIndicator): lit while at a mailbox,
 -- pending-mail mark while HasNewMail() holds, lit or dim alike
 if WC.Style and WC.Style.HeadIndicator then
 	WC.Style.HeadIndicator({ key = "mail", order = 2, icon = [[Interface\Icons\INV_Letter_15]],
-		state = function() return M.Open(), (HasNewMail and HasNewMail()) and true or false end })
+		state = function() return M.Open(), newMail() end })
 end

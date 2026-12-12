@@ -29,6 +29,12 @@ import test_errand_kinds  # noqa: E402
 
 WALK = r"""
 -- the Counter's tool, as AuctionCounter.lua makes it, here with the Inbox as its home
+do
+    local letters = WC.Mail.Letters
+    WC.Mail.Letters = function() return {}, 0, 123, "new" end
+    assert(WC.MailPlaces.inbox.summary() == "New mail — visit a mailbox")
+    WC.Mail.Letters = letters
+end
 local tool = WC.ToolPage(PAGE, WC.MailPlaces.inbox, "Counter", { "MAIL_TAKE", "MAIL_SEND" }, {})
 WC.AuctionBuying.tool = tool
 local pad = PAGE.pad
@@ -194,7 +200,7 @@ do
 	out.side_bought, out.side_bought_chart = said(), CHART_ASKED
 	choose("mail:1:Horde Auction House:Auction successful: Light Leather")
 	out.side_sold = said()
-	INBOX[1].invoice = "seller_temp_invoice" INBOX[1].etaHour, INBOX[1].etaMin = 14, 5
+	INBOX[1].expected = 1065 INBOX[1].invoice = "seller_temp_invoice" INBOX[1].etaHour, INBOX[1].etaMin = 14, 5
 	tool:Draw()
 	out.side_pending = said()
 	INBOX[1].invoice, INBOX[1].name = "seller", "Twin"
@@ -746,7 +752,7 @@ def main():
          ("6 letters, 6 unread|BOUGHT=29 d|Units=20|Worth=3600c|Seller=Seller Sam|Each=200c|Paid=4000c", True))
     want("a mail of the house's with one item is its item's row; a letter with one attachment and a mail of several are no item's", o["mail_tips"], "item:3820,nil,nil")
     want("a sold mail's side: Blizzard's invoice in its order", o["side_sold"],
-         "6 letters, 6 unread|SOLD=29 d|Light Leather[10 1800c]|Buyer=Buyer Bo|Sale=1100c|Deposit=20c|Cut=-55c|Received=1065c")
+         "6 letters, 6 unread|SOLD=29 d|Light Leather[10 1800c]|Buyer=Buyer Bo|Sale=1100c|Deposit=20c|Cut=-55c|Received=1045c")
     want("a sale pending: Coming and At", o["side_pending"],
          "6 letters, 6 unread|SOLD=29 d|Light Leather[10 1800c]|Buyer=Buyer Bo|Sale=1100c|Deposit=20c|Cut=-55c|Coming=1065c|At=2:05 PM")
     want("a name two items share: its name and units alone", o["side_twin"].split("|")[2], "Twin[10 nil]")

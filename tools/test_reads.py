@@ -147,6 +147,9 @@ def scenarios():
     order = lua.globals().WC.ReadModel.CommodityOrder
     assert order(rows, 100, 20)[:2] == (99, 1980)
     assert order(rows, 100, None)[:2] == (103, 2002)
+    mixed = lua.table(lua.table(units=2, each=8), lua.table(units=4, each=12))
+    assert order(mixed, 5, 10) == (4, 40, 2)
+    assert order(mixed, 1, 10) == (4, 8, 1)
     assert sum(rows[i].units for i in range(1, len(rows) + 1) if rows[i].mine) == 6
     for old_answer in ("late", "timeout"):
         lua, S = fresh_world()
@@ -234,6 +237,9 @@ def scenarios():
     partial = S.m.FreshItem(11970)
     check("an item's look: the first version's listings shown as it lands", partial is not None and partial.partial is True)
     S.answer("ITEM_SEARCH_RESULTS_ADDED", key5)
+    assert S.m.FreshItem(11970).partial
+    exact = S.m.Fresh("11970:5")
+    assert exact.full and not exact.partial and len(exact.rows) == 2
     for suffix in (9, 0):
         key = lua.table(itemID=11970, itemLevel=0, itemSuffix=suffix)
         S.answer("ITEM_SEARCH_RESULTS_UPDATED", key)

@@ -329,6 +329,9 @@ end
 function WC.VerbDock(parent, owner, opts)
 	local host = WC.ScrollHost(parent, { step = BUTTON_H + GAP })
 	local dock, shelf = host.scroll, host.content
+	local rule = S.QuietRule(dock, "ARTWORK")
+	rule:SetPoint("TOPLEFT", dock, "TOPLEFT")
+	rule:SetPoint("TOPRIGHT", dock, "TOPRIGHT")
 	dock:ClearAllPoints()
 	local buttons, note = {}, S.Font(shelf, S.FONT.caption)
 	local d = { frame = dock, buttons = buttons, height = 0 }
@@ -361,6 +364,7 @@ function WC.VerbDock(parent, owner, opts)
 		self:Later()
 	end
 	function d:Lay(verbs, ident, width)
+		rule:Fit()
 		local asked = owner.confirming
 		if asked then
 			local match

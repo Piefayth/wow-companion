@@ -38,14 +38,34 @@ local function itemIcon(id)
 	return id and C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(id) or nil
 end
 
-local function yardsTo(map, x, y)
-	if not (map and x and y and WC.Has and WC.Has("nav", "world")) then return nil end
+-- The second return distinguishes an observed empty slot from a restricted read.
+local function observe(fn, ...)
+	if not fn then return nil, false end
+	local ok, v = pcall(fn, ...)
+	if ok and not secret(v) then return v, true end
+	return nil, false
+end
+
+local function number(value)
+	if not secret(value) and type(value) == "number" then return value end
+end
+
+local function readNumber(fn, ...)
+	return number(observe(fn, ...))
+end
+
+function WC.YardsBetween(c, a, b, hc, ha, hb)
+	if not (known(c) and known(hc) and c == hc and number(a) and number(b) and number(ha) and number(hb)) then
+		return nil, "unavailable"
+	end
+	return math.sqrt((a - ha) ^ 2 + (b - hb) ^ 2), "ready"
+end
+
+function WC.YardsTo(map, x, y)
 	local nav = WC.Use("nav")
-	local hc, ha, hb = nav.here()
-	if not hc then return nil end
+	if not (map and x and y and nav and nav.world and nav.here) then return nil, "unavailable" end
 	local c, a, b = nav.world(map, x, y)
-	if not (c and c == hc) then return nil end
-	return math.sqrt((a - ha) ^ 2 + (b - hb) ^ 2)
+	return WC.YardsBetween(c, a, b, nav.here())
 end
 
 -- a quest's name: the game's, else the Compendium's (it asks the game for it, and meanwhile has the
@@ -54,8 +74,8 @@ end
 -- game sends no quest's title unasked, and the panel read the game's alone)
 local askedQuest = {}
 local function questTitle(id)
-	local title = C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(id)
-	if not secret(title) and type(title) == "string" and title ~= "" then return title end
+	local title = observe(C_QuestLog.GetTitleForQuestID, id)
+	if type(title) == "string" and title ~= "" then return title end
 	local comp = WC.Has and WC.Has("compendium", "questName") and WC.Use("compendium")
 	title = comp and comp.questName(id)
 	if title then return title end
@@ -66,33 +86,50 @@ local function questTitle(id)
 	return "Quest " .. id
 end
 
--- a quest's state as a live value, with its mark (Style.QUEST: to take, to hand in, under way, done)
-local function readQuest(id, label)
-	if not (id and C_QuestLog) then return { label = label or "Quest", value = "…" } end
-	local title = label or questTitle(id)
-	if C_QuestLog.IsQuestFlaggedCompleted and C_QuestLog.IsQuestFlaggedCompleted(id) then
-		return { label = title, value = "Done", tone = "good", done = true, progress = 1, mark = S.QUEST.done }
-	end
-	local logIdx = C_QuestLog.GetLogIndexForQuestID and C_QuestLog.GetLogIndexForQuestID(id)
-	if not logIdx then
-		return { label = title, value = "Not started", tone = "dim", done = false, mark = S.QUEST.offered }
-	end
-	local complete = C_QuestLog.IsComplete and C_QuestLog.IsComplete(id)
-	local objs = C_QuestLog.GetQuestObjectives and C_QuestLog.GetQuestObjectives(id) or {}
+function WC.QuestState(id)
+	local q = C_QuestLog
+	local at = time()
+	if not (id and q) then return nil, "unavailable", at end
+	local done = observe(q.IsQuestFlaggedCompleted, id)
+	if done == true then return "turnedin", "ready", at end
+	local index, readable = observe(q.GetLogIndexForQuestID, id)
+	if not readable or done ~= false then return nil, "unavailable", at end
+	if not index or index == 0 then return nil, "completed-empty", at end
+	if observe(q.IsComplete, id) then return "complete", "ready", at end
+	return "accepted", "ready", at
+end
+
+local function progress(id)
+	local objs = observe(C_QuestLog.GetQuestObjectives, id)
+	if not objs then return end
 	local got, total = 0, 0
 	for _, o in ipairs(objs) do
-		local req = tonumber(o.numRequired) or 1
-		local ful = tonumber(o.numFulfilled) or (o.finished and req or 0)
-		got = got + math.min(ful, req)
-		total = total + req
+		if secret(o) then return end
+		local req = number(o.numRequired)
+		local ful = number(o.numFulfilled)
+		if not (req and ful) then return end
+		got, total = got + math.min(ful, req), total + req
 	end
-	if complete then
-		return { label = title, value = "Ready", tone = "gold", done = true, progress = 1, mark = S.QUEST.ready }
+	if total > 0 then return ("%d / %d"):format(got, total), got / total end
+end
+
+local function readQuest(id, label)
+	local state, status, at = WC.QuestState(id)
+	local r = { label = label or (id and C_QuestLog and questTitle(id)) or "Quest",
+		state = state, status = status, at = at, done = false }
+	if state == "turnedin" then
+		r.value, r.tone, r.done, r.progress, r.mark = "Done", "good", true, 1, S.QUEST.done
+	elseif state == "complete" then
+		r.value, r.tone, r.progress, r.mark = "Ready", "gold", 1, S.QUEST.ready
+	elseif state == "accepted" then
+		r.value, r.progress = progress(id)
+		r.value, r.mark = r.value or "Active", S.QUEST.log
+	elseif status == "completed-empty" then
+		r.value, r.tone, r.mark = "Not in log", "dim", S.QUEST.offered
+	else
+		r.value, r.tone, r.done = "Unavailable", "dim", nil
 	end
-	if total > 0 then
-		return { label = title, value = ("%d / %d"):format(got, total), progress = got / total, done = false, mark = S.QUEST.log }
-	end
-	return { label = title, value = "Active", done = false, mark = S.QUEST.log }
+	return r
 end
 
 function WC.Professions()
@@ -151,68 +188,133 @@ local function readAura(id, label)
 	return { label = name, value = "Active", tone = "good", done = true }
 end
 
-local function number(value)
-	if not secret(value) and type(value) == "number" then return value end
+-- Counts include worn gear and equipped bags. A partial slot list cannot
+-- partition a carried total. Bank counts require their own observation.
+local function bagCount()
+	return number(NUM_TOTAL_EQUIPPED_BAG_SLOTS) or number(NUM_BAG_SLOTS)
 end
 
-local function readNumber(fn, ...)
-	if not fn then return end
-	local ok, value = pcall(fn, ...)
-	if ok then return number(value) end
-end
-
--- The carried count includes worn gear and equipped bags.
 local function equipment()
 	local worn = {}
 	local function at(slot)
-		local id = slot and readNumber(GetInventoryItemID, "player", slot)
+		if not slot then return false end
+		local id, ok = observe(GetInventoryItemID, "player", slot)
+		if not ok or (id ~= nil and not number(id)) then return false end
 		if id then worn[id] = (worn[id] or 0) + 1 end
+		return true
 	end
-	for slot = 1, 19 do at(slot) end
-	for bag = 1, number(NUM_TOTAL_EQUIPPED_BAG_SLOTS) or number(NUM_BAG_SLOTS) or 0 do
-		at(readNumber(C_Container and C_Container.ContainerIDToInventoryID, bag))
+	for slot = 1, 19 do if not at(slot) then return end end
+	local n = bagCount()
+	if not n then return end
+	for bag = 1, n do
+		if not at(readNumber(C_Container and C_Container.ContainerIDToInventoryID, bag)) then return end
 	end
 	return worn
 end
 
-local function held(id, worn, total)
-	local carried = readNumber(C_Item and C_Item.GetItemCount, id, false)
-	if carried then
-		local equipped = worn[id] or 0
-		return { worn = equipped, bags = math.max(0, carried - equipped), bank = total and math.max(0, total - carried) }
+-- Optional recorder returns the time of the last complete character bank read.
+function LV.RegisterBank(reader) LV.bankReader = reader end
+
+local function atBank()
+	local banker = Enum and Enum.PlayerInteractionType and Enum.PlayerInteractionType.Banker
+	return banker and observe(C_PlayerInteractionManager and C_PlayerInteractionManager.IsInteractingWithNpcOfType, banker)
+end
+
+local function bankTabs()
+	return C_Bank and Enum and Enum.BankType and observe(C_Bank.FetchPurchasedBankTabIDs, Enum.BankType.Character)
+end
+
+local function bankTime()
+	if atBank() then
+		LV.bankAt = nil
+		local tabs = bankTabs()
+		if not tabs then return end
+		for _, bag in ipairs(tabs) do
+			if not number(bag) or (readNumber(C_Container and C_Container.GetContainerNumSlots, bag) or 0) <= 0 then return end
+		end
+		LV.bankAt = time()
+		return LV.bankAt, "bank"
 	end
+	local at = LV.bankAt or readNumber(LV.bankReader)
+	if at then return at, "snapshot" end
 end
 
+local function quantity(n, source, at)
+	return { count = n, source = source, at = at, complete = n ~= nil,
+		status = n == nil and "unavailable" or n == 0 and "completed-empty" or "ready" }
+end
+
+function LV.Carried(id)
+	return readNumber(C_Item and C_Item.GetItemCount, id, false)
+end
+
+-- A positive observation proves ownership. Absence needs bank coverage too.
+function LV.Owned(id)
+	local n = readNumber(C_Item and C_Item.GetItemCount, id, true)
+	if n and n > 0 then return true end
+	if n == 0 and bankTime() then return false end
+end
+
+local function holdings(id, worn)
+	local now = time()
+	local carried = LV.Carried(id)
+	local equipped = worn and (worn[id] or 0)
+	local bags = carried and equipped and carried >= equipped and carried - equipped or nil
+	local at, source = bankTime()
+	local total = carried and readNumber(C_Item.GetItemCount, id, true)
+	local n = total and total >= carried and total - carried or nil
+	local bank = quantity(at and n, source or "bank", at)
+	-- A positive cached delta is evidence of holdings. It cannot certify an empty bank.
+	if not at and n and n > 0 then
+		bank = { count = n, source = "cache", at = now, complete = false, status = "partial" }
+	end
+	return { carried = quantity(carried, "carried", now), equipped = quantity(equipped, "equipment", now),
+		bags = quantity(bags, "bags", now), bank = bank }
+end
+
+function LV.Holdings(id) return holdings(id, equipment()) end
+
+-- Compact projection for item catalogues which compare both quantities.
+local function counts(h)
+	if h.bags.complete then return { worn = h.equipped.count, bags = h.bags.count, bank = h.bank.count } end
+end
 function LV.Held(id)
-	if id then return held(id, equipment(), readNumber(C_Item and C_Item.GetItemCount, id, true)) end
+	if id then return counts(LV.Holdings(id)) end
 end
 
-local function contents(ids, bag)
-	for slot = 1, readNumber(C_Container.GetContainerNumSlots, bag) or 0 do
-		local id = readNumber(C_Container.GetContainerItemID, bag, slot)
+local function contents(ids, bag, bank)
+	local n = readNumber(C_Container and C_Container.GetContainerNumSlots, bag)
+	if not n or n < 0 or (bank or bag == 0) and n == 0 then return false end
+	for slot = 1, n do
+		local id, ok = observe(C_Container.GetContainerItemID, bag, slot)
+		if not ok then return false end
 		if id then ids[id] = true end
 	end
+	return true
 end
 
 function LV.BankItems()
-	local ok, tabs = pcall(C_Bank.FetchPurchasedBankTabIDs, Enum.BankType.Character)
-	if not ok or secret(tabs) or not tabs then return end
+	local tabs = bankTabs()
+	if not tabs then return nil, "unavailable" end
 	local ids = {}
 	for _, bag in ipairs(tabs) do
-		if secret(bag) then return end
-		contents(ids, bag)
+		if not number(bag) or not contents(ids, bag, true) then return nil, "unavailable" end
 	end
-	return ids
+	if atBank() then LV.bankAt = time() end
+	return ids, next(ids) and "ready" or "completed-empty"
 end
 
 function LV.HeldItems(bank)
 	local ids, worn, out = {}, equipment(), {}
-	for bag = 0, number(NUM_TOTAL_EQUIPPED_BAG_SLOTS) or number(NUM_BAG_SLOTS) or 0 do contents(ids, bag) end
+	local n = bagCount()
+	if not (n and worn) then return out, "unavailable" end
+	for bag = 0, n do if not contents(ids, bag) then return out, "unavailable" end end
 	for id in pairs(bank or {}) do ids[id] = true end
 	for id in pairs(ids) do
-		out[id] = held(id, worn, readNumber(C_Item and C_Item.GetItemCount, id, true))
+		out[id] = counts(holdings(id, worn))
+		if not out[id] then return {}, "unavailable" end
 	end
-	return out
+	return out, next(out) and "ready" or "completed-empty"
 end
 
 -- Count omits zero holders and includes sent mail in its mail total. List supplies
@@ -226,10 +328,25 @@ function LV.Inventory(id)
 	for _, row in ipairs(counts) do byName[row.name] = row end
 	for _, person in ipairs(alts.List()) do
 		local row = byName[person.name] or {}
-		local live = person.me and LV.Held(id)
-		people[#people + 1] = { name = person.name, me = person.me, bags = live and live.bags or (person.seen and (row.bags or 0)),
-			bagsAt = not live and person.seen, bank = person.bankAt and (row.bank or 0), bankAt = person.bankAt,
+		local personRow = { name = person.name, me = person.me, bags = person.seen and (row.bags or 0),
+			bagsAt = person.seen, bank = person.bankAt and (row.bank or 0), bankAt = person.bankAt,
 			mail = person.mailAt and (row.mail or 0), mailAt = person.mailAt }
+		if person.me then
+			local h = LV.Holdings(id)
+			local market = WC.Has and WC.Has("market", "letters") and WC.Use("market")
+			if market then
+				local _, _, _, status = market.letters()
+				if status == "new" or status == "pending" or status == "partial" then
+					personRow.mail, personRow.mailAt = nil, nil
+				end
+			end
+			personRow.bags, personRow.bagsAt, personRow.worn = h.bags.count, nil, h.equipped.count
+			personRow.carried = h.carried.count
+			if h.bank.source == "bank" and h.bank.at or (h.bank.complete and (not person.bankAt or h.bank.at >= person.bankAt)) then
+				personRow.bank, personRow.bankAt = h.bank.count, h.bank.source == "snapshot" and h.bank.at or nil
+			end
+		end
+		people[#people + 1] = personRow
 	end
 	return people
 end
@@ -237,21 +354,19 @@ end
 local function countReading(spec)
 	local id = spec.id
 	local bank = spec.kind == "bank_count"
-	local have, age
+	local h = LV.Holdings(id)
+	local have, age, at = h.bags.count, nil, h.bags.at
 	if bank then
-		local bankState = WC.Has and WC.Has("compendium", "bankState") and WC.Use("compendium").bankState()
-		if not (bankState and bankState.open) then
-			for _, person in ipairs(LV.Inventory(id)) do
-				if person.me then have, age = person.bank, person.bankAt and S.Ago(person.bankAt) break end
+		have = h.bank.complete and h.bank.count or nil
+		at = h.bank.at
+		if h.bank.source == "snapshot" then age = S.Ago(at) end
+		for _, person in ipairs(LV.Inventory(id)) do
+			if person.me then
+				have, at = person.bank, person.bankAt or at
+				age = person.bankAt and S.Ago(person.bankAt)
+				break
 			end
 		end
-		if have == nil and bankState then
-			local h = LV.Held(id)
-			have, age = h and h.bank, bankState.age
-		end
-	else
-		local held = LV.Held(id)
-		have = held and held.bags
 	end
 	local value, progress, done, rows
 	if have ~= nil then
@@ -265,6 +380,7 @@ local function countReading(spec)
 		end
 	end
 	return { label = itemLabel(id, spec.label), value = value or "Not recorded", progress = progress,
+		status = have == nil and "unavailable" or have == 0 and "completed-empty" or "ready", at = at,
 		done = done, tone = have == nil and "dim" or (done and "good"), icon = itemIcon(id), age = age, rows = rows }
 end
 
@@ -277,7 +393,8 @@ function LV.Read(spec)
 	if kind == "bag_count" or kind == "bank_count" then return countReading(spec) end
 
 	if kind == "gold" then
-		local copper = GetMoney and GetMoney() or 0
+		local copper = readNumber(GetMoney)
+		if not copper then return { label = label or "Gold", value = "Unavailable" } end
 		local prog = spec.need and spec.need > 0 and math.min(1, copper / spec.need) or nil
 		return { label = label or "Gold", value = S.Money(copper), progress = prog, done = spec.need and copper >= spec.need or nil }
 	end
@@ -359,7 +476,7 @@ function LV.Read(spec)
 			if spot then map, x, y = spot.map, spot.x, spot.y end
 			name = name or (info and info.name)
 		end
-		local yd = yardsTo(map, x, y)
+		local yd = WC.YardsTo(map, x, y)
 		return { label = name or "Distance", value = yd and S.Yards(math.floor(yd + 0.5)) or "Distance unavailable" }
 	end
 
@@ -379,7 +496,7 @@ function LV.Read(spec)
 		local value = "No scan"
 		local rows
 		if item and item.taken then
-			value = item.floor and S.Money(item.floor) or "No listings"
+			value = item.floor and S.Money(item.floor) or (item.bidOnly or 0) > 0 and "Bid only" or "No listings"
 			rows = { { kind = "price", label = firstLabel, value = value, icon = icon } }
 			if item.floor and item.listed ~= nil then
 				rows[#rows + 1] = { kind = "listed", label = "Listed", value = S.Count(item.listed) }
@@ -412,9 +529,9 @@ function LV.Read(spec)
 
 	if kind == "equipped" then
 		local slotID = tonumber(id)
-		local link = slotID and GetInventoryItemLink and GetInventoryItemLink("player", slotID)
-		local itemID = slotID and GetInventoryItemID and GetInventoryItemID("player", slotID)
-		return { label = label or "Equipped", value = link or (itemID and itemLabel(itemID)) or "Empty",
+		local link = slotID and observe(GetInventoryItemLink, "player", slotID)
+		local itemID, ok = observe(GetInventoryItemID, "player", slotID)
+		return { label = label or "Equipped", value = link or (itemID and itemLabel(itemID)) or (ok and "Empty" or "Unavailable"),
 			icon = itemIcon(itemID) }
 	end
 

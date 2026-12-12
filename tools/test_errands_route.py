@@ -410,7 +410,7 @@ t.chosen = "errand:9" t:Draw()
 out.selected = asked() - n
 churn()
 out.selected_drawn = asked() - n
-LOOK = { id = 3730, commodity = true, rows = { { each = 100, units = 10 } } }
+LOOK = { id = 3730, commodity = true, full = true, rows = { { each = 100, units = 10 } } }
 ANSWER_ITEM(3730)
 t:Draw()
 local st = E.State(STANDING)
@@ -454,7 +454,7 @@ out.unread = say(buy)
 out.unread_facts = facts(buy)
 E.Select(buy)
 out.read = say(buy) .. "|" .. tostring(E.State(buy).wait)
-LOOK = { id = 4000, commodity = true, rows = { { each = 100, units = 10 } } }
+LOOK = { id = 4000, commodity = true, full = true, rows = { { each = 100, units = 10 } } }
 ANSWER_ITEM(4000)
 out["do"] = say(buy):gsub(WC.Style.Money(300):gsub("%p", "%%%0"), "TOTAL")
 GOLD = 1
@@ -464,7 +464,7 @@ local fight = InCombatLockdown
 InCombatLockdown = function() return true end
 out.fight = say(buy)
 InCombatLockdown = fight
-LOOK = { id = 4000, commodity = true, rows = { { each = 200, units = 10 } } }
+LOOK = { id = 4000, commodity = true, full = true, rows = { { each = 200, units = 10 } } }
 out.over_cap = say(buy)
 LOOK = nil
 STEPS[#STEPS] = nil
@@ -482,6 +482,8 @@ def shown_up(r):
 
 def main():
     lua = load()
+    lua.execute(open(os.path.join(CORE, "LiveValue.lua"), encoding="utf-8").read())
+    lua.execute("NUM_BAG_SLOTS = 0 GetInventoryItemID = function() end")
     walk = lua.execute(WALK)
     o = walk(lua.eval("TOOL"))
     # Actual triangle drawer input: hold in place, abort on moving off, never commit twice.
@@ -617,9 +619,9 @@ def main():
     want("Done", r["done"], "Done|Done|grey|nil|nil")
     want("Wait", r["wait"], "Wait|After: Step 3 at Mailbox|grey|nil|nil")
     want("Go", r["go"], "Go|Auction house|normal|Buy|Not here")
-    want("Go: the order's terms its own facts", r["go_facts"], "Cap=CAP")
+    want("Go: the order's terms its own facts", r["go_facts"], "Max average=CAP")
     want("Unread", r["unread"], "Unread|Not read|normal|Buy|Not read")
-    want("Unread: the order's terms its own facts", r["unread_facts"], "Cap=CAP")
+    want("Unread: the order's terms its own facts", r["unread_facts"], "Max average=CAP")
     want("Read", r["read"], "Read|Reading listings|normal|Buy|nil|true")
     want("Do", r["do"], "Do|3 for TOTAL|gold|Buy 3 for TOTAL|nil")
     want("Blocked: gold", r["blocked"], "Blocked|Gold|amber|Buy|Gold")

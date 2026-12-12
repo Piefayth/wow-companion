@@ -17,8 +17,7 @@
 --     (a listing's band is one above the bands table's: 1 short .. 4 very long;
 --     bonuses: a weapon's or armour's bonus IDs from its link, "a:b", which on
 --     Forever name its random suffix, "of the Bear" (versions share one item ID);
---     absent when it has none, or when the house closed before the game loaded
---     the item's link, those counted in `unlinked`)
+--     absent only when it has none)
 -- The PC copies each new one for good (src/market.rs, %LOCALAPPDATA%\
 -- wow-companion\market), so the game keeps only enough for one comparison.
 --
@@ -62,7 +61,15 @@ local work
 -- a scan asked for and not read yet: the list-update event fires again as the
 -- list's item data loads, the same list each time, so only the first after
 -- each ask is a scan
-local asked
+local asked, outcome
+local function endScan(state, why)
+	outcome = { state = state, reason = why, house = house, at = time() }
+	asked, reading, work = nil, nil, nil
+	if why then
+		WC.Say("Market: " .. why .. ". Scan again when available.")
+		WC.Send("MARKET_SCAN_STATE")
+	end
+end
 local COOLDOWN = 15 * 60 -- the server's seconds between replicate scans, across the account
 
 -- One listing of a scan's items: count, buyout, band (its bonuses passed over).
@@ -255,6 +262,7 @@ local function record(scan, prev, done)
 	local gap = prev and scan.taken - prev.taken
 	work.stage, work.done, work.of = 3, 0, #ids
 	local function step()
+		if reading ~= scan then return end
 		local stop = debugprofilestop() + BUDGET
 		while #ids > 0 and debugprofilestop() < stop do
 			local id = ids[#ids]
@@ -290,6 +298,7 @@ local function finish(scan)
 		if s.house == scan.house and (not prev or s.taken > prev.taken) then prev = s end
 	end
 	record(scan, prev, function()
+		scan.request = nil
 		table.insert(db.scans, scan)
 		local mine = 0
 		for i = #db.scans, 1, -1 do
@@ -298,7 +307,7 @@ local function finish(scan)
 				if mine > KEEP then table.remove(db.scans, i) end
 			end
 		end
-		reading, work = nil, nil
+		endScan("published")
 		views[scan.house] = nil
 		WC.Say(("Market: saved %d listings at %s."):format(scan.n, scan.house))
 		WC.Send("MARKET_SCAN", scan)
@@ -325,29 +334,30 @@ local function bonusesOf(link)
 	for k = 14, 13 + n do bonuses[#bonuses + 1] = fields[k] end
 	return table.concat(bonuses, ":")
 end
-local function withBonuses(row, link)
+local function withBonuses(id, row, link)
+	if tonumber(link:match("item:(%d+)")) ~= id then return end
 	local b = bonusesOf(link)
 	return b and (row .. "," .. b) or row
 end
 
--- The gear whose links waited on the game's item data: read again every half
--- second, its data asked for (WC.ItemAsk), until each has its link, the game
--- says its data cannot load or leaves the ask unanswered (WC.ItemAsk false), or
--- the house closes (then kept without, counted in `unlinked`).
+-- Replication events can recur while links resolve. Only the current
+-- acquisition may advance or publish.
 local function settle(scan)
+	if reading ~= scan then return end
 	if work.stage == 1 then work.stage, work.of = 2, #scan.waiting end
 	local left, unready = {}, {}
 	for _, w in ipairs(scan.waiting) do
 		-- an item's data loads once for all its listings: one look per item
-		local link = house and not unready[w.id] and C_AuctionHouse.GetReplicateItemLink(w.i)
+		local link = not unready[w.id] and C_AuctionHouse.GetReplicateItemLink(w.i)
 		if link then
-			add(scan, w.id, withBonuses(w.row, link))
-		elseif house and WC.ItemAsk(w.id) then
+			local row = withBonuses(w.id, w.row, link)
+			if not row then return endScan("failed", "Invalid item link") end
+			add(scan, w.id, row)
+		elseif WC.ItemAsk(w.id) then
 			left[#left + 1] = w
 			unready[w.id] = true
 		else
-			add(scan, w.id, w.row)
-			scan.unlinked = (scan.unlinked or 0) + 1
+			return endScan("failed", "Missing item links")
 		end
 	end
 	scan.waiting = left
@@ -355,6 +365,9 @@ local function settle(scan)
 	if #left > 0 then
 		C_Timer.After(0.5, function() settle(scan) end)
 	else
+		if scan.n ~= scan.total or C_AuctionHouse.GetNumReplicateItems() ~= scan.total then
+			return endScan("failed", "Incomplete listing count")
+		end
 		scan.waiting = nil
 		finish(scan)
 	end
@@ -362,21 +375,27 @@ end
 
 -- a slice of the listings each frame, READ ms of it
 local function read(scan, from, total)
+	if reading ~= scan then return end
 	local stop, last = debugprofilestop() + READ, from - 1
 	for i = from, total - 1 do
 		if debugprofilestop() > stop then break end
 		last = i
 		work.done = i + 1
 		local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID = C_AuctionHouse.GetReplicateItemInfo(i)
-		if itemID then
-			local band = C_AuctionHouse.GetReplicateItemTimeLeft(i) or -1
+		local band = C_AuctionHouse.GetReplicateItemTimeLeft(i)
+		if not (itemID and itemID > 0 and count and count > 0 and buyout and buyout >= 0 and band and scan.bands[band - 1]) then
+			return endScan("failed", "Incomplete listing")
+		end
+		do
 			-- %d is a 32-bit int in the game's format: a buyout over 214,748 g overflows it
-			local row = ("%d,%.0f,%d"):format(count or 0, buyout or 0, band)
+			local row = ("%d,%.0f,%d"):format(count, buyout, band)
 			local class = select(6, C_Item.GetItemInfoInstant(itemID))
+			if not class then return endScan("failed", "Unknown item type") end
 			if class == Enum.ItemClass.Weapon or class == Enum.ItemClass.Armor then
 				local link = C_AuctionHouse.GetReplicateItemLink(i)
 				if link then
-					row = withBonuses(row, link)
+					row = withBonuses(itemID, row, link)
+					if not row then return endScan("failed", "Invalid item link") end
 				else
 					-- no link until the game has the item's data: asked for, read again
 					scan.waiting[#scan.waiting + 1] = { i = i, id = itemID, row = row }
@@ -396,6 +415,7 @@ end
 
 WC.KeptEvents("Market/Market", { "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "REPLICATE_ITEM_LIST_UPDATE" }, function(_, event)
 	if event == "AUCTION_HOUSE_SHOW" then
+		if asked or reading then endScan("interrupted", "House changed") end
 		house = WC.House.Here()
 		local map = C_Map.GetBestMapForUnit("player")
 		local pos = map and C_Map.GetPlayerMapPosition(map, "player")
@@ -405,17 +425,20 @@ WC.KeptEvents("Market/Market", { "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "
 		end
 		WC.Style.RedrawHeadIndicators()
 	elseif event == "AUCTION_HOUSE_CLOSED" then
-		house, asked = nil, nil
+		if asked or reading then endScan("interrupted", "House closed during scan") end
+		house = nil
 		WC.Style.RedrawHeadIndicators()
 	elseif event == "REPLICATE_ITEM_LIST_UPDATE" and asked and house and not reading then
 		local total = C_AuctionHouse.GetNumReplicateItems()
-		if not total or total < 1 then return end
+		if not total or total < 1 then return endScan("failed", "No confirmed listings") end
+		local request = asked
 		asked = nil
 		local taken = time()
 		local bands = {}
 		for band = 0, 3 do bands[band] = (C_AuctionHouse.GetTimeLeftBandInfo(band)) end
 		reading = { id = house .. "@" .. taken, house = house, taken = taken, n = 0, bands = bands,
 			items = {}, waiting = {}, versions = 1, total = total }
+		reading.request = request
 		work = { stage = 1, done = 0, of = total }
 		read(reading, 0, total)
 	end
@@ -518,7 +541,7 @@ end
 -- Each reads Blizzard's snapshots with the game's scans (historyOf): Latest(house, own)
 -- the game's alone with own.
 -- A seed lives only in its snapshot, bound to the reducer contract digest.
-local CATALOGUE_FORMAT = "ff448eb9cddfc4c5063fb5590ecd8c89302e9c235f2b3fc54e85e3019457eabb"
+local CATALOGUE_FORMAT = "dc4cb2f526b17ad112917befea764cb850503c593aebcd71d453ef72358baa2d"
 WC.Market = {
 	MIN_DAYS = 1,
 	LISTING = LISTING,
@@ -542,7 +565,12 @@ WC.Market = {
 		if not pressing() then return nil, "Press" end
 		local ok, why = WC.Market.CanScan()
 		if not ok then return nil, why end
-		asked = true
+		local request = {}
+		asked = request
+		C_Timer.After(COOLDOWN, function()
+			if asked == request then endScan("failed", "No replication response")
+			elseif reading and reading.request == request then endScan("failed", "Incomplete scan") end
+		end)
 		WowCompanionMarketDB.scanAsked = time()
 		-- the ask recorded as it is made (HouseLog.lua)
 		WC.HouseLog.Wrap(C_AuctionHouse).ReplicateItems()
@@ -554,6 +582,11 @@ WC.Market = {
 		return last and math.max(0, last + COOLDOWN - time()) or 0
 	end,
 	-- the scan being read: done, of, stage, stages (work's); asked and not answered yet: 0, nil; nil when none
+	ScanState = function()
+		if asked then return { state = "requested", house = house } end
+		if work then return { state = ({ "receiving", "resolving", "validating" })[work.stage], house = house } end
+		return outcome
+	end,
 	Reading = function()
 		if reading then return work.done, work.of, work.stage, 3 end
 		if asked then return 0, nil end

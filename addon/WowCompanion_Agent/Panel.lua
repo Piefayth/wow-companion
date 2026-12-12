@@ -736,8 +736,8 @@ draw = function()
 			end
 		end
 		local mh = math.floor(availH * 0.44)
-		ui.mapView:Draw(map, innerW, mh)
-		y = y + mh + pad
+		local shown, used = ui.mapView:Draw(map, innerW, mh)
+		if shown then y = y + used + pad end
 	elseif built.chart then
 		ui.mapView:Hide()
 		local ch = math.max(CHART_LEAST, math.floor(availH * 0.36))
@@ -1279,6 +1279,9 @@ mod:On("COMBAT_CHANGED", function(inCombat)
 	end
 	if P.IsOpen() then draw() end
 end)
-mod:On("ERRANDS_CHANGED", function()
+local function refresh()
 	if P.IsOpen() and K.ui and K.ui.panel:IsVisible() then draw() end
-end)
+end
+for _, message in ipairs({ "ERRANDS_CHANGED", "MAIL_CHANGED", "AH_OWNED", "AH_BIDS", "AH_LOOK" }) do
+	mod:On(message, refresh)
+end

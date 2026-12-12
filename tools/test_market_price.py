@@ -134,6 +134,14 @@ def main():
     first, second = wday(1796900000), wday(1796900000 + 86400)
     if (counted.get(first), said.get(first)) != ("2 reads", "120c") or (counted.get(second), said.get(second)) != ("2 reads", "120c")             or "FLOOR BY WEEKDAY" not in said or "Reads by weekday" in said:
         problems.append("market lines: by weekday %s %s, %s %s" % (counted.get(first), said.get(first), counted.get(second), said.get(second)))
+    lua.execute("""
+        WC.Market.Latest = function() return { taken = 1796900000, items = { [5] = '3,0,2' } } end
+        WC.Market.Series = function() return { { taken = 1796900000 } } end
+    """)
+    bid = market.item(5)
+    assert bid.floor is None and (bid.auctions, bid.listed, bid.bidOnly) == (1, 3, 3)
+    facts = {row.text: row.value for row in market.lines(5).values()}
+    assert facts["Floor"] == "Bid only" and "Usual" not in facts
     lua.execute("WC.Market.Latest = function() return nil end")
     unread = [l.text for l in market.lines(5, "Horde").values()]
     if "No read of this house yet" not in unread:

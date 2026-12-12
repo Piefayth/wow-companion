@@ -6,9 +6,8 @@
 -- What waits on an item asks for it (WC.ItemAsk: a row's name, a tooltip shown, a scan's link), and
 -- the answers are told on the bus once a frame, ITEM_ARRIVED(ids) with ids { [item ID] = ok } for every
 -- asked item answered that frame, so whatever shows one draws once however many came (a scan's burst).
--- ok false: the game said it cannot send it, or left it unanswered (ANSWER seconds since it was asked
--- with no answer to any ask meanwhile), and it is not asked again this session (a page drawn again at
--- each notice would ask, fail and draw every frame); an answer that comes after that still arrives.
+-- A failed ask can be retried after ANSWER seconds. Keep its subscribers
+-- eligible for late success without starting a redraw/request loop.
 --   WC.Item(item) -> name, quality, the level it needs   item an ID or a link (a version's name is its
 --                    link's); nil while nothing knows it (asked meanwhile)
 --   WC.ItemName(item) -> its name, or WC.ITEM_WAIT while it comes
@@ -23,7 +22,7 @@ local secret = issecretvalue or function() return false end
 -- second thing"; HouseLog may yet show whether the game drops these)
 local ANSWER = 10
 -- item ID -> { at, items = { [item] = true } }: what of it was asked (its ID, a version's link) and is
--- not readable yet, and when; item ID -> true: the game said it cannot send it, or left it unanswered
+-- not readable yet, and when; item ID -> time of failure or timeout
 -- (every ask and answer below kept across this file's second run: WC.Kept)
 local K = WC.Kept("ItemNames")
 K.asked, K.failed = K.asked or {}, K.failed or {}
@@ -40,7 +39,7 @@ local function tick()
 		if out and (now - d.at < ANSWER or now - K.heard < ANSWER) then break end
 		K.due[K.head], K.head = nil, K.head + 1
 		if out then
-			K.failed[d.id] = true
+			K.failed[d.id] = now
 			if K.told[d.id] == nil then K.told[d.id] = false end
 		end
 	end
@@ -64,7 +63,11 @@ end
 
 function WC.ItemAsk(item)
 	local id = idOf(item)
-	if not id or K.failed[id] then return false end
+	if not id then return false, "unavailable" end
+	if K.failed[id] then
+		if GetTime() - K.failed[id] < ANSWER then return false, "unavailable" end
+		K.failed[id], K.asked[id] = nil, nil
+	end
 	local of = K.asked[id]
 	if not of then
 		of = { at = GetTime(), items = {} }
@@ -75,7 +78,7 @@ function WC.ItemAsk(item)
 		C_Item.RequestLoadItemDataByID(id)
 	end
 	of.items[item] = true
-	return true
+	return true, "pending"
 end
 
 function WC.Item(item)
@@ -105,7 +108,12 @@ K.arrivals:SetScript("OnEvent", function(_, _, id, ok)
 	K.heard = GetTime()
 	wake()
 	if not ok then
-		K.asked[id], K.failed[id], K.told[id] = nil, true, false
+		if not K.failed[id] then K.failed[id], K.told[id] = K.heard, false end
+		return
+	end
+	if K.failed[id] then
+		-- Notify subscribers once on recovery. They will read the newly loaded data.
+		K.asked[id], K.failed[id], K.told[id] = nil, nil, true
 		return
 	end
 	local came

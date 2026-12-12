@@ -3,7 +3,7 @@
 -- AuctionBuying.lua and AuctionCounter.lua draw them; the presses are Market's (Trade.lua).
 --
 -- A ladder uses the same cheapest-first units as a live market read.
-local B = {}
+local B = WC.AuctionBuy or {}
 WC.AuctionBuy = B
 
 -- The snapshot baker and the in-game catalogue use these same reductions and orders.
@@ -289,12 +289,82 @@ function B.AskStep(places, asking, dir)
 	end
 	return asking
 end
--- the other sellers' units at or under a price: ahead of a post at it (the house sells cheapest first)
-function B.Ahead(rungs, each)
-	local n = 0
-	for _, r in ipairs(rungs or {}) do
-		if not r.mine and r.each <= each then n = n + r.units end
+-- The read and the open commitments describe different points in time.
+function B.Bids(house)
+	local t = WC.Trade
+	local read = t.Bids(house)
+	local open = t.OpenBids()
+	local leading, outbid, pending, by = {}, {}, {}, {}
+	local total = 0
+	for _, o in ipairs(open.rows) do
+		if o.house == house and not o.over then by[o.auction] = o end
 	end
-	return n
+	for _, b in ipairs(read and read.rows or {}) do
+		local id = b.auctionID
+		local o, last = by[id], open.ended and open.ended[id]
+		if last and last.house ~= house then last = nil end
+		if b.id and not o and last and last.ev == "bidEnd" and b.mine then
+			outbid[#outbid + 1] = { id = b.id, auctionID = id, link = b.link, ended = true }
+		elseif b.id and (not o and not last or o and o.leading or last and not b.mine and last.ev == "bidEnd") then
+			local run = b.mine and leading or outbid
+			run[#run + 1] = b
+			if b.mine then total = total + b.bid end
+			by[id] = nil
+		end
+	end
+	for _, o in ipairs(open.rows) do
+		if by[o.auction] == o then
+			pending[#pending + 1] = { auctionID = o.auction, id = o.id, bid = o.total, unseen = true, at = o.at }
+		end
+	end
+	local count = #leading + #outbid + #pending
+	local status = not read and "Not checked" or not read.full and "Incomplete" or nil
+	return { leading = leading, outbid = outbid, pending = pending, total = total, count = count,
+		status = status, at = read and read.at, runs = { leading, outbid, pending } }
+end
+B.BID_LABEL = { "LEADING", "OUTBID", "NOT SEEN" }
+
+-- Separate auction terms from proceeds. The house supplies the sale total,
+-- which need not divide into an integral number of copper per unit.
+function B.Posts(house)
+	local active, sold, asking, expected = {}, {}, 0, 0
+	local rows, read = WC.Trade.Listings()
+	if read and not read.complete then
+		return active, sold, read.status == "pending" and "Reading" or "Not checked"
+	end
+	for _, a in ipairs(rows) do
+		if a.status == "sold" then
+			local net = WC.House.Pays(a.total, house)
+			sold[#sold + 1] = { auction = a.auction, id = a.id, link = a.link, units = a.units,
+				total = a.total, each = a.total % a.units == 0 and a.total / a.units or nil,
+				status = "sold", left = a.left, expected = net }
+			expected = expected + net
+		else
+			active[#active + 1] = a
+			asking = asking + (a.total or a.each * a.units)
+		end
+	end
+	return active, sold, nil, asking, expected, read
 end
 
+function B.PostSummary(house)
+	local up, sold, status, _, _, read = B.Posts(house)
+	if status then return status end
+	local parts = {}
+	if #up > 0 then parts[#parts + 1] = ("%d up"):format(#up) end
+	if #sold > 0 then parts[#parts + 1] = ("%d sold"):format(#sold) end
+	local words = #parts > 0 and table.concat(parts, ", ") or "none"
+	if read and not WC.Market.Open() then words = words .. " (" .. WC.Style.Ago(read.at) .. ")" end
+	return words, #up
+end
+
+function B.Depth(rungs, each)
+	local cheaper, equal = 0, 0
+	for _, r in ipairs(rungs) do
+		if not r.mine then
+			if r.each < each then cheaper = cheaper + r.units
+			elseif r.each == each then equal = equal + r.units end
+		end
+	end
+	return cheaper, equal
+end

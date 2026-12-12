@@ -132,24 +132,8 @@ local function professionLine(name)
 	end
 end
 local function isProfession(name) return skillRank(name) ~= nil or professionLine(name) ~= nil end
-local function questState(id)
-	if C_QuestLog.IsQuestFlaggedCompleted(id) then return "turnedin" end
-	if C_QuestLog.GetLogIndexForQuestID(id) then
-		return C_QuestLog.IsComplete(id) and "complete" or "accepted"
-	end
-end
-local function yardsBetween(c1, a1, b1, c2, a2, b2)
-	if not (c1 and c2 and c1 == c2) then return nil end
-	local da, db = a1 - a2, b1 - b2
-	return math.sqrt(da * da + db * db)
-end
--- yards from the player to a map point { map, x, y }, or nil off its continent
 local function yardsTo(p)
-	local nav = WC.Use("nav")
-	if not (nav and nav.here and nav.world) then return end
-	local hc, ha, hb = nav.here()
-	local c, a, b = nav.world(p.map, p.x, p.y)
-	return yardsBetween(hc, ha, hb, c, a, b)
+	return WC.YardsTo(p.map, p.x, p.y)
 end
 -- the player is on that map, or on one inside it
 local function inZone(zone)
@@ -201,13 +185,13 @@ kind("have", {
 	on = { BAG_UPDATE_DELAYED = true },
 })
 -- that many bought at the auction house since it was added (our AH_BOUGHT: done before
--- the mail comes), or one of each of `items` bought since or held; limit: copper a unit at most,
--- the mean of what one press buys (PurchaseModel: total <= limit * units); none, no cap
+-- the mail comes), or one of each of `items` bought since or held; limit: maximum average copper per unit
+-- across what one press buys (PurchaseModel: total <= limit * units); none, no cap
 kind("bought", {
-	usage = "bought needs { item = id, count = n } or { items = { id, ... } }, and limit = copper each when capped",
+	usage = "bought needs { item = id, count = n } or { items = { id, ... } }, and limit = maximum average copper per unit",
 	check = function(c)
 		if type(c) == "table" and c.limit ~= nil and not (num(c.limit) and c.limit >= 1) then
-			return "bought: limit is copper each, 1 or more"
+			return "bought: limit is maximum average copper per unit, 1 or more"
 		end
 		if type(c) == "table" and c.items then
 			if type(c.items) ~= "table" or #c.items == 0 then return "bought needs { items = { id, ... } }" end
@@ -360,7 +344,7 @@ kind("quest", {
 		if not ORDER[c.state] then return "quest: state is accepted, complete or turnedin" end
 	end,
 	holds = function(c)
-		local s = questState(c.id)
+		local s = WC.QuestState(c.id)
 		return s ~= nil and ORDER[s] >= ORDER[c.state]
 	end,
 	on = { QUEST_ACCEPTED = true, QUEST_TURNED_IN = true, QUEST_LOG_UPDATE = true },
@@ -524,7 +508,7 @@ local function measure(full)
 			if m.p ~= p then m = { p = p } end -- another place: its time is asked anew
 			measured[e.id] = m
 			local c, a, b = nav.world(p.map, p.x, p.y)
-			m.yards = c and yardsBetween(hc, ha, hb, c, a, b) or nil
+			m.yards = c and WC.YardsBetween(hc, ha, hb, c, a, b) or nil
 			if full then
 				-- Polestar plans the trip in the background and answers "busy" until
 				-- it has: ask again in 3 s while there is no answer, every 20 s after
@@ -866,7 +850,9 @@ end)
 function E.HaveOf(c)
 	local n, next = 0, nil
 	for _, id in ipairs(c.items) do
-		if (C_Item.GetItemCount(id) or 0) > 0 then n = n + 1 elseif not next then next = id end
+		local have = WC.LiveValue.Carried(id)
+		if not have then return end
+		if have > 0 then n = n + 1 elseif not next then next = id end
 	end
 	return n, next
 end
@@ -877,7 +863,8 @@ local function wanted(c)
 	local out = {}
 	if c.items then
 		for _, id in ipairs(c.items) do
-			if not (c.got[id] or (C_Item.GetItemCount(id, true) or 0) > 0) then out[#out + 1] = { id = id, units = 1 } end
+			local owned = c.got[id] or WC.LiveValue.Owned(id)
+			if not owned then out[#out + 1] = { id = id, units = 1, unknown = owned == nil } end
 		end
 	elseif c.count > (c.got or 0) then
 		out[1] = { id = c.item, units = c.count - (c.got or 0) }
@@ -917,7 +904,7 @@ end
 -- buy row turned Buy, Checking, Buy every minute with no input, each draw asking the house again). A
 -- read is asked only for the errand selected, as it is selected (E.Select), and again after its buy
 -- lands or fails (E.Reread); never by a draw or a clock: a read with no answer is asked again only by
--- a selection anew. A buy's read holds for the visit: a commodity's hold re-quotes and checks the cap
+-- a selection anew. A buy requires a fresh read. A commodity hold re-quotes and checks the cap
 -- at the press, a listing's buyout is the one this visit's search read (WC.Trade.Listed). A post's
 -- holds while it is fresh (its press posts against a look under 3 minutes old): a selection anew asks
 -- again, and WC.Trade.PostLook asks nothing while one is. Its key: a buy's item ID (every version,
@@ -927,7 +914,6 @@ local reads, asked, failedAt = {}, 0, {}
 -- seconds a buy's read stays good for a selection anew: older, moving onto the errand reads it again, so
 -- its hold buys the total it shows (2026-12-11: reads kept for the visit were 1-2% off the house's quote,
 -- and every first hold bought nothing). Only a selection asks: never a draw or a clock (12-09's flicker).
-local FRESH = 60
 -- the house opened or closed: a new visit, nothing read in it yet
 function E.Visit() wipe(reads) end
 -- ask(done) asks the house, done(failed) as it answers; false: nothing was asked
@@ -953,7 +939,8 @@ local function read(e, again, force)
 	if not (h and h.look) then return end
 	h.look(p, function(key, ask, ages)
 		local r = reads[key]
-		if r and (r.reading or not (force or again and (r.failed or ages or not WC.Trade.FreshItem(key, FRESH)))) then return end
+		if r and (r.reading or not force and not (again and (r.failed or ages) or
+			not ages and not r.failed and not WC.Trade.FreshItem(key, WC.ReadModel.FRESH))) then return end
 		look(key, ask)
 	end)
 end
@@ -978,12 +965,13 @@ local function carryProgress(c)
 		local n, missing = E.HaveOf(c)
 		return n, #c.items, missing
 	end
-	return math.min(C_Item.GetItemCount(c.item) or 0, c.count), c.count, c.item
+	local carried = WC.LiveValue.Carried(c.item)
+	return carried and math.min(carried, c.count), c.count, c.item
 end
 local function count(e, p, have, of)
 	local d = e.done
 	if p then return ("%d/%d"):format(p.got, p.of) end
-	if d.have and (d.have.items or of > 1) then return ("%d/%d"):format(have, of) end
+	if d.have and have and (d.have.items or of > 1) then return ("%d/%d"):format(have, of) end
 	if d.level then return ("%d/%d"):format(UnitLevel("player"), d.level) end
 	if d.skill then return ("%d/%d"):format(E.SkillRank(d.skill.name) or 0, d.skill.rank) end
 end
@@ -999,30 +987,6 @@ local function objective(e, item)
 	if d.visit then return "Talk to them" end
 	if d.sent then return "Send to " .. d.sent.to end
 	return ""
-end
--- The most of `wanted` the listings (cheapest first) sell within `cap` a unit on average, and their total:
--- an order's cap is its limit, the mean (PurchaseModel: total <= limit * units), so a dearer unit
--- may come along with cheaper ones (2026-12-08: counted unit by unit, a cap of 2s95c on a mean of 2s94c
--- offered 4 of 200). Without a cap, every unit listed.
-local function underCap(rows, wanted, cap)
-	if not cap then
-		local stock, cost = WC.ReadModel.CommodityOrder(rows, wanted)
-		return stock, cost
-	end
-	local units, cost = 0, 0
-	for _, r in ipairs(rows) do
-		if units >= wanted then break end
-		if not r.mine then
-			local take = math.min(r.units, wanted - units)
-			if r.each > cap then
-				take = math.min(take, math.floor((cap * units - cost) / (r.each - cap)))
-			end
-			if take < 1 then break end
-			units, cost = units + take, cost + take * r.each
-			if take < r.units and units < wanted then break end
-		end
-	end
-	return units, cost
 end
 -- the house's words for why a buy cannot go now, as one fixed word
 local CANT = { ["Over limit"] = "None under cap" }
@@ -1051,8 +1015,8 @@ local function buyState(e, w, s)
 	local r = reads[id]
 	if r and r.reading then return s("Read", "Reading listings", { wait = true }) end
 	if e.failed and not (r and r.n > (failedAt[e.id] or 0)) then return s("Blocked", "Failed: " .. e.failed.why) end
-	local l = r and not r.failed and t.FreshItem(id, math.huge)
-	if r and (r.failed or l and l.partial) then return s("Blocked", "No answer") end
+	local l = r and not r.failed and t.FreshItem(id, WC.ReadModel.FRESH)
+	if r and (r.failed or l and (l.partial or not l.full)) then return s("Blocked", "No answer") end
 	local target
 	if l and not l.commodity then
 		for _, row in ipairs(l.rows) do
@@ -1069,7 +1033,7 @@ local function buyState(e, w, s)
 	local pending = t.Pending()
 	if pending and pending.state ~= "priced" then return s("Do", pending.by == e.id and "Buying" or "Busy", { wait = true }) end
 	if l.commodity then
-		local stock, cost = underCap(l.rows, n, cap)
+		local stock, cost = WC.ReadModel.CommodityOrder(l.rows, n, cap)
 		if stock < 1 then return s("Blocked", cap and "None under cap" or "None listed") end
 		n = math.min(n, stock)
 		total = t.Quote(id, n, e.id) or cost
@@ -1092,7 +1056,8 @@ end
 -- (asked as it is selected; the post's own press reads them first when they are old), else Blocked
 local function postState(e, s)
 	local id, n, each, length, bid = postTerms(e)
-	local have = C_Item.GetItemCount(id) or 0
+	local have = WC.LiveValue.Holdings(id).bags.count
+	if not have then return s("Blocked", "Inventory unavailable") end
 	if have < 1 then return s("Blocked", "Not in bags") end
 	n = math.min(n, have)
 	local trade = WC.Trade
@@ -1135,7 +1100,7 @@ end
 
 local function lookItem(id, request)
 	request(id, function(done)
-		WC.Trade.LookItem(id, function() done(not WC.Trade.FreshItem(id, math.huge)) end)
+		WC.Trade.LookItem(id, function(_, why) done(why or not WC.Trade.FreshItem(id, WC.ReadModel.FRESH)) end)
 	end)
 end
 houseOf.bid = { verb = "Bid",
@@ -1170,15 +1135,15 @@ houseOf.bought = { verb = "Buy",
 	end,
 	terms = function(e)
 		local limit = e.done.bought.limit
-		return { limit and { text = "Cap", value = WC.Style.Money(limit) } or nil }
+		return { limit and { text = "Max average", value = WC.Style.Money(limit) } or nil }
 	end,
 	look = function(p, request)
-		for _, w in ipairs(p.wanted) do lookItem(w.id, request) end
+		for _, w in ipairs(p.wanted) do if not w.unknown then lookItem(w.id, request) end end
 	end,
 	state = function(e, s, p)
 		local waiting, first
 		for _, w in ipairs(p.wanted) do
-			local st = buyState(e, w, s)
+			local st = w.unknown and s("Blocked", "Check bank") or buyState(e, w, s)
 			if st.press then return st end
 			if st.wait and not waiting then waiting = st end
 			first = first or st
@@ -1228,7 +1193,10 @@ local function takeItems(e)
 	if c.items then
 		for _, id in ipairs(c.items) do wanted[id] = 1 end
 	else wanted[c.item] = c.count end
-	local function missing(id) return wanted[id] and (C_Item.GetItemCount(id) or 0) < wanted[id] end
+	local function missing(id)
+		local have = wanted[id] and WC.LiveValue.Carried(id)
+		return have and have < wanted[id]
+	end
 	WC.Mail.Collect(function(_, it) return it and missing(it.id) end, function(why)
 		if why then return end
 		local left = {}
@@ -1257,7 +1225,7 @@ end
 -- An errand's one state, the only one every view of it says (the Errands tab's rows and details, the
 -- tracker, the legend and the mouse's buttons): { need,
 -- words (its caption, in tone: one value, never facts joined), facts (its order's terms, each its own
--- { text, value }, for its details: Cap, Each, a quoted Deposit or Fee), tone ("normal", "gold", "amber", "grey"), verb (the word of what doing it
+-- { text, value }, for its details: Max average, Each, a quoted Deposit or Fee), tone ("normal", "gold", "amber", "grey"), verb (the word of what doing it
 -- is: Buy, Post, Bid, Cancel, or a mail action; nil when nothing does it), press (that verb when it acts now), cant
 -- (the one word why it does not, its verb greyed with it), wait (an answer awaited: the row's glint),
 -- count ("3/20": how far along, nil when it counts nothing) }. Needs, the first that holds:
@@ -1291,6 +1259,7 @@ function E.State(e)
 		if not out.verb then out.cant = nil end
 		return out
 	end
+	if d.have and not have and not e.doneAt then return s("Blocked", "Inventory unavailable") end
 	if e.doneAt then return { need = "Done", words = "Done", tone = "grey", count = n } end
 	for _, id in ipairs(type(e.needs) == "table" and e.needs or {}) do
 		local before = E.Get(id)
@@ -1341,6 +1310,7 @@ end
 -- steps for one item were both ticked by one purchase, 2026-11-26)
 local Bought = WC.Module("ErrandsBought")
 function Bought:Enable()
+	self:On("MAIL_CHANGED", function() if WowCompanionErrandsDB then E.Changed() end end)
 	self:On("AH_LISTING_TAKEN", function(receipt)
 		if not WowCompanionErrandsDB then return end
 		local changed

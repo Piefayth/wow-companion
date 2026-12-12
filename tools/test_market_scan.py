@@ -6,7 +6,7 @@ read's, and at the frame it ends they are the new one's, every item at once: Sel
 PRICE and went during a scan as Evidence was read off a history whose newest time had only some
 items' records (the player, 2026-12-06).
 And its bar (WC.Market.Reading, the Counter's): its stages in order, each from nothing to its whole,
-moving at every frame the scan's own work moves (a listing with no item, gear whose link the game
+moving at every frame the scan's own work moves (gear whose link the game
 sends late), never standing while the history is worked out (it counted listings kept, so it stopped
 short and stood through the history's frames, 2026-12-09).
 """
@@ -31,7 +31,7 @@ WC = { Saved = function() end, House = { Here = function() return "Horde" end, C
 	Pressing = function() return true end }
 WowCompanionMarketDB = {}
 TIMERS = {}
-C_Timer = { After = function(_, fn) TIMERS[#TIMERS + 1] = fn end }
+C_Timer = { After = function(s, fn) if s > 1 then TIMEOUT = fn else TIMERS[#TIMERS + 1] = fn end end }
 local frame = setmetatable({ RegisterEvent = function() end, SetScript = function(self, _, fn) EVENT = fn end }, { __index = any })
 CreateFrame = function() return frame end
 C_Map = { GetBestMapForUnit = function() return nil end }
@@ -73,9 +73,8 @@ local function scan(at, price, late)
 		LIST[#LIST + 1] = { id, 1, price + id, 1003 }
 		LIST[#LIST + 1] = { id, 1, 2 * price + id, 1004 }
 	end
-	-- the second read: listings the game names no item for, and gear whose link comes late
+	-- the second read: gear whose link comes late
 	if late then
-		for _ = 1, 30 do LIST[#LIST + 1] = { nil, 1, 1 } end
 		for id = 421, 425 do LIST[#LIST + 1] = { id, 1, price + id, 1003, 3 } end
 	end
 	assert(M.Scan())
@@ -165,6 +164,35 @@ out.firstFrames = seen[first] or 0
 out.newest = M.Latest("Horde").taken - first
 out.priced = PRICE.auction(200) == 500 and was:find("/300", 1, true) ~= nil
 	and was:find(" 510 610 nil", 1, true) ~= nil and now:find(" 710 1010 nil", 1, true) ~= nil
+local prior = M.Latest("Horde")
+local function request(rows)
+	NOW = NOW + 3600
+	LIST = rows
+	assert(M.Scan() and M.ScanState().state == "requested")
+end
+local function failed()
+	frames()
+	assert(not M.Reading() and M.ScanState().state == "failed" and M.Latest("Horde") == prior)
+end
+request({})
+TIMEOUT()
+failed()
+EVENT(nil, "REPLICATE_ITEM_LIST_UPDATE")
+assert(M.Latest("Horde") == prior)
+for _, rows in ipairs({{}, {{1,1,100},{nil,1,50}}, {{2,1,nil}}}) do
+	request(rows)
+	EVENT(nil, "REPLICATE_ITEM_LIST_UPDATE")
+	failed()
+end
+request({{401, 1, 50}})
+EVENT(nil, "REPLICATE_ITEM_LIST_UPDATE")
+assert(M.ScanState().state == "resolving")
+TIMEOUT()
+failed()
+scan(NOW + 3600, 500)
+EVENT(nil, "AUCTION_HOUSE_CLOSED")
+frames()
+assert(M.ScanState().state == "interrupted" and M.Latest("Horde") == prior)
 return out
 """
 

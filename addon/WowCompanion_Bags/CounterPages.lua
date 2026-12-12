@@ -5,7 +5,7 @@
 -- Dev-load safe.
 if not (WC.Pages and WC.Pages.Register) then return end
 
-local S = WC.Style
+local S, B = WC.Style, WC.AuctionBuy
 
 local function house()
 	return (WC.Market and ((WC.Market.Open and WC.Market.Open()) or (WC.Market.Home and WC.Market.Home()))) or nil
@@ -26,23 +26,17 @@ end
 local function buildFront()
 	local ah = atHouse()
 	local mb = atMailbox()
-	local listings = WC.Trade and WC.Trade.Listings and WC.Trade.Listings() or {}
-	local up, sold = 0, 0
-	for _, a in ipairs(listings) do
-		if a.status == "active" then up = up + 1 elseif a.status == "sold" then sold = sold + 1 end
-	end
-	local postsRight = (up > 0 or sold > 0) and (sold > 0 and ("%d up, %d sold"):format(up, sold) or ("%d up"):format(up)) or "none"
-	local bids = WC.Trade and WC.Trade.Bids and WC.Trade.Bids() or {}
-	local letters = WC.Mail and WC.Mail.Letters and WC.Mail.Letters() or {}
+	local postsRight = B.PostSummary(house())
+	local bids = B.Bids(house())
 	local items = {
 		{ kind = "door", key = "c:sell", label = "AT THE HOUSE", name = "Sell",
 			detail = ah and "Post bag items" or "At the auction house", to = "counter:sell" },
 		{ kind = "door", key = "c:posts", name = "Posts", right = postsRight, to = "counter:posts" },
-		{ kind = "door", key = "c:bids", name = "Bids", right = #bids > 0 and tostring(#bids) or "none", to = "counter:bids" },
+		{ kind = "door", key = "c:bids", name = "Bids", right = bids.status or S.Count(bids.count), to = "counter:bids" },
 		{ kind = "door", key = "c:buy", name = "Buy",
 			detail = ah and "Browse and buy" or "At the auction house", to = "counter:buy" },
 		{ kind = "door", key = "c:inbox", label = "AT THE MAILBOX", name = "Inbox",
-			right = #letters > 0 and tostring(#letters) or "none", to = "counter:inbox" },
+			detail = WC.MailPlaces.inbox.summary(), to = "counter:inbox" },
 		{ kind = "door", key = "c:send", name = "Send",
 			detail = mb and "Outgoing mail" or "At a mailbox", to = "counter:send" },
 	}
@@ -54,72 +48,57 @@ local function buildFront()
 end
 
 local function buildPosts()
-	local listings = WC.Trade and WC.Trade.Listings and WC.Trade.Listings() or {}
-	local active, sold = {}, {}
-	local upGold, soldGold = 0, 0
-	for _, a in ipairs(listings) do
-		if a.status == "active" then
-			active[#active + 1] = a
-			upGold = upGold + (a.each or 0) * (a.units or 1)
-		elseif a.status == "sold" then
-			sold[#sold + 1] = a
-			soldGold = soldGold + (a.payout or ((a.each or 0) * (a.units or 1)))
+	local active, sold, status, asking, expected, read = B.Posts(house())
+	local lines, items = {}, {}
+	if status then
+		lines[1] = { text = status, kind = "dim" }
+	else
+		if read and not atHouse() then lines[1] = { text = "Last checked", value = S.Ago(read.at) } end
+		lines[#lines + 1] = { text = "Active", value = #active > 0 and S.Money(asking) or "None" }
+		if #sold > 0 then lines[#lines + 1] = { text = "Expected payout", value = S.Money(expected) } end
+	end
+	for _, run in ipairs({ active, sold }) do
+		for i, a in ipairs(run) do
+			local detail
+			if a.expected then
+				detail = S.Money(a.total) .. " gross"
+				if a.each then detail = detail .. " · " .. S.Money(a.each) .. " each" end
+			else
+				local depth, note = WC.AuctionBuying.PostDepth(a, true)
+				detail = S.Money(a.each) .. " each · Cheaper: " .. depth .. (note and (" · " .. note) or "")
+			end
+			items[#items + 1] = { kind = "door", key = a.status .. ":" .. a.auction .. ":" .. i,
+				label = i == 1 and (a.expected and "SOLD" or "ACTIVE") or nil,
+				name = WC.ItemName(a.link or a.id) .. " x" .. a.units, detail = detail,
+				right = S.Money(a.expected or a.total), icon = itemIcon(a.id), to = a.link or "item:" .. a.id }
 		end
-	end
-	local lines = { { kind = "head", text = "POSTS" } }
-	lines[#lines + 1] = { text = "Active", value = #active > 0 and ("%d (%s)"):format(#active, S.Money(upGold)) or "none" }
-	if #sold > 0 then lines[#lines + 1] = { text = "Sold", value = ("%d (%s)"):format(#sold, S.Money(soldGold)) } end
-	local items = {}
-	for i, a in ipairs(active) do
-		local id = tonumber(a.id)
-		local row = {
-			kind = id and "door" or "thing",
-			key = "post:up:" .. i .. ":" .. tostring(id or ""),
-			name = (id and WC.ItemName(id)) or ("Item " .. tostring(id or "")),
-			detail = ("%s x%d"):format(S.Money(a.each or 0), a.units or 1),
-			right = S.Money((a.each or 0) * (a.units or 1)),
-			icon = itemIcon(id),
-			to = id and ("item:" .. id) or nil,
-		}
-		if i == 1 then row.label = "UP" end
-		items[#items + 1] = row
-	end
-	for i, a in ipairs(sold) do
-		local id = tonumber(a.id)
-		local row = {
-			kind = id and "door" or "thing",
-			key = "post:sold:" .. i .. ":" .. tostring(id or ""),
-			name = (id and WC.ItemName(id)) or ("Item " .. tostring(id or "")),
-			detail = ("x%d"):format(a.units or 1),
-			right = S.Money(a.payout or ((a.each or 0) * (a.units or 1))),
-			icon = itemIcon(id),
-			to = id and ("item:" .. id) or nil,
-		}
-		if i == 1 then row.label = "SOLD" end
-		items[#items + 1] = row
 	end
 	return { address = "counter:posts", title = "Posts", tab = "Counter", lines = lines, items = items, hasLive = true }
 end
 
 local function buildBids()
-	local bids = WC.Trade and WC.Trade.Bids and WC.Trade.Bids() or {}
-	local lines = { { kind = "head", text = "BIDS", value = #bids > 0 and tostring(#bids) or "none" } }
+	local bids = B.Bids(house())
+	local lines = { { kind = "head", text = "BIDS", value = bids.status or S.Count(bids.count) } }
+	if bids.at then lines[2] = { text = "Last checked", value = S.Ago(bids.at) } end
 	local items = {}
-	for i, b in ipairs(bids) do
-		local id = tonumber(b.id)
-		local row = {
-			kind = id and "door" or "thing",
-			key = "bid:" .. i .. ":" .. tostring(id or ""),
-			name = (id and WC.ItemName(id)) or ("Item " .. tostring(id or "")),
-			detail = b.outbid and "Outbid" or "Leading",
-			right = b.bid and S.Money(b.bid) or "",
-			icon = itemIcon(id),
-			to = id and ("item:" .. id) or nil,
-		}
-		if i == 1 then row.label = "BIDS" end
-		items[#items + 1] = row
+	for k, run in ipairs(bids.runs) do
+		for i, b in ipairs(run) do
+			items[#items + 1] = { kind = "door", key = "bid:" .. b.auctionID, label = i == 1 and B.BID_LABEL[k] or nil,
+				name = WC.ItemName(b.link or b.id), right = b.bid and S.Money(b.bid) or S.UNKNOWN,
+				icon = itemIcon(b.id), to = b.link or "item:" .. b.id }
+		end
 	end
 	return { address = "counter:bids", title = "Bids", tab = "Counter", lines = lines, items = items, hasLive = true }
+end
+
+local function marketFacts(lines, id)
+	local mk = WC.Has("market", "lines") and WC.Use("market")
+	if not mk then
+		lines[#lines + 1] = { text = "Market unavailable", kind = "dim" }
+		return
+	end
+	for _, row in ipairs(mk.lines(id, house())) do lines[#lines + 1] = row end
+	return mk
 end
 
 local function buildSell(arg)
@@ -129,12 +108,9 @@ local function buildSell(arg)
 	local targetId = tonumber(arg)
 	if targetId then
 		local name = WC.ItemName(targetId) or ("Item " .. targetId)
-		local bags = C_Item and C_Item.GetItemCount and C_Item.GetItemCount(targetId, false) or 0
-		local mk = WC.Has("market", "item") and WC.Use("market")
-		local m = mk and mk.item and mk.item(targetId)
-		lines[#lines + 1] = { text = "In bags", value = S.Count(bags), icon = itemIcon(targetId) }
-		if m and m.floor then lines[#lines + 1] = { text = "Auction floor", value = S.Money(m.floor) } end
-		if m and m.normal then lines[#lines + 1] = { text = "Usual", value = S.Money(m.normal) } end
+		local bags = WC.LiveValue.Holdings(targetId).bags.count
+		lines[#lines + 1] = { text = "In bags", value = bags and S.Count(bags) or S.UNKNOWN, icon = itemIcon(targetId) }
+		marketFacts(lines, targetId)
 		items[#items + 1] = { kind = "door", key = "sell:item:" .. targetId, label = "RELATED", name = name, icon = itemIcon(targetId), to = "item:" .. targetId }
 		items[#items + 1] = { kind = "door", key = "sell:chart:" .. targetId, name = "Price history", to = "chart:" .. targetId }
 		return { address = "counter:sell:" .. targetId, title = "Sell " .. name, tab = "Counter", lines = lines, items = items, hasLive = true }
@@ -146,13 +122,13 @@ local function buildSell(arg)
 	end
 	lines[#lines + 1] = { text = "Ready to post", value = #toPost > 0 and tostring(#toPost) or "none" }
 	for i, e in ipairs(toPost) do
-		local each = (WC.AuctionAsking and WC.AuctionAsking(e.key)) or e.p or 0
+		local each = (WC.AuctionAsking and WC.AuctionAsking(e.key)) or e.p
 		local row = {
 			kind = "door",
 			key = "sell:post:" .. tostring(e.key or i),
 			name = e.name or WC.ItemName(e.id) or ("Item " .. tostring(e.id)),
-			detail = ("x%d"):format(e.q or 1),
-			right = S.Money(each * (e.q or 1)),
+			detail = e.q and ("x%d"):format(e.q),
+			right = each and e.q and S.Money(each * e.q) or S.UNKNOWN,
 			icon = itemIcon(e.id),
 			to = e.id and ("item:" .. e.id) or nil,
 		}
@@ -160,7 +136,6 @@ local function buildSell(arg)
 		items[#items + 1] = row
 	end
 	for i, e in ipairs(rest) do
-		if i > 10 then break end
 		local row = {
 			kind = "door",
 			key = "sell:hold:" .. tostring(e.key or i),
@@ -180,13 +155,9 @@ local function buildBuy(arg)
 	local targetId = tonumber(arg)
 	if targetId then
 		local name = WC.ItemName(targetId) or ("Item " .. targetId)
-		local mk = WC.Has("market", "item") and WC.Use("market")
-		local m = mk and mk.item and mk.item(targetId)
-		local reads = mk and mk.history and mk.history(targetId) or {}
 		local lines = { { kind = "head", text = "BUY", value = ah and "At house" or "Away" } }
-		if m and m.floor then lines[#lines + 1] = { text = "Floor", value = S.Money(m.floor) } end
-		if m and m.normal then lines[#lines + 1] = { text = "Usual", value = S.Money(m.normal) } end
-		if m and m.listed then lines[#lines + 1] = { text = "Listed", value = S.Count(m.listed) } end
+		local mk = marketFacts(lines, targetId)
+		local reads = mk and mk.history and mk.history(targetId, house()) or {}
 		local items = {
 			{ kind = "door", key = "buy:item:" .. targetId, label = "RELATED", name = name, icon = itemIcon(targetId), to = "item:" .. targetId },
 			{ kind = "door", key = "buy:chart:" .. targetId, name = "Price history", to = "chart:" .. targetId },
@@ -195,7 +166,7 @@ local function buildBuy(arg)
 			address = "counter:buy:" .. targetId,
 			title = "Buy " .. name,
 			tab = "Counter",
-			chart = #reads > 0 and { reads = reads, line = m and m.normal or nil, span = 7 * 86400, words = "none" } or nil,
+			chart = #reads > 0 and { reads = reads, span = 7 * 86400, words = "none" } or nil,
 			lines = lines,
 			items = items,
 			hasLive = true,
@@ -212,7 +183,7 @@ local function buildBuy(arg)
 			kind = "door",
 			key = "buy:bought:" .. i,
 			name = WC.ItemName(t.id) or ("Item " .. tostring(t.id)),
-			right = S.Money(t.total or 0),
+			right = t.total and S.Money(t.total) or S.UNKNOWN,
 			icon = itemIcon(t.id),
 			to = "counter:buy:" .. t.id,
 		}
@@ -223,32 +194,19 @@ local function buildBuy(arg)
 end
 
 local function buildInbox()
-	local letters, more, at = nil, 0, nil
-	if WC.Mail and WC.Mail.Letters then letters, more, at = WC.Mail.Letters() end
-	letters = letters or {}
-	local lines = {
-		{ kind = "head", text = at and "LAST CHECKED" or "INBOX", value = at and S.Ago(at) or nil },
-	}
-	if #letters == 0 then
-		lines[#lines + 1] = { text = (WC.MailPlaces and WC.MailPlaces.inbox and WC.MailPlaces.inbox.summary and WC.MailPlaces.inbox.summary()) or "No mail", kind = "dim" }
-	elseif (more or 0) > 0 then
-		lines[#lines + 1] = { text = "Loaded", value = ("%d of %d"):format(#letters, #letters + more) }
-	end
+	local letters, _, at = WC.Mail.Letters()
+	local lines = { { kind = "lead", text = WC.MailPlaces.inbox.summary() } }
 	local items = {}
-	for i, m in ipairs(letters) do
-		if i > 20 then break end
-		local att = m.items and m.items[1]
-		local id = att and tonumber(att.id)
-		local right = (m.money and m.money > 0) and S.Money(m.money) or (att and ("x" .. S.Count(att.n or 1)) or "")
+	for i, m in ipairs(letters or {}) do
+		local right = m.money and m.money > 0 and S.Money(m.money) or m.attached and (S.Count(m.attached) .. " attached") or ""
 		local row = {
-			kind = id and "door" or nil,
+			kind = "thing",
 			key = "mail:" .. i,
 			name = (m.subject and m.subject ~= "") and m.subject or "(No subject)",
 			detail = m.sender,
 			right = right,
-			to = id and ("item:" .. id) or nil,
 		}
-		if i == 1 then row.label = "LETTERS" end
+		if i == 1 then row.label = at and "LAST CHECKED" or "LETTERS" end
 		items[#items + 1] = row
 	end
 	return { address = "counter:inbox", title = "Inbox", tab = "Counter", lines = lines, items = items, hasLive = true }

@@ -26,16 +26,6 @@ local function cap(name, method)
 	return WC.Use(name)
 end
 
-local function yardsTo(map, x, y)
-	local nav = cap("nav", "world")
-	if not (nav and map and x and y) then return nil end
-	local hc, ha, hb = nav.here()
-	if not hc then return nil end
-	local c, a, b = nav.world(map, x, y)
-	if not (c and c == hc) then return nil end
-	return math.sqrt((a - ha) ^ 2 + (b - hb) ^ 2)
-end
-
 -- a place in words: its zone's name, never raw coordinates (ui-style 13: a place is words or a map door;
 -- R16 brd-3, a map's marks read "5.8, 47.6"); nil where the game names no zone for it
 local function spotLabel(s)
@@ -135,14 +125,14 @@ local function addressDoor(addr, label, detail, keyPrefix)
 				icon = itemIcon(num)
 				local m = mk and mk.item and mk.item(num)
 				local held = WC.LiveValue and WC.LiveValue.Held and WC.LiveValue.Held(num)
-				local bags = held and held.bags or 0
-				right = m and m.floor and S.Money(m.floor) or (bags > 0 and S.Count(bags) or "")
+				local bags = held and held.bags
+				right = m and m.floor and S.Money(m.floor) or (bags and bags > 0 and S.Count(bags) or "")
 			elseif (parsed.sub == "npc" or parsed.sub == "object") and num then
 				local info = comp and comp.thing and comp.thing(parsed.sub, num)
 				name = name or (info and info.name) or (parsed.sub .. " " .. num)
 				atlas, icon = true, (info and info.atlas) or (parsed.sub == "object" and "vignetteloot" or "vignettekill")
 				spot = info and info.spots and info.spots[1]
-				local yd = spot and yardsTo(spot.map, spot.x, spot.y)
+				local yd = spot and WC.YardsTo(spot.map, spot.x, spot.y)
 				right = yd and S.Yards(yd) or ""
 				rightSample = S.YARD_SAMPLE
 				detail = detail or (spot and spotLabel(spot)) or (info and (info.place or (info.claimed and info.claimed.place))) or nil
@@ -315,7 +305,7 @@ local function addMap(out, sec)
 		if sec.route and spot then
 			view.stops[#view.stops + 1] = { n = i, x = spot.x, y = spot.y, key = key, label = name, chosen = i == 1 }
 		end
-		local yd = spot and yardsTo(mapID, spot.x, spot.y)
+		local yd = spot and WC.YardsTo(mapID, spot.x, spot.y)
 		-- where it is the map shows, and its distance the row's right: the line under its name the
 		-- answer's own words, never its coordinates
 		local detail = spot and mark.note
@@ -445,20 +435,18 @@ local function scoreOf(piece, weights)
 	return sum
 end
 local WEIGHTS_FROM = { profile = "your profile", reasoning = "the agent's reasoning" }
+local function scoreSummary(a, b)
+	if type(a) ~= "number" or type(b) ~= "number" then
+		return { text = "Weighted score", value = type(a) == "string" and a or type(b) == "string" and b or S.UNKNOWN, kind = "dim" }
+	end
+	return { summary = { { "Weighted change", ("%+.1f"):format(b - a), role = "lead",
+		tone = b > a and "good" or b < a and "bad" or nil, sub = ("%.1f to %.1f"):format(a, b) } } }
+end
+
 local function addWeights(out, weights, rows)
 	for _, r in ipairs(rows) do
-		local a = r[1].score
-		if r.swap then
-			local b = r[2].score
-			local value, kind
-			if type(a) == "number" and type(b) == "number" then
-				value = ("%.1f to %.1f (%+.1f)"):format(a, b, b - a)
-				kind = b > a and "good" or b < a and "bad" or nil
-			else
-				value = type(a) == "string" and a or b
-			end
-			out.lines[#out.lines + 1] = { text = "Weighted score", value = value, kind = kind }
-		else
+		if not r[2] then
+			local a = r[1].score
 			out.lines[#out.lines + 1] = { text = r[1].tip[1].left, value = type(a) == "number" and ("%.1f"):format(a) or a }
 		end
 	end
@@ -618,7 +606,7 @@ local function addList(out, sec)
 			}
 		elseif e.map and e.x and e.y then
 			local spot = { map = e.map, x = e.x, y = e.y, name = e.label or spotLabel(e) or "A spot on the map" }
-			local yd = yardsTo(e.map, e.x, e.y)
+			local yd = WC.YardsTo(e.map, e.x, e.y)
 			row = {
 				kind = "thing",
 				key = ("list:%d:spot:%d:%.1f:%.1f"):format(idx, e.map, e.x, e.y),
@@ -641,7 +629,7 @@ end
 local function addPlan(out, sec)
 	local steps = sec.steps or {}
 	local comp = cap("compendium")
-	local stops, mapID = {}, nil
+	local stages, first, nextSpot, mapped = {}, nil, nil, 0
 	for i, st in ipairs(steps) do
 		local done, statusWords, tone, countText, mark = false, nil, "normal", nil, nil
 		local name = st.label
@@ -661,8 +649,9 @@ local function addPlan(out, sec)
 			if not spot and qinfo and qinfo.spots and qinfo.spots[1] then spot = qinfo.spots[1] end
 		elseif p and p.domain == "compendium" and p.kind == "thing" and p.sub == "item" and tonumber(p.arg) then
 			local lv = WC.LiveValue.Read({ kind = "bag_count", id = tonumber(p.arg), need = st.need or 1, label = name })
-			name, done, countText, statusWords = lv.label, lv.done == true, lv.value, lv.done and "Done" or "Collect"
-			tone = lv.done and "normal" or "gold"
+			name, done = lv.label, lv.done == true
+			if lv.status == "unavailable" then statusWords, tone = "Inventory unavailable", "dim"
+			else countText, statusWords, tone = lv.value, done and "Done" or "Collect", done and "normal" or "gold" end
 		elseif p and p.domain == "compendium" and p.kind == "thing" and p.sub == "recipe" and tonumber(p.arg) then
 			local sid = tonumber(p.arg)
 			name = name or (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(sid)) or ("Spell " .. sid)
@@ -675,13 +664,14 @@ local function addPlan(out, sec)
 		end
 
 		name = name or ("Step " .. i)
-		local yd = spot and yardsTo(spot.map, spot.x, spot.y)
+		local yd = spot and WC.YardsTo(spot.map, spot.x, spot.y)
 		if spot and spot.map then
-			mapID = mapID or spot.map
-			out.placeSpot = out.placeSpot or spot
-			if spot.map == mapID then
-				stops[#stops + 1] = { n = i, x = spot.x, y = spot.y, done = done, chosen = (not done and #stops == 0), key = "planstep:" .. i, label = name }
-			end
+			first = first or spot
+			local chosen = not done and not nextSpot
+			if chosen then nextSpot = spot end
+			local stops = stages[spot.map] or {}
+			stages[spot.map], mapped = stops, mapped + 1
+			stops[#stops + 1] = { n = i, x = spot.x, y = spot.y, done = done, chosen = chosen, key = "planstep:" .. i, label = name }
 		end
 		local row = own or {
 			kind = macro and "command" or (targetAddr and "door" or "thing"),
@@ -705,7 +695,13 @@ local function addPlan(out, sec)
 		if i == 1 then row.label = (sec.label or "PLAN"):upper() end
 		out.items[#out.items + 1] = row
 	end
-	if mapID and #stops > 0 and not out.map then out.map = { map = mapID, stops = stops } end
+	local spot = nextSpot or first
+	if spot and not out.map then
+		out.placeSpot = spot
+		local stops = stages[spot.map]
+		out.map = { map = spot.map, stops = stops }
+		if mapped > #stops then out.lines[#out.lines + 1] = { text = "Stops on other maps", value = S.Count(mapped - #stops) } end
+	end
 	out.hasLive = true
 end
 
@@ -719,11 +715,20 @@ local function addInventory(out, sec)
 		if n > 0 then entries[#entries + 1] = { label = name, count = S.Count(n), at = at, verb = verb or "read" } end
 	end
 	local people = WC.LiveValue.Inventory(sec.item)
-	if #people == 0 then
-		local held = WC.LiveValue.Held(sec.item)
-		place(nil, "Bags", held and held.bags)
+	local hasPlayer
+	for _, who in ipairs(people) do if who.me then hasPlayer = true end end
+	if not hasPlayer then
+		local h = WC.LiveValue.Holdings(sec.item)
+		place(nil, "Equipped", h.equipped.count)
+		place(nil, "Bags", h.bags.count)
+		if not h.bags.complete then place(nil, "Carried", h.carried.count) end
+		place(nil, h.bank.source == "cache" and "Bank (cached)" or "Bank", h.bank.count, h.bank.source == "snapshot" and h.bank.at or nil)
 	end
 	for _, who in ipairs(people) do
+		if who.me then
+			place(who.name, "equipped", who.worn)
+			if not who.bags then place(who.name, "carried", who.carried) end
+		end
 		place(who.name, "bags", who.bags, who.bagsAt)
 		place(who.name, "bank", who.bank, who.bankAt)
 		place(who.name, "mail", who.mail, who.mailAt)
@@ -736,7 +741,7 @@ local function addInventory(out, sec)
 		out.lines[#out.lines + 1] = { kind = "head", text = itemName:upper() }
 	end
 	if #entries == 0 then
-		out.lines[#out.lines + 1] = { text = itemName or "Holdings", value = "None held", icon = icon }
+		out.lines[#out.lines + 1] = { text = itemName or "Holdings", value = #unread > 0 and "Inventory incomplete" or "None held", icon = icon }
 	else
 		for i, e in ipairs(entries) do
 			out.lines[#out.lines + 1] = { text = e.label, value = e.count, icon = i == 1 and icon or nil }
@@ -746,7 +751,7 @@ local function addInventory(out, sec)
 		end
 	end
 	if #unread > 0 then
-		out.lines[#out.lines + 1] = { text = "Never read", value = table.concat(unread, ", "), kind = "dim" }
+		out.lines[#out.lines + 1] = { text = "Unavailable", value = table.concat(unread, ", "), kind = "dim" }
 	end
 	out.hasLive = true
 end
@@ -1049,7 +1054,7 @@ local function addGearCompare(out, sec)
 		local worn = sec.current and gearPiece(sec.current[i])
 		local new = gearPiece(raw)
 		if new and (not sec.current or worn) then
-			comparisons[#comparisons + 1] = sec.current and { worn, new, swap = true } or { new }
+			comparisons[#comparisons + 1] = sec.current and { worn, new } or { new }
 		end
 	end
 	if #comparisons == 0 then return end
@@ -1074,6 +1079,7 @@ local function addGearCompare(out, sec)
 	flowOf(out, function()
 		if sec.label then out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper() } end
 		local function pair(a, b)
+			if sec.current and sec.weights then out.lines[#out.lines + 1] = scoreSummary(a.score, b.score) end
 			if sec.current and not a.addr then
 				out.lines[#out.lines + 1] = { text = a.tip[1].left, value = a.tip.kind }
 				out.lines[#out.lines + 1] = { tips = { b.tip } }
@@ -1081,7 +1087,7 @@ local function addGearCompare(out, sec)
 			end
 			local deltas = sec.current and deltaOf(b, a) or nil
 			out.lines[#out.lines + 1] = { tips = { a and a.tip or {}, b and b.tip or {} },
-				heads = sec.current and { EQUIPPED or "Equipped", "" } or nil, deltas = deltas,
+				heads = sec.current and { EQUIPPED or "Equipped", "Candidate" } or nil, deltas = deltas,
 				deltaHead = deltas and #deltas > 0 and ITEM_DELTA_DESCRIPTION or nil }
 		end
 		if sec.current then

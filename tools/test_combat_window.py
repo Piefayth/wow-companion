@@ -787,7 +787,7 @@ GamepadMode = {
 SMART_NAV_INPUT_DIRECTION = { Up = 1, Down = 2, Left = 3, Right = 4 }
 SmartNavigation = {
 	currentButton = nil,
-	Pointer = { Icon = { Cursor = makeRegion(UIParent, "Texture") } },
+	Pointer = { Icon = { Cursor = makeRegion(UIParent, "Texture") }, Show = function() end, SetPoint = function() end },
 	UpdateParent = function()
 		if LOCKDOWN or RESTRICTED[1] then error("SmartNavigation:UpdateParent called under combat restriction", 2) end
 	end,
@@ -1140,6 +1140,15 @@ win.SelectTab(setIdx)
 tickWindowKeys(0.05)
 assert(WC.Window.PointerIdle() == false, "Settings tab must keep bronze pointer visible (for fact rows too)!")
 assert(SmartNavigation.currentButton == win.windowStop, "Settings tab keeps SmartNavigation on WCWindowStop")
+do
+    local mouse, pointer = WC.Mouse, SmartNavigation.Pointer
+    WC.Mouse = function() return true end
+    pointer:Show()
+    assert(WC.Window.PointerIdle() and select(4, pointer.Icon.Cursor:GetVertexColor()) == 0)
+    WC.Mouse = mouse
+    pointer:SetPoint()
+    assert(select(4, pointer.Icon.Cursor:GetVertexColor()) == 1)
+end
 -- Companion Rows.lua must ignore rows inside WowCompanionLog!
 tickRows(0.1)
 assert(COUNT_BINDINGS(_G.WCRowKeyOwner) == 0, "Rows.lua must never bind keys for Companion-hosted Settings")
@@ -1223,6 +1232,13 @@ assert(SmartNavigation.currentButton == win.windowStop and win.windowStop:IsVisi
 	"SmartNavigation.currentButton stays on visible WCWindowStop across late combat entry!")
 assert(win.Tabs[setIdx]:GetAlpha() == WC.Style.DIM_ALPHA, "disabled Settings tab reuses WC.Style.DIM_ALPHA")
 assert(WC.Window.PointerIdle() == true, "Chat tab hides bronze pointer")
+do
+	local focused = WC.IsFocused
+	WC.IsFocused = function() return false end
+	WC.FocusArt.Sync()
+	assert(WC.Window.PointerIdle() and select(4,SmartNavigation.Pointer.Icon.Cursor:GetVertexColor()) == 0)
+	WC.IsFocused = focused
+end
 -- R1 from Chat in combat -> Errands, still on WCWindowStop
 assert(PRESS_KEY("PADRSHOULDER", true) and PRESS_KEY("PADRSHOULDER", false))
 assert(win.currentTab == errIdx and SmartNavigation.currentButton == win.windowStop)
@@ -1760,7 +1776,7 @@ HarvestChecklist = {
 		Path = function() return { add = function() end, flush = function() end, held = function() return 0 end, dropped = 0, seen = 0, due = math.huge } end,
 	},
 	Game = { Build = function() return "1.60.1" end, PlayerMap = function() return nil end, CVar = function() return "1" end, MapSize = function() return nil end },
-	Checkpoint = { FORMAT = 1, Holds = function() return false end, Writer = function() return function() return true, { pages = {} } end end },
+	Checkpoint = { FORMAT = 1, Prefix = function() return function() return true, false end end, Holds = function() return false end, Writer = function() return function() return true, { pages = {} } end end },
 	Records = {
 		Reader = function(text)
 			local done = false

@@ -66,6 +66,17 @@ frame()
 out.late = said(notices[1] or {})
 notices = {}
 
+assert(WC.ItemAsk(6003))
+answer(6003, false)
+frame()
+assert(not WC.ItemAsk(6003))
+BASE = BASE + 10
+assert(WC.ItemAsk(6003))
+NAMES[6003] = "Recovered"
+answer(6003, true)
+frame()
+assert(WC.ItemName(6003) == "Recovered")
+notices = {}
 -- a row's tooltip shown before the game sent its item: set again as it arrives
 local P = CreateFrame("Frame")
 P.host = { head = CreateFrame("Frame", nil, P) }

@@ -60,18 +60,18 @@ WC.PurchaseModel = P
 -- with no `longest` (the game named none) is never over: its gold stays counted, unknown.
 -- P.OpenBids(list, now, readOf) -> rows { auction, id, total, at, house, line (the record's own line),
 -- leading (the list last kept at its house, readOf(house), read since the bid, names it the player's
--- at that sum or more), over }, oldest first; and the sum of those not over: the gold that may be out.
+-- at that sum or more), over }, oldest first, the sum still out, and any terminal evidence by auction.
 function P.OpenBids(list, now, readOf)
-	local open, order, last = {}, {}, {}
+	local open, order, last, ended = {}, {}, {}, {}
 	for _, t in ipairs(list) do
 		if t.auction then
 			if t.ev == "bid" then
 				-- by its newest bid (one bid on again stands where that bid does)
 				order[#order + 1] = t.auction
 				last[t.auction] = #order
-				open[t.auction] = t
+				open[t.auction], ended[t.auction] = t, nil
 			elseif t.ev == "bidEnd" or t.ev == "bought" then
-				open[t.auction] = nil
+				open[t.auction], ended[t.auction] = nil, t
 			end
 		end
 	end
@@ -99,10 +99,10 @@ function P.OpenBids(list, now, readOf)
 			local row = { auction = auction, id = t.id, total = t.total, at = t.at, house = t.house, line = t, leading = leading,
 				over = now ~= nil and t.longest ~= nil and proved ~= nil and now >= proved + t.longest or false }
 			rows[#rows + 1] = row
-			if not row.over then total = total + t.total end
+			if row.over then ended[auction] = t else total = total + t.total end
 		end
 	end
-	return rows, total
+	return rows, total, next(ended) and ended or nil
 end
 -- What a list of the player's bids ends (read: ReadModel's { rows }; house: where it was read): an
 -- open bid made at that house whose auction the list names with another's bid over it is "outbid".
@@ -214,6 +214,7 @@ function P.New(g)
 		local b = m.buy
 		if (b and b.state == "sent") or (g.busy and g.busy()) or not g.ah.IsThrottledMessageSystemReady() then return false, BUSY end
 		if b and (b.state == "asking" or b.state == "looking") and g.clock() - b.at < ASKING then return false, BUSY end
+		if total and (type(total) ~= "number" or total <= 0) then return false, "Price unavailable" end
 		if total and total > g.gold() then return false, "Gold" end
 		if limit and total and total > units * limit then return false, "Over limit" end
 		if not auction then
@@ -392,9 +393,14 @@ function P.New(g)
 			end
 			local authorized = b.state == "asking" or b.waitReady
 			local total = b_
+			if type(total) ~= "number" or total <= 0 then
+				g.ah.CancelCommoditiesPurchase()
+				finish(b, "unavailable", false, "Price unavailable.", "Price unavailable")
+				return true
+			end
 			if b.limit and total > b.limit * b.n then
 				g.ah.CancelCommoditiesPurchase()
-				local why = ("%d for %s total, cap %s"):format(b.n, g.coins(total), g.coins(b.limit * b.n))
+				local why = ("%d for %s total, maximum average %s"):format(b.n, g.coins(total), g.coins(b.limit))
 				finish(b, "failed", false, ("%s: %s; not bought."):format(g.name(b.id), why), why, { total = total })
 				return true
 			end
@@ -415,7 +421,7 @@ function P.New(g)
 			return true
 		elseif event == "COMMODITY_PURCHASE_SUCCEEDED" then
 			if b.kind ~= "commodity" or b.state ~= "sent" then return false end
-			g.note("bought", { id = b.id, units = b.n, total = b.total, commodity = true, by = b.by })
+			g.note("bought", { id = b.id, units = b.n, total = b.total, commodity = true, by = b.by, limit = b.limit })
 			finish(b, "bought", true, ("Bought %s x%d for %s; it comes by mail."):format(g.name(b.id), b.n, g.coins(b.total)))
 			return true
 		elseif event == "COMMODITY_PURCHASE_FAILED" then

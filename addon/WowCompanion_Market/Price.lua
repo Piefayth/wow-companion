@@ -59,13 +59,17 @@ local function resolveHouse(name)
 	return Mk.Open() or Mk.Home()
 end
 
-local function ladderOf(latest, id, limit)
+local function ladderOf(latest, id, limit, version)
 	local raw = latest and latest.items and latest.items[id]
-	if not raw then return {}, 0, 0 end
-	local byPrice, totalUnits, totalAuctions = {}, 0, 0
-	for count, buyout in raw:gmatch(ROW) do
+	if not raw then return {}, 0, 0, 0 end
+	local byPrice, totalUnits, totalAuctions, bidOnly = {}, 0, 0, 0
+	for count, buyout, bonuses in raw:gmatch(ROW) do
 		count, buyout = tonumber(count), tonumber(buyout)
-		if count and buyout and count > 0 and buyout > 0 then
+		local matches = version == nil or version == bonuses
+		if matches and count and count > 0 and buyout == 0 then
+			bidOnly, totalAuctions = bidOnly + count, totalAuctions + 1
+		end
+		if matches and count and buyout and count > 0 and buyout > 0 then
 			local each = math.floor(buyout / count)
 			local r = byPrice[each]
 			if not r then
@@ -84,11 +88,12 @@ local function ladderOf(latest, id, limit)
 	if limit and #out > limit then
 		for i = #out, limit + 1, -1 do out[i] = nil end
 	end
-	return out, totalUnits, totalAuctions
+	return out, totalUnits + bidOnly, totalAuctions, bidOnly
 end
 
 local provided
 provided = {
+	letters = function() return WC.Mail.Letters() end,
 	house = resolveHouse,
 	scanAge = function(houseName)
 		local h = resolveHouse(houseName)
@@ -102,14 +107,18 @@ provided = {
 		if not h then return nil end
 		local latest = Mk.Latest(h)
 		local ev = Mk.Evidence(h, id)
-		local rungs, listed, auctions = ladderOf(latest, id, 8)
+		local version = type(item) == "string" and Mk.Version(item) or nil
+		local rungs, listed, auctions, bidOnly = ladderOf(latest, id, 8, version)
 		local floor = rungs[1] and rungs[1].each or nil
 		-- the reads that saw it by weekday (date's wday: 1 is Sunday), each day's read count beside its
 		-- median floor, so a weekday pattern is read from prices and never from a day seen once
-		local lows, weekdays, seen = { {}, {}, {}, {}, {}, {}, {} }, {}, 0
+		local lows, weekdays, seen, priced = { {}, {}, {}, {}, {}, {}, {} }, {}, 0, 0
 		for _, r in ipairs(Mk.Series(h, id) or {}) do
 			local d = date("*t", r.taken).wday
-			if r.low and r.low > 0 then lows[d][#lows[d] + 1] = r.low end
+			if r.low and r.low > 0 then
+				lows[d][#lows[d] + 1] = r.low
+				priced = priced + 1
+			end
 			weekdays[d] = { reads = (weekdays[d] and weekdays[d].reads or 0) + 1 }
 			seen = seen + 1
 		end
@@ -126,11 +135,11 @@ provided = {
 			gone = ev and ev.gone or nil,
 			perDay = ev and ev.perDay or nil,
 			days = ev and ev.days or nil,
-			listed = listed,
+			listed = listed, bidOnly = bidOnly,
 			auctions = auctions,
 			taken = latest and latest.taken or nil,
 			ladder = rungs,
-			seen = seen, weekdays = weekdays,
+			seen = seen, priced = priced, weekdays = weekdays,
 		}
 	end,
 	-- what the house says of an item, as WC.Lines rows: one block for every page that shows it (the
@@ -143,8 +152,8 @@ provided = {
 			out[#out + 1] = { text = "No read of this house yet", kind = "dim" }
 			return out
 		end
-		out[#out + 1] = { text = "Floor", value = m.floor and S.Money(m.floor) or "None listed" }
-		if m.normal then out[#out + 1] = { text = "Usual", value = S.Money(m.normal) } end
+		out[#out + 1] = { text = "Floor", value = m.floor and S.Money(m.floor) or m.bidOnly > 0 and "Bid only" or "None listed" }
+		if m.normal then out[#out + 1] = { text = m.priced > 1 and "Usual" or "Last observed", value = S.Money(m.normal) } end
 		if m.listed > 0 then out[#out + 1] = { text = "Listed", value = ("%s (%d)"):format(S.Count(m.listed), m.auctions) } end
 		-- what left the house was sold, expired or cancelled: the reads never tell which
 		if m.gone and m.gone > 0 then
@@ -161,7 +170,7 @@ provided = {
 				if day then
 					out[#out + 1] = { text = date("%A", time({ year = 2026, month = 11, day = d, hour = 12 })),
 						count = ("%d %s"):format(day.reads, day.reads == 1 and "read" or "reads"),
-						value = day.floor and S.Money(math.floor(day.floor + 0.5)) or "None listed" }
+						value = day.floor and S.Money(math.floor(day.floor + 0.5)) or "No buyout observed" }
 				end
 			end
 		end
@@ -191,7 +200,7 @@ provided = {
 		local h = resolveHouse(houseName)
 		local latest = h and Mk.Latest(h)
 		if not (id and latest) then return {} end
-		return (ladderOf(latest, id, limit or 8))
+		return (ladderOf(latest, id, limit or 8, type(item) == "string" and Mk.Version(item) or nil))
 	end,
 }
 WC.Provide("market", "Market", provided, { rank = 10 })

@@ -81,6 +81,8 @@ function strsplit(sep, s)
 	return unpack(out)
 end
 time = os.time
+NUM_BAG_SLOTS = 0
+GetInventoryItemID = function() end
 C_Item = { GetItemInfoInstant = function(id) return id < 100000 and id or nil end, GetItemCount = function() return 0 end }
 C_Map = {
 	GetMapInfo = function(id) if id < 5000 then return { name = "map " .. id, parentMapID = 0 } end end,

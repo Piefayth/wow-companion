@@ -91,6 +91,7 @@ GetSubZoneText = function() return "Cenarion Hold" end
 GetPlayerFacing = function() return 0.5 end
 SECRET = {}
 function issecretvalue(v) return v == SECRET end
+NUM_BAG_SLOTS = 0
 GetInventoryItemID = function(_, slot) return slot == 16 and 8170 or nil end
 GetInventoryItemLink = function(_, slot) return slot == 16 and "item:8170" or nil end
 IsSpellKnown = function(id) return id == 2018 end
@@ -110,6 +111,8 @@ C_Item = {
 	GetDetailedItemLevelInfo = function() return 50 end,
 }
 C_Container = {
+	GetContainerNumSlots = function() return 1 end,
+	GetContainerItemID = function() return 8170 end,
 	GetContainerNumFreeSlots = function(b) return b == 0 and 8 or 0 end,
 	GetItemCooldown = function() return 0, 0, 1 end,
 }
@@ -128,7 +131,7 @@ C_Map = {
 }
 C_QuestLog = {
 	IsQuestFlaggedCompleted = function(id) return id == 9001 end,
-	IsOnQuest = function(id) return id == 9002 end,
+	GetLogIndexForQuestID = function(id) return id == 9002 and 1 or nil end,
 	GetTitleForQuestID = function(id) return "Quest " .. tostring(id) end,
 	GetQuestObjectives = function(id)
 		if id == 9002 then return { { text = "0/10 Scorpid Stingers", finished = false } } end
@@ -307,11 +310,15 @@ WC.Errands = {
 	Select = function() end,
 	Aim = function(e) AIMED = { errand = e.id } end,
 }
-WC.Market = { Open = function() return nil end, Home = function() return "Horde" end }
+WC.Market = { Open = function() return nil end, Home = function() return "Horde" end, Latest = function() end }
+WC.AuctionBuying = { ago = function(t) return WC.Style.Ago(t) end }
+WC.House = { Pays = function(n) return math.floor(n * 0.95) end }
 WC.Trade = {
 	Lengths = function() return { '2 hours', '8 hours', '24 hours' } end,
-	Listings = function() return { { id = 8170, status = "active", each = 1500, units = 10 }, { id = 14047, status = "sold", each = 950, units = 20, payout = 18050 } } end,
-	Bids = function() return {} end,
+	Listings = function() return { { auction = 1, id = 8170, status = "active", each = 1500, units = 10, total = 15000 }, { auction = 2, id = 14047, status = "sold", units = 20, total = 19000 } } end,
+	Bids = function() end, Record = function() return {} end,
+	OpenBids = function() return { rows = {} } end,
+	Looking = function() end, LookFailed = function() end,
 }
 WC.Mail = { Open = function() return false end, Letters = function() return { { subject = "Auction successful", sender = "Auction House", money = 18050, items = { { id = 14047, n = 20 } } } }, 0, NOW - 120 end }
 WC.AuctionPlan = function() return { { key = "8170", id = 8170, name = "Rugged Leather", q = 12, p = 1464, post = true } } end
@@ -537,12 +544,14 @@ WC.Alts = {
 	Count = function() return 13, { { name = "A", bank = 7, mail = 6 } } end,
 }
 do
-	WC.Provide("compendium", "Bank", { bankState = function() return { open = true } end,
+	WC.LiveValue.RegisterBank(function() return NOW end)
+	WC.Provide("compendium", "Bank", {
 		sparse = function() return nil, true, nil end })
 	local comp = WC.Use("compendium")
 	local a, b = comp.sparse()
 	assert(a == nil and b and select("#", comp.sparse()) == 3)
 	assert(WC.LiveValue.Read({kind="bank_count", id=8170}).value == "13")
+	WC.LiveValue.RegisterBank(nil)
 	WC.Provide("compendium", "Bank", {})
 	GetProfessions = function() return nil, nil, 3 end
 	GetProfessionInfo = function(i) assert(i == 3) return "Cooking", nil, 42, 75, nil, nil, 185 end
@@ -574,11 +583,38 @@ for _, l in ipairs(held) do
 end
 assert(heldMap["A bags"] == "11" and heldMap["A bank"] == "7" and heldMap["A bank read"] == WC.Style.Ago(NOW - 3600)
 	and heldMap["A mail"] == "6" and heldMap["A mail read"] == WC.Style.Ago(NOW - 120)
-	and heldMap["Never read"] == "B bank, B mail", "each holding and read time is its own fact row, unread named")
+	and heldMap["Unavailable"] == "B bank, B mail", "each holding and read time is its own fact row, unread named")
 WC.Alts = nil
 assert(WC.LiveValue.Held(8170).worn == 1)
 assert(WC.LiveValue.Read({ kind = "bag_count", id = 8170 }).value == "11")
+local cached = WC.LiveValue.Holdings(8170).bank
+assert(cached.count == 13 and cached.source == "cache" and not cached.complete)
+do
+	local original = C_Item.GetItemCount
+	C_Item.GetItemCount = function() return 0 end
+	local bank = WC.LiveValue.Holdings(8170).bank
+	assert(bank.count == nil and bank.status == "unavailable" and WC.LiveValue.Owned(8170) == nil)
+	C_Item.GetItemCount = original
+end
+WC.LiveValue.RegisterBank(function() return NOW end)
 assert(WC.LiveValue.HeldItems({ [8170] = true })[8170].bank == 13)
+WC.LiveValue.RegisterBank(nil)
+do
+	local bank, interact, enum, slots = C_Bank, C_PlayerInteractionManager, Enum, C_Container.GetContainerNumSlots
+	Enum = { BankType = { Character = 1 }, PlayerInteractionType = { Banker = 2 } }
+	C_PlayerInteractionManager = { IsInteractingWithNpcOfType = function() return true end }
+	C_Bank = { FetchPurchasedBankTabIDs = function() return { 6, 7 } end }
+	C_Container.GetContainerNumSlots = function(bag) return bag == 7 and 0 or 1 end
+	assert(not WC.LiveValue.BankItems() and not WC.LiveValue.Holdings(8170).bank.complete)
+	C_Bank, C_PlayerInteractionManager, Enum, C_Container.GetContainerNumSlots = bank, interact, enum, slots
+end
+do
+	local read = GetInventoryItemID
+	GetInventoryItemID = function() return SECRET end
+	local h = WC.LiveValue.Holdings(8170)
+	assert(h.carried.count == 12 and not h.equipped.complete and not h.bags.count)
+	GetInventoryItemID = read
+end
 assert(not K.ui.subHead:IsShown(), "sub-trail stays hidden at panel root")
 for _, row in ipairs(K.list.rows or {}) do
 	assert(not row.chosen, "one cursor rule: no panel row lit while Chat holds focus")
@@ -666,6 +702,32 @@ for _, check in ipairs({
 	local page = WC.Pages.Resolve(check.addr, {})
 	assert(page and page.title == check.title and page.tab == check.tab,
 		("address %s resolved to title=%s tab=%s"):format(check.addr, tostring(page and page.title), tostring(page and page.tab)))
+end
+
+do
+	local letters = WC.Mail.Letters
+	local headers = {}
+	for i = 1, 25 do headers[i] = { subject = "Letter " .. i, attached = 2 } end
+	WC.Mail.Letters = function() return headers, 0, nil, "ready" end
+	local inbox = WC.Pages.Resolve("counter:inbox", {})
+	assert(#inbox.items == 25 and inbox.items[25].right == "2 attached")
+	WC.Mail.Letters = function() return {}, 0, NOW - 120, "new" end
+	assert(WC.Pages.Resolve("counter:inbox", {}).lines[1].text == "New mail — visit a mailbox")
+	WC.Mail.Letters = letters
+	local t, bids, commitments, listings = WC.Trade, WC.Trade.Bids, WC.Trade.OpenBids, WC.Trade.Listings
+	t.Listings = function() return {}, { complete = false, status = "unavailable" } end
+	assert(WC.Pages.Resolve("counter:posts", {}).lines[1].text == "Not checked")
+	t.Listings = function() return { { auction=3, id=8170, units=3, total=101, status="sold" } } end
+	local sale = WC.Pages.Resolve("counter:posts", {}).items[1]
+	assert(sale.detail == WC.Style.Money(101) .. " gross" and sale.right == WC.Style.Money(95))
+	local read = { at=NOW, full=true, rows={ { id=8170, auctionID=4, mine=true, bid=100 } } }
+	local open = { rows={ { auction=4, id=8170, house="Horde", total=110, at=NOW } } }
+	t.Bids, t.OpenBids = function() return read end, function() return open end
+	assert(WC.Pages.Resolve("counter:bids", {}).items[1].label == "NOT SEEN")
+	open = { rows={}, ended={ [4]={ ev="bidEnd", house="Horde" } } }
+	local outbid = WC.Pages.Resolve("counter:bids", {}).items[1]
+	assert(outbid.label == "OUTBID" and outbid.right == WC.Style.UNKNOWN)
+	t.Bids, t.OpenBids, t.Listings = bids, commitments, listings
 end
 
 -- Follow links from Errands plan -> errand:7 -> item:8170!
@@ -1230,10 +1292,11 @@ do
 			{ stat = "RESISTANCE0_NAME", weight = 0.1 }, { stat = "ITEM_MOD_STAMINA_SHORT", weight = 1.5 } } } } } })
 	local scored, weighed
 	for _, l in ipairs(wPage.lines) do
-		if l.text == "Weighted score" then scored = l end
+		if l.summary then assert(not scored) scored = l.summary[1] end
 		if l.text and l.text:find("^Weights") then weighed = l end
 	end
-	assert(scored and scored.value == "31.4 to 33.4 (+2.0)" and scored.kind == "good", "weighted scores and their change: " .. tostring(scored and scored.value))
+	assert(scored and scored[2] == "+2.0" and scored.tone == "good" and scored.sub == "31.4 to 33.4")
+	assert(wPage.lines[1].summary and wPage.lines[2].tips)
 	assert(weighed and weighed.text == "Weights, from your profile: Rüstung 0.1, Ausdauer 1.5", "the weights and their source are shown: " .. tostring(weighed and weighed.text))
 
 	local function weighted(current, proposed)
@@ -1249,7 +1312,7 @@ do
 	local compare, called = C_TooltipComparison.GetItemComparisonDelta, false
 	C_TooltipComparison.GetItemComparisonDelta = function() called = true return { "+1" } end
 	local v, kind = weighted({"equip:3"}, "item:252536")
-	assert(not called and not kind and v == "Unavailable")
+	assert(not called and kind == "dim" and v == "Unavailable")
 	C_TooltipComparison.GetItemComparisonDelta = compare
 	stats.RESISTANCE0_NAME = 104
 	local valid = tipsOf(WC.PanelBuild.Build({sections={{kind="compare", current={"equip:16","equip:17"}, items={"npc:1","item:12939"}}}}))
@@ -1420,7 +1483,14 @@ do
 	-- a quest under way is drawn with its mark, the game's hand-in "?" greyed (R16 brd-3: quests in the
 	-- log drew the game's in-progress atlas, three yellow dots that read as a row still waiting), and
 	-- never as a name the game has no atlas for
-	C_QuestLog.GetLogIndexForQuestID = function(id) return id == 9002 and 1 or nil end
+	C_QuestLog.IsComplete = function() return true end
+	local ready = WC.LiveValue.Read({kind="quest",id=9002})
+	assert(ready.value=="Ready" and not ready.done)
+	local route = WC.PanelBuild.Build({sections={{kind="plan",steps={
+		{to="quest:9001",map=1,x=2,y=3},{to="quest:9002",map=2,x=5,y=6}
+	}}}})
+	assert(route.map.map==2 and route.map.stops[1].chosen and route.map.stops[1].n==2)
+	C_QuestLog.IsComplete = nil
 	WC.Link.Run({ kind = "panel", sections = { { kind = "list", label = "In your log", entries = { { to = "quest:9002" } } } } })
 	FOCUS_PANEL()
 	local drawn = K.list.rows[1] and K.list.rows[1].icon
@@ -1432,6 +1502,7 @@ do
 	drawn = K.list.rows[1].icon
 	assert(drawn.atlas == WC.Style.QUEST.offered and not drawn.desat and drawn.vertexColor[1] == 1, "the next mark on that row drawn as it is")
 	C_QuestLog.GetLogIndexForQuestID = nil
+	assert(select(2, WC.QuestState(9002)) == "unavailable")
 	-- a quest's name the game has not sent is the Compendium's (R16 brd-3: "Quest 3981" to the last
 	-- frame while the Compendium named it), on a list's row and a plan's step alike
 	local gameTitle = C_QuestLog.GetTitleForQuestID
@@ -1795,6 +1866,9 @@ def panel_runtime():
         os.path.join(CORE, "Pages.lua"),
         os.path.join(ERRANDS, "ErrandsRoute.lua"),
         os.path.join(ERRANDS, "ErrandsPages.lua"),
+        os.path.join(BAGS, "AuctionBuy.lua"),
+        os.path.join(BAGS, "AuctionCounter.lua"),
+        os.path.join(BAGS, "MailPlaces.lua"),
         os.path.join(BAGS, "CounterPages.lua"),
         os.path.join(AGENT, "WindowKeys.lua"),
         os.path.join(AGENT, "PanelBuild.lua"),

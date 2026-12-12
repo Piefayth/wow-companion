@@ -552,13 +552,10 @@ end
 -- Errands, Counter, ConvMenu), but keep it visible on Settings so fact rows stay indicated.
 function WC.Window.PointerIdle()
 	local w = built()
-	local root, which = focusedRoot(w)
-	if not root then return false end
-	if WC.ConvMenu and WC.ConvMenu.Open() then return true end
-	if which == "panel" then return true end
+	local _, which = focusedRoot(w)
+	if which ~= "log" or (WC.ConvMenu and WC.ConvMenu.Open()) then return true end
 	local _, pad = tabPage(w)
-	if pad and pad.isSettings then return false end
-	return true
+	return not (pad and pad.isSettings)
 end
 
 local function owns(w, f)

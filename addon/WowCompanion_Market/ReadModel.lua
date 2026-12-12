@@ -54,15 +54,22 @@
 local R = {}
 WC.ReadModel = R
 
--- Cheapest first. Stock excludes the player's units; cost covers only what can actually be filled.
+-- Cheapest first, excluding our own units. Surplus under the maximum
+-- average can pay for later units. Cost and reach stop at the order size.
 function R.CommodityOrder(rows, wanted, limit)
-	local stock, cost, reach = 0, 0, 0
+	local stock, cost, reach, surplus = 0, 0, 0, 0
 	for i, r in ipairs(rows) do
-		if limit and r.each > limit then break end
 		if not r.mine then
-			local take = math.min(r.units, wanted - stock)
+			local n = r.units
+			if limit then
+				local difference = limit - r.each
+				if difference < 0 then n = math.min(n, math.floor(surplus / -difference)) end
+				surplus = surplus + n * difference
+			end
+			local take = math.min(n, wanted - stock)
 			if take > 0 then cost, reach = cost + take * r.each, i end
-			stock = stock + r.units
+			stock = stock + n
+			if n < r.units then break end
 		end
 	end
 	return stock, cost, reach
@@ -72,7 +79,7 @@ end
 -- the house has sent them all; when another query of ours waits (a look, a browse) it ends at the
 -- batch it has read and that one goes out (six batches at most had cut a deep ladder short whatever
 -- the throttle allowed). One that stopped short says so (look.full false, look.total every unit)
-R.ANSWER, R.WAIT = 5, 10
+R.ANSWER, R.WAIT, R.FRESH = 5, 10, 60
 local LOOK_ROWS = 15
 
 -- what a look of an item key is kept as: the item ID, or "id:suffix" for a random suffix's version
@@ -114,7 +121,7 @@ function R.New(g)
 		local w = looking[id]
 		if not w then return end
 		looking[id] = nil
-		if w.got then failed[id] = nil else failed[id] = { why = text, at = g.now() } end
+		if l then failed[id] = nil else failed[id] = { why = text, at = g.now() } end
 		for i = #waiting, 1, -1 do if waiting[i] == id then table.remove(waiting, i) end end
 		for _, fn in ipairs(w.onDone) do
 			local ok, err = pcall(fn, text, l)
@@ -135,7 +142,7 @@ function R.New(g)
 		end
 		return ("LOOK %s %s %d (%s) %s: %d listed, %s; each, cheapest first: %s%s"):format(l.house, date("%m-%d %H:%M:%S", l.at),
 			l.id, g.name(l.id), l.commodity and "by quantity" or "single listings", l.total, #l.rows .. " prices",
-			#rows > 0 and table.concat(rows, ", ") or "none listed",
+			#rows > 0 and table.concat(rows, ", ") or (not l.full and "incomplete" or #bids > 0 and "bid only" or "none listed"),
 			#bids > 0 and ("; bid only, least next bid first: " .. table.concat(bids, ", ")) or "")
 	end
 
@@ -156,12 +163,15 @@ function R.New(g)
 	-- ten loading bars on one shelf, 2026-12-06)
 	local function endBrowse(o)
 		if o.read then
-			for id, b in pairs(o.read) do browsed[id] = b end
+			for id, b in pairs(o.read) do
+				b.full = o.full
+				browsed[id] = b
+			end
 			g.send("AH_BROWSED")
 		end
 		local fn = o.browse and o.browse.onDone
 		if fn then
-			local ok, err = pcall(fn)
+			local ok, err = pcall(fn, not o.full and "incomplete browse" or nil)
 			if not ok then g.fail(err) end
 		end
 	end
@@ -198,7 +208,7 @@ function R.New(g)
 			elseif o.bids then
 				endBids(o.bids, ("the house did not answer in %d s"):format(R.ANSWER))
 			elseif o.owned then
-				-- unanswered: nothing to tell (its list is read as OWNED_AUCTIONS_UPDATED says)
+				if g.ownedTimeout then g.ownedTimeout(o.owned) end
 			else
 				endBrowse(o)
 			end
@@ -273,18 +283,17 @@ function R.New(g)
 				endLook(as, ("LOOK %s: not asked: the house took none of our queries for %d s (its throttle not ready)."):format(tostring(as), R.WAIT))
 			end)
 		end
+		wait()
 		if not key then
 			return g.loaded(id, function()
 				if looking[as] ~= w then return end
 				if not g.house() then return endLook(as, ("LOOK %s: the auction house closed first."):format(tostring(as))) end
 				w.key = g.ah.MakeItemKey(id)
 				waiting[#waiting + 1] = as
-				wait()
 				pump()
 			end)
 		end
 		waiting[#waiting + 1] = as
-		wait()
 		pump()
 	end
 
@@ -363,14 +372,15 @@ function R.New(g)
 	function m.BidsRead(house) return g.bids(house or g.house() or g.home()).read end
 	local function readBids()
 		local rows, me = {}, g.me()
-		for i = 1, g.ah.GetNumBids() do
+		local n = g.ah.GetNumBids()
+		for i = 1, n or 0 do
 			local b = g.ah.GetBidInfo(i)
-			if b then
-				rows[#rows + 1] = { auctionID = b.auctionID, id = b.itemKey and b.itemKey.itemID, link = b.itemLink, left = b.timeLeft,
-					minBid = b.minBid, bid = b.bidAmount, buyout = b.buyoutAmount, mine = b.bidder ~= nil and b.bidder == me }
+			if b and b.auctionID and b.itemKey and b.itemKey.itemID and b.bidAmount and b.bidder and me then
+				rows[#rows + 1] = { auctionID = b.auctionID, id = b.itemKey.itemID, link = b.itemLink, left = b.timeLeft,
+					minBid = b.minBid, bid = b.bidAmount, buyout = b.buyoutAmount, mine = b.bidder == me }
 			end
 		end
-		g.bids(g.house()).read = { at = g.now(), rows = rows, full = g.ah.HasFullBidResults() and true or false }
+		g.bids(g.house()).read = { at = g.now(), rows = rows, full = n == #rows and g.ah.HasFullBidResults() and true or false }
 		g.send("AH_BIDS")
 	end
 
@@ -396,7 +406,7 @@ function R.New(g)
 	-- the item keys a browse this visit listed the item under (one a version), nil when none has
 	function m.Keys(id)
 		local b = g.house() and browsed[id]
-		return b and b.keys
+		return b and b.full and b.keys
 	end
 	-- the item's looks: one a version a browse listed ({ as, key }), else the one by its ID ({ as = id })
 	local function versions(id)
@@ -420,14 +430,14 @@ function R.New(g)
 			itemFailed[id] = { why = why, at = g.now() }
 			onDone(nil, why)
 		end
-		local function looks()
+		local function looks(done)
 			local vs = versions(id)
 			local left, why = #vs, nil
 			for _, v in ipairs(vs) do
 				m.Look(id, function(text, l)
 					if not l and not why then why = text end
 					left = left - 1
-					if left == 0 then onDone(m.FreshItem(id, math.huge), why) end
+					if left == 0 then done(m.FreshItem(id), why) end
 				end, v.key)
 			end
 		end
@@ -452,30 +462,20 @@ function R.New(g)
 				if browsingItem[id] == waiters then browsingItem[id] = nil end
 				if dropped then return failAll(("LOOK %d: its versions not asked: %s."):format(id, dropped)) end
 				if not g.house() then return failAll(("LOOK %d: the auction house closed first."):format(id)) end
-				local vs = versions(id)
-				local left, why = #vs, nil
-				for _, v in ipairs(vs) do
-					m.Look(id, function(text, l)
-						if not l and not why then why = text end
-						left = left - 1
-						if left == 0 then
-							local merged = m.FreshItem(id, math.huge)
-							for _, fn in ipairs(waiters) do
-								local ok, err = pcall(fn, merged, why)
-								if not ok then g.fail(err) end
-							end
-						end
-					end, v.key)
-				end
+				looks(function(merged, why)
+					for _, fn in ipairs(waiters) do
+						local ok, err = pcall(fn, merged, why)
+						if not ok then g.fail(err) end
+					end
+				end)
 			end)
 		end
-		looks()
+		looks(onDone)
 	end
 	-- several versions' looks of an item read together: their rows and bids cheapest first, at the
-	-- oldest's time, full when each was read whole; one look is itself
+	-- oldest's time, full only when each was read whole. The aggregate owns its metadata and arrays.
 	local function together(id, house, ls)
-		if #ls == 1 then return ls[1] end
-		local out = { id = id, house = house, rows = {}, bids = {}, commodity = false, full = true, total = 0 }
+		local out = { id = id, house = house, rows = {}, bids = {}, commodity = #ls == 1 and ls[1].commodity or false, full = true, total = 0 }
 		for _, l in ipairs(ls) do
 			out.at = math.min(out.at or l.at, l.at)
 			out.full, out.total = out.full and l.full, out.total + (l.total or 0)
@@ -489,14 +489,14 @@ function R.New(g)
 	-- the item's newest looks within `seconds`, every version's read together as each lands (together;
 	-- partial and not full while a version has none yet), nil while none has
 	function m.FreshItem(id, seconds)
-		local got, missing = {}, false
+		local got, missing = {}, itemFailed[id]
 		for _, v in ipairs(versions(id)) do
 			local l = m.Fresh(v.as, seconds)
 			if l then got[#got + 1] = l else missing = true end
 		end
 		if #got == 0 then return nil end
 		local out = together(id, g.house(), got)
-		if missing then out.partial, out.full = true, false end
+		if missing or not out.full then out.partial, out.full = true, false end
 		return out
 	end
 	-- whether any of the item's version looks (or its initial equipment browse) is in flight
@@ -521,6 +521,7 @@ function R.New(g)
 	function m.Failed(as) return failed[as] end
 	-- whether a look of it is in flight (loading, queued, re-queued, or sent)
 	function m.Looking(as)
+		if as == nil then return next(looking) ~= nil end
 		return looking[as] ~= nil
 	end
 	-- whether this visit's item search read that auction (its buyout known as the house holds it now)
@@ -547,11 +548,11 @@ function R.New(g)
 			request(id, w.key, as, w.onDone)
 		end
 	end
-	-- the newest look (as: an item ID, or a version's R.As) at the house open within `seconds` (default 180)
+	-- the newest look (as: an item ID, or a version's R.As) at the house open within `seconds` (default R.FRESH)
 	function m.Fresh(as, seconds)
-		if not g.house() then return end
+		if not g.house() or failed[as] then return end
 		local l = g.looks(g.house())[as]
-		if l and g.now() - l.at <= (seconds or 180) then return l end
+		if l and l.at <= g.now() and g.now() - l.at <= (seconds or R.FRESH) then return l end
 	end
 
 	-- what our reads hold of an item at a house (default the one open, else the player's faction's),
@@ -590,7 +591,7 @@ function R.New(g)
 			if not (out and out.look and out.item == id) then return end
 			out.commodity = true
 			l = { id = id, house = h, at = g.now(), commodity = true, rows = {},
-				total = g.ah.GetCommoditySearchResultsQuantity(id) or 0 }
+				total = g.ah.GetCommoditySearchResultsQuantity(id) }
 			local function add(r, units, mine)
 				if units == 0 then return end
 				local last = l.rows[#l.rows]
@@ -598,20 +599,22 @@ function R.New(g)
 				else l.rows[#l.rows + 1] = { each = r.unitPrice, units = units, mine = mine,
 					owner = r.owners and r.owners[1], owners = r.totalNumberOfOwners } end
 			end
-			for i = 1, g.ah.GetNumCommoditySearchResults(id) do
+			local n = g.ah.GetNumCommoditySearchResults(id)
+			if not n then l.incomplete = true end
+			for i = 1, n or 0 do
 				local r = g.ah.GetCommoditySearchResultInfo(id, i)
-				if r and r.unitPrice then
+				if r and r.unitPrice and r.unitPrice > 0 and r.quantity and r.quantity > 0 and (r.numOwnerItems or 0) <= r.quantity then
 					local own = r.numOwnerItems or 0
 					add(r, r.quantity - own, false)
 					add(r, own, true)
-				end
+				else l.incomplete = true end
 			end
 			l.full = g.ah.HasFullCommoditySearchResults(id)
 		else
 			id = a and a.itemID
 			if not id then return end
-			local ours = out and out.look and out.item == id
-			local listAs = ours and out.look or R.As(a)
+			local listAs = R.As(a)
+			local ours = out and out.look == listAs
 			for aid, entry in pairs(listed) do
 				if entry.as == listAs then listed[aid] = nil end
 			end
@@ -619,16 +622,18 @@ function R.New(g)
 			if ours then
 				out.key = a
 				l = { id = id, house = h, at = g.now(), commodity = false, rows = {}, bids = {},
-					total = g.ah.GetItemSearchResultsQuantity(a) or 0 }
+					total = g.ah.GetItemSearchResultsQuantity(a), incomplete = not n or nil }
 			end
-			for i = 1, n do
+			for i = 1, n or 0 do
 				local r = g.ah.GetItemSearchResultInfo(a, i)
 				if r and r.auctionID then
 					listed[r.auctionID] = { id = id, as = listAs, buyout = (r.buyoutAmount or 0) > 0 and r.buyoutAmount or nil,
 						minBid = r.minBid, mine = r.containsOwnerItem, bidder = r.bidder }
 				end
 				-- an auction with no buyout: a bid is the only way to it (Blizzard's bid frame)
-				if ours and r and (r.buyoutAmount or 0) == 0 and r.minBid and (r.quantity or 0) > 0 then
+				if ours and not (r and r.auctionID and r.quantity and r.quantity > 0 and ((r.buyoutAmount or 0) > 0 or r.minBid)) then
+					l.incomplete = true
+				elseif ours and r and (r.buyoutAmount or 0) == 0 and r.minBid and (r.quantity or 0) > 0 then
 					l.bids[#l.bids + 1] = { auctionID = r.auctionID, link = r.itemLink, left = r.timeLeft, units = r.quantity,
 						bid = r.bidAmount, minBid = r.minBid, bidder = r.bidder, mine = r.containsOwnerItem or false,
 						owner = r.owners and r.owners[1] }
@@ -646,6 +651,11 @@ function R.New(g)
 			table.sort(l.bids, function(x, y) return x.minBid < y.minBid end)
 			l.full = g.ah.HasFullItemSearchResults(a)
 		end
+		local more = l.full == false and not l.incomplete
+		local units = 0
+		for _, row in ipairs(l.rows) do units = units + row.units end
+		for _, row in ipairs(l.bids or {}) do units = units + row.units end
+		if units ~= l.total or l.incomplete then l.full, l.total = false, l.total or units end
 		local as = out.look
 		local w = looking[as]
 		if w.over == nil then w.over = g.looks(h)[as] ~= nil end
@@ -658,7 +668,7 @@ function R.New(g)
 		for _, as2 in ipairs(waiting) do
 			if looking[as2] and looking[as2].item ~= w.item then others = true end
 		end
-		if not l.full and not others then
+		if more and not others then
 			out.more = true
 			arm()
 		else
@@ -698,6 +708,7 @@ function R.New(g)
 			wipe(browsingItem)
 		elseif event == "AUCTION_HOUSE_CLOSED" then
 			local o, q, b = out, nextBrowse, nextBids
+			ownedAnswered = ownedSent
 			out, nextBrowse, nextBids, nextOwned = nil, nil, nil, nil
 			if o and o.browse then dropBrowse(o.browse, "the auction house closed first") end
 			if o and o.bids then endBids(o.bids, "the auction house closed first") end
@@ -718,7 +729,8 @@ function R.New(g)
 			local o = out
 			readBrowse(o)
 			moved = g.clock()
-			if g.ah.HasFullBrowseResults() or nextBrowse then
+			o.full = g.ah.HasFullBrowseResults()
+			if o.full or nextBrowse then
 				out = nil
 				endBrowse(o)
 			else

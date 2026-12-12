@@ -31,30 +31,12 @@ local SLOT = { INVTYPE_HEAD = { 1 }, INVTYPE_NECK = { 2 }, INVTYPE_SHOULDER = { 
 	INVTYPE_SHIELD = { 17 }, INVTYPE_HOLDABLE = { 17 }, INVTYPE_RANGED = { 18 },
 	INVTYPE_RANGEDRIGHT = { 18 }, INVTYPE_THROWN = { 18 }, INVTYPE_RELIC = { 18 } }
 
+local secret = issecretvalue or function() return false end
 local function ilvl(link)
-	local v = link and C_Item.GetDetailedItemLevelInfo and C_Item.GetDetailedItemLevelInfo(link)
-	return v or (link and select(4, C_Item.GetItemInfo(link))) or 0
-end
-
--- can this character wear it? The tooltip's red lines say so (class, armour or
--- weapon skill, level): the game's own answer, without a table of proficiencies
-local tip
-local function wearable(bag, slot)
-	tip = tip or CreateFrame("GameTooltip", "WCBagsEvalTip", nil, "GameTooltipTemplate")
-	tip:SetOwner(WorldFrame, "ANCHOR_NONE")
-	tip:SetBagItem(bag, slot)
-	local ok = true
-	for i = 1, tip:NumLines() do
-		for _, side in ipairs({ "Left", "Right" }) do
-			local fs = _G["WCBagsEvalTip" .. "Text" .. side .. i]
-			if fs and fs:IsShown() and (fs:GetText() or "") ~= "" then
-				local r, g, b = fs:GetTextColor()
-				if r > 0.9 and g < 0.2 and b < 0.2 then ok = false end
-			end
-		end
-	end
-	tip:Hide()
-	return ok
+	if secret(link) or not link then return end
+	local ok, level = pcall(C_Item.GetDetailedItemLevelInfo, link)
+	if ok and not secret(level) and type(level) == "number" and level > 0 then return level end
+	WC.ItemAsk(link)
 end
 
 -- The one auction rule (WCAuctionPost posts by it, the Auction section and
@@ -104,29 +86,35 @@ local function smallestBag()
 	return n or 0
 end
 
--- an upgrade as the gear scorer judges it for this character's spec (the
--- gear capability's upgrade); with none installed, by item level alone
-local function gearVerdict(bag, slot, info, loc)
+-- A provider's decline leaves its comparison unresolved. Without a
+-- provider, only comparable slots with readable levels support disposal.
+local function compare(link, loc)
 	local slots = SLOT[loc]
-	if not slots then return nil end
-	if not wearable(bag, slot) then return "sell", "you cannot wear it" end
-	local gear = WC.Has("gear", "upgrade") and WC.Use("gear")
-	if gear then
-		local up, why = gear.upgrade(info.hyperlink)
-		if up then return "equip", why end
-		if up == false then return "sell", why end
-	end
-	local main = GetInventoryItemLink("player", 16)
-	local twoHand = main and select(9, C_Item.GetItemInfo(main)) == "INVTYPE_2HWEAPON"
-	local mine = ilvl(info.hyperlink)
-	for _, s in ipairs(slots) do
-		if not (s == 17 and twoHand) then
-			local worn = GetInventoryItemLink("player", s)
-			if not worn then return "equip", "the slot is empty" end
-			if mine > ilvl(worn) then return "equip", ("item level %d over %d"):format(mine, ilvl(worn)) end
+	if not slots or secret(link) or not link then return end
+	local mine = ilvl(link)
+	if not mine then return end
+	local provider = WC.Has("gear", "upgrade") and WC.Use("gear")
+	local better
+	for _, slot in ipairs(slots) do
+		local worn = GetInventoryItemLink("player", slot)
+		if secret(worn) then return end
+		if not worn then
+			local id = GetInventoryItemID("player", slot)
+			if secret(id) or id or slot == 17 then return end
+			better = "the slot is empty"
+		else
+			local level = ilvl(worn)
+			if not level then return end
+			if mine > level then better = ("item level %d over %d"):format(mine, level) end
 		end
 	end
-	return nil
+	if provider then
+		local up, why = provider.upgrade(link)
+		if not secret(up) and type(up) == "boolean" then return up and "equip" or "sell", why end
+		return
+	end
+	if better then return "equip", better end
+	return "sell", "no higher item level than what you wear"
 end
 
 -- items a quest in the log asks for, by name (its item objectives, "2/4 Name"
@@ -161,13 +149,16 @@ end
 -- locked with Simple Controller: Bags (its Lock.lua) stays in its section, but never one for selling
 local verdict
 function E.Verdict(bag, slot)
-	local v, why = verdict(bag, slot)
+	local ok, v, why = pcall(verdict, bag, slot)
+	if not ok then return "keep", "item details unavailable" end
 	if (v == "sell" or v == "auction") and SimpleControllerBags and SimpleControllerBags.Lock.At(bag, slot) then return "keep", "locked" end
 	return v, why
 end
 function verdict(bag, slot)
 	local info = C_Container.GetContainerItemInfo(bag, slot)
-	if not (info and info.itemID) then return "empty" end
+	if secret(info) then return "keep", "item details unavailable" end
+	if not info then return "empty" end
+	if secret(info.itemID) or not info.itemID then return "keep", "item details unavailable" end
 	local id = info.itemID
 	if E.KEEP[id] then return "keep", "a tool or your hearthstone" end
 	local mark = WowCompanionBagsDB and WowCompanionBagsDB.marks and WowCompanionBagsDB.marks[id]
@@ -176,8 +167,8 @@ function verdict(bag, slot)
 	local inSet, sets = C_Container.GetContainerItemEquipmentSetInfo(bag, slot)
 	if inSet then return "sets", sets end
 	if E.ForQuest(bag, slot, info) then return "quest", "for a quest in your log" end
-	if info.quality == 0 then return "sell", "junk" end
 	local _, _, _, loc, _, class = C_Item.GetItemInfoInstant(id)
+	if secret(class) or not class or secret(loc) then return "keep", "item details unavailable" end
 	if class == 1 and loc == "INVTYPE_BAG" then
 		-- a spare no bigger than the smallest bag worn gains nothing
 		local n = WC.BagsEval.SlotsOf and WC.BagsEval.SlotsOf(bag, slot)
@@ -189,16 +180,16 @@ function verdict(bag, slot)
 	local q = C_Container.GetContainerItemQuestInfo(bag, slot)
 	if q and q.isQuestItem then return "quest", "a quest item" end
 	if class == 2 or class == 4 then
-		local v, why = gearVerdict(bag, slot, info, loc)
-		if v == "equip" then return v, why end
-		if v == nil and SLOT[loc] then v, why = "sell", "no better than what you wear" end
+		local v, why = compare(info.hyperlink, loc)
+		if not v then return "keep", "comparison unavailable" end
 		if v == "sell" and worthAuction(info) then return "auction" end
-		if v then return v, why end
+		return v, why
 	end
 	-- the game's own Quest type, before any price: kept for a quest not in the log
 	-- yet (the Lost Pages), and one a quest uses without naming it as an item
 	-- objective (the Eggscilloscope Prototype, "Test the ...") is never posted
 	if class == 12 then return "quest", "a quest item" end
+	if not secret(info.quality) and info.quality == 0 then return "sell", "junk" end
 	if worthAuction(info) then return "auction" end
 	if class == 0 then return "use", "usable" end
 	if class == 7 or class == 9 then return "mats", "a profession good" end
@@ -208,6 +199,7 @@ end
 E.Of = E.Verdict
 
 -- a bag item's slot count, from its tooltip ("10 Slot Bag")
+local tip
 function E.SlotsOf(bag, slot)
 	tip = tip or CreateFrame("GameTooltip", "WCBagsEvalTip", nil, "GameTooltipTemplate")
 	tip:SetOwner(WorldFrame, "ANCHOR_NONE")
