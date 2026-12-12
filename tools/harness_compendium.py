@@ -634,6 +634,7 @@ WC.Market = { LISTING = "([^,;]+),([^,;]+),([^,;]+)[^;]*", Home = function() ret
 	Latest = function(h) return { taken = (NOW or 0) - 2400, items = { [101] = "20,370000,3;12,220000,4", [104] = "5,5000,2" } } end,
 	Series = function(h, id) if h == "Horde" and (id == 101 or id == 104) then return reads(id) end return {} end,
 	Evidence = function(h, id) if id == 101 then return { perDay = 60 } end end,
+	HasItem = function(_, id) return id == 101 or id == 104 or id == 105 end,
 	Items = function() return { 101, 104, 105 } end }
 -- item 101: one worn, eleven in the bags, three more in the bank; item 104 a bag in a bag slot, nowhere
 -- else (the game's plain count is the bags with everything equipped, a bag slot's too: measured)
@@ -642,6 +643,8 @@ GetInventoryItemID = function(unit, slot) return unit == "player" and (slot == 1
 NUM_TOTAL_EQUIPPED_BAG_SLOTS = 5
 C_Container = C_Container or {}
 C_Container.ContainerIDToInventoryID = function(bag) return 30 + bag end
+C_Container.GetContainerNumSlots = function(bag) return bag == 0 and 1 or 0 end
+C_Container.GetContainerItemID = function() return 101 end
 """
 
 

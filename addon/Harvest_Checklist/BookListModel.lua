@@ -136,7 +136,7 @@ local function haulRows(t, scope, hours)
 	end)
 	for _, x in ipairs(ids) do
 		worth = worth + x.worth
-		rows[#rows + 1] = P.itemRow(x.id, join({ ("x%d"):format(x.q), x.worth > 0 and money(x.worth) or nil }, "  "), { whyLines = {
+		rows[#rows + 1] = P.itemRow(x.id, join("  ", ("x%d"):format(x.q), x.worth > 0 and money(x.worth) or nil), { whyLines = {
 			("%d %s"):format(x.q, scope == "session" and "this session" or "in all"),
 			D.Price(x.id) > 0 and ("Each %s now"):format(money(D.Price(x.id))) or "No price known",
 			hours and x.worth > 0 and ("%s an hour"):format(money(x.worth / hours)) or nil } })
@@ -296,8 +296,8 @@ function List.pickRow(e, p, pmap, px, py)
 end
 -- a row's words with its lead (List.pickRow's) before them
 function List.led(it, words)
-	if it.prefix then return join({ it.prefix, words }, "  ") end
-	if it.suffix then return join({ words, it.suffix }, ", ") end
+	if it.prefix then return join("  ", it.prefix, words) end
+	if it.suffix then return join(", ", words, it.suffix) end
 	if not it.lead then return words end
 	if it.tile then return it.lead .. " " .. words end
 	return (words and words ~= "") and (it.lead .. ", " .. words) or it.lead
@@ -381,7 +381,7 @@ function List.professionTrainers(ent, line)
 			local here = pmap and e.maps[pmap]
 			local it = P.thingRow(e, here and pmap or nil, here and true or false, px, py)
 			it.elsewhere = not here
-			if whose == "theirs" and not e.unseen then it.suffix, it.right = "others", join({ it.right, "others" }, ", ") end
+			if whose == "theirs" and not e.unseen then it.suffix, it.right = "others", join(", ", it.right, "others") end
 			items[#items + 1] = it
 		end
 	end
@@ -529,7 +529,7 @@ local function thingList(ent)
 		out[#out + 1] = { heading = s.label, right = s.right, key = "head:" .. s.label, cols = s.cols, kind = "block" }
 		for i, r in ipairs(s.rows) do
 			if i > SHOW and #s.rows > SHOW + 1 then
-				out[#out + 1] = { key = "all:" .. s.label, kind = "door", name = ("All %d %s"):format(#s.rows, s.label:lower()), right = "",
+				out[#out + 1] = { key = "all:" .. s.label, kind = "door", name = ("All %d %s"):format(#s.rows, s.label == "Cast by" and "casters" or s.label:lower()), right = "",
 					go = P.list("section", key .. "|" .. s.label, ("%s: %s"):format(P.thingName(key), s.label)) }
 				break
 			end
@@ -613,8 +613,9 @@ function List.homeItems(ent)
 	out[#out + 1] = { heading = "Everywhere", key = "head:everywhere" }
 	out[#out + 1] = { key = "home:professions", name = "Professions", right = "", icon = [[Interface\Icons\Trade_Engineering]], go = P.list("recipes", nil, "Professions") }
 	out[#out + 1] = { key = "home:zones", name = "Zones", go = P.list("zones", nil, "Zones"), icon = [[Interface\Icons\INV_Misc_Map02]], right = "" }
+	local spells = FX.spells()
 	out[#out + 1] = WC.Row.Door{ key = "home:spells", name = "Spells", go = P.spells(), icon = [[Interface\Icons\INV_Misc_Book_11]],
-		right = S.Count(FX.spells().total) .. "   " .. C.SpellRecent.size .. " recent",
+		right = S.Count(spells.total + #spells.extra) .. "   " .. C.SpellRecent.size .. " recent",
 		rightSample = S.COUNT_SAMPLE .. "   " .. C.SpellRecent.limit .. " recent" }
 	local Mk = Src.Market()
 	if Mk then
@@ -717,7 +718,6 @@ local function model(ent)
 	if place.kind == "map" then
 		-- its first draw the list's rows as just drawn (the push costs no second making of them)
 		local items = place.items or List.of(place.from).items
-
 		return { items = items, map = true }
 	end
 	if place.kind == "thing" then

@@ -688,6 +688,10 @@ WC.Market = {
 		local hist = historyOf(h)
 		return hist and hist.times or {}
 	end,
+	HasItem = function(h, id)
+		local hist = historyOf(h)
+		return hist and (hist.mine[id] or hist.extra and hist.extra[id]) ~= nil
+	end,
 	Items = function(h)
 		local hist, out = historyOf(h), {}
 		if not hist then return out end

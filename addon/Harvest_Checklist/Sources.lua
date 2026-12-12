@@ -8,16 +8,15 @@
 -- tools/test_checklist.py holds every other file of the addon to naming none.
 --   S.HasGround(inst)  whether walking maps of instance map inst are installed (while
 --                    WowCompanion_Travel is not yet loaded, whether it is)
---   S.Ground(inst, x, y, reach, ms)  the walking maps' tile holding world point x, y (x north,
+--   S.Ground(inst, x, y, reach, stop)  the walking maps' tile holding world point x, y (x north,
 --                    y west) of instance map inst, as Travel's T.GroundRead reads it (with reach, an S.Reach
 --                    handle done): kinds, x0, y0 (the tile's least corner), cell size, C (cells a side),
 --                    spread, floors; false for a tile with nothing; nil when it cannot tell; true while
---                    the read, ms milliseconds a call, is not done or the maps not yet loaded (ask again).
+--                    the read, up to deadline stop, is not done or the maps not yet loaded (ask again).
 --                    A cell's byte is s:byte(I * C + J + 1), I cells along x, J along y.
 --                    Travel keeps the tile. A reach holds its filtered reads while they are in progress.
 --   S.Reach(inst, points)  where walks get to on inst, for S.Ground: Travel's T.Reach (from the fixed
---                    places and the points, { x, y, z, ze }), its .got, its .Step(ms) working ms
---                    milliseconds and saying whether it is done (nil: it cannot tell now)
+--                    places and the points, { x, y, z, ze }), its .got, its .Step(stop) working to the same deadline and saying whether it is done (nil: it cannot tell now)
 --   S.EGLink()       EG Link's Forever data (Compendium_EGLink, Efficient Games' players' records,
 --                    CC BY 4.0): its raw table of one string a record (Claims.lua reads it); nil when
 --                    that addon is not loaded. A claim of other players', never a record of ours.
@@ -65,8 +64,7 @@ end
 -- WC.Travel (the addon disabled, or an error in it) says it cannot be had, for the session
 local unloadable = false
 function S.TravelWaits() return not unloadable and S.Travel() == nil and HarvestChecklist.Game.AddOnExists("WowCompanion_Travel") end
--- WowCompanion_Travel loaded, out of a fight (a load is one frame's work: the page's background reader
--- does it, never a draw); true when it was loaded now
+-- Load Travel at world entry, or on demand if login was in combat.
 function S.LoadTravel()
 	if not S.TravelWaits() or InCombatLockdown() then return false end
 	HarvestChecklist.Game.LoadAddOn("WowCompanion_Travel")
@@ -99,38 +97,26 @@ function S.OnKeyboardClosed(fn)
 	end
 end
 
--- Travel's reads go on while more(): ms milliseconds from now, or as long as they take
-local function clock(ms)
-	if not ms then return nil end
-	local stop = debugprofilestop() + ms
-	return function() return debugprofilestop() <= stop end
+-- Share the caller's absolute deadline through map acquisition and tile decoding.
+local function clock(stop)
+	if stop then return function() return debugprofilestop() < stop end end
 end
 
--- The maps of inst: its table, true while they cannot be read yet (Travel or the map's addon loaded,
--- its map-wide part unpacked: each a call of its own, never in a fight), nil when none are installed
-local function maps(inst)
-	local T = S.Travel()
-	if T then return T.WalkMaps(inst) end
-	if not S.TravelWaits() then return nil end
-	S.LoadTravel()
-	return true
-end
 function S.HasGround(inst)
 	local T = S.Travel()
 	if T then return T.HasWalkMaps(inst) end
 	return S.TravelWaits()
 end
 
-function S.Ground(inst, x, y, reach, ms)
-	local d = maps(inst)
-	if d == nil or d == true then return d end
+function S.Ground(inst, x, y, reach, stop)
 	local T = S.Travel()
+	if not T then return nil end
 	local key, x0, y0 = T.TileAt(x, y)
 	if not key then return false end
-	local job = reach and reach.pending[key] or T.GroundRead(inst, key, reach)
+	local job = reach and reach.pending[key] or T.GroundRead(inst, key, reach, clock(stop))
 	if type(job) ~= "table" then return job end
 	if not job.kinds then
-		local ok = job.Step(clock(ms))
+		local ok = job.Step(clock(stop))
 		if reach then reach.pending[key] = ok == false and job or nil end
 		if ok == false then return true end
 		if not ok then return nil end
@@ -139,9 +125,9 @@ function S.Ground(inst, x, y, reach, ms)
 end
 
 function S.Reach(inst, points)
-	if maps(inst) == nil then return nil end
+	S.LoadTravel()
 	local T = S.Travel()
 	local r = T and T.Reach(inst, points)
 	if not r then return nil end
-	return { got = r.got, pending = {}, Step = function(ms) return r.Step(clock(ms)) end }
+	return { got = r.got, pending = {}, Step = function(stop) return r.Step(clock(stop)) end }
 end

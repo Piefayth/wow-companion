@@ -128,6 +128,18 @@ class PageChromeTests(unittest.TestCase):
             for k in pairs(thing) do assert(k=="key" or k=="kind" or k=="name" or k=="menu") end
         """)
 
+    def test_release_compares_typed_terms(self):
+        harness_counter.load().execute("""
+            local R = WC.Row
+            local function offer(expect, macro, revision)
+                return R.Terms({ident="item", mouseToken=revision}, {words="Buy", expect=expect, macro=macro})
+            end
+            assert(R.Same(offer(1, "", 2), offer(1, "", 2)))
+            assert(not R.Same(offer(false), offer(nil)))
+            assert(not R.Same(offer("a|b", "c"), offer("a", "b|c")))
+            assert(not R.Same(offer(1, "", 2), offer(1, "", 3)))
+        """)
+
     def test_confirmation_revalidates_secure_release(self):
         harness_counter.load().execute("""
             WC.Mouse = function() return true end
@@ -135,6 +147,7 @@ class PageChromeTests(unittest.TestCase):
             local owner = {name="TestConfirm", Top=function() return page end, Later=function() end}
             WC.RowOwner(owner.name, owner)
             local dock = WC.VerbDock(PAGE, owner, {wrap=true})
+            assert(dock:Reserve(0)==0 and dock:Reserve(1)<dock:Reserve(2))
             function owner:Draw()
                 dock:Lay({{label="Spend", secure=true, confirm="Spend gold?", token=term,
                     run=function() count=count+1 end}}, "item", 240)

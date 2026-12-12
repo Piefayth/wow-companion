@@ -1,3 +1,4 @@
+-- dev-load: never (the settings page owns mounted frames and their registered callbacks)
 -- The settings page: one column of settings rows in our window, each row one
 -- controller stop (Rows.lua: left and right change it, confirm opens a
 -- dropdown's menu or presses a button, up and down move between rows). The
@@ -33,13 +34,9 @@
 local Page = {}
 WC.SettingsPage = Page
 
--- Kept across this file's second run (WC.Kept): the rows every file added, its own window and Blizzard's
--- AddOns entry. The page itself is built anew by the run, every row's frame made again on it (below),
--- and the page a run before built is hidden for good, the new one shown in its place.
 local K = WC.Kept("SettingsPage")
-K.rows = K.rows or {} -- every row added: { row = the caller's table, frame = once made }
-for _, e in ipairs(K.rows) do e.frame, e.failed = nil, nil end
-local rows = K.rows
+local rows = {}
+K.rows = rows
 local headers = {} -- section name -> its name in the names well
 -- the controls 200 wide: Blizzard's 250 is for a 920-wide Settings window;
 -- in ours it took half of each row and dwarfed the names
@@ -70,7 +67,9 @@ page:Hide()
 -- names down the left on the dark stone, the settings on the light stone, the
 -- focused row's note under them on the dark (its name in gold), so the note
 -- has a place of its own. To the page's edges; fixed while the rows scroll.
-local FOOT, SEAM = 58, WC.Style.SEAM
+local SEAM = WC.Style.SEAM
+local TITLE_TOP, TEXT_GAP, FOOT_PAD = 10, 4, 2
+local FOOT = TITLE_TOP + TEXT_GAP + FOOT_PAD + 3 * WC.Style.SIZE.row
 local band = CreateFrame("Frame", nil, page)
 onFit(function() band:SetPoint("BOTTOMLEFT", SPINE - 2, 0) end)
 band:SetPoint("BOTTOMRIGHT", 0, 0)
@@ -94,13 +93,14 @@ end)
 -- a setting's name and the note's title in LABEL; the section names in HEAD (WC.Style.Heading)
 local LABEL = WC.Style.LABEL
 local bandName = band:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
-bandName:SetPoint("TOPLEFT", LABEL_X, -10) -- on the rows' names' line, LABEL_X and EDGE (both 12) from the note's sides
+bandName:SetPoint("TOPLEFT", LABEL_X, -TITLE_TOP) -- on the rows' names' line, LABEL_X and EDGE (both 12) from the note's sides
 bandName:SetPoint("RIGHT", -EDGE, 0)
 bandName:SetJustifyH("LEFT")
 bandName:SetTextColor(unpack(LABEL))
 local bandText = band:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
-bandText:SetPoint("TOPLEFT", bandName, "BOTTOMLEFT", 0, -4)
-bandText:SetPoint("BOTTOMRIGHT", -EDGE, 2)
+bandText:SetPoint("TOPLEFT", bandName, "BOTTOMLEFT", 0, -TEXT_GAP)
+bandText:SetPoint("RIGHT", -EDGE, 0)
+bandText:SetWordWrap(true)
 bandText:SetJustifyH("LEFT")
 bandText:SetJustifyV("TOP")
 bandText:SetTextColor(1, 1, 1)
@@ -118,11 +118,12 @@ local function describe(row)
 	if row and row.text then
 		bandName:SetText(textOf(row.label))
 		local why = row.off and row.off()
-		bandText:SetText(why and (WC.Style.BAD .. why .. "|r  " .. textOf(row.text)) or textOf(row.text))
+		bandText:SetText(why and (WC.Style.BAD .. why .. "|r\n" .. textOf(row.text)) or textOf(row.text))
 	else
 		bandName:SetText("")
 		bandText:SetText("")
 	end
+	band:SetHeight(math.max(FOOT, math.ceil(bandName:GetStringHeight() + bandText:GetStringHeight()) + TITLE_TOP + TEXT_GAP + FOOT_PAD))
 end
 
 -- the rows and section names above it, in a scroll frame the controller's
@@ -750,8 +751,9 @@ end
 function Page.Remove(section, key)
 	if withdraw(section, key) and page:IsShown() then layout() end
 end
-function Page.Add(row)
-	-- a row that is off takes no change: every way of changing it goes through these
+function Page.Add(definition)
+	local row = {}
+	for k, v in pairs(definition) do row[k] = v end
 	if row.off then
 		for _, verb in ipairs({ "set", "onClick" }) do
 			local fn = row[verb]
@@ -1078,11 +1080,9 @@ end
 -- Blizzard's Settings, AddOns: one category with one button that opens the
 -- page. Registered through Blizzard's addon API; nothing of theirs is opened
 -- or changed by our code.
-if not K.login then
-	K.login = CreateFrame("Frame")
-	K.login:RegisterEvent("PLAYER_LOGIN")
-end
-K.login:SetScript("OnEvent", function()
+local login = CreateFrame("Frame")
+login:RegisterEvent("PLAYER_LOGIN")
+login:SetScript("OnEvent", function()
 	if not (Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory) then return end
 	local canvas = CreateFrame("Frame")
 	local made, open = pcall(CreateFrame, "Button", nil, canvas, "UIPanelButtonTemplate")
@@ -1096,11 +1096,3 @@ K.login:SetScript("OnEvent", function()
 		Settings.RegisterAddOnCategory(Settings.RegisterCanvasLayoutCategory(canvas, "WoW Companion"))
 	end)
 end)
-
--- the page a run before this one built: hidden for good, this one shown where it was
-if K.page and K.page ~= page and K.page:IsShown() then
-	local holder = K.page:GetParent()
-	K.page:Hide()
-	Page.ShowIn(holder, K.padHost)
-end
-K.page = page

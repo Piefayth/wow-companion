@@ -342,7 +342,7 @@ end
 C.BookGuide = GD -- the window test walks the player through a guide
 function GD.intent()
 	local r, g, map = GD.subject()
-	local key = g and ("ground:%d:%d"):format(map, g.cell) or r and keyOf(r.e)
+	local key = g and ("ground:%d:%d"):format(map, g.cell) or r and r.key
 	if key then return key, WC.Aim.Holds("compendium", key), r, g, map end
 end
 function GD.label()

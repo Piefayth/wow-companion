@@ -34,7 +34,7 @@ end
 -- A pending first solve returns nil, true. Stale places answer immediately while being refreshed.
 local places, stale = Store.places, Store.stale -- npc:map -> prepared answer (false: none); dirty answers
 
-Store.checkpoint = Store.checkpoint or { FORMAT = 1 }
+Store.checkpoint = Store.checkpoint or { FORMAT = 2 }
 local KEPT = Store.checkpoint
 -- whether a creature that moves has no walking ground yet (Places' T.Tiers being made, none carried)
 function Store.walksUnknown(p) return p.moved and p.tiers == nil and p.weak == nil end
@@ -65,32 +65,33 @@ local function drained(tier)
 end
 local restale = Store.restale           -- npc:map key -> { e, map, key }: a stale place a row shown asks for
 -- Project continent coordinates onto their zone when the game supplies its bounds.
-local zoneAt = Store.zoneAt -- continent -> { [whole x * 100000 + whole y] -> { map, x, y } or false }
+local zoneAt = Store.zoneAt -- continent -> recorded x -> recorded y -> zone or false
 function Store.zoneOf(map, x, y, cache)
 	if not (map and map > 0 and x and y) then return nil end
 	local wide = Fmt.wide(map)
 	if not wide then return nil, wide == nil end
-	local key = math.floor(x) * 100000 + math.floor(y)
 	cache = cache or zoneAt
-	local at = cache[map] or {}
-	cache[map] = at
-	if at[key] == nil then
+	cache[map] = cache[map] or {}
+	local at = cache[map][x] or {}
+	cache[map][x] = at
+	if at[y] == nil then
 		local z = R.MapAt(map, x / 1000, y / 1000)
 		if not (z and z.mapID and z.mapType) then return nil, true end
-		if z.mapID == map or Fmt.WIDE[z.mapType] then at[key] = false
+		if z.mapID == map or Fmt.WIDE[z.mapType] then at[y] = false
 		else
 			local x0, x1, y0, y1 = R.MapRect(z.mapID, map)
 			if not (x0 and x1 and y0 and y1 and x1 > x0 and y1 > y0) then return nil, true end
-			at[key] = { map = z.mapID, x0 = x0, x1 = x1, y0 = y0, y1 = y1 }
+			at[y] = { map = z.mapID, x0 = x0, x1 = x1, y0 = y0, y1 = y1 }
 		end
 	end
-	return at[key] or nil
+	return at[y] or nil
 end
 local function onZone(rec)
 	return B.OnZone(rec, Store.zoneOf(rec.map, rec.x, rec.y))
 end
 -- Solves and all readers share the frame deadline. A record during a solve marks it stale again.
 C.LoadLog.solves = C.LoadLog.solves or {} -- tier -> { n solved, ms }, most = { key, ms }: the places' cost (work, below)
+T.Floor(function(map, x, y) return C.Ground(map, x, y, Store.sliceEnd) end)
 local function spent() return debugprofilestop() >= Store.sliceEnd end
 local function pace()
 	if spent() then coroutine.yield() end
@@ -584,6 +585,15 @@ local function placeOf(e, map)
 	if e.object then return made("object", e, map, true) end
 	local key = e.npc .. ":" .. map
 	local p = places[key]
+	if p == nil and C.LoadLog.read and C.LoadLog.read.restored then
+		local cache = KEPT.places()
+		if cache[key] then
+			local ok, answer = pcall(R.Unpack, cache[key])
+			if ok and type(answer) == "table" and answer.spots and answer.areas then
+				p, places[key], stale[key] = answer, answer, true
+			else cache[key] = nil end
+		end
+	end
 	-- every place the page shown asks for, found or not: its wait's share is of all of them
 	L.W.awaited[key] = true
 	if p == nil then
@@ -786,32 +796,30 @@ end
 function Store.localItemWork()
 	local li = FX.localItems
 	if li.done or not C.Ready() then return false end
-	if not li.list then
-		local list = {}
-		for _, set in ipairs({ Store.book.npcs, Store.book.objects }) do
-			for _, e in pairs(set) do
-				if e.vendor or e.trainer or (e.gave and next(e.gave)) then
-					list[#list + 1] = e
+	if not li.run then
+		li.run = coroutine.wrap(function()
+			-- Cold folds file each entry as it arrives.
+			if C.LoadLog.read.restored then
+				local list = {}
+				for _, set in ipairs({ Store.book.npcs, Store.book.objects }) do
+					for _, e in pairs(set) do
+						if e.vendor or e.trainer or (e.gave and next(e.gave)) then list[#list + 1] = e end
+						if spent() then coroutine.yield() end
+					end
+				end
+				li.list = list
+				for i, e in ipairs(list) do
+					FX.fileItems(e)
+					li.i = i
+					if spent() then coroutine.yield() end
 				end
 			end
-		end
-		li.list, li.i = list, 0
-		if #list == 0 then
-			li.done, li.list = true, nil
+			li.done, li.list, li.run = true, nil, nil
 			Store.dirty("list")
 			return true
-		end
+		end)
 	end
-	repeat
-		li.i = li.i + 1
-		FX.fileItems(li.list[li.i])
-	until li.i >= #li.list or spent()
-	if li.i >= #li.list then
-		li.done, li.list = true, nil
-		Store.dirty("list")
-		return true
-	end
-	return false
+	return li.run()
 end
 
 L.reader("zones", { words = "Counting the zones",
@@ -832,74 +840,55 @@ function Store.npcChanged(id)
 end
 
 C.OnNpcChanged(Store.npcChanged)
-C.Kept("book", function() return Store.book end, function(b)
-	Store.book = b
-	FX.reset()
-end, true)
--- Restore stale answers immediately. Later packs hold shapes finished after the checkpoint.
--- Only apply packs newer than that checkpoint, for this journal, client build and format.
-function KEPT.later()
+C.Kept("book", Store, "book", nil, true)
+
+-- Solved places are derived from the fold. Keep one independent blob per answer.
+function KEPT.places()
 	local db = HarvestChecklistDB
-	if type(db) ~= "table" then return nil end
 	local _, _, install = Src.HarvestChunks()
 	local k = db.later
 	if not (type(k) == "table" and k.format == KEPT.FORMAT and k.install == install and k.build == R.Build() and type(k.places) == "table") then
-		k = { format = KEPT.FORMAT, install = install, build = R.Build(), n = 0, places = {} }
+		k = { format = KEPT.FORMAT, install = install, build = R.Build(), places = {} }
 		db.later = k
 	end
-	return k
+	return k.places
 end
--- Exclude source lives and regenerable fills and outlines while packing.
+
+-- Keep the displayed extent ready to paint. Omit source lives and the intermediate shapes’ draw lists.
 function KEPT.pack(p)
-	local out = { { p, "movers", p.movers } }
-	local function bare(sh)
-		if type(sh) == "table" then
-			out[#out + 1], out[#out + 2] = { sh, "fill", sh.fill }, { sh, "outline", sh.outline }
+	local function bare(t)
+		local out = {}
+		for k, v in pairs(t) do
+			if k ~= "movers" and k ~= "fill" and k ~= "outline" then out[k] = v end
+		end
+		return out
+	end
+	local out = bare(p)
+	for _, k in ipairs({ "sure", "weak", "apart", "drawn" }) do
+		if type(p[k]) == "table" then out[k] = bare(p[k]) end
+	end
+	for _, k in ipairs({ "areas", "areasApart" }) do
+		if p[k] then
+			out[k] = {}
+			for i, area in ipairs(p[k]) do
+				local a = bare(area)
+				if a.shape then a.shape = bare(a.shape) end
+				out[k][i] = a
+			end
 		end
 	end
-	bare(p.sure); bare(p.weak); bare(p.apart); bare(p.drawn)
-	for _, a in ipairs(p.areas or {}) do bare(a.shape) end
-	for _, a in ipairs(p.areasApart or {}) do bare(a.shape) end
-	for _, o in ipairs(out) do o[1][o[2]] = nil end
-	local packed = R.Pack(p)
-	-- (back in reverse: a shape held twice, its second entry saw it already bare)
-	for i = #out, 1, -1 do out[i][1][out[i][2]] = out[i][3] end
-	return packed
+	return R.Pack(out)
 end
--- Packing gets a separate slice and survives a change of subject.
 function Store.keep(key)
 	Store.want("keep", "keep:" .. key, Store.RANK.keep, function()
-		local later, p = KEPT.later(), places[key]
-		if not (later and p) then return end
-		later.n = later.n + 1
-		later.places[key] = { n = later.n, p = KEPT.pack(p) }
+		local p = places[key]
+		if p then
+			local ok, packed = pcall(KEPT.pack, p)
+			KEPT.places()[key] = ok and packed or nil
+			if not ok then C.LoadLog.placeError = tostring(packed) end
+		end
 	end, places[key])
 end
-C.Kept("solved", function()
-	local later = KEPT.later()
-	KEPT.taken = later and later.n
-	return places
-end, function(kept)
-	for key, p in pairs(kept) do
-		if places[key] == nil then places[key] = p end
-		stale[key] = true
-	end
-	local later = KEPT.later()
-	for key, e in pairs(later and later.places or {}) do
-		local p = R.Unpack(e.p)
-		if type(p) == "table" then
-			places[key], stale[key] = p, true
-		else
-			later.places[key] = nil -- a pack that will not read: the part's place answers
-		end
-	end
-end, nil, function()
-	-- written: what the part took is the checkpoint's now
-	local later = KEPT.later()
-	for key, e in pairs(later and KEPT.taken and later.places or {}) do
-		if e.n <= KEPT.taken then later.places[key] = nil end
-	end
-end)
 function T.PlaceDirty(id, map)
 	local key = id .. ":" .. map
 	if Store.job and Store.job.q.key == key then
@@ -941,7 +930,6 @@ function Store.claimWork()
 			c.mi, c.n = c.mi + 1, c.n + 1
 			local e = c.marks[c.mi]
 			FX.mark(e)
-			FX.answersOf(e)
 		until c.mi >= #c.marks or spent()
 		if c.mi >= #c.marks then c.marks = {} end
 	else
@@ -954,7 +942,7 @@ function Store.claimWork()
 				c.at, c.n = c.at + 1, c.n + 1
 				local claim = (kind == "npc" and C.Claims.Npc or C.Claims.Object)(id)
 				local e = claim and Store.applyClaim(kind, id, claim)
-				if e and FX.ans[e] == false then FX.answersOf(e) end
+				if e then FX.answersOf(e) end
 			end
 		until c.kind > #c.lists or spent()
 		if c.kind > #c.lists then
@@ -1141,7 +1129,7 @@ function Store.openEdge(a, d, map, pace)
 		local k = j * W + i
 		local g = ground[k]
 		while g == nil do
-			g = C.Ground(map, (i + 0.5) * S, (j + 0.5) * S, 2)
+			g = C.Ground(map, (i + 0.5) * S, (j + 0.5) * S, Store.sliceEnd)
 			if g == nil then pace() end
 		end
 		ground[k] = g
@@ -1202,27 +1190,25 @@ function Store.tiersFor(e, map, placed, asker)
 	if not job.parts then job.parts = { 0, T.TiersParts(C.Facts(), map, placed.movers) + 2 } end
 	return nil
 end
--- Keep the previous extent of this subject and look while the new shape is computed.
-function Store.extentFor(sub, placed, w, asker)
-	placed.extent = placed.extent or {}
-	local kept = placed.extent[w.name]
-	local key = "extent:" .. keyOf(sub.e) .. ":" .. sub.map .. ":" .. w.name
+-- Keep the previous extent for this subject while its replacement is computed.
+function Store.extentFor(sub, placed, asker)
+	local kept = placed.extent
+	local key = "extent:" .. keyOf(sub.e) .. ":" .. sub.map
 	if kept ~= nil then
 		Store.extentShown = { key = key, v = kept }
 		return kept
 	end
-	-- meanwhile the last made for the same thing and look stays drawn (each re-solve while farming
+	-- meanwhile the last made for the same thing stays drawn (each re-solve while farming
 	-- made a new place, and its shape blanked for up to 10 s, 2026-12-09)
 	local last = Store.extentShown
 	last = last and last.key == key and last.v or nil
 	local X = C.Extent
 	Store.want(asker, key, Store.RANK.extent, function()
 		local drawn = B.Drawn(placed, pace)
-		local others = w.others and not placed.claimed and Store.othersAt(sub.e, sub.map) or nil
-		local s = drawn and X.Extent(drawn, placed.spots, others and #others > 0 and others or nil, pace) or nil
-		if s and w.close then s = X.Close(s, w.close, pace) end
+		local s = drawn and X.Extent(drawn, placed.spots, nil, pace) or nil
+		if s then s = X.Close(s, 6, pace) end -- close gaps within a 24 yard disc (six 4 yard cells)
 		if s then G.Fill(s, pace) end
-		placed.extent[w.name] = s and { shape = s } or false
+		placed.extent = s and { shape = s } or false
 		if sub.e.npc then Store.keep(sub.e.npc .. ":" .. sub.map) end
 	end, placed)
 	return last

@@ -906,7 +906,7 @@ function WC.ToolPage(p, home, name, messages, events)
 					local selected = tool:InputRow()
 					if tool:Top() ~= page or (selected and selected.ident) ~= ident then return end
 					local now = tool:More(selected)[i]
-					if not WC.Mouse() and scroll:IsVisible() and now and now.label == v.label and now.confirm == v.confirm and now.token == v.token and not now.disabled then
+					if not WC.Mouse() and scroll:IsVisible() and R.Same(v, now) and not now.disabled and not R.Fight(now) then
 						now.run()
 						tool:Draw()
 					end

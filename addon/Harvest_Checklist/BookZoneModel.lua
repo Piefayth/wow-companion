@@ -22,7 +22,7 @@ function Zone.questSections(q)
 	local function section(label, rows, right) if #rows > 0 then out[#out + 1] = { label = label, right = right or tostring(#rows), rows = rows } end end
 	local rows = {}
 	if Q then
-		local kind = join({ Zone.FREQUENCY[Q.frequency], Q.repeatable and "repeatable" or nil, Q.trivial[me()] and "grey to you" or nil }, ", ")
+		local kind = join(", ", Zone.FREQUENCY[Q.frequency], Q.repeatable and "repeatable" or nil, Q.trivial[me()] and "grey to you" or nil)
 		if kind ~= "" then rows[#rows + 1] = { key = "q:kind", kind = "fact", name = "Kind", right = kind } end
 		local line = Q.line and R.QuestLineName(q, Q.lineMap) -- never a bare ID: a line the game names
 		if line then rows[#rows + 1] = { key = "q:line", kind = "fact", name = "Quest line", right = line } end
@@ -57,7 +57,7 @@ function Zone.questSections(q)
 		table.sort(ids)
 		for _, id in ipairs(ids) do
 			local n = list[id]
-			rows[#rows + 1] = itemRow(id, join({ words, n > 1 and ("x%d"):format(n) or nil }, "  "), { key = keyPrefix .. id })
+			rows[#rows + 1] = itemRow(id, join("  ", words, n > 1 and ("x%d"):format(n) or nil), { key = keyPrefix .. id })
 		end
 	end
 	if h then
@@ -106,7 +106,7 @@ function Zone.questSections(q)
 	for _, i in ipairs(objectives) do
 		local tick = mine[i]
 		local count = tick and tick.have and tick.need and ("%d/%d"):format(tick.have, tick.need) or nil
-		local name = join({ R.QuestObjective(q, i) or ("Objective %d"):format(i), count }, "  ")
+		local name = join("  ", R.QuestObjective(q, i) or ("Objective %d"):format(i), count)
 		for _, r in ipairs(P.placeRows("q:tick:" .. i .. ":", Q.done[i], name, ART.log)) do rows[#rows + 1] = r end
 		if not next(Q.done[i]) then rows[#rows + 1] = { key = "q:tick:" .. i, name = name, right = "" } end
 	end
@@ -139,7 +139,7 @@ function Zone.questSections(q)
 		return a.at < b.at
 	end)
 	if Q or #theirs > 0 then
-		local words = join({ Q and "your play" or nil, #theirs > 0 and "other players' records" or nil }, " and ")
+		local words = join(" and ", Q and "your play" or nil, #theirs > 0 and "other players' records" or nil)
 		out[#out + 1] = { label = "How we know", right = "", how = true, rows = { { key = "how", kind = "door", name = "From " .. words, right = "", icon = NOTE_ICON,
 			go = P.thing("questknown:" .. q) } } }
 	end
@@ -459,8 +459,8 @@ function Zone.zoneQuestRows(map)
 	for _, z in ipairs(C.Claims.QuestsOn(map)) do
 		local q, c = z.quest, C.Claims.Quest(z.quest)
 		out[#out + 1] = { key = "quest:" .. q, quest = q, name = c and c.title or "A quest the game has not sent yet", atlas = ART.quest,
-			right = join({ c and c.level and c.level > 0 and ("level %d"):format(c.level) or nil, z.area and (R.AreaName(z.area) or ("area %d"):format(z.area)) or nil,
-				Fmt.otherSide(c and c.side) }, "  "),
+			right = join("  ", c and c.level and c.level > 0 and ("level %d"):format(c.level) or nil, z.area and (R.AreaName(z.area) or ("area %d"):format(z.area)) or nil,
+				Fmt.otherSide(c and c.side)),
 			level = c and c.level or 0, link = { quest = q }, go = P.thing("quest:" .. q), dim = true, resolve = Zone.questName }
 	end
 	table.sort(out, function(a, b) return a.level < b.level or (a.level == b.level and (a.name < b.name or (a.name == b.name and a.key < b.key))) end)
@@ -495,9 +495,9 @@ local function claimQuestObjectiveRows(q, c, qo, questFacts, questLinks, askRows
 	end
 	local actionRows, whereRows = {}, {}
 	for _, g in ipairs(qo.gossip or {}) do
-		local words = join({ g.option and ("option #" .. g.option) or "talk",
+		local words = join(", ", g.option and ("option #" .. g.option) or "talk",
 			g.soon > 0 and ("%dx right before progress"):format(g.soon) or nil,
-			g.before > 0 and ("%dx before end"):format(g.before) or nil }, ", ")
+			g.before > 0 and ("%dx before end"):format(g.before) or nil)
 		local r = P.claimThingRow(g.npc and { npc = g.npc } or { object = g.object }, words)
 		r.key = "cq:gossip:" .. (g.npc and ("n" .. g.npc) or ("o" .. (g.object or 0))) .. ":" .. (g.option or 0)
 		actionRows[#actionRows + 1] = r
@@ -512,10 +512,10 @@ local function claimQuestObjectiveRows(q, c, qo, questFacts, questLinks, askRows
 		for _, tg in ipairs(u.targets or {}) do
 			if tg.kind then genericTargets[#genericTargets + 1] = ("%s (%dx)"):format(tg.kind, tg.count) end
 		end
-		local right = join({ u.spell and R.SpellName(u.spell) or nil,
+		local right = join("  ", u.spell and R.SpellName(u.spell) or nil,
 			u.progressed > 0 and ("%d/%d advanced"):format(u.progressed, u.uses) or plural(u.uses, "use", "uses"),
 			#objParts > 0 and table.concat(objParts, ", ") or nil,
-			#genericTargets > 0 and ("on " .. table.concat(genericTargets, ", ")) or nil }, "  ")
+			#genericTargets > 0 and ("on " .. table.concat(genericTargets, ", ")) or nil)
 		actionRows[#actionRows + 1] = itemRow(u.item, right, { key = "cq:use:" .. u.item, spell = u.spell })
 		for ti, tg in ipairs(u.targets or {}) do
 			if tg.npc or tg.object then
@@ -537,17 +537,17 @@ local function claimQuestObjectiveRows(q, c, qo, questFacts, questLinks, askRows
 		local label = R.QuestObjective(q, idx)
 			or (t.kind and ("%s %d"):format(Zone.OBJ[t.kind] or t.kind, t.idx))
 			or ("Objective %d"):format(t.idx)
-		local detail = join({ t.required and t.required > 0 and ("need " .. t.required) or nil,
-			t.gains > 0 and ("%dx"):format(t.gains) or nil }, ", ")
+		local detail = join(", ", t.required and t.required > 0 and ("need " .. t.required) or nil,
+			t.gains > 0 and ("%dx"):format(t.gains) or nil)
 		local name = label .. " — counter advanced here"
 		local pts = P.placeRows("cq:tick:" .. idx .. ":", t.points or {}, name, ART.log)
 		if #pts > 0 then
 			for _, r in ipairs(pts) do
-				if detail ~= "" then r.right = join({ r.right, detail }, "  ") end
+				if detail ~= "" then r.right = join("  ", r.right, detail) end
 				whereRows[#whereRows + 1] = r
 			end
 		elseif t.gains > 0 then
-			whereRows[#whereRows + 1] = { key = "cq:tick:" .. idx .. ":none", name = name, right = join({ "no map spot", detail }, "  ") }
+			whereRows[#whereRows + 1] = { key = "cq:tick:" .. idx .. ":none", name = name, right = join("  ", "no map spot", detail) }
 		end
 	end
 	if qo.completed and qo.completed.times > 0 then
@@ -568,12 +568,12 @@ function Zone.standingWords(factionId)
 	local live = R.FactionStanding(factionId)
 	if live then
 		local label = live.reaction and R.StandingName(live.reaction) or nil
-		return join({ label, live.standing and tostring(live.standing) or nil }, " ")
+		return join(" ", label, live.standing and tostring(live.standing) or nil)
 	end
 	local rec = Store.book.reps and Store.book.reps[me()] and Store.book.reps[me()][factionId]
 	if rec then
 		local label = rec.reaction and R.StandingName(rec.reaction) or nil
-		return join({ label, rec.standing and tostring(rec.standing) or nil }, " ")
+		return join(" ", label, rec.standing and tostring(rec.standing) or nil)
 	end
 	return nil
 end
@@ -594,36 +594,30 @@ local function claimQuestTurnInRows(ti, out)
 			local note = r.override and ("override %d"):format(r.override) or (r.tier and ("tier %d"):format(r.tier)) or nil
 			local st = Zone.standingWords(r.faction)
 			gives.rows[#gives.rows + 1] = { key = "cq:rewrep:" .. i .. ":" .. r.faction, name = fname,
-				right = join({ val, note and ("(%s)"):format(note) or nil, st and ("now " .. st) or nil }, "  "),
+				right = join("  ", val, note and ("(%s)"):format(note) or nil, st and ("now " .. st) or nil),
 				atlas = "poi-town", go = P.thing("faction:" .. r.faction) }
 		end
 	end
 	if #ti.obs > 0 then
 		local prows = {}
 		for _, o in ipairs(ti.obs) do
-			local cond = join({
-				o.level and ("lvl " .. o.level) or nil,
+			local cond = join(", ", o.level and ("lvl " .. o.level) or nil,
 				o.race,
 				Fmt.SIDE[o.side or ""],
 				o.legacy and "Legacy" or nil,
 				o.diplomat and ("Diplomat " .. o.diplomat) or nil,
 				o.maxLevel and "max level" or nil,
-				o.xpDisabled and "XP off" or nil,
-			}, ", ")
-			local pay = join({
-				o.xp and o.xp > 0 and ("%d XP"):format(o.xp) or nil,
+				o.xpDisabled and "XP off" or nil)
+			local pay = join("  ", o.xp and o.xp > 0 and ("%d XP"):format(o.xp) or nil,
 				o.money and o.money > 0 and money(o.money) or nil,
 				o.repFrom and ("rep via " .. o.repFrom) or nil,
-				o.sources and o.sources > 0 and ("%d+ players"):format(o.sources) or nil,
-			}, "  ")
+				o.sources and o.sources > 0 and ("%d+ players"):format(o.sources) or nil)
 			prows[#prows + 1] = { key = "cq:ti:" .. o.idx, name = cond ~= "" and cond or "Turn-in", right = pay }
 			for ri, r in ipairs(o.rep) do
 				local fname = R.FactionName(r.faction) or ("Faction " .. r.faction)
-				local rwords = join({
-					r.change and ("%s%d rep"):format(r.change >= 0 and "+" or "", r.change) or nil,
+				local rwords = join(", ", r.change and ("%s%d rep"):format(r.change >= 0 and "+" or "", r.change) or nil,
 					r.bonus and ("+%d bonus"):format(r.bonus) or nil,
-					r.to and ("to %d"):format(r.to) or nil,
-				}, ", ")
+					r.to and ("to %d"):format(r.to) or nil)
 				prows[#prows + 1] = { key = "cq:tirep:" .. o.idx .. ":" .. ri .. ":" .. r.faction,
 					name = "  " .. fname, right = rwords, atlas = "poi-town", go = P.thing("faction:" .. r.faction) }
 			end
@@ -693,7 +687,7 @@ function Zone.claimQuestSections(q, gives, takes)
 	if c then
 		local rows = {}
 		for _, it in ipairs(c.items) do rows[#rows + 1] = itemRow(it.item, it.count > 1 and ("x%d"):format(it.count) or "", { key = "cq:item:" .. it.item }) end
-		for _, it in ipairs(c.choices) do rows[#rows + 1] = itemRow(it.item, join({ "a choice", it.count > 1 and ("x%d"):format(it.count) or nil }, "  "), { key = "cq:choice:" .. it.item }) end
+		for _, it in ipairs(c.choices) do rows[#rows + 1] = itemRow(it.item, join("  ", "a choice", it.count > 1 and ("x%d"):format(it.count) or nil), { key = "cq:choice:" .. it.item }) end
 		if c.money and c.money > 0 then rows[#rows + 1] = { key = "cq:money", name = "Coin", right = money(c.money), icon = COIN_ICON } end
 		if #rows > 0 then out[#out + 1] = { label = "Gives", right = "", rows = rows } end
 		local function others(list, ours, label)
@@ -920,7 +914,7 @@ function Zone.factionSections(factionId)
 	if mine then
 		local label = mine.reaction and R.StandingName(mine.reaction) or "Standing"
 		srows[#srows + 1] = { key = "fac:mine", kind = "fact", name = "Recorded standing",
-			right = join({ label, mine.standing and tostring(mine.standing) or nil, mine.t and dayWords(mine.t) or nil }, "  ") }
+			right = join("  ", label, mine.standing and tostring(mine.standing) or nil, mine.t and dayWords(mine.t) or nil) }
 	end
 	if #srows > 0 then out[#out + 1] = { label = "Your standing", right = "", kind = "facts", rows = srows } end
 	local fr = C.Claims.FactionRep(factionId)

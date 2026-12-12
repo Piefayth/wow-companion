@@ -350,15 +350,9 @@ section("skills", function(line, part)
 	line("-- professions and secondary skills, rank / max")
 	part(function()
 		local any = false
-		if GetProfessions and GetProfessionInfo then
-			local profs = { GetProfessions() }
-			for i = 1, 5 do
-				local index = profs[i]
-				if index then
-					local name, _, rank, maxRank = GetProfessionInfo(index)
-					if name then any = true line(("%s %s/%s"):format(name, tostring(rank), tostring(maxRank))) end
-				end
-			end
+		for _, p in ipairs(WC.Professions()) do
+			any = true
+			line(("%s %s/%s"):format(p.name, tostring(p.rank), tostring(p.max)))
 		end
 		if not any and C_SkillInfo and C_SkillInfo.GetNumSkillLines and C_SkillInfo.GetSkillLineInfo then
 			for i = 1, C_SkillInfo.GetNumSkillLines() or 0 do

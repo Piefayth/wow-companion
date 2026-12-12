@@ -203,8 +203,8 @@ def main():
         local recs=made("known:25",25)[1]
         assert(recs.label=="Records" and recs.rows[1].note=="Listed at the auction house, 8 Dec." and recs.rows[2].note=="These facts were gathered on 7 Dec at 21:15.", recs.rows[1].note)
         -- a search's item row: its first way, short; only no known source in slate
-        local it={item=159,name="x"};c.BookItemModel.itemHitFill(it);assert(it.right~="" and not it.unseen, it.right)
-        it={item=424242,name="x"};c.BookItemModel.itemHitFill(it);assert(it.right=="no known source" and it.unseen)
+        local it={item=159,name="x"};c.BookItemModel.itemHit(it);assert(it.right~="" and not it.unseen, it.right)
+        it={item=424242,name="x"};c.BookItemModel.itemHit(it);assert(it.right=="no known source" and it.unseen)
     """)
     # Fresh Compendium instance: item ways & provenance use packed per-item facts immediately while
     # journal/global claims are unfinished, settle right after local item indexing without waiting on
@@ -274,13 +274,13 @@ def main():
         WC.Has = function(cap, method) return PROVIDED[cap] and PROVIDED[cap][method] ~= nil end
         WC.Use = function(cap) return PROVIDED[cap] or {} end
         C_Item.IsItemDataCachedByID = C_Item.IsItemDataCachedByID or function() return false end
-        assert(WC.Has("compendium", "bankAge"))
+        assert(WC.Has("compendium", "bankState"))
         local b = c.BookStore.book
         b.banked = { [HarvestCharacterDB.id] = NOW - 7200 }
         local held = WC.LiveValue.Read({ kind = "bag_count", id = 101, label = "Bags" })
         local bank = WC.LiveValue.Read({ kind = "bank_count", id = 101, label = "Bank" })
         assert(held.value == "11", "bag_count uses the shared inventory reader split: " .. tostring(held.value))
-        assert(bank.value == "3" and bank.rows and bank.rows[2].label == "Bank read" and bank.rows[2].value == "2 h ago", "bank_count uses the shared inventory reader + MK.bankAge: " .. tostring(bank.value))
+        assert(bank.value == "3" and bank.rows and bank.rows[2].label == "Bank read" and bank.rows[2].value == "2 h ago", "bank_count uses the shared inventory reader + MK.bankState: " .. tostring(bank.value))
         local wornOnly = WC.LiveValue.Read({ kind = "bag_count", id = 104, label = "Equipped bag" })
         assert(wornOnly.value == "0", "bag_count excludes equipped bag slot 104: " .. tostring(wornOnly.value))
     """)

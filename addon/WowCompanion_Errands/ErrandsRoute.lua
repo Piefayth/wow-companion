@@ -1,3 +1,4 @@
+-- dev-load: never (the mounted route owns a tool page, event listeners and a map)
 -- The Errands tab (player/research/window-information-design-2026-12-04.md, section 4): a route.
 -- Errands are used with the window closed: the arrow carries the stop and its next step. The tab is
 -- where a plan is read before setting out and checked off: an itinerary. Its front is the plans
@@ -90,7 +91,7 @@ end
 
 -- a step's words: the errand's own text (an agent's words, never an ID of ours)
 local function stepName(e)
-	return e.text or "A step"
+	return ((e.text or "A step"):gsub("(%d+) ([hms])%f[%A]", "%1%2"))
 end
 
 local function selectErrand(row) E.Select(row and row.e) end

@@ -118,7 +118,7 @@ function Item.itemSections(id, links)
 	local waySections = Item.itemWays(id)
 	out[#out + 1] = Item.getItSection(id, waySections, links and links.buy)
 	-- yours, each place apart: in the bags (a door to Sell when openable, else a fact), equipped,
-	-- in the bank (its age said while it is shut, MK.bankAge), and active auctions up.
+	-- in the bank (its age said while it is shut, MK.bankState), and active auctions up.
 	-- Actionable Sell door stands first, passive holdings below, so doors and facts never interleave.
 	local yoursRows = {}
 	local held = WC.LiveValue.Held(id)
@@ -130,7 +130,7 @@ function Item.itemSections(id, links)
 	if held and held.bags > 0 and not sellLink then
 		yoursRows[#yoursRows + 1] = { key = "yours:bags", kind = "fact", name = ("%d in bags"):format(held.bags), right = "", atlas = "bags-icon" }
 	end
-	if held and (held.bank or 0) > 0 then yoursRows[#yoursRows + 1] = { key = "yours:bank", kind = "fact", name = ("%d in bank"):format(held.bank), right = MK.bankAge() or "", atlas = "bags-icon" } end
+	if held and (held.bank or 0) > 0 then yoursRows[#yoursRows + 1] = { key = "yours:bank", kind = "fact", name = ("%d in bank"):format(held.bank), right = (MK.bankState() or {}).age or "", atlas = "bags-icon" } end
 	local T = Src.Trade()
 	local up = 0
 	for _, a in pairs(T and T.Listings and T.Listings() or {}) do
@@ -141,7 +141,8 @@ function Item.itemSections(id, links)
 	-- its price at each house read: the reads as a chart, the facts as rows; a house never read a gap
 	local Mk = Src.Market()
 	if Mk then
-		local f = MK.facts(q and q.house or MK.house(), id, true)
+		local house = q and q.house or MK.house()
+		local f = MK.facts(house, id, true)
 		local rows = {}
 		if q then
 			rows[1] = { key = "price:quote", note = MK.quoteWords(q) }
@@ -150,17 +151,16 @@ function Item.itemSections(id, links)
 		end
 		-- History and the shop are destinations, independent of a pending or empty listing check.
 		if q or f.count > 0 then
-			rows[#rows + 1] = { key = "price:history", name = "History", right = plural(f.count, "scan", "scans"), go = P.chart(id, q and q.house) }
+			rows[#rows + 1] = { key = "price:history", name = "History", right = plural(f.count, "scan", "scans"), go = P.chart(id, house) }
 			if (q or f.cheapest) and links and links.buy then
 				rows[#rows + 1] = { key = "price:now", name = "View listings", right = q and "" or ("Last scan: %s, %d up"):format(money(f.cheapest), f.up),
 					go = { kind = "link", open = "buy", arg = id, name = "Buy" } }
 			end
 			out[#out + 1] = { label = "Price", right = q and MK.quoteLabel(q) or f.read and MK.ago(f.read) or "", rows = rows }
 		end
-		-- when it sells: the units seen leaving the house, by the part of the day of the read that saw
-		-- them gone (a read sees what left since the one before, so a part of the day is when it was seen)
+		-- Each disappearance belongs to the scan that observed it.
 		local parts, gone = { 0, 0, 0, 0 }, 0
-		for _, r in ipairs(Mk.Series(MK.house(), id)) do
+		for _, r in ipairs(Mk.Series(house, id)) do
 			if (r.gone or 0) > 0 then
 				local hour = tonumber(date("%H", r.taken)) or 0
 				local k = math.floor(hour / 6) + 1
@@ -171,7 +171,7 @@ function Item.itemSections(id, links)
 		-- rows of "Night, 0 to 6 ... 26%" were "hard to parse"; a share of a few units claims more than
 		-- the sample holds, so the counts)
 		if gone > 0 then
-			out[#out + 1] = { label = "When it sells", right = plural(gone, "unit seen gone", "units seen gone"),
+			out[#out + 1] = { label = "Units seen gone", right = "By time of scan",
 				rows = { { note = "", bars = parts, key = "sells:bars" } } }
 		end
 		for _, h in ipairs(MK.houses()) do
@@ -649,7 +649,7 @@ function Item.recipePeek(spell)
 	if made then
 		local name = R.ItemName(made) or C.Claims.ItemName(made)
 		local what = itemEssentials(made)
-		if (count or 1) > 1 then what = join({ ("x%g"):format(count), what }, " · ") end
+		if (count or 1) > 1 then what = join(" · ", ("x%g"):format(count), what) end
 		if name and name ~= r[1] then
 			fact("Makes", name)
 			if what ~= "" then fact("Makes", what, nil, true) end

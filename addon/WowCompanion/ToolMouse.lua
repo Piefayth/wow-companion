@@ -8,7 +8,7 @@ function WC.ToolMouse(tool, p)
 	local function extra(it, m)
 		if m.command then
 			local a = WC.RowAction(m.command, m.command.action, m.command.key)
-			a.hold, a.confirm = m.command.action.hold, a.label .. " ? " .. it.name
+			a.confirm = a.label .. " ? " .. it.name
 			return a
 		end
 		return { label = m[1], run = function() m[2](it) end, hold = m.hold,
@@ -55,8 +55,7 @@ function WC.ToolMouse(tool, p)
 				self:Draw()
 				local now = current()[i]
 				if self:Top() == page and owner.entry and owner.entry.ident == ident and (it.kind ~= "thing" or self.chosen == ident)
-					and p:IsVisible() and WC.Mouse() and now and now.label == v.label and now.token == v.token
-					and now.confirm == v.confirm and not now.disabled and not WC.Row.Fight(now) then
+					and p:IsVisible() and WC.Mouse() and WC.Row.Same(v, now) and not now.disabled and not WC.Row.Fight(now) then
 					self:Act(now, ident)
 				end
 			end
@@ -89,7 +88,8 @@ function WC.ToolMouse(tool, p)
 			dock.frame:ClearAllPoints()
 			dock.frame:SetPoint("BOTTOMLEFT", self.body, "BOTTOMRIGHT", -self.detailWidth, 0)
 			dock.frame:SetPoint("BOTTOMRIGHT", self.body, "BOTTOMRIGHT")
-			self.verbHeight = dock.height + 6
+			local height = dock:Reserve(self.items.verbRows or 0)
+			if height > 0 then self.verbHeight = height + 6 end
 			dock:Lay(self.verbs, shown and shown.ident, self.detailWidth)
 		else
 			self.confirming = nil

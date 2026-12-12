@@ -281,7 +281,9 @@ H.Events("Windows", {
 	LOOT_CLOSED = function()
 		local tie = M.Shut(H.model, GetServerTime(), H.Group(), can, true)
 		if tie == "wait" then
+			local pending = H.model.empty
 			C_Timer.After(0.5, function()
+				if H.model.empty ~= pending then return end
 				local settled = M.Shut(H.model, GetServerTime(), H.Group(), can)
 				if settled then H.Count("empty." .. settled) end
 			end)

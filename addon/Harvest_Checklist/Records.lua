@@ -102,7 +102,7 @@ local function line(text, head, fn, kinds)
 end
 
 -- A chunk read a part at a time: R.Reader(text) gives read(fn, stop), which calls fn(rec, time)
--- for each line from where it last stopped, in order, until stop() (asked every few lines)
+-- for each line from where it last stopped, in order, until stop()
 -- says to stop; true once every line is read (and a second function: how many of the text's
 -- bytes are read so far, for a reader's progress). rec is the record as Harvest made it (a source
 -- as src and id; "-" as nil), time the server's when the line was written (its session
@@ -110,17 +110,14 @@ end
 -- too (kind "session", its key=value words as the text the game gave, as a live one's, time
 -- and schema as numbers). Kinds this schema does not know are passed over, and with kinds
 -- ({ [kind] = true }) every kind it does not hold but the session header.
-local EVERY = 16 -- lines between asks of stop()
 function R.Reader(text, kinds)
 	local at, head = 1, {}
 	return function(fn, stop)
-		local n = 0
 		while at <= #text do
-			n = n + 1
-			if stop and n % EVERY == 0 and stop() then return false end
 			local e = text:find("\n", at, true) or #text + 1
 			if e > at then line(text:sub(at, e - 1), head, fn, kinds) end
 			at = e + 1
+			if stop and stop() then return false end
 		end
 		return true
 	end, function() return math.min(at - 1, #text) end

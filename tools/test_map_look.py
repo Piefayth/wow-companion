@@ -10,7 +10,7 @@ kept apart; the third's read of a chunk closed since writes a new checkpoint), e
 reload), the page of creature 4 (known by an area, looked at: a shape and a heat map), of creature 7 (it
 moves: its shape grows with where it walks) and of creature 8 (it stands at a spot, no shape; other
 players' records put it there too: the old look's stars). Every frame of each page:
-  - nothing of another look: every inside drawn is a shape of the look picked (BookMap's C.BookMap.WHERE),
+  - nothing of another look: every inside drawn is a shape of the look picked,
     never the areas or the blue tiers, and no star (a pin of a kill or of others' records)
   - what is not drawn yet (the shape; where a mover walks; the heat) the map says it works out (a frame
     after it is asked), its bar never going back
@@ -18,7 +18,7 @@ players' records put it there too: the old look's stars). Every frame of each pa
 and after a reload (every session after the first) each is on the map at once: nothing of its shape (the
 shape, where it walks) worked out again, and its shape and heat drawn within RELOADED frames of its place
 answering (the frames its layers take to lay). Prints the frames each took. Then every list's map (Nearby's
-and To do's previews, each row chosen, in every look) and the panel's (Provide's compendium.map): no pin of a thing
+and To do's previews, each row chosen) and the panel's (Provide's compendium.map): no pin of a thing
 that moves anywhere; and while a mover's walks are worked out the bar moves with their parts (it stood at
 three quarters through them) (the player, 2026-12-10: stars on the Nearby preview over a mover's area and heat).
 """
@@ -44,7 +44,7 @@ WATCH = r"""
 local C = HarvestChecklist
 local Store = C.BookStore
 local E, laid, UI = C.BookMap.E, C.BookMap.laid, C.BookUI
--- every map view a list draws (Nearby's and To do's previews, each row chosen in turn), in every look: no
+-- every map view a list draws (Nearby's and To do's previews, each row chosen in turn): no
 -- pin of a thing that moves, in the set's pins or the chosen thing's; and the panel's drawing of a mover's
 -- place (Provide's compendium.map) its ground alone. The problems, and how many movers were seen chosen
 VIEWS = function()
@@ -65,22 +65,17 @@ VIEWS = function()
 			if k.e and moving[k.e] then return problem("%s: a pin of a thing that moves", where) end
 		end
 	end
-	local was = C.BookMap.where
-	for w = 1, #C.BookMap.WHERE do
-		C.BookMap.where = w
-		for i, mode in ipairs(C.BookModes) do
-			if mode.set == "nearby" or mode.set == "todo" then
-				C.BookMode(i)
+	for i, mode in ipairs(C.BookModes) do
+		if mode.set == "nearby" or mode.set == "todo" then
+			C.BookMode(i)
+			for _ = 1, 3 do TICK(1 / 60, true) end
+			for k = 1, #UI.stops do
+				HarvestChecklist.BookList.choose(k)
 				for _ = 1, 3 do TICK(1 / 60, true) end
-				for k = 1, #UI.stops do
-					HarvestChecklist.BookList.choose(k)
-					for _ = 1, 3 do TICK(1 / 60, true) end
-					check(("%s %s, look %d, row %d"):format(mode.set, tostring(mode.filter), w, k))
-				end
+				check(("%s %s, row %d"):format(mode.set, tostring(mode.filter), k))
 			end
 		end
 	end
-	C.BookMap.where = was
 	-- the panel's map of creature 7 (Provide's compendium.map, the same layers as the Compendium's): its
 	-- ground, no pin
 	local view

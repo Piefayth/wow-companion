@@ -50,17 +50,15 @@ MV.__index = MV
 
 function MV:StopLay()
 	self.layCo, self.layingSig = nil, nil
-	if self.layFrame then self.layFrame:SetScript("OnUpdate", nil) end
 end
 
-function MV:StepLay()
+function MV:StepLay(stop)
 	local co = self.layCo
 	if not co then
 		self:StopLay()
 		return true
 	end
-	local nowFn = debugprofilestop
-	self.layStop = nowFn and (nowFn() + WC.SLICE) or nil
+	self.layStop = stop
 	local ok, err = coroutine.resume(co)
 	if not ok then
 		self:StopLay()
@@ -236,12 +234,9 @@ function MV:Draw(spec, width, maxHeight)
 	end
 	if not sameShapes then
 		self:StopLay()
-		-- Clear stale geometry immediately when switching maps or emptying shapes
-		if #shapeEntries == 0 or not (prev and prev.map == map) then
-			for i = 1, #shapeFills do shapeFills[i]:Hide() end
-			for i = 1, #shapeLines do shapeLines[i]:Hide() end
-			self.shapeFillCount, self.shapeLineCount = 0, 0
-		end
+		for i = 1, self.shapeFillCount or 0 do shapeFills[i]:Hide() end
+		for i = 1, self.shapeLineCount or 0 do shapeLines[i]:Hide() end
+		self.shapeFillCount, self.shapeLineCount = 0, 0
 		self.shapeSig = nil
 		local sig = { map = map, ox = ox, oy = oy, aw = aw, ah = ah, scale = scale, entries = shapeEntries }
 		if #shapeEntries == 0 then
@@ -345,15 +340,11 @@ function MV:Draw(spec, width, maxHeight)
 						end
 					end
 				end
-				for i = fillN + 1, #shapeFills do shapeFills[i]:Hide() end
-				for i = lineN + 1, #shapeLines do shapeLines[i]:Hide() end
 				mv.shapeFillCount, mv.shapeLineCount = fillN, lineN
 				mv.shapeSig = sig
 			end)
-			if not self:StepLay() then
-				if not self.layFrame then self.layFrame = WC.ChildFrame("Frame", f, true) end
-				self.layFrame:SetScript("OnUpdate", function() mv:StepLay() end)
-			end
+			self.job = self.job or function(stop) return mv:StepLay(stop) end
+			WC.Background(self.job, nil, true, true)
 		end
 	end
 

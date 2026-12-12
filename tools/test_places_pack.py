@@ -552,7 +552,7 @@ CompendiumPlaces = {
         - drawMap suppresses selected fused creature's legacy pins from sub.set.
         - UI.marks frame level sits strictly above UI.shapes + laid.RANK.open.
         - noMap() clears E.heatKey, E.drawn, E.weak, E.fused when frame() fails.
-        - Switching looks on the same creature cancels previously queued legacy occupancy jobs.
+        - Switching subjects cancels previously queued legacy occupancy jobs.
         """
         lua = _load_bookmap_lua()
         lua.execute("""
@@ -581,7 +581,7 @@ CompendiumPlaces = {
             local E = C.BookMap.E
             local laid = C.BookMap.laid
             local f = C.Facts()
-            C.BookMap.where = #C.BookMap.WHERE -- Fused look
+
             local header = {
                 kind = "session", schema = 22,
                 nameplateShowFriendlyNpcs = "1", nameplateShowEnemies = "1",
@@ -629,17 +629,17 @@ CompendiumPlaces = {
             -- 5. Z-order: UI.marks sits strictly above UI.shapes + laid.RANK.open
             local marksAboveEdge = UI.marks:GetFrameLevel() > UI.shapes:GetFrameLevel() + laid.RANK.open
 
-            -- 6. Look switch on the same creature cancels previously queued legacy occupancy job
-            C.BookMap.where = 1 -- "As before"
-            C.BookMap.placeLayers({ e = { npc = 11737, maps = { [1451] = 1900 } }, map = 1451, placed = { spots = {}, areas = {} } }, { marks = {} }, "map", true)
+            -- 6. Switching subjects cancels previously queued legacy occupancy job
+
+            C.BookMap.placeLayers({ e = { npc = 99999, maps = { [1451] = 1900 } }, map = 1451, placed = { spots = {}, areas = {} } }, { marks = {} }, "map", true)
             Store.want("map", "occupancy:11737:1451", Store.RANK.occupancy, function() end, "11737:1451")
             local hadOccBeforeSwitch = Store.jobs["occupancy:11737:1451"] ~= nil
-            C.BookMap.where = #C.BookMap.WHERE -- "Fused"
+
             C.BookMap.placeLayers({ e = { npc = 11737, maps = { [1451] = 1900 } }, map = 1451, placed = { spots = {}, areas = {} } }, { marks = {} }, "map", true)
             local hadOccAfterSwitch = Store.jobs["occupancy:11737:1451"] ~= nil
 
             -- 7. noMap() clears stale E.heatKey / E.drawn / E.weak when frame() fails after a legacy draw
-            C.BookMap.where = 1
+
             C.BookMap.drawMap({ e = { npc = 99999, maps = { [1451] = 1900 } }, map = 1451, placed = { spots = { { x = 100, y = 100 } }, areas = {} } })
             local heatBeforeFail = E.heatKey ~= nil
             FAIL_FRAME = true
@@ -683,7 +683,7 @@ CompendiumPlaces = {
                 preservedFalse = preservedD == false,
                 -- 10. Nil-placed rendering (Provide.lua pattern): valid settled fused entry renders even when placed == nil
                 nilPlacedFused = (function()
-                    C.BookMap.where = #C.BookMap.WHERE
+
                     local lNil = { marks = {} }
                     C.BookMap.placeLayers({ e = { npc = 11737, maps = { [1451] = 1900 } }, map = 1451, placed = nil }, lNil, "panel")
                     Store.runAllJobs()
@@ -723,6 +723,8 @@ CompendiumPlaces = {
         lua = _load_bookmap_lua()
         lua.execute("""
 local _clock = 0
+function WC.Background(job) DRAW = job end
+function FRAME() return DRAW(debugprofilestop() + WC.SLICE) end
 function debugprofilestop()
     _clock = _clock + 0.8
     return _clock
@@ -749,7 +751,7 @@ for _, v in ipairs(rgba) do assert(type(v) == "number") end
             local frames = 1
             while mv.layCo do
                 frames = frames + 1
-                mv.layFrame:GetScript("OnUpdate")(mv.layFrame, 0.016)
+                FRAME()
                 assert(frames <= 301)
             end
             local fillCount = mv.shapeFillCount
@@ -758,13 +760,17 @@ for _, v in ipairs(rgba) do assert(type(v) == "number") end
             local colorMatch = c1 and math.abs(c1[1] - rExp) < 1e-6 and math.abs(c1[2] - gExp) < 1e-6
                 and math.abs(c1[3] - bExp) < 1e-6 and math.abs(c1[4] - aExp) < 1e-6
 
+            -- A new generation cannot show even one tail from the old subject.
+            mv:Draw({ map = 1451, areas = {{mw=1000,mh=1000,fused={rows={rows[1],rows[2]}}}} },240,160)
+            FRAME()
+            assert(mv.layCo and not mv.shapeFills[300]:IsShown())
             -- Start another lay and cancel mid-flight via Hide()
             mv:Draw({ map = 1454, areas = { { mw = 1000, mh = 1000, fused = view, fusedDim = true } } }, 240, 160)
             local hadCo = mv.layCo ~= nil
             mv:Hide()
-            local cancelled = mv.layCo == nil and mv.layFrame:GetScript("OnUpdate") == nil
+            local cancelled = mv.layCo == nil and FRAME()
             mv:Draw({map=1454, areas={{mw=1000,mh=1000,fused=view,fusedDim=true}}},240,160)
-            while mv.layCo do mv.layFrame:GetScript("OnUpdate")() end
+            while mv.layCo do FRAME() end
             assert(mv.shapeFillCount == 300 and mv.shapeSig and not mv.layingSig)
             for _, t in ipairs(mv.shapeFills) do assert(t:IsShown()) end
 
@@ -801,7 +807,7 @@ local e = assert(Store.book.npcs[npc])
 e.maps[MAP] = nil
 C.BookStore.placeOf = function() error("unexpected legacy placement lookup") end
 CompendiumPlaces = {mine={schema=3, step=4, cutoff=NOW, kernels={home=DELTA}, entries={[npc..":"..MAP]=RAW}}}
-C.BookMap.where = #C.BookMap.WHERE
+
 local function see(time)
     T.Add(C.Facts(), {kind="vendor",npc=npc,map=MAP,x=500,y=500},time,1)
 end

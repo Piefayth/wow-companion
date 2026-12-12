@@ -9,13 +9,10 @@ local state = WC.Kept("HarvestChecklist/Creatures")
 state.facts = state.facts or T.Facts()
 -- the maps' sizes T.When measures a holiday's chances in (Checklist.lua's, false for none)
 T.Sizes(C.Map)
--- the walking maps' ground for the solver's tiers (Places' T.Floor): false only where they say none,
--- nil while its tile is read (a millisecond of reading a call)
-T.Floor(function(map, x, y) return C.Ground(map, x, y, 1) end)
 -- what Harvest's records say of where creatures stood: the Compendium's places (T.Places) read them
 function C.Facts() return state.facts end
 -- kept by the journal's checkpoint (Checkpoint.lua)
-C.Kept("places", function() return T.Kept(state.facts) end, function(saved) state.facts = saved end)
+C.Kept("places", state, "facts", T.Kept)
 if not state.listening then
 	state.listening = true
 	C.OnRecord(function(rec, time, _, reach, scope, events) T.Add(state.facts, rec, time, scope, reach, events) end, T.KINDS)

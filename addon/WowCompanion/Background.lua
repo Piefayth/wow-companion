@@ -6,9 +6,9 @@
 -- slice. The ordinary round-robin cursor is preserved while it waits. A callback runs
 -- at most once per frame, even when it yields before the deadline.
 WC.SLICE = 3
-local RUSH_SLICE, RUSH_MS, FRAME_MS, MIN_SLICE = 6, 2000, 16.67, 0.5
+local FRAME_MS, MIN_SLICE = 1000 / 60, 0.5 -- 60 Hz target and minimum job turn
 -- The queues and their runner, kept across this file's second run (WC.Kept): a job queued before it
--- goes on. K.rushUntil, K.lastStart, K.slice, K.turnAt, K.lastSpent: the slice's clock.
+-- goes on. K.lastStart, K.slice, K.turnAt, K.lastSpent: the slice's clock.
 local K = WC.Kept("Background")
 -- queued: job -> its queue; moves: the jobs to move, in the order asked, each job -> the queue it goes to
 -- (a list: a table keyed by functions walks in their addresses' order, another each session)
@@ -63,8 +63,7 @@ local function hasCombatJobs()
 	return false
 end
 local function headroom(start)
-	local cap = (K.rushUntil and start < K.rushUntil) and math.max(WC.SLICE, RUSH_SLICE) or WC.SLICE
-	if K.rushUntil and start >= K.rushUntil then K.rushUntil = nil end
+	local cap = WC.SLICE
 	if not K.lastStart then return cap end
 	local dt = start - K.lastStart
 	if dt <= 17.5 or dt >= 100 then return cap end
@@ -100,9 +99,10 @@ K.runner:SetScript("OnUpdate", function(self)
 		K.jobsFirst = not K.jobsFirst
 	end
 	if draws then
-		local fns = K.first
-		K.first, K.firstSet = {}, {}
-		for _, fn in ipairs(fns) do
+		for _ = 1, #K.first do
+			if debugprofilestop() >= start + slice then break end
+			local fn = table.remove(K.first, 1)
+			K.firstSet[fn] = nil
 			last = fn
 			local ok, err
 			if WC.Perf and WC.Perf.Call then ok, err = WC.Perf.Call("draw " .. (K.names[fn] or "?"), fn)
@@ -144,9 +144,6 @@ end
 -- this frame's slice: when it began (debugprofilestop), its ms and when the job running now was given its turn,
 -- for a job's own account of what it got
 function WC.Slice() return K.lastStart, K.slice, K.turnAt end
-function WC.Rush(on)
-	K.rushUntil = on and (debugprofilestop() + RUSH_MS) or nil
-end
 -- A job is in the queue it was last asked for: one the player has come to wait on (direction) moves to
 -- the first use of the slice, and back when asked without (the Compendium's while its page shown waits),
 -- moved as the next frame begins (never inside a queue's turn). combat: opt in to run during combat

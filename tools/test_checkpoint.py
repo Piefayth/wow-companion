@@ -11,9 +11,7 @@ it), other players' claims applied as soon as the book is written; then a new se
 whole journal from it (B), and one of the chunks up to the cut (folding none, writing none). The
 checkpoints A and B wrote are read back and compared, and every map whose ground the restore brought has
 its stamp grown (what was laid from the ground before is laid again). First, trees whose nodes end on every
-side of a row's and a page's end, empty tables after it, written and read back whole; a part that changes
-between the writer's slices (every key dropped and new ones added, a rehash) written as it stood, never
-"invalid key to 'next'"; and a write that fails (a page that would not pack) said once, the last
+side of a row's and a page's end, empty tables after it, written and read back whole; an immutable part traversed over many slices and a write that fails (a page that would not pack) said once, the last
 checkpoint kept, and the read going on to fold the live records and apply the claims. The client's encoding is
 luagame.ENCODING's (CBOR, deflate and Base64, as the client's)."""
 import os
@@ -147,33 +145,23 @@ end
 """
 
 
-# a part changing between every slice of the writer: its root's keys and every large node's (pushed to be
-# walked later) dropped and as many new ones added, so a walk resumed over them would meet a key gone
-# ("invalid key to 'next'"); the tree written is the one each table was as the writer came to it
-CHANGING = r"""
-local big, larges = {}, {}
-for i = 1, 2000 do big["k" .. i] = { n = i, inner = { i, i + 1 } } end
-for i = 1, 12 do
-	local l = {}
-	for j = 1, 600 do l["f" .. j] = j end
-	big["l" .. i], larges[i] = l, l
-end
-local w = WRITER({ part = big })
+# The journal owner holds the part through release, with derived answers stored separately.
+PACED = r"""
+local big = {}
+for i = 1, 10000 do big[i] = { n = i } end
+local w = WRITER({part = big})
 local round, done, out, why = 0
 repeat
-	done, out, why = w(function() return true end)
-	round = round + 1
-	for _, t in ipairs({ big, unpack(larges) }) do
-		local keys = {}
-		for k in pairs(t) do keys[#keys + 1] = k end
-		for _, k in ipairs(keys) do t[k] = nil end
-		for i = 1, #keys do t["r" .. round .. "_" .. i] = { n = i } end
-	end
+    done, out, why = w(function() return true end)
+    round = round + 1
 until done
 assert(out, why)
-assert(round > 3, "written in " .. round .. " slices")
-TREE(READ(out))
+assert(round > 3)
+local back = READ(out)
+TREE(back)
+assert(loadstring(SAME)()(back, {part=big}))
 """
+
 
 # a write whose pages will not pack: said once, the last checkpoint kept, every part released, and the
 # read going on (the live record held while it wrote folded, the claims applied)
@@ -232,8 +220,21 @@ def main():
     ends.globals().SAME, ends.globals().SIZES = SAME, ends.table_from(sizes)
     ends.execute(ENDS)
     print(f"  nodes of {len(sizes)} sizes about every {split} fields, empty tables after: read back whole", flush=True)
-    ends.execute(CHANGING)
-    print("  a part changing between the writer's slices: written as it stood", flush=True)
+    ends.execute(PACED)
+    ends.execute("""
+        local c=HarvestChecklist
+        local place={movers={},areas={{shape={fill={},outline={}}}}}
+        local original=c.Game.Pack
+        c.Game.Pack=function(v)
+            assert(not v.movers and not v.areas[1].shape.fill)
+            error("packing unavailable")
+        end
+        local ok,why=pcall(c.BookStore.checkpoint.pack,place)
+        c.Game.Pack=original
+        assert(not ok and tostring(why):find("packing unavailable"))
+        assert(place.movers and place.areas[1].shape.fill and place.areas[1].shape.outline)
+    """)
+    print("  a held part traversed over many slices", flush=True)
     rnd = random.Random(seed)
     done, failed = 0, False
     while done < runs:
@@ -272,9 +273,7 @@ def main():
         later.execute("""local same = loadstring(SAME)()
             local a, b = READ(ALL), READ(HarvestChecklistDB.checkpoint)
             TREE(a)
-            -- (the places solved are what each session asked for: kept, never the fold)
-            assert(type(a.solved) == "table" and type(b.solved) == "table")
-            a.solved, b.solved = nil, nil
+            assert(not a.solved and not b.solved)  -- mutable answers are independent of the fold
             same(a, b)
             -- claims applied over the live book (as soon as the book was written), none into the book written
             FRAMES_UNTIL(function() return HarvestChecklist.BookIndex.claimsDone end, 200000)
@@ -286,6 +285,14 @@ def main():
             for _, set in ipairs({ b.book.npcs, b.book.objects }) do
                 for id, e in pairs(set) do assert(e.claims == nil and not e.unseen, "a claim in the book written: " .. id) end
             end""")
+        if done == 0:
+            damaged = dict(saved, pages=[*saved["pages"][:-1], "invalid page"])
+            for bad in (damaged, dict(saved, checksum=saved["checksum"] + 1)):
+                cold = world(s, chunks, bad)
+                assert cold.eval("HarvestChecklist.LoadLog.read.restored") is None
+                cold.execute(KEPT_WRITTEN)
+                cold.globals().EXPECTED = to_lua(cold, pages(whole))
+                cold.execute("assert(loadstring(SAME)()(READ(EXPECTED), READ(HarvestChecklistDB.checkpoint)))")
         # refused: another format, install or build
         for change in ("format", "install", "build"):
             other = dict(saved)

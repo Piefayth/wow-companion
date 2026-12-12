@@ -1,7 +1,6 @@
 -- The addon's page in Blizzard's Options > AddOns: four rows.
 -- Record (on once installed: installing it is the choice). Off, nothing joins the
--- journal; what is kept stays. Past 20 MB kept the row says so (read at login): with
--- nothing on the PC collecting the journal it only grows, and it never drops anything.
+-- journal. The size is the amount retained locally at login.
 -- Write the combat log (on once installed, as Record; the player, 2026-12-02): on, each
 -- login and reload turns the game's combat log file on, as /combatlog does, for a reader on the PC
 -- (tools/combatlog.py). If Options > Network > Advanced Combat Logging is off at login while
@@ -10,13 +9,9 @@
 -- Harvest mode and its hidden plates (off until the player ticks them): Mode.lua.
 local H = Harvest
 
-local LARGE = 20 * 1024 * 1024
-
 H.Events("Settings", {
 	PLAYER_LOGIN = function()
-		local kept = H.Kept()
-		local name = "Record"
-		if kept >= LARGE then name = ("Record (%d MB kept: nothing on the PC is collecting it)"):format(math.floor(kept / 1024 / 1024)) end
+		local name = ("Record (%.1f MB kept)"):format(H.Kept() / 1024 / 1024)
 		local category = Settings.RegisterVerticalLayoutCategory("Harvest")
 		local setting = Settings.RegisterAddOnSetting(category, "HARVEST_ON", "on", HarvestDB,
 			Settings.VarType.Boolean, name, Settings.Default.True)

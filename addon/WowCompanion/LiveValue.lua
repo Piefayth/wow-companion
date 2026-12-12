@@ -3,6 +3,10 @@ local S = WC.Style
 
 WC.LiveValue = WC.LiveValue or {}
 local LV = WC.LiveValue
+local secret = issecretvalue or function() return false end
+local function known(value)
+	if not secret(value) then return value end
+end
 
 local function durationText(sec)
 	sec = math.max(0, math.floor(sec + 0.5))
@@ -51,7 +55,7 @@ end
 local askedQuest = {}
 local function questTitle(id)
 	local title = C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(id)
-	if type(title) == "string" and title ~= "" and not (issecretvalue and issecretvalue(title)) then return title end
+	if not secret(title) and type(title) == "string" and title ~= "" then return title end
 	local comp = WC.Has and WC.Has("compendium", "questName") and WC.Use("compendium")
 	title = comp and comp.questName(id)
 	if title then return title end
@@ -91,34 +95,49 @@ local function readQuest(id, label)
 	return { label = title, value = "Active", done = false, mark = S.QUEST.log }
 end
 
-local function readSkill(id, label)
-	if not GetProfessions then return { label = label or "Skill", value = "…" } end
-	local wantName = type(id) == "string" and id:lower() or nil
-	local wantLine = tonumber(id)
-	for _, idx in ipairs({ GetProfessions() }) do
-		if idx and GetProfessionInfo then
-			local name, _, rank, maxRank, _, _, skillLine = GetProfessionInfo(idx)
-			if (wantLine and skillLine == wantLine) or (wantName and name and name:lower() == wantName) then
-				local prog = maxRank and maxRank > 0 and (rank / maxRank) or nil
-				return { label = label or name, value = ("%d / %d"):format(rank or 0, maxRank or 0), progress = prog }
+function WC.Professions()
+	local rows, complete = {}, true
+	local function collect(...)
+		for i = 1, select("#", ...) do
+			local index = select(i, ...)
+			if secret(index) then complete = false
+			elseif index then
+				local ok, name, _, rank, maxRank, _, _, line = pcall(GetProfessionInfo, index)
+				if ok and not secret(name) and not secret(rank) and not secret(maxRank) and not secret(line) and name and rank and maxRank then
+					rows[#rows + 1] = { name = name, rank = rank, max = maxRank, line = line }
+				else complete = false end
 			end
 		end
 	end
-	local display = wantLine and C_TradeSkillUI and C_TradeSkillUI.GetTradeSkillDisplayName and pcall(C_TradeSkillUI.GetTradeSkillDisplayName, wantLine)
-	local title = label or (display and C_TradeSkillUI.GetTradeSkillDisplayName(wantLine)) or tostring(id or "Skill")
-	return { label = title, value = "Unlearned", tone = "dim" }
+	if GetProfessions and GetProfessionInfo then collect(GetProfessions()) else complete = false end
+	return rows, complete
+end
+
+local function readSkill(id, label)
+	local line = tonumber(id)
+	local rows, complete = WC.Professions()
+	for _, p in ipairs(rows) do
+		if (line and p.line == line) or (type(id) == "string" and p.name:lower() == id:lower()) then
+			return { label = label or p.name, value = ("%d / %d"):format(p.rank, p.max), progress = p.max > 0 and p.rank / p.max or nil }
+		end
+	end
+	if not label and line and C_TradeSkillUI then
+		local ok, name = pcall(C_TradeSkillUI.GetTradeSkillDisplayName, line)
+		if ok and not secret(name) then label = name end
+	end
+	return { label = label or tostring(id or "Skill"), value = complete and "Unlearned" or "…", tone = "dim" }
 end
 
 local function readAura(id, label)
-	local unit = "player"
 	local spellID = tonumber(id)
-	local name = label or (spellID and C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(spellID)) or tostring(id or "Aura")
+	local name = label or (spellID and C_Spell and C_Spell.GetSpellName and known(C_Spell.GetSpellName(spellID))) or tostring(id or "Aura")
 	if not (C_UnitAuras and spellID) then return { label = name, value = "…" } end
 	local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, spellID)
-	if not ok or not aura then
+	if not ok or secret(aura) then return { label = name, value = "…" } end
+	if not aura then
 		return { label = name, value = "Missing", tone = "dim", done = false }
 	end
-	if issecretvalue and (issecretvalue(aura.expirationTime) or issecretvalue(aura.duration)) then
+	if secret(aura.expirationTime) or secret(aura.duration) then
 		return { label = name, value = "Active", tone = "good", done = true }
 	end
 	local exp = aura.expirationTime or 0
@@ -133,7 +152,7 @@ local function readAura(id, label)
 end
 
 local function number(value)
-	if not (issecretvalue and issecretvalue(value)) and type(value) == "number" then return value end
+	if not secret(value) and type(value) == "number" then return value end
 end
 
 local function readNumber(fn, ...)
@@ -142,8 +161,7 @@ local function readNumber(fn, ...)
 	if ok then return number(value) end
 end
 
--- The game's carried count includes worn gear and equipped bags. One equipment read also serves
--- a whole auction scan. An unavailable bank count stays unknown.
+-- The carried count includes worn gear and equipped bags.
 local function equipment()
 	local worn = {}
 	local function at(slot)
@@ -169,17 +187,36 @@ function LV.Held(id)
 	if id then return held(id, equipment(), readNumber(C_Item and C_Item.GetItemCount, id, true)) end
 end
 
-function LV.HeldItems(ids)
-	local worn, out = equipment(), {}
-	for _, id in ipairs(ids) do
-		local total = readNumber(C_Item and C_Item.GetItemCount, id, true)
-		if total ~= 0 then out[id] = held(id, worn, total) end
+local function contents(ids, bag)
+	for slot = 1, readNumber(C_Container.GetContainerNumSlots, bag) or 0 do
+		local id = readNumber(C_Container.GetContainerItemID, bag, slot)
+		if id then ids[id] = true end
+	end
+end
+
+function LV.BankItems()
+	local ok, tabs = pcall(C_Bank.FetchPurchasedBankTabIDs, Enum.BankType.Character)
+	if not ok or secret(tabs) or not tabs then return end
+	local ids = {}
+	for _, bag in ipairs(tabs) do
+		if secret(bag) then return end
+		contents(ids, bag)
+	end
+	return ids
+end
+
+function LV.HeldItems(bank)
+	local ids, worn, out = {}, equipment(), {}
+	for bag = 0, number(NUM_TOTAL_EQUIPPED_BAG_SLOTS) or number(NUM_BAG_SLOTS) or 0 do contents(ids, bag) end
+	for id in pairs(bank or {}) do ids[id] = true end
+	for id in pairs(ids) do
+		out[id] = held(id, worn, readNumber(C_Item and C_Item.GetItemCount, id, true))
 	end
 	return out
 end
 
 -- Count omits zero holders and includes sent mail in its mail total. List supplies
--- the observation dates. Each still-travelling parcel has its own send record.
+-- the observation dates. Mail cannot be split into inbox and transit.
 function LV.Inventory(id)
 	local alts = WC.Alts
 	local people = {}
@@ -189,21 +226,10 @@ function LV.Inventory(id)
 	for _, row in ipairs(counts) do byName[row.name] = row end
 	for _, person in ipairs(alts.List()) do
 		local row = byName[person.name] or {}
-		local chars = _G.WowCompanionAltsDB and _G.WowCompanionAltsDB.chars
-		local record = chars and chars[person.name]
-		local parcels, sent = {}, 0
-		for _, parcel in ipairs(record and record.transit or {}) do
-			local quantity = parcel.items[id]
-			if quantity then
-				parcels[#parcels + 1] = { quantity = quantity, at = parcel.at, from = parcel.from }
-				sent = sent + quantity
-			end
-		end
 		local live = person.me and LV.Held(id)
 		people[#people + 1] = { name = person.name, me = person.me, bags = live and live.bags or (person.seen and (row.bags or 0)),
 			bagsAt = not live and person.seen, bank = person.bankAt and (row.bank or 0), bankAt = person.bankAt,
-			inbox = record and person.mailAt and ((row.mail or 0) - sent), mailAt = person.mailAt,
-			parcels = record and parcels }
+			mail = person.mailAt and (row.mail or 0), mailAt = person.mailAt }
 	end
 	return people
 end
@@ -213,17 +239,15 @@ local function countReading(spec)
 	local bank = spec.kind == "bank_count"
 	local have, age
 	if bank then
-		for _, person in ipairs(LV.Inventory(id)) do
-			if person.me then have, age = person.bank, person.bankAt and S.Ago(person.bankAt) break end
-		end
-		if have == nil and WC.Has and WC.Has("compendium", "bankAge") then
-			local comp = WC.Use("compendium")
-			local open
-			age, open = comp.bankAge()
-			if open or age then
-				local held = LV.Held(id)
-				have = held and held.bank
+		local bankState = WC.Has and WC.Has("compendium", "bankState") and WC.Use("compendium").bankState()
+		if not (bankState and bankState.open) then
+			for _, person in ipairs(LV.Inventory(id)) do
+				if person.me then have, age = person.bank, person.bankAt and S.Ago(person.bankAt) break end
 			end
+		end
+		if have == nil and bankState then
+			local h = LV.Held(id)
+			have, age = h and h.bank, bankState.age
 		end
 	else
 		local held = LV.Held(id)
@@ -266,38 +290,26 @@ function LV.Read(spec)
 		return { label = label or info.name or "Currency", value = val, progress = prog, done = done, icon = info.iconFileID }
 	end
 
-	if kind == "spell_cd" then
-		local sid = tonumber(id)
-		local name = label or (sid and C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(sid)) or ("Spell " .. tostring(id or ""))
-		local icon = sid and C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(sid) or nil
-		local info = sid and C_Spell and C_Spell.GetSpellCooldown and C_Spell.GetSpellCooldown(sid)
-		if info and not (issecretvalue and (issecretvalue(info.startTime) or issecretvalue(info.duration))) then
-			if (info.duration or 0) > 1.5 and (info.startTime or 0) > 0 then
-				local rem = info.startTime + info.duration - GetTime()
-				if rem > 0 then
-					return { label = name, value = durationText(rem), progress = math.max(0, math.min(1, 1 - rem / info.duration)), icon = icon }
-				end
+	if kind == "spell_cd" or kind == "item_cd" then
+		local key, start, dur, name, icon = tonumber(id)
+		if kind == "spell_cd" then
+			name = label or (key and known(C_Spell.GetSpellName(key))) or ("Spell " .. tostring(id or ""))
+			icon = key and known(C_Spell.GetSpellTexture(key))
+			local info = key and C_Spell.GetSpellCooldown(key)
+			if not secret(info) and info then start, dur = number(info.startTime), number(info.duration) end
+		else
+			name, icon = itemLabel(key, label), itemIcon(key)
+			if key and C_Item and C_Item.GetItemCooldown then
+				start, dur = C_Item.GetItemCooldown(key)
+				start, dur = number(start), number(dur)
 			end
-			return { label = name, value = "Ready", tone = "good", done = true, icon = icon }
 		end
-		return { label = name, value = "…", icon = icon }
-	end
-
-	if kind == "item_cd" then
-		local iid = tonumber(id)
-		local name = itemLabel(iid, label)
-		local icon = itemIcon(iid)
-		if iid and C_Item and C_Item.GetItemCooldown then
-			local start, dur = C_Item.GetItemCooldown(iid)
-			if start and dur and dur > 1.5 and start > 0 then
-				local rem = start + dur - GetTime()
-				if rem > 0 then
-					return { label = name, value = durationText(rem), progress = math.max(0, math.min(1, 1 - rem / dur)), icon = icon }
-				end
-			end
-			return { label = name, value = "Ready", tone = "good", done = true, icon = icon }
+		if not start or not dur then return { label = name, value = "…", icon = icon } end
+		local rem = start + dur - GetTime()
+		if start > 0 and dur > 0 and rem > 0 then
+			return { label = name, value = durationText(math.ceil(rem)), progress = math.max(0, 1 - rem / dur), icon = icon }
 		end
-		return { label = name, value = "…", icon = icon }
+		return { label = name, value = "Ready", tone = "good", done = true, icon = icon }
 	end
 
 	if kind == "aura" then

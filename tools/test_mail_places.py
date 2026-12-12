@@ -94,6 +94,7 @@ end
 tool:Draw()
 out.away = rows()
 out.away_chosen = tool.chosen
+assert(#tool:RowVerbs(item("letter:1"))==0 and not tool.formFocus and not tool.header.age:GetText():find("Last checked"))
 out.away_empty = tool:Top().empty
 fit()
 
@@ -222,7 +223,7 @@ do
 		if it.key == "mail:3:Horde Auction House:Auction expired: Stranglekelp" or it.key == "mail:6:Bank Alt:gold" or it.key == "mail:4:Trader Joe:Your belt" then tips[#tips + 1] = tostring(it.tip) end
 	end
 	out.mail_tips = table.concat(tips, ",")
-	out.letter_wraps = LAST_LINES[#LAST_LINES].wrap == true and LAST_LINES[3].wrap == true
+	out.letter_wraps = LAST_LINES[#LAST_LINES].wrap == true and LAST_LINES[4].wrap == true
 	choose("all")
 end
 out.all_words = prompt("PAD1")
@@ -728,7 +729,7 @@ def main():
             problems.append("%s:\n    got    %r\n    wanted %r" % (name, got, expect))
 
     want("away: what waits as last read, no errand", o["away"], "letter:1[LAST CHECKED]")
-    want("away: the cursor starts on the first letter, a live stop", o["away_chosen"], "letter:1")
+    want("away: the cursor starts on the first letter, read only", o["away_chosen"], "letter:1")
     want("every draw of mail pages: no dim row chosen/lit/pressing, scroll shown", o["draw_rule"], "")
     want("at a mailbox: Take all, the house's by kind, then the rest; no errand", o["inbox"],
          "all,"
@@ -741,21 +742,21 @@ def main():
     want("Take all's press", (o["all_words"], o["all_call"]), ("Take all", "collect all"))
     want("a send step's filled mail opens Send on the Counter", o["compose"], "send|Counter")
     want("a bought mail's side: what, how many, worth, the seller, each and paid; its chart", (o["side_bought"], o["side_bought_chart"]),
-         ("BOUGHT=29 d|Units=20|Worth=3600c|Seller=Seller Sam|Each=200c|Paid=4000c", True))
+         ("6 letters, 6 unread|BOUGHT=29 d|Units=20|Worth=3600c|Seller=Seller Sam|Each=200c|Paid=4000c", True))
     want("a mail of the house's with one item is its item's row; a letter with one attachment and a mail of several are no item's", o["mail_tips"], "item:3820,nil,nil")
     want("a sold mail's side: Blizzard's invoice in its order", o["side_sold"],
-         "SOLD=29 d|Light Leather[10 1800c]|Buyer=Buyer Bo|Sale=1100c|Deposit=20c|Cut=-55c|Received=1065c")
+         "6 letters, 6 unread|SOLD=29 d|Light Leather[10 1800c]|Buyer=Buyer Bo|Sale=1100c|Deposit=20c|Cut=-55c|Received=1065c")
     want("a sale pending: Coming and At", o["side_pending"],
-         "SOLD=29 d|Light Leather[10 1800c]|Buyer=Buyer Bo|Sale=1100c|Deposit=20c|Cut=-55c|Coming=1065c|At=2:05 PM")
-    want("a name two items share: its name and units alone", o["side_twin"].split("|")[1], "Twin[10 nil]")
-    want("a return: what came back, its kind the head", o["side_back"], "EXPIRED=29 d|Units=3|Worth=600c")
-    want("an outbid: its subject, what came back", o["side_outbid"], "OUTBID=29 d|Outbid on Tangy|Returned=250c")
-    want("a canceled one says so", o["side_canceled"], "CANCELED=29 d|Units=3|Worth=600c")
+         "6 letters, 6 unread|SOLD=29 d|Light Leather[10 1800c]|Buyer=Buyer Bo|Sale=1100c|Deposit=20c|Cut=-55c|Coming=1065c|At=2:05 PM")
+    want("a name two items share: its name and units alone", o["side_twin"].split("|")[2], "Twin[10 nil]")
+    want("a return: what came back, its kind the head", o["side_back"], "6 letters, 6 unread|EXPIRED=29 d|Units=3|Worth=600c")
+    want("an outbid: its subject, what came back", o["side_outbid"], "7 letters, 7 unread|OUTBID=29 d|Outbid on Tangy|Returned=250c")
+    want("a canceled one says so", o["side_canceled"], "6 letters, 6 unread|CANCELED=29 d|Units=3|Worth=600c")
     want("the letter's subject and text wrap inside the table", o["letter_wraps"], True)
     want("a letter: from, its subject, money, what it carries and a total, its text", o["side_letter"],
-         "MAIL=30 d|From=Bank Alt|gold|Money=300c|ATTACHED|Light Leather[5 900c]|Silk Gloves[1 180c]|Total=1080c|LETTER|for the auction house")
+         "6 letters, 6 unread|MAIL=30 d|From=Bank Alt|gold|Money=300c|ATTACHED|Light Leather[5 900c]|Silk Gloves[1 180c]|Total=1080c|LETTER|for the auction house")
     want("beside Take all, what it takes and what it leaves", o["all_preview"],
-         "TAKES|Heavy Leather[20 nil]|Stranglekelp[3 nil]|Light Leather[5 nil]|Silk Gloves[1 nil]|Money[nil 1345c]|LEAVES|Trader Joe[nil COD 500c]|Game Master[nil GM]")
+         "6 letters, 6 unread|TAKES|Heavy Leather[20 nil]|Stranglekelp[3 nil]|Light Leather[5 nil]|Silk Gloves[1 nil]|Money[nil 1345c]|LEAVES|Trader Joe[nil COD 500c]|Game Master[nil GM]")
     want("a COD mail in Inbox still opens to read/Return (not dim)", o["cod_dim"], False)
     want("a mail's page: its sender", o["mail_title"], "gold")
     want("its rows: money, each attachment, then its end", o["mail_rows"], "money,item:2[ATTACHED],item:7,end[MAIL]")

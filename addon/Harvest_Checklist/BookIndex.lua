@@ -17,8 +17,27 @@ function FX.spells()
 	local src = Src.Spells() or {}
 	local c = FX.catalog
 	if not c or c.db ~= src.shipped or c.mine ~= src.mine then
-		c = { db = src.shipped, mine = src.mine, total = C.Spells.Counts().total, rows = {}, views = {} }
+		c = { db = src.shipped, mine = src.mine, total = C.Spells.Counts().total, rows = {} }
 		FX.catalog = c
+	end
+	local H, S = C.SpellRecent, C.Spells
+	if not c.live or c.revision ~= H.revision then
+		c.live, c.extra, c.views, c.revision = {}, {}, {}, H.revision
+		for _, v in ipairs(H.Recent()) do
+			local id = v.spell
+			local r = c.live[id]
+			if not r then
+				r = { id = id, kinds = 0 }
+				c.live[id] = r
+				if not S.Has(id) then
+					r.name = R.SpellName(id) or ("Spell #" .. id)
+					r.lower = C.Find.Lower(r.name)
+					c.extra[#c.extra + 1] = r
+				end
+			end
+			r.seen = r.seen or v.npc ~= nil
+			r.kinds = bit.bor(r.kinds, v.kind == "cast" and S.Kinds.spell or S.Kinds.aura)
+		end
 	end
 	return c
 end
@@ -28,9 +47,9 @@ function FX.collect(c, pace)
 	if c.ready then return end
 	if not c.read then
 		c.read = coroutine.wrap(function()
-			C.Spells.Each(function(id, name, kinds, seen)
+			C.Spells.Each(function(id, name, kinds, seen, subtext)
 				local rows = c.rows
-				rows[#rows + 1] = { id = id, name = name, lower = C.Find.Lower(name), kinds = kinds, seen = seen }
+				rows[#rows + 1] = { id = id, name = name, lower = C.Find.Lower(name), subtext = subtext, kinds = kinds, seen = seen }
 				if #rows % FX.SPELL_BATCH == 0 then coroutine.yield() end
 			end)
 			return true
@@ -52,7 +71,8 @@ FX.spellAddress = { __index = function(r, k) if k == "key" then return "spell:" 
 function FX.spellSearch(job, pace)
 	local c, match = FX.spells(), job.m
 	FX.collect(c, pace)
-	for i, r in ipairs(c.rows) do
+	for i = 1, #c.rows + #c.extra do
+		local r = c.rows[i] or c.extra[i - #c.rows]
 		if i % FX.SPELL_BATCH == 0 then job.spellAt = i pace() end
 		if r.lower:find(match.qs[1], 1, true) then
 			local hit = C.Find.NameHit(match, r.lower)
@@ -80,7 +100,7 @@ end
 FX.byMap, FX.byItem = FX.byMap or {}, FX.byItem or {}
 FX.byQuest, FX.filed = FX.byQuest or {}, FX.filed or {}
 FX.itemRevision = FX.itemRevision or {}
-FX.localItems = FX.localItems or { done = true, list = nil, i = 0 }
+FX.localItems = FX.localItems or { done = false, i = 0 }
 local function add(list, e)
 	if list[e] then return end
 	list[#list + 1], list[e] = e, true
@@ -220,7 +240,8 @@ end
 -- entry e to be indexed again, in the background (and its answers to the needs asked again)
 function FX.mark(e, fromRecord)
 	FX.file(e, fromRecord)
-	FX.ans[e] = false -- a stale membership is refreshed before any read
+	FX.ans[e] = nil
+	FX.answersOf(e)
 	local key = keyOf(e)
 	if FX.dirty[key] then return end
 	FX.dirty[key] = e
@@ -457,9 +478,9 @@ function FX.answers(e, p)
 	if v == nil then return "unchecked" end
 	return v == p.want and "yes" or "no"
 end
--- Sparse membership: true answers and unknowns only. A changed entry is marked
--- false until recomputed; a definitive nonmember occupies no slot.
+-- Keep an inverted index for nearest-service lookups. Recheck candidates on read.
 FX.ans = FX.ans or {}
+FX.services = FX.services or {}
 function FX.answersOf(e)
 	local a = FX.ans[e]
 	if a then return a end
@@ -467,6 +488,7 @@ function FX.answersOf(e)
 	for _, p in ipairs(FX.PICKS) do
 		local r = FX.answers(e, p)
 		if r ~= "no" then a[p.key] = r end
+		if r == "yes" then fileUnder(FX.services, p.key, e) end
 	end
 	FX.ans[e] = next(a) and a or nil
 	return a
@@ -535,10 +557,4 @@ do
 	FX.indexSet = W("Compendium find set", function(...) return C.Find.Set(...) end)
 	FX.work, FX.search = W("Compendium find index", FX.work), W("Compendium find", FX.search)
 	FX.fields = W("Compendium find fields", FX.fields)
-end
-
-function FX.reset()
-	FX.ans, FX.byMap, FX.byItem, FX.byQuest, FX.filed = {}, {}, {}, {}, {}
-	FX.itemRevision, FX.localItems = {}, { done = false, list = nil, i = 0 }
-	zc.n, zc.marks, zc.none, zc.of, zc.due, zc.di, zc.unsure, FX.zonesCaught = {}, {}, 0, {}, {}, 0, {}, false
 end

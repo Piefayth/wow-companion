@@ -569,14 +569,8 @@ layout = function(frame)
 	ui.spineHost:Show()
 end
 
--- Render mouse verb dock anchored to the bottom of the panel well.
-local function layDock(ui, innerW, built)
-	if not WC.Mouse() then
-		ui.dock:Hide()
-		return
-	end
+local function panelVerbs(built, it)
 	local verbs = {}
-	local it = P.Chosen()
 	if it and it.kind == "thing" then
 		local open = rowOpen(it)
 		if open then verbs[#verbs + 1] = { label = "Open", run = open.fn } end
@@ -609,7 +603,19 @@ local function layDock(ui, innerW, built)
 	end
 	verbs[#verbs + 1] = { label = "Close", run = closePanel }
 
-	ui.verbs:Lay(verbs, it and it.ident, innerW)
+	return verbs
+end
+local function layDock(ui, width, built)
+	if not WC.Mouse() then ui.dock:Hide() return 0 end
+	local n = ui.verbs:Rows(panelVerbs(built), width)
+	for _, row in ipairs(built.items) do
+		if n == 2 then break end
+		if row.kind == "thing" then n = math.max(n, ui.verbs:Rows(panelVerbs(built, row), width)) end
+	end
+	local it = P.Chosen()
+	ui.verbs:Reserve(n)
+	ui.verbs:Lay(panelVerbs(built, it), it and it.ident, width)
+	return ui.verbs.height + S.PANEL_PAD
 end
 
 local function selectRow(row)
@@ -713,9 +719,7 @@ draw = function()
 		ui.chips:Hide()
 	end
 
-	-- Bottom dock (mouse mode only)
-	local dockH = mouse and (ui.verbs.height + pad) or 0
-	layDock(ui, innerW, built)
+	local dockH = layDock(ui, innerW, built)
 
 	-- Optional upper visual: MapView or Chart
 	local availH = math.max(80, panelH - y - dockH - pad)
@@ -731,8 +735,9 @@ draw = function()
 				draw()
 			end
 		end
-		local shown, mh = ui.mapView:Draw(map, innerW, math.floor(availH * 0.44))
-		if shown and mh > 0 then y = y + mh + pad end
+		local mh = math.floor(availH * 0.44)
+		ui.mapView:Draw(map, innerW, mh)
+		y = y + mh + pad
 	elseif built.chart then
 		ui.mapView:Hide()
 		local ch = math.max(CHART_LEAST, math.floor(availH * 0.36))

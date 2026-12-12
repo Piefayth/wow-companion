@@ -26,6 +26,20 @@ function P.map(from) return { id = "map:" .. from.place.id, kind = "map", from =
 -- an item's prices over time, given the whole page (the window design, 2.2)
 function P.chart(id, house) return { id = "chart:" .. id, kind = "chart", item = id, house = house or C.BookMarket.chartHouse() } end
 
+-- Every surface starts from the same record, location and placement evidence.
+function P.subjectMap(e)
+	local here = player()
+	return here and e.maps[here] and here or Fmt.lastMap(e)
+end
+function P.subject(e, map, placed)
+	if not e then return end
+	map = map or P.subjectMap(e)
+	if not map then return end
+	local pending
+	if not placed then placed, pending = placeOf(e, map) end
+	return { key = keyOf(e), name = nameOf(e), e = e, map = map, placed = placed, pending = pending }
+end
+
 P.WHERE = "Where"
 -- a thing seen on map as a row (here: on the player's map, its place asked and the distance said);
 -- base: its Fmt.thingBase when made ahead
@@ -129,7 +143,7 @@ function P.claimThingRow(t, right, pmap, px, py)
 	if e then
 		local here = pmap and e.maps[pmap]
 		local it = P.thingRow(e, here and pmap or nil, here and true or false, px, py)
-		if right then it.prefix, it.right = right, join({ right, it.right }, "  ") end
+		if right then it.prefix, it.right = right, join("  ", right, it.right) end
 		return it
 	end
 	local c = t.npc and C.Claims.Npc(t.npc) or (t.object and C.Claims.Object(t.object))
@@ -151,7 +165,7 @@ function P.thingRows(pace)
 		end
 		local it = {}
 		for k, v in pairs(base) do it[k] = v end
-		if right then it.prefix, it.right = right, join({ right, it.right }, "  ") end
+		if right then it.prefix, it.right = right, join("  ", right, it.right) end
 		return it
 	end
 end

@@ -265,35 +265,23 @@ local PRIVATE = setmetatable({}, {
 	__index = function() error("this file reads its addon's private table, which the game hands only to the addon's own load", 2) end,
 	__newindex = function() error("this file writes its addon's private table, which the game hands only to the addon's own load", 2) end,
 })
-local function tablesIn(t)
-	local out = {}
-	for k, v in pairs(t) do if type(v) == "table" then out[k] = v end end
-	return out
-end
--- Keep the published table's identity so its existing consumers see the edit.
+-- A replacement definition owns its complete set of exports.
 local function adopt(old, new)
+	for k in pairs(old) do rawset(old, k, nil) end
 	for k, v in pairs(new) do rawset(old, k, v == new and old or v) end
-	local mt = getmetatable(new)
-	if mt ~= nil then setmetatable(old, mt) end
-	for k in pairs(old) do rawset(new, k, nil) end
+	setmetatable(old, getmetatable(new))
+	for k in pairs(new) do rawset(new, k, nil) end
 	setmetatable(new, { __index = old, __newindex = old })
 end
 local function keepTables(t, before, remember)
 	for k, old in pairs(before) do
 		local new = rawget(t, k)
-		if type(new) == "table" and new ~= old then
+		if type(old) == "table" and type(new) == "table" and not rawequal(new, old) then
 			if remember then remember(old) end
 			adopt(old, new)
 			rawset(t, k, old)
 		end
 	end
-end
-local function runFile(fn, addon, remember)
-	local globals, ours = tablesIn(_G), tablesIn(WC)
-	local ok, err = pcall(fn, addon, PRIVATE)
-	keepTables(_G, globals, remember)
-	keepTables(WC, ours, remember)
-	if not ok then error(err, 0) end
 end
 -- An installed file cannot remove an export it never defined. Record the
 -- bindings changed during the synchronous load, before play resumes.
@@ -324,7 +312,19 @@ local function watchExports()
 			end
 			for k, new in pairs(t) do if fields[k] == nil then changed(t, k, nil, new) end end
 		end
+	end, before
+end
+-- Restore published bindings on failure before adopting a replacement table.
+-- Session owners with callbacks or in-flight transactions require a reload.
+local function runFile(fn, addon, remember)
+	local _, changed, before = watchExports()
+	local ok, err = pcall(fn, addon, PRIVATE)
+	if not ok then
+		changed(function(undo) undo() end)
+		error(err, 0)
 	end
+	keepTables(_G, before[_G], remember)
+	keepTables(WC, before[WC], remember)
 end
 -- An attachment is not necessarily an allocation: an addon can reparent an existing
 -- widget into the window. Read the public hierarchy at the two lease boundaries.

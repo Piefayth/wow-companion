@@ -269,9 +269,14 @@ WC.Provide("nav", "Compendium", {
 	end,
 	nearest = function(kind, line)
 		local list = {}
-		for _, t in ipairs({ Store.book.npcs, Store.book.objects }) do
-			for _, e in pairs(t) do
-				if answers(e, kind, line) then list[#list + 1] = { e = e, spots = spotsOf(e) } end
+		local function consider(e)
+			if answers(e, kind, line) then list[#list + 1] = { e = e, spots = spotsOf(e) } end
+		end
+		if NEED[kind] and FX.claimsDone then
+			for _, e in ipairs(FX.services[NEED[kind]] or {}) do consider(e) end
+		else
+			for _, t in ipairs({ Store.book.npcs, Store.book.objects }) do
+				for _, e in pairs(t) do consider(e) end
 			end
 		end
 		local best = nearestOf(list)
@@ -694,7 +699,7 @@ WC.Provide("compendium", "Compendium", {
 	zone = function(mapID) return tonumber(mapID) and zoneSummary(tonumber(mapID)) or nil end,
 	zoneName = zoneName,
 	questName = function(id) return tonumber(id) and Fmt.questTitle(tonumber(id)) or nil end,
-	bankAge = MK.bankAge,
+	bankState = MK.bankState,
 	travel = function(map)
 		map = tonumber(map)
 		if not map then return nil end
