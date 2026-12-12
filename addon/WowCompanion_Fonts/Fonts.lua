@@ -182,9 +182,7 @@ WC.SettingsPage.Add({ kind = "slider", section = "Interface text", order = 30, l
 	end,
 	format = function(value) return ("%d%%"):format(math.floor(value + 0.5)) end })
 
-local login = CreateFrame("Frame")
-login:RegisterEvent("PLAYER_LOGIN")
-login:SetScript("OnEvent", function()
+WC.KeptEvents("Fonts/Login", "PLAYER_LOGIN", function()
 	-- note every original first, even when the choice is Default
 	eachTextFont(function() end)
 	if Fonts.Current() ~= "Default" or scale() ~= 1 then WC.Safely("fonts", Fonts.Set, Fonts.Current()) end

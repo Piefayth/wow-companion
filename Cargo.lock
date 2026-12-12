@@ -3236,6 +3236,7 @@ name = "wow-companion"
 version = "0.1.0"
 dependencies = [
  "raw-window-handle",
+ "serde",
  "serde_json",
  "webview2-com",
  "windows",

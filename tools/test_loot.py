@@ -18,9 +18,9 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 
 SETUP = r"""
 local fns = {}
-Harvest = { On = function(fn) fns[#fns + 1] = fn end, Model = { KEEP = 600 }, Summons = {} }
+Harvest = { On = function(a, b) fns[#fns + 1] = b or a end, Model = { KEEP = 600 } }
 WC = { Saved = function() end, LootData = { Changed = function() end } }
-WowCompanionLootDB = { unsummoned = {} }
+WowCompanionLootDB = {}
 time = os.time
 C_QuestLog = { GetNumQuestLogEntries = function() return 0 end }
 C_Item = { GetItemInfo = function() end, GetItemInfoInstant = function() end }

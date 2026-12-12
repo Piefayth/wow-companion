@@ -28,7 +28,7 @@ local function has(guid)
 	return H.Read("can.has", (CanLootUnit(guid)))
 end
 
-H.Events({
+H.Events("Kills", {
 	PARTY_KILL = function(attacker, target)
 		attacker, target = H.Read("kill.attacker", attacker), H.Read("kill.target", target)
 		if not attacker or not target then return end
@@ -46,7 +46,8 @@ H.Events({
 			end
 		end
 		local map, x, y = H.Place()
-		local k = M.Kill(H.model, target, GetServerTime(), { npc = npc, group = H.Group(), map = map, x = x, y = y })
+		local k = M.Kill(H.model, target, GetServerTime(), { npc = npc, group = H.Group(), map = map, x = x, y = y,
+			ms = math.floor(GetTime() * 1000 + 0.5) })
 		if not k then return H.Count("kill.again") end
 		H.Tap(target)
 	end,

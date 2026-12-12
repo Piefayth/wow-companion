@@ -32,7 +32,7 @@ end
 function CHECK_ROW_INPUT(tool, pad)
 	local it = tool:Chosen()
 	if not it or tool.formFocus or InCombatLockdown() then return end
-	local primary, secondary, more = tool.PressOf(it), pad.squareLabel(), pad.menu()
+	local primary, secondary, more = WC.Row.Action(it), pad.squareLabel(), pad.menu()
 	local key, mode = it.key, WC.Mouse
 	WC.Mouse = function() return true end
 	tool:Draw()
@@ -55,7 +55,7 @@ function CHECK_ROW_INPUT(tool, pad)
 		for _, v in ipairs(tool.verbs or {}) do labels[v.label] = true end
 		if primary then assert(labels[primary.words], key .. " missing " .. tostring(primary.words)) end
 		if secondary then assert(labels[secondary], key .. " missing " .. secondary) end
-		if it.go then assert(labels.Open, key .. " missing Open") end
+		if it.dest then assert(labels.Open, key .. " missing Open") end
 	elseif it.kind == "command" and primary and (primary.secure or primary.hold or primary.macro) then
 		assert(row.surface and row.surface:IsVisible() and row.action.label == primary.words, "unnamed command: " .. key)
 	end
@@ -179,8 +179,8 @@ local methods = {
 					else error("a macro line the stand-in cannot run: " .. line) end
 				end
 			end
-		elseif s.scripts.OnClick then
-			s.scripts.OnClick(s, button, down)
+		else
+			each("OnClick", button, down)
 		end
 		each("PostClick", button, down)
 	end,
@@ -262,7 +262,7 @@ function FIT(tool, pageWidth)
 	local where = tool:TrailWords() .. " at " .. pageWidth
 	-- the trail (Style.Trail): its crumbs shown, the last the title
 	local trail = {}
-	for _, cb in ipairs(tool.crumbs.buttons) do if cb.shown then trail[#trail + 1] = cb end end
+	for _, cb in ipairs(tool.header.trail.buttons) do if cb.shown then trail[#trail + 1] = cb end end
 	local titleB = trail[#trail]
 	if titleB and width(titleB.text) > titleB.w + 0.5 then bad[#bad + 1] = ("%s: the title %q is cut"):format(where, titleB.text.text) end
 	-- each crumb after the one before it
@@ -273,16 +273,16 @@ function FIT(tool, pageWidth)
 		end
 	end
 	-- header left-to-right non-overlap: indicators -> back chevron -> crumbs -> right state
-	local indItems = tool.indicators and tool.indicators.items or {}
+	local indItems = tool.header.indicators and tool.header.indicators.items or {}
 	if #indItems > 0 then
 		local lastInd = indItems[#indItems]
 		local indMarkRight = lastInd.offset + lastInd.size / 2 + 3.5
 		local titleX = trail[1] and xOf(trail[1]) or 0
-		if tool.back:IsShown() then
-			local backPt = tool.back.points[#tool.back.points]
+		if tool.header.back:IsShown() then
+			local backPt = tool.header.back.points[#tool.header.back.points]
 			local backX = backPt and (type(backPt[2]) == "number" and backPt[2] or backPt[4]) or 0
 			if backX < indMarkRight then bad[#bad + 1] = ("%s: back overlaps indicators (%g < %g)"):format(where, backX, indMarkRight) end
-			if titleX < backX + tool.back.w then bad[#bad + 1] = ("%s: crumbs overlap back (%g < %g)"):format(where, titleX, backX + tool.back.w) end
+			if titleX < backX + tool.header.back.w then bad[#bad + 1] = ("%s: crumbs overlap back (%g < %g)"):format(where, titleX, backX + tool.header.back.w) end
 		elseif titleX < indMarkRight then
 			bad[#bad + 1] = ("%s: title overlaps indicators (%g < %g)"):format(where, titleX, indMarkRight)
 		end
@@ -294,7 +294,7 @@ function FIT(tool, pageWidth)
 	local wide, words = -LEGEND.between, {}
 	local prompts = tool.Prompts()
 	local it = tool:Chosen()
-	local sq = (it and it.square) or tool:Top().square
+	local sq = (it and it.secondary) or tool:Top().square
 	if sq then prompts[#prompts + 1] = { "PAD3", sq.words } end
 	if it and it.menu and #it.menu > 0 then prompts[#prompts + 1] = { "PAD4", "Menu" } end
 	for i, pr in ipairs(prompts) do
@@ -636,7 +636,24 @@ WC.AuctionCanPost = function(e)
 	if not ok then return false, why end
 	return true
 end
-""" + luagame.focus_lua()
+"""
+
+# Both the errand and the Counter quote against Market's listing from this visit.
+with open(os.path.join(ROOT, "addon", "WowCompanion_Market", "Trade.lua"), encoding="utf-8") as trade:
+    bid_quote = re.search(r"(?ms)^function T\.BidQuote\(.*?^end$", trade.read())[0]
+GAME += r"""
+local T = WC.Trade
+local reads = { Listed = function(auction)
+	if NOT_LISTED or not LOOK then return end
+	for _, rows in ipairs({ LOOK.rows or {}, LOOK.bids or {} }) do
+		for _, r in ipairs(rows) do
+			if r.auctionID == auction then
+				return { id = LOOK.id, minBid = r.minBid, buyout = r.each, mine = r.mine, bidder = r.bidder }
+			end
+		end
+	end
+end }
+""" + bid_quote + "\n" + luagame.focus_lua()
 
 
 def load():
@@ -700,7 +717,7 @@ def load():
     lua.execute("WC.Market.Version = function(link) return WC.Market.Bonuses(link) or '' end")
     for path in (os.path.join(CORE, "ItemNames.lua"), os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Chart.lua"),
                  os.path.join(CORE, "Lines.lua"), os.path.join(CORE, "MapView.lua"),
-                 os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "ToolMouse.lua"), os.path.join(CORE, "Typing.lua"),
+                 os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "Row.lua"), os.path.join(CORE, "PageChrome.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "ToolMouse.lua"), os.path.join(CORE, "Typing.lua"),
                  os.path.join(BAGS, "AuctionBuy.lua"), os.path.join(BAGS, "AuctionBuying.lua"),
                  os.path.join(BAGS, "AuctionCounter.lua")):
         lua.execute(open(path, encoding="utf-8").read())

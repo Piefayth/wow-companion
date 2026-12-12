@@ -21,8 +21,8 @@ local G = C.Grid
 -- each kind's pin, the map's own icons (Blizzard's atlases)
 
 
-local E = { EASE = 0.09, FADE = 0.15, frame = CreateFrame("Frame"), marks = {} }
-local pins, shadows = {}, {}
+local E = bs.E or { EASE = 0.09, FADE = 0.15, frame = CreateFrame("Frame"), marks = {} }
+local pins, shadows = bs.pins or {}, bs.shadows or {}
 local function texture(pool, i, layer, sub)
 	local t = pool[i]
 	if not t then
@@ -37,7 +37,7 @@ local function hideFrom(pool, n) for i = n + 1, #pool do pool[i]:Hide() end end
 -- ease only moves each pin in view, its shadow anchored to it once when laid, and shows or hides
 -- only those crossing the view's edge (each pin and shadow anchored again and shown every frame
 -- was most of an ease frame's 18 ms on the Map, book_replay, 2026-12-05)
-UI.pinShown = {}
+UI.pinShown = UI.pinShown or {}
 
 local function drawArrow()
 	local on = UI.shownOn
@@ -58,6 +58,8 @@ local function noMap()
 	hideFrom(shadows, 0)
 	UI.pinShown = {}
 	E.shapes = {}
+	E.heatKey, E.drawn, E.weak = nil, nil, nil
+	E.fused, E.fusedDim, E.fusedEdge = nil, nil, nil
 	UI.layShapes()
 	if UI.ring then UI.ring:Hide() end
 	UI.arrow:Hide()
@@ -122,6 +124,10 @@ C.BookEase = { frame = E.frame, framing = function() return E.cur, E.target end,
 function E.fit(m, layer, w, h)
 	return math.min(w / m.w, h / (m.w * layer.layerHeight / layer.layerWidth))
 end
+-- Scale that covers the viewport completely (no bare-stone letterboxing and no distortion)
+function E.cover(m, layer, w, h)
+	return math.max(w / m.w, h / (m.w * layer.layerHeight / layer.layerWidth))
+end
 function E.bound(cx, cy, px, m, layer, w, h)
 	local function keep(c, span, extent)
 		local half = span / 2
@@ -150,8 +156,10 @@ local function frame(map, box)
 	else
 		cx, cy, span = m.w / 2, m.h / 2, m.w
 	end
-	local px = math.max(whole, VW / span)
 	local ent = nav:Top()
+	local taller = VH > VW * layer.layerHeight / layer.layerWidth
+	local floorScale = (ent.place.kind ~= "map" and box ~= nil and taller) and E.cover(m, layer, VW, VH) or whole
+	local px = math.max(floorScale, VW / span)
 	local camera = ent.place.kind == "map" and ent.camera
 	if camera then cx, cy, px = camera.x, camera.y, math.max(whole, camera.px) end
 	cx, cy = E.bound(cx, cy, px, m, layer, VW, VH)
@@ -268,7 +276,11 @@ end
 -- place) to heatHigh (by the most). Insides under the heat map, edges over it.
 -- laid.pool: every layer { kind, key (what it draws), look, slot, frame, tex, lines, nt, nl, done,
 -- co, k (the scale its lines were set at), used }; laid.want: { layer, slot } shown now, in order
-local laid = { pool = {}, want = {}, slots = {}, SPAN = 1.4, use = 0, RANK = { fill = 1, heat = 2, edge = 3, open = 4 } }
+local laid = bs.laid or { pool = {}, want = {}, slots = {}, SPAN = 1.4, use = 0, RANK = { fill = 1, fused = 1, heat = 2, edge = 3, open = 4 } }
+laid.RANK.fused = 1
+laid.FUSED_SEEN = laid.FUSED_SEEN or { dim = false }
+laid.FUSED_DIM = laid.FUSED_DIM or { dim = true }
+laid.blendFused = C.MapArt.FusedColor
 function laid.texAt(l, i)
 	local t = l.tex[i]
 	if not t then
@@ -312,7 +324,7 @@ UI.OCC_EMPTY = 10
 -- drawn from (the creature shown, the guide's, the one just left), each of the rest let go: kept on
 -- every answer, the creatures browsed in a session held them all (most of 13 MB in the replay, 2026-12-05)
 UI.VIEWS_KEPT = 4
-UI.viewsOn = {}
+UI.viewsOn = UI.viewsOn or {}
 function UI.holdViews(a)
 	local on = UI.viewsOn
 	for i = #on, 1, -1 do
@@ -450,17 +462,18 @@ function UI.heatView(hk, a, d, placed)
 	local key = hk.npc .. ":" .. hk.map
 	local kept = a and a.views and a.views[k]
 	if kept ~= nil then
-		placed.heat = kept
+		if placed then placed.heat = kept end
 		UI.heatShown = { key = key, v = kept or nil }
 		return kept or nil
 	end
 	if a then
 		bs.want("map", "view:" .. key, bs.RANK.view, function()
-			placed.heat = UI.occView(a, d, pace) or false
+			local v = UI.occView(a, d, pace) or false
+			if placed then placed.heat = v end
 			bs.keep(key)
 		end, a, k)
 	end
-	if placed.heat ~= nil then return placed.heat or nil end
+	if placed and placed.heat ~= nil then return placed.heat or nil end
 	-- the same creature's last, whatever ground it was held to (each re-solve draws a new ground)
 	local last = UI.heatShown
 	return last and last.key == key and last.v or nil
@@ -516,8 +529,18 @@ UI.WHERE = {
 	{ name = "Outline only", outline = true },
 	{ name = "Smoothed", close = 6 }, -- closed by a 24 yd disc (6 squares of 4 yd)
 	{ name = "With other players' records", others = 35 },
+	{ name = "Fused", fused = true },
 }
-UI.where = 4
+if not UI.where then
+	UI.where = (C.Fused and C.Fused.HasAny()) and #UI.WHERE or 4
+end
+local function fusedPack(e, map)
+	local w = UI.WHERE[UI.where]
+	if w and w.fused and e and e.npc and map and C.Fused then return C.Fused.Lookup(e.npc, map) end
+end
+function UI.isFusedEntry(e, map)
+	return fusedPack(e, map) ~= nil
+end
 function C.WhereNext()
 	UI.where = UI.where % #UI.WHERE + 1
 	WC.Say(("Compendium map: %s (%d of %d)"):format(UI.WHERE[UI.where].name, UI.where, #UI.WHERE))
@@ -633,6 +656,27 @@ function laid.lay(l)
 			t:SetEndPoint("TOPLEFT", l.frame, x1, -y1)
 			pace()
 		end
+	elseif l.kind == "fused" then
+		local view = l.key
+		local S, maxQ, dim = view.step or 4, view.maxQ or 15, l.look and l.look.dim
+		for j, row in pairs(view.rows) do
+			for q = 1, #row, 3 do
+				nt = nt + 1
+				local t = laid.texAt(l, nt)
+				local r, g, b, al = laid.blendFused(row[q + 2], maxQ, dim)
+				t:SetColorTexture(r, g, b, al)
+				t:ClearAllPoints()
+				t:SetPoint("TOPLEFT", l.frame, "TOPLEFT", row[q] * S, -j * S)
+				t:SetSize((row[q + 1] - row[q] + 1) * S, S)
+				if t.SetVertexOffset then
+					t:SetVertexOffset(1, 0, 0)
+					t:SetVertexOffset(2, 0, 0)
+					t:SetVertexOffset(3, 0, 0)
+					t:SetVertexOffset(4, 0, 0)
+				end
+				pace()
+			end
+		end
 	else
 		local heat = l.key
 		local S = heat.step
@@ -648,6 +692,12 @@ function laid.lay(l)
 				t:ClearAllPoints()
 				t:SetPoint("TOPLEFT", l.frame, "TOPLEFT", row[q] * S, -j * S)
 				t:SetSize((row[q + 1] - row[q] + 1) * S, S)
+				if t.SetVertexOffset then
+					t:SetVertexOffset(1, 0, 0)
+					t:SetVertexOffset(2, 0, 0)
+					t:SetVertexOffset(3, 0, 0)
+					t:SetVertexOffset(4, 0, 0)
+				end
 				pace()
 			end
 		end
@@ -659,7 +709,7 @@ end
 -- what is shown: each wanted layer once laid, else the last laid in its slot (the same thing's), and
 -- the counts the window test reads
 function laid.show()
-	local on, counts = {}, { fills = 0, lines = 0, heats = 0, opens = 0 }
+	local on, counts = {}, { fills = 0, lines = 0, heats = 0, opens = 0, fused = 0 }
 	for _, w in ipairs(laid.want) do
 		local l = w.layer
 		if l.done then
@@ -670,7 +720,7 @@ function laid.show()
 		end
 		if l then on[l] = true end
 	end
-	local name = { fill = "fills", edge = "lines", open = "opens", heat = "heats" }
+	local name = { fill = "fills", fused = "fused", edge = "lines", open = "opens", heat = "heats" }
 	for _, l in ipairs(laid.pool) do
 		l.frame:SetShown(on[l] == true)
 		l.on = on[l] == true
@@ -707,6 +757,7 @@ end
 local function sameLook(a, b)
 	if a == b then return true end
 	if not (a and b) then return false end
+	if a.dim ~= b.dim then return false end
 	for i = 1, 4 do
 		if a[i] ~= b[i] then return false end
 	end
@@ -717,13 +768,20 @@ function UI.layShapes()
 	-- the heat map: its occupancy, held to the ground drawn (occView), and where it moves the edge
 	-- open on ground never looked at (UI.openEdge), the heat map on or off
 	local occ = E.heatKey and f and heatOf(E.heatKey)
-	local heat = UI.heat and E.heatKey and f and UI.heatView(E.heatKey, occ, E.drawn, E.sub.placed) or nil
+	local heat = UI.heat and E.heatKey and f and UI.heatView(E.heatKey, occ, E.drawn, E.sub and E.sub.placed) or nil
 	local open = occ and E.weak and UI.openFor(E.heatKey, occ, E.weak) or nil
 	laid.shapes, laid.heat, laid.drawn = {}, heat, E.drawn
 	local want = {}
 	if f then
+		if E.fused then
+			want[#want + 1] = { kind = "fused", key = E.fused, look = E.fusedDim and laid.FUSED_DIM or laid.FUSED_SEEN, slot = 0 }
+			if E.fused.shape then
+				laid.shapes[1] = E.fused.shape
+				want[#want + 1] = { kind = "edge", key = E.fused.shape, look = E.fusedEdge or LOOK.fusedEdge, slot = 0 }
+			end
+		end
 		for i, sp in ipairs(E.shapes or {}) do
-			laid.shapes[i] = sp.shape
+			laid.shapes[#laid.shapes + 1] = sp.shape
 			want[#want + 1] = { kind = "fill", key = sp.shape, look = sp.fill, slot = i }
 			if sp.edge then want[#want + 1] = { kind = "edge", key = sp.shape, look = sp.edge, slot = i } end
 		end
@@ -776,6 +834,10 @@ function UI.layShapes()
 		if l.co and not l.done and not taken[l] then l.co, l.key, l.slot = nil, nil, nil end
 	end
 	laid.show()
+	if UI.marks and UI.shapes then
+		local needLevel = UI.shapes:GetFrameLevel() + laid.RANK.open + 1
+		if UI.marks:GetFrameLevel() < needLevel then UI.marks:SetFrameLevel(needLevel) end
+	end
 	if k then UI.scaleShapes(k) end
 end
 -- the canvas at k pixels a yard: the layers scaled to it; their lines set again once the camera
@@ -802,16 +864,16 @@ end
 -- (cheap: the few jobs and layers).
 UI.WORKING = { shape = "Working out where it is", walks = "Working out where it walks", heat = "Working out the heat" }
 UI.WORKING_ORDER = { "shape", "walks", "heat" }
-local PART = { extent = "shape", fill = "shape", edge = "shape", tiers = "walks" }
+local PART = { extent = "shape", fill = "shape", fused = "shape", outline = "shape", edge = "shape", tiers = "walks" }
 function UI.mapParts()
 	local parts, onMap = {}, nav:Top().place.kind == "map"
 	local placed = E.sub and E.sub.e and E.sub.placed
-	if not (placed and UI.mini:IsShown()) then return parts end
+	if not (UI.mini:IsShown() and (placed or E.fused or (E.sub and UI.isFusedEntry(E.sub.e, E.sub.map)))) then return parts end
 	local drawn = {}
 	for _, l in ipairs(laid.pool) do
 		if l.on then drawn[l.kind] = true end
 	end
-	local missing = { shape = not drawn.fill, walks = bs.walksUnknown(placed), heat = not drawn.heat }
+	local missing = { shape = not (drawn.fill or drawn.fused), walks = placed and bs.walksUnknown(placed) or false, heat = not drawn.heat }
 	local function part(kind)
 		-- the occupancy serves the heat map when it is on, else the Map's open edge; the open edge is the Map's
 		local p
@@ -871,9 +933,63 @@ end
 C.BookShapes = laid -- the window test counts what is drawn
 C.BookOccView = function(a, d) return UI.occView(a, d) end -- the replay holds it to the ground drawn
 
--- the yards box round the player (when on map) and a place's spots, areas apart from its spots and
--- where it may be while it moves (Weakly, which holds Sure)
-local function boxOf(map, placed)
+-- One published view per requesting surface (Book map or side panel). Surfaces showing
+-- the same subject share the record and the worker slot.
+local views = {}
+local function cached(e, map)
+	local pack, key, source = fusedPack(e, map)
+	if not pack then return end
+	local facts = C.Facts and C.Facts()
+	for _, rec in pairs(views) do
+		if rec.pack == pack and rec.key == key and rec.facts == facts then return rec, pack, key, source, facts end
+	end
+	return nil, pack, key, source, facts
+end
+
+function UI.peekFused(e, map)
+	local rec = cached(e, map)
+	return rec and rec.view
+end
+
+function UI.resolveFused(e, map, asker)
+	local rec, pack, key, source, facts = cached(e, map)
+	if not pack then return end
+	local npc = e.npc
+	local rev = T.EvidenceRev(facts, npc, map)
+	local dim = source == "shipped" and not T.HasLiveEvidence(facts, map, npc, 0) and (e.unseen or not (e.maps and e.maps[map]))
+	if rec and rec.rev == rev then
+		if asker then views[asker] = rec end
+		return rec.view, dim, false
+	end
+	if asker then
+		local slot = "fused:" .. key
+		bs.want(asker, slot, bs.RANK.extent, function()
+			local fp = rec and rec.entry or C.Fused.Get(npc, map, pace)
+			local view = fp
+			local after = C.Fused.EffectiveCutoff(fp)
+			if fp and T.HasLiveEvidence(facts, map, npc, after) then
+				local m = C.Map(map)
+				local ev = T.LiveEvidence(facts, map, m, npc, after, pace)
+				view = C.Fused.MergeLive(fp, ev, m, pace)
+			end
+			if view then
+				G.ShapeBox(view.shape)
+				G.Outline(view.shape, pace)
+			end
+			if (C.Facts and C.Facts()) ~= facts or T.EvidenceRev(facts, npc, map) ~= rev or C.Fused.Lookup(npc, map) ~= pack then return end
+			local published = { pack=pack, key=key, facts=facts, rev=rev, entry=fp, view=view }
+			for surface, previous in pairs(views) do
+				if previous == rec then views[surface] = published end
+			end
+			for surface in pairs(bs.jobs[slot].askers) do views[surface] = published end
+		end, facts, rev)
+	end
+	return rec and rec.view, dim, true
+end
+
+-- the yards box round the player (when on map) and the resolved fused view (shape + pins), or for
+-- legacy looks a place's spots, areas apart from its spots and where it may be while it moves (Weakly)
+local function boxOf(map, placed, e, resolvedFused)
 	local pmap, px, py = player()
 	local x0, y0, x1, y1
 	local function take(x, y, r)
@@ -886,13 +1002,44 @@ local function boxOf(map, placed)
 		take(b[1], b[2], 0)
 		take(b[3], b[4], 0)
 	end
-	if placed then
+	local view = resolvedFused or UI.peekFused(e, map)
+	if view then
+		if view.shape then shaped({ shape = view.shape }) end
+		local m = C.Map(map)
+		for _, p in ipairs(C.Fused.PinsInYards(view, m)) do take(p.x, p.y, 10) end
+		if not x0 then return nil end
+		return { x0, y0, x1, y1 }
+	end
+	if placed and not UI.isFusedEntry(e, map) then
 		for _, p in ipairs(placed.spots) do take(p.x, p.y, 10) end
 		for _, p in ipairs(B.Apart(placed)) do shaped(p) end
 		if placed.weak then shaped({ shape = placed.weak }) end
 	end
 	if not x0 then return nil end
 	return { x0, y0, x1, y1 }
+end
+-- Preview map height ceiling: whole-zone/overview views keep the art's natural ratio so the whole
+-- zone fits without cropping or bare-stone letterboxing; a framed subject (creature, object, pin)
+-- grows into room above the summary as far as its framed width fits without clipping or letterboxing.
+function E.maxHeight(sub, w, room)
+	local ratio = 2 / 3
+	if sub and sub.map then
+		local layers = R.ArtLayers(sub.map)
+		local layer = layers and layers[1]
+		if layer and layer.layerWidth and layer.layerHeight and layer.layerWidth > 0 then
+			ratio = layer.layerHeight / layer.layerWidth
+		end
+	end
+	local natural = math.max(1, math.floor(w * ratio))
+	if not (sub and sub.map and not sub.whole and not sub.overview) or room <= natural then
+		return natural
+	end
+	local m = C.Map(sub.map)
+	local box = m and boxOf(sub.map, sub.placed, sub.e)
+	if not box then return natural end
+	local needW = (box[3] - box[1]) * (1 + 2 * MARGIN)
+	if needW <= 0 then return math.max(natural, math.floor(room)) end
+	return math.max(natural, math.min(math.floor(room), math.floor(natural * m.w / needW)))
 end
 
 -- each frame while a framing holds the player: the camera's target follows the player's place as
@@ -905,7 +1052,7 @@ function E.follow()
 	local pmap, px, py = player()
 	if pmap ~= sub.map or not px or (px == E.atX and py == E.atY) then return end
 	E.atX, E.atY = px, py
-	frame(sub.map, not sub.whole and boxOf(sub.map, sub.placed) or nil)
+	frame(sub.map, not sub.whole and boxOf(sub.map, sub.placed, sub.e) or nil)
 end
 -- The chosen thing's layers, the Compendium's map's and the panel's (Provide's thingMap) alike: the same
 -- evidence, look and scheduled geometry. Its pins lit (B.Pins: a thing that moves none); where it may stand
@@ -915,9 +1062,29 @@ end
 -- make: a creature of a hundred lives is one edge, not a hundred)
 function UI.placeLayers(sub, layers, asker, heat)
 	local placed = sub.placed
-	layers.shapes, layers.heatKey, layers.drawn, layers.weak, layers.one, layers.oneLook = {}, nil, nil, nil, nil, nil
+	layers.shapes, layers.heatKey, layers.drawn, layers.weak, layers.one, layers.oneLook, layers.waiting = {}, nil, nil, nil, nil, nil, nil
+	layers.fused, layers.fusedDim, layers.fusedEdge = nil, nil, nil
 	layers.thing = sub.e and keyOf(sub.e) .. ":" .. sub.map
-	if asker == "map" then bs.asking(asker, layers.thing) end
+	local w = UI.WHERE[UI.where]
+	if asker then bs.asking(asker, layers.thing and (layers.thing .. ":" .. (w and w.name or "")) or nil) end
+	local view, unseenShipped, merging = UI.resolveFused(sub.e, sub.map, asker)
+	if merging and not view then layers.waiting = true; return end
+	if view then
+		local m = C.Map(sub.map)
+		layers.fused = view
+		layers.fusedDim = unseenShipped or false
+		layers.fusedEdge = C.MapArt.FusedEdgeColor(unseenShipped)
+		layers.drawn = view.shape
+		layers.oneLook = true
+		layers.waiting = merging or nil
+		-- Continuous density ramp IS the heat map: leave heatKey nil so Show heat stays hidden and legacy T.Occupancy does not run.
+		layers.heatKey = nil
+		for _, p in ipairs(C.Fused.PinsInYards(view, m)) do
+			layers.marks[#layers.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true, other = unseenShipped or nil }
+		end
+		return
+	end
+	if w and w.fused then w = UI.WHERE[4] end
 	if placed then
 		if placed.drawn == nil then prepare(placed) end -- one not from the solver (the Map's ground)
 		layers.drawn = B.Drawn(placed)
@@ -927,7 +1094,6 @@ function UI.placeLayers(sub, layers, asker, heat)
 		-- look nothing of another look stands in while its shape is made (no areas, tiers or stars: the
 		-- player, 2026-12-09, saw the old layout and the stars first after every reload): the map draws
 		-- what it has of this look and says what it still works out (UI.drawWorking)
-		local w = UI.WHERE[UI.where]
 		local oneLook = sub.e and w ~= UI.WHERE[1]
 		local one
 		if oneLook then one = UI.extentFor(sub, placed, w, asker) end
@@ -997,17 +1163,18 @@ end
 
 local function drawMap(sub)
 	if not (sub and sub.map and C.Map(sub.map)) then return noMap() end
-	local box = not sub.whole and boxOf(sub.map, sub.placed) or nil
+	UI.mini:Show()
+	local fusedView = (sub.e and sub.e.npc) and UI.peekFused(sub.e, sub.map) or nil
+	local box = not sub.whole and boxOf(sub.map, sub.placed, sub.e, fusedView) or nil
 	if not frame(sub.map, box) then return noMap() end
 	E.sub = sub
 	E.atX, E.atY = select(2, player())
-	UI.mini:Show()
-	-- the set's pins (each thing's B.Pins: none for one that moves), the chosen thing's among them (its lit
-	-- ones laid over them last): the set's part the same whichever row is chosen, so a move down the list
-	-- lays only the lit pins
+	-- the set's pins (each thing's B.Pins: none for one that moves), skipping the selected creature when
+	-- rendered via a fused view so the resolved fused view is the sole source of the selected creature's marks
+	local selectedKey = UI.isFusedEntry(sub.e, sub.map) and keyOf(sub.e) or nil
 	E.marks = {}
 	for _, it in ipairs(sub.set or {}) do
-		if it.e and it.map == sub.map and it.placed then
+		if it.e and it.map == sub.map and it.placed and (not selectedKey or keyOf(it.e) ~= selectedKey) then
 			for _, p in ipairs(B.Pins(it.placed)) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, e = it.e, atlas = entryAtlas(it.e), other = it.placed.claimed } end
 		end
 	end
@@ -1030,10 +1197,10 @@ end
 local FOG_VERSION = 1 -- tools/make_fog_art.py's VERSION
 local FOG_ART = [[Interface\AddOns\Harvest_Checklist\Art\Fog-]]
 local FOG_FILE = { edgeX = "Edge", edgeY = "Edge", mitre = "Mitre", round = "Round" }
-local fogs = {}
+local fogs = bs.fogs or {}
 -- how many of fogs may be shown: the pieces past those laid now are hidden up to it, never the
 -- whole pool again (every draw of a list, the fog off, walked the thousands of a map laid once)
-UI.fogShown = 0
+UI.fogShown = UI.fogShown or 0
 -- a thing of the set's place on map: { x, y } yards (its first spot, else area, else patch)
 local function centreOf(it, map)
 	local p = it.map == map and it.placed
@@ -1055,7 +1222,7 @@ end
 -- at once made the Map's push 8 to 10 ms on the real journal, 5 of them the fog).
 UI.FOG_SPAN = 1.4
 UI.FOG_VIEW_MS = 3 -- the view's share of the frame that pushes the Map
-UI.fogLaid = {}
+UI.fogLaid = UI.fogLaid or {}
 -- one row's pieces from column c0 to c1, after the n laid (UI.fogCtx: the map and the scale laid at)
 function UI.fogRow(row, c0, c1)
 	local x = UI.fogCtx
@@ -1273,7 +1440,7 @@ function UI.mapUnwalked()
 	UI.drawMapPlace(ent)
 end
 -- Mouse coordinates and hit rectangles use the same clipped viewport and art scale as placeMarks.
-local MP = {}
+local MP = bs.MP or {}
 function MP.point()
 	local v = UI.view
 	local l, t = v:GetLeft(), v:GetTop()
@@ -1412,12 +1579,9 @@ function UI.mapOf(ent)
 	return player()
 end
 
--- Rows ----------------------------------------------------------------------------------------
--- A row: its icon, its name, its words at the right, a chevron when it goes deeper; lit while the
--- cursor is on it. Made when first needed (WC.ChildFrame: no frame is made with a parent once the
--- window is built).
-
-
 bs.E, bs.laid, bs.MP = E, laid, MP
 bs.pins, bs.shadows, bs.fogs = pins, shadows, fogs
-bs.drawArrow, bs.noMap, bs.frame, bs.drawMap = drawArrow, noMap, frame, drawMap
+bs.drawArrow, bs.noMap = drawArrow, noMap
+local W = WC.Perf.Wrap
+bs.frame, bs.drawMap = W("Compendium frame", frame), W("Compendium preview map", drawMap)
+UI.layShapes, UI.drawMapPlace, UI.drawFog = W("Compendium shapes", UI.layShapes), W("Compendium map place", UI.drawMapPlace), W("Compendium fog", UI.drawFog)

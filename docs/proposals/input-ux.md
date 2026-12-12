@@ -345,7 +345,7 @@ The pane shows the lit letter in full.
 - Cross presses the companion's offered button.
 - Square is Cancel, which cancels the newest job of this conversation. This is the chat's
   second act.
-- Triangle opens Send queued now, Copy last message, Clear chat, Rename, Compact and Start
+- Triangle opens Send queued now, Copy last message, Rename, Compact and Start
   over.
 - Minus opens and closes the window.
 

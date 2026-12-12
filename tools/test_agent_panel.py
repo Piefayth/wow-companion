@@ -280,10 +280,15 @@ GetBindingAction = GetBindingAction or function() return "" end
 SecureHandlerSetFrameRef = SecureHandlerSetFrameRef or function() end
 SecureHandlerWrapScript = SecureHandlerWrapScript or function() end
 WC.Perf = { Wrap = function(_, fn) return fn end, Trace = function() end, Describe = function() end }
-WC.IsFocused = function() return true end
+FOCUSED_FRAME = nil
+WC.IsFocused = function(f) return FOCUSED_FRAME ~= nil and f == FOCUSED_FRAME end
+WC.ReturnFocus = function(f)
+	FOCUSED_FRAME = f
+	if WC.Panel and WC.Panel.OnFocusChanged then WC.Panel.OnFocusChanged() end
+end
 WC.Say = function() end
 WC.AfterCombat = function(fn) if not COMBAT then fn() end end
-WC.ConvMenu = { Open = function() return false end, Show = function(menu, anchor) LAST_MENU, MENU_ANCHOR = menu, anchor end }
+WC.ConvMenu = { Open = function() return false end, Show = function(menu, anchor, owner) LAST_MENU, MENU_ANCHOR, MENU_OWNER = menu, anchor, owner end }
 
 -- Errands / Market / Counter globals for real ErrandsPages.lua & CounterPages.lua!
 local skin = { id = 7, plan = "Silithus", text = "Skin scorpids", done = { have = { item = 8170, count = 20 } },
@@ -320,6 +325,15 @@ WINDOW.chatWell = CreateFrame("Frame", nil, WINDOW)
 WINDOW.askWell = CreateFrame("Frame", nil, WINDOW)
 WINDOW.footRule = CreateFrame("Frame", nil, WINDOW)
 WINDOW.messages = { Layout = function() LAYOUT_CALLS = (LAYOUT_CALLS or 0) + 1 end }
+FOCUSED_FRAME = WINDOW
+function FOCUS_LOG()
+	FOCUSED_FRAME = WINDOW
+	if WC.Panel and WC.Panel.OnFocusChanged then WC.Panel.OnFocusChanged() end
+end
+function FOCUS_PANEL()
+	FOCUSED_FRAME = _G.WowCompanionPanel
+	if WC.Panel and WC.Panel.OnFocusChanged then WC.Panel.OnFocusChanged() end
+end
 
 WC.Companion = {
 	remember = function() end,
@@ -500,13 +514,14 @@ do
 	view:Hide()
 	WRAPS = false
 end
+WC.Panel.Prepare(WINDOW)
 DRAWING = true
 assert(not pcall(CreateFrame, "Frame", nil, WINDOW), "stand-in must reject parented frames while drawing")
 
 -- 1. Open a direct address (`to = "item:8170"`) and browse links across 3 levels!
 local res = WC.Link.Run({ kind = "panel", to = "item:8170" })
 assert(WC.Panel.IsOpen(), "panel should be open")
-assert(not WC.Panel.Entered(), "panel should rest at Chat level until Cross")
+assert(not WC.Panel.Focused(), "panel should rest unfocused while Chat keeps focus (passive arrival)")
 assert(WC.Panel.Title() == "Rugged Leather", "resolved title should be Rugged Leather, got " .. tostring(WC.Panel.Title()))
 
 local K = WC.Kept("Agent/Panel")
@@ -542,34 +557,34 @@ WC.Alts, WowCompanionAltsDB = nil, nil
 assert(WC.LiveValue.Held(8170).worn == 1)
 assert(WC.LiveValue.Read({ kind = "bag_count", id = 8170 }).value == "11")
 assert(WC.LiveValue.HeldItems({8170})[8170].bank == 13)
-assert(not K.ui.head:IsShown(), "header trail stays hidden while resting at Chat level")
+assert(not K.ui.subHead:IsShown(), "sub-trail stays hidden at panel root")
 for _, row in ipairs(K.list.rows or {}) do
-	assert(not row.chosen, "one cursor rule: no panel row lit while resting at Chat level")
+	assert(not row.chosen, "one cursor rule: no panel row lit while Chat holds focus")
 end
 
--- Enter panel via controller Cross
-WC.Panel.Enter()
-assert(WC.Panel.Entered())
-assert(K.ui.head:IsShown(), "header trail shows when entered")
+-- Move real Blizzard focus to Panel (R2)
+FOCUS_PANEL()
+assert(WC.Panel.Focused())
 assert(WC.Panel.Chosen().name == "Stonelash Scorpid")
-assert(not WINDOW.convWell:IsShown(), "convWell hides while panel trail occupies header band")
--- another tab: the Chat tab's header (its conversation tabs) is never shown there, entered or not
+assert(WINDOW.convWell:IsShown(), "Chat header band stays intact when Panel is focused")
+-- another tab: the Chat tab's header (its conversation tabs) is never shown there
 WINDOW.currentTab = 2
+FOCUS_LOG()
 WC.Panel.OnTab(WINDOW, 2)
 assert(not WINDOW.convWell:IsShown(), "convWell stays hidden on another tab")
 WC.Panel.PlaceRoom(WINDOW)
 assert(not WINDOW.convWell:IsShown(), "convWell stays hidden on another tab after a relayout")
 WINDOW.currentTab = 1
 WC.Panel.OnTab(WINDOW, 1)
-WC.Panel.Enter()
+FOCUS_PANEL()
 assert(WC.Panel.Chosen().name == "Stonelash Scorpid")
 
-WCWinTriangle:GetScript("OnClick")(WCWinTriangle, "LeftButton", true)
-assert(MENU_ANCHOR == K.ui.panel and #LAST_MENU > 0, "Triangle must anchor More to the panel frame")
+WCWinTriangle:Click("LeftButton", true)
+assert(MENU_ANCHOR == K.ui.panel and MENU_OWNER == _G.WowCompanionPanel and #LAST_MENU > 0, "Triangle must anchor More to the panel frame owned by WowCompanionPanel")
 local _, pad = WC.Panel.Page()
 local prompts = pad.prompts()
 assert(prompts[1][1] == "PAD1" and prompts[1][2] == "Stonelash Scorpid")
-assert(prompts[2][1] == "PAD2" and prompts[2][2] == "Chat")
+assert(prompts[2][1] == "PAD2" and prompts[2][2] == "Close")
 assert(pad.squareLabel() == "Guide me")
 pad.square()
 local continent, x, y = WC.Arrow.At()
@@ -578,6 +593,7 @@ assert(continent == 1 and math.abs(x - 53.3) < 0.01 and math.abs(y - 31.3) < 0.0
 -- Follow link: item:8170 -> npc:11735 (depth 2)
 pad.crossDown()
 assert(K.nav:Depth() == 2 and K.built.title == "Stonelash Scorpid" and K.built.address == "npc:11735")
+assert(K.ui.subHead:IsShown(), "breadcrumb trail shows inside panel at depth > 1 in controller mode too")
 assert(K.ui.mapView.frame:IsShown(), "creature page should show its map")
 
 -- Follow link onward: npc:11735 -> zone:1451 (depth 3) with per-level view chips!
@@ -602,13 +618,15 @@ assert(type(OPENED_TAB.from.back) == "function", "from.back must restore Chat")
 OPENED_TAB.from.back()
 assert(SHOWN_TAB == "Chat", "from.back must return to Chat tab")
 
--- Circle back: depth 3 -> depth 2 -> depth 1 (restores cursor!) -> exit to Chat
+-- Circle back: depth 3 -> depth 2 -> depth 1 (restores cursor!), and at root pad.circle is nil
+-- so WindowKeys falls through to closing the Companion window out of combat (leaving the panel open).
 pad.circle()
 assert(K.nav:Depth() == 2 and K.built.title == "Stonelash Scorpid")
 pad.circle()
 assert(K.nav:Depth() == 1 and K.built.title == "Rugged Leather" and WC.Panel.Chosen().name == "Stonelash Scorpid")
-pad.circle()
-assert(not WC.Panel.Entered() and WC.Panel.IsOpen())
+assert(pad.circle == nil, "pad.circle must be nil at panel root so WindowKeys closes the Companion window")
+WC.Panel.Close()
+assert(not WC.Panel.IsOpen() and not WC.Panel.Focused(), "WC.Panel.Close dismisses the panel")
 
 -- 2. Cross-tab addresses: Errands (front, plan, errand), Counter (front, posts, sell, buy, inbox), Settings, Equip
 for _, check in ipairs({
@@ -630,7 +648,7 @@ end
 
 -- Follow links from Errands plan -> errand:7 -> item:8170!
 WC.Link.Run({ kind = "panel", to = "plan:Silithus" })
-WC.Panel.Enter()
+FOCUS_PANEL()
 assert(K.built.title == "Silithus" and K.ui.mapView.frame:IsShown())
 pad.crossDown()
 assert(K.nav:Depth() == 2 and K.built.title == "Skin scorpids", "plan step opens errand detail")
@@ -688,7 +706,7 @@ WC.Link.Run({
 		} },
 	},
 })
-WC.Panel.Enter()
+FOCUS_PANEL()
 assert(not K.built.tableLines and K.built.items[1].cells and K.built.items[2].cells and K.built.items[1].label.text == "COMPARE",
 	"a compare is two rows carrying columns, no table")
 -- Walk to "Silithus loop" option door and press Cross -> opens inline sub-page locally!
@@ -746,7 +764,7 @@ WC.Link.Run({
 		} },
 	},
 })
-WC.Panel.Enter()
+FOCUS_PANEL()
 assert(WC.Panel.Chosen().name == "Target Rutgar")
 -- a press shows its label and the agent's detail or note, never its macro (code on the player's page:
 -- "/run WCx=(WCx or 0)+1 WCAHCancel(443086331)" under a Cancel row, 2026-12-10)
@@ -796,11 +814,11 @@ OPENED_TAB = nil
 assert(pad.crossDown() == "plain")
 assert(OPENED_TAB and OPENED_TAB.kind == "counter" and OPENED_TAB.from.tab == "Chat")
 
--- 5. Combat browsing (stays entered, macros blocked), History, Mouse parity, Local Close, Per-conversation persistence
+-- 5. Combat browsing (stays focused, macros blocked), History, Mouse parity, Local Close, Per-conversation persistence
 for _ = 1, 4 do pad.move(0, -1) end
 assert(WC.Panel.Chosen().name == "Target Rutgar")
 COMBAT = true
-assert(WC.Panel.Entered() and pad.crossDown() == nil)
+assert(WC.Panel.Focused() and pad.crossDown() == nil)
 COMBAT = false
 
 assert(WC.Panel.HistoryCount() >= 3)
@@ -809,7 +827,7 @@ assert(K.built.title == "Panels" and #K.built.items >= 3)
 
 MOUSE = true
 WC.Send("INPUT_MODE", true)
-assert(not WC.Panel.Entered() and K.ui.dock:IsShown() and not K.ui.head:IsShown())
+assert(not WC.Panel.Focused() and K.ui.dock:IsShown())
 -- Click Close button in mouse dock: acts immediately and locally!
 local closeBtn
 for _, b in ipairs(K.ui.dockButtons) do
@@ -835,7 +853,7 @@ assert(not WC.Panel.IsOpen(), "Main stays closed while l1 has its own open panel
 -- open it is a panel of its own, and cross on it arms /reload via pad.crossDown/crossUp
 WC.Link.Run({ kind = "reload" })
 assert(WC.Panel.IsOpen() and WC.Panel.Title() == "Reload", "a reload opens a panel when none is open")
-WC.Panel.Enter()
+FOCUS_PANEL()
 assert(WC.Panel.Chosen().name == "Reload UI" and #K.built.items == 1)
 -- (a tap after a hold let go earlier: the hold's record, kept for its row's answer, never takes this release)
 assert(K.hold and K.hold.upAt, "a hold let go earlier is still on record")
@@ -846,7 +864,7 @@ assert(up and up.macro == "/reload", "the reload action arms /reload")
 WC.Link.Run({ kind = "reload", slot = "l1" })
 VIEW_SLOT = "l1"
 WC.Panel.OnConversation("l1")
-WC.Panel.Enter()
+FOCUS_PANEL()
 assert(WC.Panel.Title() == "Posts" and K.built.items[1].name == "Reload UI" and #K.built.items > 1,
 	"the reload goes on top of the open panel, its content kept")
 -- closing the panel lets the reload go too
@@ -945,7 +963,7 @@ end
 -- and stays on the one it is on through a redraw and a level in and out
 C_AddOns.IsAddOnLoaded = function(name) return name == "Polestar" or name == "WowCompanion_Nav" end
 WC.Link.Run({ kind = "panel", to = "npc:11735" })
-WC.Panel.Enter()
+FOCUS_PANEL()
 _, pad = WC.Panel.Page()
 local function lit()
 	local n, entry = 0, nil
@@ -974,7 +992,8 @@ assert(n == 1 and at.label == "SKINNED", "back from the item, the cursor is on t
 pad.move(0, -1)
 n, at = lit()
 assert(n == 1 and at.label == "DROPS", "and walks back up to the drop row")
-pad.circle()
+assert(pad.circle == nil)
+WC.Panel.Close()
 
 assert(#ROW_PROBLEMS == 0, "a list drawn with rows that are not one each:\n" .. table.concat(ROW_PROBLEMS, "\n", 1, math.min(5, #ROW_PROBLEMS)))
 DRAWING = false
@@ -990,7 +1009,7 @@ do
 		return real(address, opts)
 	end
 	WC.Link.Run({ kind = "panel", sections = {{kind = "page", to = "zone:1451"}, {kind = "page", to = "npc:11735"}} })
-	WC.Panel.Enter()
+	FOCUS_PANEL()
 	assert(WC.Panel.Chosen().key == K.built.map.marks[1].key)
 	local chosen = WC.Panel.Chosen().ident
 	ready = true
@@ -1373,7 +1392,7 @@ do
 		{ kind = "list", label = "Leads", entries = { { to = "item:8170" } } },
 		{ kind = "facts", label = "Counts", rows = { { kind = "count", label = "Kills", n = 4 } } },
 	} })
-	WC.Panel.Enter()
+	FOCUS_PANEL()
 	local laid = K.built.laid
 	assert(laid and laid[1].to == "item:8170" and laid[2].block and laid[2].block[1].text == "COUNTS",
 		"a facts section after a list stands after its rows")
@@ -1730,7 +1749,7 @@ local LIST = {
 	{ id = 1, text = "Cancel both Light Feather lots", place = { nearest = "auction" }, added = 0,
 		done = { cancelled = { item = 17056, auctions = { 11, 12 }, got = {} } } },
 	{ id = 2, text = "Collect the 400 Light Feathers", needs = { 1 }, place = { nearest = "mailbox" }, added = 0,
-		press = { label = "Collect 400 Light Feathers", macro = "/run COLLECTED = true" }, done = {} },
+		done = { have = { item = 17056, count = 400, mail = "auction" } } },
 	{ id = 3, text = "Post 400 Light Feathers at 1s 96c", needs = { 2 }, place = { nearest = "auction" }, added = 0,
 		done = { posted = { item = 17056, count = 400, each = 196, length = 2 } } },
 	{ id = 4, text = "Buy 200 Raw Sunscale Salmon at most 143c", place = { nearest = "auction" }, added = 0,
@@ -1830,7 +1849,7 @@ do
 	WC.Trade.Cancelling = function() end
 	WC.Link.Run({ kind = "panel", title = "Buy", sections = {
 		{ kind = "plan", steps = { { to = "errand:4" }, { to = "errand:6" } } } } })
-	WC.Panel.Enter()
+	FOCUS_PANEL()
 	assert(#reads == 1 and reads[1] == 13756, "entering on a buy did not request its listings")
 	select(2, WC.Panel.Page()).move(0, 1)
 	assert(#reads == 2 and reads[2] == 12206, "moving to a buy did not request its listings")
@@ -1888,7 +1907,7 @@ local function press()
 	WCWinCross:Click("LeftButton", false)
 end
 local function where()
-	return ("%s|%s|%s"):format(tostring(WC.Panel.Entered()), tostring(K.nav and K.nav:Depth()), tostring(K.built and K.built.address))
+	return ("%s|%s|%s"):format(tostring(WC.Panel.Focused()), tostring(K.nav and K.nav:Depth()), tostring(K.built and K.built.address))
 end
 
 -- closed: no cross, and cross does nothing
@@ -1901,7 +1920,7 @@ LIST = {
 	{ id = 1, text = "Cancel both Light Feather lots", place = { nearest = "auction" }, added = 0,
 		done = { cancelled = { item = 17056, auctions = { 11 }, got = {} } } },
 	{ id = 2, text = "Collect the 400 Light Feathers", place = { nearest = "mailbox" }, added = 0,
-		press = { label = "Collect 400 Light Feathers", macro = "/run COLLECTED = (COLLECTED or 0) + 1" }, done = {} },
+		done = { have = { item = 17056, count = 400, mail = "auction" } } },
 	{ id = 3, text = "Post them", needs = { 1 }, place = { nearest = "auction" }, added = 0,
 		done = { posted = { item = 17056, count = 4, each = 196, length = 2 } } },
 }
@@ -1909,19 +1928,28 @@ E.List = function() return LIST end
 E.Get = function(id) for _, e in ipairs(LIST) do if e.id == id then return e end end end
 E.Pressing = function(e) PRESSING = e.id end
 WC.Mail.Open = function() return true end
+WC.Mail.CanCollect = function() return true end
+WC.Mail.House = function() end
+WC.Mail.Collect = function(pick)
+	assert(WC.Pressing() and pick == WC.Mail.House)
+	COLLECTED = COLLECTED + 1
+end
 WC.Link.Run({ kind = "panel", title = "Penny tonight", sections = {
 	{ kind = "list", label = "Errands", entries = { { to = "errand:1" }, { to = "errand:2" }, { to = "errand:3" },
 		{ to = "item:8170", label = "Rugged Leather" }, { label = "Wave", macro = "/run WAVED = (WAVED or 0) + 1" } } } } })
 
--- open, not entered: cross says the panel's title, and goes into it
+-- open, Chat focused: Cross is FREE on Chat (no Cross-to-enter; L2/R2 focuses Panel)
+FOCUS_LOG()
 local words = crossWords()
-if words ~= "Penny tonight" then bad("at Chat: cross says %s", tostring(words)) end
+if words ~= nil then bad("at Chat: cross says %s (must be free; L2/R2 focuses panel)", tostring(words)) end
 press()
-if not WC.Panel.Entered() or K.nav:Depth() ~= 1 then bad("at Chat: cross did %s, not go into the panel", where()) end
+if WC.Panel.Focused() then bad("at Chat: cross moved focus into panel") end
+FOCUS_PANEL()
+if not WC.Panel.Focused() or K.nav:Depth() ~= 1 then bad("focusing panel did %s", where()) end
 
 local function on(i)
 	K.chosen = WC.Style.Ident(K.built.items, i)
-	WC.Panel.Enter()
+	FOCUS_PANEL()
 	return K.built.items[i]
 end
 -- a thing whose verb cannot act here (a cancel away from the house), as a tool page's: cross is its way in,
@@ -1937,10 +1965,10 @@ local before = where()
 -- a thing whose verb acts (a collect at the open mailbox): cross says its verb and presses it, its errand named
 it = on(2)
 w = crossWords()
-if w ~= "Collect 400 Light Feathers" then bad("a verb: cross says %s", tostring(w)) end
+if w ~= "Collect auction mail" then bad("a verb: cross says %s", tostring(w)) end
 COLLECTED, PRESSING = 0, nil
 press()
-if not (COLLECTED == 1 and PRESSING == 2) or where() ~= before then bad("a verb: cross did %s, collected %s, pressing %s", where(), tostring(COLLECTED), tostring(PRESSING)) end
+if COLLECTED ~= 1 or where() ~= before then bad("a verb: cross did %s, collected %s, pressing %s", where(), tostring(COLLECTED), tostring(PRESSING)) end
 
 -- a thing with no verb now (after another errand): cross says its name and opens its page
 it = on(3)

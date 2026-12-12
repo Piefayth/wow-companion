@@ -40,7 +40,7 @@ def catalogue(api, saved, addon):
     def load(name):
         L.execute((folder / name).read_text(encoding="utf-8-sig"))
     L = lua51.LuaRuntime(unpack_returned_tuples=True)
-    L.execute("""local function noop() end;WC={House={},Saved=noop}
+    L.execute("""local function noop() end;WC={House={},Saved=noop,KeptEvents=noop}
         function CreateFrame() return {RegisterEvent=noop,SetScript=noop} end
         WowCompanionMarketDB={}""")
     if saved:

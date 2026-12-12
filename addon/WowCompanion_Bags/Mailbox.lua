@@ -9,6 +9,7 @@
 if not (WC.StandIn and WC.Mail) then return end
 
 local stand = WC.StandIn({
+	name = "Mailbox",
 	frame = function() return MailFrame end,
 	open = function() return WC.Mail.Open() end,
 	close = function() CloseMail() end,
@@ -23,10 +24,7 @@ local stand = WC.StandIn({
 	end,
 })
 
-local events = CreateFrame("Frame")
-events:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_SHOW")
-events:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_HIDE")
-events:SetScript("OnEvent", function(_, event, kind)
+WC.KeptEvents("Bags/Mailbox", { "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" }, function(_, event, kind)
 	if kind ~= Enum.PlayerInteractionType.MailInfo then return end
 	if event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW" then stand.Opened() else stand.Closed() end
 end)

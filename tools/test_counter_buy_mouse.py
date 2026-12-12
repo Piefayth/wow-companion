@@ -26,6 +26,7 @@ def main():
         WC.Trade.Buy = function(id,n,cap,cb,hold,expect) tap("commodity",id,n,expect) end
     """)
     lua.execute((Path(CORE) / "ItemNames.lua").read_text(encoding="utf-8"))
+    lua.execute((Path(CORE) / "Row.lua").read_text(encoding="utf-8"))
     # the money field, the tool page's (ToolPage.lua)
     lua.execute("local S = WC.Style\n" + re.search(r"(?ms)^local WORTH =.*?^end$", (Path(CORE) / "ToolPage.lua").read_text(encoding="utf-8")).group(0))
     lua.execute((Path(CORE) / "Chart.lua").read_text(encoding="utf-8"))
@@ -39,37 +40,37 @@ def main():
         local item=X.BuyPlace(9999)
         function t:Top() return item end
         local rows=item.items(t)
-        assert(rows[1].choices and not rows[1].go)
-        assert(rows[3].listing.auctionID==2 and rows[3].kind=="thing" and rows[3].press.hold and not rows[3].go)
-        assert(#rows[1].choices.names==3 and rows[1].choices.chosen==1)
-        rows[1].choices.pick(3); local filtered=item.items(t)
-        assert(#filtered==2 and filtered[2].listing.auctionID==2 and filtered[1].choices.chosen==3)
-        filtered[1].choices.pick(1)
+        assert(rows[1].widget and not rows[1].dest)
+        assert(rows[3].listing.auctionID==2 and rows[3].kind=="thing" and rows[3].action.hold and not rows[3].dest)
+        assert(#rows[1].widget.names==3 and rows[1].widget.chosen==1)
+        rows[1].widget.pick(3); local filtered=item.items(t)
+        assert(#filtered==2 and filtered[2].listing.auctionID==2 and filtered[1].widget.chosen==3)
+        filtered[1].widget.pick(1)
         local function drawBid()
             local r=item.items(t)[3]
             item.panel(t,r)
-            assert(D[2].kind=="command" and D[2].press.secure and D[2].press.hold)
+            assert(D[2].kind=="command" and D[2].action.secure and D[2].action.hold)
             return D[2]
         end
         local function edit(i,value)
             WC.ToolType=function(_,_,_,change) change(value) end
-            D[1].money.onCell(i)
+            D[1].widget.onCell(i)
             return drawBid()
         end
         local bid=drawBid()
         assert(not CALL and bid.name=="Bid 50c")
-        LOOK.rows[2].minBid=55; bid.press.fn(); assert(not CALL,"stale minimum accepted")
-        drawBid().press.fn(); assert(CALL[1]=="bid" and CALL[2]==2 and CALL[3]==55)
+        LOOK.rows[2].minBid=55; bid.action.fn(); assert(not CALL,"stale minimum accepted")
+        drawBid().action.fn(); assert(CALL[1]=="bid" and CALL[2]==2 and CALL[3]==55)
         CALL=nil
-        assert(D[1].money.copper==55)
-        assert(edit(3,"100").cant and not item.items(t)[3].cant)
-        assert(edit(2,"1").cant and edit(3,"").cant)
-        local silver=edit(3,"25"); assert(silver.name=="Bid 125c"); silver.press.fn()
+        assert(D[1].widget.copper==55)
+        assert(edit(3,"100").action.cant and not item.items(t)[3].action.cant)
+        assert(edit(2,"1").action.cant and edit(3,"").action.cant)
+        local silver=edit(3,"25"); assert(silver.name=="Bid 125c"); silver.action.fn()
         assert(CALL[1]=="bid" and CALL[3]==125)
         CALL=nil
         local buy=edit(1,"1"); assert(buy.name=="Buy for 200c")
-        buy.press.fn(); assert(CALL[1]=="buy" and CALL[2]==2 and CALL[3]==200)
-        CALL=nil; table.remove(LOOK.rows,2); buy.press.fn(); assert(not CALL)
+        buy.action.fn(); assert(CALL[1]=="buy" and CALL[2]==2 and CALL[3]==200)
+        CALL=nil; table.remove(LOOK.rows,2); buy.action.fn(); assert(not CALL)
         local mybid=X.ListingOrder(9999,1)
         local same=mybid.buy(LOOK.rows[1]); LOOK.rows[1].each=201; same.fn(); assert(not CALL)
         LOOK={id=4234,commodity=true,rows={{each=20,units=4},{each=20,units=1,mine=true}}}
@@ -79,29 +80,29 @@ def main():
             local rows=stack.items(t)
             stack.panel(t)
             ACT=rows[2]
-            assert(ACT.kind=="command" and ACT.key=="buy" and ACT.press and ACT.press.words==ACT.name)
+            assert(ACT.kind=="command" and ACT.key=="buy" and ACT.action and ACT.action.words==ACT.name)
             return rows
         end
         local rows=draw()
         assert(rows[1].detail=="4 available" and ACT.name=="Buy 1 for 20c")
         WC.ToolType=function(_,_,_,fn) fn("3") end
-        rows[1].number.onClick(); rows=draw(); assert(not CALL,"typing bought something")
-        assert(rows[1].number and ACT.name=="Buy 3 for 60c")
+        rows[1].widget.onClick(); rows=draw(); assert(not CALL,"typing bought something")
+        assert(rows[1].widget and ACT.name=="Buy 3 for 60c")
         local stock = LOOK
         LOOK=nil; rows=draw()
-        assert(ACT.cant and rows[1].detail=="Checking stock" and rows[1].number.text=="3")
-        local blocked=ACT; blocked.press.fn(); assert(not CALL)
+        assert(ACT.action.cant and rows[1].detail=="Checking stock" and rows[1].widget.text=="3")
+        local blocked=ACT; blocked.action.fn(); assert(not CALL)
         LOOK,FAILED=stock,{[4234]={why="no answer"}}; rows=draw()
-        assert(ACT.cant and rows[1].detail=="Read failed" and rows[1].number.text=="3")
+        assert(ACT.action.cant and rows[1].detail=="Read failed" and rows[1].widget.text=="3")
         LOOK,FAILED=stock,nil; rows=draw()
         local old=ACT
-        LOOK.rows[1].units=2; old.press.fn(); assert(not CALL,"silently bought partial quantity")
-        LOOK.rows[1].units=4; LOOK.rows[1].each=21; old.press.fn(); assert(not CALL,"changed quote accepted")
-        draw(); ACT.press.fn(); assert(CALL[1]=="commodity" and CALL[2]==4234 and CALL[3]==3 and CALL[4]==63)
+        LOOK.rows[1].units=2; old.action.fn(); assert(not CALL,"silently bought partial quantity")
+        LOOK.rows[1].units=4; LOOK.rows[1].each=21; old.action.fn(); assert(not CALL,"changed quote accepted")
+        draw(); ACT.action.fn(); assert(CALL[1]=="commodity" and CALL[2]==4234 and CALL[3]==3 and CALL[4]==63)
         CALL=nil
         WC.ToolType=function(_,_,_,fn) fn("") end
-        rows[1].number.onClick(); draw(); ACT.press.fn(); assert(not CALL and ACT.cant)
-        OPEN=nil; draw(); ACT.press.fn(); assert(not CALL)
+        rows[1].widget.onClick(); draw(); ACT.action.fn(); assert(not CALL and ACT.action.cant)
+        OPEN=nil; draw(); ACT.action.fn(); assert(not CALL)
         X.query="cloth"
         WC.ToolType=function(owner,key,value) assert(owner==t and key=="find" and value=="") end
         X.front.verbs(t)[1].run()

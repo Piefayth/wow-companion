@@ -1,0 +1,7 @@
+## Interface: 16001
+## Title: Compendium: Fused places
+## Notes: Settled creature density maps (quantized 4-yard cells, stationary pins) built from Harvest and combat-log fusion, for the Compendium.
+## Group: WowCompanion
+## Author: WoW Companion
+
+Data.lua

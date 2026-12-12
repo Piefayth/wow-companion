@@ -437,9 +437,6 @@ local function buildTabs(frame, messages)
 		get = function() return math.floor((WowCompanionAgentDB.windowScale or 1) * 100 + 0.5) end,
 		set = function(value) frame.SetWindowScale(math.floor(value + 0.5) / 100) end,
 		format = function(value) return ("%d%%"):format(math.floor(value + 0.5)) end })
-	WC.SettingsPage.Add({ kind = "button", section = "Clean up", order = 90, label = "Clear chat", button = "Clear",
-		text = "Empty the chat of the conversation in view. The agent remembers it all, and the other conversations' chats stay.",
-		onClick = function() WC.Companion.clear() end })
 
 	-- The conversations, the Chat tab's header: a strip in the band (ConvList.lua).
 	local well = CreateFrame("Frame", nil, band)
@@ -985,6 +982,18 @@ local function buildTabs(frame, messages)
 			end
 		end
 		frame.placeRoom()
+		if not InCombatLockdown() and frame.SetAttribute then
+			local combatTabs, combatIdx = 0, 1
+			for i = 1, #names do
+				if tabCombat[i] then
+					combatTabs = combatTabs + 1
+					if i == id then combatIdx = combatTabs end
+				end
+			end
+			frame:SetAttribute("combatTabs", combatTabs)
+			frame:SetAttribute("combatIdx", combatIdx)
+			frame:SetAttribute("onChat", chat)
+		end
 		if WC.Panel and WC.Panel.OnTab then WC.Panel.OnTab(frame, id) end
 		WC.Window.RefreshPage(frame)
 		WC.Window.AimPage(frame)
@@ -1187,11 +1196,13 @@ local function buildLog()
 	-- controller instead of needing a mouse.
 	frame.opening = 0
 	frame:HookScript("OnShow", function()
+		if frame.GetAttribute and frame:GetAttribute("refocusing") then return end
 		frame.opening = frame.opening + 1
 		local p = frame.pages and frame.pages[frame.currentTab or 1]
 		if p and p.pad and p.pad.isSettings and not WC.Mouse() then
 			WC.SettingsPage.PadFocus(p.host)
 		end
+		if WC.Panel and WC.Panel.OnWindowShow then WC.Panel.OnWindowShow(frame) end
 	end)
 	WC.MarkFocusable(frame)
 	-- A real UI panel, so the controller's focus-cycle button reaches it like any
@@ -1334,6 +1345,7 @@ local function buildLog()
 		WowCompanionAgentDB.windowScale = k ~= 1 and k or nil
 		frame:SetScale(k)
 		cover()
+		if WC.Panel and WC.Panel.PlaceRoom then WC.Panel.PlaceRoom(frame) end
 	end
 	frame:SetScale(WowCompanionAgentDB.windowScale or 1)
 	function frame.SetDefaultSize(index)
@@ -1344,6 +1356,7 @@ local function buildLog()
 
 	buildTabs(frame, messages)
 	WC.Window.FightReady(frame)
+	if WC.Panel and WC.Panel.Prepare then WC.Panel.Prepare(frame) end
 	return frame
 end
 

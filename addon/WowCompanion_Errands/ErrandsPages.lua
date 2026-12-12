@@ -196,7 +196,7 @@ local function buildErrand(id)
 	if e.plan then addLink("er:plan:" .. e.plan, e.plan, "plan:" .. e.plan, "Plan") end
 	local d, p = e.done, e.place or {}
 	local subjects, ids = {}, {}
-	for _, kind in ipairs({ "have", "bought", "posted", "cancelled" }) do
+	for _, kind in ipairs({ "have", "bought", "bid", "posted", "cancelled" }) do
 		local c = d[kind]
 		if c then
 			if c.item then subjects[c.item] = true end

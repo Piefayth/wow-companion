@@ -31,7 +31,7 @@ local function changed(kind)
 		near = src == "npc" and H.Near(unit, "soft.near") or nil, combat = combat, target = target, threat = threat })
 end
 
-H.Events({
+H.Events("Soft", {
 	PLAYER_SOFT_ENEMY_CHANGED = function() changed("enemy") end,
 	PLAYER_SOFT_FRIEND_CHANGED = function() changed("friend") end,
 	PLAYER_SOFT_INTERACT_CHANGED = function() changed("interact") end,

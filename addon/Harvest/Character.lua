@@ -74,7 +74,7 @@ local function standings()
 end
 local calm = H.Calm(standings)
 
-H.On(function(rec)
+H.On("Character", function(rec)
 	if rec.kind == "session" then calm() end
 end)
 
@@ -129,7 +129,7 @@ local function drunk(text)
 	end
 end
 
-H.Events({
+H.Events("Character", {
 	CHAT_MSG_SYSTEM = drunk,
 	PLAYER_LOGIN = experience,
 	PLAYER_XP_UPDATE = experience,

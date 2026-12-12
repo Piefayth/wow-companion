@@ -58,7 +58,7 @@ local B, T, G, R = C.Book, C.Places, C.Grid, C.Game
 local S = WC.Style
 local FX, P, L, M, MK, nav = bs.FX, bs.P, bs.L, bs.M, bs.MK, bs.nav
 local E, laid, MP, GD = bs.E, bs.laid, bs.MP, bs.GD
-local ART, SERVICE = bs.ART, bs.SERVICE
+local ART = bs.ART
 local changed, touched, stale, heats = bs.changed, bs.touched, bs.stale, bs.heats
 local rowSaid, askedItems, askedQuests = bs.rowSaid, bs.askedItems, bs.askedQuests
 local keyOf, placeOf = bs.keyOf, bs.placeOf
@@ -70,6 +70,7 @@ local onMap = bs.onMap
 local ROW_H, HEAD_H = 32, 36 -- a row, a heading (16 over its words, 8 under): the window's spacing (Style.lua's lists)
 local PAD = S.HEAD_PAD -- the trail's words from the header band's left end
 local WELL_PAD = S.PANEL_PAD -- a well's contents from its every edge
+local MAP_INSET = 2 -- UI.mini and UI.chart sit 2 units inside UI.preview for their Style.BarkRim
 -- Home's tiles: a tile's height, its least width, the gap between tiles (as many across as fit, up
 -- to five: their width the page's, UI.tileW). A tile reads down its middle: the icon on the stone,
 -- the need's name (two lines' room, never cut: a word too long for its tile has a short name, p.short),
@@ -188,16 +189,18 @@ local function factLines(it, placed)
 		for _, w in ipairs(it and it.whyLines or {}) do out[#out + 1] = w end
 		return out
 	end
-	if e.unseen then out[#out + 1] = "|cff9d9d9dOthers only|r"
-	elseif it.placed and it.placed.claimed then out[#out + 1] = "|cff9d9d9dPlace: others'|r"
+	if e.unseen then out[#out + 1] = S.GREY .. "Others only|r"
+	elseif it.placed and it.placed.claimed then out[#out + 1] = S.GREY .. "Place: others'|r"
 	elseif it.map then
 		local n = #FX.othersAt(e, it.map)
-		if n > 0 then out[#out + 1] = ("|cff9d9d9dOthers: %s|r"):format(plural(n, "place", "places")) end
+		if n > 0 then out[#out + 1] = ("%sOthers: %s|r"):format(S.GREY, plural(n, "place", "places")) end
 	end
-	local about = says(e, B.Word(e))
+	local word = B.Word(e)
+	-- a creature's level and kills follow below; avoid emitting them twice via says()
+	local about = word == "creature" and join({ bs.titleOf(e), bs.CLASS[e.class or ""] }, ", ") or says(e, word)
 	if about ~= "" then out[#out + 1] = about end
 	local when, on = FX.during(e)
-	if when then out[#out + 1] = ("Seen only during %s, %s"):format(when, on and "on now" or "not on now") end
+	if when then out[#out + 1] = ("Holiday: %s (%s)"):format(when, on and "on now" or "off") end
 	if it.why then out[#out + 1] = it.why end
 	if it.map and it.map == pmap then
 		UI.previewWhere = not it.pending and whereWords(it.placed, px, py, true, true) or nil
@@ -208,22 +211,27 @@ local function factLines(it, placed)
 	elseif it.map then
 		out[#out + 1] = ("In %s"):format(zoneName(it.map))
 	else
-		out[#out + 1] = "Its place was never recorded"
+		out[#out + 1] = "Place not recorded"
 	end
 	if e.npc then
 		local reaction = REACTION[e.reaction or 0]
-		out[#out + 1] = join({ reaction and (reaction:sub(1, 1):upper() .. reaction:sub(2)) or nil, levels(e) }, ", ")
-		if e.kills > 0 then out[#out + 1] = ("Killed %s"):format(plural(e.kills, "time", "times")) end
+		local status = join({ reaction and (reaction:sub(1, 1):upper() .. reaction:sub(2)) or nil, levels(e) }, ", ")
+		if status ~= "" then out[#out + 1] = status end
+		if e.kills > 0 then out[#out + 1] = ("Killed %s"):format(S.Count(e.kills)) end
 		local worth, skin, coin = M.killWorth(e.npc)
 		if worth then
-			out[#out + 1] = ("A kill is worth %s"):format(money(worth))
-			if skin > 0 then out[#out + 1] = ("of that, skinning %s"):format(money(skin)) end
-			if coin > 0 then out[#out + 1] = ("Coin %s a kill"):format(money(coin)) end
+			out[#out + 1] = ("Kill worth %s"):format(money(worth))
+			if skin > 0 then out[#out + 1] = ("Skinning %s"):format(money(skin)) end
+			if coin > 0 then out[#out + 1] = ("Coin %s"):format(money(coin)) end
 		end
 	end
-	if UI.heat and e.npc and it.map then
+	if UI.heat and e.npc and it.map and not (UI.isFusedEntry and UI.isFusedEntry(e, it.map)) then
 		local a = heats[e.npc .. ":" .. it.map]
-		local v = a and a.views and a.views[placed and placed.drawn or false] or nil
+		local d = placed and placed.drawn
+		if d == nil then
+			d = (E.sub and E.sub.e == e and E.sub.map == it.map) and E.drawn or false
+		end
+		local v = a and a.views and a.views[d] or nil
 		if v then
 			if v.most then
 				out[#out + 1] = ("Heat: there at most %d of %d looks at one spot"):format(v.most[1], v.most[2])
@@ -305,105 +313,22 @@ function C.WalkedShare(map)
 	end
 	return memo.share
 end
-function UI.zoneFacts(map, y)
+-- the hierarchical summary under the map or chart, made at its first use (a second run of this file keeps it)
+function UI.summary()
+	UI.factSummary = UI.factSummary or S.Summary(UI.preview)
+	return UI.factSummary
+end
+function UI.zoneFactRows(map)
 	local rows = {}
 	local share = C.WalkedShare(map)
 	if share then
 		rows[1] = { "Walked", ("%d%%"):format(math.floor(share * 100 + 0.5)), share }
 		for _, f in ipairs(map == player() and FX.homeFacts or {}) do rows[#rows + 1] = f end
 	end
-	UI.factRows(rows, y)
+	return rows
 end
--- Measure label and value in their own font before placing either. Give a
--- pair that cannot share a line the whole width, label first.
-function UI.factSize(r, room)
-	local lw, vw = UI.measureText("caption", r[1], 0), UI.measureText("caption", r[2], 0)
-	r.labelW, r.valueW = math.min(room, lw), math.min(room, vw)
-	local lh = UI.measureText("caption", r[1], room)
-	r.below = lw > 0 and vw > 0 and lw + 5 + vw > room and lh + 2 or 0
-	r.high = math.max(14, lh, r.below + UI.measureText("caption", r[2], room))
-end
--- the preview's facts as rows, a label at the left and its value at the right edge (a third thing
--- in a row: a share, drawn as a bar under it); -> where they end. One set of rows, laid again at
--- every draw, the rows no longer wanted hidden.
-function UI.factRows(rows, y)
-	UI.zoneRows = UI.zoneRows or {}
-	-- a table, as every list and table of ours (Style.Band's rule): the rows in a container, their
-	-- words in from its frame, every other row banded inside it
-	local PADX, AIR = 8, 5
-	local W = UI.preview:GetWidth() - 8
-	local room = math.max(1, W - 2 * PADX)
-	local foot, keep = y - 2, 0
-	local cue = rows.more and { rows.more, "" }
-	if cue then UI.factSize(cue, room) end
-	for i, r in ipairs(rows) do
-		UI.factSize(r, room)
-		foot = foot - (r.high + 2 * AIR + (r[3] and 18 or 0))
-		if cue then
-			local remaining = UI.preview:GetHeight() + foot - 2
-			if remaining < 0 then
-				for j = #rows, keep + 1, -1 do rows[j] = nil end
-				rows[#rows + 1] = cue
-				break
-			end
-			if r[2] ~= "" and remaining >= cue.high + 2 * AIR then keep = i end
-		end
-	end
-	local bar = false
-	local top = y
-	UI.factBox = UI.factBox or S.Container(UI.preview)
-	if #rows > 0 then y = y - 2 end
-	for i = 1, math.max(#rows, #UI.zoneRows) do
-		local r, f = rows[i], UI.zoneRows[i]
-		if r and not f then
-			f = { label = UI.preview:CreateFontString(nil, "OVERLAY", S.FONT.caption), value = UI.preview:CreateFontString(nil, "OVERLAY", S.FONT.caption),
-				band = S.Band(UI.preview) }
-			f.label:SetJustifyH("LEFT")
-			f.value:SetJustifyH("RIGHT")
-			UI.zoneRows[i] = f
-		end
-		if r then
-			local rowTop = y
-			y = y - AIR
-			f.label:SetText(r[1])
-			f.value:SetText(r[2])
-			f.label:ClearAllPoints()
-			f.label:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", 4 + PADX, y)
-			f.value:ClearAllPoints()
-			f.label:SetWidth(r.labelW)
-			f.value:SetWidth(r.valueW)
-			f.value:SetPoint("TOPRIGHT", UI.preview, "TOPLEFT", 4 + W - PADX, y - r.below)
-			f.label:Show()
-			f.value:Show()
-			y = y - r.high
-			if r[3] then
-				bar = true
-				UI.walkBar:SetHeight(12)
-				UI.walkBar:ClearAllPoints()
-				UI.walkBar:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", 4 + PADX, y - 4)
-				UI.walkBar:SetWidth(W - 2 * PADX)
-				UI.walkBar:Set(r[3] * 100, 100, "")
-				y = y - 18
-			end
-			y = y - AIR
-			f.band:ClearAllPoints()
-			f.band:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", 5, rowTop)
-			f.band:SetSize(W - 2, rowTop - y)
-			f.band:SetShown(i % 2 == 0)
-		elseif f then
-			f.label:Hide()
-			f.value:Hide()
-			f.band:Hide()
-		end
-	end
-	if #rows > 0 then
-		UI.factBox:Set(4, top, W, top - y + 2)
-		y = y - 6
-	else
-		UI.factBox:Hide()
-	end
-	UI.walkBar:SetShown(bar)
-	return y
+function UI.zoneFacts(map, y, maxH)
+	return UI.summary():Set(UI.zoneFactRows(map), MAP_INSET, y, math.max(1, UI.preview:GetWidth() - 2 * MAP_INSET), maxH)
 end
 
 -- A recipe's preview (M.recipePeek; player/research/profession-catalog-design-2026-12-08.md, 2), laid
@@ -577,7 +502,7 @@ local function previewContents()
 		UI.chartShown, UI.previewChartable = nil, false
 		if UI.previewRule then UI.previewRule:Hide() end
 		for _, f in ipairs(UI.facts) do f:Hide() end
-		UI.factRows({}, -4)
+		UI.summary():Hide()
 		UI.peekSpell = spell
 		UI.drawPeek(M.recipePeek(spell), -4)
 		return
@@ -609,11 +534,29 @@ local function previewContents()
 		end
 		if q then table.insert(lines, 1, MK.quoteLabel(q) .. ": " .. MK.quoteWords(q)) end
 		UI.chart:Show()
+		local summaryW = math.max(1, UI.preview:GetWidth() - 2 * MAP_INSET)
+		if not fullChart and UI.mapMax then
+			local chartRoom = UI.preview:GetHeight() - MAP_INSET - WELL_PAD - UI.summary():Measure(rows, summaryW) - MAP_INSET
+			for i = 1, math.min(#UI.facts, #lines) do
+				local face = lines[i]:find("^|cffffd100") and "row" or "caption"
+				chartRoom = chartRoom - UI.measureText(face, lines[i], math.max(1, UI.preview:GetWidth() - WELL_PAD)) - S.CLEAR
+			end
+			local chartCeil = math.max(UI.mapMax, math.floor(chartRoom))
+			local chartMin = math.min(chartCeil, math.max(1, math.floor(UI.preview:GetHeight() / 2)))
+			local wantChartH = math.floor(math.min(chartCeil, math.max(chartMin, chartRoom)))
+			UI.chart:SetHeight(wantChartH)
+			-- Guard against frame pixel-snapping rounding GetHeight() up past chartRoom and trimming the summary
+			if chartRoom >= chartMin and UI.chart:GetHeight() > chartRoom then
+				UI.chart:SetHeight(math.max(1, wantChartH - math.ceil(UI.chart:GetHeight() - chartRoom)))
+			end
+		end
 		local span = UI.CHART_RANGES[fullChart and (top.range or 3) or 3]
 		UI.chart:Inspect(WC.Mouse() and UI.readTip or nil)
 		UI.chart:Plot(f and f.reads or {}, nil, cursor, span[1], nil, UI.chartShown == top.place.id)
 		UI.chartShown = top.place.id
-		local y = UI.factRows(rows, -(UI.chart:GetHeight() + 8 + (fullChart and WC.Mouse() and 32 or 0)))
+		local startY = -(MAP_INSET + UI.chart:GetHeight() + WELL_PAD + (fullChart and WC.Mouse() and 32 or 0))
+		local maxH = math.max(0, UI.preview:GetHeight() + startY - MAP_INSET)
+		local y = UI.summary():Set(rows, MAP_INSET, startY, summaryW, maxH) - S.CLEAR
 		for i = 1, 8 do
 			local fs = UI.facts[i]
 			if lines[i] then
@@ -665,23 +608,49 @@ local function previewContents()
 	end
 	if not sub then sub = { map = player(), set = UI.items, overview = true } end
 	if not sub.overview or top.place.kind == "home" or top.place.set == "nearby" then UI.previewSubject = sub end
-	local lines
+	local lines, thingRows, zoneRows
+	local pageThing = top.place.kind == "thing" and M.thingOf(top.place.key) or nil
+	local rowHasOwn = it and (it.e or it.tile or it.zone or it.why or (it.whyLines and #it.whyLines > 0))
 	if top.place.kind == "home" and not (it and it.e) then
 		-- Home's picture names what it shows (the place), never the row's own words ("Find anything")
 		lines = { ("|cffffd100%s|r"):format(zoneName(sub.map) or "") }
+		zoneRows = UI.zoneFactRows(sub.map)
+	elseif pageThing and not rowHasOwn then
+		-- A creature's or object's own page shows its hierarchical summary via Style.Summary,
+		-- and keeps showing it while hovering/selecting its own door/command rows.
+		thingRows = M.thingFactRows({ e = pageThing, map = sub and sub.map, placed = sub and sub.placed }, sub.placed)
+		lines = {}
 	else
-		lines = factLines(it or (top.place.kind == "thing" and { e = M.thingOf(top.place.key), map = sub and sub.map, placed = sub and sub.placed }) or nil, sub.placed)
+		lines = factLines(it or (pageThing and { e = pageThing, map = sub and sub.map, placed = sub and sub.placed }) or nil, sub.placed)
 	end
-	-- Frame the map once, inside the space left by the actual caption lines.
-	-- The list and the preview commands are anchored to the panes, not the map.
-	local room = UI.preview:GetHeight() - 8
-	for i = 1, math.min(#UI.facts, #lines) do
-		local face = lines[i]:find("^|cffffd100") and "row" or "caption"
-		room = room - UI.measureText(face, lines[i], math.max(1, UI.preview:GetWidth() - 8)) - 4
+	-- Frame the map once, inside the space left by the actual caption lines or summary:
+	-- whole-zone views stay at their natural 3:2 proportion (UI.mapMax), while framed previews
+	-- grow cleanly into reclaimed room above the summary (E.maxHeight) without clipping or letterboxing.
+	local summaryW = math.max(1, UI.preview:GetWidth() - 2 * MAP_INSET)
+	local room = UI.preview:GetHeight() - MAP_INSET - WELL_PAD
+	if thingRows and #thingRows > 0 then
+		room = room - UI.summary():Measure(thingRows, summaryW) - MAP_INSET
+	else
+		for i = 1, math.min(#UI.facts, #lines) do
+			local face = lines[i]:find("^|cffffd100") and "row" or "caption"
+			room = room - UI.measureText(face, lines[i], math.max(1, UI.preview:GetWidth() - WELL_PAD)) - S.CLEAR
+		end
+		if zoneRows and #zoneRows > 0 then
+			room = room - 14 - UI.summary():Measure(zoneRows, summaryW) - MAP_INSET
+		end
 	end
-	if UI.mapMax then UI.mini:SetHeight(math.min(UI.mapMax, math.max(1, room))) end
+	if UI.mapMax then
+		local mapCeil = E.maxHeight and E.maxHeight(sub, UI.mini:GetWidth(), room) or UI.mapMax
+		local mapMin = math.min(mapCeil, math.max(1, math.floor(UI.preview:GetHeight() / 2)))
+		local wantMapH = math.floor(math.min(mapCeil, math.max(mapMin, room)))
+		UI.mini:SetHeight(wantMapH)
+		-- Guard against frame pixel-snapping rounding GetHeight() up past room and silently trimming detail rows
+		if room >= mapMin and UI.mini:GetHeight() > room then
+			UI.mini:SetHeight(math.max(1, wantMapH - math.ceil(UI.mini:GetHeight() - room)))
+		end
+	end
 	if top.place.kind == "home" and not UI.homeRoom then bs.noMap() else bs.drawMap(sub) end
-	local y = -(UI.mini:IsShown() and UI.mini:GetHeight() + 8 or 4)
+	local y = -(UI.mini:IsShown() and (MAP_INSET + UI.mini:GetHeight() + WELL_PAD) or S.CLEAR)
 	for i = 1, 8 do
 		local f = UI.facts[i]
 		local line = lines[i]
@@ -690,10 +659,10 @@ local function previewContents()
 			f:SetFontObject(line:find("^|cffffd100") and S.FONT.row or S.FONT.caption)
 			f:SetText(line)
 			f:ClearAllPoints()
-			f:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", 4, y)
-			f:SetWidth(UI.preview:GetWidth() - 8)
+			f:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", S.CLEAR, y)
+			f:SetWidth(UI.preview:GetWidth() - WELL_PAD)
 			f:Show()
-			y = y - math.floor(f:GetStringHeight() + 4)
+			y = y - math.floor(f:GetStringHeight() + S.CLEAR)
 		else
 			f:Hide()
 		end
@@ -707,15 +676,25 @@ local function previewContents()
 	UI.previewRule:ClearAllPoints()
 	-- the place's name stands midway between the map's foot and this rule, by its body (measured
 	-- on the window: with the rule 6 under the lines' foot the name stood 1.5 px high)
-	UI.previewRule:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", 4, y - 3)
-	UI.previewRule:SetPoint("TOPRIGHT", UI.preview, "TOPRIGHT", -4, y - 3)
+	UI.previewRule:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", S.CLEAR, y - 3)
+	UI.previewRule:SetPoint("TOPRIGHT", UI.preview, "TOPRIGHT", -S.CLEAR, y - 3)
 	UI.previewRule:SetShown(top.place.kind == "home")
-	UI.zoneFacts(top.place.kind == "home" and not (it and it.e) and sub.map, y - 14)
+	if thingRows then
+		local maxH = math.max(0, UI.preview:GetHeight() + y - MAP_INSET)
+		UI.summary():Set(thingRows, MAP_INSET, y, summaryW, maxH)
+	elseif zoneRows then
+		local zy = y - 14
+		local maxH = math.max(0, UI.preview:GetHeight() + zy - MAP_INSET)
+		UI.summary():Set(zoneRows, MAP_INSET, zy, summaryW, maxH)
+	else
+		UI.summary():Hide()
+	end
 end
 local function drawPreview()
 	UI.layVerbs()
 	previewContents()
-	UI.updatePreviewTools()
+	UI.layHeadVerbs()
+	UI.drawTrail()
 end
 -- the picture shown drawn again: the Map's, else the preview
 function UI.drawShown()
@@ -898,16 +877,21 @@ local function drawTrail()
 		UI.countText = count
 		UI.count:SetText(count)
 	end
-	local countW = UI.waiting and (STATUS_W + 12) or (count or "") ~= "" and (UI.count:GetStringWidth() + 12) or 0
+	local verbsW = UI.headVerbsW or 0
+	UI.count:ClearAllPoints()
+	UI.count:SetPoint("RIGHT", UI.trail, "RIGHT", -(S.HEAD_END + verbsW), S.HeadLine(S.SIZE.row))
+	UI.status:ClearAllPoints()
+	UI.status:SetPoint("RIGHT", UI.trail, "RIGHT", -(S.HEAD_END + verbsW), 0)
+	local countW = verbsW + (UI.waiting and (STATUS_W + 12) or (count or "") ~= "" and (UI.count:GetStringWidth() + 12) or 0)
 	local backW = UI.back:IsShown() and 24 or 0
 	if backName then
 		UI.measure:SetFontObject(S.FONT.caption)
 		UI.measure:SetText(backName)
 		backW = 24 + math.min(BACK_NAME, UI.measure:GetStringWidth()) + 14
 	end
-	local room = UI.trail:GetWidth() - (WC.Mouse() and not UI.homeRoom and 26 or 0) - startX - backW - S.HEAD_END - countW - 16
+	local room = UI.trail:GetWidth() - startX - backW - S.HEAD_END - countW - 16
 	local key = table.concat(names, "\1") .. "\2" .. table.concat(at, ",") .. "\2" .. startX .. "\2" .. room .. "\2" .. tostring(UI.back:IsShown())
-		.. "\2" .. (backName or "")
+		.. "\2" .. (backName or "") .. "\2" .. verbsW
 	if key == UI.trailKey then return end
 	UI.trailKey = key
 	UI.back:ClearAllPoints()
@@ -958,26 +942,35 @@ function UI.combatOff(it)
 	if it.box then return "Fight" end
 	return WC.CombatOff(it)
 end
+function UI.isFact(it) return M.rowKind(it) == "fact" end
 function UI.paintRow(b, it)
 	if it.wordsStale then UI.reword(it) end
 	-- a mark of ours (Style.Mark) is drawn by Style.Icon as the game atlas it names
 	local atlas = it.atlas and WC.HasAtlas((S.Mark(it.atlas))) and it.atlas or nil
 	local icon = atlas or it.icon or false
+	local isFact = UI.isFact(it) and not it.tile and not it.box and not it.colW
 	if b.shownIcon ~= icon then
 		b.shownIcon = icon
-		S.Icon(b, b.icon, atlas or it.icon, atlas ~= nil, it.tile and TILE.icon or 24)
+		S.Icon(b, b.icon, atlas or it.icon, atlas ~= nil, it.tile and TILE.icon or isFact and S.FACT.iconSize or 24)
 	end
 	-- an unseen thing (other players' claims alone): its name a little greyer, its icon fainter
 	local unseen = (it.unseen or (it.e and it.e.unseen)) and true or false
 	local fightOff = UI.combatOff(it)
 	local name, right = it.name or "", fightOff or it.right or ""
-	local dim = (it.dim or fightOff) and "dim" or unseen and "unseen" or "plain"
+	local factKV = isFact and right ~= ""
+	local dim = (it.dim or fightOff) and "dim" or factKV and "factLabel" or unseen and "unseen" or "plain"
 	if b.shownName ~= name then b.shownName = name b.name:SetText(name) end
 	if it.placeholder and not fightOff then dim = "hint" end
 	if b.shownDim ~= dim then
 		b.shownDim = dim
-		b.base = dim == "dim" and UI.DIM or dim == "unseen" and UI.UNSEEN or dim == "hint" and S.FIELD_HINT or S.PARCHMENT
+		b.base = dim == "dim" and UI.DIM or dim == "factLabel" and S.LABEL or dim == "unseen" and UI.UNSEEN or dim == "hint" and S.FIELD_HINT or S.PARCHMENT
 		UI.setLit(b, b.isLit)
+	end
+	local rightTone = factKV and (it.dim and "dim" or "value") or "caption"
+	if b.shownRightTone ~= rightTone then
+		b.shownRightTone = rightTone
+		local rc = rightTone == "value" and S.PARCHMENT or rightTone == "dim" and UI.DIM or S.CAPTION
+		b.right:SetTextColor(rc[1], rc[2], rc[3], rc[4] or 1)
 	end
 	local rowAlpha = fightOff and (S.DIM_ALPHA or 0.45) or 1
 	if b.shownRowAlpha ~= rowAlpha then b.shownRowAlpha = rowAlpha b:SetAlpha(rowAlpha) end
@@ -1056,12 +1049,25 @@ end
 -- kept by what decides them (the words, the faces' sizes, the width), the most recently used
 -- A row of values in columns (it.cols; its section's columns it.colG: UI.layCols) lays them as its
 -- section's mode says (UI.colRows); its height is the name's lines and the lines under it.
+function UI.rowLead(it)
+	local hasIcon = it.icon or (it.atlas and WC.HasAtlas(it.atlas))
+	if UI.isFact(it) and not it.colG and not it.colW then
+		return hasIcon and (S.FACT.padX + S.FACT.iconSize + S.PANEL_PAD) or S.FACT.padX
+	end
+	return hasIcon and UI.ROW_LEAD or S.PANEL_PAD
+end
+function UI.rowTail(it)
+	if UI.isFact(it) and not it.colG and not it.colW then return S.FACT.padX end
+	return UI.ROW_TAIL
+end
 UI.sizes = UI.sizes or UI.memo(4000)
 function UI.rowSize(it, W)
 	local name, right = it.name or "", it.right or ""
 	local g = it.colG
+	local fact = not g and UI.isFact(it)
+	local lead = g and UI.ROW_LEAD or UI.rowLead(it)
 	local cols = g and (table.concat(g.w, ",") .. "m" .. g.mode .. "u" .. tostring(g.under) .. "\0" .. table.concat(it.cols or {}, "\1") .. "\0" .. (it.under or "")) or ""
-	local key = name .. "\0" .. right .. "\0" .. W .. "\0" .. cols .. "\0" .. tostring(select(2, UI.probe("row"):GetFont()))
+	local key = name .. "\0" .. right .. "\0" .. W .. "\0" .. lead .. "\0" .. (fact and (it.dim and "FD" or "F") or "A") .. "\0" .. cols .. "\0" .. tostring(select(2, UI.probe("row"):GetFont()))
 		.. "\0" .. tostring(select(2, UI.probe("caption"):GetFont()))
 	local size = UI.recall(UI.sizes, key)
 	if not size and g then
@@ -1071,8 +1077,19 @@ function UI.rowSize(it, W)
 		if lay.underH > 0 then h = h + UI.ROW_UNDER + lay.underH end
 		size = math.max(ROW_H, math.ceil(h)) * 2
 		UI.keep(UI.sizes, key, size)
+	elseif not size and fact then
+		local room = W - lead - S.FACT.padX
+		local hasRight = right ~= ""
+		local lFace = (hasRight or it.dim) and "caption" or "row"
+		local rFace = "row"
+		size = S.FACT.rowH * 2
+		if UI.gauge(lFace, name, 0) + (hasRight and UI.gauge(rFace, right, 0) + S.FACT.gap or 0) + 1 > room then
+			local words = hasRight and UI.gauge(rFace, right, room) + S.FACT.wrapGap or 0
+			size = math.max(S.FACT.rowH, math.ceil(UI.gauge(lFace, name, room) + words + 2 * S.FACT.air)) * 2 + 1
+		end
+		UI.keep(UI.sizes, key, size)
 	elseif not size then
-		local room = W - UI.ROW_LEAD - UI.ROW_TAIL
+		local room = W - lead - UI.ROW_TAIL
 		size = ROW_H * 2
 		if UI.gauge("row", name, 0) + (right ~= "" and UI.gauge("caption", right, 0) + UI.ROW_GAP or 0) + 1 > room then
 			local words = right ~= "" and UI.gauge("caption", right, room) + UI.ROW_UNDER or 0
@@ -1389,11 +1406,17 @@ function UI.paintItem(it, s, nh, nr)
 	-- A link without a primary action still has its tooltip and Shift-click, not a button lamp.
 	b:EnableMouse(s.stop ~= nil or it.link ~= nil)
 	b:GetPushedTexture():SetAlpha(s.stop and 1 or 0)
-	-- its form set only when it changes (a tile, or a row), its place only when it moved (a page
-	-- drawn again, or scrolled by a row, set every painted row's anchors and texts each time)
-	local form = it.tile and ("tile" .. UI.tileW) or it.box and "box" or it.colW and "cols" or it.two and "two" or "row"
-	if b.form ~= form then
-		b.form, b.at = form, nil
+	-- its form set only when it changes (a tile, a field, a passive fact, or an actionable row),
+	-- its place only when it moved
+	local isFact = UI.isFact(it) and not it.tile and not it.box and not it.colW
+	local factKV = isFact and (it.right or "") ~= ""
+	local lead = (it.tile or it.box or it.colW) and UI.ROW_LEAD or UI.rowLead(it)
+	local form = it.tile and ("tile" .. UI.tileW) or it.box and "box" or it.colW and "cols"
+		or factKV and (it.two and "factKVTwo" or "factKV")
+		or isFact and (it.two and "factTwo" or (it.dim and "factDim" or "fact"))
+		or it.two and "two" or "row"
+	if b.form ~= form or b.lead ~= lead then
+		b.form, b.lead, b.at = form, lead, nil
 		local tile, box = it.tile and true or false, it.box and true or false
 		local art = tile and UI.tileArt(b) or b.art
 		for _, t in ipairs(art and art.all or {}) do t:SetShown(tile) end
@@ -1401,16 +1424,18 @@ function UI.paintItem(it, s, nh, nr)
 		b.icon:ClearAllPoints()
 		b.name:ClearAllPoints()
 		b.right:ClearAllPoints()
-		-- a tile's name is Small, as the mock's (its picture and its distance carry it); a row's Body
-		b.name:SetFontObject(tile and S.FONT.caption or S.FONT.row)
+		-- a tile's name is Small, a passive key-value fact's label is Small (Style.FACT) with Body
+		-- value, an actionable row's name is Body with Small right words
+		local two, cols = not tile and not box and not it.colW and it.two and true or false, it.colW ~= nil
+		b.name:SetFontObject((tile or factKV or (isFact and it.dim)) and S.FONT.caption or S.FONT.row)
+		b.right:SetFontObject(factKV and S.FONT.row or S.FONT.caption)
 		b.name:SetJustifyH(tile and "CENTER" or "LEFT")
-		local two, cols = form == "two", form == "cols"
 		b.right:SetJustifyH(tile and "CENTER" or two and "LEFT" or "RIGHT")
 		b.name:SetWordWrap(tile or two or cols)
 		b.right:SetWordWrap(two)
 		b.name:SetMaxLines(tile and 2 or (two or cols) and 0 or 1)
 		b.right:SetMaxLines(two and 0 or 1)
-		b.rule:SetShown(not tile and not box)
+		b.rule:SetShown(not tile and not box and not isFact)
 		if tile then
 			b:SetSize(UI.tileW, TILE.h)
 			b.icon:SetPoint("CENTER", b, "TOP", 0, -(12 + TILE.icon / 2))
@@ -1423,10 +1448,26 @@ function UI.paintItem(it, s, nh, nr)
 			-- the name from the top, wrapped short of the columns (UI.paintItem sets its right edge)
 			b.icon:SetPoint("CENTER", b, "LEFT", 20, 0)
 			b.name:SetPoint("TOPLEFT", UI.ROW_LEAD, -UI.ROW_PAD)
+		elseif isFact and two then
+			b.icon:SetPoint("CENTER", b, "LEFT", S.FACT.padX + S.FACT.iconSize / 2, 0)
+			b.name:SetPoint("TOPLEFT", lead, -S.FACT.air)
+			b.name:SetPoint("TOPRIGHT", -S.FACT.padX, -S.FACT.air)
+			b.right:SetPoint("TOPLEFT", b.name, "BOTTOMLEFT", 0, -S.FACT.wrapGap)
+			b.right:SetPoint("TOPRIGHT", b.name, "BOTTOMRIGHT", 0, -S.FACT.wrapGap)
+		elseif isFact then
+			b.icon:SetPoint("CENTER", b, "LEFT", S.FACT.padX + S.FACT.iconSize / 2, 0)
+			b.right:SetPoint("RIGHT", -S.FACT.padX, S.Line(S.SIZE.row))
+			if factKV then
+				b.name:SetPoint("LEFT", lead, S.Line(S.SIZE.row, S.SIZE.caption))
+				b.name:SetPoint("RIGHT", b.right, "LEFT", -S.FACT.gap, -S.Baseline(S.SIZE.row, S.SIZE.caption))
+			else
+				b.name:SetPoint("LEFT", lead, S.Line(S.SIZE.row))
+				b.name:SetPoint("RIGHT", -S.FACT.padX, S.Line(S.SIZE.row))
+			end
 		elseif two then
 			-- the name over the whole row, the words under it, both wrapped
 			b.icon:SetPoint("CENTER", b, "LEFT", 20, 0)
-			b.name:SetPoint("TOPLEFT", UI.ROW_LEAD, -UI.ROW_PAD)
+			b.name:SetPoint("TOPLEFT", lead, -UI.ROW_PAD)
 			b.name:SetPoint("TOPRIGHT", -UI.ROW_TAIL, -UI.ROW_PAD)
 			b.right:SetPoint("TOPLEFT", b.name, "BOTTOMLEFT", 0, -UI.ROW_UNDER)
 			b.right:SetPoint("TOPRIGHT", b.name, "BOTTOMRIGHT", 0, -UI.ROW_UNDER)
@@ -1434,10 +1475,10 @@ function UI.paintItem(it, s, nh, nr)
 			b.icon:SetPoint("CENTER", b, "LEFT", 20, 0)
 			b.right:SetPoint("RIGHT", box and -36 or -28, S.Line(S.SIZE.row, S.SIZE.caption))
 			if box then b.name:SetPoint("LEFT", 12, S.Line(S.SIZE.row))
-			else b.name:SetPoint("LEFT", 40, S.Line(S.SIZE.row)) end
+			else b.name:SetPoint("LEFT", lead, S.Line(S.SIZE.row)) end
 			b.name:SetPoint("RIGHT", b.right, "LEFT", -8, S.Baseline(S.SIZE.row, S.SIZE.caption))
 		end
-		b.shownDim, b.shownIcon = nil, nil -- its icon's box is the form's
+		b.shownDim, b.shownIcon, b.shownRightTone = nil, nil, nil -- its icon and tones are the form's
 	end
 	local at = (it.tile and s.x or 0) .. " " .. y
 	if b.at ~= at then
@@ -1474,12 +1515,12 @@ function UI.paintItem(it, s, nh, nr)
 		b:SetHeight(s.h)
 		-- a door's chevron; a thing's inside is its Open with the mouse, never a chevron to aim at
 		b.chev:SetShown(s.stop ~= nil and it.go ~= nil and not it.box and not UI.selects(it))
-		b.rule:SetShown(not it.box and not s.last) -- none under its run's last row (its container's foot)
+		b.rule:SetShown(not it.box and not UI.isFact(it) and not s.last) -- none on passive facts or a run's last row
 		b.rule:Fit()
 	end
 	-- a row of one line, read across from its name to its value, is banded every other one of its
-	-- run; a row with words under its name, a tile and the field never (Style.Band)
-	b.band:SetShown(not it.tile and not it.box and not b.under and s.h <= ROW_H and s.nth ~= nil and s.nth % 2 == 0)
+	-- run; passive facts, multi-line rows, tiles and fields never (Style.Band, Style.FACT)
+	b.band:SetShown(not it.tile and not it.box and not UI.isFact(it) and not b.under and s.h <= ROW_H and s.nth ~= nil and s.nth % 2 == 0)
 	UI.paintRow(b, it)
 	-- Where's text under the name (a row of values' own words at its right are none)
 	if b.under and b.shownRight ~= b.under then b.shownRight = b.under b.right:SetText(b.under) end
@@ -1655,8 +1696,9 @@ local function layOn(enough)
 			else
 				if L.tileCol > 0 then L.y = L.y + TILE.h + TILE.gap L.tileCol = 0 end
 				if s.stop then L.line = L.line + 1 end
-				if it.box then close() elseif not L.run then L.run = { top = L.y, rows = 0 } end
-				-- its place in its run, for the bands
+				local fact = UI.isFact(it)
+				if it.box or fact then close() elseif not L.run then L.run = { top = L.y, rows = 0 } end
+				-- its place in its run, for the bands (passive facts stand outside containers and bands)
 				if L.run then
 					L.run.rows = L.run.rows + 1
 					s.nth = L.run.rows
@@ -1667,7 +1709,7 @@ local function layOn(enough)
 				local rh = it.box and ROW_H or it.fill and (filled and math.floor(filled / 2) or ROW_H) or UI.rowSize(it, W)
 				s.top, s.h, s.line, s.col = L.y, rh, L.line, 1
 				L.y = L.y + rh
-				if not it.box then L.lastRow = s end
+				if not it.box and not fact then L.lastRow = s end
 			end
 			if s.stop then
 				L.slotOf[s.stop] = s
@@ -1861,7 +1903,7 @@ local function draw()
 	end
 	UI.scroll:SetShown(not (onMap or onChart))
 	UI.dark:SetShown(not (onMap or onChart))
-	if onMap or onChart then UI.previewTools:Hide(); UI.expand:Hide() end
+	if onMap or onChart then UI.layHeadVerbs(); drawTrail() end
 	if onChart then
 		UI.stops, UI.sel, UI.hoverAt = {}, 0, nil
 		UI.rowTip(nil)
@@ -1877,6 +1919,7 @@ local function draw()
 	end
 	if onMap then
 		UI.chart:Hide()
+		UI.summary():Hide()
 		UI.stops, UI.sel, UI.hoverAt = {}, 0, nil
 		UI.rowTip(nil)
 		for _, b in ipairs(UI.rowPool) do b:Hide() end
@@ -2469,20 +2512,21 @@ end
 function UI.layVerbs()
 	if not UI.verbDock then return end
 	local dock = UI.verbDock
-	local kind = nav:Top().place.kind
+	local ent = nav:Top()
+	local kind = ent.place.kind
 	-- a door or command under the pointer is shown with none: its click is its act
 	local stop = not UI.overStop() and UI.sel
 	local it = WC.Mouse() and kind ~= "map" and kind ~= "chart" and stop and UI.items[UI.stops[stop] or 0]
 	local verbs = {}
 	if it then
-		local ident, ent = it.ident, nav:Top()
+		local ident = it.ident
 		local function current()
 			local r = UI.items[UI.stops[stop] or 0]
 			if bs.page:IsVisible() and WC.Mouse() and nav:Top() == ent and UI.sel == stop and r and r.ident == ident then return r end
 		end
 		verbs = UI.verbsOf(it, current, it.go and stop)
 	end
-	local W = math.max(1, UI.homeRoom and UI.preview:GetWidth() or UI.shift:GetWidth() - 8)
+	local W = math.max(1, UI.homeRoom and UI.preview:GetWidth() or UI.shift:GetWidth() - 2 * WELL_PAD)
 	local x, y = 0, 0
 	for i, v in ipairs(verbs) do
 		local b = UI.verbButtons[i]
@@ -2492,9 +2536,9 @@ function UI.layVerbs()
 			bindVerb(b)
 			UI.verbButtons[i] = b
 		end
-		b.verb, b.id = v, ("%s|%s|%s|%s"):format(tostring(nav:Top().place.id), tostring(stop), tostring(it.ident), v.label)
+		b.verb, b.id = v, ("%s|%s|%s|%s"):format(tostring(ent.place.id), tostring(stop or "page"), tostring(it and it.ident or ent.place.key), v.label)
 		if b.id ~= b.laid then b.down, b.laid = nil, b.id end
-		b:SetLabel(v.label)
+		b:SetLabel(v.label, v.also)
 		if x > 0 and x + b:GetWidth() > W then x, y = 0, y + VERB_H + VERB_GAP end
 		b:ClearAllPoints()
 		b:SetPoint("TOPLEFT", dock, "TOPLEFT", x, -y)
@@ -2502,86 +2546,105 @@ function UI.layVerbs()
 		x = x + b:GetWidth() + VERB_GAP
 	end
 	for i = #verbs + 1, #UI.verbButtons do UI.verbButtons[i]:Hide() end
-	local h = #verbs > 0 and y + VERB_H + 8 or 0
+	local h = #verbs > 0 and y + VERB_H + WELL_PAD or 0
 	dock:SetHeight(math.max(1, h))
 	dock:SetShown(h > 0)
 	dock:ClearAllPoints()
 	if UI.homeRoom then
-		UI.preview:SetPoint("BOTTOMRIGHT", -4, 4 + h)
+		UI.preview:SetPoint("BOTTOMRIGHT", -WELL_PAD, WELL_PAD + h)
 		dock:SetPoint("TOPLEFT", UI.preview, "BOTTOMLEFT", 0, -4)
 		dock:SetPoint("TOPRIGHT", UI.preview, "BOTTOMRIGHT", 0, -4)
 	else
-		dock:SetPoint("BOTTOMLEFT", UI.shift, "BOTTOMLEFT", 4, 4)
-		dock:SetPoint("BOTTOMRIGHT", UI.shift, "BOTTOMRIGHT", -4, 4)
-		UI.scroll:SetPoint("BOTTOMRIGHT", UI.shift, "BOTTOMLEFT", UI.shift:GetWidth() - 4, 4 + h)
+		dock:SetPoint("BOTTOMLEFT", UI.shift, "BOTTOMLEFT", WELL_PAD, WELL_PAD)
+		dock:SetPoint("BOTTOMRIGHT", UI.shift, "BOTTOMRIGHT", -WELL_PAD, WELL_PAD)
+		UI.scroll:SetPoint("BOTTOMRIGHT", UI.shift, "BOTTOMLEFT", UI.shift:GetWidth() - WELL_PAD, WELL_PAD + h)
 	end
 end
 function UI.pageMap()
 	local sub = UI.previewSubject
 	if sub and sub.map then return sub.map, sub end
 end
-function UI.updatePreviewTools()
-	local kind = nav:Top().place.kind
-	-- The preview is the selection's, never a record's merely under the pointer, so its tools stay
-	-- while the pointer crosses the records on its way to them (they hid on every hover before
-	-- 2026-12-08); a door or command under the pointer shows its own.
-	local show = WC.Mouse() and kind ~= "map" and kind ~= "chart"
-	UI.previewTools:SetShown(show and UI.homeRoom)
-	local map = show and UI.pageMap()
-	local mapped = map and C.Map(map) and true or false
-	local width = UI.preview:GetWidth()
-	local heat = show and UI.mini:IsShown() and UI.previewSubject and E.heatKey ~= nil
-	local actions = show and UI.previewChartable
-	UI.views:SetShown(actions or heat and width < 70)
-	UI.expand:SetShown(mapped and (not UI.homeRoom or width >= 70 or not UI.views:IsShown()) or false)
-	local owner = UI.homeRoom and UI.previewTools or UI.trail
-	if UI.expand:GetParent() ~= owner then UI.expand:SetParent(owner) end
-	UI.expand:ClearAllPoints()
-	if UI.homeRoom then UI.expand:SetPoint("RIGHT", UI.previewTools)
-	else UI.expand:SetPoint("RIGHT", UI.count, "LEFT", -4, 0) end
-	UI.heatControl:SetShown(heat and width >= (actions and 116 or 70) or false)
-	UI.heatControl.word:SetText(UI.heat and "Heat on" or "Heat off")
+-- Page-level mouse verbs at the right end of the header band (docs/ui-style.md §1, §6,
+-- matching ToolMouse.lua's HeadVerbs): Guide me (on a thing page with no sub-thing selected),
+-- Map, Show/Hide heat, and Prices/Map view toggle.
+function UI.layHeadVerbs()
+	UI.headButtons = UI.headButtons or {}
+	local ent = nav:Top()
+	local kind = ent and ent.place.kind
+	local verbs = {}
+	if WC.Mouse() and kind and kind ~= "map" and kind ~= "chart" then
+		local function samePage() return bs.page and bs.page:IsVisible() and WC.Mouse() and nav:Top() == ent end
+		local map, sub = UI.pageMap()
+		if map and C.Map(map) then
+			verbs[#verbs + 1] = { label = "Map", run = function()
+				if samePage() then UI.openSubjectMap(map, sub) end
+			end }
+		end
+		if UI.mini:IsShown() and UI.previewSubject and E.heatKey ~= nil then
+			local on = UI.heat
+			verbs[#verbs + 1] = { label = on and "Hide heat" or "Show heat", also = "Show heat", run = function()
+				if samePage() and E.heatKey ~= nil and UI.heat == on then UI.toggleHeat() end
+			end }
+		end
+		if UI.previewChartable then
+			local onMap = UI.previewMap
+			verbs[#verbs + 1] = { label = onMap and "Prices" or "Map view", also = "Map view", run = function()
+				if samePage() and UI.previewChartable and UI.previewMap == onMap then UI.previewMap = not onMap end
+			end }
+		end
+		local selected = not UI.overStop() and UI.sel and UI.sel > 0
+		if kind == "thing" and not selected then
+			local words, key, held = GD.label()
+			if words then
+				verbs[#verbs + 1] = { label = words, also = "Stop guide", run = function()
+					local now, subject, active = GD.label()
+					if samePage() and now == words and subject == key and active == held then GD.toggle() end
+				end }
+			end
+		end
+	end
+	local x = 0
+	for i, v in ipairs(verbs) do
+		local b = UI.headButtons[i]
+		if not b then
+			b = S.Button(UI.trail)
+			WC.MarkIgnored(b)
+			bindVerb(b)
+			UI.headButtons[i] = b
+		end
+		b.verb, b.id = v, ("head|%s|%s"):format(tostring(ent and ent.place.id), v.label)
+		if b.id ~= b.laid then b.down, b.laid = nil, b.id end
+		b:SetLabel(v.label, v.also)
+		b:ClearAllPoints()
+		b:SetPoint("RIGHT", UI.trail, "RIGHT", -(S.HEAD_END + x), 0)
+		b:Show()
+		x = x + b:GetWidth() + VERB_GAP
+	end
+	for i = #verbs + 1, #UI.headButtons do UI.headButtons[i]:Hide() end
+	UI.headVerbsW = x > 0 and x + VERB_GAP or 0
+	return UI.headVerbsW
 end
 function UI.makeMouseControls()
-	local function small(parent, label, atlas, tip)
-		local b = CreateFrame("Button", nil, parent)
-		b:SetSize(atlas and 23 or 46, 22)
-		local art
-		if atlas then
-			art = b:CreateTexture(nil, "ARTWORK")
-			art:SetSize(16,16); art:SetPoint("CENTER"); art:SetAtlas(atlas)
-		else
-			art = b:CreateFontString(nil, "OVERLAY", S.FONT.caption)
-			art:SetPoint("CENTER"); art:SetText(label); b.word=art
-		end
-		local function paint(alpha) art:SetAlpha(alpha) end
-		paint(0.82)
-		b:SetScript("OnEnter",function(self)
-			paint(1); GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); GameTooltip:SetText(tip); GameTooltip:Show()
-		end)
-		b:SetScript("OnLeave",function(self)
-			paint(0.82); if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
-		end)
-		b:SetScript("OnMouseDown",function() paint(0.55) end)
-		b:SetScript("OnMouseUp",function(self) paint(self:IsMouseOver() and 1 or 0.82) end)
-		WC.MarkIgnored(b)
-		return b
-	end
 	-- the selected thing's verbs under the preview (UI.layVerbs)
-	UI.verbDock = CreateFrame("Frame",nil,UI.shift)
+	UI.verbDock = CreateFrame("Frame", nil, UI.shift)
 	UI.verbDock:Hide()
 	UI.verbButtons = {}
-	UI.previewTools = CreateFrame("Frame",nil,UI.shift)
-	UI.previewTools:SetPoint("BOTTOMLEFT", UI.preview, "TOPLEFT")
-	UI.previewTools:SetPoint("BOTTOMRIGHT", UI.preview, "TOPRIGHT")
-	UI.previewTools:SetHeight(23)
-	UI.expand = small(bs.page,nil,"common-icon-zoomin","Expand map")
-	UI.views = small(UI.previewTools,"View",nil,"Preview options")
-	UI.views:SetPoint("LEFT")
-	UI.heatControl=small(UI.previewTools,"Heat",nil,"Toggle heat map")
-	UI.heatControl:SetPoint("RIGHT",-24,0)
-	UI.clearFind=small(UI.content,nil,"common-search-clearbutton","Clear search")
-	UI.clearFind:Hide()
+	UI.headButtons = {}
+	-- search-box clear glyph inside Home's / profession's search field
+	local clear = CreateFrame("Button", nil, UI.content)
+	clear:SetSize(22, 22)
+	local art = clear:CreateTexture(nil, "ARTWORK")
+	art:SetSize(16, 16)
+	art:SetPoint("CENTER")
+	art:SetAtlas("common-search-clearbutton")
+	art:SetAlpha(0.82)
+	clear:SetScript("OnEnter", function(self) art:SetAlpha(1); GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); GameTooltip:SetText("Clear search"); GameTooltip:Show() end)
+	clear:SetScript("OnLeave", function(self) art:SetAlpha(0.82); if GameTooltip:IsOwned(self) then GameTooltip:Hide() end end)
+	clear:SetScript("OnMouseDown", function() art:SetAlpha(0.55) end)
+	clear:SetScript("OnMouseUp", function(self) art:SetAlpha(self:IsMouseOver() and 1 or 0.82) end)
+	WC.MarkIgnored(clear)
+	clear:Hide()
+	UI.clearFind = clear
 	-- Keep the secure click target off the scroll rows and page: clip under UIParent
 	-- with a combat state driver, positioned in screen coordinates like ToolMouse's macro surfaces.
 	local clip=CreateFrame("Frame",nil,UIParent)
@@ -2600,45 +2663,6 @@ function UI.makeMouseControls()
 	b:GetPushedTexture():SetVertexColor(0,0,0,0.35)
 end
 local function bindMouseControls()
-	UI.expand:SetScript("OnClick", function()
-		local map,r = UI.pageMap()
-		UI.openSubjectMap(map,r)
-	end)
-	UI.views:SetScript("OnClick", function(self)
-		local ent=nav:Top()
-		local map,initial=UI.pageMap()
-		local id=initial and initial.e and keyOf(initial.e)
-		local function current()
-			local m,r=UI.pageMap()
-			if bs.page:IsVisible() and WC.Mouse() and ent==nav:Top() and m==map and (r and r.e and keyOf(r.e))==id then return r end
-		end
-		local list = {}
-		if UI.previewChartable then
-			for i, word in ipairs({ "Map", "Prices" }) do
-				list[#list + 1] = { word, function()
-					if bs.page:IsVisible() and WC.Mouse() and nav:Top() == ent and UI.previewChartable then UI.previewMap = i == 1; drawPreview() end
-				end }
-			end
-		end
-		if map and not UI.expand:IsShown() then
-			list[#list + 1] = { "Expand map", function()
-				local r = current(); if r then UI.openSubjectMap(map, r) end
-			end }
-		end
-		if id and E.heatKey and not UI.heatControl:IsShown() then
-			local on = UI.heat
-			list[#list + 1] = { on and "Hide heat" or "Show heat", function() if current() and E.heatKey and UI.heat == on then UI.toggleHeat() end end }
-		end
-		if WC.InCombat() and WC.ShowMenu then
-			return #list > 0 and WC.ShowMenu(list, self)
-		end
-		MenuUtil.CreateContextMenu(self, function(_, menu)
-			for _, entry in ipairs(list) do menu:CreateButton(entry[1], entry[2]) end
-		end)
-	end)
-	UI.heatControl:SetScript("OnClick", function()
-		if E.heatKey then UI.toggleHeat() end
-	end)
 	UI.clearFind:SetScript("OnClick", function()
 		if FX.typing then FX.box:SetText("") elseif UI.clearFor then UI.clearFor() end
 	end)
@@ -2796,8 +2820,6 @@ local function build(p)
 		f:Hide()
 		UI.facts[i] = f
 	end
-	UI.walkBar = S.Progress(UI.preview) -- the zone's walked share, under Home's map (UI.zoneFacts)
-	UI.walkBar:Hide()
 	-- an item's prices over time, in the preview's place or across the page (the Chart)
 	UI.chart = WC.Chart(UI.preview)
 	UI.chart:SetPoint("TOPLEFT", 2, -2)
@@ -2831,7 +2853,8 @@ local function build(p)
 	UI.shapes:SetFrameLevel(artFrame:GetFrameLevel() + 2)
 	UI.marks = CreateFrame("Frame", nil, UI.canvas)
 	UI.marks:SetAllPoints()
-	UI.marks:SetFrameLevel(artFrame:GetFrameLevel() + 3)
+	-- Strictly above UI.shapes + max shape rank (open = 4) so outlines never paint over stationary pins
+	UI.marks:SetFrameLevel(UI.shapes:GetFrameLevel() + 5)
 	UI.arrow = UI.marks:CreateTexture(nil, "OVERLAY", nil, 7)
 	if R.Atlas("UI-WorldMapArrow") then UI.arrow:SetAtlas("UI-WorldMapArrow") else UI.arrow:SetTexture([[Interface\Minimap\MinimapArrow]]) end
 	UI.arrow:SetSize(ARROW, ARROW)
@@ -2852,7 +2875,7 @@ local function build(p)
 	UI.ring.pulse = pulse
 	local rim = CreateFrame("Frame", nil, UI.mini)
 	rim:SetAllPoints()
-	rim:SetFrameLevel(UI.mini:GetFrameLevel() + 10)
+	rim:SetFrameLevel(UI.marks:GetFrameLevel() + 2)
 	S.BarkRim(rim, -3, -3, -3, -3)
 	-- what the map still works out for the thing shown (UI.drawWorking, BookMap.lua), at its foot
 	UI.working = S.Progress(UI.mini)
@@ -3000,27 +3023,6 @@ function C.BookWords(it) if it.wordsStale then UI.reword(it) end return it.right
 -- Where the page's time goes, by part (WC.Perf spans: python -I tools/guard.py tools/perf.py names them)
 do
 	local W = WC.Perf.Wrap
-	function bs.profileFind()
-		FX.work, FX.search = W("Compendium find index", FX.work), W("Compendium find", FX.search)
-		FX.fields = W("Compendium find fields", FX.fields)
-		bs.solve, bs.resolve, bs.heatWork = W("Compendium solve", bs.solve), W("Compendium resolve", bs.resolve), W("Compendium heat", bs.heatWork)
-	end
-	function bs.profileMarket()
-		MK.work, MK.list = W("Compendium market read", MK.work), W("Compendium market list", MK.list)
-	end
-	if firstLoad then
-		bs.profileFind()
-		bs.profileMarket()
-		local model, views = M.of, {}
-		function M.of(ent)
-			local kind = ent.place.set or ent.place.kind
-			if not views[kind] then views[kind] = W("Compendium model: " .. kind, model) end
-			return views[kind](ent)
-		end
-		C.Find.Set = W("Compendium find set", C.Find.Set)
-		bs.drawMap, bs.frame = W("Compendium preview map", bs.drawMap), W("Compendium frame", bs.frame)
-		UI.layShapes, UI.drawMapPlace, UI.drawFog = W("Compendium shapes", UI.layShapes), W("Compendium map place", UI.drawMapPlace), W("Compendium fog", UI.drawFog)
-	end
 	layRows, drawPreview = W("Compendium rows", layRows), W("Compendium preview", drawPreview)
 	drawTrail, drawChips = W("Compendium trail", drawTrail), W("Compendium chips", drawChips)
 	UI.retext, UI.wordsMoved, UI.choose = W("Compendium retext", UI.retext), W("Compendium words moved", UI.wordsMoved), W("Compendium choose", UI.choose)
@@ -3032,6 +3034,7 @@ function UI.bindPage(p)
 	bindMouseControls()
 	for _, row in ipairs(UI.rowPool) do bindRow(row) end
 	for _, button in ipairs(UI.verbButtons) do bindVerb(button) end
+	for _, button in ipairs(UI.headButtons or {}) do bindVerb(button) end
 	UI.back:SetScript("OnClick", function() UI.pop() end)
 	UI.back:SetScript("OnEnter", function(self)
 		local name = nav:BackName(M.name)
@@ -3196,17 +3199,15 @@ function UI.bindPage(p)
 		UI.scroll:SetPoint("BOTTOMRIGHT", UI.shift, "BOTTOMLEFT", LW - WELL_PAD, WELL_PAD)
 		UI.content:SetWidth(LW - 2 * WELL_PAD)
 		UI.preview:ClearAllPoints()
-		local toolsH = WC.Mouse() and 24 or 0
-		UI.preview:SetPoint("TOPLEFT", LW + S.SEAM + WELL_PAD, -WELL_PAD - toolsH)
+		UI.preview:SetPoint("TOPLEFT", LW + S.SEAM + WELL_PAD, -WELL_PAD)
 		UI.preview:SetPoint("BOTTOMRIGHT", -WELL_PAD, WELL_PAD)
 		local PW = W - LW - S.SEAM - 2 * WELL_PAD
-		-- the map takes the panel's height less its lines' room (UI.FACTS_ROOM; at three fifths of its
-		-- width the panel's lower half stood empty), never taller than the art can fill at its own
-		-- shape (a map's art is 3 wide by 2 high: a taller frame showed a whole zone between bands of
-		-- bare stone); a panel too low for that keeps the old share
+		-- The map art is 3 wide by 2 high: never taller than its natural 3:2 proportion
+		-- (a taller frame shows a whole zone between bands of bare stone). previewContents()
+		-- fits the map into the exact room left above the actual measured summary/lines.
 		local MW = math.max(1, PW - 4)
-		UI.mini:SetSize(MW, math.max(1, math.min(math.floor(PW * 3 / 5), math.floor(H / 2)), math.min(H - 2 * WELL_PAD - 2 - toolsH - UI.FACTS_ROOM, math.floor(MW * 2 / 3))))
-		UI.mapMax = UI.mini:GetHeight()
+		UI.mapMax = math.max(1, math.floor(MW * 2 / 3))
+		UI.mini:SetSize(MW, math.min(UI.mapMax, math.max(1, math.floor((H - 2 * WELL_PAD) / 2))))
 		local chartMouse = nav:Top().place.kind == "chart" and WC.Mouse()
 		UI.chartHouse:SetShown(chartMouse)
 		UI.chartRange:SetShown(chartMouse)

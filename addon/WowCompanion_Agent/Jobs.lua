@@ -478,14 +478,15 @@ local function inOrder(parts)
 end
 keyOwner:SetScript("OnUpdate", function(_, dt)
 	elapsed = elapsed + dt
-	-- a tab change, or the page's keys reading differently (a row moved onto, a place entered),
-	-- redraws at once; otherwise five times a second
+	-- a tab change, focus move (Log <-> Panel), or prompts reading differently redraws at once;
+	-- otherwise five times a second
 	local frame = WC.Companion.built()
+	local panel = WC.Panel and WC.Panel.Frame and WC.Panel.Frame()
 	local tab = frame and WC.PanelShown(frame) and frame.currentTab or 0
 	local keys = ""
 	if tab ~= 0 then
-		local said = {}
-		for i, pr in ipairs(WC.Window.KeyPrompts(frame)) do said[i] = pr[1] .. pr[2] end
+		local said = { (panel and panel:IsShown() and WC.IsFocused(panel)) and "P" or "W" }
+		for _, pr in ipairs(WC.Window.KeyPrompts(frame)) do said[#said + 1] = pr[1] .. pr[2] end
 		keys = table.concat(said, "|")
 	end
 	if elapsed < 0.2 and tab == lastTab and keys == lastKeys then return end
@@ -496,8 +497,10 @@ end)
 legendUpdate = function()
 	local window = WC.Companion.built()
 	if not window then return end
+	local panel = WC.Panel and WC.Panel.Frame and WC.Panel.Frame()
 	local mouse = WC.Mouse()
-	local anyTab = mouse and window:IsShown() or WC.IsFocused(window)
+	local panelFocused = not mouse and panel ~= nil and panel:IsShown() and WC.IsFocused(panel)
+	local anyTab = mouse and window:IsShown() or WC.IsFocused(window) or panelFocused
 	local menuOpen = WC.ConvMenu and WC.ConvMenu.Open()
 	if menuOpen and not anyTab then
 		WC.ConvMenu.Close()

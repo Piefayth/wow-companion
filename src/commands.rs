@@ -101,9 +101,12 @@ const COMMANDS: &[Command] = &[
     command("strip", "[--watch <s> <file> <id> | --chat | --look <item ID> ... | --send <lua>]", "the data strip: what it shows now, or an agent's reader", |a| {
         Some(strip::command(a))
     }),
-    command("dev-load", "<worktree> [--restore]", "run a worktree's changed addon files in this session (--restore: the installed copies)", |a| match a {
-        [worktree] => Some(crate::dev_load::command(Path::new(worktree), false)),
-        [worktree, flag] if flag == "--restore" => Some(crate::dev_load::command(Path::new(worktree), true)),
+    command("dev-load", "<worktree> [--restore | --preview <id> <previous> <lease-seconds>] | --renew/--release <id>", "run changed addon files, restore installed files, or lend changes to a preview", |a| match a {
+        [op, id] if op == "--renew" || op == "--release" => Some(crate::dev_load::lease(id, op == "--release")),
+        [worktree] => Some(crate::dev_load::command(Path::new(worktree), crate::dev_load::Mode::Load)),
+        [worktree, flag] if flag == "--restore" => Some(crate::dev_load::command(Path::new(worktree), crate::dev_load::Mode::Restore)),
+        [worktree, flag, id, previous, seconds] if flag == "--preview" => Some(crate::dev_load::command(Path::new(worktree),
+            crate::dev_load::Mode::Preview { id, previous, seconds: seconds.parse().ok().filter(|s| *s > 0)? })),
         _ => None,
     }),
     command("restore-save", "[file]", "the newest good copy of the save file back, game closed", |a| match a {

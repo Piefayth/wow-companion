@@ -53,9 +53,9 @@
 --     open (its total once quoted); the bus says AH_BUY at each change
 --   WC.Trade.BuyListing(auctionID, buyout, itemID)  one listing at its buyout; the house's refusal is
 --     WC.Trade.Refusal()
---   WCAHBid(auctionID, amount, itemID)  a bid on one auction, the one act a macro names (the Bid page's
---     and an agent's panel action; no errand bids): at or over the buyout this visit's search read,
---     that buyout; the house's word that it took it ends it, its refusal is WC.Trade.Refusal()
+--   WC.Trade.Bid(auctionID, amount, itemID)  the errand's or Bid page's press on one auction.
+--     BidQuote returns its cost, whether that buys it outright, and any reason it cannot proceed.
+--     AH_LISTING_TAKEN carries the confirmed bid or buyout record for that auction.
 --   WC.Trade.Post(item, units, each, length, quiet, bid)   the one way to post (PostModel.lua): one post
 --     from the bags, sent once and outstanding until the house answers or closes; the
 --     price against the cheapest other listing is said with it (with no look under 3
@@ -74,8 +74,8 @@
 --     WC.Trade.OpenBids(who) -> { rows = { { auction, id, total, at, house, leading, over } }, total } from the record
 -- What here acts at the house is the player's press and what asks it anything our own files', never
 -- agent code, and that is asked once, at the bottom (Core's gate, Engine.lua): the models' presses
--- and T.Cancel do nothing outside a press of the player's (WC.Pressing: opened by WCAHBid below, an
--- errand's and a tool page's, WC.Press), and the reads' asks refuse agent code (WC.AgentCode), whatever
+-- and T.Cancel do nothing outside a press of the player's (WC.Pressing, opened by WC.Press),
+-- and the reads' asks refuse agent code (WC.AgentCode), whatever
 -- table or name they were reached through. No list of names refuses them.
 -- Whether a press may act now is one question beside each, asked by the page for its row and by the
 -- press as its first line, so the two cannot disagree: WC.Trade.CanBuy(itemID, units, total, limit, auctionID),
@@ -88,7 +88,7 @@
 
 local T = WC.Trade -- begun by Coins.lua
 -- Core's gate, taken at load (Engine.lua)
-local press, pressing, agentCode = WC.Press, WC.Pressing, WC.AgentCode
+local pressing, agentCode = WC.Pressing, WC.AgentCode
 
 local openHouse = WC.Market.Open
 local cancel   -- kept across house visits until a reply or this house's full list settles it
@@ -123,6 +123,7 @@ end
 local function note(ev, t)
 	t.ev, t.at, t.house = ev, time(), t.house or openHouse()
 	table.insert(trades(), t)
+	if t.auction and (ev == "bought" or ev == "bid") then WC.Send("AH_LISTING_TAKEN", t) end
 	return t
 end
 local function find(ev, auction)
@@ -194,7 +195,7 @@ function T.Quote(itemID, units, by) return purchase.Quote(itemID, units, by) end
 function T.CancelPurchase(why) purchase.Cancel(why) end
 -- whether a press may buy now (PurchaseModel's Can): total what it would spend, when known; auctionID
 -- the listing bought or bid on (nil: bought by its ID)
-function T.CanBuy(itemID, units, total, limit, auctionID, opts) return purchase.Can(itemID, units, total, limit, auctionID, opts) end
+T.CanBuy = purchase.Can
 -- whether the house sells the item by quantity (the game's answer; nil until it has said)
 function T.Commodity(itemID) return purchase.Commodity(itemID) end
 
@@ -212,18 +213,25 @@ function T.BuyListing(auctionID, buyout, itemID)
 	return purchase.BuyListing(auctionID, buyout, itemID)
 end
 
--- a bid on one auction, its buyout the house's own as this visit's search read it (none: a bid only).
--- What the search read of the auction stays read whatever the press does (dropped at the press, a
--- second bid at or over the buyout was sent as a bid of that sum, and a buyout in Blizzard's window
--- after a bid of ours went unrecorded): a completion our own purchase answers is its record alone.
--- An auction this visit's search has not read is not bid on: its buyout is not known as the house
--- holds it now (a look kept from before the house was shut, or a reload, showed one the press then
--- did not have: a buyout went out as a bid of that sum and was recorded a bid). The page reads the
--- house again first (T.Listed).
-function T.Bid(auctionID, amount, itemID)
+-- Only this visit's search knows whether this amount bids or buys the named listing.
+function T.BidQuote(auctionID, amount, itemID)
+	if type(amount) ~= "number" or not (amount >= 1 and amount < math.huge and amount == math.floor(amount)) then return nil, nil, "Invalid bid" end
 	local l = reads.Listed(auctionID)
-	if not l then return WC.Say("Bid: the house's listing of it was not read this visit; read it again.") end
-	return purchase.Bid(auctionID, amount, itemID, l.buyout)
+	if not l then return nil, nil, "Not listed" end
+	if l.id ~= itemID then return nil, nil, "Other item" end
+	local buys = l.buyout and amount >= l.buyout
+	local cost = buys and l.buyout or amount
+	local why
+	if l.mine or not buys and l.bidder and l.bidder == UnitGUID("player") then why = "Yours"
+	elseif not buys and (l.minBid or 0) <= 0 then why = "No bids"
+	elseif not buys and amount < l.minBid then why = "Below minimum"
+	else why = select(2, T.CanBuy(itemID, 1, cost, nil, auctionID)) end
+	return cost, buys, why
+end
+function T.Bid(auctionID, amount, itemID)
+	local cost, buys, why = T.BidQuote(auctionID, amount, itemID)
+	if why then return WC.Say("Bid: " .. why .. ".") end
+	return purchase.Bid(auctionID, amount, itemID, buys and cost)
 end
 
 
@@ -698,11 +706,6 @@ function T.Text(n, who)
 	return table.concat(lines, "\n")
 end
 
--- The presses ---------------------------------------------------------------
-
--- a bid of amount on one auction, as a macro names it (WC.Press: never called by code of ours, whose
--- pages call T.Bid inside their row's press, nor by agent code); at or over its buyout, that buyout
-function WCAHBid(auctionID, amount, itemID) if auctionID and amount then press("WCAHBid", T.Bid, auctionID, amount, itemID) end end
 -- the last post's steps, one line each, from the record (`who`: nil, the character logged in)
 function T.PostTrace(who)
 	local list, n = trades(who), nil

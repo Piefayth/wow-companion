@@ -13,8 +13,7 @@ standing errand with a button of its own, and walks it with the pad:
     headed to lit; a done step ticked;
   - the route: with the cursor on the Mailbox's step, the stops on its map as the same joints with a
     leg between each two, three legs for four stops;
-  - a step's own button: cross is the secure button, its macro the errand's, the errand named as its
-    presser as the button is clicked (E.Pressing); a press of it that failed says why on its row;
+  - cross collects auction mail once through the step's secure button. A failed buy says why on its row;
   - square is Guide me, and nothing shows a raw ID;
   - the errands changing while the tab is open (ERRANDS_CHANGED on the bus, as Errands.lua's E.Changed
     sends it): an errand added shows among the plans' rows in the next frame, a step removed leaves the
@@ -56,7 +55,7 @@ return function(t)
 	out.plan_right = t.items[1].right
 	out.plan_detail = t.items[1].slab.next .. "|" .. t.items[1].slab.away
 	out.plan_route = table.concat((function() local o = {} for i, st in ipairs(t.items[1].slab.stops) do o[i] = tostring(st) end return o end)(), ",")
-	out.plan_square = t.items[1].square and t.items[1].square.words
+	out.plan_square = t.items[1].secondary and t.items[1].secondary.words
 	t.chosen = "errand:9"
 	t:Draw()
 	local removed
@@ -68,7 +67,7 @@ return function(t)
 	assert(action.hold == WC.HOLD and not removed and t:Top().id == "plans")
 	action[2]()
 	assert(removed == STANDING.id and t:Top().id == "plans")
-	out.standing_square = prompt("PAD3") or (t:Chosen().square and t:Chosen().square.words)
+	out.standing_square = prompt("PAD3") or (t:Chosen().secondary and t:Chosen().secondary.words)
 	t.chosen = "plan:Town run"
 	t:Draw()
 	pad.crossDown()
@@ -85,7 +84,7 @@ return function(t)
 		local function rec()
 			local it = t:Chosen()
 			local row = t.chosen and t.list:RowOf(t.chosen)
-			if it and (t.IsDim(it) or (row and (row.dim or row.inert))) then bad[#bad + 1] = t.chosen end
+			if it and (not WC.Row.IsStop(it) or (row and (row.dim or row.inert))) then bad[#bad + 1] = t.chosen end
 			if t.chosen then visited[t.chosen] = true end
 		end
 		rec()
@@ -114,12 +113,12 @@ return function(t)
 		STEPS[7] = extra
 		t:Draw()
 		local r4, r99 = t.list:RowOf("step:4"), t.list:RowOf("step:99")
-		out.away_mail_step = ("%s|%s|%s|%s"):format(tostring(r4.dim), r4.stateWords:GetText(), tostring(t.CantOf(r4.entry)),
-			tostring(r4.entry.square and r4.entry.square.words))
-		out.away_buy_step = ("%s|%s|%s"):format(tostring(r99.dim), tostring(r99.stateWords:GetText() == "Auction house"), tostring(t.CantOf(r99.entry)))
+		out.away_mail_step = ("%s|%s|%s|%s"):format(tostring(r4.dim), r4.stateWords:GetText(), tostring(WC.Row.Cant(r4.entry)),
+			tostring(r4.entry.secondary and r4.entry.secondary.words))
+		out.away_buy_step = ("%s|%s|%s"):format(tostring(r99.dim), tostring(r99.stateWords:GetText() == "Auction house"), tostring(WC.Row.Cant(r99.entry)))
 		t.chosen = "step:99"
 		t:Draw()
-		out.away_buy_chosen = t.chosen == "step:99" and t.PressOf(t:Chosen()) == nil and prompt("PAD1")
+		out.away_buy_chosen = t.chosen == "step:99" and WC.Row.Action(t:Chosen()) == nil and prompt("PAD1")
 		STEPS[7] = nil
 		STEPS[4].place.nearest = nil
 		WC.Market.Open, WC.Mail = wasOpen, wasMail
@@ -128,19 +127,25 @@ return function(t)
 	-- the cursor on the Mailbox's first step
 	t.chosen = "step:3"
 	t:Draw()
-	out.square = t:Chosen().square and t:Chosen().square.words
+	out.square = t:Chosen().secondary and t:Chosen().secondary.words
 	pad.square()
 	out.aimed = AIMED
 	t.chosen = "step:4"
 	t:Draw()
 	out.cross_words = prompt("PAD1")
-	-- cross arms and returns the step's macro, naming the errand as presser before macro runs
+	-- cross releases the errand's auction collection inside the secure press
 	out.cross_armed = pad.crossDown()
-	local up = pad.crossUp()
-	out.macro = up and up.macro
-	out.pressing = PRESSING
+	local function release()
+		local up = pad.crossUp()
+		if up and up.press then WC.Press(up.label, up.press) end
+	end
+	release()
+	out.collected = COLLECTED
 	-- the step whose last press failed: why, on its row
 	t.chosen = "step:5"
+	t:Draw()
+	ANSWER_ITEM(3730)
+	WC.Errands.Failed(STEPS[5], STEPS[5].failed.why)
 	t:Draw()
 	local row = t.list:RowOf("step:5")
 	out.failed_words = row and row.stateWords:GetText()
@@ -149,7 +154,7 @@ return function(t)
 	-- Selecting the actual route step is the read; no preliminary key edge.
 	do
 		local e = STEPS[3]
-		e.done.posted, e.press = {item=2318,count=3,got=1,each=100,length=2}, nil
+		e.done.posted = {item=2318,count=3,got=1,each=100,length=2}
 		local warm, reads, sent = false, 0, 0
 		local trade = WC.Trade
 		local quote, post, postLook, itemCount = trade.PostQuote, trade.Post, trade.PostLook, C_Item.GetItemCount
@@ -173,7 +178,7 @@ return function(t)
 			return true
 		end
 		t:Draw()
-		assert(reads==1 and not t.PressOf(t:InputRow()) and sent==0)
+		assert(reads==1 and not WC.Row.Action(t:InputRow()) and sent==0)
 		t:Draw() t:Draw()
 		assert(reads==1, "a draw asked the house again while its look was out: " .. reads)
 		answer(true)
@@ -189,7 +194,7 @@ return function(t)
 		assert(reads==2, "a fresh read was asked again: " .. reads)
 		warm=true
 		t:Draw()
-		assert(t.PressOf(t:InputRow()).hold == WC.HOLD)
+		assert(WC.Row.Action(t:InputRow()).hold == WC.HOLD)
 		local function gesture(seconds)
 			assert(pad.crossDown() == "armed")
 			BASE=BASE+seconds
@@ -199,10 +204,10 @@ return function(t)
 		gesture(.1); assert(sent==0)
 		gesture(1); assert(sent==1)
 		trade.PostQuote,trade.Post,trade.PostLook,C_Item.GetItemCount=quote,post,postLook,itemCount
-		e.done.posted, e.done.sent, e.press = nil, {to="Bank",money=100}, {label="Send 100c to Bank",macro="/run custom_send()"}
+		e.done.posted, e.done.sent = nil, {to="Bank",money=100,got={}}
 		t:Draw()
-		assert(t.PressOf(t:InputRow()).hold == WC.HOLD and WC.Errands.State(e).press.words=="Send 100c to Bank")
-		e.done.sent,e.press=nil,nil
+		assert(WC.Row.Action(t:InputRow()).words=="Prepare mail to Bank")
+		e.done.sent=nil
 		-- a cancel step: its own press, held, cancels its next listing for the house's fee, its errand named
 		e.done.cancelled = { item = 2318, auctions = { 77 }, got = {} }
 		local listings, cancel, cancelled = LISTINGS, trade.Cancel, nil
@@ -210,7 +215,7 @@ return function(t)
 		trade.Cancel = function(a) cancelled = PRESSING == 3 and a end
 		PRESSING = nil
 		t:Draw()
-		assert(t.PressOf(t:InputRow()).hold == WC.HOLD and WC.Errands.State(e).press.words=="Cancel 3 for " .. WC.Style.Money(12))
+		assert(WC.Row.Action(t:InputRow()).hold == WC.HOLD and WC.Errands.State(e).press.words=="Cancel 3 for " .. WC.Style.Money(12))
 		gesture(.1); assert(not cancelled)
 		gesture(1); assert(cancelled == 77, "the held cancel step cancelled nothing, or not as its errand's")
 		e.done.cancelled, LISTINGS, trade.Cancel = nil, listings, cancel
@@ -230,7 +235,7 @@ return function(t)
 	for _, w in ipairs(PAGE_WIDTHS) do
 		t:Home()
 		for _, b in ipairs(FIT(t, w)) do misfits[#misfits + 1] = b end
-		t:Push(t.items[1].go)
+		t:Push(t.items[1].dest.place)
 		for _, b in ipairs(FIT(t, w)) do misfits[#misfits + 1] = b end
 	end
 	out.misfits = table.concat(misfits, "\n")
@@ -396,7 +401,6 @@ local function churn()
 end
 OPEN = "Horde"
 STANDING.done = { bought = { item = 3730, count = 5, got = 0, limit = 120 } }
-STANDING.press = nil
 local out, asked = {}, function() return #ASKED_LOOKS end
 t.chosen = "plan:Town run" t:Draw()
 local n = asked()
@@ -410,7 +414,7 @@ LOOK = { id = 3730, commodity = true, rows = { { each = 100, units = 10 } } }
 ANSWER_ITEM(3730)
 t:Draw()
 local st = E.State(STANDING)
-out.answered = tostring(st.need) .. "|" .. tostring(st.words == ("5 for %s"):format(WC.Style.Money(500))) .. "|" .. tostring(st.tone) .. "|" .. tostring(t.PressOf(t:Chosen()) and t.PressOf(t:Chosen()).words == "Buy 5 for " .. WC.Style.Money(500))
+out.answered = tostring(st.need) .. "|" .. tostring(st.words == ("5 for %s"):format(WC.Style.Money(500))) .. "|" .. tostring(st.tone) .. "|" .. tostring(WC.Row.Action(t:Chosen()) and WC.Row.Action(t:Chosen()).words == "Buy 5 for " .. WC.Style.Money(500))
 t.chosen = "plan:Town run" t:Draw()
 t.chosen = "errand:9" t:Draw()
 out.reselected = asked() - n
@@ -422,7 +426,7 @@ out.new_visit = asked() - n
 ANSWER_ITEM(3730)
 churn()
 st = E.State(STANDING)
-out.no_answer = st.need .. "|" .. st.words .. "|" .. st.tone .. "|" .. tostring(t.CantOf(t:Chosen())) .. "|" .. (asked() - n)
+out.no_answer = st.need .. "|" .. st.words .. "|" .. st.tone .. "|" .. tostring(WC.Row.Cant(t:Chosen())) .. "|" .. (asked() - n)
 t.chosen = "plan:Town run" t:Draw()
 t.chosen = "errand:9" t:Draw()
 out.asked_again = asked() - n
@@ -435,7 +439,7 @@ end
 local buy = { id = 50, text = "Buy meat", done = { bought = { item = 4000, count = 5, got = 2, limit = 120 } }, added = 0 }
 STEPS[#STEPS + 1] = buy
 out.done = say({ id = 51, text = "x", done = {}, doneAt = 1, added = 0 })
-out.wait = say({ id = 52, text = "x", done = {}, needs = { 3 }, press = { label = "Go", macro = "/run x()" }, added = 0 })
+out.wait = say({ id = 52, text = "x", done = {}, needs = { 3 }, added = 0 })
 -- an order's terms: each its own fact, never joined into the state's words
 local function facts(e)
 	local o = {}
@@ -553,10 +557,9 @@ def main():
         problems.append("a label at each of the five stops, naming it in the title face: %r" % o["stops"])
     want("square on a step is Guide me", o["square"], "Guide me")
     want("Guide me aims at that step", o["aimed"], 3)
-    want("a step's own button: cross arms the macro", o["cross_armed"], "armed")
-    want("the button's macro is the errand's", o["macro"], "/run WCMailCollect()")
-    want("cross says the step's button", o["cross_words"], "Collect 3 sales")
-    want("the step's errand named as its presser as its button is clicked", o["pressing"], 4)
+    want("a step's own button: cross arms the collection", o["cross_armed"], "armed")
+    want("cross says the step's button", o["cross_words"], "Collect auction mail")
+    want("cross collects once", o["collected"], 1)
     if "Failed: 200 quoted at 1s77c each, limit 1s49c" not in str(o["failed_words"]):
         problems.append("a step whose press failed does not say why on its row: %r" % o["failed_words"])
     want("the steps set in right of the vine, under their stop's label", o["indent"], "34")

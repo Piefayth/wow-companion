@@ -56,21 +56,6 @@ on one file is how replies got lost.
   nothing provides it. A clean planner would be ours: our walking maps (WowCompanion_Walk), the
   client's TaxiNodes, the flights' routes and timings other players and Harvest recorded.
 
-- **Delete Harvest's one-time Unsummon** once a release has carried it to the friend and
-  their game has loaded it (the player's install ran it at its first load of 2026-12-03's
-  build; `HarvestDB.unsummoned` is set where it ran): Model.lua's `Unsummon`, its call and
-  `unsummoned` in Journal.lua, Loot.lua's `unsummon` and its `unsummoned`, the `unsummon` test
-  in tools/test_harvest.py, tools/unsummon.py, and Summons.lua's header naming them
-  (`addon/Harvest/Summons.lua` and tools/make_summons.py stay: Kills.lua reads the list). It removed every record of player summons
-  journaled before Units.lua and Kills.lua skipped player-controlled creatures (3c531b3),
-  and Loot's tallies of them.
-
-- **Delete the one-time move of modules' data out of Core's save** once a release has carried
-  it to the friend and their game has loaded it (the player's ran it at the first load of
-  2026-12-04's build: `WowCompanionDB.mods` is gone where it ran): ModuleSaves.lua's
-  `WowCompanionDB.mods` block (its drop of `mods.PriceChart` too), Board.lua's `mods.Problems`
-  take-over and its ADDON_LOADED frame, and test_saveguard.py's check 2.
-
 - **Redesign the offered button** (the player, 2026-11-15: "we really need to redesign the whole button offerings thing"). One button per answer made a change that needs a /reload and the button that uses it two turns: the buy button came before its Reload, raised a Lua error, and had to be asked for again. And a two-press button (WCAHBuy: price, then buy) showed its price only as a toast the player never saw: the first press looked like it did nothing. The button itself should show what the next press will do.
 
 - **Fix a few of Blizzard's controller UI bugs in Simple Controller's core** (the
@@ -85,6 +70,15 @@ on one file is how replies got lost.
   (four things to measure with the player at the form, then looks).
 
 ## Later
+
+- **Creatures in dungeons** (the player, 2026-12-11: "important"): today the Compendium shows no creature maps in instances (it discards Harvest's instance positions; Blackrock Spire has no UiMap in the client). What exists: the combat log gives exact creature world positions inside instances (synced and proven, S:\wc-think\combatlog-synceport.md) but no height; DungeonNav (All Rights Reserved: called as an integration, never copied) exposes `DungeonNavLocator.Get()` (x, y, height, heading by triangulation) and `DungeonNavData[instanceID]` (floor height cuts, areas, floor art); Harvest's Height.lua solves the player's height the same way. First step: the player goes into a multi-floor dungeon and we read live what the game, DungeonNav and the log give there (the read is ready: S:\wc-think\dungeon-probe\probe.lua). Then: which floor a log position is on, and what to draw on.
+
+- **Shared spawns** (the player, 2026-12-11): which creatures share spawn points. In Classic a
+  spawn point is often one of n creature types; players rarely know it. Find them from Harvest's
+  lives alone: lives of different creature ids placed at the same spot, never at once, one
+  replacing another after a kill. Show on a creature's page the others its spots also spawn, and
+  how often each. Measure first with the places-truth scorer (tools/sim_places.py), with a pool
+  spawn added, before showing anything.
 
 - **The walking maps' body measured in play** (the player, 2026-12-09): `tools/nav/surfaces.py`'s
   DROP (14.57 yd), STEP (1.6), HEIGHT (1.9) and SWIM (1.3) are starting values with no source of

@@ -20,10 +20,12 @@ Chart.lua
 Lines.lua
 MapView.lua
 LiveValue.lua
-ToolPage.lua
-ToolMouse.lua
-Typing.lua
 ScrollBar.lua
+Row.lua
+PageChrome.lua
+ToolMouse.lua
+ToolPage.lua
+Typing.lua
 Rows.lua
 SettingsPage.lua
 Tap.lua

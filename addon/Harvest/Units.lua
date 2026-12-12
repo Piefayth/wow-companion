@@ -32,7 +32,7 @@ local seen = {} -- way .. GUID, this session and quest state
 
 -- the character's completed quests grew: each creature is written again, so what a place
 -- shows can be told before and after (docs/proposals/checklist-quest-states.md, 6.3)
-H.On(function(rec)
+H.On("Units", function(rec)
 	if rec.kind == "done" and rec.add and not rec.base then seen = {} end
 end)
 
@@ -137,7 +137,7 @@ local function gossip()
 	if H.Changed("gossip:" .. src .. id, rec) then H.Write(rec) end
 end
 
-H.Events({
+H.Events("Units", {
 	PLAYER_TARGET_CHANGED = token("target", "target"),
 	UPDATE_MOUSEOVER_UNIT = token("mouseover", "mouse"),
 	PLAYER_SOFT_ENEMY_CHANGED = token("softenemy", "soft"),

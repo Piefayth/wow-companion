@@ -22,6 +22,7 @@
 --   WC.Link.Current()           the conversation slot of the message being handled
 --   WC.Link.Slash(word, fn)     a /wc subcommand
 --   WC.Link.Slots()             slots taken this session, and how many there are
+--   WC.Link.PreviewOwner()      holder of the preview with UI rollback, or "none"
 --   WC.Link.Settings()          the companion's settings as its last status said
 --                               (talk, and the chords l1, l2, r1, r2, quick, say,
 --                               as WoW names joined with +; feedback, speech, mic,
@@ -149,7 +150,18 @@ WC.AfterCombat(function()
 		if not self:GetAttribute("held") then return end
 		self:SetAttribute("held", false)
 		if self:GetAttribute("ticks") >= 2 then return end
-		if window:IsShown() then window:Hide() else window:Show() end
+		local panel = self:GetFrameRef("panel")
+		if window:IsShown() then
+			if panel and panel:IsShown() then
+				panel:Hide()
+			end
+			window:Hide()
+		else
+			if panel and window:GetAttribute("onChat") ~= false and window:GetAttribute("panelWant") then
+				panel:Show()
+			end
+			window:Show()
+		end
 	]])
 	RegisterStateDriver(clock, "tick", "0")
 	talkButton:HookScript("OnClick", function(_, _, down) talkEdge(down and "down" or "up") end)
@@ -246,7 +258,9 @@ end
 -- game's (WC.Held), and run never past its due (the PC stopped waiting); a file of an addon the game
 -- has not loaded is skipped. Answered on the strip under its key: "LOADED <files run>", then a line
 -- for each file skipped ("SKIPPED <file>: why") and each error the run raised ("x<count> <error>",
--- as the game's error window counts them); or "BUSY <why>".
+-- as the game's error window counts them); or "BUSY <why>". A preview matches the
+-- owner read under the PC lock, carries both file versions and answers PREVIEW.
+-- OWNER asks the current lock holder to retry a claim overtaken by an earlier write.
 local PRIVATE = setmetatable({}, {
 	__index = function() error("this file reads its addon's private table, which the game hands only to the addon's own load", 2) end,
 	__newindex = function() error("this file writes its addon's private table, which the game hands only to the addon's own load", 2) end,
@@ -256,7 +270,7 @@ local function tablesIn(t)
 	for k, v in pairs(t) do if type(v) == "table" then out[k] = v end end
 	return out
 end
--- old takes what new holds, and new becomes a view of old
+-- Keep the published table's identity so its existing consumers see the edit.
 local function adopt(old, new)
 	for k, v in pairs(new) do rawset(old, k, v == new and old or v) end
 	local mt = getmetatable(new)
@@ -264,50 +278,321 @@ local function adopt(old, new)
 	for k in pairs(old) do rawset(new, k, nil) end
 	setmetatable(new, { __index = old, __newindex = old })
 end
-local function keepTables(t, before)
+local function keepTables(t, before, remember)
 	for k, old in pairs(before) do
 		local new = rawget(t, k)
 		if type(new) == "table" and new ~= old then
+			if remember then remember(old) end
 			adopt(old, new)
 			rawset(t, k, old)
 		end
 	end
 end
+local function runFile(fn, addon, remember)
+	local globals, ours = tablesIn(_G), tablesIn(WC)
+	local ok, err = pcall(fn, addon, PRIVATE)
+	keepTables(_G, globals, remember)
+	keepTables(WC, ours, remember)
+	if not ok then error(err, 0) end
+end
+-- An installed file cannot remove an export it never defined. Record the
+-- bindings changed during the synchronous load, before play resumes.
+local function watchExports()
+	local before, metas = {}, {}
+	local function remember(t)
+		if before[t] then return end
+		local fields = {}
+		for k, v in pairs(t) do fields[k] = v end
+		before[t] = fields
+		metas[t] = getmetatable(t)
+	end
+	remember(_G)
+	remember(WC)
+	for _, v in pairs(WC) do if type(v) == "table" then remember(v) end end
+	return remember, function(undo)
+		local function changed(t, k, old, new)
+			undo(function() if rawequal(rawget(t, k), new) then rawset(t, k, old) end end)
+		end
+		for t, fields in pairs(before) do
+			local oldMeta, newMeta = metas[t], getmetatable(t)
+			if not rawequal(oldMeta, newMeta) then
+				undo(function() if rawequal(getmetatable(t), newMeta) then setmetatable(t, oldMeta) end end)
+			end
+			for k, old in pairs(fields) do
+				local new = rawget(t, k)
+				if not rawequal(old, new) then changed(t, k, old, new) end
+			end
+			for k, new in pairs(t) do if fields[k] == nil then changed(t, k, nil, new) end end
+		end
+	end
+end
+-- An attachment is not necessarily an allocation: an addon can reparent an existing
+-- widget into the window. Read the public hierarchy at the two lease boundaries.
+-- Nothing outside the borrowed window and the lease's own overlay is ours to hide.
+local unknownParent = {}
+local function widgetParents()
+	local parents = {}
+	local frame = EnumerateFrames()
+	while frame do
+		parents[frame] = unknownParent
+		if not frame:IsForbidden() then
+			local parent = frame:GetParent()
+			if not issecretvalue(parent) then parents[frame] = parent or false end
+			for _, region in ipairs({ frame:GetRegions() }) do
+				if not issecretvalue(region) then parents[region] = frame end
+			end
+		end
+		frame = EnumerateFrames(frame)
+	end
+	return parents
+end
+local function checkAttachments(frame, parents)
+	assert(not frame:IsForbidden(), "cannot inspect a forbidden frame in the Companion window")
+	for _, region in ipairs({ frame:GetRegions() }) do
+		assert(not issecretvalue(region) and parents[region] == frame, "unaccounted region in the Companion window")
+	end
+	for _, child in ipairs({ frame:GetChildren() }) do
+		assert(not issecretvalue(child) and parents[child] == frame, "unaccounted child frame in the Companion window")
+		checkAttachments(child, parents)
+	end
+end
+local function within(parents, object, root)
+	while object do
+		if object == root then return true end
+		object = parents[object]
+	end
+	return false
+end
+local parked
+local function previewOwner()
+	return WCPreview and WCPreview.id or "none"
+end
+local function watchWindow(window)
+	if not parked then
+		parked = CreateFrame("Frame")
+		parked:Hide()
+	end
+	local before = widgetParents()
+	assert(before[window] ~= nil and before[window] ~= unknownParent, "cannot inspect the Companion window")
+	checkAttachments(window, before)
+	local overlay
+	local function overlayParent()
+		if not overlay then
+			overlay = CreateFrame("Frame", nil, UIParent)
+			overlay:SetFrameStrata("FULLSCREEN")
+			overlay:SetAllPoints(window)
+		end
+		return overlay
+	end
+	return function(perform, uncertain)
+		local function retire(child)
+			perform(function() child:Hide() end)
+			perform(function() child:ClearAllPoints() end)
+			perform(function()
+				child:SetParent(parked)
+				assert(child:GetParent() == parked, "the game refused to detach a preview widget")
+			end)
+		end
+		if overlay then retire(overlay) end
+		local after = widgetParents()
+		local retired = {}
+		local added, moved, outside, named = 0, 0, 0, 0
+		for child, old in pairs(before) do
+			if old ~= after[child] and (within(before, child, window)
+				or within(after, child, window) or within(after, child, overlay)) then
+				moved = moved + 1
+				perform(function()
+					assert(old ~= unknownParent, "the original widget parent is restricted")
+					child:SetParent(old or nil)
+					assert(child:GetParent() == (old or nil), "the game refused to restore a widget's parent")
+				end)
+			end
+		end
+		if moved > 0 then after = widgetParents() end
+		for child, parent in pairs(after) do
+			if before[child] == nil then
+				if within(after, child, overlay) then
+					retired[#retired + 1] = child
+					perform(function() if child:GetName() then named = named + 1 end end)
+				elseif within(after, child, window) then
+					retired[#retired + 1] = child
+					if before[parent] ~= nil then
+						added = added + 1
+						retire(child)
+					end
+				else
+					outside = outside + 1
+				end
+			end
+		end
+		-- Hide and reparent can themselves run widget scripts.
+		perform(function() checkAttachments(window, before) end)
+		if added > 0 then
+			uncertain(("%d new widget attachment(s) on the shared window. Addon caches can still hold them."):format(added))
+		end
+		if moved > 0 then uncertain("Existing widgets changed parents. Their layout can still have changed.") end
+		if named > 0 then uncertain("The overlay created named widgets. Their names survive until /reload.") end
+		if outside > 0 then uncertain("New widgets appeared outside the preview window. Their owner could not be verified.", true) end
+		return function()
+			local reclaimed = false
+			for _, child in ipairs(retired) do
+				perform(function()
+					local ancestor = child
+					while ancestor and ancestor ~= parked do ancestor = ancestor:GetParent() end
+					if ancestor ~= parked then
+						retire(child)
+						reclaimed = true
+					end
+				end)
+			end
+			assert(not reclaimed, "a retired widget was attached to the live UI after restoring the installed files")
+		end
+	end, overlayParent
+end
+-- The PC can disappear after any write. Keep the undo list and installed
+-- chunks here, armed before the first changed chunk or window action runs.
+local function beginPreview(inbox, back)
+	local old = WCPreview
+	if inbox.build ~= WowCompanion_Build then return nil, "the running game has not loaded the installed build" end
+	if old and old.restore then old.restore() end
+	if WCPreview and WCPreview.incomplete then return nil, WCPreview.result end
+	local available = WC.Link and WC.Link.PreviewWindow
+	if not available then return nil, "the Companion window addon is not loaded" end
+	local ok, window, why = pcall(available)
+	if not ok then return nil, tostring(window) end
+	if not window then return nil, why or "window unavailable" end
+	local ok, restoreWindow, overlayParent = pcall(watchWindow, window)
+	if not ok then return nil, "could not inspect the installed window: " .. tostring(restoreWindow) end
+	local errors = ScriptErrorsFrame and ScriptErrorsFrame.errorData or {}
+	local from = #errors
+	local P = { id = inbox.preview, available = available }
+	if WCPreview and WCPreview.result and WCPreview.result:match("^RESTORE UNVERIFIED") then
+		P.previousResult = WCPreview.result
+	end
+	local seconds = inbox.lease
+	local undo, deadline, closing = {}, GetTime() + seconds, false
+	function P.Undo(fn) undo[#undo + 1] = fn end
+	function P.active() return WCPreview == P and not closing and GetTime() < deadline end
+	function P.overlayParent()
+		assert(P.active() and not WC.Held(), "preview unavailable")
+		return overlayParent()
+	end
+	function P.restore()
+		if WCPreview ~= P or not P.restore then return end
+		closing = true
+		if WC.Held() then
+			if not P.deferred then
+				P.deferred = true
+				WC.AfterCombat(P.restore, WC.Held)
+			end
+			return "restore pending until the game is free"
+		end
+		P.restore = nil
+		local restored = "RESTORED: installed files and window attachments. Use /reload to clear private Lua state or permanent hooks left without an undo."
+		local result = { restored }
+		local blocked = false
+		local function incomplete(reason)
+			result[1] = "RELOAD REQUIRED: Use /reload to restore the installed UI."
+			blocked = true
+			result[#result + 1] = reason
+		end
+		local function uncertain(reason, outside)
+			if result[1] == restored then result[1] = "RESTORE UNVERIFIED: Use /reload for a guaranteed fresh UI." end
+			if not outside then blocked = true end
+			result[#result + 1] = reason
+		end
+		local function perform(fn)
+			local ok, err = pcall(fn)
+			if not ok then incomplete(tostring(err)) end
+		end
+		local rollbackFrom = #errors
+		for i = #undo, 1, -1 do perform(undo[i]) end
+		local verify
+		perform(function() verify = restoreWindow(perform, uncertain) end)
+		for _, fn in ipairs(back) do perform(fn) end
+		if verify then perform(verify) end
+		if #errors > rollbackFrom then incomplete("The game reported a Lua error during restore.") end
+		for i = from + 1, #errors do
+			result[#result + 1] = ("x%s %s"):format(tostring(errors[i].count), tostring(errors[i].message):sub(1, 600))
+		end
+		local said = table.concat(result, "\n"):sub(1, 6000)
+		WCPreview = { id = P.id, result = said, incomplete = blocked }
+		return said
+	end
+	function P.renew(minimum)
+		if not P.active() or (P.owns and not P.owns()) then return false end
+		deadline = GetTime() + math.max(seconds, minimum or 0)
+		return true
+	end
+	local function expire()
+		if WCPreview ~= P or closing then return end
+		local left = deadline - GetTime()
+		if left > 0 then C_Timer.After(left, expire) else P.restore() end
+	end
+	WCPreview = P
+	C_Timer.After(seconds, expire)
+	return P
+end
 local function devLoad(inbox)
 	if time() > (tonumber(inbox.due) or 0) then return "dev_load: past its due, nothing run" end
-	local function answer(text) WowCompanion_Strip.Send(("WCREQ %s\n%s"):format(tostring(inbox.key), text):sub(1, 6000), 8) end
-	local why = WC.Held()
-	if why then
-		answer("BUSY " .. why)
-		return "dev_load: " .. why
+	local function answer(text)
+		WowCompanion_Strip.Send(("WCREQ %s\n%s"):format(tostring(inbox.key), text):sub(1, 6000), 8)
+		return text
 	end
-	local errors = ScriptErrorsFrame and ScriptErrorsFrame.errorData
-	local from = errors and #errors or 0
+	if inbox.owner then
+		local P = WCPreview
+		if not P or P.id ~= inbox.owner then return answer("no matching preview") end
+		if inbox.release then return answer(P.result or P.restore()) end
+		return answer(P.renew and P.renew() and "RENEWED" or "preview inactive")
+	end
+	local why = WC.Held()
+	if why then return answer("BUSY " .. why) end
+	local back, preview = {}, nil
+	if inbox.preview then
+		local owner = previewOwner()
+		if inbox.previous ~= owner then return answer("OWNER " .. owner) end
+		preview, why = beginPreview(inbox, back)
+		if not preview then return answer("BUSY " .. why) end
+	elseif WCPreview and WCPreview.restore then
+		return answer("BUSY a preview owns the live addon files")
+	end
+	local errors = ScriptErrorsFrame and ScriptErrorsFrame.errorData or {}
+	local from = #errors
 	local out, ran = {}, {}
-	for _, file in ipairs(type(inbox.files) == "table" and inbox.files or {}) do
-		local path = tostring(file.path)
+	local remember, exports
+	if preview and #inbox.changes > 0 then remember, exports = watchExports() end
+	for _, file in ipairs(inbox.changes or inbox.files or {}) do
+		local path = file.path
 		local addon = path:match("^[^/]+")
+		local chunk = "@Interface\\AddOns\\" .. path:gsub("/", "\\")
 		if not C_AddOns.IsAddOnLoaded(addon) then
 			out[#out + 1] = ("SKIPPED %s: %s is not loaded (never run half an addon)"):format(path, addon)
 		else
-			local fn, err = loadstring(tostring(file.text), "@Interface\\AddOns\\" .. (path:gsub("/", "\\")))
-			if fn then
-				local globals, ours = tablesIn(_G), tablesIn(WC)
-				local ok, raised = pcall(fn, addon, PRIVATE)
-				keepTables(_G, globals)
-				keepTables(WC, ours)
-				err = not ok and raised or nil
+			local function apply()
+				local fn = assert(loadstring(file.text, chunk))
+				if preview then
+					local installed = assert(loadstring(file.installed, chunk))
+					back[#back + 1] = function() runFile(installed, addon) end
+				end
+				runFile(fn, addon, remember)
 			end
+			local ok, err = pcall(apply)
 			ran[#ran + 1] = path
-			if err then out[#out + 1] = "x1 " .. tostring(err):sub(1, 600) end
+			if not ok then out[#out + 1] = "x1 " .. tostring(err):sub(1, 600) end
 		end
+		if preview and #out > 0 then break end
 	end
-	for i = from + 1, errors and #errors or 0 do
+	if exports then exports(preview.Undo) end
+	for i = from + 1, #errors do
 		out[#out + 1] = ("x%s %s"):format(tostring(errors[i].count), tostring(errors[i].message):sub(1, 600))
 	end
-	table.insert(out, 1, "LOADED " .. table.concat(ran, " "))
-	answer(table.concat(out, "\n"))
-	return ("dev_load: %d file(s) run"):format(#ran)
+	if preview and #out > 0 then
+		local restored = preview.restore()
+		return answer("BUSY preview files failed\n" .. table.concat(out, "\n") .. "\n" .. restored)
+	end
+	table.insert(out, 1, (preview and "PREVIEW " or "LOADED ") .. table.concat(ran, " "))
+	if preview and preview.previousResult then out[#out + 1] = "Previous preview: " .. preview.previousResult end
+	return answer(table.concat(out, "\n"))
 end
 -- <<< dev_load
 
@@ -540,6 +825,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 end)
 
 WC.Link = {
+	PreviewOwner = previewOwner,
 	TAP_MAX = TAP_MAX,
 	-- Status.lua: the heartbeat went stale (false) or fresh again (true)
 	Heartbeat = heartbeat,

@@ -16,9 +16,8 @@ use crate::{
     agent, channel,
     jobs::{self, Sender},
     lifecycle::{leaving, InFlight, Waiting},
-    message::{Line, Out, State},
-    requests::{ask, look_after_reload, run_queued, stop_looking},
-    runs,
+    message::{Line, State},
+    requests::{ask, run_queued},
 };
 
 /// What every request is begun through: the AddOns folder and the conversations.
@@ -85,15 +84,10 @@ impl Companion {
     pub(crate) fn request(&self, slot: &str, from: Sender, text: String, job: u64, requeued: bool) {
         let addons = &self.addons;
         let session = self.session(slot);
-        // only the main conversation looks; a new request there supersedes a look
-        // still waiting for its reload
-        if slot.is_empty() {
-            stop_looking();
-        }
         // Waiting means this conversation's lock is held (a request in another runs
         // beside it). Shown at once, as queued on its own line; the first to get the
         // conversation takes every queued one (jobs::take_queued).
-        // Its words are kept on disk while it waits (src/runs.rs), so a companion
+        // Its words are kept in the ledger while it waits, so a companion
         // that takes over queues it again; a requeued one goes through the queue
         // even when the conversation is free, since its line already shows it.
         let (mut held, queued) = match session.try_lock() {
@@ -101,9 +95,11 @@ impl Companion {
             Err(std::sync::TryLockError::Poisoned(poisoned)) => (poisoned.into_inner(), requeued),
             Err(std::sync::TryLockError::WouldBlock) => {
                 if !requeued {
-                    runs::queue(job, slot, from, &text);
-                    let line = Line::new(slot, "you", &from.shown(&text)).queued().job(job, jobs::state(job).unwrap_or(State::Queued));
-                    let _ = channel::deliver(Out::Line(line));
+                    match crate::ledger::queue(job, slot, from, &text) {
+                        Ok(Some(line)) => channel::numbered(addons, line),
+                        Ok(None) => return,
+                        Err(err) => channel::post(addons, Line::new(slot, "error", &format!("Could not keep the queued request for restart: {err}"))),
+                    }
                 }
                 let _waiting = Waiting::start();
                 let guard = session.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -117,28 +113,18 @@ impl Companion {
         // a compaction runs alone, so messages Send now interrupted are answered first
         if text == jobs::COMPACT {
             while let Some(all) = jobs::first_interrupted(slot).and_then(|first| Some((first, run_queued(addons, slot, first)?))) {
-                answer(addons, &mut held, slot, &all.1, None, all.0);
+                ask(addons, &mut held, &all.1, None, all.0);
                 if leaving() {
                     return;
                 }
             }
         }
         if queued {
-            match run_queued(addons, slot, job) {
-                Some(all) => answer(addons, &mut held, slot, &all, None, job),
-                // another waiting request already took this one, or it was cancelled
-                None => runs::finished(job),
+            if let Some(all) = run_queued(addons, slot, job) {
+                ask(addons, &mut held, &all, None, job);
             }
         } else {
-            answer(addons, &mut held, slot, &from.said(&text), Some(&from.shown(&text)), job);
+            ask(addons, &mut held, &from.said(&text), Some(&from.shown(&text)), job);
         }
-    }
-}
-
-/// `said`: the request as the agent is given it; `line`: its line for the
-/// window, unless a queued one already shows it.
-fn answer(addons: &Path, session: &mut agent::Session, slot: &str, said: &str, line: Option<&str>, job: u64) {
-    if ask(addons, session, said, line, job) && slot.is_empty() {
-        look_after_reload();
     }
 }

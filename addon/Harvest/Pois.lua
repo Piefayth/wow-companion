@@ -59,8 +59,8 @@ local graveyards = H.Calm(function()
 	if H.Changed("graveyard" .. m, rec) then H.Write(rec) end
 end)
 
-H.MapChanged(look)
-H.Events({
+H.MapChanged("Pois", look)
+H.Events("Pois", {
 	PLAYER_ENTERING_WORLD = look,
 	ZONE_CHANGED_NEW_AREA = look,
 	ZONE_CHANGED = look,

@@ -132,9 +132,7 @@ end
 -- items a quest in the log asks for, by name (its item objectives, "2/4 Name"
 -- or "Name: 2/4"), rebuilt when the log changes
 local wanted
-local log = CreateFrame("Frame")
-log:RegisterEvent("QUEST_LOG_UPDATE")
-log:SetScript("OnEvent", function() wanted = nil end)
+WC.KeptEvents("Bags/Evaluate", "QUEST_LOG_UPDATE", function() wanted = nil end)
 local function questWants()
 	if wanted then return wanted end
 	wanted = {}

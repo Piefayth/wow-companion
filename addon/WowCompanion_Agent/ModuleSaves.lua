@@ -53,23 +53,6 @@ end
 K.loader:SetScript("OnEvent", function(self, _, addon)
 	if addon ~= "WowCompanion_Agent" then return end
 	self:UnregisterEvent("ADDON_LOADED")
-	-- once: what Core's save held for the modules (via WC.LegacyMods) copied here, marked
-	-- _moved; the old copy is cleared (WC.ClearLegacyMod) only when this save has come back
-	-- from disk with the mark (whether a /reload reads a SavedVariables entry new to the .toc
-	-- is unmeasured: if not, the copy is made again and nothing is lost). Core's Problems is
-	-- left to Board.lua and the old price chart's settings are discarded by Core.
-	local old = WC.LegacyMods and WC.LegacyMods()
-	if old then
-		local back = WowCompanionModulesDB._moved
-		for name, db in pairs(old) do
-			if back then
-				WC.ClearLegacyMod(name)
-			elseif WowCompanionModulesDB[name] == nil then
-				WowCompanionModulesDB[name] = db
-			end
-		end
-		WowCompanionModulesDB._moved = true
-	end
 	for name, db in pairs(K.asked) do
 		for k, v in pairs(WowCompanionModulesDB[name] or {}) do db[k] = v end
 		WowCompanionModulesDB[name] = db

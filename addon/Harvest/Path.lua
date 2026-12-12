@@ -2,7 +2,8 @@
 -- the player has moved more than 0.5% of the map from the last one, and at every change of map;
 -- "as" says when it was on a taxi or as a ghost; area the game's area IDs at the place (H.Areas);
 -- art the map's art ID (C_Map.GetMapArtID: a phased version of a map draws other
--- art); z and ze the height and its error when a fix
+-- art); ms the client's clock (GetTime) in milliseconds captured when the place was read (before
+-- any height wait, schema 28); z and ze the height and its error when a fix
 -- could be taken for it (Height.lua: the record waits the fix's few frames). So a height is
 -- read only on the move, and as often as the place is: at most 0.5% of a map (about 25 yd on
 -- the largest zones) apart, under a nameplate's 45 yd reach. Each record counts in the chunk's
@@ -23,7 +24,7 @@ local function look()
 	if m == map and (not px or (x and (px - x) ^ 2 + (py - y) ^ 2 <= MOVED ^ 2)) then return end
 	map, x, y = m, px, py
 	local rec = { kind = "at", map = m, x = px, y = py, as = UnitOnTaxi("player") and "taxi" or UnitIsGhost("player") and "ghost" or nil,
-		area = H.Areas(m, px, py), art = H.Read("path.art", C_Map.GetMapArtID(m)) }
+		area = H.Areas(m, px, py), art = H.Read("path.art", C_Map.GetMapArtID(m)), ms = math.floor(GetTime() * 1000 + 0.5) }
 	local why
 	fixing, why = H.Height(function(z, ze)
 		fixing = nil
@@ -35,8 +36,7 @@ local function look()
 end
 
 local wait = 0
-local frame = CreateFrame("Frame")
-frame:SetScript("OnUpdate", function(self, elapsed)
+H.Update("Path", function(self, elapsed)
 	wait = wait + elapsed
 	if wait < PERIOD or not H.model then return end
 	wait = 0

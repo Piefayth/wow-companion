@@ -46,8 +46,8 @@ local read = H.Calm(function()
 	if H.Changed("questline" .. m, rec) then H.Write(rec) end
 end)
 
-H.MapChanged(ask)
-H.Events({
+H.MapChanged("Questlines", ask)
+H.Events("Questlines", {
 	PLAYER_ENTERING_WORLD = ask,
 	ZONE_CHANGED_NEW_AREA = ask,
 	ZONE_CHANGED = ask,

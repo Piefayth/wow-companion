@@ -38,11 +38,12 @@
 -- (wow-companion dev-load: Link.lua's dev_load). So what a file builds at load that must outlive
 -- that run (a registry, a frame listening for events, a hook, state a load event or another file's
 -- call fills) is kept, never made anew: in the file's published table, or in WC.Kept(name), the
--- same table at every run of the file, as `K.bus = K.bus or CreateFrame("Frame")`; a frame kept
--- gets its scripts again from the new code, a hook kept calls the newest function. A file that
+-- same table at every run of the file, or via WC.KeptEvents / WC.KeptUpdate / WC.KeptFrame (keyed
+-- replaceable event and OnUpdate frames); a frame kept gets its scripts again from the new code,
+-- a hook kept (WC.KeptHook / WC.KeptSecureHook) calls the newest function. A file that
 -- only defines functions and values needs none of it. `python -I tools/guard.py tools/load_all.py --again` runs
 -- every file a second time and fails on one that leaves the session otherwise than it was.
--- (WC.Kept is Startup.lua's, the first file of ours to load.)
+-- (WC.Kept and its frame/event/hook helpers are Startup.lua's, the first file of ours to load.)
 ---------------------------------------------------------------------------
 WC = WC or {}
 -- gate >>> (tools/luagame.py loads this block for the tests)
@@ -56,7 +57,7 @@ WC = WC or {}
 --     the stack (every chunk of agent code is compiled under WC.AGENT_CHUNK, which the stack names:
 --     "[=code]:6: in function", measured 2026-12-06). A query of the house asks this and refuses.
 --   WC.Press(what, fn, ...) runs fn as the player's press: the entry of every press (a tool page's secure
---     buttons' macro, WCAHBid, the press a macro names). Refused, an error saying so, when agent code
+--     button or an errand's action). Refused, an error saying so, when agent code
 --     is running, or when what called the entry is the game's C code or a tail call (a press handed
 --     straight to a timer, a script or a hook, or tail-called out of a callback: its caller is no macro's
 --     chunk and no code of ours). WC.Pressing() -> inside one: an act asks this and does nothing outside.
@@ -600,6 +601,7 @@ do
 	function proto:Drop()
 		for _, t in pairs(listeners) do t[self] = nil end
 		for _, t in pairs(events) do t[self] = nil end
+		for _, t in pairs(labels) do t[self] = nil end
 	end
 
 	local function enable(m)
@@ -625,9 +627,10 @@ do
 	end
 
 	local function disable(m)
-		if not m.enabled then return end
-		m.enabled = false
-		if m.Disable then WC.Safely("module " .. m.name .. " Disable", m.Disable, m) end
+		if m.enabled then
+			m.enabled = false
+			if m.Disable then WC.Safely("module " .. m.name .. " Disable", m.Disable, m) end
+		end
 		m:Drop()
 	end
 
@@ -700,10 +703,18 @@ do
 		opts = opts or {}
 		local list = providers[cap] or {}
 		providers[cap] = list
-		for i = #list, 1, -1 do
-			if list[i].name == name then table.remove(list, i) end
+		local provider
+		for _, p in ipairs(list) do
+			if p.name == name then provider = p break end
 		end
-		list[#list + 1] = { name = name, impl = impl, addon = opts.addon, rank = opts.rank or 0, check = opts.check }
+		if not provider then
+			provider = { name = name }
+			list[#list + 1] = provider
+		end
+		if provider.check ~= opts.check or provider.addon ~= opts.addon then
+			provider.ok, provider.checkProblem = nil, nil
+		end
+		provider.impl, provider.addon, provider.rank, provider.check = impl, opts.addon, opts.rank or 0, opts.check
 	end
 	-- A provider may pass opts.check: a function saying whether the other addon
 	-- still has what the provider calls (ok, or false and why). It runs once its
@@ -715,7 +726,7 @@ do
 		if p.ok == nil then
 			local ran, ok, why = pcall(p.check)
 			p.ok = ran and ok ~= false and ok ~= nil
-			p.problem = not p.ok and tostring(ran and why or ok or "check failed") or nil
+			p.checkProblem = not p.ok and tostring(ran and why or ok or "check failed") or nil
 		end
 		return p.ok
 	end
@@ -732,7 +743,8 @@ do
 		for cap, list in pairs(providers) do
 			for _, p in ipairs(list) do
 				if p.addon and select(2, pcall(C_AddOns.IsAddOnLoaded, p.addon)) then checked(p) end
-				if p.problem then out[#out + 1] = { cap = cap, provider = p.name, why = p.problem } end
+				local why = p.checkProblem or p.problem
+				if why then out[#out + 1] = { cap = cap, provider = p.name, why = why } end
 			end
 		end
 		table.sort(out, function(a, b) return a.cap .. a.provider < b.cap .. b.provider end)
@@ -915,29 +927,6 @@ do
 		for _, g in ipairs(files[addon].globals) do if g == global then return end end
 		table.insert(saved[addon], global)
 		table.insert(files[addon].globals, global)
-	end
-	-- Legacy agent-module tables formerly stored in WowCompanionDB.mods (migrated once by
-	-- WowCompanion_Agent/ModuleSaves.lua, preserving its two-phase _moved /reload guard;
-	-- Core's Problems stays for Board.lua and PriceChart is discarded).
-	function WC.LegacyMods()
-		local old = WowCompanionDB and WowCompanionDB.mods
-		if not old then return nil end
-		old.PriceChart = nil
-		if next(old) == nil then
-			WowCompanionDB.mods = nil
-			return nil
-		end
-		local out = {}
-		for name, db in pairs(old) do
-			if name ~= "Problems" then out[name] = db end
-		end
-		return next(out) and out or nil
-	end
-	function WC.ClearLegacyMod(name)
-		local old = WowCompanionDB and WowCompanionDB.mods
-		if not old or name == "Problems" then return end
-		old[name] = nil
-		if next(old) == nil then WowCompanionDB.mods = nil end
 	end
 end
 

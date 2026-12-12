@@ -133,9 +133,8 @@ function WC.StandIn(def)
 
 	-- combat while standing in: drop stand-in and reveal Blizzard's frame so closing ours
 	-- in a fight never closes their place, then resume standing in once combat ends
-	local combat = CreateFrame("Frame")
-	combat:RegisterEvent("PLAYER_REGEN_DISABLED")
-	combat:SetScript("OnEvent", function()
+	local standKey = "StandIn/" .. tostring(def.name or def)
+	WC.KeptEvents(standKey .. ".combat", "PLAYER_REGEN_DISABLED", function()
 		pointerSeen()
 		local v = visit
 		if not standing() then return end
@@ -152,11 +151,9 @@ function WC.StandIn(def)
 	if def.frame() then
 		prime()
 	else
-		local loads = CreateFrame("Frame")
-		loads:RegisterEvent("ADDON_LOADED")
-		loads:SetScript("OnEvent", function()
+		WC.KeptEvents(standKey .. ".loads", "ADDON_LOADED", function(self)
 			if not def.frame() then return end
-			loads:UnregisterEvent("ADDON_LOADED")
+			self:UnregisterEvent("ADDON_LOADED")
 			-- out of a fight (their load can come with an opening in one, where theirs must show)
 			WC.AfterCombat(prime)
 		end)

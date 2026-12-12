@@ -17,5 +17,6 @@ addon/WowCompanion_Market/Sales.lua
 addon/WowCompanion_Link/Build.lua
 
 # local agent workspace and personal scratch folders (never tracked or shipped)
+Compendium_SpellsLocal/
 .claude/
 think/

@@ -10,194 +10,14 @@
 -- Push and Pop save the selection and its position. A departing row gives its place to the
 -- next usable row. The trail and circle both follow that stack.
 local S = WC.Style
-local gatePress = WC.Press -- Core's gate, taken at load (Engine.lua)
-local PROGRESS = 18 -- the bar's height, in the header band at its right end
-local PROGRESS_W = 240 -- its width there
-local PAD, END = S.HEAD_PAD, S.HEAD_END -- the header's title from the band's left end, its state from the right
-local SPLIT = S.SPLIT -- the rows' share of a split page
-local CHART_LEAST = 110 -- the least a panel's chart is worth drawing at
 local TIP_GAP = 24 -- a row's item tooltip from the header band's right end: clear of the window's border
+local CHART_MIN = 110 -- minimum readable price plot with its axes
 local ITEM_GAP = 12 -- the panel's item block under its lines
-local tools = {}
--- what a row left to be asked late (item.late) is asked now, once
-local function settled(it)
-	local late = it.late
-	if late then
-		it.late = nil
-		late(it)
-	end
-end
--- why a row's press cannot act now, in a word: the page's own (item.cant), or a macro's in a fight
--- (its text is set on the secure button only out of one)
-local function cantOf(it)
-	settled(it)
-	if it.wait then return nil end -- its own press is out: the wait light says so, never the dim
-	if it.cant then return it.cant end
-	return WC.CombatOff(it)
-end
--- a row's press, while it can act: the one every key, prompt and click reads
-local function pressOf(it)
-	settled(it)
-	if it.dim or it.wait or cantOf(it) then return nil end
-	return it.press
-end
--- A thing is always a stop. Its verb owns any refusal. Facts have no input kind.
-local function isDim(it)
-	return it.kind ~= "thing" and (it.dim or cantOf(it) ~= nil or (it.kind == "command" and (it.wait or not it.press))) or false
-end
-local function noStop(it) return not it.kind or isDim(it) end
--- the rows the mouse lights while the pointer is on them, never selected: a door, a command
-local function pointerLit(it) return it.kind == "door" or it.kind == "command" end
-local held = S.Held -- a hold held its time, what it acts on ready
--- the rows' rules, for every page of rows (a tool page's, the agent's panel: WC.RowCross, ToolMouse's)
-WC.RowRules = { PressOf = pressOf, CantOf = cantOf, IsDim = isDim, NoStop = noStop, PointerLit = pointerLit }
-
--- The controller's cross on a page of rows (a tool page, the agent's panel): one decision for what cross
--- does on the row it acts on and what the legend says for it, and the press it arms, holds and runs.
--- Cross is the row's press (its words; a hold for a press that spends or undoes), else its way in, else
--- why its verb cannot act, greyed. A macro or a secure act is armed on the down edge and run on the up
--- edge through the window's secure cross button (WindowKeys.lua: its macro, or the act inside the
--- player's press), its terms read again there; a hold acts on its release once it has lasted, on the row
--- it began on with the same terms. on: the table the hold and the armed tap are kept on (on.hold,
--- on.armedTap: what its rows draw). host: row() the row cross acts on, active() whether the pad has
--- the page, open(it) -> { words, fn } the row's way in (nil: none), draw() at once, later() after a
--- press has acted, rowOf(ident) the row painted for it.
-function WC.RowCross(on, host)
-	local c = {}
-	-- what cross does on it: { words, press } | { words, fn } (its way in) | { words, dim, cant } | nil
-	function c.Of(it)
-		if not it then return nil end
-		local press = pressOf(it)
-		if press then return { words = press.words, press = press } end
-		local h = on.hold
-		if it.wait and h and h.ident == it.ident and h.done and h.words then return { words = h.words, dim = true } end
-		local open = host.open(it)
-		if open then return open end
-		local cant = cantOf(it)
-		if cant then return { words = cant, dim = true, cant = true } end
-	end
-	-- the legend's cross for it, said from the same decision (a hold held its time: Release, lit; let go,
-	-- its word again, dim, until the page's answer comes)
-	function c.Prompt(it)
-		local d = c.Of(it)
-		if not (d and d.words) then return nil end
-		local press = d.press
-		if press then
-			local h = on.hold
-			local full = press.hold and h and h.ident == it.ident and not h.upAt and held(h, GetTime())
-			return { "PAD1", full and S.RELEASE or d.words, press.hold and true or nil, lit = full or nil, rest = full and d.words or nil }
-		end
-		return { "PAD1", d.words, dim = d.dim, cant = d.cant }
-	end
-	function c.ShowHold()
-		local h = on.hold
-		local row = h and host.rowOf(h.ident)
-		if row then row:SetHold(h, row.entry.wait, nil) end
-	end
-	-- the hold let go on it: true when it had lasted there, once (a release with no press, or a second
-	-- one, is nothing)
-	function c.LetGo(it)
-		local h = on.hold
-		if not h or h.upAt then return false end
-		h.upAt = GetTime()
-		local p = it and pressOf(it)
-		h.done = p ~= nil and it.ident == h.ident and p.hold == h.need and p.words == h.words
-			and p.macro == h.macro and p.expect == h.expect and held(h, h.upAt)
-		WC.Send("LEGEND_HOLD", nil)
-		c.ShowHold()
-		return h.done
-	end
-	function c.Cancel()
-		c.LetGo(nil)
-		on.armedTap = nil
-	end
-	-- the row's act that needs no secure button: a press's own, else its way in
-	function c.Plain(it)
-		local d = c.Of(it)
-		if not d then return end
-		local press = d.press
-		if press then
-			if press.secure or press.macro or press.hold or not press.fn then return end
-			press.fn(it)
-			host.later()
-		elseif d.fn then
-			d.fn()
-		end
-	end
-	-- the press run at its release: its macro, its secure act inside the player's press, or its own act
-	local function release(it, press)
-		if press.macro or press.secure then
-			if WC.InCombat() or InCombatLockdown() then return nil end
-			if press.before then press.before(it) end
-			if press.macro then return { macro = press.macro } end
-			if not press.fn then return nil end
-			return { label = press.words or "a row's press", press = function()
-				press.fn(it)
-				host.later()
-			end }
-		end
-		if not press.fn or WC.InCombat() and press.noCombat then return nil end
-		press.fn(it)
-		host.later()
-		return nil
-	end
-	function c.Down()
-		if not host.active() then return c.Cancel() end
-		local it = host.row()
-		if not it or WC.CombatOff(it) then return nil end
-		local d = c.Of(it)
-		if not d or d.cant or d.dim then return nil end
-		local press = d.press
-		if press and press.hold then
-			if WC.InCombat() and (press.secure or press.macro or press.noCombat) then return nil end
-			on.armedTap = nil
-			on.hold = { ident = it.ident, at = GetTime(), need = press.hold,
-				words = press.words, ready = press.ready, expect = press.expect, macro = press.macro }
-			WC.Send("LEGEND_HOLD", press.hold)
-			c.ShowHold()
-			return "armed"
-		end
-		if press and (press.macro or press.secure) then
-			if WC.InCombat() or InCombatLockdown() then return nil end
-			c.LetGo(nil)
-			on.armedTap = { ident = it.ident, words = press.words, macro = press.macro, secure = press.secure, expect = press.expect }
-			return "armed"
-		end
-		c.Plain(it)
-		return "plain"
-	end
-	function c.Up()
-		if not host.active() then return c.Cancel() end
-		-- a hold being held (one let go stays on, upAt, for its row to show its answer: it never takes
-		-- the release of a tap after it)
-		if on.hold and not on.hold.upAt then
-			host.draw()
-			local it = host.row()
-			local press = it and pressOf(it)
-			if not (c.LetGo(it) and press) then return nil end
-			return release(it, press)
-		end
-		local armed = on.armedTap
-		on.armedTap = nil
-		if not armed then return nil end
-		host.draw()
-		local it = host.row()
-		local press = it and pressOf(it)
-		if not (press and it.ident == armed.ident and press.words == armed.words and press.macro == armed.macro
-			and press.secure == armed.secure and press.expect == armed.expect) then
-			return nil
-		end
-		return release(it, press)
-	end
-	return c
-end
--- seconds cross is held for a press that spends or undoes at the house: a buy, an errand's buy, a
--- cancel (the player: the cancel 2026-12-05, every buy 2026-12-06: never a tap)
-WC.HOLD = 0.8
+local R = WC.Row
 
 function WC.ToolPage(p, home, name, messages, events)
-	local tool = { nav = WC.Nav.New(home), name = name, items = {}, PressOf = pressOf, CantOf = cantOf, IsDim = noStop }
-	tools[name] = tool
+	local tool = { nav = WC.Nav.New(home), name = name, items = {} }
+	WC.RowOwner(name, tool)
 	function tool:PadActive()
 		return not WC.Mouse() and WC.IsFocused(p)
 	end
@@ -207,26 +27,14 @@ function WC.ToolPage(p, home, name, messages, events)
 	local head = p.host.head
 	tool.head = head
 
-	-- the header: shared service indicators, back chevron, crumbs and title; the state at the right
-	local back = CreateFrame("Button", nil, head)
-	back:SetSize(24, 24)
-	back.art = back:CreateTexture(nil, "ARTWORK")
-	back.art:SetAllPoints()
-	back.art:SetAtlas("common-icon-backarrow")
-	back.art:SetVertexColor(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3])
-	back:SetScript("OnClick", function() tool:Pop() end)
-	-- the trail (Style.Trail, the Compendium's part): an earlier crumb goes back to its place
-	local crumbs = S.Trail(head, function(c) if c.back then tool:BackToCaller() elseif c.at then tool:PopTo(c.at) end end)
-	local state = S.Font(head, S.FONT.row)
-	state:SetJustifyH("RIGHT")
-	state:SetPoint("RIGHT", head, "RIGHT", -END, S.HeadLine(S.SIZE.row))
-	state:SetWordWrap(false)
-	-- an age is Small wherever it stands (on a label, in the band): left of the state, on its baseline
-	local age = S.Font(head, S.FONT.caption)
-	age:SetJustifyH("RIGHT")
-	age:SetWordWrap(false)
-	local indicators = S.HeadIndicators(head, function() if tool.drawn then tool:Later() end end)
-	tool.crumbs, tool.state, tool.age, tool.back, tool.indicators = crumbs, state, age, back, indicators
+	local headerBand = WC.PageHeader(head, {
+		owner = tool, inset = S.HEAD_PAD, edge = S.HEAD_END,
+		back = function() tool:Pop() end,
+		pick = function(c) if c.back then tool:BackToCaller() elseif c.at then tool:PopTo(c.at) end end,
+		indicators = function() if tool.drawn then tool:Later() end end,
+	})
+	tool.header = headerBand
+	local progress = headerBand.progress
 
 	-- the page's first line: a list's views (place.views), Style.PANEL_PAD in from the page's edges
 	local WELL_PAD = S.PANEL_PAD
@@ -235,15 +43,6 @@ function WC.ToolPage(p, home, name, messages, events)
 	chips:SetPoint("TOPLEFT", WELL_PAD, -WELL_PAD)
 	chips:SetPoint("TOPRIGHT", -WELL_PAD, -WELL_PAD)
 	chips:Hide()
-	-- a read's bar stands in the header band, left of the state (gold), in place of the age it renews
-	-- (the player, 2026-12-08: the gold stays shown),
-	-- never in the well: a bar there took the well's top while a scan read and pushed every row down,
-	-- then back up when it ended (the player, 2026-12-08: "the layout must not move"; the header picked)
-	local progress = S.Progress(head)
-	progress:SetHeight(PROGRESS)
-	progress:SetWidth(PROGRESS_W)
-	progress:Hide()
-	tool.progress = progress
 	-- The bar is the page's one wait (the player, 2026-12-09: "double loading bars that wait on multiple
 	-- states"): a place waiting on work done in stages (a read built, then sorted, then its rows made)
 	-- says which stage of how many (stage, stages: 1, 1 unless given), and the bar spans every stage left
@@ -302,32 +101,9 @@ function WC.ToolPage(p, home, name, messages, events)
 	local rows = CreateFrame("Frame", nil, body)
 	rows:SetPoint("TOPLEFT")
 	rows:SetPoint("BOTTOMLEFT")
-	scroll = CreateFrame("ScrollFrame", nil, rows)
-	local barWell = CreateFrame("Frame", nil, rows)
-	barWell:SetPoint("TOPRIGHT", 0, 6)
-	barWell:SetPoint("BOTTOMRIGHT", 0, -8)
-	barWell:SetWidth(40)
-	WC.MarkIgnored((WC.ScrollBar.Build(barWell, scroll, 0, rows:GetFrameLevel())))
-	scroll:SetPoint("TOPLEFT")
-	scroll:SetPoint("BOTTOMRIGHT")
-	local content = CreateFrame("Frame", nil, scroll)
-	content:SetSize(1, 1)
-	scroll:SetScrollChild(content)
-	scroll:EnableMouseWheel(true)
-	scroll:SetScript("OnMouseWheel", function(self, delta)
-		local most = math.max(0, content:GetHeight() - self:GetHeight())
-		self:SetVerticalScroll(math.min(most, math.max(0, self:GetVerticalScroll() - delta * 30)))
-	end)
-	-- the rows running on under the well's foot fade into it (a row cut through its words read as broken)
-	local fade = CreateFrame("Frame", nil, rows)
-	fade:SetPoint("BOTTOMLEFT")
-	fade:SetPoint("BOTTOMRIGHT")
-	fade:SetHeight(24)
-	fade:SetFrameLevel(rows:GetFrameLevel() + 10)
-	local fadeArt = fade:CreateTexture(nil, "OVERLAY")
-	fadeArt:SetTexture([[Interface\Common\ShadowOverlay-Bottom]])
-	fadeArt:SetAllPoints()
-	fade:Hide()
+	local host = WC.ScrollHost(rows, { step = 30 })
+	scroll = host.scroll
+	local content = host.content
 	local divider = CreateFrame("Frame", nil, body)
 	divider:SetWidth(16)
 	S.VineLine(divider, "Thin", true, true, true)
@@ -345,46 +121,23 @@ function WC.ToolPage(p, home, name, messages, events)
 	tool.chart:SetPoint("TOPLEFT", 0, 0)
 	tool.chart:SetPoint("TOPRIGHT")
 	tool.chart:Hide()
-	local linesView = WC.Lines(detail)
+	local facts = WC.ScrollHost(detail)
+	facts.scroll:ClearAllPoints()
+	tool.facts = facts
+	local linesView = WC.Lines(facts.content)
 	tool.linesView = linesView
-	function tool:ShowChart(on) self.chart:SetShown(on and true or false) end
-	local function layLines(self, list)
-		local y = self.linesTop or (self.chart:IsShown() and -(self.chart:GetHeight() + 12) or 0)
-		return linesView:Lay(list, self.detailWidth, y)
+	local function chartHeight() return math.max(CHART_MIN, math.floor(body:GetHeight() * 0.34)) end
+	function tool:ShowChart(on)
+		self.chart:SetShown(on and true or false)
+		if on then self.chart:SetHeight(chartHeight()) end
 	end
-	-- The panel's item (the row's lit, else the place's own: its tip), Core's block in an
-	-- area of its own under the lines. The panel's parts by what they measure, in this order: its
-	-- lines keep their room, then the chart its least; the item has what they leave, whole where
-	-- that holds it (the chart then takes the rest), else that much of it, the rest scrolled to
-	-- within its area (the wheel; a shade at its foot while more is under it), and none where that
-	-- is under the block's least (Style.TipLeast). A long tooltip takes no line from the panel and
-	-- never the chart's least (the player's photo of a pattern on Sell, 2026-12-06: "big tooltips
-	-- explode your layout").
-	local itemArea = CreateFrame("ScrollFrame", nil, detail)
-	local itemPage = CreateFrame("Frame", nil, itemArea)
-	itemPage:SetSize(1, 1)
-	itemArea:SetScrollChild(itemPage)
+	-- Item details scroll in the room below the chart and facts.
+	local itemHost = WC.ScrollHost(detail, { step = 2 * S.TIP_LINE })
+	local itemArea, itemPage = itemHost.scroll, itemHost.content
+	itemArea:ClearAllPoints()
 	itemArea:Hide()
-	-- the shade over the item's last lines: a frame over the area's page (a texture of the panel's
-	-- own would lie under the page's words)
-	local itemShade = CreateFrame("Frame", nil, detail)
-	itemShade:SetFrameLevel(itemArea:GetFrameLevel() + 5)
-	local itemMore = itemShade:CreateTexture(nil, "OVERLAY")
-	itemMore:SetTexture([[Interface\Common\ShadowOverlay-Bottom]])
-	itemMore:SetPoint("BOTTOMLEFT", itemArea, "BOTTOMLEFT")
-	itemMore:SetPoint("BOTTOMRIGHT", itemArea, "BOTTOMRIGHT")
-	itemMore:SetHeight(24)
-	itemMore:Hide()
 	local tipBlock = S.TipBlock(itemPage)
-	tool.itemBlock, tool.itemArea, tool.itemMore = tipBlock, itemArea, itemMore
-	local function itemScroll(to)
-		local most = math.max(0, itemPage:GetHeight() - itemArea:GetHeight())
-		to = math.min(most, math.max(0, to))
-		itemArea:SetVerticalScroll(to)
-		itemMore:SetShown(to < most)
-	end
-	itemArea:EnableMouseWheel(true)
-	itemArea:SetScript("OnMouseWheel", function(self, delta) itemScroll(self:GetVerticalScroll() - delta * 2 * S.TIP_LINE) end)
+	tool.itemBlock, tool.itemArea, tool.itemMore = tipBlock, itemArea, itemHost.fade
 	local itemLaid -- the item its area last showed: another begins at its top
 	-- the item's area from y down, high tall (nil: none)
 	local function layItem(self, y, high)
@@ -393,17 +146,17 @@ function WC.ToolPage(p, home, name, messages, events)
 			itemLaid = nil
 			tipBlock:Hide()
 			itemArea:Hide()
-			itemMore:Hide()
 			return
 		end
-		local width = self.detailWidth
+		local width = itemHost:Width(self.detailWidth)
 		itemArea:ClearAllPoints()
 		itemArea:SetPoint("TOPLEFT", detail, "TOPLEFT", 0, y)
-		itemArea:SetSize(width, high)
-		itemPage:SetSize(width, S.TipHeight(lines, width))
+		itemArea:SetSize(self.detailWidth, high)
+		itemPage:SetHeight(S.TipHeight(lines, width))
 		itemArea:Show()
 		tipBlock:Set(lines, 0, 0, width)
-		itemScroll(itemLaid == self.itemTip and itemArea:GetVerticalScroll() or 0)
+		if itemLaid ~= self.itemTip then itemArea:SetVerticalScroll(0) end
+		itemHost:Overflow()
 		itemLaid = self.itemTip
 	end
 	-- how many lines the panel holds at a line's pitch (a place cuts what matters least to fit:
@@ -417,36 +170,31 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- how many labels (heads, each with its value, no line under any) the panel holds one under
 	-- another: a label is 16 high, the next 32 under its top
 	function tool:HeadsFit() return math.max(0, math.floor((detail:GetHeight() - S.CLEAR - 16) / 32) + 1) end
+	local fitForm
 	function tool:Lines(list)
-		-- the chart over the lines takes the height they and the item leave (a third of the panel, it
-		-- left the panel's lower half empty): the lines laid, then the chart sized and the lines laid
-		-- under it; where the lines leave it less than CHART_LEAST it gives way to them (at Medium
-		-- Sell's facts ran on out of the panel under a chart that kept its third)
 		local charted = not self.linesTop and self.chart:IsShown()
-		if charted then self.chart:SetHeight(CHART_LEAST) end
-		local foot = layLines(self, list)
+		local top = self.linesTop or (charted and -(self.chart:GetHeight() + ITEM_GAP) or 0)
+		if self.hasForm then fitForm(top) end
+		local height = math.max(1, -linesView:Lay(list, facts:Width(self.detailWidth), 0))
+		facts.content:SetHeight(height)
+		facts.scroll:SetPoint("TOPLEFT", detail, "TOPLEFT", 0, top)
+		facts.scroll:SetWidth(self.detailWidth)
+		facts.scroll:SetHeight(math.max(1, math.min(height, detail:GetHeight() + top)))
+		facts.scroll:SetShown(#list > 0)
+		facts:Overflow()
+		local foot = top - height
 		local spare = detail:GetHeight() + foot - S.CLEAR
-		if charted and spare < 0 then
-			self.chart:Hide()
-			charted = false
-			foot = layLines(self, list)
-			spare = detail:GetHeight() + foot - S.CLEAR
-		end
 		local high
 		if self.itemLines then
-			local whole = S.TipHeight(self.itemLines, self.detailWidth)
+			local width = itemHost:Width(self.detailWidth)
+			local whole = S.TipHeight(self.itemLines, width)
 			local gap = (#list > 0 or charted) and ITEM_GAP or 0
 			high = math.min(whole, spare - gap)
-			if high < S.TipLeast(self.itemLines, self.detailWidth) then
+			if high < S.TipLeast(self.itemLines, width) then
 				high = nil
 			else
-				foot, spare = foot - gap, spare - gap - high
+				foot = foot - gap
 			end
-		end
-		if charted and spare > 1 then
-			self.chart:SetHeight(CHART_LEAST + spare)
-			layLines(self, list)
-			foot = foot - spare
 		end
 		layItem(self, foot, high)
 	end
@@ -454,7 +202,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- Selection only updates the pane. The row's kind determines what its release can do.
 	local list, formList, formScroll
 	local function choose(item)
-		if noStop(item) then return end
+		if not R.IsStop(item) then return end
 		if WC.Mouse() then
 			if item.kind ~= "thing" then return end -- a field is clicked in its control, a door or command acts
 			-- each click a selection anew (tool.selection): a panel that holds what it was given at the
@@ -492,15 +240,11 @@ function WC.ToolPage(p, home, name, messages, events)
 			if item.kind == "thing" then return end
 			if item.kind == "command" then return tool:Press(item) end
 			if item.kind == "field" then
-				if item.click then
-					item.click(item)
-					return tool:Draw()
-				end
 				if item.choices and not item.field then return choices(item, row or list:RowOf(item.ident)) end
 				return tool:Press(item)
 			end
 		end
-		if item.go and not pressOf(item) then tool:Push(item.go) end
+		if item.dest and not R.Action(item) then tool:Push(item.dest.place) end
 	end
 	list = S.List(content, choose, open, function(item)
 		if WC.Mouse() then return tool:VerbMenu(item, list:RowOf(item.ident)) end
@@ -509,7 +253,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- a double-click opens the thing its first click selected (never a door's: its first click already
 	-- went in, and the second fell on a row of the place it opened)
 	list.onDouble = function(item)
-		if WC.Mouse() and item.ident == tool.chosen and item.kind == "thing" and item.go then tool:Push(item.go) end
+		if WC.Mouse() and item.ident == tool.chosen and item.kind == "thing" and item.dest then tool:Push(item.dest.place) end
 	end
 	-- a click acts only on the row and place its press began on (Style.List)
 	list.clickContext = function() return tool.nav:Top() end
@@ -546,15 +290,11 @@ function WC.ToolPage(p, home, name, messages, events)
 			if GameTooltip:IsOwned(row) then return row end
 		end
 	end
-	-- a row opening a place has a chevron (with the mouse a door's alone: a thing's inside is its Open)
-	local function chevron(it)
-		return it.kind == "door" and not it.slab
-	end
 	-- the door or command under the pointer (tool.hover, its row), with the mouse
 	local function pointed()
 		local row = tool.hover
 		local it = row and row.entry
-		return it and WC.Mouse() and pointerLit(it) and not noStop(it) and row:IsVisible() and it or nil
+		return it and WC.Mouse() and R.PointerLit(it) and R.IsStop(it) and row:IsVisible() and it or nil
 	end
 	-- the key of the list's door or command under the pointer (a form's rows are lit, never shown)
 	function tool:Pointed()
@@ -567,30 +307,18 @@ function WC.ToolPage(p, home, name, messages, events)
 		if on then self.hover = row elseif self.hover == row then self.hover = nil end
 		if pointed() ~= was then self:Later() end
 	end
-	-- A row's lamp: the controller's cursor; with the mouse, the selected thing's, or the door or
-	-- command under the pointer (the lamp, never the faint hover: a door is no thing to select). A grid
-	-- of slots or a field is lit by its own parts: no lamp, and no hover light either.
-	local function lampRow(row, it, i, selected)
-		local dim = isDim(it)
-		local mouse = WC.Mouse()
-		local field = (it.slots or it.money or it.number) and true or false
-		local lit = i == selected and not (field and mouse) or mouse and row == tool.hover and pointerLit(it)
-		row:SetChosen(not dim and lit)
-		-- the light as the row now stands, at every paint (cheap; a row made before a change of input
-		-- is right at its next paint whatever told it)
-		row.noHover = field or pointerLit(it)
-		S.HoverRefresh(row)
+	local resolved
+	local function resolve(it, chosen)
+		local place = tool:Top()
+		if place.resolve and not resolved[it] then
+			place.resolve(it, chosen)
+			resolved[it] = true
+		end
 	end
-	-- a row given the content of item i as it comes into view (Style.List paints only those)
 	local function paintRow(row, it, i, selected, viewport)
-		settled(it)
-		row:SetLines(it.name or "", it.detail)
-		row:SetIcon(it.icon, it.atlas and true or nil, it.iconSize, it.tint)
-		row:SetRight(it.right)
-		row:SetState(it.state)
+		if viewport == scroll then resolve(it, it.ident == tool.chosen) end
 		row:SetMoney(it.money)
 		row:SetNumber(it.number)
-		row:SetChevron(chevron(it))
 		row:SetField(it.field)
 		if it.field and it.choices and WC.Mouse() then
 			if not row.picker then
@@ -607,26 +335,18 @@ function WC.ToolPage(p, home, name, messages, events)
 		row:SetArea(it.area)
 		row:SetSlots(it.slots, i == selected)
 		row:SetSlab(it.slab)
-		row:SetBar(it.bar)
-		local dim = isDim(it)
-		-- the mark is the row's own (bought through, yours); the selection is lit, never marked
-		row:SetMark(it.mark)
-		row:SetDim(dim)
-		row:SetHint(it.hint)
-		lampRow(row, it, i, selected)
-		-- the hold on it (Style.Charge), its answer awaited (it.wait) or come (it.landed: what tells
-		-- one landing from the next, its instant noted as it is first drawn)
-		local seen = tool.landed
-		if it.landed then
-			local id = it.ident .. ":" .. tostring(it.landed)
+		local landed, seen = it.action and it.action.landed, tool.landed
+		if landed then
+			local id = it.ident .. ":" .. tostring(landed)
 			if not (seen and seen.id == id) then
 				seen = { id = id, at = GetTime() }
 				tool.landed = seen
 			end
 		end
-		row:SetHold(tool.hold and tool.hold.ident == it.ident and tool.hold or nil, it.wait, it.landed and seen.at or nil)
-		row:SetInert(noStop(it))
-		tool:CommandSurface(row, it, viewport)
+		local widget = it.slots or it.money or it.number
+		local lit = i == selected and not (widget and WC.Mouse()) or WC.Mouse() and row == tool.hover and R.PointerLit(it)
+		WC.PaintListRow(row, it, { owner = tool, viewport = viewport, lit = lit, widget = widget ~= nil,
+			hold = tool.hold, landed = landed and seen.at })
 		tip(row)
 		row.inline = it.inline
 		if not row.tipHooked then
@@ -647,15 +367,9 @@ function WC.ToolPage(p, home, name, messages, events)
 
 	-- A form stays beside its subject. Its fields and final command use the same row
 	-- widgets and secure surfaces as the main list. Only one list takes the pad.
-	formScroll = CreateFrame("ScrollFrame", nil, body)
-	local formContent = CreateFrame("Frame", nil, formScroll)
-	formContent:SetSize(1, 1)
-	formScroll:SetScrollChild(formContent)
-	formScroll:SetClipsChildren(true)
-	formScroll:EnableMouseWheel(true)
-	formScroll:SetScript("OnMouseWheel", function(self, delta)
-		self:SetVerticalScroll(math.max(0, math.min(self:GetVerticalScrollRange(), self:GetVerticalScroll() - delta * 30)))
-	end)
+	local formHost = WC.ScrollHost(body, { step = 30 })
+	formScroll = formHost.scroll
+	local formContent = formHost.content
 	formScroll:Hide()
 	formList = S.List(formContent, function() end, function(it) open(it, formList:RowOf(it.ident)) end)
 	formList.clickContext = function() return tool.formSubject end
@@ -675,9 +389,9 @@ function WC.ToolPage(p, home, name, messages, events)
 		end
 		-- A terminal command already anchored in the dock is drawn there once.
 		local last = fields[#fields]
-		if last and last.kind == "command" and last.press then
+		if last and last.kind == "command" and last.action then
 			for _, verb in ipairs(self.verbs or {}) do
-				if verb.press == last.press then
+				if verb.press == last.action then
 					local visible = {}
 					for i = 1, #fields - 1 do visible[i] = fields[i] end
 					fields = visible
@@ -685,35 +399,35 @@ function WC.ToolPage(p, home, name, messages, events)
 				end
 			end
 		end
+		fields = R.Displays(fields)
 		self.formSubject, self.formTitle, self.fields = subject, title, fields
-		local at = formList:Pick(fields, self.formChosen, function(i) return not noStop(fields[i]) end)
+		local at = formList:Pick(fields, self.formChosen, function(i) return R.IsStop(fields[i]) end)
 		self.formChosen, self.formAt = at and fields[at].ident, at
 		if not at then self.formFocus = nil end
-		local width = math.max(1, self.detailWidth)
-		formContent:SetWidth(width)
+		formHost:Width(self.detailWidth)
 		formList.at, formList.h = formScroll:GetVerticalScroll(), body:GetHeight()
 		formList:Lay(fields, 0, 0, nil, true, function(row, it, i)
 			paintRow(row, it, i, self.formFocus and at, formScroll)
 		end)
 		formList:Through()
-		local h = math.max(1, -formList.y + 8)
-		formContent:SetHeight(h)
-		local high = math.min(h, math.max(1, body:GetHeight() * 0.55))
+		formContent:SetHeight(math.max(1, -formList.y + 8))
+	end
+	fitForm = function(top)
+		local self = tool
+		-- Keep the upper plot and one readable line clear even at the smallest window.
+		local available = body:GetHeight() - (self.verbHeight or 0) + top - linesView.LINE_PITCH - 6
+		local high = math.min(formContent:GetHeight(), math.max(1, math.min(body:GetHeight() * 0.55, available)))
 		formScroll:ClearAllPoints()
 		local foot = self.verbHeight or 0
 		formScroll:SetPoint("BOTTOMLEFT", body, "BOTTOMRIGHT", -self.detailWidth, foot)
 		formScroll:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, foot)
-		self.formHeight = high + 6
-		detail:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, foot + self.formHeight)
+		detail:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, foot + high + 6)
 		formScroll:SetHeight(high)
 		formScroll:Show()
-		if self.formFocus and at then
-			local top = formList.tops[at]
-			local pos = formScroll:GetVerticalScroll()
-			if -top.y < pos then formScroll:SetVerticalScroll(-top.y)
-			elseif -top.y + top.h > pos + high then formScroll:SetVerticalScroll(-top.y + top.h - high) end
+		formHost:Overflow()
+		if self.formFocus and self.formAt then
+			formHost:InView(formList.tops, formList.labelTops, self.formAt)
 		end
-		return high
 	end
 	function tool:EnterForm()
 		if self.formSubject ~= self.chosen or not self.formChosen then return end
@@ -904,13 +618,7 @@ function WC.ToolPage(p, home, name, messages, events)
 			list:Through(i)
 			content:SetHeight(math.max(1, -list.y + 8))
 		end
-		local top = list.tops[i]
-		if not top then return end
-		local h, at = scroll:GetHeight(), scroll:GetVerticalScroll()
-		local y0 = -top.y - (list.labelTops[i] and list.labelTops[i].h or 0)
-		local y1 = -top.y + top.h
-		if y0 < at then scroll:SetVerticalScroll(math.max(0, y0))
-		elseif y1 > at + h then scroll:SetVerticalScroll(math.max(0, y1 - h)) end
+		host:InView(list.tops, list.labelTops, i)
 	end
 	function tool:Move(dy)
 		local items = self.formFocus and self.fields or self.items
@@ -926,12 +634,12 @@ function WC.ToolPage(p, home, name, messages, events)
 		local best
 		local i = to
 		while i ~= from and i >= 1 and i <= n do
-			if not noStop(items[i]) then best = i break end
+			if R.IsStop(items[i]) then best = i break end
 			i = i - step
 		end
 		i = to + step
 		while not best and i >= 1 and i <= n do
-			if not noStop(items[i]) then best = i end
+			if R.IsStop(items[i]) then best = i end
 			i = i + step
 		end
 		if best then
@@ -944,51 +652,11 @@ function WC.ToolPage(p, home, name, messages, events)
 		end
 	end
 
-	-- the header band's words: inside, the chevron, the trail's crumbs (Style.Trail: links back, folded as the
-	-- Compendium's, WC.Nav.Fold), the title its last; the front, its title alone
 	function header(place, reading)
-		local names = trail()
-		local n = #names
-		local inside = n > 1
-		back:SetShown(inside)
-		-- the band's pictures (the indicators, the back chevron) stand on the band's middle, the words'
-		-- capitals with them (Style.HeadLine); the house a page is about is the house indicator's
-		-- picture (Market's), never a picture of the place's own
-		local words, old
-		if place.head then words, old = place.head(tool) end
-		-- a read under way: its bar where the age stands (what it renews); the state stays
-		if reading then old = nil end
-		state:SetText(words or "")
-		age:SetText(old or "")
-		-- the page's verbs (ToolMouse.lua) at the band's right end, the state left of them
-		local actionW = tool.headVerbsW or 0
-		state:ClearAllPoints()
-		state:SetPoint("RIGHT", head, "RIGHT", -(END + actionW), S.HeadLine(S.SIZE.row))
-		local stateW = state:GetStringWidth()
-		local taken = actionW + stateW + (stateW > 0 and 12 or 0)
-		progress:ClearAllPoints()
-		if reading then
-			progress:SetPoint("RIGHT", head, "RIGHT", -(END + taken), 0)
-			taken = taken + PROGRESS_W + 12
-		end
-		age:ClearAllPoints()
-		age:SetPoint("RIGHT", head, "RIGHT", -(END + taken), S.HeadLine(S.SIZE.caption))
-		taken = taken + (old and age:GetStringWidth() or 0)
-		-- the shared service indicators first at the band's left end, identical on every tab;
-		-- the back chevron, crumbs and title start after them
-		local x = PAD + indicators:Draw()
-		back:ClearAllPoints()
-		back:SetPoint("LEFT", head, "LEFT", x - 6, 0)
-		if inside then x = x + 24 end
-		local room = head:GetWidth() - x - (taken + END + 18)
-		-- the crumbs and the title are laid out when their words, their start or their room change, not at
-		-- every draw (a cursor's move draws the page: folding the crumbs again each time cost a long
-		-- shelf's cursor 1.7 ms of its 8)
-		local key = tool:TrailWords(names) .. "\2" .. x .. "\2" .. room
-		if key == tool.headKey then return end
-		tool.headKey = key
-		-- folded as the Compendium's (WC.Nav.Fold); no picture in the band on any page
-		crumbs:Lay(WC.Nav.Fold(names, function(texts) return crumbs:Fits(texts, room) end), x, room)
+		local words, age
+		if place.head then words, age = place.head(tool) end
+		local backText = WC.Nav.BackLeaves(tool.nav) and title(tool.nav:Under().place) or nil
+		headerBand:Draw(trail(), words, not reading and age or nil, place.head ~= nil or place.progress ~= nil, tool.pageVerbs, backText)
 	end
 
 	-- the page's keys for the window's legend (the controller's; the mouse's are ToolMouse.lua's verbs):
@@ -1025,7 +693,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		body:SetPoint("BOTTOMRIGHT", -WELL_PAD, WELL_PAD)
 		-- widths from the page's own, never a frame's anchors resolved later
 		local w = p:GetWidth() - 2 * WELL_PAD
-		local split = full and w or math.floor(w * SPLIT)
+		local split = full and w or math.floor(w * S.SPLIT)
 		local vine = divider:GetWidth()
 		tool.detailWidth = full and 0 or (w - split - 2 * WELL_PAD - vine)
 		rows:SetWidth(math.max(1, split))
@@ -1039,23 +707,9 @@ function WC.ToolPage(p, home, name, messages, events)
 		detail:SetShown(not full)
 	end
 
-	-- the bar beside the rows only when they overflow
 	function overflow()
-		local place = tool:Top()
-		local full = tool.layout == "full"
-		local over = content:GetHeight() > scroll:GetHeight() + 1
-		fade:SetShown(over)
-		divider:SetShown(not full and not over)
-		if barWell:IsShown() ~= over then
-			barWell:SetShown(over)
-			content:SetWidth(math.max(1, rows:GetWidth() - (over and WC.ScrollBar.ROOM or 0)))
-			-- narrower rows may wrap taller: the content measured again, or the last row is cut off
-			list:Lay(tool.items, 0, 0, place.indent, full, fillRow, tool.chevrons)
-			if place.decorate then list:Through() end
-			tool.rowsBottom = list.y
-			content:SetHeight(math.max(1, -list.y + 8))
-			if place.decorate then place.decorate(tool) end
-		end
+		local over = host:Overflow()
+		divider:SetShown(tool.layout ~= "full" and not over)
 	end
 	-- a long list laid on over the next frames: the content grows under the rows already laid
 	list.onGrow = function(y)
@@ -1091,10 +745,11 @@ function WC.ToolPage(p, home, name, messages, events)
 		end
 
 		layoutBody(full, top)
-		content:SetWidth(math.max(1, rows:GetWidth() - (barWell:IsShown() and WC.ScrollBar.ROOM or 0)))
+		host:Width(rows:GetWidth())
 		-- the rows as given: a draw's work is what it shows, never a walk of a long list's rows (typing over
 		-- a whole read's 7,000 matches walked them twice a letter: 8.7 to 10.2 ms, 2026-12-09)
-		local items = place.items(self) or {}
+		resolved = {}
+		local items = R.Displays(place.items(self) or {})
 		self.items = items
 		-- the controller's cursor: a place entered afresh opens on its first usable row with work behind
 		-- it (a press, a door, or a choice the d-pad changes), else its first usable row; never a dim
@@ -1103,23 +758,18 @@ function WC.ToolPage(p, home, name, messages, events)
 		-- safely on `scroll`. The mouse's selection is the thing clicked or nothing: one that leaves
 		-- is no selection, nor is a door or command, so a named button never stands on a thing the
 		-- player did not click (a cancelled auction's Cancel landed on the next one's).
-		local function usable(i) return not noStop(items[i]) and not (mouse and pointerLit(items[i])) end
+		local function usable(i) return R.IsStop(items[i]) and not (mouse and R.PointerLit(items[i])) end
 		local at
 		if mouse then at = list:Keep(items, self.chosen, usable) else at = list:Pick(items, self.chosen, usable) end
 		self.chosen = at and items[at].ident or nil
 		-- a row being set keeps the d-pad only while it is the one chosen
 		if self.editing and self.editing ~= (self.formFocus and self.formChosen or self.chosen) then self.editing = nil end
 		self.chosenAt = at
+		if at then resolve(items[at], true) end
 		self.pageVerbs = place.verbs and place.verbs(self) or {}
-		self.headVerbsW = self:HeadVerbs()
-		local of = self.chevronsOf
-		if not (of and of.items == items and of.n == #items) then
-			local chevrons = false
-			for _, it in ipairs(items) do if chevron(it) then chevrons = true break end end
-			self.chevrons, self.chevronsOf = chevrons, { items = items, n = #items }
-		end
+
 		list.at, list.h = scroll:GetVerticalScroll(), scroll:GetHeight()
-		local bottom = list:Lay(items, 0, 0, place.indent, full, fillRow, self.chevrons)
+		local bottom = list:Lay(items, 0, 0, place.indent, full, fillRow, items.chevrons)
 		self.rowsBottom = bottom
 		content:SetHeight(math.max(1, -bottom + 8))
 		-- nothing yet while the bar says how far along it is: the bar alone, never "None" under it
@@ -1156,8 +806,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		self.itemTip = self.layout ~= "full" and item or nil
 		local tipLines = self.itemTip and S.ItemTip(self.itemTip)
 		self.itemLines = tipLines and #tipLines > 0 and tipLines or nil
-		self.hasForm, self.formHeight = nil, nil
-		if shown then settled(shown) end
+		self.hasForm = nil
 		self:BeginPanel(shown)
 		if place.panel then place.panel(self, shown) else self:Lines({}) end
 		if not self.hasForm then
@@ -1179,7 +828,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	tool.cross = WC.RowCross(tool, {
 		row = function() return tool:InputRow() end,
 		active = function() return tool:PadActive() end,
-		open = function(it) return it.go and { words = it.go.title, fn = function() tool:Push(it.go) end } or nil end,
+		open = function(it) return it.dest and { words = it.dest.title or it.dest.place.title, fn = function() tool:Push(it.dest.place) end } or nil end,
 		draw = function() tool:Draw() end,
 		later = function() C_Timer.After(0.2, function() if scroll:IsVisible() then tool:Draw() end end) end,
 		rowOf = function(ident) return (tool.formFocus and formList or list):RowOf(ident) end,
@@ -1237,7 +886,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		cancelHold = function() tool.cross.Cancel() end,
 		square = function()
 			local it = tool:InputRow()
-			local sq = it and it.square
+			local sq = it and it.secondary
 			if sq then
 				sq.fn(it)
 				tool:Draw()
@@ -1245,7 +894,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		end,
 		squareLabel = function()
 			local it = tool:InputRow()
-			local sq = it and it.square
+			local sq = it and it.secondary
 			return sq and sq.words or nil
 		end,
 		menu = function()
@@ -1261,7 +910,7 @@ function WC.ToolPage(p, home, name, messages, events)
 						now.run()
 						tool:Draw()
 					end
-				end, hold = v.hold, secure = v.secure, noCombat = v.noCombat, off = function() return WC.CombatOff(v) or v.disabled end }
+				end, hold = v.hold, secure = v.secure, noCombat = v.noCombat, off = function() return R.Fight(v) or v.disabled end }
 			end
 			return entries
 		end,
@@ -1324,10 +973,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		tool.armedTap = nil
 		if not scroll:IsVisible() then return end
 		if redrawMode then tool:Later() end
-		for i, row in pairs(list.painted) do
-			lampRow(row, row.entry, i, not tool.formFocus and tool.chosenAt)
-			if row.entry.slots or row.entry.money or row.entry.number then row:Paint() end
-		end
+		list:Paint()
 	end)
 	for _, ev in ipairs(events or {}) do ticker:RegisterEvent(ev) end
 	ticker:SetScript("OnEvent", function() tool:Later() end)
@@ -1353,7 +999,7 @@ local WORTH = { 10000, 100, 1 } -- a gold, a silver, a copper
 function WC.MoneyRow(tool_, key, name, have, set, coin, opts)
 	opts = opts or {}
 	local direct = WC.Mouse()
-	local row = { kind = "field", key = key, name = name, right = opts.right or S.Money(have), inline = true }
+	local row = WC.Row.Field { key = key, name = name, right = opts.right or S.Money(have), inline = true }
 	local function part(i) return i == 1 and math.floor(have / 10000) or math.floor(have / WORTH[i]) % 100 end
 	local function setCoin(i, n)
 		local to = n and have + (n - part(i)) * WORTH[i]
@@ -1378,7 +1024,7 @@ function WC.MoneyRow(tool_, key, name, have, set, coin, opts)
 		end, function(r) return r.money and r.money.cells[i] end, opts.done and function() opts.done(i) end or nil, nil, direct and tab or nil)
 	end
 	if direct or tool_.editing == key then
-		row.money = { copper = have, active = coin[1],
+		row.widget = { type = "money", copper = have, active = coin[1],
 			onCell = function(i)
 				coin[1] = i
 				tool_:Draw()
@@ -1403,27 +1049,14 @@ function WC.MoneyRow(tool_, key, name, have, set, coin, opts)
 				set(to)
 			end
 		end }
-		if WC.CanType() then row.press = { words = "Type", fn = typeCoin } end
+		if WC.CanType() then row.action = { words = "Type", fn = typeCoin } end
 	else
 		row.step, row.stepWords = opts.step, opts.stepWords
-		row.press = { words = "Set", fn = function(it)
+		row.action = { words = "Set", fn = function(it)
 			-- the coin the sum is counted in: its largest
 			coin[1] = have >= 10000 and 1 or have >= 100 and 2 or 3
 			tool_:Edit(it.ident)
 		end }
 	end
 	return row
-end
-
--- A page that presses through WC.RowPressSurface without being a tool page (the agent's panel), named for
--- WCToolClick
-function WC.RowOwner(name, owner) tools[name] = owner end
--- A mouse command is armed in the named row's secure PreClick and consumed once by its macro.
-function WCToolClick(name)
-	local tool = tools[name]
-	local click = tool and tool.clicked
-	if click then
-		tool.clicked = nil
-		if WC.Mouse() and not InCombatLockdown() then gatePress(click.label, click.run) end
-	end
 end

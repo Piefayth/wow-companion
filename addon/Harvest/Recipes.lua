@@ -103,7 +103,7 @@ local function made(data)
 	if item and item ~= 0 then H.Write({ kind = "made", item = item, quantity = n }) end
 end
 
-H.Events({
+H.Events("Recipes", {
 	UNIT_SPELLCAST_SUCCEEDED = crafted,
 	TRADE_SKILL_ITEM_CRAFTED_RESULT = made,
 	TRADE_SKILL_SHOW = read,

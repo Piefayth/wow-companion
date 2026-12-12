@@ -426,6 +426,7 @@ def main():
     regions(lua, G, Rules, rnd, check)
     absences(lua, G, Rules, rnd, check)
     occupancy(lua, G, Rules, rnd, check)
+    hold_snapshots(lua, G, Rules, rnd, check)
     inside(check)
     for run in range(max(4, runs // 50)):
         live_read(random.Random(rnd.randrange(1 << 30)), run, check)
@@ -448,7 +449,7 @@ def main():
         name = os.path.basename(path)
         if name != "Sources.lua":
             text = strip_comments.sub("", open(path, encoding="utf-8").read())
-            for other in ("WowCompanion_Walk", "CompendiumEGLink", "CompendiumDropTables", "WowCompanionItems",
+            for other in ("WowCompanion_Walk", "CompendiumEGLink", "CompendiumDropTables", "CompendiumPlaces", "WowCompanionItems",
                           "Polestar", "SimpleControllerKeyboard", "WC.Market", "WC.Trade", "WC.LootData",
                           "WC.Companion", "Harvest.", "HarvestDB", "HarvestCharacterDB"):
                 check(other not in text, "%s names %s" % (name, other))
@@ -486,7 +487,7 @@ def session(rnd, t, character, start, npcs, scope_holiday):
             n = life.setdefault(npc, len(life) + 1)
             calm = dict(CALM, combat=True) if fight else CALM
             rng = {339: rnd.randrange(0, 2)} if rnd.random() < 0.7 else {}
-            recs.append((t, dict(calm, kind="edge", edge=rnd.choice(["in", "near", "range", "out"]), npc=npc, life=n,
+            recs.append((t, dict(calm, kind="edge", edge=rnd.choice(["in", "near", "range", "hold", "out"]), npc=npc, life=n,
                                  near=rnd.randrange(0, 16), dead=False, loading=False, map=7, x=round(x, 3), y=round(y, 3),
                                  ms=t * 1000 + rnd.randrange(0, 999), range=rng, speed=rnd.choice([0, 0, 0, 7]))))
         elif roll < 0.78:
@@ -1371,6 +1372,80 @@ def occupancy(lua, G, T, rnd, check):
         tiers = T.Tiers(f, 7, m, 9, p.movers, lua.eval("function() end")) if p.movers else None
         check(tiers and tiers.weak and G.InShape(tiers.weak, room[0] / 1000 * m.w, room[1] / 1000 * m.h), "15b run %d: the room is not in its Weakly ground" % run)
         check(not (tiers and tiers.sure and G.InShape(tiers.sure, far[0] / 1000 * m.w, far[1] / 1000 * m.h)), "15b run %d: the far ground, never holding it, is Sure" % run)
+
+
+def hold_snapshots(lua, G, T, rnd, check):
+    """Mid-walk "hold" snapshots shrink the solved region of a calm mob walked past without crossing
+    Ring A (near == 0 throughout), while keeping the true spot inside, and simultaneous "hold" edges
+    across many open plates never trigger a culling burst in Places.lua or Checklist.lua."""
+    m = G.Map(1000, 1000)
+    head = dict(TRUSTED, schema=SCHEMA)
+    # 1. Walking straight past a stationary mob at perpendicular distance 32..36 yd (always > 30.6 yd
+    # Ring A, < 41 yd plate reach): only "in" and "out" leave a wide blur; mid-walk "hold" snapshots
+    # add intermediate exclusion circles (near == 0 -> > 26.4 yd) and plate-reach upper bounds
+    # (<= 50.9 yd), strictly shrinking the solved area while still containing the mob's true spot.
+    for run in range(20):
+        tx, ty = rnd.uniform(400, 600), rnd.uniform(400, 600)
+        perp = rnd.uniform(32.0, 35.0)
+        half_chord = math.sqrt(40.0 * 40.0 - perp * perp)
+        xs = [tx - half_chord + 2 * half_chord * k / 4 for k in range(5)]  # in, 3 mid-walk holds, out
+        py = ty - perp
+
+        def solve(with_hold):
+            f = T.Facts()
+            T.Add(f, lua.table_from(head), 1, "s", 45)
+            T.Add(f, lua.table_from(dict(CALM, kind="edge", edge="in", npc=9, life=1, near=0, dead=False,
+                                         loading=False, map=7, x=xs[0], y=py, ms=1000, mine=False)), 2, "s", 45)
+            if with_hold:
+                for idx, px in enumerate(xs[1:-1], 1):
+                    T.Add(f, lua.table_from({"kind": "at", "map": 7, "x": px, "y": py, "ms": 1000 + idx * 1000}),
+                          2 + idx, "s", 45)
+                    T.Add(f, lua.table_from(dict(CALM, kind="edge", edge="hold", npc=9, life=1, near=0, dead=False,
+                                                 loading=False, map=7, x=px, y=py, ms=1000 + idx * 1000, mine=False)),
+                          2 + idx, "s", 45)
+            T.Add(f, lua.table_from(dict(CALM, kind="edge", edge="out", npc=9, life=1, near=0, dead=False,
+                                         loading=False, map=7, x=xs[-1], y=py, ms=6000, mine=False)), 7, "s", 45)
+            p = T.Places(f, 7, m, 9)
+            places = list(p.spots.values()) + list(p.areas.values())
+            squares = sum(T.Shape(a).n for a in places if T.Shape(a))
+            holds = any(T.Shape(a) and G.InShape(T.Shape(a), tx, ty) for a in places)
+            rad = places[0].r if places else None
+            return p.moved, holds, squares, rad
+
+        moved0, holds0, sq0, r0 = solve(False)
+        moved1, holds1, sq1, r1 = solve(True)
+        check(not moved0 and not moved1, "hold run %d: stationary mob called moved (%s, %s)" % (run, moved0, moved1))
+        check(holds0 and holds1, "hold run %d: true spot lost (%s, %s)" % (run, holds0, holds1))
+        check(sq1 < sq0 and r1 < r0, "hold run %d: mid-walk snapshots did not shrink region (%d sq r=%.1f vs %d sq r=%.1f)"
+              % (run, sq1, r1 or -1, sq0, r0 or -1))
+
+    # 2. Six simultaneous "hold" edges at the exact same ms (exceeding BURST = 5) must NOT trigger a
+    # culling burst in Places.lua (path point stays ok) or Checklist.lua (fog cells still seen).
+    f = T.Facts()
+    T.Add(f, lua.table_from(head), 1, "s", 45)
+    for k in range(1, 7):
+        T.Add(f, lua.table_from(dict(CALM, kind="edge", edge="in", npc=k, life=k, near=0, dead=False,
+                                     loading=False, map=7, x=500, y=500, ms=1000 * k, mine=False)), k, "s", 45)
+    T.Add(f, lua.table_from({"kind": "at", "map": 7, "x": 510, "y": 500, "ms": 20000}), 20, "s", 45)
+    for k in range(1, 7):
+        T.Add(f, lua.table_from(dict(CALM, kind="edge", edge="hold", npc=k, life=k, near=0, dead=False,
+                                     loading=False, map=7, x=510, y=500, ms=20000, mine=False)), 20, "s", 45)
+    T.Add(f, lua.table_from({"kind": "at", "map": 7, "x": 520, "y": 500, "ms": 21000}), 21, "s", 45)
+    ok = list(f.paths[7].ok.values())
+    check(ok == [True, True], "hold burst: Places.lua marked path points %s after 6 simultaneous hold edges" % ok)
+
+    # Checklist.lua live stream: 6 simultaneous "hold" edges at same ms do not drop the path point
+    recs = [(1, dict(head, time=1, character="c1", instance="none"))]
+    for k in range(1, 7):
+        recs.append((k, dict(CALM, kind="edge", edge="in", npc=k, life=k, near=0, dead=False,
+                             loading=False, map=7, x=500, y=500, ms=1000 * k, mine=False)))
+    recs.append((20, {"kind": "at", "map": 7, "x": 510, "y": 500, "ms": 20000}))
+    for k in range(1, 7):
+        recs.append((20, dict(CALM, kind="edge", edge="hold", npc=k, life=k, near=0, dead=False,
+                             loading=False, map=7, x=510, y=500, ms=20000, mine=False)))
+    g = fold_world(recs, [])
+    whole = len(plain(g.HarvestChecklist.Whole(7)) or {})
+    check(whole > 0, "hold burst: Checklist.lua dropped path point after 6 simultaneous hold edges (whole=%d)" % whole)
 
 
 def facts(lua, M, Rec, T, rnd, run, check):

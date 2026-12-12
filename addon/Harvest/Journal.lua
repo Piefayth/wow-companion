@@ -1,8 +1,7 @@
--- The journal: HarvestDB = { install, schema, seq, on, chunks = { [n] = text }, live, unsummoned,
--- calendarKnown (Holidays.lua) },
--- account wide. A chunk is plain lines (Model.lua's Line), the first a session header,
--- the last the chunk's counts; it closes after 15 minutes or at logout and is then never
--- changed, but for Model.lua's Unsummon, once (`unsummoned`). `install` is a random ID made at first run, and HarvestCharacterDB.id one
+-- The journal: HarvestDB = { install, schema, seq, on, chunks = { [n] = text }, live,
+-- calendarKnown (Holidays.lua) }, account wide. A chunk of plain lines (Model.lua's Line)
+-- starts with a session header and ends with its counts. It closes after 15 minutes or at
+-- logout and stays unchanged. `install` is a random ID made at first run, and HarvestCharacterDB.id one
 -- made at a character's first login (per character), named in every session header as
 -- `character`: the only identities anywhere (HarvestCharacterDB.held is H.Held's); the PC finds a character's by the folder
 -- its save is in. `live` is the model's memory of GUIDs across reloads, which stays on
@@ -52,27 +51,18 @@ local M = H.Model
 -- server's list has answered (an empty one now the server's: Pois.lua), and no entrance line (its reader
 -- answered nothing on Forever); 26 the empty line's source (what the cast was aimed at: Windows.lua); 27
 -- the variant line's suffix and bonus read from the link's fields by their places (Windows.lua: empty
--- ones were dropped before, every later field read in an earlier one's place)
+-- ones were dropped before, every later field read in an earlier one's place); 28 the at and kill
+-- lines' client clock in milliseconds (ms: Path.lua, Kills.lua) and the edge line's mid-walk "hold"
+-- snapshot (Edges.lua)
 
 local CHUNK = 900 -- seconds a chunk stays open
 
--- fn(rec, written, line) gets the actual appended bytes, not a second sample of the clock, for every record Harvest makes, Record on or off: written whether the journal
+-- H.Tell (Core.lua) delivers each record, Record on or off: written whether the journal
 -- holds it (Record on), so a reader of the journal (Harvest_Checklist, which folds only written ones:
 -- its read next session folds the same) and a live tally of play (Loot's, which counts every one)
 -- each take what they are for
-local subscribers = {}
-function H.On(fn) subscribers[#subscribers + 1] = fn end
-
-local function tell(rec, written, line)
-	for _, fn in ipairs(subscribers) do
-		local ok, err = pcall(fn, rec, written, line)
-		if not ok then geterrorhandler()(err) end
-	end
-end
-
-local lines, start -- the open chunk, and the server's time at its first line
-local why          -- what begins the next chunk: login, reload, on, chunk
-local early = {}   -- records made before the session began
+local journal = H.State("Journal")
+if journal.early == nil and not journal.why then journal.early = {} end
 
 -- The player's nameplate settings (set by Harvest mode only while the player has it on,
 -- Mode.lua): which units get a plate (friendly NPCs, enemies, the minor ones, out of a fight too,
@@ -92,7 +82,7 @@ local function session()
 	local prof = {}
 	H.Professions(function(line, rank) prof[line] = rank end)
 	local rec = {
-		kind = "session", start = why, schema = M.Schema.version, addon = H.VERSION, install = HarvestDB.install, character = HarvestCharacterDB.id,
+		kind = "session", start = journal.why, schema = M.Schema.version, addon = H.VERSION, install = HarvestDB.install, character = HarvestCharacterDB.id,
 		time = GetServerTime(), build = version .. "." .. build, locale = GetLocale(),
 		faction = UnitFactionGroup("player"), race = H.Read("session.race", race), class = H.Read("session.class", class),
 		level = UnitLevel("player"), prof = prof, harvest = H.HarvestRank(),
@@ -102,43 +92,43 @@ local function session()
 		region = C_CVar.GetCVar("portal"), events = H.Holidays(),
 	}
 	for _, name in ipairs(CVARS) do rec[name] = C_CVar.GetCVar(name) end
-	why = "chunk"
+	journal.why = "chunk"
 	return rec
 end
 
 local function close()
-	if not lines then return end
+	if not journal.lines then return end
 	local rec = H.counts
 	H.counts = {}
 	rec.kind = "count"
-	lines[#lines + 1] = M.Line(rec, GetServerTime() - start)
+	journal.lines[#journal.lines + 1] = M.Line(rec, GetServerTime() - journal.start)
 	local d = HarvestDB
 	d.seq = d.seq + 1
-	d.chunks[d.seq] = table.concat(lines, "\n")
-	lines = nil
+	d.chunks[d.seq] = table.concat(journal.lines, "\n")
+	journal.lines = nil
 end
 
 local function open(now)
-	start, lines = now, {}
+	journal.start, journal.lines = now, {}
 	local rec = session()
-	lines[1] = M.Line(rec, 0)
-	tell(rec, true, lines[1])
+	journal.lines[1] = M.Line(rec, 0)
+	H.Tell(rec, true, journal.lines[1])
 	M.Expire(H.model, now)
 end
 
 -- true when the record joins the journal (recording on)
 function H.Write(rec)
-	if not why then
-		early[#early + 1] = rec
+	if not journal.why then
+		journal.early[#journal.early + 1] = rec
 		return HarvestDB.on
 	end
 	if HarvestDB.on then
 		local now = GetServerTime()
-		if lines and now - start >= CHUNK then close() end
-		if not lines then open(now) end
-		lines[#lines + 1] = M.Line(rec, now - start)
+		if journal.lines and now - journal.start >= CHUNK then close() end
+		if not journal.lines then open(now) end
+		journal.lines[#journal.lines + 1] = M.Line(rec, now - journal.start)
 	end
-	tell(rec, HarvestDB.on == true, HarvestDB.on and lines[#lines] or nil)
+	H.Tell(rec, HarvestDB.on == true, HarvestDB.on and journal.lines[#journal.lines] or nil)
 	return HarvestDB.on
 end
 
@@ -153,7 +143,7 @@ end
 
 -- the Record setting changed
 function H.Switched()
-	if HarvestDB.on then why = "on" else close() end
+	if HarvestDB.on then journal.why = "on" else close() end
 end
 
 -- how many bytes of journal are kept
@@ -182,7 +172,8 @@ local function id()
 	return table.concat(out)
 end
 
-local frame = CreateFrame("Frame")
+local frame = H.Frame("Journal")
+frame:UnregisterAllEvents()
 frame:RegisterEvent("ADDON_LOADED")
 frame:RegisterEvent("PLAYER_ENTERING_WORLD")
 frame:RegisterEvent("PLAYER_LOGOUT")
@@ -199,26 +190,23 @@ frame:SetScript("OnEvent", function(_, event, a)
 		d.seq = d.seq or 0
 		d.chunks = d.chunks or {}
 		d.live = d.live or {}
-		-- once per install (2026-12-03): every record of player summons journaled before
-		-- Units.lua and Kills.lua skipped them; unsummoned holds what was removed, by creature
-		if not d.unsummoned then d.unsummoned = M.Unsummon(d.chunks, H.Summons) end
 		if d.on == nil then d.on = true end
 		HarvestCharacterDB = HarvestCharacterDB or {}
 		HarvestCharacterDB.id = HarvestCharacterDB.id or id()
 		H.model = M.new(d.live, H.Write)
 	elseif event == "PLAYER_ENTERING_WORLD" then
-		if why then return end
+		if journal.why then return end
 		-- the session begins: its header first, then what was seen before it
-		why = a and "login" or "reload"
+		journal.why = a and "login" or "reload"
 		local now = GetServerTime()
 		if HarvestDB.on then
 			open(now)
 		else
-			tell(session(), false)
+			H.Tell(session(), false)
 			M.Expire(H.model, now)
 		end
-		for _, rec in ipairs(early) do H.Write(rec) end
-		early = nil
+		for _, rec in ipairs(journal.early) do H.Write(rec) end
+		journal.early = nil
 	else
 		M.Expire(H.model, GetServerTime())
 		close()

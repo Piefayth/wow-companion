@@ -30,7 +30,7 @@ impl Engine for Codex {
         false
     }
 
-    fn start(&self, turn: &Turn) -> io::Result<(Command, String)> {
+    fn start(&self, turn: &mut Turn) -> io::Result<(Command, String)> {
         let program = wow_companion_settings::platform::find_program("codex")
             .ok_or_else(|| io::Error::other("install the Codex CLI on PATH and sign in with codex login"))?;
         let instructions = turn.folder.join("instructions.md");
@@ -55,7 +55,7 @@ impl Engine for Codex {
         if turn.thinking {
             cmd.arg("--ephemeral");
         }
-        if let Some(thread) = turn.thread {
+        if let Some(thread) = turn.state.thread.as_deref() {
             cmd.args(["resume", thread]);
         }
         if let Some(model) = turn.model {
@@ -69,7 +69,7 @@ impl Engine for Codex {
         Ok((cmd, turn.message.to_owned()))
     }
 
-    fn reader(&self, resumed: Option<&str>, _: &Path) -> Box<dyn Reader> {
+    fn reader(&self, resumed: Option<&str>) -> Box<dyn Reader> {
         Box::new(Stream { resumed: resumed.map(str::to_owned), ..Stream::default() })
     }
 
@@ -214,7 +214,7 @@ mod tests {
     #[test]
     fn only_a_completed_answer_from_the_requested_thread_can_reach_the_game() {
         let read = |expected, terminal: &str| {
-            let mut reader = Codex.reader(Some(expected), Path::new("."));
+            let mut reader = Codex.reader(Some(expected));
             for line in [
                 r#"{"type":"thread.started","thread_id":"t1"}"#,
                 r#"{"type":"item.completed","item":{"type":"agent_message","text":"{\"say\":\"ok\",\"steps\":[]}"}}"#,
@@ -233,7 +233,7 @@ mod tests {
         assert_eq!(err.kind(), io::ErrorKind::QuotaExceeded);
         assert!(err.to_string().contains("account limit"));
         // non-JSON stdout banners are captured on failure
-        let mut reader = Codex.reader(None, Path::new("."));
+        let mut reader = Codex.reader(None);
         reader.line("codex: auth token expired", &mut |_| {});
         let banner = reader.end(Ending { exit: Some(1), refused: 0 }, "").err().unwrap();
         assert_eq!(banner.kind(), io::ErrorKind::Other);

@@ -399,6 +399,13 @@ end
 local function windowOpen()
 	return K.logWindow and WC.PanelShown(K.logWindow)
 end
+function WC.Link.PreviewWindow()
+	local why = WC.Held() or (windowOpen() and "the player has the Companion window open")
+		or (((AuctionHouseFrame and AuctionHouseFrame:IsShown()) or (MailFrame and MailFrame:IsShown())
+			or (MerchantFrame and MerchantFrame:IsShown())) and "the player is at the auction house, the mailbox or a vendor")
+	if why then return nil, why end
+	return logFrame()
+end
 local function toggleWindow()
 	local frame = logFrame()
 	if not frame then return end
@@ -415,6 +422,18 @@ function handlers.progress()
 	return "progress"
 end
 
+-- Empty one conversation's saved and visible transcript lines (used by Start over / `fresh`).
+local function clearConversation(slot)
+	slot = slot or K.viewSlot
+	local key = slot ~= "" and slot or nil
+	local kept = {}
+	for _, e in ipairs(WowCompanionAgentDB.log or {}) do
+		if e.slot ~= key then kept[#kept + 1] = e end
+	end
+	WowCompanionAgentDB.log = kept
+	if slot == K.viewSlot and K.logWindow then K.logWindow.messages:Clear() end
+end
+
 -- A conversation's context: started over (fresh: its chat emptied, its size
 -- none), a compaction starting (compacting, no size), or its size after an
 -- answer or a compaction (tokens of window; a missing window keeps the last
@@ -424,7 +443,7 @@ function handlers.context(inbox)
 	local was = contextSet()[slot] or {}
 	if inbox.fresh then
 		if K.quotas[slot] then K.quotas[slot].context = nil end
-		WC.Companion.clear(slot)
+		clearConversation(slot)
 		contextSet()[slot] = was.window and { tokens = 0, window = was.window } or nil
 	elseif inbox.compacting then
 		contextSet()[slot] = { tokens = was.tokens, window = was.window, compacting = true }
@@ -580,22 +599,6 @@ for kind, fn in pairs(handlers) do WC.Link.Handle(kind, fn) end
 local slash = WC.Link.Slash
 slash("context", function() say(("context: %d lines; /reload to write it to disk"):format(WC.Export.Context())) end)
 slash("log", function() toggleWindow() end)
--- One conversation's lines out of the window (the agent remembers it all);
--- the others' stay
-local function clearConversation(slot)
-	slot = slot or K.viewSlot
-	local key = slot ~= "" and slot or nil
-	local kept = {}
-	for _, e in ipairs(WowCompanionAgentDB.log or {}) do
-		if e.slot ~= key then kept[#kept + 1] = e end
-	end
-	WowCompanionAgentDB.log = kept
-	if slot == K.viewSlot and K.logWindow then K.logWindow.messages:Clear() end
-end
-slash("clear", function()
-	clearConversation(K.viewSlot)
-	say(WC.Conversations.Label(K.viewSlot) .. "'s chat cleared")
-end)
 
 
 -- What the other files may ask of this one, by name. Nothing reads its
@@ -611,8 +614,6 @@ WC.Companion = {
 	replySlot = replySlot,
 	-- the conversation's news has been seen
 	seen = function(slot) setUnread(slot or "", false) end,
-	-- a conversation's lines out of the window (nil: the one in view)
-	clear = function(slot) clearConversation(slot) end,
 	-- a compaction is running in the conversation (the `context` message)
 	compacting = function(slot) local c = contextSet()[slot or ""] return c and c.compacting or false end,
 	-- which engine is configured for a conversation (default "claude")

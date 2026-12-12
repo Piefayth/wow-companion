@@ -27,13 +27,13 @@
 --   it) not asked again. With no empty bag slots only money is taken; what is left is said with why. A house invoice whose invoice the
 --   game has not given yet (GetInboxInvoiceInfo empty, as Blizzard's window guards) is not taken from,
 --   said, until it is read: taken unread, its money left no line (2026-12-08, 23:47). What was the house's, an errand's
---   (MailTake.lua: "taken") or an item the record owes is noted in the trade record, never
+--   ("taken") or an item the record owes is noted in the trade record, never
 --   before. onDone(why) as it ends. WC.Mail.Taking() -> the collect running ({ took }) | nil; the bus
 --   says MAIL_TAKE at each change.
 -- WC.Mail.Take(mail, item, onDone) one attachment (item nil: its money), taken inside the press that
 --   asks (a COD's paid by it: the game's terms for a COD take from code are not measured yet); false,
 --   why when it cannot (CanTake). onDone(why) once the game answered: why nil when it landed.
--- WC.Mail.House(mail, item, owed) whether a thing is the house's to collect (WCMailCollect's pick).
+-- WC.Mail.House(mail, item, owed) whether a thing is the house's to collect.
 -- WC.Mail.Return(mail), WC.Mail.Delete(mail): a press; false, why when it cannot (CanAct).
 -- Whether a press may act now is one question beside each, asked by the page for its row and by the
 --   press as its first line, so the two cannot disagree: WC.Mail.CanCollect(), CanTake(mail, item),
@@ -50,9 +50,9 @@
 --   used goes into the mail while on), Characters() (this account's others), Send() a press: false, why
 --   when it cannot (CanSend); Sending() the last send's state, the bus's MAIL_SEND at each change and MAIL_SENT
 --   { to, items, money, cod } as it is sent. After our own Send succeeds, the draft clears while `kept`
---   remembers the recipient for the next mail's To field (so the Send door reads "none"). WCMailSend(to, keep) fills the mail with stacks (below).
--- WCMailCollect(): at a mailbox, every auction invoice's money and items, and the items of this
---   character's cancelled or expired posts.
+--   remembers the recipient for the next mail's To field (so the Send door reads "none").
+-- WC.Mail.Compose(to, items, money, keep, by) prepares the remaining order in an empty envelope.
+--   Items are quantities, keep gives the bag reserves. The player reviews and sends it on the Counter.
 -- The bus says MAIL_CLOSED_ITEM(index) when the game closes the mail at that place (CLOSE_INBOX_ITEM:
 -- taken empty, returned or deleted), as Blizzard's window closes its open mail on it.
 local M = {}
@@ -175,7 +175,7 @@ end
 -- Blizzard's Open All waits this long between takes, and while a command is out
 local MIN_DELAY = 0.15
 local job
-local loop = CreateFrame("Frame")
+local loop = WC.KeptFrame("Market/Mail.loop")
 loop:Hide()
 
 local function finish(why)
@@ -352,7 +352,7 @@ end)
 local function sendOut() return sending ~= nil and sending.state == "out" end
 -- a command out (a return, a delete, any the game was found busy with): the bus told as the game is
 -- done with it (nothing else says so)
-local commands = CreateFrame("Frame")
+local commands = WC.KeptFrame("Market/Mail.commands")
 commands:Hide()
 commands:SetScript("OnUpdate", function(self)
 	if C_Mail.IsCommandPending() then return end
@@ -415,7 +415,6 @@ function M.Take(m, it, onDone)
 	WC.Send("MAIL_TAKE")
 	return true
 end
-function WCMailCollect() M.Collect(M.House) end
 
 -- Sending: the outgoing mail, as Blizzard's Send tab makes it -----------------------------------------
 -- The draft (M.draft: to, subject, body, money, cod (true: money is a COD)) is ours; its attachments are
@@ -492,7 +491,7 @@ function M.Send()
 	local carried = {}
 	for _, it in ipairs(items) do carried[it.id] = (carried[it.id] or 0) + it.n end
 	sending = { to = d.to, items = carried, money = d.cod and 0 or d.money, cod = d.cod and d.money or 0, state = "out",
-		at = GetTime(), ours = true }
+		at = GetTime(), ours = true, by = d.by }
 	SendMail(d.to, subject, d.body)
 	WC.Send("MAIL_SEND")
 	return true
@@ -502,7 +501,7 @@ function M.Sending() return sending end
 -- a send made in Blizzard's own Send tab (theirs shows while ours does not stand in: a fight, the agents
 -- off) is the same send to the bus: a post-hook on their Lua, read off what it sends, never a hook on the API
 if SendMailFrame_SendMail and SendMailNameEditBox then
-	hooksecurefunc("SendMailFrame_SendMail", function()
+	WC.KeptSecureHook(WC.Kept("Market/Mail"), "sendMail", nil, "SendMailFrame_SendMail", function()
 		local carried = {}
 		for _, it in ipairs(M.Attached()) do carried[it.id] = (carried[it.id] or 0) + it.n end
 		sending = { to = SendMailNameEditBox:GetText(), items = carried, money = GetSendMailMoney() or 0,
@@ -516,69 +515,57 @@ local function sendAnswered(state, why)
 		-- our send's mail starts fresh (recipient remembered for the next To field, draft done); one
 		-- from Blizzard's own tab leaves a draft of ours alone
 		if sending.ours then fresh(M.draft.to, true) end
-		WC.Send("MAIL_SENT", { to = sending.to, items = sending.items, money = sending.money, cod = sending.cod })
+		WC.Send("MAIL_SENT", { to = sending.to, items = sending.items, money = sending.money, cod = sending.cod, by = sending.by })
 	end
 	WC.Send("MAIL_SEND")
 end
 
--- WCMailSend(to, keep): a press that fills the outgoing mail with whole stacks of the items keep names,
--- smallest first, leaving at least keep[itemID] of each in the bags, and opens the Counter's Send page
--- on it (the bus's MAIL_COMPOSE); the send is that page's press. As many as one mail holds; what is left
--- is said, for the next.
---   WCMailSend("First Last", { [4304] = 120, [4291] = 0 })
-local function stacks(keep)
-	local by = {}
+-- An errand prepares at most its remaining quantities and money. Existing attachments belong to
+-- their draft. Only the player's Send press commits the prepared envelope.
+function M.CanCompose()
+	if not open then return false, "Not here" end
+	if busy() then return false, "Busy" end
+	if CursorHasItem() then return false, "Cursor occupied" end
+	for i = 1, ATTACHMENTS_MAX_SEND do if HasSendMailItem(i) then return false, "Mail attached" end end
+	return true
+end
+function M.Compose(to, items, money, keep, by)
+	if not pressing() then return end
+	local ok, why = M.CanCompose()
+	if not ok then return WC.Say("Mail: " .. why .. ".") end
+	local bags, available = {}, {}
 	for bag = 0, NUM_BAG_SLOTS do
 		for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
 			local x = C_Container.GetContainerItemInfo(bag, slot)
-			if x and keep[x.itemID] and not x.isLocked and not x.isBound then
-				by[x.itemID] = by[x.itemID] or {}
-				table.insert(by[x.itemID], { bag = bag, slot = slot, n = x.stackCount, id = x.itemID })
+			if x and (items[x.itemID] or 0) > 0 and not x.isLocked and not x.isBound then
+				bags[#bags + 1] = { bag = bag, slot = slot, id = x.itemID, n = x.stackCount }
+				available[x.itemID] = (available[x.itemID] or 0) + x.stackCount
 			end
 		end
 	end
-	local out = {}
-	for id, list in pairs(by) do
-		local left = 0
-		for _, st in ipairs(list) do left = left + st.n end
-		table.sort(list, function(a, b) return a.n < b.n end)
-		for _, st in ipairs(list) do
-			if left - st.n >= keep[id] then
-				out[#out + 1] = st
-				left = left - st.n
-			end
+	for id, n in pairs(available) do available[id] = math.min(items[id], n - (keep and keep[id] or 0)) end
+	table.sort(bags, function(a, b) return a.n < b.n end)
+	local put = 0
+	for _, st in ipairs(bags) do
+		local n = math.min(st.n, available[st.id])
+		if n > 0 then
+			if n == st.n then C_Container.PickupContainerItem(st.bag, st.slot)
+			else C_Container.SplitContainerItem(st.bag, st.slot, n) end
+			if not CursorHasItem() then why = "Item unavailable" break end
+			ClickSendMailItemButton(put + 1)
+			if CursorHasItem() then ClearCursor(); why = "Refused" break end
+			put = put + 1
+			available[st.id] = available[st.id] - n
+			if put == ATTACHMENTS_MAX_SEND then break end
 		end
 	end
-	return out
-end
-function WCMailSend(to, keep)
-	if not open then return WC.Say("Mail: open a mailbox first.") end
-	if sending and sending.state == "out" then return WC.Say("Mail: the last mail is still sending.") end
-	local all = stacks(keep or {})
-	if #all == 0 then return WC.Say("Mail: nothing left to send to " .. to .. ".") end
-	-- the free slots as they are now, each used once (the server shows an attachment a moment after
-	-- it is clicked in: a slot asked again could be one just filled)
-	local free = {}
-	for i = 1, ATTACHMENTS_MAX_SEND do if not HasSendMailItem(i) then free[#free + 1] = i end end
-	if #free == 0 then return WC.Say("Mail: the mail is full; send it first.") end
-	-- a fresh mail first: what is attached here never rides under an older draft's name, money or COD
-	fresh(to)
-	local put, why = 0, nil
-	for k, st in ipairs(all) do
-		if not free[k] then break end
-		C_Container.PickupContainerItem(st.bag, st.slot)
-		ClickSendMailItemButton(free[k])
-		-- what the mail refused stays on the cursor: back to its bag
-		if CursorHasItem() then
-			ClearCursor()
-			why = "Refused"
-			break
-		end
-		put = put + 1
-	end
-	if put > 0 then WC.Send("MAIL_COMPOSE", to) end
-	if why then WC.Say("Mail: " .. why .. ".")
-	elseif put < #all then WC.Say(("Mail: %d stacks more for %s after this one."):format(#all - put, to)) end
+	if put > 0 or money > 0 then
+		fresh(to)
+		M.draft.money, M.draft.by = money, by
+		if put == 0 then M.draft.subject = "Money" end
+		WC.Send("MAIL_COMPOSE", to)
+	elseif not why then why = "Nothing left to send to " .. to end
+	if why then WC.Say("Mail: " .. why .. ".") end
 end
 
 -- Returning and deleting: Blizzard's own calls, a press each -----------------------------------
@@ -625,17 +612,11 @@ local function keepReading()
 	WowCompanionMarketDB.mailSeen[me()] = { at = time(), letters = letters, more = math.max(0, (total or shown) - shown) }
 end
 
-local f = CreateFrame("Frame")
-f:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_SHOW")
-f:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_HIDE")
-f:RegisterEvent("MAIL_INBOX_UPDATE")
-f:RegisterEvent("MAIL_FAILED")
-f:RegisterEvent("MAIL_SEND_SUCCESS")
-f:RegisterEvent("SECURE_TRANSFER_CANCEL")
-f:RegisterEvent("CLOSE_INBOX_ITEM")
-f:RegisterEvent("UPDATE_PENDING_MAIL")
-f:RegisterEvent("PLAYER_ENTERING_WORLD")
-f:SetScript("OnEvent", function(_, event, a)
+WC.KeptEvents("Market/Mail", {
+	"PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE",
+	"MAIL_INBOX_UPDATE", "MAIL_FAILED", "MAIL_SEND_SUCCESS", "SECURE_TRANSFER_CANCEL",
+	"CLOSE_INBOX_ITEM", "UPDATE_PENDING_MAIL", "PLAYER_ENTERING_WORLD",
+}, function(_, event, a)
 	if event == "UPDATE_PENDING_MAIL" or event == "PLAYER_ENTERING_WORLD" then
 		WC.Style.RedrawHeadIndicators()
 		return

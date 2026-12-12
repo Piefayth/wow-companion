@@ -19,7 +19,7 @@ use crate::{
     lifecycle::{self, InFlight},
     market,
     message::{Line, State},
-    requests::{follow, look_after_reload, watch_commands, watch_for_looks},
+    requests::{follow, watch_commands, watch_for_looks},
     runs, session, strip,
     typed::{typed_dir, typed_request},
 };
@@ -28,12 +28,10 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) {
     let addons = companion.addons.clone();
     lifecycle::wait_until_alone();
     let left = runs::left();
-    let queued = runs::queued();
-    let recovered = ledger::open(
+    let (recovered, queued) = ledger::open(
         &addons,
         agents,
         &left.iter().map(|run| run.job).collect::<Vec<_>>(),
-        &queued.iter().map(|(job, ..)| *job).collect::<Vec<_>>(),
         &inbox::issued(),
         ledger::Outlet { rewrite: inbox::rewrite, post, numbered: crate::channel::numbered },
     );
@@ -69,12 +67,9 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) {
         following += 1;
         thread::spawn(move || {
             let _in_flight = in_flight;
-            let slot = run.slot.clone();
             let mut held = session.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             let _ = took.send(());
-            if follow(&addons, &mut held, run.job, run) && slot.is_empty() {
-                look_after_reload();
-            }
+            follow(&addons, &mut held, run.job, run);
         });
     }
     for _ in 0..following {
@@ -82,11 +77,9 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) {
     }
     for (job, slot, from, text) in queued {
         if jobs::state(job) != Some(State::Queued) {
-            runs::finished(job);
             continue;
         }
         println!("queueing request {job} [{}] again where the last companion left it", voice::Slot::named(&slot));
-        jobs::requeue(job, from, &text);
         companion.begin(&slot, from, text, job, true);
     }
     // a save landed: what the game now holds, and copies of what it saved
@@ -97,7 +90,7 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) {
     // the main conversation's look, resumed after the reload it asked for
     {
         let companion = companion.clone();
-        thread::spawn(move || watch_for_looks(|slot: &str, from: Sender, text: String| companion.typed(slot, from, text)));
+        thread::spawn(move || watch_for_looks(|job, text| companion.begin("", Sender::Companion, text, job, true)));
     }
     // Cancel and Send now in the window, the request box and the settings
     // page: the game's commands, read off the data strip

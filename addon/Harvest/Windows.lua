@@ -254,7 +254,7 @@ local function balk(kind, message)
 	H.Write({ kind = "balk", src = src, id = id, error = name, need = message and tonumber(message:match("%d+")), map = map, x = x, y = y })
 end
 
-H.Events({
+H.Events("Windows", {
 	UI_ERROR_MESSAGE = balk,
 	PLAYER_LOGIN = readProfessions,
 	SKILL_LINES_CHANGED = readProfessions,

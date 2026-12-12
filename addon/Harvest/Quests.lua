@@ -174,7 +174,7 @@ local function questmap()
 	if H.Changed("questmap:" .. map, rec) then H.Write(rec) end
 end
 local calmQuestmap = H.Calm(questmap)
-H.MapChanged(function() if loaded then calmQuestmap() end end)
+H.MapChanged("Quests", function() if loaded then calmQuestmap() end end)
 
 -- a quest window is open, and which quest it shows (QUEST_DETAIL, QUEST_PROGRESS, QUEST_COMPLETE)
 local window
@@ -198,14 +198,14 @@ local function log()
 end
 
 -- each chunk's start: the log again (a chunk read alone has it) and the set
-H.On(function(rec)
+H.On("Quests", function(rec)
 	if rec.kind ~= "session" then return end
 	last = nil
 	log()
 	calmDone()
 end)
 
-H.Events({
+H.Events("Quests", {
 	PLAYER_ENTERING_WORLD = function(login)
 		entered = true
 		if login and not InCombatLockdown() then

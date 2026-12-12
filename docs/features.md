@@ -17,7 +17,7 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 ## The Companion window
 
 - **Window** (SHIPS, `WowCompanion_Agent`). Tap the talk button. Tabs: Chat, Settings (Status its last section), plus Compendium, Counter, Errands from the extra addons.
-- **Chat tab** (SHIPS). Transcript, queued and working messages with Cancel / Send now; triangle menu: Clear chat, Compact, Start over.
+- **Chat tab** (SHIPS). Transcript, queued and working messages with Cancel / Send now; triangle menu: Compact, Start over.
 - **Panel** (SHIPS). Beside the chat, what the agent put there to browse and press: its actions, and a Reload UI when a reload is asked for.
 - **Minimap status** (SHIPS). Coloured while the companion hears you, yellow without a mic, grey/red when not running.
 
@@ -35,7 +35,7 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 
 - **Market scans** (SHIPS, `WowCompanion_Market`). Scan on the Counter tab, your press (one in 15 minutes, the server's); every listing is saved, and Market is the one source of every auction price of ours. The companion copies each scan to `%LOCALAPPDATA%\wow-companion\market\` and keeps it forever (`src/market.rs`).
 - **Prices in the Compendium** (SHIPS). An item's page: its price now, its usual band, how many leave a day, and its history as a chart; the Market list of what you hold and what moves.
-- **Trading** (SHIPS, `Trade.lua`, `agent/trading.md`). Buy, post, cancel and collect mail, each a press of yours, all in a trade record. The agent keeps a research journal (`tools/journal.py`, `player/journal-*.json`). What to buy, how many and at most at what mean price is an errand's (`bought = { item, count, limit }`), pressed from the Errands tab or its row in an agent panel; no other addon sits in the purchase path.
+- **Trading** (SHIPS, `Trade.lua`, `agent/trading.md`). Bid, buy, post, cancel and collect mail, each a press of yours, all in a trade record. The agent keeps a research journal (`tools/journal.py`, `player/journal-*.json`). What to buy, how many and at most at what mean price is an errand's (`bought = { item, count, limit }`), pressed from the Errands tab or its row in an agent panel; no other addon sits in the purchase path.
 - **Auction posting from the bags** (SHIPS, `WowCompanion_Bags`). Counter tab: what is worth posting and why; posting length from sales evidence.
 - **Scan thinking time** (SHIPS, off). With `scan_watch` set in settings.toml (no setup row), Blizzard's snapshot wakes that conversation for a high-effort Claude session, then a turn, at most every 6 hours; between, the player's `player/tools/scanpeek.py` (if any) wakes it only for what it names.
 
@@ -52,7 +52,7 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 
 ## Errands
 
-- **Errand list and tracker** (SHIPS, `WowCompanion_Errands`). A to-do list the agents add to and the game ticks off, with a tracker and tab; route ordering and "take me there" use Polestar when present; take an errand's items out of mail (a press).
+- **Errand list and tracker** (SHIPS, `WowCompanion_Errands`). A to-do list the agents add to and the game ticks off, with a tracker and tab; route ordering and "take me there" use Polestar when present; collect auction mail, take needed attachments and prepare outgoing mail from the errand's terms.
 
 ## Loot and farming
 

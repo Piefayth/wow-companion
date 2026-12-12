@@ -68,7 +68,7 @@ paddles, back buttons and touchpads are extras a player may use, never required.
 
 One line a part: its job and its entry file, whose header holds the rest
 (`python -I tools/guard.py tools/test_claude_index.py` holds this list to the folders: every addon, crate and
-`src/*.rs` has a line, and every path named exists).
+`src/*.rs` module and agent CLI has a line, and every path named exists).
 
 The PC side:
 
@@ -98,8 +98,10 @@ The PC side:
 - `src/settings_page.rs`: the in-game settings page's PC half: `status`, `bind`/`set`, a change taken without a restart
 - `src/restart.rs`: running from a copy in `bin`; `restart` hands over when idle
 - `src/install.rs`: lays down the companion's addons, slots and bells; its ledger; the build stamp
-- `src/agent.rs`: the agent, `claude -p` with every tool that works in a turn; its rules in `agent/`
-- `src/agent/engine.rs`: other agent CLIs a conversation can run on instead (settings.toml's `agent_cli_<conversation>`), one module each under `src/agent/engine/`
+- `src/conversation.rs`: each engine and slot’s saved thread, prompt stamps and notes age
+- `src/agent.rs`: conversation state and prompt assembly for the agent rules in `agent/`
+- `src/agent/engine.rs`: starts, follows and resumes rounds on the conversation's selected CLI (`agent_cli_<conversation>`)
+- `src/agent/engine/*`: one module per CLI, including the default `src/agent/engine/claude.rs` and its stream reader
 - `src/hook.rs`: the agent runs' Claude Code hooks: background, stop, precompact, fetch
 - `src/bells.rs`: every bell file, and the rules the game forced on them
 - `src/heartbeat.rs`: two pulse bells swapping, so the game sees the companion is up
@@ -143,6 +145,8 @@ The companion's addons (the WowCompanion group, installed and released):
 - `addon/Harvest_Checklist/`: the Compendium tab: what Harvest saw and others claim, creatures' places solved, unwalked ground fogged (`Checklist.lua`)
 - `addon/Compendium_EGLink/`: EG Link players' Forever records (CC BY 4.0), the Compendium's claims, made by `tools/data/eglink_pack.py`
 - `addon/Compendium_DropTables/`: Forever Drop Tables' drop counts (CC BY-SA 4.0), the Compendium's claims, made by `tools/data/droptables_pack.py`
+- `addon/Compendium_Places/`: settled fused creature habitat packs (`CompendiumPlaces.shipped`, empty shell in git; local personal pack `Compendium_PlacesLocal` built offline by `tools/places_pack.py`)
+- `addon/Compendium_Spells/`: Forever client spells, auras, item effects and talent trees. `tools/spells_pack.py` builds the shipped catalog from DB2 and a separate personal creature-cast addon outside the checkout from combatlog's read.json. `addon/Harvest_Checklist/Spells.lua` reads both through Sources.
 - `addon/WowCompanion_Walk*/`: our walking maps, one continent each, loaded on demand by Travel, built by `tools/nav/`
 
 Installed by hand, never by the companion:
@@ -318,8 +322,12 @@ with its reason in `tools/data_coverage_allow.txt` ("gap: Gn" until a page shows
   rows the client cached over them, the ItemProbe's answers; `tools/test_items.py` fails a tool
   that reads the item tables itself). **Blizzard's auction data**: Nothing kept past 30 days (Blizzard's terms);
   the player's client key is `%LOCALAPPDATA%\wow-companion\blizzard.toml`, never the repo.
-- The conversation survives restarts (`%LOCALAPPDATA%\wow-companion\thread.txt`; delete it to
-  start fresh). The agent's rules are `agent/rules.md` (its first section names the topic
+- Each engine resumes its own conversation in `%LOCALAPPDATA%\wow-companion\conversation-<engine>-<slot>.json`
+  (Main on the default engine uses `conversation-claude-main.json`). Delete that file while the
+  slot is idle to start fresh, or use the conversation's start-over command. Its next turn
+  starts a new thread with fresh prompt stamps. When upgrading from the split files, let jobs
+  finish first. Conversations start fresh and the new companion resumes rounds it recorded.
+  The agent's rules are `agent/rules.md` (its first section names the topic
   files in `agent/`), read at every request: an edit applies at
   the next request, with no build.
 
@@ -373,7 +381,7 @@ files to escape a wedged one is a sign the change should not have shipped, not a
 ## The agent
 
 `claude -p`, Claude Code at full strength (`--dangerously-skip-permissions`, every tool that
-works in a turn: agent.rs `TOOLS`; no auto-memory, which is the developers'; repo root as
+works in a turn: `src/agent/engine/claude.rs` defines `TOOLS`; no auto-memory, which is the developers'; repo root as
 working directory), **Opus**, by the player's choice, at medium effort. The prompt goes on
 stdin. Every conversation, on every engine, is given the player's profile and their findings (`player/findings.md`), in the prompt itself, never as a file to open; those that
 settings.toml's `player_rules` names (none unless set) also their own standing rules for work,

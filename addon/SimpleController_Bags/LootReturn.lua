@@ -20,14 +20,12 @@
 
 local B = SimpleControllerBags
 
-local cover = CreateFrame("Frame", nil, UIParent)
+local cover = SimpleController.Frame("Bags/LootReturn", UIParent)
 cover:EnableMouse(true)
 cover:Hide()
 
 local ours -- the loot that began in the bags
-cover:RegisterEvent("LOOT_READY")
-cover:RegisterEvent("LOOT_OPENED")
-cover:SetScript("OnEvent", function(_, event, _, fromItem)
+SimpleController.Events("Bags/LootReturn", { "LOOT_READY", "LOOT_OPENED" }, function(_, event, _, fromItem)
 	if event == "LOOT_READY" then
 		local m = GamepadMode and GamepadMode.FrameControlsManager
 		ours = B.frame ~= nil and m ~= nil and m.isUIFocused and m.focusedFrame == B.frame

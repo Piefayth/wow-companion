@@ -39,7 +39,7 @@ local function cross(seconds)
 	if res and res.press then WC.Press(res.label, res.press) end
 end
 local function pressKind()
-	local p = tool.PressOf(tool:InputRow())
+	local p = WC.Row.Action(tool:InputRow())
 	if not p then return nil end
 	if p.hold then return "hold" end
 	if p.macro or p.secure then return "secure" end
@@ -55,7 +55,7 @@ do
 		for _, row in pairs(self.list.painted) do
 			local it = row.entry
 			if it and row.shown ~= false then
-				local press, cant = self.PressOf(it), self.CantOf(it)
+				local press, cant = WC.Row.Action(it), WC.Row.Cant(it)
 				if (row.dim and press) or (cant and it.kind ~= "thing" and not row.dim) or (it.kind == "thing" and (row.dim or row.inert))
 					or (row.dim and (self.chosen == it.key or row.chosen or row.lamp:IsShown() or not row.inert)) then
 					out.draw_rule = out.draw_rule .. self:Top().id .. ":" .. tostring(it.key) .. " "
@@ -111,7 +111,7 @@ do
 			INBOX,FREE,CANT.collect,TAKING=mails,free,refusal,taking
 			assert(#FIT(tool,width)==0, "Take all layout at "..width)
 			local it = item("all")
-			assert(it and it.cant==why and it.detail==detail and it.right==right, "wrong Take all presentation: "..tostring(it and it.detail))
+			assert(it and WC.Row.Cant(it)==why and it.detail==detail and it.right==right, "wrong Take all presentation: "..tostring(it and it.detail))
 			local pos=tool.list.tops[1]
 			assert(tool.items[1]==it and pos and (not y or y==pos.y and h==pos.h),"Take all moved")
 			y,h=pos.y,pos.h
@@ -124,13 +124,13 @@ do
 			tool:Draw()
 			tool.Lines = real
 			local said = 0
-			for _, w in ipairs({ tool.age:GetText() or "", tool.state:GetText() or "", it.detail or "" }) do
+			for _, w in ipairs({ tool.header.age:GetText() or "", tool.header.state:GetText() or "", it.detail or "" }) do
 				if w:find("Loading") then said = said + 1 end
 			end
 			for _, l in ipairs(lines or {}) do if (l.text or ""):find("Loading") then said = said + 1 end end
-			assert(said <= 1, ("%d statuses say it is loading (band %q, row %q)"):format(said, tostring(tool.age:GetText()), tostring(it.detail)))
+			assert(said <= 1, ("%d statuses say it is loading (band %q, row %q)"):format(said, tostring(tool.header.age:GetText()), tostring(it.detail)))
 			if why or taking then
-				assert(not tool.PressOf(it))
+				assert(not WC.Row.Action(it))
 				tool:Press(it)
 				for _, v in ipairs(tool:RowVerbs(it)) do assert(v.disabled, "a disabled Take all offers "..v.label) end
 				assert(TAKECALLS()=="","disabled Take all acted")
@@ -229,7 +229,7 @@ out.all_words = prompt("PAD1")
 cross()
 out.all_call = TAKECALLS()
 fit()
--- a send step's press (an errand's WCMailSend, from the Errands tab) filled the mail: the Send page shown
+-- a send step's press (an errand on the Errands tab) filled the mail: the Send page shown
 -- on the Counter, its send the player's press there
 SHOWN_TAB = nil
 for _, fn in ipairs(BUS.MAIL_COMPOSE or {}) do fn("Bank Alt") end
@@ -269,8 +269,8 @@ out.item_said = item("item:7").detail
 ANSWER = nil
 choose("end")
 out.end_words, out.end_button = prompt("PAD1"), pressKind()
-out.end_hold = item("end").press.hold
-item("end").press.fn(item("end"))
+out.end_hold = item("end").action.hold
+item("end").action.fn(item("end"))
 out.end_call = TAKECALLS()
 out.after_return = tool:Top().id
 pad.circle()
@@ -282,7 +282,7 @@ choose("item:1")
 out.cod_words, out.cod_button = prompt("PAD1"), pressKind()
 GOLD = 100
 tool:Draw()
-out.cod_short = tool.PressOf(item("item:1")) == nil and tool.formList:RowOf("item:1").dim
+out.cod_short = WC.Row.Action(item("item:1")) == nil and tool.formList:RowOf("item:1").dim
 GOLD = 100000
 tool:Pop()
 choose("mail:1:Horde Auction House:Auction successful: Light Leather")
@@ -465,7 +465,7 @@ fit()
 -- Send: on the secure button, its sum the postage (a COD's money is the receiver's to pay)
 choose("send")
 out.send_words, out.send_button, out.send_right = prompt("PAD1"), pressKind(), item("send").right
-item("send").press.fn(item("send"))
+item("send").action.fn(item("send"))
 out.send_call = TAKECALLS()
 -- leaving the page stops composing
 tool:Pop()
@@ -482,14 +482,14 @@ do
 		local n = #entries
 		local want, visited = {}, {}
 		for _, it in ipairs(tool.formFocus and tool.fields or tool.items) do
-			if not tool.IsDim(it) then want[#want + 1] = it.key end
+			if WC.Row.IsStop(it) then want[#want + 1] = it.key end
 		end
 		tool:Move(-math.max(1, n))
 		local function record()
 			if tool:InputRow() then
 				local it = tool:InputRow()
 				local row = tool.list:RowOf(tool.chosen)
-				if tool.IsDim(it) then
+				if not WC.Row.IsStop(it) then
 					faults[#faults + 1] = tag .. ": cursor landed on dim row " .. tostring(tool.chosen)
 				end
 				if not visited[it.key] then CHECK_ROW_INPUT(tool, pad) end
@@ -522,8 +522,8 @@ do
 			return
 		end
 		if not (row and row.dim) then faults[#faults + 1] = name .. ": its row is not dim" end
-		if tool.PressOf(it) then faults[#faults + 1] = name .. ": its row still has a press" end
-		if tool.CantOf(it) ~= word then faults[#faults + 1] = ("%s: cant is %s, wanted %s"):format(name, tostring(tool.CantOf(it)), word) end
+		if WC.Row.Action(it) then faults[#faults + 1] = name .. ": its row still has a press" end
+		if WC.Row.Cant(it) ~= word then faults[#faults + 1] = ("%s: cant is %s, wanted %s"):format(name, tostring(WC.Row.Cant(it)), word) end
 		if (tool.formFocus and tool.formChosen or tool.chosen) == key or (row and (row.chosen or row.lamp:IsShown())) then
 			faults[#faults + 1] = name .. ": cursor stayed on dim row"
 		end
@@ -543,7 +543,7 @@ do
 		checkWalk(name)
 		CANT[what] = nil
 		choose(key)
-		if not tool.PressOf(item(key)) or tool:FieldRow(key).dim or (tool.formFocus and tool.formChosen or tool.chosen) ~= key then
+		if not WC.Row.Action(item(key)) or tool:FieldRow(key).dim or (tool.formFocus and tool.formChosen or tool.chosen) ~= key then
 			faults[#faults + 1] = name .. ": unplanted, not usable again"
 		end
 	end
@@ -565,7 +565,7 @@ do
 	GOLD = 100
 	choose("item:1")
 	if not (item("item:1") and tool.formList:RowOf("item:1")) then faults[#faults + 1] = "a COD past the gold: no row on " .. tool:Top().id
-	elseif not tool.formList:RowOf("item:1").dim or tool.PressOf(item("item:1")) or tool.formChosen ~= "end" then
+	elseif not tool.formList:RowOf("item:1").dim or WC.Row.Action(item("item:1")) or tool.formChosen ~= "end" then
 		faults[#faults + 1] = "a COD past the gold: attachment lit/pressing or cursor did not move to Return"
 	end
 	checkWalk("cod mail short of gold")
@@ -674,7 +674,7 @@ do
 	local panelWas,itemsWas=place.panel,place.items
 	local entries,key,chart,extras={{text="Loading"}},"same",nil,{}
 	place.panel=function(t) t:ShowChart(chart); t:Lines(entries) end
-	place.items=function() return {{key=key,kind="thing",name="Order",press=cmd,menu=extras}} end
+	place.items=function() return {{key=key,kind="thing",name="Order",action=cmd,menu=extras}} end
 	tool.chosen=key; tool:Draw()
 	local held=button(cmd.words)
 	local dock=held:GetParent():GetParent()

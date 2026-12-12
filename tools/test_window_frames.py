@@ -156,6 +156,25 @@ list:Lay({ { name = "name 1", detail = "detail" }, { name = "name 2", detail = "
 	end)
 WC.Style.VineLine(WC.ChildFrame("Frame", t.content, true), "Thick", true, true, true)
 WC.Style.Button(t.content):SetLabel("Cancel newest")
+assert(WC.Style.FactBlock == nil and WC.Style.FactGrid == nil and WC.Style.FACT_GRID == nil, "Style.FactBlock and Style.FactGrid must be removed")
+local sum = WC.Style.Summary(t.content)
+local srows = {
+	heading = "Prices",
+	{ "Walked", "8%", 0.08 },
+	{ "Kill worth", "43s 91c", role = "lead", sub = "Skinning 18s 95c" },
+	{ "Away", "13 yd", role = "secondary", sub = "to 109 yd" },
+	{ "Killed", "721", role = "detail" },
+	{ "Reaction", "Hostile", role = "detail" },
+	more = "More…",
+}
+assert(sum:Measure(srows, 600) > 0, "Summary:Measure returned 0")
+sum:Set(srows, 0, 0, 600)
+assert(sum.layout and sum.layout.beside and sum.layout.hasHeading and sum.layout.hasVRule and sum.layout.vRules == 2 and sum.layout.bars == 1 and sum.layout.leads == 1 and sum.layout.secondary == 1 and sum.layout.details == 2,
+	"wide Summary must place heading, bars, and content-sized horizontal groups with inset vertical hairlines")
+assert(sum.box ~= nil and sum.head ~= nil and sum.vRules and #sum.vRules >= 2, "Summary must use its quiet Style.Container, optional heading, and inset vertical hairlines")
+sum:Set(srows, 0, 0, 180, 110)
+assert(sum.layout and not sum.layout.beside and not sum.layout.hasVRule and sum.layout.height <= 110, "narrow Summary must stack and obey maxH")
+sum:Hide()
 return MADE
 """
 
@@ -425,8 +444,8 @@ WC.Companion.AddTab("Errands", function(p)
 		head = function() return "12 of 20 stops" end, items = function() return {} end }
 	local planPlace = { id = "plan:run", title = "Orgrimmar Auction & Mail Run",
 		head = function() return "12 of 20 stops" end,
-		items = function() return { { kind = "door", key = "st1", name = "Buy Heavy Leather", go = stepPlace } } end }
-	local home = { id = "plans", title = "Plans", items = function() return { { kind = "door", key = "p1", name = "Orgrimmar Auction & Mail Run", go = planPlace } } end }
+		items = function() return { { kind = "door", key = "st1", name = "Buy Heavy Leather", dest = { place = stepPlace } } } end }
+	local home = { id = "plans", title = "Plans", items = function() return { { kind = "door", key = "p1", name = "Orgrimmar Auction & Mail Run", dest = { place = planPlace } } } end }
 	errandsTool = WC.ToolPage(p, home, "Errands", {}, {})
 	errandsTool._plan, errandsTool._step = planPlace, stepPlace
 end)
@@ -436,13 +455,13 @@ WC.Companion.AddTab("Counter", function(p)
 		items = function() return {} end }
 	local itemPlace = { id = "sell:item", title = "Bandit Cinch of the Owl",
 		head = function() return "100g 00s 00c", "10 min ago", [[Interface\Icons\INV_BannerPVP_01]] end,
-		items = function() return { { kind = "door", key = "v1", name = "Other versions", go = versionsPlace } } end }
+		items = function() return { { kind = "door", key = "v1", name = "Other versions", dest = { place = versionsPlace } } } end }
 	local sellPlace = { id = "sell", title = "Sell",
 		head = function() return "100g 00s 00c", "10 min ago", [[Interface\Icons\INV_BannerPVP_01]] end,
-		items = function() return { { kind = "door", key = "i1", name = "Bandit Cinch of the Owl", go = itemPlace } } end }
+		items = function() return { { kind = "door", key = "i1", name = "Bandit Cinch of the Owl", dest = { place = itemPlace } } } end }
 	local home = { id = "counter", title = "Counter",
 		head = function() return "100g 00s 00c", "10 min ago", [[Interface\Icons\INV_BannerPVP_01]] end,
-		items = function() return { { kind = "door", key = "s1", name = "Sell", go = sellPlace } } end }
+		items = function() return { { kind = "door", key = "s1", name = "Sell", dest = { place = sellPlace } } } end }
 	counterTool = WC.ToolPage(p, home, "Counter", {}, {})
 	counterTool._sell, counterTool._item, counterTool._versions = sellPlace, itemPlace, versionsPlace
 end)
@@ -450,8 +469,8 @@ end)
 local settingsPage = win.pages[#win.pages]
 local chatBar = win.headIndicators
 local settingsBar = settingsPage.headIndicators
-local errandsBar = errandsTool.indicators
-local counterBar = counterTool.indicators
+local errandsBar = errandsTool.header.indicators
+local counterBar = counterTool.header.indicators
 local bars = { Chat = chatBar, Settings = settingsBar, Errands = errandsBar, Counter = counterBar }
 
 -- 1. Both indicators present at the left end of every tab at the exact same place and size; pure textures (no button, no hover/click)
@@ -547,7 +566,7 @@ end
 -- one crumb), the title's (the last crumb's) left and right end
 local function trailOf(t)
 	local shown = {}
-	for _, b in ipairs(t.crumbs.buttons) do if b.shown ~= false then shown[#shown + 1] = b end end
+	for _, b in ipairs(t.header.trail.buttons) do if b.shown ~= false then shown[#shown + 1] = b end end
 	local last = shown[#shown]
 	local before = shown[#shown - 1]
 	return leftOf(shown[1].point), before and leftOf(before.point) + before:GetWidth() or nil,
@@ -600,21 +619,21 @@ for _, winW in ipairs({ 560, 760, 980 }) do
 	counterTool.head.parent:SetSize(bandW, 400)
 	while counterTool.nav:Depth() > 1 do counterTool:Pop() end
 	counterTool:Draw()
-	assert(not counterTool.back:IsShown(), ("Counter root at %d: back chevron should be hidden"):format(winW))
+	assert(not counterTool.header.back:IsShown(), ("Counter root at %d: back chevron should be hidden"):format(winW))
 	local _, _, rootTitleLeft = trailOf(counterTool)
 	assert(rootTitleLeft >= indMarkRight, ("Counter root at %d: title overlaps indicators (%g < %g)"):format(winW, rootTitleLeft, indMarkRight))
 	counterTool:Push(counterTool._sell)
 	counterTool:Push(counterTool._item)
 	counterTool:Push(counterTool._versions)
 	counterTool:Draw()
-	assert(counterTool.back:IsShown(), ("Counter deep at %d: back chevron should be shown"):format(winW))
-	local cBackLeft = leftOf(counterTool.back.point)
-	local cBackRight = cBackLeft + counterTool.back:GetWidth()
+	assert(counterTool.header.back:IsShown(), ("Counter deep at %d: back chevron should be shown"):format(winW))
+	local cBackLeft = leftOf(counterTool.header.back.point)
+	local cBackRight = cBackLeft + counterTool.header.back:GetWidth()
 	local cCrumbsLeft, cCrumbsRight, cTitleLeft, cTitleEnd = trailOf(counterTool)
-	local goldRight = rightOf(counterTool.state.point, bandW)
-	local goldLeft = goldRight - counterTool.state:GetStringWidth()
-	local ageRight = rightOf(counterTool.age.point, bandW)
-	local ageLeft = ageRight - counterTool.age:GetStringWidth()
+	local goldRight = rightOf(counterTool.header.state.point, bandW)
+	local goldLeft = goldRight - counterTool.header.state:GetStringWidth()
+	local ageRight = rightOf(counterTool.header.age.point, bandW)
+	local ageLeft = ageRight - counterTool.header.age:GetStringWidth()
 	assert(cBackLeft >= indMarkRight, ("Counter at %d: back chevron overlaps indicators (%g < %g)"):format(winW, cBackLeft, indMarkRight))
 	assert(cCrumbsLeft >= cBackRight, ("Counter at %d: crumbs overlap back chevron (%g < %g)"):format(winW, cCrumbsLeft, cBackRight))
 	assert(cTitleLeft >= cCrumbsRight, ("Counter at %d: title overlaps crumbs (%g < %g)"):format(winW, cTitleLeft, cCrumbsRight))
@@ -628,17 +647,17 @@ for _, winW in ipairs({ 560, 760, 980 }) do
 	errandsTool.head.parent:SetSize(bandW, 400)
 	while errandsTool.nav:Depth() > 1 do errandsTool:Pop() end
 	errandsTool:Draw()
-	assert(not errandsTool.back:IsShown(), ("Errands root at %d: back chevron should be hidden"):format(winW))
+	assert(not errandsTool.header.back:IsShown(), ("Errands root at %d: back chevron should be hidden"):format(winW))
 	assert(select(3, trailOf(errandsTool)) >= indMarkRight, ("Errands root at %d: title overlaps indicators"):format(winW))
 	errandsTool:Push(errandsTool._plan)
 	errandsTool:Push(errandsTool._step)
 	errandsTool:Draw()
-	assert(errandsTool.back:IsShown(), ("Errands deep at %d: back chevron should be shown"):format(winW))
-	local eBackLeft = leftOf(errandsTool.back.point)
-	local eBackRight = eBackLeft + errandsTool.back:GetWidth()
+	assert(errandsTool.header.back:IsShown(), ("Errands deep at %d: back chevron should be shown"):format(winW))
+	local eBackLeft = leftOf(errandsTool.header.back.point)
+	local eBackRight = eBackLeft + errandsTool.header.back:GetWidth()
 	local eCrumbsLeft, eCrumbsRight, eTitleLeft, eTitleEnd = trailOf(errandsTool)
-	local eStateRight = rightOf(errandsTool.state.point, bandW)
-	local eStateLeft = eStateRight - errandsTool.state:GetStringWidth()
+	local eStateRight = rightOf(errandsTool.header.state.point, bandW)
+	local eStateLeft = eStateRight - errandsTool.header.state:GetStringWidth()
 	assert(eBackLeft >= indMarkRight, ("Errands at %d: back chevron overlaps indicators (%g < %g)"):format(winW, eBackLeft, indMarkRight))
 	assert(eCrumbsLeft >= eBackRight, ("Errands at %d: crumbs overlap back chevron (%g < %g)"):format(winW, eCrumbsLeft, eBackRight))
 	assert(eTitleLeft >= eCrumbsRight, ("Errands at %d: title overlaps crumbs (%g < %g)"):format(winW, eTitleLeft, eCrumbsRight))
@@ -767,7 +786,7 @@ def main():
     luagame.gate(hl)
     hl.execute(child.group(0))
     for path in (os.path.join(CORE, "ItemNames.lua"), os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "Nav.lua"),
-                 os.path.join(CORE, "Chart.lua"), os.path.join(CORE, "Lines.lua"), os.path.join(CORE, "MapView.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "ToolMouse.lua"),
+                 os.path.join(CORE, "Chart.lua"), os.path.join(CORE, "Lines.lua"), os.path.join(CORE, "MapView.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Row.lua"), os.path.join(CORE, "PageChrome.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "ToolMouse.lua"),
                  os.path.join(MARKET, "Market.lua"), os.path.join(MARKET, "Mail.lua"),
                  os.path.join(AGENT, "Transcript.lua"), os.path.join(AGENT, "ConvList.lua"), os.path.join(AGENT, "Window.lua"),
                  os.path.join(AGENT, "WindowKeys.lua")):

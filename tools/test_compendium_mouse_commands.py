@@ -34,16 +34,28 @@ fx.box:SetText("wolf"); fire(fx.box,"OnTextChanged")
 assert(u.clearFind:IsVisible() and u.clearFind:GetParent()==field)
 fire(u.clearFind,"OnClick"); fire(fx.box,"OnTextChanged"); fire(fx.box,"OnEnterPressed")
 assert(fx.query=="" and not u.clearFind:IsShown())
+local function pressButton(b)
+    b:GetScript("OnMouseDown")(b,"LeftButton")
+    for _,h in ipairs(b.hooks and b.hooks.OnMouseDown or {}) do h(b,"LeftButton") end
+    fire(b,"OnClick","LeftButton")
+end
+local function headButton(label)
+    for _,b in ipairs(u.headButtons or {}) do
+        if b:IsShown() and b.verb and b.verb.label==label then return b end
+    end
+end
 c.BookMode(1); frames(); nofoot()
 u.shift:SetSize(270,100); u.lay(); u.drawShown()
-assert(not u.homeRoom and not u.preview:IsShown() and not u.previewTools:IsVisible())
-assert(u.expand:IsVisible(), "narrow list lost header expand")
+assert(u.previewTools==nil and u.expand==nil,"old previewTools strip must be deleted")
+assert(not u.homeRoom and not u.preview:IsShown())
+local mapBtn=assert(headButton("Map"), "narrow list lost header Map button")
+assert(mapBtn:GetParent()==u.trail,"page verb must live in the header band")
 local narrow
 for _,r in pairs(u.painted) do if u.selects(r.item) and r.item.go then narrow=r; break end end
 assert(narrow)
 fire(narrow,"OnClick","LeftButton")
 assert(u.verbDock:IsVisible() and u.verbButtons[1].verb.label=="Open","narrow list lost its named actions")
-fire(u.expand,"OnClick"); assert(n:Top().place.kind=="map" and u.mini:IsVisible(),"narrow map failed")
+pressButton(mapBtn); assert(n:Top().place.kind=="map" and u.mini:IsVisible(),"narrow map failed")
 u.pop(); u.shift:SetSize(690,360); u.lay(); u.drawShown()
 local row
 for _,r in pairs(u.painted) do if r.item.e and r.item.map and r.item.placed then row=r; break end end
@@ -70,10 +82,11 @@ fire(open,"OnClick","LeftButton")
 assert(n:Depth()==depth+1, "Open did not go into the thing")
 u.pop(); frames()
 u.push(c.BookPlaces.thing("npc:900")); frames(); nofoot()
--- the thing's own commands stand at its page's foot: scrolled there
-u.setScroll(math.huge)
+-- Actions (Target and mark) stands near the top of the creature page, immediately visible without scrolling.
 local b=u.rowPress
-assert(b:IsVisible() and b.targetRow and b.targetRow.item.secure and b:GetParent()~=b.targetRow)
+assert(b:IsVisible() and b.targetRow and b.targetRow.item.secure and b.targetRow.item.kind=="command" and b:GetParent()~=b.targetRow)
+-- Page-level verbs (Map, etc.) sit in the header band in mouse mode, not in the preview verbDock.
+assert(headButton("Map") and not u.verbDock:IsShown(),"thing page verbs belong in the header band")
 local want=b.targetRow.item.secure
 fire(b,"OnMouseDown","LeftButton"); fire(b,"PreClick","LeftButton",false)
 assert(b:GetAttribute("macrotext1")==want)
@@ -83,6 +96,8 @@ fire(b,"OnMouseDown","LeftButton"); local oldPage=n:Top()
 u.pop(); u.push(c.BookPlaces.thing("npc:8")); frames()
 fire(b,"PreClick"); assert(not b:GetAttribute("macrotext1"),"retargeted secure press")
 u.push(c.BookPlaces.chart(101)); nofoot()
-MOUSE=false; c.BookRedraw(); assert(#p.pad.prompts()>0,"pad legend gone"); MOUSE=true
+assert(not headButton("Map"),"chart page must not show map header verb")
+MOUSE=false; c.BookRedraw(); assert(#p.pad.prompts()>0,"pad legend gone")
+assert(not headButton("Map"),"controller mode must hide header verb buttons"); MOUSE=true
 """)
     print("Home/list/record/map/chart footer-free; search, stable map subject, cancelled/recycled/direct secure intent and controller legend passed.")

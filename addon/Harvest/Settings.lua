@@ -4,14 +4,15 @@
 -- nothing on the PC collecting the journal it only grows, and it never drops anything.
 -- Write the combat log (on once installed, as Record; the player, 2026-12-02): on, each
 -- login and reload turns the game's combat log file on, as /combatlog does, for a reader on the PC
--- (tools/combatlog.py). Unticked, logging is left as it is: the player's own
--- /combatlog is never turned off.
+-- (tools/combatlog.py). If Options > Network > Advanced Combat Logging is off at login while
+-- ticked, the row says so without changing the CVar. Unticked, logging is left as it is: the
+-- player's own /combatlog is never turned off.
 -- Harvest mode and its hidden plates (off until the player ticks them): Mode.lua.
 local H = Harvest
 
 local LARGE = 20 * 1024 * 1024
 
-H.Events({
+H.Events("Settings", {
 	PLAYER_LOGIN = function()
 		local kept = H.Kept()
 		local name = "Record"
@@ -23,11 +24,15 @@ H.Events({
 		Settings.CreateCheckbox(category, setting,
 			"Keeps a journal of what your play shows about the game: kills, loot, the creatures you see, the ground you walk, what vendors sell, trainers teach and hand-ins give, your quests, level and standings, as IDs and numbers. No names, no chat, nothing about your character's name, realm or guild.")
 
+		local logName = "Write the combat log"
+		if HarvestDB.combatLog ~= false and C_CVar and C_CVar.GetCVar and C_CVar.GetCVar("advancedCombatLogging") ~= "1" then
+			logName = "Write the combat log (Options > Network > Advanced Combat Logging is off: needed for creature positions and health)"
+		end
 		local log = Settings.RegisterAddOnSetting(category, "HARVEST_COMBAT_LOG", "combatLog", HarvestDB,
-			Settings.VarType.Boolean, "Write the combat log", Settings.Default.True)
+			Settings.VarType.Boolean, logName, Settings.Default.True)
 		log:SetValueChangedCallback(function(_, on) if on then LoggingCombat(true) end end)
 		Settings.CreateCheckbox(category, log,
-			"Turns on the game's combat log file (the Logs folder) at every login, as /combatlog does, so the PC can read each creature's health and the spells it casts. Options > Network > Advanced Combat Logging adds each unit's health to the file. Unticked, the log is left as it is.")
+			"Turns on the game's combat log file (the Logs folder) at every login, as /combatlog does, so the PC can read each creature's position, health and the spells it casts. Options > Network > Advanced Combat Logging adds each unit's position and health to the file. Unticked, the log is left as it is.")
 		if HarvestDB.combatLog ~= false then LoggingCombat(true) end
 
 		local mode = Settings.RegisterAddOnSetting(category, "HARVEST_MODE", "mode", HarvestDB,

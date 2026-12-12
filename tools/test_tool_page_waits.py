@@ -29,14 +29,14 @@ local home = { id = "home", title = "Home", items = function() return stage > 3 
 	head = function() return "", "just now" end }
 local tool = WC.ToolPage(P, home, "Waits")
 -- the bar's fill as the game's StatusBar keeps it: its value of its most
-local fill = tool.progress.fill
+local fill = tool.header.progress.fill
 fill.SetMinMaxValues = function(s, lo, hi) s.most = hi end
 fill.SetValue = function(s, v) s.value = v / (s.most or 1) end
 for _, h in ipairs(P.hooks.OnShow or {}) do h(P) end
 frame()
 local seen, full, ageWithBar = {}, false, false
 local function watch()
-	local bar = tool.progress
+	local bar = tool.header.progress
 	if bar.shown and (bar.alpha or 1) > 0 then
 		local v = bar.fill.value or 0
 		seen[#seen + 1] = v
@@ -57,7 +57,7 @@ frame() watch()
 local gone
 for _ = 1, 120 do
 	frame() watch()
-	if not tool.progress.shown then gone = true break end
+	if not tool.header.progress.shown then gone = true break end
 end
 out.end_seen = full
 out.end_gone = gone or false
@@ -71,10 +71,10 @@ local other = { id = "other", title = "Other", items = function() return { { key
 local waiting = { id = "wait", title = "Wait", items = function() return {} end, progress = function() return 3, 10 end }
 tool:Push(waiting)
 frame()
-local was = tool.progress.shown
+local was = tool.header.progress.shown
 tool:Pop()
 frame()
-out.left_mid_wait = ("%s, then %s"):format(was and "bar" or "no bar", tool.progress.shown and ("bar at " .. tostring(tool.progress.fill.value)) or "no bar")
+out.left_mid_wait = ("%s, then %s"):format(was and "bar" or "no bar", tool.header.progress.shown and ("bar at " .. tostring(tool.header.progress.fill.value)) or "no bar")
 
 -- a long list on a page shown afresh: laid over frames, nothing laid ever moves
 WRAPS = true

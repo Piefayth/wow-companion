@@ -16,7 +16,8 @@ harvest:recipes.filtered harvest:recipes.line harvest:recipes.rank harvest:recip
 harvest:done.* harvest:log.* harvest:refuse.*	deliberate: the character's quest log, completed set and refusals: the page asks the game's live log for the character playing (C_QuestLog); tools/harvest.py quests
 harvest:group.* harvest:instance.difficulty harvest:instance.id	deliberate: the company and instance a stretch was in: only whether it is inside an instance (instance.type) decides a place; tools/harvest.py measure cuts stretches by them
 harvest:count	deliberate: the developers' counters of hidden values (Core.lua's H.counts): tools/harvest.py measure
-harvest:at.area harvest:at.art	deliberate: the path's area and art IDs: tools/harvest.py path; the checklist asks the game which map a point is on
+harvest:at.area harvest:at.art harvest:at.ms	deliberate: the path's area and art IDs (tools/harvest.py path) and client ms clock (schema 28, PC combat-log pairing); the checklist asks the game which map a point is on
+harvest:kill.ms	deliberate: client ms clock at PARTY_KILL (schema 28, PC combat-log death-time pairing)
 harvest:session.addon harvest:session.build harvest:session.class harvest:session.difficulty harvest:session.faction harvest:session.group harvest:session.harvest harvest:session.iid harvest:session.install harvest:session.level harvest:session.locale harvest:session.mode harvest:session.prof harvest:session.race harvest:session.raid harvest:session.region harvest:session.xp	deliberate: the session's provenance (build, addon, character, race, class...), read by tools/harvest.py; the Compendium reads only the plate settings, schema, instance, holidays and when
 harvest:soft.*	deliberate: the soft target cone's measurement: tools/soft_cone.py
 harvest:vendor.rows.usable	deliberate: whether the reading character could use the ware: the page asks the game for the one playing

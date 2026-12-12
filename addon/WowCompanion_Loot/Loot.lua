@@ -55,24 +55,8 @@
 --   found: [Harvest's number of a kill] = { t, item names }: the corpses found
 --          empty and what w counted for each, for as long as Harvest may still
 --          say one was lootable after all
---   unsummoned: the creatures whose records unsummon (below) removed, once
 
 WC.Saved("WowCompanion_Loot", "WowCompanionLootDB")
-
--- once per install (2026-12-03): every record of player summons left Harvest's journal
--- (Model.lua's Unsummon), and what was kept here of them goes too: their mobs and their
--- kills in the log; unsummoned holds the creatures removed. Deleted with Unsummon (docs/PLAN.md).
-local function unsummon(d)
-	local gone, log = {}, {}
-	for id in pairs(d.mobs) do
-		if Harvest.Summons[id] then d.mobs[id], gone[id] = nil, true end
-	end
-	for _, line in ipairs(d.log) do
-		local id = tonumber(line:match("^%d+ (%d+)"))
-		if id and Harvest.Summons[id] then gone[id] = true else log[#log + 1] = line end
-	end
-	d.log, d.unsummoned = log, gone
-end
 
 local function db()
 	local d = WowCompanionLootDB
@@ -86,7 +70,6 @@ local function db()
 	d.grouped = d.grouped or {}
 	d.session = d.session or { at = time(), k = 0, n = 0, c = 0, i = {}, g = {} }
 	d.session.g = d.session.g or {}
-	if not d.unsummoned then unsummon(d) end
 	return d
 end
 
@@ -320,7 +303,7 @@ function on.container(rec)
 	tally(sub(d.session.g, "open"), rec)
 end
 
-Harvest.On(function(rec)
+Harvest.On("Loot", function(rec)
 	local handle = on[rec.kind]
 	if not handle then return end
 	handle(rec)

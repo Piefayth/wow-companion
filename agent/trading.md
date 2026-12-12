@@ -77,7 +77,7 @@ in Python (tools/game.py).
   for the 48 h before each house's newest: every tool above reads them beside the game's
   scans. Each is the house at some moment between the fetch before it and its own
   (`taken`); its bands table holds each band's least time left less that lag.
-- **The presses** (the player's; `send` nothing for them). A buy, a post and a cancel are errands
+- **The presses** (the player's; `send` nothing for them). Bids, buys, posts, cancellations and mail are errands
   (errands.md), each pressed by its own press, made from its terms; there is no macro for them:
   - A buy, `done={bought={item=,count=,limit=}}`, `limit` copper each: one press, bought only
     while the house's price is within it, else nothing and the step says why.
@@ -92,10 +92,12 @@ in Python (tools/game.py).
     selected, and its press posts against a look under 3 minutes old. A post is sent once and stays outstanding until the house answers or closes:
     presses meanwhile send nothing. A warning from the house (the coming maintenance)
     waits for the same press again.
+  - A bid, `done={bid={auction=auctionID,item=id,amount=copper}}`, names the listing and the
+    amount. Its press shows the buyout price if the amount reaches it.
   - Cancelling is a cancel errand's own press (errands.md; no macro): it says the cost; the
     deposit is lost; the item comes back by mail. The record's `cancelled` line carries `by`
     as a buy's and a post's do.
-  - `/run WCMailCollect()` at a mailbox: every auction invoice's gold and items, and
+  - `done={collected={source='auction'}}` at a mailbox: every auction invoice's gold and items, and
     the returned posts, each recorded.
   - **The record of each post:** `post` lines with its number and `step` (sent, with
     the facts it was sent with; pressed; event: what the house, the throttle, UI errors
@@ -155,7 +157,7 @@ price. To have the player at the house when you judge the time right, an errand 
 3. Before you answer, whatever you did, put what you now expect into the journal as
    predictions the next scans settle. A visit that buys nothing makes a claim about the
    market too, and it is scored like any other.
-4. The mailbox: `WCMailCollect()`, then the posts (the record says which lengths sell).
+4. Collect auction mail at the mailbox, then post (the record says which lengths sell).
 5. Tell the player only what needs them now ("log on <the trading character>": why, and what to
    press), and what trading is worth: gold, plus what is held and listed at the floor less the
    cut.

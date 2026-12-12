@@ -44,10 +44,48 @@ A.LOOK = {
 	heatHigh = { 0.86, 0.08, 0.04, 0.85 },
 	heatEmpty = { 0.55, 0.58, 0.62, 0.1 },
 	heatFloor = 0.45,
+	-- Unified continuous density ramp (Teal + Gold, approved Round 5): deep teal outer habitat ->
+	-- vibrant mid teal -> warm bright gold peak density, with a subtle teal outer habitat contour.
+	fusedLow = { 0.08, 0.56, 0.54, 0.24 },
+	fusedMid = { 0.16, 0.78, 0.68, 0.46 },
+	fusedHigh = { 0.98, 0.80, 0.24, 0.76 },
+	fusedEdge = { 0.14, 0.72, 0.66, 0.78 },
 	dimAlpha = 0.9,                         -- a pin not chosen
 	dimSize = 13,                           -- its side (the chosen: the page's PIN)
 	arrow = 22,                             -- the player's arrow's side
 }
+
+-- Shared Teal + Gold continuous density color helper for Compendium BookMap and Core MapView.
+-- Unseen shipped entries (dim = true) use pure Rec.601 luminance desaturation at half alpha.
+function A.FusedColor(q, maxQ, dim)
+	local look = A.LOOK
+	local t = (maxQ and maxQ > 1) and (q - 1) / (maxQ - 1) or 1
+	if t < 0 then t = 0 elseif t > 1 then t = 1 end
+	local a, b, u
+	if t <= 0.5 then
+		a, b, u = look.fusedLow, look.fusedMid, t * 2
+	else
+		a, b, u = look.fusedMid, look.fusedHigh, (t - 0.5) * 2
+	end
+	local r = a[1] + (b[1] - a[1]) * u
+	local g = a[2] + (b[2] - a[2]) * u
+	local bl = a[3] + (b[3] - a[3]) * u
+	local al = a[4] + (b[4] - a[4]) * u
+	if dim then
+		local lum = 0.299 * r + 0.587 * g + 0.114 * bl
+		return lum, lum, lum, al * 0.5
+	end
+	return r, g, bl, al
+end
+
+function A.FusedEdgeColor(dim)
+	local ed = A.LOOK.fusedEdge
+	if dim then
+		local lum = 0.299 * ed[1] + 0.587 * ed[2] + 0.114 * ed[3]
+		return { lum, lum, lum, (ed[4] or 1) * 0.5 }
+	end
+	return ed
+end
 
 local Art = {}
 Art.__index = Art

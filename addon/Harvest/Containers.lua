@@ -38,7 +38,7 @@ local function busy(shown)
 	end
 end
 
-H.Events({
+H.Events("Containers", {
 	PLAYER_LOGIN = money,
 	PLAYER_MONEY = money,
 	-- a worn item's lock has no slot: not a bag's

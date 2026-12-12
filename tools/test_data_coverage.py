@@ -139,7 +139,7 @@ end
 # branch a reader takes on it is taken. Booleans are Records.lua's FLAGS, lists its TEXT.
 WORDS = {
     "via": ["plate", "target", "mouse", "soft"],
-    "edge": ["in", "out", "near", "range"],
+    "edge": ["in", "out", "near", "range", "hold"],
     "soft": ["enemy", "friend", "interact"],
     "what": ["merchant", "gossip", "quest", "banker", "taxiNode", "binder", "text", "mailInfo", "trainer", "greeting",
              "auction", "stable", "guildbank", "petition", "tabard", "barber"],
@@ -372,9 +372,9 @@ def older(lua, M, line, s, fields_of, rows):
 
 LOOT_LIVE = r"""
 local fns = {}
-Harvest = { On = function(fn) fns[#fns + 1] = fn end, Model = { KEEP = 600 }, Summons = {} }
+Harvest = { On = function(a, b) fns[#fns + 1] = b or a end, Model = { KEEP = 600 } }
 WC = {  Saved = function() end, LootData = { Changed = function() end } }
-WowCompanionLootDB = { unsummoned = {} }
+WowCompanionLootDB = {}
 time = os.time
 C_QuestLog = { GetNumQuestLogEntries = function() return 0 end }
 C_Item = { GetItemInfo = function() end, GetItemInfoInstant = function() end }

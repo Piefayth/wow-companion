@@ -8,8 +8,7 @@ a cancel, and walks each act as the player does it:
     hold buys the remaining units once as its errand's press; a book changed between the press and the
     release spends nothing; a post and a cancel each one held press, named as their errand's;
   - the buy's own terms (E.State): the remaining quantity across price levels, a cap as the mean, a
-    partial fill under it, a stale quantity and a retargeted listing refused; a held errand's macro
-    never runs another;
+    partial fill under it, a stale quantity and a retargeted listing refused; a held bid that turns into a buyout requires a new press;
   - a verb that cannot act (away, short of gold, a fight) greys with its word, the row still a stop;
   - with the mouse: a click selects and spends nothing; the named Buy, Post and Cancel buttons press
     once, as their errand's; a deposit changed between press and release posts nothing.
@@ -81,10 +80,10 @@ LOOK = { id = 4234, commodity = true, rows = { { each = 100, units = 1 }, { each
 tool.chosen = "errand:2"
 tool:Draw()
 tool:Draw()
-out.reading = tostring(tool:Chosen().wait) .. "|" .. tostring(tool:Chosen().state.words)
+out.reading = tostring(tool:Chosen().action.wait) .. "|" .. tostring(tool:Chosen().state.words)
 ANSWER_ITEM(4234)
 tool:Draw()
-out.buy_words = tostring(tool.PressOf(tool:Chosen()) and tool.PressOf(tool:Chosen()).words)
+out.buy_words = tostring(WC.Row.Action(tool:Chosen()) and WC.Row.Action(tool:Chosen()).words)
 local before = #PRESSED
 hold(0.1)
 out.tap_spent = #PRESSED - before
@@ -146,14 +145,34 @@ do
 	p = now(); assert(p and p.expect:find(":20$"), "the wrong listing")
 	LOOK.rows[2].auctionID = 21; p.fn(); assert(#PRESSED == old, "a retargeted listing bought")
 	e.done.bought.limit = nil
-	-- a held press of an errand's own macro (a send): a hold made on one macro never runs another
-	local done = e.done
-	e.done, e.press = { sent = { to = "Bank Alt", money = 1, got = {}, gotMoney = 0 } }, { label = "Mail", macro = "/run custom_a()" }
-	tool:Draw(); crossDown(); BASE = BASE + 1
-	e.press.macro = "/run custom_b()"
+end
+-- The errand reads the named auction and rechecks its bid or buyout on release.
+do
+	local E, e, trade = WC.Errands, WC.Errands.Get(2), WC.Trade
+	local done, oldBid, oldBook = e.done, trade.Bid, LOOK
+	e.done = { bid = { auction = 77, item = 4234, amount = 150 } }
+	local listing = { auctionID = 77, minBid = 50 }
+	LOOK = { id = 4234, rows = { listing } }
+	local sent
+	trade.Bid = function(a, n, id)
+		assert(WC.Pressing() and PRESSING == e.id and a == 77 and n == 150 and id == 4234)
+		sent = true
+	end
 	tool:Draw()
-	assert(crossUp() == nil, "a hold authorized a different errand's macro")
-	e.done, e.press = done, nil
+	crossDown() BASE = BASE + 1
+	listing.each = 120
+	crossUp()
+	assert(not sent, "a bid turned into a buyout during the hold")
+	tool:Draw()
+	assert(WC.Row.Action(tool:Chosen()).words == "Buy for " .. WC.Style.Money(120))
+	LOOK.rows = {}
+	hold(1)
+	assert(not sent, "the listing disappeared")
+	LOOK.rows = { listing }
+	tool:Draw()
+	hold(1)
+	assert(sent, "the held buyout did not reach its errand")
+	trade.Bid, e.done, LOOK = oldBid, done, oldBook
 end
 LOOK = nil
 -- a post: its listings read as it is selected, then one held press, as its errand's
@@ -162,7 +181,7 @@ C_Item.GetItemCount = function(id) return id == 2318 and 10 or 0 end
 tool.chosen = "errand:4"
 tool:Draw()
 while LOOK_ANSWER do LOOK_ANSWER() tool:Draw() end
-out.post_words = tostring(tool.PressOf(tool:Chosen()) and tool.PressOf(tool:Chosen()).words)
+out.post_words = tostring(WC.Row.Action(tool:Chosen()) and WC.Row.Action(tool:Chosen()).words)
 before = #PRESSED
 hold(0.1)
 assert(#PRESSED == before, "a tap posted")
@@ -197,7 +216,7 @@ end
 LISTINGS = { { auction = 78, id = 2318, units = 3, each = 100, total = 300, status = "active" } }
 tool.chosen = "errand:6"
 tool:Draw()
-out.cancel_words = tostring(tool.PressOf(tool:Chosen()) and tool.PressOf(tool:Chosen()).words)
+out.cancel_words = tostring(WC.Row.Action(tool:Chosen()) and WC.Row.Action(tool:Chosen()).words)
 before = #PRESSED
 hold(0.1)
 assert(#PRESSED == before, "a tap cancelled")
@@ -212,13 +231,13 @@ local function cant(name, key, plant, word, unplant)
 	local it, r = row(key), tool.list:RowOf(key)
 	if not it then faults[#faults + 1] = name .. ": no row" else
 		if r.dim or r.inert then faults[#faults + 1] = name .. ": its row is dim" end
-		if tool.PressOf(it) then faults[#faults + 1] = name .. ": a press" end
-		if tool.CantOf(it) ~= word then faults[#faults + 1] = ("%s: cant %s, wanted %s"):format(name, tostring(tool.CantOf(it)), word) end
+		if WC.Row.Action(it) then faults[#faults + 1] = name .. ": a press" end
+		if WC.Row.Cant(it) ~= word then faults[#faults + 1] = ("%s: cant %s, wanted %s"):format(name, tostring(WC.Row.Cant(it)), word) end
 		if tool.chosen ~= key then faults[#faults + 1] = name .. ": no stop" end
 	end
 	unplant()
 	tool:Draw()
-	if not tool.PressOf(row(key)) then faults[#faults + 1] = name .. ": unplanted, no press again" end
+	if not WC.Row.Action(row(key)) then faults[#faults + 1] = name .. ": unplanted, no press again" end
 end
 cant("a post, away", "errand:4", function() OPEN = nil end, "Not here", function() OPEN = "Horde" end)
 cant("a post, short of gold for its deposit", "errand:4", function() GOLD = 1 end, "Gold", function() GOLD = 100000 end)
@@ -360,8 +379,7 @@ def main():
     if problems:
         print("FAIL the Errands tab at the house:\n  " + "\n  ".join(problems))
         return 1
-    print("errands at the house: a buy, a post and a cancel each pressed from the Errands tab, held on the "
-          "controller and clicked with the mouse, once, as their errand's; stale terms spend nothing")
+    print("errands at the house: bid and buyout terms rechecked on release; buys, posts and cancellations held on controller and clicked with mouse")
     return 0
 
 

@@ -54,7 +54,7 @@
 //! - The model, unless `agent_model_<conversation>` names one, is agy's own default; a
 //!   thinking time runs on the conversation's model.
 
-use std::{fs, io, io::Read as _, path::{Path, PathBuf}, process::Command};
+use std::{fs, io, io::Read as _, process::Command};
 
 use serde_json::{json, Value};
 
@@ -108,7 +108,7 @@ impl Engine for Agy {
         false
     }
 
-    fn start(&self, turn: &Turn) -> io::Result<(Command, String)> {
+    fn start(&self, turn: &mut Turn) -> io::Result<(Command, String)> {
         let program = wow_companion_settings::platform::find_program("agy")
             .ok_or_else(|| io::Error::other("the agy command is not on PATH: install the Antigravity CLI and sign in"))?;
         let agents = turn.folder.join(".agents");
@@ -134,7 +134,7 @@ impl Engine for Agy {
         if let Some(model) = turn.model {
             agy.args(["--model", model]);
         }
-        if let Some(thread) = turn.thread {
+        if let Some(thread) = turn.state.thread.as_deref() {
             agy.args(["--conversation", thread]);
         }
         // The strip reader the rules start, and the round recorded in the journal.
@@ -143,7 +143,7 @@ impl Engine for Agy {
         Ok((agy, stdin(turn)?))
     }
 
-    fn reader(&self, resumed: Option<&str>, _folder: &std::path::Path) -> Box<dyn Reader> {
+    fn reader(&self, resumed: Option<&str>) -> Box<dyn Reader> {
         Box::new(Stream { resumed: resumed.map(str::to_string), result: None, unread: Vec::new() })
     }
 
@@ -160,27 +160,6 @@ impl Engine for Agy {
         println!("{answer}");
         Ok(())
     }
-
-    fn committed(&self, slot: &str, folder: &Path, thread: Option<&str>) {
-        let Some(thread) = thread else { return };
-        let pending = folder.join("sent-pending.txt");
-        let Ok(hashes) = fs::read_to_string(&pending) else { return };
-        let _ = fs::remove_file(&pending);
-        if let Some(path) = stamp_path(slot) {
-            let _ = fs::write(path, format!("{thread}\n{hashes}"));
-        }
-    }
-
-    fn forgot(&self, slot: &str) {
-        if let Some(path) = stamp_path(slot) {
-            let _ = fs::remove_file(path);
-        }
-    }
-}
-
-fn stamp_path(slot: &str) -> Option<PathBuf> {
-    let slot = wow_companion_voice::Slot::named(slot);
-    wow_companion_settings::made_dir().ok().map(|d| d.join(format!("agy-sent-{slot}.txt")))
 }
 
 /// The agent's definition: its tools, nothing else (its body would be fixed for the thread).
@@ -230,30 +209,13 @@ fn stable_appended(text: &str) -> String {
 /// changed (tracked by hash per slot/thread, committed only after the round succeeds) so
 /// the thread does not grow by ~12k tokens on every turn. Ephemeral thinking rounds never
 /// read or touch the conversation's hash stamp.
-fn stdin(turn: &Turn) -> io::Result<String> {
+fn stdin(turn: &mut Turn) -> io::Result<String> {
     let rules = fs::read_to_string(turn.rules)?;
     let appended = fs::read_to_string(turn.appended)?;
-    let mut send_rules = true;
-    let mut send_appended = true;
-
-    if !turn.thinking {
-        let rules_h = hash_hex(rules.trim_end());
-        let appended_h = hash_hex(&stable_appended(appended.trim_end()));
-        if let (Some(thread), Some(path)) = (turn.thread, stamp_path(turn.slot)) {
-            if let Ok(prev) = fs::read_to_string(path) {
-                let mut lines = prev.lines();
-                let prev_thread = lines.next().unwrap_or("");
-                let prev_rules = lines.next().unwrap_or("");
-                let prev_appended = lines.next().unwrap_or("");
-                if prev_thread == thread {
-                    send_rules = prev_rules != rules_h;
-                    send_appended = prev_appended != appended_h;
-                }
-            }
-        }
-        let _ = fs::write(turn.folder.join("sent-pending.txt"), format!("{rules_h}\n{appended_h}\n"));
-    }
-
+    let hashes = [hash_hex(rules.trim_end()), hash_hex(&stable_appended(appended.trim_end()))];
+    let previous = turn.state.prompt_hashes.replace(hashes.clone());
+    let send_rules = previous.as_ref().is_none_or(|old| old[0] != hashes[0]);
+    let send_appended = previous.as_ref().is_none_or(|old| old[1] != hashes[1]);
     let mut sys = Vec::new();
     if send_rules {
         sys.push(rules.trim_end());
@@ -342,11 +304,11 @@ impl Reader for Stream {
             return Err(io::Error::other(format!("agy answered in conversation {thread:?}, not the one it was asked to go on ({:?})", self.resumed)));
         }
         if !succeeded {
-            return Ok(Ended::OutOfSteps { thread: Some(thread) });
+            return Ok(Ended::OutOfSteps { thread: Some(thread), context: None });
         }
         match result.get("structured_output") {
             Some(answer @ Value::Object(_)) => Ok(Ended::Answered { thread: Some(thread), answer: answer.clone(), context: None }),
-            _ => Err(io::Error::other(format!("agy's answer was not the schema: {}", crate::agent::tail(said("response"))))),
+            _ => Err(io::Error::other(format!("agy's answer was not the schema: {}", super::tail(said("response"))))),
         }
     }
 }
@@ -360,8 +322,8 @@ fn refused(error: &str, status: &str, ending: Ending, stderr: &str) -> io::Error
     let words = [error.trim(), field("short_error"), stderr.trim()].into_iter().find(|words| !words.is_empty()).unwrap_or("nothing said");
     let status = [field("status"), status].into_iter().find(|status| !status.is_empty()).unwrap_or("no status");
     let quota = field("status") == "RESOURCE_EXHAUSTED" || detail.get("error_code").and_then(Value::as_u64) == Some(429);
-    let limit = crate::agent::memory_limit(ending).map(|limit| format!("{limit}; ")).unwrap_or_default();
-    let said = format!("{limit}agy reported an error: {} ({status})", crate::agent::tail(words));
+    let limit = super::memory_limit(ending).map(|limit| format!("{limit}; ")).unwrap_or_default();
+    let said = format!("{limit}agy reported an error: {} ({status})", super::tail(words));
     if quota { io::Error::new(io::ErrorKind::QuotaExceeded, said) } else { io::Error::other(said) }
 }
 
@@ -402,7 +364,7 @@ mod tests {
     }
 
     fn replay_with(resumed: Option<&str>, stream: &str, stderr: &str) -> (io::Result<Ended>, Vec<String>) {
-        let mut reader = Agy.reader(resumed, std::path::Path::new("."));
+        let mut reader = Agy.reader(resumed);
         let mut said = Vec::new();
         for line in stream.lines() {
             reader.line(line, &mut |progress| {
@@ -468,7 +430,7 @@ mod tests {
         let (limited, said) = replay(None, include_str!("agy/out_of_steps.jsonl"));
         assert_eq!(said, ["running a command"]);
         let thread = "e684b69d-1f52-4bea-b707-0cddee69cef5";
-        assert!(matches!(limited.unwrap(), Ended::OutOfSteps { thread: Some(id) } if id == thread));
+        assert!(matches!(limited.unwrap(), Ended::OutOfSteps { thread: Some(id), .. } if id == thread));
         // out of steps in another conversation than the one it was asked to go on is no answer
         let other = replay(Some("00000000-0000-0000-0000-000000000000"), include_str!("agy/out_of_steps.jsonl")).0;
         assert!(other.err().unwrap().to_string().contains("not the one it was asked to go on"));
@@ -549,7 +511,9 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         }
         let dir = wow_companion_settings::made_dir().unwrap();
         fs::write(dir.join("settings.toml"), "agent_cli_l2 = \"agy\"\nagent_model_l2 = \"m1\"\n").unwrap();
-        fs::write(dir.join("thread-l2.txt"), "claude-thread").unwrap();
+        use crate::conversation::Conversation;
+        let claude = Conversation { thread: Some("claude-thread".into()), ..Default::default() };
+        claude.save("claude", "l2").unwrap();
         let context = "-- WowCompanion context, 2026-12-01 10:00:00\n== character ==\nDruid 22".to_string();
         let mut l2 = crate::agent::Session::resumed_slot("l2");
         l2.setup = "SETUP".into();
@@ -574,24 +538,22 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             Ok(())
         }).unwrap();
         l2.setup = "SETUP-CHANGED".into();
-        let think = l2.start_thinking(220, "<companion>ponder</companion>").unwrap();
+        let think = l2.start_thinking(220, "<companion>ponder</companion>", "after thinking").unwrap();
         assert_eq!(l2.finish(&think, |_| {}, || false).unwrap().unwrap().say, "hello");
         crate::runs::finished(220);
         // the next resumed conversation turn MUST still receive the updated appended block
         let run = l2.start(221, 0, "<player>after-think</player>", Some(context.clone())).unwrap();
         assert_eq!(l2.finish(&run, |_| {}, || false).unwrap().unwrap().say, "hello");
         crate::runs::finished(221);
-        // what this thread was last told is dated apart from claude's
-        assert!(dir.join("rules-seen-l2-agy.txt").exists() && !dir.join("rules-seen-l2.txt").exists());
-        assert!(dir.join("agy-sent-l2.txt").exists());
-        assert_eq!(fs::read_to_string(dir.join("thread-agy-l2.txt")).unwrap(), "c-new");
+        let state = Conversation::load("agy", "l2").unwrap();
+        assert!(state.rules_seen.is_some() && state.prompt_hashes.is_some());
+        assert_eq!(state.thread.as_deref(), Some("c-new"));
         let compact = l2.start(23, 0, crate::jobs::COMPACT, None).err().unwrap().to_string();
         assert_eq!(compact, "agy cannot compact a conversation: start it over instead");
-        l2.forget();
-        assert!(!dir.join("thread-agy-l2.txt").exists());
-        assert!(!dir.join("agy-sent-l2.txt").exists(), "forgetting removes the prompt-dedup stamp");
+        l2.forget().unwrap();
+        assert_eq!(Conversation::load("agy", "l2").unwrap(), Conversation::default());
         assert!(!dir.join("engines").join("slot-agy-l2").exists());
-        assert_eq!(fs::read_to_string(dir.join("thread-l2.txt")).unwrap(), "claude-thread", "claude's thread is kept");
+        assert_eq!(Conversation::load("claude", "l2").unwrap(), claude);
         println!("<<<DRIVEN>>>");
     }
 
@@ -711,10 +673,10 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         for turns in ["12", "1"] {
             let folder = dir.join(format!("round-{turns}"));
             fs::create_dir_all(&folder).unwrap();
-            let turn = Turn {
+            let mut turn = Turn {
                 slot: "quick",
                 model: Some("gemini-4-neon-low"),
-                thread: None,
+                state: &mut Default::default(),
                 rules: &dir.join("rules.md"),
                 appended: &dir.join("appended.md"),
                 message: "Run the shell command `echo measured` with run_command, then answer with `say` set to what it printed and no steps.",
@@ -723,7 +685,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
                 folder: &folder,
                 exe: &exe,
             };
-            let (mut agy, stdin) = Agy.start(&turn).unwrap();
+            let (mut agy, stdin) = Agy.start(&mut turn).unwrap();
             let mut child = agy
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped())
@@ -738,7 +700,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             println!("turns {turns}: said {said:?}; stderr {}", String::from_utf8_lossy(&out.stderr));
             match ended {
                 Ok(Ended::Answered { thread, answer, .. }) if turns == "12" => println!("answered in {thread:?}: {answer}"),
-                Ok(Ended::OutOfSteps { thread }) if turns == "1" => println!("out of steps in {thread:?}"),
+                Ok(Ended::OutOfSteps { thread, .. }) if turns == "1" => println!("out of steps in {thread:?}"),
                 Ok(Ended::Answered { answer, .. }) => panic!("turns {turns}: answered {answer}"),
                 Ok(Ended::OutOfSteps { .. }) => panic!("turns {turns}: out of steps"),
                 Err(err) => panic!("turns {turns}: {err}"),

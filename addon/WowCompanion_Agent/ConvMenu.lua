@@ -1,9 +1,9 @@
 -- WowCompanion_Agent: the window's menu (WC.ConvMenu.Show). Triangle on the Chat
 -- tab (WindowKeys.lua binds it) opens it for the conversation in view: Send queued
--- now when there is one, the links in view, Clear chat (its lines out of the
--- window; the agent remembers them), Rename (Rename.lua), Compact (a /compact request: the
--- companion's `compact` command) and Start over (its chat emptied and the agent forgets the
--- conversation: the companion's `fresh` command, src/requests.rs). While it is
+-- now when there is one, Copy last message, the links in view, Rename (Rename.lua),
+-- Compact (a /compact request: the companion's `compact` command) and Start over
+-- (its chat emptied and the agent forgets the conversation: the companion's `fresh`
+-- command, src/requests.rs). While it is
 -- open it has the pad (WC.ConvMenu.Open()). With the keyboard and mouse it has
 -- no legend and stands level with the pointer: a click picks a row, Close (the
 -- last row) or a right click closes it.
@@ -141,8 +141,13 @@ end
 
 local function close()
 	stopHold()
+	K.owner = nil
 	catcher:Hide()
 	menu:Hide()
+	local w = WC.Companion and WC.Companion.built and WC.Companion.built()
+	if w and not InCombatLockdown() and w.SetAttribute then
+		w:SetAttribute("menuOpen", false)
+	end
 end
 catcher:SetScript("OnMouseDown", close)
 
@@ -301,12 +306,15 @@ end
 
 -- list: { { name, fn, off = why() }, ... }; the drawer level with `row`, the pad its own
 -- until a pick or back. Works in combat too: combat-blocked entries dim and drop out of selection.
-local function show(list, row)
+local function show(list, row, owner)
 	local mouse = WC.Mouse()
 	if mouse then
 		list = { unpack(list) }
 		list[#list + 1] = { "Close", function() end }
 	end
+	local window = WC.Companion.built()
+	local panel = _G.WowCompanionPanel
+	K.owner = owner or (panel and panel:IsShown() and WC.IsFocused(panel) and panel or window)
 	menu.list = list
 	menu.sel = firstUsable()
 	for i = #menu.rows + 1, #menu.list do
@@ -325,7 +333,6 @@ local function show(list, row)
 	local footH = foot(not mouse)
 	local legendW = legend:Set({ { "PAD1", "Select" }, { "PAD2", "Back" } })
 	legendFoot:SetWidth(math.max(1, legendW))
-	local window = WC.Companion.built()
 	local wide = mouse and 0 or legendW + 2 * (RIM + PAD) + 16
 	for i, entry in ipairs(menu.list) do
 		menu.rows[i]:SetText(nameOf(entry))
@@ -333,7 +340,7 @@ local function show(list, row)
 	end
 	menu:SetSize(math.max(W, wide), RIM + PAD + #menu.list * ROW + PAD + footH + RIM)
 	menu:SetScale(window:GetEffectiveScale() / UIParent:GetEffectiveScale())
-	-- over the window (its NineSlice sits at 500+); in mouse mode float above everything with an outside click-catcher
+	-- over both Companion windows (their NineSlice/FrameGlow sit at 500+); in mouse mode float above everything
 	if mouse then
 		catcher:SetFrameStrata("FULLSCREEN_DIALOG")
 		catcher:SetFrameLevel(10)
@@ -342,7 +349,12 @@ local function show(list, row)
 		menu:SetFrameLevel(20)
 	else
 		catcher:Hide()
-		local topLevel = math.max(window:GetFrameLevel(), window.NineSlice and window.NineSlice:GetFrameLevel() or 0)
+		local topLevel = math.max(
+			window:GetFrameLevel(),
+			window.NineSlice and window.NineSlice:GetFrameLevel() or 0,
+			panel and panel:GetFrameLevel() or 0,
+			panel and panel.FrameGlow and panel.FrameGlow:GetFrameLevel() or 0
+		)
 		menu:SetFrameStrata(window:GetFrameStrata())
 		menu:SetFrameLevel(topLevel + 30)
 	end
@@ -359,6 +371,9 @@ local function show(list, row)
 	end
 	paint()
 	menu:Show()
+	if window and not InCombatLockdown() and window.SetAttribute then
+		window:SetAttribute("menuOpen", true)
+	end
 end
 local bus = WC.Module("ConvMenu")
 bus:On("INPUT_MODE", function() if menu:IsShown() then close() end end)
@@ -370,11 +385,20 @@ bus:On("COMBAT_CHANGED", function()
 	if menu:IsShown() then paint() end
 end)
 
--- the window closing takes the menu with it (kept hook for dev-load safety)
+-- either window closing takes a menu owned by it away (kept hooks for dev-load safety)
 local function follow()
 	local frame = WC.Companion.built()
 	if frame then
-		WC.KeptHook(K, "winHide", frame, "OnHide", close)
+		WC.KeptHook(K, "winHide", frame, "OnHide", function()
+			if frame.GetAttribute and frame:GetAttribute("refocusing") then return end
+			close()
+		end)
+	end
+	local panel = _G.WowCompanionPanel
+	if panel then
+		WC.KeptHook(K, "panelHide", panel, "OnHide", function()
+			if K.owner == panel then close() end
+		end)
 	end
 end
 
@@ -388,10 +412,6 @@ local function openMore()
 	local last = WC.Transcript.LastMessage and WC.Transcript.LastMessage(frame.messages)
 	if last then list[#list + 1] = { "Copy last message", function() WC.Transcript.CopyText(last) end, noCombat = true } end
 	for _, entry in ipairs(WC.Transcript.LinksInView(frame.messages.scroll)) do list[#list + 1] = entry end
-	list[#list + 1] = { "Clear chat", function()
-		WC.Companion.clear(slot)
-		WC.Say(("%s: chat cleared"):format(name))
-	end }
 	-- these are the companion's to do: greyed while it is not heard
 	if WC.Companion.CanRename() then
 		list[#list + 1] = { "Rename", function() WC.Companion.Rename(slot) end, noCombat = true, off = WC.Link.Unheard }
@@ -404,20 +424,33 @@ local function openMore()
 		WowCompanion_Strip.Command("fresh " .. WC.Conversations.Wire(slot))
 		WC.Say(("%s starts over: chat cleared, the conversation forgotten"):format(name))
 	end, off = WC.Link.Unheard }
-	if WC.Panel and WC.Panel.IsOpen() then
-		if WC.Panel.HistoryCount() > 1 then
-			list[#list + 1] = { ("Earlier panels (%d)"):format(WC.Panel.HistoryCount()), WC.Panel.OpenHistory }
+	if WC.Panel then
+		local open = WC.Panel.IsOpen(slot)
+		local hist = WC.Panel.HistoryCount(slot)
+		if open then
+			local onlyReload = WC.Panel.IsReloadOnly and WC.Panel.IsReloadOnly(slot)
+			if hist > 1 or (onlyReload and hist >= 1) then
+				list[#list + 1] = { ("Earlier panels (%d)"):format(hist), WC.Panel.OpenHistory }
+			end
+			list[#list + 1] = { "Close panel", function() WC.Panel.Close(slot) end, noCombat = true }
+		elseif hist >= 1 then
+			local title = WC.Panel.LastTitle and WC.Panel.LastTitle(slot)
+			local label = title and ("Open panel: " .. title) or "Open panel"
+			list[#list + 1] = { label, function() WC.Panel.Reopen(slot) end, noCombat = true }
+			if hist > 1 then
+				list[#list + 1] = { ("Earlier panels (%d)"):format(hist), WC.Panel.OpenHistory, noCombat = true }
+			end
 		end
-		list[#list + 1] = { "Close panel", function() WC.Panel.Close(slot) end }
 	end
 	follow()
-	show(list, frame.chatWell)
+	show(list, frame.chatWell, frame)
 end
 
 WC.ConvMenu = {
 	Open = function() return menu:IsShown() end,
+	Owner = function() return K.owner end,
 	Close = close,
-	Show = function(list, row) follow() show(list, row) end,
+	Show = function(list, row, owner) follow() show(list, row, owner) end,
 	More = openMore,
 	Step = step,
 	CrossDown = function()

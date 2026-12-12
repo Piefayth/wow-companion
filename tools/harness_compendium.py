@@ -78,7 +78,8 @@ local methods = {
 	GetWidth = function(s) return s.w end, GetHeight = function(s) return s.h end,
 	SetWidth = function(s, w) s.w = w end, SetHeight = function(s, h) s.h = h end,
 	SetSize = function(s, w, h) s.w, s.h = w, h end,
-	GetFrameLevel = function() return 1 end, GetEffectiveScale = function() return 1 end,
+	GetFrameLevel = function(s) return s.level or (s.parent and s.parent:GetFrameLevel()+1) or 1 end,
+	SetFrameLevel = function(s,level) s.level=level end,
 	GetFrameStrata = function() return "MEDIUM" end,
 	GetRect = function(s) return s:GetLeft(), s:GetBottom(), s:GetWidth(), s:GetHeight() end, GetEffectiveScale = function() return 1 end,
 	SetAttribute = function(s, k, v) s.attrs = s.attrs or {} s.attrs[k] = v end,
@@ -664,28 +665,28 @@ def setup(seed, plant=False, claims=False, chunks=None, packs=False, closed=0):
     g.HIDE = lua.table_from({n: True for n in hidden})
     g.TIPS = "whole" if plant else rnd.choice(TIP_SHAPES)
     lua.execute(SECRETS)
-    engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
+    engine = Path(CORE, "Engine.lua").read_text(encoding="utf-8")
     lua.execute("function WC.InCombat() return InCombatLockdown and InCombatLockdown() == true or false end\nWC.AfterCombat = WC.AfterCombat or function(fn) fn() end")
     for name in ("ChildFrame", "ObjectiveName", "CombatOff"):
         part = re.search(r"(?ms)^(\s*)function WC\.%s\(.*?^\1end$" % name, engine)
         lua.execute(part.group(0))
-    lua.execute(open(os.path.join(CORE, "Background.lua"), encoding="utf-8").read())
+    lua.execute(Path(CORE, "Background.lua").read_text(encoding="utf-8"))
     # the background's one budget in this clock's units: it moves 1.5 a reading, so the game's 3 ms
     # would be two readings a frame, every job's turn spent before it began; twelve is the share the
     # journal, the places and the index each had of a frame before they were one budget (4 each)
     lua.execute("WC.SLICE = 12")
     # a background job that throws is a problem of Core's (Board.lua): here, the test's failure
     lua.execute("WC.Problem = WC.Problem or function(text) error(text, 0) end")
-    lua.execute(open(os.path.join(CORE, "ItemNames.lua"), encoding="utf-8").read())
-    lua.execute(open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read())
-    lua.execute(open(os.path.join(CORE, "LiveValue.lua"), encoding="utf-8").read())
+    lua.execute(Path(CORE, "ItemNames.lua").read_text(encoding="utf-8"))
+    lua.execute(Path(CORE, "Style.lua").read_text(encoding="utf-8"))
+    lua.execute(Path(CORE, "LiveValue.lua").read_text(encoding="utf-8"))
     luagame.rows(lua)
     # money as plain copper, the tests' words for it (as harness_counter's); Style's own kept as STYLE_MONEY
     lua.execute('STYLE_MONEY = WC.Style.Money WC.Style.Money = function(c) return math.floor(c + 0.5) .. "c" end')
-    lua.execute(open(os.path.join(CORE, "Nav.lua"), encoding="utf-8").read())
-    lua.execute(open(os.path.join(CORE, "Chart.lua"), encoding="utf-8").read())
-    lua.execute(open(os.path.join(CORE, "Aim.lua"), encoding="utf-8").read())
-    M = lua.execute(open(os.path.join(ROOT, "addon", "Harvest", "Model.lua"), encoding="utf-8").read())
+    lua.execute(Path(CORE, "Nav.lua").read_text(encoding="utf-8"))
+    lua.execute(Path(CORE, "Chart.lua").read_text(encoding="utf-8"))
+    lua.execute(Path(CORE, "Aim.lua").read_text(encoding="utf-8"))
+    M = lua.execute(Path(ROOT, "addon", "Harvest", "Model.lua").read_text(encoding="utf-8"))
     if plant:
         chunks, now = planted(lua, M)
         # walking maps: ground everywhere, the game putting MAP's west on a neighbouring map
@@ -716,11 +717,11 @@ def setup(seed, plant=False, claims=False, chunks=None, packs=False, closed=0):
         with open(os.path.join(ROOT, "addon", pack, pack + ".toc"), encoding="utf-8") as toc:
             for line in toc:
                 if line.strip().endswith(".lua"):
-                    lua.execute(open(os.path.join(ROOT, "addon", pack, line.strip()), encoding="utf-8").read())
+                    lua.execute(Path(ROOT, "addon", pack, line.strip()).read_text(encoding="utf-8"))
     # each file under its own name, as the game names it in an error (and a test's debug.getinfo)
     run = lua.eval("function(text, name) return assert(loadstring(text, '@' .. name))() end")
     for name in FILES:
-        text = open(os.path.join(ADDON, name), encoding="utf-8").read()
+        text = Path(ADDON, name).read_text(encoding="utf-8")
         if name == "Grid.lua":
             lua.execute("HarvestChecklist = HarvestChecklist or {}")
         run(text, name)

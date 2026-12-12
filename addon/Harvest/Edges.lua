@@ -1,6 +1,8 @@
 -- A creature's edges, for its place (Harvest_Checklist solves it): each time its nameplate came
--- ("in") or went ("out"), and each time, while it had one, the game's interaction distances it
--- is within changed ("near") or the character's spell ranges it is within did ("range"), with
+-- ("in") or went ("out"), each time, while it had one, the game's interaction distances it
+-- is within changed ("near") or the character's spell ranges it is within did ("range"), and
+-- mid-walk snapshots ("hold", schema 28) triggered by Path.lua's "at" records for each open,
+-- living, calm plate out of a fight whose position changed without crossing a ring, with
 -- where the player stood. For a creature standing still each edge is a sphere round the player
 -- that its place lies on, and the state at every edge (near, range) a bound inside or outside
 -- each. Measured 2026-12-03 (player/research/plate-triangulation-results.md, runs 1 to 10, the
@@ -47,10 +49,13 @@
 -- has none (only UnitPlayerControlled's "no" makes one the world's, as Units.lua).
 local H = Harvest
 
-local lives, count = {}, 0 -- GUID -> life, this UI session
-local plates = {}          -- unit token -> { guid, npc, life, near, range }
-local loading = true
-local rungs                -- the spells asked, { spell, ... }; nil until read, again after SPELLS_CHANGED
+local state = H.State("Edges")
+state.lives = state.lives or {}   -- GUID -> life, this UI session
+state.count = state.count or 0
+state.plates = state.plates or {} -- unit token -> { guid, npc, life, near, range, map, x, y }
+if state.loading == nil then state.loading = true end
+local lives, plates = state.lives, state.plates
+local rungs                       -- the spells asked, { spell, ... }; nil until read, again after SPELLS_CHANGED
 
 function H.Life(guid)
 	return guid and lives[guid]
@@ -127,22 +132,30 @@ local function mine(guid)
 end
 -- near, range and dead as read at the edge (nil: unread); with the unit, whether it was disturbed
 -- (tap, combat, target, threat: Core.lua's H.Disturbed), unread without it
-local function edge(what, p, unit, near, range, dead)
-	local map, x, y = H.Place()
-	local tap, combat, target, threat, speed, runspeed, own
+local function emitEdge(what, p, unit, near, range, dead, map, x, y, tap, combat, target, threat)
+	local speed, runspeed, own
 	if unit then
-		tap = H.Read("edge.tap", UnitIsTapDenied(unit))
-		combat, target, threat = H.Disturbed(unit, "edge")
 		speed, runspeed = GetUnitSpeed(unit)
 		speed, runspeed = H.Read("edge.speed", speed), H.Read("edge.runspeed", runspeed)
 		own = mine(p.guid)
 	end
-	H.Write({ kind = "edge", edge = what, npc = p.npc, life = p.life, near = near, dead = dead, loading = loading,
+	if map and x then p.map, p.x, p.y = map, x, y end
+	H.Write({ kind = "edge", edge = what, npc = p.npc, life = p.life, near = near, dead = dead, loading = state.loading,
 		map = map, x = x, y = y, ms = math.floor(GetTime() * 1000 + 0.5), alpha = unit and alpha(unit), range = range,
 		tap = tap, combat = combat, target = target, threat = threat, speed = hundredths(speed), runspeed = hundredths(runspeed), mine = own })
 end
 
-H.Events({
+local function edge(what, p, unit, near, range, dead)
+	local map, x, y = H.Place()
+	local tap, combat, target, threat
+	if unit then
+		tap = H.Read("edge.tap", UnitIsTapDenied(unit))
+		combat, target, threat = H.Disturbed(unit, "edge")
+	end
+	emitEdge(what, p, unit, near, range, dead, map, x, y, tap, combat, target, threat)
+end
+
+H.Events("Edges", {
 	NAME_PLATE_UNIT_ADDED = function(unit)
 		local guid = H.Read("edge.guid", UnitGUID(unit))
 		local kind, npc = H.Parse(guid)
@@ -151,9 +164,9 @@ H.Events({
 			return
 		end
 		if not lives[guid] then
-			count = count + 1
-			lives[guid] = count
-			H.Write({ kind = "life", life = count, npc = npc, guid = guid })
+			state.count = state.count + 1
+			lives[guid] = state.count
+			H.Write({ kind = "life", life = state.count, npc = npc, guid = guid })
 		end
 		local p = { guid = guid, npc = npc, life = lives[guid], near = H.Near(unit, "edge.near"), range = ranges(unit) }
 		plates[unit] = p
@@ -173,11 +186,41 @@ H.Events({
 })
 
 -- the loading screens, whether or not the journal has begun (the addon loads inside one)
-local screen = CreateFrame("Frame")
+local screen = H.Frame("Edges.screen")
+screen:UnregisterAllEvents()
 screen:RegisterEvent("PLAYER_LEAVING_WORLD")
 screen:RegisterEvent("LOADING_SCREEN_ENABLED")
 screen:RegisterEvent("LOADING_SCREEN_DISABLED")
-screen:SetScript("OnEvent", function(_, event) loading = event ~= "LOADING_SCREEN_DISABLED" end)
+screen:SetScript("OnEvent", function(_, event) state.loading = event ~= "LOADING_SCREEN_DISABLED" end)
+
+-- Mid-walk snapshots triggered by Path.lua's "at" record (already spaced by MOVED = 5 thousandths,
+-- under half of interaction distance 1's radius): for each open, living, undisturbed plate out of a
+-- fight whose position moved without crossing a ring, record a "hold" edge so Places.lua keeps the
+-- intermediate distance bounds instead of only the plate's in and out.
+H.On("Edges.at", function(rec)
+	if rec.kind ~= "at" or not rec.x or rec.as == "taxi" or state.loading or InCombatLockdown() or not next(plates) then return end
+	local map, x, y = H.Place()
+	if not (map and x) then return end
+	for unit, p in pairs(plates) do
+		if H.Read("edge.guid", UnitGUID(unit)) == p.guid then
+			local near, range = H.Near(unit, "edge.near"), ranges(unit)
+			local moved = near and p.near and near ~= p.near
+			local dead = H.Read("edge.dead", UnitIsDead(unit))
+			if moved or (range and p.range and not same(range, p.range)) then
+				local tap = H.Read("edge.tap", UnitIsTapDenied(unit))
+				local combat, target, threat = H.Disturbed(unit, "edge")
+				emitEdge(moved and "near" or "range", p, unit, near, range, dead, map, x, y, tap, combat, target, threat)
+			elseif dead == false and not (p.map == map and p.x == x and p.y == y) then
+				local tap = H.Read("edge.tap", UnitIsTapDenied(unit))
+				local combat, target, threat = H.Disturbed(unit, "edge")
+				if combat == false and threat == -1 and tap == false then
+					emitEdge("hold", p, unit, near, range, dead, map, x, y, tap, combat, target, threat)
+				end
+			end
+			p.near, p.range = near, range
+		end
+	end
+end)
 
 local function look()
 	for unit, p in pairs(plates) do

@@ -18,12 +18,13 @@ local ART = {
 	mark = "communities-icon-notification", -- the game's own unread dot (the Communities list's): a visit would read more
 }
 
-local SERVICE = { banker = "Banker", taxiNode = "Flight master", binder = "Innkeeper", mailInfo = "Mailbox",
+local SERVICE = bs.SERVICE or {}
+for key, label in pairs({ banker = "Banker", taxiNode = "Flight master", binder = "Innkeeper", mailInfo = "Mailbox",
 	auctioneer = "Auctioneer", stableMaster = "Stable master", battleMaster = "Battlemaster", guildBanker = "Guild bank",
 	registrar = "Guild registrar", petitionVendor = "Charters", guildTabardVendor = "Guild tabards",
 	talentMaster = "Talents", spiritHealer = "Spirit healer", areaSpiritHealer = "Spirit healer",
 	transmogrifier = "Transmogrifier", characterBanker = "Banker", accountBanker = "Warband bank",
-	blackMarketAuctioneer = "Black market" }
+	blackMarketAuctioneer = "Black market" }) do SERVICE[key] = label end
 -- the records that say the player reached a thing: the aim at it lets go
 local REACHED = { dialog = true, vendor = true, trainer = true, offer = true, handin = true, kill = true, loot = true }
 
@@ -37,12 +38,7 @@ bs.MK = bs.MK or { summary = {}, qi = 1, made = {} }
 bs.M = bs.M or {}
 bs.UI = bs.UI or { rowPool = {}, headPool = {}, facts = {}, items = {}, stops = {}, sel = 1,
 	ROW_LEAD = 40, ROW_TAIL = 28, ROW_GAP = 8, ROW_PAD = 8, ROW_UNDER = 2,
-	HEAD_OPEN = 22,
-	FACTS_ROOM = 8 + 8 * 17 }
-bs.E = bs.E or {}
-bs.laid = bs.laid or {}
-bs.MP = bs.MP or {}
-bs.GD = bs.GD or {}
+	HEAD_OPEN = 22 }
 
 bs.book = bs.book or B.Facts()
 local changed = bs.changed          -- entry key -> true: changed since the details were drawn
@@ -809,11 +805,12 @@ end
 -- the search is asked), the places (found of those the place shown asked for, L.W.awaited), the
 -- market (MK's, BookMarket.lua). C.LoadLog.waits keeps the last 20 waits (what, when, how long), for
 -- a look through the strip.
-function L.reader(key, definition)
+function L.reader(key, definition, position)
 	local reader = L[key]
 	if reader then wipe(reader) else
 		reader = {}
-		L[key], L.R[#L.R + 1] = reader, reader
+		L[key] = reader
+		table.insert(L.R, position or #L.R + 1, reader)
 	end
 	for k, v in pairs(definition) do reader[k] = v end
 end
@@ -1555,6 +1552,12 @@ function T.PlaceDirty(id, map)
 	if places[key] ~= nil then
 		stale[key] = true
 	end
+	-- A new sighting for the currently shown fused entry can leave legacy circles unchanged (same(was, p)),
+	-- so always wake a redraw of the displayed fused map when its evidence revision advances.
+	local sub = bs.E and bs.E.sub
+	if sub and sub.e and sub.e.npc == id and sub.map == map and bs.UI and bs.UI.isFusedEntry and bs.UI.isFusedEntry(sub.e, map) then
+		bs.UI.heated = true
+	end
 end
 
 -- a name arrived (an item's or a quest's: t is FX.waitItem or FX.waitQuest): its holders again
@@ -1734,7 +1737,7 @@ function FX.work()
 		-- only what some list holds (an object never opened, a fishing bobber: none)
 		-- (a creature or an object only other players saw is no hit: thousands of them, each letter's
 		-- list 52 ms on the real journal; found by its zone's list instead)
-		if e and FX.searchable(e) then C.Find.Set(FX.ix, key, FX.fields(e))
+		if e and FX.searchable(e) then FX.indexSet(FX.ix, key, FX.fields(e))
 		elseif e then C.Find.Remove(FX.ix, key) end
 		if e then FX.answersOf(e) end
 		-- (a built index kept as records come asks nothing again: their rows are patched in place)
@@ -2074,4 +2077,10 @@ function C.BookStores()
 		nav = bs.nav, guide = bs.GD }
 end
 
-if bs.profileFind then bs.profileFind() end
+do
+	local W = WC.Perf.Wrap
+	FX.indexSet = W("Compendium find set", function(...) return C.Find.Set(...) end)
+	FX.work, FX.search = W("Compendium find index", FX.work), W("Compendium find", FX.search)
+	FX.fields = W("Compendium find fields", FX.fields)
+	bs.solve, bs.resolve, bs.heatWork = W("Compendium solve", bs.solve), W("Compendium resolve", bs.resolve), W("Compendium heat", bs.heatWork)
+end
