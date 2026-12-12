@@ -158,6 +158,9 @@ class SpellPacks(unittest.TestCase):
                 """)
                 load_pack(lua, order[0])
                 self.assertTrue(lua.eval("S.HasAny()"))
+                header = lua.globals().CompendiumSpells["mine" if order[0] == local else "shipped"]
+                self.assertEqual(header.formatVersion, 1)
+                self.assertTrue(header.provenance)
                 if order[0] == local:
                     lua.execute('assert(S.Get(1).name == "Spell #1" and S.Get(1).kinds == 3 and #S.OfItem(100) == 0)')
                 else:

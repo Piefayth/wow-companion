@@ -172,7 +172,10 @@ class PlacesPackTest(unittest.TestCase):
             for path in pp.write_pack(tmp, {}, boundary, 4, "test", {}):
                 if path.suffix == ".lua":
                     lua.execute(path.read_bytes())
-            self.assertEqual(dict(lua.globals().CompendiumPlaces.mine.journal), boundary)
+            header = lua.globals().CompendiumPlaces.mine
+            self.assertEqual(dict(header.journal), boundary)
+            self.assertEqual(header.formatVersion, pp.SCHEMA)
+            self.assertIn("Harvest", header.provenance)
 
     def test_plate_contract(self):
         from types import SimpleNamespace
