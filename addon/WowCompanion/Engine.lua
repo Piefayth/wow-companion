@@ -27,7 +27,7 @@
 --                                    the one queue a fight holds back
 --   WC.Safely(label, fn, ...)        -- caught, a failure to the game's error handler once
 --   WC.MarkFocusable(f), WC.MarkIgnored(f), WC.HoldCursor(f), WC.MarkTextScroll(s),
---   WC.ShowPanel(f), WC.HidePanel(f), WC.PanelShown(f), WC.FrameHidden(f), WC.OutOfCycle(f), WC.PopupShown(f), WC.IsFocused(f): the
+--   WC.ShowPanel(f), WC.ShowPassive(f), WC.HidePanel(f), WC.PanelShown(f), WC.FrameHidden(f), WC.OutOfCycle(f), WC.PopupShown(f), WC.IsFocused(f): the
 --   controller's focus API, safe in a fight
 --
 -- Re-registering a name (a module step replacing its code) disables the old
@@ -483,6 +483,16 @@ do
 		end
 		if not frame:IsShown() then frame:Show() end
 		if panel and InCombatLockdown() then owe(key("panel", frame), rejoin(frame)) end
+	end
+	-- A companion to an already focused window. Register without focus before
+	-- BaseDialog's OnShow: FrameShown ignores a frame already in the cycle.
+	function WC.ShowPassive(frame)
+		if InCombatLockdown() or frame:IsShown() then return end
+		local m = manager()
+		if m and m.isUIFocused and not WC.Mouse() then
+			m:FrameShown(frame, false, false)
+		end
+		frame:Show()
 	end
 	-- Close a window WC.ShowPanel opened: hidden, or in a fight stowed off
 	-- screen and hidden when the fight ends.

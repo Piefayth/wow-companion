@@ -1528,11 +1528,23 @@ assert(GamepadMode.FrameControlsManager:FocusNextFrame() and WC.Panel.Focused())
 assert(PRESS_KEY("PAD2", true) and not win:IsShown() and not pRoot:IsShown())
 assert(WC.Panel.IsOpen() and #GamepadMode.FrameControlsManager.shownFrames == 0 and TOTAL_BINDINGS() == 0,
 	"Circle at Panel root out of combat must close the Companion window cleanly while keeping the panel open")
--- Reopening Companion restores BOTH Log and Panel (with focus on Chat)!
-ShowUIPanel(win)
-START_FOCUS(win)
-assert(win:IsShown() and pRoot:IsShown() and GamepadMode.FrameControlsManager.focusedFrame == win,
-	"Reopening Companion after Circle-close at Panel root must restore the panel passively beside Chat")
+-- Let the native dialog show callbacks choose focus. Forcing START_FOCUS(win)
+-- here would hide a takeover by the restored side panel.
+for _, closedFrom in ipairs({ pRoot, win }) do
+	local m, watch = GamepadMode.FrameControlsManager, {}
+	EventRegistry:RegisterCallback("Gamepad.RefreshFrameFocus", function()
+		if m.focusedFrame == pRoot then watch.tookFocus = true end
+	end, watch)
+	WC.ShowPanel(win)
+	tickWindowKeys(1.0)
+	EventRegistry:UnregisterCallback("Gamepad.RefreshFrameFocus", watch)
+	assert(not watch.tookFocus, "Restored panel took focus when reopening from " .. closedFrom.name)
+	assert(win:IsShown() and pRoot:IsShown() and m.focusedFrame == win,
+		"Reopening from " .. closedFrom.name .. " must restore the panel passively beside Chat")
+	assert(#m.shownFrames == 2 and m:FocusNextFrame() and WC.Panel.Focused())
+	assert(m:FocusPreviousFrame() and WC.IsFocused(win))
+	if closedFrom == pRoot then WC.HidePanel(win) end
+end
 WC.Panel.Close()
 assert(not pRoot:IsShown() and not WC.Panel.IsOpen())
 -- Passive arrival when world/gameplay owns focus (isUIFocused == false) must NEVER steal focus!

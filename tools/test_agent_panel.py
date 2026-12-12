@@ -287,6 +287,10 @@ SecureHandlerWrapScript = SecureHandlerWrapScript or function() end
 WC.Perf = { Wrap = function(_, fn) return fn end, Trace = function() end, Describe = function() end }
 FOCUSED_FRAME = nil
 WC.IsFocused = function(f) return FOCUSED_FRAME ~= nil and f == FOCUSED_FRAME end
+WC.ShowPassive = function(f)
+	assert(not InCombatLockdown() and f == WowCompanionPanel)
+	f:Show()
+end
 WC.ReturnFocus = function(f)
 	FOCUSED_FRAME = f
 	if WC.Panel and WC.Panel.OnFocusChanged then WC.Panel.OnFocusChanged() end

@@ -524,14 +524,7 @@ layout = function(frame)
 		ui.root:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -RIM, -RULE_FOOT)
 		ui.root:SetPoint("BOTTOMLEFT", frame, "BOTTOMRIGHT", -(RIM + rightW), FOOT_TOP)
 		if showRoot then
-			if not ui.root:IsShown() then
-				local keepLog = not mouse and WC.IsFocused(frame)
-				if keepLog then K.returningFocus = true end
-				ui.root:Show()
-				-- Passive arrival: keep focus on Chat so R2 jumps to Panel when the player is ready.
-				if keepLog and WC.ReturnFocus then WC.ReturnFocus(frame) end
-				K.returningFocus = nil
-			end
+			WC.ShowPassive(ui.root)
 		elseif ui.root:IsShown() then
 			local wasPanel = not mouse and WC.IsFocused(ui.root)
 			ui.root:Hide()
@@ -1289,7 +1282,6 @@ function P.OnWindowShow(frame)
 end
 
 function P.OnFocusChanged()
-	if K.returningFocus then return end
 	layout()
 	if P.IsOpen() then draw() end
 end
