@@ -29,6 +29,9 @@ WRAPPING = GAME.replace(
     IsShown = function(s) return s.shown ~= false end,
     IsVisible = function(s) return s:IsShown() and (not s.parent or s.parent:IsVisible()) end,
     ClearAllPoints = function(s) s.point = nil end,
+    SetRotation = function(s, a) s.rotation = a end,
+    SetAtlas = function(s, a) s.atlas = a end,
+    SetClipsChildren = function(s, on) s.clips = on end,
     CreateTexture = function(s)
         local tex = region(s)
         s.textures = s.textures or {}
@@ -182,6 +185,7 @@ local function start(id)
     WC.Jobs.Apply({kind="progress",state="running",slot="",job=id,lead=id,attempt=1,started=true,text="thinking"})
     return t.live
 end
+WC.Mouse = function() return true end
 local live = start(10)
 local line, body, head = live.line, live.body, live.head
 local x = head.cancel
@@ -211,11 +215,14 @@ assert(not live.toggle)
 activity({},0,"First","First")
 collapsed()
 live.toggle:OnClick("LeftButton")
-assert(live.drawer.lines[1]:GetText():find("First") and not live.drawer.lines[2]:IsVisible())
+assert(live.drawer.thought:GetText():find("First") and not live.drawer.clip:IsVisible())
 live.toggle:OnClick("LeftButton")
 activity({a},1,a.label)
 collapsed()
 local toggle=live.toggle
+assert(line.y-head.bottom>=10 and body.y-line.bottom>=10 and toggle:GetHeight()>=fixed+8)
+assert(toggle.arrow.atlas=="uitools-icon-chevron-right" and toggle.arrow.rotation==0)
+assert(toggle.hoverLight:IsShown() and toggle.hoverShade:GetAlpha()>0)
 assert(toggle.ignored and toggle.label:GetText()=="Details (1)" and line.fs:GetText():find("|A:common-icon-forwardarrow:12:12|a",1,true))
 assert(line.fs:GetWidth()+line.reserve==toggle:GetWidth() and toggle.label:GetWidth()<line.reserve)
 activity({a,step(1,"Searching")},1,a.label)
@@ -236,11 +243,17 @@ local function draft(text)
     assert(body.fs:GetText()==text and body.y>line.bottom)
 end
 draft("draft")
+assert(body.y-line.bottom>=10)
 local y = body.y
 COMBAT=true
+detailsCombat(true)
+assert(not toggle:IsEnabled() and not toggle.hoverLight:IsShown() and toggle:GetAlpha()<1 and line.fs:GetAlpha()==1)
 toggle:OnClick("LeftButton")
 assert(not live.drawer)
 COMBAT=false
+detailsCombat(false)
+assert(toggle:IsEnabled() and toggle.hoverLight:IsShown() and toggle:GetAlpha()==1)
+WC.Mouse = function() return false end
 local function choose(label)
     WC.ConvMenu.More()
     assert(WCConvMenu.list[WCConvMenu.sel][1]==label)
@@ -249,7 +262,9 @@ end
 choose("Show activity details")
 local f=live.drawer
 assert(body.y>y and f:IsVisible() and toggle.label:GetText()=="Hide (3)")
-for i,want in ipairs({"|A:common-icon-forwardarrow:12:12|a","|A:common-icon-redx:12:12|a","|A:common-icon-checkmark:12:12|a","Planning ||H"}) do
+assert(f.clip.clips and toggle.arrow.rotation==-math.pi/2)
+assert(f.thought:IsVisible() and f.thought:GetText():find("Planning ||H",1,true))
+for i,want in ipairs({"|A:common-icon-forwardarrow:12:12|a","|A:common-icon-redx:12:12|a","|A:common-icon-checkmark:12:12|a"}) do
     assert(f.lines[i].maxLines==1 and f.lines[i]:GetText():find(want,1,true))
 end
 assert(f.lines[1]:GetText():find("Reading ||T",1,true) and f.lines[1]:GetText():find("live"))
@@ -258,6 +273,20 @@ draft("draft extended")
 choose("Hide activity details")
 assert(not f:IsVisible() and body.y==y and body.fs:GetText()=="draft extended")
 toggle:OnClick("LeftButton")
+t.motion:Tick(0.2)
+local same=step(2,"Same label")
+activity({a,same,c,b},2,same.label)
+local travel=f.track.point[3]
+assert(travel>0 and f.lines[1]:GetAlpha()<1 and f.lines[2]:GetAlpha()==1)
+t.motion:Tick(0.045)
+local halfway=f.track.point[3]
+assert(halfway>0 and halfway<travel and f.lines[1]:GetAlpha()>0.45)
+activity({a,same,same,c,b},2,same.label)
+assert(f.track.point[3]>travel, "identical labels must still scroll and carry unfinished travel")
+t.motion:Tick(0.2)
+assert(f.track.point[3]==0 and not t.motion.roll and f.lines[1]:GetAlpha()==1)
+activity({a,same,same,c,b},2,same.label)
+assert(not t.motion.roll and f.lines[1]:GetAlpha()==1, "repeat snapshot restarted motion")
 local cap
 for count=8,30 do
     local steps={}
@@ -266,10 +295,13 @@ for count=8,30 do
     cap=cap or body.y
     assert(live.drawer==f and body.y==cap and body.fs:GetText()=="draft extended")
     assert(#f.lines==6 and f.lines[1]:GetText():find("Read "..count))
-    assert(f.lines[5]:GetText():find("+"..(count-4).." earlier steps",1,true))
-    assert(f.lines[6]:GetText():find("Checking"))
+    assert(f.earlier:GetText():find("+"..(count-4).." earlier steps",1,true))
+    assert(f.thought:GetText():find("Checking"))
 end
+assert(t.motion.roll and f.track.point[3]<=2*travel, "a burst ran past the two buffered lines")
 local function released()
+    assert(not t.motion.roll and f.track.point[3]==0 and not t.motion.ink[f.earlier])
+    assert(not f.earlier:IsVisible() and not f.thought:IsVisible())
     assert(not toggle:IsVisible() and not x:IsVisible() and not f:IsVisible())
     assert(not toggle.point and not x.point and not f.point and not x.job)
     assert(not toggle.label:IsVisible() and #f.textures==2)
@@ -292,7 +324,7 @@ WC.Jobs.Preview({kind=1,slot="",lead=11,attempt=1,round=1,revision=1,offset=0,to
 assert(not live.toggle and not live.drawer and live.body.fs:GetText()=="new")
 WC.Jobs.Preview({kind=0,slot="",lead=11,attempt=1,round=1,revision=1,phase=1,tool_event=0,
     caption="Thinking",detail="Again",steps={},total_steps=0,active_tools=0,active_helpers=0,thought="Again"})
-assert(live.drawer==f and f.lines[1]:GetText():find("Again"))
+assert(live.drawer==f and f.thought:GetText():find("Again"))
 t:Clear()
 released()
 assert(#t.rows==0 and live.head.released and live.line.released and live.body.released)
@@ -520,6 +552,16 @@ def window(extra=()):
     lua = luagame.runtime()
     luagame.strict(lua)
     lua.execute(WRAPPING)
+    lua.execute("""
+        local module = WC.Module
+        WC.Module = function(name, ...)
+            if name ~= "ActivityDetails" then return module(name, ...) end
+            return { On = function(_, event, fn)
+                assert(event == "COMBAT_CHANGED")
+                detailsCombat = fn
+            end }
+        end
+    """)
     luagame.gate(lua)
     engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
     child = re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine)
