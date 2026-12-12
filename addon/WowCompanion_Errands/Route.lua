@@ -1,31 +1,114 @@
--- Routing a plan of stops (WC.Errands.Route): the stops of a plan that may be
--- done in any order, ordered fastest by Polestar's travel times (nav.travel:
--- its route planner, flights, boats and passes) from where the player is now.
--- Jumps are ours to weigh, not Polestar's (its times count them only from the
--- player): every leg asked of Polestar starts at a point, so none includes
--- one, and the solve weighs each jump the character has (nav.jumps: the
--- Hearthstone, Teleport: Moonglade, a mage's cities, Astral Recall) on every
--- leg, as its cast plus the way from where it lands, as often as its cooldown
--- lets it, waiting for it where that is still faster. The order is exact
--- (every order weighed, Held-Karp, with when each jump is ready again kept),
--- never a guess. A routed plan is ordered again from where the player stands
--- each time one of its steps completes, and the arrow goes to the new first
--- stop. A step that must wait on another (`needs`: accept, then complete, then
--- turn in) is weighed only in orders that keep it after what it needs, so
--- several quest chains are routed together, interleaved where that is faster.
--- A step that can be done at any of several spots (an item any of its vendors
--- sells, an NPC with several spawns: WC.Errands.Spots) is a stop at whichever of
--- them makes the whole route fastest, weighed with the rest, and the spot chosen
--- is kept on it (`e.at`): the thread bought at the vendor beside the hand-in,
--- never across the world because one vendor was named first (2026-11-29).
---   WC.Errands.Route(plan) -> true | nil, why   order it, then aim the first stop
---   WC.Errands.RouteText(plan) -> the last solve: each leg's minutes and jump, the total
+-- Held-Karp over resolved destinations, precedence constraints and jump
+-- cooldowns. Times are provider estimates. The selected destination (including
+-- its floor evidence) stays with each leg, the errand and the aim.
 local E = WC.Errands
 local MAX = 4096 -- sets of stops done one solve may weigh (every set the needs allow)
 local state = WC.Kept("Errands/Route") -- the active solve and its polling frame
-local RETRIES = 3 -- askings again of a leg that came back empty
+-- Identity includes the service and its owner, then the exact spatial
+-- constraints. A map coordinate alone cannot identify a stop.
+local function keyPart(v)
+	if type(v) == "number" then return ("%.17g"):format(v) end
+	return tostring(v)
+end
+local function contact(p)
+	return table.concat({keyPart(p.c), keyPart(p.x), keyPart(p.y), keyPart(p.z), keyPart(p.ze),
+		keyPart(p.dataset), keyPart(p.a), keyPart(p.p), keyPart(p.radius)}, "/")
+end
+local function destination(e, p, kind, id, name)
+	local place, node = e.place, {}
+	for k, v in pairs(p) do node[k] = v end
+	node.npc, node.object = p.npc or place.npc, p.object or place.object
+	if kind then node[kind], node.name = id, name end
+	node.service = p.service or place.service or place.nearest or (place.sells and "vendor")
+	local contacts = {}
+	for i, surface in ipairs(p.surfaces or {}) do contacts[i] = contact(surface) end
+	table.sort(contacts)
+	node.stop = table.concat({keyPart(p.key), keyPart(p.entity), keyPart(node.npc), keyPart(node.object),
+		keyPart(node.service), keyPart(place.line), keyPart(p.map),
+		contact(p), p.world and contact(p.world) or "", table.concat(contacts, ",")}, ":")
+	return node
+end
 
-local function sameSpot(a, b) return a.map == b.map and a.x == b.x and a.y == b.y end
+-- Keep the provider's spawn intact. In particular, a vendor's contact
+-- belongs to that vendor, even at the same pin as another vendor.
+local function spots(e)
+	local p, out = e.place, {}
+	if not p then return out end
+	if p.map then return { destination(e, p) } end
+	if p.nearest then
+		local nav = WC.Use("nav")
+		local point = nav and nav.nearest and nav.nearest(p.nearest, p.line)
+		if point then out[1] = destination(e, point) end
+		return out
+	end
+	local src = WC.Use("itemSource")
+	local function add(kind, id, side)
+		local rec = src and src[kind] and src[kind](id)
+		if not rec or side and rec.faction and not rec.faction:find(side, 1, true) then return end
+		for _, spawn in ipairs(rec.spawns or {}) do
+			out[#out + 1] = destination(e, spawn, kind, id, rec.name)
+		end
+	end
+	if p.sells then
+		local faction = UnitFactionGroup("player")
+		local side = faction == "Horde" and "H" or faction == "Alliance" and "A"
+		if not side then return out end
+		local seen = {}
+		for _, row in ipairs(src and src.sources and src.sources(p.sells) or {}) do
+			if row.type == "vendor" and row.npc and not seen[row.npc] then
+				seen[row.npc] = true
+				add("npc", row.npc, side)
+			end
+		end
+	elseif p.npc then add("npc", p.npc)
+	elseif p.object then add("object", p.object) end
+	return out
+end
+
+-- A prerequisite without a location still blocks the next destination.
+local function applicable(e)
+	if not e or e.doneAt or E.Get(e.id) ~= e then return false end
+	for _, id in ipairs(e.needs or {}) do
+		local need = E.Get(id)
+		if not (need and need.doneAt) then return false end
+	end
+	return true
+end
+
+function E.CurrentStep(plan, withWhere)
+	for _, e in ipairs(E.Plan(plan)) do
+		if applicable(e) and (not withWhere or E.Where(e)) then return e end
+	end
+end
+
+local function aim(e, quiet)
+	if not applicable(e) then
+		if not quiet then WC.Problem("This step is not ready.") end
+		return
+	end
+	local p = E.Where(e)
+	local unknown = p and p.surfaces and not next(p.surfaces)
+	if unknown or not (p and p.map and p.x and p.y and WC.Aim.Can()) then
+		if WC.Aim.Holds("errands", e.id) then WC.Aim.Release("errands") end
+		if not quiet then WC.Problem(e.text .. (unknown and ": Destination floor unknown" or ": Navigation unavailable")) end
+		return
+	end
+	local pins, last = {}, nil
+	local function pin(step, point)
+		if not point or point.stop and last == point.stop then return end
+		local copy = {}
+		for k, v in pairs(point) do copy[k] = v end
+		copy.label = step.text
+		pins[#pins + 1], last = copy, point.stop
+	end
+	pin(e, p)
+	for _, other in ipairs(e.plan and E.Plan(e.plan) or {}) do
+		if other ~= e and not other.doneAt then pin(other, E.Where(other)) end
+	end
+	WC.Aim.Set("errands", e.id, pins, e.text)
+	if not quiet then WC.Say("Arrow: " .. e.text) end
+	return true
+end
 
 -- the sets of stops 1..n that can be done first (every stop's pre within the
 -- set), by size; nil when there are more than MAX
@@ -134,7 +217,7 @@ local function finish()
 	local order, total = solve(n, j.G, j.D, j.J, j.pre, j.layers)
 	if not order then
 		WC.Aim.Release("route")
-		WC.Say(("%s: Polestar finds no way through its stops%s."):format(j.plan,
+		WC.Say(("%s: No route through its stops%s."):format(j.plan,
 			#j.noway > 0 and (" (none to " .. table.concat(j.noway, ", ") .. ")") or ""))
 		return
 	end
@@ -148,14 +231,14 @@ local function finish()
 			if live(e) then
 				open[#open + 1] = e
 				seq[#seq + 1] = e
-				e.at = { map = node.map, x = node.x, y = node.y, name = node.name }
+				e.at = node
 			end
 		end
 		if #open > 0 then
-			firstOpen = firstOpen or open[1]
+			for _, e in ipairs(open) do if not firstOpen and applicable(e) then firstOpen = e end end
 			local text = open[1].text
 			if #open > 1 then text = ("%s (and %d more there)"):format(text, #open - 1) end
-			legs[#legs + 1] = { text = text, where = node.name,
+			legs[#legs + 1] = { text = text, where = node.name, destination = node,
 				jump = o.jump and j.J[o.jump].name, seconds = o.seconds }
 		end
 	end
@@ -193,13 +276,7 @@ local function finish()
 	if j.say then WC.Say(("%s: %d stops, about %s."):format(j.plan, #legs, E.MinutesText(total))) end
 end
 
-
--- the travel times, one a frame: several plans in one frame can come back
--- empty (measured 2026-11-25: after about ten in a frame every leg after
--- failed, all were found one a frame). One a frame still came back empty now
--- and then, answered when asked again, so an empty leg goes to the back and is
--- asked again once Polestar's 5 s hold on an empty answer is over, RETRIES times
--- before it is no way
+-- Poll pending work. Missing estimates cannot be priced as unreachable legs.
 local asker = state.frame or CreateFrame("Frame")
 state.frame = asker
 if not state.job then asker:Hide() end
@@ -214,24 +291,20 @@ asker:SetScript("OnUpdate", function()
 	if j.ask <= #j.asks then
 		local q = j.asks[j.ask]
 		local to = j.nodes[q.to]
-		if q.at and GetTime() < q.at then
-			-- only legs waiting out the hold are left: wait with them
-			for k = j.ask + 1, #j.asks do if not j.asks[k].at then
-				j.asks[j.ask], j.asks[k] = j.asks[k], q
-				return
-			end end
+		local s, why
+		if nav and nav.travel then
+			local from = q.from
+			s, why = nav.travel(from.map, from.x, from.y, to.map, to.x, to.y, from, to)
+		end
+		if state.job ~= j or not j.owns() then return end
+		if why == "busy" or why == "loading" then return end
+		if not s and why ~= "unreachable" then
+			state.job = nil
+			asker:Hide()
+			WC.Aim.Release("route")
+			WC.Problem(("%s: %s"):format(j.plan, why or "Travel estimate unavailable"))
 			return
 		end
-		local s, why = nav.travel(q.from.map, q.from.x, q.from.y, to.map, to.x, to.y)
-		if why == "busy" then return end
-		if not s and (q.tries or 0) < RETRIES then
-			q.tries, q.at = (q.tries or 0) + 1, GetTime() + 6
-			table.remove(j.asks, j.ask)
-			j.asks[#j.asks + 1] = q
-			return
-		end
-		-- no way, after asking again: that leg is never taken (another spot of
-		-- the stop may still be reachable); the solve says when none is
 		if not s then j.noway[#j.noway + 1] = to.name or "?" end
 		q.into[q.to] = s or math.huge
 		j.ask = j.ask + 1
@@ -243,8 +316,15 @@ asker:SetScript("OnUpdate", function()
 end)
 
 function E.Route(plan, quiet)
+	if state.job then
+		local previous = state.job
+		state.job = nil
+		asker:Hide()
+		if previous.owns() then WC.Aim.Release("route") end
+	end
+	E.SaveRoute(plan, nil)
 	local nav = WC.Use("nav")
-	if not (nav and nav.travel) then return nil, "routing needs Polestar's travel times (nav.travel)" end
+	if not (nav and nav.travel) then return nil, "Travel estimates unavailable" end
 	-- each open step and the spots it can be done at; a step with no place
 	-- (learn, craft) is done wherever, right after what it needs
 	local placed, loose, spotsOf, byId = {}, {}, {}, {}
@@ -254,11 +334,12 @@ function E.Route(plan, quiet)
 			if not e.place then
 				loose[#loose + 1] = e
 			else
-				local list = {}
+				local list, seen = {}, {}
 				for _, p in ipairs(E.Spots(e)) do
-					local dup
-					for _, q in ipairs(list) do if sameSpot(p, q) then dup = true break end end
-					if not dup then list[#list + 1] = p end
+					if not (p.map and p.x and p.y) then return nil, e.text .. ": unresolved destination" end
+					if p.surfaces and not next(p.surfaces) then return nil, e.text .. ": Destination floor unknown" end
+					local node = p.stop and p or destination(e, p)
+					if not seen[node.stop] then list[#list + 1], seen[node.stop] = node, true end
 				end
 				if #list == 0 then return nil, e.text .. ": no place found for it yet" end
 				placed[#placed + 1] = e
@@ -267,8 +348,6 @@ function E.Route(plan, quiet)
 		end
 	end
 	if #placed == 0 then return nil, "no open step with a place" end
-	local isLoose = {}
-	for _, e in ipairs(loose) do isLoose[e.id] = true end
 	-- every open step each one waits on, through the steps between
 	local after = {}
 	local function waits(e)
@@ -296,7 +375,7 @@ function E.Route(plan, quiet)
 	-- between two of them (an accept and a turn-in at one NPC)
 	local function key(list)
 		local t = {}
-		for _, p in ipairs(list) do t[#t + 1] = ("%d %.2f %.2f"):format(p.map, p.x, p.y) end
+		for _, p in ipairs(list) do t[#t + 1] = p.stop end
 		table.sort(t)
 		return table.concat(t, ";")
 	end
@@ -359,7 +438,7 @@ function E.Route(plan, quiet)
 	local nodes, G = {}, {}
 	for g, list in ipairs(groups) do
 		for _, p in ipairs(spotsOf[list[1].id]) do
-			nodes[#nodes + 1] = { map = p.map, x = p.x, y = p.y, name = p.name }
+			nodes[#nodes + 1] = p
 			G[#nodes] = g
 		end
 	end
@@ -376,7 +455,7 @@ function E.Route(plan, quiet)
 			local ga, gb = G[a], G[b]
 			local can = (a == 0 and before[gb] == 0)
 				or (a > 0 and ga ~= gb and band(before[ga], shl(1, gb - 1)) == 0)
-			if can and sameSpot(from, nodes[b]) then
+			if can and from.stop == nodes[b].stop then
 				D[a][b] = 0
 			elseif can then
 				asks[#asks + 1] = { from = from, to = b, into = D[a] }
@@ -398,11 +477,24 @@ function E.Route(plan, quiet)
 end
 
 function E.ResumeRoute(plan)
-	if E.Route(plan, true) then return end
+	local ok, why = E.Route(plan, true)
+	if ok then return end
+	if E.CurrentStep(plan) then WC.Problem(plan .. ": " .. why) end
 	WC.Aim.Release("route")
 	if E.Following() == plan then WC.Aim.Release("errands") end
 end
 WC.Aim.RestoreWith("route", E.ResumeRoute)
+
+-- Install guidance with the route's live providers. An updated flight chart
+-- invalidates every leg, including those already polled during this solve.
+local routing = WC.Module("ErrandsRouting")
+function routing:Enable()
+	E.Aim, E.Spots = aim, spots
+	self:Event("TAXIMAP_OPENED", function()
+		local plan = E.Following()
+		if plan and E.Routed(plan) then E.ResumeRoute(plan) end
+	end)
+end
 
 function E.RouteText(plan)
 	local r = E.RouteRecord(plan)

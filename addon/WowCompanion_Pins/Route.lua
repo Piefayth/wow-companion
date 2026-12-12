@@ -115,15 +115,17 @@ end
 local function surface()
 	return { shown = {}, old = {}, oldKey = {}, key = {}, tgt = poly(), disp = poly(), a = poly(), b = poly() }
 end
--- what a line is matched by in a morph: its continent, kind and start (made once a line)
+-- A change of stage, destination or floor is a cut, even when the projected
+-- lines coincide. The arrow may change a line's start in place.
 local keys = setmetatable({}, { __mode = "k" })
 local function keyOf(line)
 	local k = keys[line]
-	if not k then
-		k = line.c .. ":" .. line.kind .. ":" .. tostring(line.from or false) .. ":" .. tostring(line.later or false)
-		keys[line] = k
-	end
-	return k
+	if k and k.from == line.from then return k.value end
+	local last = line.pts[#line.pts] or line
+	local value = table.concat({line.c, line.kind, tostring(line.from or false), tostring(line.later or false),
+		line.map or "", line.key or "", tostring(last.dataset), last.a or "", last.p or "", last.z or "", last.ze or ""}, ":")
+	keys[line] = { from = line.from, value = value }
+	return value
 end
 -- a new way: each surface's lines as drawn become what the morph begins from
 local function morphFrom(s)
@@ -537,6 +539,7 @@ do
 		if not layer then
 			if not (WorldMapFrame and WorldMapFrame.GetCanvas) then return end
 			local canvas = WorldMapFrame:GetCanvas()
+			if not canvas then return end
 			layer = WC.ChildFrame("Frame", canvas, true)
 			layer:SetAllPoints(canvas)
 			p = pool(layer)
@@ -579,6 +582,7 @@ end
 function WCPins.Route(lines, marks)
 	local had = route.lines
 	route.lines = lines and #lines > 0 and lines or nil
+	for _, line in ipairs(lines or {}) do keys[line] = nil end
 	route.marks = route.lines and marks or nil
 	route.version = route.version + 1
 	-- a way drawn and another to draw: the new morphs from it

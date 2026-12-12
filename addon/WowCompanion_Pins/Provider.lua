@@ -7,8 +7,10 @@ local function builtinSet(layer, points)
 		if p.layer ~= layer then keep[#keep + 1] = p end
 	end
 	for _, pt in ipairs(points or {}) do
-		keep[#keep + 1] = { map = pt.map, x = pt.x, y = pt.y, f = pt.f, r = pt.r or 25, label = pt.label,
-			color = pt.color or GOLD, layer = layer }
+		local pin = {}
+		for k, v in pairs(pt) do pin[k] = v end
+		pin.color, pin.layer, pin.r = pt.color or GOLD, layer, pt.r or pt.radius
+		keep[#keep + 1] = pin
 	end
 	WCPins.Set(keep)
 	return true

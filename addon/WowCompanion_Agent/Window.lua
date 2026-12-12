@@ -584,7 +584,7 @@ local function buildTabs(frame, messages)
 		box:SetScript("OnTextChanged", function() revision = revision + 1; paintHint() end)
 		box:SetScript("OnEscapePressed", box.ClearFocus)
 		box:SetScript("OnTabPressed", function() WC.Window.StepConversation(IsShiftKeyDown() and -1 or 1) end)
-		local sending = {}
+		local sending, history = {}, nil
 		box:SetScript("OnEnterPressed", function(self)
 			local sentRevision = revision
 			local text = strtrim(self:GetText())
@@ -596,15 +596,16 @@ local function buildTabs(frame, messages)
 			local request = ("ask %s %s"):format(WC.Conversations.Wire(slot), text)
 			if sending[request] then return end
 			sending[request] = true
-			self:AddHistoryLine(text)
-			WowCompanion_Strip.Command(request, function(read)
+			if history ~= revision then self:AddHistoryLine(text) history = revision end
+			WowCompanion_Strip.Command(request, function(accepted, receipt)
 				sending[request] = nil
-				if read then
+				if accepted then
 					if revision == sentRevision and strtrim(self:GetText()) == text then self:SetText("") end
 					return
 				end
-				WC.Problem(("%s: the companion did not take your line: is it running on the PC? Check the draft in this conversation.")
-					:format(WC.Conversations.Label(slot)))
+				if revision == sentRevision and not (receipt and receipt.rejected) then
+					WC.Problem(("%s: acceptance unconfirmed. Press Enter to retry your draft."):format(WC.Conversations.Label(slot)))
+				end
 			end)
 		end)
 		return box

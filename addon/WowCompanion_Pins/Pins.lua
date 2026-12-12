@@ -23,6 +23,11 @@ WC.Saved("WowCompanion_Pins", "WowCompanionPinsDB")
 -- What outlives this file's second run (wow-companion dev-load; Engine.lua's header): the layers and their pieces, the
 -- minimap's ticker and the frames listening for login and the world map (WC.Kept)
 local K = WC.Kept("Pins")
+local function world(pin, nav)
+	local p = pin.world
+	if p then return p.c, p.x, p.y end
+	if nav and nav.world and pin.map and pin.x and pin.y then return nav.world(pin.map, pin.x, pin.y) end
+end
 do
 	-- How it works and what went wrong: docs/api-useful.md, "Minimap pins".
 	K.miniPool = K.miniPool or {}
@@ -86,10 +91,10 @@ do
 		-- world yards (north, west) from the nav capability, so the difference is
 		-- the offset
 		local nav = WC.Use("nav")
+		if not (nav and nav.here) then hideFrom(1) return end
 		local hc, pn, pw = nav.here()
 		for _, pin in ipairs(pins) do
-			local c, n, wv
-			if hc and pin.map then c, n, wv = nav.world(pin.map, pin.x or 0, pin.y or 0) end
+			local c, n, wv = world(pin, nav)
 			if c and c == hc then
 				local ox, oy = WCPins.OnMinimap(n, wv, pn, pw, scale, rotate, facing)
 				shown = shown + 1
@@ -152,11 +157,13 @@ do
 		WowCompanionPinsDB.pins = {}
 		follow()
 	end
-	WC.SettingsPage.Remove("Map", "Route style")
-	WC.SettingsPage.Remove("Map", "Route dot size")
-	WC.SettingsPage.Add({ kind = "button", section = "Clean up", order = 80, label = "Clear map pins", button = "Clear",
-		text = "Remove every pin on your minimap and world map.", onClick = WCPins.Clear })
-	K.boot = K.boot or CreateFrame("Frame")
+	if not K.boot then
+		WC.SettingsPage.Remove("Map", "Route style")
+		WC.SettingsPage.Remove("Map", "Route dot size")
+		WC.SettingsPage.Add({ kind = "button", section = "Clean up", order = 80, label = "Clear map pins", button = "Clear",
+			text = "Remove every pin on your minimap and world map.", onClick = function() WCPins.Clear() end })
+		K.boot = CreateFrame("Frame")
+	end
 	K.boot:RegisterEvent("PLAYER_LOGIN")
 	K.boot:SetScript("OnEvent", follow)
 	if K.miniLayer then follow() end
@@ -195,7 +202,7 @@ do
 		end
 	end
 	local function onMap(pin, shown)
-		local cont, n, w = WC.Use("nav").world(pin.map, pin.x or 0, pin.y or 0)
+		local cont, n, w = world(pin, WC.Use("nav"))
 		if not cont then return end
 		local okPos, mapID, pos = pcall(C_Map.GetMapPosFromWorldPos, cont, CreateVector2D(n, w), shown)
 		if not (okPos and pos and mapID == shown) then return end
@@ -252,6 +259,7 @@ do
 		if not layer then
 			if not (WorldMapFrame and WorldMapFrame.GetCanvas) then return end
 			local canvas = WorldMapFrame:GetCanvas()
+			if not canvas then return end
 			layer = WC.ChildFrame("Frame", canvas, true)
 			layer:SetAllPoints(canvas)
 			K.mapLayer = layer

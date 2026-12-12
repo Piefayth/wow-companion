@@ -9,8 +9,8 @@
 --   cell 5 on: the bytes, 3 per cell, zero padded
 -- Cells fill left to right along the bottom row, then rows upward.
 --   WowCompanion_Strip.Send(text, seconds)   a payload (a data read), queued
---   WowCompanion_Strip.Command(words, done)  a command for the companion, queued, none while it
---                                            is not heard; done(read) once read or given up
+--   WowCompanion_Strip.Command(words, done) returns the nonce. For ask and compact,
+--   success means the ledger accepted the request. Other commands report transport.
 WowCompanion_Strip = WowCompanion_Strip or {}
 WC.Strip = WowCompanion_Strip
 do
@@ -73,12 +73,7 @@ do
 		frame:Show()
 	end
 
-	-- One strip shows at a time; the rest wait their turn in order, so no strip
-	-- is drawn over another (two reads queued for a fight's end each failed, the
-	-- second drawn over the first, 2026-11-22). A strip with a key (a read's
-	-- "WCREQ <id>\n", a command's nonce) is taken down when the companion answers
-	-- `read` with that key, which it does the moment it has decoded it; any strip
-	-- gives way after its seconds (no companion, or no key).
+	-- One strip at a time. A receipt can retire only its own key.
 	local queue, showing = {}, nil -- showing: the entry drawn now
 	local function nextStrip()
 		if hideTimer then hideTimer:Cancel() end
@@ -90,6 +85,7 @@ do
 		local shown = showing
 		local ok, err = WC.Perf.Call("Link strip draw", draw, shown.text)
 		if not ok then
+			if shown.done then shown.done(false) end
 			geterrorhandler()(err)
 			return nextStrip()
 		end
@@ -99,8 +95,8 @@ do
 			nextStrip()
 		end)
 	end
-	local function enqueue(text, key, seconds, done)
-		queue[#queue + 1] = { text = text, key = key, seconds = seconds, done = done }
+	local function enqueue(text, key, seconds, done, request)
+		queue[#queue + 1] = { text = text, key = key, seconds = seconds, done = done, request = request }
 		if not showing then nextStrip() end
 	end
 	-- text: the payload (any bytes); seconds: how long it may wait to be read once
@@ -120,26 +116,66 @@ do
 		return #text
 	end
 
-	-- A command for the companion: "WCCMD <nonce> <words>" (src/requests.rs). A
-	-- fresh nonce for every draw gets a repeated command past the companion's
-	-- same-strip dedupe; one it never reads gives way after COMMAND_SECONDS.
-	-- done(read), when given, is told which. None is drawn while the companion is
-	-- not heard (WC.Link.Unheard): done(false) at once.
-	local COMMAND_SECONDS = 2.5
+	-- One retry identity per conversation and verb. A late ledger line can
+	-- still confirm the current draft after the strip has timed out.
+	local pending, serial = {}, 0
 	function WowCompanion_Strip.Command(words, done)
 		if WC.Link.Unheard() then
 			if done then done(false) end
 			return
 		end
-		local nonce = ("%d%04d"):format(time(), math.random(0, 9999))
-		enqueue(("WCCMD %s %s"):format(nonce, words), nonce, COMMAND_SECONDS, done)
+		local verb, slot = words:match("^(%S+) (%S+)")
+		local thread = (verb == "ask" or verb == "compact") and verb .. " " .. slot
+		local request = pending[thread]
+		if not request or request.words ~= words then
+			serial = serial + 1
+			request = { thread = thread, words = words, slot = slot == "main" and "" or slot,
+				key = ("%d%06d%06d"):format(time(), WowCompanionLinkDB and WowCompanionLinkDB.loads or 0, serial) }
+			if thread then pending[thread] = request end
+		elseif request.sending then
+			return request.key
+		end
+		request.sending, request.done = true, done
+		enqueue(("WCCMD %s %s"):format(request.key, words), request.key, 2.5, function(ok, inbox)
+			request.sending = false
+			if done then done(ok, inbox) end
+		end, request)
+		return request.key
+	end
+
+	function WowCompanion_Strip.Receipt(inbox)
+		local key = tostring(inbox.rejected or inbox.submission or inbox.key)
+		local visible = showing and showing.key == key
+		local request = visible and showing.request
+		if not visible then
+			for _, r in pairs(pending) do
+				if r.key == key then request = r break end
+			end
+		end
+		local thread = request and request.thread
+		local ok = not inbox.rejected
+		if thread then
+			ok = tonumber(inbox.job) ~= nil and (inbox.accepted == true or
+				(inbox.kind == "log" and tonumber(inbox.n) ~= nil))
+			if ok then
+				if pending[thread] == request then pending[thread] = nil end
+				if inbox.kind == "read" then inbox.slot = request.slot end
+			end
+		end
+		if visible then
+			local done = showing.done
+			nextStrip()
+			if done then done(ok, inbox) end
+		elseif thread and ok then
+			-- Acceptance may beat a queued retry.
+			for i, entry in ipairs(queue) do
+				if entry.key == key then table.remove(queue, i) break end
+			end
+			if request.done then request.done(true, inbox) end
+		end
 	end
 	WC.Link.Handle("read", function(inbox)
-		local key = tostring(inbox.key)
-		if showing and showing.key == key then
-			if showing.done then showing.done(true) end
-			nextStrip()
-		end
-		return "read: " .. key
+		WowCompanion_Strip.Receipt(inbox)
+		return "read: " .. tostring(inbox.key)
 	end)
 end

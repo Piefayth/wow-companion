@@ -113,7 +113,14 @@ end
 function M:Apply(inbox)
 	local slot = inbox.slot
 	local id = tonumber(inbox.job)
-	if id and inbox.state then self:advance(id, slot, inbox.state) end
+	-- A bare read acknowledges bytes only. The accepted read has no state
+	-- on the wire and may follow the numbered line or even a running job.
+	if inbox.kind == "read" then
+		if inbox.accepted ~= true or not slot then return end
+		self:advance(id, slot, "queued")
+	elseif id and inbox.state then
+		self:advance(id, slot, inbox.state)
+	end
 	for _, e in ipairs(type(inbox.list) == "table" and inbox.list or {}) do
 		if type(e) == "table" and tonumber(e.job) then self:advance(tonumber(e.job), e.slot or slot, e.state) end
 	end
