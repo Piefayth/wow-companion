@@ -313,6 +313,18 @@ def heartbeat():
 
 
 def main():
+    sim = Sim(random.Random(0))
+    m = sim.m
+    receipt = sim.lua.table_from(dict(kind="read", key="1", job=123, slot="l1"))
+    m.Apply(m, receipt)
+    assert m.Job(m, 123) is None
+    receipt.accepted = True
+    m.Apply(m, receipt)
+    assert m.Job(m, 123).state == "queued" and not m.Running(m, "l1")
+    m.Apply(m, sim.lua.table_from(dict(kind="progress", job=123, slot="l1", state="running")))
+    m.Apply(m, receipt)
+    assert m.Running(m, "l1")
+
     problems = heartbeat()
     for line in problems:
         print("heartbeat:", line)
@@ -320,12 +332,12 @@ def main():
     base = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     failed = 0
     for seed in range(base, base + runs):
-        problems = one(seed)
-        if problems:
+        failures = one(seed)
+        if failures:
             failed += 1
             if failed <= 8:
                 print(f"seed {seed}:")
-                for line in problems:
+                for line in failures:
                     print("   ", line)
     print(f"{runs - failed}/{runs} schedules held every invariant; the heartbeat's "
           + ("failed" if problems else "held"))

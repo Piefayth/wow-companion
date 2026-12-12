@@ -342,6 +342,7 @@ local handlers = {}
 -- A line for the conversation window. Opens it out of combat so a reply is not
 -- missed, but never steals the screen mid-fight.
 function handlers.log(inbox)
+	if inbox.submission then WC.Strip.Receipt(inbox) end
 	local text = inbox.text or ""
 	local who = inbox.who or "claude"
 	local lines = 0

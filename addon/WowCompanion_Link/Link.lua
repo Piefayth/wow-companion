@@ -236,10 +236,9 @@ function handlers.status(inbox)
 	return "status: mic " .. tostring(mic)
 end
 
--- With the agents off (dictation only), what would be a conversation line (a
--- clip that sent nothing, a reconnected headset, a crash) comes as a notice, a
--- chat line, as an answer to the press. With the agents on it is never sent.
+-- A refusal releases its command immediately. The PC supplies the reason.
 function handlers.notice(inbox)
+	if inbox.rejected then WowCompanion_Strip.Receipt(inbox) end
 	local text = tostring(inbox.text or "")
 	WC.Say("|cffff7777" .. text .. "|r")
 	return "notice shown"

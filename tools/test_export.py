@@ -1,6 +1,6 @@
 """The export and its live reads (python -I tools/guard.py tools/test_export.py; needs lupa).
 
-Loads the real Chords.lua and Export.lua on a stand-in of the game (the bars, macros and bags as Lua tables) and
+Loads the real LiveValue.lua, Chords.lua and Export.lua on a stand-in of the game (the bars, macros and bags as Lua tables) and
 holds the one writer to both of its readers: every heading of the export is a section, exactly
 WowCompanion_ExportText(that section) for the same state and clock; every heading says when it was
 read and the live read that gives it now, so an agent on a section of the character file knows
@@ -42,6 +42,8 @@ WC = {
 	-- Core's item names (ItemNames.lua): the game's, here every item's
 	ItemName = function(id) return (C_Item.GetItemInfo(id)) end,
 }
+function GetProfessions() return nil, 2 end
+function GetProfessionInfo(index) assert(index == 2) return "Mining", nil, 42, 75 end
 function GetBuildInfo() return "1.60.1", "99" end
 function HasAction(slot) return SLOTS[slot] ~= nil end
 function GetActionInfo(slot) local s = SLOTS[slot] if s then return s[1], s[2], s[3] end end
@@ -80,6 +82,7 @@ Enum = { SpellBookSpellBank = { Player = 0 } }
 def main():
     lua = luagame.runtime()
     lua.execute(GAME)
+    lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion", "LiveValue.lua"), encoding="utf-8").read())
     lua.execute(open(CHORDS, encoding="utf-8").read())
     lua.execute("WC.Chords.actionFrames = function() return FRAMES end")  # the frames drawing slots
     lua.execute(open(FILE, encoding="utf-8").read())
@@ -93,6 +96,7 @@ def main():
     lua.execute("WC.Export.Context()")
     export = lua.eval("WowCompanionAgentDB.context")
     want("the export failed nowhere", lua.eval("WowCompanionAgentDB.exportFailures"), None)
+    assert "Mining 42/75" in lua.eval('WowCompanion_ExportText("skills")')
     told = lua.eval('WowCompanion_ExportText("bars")')
     if not told.startswith('no section "bars"; the sections: '):
         fails.append(f"an unknown section is not told the sections: {told!r}")
