@@ -2064,7 +2064,14 @@ local function into(key)
 	tool:Press()
 	local ms = debugprofilestop() - t
 	if ms > 8 then slow[#slow + 1] = ("into %s %.1f ms"):format(key, ms) end
-	frames(30, key)
+	-- A cached shelf publishes its replacement in the background without
+	-- showing a progress bar. Drain the same work queue for fresh and cached shelves.
+	local runner = WC.Kept("Background").runner
+	for _ = 1, 600 do
+		if not runner:IsShown() and not tool.wait then return end
+		frames(1, key)
+	end
+	error(key .. " never finished preparing its rows")
 end
 into("shelves")
 local classes = {}

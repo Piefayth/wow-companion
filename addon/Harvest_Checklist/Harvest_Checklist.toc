@@ -36,5 +36,7 @@ BookListModel.lua
 Fused.lua
 BookMap.lua
 BookGuide.lua
+BookList.lua
+BookPreview.lua
 BookTab.lua
 Provide.lua

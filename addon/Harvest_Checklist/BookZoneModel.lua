@@ -372,15 +372,16 @@ end
 -- section saying so; the master there its door), points of interest (the game's name; the map it leads
 -- into, its door; the faction it belongs to), graveyards (whether one can be chosen) and dungeon
 -- entrances (Zone.entrancesOn), values in columns
-function Zone.placeFill(it) it.placed = P.pointsPlace(it.map, it.points) end
+local function locate(it) it.placed = P.pointsPlace(it.map, it.points) end
 function Zone.mapSections(map)
 	local out = {}
 	-- each a place on the map, its spot made when its row is first painted (a zone's list holds dozens;
 	-- the preview reads it then)
 	local function place(key, name, r, values, go, atlas)
 		local show = not go and r.x and r.y and C.Map(map) and "map" or nil
-		return { key = key, name = name, right = "", cols = #values > 0 and values or nil, map = map, go = go, command = show, actWords = show and "Show on map", atlas = atlas,
-			points = (r.x and r.y) and { r } or nil, fill = Zone.placeFill }
+		return { key = key, name = name, right = "", cols = #values > 0 and values or nil, map = map, go = go, atlas = atlas,
+			kind = show and "command", action = show and { command = show, words = "Show on map" },
+			points = (r.x and r.y) and { r } or nil, resolve = locate }
 	end
 	local function section(label, rows, titles)
 		if #rows == 0 then return end
@@ -460,12 +461,12 @@ function Zone.zoneQuestRows(map)
 		out[#out + 1] = { key = "quest:" .. q, quest = q, name = c and c.title or "A quest the game has not sent yet", atlas = ART.quest,
 			right = join({ c and c.level and c.level > 0 and ("level %d"):format(c.level) or nil, z.area and (R.AreaName(z.area) or ("area %d"):format(z.area)) or nil,
 				Fmt.otherSide(c and c.side) }, "  "),
-			level = c and c.level or 0, link = { quest = q }, go = P.thing("quest:" .. q), dim = true, fill = Zone.zoneQuestFill }
+			level = c and c.level or 0, link = { quest = q }, go = P.thing("quest:" .. q), dim = true, resolve = Zone.questName }
 	end
 	table.sort(out, function(a, b) return a.level < b.level or (a.level == b.level and (a.name < b.name or (a.name == b.name and a.key < b.key))) end)
 	return out
 end
-function Zone.zoneQuestFill(it) it.name = questTitle(it.quest) or it.name end
+function Zone.questName(it) it.name = questTitle(it.quest) or it.name end
 -- What other players recorded of quest q (Claims.lua), each section under the label of the page's own
 -- it joins (Zone.questSections): its levels and the quests before and after it, what it asks (each
 -- objective's thing and count), what it gives, who gives and takes it where ours lack them

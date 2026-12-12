@@ -108,7 +108,7 @@ local function macroSurface(tool, marker, viewport)
 		local function valid()
 			local m = marker
 			return m:IsVisible() and m.action and m.action.secure and (not m.action.confirm or m.action.confirmed) and not m.action.disabled and m.page == tool:Top()
-				and WC.Mouse() and not InCombatLockdown()
+				and WC.Mouse() and not WC.InCombat() and not InCombatLockdown()
 		end
 		function b:Disarm() self.down, self.downButton = nil, nil end
 		b:HookScript("OnMouseDown", function(self, button)
@@ -254,14 +254,14 @@ local function buttonAt(buttons, i, parent, owner, action)
 	local b = buttons[i] or verbButton(parent, owner)
 	buttons[i] = b
 	b:ClearAllPoints()
-	b:SetLabel(action.label)
+	b:SetLabel(action.label, action.also)
 	b:SetEnabled(not action.disabled and not WC.Row.Fight(action))
 	b:Show()
 	return b
 end
 
 function WC.PageHeader(head, opts)
-	local h = {}
+	local h = { buttons = {} }
 	local back = WC.ChildFrame("Button", head, true)
 	WC.MarkIgnored(back)
 	local arrow = back:CreateTexture(nil, "ARTWORK")
@@ -273,7 +273,7 @@ function WC.PageHeader(head, opts)
 	local caption = S.Font(back, S.FONT.caption)
 	caption:SetPoint("LEFT", arrow, "RIGHT", 2, S.HeadLine(S.SIZE.caption))
 	caption:SetWordWrap(false)
-	h.back, h.trail = back, S.Trail(head, opts.pick)
+	h.back, h.backText, h.trail = back, caption, S.Trail(head, opts.pick)
 	if opts.indicators then h.indicators = S.HeadIndicators(head, opts.indicators) end
 	h.state = S.Font(head, S.FONT.row)
 	h.age = S.Font(head, S.FONT.caption)
@@ -281,14 +281,19 @@ function WC.PageHeader(head, opts)
 	h.progress = S.Progress(head)
 	h.progress:SetHeight(18)
 	h.progress:Hide()
-	local buttons = {}
+	local buttons = h.buttons
 	function h:Draw(names, words, age, statusWidth, verbs, backText)
 		local x = opts.inset or 0
 		if self.indicators then x = x + self.indicators:Draw() end
 		back:ClearAllPoints()
 		back:SetPoint("LEFT", head, "LEFT", x - 6, 0)
+		caption:SetShown(backText ~= nil)
+		caption:SetWidth(0)
 		caption:SetText(backText or "")
-		local bw = 24 + (backText and caption:GetStringWidth() + 2 or 0)
+		-- Keep the original Compendium cross-trail label cap.
+		local title = math.min(140, caption:GetStringWidth())
+		caption:SetWidth(title)
+		local bw = 24 + (backText and title + 2 or 0)
 		back:SetSize(bw, 24)
 		back:SetShown(#names > 1)
 		if #names > 1 then x = x + bw end
@@ -302,7 +307,11 @@ function WC.PageHeader(head, opts)
 			taken = taken + b:GetWidth() + GAP
 		end
 		for i = #(verbs or {}) + 1, #buttons do buttons[i]:Hide() end
-		local slot = statusWidth == true and STATUS_W or statusWidth or 0
+		-- Nav.Fold reduces a deep trail to its first crumb, fold and title.
+		-- Limit the status by that geometry, independent of its current words.
+		local available = head:GetWidth() - x - taken - GAP
+		local minimum = self.trail:MinWidth(math.min(#names, 3))
+		local slot = math.min(statusWidth == true and STATUS_W or statusWidth or 0, math.max(0, available - minimum))
 		self.state:SetWidth(0)
 		self.state:SetText(words or "")
 		local sw = math.min(slot, self.state:GetStringWidth())
@@ -316,7 +325,7 @@ function WC.PageHeader(head, opts)
 			f:SetWidth(math.max(1, slot - left))
 		end
 		self.age:SetText(age or "")
-		local room = math.max(1, head:GetWidth() - x - taken - slot - GAP)
+		local room = math.max(1, available - slot)
 		self.trail:Lay(WC.Nav.Fold(names, function(texts) return self.trail:Fits(texts, room) end), x, room)
 	end
 	return h

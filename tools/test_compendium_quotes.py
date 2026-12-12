@@ -65,7 +65,7 @@ u.shift:SetSize(WIDTH,360);u.lay()
 item(101); item(102); local req=pending[#pending]
 assert(#pending==2 and req.id==102)
 local fixed, chartHeight=shape(), u.chart:GetHeight()
-if not MOUSE then local _,s=row("price:history"); u.choose(s.stop) end
+if not MOUSE then local _,s=row("price:history"); HarvestChecklist.BookList.choose(s.stop) end
 local function stable()
     C.BookRedraw(); assert(shape()==fixed,"quote moved item rows")
     assert(u.chart:GetHeight()==chartHeight,"quote resized preview")
@@ -83,13 +83,13 @@ local stamp="Checked "..date("%b %d, %H:%M:%S",t)
 assert(row("head:Price").right==stamp)
 assert(u.facts[1]:GetText()==stamp..": 25c each")
 local refresh=row("price:refresh")
-local function reload() u.runCommand(refresh) end
-reload();stable();state("Reading listings");assert(not row("price:refresh").command)
+local function reload() u.cross.Plain(refresh) end
+reload();stable();state("Reading listings");assert(not WC.Row.Action(row("price:refresh")))
 assert(#pending==3); local changed=pending[3]
 reload();assert(#pending==3,"old action reissued request")
 changed.done(nil,"timeout");stable();state("No current quote")
 assert(row("head:Price").right~=stamp)
-local function retry() u.runCommand(row("price:refresh"));return pending[#pending] end
+local function retry() u.cross.Plain(row("price:refresh"));return pending[#pending] end
 answer(retry(),t,nil,0,true);stable();state("None listed")
 answer(retry(),t,nil,nil,true);stable();state("No buyout seen")
 answer(retry(),t,nil,0,false);stable();state("No buyout seen")
@@ -170,7 +170,7 @@ function doors()
     for i,r in ipairs(u.items) do
         if r.go and r.go.kind=="link" then
             local before=#OPENED
-            u.cross(u.slots[i].stop)
+            u.cross.Plain(r)
             said[#said+1]=r.key..(#OPENED>before and ">"..OPENED[#OPENED] or ">nothing")
         end
     end

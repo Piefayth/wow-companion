@@ -203,14 +203,19 @@ def compendium_violations(files):
     """The Compendium's module references must follow its .toc, including reads inside functions."""
     modules = {path[:-4] for path in files if path.startswith("Book") or path == "Fused.lua"}
     modules.update(("BookNav", "BookUI"))
+    ui = {"BookMap", "BookGuide", "BookList", "BookPreview", "BookTab", "BookNav", "BookUI"}
     loaded = set()
     for path, source in files.items():
         loaded.add(path[:-4])
         if path == "BookTab.lua":
             loaded.update(("BookNav", "BookUI"))
         reads = set(re.findall(r"\b(?:C|HarvestChecklist)\.(\w+)", source))
-        for module in sorted((reads & modules) - loaded):
-            yield f"forward reference Harvest_Checklist/{path} -> {module}"
+        model = path.endswith("Model.lua") or path in ("BookStore.lua", "BookPlaces.lua", "BookMarket.lua", "BookIndex.lua")
+        for module in sorted(reads & modules):
+            if model and module in ui:
+                yield f"model reads UI Harvest_Checklist/{path} -> {module}"
+            elif module not in loaded:
+                yield f"forward reference Harvest_Checklist/{path} -> {module}"
 
 
 def addon_violations(parts):

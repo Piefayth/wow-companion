@@ -47,9 +47,9 @@ local function tick()
     local due=TIMERS; TIMERS={}; for _,fn in ipairs(due) do fn() end
 end
 local function row(key)
-    for _,b in ipairs(u.rowPool) do if b:IsVisible() and b.item.key==key then return b end end
+    for _,b in ipairs(u.rowPool) do if b:IsVisible() and b.entry.key==key then return b end end
 end
-local function home() assert(c.BookList()=="home" and n:Depth()==1) end
+local function home() assert(c.BookSet()=="home" and n:Depth()==1) end
 local function activate(b)
     assert(b and b.stop,"painted row not actionable")
     if MOUSE then
@@ -62,8 +62,8 @@ local function activate(b)
             if b.isLit then break end
             p.pad.move(0,b.stop<u.sel and -1 or 1)
         end
-        assert(b.isLit and u.padStop()==b.stop,"target is not the lit row")
-        if b.item.box then
+        assert(b.isLit and HarvestChecklist.BookList.padStop()==b.stop,"target is not the lit row")
+        if b.entry.kind=="field" then
             local prompt
             for _,v in ipairs(p.pad.prompts()) do if v[1]=="PAD1" then prompt=v[2] end end
             assert(b.field.lit[1]:IsShown() and prompt=="Search")
@@ -96,7 +96,7 @@ for i=1,6000 do
     if row("item:159") and fx.query=="claimed cloth" then break end
     pending("claimed cloth")
     assert(not row("item:159"),"published a hit for the wrong query")
-    if u.status:IsVisible() then waited=waited+1 end
+    if u.header.progress:IsVisible() then waited=waited+1 end
     tick()
 end
 assert(waited>0 and row("item:159") and fx.query=="claimed cloth","cold hit never published")
@@ -112,7 +112,7 @@ assert(row("item:200") and not row("item:159") and fx.query=="ware 200","second 
 box:GetScript("OnEnterPressed")(box); released()
 activate(row("item:200")); assert(n:Top().place.key=="item:200" and n:Depth()==2)
 tick()
-if MOUSE then assert(u.back:IsVisible()); u.back:GetScript("OnClick")(u.back) else p.pad.circle() end
+if MOUSE then assert(u.header.back:IsVisible()); u.header.back:GetScript("OnClick")(u.header.back) else p.pad.circle() end
 tick(); home(); assert(row("item:200") and fx.want=="ware 200")
 edit(); assert(box:GetText()=="ware 200" and caret==#"ware 200")
 box:ClearFocus(); released()

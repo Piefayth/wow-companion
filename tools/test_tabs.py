@@ -30,7 +30,7 @@ def foot(window):
     15 px of a 22 px box at 20)."""
     style = open(os.path.join(ROOT, "addon", "WowCompanion", "Style.lua"), encoding="utf-8").read()
     conv = open(os.path.join(ROOT, "addon", "WowCompanion_Agent", "ConvList.lua"), encoding="utf-8").read()
-    book = open(os.path.join(ROOT, "addon", "Harvest_Checklist", "BookTab.lua"), encoding="utf-8").read()
+    book = open(os.path.join(ROOT, "addon", "Harvest_Checklist", "BookList.lua"), encoding="utf-8").read()
 
     def num(pattern, text, group=1):
         return float(re.search(pattern, text).group(group))
@@ -58,7 +58,8 @@ def foot(window):
     inside("the band's title", faces["title"] * 20 / 22, band)
     pad, icon = num(r"local PAD, GAP, INSET = ([\d.]+)", style), num(r"local ICON = ([\d.]+)", style)
     inside("a row's icon", icon, 2 * pad + faces["row"])
-    inside("a Compendium row's icon", 24, num(r"local ROW_H, HEAD_H = ([\d.]+)", book))
+    assert "local ROW_H, HEAD_H = S.SIZE.row + 2 * WELL_PAD" in book
+    inside("a Compendium row's icon", 24, faces["row"] + 2 * num(r"Style\.PANEL_PAD = ([\d.]+)", style))
     inside("a chip's word", ink(faces["caption"]), num(r"Style\.CHIP_H = ([\d.]+)", style))
     up, head = num(r"local PLAQUE_W, PLAQUE_H, PLAQUE_UP = [\d.]+, [\d.]+, ([\d.]+)", window), num(r"local IDLE_HEAD = ([\d.]+)", window)
     inside("a top tab's name", ink(faces["row"]), up - head)

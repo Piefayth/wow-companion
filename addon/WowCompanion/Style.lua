@@ -1435,7 +1435,8 @@ function Style.Count(n)
 	return BreakUpLargeNumbers and BreakUpLargeNumbers(n) or tostring(n)
 end
 -- Use the StateRow distance format on each track's own face.
-Style.YARD_SAMPLE = "99,999 yd"
+Style.COUNT_SAMPLE = "99,999"
+Style.YARD_SAMPLE = Style.COUNT_SAMPLE .. " yd"
 function Style.Yards(d) return Style.Count(d) .. " yd" end
 -- what a table's cell shows where its value is not known (the Compendium's own mark for the unknown):
 -- a column asked for never leaves a table because nothing fills it (the player, 2026-12-11)
@@ -4178,6 +4179,11 @@ local BUTTON_VERSION = 1 -- make_button_art.py's VERSION
 -- fit the room; trail:Lay(crumbs, x, room); trail.buttons, each its crumb's (b.text, b.crumb).
 function Style.Trail(parent, pick)
 	local trail = { buttons = {} }
+	-- Reserve a title-width glyph per crumb and the original chevron spacing.
+	local sep = 18
+	function trail:MinWidth(n)
+		return n * Style.SIZE.title + math.max(0, n - 1) * sep
+	end
 	local measure = parent:CreateFontString(nil, "OVERLAY", Style.FONT.title)
 	measure:Hide()
 	function trail:Fits(texts, room)
@@ -4185,7 +4191,7 @@ function Style.Trail(parent, pick)
 		for i, t in ipairs(texts) do
 			measure:SetFontObject(i == #texts and Style.FONT.title or Style.FONT.caption)
 			measure:SetText(t)
-			w = w + measure:GetStringWidth() + 18
+			w = w + measure:GetStringWidth() + (i > 1 and sep or 0)
 		end
 		return w <= room
 	end
@@ -4201,7 +4207,22 @@ function Style.Trail(parent, pick)
 		Style.Hover(b)
 		return b
 	end
+	local function link(b, c, last)
+		b.crumb = not last and (c.at or c.place or c.back) and c or nil
+		Style.Inert(b, b.crumb == nil)
+	end
 	function trail:Lay(crumbs, x, room)
+		-- A list refresh may replace the links without changing a single glyph.
+		local same = x == self.x and room == self.room and #crumbs == self.count
+		for i, c in ipairs(crumbs) do
+			if not same then break end
+			local b = self.buttons[i]
+			local path, size, flags = b.text:GetFont()
+			same = b.label == c.text and b.path == path and b.size == size and b.flags == flags
+			if same then link(b, c, i == #crumbs) end
+		end
+		if same then return end
+		self.x, self.room, self.count = x, room, #crumbs
 		local maxRight = x + room
 		for i = 1, math.max(#crumbs, #self.buttons) do
 			local b, c = self.buttons[i], crumbs[i]
@@ -4211,18 +4232,21 @@ function Style.Trail(parent, pick)
 					self.buttons[i] = b
 				end
 				local last = i == #crumbs
+				link(b, c, last)
 				b.text:SetFontObject(last and Style.FONT.title or Style.FONT.caption)
 				b.colour = { b.text:GetTextColor() }
 				b.text:SetWidth(0)
 				b.text:SetText(c.text)
+				b.label = c.text
+				b.path, b.size, b.flags = b.text:GetFont()
 				local drop = last and Style.HeadLine() or Style.HeadLine(Style.SIZE.caption)
 				b.text:ClearAllPoints()
 				b.text:SetPoint("LEFT", 0, drop)
-				b.crumb = not last and (c.at or c.place or c.back) and c or nil
-				Style.Inert(b, b.crumb == nil)
 				local w = math.max(8, b.text:GetStringWidth())
-				if last and x + w > maxRight then
-					w = math.max(20, maxRight - x)
+				local remaining = #crumbs - i
+				local limit = maxRight - x - remaining * (Style.SIZE.title + sep)
+				if w > limit then
+					w = math.max(1, limit)
 					b.text:SetWidth(w)
 				end
 				b:SetSize(w, Style.HEAD_H)
@@ -4235,7 +4259,7 @@ function Style.Trail(parent, pick)
 					b.sep:ClearAllPoints()
 					b.sep:SetPoint("LEFT", parent, "LEFT", x + 5, drop)
 					b.sep:Show()
-					x = x + 18
+					x = x + sep
 				else
 					b.sep:Hide()
 				end

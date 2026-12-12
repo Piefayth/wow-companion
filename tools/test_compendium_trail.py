@@ -27,7 +27,7 @@ local function frames()
 	end
 end
 frames()
-UI.trail.w = 4000 -- room for every crumb: the fold is test_nav's
+UI.page.host.head.w = 4000 -- room for every crumb: the fold is test_nav's
 local problems = {}
 local function plain(t) return (t:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
 local function name(place) return plain(C.BookPlaces.name(place)) end
@@ -35,8 +35,8 @@ local function name(place) return plain(C.BookPlaces.name(place)) end
 local function shown()
 	C.BookRedraw()
 	local got = {}
-	for _, b in ipairs(UI.crumbs) do if b.shown then got[#got + 1] = plain(b.text.text) end end
-	local back = UI.backText.shown and plain(UI.backText.text) or nil
+	for _, b in ipairs(UI.header.trail.buttons) do if b.shown then got[#got + 1] = plain(b.text.text) end end
+	local back = UI.header.backText.shown and plain(UI.header.backText.text) or nil
 	local circle
 	for _, p in ipairs(page.pad.prompts()) do if p[1] == "PAD2" then circle = p[2] end end
 	return table.concat(got, " > "), back, circle
@@ -51,7 +51,7 @@ end
 local function home() nav:Reset(); C.BookRedraw() end
 local function go(place) UI.push(place); frames() end
 local function crumb(text)
-	for _, b in ipairs(UI.crumbs) do
+	for _, b in ipairs(UI.header.trail.buttons) do
 		if b.shown and plain(b.text.text) == text then b.scripts.OnClick(b); frames(); return end
 	end
 	problems[#problems + 1] = "no crumb " .. text
