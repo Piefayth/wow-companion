@@ -36,6 +36,8 @@ local function region(parent)
 	return setmetatable({ parent = parent, w = 400, h = 300, text = "" }, Region)
 end
 local methods = {
+	GetAlpha = function(s) return s.alpha or 1 end, SetAlpha = function(s, a) s.alpha = a end,
+	SetScript = function(s, k, f) s[k] = f end,
 	GetWidth = function(s) return s.w end, GetHeight = function(s) return s.h end,
 	SetWidth = function(s, w) s.w = w end, SetHeight = function(s, h) s.h = h end,
 	SetSize = function(s, w, h) s.w, s.h = w, h end,
@@ -782,6 +784,7 @@ def main():
         sys.exit("WC.ChildFrame not found in Engine.lua")
     lua.execute(child.group(0))
     for path in (os.path.join(CORE, "ItemNames.lua"), os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"),
+                 os.path.join(AGENT, "Motion.lua"),
                  os.path.join(AGENT, "Transcript.lua")):
         lua.execute(open(path, encoding="utf-8").read())
     made = lua.execute(DRAW)
@@ -797,6 +800,7 @@ def main():
     for path in (os.path.join(CORE, "ItemNames.lua"), os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "Nav.lua"),
                  os.path.join(CORE, "Chart.lua"), os.path.join(CORE, "Lines.lua"), os.path.join(CORE, "MapView.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Row.lua"), os.path.join(CORE, "PageChrome.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "ToolMouse.lua"),
                  os.path.join(MARKET, "Market.lua"), os.path.join(MARKET, "Mail.lua"),
+                 os.path.join(AGENT, "Motion.lua"),
                  os.path.join(AGENT, "Transcript.lua"), os.path.join(AGENT, "ConvList.lua"), os.path.join(AGENT, "Window.lua"),
                  os.path.join(AGENT, "WindowKeys.lua")):
         hl.execute(open(path, encoding="utf-8").read())

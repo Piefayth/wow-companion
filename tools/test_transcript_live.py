@@ -34,6 +34,14 @@ local live = t:AddLive("Claude", "0s  reading")
 local below = t.height
 t:SetLive(live, "Reading", "Claude", ("A paragraph.\n\n"):rep(100))
 assert(t.height > below and live.line.fs:GetText()=="Reading")
+local fs = live.body.fs
+assert(fs:GetAlpha() < 1)
+t.content:OnHide()
+assert(fs:GetAlpha()==1 and not t.content.OnUpdate)
+t:SetLive(live, "", "Claude", "replacement")
+assert(fs:GetAlpha()<1)
+t:Clear()
+assert(fs:GetAlpha()==1 and not t.content.OnUpdate and not next(t.motion.ink))
 return "grew"
 """
 
@@ -167,6 +175,10 @@ ATOMIC = r"""
 local window=WC.Companion.window()
 local t=window.messages
 local offset,visible=0,true
+strlenutf8=function(s) return select(2,s:gsub("[^\128-\191]", "")) end
+local function frame(dt)
+    if t.content.OnUpdate then t.content:OnUpdate(dt) end
+end
 t.scroll.GetVerticalScrollRange=function() return math.max(0,t.content:GetHeight()-55) end
 t.scroll.SetVerticalScroll=function(_,y) offset=y end
 t.scroll.GetVerticalScroll=function() return offset end
@@ -220,17 +232,33 @@ local rendered=live.body.fs:GetText()
 for _,word in ipairs({"|cffffd100Heading","•","|cfff4ecdcBold","|cff9ad5ffcode","||T"}) do
     assert(rendered:find(word,1,true),word)
 end
-assert(height<t.height and offset==t.scroll:GetVerticalScrollRange())
+local from=offset
+local goal=t.scroll:GetVerticalScrollRange()
+assert(height<t.height and from<goal)
+frame(0.04)
+assert(offset>from and offset<goal and live.body.fs:GetAlpha()<1)
+frame(0.15)
+assert(offset==t.scroll:GetVerticalScrollRange() and live.body.fs:GetAlpha()==1)
+assert(not t.content.OnUpdate)
 assert(live.head.fs:GetText():find("2 tools") and live.head.fs:GetText():find("1 helper"))
 WC.Send("STREAM_VIEW",{kind=0,slot="",lead=10,attempt=1,round=0,revision=4,phase=2,
     caption="Reading Stream.lua",detail="Reading Stream.lua\nDone: Searching |T",active_tools=1,active_helpers=0})
 assert(live.line.fs:GetText()=="Reading Stream.lua\nDone: Searching ||T" and live.body.fs:GetText()==rendered)
+frame(0.03)
 offset=t.rows[1].y+3
 local fixed=offset
+local fs=live.body.fs
+fs.SetAlphaGradient=function(self,edge,width) self.edge=edge; self.width=width end
+fs.ClearAlphaGradient=function(self) self.edge=nil end
 for i=5,99 do
     local more="é|🚀\n"
     WC.Send("STREAM_VIEW",{kind=1,slot="",lead=10,attempt=1,round=0,revision=i,offset=#body,total=#body+#more,text=more})
     body=body..more
+    local edge=fs.edge
+    assert(edge and edge>0, "the already visible prefix must stay bright")
+    if i==5 then assert(fs.width==4, "count glyphs, not UTF-8 bytes or doubled pipes") end
+    frame(0.01)
+    assert(fs.edge>edge)
     assert(offset==fixed and CAPTION=="Reading Stream.lua")
 end
 assert(live.body.fs:GetText():sub(-9)=="é||🚀\n")
@@ -239,6 +267,7 @@ WC.Jobs.Refresh,t.Place,t.Markdown=refresh,place,markdown
 WC.Send("JOB_MESSAGE",{kind="progress",slot="",job=10,lead=10,attempt=1,round=0,revision=100,text="line\n|Tliteral"})
 assert(live.line.fs:GetText():find("line ||Tliteral",1,true) and live.body.fs:GetText():find("Heading") and not CAPTION)
 draft(10,101,"pending")
+assert(not fs.edge and fs:GetAlpha()<1, "replacement inherited the append mask")
 for id=11,15 do deliver({who="you",text="later",job=id,state="queued",n=id-9}) end
 local stable
 for _,row in ipairs(t.rows) do if row.job==11 then stable=row end end
@@ -271,6 +300,7 @@ assert(#WowCompanionAgentDB.log==8 and t.live==held and not PAGE)
 COMBAT=false
 AFTER()
 assert(not t.live and held.head.released and #WowCompanionAgentDB.log==8)
+frame(0.2)
 assert(offset==t.scroll:GetVerticalScrollRange())
 
 start(12)
@@ -325,6 +355,7 @@ def window(extra=()):
         sys.exit("WC.ChildFrame not found in Engine.lua")
     lua.execute(child.group(0))
     for path in (os.path.join(CORE, "ItemNames.lua"), os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"),
+                 os.path.join(AGENT, "Motion.lua"),
                  os.path.join(AGENT, "Transcript.lua")):
         lua.execute(open(path, encoding="utf-8").read())
     for chunk in extra:

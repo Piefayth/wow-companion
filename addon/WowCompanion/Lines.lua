@@ -189,6 +189,18 @@ function WC.Lines(parent)
 		return h
 	end
 
+	-- Visit only the current ink, not measurement strings or pooled spare lines.
+	function view:EachText(visit)
+		for i = 1, pool.used or 0 do
+			local f = pool[i]
+			visit(f.left)
+			visit(f.right)
+			visit(f.sum)
+			for _, cell in pairs(f.cells) do visit(cell) end
+			for _, word in ipairs(f.tipWords or {}) do visit(word) end
+		end
+	end
+
 	function view:Hide()
 		for i = 1, pool.used or #pool do hideParts(pool[i]) end
 		pool.used = 0
