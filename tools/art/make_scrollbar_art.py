@@ -4,26 +4,23 @@ and the dividers between turns joining its left border; drawn here as vector
 shapes, bevelled and lit from the top left, at 16x and averaged down, never
 Blizzard's art.
 
-    python tools/guard.py tools/art/make_scrollbar_art.py   writes addon/WowCompanion/Art/Scroll-*-<VERSION>.tga
+    python -I tools/guard.py tools/art/make_scrollbar_art.py   writes addon/WowCompanion/Art/Scroll-*-<VERSION>.tga
 
 The game keeps a texture for the session under its path, so a change bumps
 VERSION (and ScrollBar.lua's); older files are deleted.
 """
-import glob
 import os
-import artout
 import struct
 import numpy as np
 from PIL import Image, ImageDraw
 from scipy import ndimage
 import sys
 _ART = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [_ART, os.path.dirname(_ART)]
+sys.path.insert(0, _ART)
+import artout  # noqa: E402
 
 S = 16  # supersampling
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
-OUT = os.path.join(ROOT, "addon", "WowCompanion", "Art")
-# the vine dividers are every window's (Style.lua's WC.Style.Vine), so Core's
 CORE_OUT = os.path.join(ROOT, "addon", "WowCompanion", "Art")
 VINE_VERSION = 9  # Style.lua's VINE_VERSION
 LIGHT = np.array([-0.55, -0.75, 0.9]); LIGHT /= np.linalg.norm(LIGHT)
@@ -172,16 +169,12 @@ class Canvas:
 #   RuleLeft 32x16, RuleMid 64x16: the divider's left end and its line,
 #     stretched whole to the Joint
 
-VERSION = 19
+VERSION = 20
 FOCUS_GLOW = (210, 172, 118)  # the window's focus glow (make_focus_art.py's D6, the player's pick, 2026-11-12): every hover glow of ours is this colour
 PRESS = 1.25  # how far a pressed arrow sinks toward the groove, in units
-GT = 24.0  # the arrows' groove end (its round end's centre)
-FOOT = GT - 4.0 - PRESS  # an arrow's foot: under the border's arc, pressed or not
 U = 4
 SS = 4
-GX0, GX1 = 12, 20
-RAIL = (11.1, 20.9)  # the borders' centres
-ARC = 16 - RAIL[0]  # their radius round the groove's end
+BORDER_HW = 0.9
 
 # muted and warm, as Blizzard's own UI wood and metal (read off the game's
 # atlases drawn in a frame of ours), the lights never white
@@ -330,31 +323,6 @@ def carve(c, m, depth=1.0):
     c.over(pale, m * np.clip(shade * 3.0, 0, 1) * 0.5)
 
 
-def groove_end(pen, gt=GT):
-    """The groove from its round end (centred at y gt) out of the far edge."""
-    return pen.mask([[(GX0, gt), (GX1, gt), (GX1, pen.h + 20), (GX0, pen.h + 20)], (16, gt, (GX1 - GX0) / 2)])
-
-
-def groove_run(c):
-    """The groove through a whole piece, both ends running off it."""
-    return c.mask([[(GX0 * U, -40), (GX1 * U, -40), (GX1 * U, c.h + 40), (GX0 * U, c.h + 40)]])
-
-
-def deep(c, flip, h=32):
-    """How far into the groove's shadow each pixel is (0..1): nothing over
-    the groove's round end, then a hard shadow straight across, then dark."""
-    yy = (np.arange(c.H)[:, None] / c.s - c.pad) / U
-    depth = (yy if not flip else h - yy) - GT + (GX1 - GX0) / 2 * 0.4
-    k = np.where(depth > 0, 0.55 + 0.45 * np.clip(depth / 3, 0, 1), 0)
-    return k * groove_run(c)
-
-
-def sink(c, pen, under):
-    """What lies in the groove below its end's lip goes down into the dark."""
-    m = deep(c, pen.flip, pen.h)[..., None]
-    c.rgb = c.rgb * (1 - m) + under * m
-
-
 def glint(c, pen, x, y, r=1.6, k=0.7):
     """A soft warm light on the metal at (x, y): the one bright spot."""
     yy, xx = np.mgrid[0:c.H, 0:c.W]
@@ -363,27 +331,65 @@ def glint(c, pen, x, y, r=1.6, k=0.7):
     c.over(np.broadcast_to(WARM, c.rgb.shape), g * np.clip(c.a, 0, 1) * k)
 
 
-# --- the groove's borders: straight down a Mid; in a cap closing over the
-# groove's round end. No grain: a cap's borders and the Mid's meet seamlessly.
+class Groove:
+    """A fixed channel. Its floor and rails close over the foot of the fleur."""
+    def __init__(self, radius):
+        self.radius = radius
+        self.arc = radius + BORDER_HW
+        self.rails = 16 - self.arc, 16 + self.arc
 
-def border_path(pen, gt=GT):
-    """The borders as one line: up the left, over the groove's end, down the right."""
-    far = pen.h + 12
-    th = np.linspace(np.pi, 0, 60)
-    arc = np.stack([16 + ARC * np.cos(th), gt - ARC * np.sin(th)], 1)
-    return np.vstack([[(RAIL[0], far), (RAIL[0], gt + 2)], arc, [(RAIL[1], gt + 2), (RAIL[1], far)]])
+    def middle(self):
+        c = ucanvas(32, 8)
+        pen = Pen(c, 8)
+        x0, x1 = 16 - self.radius, 16 + self.radius
+        carve(c, pen.mask([[(x0, -10), (x1, -10), (x1, 18), (x0, 18)]]))
+        sides = [ribbon([(x, -12), (x, 20)], BORDER_HW) for x in self.rails]
+        raised(pen, sides, BARK, bevel=0.6, cast=0.4, grain=False)
+        m = c.final()
+        return np.repeat(m.mean(0, keepdims=True), m.shape[0], 0)
+
+    def end(self, height, down, centre):
+        c = ucanvas(32, height)
+        pen = Pen(c, height, down)
+        x0, x1 = 16 - self.radius, 16 + self.radius
+        far = height + 12
+        carve(c, pen.mask([[(x0, centre), (x1, centre), (x1, far), (x0, far)], (16, centre, self.radius)]))
+        left, right = self.rails
+        th = np.linspace(np.pi, 0, 60)
+        arc = np.stack([16 + self.arc * np.cos(th), centre - self.arc * np.sin(th)], 1)
+        path = np.vstack([[(left, far), (left, centre + 2)], arc, [(right, centre + 2), (right, far)]])
+        raised(pen, [ribbon(path, BORDER_HW)], BARK, bevel=0.6, cast=0.4, grain=False)
+        return c
+
+    def caps(self, height, down, centre, foot):
+        """Tint only the ornament, then put the same channel over every state
+        before antialiasing. The stem overlaps the arc even at rest."""
+        channel = self.end(height, down, centre)
+        normal = ucanvas(32, height)
+        fleur(Pen(normal, height, down), foot)
+        fixed = channel.final()
+        halo = glow(normal.final())
+        halo[..., 3] *= 1 - fixed[..., 3] / 255
+
+        disabled = ucanvas(32, height)
+        grey = normal.rgb @ np.array([0.3, 0.59, 0.11])
+        disabled.rgb[:] = 22 + (grey[..., None] - 22) * 0.45
+        disabled.a = normal.a * 0.7
+
+        pushed = ucanvas(32, height)
+        fleur(Pen(pushed, height, down, PRESS), foot)
+        pushed.rgb *= 0.84
+
+        out = {"Highlight": halo}
+        solid = fixed[..., 3] == 255
+        for state, c in (("Normal", normal), ("Disabled", disabled), ("Pushed", pushed)):
+            c.over(channel.rgb, channel.a)
+            out[state] = c.final()
+            assert np.array_equal(out[state][solid], fixed[solid]), state + " altered the groove"
+        return out
 
 
-def straight_borders(pen):
-    return [ribbon([(x, -12), (x, pen.h + 12)], BORDER_HW) for x in RAIL]
-
-
-BORDER_HW = 0.9
-
-
-def border(pen, pieces):
-    return raised(pen, pieces, BARK, bevel=0.6, cast=0.4, grain=False)
-
+TRACK = Groove(4)
 
 # --- the arrow: a fleur-de-lis, a slim petal and four volutes over a twisted collar, in bark
 
@@ -400,26 +406,19 @@ def twist_marks(c, pen, y0, y1, hw):
     c.over(np.broadcast_to(np.array(BARK[2], float), c.rgb.shape), ndimage.gaussian_filter(pen.mask(light), blur) * bar * 0.45)
 
 
-def fleur_cap(c, down, mode):
-    still = Pen(c, 32, down)
-    pen = Pen(c, 32, down, PRESS if mode == "Pushed" else 0)
-    if mode != "Bare":
-        carve(c, groove_end(still))
-    under = c.rgb.copy()
+def fleur(pen, foot):
+    c = pen.c
     vol = pair(lambda s: stroke(scroll(bez((X(s, 16.9), 13.0), (X(s, 19.4), 12.6), (X(s, 20.8), 10.8), (X(s, 20.4), 8.6), n=24),
                                        0.95, -s * 0.9, 0.4), 0.6, 0.3))
     vol += pair(lambda s: stroke(scroll(bez((X(s, 17.2), 15.6), (X(s, 20.2), 16.0), (X(s, 23.2), 16.9), (X(s, 23.9), 19.4), n=24),
                                         0.85, s * 0.85, 0.4), 0.55, 0.28))
     raised(pen, vol, BARK, bevel=0.55, cast=0.45)
-    raised(pen, [[(16 - 1.2, 15), (16 + 1.2, 15), (16 + 1.2, FOOT), (16 - 1.2, FOOT)]], BARK, bevel=0.7)  # the stem, its foot under the border
+    raised(pen, [[(16 - 1.2, 15), (16 + 1.2, 15), (16 + 1.2, foot), (16 - 1.2, foot)]], BARK, bevel=0.7)  # the stem, its foot under the border
     raised(pen, [profile([(1.0, 0), (2.6, 0.8), (5.2, 1.75), (8.0, 2.3), (10.2, 1.9), (11.8, 1.1), (12.8, 0.9)])], BARK, bevel=1.0)
     raised(pen, [profile([(2.4, 0), (5, 0.3), (9.6, 0.35), (12.2, 0.2)])], BARK, bevel=0.3, cast=0, gloss=0.7)
     raised(pen, [[(16 - 1.55, 12.6), (16 + 1.55, 12.6), (16 + 1.55, 16.6), (16 - 1.55, 16.6)]], BARK, bevel=0.7, cast=0.4)
     twist_marks(c, pen, 12.6, 16.6, 1.55)
-    sink(c, pen, under)
-    if mode != "Bare":  # the highlight glows round the arrow alone, not the groove's border
-        border(still, [ribbon(border_path(still), BORDER_HW)])
-    glint(c, pen, 16, 2.6, 1.8, 0.8 if mode == "Pushed" else 0.55)  # the point's one warm light
+    glint(c, pen, 16, 2.6, 1.8, 0.8 if pen.dy else 0.55)
 
 
 # --- the divider: a vine
@@ -674,7 +673,7 @@ def joint(c):
     node, a tendril coiling off it, a leaf below; the vine on past the
     groove to the column's edge."""
     hw, pal = WEIGHTS[""]
-    vine(c, 16, [((-12, 8), (RAIL[0], 8)), ((RAIL[1], 8), (26, 8))], hw=hw, pal=pal)
+    vine(c, 16, [((-12, 8), (TRACK.rails[0], 8)), ((TRACK.rails[1], 8), (26, 8))], hw=hw, pal=pal)
     pen = Pen(c, 16)
     raised(pen, stroke(scroll(bez((8.6, 7.6), (8.0, 6.0), (6.6, 4.8), (5.0, 5.0), n=24), 0.9, -1.0, 0.35), 0.45, 0.24, knob=False),
            BARK, bevel=0.45, cast=0.45)
@@ -738,16 +737,6 @@ def glow(bare):
     return hl
 
 
-def greyed(img):
-    """Disabled: grey, flattened toward a dark value and faded, so even dark
-    iron stands apart from its Normal."""
-    out = img.copy()
-    g = img[..., :3] @ np.array([0.3, 0.59, 0.11])
-    out[..., :3] = 22 + (g[..., None] - 22) * 0.45
-    out[..., 3] *= 0.7
-    return out
-
-
 def flat_grain(c):
     """The canvas's grain made the same down every column, so a slice of it
     can be stretched without a seam."""
@@ -756,29 +745,10 @@ def flat_grain(c):
 
 
 def render_set():
-    out = {}
-    for down in (False, True):
-        d = "Down" if down else "Up"
-        imgs = {}
-        for mode in ("Normal", "Pushed", "Bare"):
-            c = ucanvas(32, 32)
-            fleur_cap(c, down, mode)
-            imgs[mode] = c.final()
-        imgs["Pushed"][..., :3] *= 0.84  # a pressed piece sits a little deeper in shadow
-        out["%s-Normal" % d] = imgs["Normal"]
-        out["%s-Pushed" % d] = imgs["Pushed"]
-        out["%s-Disabled" % d] = greyed(imgs["Normal"])
-        g = ucanvas(32, 32)  # no glow on the groove nor its border: only round what stands on the stone
-        g.a = Pen(g, 32, down).mask([[(RAIL[0] - BORDER_HW, GT), (RAIL[1] + BORDER_HW, GT), (RAIL[1] + BORDER_HW, 52), (RAIL[0] - BORDER_HW, 52)],
-                                     (16, GT, ARC + BORDER_HW)])
-        hl = glow(imgs["Bare"])
-        hl[..., 3] *= 1 - g.final()[..., 3] / 255
-        out["%s-Highlight" % d] = hl
-    c = ucanvas(32, 8)
-    carve(c, groove_run(c))
-    border(Pen(c, 8), straight_borders(Pen(c, 8)))
-    m = c.final()
-    out["Mid"] = np.repeat(m.mean(0, keepdims=True), m.shape[0], 0)
+    out = {"Mid": TRACK.middle()}
+    for down, d in ((False, "Up"), (True, "Down")):
+        for state, img in TRACK.caps(32, down, 24, 20 - PRESS).items():
+            out[d + "-" + state] = img
     c = ucanvas(32, 48)
     flat_grain(c)
     heart_thumb(c)
@@ -794,11 +764,15 @@ def render_set():
     return {"Scroll-%s" % k: v for k, v in out.items()}
 
 
+def write_scroll(art):
+    artout.clear(CORE_OUT, "Scroll-*.tga")
+    for stem, rgba in art.items():
+        write_tga(os.path.join(CORE_OUT, "%s-%d.tga" % (stem, VERSION)), rgba)
+
+
 def main():
     art = render_set()
-    artout.clear(OUT, "Scroll-*.tga")
-    for stem, rgba in art.items():
-        write_tga(os.path.join(OUT, "%s-%d.tga" % (stem, VERSION)), rgba)
+    write_scroll(art)
     vines = {}
     for weight in WEIGHTS:
         vines.update(rule_pieces(weight))

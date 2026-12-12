@@ -2,13 +2,13 @@
 -- the stone between two bark borders, the fleur-de-lis arrows in bark over its
 -- ends, a heartwood thumb riding in it, and each divider between turns joining
 -- its left border. The turns' stone runs on behind it to the well's edge.
--- Drawn by tools/make_scrollbar_art.py. WC.ScrollBar.Build(well, scroll, edge, level) the bar,
+-- Drawn by tools/art/make_scrollbar_art.py. WC.ScrollBar.Build(well, scroll, edge, level) the bar,
 -- WC.ScrollBar.Divider(content) a divider. With the mouse it is Blizzard's scroll bar: an arrow
 -- held repeats, an arrow at its end is greyed, the thumb is dragged, a click on the groove moves a
 -- view toward it.
 
 local ART = [[Interface\AddOns\WowCompanion\Art\Scroll-]]
-local VERSION = 19 -- the generator's VERSION
+local VERSION = 20 -- the generator's VERSION
 local function art(piece)
 	return ART .. piece .. "-" .. VERSION
 end

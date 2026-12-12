@@ -242,7 +242,7 @@ Style.STONE = {
 	you = ART .. "Slate-" .. STONE_VERSION,
 	claude = ART .. "SlateLight-" .. STONE_VERSION,
 }
--- The vine dividers, every window's (tools/make_scrollbar_art.py, rule_pieces):
+-- The vine dividers, every window's (tools/art/make_scrollbar_art.py, rule_pieces):
 -- three weights, "Thin", "" (medium, the chat's) and "Thick"; pieces Left,
 -- Mid (repeated, WC.Style.Run), Right, 32 x 16 (Mid 64); Top, VMid (repeated), Bottom,
 -- 16 x 32. The line runs down each piece's middle; a round end sits 1.2 + its
@@ -4178,10 +4178,10 @@ function Style.List(content, onChoose, onOpen, onMenu)
 	return list
 end
 
--- The controls' art (tools/make_control_art.py): the scroll bar's fleur
+-- The controls' art (tools/art/make_control_art.py): the scroll bar's fleur
 -- arrows, carved groove, bark borders and heartwood thumb, for the settings
 -- page's controls. Each version its own names, as the stone's.
-local CONTROL_VERSION = 2 -- make_control_art.py's VERSION
+local CONTROL_VERSION = 3 -- make_control_art.py's VERSION
 function Style.Control(piece)
 	return ART .. "Control-" .. piece .. "-" .. CONTROL_VERSION
 end
