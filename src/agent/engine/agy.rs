@@ -58,8 +58,8 @@ use std::{fs, io, io::Read as _, process::Command};
 
 use serde_json::{json, Value};
 
-use super::{Ended, Engine, Reader, Turn};
-use crate::{agent::{Progress, Tool}, runs::Ending};
+use super::{Ended, Engine, Reader, Turn, say::Say};
+use crate::{agent::{Progress, Tool, describe as d}, runs::Ending};
 
 pub(super) struct Agy;
 
@@ -144,7 +144,7 @@ impl Engine for Agy {
     }
 
     fn stream(&self) -> Box<dyn Reader> {
-        Box::new(Stream { result: None, unread: Vec::new() })
+        Box::new(Stream::default())
     }
 
     fn hook(&self, args: &[String]) -> io::Result<()> {
@@ -263,10 +263,44 @@ fn stop(call: &Value, over: Option<String>) -> Value {
     }
 }
 
-/// One round's stream: its result, and the newest lines that were not JSON.
+#[derive(Default)]
 struct Stream {
+    response_id: String,
+    response: Response,
     result: Option<Value>,
     unread: Vec<String>,
+}
+
+#[derive(Default)]
+enum Response {
+    #[default]
+    Pending,
+    Answer(Say),
+    Commentary(String),
+    Invalid,
+}
+
+impl Response {
+    fn feed(&mut self, text: &str, progress: &mut dyn FnMut(Progress)) {
+        // Schema replies must start with an object. Never reclassify malformed JSON as prose.
+        if matches!(self, Self::Pending) {
+            let Some(first) = text.trim_start().chars().next() else { return };
+            *self = if first == '{' { Self::Answer(Say::default()) } else { Self::Commentary(String::new()) };
+        }
+        match self {
+            Self::Answer(say) => if let Ok((draft, omitted)) = say.feed(text.as_bytes()) {
+                return progress(Progress::Draft(draft, omitted));
+            },
+            Self::Commentary(buf) if !text.contains(['{', '}', '[', ']', '"', '\u{60}']) => {
+                super::append(buf, text);
+                return progress(Progress::Commentary(buf));
+            }
+            Self::Invalid => return,
+            _ => {}
+        }
+        *self = Self::Invalid;
+        progress(Progress::Draft("", false));
+    }
 }
 
 impl Reader for Stream {
@@ -282,7 +316,7 @@ impl Reader for Stream {
         };
         match event.get("event").and_then(Value::as_str) {
             Some("init") => progress(Progress::Ready),
-            Some("step_update") => step(&event["step_update"], progress),
+            Some("step_update") => self.step(&event["step_update"], progress),
             Some("result") => {
                 let result = event["result"].take();
                 progress(if result["status"] == "SUCCESS" { Progress::Finishing }
@@ -326,34 +360,57 @@ fn refused(error: &str, status: &str, ending: Ending, stderr: &str) -> io::Error
     if quota { io::Error::new(io::ErrorKind::QuotaExceeded, said) } else { io::Error::other(said) }
 }
 
-fn step(step: &Value, progress: &mut dyn FnMut(Progress)) {
-    let done = step["state"] == "DONE";
-    match step["step_type"].as_str() {
-        Some("agent_response") if done => {
-            if let Some(text) = step["text_delta"].as_str() { super::draft(text, progress); }
-        }
-        Some("finish") if done => progress(Progress::Finishing),
-        Some("tool") => {
-            let (Some(thread), Some(index)) = (step["conversation_id"].as_str(), step["step_index"].as_u64()) else { return };
-            let id = &format!("{thread}/{index}");
-            if done {
-                progress(Progress::End { id, failed: step["is_error"] == true });
-            } else if step["state"] == "ACTIVE" {
-                let file = step["tool_info"]["parameters"]["Path"].as_str().unwrap_or("").rsplit(['/', '\\']).next().unwrap_or("");
-                let (tool, action) = match step["tool_name"].as_str() {
-                    Some("read_file") => (Tool::Read, "reading"),
-                    Some("edit_file" | "write_file") => (Tool::Edit, "editing"),
-                    Some("grep_search" | "find_by_name") => (Tool::Search, "searching"),
-                    Some("search_web" | "read_url_content") => (Tool::Web, "searching the web"),
-                    Some("run_command") => (Tool::Command, "running a command"),
-                    Some("invoke_subagent") => (Tool::Helper, "asking a helper"),
-                    _ => (Tool::Other, "using a tool"),
+impl Stream {
+    fn step(&mut self, step: &Value, progress: &mut dyn FnMut(Progress)) {
+        let done = step["state"] == "DONE";
+        if !done && step["state"] != "ACTIVE" { return }
+        let (Some(thread), Some(index)) = (step["conversation_id"].as_str(), step["step_index"].as_u64()) else { return };
+        let id = &format!("{thread}/{index}");
+        match step["step_type"].as_str() {
+            Some("agent_response") => {
+                let text = step["text_delta"].as_str().unwrap_or("");
+                if done {
+                    self.response = Response::Pending;
+                    if !text.is_empty() {
+                        Say::snapshot(text, true, progress);
+                    } else if let Some(n) = step["usage"]["thinking_tokens"].as_u64() {
+                        progress(Progress::Thinking(&format!("{n} tokens")));
+                    } else if *id == self.response_id {
+                        progress(Progress::Draft("", false));
+                    }
+                    return;
+                }
+                if *id != self.response_id {
+                    self.response_id.clone_from(id);
+                    self.response = Response::Pending;
+                }
+                self.response.feed(text, progress);
+            }
+            Some("finish") if done => progress(Progress::Finishing),
+            Some("tool") if done => progress(Progress::End { id, failed: step["is_error"] == true }),
+            Some("tool") => {
+                let info = &step["tool_info"];
+                let params = &info["parameters"];
+                let field = |key: &str| params[key].as_str().unwrap_or("");
+                let name = step["tool_name"].as_str().or_else(|| info["name"].as_str()).unwrap_or("");
+                let (tool, label) = match name {
+                    "read_file" => (Tool::Read, format!("Reading {}", d::file(field("Path")))),
+                    "edit_file" | "write_file" => (Tool::Edit, d::edits(params["Path"].as_str().into_iter())),
+                    "grep_search" => (Tool::Search, d::search(field("Query"), field("SearchPath"), false)),
+                    "find_by_name" => (Tool::Search, d::search(field("Pattern"), field("SearchDirectory"), true)),
+                    "search_web" => (Tool::Web, d::web(field("query"))),
+                    "read_url_content" => (Tool::Web, d::fetch(field("Url"))),
+                    "run_command" => (Tool::Command, d::run(field("toolSummary"), field("CommandLine"))),
+                    "invoke_subagent" => {
+                        let role = params["Role"].as_str().filter(|s| !s.is_empty()).unwrap_or(field("TypeName"));
+                        (Tool::Helper, d::helper(role))
+                    }
+                    _ => (Tool::Other, d::other(name)),
                 };
-                let label = if matches!(tool, Tool::Read | Tool::Edit) { format!("{action} {file}") } else { action.into() };
                 progress(Progress::Start { id, tool, label: label.trim_end() });
             }
+            _ => {}
         }
-        _ => {}
     }
 }
 
@@ -362,8 +419,51 @@ mod tests {
     use super::*;
 
     #[test]
-    fn agy_pairs_by_thread_and_step_and_reads_only_completed_responses() {
+    fn tool_parameters_and_incremental_schema_responses() {
+        for (name, parameters, expected) in [
+            ("run_command", json!({"toolSummary":"Git status check","CommandLine":"git diff"}), "Git status check"),
+            ("invoke_subagent", json!({"Role":"Codebase Researcher","TypeName":"other"}), "Helper: Codebase Researcher"),
+            ("invoke_subagent", json!({"TypeName":"explorer"}), "Helper: explorer"),
+            ("grep_search", json!({"Query":"SetFont","SearchPath":"src/Link"}), "Searching \"SetFont\" in Link"),
+            ("find_by_name", json!({"Pattern":"*.lua","SearchDirectory":"src/Link"}), "Finding *.lua in Link"),
+            ("search_web", json!({"query":"font metrics"}), "Web search: font metrics"),
+            ("read_url_content", json!({"Url":"https://example.com/?token=private"}), "Fetching example.com"),
+        ] {
+            let event = json!({"event":"step_update","step_update":{"conversation_id":"t","step_index":1,
+                "state":"ACTIVE","step_type":"tool","tool_name":name,"tool_info":{"parameters":parameters}}});
+            assert_eq!(crate::agent::progress::replay(Agy.stream(), &event.to_string())[0].caption, expected);
+        }
+        let events = [
+            ("ACTIVE", r#"{"steps":[{"say":"private"}],"say":"Hi \uD83D"#),
+            ("ACTIVE", r#"\uDE80"}"#),
+            ("DONE", r#"{"say":"Final","steps":[]}"#),
+        ].map(|(state, text)| json!({"event":"step_update","step_update":{"conversation_id":"t","step_index":3,
+            "state":state,"step_type":"agent_response","text_delta":text}}).to_string());
+        let v = crate::agent::progress::replay(Agy.stream(), &events.join("\n"));
+        assert_eq!(v[0].preview, "Hi ");
+        assert_eq!(v[1].preview, "Hi 🚀");
+        assert_eq!(v[2].preview, "Final");
+    }
+
+    #[test]
+    fn active_text_is_scoped_to_one_step_and_invalid_json_stays_hidden() {
+        let events = [
+            (1, "Checking "), (1, "files"), (2, r#"{"say":"Hi"#),
+            (2, r#"\qprivate"#), (2, "private"), (3, r#"{"say":"New"#),
+        ].map(|(index, text)| json!({"event":"step_update","step_update":{"conversation_id":"t","step_index":index,
+            "state":"ACTIVE","step_type":"agent_response","text_delta":text}}).to_string());
+        let v = crate::agent::progress::replay(Agy.stream(), &events.join("\n"));
+        assert_eq!(v[1].detail, "Checking files");
+        assert_eq!(v[2].preview, "Hi");
+        assert!(v[3].preview.is_empty());
+        assert!(!format!("{v:?}").contains("private"));
+        assert_eq!(v[5].preview, "New");
+    }
+
+    #[test]
+    fn agy_pairs_by_thread_and_step_and_reads_completed_responses() {
         let v = crate::agent::progress::replay(Agy.stream(), include_str!("agy/command_answer.jsonl"));
+        assert_eq!(v[2].detail, "76 tokens");
         assert_eq!((v[3].active_tools, v[4].active_tools), (1, 0));
         assert_eq!(v[5].preview, "measured");
         assert_eq!(v.last().unwrap().phase, 7);
@@ -417,7 +517,7 @@ mod tests {
     #[test]
     fn steps_are_said_as_they_start_and_no_result_says_why() {
         let (ended, said) = replay(None, include_str!("agy/tools.jsonl"));
-        assert_eq!(said, ["running a command", "reading CLAUDE.md", "editing agy-probe.txt"]);
+        assert_eq!(said, ["Running echo", "Reading CLAUDE.md", "Editing agy-probe.txt"]);
         assert_eq!(ended.err().unwrap().to_string(), "agy gave no result: it exited with 0; stderr: its stderr");
     }
 
@@ -440,10 +540,10 @@ mod tests {
         let ended = invocation(&json!({ "invocationNum": 12 }), 12);
         assert_eq!(ended["terminationBehavior"], "terminate");
         let (answer, said) = replay(None, include_str!("agy/command_answer.jsonl"));
-        assert_eq!(said, ["running a command"]);
+        assert_eq!(said, ["Running echo"]);
         assert_eq!(answered(answer).1, json!({ "say": "measured", "steps": [] }));
         let (limited, said) = replay(None, include_str!("agy/out_of_steps.jsonl"));
-        assert_eq!(said, ["running a command"]);
+        assert_eq!(said, ["Running echo"]);
         let thread = "e684b69d-1f52-4bea-b707-0cddee69cef5";
         assert!(matches!(limited.unwrap(), Ended::OutOfSteps { thread: id, .. } if id == thread));
         // out of steps in another conversation than the one it was asked to go on is no answer

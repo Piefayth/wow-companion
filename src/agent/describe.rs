@@ -1,0 +1,243 @@
+//! Only selected public fields reach an activity label. Never echo a shell argument list.
+use std::sync::LazyLock;
+use regex::Regex;
+use crate::stream::clip;
+use super::progress::LABEL;
+
+fn sensitive(text: &str) -> bool {
+    static UNSAFE: LazyLock<Regex> = LazyLock::new(|| Regex::new(concat!(
+        r"(?i)bearer\b|\bsk-|gh[pousr]_|github_pat_|authorization|(?:api|access)[_-]?key|",
+        r"password|passwd|token\b|secret\b|cookie\b|://|^[a-z0-9+/_-]{32,}={0,2}$|",
+        r"[\r\n]|<<|(?:^|\s)-(?:c|e|command|encodedcommand)\s"
+    )).unwrap());
+    UNSAFE.is_match(text)
+}
+
+fn short(text: &str) -> String {
+    // Check the whole display value before clipping, including blobs inside punctuation.
+    static BLOB: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Za-z0-9+/_-]{32}").unwrap());
+    if sensitive(text) || BLOB.is_match(text) { return String::new() }
+    clip(text.trim(), 64, false).0
+}
+
+pub(super) fn file(path: &str) -> String {
+    if path.contains(['?', '#']) || sensitive(path) { return String::new() }
+    let mut parts = path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']);
+    let name = parts.next().unwrap();
+    if matches!(name.to_ascii_lowercase().as_str(),
+        "mod.rs" | "lib.rs" | "init.lua" | "tiles.lua" | "map.lua" | "readme.md" | "cargo.toml")
+    {
+        if let Some(parent) = parts.next().filter(|s| !s.is_empty() && !s.ends_with(':')) {
+            return short(&format!("{parent}/{name}"));
+        }
+    }
+    short(name)
+}
+
+pub(super) fn edits<'a>(paths: impl Iterator<Item = &'a str>) -> String {
+    let mut names = paths.map(file).filter(|s| !s.is_empty());
+    let Some(first) = names.next() else { return "Editing files".into() };
+    let Some(second) = names.next() else { return format!("Editing {first}") };
+    let count = names.count() + 1;
+    let space = LABEL - "Editing ".len();
+    if count == 1 && first.len() + second.len() + 2 <= space {
+        format!("Editing {first}, {second}")
+    } else {
+        let more = format!(" (+{count})");
+        format!("Editing {}{more}", clip(&first, space - more.len(), false).0)
+    }
+}
+
+pub(super) fn search(pattern: &str, path: &str, glob: bool) -> String {
+    let pattern = clip(&short(pattern), LABEL - "Searching \"\"".len(), false).0;
+    let mut label = match (glob, pattern.is_empty()) {
+        (true, true) => "Finding files".into(),
+        (true, false) => format!("Finding {pattern}"),
+        (false, true) => "Searching".into(),
+        (false, false) => format!("Searching \"{pattern}\""),
+    };
+    let target = file(path);
+    if !target.is_empty() { label.push_str(&format!(" in {target}")); }
+    label
+}
+
+pub(super) fn web(query: &str) -> String {
+    let query = short(query);
+    if query.is_empty() { "Web search".into() } else { format!("Web search: {query}") }
+}
+
+pub(super) fn fetch(url: &str) -> String {
+    let host = url::Url::parse(url).ok().and_then(|u| u.host_str().map(short)).unwrap_or_default();
+    format!("Fetching {host}")
+}
+
+pub(super) fn helper(role: &str) -> String {
+    let role = short(role);
+    if role.is_empty() { "Helper".into() } else { format!("Helper: {role}") }
+}
+
+pub(super) fn other(name: &str) -> String {
+    let name = name.strip_prefix("mcp__").unwrap_or(name).replace("__", " / ");
+    let name = short(&name).replace('_', " ");
+    if name.is_empty() { "Using a tool".into() } else { format!("Using {name}") }
+}
+
+pub(super) fn run(description: &str, command: &str) -> String {
+    let description = short(description);
+    if !description.is_empty() { return description }
+    let summary = command_summary(command);
+    if summary.is_empty() { "Running a command".into() } else { clip(&format!("Running {summary}"), 64, false).0 }
+}
+
+// Consume one whole shell word, retaining Windows path separators. Stop on
+// compound commands and redirects. Unbalanced quoting yields no argument.
+fn word<'a>(line: &mut &'a str) -> Option<&'a str> {
+    let s = line.trim_start();
+    let mut quote = None;
+    let mut end = s.len();
+    for (i, c) in s.char_indices() {
+        if let Some(q) = quote {
+            if c == q { quote = None; }
+        } else if matches!(c, '\'' | '"') {
+            quote = Some(c);
+        } else if c.is_whitespace() || ";&|<>".contains(c) {
+            end = i;
+            break;
+        }
+    }
+    if end == 0 || quote.is_some() { return None }
+    *line = s[end..].trim_start();
+    let token = &s[..end];
+    Some(if token.starts_with(['"', '\'']) && token.as_bytes().first() == token.as_bytes().last() {
+        &token[1..end - 1]
+    } else { token })
+}
+
+fn command_summary(command: &str) -> String {
+    let mut line = command.lines().next().unwrap_or("");
+    let program = loop {
+        let Some(raw) = word(&mut line) else { return String::new() };
+        if raw.contains('=') {
+            line = line.strip_prefix(';').unwrap_or(line);
+            continue;
+        }
+        let name = file(raw).to_ascii_lowercase();
+        let name = name.trim_end_matches(".exe");
+        match name {
+            "env" => continue,
+            "set-location" | "cd" => {
+                while word(&mut line).is_some() {}
+                let Some(rest) = line.strip_prefix(';').or_else(|| line.strip_prefix("&&")) else { return String::new() };
+                line = rest;
+            }
+            "cmd" | "powershell" | "pwsh" | "sh" | "bash" | "zsh" => {
+                while let Some(flag) = word(&mut line) {
+                    match flag.to_ascii_lowercase().as_str() {
+                        "-noprofile" | "-noninteractive" | "-nologo" | "/d" | "/s" => continue,
+                        "-command" | "-c" | "-lc" | "/c" => break,
+                        _ => return name.into(),
+                    }
+                }
+                if line.starts_with(['"', '\'']) { line = word(&mut line).unwrap_or(""); }
+            }
+            _ => break name.to_owned(),
+        }
+    };
+    let mut args = std::iter::from_fn(|| word(&mut line)).peekable();
+    let mut out = program.clone();
+    let mut add = |arg: &str| {
+        if arg.is_empty() || arg.contains(['=', '@', '$', '\u{60}', '(', ')', '{', '}', '"', '\'']) {
+            return;
+        }
+        let target = if matches!(program.as_str(), "rg" | "grep") { short(arg) } else { file(arg) };
+        if target.is_empty() { return }
+        out.push(' ');
+        out.push_str(&target);
+    };
+    match program.as_str() {
+        "git" | "cargo" | "wow-companion" | "npm" | "go" => {
+            if args.peek() == Some(&"-C") { args.next(); args.next(); }
+            if let Some(sub) = args.next().filter(|s| !s.starts_with('-')) {
+                add(sub);
+                match sub {
+                    "test" | "diff" | "show" | "run" | "log" => {
+                        for arg in args {
+                            match arg {
+                                "--" | "--cached" | "--staged" | "--stat" | "--lib" | "--quiet" | "-q" | "--release" | "--all" => continue,
+                                "--test" | "--bin" | "-p" | "--package" | "--example" => continue,
+                                _ if arg.starts_with('-') => break,
+                                _ => { add(arg); break }
+                            }
+                        }
+                    }
+                    "strip" if args.next() == Some("--chat") => add("--chat"),
+                    _ => {}
+                }
+            }
+        }
+        "python" | "python3" | "py" | "node" | "lua" | "pytest" |
+        "rg" | "grep" | "cat" | "get-content" | "get-childitem" | "ls" => {
+            for arg in args {
+                if matches!(arg, "-I" | "-u" | "-B" | "-m" | "-n" | "-i" | "-r" | "-l" | "--" | "-F" | "--hidden" | "-LiteralPath" | "-Path") { continue }
+                if matches!(program.as_str(), "python" | "python3" | "py") && matches!(arg, "tools/guard.py" | r"tools\guard.py") { continue }
+                if !arg.starts_with('-') { add(arg); }
+                break;
+            }
+        }
+        "echo" | "curl" | "wget" | "make" | "rustc" | "dotnet" | "pwd" | "dir" => {}
+        _ => return String::new(),
+    }
+    short(&out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_targets_survive_wrappers() {
+        for (command, expected) in [
+            (r#""C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command "Set-Location 'C:\my dir'; git status --short""#, "git status"),
+            ("cmd /c git diff -- src/Stream.lua", "git diff Stream.lua"),
+            ("git diff addon/WowCompanion_Agent/Transcript.lua", "git diff Transcript.lua"),
+            ("bash -lc 'API_KEY=private cargo test stream::bank -j 2'", "cargo test stream::bank"),
+            ("env FOO=bar python -I tools/test_stream_channel.py", "python test_stream_channel.py"),
+            ("python -I tools/guard.py tools/test_stream_channel.py", "python test_stream_channel.py"),
+            (r"target\debug\wow-companion.exe strip --chat anything", "wow-companion strip --chat"),
+            ("rg -n 'SetFont' addon | more", "rg SetFont"),
+            ("git -C /tmp status && echo private", "git status"),
+        ] {
+            assert_eq!(command_summary(command), expected);
+        }
+        assert_eq!(run("Check tests", "cargo test"), "Check tests");
+        assert!(run("", &format!("rg {}", "界".repeat(60))).len() <= 64);
+    }
+
+    #[test]
+    fn credentials_and_scripts_are_never_labels() {
+        for secret in ["Bearer private", "sk-private", "ghp_private", "--token private",
+            "--password=private", "API_KEY=private", "Authorization: Basic private",
+            "0123456789abcdef0123456789abcdef", "aaAAbbcCDDeEFF1234567890ab+/cDeF",
+            "header:aaAAbbcCDDeEFF12/34567890ab+cDeF!"] {
+            assert_eq!(run(secret, "git status"), "Running git status");
+            assert_eq!(run("", &format!("rg '{secret}'")), "Running rg");
+            assert_eq!(web(secret), "Web search");
+        }
+        for line in ["python -c 'print(private)'", "python <<'EOF'\nprivate\nEOF",
+            "bash -lc 'python -c private'", "curl -H 'Authorization: Bearer private'",
+            "git diff --password private", "node -e private", "echo private",
+            "rg https://user:private@host/path", "powershell.exe -EncodedCommand private"] {
+            assert!(!run("", line).contains("private"));
+        }
+        assert_eq!(fetch("https://a:private@example.org:443/path?token=private#fragment"), "Fetching example.org");
+    }
+
+    #[test]
+    fn generic_leaf_names_and_multiple_edits() {
+        assert_eq!(file(r"C:\src\stream\mod.rs"), "stream/mod.rs");
+        assert_eq!(file("addon/Link/Map.lua"), "Link/Map.lua");
+        assert_eq!(edits(["a/Stream.lua", "b/Link.lua"].into_iter()), "Editing Stream.lua, Link.lua");
+        assert_eq!(edits(["a/Stream.lua", "b/Link.lua", "c"].into_iter()), "Editing Stream.lua (+2)");
+        assert_eq!(other("mcp__docs__read_page"), "Using docs / read page");
+    }
+}

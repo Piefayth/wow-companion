@@ -4,28 +4,56 @@ use std::io;
 
 use serde_json::Value;
 
-use crate::agent::{Progress, Tool};
-use super::say::Say;
-use crate::agent::engine::{Ended, Reader, memory_limit, no_result};
+use crate::agent::{Progress, Tool, describe as d};
+use crate::agent::engine::{Ended, Reader, append, memory_limit, no_result, say::{Json, Say, Strings}};
 
-/// Only a basename or an explicit description may qualify a known action.
-fn describe(part: &Value, progress: &mut dyn FnMut(Progress)) {
-    let Some(id) = part["id"].as_str().filter(|s| !s.is_empty()) else { return };
-    let input = &part["input"];
-    let file = input["file_path"].as_str().unwrap_or("").rsplit(['/', '\\']).next().unwrap_or("");
-    let description = input["description"].as_str().unwrap_or("").lines().next().unwrap_or("");
-    let (tool, action, what) = match part["name"].as_str() {
-        Some("StructuredOutput") => return,
-        Some("Read") => (Tool::Read, "reading", file),
-        Some("Grep" | "Glob") => (Tool::Search, "searching", ""),
-        Some("WebSearch" | "WebFetch") => (Tool::Web, "searching the web", ""),
-        Some("Edit" | "Write" | "MultiEdit") => (Tool::Edit, "editing", file),
-        Some("Bash" | "PowerShell") => (Tool::Command, "running a command", description),
-        Some("Agent" | "Task") => (Tool::Helper, "asking a helper", description),
-        _ => (Tool::Other, "using a tool", ""),
+fn describe(id: &str, name: &str, input: &Value, progress: &mut dyn FnMut(Progress)) {
+    if id.is_empty() { return }
+    let field = |key: &str| input[key].as_str().unwrap_or("");
+    let (tool, label) = match name {
+        "StructuredOutput" => return,
+        "Read" => (Tool::Read, format!("Reading {}", d::file(field("file_path")))),
+        "Edit" | "Write" | "MultiEdit" => (Tool::Edit, d::edits(input["file_path"].as_str().into_iter())),
+        "Grep" | "Glob" => (Tool::Search, d::search(field("pattern"), field("path"), name == "Glob")),
+        "WebSearch" => (Tool::Web, d::web(field("query"))),
+        "WebFetch" => (Tool::Web, d::fetch(field("url"))),
+        "Bash" | "PowerShell" => (Tool::Command, d::run(field("description"), field("command"))),
+        "Agent" | "Task" => {
+            let role = input["description"].as_str().filter(|s| !s.is_empty()).unwrap_or(field("subagent_type"));
+            (Tool::Helper, d::helper(role))
+        }
+        _ => (Tool::Other, d::other(name)),
     };
-    let label = format!("{action} {what}");
     progress(Progress::Start { id, tool, label: label.trim_end() });
+}
+
+// Wait for the closing quote before redaction. Never retain prompts or edit bodies.
+#[derive(Default)]
+struct Fields {
+    key: String,
+    value: String,
+    input: Value,
+    changed: bool,
+}
+
+impl Strings for Fields {
+    fn select(&mut self, key: &str) -> bool {
+        if !matches!(key, "file_path" | "description" | "command" | "pattern" | "path" | "query" | "url" | "subagent_type") {
+            return false;
+        }
+        self.key = key.into();
+        self.value.clear();
+        true
+    }
+    fn push(&mut self, c: char) {
+        if self.value.len() <= 4096 { self.value.push(c); }
+    }
+    fn finish(&mut self) {
+        if self.value.len() <= 4096 {
+            self.input[&self.key] = Value::String(std::mem::take(&mut self.value));
+            self.changed = true;
+        }
+    }
 }
 
 /// A run's stream without its partial events (each token of text and reasoning as it
@@ -57,6 +85,7 @@ enum Block {
     Summary(String),
     Text(String),
     Answer(Say),
+    Tool { id: String, name: String, json: Json<Fields> },
 }
 
 impl Stream {
@@ -80,7 +109,11 @@ impl Stream {
                         progress(Progress::Draft("", false));
                         Some((index, Block::Answer(Say::default())))
                     }
-                    Some("tool_use") => { describe(part, progress); None }
+                    Some("tool_use") => {
+                        let (Some(id), Some(name)) = (part["id"].as_str(), part["name"].as_str()) else { return };
+                        describe(id, name, &part["input"], progress);
+                        Some((index, Block::Tool { id: id.into(), name: name.into(), json: Json::default() }))
+                    }
                     _ => None,
                 };
             }
@@ -92,6 +125,14 @@ impl Stream {
             Some("content_block_delta") => {
                 let Some((_, block)) = self.block.as_mut().filter(|(i, _)| *i == index) else { return };
                 match (block, delta["type"].as_str()) {
+                    (Block::Tool { id, name, json }, Some("input_json_delta")) => {
+                        match delta["partial_json"].as_str().ok_or(()).and_then(|s| json.parse(s.as_bytes())) {
+                            Ok(fields) => if std::mem::take(&mut fields.changed) {
+                                describe(id, name, &fields.input, progress);
+                            },
+                            Err(()) => self.block = None,
+                        }
+                    }
                     (Block::Answer(say), Some("input_json_delta")) => {
                         match delta["partial_json"].as_str().ok_or(()).and_then(|s| say.feed(s.as_bytes())) {
                             Ok((text, omitted)) => progress(Progress::Draft(text, omitted)),
@@ -99,11 +140,11 @@ impl Stream {
                         }
                     }
                     (Block::Summary(buf), Some("thinking_delta")) => {
-                        append(buf, &delta["thinking"]);
+                        append(buf, delta["thinking"].as_str().unwrap_or(""));
                         progress(Progress::Thinking(buf));
                     }
                     (Block::Text(buf), Some("text_delta")) => {
-                        append(buf, &delta["text"]);
+                        append(buf, delta["text"].as_str().unwrap_or(""));
                         progress(Progress::Commentary(buf));
                     }
                     _ => {}
@@ -112,13 +153,6 @@ impl Stream {
             _ => {}
         }
     }
-}
-
-fn append(buf: &mut String, delta: &Value) {
-    let text = delta.as_str().unwrap_or("");
-    if text.len() >= 160 { buf.clear(); }
-    buf.push_str(&text[text.ceil_char_boundary(text.len().saturating_sub(160))..]);
-    buf.drain(..buf.ceil_char_boundary(buf.len().saturating_sub(160)));
 }
 
 impl Reader for Stream {
@@ -171,7 +205,11 @@ impl Reader for Stream {
                 let content = event.pointer("/message/content").and_then(Value::as_array);
                 for part in content.into_iter().flatten() {
                     match part.get("type").and_then(Value::as_str) {
-                        Some("tool_use") => describe(part, progress),
+                        Some("tool_use") => {
+                            if let (Some(id), Some(name)) = (part["id"].as_str(), part["name"].as_str()) {
+                                describe(id, name, &part["input"], progress);
+                            }
+                        }
                         Some("text") => {
                             if let Some(text) = part["text"].as_str() {
                                 progress(Progress::Commentary(text));
@@ -228,6 +266,46 @@ impl Reader for Stream {
 mod tests {
     use super::*;
     use crate::agent::engine::{Answer, DEFAULT, read_stream};
+
+    #[test]
+    fn tool_fields_enrich_one_call_before_the_input_ends() {
+        use serde_json::json;
+        let lines = [
+            json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","name":"Bash","id":"a","input":{}}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":r#"{"nested":{"command":"git private"},"command":"cargo te"#}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":r#"st","#}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":r#""description":"Testing \uD83D"#}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":r#"\uDE80"}"#}}),
+        ];
+        let mut stream = lines.map(|event| json!({"type":"stream_event","event":event}).to_string()).join("\n");
+        stream.push_str(r#"
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Bash","input":{"description":"Testing 🚀"}}]}}
+{"type":"user","message":{"content":[{"tool_use_id":"a"}]}}
+{"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"b","name":"Read","input":{}}}}
+{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"file_path\":\"src/Stream.lua\","}}}
+"#);
+        let v = crate::agent::progress::replay(DEFAULT.stream(), &stream);
+        assert_eq!(v[0].detail, "Running a command");
+        assert_eq!(v[1].detail, v[0].detail);
+        assert_eq!(v[2].detail, "Running cargo test");
+        assert_eq!(v[3].detail, v[2].detail);
+        assert_eq!(v[4].detail, "Testing 🚀");
+        assert_eq!(v[5].active_tools, 1);
+        assert_eq!(v[6].detail, "Done: Testing 🚀");
+        assert_eq!(v[8].detail, "Reading Stream.lua\nDone: Testing 🚀");
+    }
+
+    #[test]
+    fn split_credentials_are_withheld_until_the_whole_field_can_be_checked() {
+        let v = crate::agent::progress::replay(DEFAULT.stream(), r#"{"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"x","name":"Grep","input":{}}}}
+{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"pattern\":\"private"}}}
+{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":" --token value\",\"path\":\"src/Link\"}"}}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"x","name":"Grep","input":{"pattern":"SetFont","path":"src/Link"}}]}}"#);
+        assert!(!format!("{v:?}").contains("private"));
+        assert_eq!(v[2].detail, "Searching in Link");
+        assert_eq!(v[3].detail, "Searching \"SetFont\" in Link");
+        assert_eq!(v[3].active_tools, 1);
+    }
 
     #[test]
     fn claude_public_blocks_and_multiple_calls_are_reduced_together() {
@@ -311,7 +389,7 @@ mod tests {
         assert!(answer.spoken.inbox.is_some() && !answer.spoken.out_of_steps);
         assert_eq!(answer.thread, "s1");
         assert_eq!(answer.context, Some((100, 200000)));
-        assert_eq!(said, ["reading StanceBar.lua"]);
+        assert_eq!(said, ["Reading StanceBar.lua"]);
     }
 
     #[test]

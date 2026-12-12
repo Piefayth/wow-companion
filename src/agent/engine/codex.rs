@@ -8,8 +8,8 @@ use std::{fs, io, path::Path, process::Command};
 
 use serde_json::{Value, json};
 
-use super::{Ended, Engine, Reader, Turn};
-use crate::{agent::{Progress, Tool}, runs::Ending};
+use super::{Ended, Engine, Reader, Turn, say::Say};
+use crate::{agent::{Progress, Tool, describe as d}, runs::Ending};
 
 pub(super) struct Codex;
 
@@ -150,6 +150,64 @@ fn is_quota_error(text: &str) -> bool {
         || has_http_429(&lower)
 }
 
+impl Stream {
+    fn item(&mut self, item: &Value, done: bool, progress: &mut dyn FnMut(Progress)) {
+        let field = |key: &str| item[key].as_str().unwrap_or("");
+        let kind = field("type");
+        let text = field("text");
+        match kind {
+            "agent_message" => {
+                if field("phase") == "commentary" {
+                    progress(Progress::Commentary(text));
+                } else {
+                    if done { self.message = item["text"].as_str().map(str::to_owned); }
+                    Say::snapshot(text, done, progress);
+                }
+                return;
+            }
+            "reasoning" => {
+                if !text.is_empty() { progress(Progress::Thinking(text)); }
+                return;
+            }
+            // The plan spans the turn. Its final bookkeeping can follow the answer.
+            "todo_list" => {
+                if let Some(items) = item["items"].as_array().filter(|_| !done) {
+                    let count = items.iter().filter(|v| v["completed"] == true).count();
+                    progress(Progress::Commentary(&format!("Plan: {count}/{} complete", items.len())));
+                }
+                return;
+            }
+            _ => {}
+        }
+
+        let Some(id) = item["id"].as_str() else { return };
+        let action = match kind {
+            "command_execution" if !done || !field("command").is_empty() =>
+                Some((Tool::Command, d::run("", field("command")))),
+            "file_change" => {
+                let mut paths = item["changes"].as_array().into_iter().flatten().filter_map(|v| v["path"].as_str()).peekable();
+                (!done || paths.peek().is_some()).then(|| (Tool::Edit, d::edits(paths)))
+            }
+            "web_search" => {
+                let query = field("query");
+                let url = item["action"]["url"].as_str();
+                (!done || url.is_some() || !query.is_empty()).then(||
+                    (Tool::Web, url.map(d::fetch).unwrap_or_else(|| d::web(query))))
+            }
+            "mcp_tool_call" => Some((Tool::Other, d::other(&format!("{}__{}", field("server"), field("tool"))))),
+            "collab_tool_call" => Some((Tool::Helper, d::helper(&field("tool").replace('_', " ")))),
+            _ => None,
+        };
+        if let Some((tool, label)) = action {
+            progress(Progress::Start { id, tool, label: &label });
+        }
+        if done {
+            let failed = matches!(field("status"), "failed" | "declined") || item["exit_code"].as_i64().is_some_and(|n| n != 0);
+            progress(Progress::End { id, failed });
+        }
+    }
+}
+
 impl Reader for Stream {
     fn line(&mut self, line: &str, progress: &mut dyn FnMut(Progress)) {
         let Ok(event) = serde_json::from_str::<Value>(line) else {
@@ -167,25 +225,8 @@ impl Reader for Stream {
                 self.thread = event["thread_id"].as_str().map(str::to_owned);
                 progress(Progress::Ready);
             }
-            Some("item.started") => {
-                let Some(id) = item["id"].as_str() else { return };
-                let (tool, label) = match item["type"].as_str() {
-                    Some("command_execution") => (Tool::Command, "running a command"),
-                    Some("file_change") => (Tool::Edit, "editing files"),
-                    Some("web_search") => (Tool::Web, "searching the web"),
-                    _ => return,
-                };
-                progress(Progress::Start { id, tool, label });
-            }
-            Some("item.completed") if item["type"] == "agent_message" => {
-                self.message = item["text"].as_str().map(str::to_owned);
-                if let Some(text) = &self.message { super::draft(text, progress); }
-            }
-            Some("item.completed") => {
-                if let Some(id) = item["id"].as_str() {
-                    progress(Progress::End { id, failed: item["status"] == "failed" || item["exit_code"].as_i64().is_some_and(|n| n != 0) });
-                }
-            }
+            Some("item.started" | "item.updated") => self.item(item, false, progress),
+            Some("item.completed") => self.item(item, true, progress),
             Some("error") => {
                 self.error = event["message"].as_str().map(str::to_owned);
                 progress(Progress::Problem { quota: self.error.as_deref().is_some_and(is_quota_error) });
@@ -227,10 +268,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rich_items_include_completion_only_edits_and_public_reasoning() {
+        let v = crate::agent::progress::replay(Codex.stream(), r#"{"type":"item.started","item":{"id":"1","type":"command_execution","command":"powershell.exe -Command git status"}}
+{"type":"item.completed","item":{"id":"1","type":"command_execution","exit_code":0,"aggregated_output":"private"}}
+{"type":"item.started","item":{"id":"2","type":"file_change","changes":[]}}
+{"type":"item.completed","item":{"id":"2","type":"file_change","changes":[{"path":"addon/Stream.lua"},{"path":"addon/Link.lua"}]}}
+{"type":"item.completed","item":{"id":"3","type":"file_change","changes":[{"path":"src/agent/mod.rs"}]}}
+{"type":"item.started","item":{"id":"4","type":"web_search","query":"font metrics"}}
+{"type":"item.completed","item":{"id":"4","type":"web_search","results":["private"]}}
+{"type":"item.completed","item":{"id":"5","type":"reasoning","text":"Checking the font."}}
+{"type":"item.started","item":{"id":"6","type":"mcp_tool_call","server":"docs","tool":"find_page","arguments":"private"}}
+{"type":"item.updated","item":{"id":"7","type":"todo_list","items":[{"completed":true},{"completed":false}]}}
+{"type":"item.updated","item":{"id":"8","type":"agent_message","text":"{\"say\":\"Hi"}}
+{"type":"item.updated","item":{"id":"8","type":"agent_message","text":"{\"say\":\"Hi there"}}
+{"type":"item.completed","item":{"id":"8","type":"agent_message","text":"{\"say\":\"Final\",\"steps\":[]}"}}
+{"type":"item.completed","item":{"id":"7","type":"todo_list","items":[]}}"#);
+        assert!(!format!("{v:?}").contains("private"));
+        assert_eq!(v[0].caption, "Running git status");
+        assert_eq!(v[3].detail, "Done: Editing Stream.lua, Link.lua\nDone: Running git status");
+        assert_eq!(v[4].caption, "Done: Editing agent/mod.rs");
+        assert_eq!(v[5].caption, "Web search: font metrics");
+        assert_eq!(v[6].caption, "Done: Web search: font metrics");
+        assert_eq!((v[7].phase, v[7].detail.as_str()), (1, "Checking the font."));
+        assert_eq!(v[8].caption, "Using docs / find page");
+        assert_eq!(v[9].detail, "Plan: 1/2 complete");
+        assert_eq!(v[10].preview, "Hi");
+        assert_eq!(v[11].preview, "Hi there");
+        assert_eq!(v[13].preview, "Final");
+    }
+
+    #[test]
     fn codex_items_are_paired_and_a_draft_can_still_fail() {
         let v = crate::agent::progress::replay(Codex.stream(), r#"{"type":"thread.started","thread_id":"t"}
 {"type":"item.started","item":{"id":"1","type":"command_execution","command":"private"}}
-{"type":"item.started","item":{"id":"2","type":"web_search","query":"private"}}
+{"type":"item.started","item":{"id":"2","type":"web_search","query":"Bearer private"}}
 {"type":"item.completed","item":{"id":"1","exit_code":5,"aggregated_output":"private"}}
 {"type":"item.completed","item":{"id":"2"}}
 {"type":"item.completed","item":{"type":"agent_message","text":"{\"say\":\"hello\",\"steps\":[]}"}}

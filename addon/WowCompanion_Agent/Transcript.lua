@@ -777,11 +777,16 @@ function Transcript:AddLive(header, text)
 	return { head = head, line = line, tail = tail }
 end
 
--- Find the longest fitting suffix by measuring at scalar boundaries. Escape
--- after slicing so the two pipes of a literal can never be split.
+local function literal(text) return (text:gsub("|", "||")) end
+
+-- Search only scalar boundaries. Escape after slicing so literal pipes stay paired.
+local function fits(fs, text)
+	return fs:GetUnboundedStringWidthForText(literal(text)) <= fs:GetWidth()
+end
+
 local function fit(fs, text, prefix)
 	local width = fs:GetWidth()
-	local function suffix(i) return prefix .. text:sub(i):gsub("|", "||") end
+	local function suffix(i) return prefix .. literal(text:sub(i)) end
 	local lo, hi = 1, #text + 1
 	while lo < hi do
 		local mid = math.floor((lo + hi) / 2)
@@ -793,26 +798,39 @@ local function fit(fs, text, prefix)
 			while lo <= #text and text:byte(lo) >= 128 and text:byte(lo) < 192 do lo = lo + 1 end
 		end
 	end
-	return suffix(lo), text:sub(1, lo - 1)
+	return text:sub(lo), text:sub(1, lo - 1)
 end
 
-function Transcript:SetLive(live, text, header, omitted)
-	if header then
-		live.head.fs:SetText(header)
-		text = text:gsub("\n", " ")
-		local last, rest = fit(live.tail.fs, text, "")
-		if rest == "" and not omitted then
-			text = last
-		else
-			if rest == "" then rest, last = text, "" end
-			text = fit(live.line.fs, rest, omitted and "..." or "")
-			live.tail.fs:SetText(last)
-			live.line.fs:SetText(text)
-			return
+local function wrap(live, text, omitted)
+	local prefix = omitted and "..." or ""
+	if fits(live.line.fs, prefix .. text) then return prefix .. literal(text), "" end
+	local last, rest = fit(live.tail.fs, text, "")
+	-- Keep a word together if moving its end up still fits the first line.
+	if rest:find("%S$") then
+		local word = last:match("^(%S+)%s")
+		if word and fits(live.line.fs, prefix .. rest .. word) then
+			rest, last = rest .. word, last:sub(#word + 2)
 		end
 	end
-	live.line.fs:SetText(text)
-	live.tail.fs:SetText("")
+	if not fits(live.line.fs, prefix .. rest) then
+		prefix = "..."
+		rest = fit(live.line.fs, rest, prefix)
+	end
+	return prefix .. literal(rest), literal(last)
+end
+
+function Transcript:SetLive(live, text, header, omitted, trail)
+	local first, last = text, ""
+	if header then
+		live.head.fs:SetText(header)
+		if trail then
+			first, last = literal(text):match("^([^\n]*)\n?([^\n]*)")
+		else
+			first, last = wrap(live, text:gsub("\n", " "), omitted)
+		end
+	end
+	live.line.fs:SetText(first)
+	live.tail.fs:SetText(last)
 end
 
 function Transcript:EndLive(live, text, answered)

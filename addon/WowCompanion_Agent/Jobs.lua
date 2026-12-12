@@ -169,7 +169,6 @@ end)
 
 -- A dirty snapshot only changes the three reserved strings and the panel caption.
 local phases = { [0] = "Starting", "Thinking", "Working", "Helper", "Writing", "Compacting", "Continuing", "Finishing", "Problem" }
-local tools = { "Read", "Search", "Web", "Command", "Edit", "Helper", "Tool" }
 
 local function caption(slot, text)
 	if WC.Panel and WC.Panel.SetRunCaption then WC.Panel.SetRunCaption(slot, text) end
@@ -208,12 +207,13 @@ function WC.Jobs.PaintPreview(slot)
 		and live.age == age and live.width == live.line.fs:GetWidth() then return end
 	live.width = live.line.fs:GetWidth()
 	live.painted, live.round, live.attempt, live.age = v.revision, v.round, v.attempt, age
-	local parts = { live.header, age .. "s", v.phase == 2 and v.caption == "Activity" and "Activity" or phases[v.phase] }
-	if v.tool > 0 then parts[#parts + 1] = tools[v.tool] end
+	local activity = v.phase == 2 and v.caption == "Activity"
+	local parts = { live.header, age .. "s", activity and "Activity" or phases[v.phase] }
 	if v.active_tools > 0 then parts[#parts + 1] = v.active_tools .. (v.active_tools == 1 and " tool" or " tools") end
 	if v.active_helpers > 0 then parts[#parts + 1] = v.active_helpers .. (v.active_helpers == 1 and " helper" or " helpers") end
 	local body = v.preview ~= "" and v.preview or v.detail
-	t:SetLive(live, body, table.concat(parts, "  "), v.omitted)
+	local trail = v.phase == 3 or v.phase == 2 and not activity
+	t:SetLive(live, body, table.concat(parts, "  ·  "), v.omitted, trail)
 	caption(slot, v.caption)
 end
 

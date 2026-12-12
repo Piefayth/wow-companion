@@ -101,7 +101,7 @@ The PC side:
 - `src/install.rs`: lays down the companion's addons, slots and bells; its ledger; the build stamp
 - `src/conversation.rs`: each engine and slot’s saved thread, prompt stamps and notes age
 - `src/agent.rs` owns turns, handoff and continuations. `src/agent/progress.rs` reduces public engine facts once per stdout record.
-- `src/agent/engine/claude/say.rs` incrementally decodes only the root answer string in StructuredOutput.
+- `src/agent/engine/say.rs` decodes bounded answer tails and selected root tool fields. `src/agent/describe.rs` makes public labels for the two-line activity trail.
 - `src/agent/engine.rs`: starts, follows and resumes rounds on the conversation's selected CLI (`agent_cli_<conversation>`)
 - `src/agent/engine/*`: one module per CLI, including the default `src/agent/engine/claude.rs` and its stream reader
 - `src/hook.rs`: the agent runs' Claude Code hooks: background, stop, precompact, fetch

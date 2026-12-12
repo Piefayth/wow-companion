@@ -1,6 +1,9 @@
 //! One reducer per stdout round. Only a flush can publish a snapshot or Mail summary.
 use crate::{channel, message::Msg, runs::{Phase, Run}, stream::{self, View, clip}};
 
+const FAILED: &str = "Failed: ";
+pub(super) const LABEL: usize = (stream::DETAIL - 1) / 2 - FAILED.len();
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(u8)]
 pub enum Tool { Read = 1, Search, Web, Command, Edit, Helper, Other }
@@ -32,6 +35,7 @@ pub(super) struct Round {
     slot: String,
     window: Option<u64>,
     active: Vec<Call>,
+    recent: Vec<Call>,
     view: View,
     disabled: bool,
     context: Option<Msg>,
@@ -59,23 +63,26 @@ impl Round {
 
     fn show(&mut self, phase: u8, caption: &str, detail: &str) {
         self.view.phase = phase;
-        self.view.caption = clip(caption, 112, false).0;
-        self.view.detail = clip(detail, 160, false).0;
+        self.view.caption = clip(caption, stream::CAPTION, false).0;
+        self.view.detail = clip(detail, stream::DETAIL, true).0;
         if !matches!(phase, 4 | 7) {
             self.view.preview.clear();
             self.view.omitted = false;
         }
     }
 
-    fn activity(&mut self, tool: Tool, event: u8, label: &str) {
+    fn activity(&mut self) {
         self.view.active_tools = self.active.len() as u16;
         self.view.active_helpers = self.active.iter().filter(|c| c.tool == Tool::Helper).count() as u16;
-        self.view.tool = tool as u8;
-        self.view.tool_event = event;
         let phase = if self.view.active_helpers > 0 { 3 } else { 2 };
-        let action = self.active.last().map(|c| c.label.clone()).unwrap_or_else(||
-            format!("{} {label}", if event == 3 { "Failed" } else { "Finished" }));
-        self.show(phase, &action, &action);
+        // The transcript reserves two lines. Keep current work above the last result.
+        let mut lines = self.active.iter().rev().chain(&self.recent);
+        let action = lines.next().unwrap().label.clone();
+        let detail = match lines.next() {
+            Some(previous) => format!("{action}\n{}", previous.label),
+            None => action.clone(),
+        };
+        self.show(phase, &action, &detail);
     }
 
     pub(super) fn reduce(&mut self, fact: Progress) {
@@ -84,27 +91,40 @@ impl Round {
             Ready => if self.view.phase == 0 { self.show(1, "Thinking", "") },
             Thinking(text) => self.show(1, "Thinking", text),
             Commentary(text) => self.show(2, "Activity", text),
+            Draft("", _) if !self.active.is_empty() || !self.recent.is_empty() => self.activity(),
             Draft("", _) => self.show(2, "Working", ""),
             Draft(text, omitted) => {
                 self.show(4, "Writing", "");
-                let (tail, clipped) = clip(text, 696, true);
+                let (tail, clipped) = clip(text, stream::PREVIEW, true);
                 self.view.preview = tail;
                 self.view.omitted = omitted || clipped;
             }
             Start { id, tool, label } => {
                 if self.disabled { return }
-                self.active.retain(|call| call.id != id);
-                if self.active.len() == 256 || id.len() > 1024 {
+                let label = clip(label, LABEL, false).0.replace('\n', " ");
+                if let Some(call) = self.active.iter_mut().find(|call| call.id == id) {
+                    call.tool = tool;
+                    call.label = label;
+                } else if self.active.len() == 256 || id.len() > 1024 {
                     self.disabled = true;
                     return;
+                } else {
+                    self.recent.retain(|call| call.id != id);
+                    self.active.push(Call { id: id.into(), tool, label });
                 }
-                self.active.push(Call { id: id.into(), tool, label: clip(label, 160, false).0 });
-                self.activity(tool, 1, label);
+                self.view.tool = tool as u8;
+                self.view.tool_event = 1;
+                self.activity();
             }
             End { id, failed } => {
                 let Some(at) = self.active.iter().position(|call| call.id == id) else { return };
-                let call = self.active.remove(at);
-                self.activity(call.tool, if failed { 3 } else { 2 }, &call.label);
+                let mut call = self.active.remove(at);
+                self.view.tool = call.tool as u8;
+                self.view.tool_event = if failed { 3 } else { 2 };
+                call.label.insert_str(0, if failed { FAILED } else { "Done: " });
+                self.recent.truncate(1);
+                self.recent.insert(0, call);
+                self.activity();
             }
             Compacting => {
                 self.show(5, "Compacting", "");
@@ -171,7 +191,28 @@ mod tests {
             r.reduce(Progress::Start { id: &n.to_string(), tool: Tool::Read, label: &text });
             assert_eq!(r.disabled, n == 256);
         }
-        assert_eq!((r.active.len(), r.view.detail.len(), r.view.caption.len()), (256, 160, 112));
+        assert_eq!((r.active.len(), r.view.detail.len(), r.view.caption.len()), (256, 137, 68));
         assert!(!Round::default().disabled);
+    }
+
+    #[test]
+    fn enrichment_keeps_order_and_completion_replaces_the_call() {
+        use Progress::*;
+        let mut r = Round::default();
+        r.reduce(Start { id: "a", tool: Tool::Read, label: "Reading" });
+        r.reduce(Start { id: "b", tool: Tool::Helper, label: "Helper: Review" });
+        r.reduce(Start { id: "a", tool: Tool::Read, label: "Reading Stream.lua" });
+        assert_eq!(r.view.detail, "Helper: Review\nReading Stream.lua");
+        assert_eq!((r.view.phase, r.view.active_tools, r.view.active_helpers), (3, 2, 1));
+        r.reduce(End { id: "b", failed: true });
+        assert_eq!(r.view.detail, "Reading Stream.lua\nFailed: Helper: Review");
+        r.reduce(End { id: "a", failed: false });
+        r.reduce(End { id: "a", failed: false });
+        assert_eq!(r.view.detail, "Done: Reading Stream.lua\nFailed: Helper: Review");
+        r.reduce(Thinking(&format!("{}end", "a".repeat(160))));
+        assert!(r.view.detail.ends_with("end"));
+        r.reduce(Start { id: "c", tool: Tool::Command, label: "Running cargo test" });
+        r.reduce(Draft("", false));
+        assert_eq!(r.view.detail, "Running cargo test\nDone: Reading Stream.lua");
     }
 }

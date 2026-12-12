@@ -6,7 +6,6 @@ use std::{io, path::Path, process::Command};
 use super::{Engine, Reader, Turn};
 use crate::agent::{AUTOCOMPACT_PCT, DEFAULT_MODEL, ROUND_ENV, schema};
 
-mod say;
 mod stream;
 
 /// Every tool that works in a turn that ends with its answer. Left out, each
