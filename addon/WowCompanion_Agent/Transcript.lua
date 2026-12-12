@@ -164,6 +164,18 @@ local function iconText(kind, id)
 	local icon = iconOf(kind, id)
 	return icon and ("|T%s:0|t"):format(icon) or ""
 end
+-- Arial Narrow (reply) and Friz Quadrata (activity) both lack these
+-- marks. Substitute only for display; stream offsets and copies use the source.
+local substitutions = {
+	["❤"] = "[love]", ["😄"] = ":D", ["😀"] = ":D", ["🙂"] = ":)", ["😊"] = ":)",
+	["✓"] = "[ok]", ["✔"] = "[ok]", ["✅"] = "[ok]", ["✗"] = "[failed]", ["❌"] = "[failed]",
+	["⚠"] = "[warning]", ["▸"] = ">", ["▾"] = "v", ["\239\184\143"] = "",
+}
+local function display(text)
+	text = text:gsub("[%z\1-\9\11-\31\127]", " ")
+	return (text:gsub("[\226-\244][\128-\191]*", substitutions))
+end
+
 local function emphasis(text)
 	text = text:gsub("%*%*([^*\n]+)%*%*", "|cfff4ecdc%1|r")
 	return (text:gsub("`([^`\n]+)`", "|cff9ad5ff%1|r"))
@@ -785,10 +797,10 @@ function Transcript:Add(entry)
 		if self.currentTurn and self.currentTurn.raw then
 			self.currentTurn.raw[#self.currentTurn.raw + 1] = text
 		end
-		self:Markdown(text, voice[3], voice[4], voice[5])
+		self:Markdown(display(text), voice[3], voice[4], voice[5])
 	else
 		-- what a step did ("game") or a PC error about the request ("error"): small notes under the reply
-		local row = self:Row(NOTE_FONT, inline(text), 14, continued and 1 or 5,
+		local row = self:Row(NOTE_FONT, inline(display(text)), 14, continued and 1 or 5,
 			who == "error" and 1 or 0.72, who == "error" and 0.47 or 0.74, who == "error" and 0.47 or 0.78)
 		row.marker = fontString(self, NOTE_FONT)
 		row.marker:SetText(who == "error" and "|cffff7777!|r" or "|cff5c6370›|r")
@@ -849,7 +861,7 @@ local function formatDraft(live, text)
 	local suffix = text:sub(start)
 	local split = suffix:match("^.*()\n")
 	local function format(part)
-		part = ("\n" .. part:gsub("|", "||")):gsub("\n#+ +([^\n]*)", "\n|cffffd100%1|r")
+		part = ("\n" .. display(part):gsub("|", "||")):gsub("\n#+ +([^\n]*)", "\n|cffffd100%1|r")
 		part = part:gsub("\n[%-%*] +", "\n|cffffd100•|r  ")
 		return emphasis(part:sub(2))
 	end
@@ -863,9 +875,9 @@ local function formatDraft(live, text)
 end
 
 local STEP = {
-	"|cffe5b368▸|r  |cfff0e2c9",
-	"|cff93bd98✓|r  |cffc7c9bf",
-	"|cfff2877b✗|r  |cfff3a79e",
+	"|A:common-icon-forwardarrow:12:12|a  |cfff0e2c9",
+	"|A:common-icon-checkmark:12:12|a  |cffc7c9bf",
+	"|A:common-icon-redx:12:12|a  |cfff3a79e",
 }
 local PHASE = {
 	[2] = "|cffc6aa7b•|r  |cffc9c1b1",
@@ -875,7 +887,7 @@ local PHASE = {
 }
 local function statusText(event, text, tag, phase)
 	local color = STEP[event] or PHASE[phase] or "|cffc6aa7b•|r  |cffaebdce"
-	return color .. (tag or "") .. text:gsub("|", "||") .. "|r"
+	return color .. (tag or "") .. display(text):gsub("|", "||") .. "|r"
 end
 
 local function note(parent, align)
@@ -939,7 +951,7 @@ local function paintDetails(t, live)
 		live.toggle:SetPoint("TOPLEFT", line.fs, "TOPLEFT")
 	end
 	local count = v.total_steps > 0 and (" (" .. v.total_steps .. ")") or ""
-	local label = live.expanded and "Hide" .. count .. " ▾" or "Details" .. count .. " ▸"
+	local label = (live.expanded and "Hide" or "Details") .. count
 	live.toggle.label:SetText(label)
 	line.reserve = math.ceil(live.toggle.label:GetUnboundedStringWidthForText(label)) + 8
 	if not live.expanded then return closeDrawer(t, live) end
@@ -998,7 +1010,7 @@ function Transcript:SetLive(live, detail, header, text, omitted, view)
 		live.view, live.detail = view, detail
 		local parallel = view and view.tool_event == 1 and view.active_tools > 1
 		local tag = parallel and ("(+" .. (view.active_tools - 1) .. ")  ")
-		live.line.fs:SetText(view and statusText(view.tool_event, detail, tag, view.phase) or detail)
+		live.line.fs:SetText(view and statusText(view.tool_event, detail, tag, view.phase) or display(detail))
 		paintDetails(self, live)
 	end
 	if text ~= live.text or omitted ~= live.omitted then

@@ -113,7 +113,9 @@ divider between parts of a long answer. Game links the cursor can stop on, with
 their tooltip: [Moonfire](spell:8921), [Hearthstone](item:6948),
 [Naga at the Zoram Strand](quest:6442), by their real ids; a game icon in the
 line: ![Moonfire](icon:spell:8921), ![](icon:item:6948). No tables or web
-links. A picture (a screenshot you took and cropped, to show what you
+links. Use words, not emoji or Unicode status icons, in replies, drafts, command descriptions
+and panels: the game's fonts lack many of those glyphs.
+A picture (a screenshot you took and cropped, to show what you
 checked): `python tools/guard.py tools/chatshot.py <png> <name> [x0 y0 x1 y1] [--max W]`
 prints the line to put alone in `say`, ![caption](shot:name:WxH); the game
 draws a new picture only after a reload, so add a `reload` step with it. Lead
