@@ -20,7 +20,7 @@ def case(mouse, keyboard):
     lua.globals().MOUSE = mouse
     return lua.execute(r"""
 local c,p=HarvestChecklist,BOOKPAGE
-local u,n,fx=c.BookUI,c.BookNav,c.BookFind
+local u,n,fx=c.BookUI,c.BookNav,c.BookIndex
 local box=WowCompanionFindBox
 GameTooltip.SetItemByID=function() end -- native tooltip method missing from the frame stand-in
 local focused, caret
@@ -36,7 +36,7 @@ box.SetText=function(self,t)
     if changed then self:GetScript("OnTextChanged")(self,false) end
 end
 local function input(t)
-    assert(focused==box and box:IsVisible() and fx.typing,"no focused editor for native input")
+    assert(focused==box and box:IsVisible() and u.editor.typing,"no focused editor for native input")
     caret=#t; set(box,t); box:GetScript("OnTextChanged")(box,true)
 end
 local function tick()
@@ -75,17 +75,17 @@ local function edit()
     home()
     local r=assert(row("home:find"),"Home lacks painted Search")
     activate(r)
-    assert(focused==box and fx.typing and box:IsVisible() and fx.boxRow==r)
+    assert(focused==box and u.editor.typing and box:IsVisible() and u.editor.boxRow==r)
 end
 local function released()
-    assert(not focused and not fx.typing and not box:IsShown(),"editor did not release")
+    assert(not focused and not u.editor.typing and not box:IsShown(),"editor did not release")
 end
 local fieldTop
 local function pending(q)
-    home(); assert(fx.want==q and box:GetText()==q and fx.typing and focused==box)
+    home(); assert(fx.want==q and box:GetText()==q and u.editor.typing and focused==box)
     local r=assert(row("home:find"))
     assert(r.oy==fieldTop and box.anchor==r and caret==#q,"editing position changed")
-    assert(r==fx.boxRow and box.covers==r.name and r.name:GetText()==q and (MOUSE or r.isLit))
+    assert(r==u.editor.boxRow and box.covers==r.name and r.name:GetText()==q and (MOUSE or r.isLit))
     for _,it in ipairs(u.items) do assert(it.note~="0 matches","false miss while pending") end
 end
 WINDOW=CreateFrame("Frame"); p:Show(); p:GetScript("OnShow")(p)

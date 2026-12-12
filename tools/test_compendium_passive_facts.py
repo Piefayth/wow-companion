@@ -9,7 +9,7 @@ if __name__ == "__main__":
     lua, _ = setup(17, plant=True, claims=True)
     lua.execute(r"""
 local c,p=HarvestChecklist,BOOKPAGE
-local u,n,S,M=c.BookUI,c.BookNav,WC.Style,c.BookM
+local u,n,S=c.BookUI,c.BookNav,WC.Style
 p:Show();p:GetScript("OnShow")(p)
 for i=1,150 do
     for _,f in ipairs(FRAMES) do if f.scripts.OnUpdate then f.scripts.OnUpdate(f,.6) end end
@@ -47,7 +47,7 @@ assert(count==4,count)
 -- Replaced parts (Style.FactBlock and Style.FactGrid) are completely gone; under-map uses composed Style.Summary
 assert(S.FactBlock == nil and S.FactGrid == nil and S.FACT_GRID == nil, "Style.FactBlock and Style.FactGrid must be completely removed")
 assert(u.factBlock == nil and u.factsBlock == nil and u.factGrid == nil and u.factsGrid == nil and u.FACTS_ROOM == nil,
-    "old fact renderers and obsolete FACTS_ROOM must be removed from BookTab/BookFind")
+    "old fact renderers and obsolete FACTS_ROOM must be removed from BookTab")
 assert(u.factSummary and u.factSummary.box and u.factBox == nil and u.factRows == nil,
     "under-map must render via composed Style.Summary with its quiet Style.Container")
 assert(u.factSummary.layout and not u.factSummary.layout.hasHeading and (not u.factSummary.head or not u.factSummary.head:IsShown()),
@@ -60,7 +60,7 @@ assert(shownLabels.Away and not shownLabels.Where, "under-map distance must use 
 assert(not shownLabels.Others, "under-map must omit Others: N places when player already placed the thing")
 assert(not shownLabels.Level and not shownLabels.Type and not shownLabels.Class, "under-map must not repeat left-column facts")
 
--- Verify explicit model hierarchy across all 4 archetypes via M.thingFactRows
+-- Verify explicit model hierarchy across all 4 archetypes via c.BookEntityModel.thingFactRows
 local function byLabel(rows)
     local out = {}
     for _, r in ipairs(rows) do
@@ -69,21 +69,21 @@ local function byLabel(rows)
     end
     return out
 end
-local pmap, px, py = c.BookState.player()
+local pmap, px, py = c.BookFormat.player()
 local roamPlaced = { placeAt = { x = px, y = py, kind = "roams", near = 12 } }
 local areaPlaced = { placeAt = { x = px, y = py, kind = "area", near = 13, far = 109 } }
 local insidePlaced = { placeAt = { x = px, y = py, kind = "area", near = 0, far = 109 } }
 local spotPlaced = { spots = { { x = px or 100, y = py or 100, r = 0 } } }
-local oldKillWorth = M.killWorth
-M.killWorth = function(npc)
+local oldKillWorth = c.BookLootModel.killWorth
+c.BookLootModel.killWorth = function(npc)
     if npc == 50001 or npc == 50003 then return 4391, 1895, 215, 474 end
     return oldKillWorth(npc)
 end
 -- 1. Farmed hostile: Kill worth leads (20 pt) with Skinning/Coin sub, Away is secondary (16 pt) with crisp distance + sub, Killed & Reaction are detail (13 pt), Others omitted, no SUMMARY heading
 local farmed = { npc = 50001, reaction = 2, kills = 721, maps = { [pmap] = 1 }, windows = {}, offers = {}, handins = {},
     claims = { windows = {}, offers = {}, takes = {}, points = { [pmap] = { { x = 100, y = 100 }, { x = 200, y = 200 } } } } }
-local fList = M.thingFactRows({ e = farmed, map = pmap, placed = roamPlaced }, roamPlaced)
-assert(fList.heading == nil, "creature M.thingFactRows must not set an empty SUMMARY heading")
+local fList = c.BookEntityModel.thingFactRows({ e = farmed, map = pmap, placed = roamPlaced }, roamPlaced)
+assert(fList.heading == nil, "creature c.BookEntityModel.thingFactRows must not set an empty SUMMARY heading")
 local fRows = byLabel(fList)
 assert(fRows["Kill worth"] and fRows["Kill worth"].role == "lead", "farmed hostile must lead with Kill worth")
 assert(fRows["Kill worth"].sub and fRows["Kill worth"].sub:find("Skinning", 1, true) and fRows["Kill worth"].sub:find("Coin", 1, true),
@@ -94,43 +94,43 @@ assert(fRows["Killed"] and fRows["Killed"].role == "detail" and fRows["Reaction"
     "farmed hostile Killed and Reaction must be quiet details")
 assert(not fRows["Others"] and not fRows["Skinning"], "Others must be omitted and Skinning must not be a peer tile")
 -- Area distance formats crisply as nearest value with range as quiet sub (never "13-109 yd")
-local aRows = byLabel(M.thingFactRows({ e = farmed, map = pmap, placed = areaPlaced }, areaPlaced))
+local aRows = byLabel(c.BookEntityModel.thingFactRows({ e = farmed, map = pmap, placed = areaPlaced }, areaPlaced))
 assert(aRows["Away"] and aRows["Away"][2] == "13 yd" and aRows["Away"].sub == "to 109 yd",
     "area Away must lead with crisp nearest distance '13 yd' and quiet sub 'to 109 yd'")
-local inRows = byLabel(M.thingFactRows({ e = farmed, map = pmap, placed = insidePlaced }, insidePlaced))
+local inRows = byLabel(c.BookEntityModel.thingFactRows({ e = farmed, map = pmap, placed = insidePlaced }, insidePlaced))
 assert(inRows["Away"] and inRows["Away"][2] == "0 yd" and inRows["Away"].sub == "within 109 yd",
     "inside-area Away must show '0 yd' with quiet sub 'within 109 yd'")
 
 -- 2. Vendor / trainer: Away leads, Reaction Friendly is quiet detail; hostile vendor elevates Reaction to secondary bad tone
 local friendlyVendor = { npc = 50002, reaction = 5, kills = 0, maps = { [pmap] = 1 }, windows = { merchant = 1 }, offers = {}, handins = {} }
-local vRows = byLabel(M.thingFactRows({ e = friendlyVendor, map = pmap, placed = spotPlaced }, spotPlaced))
+local vRows = byLabel(c.BookEntityModel.thingFactRows({ e = friendlyVendor, map = pmap, placed = spotPlaced }, spotPlaced))
 assert(vRows["Away"] and vRows["Away"].role == "lead", "vendor must lead with Away")
 assert(vRows["Reaction"] and vRows["Reaction"][2] == "Friendly" and vRows["Reaction"].role == "detail", "friendly vendor reaction must be quiet detail")
 local hostileVendor = { npc = 50004, reaction = 2, kills = 0, maps = { [pmap] = 1 }, windows = { merchant = 1 }, offers = {}, handins = {} }
-local hvRows = byLabel(M.thingFactRows({ e = hostileVendor, map = pmap, placed = spotPlaced }, spotPlaced))
+local hvRows = byLabel(c.BookEntityModel.thingFactRows({ e = hostileVendor, map = pmap, placed = spotPlaced }, spotPlaced))
 assert(hvRows["Away"] and hvRows["Away"].role == "lead", "hostile vendor must lead with Away")
 assert(hvRows["Reaction"] and hvRows["Reaction"].role == "secondary" and hvRows["Reaction"].tone == "bad",
     "hostile vendor Reaction must elevate to secondary with bad tone")
 
 -- 3. Rare: Away leads even when Kill worth exists; Kill worth is secondary; unseen caveat is detail
 local rareSeen = { npc = 50003, class = "rare", reaction = 2, kills = 3, maps = { [pmap] = 1 }, windows = {}, offers = {}, handins = {} }
-local rRows = byLabel(M.thingFactRows({ e = rareSeen, map = pmap, placed = roamPlaced }, roamPlaced))
+local rRows = byLabel(c.BookEntityModel.thingFactRows({ e = rareSeen, map = pmap, placed = roamPlaced }, roamPlaced))
 assert(rRows["Away"] and rRows["Away"].role == "lead", "rare must lead with Away even when Kill worth is known")
 assert(rRows["Kill worth"] and rRows["Kill worth"].role == "secondary" and rRows["Kill worth"].sub:find("Skinning", 1, true),
     "rare Kill worth must be secondary with subordinate Skinning")
 assert(rRows["Killed"] and rRows["Killed"].role == "detail" and rRows["Reaction"] and rRows["Reaction"][2] == "Hostile" and rRows["Reaction"].role == "detail",
     "rare Killed and Reaction must be details")
 local rareUnseen = { npc = 50005, class = "rareelite", unseen = true, reaction = 2, kills = 0, maps = { [pmap] = 1 }, windows = {}, offers = {}, handins = {} }
-local ruRows = byLabel(M.thingFactRows({ e = rareUnseen, map = pmap, placed = spotPlaced }, spotPlaced))
+local ruRows = byLabel(c.BookEntityModel.thingFactRows({ e = rareUnseen, map = pmap, placed = spotPlaced }, spotPlaced))
 assert(ruRows["Away"] and ruRows["Away"].role == "lead", "unseen rare must lead with Away")
 assert(ruRows["Others only"] and ruRows["Others only"].role == "detail", "unseen rare must keep Others only caveat as detail")
 
 -- 4. Object: Away leads, Opened is detail
 local obj = { object = 60001, opened = 14, maps = { [pmap] = 1 }, windows = {}, offers = {}, handins = {} }
-local oRows = byLabel(M.thingFactRows({ e = obj, map = pmap, placed = spotPlaced }, spotPlaced))
+local oRows = byLabel(c.BookEntityModel.thingFactRows({ e = obj, map = pmap, placed = spotPlaced }, spotPlaced))
 assert(oRows["Away"] and oRows["Away"].role == "lead", "object must lead with Away")
 assert(oRows["Opened"] and oRows["Opened"].role == "detail", "object Opened count must be detail")
-M.killWorth = oldKillWorth
+c.BookLootModel.killWorth = oldKillWorth
 
 -- Verify Style.Money inline mode removes tabular column spacers while keeping the exact "00" zero-coin rule
 local function stripCoins(s)
@@ -153,7 +153,7 @@ assert(S.SUMMARY.rightShare == nil and S.SUMMARY.splitGap == nil, "obsolete fixe
 local sm = S.Summary(u.preview)
 -- Use the real Away contract at the exact strip boundary and one pixel below it.
 do
-    local rows = M.thingFactRows({e=hostileVendor, map=pmap, pending=true})
+    local rows = c.BookEntityModel.thingFactRows({e=hostileVendor, map=pmap, pending=true})
     local away = rows[1]
     assert(away[2] == "…" and away.hasSubSlot and away.sample and fRows.Away.hasSubSlot and oRows.Away.hasSubSlot)
     rows[3] = oRows.Opened
@@ -174,6 +174,22 @@ do
             end
             assert(sm.items[1].sub:IsShown() == (tick[2] ~= nil))
         end
+    end
+end
+-- With and without a delayed caption the same Heat row must fit at the same width.
+do
+    local store, entity = c.BookStore, c.BookEntityModel
+    local e = store.book.npcs[4]
+    local key = e.npc .. ":" .. pmap
+    local was = store.heats[key]
+    store.heats[key] = nil
+    local before = entity.heatRow(e, pmap, nil, {heat=true})
+    store.heats[key] = {views={[false]={most={4,10},empty=3}}}
+    local after = entity.heatRow(e, pmap, nil, {heat=true})
+    store.heats[key] = was
+    assert(before.sample and before.subSample and after.sub)
+    for _, width in ipairs({200, 300, 605}) do
+        assert(sm:Measure({fRows.Away, before}, width) == sm:Measure({fRows.Away, after}, width))
     end
 end
 local wideCreature = {
@@ -286,7 +302,7 @@ for _, f in ipairs(sm.items) do if f.label:IsShown() and f.role == "secondary" t
 assert(homeSec and homeSec.value.pts.TOPRIGHT and homeSec.value.pts.TOPRIGHT[1] == 2 + 352 - S.SUMMARY.padX,
     "bar-led Home zone facts must keep right-aligned values under the full-width Walked bar")
 -- Market price facts: headed PRICES, wide pane lays Cheapest | Usual | Leaves | Read as 4 content-sized groups, narrow pane stacks cleanly
-local mkt = M.market.priceRows({ cheapest = 1900, up = 10, usualLo = 1985, usualHi = 5100, perDay = 4, read = time() - 2500, house = "Horde" })
+local mkt = c.BookMarket.priceRows({ cheapest = 1900, up = 10, usualLo = 1985, usualHi = 5100, perDay = 4, read = time() - 2500, house = "Horde" })
 assert(mkt.heading == "Prices", "Market priceRows must declare Prices heading")
 sm:Set(mkt, 2, -100, 605)
 assert(sm.layout.leads == 1 and sm.layout.secondary == 2 and sm.layout.details == 1 and sm.layout.beside and sm.layout.hasHeading
@@ -323,7 +339,7 @@ local pageShown = {}
 for _, f in ipairs(u.factSummary.items) do
     if f.label:IsShown() then pageShown[f.label:GetText()] = f.value:IsShown() and f.value:GetText() or true end
 end
-local npc3Rows = M.thingFactRows({ e = c.BookState.book.npcs[3], map = shown.map, placed = u.previewSubject.placed }, u.previewSubject.placed)
+local npc3Rows = c.BookEntityModel.thingFactRows({ e = c.BookStore.book.npcs[3], map = shown.map, placed = u.previewSubject.placed }, u.previewSubject.placed)
 for _, r in ipairs(npc3Rows) do
     if r[1] ~= "" then
         assert(pageShown[r[1]] ~= nil, "creature summary fact must not be silently trimmed by room/maxH rounding: " .. r[1])
@@ -347,7 +363,7 @@ for _,it in ipairs(u.items) do
 end
 assert(secOf.target=="Actions" and secOf["cr:level"]=="Creature","Target and mark must be in Actions, Level in Creature")
 for i,id in ipairs(u.stops) do
-    local it=u.items[id]; assert(not facts[it.key] and (it.secure or it.act or it.go),it.key)
+    local it=u.items[id]; assert(not facts[it.key] and (it.secure or it.command or it.box or it.go),it.key)
 end
 local tgtSlot
 for _,s in ipairs(u.slots) do if u.items[s.item].key=="target" then tgtSlot=s break end end
@@ -381,7 +397,7 @@ GameTooltip.SetSpellByID=function(self,id) self.spell=id end
 MOUSE=true;u.push(c.BookPlaces.thing("npc:900"))
 for j,s in ipairs(u.slots) do
     local it=u.items[s.item]
-    if it.link and not (it.go or it.act or it.secure) then
+    if it.link and not (it.go or it.command or it.box or it.secure) then
         u.setScroll(s.top);hit();u.paint()
         local b; for _,r in ipairs(u.rowPool) do if r:IsShown() and r.item==it then b=r end end
         assert(b and not b.stop and b.accepts and not b.isLit and not inRun(s))

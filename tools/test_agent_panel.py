@@ -2128,7 +2128,7 @@ def test_zone_page_without_claims():
     ):
         lua.execute(open(path, encoding="utf-8-sig").read())
     out = lua.execute(r"""
-        local c, fx = HarvestChecklist, HarvestChecklist.BookFind
+        local c, fx = HarvestChecklist, HarvestChecklist.BookIndex
         local owner = {}
         local function tick(n)
             for _ = 1, n do
@@ -2145,8 +2145,8 @@ def test_zone_page_without_claims():
             end
         end
         -- Pause global claimWork so EG Link / Drop Tables claims are NOT loaded
-        local origClaim = fx.claimWork
-        fx.claimWork = function() return false end
+        local origClaim = c.BookStore.claimWork
+        c.BookStore.claimWork = function() return false end
 
         -- Frame 0 (before even C.Ready() and with claims not loaded): zone draws ready parts at once
         local z0 = WC.Pages.Resolve("zone:" .. MAP, { owner = owner })
@@ -2182,8 +2182,8 @@ def test_zone_page_without_claims():
         local countBefore = #z.items
 
         -- Unpause claims and let them arrive: zone fills in and clears loading state
-        fx.claimWork = origClaim
-        c.BookWork()
+        c.BookStore.claimWork = origClaim
+        c.BookStore.wake()
         for _ = 1, 400 do
             if fx.claimsDone then break end
             tick(1)

@@ -1,0 +1,487 @@
+-- Incremental search index, quick picks and counts by zone.
+local C = HarvestChecklist
+local Src, B, R, Fmt = C.Sources, C.Book, C.Game, C.BookFormat
+local keyOf, questsOf, nameOf, zoneName, isWide = Fmt.keyOf, Fmt.questsOf, Fmt.nameOf, Fmt.zoneName, Fmt.isWide
+local gapsOf, says, SERVICE, TRAINER, askedItems = Fmt.gapsOf, Fmt.says, Fmt.SERVICE, Fmt.TRAINER, Fmt.askedItems
+local askedQuests = Fmt.askedQuests
+local FX = C.BookIndex or { zonesCaught = false, ix = C.Find.New(), dirty = {}, q = {}, qh = 1, qt = 0, built = false, waitItem = {}, waitQuest = {},
+	query = "", hits = {}, n = 0, want = "", top = {} }
+C.BookIndex = FX
+
+FX.SHOWN = 100 -- a search's rows made, in its order (findRows)
+
+-- The book's entries by the maps they hold (Home's counts and a map's list walk a map's things, never the
+-- whole book: Home's draw walked every entry, 10 ms, tools/load_all.py, 2026-12-09), and how many entries
+-- there are. Filed as they are marked (every record's entry, every entry of a restored book: the claims'
+-- reader) and as a claim is applied; a map an entry left stays filed (its readers ask e.maps). Each is a
+-- list in the order filed (walked with ipairs) and a set of the same entries (on[e]): a set keyed by
+-- entries alone walks in their addresses' order, another each session, and the places its walkers ask
+-- for are solved in the order asked (the window test showed a different wait from run to run)
+-- The same entries by the items they sell, teach or gave (an item's page's ways to get it walked every
+-- vendor's and trainer's rows of the book, 15 ms of each push into an item's page, 2026-12-09): an
+-- item's list holds every entry that ever named it, its readers ask the entry's own rows.
+FX.byMap, FX.byItem = FX.byMap or {}, FX.byItem or {}
+FX.byQuest, FX.filed = FX.byQuest or {}, FX.filed or {}
+FX.itemRevision = FX.itemRevision or {}
+FX.localItems = FX.localItems or { done = true, list = nil, i = 0 }
+local function add(list, e)
+	if list[e] then return end
+	list[#list + 1], list[e] = e, true
+end
+local function fileUnder(index, id, e)
+	local of = index[id]
+	if not of then of = {} index[id] = of end
+	add(of, e)
+end
+local function fileItem(id, e, forceRev)
+	local of = FX.byItem[id]
+	if not of then of = {} FX.byItem[id] = of end
+	local added = not of[e]
+	if added then of[#of + 1], of[e] = e, true end
+	if added or forceRev then FX.itemRevision[id] = (FX.itemRevision[id] or 0) + 1 end
+end
+function FX.fileItems(e, forceRev)
+	for _, w in ipairs(e.vendor and e.vendor.rows or {}) do if w.item then fileItem(w.item, e, forceRev) end end
+	for _, w in ipairs(e.trainer and e.trainer.rows or {}) do if w.item then fileItem(w.item, e, forceRev) end end
+	for id in pairs(e.gave or {}) do fileItem(id, e, forceRev) end
+end
+function FX.localItemsReady()
+	return C.Ready() == true and FX.localItems.done == true
+end
+function FX.localItemProgress()
+	local li = FX.localItems
+	if li.done then return 1, 1 end
+	if not li.list or #li.list == 0 then return 0, 1 end
+	return math.min(li.i, #li.list - 1), #li.list
+end
+-- Index local entries that sell, teach or gave items in one sliced pass after a checkpoint restore,
+-- without waiting on global claim lists, quick-pick answers, or search indexing.
+function FX.file(e, fromRecord)
+	add(FX.filed, e)
+	for m in pairs(e.maps) do fileUnder(FX.byMap, m, e) end
+	FX.fileItems(e, fromRecord)
+	for _, quests in pairs({ e.offers, e.handins, e.claims and e.claims.offers, e.claims and e.claims.takes }) do
+		for id in pairs(quests) do fileUnder(FX.byQuest, id, e) end
+	end
+	FX.recount(e)
+end
+
+-- The Zones list's counts: each map's things (a thing in every zone it was seen in, a continent only
+-- for a thing seen on nothing narrower) and how many of them have something still to learn (B.Gaps),
+-- and the things with no map on record, kept as entries are filed (every record's, every claim's) and
+-- as a creature's title comes, never walked whole at a press (Zones walked every entry and asked each
+-- its gaps, 80 ms a press, tools/book_replay.py, 2026-12-09). An entry filed is counted again in the
+-- background (FX.countWork) or by the next count asked (FX.zoneCounts), whichever comes first; one whose
+-- count hinged on what the game had not said when it was counted is counted again at every ask until
+-- it does: a map whose kind the game had not sent (Fmt.wide nil), a creature whose mark turns on its
+-- title once the game has since said every tooltip may have changed (C.NpcRevision).
+FX.counts = FX.counts or { n = {}, marks = {}, none = 0, of = {}, due = {}, di = 0, unsure = {} }
+local zc = FX.counts
+function FX.recount(e)
+	add(zc.due, e)
+end
+-- e's count taken out
+local function uncount(e)
+	local c = zc.of[e]
+	if not c then return end
+	for _, m in ipairs(c.maps) do
+		zc.n[m] = zc.n[m] - 1
+		if c.mark then zc.marks[m] = zc.marks[m] - 1 end
+		if zc.n[m] == 0 then zc.n[m], zc.marks[m] = nil, nil end
+	end
+	if c.none then zc.none = zc.none - 1 end
+	zc.of[e], zc.unsure[e] = nil, nil
+end
+-- e counted as it stands; whether any count changed
+local function count(e)
+	local was = zc.of[e]
+	uncount(e)
+	if not B.Holds(e, "all") then return was ~= nil end
+	local narrow, any, unsure = false, false, false
+	for map in pairs(e.maps) do
+		any = true
+		local w = Fmt.wide(map)
+		if w == nil then unsure = true end
+		if not w then narrow = true end
+	end
+	-- its mark: B.Gaps reads the title only as whether there is one, so the title is asked only when
+	-- the answer turns on it
+	local mark, rev = #B.Gaps(e, true) > 0, nil
+	if mark ~= (#B.Gaps(e, nil) > 0) then
+		mark, rev = #gapsOf(e) > 0, C.NpcRevision()
+	end
+	local c = { maps = {}, mark = mark, none = not any, wide = unsure, rev = rev }
+	for map in pairs(e.maps) do
+		if not narrow or not isWide(map) then
+			c.maps[#c.maps + 1] = map
+			zc.n[map] = (zc.n[map] or 0) + 1
+			zc.marks[map] = (zc.marks[map] or 0) + (mark and 1 or 0)
+		end
+	end
+	if c.none then zc.none = zc.none + 1 end
+	zc.of[e] = c
+	if unsure or rev then zc.unsure[e] = true end
+	if not was or was.mark ~= mark or was.none ~= c.none or #was.maps ~= #c.maps then return true end
+	for i, m in ipairs(c.maps) do if was.maps[i] ~= m then return true end end
+	return false
+end
+-- the entries filed since counted, counted (while stop() says go on); whether any count changed
+local function countDue(stop)
+	local changed = false
+	while zc.di < #zc.due do
+		if stop and stop() then return changed end
+		zc.di = zc.di + 1
+		local e = zc.due[zc.di]
+		zc.due[e] = nil
+		changed = count(e) or changed
+	end
+	zc.due, zc.di = {}, 0
+	return changed
+end
+-- the background's share (a slice of the frame's): whether a count changed, or the counts first
+-- caught up after a reload (FX.zonesCaught, below)
+function FX.countWork(spent)
+	local changed = countDue(spent)
+	if not FX.zonesCaught and C.Ready() and FX.claimsDone and zc.di >= #zc.due then
+		FX.zonesCaught = true
+		return true
+	end
+	return changed
+end
+function FX.counted() return zc.di >= #zc.due end
+-- the counts as they stand: { n = { [map] = things }, marks = { [map] = things marked }, none = things
+-- with no map on record }
+function FX.zoneCounts()
+	local rev = C.NpcRevision()
+	for e in pairs(zc.unsure) do
+		local c = zc.of[e]
+		if c.wide or c.rev ~= rev then FX.recount(e) end
+	end
+	countDue()
+	return zc
+end
+-- entry e to be indexed again, in the background (and its answers to the needs asked again)
+function FX.mark(e, fromRecord)
+	FX.file(e, fromRecord)
+	FX.ans[e] = false -- a stale membership is refreshed before any read
+	local key = keyOf(e)
+	if FX.dirty[key] then return end
+	FX.dirty[key] = e
+	FX.qt = FX.qt + 1
+	FX.q[FX.qt] = key
+end
+-- a name arrived (an item's or a quest's: t is FX.waitItem or FX.waitQuest): its holders again
+function FX.arrived(t, id)
+	local holders = t[id]
+	if not holders then return end
+	t[id] = nil
+	for _, e in pairs(holders) do FX.mark(e) end
+	return true
+end
+
+-- what a thing is, in words a player searches by (the service field's besides its services)
+FX.KIND_WORDS = { vendor = "Vendor", trainer = "Trainer", giver = "Quest giver" }
+-- entry e's fields as the game names them now; a name it has not sent is asked for, and the entry
+-- waits for it (FX.waitItem, FX.waitQuest); Creatures publishes NPC changes by ID.
+function FX.fields(e)
+	local key = keyOf(e)
+	local f = { name = {}, title = {}, service = {}, ware = {}, lesson = {}, drop = {}, gave = {}, quest = {}, zone = {} }
+	local function item(id, into)
+		local name = R.ItemName(id)
+		if name then into[#into + 1] = name return end
+		FX.waitItem[id] = FX.waitItem[id] or {}
+		FX.waitItem[id][key] = e
+		if not askedItems[id] then
+			askedItems[id] = true
+			R.LoadItem(id)
+		end
+	end
+	if e.npc then
+		f.name[1], f.title[1] = C.NpcFields(e.npc,e.claims)
+	else
+		f.name[1] = nameOf(e)
+	end
+	for _, what in ipairs(B.Services(e)) do f.service[#f.service + 1] = SERVICE[what] end
+	for kind, word in pairs(FX.KIND_WORDS) do
+		if B.Holds(e, kind) then f.service[#f.service + 1] = word end
+	end
+	if B.Fact(e, "repair") then f.service[#f.service + 1] = "Repairs" end
+	for line in pairs(FX.professionsOf(e)) do
+		local name = R.SkillLineName(line)
+		if name then f.service[#f.service + 1] = name .. " trainer" end
+	end
+	for _, w in ipairs(e.vendor and e.vendor.rows or {}) do item(w.item, f.ware) end
+	for _, w in ipairs(e.trainer and e.trainer.rows or {}) do
+		if w.item then item(w.item, f.lesson)
+		elseif w.spell then
+			local name = R.SpellName(w.spell)
+			if name then f.lesson[#f.lesson + 1] = name end
+		end
+	end
+	local D = e.npc and Src.Loot()
+	local corpses = D and D.Corpses and D.Corpses(e.npc)
+	for id in pairs(corpses and corpses.items or {}) do item(id, f.drop) end
+	for id in pairs(e.gave or {}) do item(id, f.gave) end
+	for _, q in ipairs(questsOf(e)) do
+		local title = R.QuestTitle(q)
+		if title then f.quest[#f.quest + 1] = title
+		else
+			FX.waitQuest[q] = FX.waitQuest[q] or {}
+			FX.waitQuest[q][key] = e
+			if not askedQuests[q] then
+				askedQuests[q] = true
+				R.LoadQuest(q)
+			end
+		end
+	end
+	for m in pairs(e.maps) do
+		if not isWide(m) then f.zone[#f.zone + 1] = zoneName(m) end
+	end
+	return f
+end
+
+-- The index's share of the frame's slice (after the places'): the entries marked, one at a time,
+-- until the slice is spent. Built once every entry was indexed after the journal was read.
+function FX.searchable(e)
+	local k = B.KindOf(e)
+	return k and not (e.unseen and (k == "creature" or k == "object"))
+end
+-- whether every claim is applied and on its zone (none waiting on the game's maps, the zone retry queue)
+function FX.claimsPlaced()
+	if not FX.claimsMarked and FX.claimsDone and C.LoadLog.pendingClaimZones == 0 then
+		FX.claimsMarked = true
+		if WC.StartupMark then WC.StartupMark("Pack claims ready") end
+	end
+	return FX.claimsMarked == true
+end
+-- The index's share of the frame's slice: the item and recipe names' catalogue, then the entries
+-- marked, one at a time, until the slice is spent; built once every entry was indexed after the
+-- claims were applied. Words asked meanwhile are answered from what is indexed so far (the player,
+-- 2026-12-09: "search never partially works"), and asked again whenever the index grew and the last
+-- answer is done (FX.regrow); the first answer of the whole index takes its order anew (settleOrder).
+function FX.work(spent, pace)
+	if not FX.claimsDone then return end
+	FX.claimsPlaced()
+	if not FX.namesDone then
+		FX.namesJob = FX.namesJob or coroutine.wrap(function()
+			return C.Find.Catalogue(C.Claims.ItemIds(pace), C.Recipes, C.Sources.ItemNames(), pace)
+		end)
+		local start = debugprofilestop()
+		local ix = FX.namesJob()
+		C.LoadLog.namesMS = (C.LoadLog.namesMS or 0) + debugprofilestop() - start
+		if not ix then return end
+		FX.ix, FX.namesDone, FX.namesJob, FX.regrow = ix, true, nil, true
+		if WC.StartupMark then WC.StartupMark("Item and recipe index ready") end
+	end
+	local start = not FX.built and debugprofilestop()
+	while FX.qh <= FX.qt and not spent() do
+		local key = FX.q[FX.qh]
+		FX.q[FX.qh] = nil
+		FX.qh = FX.qh + 1
+		local e = FX.dirty[key]
+		FX.dirty[key] = nil
+		-- only what some list holds (an object never opened, a fishing bobber: none)
+		-- (a creature or an object only other players saw is no hit: thousands of them, each letter's
+		-- list 52 ms on the real journal; found by its zone's list instead)
+		if e and FX.searchable(e) then FX.indexSet(FX.ix, key, FX.fields(e))
+		elseif e then C.Find.Remove(FX.ix, key) end
+		if e then FX.answersOf(e) end
+		-- (a built index kept as records come asks nothing again: their rows are patched in place)
+		if start then FX.regrow = true end
+	end
+	if start then C.LoadLog.entriesMS = (C.LoadLog.entriesMS or 0) + debugprofilestop() - start end
+	local built = false
+	if FX.qh > FX.qt then
+		FX.q, FX.qh, FX.qt = {}, 1, 0
+		built = not FX.built
+		FX.built = true
+		if built then
+			FX.settleOrder = FX.asked() or nil
+			if WC.StartupMark then WC.StartupMark("Search index built") end
+		end
+	end
+	if FX.regrow and not FX.job then
+		FX.regrow = nil
+		local text = FX.want or FX.query
+		if text and text ~= "" then
+			FX.want = nil
+			FX.search(text)
+			if FX.job and FX.settleOrder then FX.job.rerank, FX.settleOrder = true, nil end
+		end
+	end
+end
+
+-- The words typed: what matches them scored a slice a frame (FX.job; the reader "Finding matches"
+-- names it), the words and rows shown until then the last ones whole (a list never empties or
+-- reshuffles while it is scored: a first letter matched 1,232 things on the real journal, 41 ms in
+-- one frame); then the hits, their count, and the first FX.SHOWN in the search's order (F.Before),
+-- kept in a bounded heap as they are scored so no sort of them all is ever made. Asked again only
+-- when the words change, or the order is taken anew (FX.rerank: the player moved, the page shown).
+function FX.search(text)
+	text = (text or ""):match("^%s*(.-)%s*$")
+	if text == FX.want then return end
+	FX.want = text
+	if #C.Find.Words(text) == 0 then
+		FX.job, FX.query, FX.hits, FX.n, FX.top = nil, text, {}, 0, {}
+	else
+		-- what the words match is asked in the job's first slice, never in the keypress
+		FX.job = { text = text, i = 1, hits = {}, n = 0, heap = {} }
+	end
+	return true
+end
+function FX.rerank()
+	if FX.query == "" or FX.job then return end
+	FX.want = nil
+	FX.search(FX.query)
+	FX.job.rerank = true
+end
+-- the bounded heap: its root the worst kept (F.Before's last), at most FX.SHOWN
+function FX.heapUp(h, i)
+	local before = C.Find.Before
+	while i > 1 do
+		local p = math.floor(i / 2)
+		if not before(h[p], h[i]) then break end
+		h[p], h[i] = h[i], h[p]
+		i = p
+	end
+end
+function FX.heapDown(h, i)
+	local before, n = C.Find.Before, #h
+	while true do
+		local l, r, w = 2 * i, 2 * i + 1, i
+		if l <= n and before(h[w], h[l]) then w = l end
+		if r <= n and before(h[w], h[r]) then w = r end
+		if w == i then return end
+		h[w], h[i] = h[i], h[w]
+		i = w
+	end
+end
+function FX.keep(h, it)
+	if #h < FX.SHOWN then
+		h[#h + 1] = it
+		FX.heapUp(h, #h)
+	elseif C.Find.Before(it, h[1]) then
+		h[1] = it
+		FX.heapDown(h, 1)
+	end
+end
+-- whether words are asked: Home then shows what they match under its search row, in its own place
+function FX.asked() return (FX.want or FX.query or "") ~= "" or FX.job ~= nil end
+
+-- The quick picks: a need, and what answers it: a service, or a fact of a kind of thing (Book's
+-- B.FACTS: a vendor that repairs; a trainer of a kind the game gave, C_Trainer.GetTrainerType, 0
+-- general (class trainers, weapon masters), 2 a profession's, 3 a pet trainer's; riding
+-- unmeasured). A need on a fact older records lack is never a dead end: a thing of that kind whose
+-- fact is not known is "unchecked", listed under its own heading with what would check it.
+FX.PICKS = {
+	{ key = "repair", icon = [[Interface\Icons\Trade_BlackSmithing]], name = "Repair", atlas = "crosshair_repairnpc_32", of = "vendor", fact = "repair", want = true },
+	{ key = "mailbox", icon = [[Interface\Icons\INV_Letter_15]], name = "Mailbox", atlas = "Mailbox", services = { mailInfo = true } },
+	{ key = "bank", icon = [[Interface\Icons\INV_Misc_Bag_10]], name = "Bank", atlas = "Banker", services = { banker = true, characterBanker = true, accountBanker = true } },
+	{ key = "flight", icon = [[Interface\Icons\Ability_Mount_Wyvern_01]], name = "Flight master", atlas = "FlightMaster", services = { taxiNode = true } },
+	{ key = "inn", icon = [[Interface\Icons\INV_Misc_Rune_01]], name = "Innkeeper", atlas = "Innkeeper", services = { binder = true } },
+	{ key = "auction", icon = [[Interface\Icons\INV_Misc_Coin_02]], name = "Auctioneer", short = "Auction", atlas = "Auctioneer", services = { auctioneer = true } },
+	{ key = "stable", icon = [[Interface\Icons\Ability_Hunter_BeastCall]], name = "Stable master", atlas = "StableMaster", services = { stableMaster = true } },
+	{ key = "class", icon = [[Interface\Icons\INV_Misc_Book_09]], name = "Class and weapon trainers", short = "Class trainers", atlas = "crosshair_trainer_32", of = "trainer", fact = "trainerType", want = TRAINER.general },
+	{ key = "profession", icon = [[Interface\Icons\Trade_Engineering]], name = "Profession trainers", atlas = "Profession", of = "trainer", fact = "trainerType", want = TRAINER.profession },
+	{ key = "pet", icon = [[Interface\Icons\Ability_Hunter_BeastTaming]], name = "Pet trainers", atlas = "crosshair_trainer_32", of = "trainer", fact = "trainerType", want = TRAINER.pet },
+}
+-- whether e answers need p: "yes", "no", or "unchecked" (a thing of the need's kind whose fact no
+-- record has said)
+function FX.answers(e, p)
+	if p.services then
+		for w in pairs(p.services) do
+			if B.Offers(e, w) then return "yes" end
+		end
+		return "no"
+	end
+	if not B.Holds(e, p.of) then return "no" end
+	local v = B.Fact(e, p.fact)
+	if v == nil then v = B.Claimed(e, p.fact) end -- other players' word, its row said as theirs
+	if v == nil then return "unchecked" end
+	return v == p.want and "yes" or "no"
+end
+-- Sparse membership: true answers and unknowns only. A changed entry is marked
+-- false until recomputed; a definitive nonmember occupies no slot.
+FX.ans = FX.ans or {}
+function FX.answersOf(e)
+	local a = FX.ans[e]
+	if a then return a end
+	a = {}
+	for _, p in ipairs(FX.PICKS) do
+		local r = FX.answers(e, p)
+		if r ~= "no" then a[p.key] = r end
+	end
+	FX.ans[e] = next(a) and a or nil
+	return a
+end
+-- what would check need p's fact on a thing ("Open its shop"); nil for a need on services
+function FX.check(p)
+	local f = p.fact and B.FACTS[p.fact]
+	return f and f.check
+end
+
+-- why a match matched, in a row's words: what it is for its name; its title or service as the
+-- game names it; else the field's verb and the text ("sells Linen Cloth"), a drop with its tally
+FX.WHY = { ware = "sells", lesson = "teaches", drop = "drops", gave = "gave", quest = "quest", zone = "seen in" }
+function FX.why(e, hit)
+	if hit.field == "name" then return says(e, B.Word(e)) end
+	if hit.field == "title" or hit.field == "service" then return hit.why end
+	local words = ("%s %s"):format(FX.WHY[hit.field], hit.why)
+	if hit.field == "drop" then
+		local D = Src.Loot()
+		local corpses = D and D.Corpses and D.Corpses(e.npc)
+		for id, d in pairs(corpses and corpses.items or {}) do
+			if R.ItemName(id) == hit.why then return ("%s, %d of %d kills"):format(words, d.n, corpses.times) end
+		end
+	end
+	return words
+end
+
+-- the quick pick of key k (FX.PICKS')
+function FX.pick(k)
+	for _, p in ipairs(FX.PICKS) do
+		if p.key == k then return p end
+	end
+end
+-- A trainer's kind (C_Trainer.GetTrainerType: 2 a profession trainer's): ours as a record said it,
+-- else others'; nil when neither says
+function FX.trainerKind(e)
+	local k = B.Fact(e, "trainerType")
+	if k == nil then k = B.Claimed(e, "trainerType") end
+	return k
+end
+-- The professions a profession trainer teaches, by skill line: { [line] = "ours" | "theirs" }, ours
+-- the lines of its lessons' spells (ProfessionSpells.lua: each profession spell's line, from the
+-- client's SkillLineAbility; an ID, never a name, so every trainer ever read says it), theirs the skill
+-- line other players' lessons of it need (Claims' Trainer, the pack's lines). Only a trainer whose kind
+-- is a profession trainer's teaches professions: a class trainer's Poisons or Cooking lessons are none
+-- the profession lines a trainer's lessons (ours) are spells of, whatever its kind
+function FX.lessonLines(e)
+	local out, spells = {}, C.ProfessionSpells or {}
+	for _, w in ipairs(e.trainer and e.trainer.rows or {}) do
+		local line = w.spell and spells[w.spell]
+		if line then out[line] = "ours" end
+	end
+	return out
+end
+function FX.professionsOf(e)
+	if FX.trainerKind(e) ~= TRAINER.profession then return {} end
+	local out = FX.lessonLines(e)
+	local t = e.npc and C.Claims.Trainer(e.npc)
+	for _, w in ipairs(t and t.rows or {}) do
+		if w.skill and not out[w.skill] then out[w.skill] = "theirs" end
+	end
+	return out
+end
+do
+	local W = WC.Perf.Wrap
+	FX.indexSet = W("Compendium find set", function(...) return C.Find.Set(...) end)
+	FX.work, FX.search = W("Compendium find index", FX.work), W("Compendium find", FX.search)
+	FX.fields = W("Compendium find fields", FX.fields)
+end
+
+function FX.reset()
+	FX.ans, FX.byMap, FX.byItem, FX.byQuest, FX.filed = {}, {}, {}, {}, {}
+	FX.itemRevision, FX.localItems = {}, { done = false, list = nil, i = 0 }
+	zc.n, zc.marks, zc.none, zc.of, zc.due, zc.di, zc.unsure, FX.zonesCaught = {}, {}, 0, {}, {}, 0, {}, false
+end

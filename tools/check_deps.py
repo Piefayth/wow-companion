@@ -199,10 +199,26 @@ BUILTIN = set("""_G self true false nil and or not end then do if else elseif fo
 function local return break in""".split())
 
 
+def compendium_violations(files):
+    """The Compendium's module references must follow its .toc, including reads inside functions."""
+    modules = {path[:-4] for path in files if path.startswith("Book") or path == "Fused.lua"}
+    modules.update(("BookNav", "BookUI"))
+    loaded = set()
+    for path, source in files.items():
+        loaded.add(path[:-4])
+        if path == "BookTab.lua":
+            loaded.update(("BookNav", "BookUI"))
+        reads = set(re.findall(r"\b(?:C|HarvestChecklist)\.(\w+)", source))
+        for module in sorted((reads & modules) - loaded):
+            yield f"forward reference Harvest_Checklist/{path} -> {module}"
+
+
 def addon_violations(parts):
     names, subs = owners(parts)
     out, used = [], {name: set() for name in parts}
     for name, a in parts.items():
+        if name == "Harvest_Checklist":
+            out.extend(compendium_violations(a["files"]))
         declared = a["deps"] | a["optional"]
         for rel, text in a["files"].items():
             seen = locals_of(text)

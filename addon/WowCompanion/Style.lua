@@ -1540,7 +1540,7 @@ Style.FACT = {
 -- Combat-safe: uses FontStrings, Style.Container textures, unsnapped hairlines, and
 -- WC.ChildFrame-backed heading vine and Style.Progress.
 Style.SUMMARY = {
-	headH = Style.SIZE.caption + Style.CLEAR * 2 + 1, -- 22: matches BookFind's HEAD_OPEN (13 caps + 4 bottom + 5 top)
+	headH = Style.SIZE.caption + Style.CLEAR * 2 + 1, -- 22: matches BookTab's HEAD_OPEN (13 caps + 4 bottom + 5 top)
 	headX = Style.PANEL_PAD,                          -- 8: matches BookTab's section heading inset
 	headGap = Style.CLEAR,                            -- 4: matches BookTab's heading-to-container gap
 	vineGap = Style.PANEL_PAD,                        -- 8: matches Style.List / BookTab vine gap after label

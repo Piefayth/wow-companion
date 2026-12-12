@@ -17,11 +17,12 @@ local function facts(count)
         items[id]={key="fact:"..id,name="Plain fact "..id,right="A value"}
     end
 end
+function u.runCommand() pressed=pressed+1 end
 local function action(key)
-    items[#items+1]={key=key,name=key,act=function() pressed=pressed+1 end}
+    items[#items+1]={key=key,name=key,command=key}
 end
 facts(8); action("first"); facts(15); action("second"); facts(10)
-C.BookM.of=function() return {items=items} end
+C.BookListModel.of=function() return {items=items} end
 local ent=n:Top()
 ent.row,ent.cursor,u.restoreScroll=1,nil,0
 C.BookRedraw()

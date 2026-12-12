@@ -24,17 +24,28 @@ def main():
     src = open(os.path.join(ROOT, "addon", "WowCompanion", "Chart.lua"), encoding="utf-8").read()
     lua.execute(src)
     book = open(os.path.join(ROOT, "addon", "Harvest_Checklist", "BookMarket.lua"), encoding="utf8").read()
-    lua.execute("bs={listDirty=false} MK={} nav={Top=function() return top end} money=tostring Src={Market=function() return WC.Market end, Trade=function() return WC.Trade end}\nfunction LIST_DIRTY() return bs.listDirty end\nfunction CLEAR_DIRTY() bs.listDirty = false end\n" +
-                book[book.index("function MK.house()"):book.index("function MK.houses")])
+    lua.execute("""
+        WC.KeptEvents = function() end
+        WC.Perf = {Wrap=function(_, fn) return fn end}
+        HarvestChecklist = {
+            Sources={Market=function() return WC.Market end, Trade=function() return WC.Trade end},
+            BookFormat={money=tostring},
+            BookStore={dirty=function(kind) assert(kind=="list"); dirty=true end}
+        }
+        function LIST_DIRTY() return dirty end
+        function CLEAR_DIRTY() dirty = false end
+    """)
+    lua.execute(book)
+    lua.execute("MK=HarvestChecklist.BookMarket")
     lua.execute("""
         local house, pending = "Horde", {}
         WC.Market={Open=function() return house end, Home=function() return "Horde" end}
         WC.Trade={LookItem=function(id, done) pending[#pending+1]=done end}
-        local a={place={kind="thing",key="item:1"}}
-        local b={place={kind="thing",key="item:2"}}
-        top=a; CLEAR_DIRTY(); MK.priceVisit(a); MK.priceVisit(a); MK.priceVisit(a,true)
+        local a={kind="thing",key="item:1"}
+        local b={kind="thing",key="item:2"}
+        CLEAR_DIRTY(); MK.priceVisit(a); MK.priceVisit(a); MK.priceVisit(a,true)
         assert(MK.visit.wait and #pending==1 and LIST_DIRTY())
-        top=b; MK.priceVisit(b)
+        MK.priceVisit(b)
         pending[1]({house=house,id=1,at=10,rows={{each=100}}})
         assert(MK.visit.wait and MK.visit.id==2)
         CLEAR_DIRTY()
@@ -51,10 +62,10 @@ def main():
         assert(#reads==2 and reads[2].t==12 and reads[2].low==30 and reads[2].live and not reads[2].gone)
         house=nil; MK.priceVisit(b); assert(not MK.visit and #pending==4)
         house="Neutral"; MK.priceVisit(b);pending[5](look);assert(not MK.visit.look)
-        house=nil; top={place={kind="chart",item=2}}
-        MK.priceVisit(top);assert(top.place.house=="Horde")
+        house=nil; local top={kind="chart",item=2,house=MK.chartHouse()}
+        MK.priceVisit(top);assert(top.house=="Horde")
         house="Neutral";MK.priceVisit(top);assert(not MK.visit and #pending==5)
-        top.place.house=house;MK.priceVisit(top);assert(MK.visit.wait and #pending==6)
+        top.house=house;MK.priceVisit(top);assert(MK.visit.wait and #pending==6)
     """)
     layout = lua.eval("WC.ChartLayout")
     problems = []

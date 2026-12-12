@@ -193,7 +193,7 @@ return table.concat(MISSES, "\n"), n
 
 COMPENDIUM = r"""
 local C, p = HarvestChecklist, BOOKPAGE
-local u, nav = C.BookUI, C.BookState.nav
+local u, nav = C.BookUI, C.BookNav
 MOUSE = true
 -- Home: its doors (Nearby, To do, Zones), its need tiles and its search field
 p:Show(); p:GetScript("OnShow")(p); C.BookMode(#C.BookModes)

@@ -117,24 +117,24 @@ def main():
     # nor a publisher statement on its own changes the gameplay default.
     import harness_compendium as window
     w, _ = window.setup(71309, plant=True, claims=True)
-    w.execute("""local c=HarvestChecklist;local b=c.BookStores().book;local m=c.BookM
+    w.execute("""local c=HarvestChecklist;local b=c.BookStore.book
         local s=987654;c.Recipes[s]={"Test",{},{}}
         c.RecipePatterns[s]={1};c.RecipeNotices[s]={"test date"}
-        assert(not m.recipeAnswer(s).witness and not next(m.recipeAnswer(s).listedBy))
+        assert(not c.BookRecipeModel.recipeAnswer(s).witness and not next(c.BookRecipeModel.recipeAnswer(s).listedBy))
         c.Book.Add(b,{kind="trainer",npc=22,map=7,rows={{spell=s}}},1000,"test")
-        assert(m.recipeAnswer(s).witness=="Trainer offered" and m.recipeAnswer(s).listedBy[22])
+        assert(c.BookRecipeModel.recipeAnswer(s).witness=="Trainer offered" and c.BookRecipeModel.recipeAnswer(s).listedBy[22])
         c.Book.Add(b,{kind="recipes",rows={{spell=s}}},1001,"test")
-        assert(m.recipeAnswer(s).witness=="Known by a player")
-        c.Game.Recipe=function()return nil end;assert(not m.recipe(s))
-        c.Game.Recipe=function()return {name="now loaded"} end;assert(m.recipe(s).name=="now loaded")
+        assert(c.BookRecipeModel.recipeAnswer(s).witness=="Known by a player")
+        c.Game.Recipe=function()return nil end;assert(not c.BookRecipeModel.recipe(s))
+        c.Game.Recipe=function()return {name="now loaded"} end;assert(c.BookRecipeModel.recipe(s).name=="now loaded")
     """)
     # An item page's Get it (player/research/presence-user-first-2026-12-08.md): loading says it is
     # checking, never "No known way"; an item nobody was seen with says so, in the design's words.
-    w.execute(r"""local c=HarvestChecklist;local m=c.BookM;local I=WowCompanionItems
-        local function rows(id) local s=m.getItSection(id,m.itemWaySections(id));assert(s.label=="Get it");return s.rows end
+    w.execute(r"""local c=HarvestChecklist;local I=WowCompanionItems
+        local function rows(id) local s=c.BookItemModel.getItSection(id,c.BookItemModel.itemWaySections(id));assert(s.label=="Get it");return s.rows end
         local function notes(id) local t={} for _,r in ipairs(rows(id)) do if r.note then t[#t+1]=r.note end end return table.concat(t,"|") end
         local function keys(id) local t={} for _,r in ipairs(rows(id)) do t[#t+1]=r.key end return table.concat(t,",") end
-        c.Game.Recipe=function() return nil end;m.recipes[987654]=nil -- the stub above's schematic has no reagents
+        c.Game.Recipe=function() return nil end;c.BookRecipeModel.recipes[987654]=nil -- the stub above's schematic has no reagents
         BOOKPAGE:Show(); BOOKPAGE:GetScript("OnShow")(BOOKPAGE)
         for _=1,400 do
             if c.Ready() then break end
@@ -142,15 +142,15 @@ def main():
             local due=TIMERS; TIMERS={}; for _,fn in ipairs(due) do fn() end
         end
         assert(c.Ready(), "the journal is read")
-        -- and other players' records applied, the book known (BookModels' M.known): their reader driven
+        -- and other players' records applied, the book known (c.BookStore.known): their reader driven
         -- on between frames too (the stand-in's clock gives it one record a frame)
         for _=1,4000 do
-            if c.BookFind.claimsDone then break end
+            if c.BookIndex.claimsDone then break end
             for _,f in ipairs(FRAMES) do if f.scripts.OnUpdate then f.scripts.OnUpdate(f,0.6) end end
             local due=TIMERS; TIMERS={}; for _,fn in ipairs(due) do fn() end
-            for _=1,20 do c.BookFind.claimWork() end
+            for _=1,20 do c.BookStore.claimWork() end
         end
-        assert(c.BookFind.claimsDone, "the book is known")
+        assert(c.BookIndex.claimsDone, "the book is known")
         -- the evidence pack not loaded (once local records are ready): explicit absence, never spinning forever
         assert(notes(424242)=="No source recorded. The item evidence pack is unavailable.", notes(424242))
         I.baked="1.60.1.71309 / 2026-12-07 21:15"
@@ -164,12 +164,12 @@ def main():
         assert(k159:find("get:sell:npc:900",1,true) and k159:find("get:drop",1,true) and k159:find("get:local",1,true), k159)
         assert(notes(159)=="Reading your journal", notes(159))
         assert(notes(424242)=="Checking what is known…" and #rows(424242)==1, notes(424242))
-        assert(select(1,m.itemWayShort(424242))=="")
-        assert(select(1,m.itemWayShort(159))~="", "packed vendor answers itemWayShort before local journal finishes")
+        assert(select(1,c.BookRecipeModel.itemWayShort(424242))=="")
+        assert(select(1,c.BookRecipeModel.itemWayShort(159))~="", "packed vendor answers itemWayShort before local journal finishes")
         c.Ready=ready
         -- no record at all
         assert(notes(424242)=="No known way to get one.|The game describes this item, but nobody has been seen with one, and nothing known drops, sells, rewards or makes it.", notes(424242))
-        local short,slate=m.itemWayShort(424242);assert(short=="no known source" and slate)
+        local short,slate=c.BookRecipeModel.itemWayShort(424242);assert(short=="no known source" and slate)
         -- a recipe only listed, its product never seen
         assert(notes(424243):find("^No known way to get one%.|The game lists a .- recipe; nobody has been seen making it%.$"), notes(424243))
         -- a reward only listed, its quest never seen finished: the row in slate, the doubt at the foot
@@ -185,26 +185,26 @@ def main():
             assert(r.note or r.go, r.key)
             if r.key=="get:drop" then assert(r.go.key=="getdrop:159" and r.name:find("^Drops from 2 creatures"), r.name) end
         end
-        -- (an item's ways are made a slice at a time in the page's background: BookModels' M.itemWays)
+        -- (an item's ways are made a slice at a time in the page's background: c.BookItemModel.itemWays)
         local function made(key,id)
             for _=1,4000 do
-                if m.itemWays(id) then break end
+                if c.BookItemModel.itemWays(id) then break end
                 for _,f in ipairs(FRAMES) do if f.scripts.OnUpdate then f.scripts.OnUpdate(f,0.6) end end
                 local due=TIMERS; TIMERS={}; for _,fn in ipairs(due) do fn() end
             end
-            return m.sectionsOf(key)
+            return c.BookListModel.sectionsOf(key)
         end
-        assert(#made("getdrop:159",159)>0 and m.thingName("getdrop:159"):find("Dropped by$"))
+        assert(#made("getdrop:159",159)>0 and c.BookPlaces.thingName("getdrop:159"):find("Dropped by$"))
         -- the page: Get it first after the item, How we know last, no Availability evidence
-        local labels={} for _,s in ipairs(m.itemSections(159)) do labels[#labels+1]=s.label end
+        local labels={} for _,s in ipairs(c.BookItemModel.itemSections(159)) do labels[#labels+1]=s.label end
         local all=table.concat(labels,",")
         assert(not all:find("Availability evidence",1,true) and labels[#labels]=="How we know" and (labels[1]=="Get it" or labels[2]=="Get it"), all)
         -- How we know: plain sentences and when they were gathered
         local recs=made("known:25",25)[1]
-        assert(recs.label=="Records" and recs.rows[1].note=="Listed at the auction house, 8 Dec." and recs.rows[2].note=="These facts were gathered on 7 Dec at 21:15, game build 1.60.1.71309.", recs.rows[1].note)
+        assert(recs.label=="Records" and recs.rows[1].note=="Listed at the auction house, 8 Dec." and recs.rows[2].note=="These facts were gathered on 7 Dec at 21:15.", recs.rows[1].note)
         -- a search's item row: its first way, short; only no known source in slate
-        local it={item=159,name="x"};m.itemHitFill(it);assert(it.right~="" and not it.unseen, it.right)
-        it={item=424242,name="x"};m.itemHitFill(it);assert(it.right=="no known source" and it.unseen)
+        local it={item=159,name="x"};c.BookItemModel.itemHitFill(it);assert(it.right~="" and not it.unseen, it.right)
+        it={item=424242,name="x"};c.BookItemModel.itemHitFill(it);assert(it.right=="no known source" and it.unseen)
     """)
     # Fresh Compendium instance: item ways & provenance use packed per-item facts immediately while
     # journal/global claims are unfinished, settle right after local item indexing without waiting on
@@ -212,7 +212,7 @@ def main():
     w_early, _ = window.setup(71309, plant=True, claims=True)
     for rel in (("WowCompanion", "Pages.lua"), ("Harvest_Checklist", "Provide.lua")):
         w_early.execute((pack.parent / rel[0] / rel[1]).read_text(encoding="utf-8-sig"))
-    w_early.execute(r"""local c=HarvestChecklist;local m=c.BookM;local I=WowCompanionItems;local fx=c.BookFind
+    w_early.execute(r"""local c=HarvestChecklist;local I=WowCompanionItems;local fx=c.BookIndex
         I.baked="1.60.1.71309 / 2026-12-07 21:15"
         I.evidence="\n424244\tGame data only\tclient:quest=Listed in quest 424245 reward data (not an observed offer)\n"
         local owner = {}
@@ -226,7 +226,7 @@ def main():
         assert(not c.Ready())
         local p0 = WC.Pages.Resolve("item:159", { owner = owner })
         assert(p0 and p0.waiting, "frame 0 starts sliced itemWays job")
-        for _=1,30 do if m.itemWays(159) then break end tick(1) end
+        for _=1,30 do if c.BookItemModel.itemWays(159) then break end tick(1) end
         assert(not c.Ready(), "journal still reading during early packed check")
         local p1 = WC.Pages.Resolve("item:159", { owner = owner })
         assert(p1 and p1.waiting, "local journal still pending must remain explicit")
@@ -237,45 +237,45 @@ def main():
         local k1 = WC.Pages.Resolve("known:159", { owner = owner })
         assert(k1 and k1.waiting and #k1.lines > 0, "known:159 shows records with explicit pending local evidence")
         -- Finish C.Ready() + simulated checkpoint-restored local item indexing WITHOUT waiting for global claimsDone
-        local origClaim = fx.claimWork
-        fx.claimWork = function() return false end
+        local origClaim = c.BookStore.claimWork
+        c.BookStore.claimWork = function() return false end
         for _=1,400 do if c.Ready() then break end tick(1) end
-        -- Simulate checkpoint restore wiping FX.byItem and requiring FX.localItemWork()
+        -- Simulate checkpoint restore wiping FX.byItem and requiring c.BookStore.localItemWork()
         fx.byItem, fx.itemRevision, fx.localItems = {}, {}, { done = false, list = nil, i = 0 }
         assert(c.Ready() and not fx.localItemsReady() and not fx.claimsDone)
-        c.BookWork()
+        c.BookStore.wake()
         for _=1,20 do if fx.localItemsReady() then break end tick(1) end
         assert(fx.localItemsReady() and not fx.claimsDone, "local item index ready while global claims paused")
         local p2 = WC.Pages.Resolve("item:159", { owner = owner })
-        for _=1,30 do local w=m.itemWays(159); if w and not w.localPending then break end tick(1) end
+        for _=1,30 do local w=c.BookItemModel.itemWays(159); if w and not w.localPending then break end tick(1) end
         local p3 = WC.Pages.Resolve("item:159", { owner = owner })
         assert(p3 and not p3.waiting, "item:159 settles without waiting for global claimsDone")
         local k3 = WC.Pages.Resolve("known:159", { owner = owner })
         assert(k3 and not k3.waiting, "known:159 settles without waiting for global claimsDone")
         local empty = WC.Pages.Resolve("item:424242", { owner = owner })
-        for _=1,30 do local w=m.itemWays(424242); if w and not w.localPending then break end tick(1) end
+        for _=1,30 do local w=c.BookItemModel.itemWays(424242); if w and not w.localPending then break end tick(1) end
         local empty2 = WC.Pages.Resolve("item:424242", { owner = owner })
         assert(empty2 and not empty2.waiting, "item with no sources reaches definitive state without claimsDone")
         -- Unrelated global place solves must not re-queue itemWays for an item with no pending places
-        local runs, origBuild = 0, m.itemWaySections
-        m.itemWaySections = function(...) runs = runs + 1 return origBuild(...) end
-        c.BookSolves = (c.BookSolves or 0) + 50
-        m.itemWays(424242); tick(2)
+        local runs, origBuild = 0, c.BookItemModel.itemWaySections
+        c.BookItemModel.itemWaySections = function(...) runs = runs + 1 return origBuild(...) end
+        c.BookStore.solves = (c.BookStore.solves or 0) + 50
+        c.BookItemModel.itemWays(424242); tick(2)
         assert(runs == 0, "unrelated global churn must not rebuild itemWays: " .. runs)
-        m.itemWaySections = origBuild
+        c.BookItemModel.itemWaySections = origBuild
         -- Compendium tab settles on item:424242 without waiting for global claimsDone
         BOOKPAGE.shown = true
         BOOKPAGE:GetScript("OnShow")(BOOKPAGE)
         c.BookUI.push(c.BookPlaces.thing("item:424242"))
         tick(10)
-        assert(not c.BookFinding() and not c.BookUI.waiting, "Compendium tab item page settles without claimsDone")
-        fx.claimWork = origClaim
+        assert(not c.BookStore.finding() and not c.BookUI.waiting, "Compendium tab item page settles without claimsDone")
+        c.BookStore.claimWork = origClaim
         -- The panel and Compendium use the same counts. Harvest supplies the recorded bank date.
         WC.Has = function(cap, method) return PROVIDED[cap] and PROVIDED[cap][method] ~= nil end
         WC.Use = function(cap) return PROVIDED[cap] or {} end
         C_Item.IsItemDataCachedByID = C_Item.IsItemDataCachedByID or function() return false end
         assert(WC.Has("compendium", "bankAge"))
-        local b = c.BookFacts()
+        local b = c.BookStore.book
         b.banked = { [HarvestCharacterDB.id] = NOW - 7200 }
         local held = WC.LiveValue.Read({ kind = "bag_count", id = 101, label = "Bags" })
         local bank = WC.LiveValue.Read({ kind = "bank_count", id = 101, label = "Bank" })
@@ -288,31 +288,31 @@ def main():
     # Makes, How we know last. Wolfshead Helm (10621): no trainer, no pattern, so "Who teaches it: not
     # known."; its materials each at the house's newest price and their total, "at least" while one is
     # missing; its rows' words the first way to learn it, never the witness phrases.
-    w.execute(r"""local c=HarvestChecklist;local m=c.BookM
+    w.execute(r"""local c=HarvestChecklist
         local s=10621
-        local function sec(spell,label) for _,x in ipairs(m.recipeSections(spell)) do if x.label==label then return x end end end
+        local function sec(spell,label) for _,x in ipairs(c.BookRecipeModel.recipeSections(spell)) do if x.label==label then return x end end end
         local function notes(x) local t={} for _,r in ipairs(x.rows) do if r.note then t[#t+1]=r.note end end return table.concat(t,"|") end
-        local labels={} for _,x in ipairs(m.recipeSections(s)) do if not x.head then labels[#labels+1]=x.label end end
+        local labels={} for _,x in ipairs(c.BookRecipeModel.recipeSections(s)) do if not x.head then labels[#labels+1]=x.label end end
         assert(table.concat(labels,",")=="Learn it,Make it,Makes,How we know", table.concat(labels,","))
         -- the head block first, as the preview's: its run, its skill, the recipe by picture and name
-        local head=m.recipeSections(s)[1]
+        local head=c.BookRecipeModel.recipeSections(s)[1]
         assert(head.head and head.rows[1].name=="Wolfshead Helm" and head.right:find("^skill "), head.right)
         assert(notes(sec(s,"Learn it"))=="Who teaches it: not known.|No trainer has been seen offering it, and the game lists no pattern for it.", notes(sec(s,"Learn it")))
-        assert(m.learnShort(s)=="teacher not known" and m.recipeRow(s).right=="teacher not known", m.learnShort(s))
+        assert(c.BookRecipeModel.learnShort(s)=="teacher not known" and c.BookRecipeModel.recipeRow(s).right=="teacher not known", c.BookRecipeModel.learnShort(s))
         -- the catalog's three mocks (player/research/profession-catalog-design-2026-12-08.md, 3): each
         -- in its run at its skill; the preview's head, its facts Makes then Learn, its materials
         for spell,want in pairs({[19058]={"Armor Kits",225},[19049]={"Leather Gauntlets",235},[10511]={"Mail Chestguards",185}}) do
-            local p=m.recipePeek(spell)
+            local p=c.BookItemModel.recipePeek(spell)
             assert(p.sub==("%s · skill %d"):format(want[1],want[2]), p.sub)
             local labels={} for _,x in ipairs(p.facts) do if x.label then labels[#labels+1]=x.label end end
             assert(table.concat(labels,",")=="Makes,Learn", spell..": "..table.concat(labels,","))
             assert(#p.materials>0 and p.materials[1].name and p.materials[1].count, spell..": no materials")
-            assert(m.recipeRow(spell).icon and m.skillWords(spell)==tostring(want[2]))
+            assert(c.BookRecipeModel.recipeRow(spell).icon and c.BookRecipeModel.skillWords(spell)==tostring(want[2]))
         end
-        local needs=m.recipePeek(19049).materials
+        local needs=c.BookItemModel.recipePeek(19049).materials
         assert(needs[1].count==8 and #needs==3, tostring(needs[1].count).." of "..#needs)
         -- Season of Discovery's copy: its own run, no skill recorded, nobody seen with it
-        local sod=m.recipePeek(439116)
+        local sod=c.BookItemModel.recipePeek(439116)
         assert(sod.sub=="Season of Discovery · skill ?" and sod.presence=="Nobody has been seen making or teaching it.", sod.sub)
         assert(sod.facts[1].label=="Makes", tostring(sod.facts[1].label))
         local latest=WC.Market.Latest
@@ -328,20 +328,20 @@ def main():
         listed[8172]=nil
         mk=sec(s,"Make it")
         local cured;for _,r in ipairs(mk.rows) do if r.key=="item:8172" then cured=r end end
-        local _,slate=m.itemWayShort(8172)
+        local _,slate=c.BookRecipeModel.itemWayShort(8172)
         assert(cured.right==(slate and "x2   no known way to get it" or "x2   price not known"), cured.right)
         assert(notes(mk)=="Materials at least "..WC.Style.Money(23800), notes(mk))
         WC.Market.Latest=latest
         -- How we know: plain sentences, a door from the page's last row
         local how=sec(s,"How we know").rows[1]
-        assert(how.go.key=="learnhow:"..s and m.thingName(how.go.key)=="Wolfshead Helm: how we know")
-        local recs=m.sectionsOf(how.go.key)[1]
+        assert(how.go.key=="learnhow:"..s and c.BookPlaces.thingName(how.go.key)=="Wolfshead Helm: how we know")
+        local recs=c.BookListModel.sectionsOf(how.go.key)[1]
         assert(recs.label=="Records" and #recs.rows>0)
         for _,r in ipairs(recs.rows) do assert(r.note and not r.note:find("^Cast by a player") and not r.note:find("^Trainer offered"), r.note) end
         -- a witnessed recipe's row: its first way to learn, never the phrases
         for spell,r in pairs(c.Recipes) do
             if r[4] then
-                local right=m.recipeRow(spell).right
+                local right=c.BookRecipeModel.recipeRow(spell).right
                 assert(not right:find("Cast by a player",1,true) and not right:find("Trainer offered",1,true) and not right:find("Known by a player",1,true), right)
             end
         end
@@ -353,7 +353,7 @@ def main():
     root = pack.parent / "WowCompanion_Items"
     for name in ("Items.lua", "Data.lua"):
         w2.execute((root / name).read_text(encoding="utf-8-sig"))
-    w2.execute(r"""local c=HarvestChecklist;local m=c.BookM
+    w2.execute(r"""local c=HarvestChecklist
         BOOKPAGE:Show(); BOOKPAGE:GetScript("OnShow")(BOOKPAGE)
         for _=1,400 do
             if c.Ready() then break end
@@ -361,17 +361,17 @@ def main():
             local due=TIMERS; TIMERS={}; for _,fn in ipairs(due) do fn() end
         end
         assert(c.Ready(), "the journal is read")
-        -- and other players' records applied, the book known (BookModels' M.known): their reader driven
+        -- and other players' records applied, the book known (c.BookStore.known): their reader driven
         -- on between frames too (the stand-in's clock gives it one record a frame)
         for _=1,4000 do
-            if c.BookFind.claimsDone then break end
+            if c.BookIndex.claimsDone then break end
             for _,f in ipairs(FRAMES) do if f.scripts.OnUpdate then f.scripts.OnUpdate(f,0.6) end end
             local due=TIMERS; TIMERS={}; for _,fn in ipairs(due) do fn() end
-            for _=1,20 do c.BookFind.claimWork() end
+            for _=1,20 do c.BookStore.claimWork() end
         end
-        assert(c.BookFind.claimsDone, "the book is known")
+        assert(c.BookIndex.claimsDone, "the book is known")
         local id,s=274491,1294289
-        local get=m.getItSection(id,m.itemWaySections(id))
+        local get=c.BookItemModel.getItSection(id,c.BookItemModel.itemWaySections(id))
         local sellers,differ={},nil
         for _,r in ipairs(get.rows) do
             if r.key:find("^get:sell:npc:") then sellers[#sellers+1]=r.right end
@@ -380,21 +380,21 @@ def main():
         assert(#sellers==2 and sellers[1]~=sellers[2] and sellers[1]:find("^%d+ ") and sellers[2]:find("^%d+ "), table.concat(sellers,"|"))
         assert(differ=="Why the two prices differ: not known.", tostring(differ))
         for _,r in ipairs(get.rows) do assert(not (r.right or ""):find("on sale",1,true), r.right) end
-        local t=m.teachesSection(id)
+        local t=c.BookRecipeModel.teachesSection(id)
         assert(t and t.label=="Teaches" and t.rows[1].key=="recipe:"..s, t and t.rows[1].key)
         assert(t.rows[#t.rows].note=="Blizzard fixed learning from this pattern on 23 Nov.", t.rows[#t.rows].note)
-        local labels={} for _,x in ipairs(m.itemSections(id)) do labels[#labels+1]=x.label end
+        local labels={} for _,x in ipairs(c.BookItemModel.itemSections(id)) do labels[#labels+1]=x.label end
         assert(table.concat(labels,","):find("Teaches",1,true), table.concat(labels,","))
-        local learn=m.recipeSections(s)[2]
+        local learn=c.BookRecipeModel.recipeSections(s)[2]
         local keys,notes={},{}
         for _,r in ipairs(learn.rows) do keys[#keys+1]=r.key if r.note then notes[#notes+1]=r.note end end
         local k=table.concat(keys,",")
         assert(learn.label=="Learn it" and k:find("learn:pattern:"..id,1,true) and k:find("learn:sell:"..id..":253139",1,true)
             and k:find("learn:sell:"..id..":253140",1,true), k)
         assert(table.concat(notes,"|")=="Why the two prices differ: not known.|Blizzard fixed learning from this pattern on 23 Nov.", table.concat(notes,"|"))
-        assert(m.learnShort(s):find("^pattern, ") and m.learnShort(s)~="pattern, seller not known", m.learnShort(s))
+        assert(c.BookRecipeModel.learnShort(s):find("^pattern, ") and c.BookRecipeModel.learnShort(s)~="pattern, seller not known", c.BookRecipeModel.learnShort(s))
         -- materials priced or said not known, the total said either way
-        local mk=m.recipeSections(s)[3]
+        local mk=c.BookRecipeModel.recipeSections(s)[3]
         assert(mk.label=="Make it" and mk.rows[#mk.rows].note:find("^Materials "), mk.rows[#mk.rows].note)
     """)
     print("recipe pages: Wolfshead Helm's teacher not known and material total; Centaur Hoofwarmers' two sellers")

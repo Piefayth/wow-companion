@@ -84,20 +84,20 @@ def _load_bookmap_lua():
     _fixture(lua)
     lua.execute("""
 local C = HarvestChecklist
-local bs = C.BookState
+local Store = C.BookStore
 C.Map = function() return {w=1000,h=1000,cols=50,rows=50} end
 C.Game.ArtLayers = function()
     if not FAIL_FRAME then return {{layerWidth=1002,layerHeight=668,tileWidth=256,tileHeight=256}} end
 end
-bs.player = function() end
-bs.entryAtlas = function() return "atlas" end
-local prepare = bs.prepare
+C.BookFormat.player = function() end
+C.BookFormat.entryAtlas = function() return "atlas" end
+local prepare = Store.prepare
 PREPARE_CALLS = 0
-bs.prepare = function(p) PREPARE_CALLS = PREPARE_CALLS+1; return prepare(p) end
-function bs.runAllJobs()
+Store.prepare = function(p) PREPARE_CALLS = PREPARE_CALLS+1; return prepare(p) end
+function Store.runAllJobs()
     local ran = 0
-    bs.sliceEnd = math.huge
-    while next(bs.jobs) do if bs.heatWork() then ran=ran+1 end end
+    Store.sliceEnd = math.huge
+    while next(Store.jobs) do if Store.heatWork() then ran=ran+1 end end
     return ran
 end
 WC.Use = function(name) return PROVIDED[name] end
@@ -545,12 +545,12 @@ CompendiumPlaces = {
             local C = HarvestChecklist
             local T = C.Places
             local G = C.Grid
-            local bs = C.BookState
-            local UI = bs.UI
-            local E = bs.E
-            local laid = C.BookShapes
+            local Store = C.BookStore
+            local UI = C.BookUI
+            local E = C.BookMap.E
+            local laid = C.BookMap.laid
             local f = C.Facts()
-            UI.where = #UI.WHERE -- Fused look
+            C.BookMap.where = #C.BookMap.WHERE -- Fused look
             local header = {
                 kind = "session", schema = 22,
                 nameplateShowFriendlyNpcs = "1", nameplateShowEnemies = "1",
@@ -561,19 +561,19 @@ CompendiumPlaces = {
 
             -- 1. Unseen shipped entry before any local sighting
             local lUnseen = { marks = {} }
-            UI.placeLayers({ e = { npc = 4949, unseen = true, maps = {} }, map = 1454, placed = { spots = {}, areas = {}, claimed = true } }, lUnseen, "map", false)
-            bs.runAllJobs()
-            UI.placeLayers({e={npc=4949,unseen=true,maps={}},map=1454}, lUnseen, "map")
+            C.BookMap.placeLayers({ e = { npc = 4949, unseen = true, maps = {} }, map = 1454, placed = { spots = {}, areas = {}, claimed = true } }, lUnseen, "map", false)
+            Store.runAllJobs()
+            C.BookMap.placeLayers({e={npc=4949,unseen=true,maps={}},map=1454}, lUnseen, "map")
 
-            -- 2. Claim-backed first local visit on shipped entry 4949 (area only, so BookFind hands back placed.claimed=true!)
+            -- 2. Claim-backed first local visit on shipped entry 4949 (area only, so BookStore hands back placed.claimed=true!)
             --    Record is at t=1200 (< shipped.cutoff 5000), far from home (700, 500) so not guarded.
             T.Add(f, { kind = "edge", edge = "in", npc = 4949, life = 1, map = 1454, x = 700, y = 500, near = 0, combat = false, threat = -1, tap = false, mine = false, speed = 2.5 }, 1200, 1, 45)
             local lBeforeJob = { marks = {} }
-            UI.placeLayers({ e = { npc = 4949, unseen = false, maps = { [1454] = 1200 } }, map = 1454, placed = { spots = {}, areas = {}, claimed = true } }, lBeforeJob, "map", false)
+            C.BookMap.placeLayers({ e = { npc = 4949, unseen = false, maps = { [1454] = 1200 } }, map = 1454, placed = { spots = {}, areas = {}, claimed = true } }, lBeforeJob, "map", false)
             local waitedBeforeJob = lBeforeJob.waiting == true
-            local ranJobs = bs.runAllJobs()
+            local ranJobs = Store.runAllJobs()
             local lAfterJob = { marks = {} }
-            UI.placeLayers({ e = { npc = 4949, unseen = false, maps = { [1454] = 1200 } }, map = 1454, placed = { spots = {}, areas = {}, claimed = true } }, lAfterJob, "map", false)
+            C.BookMap.placeLayers({ e = { npc = 4949, unseen = false, maps = { [1454] = 1200 } }, map = 1454, placed = { spots = {}, areas = {}, claimed = true } }, lAfterJob, "map", false)
 
             -- 3. Framing + selected creature set-pin suppression:
             --    Stationary NPC 6466 at (300,400) has a wide legacy placed area at (800,800) AND a legacy spot in sub.set.
@@ -581,17 +581,17 @@ CompendiumPlaces = {
             local wideLegacy = G.BoxShape(780, 780, 820, 820)
             local e6466 = { npc = 6466, maps = { [1454] = 1000 } }
             local p6466 = { spots = { { x = 100, y = 100 } }, areas = { { shape = wideLegacy } } }
-            bs.drawMap({ e = e6466, map = 1454, placed = p6466, set = { { e = e6466, map = 1454, placed = p6466 } } })
-            bs.runAllJobs()
-            bs.drawMap(E.sub)
+            C.BookMap.drawMap({ e = e6466, map = 1454, placed = p6466, set = { { e = e6466, map = 1454, placed = p6466 } } })
+            Store.runAllJobs()
+            C.BookMap.drawMap(E.sub)
             local marksCount6466 = #E.marks
             local markX6466 = E.marks[1] and E.marks[1].x
             local framedCx6466 = E.target and E.target.cx
 
             -- 4. Framing includes distant live mover once merged (npc 4949 moved to x=700)
-            bs.drawMap({ e = { npc = 4949, maps = { [1454] = 1200 } }, map = 1454, placed = { spots = {}, areas = {}, claimed = true } })
-            bs.runAllJobs()
-            bs.drawMap(E.sub)
+            C.BookMap.drawMap({ e = { npc = 4949, maps = { [1454] = 1200 } }, map = 1454, placed = { spots = {}, areas = {}, claimed = true } })
+            Store.runAllJobs()
+            C.BookMap.drawMap(E.sub)
             local framedCx4949 = E.target and E.target.cx
             local fusedPrepareCalls = PREPARE_CALLS
 
@@ -599,20 +599,20 @@ CompendiumPlaces = {
             local marksAboveEdge = UI.marks:GetFrameLevel() > UI.shapes:GetFrameLevel() + laid.RANK.open
 
             -- 6. Look switch on the same creature cancels previously queued legacy occupancy job
-            UI.where = 1 -- "As before"
-            UI.placeLayers({ e = { npc = 11737, maps = { [1451] = 1900 } }, map = 1451, placed = { spots = {}, areas = {} } }, { marks = {} }, "map", true)
-            bs.want("map", "occupancy:11737:1451", bs.RANK.occupancy, function() end, "11737:1451")
-            local hadOccBeforeSwitch = bs.jobs["occupancy:11737:1451"] ~= nil
-            UI.where = #UI.WHERE -- "Fused"
-            UI.placeLayers({ e = { npc = 11737, maps = { [1451] = 1900 } }, map = 1451, placed = { spots = {}, areas = {} } }, { marks = {} }, "map", true)
-            local hadOccAfterSwitch = bs.jobs["occupancy:11737:1451"] ~= nil
+            C.BookMap.where = 1 -- "As before"
+            C.BookMap.placeLayers({ e = { npc = 11737, maps = { [1451] = 1900 } }, map = 1451, placed = { spots = {}, areas = {} } }, { marks = {} }, "map", true)
+            Store.want("map", "occupancy:11737:1451", Store.RANK.occupancy, function() end, "11737:1451")
+            local hadOccBeforeSwitch = Store.jobs["occupancy:11737:1451"] ~= nil
+            C.BookMap.where = #C.BookMap.WHERE -- "Fused"
+            C.BookMap.placeLayers({ e = { npc = 11737, maps = { [1451] = 1900 } }, map = 1451, placed = { spots = {}, areas = {} } }, { marks = {} }, "map", true)
+            local hadOccAfterSwitch = Store.jobs["occupancy:11737:1451"] ~= nil
 
             -- 7. noMap() clears stale E.heatKey / E.drawn / E.weak when frame() fails after a legacy draw
-            UI.where = 1
-            bs.drawMap({ e = { npc = 99999, maps = { [1451] = 1900 } }, map = 1451, placed = { spots = { { x = 100, y = 100 } }, areas = {} } })
+            C.BookMap.where = 1
+            C.BookMap.drawMap({ e = { npc = 99999, maps = { [1451] = 1900 } }, map = 1451, placed = { spots = { { x = 100, y = 100 } }, areas = {} } })
             local heatBeforeFail = E.heatKey ~= nil
             FAIL_FRAME = true
-            bs.drawMap({ e = { npc = 99999, maps = { [1454] = 1900 } }, map = 1454, placed = { spots = { { x = 100, y = 100 } }, areas = {} } })
+            C.BookMap.drawMap({ e = { npc = 99999, maps = { [1454] = 1900 } }, map = 1454, placed = { spots = { { x = 100, y = 100 } }, areas = {} } })
             FAIL_FRAME = false
             local heatAfterFail = E.heatKey ~= nil
             local drawnAfterFail = E.drawn ~= nil
@@ -652,11 +652,11 @@ CompendiumPlaces = {
                 preservedFalse = preservedD == false,
                 -- 10. Nil-placed rendering (Provide.lua pattern): valid settled fused entry renders even when placed == nil
                 nilPlacedFused = (function()
-                    UI.where = #UI.WHERE
+                    C.BookMap.where = #C.BookMap.WHERE
                     local lNil = { marks = {} }
-                    UI.placeLayers({ e = { npc = 11737, maps = { [1451] = 1900 } }, map = 1451, placed = nil }, lNil, "panel")
-                    bs.runAllJobs()
-                    UI.placeLayers({e={npc=11737,maps={}},map=1451},lNil,"panel")
+                    C.BookMap.placeLayers({ e = { npc = 11737, maps = { [1451] = 1900 } }, map = 1451, placed = nil }, lNil, "panel")
+                    Store.runAllJobs()
+                    C.BookMap.placeLayers({e={npc=11737,maps={}},map=1451},lNil,"panel")
                     return lNil.fused ~= nil and lNil.heatKey == nil
                 end)(),
             }
@@ -762,15 +762,15 @@ for _, v in ipairs(rgba) do assert(type(v) == "number") end
             "1,1,0,calm,0,1,0", "f=1", "", "0:0=f")
         lua.execute("""
 local C = HarvestChecklist
-local bs, T = C.BookState, C.Places
+local Store, T = C.BookStore, C.Places
 C.Read()
 while not C.Ready() do TICK(1/60,true) end
 local npc = 4
-local e = assert(bs.book.npcs[npc])
+local e = assert(Store.book.npcs[npc])
 e.maps[MAP] = nil
-C.BookPlaceOf = function() error("unexpected legacy placement lookup") end
+C.BookStore.placeOf = function() error("unexpected legacy placement lookup") end
 CompendiumPlaces = {mine={schema=3, step=4, cutoff=NOW, kernels={home=DELTA}, entries={[npc..":"..MAP]=RAW}}}
-bs.UI.where = #bs.UI.WHERE
+C.BookMap.where = #C.BookMap.WHERE
 local function see(time)
     T.Add(C.Facts(), {kind="vendor",npc=npc,map=MAP,x=500,y=500},time,1)
 end
@@ -779,28 +779,28 @@ local first = PROVIDED.compendium.map("npc",npc,MAP)
 assert(first.map == MAP and first.loading and #first.areas == 0)
 local slot = "fused:"..npc..":"..MAP
 -- The real worker advances the harness clock on each budget check.
-bs.sliceEnd = debugprofilestop()+3.1
-bs.heatWork("panel")
-assert(bs.jobs[slot].run and coroutine.status(bs.jobs[slot].run.co) == "suspended")
+Store.sliceEnd = debugprofilestop()+3.1
+Store.heatWork("panel")
+assert(Store.jobs[slot].run and coroutine.status(Store.jobs[slot].run.co) == "suspended")
 see(NOW+2)
-bs.sliceEnd = math.huge
-while bs.jobs[slot] do bs.heatWork("panel") end
-assert(not bs.UI.peekFused(e,MAP), "superseded revision published")
+Store.sliceEnd = math.huge
+while Store.jobs[slot] do Store.heatWork("panel") end
+assert(not C.BookMap.peekFused(e,MAP), "superseded revision published")
 assert(PROVIDED.compendium.map("npc",npc,MAP).loading)
 -- A replacement facts object can have exactly the same numeric revision.
-bs.sliceEnd = debugprofilestop()+3.1
-bs.heatWork("panel")
-assert(bs.jobs[slot].run)
+Store.sliceEnd = debugprofilestop()+3.1
+Store.heatWork("panel")
+assert(Store.jobs[slot].run)
 local prior = C.Facts()
 local replacement = {}
 for k,v in pairs(prior) do replacement[k]=v end
 C.Facts = function() return replacement end
-bs.sliceEnd = math.huge
-while bs.jobs[slot] do bs.heatWork("panel") end
+Store.sliceEnd = math.huge
+while Store.jobs[slot] do Store.heatWork("panel") end
 C.Facts = function() return prior end
-assert(not bs.UI.peekFused(e,MAP), "superseded facts published")
+assert(not C.BookMap.peekFused(e,MAP), "superseded facts published")
 assert(PROVIDED.compendium.map("npc",npc,MAP).loading)
-while bs.jobs[slot] do bs.heatWork("panel") end
+while Store.jobs[slot] do Store.heatWork("panel") end
 local final = PROVIDED.compendium.map("npc",npc,MAP)
 assert(#final.areas == 1 and not final.loading)
 assert(math.abs(C.Fused.TotalMass(final.areas[1].fused)-3) < 1e-8)

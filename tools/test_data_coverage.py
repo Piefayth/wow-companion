@@ -23,7 +23,7 @@ The shapes:
 Read means:
   - a Harvest field: some reader of the Compendium (the whole Harvest_Checklist addon loaded on
     tools/test_checklist_window.py's stand-in of the game: the journal read back by Checklist.lua and
-    handed to Creatures.lua's and BookTab.lua's takers, and the live records Harvest.On hands it) or
+    handed to Creatures.lua's and BookStore.lua's takers, and the live records Harvest.On hands it) or
     of WowCompanion_Loot (whose tallies its pages show) looks the field up on a record of its kind
     (each record a proxy that notes every key asked of it); generated records of every kind, many
     values of each field, so every branch a value opens is taken
@@ -55,11 +55,11 @@ MAP = tw.MAP
 # Proxies: a table whose every key asked is noted (READ[path][where]: the reader's file:function),
 # and pairs/next over one noted as ".*". QUIET counts the Claims calls in progress: what Claims reads
 # of its own answers is no consumer's. ROUTING is what hands a record on without using it: a copy
-# made unplaced inside an instance (Checklist.lua's take) and a place put on its zone (BookTab.lua's
+# made unplaced inside an instance (Checklist.lua's take) and a place put on its zone (BookStore.lua's
 # onZone), whose reads are no reader's.
 PROXY = r"""
 READ, ASKED, QUIET = {}, {}, 0
-local ROUTING = { ["Checklist.lua:take"] = true, ["BookFind.lua:onZone"] = true }
+local ROUTING = { ["Checklist.lua:take"] = true, ["BookStore.lua:onZone"] = true }
 local RAW, PATH = setmetatable({}, { __mode = "k" }), setmetatable({}, { __mode = "k" })
 local rawpairs, rawnext = pairs, next
 local function key(k) return type(k) == "number" and "#" or tostring(k) end
@@ -417,7 +417,7 @@ assert(HarvestChecklist.Ready(), "the journal was never read")
     # what was folded is read again as the pages are drawn (a vendor's rows are kept whole): every
     # thing's page, every item and quest a record names, and the lists
     g.SHOW = lua.execute(r"""
-local book, keys, has = HarvestChecklist.BookFacts(), {}, {}
+local book, keys, has = HarvestChecklist.BookStore.book, {}, {}
 local function add(k) if not has[k] then has[k] = true keys[#keys + 1] = k end end
 for i = 1, 20 do add("item:" .. i) add("item:" .. (100 + i)) add("quest:" .. i) end
 add("item:900")
@@ -760,7 +760,7 @@ debugprofilestop = function() return 0 end
 
 CONSUME = r"""
 local C = HarvestChecklist
-local Cl, M, UI = C.Claims, C.BookM, C.BookUI
+local Cl, UI = C.Claims, C.BookUI
 local problems = {}
 local function frames(n)
 	for _ = 1, n do TICK(0.1) end
@@ -771,20 +771,20 @@ BOOKPAGE.shown = true
 BOOKPAGE.scripts.OnShow(BOOKPAGE)
 for _ = 1, 4000 do
 	frames(1)
-	if C.BookFind.claimsDone and C.Ready() then break end
+	if C.BookIndex.claimsDone and C.Ready() then break end
 end
-if not C.BookFind.claimsDone then problems[#problems + 1] = "the claims were never folded" end
-local book = C.BookFacts()
+if not C.BookIndex.claimsDone then problems[#problems + 1] = "the claims were never folded" end
+local book = C.BookStore.book
 local SRC, NAV = PROVIDED.itemSource, PROVIDED.nav
 -- a thing's page and every page of it a level down (its drops' list, How we know): a door's page reads
 -- what the thing's own page only points at
 local function drawn(key, seen)
 	if seen[key] then return end
 	seen[key] = true
-	for _, sec in ipairs(M.sectionsOf(key) or {}) do
+	for _, sec in ipairs(C.BookListModel.sectionsOf(key) or {}) do
 		for _, row in ipairs(sec.rows or {}) do
 			local go = row.go
-			if go and go.kind == "thing" and M.LEVEL_SIDE[go.key:match("^(%a+):") or ""] or go and go.kind == "thing" and go.key:match("^questknown:") then
+			if go and go.kind == "thing" and C.BookPlaces.LEVEL_SIDE[go.key:match("^(%a+):") or ""] or go and go.kind == "thing" and go.key:match("^questknown:") then
 				drawn(go.key, seen)
 			end
 		end
@@ -796,7 +796,7 @@ for _, key in ipairs(SHOW) do
 		local side, id = key:match("^(%a+):(%d+)$")
 		id = tonumber(id)
 		local e = side == "npc" and book.npcs[id] or side == "object" and book.objects[id]
-		if e then M.thingRow(e, MAP, true, 500, 500) end
+		if e then C.BookPlaces.thingRow(e, MAP, true, 500, 500) end
 		if SRC and side == "item" then SRC.sources(id) end
 		if SRC and side == "npc" then SRC.npc(id) SRC.npcName(id) PROVIDED.compendium.thing("npc", id) end
 		if SRC and side == "object" and SRC.object then SRC.object(id) end
@@ -809,7 +809,7 @@ end
 -- the lists: what there is to do, what is near, the zones and their things, the needs
 local P = C.BookPlaces
 local places = { P.home(), P.list("todo"), P.list("nearby"), P.list("zones"), P.list("zone", MAP), P.list("zone", "none") }
-for _, need in ipairs(C.BookFind.PICKS) do places[#places + 1] = P.list("pick", need.key) end
+for _, need in ipairs(C.BookIndex.PICKS) do places[#places + 1] = P.list("pick", need.key) end
 -- the zones a data addon's index puts quests on, their lists and their quests' lists
 for _, m in ipairs(ZONES or {}) do
 	places[#places + 1] = P.list("zone", m)
@@ -840,7 +840,7 @@ for _, side in ipairs({ "npcs", "objects" }) do
 	for _, e in pairs(book[side]) do
 		if e.claims then
 			for _, w in ipairs(C.Book.Services(e)) do
-				if not M.SERVICE[w] and not said[w] then
+				if not C.BookFormat.SERVICE[w] and not said[w] then
 					said[w] = true
 					problems[#problems + 1] = ("other players' window %q is a service no page names (BookTab's SERVICE)"):format(w)
 				end

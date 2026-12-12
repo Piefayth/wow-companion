@@ -5,7 +5,7 @@ new trail at the place's own path, back stays history (player/research/compendiu
     python -I tools/guard.py tools/test_compendium_trail.py      (needs `pip install lupa`)
 
 Each walk pushes the places its rows name (UI.push, as cross on a row does: the page decides in or
-across, M.door) and checks the trail's crumbs as drawn, the back control's name (said only when back
+across, C.BookPlaces.door) and checks the trail's crumbs as drawn, the back control's name (said only when back
 leaves the trail) and what circle's prompt names (always the place behind: history).
 """
 from pathlib import Path
@@ -17,7 +17,7 @@ NEIGHBOUR = 77
 
 WALKS = r"""
 local C, page = HarvestChecklist, BOOKPAGE
-local UI, nav, M, P = C.BookUI, C.BookNav, C.BookM, C.BookPlaces
+local UI, nav, P = C.BookUI, C.BookNav, C.BookPlaces
 MOUSE = false
 page:Show(); page:GetScript("OnShow")(page)
 local function frames()
@@ -30,7 +30,7 @@ frames()
 UI.trail.w = 4000 -- room for every crumb: the fold is test_nav's
 local problems = {}
 local function plain(t) return (t:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
-local function name(place) return plain(M.name(place)) end
+local function name(place) return plain(C.BookPlaces.name(place)) end
 -- what the page shows: the trail's crumbs, the back control's name, circle's prompt
 local function shown()
 	C.BookRedraw()
@@ -131,9 +131,9 @@ if t ~= "Home" or b ~= nil or nav:Depth() ~= 1 then problems[#problems + 1] = "t
 home(); go(P.thing("npc:901"))
 expect("Home > a search result", "Home > " .. name(wolf), nil, "Home")
 
--- the door rules alone (M.door)
+-- the door rules alone (C.BookPlaces.door)
 local function door(from, to, want, what)
-	local got = M.door(from, to)
+	local got = C.BookPlaces.door(from, to)
 	if got ~= want then problems[#problems + 1] = ("door %s: %s, wanted %s"):format(what, got, want) end
 end
 door(P.home(), zone, "in", "Home to a list")
@@ -156,7 +156,7 @@ return problems
 if __name__ == "__main__":
     lua, _ = setup(17, plant=True, claims=True)
     g = lua.globals()
-    zone_name = lua.eval("HarvestChecklist.BookState.zoneName")(MAP)
+    zone_name = lua.eval("HarvestChecklist.BookFormat.zoneName")(MAP)
     g.ZONE_NAME, g.NEIGHBOUR = zone_name, NEIGHBOUR
     problems = lua.execute(WALKS)
     problems = [problems[i] for i in range(1, len(problems) + 1)]

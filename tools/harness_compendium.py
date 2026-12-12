@@ -644,7 +644,7 @@ C_Container.ContainerIDToInventoryID = function(bag) return 30 + bag end
 
 
 
-def setup(seed, plant=False, claims=False, chunks=None, packs=False, closed=0):
+def setup(seed, plant=False, claims=False, chunks=None, packs=False, closed=0, headless=False):
     """A world's game, journal and the Compendium built hidden: the Lua state, the calls it hides.
     claims: other players' records planted too (CLAIMS, as the data addon Compendium_EGLink holds
     them); chunks: the journal given (else a random one, or the planted one); packs: the real data
@@ -721,13 +721,16 @@ def setup(seed, plant=False, claims=False, chunks=None, packs=False, closed=0):
     # each file under its own name, as the game names it in an error (and a test's debug.getinfo)
     run = lua.eval("function(text, name) return assert(loadstring(text, '@' .. name))() end")
     for name in FILES:
+        if headless and name == "Fused.lua":
+            break
         text = Path(ADDON, name).read_text(encoding="utf-8")
         if name == "Grid.lua":
             lua.execute("HarvestChecklist = HarvestChecklist or {}")
         run(text, name)
     # the walking maps' stand-in in Sources.lua's place (their reader is tools/test_walkmaps.py's)
     lua.execute("if WALK then for k, v in pairs(WALK) do HarvestChecklist.Sources[k] = v end end")
-    lua.execute(BUILD)
+    if not headless:
+        lua.execute(BUILD)
     return lua, hidden
 
 

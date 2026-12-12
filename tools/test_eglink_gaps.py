@@ -1,7 +1,7 @@
 """End-to-end Compendium checks for EG Link packing & pages (audit #4, #6, #8):
 python -I tools/guard.py tools/test_eglink_gaps.py (needs lupa).
 
-Verifies real packed EG Link records through Claims.lua, BookModels.lua and Provide.lua:
+Verifies real packed EG Link records through Claims.lua, the Compendium models and Provide.lua:
 - #4: quest objectives (ticks, completed, failed, gossip), item_uses.quests, objective IDs,
   start items and item drops; "used here", "counter advanced here" and "event ended here" shown
   separately, pointing at the objective's real place rather than the giver's.
@@ -25,7 +25,7 @@ def check_gap4(lua, problems):
     with 'used here', 'counter advanced here' and 'event ended here' shown separately."""
     errs = lua.execute(r"""
 local C = HarvestChecklist
-local Cl, M = C.Claims, C.BookM
+local Cl = C.Claims
 local errs = {}
 local function need(cond, msg) if not cond then errs[#errs + 1] = msg end end
 
@@ -34,7 +34,7 @@ local qo29 = Cl.QuestObjectives(29)
 need(qo29 ~= nil, "quest 29 missing QuestObjectives")
 need(qo29 and qo29.completed and qo29.completed.points[1450], "quest 29 missing completed spot on Moonglade 1450")
 need(qo29 and #qo29.itemUses > 0 and qo29.itemUses[1].points[1450], "quest 29 missing item_uses spot on Moonglade 1450")
-local secs29 = M.questSections(29)
+local secs29 = C.BookZoneModel.questSections(29)
 local where29 = {}
 for _, s in ipairs(secs29) do
 	if s.label == "Where" then
@@ -54,7 +54,7 @@ local qo4921 = Cl.QuestObjectives(4921)
 need(qo4921 and qo4921.ticks[1] and qo4921.ticks[1].points[1413], "quest 4921 missing objective tick on Barrens 1413")
 local pt = qo4921 and qo4921.ticks[1] and qo4921.ticks[1].points[1413][1]
 need(pt and pt.y > 450, "quest 4921 tick spot should be at Beaten Corpse (y~503), not Mankrik (y~316)")
-local secs4921 = M.questSections(4921)
+local secs4921 = C.BookZoneModel.questSections(4921)
 local hasAdvanced, hasGossip = false, false
 for _, s in ipairs(secs4921) do
 	if s.label == "Where" then
@@ -74,7 +74,7 @@ need(hasGossip, "quest 4921 Actions section missing gossip actor n10668 (Beaten 
 -- Real packed Quest 214 (Red Silk Bandanas — giver in Westfall 1436, instance objective has gains without open-world spot)
 local qo214 = Cl.QuestObjectives(214)
 need(qo214 and qo214.ticks[1] and qo214.ticks[1].gains > 0, "quest 214 missing objective tick gains")
-local secs214 = M.questSections(214)
+local secs214 = C.BookZoneModel.questSections(214)
 local hasInstTick = false
 for _, s in ipairs(secs214) do
 	if s.label == "Where" then
@@ -98,7 +98,7 @@ def check_gap6(lua, problems):
     """Audit #6: encounters, wings (sameRun), rolled loot by threshold, and hidden instance quests."""
     errs = lua.execute(r"""
 local C = HarvestChecklist
-local Cl, M = C.Claims, C.BookM
+local Cl = C.Claims
 local errs = {}
 local function need(cond, msg) if not cond then errs[#errs + 1] = msg end end
 
@@ -110,7 +110,7 @@ need(enc236 and #enc236.sameRun > 0 and #enc236.bosses > 0, "encounter 236 missi
 
 local rkeys = Cl.ItemRolls(11816)
 need(#rkeys > 0, "Hand of Justice 11816 missing from ItemRolls")
-local itemSecs = M.claimItemSections(11816)
+local itemSecs = C.BookItemModel.claimItemSections(11816)
 local hasRollSec = false
 for _, s in ipairs(itemSecs) do
 	if s.way == "roll" and s.label:find("Rolled in", 1, true) then
@@ -122,7 +122,7 @@ end
 need(hasRollSec, "item 11816 page missing 'Rolled in' section pointing to encounter:236 (General Angerforge)")
 
 -- Encounter 236 page shows instance, bosses, sameRun wing, and rolled loot with 11816
-local esecs = M.encounterSections(236)
+local esecs = C.BookZoneModel.encounterSections(236)
 local hasBoss, hasSame, hasRolled = false, false, false
 for _, s in ipairs(esecs) do
 	if s.label == "Bosses" and #s.rows > 0 then hasBoss = true end
@@ -138,7 +138,7 @@ need(hasBoss and hasSame and hasRolled, "encounter 236 page missing Bosses, Same
 -- Scarlet Monastery (instance 189): multiple wings via sameRun + hidden quest 1051
 local inst189 = Cl.Instance(189)
 need(inst189 and inst189.name == "Scarlet Monastery", "instance 189 missing client Map name")
-local isecs189 = M.instanceSections(189)
+local isecs189 = C.BookZoneModel.instanceSections(189)
 local wingSecs, hasHidden189 = 0, false
 for _, s in ipairs(isecs189) do
 	if s.label:find("^Wing %d+ bosses$") then wingSecs = wingSecs + 1 end
@@ -150,7 +150,7 @@ need(hasHidden189, "Scarlet Monastery 189 missing hidden quests section")
 -- Quest 3802 (Dark Iron Legacy — Shadowforge Key): hidden turn-in inside BRD (230)
 local hq3802 = Cl.HiddenQuest(3802)
 need(hq3802 and #hq3802.takes > 0 and hq3802.takes[1].instance == 230, "quest 3802 missing hidden turn-in in BRD 230")
-local qsecs3802 = M.questSections(3802)
+local qsecs3802 = C.BookZoneModel.questSections(3802)
 local hasBrdTurnin = false
 for _, s in ipairs(qsecs3802) do
 	if s.label == "Handed in at" then
@@ -171,7 +171,7 @@ def check_gap8(lua, problems):
     and Harvest/Character.lua standings joined in Provide.lua."""
     errs = lua.execute(r"""
 local C = HarvestChecklist
-local Cl, M, B = C.Claims, C.BookM, C.Book
+local Cl, B = C.Claims, C.Book
 local errs = {}
 local function need(cond, msg) if not cond then errs[#errs + 1] = msg end end
 
@@ -195,7 +195,7 @@ end
 need(sawLegacy, "quest 77 missing withLegacy Diplomat 5 Skyborne observation")
 
 -- Quest 8467 page renders Turn-in payouts section
-local qsecs = M.questSections(8467)
+local qsecs = C.BookZoneModel.questSections(8467)
 local hasTurnin = false
 for _, s in ipairs(qsecs) do
 	if s.label == "Turn-in payouts" and #s.rows > 0 then hasTurnin = true end
@@ -209,7 +209,7 @@ local cp3247 = Cl.CreaturePay(3247)
 need(cp3247 and #cp3247.xp > 0, "creature 3247 missing creatures.xp")
 
 -- Fold a Harvest/Character.lua rep record and verify Provide.lua joins it with faction 576 payouts
-local book = C.BookFacts()
+local book = C.BookStore.book
 B.Add(book, { kind = "rep", base = true, rows = { { faction = 576, reaction = 3, standing = -2490 } } }, 1700000000, "char1")
 local prov = PROVIDED.compendium
 need(prov and prov.standings and prov.faction, "Provide.lua missing compendium.standings or compendium.faction")
@@ -225,7 +225,7 @@ end
 need(has8467, "Provide.faction(576) missing quest 8467")
 
 -- Faction 576 page renders Quests (EG Link)
-local fsecs = M.factionSections(576)
+local fsecs = C.BookZoneModel.factionSections(576)
 local hasFacQuests = false
 for _, s in ipairs(fsecs) do
 	if s.label == "Quests (EG Link)" and #s.rows > 0 then hasFacQuests = true end

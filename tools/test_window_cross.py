@@ -103,7 +103,7 @@ return table.concat(MISSES, "\n")
 # it: the Compendium's pad is its own (BookTab.lua), its legend the same contract
 COMPENDIUM = r"""
 local C, p = HarvestChecklist, BOOKPAGE
-local u, P, nav = C.BookUI, C.BookPlaces, C.BookState.nav
+local u, P, nav = C.BookUI, C.BookPlaces, C.BookNav
 WC.Companion.window = function() return WINDOW end
 WINDOW.currentTab, WINDOW.pages = 2, { [2] = p }
 function WINDOW:GetAlpha() return 1 end -- the window full, as it is while focused (WindowKeys' fade)
@@ -144,8 +144,6 @@ for i = 1, #u.stops do
 	if says and BOUND.PAD1 then
 		local b = _G[BOUND.PAD1]
 		local acted
-		local act = it.act
-		if act then it.act = function(...) acted = true return act(...) end end
 		opened = nil
 		local top = nav:Top()
 		CROSS_SCRIPT(b, "PreClick", "LeftButton", true)
@@ -156,11 +154,10 @@ for i = 1, #u.stops do
 			secure = secure or acted
 		else
 			frames(2)
-			acted = acted or opened or nav:Top() ~= top
+			acted = opened or nav:Top() ~= top
 			if nav:Top() ~= top then u.pop() frames(2) end
 		end
 		CROSS_SCRIPT(b, "PostClick", "LeftButton", false)
-		it.act = act
 		if not acted then misses[#misses + 1] = here .. ": the legend says cross is " .. tostring(says) .. ", and cross did nothing" end
 	end
 end
