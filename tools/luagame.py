@@ -25,6 +25,7 @@ import os
 import re
 import time
 import zlib
+from pathlib import Path
 
 import game  # noqa: E402 (Blizzard's UI source, found from a worktree too; and the tools' packages)
 from lupa import lua51
@@ -460,12 +461,12 @@ def _ui_source():
 def _known():
     names = set()
     sig = os.path.join(ROOT, "docs", "api-1.60.1-signatures.txt")
-    for line in open(sig, encoding="utf-8", errors="replace"):
+    for line in Path(sig).read_text(encoding="utf-8", errors="replace").splitlines():
         m = re.match(r"^[A-Za-z_][A-Za-z0-9_]*:([A-Za-z_][A-Za-z0-9_]*)\(", line)
         if m:
             names.add(m.group(1))
     for path in glob.glob(os.path.join(_ui_source(), "Interface", "**", "*.lua"), recursive=True):
-        text = open(path, encoding="utf-8", errors="replace").read()
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
         names.update(re.findall(r"function\s+[A-Za-z_][A-Za-z0-9_.]*:([A-Za-z_][A-Za-z0-9_]*)\s*\(", text))
     return names
 
@@ -477,7 +478,7 @@ def _widget():
     method some frame of the game has", 2026-12-05)."""
     names = set()
     for path in glob.glob(os.path.join(_ui_source(), "Interface", "AddOns", "Blizzard_APIDocumentationGenerated", "*.lua")):
-        text = open(path, encoding="utf-8", errors="replace").read()
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
         if 'Type = "ScriptObject"' in text:
             names.update(re.findall(r'Name = "([A-Za-z_][A-Za-z0-9_]*)",\s*\n\s*Type = "Function"', text))
     return names
@@ -491,13 +492,13 @@ def _source_commit():
     """The commit Blizzard's UI source is a clone of (a clone of theirs, never changed here), or None."""
     git = os.path.join(_ui_source(), ".git")
     try:
-        head = open(os.path.join(git, "HEAD"), encoding="utf-8").read().strip()
+        head = Path(git, "HEAD").read_text(encoding="utf-8").strip()
         if not head.startswith("ref: "):
             return head
         ref = head[5:]
         if os.path.exists(os.path.join(git, ref)):
-            return open(os.path.join(git, ref), encoding="utf-8").read().strip()
-        for line in open(os.path.join(git, "packed-refs"), encoding="utf-8"):
+            return Path(git, ref).read_text(encoding="utf-8").strip()
+        for line in Path(git, "packed-refs").read_text(encoding="utf-8").splitlines():
             if line.rstrip().endswith(" " + ref):
                 return line.split()[0]
     except OSError:
@@ -512,11 +513,11 @@ def _kept(name, make):
     commit = _source_commit()
     if not commit:
         return make()
-    sig = hashlib.sha1(open(os.path.abspath(__file__), "rb").read() + commit.encode())
-    sig.update(open(os.path.join(ROOT, "docs", "api-1.60.1-signatures.txt"), "rb").read())
+    sig = hashlib.sha1(Path(__file__).read_bytes() + commit.encode())
+    sig.update(Path(ROOT, "docs", "api-1.60.1-signatures.txt").read_bytes())
     path = os.path.join(ROOT, "target", "luagame", "%s-%s.txt" % (name, sig.hexdigest()))
     if os.path.exists(path):
-        return set(open(path, encoding="utf-8").read().split())
+        return set(Path(path).read_text(encoding="utf-8").split())
     names = make()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path + ".%d" % os.getpid(), "w", encoding="utf-8") as f:

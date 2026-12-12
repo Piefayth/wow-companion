@@ -96,6 +96,7 @@ function T.Facts()
 		               -- it last looked), or true once a chance was found
 		looks = {},    -- map -> { n (its path points counted), cells = { [j] = { [i] = looks } } }: T.Occupancy's
 		touched = {},  -- npc -> a count of its edges folded (T.Occupancy's answer made again when it grew)
+		rev = {},      -- npc:map -> revision and latest observation time
 		occ = {},      -- npc:map -> { touched, n, answer }: T.Occupancy's, kept while neither grew
 		               -- (and tiers, T.Tiers' memo of the creature it last made, made when it first asks)
 	}
@@ -118,26 +119,17 @@ local function scopeOf(f, scope)
 	return sc
 end
 
--- the record T.Add is adding (its serial, time, client ms, stretch), for the bounds' events
-local now = { serial = 0 }
-local heldEvents -- the holidays T.Add's record was written under (its caller's: an index in f.holidays)
--- the serial of the last record added (the journal's checkpoint keeps it: Creatures.lua)
-function T.Serial() return now.serial end
-function T.RestoreSerial(serial) now.serial = serial end
--- a bound of lo to hi yards from the record's place: in the list l unless one the same is
--- (has: { [its place as one number] = { lo, hi, lo, hi, ... } }, a few at a place), true when added; rd whether the place was written in whole thousandths. A
--- life's bounds are kept too, as one event a record (ev, its life's events: { t, ms, sk, x, y, lo, hi,
--- rd, speed }, the record's least and most), before a bound the same as one held is dropped: two the
--- same at different times are two moments of a creature that moves (T.Tiers reads them)
+-- The current observation collects all range bounds on this record before position deduplication.
+local now = {}
+local heldEvents -- index of this record's holidays in f.holidays
 local function bound(l, has, rec, lo, hi, rd, ev)
-	if ev then
-		local e = ev[#ev]
-		if not e or e.serial ~= now.serial then
-			ev[#ev + 1] = { serial = now.serial, t = now.t, ms = rec.ms, sk = now.sk, x = rec.x, y = rec.y,
-				lo = lo, hi = hi, rd = rd or nil, speed = rec.speed }
-		else
-			e.lo, e.hi = math.max(e.lo, lo), math.min(e.hi, hi)
-		end
+	local e = now.event
+	if not e then
+		e = { t = now.t, visit = now.visit, ms = rec.ms, sk = now.sk, x = rec.x, y = rec.y,
+			lo = lo, hi = hi, rd = rd or nil, speed = rec.speed }
+		ev[#ev + 1], now.event = e, e
+	else
+		e.lo, e.hi = math.max(e.lo, lo), math.min(e.hi, hi)
 	end
 	-- the place as one number (thousandths to three decimals, as seenAt's), then its distances (a
 	-- bound's text made at every bound was most of the creatures' share of the journal's read,
@@ -152,7 +144,7 @@ local function bound(l, has, rec, lo, hi, rd, ev)
 		if at[i] == lo and at[i + 1] == hi then return false end
 	end
 	at[#at + 1], at[#at + 2] = lo, hi
-	l[#l + 1] = { x = rec.x, y = rec.y, lo = lo, hi = hi, rd = rd or nil, t = not ev and now.t or nil }
+	l[#l + 1] = { x = rec.x, y = rec.y, lo = lo, hi = hi, rd = rd or nil, t = now.t }
 	return true
 end
 -- whether scope's records give their places in whole thousandths (before schema 14)
@@ -160,34 +152,56 @@ local function roundedIn(f, scope)
 	local sc = scope and f.scopes[scope]
 	return sc and sc.rounded or false
 end
+local function observed(f, npc, map, located)
+	local key = npc .. ":" .. map
+	local r = f.rev[key] or { n = 0 }
+	f.rev[key] = r
+	r.n = r.n + 1
+	if located then r.last = math.max(now.t or 0, r.last or 0) end
+	if T.PlaceDirty then T.PlaceDirty(npc, map) end
+end
+function T.EvidenceRev(f, npc, map)
+	local r = f and npc and map and f.rev[npc .. ":" .. map]
+	return r and r.n or 0
+end
+function T.HasLiveEvidence(f, map, id, after)
+	local r = f and id and map and f.rev[id .. ":" .. map]
+	return r ~= nil and r.last ~= nil and (not after or after <= 0 or r.last > after)
+end
 -- a sighting of creature npc no life names: lo to hi yards from the record's place
 local function sight(f, npc, rec, lo, hi, scope)
 	if not (npc and rec.map and rec.x and rec.y) then return false end
 	local maps = f.sights[npc] or {}
 	f.sights[npc] = maps
-	local s = maps[rec.map] or { has = {} }
+	local s = maps[rec.map] or { has = {}, events = {} }
 	maps[rec.map] = s
 	if now.t and (not s.last or now.t > s.last) then s.last = now.t end
-	local added = bound(s, s.has, rec, lo, hi, roundedIn(f, scope))
-	if added and T.PlaceDirty then T.PlaceDirty(npc, rec.map) end
-	return added
+	bound(s, s.has, rec, lo, hi, roundedIn(f, scope), s.events)
+	observed(f, npc, rec.map, hi < math.huge)
+	return true
 end
 -- the life of one creature on the record's map, as scope (the UI session) numbers it: its GUID's
 -- where a life line named one (one GUID across reloads is one life), seen at time t; and whether
 -- that widened its times
 local function life(f, scope, n, npc, rec, t)
-	if not (scope and n and npc and rec.map and rec.x and rec.y) then return nil, false end
+	if not (scope and n and npc and rec.map) then return nil, false end
 	local id = ("%s:%s"):format(scope, n)
 	local key = ("%s:%s"):format(f.guids[id] or id, rec.map)
 	local l = f.lives[key]
-	if T.PlaceDirty then T.PlaceDirty(l and l.npc or npc, rec.map) end
+
 	if not l then
-		l = { npc = npc, map = rec.map, bounds = {}, has = {}, events = {} }
+		l = { id = f.guids[id] or id, npc = npc, map = rec.map, bounds = {}, has = {}, events = {} }
 		f.lives[key] = l
 		local of = f.livesOf[npc] or {}
 		f.livesOf[npc] = of
 		of[#of + 1] = key
 	end
+	-- Plate runs delimit visits. A window outside an open run is its own visit.
+	if rec.edge == "in" or (rec.kind == "edge" and (not l.visit or l.visitSk ~= now.sk)) then
+		l.visit, l.visitSk = #l.events + 1, now.sk
+	end
+	now.visit = (l.visitSk == now.sk and l.visit) or (#l.events + 1)
+	if rec.edge == "out" then l.visit = nil end
 	local wider = false
 	if t then
 		if not l.first or t < l.first then l.first, wider = t, true end
@@ -271,8 +285,10 @@ local function stretch(f, sc, scope)
 end
 
 -- an edge's bounds go on the life being folded (T.Add's edge), without a closure an edge
-local edgeLife, edgeRec, edgeChanged, edgeRd, edgeLo, edgeHi
+local edgeLife, edgeRec, edgeChanged, edgeRd, edgeLo, edgeHi, edgeSaw
 local function addEdge(lo, hi)
+	if not (edgeRec.x and edgeRec.y) then return end
+	edgeSaw = true
 	edgeChanged = bound(edgeLife.bounds, edgeLife.has, edgeRec, lo, hi, edgeRd, edgeLife.events) or edgeChanged
 	if lo > edgeLo then edgeLo = lo end
 	if hi < edgeHi then edgeHi = hi end
@@ -534,11 +550,12 @@ end
 local add
 function T.Add(f, rec, time, scope, reach, events)
 	local sc = scope and f.scopes[scope]
-	now.serial, now.t, now.sk = now.serial + 1, time, sc and sc.sk or scope
+	now.t, now.sk = time, sc and sc.sk or scope
+	now.visit, now.event = nil, nil
 	heldEvents = holidayOf(f, events)
 	local when = seenWhen(f, rec, events)
 	local changed = add(f, rec, time, scope, reach)
-	heldEvents = nil
+	heldEvents, now.event = nil, nil
 	return changed or when
 end
 -- What T.Add folds of each record kind: byKind[kind](f, rec, time, scope, reach) -> whether the facts
@@ -553,13 +570,13 @@ byKind.unit = function(f, rec, time, scope, reach)
 	-- its plate had shown), so one moment of a creature that walks never stands as a spot of its
 	-- own beside its life's roaming; else a sighting no life names. Nothing without a bound
 	local sc = scope and f.scopes[scope]
-	if rec.via == "plate" or not (sc and sc.trust) or not rec.near or not calm(rec) then return false end
+	if rec.via == "plate" or not (sc and sc.trust and rec.x and rec.y) or not rec.near or not calm(rec) then return false end
 	if rec.life then
-		local l, wider = life(f, scope, rec.life, rec.npc, rec, time)
+		local l = life(f, scope, rec.life, rec.npc, rec, time)
 		if not l then return false end
-		local changed = wider
-		nearBounds(rec.near, function(lo, hi) changed = bound(l.bounds, l.has, rec, lo, hi, sc.rounded) or changed end)
-		return changed
+		nearBounds(rec.near, function(lo, hi) bound(l.bounds, l.has, rec, lo, hi, sc.rounded, l.events) end)
+		observed(f, l.npc, rec.map, l.events[#l.events].hi < math.huge)
+		return true
 	end
 	local lo, hi = 0, math.huge
 	nearBounds(rec.near, function(x, z) lo, hi = math.max(lo, x), math.min(hi, z) end)
@@ -578,6 +595,7 @@ byKind.edge = function(f, rec, time, scope, reach)
 		local id = scope and rec.life and ("%s:%s"):format(scope, rec.life)
 		local key = id and rec.map and ("%s:%s"):format(f.guids[id] or id, rec.map)
 		local l = key and f.lives[key]
+		if l then l.visit = nil end
 		local run = l and openRun(sc, l, key)
 		if run then
 			run.to = sc.k
@@ -592,6 +610,8 @@ byKind.edge = function(f, rec, time, scope, reach)
 	sc.sk = sc.sk or scope .. "#" .. sc.stretch
 	local ran = plate(f, sc, l, key, rec)
 	if not calm(rec) then
+		l.visit = nil
+		if T.PlaceDirty then T.PlaceDirty(l.npc, rec.map) end
 		-- a disturbed creature (calm) bounds nothing, and on this stretch its own looks from here on
 		-- count nothing either (T.Occupancy, l.from): in a fight it may stand anywhere after. Only this
 		-- life's: dropping every look of a stretch any life was pulled on left a whole farm unheated
@@ -604,9 +624,9 @@ byKind.edge = function(f, rec, time, scope, reach)
 	end
 	-- a life its own edge read moving (Harvest's speed, schema 21: GetUnitSpeed's current speed) stood in
 	-- no one place while watched: its bounds are moments apart, never one place (T.Tiers: where it may be)
-	local moved = (rec.speed or 0) > 0 and not l.moving
-	if moved then l.moving = true end
-	edgeLife, edgeRec, edgeChanged, edgeRd, edgeLo, edgeHi = l, rec, wider or ran or moved, sc.rounded, 0, math.huge
+	local moved = (rec.speed or 0) > 0
+	if moved then l.moving, l.movedAt = true, math.max(time or 0, l.movedAt or 0) end
+	edgeLife, edgeRec, edgeChanged, edgeRd, edgeLo, edgeHi, edgeSaw = l, rec, wider or ran or moved, sc.rounded, 0, math.huge, false
 	if rec.edge ~= "out" and reach and reach > 0 and rec.mine ~= true then
 		addEdge(0, reach + (rec.mine == false and T.PLATE or T.PLATE_ANY))
 	end
@@ -623,6 +643,8 @@ byKind.edge = function(f, rec, time, scope, reach)
 		end
 	end
 	edgeLife, edgeRec = nil, nil
+	if edgeSaw or moved then observed(f, l.npc, rec.map, edgeHi < math.huge or moved)
+	elseif ran and T.PlaceDirty then T.PlaceDirty(l.npc, rec.map) end
 	-- its state from here on while its plate shows: a ring round wherever the player stands (the
 	-- interaction distances and spell ranges are the game's from the player's own place); a steady
 	-- "hold" snapshot whose ring did not change keeps the run compact
@@ -630,7 +652,7 @@ byKind.edge = function(f, rec, time, scope, reach)
 	if run and (#run == 0 or run[#run - 1] ~= edgeLo or run[#run] ~= edgeHi) then
 		run[#run + 1], run[#run + 2], run[#run + 3] = sc.k, edgeLo, edgeHi
 	end
-	return edgeChanged
+	return edgeSaw or edgeChanged
 end
 byKind.life = function(f, rec, time, scope, reach)
 	-- the GUID of a life Harvest numbered in this UI session: its edges and windows from here
@@ -651,10 +673,12 @@ byKind.rungs = function(f, rec, time, scope, reach)
 end
 byKind.dialog = function(f, rec, time, scope, reach)
 	-- within a window's reach (T.WINDOW): of its life when the line names one, else a sighting
-	if rec.src ~= "npc" then return false end
-	local l, wider = life(f, scope, rec.life, rec.id, rec, time)
+	if rec.src ~= "npc" or not (rec.x and rec.y) then return false end
+	local l = life(f, scope, rec.life, rec.id, rec, time)
 	if l then
-		return bound(l.bounds, l.has, rec, 0, T.WINDOW, roundedIn(f, scope), l.events) or wider
+		bound(l.bounds, l.has, rec, 0, T.WINDOW, roundedIn(f, scope), l.events)
+		observed(f, l.npc, rec.map, true)
+		return true
 	end
 	return sight(f, rec.id, rec, 0, T.WINDOW, scope)
 end
@@ -873,7 +897,7 @@ function T.Places(f, map, m, id, pace, after)
 	local maps = f.sights[id]
 	local sm = maps and maps[map]
 	if sm and sm.last and (not after or sm.last > after) and (not last or sm.last > last) then last = sm.last end
-	for _, b in ipairs(sm or {}) do
+	for _, b in ipairs(sm and (after and sm.events or sm) or NONE) do
 		if not after or (b.t and b.t > after) then
 			local one = singles[b] or { b }
 			singles[b] = one
@@ -952,6 +976,94 @@ function T.Places(f, map, m, id, pace, after)
 	-- 0.8 s of slices a mover, made in every solve starved the page's reader in a city, 2026-12-05)
 	return { spots = spots, areas = areas, moved = moved, movers = moved and movers or nil,
 		atOnce = moved and atOnce(mine) or nil, last = last }
+end
+
+-- Per-life live Harvest evidence for (id, map) strictly after `after` (or all when after is nil/<= 0),
+-- built BEFORE T.Places' location deduplication so each distinct life contributes 1.0 unit divided
+-- across its post-cutoff visits using exact observed distance constraints (including inner radii lo).
+-- Returns { rev = EvidenceRev, lives = { { moving = bool, visits = { { cons, p, shape, spot }, ... } }, ... } }.
+function T.LiveEvidence(f, map, m, id, after, pace)
+	local out = { rev = T.EvidenceRev(f, id, map), lives = {} }
+	if not (f and map and m and id) then return out end
+	local cut = (after and after > 0) and after or nil
+	local mw, mh = m.w / 1000, m.h / 1000
+	local rounded = math.sqrt(m.w * m.w + m.h * m.h) / 2000
+	local lives = out.lives
+
+	local function toCon(o)
+		local e = o.rd and rounded or 0
+		return {
+			x = o.x * mw,
+			y = o.y * mh,
+			lo = math.max(0, (o.lo or 0) - e),
+			hi = (o.hi or math.huge) + e,
+			e = e,
+		}
+	end
+
+	for _, key in ipairs(f.livesOf[id] or NONE) do
+		local l = f.lives[key]
+		if l and l.map == map and (not cut or (l.last and l.last > cut)) then
+			local visits, all, current = {}, {}, nil
+			local moving = l.moving and (not cut or (l.movedAt and l.movedAt > cut)) or false
+			for _, event in ipairs(l.events) do
+				if not cut or (event.t and event.t > cut) then
+					if not current or current.id ~= event.visit then
+						current = { id = event.visit, cons = {} }
+						visits[#visits + 1] = current
+					end
+					local c = toCon(event)
+					current.cons[#current.cons + 1] = c
+					all[#all + 1] = c
+					if c.hi < math.huge then current.finite = true end
+				end
+				if pace then pace() end
+			end
+			local located = {}
+			for _, v in ipairs(visits) do
+				if v.finite then
+					if not moving then
+						table.sort(v.cons, conOrder)
+						v.p = Grid.Region(v.cons, pace)
+						if v.p then v.spot = v.p.r <= T.SPOT + v.cons[1].e end
+					end
+					located[#located + 1] = v
+				end
+			end
+			if #located == 1 and not moving then
+				moving = not located[1].p
+			elseif #located > 1 and not moving then
+				moving = not Grid.Region(all, pace)
+			end
+			if #located > 0 or moving then
+				lives[#lives + 1] = { id = l.id, moving = moving, visits = located }
+			end
+			if pace then pace() end
+		end
+	end
+
+	local sm = f.sights[id] and f.sights[id][map]
+	if sm then
+		for _, b in ipairs(sm.events) do
+			if b.hi and b.hi < math.huge and (not cut or (b.t and b.t > cut)) then
+				local c = toCon(b)
+				if c.lo <= c.hi then
+					lives[#lives + 1] = {
+						moving = false,
+						visits = {
+							{
+								cons = { c },
+								p = { x = c.x, y = c.y, r = c.hi, e = c.e },
+								spot = c.hi <= T.SPOT + c.e,
+							},
+						},
+					}
+				end
+				if pace then pace() end
+			end
+		end
+	end
+	return out
 end
 
 -- Where a creature that moves may be (the second consultant's model, scratchpad agy/report.md,

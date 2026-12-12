@@ -225,9 +225,13 @@ local function factLines(it, placed)
 			if coin > 0 then out[#out + 1] = ("Coin %s"):format(money(coin)) end
 		end
 	end
-	if UI.heat and e.npc and it.map then
+	if UI.heat and e.npc and it.map and not (UI.isFusedEntry and UI.isFusedEntry(e, it.map)) then
 		local a = heats[e.npc .. ":" .. it.map]
-		local v = a and a.views and a.views[placed and placed.drawn or false] or nil
+		local d = placed and placed.drawn
+		if d == nil then
+			d = (E.sub and E.sub.e == e and E.sub.map == it.map) and E.drawn or false
+		end
+		local v = a and a.views and a.views[d] or nil
 		if v then
 			if v.most then
 				out[#out + 1] = ("Heat: there at most %d of %d looks at one spot"):format(v.most[1], v.most[2])
@@ -2848,7 +2852,8 @@ local function build(p)
 	UI.shapes:SetFrameLevel(artFrame:GetFrameLevel() + 2)
 	UI.marks = CreateFrame("Frame", nil, UI.canvas)
 	UI.marks:SetAllPoints()
-	UI.marks:SetFrameLevel(artFrame:GetFrameLevel() + 3)
+	-- Strictly above UI.shapes + max shape rank (open = 4) so outlines never paint over stationary pins
+	UI.marks:SetFrameLevel(UI.shapes:GetFrameLevel() + 5)
 	UI.arrow = UI.marks:CreateTexture(nil, "OVERLAY", nil, 7)
 	if R.Atlas("UI-WorldMapArrow") then UI.arrow:SetAtlas("UI-WorldMapArrow") else UI.arrow:SetTexture([[Interface\Minimap\MinimapArrow]]) end
 	UI.arrow:SetSize(ARROW, ARROW)
@@ -2869,7 +2874,7 @@ local function build(p)
 	UI.ring.pulse = pulse
 	local rim = CreateFrame("Frame", nil, UI.mini)
 	rim:SetAllPoints()
-	rim:SetFrameLevel(UI.mini:GetFrameLevel() + 10)
+	rim:SetFrameLevel(UI.marks:GetFrameLevel() + 2)
 	S.BarkRim(rim, -3, -3, -3, -3)
 	-- what the map still works out for the thing shown (UI.drawWorking, BookMap.lua), at its foot
 	UI.working = S.Progress(UI.mini)
