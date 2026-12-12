@@ -199,19 +199,15 @@ visible=false
 draft(10,1,"hidden")
 assert(not live.body.fs:GetText():find("hidden"))
 visible=true
-COMBAT=true
-draft(10,2,"combat")
-assert(not live.body.fs:GetText():find("combat"))
-COMBAT=false
-WC.Jobs.Refresh=refresh
-t.Place,t.Markdown=place,markdown
-AFTER()
-assert(live.body.fs:GetText()=="combat")
 local function onlyLive(self,row,...)
     assert(row==live.line or row==live.body, "history was laid out again")
     return place(self,row,...)
 end
 WC.Jobs.Refresh,t.Place,t.Markdown=forbidden,onlyLive,forbidden
+COMBAT=true
+draft(10,2,"combat")
+assert(live.body.fs:GetText()=="combat")
+COMBAT=false
 local body="# Heading\n\n- **Bold** and `code` |T\n"..("A longer paragraph here.\n\n"):rep(80)
 draft(10,3,body)
 WC.Send("STREAM_VIEW",{kind=2,slot="",lead=10,attempt=1,revision=1,spec={title="First"}})
