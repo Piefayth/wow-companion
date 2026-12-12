@@ -71,7 +71,7 @@ local warmed=false
 WC.StartupMark=function(k)
  if k=="Compendium warm" then
   assert(c.BookIndex.claimsDone and c.BookIndex.namesDone and c.BookIndex.built)
-  for id,r in pairs(c.Recipes) do assert(c.BookIndex.ix.entries["recipe:"..id],r[1]) end
+  for id,r in pairs(c.Recipes) do assert((c.BookIndex.ix.entries["recipe:"..id] ~= nil) == (c.BookIndex.recipeWitness(id) ~= nil),r[1]) end
   warmed=true
  end
 end
@@ -95,7 +95,7 @@ for i=1,60000 do
 end
 assert(f.built)
 local matches,entries=0,0
-for _,set in ipairs({c.BookStore.book.npcs,c.BookStore.book.objects}) do
+for _,set in ipairs({c.BookStore.catalogue.npcs,c.BookStore.catalogue.objects}) do
  for _,e in pairs(set) do
   entries=entries+1
   for _,p in ipairs(f.PICKS) do
@@ -111,11 +111,10 @@ for _,set in ipairs({c.BookStore.book.npcs,c.BookStore.book.objects}) do
   end
  end
 end
-local bk=c.BookStore.book
 local id=887777
 local claim={windows={merchant=true},offers={},takes={}}
-local e=b.Claim(bk,"npc",id,claim)
 local initial=c.BookListModel.nearestAll().repair
+local e=c.BookStore.applyClaim("npc",id,claim)
 local function changed(plus,unknown)
  f.mark(e);local got=c.BookListModel.nearestAll().repair
  assert(got.all==initial.all+plus and got.unchecked==initial.unchecked+unknown,"stale at unchanged player position")
@@ -150,7 +149,8 @@ local now,job=0
 debugprofilestop=function()return now end
 GetTime=function()return now/1000 end
 WC.Background=function(fn)if not job then job=fn end end
-HarvestChecklistDB.checkpoint={cut=0}
+HarvestChecklistDB.checkpoint={cut=1}
+c.Checkpoint.Prefix=function() return function() return 1,true end end
 c.Checkpoint.Holds=function() return true end
 c.Checkpoint.Reader=function(_,mark)
  local calls=0
@@ -171,11 +171,11 @@ local calls=0
 repeat now=now+10;calls=calls+1 until job(now+10)
 assert(c.Ready())
 local r=c.LoadLog.read
--- eight parts (the book, the places solved, the facts, the ground's five), each ending a call, the last with the drain
-assert(calls==9 and r.wallMS==131 and r.work==11 and r.waitMS==120 and r.frames==12 and r.yields==11)
+-- Seven independent parts, then the live drain. No catalogue release callback.
+assert(calls==8 and r.wallMS==120 and r.work==10 and r.waitMS==110 and r.frames==11 and r.yields==10,table.concat({calls,r.wallMS,r.work,r.waitMS,r.frames,r.yields},","))
 assert(r.phases["checkpoint read"].ms==6 and r.phases["checkpoint read"].yields==2)
 local sum=0;for _,p in pairs(r.phases) do sum=sum+p.waitMS end;assert(sum==r.waitMS and r.phases["checkpoint read"].waitMS==20 and r.phases["checkpoint read"].maxSliceMS==2)
 -- the cold fold's chunk is kept: the checkpoint written after the publication (the book's tell, 1)
-assert(r.phases["live drain"].ms==3 and r.phases.publish.ms==1 and r.phases["checkpoint write"].ms==1 and r.maxMS==3)
+assert(r.phases["live drain"].ms==3 and r.phases.publish.ms==1 and r.phases["checkpoint write"].ms==0 and r.maxMS==3)
 return "Yielded restore, a refused checkpoint, publication, the checkpoint written and live drain all accounted; waits disjoint"
 '''))

@@ -50,9 +50,11 @@ def main():
         assert(packed("B").merged, "another installation suppressed our journal")
         local before = NOW
         NOW = facts.sights[8][MAP].last
-        HARVEST_ON({kind="session",time=NOW,install="A",schema=29,start="chunk"})
+        HARVEST_ON({kind="session",time=NOW,install="A",schema=30,start="chunk"})
         HARVEST_ON({kind="vendor",npc=8,map=MAP,x=500,y=500})
         NOW = before
+        -- A direct page can finish before checkpoint writing hands off the live tail.
+        while not C.LoadLog.read.ended do TICK(1/60,true) end
         assert(facts.seq == cut+1 and packed("A").liveAdded == 1, "new chunk disappeared")
         local missing = settle(123456)
         assert(not missing.map, "missing creature got a map")

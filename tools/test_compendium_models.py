@@ -54,7 +54,7 @@ def main():
         assert(after.sub == "3 empty (10+ looks)" and not facts(true))
         local sections, gaps = item.itemSections(159)
         assert(#sections > 0 and gaps and not C.BookMarket.gaps)
-        item.waysWork()
+        store.heatWork("item")
         assert(item.itemWays(159) and #item.itemSections(159) > 0)
     """)
     print("Headless Home, Heat, Fused suppression and item jobs passed.")

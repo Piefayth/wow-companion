@@ -52,11 +52,15 @@ def main():
         error("Missing General Angerforge's grouped Hand of Justice windows")
     """)
     lua.execute("""
-        local seen = {}
-        for _, r in ipairs(PROVIDED.itemSource.sources(271994)) do
-            if r.type == "reward" then seen[r.quest] = r.quantity end
+        local c = HarvestChecklist
+        local rewards = c.Claims.Item(271994).rewards
+        assert(#rewards == 4)
+        for _, r in ipairs(PROVIDED.itemSource.sources(271994) or {}) do
+            assert(r.type ~= "reward", "a cached definition was presented as an observed reward")
         end
-        for _, q in ipairs({96075, 96076, 96087, 96088}) do assert(seen[q] == 1) end
+        c.BookStore.onRecord({kind="handin",src="npc",id=900,quest=96075,rewards={[271994]=1}},1,"c1")
+        local observed = assert(PROVIDED.itemSource.sources(271994))
+        assert(observed[1].quest == 96075 and observed[1].quantity == 1 and observed[1].character=="c1")
     """)
     lua.execute("""
         local q = PROVIDED.compendium.thing("quest", 4941)

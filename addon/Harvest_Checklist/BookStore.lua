@@ -12,6 +12,66 @@ local Store = C.BookStore or {
 C.BookStore = Store
 
 Store.book = Store.book or B.Facts()
+Store.catalogue = Store.catalogue or { npcs = {}, objects = {} }
+local catalogue = Store.catalogue
+
+-- Keep identity stable for rows and inverted indexes, including across checkpoint
+-- installation and the first personal observation of a previously attributed entry.
+local function join(kind, id, claim)
+	local side = kind == "npc" and "npcs" or "objects"
+	local personal, e = Store.book[side][id], catalogue[side][id]
+	if not (personal or claim or e) then return end
+	if not e then
+		e = {}
+		catalogue[side][id] = e
+	end
+	if personal then
+		if e.personal ~= personal then
+			e.personal, e.unseen, e.maps = personal, nil, nil
+			setmetatable(e, { __index = personal })
+		end
+	elseif claim then
+		setmetatable(e, { __index = kind == "npc" and B.blank(id) or B.blank(nil, id) })
+		e.unseen, e.maps = true, {}
+		for _, points in ipairs({ claim.points or {}, claim.died or {}, claim.near or {},
+			claim.drops and claim.drops.maps or {}, claim.drops and claim.drops.cells or {} }) do
+			for map in pairs(points) do e.maps[map] = 0 end
+		end
+	end
+	if claim then e.claims = claim end
+	return e
+end
+
+Store.rewards = Store.rewards or {}
+local function fileRewards(id, q)
+	for _, h in pairs(q.handin) do
+		for _, list in ipairs({h.rewards or {}, h.choices or {}}) do
+			for item in pairs(list) do
+				local set = Store.rewards[item] or {}
+				Store.rewards[item], set[id] = set, q
+			end
+		end
+	end
+end
+function Store.rewardsFor(item) return Store.rewards[item] or {} end
+function Store.surfaces(e, map, service)
+	if not (e and e.npc and C.Facts().interactions[e.npc]) then return end
+	local inst = R.MapOrigin(map)
+	local pick = service and FX.pick(service)
+	return T.Surfaces(C.Facts(), e.npc, map, inst, R.MapArtID(map), pick and pick.services or service)
+end
+function Store.itemSeen(id)
+	if FX.byItem[id] or next(Store.rewardsFor(id)) or C.Claims.ItemSeen(id) then return true end
+	local _, _, _, facts = Src.ItemAvailability(id)
+	for _, f in ipairs(facts or {}) do if f.key:match("^observed:") then return true end end
+	return false
+end
+function Store.itemSources(id)
+	return FX.byItem[id] or {}, FX.localItemsReady()
+end
+function Store.services(kind)
+	return FX.services[kind] or {}, Store.known()
+end
 Store.loading = Store.loading or { W = { awaited = {} }, R = {} }
 local L = Store.loading
 
@@ -34,7 +94,7 @@ end
 -- A pending first solve returns nil, true. Stale places answer immediately while being refreshed.
 local places, stale = Store.places, Store.stale -- npc:map -> prepared answer (false: none); dirty answers
 
-Store.checkpoint = Store.checkpoint or { FORMAT = 2 }
+Store.checkpoint = Store.checkpoint or { FORMAT = 3 }
 local KEPT = Store.checkpoint
 -- whether a creature that moves has no walking ground yet (Places' T.Tiers being made, none carried)
 function Store.walksUnknown(p) return p.moved and p.tiers == nil and p.weak == nil end
@@ -42,11 +102,14 @@ local heats = Store.heats -- npc:map -> T.Occupancy's answer as last made (false
 -- Explicit head and tail indices avoid Lua's undefined length on sparse queues.
 -- A promotion enqueues again. Only the best tier for each key runs.
 local atOnce
-local SHOWN, NEXT, REST = 1, 2, 3
-Store.tiers = Store.tiers or { { h = 1, t = 0 }, { h = 1, t = 0 }, { h = 1, t = 0 } }
+local FOCUS, ROW, SHOWN, NEXT, REST = 1, 2, 3, 4, 5
+Store.tiers = Store.tiers or {}
+for i = 1, REST do Store.tiers[i] = Store.tiers[i] or {h=1, t=0} end
 local tiers = Store.tiers
 local queued = Store.queued
 local function enqueue(e, map, key, tier, kind)
+	local running = Store.job and Store.job.q
+	if running and running.key == key then running.tier = math.min(running.tier, tier) return end
 	local was = queued[key]
 	if was and was <= tier then return end
 	queued[key] = tier
@@ -56,7 +119,7 @@ local function enqueue(e, map, key, tier, kind)
 end
 -- whether a tier and every one before it are empty, the place in hand solved
 local function drained(tier)
-	if Store.job then return false end
+	if Store.job and Store.job.q.tier <= tier then return false end
 	for i = 1, tier do
 		local l = tiers[i]
 		if l.h <= l.t then return false end
@@ -131,103 +194,117 @@ local function prepare(p, paced)
 	return p
 end
 
--- jobs from nextItem() (nil: none left) until the slice is spent; true when one finished new or
--- different (the page is drawn again)
-local function work(nextItem)
+-- Only the owner resumes work and commits the returned publisher. Superseding a
+-- request retires its suspended stack. Shared readers keep the slot alive.
+Store.RANK = { spells = -1, item = 0, extent = 1, occupancy = 2, view = 3, tiers = 4, open = 5, keep = 6 }
+Store.jobs = {}
+local jobs = Store.jobs
+local subjectOf = Store.subjectOf
+function Store.asking(asker, subject)
+	if subjectOf[asker] == subject then return end
+	subjectOf[asker] = subject
+	for slot, j in pairs(jobs) do
+		j.askers[asker] = nil
+		if not next(j.askers) then jobs[slot] = nil end
+	end
+end
+function Store.want(asker, slot, rank, make, id, id2, valid)
+	local j = jobs[slot]
+	if not j or j.id ~= id or j.id2 ~= id2 or j.valid and not j.valid() then
+		Store.asked = Store.asked + 1
+		j = { rank = rank, at = Store.asked, askers = j and j.askers or {},
+			id = id, id2 = id2, valid = valid, co = coroutine.create(make) }
+		jobs[slot] = j
+	end
+	j.askers[asker] = true
+	return j
+end
+function Store.pending(slot) return jobs[slot] ~= nil end
+function Store.eachJob(asker, visit)
+	for slot, j in pairs(jobs) do
+		if j.askers[asker] then visit(slot, j.parts) end
+	end
+end
+local function advance(j)
+	if j.valid and not j.valid() then return true, false end
+	local ok, publish = coroutine.resume(j.co)
+	if not ok then
+		C.LoadLog.jobError = tostring(publish)
+		Store.dirty("list")
+		WC.Problem("Compendium calculation failed: " .. tostring(publish))
+		return true, false
+	end
+	if coroutine.status(j.co) ~= "dead" then return false end
+	if j.valid and not j.valid() then return true, false end
+	if publish then publish(j.askers) end
+	return true, true
+end
+local function heatWork(asker)
+	if spent() then return false end
+	local slot, j
+	for s, o in pairs(jobs) do
+		if (not asker or o.askers[asker]) and (not j or o.rank < j.rank or (o.rank == j.rank and o.at < j.at)) then slot, j = s, o end
+	end
+	if not j then return false end
+	local done, current = advance(j)
+	if done and jobs[slot] == j then
+		jobs[slot] = nil
+		if not current then Store.dirty("list") end
+	end
+	return done
+end
+
+-- FIFO within each tier. A shown request can interrupt a suspended cold solve.
+local function work(nextItem, limit)
 	local any = false
 	while not spent() do
-		if not Store.job then
-			local q = nextItem()
-			if not q then return any end
-			local m = C.Map(q.map)
-			if m and q.kind then
-				-- a place made from points (atOnce), paced as a creature's
-				Store.job = { q = q, phase = q.kind }
-				Store.job.co = coroutine.create(function() atOnce[q.kind].make(q.e, q.map, m, pace) end)
-			elseif m then
-				stale[q.key] = nil
-				Store.job = { q = q, phase = "solve" }
-				Store.job.co = coroutine.create(function()
-					local p = T.Places(C.Facts(), q.map, m, q.e.npc, pace)
-					-- a mover's re-solve keeps the tiers shown until its own are made (Store.tiersFor): a
-					-- new place without them blanked the blue ground at every edge while farming
-					-- (Stonelash Flayer, 2026-12-09)
-					local was = places[q.key]
-					if was and was.moved and p.moved and was.sure ~= nil then p.sure, p.weak = was.sure, was.weak end
-					Store.job.phase = "prepare"
-					return prepare(p, pace)
-				end)
-			elseif places[q.key] == nil then
-				places[q.key] = false
-			end
+		local j = Store.job
+		if j and j.q.tier > (limit or REST) then
+			local q = j.q
+			j, Store.job = nil, nil
+			enqueue(q.e, q.map, q.key, q.tier, q.kind)
 		end
-		if Store.job then
-			local t0 = debugprofilestop()
-			local ok, p = coroutine.resume(Store.job.co)
-			-- what the places cost, by tier, and the longest turn of one (C.LoadLog, for a look through the strip)
-			local ms, cost = debugprofilestop() - t0, C.LoadLog.solves
-			local t = cost[Store.job.q.tier or 0] or { n = 0, ms = 0 }
-			cost[Store.job.q.tier or 0], t.ms = t, t.ms + ms
-			cost[Store.job.phase] = (cost[Store.job.phase] or 0) + ms
-			if coroutine.status(Store.job.co) == "dead" then t.n = t.n + 1 end
-			if ms > (cost.most and cost.most.ms or 0) then cost.most = { key = Store.job.q.key, ms = ms } end
-			if not ok then
-				Store.job = nil
-				geterrorhandler()(p)
-			elseif coroutine.status(Store.job.co) == "dead" then
-				if Store.job.q.kind then
-					Store.dirty("place", keyOf(Store.job.q.e))
-					any = true
-				elseif store(Store.job.q, p) then
-					any = true
+		if not j then
+			local q = nextItem()
+			if not q then break end
+			q.tier = q.tier or SHOWN
+			local e, map, key = q.e, q.map, q.key
+			local m, facts, claim, personal = C.Map(map), C.Facts(), e.claims, e.personal
+			if not m then L.W.awaited[key] = nil; break end
+			local rev = T.EvidenceRev(facts, e.npc, map)
+			local n = e.points and e.points[map] and #e.points[map]
+			j = { q = q, valid = function()
+				return facts == C.Facts() and rev == T.EvidenceRev(facts, e.npc, map)
+					and e.claims == claim and e.personal == personal and n == (e.points and e.points[map] and #e.points[map])
+			end }
+			j.co = coroutine.create(function()
+				if q.kind then return atOnce[q.kind].make(e, map, m, pace) end
+				local p = T.Places(facts, map, m, e.npc, pace)
+				p.revision = rev
+				local was = places[key]
+				if was and was.moved and p.moved then p.sure, p.weak = was.sure, was.weak end
+				prepare(p, pace)
+				return function()
+					stale[key] = nil
+					store(q, p)
 				end
-				Store.job = nil
+			end)
+			Store.job = j
+		end
+		local done, current = advance(j)
+		if done then
+			Store.job = nil
+			local q = j.q
+			if current then
+				if q.kind then Store.dirty("place", keyOf(q.e)) end
+				any = true
+			else
+				L.W.awaited[q.key] = nil
+				Store.dirty("list")
 			end
 		end
 	end
 	return any
-end
--- Ranked jobs share one frame budget. Equal ranks run FIFO. A replacement waits for
--- the current inputs to finish. Changing subjects releases that asker's slots.
-Store.RANK = { extent = 1, occupancy = 2, view = 3, keep = 4, tiers = 5, open = 6 }
-Store.jobs = Store.jobs or {} -- slot -> { rank, at, askers = { [asker] = true }, run = { id, id2, co }, next = { id, id2, make } }
-local subjectOf = Store.subjectOf
--- asker's subject now: the slots asked for any other let go of by it
-function Store.asking(asker, subject)
-	if subjectOf[asker] == subject then return end
-	subjectOf[asker] = subject
-	for slot, j in pairs(Store.jobs) do
-		j.askers[asker] = nil
-		if not next(j.askers) then Store.jobs[slot] = nil end
-	end
-end
--- slot wanted by asker at rank, made by make() from inputs id, id2
-function Store.want(asker, slot, rank, make, id, id2)
-	local j = Store.jobs[slot]
-	if not j then
-		Store.asked = Store.asked + 1
-		j = { rank = rank, at = Store.asked, askers = {} }
-		Store.jobs[slot] = j
-	end
-	j.askers[asker] = true
-	if j.run and j.run.id == id and j.run.id2 == id2 then
-		j.next = nil
-	elseif not (j.next and j.next.id == id and j.next.id2 == id2) then
-		j.next = { id = id, id2 = id2, make = make }
-	end
-end
--- the rank of the job that runs next (nil: none)
-function Store.firstRank()
-	local r
-	for _, j in pairs(Store.jobs) do
-		if not r or j.rank < r then r = j.rank end
-	end
-	return r
-end
--- the inputs slot is asked for after the job it runs (nil: none)
-function Store.wantedNext(slot)
-	local j = Store.jobs[slot]
-	return j and j.next and j.next.id
 end
 local function heatOf(hk)
 	local key = hk.npc .. ":" .. hk.map
@@ -237,33 +314,16 @@ local function heatOf(hk)
 		return kept
 	end
 	local m = C.Map(hk.map)
-	if not m then return nil end
+	if not m then return heats[key] or nil end
+	local facts = C.Facts()
+	if not facts.paths[hk.map] then return end
+	local count = #facts.paths[hk.map].x
+	local rev = T.EvidenceRev(facts, hk.npc, hk.map)
 	Store.want("map", "occupancy:" .. key, Store.RANK.occupancy, function()
-		heats[key] = T.Occupancy(C.Facts(), hk.map, m, hk.npc, pace) or false
-	end, key)
+		local answer = T.Occupancy(facts, hk.map, m, hk.npc, pace) or false
+		return function() heats[key] = answer end
+	end, facts, rev, function() return facts == C.Facts() and count == #facts.paths[hk.map].x and rev == T.EvidenceRev(facts, hk.npc, hk.map) end)
 	return heats[key] or nil
-end
--- a slice of the first-ranked job, none once the frame's slice is spent; true when one finished
-local function heatWork(asker)
-	if spent() then return false end
-	local slot, j
-	for s, o in pairs(Store.jobs) do
-		if (not asker or o.askers[asker]) and (not j or o.rank < j.rank or (o.rank == j.rank and o.at < j.at)) then slot, j = s, o end
-	end
-	if not j then return false end
-	if not j.run then
-		j.run, j.next = { id = j.next.id, id2 = j.next.id2, co = coroutine.create(j.next.make) }, nil
-	end
-	local ok, err = coroutine.resume(j.run.co)
-	if not ok then
-		Store.jobs[slot] = nil
-		geterrorhandler()(err)
-		return false
-	end
-	if coroutine.status(j.run.co) ~= "dead" then return false end
-	j.run = nil
-	if not j.next then Store.jobs[slot] = nil end
-	return true
 end
 -- an object's spots on a map, made again only when its points there grew
 local objectSpots = Store.objectSpots -- object:map -> { n, place }
@@ -273,7 +333,7 @@ Store.DIED = 42.3
 -- NPC labels validate on demand after a general tooltip update; other indexed names are static here.
 function Store.nameIn(key)
 	local id=tonumber(key:match("^npc:(%d+)$"))
-	if id and FX.ix.entries[key] then return C.NpcLabel(id,Store.book.npcs[id] and Store.book.npcs[id].claims) end
+	if id and FX.ix.entries[key] then return C.NpcLabel(id,catalogue.npcs[id] and catalogue.npcs[id].claims) end
 	local ent = FX.ix.entries[key]
 	for _, tx in ipairs(ent and ent.texts or {}) do
 		if tx.field == "name" then return tx.text end
@@ -367,10 +427,11 @@ do
 			need(key,map,x,y)
 		end
 		local view = projected(raw,wide,zone,pause)
+		if pause and (kind == "npc" and C.Claims.Npc or C.Claims.Object)(id) ~= raw then return end
 		if previous and subscriptions[previous.entry] ~= previous then return end
-		local existing = (kind == "npc" and Store.book.npcs or Store.book.objects)[id]
-		local e = B.Claim(Store.book,kind,id,view)
-		FX.file(e)
+		local existing = (kind == "npc" and catalogue.npcs or catalogue.objects)[id]
+		local e = join(kind, id, view)
+		e.rawClaim = raw
 		local old = subscriptions[e]
 		if old then
 			for key,d in pairs(old.deps) do
@@ -404,7 +465,7 @@ do
 			searchable = searchable or FX.ix.entries[key] or FX.ans[e] ~= nil
 			if searchable then FX.built = false end
 		end
-		if searchable then FX.mark(e) end
+		if searchable then FX.mark(e) else FX.file(e) end
 		arm()
 		return e
 	end
@@ -483,7 +544,7 @@ end
 function Store.cellMiddle(cell) return { x = (cell.x0 + cell.x1) / 2, y = (cell.y0 + cell.y1) / 2 } end
 -- Bound the cache to recently visited maps. Keeping every zone used 33 MB in replay.
 Store.claimPlaces, Store.claimMaps, Store.CLAIM_MAPS = Store.claimPlaces or {}, Store.claimMaps or {}, 4
-function Store.claimPlace(e, map, m, pace)
+local function claimCache(map)
 	local maps = Store.claimMaps
 	if maps[1] ~= map then
 		for i = #maps, 1, -1 do
@@ -494,9 +555,11 @@ function Store.claimPlace(e, map, m, pace)
 	end
 	local kept = Store.claimPlaces[map] or {}
 	Store.claimPlaces[map] = kept
-	local key = keyOf(e) .. (e.unseen and "" or ":seen")
-	local was = kept[key]
-	if was ~= nil then return was or nil end
+	return kept
+end
+local function claimKey(e) return keyOf(e) .. (e.unseen and "" or ":seen") end
+local function makeClaimPlace(e, map, m, pace)
+	local key = claimKey(e)
 	local c = e.claims
 	local function yd(pts)
 		local out = {}
@@ -533,8 +596,7 @@ function Store.claimPlace(e, map, m, pace)
 				killed = flat(pts), apart = false, drawn = false }
 		end
 	end
-	kept[key] = place
-	return place or nil
+	return function() claimCache(map)[key] = place end
 end
 -- Object and claim positions share the solver queue. false means solved with no place.
 atOnce = {
@@ -547,30 +609,43 @@ atOnce = {
 			local pts = e.points[map]
 			local yd = {}
 			for i, p in ipairs(pts) do yd[i] = { x = p.x / 1000 * m.w, y = p.y / 1000 * m.h } end
-			objectSpots[e.object .. ":" .. map] = { n = #pts, place = { spots = B.ObjectSpots(yd, T.WINDOW, paced), areas = {} } }
+			local place = { spots = B.ObjectSpots(yd, T.WINDOW, paced), areas = {} }
+			return function() objectSpots[e.object .. ":" .. map] = { n = #pts, place = place } end
 		end,
 	},
 	claim = {
 		have = function(e, map)
 			local kept = Store.claimPlaces[map]
-			local was = kept and kept[keyOf(e) .. (e.unseen and "" or ":seen")]
-			-- asked of the kept: its map the latest asked of (Store.claimPlace keeps the last few)
-			if was ~= nil then Store.claimPlace(e, map, C.Map(map)) end
-			return was
+			if kept then return claimCache(map)[claimKey(e)] end
 		end,
-		make = function(e, map, m, paced) Store.claimPlace(e, map, m, paced) end,
+		make = makeClaimPlace,
 	},
 }
 -- (waited: the page shown waits on it, L.W.awaited)
+local function priority(e)
+	local top = Store.active()
+	return top and top.place.key == keyOf(e) and FOCUS or SHOWN
+end
+function Store.prioritize(sub, rows)
+	local function promote(it, tier)
+		local e, map = it and it.e, it and it.map
+		if not (e and map and (e.npc or e.object)) then return end
+		local kind = (e.unseen or e.object and not e.points[map]) and "claim" or e.object and "object"
+		local key = kind and kind .. ":" .. keyOf(e) .. ":" .. map or e.npc .. ":" .. map
+		if queued[key] or Store.job and Store.job.q.key == key then enqueue(e, map, key, tier, kind) end
+	end
+	promote(sub, FOCUS)
+	for _, row in pairs(rows) do promote(row.entry, ROW) end
+end
 local function made(kind, e, map, waited)
 	local key = kind .. ":" .. keyOf(e) .. ":" .. map
 	if waited then L.W.awaited[key] = true end
 	local got = atOnce[kind].have(e, map)
 	if got ~= nil then return got or nil end
-	enqueue(e, map, key, SHOWN, kind)
+	enqueue(e, map, key, priority(e), kind)
 	return nil, true
 end
--- a seen thing's place p on map, else where others opened its window there (Store.claimPlace) when p
+-- a seen thing's place p on map, else where others opened its window there when p
 -- holds no spot (p meanwhile: never waited on, its row's words come when it is made)
 function Store.orClaimed(e, map, p)
 	if p and #p.spots > 0 then return p end
@@ -584,20 +659,11 @@ local function placeOf(e, map)
 	if e.unseen or (e.object and not e.points[map]) then return made("claim", e, map, true) end
 	if e.object then return made("object", e, map, true) end
 	local key = e.npc .. ":" .. map
-	local p = places[key]
-	if p == nil and C.LoadLog.read and C.LoadLog.read.restored then
-		local cache = KEPT.places()
-		if cache[key] then
-			local ok, answer = pcall(R.Unpack, cache[key])
-			if ok and type(answer) == "table" and answer.spots and answer.areas then
-				p, places[key], stale[key] = answer, answer, true
-			else cache[key] = nil end
-		end
-	end
+	local p = KEPT.read(e, map, key)
 	-- every place the page shown asks for, found or not: its wait's share is of all of them
 	L.W.awaited[key] = true
 	if p == nil then
-		enqueue(e, map, key, SHOWN)
+		enqueue(e, map, key, priority(e))
 		return nil, true
 	elseif stale[key] then
 		-- found before, and a record of it since: the old place answers while it is found again
@@ -616,9 +682,10 @@ local function resolve()
 	end)
 end
 -- the queue of places never solved, best tier first, a slice of solving a frame; true when one finished
-local function solve()
+local function solve(limit)
 	return work(function()
-		for _, l in ipairs(tiers) do
+		for tier, l in ipairs(tiers) do
+			if limit and tier > limit then break end
 			while l.h <= l.t do
 				local q = l[l.h]
 				l[l.h] = nil
@@ -627,22 +694,34 @@ local function solve()
 					queued[q.key] = nil
 					if q.kind then
 						if atOnce[q.kind].have(q.e, q.map) == nil then return q end
-					elseif places[q.key] == nil then return q end
+					elseif KEPT.read(q.e, q.map, q.key) == nil then return q end
 				end
 			end
 			l.h, l.t = 1, 0
 		end
 		return nil
-	end)
+	end, limit)
 end
 if not Store.onRecord then C.OnRecord(function(...) return Store.onRecord(...) end, B.RECORD_KINDS) end
 function Store.onRecord(rec, time, character)
 	rec = onZone(rec)
-	local side, id = B.Add(Store.book, rec, time, character)
+	local side, id, bosses = B.Add(Store.book, rec, time, character)
+	if rec.kind == "handin" and side then fileRewards(rec.quest, Store.book.quests[rec.quest]) end
+	if C.Ready() and (rec.kind == "recipes" or rec.kind == "craft" or rec.kind == "trainer" or rec.kind == "handin" or rec.kind == "vendor" or rec.kind == "loot") then
+		if rec.kind ~= "loot" and rec.kind ~= "vendor" then FX.catalog = nil end
+		FX.namesDone, FX.namesJob, FX.built = nil, nil, false
+		Store.dirty("list")
+		Store.wake()
+	end
+	if bosses then
+		for _, npc in ipairs(bosses) do
+			if npc ~= id then FX.mark(join("npc", npc), true) end
+		end
+	end
 	if not side then return end
 	if side == "map" then return Store.dirty("map", id) end
 	local key = side .. ":" .. id
-	local e = side == "npc" and Store.book.npcs[id] or side == "object" and Store.book.objects[id] or nil -- a quest's: its page alone
+	local e = (side == "npc" or side == "object") and join(side, id)
 	if e then
 		FX.mark(e, true)
 		-- a hit's row made ahead says what it said then: made again at the draw
@@ -671,12 +750,14 @@ L.reader("journal", { words = "Reading your journal",
 	pending = function(ent) return ofBook(ent) and not FX.localItemsReady() end,
 	progress = function()
 		if not C.Ready() then return C.ReadProgress() end
-		return FX.localItemProgress()
-	end,
-	work = function() return Store.localItemWork() end })
+		return 0, 1
+	end })
 L.reader("claims", { words = "Reading players' records",
 	pending = function(ent) return ofBook(ent) and not ofItem(ent) and C.Ready() and not FX.claimsDone end,
-	progress = function() return FX.claims.n, FX.claims.total end, work = function() return Store.claimWork() end })
+	progress = function()
+		if not FX.claims then return 0, 1 end
+		return FX.claims.n, FX.claims.total
+	end })
 -- our own navigation's client tables (WowCompanion_Travel, load on demand): a zone's dungeon entrances
 -- and flight nodes' names wait on them; loaded as background work, out of a fight, never in a draw
 L.reader("travel", { words = "Reading the travel tables",
@@ -690,15 +771,14 @@ L.reader("index", { index = true, words = "Building the search",
 	pending = function(ent) return ent.place.kind == "home" and FX.asked() and FX.claimsDone and not FX.built end,
 	-- (the item and recipe names' catalogue first, one step of it: its names come from an iterator of
 	-- no known length); the words asked are answered from what is built before more is built
-	progress = function() return (FX.namesDone and 1 or 0) + FX.qh - 1, 1 + FX.qt end,
-	work = function() Store.searchWork() FX.work(spent, pace) end })
+	progress = function() return (FX.namesDone and 1 or 0) + FX.qh - 1, 1 + FX.qt end })
 -- whether the place of a key asked (placeOf's) is found: a creature's solved, or one made at once
 local function found(k)
 	if places[k] ~= nil then return true end
 	local kind = k:match("^(%a+):")
 	if not atOnce[kind] then return false end
 	local side, id, map = k:match("^%a+:(%a+):(%d+):(%d+)$")
-	local e = side == "npc" and Store.book.npcs[tonumber(id)] or Store.book.objects[tonumber(id)]
+	local e = side == "npc" and catalogue.npcs[tonumber(id)] or catalogue.objects[tonumber(id)]
 	return e ~= nil and atOnce[kind].have(e, tonumber(map)) ~= nil
 end
 L.reader("places", { words = "Finding where things stand",
@@ -719,13 +799,7 @@ L.reader("places", { words = "Finding where things stand",
 		end
 		return d, n
 	end,
-	-- (never before the journal is read: a place solved from part of it is solved again)
-	work = function()
-		if not C.Ready() then return false end
-		local got = solve()
-		if Store.finding() then got = resolve() or got end
-		return got
-	end })
+})
 -- a wait ends: nothing left arriving, the page hidden, or another place shown (a wait is the page's:
 -- shown again, it starts anew from what is true then, never held at the last wait's share)
 function L.W.reset()
@@ -788,33 +862,25 @@ end
 function Store.entryOf(key)
 	local side, id = key:match("^(%a+):(%d+)$")
 	id = tonumber(id)
-	if side == "npc" then return Store.book.npcs[id] end
-	if side == "object" then return Store.book.objects[id] end
+	if side == "npc" or side == "object" then return Store.entry(side, id) end
 end
--- Index local entries that sell, teach or gave items in one sliced pass after a checkpoint restore,
--- without waiting on global claim lists, quick-pick answers, or search indexing.
+-- Replay files observations as they arrive. A restore needs just one sliced pass.
 function Store.localItemWork()
 	local li = FX.localItems
-	if li.done or not C.Ready() then return false end
+	if li.done or not C.Ready() or spent() then return false end
 	if not li.run then
 		li.run = coroutine.wrap(function()
-			-- Cold folds file each entry as it arrives.
 			if C.LoadLog.read.restored then
-				local list = {}
-				for _, set in ipairs({ Store.book.npcs, Store.book.objects }) do
-					for _, e in pairs(set) do
-						if e.vendor or e.trainer or (e.gave and next(e.gave)) then list[#list + 1] = e end
-						if spent() then coroutine.yield() end
+				for id, q in pairs(Store.book.quests) do fileRewards(id, q) pace() end
+				for kind, set in pairs({ npc = Store.book.npcs, object = Store.book.objects }) do
+					for id in pairs(set) do
+						FX.mark(join(kind, id))
+						pace()
 					end
 				end
-				li.list = list
-				for i, e in ipairs(list) do
-					FX.fileItems(e)
-					li.i = i
-					if spent() then coroutine.yield() end
-				end
 			end
-			li.done, li.list, li.run = true, nil, nil
+			li.done, li.run = true, nil
+			FX.catalog, FX.namesDone, FX.namesJob, FX.built = nil, nil, nil, false
 			Store.dirty("list")
 			return true
 		end)
@@ -828,7 +894,7 @@ L.reader("zones", { words = "Counting the zones",
 	work = function(ent) return ent.place.set == "zones" and FX.countWork(spent) end })
 -- Publish provenance changes too: an identical spelling can newly be targetable.
 function Store.npcChanged(id)
-	local e=Store.book.npcs[id]
+	local e=catalogue.npcs[id]
 	if not e then return end
 	Store.dirty("list", keyOf(e))
 	FX.recount(e)
@@ -840,7 +906,7 @@ function Store.npcChanged(id)
 end
 
 C.OnNpcChanged(Store.npcChanged)
-C.Kept("book", Store, "book", nil, true)
+C.Kept("book", Store, "book")
 
 -- Solved places are derived from the fold. Keep one independent blob per answer.
 function KEPT.places()
@@ -852,6 +918,20 @@ function KEPT.places()
 		db.later = k
 	end
 	return k.places
+end
+
+-- Warmers and direct requests must consult the same saved answer before solving.
+function KEPT.read(e, map, key)
+	local p = places[key]
+	if p ~= nil or not (C.LoadLog.read and C.LoadLog.read.restored) then return p end
+	local cache = KEPT.places()
+	if not cache[key] then return end
+	local ok, answer = pcall(R.Unpack, cache[key])
+	if not (ok and type(answer) == "table" and answer.spots and answer.areas) then cache[key] = nil return end
+	places[key] = answer
+	stale[key] = answer.revision ~= T.EvidenceRev(C.Facts(), e.npc, map)
+		or answer.moved and answer.tiers == nil or nil
+	return answer
 end
 
 -- Keep the displayed extent ready to paint. Omit source lives and the intermediate shapes’ draw lists.
@@ -901,54 +981,63 @@ function T.PlaceDirty(id, map)
 	end
 	Store.dirty("evidence", id, map)
 end
-local CLAIM_KINDS = { "npc", "object" }
--- Index restored records before applying claims. Pause while a checkpoint holds the book.
-FX.claims = FX.claims or { lists = {}, mi = 0, kind = 1, at = 1, n = 0, total = 0 }
--- Direct addresses can read a packed record while the worldwide index is still building.
-function Store.entry(kind, id)
-	local e = (kind == "npc" and Store.book.npcs or Store.book.objects)[id]
-	if (not e or not e.claims) and C.Ready() and not C.Holding("book") then
-		local claim = (kind == "npc" and C.Claims.Npc or C.Claims.Object)(id)
-		if claim then return Store.applyClaim(kind, id, claim) end
+local function claims()
+	local current = C.Claims.Generation()
+	local old = FX.claims
+	if old and old.generation == current then return old end
+	if old then
+		FX.namesDone, FX.namesJob, FX.built, FX.zonesCaught = nil, nil, false, false
+		FX.claimsDone, FX.claimsMarked = nil, nil
+		Store.claimPlaces, Store.claimMaps, Store.others = {}, {}, {}
 	end
-	return e
+	local c = {generation=current, n=0, total=0}
+	c.run = coroutine.wrap(function()
+		if old then
+			for _, e in ipairs(FX.filed) do
+				if e.rawClaim then Store.entry(e.npc and "npc" or "object", e.npc or e.object, pace) end
+				pace()
+			end
+		end
+		for _, kind in ipairs({"npc", "object"}) do
+			local ids = C.Claims.Ids(kind, pace)
+			c.total = c.total + #ids
+			for _, id in ipairs(ids) do
+				local e = Store.entry(kind, id, pace)
+				if e then FX.answersOf(e) end
+				c.n = c.n + 1
+				pace()
+			end
+		end
+		return true
+	end)
+	FX.claims = c
+	return c
+end
+function Store.entry(kind, id, pause)
+	local e = join(kind, id)
+	local claim = (kind == "npc" and C.Claims.Npc or C.Claims.Object)(id)
+	if e and e.rawClaim == claim then return e, C.Ready() end
+	if claim and (e and e.personal or C.Claims.Present(claim)) then
+		e = Store.applyClaim(kind, id, claim, nil, pause)
+	elseif e and e.rawClaim then
+		e.rawClaim, e.claims = nil, nil
+		if e.unseen then
+			e.maps = {}
+			local set = kind == "npc" and catalogue.npcs or catalogue.objects
+			set[id] = nil
+		end
+		FX.mark(e)
+		if e.unseen then return nil, C.Ready() end
+	end
+	return e, C.Ready()
 end
 function Store.claimWork()
-	if FX.claimsDone then return false end
-	if not C.Ready() or C.Holding("book") then return false end
-	local c, start = FX.claims, debugprofilestop()
-	if not c.marks then
-		c.marks = {}
-		for _, set in ipairs({ Store.book.npcs, Store.book.objects }) do for _, e in pairs(set) do c.marks[#c.marks + 1] = e end end
-		c.total = c.total + #c.marks
-	elseif #c.lists < #CLAIM_KINDS then
-		local ids = C.Claims.Ids(CLAIM_KINDS[#c.lists + 1])
-		c.lists[#c.lists + 1], c.total = ids, c.total + #ids
-	elseif c.mi < #c.marks then
-		-- (one at least a call, however little of the slice is left: each call goes on)
-		repeat
-			c.mi, c.n = c.mi + 1, c.n + 1
-			local e = c.marks[c.mi]
-			FX.mark(e)
-		until c.mi >= #c.marks or spent()
-		if c.mi >= #c.marks then c.marks = {} end
-	else
-		repeat
-			local ids, kind = c.lists[c.kind], CLAIM_KINDS[c.kind]
-			if c.at > #ids then
-				c.kind, c.at = c.kind + 1, 1
-			else
-				local id = ids[c.at]
-				c.at, c.n = c.at + 1, c.n + 1
-				local claim = (kind == "npc" and C.Claims.Npc or C.Claims.Object)(id)
-				local e = claim and Store.applyClaim(kind, id, claim)
-				if e then FX.answersOf(e) end
-			end
-		until c.kind > #c.lists or spent()
-		if c.kind > #c.lists then
-			FX.claimsDone, c.lists = true, {}
-			Store.dirty("list")
-		end
+	local c = claims()
+	if FX.claimsDone or spent() then return false end
+	local start = debugprofilestop()
+	if c.run() and c.generation == C.Claims.Generation() then
+		FX.claimsDone, c.run = true, nil
+		Store.dirty("list")
 	end
 	C.LoadLog.claimsMS = (C.LoadLog.claimsMS or 0) + debugprofilestop() - start
 	FX.claimsPlaced()
@@ -956,19 +1045,20 @@ function Store.claimWork()
 end
 -- whether the book's things are all known: the journal read and other players' records applied (a list,
 -- a count or a section of the book's says nothing it would take back before then)
-function Store.known() return C.Ready() and FX.claimsDone end
+function Store.known() return FX.localItemsReady() and FX.claimsDone and FX.claims.generation == C.Claims.Generation() end
 function Store.standingWith(npc)
-	local e = npc and Store.book.npcs[npc]
+	local e = npc and catalogue.npcs[npc]
 	return e and B.ReactionOf(e, me()) or nil
 end
 -- Score partial indexes too. Keep only the best hits in a bounded heap.
 function Store.searchWork()
 	local job = FX.job
-	if not job or not C.NpcIndexReady() then return false end
+	if not job then return false end
 	local F = C.Find
 	if not job.m then
 		if spent() then return false end
-		job.m = F.Match(FX.ix, job.text)
+		job.index = FX.ix
+		job.m = F.Match(job.index, job.text)
 		return false
 	end
 	local pmap, px, py = player()
@@ -1026,6 +1116,10 @@ function Store.searchWork()
 	-- scoring the same frame ran over the room (8.7 ms at "g" on the real journal, 2026-12-05)
 	job.scored = job.scored or Store.frameNo
 	if job.scored == Store.frameNo then return false end
+	if job.index ~= FX.ix or job.catalog and (job.catalog ~= FX.spells() or job.live ~= job.catalog.live) then
+		FX.job, FX.regrow = nil, true
+		return false
+	end
 	FX.job, FX.query, FX.hits, FX.n, FX.top = nil, job.text, job.hits, job.n, top
 	if WC.StartupMark and FX.n > 0 then
 		WC.StartupMark("Search first answered", FX.n)
@@ -1042,7 +1136,7 @@ L.reader("matches", { words = "Finding matches", pending = function(ent) return 
 		local j = FX.job
 		if not j or not j.m then return 0, 0 end
 		return j.i - 1 + (j.spellAt or 0), #j.m.keys + FX.spells().total
-	end, work = function() return Store.searchWork() end }, 1)
+	end }, 1)
 -- Bin presence and sample weight separately. Confidence is looks / (looks + OCC_EMPTY).
 -- Only show empty squares within two nameplate reaches of the drawn ground.
 Store.VIEWS_KEPT = 4
@@ -1171,19 +1265,18 @@ function Store.tiersFor(e, map, placed, asker)
 	Store.want(asker, slot, Store.RANK.tiers, function()
 		local m = C.Map(map)
 		-- its parts done of its parts (the map's bar: the progress bar): T.Tiers', and two more, its shapes filled
-		local job = Store.jobs[slot]
+		local job = jobs[slot]
 		local t = m and T.Tiers(C.Facts(), map, m, e.npc, placed.movers, pace, function(done, total) job.parts = { done, total + 2 } end)
 		for k, s in ipairs({ t and t.sure or false, t and t.weak or false }) do
 			if s then G.Fill(s, pace) end
 			if job.parts then job.parts[1] = job.parts[2] - 2 + k end
 		end
-		put(placed, t)
-		placed.tiers = t ~= nil -- made (its tiers are placed.sure and placed.weak)
-		-- the newer place asked meanwhile: shown with these until its own are made (tiers nil)
-		local latest = Store.wantedNext(slot)
-		if latest and latest.tiers == nil then put(latest, t) end
-		Store.keep(e.npc .. ":" .. map)
-	end, placed)
+		return function()
+			put(placed, t)
+			placed.tiers = t ~= nil
+			Store.keep(e.npc .. ":" .. map)
+		end
+	end, placed, nil, function() return places[e.npc .. ":" .. map] == placed end)
 	-- known as it is asked, so the bar counts them from the start (made known only as it ran, the bar
 	-- stood at three quarters through all of it, 2026-12-10)
 	local job = Store.jobs[slot]
@@ -1208,9 +1301,11 @@ function Store.extentFor(sub, placed, asker)
 		local s = drawn and X.Extent(drawn, placed.spots, nil, pace) or nil
 		if s then s = X.Close(s, 6, pace) end -- close gaps within a 24 yard disc (six 4 yard cells)
 		if s then G.Fill(s, pace) end
-		placed.extent = s and { shape = s } or false
-		if sub.e.npc then Store.keep(sub.e.npc .. ":" .. sub.map) end
-	end, placed)
+		return function()
+			placed.extent = s and { shape = s } or false
+			if sub.e.npc then Store.keep(sub.e.npc .. ":" .. sub.map) end
+		end
+	end, placed, placed.tiers, function() return not sub.e.npc or placed.claimed or places[sub.e.npc .. ":" .. sub.map] == placed end)
 	return last
 end
 Store.placeOf, Store.prepare, Store.spent, Store.pace = placeOf, prepare, spent, pace
@@ -1218,106 +1313,114 @@ Store.heatOf = heatOf
 local W = WC.Perf.Wrap
 Store.solve, Store.resolve, Store.heatWork = W("Compendium solve", solve), W("Compendium resolve", resolve), W("Compendium heat", heatWork)
 do
-	Store.during = Store.during or { list = {}, i = 0 } -- the player's map's things whose holidays are asked ahead, and the last asked
+	Store.during = Store.during or { i = 0 }
 	local function prefetch()
 		local map = player()
 		if map and map ~= Store.warmedMap then
-			Store.warmedMap = map
+			Store.warmedMap, Store.during = map, { i = 0 }
 			C.Walk(map)
-			local n = 0
-			Store.during = { list = {}, i = 0 }
-			if C.Map(map) then
-				for _, set in ipairs({ Store.book.npcs, Store.book.objects }) do
-					for _, e in pairs(set) do
-						if e.maps[map] then
-							Store.during.list[#Store.during.list + 1] = e
-							local kind = (e.unseen or (e.object and not e.points[map])) and "claim" or e.object and "object" or nil
-							local key = kind and (kind .. ":" .. keyOf(e) .. ":" .. map) or (e.npc .. ":" .. map)
-							if kind or places[key] == nil then
-								enqueue(e, map, key, NEXT, kind)
-								n = n + 1
-							end
-						end
+			C.LoadLog.warm = { map = map, began = GetTime(), places = 0, frames = 0 }
+		end
+		local d, list = Store.during, FX.byMap[map]
+		if list and C.Map(map) then
+			while d.i < #list and not spent() do
+				d.i = d.i + 1
+				local e = list[d.i]
+				if e.maps[map] then
+					Fmt.during(e)
+					local kind = (e.unseen or (e.object and not e.points[map])) and "claim" or e.object and "object" or nil
+					local key = kind and (kind .. ":" .. keyOf(e) .. ":" .. map) or (e.npc .. ":" .. map)
+					if kind or places[key] == nil then
+						enqueue(e, map, key, NEXT, kind)
+						C.LoadLog.warm.places = C.LoadLog.warm.places + 1
 					end
 				end
 			end
-			-- what a map's places cost to find in the background (C.LoadLog, for a look through the strip)
-			C.LoadLog.warm = { map = map, began = GetTime(), places = n, frames = 0 }
-		end
-		while Store.during.i < #Store.during.list and not spent() do
-			Store.during.i = Store.during.i + 1
-			Fmt.during(Store.during.list[Store.during.i])
 		end
 		local log = C.LoadLog.warm
-		if log and not log.ended and drained(NEXT) then
+		if log and not log.ended and Store.known() and d.i >= #(list or {}) and drained(NEXT) then
 			log.ended = GetTime()
 			if WC.StartupMark then WC.StartupMark("Zone places found", log.map) end
 		end
-		-- the rest, once the places shown and likely next are found: a slice of the book's creatures
-		-- queued a turn (records go on adding entries meanwhile: what the list missed is asked when shown)
-		if not drained(NEXT) or (Store.sweep and Store.sweep.done) then return end
-		if not Store.sweep then
-			Store.sweep = { list = {}, i = 0 }
-			for _, e in pairs(Store.book.npcs) do Store.sweep.list[#Store.sweep.list + 1] = e end
-			return
-		end
-		while Store.sweep.i < #Store.sweep.list and not spent() do
-			Store.sweep.i = Store.sweep.i + 1
-			local e = Store.sweep.list[Store.sweep.i]
-			for m in pairs(e.maps) do
-				local key = e.npc .. ":" .. m
-				if places[key] == nil and C.Map(m) then enqueue(e, m, key, REST) end
+		-- Distant personal entries come last. The filing order is already dense.
+		if not Store.known() or not drained(NEXT) then return end
+		local sweep = Store.sweep or { i = 0 }
+		Store.sweep = sweep
+		while sweep.i < #FX.filed and not spent() do
+			sweep.i = sweep.i + 1
+			local e = FX.filed[sweep.i]
+			if e.npc and e.personal then
+				for m in pairs(e.maps) do
+					local key = e.npc .. ":" .. m
+					if places[key] == nil and C.Map(m) then enqueue(e, m, key, REST) end
+				end
 			end
 		end
-		if Store.sweep.i >= #Store.sweep.list then Store.sweep.done, Store.sweep.list = true, nil end
+		sweep.done = sweep.i == #FX.filed
 	end
 	-- whether everything is warm: other players' records on their zones, the search's index, every
 	-- place found and the player's map's holidays asked
 	local function warm()
-		return FX.claimsPlaced() and FX.built and Store.sweep and Store.sweep.done and drained(REST) and Store.during.i >= #Store.during.list and FX.counted()
+		return FX.claimsPlaced() and FX.built and Store.sweep and Store.sweep.done and drained(REST) and Store.during.i >= #(FX.byMap[Store.warmedMap] or {}) and FX.counted()
 	end
 	function Store.background(stop)
-		-- Search shares the frame with the visible page. Leave half the
-		-- normal slice for its status and the rest of the update handlers.
-		Store.sliceEnd = FX.job and math.min(stop, debugprofilestop() + WC.SLICE / 2) or stop
+		-- Search shares the remaining frame with its viewport.
+		local now = debugprofilestop()
+		Store.sliceEnd = (FX.job or jobs.spells) and (now + stop) / 2 or stop
 		Store.frameNo = Store.frameNo + 1
-		-- An open panel requests the same geometry jobs as the map tab. Give those jobs
-		-- their slice before unrelated indexes and queued place solves can spend it. In a fight only
-		-- the page shown works (its work alone, nothing fetched): the rest waits for the fight's end
-		local tab = visible()
-		local fight = WC.InCombat()
-		if not tab and not fight and C.Ready() and next(Store.jobs) then heatWork("panel") end
-		if C.Ready() and not fight then Store.localItemWork() end
-		if tab then
-			if C.Ready() and not fight then prefetch() end
-			Store.foreground()
-			return false -- shown, it works every frame the page is open
+		local tab, fight = visible(), WC.InCombat()
+		local top = tab and Store.active()
+		if tab then Store.foreground() end
+		if fight and jobs.spells then heatWork("spells") end
+		if not fight then
+			if heatWork() then Store.dirty("geometry") end
+			if top and top.place.kind == "home" and Store.searchWork() then Store.dirty("list") end
+			for tier = FOCUS, SHOWN do
+				if not drained(tier) then Store.solve(tier) end
+				if spent() then break end
+			end
+			if next(restale) and not spent() then resolve() end
 		end
-		if fight then return true end -- the fight's end wakes it
-		if L.ways then
-			local _, pending = L.ways.work()
-			if pending then return false end
+		if top then
+			for _, reader in ipairs(L.R) do
+				if spent() then break end
+				if reader.work and reader.pending(top) and reader.work(top) then Store.dirty("list") end
+			end
 		end
-		if not C.Ready() then return true end -- the journal's end wakes it (C.OnSeen, below)
-		if next(restale) then resolve() end
-		if not drained(SHOWN) then solve() end
-		if next(Store.jobs) then heatWork() end
-		prefetch()
+		if fight then return not tab end
+		if spent() then return false end
+		if FX.asked() then FX.work(spent, pace) end
+		if not C.Ready() then
+			if tab then
+				Store.claimWork()
+				if not spent() then prefetch() end
+				if not spent() then Store.solve(NEXT) end
+			end
+			return not tab and not next(jobs) and drained(SHOWN)
+		end
+		Store.localItemWork()
+		if not spent() then prefetch() end
 		local log = C.LoadLog.warm
 		if log and not log.ended then log.frames = log.frames + 1 end
 		Store.claimWork()
-		FX.countWork(spent)
-		-- the likely next places and the search's index take the slice's first use in turn (neither
-		-- starves the other: the player may look at either first); the rest's places after the index
-		if drained(NEXT) or Store.frameNo % 2 == 0 then FX.work(spent, pace) end
-		Store.solve()
-		FX.work(spent, pace)
-		if next(Store.jobs) or next(restale) then return false end
+		if FX.countWork(spent) and tab then Store.dirty("list") end
+		if not spent() then Store.solve() end
+		if not spent() then FX.work(spent, pace) end
+		if not spent() and FX.built and top and top.place.kind == "home" and not FX.asked() then
+			local c = FX.spells()
+			if not c.ready then
+				Store.want("home", "spellCount", Store.RANK.keep, function()
+					FX.collect(c, pace)
+					return function() Store.dirty("list") end
+				end, c, nil, function() return c == FX.spells() end)
+			end
+		end
+		if tab or next(jobs) or next(restale) then return false end
 		if warm() then
 			if WC.StartupMark then WC.StartupMark("Compendium warm") end
 			return true
 		end
-		if FX.claimsDone and C.LoadLog.pendingClaimZones > 0 and FX.built and drained(REST) and Store.sweep and Store.sweep.done and Store.during.i >= #Store.during.list and FX.counted() then
+		if FX.claimsDone and C.LoadLog.pendingClaimZones > 0 and FX.built and drained(REST) and Store.sweep and Store.sweep.done and Store.during.i >= #(FX.byMap[Store.warmedMap] or {}) and FX.counted() then
 			if WC.StartupMark then WC.StartupMark("Compendium awaiting zone data", C.LoadLog.pendingClaimZones) end
 			return true
 		end
@@ -1330,9 +1433,7 @@ do
 	function Store.wake()
 		local shown = visible()
 		if not C.Ready() and C.Read then C.Read() end
-		local urgent = (C.Ready() and shown and Store.finding())
-			or (L.ways and L.ways.urgent())
-			or nil
+		local urgent = shown and Store.finding() or next(jobs) ~= nil
 		WC.Background(Store.runBackground, nil, urgent, shown)
 	end
 	if not Store.listening then
@@ -1341,22 +1442,28 @@ do
 	end
 	WC.KeptEvents("HarvestChecklist/BookStore", {
 		"PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS",
-		"ITEM_DATA_LOAD_RESULT", "QUEST_DATA_LOAD_RESULT",
+		"ITEM_DATA_LOAD_RESULT", "QUEST_DATA_LOAD_RESULT", "SPELLS_CHANGED",
 		"PLAYER_REGEN_ENABLED", "TOOLTIP_DATA_UPDATE", "UNIT_NAME_UPDATE", "NAME_PLATE_UNIT_ADDED",
 	}, function(_, event, arg, success)
-		if event == "ITEM_DATA_LOAD_RESULT" then
-			if not success then
-				if Fmt.askedItems[arg] then Fmt.askedItems[arg] = "failed" end
-				return
-			end
+		if event == "SPELLS_CHANGED" then
+			FX.catalog, FX.namesDone, FX.namesJob, FX.built = nil, nil, nil, false
+			Store.dirty("list")
+			Store.wake()
+		elseif event == "ITEM_DATA_LOAD_RESULT" then
+			arg = R.Arrived("item", arg, success)
+			if not arg then return end
 			if FX.arrived(FX.waitItem, arg) then Store.wake() end
 			Store.dirty("item", arg)
 		elseif event == "QUEST_DATA_LOAD_RESULT" then
+			arg = R.Arrived("quest", arg, success)
+			if not arg then return end
 			if FX.arrived(FX.waitQuest, arg) then Store.wake() end
 			if Fmt.askedQuests[arg] then Store.dirty("quest") end
 		elseif event == "TOOLTIP_DATA_UPDATE" or event == "UNIT_NAME_UPDATE" or event == "NAME_PLATE_UNIT_ADDED" then
 			C.NpcUpdate(event, arg, FX.asked())
 		else
+			R.Resume()
+			Src.Resume()
 			Store.retryZones()
 			Store.wake()
 		end

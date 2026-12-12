@@ -558,50 +558,86 @@ function Entity.claimCreatureRows(e)
 	return rows
 end
 
--- The count sections of what its windows gave, every record's apart (the evidence How we know
--- The ways a thing gives items, every record's put together: { [way] = { { id, name, n (the most any
--- one record counted), quest (the quests it came for alone, when it came on one only) } } }, each
--- way's items most often given first. A count section's way is its words' (Loot.wayOfVerb: Skinned,
--- Mined...); a group's corpses and a quest's drops are the corpse's own way
+-- The same samples answer both directions: what gave an item and what came from a creature.
+function Entity.lootSamples(item, npc, ci, object)
+	local D = C.Sources.Loot()
+	local out = not object and D and D.LootSamples and D.LootSamples(item, npc) or {}
+	local keys = npc and C.Claims.LootOf("npc", npc) or object and C.Claims.LootOf("object", object) or ci.loot
+	for _, key in ipairs(keys or {}) do
+		local l = C.Claims.Loot(key)
+		for _, it in ipairs(l and l.items or {}) do
+			if not item or it.item == item then
+				for _, k in ipairs(Loot.itemWindowCounts(it.item, key, l, it)) do
+					local row = { item = it.item, claimed = true, type = C.Claims.LootKind(l), key = key, group = l.group, questLoot = l.quest, quest = k.quest,
+						spell = l.spell, harvest = l.harvest, luremaster = l.luremaster, drops = k.got.drops,
+						of = k.windows, denominator = "windows", quantity = k.got.quantity, shared = k.got.shared,
+						source = C.Claims.Source(l.build, "loot") }
+					local side = l.side == "fishing" and "map" or l.side == "item" and "container" or l.side
+					row[side] = l.id
+					row.windowMaps = l.maps
+					out[#out + 1] = row
+				end
+			end
+		end
+	end
+	if object then return out end
+	local function counted(id, items, of, denominator, method, group, maps)
+		for _, it in ipairs(items) do
+			if it.drops > 0 and of > 0 and (not item or it.item == item) then
+				out[#out + 1] = { type = method, npc = id, item = it.item, drops = it.drops, quantity = it.qty,
+					of = of, denominator = denominator, group = group, sourceMaps = maps, claimed = true, source = C.Claims.DropSource() }
+			end
+		end
+	end
+	local one = npc and { npc }
+	for _, id in ipairs(one or ci.dropped or {}) do
+		local dt = C.Claims.Drops(id)
+		if dt then
+			counted(id, dt.solo.items, dt.solo.opened, "opened", "drop", false)
+			local groups = Loot.dropGroups(dt)
+			counted(id, groups.items, groups.opened, "opened", "drop", true, dt.maps)
+		end
+	end
+	for _, id in ipairs(one or ci.skinned or {}) do
+		local dt = C.Claims.Drops(id)
+		if dt then counted(id, dt.skins, dt.skinned, "skinned", "skin", nil, dt.maps) end
+	end
+	return out
+end
+
+-- Deduplicate addresses, keeping each sample's denominator and conditions intact.
 local LOOT_LIST = { drop = "Drops", skin = "Skinned", pick = "Pickpocketed", mine = "Mined", herb = "Herbs gathered", open = "Opened", fish = "Fished", inside = "Contains" }
 Entity.LOOT_LIST = LOOT_LIST
 function Entity.lootWays(e)
 	local by, at = {}, {}
-	local base = e.npc and "drop" or "open"
-	for _, s in ipairs(Loot.lootCountSections(e)) do
-		local words = s.label:gsub(" %b()$", "")
-		local way = Loot.wayOfVerb(words, base)
-		local quest = words:match(", on its quest, for (.+)$") or (words:find(", on its quest") and true) or nil
+	local function add(way, id, n, words, quest)
+		if not (id and n and n > 0) then return end
 		by[way], at[way] = by[way] or {}, at[way] or {}
-		for _, r in ipairs(s.rows) do
-			local id = r.link and r.link.item
-			if id then
-				local t = at[way][id]
-				if not t then
-					t = { id = id, name = r.name, n = 0, quests = {}, plain = false }
-					at[way][id], by[way][#by[way] + 1] = t, t
-				end
-				t.n = math.max(t.n, r.n or 0)
-				if quest then t.quests[#t.quests + 1] = quest else t.plain = true end
-			end
+		local t = at[way][id]
+		if not t then
+			t = { id = id, name = Fmt.itemName(id), samples = {}, quests = {} }
+			at[way][id], by[way][#by[way]+1] = t, t
+		end
+		t.samples[#t.samples+1] = words
+		if quest then t.quests[quest] = true else t.plain = true end
+	end
+	for _, r in ipairs(Entity.lootSamples(nil, e.npc, {}, e.object)) do
+		if r.of and r.of > 0 and not r.map and not r.harvest then
+			local label = join(" ", r.group and "Group", r.quest and Loot.questLabel(r.quest), ("%d of %d %s"):format(r.drops, r.of, r.denominator))
+			add(r.type, r.item, r.drops, label, r.quest or r.questLoot or r.needed)
 		end
 	end
-	for way, list in pairs(by) do
-		if #list == 0 then by[way] = nil end
-		table.sort(list, function(a, b) return a.n > b.n or (a.n == b.n and a.id < b.id) end)
+	for id, n in pairs(e.gave or {}) do
+		add(e.npc and "drop" or e.fish and "fish" or e.gather == 182 and "herb" or e.gather == 186 and "mine" or "open", id, n, ("%d in all"):format(n))
 	end
+	for _, list in pairs(by) do table.sort(list, function(a,b) return a.id < b.id end) end
 	return by
 end
--- an item a way gives as a row: its name, how many times it came ("3 seen"; no rate), the quest it
--- came on alone
-local function lootRow(t, counted)
-	local only
-	if not t.plain then
-		local named
-		for _, q in ipairs(t.quests) do if q ~= true then named = q end end
-		only = named and ("only on %s"):format(named) or "only on a quest"
-	end
-	return itemRow(t.id, join("  ", counted and t.n > 0 and ("%d seen"):format(t.n) or nil, only))
+local function lootRow(t)
+	local q = next(t.quests)
+	local only = not t.plain and (type(q) == "number" and not next(t.quests, q) and ("only on " .. Loot.questLabel(q)) or "only on a quest")
+	local sample = #t.samples == 1 and t.samples[1] or ("%d samples"):format(#t.samples)
+	return itemRow(t.id, join("  ", sample, only), { whyLines = t.samples })
 end
 -- the page's Drops (a creature's; an object's Gives): its corpse's items by name while few, else one
 -- door row to their list; each other way (skinning, pickpockets, mining, herbs) one door row to the same
@@ -626,7 +662,7 @@ function Entity.lootSection(e)
 	local rows = {}
 	local list = by[first] or {}
 	if #list > 0 and #list <= Entity.FEW then
-		for _, t in ipairs(list) do rows[#rows + 1] = lootRow(t, false) end
+		for _, t in ipairs(list) do rows[#rows + 1] = lootRow(t) end
 	elseif #list > Entity.FEW then
 		rows[#rows + 1] = { key = "loot:" .. first, name = ("%d items"):format(#list), right = names(list, 2), icon = lootIcon(first), go = go }
 	end
@@ -639,13 +675,13 @@ function Entity.lootSection(e)
 	if #rows == 0 then return nil end
 	return { label = e.npc and "Drops" or "Gives", right = "", rows = rows }
 end
--- the level behind it: every way's items, most often given first, each with how many times it came
+-- Each item opens its own evidence, with separate samples in the preview.
 function Entity.lootLevelSections(e)
 	local out, by = {}, Entity.lootWays(e)
 	for _, w in ipairs({ "drop", "open", "skin", "pick", "mine", "herb", "fish", "inside" }) do
 		if by[w] then
 			local rows = {}
-			for _, t in ipairs(by[w]) do rows[#rows + 1] = lootRow(t, true) end
+			for _, t in ipairs(by[w]) do rows[#rows + 1] = lootRow(t) end
 			out[#out + 1] = { label = LOOT_LIST[w], right = tostring(#rows), rows = rows }
 		end
 	end
@@ -745,7 +781,7 @@ function Entity.thingHowSections(e)
 	local cp = e.npc and CL.CreaturePay(e.npc)
 	if cp then say("pay", ("Kill reputation and XP come from %s."):format(egWords(cp.build, cp.sources, "creatures"))) end
 	local out = { { label = "Records", right = "", rows = rows } }
-	for _, s in ipairs(Loot.lootCountSections(e)) do out[#out + 1] = s end
+	for _, s in ipairs(Loot.lootCountSections(e)) do out[#out + 1] = C.BookItemModel.observations(s) end
 	out[#out + 1] = { label = "Credits", right = "", rows = { { key = "nhow:credits", kind = "door", name = "Credits", right = "", go = P.thing("credits:1"), icon = NOTE_ICON } } }
 	return out
 end

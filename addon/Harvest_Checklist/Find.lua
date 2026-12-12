@@ -121,16 +121,14 @@ function F.Set(ix, key, fields)
 	ix.entries[key] = e
 end
 
--- The catalog belongs to the installed packs, not an account's journal. Build
--- it once from the current inputs, and publish after the complete name pass.
-function F.Catalogue(ids, recipes, names, pace)
+-- Index positive evidence from the pack and the installed journal.
+function F.Catalogue(ids, recipes, names, pace, witnessed)
 	local ix = F.New()
 	local function put(key, name)
 		F.Set(ix, key, {name={name}})
 	end
 	for spell,r in pairs(recipes) do
-		put("recipe:"..spell,r[1])
-		for side=2,3 do for i=1,#r[side],2 do local id=r[side][i]; ids[id]=ids[id] or true end end
+		if r[4] or witnessed and witnessed(spell) then put("recipe:"..spell,r[1]) end
 		if pace then pace() end
 	end
 	for id,name in names do

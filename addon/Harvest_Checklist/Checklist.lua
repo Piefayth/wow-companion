@@ -27,7 +27,7 @@ local state = C.journal
 if not state then
 	state = {
 		whole = {}, visited = {}, terrain = {}, drafting = {}, lifted = {}, clear = {}, stamps = {}, points = {},
-		listeners = {}, takers = {}, kinds = {}, maps = {}, holding = {}, kept = {}, keptOrder = {},
+		listeners = {}, takers = {}, kinds = {}, maps = {}, kept = {}, keptOrder = {},
 		reads = {}, jobs = {}, reaches = {}, mapInstance = {}, changes = {}, total = 0, done = 0,
 	}
 	C.journal = state
@@ -354,21 +354,17 @@ if state.live.held() > 0 and not state.pending then clock:SetScript("OnUpdate", 
 -- of the whole, for the tabs' waiting bar), and C.LoadLog what the read cost (for a look through
 -- the strip: when it began and ended, its work, its frames).
 
--- the checkpoint's parts not yet written
-local holding = state.holding
 -- Checkpoint parts are owned fields. Publication is a set of assignments, with no
 -- callbacks that could fail halfway through installing a decoded snapshot.
 local kept, keptOrder = state.kept, state.keptOrder
-function C.Kept(name, owner, field, project, waited)
+function C.Kept(name, owner, field)
 	if not kept[name] then keptOrder[#keptOrder + 1] = name end
-	kept[name] = { owner = owner, field = field, waited = waited, project = project }
+	kept[name] = { owner = owner, field = field }
 end
--- whether a waited part is still unwritten
-local function waitedOn()
-	for name in pairs(holding) do
-		if kept[name].waited then return true end
-	end
-	return false
+-- Readers always see the installed fold, including after a checkpoint replaces it.
+function C.Journal(name)
+	local k = kept[name]
+	return k.owner[k.field]
 end
 -- whether the page shown waits on the journal (BookStore.lua's): the read is then the player's direction
 function C.ReadWatched(fn) state.watched = fn end
@@ -378,7 +374,7 @@ function C.ReadProgress()
 	return state.done + (state.at and state.at() or 0), state.total
 end
 local function readNeed()
-	return (not state.ready or waitedOn()) and state.watched and state.watched() or false
+	return not state.ready and state.watched and state.watched() or false
 end
 function C.Read()
 	if state.reading then
@@ -516,29 +512,16 @@ function C.Read()
 		if read or #queue > 0 then return false end
 		if not state.ready then
 			log.scope, log.held = scope, held
-			-- the fold is now that of the chunks closed before this session: kept (Checkpoint.lua) when this
-			-- read folded any the checkpoint lacked, written while the live records wait (pending), its
-			-- waited parts first (C.Holding); the pages read and drawn from meanwhile. What the page shown
-			-- waits on goes first in each frame's slice (BookStore's work, the player's direction while it
-			-- waits), the write in what is left: never ahead of the page, never behind what nobody waits on
-			-- (the live records wait for it: a guide's end, a creature seen now)
+			-- The personal prefix stays immutable until the live drain. Catalogue reads run throughout.
 			if state.pending and log.chunks > (log.restored or 0) then
-				local parts, rest = {}, {}
+				local parts = {}
 				for _, name in ipairs(keptOrder) do
 					local k = kept[name]
-					table.insert(k.waited and parts or rest, { name, function()
-						if k.project then return k.project(k.owner[k.field]) end
-						return k.owner[k.field]
-					end })
-					holding[name] = true
+					table.insert(parts, { name, function() return k.owner[k.field] end })
 				end
 				local ground = { whole = state.whole, visited = state.visited, points = state.points, lifted = state.lifted, clear = state.clear, held = held }
 				for name, t in pairs(ground) do parts[#parts + 1] = { name, function() return t end } end
-				for _, part in ipairs(rest) do parts[#parts + 1] = part end
-				write = K.Writer({ scope = scope }, parts, function(name)
-					holding[name] = nil
-					if kept[name] and kept[name].waited then tell() end -- what waited on it waits no more (BookStore wakes on it)
-				end)
+				write = K.Writer({ scope = scope }, parts)
 				log.kept = { began = GetTime(), cut = state.before }
 			end
 			mark("publish")
@@ -562,9 +545,6 @@ function C.Read()
 			else
 				log.kept.error = why
 				WC.Problem("The Compendium's checkpoint was not written (the last one kept): " .. why)
-				local waited = waitedOn()
-				for name in pairs(holding) do holding[name] = nil end
-				if waited then tell() end
 			end
 		end
 		if state.pending then
@@ -586,7 +566,7 @@ function C.Read()
 	log.work = since-epoch
 	local resumePhase = "dispatch"
 	-- the read is the player's direction (WC.Background's first use of the slice) while the page shown
-	-- waits on it (watched): until the journal is folded, and while a waited part is unwritten
+	-- waits on it (watched): until publication
 	local job
 	job = function(stop)
 		local start = debugprofilestop()
@@ -603,7 +583,6 @@ function C.Read()
 		log.work,log.maxMS,log.wallMS = log.work+ms,math.max(log.maxMS,ms),since-epoch
 		if not ok then
 			state.readJob, log.error = nil, tostring(result)
-			for name in pairs(holding) do holding[name] = nil end
 			error(result)
 		end
 		if result then
@@ -622,9 +601,6 @@ function C.Read()
 	WC.Background(job, nil, need, need)
 end
 function C.Ready() return state.ready end
--- whether the checkpoint's part name is still to be written (it holds still till then: no claim is
--- applied over the book)
-function C.Holding(name) return holding[name] == true end
 -- begun as the world first shows after a login or reload, not at the first look at a tab (the
 -- player, 2026-12-04: the Compendium changed beyond recognition when a read begun at its opening
 -- ended), so a tab is normally ready when opened; the same slices, never in a fight

@@ -2,13 +2,30 @@
 local C = HarvestChecklist
 local Src, B, R, Fmt = C.Sources, C.Book, C.Game, C.BookFormat
 local keyOf, questsOf, nameOf, zoneName, isWide = Fmt.keyOf, Fmt.questsOf, Fmt.nameOf, Fmt.zoneName, Fmt.isWide
-local gapsOf, says, SERVICE, TRAINER, askedItems = Fmt.gapsOf, Fmt.says, Fmt.SERVICE, Fmt.TRAINER, Fmt.askedItems
-local askedQuests = Fmt.askedQuests
+local gapsOf, says, SERVICE, TRAINER = Fmt.gapsOf, Fmt.says, Fmt.SERVICE, Fmt.TRAINER
 local FX = C.BookIndex or { zonesCaught = false, ix = C.Find.New(), dirty = {}, q = {}, qh = 1, qt = 0, built = false, waitItem = {}, waitQuest = {},
 	query = "", hits = {}, n = 0, want = "", top = {} }
 C.BookIndex = FX
 
 FX.SHOWN = 100 -- a search's rows made, in its order (findRows)
+
+function FX.recipeWitness(spell)
+	local book = C.Journal("book")
+	local baked = C.Recipes[spell] and C.Recipes[spell][4]
+	if baked then return baked end
+	if R.SpellKnown(spell) then return "Known by a player" end
+	if book.crafts and book.crafts[spell] then return "Cast by a player" end
+	for _, known in pairs(book.recipes or {}) do
+		if known[spell] then return "Known by a player" end
+	end
+	if book.trainerSpells and book.trainerSpells[spell] then return "Trainer offered" end
+end
+function FX.spellSeen(id)
+	return C.Spells.Observed(id) or FX.recipeWitness(id) ~= nil
+end
+function FX.questSeen(id)
+	return C.Journal("book").quests[id] or C.Claims.QuestSeen(id)
+end
 
 -- Spell packs can be replaced independently of the journal. The name pass
 -- is shared by Home and the browser, started only on demand. Keep a dense
@@ -16,27 +33,21 @@ FX.SHOWN = 100 -- a search's rows made, in its order (findRows)
 function FX.spells()
 	local src = Src.Spells() or {}
 	local c = FX.catalog
-	if not c or c.db ~= src.shipped or c.mine ~= src.mine then
-		c = { db = src.shipped, mine = src.mine, total = C.Spells.Counts().total, rows = {} }
+	if not c or c.db ~= src.shipped or c.mine ~= src.mine or c.book ~= C.Journal("book") then
+		c = { db = src.shipped, mine = src.mine, book = C.Journal("book"), total = C.Spells.Counts().total, rows = {} }
 		FX.catalog = c
 	end
 	local H, S = C.SpellRecent, C.Spells
 	if not c.live or c.revision ~= H.revision then
 		c.live, c.extra, c.views, c.revision = {}, {}, {}, H.revision
-		for _, v in ipairs(H.Recent()) do
-			local id = v.spell
-			local r = c.live[id]
-			if not r then
-				r = { id = id, kinds = 0 }
-				c.live[id] = r
-				if not S.Has(id) then
-					r.name = R.SpellName(id) or ("Spell #" .. id)
-					r.lower = C.Find.Lower(r.name)
-					c.extra[#c.extra + 1] = r
-				end
+		c.count = c.base
+		for id, v in pairs(H.evidence) do
+			c.live[id] = {kinds=v.kinds, seen=v.seen}
+			if not S.Has(id) then
+				local name = R.SpellName(id) or ("Spell #" .. id)
+				c.extra[#c.extra+1] = { id=id, name=name, lower=C.Find.Lower(name), kinds=v.kinds }
 			end
-			r.seen = r.seen or v.npc ~= nil
-			r.kinds = bit.bor(r.kinds, v.kind == "cast" and S.Kinds.spell or S.Kinds.aura)
+			if c.count and not c.verified[id] then c.count = c.count + 1 end
 		end
 	end
 	return c
@@ -47,11 +58,17 @@ function FX.collect(c, pace)
 	if c.ready then return end
 	if not c.read then
 		c.read = coroutine.wrap(function()
+			local verified, n = {}, 0
 			C.Spells.Each(function(id, name, kinds, seen, subtext)
+				if seen or FX.recipeWitness(id) then
+					verified[id], n = #c.rows + 1, n + 1
+				end
 				local rows = c.rows
 				rows[#rows + 1] = { id = id, name = name, lower = C.Find.Lower(name), subtext = subtext, kinds = kinds, seen = seen }
 				if #rows % FX.SPELL_BATCH == 0 then coroutine.yield() end
 			end)
+			c.verified, c.base, c.count = verified, n, n
+			for id in pairs(c.live) do if not verified[id] then c.count = c.count + 1 end end
 			return true
 		end)
 	end
@@ -71,17 +88,27 @@ FX.spellAddress = { __index = function(r, k) if k == "key" then return "spell:" 
 function FX.spellSearch(job, pace)
 	local c, match = FX.spells(), job.m
 	FX.collect(c, pace)
-	for i = 1, #c.rows + #c.extra do
-		local r = c.rows[i] or c.extra[i - #c.rows]
-		if i % FX.SPELL_BATCH == 0 then job.spellAt = i pace() end
-		if r.lower:find(match.qs[1], 1, true) then
-			local hit = C.Find.NameHit(match, r.lower)
-			if hit then
-				job.n = job.n + 1
-				hit.name, hit.spell = r.name, r.id
-				FX.keep(job.heap, setmetatable(hit, FX.spellAddress))
-				pace()
-			end
+	job.catalog, job.live = c, c.live
+	local function consider(id, name, lower)
+		job.spellAt = (job.spellAt or 0) + 1
+		if job.spellAt % FX.SPELL_BATCH == 0 then pace() end
+		if not lower:find(match.qs[1], 1, true) then return end
+		local hit = C.Find.NameHit(match, lower)
+		if hit then
+			job.n = job.n + 1
+			hit.name, hit.spell = name, id
+			FX.keep(job.heap, setmetatable(hit, FX.spellAddress))
+			pace()
+		end
+	end
+	for id, index in pairs(c.verified) do
+		local r = c.rows[index]
+		consider(id, r.name, r.lower)
+	end
+	for id in pairs(job.live) do
+		if not c.verified[id] then
+			local name = C.Spells.Name(id) or R.SpellName(id) or ("Spell #" .. id)
+			consider(id, name, C.Find.Lower(name))
 		end
 	end
 	return true
@@ -100,7 +127,7 @@ end
 FX.byMap, FX.byItem = FX.byMap or {}, FX.byItem or {}
 FX.byQuest, FX.filed = FX.byQuest or {}, FX.filed or {}
 FX.itemRevision = FX.itemRevision or {}
-FX.localItems = FX.localItems or { done = false, i = 0 }
+FX.localItems = FX.localItems or { done = false }
 local function add(list, e)
 	if list[e] then return end
 	list[#list + 1], list[e] = e, true
@@ -125,14 +152,6 @@ end
 function FX.localItemsReady()
 	return C.Ready() == true and FX.localItems.done == true
 end
-function FX.localItemProgress()
-	local li = FX.localItems
-	if li.done then return 1, 1 end
-	if not li.list or #li.list == 0 then return 0, 1 end
-	return math.min(li.i, #li.list - 1), #li.list
-end
--- Index local entries that sell, teach or gave items in one sliced pass after a checkpoint restore,
--- without waiting on global claim lists, quick-pick answers, or search indexing.
 function FX.file(e, fromRecord)
 	add(FX.filed, e)
 	for m in pairs(e.maps) do fileUnder(FX.byMap, m, e) end
@@ -173,7 +192,7 @@ end
 local function count(e)
 	local was = zc.of[e]
 	uncount(e)
-	if not B.Holds(e, "all") then return was ~= nil end
+	if e.unseen and not e.claims or not B.Holds(e, "all") then return was ~= nil end
 	local narrow, any, unsure = false, false, false
 	for map in pairs(e.maps) do
 		any = true
@@ -219,7 +238,7 @@ end
 -- caught up after a reload (FX.zonesCaught, below)
 function FX.countWork(spent)
 	local changed = countDue(spent)
-	if not FX.zonesCaught and C.Ready() and FX.claimsDone and zc.di >= #zc.due then
+	if not FX.zonesCaught and FX.localItemsReady() and FX.claimsDone and zc.di >= #zc.due then
 		FX.zonesCaught = true
 		return true
 	end
@@ -269,10 +288,7 @@ function FX.fields(e)
 		if name then into[#into + 1] = name return end
 		FX.waitItem[id] = FX.waitItem[id] or {}
 		FX.waitItem[id][key] = e
-		if not askedItems[id] then
-			askedItems[id] = true
-			R.LoadItem(id)
-		end
+		R.LoadItem(id)
 	end
 	if e.npc then
 		f.name[1], f.title[1] = C.NpcFields(e.npc,e.claims)
@@ -306,10 +322,7 @@ function FX.fields(e)
 		else
 			FX.waitQuest[q] = FX.waitQuest[q] or {}
 			FX.waitQuest[q][key] = e
-			if not askedQuests[q] then
-				askedQuests[q] = true
-				R.LoadQuest(q)
-			end
+			R.LoadQuest(q)
 		end
 	end
 	for m in pairs(e.maps) do
@@ -338,11 +351,19 @@ end
 -- 2026-12-09: "search never partially works"), and asked again whenever the index grew and the last
 -- answer is done (FX.regrow); the first answer of the whole index takes its order anew (settleOrder).
 function FX.work(spent, pace)
-	if not FX.claimsDone then return end
+	if spent() then return end
 	FX.claimsPlaced()
 	if not FX.namesDone then
 		FX.namesJob = FX.namesJob or coroutine.wrap(function()
-			return C.Find.Catalogue(C.Claims.ItemIds(pace), C.Recipes, C.Sources.ItemNames(), pace)
+			local ids = C.Claims.ItemIds(pace)
+			for id in pairs(FX.byItem) do ids[id] = true; pace() end
+			local ix = C.Find.Catalogue(ids, C.Recipes, C.Sources.ItemNames(), pace, FX.recipeWitness)
+			for _, e in ipairs(FX.filed) do
+				local key = keyOf(e)
+				if not FX.dirty[key] and FX.searchable(e) then FX.indexSet(ix, key, FX.fields(e)) end
+				pace()
+			end
+			return ix
 		end)
 		local start = debugprofilestop()
 		local ix = FX.namesJob()
@@ -369,7 +390,7 @@ function FX.work(spent, pace)
 	end
 	if start then C.LoadLog.entriesMS = (C.LoadLog.entriesMS or 0) + debugprofilestop() - start end
 	local built = false
-	if FX.qh > FX.qt then
+	if FX.qh > FX.qt and FX.claimsDone and FX.localItemsReady() then
 		FX.q, FX.qh, FX.qt = {}, 1, 0
 		built = not FX.built
 		FX.built = true

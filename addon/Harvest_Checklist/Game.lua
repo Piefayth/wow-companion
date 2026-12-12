@@ -205,14 +205,43 @@ function R.TryOn(id)
 	if not WC.InCombat() and R.Dressable(id) then ask(DressUpItemLink, "item:" .. id) end
 end
 
-local askedSpells = {}
+-- ItemNames owns item retries. Give unanswered spell and quest requests the same
+-- ten-second lifetime. A refusal or combat defers the read until access returns.
+local waiting = { spell = {}, quest = {} }
+local deferred = { spell = {}, quest = {}, item = {} }
+local function request(kind, id, fn)
+	local out = waiting[kind]
+	if out and out[id] and GetTime() < out[id] then return end
+	local ok, accepted
+	if fn and not WC.InCombat() then ok, accepted = pcall(fn, id) end
+	if not ok or bool(accepted) == false then
+		deferred[kind][id] = true
+		return
+	end
+	deferred[kind][id] = nil
+	if out then out[id] = GetTime() + 10 end
+end
 function R.LoadSpell(id)
-	if not askedSpells[id] and C_Spell and C_Spell.RequestLoadSpellData and not bool((ask(C_Spell.IsSpellDataCached, id))) then
-		askedSpells[id] = true
-		ask(C_Spell.RequestLoadSpellData, id)
+	if not bool((ask(C_Spell and C_Spell.IsSpellDataCached, id))) then
+		request("spell", id, C_Spell and C_Spell.RequestLoadSpellData)
 	end
 end
-function R.ReadySpell(id, ok) return bool(ok) and num(id) end
+function R.LoadItem(id) request("item", id, WC.ItemAsk) end
+function R.LoadQuest(id) request("quest", id, C_QuestLog and C_QuestLog.RequestLoadQuestByID) end
+function R.Arrived(kind, id, ok)
+	id = num(id)
+	if not id then return end
+	if waiting[kind] then waiting[kind][id] = nil end
+	if bool(ok) then deferred[kind][id] = nil return id end
+end
+function R.Resume()
+	if WC.InCombat() then return end
+	for kind, load in pairs({ item = R.LoadItem, quest = R.LoadQuest, spell = R.LoadSpell }) do
+		local ids = deferred[kind]
+		deferred[kind] = {}
+		for id in pairs(ids) do load(id) end
+	end
+end
 function R.SpellDescription(id) return str((ask(C_Spell and C_Spell.GetSpellDescription, id))) end
 function R.SpellInfo(id)
 	local a = tab((ask(C_Spell and C_Spell.GetSpellInfo, id)))
@@ -243,8 +272,6 @@ function R.SpellTip(id)
 	end
 	return out
 end
--- the game asked for the item's data (ITEM_DATA_LOAD_RESULT tells when it comes)
-function R.LoadItem(id) ask(C_Item.RequestLoadItemDataByID, id) end
 -- whether the bank's window is open now (its contents then read as they are)
 function R.BankOpen()
 	local t = Enum.PlayerInteractionType and Enum.PlayerInteractionType.Banker
@@ -351,8 +378,6 @@ function R.CurrencyIcon(id)
 	return info and known(info.iconFileID)
 end
 function R.QuestTitle(q) return str((ask(C_QuestLog.GetTitleForQuestID, q))) end
--- the game asked for the quest's data (QUEST_DATA_LOAD_RESULT tells when it comes)
-function R.LoadQuest(q) ask(C_QuestLog.RequestLoadQuestByID, q) end
 -- this character's state of quest q: true, false, or nil when hidden
 function R.CurrentOffer(q)
 	if QuestFrameDetailPanel and QuestFrameDetailPanel:IsVisible() and num((ask(GetQuestID))) == q then return "detail" end
@@ -399,6 +424,8 @@ end
 -- an area's name (AreaTable's: a zone or a part of one); nil when unknown
 function R.AreaName(id) return str((ask(C_Map.GetAreaInfo, id))) end
 -- the character's race ID (UnitRace's third); nil when hidden
+function R.PlayerLevel() return num((ask(UnitLevel, "player"))) end
+function R.PlayerXPDisabled() return bool((ask(IsXPUserDisabled))) end
 function R.PlayerRace() return num((select(3, ask(UnitRace, "player")))) end
 
 -- Holidays ------------------------------------------------------------------------------------

@@ -66,7 +66,11 @@ function WowCompanionItems.Names()
 	return WowCompanionItems.data:gmatch("\n(%d+)\t([^\n\t]*)")
 end
 function WowCompanionItems.EvidenceRows()
-	return (WowCompanionItems.evidence or ""):gmatch("\n(%d+)\t([^\n\t]*)")
+	local rows = (WowCompanionItems.evidence or ""):gmatch("\n(%d+)\t[^\t\n]+([^\n]*)")
+	return function()
+		local id, facts = rows()
+		if id then return tonumber(id), facts:find("\tobserved:", 1, true) ~= nil end
+	end
 end
 
 function WowCompanionItems.Get(id)
@@ -88,10 +92,14 @@ function WowCompanionItems.Availability(id)
 		local row = lookup(data, id)
 		if row then
 			local summary, facts = row:match("^([^\t]+)(.+)$")
-			hit = {summary, facts:gsub("\t[%w:-]+=", "\t"):sub(2)}
+			local types = {}
+			for key, value in facts:gmatch("\t([%w:-]+)=([^\t]*)") do
+				types[#types + 1] = { key=key, text=value }
+			end
+			hit = {summary, facts:gsub("\t[%w:-]+=", "\t"):sub(2), types}
 		else hit = false end
 		reads[id] = hit
 	end
-	if hit then return hit[2], WowCompanionItems.baked, hit[1] end
+	if hit then return hit[2], WowCompanionItems.baked, hit[1], hit[3] end
 	return nil, WowCompanionItems.baked, "Unconfirmed"
 end

@@ -6,12 +6,15 @@ from harness_compendium import ADDON, FILES, setup
 
 def main():
     lua, _ = setup(1211, plant=True, claims=True, closed=3)
-    files = ("Checklist.lua", "Places.lua", "Creatures.lua", *FILES[FILES.index("BookFormat.lua"):FILES.index("Provide.lua")])
+    files = ("Checklist.lua", "Places.lua", "Creatures.lua", "Claims.lua", *FILES[FILES.index("BookFormat.lua"):FILES.index("Provide.lua")])
     lua.execute("""
         C = HarvestChecklist
         BOOKPAGE.shown = true
         BOOKPAGE.scripts.OnShow(BOOKPAGE)
+        local clock = debugprofilestop
+        debugprofilestop = function() CLOCK=CLOCK+WC.SLICE/4 return CLOCK end
         TICK(0.05)
+        debugprofilestop = clock
         assert(C.LoadLog.read and not C.Ready(), "expected a suspended journal read")
         reader = C.LoadLog.read
         harvest = HARVEST_ON
@@ -22,7 +25,7 @@ def main():
             return {frames=#FRAMES, tabs=#TABS, done=done, total=total, ready=C.Ready() or false,
                     list=C.BookList, preview=C.BookPreview, header=u.header, dock=u.dock, slots=u.slots, cross=u.cross,
                     facts=C.Facts(), book=C.BookStore.book, page=nav:Top(), rows=u.items, scroll=u.vscroll, editor=u.editor.box,
-                    index=fx.ix, solves=C.BookStore.solves, draws=C.BookUI.draws, readers=#C.BookStore.loading.R,
+                    claims=fx.claims, generation=C.Claims.Generation(), index=fx.ix, solves=C.BookStore.solves, draws=C.BookUI.draws, readers=#C.BookStore.loading.R,
                     unpack(C.BookStore.loading.R)}
         end
         function check(before, name)
@@ -57,6 +60,11 @@ def main():
         C.Book.Add = function(...) count = count + 1 return add(...) end
         HARVEST_ON({kind="unit", via="plate", npc=990, map=MAP, x=100, y=100})
         assert(count == 1 and sightings == 1 and C.BookStore.book.npcs[990], "a live record must reach each store once")
+    """)
+    lua.execute("""
+        local was = C.Claims.Generation()
+        CompendiumEGLink = {npc={}, builds={}}
+        assert(C.Claims.Generation() ~= was and not C.BookStore.known())
     """)
     print("Reloaded the Compendium during a journal read and on an open creature page. Live delivery passed.")
 

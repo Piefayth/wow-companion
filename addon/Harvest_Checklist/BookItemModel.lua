@@ -8,13 +8,23 @@ local keyOf, itemName, me, zoneName, player = Fmt.keyOf, Fmt.itemName, Fmt.me, F
 local day, money, pct, join, plural = Fmt.day, Fmt.money, Fmt.pct, Fmt.join, Fmt.plural
 local ART, NOTE_ICON, ATLAS, price, questName = Fmt.ART, Fmt.NOTE_ICON, Fmt.ATLAS, Fmt.price, Fmt.questName
 local names = Fmt.names
-local spent, pace = Store.spent, Store.pace
 local itemRow, byDistance = P.itemRow, P.byDistance
-local npcName, teacherRow, knownBy, questFinished, materialsCost = Recipe.npcName, Recipe.teacherRow, Recipe.knownBy, Recipe.questFinished, Recipe.materialsCost
+local npcName, teacherRow, knownBy, materialsCost = Recipe.npcName, Recipe.teacherRow, Recipe.knownBy, Recipe.materialsCost
 local DT, verb = Loot.DT, Loot.verb
 local Item = WC.Kept("HarvestChecklist/BookItemModel")
 C.BookItemModel = Item
 
+-- Retain only observed columns from the detailed loot table.
+function Item.observations(section)
+	for i, title in ipairs(section.cols or {}) do
+		if title == Loot.LOOT_COLS[2] then
+			table.remove(section.cols, i)
+			for _, row in ipairs(section.rows) do if row.cols then table.remove(row.cols, i) end end
+			break
+		end
+	end
+	return section
+end
 function Item.tryOn(place)
 	local id = place.kind == "thing" and tonumber(place.key:match("^item:(%d+)$"))
 	if id and R.Dressable(id) then
@@ -184,14 +194,15 @@ function Item.itemSections(id, links)
 	local effects, taught = {}, {}
 	for _, spell in ipairs(Recipe.patternRecipes(id) or {}) do taught[spell] = C.Recipes[spell] end
 	for _, spell in ipairs(C.Spells.OfItem(id)) do
-		if not taught[spell] then effects[#effects + 1] = C.BookSpellModel.row(spell) end
+		if not taught[spell] and FX.spellSeen(spell) then effects[#effects + 1] = C.BookSpellModel.row(spell) end
 	end
 	if #effects > 0 then out[#out + 1] = { label = "Spells", rows = effects } end
 	-- the trainers whose lists hold it (no way to get it: a way to learn it)
 	for _, s2 in ipairs(waySections or {}) do if not s2.way and s2.label == "Taught by" then out[#out + 1] = s2 end end
 	-- the recipes that take it (the client's), then those the player's characters know (the game's own
 	-- schematic of each); what makes it is Get it's
-	if C.RecipesUsing[id] then out[#out + 1] = { label = "Used in", right = tostring(#C.RecipesUsing[id]), rows = Recipe.recipeRows(C.RecipesUsing[id]) } end
+	local using = Recipe.recipeRows(C.RecipesUsing[id])
+	if #using > 0 then out[#out + 1] = { label = "Used in", right = tostring(#using), rows = using } end
 	local used, seenRecipe = {}, {}
 	for _, known in pairs(Store.book.recipes or {}) do
 		for spell in pairs(known) do
@@ -210,8 +221,10 @@ function Item.itemSections(id, links)
 	-- the quests that ask for it (other players' records of the quest cache: an objective, never a reward)
 	local asking = {}
 	for _, a in ipairs(C.Claims.QuestsAsking(id)) do
-		asking[#asking + 1] = { key = "askedby:" .. a.quest, name = questName(a.quest), right = ("%d needed"):format(a.amount),
-			atlas = ART.quest, link = { quest = a.quest }, go = P.thing("quest:" .. a.quest) }
+		if FX.questSeen(a.quest) then
+			asking[#asking + 1] = { key = "askedby:" .. a.quest, name = questName(a.quest), right = ("%d needed"):format(a.amount),
+				atlas = ART.quest, link = { quest = a.quest }, go = P.thing("quest:" .. a.quest) }
+		end
 	end
 	if #asking > 0 then out[#out + 1] = { label = "Quests that ask for it", right = tostring(#asking), rows = asking } end
 	for _, s2 in ipairs(Item.craftSections(id)) do out[#out + 1] = s2 end
@@ -233,16 +246,7 @@ local GATHER_WAY = { [182] = "herb", [186] = "mine" }
 -- Open navigation entries retain results. Jobs retain their inputs until completion.
 Item.ways = Item.ways or setmetatable({}, { __mode = "v" })
 Item.wayReaders = Item.wayReaders or setmetatable({}, { __mode = "k" })
-Item.pendingWays = Item.pendingWays or {}
-local ways, readers, pendingWays = Item.ways, Item.wayReaders, Item.pendingWays
--- Compare source rows before presentation. The list owns its copies.
-local function same(a, b)
-	if a == b then return true end
-	if type(a) ~= "table" or type(b) ~= "table" then return false end
-	for k, v in pairs(a) do if not same(v, b[k]) then return false end end
-	for k in pairs(b) do if a[k] == nil then return false end end
-	return true
-end
+local ways, readers = Item.ways, Item.wayReaders
 -- the item a page is of (its page, a way's level or its list, How we know), nil for another page
 local function itemOf(place)
 	local side, id = tostring(place.key or place.arg or ""):match("^(%a+):(%d+)")
@@ -257,94 +261,53 @@ function Item.retainWays(owner, place)
 	local held = readers[owner] or {}
 	readers[owner], held[id] = held, w
 end
-function Item.waysPending()
-	if next(pendingWays) ~= nil then return true end
-	if C.Ready() and not FX.localItemsReady() then
-		for _, w in pairs(ways) do
-			if w.sections and w.sections.localPending then return true end
+local function inputs(id)
+	local ready, rev = FX.localItemsReady(), FX.itemRevision[id]
+	local loot = Src.Loot()
+	local lootRev, claim = loot and loot.revision, C.Claims.Item(id)
+	local evidence = Recipe.itemFacts(id).evidence
+	local map, x, y = player()
+	local solves, names = Store.solves, C.NpcRevision()
+	return function(result)
+		if ready ~= FX.localItemsReady() or rev ~= FX.itemRevision[id] or loot ~= Src.Loot()
+			or lootRev ~= (loot and loot.revision) or claim ~= C.Claims.Item(id)
+			or evidence ~= Recipe.itemFacts(id).evidence then return false end
+		if result then
+			if result.pendingPlace and solves ~= Store.solves or result.hasNpc and names ~= C.NpcRevision() then return false end
+			if result.hasThing then
+				local m, a, b = player()
+				return map == m and x == a and y == b
+			end
 		end
+		return true
 	end
-	return false
 end
 function Item.itemWays(id)
 	local w = ways[id] or {}
 	ways[id] = w
-	local localReady = FX.localItemsReady()
-	local itemRev = FX.itemRevision[id] or 0
-	local loot = Src.Loot()
-	local lootRevision = loot and loot.revision
-	local holdingBook = C.Holding("book")
-	local evidence = Recipe.itemFacts(id).evidence or ""
-	local map, x, y = player()
-	local names = C.NpcRevision()
-	local cur = w.sections
-	local need = not cur
-		or w.localReady ~= localReady
-		or w.itemRev ~= itemRev or w.lootRevision ~= lootRevision
-		or w.evidence ~= evidence
-		or (cur.deferredClaim and C.Ready() and not holdingBook)
-		or (cur.pendingPlace and w.solves ~= Store.solves)
-		or (cur.hasNpc and w.names ~= names)
-		or (cur.hasThing and (w.map ~= map or w.x ~= x or w.y ~= y))
-	if not w.job and need then
-		w.localReady, w.itemRev, w.lootRevision, w.evidence = localReady, itemRev, lootRevision, evidence
-		w.solves, w.names, w.map, w.x, w.y = Store.solves, names, map, x, y
-		pendingWays[id] = w
-		w.job = coroutine.create(function()
-			local pace = Store.pace
-			local made = Item.itemWaySections(id, pace)
-			-- each way's things for Get it, made with them (Item.waySources: a thousand rows gathered and
-			-- sorted, most of a frame when the page was drawn with them)
+	local slot = "ways:" .. id
+	if not (w.valid and w.valid(w.sections)) and not Store.pending(slot) then
+		local valid, made = inputs(id)
+		Store.want("item", slot, Store.RANK.item, function()
+			made = Item.itemWaySections(id, Store.pace)
 			made.by = Item.waySources(made)
-			-- (said again as it was: nothing to draw)
-			local was = w.sections
-			if was and was.localPending == made.localPending and was.deferredClaim == made.deferredClaim and #was == #made then
-				for i, sec in ipairs(made) do
-					pace()
-					if not same(sec, was[i]) then return made end
-				end
-				return was
+			return function()
+				w.sections, w.valid = made, valid
+				Store.dirty("list")
 			end
-			return made
-		end)
+		end, w, nil, function() return valid(made) end)
 		Store.wake()
 	end
 	return w.sections
 end
--- the jobs' slice: true once ways the page shows were made saying something else (drawn again)
-function Item.waysWork(ent)
-	local drawn, shown = false, ent and itemOf(ent.place)
-	for id, w in pairs(pendingWays) do
-		local job = w.job
-		if job and not spent() then
-			local ok, made = coroutine.resume(job)
-			if not ok then
-				w.job, pendingWays[id] = nil, nil
-				error(made, 0)
-			end
-			if coroutine.status(job) == "dead" then
-				w.job, pendingWays[id] = nil, nil
-				if made ~= w.sections then
-					w.sections = made
-					drawn = drawn or id == shown
-				end
-			end
-		end
-	end
-	return drawn, next(pendingWays) ~= nil
-end
--- the page's one status while a page waits on an item's ways (L, the readers): before the journal's
--- reader so packed per-item facts finish immediately without waiting on unrelated global work
 L.reader("ways", { words = "Finding where it comes from",
 	pending = function(ent)
-		local w = ways[itemOf(ent.place) or false]
-		return w ~= nil and w.job ~= nil and (w.sections == nil or w.sections.localPending)
+		local id = itemOf(ent.place)
+		return id and Store.pending("ways:" .. id)
 	end,
-	progress = function() return 0, 1 end,
-	itemOf = itemOf, work = Item.waysWork, urgent = Item.waysPending }, 2)
+	progress = function() return 0, 1 end, itemOf = itemOf }, 2)
 function Item.itemWaySections(id, pace)
 	local localPending = not FX.localItemsReady()
-	local deferred = not C.Ready() or C.Holding("book")
 	local out = { localPending = localPending }
 	local function section(label, rows, way)
 		if #rows == 0 then return end
@@ -356,7 +319,7 @@ function Item.itemWaySections(id, pace)
 	local D = Src.Loot()
 	local thingRow = P.thingRows(pace)
 	-- the local entries that ever named it (FX.byItem) and the creatures whose loot holds it (Loot's givers)
-	for _, e in ipairs(FX.byItem[id] or {}) do
+	for _, e in ipairs(Store.itemSources(id)) do
 		local function row(right, n)
 			local it = thingRow(e.npc and { npc = e.npc } or { object = e.object }, right)
 			it.src, it.n, it.cost = keyOf(e), n, right
@@ -374,40 +337,21 @@ function Item.itemWaySections(id, pace)
 		end
 	end
 	for _, npc in ipairs(D and D.Givers and D.Givers(id) or {}) do
-		local mob = D.Mob(npc)
-		for i, ms in ipairs(mob and mob.sections or {}) do
-			for _, d in ipairs(ms.drops or {}) do
-				local over = d.of or ms.times
-				if d.id == id then
-					local label = verb(ms.label)
-					local way = i == 1 and drops or (ways[label] or {})
-					ways[label] = i > 1 and way or ways[label]
-					local right = ("%s of %d"):format(pct(d.n / math.max(1, over)), over)
-					local it = thingRow({ npc = npc }, right)
-					it.src, it.n, it.cost = "npc:" .. npc, d.n, right
-					way[#way + 1] = it
-					break
-				end
+		for _, sample in ipairs(D.LootSamples(id, npc)) do
+			if not sample.map and sample.of and sample.of > 0 and sample.drops > 0 then
+				local kind = sample.type
+				local way = kind == "drop" and drops or ways[kind] or {}
+				if kind ~= "drop" then ways[kind] = way end
+				local right = join(" ", sample.group and "Group", ("%d of %d %s"):format(sample.drops, sample.of, sample.denominator))
+				local it = thingRow({ npc = npc }, right)
+				it.src, it.n, it.cost = "npc:" .. npc, sample.drops, right
+				way[#way + 1] = it
 			end
-		end
-	end
-	-- a vendor the evidence pack says the player saw selling it, whose record this journal lacks
-	local had = {}
-	for _, r in ipairs(sells) do had[r.src] = true end
-	for _, npc in ipairs(Recipe.itemFacts(id).vendors) do
-		if not had["npc:" .. npc] then
-			had["npc:" .. npc] = true
-			local r = thingRow({ npc = npc })
-			r.src = "npc:" .. npc
-			sells[#sells + 1] = r
 		end
 	end
 	section("Sold by", sells, "sell")
 	section("Dropped by", drops, "drop")
-	local wayNames = {}
-	for label in pairs(ways) do wayNames[#wayNames + 1] = label end
-	table.sort(wayNames)
-	for _, label in ipairs(wayNames) do section(label .. " from", ways[label], Loot.wayOfVerb(label, "drop")) end
+	for _, g in ipairs(P.GET) do if ways[g.way] then section(g.list, ways[g.way], g.way) end end
 	section("Mined from", gave.mine, "mine")
 	section("Herbs gathered from", gave.herb, "herb")
 	section("Fished from", gave.fish, "fish")
@@ -424,7 +368,6 @@ function Item.itemWaySections(id, pace)
 			elseif r.src and (r.src:find("^npc:") or r.src:find("^object:")) then
 				out.hasThing = true
 				if r.src:find("^npc:") then out.hasNpc = true end
-				if deferred then out.deferredClaim = true end
 			end
 		end
 	end
@@ -525,20 +468,14 @@ function Item.getItSection(id, waySections, buy)
 		rows[#rows + 1] = { key = "get:sell", name = ("Sold by %d vendors"):format(#sellers), right = names(sellers, 2),
 			atlas = ATLAS.vendor, go = P.thing(P.GET_KEY.sell .. ":" .. id) }
 	end
-	-- making it: a recipe someone was seen with (cast, known, a trainer's), or one only listed for an
-	-- item a copy of was seen; one only listed for an item never seen is said at the foot
 	local listedOnly
-	local seen = f.seen or #rows > 0 or older ~= nil or next(by) ~= nil
 	for _, m in ipairs(Recipe.makeWays(id)) do
-		if m.witness or #m.teachers > 0 or m.known or seen then
+		if m.witness then
 			rows[#rows + 1] = { key = "get:make:" .. m.spell, name = "Make it: " .. m.line, right = Recipe.learnShort(m.spell),
 				link = { spell = m.spell }, go = P.thing("recipe:" .. m.spell) }
 		else
 			listedOnly = listedOnly or m.line
 		end
-	end
-	if not listedOnly and #f.recipes > 0 and not C.RecipesMaking[id] then
-		listedOnly = R.SkillLineName(C.ProfessionSpells[f.recipes[1]]) or "profession"
 	end
 	-- gathering, drops, containers: one thing by name, many a door to their list
 	for _, g in ipairs(P.GET) do
@@ -559,28 +496,12 @@ function Item.getItSection(id, waySections, buy)
 				map = one and one.row.map or nil, placed = one and one.row.placed or nil, zone = one and one.row.zone or nil }
 		end
 	end
-	-- quests: a reward seen given first, then one only listed (its doubt said at the foot)
 	local qs = {}
-	for q in pairs(f.quests) do qs[#qs + 1] = q end
-	table.sort(qs, function(a, b)
-		local ga, gb = f.quests[a] ~= true, f.quests[b] ~= true
-		if ga ~= gb then return ga end
-		return a < b
-	end)
+	for q in pairs(Store.rewardsFor(id)) do qs[#qs + 1] = q end
+	table.sort(qs)
 	for _, q in ipairs(qs) do
-		local title = questName(q)
-		local row = { key = "get:quest:" .. q, name = "Reward from " .. title, right = choiceWords(q, id), atlas = ART.quest,
-			go = P.thing("quest:" .. q) }
-		rows[#rows + 1] = row
-		if f.quests[q] == true then
-			local of = #qs > 1 and title or "the quest"
-			if questFinished(q) then
-				notes[#notes + 1] = ("Listed by %s. Players have finished it; this reward has not been seen given."):format(of)
-			else
-				row.unseen = true
-				notes[#notes + 1] = ("Listed by %s. Nobody has been seen finishing it."):format(of)
-			end
-		end
+		rows[#rows+1] = { key = "get:quest:" .. q, name = "Reward from " .. questName(q),
+			right = choiceWords(q, id), atlas = ART.quest, go = P.thing("quest:" .. q) }
 	end
 	local sources = 0
 	for _, r in ipairs(rows) do if r.key ~= "get:ah" and not r.note then sources = sources + 1 end end
@@ -637,7 +558,7 @@ function Item.recipePeek(spell)
 	local _, group = Recipe.recipeGroupOf(spell)
 	local out = { icon = Recipe.recipeIcon(spell), name = r[1], sub = ("%s · skill %s"):format(group[1], Recipe.skillWords(spell)),
 		facts = {}, materials = {} }
-	if not Recipe.recipeWitness(spell) then out.presence = Recipe.NOBODY end
+	if not FX.recipeWitness(spell) then out.presence = Recipe.NOBODY end
 	local facts, label = out.facts, nil
 	local function fact(kind, text, cost, quiet)
 		facts[#facts + 1] = { label = kind ~= label and kind or nil, text = text, cost = cost, quiet = quiet }
@@ -661,8 +582,7 @@ function Item.recipePeek(spell)
 	end
 	-- Learn: "You know this" first (an alt may still want the source), then the first way, its place,
 	-- its cost at the right
-	if not Store.known() then fact("Learn", Recipe.CHECKING)
-	else
+	do
 		local mine, other = knownBy(spell)
 		if mine then fact("Learn", "You know this") end
 		local teachers = Recipe.teachersOf(spell)
@@ -699,10 +619,10 @@ function Item.howDoorSection(id)
 	local f = Recipe.itemFacts(id)
 	local from, have = {}, {}
 	local function add(words) if not have[words] then have[words], from[#from + 1] = true, words end end
-	for _, line in ipairs(f.lines) do
-		if line:find("EG Link") then add("other players' records")
-		elseif line:find("^Auction listing") then add("the auction house")
-		elseif line:find("^Listed in quest") or line:find("^Recipe in client data") then add("the game's own data")
+	for _, fact in ipairs(f.types or {}) do
+		if fact.key:match("^observed:eglink%-") then add("other players' records")
+		elseif fact.key == "observed:ah" then add("the auction house")
+		elseif fact.key:match("^defined:") then add("the game's own data")
 		else add("your play") end
 	end
 	local ci = C.Claims.Item(id)
@@ -850,8 +770,8 @@ function Item.claimItemSections(id, thingRow, pace)
 				local counts = Loot.itemWindowCounts(id, key, l, got)
 				for _, k in ipairs(counts) do
 					local label = k.quest and ("%s, for %s"):format(label, Loot.questLabel(k.quest)) or label
-					if not ways[label] then ways[label], order[#order + 1], wayOf[label] = {}, label, Loot.lootKind(l) end
-					local values = { ("%d of %d"):format(k.got.drops, k.windows), Loot.perKill(k.share, k.got.drops, k.windows),
+					if not ways[label] then ways[label], order[#order + 1], wayOf[label] = {}, label, C.Claims.LootKind(l) end
+					local values = { ("%d of %d"):format(k.got.drops, k.windows),
 						Loot.each(k.got.drops - k.got.shared, k.got.quantity) }
 					local row
 					if l.side == "item" then
@@ -870,7 +790,7 @@ function Item.claimItemSections(id, thingRow, pace)
 		end
 	end
 	table.sort(order)
-	for _, label in ipairs(order) do section(label, ways[label], { "Looted", "A kill", "Each", "Where" }, wayOf[label]) end
+	for _, label in ipairs(order) do section(label, ways[label], { "Looted", "Each", "Where" }, wayOf[label]) end
 	-- group-loot rolls for boss encounters (EG Link's loot.rolls by quality threshold: group-loot
 	-- observations, distinct from individual corpse windows)
 	local rollRows = {}
@@ -894,7 +814,7 @@ function Item.claimItemSections(id, thingRow, pace)
 	end
 	section("Rolled in (group loot)", rollRows, { "Rolled", "Threshold", "Each", "Instance" }, "roll")
 	-- a container's: what its windows held
-	for _, s2 in ipairs(Loot.claimLootSections("item", id, "Contains")) do out[#out + 1] = s2 end
+	for _, s2 in ipairs(Loot.claimLootSections("item", id, "Contains")) do out[#out + 1] = Item.observations(s2) end
 	-- the Source: whose, each seller's read (how many players), the credits; no builds (the player,
 	-- 2026-12-11: no build or file talk on a page)
 	local src = #out > 0 and C.Claims.Source(nil, "loot")
@@ -906,10 +826,10 @@ function Item.claimItemSections(id, thingRow, pace)
 	end
 	-- Drop Tables' corpses that held it, under its own name: each creature's corpses with it of those
 	-- opened (skinned)
-	local beta, corpses, dts = 0, 0, 0
+	local beta, corpses, counted = 0, 0, {}
 	-- each way: its list of creatures, and of each its counts (solo, in groups, skinning)
 	for _, way in ipairs({
-		{ list = ci.dropped, label = "Dropped by", of = "opened", counts = function(dt) return dt.solo end, share = Loot.dropShare, way = "drop" },
+		{ list = ci.dropped, label = "Dropped by", of = "opened", counts = function(dt) return dt.solo end, way = "drop" },
 		{ list = ci.dropped, label = "Dropped by, in groups", of = "groups", counts = Loot.dropGroups, way = "drop" },
 		{ list = ci.skinned, label = "Skinned from", of = "skinned", title = "Skinned", way = "skin",
 			counts = function(dt) return { opened = dt.skinned or 0, items = dt.skins } end } }) do
@@ -922,21 +842,21 @@ function Item.claimItemSections(id, thingRow, pace)
 			for _, it in ipairs(c and c.items or {}) do
 				if it.item == id and of > 0 then
 					local row = P.valuesRow(thingRow({ npc = npc }), { ("%d of %d"):format(it.drops, of),
-						way.share and Loot.perKill(way.share(dt), it.drops, of) or "", Loot.each(it.drops, it.qty) })
+						Loot.each(it.drops, it.qty) })
 					row.key = "cdt:" .. way.of .. ":" .. npc
 					row.src, row.n = "npc:" .. npc, it.drops
 					rows[#rows + 1] = row
-					beta, corpses, dts = beta + dt.beta, corpses + dt.corpses, dts + 1
+					if not counted[npc] then beta, corpses, counted[npc] = beta + dt.beta, corpses + dt.corpses, true end
 				end
 			end
 		end
 		if #rows > 0 then
 			table.sort(rows, byDistance)
 			out[#out + 1] = { label = way.label .. DT, right = tostring(#rows), rows = rows, way = way.way,
-				cols = P.columns({ way.title or "Opened", "A kill", "Each", "Where" }, rows) }
+				cols = P.columns({ way.title or "Opened", "Each", "Where" }, rows) }
 		end
 	end
-	if dts > 0 then out[#out + 1] = { label = "Source" .. DT, right = "", rows = Loot.dropSourceRows({ beta = beta, corpses = corpses }, "cidt"), way = "how" } end
+	if next(counted) then out[#out + 1] = { label = "Source" .. DT, right = "", rows = Loot.dropSourceRows({ beta = beta, corpses = corpses }, "cidt"), way = "how" } end
 	return out
 end
 -- a search hit's item row painted: its icon and the game's name (coloured by quality) once sent
@@ -982,7 +902,7 @@ function Item.professionCatalog(ent, line, name)
 		asked = typed ~= "" } }
 	local runs, order, n, more = {}, {}, 0, 0
 	for _, spell in ipairs(C.LineRecipes[line] or {}) do
-		local witnessed = Recipe.recipeWitness(spell) ~= nil
+		local witnessed = FX.recipeWitness(spell) ~= nil
 		local hit = q == "" or Item.recipeMatch(spell, q)
 		local gid, group = Recipe.recipeGroupOf(spell)
 		-- Season of Discovery's copies under All recipes alone, unless one was seen made or taught

@@ -33,6 +33,7 @@ local S = {}
 HarvestChecklist = HarvestChecklist or {}
 HarvestChecklist.Sources = S
 
+function S.InteractionSurface(rec) return Harvest.Model.InteractionSurface(rec) end
 function S.RecordSchema() return Harvest.Model.Schema end
 function S.HarvestChunks() return Harvest.Chunks() end
 function S.OnHarvest(fn) Harvest.On(fn) end
@@ -60,9 +61,9 @@ function S.Travel()
 	local T = WC and WC.Travel
 	return type(T) == "table" and T or nil
 end
--- whether WowCompanion_Travel is installed and not yet loaded (it is load on demand); a load that left no
--- WC.Travel (the addon disabled, or an error in it) says it cannot be had, for the session
-local unloadable = false
+-- A failed load sleeps until the next access change.
+local unloadable
+function S.Resume() unloadable = nil end
 function S.TravelWaits() return not unloadable and S.Travel() == nil and HarvestChecklist.Game.AddOnExists("WowCompanion_Travel") end
 -- Load Travel at world entry, or on demand if login was in combat.
 function S.LoadTravel()

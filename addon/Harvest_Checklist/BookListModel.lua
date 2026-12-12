@@ -82,7 +82,7 @@ local function onMap(ent, map, filter, isZone)
 		if e.maps[map] and B.Holds(e, filter) then items[#items + 1] = P.thingRow(e, map, here, px, py) end
 	end
 	local claimsPending = not FX.claimsDone
-	local pending = not C.Ready() or (not isZone and claimsPending)
+	local pending = not FX.localItemsReady() or (not isZone and claimsPending)
 	-- The zone holds its complete list, including the sections following these map rows.
 	if isZone then ent = nil end
 	for _, it in ipairs(items) do pending = pending or it.pending end
@@ -316,7 +316,7 @@ local PICK_RANK = { here = 1, away = 2, unchecked = 3, uncheckedAway = 4 }
 local function pickList(ent, p)
 	local pmap, px, py = player()
 	local items = {}
-	for _, t in ipairs({ Store.book.npcs, Store.book.objects }) do
+	for _, t in ipairs({ Store.catalogue.npcs, Store.catalogue.objects }) do
 		for _, e in pairs(t) do
 			items[#items + 1] = List.pickRow(e, p, pmap, px, py)
 		end
@@ -341,7 +341,7 @@ end
 function List.professionLevel(ent)
 	local pmap, px, py = player()
 	local count, unchecked = {}, {}
-	for _, e in pairs(Store.book.npcs) do
+	for _, e in pairs(Store.catalogue.npcs) do
 		if B.Holds(e, "trainer") then
 			local kind, any = FX.trainerKind(e), false
 			for line in pairs(FX.professionsOf(e)) do
@@ -375,7 +375,7 @@ end
 function List.professionTrainers(ent, line)
 	local pmap, px, py = player()
 	local items = {}
-	for _, e in pairs(Store.book.npcs) do
+	for _, e in pairs(Store.catalogue.npcs) do
 		local whose = FX.professionsOf(e)[line]
 		if whose then
 			local here = pmap and e.maps[pmap]
@@ -442,6 +442,10 @@ end
 
 -- The search's matches, under Home's search row while words are asked: what they match ranked
 -- (Find.lua's exact rule and order), each row saying why at its right
+local function recipeHit(row)
+	local spell = row.link.spell
+	row.icon, row.mark, row.right = Recipe.recipeIcon(spell), Recipe.knownBy(spell), Recipe.learnShort(spell)
+end
 local function findRows(ent, out)
 	local pmap, px, py = player()
 	-- (nothing answered yet: the status in the band says what it waits on)
@@ -457,8 +461,8 @@ local function findRows(ent, out)
 		if l.spell then
 			it = Spell.spec(l.spell, l.name, "Spell · #" .. l.spell)
 		elseif l.recipe then
-			it = Recipe.recipeRow(l.recipe)
-			it.why = "recipe"
+			it = { key=l.key, name=C.Recipes[l.recipe][1], link={spell=l.recipe},
+				go=P.thing(l.key), resolve=recipeHit, why="recipe" }
 		elseif l.item then
 			-- the packs' name of it (the client's), the game's with its icon and its first way to get it
 			-- once the row is painted (fill: never a hundred items asked of the server at once)
@@ -615,7 +619,7 @@ function List.homeItems(ent)
 	out[#out + 1] = { key = "home:zones", name = "Zones", go = P.list("zones", nil, "Zones"), icon = [[Interface\Icons\INV_Misc_Map02]], right = "" }
 	local spells = FX.spells()
 	out[#out + 1] = WC.Row.Door{ key = "home:spells", name = "Spells", go = P.spells(), icon = [[Interface\Icons\INV_Misc_Book_11]],
-		right = S.Count(spells.total + #spells.extra) .. "   " .. C.SpellRecent.size .. " recent",
+		right = (spells.count and S.Count(spells.count) .. "   " or "") .. C.SpellRecent.size .. " recent",
 		rightSample = S.COUNT_SAMPLE .. "   " .. C.SpellRecent.limit .. " recent" }
 	local Mk = Src.Market()
 	if Mk then
@@ -733,7 +737,7 @@ local function model(ent)
 		local map = set == "nearby" and player() or place.arg
 		if map == "none" then
 			items = {}
-			for _, t in ipairs({ Store.book.npcs, Store.book.objects }) do
+			for _, t in ipairs({ Store.catalogue.npcs, Store.catalogue.objects }) do
 				for _, e in pairs(t) do
 					if next(e.maps) == nil and B.Holds(e, ent.filter or "all") then items[#items + 1] = P.thingRow(e, nil, false) end
 				end
@@ -765,7 +769,7 @@ local function model(ent)
 			for line, ids in pairs(C.LineRecipes) do
 				local name = R.SkillLineName(line) or ("Skill " .. line)
 				local confirmed = 0
-				for _, spell in ipairs(ids) do if Recipe.recipeWitness(spell) then confirmed = confirmed + 1 end end
+				for _, spell in ipairs(ids) do if FX.recipeWitness(spell) then confirmed = confirmed + 1 end end
 				items[#items + 1] = { key = "line:" .. line, name = name, right = plural(confirmed, "recipe", "recipes"),
 					icon = C.ProfessionIcons and C.ProfessionIcons[line] or nil, go = P.list("recipes", line, name) }
 			end

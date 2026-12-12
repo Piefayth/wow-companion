@@ -79,7 +79,7 @@ def main():
         assert(oldListener ~= listener:GetScript("OnEvent") and H.size==4)
         CompendiumSpells.mine = {schema=1,byNpc={[4]={[133]={1,2,3}}},bySpell={[133]={{4,6}}}}
         local tile=find(C.BookListModel.homeItems({}).items,"home:spells")
-        assert(tile.right:find(tostring(31176 + #FX.spells().extra)) and tile.right:find("4 recent") and #FX.spells().rows==0)
+        assert(not tile.right:find("31176") and tile.right:find("4 recent") and #FX.spells().rows==0)
         debugprofilestop=function() return CPU_MS() end
         WC.SLICE=3
         local peak, frames = 0,0
@@ -109,7 +109,13 @@ def main():
                 extras[v.spell] = v.kind=="cast" and "spell" or "aura"
             end
         end
+        local clientTotal = total
+        total = #FX.spells().extra
+        for id in pairs(CompendiumSpells.shipped.spells) do
+            if FX.spellSeen(id) then total=total+1 end
+        end
         assert(UI.model.chip=="all" and UI.model.count==total, UI.model.count)
+        assert(not find(UI.model.items,"spell:68") and find(UI.model.items,"spell:133"))
         local all=UI.model.items
         assert(#all==total+1 and all[1].kind=="field" and not all[2].entries)
         for i=3,#all do
@@ -118,18 +124,22 @@ def main():
             assert(x<y or x==y and a.spell<b.spell)
         end
         local chips=UI.model.chips
-        assert(#chips==9 and chips[1].name=="Recent 4")
+        assert(#chips==10 and chips[1].name=="Recent 4")
         for _,chip in ipairs(chips) do
             local k=chip.key
             measured(k,function() UI.setFilter(k) end)
             settle(k)
             local n=0
             if k=="recent" or k=="monster" then n=4
+            elseif k=="client" then
+                n=clientTotal
+                assert(find(UI.model.items,"spell:68") and find(UI.model.items,"spell:9743"))
             else
-                for _,kind in pairs(extras) do if k=="all" or k==kind then n=n+1 end end
-                for _,r in pairs(CompendiumSpells.shipped.spells) do
-                    if k=="all" or bit.band(r[2].kinds,C.Spells.Kinds[k])~=0 then n=n+1 end
+                for _,r in ipairs(FX.spells().rows) do
+                    local live=H.evidence[r.id]
+                    if FX.spellSeen(r.id) and (k=="all" or bit.band(bit.bor(r.kinds,live and live.kinds or 0),C.Spells.Kinds[k])~=0) then n=n+1 end
                 end
+                for _,kind in pairs(extras) do if k=="all" or k==kind then n=n+1 end end
             end
             assert(UI.model.count==n and UI.model.chip==k,k.." "..tostring(UI.model.count))
         end
@@ -238,7 +248,8 @@ def main():
         for i,ids in pairs(CompendiumSpells.shipped.items) do
             if not C.Recipes[ids[1]] then item,spell=i,ids[1] break end
         end
-        assert(find(section(spell,"Items"),"item:"..item).go.key=="item:"..item)
+        assert(not C.BookStore.itemSeen(item) and not find(section(spell,"Items") or {},"item:"..item))
+        send("UNIT_SPELLCAST_SUCCEEDED","target",nil,spell)
         assert(find(C.BookListModel.of({place=P.thing("item:"..item)}).items,"spell:"..spell))
         C_Spell.GetSpellInfo=function() return HIDDEN({name="forbidden",castTime=2,iconID=2}) end
         C_TooltipInfo.GetSpellByID=function() return {lines={HIDDEN(1),{leftText=HIDDEN("bad")}}} end
@@ -279,7 +290,10 @@ def main():
         assert(not button() and #LEAKS==0)
         for id=1,H.limit+1 do send("UNIT_SPELLCAST_START","target",nil,id) end
         assert(#H.Recent()==H.limit and H.Recent()[H.limit].spell==2)
+        assert(FX.spellSeen(1) and FX.spellSeen(68), "eviction erased spell evidence")
         assert(H.RecentCastersOf(1)[1]==nil and #LEAKS==0)
+        assert(find(C.BookSpellModel.ofCreature(4),"spell:1").right:find("This session"))
+        assert(find(WC.Pages.Resolve("spell:1").items,"npc:4"))
         -- Post-combat, target-change, nameplate and updatedAuraInstanceIDs scans
         local aurasByUnit = {
             player = { HARMFUL = { { spellId = 5416, isHarmful = true, sourceUnit = "target" } } },

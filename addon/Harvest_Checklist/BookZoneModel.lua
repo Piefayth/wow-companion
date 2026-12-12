@@ -12,9 +12,52 @@ local Zone = WC.Kept("HarvestChecklist/BookZoneModel")
 C.BookZoneModel = Zone
 
 Zone.FREQUENCY = { [1] = "daily", [2] = "weekly" }
--- A quest's page: ours first, in the page's one order (what it is, who gives and takes it, what it
--- gives, what it asks, the creatures for it, where it was done and where the map put it), then what
--- other players recorded (Zone.claimQuestSections)
+local function personal(Q)
+	local who = Q and (Q.handin[me()] or Q.turnin[me()]) and me()
+	if Q and not who then
+		local best
+		for c, h in pairs(Q.handin) do if not best or (h.t or 0) > best then who, best = c, h.t or 0 end end
+		if not who then for c, tn in pairs(Q.turnin) do if not best or (tn.t or 0) > best then who, best = c, tn.t or 0 end end end
+	end
+	local h, tn = who and Q.handin[who], who and Q.turnin[who]
+	if h and tn and h.t and tn.t and tn.t < h.t then tn = nil end -- a turn-in before the window: another time's
+	local whose = who and who ~= me() and "another character" or ""
+	return h, tn, whose
+end
+
+local function rewardFacts(c, ti)
+	local level, off = R.PlayerLevel(), R.PlayerXPDisabled()
+	local capped = level and level >= 60
+	local function observed(field, format)
+		if not level or level <= 0 then return end
+		local lo, hi
+		for _, o in ipairs(ti and ti.obs or {}) do
+			local n = o[field]
+			if not o.legacy and o.level == level and n and n >= 0
+				and (capped or off ~= nil and off == o.xpDisabled)
+				and (field ~= "xp" or off == false and not o.maxLevel) then
+				lo, hi = math.min(lo or n, n), math.max(hi or n, n)
+			end
+		end
+		if lo then return lo == hi and format(lo) or format(lo) .. " to " .. format(hi) end
+	end
+	local rows = {}
+	local function xp(n) return WC.Style.Count(n) .. " XP" end
+	local function coin(n) return money(n, true) end
+	if not capped and not off then
+		local seen = observed("xp", xp)
+		if seen or c and (c.xp or 0) > 0 then
+			rows[1] = WC.Row.Fact{ key="reward:xp", name=seen and "XP seen at " .. level or "Base experience", right=seen or xp(c.xp) }
+		end
+	end
+	local listed = c and c.money
+	local seen = listed == nil and observed("money", coin)
+	if seen or listed and listed > 0 then
+		rows[#rows+1] = WC.Row.Fact{ key="reward:coin", name=seen and "Coin seen at " .. level or "Coin", icon=COIN_ICON, right=seen or coin(listed) }
+	end
+	return rows
+end
+
 function Zone.questSections(q)
 	local out = {}
 	local pmap, px, py = player()
@@ -38,31 +81,23 @@ function Zone.questSections(q)
 	table.sort(takes, byDistance)
 	section("Given by", gives)
 	section("Handed in at", takes)
-	-- what it gave and took, as one character's records say: this character's newest reward window
-	-- (what it offered, what its hand-in took) and their turn-in after it (the coin and experience it
-	-- paid them, at their level); with none of theirs, another character's, the section saying so
-	local who = Q and (Q.handin[me()] or Q.turnin[me()]) and me()
-	if Q and not who then
-		local best
-		for c, h in pairs(Q.handin) do if not best or (h.t or 0) > best then who, best = c, h.t or 0 end end
-		if not who then for c, tn in pairs(Q.turnin) do if not best or (tn.t or 0) > best then who, best = c, tn.t or 0 end end end
-	end
-	local h, tn = who and Q.handin[who], who and Q.turnin[who]
-	if h and tn and h.t and tn.t and tn.t < h.t then tn = nil end -- a turn-in before the window: another time's
-	local whose = who and who ~= me() and "another character" or ""
-	rows = {}
-	local function items(list, words, keyPrefix)
+	local h, _, whose = personal(Q)
+	local c, ti = C.Claims.Quest(q), C.Claims.TurnIn(q)
+	rows = rewardFacts(c, ti)
+	local function items(mine, cached, prefix)
 		local ids = {}
-		for id in pairs(list or {}) do ids[#ids + 1] = id end
+		for id in pairs(mine or {}) do ids[#ids + 1] = id end
 		table.sort(ids)
-		for _, id in ipairs(ids) do
-			local n = list[id]
-			rows[#rows + 1] = itemRow(id, join("  ", words, n > 1 and ("x%d"):format(n) or nil), { key = keyPrefix .. id })
+		local function add(id, n)
+			rows[#rows+1] = itemRow(id, n and n > 1 and ("x%d"):format(n) or "", {key=prefix .. id})
+		end
+		for _, id in ipairs(ids) do add(id, mine[id]) end
+		for _, it in ipairs(cached or {}) do
+			if not (mine and mine[it.item]) then add(it.item, it.count) end
 		end
 	end
+	items(h and h.rewards, c and c.items, "reward:item:")
 	if h then
-		items(h.rewards, nil, "q:reward:")
-		items(h.choices, "a choice", "q:choice:")
 		local cs = {}
 		for id in pairs(h.currencies or {}) do cs[#cs + 1] = id end
 		table.sort(cs)
@@ -73,22 +108,29 @@ function Zone.questSections(q)
 		for spell in tostring(h.spells or ""):gmatch("%d+") do
 			spell = tonumber(spell)
 			rows[#rows + 1] = { key = "q:spell:" .. spell, name = R.SpellName(spell) or "A spell the game has not sent yet",
-				icon = R.SpellIcon(spell) or NO_ICON, right = "", link = { spell = spell } }
+				icon = R.SpellIcon(spell) or NO_ICON, right = "", link = { spell = spell }, go = P.spell(spell) }
 		end
 		if (h.skill or 0) > 0 then rows[#rows + 1] = { key = "q:skill", name = "Skill points", right = tostring(h.skill) } end
 	end
-	local coin = (tn and tn.coin) or (h and h.coin)
-	if (coin or 0) > 0 then rows[#rows + 1] = { key = "q:coin", name = "Coin", right = money(coin), icon = COIN_ICON } end
-	local xp = (tn and tn.xp) or (h and h.xp)
-	if (xp or 0) > 0 then rows[#rows + 1] = { key = "q:xp", name = "Experience", right = tostring(xp) } end
-	section("Gives", rows, whose)
+	section("Rewards", rows, whose)
+	rows = {}
+	items(h and h.choices, c and c.choices, "reward:choice:")
+	section("Choose one", rows, whose)
+	rows = {}
+	for i, rep in ipairs(ti and ti.rewards or {}) do
+		rows[#rows+1] = WC.Row.Door{ key="reward:rep:" .. rep.faction .. ":" .. i,
+			name=R.FactionName(rep.faction) or ("Faction " .. rep.faction),
+			right=rep.amount and ("%+d rep"):format(rep.amount) or WC.Style.UNKNOWN,
+			atlas="poi-town", go=P.thing("faction:" .. rep.faction) }
+	end
+	section("Reputation", rows, "")
 	rows = {}
 	items(h and h.took, nil, "q:took:")
 	section("Asks", rows, whose ~= "" and whose or nil)
 	-- the creatures whose tooltips named it
 	rows = {}
 	for npc in pairs(Q and Q.creatures or {}) do
-		local e = Store.book.npcs[npc]
+		local e = Store.catalogue.npcs[npc]
 		if e then
 			local here = pmap and e.maps[pmap]
 			rows[#rows + 1] = P.thingRow(e, here and pmap or nil, here and true or false, px, py)
@@ -131,15 +173,16 @@ function Zone.questSections(q)
 			out[#out + 1] = s2
 		end
 	end
-	local ORDER = { Quest = 1, ["Given by"] = 2, ["Handed in at"] = 3, Gives = 4, ["Turn-in payouts"] = 5, Asks = 6, Actions = 7, ["For it"] = 8, Where = 9 }
+	local ORDER = { Quest = 1, ["Given by"] = 2, ["Handed in at"] = 3, Rewards = 4, ["Choose one"] = 5, Reputation = 6, Asks = 7, Actions = 8, ["For it"] = 9, Where = 10 }
 	for i, s2 in ipairs(out) do s2.at = i end
 	table.sort(out, function(a, b)
-		local x, y = ORDER[a.label] or 8, ORDER[b.label] or 8
+		local x, y = ORDER[a.label] or 11, ORDER[b.label] or 11
 		if x ~= y then return x < y end
 		return a.at < b.at
 	end)
-	if Q or #theirs > 0 then
-		local words = join(" and ", Q and "your play" or nil, #theirs > 0 and "other players' records" or nil)
+	local external = c or ti or #theirs > 0
+	if Q or external then
+		local words = join(" and ", Q and "your play" or nil, external and "other players' records" or nil)
 		out[#out + 1] = { label = "How we know", right = "", how = true, rows = { { key = "how", kind = "door", name = "From " .. words, right = "", icon = NOTE_ICON,
 			go = P.thing("questknown:" .. q) } } }
 	end
@@ -149,6 +192,14 @@ end
 function Zone.questHowSections(q)
 	local rows = {}
 	local Q = B.Quest(Store.book, q)
+	local h, tn, whose = personal(Q)
+	local xp, coin = tn and tn.xp or h and h.xp, tn and tn.coin or h and h.coin
+	if xp or coin and coin >= 0 then
+		rows[#rows+1] = WC.Row.Fact{ key="qhow:personal",
+			name=whose ~= "" and (tn and "Other character's turn-in" or "Other character's offer")
+				or (tn and "Your last turn-in" or "Your reward window"),
+			right=join("  ", xp and WC.Style.Count(xp) .. " XP", coin and coin >= 0 and money(coin,true) or nil) }
+	end
 	if Q then rows[#rows + 1] = { key = "qhow:yours", note = "What your characters took, did and handed in comes from your play." } end
 	local c = C.Claims.Quest(q)
 	local s = c and C.Claims.Source(c.build, "quests.enUS")
@@ -170,6 +221,28 @@ function Zone.questHowSections(q)
 	end
 	local ti = C.Claims.TurnIn(q)
 	if ti and (#ti.obs > 0 or #ti.rewards > 0) then
+		for _, o in ipairs(ti.obs) do
+			local cond = join(", ", o.level and ("lvl " .. o.level) or nil,
+				o.race,
+				Fmt.SIDE[o.side or ""],
+				o.legacy and "Legacy" or nil,
+				o.diplomat and ("Diplomat " .. o.diplomat) or nil,
+				o.maxLevel and "max level" or nil,
+				o.xpDisabled and "XP off" or nil)
+			local pay = join("  ", o.xp and o.xp >= 0 and ("%d XP"):format(o.xp) or nil,
+				o.money and o.money >= 0 and money(o.money, true) or nil,
+				o.repFrom and ("rep via " .. o.repFrom) or nil,
+				o.sources and o.sources > 0 and ("%d+ players"):format(o.sources) or nil)
+			rows[#rows + 1] = { key = "cq:ti:" .. o.idx, name = cond ~= "" and cond or "Turn-in", right = pay }
+			for ri, r in ipairs(o.rep) do
+				local fname = R.FactionName(r.faction) or ("Faction " .. r.faction)
+				local rwords = join(", ", r.change and ("%s%d rep"):format(r.change >= 0 and "+" or "", r.change) or nil,
+					r.bonus and ("%+d bonus"):format(r.bonus) or nil,
+					r.to and ("to %d"):format(r.to) or nil)
+				rows[#rows + 1] = { key = "cq:tirep:" .. o.idx .. ":" .. ri .. ":" .. r.faction,
+					name = "  " .. fname, right = rwords, atlas = "poi-town", go = P.thing("faction:" .. r.faction) }
+			end
+		end
 		local src = 0
 		for _, o in ipairs(ti.obs) do src = math.max(src, o.sources or 0) end
 		rows[#rows + 1] = { key = "qhow:turnin", note = ("Turn-in payout and faction reward records come from %s."):format(
@@ -456,7 +529,7 @@ end
 -- asked of the server at once), till then theirs
 function Zone.zoneQuestRows(map)
 	local out = {}
-	for _, z in ipairs(C.Claims.QuestsOn(map)) do
+	for _, z in ipairs(C.Claims.QuestsOn(map, Store.book.quests)) do
 		local q, c = z.quest, C.Claims.Quest(z.quest)
 		out[#out + 1] = { key = "quest:" .. q, quest = q, name = c and c.title or "A quest the game has not sent yet", atlas = ART.quest,
 			right = join("  ", c and c.level and c.level > 0 and ("level %d"):format(c.level) or nil, z.area and (R.AreaName(z.area) or ("area %d"):format(z.area)) or nil,
@@ -578,54 +651,6 @@ function Zone.standingWords(factionId)
 	return nil
 end
 
-local function claimQuestTurnInRows(ti, out)
-	if not ti then return end
-	if #ti.rewards > 0 then
-		local gives
-		for _, s in ipairs(out) do if s.label == "Gives" then gives = s break end end
-		if not gives then
-			gives = { label = "Gives", right = "", rows = {} }
-			out[#out + 1] = gives
-		end
-		for i, r in ipairs(ti.rewards) do
-			local fname = R.FactionName(r.faction) or ("Faction " .. r.faction)
-			local val = r.amount and ("%s%d rep"):format(r.amount >= 0 and "+" or "", r.amount)
-				or (r.tier and ("tier %d"):format(r.tier)) or "reputation"
-			local note = r.override and ("override %d"):format(r.override) or (r.tier and ("tier %d"):format(r.tier)) or nil
-			local st = Zone.standingWords(r.faction)
-			gives.rows[#gives.rows + 1] = { key = "cq:rewrep:" .. i .. ":" .. r.faction, name = fname,
-				right = join("  ", val, note and ("(%s)"):format(note) or nil, st and ("now " .. st) or nil),
-				atlas = "poi-town", go = P.thing("faction:" .. r.faction) }
-		end
-	end
-	if #ti.obs > 0 then
-		local prows = {}
-		for _, o in ipairs(ti.obs) do
-			local cond = join(", ", o.level and ("lvl " .. o.level) or nil,
-				o.race,
-				Fmt.SIDE[o.side or ""],
-				o.legacy and "Legacy" or nil,
-				o.diplomat and ("Diplomat " .. o.diplomat) or nil,
-				o.maxLevel and "max level" or nil,
-				o.xpDisabled and "XP off" or nil)
-			local pay = join("  ", o.xp and o.xp > 0 and ("%d XP"):format(o.xp) or nil,
-				o.money and o.money > 0 and money(o.money) or nil,
-				o.repFrom and ("rep via " .. o.repFrom) or nil,
-				o.sources and o.sources > 0 and ("%d+ players"):format(o.sources) or nil)
-			prows[#prows + 1] = { key = "cq:ti:" .. o.idx, name = cond ~= "" and cond or "Turn-in", right = pay }
-			for ri, r in ipairs(o.rep) do
-				local fname = R.FactionName(r.faction) or ("Faction " .. r.faction)
-				local rwords = join(", ", r.change and ("%s%d rep"):format(r.change >= 0 and "+" or "", r.change) or nil,
-					r.bonus and ("+%d bonus"):format(r.bonus) or nil,
-					r.to and ("to %d"):format(r.to) or nil)
-				prows[#prows + 1] = { key = "cq:tirep:" .. o.idx .. ":" .. ri .. ":" .. r.faction,
-					name = "  " .. fname, right = rwords, atlas = "poi-town", go = P.thing("faction:" .. r.faction) }
-			end
-		end
-		out[#out + 1] = { label = "Turn-in payouts", right = tostring(#ti.obs), rows = prows }
-	end
-end
-
 function Zone.claimQuestSections(q, gives, takes)
 	local out = {}
 	local c = C.Claims.Quest(q)
@@ -646,19 +671,20 @@ function Zone.claimQuestSections(q, gives, takes)
 	if c then
 		if c.level then questFacts[#questFacts + 1] = { key = "cq:level", kind = "fact", name = "Level", right = c.minLevel and c.minLevel ~= c.level and ("%d, taken from %d"):format(c.level, c.minLevel) or tostring(c.level) } end
 		-- its log zone (the game's name of the area), whether it is for this character's race (when it is for
-		-- some races only), its experience (the pack's, from the client's QuestXP)
+		-- some races only)
 		if c.zone then questFacts[#questFacts + 1] = { key = "cq:zone", kind = "fact", name = "Log zone", right = R.AreaName(c.zone) or ("Area %d"):format(c.zone) } end
 		if c.races and c.races ~= "*" then
 			local ours = C.Claims.ForRace(c.races, R.PlayerRace())
 			questFacts[#questFacts + 1] = { key = "cq:race", kind = "fact", name = "Race", right = ours and "yours" or ours == false and "not yours" or "some races" }
 		end
-		if c.xp then questFacts[#questFacts + 1] = { key = "cq:xp", kind = "fact", name = "Experience", right = tostring(c.xp) } end
 		if Fmt.SIDE[c.side or ""] then questFacts[#questFacts + 1] = { key = "cq:side", kind = "fact", name = "Side", right = Fmt.SIDE[c.side] } end
 		for _, pq in ipairs(c.prev) do
-			questLinks[#questLinks + 1] = { key = "cq:prev:" .. pq, name = questTitle(pq) or "A quest the game has not sent yet", right = "before it",
+			if FX.questSeen(pq) then
+				questLinks[#questLinks + 1] = { key = "cq:prev:" .. pq, name = questTitle(pq) or "A quest the game has not sent yet", right = "before it",
 				atlas = ART.quest, link = { quest = pq }, go = P.thing("quest:" .. pq) }
+			end
 		end
-		if c.next then
+		if c.next and FX.questSeen(c.next) then
 			questLinks[#questLinks + 1] = { key = "cq:next", name = questTitle(c.next) or "A quest the game has not sent yet", right = "after it",
 				atlas = ART.quest, link = { quest = c.next }, go = P.thing("quest:" .. c.next) }
 		end
@@ -685,11 +711,6 @@ function Zone.claimQuestSections(q, gives, takes)
 	if #questRows > 0 then out[#out + 1] = { label = "Quest", right = "", rows = questRows } end
 	if #askRows > 0 then out[#out + 1] = { label = "Asks", right = tostring(#askRows), rows = askRows } end
 	if c then
-		local rows = {}
-		for _, it in ipairs(c.items) do rows[#rows + 1] = itemRow(it.item, it.count > 1 and ("x%d"):format(it.count) or "", { key = "cq:item:" .. it.item }) end
-		for _, it in ipairs(c.choices) do rows[#rows + 1] = itemRow(it.item, join("  ", "a choice", it.count > 1 and ("x%d"):format(it.count) or nil), { key = "cq:choice:" .. it.item }) end
-		if c.money and c.money > 0 then rows[#rows + 1] = { key = "cq:money", name = "Coin", right = money(c.money), icon = COIN_ICON } end
-		if #rows > 0 then out[#out + 1] = { label = "Gives", right = "", rows = rows } end
 		local function others(list, ours, label)
 			local have = {}
 			for _, r in ipairs(ours) do if r.e then have[keyOf(r.e)] = true end end
@@ -730,7 +751,6 @@ function Zone.claimQuestSections(q, gives, takes)
 		addHidden(hq.offers, "Given by", "offered inside")
 		addHidden(hq.takes, "Handed in at", "turned in inside")
 	end
-	claimQuestTurnInRows(ti, out)
 	return out
 end
 

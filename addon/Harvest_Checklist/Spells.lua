@@ -19,7 +19,7 @@ end
 
 function S.HasAny()
 	local db, mine = packs()
-	return db ~= nil or mine ~= nil
+	return db ~= nil or mine ~= nil or C.SpellRecent and next(C.SpellRecent.evidence) ~= nil
 end
 
 local function copy(values)
@@ -56,6 +56,13 @@ end
 function S.Has(id)
 	local db, mine = packs()
 	return (db and db.spells[id] or mine and mine.bySpell[id]) ~= nil
+end
+
+-- Client names, effect flags and talent membership alone do not establish use.
+function S.Observed(id)
+	local _, mine = packs()
+	return C.SpellRecent and C.SpellRecent.evidence[id] ~= nil
+		or mine and mine.bySpell[id] and observedKinds(mine, id, mine.bySpell[id]) > 0
 end
 
 function S.Name(id)
@@ -134,10 +141,11 @@ function S.Each(visit)
 	local catalog = db and db.spells or empty
 	local observed = mine and mine.bySpell or empty
 	for id, raw in pairs(catalog) do
-		visit(id, raw[1], raw[2].kinds, observed[id] ~= nil, raw[2].subtext)
+		local flags = observed[id] and observedKinds(mine, id, observed[id]) or 0
+		visit(id, raw[1], bit.bor(raw[2].kinds, flags), flags > 0, raw[2].subtext)
 	end
 	for id, rows in pairs(observed) do
-		if not catalog[id] then visit(id, nameOf(id), observedKinds(mine, id, rows), true) end
+		if not catalog[id] and observedKinds(mine, id, rows) > 0 then visit(id, nameOf(id), observedKinds(mine, id, rows), true) end
 	end
 end
 

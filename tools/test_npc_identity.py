@@ -38,6 +38,7 @@ local function event(ev,arg)
 end
 local function drain()
  for i=1,80000 do
+  clock=clock+1/60
   local any=false
   for _,fr in ipairs(FRAMES) do if fr:IsShown() and fr.scripts.OnUpdate then fr.scripts.OnUpdate(fr,.05);any=true end end
   if not any then return end
@@ -51,7 +52,7 @@ end
 local function scored()
  -- Normal page work supplies a deadline. Drive just its scoring slice with an unexpired clock.
  local oldclock=debugprofilestop;debugprofilestop=function() return -1 end
- for i=1,80 do if not f.job then break end; c.BookStore.searchWork() end
+ for i=1,80 do if not f.job then break end; c.BookStore.frameNo=i; c.BookStore.searchWork() end
  debugprofilestop=oldclock; assert(not f.job,"query did not complete")
 end
 c.Read();drain();assert(f.built)

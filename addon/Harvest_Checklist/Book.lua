@@ -1,16 +1,4 @@
--- The Compendium's rules (no game calls; property-tested: python -I tools/guard.py tools/test_book.py): what
--- Harvest saw, by thing, browsed as lists (the player, 2026-12-04: "an in-game wowhead that
--- self discovers and guides you to fill in gaps"; "browsing from the map grid is just not a
--- particularly useful interface"). Harvest's records, folded one at a time (B.Add); beside them,
--- never folded in, what other players recorded (B.Claim: Claims.lua's claims), which makes an
--- entry for a thing Harvest never saw, "unseen" until a record of ours names it (the player:
--- "the compendium still should distinguish between seen/unseen, even if subtly"). An entry's kind,
--- services and quests count its claims, and B.Claimed says a fact of theirs (a need answered by
--- it, as Repair's); an unseen entry's one gap is a visit, and none for a creature or an object, so
--- To do never floods with every mob others killed. Where a
--- creature stands is Places.lua's T.Places from Harvest's records alone; the window
--- (BookTab.lua) asks it and the names.
---
+-- B.Add owns only personal observations. Catalogue queries receive joined views from BookStore.
 -- An entry, by creature ID ({ npc }) or object ID ({ object }):
 --   maps      uiMapID -> the server's time it was last recorded there (any record of it there)
 --   first, last   the server's times it was first and last recorded
@@ -66,12 +54,6 @@
 --             (the research pass, 2026-12-04: 71 gossip lines named services no window had)
 --   points    an object's: uiMapID -> { { x, y }, ... }, where the player stood as it was opened
 --             or stood at (thousandths of the map, one per whole thousandth): within reach of it
---   claims    what other players recorded of it (Claims.lua: EG Link's records and Drop Tables'
---             counts, B.Claim), never a record of ours: names, services, quests given and taken,
---             wares, lessons, where they stood, what its corpses held; kept beside, never folded
---             into the fields above
---   unseen    true while claims alone know it: no record of Harvest's has named it. Its maps are
---             the claims' until a record of ours comes, which makes it seen and its maps ours
 local B = {}
 HarvestChecklist = HarvestChecklist or {}
 HarvestChecklist.Book = B
@@ -197,8 +179,7 @@ local GATHER = { herb = 182, mine = 186 }
 -- nothing hidden is whole
 local WHOLE = { gossip = true, greeting = true }
 
--- a new entry, a creature's or an object's: every field a record or a claim may fill, empty
-local function blank(npc, object)
+function B.blank(npc, object)
 	return npc and { npc = npc, maps = {}, windows = {}, offers = {}, handins = {}, kills = 0, corpses = 0, empty = 0 }
 		or { object = object, maps = {}, opened = 0, points = {}, gave = {}, windows = {}, offers = {}, handins = {} }
 end
@@ -206,36 +187,12 @@ local function entry(b, npc, object)
 	local t, id = npc and b.npcs or b.objects, npc or object
 	local e = t[id]
 	if not e then
-		e = blank(npc, object)
+		e = B.blank(npc, object)
 		t[id] = e
-	elseif e.unseen then
-		-- a record of ours names one only claims knew: seen now, its maps ours alone
-		e.unseen, e.maps = nil, {}
 	end
 	return e
 end
 
--- Claims of a thing (Claims.lua's npc or object claim: what other players recorded) kept beside its
--- entry; one Harvest never recorded is made, unseen, on the maps the claims put it on (where its
--- players stood at it: its window's, else where it died, else where they walked up to it, and the maps
--- Drop Tables counted its kills on). Returns the entry.
-function B.Claim(b, kind, id, c)
-	local t = kind == "npc" and b.npcs or b.objects
-	local e = t[id]
-	if not e then
-		e = kind == "npc" and blank(id) or blank(nil, id)
-		e.unseen = true
-		t[id] = e
-	end
-	e.claims = c
-	if e.unseen then
-		e.maps = {}
-		for _, pts in ipairs({ c.points or {}, c.died or {}, c.near or {}, c.drops and c.drops.maps or {}, c.drops and c.drops.cells or {} }) do
-			for map in pairs(pts) do e.maps[map] = e.maps[map] or 0 end
-		end
-	end
-	return e
-end
 -- a fact of B.FACTS that other players' records say (Claims: whether a vendor repairs, a trainer's
 -- kind); nil when none says; only ever shown as theirs
 local CLAIMED = { repair = "repairs", trainerType = "trainerType" }
@@ -505,6 +462,13 @@ byKind.dialog = function(b, rec, time, character, kind)
 	if rec.what then firstUse(e, rec.what, time) end
 	return "npc", rec.id
 end
+byKind.interaction = function(b, rec, time)
+	if rec.src ~= "npc" or not (rec.id and rec.what) then return end
+	local e = entry(b, rec.id)
+	seen(e, rec, time)
+	firstUse(e, rec.what, time)
+	return "npc", rec.id
+end
 byKind.recipes = function(b, rec, time, character, kind)
 	-- the recipes each character knows (a profession window's list): b.recipes[character][spell]
 	b.recipes = b.recipes or {}
@@ -718,19 +682,17 @@ byKind.encounter = function(b, rec, time)
 	if type(rec.creatures) == "string" then for n in rec.creatures:gmatch("%d+") do bosses[#bosses + 1] = tonumber(n) end end
 	local side, id
 	for _, npc in ipairs(bosses) do
-		local e = b.npcs[npc]
-		if e then
-			e.encounters = e.encounters or {}
-			local f = e.encounters[rec.id] or { n = 0, won = 0, difficulty = {} }
-			e.encounters[rec.id] = f
-			f.n = f.n + 1
-			if rec.won then f.won = f.won + 1 end
-			if rec.difficulty then f.difficulty[rec.difficulty] = (f.difficulty[rec.difficulty] or 0) + 1 end
-			if rec.size and newer(f, time) then f.size, f.t = rec.size, time end
-			side, id = "npc", npc
-		end
+		local e = entry(b, npc)
+		e.encounters = e.encounters or {}
+		local f = e.encounters[rec.id] or { n = 0, won = 0, difficulty = {} }
+		e.encounters[rec.id] = f
+		f.n = f.n + 1
+		if rec.won then f.won = f.won + 1 end
+		if rec.difficulty then f.difficulty[rec.difficulty] = (f.difficulty[rec.difficulty] or 0) + 1 end
+		if rec.size and newer(f, time) then f.size, f.t = rec.size, time end
+		side, id = "npc", npc
 	end
-	return side, id
+	return side, id, bosses
 end
 -- What a map showed of itself, as Blizzard's world map reads it (Harvest's Taxis.lua and Pois.lua):
 -- b.taxis[map][character] = that character's newest list of the map's flight points { rows = { { node,

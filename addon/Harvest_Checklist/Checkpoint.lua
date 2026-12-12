@@ -24,7 +24,7 @@ local R = C.Game
 local K = {}
 C.Checkpoint = K
 
-K.FORMAT = 8 -- creature observations retain their journal chunk sequence
+K.FORMAT = 9 -- verified interaction positions are part of the personal prefix
 local PAGE = 1024 -- fields a page holds, about (one page is one call of the client's to encode or decode)
 local INLINE = 256 -- fields of a table written whole in its holder's row, at most
 local SPLIT = 512 -- fields a row holds, at most
@@ -34,8 +34,8 @@ local STEP = 256 -- fields walked between looks at the clock
 -- done, or true, nil, why when it could not be written (a page that would not pack). The root's own row
 -- is plain (its values that are no table); its tables are parts ({ key, get }, in the order written):
 -- each taken (get()) as its turn comes, written whole, its last rows packed into a page as it ends and
--- then released(key), which ends the slice (the rest of the frame to what waited on it). Each owner holds its part immutable until release.
-function K.Writer(plain, parts, released)
+-- The live drain waits until all parts are written.
+function K.Writer(plain, parts)
 	local spent, steps = nil, 0
 	local function pause()
 		steps = steps + 1
@@ -106,7 +106,6 @@ function K.Writer(plain, parts, released)
 			nodes = nodes + 1
 			visit(part[2](), nodes, 1, part[1])
 			if #rows > 0 then pack() end
-			released(part[1])
 			coroutine.yield()
 		end
 		out.nodes = nodes

@@ -7,7 +7,7 @@ of the whole journal, table for table; and a checkpoint of another format, insta
 
 Each run a random journal (harness_compendium's) of at least two chunks: read whole (A); read up to a
 cut, the checkpoint written after that read, a live record arriving meanwhile (held, then folded after
-it), other players' claims applied as soon as the book is written; then a new session's read of the
+it), external queries leaving the personal fold unchanged; then a new session's read of the
 whole journal from it (B), and one of the chunks up to the cut (folding none, writing none). The
 checkpoints A and B wrote are read back and compared, and every map whose ground the restore brought has
 its stamp grown (what was laid from the ground before is laid again). First, trees whose nodes end on every
@@ -29,7 +29,7 @@ function WRITER(tree)
 	for k, v in pairs(tree) do
 		if type(v) == "table" then parts[#parts + 1] = { k, function() return v end } else plain[k] = v end
 	end
-	return HarvestChecklist.Checkpoint.Writer(plain, parts, function() end)
+	return HarvestChecklist.Checkpoint.Writer(plain, parts)
 end
 -- a checkpoint's pages read back whole
 function READ(saved)
@@ -179,7 +179,7 @@ assert(#problems == 1, #problems .. " problems: " .. table.concat(problems, " / 
 assert(problems[1]:find("would not pack"), problems[1])
 assert(c.LoadLog.read.kept.error and not c.LoadLog.read.kept.ended)
 assert(HarvestChecklistDB.checkpoint == last, "the last checkpoint replaced")
-assert(not c.Holding("book"), "the book held after a failed write")
+assert(c.Ready(), "publication lost after a failed write")
 FRAMES_UNTIL(function() return c.BookIndex.claimsDone end, 200000)
 """
 
@@ -275,13 +275,32 @@ def main():
             TREE(a)
             assert(not a.solved and not b.solved)  -- mutable answers are independent of the fold
             same(a, b)
-            -- claims applied over the live book (as soon as the book was written), none into the book written
-            FRAMES_UNTIL(function() return HarvestChecklist.BookIndex.claimsDone end, 200000)
-            local claimed = false
-            for _, set in ipairs({ HarvestChecklist.BookStore.book.npcs, HarvestChecklist.BookStore.book.objects }) do
-                for _, e in pairs(set) do claimed = claimed or e.claims ~= nil end
+            local c = HarvestChecklist
+            local store = c.BookStore
+            same(b.book, store.book)
+            same(b.places, c.Facts())
+            for _, kind in ipairs({"npc", "object"}) do
+                for _, id in ipairs(c.Claims.Ids(kind)) do
+                    local e = store.entry(kind, id)
+                    assert(store.entryOf(kind .. ":" .. id) == e)
+                    if e then
+                        c.BookIndex.answersOf(e)
+                        for map in pairs(e.maps) do store.placeOf(e, map) end
+                    end
+                end
             end
-            assert(claimed, "no claim was applied")
+            FRAMES_UNTIL(function() return c.BookIndex.claimsDone end, 200000)
+            assert(next(store.catalogue.npcs))
+            store.sliceEnd = math.huge
+            store.solve()
+            for npc, e in pairs(store.catalogue.npcs) do
+                for map in pairs(e.maps) do
+                    local m = c.Map(map)
+                    if m then c.Places.Occupancy(c.Facts(), map, m, npc) end
+                end
+            end
+            same(b.book, store.book)
+            same(b.places, c.Facts())
             for _, set in ipairs({ b.book.npcs, b.book.objects }) do
                 for id, e in pairs(set) do assert(e.claims == nil and not e.unseen, "a claim in the book written: " .. id) end
             end""")
