@@ -27,46 +27,46 @@ local SPINE = 34 -- the rows' indent: room for the vine and its joints
 -- another continent, an instance). Every view of an errand says it so (E.Away), the panel's too.
 function E.Away(e)
 	if not E.Where(e) then return "" end
+	if WC.Aim and WC.Aim.Arrived("errands", e.id) then return "Arrived" end
 	local m = E.Measured(e.id)
 	if not m then return "…" end
 	return m.yards and S.Yards(m.yards) or ""
 end
 local away = E.Away
--- a step's place, as a key: steps at one resolved spot (e.at, matching Route.lua) or place in a row are one stop
-local function placeKey(e)
-	local w = e.at
-	if w and w.map and w.x and w.y then
-		return ("at:%d:%.2f:%.2f"):format(w.map, w.x, w.y)
-	end
+-- Solved steps carry the solver's destination identity. An unresolved
+-- request names its source. Anonymous pins belong to their own step.
+local function placeKey(e, w)
+	if w and w.stop then return w.stop end
 	local p = e.place or {}
-	if p.npc then return "npc:" .. p.npc end
-	if p.object then return "object:" .. p.object end
-	if p.sells then return "sells:" .. p.sells end
-	if p.nearest then return "nearest:" .. p.nearest .. ":" .. tostring(p.line or "") end
-	if p.map then return ("point:%s:%d:%d"):format(p.map, math.floor((p.x or 0) + 0.5), math.floor((p.y or 0) + 0.5)) end
-	return "step:" .. e.id
+	if not w then return "step:" .. e.id end
+	if w.surfaces or w.z or w.p or not (w.map and w.x and w.y) then return w.key or "step:" .. e.id end
+	local owner = p.npc and "npc:" .. p.npc or p.object and "object:" .. p.object
+		or p.sells and "sells:" .. p.sells or p.nearest
+	if not owner then return w.key or "step:" .. e.id end
+	return table.concat({owner, p.line or "", w.service or p.service or "", w.npc or "", w.object or "",
+		w.map, ("%.17g"):format(w.x), ("%.17g"):format(w.y)}, ":")
 end
 -- a plan's stops: { { n, key, name, steps = { e, ... }, done (every step done), where } } in step order
 -- (E.Stops, the panel's pages' too)
 function E.Stops(plan)
 	local stops = {}
 	for _, e in ipairs(E.Plan(plan)) do
-		local key = placeKey(e)
+		local w = E.Where(e)
+		local key = placeKey(e, w)
 		local last = stops[#stops]
 		if not (last and last.key == key) then
-			local w = E.Where(e)
 			last = { n = #stops + 1, key = key, name = w and w.name or e.text, where = w, steps = {}, done = true }
 			stops[#stops + 1] = last
 		end
 		last.steps[#last.steps + 1] = e
-		if not e.doneAt then last.done = false end
+		if not e.doneAt then last.done, last.open = false, last.open or e end
 	end
 	return stops
 end
 local stopsOf = E.Stops
 -- the stop headed to: the one holding the plan's current step, else its first not done
 function E.HeadedTo(stops, plan)
-	local cur = plan and E.CurrentStep(plan)
+	local cur = plan and (E.CurrentStep(plan, true) or E.CurrentStep(plan))
 	if cur then
 		for _, s in ipairs(stops) do
 			for _, e in ipairs(s.steps) do if e == cur then return s end end
@@ -136,6 +136,10 @@ end
 local function panelLines(e, place, first, open)
 	local lines = { { text = place or "No place", kind = "title" } }
 	local st = e and E.State(e)
+	local quest = e and e.done and e.done.quest
+	if quest and not e.doneAt and quest.state == "turnedin" and WC.QuestState(quest.id) == "complete" then
+		lines[#lines + 1] = { text = "Objectives complete. Turn in the quest." }
+	end
 	if st then
 		lines[#lines + 1] = { text = S.StateRow.Coloured(st.words, st.tone), wrap = false }
 		lines[#lines + 1] = { text = "Progress", value = st.count or "" }
@@ -177,6 +181,7 @@ local function routeFrame()
 	route.frame = frame
 	return frame
 end
+-- A return to the same map after a crossing starts another stage.
 local function drawRoute(stops, chosen)
 	local frame = routeFrame()
 	local map = chosen and chosen.where and chosen.where.map
@@ -186,11 +191,15 @@ local function drawRoute(stops, chosen)
 	route.empty:SetShown(not map)
 	tool.linesTop = -(height + 12)
 	if not map then return route.view:Hide() end
-	local pts = {}
+	local pts, selected = {}, false
 	for _, s in ipairs(stops) do
 		local p = s.where
 		if p and p.map == map then
-			pts[#pts + 1] = { n = s.n, x = p.x, y = p.y, done = s.done, chosen = s == chosen }
+			selected = selected or s == chosen
+			pts[#pts + 1] = { n = s.n, x = p.x, y = p.y, done = s.done, chosen = s == chosen, key = s.key }
+		elseif p then
+			if selected then break end
+			pts = {}
 		end
 	end
 	route.view:Draw({ map = map, stops = pts }, tool.detailWidth, height)
@@ -207,7 +216,7 @@ local function planPlace(plan)
 	local place = { id = "plan:" .. plan, title = plan, planName = plan, indent = SPINE, empty = "All done" }
 	-- going in: the controller's cursor on the step headed to (done steps are stops too)
 	function place.cursor()
-		local cur = E.CurrentStep(plan)
+		local cur = E.CurrentStep(plan, true) or E.CurrentStep(plan)
 		return cur and "step:" .. cur.id or nil
 	end
 	function place.verbs() return { trackerVerb() } end
@@ -223,7 +232,7 @@ local function planPlace(plan)
 				if i == 1 then
 					-- the stop: in the title face, larger than its steps, its distance at its line's end
 					-- (its first step's: they stand at one place); its steps' rows leave theirs blank
-					row.label = { text = s.name or "A stop", right = away(s.steps[1]), big = true }
+					row.label = { text = s.name or "A stop", right = away(s.open or s.steps[1]), big = true }
 				end
 				out[#out + 1] = row
 			end
@@ -274,7 +283,7 @@ local function planPlace(plan)
 		local s = item and item.stop or place.to
 		drawRoute(stops, s)
 		selectErrand(item)
-		t:Lines(panelLines(item and item.e, s and (s.name or "A stop"), s and s.steps[1], s and openSteps(s)))
+		t:Lines(panelLines(item and item.e, s and (s.name or "A stop"), s and (s.open or s.steps[1]), s and openSteps(s)))
 	end
 	return place
 end
@@ -310,7 +319,7 @@ function front.items()
 			if s.done then done = done + 1 end
 		end
 		return WC.Row.Thing { key = "plan:" .. plan, name = plan, right = ("%d of %d"):format(done, #stops), plan = plan,
-			widget = { type = "slab", stops = states, next = to and (to.name or "A stop") or "Done", away = to and away(to.steps[1]) or "" },
+			widget = { type = "slab", stops = states, next = to and (to.name or "A stop") or "Done", away = to and away(to.open) or "" },
 			dest = { place = planPlace(plan) }, secondary = E.CurrentStep(plan, true) and { words = "Guide me", fn = function()
 				local e = E.CurrentStep(plan, true)
 				if e then E.Aim(e) end
@@ -344,7 +353,7 @@ function front.panel(t, item)
 		local stops = stopsOf(item.plan)
 		local to = headedTo(stops, item.plan)
 		drawRoute(stops, to)
-		return t:Lines(to and panelLines(nil, to.name or "A stop", to.steps[1], openSteps(to)) or {})
+		return t:Lines(to and panelLines(nil, to.name or "A stop", to.open, openSteps(to)) or {})
 	end
 	local e = item and item.e
 	local w = e and E.Where(e)

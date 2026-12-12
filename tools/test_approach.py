@@ -241,13 +241,26 @@ def shipped():
     for x, y, org in cases:
         origin = lua.table(c=1, x=-6815.1000976562 if org else -6830, y=813 if org else 746.63)
         speed = lua.table(run=11.199999809265 if org else 7, swim=4.7222218513489)
-        legs = finish(T.Plan(origin, lua.table(c=1, x=x, y=y), 0, known.__contains__, speed, lua.table(), "Horde"))
+        goal = lua.table(c=1, x=x, y=y)
+
+        def plan():
+            return T.Plan(origin, goal, 0, known.__contains__, speed, lua.table(), "Horde")
+
+        if org:
+            bare = plan()
+            check("3 stacked pin requires a floor", finish(bare) is None and bare.reason == T.UNKNOWN_FLOOR)
+            # Synthetic contact on the lower floor. A 35-yard contact here is on polygon 1848.
+            goal.surfaces = lua.table_from([lua.table(c=1, x=x, y=y, z=18, ze=0.1)])
+        legs = finish(plan())
         end = legs[len(legs)]
+        if org:
+            check("3 ends on the supplied lower surface", end.walk.endpoint.p == 1833)
         kinds = [legs[i].kind for i in range(1, len(legs) + 1)]
         check("3 to %.0f, %.0f: %s, ending there" % (x, y, kinds), (end.to.x, end.to.y) == (x, y) and
               (kinds == ["walk", "flight", "walk"] and legs[2].node == 23 if org else end.kind in ("walk", "bearing")))
     speed = lua.table(run=11.199999809265, swim=4.7222218513489)
-    job = T.Plan(lua.table(c=1, x=1650.4, y=-4417), lua.table(c=0, x=-14270.037, y=491.515), 0, known.__contains__, speed, lua.table(), "Horde")
+    # Start on the upper contact, above the lower passage at -3.
+    job = T.Plan(lua.table(c=1, x=1650.4, y=-4417, z=19), lua.table(c=0, x=-14270.037, y=491.515), 0, known.__contains__, speed, lua.table(), "Horde")
     legs = finish(job)
     kinds = [legs[i].kind for i in range(1, len(legs) + 1)] if legs else []
     check("3 errand 808's crossing: %s" % kinds, bool(legs) and "ride" in kinds and kinds[0] == "walk" and
@@ -257,10 +270,9 @@ def shipped():
         local x, y = 1670.7000732422, -4436.8999023438
         local held = {}
         while not T.Load(1, x, y, held) do end
-        local at
-        for z = -20, 80, 0.5 do local a = T.Locate(1, x, y, z) if a and a.p == 1891 then at = a break end end
-        if not at then return "no floor 1891 there" end
-        local job = T.Plan({ c = 1, x = x, y = y, a = at.a, p = at.p }, { c = 1, x = -415.94, y = -4928.79 }, 0, known,
+        local at = T.Locate(1, x, y, 18.5)
+        if not at or at.p ~= 1891 then return "no floor 1891 there" end
+        local job = T.Plan({ c = 1, x = x, y = y, a = at.a, p = at.p, dataset = at.dataset }, { c = 1, x = -415.94, y = -4928.79 }, 0, known,
             { run = 7, swim = 4.72 }, {}, "Horde")
         while not job.Step(function() return true end) do end
         local l = job.legs and job.legs[1]
@@ -269,22 +281,21 @@ def shipped():
     end""")
     said = steer(known.__contains__)
     check("3 from the auction house's floor to errand 989: %s" % said, said == "steered")
-    # Orgrimmar's gate: a deck (25.2, the client's collision) over the ground (9 there), walked east from its middle into
-    # its parapet with no height (the arrow sent the player along the ground under it, into the parapet, 2026-12-10)
+    # Gate deck over the lower mesh contact on tile 1832.
     gate = lua.eval("""function()
         local T = WC.Travel
         local x, y = 1444.8, -4420
         local held = {}
         while not T.Load(1, x, y, held) do end
         local at = T.Locate(1, x, y, 25.2)
-        local under = T.Locate(1, x, y, 9)
-        if not (at and under and at.p ~= under.p) then return "no deck over the ground there" end
+        local under = T.Locate(1, x, y, 12.980924425137)
+        if not (at and under and at.p == 5233 and under.p == 5265) then return "no deck over the ground there" end
         for i = 1, 304 do
             local w = y - i * .05
             at = T.Locate(1, x, w, nil, at)
             if not at then return "lost at " .. w end
-            local ground = T.Locate(1, x, w, 9.3)
-            if ground and at.p == ground.p then return "on the ground under the deck at " .. w end
+            local deck = T.Locate(1, x, w, 25.2)
+            if not deck or at.p ~= deck.p then return "left the verified deck at " .. w end
         end
         return "on the deck"
     end""")

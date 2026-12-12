@@ -1,5 +1,5 @@
 -- The nav capability (see Engine.lua, Capabilities): aim(map, x, y, label), release(),
--- travel(fromMap, fromX, fromY, toMap, toX, toY), jumps(), world(map, x, y), here(); nearest and
+-- travel(fromMap, fromX, fromY, toMap, toX, toY, fromPoint?, toPoint?), jumps(), world(map, x, y), here(); nearest and
 -- find are the Compendium's (Harvest_Checklist/Provide.lua). x and y are the 0-100 map coordinates
 -- players quote.
 
@@ -19,32 +19,25 @@ WC.Provide("nav", "builtin", {
 	end,
 }, { rank = 0 })
 
--- Polestar: the planner its arrow walks by (Nav/Travel.lua: travel times and the jumps), until our own
--- (WowCompanion_Travel's Plan.lua, which walks once the walking maps' step search is there); the arrow
--- and its waypoint are ours
--- (WowCompanion_Nav). GPL: called, never copied. Counts only while Polestar is loaded. No NPC, object
--- or quest of its Codex is read here. The planner's own data is not ours to vouch for: its lifts,
--- portals, class teleports and inns are placed from private servers' databases (Polestar's
--- THIRD_PARTY.md), the data the project bans (CLAUDE.md), so its times and jumps stand only until ours.
+-- Polestar estimates travel time. The walking provider resolves the final
+-- surface and arrival. An unavailable estimate says nothing about reachability.
 local function nav()
 	local N = Polestar and Polestar.Nav
 	return type(N) == "table" and N or nil
 end
 WC.Provide("nav", "Polestar", {
-	-- seconds of travel between two points by Polestar's planner (fromMap nil: from the player, the
-	-- Hearthstone included), or nil, "busy" (Polestar's planning budget for this frame is spent: ask
-	-- next frame) | "unreachable" (the planner found no way) | "unknown". Never its public
-	-- Nav.API.Estimate: when the planner finds no way, that returns the straight line at running speed
-	-- as if it were a time (Journey.Estimate), so a route ordered on it can cross what has no way.
-	-- Nav.EstimateTravel is the planner itself, nil when there is no way.
-	travel = function(fromMap, fromX, fromY, toMap, toX, toY)
+	-- Preserve both resolved endpoints. The public API substitutes straight-line
+	-- time on failure, so ask the planner directly.
+	travel = function(fromMap, fromX, fromY, toMap, toX, toY, from, to)
 		local N = nav()
-		if not (N and N.EstimateTravel) then return nil, "unknown" end
-		local from = fromMap and { map = fromMap, x = fromX, y = fromY } or nil
-		local ok, seconds, why = pcall(N.EstimateTravel, from, { map = toMap, x = toX, y = toY }, true)
-		if not ok then return nil, "unknown" end
-		if seconds then return seconds end
-		return nil, why == "busy" and "busy" or "unreachable"
+		if not (N and N.EstimateTravel) then return nil, "Travel provider unavailable" end
+		from = from or fromMap and { map = fromMap, x = fromX, y = fromY }
+		to = to or { map = toMap, x = toX, y = toY }
+		if to.surfaces and not next(to.surfaces) then return nil, "Destination floor unknown" end
+		local ok, seconds, why = pcall(N.EstimateTravel, from, to, true)
+		if not ok then return nil, "Travel provider failed: " .. tostring(seconds) end
+		if type(seconds) == "number" and seconds >= 0 and seconds < math.huge then return seconds end
+		return nil, why or "Travel estimate unavailable"
 	end,
 	-- every way this character can jump across the world: the Hearthstone and
 	-- the class teleports Polestar knows they can cast (Transit.Teleports:

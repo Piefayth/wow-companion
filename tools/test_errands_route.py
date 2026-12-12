@@ -480,7 +480,89 @@ def shown_up(r):
     return True
 
 
+def destinations():
+    lua = load()
+    lua.execute("""
+    local E=WC.Errands
+    local which, held, nav, rec
+    local first={map=1,x=1.001,y=3,service="repair",surfaces={{c=1,x=7,y=8,z=18,ze=.5}}}
+    local vendor={map=1,x=1.001,y=3,service="vendor",surfaces={{c=1,x=7,y=8,z=35}}}
+    local far={map=2,x=5,y=3,service="mail"}
+    STEPS={
+        {id=1,text="Objective",plan="Town run",place=first,doneAt=1,done={quest={id=10,state="complete"}}},
+        {id=2,text="Repair",plan="Town run",place=first,needs={1}},
+        {id=3,text="Turn in",plan="Town run",place=vendor,needs={2},done={quest={id=10,state="turnedin"}}},
+        {id=4,text="Mail",plan="Town run",place=far,needs={3}},
+        {id=5,text="Return",plan="Town run",place={map=1,x=1.002,y=3,service="repair"},needs={4}},
+    }
+    WC.Module=function() ROUTING={Event=function(_,_,fn) FLIGHTS=fn end} return ROUTING end
+    WC.Aim={
+        RestoreWith=function() end, Can=function() return true end, Holds=function() return false end,
+        Arrived=function(owner,id) return owner=="errands" and id==HERE end,
+        Hold=function() local token={} held=token return function() return token==held end end,
+        Release=function() held=nil end,
+        Set=function(_,id,pins) AIMED=id PINS=pins held=nil end,
+    }
+    E.Where=function(e) return e.at or e.place end
+    E.Routed=function() return true end
+    E.SaveRoute=function(_,r) RESULT=r end
+    E.MinutesText=tostring
+    E.MarkRouted=function() end
+    E.Changed=function() end
+    WC.Say=function() end
+    WC.Problem=function(why) PROBLEM=why end
+    C_Map.GetBestMapForUnit=function() return 1 end
+    ESTIMATE=10
+    nav={travel=function(_,_,_,_,_,_,a,b)
+        assert(a.map and b.map and b.stop)
+        if b.service=="vendor" then assert(b.surfaces[1].z==35) end
+        return ESTIMATE, WHY
+    end}
+    WC.Use=function(cap) if cap=="nav" then return nav end end
+    local create=CreateFrame
+    CreateFrame=function(...) POLL=create(...) return POLL end
+    """)
+    lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Errands", "Route.lua"), encoding="utf-8").read())
+    lua.execute("""
+    ROUTING:Enable()
+    local E=WC.Errands
+    local function poll()
+        for i=1,100 do
+            if not POLL:IsShown() then return end
+            POLL.scripts.OnUpdate()
+        end
+        error("still polling")
+    end
+    assert(E.Route("Town run"))
+    POLL.scripts.OnUpdate()
+    ESTIMATE=5
+    FLIGHTS()
+    poll()
+    assert(RESULT and RESULT.total==20 and #RESULT.legs==4, PROBLEM)
+    assert(AIMED==2 and #PINS==4 and PINS[1].surfaces[1].ze==.5 and PINS[3].map==2 and PINS[4].map==1)
+    assert(PINS[3].label=="Mail" and PINS[4].label=="Return")
+    assert(#E.Stops("Town run")==5)
+    assert(E.Away(STEPS[2])~="Arrived")
+    HERE=2
+    assert(E.Away(STEPS[2])=="Arrived" and not STEPS[2].doneAt)
+    assert(E.CurrentStep("Town run")==STEPS[2])
+    STEPS[2].doneAt=1
+    assert(E.CurrentStep("Town run")==STEPS[3] and not STEPS[3].doneAt)
+    ESTIMATE=nil WHY="Destination floor unknown"
+    assert(E.Route("Town run"))
+    poll()
+    assert(not RESULT and PROBLEM:find(WHY,1,true))
+    assert(E.Route("Town run"))
+    STEPS[3].place.surfaces={}
+    local ok,why=E.Route("Town run")
+    assert(not ok and why:find(WHY,1,true))
+    poll()
+    assert(not RESULT)
+    """)
+
+
 def main():
+    destinations()
     lua = load()
     lua.execute(open(os.path.join(CORE, "LiveValue.lua"), encoding="utf-8").read())
     lua.execute("NUM_BAG_SLOTS = 0 GetInventoryItemID = function() end")
