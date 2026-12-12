@@ -90,6 +90,15 @@ pub(crate) fn command(
     Ok(None)
 }
 
+/// Serve the game's existing command uplink via `strip::serve`.
+pub(crate) fn watch_commands(
+    addons: &Path,
+    session: impl Fn(&str) -> std::sync::Arc<Mutex<agent::Session>>,
+    submit: impl Fn(&str, &str, &str) -> io::Result<u64>,
+) {
+    crate::strip::serve(|line| command(&line, addons, &session, &submit))
+}
+
 #[test]
 fn command_submission_keeps_the_original_key_without_a_screen_reader() {
     let job = command("WCCMD 17943 ask l2 hello", Path::new("."), |_| unreachable!(), |key, slot, text| {

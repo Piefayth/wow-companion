@@ -16,7 +16,7 @@ use crate::{
     ledger::{self, Submission},
     market,
     message::Line,
-    requests::watch_for_looks,
+    requests::{watch_commands, watch_for_looks},
     runs, session, strip,
     typed,
 };
@@ -66,6 +66,17 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
                 eprintln!("starting look {job}: {err}");
             }
         }))?;
+    }
+    // Cancel and Send now in the window, the request box and the settings
+    // page: the game's existing command uplink (streaming downlink is strip-free)
+    {
+        let companion = companion.clone();
+        thread::Builder::new().name("commands".into()).spawn(move || {
+            let sessions = companion.clone();
+            watch_commands(&companion.addons, move |slot| sessions.session(slot), |key, slot, text| {
+                companion.submit(Submission::Claim(key), slot, Sender::Player, text)
+            })
+        })?;
     }
     // the bells of the sets no session uses, emptied (docs/proposals/reliable-channel.md)
     {

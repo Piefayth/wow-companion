@@ -39,6 +39,12 @@ impl Shot {
         self.cell(0).is_ok_and(|cell| cell == MAGIC_A)
     }
 
+    /// The pixel row through the bottom row of cells, to tell a new strip from
+    /// the one already read.
+    pub(crate) fn bottom_row(&self) -> &[u8] {
+        let y = self.height - 1 - CELL / 2;
+        &self.pixels[y * self.width * 4..(y + 1) * self.width * 4]
+    }
 }
 
 /// The first two cells: a strip is up.
