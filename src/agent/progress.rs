@@ -1,9 +1,7 @@
 //! One reducer for stdout and explicit drafts. Only stdout flushes send Mail summaries.
-use std::path::PathBuf;
-use crate::{channel, message::Msg, runs::{Phase, Run}, stream::{self, View, clip}};
-
-const FAILED: &str = "Failed: ";
-pub(super) const LABEL: usize = (stream::DETAIL - 1) / 2 - FAILED.len();
+use std::{path::PathBuf, time::Instant};
+use crate::{channel, message::Msg, runs::{Phase, Run}, stream::{self, Status, Step, View, clip}};
+pub(super) use stream::LABEL;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(u8)]
@@ -29,8 +27,14 @@ pub enum Progress<'a> {
 
 struct Call {
     id: String,
-    tool: Tool,
-    label: String,
+    started: Instant,
+    step: Step,
+}
+
+impl Call {
+    fn elapsed(&self, now: Instant) -> u16 {
+        now.duration_since(self.started).as_secs().min(u16::MAX as u64) as u16
+    }
 }
 
 #[derive(Default)]
@@ -48,7 +52,7 @@ pub(super) struct Round {
     slot: String,
     window: Option<u64>,
     active: Vec<Call>,
-    recent: Vec<Call>,
+    recent: Vec<Step>,
     view: View,
     disabled: bool,
     context: Option<Msg>,
@@ -78,13 +82,20 @@ impl Round {
         state
     }
 
-    fn poll(&mut self) {
+    fn snapshot(&self, now: Instant) -> View {
+        let mut v = self.view.clone();
+        v.steps = self.active.iter().rev().map(|c| Step { secs: c.elapsed(now), ..c.step.clone() })
+            .chain(self.recent.iter().cloned()).take(stream::STEPS).collect();
+        v
+    }
+
+    fn poll(&mut self, now: Instant) {
         let v = &mut self.view;
         if self.disabled || v.attempt == 0 { return }
         if let Some(panel) = super::panel::take(&self.dir, &self.slot, v.lead_job, v.attempt) {
             stream::panel(v, panel);
         }
-        if self.read_chat(false) { stream::offer(self.view.clone(), None); }
+        if self.read_chat(false) { stream::offer(self.snapshot(now), None); }
     }
 
     fn read_chat(&mut self, restore: bool) -> bool {
@@ -106,29 +117,45 @@ impl Round {
     }
 
     fn show(&mut self, phase: u8, caption: &str, detail: &str) {
-        self.view.phase = phase;
-        self.view.caption = clip(caption, stream::CAPTION, false).0;
-        self.view.detail = clip(detail, stream::DETAIL, true).0;
+        let v = &mut self.view;
+        v.phase = phase;
+        v.tool = 0;
+        v.tool_event = 0;
+        v.caption = caption.into();
+        v.detail = clip(detail, stream::DETAIL, true).0.replace('\n', " ");
+        if !v.detail.is_empty() {
+            v.thought = clip(&v.detail, stream::THOUGHT, true).0;
+        }
     }
 
-    fn activity(&mut self) {
-        self.view.active_tools = self.active.len() as u16;
-        self.view.active_helpers = self.active.iter().filter(|c| c.tool == Tool::Helper).count() as u16;
-        let phase = if self.view.active_helpers > 0 { 3 } else { 2 };
-        // Keep current work above the last result.
-        let mut lines = self.active.iter().rev().chain(&self.recent);
-        let action = lines.next().unwrap().label.clone();
-        let detail = match lines.next() {
-            Some(previous) => format!("{action}\n{}", previous.label),
-            None => action.clone(),
+    fn activity(&mut self, step: Step) {
+        let v = &mut self.view;
+        v.active_tools = self.active.len() as u16;
+        v.active_helpers = self.active.iter().filter(|c| c.step.tool == Tool::Helper).count() as u16;
+        v.phase = if v.active_helpers > 0 { 3 } else { 2 };
+        v.tool = step.tool as u8;
+        v.tool_event = step.status as u8;
+        v.detail.clone_from(&step.label);
+        // Mail describes ongoing work even when a parallel call just finished.
+        v.caption = match self.active.last() {
+            Some(c) => c.step.label.clone(),
+            None if step.status == Status::Failed => format!("Failed: {}", step.label),
+            None => format!("Done: {}", step.label),
         };
-        self.show(phase, &action, &detail);
+        if step.status != Status::Running {
+            self.recent.insert(0, step);
+            self.recent.truncate(stream::STEPS);
+        }
     }
 
     pub(super) fn reduce(&mut self, fact: Progress) {
+        self.reduce_at(fact, Instant::now());
+    }
+
+    fn reduce_at(&mut self, fact: Progress, now: Instant) {
         use Progress::*;
         match fact {
-            Poll => self.poll(),
+            Poll => self.poll(now),
             Ready => if self.view.phase == 0 { self.show(1, "Thinking", "") },
             Thinking(text) => self.show(1, "Thinking", text),
             Commentary(text) => self.show(2, "Activity", text),
@@ -141,40 +168,31 @@ impl Round {
                 let (body, clipped) = clip(text, stream::PREVIEW, false);
                 self.view.preview = body;
                 self.view.omitted = omitted || clipped;
-                if text.is_empty() {
-                    if !self.active.is_empty() || !self.recent.is_empty() { self.activity() }
-                    else if self.view.phase != 1 { self.show(2, "Working", "") }
-                } else {
-                    self.view.phase = 4;
-                    self.view.caption = "Writing".into();
-                }
+                if !text.is_empty() { self.show(4, "Writing", "") }
+                else if matches!(self.view.phase, 0 | 4) { self.show(2, "Working", "") }
             }
             Start { id, tool, label } => {
                 if self.disabled { return }
-                let label = clip(label, LABEL, false).0.replace('\n', " ");
+                let label = clip(label.trim(), LABEL, false).0.replace('\n', " ");
+                let step = Step { tool, status: Status::Running, secs: 0,
+                    label: if label.is_empty() { "Working".into() } else { label } };
                 if let Some(call) = self.active.iter_mut().find(|call| call.id == id) {
-                    call.tool = tool;
-                    call.label = label;
-                } else if self.active.len() == 256 || id.len() > 1024 {
+                    call.step = step.clone();
+                } else if self.active.len() == stream::ACTIVE as usize || id.len() > 1024 {
                     self.disabled = true;
                     return;
                 } else {
-                    self.recent.retain(|call| call.id != id);
-                    self.active.push(Call { id: id.into(), tool, label });
+                    self.view.total_steps = self.view.total_steps.saturating_add(1);
+                    self.active.push(Call { id: id.into(), started: now, step: step.clone() });
                 }
-                self.view.tool = tool as u8;
-                self.view.tool_event = 1;
-                self.activity();
+                self.activity(step);
             }
             End { id, failed } => {
                 let Some(at) = self.active.iter().position(|call| call.id == id) else { return };
                 let mut call = self.active.remove(at);
-                self.view.tool = call.tool as u8;
-                self.view.tool_event = if failed { 3 } else { 2 };
-                call.label.insert_str(0, if failed { FAILED } else { "Done: " });
-                self.recent.truncate(1);
-                self.recent.insert(0, call);
-                self.activity();
+                call.step.secs = call.elapsed(now);
+                call.step.status = if failed { Status::Failed } else { Status::Done };
+                self.activity(call.step);
             }
             Compacting => {
                 self.show(5, "Compacting", "");
@@ -212,7 +230,7 @@ impl Round {
                     self.fallback.clone_from(&self.view.caption);
                     self.mail(self.fallback.clone(), false);
                 }
-                stream::offer(self.view.clone(), self.panel.take());
+                stream::offer(self.snapshot(now), self.panel.take());
             }
         }
     }
@@ -234,7 +252,7 @@ pub(super) fn replay(mut reader: Box<dyn super::engine::Reader>, lines: &str) ->
     for line in lines.lines() {
         reader.line(line, &mut |fact| round.reduce(fact));
         round.reduce(Progress::Record);
-        views.push(round.view.clone());
+        views.push(round.snapshot(Instant::now()));
     }
     views
 }
@@ -296,28 +314,56 @@ mod tests {
             assert_eq!(r.disabled, n == 256);
         }
         assert_eq!(r.view.preview.len(), stream::PREVIEW);
-        assert_eq!((r.active.len(), r.view.detail.len(), r.view.caption.len()), (256, 137, 68));
+        assert_eq!((r.active.len(), r.view.detail.len(), r.view.caption.len()), (256, LABEL, LABEL));
         assert!(!Round::default().disabled);
     }
 
     #[test]
-    fn enrichment_keeps_order_and_completion_replaces_the_call() {
+    fn enrichment_keeps_start_time_and_parallel_results_keep_their_state() {
         use Progress::*;
         let mut r = Round::default();
-        r.reduce(Start { id: "a", tool: Tool::Read, label: "Reading" });
-        r.reduce(Start { id: "b", tool: Tool::Helper, label: "Helper: Review" });
-        r.reduce(Start { id: "a", tool: Tool::Read, label: "Reading Stream.lua" });
-        assert_eq!(r.view.detail, "Helper: Review\nReading Stream.lua");
+        let start = Instant::now();
+        let at = |ms| start + std::time::Duration::from_millis(ms);
+        r.reduce_at(Start { id: "a", tool: Tool::Read, label: "Reading" }, start);
+        r.reduce_at(Start { id: "b", tool: Tool::Helper, label: "Helper: Review" }, at(500));
+        r.reduce_at(Start { id: "a", tool: Tool::Read, label: "Reading\nStream.lua" }, at(1000));
+        assert_eq!((r.view.detail.as_str(), r.view.total_steps), ("Reading Stream.lua", 2));
         assert_eq!((r.view.phase, r.view.active_tools, r.view.active_helpers), (3, 2, 1));
-        r.reduce(End { id: "b", failed: true });
-        assert_eq!(r.view.detail, "Reading Stream.lua\nFailed: Helper: Review");
+        r.reduce_at(End { id: "b", failed: true }, at(2999));
+        assert_eq!((r.view.detail.as_str(), r.view.tool, r.view.tool_event), ("Helper: Review", 6, 3));
+        assert_eq!(r.view.caption, "Reading Stream.lua");
+        let v = r.snapshot(at(4000));
+        assert_eq!(v.steps[0], Step { tool: Tool::Read, status: Status::Running, secs: 4, label: v.caption });
+        assert_eq!(v.steps[1], Step { tool: Tool::Helper, status: Status::Failed, secs: 2, label: v.detail });
+        r.reduce_at(End { id: "a", failed: false }, at(70_000_000));
         r.reduce(End { id: "a", failed: false });
-        r.reduce(End { id: "a", failed: false });
-        assert_eq!(r.view.detail, "Done: Reading Stream.lua\nFailed: Helper: Review");
-        r.reduce(Thinking(&format!("{}end", "a".repeat(160))));
-        assert!(r.view.detail.ends_with("end"));
-        r.reduce(Start { id: "c", tool: Tool::Command, label: "Running cargo test" });
+        assert_eq!((r.recent.len(), r.recent[0].secs, r.view.tool_event), (2, u16::MAX, 2));
+    }
+
+    #[test]
+    fn history_and_thought_survive_phase_changes() {
+        use Progress::*;
+        let mut r = Round::default();
+        r.reduce(Thinking(&format!("{}\nend", "a".repeat(160))));
+        assert!(r.view.detail.ends_with(" end"));
+        assert_eq!(r.view.thought.len(), stream::THOUGHT);
+        for i in 1..=20 {
+            r.reduce(Start { id: "x", tool: Tool::Command, label: &i.to_string() });
+            r.reduce(End { id: "x", failed: false });
+        }
         r.reduce(Draft("", false));
-        assert_eq!(r.view.detail, "Running cargo test\nDone: Reading Stream.lua");
+        assert_eq!((r.view.detail.as_str(), r.view.total_steps), ("20", 20));
+        assert!(r.view.thought.ends_with(" end"));
+        r.reduce(Commentary("checked\nfiles"));
+        assert_eq!((r.view.tool, r.view.tool_event), (0, 0));
+        r.reduce(Start { id: "y", tool: Tool::Read, label: "Read" });
+        r.reduce(Draft("answer", false));
+        let v = r.snapshot(Instant::now());
+        assert_eq!((v.phase, v.tool, v.tool_event), (4, 0, 0));
+        assert!(v.detail.is_empty());
+        assert_eq!(v.thought, "checked files");
+        assert_eq!((r.recent.len(), v.steps.len()), (stream::STEPS, stream::STEPS));
+        assert_eq!(v.steps[1].label, "20");
+        assert_eq!(v.steps.last().unwrap().label, "14");
     }
 }

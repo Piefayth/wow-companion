@@ -285,7 +285,8 @@ mod tests {
 {"type":"item.completed","item":{"id":"7","type":"todo_list","items":[]}}"#);
         assert!(!format!("{v:?}").contains("private"));
         assert_eq!(v[0].caption, "Running git status");
-        assert_eq!(v[3].detail, "Done: Editing Stream.lua, Link.lua\nDone: Running git status");
+        assert_eq!((v[3].detail.as_str(), v[3].tool_event), ("Editing Stream.lua, Link.lua", 2));
+        assert_eq!(v[3].steps[1].label, "Running git status");
         assert_eq!(v[4].caption, "Done: Editing agent/mod.rs");
         assert_eq!(v[5].caption, "Web search: font metrics");
         assert_eq!(v[6].caption, "Done: Web search: font metrics");

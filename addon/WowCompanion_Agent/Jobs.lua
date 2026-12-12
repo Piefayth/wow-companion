@@ -201,21 +201,18 @@ function WC.Jobs.PaintPreview(slot)
 	local v = getModel() and model.views[slot]
 	local draft = model.drafts[slot]
 	local body = draft and draft.chatDraft or ""
-	local status = live.status
-	if not v or status then
+	if not v or live.status then
 		caption(slot, nil)
-		live.head.fs:SetText(live.header)
-		live.heading = live.header
-		t:SetLive(live, status or live.fallback, nil, body, draft and draft.omitted)
-		live.painted = nil
+		t:SetLive(live, live.status or live.fallback, live.header, body, draft and draft.omitted)
 		return
 	end
 	local age = WC.Jobs.Age(live.since)
 	local parts = { live.header, age .. "s", v.phase == 2 and v.caption == "Activity" and "Activity" or phases[v.phase] }
-	if v.active_tools > 0 then parts[#parts + 1] = v.active_tools .. (v.active_tools == 1 and " tool" or " tools") end
+	if v.active_tools > 0 then parts[#parts + 1] = v.active_tools .. " active" end
+	if v.total_steps > 0 then parts[#parts + 1] = v.total_steps .. (v.total_steps == 1 and " step" or " steps") end
 	if v.active_helpers > 0 then parts[#parts + 1] = v.active_helpers .. (v.active_helpers == 1 and " helper" or " helpers") end
-	live.painted = v.revision
-	t:SetLive(live, v.detail, table.concat(parts, "  ·  "), body, draft and draft.omitted)
+	local detail = v.detail ~= "" and v.detail or v.caption
+	t:SetLive(live, detail, table.concat(parts, "  ·  "), body, draft and draft.omitted, v)
 	caption(slot, v.caption)
 end
 
@@ -227,7 +224,7 @@ end
 function WC.Jobs.RunCaption(slot)
 	local t = transcriptNow()
 	local live = t and t.live
-	local view = live and live.slot == slot and live.painted and model and model.views[slot]
+	local view = live and live.slot == slot and live.view and model and model.views[slot]
 	return view and view.caption
 end
 
@@ -309,17 +306,16 @@ refresh = function()
 		if not live then
 			live = transcript0:AddLive("", "")
 			live.slot, live.stamp = view, stamp
-			transcript0.live = live
 		end
 		local label = WC.Companion.engineLabel and WC.Companion.engineLabel(view) or "Claude"
 		local header = "|cffffd100" .. label .. "|r" .. live.stamp
 		live.header, live.ids, live.lead, live.since = header, entry.ids, entry.lead, entry.since
 		local status = model:WorkStatus(view)
 		live.status = entry.away and (GREY .. WC.Link.UNHEARD .. "|r") or WORDS[status]
-			or WC.Companion.compacting(view) and "compacting the conversation"
 		local leader = model:Job(entry.lead)
 		local doing = leader and leader.text or (not entry.view and entry.text) or "thinking"
-		live.fallback = ("%ds  %s"):format(WC.Jobs.Age(entry.since), doing:gsub("[\r\n]", " "):gsub("|", "||"))
+		live.fallback = WC.Companion.compacting(view) and "compacting the conversation"
+			or ("%ds  %s"):format(WC.Jobs.Age(entry.since), doing:gsub("[\r\n]", " "):gsub("|", "||"))
 		WC.Jobs.PaintPreview(view)
 	end
 	for _, job in ipairs(heard) do
@@ -420,36 +416,15 @@ refresh = function()
 			pair.go:SetShown(runningThere and not job.sending)
 		end
 	end
-	-- the request being worked on: an X on its own line, the newest of yours
-	-- that is not queued
+	-- The live header owns its X, even if the original request has scrolled out of history.
 	local running
 	for _, job in ipairs(list) do
 		if job.slot == view and job.state == "running" and not job.cancel then running = job end
 	end
-	-- its own line: every line of yours carries its job (src/requests.rs)
-	local runRow = running and rowOf(running)
-	if runRow then
-		used = used + 1
-		local pair = pairsPool[used]
-		if not pair then
-			pair = { x = icon(transcript.content, "cancel", CANCEL or "Cancel", cancel),
-				go = icon(transcript.content, "now", "Send now", sendNow) }
-			pairsPool[used] = pair
-		end
-		pair.x.job = running
-		pair.x:ClearAllPoints()
-		-- on the thinking line, the work it cancels (on a message already sent
-		-- it would read as cancelling the message); the message itself still
-		-- carries the tombstone
-		local head = transcript0.live and transcript0.live.head
-		if head and head.fs:IsShown() then
-			pair.x:SetPoint("TOPRIGHT", head.fs, "TOPRIGHT", -4, 3)
-		else
-			pair.x:SetPoint("TOPRIGHT", runRow.fs, "TOPRIGHT", -4, 3)
-		end
-		pair.x:SetEnabled(heard)
-		pair.x:Show()
-		pair.go:Hide()
+	if live then
+		transcript:SetCancel(live.head, running, heard, function()
+			return icon(transcript.content, "cancel", CANCEL or "Cancel", cancel)
+		end)
 	end
 	for i = used + 1, #pairsPool do
 		pairsPool[i].x:Hide()

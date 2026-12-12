@@ -99,6 +99,34 @@ local function give(pool, part)
 	part:ClearAllPoints()
 	table.insert(pool, part)
 end
+
+local function closeDrawer(t, live)
+	if live.drawer then
+		give(t.pool.drawer, live.drawer)
+		live.drawer = nil
+	end
+end
+
+local function releaseDetails(t, live)
+	closeDrawer(t, live)
+	if live.toggle then
+		give(t.pool.toggle, live.toggle)
+		live.toggle, live.line.reserve = nil, nil
+	end
+end
+
+local function detachLive(t, live)
+	releaseDetails(t, live)
+	live.view, live.line.live = nil, nil
+end
+
+local function releaseCancel(t, row)
+	if row.cancel then
+		row.cancel.job = nil
+		give(t.pool.cancel, row.cancel)
+		row.cancel = nil
+	end
+end
 -- a flowed row's extra lines and its links, given back before it flows again
 local function releaseFlow(t, row)
 	for _, part in ipairs(row.parts or {}) do give(t.pool.text, part) end
@@ -110,6 +138,8 @@ local function release(t, row)
 	-- its font string goes back to the pool and will carry another line: a holder
 	-- of this row (Jobs.lua's job.row) must see it is gone, not IsShown on the reused string
 	row.released = true
+	if row.live then detachLive(t, row.live) end
+	releaseCancel(t, row)
 	releaseFlow(t, row)
 	for _, part in ipairs({ { row.fs, pool.text }, { row.marker, pool.text }, { row.band, pool.band },
 		{ row.turn, pool.turn }, { row.divider, pool.divider }, { row.quoteBar, pool.quote },
@@ -366,7 +396,8 @@ local function newTranscript(parent)
 	content:SetSize(1, 1)
 	scroll:SetScrollChild(content)
 	local t = setmetatable({ scroll = scroll, content = content, rows = {}, height = PAD_TOP,
-		pool = { text = {}, band = {}, turn = {}, divider = {}, link = {}, quote = {}, rule = {}, pic = {} } }, Transcript)
+		pool = { text = {}, band = {}, turn = {}, divider = {}, link = {}, quote = {}, rule = {}, pic = {},
+			toggle = {}, drawer = {}, cancel = {} } }, Transcript)
 	scroll:EnableMouse(true)
 	scroll:SetScript("OnMouseUp", function(_, button)
 		if button == "RightButton" and WC.Mouse() then WC.Window.Menu() end
@@ -421,8 +452,18 @@ function Transcript:Place(row, y, width)
 	if row.words then
 		height = self:Flow(row, y, width - 2 * PAD_X - row.indent)
 	else
-		fs:SetWidth(math.max(1, width - 2 * PAD_X - row.indent - (row.reserve or 0)))
+		local room = width - 2 * PAD_X - row.indent
+		fs:SetWidth(math.max(1, room - (row.reserve or 0)))
 		height = row.fixed or fs:GetStringHeight()
+		local live = row.live
+		if live and live.toggle then
+			live.toggle:SetSize(room, height)
+			live.toggle.label:SetWidth(math.max(1, math.min(room, row.reserve) - 8))
+			if live.drawer then
+				live.drawer:SetWidth(room)
+				height = height + PARA_GAP + live.drawer:GetHeight()
+			end
+		end
 	end
 	if row.rule then
 		row.rule:ClearAllPoints()
@@ -591,6 +632,7 @@ function Transcript:Row(font, text, indent, gap, r, g, b, owner, flow, oneLine)
 	local row = { fs = fs, indent = indent or 0, gap = self.gap or gap or 0,
 		header = owner and true or nil, words = flow, parts = flow and {}, links = flow and {}, font = font }
 	if oneLine then
+		fs:SetMaxLines(1)
 		fs:SetText("Ag")
 		row.fixed = fs:GetStringHeight()
 		fs:SetText(text)
@@ -775,10 +817,22 @@ end
 
 function Transcript:AddLive(header, text)
 	local head = self:Row(HEAD_FONT, header, 0, TURN_GAP, nil, nil, nil, "claude", nil, true)
-	local line = self:Row(NOTE_FONT, text, 0, 3, 0.62, 0.64, 0.67)
-	line.fs:SetMaxLines(2)
+	local line = self:Row(NOTE_FONT, text, 0, 3, 0.66, 0.70, 0.76, nil, nil, true)
 	local body = self:Row(BODY_FONT, "", 0, 0, 0.86, 0.83, 0.76)
-	return { head = head, line = line, body = body }
+	local live = { head = head, line = line, body = body }
+	self.live, line.live = live, live
+	return live
+end
+
+function Transcript:SetCancel(head, job, heard, make)
+	if not job then return releaseCancel(self, head) end
+	if not head.cancel then
+		head.cancel = take(self.pool.cancel, make)
+		head.cancel:SetPoint("TOPRIGHT", head.fs, "TOPRIGHT", head.reserve, 2)
+	end
+	head.cancel.job = job
+	head.cancel:SetEnabled(heard)
+	head.cancel:Show()
 end
 
 -- Keep completed paragraphs. Only the last line can acquire a closing mark.
@@ -803,53 +857,178 @@ local function formatDraft(live, text)
 	return live.prefix .. format(suffix)
 end
 
-function Transcript:SetLive(live, detail, header, text, omitted)
+local STEP = {
+	"|cffe5b368▸|r  |cfff0e2c9",
+	"|cff93bd98✓|r  |cffc7c9bf",
+	"|cfff2877b✗|r  |cfff3a79e",
+}
+local PHASE = {
+	[2] = "|cffc6aa7b•|r  |cffc9c1b1",
+	[4] = "|cffddbb84•|r  |cffe1d1b6",
+	[5] = "|cffacbacc•|r  |cffa2afbd",
+	[8] = STEP[3],
+}
+local function statusText(event, text, tag, phase)
+	local color = STEP[event] or PHASE[phase] or "|cffc6aa7b•|r  |cffaebdce"
+	return color .. (tag or "") .. text:gsub("|", "||") .. "|r"
+end
+
+local function note(parent, align)
+	local fs = parent:CreateFontString(nil, "OVERLAY", NOTE_FONT)
+	fs:SetMaxLines(1)
+	fs:SetWordWrap(false)
+	fs:SetNonSpaceWrap(false)
+	fs:SetJustifyH(align)
+	return fs
+end
+
+local function detailsButton(t)
+	return take(t.pool.toggle, function()
+		local b = WC.ChildFrame("Button", t.content, true)
+		WC.MarkIgnored(b)
+		b.label = note(b, "RIGHT")
+		b.label:SetPoint("RIGHT")
+		b.label:SetTextColor(0.86, 0.70, 0.45)
+		b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+		b:SetScript("OnClick", function(_, button)
+			if button == "RightButton" then return WC.Window.Menu() end
+			t:ToggleDetails(t.live)
+		end)
+		return b
+	end)
+end
+
+local MAX_LINES = 6
+local function drawer(t, lineHeight)
+	return take(t.pool.drawer, function()
+		local f = WC.ChildFrame("Frame", t.content, true)
+		local band = f:CreateTexture(nil, "BACKGROUND")
+		band:SetAllPoints()
+		band:SetColorTexture(0.04, 0.06, 0.09, 0.68)
+		local bar = f:CreateTexture(nil, "BORDER")
+		bar:SetPoint("TOPLEFT")
+		bar:SetPoint("BOTTOMLEFT")
+		bar:SetWidth(2)
+		bar:SetColorTexture(0.73, 0.51, 0.27, 0.74)
+		f.lines = {}
+		for i = 1, MAX_LINES do
+			local fs = note(f, "LEFT")
+			local y = -5 - (i - 1) * (lineHeight + LINE_SPACING)
+			fs:SetPoint("TOPLEFT", 10, y)
+			fs:SetPoint("TOPRIGHT", -6, y)
+			f.lines[i] = fs
+		end
+		return f
+	end)
+end
+
+-- The inset belongs to the status row. It never splices rows into the log.
+local function paintDetails(t, live)
+	local v, line = live.view, live.line
+	if not v or v.total_steps == 0 and v.thought == "" then
+		releaseDetails(t, live)
+		return
+	end
+	if not live.toggle then
+		live.toggle = detailsButton(t)
+		live.toggle:SetPoint("TOPLEFT", line.fs, "TOPLEFT")
+	end
+	local count = v.total_steps > 0 and (" (" .. v.total_steps .. ")") or ""
+	local label = live.expanded and "Hide" .. count .. " ▾" or "Details" .. count .. " ▸"
+	live.toggle.label:SetText(label)
+	line.reserve = math.ceil(live.toggle.label:GetUnboundedStringWidthForText(label)) + 8
+	if not live.expanded then return closeDrawer(t, live) end
+	if not live.drawer then
+		live.drawer = drawer(t, line.fixed)
+		live.drawer:SetPoint("TOPLEFT", live.toggle, "BOTTOMLEFT", 0, -PARA_GAP)
+	end
+	local f = live.drawer
+	local room = MAX_LINES - (v.thought ~= "" and 1 or 0)
+	local shown = v.total_steps > room and room - 1 or v.total_steps
+	local used = 0
+	local function add(text)
+		used = used + 1
+		f.lines[used]:SetText(text)
+		f.lines[used]:Show()
+	end
+	for i = 1, shown do
+		local s = v.steps[i]
+		local tag = s.status == 1 and "live" or s.secs > 0 and (s.secs .. "s")
+		add(statusText(s.status, s.label, tag and (tag .. "  ·  ")))
+	end
+	local earlier = v.total_steps - shown
+	if earlier > 0 then
+		add("|cff909cad+" .. earlier .. (earlier == 1 and " earlier step|r" or " earlier steps|r"))
+	end
+	if v.thought ~= "" then add(statusText(0, v.thought)) end
+	for i = used + 1, MAX_LINES do f.lines[i]:Hide() end
+	f:SetHeight(10 + used * line.fixed + (used - 1) * LINE_SPACING)
+end
+
+local function reflowLive(t, live, at)
+	local width = not t.holding and not t.batching and t:Width()
+	if not width then return end
+	for i = #t.rows, 1, -1 do
+		if t.rows[i] == live.line then return placeFrom(t, i, width, at) end
+	end
+end
+
+function Transcript:ToggleDetails(live)
+	if not live or live ~= self.live or not live.toggle or InCombatLockdown() then return end
+	local at = anchor(self)
+	live.expanded = not live.expanded
+	paintDetails(self, live)
+	reflowLive(self, live, at)
+end
+
+function Transcript:SetLive(live, detail, header, text, omitted, view)
 	if header and header ~= live.heading then
 		live.head.fs:SetText(header)
 		live.heading = header
 	end
 	text = text or ""
-	if detail == live.detail and text == live.text and omitted == live.omitted then return end
+	if view == live.view and detail == live.detail and text == live.text and omitted == live.omitted then return end
 	local at = anchor(self)
-	if detail ~= live.detail then
-		live.line.fs:SetText(header and detail:gsub("|", "||") or detail)
-		live.line.fixed, live.line.gap = detail == "" and 0 or nil, detail == "" and 0 or 3
-		live.detail = detail
+	if view ~= live.view or detail ~= live.detail then
+		live.view, live.detail = view, detail
+		local parallel = view and view.tool_event == 1 and view.active_tools > 1
+		local tag = parallel and ("(+" .. (view.active_tools - 1) .. ")  ")
+		live.line.fs:SetText(view and statusText(view.tool_event, detail, tag, view.phase) or detail)
+		paintDetails(self, live)
 	end
 	if text ~= live.text or omitted ~= live.omitted then
 		live.body.fs:SetText(formatDraft(live, text) .. (omitted and "…" or ""))
 		live.body.fixed, live.body.gap = text == "" and 0 or nil, text == "" and 0 or PARA_GAP
 		live.omitted = omitted
 	end
-	local width = not self.holding and not self.batching and self:Width()
-	if not width then return end
-	for i = #self.rows, 1, -1 do
-		if self.rows[i] == live.line then
-			placeFrom(self, i, width, at)
-			break
-		end
-	end
+	reflowLive(self, live, at)
 end
 
 function Transcript:EndLive(live, text, answered)
-	if self.live == live then self.live = nil end
-	if live.head.released then return end
-	if not answered then
-		live.head.fs:SetText(live.header or live.head.fs:GetText())
-		self:SetLive(live, text)
-		return
-	end
+	if self.live ~= live then return end
+	self.live = nil
 	local own = not self.batching
 	if own then self:Batch(true) end
 	for i, row in ipairs(self.rows) do
 		if row == live.head then
 			self.first = math.min(self.first, i)
 			local at = self.batching
-			-- Mail appends after any intervening user turns. A reader inside
-			-- the answer follows its text, not an intervening queued turn.
-			if at.row == live.head or at.row == live.line then at.index = i end
-			if at.row == live.body then at.index = #self.rows - 1 end
-			for _ = 1, 3 do release(self, table.remove(self.rows, i)) end
+			release(self, table.remove(self.rows, i + 2))
+			if answered then
+				release(self, table.remove(self.rows, i + 1))
+				release(self, table.remove(self.rows, i))
+				-- Mail appends the answer after intervening queued turns.
+				if at.row == live.head or at.row == live.line then at.index = i end
+				if at.row == live.body then at.index = #self.rows + 2 end
+			else
+				-- Only the header and outcome remain on a cancelled or failed turn.
+				releaseCancel(self, row)
+				detachLive(self, live)
+				row.reserve = nil
+				row.fs:SetText(live.header or row.fs:GetText())
+				live.line.fs:SetText(text)
+				if at.row == live.body then at.index = i + 1 end
+			end
 			break
 		end
 	end

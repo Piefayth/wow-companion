@@ -153,7 +153,12 @@ function M:Preview(view)
 				self.drafts[slot] = draft
 				return false
 			end
-		else text = "" end
+		else
+			-- A new round's draft can arrive before its activity snapshot.
+			if job.round and view.round > job.round then self.views[slot] = nil end
+			if draft.round ~= view.round then draft.chatDraft = nil end
+			text = ""
+		end
 		draft.round, draft.revision, draft.gap = view.round, view.revision, nil
 		text = text .. view.text
 		self.drafts[slot] = draft

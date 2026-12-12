@@ -20,7 +20,22 @@ WRAPPING = GAME.replace(
     "\t\tif s.wraps == false or not (s.w and s.w > 0) then return 12 end\n"
     "\t\treturn 12 * math.max(1, math.ceil(#tostring(s.text or '') * 6 / s.w))\n"
     "\tend,\n"
-    "\tSetWordWrap = function(s, on) s.wraps = on end,").replace(
+    "\tSetWordWrap = function(s, on) s.wraps = on end,\n"
+    "\tSetMaxLines = function(s, n) s.maxLines = n end,\n"
+    "\tGetUnboundedStringWidth = function(s) return #s.text * 6 end,").replace(
+    "IsVisible = function() return true end, IsShown = function() return true end,",
+    """Show = function(s) s.shown = true end, Hide = function(s) s.shown = false end,
+    SetShown = function(s, value) s.shown = value end,
+    IsShown = function(s) return s.shown ~= false end,
+    IsVisible = function(s) return s:IsShown() and (not s.parent or s.parent:IsVisible()) end,
+    ClearAllPoints = function(s) s.point = nil end,
+    CreateTexture = function(s)
+        local tex = region(s)
+        s.textures = s.textures or {}
+        table.insert(s.textures, tex)
+        return tex
+    end,""").replace(
+    "CreateTexture = function(s) return region(s) end,", "").replace(
     "IsEnabled = function() return true end,",
     "IsEnabled = function(s) return s.enabled ~= false end,\n"
     "\tSetEnabled = function(s, on) s.enabled = on and true or false end,")
@@ -61,6 +76,7 @@ WC.Link = { Audit = function() end, Handle = function() end, UNHEARD = "companio
 WC.Conversations = { Wire = function(k) return k == "" and "main" or k end }
 -- every button Jobs.lua makes, to find the X on the running job's line
 BUTTONS = {}
+WC.MarkIgnored = function(b) b.ignored = true end
 local childFrame = WC.ChildFrame
 WC.ChildFrame = function(kind, ...)
 	local f = childFrame(kind, ...)
@@ -68,9 +84,6 @@ WC.ChildFrame = function(kind, ...)
 		BUTTONS[#BUTTONS + 1] = f
 		f.SetNormalAtlas = function(self, atlas) self.icon = atlas end
 		f.SetScript = function(self, key, fn) self[key] = fn end
-		f.Show = function(self) self.shown = true end
-		f.Hide = function(self) self.shown = false end
-		f.SetShown = function(self, shown) self.shown = shown end
 	end
 	return f
 end
@@ -134,6 +147,140 @@ HEARTBEAT_WANT = "\n".join([
 ])
 
 
+DETAILS = r"""
+local window = CreateFrame("Frame", "WowCompanionLog")
+local t = WC.Transcript.newTranscript(window)
+window.messages, window.chatWell = t, t.scroll
+WC.Companion.built = function() return window end
+WC.Companion.window = WC.Companion.built
+WC.Companion.compacting = function() return false end
+WC.Companion.CanRename = function() return false end
+WC.Conversations.Label = function() return "Main" end
+WC.CombatOff = function(e) return e.noCombat and COMBAT and "Fight" or nil end
+WC.FocusArt = { Sync = function() end }
+HEARD = true
+local function start(id)
+    WC.Jobs.Apply({kind="progress",state="running",slot="",job=id,lead=id,attempt=1,started=true,text="thinking"})
+    return t.live
+end
+local live = start(10)
+local line, body, head = live.line, live.body, live.head
+local x = head.cancel
+assert(x.ignored and x.point[1]=="TOPRIGHT" and x.point[2]==head.fs and x.point[4]==head.reserve)
+assert(head.reserve >= x:GetWidth() and head.fs.maxLines==1 and not head.fs.wraps)
+local height, fixed = t.height, line.fixed
+local function collapsed()
+    assert(line.fs.maxLines==1 and line.fs.wraps==false and line.fixed==fixed and fixed>0)
+    assert(t.height==height and line.bottom-line.y==fixed and not live.drawer)
+end
+collapsed()
+local n=0
+local function activity(steps, event, text, thought, count)
+    n=n+1
+    local active=0
+    for _,s in ipairs(steps) do if s.status==1 then active=active+1 end end
+    WC.Jobs.Preview({kind=0,slot="",lead=10,attempt=1,round=0,revision=n,phase=event==0 and 1 or 2,
+        tool=event==0 and 0 or 1,tool_event=event,caption=event==0 and "Thinking" or text,detail=text,
+        steps=steps,total_steps=count or #steps,active_tools=active,active_helpers=0,thought=thought or ""})
+end
+local function step(status,label,secs) return {status=status,tool=1,label=label,secs=secs or 0} end
+local a,b,c = step(1,"Reading |T"),step(2,"Searching",2),step(3,"Checking",4)
+activity({},0,"")
+collapsed()
+assert(not live.toggle)
+activity({},0,"First","First")
+collapsed()
+live.toggle:OnClick("LeftButton")
+assert(live.drawer.lines[1]:GetText():find("First") and not live.drawer.lines[2]:IsVisible())
+live.toggle:OnClick("LeftButton")
+activity({a},1,a.label)
+collapsed()
+local toggle=live.toggle
+assert(toggle.ignored and toggle.label:GetText()=="Details (1) ▸" and line.fs:GetText():find("▸"))
+assert(line.fs:GetWidth()+line.reserve==toggle:GetWidth() and toggle.label:GetWidth()<line.reserve)
+activity({a,step(1,"Searching")},1,a.label)
+collapsed()
+assert(line.fs:GetText():find("(+1)",1,true))
+activity({a,b},2,b.label)
+collapsed()
+assert(line.fs:GetText():find("✓"))
+activity({a,c,b},3,c.label)
+collapsed()
+assert(line.fs:GetText():find("✗"))
+activity({a,c,b},0,"Planning","Planning |H")
+collapsed()
+assert(line.fs:GetText():find("Planning"))
+local function draft(text)
+    n=n+1
+    WC.Jobs.Preview({kind=1,slot="",lead=10,attempt=1,round=0,revision=n,offset=0,total=#text,text=text})
+    assert(body.fs:GetText()==text and body.y>line.bottom)
+end
+draft("draft")
+local y = body.y
+COMBAT=true
+toggle:OnClick("LeftButton")
+assert(not live.drawer)
+COMBAT=false
+local function choose(label)
+    WC.ConvMenu.More()
+    assert(WCConvMenu.list[WCConvMenu.sel][1]==label)
+    assert(WC.ConvMenu.CrossDown()=="plain")
+end
+choose("Show activity details")
+local f=live.drawer
+assert(body.y>y and f:IsVisible() and toggle.label:GetText()=="Hide (3) ▾")
+for i,want in ipairs({"▸","✗","✓","Planning ||H"}) do
+    assert(f.lines[i].maxLines==1 and f.lines[i]:GetText():find(want,1,true))
+end
+assert(f.lines[1]:GetText():find("Reading ||T",1,true) and f.lines[1]:GetText():find("live"))
+assert(f.lines[2]:GetText():find("4s") and f.lines[3]:GetText():find("2s"))
+draft("draft extended")
+choose("Hide activity details")
+assert(not f:IsVisible() and body.y==y and body.fs:GetText()=="draft extended")
+toggle:OnClick("LeftButton")
+local cap
+for count=8,30 do
+    local steps={}
+    for i=1,8 do steps[i]=step(2,"Read "..(count+1-i),i) end
+    activity(steps,2,steps[1].label,"Checking",count)
+    cap=cap or body.y
+    assert(live.drawer==f and body.y==cap and body.fs:GetText()=="draft extended")
+    assert(#f.lines==6 and f.lines[1]:GetText():find("Read "..count))
+    assert(f.lines[5]:GetText():find("+"..(count-4).." earlier steps",1,true))
+    assert(f.lines[6]:GetText():find("Checking"))
+end
+local function released()
+    assert(not toggle:IsVisible() and not x:IsVisible() and not f:IsVisible())
+    assert(not toggle.point and not x.point and not f.point and not x.job)
+    assert(not toggle.label:IsVisible() and #f.textures==2)
+    for _,part in ipairs(f.textures) do assert(not part:IsVisible()) end
+    for _,part in ipairs(f.lines) do assert(not part:IsVisible()) end
+    assert(#t.pool.drawer==1 and #t.pool.toggle==1 and #t.pool.cancel==1)
+end
+WC.Jobs.Apply({kind="stopped",slot="",job=10,state="failed"})
+released()
+assert(not t.live and line.fs:GetText():find("failed") and body.released and not body.fs:IsVisible())
+t:Clear()
+assert(#t.rows==0 and line.released and body.released and head.released)
+live=start(11)
+WC.Jobs.Preview({kind=0,slot="",lead=11,attempt=1,round=0,revision=1,phase=1,tool_event=0,
+    caption="Thinking",detail="Next",steps={},total_steps=0,active_tools=0,active_helpers=0,thought="Next"})
+assert(live.toggle==toggle and not live.drawer and live.head.cancel==x)
+toggle:OnClick("LeftButton")
+assert(live.drawer==f and not f.lines[2]:IsVisible())
+WC.Jobs.Preview({kind=1,slot="",lead=11,attempt=1,round=1,revision=1,offset=0,total=3,text="new"})
+assert(not live.toggle and not live.drawer and live.body.fs:GetText()=="new")
+WC.Jobs.Preview({kind=0,slot="",lead=11,attempt=1,round=1,revision=1,phase=1,tool_event=0,
+    caption="Thinking",detail="Again",steps={},total_steps=0,active_tools=0,active_helpers=0,thought="Again"})
+assert(live.drawer==f and f.lines[1]:GetText():find("Again"))
+t:Clear()
+released()
+assert(#t.rows==0 and live.head.released and live.line.released and live.body.released)
+for _,pool in pairs(t.pool) do
+    for _,part in ipairs(pool) do assert(not part:IsVisible()) end
+end
+"""
+
 AGENT_GAME = r"""
 local on = {}
 WC.Module = function() return {On=function(_,key,fn) on[key]=fn end} end
@@ -156,6 +303,7 @@ WC.Saved = function() end
 WC.CursorLocked = function() return false end
 WC.Window = {buildLog=function()
     local f = CreateFrame("Frame","WowCompanionLog")
+    f.convButtons, f.usageMeters = {}, {Paint=function() end}
     f.selectAsk=function() end
     f.messages=WC.Transcript.newTranscript(f)
     return f
@@ -182,7 +330,8 @@ local function start(id)
 end
 local function draft(id,n,text)
     WC.Send("STREAM_VIEW",{kind=0,slot="",lead=id,attempt=1,round=0,revision=n,
-        phase=4,caption="writing",detail="Reading",tool=5,active_tools=2,active_helpers=1})
+        phase=4,caption="Writing",detail="",tool=0,tool_event=0,active_tools=2,active_helpers=1,total_steps=2,
+        thought="",steps={{tool=6,status=1,secs=0,label="Helper"},{tool=1,status=1,secs=1,label="Reading"}}})
     WC.Send("STREAM_VIEW",{kind=1,slot="",lead=id,attempt=1,round=0,revision=n,offset=0,total=#text,text=text})
 end
 local function final(id,n)
@@ -221,10 +370,13 @@ for _,word in ipairs({"|cffffd100Heading","•","|cfff4ecdcBold","|cff9ad5ffcode
     assert(rendered:find(word,1,true),word)
 end
 assert(height<t.height and offset==t.scroll:GetVerticalScrollRange())
-assert(live.head.fs:GetText():find("2 tools") and live.head.fs:GetText():find("1 helper"))
+assert(live.head.fs:GetText():find("2 active") and live.head.fs:GetText():find("1 helper"))
+assert(live.head.fs:GetText():find("2 steps") and live.line.fs:GetText():find("Writing"))
 WC.Send("STREAM_VIEW",{kind=0,slot="",lead=10,attempt=1,round=0,revision=4,phase=2,
-    caption="Reading Stream.lua",detail="Reading Stream.lua\nDone: Searching |T",active_tools=1,active_helpers=0})
-assert(live.line.fs:GetText()=="Reading Stream.lua\nDone: Searching ||T" and live.body.fs:GetText()==rendered)
+    caption="Reading Stream.lua",detail="Reading Stream.lua |T",tool=1,tool_event=1,active_tools=1,active_helpers=0,
+    total_steps=2,thought="",steps={{tool=1,status=1,secs=2,label="Reading Stream.lua |T"},
+        {tool=2,status=2,secs=1,label="Searching"}}})
+assert(live.line.fs:GetText():find("Reading Stream.lua ||T",1,true) and live.body.fs:GetText()==rendered)
 offset=t.rows[1].y+3
 local fixed=offset
 for i=5,99 do
@@ -239,6 +391,9 @@ WC.Jobs.Refresh,t.Place,t.Markdown=refresh,place,markdown
 WC.Send("JOB_MESSAGE",{kind="progress",slot="",job=10,lead=10,attempt=1,round=0,revision=100,text="line\n|Tliteral"})
 assert(live.line.fs:GetText():find("line ||Tliteral",1,true) and live.body.fs:GetText():find("Heading") and not CAPTION)
 draft(10,101,"pending")
+live.toggle:OnClick("LeftButton")
+local inset, toggle = live.drawer, live.toggle
+assert(inset:IsVisible())
 for id=11,15 do deliver({who="you",text="later",job=id,state="queued",n=id-9}) end
 local stable
 for _,row in ipairs(t.rows) do if row.job==11 then stable=row end end
@@ -251,6 +406,7 @@ local answer=final(10,7)
 answer.andThen={kind="batch",steps={{kind="panel",title="Committed"}}}
 assert(LOG(answer)~=WC.Link.HELD)
 assert(not t.live and live.head.released and live.body.released and t.batching and not CAPTION)
+assert(not toggle:IsVisible() and not inset:IsVisible())
 WC.Jobs.Refresh()
 assert(not t.live)
 WC.Send("JOB_MESSAGE",answer)
@@ -289,6 +445,13 @@ for _,row in ipairs(t.rows) do if row.job==16 then restored=row end end
 assert(restored and restored~=successor and offset==restored.y+2)
 start(13)
 draft(13,1,"temporary")
+local old=t.live
+old.toggle:OnClick("LeftButton")
+WowCompanion_SetConversation("r1")
+assert(not old.drawer and not old.toggle and old.line.released)
+WowCompanion_SetConversation("")
+assert(t.live and t.live.toggle and not t.live.drawer)
+t.live.toggle:OnClick("LeftButton")
 local commands={}
 WowCompanion_Strip.Command=function(s) commands[#commands+1]=s end
 local function click(atlas, id)
@@ -310,6 +473,7 @@ else
 end
 assert(not WC.Jobs.Sendable())
 click("common-icon-redx",13)
+assert(not t.live.drawer and not t.live.toggle and not t.live.head.cancel)
 assert(table.concat(commands,",")=="now main 18,cancel main 18,cancel main 13")
 """
 
@@ -347,12 +511,14 @@ def main():
     if got != HEARTBEAT_WANT:
         print("FAIL a running job as the heartbeat comes and goes:\n%s\nwanted:\n%s" % (got, HEARTBEAT_WANT))
         failed += 1
+    menu = open(os.path.join(AGENT, "ConvMenu.lua"), encoding="utf-8").read()
+    window(jobs + [menu]).execute(DETAILS)
     agent = open(os.path.join(AGENT, "Agent.lua"), encoding="utf-8").read()
     for mouse in ("true", "false"):
         window(jobs + [AGENT_GAME, agent, "MOUSE=" + mouse]).execute(ATOMIC)
     if failed:
         return 1
-    print("transcript live: growing Markdown, heartbeat, anchored handoff, combat, mouse and controller targets passed")
+    print("transcript live: fixed status, capped drawer, pooling, drafts, heartbeat, anchors, combat, mouse and controller passed")
     return 0
 
 

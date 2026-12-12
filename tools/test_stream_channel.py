@@ -14,7 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 LINK = ROOT / "addon/WowCompanion_Link"
 SCALES = (.53, .60, .64, .71, .75, .85, .90, 1, 1.10, 1.15, 1.25, 1.33)
 HEADER = struct.Struct(">4sBIHHHHH")
-PREFIX = struct.Struct(">BBQIIIBBBHHBB")
+PREFIX = struct.Struct(">BBQIIIBBBHHHBBBB")
+ONE = b"\x81"
 FIXTURES = Path(tempfile.gettempdir()) / "wc-stream-tests"
 RAMP = bytes(range(256)) + bytes.fromhex("29058c73")
 STARTUP = (LINK.parent / "WowCompanion/Startup.lua").read_bytes().split(b"-- kept >>>")[1].split(b"\n", 1)[1].split(b"-- <<< kept")[0]
@@ -24,8 +25,11 @@ def crc(data):
     return struct.pack(">I", zlib.crc32(data))
 
 
-def record(conv=0, detail=b"", lead=42, caption=b"Hi"):
-    return PREFIX.pack(0, conv, lead, 1, 0, 1, 4, 0, 0, 0, 0, len(detail), len(caption)) + detail + caption
+def record(conv=0, detail=b"", lead=42, caption=b"Hi", thought=b"", steps=(), active=0, helpers=0, total=None, event=0):
+    prefix = PREFIX.pack(0, conv, lead, 1, 0, 1, 2 if event else 4, int(bool(event)), event,
+                         active, helpers, len(steps) if total is None else total,
+                         len(detail), len(caption), len(thought), len(steps))
+    return prefix + detail + caption + thought + b"".join(steps)
 
 
 def chat(data, offset=0, total=None):
@@ -34,7 +38,7 @@ def chat(data, offset=0, total=None):
 
 def packet(slot=1, seq=1, end=None, raw=None, compress=False):
     end = end or slot
-    raw = raw or b"a" + record()
+    raw = raw or ONE + record()
     body = zlib.compress(raw) if compress else raw
     head = HEADER.pack(b"FSB2", 2*(end > slot)+compress, 1, seq, slot, end, len(raw), len(body))
     return head + body + crc(head + body)
@@ -261,7 +265,7 @@ class Channel(unittest.TestCase):
                 self.assertEqual((flags, gen, seq, k, end), (1, 1, 1, 1, 1))
                 self.assertEqual(crc(frame[:19+n]), frame[19+n:23+n])
                 raw = zlib.decompress(frame[19:19+n])
-                self.assertEqual(raw, b"f"+b"".join(record(i) for i in range(6)))
+                self.assertEqual(raw, b"\x86"+b"".join(record(i) for i in range(6)))
                 self.assertEqual(len(raw), plain)
             else:
                 want = RAMP if key == "Cal" else bytes(i % 256 for i in range(int(key)))
@@ -307,7 +311,7 @@ class Channel(unittest.TestCase):
         lua = runtime()
         g = lua.globals()
         def panel(index, count, data, clear=0):
-            return b"a"+struct.pack(">BBQIIIBBBH", 2, 0, 42, 1, 0, 1, clear, index, count, len(data))+data
+            return ONE+struct.pack(">BBQIIIBBBH", 2, 0, 42, 1, 0, 1, clear, index, count, len(data))+data
         g.files[1] = packet(raw=panel(1, 2, b"x"))
         g.files[2] = packet(2, 2, raw=panel(0, 1, b"", 1))
         lua.execute(b"""
@@ -349,35 +353,67 @@ class Channel(unittest.TestCase):
         lua = runtime()
         g = lua.globals()
         g.cost = .1
-        text = "🐉\n|Hitem:1|h".encode()
-        good = packet(raw=b"a"+record(lead=2**53-1, detail=text))
+        text = "🐉 |Hitem:1|h".encode()
+        good = packet(raw=ONE+record(lead=2**53-1, detail=text))
         status, views, slices = g.decode(good, 1)
         self.assertEqual((status, views[1].lead, views[1].detail), (b"done", 2**53-1, text))
         self.assertGreater(slices, 1)
-        self.assertEqual(packet()[-4:].hex(), "e210bdbd")
+        self.assertEqual(packet()[-4:].hex(), "c0c1bf38")
         for off, val in enumerate([b"FSB1", 4, 2, 2, 2, 8, 1025, 1021]):
             fields = list(HEADER.unpack_from(good))
             fields[off] = val
             data = HEADER.pack(*fields) + good[19:-4]
             self.assertEqual(g.decode(data+crc(data), 1)[0], b"reject")
-        for off, val in enumerate([3, 6, 2**53, 0, 0, 0, 9, 8, 4, 0, 1, 161, 113]):
-            if off in (4, 9):
+        for off, val in enumerate([3, 6, 2**53, 0, 0, 0, 9, 8, 4, 1, 1, 1, 161, 113, 141, 9]):
+            if off == 4:
                 continue
             fields = list(PREFIX.unpack_from(record()))
             fields[off] = val
-            self.assertEqual(g.decode(packet(raw=b"a"+PREFIX.pack(*fields)+b"Hi"), 1)[0], b"reject")
+            self.assertEqual(g.decode(packet(raw=ONE+PREFIX.pack(*fields)+b"Hi"), 1)[0], b"reject")
         for bad in [b"\0", b"\x7f", b"\t", b"\xc0\x80", b"\xc2\x80", b"\xed\xa0\x80", b"\xf4\x90\x80\x80",
                     b"\xff", b"\xe0\x80\x80", b"\xf0\x80\x80\x80", b"\xf0\x90", b"\xc3a"]:
-            self.assertEqual(g.decode(packet(raw=b"a"+chat(bad)), 1)[0], b"reject")
-        for raw in [b"\0", b"a"+record(lead=0), b"a"+record()[:-1], b"a"+record()+b"!",
-                    b"b"+record()*2, b"a"+chat(b"x", 1, 1), b"a"+chat(b"x", total=16385), b"a"+record(detail=b"x"*161),
-                    b"a"+record(caption=b"x"*113), b"\1\0\4\0\1"+record()[4:]]:
+            self.assertEqual(g.decode(packet(raw=ONE+chat(bad)), 1)[0], b"reject")
+        for raw in [b"\0", b"\x61"+record(), ONE+record(lead=0), ONE+record()[:-1], ONE+record()+b"!",
+                    b"\x82"+record()*2, ONE+chat(b"x", 1, 1), ONE+chat(b"x", total=16385), ONE+record(detail=b"x"*161),
+                    ONE+record(caption=b"x"*113), ONE+record(detail=b"\n")]:
             self.assertEqual(g.decode(packet(raw=raw), 1)[0], b"reject")
         for n in [1020, 1024]:
-            raw = b"a"+chat(b"a"*(n-30))
+            raw = ONE+chat(b"a"*(n-30))
             self.assertEqual(len(raw), n)
             self.assertEqual(g.decode(packet(raw=raw, compress=n > 1020), 1)[0], b"done")
         print("FSB2: header, record, UTF-8, pipe, CRC, length and 53-bit boundaries")
+
+    def test_activity(self):
+        g = runtime().globals()
+        frame = (FIXTURES / "activity.bin").read_bytes()
+        self.assertEqual(HEADER.unpack_from(frame)[-2:], (1000, 1000))
+        status, views, _ = g.decode(frame, 5)
+        self.assertEqual(status, b"done")
+        v = views[1]
+        self.assertEqual((v.total_steps, v.active_tools, v.active_helpers, len(v.steps)), (65535, 1, 1, 8))
+        self.assertEqual((v.detail, v.caption, v.thought), (b"x"*160, b"c"*112, "🚀".encode()*35))
+        for i in range(1, 9):
+            s = v.steps[i]
+            self.assertEqual((s.tool, s.status, s.secs, s.label),
+                             (6 if i == 1 else 1, {1: 1, 2: 3}.get(i, 2), 65535, "é".encode()*32))
+
+        def step(tool=1, status=2, label=b"x"):
+            return struct.pack(">BBHB", tool, status, 123, len(label)) + label
+
+        bad = [step(0), step(8), step(status=0), step(status=1), step(status=4), step()[:-1]]
+        bad += [step(label=s) for s in (b"", b"x"*65, b"\n", b"\xff", b"\0")]
+        running = step(status=1)
+        for event in (1, 2, 3):
+            data = record(detail=b"x", steps=[step(status=event)], active=int(event == 1), event=event)
+            status, views, _ = g.decode(packet(raw=ONE+data), 5)
+            self.assertEqual((status, views[1].tool_event, views[1].steps[1].status), (b"done", event, event))
+        for data in [record(steps=[s]) for s in bad] + [
+                record(detail=b"x", event=1), record(detail=b"x", event=2, active=1, steps=[running]),
+                record(thought=b"x"*141), record(thought=b"\xed\xa0\x80"), record(thought=b"\n"),
+                record(steps=[step()]*9), record(steps=[step()], total=2),
+                record(steps=[running], active=1, helpers=1), record(steps=[step(), running], active=1),
+                record(steps=[running]*8, active=257, total=257)]:
+            self.assertEqual(g.decode(packet(raw=ONE+data), 5)[0], b"reject", data)
 
     def test_schedules(self):
         rng = random.Random(1600171346)
@@ -393,7 +429,7 @@ class Channel(unittest.TestCase):
             g.k, g.q, g.last = k, q, end
             g.cost, g.scale = rng.choice([0, .01, .05, .1]), rng.choice(SCALES)
             for slot in range(k, end+1):
-                g.files[slot] = packet(slot, q, end, b"a"+record(slot-k, b"abc"*50), True)
+                g.files[slot] = packet(slot, q, end, ONE+record(slot-k, b"abc"*50), True)
             lua.execute(b"""
                 assert(start(k,q))
                 busy=true tick() busy=false

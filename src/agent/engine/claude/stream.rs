@@ -314,8 +314,9 @@ mod tests {
         assert_eq!(v[3].detail, v[2].detail);
         assert_eq!(v[4].detail, "Testing 🚀");
         assert_eq!(v[5].active_tools, 1);
-        assert_eq!(v[6].detail, "Done: Testing 🚀");
-        assert_eq!(v[8].detail, "Reading Stream.lua\nDone: Testing 🚀");
+        assert_eq!((v[6].detail.as_str(), v[6].tool_event), ("Testing 🚀", 2));
+        assert_eq!(v[8].detail, "Reading Stream.lua");
+        assert_eq!(v[8].steps[1].label, "Testing 🚀");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 -- WowCompanion_Agent: the window's menu (WC.ConvMenu.Show). Triangle on the Chat
 -- tab (WindowKeys.lua binds it) opens it for the conversation in view: Send queued
--- now when there is one, Copy last message, the links in view, Rename (Rename.lua),
+-- now when there is one, activity details, Copy last message, the links in view, Rename (Rename.lua),
 -- Compact (a /compact request: the companion's `compact` command) and Start over
 -- (its chat emptied and the agent forgets the conversation: the companion's `fresh`
 -- command, src/requests.rs). While it is
@@ -411,6 +411,11 @@ local function openMore()
 	local name = WC.Conversations.Label(slot)
 	local list = {}
 	if WC.Jobs.Sendable() then list[1] = { "Send queued now", WC.Jobs.SendNow } end
+	local live = frame.messages.live
+	if live and live.slot == slot and live.toggle then
+		list[#list + 1] = { live.expanded and "Hide activity details" or "Show activity details",
+			function() frame.messages:ToggleDetails(live) end, noCombat = true }
+	end
 	local last = WC.Transcript.LastMessage and WC.Transcript.LastMessage(frame.messages)
 	if last then list[#list + 1] = { "Copy last message", function() WC.Transcript.CopyText(last) end, noCombat = true } end
 	for _, entry in ipairs(WC.Transcript.LinksInView(frame.messages.scroll)) do list[#list + 1] = entry end

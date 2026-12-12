@@ -16,7 +16,7 @@ for i = 0, 1045 do
 end
 
 -- Minimal UTF-8, scalar values only. Text stays literal through the transport.
-local function validate(s, check)
+local function validate(s, check, single)
 	local i = 1
 	while i <= #s do
 		check()
@@ -33,7 +33,7 @@ local function validate(s, check)
 			assert((n ~= 2 or c >= 2048) and (n ~= 3 or c >= 65536))
 			assert((c < 55296 or c > 57343) and c <= 1114111)
 		end
-		assert(c == 10 or (c >= 32 and (c < 127 or c >= 160)))
+		assert(not single and c == 10 or (c >= 32 and (c < 127 or c >= 160)))
 		i = i+n+1
 	end
 	return s
@@ -88,7 +88,7 @@ end
 
 local function records(body, e, check)
 	local uint, take, finished = reader(body)
-	local count, views = uint(1)-96, {}
+	local count, views = uint(1)-0x80, {}
 	assert(count >= 1 and count <= 18)
 	e.seen, e.panels = e.seen or {}, e.panels or {}
 	for i = 1, count do
@@ -104,12 +104,29 @@ local function records(body, e, check)
 			assert(not e.seen[conv])
 			e.seen[conv] = true
 			v.phase, v.tool, v.tool_event = uint(1), uint(1), uint(1)
-			v.active_tools, v.active_helpers = uint(2), uint(2)
+			v.active_tools, v.active_helpers, v.total_steps = uint(2), uint(2), uint(2)
 			assert(v.phase <= 8 and v.tool <= 7 and v.tool_event <= 3)
-			assert((v.tool == 0) == (v.tool_event == 0) and v.active_helpers <= v.active_tools)
-			local a, b = uint(1), uint(1)
-			assert(a <= 160 and b <= 112)
-			v.detail, v.caption = validate(take(a), check), validate(take(b), check)
+			assert((v.tool == 0) == (v.tool_event == 0) and v.active_tools <= math.min(256, v.total_steps))
+			local a, b, c, n = uint(1), uint(1), uint(1), uint(1)
+			assert(a <= 160 and b <= 112 and c <= 140 and n == math.min(8, v.total_steps))
+			if v.tool_event > 0 then
+				assert(a > 0 and a <= 64)
+				if v.tool_event == 1 then assert(v.active_tools > 0)
+				else assert(v.total_steps > v.active_tools) end
+			end
+			v.detail = validate(take(a), check, true)
+			v.caption = validate(take(b), check, true)
+			v.thought = validate(take(c), check, true)
+			v.steps = {}
+			local helpers = 0
+			for j = 1, n do
+				local tool, status, secs, len = uint(1), uint(1), uint(2), uint(1)
+				assert(tool >= 1 and tool <= 7 and status >= 1 and status <= 3 and len >= 1 and len <= 64)
+				assert((status == 1) == (j <= v.active_tools))
+				if status == 1 and tool == 6 then helpers = helpers+1 end
+				v.steps[j] = { tool = tool, status = status, secs = secs, label = validate(take(len), check, true) }
+			end
+			assert(v.active_helpers >= helpers and v.active_helpers <= helpers + math.max(0, v.active_tools-n))
 		elseif kind == 1 then
 			local flags, offset, total, n = uint(1), uint(2), uint(2), uint(2)
 			assert(flags <= 1 and total <= 16384 and offset+n <= total and (n > 0 or total == 0))

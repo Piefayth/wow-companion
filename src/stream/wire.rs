@@ -1,5 +1,6 @@
-//! FSB2 envelope, version 3 record body. Each chunk fits even without compression.
+//! FSB2 envelope, version 4 records. Each record fits without compression.
 
+use crate::agent::Tool;
 use flate2::{Compression, write::ZlibEncoder};
 use std::io::{self, Write};
 
@@ -12,7 +13,24 @@ pub(crate) const PREVIEW: usize = 16 * 1024;
 const HEADER: usize = 22;
 pub const CHUNK: usize = WIRE - 1 - HEADER - 7;
 pub const PANEL: usize = 6 * CHUNK;
-pub(crate) const CAPTION: usize = 112;
+const CAPTION: usize = 112;
+pub(crate) const THOUGHT: usize = 140;
+pub(crate) const LABEL: usize = 64;
+pub(crate) const STEPS: usize = 8;
+pub(crate) const ACTIVE: u16 = 256;
+const _: () = assert!(1 + HEADER + 13 + DETAIL + CAPTION + THOUGHT + STEPS * (5 + LABEL) <= WIRE);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(u8)]
+pub enum Status { Running = 1, Done, Failed }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Step {
+    pub tool: Tool,
+    pub status: Status,
+    pub secs: u16,
+    pub label: String,
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct View {
@@ -23,6 +41,9 @@ pub struct View {
     pub omitted: bool,
     pub active_tools: u16,
     pub active_helpers: u16,
+    pub total_steps: u16,
+    pub steps: Vec<Step>,
+    pub thought: String,
     pub lead_job: u64,
     pub attempt: u32,
     pub round: u32,
@@ -67,11 +88,25 @@ pub(crate) fn clip(s: &str, limit: usize, tail: bool) -> (String, bool) {
 
 impl View {
     pub fn valid(&self) -> bool {
+        let line = |s: &str, max| s.len() <= max && !s.chars().any(char::is_control);
+        let running = (self.active_tools as usize).min(STEPS);
+        let helpers = self.steps.iter().take(running).filter(|s| s.tool == Tool::Helper).count() as u16;
+        let event = match self.tool_event {
+            0 => self.tool == 0,
+            1 => self.tool != 0 && self.active_tools > 0,
+            2 | 3 => self.tool != 0 && self.total_steps > self.active_tools,
+            _ => false,
+        };
         (self.conv as usize) < CONVERSATIONS && self.phase <= 8 && self.tool <= 7
-            && self.tool_event <= 3 && (self.tool == 0) == (self.tool_event == 0)
-            && self.active_helpers <= self.active_tools && (1..1 << 53).contains(&self.lead_job)
-            && self.attempt > 0 && self.revision > 0 && self.detail.len() <= DETAIL
-            && self.caption.len() <= CAPTION && self.preview.len() <= PREVIEW
+            && event && (self.tool == 0 || (1..=LABEL).contains(&self.detail.len()))
+            && self.active_tools <= ACTIVE.min(self.total_steps)
+            && (helpers..=helpers + self.active_tools - running as u16).contains(&self.active_helpers)
+            && self.steps.len() == (self.total_steps as usize).min(STEPS)
+            && self.steps.iter().enumerate().all(|(i, s)| (s.status == Status::Running) == (i < running)
+                && !s.label.is_empty() && line(&s.label, LABEL))
+            && (1..1 << 53).contains(&self.lead_job) && self.attempt > 0 && self.revision > 0
+            && line(&self.detail, DETAIL) && line(&self.caption, CAPTION) && line(&self.thought, THOUGHT)
+            && self.preview.len() <= PREVIEW
     }
 
     fn header(&self, kind: u8, revision: u32) -> Vec<u8> {
@@ -86,6 +121,7 @@ impl View {
     pub fn same_activity(&self, other: &Self) -> bool {
         self.phase == other.phase && self.tool == other.tool && self.tool_event == other.tool_event
             && self.active_tools == other.active_tools && self.active_helpers == other.active_helpers
+            && self.total_steps == other.total_steps && self.steps == other.steps && self.thought == other.thought
             && self.detail == other.detail && self.caption == other.caption
     }
 
@@ -94,9 +130,17 @@ impl View {
         dst.extend([self.phase, self.tool, self.tool_event]);
         dst.extend(self.active_tools.to_be_bytes());
         dst.extend(self.active_helpers.to_be_bytes());
-        dst.extend([self.detail.len() as u8, self.caption.len() as u8]);
+        dst.extend(self.total_steps.to_be_bytes());
+        dst.extend([self.detail.len() as u8, self.caption.len() as u8, self.thought.len() as u8, self.steps.len() as u8]);
         dst.extend(self.detail.as_bytes());
         dst.extend(self.caption.as_bytes());
+        dst.extend(self.thought.as_bytes());
+        for step in &self.steps {
+            dst.extend([step.tool as u8, step.status as u8]);
+            dst.extend(step.secs.to_be_bytes());
+            dst.push(step.label.len() as u8);
+            dst.extend(step.label.as_bytes());
+        }
         dst
     }
 
@@ -130,7 +174,7 @@ impl Batch {
     pub fn push(&mut self, record: &[u8], slots: usize) -> bool {
         if self.0.last().is_none_or(|b| b.len() + record.len() > WIRE) {
             if self.0.len() == slots { return false }
-            self.0.push(vec![0x60]); // version 3 in the high three bits
+            self.0.push(vec![0x80]);
         }
         let body = self.0.last_mut().unwrap();
         body[0] += 1;
@@ -227,25 +271,83 @@ mod tests {
 
     #[test]
     fn golden_raw() {
-        let mut bytes = vec![0x61];
+        let mut bytes = vec![0x81];
         bytes.extend(example(0).activity());
         let frame = Body {
             plain: bytes.len(),
             bytes,
         }
         .frame(1, 1, 1, 1);
-        assert_eq!(frame, b"\x46\x53\x42\x32\x00\x00\x00\x00\x01\x00\x01\x00\x01\x00\x01\x00\x22\x00\x22\x61\x00\x00\x00\x00\x00\x00\x00\x00\x00\x2a\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x01\x04\x00\x00\x00\x00\x00\x00\x00\x02\x48\x69\xe2\x10\xbd\xbd");
+        assert_eq!(frame, b"\x46\x53\x42\x32\x00\x00\x00\x00\x01\x00\x01\x00\x01\x00\x01\x00\x26\x00\x26\x81\x00\x00\x00\x00\x00\x00\x00\x00\x00\x2a\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x01\x04\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00\x48\x69\xc0\xc1\xbf\x38");
         assert!(valid(&frame, 1, 1, 1, 1));
+    }
+
+    #[test]
+    fn maximum_activity_roundtrip() {
+        let mut v = example(0);
+        v.detail = "x".repeat(DETAIL);
+        v.caption = "c".repeat(CAPTION);
+        v.thought = "🚀".repeat(THOUGHT / 4);
+        v.total_steps = u16::MAX;
+        v.active_tools = 1;
+        v.active_helpers = 1;
+        v.steps = vec![Step { tool: Tool::Read, status: Status::Done, secs: u16::MAX, label: "é".repeat(LABEL / 2) }; STEPS];
+        v.steps[0].tool = Tool::Helper;
+        v.steps[0].status = Status::Running;
+        v.steps[1].status = Status::Failed;
+        assert!(v.valid());
+        let mut batch = Batch::default();
+        assert!(batch.push(&v.activity(), 1));
+        let raw = &batch.0[0];
+        assert_eq!(raw.len(), 1000);
+        let packed = Body::pack(raw).unwrap().unwrap();
+        let mut decoded = Vec::new();
+        std::io::copy(&mut flate2::read::ZlibDecoder::new(&packed.bytes[..]), &mut decoded).unwrap();
+        assert_eq!(&decoded, raw);
+        // The Lua oracle reads this uncompressed fixture with the production decoder.
+        let frame = Body { plain: raw.len(), bytes: raw.clone() }.frame(1, 1, 1, 1);
+        assert!(valid(&frame, 1, 1, 1, 1));
+        let dir = super::super::fixtures();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("activity.bin"), frame).unwrap();
+        for change in [
+            |v: &mut View| v.steps[0].secs -= 1,
+            |v: &mut View| v.total_steps -= 1,
+            |v: &mut View| v.thought.clear(),
+        ] {
+            let mut other = v.clone();
+            change(&mut other);
+            assert!(!v.same_activity(&other));
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_activity() {
+        let mut v = example(0);
+        v.total_steps = 1;
+        v.steps.push(Step { tool: Tool::Read, status: Status::Done, secs: 0, label: "a".into() });
+        assert!(v.valid());
+        for corrupt in [
+            |v: &mut View| v.thought = "x".repeat(THOUGHT + 1),
+            |v: &mut View| v.detail.push('\n'),
+            |v: &mut View| v.steps[0].label = "x".repeat(LABEL + 1),
+            |v: &mut View| v.steps[0].label.clear(),
+            |v: &mut View| v.steps[0].status = Status::Running,
+            |v: &mut View| { v.tool = 1; v.tool_event = 1; v.detail = "a".into(); },
+            |v: &mut View| v.total_steps = 0,
+            |v: &mut View| v.steps = vec![v.steps[0].clone(); STEPS + 1],
+        ] {
+            let mut bad = v.clone();
+            corrupt(&mut bad);
+            assert!(!bad.valid());
+        }
     }
 
     #[test]
     fn limits_and_unicode() {
         let mut v = example(0);
         v.preview = "🚀".repeat(PREVIEW/4);
-        v.detail = "x".repeat(DETAIL);
-        v.caption = "c".repeat(CAPTION);
         assert!(v.valid());
-        assert_eq!(v.activity().len(), 31 + DETAIL + CAPTION);
         let mut at = 0;
         while at < PREVIEW {
             let (chunk, end) = v.chat(at);
