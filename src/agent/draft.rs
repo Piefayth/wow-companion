@@ -52,20 +52,16 @@ impl<'a> Edit<'a> {
             Panel if self.clear => file.replace_panel(None),
             Panel if !self.append && self.headers.is_empty() => file.replace_panel(Some(read_json(input)?)),
             Panel => {
-                let sections = if self.append {
-                    match read_json(input)? {
+                let mut fields = self.headers;
+                if self.append {
+                    let sections = match read_json(input)? {
                         Value::Array(items) if !items.is_empty() => items,
                         item @ Value::Object(_) => vec![item],
                         _ => return Err(io::Error::other("--add expects a section object or a nonempty array of sections")),
-                    }
-                } else { Vec::new() };
-                file.update(|mut page: Value| {
-                    if page.is_null() { page = json!({}); }
-                    page.as_object_mut().ok_or_else(|| io::Error::other("expected a panel object"))?.extend(self.headers);
-                    if !sections.is_empty() { panel::items(&mut page, "sections")?.extend(sections); }
-                    panel::draft(&page)?;
-                    Ok(page)
-                })
+                    };
+                    fields.insert("sections".into(), Value::Array(sections));
+                }
+                file.add_panel(fields)
             }
         }
     }
@@ -74,21 +70,29 @@ impl<'a> Edit<'a> {
 pub(crate) fn command(args: &[String], kind: Kind) -> Option<io::Result<()>> {
     let (name, args) = args.split_first()?;
     let edit = Edit::parse(kind, args)?;
-    Some((|| {
+    Some(kind.current(Some(name)).and_then(|file| edit.submit(kind, &file, &mut io::stdin().lock())))
+}
+
+impl Kind {
+    // Only an explicit CLI target can address a leader without inherited ownership.
+    pub(crate) fn current(self, target: Option<&str>) -> io::Result<Draft> {
+        let owner = env::var_os(wow_companion_settings::AGENT_SLOT);
+        let name = target.or_else(|| owner.as_deref()?.to_str()).ok_or_else(|| io::Error::other("missing agent slot"))?;
         let slot = crate::typed::conversation(name).ok_or_else(|| io::Error::other("unknown conversation"))?;
         let (job, attempt) = crate::ledger::on_disk()?.leader(slot)
             .ok_or_else(|| io::Error::other("no running leader for this conversation"))?;
-        // Standalone callers address the current leader. A child belongs to
-        // one launch, even if Send now has since reused both slot and job.
-        let owner = env::var_os(wow_companion_settings::AGENT_SLOT);
         let bound = env::var_os(LAUNCH);
         if owner.as_ref().is_some_and(|s| s != slot)
             || (owner.is_some() || bound.is_some()) && bound.as_deref() != Some(launch(slot, job, attempt).as_ref()) {
             return Err(io::Error::other("draft must belong to this running launch"));
         }
-        let dir = crate::runs::folder(job)?;
-        edit.submit(kind, &kind.file(&dir, slot, job, attempt), &mut io::stdin().lock())
-    })())
+        Ok(self.file(&crate::runs::folder(job)?, slot, job, attempt))
+    }
+
+    pub(super) fn file(self, dir: &Path, slot: &str, job: u64, attempt: u32) -> Draft {
+        let name = match self { Chat => "chat", Panel => "panel" };
+        Draft { file: dir.join(format!("{name}-{attempt}.json")), launch: launch(slot, job, attempt) }
+    }
 }
 
 fn read_json(input: &mut dyn Read) -> io::Result<Value> {
@@ -109,16 +113,9 @@ fn text(input: &mut dyn Read) -> io::Result<String> {
     Ok(body)
 }
 
-pub(super) struct Draft {
+pub(crate) struct Draft {
     file: PathBuf,
     launch: String,
-}
-
-impl Kind {
-    pub(super) fn file(self, dir: &Path, slot: &str, job: u64, attempt: u32) -> Draft {
-        let name = match self { Chat => "chat", Panel => "panel" };
-        Draft { file: dir.join(format!("{name}-{attempt}.json")), launch: launch(slot, job, attempt) }
-    }
 }
 
 impl Draft {
@@ -159,7 +156,7 @@ impl Draft {
         self.read(&claimed).ok()
     }
 
-    pub(super) fn chat(&self, input: Option<&mut dyn Read>, append: bool) -> io::Result<()> {
+    pub(crate) fn chat(&self, input: Option<&mut dyn Read>, append: bool) -> io::Result<()> {
         let update = input.map(text).transpose()?.unwrap_or_default();
         self.update(|mut body: String| {
             if !append { body.clear() }
@@ -173,7 +170,22 @@ impl Draft {
         self.take::<String>(restore).filter(|(_, body)| body.len() <= PREVIEW && !body.chars().any(|c| c.is_control() && c != '\n'))
     }
 
-    pub(super) fn replace_panel(&self, page: Option<Value>) -> io::Result<()> {
+    pub(crate) fn add_panel(&self, fields: Map<String, Value>) -> io::Result<()> {
+        self.update(|mut page: Value| {
+            if page.is_null() { page = json!({}); }
+            if !page.is_object() { return Err(io::Error::other("expected a panel object")) }
+            for (key, value) in fields {
+                match (key.as_str(), value) {
+                    ("sections" | "views", Value::Array(items)) => panel::items(&mut page, &key)?.extend(items),
+                    (_, value) => page[key] = value,
+                }
+            }
+            panel::draft(&page)?;
+            Ok(page)
+        })
+    }
+
+    pub(crate) fn replace_panel(&self, page: Option<Value>) -> io::Result<()> {
         if let Some(value) = &page { panel::draft(value)?; }
         self.update(|_| Ok(page.unwrap_or_default()))
     }
