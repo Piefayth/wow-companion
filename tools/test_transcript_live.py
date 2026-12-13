@@ -43,6 +43,44 @@ WRAPPING = GAME.replace(
     "IsEnabled = function(s) return s.enabled ~= false end,\n"
     "\tSetEnabled = function(s, on) s.enabled = on and true or false end,")
 
+INLAY = r"""
+local t = WC.Transcript.newTranscript(CreateFrame("Frame"))
+local scroll, art = t.scroll, t.inlay
+art.SetTexCoord = function(self,l,r,u,v) self.uv = {l,r,u,v} end
+scroll:SetSize(980,672)
+t:Layout()
+assert(art:IsShown() and art:GetWidth()==960 and art:GetHeight()==424)
+assert(not t.seam:IsShown() and not t.shade:IsShown())
+t:Add({who="you",text="A short message"})
+local edge = t.turnTop + t.turnBand:GetHeight()
+assert(edge==t.height+7 and t.seam.point[5]==-7)
+for _,width in ipairs({980,526}) do
+    for _,gap in ipairs({500,182,8,7,1,0,-32}) do
+        scroll:SetSize(width,edge+gap)
+        scroll:OnSizeChanged()
+        assert(t.content:GetHeight()==edge-7, "decoration changed scroll range")
+        assert(t.seam:IsShown()==(gap>=8) and t.shade:IsShown()==t.seam:IsShown())
+        if gap>=8 then assert(t.shade.point[5]==-edge) end
+        assert(art:IsShown()==(gap>0))
+        if gap>0 then
+            assert(art:GetWidth()==width-20)
+            assert(math.abs(art:GetHeight()-math.min(gap,(width-20)*424/960))<0.001)
+            assert(art.uv[4]==424/512 and art.uv[2]==960/1024)
+            assert(math.abs((art.uv[4]-art.uv[3])*512*(width-20)/960-art:GetHeight())<0.001)
+        end
+    end
+end
+scroll:SetSize(980,672)
+t:Clear()
+assert(not t.seam:IsShown() and art:GetHeight()==424)
+local live=t:AddLive("Agent","Working")
+t:SetLive(live,"Reading","Agent",("Long paragraph. "):rep(800))
+assert(t.height > scroll:GetHeight(), "draft must overflow even with simulated wrapping")
+assert(not art:IsShown() and not t.seam:IsShown())
+t:SetLive(live,"Reading","Agent","Short again.")
+assert(art:IsShown() and t.seam:IsShown() and t.shade.point[5]==-t.height-7)
+"""
+
 LIVE = r"""
 local window = CreateFrame("Frame", "WowCompanionLog")
 local t = WC.Transcript.newTranscript(window)
@@ -120,6 +158,14 @@ WC.Companion.built = function() return window end
 WC.Companion.compacting = function() return false end
 WC.Companion.engineLabel = function() return "Claude" end
 debugprofilestop = debugprofilestop or CPU_MS
+HEARD = true
+WC.Jobs.Apply({kind="progress",slot="",job=99,state="hearing"})
+WC.Jobs.Refresh()
+assert(t.extra>0 and t.seam:IsShown() and t.shade.point[5]==-t.height-t.extra-7)
+WC.Jobs.Apply({kind="stopped",slot="",job=99,state="cancelled"})
+WC.Jobs.Refresh()
+assert(t.extra==0 and not t.seam:IsShown() and t.inlay:IsShown())
+HEARD = false
 local JOB = 1790000000000
 t:Add({who="you", text="what is in my bags", job=JOB})
 local function cancelX()
@@ -630,6 +676,7 @@ def main():
     if "GetStringHeight = function(s)" not in WRAPPING or "SetEnabled" not in WRAPPING:
         sys.exit("the stand-in's GetStringHeight or IsEnabled was not found in test_window_frames.GAME")
     failed = 0
+    window().execute(INLAY)
     got = window().execute(LIVE)
     want = "grew"
     if got != want:
@@ -648,7 +695,7 @@ def main():
         window(jobs + [AGENT_GAME, agent, "MOUSE=" + mouse]).execute(ATOMIC)
     if failed:
         return 1
-    print("transcript live: fixed status, capped drawer, pooling, drafts, heartbeat, anchors, combat, mouse and controller passed")
+    print("transcript live: inlay crop and seam, fixed status, capped drawer, pooling, drafts, heartbeat, anchors, combat, mouse and controller passed")
     return 0
 
 

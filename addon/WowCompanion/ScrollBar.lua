@@ -20,7 +20,7 @@ local FILL = 7.8 / 5.25
 -- at 4K (the round end's centre 24 of each 32-tall cap, radius 4)
 local INSET = 20.4
 
-WC.ScrollBar = {}
+WC.ScrollBar = { WIDTH = WIDTH }
 -- the text keeps clear of the bar: the column and its border's art beside it
 WC.ScrollBar.ROOM = WIDTH + 6
 

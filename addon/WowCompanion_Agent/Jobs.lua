@@ -312,7 +312,6 @@ refresh = function()
 		local word = job.cancel and (GREY .. "cancelling|r") or ("%ds  hearing you%s"):format(WC.Jobs.Age(job.since), dots)
 		items[#items + 1] = { "|cff9ad5ffYou|r" .. stamp, word, hearing = not job.cancel, job = job }
 	end
-	local base = transcript0.height or 0
 	local width = transcript0.Width and transcript0:Width() or 300
 	local y = 0
 	local hearingLines = {}
@@ -320,7 +319,7 @@ refresh = function()
 		local item = items[i]
 		if item then
 			-- halfway into the gap above, as a turn's backing (Transcript.lua); the first turn at the top
-			local top = (i == 1 and not transcript0.turnBand) and 0 or y + math.floor(WC.Transcript.TURN_GAP / 2)
+			local top = (i == 1 and not transcript0.turnBand) and 0 or y + WC.Transcript.HALF_GAP
 			y = y + WC.Transcript.TURN_GAP
 			g.head:ClearAllPoints()
 			g.head:SetPoint("TOPLEFT", ghosts.foot, "TOPLEFT", WC.Transcript.PAD_X, -y)
@@ -338,7 +337,7 @@ refresh = function()
 			g.band:ClearAllPoints()
 			g.band:SetPoint("TOPLEFT", ghosts.foot, "TOPLEFT", 0, -top)
 			g.band:SetPoint("TOPRIGHT", ghosts.foot, "TOPRIGHT", 0, -top)
-			g.band:SetHeight(y + math.floor(WC.Transcript.TURN_GAP / 2) - top)
+			g.band:SetHeight(y + WC.Transcript.HALF_GAP - top)
 			g.divider:ClearAllPoints()
 			g.divider:SetPoint("LEFT", g.band, "TOPLEFT", 0, 0)
 			g.divider:SetPoint("RIGHT", g.band, "TOPRIGHT", 0, 0)
@@ -350,16 +349,14 @@ refresh = function()
 			g.band:Hide() g.divider:Hide()
 		end
 	end
-	local scroll = transcript0.scroll
-	local following = transcript0.motion:AtEnd()
-	-- a scroll frame only redraws its child's new area when told
-	transcript0.extra = y
-	ghosts.foot:SetHeight(math.max(1, y))
-	local want = math.max(base + y, 1)
-	if not transcript0.holding and math.abs((transcript0.content:GetHeight() or 0) - want) > 0.5 then
-		transcript0.content:SetHeight(want)
-		scroll:UpdateScrollChildRect()
-		if following then transcript0.motion:Follow() end
+	if y ~= (transcript0.extra or 0) then
+		transcript0.extra = y
+		ghosts.foot:SetHeight(math.max(1, y))
+		if not transcript0.holding then
+			local following = transcript0.motion:AtEnd()
+			transcript0:FitContent()
+			if following then transcript0.motion:Follow() end
+		end
 	end
 	for i, line in ipairs(hearingLines) do
 		local x = hearXs[i]
