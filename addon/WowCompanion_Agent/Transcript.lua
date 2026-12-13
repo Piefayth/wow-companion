@@ -416,6 +416,36 @@ local function lastMessage(t)
 	end
 end
 
+-- The inlay belongs to the viewport, never the scrolling document. Crop
+-- the top at the same half-gap that closes the last turn, including any
+-- pending speech below it. Neither the art nor the seam adds scroll range.
+local HALF_GAP = math.floor(TURN_GAP / 2)
+function Transcript:FitContent()
+	local extra = self.extra or 0
+	local bottom = self.height + extra
+	self.content:SetHeight(math.max(1, bottom))
+	self.scroll:UpdateScrollChildRect()
+
+	local occupied = #self.rows > 0 or extra > 0
+	local edge = occupied and bottom + HALF_GAP or 0
+	local gap = (self.scroll:GetHeight() or 0) - edge
+	local width = (self.scroll:GetWidth() or 0) - WC.ScrollBar.WIDTH
+	local close = occupied and width > 0 and gap >= self.seam:GetHeight() / 2
+	self.seam:SetShown(close)
+	self.shade:SetShown(close)
+	if close then
+		self.shade:SetPoint("TOPLEFT", self.scroll, "TOPLEFT", 0, -edge)
+		self.shade:SetSize(width, math.min(12, gap))
+	end
+	local art = self.inlay
+	if gap <= 0 or width <= 0 then return art:Hide() end
+	-- make_chat_inlay.py draws 960 x 424 in the upper left of a 1024 x 512 texture.
+	local visible = math.min(424, gap * 960 / width)
+	art:SetSize(width, visible * width / 960)
+	art:SetTexCoord(0, 960/1024, (424-visible)/512, 424/512)
+	art:Show()
+end
+
 local function newTranscript(parent)
 	local scroll = CreateFrame("ScrollFrame", nil, parent)
 	local content = CreateFrame("Frame", nil, scroll)
@@ -424,6 +454,18 @@ local function newTranscript(parent)
 	local t = setmetatable({ scroll = scroll, content = content, rows = {}, height = PAD_TOP,
 		pool = { text = {}, band = {}, turn = {}, divider = {}, link = {}, quote = {}, rule = {}, pic = {},
 			toggle = {}, drawer = {}, cancel = {} } }, Transcript)
+	t.inlay = WC.Style.Unsnapped(scroll:CreateTexture(nil, "BACKGROUND"))
+	t.inlay:SetTexture([[Interface\AddOns\WowCompanion_Agent\Art\Quiet-1]], "CLAMP", "CLAMP")
+	t.inlay:SetPoint("BOTTOMLEFT")
+	t.inlay:Hide()
+	t.seam = WC.ScrollBar.Divider(content)
+	t.seam:SetPoint("LEFT", content, "BOTTOMLEFT", 0, -HALF_GAP)
+	t.seam:SetPoint("RIGHT", content, "BOTTOMRIGHT", 0, -HALF_GAP)
+	t.seam:Hide()
+	t.shade = WC.Style.Unsnapped(scroll:CreateTexture(nil, "ARTWORK"))
+	t.shade:SetTexture([[Interface\Common\ShadowOverlay-Top]])
+	t.shade:SetAlpha(0.7)
+	t.shade:Hide()
 	t.motion = WC.AnswerMotion(content, scroll)
 	scroll:EnableMouse(true)
 	scroll:SetScript("OnMouseUp", function(_, button)
@@ -542,7 +584,7 @@ function Transcript:Place(row, y, width)
 		height = height + 3
 	end
 	if self.turnBand then
-		self.turnBand:SetHeight(y + height + math.floor(TURN_GAP / 2) - self.turnTop)
+		self.turnBand:SetHeight(y + height + HALF_GAP - self.turnTop)
 	end
 	row.y, row.bottom = y, y + height
 	if row.enter then
@@ -624,8 +666,7 @@ local function placeFrom(t, first, width, at, instant)
 	end
 	for i = first, #t.rows do y = t:Place(t.rows[i], y, width) end
 	t.height = y
-	t.content:SetHeight(math.max(y + (t.extra or 0), 1))
-	scroll:UpdateScrollChildRect()
+	t:FitContent()
 	if at.bottom then
 		t.motion:Follow(instant)
 	else
@@ -679,11 +720,9 @@ function Transcript:Row(font, text, indent, gap, r, g, b, owner, flow, oneLine)
 	-- appended rows are placed alone; only a resize walks them all
 	local width = not self.holding and not self.batching and self:Width()
 	if width then
-		local scroll = self.scroll
 		local following = self.motion:AtEnd()
 		self.height = self:Place(row, self.height, width)
-		self.content:SetHeight(math.max(self.height + (self.extra or 0), 1))
-		scroll:UpdateScrollChildRect()
+		self:FitContent()
 		if following then self.motion:Follow() end
 		if self.jobsGhosts and WC.Jobs and WC.Jobs.Refresh then WC.Jobs.Refresh() end
 	end
@@ -1213,7 +1252,7 @@ function Transcript:Clear()
 	self.rows, self.height, self.code, self.gap = {}, PAD_TOP, false, nil
 	self.quoting, self.quoteBar = nil, nil
 	self.live, self.extra = nil, nil
-	if not self.holding then self.content:SetHeight(1) end
+	if not self.holding then self:FitContent() end
 end
 
 
@@ -1224,6 +1263,7 @@ WC.Transcript.PAD_X = PAD_X
 WC.Transcript.turnBand = turnBand
 WC.Transcript.ownBand = ownBand
 WC.Transcript.TURN_GAP = TURN_GAP
+WC.Transcript.HALF_GAP = HALF_GAP
 WC.Transcript.markRow = markRow
 WC.Transcript.LinksInView = linksInView
 WC.Transcript.CopyText = showCopy
