@@ -989,6 +989,7 @@ function Store.keep(key)
 		end
 	end, places[key])
 end
+function T.PassDirty(map) Store.dirty("evidence", nil, map) end
 function T.PlaceDirty(id, map)
 	local key = id .. ":" .. map
 	if Store.job and Store.job.q.key == key then

@@ -30,6 +30,9 @@ Entity.REACTION = { "Hated", "Hostile", "Unfriendly", "Neutral", "Friendly", "Ho
 --     reaction or seasonal holiday elevates to secondary; friendly reaction and caveats are details.
 --   - Object: distance leads; opened count and caveats follow as details.
 function Entity.heatRow(e, map, placed, opts)
+	if opts and opts.coverage then
+		return { "Here", opts.coverage, role="detail", sub=opts.detail, hasSubSlot=true }
+	end
 	if not (opts and opts.heat and not opts.fused and e.npc and map) then return end
 	local a = Store.heats[e.npc .. ":" .. map]
 	local ground = placed and placed.drawn

@@ -44,12 +44,11 @@ A.LOOK = {
 	heatHigh = { 0.86, 0.08, 0.04, 0.85 },
 	heatEmpty = { 0.55, 0.58, 0.62, 0.1 },
 	heatFloor = 0.45,
-	-- Unified continuous density ramp (Teal + Gold, approved Round 5): deep teal outer habitat ->
-	-- vibrant mid teal -> warm bright gold peak density, with a subtle teal outer habitat contour.
+	-- Relative pass rate controls hue. Location evidence has its own neutral contour.
 	fusedLow = { 0.08, 0.56, 0.54, 0.24 },
 	fusedMid = { 0.16, 0.78, 0.68, 0.46 },
 	fusedHigh = { 0.98, 0.80, 0.24, 0.76 },
-	fusedEdge = { 0.14, 0.72, 0.66, 0.78 },
+	fusedEdge = { 0.82, 0.84, 0.84, 0.78 },
 	dimAlpha = 0.9,                         -- a pin not chosen
 	dimSize = 13,                           -- its side (the chosen: the page's PIN)
 	arrow = 22,                             -- the player's arrow's side
@@ -62,9 +61,9 @@ function A.PaintDensity(view, dim, frame, ox, oy, sx, sy, texture, pace)
 	local step, maxQ = view.step or 4, view.maxQ or 15
 	local w, h = step * sx, step * sy
 	for j, row in pairs(view.rows) do
-		for q = 1, #row, 3 do
+		for q = 1, #row, 4 do
 			local t = texture()
-			t:SetColorTexture(A.FusedColor(row[q + 2], maxQ, dim))
+			t:SetColorTexture(A.FusedColor(row[q + 2], maxQ, dim, row[q + 3]))
 			t:ClearAllPoints()
 			t:SetPoint("TOPLEFT", frame, "TOPLEFT", ox + row[q] * w, -(oy + j * h))
 			t:SetSize((row[q + 1] - row[q] + 1) * w, h)
@@ -77,7 +76,7 @@ function A.PaintDensity(view, dim, frame, ox, oy, sx, sy, texture, pace)
 	end
 end
 
-function A.FusedColor(q, maxQ, dim)
+function A.FusedColor(q, maxQ, dim, cov)
 	local look = A.LOOK
 	local t = (maxQ and maxQ > 1) and (q - 1) / (maxQ - 1) or 1
 	t = math.sqrt(math.max(0, math.min(t, 1)))
@@ -90,7 +89,7 @@ function A.FusedColor(q, maxQ, dim)
 	local r = a[1] + (b[1] - a[1]) * u
 	local g = a[2] + (b[2] - a[2]) * u
 	local bl = a[3] + (b[3] - a[3]) * u
-	local al = a[4] + (b[4] - a[4]) * u
+	local al = (a[4] + (b[4] - a[4]) * u) * (cov or 4) / 4
 	if dim then
 		local lum = 0.299 * r + 0.587 * g + 0.114 * bl
 		return lum, lum, lum, al * 0.5

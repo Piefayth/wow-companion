@@ -223,7 +223,6 @@ end)
 
 local function restricted()
 	if InCombatLockdown() then return true end
-	if C_Secrets and H.Read("path.secrets", C_Secrets.HasSecretRestrictions()) ~= false then return true end
 	for name, id in pairs(Enum.AddOnRestrictionType or {}) do
 		if name ~= "Chat" and H.Read("path.restricted", C_RestrictedActions.IsAddOnRestrictionActive(id)) ~= false then return true end
 	end

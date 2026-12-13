@@ -94,6 +94,7 @@ function T.Facts()
 		reads = {},    -- npc -> { holidays, ... }: the holidays on at each read of its shop whole (an index in
 		               -- holidays; T.When's for a ware)
 		touched = {},  -- npc -> a count of its edges folded (T.Occupancy's answer made again when it grew)
+		passes = {}, passEpoch = 0, -- map -> ordered complete samples, including empty scans
 		rev = {},      -- npc:map -> revision and latest located chunk
 	}
 end
@@ -799,8 +800,52 @@ byKind.dialog = function(f, rec, time, scope, reach)
 	end
 	return sight(f, rec.id, rec, 0, T.WINDOW, scope)
 end
+local function breakPass(f)
+	f.passEpoch = f.passEpoch + 1
+	f.passBreak = f.seq or false
+	f.passMap, f.passArt = nil, nil
+end
+
+-- Keep just the measurements needed to replay a pass. Rungs can change
+-- between samples, so freeze the measured ranges here.
+local function sample(f, rec, scope)
+	if not (rec.sample and rec.map and rec.art and rec.x and rec.y and rec.x >= 0 and rec.x <= 1000
+		and rec.y >= 0 and rec.y <= 1000 and (rec.x ~= 0 or rec.y ~= 0)
+		and not rec.as and rec.eligible == true and rec.complete == true
+		and rec.loading == false and rec.restricted == false and rec.missing == 0 and rec.rows
+		and tonumber(rec.nameplateMaxDistance) == Grid.SETTING and trusted(rec)) then
+		breakPass(f)
+		return
+	end
+	if f.passMap and (f.passMap ~= rec.map or f.passArt ~= rec.art) then breakPass(f) end
+	f.passMap, f.passArt = rec.map, rec.art
+	local list = f.passes[rec.map] or {}
+	f.passes[rec.map] = list
+	local s = { x=rec.x, y=rec.y, art=rec.art, epoch=f.passEpoch, seq=f.seq, split=f.passBreak }
+	list[#list+1] = s
+	local seen, rungs = {}, f.rungs[scope] or NONE
+	for _, row in ipairs(rec.rows) do
+		if row.life and row.npc and not seen[row.life] and row.dead == false and calm(row) then
+			seen[row.life] = true
+			local r = { npc=row.npc, near=row.near }
+			s[#s+1] = r
+			for spell, hit in pairs(row.range or NONE) do
+				local rung = rungs[spell]
+				if rung then r[#r+1] = {rung.min, rung.max, hit} end
+			end
+		end
+	end
+	if T.PassDirty then T.PassDirty(rec.map) end
+end
+
 byKind.session = function(f, rec, time, scope, reach)
+	local gap = f.seq and rec.seq and rec.seq ~= f.seq+1
 	f.install, f.seq = rec.install, rec.seq
+	if rec.start ~= "chunk" or gap then
+		breakPass(f)
+	elseif not f.passBreak and rec.seq then
+		f.passBreak = rec.seq-1
+	end
 	if not scope then return false end
 	local had = f.scopes[scope]
 	local sc = scopeOf(f, scope)
@@ -816,6 +861,7 @@ byKind.session = function(f, rec, time, scope, reach)
 	return changed
 end
 byKind.layer = function(f, rec, time, scope, reach)
+	breakPass(f)
 	if not scope then return false end
 	local sc = scopeOf(f, scope)
 	sc.close = nil
@@ -825,6 +871,7 @@ end
 byKind.instance = byKind.layer
 byKind.at = function(f, rec, time, scope, reach)
 	if not scope then return false end
+	sample(f, rec, scope)
 	local sc = scopeOf(f, scope)
 	if not (rec.map and rec.x and rec.y) then
 		sc.close = nil
@@ -1515,8 +1562,8 @@ function T.Tiers(f, map, m, id, movers, pace, told)
 	-- Each square of a sighting or corridor ranked by how often a moving life of it was there when the
 	-- square was looked at (T.Occupancy's counts, its moving lives' for "there"), against the best of the
 	-- same sighting or corridor: Sure at T.SURE of that best or more, Weakly at T.WEAK (which holds Sure);
-	-- each square's ground asked as it first comes into Weakly (T.Floor, kept in the memo: the walking
-	-- maps do not change under a session)
+	-- The floor reader may load a walking tile. Check the frame budget
+	-- after each query and cache only definitive answers.
 	if pace then pace() end
 	local all = T.Occupancy(f, map, m, id, pace, nil, tell)
 	if pace then pace() end
@@ -1543,6 +1590,7 @@ function T.Tiers(f, map, m, id, movers, pace, told)
 		if not floorOf or floor[q] ~= nil then return end
 		local x, y = (q % nx + 0.5) * S, (math.floor(q / nx) + 0.5) * S
 		floor[q] = floorOf(map, x, y)
+		if pace then pace() end
 	end
 	local sure, weak = {}, {}
 	for _, run in ipairs(runs) do
@@ -1561,7 +1609,6 @@ function T.Tiers(f, map, m, id, movers, pace, told)
 				if r >= cutWeak and not weak[c] then
 					weak[c] = true
 					ground(c)
-					if pace and q % 64 == 0 then pace() end
 				end
 				if maySure and r >= cutSure then sure[c] = true end
 			end

@@ -520,7 +520,7 @@ local function thingMap(kind, id, requested, service)
 				mw = m.w, mh = m.h,
 				fused = layers.fused,
 				fusedDim = layers.fusedDim,
-				outline = layers.fused.shape and layers.fused.shape.outline,
+				outline = layers.fused.outline and layers.fused.outline.outline,
 				edgeColor = layers.fusedEdge,
 				noEdge = not layers.fusedEdge,
 			}
@@ -533,8 +533,8 @@ local function thingMap(kind, id, requested, service)
 		if layers.fused then
 			if layers.marks[1] then
 				spot = { x = layers.marks[1].x, y = layers.marks[1].y }
-			elseif layers.fused.shape and C.Grid and C.Grid.ShapeBox then
-				local b = C.Grid.ShapeBox(layers.fused.shape)
+			else
+				local b = C.Grid.ShapeBox(layers.fused.outline or layers.fused.shape)
 				if b then spot = { x = (b[1] + b[3]) / 2, y = (b[2] + b[4]) / 2 } end
 			end
 		elseif placed then

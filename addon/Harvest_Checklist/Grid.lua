@@ -720,7 +720,7 @@ local SIMPLE, OUT, CUT, HOLLOW = 0.18, 0.75, 0.15, 0.25
 -- or a staircase's step is rounded too (the critic, 2026-12-05: a right-angled notch, stair-steps
 -- on diagonals) and every point stays within a square of the shape;
 -- concaveOnly: the convex corners left as they are (a second pass, which would cut into a square)
-local function rounded(pts, orient, S, concaveOnly)
+local function rounded(pts, orient, S, concaveOnly, pace)
 	local k = #pts / 2
 	local function cut(p, len)
 		local a, c = (p - 2) % k + 1, p % k + 1
@@ -736,6 +736,7 @@ local function rounded(pts, orient, S, concaveOnly)
 		if n == 0 or out[n - 1] ~= x or out[n] ~= y then out[n + 1], out[n + 2] = x, y end
 	end
 	for p = 1, k do
+		if pace and p % 256 == 0 then pace() end
 		local q = p % k + 1
 		local ax, ay, bx, by = pts[2 * p - 1], pts[2 * p], pts[2 * q - 1], pts[2 * q]
 		local len = math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2)
@@ -747,12 +748,13 @@ local function rounded(pts, orient, S, concaveOnly)
 	return out
 end
 -- the points of pts (flat x, y) from i to j kept by Douglas-Peucker within tol, into keep
-local function thin(pts, i, j, keep, orient)
+local function thin(pts, i, j, keep, orient, pace)
 	local ax, ay, bx, by = pts[2 * i - 1], pts[2 * i], pts[2 * j - 1], pts[2 * j]
 	local dx, dy = bx - ax, by - ay
 	local len = math.sqrt(dx * dx + dy * dy)
 	local worst, at = 0, nil
 	for k = i + 1, j - 1 do
+		if pace and k % 256 == 0 then pace() end
 		local px, py = pts[2 * k - 1], pts[2 * k]
 		local over
 		if len > 0 then
@@ -767,9 +769,9 @@ local function thin(pts, i, j, keep, orient)
 		if over > worst then worst, at = over, k end
 	end
 	if at then
-		thin(pts, i, at, keep, orient)
+		thin(pts, i, at, keep, orient, pace)
 		keep[at] = true
-		thin(pts, at, j, keep, orient)
+		thin(pts, at, j, keep, orient, pace)
 	end
 end
 local CASES = { -- corners TL 8, TR 4, BR 2, BL 1; edges T, R, B, L
@@ -800,14 +802,18 @@ function G.Outline(s, pace)
 	local corners = {}
 	for j, row in pairs(s.rows) do
 		for k = 1, #row, 2 do
-			for _, cj in ipairs({ j, j + 1 }) do
+			for cj = j, j + 1 do
 				local list = corners[cj] or {}
 				corners[cj] = list
 				list[#list + 1] = { row[k], row[k + 1] + 1 }
 			end
 		end
+		if pace then pace() end
 	end
-	for j, list in pairs(corners) do corners[j] = runs(list) end
+	for j, list in pairs(corners) do
+		corners[j] = runs(list)
+		if pace then pace() end
+	end
 	local function point(i, j, e)
 		local d = EDGE[e]
 		return 2 * i + d[1] - 1, 2 * j + d[2] - 1
@@ -829,7 +835,7 @@ function G.Outline(s, pace)
 		hold(bx * KEY + by, n)
 	end
 	for j = s.j0 - 1, s.j1 + 1 do
-		if pace and (j - s.j0) % 16 == 0 then pace() end
+		if pace then pace() end
 		local top, bottom = corners[j], corners[j + 1]
 		-- the squares an edge can cross: beside a run's end (an edge across), and over a stretch
 		-- where one row is in and the other out (an edge along)
@@ -903,6 +909,7 @@ function G.Outline(s, pace)
 	local function within(px, py, pts)
 		local n, m = false, #pts / 2
 		for q = 1, m do
+			if pace and q % 512 == 0 then pace() end
 			local r = q % m + 1
 			local ax, ay, bx, by = pts[2 * q - 1], pts[2 * q], pts[2 * r - 1], pts[2 * r]
 			if (ay > py) ~= (by > py) and px < ax + (bx - ax) * (py - ay) / (by - ay) then n = not n end
@@ -923,7 +930,7 @@ function G.Outline(s, pace)
 		local hole = false
 		for lj, other in ipairs(loops) do
 			if lj ~= li and within(px, py, other) then hole = not hole end
-			if pace and #other > 512 then pace() end
+			if pace and lj % 64 == 0 then pace() end
 		end
 		local orient = (area > 0 and 1 or -1) * (hole and -1 or 1)
 		-- split at the first point and the point farthest from it, each half thinned
@@ -934,8 +941,8 @@ function G.Outline(s, pace)
 		end
 		local keep = { [1] = true, [half] = true }
 		pts[2 * m + 1], pts[2 * m + 2] = pts[1], pts[2]
-		thin(pts, 1, half, keep, orient)
-		thin(pts, half, m + 1, keep, orient)
+		thin(pts, 1, half, keep, orient, pace)
+		thin(pts, half, m + 1, keep, orient, pace)
 		local kept = {}
 		for p = 1, m do
 			if keep[p] then kept[#kept + 1], kept[#kept + 2] = pts[2 * p - 1] * S / 2, pts[2 * p] * S / 2 end
@@ -944,7 +951,7 @@ function G.Outline(s, pace)
 			kept = {}
 			for p = 1, 2 * m do kept[p] = pts[p] * S / 2 end
 		end
-		lines[#lines + 1] = rounded(rounded(kept, orient, S), orient, S, true)
+		lines[#lines + 1] = rounded(rounded(kept, orient, S, false, pace), orient, S, true, pace)
 	end
 	s.outline = lines
 	return lines

@@ -42,8 +42,8 @@ def main():
         local cut = HarvestDB.seq
         assert(facts.install == "A" and facts.seq == cut)
         local function packed(install)
-            CompendiumPlaces = {mine={schema=3,step=4,journal={[install]=cut},kernels={home=DELTA},
-                entries={["8:"..MAP]=ENTRY("1,0,1,calm,0,1,0","f=1","","1:1=f")}}}
+            CompendiumPlaces = {mine={schema=4,step=4,journal={[install]=cut},maps={[MAP]=PACK_MAP},
+                entries={["8:"..MAP]=ENTRY("",1,1)}}}
             return settle(8).map.areas[1].fused
         end
         assert(not packed("A").merged, "packed evidence counted again")
@@ -55,7 +55,7 @@ def main():
         NOW = before
         -- A direct page can finish before checkpoint writing hands off the live tail.
         while not C.LoadLog.read.ended do TICK(1/60,true) end
-        assert(facts.seq == cut+1 and packed("A").liveAdded == 1, "new chunk disappeared")
+        assert(facts.seq == cut+1 and packed("A").outline.n > 1, "new chunk disappeared")
         local missing = settle(123456)
         assert(not missing.map, "missing creature got a map")
         local words = false

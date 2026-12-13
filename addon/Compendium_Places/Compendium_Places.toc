@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: Compendium: Fused places
-## Notes: Settled creature density maps (quantized 4-yard cells, stationary pins) built from Harvest and combat-log fusion, for the Compendium.
+## Notes: Creature locations and pass-normalized heat from Harvest and combat logs.
 ## Group: WowCompanion
 ## Author: WoW Companion
 

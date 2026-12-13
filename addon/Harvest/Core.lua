@@ -31,7 +31,7 @@
 Harvest = Harvest or {}
 local H = Harvest
 
-H.VERSION = 1
+H.VERSION = 2
 
 -- Counted through the chunk and written as its last line: every read site's reads
 -- ("site") and how many of them the game hid ("site!"), and the measurements.

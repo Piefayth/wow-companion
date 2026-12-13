@@ -117,7 +117,7 @@ Store.OnDirty(function(kind, key, e, record, at)
 		if place.set == "zone" and place.arg == key then UI.listDirty = true end
 	elseif kind == "evidence" then
 		local sub = E.sub
-		if sub and sub.e and sub.e.npc == key and sub.map == e and Map.isFusedEntry(sub.e, e) then UI.heated = true end
+		if sub and sub.e and (not key or sub.e.npc == key) and sub.map == e and Map.isFusedEntry(sub.e, e) then UI.heated = true end
 	elseif kind == "rerank" then
 		if place.kind == "home" then nav:Top().order = nil end
 	elseif kind == "record" then

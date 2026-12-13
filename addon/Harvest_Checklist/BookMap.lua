@@ -441,8 +441,8 @@ function laid.lay(l)
 			end
 		end
 	end
-	for i = nt + 1, #l.tex do l.tex[i]:Hide() end
-	for i = nl + 1, #l.lines do l.lines[i]:Hide() end
+	for i = nt + 1, #l.tex do l.tex[i]:Hide(); pace() end
+	for i = nl + 1, #l.lines do l.lines[i]:Hide(); pace() end
 	l.nt, l.nl, l.done = nt, nl, true
 end
 -- Swap the complete layer set at once, including a switch from shapes to fused art.
@@ -505,9 +505,9 @@ function Map.layShapes()
 	if f then
 		if E.fused then
 			want[#want + 1] = { kind = "fused", key = E.fused, look = E.fusedDim and laid.FUSED_DIM or laid.FUSED_SEEN, slot = 0 }
-			if E.fused.shape then
-				laid.shapes[1] = E.fused.shape
-				want[#want + 1] = { kind = "edge", key = E.fused.shape, look = E.fusedEdge or LOOK.fusedEdge, slot = 0 }
+			if E.fused.outline then
+				laid.shapes[1] = E.fused.outline
+				want[#want + 1] = { kind = "edge", key = E.fused.outline, look = E.fusedEdge or LOOK.fusedEdge, slot = 0 }
 			end
 		end
 		for i, sp in ipairs(E.shapes or {}) do
@@ -688,39 +688,46 @@ function Map.resolveFused(e, map, asker)
 	local rec, pack, key, source, facts = cached(e, map)
 	if not pack then return end
 	local npc = e.npc
-	local rev = T.EvidenceRev(facts, npc, map)
+	-- A changed life supersedes a location solve. The pass log only appends.
+	-- Finish its current prefix even while moving, then resume at the cursor.
+	local rev = T.EvidenceRev(facts,npc,map)
+	local samples = facts and facts.passes[map]
 	local dim = source == "shipped" and not T.HasLiveEvidence(facts, map, npc) and (e.unseen or not (e.maps and e.maps[map]))
-	if rec and rec.rev == rev then
+	if rec and rec.rev == rev and (not samples or not rec.view or rec.view.cursor == #samples) then
 		if asker then views[asker] = rec end
 		return rec.view, dim, false
 	end
 	if asker then
 		local slot = "fused:" .. key
 		Store.want(asker, slot, Store.RANK.extent, function()
-			local fp = rec and rec.entry or C.Fused.Get(npc, map, pace)
-			local view = fp
-			local through = C.Fused.PackedThrough(fp, facts)
-			if fp and T.HasLiveEvidence(facts, map, npc, through) then
-				local m = C.Map(map)
-				local ev = T.LiveEvidence(facts, map, m, npc, through, pace)
-				view = C.Fused.MergeLive(fp, ev, m, pace)
+			-- Reserve half a frame slice for the last block of work and publication.
+			local function deadline() return math.min(Store.sliceEnd, debugprofilestop() + WC.SLICE / 2) end
+			local stop = deadline()
+			local function pace()
+				if debugprofilestop() >= stop then
+					coroutine.yield()
+					stop = deadline()
+				end
 			end
-			if view then
-				G.ShapeBox(view.shape)
-				G.Outline(view.shape, pace)
+			local fp = rec and rec.entry or C.Fused.Get(npc, map, pace)
+			local view = fp and C.Fused.MergeLive(fp, facts, map, C.Map(map), pace, rec and rec.view)
+			if view and view.shape then G.ShapeBox(view.shape) end
+			if view and view.outline then
+				G.ShapeBox(view.outline)
+				G.Outline(view.outline, pace)
 			end
 			local published = { pack=pack, key=key, facts=facts, rev=rev, entry=fp, view=view }
 			return function(askers)
 				for surface in pairs(askers) do views[surface] = published end
 			end
 		end, facts, rev, function()
-			return C.Facts() == facts and T.EvidenceRev(facts, npc, map) == rev and C.Fused.Lookup(npc, map) == pack
+			return C.Facts() == facts and T.EvidenceRev(facts,npc,map) == rev and C.Fused.Lookup(npc, map) == pack
 		end)
 	end
 	return rec and rec.view, dim, true
 end
 
--- the yards box round the player (when on map) and the resolved fused view (shape + pins), or for
+-- the yards box round the player (when on map) and the resolved rate fill, location outline and pins, or for
 -- legacy looks a place's spots, areas apart from its spots and where it may be while it moves (Weakly)
 local function boxOf(map, placed, e, resolvedFused)
 	local pmap, px, py = player()
@@ -738,6 +745,7 @@ local function boxOf(map, placed, e, resolvedFused)
 	local view = resolvedFused or Map.peekFused(e, map)
 	if view then
 		if view.shape then shaped({ shape = view.shape }) end
+		if view.outline then shaped({ shape = view.outline }) end
 		local m = C.Map(map)
 		for _, p in ipairs(C.Fused.PinsInYards(view, m)) do take(p.x, p.y, 10) end
 		if not x0 then return nil end
@@ -789,7 +797,7 @@ function Map.placeLayers(sub, layers, asker, heat)
 		layers.fused = view
 		layers.fusedDim = unseenShipped or false
 		layers.fusedEdge = C.MapArt.FusedEdgeColor(unseenShipped)
-		layers.drawn = view.shape
+		layers.drawn = view.outline or view.shape
 		layers.waiting = merging or nil
 		for _, p in ipairs(C.Fused.PinsInYards(view, m)) do
 			pin(layers, p, sub.e, entryAtlas(sub.e), true, unseenShipped or nil)
@@ -1144,19 +1152,26 @@ function MP.clear()
 	for _, h in ipairs(MP.over or {}) do
 		for _, i in ipairs(h.pins) do pins[i]:SetBlendMode("BLEND"); pins[i]:SetVertexColor(1, 1, 1) end
 	end
-	MP.over, MP.x = nil, nil
+	MP.over, MP.x, MP.view = nil, nil, nil
 	if GameTooltip:IsOwned(UI.mini) then GameTooltip:Hide() end
 end
 function MP.hover(x, y)
 	local f = UI.shownOn
 	if not f then return MP.clear() end
-	if MP.x == x and MP.y == y and MP.ox == UI.ox and MP.oy == UI.oy and MP.cw == f.CW and MP.marks == E.pinRevision then return end
+	if MP.x == x and MP.y == y and MP.ox == UI.ox and MP.oy == UI.oy and MP.cw == f.CW and MP.marks == E.pinRevision and MP.view == E.fused then return end
 	MP.clear()
 	MP.x, MP.y, MP.ox, MP.oy, MP.cw, MP.marks = x, y, UI.ox, UI.oy, f.CW, E.pinRevision
 	local hits = MP.hits(x, y)
-	MP.over = hits
+	MP.over, MP.view = hits, E.fused
 	if MP.down and not MP.same(MP.down, hits) then MP.down = nil end
-	if #hits == 0 then return end
+	local coverage, detail
+	if E.fused and x >= 0 and y >= 0 and x <= UI.mini:GetWidth() and y <= UI.mini:GetHeight() then
+		local a,b = MP.world(x,y)
+		if a >= 0 and a < f.m.w and b >= 0 and b < f.m.h then
+			coverage, detail = C.Fused.Coverage(E.fused,a,b)
+		end
+	end
+	if #hits == 0 and not coverage then return end
 	GameTooltip:SetOwner(UI.mini, "ANCHOR_CURSOR")
 	for _, h in ipairs(hits) do
 		for _, i in ipairs(h.pins) do
@@ -1166,6 +1181,8 @@ function MP.hover(x, y)
 		end
 		GameTooltip:AddLine(h.name)
 	end
+	if coverage then GameTooltip:AddLine(coverage) end
+	if detail then GameTooltip:AddLine(detail) end
 	GameTooltip:Show()
 end
 function MP.select(ent, id)

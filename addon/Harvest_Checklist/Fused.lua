@@ -1,601 +1,477 @@
--- Settled HPD spans are ready to paint. Merges read the complete numerical field and
--- use identified life distributions to update the contribution of a returning personal life.
-local C = HarvestChecklist or {}
-HarvestChecklist = C
-local F = C.Fused or {}
+-- Four-yard matched passes. E is shared by map, Y belongs to one species.
+-- Only the last disk can still change its winning sample.
+local C = HarvestChecklist
+local F = {}
 C.Fused = F
-
-F.SCHEMA = 3
-F.STEP = 4
-F.MAX_Q = 15
-F.HPD_MASS = 0.85
-
-local function finite(v)
-	return type(v) == "number" and v == v and v < math.huge and v > -math.huge
-end
+F.SCHEMA, F.STEP, F.MAX_Q = 4, 4, 15
+local UNIT, BETA, FLOOR = 2^32, 10, 0.008
+local function noop() end
 
 local function validPack(p)
-	return type(p) == "table" and p.schema == F.SCHEMA and p.step == F.STEP and type(p.entries) == "table" and p or nil
+	return type(p) == "table" and p.schema == F.SCHEMA and p.step == F.STEP
+		and type(p.entries) == "table" and type(p.maps) == "table" and p or nil
 end
 
 local function packs()
-	local src = C.Sources and C.Sources.Places and C.Sources.Places()
-	if type(src) ~= "table" then return nil, nil end
+	local src = C.Sources.Places()
+	if not src then return end
 	local mine = validPack(src.mine)
 	if mine and type(mine.journal) ~= "table" then mine = nil end
 	return mine, validPack(src.shipped)
 end
 
--- Both display spans and numerical distributions use j:a-b=level,c=level row runs.
-local function runs(text, accept, pace)
-	for row, spans in text:gmatch("(%-?%d+):([^;]+)") do
-		local j = tonumber(row)
-		for a, b, q in spans:gmatch("(%-?%d+)%-?(%-?%d*)=(%x+)") do
-			a, b = tonumber(a), tonumber(b)
-			accept(j, a, b or a, tonumber(q, 16))
-		end
-		if pace then pace() end
-	end
-end
-
-function F.ParseGrid(str, step, pace, bins)
-	if (step and step ~= F.STEP) or type(str) ~= "string" then return nil, nil end
-	local rows, shape = {}, {step=F.STEP, rows={}, n=0}
-	local valid = true
-	runs(str, function(j,a,b,q)
-		if q < 1 or q > F.MAX_Q or a > b or (bins and not bins[q]) then valid = false; return end
-		local row, spans = rows[j], shape.rows[j]
-		if not row then
-			row, spans = {}, {}
-			rows[j], shape.rows[j] = row, spans
-			shape.j0 = math.min(shape.j0 or j, j)
-			shape.j1 = math.max(shape.j1 or j, j)
-		end
-		row[#row+1], row[#row+2], row[#row+3] = a,b,q
-		if spans[#spans] == a-1 then spans[#spans] = b else spans[#spans+1], spans[#spans+2] = a,b end
-		shape.n = shape.n + b-a+1
-	end, pace)
-	if valid and shape.n > 0 then return rows, shape end
-	return nil, nil
-end
-
-local function parsePins(str)
-	local out = {}
-	if type(str) ~= "string" or str == "" then return out end
-	for part in str:gmatch("[^;]+") do
-		local xStr, yStr = part:match("^([^,]+),([^,]+)$")
-		local x, y = tonumber(xStr), tonumber(yStr)
-		if x and y then out[#out + 1] = { x = x, y = y } end
-	end
-	return out
-end
-
-local function parseMeta(str)
-	if type(str) ~= "string" or str == "" then return nil end
-	local lives, logN, harvN, kind, stat, peakStr, tailStr =
-		str:match("^(%d+),(%d+),(%d+),([%a]+),([01]),([^,]+),([^,]+)$")
-	if not lives then return nil end
-	local peak = tonumber(peakStr)
-	local tailMass = tonumber(tailStr)
-	if not (finite(peak) and peak > 0 and finite(tailMass) and tailMass >= 0) then return nil end
-	return {
-		lives = tonumber(lives),
-		log = tonumber(logN),
-		harvest = tonumber(harvN),
-		kind = kind,
-	}, stat == "1", peak, tailMass
-end
-
-local function parseBins(str)
-	if type(str) ~= "string" or str == "" then return nil end
-	local bins, any = {}, false
-	for seg in str:gmatch("[^,]+") do
-		local qStr, wStr = seg:match("^([0-9a-fA-F]+)=([^,]+)$")
-		local q = qStr and tonumber(qStr, 16)
-		local w = wStr and tonumber(wStr)
-		if not (q and q >= 1 and finite(w) and w > 0) then return nil end
-		bins[q] = w
-		any = true
-	end
-	return any and bins or nil
-end
-
-local function hydrate(pack, key, source, pace)
-	local raw = pack.entries[key]
-	if type(raw) ~= "string" then return nil end
-	local start, parts = 1, {}
-	for k = 1, 5 do
-		local stop = raw:find("\t", start, true)
-		if not stop then return nil end
-		parts[k], start = raw:sub(start, stop-1), stop+1
-	end
-	local metaStr, binsStr, pinsStr, field, model = unpack(parts)
-	if field == "" or model == "" then return nil end
-	local meta, stationary, peak, tailMass = parseMeta(metaStr)
-	local bins = meta and parseBins(binsStr) or nil
-	local rows, shape
-	if bins then rows, shape = F.ParseGrid(raw:sub(start), pack.step, pace, bins) end
-	if not (rows and shape) then
-		return nil
-	end
-	local entry = {
-		field = field, model = model, kernels = pack.kernels,
-		rows = rows,
-		shape = shape,
-		step = F.STEP,
-		peak = peak,
-		bins = bins,
-		tailMass = tailMass,
-		stationary = stationary,
-		pins = parsePins(pinsStr),
-		journal = source == "mine" and meta.harvest > 0 and pack.journal or nil,
-		source = source,
-		meta = meta,
-		maxQ = F.MAX_Q,
-	}
-	return entry
-end
-
 function F.HasAny()
 	local mine, shipped = packs()
-	if mine and next(mine.entries) ~= nil then return true end
-	if shipped and next(shipped.entries) ~= nil then return true end
-	return false
+	return (mine and next(mine.entries) or shipped and next(shipped.entries)) ~= nil
 end
 
--- Prefer the personal pack. Lookup can run synchronously without decoding the entry.
 function F.Lookup(npc, map)
-	if not (npc and map) then return nil end
+	if not (npc and map) then return end
 	local mine, shipped = packs()
 	local key = npc .. ":" .. map
-	if mine and mine.entries[key] ~= nil then
-		return mine, key, "mine"
-	end
-	if shipped and shipped.entries[key] ~= nil then
-		return shipped, key, "shipped"
-	end
-	return nil
+	if mine and mine.entries[key] then return mine, key, "mine" end
+	if shipped and shipped.entries[key] then return shipped, key, "shipped" end
 end
 
-function F.Get(npc, map, pace)
-	local pack, key, source = F.Lookup(npc, map)
-	if pack then return hydrate(pack, key, source, pace) end
+local function inflate(s, pace)
+	local parts = {}
+	for block in s:gmatch("[^.]+") do
+		pace()
+		parts[#parts+1] = C.Game.InflatePlaces(block)
+	end
+	pace()
+	return table.concat(parts)
 end
 
--- A shipped field or a personal field built solely from logs covers no journal records.
+-- Delta-coded row-major indices and unsigned counts. Small row tables keep
+-- a resize of a whole map out of any one frame.
+local function counts(text, map, pace)
+	local data, rows, at, key, n = inflate(text,pace), {}, 1, 0, 0
+	local function read()
+		local value, scale = 0, 1
+		repeat
+			local b = data:byte(at)
+			at = at + 1
+			value = value + b%128 * scale
+			scale = scale*128
+		until b < 128
+		return value
+	end
+	while at <= #data do
+		key = key + read()
+		local j, i = math.floor(key/map.nx), key%map.nx
+		local row = rows[j]
+		if not row then row = {}; rows[j] = row end
+		row[i],n = read(),n+1
+		if n%128 == 0 then pace() end
+	end
+	return rows
+end
+
+local function shape()
+	return { step=F.STEP, rows={}, n=0 }
+end
+
+local function span(s, j, a, b)
+	local r = s.rows[j]
+	if not r then
+		r = {}
+		s.rows[j] = r
+		s.j0, s.j1 = math.min(s.j0 or j, j), math.max(s.j1 or j, j)
+	end
+	if r[#r] == a-1 then r[#r] = b else r[#r+1], r[#r+2] = a,b end
+	s.n = s.n + b-a+1
+end
+
+local function parse(text, rows, pace)
+	local s = shape()
+	local data = inflate(text,pace)
+	for j, encoded in data:gmatch("(%d+):([^;]+)") do
+		j = tonumber(j)
+		local row = {}
+		for a,b,v in encoded:gmatch("(%d+)%-?(%d*)=(%x+)") do
+			a, b, v = tonumber(a), tonumber(b) or tonumber(a), tonumber(v,16)
+			span(s,j,a,b)
+			if rows then
+				local n = #row
+				row[n+1],row[n+2],row[n+3],row[n+4] = a,b,v%16,math.floor(v/16)
+			end
+		end
+		if rows then rows[j] = row end
+		pace()
+	end
+	return s.n > 0 and s or nil
+end
+
+local exposure = setmetatable({}, {__mode="kv"})
+function F.Exposure(map, pace)
+	local rows = exposure[map] or counts(map.exposure, map, pace or noop)
+	exposure[map] = rows
+	return rows
+end
+
+function F.Get(npc, ui, pace)
+	local pack, key, source = F.Lookup(npc, ui)
+	if not pack then return end
+	pace = pace or noop
+	local map, data = pack.maps[ui], pack.entries[key]
+	if not map or type(data) ~= "string" then return end
+	local parts, start = {}, 1
+	for k=1,5 do
+		local stop = data:find("\t",start,true)
+		if not stop then return end
+		parts[k],start = data:sub(start,stop-1),stop+1
+	end
+	local meta,pins,y,winner,outline = unpack(parts)
+	local fill = data:sub(start)
+	local lives, logs, harvest, kind, stationary, peak = meta:match("^(%d+),(%d+),(%d+),(%a+),([01]),(.+)$")
+	if not tonumber(peak) then return end
+	local e = {
+		npc=npc, map=map, source=source, journal=pack.journal, protocol=map.protocol,
+		meta={lives=tonumber(lives), log=tonumber(logs), harvest=tonumber(harvest), kind=kind},
+		step=F.STEP, maxQ=F.MAX_Q, peak=tonumber(peak), stationary=stationary=="1", pins={}, rows={},
+	}
+	for x,y in pins:gmatch("([%d.]+),([%d.]+)") do
+		e.pins[#e.pins+1] = {x=tonumber(x),y=tonumber(y)}
+	end
+	e.outline, e.shape = parse(outline,nil,pace), parse(fill,e.rows,pace)
+	if not (e.outline or e.shape) then return end
+	e.E, e.Y = F.Exposure(map,pace), counts(y,map,pace)
+	if map.open and e.journal then
+		local weights = counts(winner,map,pace)
+		e.open = {}
+		for k,d in map.open:gmatch("(%d+)=([^;]+)") do
+			local key = tonumber(k)
+			local row = weights[math.floor(key/map.nx)]
+			e.open[#e.open+1] = {key=key, d=tonumber(d), w=row and row[key%map.nx] or 0}
+		end
+		e.open.n = #e.open
+	end
+	return e
+end
+
 function F.PackedThrough(entry, facts)
 	return entry and entry.journal and facts and entry.journal[facts.install]
 end
 
--- Convert an entry's pins (map thousandths) into map yards for BookMap framing and marks.
 function F.PinsInYards(entry, m)
 	local out = {}
-	if not (entry and entry.pins and m) then return out end
-	local mw, mh = m.w / 1000, m.h / 1000
-	for i, p in ipairs(entry.pins) do
-		out[i] = { x = p.x * mw, y = p.y * mh }
-	end
+	for i, p in ipairs(entry.pins) do out[i] = {x=p.x*m.w/1000, y=p.y*m.h/1000} end
 	return out
 end
 
--- Exact feasible-region consistency test for stationary-pin guarding:
--- prefers exact observed distance constraints `cons` (which already carry Places.lua's documented
--- coordinate precision `rounded`), else exact Grid shape, else circle radius, plus 0.05-thousandth
--- pin-storage rounding (`pinEps`). Never pads with an arbitrary yard floor.
-local function visitCoversPin(v, px, py, pinEps, G)
-	if v.cons and #v.cons > 0 then
-		for _, c in ipairs(v.cons) do
-			local d = math.sqrt((px - c.x) ^ 2 + (py - c.y) ^ 2)
-			if d < (c.lo or 0) - pinEps or d > c.hi + pinEps then return false end
+local function get(grid, i, j)
+	local row = grid[j]
+	return row and row[i] or 0
+end
+
+local function put(grid, i, j, value)
+	local row = grid[j]
+	if not row then row = {}; grid[j] = row end
+	row[i] = value
+end
+
+-- The 13 centres in an eight-yard disk. Outside the map both sums are zero.
+local disk = {}
+for j=-2,2 do
+	for i=-2,2 do
+		if i*i+j*j <= 4 then disk[#disk+1] = {i,j} end
+	end
+end
+
+function F.Rate(e,i,j)
+	local visits = get(e.E,i,j)
+	if visits == 0 then return nil, 0 end
+	local y, n = 0, #disk*BETA
+	for _,d in ipairs(disk) do
+		local x,z = i+d[1],j+d[2]
+		y, n = y + get(e.Y,x,z), n + get(e.E,x,z)
+	end
+	return y/(UNIT*n), visits, math.ceil(4*visits/(visits+5))
+end
+
+function F.Coverage(e,x,y)
+	local i,j = math.floor(x/F.STEP),math.floor(y/F.STEP)
+	local rate,n = F.Rate(e,i,j)
+	if n == 0 then return "Unexplored" end
+	local visits = n == 1 and "1 pass" or n.." passes"
+	local detail = rate == 0 and "No calm pass sightings"
+		or (get(e.Y,i,j) == 0 and "Nearby only" or "Local rate") .. (" %.6f"):format(rate)
+	return visits.." ("..e.protocol..")", detail
+end
+
+local function before(a,b)
+	return a.rate > b.rate or a.rate == b.rate and (a.j < b.j or a.j == b.j and a.i < b.i)
+end
+
+-- Only rows within two cells of a changed observation need fresh disk sums.
+local function rankRow(e,j,pace)
+	local cells, list = {}, {}
+	for y=j-2,j+2 do
+		local row = e.Y[y]
+		if row then
+			local radius = math.floor(math.sqrt(4-(j-y)^2))
+			for i in pairs(row) do
+				for x=i-radius,i+radius do cells[x] = true end
+			end
+			pace()
 		end
-		return true
 	end
-	if v.shape and G then
-		return G.InShape(v.shape, px, py)
-	end
-	local p = v.p or v
-	if p.x and p.y then
-		local lim = (p.r or 0) + pinEps
-		local dx, dy = p.x - px, p.y - py
-		return dx * dx + dy * dy <= lim * lim
-	end
-	return false
-end
-
-local function visitCoversAnyPin(v, pinYds, pinEps, G)
-	for _, pin in ipairs(pinYds) do
-		if visitCoversPin(v, pin.x, pin.y, pinEps, G) then return true end
-	end
-	return false
-end
-
-local function lifeGuarded(lf, pinYds, pinEps, G)
-	if lf.moving then return false end
-	local visits = lf.visits
-	if not (visits and #visits > 0) then return true end
-	for _, v in ipairs(visits) do
-		if not visitCoversAnyPin(v, pinYds, pinEps, G) then return false end
-	end
-	return true
-end
-
-local function totalBakedMass(entry)
-	if not (entry and entry.rows and entry.bins) then return 0 end
-	local total = entry.tailMass or 0
-	for _, row in pairs(entry.rows) do
-		for k = 1, #row, 3 do
-			local w = entry.bins[row[k + 2]]
-			if w then total = total + (row[k + 1] - row[k] + 1) * w end
+	for i in pairs(cells) do
+		local rate,_,cov = F.Rate(e,i,j)
+		if rate then
+			list[#list+1] = {i=i,j=j,rate=rate,cov=cov}
+			if #list%32 == 0 then pace() end
 		end
 	end
-	return total
+	table.sort(list,before)
+	local sum = 0
+	for _,p in ipairs(list) do sum = sum+p.rate end
+	list.total = sum
+	return list
 end
-F.TotalMass = totalBakedMass
 
--- Full baked mass in binary32 byte planes. Span headers are (row, first column, count),
--- little-endian uint32s; the kernel factors are needed only for lives that were revisited.
-function F.EachMass(entry, add, pace)
-	local data = C.Game.InflatePlaces(entry.field)
-	local function uint(at)
-		local a,b,c,d = data:byte(at,at+3)
-		return a + 256*(b + 256*(c + 256*d))
-	end
-	local at = 5 + uint(1)
-	local n = (#data-at+1)/4
-	for pos = 5, at-1, 12 do
-		local j, first, size = uint(pos), uint(pos+4), uint(pos+8)
-		for i = first, first+size-1 do
-			local high = data:byte(at+2*n)
-			local exponent = 2*data:byte(at+3*n) + math.floor(high/128)
-			local fraction = (high%128)*65536 + 256*data:byte(at+n) + data:byte(at)
-			local w = exponent == 0 and math.ldexp(fraction,-149) or math.ldexp(1+fraction/8388608,exponent-127)
-			add(i,j,w)
-			at = at+1
+-- Merge sorted rows with a heap of row heads. Equal rates use row-major
+-- order, including the last cell admitted to the 85% region.
+function F.Rebuild(e, pace, dirty)
+	pace = pace or noop
+	local ranks, heap, total = {}, {}, 0
+	for j=0,e.map.ny-1 do
+		if e.E[j] then
+			local list = dirty and not dirty[j] and e.ranks and e.ranks[j] or rankRow(e,j,pace)
+			ranks[j] = list
+			total = total+list.total
+			if list[1] then heap[#heap+1] = {row=list,head=list[1],pos=1} end
+			pace()
 		end
-		if pace then pace() end
 	end
+	e.ranks = ranks
+	local function sink(k)
+		local h = heap[k]
+		while 2*k <= #heap do
+			local c = 2*k
+			if heap[c+1] and before(heap[c+1].head,heap[c].head) then c = c+1 end
+			if before(h.head,heap[c].head) then break end
+			heap[k], k = heap[c], c
+		end
+		heap[k] = h
+	end
+	for k=math.floor(#heap/2),1,-1 do sink(k) end
+	e.peak = heap[1] and heap[1].head.rate or 0
+	local scale = math.max(e.peak,FLOOR)
+	local kept, acc, count = {}, 0, 0
+	while acc < 0.85*total and #heap > 0 do
+		local list = heap[1]
+		local p = list.head
+		local row = kept[p.j] or {}
+		kept[p.j] = row
+		row[#row+1] = p
+		acc,count = acc+p.rate,count+1
+		list.pos = list.pos+1
+		list.head = list.row[list.pos]
+		if not list.head then
+			heap[1] = heap[#heap]
+			heap[#heap] = nil
+		end
+		if heap[1] then sink(1) end
+		if count%32 == 0 then pace() end
+	end
+	local s = shape()
+	e.rows = {}
+	for j,list in pairs(kept) do
+		table.sort(list,function(a,b) return a.i < b.i end)
+		local row = {}
+		e.rows[j] = row
+		for _,p in ipairs(list) do
+			local n = #row
+			local q = math.max(1,math.floor(15*p.rate/scale+0.5))
+			if row[n-2] == p.i-1 and row[n-1] == q and row[n] == p.cov then
+				row[n-2] = p.i
+			else
+				row[n+1],row[n+2],row[n+3],row[n+4] = p.i,p.i,q,p.cov
+			end
+			span(s,j,p.i,p.i)
+		end
+		pace()
+	end
+	e.shape = s.n > 0 and s or nil
 end
 
-local function expand(entry, nx, ny, updated, add, pace)
-	F.EachMass(entry, add, pace)
-	if entry.source ~= "mine" or not updated.identified then return 0 end
-	local kernelName, sources, folded = nil, {}, 0
-	local function flush()
-		if not next(sources) then return end
-		local weights, cells = C.Game.InflatePlaces(entry.kernels[kernelName]):match("^([^\t]+)\t(.+)$")
-		local bins, kernel = parseBins(weights), {}
-		runs(cells, function(j,a,b,q)
-			local row = kernel[j] or {}
-			kernel[j] = row
-			row[#row+1], row[#row+2], row[#row+3] = a,b,bins[q]
-		end, pace)
-		for y, row in pairs(sources) do
-			for x, w in pairs(row) do
-				for dy, spans in pairs(kernel) do
-					local j = y + dy
-					if j >= 0 and j < ny then
-						for k = 1, #spans, 3 do
-							local weight = w * spans[k+2]
-							for i = math.max(0,x+spans[k]), math.min(nx-1,x+spans[k+1]) do add(i,j,weight) end
-						end
-					end
-					if pace then pace() end
-				end
+-- Normal CDF by its positive-term series. Beyond nine standard deviations
+-- the remaining tail is below double precision in every mixture below.
+local function phi(z)
+	if math.abs(z) >= 9 then return z > 0 and 1 or 0 end
+	local sum, term, k = z,z,3
+	repeat
+		term = term*z*z/k
+		k = k+2
+		sum = sum+term
+	until sum+term == sum
+	return 0.5 + sum*math.exp(-z*z/2)/math.sqrt(2*math.pi)
+end
+
+-- Forever steady-state calibration (places_pack.posterior), including
+-- variance of the four-yard grid. Only the two independent near bits count.
+local function sigma(s) return math.sqrt(s*s+16/6) end
+local A,B,HI,LO = sigma(0.64),sigma(0.97),sigma(0.79),sigma(0.90)
+local function likelihood(r,d)
+	local w = 1
+	if r.near then
+		local a,b = phi((29.54-d)/A),phi((9.82-d)/B)
+		w = (0.005+0.995*(r.near%2 == 1 and a or 1-a))
+			* (0.01+0.99*(r.near%4 >= 2 and b or 1-b))
+	end
+	for _,spell in ipairs(r) do
+		local p = phi((spell[2]+2.38-d)/HI)
+		if spell[1]>0 then p = p*phi((d-spell[1]+2.76)/LO) end
+		w = w*(0.05+0.95*(spell[3]==1 and p or 1-p))
+	end
+	return w
+end
+
+local function copy(t)
+	local out = {}
+	for k,v in pairs(t) do out[k] = v end
+	return out
+end
+
+-- Published views stay immutable while the next view is built. Only rows
+-- touched by a new winner need copying.
+local function change(grid, base, i, j, delta)
+	if delta == 0 then return end
+	if grid[j] and grid[j] == base[j] then grid[j] = copy(grid[j]) end
+	local value = get(grid,i,j)+delta
+	put(grid,i,j,value>0 and value or nil)
+end
+
+local function apply(e, base, s, m, through, pace, dirty, cells)
+	local x,y = s.x*m.w/1000,s.y*m.h/1000
+	local nx,ny = e.map.nx,e.map.ny
+	local n, pos = 0, 1
+	local continues = e.open and e.art == s.art and (s.epoch == e.epoch
+		or not e.epoch and through and s.split and s.split <= through)
+	for j=math.max(0,math.floor(y/4)-11),math.min(ny-1,math.floor(y/4)+11) do
+		for i=math.max(0,math.floor(x/4)-11),math.min(nx-1,math.floor(x/4)+11) do
+			local dx,dy = 4*i+2-x,4*j+2-y
+			local d = dx*dx + dy*dy
+			if d <= 45*45 then
+				n = n+1
+				local c = cells[n] or {}
+				c.i,c.j,c.d,c.w = i,j,d,0
+				cells[n] = c
 			end
 		end
-		sources = {}
 	end
-	for line in C.Game.InflatePlaces(entry.model):gmatch("[^\n]+") do
-		if line:sub(1,2) == "K\t" then
-			flush()
-			kernelName = line:sub(3)
+	for _,r in ipairs(s) do
+		if r.npc == e.npc then
+			local total = 0
+			for k=1,n do
+				local c = cells[k]
+				c.p = likelihood(r,math.sqrt(c.d))
+				total = total+c.p
+				if k%32==0 then pace() end
+			end
+			local scale = UNIT/total
+			for k=1,n do
+				local c = cells[k]
+				c.w = c.w+math.floor(c.p*scale+0.5)
+			end
+		end
+	end
+	-- The two disks are in row-major order. Merge them in place so replay
+	-- never allocates a fresh pair of hash tables for each sample.
+	local prev = continues and e.open
+	for k=1,n do
+		local c = cells[k]
+		local i,j = c.i,c.j
+		c.key = j*nx+i
+		while prev and pos <= prev.n and prev[pos].key < c.key do pos = pos+1 end
+		local prior = prev and pos <= prev.n and prev[pos].key == c.key and prev[pos]
+		local old = prior and prior.w or 0
+		if not prior then change(e.E,base.E,i,j,1) end
+		if prior and prior.d <= c.d then
+			c.d,c.w = prior.d,old
 		else
-			local ids, count, scale, weights, cells = line:match("^([^\t]+)\t(%d+)\t([^\t]+)\t([^\t]+)\t(.+)$")
-			for id in ids:gmatch("[^,]+") do
-				local rec = updated[id]
-				if rec then
-					rec.prior = tonumber(count)
-					local factor = -#rec.visits / ((rec.prior + #rec.visits) * tonumber(scale))
-					local bins = parseBins(weights)
-					runs(cells, function(j,a,b,q)
-						local row = sources[j] or {}
-						sources[j] = row
-						local w = factor * bins[q]
-						for i = a,b do row[i] = (row[i] or 0) + w end
-					end, pace)
-					folded = folded + 1
-					break
-				end
+			change(e.Y,base.Y,i,j,c.w-old)
+			if not prior or c.w ~= old then
+				for y=j-2,j+2 do dirty[y] = true end
 			end
-			if pace then pace() end
 		end
+		if k%64==0 then pace() end
 	end
-	flush()
-	return folded
+	cells.n = n
+	local spare = e.open ~= base.open and e.open
+	e.open,e.epoch,e.art = cells,s.epoch,s.art
+	return spare or {}
 end
 
--- Merge one life unit per identity, sharing a revisited unit across folded and fresh visits.
-function F.MergeLive(entry, evidence, m, pace)
-	if not (entry and entry.rows and entry.bins and finite(entry.peak) and entry.peak > 0 and entry.step == F.STEP) then
-		return nil
-	end
-	local lives = evidence and evidence.lives
-	if not (lives and #lives > 0) then return entry end
-
-	local G = C.Grid
-	local step = F.STEP
-	local pinYds = (entry.stationary and entry.pins and #entry.pins > 0 and m) and F.PinsInYards(entry, m) or nil
-	local pinEps = (m and m.w and m.h) and (math.sqrt(m.w * m.w + m.h * m.h) / 20000) or 0
-
-	local keptLives, anyMoved = {}, false
-	for _, lf in ipairs(lives) do
-		if lf.moving then
-			anyMoved = true
-			keptLives[#keptLives + 1] = lf
-		elseif not (pinYds and #pinYds > 0 and lifeGuarded(lf, pinYds, pinEps, G)) then
-			keptLives[#keptLives + 1] = lf
+local function locations(e, base, lives, m, pace)
+	local shapes = {base.outline}
+	local pins = F.PinsInYards(base,m)
+	local eps = math.sqrt(m.w*m.w+m.h*m.h)/20000
+	local function covered(cons)
+		for _,pin in ipairs(pins) do
+			local fits = true
+			for _,c in ipairs(cons) do
+				local d = math.sqrt((pin.x-c.x)^2+(pin.y-c.y)^2)
+				if d < c.lo-eps or d > c.hi+eps then fits = false; break end
+			end
+			if fits then return true end
 		end
 	end
-
-	if #keptLives == 0 then
-		return entry
-	end
-
-	local nx, ny = math.ceil(m.w / step), math.ceil(m.h / step)
-	local maxQ = entry.maxQ or F.MAX_Q
-	local mass = {}
-
-	local function addCell(i, j, dw)
-		local mj = mass[j]
-		if not mj then
-			mj = {}
-			mass[j] = mj
-		end
-		mj[i] = (mj[i] or 0) + dw
-	end
-
-	local function clip(sh)
-		local rows, n = {}, 0
-		for j, row in pairs(sh.rows) do
-			if j >= 0 and j < ny then
-				local spans = {}
-				for k = 1, #row, 2 do
-					local a, b = math.max(0, row[k]), math.min(nx-1, row[k+1])
-					if a <= b then
-						spans[#spans+1], spans[#spans+2] = a, b
-						n = n+b-a+1
-					end
+	e.pins, e.stationary = copy(base.pins),base.stationary
+	for _,life in ipairs(lives) do
+		if life.moving then e.stationary,e.pins = false,{} end
+		for _,v in ipairs(life.visits) do
+			if life.moving then
+				for _,c in ipairs(v.cons) do
+					if c.hi < math.huge then shapes[#shapes+1] = C.Grid.Shape({c},c.x,c.y,c.hi,pace) end
 				end
-				if #spans > 0 then rows[j] = spans end
+			elseif not covered(v.cons) then
+				local p = v.p
+				shapes[#shapes+1] = C.Grid.Shape(v.cons,p.x,p.y,p.r,pace)
+				if e.stationary and v.spot then e.pins[#e.pins+1] = {x=p.x/m.w*1000,y=p.y/m.h*1000} end
 			end
-			if pace then pace() end
+			pace()
 		end
-		return n > 0 and {rows=rows, n=n} or nil
 	end
+	e.outline = #shapes>1 and C.Grid.Union(shapes,pace) or shapes[1]
+end
 
-	local function raster(cons)
-		local x0, y0, x1, y1 = 0, 0, m.w, m.h
-		for _, c in ipairs(cons) do
-			x0, x1 = math.max(x0, c.x-c.hi), math.min(x1, c.x+c.hi)
-			y0, y1 = math.max(y0, c.y-c.hi), math.min(y1, c.y+c.hi)
-		end
-		local rows, n = {}, 0
-		-- Closed cell rectangles intersecting the outer circle's bounding square, clipped to the map.
-		for j = math.max(0, math.ceil(y0/step)-1), math.min(ny-1, math.floor(y1/step)) do
-			local row = {}
-			for i = math.max(0, math.ceil(x0/step)-1), math.min(nx-1, math.floor(x1/step)) do
-				local fits = true
-				for _, c in ipairs(cons) do
-					local a, b = i*step-c.x, math.min((i+1)*step,m.w)-c.x
-					local d, e = j*step-c.y, math.min((j+1)*step,m.h)-c.y
-					local dx, dy = math.max(0,a,-b), math.max(0,d,-e)
-					if dx*dx+dy*dy > c.hi*c.hi or math.max(a*a,b*b)+math.max(d*d,e*e) < (c.lo or 0)^2 then
-						fits = false
-						break
-					end
-				end
-				if fits then
-					if row[#row] == i-1 then row[#row] = i else row[#row+1], row[#row+2] = i,i end
-					n = n + 1
-				end
+function F.MergeLive(base, facts, ui, m, pace, previous)
+	if not facts then return base end
+	pace = pace or noop
+	local through = F.PackedThrough(base,facts)
+	local list = facts.passes[ui] or {}
+	local prior = previous or base
+	local e = copy(prior)
+	local rev = C.Places.EvidenceRev(facts,base.npc,ui)
+	if rev ~= prior.rev and C.Places.HasLiveEvidence(facts,ui,base.npc,through) then
+		local ev = C.Places.LiveEvidence(facts,ui,m,base.npc,through,pace)
+		locations(e,base,ev.lives,m,pace)
+		e.merged = true
+	end
+	e.rev = rev
+	local dirty, cells = {}, {}
+	local last = #list
+	for k=(prior.cursor or 0)+1,last do
+		local s = list[k]
+		if not through or not s.seq or s.seq>through then
+			if e.E == prior.E then
+				e.E,e.Y = copy(prior.E),copy(prior.Y)
+				e.art = e.art or e.map.art
 			end
-			if #row > 0 then rows[j] = row end
-			if pace then pace() end
-		end
-		return n > 0 and { rows = rows, n = n } or nil
-	end
-
-	local mergedPins = {}
-	if entry.stationary and not anyMoved and entry.pins then
-		for i, p in ipairs(entry.pins) do mergedPins[i] = p end
-	end
-
-	local liveAdded, updated = 0, {}
-	for _, lf in ipairs(keptLives) do
-		local visits = {}
-		for _, v in ipairs(lf.visits) do
-			local shapes = {}
-			if v.shape then
-				shapes[1] = clip(v.shape)
-			elseif lf.moving and v.cons and #v.cons > 1 then
-				-- A mover occupied its observed regions at different times within this plate visit.
-				for _, c in ipairs(v.cons) do
-					if c.hi < math.huge then shapes[#shapes+1] = raster({c}) end
-				end
-			else
-				local p = v.p or v
-				shapes[1] = raster(v.cons or {{x=p.x, y=p.y, hi=p.r or 0}})
+			cells = apply(e,prior,s,m,through,pace,dirty,cells)
+			if e.protocol ~= "mixed" then
+				e.protocol = e.protocol == "historical" and "mixed" or "synchronous"
 			end
-			if #shapes > 0 then visits[#visits+1] = shapes end
+			e.merged = true
 		end
-		if #visits > 0 then
-			local rec = { visits = visits, prior = 0 }
-			updated[#updated+1] = rec
-			if lf.id then updated[lf.id], updated.identified = rec, true end
-			liveAdded = liveAdded + 1
-			if entry.stationary and not anyMoved and #lf.visits == 1 then
-				local v = lf.visits[1]
-				local p = v.p or v
-				if v.spot then mergedPins[#mergedPins+1] = {x=p.x/m.w*1000, y=p.y/m.h*1000} end
-			end
-		end
+		if k%128==0 then pace() end
 	end
-	if #updated == 0 and not anyMoved then return entry end
-	local folded = expand(entry, nx, ny, updated, addCell, pace)
-	liveAdded = liveAdded - folded
-	for _, rec in ipairs(updated) do
-		for _, shapes in ipairs(rec.visits) do
-			local weight = 1 / ((#rec.visits + rec.prior) * #shapes)
-			for _, shape in ipairs(shapes) do
-				local dw = weight / shape.n
-				for j, row in pairs(shape.rows) do
-					for k = 1, #row, 2 do
-						for i = row[k], row[k+1] do addCell(i, j, dw) end
-					end
-					if pace then pace() end
-				end
-			end
-		end
-	end
-
-	-- Select the 85% HPD prefix of the complete field in descending mass, then row and column.
-	local ci, cj, cw = {}, {}, {}
-	local nCells, totalMass = 0, 0
-	for j, mj in pairs(mass) do
-		for i, w in pairs(mj) do
-			if w > 0 then
-				nCells = nCells + 1
-				ci[nCells], cj[nCells], cw[nCells] = i, j, w
-				totalMass = totalMass + w
-			end
-		end
-		if pace then pace() end
-	end
-	if nCells == 0 then
-		return entry
-	end
-
-	local function swap(a, b)
-		if a == b then return end
-		ci[a], ci[b] = ci[b], ci[a]
-		cj[a], cj[b] = cj[b], cj[a]
-		cw[a], cw[b] = cw[b], cw[a]
-	end
-	local function better(a, b)
-		local wa, wb = cw[a], cw[b]
-		if wa ~= wb then return wa > wb end
-		local ja, jb = cj[a], cj[b]
-		if ja ~= jb then return ja < jb end
-		return ci[a] < ci[b]
-	end
-
-	local target = F.HPD_MASS * totalMass
-	local loIdx, hiIdx = 1, nCells
-	local acc = 0
-	while loIdx < hiIdx do
-		local midIdx = math.floor((loIdx + hiIdx) / 2)
-		-- Median of first, middle and last in the same order as the partition.
-		if better(midIdx, loIdx) then swap(loIdx, midIdx) end
-		if better(hiIdx, loIdx) then swap(loIdx, hiIdx) end
-		if better(midIdx, hiIdx) then swap(midIdx, hiIdx) end
-		local pw, pj, pi = cw[hiIdx], cj[hiIdx], ci[hiIdx]
-		local store, leftMass = loIdx, 0
-		for k = loIdx, hiIdx - 1 do
-			local wk = cw[k]
-			if wk > pw or (wk == pw and (cj[k] < pj or (cj[k] == pj and ci[k] < pi))) then
-				swap(k, store)
-				leftMass = leftMass + wk
-				store = store + 1
-			end
-			if pace then pace() end
-		end
-		swap(store, hiIdx)
-		if acc + leftMass >= target then
-			hiIdx = store - 1
-		elseif acc + leftMass + pw >= target then
-			acc = acc + leftMass + pw
-			loIdx, hiIdx = store, store
-			break
-		else
-			acc = acc + leftMass + pw
-			loIdx = store + 1
-		end
-		if pace then pace() end
-	end
-	if loIdx == hiIdx and acc < target then
-		acc = acc + cw[loIdx]
-	end
-	local keepCount = loIdx
-
-	local keptByRow, newPeak = {}, 0
-	for idx = 1, keepCount do
-		local i, j, w = ci[idx], cj[idx], cw[idx]
-		if w > newPeak then newPeak = w end
-		local r = keptByRow[j]
-		if not r then
-			r = {}
-			keptByRow[j] = r
-		end
-		r[#r + 1] = i
-		if pace then pace() end
-	end
-
-	local outRows, binRows, lo, hi, count = {}, {}, nil, nil, 0
-	local binSum, binCnt = {}, {}
-	for j, cols in pairs(keptByRow) do
-		table.sort(cols)
-		local mj = mass[j]
-		local qr, br = {}, {}
-		for _, i in ipairs(cols) do
-			local w = mj[i]
-			local q = math.floor(w / newPeak * maxQ + 0.5)
-			if q < 1 then q = 1 elseif q > maxQ then q = maxQ end
-			binSum[q] = (binSum[q] or 0) + w
-			binCnt[q] = (binCnt[q] or 0) + 1
-			local qn = #qr
-			if qn > 0 and qr[qn] == q and qr[qn - 1] == i - 1 then
-				qr[qn - 1] = i
-			else
-				qr[qn + 1], qr[qn + 2], qr[qn + 3] = i, i, q
-			end
-			local bn = #br
-			if bn > 0 and br[bn] == i - 1 then
-				br[bn] = i
-			else
-				br[bn + 1], br[bn + 2] = i, i
-			end
-		end
-		outRows[j] = qr
-		binRows[j] = br
-		count = count + #cols
-		if not lo or j < lo then lo = j end
-		if not hi or j > hi then hi = j end
-		if pace then pace() end
-	end
-
-	local newBins = {}
-	for q, s in pairs(binSum) do
-		newBins[q] = s / binCnt[q]
-	end
-	local newTailMass = math.max(0, totalMass - acc)
-
-	local merged = {
-		rows = outRows,
-		shape = { step = step, rows = binRows, j0 = lo, j1 = hi, n = count },
-		step = step,
-		peak = newPeak,
-		bins = newBins,
-		tailMass = newTailMass,
-		stationary = entry.stationary and not anyMoved,
-		pins = mergedPins,
-		journal = entry.journal,
-		source = "mine",
-		meta = { lives = entry.meta.lives + liveAdded, harvest = entry.meta.harvest, log = entry.meta.log, kind = entry.meta.kind },
-		maxQ = maxQ,
-		merged = true,
-		liveAdded = liveAdded,
-	}
-	return merged
+	e.cursor = last
+	if next(dirty) then F.Rebuild(e,pace,dirty) end
+	return e
 end
 
 return F

@@ -1520,14 +1520,18 @@ def snapshots():
     unavailable = step()
     assert unavailable["restricted"] and not unavailable["complete"] and unavailable["rows"] is None
     g.COMBAT, g.SECRETS = False, True
-    assert step()["rows"] is None
-    g.SECRETS = False
+    empty = step()
+    assert empty["eligible"] and empty["complete"] and empty["missing"] == 0 and empty["rows"] == []
     for i in (1, 2, 3):
         token = f"nameplate{i}"
         g.UNITS[token] = lua.table_from(dict(guid=f"Creature-0-1-1-1-3242-00000{i}", controlled=False, dead=i == 3,
                                               tap=False, combat=i == 2, threat=3 if i == 2 else None, near=0, inRange=False))
         g.FIRE("NAME_PLATE_UNIT_ADDED", token)
     one, two = g.UNITS.nameplate1, g.UNITS.nameplate2
+    populated = step()
+    assert populated["eligible"] and populated["complete"] and populated["missing"] == 0
+    assert len(populated["rows"]) == 3
+    g.SECRETS = False
     one.hidden = True
     assert step()["missing"] == 1
     one.hidden = False
