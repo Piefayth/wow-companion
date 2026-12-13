@@ -306,6 +306,11 @@ end
 WC.Mouse = function() return true end
 local live = start(10)
 local line, body, head = live.line, live.body, live.head
+local incoming=t.height
+assert(t.motion.resize)
+t.motion:Tick(.09)
+assert(t.height>incoming and t.height<t.motion.resize.goal)
+t.motion:Tick(.09)
 local x = head.cancel
 assert(x.ignored and x.point[1]=="TOPRIGHT" and x.point[2]==head.fs and x.point[4]==head.reserve)
 assert(head.reserve >= x:GetWidth() and head.fs.maxLines==1 and not head.fs.wraps)
@@ -832,6 +837,8 @@ assert(offset==manual)
 frame(0.2)
 local entry=t.live
 for id=16,18 do deliver({who="you",text="later",job=id,state="queued",n=id-7}) end
+frame(.18)
+assert(entry.line.y+2<t.scroll:GetVerticalScrollRange(), "reading position must be reachable")
 offset=entry.line.y+2
 deliver(final(12,12))
 local successor

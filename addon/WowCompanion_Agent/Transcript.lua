@@ -749,7 +749,9 @@ local function commitLayout(t, at, goal, instant, before, tail, band, top, prior
 	local depthTo = drawer and last.live.expanded and STATUS_GAP + drawer.full or 0
 	local old = at.outgoing
 	local active = t.motion.resize
-	local offset = scroll:GetVerticalScroll()
+	-- Reserve the viewport's geometric extent, not a native scroll offset.
+	-- Feeding the latter back into the next range also adds its rounding.
+	local offset = math.max(0, from + extra + (t.slack or 0) - scroll:GetHeight())
 	-- Measuring a new string does not imply a new destination. Reapply
 	-- the visible geometry after Place without restarting the easing.
 	if active then
@@ -767,10 +769,10 @@ local function commitLayout(t, at, goal, instant, before, tail, band, top, prior
 		t.motion:StopResize()
 		instant = false
 	end
-	-- A new turn below the old edge has no previous size. An edit
-	-- wholly above the reading anchor must not drag the reader.
+	-- First turns and speakerless notes grow from the displayed edge too.
+	-- An edit wholly above the reading anchor must not drag the reader.
 	local origin = target and priorEdge or edge and edge + from - goal
-	local move = not instant and band and scroll:IsVisible() and origin >= top
+	local move = not instant and last and scroll:IsVisible()
 		and not (at.index and at.index > tail)
 		and (old or from ~= goal or extra ~= pending or target and before and before ~= target)
 	if old and move then
@@ -815,13 +817,12 @@ local function commitLayout(t, at, goal, instant, before, tail, band, top, prior
 				last.bottom = boundary
 				last.bounds(t, last, before or target, target, p, between(depthFrom, depthTo, p))
 			end
-			band:SetHeight(boundary + HALF_GAP - top)
+			if band then band:SetHeight(math.max(1, boundary + HALF_GAP - top)) end
 			if follow then
 				local finish = math.max(0, goal + pending - scroll:GetHeight())
 				offset = between(offset, finish, step)
 			end
 			t:FitContent(follow and offset)
-			return offset
 		end, at.bottom, function()
 			t.paper:SetClipsChildren(false)
 			t.ink:SetClipsChildren(false)
@@ -912,12 +913,9 @@ function Transcript:Layout(at)
 	if self.live and WC.Jobs then WC.Jobs.PaintPreview(self.live.slot) end
 end
 
--- flow (optional): the row's words, flowed by Flow so its links are buttons.
--- owner (optional): this row begins a turn, on that owner's backing. Made
--- here, before the row is placed: an appended row is placed at once, and a
--- backing added after that stretched the turn before it instead.
+-- Rows describe content. The batch measures and moves the whole edit once.
 function Transcript:Row(font, text, indent, gap, r, g, b, owner, flow, part)
-	if not self.batching or owner and self.outgoing then self.motion:StopResize(true) end
+	if owner and self.outgoing then self.motion:StopResize(true) end
 	local oneLine = part == "head" or part == "line"
 	local ink = part == "body" and self.draftClip or part == "line" and self.ink
 	local fs = fontString(self, font, ink)
@@ -946,15 +944,6 @@ function Transcript:Row(font, text, indent, gap, r, g, b, owner, flow, part)
 	end
 	self.gap = nil
 	self.rows[#self.rows + 1] = row
-	-- appended rows are placed alone; only a resize walks them all
-	local width = not self.holding and not self.batching and self:Width()
-	if width then
-		local following = self.motion:AtEnd()
-		self.height = self:Place(row, self.height, width)
-		self:FitContent()
-		if following then self.motion:Follow() end
-		if self.jobsGhosts and WC.Jobs and WC.Jobs.Refresh then WC.Jobs.Refresh() end
-	end
 	return row
 end
 
@@ -1064,7 +1053,7 @@ function Transcript:Add(entry)
 	local who, text = entry.who or "claude", entry.text or ""
 	local continued, at, job = entry.continued, entry.at, entry.job
 	local voice = WHO[who]
-	local edit = (continued or not voice or who == "you") and not self.batching and not self.holding
+	local edit = not self.batching and not self.holding
 	if edit then self:Batch(true) end
 	-- Sending starts a fresh follow. Replaying the same entry during
 	-- a conversation switch must leave the saved reading anchor alone.
@@ -1103,8 +1092,8 @@ function Transcript:Add(entry)
 	for i = first, #self.rows do
 		local row = self.rows[i]
 		row.entry, row.part = entry, i - first
-		if not self.holding and who == "claude" and not (self.batching and self.batching.unchanged) then
-			if self.batching then row.enter = true else revealRow(self, row) end
+		if not self.holding and who ~= "you" and not self.batching.unchanged then
+			row.enter = true
 		end
 	end
 	-- Trim complete turns so the pool never reuses part of a live entry.
@@ -1139,17 +1128,19 @@ local function activityBounds(t, line, from, goal, p, depth)
 	t.draftClip:SetClipsChildren(p < 1)
 	if drawer then
 		if not live.expanded and p == 1 then return closeDrawer(t, live) end
-		-- Keep the drawer in local coordinates. The two rules and the
-		-- one-line thought must disappear before their padding runs out.
+		-- Only the aperture changes. The text and its timestamps ride
+		-- with the headline, even when the clip is smaller than a line.
 		drawer.depth = depth or STATUS_GAP + drawer.full
 		local room = drawer.depth - STATUS_GAP
-		drawer:SetAlpha(math.max(0, math.min(1, room / (2 * STATUS_GAP))))
+		drawer:SetAlpha(math.max(0, math.min(1, (room - 1) / (2 * STATUS_GAP - 1))))
 		drawer:SetHeight(math.max(1, room))
 		drawer.clip:SetHeight(math.max(1, room - 2 * (STATUS_GAP - BLEED)))
 	end
 end
 
 function Transcript:AddLive(header, text)
+	local edit = not self.batching and not self.holding
+	if edit then self:Batch(true) end
 	local head = self:Row(HEAD_FONT, header, 0, TURN_GAP, nil, nil, nil, "claude", nil, "head")
 	-- Keep activity below the answer. Expanding it cannot displace the
 	-- paragraphs already being read. An empty draft takes no space.
@@ -1157,6 +1148,7 @@ function Transcript:AddLive(header, text)
 	local line = self:Row(NOTE_FONT, text, 0, STATUS_GAP, 0.66, 0.70, 0.76, nil, nil, "line")
 	local live = { head = head, line = line, body = body }
 	self.live, line.live, line.bounds = live, live, activityBounds
+	if edit then self:Batch(false) end
 	return live
 end
 
@@ -1279,13 +1271,11 @@ local function drawer(t, pitch)
 		f.clip:SetPoint("TOPRIGHT", 0, BLEED - STATUS_GAP)
 		f.clip:SetClipsChildren(true)
 		f.thought = note(f.clip, "LEFT")
-		f.thought:SetPoint("BOTTOMLEFT", 0, BLEED)
-		f.thought:SetPoint("BOTTOMRIGHT", 0, BLEED)
-		-- Reveal from the bottom. The rising lower edge carries the
-		-- ledger while Chat and the headline descend over it.
+		f.thought:SetPoint("TOPLEFT", 0, -BLEED)
+		f.thought:SetPoint("TOPRIGHT", 0, -BLEED)
+		-- Size this stack to the measured steps, never to the moving clip.
 		f.track = WC.ChildFrame("Frame", f.clip, true)
-		f.track:SetPoint("BOTTOMLEFT")
-		f.track:SetHeight(BUFFER * pitch)
+		f.track:SetPoint("TOPLEFT")
 		f.lines, f.times = {}, {}
 		-- The stream sends newest first. Keep that order in memory,
 		-- drawing from the bottom so the extra rows leave above the clip.
@@ -1365,7 +1355,7 @@ local function paintDetails(t, live)
 	f.thought:SetShown(shown == 0)
 	if shown == 0 then
 		f.thought:SetText(statusText(0, thought))
-		t.motion:Reveal(f.thought, before)
+		if f.total then t.motion:Reveal(f.thought, before) end
 	end
 	f.track:SetShown(shown > 0)
 	local continuing = f.total and f.round == v.round and total >= f.total
@@ -1388,9 +1378,9 @@ local function paintDetails(t, live)
 				text = badge .. "  " .. text .. (step.child and (" · " .. step.child) or "")
 			end
 			fs:SetText((step.tool == 6 and "    " or "") .. statusText(stale and 0 or step.status, text))
-			if step.tool == 6 then
+			if continuing and step.tool == 6 then
 				t.motion:Reveal(fs, previous)
-			elseif i <= added then
+			elseif continuing and i <= added then
 				t.motion:Reveal(fs)
 				t.motion:Reveal(stamp)
 			end
@@ -1406,6 +1396,7 @@ local function paintDetails(t, live)
 	f.total, f.shown, f.round, f.elapsed = total, shown, v.round, nil
 	helperTimes(live)
 	f.full = 2 * STATUS_GAP + math.max(1, shown) * pitch - STEP_GAP
+	f.track:SetHeight(f.full - 2 * (STATUS_GAP - BLEED))
 end
 
 local function reflow(t, first, at)

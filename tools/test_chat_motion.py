@@ -34,7 +34,23 @@ local open=base+10+20+6*(live.line.fixed+7)-7
 local function check(where, actual, expected)
     assert(math.abs(actual-expected)<0.00001,("%s: %.3f, expected %.3f"):format(where,actual,expected))
 end
+-- Resolve the actual vertical anchors in the draw tree. The frame stand-ins'
+-- GetTop() is constant; model edges alone cannot tell us where the ink went.
+local function top(f)
+    if f==t.content then return -pos end
+    local a=assert(f.point,"unpositioned region")
+    local relative,point,dy=a[2],a[3],a[5]
+    if type(relative)~="table" then relative,point,dy=f:GetParent(),a[1],a[3] end
+    local function edge(obj,key)
+        if key:find("TOP") then return 0 end
+        local h=obj.text~="" and obj:GetStringHeight() or obj:GetHeight()
+        return key:find("BOTTOM") and h or h/2
+    end
+    return top(relative)+edge(relative,point or a[1])-edge(f,a[1])-(dy or 0)
+end
+local frames,folds,worst=0,0,0
 local function sweep(expand, dt, changes)
+    folds=folds+1
     local from,start=t.height,pos
     local goal=expand and open or base
     local dest=math.max(0,goal-s:GetHeight())
@@ -42,25 +58,49 @@ local function sweep(expand, dt, changes)
     t:ToggleDetails(live)
     check("first edge",t.height,from)
     check("first scroll",pos,start)
-    local samples,prev,speed={},0,0
-    for i=1,math.ceil(.4/dt) do
-        frame(dt)
+    local samples,prev,speed,elapsed,prevDt={},0,0,0,0
+    local i=0
+    local lastY,lastGoal=line-start,line-start
+    while elapsed<.4 do
+        i=i+1
+        local delta=type(dt)=="table" and dt[1+(i-1)%#dt] or dt
+        frame(delta)
+        elapsed=elapsed+delta
         local p=(t.height-from)/(goal-from)
         local y=line-pos
         local edge=t.height-pos
-        local want=start+(dest-start)*p
+        local u=math.min(1,elapsed/.32)
+        local expected=u*u*(3-2*u)
+        local want=start+(dest-start)*expected
+        local actual,planned=top(live.line.fs),line-want
+        local error=math.abs((actual-lastY)-(planned-lastGoal))
+        frames,worst=frames+1,math.max(worst,error)
+        check("distance per frame",actual-lastY,planned-lastGoal)
+        lastY,lastGoal=actual,planned
         assert(p>=prev-1e-9 and p<=1+1e-9,"motion reversed or overshot")
-        local nextSpeed=(p-prev)/dt
+        local nextSpeed=(p-prev)/delta
         -- A rest-to-rest cubic has maximum acceleration 6/duration^2.
-        assert(math.abs(nextSpeed-speed)<=dt*6/.32^2+1e-6,"speed discontinuity")
-        local u=math.min(1,i*dt/.32)
-        check("fold timing",p,u*u*(3-2*u))
+        assert(math.abs(nextSpeed-speed)<=(delta+prevDt)*3/.32^2+1e-6,"speed discontinuity")
+        prevDt=delta
+        check("fold timing",p,expected)
         if live.drawer then
-            assert(live.drawer.track.point[1]=="BOTTOMLEFT")
-            check("ledger edge",live.drawer.depth,t.height-base)
+            local f=live.drawer
+            assert(not t.motion:Sliding(),"second scroll during fold")
+            check("ledger edge",f.depth,t.height-base)
+            check("headline anchor",actual,planned)
+            if f:GetAlpha()>0 then
+                check("bottom rule",top(f)+f:GetHeight(),line-want+live.line.fixed+t.height-base)
+            end
+            local first=line-want+live.line.fixed+20
+            for n=1,f.shown do
+                local expect=first+(f.shown-n)*(live.line.fixed+7)
+                check("step "..n,top(f.lines[n]),expect)
+                check("stamp "..n,top(f.times[n]),expect)
+            end
+            if f.shown==0 then check("single thought",top(f.thought),first) end
         end
         speed,prev=nextSpeed,p
-        samples[i]={p,y,edge,live.drawer and live.drawer:GetHeight() or 0,s:GetHeight()}
+        samples[i]={p,y}
         check("headline",live.line.y,line)
         check("backing",live.head.turnTop+live.head.turn:GetHeight(),t.height+7)
         check("headline on screen",y,line-want)
@@ -74,7 +114,6 @@ local function sweep(expand, dt, changes)
     assert(not t.motion.resize and not t.motion:Sliding())
     return samples
 end
-local results={}
 for _,room in ipairs({-90,0,60,190}) do
     s:SetHeight(base+room)
     s:SetVerticalScroll(s:GetVerticalScrollRange())
@@ -84,10 +123,20 @@ for _,room in ipairs({-90,0,60,190}) do
             check("symmetric easing",f[1],closed[i][1])
             check("symmetric travel",f[2]+closed[i][2],opened[#opened][2]+closed[#closed][2])
         end
-        if hz==60 then
-            results[#results+1]=opened
-            results[#results+1]=closed
-        end
+    end
+end
+for _,n in ipairs({0,1,3,6}) do
+    local steps={}
+    for j=1,n do steps[j]=info.steps[j] end
+    local v={steps=steps,round=1,total_steps=n,active_helpers=0,active_tools=0,phase=2,tool_event=2}
+    t:SetLive(live,"Working","Agent",live.text,false,v,v)
+    open=base+30+math.max(1,n)*(live.line.fixed+7)-7
+    for _,room in ipairs({-90,35,200}) do
+        s:SetHeight(base+room)
+        s:SetVerticalScroll(s:GetVerticalScrollRange())
+        local cadence={.006,.017,.011,.023,.009,.008}
+        sweep(true,cadence)
+        sweep(false,cadence)
     end
 end
 -- A new stream revision every frame, including a full layout refresh,
@@ -108,7 +157,8 @@ local update={steps=info.steps,round=1,total_steps=7,active_helpers=0,active_too
 t:SetLive(live,"Working","Agent",live.text,false,update,update)
 frame(.02)
 local offset=live.drawer.track.point[3]
-assert(offset<0)
+local u=.02/.18
+check("full ledger roll",offset,-(live.line.fixed+7)*(1-u*u*(3-2*u)))
 t:ToggleDetails(live)
 frame(.07)
 check("opposing roll",live.drawer.track.point[3],offset)
@@ -209,8 +259,14 @@ check("smaller viewport",pos,s:GetVerticalScrollRange())
 local range=s.GetVerticalScrollRange
 function s:GetVerticalScrollRange() return range(self)+13 end
 s:SetVerticalScroll(s:GetVerticalScrollRange())
+local start=pos
 draft(("words "):rep(220))
-frame(.2)
+local travel=t.motion.resize.goal-t.height
+for i=1,20 do
+    frame(.01)
+    local u=math.min(1,i/18)
+    check("measured end throughout resize",pos,start+travel*u*u*(3-2*u))
+end
 check("actual range",pos,s:GetVerticalScrollRange())
 -- A delayed range event can land after the animation, without a new
 -- message or an OnSizeChanged. No extra input should be necessary.
@@ -248,10 +304,32 @@ s.UpdateScrollChildRect=delayed
 s.GetVerticalScrollRange=range
 frame(.4)
 check("clamped fold",pos,s:GetVerticalScrollRange())
-return results
+-- Check every sample of new messages, not only settled endpoints.
+for _,height in ipairs({55,180,600}) do
+    t:Clear()
+    s:SetHeight(height)
+    s:OnSizeChanged()
+    for _,who in ipairs({"error","you","error","game","claude","you"}) do
+        local h,y=t.height,pos
+        t:Add({who=who,text=("wrap "):rep(30)})
+        assert(t.motion.resize and not t.motion:Sliding(),who.." bypassed layout")
+        local finish=t.rows[#t.rows].bottom
+        local dest=math.max(0,finish-height)
+        for i=0,30 do
+            if i>0 then frame(.01) end
+            local u=math.min(1,i/18)
+            local p=u*u*(3-2*u)
+            check(who.." height",t.height,h+(finish-h)*p)
+            check(who.." scroll",pos,y+(dest-y)*p)
+            if i>=18 then assert(not t.motion.resize and not t.motion:Sliding(),who.." settled twice") end
+        end
+    end
+end
+return folds,frames,worst
 """
 
 
 if __name__ == "__main__":
-    window().execute(CASE)
-    print("Chat edges and scroll: overflow, exact fit, partial overflow and underfill at 30/60/120/144 Hz passed.")
+    folds, frames, worst = window().execute(CASE)
+    print(f"Chat: {folds} folds, {frames} frames at 30/60/120/144 Hz and variable cadence; "
+          f"max headline displacement error {worst:.3g} UI units. Anchors, reversals and inserts passed.")

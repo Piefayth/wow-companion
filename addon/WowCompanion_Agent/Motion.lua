@@ -3,7 +3,7 @@
 local Motion = {}
 Motion.__index = Motion
 
-local function ease(elapsed)
+local function fadeProgress(elapsed)
 	return 1 - (1 - math.min(1, elapsed / 0.18)) ^ 3
 end
 
@@ -44,7 +44,7 @@ end
 -- A ScrollFrame can publish its final range after layout. Reuse the
 -- restore pass; a same-frame edit can still replace it with smooth travel.
 function Motion:RangeChanged()
-	if not self.resize and not self.slide and following(self) then
+	if not self.resize and not self.slide and following(self) and self.last ~= self.scroll:GetVerticalScrollRange() then
 		self.slide = { time = 0 }
 		self.content:SetScript("OnUpdate", self.tick)
 	end
@@ -55,16 +55,28 @@ local function shade(fs, fade, p)
 	fade.applied = fs:GetAlpha()
 end
 
+-- With the other tangent zero, slopes in [0, 3] keep the cubic monotone.
+local function curve(size)
+	size.time = 0
+	size.duration, size.travel = size.duration or 0.18, size.travel or 0
+	local slope = size.travel ~= 0 and (size.velocity or 0) * size.duration / size.travel or 0
+	size.slope = math.min(3, math.max(0, slope))
+	return size
+end
+
 -- The track rises only as old steps leave the top of a full drawer.
 -- Carry unfinished travel into a burst; the pointer target never moves.
 function Motion:Roll(track, distance, limit)
 	local prior = self.roll
-	if prior and prior.track ~= track then prior.track:SetPoint("BOTTOMLEFT", 0, 0) end
+	if prior and prior.track ~= track then
+		prior.track:SetPoint("TOPLEFT", 0, 0)
+		prior = nil
+	end
 	self.roll = nil
 	if not track then return end
-	local offset = math.min(limit, distance + (prior and prior.track == track and prior.offset or 0))
-	track:SetPoint("BOTTOMLEFT", 0, -offset)
-	self.roll = { track = track, from = offset, offset = offset, time = 0 }
+	local offset = math.min(limit, distance + (prior and prior.offset or 0))
+	track:SetPoint("TOPLEFT", 0, -offset)
+	self.roll = curve({ track = track, travel = offset, offset = offset, velocity = prior and prior.velocity })
 	self.content:SetScript("OnUpdate", self.tick)
 end
 
@@ -72,12 +84,12 @@ end
 -- before it changes the range: a range clamp isn't a manual scroll.
 local function resize(m, size, p)
 	local s, follow = m.scroll, following(m)
-	local y = size.paint(p, follow)
+	size.paint(p, follow)
 	if follow then
-		-- The interpolated offset is for travel only. Land on the
-		-- ScrollFrame's measured end, not a predicted child height.
-		local range = s:GetVerticalScrollRange()
-		s:SetVerticalScroll(p == 1 and range or math.min(range, y or range))
+		-- Layout moves the end. Travel only the remaining distance to
+		-- that measured end; a pinned reader has zero distance throughout.
+		local goal = math.max(0, s:GetVerticalScrollRange() - size.gap * (1 - p))
+		if s:GetVerticalScroll() ~= goal then s:SetVerticalScroll(goal) end
 		m.last = s:GetVerticalScroll()
 	end
 end
@@ -87,9 +99,9 @@ end
 function Motion:StopResize(settle)
 	local size = self.resize
 	if not size then return end
-	self.resize = nil
 	if settle then resize(self, size, 1) end
 	size.cleanup()
+	self.resize = nil
 end
 
 -- Cubic with a stationary end. A new target in the same direction
@@ -109,13 +121,10 @@ end
 function Motion:Resize(paint, follow, cleanup, size)
 	local s = self.scroll
 	self.slide = nil
-	size = size or {}
-	size.paint, size.cleanup, size.time = paint, cleanup, 0
-	size.duration, size.travel = size.duration or 0.18, size.travel or 0
-	-- With the other tangent zero, slopes in [0, 3] keep the cubic monotone.
-	local slope = size.travel ~= 0 and (size.velocity or 0) * size.duration / size.travel or 0
-	size.slope = math.min(3, math.max(0, slope))
+	size = curve(size or {})
+	size.paint, size.cleanup = paint, cleanup
 	self.last = follow and s:GetVerticalScroll() or nil
+	size.gap = follow and math.max(0, s:GetVerticalScrollRange() - self.last) or 0
 	self.resize = size
 	resize(self, size, 0)
 	self.content:SetScript("OnUpdate", self.tick)
@@ -142,13 +151,13 @@ function Motion:Tick(dt)
 	local r = self.roll
 	if r and not r.paused then
 		r.time = r.time + dt
-		r.offset = r.from * (1 - ease(r.time))
-		r.track:SetPoint("BOTTOMLEFT", 0, -r.offset)
+		r.offset = r.travel * (1 - progress(r))
+		r.track:SetPoint("TOPLEFT", 0, -r.offset)
 		if r.offset == 0 then self.roll = nil end
 	end
 	for fs, fade in pairs(self.ink) do
 		fade.time = fade.time + dt
-		local p = ease(fade.time)
+		local p = fadeProgress(fade.time)
 		if p == 1 or not fs:IsShown() or fs:GetText() ~= fade.text then
 			self:Finish(fs)
 		elseif fade.start then
@@ -177,8 +186,7 @@ function Motion:Follow(instant)
 	end
 	-- Recheck the range next frame. A restore has no travel, even if it grew.
 	self.last = y
-	self.slide = { from = not instant and y, time = 0, goal = goal,
-		duration = 0.18, travel = goal - y, slope = 0 }
+	self.slide = curve({ from = not instant and y, goal = goal, travel = goal - y })
 	self.content:SetScript("OnUpdate", self.tick)
 end
 
