@@ -1942,7 +1942,16 @@ HarvestChecklist = {
 		Path = function() return { add = function() end, flush = function() end, held = function() return 0 end, dropped = 0, seen = 0, due = math.huge } end,
 	},
 	Game = { Build = function() return "1.60.1" end, PlayerMap = function() return nil end, CVar = function() return "1" end, MapSize = function() return nil end },
-	Checkpoint = { FORMAT = 1, Prefix = function() return function() return true, false end end, Holds = function() return false end, Writer = function() return function() return true, { pages = {} } end end },
+	Checkpoint = {
+		FORMAT = 16,
+		Source = function(before, chunks)
+			local bytes = 0
+			for i = 1, before do bytes = bytes + #(chunks[i] or "") end
+			return { bytes = bytes, roots = {}, generation = 1 }, nil, nil
+		end,
+		Open = function() return {} end,
+		Freeze = function() return function() return { format = 16, generation = 1 } end end,
+	},
 	Records = {
 		Reader = function(text)
 			local done = false
@@ -1958,6 +1967,7 @@ HarvestChecklist = {
 	Sources = {
 		HasGround = function() return false end,
 		HarvestChunks = function() return 2, HarvestDB.chunks, "test-install" end,
+		OpenLines = function() return {} end,
 		OnHarvest = function() end,
 	},
 	Facts = function() return {} end,
