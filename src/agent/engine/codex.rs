@@ -11,12 +11,12 @@ use crate::{agent::{Progress, Tool, describe as d}, runs::Ending};
 pub(super) struct Codex;
 
 impl Engine for Codex {
-    fn name(&self) -> &'static str {
-        "codex"
-    }
-
-    fn label(&self) -> &'static str {
-        "Codex"
+    fn catalog(&self) -> super::Catalog {
+        super::Catalog {
+            cli: "codex", label: "Codex", icon: "Spell_Arcane_StarFire",
+            models: &[("", "Default", 0), ("gpt-6.3-astra", "Astra 6.3", 0), ("gpt-6.2-astra", "Astra 6.2", 0)],
+            efforts: &["low", "medium", "high"], default_effort: None,
+        }
     }
 
     fn differences(&self) -> &'static str {
@@ -30,8 +30,6 @@ impl Engine for Codex {
     fn start(&self, turn: &mut Turn) -> io::Result<(Command, String)> {
         let base = format!("{}\n\nFor each shell tool call, put the purpose in the command itself. {}\n\n{}",
             fs::read_to_string(turn.rules)?.trim_end(), d::PURPOSE, fs::read_to_string(turn.appended)?);
-        let settings = wow_companion_settings::Settings::load();
-        let slot = wow_companion_voice::Slot::named(turn.slot);
         let round = turn.round(turn.model.unwrap_or("codex"));
         let mut thread = json!({
             "approvalPolicy":"never", "sandbox":"danger-full-access",
@@ -45,7 +43,7 @@ impl Engine for Codex {
             thread["ephemeral"] = json!(turn.thinking);
         }
         let mut request = json!({"input":input(turn.message), "outputSchema":reply_schema()});
-        if let Some(effort) = settings.get(&format!("agent_effort_{slot}")) {
+        if let Some(effort) = turn.effort {
             request["effort"] = json!(effort);
         }
         // This process and its app-server share the run's containment. Both

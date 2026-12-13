@@ -1389,6 +1389,7 @@ K.events:SetScript("OnUpdate", function(_, dt)
 end)
 
 local mod = WC.Module("AgentPanel")
+mod:On("COMPANION_STATUS", function() syncCombatAttrs() end)
 mod:On("INPUT_MODE", function()
 	if WC.Mouse() then cancelHold() end
 	layout()

@@ -8,17 +8,17 @@ use std::{
 };
 use crate::message::Msg;
 use wow_companion_settings::{Settings, platform, tool};
-use wow_companion_voice::Slot;
+use wow_companion_voice::Roster;
 
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(25);
 
 fn snapshot() -> Option<Msg> {
     let mut cmd = tool("agent_usage.py", &[]);
     let cfg = Settings::load();
-    let slots: Vec<(&str, &str, &str)> = Slot::CONVERSATIONS.iter().map(|slot| {
-        let s = Slot::named(slot.key());
-        (s, cfg.get(&format!("agent_cli_{s}")).unwrap_or("claude"),
-            cfg.get(&format!("agent_model_{s}")).unwrap_or(""))
+    let slots: Vec<(&str, &str, &str)> = Roster::read(&cfg).active.iter().map(|slot| {
+        let s = slot.wire();
+        let agent = crate::agent::engine::selection(&cfg, s);
+        (s, agent.cli, agent.model.unwrap_or_default())
     }).collect();
     let state_dir = Settings::path()?.parent()?.to_path_buf();
     cmd.arg(&state_dir).arg(serde_json::to_string(&slots).ok()?);

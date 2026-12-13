@@ -86,6 +86,8 @@ local function panel(bytes, check)
 	return spec
 end
 
+-- Immutable FSB2 destinations, independent of tab order and status delivery.
+local original = { "", "l1", "l2", "r1", "r2", "quick" }
 local function records(body, e, check)
 	local uint, take, finished = reader(body)
 	local count, views = uint(1)-0x80, {}
@@ -94,11 +96,11 @@ local function records(body, e, check)
 	for i = 1, count do
 		check()
 		local kind, conv, high = uint(1), uint(1), uint(4)
-		assert(kind <= 2 and conv <= 5 and high <= 0x1fffff)
+		assert(kind <= 2 and conv < 255 and high <= 0x1fffff)
 		local lead = high*4294967296 + uint(4)
 		local attempt, round, revision = uint(4), uint(4), uint(4)
 		assert(lead > 0 and attempt > 0 and revision > 0)
-		local v = { kind = kind, slot = WC.Conversations.list[conv+1], lead = lead,
+		local v = { kind = kind, slot = original[conv+1] or ("c" .. (conv - 5)), lead = lead,
 			attempt = attempt, round = round, revision = revision }
 		if kind == 0 then
 			assert(not e.seen[conv])

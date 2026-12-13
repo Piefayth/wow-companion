@@ -237,6 +237,7 @@ and their DLLs, and the empty folders player/ and models/.
 - crates/voice/src/lib.rs
 - crates/voice/src/mic.rs
 - crates/voice/src/stream.rs
+- crates/voice/src/targets.rs
 - crates/voice/src/transcribe.rs
 - rust-toolchain.toml
 - src/agent.rs

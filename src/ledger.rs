@@ -19,6 +19,7 @@ use std::{fs, io, path::{Path, PathBuf}, sync::Mutex};
 use crate::{context::{AGENT, Account}, jobs};
 use std::collections::{BTreeMap, BTreeSet};
 
+use wow_companion_voice::Slot;
 use crate::message::State;
 use crate::message::{job_entry, Line, Msg};
 use crate::savedvars::{self, Lua};
@@ -626,7 +627,8 @@ impl Store {
     }
 
     fn request(&mut self, slot: &str, from: jobs::Sender, words: &str, submission: Submission) -> io::Result<(u64, Option<Line>)> {
-        if crate::typed::conversation(slot) != Some(slot) || words.trim().is_empty() {
+        // Already accepted work keeps its canonical ID across recovery and roster edits.
+        if Slot::conversation(slot).map(Slot::key) != Some(slot) || words.trim().is_empty() {
             return Err(io::Error::other("invalid conversation or empty request"));
         }
         let (id, claim) = match submission {
@@ -738,7 +740,7 @@ pub(crate) fn cancel(slot: &str, req: u64) -> io::Result<Vec<(u64, String, State
 pub(crate) fn dictate(job: u64) -> io::Result<bool> {
     let mut guard = LEDGER.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(store) = guard.as_mut() {
-        let slot = wow_companion_voice::Slot::Dictation.key();
+        let slot = Slot::DICTATION.key();
         if store.book.state(job, slot).is_some() { return Ok(false) }
         store.change(|book| book.jobs.push((job, slot.into(), State::Answered)))?;
     }

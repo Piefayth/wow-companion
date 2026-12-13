@@ -491,14 +491,14 @@ local function inOrder(parts)
 end
 keyOwner:SetScript("OnUpdate", function(_, dt)
 	elapsed = elapsed + dt
-	-- a tab change, focus move (Log <-> Panel), or prompts reading differently redraws at once;
-	-- otherwise five times a second
+	-- Refit before the next draw if the window, meters, focus or prompts changed.
 	local frame = WC.Companion.built()
 	local panel = WC.Panel and WC.Panel.Frame and WC.Panel.Frame()
 	local tab = frame and WC.PanelShown(frame) and frame.currentTab or 0
 	local keys = ""
 	if tab ~= 0 then
-		local said = { (panel and panel:IsShown() and WC.IsFocused(panel)) and "P" or "W" }
+		local said = { (panel and panel:IsShown() and WC.IsFocused(panel)) and "P" or "W",
+			frame:GetWidth(), frame.usageMeters and frame.usageMeters:GetWidth() or 0 }
 		for _, pr in ipairs(WC.Window.KeyPrompts(frame)) do said[#said + 1] = pr[1] .. pr[2] end
 		keys = table.concat(said, "|")
 	end
@@ -533,8 +533,8 @@ legendUpdate = function()
 	end
 	local legend = window.jobsLegend
 	local meters = window.usageMeters
-	local taken = meters and meters:IsShown() and (meters:GetWidth() + 4) or 0
-	local room = window:GetWidth() - 37 - (WC.Style.HEAD_PAD + 6) - taken
+	local taken = meters and meters:IsShown() and (WC.Window.FOOT_PAD + meters:GetWidth() + 4) or WC.Style.HEAD_PAD + 6
+	local room = window:GetWidth() - 37 - taken
 	legend.foot:SetWidth(math.max(1, legend.legend:Set(parts, room)))
 	legend.foot:SetShown(#parts > 0)
 end

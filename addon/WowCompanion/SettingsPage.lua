@@ -763,6 +763,8 @@ function Page.Add(definition)
 	withdraw(row.section, row.key or row.label)
 	rows[#rows + 1] = { row = row }
 	if page:IsShown() then layout() end
+	-- Callers can move a mounted row without rebuilding its frame and callbacks.
+	return row
 end
 -- how many rows were added (tools/load_all.py --again asks it: a second run adds none)
 function Page.Count() return #rows end

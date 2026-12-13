@@ -90,7 +90,7 @@ The PC side:
 - `src/commands.rs`: every command as one table entry; dispatch and the usage text read it
 - `src/channel.rs`: the sender, the slots and the bells: one sender thread, one write and one bell a batch
 - `src/inbox.rs`: the one inbox (the Mailbox's `Mail.lua`): the session's numbered writes and the ledger's
-- `src/stream/` holds activity, growing chat and panel drafts for six conversations, FSB2, the static font and the process-owned NTFS bank. Only ordinary Mail advertises a cursor.
+- `src/stream/` holds activity, growing chat and panel drafts for each stable conversation ID, FSB2, the static font and the process-owned NTFS bank. Only ordinary Mail advertises a cursor.
 - `src/message.rs`: every message to the game as a value, written as Lua in one place
 - `src/ledger.rs` keeps numbered lines, launch attempts and the per-leader Mail progress budget on disk. Send now advances the attempt. Recovery retains it. A committed stop or end retires the producer before terminal delivery.
 - `src/jobs.rs`: each request's one forward-only state; a conversation's running jobs are its one run's
@@ -233,7 +233,7 @@ Some headers still lack facts CLAUDE.md held: `docs/parked-headers.md` keeps the
   all of it, or a double-click), the same in its right click's menu; a page's verbs in the header
   band. No pad glyph, legend, hold or stepper; the talk and chord buttons work in either mode.
 - **The player's buttons have no names on the PC**: the companion's keys (`talk`, and each
-  conversation's chord) are set by pressing them on our settings page in the game, stored as
+  voice shortcut) are set by pressing them on our settings page in the game, stored as
   what was read plus WoW's names, and the held chord with the most buttons picks the
   conversation (`Keys::pick`, and Pad.lua in game). Which bits are buttons comes from the pad,
   never a guess.
@@ -302,11 +302,15 @@ with its reason in `tools/data_coverage_allow.txt` ("gap: Gn" until a page shows
 - `wow-companion run` (options from `settings.toml`, written by the setup window; `run
   <AddOns> mic=<name> …` overrides them) starts the companion. It runs from a copy (with its
   DLLs) under `%LOCALAPPDATA%\wow-companion\bin`, so `cargo build` works while it runs.
-  **Conversation slots**: a chord (L1, L2, R1, R2 by default) held with the talk button sends
-  the request to that slot's own conversation (files and commands use the key, the player sees
-  the name they gave it); slots run side by side; L2+R2 by default is a sixth (key `quick`).
-  Each slot's engine and model are its own in settings.toml (`agent_cli_<key>`,
-  `agent_model_<key>`). L1+R1 by default is dictation into chat. Only the main conversation
+  **Conversation tabs** use stable keys. The `conversations` setting orders tabs and
+  keeps archived keys with a leading minus. In FSB2 the destination byte assigns
+  0 through 5 to main, l1, l2, r1, r2 and quick, then 6 through 254 to c1 through c249.
+  Dictation reserves 255 and never streams. A frame holds at most 18 records and
+  each publication uses at most six frames. Reordering and closing never reassign IDs.
+  Plain Talk targets Main. Tap a shoulder again to browse, then either shoulder to step.
+  Each slot's Model menu and Settings row edit `agent_cli_<key>`, `agent_model_<key>`
+  and `agent_effort_<key>` in settings.toml for the next request. Each engine resumes
+  its own `conversation-<engine>-<key>.json`. L1+R1 by default is dictation into chat. Only the main conversation
   can `look`.
 - **For players: `wow-companion start`** (the setup window's Start with Windows): a watcher
   with a tray icon starts `run` hidden when Wow.exe appears; the companion exits cleanly when

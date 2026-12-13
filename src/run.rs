@@ -68,7 +68,9 @@ pub(crate) fn run(addons: &Path, options: &[String]) -> io::Result<()> {
         main.model = chosen.to_string();
     }
     if agents {
-        println!("agent: claude -p --model {}", if main.model.is_empty() { agent::DEFAULT_MODEL } else { &main.model });
+        let file = Settings::load();
+        let choice = agent::engine::selection(&file, "main");
+        println!("main agent: {} ({})", choice.cli, choice.model_or(&main.model).unwrap_or("default"));
         if !main.thinking.is_empty() {
             println!("thinking time: --model {}", main.thinking);
         }

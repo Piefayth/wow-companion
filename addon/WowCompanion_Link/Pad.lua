@@ -7,13 +7,8 @@
 --   WC.Pad.Latch() -> a pick followed through one hold: l:Update() each frame,
 --                     l.slot the conversation
 --
--- Every conversation key is a chord of one or more buttons, by the WoW names the
--- companion reports in its status (WC.Link.Settings(): "PADLTRIGGER+PADRTRIGGER").
--- The rule is the companion's (crates/voice, the voice loop), written once here:
--- at the press, the fully held chord with the most buttons wins (ties in KEYS
--- order), none held is Main; during the hold each newly pressed button picks the
--- fully held chord with the most buttons among those containing it, and letting
--- go keeps the pick.
+-- The longest held chord wins. A repeated shoulder starts browsing in
+-- tab order, mirroring the voice crate's Picker. Release keeps the pick.
 
 -- The pad as the client maps it: modifiers held (triggers, shoulders, sticks,
 -- sorted) and the d-pad and face buttons held. nil when there is no pad to read.
@@ -44,8 +39,7 @@ local function padState()
 	return modifiers, bases
 end
 
--- the conversation keys in tie order; each key is also its conversation's slot
--- ("say" is WC.Conversations.DICTATION)
+-- Shortcut keys in tie order, independent of conversation IDs.
 local KEYS = { "l1", "l2", "r1", "r2", "quick", "say" }
 
 local function chordOf(key)
@@ -60,13 +54,13 @@ end
 
 -- every pad button down now, and every key or mouse button of the companion's
 -- chords that is down (`LSHIFT`, `BUTTON4`), by WoW name
-local function down()
+local function down(all)
 	local set = {}
 	local modifiers, bases = padState()
 	for _, name in ipairs(modifiers or {}) do set[name] = true end
 	for name in pairs(bases or {}) do set[name] = true end
-	for _, key in ipairs(KEYS) do
-		for _, name in ipairs(chordOf(key)) do
+	for _, chord in pairs(all) do
+		for _, name in ipairs(chord) do
 			if not name:find("^PAD") and IsKeyDown(name) then set[name] = true end
 		end
 	end
@@ -89,48 +83,68 @@ local function whole(chord, set)
 	end
 	return true
 end
-local function contains(chord, button)
-	for _, name in ipairs(chord) do
-		if name == button then return true end
-	end
-	return false
-end
-
--- the fully held chord with the most buttons (ties in KEYS order), among those
--- containing `button` when given; nil when none
-local function best(set, all, button)
+-- At most one newly completed chord per sample, in binding order.
+local function best(set, all, previous)
 	local pick, size = nil, 0
 	for _, key in ipairs(KEYS) do
 		local chord = all[key]
-		if chord and #chord > size and whole(chord, set) and (not button or contains(chord, button)) then
+		if chord and #chord > size and whole(chord, set) and (not previous or not whole(chord, previous)) then
 			pick, size = key, #chord
 		end
 	end
 	return pick
 end
 
-function WowCompanion_PadSlot()
-	return best(down(), chords()) or ""
-end
-
 local Latch = {}
 Latch.__index = Latch
-function Latch:Update()
-	local now, all = down(), chords()
-	for name in pairs(now) do
-		if not self.down[name] then
-			self.slot = best(now, all, name) or self.slot
-		end
+
+function Latch:Index()
+	for i, slot in ipairs(self.list) do if slot == self.slot then return i end end
+	return 1
+end
+
+function Latch:Press(key)
+	local pin = self.pins[key]
+	self.browsing = (key == "l1" or key == "r1") and (self.browsing or not pin or pin == self.slot)
+	if self.browsing then
+		self.slot = self.list[(self:Index() - 1 + (key == "l1" and -1 or 1)) % #self.list + 1]
+	else
+		self.slot = key == "say" and "say" or pin or ""
 	end
+end
+
+function Latch:Hint()
+	local function glyph(key)
+		local names = {}
+		for i, name in ipairs(self.all[key] or {}) do names[i] = WowCompanion_Glyph(name, 14) end
+		return table.concat(names, "+")
+	end
+	local keys = {}
+	for _, key in ipairs({ "l1", "r1" }) do
+		if self.all[key] then keys[#keys + 1] = glyph(key) end
+	end
+	if not keys[1] then return "Set shoulder shortcuts in Settings" end
+	local prompt = self.browsing and "switch" or "repeat to browse"
+	return ("%d/%d   %s %s"):format(self:Index(), #self.list, table.concat(keys, " / "), prompt)
+end
+
+function Latch:Update()
+	local now = down(self.all)
+	local key = best(now, self.all, self.down)
+	if key then self:Press(key) end
 	self.down = now
 	return self.slot
 end
 
-WC.Pad = {
-	State = padState,
-	Chord = chordOf,
-	Latch = function()
-		local now = down()
-		return setmetatable({ down = now, slot = best(now, chords()) or "" }, Latch)
-	end,
-}
+local function latch()
+	local c = WC.Conversations
+	local all = chords()
+	local pick = setmetatable({ down = down(all), slot = "", all = all, list = c.list, pins = c.pins }, Latch)
+	local key = best(pick.down, pick.all)
+	if key then pick:Press(key) end
+	return pick
+end
+
+function WowCompanion_PadSlot() return latch().slot end
+
+WC.Pad = { State = padState, Chord = chordOf, Latch = latch }

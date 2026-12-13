@@ -58,16 +58,20 @@ Quit the companion (its tray icon, Quit), unzip the new release, run its
 
 ## Controls
 
-Push to talk and each conversation's buttons are set on the Settings tab of
+Push to talk and the voice shortcuts are set on the Settings tab of
 the Companion window (the minimap button opens it) by pressing them: a
 controller button, a key or a mouse button. A controller's defaults are below.
 With WoW's Enable Controller off (Options > Controls), the windows are used
 with the mouse.
 
-* Push to talk: the agent
-* Tap push to talk: opens the Companion window
-* Push to talk + L1 / L2 / R1 / R2: separate conversations
-* Push to talk + L2+R2: a sixth conversation
+* Tap Talk to open the Companion window. In Chat, use D-pad left or right
+  to change conversations. Press the top face button or right-click a tab for
+  **+ New**, Rename, Model and **Organize tabs**. The latter lets you move,
+  assign a voice shortcut, hold to archive, or restore a conversation.
+* Hold Talk for Main. L1, L2, R1, R2 and L2+R2 jump to favorites.
+  For any other conversation, keep holding Talk, tap the same shoulder twice,
+  then step with either shoulder. The board shows who will receive your words.
+  Release Talk to send.
 * Push to talk + L1+R1: dictation, no agent, into the chat box. With Simple
   Controller: Keyboard, into the focused text box instead; with Simple
   Controller: Wheels, on the channel picked with the right stick

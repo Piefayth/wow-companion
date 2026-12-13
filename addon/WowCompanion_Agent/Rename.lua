@@ -1,14 +1,5 @@
--- WowCompanion_Agent: Rename, in a conversation's menu (ConvMenu.lua): a box of ours
--- over its tab with its name in it (WC.Companion.Rename). With the keyboard and mouse,
--- Enter keeps the name, Escape or a click elsewhere lets it go. With the controller it
--- is offered only with Simple Controller: Keyboard, whose keyboard opens on the box
--- (SimpleControllerKeyboard.Edit, which names it safe): closing the keyboard keeps what
--- is written. Kept through the companion (WC.Conversations.Rename); empty gives back
--- the default. The box is UIParent's, made at load and anchored to the protected
--- window: the keyboard writes into no box inside a protected frame.
-
--- (the box, the conversation being renamed (K.editing) and the hooks kept across this file's second
--- run: WC.Kept)
+-- Type over the title with a keyboard or Simple Controller. A bare pad
+-- spells a name with the same drawer and controls as every other choice.
 local K = WC.Kept("Agent/Rename")
 if not K.box then
 	K.box = CreateFrame("EditBox", "WowCompanionRenameBox", UIParent, "InputBoxTemplate")
@@ -34,14 +25,40 @@ WC.KeptHook(K, "focusLost", box, "OnEditFocusLost", function() finish(false) end
 box:RegisterEvent("PLAYER_REGEN_DISABLED")
 box:SetScript("OnEvent", function() finish(false) end)
 
--- whether Rename can be offered now: typing needs a keyboard, real or the controller's
 function WC.Companion.CanRename()
-	return not InCombatLockdown() and (WC.Mouse() or SimpleControllerKeyboard ~= nil)
+	return not InCombatLockdown()
+end
+
+local function spell(window, slot, text)
+	local list = {}
+	local function back() spell(window, slot, text) end
+	local function append(letter)
+		if text == "" or text:sub(-1) == " " then letter = letter:upper() end
+		spell(window, slot, text .. letter)
+	end
+	if #text < WC.Conversations.MAX_NAME then
+		for _, group in ipairs({ "abcdef", "ghijkl", "mnopqr", "stuvwx", "yz-'.!", "0123456789" }) do
+			list[#list + 1] = { group:upper(), function()
+				local letters = {}
+				for letter in group:gmatch(".") do
+					letters[#letters + 1] = { letter:upper(), function() append(letter) end }
+				end
+				WC.ConvMenu.Show(letters, window.chatWell, window, back)
+			end }
+		end
+		if text ~= "" then list[#list + 1] = { "Space", function() append(" ") end } end
+	end
+	if text ~= "" then
+		list[#list + 1] = { "Backspace", function() spell(window, slot, text:sub(1, -2)) end }
+		list[#list + 1] = { "Save · " .. text, function() WC.Conversations.Rename(slot, text) end }
+	end
+	WC.ConvMenu.Show(list, window.chatWell, window)
 end
 
 function WC.Companion.Rename(slot)
 	if InCombatLockdown() then return end
 	local window = WC.Companion.built()
+	if not WC.Mouse() and not SimpleControllerKeyboard then return spell(window, slot, "") end
 	-- on the title for the conversation in view, else on its name at the right
 	local tab = window and window.convButtons and (slot == WowCompanion_ViewSlot() and window.convTitle or window.convButtons[slot])
 	if not tab then return end

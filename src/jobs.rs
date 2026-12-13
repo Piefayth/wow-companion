@@ -96,7 +96,7 @@ pub(crate) fn words(slot: &str, text: &str) -> Option<(u64, bool)> {
             job.text.push_str(text.trim());
             job.last_words = Instant::now();
         }
-        if job.clips == 0 && (job.text.is_empty() || slot == wow_companion_voice::Slot::Dictation.key()) {
+        if job.clips == 0 && (job.text.is_empty() || slot == wow_companion_voice::Slot::DICTATION.key()) {
             jobs.remove(&id);
         }
         Some((id, first))

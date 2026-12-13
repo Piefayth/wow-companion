@@ -329,6 +329,7 @@ def test_style_typing_convmenu_and_bags_mode():
             ChatLink = function(tip) if LINK_ON and tip then LINKED[#LINKED + 1] = tip return true end return false end,
             Module = function() return { On = function(_, ev, fn) BUS[ev] = BUS[ev] or {}; table.insert(BUS[ev], fn) end } end,
             Send = function(ev, ...) for _, fn in ipairs(BUS[ev] or {}) do fn(...) end end,
+            FocusArt = { Sync = function() end },
             Companion = { built = function() return UIParent end, window = function() return UIParent end },
         }
         SET_MOUSE = function(v) mouse = v end

@@ -85,12 +85,12 @@ when you answer, so a command left running is killed with it and its work is los
 foreground; work that must outlive your turn goes to a detached process (agent/rules.md).";
 
 impl Engine for Agy {
-    fn name(&self) -> &'static str {
-        "agy"
-    }
-
-    fn label(&self) -> &'static str {
-        "Gemini"
+    fn catalog(&self) -> super::Catalog {
+        super::Catalog {
+            cli: "agy", label: "Gemini", icon: "INV_Misc_Gem_Emerald_02",
+            models: &[("", "Default", 0), ("gemini-4-neon-low", "Neon Low", 1), ("gemini-4-neon-high", "Neon High", 3)],
+            efforts: &[], default_effort: None,
+        }
     }
 
     fn differences(&self) -> &'static str {
@@ -904,6 +904,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
                 source: &exe,
                 slot: "quick",
                 model: Some("gemini-4-neon-low"),
+                effort: None,
                 state: &mut Default::default(),
                 rules: &dir.join("rules.md"),
                 appended: &dir.join("appended.md"),

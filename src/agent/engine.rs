@@ -33,12 +33,21 @@ mod agy;
 mod codex;
 const ENGINES: &[&dyn Engine] = &[&agy::Agy, &codex::Codex];
 
+/// Empty model IDs inherit the engine's default. Efforts are ordered from low to high.
+pub(crate) struct Catalog {
+    pub cli: &'static str,
+    pub label: &'static str,
+    pub icon: &'static str,
+    /// Model ID, compact name and tier marks for models with effort built in.
+    pub models: &'static [(&'static str, &'static str, u8)],
+    pub efforts: &'static [&'static str],
+    pub default_effort: Option<&'static str>,
+}
+
 /// An agent CLI the companion can run a conversation on.
 pub(super) trait Engine: Sync {
-    /// Its name in settings.toml and in its files.
-    fn name(&self) -> &'static str;
-    /// Its display label in the game UI.
-    fn label(&self) -> &'static str;
+    fn catalog(&self) -> Catalog;
+    fn name(&self) -> &'static str { self.catalog().cli }
     /// What it does differently from `claude -p`, in a line for the log.
     fn differences(&self) -> &'static str;
     /// Whether it compacts a conversation when asked (the message is then COMPACT).
@@ -63,6 +72,7 @@ pub(super) struct Turn<'a> {
     pub(super) slot: &'a str,
     /// the model asked for; None for the engine's own default
     pub(super) model: Option<&'a str>,
+    pub(super) effort: Option<&'a str>,
     /// Resume ID and prompt stamps proposed for this round.
     pub(super) state: &'a mut Conversation,
     /// the rules: agent/rules.md, or agent/think.md for a thinking time
@@ -170,20 +180,16 @@ fn read_stream(
     Ok(Some(Answer { spoken, thread, context }))
 }
 
-/// A conversation's engine and the model asked of it.
+/// Capture the entire choice once, including for continuations after a takeover.
 struct Chosen {
     engine: &'static dyn Engine,
     model: Option<String>,
+    effort: Option<String>,
 }
 
-/// Resolve the engine and main model once per new request.
 fn chosen(session: &Session) -> io::Result<Chosen> {
-    let settings = Settings::load();
-    let Some(chosen) = chosen_in(&settings, &session.slot) else {
-        let model = &session.model;
-        return Ok(Chosen { engine: DEFAULT, model: (!model.is_empty()).then(|| model.clone()) });
-    };
-    let chosen = chosen?;
+    let chosen = chosen_in(&Settings::load(), &session.slot, &session.model)?;
+    if chosen.engine.name() == DEFAULT.name() { return Ok(chosen); }
     // Announce an optional engine's differences once per companion process.
     static SAID: Mutex<Vec<&str>> = Mutex::new(Vec::new());
     let mut said = SAID.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -194,12 +200,38 @@ fn chosen(session: &Session) -> io::Result<Chosen> {
     Ok(chosen)
 }
 
-// An optional engine overrides the default CLI and its session model together.
-fn chosen_in(settings: &Settings, slot: &str) -> Option<io::Result<Chosen>> {
-    let conversation = wow_companion_voice::Slot::named(slot);
-    let name = settings.get(&format!("agent_cli_{conversation}")).and_then(namespace)?;
-    let model = settings.get(&format!("agent_model_{conversation}")).map(str::to_string);
-    Some(engine(name).map(|engine| Chosen { engine, model }))
+/// Raw per-conversation overrides, including custom model IDs from the file.
+pub(crate) struct Selection<'a> {
+    pub cli: &'a str,
+    pub model: Option<&'a str>,
+    pub effort: Option<&'a str>,
+}
+
+pub(crate) fn selection<'a>(file: &'a Settings, wire: &str) -> Selection<'a> {
+    Selection {
+        cli: file.get(&format!("agent_cli_{wire}")).unwrap_or(DEFAULT.name()),
+        model: file.get(&format!("agent_model_{wire}")),
+        effort: file.get(&format!("agent_effort_{wire}")),
+    }
+}
+
+impl<'a> Selection<'a> {
+    pub fn model_or(&self, fallback: &'a str) -> Option<&'a str> {
+        let default = if fallback.is_empty() { claude::DEFAULT_MODEL } else { fallback };
+        self.model.or((self.cli == DEFAULT.name()).then_some(default))
+    }
+}
+
+fn chosen_in(settings: &Settings, slot: &str, fallback: &str) -> io::Result<Chosen> {
+    let saved = selection(settings, wow_companion_voice::Slot::named(slot));
+    let engine = engine(saved.cli)?;
+    let model = saved.model_or(fallback).map(str::to_owned);
+    let effort = saved.effort.map(str::to_owned);
+    Ok(Chosen { engine, model, effort })
+}
+
+pub(crate) fn catalogs() -> impl Iterator<Item = Catalog> {
+    engines().map(Engine::catalog)
 }
 
 fn engines() -> impl Iterator<Item = &'static dyn Engine> {
@@ -213,17 +245,12 @@ fn engine(name: &str) -> io::Result<&'static dyn Engine> {
     })
 }
 
-/// Display label for a configured engine name, if known.
-pub(crate) fn label(name: &str) -> Option<&'static str> {
-    engines().find(|engine| engine.name() == name).map(Engine::label)
-}
-
 /// `engine-hook <engine> <args>`.
 pub(crate) fn hook(name: &str, args: &[String]) -> io::Result<()> {
     engine(name)?.hook(args)
 }
 
-/// Optional engines use a separate workspace and can override the session model.
+/// Optional engines use a separate workspace.
 fn namespace(name: &str) -> Option<&str> {
     (name != DEFAULT.name()).then_some(name)
 }
@@ -242,7 +269,7 @@ impl Session {
     /// A thinking handoff and every continuation inherit the recorded choice,
     /// including when a different companion finishes the request.
     pub(crate) fn continue_round(&mut self, previous: &Run, said: &str, context: Option<String>) -> io::Result<Run> {
-        let choice = Chosen { engine: engine(&previous.engine)?, model: previous.model.clone() };
+        let choice = Chosen { engine: engine(&previous.engine)?, model: previous.model.clone(), effort: previous.effort.clone() };
         self.start_round(previous.job, previous.round + 1, None, said, context, choice)
     }
 
@@ -295,6 +322,7 @@ impl Session {
                 model: if thinking && name == DEFAULT.name() && !self.thinking.is_empty() {
                     Some(&self.thinking)
                 } else { chosen.model.as_deref() },
+                effort: chosen.effort.as_deref(),
                 state: &mut state,
                 rules: &rules,
                 appended: &appended,
@@ -314,7 +342,7 @@ impl Session {
                 Some(said) => Phase::Thinking { then: said.to_owned() },
                 None => Phase::Turn(state),
             };
-            crate::runs::start(owner, job, &self.slot, round, name, chosen.model, phase, command, &stdin)
+            crate::runs::start(owner, job, &self.slot, round, name, chosen.model, chosen.effort, phase, command, &stdin)
         })();
         if started.is_err() {
             if let Some(dir) = temporary {
@@ -758,7 +786,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         let file = wow_companion_settings::made_dir().unwrap().join("settings.toml");
         let saved = "feedback = \"hands-free\"\n";
         std::fs::write(&file, saved).unwrap();
-        let refusal = crate::settings_page::set("feedback", "invalid", super::label).unwrap();
+        let refusal = crate::settings_page::set("feedback", "invalid").unwrap();
         assert!(refusal.has("set") && refusal.lua().contains("feedback cannot be"));
         assert_eq!(std::fs::read_to_string(file).unwrap(), saved);
     }
@@ -870,10 +898,12 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             let settings = wow_companion_settings::Settings::parse(&format!(
                 "agent_cli_quick = \"{name}\"\nagent_model_quick = \"m\"\nagent_cli_l1 = \"claude\"\nagent_cli_r1 = \"nothing\"\n"
             )).unwrap();
-            let on = |slot: &str| super::chosen_in(&settings, slot).map(|chosen| chosen.map(|chosen| (chosen.engine.name(), chosen.model)));
-            assert!(on("").is_none() && on("l1").is_none() && on("l2").is_none());
-            assert_eq!(on("quick").unwrap().unwrap(), (name, Some("m".to_string())));
-            assert!(on("r1").unwrap().unwrap_err().to_string().contains("the names are claude, "));
+            let on = |slot: &str| super::chosen_in(&settings, slot, "").map(|c| (c.engine.name(), c.model));
+            for slot in ["", "l1", "l2"] {
+                assert_eq!(on(slot).unwrap(), (super::DEFAULT.name(), Some(super::claude::DEFAULT_MODEL.to_owned())));
+            }
+            assert_eq!(on("quick").unwrap(), (name, Some("m".to_string())));
+            assert!(on("r1").unwrap_err().to_string().contains("the names are claude, "));
         }
     }
 

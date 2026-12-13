@@ -220,7 +220,7 @@ fn tagged(lua: &str, id: &str) -> String {
 }
 
 /// Watch for read `id`, then write its text (or "STRIP FAILED: why") to `out`;
-/// with `then` (main, l1, l2, r1, r2, quick) that conversation is asked to carry
+/// with `then` the named conversation is asked to carry
 /// on once the result is in: the agent reminds itself.
 pub(crate) fn watch_to_file(id: &str, seconds: f64, out: &Path, then: Option<&str>) -> io::Result<bool> {
     let result = if crate::lifecycle::running() {

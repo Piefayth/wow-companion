@@ -13,11 +13,11 @@
 //! `feedback`, `chat`, `mic`, `cue`, `volume`, `agent`, `speech` (`whisper`,
 //! `streaming` or `none`; unset is none: requests are typed), `model` (the
 //! Whisper model file) and `stream_model` (the streaming model's folder); and
-//! the names the player gave conversations (`name_main`, `name_l2`..., renamed
-//! in the game: the companion's settings_page.rs); and a conversation on another
-//! agent CLI than `claude -p`, `agent_cli_<conversation>` and `agent_model_<conversation>`
-//! (`agent_cli_quick = "<engine>"`; the engines, and what each does differently, are
-//! the companion's src/agent/engine.rs and its modules; taken at the next start); and
+//! the tab order (`conversations`, space-separated keys, archived keys prefixed
+//! with `-`), optional `pin_<chord>` destinations, and conversation names (`name_main`, `name_l2`..., renamed
+//! in the game: the companion's settings_page.rs). Each conversation's `agent_cli_<key>`,
+//! `agent_model_<key>` and `agent_effort_<key>` apply on its next request
+//! (src/agent/engine.rs and its modules). Also
 //! `dev_load_<conversation> = "on"`, permission to run edited addon files in this session
 //! (off when unset, read live), and `player_rules`, the conversations given the player's own `~/.claude/CLAUDE.md` in their
 //! prompt (a comma list of keys, `main, r1`; none unless set; the companion's src/agent.rs).

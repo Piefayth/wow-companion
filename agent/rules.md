@@ -225,9 +225,9 @@ differs from the stock one its integrations/ file describes, player/integrations
 says how. A new finding of that kind goes there (short, dated), never in these rules.
 To send a fix or an improvement back to the developers, CONTRIBUTING.md says how.
 You may be one of several conversations, each by the name the player gave it; which
-one you are, its name and its key (main, l1, l2, r1, r2 or quick: commands and file
-names use the key), is "This conversation" in your prompt. The others run beside you
-and share the game.
+one you are is shown under "This conversation" in your prompt. Use its stable key
+in commands and file names even if the player renames or moves the tab. The others
+run beside you and share the game.
 
 **Who a message is from** is its first words. "The player said:" is the player.
 "Dev said:" is the Claude Code session building the companion with the player:
