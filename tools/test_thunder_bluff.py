@@ -1,4 +1,4 @@
-"""Replay the two failed Mulgore guides and the bank's overlapping levels on shipped maps.
+"""Replay failed Tal guides from Mulgore and Thunder Bluff, and the bank's overlapping levels.
 
     python -I tools/guard.py tools/test_thunder_bluff.py
 """
@@ -29,6 +29,19 @@ if __name__ == "__main__":
         local path=run(s,p)
         assert(path=="walk/lift/walk/passage/walk",path)
     end
+    -- Dec 13 plan traces (rounded world coordinates). A direct NPC guide
+    -- has no service filter, but must use the same measured flight contact.
+    local direct=goal(2995,1456,46.52605170284454,49.42765209504656)
+    assert(direct.surfaces[1].window.node==22)
+    local function check(s,expected)
+        for _,target in ipairs({p,direct}) do
+            local path=run(s,target)
+            assert(path==expected,path)
+        end
+    end
+    check({c=1,x=-1556.6,y=145.3,z=-7.9},"walk/lift/walk/passage/walk")
+    check({c=1,x=-1276.9,y=99.3,z=128.7},"walk/passage/walk")
+    check({c=1,x=-1253.3,y=111,z=128.8},"walk/passage/walk")
     for _,id in ipairs({4171,47296}) do
         local path=run(T.Data.liftLinks[id].stops[1],p)
         assert(path=="walk/passage/walk",path)
@@ -53,4 +66,4 @@ if __name__ == "__main__":
     assert(not T.InPassage(nil,b.x+2,b.y,link,b.z,.1,true))
     assert(not T.InPassage(nil,(a.x+b.x)/2,(a.y+b.y)/2,link))
     """)
-    print("Tal: both saved starts and both upper landings. Bank: two recorded approaches; one unresolved.")
+    print("Tal: five saved starts and both upper landings. Bank: two recorded approaches; one unresolved.")
