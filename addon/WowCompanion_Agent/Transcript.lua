@@ -1085,6 +1085,15 @@ function Transcript:SetCancel(head, job, heard, make)
 	head.cancel:Show()
 end
 
+local function draftLinks(text)
+	return (text:gsub(LINK, function(name, kind, id)
+		if not LINKED[kind] then return end
+		id = tonumber(id)
+		local icon = kind ~= "quest" and iconText(kind, id) or ""
+		return ("%s|cff%s[%s]|r"):format(icon ~= "" and icon .. " " or "", linkColour(kind, id), name)
+	end))
+end
+
 -- Keep completed paragraphs. Only the last line can acquire a closing mark.
 local function formatDraft(live, text)
 	local start = live.start or 1
@@ -1096,7 +1105,7 @@ local function formatDraft(live, text)
 	local function format(part)
 		part = ("\n" .. display(part):gsub("|", "||")):gsub("\n#+ +([^\n]*)", "\n|cffffd100%1|r")
 		part = part:gsub("\n[%-%*] +", "\n|cffffd100•|r  ")
-		return emphasis(part:sub(2))
+		return inline(draftLinks(part:sub(2)))
 	end
 	if split then
 		live.prefix = live.prefix .. format(suffix:sub(1, split))

@@ -151,9 +151,9 @@ function Motion:Follow(instant)
 	self.content:SetScript("OnUpdate", self.tick)
 end
 
--- Draft markup contains only escaped pipes and our own colour spans.
+-- Draft markup contains escaped pipes, colour spans, and inline icons.
 local function letters(text)
-	local plain = text:gsub("||", " "):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+	local plain = text:gsub("||", " "):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", " ")
 	return strlenutf8 and strlenutf8(plain) or select(2, plain:gsub("[^\128-\191]", ""))
 end
 
