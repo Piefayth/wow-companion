@@ -939,9 +939,27 @@ class Pack:
         return out
 
 
+def reverse_index(records):
+    """Build the same postings as the in-game importer of older packs."""
+    from pathlib import Path
+    from lupa import lua51
+    lua = lua51.LuaRuntime()
+    claims = lua.execute(Path(ROOT, "addon/Harvest_Checklist/Claims.lua").read_bytes())
+    data = lua.table()
+    for kind in ("quest", "flight", "encounter", "instance", "roll"):
+        data[kind] = lua.table_from(dict(records[kind]))
+
+    def plain(value):
+        if lua51.lua_type(value) != "table":
+            return value
+        return {k: plain(v) for k, v in value.items()}
+
+    return plain(claims.BuildReverse(data, lua.eval("function() end")))
+
+
 def write(pack):
     recs = pack.records()
-    metadata = dict(formatVersion=1, provenance="EG Link", licence="CC BY 4.0", builds=pack.builds,
+    metadata = dict(reverse=reverse_index(recs), formatVersion=1, provenance="EG Link", licence="CC BY 4.0", builds=pack.builds,
                     repo=eglink.REPO, commit=eglink.COMMIT, product=eglink.PRODUCT, credit=eglink.CREDIT)
     sizes = {}
     publish_pack(OUT, "Compendium_EGLink", "Efficient Games' data",

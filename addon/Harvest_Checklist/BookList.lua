@@ -781,8 +781,36 @@ local function paintItem(it, s, nh, nr)
 	if s.stop then UI.painted[s.stop] = b end
 end
 
--- Keep navigation stops on the next screen ready without requesting
--- offscreen client data. Scrolling resolves the new viewport first.
+-- Focus and lookahead share the same address for a painted link.
+local function destination(it)
+	if not it then return end
+	local p = it.dest and it.dest.place
+	if p and (p.kind=="thing" or p.kind=="list") then return p end
+	if it.spell then return C.BookPlaces.spell(it.spell) end
+	if it.result then return C.BookPlaces.thing(it.key) end
+	if it.e then return C.BookPlaces.thing(C.BookFormat.keyOf(it.e)) end
+end
+function Rows.focus()
+	C.BookStore.focus(destination(UI.items[UI.stops[Rows.shownStop()]]))
+end
+local function viewport(first,last)
+	local list,rows = {},{}
+	local function add(i)
+		local p = destination(UI.items[i])
+		if p then list[#list+1] = p end
+	end
+	if first then
+		for i=first,last do
+			add(i)
+			local row = UI.items[i]
+			if row.pending and row.e and row.map then rows[row.e] = row.map end
+		end
+		add(first-1)
+		add(last+1)
+	end
+	C.BookStore.visiblePlaces(rows)
+	C.BookStore.follow("lookahead",1,list)
+end
 function Rows.paint()
 	local h = Rows.viewH()
 	local lo, hi = UI.vscroll, UI.vscroll + h
@@ -813,6 +841,7 @@ function Rows.paint()
 		if slots[m].top + slots[m].h < lo then a = m + 1 else z = m end
 	end
 	local nr, nh = 0, 0
+	local first,last
 	for i = a, #slots do
 		local s = slots[i]
 		if s.top > hi then break end
@@ -821,9 +850,11 @@ function Rows.paint()
 			local nextSlot = slots[i + 1]
 			if it.heading and nextSlot and nextSlot.top >= hi and s.top >= lo then break end
 			if it.heading or it.note then nh = nh + 1 else nr = nr + 1 end
+			first,last = first or s.item,s.item
 			paintItem(it, s, nh, nr)
 		end
 	end
+	viewport(first,last)
 	for i = nr + 1, #UI.rowPool do
 		UI.rowPool[i]:Hide()
 		UI.rowPool[i].stop, UI.rowPool[i].entry = nil, nil
@@ -881,8 +912,8 @@ local function useLay(L)
 	UI.stops, UI.slots, UI.slotOf, UI.lines, UI.runs, UI.total, UI.tileW = L.stops, L.slots, L.slotOf, L.lines, L.runs, L.y, L.tileW
 end
 -- the layout laid on, an item at a time, until enough(L) says it is far enough or every item is laid
-local function layOn(enough)
-	local L = UI.rowsLaid
+local function layOn(enough,L,pace)
+	L = L or UI.rowsLaid
 	if not L or L.done then return end
 	local items, W = L.items, L.W
 	-- its run (between headings, the field and the tiles) closed: its container's top and height
@@ -897,7 +928,7 @@ local function layOn(enough)
 	end
 	while L.i < #items do
 		if enough and enough(L) and not (items[L.i] and items[L.i].heading) then
-			UI.total = L.y
+			if L==UI.rowsLaid then UI.total = L.y end
 			return
 		end
 		L.i = L.i + 1
@@ -952,11 +983,12 @@ local function layOn(enough)
 			end
 		end
 		L.slots[#L.slots + 1] = s
+		if pace then pace() end
 	end
 	close()
 	if L.tileCol > 0 then L.y = L.y + TILE.h + TILE.gap L.tileCol = 0 end
 	L.done = true
-	UI.total = L.y
+	if L==UI.rowsLaid then UI.total = L.y end
 end
 -- laid past y (every item whose top is above it), to stop i, to the end
 function Rows.layTo(y, ahead)
@@ -975,18 +1007,31 @@ local LINE = { __index = function(_, l)
 	end
 end }
 -- the items laid out anew from the top, as far as the view and the scroll ask
-function Rows.layRows(specs)
-	if specs then UI.items = Row.Slots(specs) end
+local function layout(items)
 	turn(Rows.textMeasures)
 	local W = UI.content:GetWidth()
 	-- the grid's edges are the containers' and the field's (it stood 6 inside them), its tiles sharing
 	-- the whole width (whole-unit tiles left what was over at the right: Home's list stood further from
 	-- its right edge than its left, the player, 2026-12-10)
 	local perLine = math.max(1, math.min(TILE.most, math.floor((W + TILE.gap) / (TILE.min + TILE.gap))))
-	local L = { items = UI.items, W = W, i = 0, y = 0, line = 0, tileCol = 0, tileLine = 0, perLine = perLine,
+	return { items = items, W = W, i = 0, y = 0, line = 0, tileCol = 0, tileLine = 0, perLine = perLine,
 		tileW = (W - (perLine - 1) * TILE.gap) / perLine, here = nav:Top().place.id, fonts = fonts(),
-		combat = WC.InCombat(), cols = layCols(UI.items, W), stops = {}, slots = {},
+		combat = WC.InCombat(), cols = layCols(items, W), stops = {}, slots = {},
 		slotOf = {}, lines = setmetatable({}, LINE), runs = {} }
+end
+-- Prepare a private layout. A newer query or page can discard it at
+-- any yield without affecting the current cursor, slots or buttons.
+function Rows.stage(specs,pace)
+	local items = Row.Slots(specs,pace)
+	if not (UI and UI.content and UI.page:IsVisible()) then return end
+	local L = layout(items)
+	local hi = Rows.viewH()+1
+	layOn(function() return L.y>hi and L.tileCol==0 end,L,pace)
+	Rows.kept[specs] = L
+end
+function Rows.layRows(specs)
+	if specs then UI.items = Row.Slots(specs) end
+	local L = layout(UI.items)
 	useLay(L)
 	Rows.kept[specs or UI.model.items] = L
 	Rows.layTo(UI.vscroll + Rows.viewH() + 1)

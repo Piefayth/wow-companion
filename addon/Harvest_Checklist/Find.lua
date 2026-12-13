@@ -71,6 +71,8 @@ local function first(sorted, w)
 	return lo
 end
 
+local watchers = setmetatable({}, {__mode="k"})
+function F.Subscribe(ix,fn) watchers[ix] = fn end
 function F.New() return { words = {}, sorted = {}, entries = {} } end
 
 local function addWord(ix, w, key)
@@ -90,19 +92,22 @@ local function dropWord(ix, w, key)
 	table.remove(ix.sorted, first(ix.sorted, w))
 end
 
-function F.Remove(ix, key)
+local function remove(ix, key)
 	local e = ix.entries[key]
 	if not e then return end
 	for w in pairs(e.has) do
 		dropWord(ix, w, key)
 	end
 	ix.entries[key] = nil
+	return true
+end
+function F.Remove(ix, key)
+	if remove(ix,key) and watchers[ix] then watchers[ix](key) end
 end
 
 -- entry key's fields now: { [field] = { text, ... } }, each field one of F.FIELDS
 local noTexts = {}
 function F.Set(ix, key, fields)
-	F.Remove(ix, key)
 	local e = { texts = {}, has = {} }
 	for _, field in ipairs(F.FIELDS) do
 		for _, text in ipairs(fields[field] or noTexts) do
@@ -112,24 +117,45 @@ function F.Set(ix, key, fields)
 				for _, w in ipairs(words) do
 					if not e.has[w] then
 						e.has[w] = true
-						addWord(ix, w, key)
 					end
 				end
 			end
 		end
 	end
+	local old = ix.entries[key]
+	if old and #old.texts == #e.texts then
+		local same = true
+		for i,t in ipairs(e.texts) do
+			if old.texts[i].text ~= t.text or old.texts[i].field ~= t.field then same = false break end
+		end
+		if same then return end
+	end
+	remove(ix,key)
+	for w in pairs(e.has) do addWord(ix,w,key) end
 	ix.entries[key] = e
+	if watchers[ix] then watchers[ix](key,e) end
 end
 
 -- The caller selects searchable item IDs. Only witnessed items get placeholders.
-function F.Catalogue(ids, recipes, names, pace, witnessed)
-	local ix = F.New()
+function F.Catalogue(ids, recipes, names, pace, witnessed, ix)
+	ix = ix or F.New()
 	local function put(key, name)
 		F.Set(ix, key, {name={name}})
 	end
 	for spell,r in pairs(recipes) do
-		if r[4] or witnessed and witnessed(spell) then put("recipe:"..spell,r[1]) end
+		if r[4] or witnessed and witnessed(spell) then
+			put("recipe:"..spell,r[1])
+			if witnessed and HarvestChecklist.Spells.Has(spell) then
+				put("spell:"..spell,HarvestChecklist.Spells.Name(spell))
+			end
+		end
 		if pace then pace() end
+	end
+	if witnessed then
+		HarvestChecklist.Spells.ObservedNames(function(id,name)
+			put("spell:"..id,name)
+			if pace then pace() end
+		end)
 	end
 	for id,name in names do
 		local n=tonumber(id)
@@ -145,38 +171,33 @@ function F.Catalogue(ids, recipes, names, pace, witnessed)
 	return ix
 end
 
--- the keys of entries with a word that has prefix p: { [key] = true }
-local function prefixed(ix, p)
-	local out = {}
-	local i = first(ix.sorted, p)
-	while i <= #ix.sorted do
-		local w = ix.sorted[i]
-		if w:sub(1, #p) ~= p then break end
-		for key in pairs(ix.words[w]) do out[key] = true end
-		i = i + 1
-	end
-	return out
-end
-
--- What a query asks: { qs (its words), keys (every entry holding a word with each of them as a prefix,
--- in no order), joined }; nil for a query of no words. Its scoring is F.Score, a key at a time, so a
--- caller can spread a long list over frames (the Compendium: a first letter matched 1,232 things).
-function F.Match(ix, query)
-	local qs = F.Words(query)
-	if #qs == 0 then return nil end
-	local keys
-	for _, q in ipairs(qs) do
-		local these = prefixed(ix, q)
-		if not keys then keys = these
-		else
-			for key in pairs(keys) do
-				if not these[key] then keys[key] = nil end
-			end
+-- Initial lookup and subsequent updates use the same all-words predicate.
+function F.Matches(e, qs)
+	for _,q in ipairs(qs) do
+		local found = false
+		for w in pairs(e.has) do
+			if w:sub(1,#q) == q then found = true break end
 		end
+		if not found then return false end
 	end
-	local list = {}
-	for key in pairs(keys) do list[#list + 1] = key end
-	return { qs = qs, keys = list, joined = table.concat(qs, " ") }
+	return true
+end
+function F.Match(ix, query, pace)
+	local qs = F.Words(query)
+	if #qs == 0 then return end
+	local p = qs[1]
+	for _,q in ipairs(qs) do if #q > #p then p = q end end
+	local i, seen, list = first(ix.sorted,p), {}, {}
+	while ix.sorted[i] and ix.sorted[i]:sub(1,#p) == p do
+		for key in pairs(ix.words[ix.sorted[i]]) do
+			if not seen[key] and F.Matches(ix.entries[key],qs) then
+				seen[key],list[#list+1] = true,key
+			end
+			if pace then pace() end
+		end
+		i = i+1
+	end
+	return {qs=qs, keys=list, joined=table.concat(qs," ")}
 end
 
 -- key's hit for match m (F.Match's): { key, best (F.RANK's), field, why (the text that says why),
@@ -207,19 +228,6 @@ function F.Score(ix, m, key)
 	for _ in pairs(wholes) do whole = whole + 1 end
 	return { key = key, best = best, field = field, why = why.text, whole = whole,
 		exact = table.concat(why.words, " ") == m.joined }
-end
-
--- A single name outside the inverted index, with the same prefix and
--- whole-word ordering as a name field in Match and Score.
-function F.NameHit(m, lower)
-	local whole = 0
-	for _, q in ipairs(m.qs) do
-		-- Query words contain only literal bytes from the word class.
-		local prefix = "%f[0-9a-z\128-\255']" .. q
-		if not lower:find(prefix) then return end
-		if lower:find(prefix .. "%f[^0-9a-z\128-\255']") then whole = whole + 1 end
-	end
-	return { best = F.RANK.name, whole = whole, exact = whole == #m.qs and table.concat(F.Words(lower), " ") == m.joined }
 end
 
 -- What the query matches: every F.Score hit of F.Match's keys, in no order; none for a query of no words.

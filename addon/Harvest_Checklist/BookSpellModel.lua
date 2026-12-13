@@ -22,8 +22,9 @@ local function spellDetails(r)
 	r.key = r.dest.place.key
 	r.icon = R.SpellIcon(r.spell) or Fmt.NO_ICON
 end
-function M.spec(id, name, right)
-	return setmetatable(Row.Door{ spell = id, name = name, resolve = spellDetails, right = right }, FX.spellAddress)
+function M.spec(id,name,right,kinds,seen,subtext)
+	return setmetatable({kind="door",spell=id,name=name,resolve=spellDetails,right=right,
+		id=id,kinds=kinds,seen=seen,subtext=subtext}, FX.spellAddress)
 end
 function M.row(id, name, right, source)
 	local r = { spell = id, name = name or P.spellName(id), right = right }
@@ -68,7 +69,9 @@ local function before(a, b)
 end
 local function build(c, request)
 	local pace = Store.pace
-	FX.collect(c, pace)
+	-- The full browser directory grows in one allocation slice per frame.
+	-- Live IDs and the independent search index remain available meanwhile.
+	FX.collect(c,function() if Store.spent() then coroutine.yield("frame") end end)
 	local text, filter = request.text, request.filter
 	local needle, mask = C.Find.Lower(text), S.Kinds[filter]
 	local source = request.source
@@ -78,30 +81,26 @@ local function build(c, request)
 	for i=1,#c.rows+#c.extra do
 		local r = c.rows[i] or c.extra[i-#c.rows]
 		local live = c.live[r.id]
-		local kinds = bit.bor(r.kinds, live and live.kinds or 0)
+		local kinds = live and bit.bor(r.kinds,live.kinds) or r.kinds
 		if (filter == "client" or c.verified[r.id] or live)
 			and (not mask or bit.band(kinds, mask) ~= 0)
 			and (not source or source == "monster" and (r.seen or live and live.seen)
-				or S.Kinds[source] and bit.band(kinds, S.Kinds[source]) ~= 0)
-			and (needle == "" or r.lower:find(needle, 1, true) or r.id == numeric) then
-			order[#order+1] = r
+				or S.Kinds[source] and bit.band(kinds, S.Kinds[source]) ~= 0) then
+			r.lower = r.lower or C.Find.Lower(r.name)
+			if needle=="" or r.lower:find(needle,1,true) or r.id==numeric then order[#order+1] = r end
 		end
 		if i % FX.SPELL_BATCH == 0 then request.at = i pace() end
 	end
 	local sort = WC.Sorting(order, before)
 	while not WC.SortSome(sort, 400) do request.share = sort.share pace() end
 	for i, r in ipairs(sort.out) do
-		if not r.spec then
-			r.spec = M.spec(r.id, r.name)
-			r.spec.subtext = r.subtext
-		end
-		items[#items+1] = r.spec
-		if i % FX.SPELL_BATCH == 0 then pace() end
+		items[i+1] = r
+		if i % 128 == 0 then pace() end
 	end
 	finish(items)
-	Row.Slots(items, pace)
+	C.BookList.stage(items,pace)
 	-- Publish in a fresh frame so laying out the viewport has the full slice.
-	coroutine.yield()
+	coroutine.yield("frame")
 	return function()
 		request.items = items
 		if text == "" then c.views[request.view] = items end
@@ -222,18 +221,19 @@ function M.tip(id)
 	return lines
 end
 
-function M.sections(id)
+function M.sections(id,block)
+	block = block or Store.block(P.spell(id))
 	local out = { { part = "summary", label = "Summary", rows = { Row.Block{ key = "spell:tip", note = "", tip = M.tip(id) } } } }
 	local function section(part, label, rows)
 		if #rows > 0 then out[#out + 1] = { part = part, label = label, right = tostring(#rows), rows = rows } end
 	end
-	section("cast-by", "Cast by", observations(S.CastersOf(id), H.RecentCastersOf(id), H.evidence[id] and H.evidence[id].casters, "npc", caster))
+	section("cast-by", "Cast by", observations(block.casters, H.RecentCastersOf(id), H.evidence[id] and H.evidence[id].casters, "npc", caster))
 	local items, talents = {}, {}
-	for _, item in ipairs(S.ItemsOf(id)) do
+	for _, item in ipairs(block.items) do
 		if Store.itemSeen(item) then items[#items + 1] = Row.Door(P.itemRow(item)) end
 	end
 	section("items", "Items", items)
-	for _, t in ipairs(S.TalentsOf(id)) do
+	for _, t in ipairs(block.talents) do
 		local classes = {}
 		local mask, class = t.classMask or (t.classId and 2 ^ (t.classId - 1)) or 0, 1
 		while mask > 0 do

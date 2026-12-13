@@ -15,9 +15,8 @@
 -- none a walk from where players are reaches, ground the game puts on another map ("elsewhere",
 -- C.Elsewhere: Game.lua's R.MapAt), levels further apart than a nameplate reaches
 -- (each seen once a path point with a height came within that reach of all of it, in 3D). A cell
--- with no ground, unreachable or elsewhere is under no fog. The journal is read as background work
--- (WC.Background) from the first entering of the world (C.ReadProgress, C.LoadLog); the path live through
--- Harvest.On.
+-- with no ground, unreachable or elsewhere is under no fog.
+-- P3 folds closed chunks oldest first. Harvest.On supplies the live suffix.
 -- Record subscribers, the journal cursor and terrain jobs live for the UI session.
 local C = HarvestChecklist
 local G = C.Grid
@@ -344,16 +343,6 @@ function state.onHarvest(_, written, line)
 end
 if state.live.held() > 0 and not state.pending then clock:SetScript("OnUpdate", state.tick) end
 
--- The journal read once, from the first entering of the world (below), as background work (Core's
--- WC.Background: one budget a frame for every slicer, out of a fight; a budget of its own, beside the
--- Compendium's and WC.Background's, made frames of 10.8 ms, tools/load_all.py, 2026-12-05), oldest
--- first: the chunks closed before this session (those closed since came live). The
--- whole save (91 chunks, 593 KB, 15,996 records, 2026-12-02) took 94 ms in plain Lua 5.1 on
--- this PC, read into records and their facts (Creatures.lua, BookTab.lua), the longest chunk 4 ms, so a chunk
--- is read in parts. C.Ready() says whether it is done, C.ReadProgress() how far it is (bytes read
--- of the whole, for the tabs' waiting bar), and C.LoadLog what the read cost (for a look through
--- the strip: when it began and ended, its work, its frames).
-
 -- Checkpoint parts are owned fields. Publication is a set of assignments, with no
 -- callbacks that could fail halfway through installing a decoded snapshot.
 local kept, keptOrder = state.kept, state.keptOrder
@@ -366,24 +355,13 @@ function C.Journal(name)
 	local k = kept[name]
 	return k.owner[k.field]
 end
--- whether the page shown waits on the journal (BookStore.lua's): the read is then the player's direction
-function C.ReadWatched(fn) state.watched = fn end
 C.LoadLog = C.LoadLog or {}
 function C.ReadProgress()
 	if state.ready then return state.total, state.total end
 	return state.done + (state.at and state.at() or 0), state.total
 end
-local function readNeed()
-	return not state.ready and state.watched and state.watched() or false
-end
 function C.Read()
-	if state.reading then
-		if state.readJob then
-			local need = readNeed()
-			WC.Background(state.readJob, nil, need, need)
-		end
-		return
-	end
+	if state.reading then return end
 	state.reading = true
 	local epoch = debugprofilestop()
 	local log = {began=GetTime(), frames=0, work=0, waitMS=0, maxMS=0, yields=0, phases={}}
@@ -565,10 +543,7 @@ function C.Read()
 	mark(nil)
 	log.work = since-epoch
 	local resumePhase = "dispatch"
-	-- the read is the player's direction (WC.Background's first use of the slice) while the page shown
-	-- waits on it (watched): until publication
-	local job
-	job = function(stop)
+	local function job(stop)
 		local start = debugprofilestop()
 		-- Attribute the gap to the suspended phase, not to CPU inside it.
 		local gap = start-since
@@ -582,23 +557,18 @@ function C.Read()
 		local ms = since-start
 		log.work,log.maxMS,log.wallMS = log.work+ms,math.max(log.maxMS,ms),since-epoch
 		if not ok then
-			state.readJob, log.error = nil, tostring(result)
+			log.error = tostring(result)
 			error(result)
 		end
 		if result then
-			state.readJob = nil
 			log.ended = GetTime()
 		else
 			log.yields=log.yields+1
 			log.phases[resumePhase].yields=log.phases[resumePhase].yields+1
-			local need = readNeed()
-			WC.Background(job, nil, need, need)
 		end
 		return result
 	end
-	state.readJob = job
-	local need = readNeed()
-	WC.Background(job, nil, need, need)
+	WC.Schedule({key="journal",step=job},3)
 end
 function C.Ready() return state.ready end
 -- begun as the world first shows after a login or reload, not at the first look at a tab (the

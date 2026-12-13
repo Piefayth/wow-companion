@@ -155,7 +155,7 @@ function MV:Draw(spec, width, maxHeight)
 						or nil
 				end
 				shapeEntries[#shapeEntries + 1] = {
-					fill = a.fill, outline = a.outline, fused = a.fused, fusedDim = a.fusedDim or false,
+					fill = a.fill, outline = a.outline, fused = a.fused and (a.fused.paint or a.fused), fusedDim = a.fusedDim or false,
 					mw = mw, mh = mh, fc = fc, ec = ec,
 				}
 			end

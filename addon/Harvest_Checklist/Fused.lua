@@ -123,11 +123,22 @@ end
 
 -- Original schema 4 entries end at peak. Extra fields qualify the
 -- standing estimate without touching the compressed pass grids.
+local function copy(t)
+	local out = {}
+	for k,v in pairs(t) do out[k] = v end
+	return out
+end
+
+local headers = setmetatable({}, {__mode="k"})
 function F.Header(npc, ui)
 	local pack, key, source = F.Lookup(npc, ui)
 	if not pack then return end
 	local map, data = pack.maps[ui], pack.entries[key]
 	if not map or type(data) ~= "string" then return end
+	local cache = headers[pack] or {}
+	headers[pack] = cache
+	local hit = cache[key]
+	if hit and hit.data==data and hit.map==map then return hit,data,hit.start end
 	local meta, pins, start = data:match("^([^\t]+)\t([^\t]*)\t()")
 	if not start then return end
 	local lives, logs, harvest, kind, stationary, peak, extra = meta:match("^(%d+),(%d+),(%d+),(%a+),([01]),([^,]+)(.*)$")
@@ -143,6 +154,7 @@ function F.Header(npc, ui)
 	for x,y in pins:gmatch("([%d.]+),([%d.]+)") do
 		e.pins[#e.pins+1] = {x=tonumber(x),y=tonumber(y)}
 	end
+	cache[key], e.start, e.data = e,start,data
 	return e, data, start
 end
 
@@ -150,6 +162,8 @@ function F.Get(npc, ui, pace)
 	local e, data, start = F.Header(npc, ui)
 	if not e then return end
 	pace = pace or noop
+	e = copy(e)
+	e.rows = {}
 	local map = e.map
 	local y, winner, outline, fill = data:match("([^\t]*)\t([^\t]*)\t([^\t]*)\t(.*)", start)
 	if not fill then return end
@@ -224,96 +238,140 @@ local function before(a,b)
 end
 
 -- Only rows within two cells of a changed observation need fresh disk sums.
-local function rankRow(e,j,pace)
-	local cells, list = {}, {}
+local function rankRow(e,j,pace,range,prior)
+	local cells, list = {}, {mass={}}
+	if range and prior then
+		for _,p in ipairs(prior) do
+			if p.i<range[1] or p.i>range[2] then
+				list[#list+1] = p
+			end
+		end
+	else range=nil end
 	for y=j-2,j+2 do
 		local row = e.Y[y]
 		if row then
 			local radius = math.floor(math.sqrt(4-(j-y)^2))
-			for i in pairs(row) do
-				for x=i-radius,i+radius do cells[x] = true end
+			if range then
+				for i=range[1]-radius,range[2]+radius do
+					if row[i] then
+						for x=math.max(range[1],i-radius),math.min(range[2],i+radius) do cells[x] = true end
+					end
+				end
+			else
+				for i in pairs(row) do
+					for x=i-radius,i+radius do cells[x] = true end
+				end
 			end
 			pace()
 		end
 	end
+	local visited = 0
 	for i in pairs(cells) do
+		visited = visited+1
+		if visited%8==0 then pace() end
 		local rate,_,cov = F.Rate(e,i,j)
 		if rate then
 			list[#list+1] = {i=i,j=j,rate=rate,cov=cov}
-			if #list%32 == 0 then pace() end
 		end
 	end
 	table.sort(list,before)
 	local sum = 0
-	for _,p in ipairs(list) do sum = sum+p.rate end
+	for k,p in ipairs(list) do sum = sum+p.rate; list.mass[k] = sum end
 	list.total = sum
 	return list
 end
 
--- Merge sorted rows with a heap of row heads. Equal rates use row-major
--- order, including the last cell admitted to the 85% region.
-function F.Rebuild(e, pace, dirty)
-	pace = pace or noop
-	local ranks, heap, total = {}, {}, 0
-	for j=0,e.map.ny-1 do
-		if e.E[j] then
-			local list = dirty and not dirty[j] and e.ranks and e.ranks[j] or rankRow(e,j,pace)
-			ranks[j] = list
-			total = total+list.total
-			if list[1] then heap[#heap+1] = {row=list,head=list[1],pos=1} end
-			pace()
-		end
+-- The highest-density region is a prefix of the cells in descending
+-- rate, then row-major order. Start each row at the previous boundary
+-- and merge only cells crossing it. A row's prefix sums give its mass.
+local function prefix(list,cut)
+	local lo,hi = 0,#list
+	while lo<hi do
+		local mid = math.ceil((lo+hi)/2)
+		if before(cut,list[mid]) then hi=mid-1 else lo=mid end
 	end
-	e.ranks = ranks
+	return lo
+end
+local function selectCells(ranks,cut,acc,target,pace)
+	local add = acc<target
+	local heap = {}
+	local function ahead(a,b)
+		if add then return before(a,b) end
+		return before(b,a)
+	end
+	for j,list in pairs(ranks) do
+		local p = list[cut[j]+(add and 1 or 0)]
+		if p then heap[#heap+1] = p end
+	end
 	local function sink(k)
 		local h = heap[k]
-		while 2*k <= #heap do
-			local c = 2*k
-			if heap[c+1] and before(heap[c+1].head,heap[c].head) then c = c+1 end
-			if before(h.head,heap[c].head) then break end
-			heap[k], k = heap[c], c
+		while k*2<=#heap do
+			local c = k*2
+			if heap[c+1] and ahead(heap[c+1],heap[c]) then c=c+1 end
+			if ahead(h,heap[c]) then break end
+			heap[k],k = heap[c],c
 		end
 		heap[k] = h
 	end
-	for k=math.floor(#heap/2),1,-1 do sink(k) end
-	e.peak = heap[1] and heap[1].head.rate or 0
-	local scale = math.max(e.peak,FLOOR)
-	local kept, acc, count = {}, 0, 0
-	while acc < 0.85*total and #heap > 0 do
-		local list = heap[1]
-		local p = list.head
-		local row = kept[p.j] or {}
-		kept[p.j] = row
-		row[#row+1] = p
-		acc,count = acc+p.rate,count+1
-		list.pos = list.pos+1
-		list.head = list.row[list.pos]
-		if not list.head then
-			heap[1] = heap[#heap]
-			heap[#heap] = nil
-		end
+	for i=math.floor(#heap/2),1,-1 do sink(i) end
+	local n = 0
+	while heap[1] do
+		local p = heap[1]
+		if add and acc>=target or not add and acc-p.rate<target then break end
+		local j = p.j
+		cut[j] = cut[j]+(add and 1 or -1)
+		acc = acc+(add and p.rate or -p.rate)
+		local nextCell = ranks[j][cut[j]+(add and 1 or 0)]
+		if nextCell then heap[1]=nextCell
+		else heap[1]=heap[#heap]; heap[#heap]=nil end
 		if heap[1] then sink(1) end
-		if count%32 == 0 then pace() end
+		n=n+1
+		if n%16==0 then pace() end
 	end
-	local s = shape()
-	e.rows = {}
-	for j,list in pairs(kept) do
-		table.sort(list,function(a,b) return a.i < b.i end)
-		local row = {}
-		e.rows[j] = row
-		for _,p in ipairs(list) do
-			local n = #row
-			local q = math.max(1,math.floor(15*p.rate/scale+0.5))
-			if row[n-2] == p.i-1 and row[n-1] == q and row[n] == p.cov then
-				row[n-2] = p.i
-			else
-				row[n+1],row[n+2],row[n+3],row[n+4] = p.i,p.i,q,p.cov
-			end
-			span(s,j,p.i,p.i)
+end
+function F.Rebuild(e, pace, dirty)
+	pace = pace or noop
+	local ranks,cut,total,acc,peak = {},{},0,0,0
+	for j=0,e.map.ny-1 do
+		if e.E[j] then
+			local list = dirty and not dirty[j] and e.ranks and e.ranks[j] or rankRow(e,j,pace,dirty and dirty[j],e.ranks and e.ranks[j])
+			ranks[j] = list
+			local n = e.cut and prefix(list,e.cut) or 0
+			cut[j] = n
+			acc = acc+(list.mass[n] or 0)
+			total = total+list.total
+			if list[1] then peak=math.max(peak,list[1].rate) end
 		end
 		pace()
 	end
-	e.shape = s.n > 0 and s or nil
+	selectCells(ranks,cut,acc,0.85*total,pace)
+	local scale = math.max(peak,FLOOR)
+	local s,rows,boundary = shape(),{}
+	for j,n in pairs(cut) do
+		local list = ranks[j]
+		local last = list[n]
+		if last then
+			if not boundary or before(boundary,last) then boundary=last end
+			if e.counts and e.counts[j]==n and e.ranks[j]==list and math.max(e.peak,FLOOR)==scale then
+				rows[j] = e.rows[j]
+			else
+				local ordered,row = {},{}
+				for i=1,n do ordered[i] = list[i] end
+				table.sort(ordered,function(a,b) return a.i<b.i end)
+				for _,p in ipairs(ordered) do
+					local k = #row
+					local q = math.max(1,math.floor(15*p.rate/scale+0.5))
+					if row[k-2]==p.i-1 and row[k-1]==q and row[k]==p.cov then row[k-2]=p.i
+					else row[k+1],row[k+2],row[k+3],row[k+4] = p.i,p.i,q,p.cov end
+				end
+				rows[j] = row
+			end
+			for k=1,#rows[j],4 do span(s,j,rows[j][k],rows[j][k+1]) end
+		end
+		pace()
+	end
+	e.rows,e.ranks,e.counts,e.cut,e.peak = rows,ranks,cut,boundary,peak
+	e.shape = s.n>0 and s or nil
 end
 
 -- Normal CDF by its positive-term series. Beyond nine standard deviations
@@ -348,12 +406,6 @@ local function likelihood(r,d)
 	return w
 end
 
-local function copy(t)
-	local out = {}
-	for k,v in pairs(t) do out[k] = v end
-	return out
-end
-
 -- Published views stay immutable while the next view is built. Only rows
 -- touched by a new winner need copying.
 local function change(grid, base, i, j, delta)
@@ -380,6 +432,7 @@ local function apply(e, base, s, m, through, pace, dirty, cells)
 				cells[n] = c
 			end
 		end
+		pace()
 	end
 	for _,r in ipairs(s) do
 		if r.npc == e.npc then
@@ -388,7 +441,7 @@ local function apply(e, base, s, m, through, pace, dirty, cells)
 				local c = cells[k]
 				c.p = likelihood(r,math.sqrt(c.d))
 				total = total+c.p
-				if k%32==0 then pace() end
+				if k%8==0 then pace() end
 			end
 			local scale = UNIT/total
 			for k=1,n do
@@ -413,10 +466,14 @@ local function apply(e, base, s, m, through, pace, dirty, cells)
 		else
 			change(e.Y,base.Y,i,j,c.w-old)
 			if not prior or c.w ~= old then
-				for y=j-2,j+2 do dirty[y] = true end
+				for y=j-2,j+2 do
+					local r = dirty[y]
+					if not r then dirty[y] = {i-2,i+2}
+					else r[1],r[2] = math.min(r[1],i-2),math.max(r[2],i+2) end
+				end
 			end
 		end
-		if k%64==0 then pace() end
+		if k%16==0 then pace() end
 	end
 	cells.n = n
 	local spare = e.open ~= base.open and e.open
@@ -424,52 +481,160 @@ local function apply(e, base, s, m, through, pace, dirty, cells)
 	return spare or {}
 end
 
-local function locations(e, base, lives, m, pace)
-	local shapes = {base.outline or false}
+local function equal(a,b)
+	if a==b then return true end
+	if not a or not b or #a~=#b then return false end
+	for i,v in ipairs(a) do if v~=b[i] then return false end end
+	return true
+end
+local function sameRows(a,b,pace)
+	if a==b then return true end
+	for j,r in pairs(a) do
+		if not equal(r,b[j]) then return false end
+		pace()
+	end
+	for j in pairs(b) do if not a[j] then return false end end
+	return true
+end
+
+-- Signed span endpoints retain multiplicity across overlaps. Only changed
+-- scanlines are swept. A removal can split a component or reopen a hole.
+local function replace(previous,changes,pace)
+	local ends = copy(previous.ends or {})
+	local dirty = {}
+	local function change(s,sign)
+		for j,row in pairs(s.rows) do
+			local points = ends[j]
+			if not dirty[j] then
+				points = copy(points or {})
+				dirty[j],ends[j] = true,points
+			end
+			for i=1,#row,2 do
+				local a,b = row[i],row[i+1]+1
+				points[a],points[b] = (points[a] or 0)+sign,(points[b] or 0)-sign
+			end
+			pace()
+		end
+	end
+	for s,sign in pairs(changes) do if sign~=0 then change(s,sign) end end
+	local prev = previous.outline
+	local rows = prev and prev.rows or {}
+	local result
+	for j in pairs(dirty) do
+		local points,xs = ends[j],{}
+		for x,n in pairs(points) do
+			if n==0 then points[x]=nil else xs[#xs+1]=x end
+		end
+		table.sort(xs)
+		local count,row = 0,{}
+		for _,x in ipairs(xs) do
+			if count==0 then row[#row+1]=x end
+			count = count+points[x]
+			if count==0 then row[#row+1]=x-1 end
+		end
+		if #row==0 then row,ends[j]=nil,nil end
+		if not equal(row,rows[j]) then
+			result = result or copy(rows)
+			result[j] = row
+		end
+		pace()
+	end
+	if not result then return ends,prev end
+	local s = shape()
+	for j,row in pairs(result) do
+		for i=1,#row,2 do span(s,j,row[i],row[i+1]) end
+		pace()
+	end
+	return ends,s.n>0 and s or nil
+end
+
+-- Routing and rendering share the last committed prefix. No suspended
+-- reader mutates the previously published coverage or geometry.
+local ground = setmetatable({}, {__mode="k"})
+function F.Admits(pin,c,eps)
+	local d = math.sqrt((pin.x-c.x)^2+(pin.y-c.y)^2)
+	return d>=c.lo-eps and d<=c.hi+eps
+end
+local function locations(base,facts,ui,m,pace)
+	local id = base.npc
+	local through = F.PackedThrough(base,facts)
+	if not C.Places.HasLiveEvidence(facts,ui,id,through) then return {outline=base.outline} end
+	local cache = ground[facts] or {}
+	ground[facts] = cache
+	local key = id..":"..ui
+	local prev = cache[key]
+	if not prev or prev.data~=base.data or prev.map~=base.map or prev.through~=through or prev.w~=m.w or prev.h~=m.h then prev={} end
+	local rev = C.Places.EvidenceRev(facts,id,ui)
+	if prev.rev==rev then return prev end
+	local ev,updates = C.Places.LiveEvidence(facts,ui,m,id,through,pace,prev.ev)
 	local pins = F.PinsInYards(base.pins,m)
 	local eps = math.sqrt(m.w*m.w+m.h*m.h)/20000
 	local function covered(cons)
 		for _,pin in ipairs(pins) do
 			local fits = true
 			for _,c in ipairs(cons) do
-				local d = math.sqrt((pin.x-c.x)^2+(pin.y-c.y)^2)
-				if d < c.lo-eps or d > c.hi+eps then fits = false; break end
+				if not F.Admits(pin,c,eps) then fits=false break end
 			end
 			if fits then return true end
 		end
 	end
-	for _,life in ipairs(lives) do
-		if life.moving then e.moving = true end
-		if life.conflict then e.conflict = true end
+	local nextState = {rev=rev,data=base.data,map=base.map,w=m.w,h=m.h,through=through,ev=ev}
+	for _,life in ipairs(ev.lives) do
+		if life.moving then nextState.moving=true end
+		if life.conflict then nextState.conflict=true end
+	end
+	-- Only changed lives contribute deltas. Visits shared by consecutive
+	-- prefixes retain their raster, including across a motion transition.
+	local delta = {}
+	if not prev.ev and base.outline then delta[base.outline] = 1 end
+	local function contribute(life,sign)
+		local function add(s)
+			if s then delta[s] = (delta[s] or 0)+sign end
+		end
 		for _,v in ipairs(life.visits) do
 			if life.moving or not v.p then
 				for _,c in ipairs(v.cons) do
-					if c.hi < math.huge then shapes[#shapes+1] = C.Grid.Shape({c},c.x,c.y,c.hi,pace) end
+					if c.hi<math.huge then
+						if c.raster==nil then c.raster = C.Grid.Shape({c},c.x,c.y,c.hi,pace) or false end
+						add(c.raster)
+						pace()
+					end
 				end
-			elseif not covered(v.cons) then
-				local p = v.p
-				shapes[#shapes+1] = C.Grid.Shape(v.cons,p.x,p.y,p.r,pace)
+			else
+				if v.raster==nil then
+					local p = v.p
+					v.raster = not covered(v.cons) and C.Grid.Shape(v.cons,p.x,p.y,p.r,pace) or false
+				end
+				add(v.raster)
 			end
 			pace()
 		end
 	end
-	e.outline = #shapes>1 and C.Grid.Union(shapes,pace) or shapes[1]
+	if prev.ev then
+		for _,change in ipairs(updates) do
+			if change.old then contribute(change.old,-1) end
+			contribute(change.new,1)
+		end
+	else
+		for _,life in ipairs(ev.lives) do contribute(life,1) end
+	end
+	nextState.ends,nextState.outline = replace(prev,delta,pace)
+	if not prev.ev and base.outline and nextState.outline and sameRows(base.outline.rows,nextState.outline.rows,pace) then
+		nextState.outline=base.outline
+	end
+	if not cache[key] or cache[key]==prev or cache[key].data~=base.data or cache[key].rev<=rev then cache[key]=nextState end
+	return nextState
 end
 
--- Distance and routing need occupied squares only. Leave pass counts,
--- heat and paint geometry compressed until a map is actually shown.
-function F.Ground(npc, ui, facts, m, pace)
-	local base, data, start = F.Header(npc, ui)
-	if not base then return end
-	local outline, fill = data:match("[^\t]*\t[^\t]*\t([^\t]*)\t(.*)", start)
+function F.Ground(npc,ui,facts,m,pace)
+	local header,data,start = F.Header(npc,ui)
+	if not header then return end
+	pace = pace or noop
+	local base = copy(header)
+	local outline,fill = data:match("[^\t]*\t[^\t]*\t([^\t]*)\t(.*)",start)
 	if not outline then return end
 	base.outline = parse(outline,nil,pace) or parse(fill,{},pace)
-	local through = F.PackedThrough(base, facts)
-	if C.Places.HasLiveEvidence(facts,ui,npc,through) then
-		local live = C.Places.LiveEvidence(facts,ui,m,npc,through,pace)
-		locations(base,base,live.lives,m,pace)
-	end
-	return base.outline
+	return locations(base,facts,ui,m,pace).outline
 end
 
 function F.MergeLive(base, facts, ui, m, pace, previous)
@@ -477,17 +642,17 @@ function F.MergeLive(base, facts, ui, m, pace, previous)
 	pace = pace or noop
 	local through = F.PackedThrough(base,facts)
 	local list = facts.passes[ui] or {}
+	local last = #list
 	local prior = previous or base
 	local e = copy(prior)
 	local rev = C.Places.EvidenceRev(facts,base.npc,ui)
 	if rev ~= prior.rev and C.Places.HasLiveEvidence(facts,ui,base.npc,through) then
-		local ev = C.Places.LiveEvidence(facts,ui,m,base.npc,through,pace)
-		locations(e,base,ev.lives,m,pace)
+		local state = locations(base,facts,ui,m,pace)
+		e.outline,e.moving,e.conflict = state.outline,state.moving,state.conflict
 		e.merged = true
 	end
 	e.rev = rev
 	local dirty, cells = {}, {}
-	local last = #list
 	for k=(prior.cursor or 0)+1,last do
 		local s = list[k]
 		if not through or not s.seq or s.seq>through then
@@ -504,7 +669,12 @@ function F.MergeLive(base, facts, ui, m, pace, previous)
 		if k%128==0 then pace() end
 	end
 	e.cursor = last
-	if next(dirty) then F.Rebuild(e,pace,dirty) end
+	if next(dirty) then
+		F.Rebuild(e,pace,dirty)
+		if sameRows(e.rows,prior.rows,pace) then e.rows = prior.rows end
+	end
+	-- The paint key excludes the cursor, open disk and exact counters.
+	e.paint = e.rows==prior.rows and prior.paint or {rows=e.rows,step=e.step,map=e.map,maxQ=e.maxQ}
 	return e
 end
 

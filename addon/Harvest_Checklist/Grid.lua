@@ -171,7 +171,7 @@ end
 -- side is at most a STEP square too far out. pace, when given, is called every PACE bounds asked (the
 -- Compendium yields there: one solve can take several milliseconds, more than a frame's slice).
 G.STEP = 0.5
-local PACE = 256
+local PACE = 64
 function G.Inside(cons, x, y)
 	for _, c in ipairs(cons) do
 		local d = math.sqrt((x - c.x) ^ 2 + (y - c.y) ^ 2)
@@ -736,7 +736,7 @@ local function rounded(pts, orient, S, concaveOnly, pace)
 		if n == 0 or out[n - 1] ~= x or out[n] ~= y then out[n + 1], out[n + 2] = x, y end
 	end
 	for p = 1, k do
-		if pace and p % 256 == 0 then pace() end
+		if pace and p % 32 == 0 then pace() end
 		local q = p % k + 1
 		local ax, ay, bx, by = pts[2 * p - 1], pts[2 * p], pts[2 * q - 1], pts[2 * q]
 		local len = math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2)
@@ -754,7 +754,7 @@ local function thin(pts, i, j, keep, orient, pace)
 	local len = math.sqrt(dx * dx + dy * dy)
 	local worst, at = 0, nil
 	for k = i + 1, j - 1 do
-		if pace and k % 256 == 0 then pace() end
+		if pace and k % 32 == 0 then pace() end
 		local px, py = pts[2 * k - 1], pts[2 * k]
 		local over
 		if len > 0 then
@@ -858,7 +858,10 @@ function G.Outline(s, pace)
 				for i = x - 1, (ev[k] or x + 1) - 1 do cols[i] = true end
 			end
 		end
+		local scanned = 0
 		for i in pairs(cols) do
+			scanned = scanned+1
+			if pace and scanned%16==0 then pace() end
 			local c = (inRow(top, i) and 8 or 0) + (inRow(top, i + 1) and 4 or 0)
 				+ (inRow(bottom, i + 1) and 2 or 0) + (inRow(bottom, i) and 1 or 0)
 			local e = CASES[c]
@@ -872,7 +875,7 @@ function G.Outline(s, pace)
 		end
 	end
 	-- chain the segments into closed loops
-	local used, loops = {}, {}
+	local used, loops, boxes = {}, {}, {}
 	for first = 1, #segs do
 		if not used[first] then
 			used[first] = true
@@ -900,7 +903,14 @@ function G.Outline(s, pace)
 			if m > 1 and pts[2 * m - 1] == pts[1] and pts[2 * m] == pts[2] then
 				pts[2 * m - 1], pts[2 * m] = nil, nil
 			end
+			local x0,y0,x1,y1 = pts[1],pts[2],pts[1],pts[2]
+			for i=3,#pts,2 do
+				x0,x1 = math.min(x0,pts[i]),math.max(x1,pts[i])
+				y0,y1 = math.min(y0,pts[i+1]),math.max(y1,pts[i+1])
+				if pace and i%128==1 then pace() end
+			end
 			loops[#loops + 1] = pts
+			boxes[#loops] = {x0,y0,x1,y1}
 		end
 	end
 	-- which way the shape lies of each loop: a loop round a hole (inside an odd number of the
@@ -909,7 +919,7 @@ function G.Outline(s, pace)
 	local function within(px, py, pts)
 		local n, m = false, #pts / 2
 		for q = 1, m do
-			if pace and q % 512 == 0 then pace() end
+			if pace and q % 128 == 0 then pace() end
 			local r = q % m + 1
 			local ax, ay, bx, by = pts[2 * q - 1], pts[2 * q], pts[2 * r - 1], pts[2 * r]
 			if (ay > py) ~= (by > py) and px < ax + (bx - ax) * (py - ay) / (by - ay) then n = not n end
@@ -922,6 +932,7 @@ function G.Outline(s, pace)
 		local m = #pts / 2
 		local area = 0
 		for q = 1, m do
+			if pace and q%128==0 then pace() end
 			local r = q % m + 1
 			area = area + pts[2 * q - 1] * pts[2 * r] - pts[2 * r - 1] * pts[2 * q]
 		end
@@ -929,13 +940,15 @@ function G.Outline(s, pace)
 		local px, py = pts[1] + 0.25, pts[2] + 0.125
 		local hole = false
 		for lj, other in ipairs(loops) do
-			if lj ~= li and within(px, py, other) then hole = not hole end
+			local b = boxes[lj]
+			if lj~=li and px>=b[1] and px<=b[3] and py>=b[2] and py<=b[4] and within(px,py,other) then hole = not hole end
 			if pace and lj % 64 == 0 then pace() end
 		end
 		local orient = (area > 0 and 1 or -1) * (hole and -1 or 1)
 		-- split at the first point and the point farthest from it, each half thinned
 		local half, far = 1, -1
 		for p = 2, m do
+			if pace and p%128==0 then pace() end
 			local d = (pts[2 * p - 1] - pts[1]) ^ 2 + (pts[2 * p] - pts[2]) ^ 2
 			if d > far then far, half = d, p end
 		end

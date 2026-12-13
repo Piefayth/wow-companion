@@ -10,13 +10,7 @@
 -- click, stays lit and opens on two. Its preview offers Open, Guide me and Show on map where
 -- available. Right-click opens More. A record under the pointer shows its tooltip and leaves the
 -- selection in place.
--- Lists that depend on where the player stands are sorted when entered and when popped back to;
--- while looked at, distances tick in place and rows never move under the cursor: a thing new to
--- the list goes after the rows held. Loading (the player, 2026-12-09: readiness per thing, the layout
--- holding still while data arrives): a page draws what it has as soon as its own things are known, and
--- says what it still waits on in its one status, a bar in the header band where its count stands
--- otherwise; a list whose order waits on something (the journal, a row's place) shows no rows until it
--- is known, then its rows in their order, which stay; Home's values are blank until known.
+-- Keep the visible order while coverage grows. Distances tick in place.
 local C = HarvestChecklist
 local Src = C.Sources
 if not (Src.Companion() and Src.Companion().AddTab) then return end
@@ -70,7 +64,7 @@ local function rowSaying(e)
 	end
 	if place.kind == "thing" then
 		local owner = place.key
-		if owner == key then return tostring(GetTime()) end
+		if owner == key then return true end
 		return rowSaid[key]
 	end
 	local pmap = UI.drawnMap
@@ -104,8 +98,21 @@ end
 
 -- A changed membership needs the whole list. A changed value only needs its row.
 local REACHED = { dialog = true, vendor = true, trainer = true, offer = true, handin = true, kill = true, loot = true }
+local paint = {key="Compendium paint",combat=true}
+function paint.step()
+	paint.frame = WC.WorkStats.frames
+	if UI.page and UI.page:IsVisible() then
+		if UI.listDirty then UI:Draw()
+		elseif UI.heated then
+			UI.heated = false
+			UI.drawShown()
+		end
+	end
+	return true
+end
 Store.OnDirty(function(kind, key, e, record, at)
 	local place = nav:Top().place
+	if kind=="list" and key and place.kind=="home" and FX.asked() and not FX.hits[key] then return end
 	if kind == "geometry" then
 		UI.heated = true
 	elseif kind == "item" then
@@ -120,7 +127,10 @@ Store.OnDirty(function(kind, key, e, record, at)
 		if place.set == "zone" and place.arg == key then UI.listDirty = true end
 	elseif kind == "evidence" then
 		local sub = E.sub
-		if sub and sub.e and (not key or sub.e.npc == key) and sub.map == e and sub.placed and sub.placed.packed then UI.heated = true end
+		if sub and sub.e and (not key or sub.e.npc==key) and sub.map==e and UI.page and UI.page:IsVisible() then
+			if Map.usesFused(sub) then Map.refresh = true
+			elseif key then touched[keyOf(sub.e)] = true end
+		end
 	elseif kind == "rerank" then
 		if place.kind == "home" then nav:Top().order = nil end
 	elseif kind == "record" then
@@ -133,10 +143,11 @@ Store.OnDirty(function(kind, key, e, record, at)
 		local guide = GD.cur
 		if REACHED[record] and guide and guide.key == key and at and at >= guide.since then GD.found() end
 	elseif kind == "place" then
-		touched[key] = true
+		if not FX.asked() or place.kind~="home" or FX.hits[key] then touched[key] = true end
 	else
 		UI.listDirty = true
 	end
+	if (UI.heated or UI.listDirty) and UI.page and UI.page:IsVisible() then WC.Schedule(paint,0) end
 end)
 -- a place's name on the trail: an item's in its quality's colour
 local function trailName(place)
@@ -212,7 +223,7 @@ end
 function UI.drawShown()
 	local ent = nav:Top()
 	local kind = ent.place.kind
-	if kind == "map" then Map.drawMapPlace(ent) else Preview.draw() end
+	if kind == "map" then Map.drawMapPlace(ent) else Rows.focus(); Preview.draw() end
 	if WC.Mouse() and kind ~= "map" and kind ~= "chart" then dock(ent) else UI.dock.frame:Hide() end
 	header(ent)
 end
@@ -331,7 +342,7 @@ local function draw()
 	UI.arriving = UI.waiting or model.waiting or false
 	L.W.log(UI.waiting)
 	if WC.StartupMark and not UI.arriving then WC.StartupMark("Shown page settled", ent.place.id) end
-	UI.listDirty = false
+	UI.listDirty,UI.heated = false,false
 	UI.chipBar:SetShown(model.chips ~= nil)
 	if model.chips then UI.chipBar:Set(model.chips, model.chip, UI.setFilter) end
 	-- the body under the chips, Style.PANEL_PAD under them as they are under the page's top
@@ -359,6 +370,8 @@ local function draw()
 		UI.items = model.items
 		UI.stops, UI.sel, UI.hoverAt = {}, 0, nil
 		Rows.rowTip(nil)
+		Store.follow("lookahead",1,{})
+		Store.focus(nil)
 		wipe(UI.painted)
 		Preview.clear()
 	else
@@ -943,8 +956,8 @@ do
 		if nav:Top().place.kind == "thing" then UI.soon() end
 	end)
 end
-C.SpellRecent.OnDirty(function()
-	if FX.asked() and FX.catalog and FX.catalog.revision ~= C.SpellRecent.revision then FX.regrow = true end
+C.SpellRecent.OnDirty(function(id)
+	FX.indexSpell(id)
 	if not (UI.page and UI.page:IsVisible()) then return end
 	local place = nav:Top().place
 	local key = place.key or ""
@@ -1077,8 +1090,7 @@ function UI.bindPage(p)
 	if hadPad then setCircle() end
 	UI.since = UI.since or 0
 	Store.watch(function() return nav:Top() end, function() return p:IsVisible() end, function()
-		Store.prioritize(E.sub, UI.painted)
-		Map.layWork()
+		Map.refreshLive()
 		if UI.waiting and not Store.spent() then Rows.reserve() end
 		Map.fogMore()
 	end)
@@ -1088,20 +1100,17 @@ function UI.bindPage(p)
 		setCircle()
 		E.follow()
 		Map.drawArrow()
-		if UI.heated and UI.model then
-			UI.heated = false
-			UI.drawShown()
-		end
 		-- (after the redraw a job's end brought, which asks the job after it: never a frame with none)
 		Map.drawWorking()
 		UI.since = UI.since + elapsed
-		if UI.arriving and not Store.finding() then UI.since = 0.5 end
+		local settled = UI.arriving and not Store.finding()
+		if settled or UI.listDirty then UI.since = 0.5 end
 		if UI.since < 0.5 then return end
 		UI.since = 0
 		-- Results publish atomically. A pending query changes only the
 		-- progress indicator until the next result replaces the old one.
 		local place = nav:Top().place
-		if (place.set == "spells" or FX.job and FX.built and place.kind == "home") and UI.waiting and not UI.listDirty then
+		if UI.waiting and not UI.listDirty and not next(touched) then
 			local words, d, t, said = L.W.state()
 			if words then UI.header.progress:Set(d, t, ("%s  %s"):format(words, said)) return end
 		end
@@ -1109,7 +1118,7 @@ function UI.bindPage(p)
 
 		local map, x, y = player()
 		local moved = x and (x ~= UI.drawnX or y ~= UI.drawnY) and UI.wordsMoved(map, x, y)
-		if UI.listDirty or map ~= UI.drawnMap or UI.arriving or p:GetWidth() ~= UI.drawnW or p:GetHeight() ~= UI.drawnH then
+		if UI.listDirty or map ~= UI.drawnMap or settled or p:GetWidth() ~= UI.drawnW or p:GetHeight() ~= UI.drawnH then
 			UI.solved = false
 			draw()
 			return
@@ -1125,6 +1134,10 @@ function UI.bindPage(p)
 	end))
 	WC.KeptHook(UI, "pageHide", p, "OnHide", function()
 		UI.cross.Cancel()
+		Store.focus(nil)
+		Store.follow("lookahead",1,{})
+		for _,name in ipairs({"map","page","rows","item","spells"}) do Store.asking(name,nil) end
+		L.W.place = nil
 		if not p:IsShown() and p.host and p.host.clearAnchor then p.host.clearAnchor() end
 		MK.visit, UI.deferredQuote = nil, nil
 		UI.hoverAt = nil

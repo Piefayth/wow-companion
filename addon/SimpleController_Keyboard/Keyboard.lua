@@ -976,7 +976,7 @@ SimpleControllerKeyboard = {
 	Search = function(words) open(auctionBox(), words) end,
 	-- links seen in chat, newest first, through reloads (ChatLinks.lua): link, data,
 	-- kind ("item", "trade"...), label ("[Name]"), from, where, at
-	Links = function(kind) return KB.ChatLinks(kind) end,
+	Links = KB.ChatLinks,
 	-- who can be named now (People.lua), group first: name, from, also (other names they go by)
 	People = function() return KB.People() end,
 	SetBuyer = function(owner)

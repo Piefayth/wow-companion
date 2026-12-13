@@ -190,11 +190,12 @@ WC.Provide("nav", "Compendium", {
 	-- standing destination may instead be resolved anew, centre and
 	-- contact together. Never move a height onto the old coordinates.
 	spotApproach = function(pin, named)
-		if not C.Ready() then return false end
+		Store.asking("saved",pin)
+		if not C.Ready() then return false,Store.awaitSpot end
 		local e = entity(pin.npc and "npc" or "object", pin.npc or pin.object)
 		if not e then return end
-		local p, pending = Store.placeOf(e, pin.map)
-		if pending then Store.wake(); return false end
+		local p,pending = Store.placeOf(e,pin.map,"saved")
+		if pending then return false,Store.awaitSpot end
 		if not p or p.reference then return end
 		local m, match = C.Map(pin.map)
 		local anchors = Store.anchors(p, pin.map, e, pin.service)
@@ -548,7 +549,8 @@ local function thingMap(kind, id, requested, service)
 	local m = map and C.Map(map)
 	if not m then return result end
 	result.map = map
-	local placed,pending = Store.placeOf(e,map)
+	Store.asking("panel",keyOf(e)..":"..map)
+	local placed,pending = Store.placeOf(e,map,"panel")
 	placed = Store.forService(e,map,placed,service)
 	if pending then loading("Finding where it stands")
 	elseif placed then

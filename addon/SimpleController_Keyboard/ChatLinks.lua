@@ -19,6 +19,7 @@ local function list()
 	return SimpleControllerKeyboardDB.chatLinks
 end
 
+local listeners = {}
 local function keep(entry)
 	local links = list()
 	for i = #links, 1, -1 do
@@ -26,6 +27,8 @@ local function keep(entry)
 	end
 	table.insert(links, 1, entry)
 	while #links > KEEP do table.remove(links) end
+	local changed = listeners[entry.kind]
+	if changed then changed() end
 end
 
 -- each whole link in the line: its colour (|cffRRGGBB, or |cnIQ4: by quality name), |H...|h[label]|h and |r
@@ -46,7 +49,8 @@ for _, e in ipairs(EVENTS) do events:RegisterEvent(e) end
 events:SetScript("OnEvent", heard)
 
 -- newest first; `kind` ("item", "trade", "quest"...) keeps only that kind
-function KB.ChatLinks(kind)
+function KB.ChatLinks(kind,changed)
+	if kind and changed then listeners[kind] = changed end
 	local out = {}
 	for _, entry in ipairs(list()) do
 		if not kind or entry.kind == kind then out[#out + 1] = entry end

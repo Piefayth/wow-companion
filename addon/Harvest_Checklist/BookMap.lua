@@ -48,6 +48,7 @@ local function drawArrow()
 end
 
 local function noMap()
+	Store.asking("map",nil)
 	UI.mini:Hide()
 	UI.shownOn, E.cur, E.target, E.scale, E.easing, E.sub = nil, nil, nil, nil, false, nil
 	E.frame:SetScript("OnUpdate", nil)
@@ -275,7 +276,7 @@ function laid.texAt(l, i)
 		t = l.frame:CreateTexture(nil, "ARTWORK")
 		l.tex[i] = t
 	end
-	t:Show()
+	if l.kind~="fused" then t:Show() end
 	return t
 end
 function laid.lineAt(l, i)
@@ -478,6 +479,14 @@ function Map.layWork()
 	if done then laid.show() end
 	return true
 end
+local raster = {key="map layers",combat=true}
+function raster.step(stop,n)
+	if not (UI.page:IsVisible() and UI.mini:IsShown()) then return true end
+	Store.sliceEnd = stop
+	Map.layWork()
+	n.frame = WC.WorkStats.frames
+	return not laid.jobs[1]
+end
 local function sameLook(a, b)
 	if a == b then return true end
 	if not (a and b) then return false end
@@ -487,7 +496,7 @@ local function sameLook(a, b)
 	end
 	return true
 end
-function Map.layShapes()
+function Map.layShapes(live)
 	local f = UI.shownOn
 	-- the heat map: its occupancy, held to the ground drawn (occView), and where it moves the edge
 	-- open on ground never looked at (Store.openEdge), the heat map on or off
@@ -498,7 +507,7 @@ function Map.layShapes()
 	local want = {}
 	if f then
 		if E.fused then
-			want[#want + 1] = { kind = "fused", key = E.fused, look = E.fusedDim and laid.FUSED_DIM or laid.FUSED_SEEN, slot = 0 }
+			want[#want + 1] = { kind = "fused", key = E.fused.paint or E.fused, look = E.fusedDim and laid.FUSED_DIM or laid.FUSED_SEEN, slot = 0 }
 			if E.fused.outline then
 				laid.shapes[1] = E.fused.outline
 				want[#want + 1] = { kind = "edge", key = E.fused.outline, look = E.fusedEdge or LOOK.fusedEdge, slot = 0 }
@@ -566,6 +575,8 @@ function Map.layShapes()
 		if UI.marks:GetFrameLevel() < needLevel then UI.marks:SetFrameLevel(needLevel) end
 	end
 	if k then Map.scaleShapes(k) end
+	raster.live = live
+	WC.Schedule(raster,laid.jobs[1] and 0 or nil)
 end
 -- the canvas at k pixels a yard: the layers scaled to it; their lines set again once the camera
 -- has settled past laid.SPAN from the scale they were set at
@@ -683,8 +694,7 @@ function Map.resolveFused(e, map, asker)
 	local rec, pack, key, source, facts = cached(e, map)
 	if not pack then return end
 	local npc = e.npc
-	-- A changed life supersedes a location solve. The pass log only appends.
-	-- Finish its current prefix even while moving, then resume at the cursor.
+	-- Appends extend the next pass. Only a source replacement retires a worker.
 	local rev = T.EvidenceRev(facts,npc,map)
 	local samples = facts and facts.passes[map]
 	local dim = source == "shipped" and not T.HasLiveEvidence(facts, map, npc) and (e.unseen or not (e.maps and e.maps[map]))
@@ -694,32 +704,54 @@ function Map.resolveFused(e, map, asker)
 	end
 	if asker then
 		local slot = "fused:" .. key
-		Store.want(asker, slot, Store.RANK.extent, function()
-			-- Reserve half a frame slice for the last block of work and publication.
-			local function deadline() return math.min(Store.sliceEnd, debugprofilestop() + WC.SLICE / 2) end
-			local stop = deadline()
-			local function pace()
-				if debugprofilestop() >= stop then
-					coroutine.yield()
-					stop = deadline()
+		local j = Store.want(asker,slot,0,function()
+			local fp = rec and rec.entry or C.Fused.Get(npc,map,pace)
+			local old = rec and rec.view
+			local view = fp and C.Fused.MergeLive(fp,facts,map,C.Map(map),pace,old)
+			local changed = not old or not view or view.paint~=old.paint or view.outline~=old.outline
+			if changed and view then
+				if view.shape then G.ShapeBox(view.shape) end
+				if view.outline and (not old or view.outline~=old.outline) then
+					G.ShapeBox(view.outline)
+					G.Outline(view.outline,pace)
 				end
 			end
-			local fp = rec and rec.entry or C.Fused.Get(npc, map, pace)
-			local view = fp and C.Fused.MergeLive(fp, facts, map, C.Map(map), pace, rec and rec.view)
-			if view and view.shape then G.ShapeBox(view.shape) end
-			if view and view.outline then
-				G.ShapeBox(view.outline)
-				G.Outline(view.outline, pace)
-			end
-			local published = { pack=pack, key=key, facts=facts, rev=rev, entry=fp, view=view }
+			pace()
+			local published = {pack=pack,key=key,facts=facts,rev=view and view.rev or rev,entry=fp,view=view}
 			return function(askers)
-				for surface in pairs(askers) do views[surface] = published end
+				local nextPass = published.rev~=T.EvidenceRev(facts,npc,map) or view and view.cursor<#(facts.passes[map] or {})
+				local accepted = old or T.EvidenceRev(facts,npc,map)==rev
+				if accepted then
+					for surface in pairs(askers) do views[surface] = published end
+					if changed then Store.stats.patches = Store.stats.patches+1 end
+				end
+				if askers.map then
+					if nextPass or not accepted then Map.refresh = true end
+					if old and view and E.fused==old then
+						E.fused,E.drawn = view,view.outline or view.shape
+						if changed then Map.layShapes(true) end
+						return false
+					end
+				end
+				return changed and accepted
 			end
-		end, facts, rev, function()
-			return C.Facts() == facts and T.EvidenceRev(facts,npc,map) == rev and C.Fused.Lookup(npc, map) == pack
-		end)
+		end,facts,pack,function() return C.Facts()==facts and C.Fused.Lookup(npc,map)==pack end)
+		j.live = rec~=nil
 	end
 	return rec and rec.view, dim, true
+end
+
+-- A patrol can have stationary siblings. The personal solve supplies
+-- those pins while the packed reducer owns the moving ground.
+function Map.usesFused(sub)
+	local p = sub and sub.placed
+	return p and (p.packed or p.moved and sub.e and C.Fused.Header(sub.e.npc,sub.map))
+end
+function Map.refreshLive()
+	if not Map.refresh then return end
+	Map.refresh = nil
+	local sub = E.sub
+	if Map.usesFused(sub) then Map.resolveFused(sub.e,sub.map,"map") end
 end
 
 local function boxOf(sub)
@@ -774,19 +806,19 @@ function Map.placeLayers(sub, layers, asker, heat)
 	layers.shapes, layers.heatKey, layers.drawn, layers.weak, layers.one, layers.waiting = {}, nil, nil, nil, nil, nil
 	layers.fused, layers.fusedDim, layers.fusedEdge = nil, nil, nil
 	layers.reference = placed and placed.reference or nil
+	layers.thing = not layers.reference and sub.e and keyOf(sub.e) .. ":" .. sub.map or nil
+	if asker then Store.asking(asker,layers.thing) end
 	if layers.reference then
 		layers.thing = nil
 		for _, p in ipairs(placed.spots) do pin(layers, p, nil, nil, true, "reference") end
 		return
 	end
-	layers.thing = sub.e and keyOf(sub.e) .. ":" .. sub.map
-	if asker then Store.asking(asker, layers.thing) end
 	if placed and placed.observations then
 		layers.drawn = placed.drawn
 		layers.shapes[1] = {shape=placed.drawn, fill=LOOK.area, edge=LOOK.areaEdge}
 		return
 	end
-	if placed and placed.packed then
+	if Map.usesFused(sub) then
 		for _,p in ipairs(placed.spots) do pin(layers,p,sub.e,entryAtlas(sub.e),true,placed.claimed) end
 		local view, dim, merging = Map.resolveFused(sub.e, sub.map, asker)
 		layers.waiting = merging or nil

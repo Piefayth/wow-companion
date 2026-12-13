@@ -114,7 +114,7 @@ end
 -- recipes it goes into, their crafting of it; How we know last, a door to where each fact came from.
 -- The lists behind a way (every creature that dropped it, every seller) are a level down: a way's row
 -- is a door to the one thing that does it, or to the list of them (Item.waySections, by its way)
-function Item.itemSections(id, links, variant)
+function Item.itemSections(id, links, variant, block)
 	local q = links and links.quote
 	local out, gaps = {}, {}
 	local tip = Item.tip(id, variant)
@@ -216,7 +216,7 @@ function Item.itemSections(id, links, variant)
 	if #used > 0 then out[#out + 1] = { part = "used-in", label = "Used in", right = tostring(#used), rows = used } end
 	-- the quests that ask for it (other players' records of the quest cache: an objective, never a reward)
 	local asking = {}
-	for _, a in ipairs(C.Claims.QuestsAsking(id)) do
+	for _, a in ipairs(block and block.asks or C.Claims.QuestsAsking(id)) do
 		if FX.questSeen(a.quest) then
 			asking[#asking + 1] = { key = "askedby:" .. a.quest, name = questName(a.quest), right = ("%d needed"):format(a.amount),
 				atlas = ART.quest, link = { quest = a.quest }, dest = WC.Row.Place(P.thing("quest:" .. a.quest)) }

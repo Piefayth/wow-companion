@@ -47,7 +47,7 @@ local function draw(points)
 				and nav.spotApproach then
 				local named = target and target.key == (first.npc and "npc:"..first.npc or "object:"..first.object)
 				local surfaces, visits, centre = nav.spotApproach(first, named)
-				if surfaces == false then return false end
+				if surfaces == false then return false,visits end
 				first.surfaces, first.visits = surfaces, visits
 				if centre then
 					first.x, first.y, first.radius = centre.x, centre.y, centre.radius
@@ -61,7 +61,7 @@ local function draw(points)
 		if not direct() then
 			if nav.release then nav.release() end
 			if pins and pins.clear then pins.clear(LAYER) end
-			WC.Background(direct)
+			WC.Background(direct,nil,true)
 		end
 	else
 		if nav and nav.release then nav.release() end

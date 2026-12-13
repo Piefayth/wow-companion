@@ -134,6 +134,7 @@ local function bound(l, has, rec, lo, hi, rd, ev, direct)
 	-- 2026-12-05)
 	local q = math.floor(rec.x * 1000 + 0.5) * 4194304 + math.floor(rec.y * 1000 + 0.5)
 	if direct then q = -q - 1 end
+	if rd then q = q + 8796093022208 end
 	local at = has[q]
 	if not at then
 		at = {}
@@ -142,6 +143,7 @@ local function bound(l, has, rec, lo, hi, rd, ev, direct)
 	for i = 1, #at, 2 do
 		if at[i] == lo and at[i + 1] == hi then return false end
 	end
+	now.unique = true
 	at[#at + 1], at[#at + 2] = lo, hi
 	l[#l + 1] = { x = rec.x, y = rec.y, lo = lo, hi = hi, rd = rd or nil, direct = direct, t = now.t }
 	return true
@@ -151,13 +153,28 @@ local function roundedIn(f, scope)
 	local sc = scope and f.scopes[scope]
 	return sc and sc.rounded or false
 end
-local function observed(f, npc, map, located)
+-- Only readers with a published prefix need per-life notifications.
+-- Weak keys release abandoned passes without changing the checkpoint.
+local readers = setmetatable({}, {__mode="k"})
+local function observed(f, npc, map, located, changed)
 	local key = npc .. ":" .. map
 	local r = f.rev[key] or { n = 0 }
 	f.rev[key] = r
-	r.n = r.n + 1
+	local crossed = located and r.located and now.seq ~= r.located and HarvestChecklist.Fused
+	if crossed then
+		local through = HarvestChecklist.Fused.PackedThrough(HarvestChecklist.Fused.Header(npc,map),f)
+		crossed = through and r.located <= through and (not now.seq or now.seq > through)
+	end
 	if located then r.located = now.seq or false end
-	if T.PlaceDirty then T.PlaceDirty(npc, map) end
+	if readers[r] and now.lifeKey then
+		for _,changedLives in pairs(readers[r]) do changedLives[now.lifeKey] = true end
+	end
+	if not (now.unique or changed or crossed) then return end
+	r.n = r.n + 1
+	if T.PlaceDirty then
+		local life = now.lifeKey and f.lives[now.lifeKey]
+		T.PlaceDirty(npc,map,now.event,life)
+	end
 end
 function T.EvidenceRev(f, npc, map)
 	local r = f and npc and map and f.rev[npc .. ":" .. map]
@@ -180,7 +197,14 @@ local function sight(f, npc, rec, lo, hi, scope)
 	maps[rec.map] = s
 	if now.t and (not s.last or now.t > s.last) then s.last = now.t end
 	bound(s, s.has, rec, lo, hi, roundedIn(f, scope), s.events, rec.kind ~= "unit" and rec.kind ~= "soft" or nil)
-	observed(f, npc, rec.map, hi < math.huge)
+	-- An immutable run start lets any reader count equal events up to
+	-- its own cursor. A session boundary can cross the packed frontier.
+	local b,previous = now.event,s.events[#s.events-1]
+	if previous and previous.seq==b.seq and previous.x==b.x and previous.y==b.y
+		and previous.lo==b.lo and previous.hi==b.hi and previous.rd==b.rd and previous.direct==b.direct then
+		b.run = previous.run or #s.events-1
+	end
+	observed(f,npc,rec.map,hi<math.huge,b.direct and previous and previous.seq~=b.seq)
 	return true
 end
 -- the life of one creature on the record's map, as scope (the UI session) numbers it: its GUID's
@@ -190,6 +214,7 @@ local function life(f, scope, n, npc, rec, t)
 	if not (scope and n and npc and rec.map) then return nil, false end
 	local id = ("%s:%s"):format(scope, n)
 	local key = ("%s:%s"):format(f.guids[id] or id, rec.map)
+	now.lifeKey = key
 	local l = f.lives[key]
 
 	if not l then
@@ -557,7 +582,7 @@ local add
 function T.Add(f, rec, time, scope, reach, events)
 	local sc = scope and f.scopes[scope]
 	now.t, now.sk, now.seq = time, sc and sc.sk or scope, f.seq
-	now.visit, now.event = nil, nil
+	now.visit, now.event, now.unique, now.lifeKey = nil,nil,nil,nil
 	heldEvents = holidayOf(f, events)
 	local when = seenWhen(f, rec, events)
 	local changed = add(f, rec, time, scope, reach)
@@ -718,7 +743,7 @@ byKind.unit = function(f, rec, time, scope, reach)
 		local l = life(f, scope, rec.life, rec.npc, rec, time)
 		if not l then return false end
 		nearBounds(rec.near, function(lo, hi) bound(l.bounds, l.has, rec, lo, hi, sc.rounded, l.events) end)
-		observed(f, l.npc, rec.map, l.events[#l.events].hi < math.huge)
+		if now.event then observed(f,l.npc,rec.map,now.event.hi < math.huge) end
 		return true
 	end
 	local lo, hi = 0, math.huge
@@ -755,7 +780,7 @@ local function observation(f, rec, time, scope, reach, row)
 	end
 	if not calm(row) then
 		l.visit = nil
-		if T.PlaceDirty then T.PlaceDirty(l.npc, rec.map) end
+		if not (l.disturbed and l.disturbed[sc.sk]) and T.PlaceDirty then T.PlaceDirty(l.npc,rec.map) end
 		-- Only historical edge runs infer future rings from a previous reading.
 		l.disturbed = l.disturbed or {}
 		l.disturbed[sc.sk] = true
@@ -768,6 +793,7 @@ local function observation(f, rec, time, scope, reach, row)
 	-- A second distinct positive reading establishes sustained motion. Replaying
 	-- the same sample or losing a range intersection cannot corroborate it.
 	local moved = (row.speed or 0) > 0
+	local moving,measured = l.moving,l.speedAt~=nil
 	if moved then
 		local stamp = tostring(time) .. ":" .. tostring(rec.ms)
 		if l.speedAt and l.speedAt ~= stamp then l.moving = true end
@@ -791,7 +817,9 @@ local function observation(f, rec, time, scope, reach, row)
 	end
 	edgeLife, edgeRec = nil, nil
 	if edgeSaw then now.event.speed = row.speed end
-	if edgeSaw or moved then observed(f, l.npc, rec.map, edgeHi < math.huge or moved)
+	local transition = moving~=l.moving or (not measured and moved)
+	if edgeSaw or moved then
+		observed(f,l.npc,rec.map,edgeHi < math.huge or moved,transition or edgeSaw and now.visit==#l.events)
 	elseif ran and T.PlaceDirty then T.PlaceDirty(l.npc, rec.map) end
 	local run = rec.edge ~= "out" and openRun(sc, l, key)
 	if rec.sample and edgeSaw then
@@ -844,7 +872,7 @@ byKind.dialog = function(f, rec, time, scope, reach)
 			end
 		end
 		bound(l.bounds, l.has, rec, 0, T.WINDOW, roundedIn(f, scope), l.events, true)
-		observed(f, l.npc, rec.map, true)
+		observed(f,l.npc,rec.map,true,now.visit==#l.events)
 		return true
 	end
 	return sight(f, rec.id, rec, 0, T.WINDOW, scope)
@@ -947,7 +975,7 @@ byKind.at = function(f, rec, time, scope, reach)
 		if eligible then
 			for _, row in ipairs(rec.rows or NONE) do
 				if row.dead ~= nil and row.combat ~= nil and row.threat ~= nil and row.tap ~= nil and row.mine ~= nil then
-					now.event, now.visit = nil, nil
+					now.event, now.visit, now.unique, now.lifeKey = nil,nil,nil,nil
 					observation(f, rec, time, scope, distance, row)
 				end
 			end
@@ -1270,91 +1298,121 @@ function T.Places(f, map, m, id, pace)
 		if pace then pace() end
 		T.Shape(a, pace)
 	end
-	local ground = Grid.Union(uncertain, pace)
+	local ground = #uncertain>0 and Grid.Union(uncertain, pace)
 	if ground then areas[#areas+1] = {shape=ground, source=conflict and "conflict" or "measured_motion"} end
 	return { spots = spots, areas = areas, moved = moved, measured_motion = measured, conflict = conflict, movers = moved and movers or nil,
 		atOnce = moved and atOnce(mine) or nil, last = last }
 end
 
--- Filter each observation before location deduplication, including on a returning life.
--- Returns { rev = EvidenceRev, lives = { { moving = bool, visits = { { cons, p, shape, spot }, ... } }, ... } }.
-function T.LiveEvidence(f, map, m, id, through, pace)
-	local out = { rev = T.EvidenceRev(f, id, map), lives = {} }
+-- Freeze the append frontier before the first yield. Unchanged visits keep
+-- their identity, including when another life changes on this map.
+local function shallow(t)
+	local a = {}
+	for k,v in pairs(t or NONE) do a[k] = v end
+	return a
+end
+function T.LiveEvidence(f,map,m,id,through,pace,prior)
+	local out = {rev=T.EvidenceRev(f,id,map),lives={},tails={},through=through}
+	local changes = {}
 	if not (f and map and m and id) then return out end
-	local mw, mh = m.w / 1000, m.h / 1000
-	local rounded = math.sqrt(m.w * m.w + m.h * m.h) / 2000
-	local lives = out.lives
-
-	local function toCon(o)
-		local e = o.rd and rounded or 0
-		return {
-			x = o.x * mw,
-			y = o.y * mh,
-			lo = math.max(0, (o.lo or 0) - e),
-			hi = (o.hi or math.huge) + e,
-			e = e,
-		}
-	end
-
-	for _, key in ipairs(f.livesOf[id] or NONE) do
-		local l = f.lives[key]
-		if l and l.map == map then
-			local visits, all, current = {}, {}, nil
-			local moving = l.moving and unpacked(l.movedSeq, through) or false
-			for _, event in ipairs(l.events) do
-				if unpacked(event.seq, through) then
-					if not current or current.id ~= event.visit then
-						current = { id = event.visit, cons = {} }
-						visits[#visits + 1] = current
-					end
-					local c = toCon(event)
-					current.cons[#current.cons + 1] = c
-					all[#all + 1] = c
-					if c.hi < math.huge then current.finite = true end
-				end
-				if pace then pace() end
-			end
-			local located = {}
-			for _, v in ipairs(visits) do
-				if v.finite then
-					if not moving then
-						table.sort(v.cons, conOrder)
-						v.p = Grid.Region(v.cons, pace)
-						if v.p then v.spot = v.p.r <= T.SPOT + v.cons[1].e end
-					end
-					located[#located + 1] = v
-				end
-			end
-			local conflict = not moving and #located > 0 and not Grid.Region(all, pace)
-			if #located > 0 or moving then
-				lives[#lives + 1] = { id = l.id, moving = moving, conflict = conflict, visits = located }
-			end
-			if pace then pace() end
-		end
-	end
-
 	local sm = f.sights[id] and f.sights[id][map]
-	if sm then
-		for _, b in ipairs(sm.events) do
-			if b.hi and b.hi < math.huge and unpacked(b.seq, through) then
-				local c = toCon(b)
-				if c.lo <= c.hi then
-					lives[#lives + 1] = {
-						moving = false,
-						visits = {
-							{
-								cons = { c },
-								p = { x = c.x, y = c.y, r = c.hi, e = c.e },
-								spot = c.hi <= T.SPOT + c.e,
-							},
-						},
-					}
+	out.last = sm and #sm.events or 0
+	local sources = {}
+	local r = f.rev[id..":"..map]
+	local watch = r and readers[r]
+	if r and not watch then
+		watch = setmetatable({}, {__mode="k"})
+		readers[r] = watch
+	end
+	local function capture(key)
+		local l = f.lives[key]
+		if not l or l.map~=map then return end
+		local moving = l.moving and unpacked(l.movedSeq,through) or false
+		if not moving and (#l.events==0 or not unpacked(l.events[#l.events].seq,through)) then return end
+		out.tails[key] = {id=l.id,last=#l.events,moving=moving}
+		sources[#sources+1] = key
+	end
+	if prior and watch and watch[prior] then
+		out.tails = shallow(prior.tails)
+		for key in pairs(watch[prior]) do capture(key) end
+	else
+		for _,key in ipairs(f.livesOf[id] or NONE) do capture(key) end
+	end
+	if watch then watch[out] = {} end
+	local mw,mh = m.w/1000,m.h/1000
+	local rounded = math.sqrt(m.w*m.w+m.h*m.h)/2000
+	local function con(b)
+		local e = b.rd and rounded or 0
+		return {x=b.x*mw,y=b.y*mh,lo=math.max(0,b.lo-e),hi=b.hi+e,e=e}
+	end
+	-- A visit can gain bounds until a run closes. Only its open tail is
+	-- copied. A motion transition changes how every visit contributes.
+	for _,key in ipairs(sources) do
+		local l,state = f.lives[key],out.tails[key]
+		local old = prior and prior.tails[key]
+		if state~=old then
+			local visits = shallow(old and old.groups)
+			local all = shallow(old and old.all)
+			local v = visits[#visits]
+			local first = #visits+1
+			for i=(old and old.last or 0)+1,state.last do
+				local b = l.events[i]
+				if unpacked(b.seq,through) then
+					if not v or v.id~=b.visit then
+						v = {id=b.visit,cons={}}
+						visits[#visits+1] = v
+					elseif first>#visits then
+						v = {id=v.id,cons=shallow(v.cons),finite=v.finite}
+						visits[#visits],first = v,#visits
+					end
+					local c = con(b)
+					v.cons[#v.cons+1],all[#all+1] = c,c
+					if c.hi<math.huge then v.finite = true end
 				end
 				if pace then pace() end
 			end
+			if prior then changes[#changes+1] = {old=old,new=state} end
+			state.groups,state.all,state.visits = visits,all,{}
+			for i,visit in ipairs(visits) do
+				if visit.finite then
+					if i>=first and not state.moving then
+						table.sort(visit.cons,conOrder)
+						visit.p = Grid.Region(visit.cons,pace)
+						if visit.p then visit.spot = visit.p.r <= T.SPOT+visit.cons[1].e end
+					end
+					table.insert(state.visits,visit)
+				end
+			end
+			state.conflict = not state.moving and #state.visits>0 and not Grid.Region(all,pace)
 		end
+		if pace then pace() end
 	end
-	return out
+	for _,state in pairs(out.tails) do
+		if #state.visits>0 or state.moving then table.insert(out.lives,state) end
+	end
+	out.singles = shallow(prior and prior.singles)
+	local i,after = out.last,prior and prior.last or 0
+	while i>after do
+		local b = sm.events[i]
+		local first = math.max(b.run or i,after+1)
+		local count = i-first+1
+		i = first-1
+		if unpacked(b.seq,through) and b.hi<math.huge and b.lo<=b.hi then
+			local key = ("%.3f:%.3f:%.17g:%.17g:%s:%s"):format(b.x,b.y,b.lo,b.hi,tostring(b.rd),tostring(b.direct))
+			local old = out.singles[key]
+			if old then
+				out.singles[key] = {moving=false,count=old.count+count,visits=old.visits}
+			else
+				local c = con(b)
+				local v = {cons={c},p={x=c.x,y=c.y,r=c.hi,e=c.e},spot=c.hi<=T.SPOT+c.e}
+				out.singles[key] = {moving=false,count=count,visits={v}}
+				if prior then changes[#changes+1] = {new=out.singles[key]} end
+			end
+		end
+		if pace then pace() end
+	end
+	for _,life in pairs(out.singles) do table.insert(out.lives,life) end
+	return out,changes
 end
 
 -- Where a creature that moves may be (the second consultant's model, scratchpad agy/report.md,
@@ -1382,9 +1440,11 @@ end
 T.WALK = 2.5
 T.SURE, T.WEAK = 1 / 3, 1 / 10
 T.EMPTY = 10 -- the looks a square needs to say "never" (BookTab's UI.OCC_EMPTY), its rate's prior
-local scratch = { ax = {}, ay = {}, lo = {}, hi = {}, t = {}, ms = {}, keys = {}, devs = {}, rel = {}, walk = {},
+local function scratch()
+	return { ax = {}, ay = {}, lo = {}, hi = {}, t = {}, ms = {}, keys = {}, devs = {}, rel = {}, walk = {},
 	cells = {}, kx0 = {}, kx1 = {}, ky0 = {}, ky1 = {}, kcx = {}, kcy = {}, kr = {}, ke = {},
-	rates = {}, seen = {}, part = {} } -- T.Tiers' flat arrays and tables, emptied, never made anew
+	rates = {}, seen = {}, part = {} }
+end
 local function empty(t) for k in pairs(t) do t[k] = nil end end
 -- What T.Tiers keeps of the creature it last made (one memo per fold), so the
 -- next solve of the same creature (its records grew: a new sighting, a kill while farming) works out only
@@ -1411,11 +1471,7 @@ T.TIERS_LAST = 4
 function T.TiersParts(f, map, movers)
 	local P, L = f.paths[map], derived(f).looks[map]
 	local total = T.TIERS_LAST + (P and #P.x - (L and L.n or 0) or 0)
-	for _, l in ipairs(movers or NONE) do
-		for _, e in ipairs(l.events) do
-			if not (l.disturbed and l.disturbed[e.sk or ""]) then total = total + 2 end
-		end
-	end
+	for _, l in ipairs(movers or NONE) do total = total + 2 * #l.events end
 	return total
 end
 function T.Tiers(f, map, m, id, movers, pace, told)
@@ -1434,7 +1490,7 @@ function T.Tiers(f, map, m, id, movers, pace, told)
 		if told then told(done, total) end
 	end
 	tell(0)
-	local W = scratch
+	local W = scratch()
 	local ax, ay, lo, hi, tt, ms = W.ax, W.ay, W.lo, W.hi, W.t, W.ms
 	local keys, devs, rel, walk, cells = W.keys, W.devs, W.rel, W.walk, W.cells
 	local kx0, kx1, ky0, ky1, kcx, kcy, kr, ke = W.kx0, W.kx1, W.ky0, W.ky1, W.kcx, W.kcy, W.kr, W.ke
@@ -1608,12 +1664,14 @@ function T.Tiers(f, map, m, id, movers, pace, told)
 	for _, l in ipairs(movers) do
 		local list = l.events
 		local v = 0
-		for _, e in ipairs(list) do
+		for i, e in ipairs(list) do
+			if i%64==0 then pace() end
 			if (e.speed or 0) > v then v = e.speed end
 		end
 		if v <= 0 then v = T.WALK end
 		local order, count = {}, {}
-		for _, e in ipairs(list) do
+		for i, e in ipairs(list) do
+			if i%64==0 then pace() end
 			local sk = e.sk or ""
 			if not count[sk] then order[#order + 1] = sk end
 			count[sk] = (count[sk] or 0) + 1
@@ -1628,7 +1686,8 @@ function T.Tiers(f, map, m, id, movers, pace, told)
 				else
 					run = { n = count[sk], v = v, cells = {}, ends = {}, sure = {}, sights = 0 }
 					local n = 0
-					for _, e in ipairs(list) do
+					for i, e in ipairs(list) do
+						if i%64==0 then pace() end
 						if (e.sk or "") == sk then
 							local d = e.rd and eps or 0
 							n = n + 1
@@ -1641,6 +1700,7 @@ function T.Tiers(f, map, m, id, movers, pace, told)
 				runs[#runs + 1] = run
 			else
 				kept[sk] = nil
+				tell(2 * count[sk])
 			end
 		end
 	end
@@ -1713,7 +1773,7 @@ function T.Tiers(f, map, m, id, movers, pace, told)
 		for q in pairs(set) do
 			if floor[q] == false then set[q] = nil end
 		end
-		local seen, part = scratch.seen, scratch.part
+		local seen, part = W.seen, W.part
 		empty(seen)
 		local function reach(n, np)
 			if set[n] and not seen[n] then

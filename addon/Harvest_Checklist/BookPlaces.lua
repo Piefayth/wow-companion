@@ -62,12 +62,12 @@ end
 P.WHERE = "Where"
 -- a thing seen on map as a row (here: on the player's map, its place asked and the distance said);
 -- base: its Fmt.thingBase when made ahead
-function P.thingRow(e, map, here, px, py, keySuffix, base, service)
+function P.thingRow(e, map, here, px, py, keySuffix, base, service, read)
 	base = base or Fmt.thingBase(e)
 	local item = { key = keyOf(e) .. (keySuffix or ""), e = e, name = base.name, dest = WC.Row.Place(P.thing(keyOf(e))), map = map,
 		mark = base.mark, unseen = base.unseen, offered = base.offered, ready = base.ready, atlas = base.atlas, icon = base.icon }
 	if map and e.maps[map] then
-		local placed,pending = placeOf(e,map)
+		local placed,pending = (read or placeOf)(e,map)
 		placed = Store.forService(e,map,placed,service)
 		item.placed, item.pending = placed, pending
 		if here then

@@ -235,7 +235,7 @@ local function questParties(q, c, ref, hidden, section, pmap, px, py)
 	end
 end
 
-function Zone.questSections(q)
+function Zone.questSections(q,block)
 	local out = {}
 	local pmap, px, py = player()
 	local Q = B.Quest(Store.book, q)
@@ -259,8 +259,8 @@ function Zone.questSections(q)
 	end
 	section("quest", "Quest", rows, "")
 	local h, _, whose = personal(Q)
-	local c, ti = C.Claims.Quest(q), C.Claims.TurnIn(q)
-	local hidden = C.Claims.HiddenQuest(q)
+	local c, ti = block and block.quest or C.Claims.Quest(q), C.Claims.TurnIn(q)
+	local hidden = block and block.hidden or C.Claims.HiddenQuest(q)
 	local ref = Zone.reference(q)
 	questParties(q, c, ref, hidden, section, pmap, px, py)
 	rows = rewardFacts(c, ti)

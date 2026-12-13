@@ -4,7 +4,7 @@
 ## Group: WowCompanion
 ## Author: data: Efficient Games (CC BY 4.0); packed by WoW Companion
 
-Data_Init_b92f4a8ea84cea30.lua
+Data_Init_2113ee73e6a3fac9.lua
 Data_npc_22eddb9bee4dcece.lua
 Data_object_e0f501b5f693d13f.lua
 Data_quest_ccf10ef0837703ba.lua

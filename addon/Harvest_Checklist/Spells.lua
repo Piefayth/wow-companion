@@ -142,11 +142,17 @@ function S.Each(visit)
 	local observed = mine and mine.bySpell or empty
 	for id, raw in pairs(catalog) do
 		local flags = observed[id] and observedKinds(mine, id, observed[id]) or 0
-		visit(id, raw[1], bit.bor(raw[2].kinds, flags), flags > 0, raw[2].subtext)
+		visit(id, raw[1], flags==0 and raw[2].kinds or bit.bor(raw[2].kinds,flags), flags>0, raw[2].subtext)
 	end
 	for id, rows in pairs(observed) do
 		if not catalog[id] and observedKinds(mine, id, rows) > 0 then visit(id, nameOf(id), observedKinds(mine, id, rows), true) end
 	end
+end
+
+function S.ObservedNames(visit)
+	local _,mine = packs()
+	for id in pairs(mine and mine.bySpell or empty) do visit(id,S.Name(id) or C.Game.SpellName(id) or ("Spell #" .. id)) end
+	for id in pairs(C.SpellRecent.evidence) do visit(id,S.Name(id) or C.Game.SpellName(id) or ("Spell #" .. id)) end
 end
 
 function S.Counts()

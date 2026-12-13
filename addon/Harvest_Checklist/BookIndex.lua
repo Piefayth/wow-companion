@@ -34,7 +34,7 @@ function FX.spells()
 	local src = Src.Spells() or {}
 	local c = FX.catalog
 	if not c or c.db ~= src.shipped or c.mine ~= src.mine or c.book ~= C.Journal("book") then
-		c = { db = src.shipped, mine = src.mine, book = C.Journal("book"), total = C.Spells.Counts().total, rows = {} }
+		c = { db = src.shipped, mine = src.mine, book = C.Journal("book"), total = src.shipped and src.shipped.counts and src.shipped.counts.total or 0, rows = {} }
 		FX.catalog = c
 	end
 	local H, S = C.SpellRecent, C.Spells
@@ -45,15 +45,23 @@ function FX.spells()
 			c.live[id] = {kinds=v.kinds, seen=v.seen}
 			if not S.Has(id) then
 				local name = R.SpellName(id) or ("Spell #" .. id)
-				c.extra[#c.extra+1] = { id=id, name=name, lower=C.Find.Lower(name), kinds=v.kinds }
+				c.extra[#c.extra+1] = C.BookSpellModel.spec(id,name,nil,v.kinds)
 			end
 			if c.count and not c.verified[id] then c.count = c.count + 1 end
 		end
 	end
 	return c
 end
+function FX.indexSpell(id)
+	local key = "spell:" .. id
+	if C.Spells.Observed(id) or C.Spells.Has(id) and FX.recipeWitness(id) then
+		C.Find.Set(FX.ix,key,{name={C.Spells.Name(id) or R.SpellName(id) or ("Spell #" .. id)}})
+	else
+		C.Find.Remove(FX.ix,key)
+	end
+end
 -- Check the clock between batches of cheap name comparisons.
-FX.SPELL_BATCH = 100
+FX.SPELL_BATCH = 16
 function FX.collect(c, pace)
 	if c.ready then return end
 	if not c.read then
@@ -61,13 +69,14 @@ function FX.collect(c, pace)
 			local verified, n = {}, 0
 			C.Spells.Each(function(id, name, kinds, seen, subtext)
 				if seen or FX.recipeWitness(id) then
+					if seen then FX.indexSpell(id) end
 					verified[id], n = #c.rows + 1, n + 1
 				end
 				local rows = c.rows
-				rows[#rows + 1] = { id = id, name = name, lower = C.Find.Lower(name), subtext = subtext, kinds = kinds, seen = seen }
+				rows[#rows + 1] = C.BookSpellModel.spec(id,name,nil,kinds,seen,subtext)
 				if #rows % FX.SPELL_BATCH == 0 then coroutine.yield() end
 			end)
-			c.verified, c.base, c.count = verified, n, n
+			c.verified, c.base, c.count, c.total = verified, n, n, #c.rows
 			for id in pairs(c.live) do if not verified[id] then c.count = c.count + 1 end end
 			return true
 		end)
@@ -83,37 +92,6 @@ end
 -- table in one unsliceable step.
 FX.spellAddress = { __index = function(r, k) if k == "key" then return "spell:" .. r.spell end end }
 
--- Stream name matches into Home's bounded heap. A short prefix can
--- match thousands of spells. Never materialize their union in F.Match.
-function FX.spellSearch(job, pace)
-	local c, match = FX.spells(), job.m
-	FX.collect(c, pace)
-	job.catalog, job.live = c, c.live
-	local function consider(id, name, lower)
-		job.spellAt = (job.spellAt or 0) + 1
-		if job.spellAt % FX.SPELL_BATCH == 0 then pace() end
-		if not lower:find(match.qs[1], 1, true) then return end
-		local hit = C.Find.NameHit(match, lower)
-		if hit then
-			job.n = job.n + 1
-			hit.name, hit.spell = name, id
-			FX.keep(job.heap, setmetatable(hit, FX.spellAddress))
-			pace()
-		end
-	end
-	for id, index in pairs(c.verified) do
-		local r = c.rows[index]
-		consider(id, r.name, r.lower)
-	end
-	for id in pairs(job.live) do
-		if not c.verified[id] then
-			local name = C.Spells.Name(id) or R.SpellName(id) or ("Spell #" .. id)
-			consider(id, name, C.Find.Lower(name))
-		end
-	end
-	return true
-end
-
 -- The book's entries by the maps they hold (Home's counts and a map's list walk a map's things, never the
 -- whole book: Home's draw walked every entry, 10 ms, tools/load_all.py, 2026-12-09), and how many entries
 -- there are. Filed as they are marked (every record's entry, every entry of a restored book: the claims'
@@ -127,6 +105,7 @@ end
 FX.byMap, FX.byItem = FX.byMap or {}, FX.byItem or {}
 FX.byQuest, FX.filed = FX.byQuest or {}, FX.filed or {}
 FX.itemRevision = FX.itemRevision or {}
+FX.trainers,FX.unmapped = FX.trainers or {},FX.unmapped or {}
 FX.localItems = FX.localItems or { done = false }
 local function add(list, e)
 	if list[e] then return end
@@ -154,6 +133,8 @@ function FX.localItemsReady()
 end
 function FX.file(e, fromRecord)
 	add(FX.filed, e)
+	if not next(e.maps) then add(FX.unmapped,e) end
+	if e.npc and B.Holds(e,"trainer") then add(FX.trainers,e) end
 	for m in pairs(e.maps) do fileUnder(FX.byMap, m, e) end
 	FX.fileItems(e, fromRecord)
 	for _, quests in pairs({ e.offers, e.handins, e.claims and e.claims.offers, e.claims and e.claims.takes }) do
@@ -259,6 +240,10 @@ end
 -- entry e to be indexed again, in the background (and its answers to the needs asked again)
 function FX.mark(e, fromRecord)
 	FX.file(e, fromRecord)
+	for key,a in pairs(FX.ans[e] or {}) do
+		local t = FX.serviceCounts[key]
+		t[a] = t[a]-1
+	end
 	FX.ans[e] = nil
 	FX.answersOf(e)
 	local key = keyOf(e)
@@ -343,15 +328,6 @@ function FX.claimsPlaced()
 	end
 	return FX.claimsMarked == true
 end
--- The index's share of the frame's slice: the item and recipe names' catalogue, then the entries
--- marked, one at a time, until the slice is spent; built once every entry was indexed after the
--- claims were applied. Words asked meanwhile are answered from what is indexed so far (the player,
--- 2026-12-09: "search never partially works"), and asked again whenever the index grew and the last
--- answer is done (FX.regrow); the first answer of the whole index takes its order anew (settleOrder).
--- Incremental O(1) index updates for live records, spell changes, and restored local items.
--- Once the initial catalogue build starts, nothing except a Claims DB generation swap ever
--- discards FX.namesJob or FX.ix; deltas arriving mid-build or requiring scans are queued
--- and processed in sliced FX.work() steps.
 local function isPlaceholderItem(ent, id)
 	if not ent or not ent.texts or #ent.texts ~= 1 then return false end
 	return ent.texts[1].text == ("Item " .. id)
@@ -382,11 +358,11 @@ local function indexRecipeInto(ix, spell)
 end
 function FX.indexRecord(rec)
 	local ready = FX.namesDone and FX.ix
-	local ix, added = ready and FX.ix or nil, false
+	local ix = ready and FX.ix
 	local function addItem(id)
 		if type(id) ~= "number" or id <= 0 then return end
 		if ix then
-			if indexItemInto(ix, id) then added = true end
+			indexItemInto(ix, id)
 		else
 			FX.pendingItems = FX.pendingItems or {}
 			FX.pendingItems[id] = true
@@ -395,7 +371,7 @@ function FX.indexRecord(rec)
 	local function addRecipe(spell)
 		if type(spell) ~= "number" or spell <= 0 then return end
 		if ix then
-			if indexRecipeInto(ix, spell) then added = true end
+			indexRecipeInto(ix, spell)
 		else
 			FX.pendingRecipes = FX.pendingRecipes or {}
 			FX.pendingRecipes[spell] = true
@@ -434,16 +410,12 @@ function FX.indexRecord(rec)
 	if type(rec.list) == "table" then
 		for _, spell in ipairs(rec.list) do addRecipe(spell) end
 	end
-	if added then FX.regrow = true end
 end
 function FX.indexItemArrived(id)
 	if not (FX.waitIndexItems and FX.waitIndexItems[id]) then return false end
 	FX.waitIndexItems[id] = nil
 	if FX.namesDone and FX.ix then
-		if indexItemInto(FX.ix, id) then
-			FX.regrow = true
-			return true
-		end
+		return indexItemInto(FX.ix, id)
 	else
 		FX.pendingItems = FX.pendingItems or {}
 		FX.pendingItems[id] = true
@@ -462,12 +434,11 @@ end
 local function runPendingSync(pace)
 	local ix = FX.ix
 	if not ix then return true end
-	local changed = false
 	if FX.pendingItems then
 		local items = FX.pendingItems
 		FX.pendingItems = nil
 		for id in pairs(items) do
-			if indexItemInto(ix, id) then changed = true end
+			indexItemInto(ix, id)
 			pace()
 		end
 	end
@@ -475,34 +446,32 @@ local function runPendingSync(pace)
 		local recipes = FX.pendingRecipes
 		FX.pendingRecipes = nil
 		for spell in pairs(recipes) do
-			if indexRecipeInto(ix, spell) then changed = true end
+			indexRecipeInto(ix, spell)
 			pace()
 		end
 	end
 	if FX.pendingLocalItems then
 		FX.pendingLocalItems = nil
 		for id in pairs(FX.byItem or {}) do
-			if indexItemInto(ix, id) then changed = true end
+			indexItemInto(ix, id)
 			pace()
 		end
 	end
 	if FX.pendingSpells then
 		FX.pendingSpells = nil
 		for spell, r in pairs(C.Recipes or {}) do
+			FX.indexSpell(spell)
 			local key = "recipe:" .. spell
 			local have = ix.entries[key] ~= nil
 			local witnessed = FX.recipeWitness(spell) ~= nil
 			if witnessed and not have and r[1] then
 				C.Find.Set(ix, key, { name = { r[1] } })
-				changed = true
 			elseif not witnessed and have then
 				C.Find.Remove(ix, key)
-				changed = true
 			end
 			pace()
 		end
 	end
-	if changed then FX.regrow = true end
 	return true
 end
 local function referenceName(kind, id)
@@ -519,7 +488,7 @@ function FX.work(spent, pace)
 				local ids = C.Claims.ItemIds(pace)
 				for id in C.Claims.BaselineIds("item") do ids[id] = ids[id] or "reference"; pace() end
 				for id in pairs(FX.byItem) do ids[id] = true; pace() end
-				local ix = C.Find.Catalogue(ids, C.Recipes, C.Sources.ItemNames(), pace, FX.recipeWitness)
+				local ix = C.Find.Catalogue(ids, C.Recipes, C.Sources.ItemNames(), pace, FX.recipeWitness, FX.ix)
 				for _, kind in ipairs({"quest", "npc", "object"}) do
 					for id in C.Claims.BaselineIds(kind) do
 						local name = referenceName(kind, id)
@@ -539,7 +508,7 @@ function FX.work(spent, pace)
 		local ix = FX.namesJob()
 		C.LoadLog.namesMS = (C.LoadLog.namesMS or 0) + debugprofilestop() - start
 		if not ix then return end
-		FX.ix, FX.namesDone, FX.namesJob, FX.regrow = ix, true, nil, true
+		FX.namesDone, FX.namesJob = true, nil
 		if WC.StartupMark then WC.StartupMark("Item and recipe index ready") end
 	end
 	if not spent() and (FX.syncJob or hasPendingSync()) then
@@ -560,8 +529,7 @@ function FX.work(spent, pace)
 			if name then C.Find.Set(FX.ix, key, {name={name}}) else C.Find.Remove(FX.ix, key) end
 		end
 		if e then FX.answersOf(e) end
-		-- (a built index kept as records come asks nothing again: their rows are patched in place)
-		if start then FX.regrow = true end
+
 	end
 	if start then C.LoadLog.entriesMS = (C.LoadLog.entriesMS or 0) + debugprofilestop() - start end
 	local built = false
@@ -570,37 +538,41 @@ function FX.work(spent, pace)
 		built = not FX.built
 		FX.built = true
 		if built then
-			FX.settleOrder = FX.asked() or nil
+			if FX.asked() then C.BookStore.dirty('rerank'); C.BookStore.dirty('list') end
 			if WC.StartupMark then WC.StartupMark("Search index built") end
-		end
-	end
-	if FX.regrow and not FX.job then
-		FX.regrow = nil
-		local text = FX.want or FX.query
-		if text and text ~= "" then
-			FX.want = nil
-			FX.search(text)
-			if FX.job and FX.settleOrder then FX.job.rerank, FX.settleOrder = true, nil end
 		end
 	end
 end
 
--- The words typed: what matches them scored a slice a frame (FX.job; the reader "Finding matches"
--- names it), the words and rows shown until then the last ones whole (a list never empties or
--- reshuffles while it is scored: a first letter matched 1,232 things on the real journal, 41 ms in
--- one frame); then the hits, their count, and the first FX.SHOWN in the search's order (F.Before),
--- kept in a bounded heap as they are scored so no sort of them all is ever made. Asked again only
--- when the words change, or the order is taken anew (FX.rerank: the player moved, the page shown).
+-- A live query subscribes to its catalogue. A changed posting can add, replace
+-- or remove exactly one hit. A new query owns a separate result set.
+function FX.subscribe()
+	C.Find.Subscribe(FX.ix,function(key,e)
+		local j = FX.subscription
+		if not j then return end
+		if not j.hits[key] and not (e and C.Find.Matches(e,j.qs)) then return end
+		if not j.pending[key] then
+			j.pending[key] = true
+			if j.m then table.insert(j.m.keys,key) end
+		end
+		FX.job = j
+		C.BookStore.search()
+	end)
+end
+FX.subscribe()
 function FX.search(text)
 	text = (text or ""):match("^%s*(.-)%s*$")
 	if text == FX.want then return end
 	if text ~= FX.query then FX.pages = {} end
-	FX.want = text
-	if #C.Find.Words(text) == 0 then
-		FX.job, FX.query, FX.hits, FX.n, FX.top = nil, text, {}, 0, {}
+	FX.want,FX.prepared = text,nil
+	local words = C.Find.Words(text)
+	if #words == 0 then
+		FX.job, FX.subscription, FX.query, FX.hits, FX.n, FX.top = nil, nil, text, {}, 0, {}
 	else
 		-- what the words match is asked in the job's first slice, never in the keypress
-		FX.job = { text = text, i = 1, hits = {}, n = 0, heap = { after = FX.pages and FX.pages[#FX.pages] } }
+		FX.job = { text=text, qs=words, i=1, hits={}, rows={}, pending={}, n=0, heap={} }
+		FX.subscription = FX.job
+		C.BookStore.search()
 	end
 	return true
 end
@@ -612,9 +584,10 @@ function FX.page(step)
 end
 function FX.rerank()
 	if FX.query == "" or FX.job then return end
-	FX.want = nil
-	FX.search(FX.query)
-	FX.job.rerank = true
+	local j = FX.subscription
+	if not j then return end
+	j.rerank, j.rebuild, FX.job = true, true, j
+	C.BookStore.search()
 end
 -- the bounded heap: its root the worst kept (F.Before's last), at most FX.SHOWN
 function FX.heapUp(h, i)
@@ -766,16 +739,21 @@ end
 -- Keep an inverted index for nearest-service lookups. Recheck candidates on read.
 FX.ans = FX.ans or {}
 FX.services = FX.services or {}
+FX.serviceCounts = FX.serviceCounts or {}
 function FX.answersOf(e)
 	local a = FX.ans[e]
 	if a then return a end
 	a = {}
 	for _, p in ipairs(FX.PICKS) do
 		local r = FX.answers(e, p)
-		if r ~= "no" then a[p.key] = r end
-		if r == "yes" then fileUnder(FX.services, p.key, e) end
+		if r ~= "no" then
+			a[p.key] = r
+			local t = FX.serviceCounts[p.key] or {yes=0,unchecked=0}
+			FX.serviceCounts[p.key], t[r] = t,t[r]+1
+			fileUnder(FX.services,p.key,e)
+		end
 	end
-	FX.ans[e] = next(a) and a or nil
+	FX.ans[e] = a
 	return a
 end
 -- what would check need p's fact on a thing ("Open its shop"); nil for a need on services
