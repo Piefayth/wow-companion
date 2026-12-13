@@ -17,7 +17,7 @@ use std::{
 pub(crate) use wire::{ACTIVE, DETAIL, LABEL, PANEL, PREVIEW, STEPS, THOUGHT, Status, Step, View, clip};
 
 pub(crate) fn conversation(slot: &str) -> Option<u8> {
-    wow_companion_voice::Slot::CONVERSATIONS.iter().position(|s| s.key() == slot).map(|n| n as u8)
+    wow_companion_voice::Slot::conversation(slot).map(wow_companion_voice::Slot::index)
 }
 use wire::{Batch, CONVERSATIONS};
 
@@ -104,12 +104,17 @@ impl Cell {
     }
 }
 
-#[derive(Default)]
 struct Queue {
-    cells: [Cell; CONVERSATIONS],
+    cells: Vec<Cell>,
     first: usize,
     session: Option<u64>,
     earliest: Option<Instant>,
+}
+
+impl Default for Queue {
+    fn default() -> Self {
+        Self { cells: (0..CONVERSATIONS).map(|_| Cell::default()).collect(), first: 0, session: None, earliest: None }
+    }
 }
 
 impl Queue {
@@ -129,10 +134,13 @@ impl Queue {
     // Round robin over all producers, including partially sent snapshots.
     fn freeze(&mut self, slots: usize) -> Batch {
         let mut batch = Batch::default();
+        let lanes = self.cells.len() * 3;
         while self.cells.iter().any(Cell::dirty) {
-            let c = &mut self.cells[self.first / 3];
-            if !c.emit(self.first % 3, &mut batch, slots) { break }
-            self.first = (self.first + 1) % (CONVERSATIONS * 3);
+            for _ in 0..lanes {
+                let c = &mut self.cells[self.first / 3];
+                if !c.emit(self.first % 3, &mut batch, slots) { return batch }
+                self.first = (self.first + 1) % lanes;
+            }
         }
         batch
     }
@@ -378,18 +386,18 @@ mod tests {
     }
 
     #[test]
-    fn six_conversations_share_the_cursor() {
+    fn eighteen_conversations_share_the_cursor_across_six_frame_batches() {
         let mut q = Queue::default();
-        for (i, cell) in q.cells.iter_mut().enumerate() {
+        for (i, cell) in q.cells.iter_mut().take(18).enumerate() {
             let mut v = wire::example(i as u8);
             v.preview = "x".repeat(PREVIEW);
             cell.offer(v.clone());
             cell.panel(&v, vec![1; PANEL]);
         }
-        for i in 0..3 {
+        for i in 0..9 {
             assert_eq!(q.freeze(6).frames(1, 1+i, 1+6*i).unwrap().len(), 6);
         }
-        for cell in q.cells {
+        for cell in &q.cells[..18] {
             assert!(!cell.activity);
             assert_eq!(cell.chat, Some(wire::CHUNK));
             assert_eq!(cell.chunk, Some(1));

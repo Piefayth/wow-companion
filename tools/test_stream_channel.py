@@ -383,13 +383,16 @@ class Channel(unittest.TestCase):
         status, views, slices = g.decode(good, 1)
         self.assertEqual((status, views[1].lead, views[1].detail), (b"done", 2**53-1, text))
         self.assertGreater(slices, 1)
+        for i in range(6, 255):
+            status, views, _ = g.decode(packet(raw=ONE+record(i)), 1)
+            self.assertEqual((status, views[1].slot), (b"done", f"c{i-5}".encode()))
         self.assertEqual(packet()[-4:].hex(), "c0c1bf38")
         for off, val in enumerate([b"FSB1", 4, 2, 2, 2, 8, 1025, 1021]):
             fields = list(HEADER.unpack_from(good))
             fields[off] = val
             data = HEADER.pack(*fields) + good[19:-4]
             self.assertEqual(g.decode(data+crc(data), 1)[0], b"reject")
-        for off, val in enumerate([3, 6, 2**53, 0, 0, 0, 9, 8, 4, 1, 1, 1, 161, 113, 141, 9]):
+        for off, val in enumerate([3, 255, 2**53, 0, 0, 0, 9, 8, 4, 1, 1, 1, 161, 113, 141, 9]):
             if off == 4:
                 continue
             fields = list(PREFIX.unpack_from(record()))

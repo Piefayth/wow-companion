@@ -413,9 +413,9 @@ local methods = {
 	GetDisabledTexture = function(s) return makeRegion(s, "Texture") end,
 	SetDesaturated = function() end, SetHorizTile = function() end, SetVertTile = function() end,
 	SetJustifyH = function() end, SetJustifyV = function() end,
-	SetWordWrap = function() end, SetMaxLines = function() end, SetTextScale = function() end,
+	SetWordWrap = function() end, SetNonSpaceWrap = function() end, SetMaxLines = function() end, SetTextScale = function() end,
 	SetThickness = function() end, SetStartPoint = function() end, SetEndPoint = function() end,
-	SetBackdrop = function() end,
+	SetBackdrop = function() end, SetBackdropColor = function() end, SetBackdropBorderColor = function() end,
 	SetOwner = function() end, SetHyperlink = function() end,
 	SetPoint = function(s, ...)
 		checkProtected(s, "SetPoint")

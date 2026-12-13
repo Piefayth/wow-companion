@@ -171,11 +171,11 @@ fn publish(options: &[String]) {
     APPLIED.fetch_add(1, Ordering::SeqCst);
 }
 
-/// The talk button and each conversation's chord, as the options name them.
+/// Physical bindings. The picker resolves shortcuts to destinations on each press.
 struct Keys {
     talk: Option<pad::Bound>,
-    /// in `Slot::CHORDS` order, which is the order a tie goes to
-    chords: Vec<(Slot, pad::Bound)>,
+    /// in `pad::KEYS` order, which is the order a tie goes to
+    chords: Vec<(&'static str, pad::Bound)>,
 }
 
 impl Keys {
@@ -184,29 +184,28 @@ impl Keys {
         let (vid, pid) = pad.unwrap_or((0, 0));
         let bound = |key: &str| pad::bound(key, option(options, key), vid, pid);
         let mut chords = Vec::new();
-        for slot in Slot::CHORDS {
-            if let Some(each) = bound(slot.key())? {
-                chords.push((slot, each));
+        for &key in &pad::KEYS[1..] {
+            if let Some(each) = bound(key)? {
+                chords.push((key, each));
             }
         }
         Ok(Keys { talk: bound("talk")?, chords })
     }
 
-    /// The conversation the buttons held pick (the game's Pad.lua holds the same
-    /// rule): of the chords fully held, and holding `pressed` when a button was
-    /// just pressed, the one with the most buttons; a tie goes to the first.
-    fn pick(&self, held: impl Fn(&pad::Button) -> bool, pressed: Option<&pad::Button>) -> Option<Slot> {
-        let mut best: Option<&(Slot, pad::Bound)> = None;
+    /// Pick once per input sample. The longest newly completed chord wins,
+    /// with ties in binding order, independent of HID report order (Pad.lua).
+    fn pick(&self, held: impl Fn(&pad::Button) -> bool, pressed: Option<&[pad::Button]>) -> Option<&'static str> {
+        let mut best: Option<&(&'static str, pad::Bound)> = None;
         for each in &self.chords {
             let (_, chord) = each;
             if chord.presses.iter().all(&held)
-                && pressed.is_none_or(|press| chord.presses.contains(press))
+                && pressed.is_none_or(|new| new.iter().any(|press| chord.presses.contains(press)))
                 && best.is_none_or(|(_, most)| chord.presses.len() > most.presses.len())
             {
                 best = Some(each);
             }
         }
-        best.map(|(slot, _)| *slot)
+        best.map(|(key, _)| *key)
     }
 
     /// The keyboard keys and mouse buttons the keys hold: the ones read at every
@@ -329,45 +328,9 @@ impl Engine {
     }
 }
 
-/// Which conversation a clip is for: the chord held with the talk button.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Slot {
-    /// no chord
-    Main,
-    L1,
-    L2,
-    R1,
-    R2,
-    /// L2+R2 by default
-    Quick,
-    /// the words go straight to the chat box, no agent (L1+R1 by default)
-    Dictation,
-}
-
-impl Slot {
-    /// The conversations a request can be typed into (`tell`): all but dictation.
-    pub const CONVERSATIONS: [Slot; 6] = [Slot::Main, Slot::L1, Slot::L2, Slot::R1, Slot::R2, Slot::Quick];
-    /// The ones picked by a chord, each set as the option its `key` names.
-    const CHORDS: [Slot; 6] = [Slot::L1, Slot::L2, Slot::R1, Slot::R2, Slot::Quick, Slot::Dictation];
-
-    /// The conversation's name everywhere else ("" is the main one).
-    pub const fn key(self) -> &'static str {
-        match self {
-            Slot::Main => "",
-            Slot::L1 => "l1",
-            Slot::L2 => "l2",
-            Slot::R1 => "r1",
-            Slot::R2 => "r2",
-            Slot::Quick => "quick",
-            Slot::Dictation => "say",
-        }
-    }
-
-    /// A conversation's key as logs and files spell it: "main" for the main one ("").
-    pub fn named(key: &str) -> &str {
-        if key.is_empty() { "main" } else { key }
-    }
-}
+mod targets;
+pub use targets::{Roster, Slot};
+use targets::Picker;
 
 /// What the voice loop tells the companion, in the order it happens to a clip.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -403,7 +366,7 @@ impl Event<'_> {
 /// reads the keys (the settings page sets them by pressing, and a change of
 /// `speech` turns hearing on), and the talk button's hold does nothing.
 ///
-/// The talk button and the conversations' chords are the options `pad::KEYS`
+/// The talk button and the shortcut chords are the options `pad::KEYS`
 /// names, set by pressing them on the game's settings page (`BINDING`): pad
 /// buttons, keys or mouse buttons. On the two pad layouts we know they default
 /// to minus (Guide on an Xbox pad), which WoW ignores, the shoulders, L2+R2
@@ -486,7 +449,7 @@ pub fn listen(
     // the buttons held at the last read, to see one going down
     let mut was_down: Vec<pad::Button> = Vec::new();
     // the conversation the press is for (`Keys::pick`); None is the main one
-    let mut slot: Option<Slot> = None;
+    let mut picker = Picker::start(None);
     let mut pressed_at = Instant::now();
     // the opening pulse waits until a press has outlasted a tap: a tap (which
     // the game handles itself, opening the window) stays silent, and feeling
@@ -733,10 +696,9 @@ pub fn listen(
         }
         // only an engine hears: with speech off the hold is nothing of ours
         let talking = engine.is_some() && keys.talk.as_ref().is_some_and(|talk| talk.presses.iter().all(held)) && binding.is_none();
-        // the pick at the press, and the one a button pressed since the last
-        // read makes during the hold
-        let picked = keys.pick(held, None);
-        let pulled = pressed.iter().filter_map(|button| keys.pick(held, Some(button))).last();
+        let pick = if talking && (!holding || !pressed.is_empty()) {
+            keys.pick(held, holding.then_some(pressed.as_slice()))
+        } else { None };
         let held = talking;
         let (Some(engine), Some(mic)) = (&engine, &microphone) else {
             if held && !holding {
@@ -751,7 +713,7 @@ pub fn listen(
         match (held, holding) {
             (true, false) => {
                 pressed_at = Instant::now();
-                slot = picked;
+                picker = Picker::start(pick);
                 mic.start();
                 if let Engine::Streaming(feed) = engine {
                     let _ = feed.send(stream::Feed::Start { hotwords: stream::hotwords(&vocabulary()), rate: mic.rate });
@@ -763,7 +725,7 @@ pub fn listen(
                 println!("listening");
             }
             (false, true) => {
-                let slot = slot.unwrap_or(Slot::Main);
+                let slot = picker.slot;
                 mark(&format!("released {slot:?}"));
                 // the recording ends first, so the streaming engine's last piece
                 // is the last of the audio
@@ -820,10 +782,10 @@ pub fn listen(
                 }
             }
             (true, true) => {
-                // a button pressed during the hold picks again, and letting it go
-                // keeps the pick: a wrong pick is corrected by pressing another
-                if pulled.is_some() {
-                    slot = pulled;
+                if let Some(key) = pick {
+                    if picker.press(key) && rumbles {
+                        rumble(&[(0, PULSE_SOFT, PULSE_SOFT), (32, 0, 0)]);
+                    }
                 }
                 engine.feed(mic);
                 if rumbles && !pulsed && pressed_at.elapsed() >= TAP {
@@ -845,48 +807,52 @@ mod slot_tests {
     use super::{pad, Event, Keys, Slot};
 
     #[test]
-    fn every_slot_has_its_own_name_and_dictation_is_no_conversation() {
-        let all = [Slot::Main, Slot::L1, Slot::L2, Slot::R1, Slot::R2, Slot::Quick, Slot::Dictation];
-        let mut keys: Vec<&str> = all.iter().map(|slot| slot.key()).collect();
-        keys.sort();
-        keys.dedup();
-        assert_eq!(keys.len(), all.len());
-        assert!(!Slot::CONVERSATIONS.contains(&Slot::Dictation));
-        assert_eq!(Slot::Main.key(), "");
+    fn conversation_identity_is_bounded_and_excludes_dictation() {
+        for i in 0..Slot::COUNT {
+            let key = if i < 6 { ["main","l1","l2","r1","r2","quick"][i].to_owned() } else { format!("c{}", i-5) };
+            let slot = Slot::conversation(&key).unwrap();
+            assert_eq!(slot.index() as usize, i);
+            assert_eq!(slot.wire(), key);
+        }
+        for bad in ["say", "c0", "c01", "c250", "../c1"] { assert_eq!(Slot::conversation(bad), None); }
+        assert_eq!(Slot::MAIN.key(), "");
     }
 
     #[test]
     fn an_event_moves_to_another_slot_whole() {
-        assert_eq!(Event::Words(Slot::L2, "hi").for_slot(Slot::Dictation), Event::Words(Slot::Dictation, "hi"));
-        assert_eq!(Event::Notice("n").for_slot(Slot::Dictation), Event::Notice("n"));
+        assert_eq!(Event::Words(Slot::conversation("c9").unwrap(), "hi").for_slot(Slot::DICTATION), Event::Words(Slot::DICTATION, "hi"));
+        assert_eq!(Event::Notice("n").for_slot(Slot::DICTATION), Event::Notice("n"));
     }
 
     #[test]
     fn the_biggest_chord_held_picks_and_a_tie_goes_to_the_first() {
         // a DualSense's defaults: the shoulders, L2+R2 `quick`, L1+R1 dictation
         let keys = Keys::read(&[], Some((0x054c, 0x0ce6))).unwrap();
-        let button = |name: &str| keys.chords.iter().find(|(slot, _)| slot.key() == name).unwrap().1.presses[0];
+        let button = |name: &str| keys.chords.iter().find(|(slot, _)| *slot == name).unwrap().1.presses[0];
         let (l1, l2, r1, r2) = (button("l1"), button("l2"), button("r1"), button("r2"));
-        let pick = |held: &[pad::Button], pressed: Option<pad::Button>| keys.pick(|press| held.contains(press), pressed.as_ref());
+        let pick = |held: &[pad::Button], pressed: Option<pad::Button>| keys.pick(|press| held.contains(press), pressed.as_ref().map(std::slice::from_ref));
         assert_eq!(pick(&[], None), None);
-        assert_eq!(pick(&[r1], None), Some(Slot::R1));
-        assert_eq!(pick(&[l2, r2], None), Some(Slot::Quick));
-        assert_eq!(pick(&[l1, r1], None), Some(Slot::Dictation));
-        assert_eq!(pick(&[l1, r2], None), Some(Slot::L1));
-        assert_eq!(pick(&[l1, l2, r1, r2], None), Some(Slot::Quick));
+        assert_eq!(pick(&[r1], None), Some("r1"));
+        assert_eq!(pick(&[l2, r2], None), Some("quick"));
+        assert_eq!(pick(&[l1, r1], None), Some("say"));
+        assert_eq!(pick(&[l1, r2], None), Some("l1"));
+        assert_eq!(pick(&[l1, l2, r1, r2], None), Some("quick"));
         // during a hold: the chord the button just pressed completes
-        assert_eq!(pick(&[l2, r2], Some(r2)), Some(Slot::Quick));
-        assert_eq!(pick(&[l2, r2, l1], Some(l1)), Some(Slot::L1));
+        assert_eq!(pick(&[l2, r2], Some(r2)), Some("quick"));
+        assert_eq!(pick(&[l2, r2, l1], Some(l1)), Some("l1"));
+        for new in [[l1, r2], [r2, l1]] {
+            assert_eq!(keys.pick(|p| new.contains(p), Some(&new)), Some("l1"));
+        }
         // a chord set on the page is read the same way
         let options = ["say=10:0x20 PADPADDLE2".to_string()];
         let keys = Keys::read(&options, Some((0x054c, 0x0df2))).unwrap();
         let paddle = pad::Button::Pad(pad::Press { byte: 10, mask: 0x20 });
-        assert_eq!(keys.pick(|button| *button == paddle, None), Some(Slot::Dictation));
+        assert_eq!(keys.pick(|button| *button == paddle, None), Some("say"));
         // with no controller: keys and mouse buttons, read only where set
         let options = ["talk=vk:0x05 BUTTON4".to_string(), "l1=vk:0xa0 LSHIFT".to_string()];
         let keys = Keys::read(&options, None).unwrap();
         let shift = pad::Button::Key(0xa0);
-        assert_eq!(keys.pick(|button| *button == shift, None), Some(Slot::L1));
+        assert_eq!(keys.pick(|button| *button == shift, None), Some("l1"));
         assert_eq!(keys.keyboard(), [0x05, 0xa0]);
         assert_eq!(keys.chords.len(), 1);
     }

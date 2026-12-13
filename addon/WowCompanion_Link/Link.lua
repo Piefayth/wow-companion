@@ -29,7 +29,7 @@
 --                               engines, mics: the inputs Windows lists now), or
 --                               nil while it has said none
 --   WC.Link.Status()            that last status message itself
--- Bus messages sent: TALK_DOWN and TALK_UP (the talk button's press and release), TALK_HOLD (the press outlasted a tap),
+-- Bus messages sent: TALK_DOWN and TALK_UP (the talk button's press and release),
 -- JOB_MESSAGE(inbox) (a handled message that names a job or lists jobs: their
 -- states for whoever keeps them), LINK_STEP(step, ok, outcome) (a follow-up step
 -- ran), MAILBOX_JOBS(jobs), COMPANION_STATUS(inbox).
@@ -92,19 +92,14 @@ local current
 -- press and release, so a tap is told from a hold: a tap is the Companion
 -- button's (WC.Tap.Fire, Core's Tap.lua), a hold does nothing here (the PC's
 -- push-to-talk, its clip named by the PC's `heard`). TALK_DOWN and TALK_UP go
--- out on both edges (the chat wheel's ring), TALK_HOLD once a press has
--- outlasted a tap (the PC's own line, crates/voice TAP: it is talking now).
+-- out on both edges so the board and chat wheel can follow the hold.
 local TAP_MAX = 0.35
 local downAt
 local fightTap
 local function talkEdge(keystate)
 	if keystate == "down" then
-		local at = GetTime()
-		downAt = at
+		downAt = GetTime()
 		WC.Send("TALK_DOWN")
-		C_Timer.After(TAP_MAX, function()
-			if downAt == at then WC.Send("TALK_HOLD") end
-		end)
 		return
 	end
 	local held = downAt and GetTime() - downAt
@@ -230,6 +225,7 @@ local lastStatus = {}
 function handlers.status(inbox)
 	if inbox.mic ~= nil then mic = inbox.mic and true or false end
 	lastStatus = inbox
+	WC.Conversations.Apply(inbox.settings)
 	local talk = type(inbox.settings) == "table" and inbox.settings.talk
 	if talk then WC.AfterCombat(function() writeTalkBinding(binding(talk)) end) end
 	WC.Send("COMPANION_STATUS", inbox)

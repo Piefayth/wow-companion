@@ -106,7 +106,7 @@ pub(crate) fn retire(slot: &str, lead: u64, attempt: u32) {
 }
 
 struct Queue {
-    progress: [Cell; 6],
+    progress: [Cell; voice::Slot::COUNT],
     waiting: Vec<Pending>,
     /// A batch is being delivered (taken off `waiting`, its bell not yet silent).
     delivering: bool,
@@ -115,7 +115,7 @@ struct Queue {
     closed: bool,
 }
 
-static QUEUE: Mutex<Queue> = Mutex::new(Queue { progress: [const { Cell { latest: None, retired: None } }; 6], waiting: Vec::new(), delivering: false, closed: false });
+static QUEUE: Mutex<Queue> = Mutex::new(Queue { progress: [const { Cell { latest: None, retired: None } }; voice::Slot::COUNT], waiting: Vec::new(), delivering: false, closed: false });
 static MOVED: std::sync::Condvar = std::sync::Condvar::new();
 
 fn queue() -> std::sync::MutexGuard<'static, Queue> {
@@ -179,7 +179,7 @@ pub(crate) fn start(addons: &Path, spawn: impl Fn(&str, Box<dyn FnOnce() + Send>
                 Out::Line(line) => post(&addons, line),
                 Out::Now(msg) => send(&msg),
                 Out::Dictation { job, words } => {
-                    let slot = voice::Slot::Dictation.key();
+                    let slot = voice::Slot::DICTATION.key();
                     match crate::ledger::dictate(job) {
                         Ok(true) => send(&crate::message::dictated(&words).int("job", job).text("slot", slot).text("state", "answered")),
                         Ok(false) => {}

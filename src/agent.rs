@@ -99,8 +99,7 @@ pub struct Session {
     answered: Option<std::time::Instant>,
     /// where the game, its saved variables and this project are (setup), in every request's prompt
     pub setup: String,
-    /// which conversation this is: "" for the main one, else the trigger held
-    /// with the talk button ("l1", "l2", "r1", "r2"), each kept in its own file
+    /// Stable key for the conversation and its files. Main uses the empty string.
     pub slot: String,
 }
 

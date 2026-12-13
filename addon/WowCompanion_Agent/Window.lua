@@ -778,8 +778,7 @@ local function buildTabs(frame, messages)
 	-- the d-pad scrolls the chat (WindowKeys.lua): the arrows are the mouse's
 	WC.MarkIgnored(up)
 	WC.MarkIgnored(down)
-	-- the conversations in the band (ConvList.lua)
-	WC.Companion.ConvList(frame, well)
+	WC.Companion.ConvList(frame, well, WowCompanion_ViewSlot())
 
 	-- each message's own panel (Jobs.lua) docks at the bottom of the chat
 	frame.chatWell = chatWell

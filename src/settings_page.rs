@@ -14,52 +14,37 @@ use wow_companion_settings::Settings;
 
 use crate::{agent::engine, message::Msg};
 use wow_companion_pad as pad;
-use wow_companion_voice as voice;
+use wow_companion_voice::{self as voice, Roster, Slot};
 
 const FEEDBACK: [&str; 3] = ["rumble", "beep", "both"];
 const SPEECH: [&str; 3] = ["whisper", "streaming", "none"];
 
-struct Conversation {
-    slot: &'static str,
-    default: &'static str,
-    name: &'static str,
-    wire: &'static str,
-    dev_load: &'static str,
-}
-
-macro_rules! conversation {
-    ($slot:literal, $wire:literal, $default:literal) => {
-        Conversation {
-            slot: $slot,
-            default: $default,
-            name: concat!("name_", $wire),
-            wire: $wire,
-            dev_load: concat!("dev_load_", $wire),
-        }
-    };
-}
-
-const CONVERSATIONS: &[Conversation] = &[
-    conversation!("", "main", "Main"),
-    conversation!("l1", "l1", "Two"),
-    conversation!("l2", "l2", "Three"),
-    conversation!("r1", "r1", "Four"),
-    conversation!("r2", "r2", "Five"),
-    conversation!("quick", "quick", "Six"),
-];
 const NAME_MAX: usize = 16;
 
-/// A conversation's name: the player's (renamed from its menu in the game), else its default.
+fn default_name(slot: &str) -> String {
+    match slot {
+        "" => "Main".into(), "l1" => "Two".into(), "l2" => "Three".into(),
+        "r1" => "Four".into(), "r2" => "Five".into(), "quick" => "Six".into(),
+        _ => slot.strip_prefix('c').map_or_else(|| slot.to_owned(), |n| format!("Chat {n}")),
+    }
+}
+
 pub(crate) fn name(slot: &str) -> String {
     named(&Settings::load(), slot)
 }
 
 pub(crate) fn named(file: &Settings, slot: &str) -> String {
-    CONVERSATIONS.iter().find(|c| c.slot == slot).map_or(slot, |c| file.get(c.name).unwrap_or(c.default)).to_owned()
+    file.get(&format!("name_{}", Slot::named(slot))).map_or_else(|| default_name(slot), str::to_owned)
 }
 
 pub(crate) fn dev_load(file: &Settings, slot: &str) -> bool {
-    CONVERSATIONS.iter().any(|c| c.slot == slot && file.get(c.dev_load) == Some("on"))
+    file.get(&format!("dev_load_{}", Slot::named(slot))) == Some("on")
+        && Roster::read(file).active.iter().any(|s| s.key() == slot)
+}
+
+fn active(file: &Settings, wire: &str) -> Result<Slot, String> {
+    Roster::read(file).active.into_iter().find(|s| s.wire() == wire)
+        .ok_or_else(|| "There is no such open conversation.".into())
 }
 
 /// A name as kept: letters, digits and a little punctuation (it goes into TOML,
@@ -74,15 +59,68 @@ fn clean(raw: &str) -> String {
 /// `name_<conversation> <name>` written into `file`; empty, or the default,
 /// gives back the default. No two conversations share a name.
 fn rename(file: &mut Settings, key: &str, value: &str) -> Result<(), String> {
-    let Some(c) = CONVERSATIONS.iter().find(|c| c.name == key) else {
-        return Err("There is no such conversation.".to_string());
-    };
-    let name = clean(value);
-    let name = if name.is_empty() { c.default.to_string() } else { name };
-    if CONVERSATIONS.iter().any(|other| other.slot != c.slot && named(file, other.slot).to_lowercase() == name.to_lowercase()) {
+    let slot = active(file, key.strip_prefix("name_").unwrap())?;
+    assign_name(file, &Roster::read(file), slot, value)
+}
+
+fn assign_name(file: &mut Settings, roster: &Roster, slot: Slot, value: &str) -> Result<(), String> {
+    let used: std::collections::HashSet<_> = roster.active.iter().chain(&roster.archived)
+        .filter(|s| **s != slot).map(|s| named(file, s.key()).to_lowercase()).collect();
+    let default = default_name(slot.key());
+    let mut name = clean(value);
+    if name.is_empty() {
+        name = default.clone();
+        if slot.key().starts_with('c') && used.contains(&name.to_lowercase()) {
+            let n = (1..).find(|i| !used.contains(&format!("chat {i}"))).unwrap();
+            name = format!("Chat {n}");
+        }
+    }
+    if used.contains(&name.to_lowercase()) {
         return Err(format!("Another conversation is already called {name}."));
     }
-    file.set(key, if name == c.default { "" } else { &name });
+    file.set(&format!("name_{}", slot.wire()), if name == default { "" } else { &name });
+    Ok(())
+}
+
+fn tab(file: &mut Settings, action: &str, value: &str) -> Result<(), String> {
+    let mut roster = Roster::read(file);
+    let (wire, arg) = value.split_once(' ').unwrap_or((value, ""));
+    let missing = || "There is no such conversation.".to_string();
+    match action {
+        "new" => {
+            let slot = roster.next().ok_or("All conversation IDs are in use. Restore an archived chat.")?;
+            if slot.wire() != wire { return Err("The conversation list has changed. Try again.".into()); }
+            assign_name(file, &roster, slot, arg)?;
+            roster.active.push(slot);
+        }
+        "restore" => {
+            let i = roster.archived.iter().position(|s| s.wire() == wire).ok_or_else(missing)?;
+            roster.active.push(roster.archived.remove(i));
+        }
+        _ => {
+            let i = roster.active.iter().position(|s| s.wire() == wire).ok_or_else(missing)?;
+            let slot = roster.active[i];
+            match action {
+                "archive" if slot != Slot::MAIN => {
+                    if crate::ledger::busy(slot.key()) || voice::HOLDING.load(std::sync::atomic::Ordering::Relaxed) {
+                        return Err("Finish talking and wait for the conversation to finish first.".into());
+                    }
+                    roster.archived.push(roster.active.remove(i));
+                }
+                "left" if i > 0 => roster.active.swap(i, i - 1),
+                "right" if i + 1 < roster.active.len() => roster.active.swap(i, i + 1),
+                "pin" if slot != Slot::MAIN && (arg == "off" || pad::KEYS[1..6].contains(&arg)) => {
+                    for (key, pinned) in roster.pins {
+                        if slot == pinned { file.set(&format!("pin_{key}"), "off"); }
+                    }
+                    if arg != "off" { file.set(&format!("pin_{arg}"), wire); }
+                    return Ok(());
+                }
+                _ => return Err("That conversation change is unavailable.".into()),
+            }
+        }
+    }
+    roster.save(file);
     Ok(())
 }
 
@@ -144,7 +182,7 @@ fn agent_status(file: &Settings, wire: &str, fallback: &str) -> Msg {
 
 /// The catalog describes the choices once. Each slot also carries its raw model
 /// (including a custom ID) and the effective model when the default is known.
-fn conversations(mut settings: Msg, file: &Settings, fallback: &str) -> Msg {
+fn conversations(settings: Msg, file: &Settings, roster: &Roster, fallback: &str) -> Msg {
     let catalog = engine::catalogs().map(|e| {
         let models = e.models.iter().map(|(id, short, _)| Msg::table().text("id", id).text("short", short)).collect();
         let mut efforts: Vec<_> = e.efforts.iter().map(|s| s.to_string()).collect();
@@ -152,15 +190,14 @@ fn conversations(mut settings: Msg, file: &Settings, fallback: &str) -> Msg {
         Msg::table().text("cli", e.cli).text("label", e.label).list("models", models)
             .texts("efforts", efforts)
     }).collect();
-    let mut agents = Vec::new();
-    for c in CONVERSATIONS {
-        settings = settings.text(c.dev_load, if dev_load(file, c.slot) { "on" } else { "off" });
-        if let Some(name) = file.get(c.name) {
-            settings = settings.text(c.name, name);
-        }
-        agents.push(agent_status(file, c.wire, fallback));
-    }
-    settings.list("catalog", catalog).list("agents", agents)
+    let agents = roster.active.iter().map(|&slot| {
+        let pin = roster.pins.iter().find(|p| p.1 == slot).map_or("", |p| p.0);
+        agent_status(file, slot.wire(), fallback).text("name", &named(file, slot.key())).text("pin", pin)
+            .text("devLoad", if dev_load(file, slot.key()) { "on" } else { "off" })
+    }).collect();
+    let archived = roster.archived.iter().map(|s| Msg::table().text("slot", s.wire()).text("name", &named(file, s.key()))).collect();
+    let settings = if let Some(next) = roster.next() { settings.text("nextSlot", next.wire()) } else { settings };
+    settings.list("catalog", catalog).list("agents", agents).list("archived", archived)
 }
 
 /// Sent on connection, when settings or inputs change, and in reply to edits.
@@ -175,7 +212,10 @@ pub(crate) fn status(mic: bool, mics: &[String]) -> Msg {
         settings = settings.text("mic", mic);
     }
     settings = settings.texts("engines", running.engines).texts("mics", mics.to_vec());
-    let settings = conversations(settings, &Settings::load(), &running.agent);
+    let file = Settings::load();
+    let roster = Roster::read(&file);
+    let settings = conversations(settings, &file, &roster, &running.agent);
+    roster.publish();
     let mut msg = Msg::new("status").flag("mic", mic).msg("settings", settings);
     if let Some(binding) = voice::active_capture() {
         msg = msg.text("binding", &binding);
@@ -331,12 +371,12 @@ mod tests {
     #[test]
     fn permission_round_trips_for_only_the_selected_conversation() {
         let mut file = Settings::default();
-        for slot in voice::Slot::CONVERSATIONS {
-            let key = format!("dev_load_{}", voice::Slot::named(slot.key()));
+        for slot in Roster::read(&file).active {
+            let key = format!("dev_load_{}", slot.wire());
             assert!(!dev_load(&file, slot.key()));
             set_conversation(&mut file, &key, "on").unwrap();
             let saved = Settings::parse(&file.render()).unwrap();
-            for other in voice::Slot::CONVERSATIONS {
+            for other in Roster::read(&file).active {
                 assert_eq!(dev_load(&saved, other.key()), slot == other);
             }
             assert!(set_conversation(&mut file, &key, "yes").is_err());
@@ -344,6 +384,10 @@ mod tests {
             assert_eq!(file.get(&key), None);
         }
         assert!(set_conversation(&mut file, "dev_load_say", "on").is_err());
+        for invalid in ["main", "say", "c1", "other"] {
+            file.set(&format!("dev_load_{invalid}"), "on");
+            assert!(!dev_load(&file, invalid));
+        }
     }
 
     #[test]
@@ -359,9 +403,9 @@ mod tests {
                     let saved = Settings::parse(&file.render()).unwrap();
                     let choice = engine::selection(&saved, "main");
                     assert_eq!((choice.cli, choice.model.unwrap_or_default(), choice.effort.unwrap_or_default()), (e.cli, model, effort));
-                    let status = conversations(Msg::table(), &saved, "fallback").lua();
+                    let status = conversations(Msg::table(), &saved, &Roster::read(&saved), "fallback").lua();
                     let active = agent_status(&saved, "main", "fallback").lua();
-                    assert!(status.contains(&active));
+                    assert!(status.contains(active.trim_end_matches(" }")));
                     for (key, value) in [("cli", e.cli), ("model", model), ("short", short), ("icon", e.icon)] {
                         assert!(active.contains(&format!("{key} = {value:?}")), "{active}");
                     }
@@ -404,14 +448,81 @@ mod tests {
     }
 
     #[test]
+    fn only_main_must_stay_open_and_full_rosters_never_recycle_archives() {
+        let mut file = Settings::default();
+        for wire in ["l1", "l2", "r1", "r2", "quick"] { tab(&mut file, "archive", wire).unwrap(); }
+        assert!(tab(&mut file, "archive", "main").is_err());
+        assert_eq!(Roster::read(&file).active, [Slot::MAIN]);
+        file.set("conversations", "main -c249");
+        assert!(tab(&mut file, "new", "c250").is_err());
+        tab(&mut file, "restore", "c249").unwrap();
+        assert_eq!(Roster::read(&file).active[1].index(), 254);
+    }
+
+    #[test]
+    fn generated_names_do_not_block_creation_or_overwrite_an_existing_name() {
+        let mut file = Settings::default();
+        file.set("name_main", "CHAT 1");
+        assert!(tab(&mut file, "new", "c1 Chat 1").is_err());
+        assert_eq!(file.get("conversations"), None);
+        tab(&mut file, "new", "c1").unwrap();
+        tab(&mut file, "new", "c2").unwrap();
+        assert_eq!((named(&file, "c1"), named(&file, "c2")), ("Chat 2".into(), "Chat 3".into()));
+    }
+
+    #[test]
+    fn upgraded_tabs_keep_their_keys_settings_and_archived_history_owners() {
+        let mut file = Settings::parse(r#"
+            name_l1 = "Addons"
+            name_l2 = "Trade"
+            name_r1 = "Misc"
+            name_r2 = "Guide"
+            agent_model_l2 = "custom"
+        "#).unwrap();
+        let names = |f: &Settings| Roster::read(f).active.iter().map(|s| named(f, s.key())).collect::<Vec<_>>();
+        assert_eq!(names(&file), ["Main", "Addons", "Trade", "Misc", "Guide", "Six"]);
+        for i in 1..=10 {
+            set_conversation(&mut file, "tab_new", &format!("c{i}")).unwrap();
+        }
+        assert_eq!(names(&file)[15], "Chat 10");
+        set_conversation(&mut file, "name_c10", "Raids").unwrap();
+        set_conversation(&mut file, "tab_left", "c10").unwrap();
+        set_conversation(&mut file, "tab_pin", "c10 l1").unwrap();
+        set_conversation(&mut file, "dev_load_c10", "on").unwrap();
+        let e = engine::catalogs().find(|e| !e.efforts.is_empty()).unwrap();
+        let model = e.models.iter().find(|m| !m.0.is_empty()).unwrap().0;
+        set_conversation(&mut file, "agent_cli_c10", &format!("{} {model}", e.cli)).unwrap();
+        set_conversation(&mut file, "agent_effort_c10", e.efforts[0]).unwrap();
+        assert_eq!(names(&file)[14], "Raids");
+        for (key, value) in [("tab_archive","main"), ("tab_new","c10"), ("tab_pin","c10 say"), ("agent_model_c11",""), ("name_c9","raids")] {
+            let before = file.clone();
+            assert!(set_conversation(&mut file, key, value).is_err());
+            assert_eq!(file, before);
+        }
+        set_conversation(&mut file, "tab_archive", "c10").unwrap();
+        let mut file = Settings::parse(&file.render()).unwrap();
+        assert!(!names(&file).contains(&"Raids".into()));
+        assert!(!dev_load(&file, "c10"));
+        assert!(set_conversation(&mut file, "name_c10", "Other").is_err());
+        assert_eq!(Roster::read(&file).next().unwrap().wire(), "c11");
+        set_conversation(&mut file, "tab_restore", "c10").unwrap();
+        let saved = Settings::parse(&file.render()).unwrap();
+        assert_eq!(names(&saved)[15], "Raids");
+        let agent = engine::selection(&saved, "c10");
+        assert_eq!((agent.cli, agent.model, agent.effort), (e.cli, Some(model), Some(e.efforts[0])));
+        assert_eq!(engine::selection(&saved, "l2").model, Some("custom"));
+        assert!(dev_load(&saved, "c10"));
+        assert_eq!(Roster::read(&saved).pins[0].1.key(), "c10");
+        assert_eq!(crate::stream::conversation("c10"), Some(15));
+    }
+
+    #[test]
     fn every_conversation_has_a_name_and_the_game_the_same_defaults() {
-        let slots: Vec<&str> = voice::Slot::CONVERSATIONS.iter().map(|slot| slot.key()).collect();
-        assert_eq!(CONVERSATIONS.iter().map(|c| c.slot).collect::<Vec<_>>(), slots);
         let lua = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("addon/WowCompanion_Link/Conversations.lua");
         let lua = std::fs::read_to_string(lua).unwrap();
         let line = lua.lines().find(|line| line.starts_with("local DEFAULTS")).expect("Conversations.lua's DEFAULTS");
-        for c in CONVERSATIONS {
-            let (slot, default) = (c.slot, c.default);
+        for c in Roster::read(&Settings::default()).active {
+            let (slot, default) = (c.key(), default_name(c.key()));
             let key = if slot.is_empty() { "[\"\"]".to_string() } else { slot.to_string() };
             assert!(line.contains(&format!("{key} = \"{default}\"")), "{line} lacks {key} = {default:?}");
         }
@@ -423,7 +534,7 @@ mod tests {
 fn set_agent(file: &mut Settings, key: &str, value: &str) -> Result<(), String> {
     let invalid = || format!("{key} cannot be {value:?}.");
     let (field, wire) = key.strip_prefix("agent_").and_then(|s| s.split_once('_')).ok_or_else(invalid)?;
-    if !CONVERSATIONS.iter().any(|c| c.wire == wire) { return Err(invalid()); }
+    active(file, wire)?;
     let saved = engine::selection(file, wire);
     let (cli, model) = match field {
         "cli" => value.split_once(' ').unwrap_or((value, "")),
@@ -448,11 +559,13 @@ fn set_agent(file: &mut Settings, key: &str, value: &str) -> Result<(), String> 
 }
 
 fn set_conversation(file: &mut Settings, key: &str, value: &str) -> Result<(), String> {
+    if let Some(action) = key.strip_prefix("tab_") { return tab(file, action, value); }
     if key.starts_with("agent_") { return set_agent(file, key, value); }
     if key.starts_with("name_") {
         return rename(file, key, value);
     }
-    if CONVERSATIONS.iter().any(|c| c.dev_load == key) && matches!(value, "on" | "off") {
+    if let Some(wire) = key.strip_prefix("dev_load_").filter(|_| matches!(value, "on" | "off")) {
+        active(file, wire)?;
         file.set(key, if value == "on" { value } else { "" });
         return Ok(());
     }
@@ -462,12 +575,16 @@ fn set_conversation(file: &mut Settings, key: &str, value: &str) -> Result<(), S
 /// Save conversation settings immediately. Voice changes are acknowledged by the voice loop.
 pub(crate) fn set(key: &str, value: &str) -> Option<Msg> {
     let value = value.trim();
-    if key.starts_with("name_") || key.starts_with("dev_load_") || key.starts_with("agent_") {
+    if key.starts_with("tab_") || key.starts_with("name_") || key.starts_with("dev_load_") || key.starts_with("agent_") {
         let saved = Settings::update(|file| set_conversation(file, key, value).map_err(std::io::Error::other));
         return Some(match saved {
             Ok(_) => {
                 println!("  settings page: {key} = {value:?}");
-                current()
+                let msg = current();
+                if matches!(key, "tab_new" | "tab_restore") {
+                    let field = if key == "tab_new" { "created" } else { "restored" };
+                    msg.text(field, value.split_whitespace().next().unwrap())
+                } else { msg }
             }
             Err(why) => refuse("set", key, &why.to_string()),
         });

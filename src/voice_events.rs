@@ -20,10 +20,10 @@ use crate::{
 const GATHER: Duration = Duration::from_millis(500);
 
 pub(crate) fn on(companion: &Companion, agents: bool, event: Event) -> io::Result<()> {
-    let dictation = Slot::Dictation.key();
+    let dictation = Slot::DICTATION.key();
     // dictation only: every clip is dictation's (its words to the chat box,
     // its notices as dictation's)
-    let event = if agents { event } else { event.for_slot(Slot::Dictation) };
+    let event = if agents { event } else { event.for_slot(Slot::DICTATION) };
     match event {
         // the voice loop's own news (a reconnected headset), for the window
         Event::Notice(text) => deliver(Out::Line(Line::new("", "error", text))),
@@ -33,13 +33,13 @@ pub(crate) fn on(companion: &Companion, agents: bool, event: Event) -> io::Resul
         // hearing line carries the id). A clip let go while another of its
         // conversation is still being gathered joins it; dictation's never join,
         // each is sent as it comes back.
-        Event::Released(slot) => match jobs::hear(slot.key(), slot != Slot::Dictation) {
+        Event::Released(slot) => match jobs::hear(slot.key(), slot != Slot::DICTATION) {
             (id, true) => deliver(Out::Now(Msg::new("heard").int("job", id).text("slot", slot.key()).text("state", State::Hearing.name()))),
             (_, false) => Ok(()),
         },
         // dictation's clip came back empty: its job ends, said as dictation's
         // own notice (it is no conversation's), named so its wait ends
-        Event::Empty(Slot::Dictation, why) => {
+        Event::Empty(Slot::DICTATION, why) => {
             let mut notice = Msg::new("notice").text("text", why);
             if let Some(job) = jobs::empty(dictation) {
                 notice = notice.int("job", job).text("slot", dictation).text("state", State::Failed.name());
@@ -57,13 +57,13 @@ pub(crate) fn on(companion: &Companion, agents: bool, event: Event) -> io::Resul
         }
         // never released, so no job; dictation's is said in the main conversation
         Event::Unheard(slot, why) => {
-            let conversation = if slot == Slot::Dictation { "" } else { slot.key() };
+            let conversation = if slot == Slot::DICTATION { "" } else { slot.key() };
             deliver(Out::Line(Line::new(conversation, "error", why)))
         }
         // L1+R1: dictation, no agent. Sent at once (no gathering): the words
         // go into the chat box (or wait for it) as said, on the channel picked
         // on the chat wheel (the addon adds it)
-        Event::Words(Slot::Dictation, text) => {
+        Event::Words(Slot::DICTATION, text) => {
             // its clip's job ends answered with the message that carries the words
             let Some((job, _)) = jobs::words(dictation, text) else {
                 println!("  dropped: dictation cancelled while being heard");
@@ -72,12 +72,12 @@ pub(crate) fn on(companion: &Companion, agents: bool, event: Event) -> io::Resul
             deliver(Out::Dictation { job, words: text.to_owned() })
         }
         Event::Words(slot, text) => {
-            let slot = slot.key().to_string();
+            let slot = slot.key();
             // Gathered, not sent at once: the player often lets go before they
             // are finished, and a second press within GATHER of the last clip
             // adds to the same request instead of starting another. The job
             // collects the words (src/jobs.rs).
-            let Some((job, first)) = jobs::words(&slot, text) else {
+            let Some((job, first)) = jobs::words(slot, text) else {
                 println!("  dropped: cancelled while being heard");
                 return Ok(());
             };
@@ -100,8 +100,8 @@ pub(crate) fn on(companion: &Companion, agents: bool, event: Event) -> io::Resul
                     }
                 };
                 voice::mark("gathered");
-                if let Err(err) = companion.submit(crate::ledger::Submission::Voice(job), &slot, Sender::Player, &text) {
-                    let _ = deliver(Out::Line(Line::new(&slot, "error", &format!("Request not accepted: {err}")).job(job, State::Failed)));
+                if let Err(err) = companion.submit(crate::ledger::Submission::Voice(job), slot, Sender::Player, &text) {
+                    let _ = deliver(Out::Line(Line::new(slot, "error", &format!("Request not accepted: {err}")).job(job, State::Failed)));
                 }
             });
             Ok(())

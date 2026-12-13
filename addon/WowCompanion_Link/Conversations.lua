@@ -1,15 +1,10 @@
--- The conversations, as the PC keys them (src: voice::Slot): "" is Main, then
--- l1, l2, r1, r2 (each picked by its chord held with the talk button) and quick.
--- Dictation is "say", no conversation. The one list in game, in Link: the Agent
--- and Link read it from here. Each has the name the player gives it (Rename, from
--- its menu or an agent's step), which the companion keeps in its settings
--- (`name_main`, `name_l2`...: src/settings_page.rs, with these defaults) and
--- shows in its status; unset, the default (Main, Two, Three, Four, Five, Six).
--- Model choices and names both come from status. Only the PC commits edits.
+-- PC status owns the ordered list. A slot stays the key of its history,
+-- draft and model when moved, pinned, closed or restored.
 local DEFAULTS = { [""] = "Main", l1 = "Two", l2 = "Three", r1 = "Four", r2 = "Five", quick = "Six" }
 
 WC.Conversations = {
-	-- in the order the window lists them
+	pins = { l1 = "l1", l2 = "l2", r1 = "r1", r2 = "r2", quick = "quick" },
+	archived = {},
 	list = { "", "l1", "l2", "r1", "r2", "quick" },
 	DICTATION = "say",
 	MAX_NAME = 16, -- the companion keeps no more
@@ -20,15 +15,44 @@ function WC.Conversations.Wire(slot)
 	return (slot == nil or slot == "") and "main" or slot
 end
 
+local C = WC.Conversations
+
+-- Install one snapshot before notifying any status listeners. Each Talk hold
+-- keeps its own references to the list and shortcuts it started with.
+function C.Apply(settings)
+	if not (settings and settings.agents) then return end
+	local list, pins = {}, {}
+	for i, a in ipairs(settings.agents) do
+		local slot = a.slot == "main" and "" or a.slot
+		list[i] = slot
+		settings["dev_load_" .. a.slot] = a.devLoad
+		if a.pin and a.pin ~= "" then pins[a.pin] = slot end
+	end
+	C.list, C.pins, C.archived = list, pins, settings.archived
+end
+
+function C.Edit(action, slot, arg)
+	local text = "set tab_" .. action .. " " .. C.Wire(slot)
+	WowCompanion_Strip.Command(text .. (arg and " " .. arg or ""), function(read)
+		if not read then WC.Say(WC.Link.Unheard() or "The companion did not read the conversation change.") end
+	end)
+end
+
+function C.New()
+	local settings = WC.Link.Settings()
+	if not settings or WC.Link.Unheard() then return WC.Say(WC.Link.Unheard() or "Waiting for settings.") end
+	if not settings.nextSlot then return WC.Say("All conversation IDs are in use. Restore an archived chat.") end
+	C.Edit("new", settings.nextSlot)
+end
+
 -- the name a player reads
 function WC.Conversations.Label(slot)
-	local settings = WC.Link and WC.Link.Settings()
-	local named = settings and settings["name_" .. WC.Conversations.Wire(slot)]
-	return type(named) == "string" and named or DEFAULTS[slot or ""] or tostring(slot)
+	local a = C.Agent(slot)
+	return a and a.name or DEFAULTS[slot or ""] or tostring(slot)
 end
 
 function WC.Conversations.Agent(slot)
-	local settings = WC.Link.Settings()
+	local settings = WC.Link and WC.Link.Settings and WC.Link.Settings()
 	local wire = WC.Conversations.Wire(slot)
 	for _, agent in ipairs(settings and settings.agents or {}) do
 		if agent.slot == wire then return agent end
@@ -77,7 +101,7 @@ end
 
 WC.Module("Conversations"):On("COMPANION_STATUS", function(inbox)
 	local refused = type(inbox.set) == "table" and inbox.set
-	if refused and (tostring(refused.key):find("^name_") or tostring(refused.key):find("^agent_")) then
+	if refused and (tostring(refused.key):find("^name_") or tostring(refused.key):find("^agent_") or tostring(refused.key):find("^tab_")) then
 		WC.Say(tostring(refused.error))
 	end
 end)

@@ -6,7 +6,7 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 ## Talking to it
 
 - **Push to talk** (SHIPS). Hold the talk button, speak; the words go to the agent and the answer arrives in game. Speech is recognised locally (Whisper on GPU or streaming on CPU); the text goes to Claude.
-- **Conversations** (SHIPS). Talk + L1/L2/R1/R2 each reach a separate conversation that runs in parallel, and L2+R2 a sixth; each picks its own engine and model in settings.toml. They survive restarts and compact themselves, even while idle.
+- **Conversations** (SHIPS). Create, rename, reorder, archive and restore tabs in Chat. Each conversation keeps its own history, model and effort. Hold Talk for Main or use one of five voice shortcuts. Repeat a shoulder to browse the tabs and release Talk to send to the name on the board.
 - **Cost.** Each request is a `claude -p` run on the player's subscription: Opus at medium effort by default, up to 60 turns, auto-continued up to 3 more rounds (`CONTINUES`, `src/requests.rs`).
 - **Agent with full PC access** (SHIPS). Claude Code with shell, files, web and no permission prompts, run from the release folder, so it can edit the companion's own addons and code (`src/agent.rs` header, README "Note").
 

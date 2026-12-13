@@ -447,6 +447,81 @@ local function models(slot, parent)
 	draw()
 end
 
+local function shortcuts(frame, slot, parent)
+	local list = {}
+	local c = WC.Conversations
+	for _, key in ipairs({ "l1", "l2", "r1", "r2", "quick" }) do
+		local glyphs = {}
+		for i, button in ipairs(WC.Pad.Chord(key)) do glyphs[i] = WowCompanion_Glyph(button) end
+		local target = c.pins[key]
+		local label = glyphs[1] and table.concat(glyphs, " + ") or key:upper()
+		local current = target and c.Label(target) or "Free"
+		list[#list + 1] = { label .. " · " .. current, function()
+			c.Edit("pin", slot, key)
+		end, off = WC.Link.Unheard }
+	end
+	list[#list + 1] = { "Unpin", function() c.Edit("pin", slot, "off") end, off = WC.Link.Unheard }
+	show(list, frame.chatWell, frame, parent)
+end
+
+local function restore(frame, parent, start)
+	local list, archived = {}, WC.Conversations.archived
+	local function page(at)
+		return { at < start and "Previous" or "Next", function() restore(frame, parent, at) end }
+	end
+	if start > 1 then list[1] = page(start - 10) end
+	for i = start, math.min(start + 9, #archived) do
+		local a = archived[i]
+		list[#list + 1] = { a.name, function() WC.Conversations.Edit("restore", a.slot) end, off = WC.Link.Unheard }
+	end
+	if start + 10 <= #archived then list[#list + 1] = page(start + 10) end
+	show(list, frame.chatWell, frame, parent)
+end
+
+local function organize(frame, slot, parent)
+	local list, c = {}, WC.Conversations
+	local function backHere() organize(frame, slot, parent) end
+	if slot ~= "" then
+		list[1] = { "Voice shortcut", function() shortcuts(frame, slot, backHere) end }
+	end
+	for i, key in ipairs(c.list) do
+		if key == slot then
+			if i > 1 then list[#list + 1] = { "Move left", function() c.Edit("left", slot) end } end
+			if i < #c.list then list[#list + 1] = { "Move right", function() c.Edit("right", slot) end } end
+		end
+	end
+	if #c.archived > 0 then
+		list[#list + 1] = { "Restore archived", function() restore(frame, backHere, 1) end }
+	end
+	if slot ~= "" then
+		list[#list + 1] = { "Hold to archive", function() c.Edit("archive", slot) end, hold = WC.HOLD }
+	end
+	show(list, frame.chatWell, frame, parent)
+end
+
+local function personalize(list, slot, parent)
+	local active = WC.Conversations.Agent(slot)
+	if active then
+		local at = #list + 1
+		list[at] = { "Model · " .. WC.Conversations.ModelName(active),
+			function() models(slot, function() parent(at) end) end, off = WC.Link.Unheard }
+	end
+	if WC.Companion.CanRename() then
+		list[#list + 1] = { "Rename", function() WC.Companion.Rename(slot) end, noCombat = true, off = WC.Link.Unheard }
+	end
+	return active
+end
+
+local function setup(selected)
+	local frame = WC.Companion.built()
+	if not frame or not frame.chatWell:IsVisible() or (not WC.Mouse() and not WC.IsFocused(frame)) then return end
+	local slot = WowCompanion_ViewSlot()
+	local list = { { "Use " .. WC.Conversations.Label(slot), function() end } }
+	personalize(list, slot, setup)
+	follow()
+	show(list, frame.chatWell, frame, nil, selected)
+end
+
 local function openMore(selected)
 	local frame = WC.Companion.window()
 	if not frame then return end
@@ -462,23 +537,19 @@ local function openMore(selected)
 	local last = WC.Transcript.LastMessage and WC.Transcript.LastMessage(frame.messages)
 	if last then list[#list + 1] = { "Copy last message", function() WC.Transcript.CopyText(last) end, noCombat = true } end
 	for _, entry in ipairs(WC.Transcript.LinksInView(frame.messages.scroll)) do list[#list + 1] = entry end
-	local active = WC.Conversations.Agent(slot)
-	if active then
+	list[#list + 1] = { "+ New", WC.Conversations.New, off = WC.Link.Unheard }
+	if personalize(list, slot, openMore) then
 		local at = #list + 1
-		list[at] = { "Model · " .. WC.Conversations.ModelName(active),
-			function() models(slot, function() openMore(at) end) end, off = WC.Link.Unheard }
-	end
-	if WC.Companion.CanRename() then
-		list[#list + 1] = { "Rename", function() WC.Companion.Rename(slot) end, noCombat = true, off = WC.Link.Unheard }
+		list[at] = { "Organize tabs", function() organize(frame, slot, function() openMore(at) end) end, off = WC.Link.Unheard }
 	end
 	list[#list + 1] = { "Compact", function()
 		WowCompanion_Strip.Command("compact " .. WC.Conversations.Wire(slot))
 		WC.Say(("%s compacts: its answer says the new size"):format(name))
 	end, off = WC.Link.Unheard }
-	list[#list + 1] = { "Start over", function()
+	list[#list + 1] = { "Hold to start over", function()
 		WowCompanion_Strip.Command("fresh " .. WC.Conversations.Wire(slot))
 		WC.Say(("%s starts over: chat cleared, the conversation forgotten"):format(name))
-	end, off = WC.Link.Unheard }
+	end, off = WC.Link.Unheard, hold = WC.HOLD }
 	if WC.Panel then
 		local open = WC.Panel.IsOpen(slot)
 		local hist = WC.Panel.HistoryCount(slot)
@@ -508,7 +579,8 @@ WC.ConvMenu = {
 	Close = close,
 	Back = back,
 	Models = models,
-	Show = function(list, row, owner) follow() show(list, row, owner) end,
+	Setup = setup,
+	Show = function(list, row, owner, parent) follow() show(list, row, owner, parent) end,
 	More = function() openMore() end,
 	Step = step,
 	CrossDown = function()

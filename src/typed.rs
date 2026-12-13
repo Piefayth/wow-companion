@@ -136,10 +136,10 @@ pub(crate) fn receive(root: &Path, mut dispatch: impl FnMut(&str, &str, Sender, 
     })
 }
 
-/// A conversation by its name ("main" for the main one), as `voice::Slot` keys it.
+/// A new command can only target an open conversation.
 pub(crate) fn conversation(named: &str) -> Option<&'static str> {
-    let named = named.to_lowercase();
-    voice::Slot::CONVERSATIONS.iter().map(|slot| slot.key()).find(|key| *key == named || (key.is_empty() && named == "main"))
+    let slot = voice::Slot::conversation(named)?;
+    voice::Roster::read(&wow_companion_settings::Settings::load()).active.contains(&slot).then(|| slot.key())
 }
 
 /// An `ask` command's words: the line after "WCCMD <nonce> ask <slot> ", trimmed;
@@ -166,11 +166,10 @@ mod command_tests {
 
 /// `tell <conversation> <words>` (Dev's) and an agent's `strip --then` (the
 /// companion's): a typed request for the running companion, from another
-/// process. The conversation is one of `voice::Slot`'s, by its name ("main" for
-/// the main one).
+/// process.
 pub(crate) fn tell(from: Sender, slot: &str, words: &str) -> io::Result<()> {
     let slot = conversation(slot)
-        .ok_or_else(|| io::Error::other(format!("no conversation {:?}: main, l1, l2, r1, r2 or quick", slot.to_lowercase())))?;
+        .ok_or_else(|| io::Error::other(format!("no conversation {:?}", slot.to_lowercase())))?;
     if words.trim().is_empty() { return Err(io::Error::other("empty typed request")); }
     submit(&wow_companion_settings::made_dir()?.join("typed"), &typed_file(from, slot, words))?;
     println!("left for the companion: [{}] {words}", wow_companion_voice::Slot::named(&slot));

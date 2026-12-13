@@ -70,15 +70,12 @@ end
 -- window (Jobs.lua); while the companion is not heard, "waiting" with no seconds
 -- (Work's `away`). Nothing here keeps a state of its own.
 -- "chat" is not a conversation: its row says a line is waiting for the chat box
-local SLOT_ORDER = { "chat" }
-for i, slot in ipairs(WC.Conversations.list) do table.insert(SLOT_ORDER, i, slot) end
 local function slotLabel(slot)
 	return slot == "chat" and "Chat" or WC.Conversations.Label(slot)
 end
 local renderPending
 local pendingTimed = WC.Perf.Wrap("Agent pending", function() renderPending() end)
--- the Companion key held (TALK_DOWN to TALK_UP): `slot` the conversation the
--- chord names now, `at` when it was pressed, `on` once it is a hold (TALK_HOLD)
+-- The board tracks the selected destination throughout a press.
 local talking = _G["WCTalkingWatch"] or CreateFrame("Frame", "WCTalkingWatch")
 talking:Hide()
 -- the last reply or error per conversation, shown in its row for a while
@@ -109,15 +106,15 @@ renderPending = function()
 		local b = tonumber(colour:sub(5, 6), 16) / 255
 		return { slotLabel(slot), state, WC.Clip(detail or "", 90), r, g, b }
 	end
-	-- while the Companion key is held: talking, and where it will go (the
-	-- last trigger pulled in the hold, as the PC picks it)
 	if talking.on then
 		local dictation = talking.slot == WC.Conversations.DICTATION
-		lines[#lines + 1] = row(dictation and "chat" or talking.slot, "ff8080",
+		lines[1] = row(dictation and "chat" or talking.slot, "ff8080",
 			("talking %ds"):format(math.floor(now - talking.at)),
-			dictation and ("let go to put it in chat: " .. WC.ChatChannel.Name()) or "let go to send it here")
+			dictation and ("Release for " .. WC.ChatChannel.Name()) or talking.latch:Hint())
 	end
-	for _, slot in ipairs(SLOT_ORDER) do
+	local list = WC.Conversations.list
+	for i = 1, talking.on and 0 or #list + 1 do
+		local slot = list[i] or "chat"
 		local heard, running = work(slot)
 		local action = running and running.text and running.text:gsub("[\r\n]", " "):gsub("|", "||")
 		local done = recent[slot]
@@ -144,12 +141,12 @@ renderPending = function()
 	end
 	local chatInView = frame ~= nil and WC.PanelShown(frame) and (frame.currentTab or 1) == 1
 	if #lines > 0 then
-		if not chatInView then
-			-- the hint says how to open the window; with it open there is none
+		if talking.on or not chatInView then
+			-- During Talk the board stays visible even over the Chat page.
 			local key = WC.Link.TalkKey()
 			local hint = (not frame or not WC.PanelShown(frame))
 				and (key and ("tap %s to read"):format(WowCompanion_Glyph(key)) or "open the Companion window to read")
-			toastBoard(lines, hint or nil)
+			toastBoard(lines, talking.on and "Release to send" or hint or nil)
 		else
 			toastBoard(nil)
 		end
@@ -163,10 +160,7 @@ end
 K.renderPending = renderPending
 
 -- Kept in SavedVariables, so it is written on /reload or logout like everything else.
--- Conversations: the talk button alone is the main one
--- (""), and with a trigger held each of L1, L2, R1, R2 is its own. Every line
--- remembers which it belongs to; the window shows one at a time, picked with the
--- buttons above the transcript, and a slot with news it has not shown glows.
+-- Lines and unread state follow stable IDs, independent of tab order.
 K.viewSlot = K.viewSlot or ""
 -- which conversations have news not yet looked at, kept in SavedVariables so a
 -- reload does not forget a reply waiting in another conversation. Read through this, since WowCompanionAgentDB exists only once loaded.
@@ -193,31 +187,20 @@ local function engineLabel(slot)
 	return agent and (agent.label or agent.cli) or "Claude"
 end
 K.quotas, K.quotaAt = K.quotas or {}, K.quotaAt or 0
+local function tabMark(key)
+	if talking.on and talking.slot == key then return "|A:voicechat-icon-mic:16:16|a" end
+	local heard, running = work(key)
+	if heard then return "|cff9ad5ff" .. WC.Jobs.Age(heard.since) .. "s|r" end
+	if running and running.away then return "|cff9d9d9dwait|r" end
+	if running then return "|cffb0b0b0" .. WC.Jobs.Age(running.since) .. "s|r" end
+	if unreadSet()[key] then return WC.Style.GOOD .. "new|r" end
+end
+
 local function paintConversations()
 	local frame = K.logWindow
 	if not (frame and frame.convButtons) then return end
 	for key, button in pairs(frame.convButtons) do
-		-- each conversation shows its own progress in its chord's place: the
-		-- mic while it is talked to, the seconds while its agent works, "new"
-		-- once it answered
-		local heard, running = work(key)
-		local word
-		if talking.on and talking.slot == key then
-			-- the Companion key is held with this conversation's chord: the
-			-- board's mark for talking (Board.lua), Blizzard's voice chat mic
-			word = "|A:voicechat-icon-mic:16:16|a"
-		elseif heard then
-			-- Whisper still has this conversation's clip
-			word = "|cff9ad5ff" .. WC.Jobs.Age(heard.since) .. "s|r"
-		elseif running and running.away then
-			word = "|cff9d9d9dwaiting|r"
-		elseif running then
-			word = "|cffb0b0b0" .. WC.Jobs.Age(running.since) .. "s|r"
-		elseif unreadSet()[key] then
-			word = WC.Style.GOOD .. "new|r"
-		end
-		button.Paint(slotLabel(key), word)
-		if button.selected then button.selected:SetShown(key == K.viewSlot) end
+		button.Paint(slotLabel(key), tabMark(key))
 	end
 	local agent = WC.Conversations.Agent(K.viewSlot)
 	local engine = agent and agent.cli or "claude"
@@ -323,6 +306,7 @@ function WowCompanion_SetConversation(slot)
 	K.viewSlot = slot or ""
 	local frame = logFrame()
 	if not frame then return end
+	if frame.showConversation then frame.showConversation(K.viewSlot) end
 	frame.selectAsk(K.viewSlot)
 	setUnread(K.viewSlot, false)
 	if WC.Panel and WC.Panel.OnConversation then WC.Panel.OnConversation(K.viewSlot, previous) end
@@ -607,18 +591,17 @@ talking:SetScript("OnUpdate", WC.Perf.Wrap("Agent talking", function(self)
 	end
 end))
 bus:On("TALK_DOWN", function()
+	local settings = WC.Link.Settings()
+	if not settings or settings.speech == "none" then return end
 	talking.latch = WC.Pad.Latch()
 	talking.at, talking.slot = GetTime(), talking.latch.slot
-	talking:Show()
-end)
--- shown only once the press is a hold: a tap opens the window, it says nothing
-bus:On("TALK_HOLD", function()
 	talking.on = true
+	talking:Show()
 	renderPending()
 end)
 bus:On("TALK_UP", function()
 	talking:Hide()
-	talking.slot, talking.on = nil, nil
+	talking.slot, talking.on, talking.latch = nil, nil, nil
 	renderPending()
 end)
 -- Drafts are scoped to a Mail launch. Only JOB_MESSAGE can finish it.
@@ -635,7 +618,19 @@ end)
 bus:On("JOBS_CHANGED", function() renderPending() end)
 bus:On("MAILBOX_JOBS", function(jobs) if WC.Jobs then WC.Safely("jobs Mail", WC.Jobs.Mail, jobs) end end)
 -- Repaint conversation names, model and usage together on every applied edit.
-bus:On("COMPANION_STATUS", function() renderPending() end)
+bus:On("COMPANION_STATUS", function(inbox)
+	local selected = inbox.created or inbox.restored or K.viewSlot
+	local found
+	for _, slot in ipairs(WC.Conversations.list) do if slot == selected then found = true break end end
+	if not found then selected = "" end
+	if selected ~= K.viewSlot then
+		WowCompanion_SetConversation(selected)
+		if inbox.created and not WC.ConvMenu.Open() then WC.ConvMenu.Setup() end
+		return
+	end
+	if K.logWindow and K.logWindow.showConversation then K.logWindow.showConversation(selected) end
+	renderPending()
+end)
 WC.Board.SetPoster(function(slot, text, opts) return WowCompanion_Recent(slot, text, opts) end)
 for kind, fn in pairs(handlers) do WC.Link.Handle(kind, fn) end
 
@@ -649,13 +644,17 @@ slash("log", function() toggleWindow() end)
 WC.Companion = WC.Companion or {}
 local companion = WC.Companion
 companion.LOG_KEEP = LOG_KEEP
+companion.tabMark = tabMark
 companion.remember = remember
 companion.window = logFrame
 companion.modules = effectiveModules
 companion.engineLabel = engineLabel
 companion.replySlot = replySlot
 function companion.built() return K.logWindow end
-function companion.seen(slot) setUnread(slot or "", false) end
+function companion.seen(slot)
+	setUnread(slot or "", false)
+	paintConversations()
+end
 function companion.compacting(slot)
 	local c = contextSet()[slot or ""]
 	return c and c.compacting or false

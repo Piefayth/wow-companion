@@ -13,7 +13,8 @@
 //! `feedback`, `chat`, `mic`, `cue`, `volume`, `agent`, `speech` (`whisper`,
 //! `streaming` or `none`; unset is none: requests are typed), `model` (the
 //! Whisper model file) and `stream_model` (the streaming model's folder); and
-//! the names the player gave conversations (`name_main`, `name_l2`..., renamed
+//! the tab order (`conversations`, space-separated keys, archived keys prefixed
+//! with `-`), optional `pin_<chord>` destinations, and conversation names (`name_main`, `name_l2`..., renamed
 //! in the game: the companion's settings_page.rs). Each conversation's `agent_cli_<key>`,
 //! `agent_model_<key>` and `agent_effort_<key>` apply on its next request
 //! (src/agent/engine.rs and its modules). Also

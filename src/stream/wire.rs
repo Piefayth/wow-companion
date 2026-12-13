@@ -4,7 +4,9 @@ use crate::agent::Tool;
 use flate2::{Compression, write::ZlibEncoder};
 use std::io::{self, Write};
 
-pub const CONVERSATIONS: usize = 6;
+// The destination byte is independent of the six-frame publication budget.
+// 0..=5 retain their original IDs, 6..=254 are c1..=c249, 255 is dictation.
+pub const CONVERSATIONS: usize = wow_companion_voice::Slot::COUNT;
 pub const CAPACITY: u16 = 8192;
 const PLAIN: usize = 1024;
 pub const WIRE: usize = 1020;
@@ -172,7 +174,7 @@ pub struct Batch(Vec<Vec<u8>>);
 
 impl Batch {
     pub fn push(&mut self, record: &[u8], slots: usize) -> bool {
-        if self.0.last().is_none_or(|b| b.len() + record.len() > WIRE) {
+        if self.0.last().is_none_or(|b| b[0] == 0x80 + 18 || b.len() + record.len() > WIRE) {
             if self.0.len() == slots { return false }
             self.0.push(vec![0x80]);
         }
@@ -268,6 +270,19 @@ pub fn example(conv: u8) -> View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_records_split_at_the_decoder_limit_even_when_bytes_remain() {
+        let mut batch = Batch::default();
+        for i in 0..108 {
+            assert!(batch.push(&example(i).activity(), 6));
+        }
+        assert!(!batch.push(&example(108).activity(), 6));
+        assert!(batch.0.iter().all(|b| b[0] == 0x80 + 18 && b.len() <= WIRE));
+        assert_eq!(batch.frames(1, 1, 1).unwrap().len(), 6);
+        assert!(example(254).valid());
+        assert!(!example(255).valid());
+    }
 
     #[test]
     fn golden_raw() {

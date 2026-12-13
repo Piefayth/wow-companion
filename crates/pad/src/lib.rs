@@ -103,8 +103,7 @@ impl fmt::Display for Button {
     }
 }
 
-/// The companion's keys: the talk button, then each conversation's chord (the
-/// voice loop's `Slot` names them).
+/// Talk, five reassignable voice shortcuts in tie order, then dictation.
 pub const KEYS: [&str; 7] = ["talk", "l1", "l2", "r1", "r2", "quick", "say"];
 
 /// A key's buttons, held together (one for most keys): as read here and by

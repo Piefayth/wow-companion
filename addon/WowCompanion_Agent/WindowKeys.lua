@@ -331,13 +331,18 @@ end
 
 local tabPrevBtn, tabNextBtn, dirLeftBtn, dirRightBtn, backBtn, squareBtn, triBtn
 
+local talkHeld = false
+local voice = WC.Module("WindowVoice")
+voice:On("TALK_DOWN", function() talkHeld, K.spoiled = true, true end)
+voice:On("TALK_UP", function() talkHeld = false end)
+
 local function shoulderClick(key, dir)
 	return function(_, _, down)
 		local w = built()
 		if down then
 			if not activeFocus(w) then return end
 			if WC.ConvMenu and WC.ConvMenu.Open() then return end
-			K.held, K.spoiled = key, othersDown(key)
+			K.held, K.spoiled = key, talkHeld or othersDown(key)
 		elseif K.held == key then
 			local tap = not K.spoiled and not othersDown(key)
 			K.held = nil
