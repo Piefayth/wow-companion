@@ -79,6 +79,9 @@ WC = {
 		House = function() return house end, TITLE = {},
 	},
 	Trade = { Post = POST, Listings = function() return LISTINGS end, Lengths = function() return { "2 Hours", "8 Hours", "24 Hours" } end,
+		LookKey = function(id) return nil, id end,
+		LookFailed = function(id) return FAIL == id end,
+		Fresh = function(id) if LOOK and id == LOOK.id then return LOOK end end,
 		CanPost = function() return true end },
 	AuctionLength = { For = function() return 2 end },
 	SettingsPage = { Add = function() end },
@@ -127,6 +130,14 @@ def main():
     """)
     want("the plan: all of a commodity, one of an item, the unpriced, the kept; nothing bound",
          plan(), "Ring q1 max2 post len2 | Leather q25 max25 post len2 | Heirloom q1 max1 keep len2 | Oddity q1 max1 no price len1")
+
+    lua.execute('LOOK = { id=1, full=true, rows={{each=73}} }')
+    assert lua.eval('WC.AuctionPlan()[2].p') == 73
+    lua.execute('LOOK.rows={} WCAuctionPost("Leather")')
+    assert not len(lua.eval("POSTS")) and "Leather q25 max25 no price" in plan()
+    lua.execute('LOOK=nil FAIL=1 WCAuctionPost("Leather")')
+    assert not len(lua.eval("POSTS")) and "Leather q25 max25 no price" in plan()
+    lua.execute('FAIL=nil SAID={}')
 
     # the player's own: how many, how long, a price for what has none
     lua.execute('WC.AuctionUnits("Leather", 8) WC.AuctionUnits("Ring", 9) WC.AuctionLasts("Leather", 3) WC.AuctionAsking("Oddity", 250)')

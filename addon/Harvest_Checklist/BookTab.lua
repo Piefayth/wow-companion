@@ -285,20 +285,15 @@ function UI.patch(keys)
 	return true
 end
 
--- The last dated quote belongs to this visit until a complete reply replaces it.
+-- A refresh retires the previous quote, including when the house never answers.
 function UI.priceVisit(place, refresh)
-	local last = MK.visit
 	if WC.InCombat() then
-		if last and last.place ~= place then MK.visit = nil end
+		if refresh or MK.visit and MK.visit.place ~= place then MK.visit = nil end
 		UI.deferredQuote = place
 		return
 	end
 	UI.deferredQuote = nil
 	MK.priceVisit(place, refresh)
-	local q = MK.visit
-	if q and last and q.place == last.place and q.house == last.house and q.id == last.id and not q.look then
-		q.look = last.look
-	end
 end
 WC.KeptEvents("HarvestChecklist/Price", "PLAYER_REGEN_ENABLED", function()
 	if UI.page and UI.page:IsVisible() and UI.deferredQuote == nav:Top().place then UI.priceVisit(UI.deferredQuote, true) end

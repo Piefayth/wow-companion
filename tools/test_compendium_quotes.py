@@ -87,15 +87,15 @@ local function reload() u.cross.Plain(refresh) end
 reload();stable();state("Reading listings");assert(not WC.Row.Action(row("price:refresh")))
 assert(#pending==3); local changed=pending[3]
 reload();assert(#pending==3,"old action reissued request")
-assert(MK.visit.look and MK.visit.look.at==t)
-changed.done(nil,"timeout");stable();state("25c each")
-assert(row("head:price").right==stamp)
+assert(not MK.visit.look and row("head:price").right=="Listings")
+changed.done(nil,"timeout");stable();state("No current quote")
+assert(row("head:price").right=="Listings" and u.facts[1]:GetText()=="Listings: No current quote")
 local function retry() u.cross.Plain(row("price:refresh"));return pending[#pending] end
 answer(retry(),t,nil,0,true);stable();state("None listed")
 answer(retry(),t,nil,nil,true);stable();state("No buyout seen")
-answer(retry(),t,nil,0,false);stable();state("No buyout seen")
+answer(retry(),t,nil,0,false);stable();state("No current quote")
 answer(retry(),t,nil,4,true);stable();state("No buyout")
-retry().done({id=102,house=HOUSE,at=t,total=0,partial=true,rows={}});stable();state("No buyout")
+retry().done({id=102,house=HOUSE,at=t,total=0,partial=true,rows={}});stable();state("No current quote")
 local abandoned=retry();chart(102)
 answer(abandoned,t,90,1,true); assert(MK.visit.wait)
 local latest=pending[#pending]

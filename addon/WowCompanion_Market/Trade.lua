@@ -303,8 +303,8 @@ reads = WC.ReadModel.New({
 })
 -- T.Look(itemID, onDone, key): onDone(text, look) once the house answered, or (text) with why not; key
 -- (optional) one version's exact item key (a bag item's), its look kept as T.As(key) (else the item's
--- ID); the bus says AH_LOOK(as) as a look is kept: at each batch of a first look, at the end of one
--- asked again over a look held (that one shown whole meanwhile); T.Looking(as) while one is being read.
+-- ID). AH_LOOK(as) announces each batch or a failure. Fresh is this visit's latest request only;
+-- Looking(as) includes queued reads and incomplete requests.
 -- T.Browse({ words, filters }): the house asked what it lists (filters: a category's itemClassFilters); T.Browsed() -> { [itemID] = { up, low,
 -- at } } this visit, the bus saying AH_BROWSED as each browse ends. T.Fresh(itemID, seconds), T.Stale(itemID).
 -- T.Live(itemID, house) -> the newest look (any age), this visit's browse of it; T.LiveText(itemID, house)
@@ -320,9 +320,9 @@ function T.LookKey(id, loc)
 	if ok and key then return key, T.As(key) end
 	return nil, id
 end
--- T.LookItem(itemID, onDone): every version's listings (each browsed version key's look; equipment not
--- browsed yet browsed for by name first), onDone(look, why); T.FreshItem(itemID, seconds) them read
--- together, nil unless each is fresh; T.LookingItem(itemID), T.FailedItem(itemID) as Looking and LookFailed
+-- T.LookItem(itemID, onDone): every version's listings (equipment browsed anew by name first),
+-- onDone(look, why); T.FreshItem(itemID, seconds) merges current batches, partial until complete.
+-- T.LookingItem(itemID), T.FailedItem(itemID) as Looking and LookFailed.
 T.LookItem, T.FreshItem, T.LookingItem, T.FailedItem = reads.LookItem, reads.FreshItem, reads.LookingItem, reads.FailedItem
 -- T.LookFailed(itemID) -> { why, at } when its last look this visit read nothing (unanswered, not sent)
 T.LookFailed = reads.Failed

@@ -433,7 +433,8 @@ local function previewContents()
 				chartFilters(top)
 			end
 		else
-			rows = MK.priceRows(f)
+			-- A listing check owns the price. The scan remains in the history graph.
+			rows = q and {} or MK.priceRows(f)
 			if top.place.kind == "thing" and top.place.key:match("^recipe:") then
 				rows.heading = P.thingName("item:" .. item)
 			end

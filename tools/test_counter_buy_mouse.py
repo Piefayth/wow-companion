@@ -92,7 +92,7 @@ def main():
         LOOK=nil; rows=draw()
         assert(ACT.action.cant and rows[1].detail=="Checking stock" and rows[1].widget.text=="3")
         local blocked=ACT; blocked.action.fn(); assert(not CALL)
-        LOOK,FAILED=stock,{[4234]={why="no answer"}}; rows=draw()
+        LOOK,FAILED=stock,{[4234]={why="no answer"}}; ANSWER_ITEM(4234); rows=draw()
         assert(ACT.action.cant and rows[1].detail=="Read failed" and rows[1].widget.text=="3")
         LOOK,FAILED=stock,nil; rows=draw()
         local old=ACT

@@ -31,8 +31,13 @@ LEVELS, HELD_DATA = {}, {}
 function ah.MakeItemKey(id) return { itemID = id, itemLevel = HELD_DATA[id] ~= false and LEVELS[id] or 0 } end
 function S_release(id) local fn = HELD_DATA[id] HELD_DATA[id] = nil fn() end
 -- 11970 (a ring) is equipment
-function ah.GetItemKeyInfo(key) return { isEquipment = key.itemID == 11970 or key.itemID == 11971 } end
+function ah.GetItemKeyInfo(key) return { isCommodity = commodity[key.itemID] ~= nil, isEquipment = key.itemID == 11970 or key.itemID == 11971 } end
+S.cached = {}
+local as = WC.ReadModel.As
+function ah.HasSearchResults(key) return S.cached[as(key)] == true end
 local asked -- the key of the last item search
+function ah.RefreshCommoditySearchResults(id) query("RefreshCommoditySearchResults", id) end
+function ah.RefreshItemSearchResults(key) asked = key query("RefreshItemSearchResults", as(key)) end
 function ah.SendSearchQuery(key, sorts, separate) asked = key ASKED_LEVEL = key.itemLevel query("SendSearchQuery", key.itemID) end
 local function answered(key)
 	local out = {}

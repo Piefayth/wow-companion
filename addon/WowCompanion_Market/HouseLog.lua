@@ -27,6 +27,7 @@ local POST = { "AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_POST_WARNING", "A
 local SENDS = {
 	ReplicateItems = { "REPLICATE_ITEM_LIST_UPDATE" },
 	SendSearchQuery = SEARCH, RequestMoreCommoditySearchResults = SEARCH, RequestMoreItemSearchResults = SEARCH,
+	RefreshCommoditySearchResults = SEARCH, RefreshItemSearchResults = SEARCH,
 	SendBrowseQuery = BROWSE, RequestMoreBrowseResults = BROWSE,
 	QueryOwnedAuctions = { "OWNED_AUCTIONS_UPDATED" },
 	QueryBids = { "BIDS_UPDATED" },
