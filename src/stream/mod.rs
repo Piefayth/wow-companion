@@ -404,7 +404,7 @@ mod tests {
         let mut sections = Vec::new();
         let mut frames = Vec::new();
         for revision in 1..=3 {
-            sections.push(json!({"kind":"list","entries":[{"label":"x".repeat(500)}]}));
+            sections.push(json!({"kind":"list","entries":[{"to":format!("item:{revision}"),"label":"x".repeat(500)}]}));
             let bytes = crate::agent::panel::draft(&json!({"title":"Growing","sections":sections})).unwrap();
             q.cells[0].panel(&v, bytes);
             frames.extend(q.freeze(6).frames(1, revision, frames.len() as u16 + 1).unwrap());
@@ -424,7 +424,7 @@ mod tests {
         v.preview = "Growing 🚀\n".repeat(180);
         let panel = crate::agent::panel::draft(&serde_json::json!({"title":"Live","sections":[
             {"kind":"facts","rows":[{"kind":"count","label":"Found","n":42}]},
-            {"kind":"list","entries":[{"label":"a".repeat(1500)}]}
+            {"kind":"list","entries":[{"to":"item:8170","label":"a".repeat(1500)}]}
         ]})).unwrap();
         q.cells[0].offer(v.clone());
         q.cells[0].panel(&v, panel);

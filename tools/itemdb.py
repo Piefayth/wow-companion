@@ -997,13 +997,13 @@ def provenance(ids):
 
 def pack():
     """addon/WowCompanion_Items/Data.lua written again: every item a source names, a line each in one long
-    string sorted by id, "\n<id>\t<name>\t<quality>\t<the level it needs>" (a value no source says
+    string sorted by id, "\n<id>\t<name>\t<quality>\t<required level>\t<icon ID or 0>" (a value no source says
     empty), which Items.lua's Get searches by halving."""
     c = _load()
     rows = sorted((i, it) for i, it in c["rows"].items() if it.name)
     show = lambda v: "" if v is None else str(v)  # noqa: E731
-    lines = ["%d\t%s\t%s\t%s" % (i, it.name, show(it.quality), show(it.required_level)) for i, it in rows]
-    bad = [line for line in lines if line.count("\t") != 3 or "]==]" in line or "\n" in line or "\r" in line]
+    lines = ["%d\t%s\t%s\t%s\t%d" % (i, it.name, show(it.quality), show(it.required_level), it.icon or 0) for i, it in rows]
+    bad = [line for line in lines if line.count("\t") != 4 or "]==]" in line or "\n" in line or "\r" in line]
     if bad:
         sys.exit("names the pack's lines cannot hold: %r" % bad[:5])
     with open(os.path.join(PACK, "Data.lua"), "w", encoding="utf-8", newline="\n") as f:

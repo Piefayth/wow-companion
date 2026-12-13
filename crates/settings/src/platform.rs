@@ -666,7 +666,7 @@ impl Contained {
 
 /// Run one hidden job with no input. Drain stdout and stderr together even past
 /// the capture limit. Unlike published runs, its descendants die with the job.
-pub use contain::capture;
+pub use contain::{capture, piped};
 
 impl Drop for Contained {
     fn drop(&mut self) {
@@ -717,7 +717,6 @@ mod contain {
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn CreatePipe(read: *mut isize, write: *mut isize, attributes: *const c_void, size: u32) -> i32;
         fn WaitForSingleObject(handle: isize, millis: u32) -> u32;
         fn OpenJobObjectW(access: u32, inherit: i32, name: *const u16) -> isize;
         fn IsProcessInJob(process: isize, job: isize, result: *mut i32) -> i32;
@@ -949,15 +948,22 @@ mod contain {
         Ok(unsafe { OwnedHandle::from_raw_handle(out as _) })
     }
 
+    /// A hidden request/reply process. Dropping the job closes the whole tree.
+    pub fn piped(command: &Command, each: u64, total: u64) -> io::Result<(Contained, io::PipeWriter, io::PipeReader)> {
+        let (input, send) = io::pipe()?;
+        let (receive, output) = io::pipe()?;
+        let input = std::fs::File::from(OwnedHandle::from(input));
+        let output = std::fs::File::from(OwnedHandle::from(output));
+        let (_, job) = spawn_hidden(command, &input, &output, &output, 0x0800_0000, each, total,
+            None::<fn(&super::Process, &Contained) -> io::Result<()>>)?;
+        Ok((job, send, receive))
+    }
+
     pub fn capture(command: &Command, timeout: std::time::Duration, limit: u64, each: u64, total: u64) -> io::Result<(u32, Vec<u8>)> {
         use std::{fs::File, io::Read};
         let input = File::open("NUL")?;
-        let (mut read, write) = unsafe {
-            // Both anonymous handles become owned files immediately on success.
-            let (mut r, mut w) = (0, 0);
-            if CreatePipe(&mut r, &mut w, std::ptr::null(), 0) == 0 { return Err(last("create output pipe")) }
-            (File::from_raw_handle(r as _), File::from_raw_handle(w as _))
-        };
+        let (mut read, write) = io::pipe()?;
+        let write = File::from(OwnedHandle::from(write));
         let (child, job) = spawn_hidden(command, &input, &write, &write, 0x0800_0000, each, total,
             None::<fn(&super::Process, &Contained) -> io::Result<()>>)?;
         drop(write);
@@ -1173,6 +1179,10 @@ mod contain {
 mod contain {
     use super::Contained;
     use std::{io, process::Command};
+
+    pub fn piped(_: &Command, _: u64, _: u64) -> io::Result<(Contained, io::PipeWriter, io::PipeReader)> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
 
     pub fn capture(_: &Command, _: std::time::Duration, _: u64, _: u64, _: u64) -> io::Result<(u32, Vec<u8>)> {
         Err(io::ErrorKind::Unsupported.into())

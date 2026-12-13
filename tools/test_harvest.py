@@ -1706,7 +1706,36 @@ def snapshots():
     return p
 
 
+def journal_queries():
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        save = root / "Harvest.lua"
+        def put(at):
+            save.write_text('HarvestDB={["chunks"]={[2]="0 session time=%d schema=18\\n3 level 42"}}' % at)
+        with patch.object(harvest.saves, "newest", return_value=save), patch.object(harvest, "store", return_value=root):
+            put(20)
+            journal = harvest.Journal()
+            journal.refresh()
+            first = journal.select("level")
+            assert first[-1]["at"] == 23
+            with patch.object(harvest.saves, "read", side_effect=AssertionError), patch.object(harvest, "parse_line", side_effect=AssertionError):
+                journal.refresh()
+                assert journal.select("level offer")[-1] is first[-1]
+            (root / "1.txt").write_text("0 session time=10 schema=18\n2 level 41")
+            journal.refresh()
+            assert [r["at"] for r in journal.select("level")] == [10, 12, 20, 23]
+            put(100)
+            journal.refresh()
+            assert journal.select("level")[-1]["at"] == 103
+            assert journal.select(None) == harvest.records(journal.chunks.values())
+
+
 def main():
+    journal_queries()
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 300
     base = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     failed = 0

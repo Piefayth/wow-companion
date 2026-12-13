@@ -174,7 +174,7 @@ end
 local function iconOf(kind, id)
 	id = tonumber(id)
 	if kind == "spell" then return C_Spell.GetSpellTexture(id) end
-	if kind == "item" then return C_Item.GetItemIconByID(id) end
+	if kind == "item" then return WC.ItemIcon(id) end
 	if kind == "" then return id end
 end
 local function iconText(kind, id)

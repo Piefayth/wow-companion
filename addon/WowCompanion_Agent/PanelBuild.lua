@@ -16,10 +16,6 @@ local function shallow(source)
 	return copy
 end
 
-local function itemIcon(id)
-	return id and C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(id) or nil
-end
-
 local function cap(name, method)
 	if not WC.Use then return nil end
 	if method and WC.Has and not WC.Has(name, method) then return nil end
@@ -122,7 +118,7 @@ local function addressDoor(addr, label, detail, keyPrefix)
 					if ok and type(n) == "string" and not (issecretvalue and issecretvalue(n)) then linkName = n end
 				end
 				name = name or linkName or WC.ItemName(num) or ("Item " .. num)
-				icon = itemIcon(num)
+				icon = WC.ItemIcon(num)
 				local m = mk and mk.item and mk.item(num)
 				local held = WC.LiveValue and WC.LiveValue.Held and WC.LiveValue.Held(num)
 				local bags = held and held.bags
@@ -171,7 +167,7 @@ local function addressDoor(addr, label, detail, keyPrefix)
 			atlas, icon = true, "poi-town"
 		elseif parsed.domain == "chart" then
 			name = name or ((WC.ItemName(parsed.arg) or ("Item " .. parsed.arg)) .. " Prices")
-			icon = itemIcon(parsed.arg)
+			icon = WC.ItemIcon(parsed.arg)
 			local m = mk and mk.item and mk.item(parsed.arg, parsed.sub)
 			right = m and m.floor and S.Money(m.floor) or ""
 		elseif parsed.domain == "errands" then
@@ -191,7 +187,7 @@ local function addressDoor(addr, label, detail, keyPrefix)
 			if (parsed.kind == "sell" or parsed.kind == "buy") and tonumber(parsed.arg) then
 				local id = tonumber(parsed.arg)
 				name = name or ((parsed.kind == "sell" and "Sell " or "Buy ") .. (WC.ItemName(id) or ("Item " .. id)))
-				icon = itemIcon(id)
+				icon = WC.ItemIcon(id)
 			else
 				name = name or titles[parsed.kind] or "Counter"
 				atlas, icon = true, "Auctioneer"
@@ -384,7 +380,7 @@ local function gearPiece(raw)
 	local id = WC.Pages.ItemID and WC.Pages.ItemID(addr) or tonumber(addr:match("item:(%d+)"))
 	local coming = WC.ItemAsk(link)
 	tip = { { left = id and WC.Item(id) or ("Item " .. tostring(id)) } }
-	tip.icon, tip.kind = id and itemIcon(id) or nil, coming and WC.ITEM_WAIT or "Not served"
+	tip.icon, tip.kind = id and WC.ItemIcon(id) or nil, coming and WC.ITEM_WAIT or "Not served"
 	return { link = link, addr = addr, tip = tip, state = coming and "pending" or "unserved" }
 end
 
@@ -631,7 +627,7 @@ local function addPlan(out, sec)
 	local comp = cap("compendium")
 	local stages, current, selected, nextSpot = {}
 	for i, st in ipairs(steps) do
-		local done, statusWords, tone, countText, mark = false, nil, "normal", nil, nil
+		local done, statusWords, tone, countText, mark, icon = false, nil, "normal"
 		local name = st.label
 		local targetAddr = st.to
 		local p = targetAddr and WC.Pages and WC.Pages.Parse and WC.Pages.Parse(targetAddr)
@@ -658,7 +654,7 @@ local function addPlan(out, sec)
 			end
 		elseif p and p.domain == "compendium" and p.kind == "thing" and p.sub == "item" and tonumber(p.arg) then
 			local lv = WC.LiveValue.Read({ kind = "bag_count", id = tonumber(p.arg), need = st.need or 1, label = name })
-			name, done = lv.label, lv.done == true
+			name, done, icon = lv.label, lv.done == true, lv.icon
 			if lv.status == "unavailable" then statusWords, tone = "Inventory unavailable", "dim"
 			else countText, statusWords, tone = lv.value, done and "Done" or "Collect", done and "normal" or "gold" end
 		elseif p and p.domain == "compendium" and p.kind == "thing" and p.sub == "recipe" and tonumber(p.arg) then
@@ -692,9 +688,9 @@ local function addPlan(out, sec)
 			kind = macro and "command" or (targetAddr and "door" or "thing"),
 			key = "planstep:" .. i,
 			name = name, detail = st.note,
-			-- a quest's step its quest's mark, as the Compendium draws it; another step the errands' ring
-			icon = mark or (done and "common-icon-checkmark" or "talents-node-circle-gray"), atlas = true, iconSize = 14,
-			tint = not mark and (done and S.BRONZE_LIT or { S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.6 }) or nil,
+			icon = icon or mark or (done and "common-icon-checkmark" or "talents-node-circle-gray"),
+			atlas = not icon, iconSize = not icon and 14 or nil,
+			tint = not (icon or mark) and (done and S.BRONZE_LIT or { S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.6 }) or nil,
 			state = { words = statusWords or (done and "Done" or st.note or ""), tone = tone, count = countText, away = yd and S.Yards(math.floor(yd + 0.5)) or "" },
 			dest = WC.Row.To(targetAddr),
 			spot = spot, mapMarkKey = spot and ("planstep:" .. i) or nil,
@@ -745,7 +741,7 @@ local function addInventory(out, sec)
 		place(who.name, "bank", who.bank, who.bankAt)
 		place(who.name, "mail", who.mail, who.mailAt)
 	end
-	local icon = itemIcon(sec.item)
+	local icon = WC.ItemIcon(sec.item)
 	local itemName = WC.ItemName(sec.item)
 	if sec.label then
 		out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper() }

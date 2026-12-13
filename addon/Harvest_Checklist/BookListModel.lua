@@ -729,7 +729,7 @@ local function recentRows(ent)
 			local name = e.label:sub(2, -2)
 			local place = P.thing("item:" .. id, e.data)
 			place.name = name
-			rows[#rows + 1] = { key = e.link, name = name, icon = R.ItemIcon(id) or Fmt.NO_ICON,
+			rows[#rows + 1] = { key = e.link, name = name, icon = Fmt.itemIcon(id) or Fmt.NO_ICON,
 				right = e.from, link = { item = id, hyperlink = e.link }, dest = WC.Row.Place(place) }
 		end
 	end

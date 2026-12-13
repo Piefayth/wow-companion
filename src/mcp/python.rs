@@ -2,7 +2,7 @@
 //! literals here select a script, subcommand, separator or option.
 use super::Tool;
 use serde_json::{Map, Value, json};
-use std::{io, time::Duration};
+use std::{io::{self, BufRead, Read, Write}, sync::mpsc, time::Duration};
 use wow_companion_settings::{self as settings, platform};
 
 #[derive(Clone, Copy)]
@@ -84,7 +84,7 @@ fn spec(tool: Tool) -> Spec {
             for action in ["path","measure","compare"] {
                 modes.push(mode(action, "harvest.py", vec![action], vec![]));
             }
-            "Player records. For quest supply query (title or ID) or ids, optionally blizzard for requirements. Filter other records by ids, recipes/quests/reps by character. Path, measure and compare take no filters."
+            "Personal observations. Use compendium_lookup for quest instructions and objectives. For personal quest history supply query (title or ID) or ids. blizzard adds a network request for published requirements. questgivers takes map or quest IDs, offers takes NPC, object or quest IDs. Filter recipes/quests/reps by character."
         }
         Tool::Recipe => {
             for name in ["recipe","uses","makes","item"] {
@@ -261,17 +261,71 @@ pub(super) fn argv(tool: Tool, mut args: Map<String, Value>) -> io::Result<(&'st
 }
 
 pub(super) fn call(script: &str, args: Vec<String>) -> io::Result<String> {
+    if script == "harvest.py" {
+        return harvest(args);
+    }
     let seconds = if matches!(script, "plan.py" | "crafts.py") { 60 } else { 30 };
     let mut command = settings::tool(script, &[]);
     command.args(args);
     run(&command, Duration::from_secs(seconds))
 }
 
+const LIMIT: usize = 64 * 1024;
+
+// The stdio server processes one request at a time. Keep one journal reader
+// for its lifetime. A timeout or broken pipe retires that reader and its cache.
+struct Harvest {
+    _job: platform::Contained,
+    send: mpsc::Sender<Vec<String>>,
+    replies: mpsc::Receiver<io::Result<(u32, String)>>,
+}
+
+impl Harvest {
+    fn start() -> io::Result<Self> {
+        let command = settings::tool("harvest.py", &["--serve"]);
+        let (job, mut input, output) = platform::piped(&command, crate::runs::EACH_GB << 30, crate::runs::TOTAL_GB << 30)?;
+        let (send, requests) = mpsc::channel();
+        let (answers, replies) = mpsc::channel();
+        std::thread::Builder::new().spawn(move || {
+            let mut output = io::BufReader::new(output);
+            for args in requests {
+                let reply = (|| -> io::Result<_> {
+                    writeln!(input, "{}", serde_json::to_string(&args)?)?;
+                    let mut line = String::new();
+                    output.by_ref().take((6 * LIMIT + 64) as u64).read_line(&mut line)?;
+                    if !line.ends_with('\n') { return Err(io::Error::other("Incomplete Harvest response")) }
+                    serde_json::from_str(&line).map_err(|_| io::Error::other(line))
+                })();
+                if answers.send(reply).is_err() { break }
+            }
+        })?;
+        Ok(Self { _job: job, send, replies })
+    }
+}
+
+fn harvest(args: Vec<String>) -> io::Result<String> {
+    use std::cell::RefCell;
+    thread_local! { static READER: RefCell<Option<Harvest>> = const { RefCell::new(None) }; }
+    READER.with_borrow_mut(|slot| {
+        let reader = match slot.take() { Some(reader) => reader, None => Harvest::start()? };
+        reader.send.send(args).map_err(|_| io::Error::other("Harvest reader stopped"))?;
+        let (code, text) = reader.replies.recv_timeout(Duration::from_secs(30)).map_err(|e| match e {
+            mpsc::RecvTimeoutError::Timeout => io::Error::new(io::ErrorKind::TimedOut, "Harvest timed out after 30s"),
+            mpsc::RecvTimeoutError::Disconnected => io::Error::other("Harvest reader stopped"),
+        })??;
+        *slot = Some(reader);
+        result(code, text.as_bytes())
+    })
+}
+
 fn run(command: &std::process::Command, timeout: Duration) -> io::Result<String> {
-    const LIMIT: usize = 64 * 1024;
     let (code, bytes) = platform::capture(command, timeout, LIMIT as u64 + 1,
         crate::runs::EACH_GB << 30, crate::runs::TOTAL_GB << 30)?;
-    let mut text = String::from_utf8_lossy(&bytes);
+    result(code, &bytes)
+}
+
+fn result(code: u32, bytes: &[u8]) -> io::Result<String> {
+    let mut text = String::from_utf8_lossy(bytes);
     if bytes.len() > LIMIT {
         const TAIL: &str = "\n[truncated]";
         let mut end = LIMIT - TAIL.len();

@@ -181,7 +181,7 @@ function R.LoadAddOn(name) return bool((ask(C_AddOns.LoadAddOn, name))) == true 
 
 function R.ItemName(id) return str((ask(C_Item.GetItemNameByID, id))) end
 function R.ItemQuality(id) return num((ask(C_Item.GetItemQualityByID, id))) end
-function R.ItemIcon(id) return known((ask(C_Item.GetItemIconByID, id))) end
+function R.ItemIcon(id) return ask(WC.ItemIcon, id) end
 function R.ItemClass(id)
 	local class, sub = select(6, ask(C_Item.GetItemInfoInstant, id))
 	return num(class), num(sub)

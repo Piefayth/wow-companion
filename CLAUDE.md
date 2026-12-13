@@ -136,11 +136,11 @@ The PC side:
 
 The companion's addons (the WowCompanion group, installed and released):
 
-- `addon/WowCompanion/`: Core, the shared engine: modules, bus, save guard, focus helpers, capabilities, every page's item names (`ItemNames.lua`), the look, tool pages, settings, the board (`Engine.lua`)
+- `addon/WowCompanion/`: Core, the shared engine: modules, bus, save guard, focus helpers, capabilities, every page's item names and icons (`ItemNames.lua`), the look, tool pages, settings, the board (`Engine.lua`)
 - `addon/WowCompanion_Link/`: the PC bridge: the inbox's slots and bells, the talk button, dictation into chat, the data strip, the minimap status (`Link.lua`)
 - `addon/WowCompanion_Link/Stream.lua` polls on `STREAM_DEMAND` and publishes or clears previews on `STREAM_VIEW`. `addon/WowCompanion_Link/StreamDecode.lua` and `addon/WowCompanion_Link/Inflate.lua` validate snapshots.
 - `addon/WowCompanion_Mailbox/`: holds the inbox, `Mail.lua`, which the PC writes (`src/inbox.rs`) and the game reads at every load
-- `addon/WowCompanion_Items/`: every named item's name, quality and the level it needs, packed by `tools/items.py pack` so our pages name an item at once (`WowCompanionItems.Get`) (`Items.lua`)
+- `addon/WowCompanion_Items/`: item names, quality, required levels and icon file IDs, packed by `tools/items.py pack` so our pages name an item at once (`WowCompanionItems.Get`) (`Items.lua`)
 - `addon/WowCompanion_Agent/` owns the window, conversations, action steps, agent code, modules and export. JobsModel signals STREAM_DEMAND and accepts STREAM_VIEW for the running leader and attempt. Chat and Panel paint disposable strings. Only Mail commits history, actions and receipts.
 - `addon/WowCompanion_Market/`: every house scan and the price history, the one price source, trading and its record, the mailbox (`Mail.lua`: read, taken, returned, deleted), our live reads of the house (one query at a time, only while its throttle is ready; agent code never sends one: `strip --look` asks Market's own file, `ReadModel.lua`) (`Market.lua`)
 - `addon/WowCompanion_Bags/`: a verdict per bag item, posting the bags, bag swap, make room, and the Counter tab, every service's place, standing in for Blizzard's auction house and mailbox (`BagsEvaluate.lua`)
@@ -373,16 +373,17 @@ states in the character's `AddOns.txt`, written by `C_AddOns.SaveAddOns()` and r
   Stream recovery uses the existing strip uplink to request fresh snapshots without a Mail receipt.
   For queued follow-ups each engine announces a ticket. Only the parent turn picks it up
   with the supplied command; unclaimed messages stay queued.
-  Put a top-level `panel` before `say` for automatic streaming by section or view.
+  Without a draft, a top-level `panel` before `say` streams by section or view.
   **Live drafts** On multi-tool turns call `panel_draft` as soon as the main IDs or
   findings are known. Send changed headers and new `sections` or `views` arrays, or
   `replace:true` for a full page (5,940 wire bytes). `chat_draft` takes Markdown `text`
   and optional `append:true` (16 KiB). Both accept `clear:true` alone. The launch supplies
   the slot. If unavailable, pipe section JSON to `wow-companion panel-draft <slot> --add`
   or Markdown to `wow-companion chat-draft <slot>`. Only the stream worker writes fonts.
-  Repeat the finished `panel` and `say` in the final answer for Mail history and actions.
-  When local tools answer the quest, item or route, report it and note any missing
-  flavor or room directions. Skip web searches for those minor gaps.
+  Mail commits the last valid draft when the final panel is absent, null or malformed.
+  Only a complete replacement or explicit close supersedes it. Always finish with the full `say`.
+  Compendium includes recorded quest instructions. Use Harvest for personal observations
+  and batch current quest and item reads through `game_read`.
 - **The heartbeat**: while the companion runs, one of two `pulse` bells swaps every 4 s, and
   the minimap button shows it (`Status.lua`).
 - One client per install: two running at once both consume slots and bells.

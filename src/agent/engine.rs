@@ -145,6 +145,7 @@ struct Answer {
 
 fn read_stream(
     mut reader: Round,
+    draft: Option<super::draft::Draft>,
     follow: impl FnOnce(&mut dyn FnMut(Output)) -> io::Result<Followed>,
     end: impl FnOnce(Round, Ending) -> io::Result<Ended>,
     mut progress: impl FnMut(Progress),
@@ -158,7 +159,9 @@ fn read_stream(
         Output::Flush => progress(Progress::Flush),
     })? else { return Ok(None) };
     let (spoken, thread, context) = match end(reader, ending)? {
-        Ended::Answered { answer, thread, context } => (super::spoken(&answer)?, thread, context),
+        Ended::Answered { answer, thread, context } => {
+            (super::spoken(&answer, draft.and_then(|file| file.final_panel()))?, thread, context)
+        }
         Ended::OutOfSteps { thread, context } => (
             Spoken { say: String::new(), inbox: None, look: false, fresh: false, modules: Vec::new(), out_of_steps: true },
             thread, context,
@@ -408,8 +411,12 @@ impl Session {
             Phase::Thinking { .. } => None,
             Phase::Turn(state) => state.thread.as_deref(),
         };
+        let draft = match (&run.phase, run.attempt()) {
+            (Phase::Turn(_), Some(attempt)) => Some(super::draft::Panel.file(&crate::runs::folder(run.job)?, &run.slot, run.job, attempt)),
+            _ => None,
+        };
         let answer = read_stream(
-            engine.reader(resumed),
+            engine.reader(resumed), draft,
             |line| crate::runs::follow(run, leave, line),
             |reader, ending| {
                 let result = reader.end(ending, &crate::runs::complaints(run));
@@ -512,7 +519,7 @@ mod tests {
         let two = crate::agent::panel::draft(&answer["panel"]).unwrap();
         let mut panels = Vec::new();
         let mut chat = String::new();
-        let reply = read_stream(engine.reader(Some("t")), |emit| {
+        let reply = read_stream(engine.reader(Some("t")), None, |emit| {
             for event in events { emit(Output::Line(&event.to_string())); }
             Ok(Followed::Ended(Default::default()))
         }, |reader, ending| reader.end(ending, ""), |p| match p {

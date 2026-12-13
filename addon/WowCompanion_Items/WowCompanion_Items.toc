@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: WoW Companion: Items
-## Notes: Every item of the game by its name, quality and the level it needs, as the game and its server give them, so the companion's pages name an item at once instead of asking the server for each.
+## Notes: Item names, quality, required levels and icons from the client and its server cache.
 ## Group: WowCompanion
 
 Items.lua

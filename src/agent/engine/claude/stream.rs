@@ -383,7 +383,7 @@ mod tests {
     fn read_fixture(lines: &[&str], left: bool) -> (std::io::Result<Option<Answer>>, Vec<String>) {
         let mut said = Vec::new();
         let answer = read_stream(
-            DEFAULT.reader(None),
+            DEFAULT.reader(None), None,
             |line| {
                 for text in lines {
                     line(crate::runs::Output::Line(text));

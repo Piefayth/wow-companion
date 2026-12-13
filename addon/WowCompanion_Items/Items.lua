@@ -4,11 +4,11 @@
 -- Core's WC.Item (ItemNames.lua: the game's own answer first, this next, the game asked last), the
 -- Compendium through its Sources.lua: an item's name at once instead of asking the server for it
 -- (Buying's catalogue: thousands of items, most not in the client's cache).
---   WowCompanionItems.Get(id)   name, quality, the level it needs (nil each when none is known);
+--   WowCompanionItems.Get(id)   name, quality, required level and icon file ID (nil when unknown),
 --                               nil alone for an item no source names
 --   WowCompanionItems.Named(name) every id whose name is exactly that ({} for none), in the client's
 --                               English: a sale's invoice names its item and nothing else
--- The data is one long string (Data.lua), a line an item, "\n<id>\t<name>\t<quality>\t<level>", sorted
+-- The data is one long string (Data.lua), a line an item, "\n<id>\t<name>\t<quality>\t<level>\t<icon>", sorted
 -- by id: a string constant loads in a few ms where 25,000 table assignments took 36 to 50, and an item
 -- is found by halving the string's bytes, no index built.
 WowCompanionItems = WowCompanionItems or { data = "" }
@@ -76,8 +76,8 @@ end
 function WowCompanionItems.Get(id)
 	local row = lookup(WowCompanionItems.data, id)
 	if row then
-		local name, quality, level = row:match("^([^\t]*)\t([^\t]*)\t([^\t]*)$")
-		return name, tonumber(quality), tonumber(level)
+		local name, quality, level, icon = row:match("^([^\t]*)\t([^\t]*)\t([^\t]*)\t(%d+)$")
+		return name, tonumber(quality), tonumber(level), icon ~= "0" and tonumber(icon) or nil
 	end
 end
 

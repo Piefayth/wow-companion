@@ -40,18 +40,12 @@ pub(crate) fn tool(server: &str, name: &str) -> Option<Tool> {
 fn definition(&(name, tool): &(&str, Tool)) -> Value {
     let kind = || json!({"type":"string","enum":compendium::KINDS});
     let (description, schema) = match tool {
-        Tool::Draft(draft::Panel) => {
-            let mut page = panel::DEFINITIONS["page"].clone();
-            page["$defs"] = panel::DEFINITIONS.clone();
-            page["properties"]["replace"] = json!({"type":"boolean"});
-            page["properties"]["clear"] = json!({"type":"boolean"});
-            ("Show findings now. Send only new sections or views and changed header fields. Use replace:true for a whole new page or clear:true alone to remove it. Finish with the full panel.", page)
-        }
+        Tool::Draft(draft::Panel) => ("Show a page now. Choose to, sections or views. Append to the same layout or use replace:true to switch. Finish with panel null to keep it. Use clear:true alone to discard.", panel::edit_schema()),
         Tool::Draft(draft::Chat) => ("Preview Markdown in Chat (16 KiB total). Supply text to replace, append:true with text to extend, or clear:true alone.",
             json!({"type":"object","additionalProperties":false,"properties":{
                 "text":{"type":"string"},"append":{"type":"boolean"},"clear":{"type":"boolean"}
             }})),
-        Tool::Lookup => ("Read a bundled Compendium record. Forever player records win. Always disclose baseline_unverified facts.",
+        Tool::Lookup => ("First lookup by ID. Quests include recorded instructions, description, minimum level, objectives, chain links, givers and rewards. Always disclose baseline_unverified facts.",
             json!({"type":"object","additionalProperties":false,"required":["kind","id"],
                 "properties":{"kind":kind(),"id":{"type":"integer","minimum":1}}})),
         Tool::Search => ("Find quests, NPCs, objects and items by name in the bundled Compendium.",
@@ -121,9 +115,9 @@ fn edit(kind: draft::Kind, mut args: Map<String, Value>) -> io::Result<Call> {
             let replace = flag(&mut args, "replace")?;
             if !clear && args.is_empty() { return Err(io::Error::other("supply panel fields")) }
             for (key, value) in &args {
-                match panel::DEFINITIONS["page"]["properties"][key]["type"].as_str() {
-                    Some("string") if value.is_string() => (),
-                    Some("array") if value.is_array() => (),
+                match key.as_str() {
+                    "title" | "lead" | "to" | "part" if value.is_string() => (),
+                    "sections" | "views" if value.is_array() => (),
                     _ => return Err(io::Error::other(format!("Invalid panel field {key}"))),
                 }
             }

@@ -1,8 +1,6 @@
--- An item's name, the one source every page of ours asks: the game's answer when it holds the item
--- (nothing sent to the server), else WowCompanion_Items' packed one, else the game asked for it, once.
--- The packed table is the game's own answer in English: on a client in English it is an item's answer,
--- and nothing is asked; in another language it names the item at once and the game is asked for its
--- own; for a version's link it is the plain item's name, said while the game is asked for the link's.
+-- Names and icons resolve independently. An English catalog search can read thousands of packed
+-- names without a request. Only a consumer missing its icon asks for more data for a named item.
+-- A version's link and a non-English name still need the game's own answer.
 -- What waits on an item asks for it (WC.ItemAsk: a row's name, a tooltip shown, a scan's link), and
 -- the answers are told on the bus once a frame, ITEM_ARRIVED(ids) with ids { [item ID] = ok } for every
 -- asked item answered that frame, so whatever shows one draws once however many came (a scan's burst).
@@ -11,6 +9,7 @@
 --   WC.Item(item) -> name, quality, the level it needs   item an ID or a link (a version's name is its
 --                    link's); nil while nothing knows it (asked meanwhile)
 --   WC.ItemName(item) -> its name, or WC.ITEM_WAIT while it comes
+--   WC.ItemIcon(id) -> icon file ID, or nil while unknown
 --   WC.ItemAsk(item) -> false when the game said it cannot send it or left it unanswered; else the game
 --                    asked (once, until it answers) and ITEM_ARRIVED tells when its data comes
 -- A name the game hides (a secret value) is unknown: none returned, nothing asked.
@@ -96,6 +95,19 @@ function WC.Item(item)
 end
 
 function WC.ItemName(item) return (WC.Item(item)) or WC.ITEM_WAIT end
+
+function WC.ItemIcon(id)
+	if not id then return nil end
+	local icon = C_Item.GetItemIconByID(id)
+	if secret(icon) then return nil end
+	local cached = C_Item.IsItemDataCachedByID(id)
+	if WowCompanionItems and (not cached or not icon or icon == 0) then
+		icon = select(4, WowCompanionItems.Get(id)) or icon
+	end
+	if icon and icon ~= 0 then return icon end
+	if not cached then WC.ItemAsk(id) end
+	return nil
+end
 
 -- the game's answer to an ask: what was asked of the item readable now (hidden counts: it came), or the
 -- game saying it cannot send it; what is not readable yet waits for its next answer

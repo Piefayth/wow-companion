@@ -367,7 +367,7 @@ WC.Window.AimPage = function()
 	SELECT(p.pad.first and p.pad.first() or TABBUTTON)
 end
 ITEM_QUALITY_COLORS = {}
-C_Item = { GetItemNameByID = function(id) return id % 2 == 0 and ("Ware " .. id) or nil end, RequestLoadItemDataByID = function() end,
+C_Item = { IsItemDataCachedByID = function() return false end, GetItemNameByID = function(id) return id % 2 == 0 and ("Ware " .. id) or nil end, RequestLoadItemDataByID = function() end,
 	GetItemQualityByID = function() return 1 end, GetItemIconByID = function() return 1 end,
 	GetItemInfoInstant = function(id) return id, ({ "Consumable", "Trade Goods", "Weapon" })[id % 3 + 1] end }
 C_Spell = { GetSpellName = function(id) return "Lesson " .. id end, GetSpellTexture = function() return 1 end }
@@ -775,7 +775,7 @@ CompendiumEGLink.vendor[900] = "i159,5,1,7,30/27/25//,i2589x2+c5x10+c6x3+i77x1\t
 -- items by their names, as WowCompanion_Items packs the game's (tools/items.py)
 -- (and 200, the seen vendor's ware "Ware 200", in their records too: a thing named by the words, and its
 -- seller selling them)
-WowCompanionItems.data = "\n159\tClaimed Cloth\t\t\n200\tWare 200\t\t\n2589\tClaimed Clam Bag\t\t\n2934\tWolf Pelt\t\t\n"
+WowCompanionItems.data = "\n159\tClaimed Cloth\t\t\t0\n200\tWare 200\t\t\t0\n2589\tClaimed Clam Bag\t\t\t0\n2934\tWolf Pelt\t\t\t0\n"
 CompendiumEGLink.item[200] = "8\t"
 -- creatures 3 and 4 seen by us too: theirs a Beast (ours a Humanoid, named, and one the game names
 -- nothing for)

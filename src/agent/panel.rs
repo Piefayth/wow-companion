@@ -29,7 +29,10 @@ pub(crate) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
     let n = json!({"type":"number"});
     let b = json!({"type":"boolean"});
     let strings = list(s.clone());
-    let sections = list(reference("section"));
+    let sections = json!({"type":"array","minItems":1,"items":reference("section")});
+    let views = json!({"type":"array","minItems":1,"items":reference("view")});
+    let positive = json!({"type":"integer","minimum":1});
+    let nonblank = json!({"type":"string","minLength":1});
     // what a value means, a compare's metric (PanelBuild's COMPARE_COL)
     let metric = json!({"type":"string","enum":["price","vendor","bags","ilvl","level","kills","windows","place","distance"]});
     let mut kinds = Vec::new();
@@ -41,15 +44,14 @@ pub(crate) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
         }
         kinds.push(tagged(&[kind], props, required));
     };
-    let place = object(json!({"to":s,"map":i,"x":n,"y":n,"name":s}), &[]);
-    section("page", json!({"to":s,"part":s}), &["to"]);
+    section("page", json!({"to":nonblank,"part":s}), &["to"]);
     section(
         "map",
         json!({"map":i,"route":b,"marks":list(reference("mark")),"areas":list(reference("area"))}),
         &["map"],
     );
-    section("inventory", json!({"item":i}), &["item"]);
-    section("chart", json!({"item":i,"span":s,"line":i,"house":s}), &["item"]);
+    section("inventory", json!({"item":positive}), &["item"]);
+    section("chart", json!({"item":positive,"span":s,"line":i,"house":s}), &["item"]);
     // a section's rows' weight in the panel's hierarchy: `lead` (the answer's own things, heavier) or
     // `aside` (what it points to, lighter); none, the ordinary weight
     let weight = json!({"type":"string","enum":["lead","aside"]});
@@ -60,33 +62,52 @@ pub(crate) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
     section("actions", json!({"buttons":list(reference("button"))}), &["buttons"]);
     section("facts", json!({"rows":list(reference("fact")),"weight":weight}), &["rows"]);
     let buttons: Vec<_> = ["macro", "guide", "pin", "to"].into_iter().map(|key| {
-        let mut props = json!({"label":s,"detail":s,"cost":b,"times":i,"open_tab":b});
-        props[key] = if matches!(key, "guide" | "pin") { reference("place") } else { s.clone() };
-        object(props, &["label", key])
+        let mut props = json!({"label":nonblank,"detail":s,"cost":b,"times":i,"open_tab":b});
+        props[key] = if matches!(key, "guide" | "pin") { reference("place") } else { nonblank.clone() };
+        object(props, &[key, "label"])
     }).collect();
     json!({
-        "page":object(json!({"to":s,"part":s,"title":s,"lead":s,"sections":sections,"views":list(reference("view"))}),&[]),
-        "view":object(json!({"label":s,"to":s,"part":s,"sections":sections}), &["label"]),
+        "page":{"anyOf":[
+            object(json!({"sections":sections,"title":s,"lead":s}), &["sections"]),
+            object(json!({"views":views,"title":s,"lead":s}), &["views"]),
+            object(json!({"to":nonblank,"part":s,"title":s,"lead":s}), &["to"])
+        ]},
+        "view":{"anyOf":[
+            object(json!({"label":nonblank,"sections":sections}), &["sections","label"]),
+            object(json!({"label":nonblank,"to":nonblank,"part":s}), &["to","label"])
+        ]},
         "section":{"anyOf":kinds},
-        "place":place,
+        "place":{"anyOf":[
+            object(json!({"to":nonblank,"name":s}), &["to"]),
+            object(json!({"map":positive,"x":n,"y":n,"name":s}), &["map","x","y"])
+        ]},
         "mark":object(json!({"to":s,"x":n,"y":n,"label":s,"note":s}),&[]),
         "area":object(json!({"x":n,"y":n,"radius":n,"x0":n,"y0":n,"x1":n,"y1":n,"tone":s}),&[]),
-        "entry":object(json!({"to":s,"map":i,"x":n,"y":n,"label":s,"note":s,"detail":s,"macro":s,"cost":b,"page":reference("page")}),&[]),
+        "entry":{"anyOf":[
+            object(json!({"to":nonblank,"label":s,"note":s,"detail":s}), &["to"]),
+            object(json!({"page":reference("page"),"label":s,"note":s,"detail":s}), &["page"]),
+            object(json!({"map":positive,"x":n,"y":n,"label":s,"note":s}), &["map","x","y"]),
+            object(json!({"macro":nonblank,"label":nonblank,"cost":b,"note":s}), &["macro","label"])
+        ]},
         "stop":object(json!({"to":s,"need":i,"map":i,"x":n,"y":n,"label":s,"note":s,"macro":s,"cost":b}),&[]),
         "value":{"anyOf":[
-            tagged(&["bag_count","bank_count","currency","spell_cd","item_cd","aura","quest","reputation","equipped","errand","price"],
-                json!({"id":i,"need":i,"house":s}),&["id"]),
-            tagged(&["skill"],json!({"id":{"anyOf":[i,s]}}),&["id"]),
-            tagged(&["countdown"],json!({"target":i}),&["target"]),
-            tagged(&["xp","zone","bag_free","gold","scan_age"],json!({"need":i,"id":i,"map":i,"x":n,"y":n,"house":s}),&[]),
-            tagged(&["distance"],json!({"target":s,"map":i,"x":n,"y":n}),&[])
+            tagged(&["quest","spell_cd","item_cd","aura","reputation","equipped","errand"],json!({"id":positive}),&["id"]),
+            tagged(&["bag_count","bank_count","currency"],json!({"id":positive,"need":positive}),&["id"]),
+            tagged(&["price"],json!({"id":positive,"house":s}),&["id"]),
+            tagged(&["skill"],json!({"id":{"anyOf":[positive,nonblank]}}),&["id"]),
+            tagged(&["xp","zone","bag_free"],json!({}),&[]),
+            tagged(&["gold"],json!({"need":positive}),&[]),
+            tagged(&["scan_age"],json!({"house":s}),&[]),
+            tagged(&["distance"],json!({"target":nonblank}),&["target"]),
+            tagged(&["distance"],json!({"map":positive,"x":n,"y":n}),&["map","x","y"]),
+            tagged(&["countdown"],json!({"target":{"type":"integer","minimum":1,"description":"Absolute Unix time in seconds"}}),&["target"])
         ]},
         "button":{"anyOf":buttons},
         // a fact is a thing (its own door and icon) or a typed value the panel formats: never words; a
         // value's `of` names the thing it is of (an address), so its values join that thing's row; its
         // `metric` (a compare's: what the value means) lets the row state each meaning once
         "fact":{"anyOf":[
-            object(json!({"kind":{"type":"string","enum":["thing"]},"to":s}),&["kind","to"]),
+            object(json!({"kind":{"type":"string","enum":["thing"]},"to":nonblank}),&["kind","to"]),
             tagged(&["count","percent"],json!({"n":n,"of":s,"metric":metric}),&["label","n"]),
             tagged(&["money"],json!({"copper":i,"of":s,"metric":metric}),&["label","copper"]),
             tagged(&["date"],json!({"at":i,"of":s}),&["label","at"]),
@@ -99,6 +120,33 @@ pub(crate) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
 });
 
 type Result<T> = std::result::Result<T, String>;
+
+// Draft edits can change just a header. The merged page must match one complete branch.
+pub(crate) fn edit_schema() -> Value {
+    let mut edit = object(json!({"replace":{"type":"boolean"},"clear":{"type":"boolean"}}), &[]);
+    for branch in DEFINITIONS["page"]["anyOf"].as_array().unwrap() {
+        edit["properties"].as_object_mut().unwrap().extend(branch["properties"].as_object().unwrap().clone());
+    }
+    edit["$defs"] = DEFINITIONS.clone();
+    edit
+}
+
+// Tags select a family. Where it has multiple shapes, their required fields
+// must select exactly one. Never let declaration order break a tie.
+fn shape_for(v: &Value, name: &str, path: &str) -> Result<&'static Value> {
+    let def = &DEFINITIONS[name];
+    let Some(branches) = def["anyOf"].as_array() else { return Ok(def) };
+    let mut family = branches.iter().filter(|b| {
+        b["properties"]["kind"]["enum"].as_array().is_none_or(|kinds| kinds.contains(&v["kind"]))
+    }).peekable();
+    let first = family.next().ok_or_else(|| format!("{path}.kind: unknown or missing {name} kind {}", v["kind"]))?;
+    if family.peek().is_none() { return Ok(first) }
+    let mut choices = std::iter::once(first).chain(family).filter(|b| {
+        b["required"].as_array().unwrap().iter().all(|key| !v[key.as_str().unwrap()].is_null())
+    });
+    choices.next().filter(|_| choices.next().is_none())
+        .ok_or_else(|| format!("{path}: expected exactly one {name} layout"))
+}
 
 fn fields(mut msg: Msg, value: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) -> Result<Msg> {
     let obj = value.as_object().ok_or_else(|| format!("{path}: expected an object"))?;
@@ -120,37 +168,12 @@ fn fields(mut msg: Msg, value: &Value, shape: &'static Value, path: &str, issues
 
 fn read(v: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) -> Result<Lua> {
     if let Some(name) = shape["$ref"].as_str().and_then(|s| s.strip_prefix("#/$defs/")) {
-        let def = &DEFINITIONS[name];
-        if let Some(branches) = def["anyOf"].as_array() {
-            if name == "button" {
-                let mut choices = branches.iter().filter(|b| !v[b["required"][1].as_str().unwrap()].is_null());
-                let branch = choices.next().filter(|_| choices.next().is_none())
-                    .ok_or_else(|| format!("{path}: expected exactly one of macro, guide, pin, to"))?;
-                for key in ["label", "macro", "to"] {
-                    if v[key].as_str().is_some_and(|s| s.trim().is_empty()) {
-                        return Err(format!("{path}.{key}: blank"));
-                    }
-                }
-                return read(v, branch, path, issues);
-            }
-            let kind = &v["kind"];
-            let branch = branches
-                .iter()
-                .find(|s| s["properties"]["kind"]["enum"].as_array().unwrap().contains(kind))
-                .ok_or_else(|| format!("{path}.kind: unknown or missing {name} kind {kind}"))?;
-            if kind == "compare" {
-                let items = v["items"].as_array();
-                if !v["current"].is_null() && v["current"].as_array().map(Vec::len) != items.map(Vec::len) {
-                    return Err(format!("{path}.current: expected one entry per item"));
-                }
-            }
-            return read(v, branch, path, issues);
+        let def = shape_for(v, name, path)?;
+        if name == "section" && v["kind"] == "compare" && !v["current"].is_null()
+            && v["current"].as_array().map(Vec::len) != v["items"].as_array().map(Vec::len) {
+            return Err(format!("{path}.current: expected one entry per item"));
         }
-        let msg = fields(Msg::table(), v, def, path, issues)?;
-        if matches!(name, "page" | "view") && !content(&msg) {
-            return Err(format!("{path}: no address or usable sections or views"));
-        }
-        return Ok(Lua::Msg(msg));
+        return read(v, def, path, issues);
     }
     if let Some(options) = shape["anyOf"].as_array() {
         for opt in options {
@@ -163,6 +186,12 @@ fn read(v: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) 
     let ty = shape["type"].as_str().unwrap();
     if shape["enum"].as_array().is_some_and(|values| !values.contains(v)) {
         return Err(format!("{path}: unsupported value {v}"));
+    }
+    if shape["minimum"].as_i64().is_some_and(|min| v.as_i64().is_some_and(|n| n < min)) {
+        return Err(format!("{path}: below minimum {}", shape["minimum"]));
+    }
+    if shape["minLength"] == 1 && v.as_str().is_some_and(|s| s.trim().is_empty()) {
+        return Err(format!("{path}: blank"));
     }
     let field = match ty {
         "string" => v.as_str().map(|s| Lua::Text(s.to_owned())),
@@ -198,18 +227,13 @@ fn read(v: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) 
     field.ok_or_else(|| format!("{path}: expected {ty}"))
 }
 
-fn content(msg: &Msg) -> bool {
-    msg.has("to") || msg.nonempty_list("sections") || msg.nonempty_list("views")
-}
-
 pub(super) fn inbox(page: &Value, path: &str) -> Msg {
     let mut issues = Vec::new();
-    let mut msg = match fields(Msg::new("panel"), page, &DEFINITIONS["page"], path, &mut issues) {
-        Ok(msg) if content(&msg) => msg,
-        result => {
-            if issues.is_empty() {
-                issues.push(result.err().unwrap_or_else(|| format!("{path}: no address or usable sections or views")));
-            }
+    let mut msg = match shape_for(page, "page", path)
+        .and_then(|shape| fields(Msg::new("panel"), page, shape, path, &mut issues)) {
+        Ok(msg) => msg,
+        Err(error) => {
+            if issues.is_empty() { issues.push(error); }
             Msg::new("panel")
         }
     };
@@ -263,9 +287,10 @@ fn encode(v: &Lua, out: &mut Vec<u8>, depth: usize) -> io::Result<()> {
 
 pub(crate) fn draft(value: &Value) -> io::Result<Vec<u8>> {
     let mut issues = Vec::new();
-    let msg = fields(Msg::table(), value, &DEFINITIONS["page"], "panel", &mut issues).map_err(io::Error::other)?;
+    let msg = shape_for(value, "page", "panel")
+        .and_then(|shape| fields(Msg::table(), value, shape, "panel", &mut issues));
     if !issues.is_empty() { return Err(io::Error::other(issues.join(", "))) }
-    if !content(&msg) { return Err(io::Error::other("panel: supply --to or add at least one usable section or view")) }
+    let msg = msg.map_err(io::Error::other)?;
     let mut bytes = Vec::new();
     encode(&Lua::Msg(msg), &mut bytes, 0)?;
     Ok(bytes)
@@ -285,8 +310,23 @@ fn panel_contract() {
     let answer = super::spoken::spoken(&json!({"say":"", "steps":[{"kind":"panel", "panel":{"sections":[
         {"kind":"compare","items":["npc:11735"],"metrics":["level"]},
         {"kind":"actions","buttons":[{"label":"Look","to":"item:8170"}]}
-    ]}}]})).unwrap();
+    ]}}]}), None).unwrap();
     assert_eq!(answer.inbox.unwrap().lua(), include_str!("../../tools/panel_contract.txt").trim());
+}
+
+#[test]
+fn incomplete_or_conflicting_targets_cannot_replace_a_draft() {
+    for section in [
+        json!({"kind":"list","entries":[{}]}),
+        json!({"kind":"list","entries":[{"to":"item:1","page":{"to":"item:2"}}]}),
+        json!({"kind":"page","to":" "}),
+        json!({"kind":"actions","buttons":[{"label":"Guide","guide":{"map":1,"x":10}}]}),
+        json!({"kind":"live","values":[{"kind":"distance","target":"npc:2","map":1,"x":10,"y":20}]}),
+    ] {
+        let page = json!({"sections":[section]});
+        assert!(draft(&page).is_err(), "{page}");
+        assert!(inbox(&page, "panel").has("issues"), "{page}");
+    }
 }
 
 #[test]

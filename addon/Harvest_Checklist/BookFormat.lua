@@ -39,6 +39,12 @@ end
 -- Page interests control redraws only. Game owns request lifetimes.
 Fmt.askedItems, Fmt.askedQuests = Fmt.askedItems or {}, Fmt.askedQuests or {}
 local askedItems, askedQuests = Fmt.askedItems, Fmt.askedQuests
+-- A cost, recipe or chat link can have a name without an icon.
+function Fmt.itemIcon(id)
+	local icon = R.ItemIcon(id)
+	if not icon then askedItems[id] = true end
+	return icon
+end
 -- an item's name in its quality's colour; nil while the game has not sent it
 function Fmt.itemName(id)
 	local name = R.ItemName(id)
@@ -326,7 +332,7 @@ function Fmt.price(w)
 		parts[#parts + 1] = ("%d |T%s:0|t"):format(c[2], R.CurrencyIcon(c[1]) or Fmt.NO_ICON)
 	end
 	for _, c in ipairs(Fmt.costsOf(w.items)) do
-		parts[#parts + 1] = ("%d |T%s:0|t"):format(c[2], R.ItemIcon(c[1]) or Fmt.NO_ICON)
+		parts[#parts + 1] = ("%d |T%s:0|t"):format(c[2], Fmt.itemIcon(c[1]) or Fmt.NO_ICON)
 	end
 	local s = table.concat(parts, " ")
 	-- a ware sold several at once: its price is for the stack ("10c for 5")

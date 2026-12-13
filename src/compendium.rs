@@ -21,6 +21,7 @@ struct Record {
     reference: String,
     client: String,
     objectives: String,
+    text: String,
     mob: String,
     drops: BTreeSet<Id>,
     dropped_by: BTreeSet<Id>,
@@ -189,7 +190,7 @@ impl Book {
                 let baseline = pack == "Compendium_Baseline";
                 let kind = match key {
                     "Init" if baseline => "instance",
-                    "questObj" => "quest",
+                    "questObj" | "questText" => "quest",
                     "mob1" => "npc",
                     "loot" => "loot",
                     name => match KINDS.into_iter().find(|&k| k == name) {
@@ -245,6 +246,7 @@ impl Book {
                             }
                             book.record(kind, id).mob = row;
                         }
+                        "questText" => book.record(kind, id).text = row,
                         "questObj" => book.record(kind, id).objectives = row,
                         _ if baseline => book.record(kind, id).reference = row,
                         _ => book.record(kind, id).crowd = row,
@@ -373,6 +375,12 @@ impl Book {
             number(c, key, eg(i));
             if !c.contains_key(key) {
                 number(b, key, base(i));
+            }
+        }
+        for (i, key) in ["instructions", "description"].into_iter().enumerate() {
+            let text = field(&r.text, i);
+            if !text.is_empty() && (i == 0 || text != field(&r.text, 0)) {
+                c.insert(key.into(), text.into());
             }
         }
         number(c, "area", eg(3));
@@ -586,6 +594,9 @@ impl Book {
                     let mut client = Fields::new();
                     number(&mut client, "quality", field(&r.client, 1));
                     number(&mut client, "requiredLevel", field(&r.client, 2));
+                    if field(&r.client, 3) != "0" {
+                        number(&mut client, "icon", field(&r.client, 3));
+                    }
                     result[CLIENT] = client.into();
                 }
             }

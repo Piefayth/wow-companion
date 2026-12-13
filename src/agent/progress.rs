@@ -51,6 +51,7 @@ enum Chat {
 #[derive(Default)]
 enum Page {
     #[default]
+    Open,
     Explicit,
     Answer(Option<Vec<u8>>),
 }
@@ -111,9 +112,11 @@ impl Round {
         if self.read_chat(false) { stream::offer(self.snapshot(now), None); }
     }
 
-    fn read_panel(&self, restore: bool) -> Option<Vec<u8>> {
-        if !matches!(self.panel, Page::Explicit) { return None }
-        draft::Panel.file(&self.dir, &self.slot, self.view.lead_job, self.view.attempt).take_panel(restore)
+    fn read_panel(&mut self, restore: bool) -> Option<Vec<u8>> {
+        if matches!(self.panel, Page::Answer(_)) { return None }
+        let bytes = draft::Panel.file(&self.dir, &self.slot, self.view.lead_job, self.view.attempt).take_panel(restore)?;
+        self.panel = if bytes.is_empty() { Page::Open } else { Page::Explicit };
+        Some(bytes)
     }
 
     fn read_chat(&mut self, restore: bool) -> bool {
@@ -177,7 +180,8 @@ impl Round {
             Ready => if self.view.phase == 0 { self.show(1, "Thinking", "") },
             Thinking(text) => self.show(1, "Thinking", text),
             Commentary(text) => self.show(2, "Activity", text),
-            Panel(bytes) => self.panel = Page::Answer(Some(bytes)),
+            // A prefix cannot establish that the rest of the replacement is valid.
+            Panel(bytes) => if !matches!(self.panel, Page::Explicit) { self.panel = Page::Answer(Some(bytes)) },
             Draft(text, omitted) => {
                 // Tool boundaries and the opening of StructuredOutput can
                 // supply empty snapshots before the first real say delta.
@@ -258,7 +262,7 @@ impl Round {
                     self.mail(self.fallback.clone(), false);
                 }
                 let panel = match &mut self.panel {
-                    Page::Explicit => None,
+                    Page::Open | Page::Explicit => None,
                     Page::Answer(pending) => pending.take(),
                 };
                 stream::offer(self.snapshot(now), panel);
@@ -293,7 +297,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn explicit_panel_survives_tools_until_a_valid_answer_owns_the_slot() {
+    fn explicit_panel_survives_answer_prefixes_until_cleared() {
         use Progress::*;
         let dir = stream::fixtures().join(format!("panel-round-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -310,8 +314,10 @@ mod tests {
         assert_eq!(r.read_panel(true), Some(expected));
         let final_page = crate::agent::panel::draft(&serde_json::json!({"to":"item:2"})).unwrap();
         r.reduce(Panel(final_page.clone()));
+        assert!(matches!(r.panel, Page::Explicit));
         file.replace_panel(None).unwrap();
-        assert!(r.read_panel(false).is_none());
+        assert_eq!(r.read_panel(false), Some(Vec::new()));
+        r.reduce(Panel(final_page.clone()));
         r.reduce(Draft("", false));
         r.reduce(Finishing(None));
         assert!(matches!(&r.panel, Page::Answer(Some(bytes)) if *bytes == final_page));

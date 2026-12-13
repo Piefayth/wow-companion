@@ -16,7 +16,7 @@ const GETTERS: &str = "GetMoney GetTime time GetServerTime GetZoneText GetSubZon
     C_Map.GetBestMapForUnit C_Map.GetMapInfo C_Map.GetPlayerMapPosition C_QuestLog.GetInfo \
     C_QuestLog.GetNumQuestLogEntries C_QuestLog.GetQuestObjectives C_QuestLog.IsComplete \
     C_Spell.GetSpellInfo C_Spell.GetSpellCooldown C_CurrencyInfo.GetCurrencyInfo C_CVar.GetCVar \
-    WC.Professions WC.QuestState WC.Style.ItemTip WC.Trade.Text WC.Trade.LiveText WC.Trade.PostTrace \
+    WC.Professions WC.QuestState WC.LiveValue.Holdings WC.Style.ItemTip WC.Trade.Text WC.Trade.LiveText WC.Trade.PostTrace \
     WC.Errands.RouteText WC.Errands.RouteRecord WowCompanion_ExportText WowCompanion_ErrorsText \
     WCChatText";
 

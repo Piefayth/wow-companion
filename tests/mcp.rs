@@ -110,6 +110,8 @@ fn game_tools_read_offline_fixtures_and_share_one_stdio_stream() {
         ("item_info",json!({"mode":"compare","current":[6948],"proposed":["Hand of Justice"]}),"Proposed: 11815"),
         ("recipe_lookup",json!({"mode":"item","query":6948}),"6948 Hearthstone"),
         ("harvest_query",json!({"action":"quest","ids":[4742,"4743"],"blizzard":true}),"Quest 4743"),
+        ("harvest_query",json!({"action":"questgivers","ids":[4742]}),"no journal yet"),
+        ("harvest_query",json!({"action":"quest","query":"Seal of Ascension"}),"Quest 4742"),
         ("creature_combat",json!({"query":"Test Critter"}),"3 kills seen"),
         ("market_query",json!({"mode":"board"}),"Hand of Justice"),
         ("economy_plan",json!({"mode":"crafts","house":"Horde","skill":164,"rank":"1-50","min_demand":0}),"123 Test Craft"),
@@ -208,6 +210,12 @@ fn bundled_records_need_no_launch() {
             assert_eq!(b["objectives"][0]["name"],"Core Fragment");
         } else {
             assert_eq!(q["name_tier"],"forever_crowd");
+            let crowd = &q["forever_crowd"];
+            let name = if id == 4742 { "Highlord Omokk" } else { "Emberstrife" };
+            assert!(crowd["instructions"].as_str().unwrap().contains(name));
+            assert!(crowd["description"].is_string());
+            assert_eq!(crowd["minLevel"], 57);
+            assert_eq!(crowd["objectives"][0]["amount"], 1);
             let link = if id==4742 {"next"} else {"pre"};
             assert!(!q["forever_crowd"][link].is_null());
             assert!(b[link].is_null() && b["objectives"].is_null());

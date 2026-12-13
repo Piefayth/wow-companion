@@ -400,7 +400,23 @@ mod tests {
         let schema = reply_schema();
         assert_eq!(schema["required"], json!(["fresh","look","panel","say","steps"]));
         assert_eq!(schema["properties"]["panel"], json!({"anyOf":[{"$ref":"#/$defs/page"},{"type":"null"}]}));
-        assert_eq!(schema["$defs"]["page"]["required"], json!(["lead","part","sections","title","to","views"]));
+        for (name, layouts) in [("page", 3), ("view", 2)] {
+            let branches = schema["$defs"][name]["anyOf"].as_array().unwrap();
+            assert_eq!(branches.len(), layouts);
+            for branch in branches {
+                let props = branch["properties"].as_object().unwrap();
+                assert_eq!(branch["required"].as_array().unwrap().len(), props.len());
+                let keys: Vec<_> = ["to","sections","views"].into_iter().filter(|k| props.contains_key(*k)).collect();
+                assert_eq!(keys.len(), 1);
+                assert!(props[keys[0]].get("anyOf").is_none());
+            }
+        }
+        let values = schema["$defs"]["value"]["anyOf"].as_array().unwrap();
+        for kind in ["quest", "bag_count", "countdown"] {
+            let props = &values.iter().find(|v| v["properties"]["kind"]["enum"].as_array().unwrap().contains(&json!(kind))).unwrap()["properties"];
+            let key = if kind == "countdown" { "target" } else { "id" };
+            assert_eq!(props[key]["minimum"], 1);
+        }
     }
 
     #[test]

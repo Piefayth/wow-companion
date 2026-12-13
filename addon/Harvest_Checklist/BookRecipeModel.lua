@@ -27,7 +27,7 @@ end
 -- a recipe's picture: what it makes, else its own spell's (an enchant's)
 function Recipe.recipeIcon(spell)
 	local made = C.Recipes[spell][2][1]
-	return made and R.ItemIcon(made) or R.SpellIcon(spell) or NO_ICON
+	return made and Fmt.itemIcon(made) or R.SpellIcon(spell) or NO_ICON
 end
 -- A spell is the recipe: even an enchant without an output item has a name and a page. Its right
 -- the first way to learn it, short (Recipe.learnShort: "Gorhak", "pattern, Gorhak", "teacher not known");

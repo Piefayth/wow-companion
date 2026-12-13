@@ -39,14 +39,19 @@ def variables(text):
 
 
 def saved(addon):
-    """The newest account's save of an addon (`<addon>.lua` in WTF), as a snapshot, or None."""
+    """A complete snapshot of the newest account's save, or None."""
+    path = newest(addon)
+    return read(path) if path else None
+
+
+def newest(addon):
     client = game.client()
     if not client:
         return None
     paths = glob.glob(os.path.join(client, "WTF", "Account", "*", "SavedVariables", addon + ".lua"))
     if not paths:
         return None
-    return read(max(paths, key=os.path.getmtime))
+    return max(paths, key=os.path.getmtime)
 
 
 # a Lua literal's tokens as the game writes a save: strings, numbers, keys, braces

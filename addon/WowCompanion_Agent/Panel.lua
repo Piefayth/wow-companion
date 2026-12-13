@@ -1406,6 +1406,6 @@ end)
 local function refresh()
 	if P.IsOpen() and K.ui and K.ui.panel:IsVisible() then draw() end
 end
-for _, message in ipairs({ "ERRANDS_CHANGED", "MAIL_CHANGED", "AH_OWNED", "AH_BIDS", "AH_LOOK" }) do
+for _, message in ipairs({ "ITEM_ARRIVED", "ERRANDS_CHANGED", "MAIL_CHANGED", "AH_OWNED", "AH_BIDS", "AH_LOOK" }) do
 	mod:On(message, refresh)
 end

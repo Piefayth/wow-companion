@@ -106,7 +106,7 @@ function P.thingRow(e, map, here, px, py, keySuffix, base)
 end
 
 local function itemRow(id, right, extra)
-	local it = { key = "item:" .. id, name = itemName(id) or C.Claims.ItemName(id) or "An item the game has not sent yet", icon = R.ItemIcon(id) or NO_ICON,
+	local it = { key = "item:" .. id, name = itemName(id) or C.Claims.ItemName(id) or "An item the game has not sent yet", icon = Fmt.itemIcon(id) or NO_ICON,
 		right = right or "", link = { item = id }, dest = WC.Row.Place(P.thing("item:" .. id)) }
 	for k, v in pairs(extra or {}) do it[k] = v end
 	return it

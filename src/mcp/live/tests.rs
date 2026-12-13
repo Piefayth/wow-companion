@@ -1,4 +1,4 @@
-use super::*;
+use super::{REPLY, Request, Tool, Value, compile, expression, json, lua, response};
 use Tool::*;
 
 fn request(tool: Tool, args: Value) -> Request {
@@ -110,7 +110,7 @@ fn generated_requests_run_in_the_game_sandbox() {
         (Game, json!({"mode":"loot","item":4})),
         (Game, json!({"mode":"market_evidence","house":"horde","item":2})),
         (Game, json!({"mode":"bags","item":3})),
-        (Game, json!({"mode":"lua","code":"return {GetMoney(),UnitName('player')}"})),
+        (Game, json!({"mode":"lua","code":"return {GetMoney(),UnitName('player'),{WC.QuestState(4742)},WC.LiveValue.Holdings(12219)}"})),
         (Nav, json!({"action":"find","limit":4})),
         (Nav, json!({"action":"pin","to":"object:2"})),
         (Nav, json!({"action":"aim","npc":2})),
@@ -155,7 +155,8 @@ WC.Aim={Set=function(_,key) assert(key=="npc:2") end,Release=function() end}
 WC.Market.Evidence=function(h,id) assert(h=="Horde" and id==2) return {sold=10} end
 WC.LootData={Opening=function() return 22,"sample",0 end}
 WC.ItemName=function() return "Ore" end
-WC.LiveValue={BankItems=function() return nil,"unavailable" end,Holdings=function() return {} end,Inventory=function() return {} end}
+WC.QuestState=function(id) assert(id==4742) return "accepted","ready",123 end
+WC.LiveValue={BankItems=function() return nil,"unavailable" end,Holdings=function(id) return {id=id} end,Inventory=function() return {} end}
 local e={id=1,plan="town"}
 WC.Errands={Get=function() return e end, List=function() return {e} end,
  Add=function(a) if a.text=="already" then return nil,"already done now" end e.text=a.text return 1 end,
@@ -179,7 +180,7 @@ for code,owned in json.load(sys.stdin):
     text=lua.globals().RESULT
     assert text, (code,lua.eval('WowCompanionAgentDB.runs[#WowCompanionAgentDB.runs].outcome'))
     results.append(json.loads(text[1:]) if text.startswith('=') else text)
-assert results[5]==[42,'Name'] and results[10]['errand']=='errand:1'
+assert results[5]==[42,'Name',['accepted','ready',123],{'id':12219}] and results[10]['errand']=='errand:1'
 assert results[11][0]['text']=='A\nB"\\\x019' and results[14]['eta']==10 and results[15]=='ordered'
 assert results[18][0]['name']=='uiScale' and results[19]['after']=='0.8'
 assert results[20:]==['!Protected CVar: locked','!already done now'],results

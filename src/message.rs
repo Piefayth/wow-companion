@@ -83,10 +83,6 @@ impl Msg {
         self
     }
 
-    pub(crate) fn nonempty_list(&self, key: &str) -> bool {
-        self.fields.iter().any(|(k, v)| *k == key && matches!(v, Value::List(items) if !items.is_empty()))
-    }
-
     pub(crate) fn flag(mut self, key: &'static str, value: bool) -> Msg {
         self.fields.push((key, Value::Bool(value)));
         self

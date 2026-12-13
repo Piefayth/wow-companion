@@ -61,12 +61,15 @@ quest item's rate here is over every corpse, and reads low.
 """
 import collections
 import glob
+import io
+import json
 import math
 import os
 import re
 import sys
 import time
 from collections import Counter, defaultdict
+from contextlib import redirect_stdout
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -151,21 +154,31 @@ def parse_line(line, schema=SCHEMA):
     return rec
 
 
-def records(chunks):
-    """Every record of the chunks, in order, each with `at` (the server's time) when its
-    chunk's header gives one."""
-    out = []
+def events(chunks):
+    """Lines with their session context. A new chunk resets both clock and schema."""
     for text in chunks:
         began, schema = None, 1
         for line in text.split("\n"):
             if not line:
                 continue
-            rec = parse_line(line, schema)
-            if rec["kind"] == "session":
-                began, schema = rec.get("time"), rec.get("schema") or 1
-            rec["at"] = began + rec["dt"] if began is not None else None
-            out.append(rec)
-    return out
+            kind = line.split(" ", 2)[1]
+            if kind == "session":
+                header = parse_line(line, schema)
+                began, schema = header.get("time"), header.get("schema") or 1
+                line = header
+            yield kind, (line, schema, began)
+
+
+def decode(event):
+    line, schema, began = event
+    rec = line if isinstance(line, dict) else parse_line(line, schema)
+    rec["at"] = began + rec["dt"] if began is not None else None
+    return rec
+
+
+def records(chunks):
+    """Every record in journal order with server time when known."""
+    return [decode(event) for _, event in events(chunks)]
 
 
 def store(db):
@@ -173,30 +186,73 @@ def store(db):
     return os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion", "harvest", str(db.get("install")))
 
 
-def numbered_journal():
-    """(HarvestDB as Python, its chunks by sequence) from the newest save: the chunks the
-    companion copied (src/harvest.rs, %LOCALAPPDATA%\\wow-companion\\harvest\\<install>),
-    and the save's own not copied yet. Returns (None, {}) without a save."""
-    snapshot = saves.saved("Harvest")
-    db = snapshot.variables.get("HarvestDB") if snapshot else None
-    if db is None:
-        return None, {}
-    chunks = db.get("chunks") or {}
-    if isinstance(chunks, list):
-        chunks = dict(enumerate(chunks, 1))
-    folder = store(db)
-    for name in os.listdir(folder) if os.path.isdir(folder) else []:
-        if name.endswith(".txt") and name[:-4].isdigit():
-            seq = int(name[:-4])
-            if seq not in chunks:
-                with open(os.path.join(folder, name), encoding="utf-8", newline="") as src:
+class Journal:
+    """Index one save and its archived chunks. Only decode the events a query consumes."""
+
+    def __init__(self):
+        self.save = self.archive = None
+        self.db = None
+        self.saved = {}
+        self.chunks = {}
+        self.pending = None
+        self.index = {}
+
+    def refresh(self):
+        path = saves.newest("Harvest")
+        if not path:
+            self.__init__()
+            return
+        st = os.stat(path)
+        key = path, st.st_ino, st.st_mtime_ns, st.st_size
+        if key != self.save:
+            db = saves.read(path).variables.get("HarvestDB")
+            chunks = (db or {}).get("chunks") or {}
+            self.saved = dict(enumerate(chunks, 1)) if isinstance(chunks, list) else chunks
+            self.save, self.db, self.archive = key, db, None
+        folder = store(self.db) if self.db is not None else None
+        archive = {}
+        if folder and os.path.isdir(folder):
+            with os.scandir(folder) as files:
+                for entry in files:
+                    name = entry.name
+                    if name.endswith(".txt") and name[:-4].isdigit() and int(name[:-4]) not in self.saved:
+                        st = entry.stat()
+                        archive[int(name[:-4])] = entry.path, st.st_mtime_ns, st.st_size
+        if archive != self.archive:
+            chunks = self.saved.copy()
+            for seq, (name, _, _) in archive.items():
+                with open(name, encoding="utf-8", newline="") as src:
                     chunks[seq] = src.read()
-    return db, chunks
+            self.archive, self.chunks = archive, dict(sorted(chunks.items()))
+            self.pending = None
+            self.index.clear()
+
+    def select(self, kinds):
+        if self.pending is None:
+            pending = defaultdict(list)
+            for pos, (kind, event) in enumerate(events(self.chunks.values())):
+                pending[kind].append((pos, event))
+            self.pending = pending
+        wanted = {"session", *kinds.split()} if kinds else self.pending.keys() | self.index.keys()
+        rows = []
+        for kind in wanted:
+            if kind in self.pending:
+                self.index[kind] = [(pos, decode(event)) for pos, event in self.pending[kind]]
+                del self.pending[kind]
+            rows.extend(self.index.get(kind, ()))
+        return [row for _, row in sorted(rows)]
+
+
+def numbered_journal():
+    """HarvestDB and all chunks by sequence, including archived chunks no longer in the save."""
+    source = Journal()
+    source.refresh()
+    return source.db, source.chunks
 
 
 def journal():
     db, chunks = numbered_journal()
-    return db, [chunks[k] for k in sorted(chunks)]
+    return db, list(chunks.values())
 
 
 def read():
@@ -1117,16 +1173,18 @@ def layered(recs):
 REACTIONS = {1: "hated", 2: "hostile", 3: "unfriendly", 4: "neutral", 5: "friendly", 6: "honored", 7: "revered", 8: "exalted"}
 
 
-def quest_lookup(query, recs, official=False):
-    """Its objectives and rewards, a cache link, a build's co-completions, and each character's last reads."""
+def quest_lookup(terms, recs, official=False):
+    """Resolve all IDs or one title against one reading of each character's history."""
     import compendium
     cl = compendium.catalogue("quest", "questText", "also", "instance").Claims
-    if query.isdecimal():
-        ids = [int(query)]
+    if all(term.isdecimal() for term in terms):
+        ids = list(map(int, terms))
     else:
-        ids = sorted(q for q in cl.Ids("quest").values() if query.casefold() in (cl.Quest(q).title or "").casefold())
+        title = " ".join(terms).casefold()
+        ids = sorted(q for q in cl.Ids("quest").values() if title in (cl.Quest(q).title or "").casefold())
     if not ids:
         print("No matching recorded quest")
+        return
     names, characters_seen = chosen(quests(recs), None)
     giver_windows = defaultdict(list)
     who = None
@@ -1282,41 +1340,55 @@ def print_check(chunks):
     print("%d lines no game could have written" % len(found))
 
 
-def main():
-    what = sys.argv[1] if len(sys.argv) > 1 else "all"
+# Session headers always travel with their events for schema, time and character.
+QUESTS = "done log level"
+RATES = "kill corpse loot container"
+EDGES = "life at rungs dialog edge"
+READERS = {
+    "vendors": ("unit vendor", print_vendors), "stock": ("vendor", print_stock),
+    "trainers": ("unit trainer", print_trainers), "handins": ("handin", print_handins),
+    "vignettes": ("vignette", print_vignettes), "questgivers": ("questline", print_questgivers),
+    "offers": ("offer", print_offers), "taxis": ("taxi", print_taxis), "pois": ("poi", print_pois),
+    "respawns": ("done kill unit layer instance group", print_respawns), "edges": (EDGES, print_edges),
+}
+BY_CHARACTER = {"recipes": ("recipes", print_recipes), "quests": (QUESTS, print_quests), "reps": ("rep", print_reps)}
+
+
+def query(source, argv):
+    what = argv[0] if argv else "all"
+    args = argv[1:]
+    source.refresh()
+    db, chunks = source.db, source.chunks.values()
     if what == "quest":
-        args = [word for word in sys.argv[2:] if word != "--blizzard"]
+        args = [word for word in args if word != "--blizzard"]
         if not args:
             sys.exit("quest <id or title> [--blizzard]")
-        # several IDs are looked up on one read of the journal
-        recs = read()
-        for query in (args if all(a.isdecimal() for a in args) else [" ".join(args)]):
-            quest_lookup(query, recs, "--blizzard" in sys.argv[2:])
+        quest_lookup(args, source.select(QUESTS + " offer"), "--blizzard" in argv)
         return
-    db, chunks = journal()
     if db is None:
         print("no journal yet: Harvest writes HarvestDB at the first reload or logout after it is installed")
         return
     if what == "check":
         print_check(chunks)
         return
-    recs = records(chunks)
-    by_character = {"recipes": print_recipes, "quests": print_quests, "reps": print_reps}
-    if what in by_character:
-        by_character[what](recs, " ".join(sys.argv[2:]) or None)
+    if what in BY_CHARACTER:
+        kinds, show = BY_CHARACTER[what]
+        show(source.select(kinds), " ".join(args) or None)
         return
-    # each ID given (several on one read of the journal), else all
-    ids = [int(a) for a in sys.argv[2:]] or [None]
-    readers = {"vendors": print_vendors, "stock": print_stock, "trainers": print_trainers, "handins": print_handins, "vignettes": print_vignettes,
-               "questgivers": print_questgivers, "offers": print_offers, "taxis": print_taxis, "pois": print_pois, "respawns": print_respawns,
-               "edges": print_edges}
-    if what in readers:
+    ids = [int(a) for a in args] or [None]
+    if what in READERS:
+        kinds, show = READERS[what]
+        recs = source.select(kinds)
         for only in ids:
-            readers[what](recs, only)
+            show(recs, only)
         return
+    kinds = {"rates": RATES, "compare": RATES, "path": "at kill",
+             "measure": EDGES + " count unit done offer layer instance group kill"}
+    recs = source.select(kinds.get(what))
     sessions = [r for r in recs if r["kind"] == "session"]
     print("install %s, schema %s: %d chunks kept (%d KB), %d records, recording %s" % (
-        db.get("install"), db.get("schema"), len(chunks), sum(len(c) for c in chunks) // 1024, len(recs),
+        db.get("install"), db.get("schema"), len(chunks), sum(len(c) for c in chunks) // 1024,
+        sum(map(len, source.index.values())) + sum(map(len, source.pending.values())),
         "on" if db.get("on") else "off"))
     if sessions:
         print("builds %s; %d kills" % (", ".join(sorted({str(s.get("build")) for s in sessions if s.get("build")})), sum(r["kind"] == "kill" for r in recs)))
@@ -1335,5 +1407,21 @@ def main():
         print_compare(recs)
 
 
+def serve(source):
+    for line in sys.stdin.buffer:
+        out = io.StringIO()
+        try:
+            with redirect_stdout(out):
+                query(source, json.loads(line))
+            code, text = 0, out.getvalue()
+        except (Exception, SystemExit) as error:
+            code, text = 1, str(error)
+        print(json.dumps([code, text[:65537]], ensure_ascii=False), flush=True)
+
+
 if __name__ == "__main__":
-    main()
+    source = Journal()
+    if sys.argv[1:] == ["--serve"]:
+        serve(source)
+    else:
+        query(source, sys.argv[1:])

@@ -9,21 +9,40 @@ from harness_compendium import setup
 def main():
     lua, _ = setup(17, plant=True, packs=True)
     lua.execute("""
+        local c, id = HarvestChecklist, 12336
+        local original = C_Item.GetItemIconByID
+        C_Item.GetItemIconByID = function() end
+        assert(c.BookFormat.itemName(id))
+        assert(c.BookPlaces.itemRow(id).icon == c.BookFormat.NO_ICON)
+        assert(c.BookFormat.askedItems[id], "the icon alone must subscribe the row to item arrival")
+        C_Item.GetItemIconByID = original
+        c.BookStore.dirty("item", id)
+        assert(not c.BookFormat.askedItems[id])
+        assert(c.BookPlaces.itemRow(id).icon == original(id))
+    """)
+    lua.execute("""
+        local claims = HarvestChecklist.Claims
+        local group = claims.Loot("npc:9033|group")
+        local drops
+        for _, item in ipairs(group.items) do
+            if item.item == 11816 then drops = item.drops end
+        end
+        assert(drops and drops > 0 and group.windows >= drops)
         local npc = PROVIDED.compendium.thing("npc", 9033)
         local same
         for _, r in ipairs(npc.drops) do
-            if r.item == 11816 and r.group then same = r.drops == 2 and r.of == 4 end
+            if r.item == 11816 and r.group then same = r.drops == drops and r.of == group.windows end
         end
         assert(same, "General Angerforge's NPC summary lost his grouped sample")
-        assert(npc.atlas == "vignettekill" and npc.claimed and npc.claimed.kills == 4 and npc.claimed.windows == 4 and npc.claimed.place == "Blackrock Depths",
+        assert(npc.atlas == "vignettekill" and npc.claimed and npc.claimed.kills == 4 and npc.claimed.windows == group.windows and npc.claimed.place == "Blackrock Depths",
             "General Angerforge summary must expose real claimed kills, loot windows and instance place")
         local emp = PROVIDED.compendium.thing("npc", 9019)
-        assert(emp and emp.claimed and emp.claimed.kills == 2 and emp.claimed.windows == 2 and emp.claimed.place == "Blackrock Depths",
+        assert(emp and emp.claimed and emp.claimed.kills == 2 and emp.claimed.windows == claims.Loot("npc:9019|group").windows and emp.claimed.place == "Blackrock Depths",
             "Emperor Dagran Thaurissan summary must expose real claimed kills, loot windows and instance place")
+        local raw = claims.Encounter(236)
         local enc = PROVIDED.compendium.thing("encounter", 236)
-        assert(enc and enc.name == "General Angerforge" and enc.kills == 4 and enc.place == "Blackrock Depths")
+        assert(enc and enc.name == "General Angerforge" and enc.kills == raw.kills and enc.kills > 0 and enc.place == "Blackrock Depths")
         -- the encounter's pull spots (EG Link's positions), placed as a creature's spots are, with no yards
-        local raw = HarvestChecklist.Claims.Encounter(236)
         assert(#enc.spots == #raw.positions and #enc.spots > 0, "encounter summary must carry each pull position as a spot")
         for _, sp in ipairs(enc.spots) do
             assert(sp.pulled and sp.instance == 230 and sp.zone == "Blackrock Depths" and sp.yards == nil)
@@ -45,7 +64,7 @@ def main():
         local sources = PROVIDED.itemSource.sources(11816)
         for _, r in ipairs(sources or {}) do
             if r.npc == 9033 and r.group and r.source.name == "Efficient Games" then
-                assert(r.drops == 2 and r.of == 4 and r.denominator == "windows" and r.source.build)
+                assert(r.drops == drops and r.of == group.windows and r.denominator == "windows" and r.source.build)
                 return
             end
         end
@@ -80,7 +99,7 @@ def main():
             return PROVIDED.compendium.thing("npc", id)
         end
         local pix = npc(227853)
-        assert(#pix.wares == 25)
+        assert(#pix.wares > 0 and #pix.wares == #c.Claims.Vendor(227853).rows)
         for _, w in ipairs(pix.wares) do assert(w.key and w.costs[1].currency == 3469 and w.source.build) end
         local sellers = c.Claims.Item(252850).vendors
         assert(#sellers == 2)
@@ -136,7 +155,7 @@ def main():
     import harvest
     result = io.StringIO()
     with contextlib.redirect_stdout(result):
-        harvest.quest_lookup("Eitrigg's Wisdom", [
+        harvest.quest_lookup(["Eitrigg's", "Wisdom"], [
             {"kind": "session", "character": "fixture"},
             {"kind": "done", "base": True, "add": [4903], "drop": [], "at": 100},
             {"kind": "offer", "window": "detail", "src": "npc", "id": 9077, "at": 110,

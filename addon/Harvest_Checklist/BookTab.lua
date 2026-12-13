@@ -110,7 +110,10 @@ Store.OnDirty(function(kind, key, e, record, at)
 		UI.heated = true
 	elseif kind == "item" then
 		wipe(Rows.kept)
-		if Fmt.askedItems[key] then UI.soon() end
+		if Fmt.askedItems[key] then
+			Fmt.askedItems[key] = nil
+			UI.soon()
+		end
 	elseif kind == "quest" then
 		UI.soon()
 	elseif kind == "map" then

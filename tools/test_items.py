@@ -217,25 +217,26 @@ def pack_reads():
     for ids in ([7], [3, 9], [1, 2, 3, 40, 41, 1000, 99999], list(range(5, 400, 7))):
         lua = luagame.runtime()
         lua.execute(source)
-        lines = ["%d\tItem %d\t%s\t%d" % (i, i, "" if i % 2 else str(i % 5), i % 60) for i in ids]
+        lines = ["%d\tItem %d\t%s\t%d\t%d" % (i, i, "" if i % 2 else str(i % 5), i % 60, 0 if i % 3 else i) for i in ids]
         lua.globals().WowCompanionItems.data = "\n" + "\n".join(lines) + "\n"
         get = lua.globals().WowCompanionItems.Get
         for i in ids:
             got = get(i)
-            want = ("Item %d" % i, None if i % 2 else i % 5, i % 60)
+            want = ("Item %d" % i, None if i % 2 else i % 5, i % 60, None if i % 3 else i)
             check(tuple(got) == want, "Get(%d) of %r: %r" % (i, ids, got))
         for i in set(range(0, max(ids) + 3)) - set(ids):
             check(get(i) is None, "Get(%d) of %r: %r, want nothing" % (i, ids, get(i)))
-    # the real pack, every item it holds found as written
+    # Read every packed field, including the zero sentinel for absent icons.
     lua = luagame.runtime()
     lua.execute(source)
     data = open(os.path.join(root, "Data.lua"), encoding="utf-8").read()
     lua.execute(data)
     get = lua.globals().WowCompanionItems.Get
-    rows = re.findall(r"^(\d+)\t([^\t\n]*)\t", data, re.M)
+    rows = [line.split("\t") for line in data.splitlines() if "\t" in line]
     check(len(rows) > 20000, "the real pack holds %d items" % len(rows))
-    wrong = [(i, n, get(int(i))) for i, n in rows if (get(int(i)) or (None,))[0] != n]
-    check(not wrong, "%d of the real pack's items read another name: %r" % (len(wrong), wrong[:3]))
+    for i, name, quality, level, icon in rows:
+        want = (name, int(quality) if quality else None, int(level) if level else None, int(icon) or None)
+        check(get(int(i)) == want, "wrong packed fields for item " + i)
 
 
 def item_tables():

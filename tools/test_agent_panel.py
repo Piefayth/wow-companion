@@ -66,12 +66,12 @@ WC.KeptHook = WC.KeptHook or function(K, name, f, script, fn)
 		f:HookScript(script, function(...) if K._hooks[name] then K._hooks[name](...) end end)
 	end
 end
-WC.ItemName = function(id)
+local function itemName(id)
 	local names = { [8170] = "Rugged Leather", [14047] = "Runecloth", [3730] = "Big Bear Meat" }
 	return names[id] or ("Item " .. tostring(id))
 end
-WC.Item = function(id) return ({ [8170] = "Rugged Leather", [14047] = "Runecloth", [3730] = "Big Bear Meat" })[id] end
-WC.ITEM_WAIT, EMPTY = "...", "Empty"
+EMPTY = "Empty"
+GetLocale = function() return "enUS" end
 WC.HasAtlas = function() return true end
 WC.FadeStacked = function(t) return t end
 WC.Send = function(msg, ...)
@@ -102,7 +102,8 @@ C_Spell = {
 }
 C_Item = {
 	GetItemIconByID = function(id) return 134250 + (tonumber(id) or 0) % 10 end,
-	GetItemInfo = function(id) return WC.ItemName(id), "item:" .. tostring(id), 1, 50, 0, "Trade Goods", "Leather", 20, "", 134256, 500 end,
+	IsItemDataCachedByID = function() return true end,
+	GetItemInfo = function(id) return itemName(id), "item:" .. tostring(id), 1, 50, 0, "Trade Goods", "Leather", 20, "", 134256, 500 end,
 	GetItemCount = function(id, bank)
 		if id == 8170 then return bank and 25 or 12 end
 		if id == 14047 then return bank and 40 or 40 end
@@ -1757,12 +1758,13 @@ do
 	assert(byTo["npc:11735"].detail and byTo["npc:11735"].detail:find("Seen north of the camp", 1, true),
 		"the second mention's words go under the first row's name")
 	assert(byTo["quest:9002"].label == nil and byTo["quest:9002"].run, "the section left with one thing alone: no heading, a run of its own")
-	-- a quest's step carries its quest's mark (Style.QUEST), as the Compendium draws it; another step the ring
+	-- A step keeps the quest mark, item texture or generic progress ring as appropriate.
 	local plan = WC.PanelBuild.Build({ sections = { { kind = "plan", steps = {
-		{ to = "quest:9001" }, { to = "quest:9003" }, { label = "Walk there", map = 1451, x = 50, y = 50 },
+		{ to = "quest:9001" }, { to = "quest:9003" }, { label = "Walk there", map = 1451, x = 50, y = 50 }, { to = "item:8170" },
 	} } } })
 	assert(plan.items[1].icon == WC.Style.QUEST.done and plan.items[2].icon == WC.Style.QUEST.offered
-		and plan.items[3].icon == "talents-node-circle-gray", "plan steps: quests their marks, others the ring")
+		and plan.items[3].icon == "talents-node-circle-gray", "plan steps: quest marks and place ring")
+	assert(plan.items[4].icon == WC.ItemIcon(8170) and not plan.items[4].atlas and not plan.items[4].tint)
 	-- a quest under way is drawn with its mark, the game's hand-in "?" greyed (R16 brd-3: quests in the
 	-- log drew the game's in-progress atlas, three yellow dots that read as a row still waiting), and
 	-- never as a name the game has no atlas for
@@ -2164,6 +2166,7 @@ def panel_runtime():
         os.path.join(CORE, "Chart.lua"),
         os.path.join(CORE, "Lines.lua"),
         os.path.join(CORE, "MapView.lua"),
+        os.path.join(CORE, "ItemNames.lua"),
         os.path.join(CORE, "LiveValue.lua"),
         os.path.join(CORE, "Nav.lua"),
         os.path.join(CORE, "ToolPage.lua"),
@@ -2642,7 +2645,38 @@ def test_documented_inventory():
             assert "one line" not in row.lower(), f"{name} promises a single line for multiple holdings"
 
 
+def test_uncached_icons():
+    lua = panel_runtime()
+    for path in ("WowCompanion_Items/Items.lua", "WowCompanion_Items/Data.lua", "Harvest_Checklist/Game.lua"):
+        with open(os.path.join(ROOT, "addon", path), encoding="utf-8") as source:
+            lua.execute(source.read())
+    lua.execute("""
+        local asks = 0
+        C_Item.IsItemDataCachedByID = function() return false end
+        C_Item.RequestLoadItemDataByID = function() asks = asks + 1 end
+        C_Item.GetItemIconByID = function() return nil end
+        for id, icon in pairs({[12335]=134116, [12336]=134095, [12337]=134084}) do
+            assert(WC.ItemName(id):find("Gemstone", 1, true))
+            assert(HarvestChecklist.Game.ItemIcon(id) == icon)
+            local to = "item:" .. id
+            local page = WC.PanelBuild.Build({sections={{kind="plan",steps={{to=to}}}}})
+            assert(page.items[1].icon == icon and not page.items[1].atlas)
+            page = WC.PanelBuild.Build({sections={{kind="list",entries={{to=to}}}}})
+            assert(page.items[1].icon == icon)
+        end
+        assert(asks == 0)
+        WowCompanionItems.Get = function() return "Name alone" end
+        assert(WC.ItemName(12335) == "Name alone" and asks == 0)
+        assert(not WC.ItemIcon(12335) and not HarvestChecklist.Game.ItemIcon(12335) and asks == 1)
+        C_Item.GetItemIconByID = function() return 123 end
+        assert(WC.ItemIcon(12335) == 123)
+        C_Item.GetItemIconByID = function() return SECRET end
+        assert(not WC.ItemIcon(12335) and asks == 1)
+    """)
+
+
 def main():
+    test_uncached_icons()
     test_documented_inventory()
     test_documented_panel_presses()
     lua = panel_runtime()

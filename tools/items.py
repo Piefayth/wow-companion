@@ -7,9 +7,8 @@
     python -I tools/guard.py tools/items.py summary                         counts per state
     python -I tools/guard.py tools/items.py list <state>                    every item ID in a state, one per line
     python -I tools/guard.py tools/items.py pack                            the game's answer packed: addon/WowCompanion_Items,
-                                                                            every named item's name, quality and the level it
-                                                                            needs (WowCompanionItems.Get), so our addons name
-                                                                            an item at once instead of asking the server
+                                                                            names, quality, required levels and icon file IDs
+                                                                            (WowCompanionItems.Get)
 
 The public Python queries come from itemdb, also used directly by the data readers.
 """

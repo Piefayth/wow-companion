@@ -34,10 +34,6 @@ local function itemLabel(id, fallback)
 	return fallback or name or ("Item " .. tostring(id or ""))
 end
 
-local function itemIcon(id)
-	return id and C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(id) or nil
-end
-
 -- The second return distinguishes an observed empty slot from a restricted read.
 local function observe(fn, ...)
 	if not fn then return nil, false end
@@ -374,14 +370,14 @@ local function countReading(spec)
 		if age then
 			rows = {
 				{ label = itemLabel(id, spec.label), value = value, progress = progress,
-					tone = done and "good" or nil, icon = itemIcon(id) },
+					tone = done and "good" or nil, icon = WC.ItemIcon(id) },
 				{ label = "Bank read", value = age, tone = "dim" },
 			}
 		end
 	end
 	return { label = itemLabel(id, spec.label), value = value or "Not recorded", progress = progress,
 		status = have == nil and "unavailable" or have == 0 and "completed-empty" or "ready", at = at,
-		done = done, tone = have == nil and "dim" or (done and "good"), icon = itemIcon(id), age = age, rows = rows }
+		done = done, tone = have == nil and "dim" or (done and "good"), icon = WC.ItemIcon(id), age = age, rows = rows }
 end
 
 function LV.Read(spec)
@@ -415,7 +411,7 @@ function LV.Read(spec)
 			local info = key and C_Spell.GetSpellCooldown(key)
 			if not secret(info) and info then start, dur = number(info.startTime), number(info.duration) end
 		else
-			name, icon = itemLabel(key, label), itemIcon(key)
+			name, icon = itemLabel(key, label), WC.ItemIcon(key)
 			if key and C_Item and C_Item.GetItemCooldown then
 				start, dur = C_Item.GetItemCooldown(key)
 				start, dur = number(start), number(dur)
@@ -491,7 +487,7 @@ function LV.Read(spec)
 		local iid = tonumber(id)
 		local mk = iid and WC.Has("market", "item") and WC.Use("market")
 		local item = mk and mk.item(iid, spec.house)
-		local icon = itemIcon(iid)
+		local icon = WC.ItemIcon(iid)
 		local firstLabel = label or "Lowest"
 		local value = "No scan"
 		local rows
@@ -532,7 +528,7 @@ function LV.Read(spec)
 		local link = slotID and observe(GetInventoryItemLink, "player", slotID)
 		local itemID, ok = observe(GetInventoryItemID, "player", slotID)
 		return { label = label or "Equipped", value = link or (itemID and itemLabel(itemID)) or (ok and "Empty" or "Unavailable"),
-			icon = itemIcon(itemID) }
+			icon = WC.ItemIcon(itemID) }
 	end
 
 	if kind == "errand" then

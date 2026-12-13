@@ -129,18 +129,20 @@ impl Draft {
         Ok((serial, body))
     }
 
+    fn latest<T: DeserializeOwned>(&self) -> io::Result<(u32, T)> {
+        match self.read(&self.file) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => self.read(&self.file.with_extension("claimed")),
+            other => other,
+        }
+    }
+
     // Only writers lock. The reader atomically claims a complete snapshot
     // and retains it as the base for the next edit, even across takeover.
     fn update<T: Default + DeserializeOwned + Serialize>(&self, merge: impl FnOnce(T) -> io::Result<T>) -> io::Result<()> {
         let lock = fs::File::options().create(true).write(true).truncate(false).open(self.file.with_extension("lock"))?;
         lock.lock()?;
-        let missing = |e: &io::Error| e.kind() == io::ErrorKind::NotFound;
-        let previous = match self.read(&self.file) {
-            Err(e) if missing(&e) => self.read(&self.file.with_extension("claimed")),
-            other => other,
-        };
-        let (serial, body) = match previous {
-            Err(e) if missing(&e) => (0, T::default()),
+        let (serial, body) = match self.latest() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (0, T::default()),
             other => other?,
         };
         let next = serial.checked_add(1).ok_or_else(|| io::Error::other("draft revisions exhausted"))?;
@@ -190,6 +192,13 @@ impl Draft {
         self.update(|_| Ok(page.unwrap_or_default()))
     }
 
+    // The last edit may still be waiting for its first poll when the engine exits.
+    pub(super) fn final_panel(&self) -> Option<crate::message::Msg> {
+        let (_, page) = self.latest::<Value>().ok()?;
+        let msg = panel::inbox(&page, "panel");
+        (!msg.has("issues")).then_some(msg)
+    }
+
     pub(super) fn take_panel(&self, restore: bool) -> Option<Vec<u8>> {
         let (_, value) = self.take::<Value>(restore)?;
         if value.is_null() { Some(Vec::new()) } else { panel::draft(&value).ok() }
@@ -213,8 +222,9 @@ fn panel_edits_share_the_claimed_base_and_fail_atomically() {
     put(&["--title","First","--add"], r#"{"kind":"map","map":1}"#).unwrap();
     check(&json!({"title":"First","sections":[{"kind":"map","map":1}]}));
     put(&["--add"], r#"[{"kind":"map","map":2},{"kind":"page","to":"item:3"}]"#).unwrap();
-    put(&["--lead","News","--title","Second","--to","item:1","--part","Vendors"], "").unwrap();
-    let mut page = json!({"title":"Second","lead":"News","to":"item:1","part":"Vendors",
+    assert!(put(&["--to","item:1","--part","Vendors"], "").is_err());
+    put(&["--lead","News","--title","Second"], "").unwrap();
+    let mut page = json!({"title":"Second","lead":"News",
         "sections":[{"kind":"map","map":1},{"kind":"map","map":2},{"kind":"page","to":"item:3"}]});
     assert!(put(&["--add","--title","Lost"], r#"[{"kind":"map","map":0},{"kind":"bogus"}]"#)
         .unwrap_err().to_string().contains("bogus"));
@@ -242,6 +252,36 @@ fn panel_edits_share_the_claimed_base_and_fail_atomically() {
     assert_eq!(file.take_panel(false), Some(vec![]));
     put(&["--to","item:6"], "").unwrap();
     check(&json!({"to":"item:6"}));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn only_a_complete_final_page_or_close_supersedes_the_launch_draft() {
+    let dir = crate::stream::fixtures().join(format!("finish-panel-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let file = Panel.file(&dir, "r2", 42, 1);
+    let page = json!({"sections":[{"kind":"live","values":[{"kind":"quest","id":4742},{"kind":"bag_count","id":12336,"need":1}]}]});
+    file.replace_panel(Some(page.clone())).unwrap();
+    let finish = |answer: Value| super::spoken(&answer, file.final_panel()).unwrap().inbox;
+    let expected = Some(panel::inbox(&page, "panel"));
+    for broken in [
+        Value::Null,
+        json!({"sections":page["sections"],"views":[{"label":"Map","to":"item:1"}]}),
+        json!({"views":[{"label":"Map","to":"item:1","sections":page["sections"]}]}),
+        json!({"sections":[{"kind":"live","values":[{"kind":"quest","id":4742},{"kind":"countdown","target":0}]}]}),
+        json!({"sections":[{"kind":"live","values":[{"kind":"bag_count","id":0}]}]}),
+    ] {
+        assert!(panel::draft(&broken).is_err());
+        assert_eq!(finish(json!({"say":"ok","panel":broken,"steps":[]})), expected);
+        file.take_panel(false);
+        assert_eq!(finish(json!({"say":"ok","steps":[{"kind":"panel","panel":broken}]})), expected);
+    }
+    assert_eq!(finish(json!({"say":"ok"})), expected);
+    assert!(finish(json!({"say":"ok","steps":[{"kind":"panel","close":true}]})).unwrap().has("close"));
+    let replacement = json!({"to":"quest:4743"});
+    assert_eq!(finish(json!({"say":"ok","panel":replacement})), Some(panel::inbox(&replacement, "panel")));
+    file.replace_panel(None).unwrap();
+    assert_eq!(finish(json!({"say":"ok","steps":[]})), None);
     fs::remove_dir_all(dir).unwrap();
 }
 

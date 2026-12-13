@@ -64,8 +64,9 @@ pub struct Spoken {
     pub out_of_steps: bool,
 }
 
-/// Explicit panel steps (including close) own the panel when both forms occur.
-pub(super) fn spoken(command: &Value) -> io::Result<Spoken> {
+/// Explicit panel steps own the commit. Only a complete page or a close can
+/// replace the launch's draft.
+pub(super) fn spoken(command: &Value, draft: Option<Msg>) -> io::Result<Spoken> {
     let say = field(command, "say")?.to_string();
     let steps = match command.get("steps") {
         Some(Value::Array(steps)) => steps.as_slice(),
@@ -73,8 +74,17 @@ pub(super) fn spoken(command: &Value) -> io::Result<Spoken> {
         Some(other) => return Err(io::Error::other(format!("steps isn't a list: {other}"))),
     };
     let mut built = steps.iter().enumerate().map(|(i, step)| step_inbox(step, i + 1)).collect::<io::Result<Vec<Msg>>>()?;
-    if !command["panel"].is_null() && !steps.iter().any(|step| step["kind"] == "panel") {
-        built.insert(0, super::panel::inbox(&command["panel"], "panel"));
+    if !built.iter().any(|msg| msg.kind() == Some("panel")) {
+        if !command["panel"].is_null() {
+            built.insert(0, super::panel::inbox(&command["panel"], "panel"));
+        } else if let Some(page) = &draft {
+            built.insert(0, page.clone());
+        }
+    }
+    if let Some(page) = draft {
+        for msg in &mut built {
+            if msg.kind() == Some("panel") && msg.has("issues") { *msg = page.clone(); }
+        }
     }
     let modules = steps
         .iter()
@@ -163,13 +173,13 @@ mod tests {
         assert_eq!(props["panel"], json!({"$ref":"#/$defs/page"}));
         assert_eq!(schema["required"], json!(["say","steps"]));
         let mut answer = json!({"panel":{"to":"item:1"},"say":"hi","steps":[]});
-        let lua = |a: &serde_json::Value| super::spoken(a).unwrap().inbox.unwrap().lua();
+        let lua = |a: &serde_json::Value| super::spoken(a, None).unwrap().inbox.unwrap().lua();
         assert_eq!(lua(&answer), r#"{ kind = "panel", to = "item:1" }"#);
         answer["steps"] = json!([{"kind":"panel","panel":{"to":"item:2"}}]);
         assert_eq!(lua(&answer), r#"{ kind = "panel", to = "item:2" }"#);
         answer["steps"] = json!([{"kind":"panel","close":true}]);
         assert_eq!(lua(&answer), r#"{ kind = "panel", close = true }"#);
-        assert!(super::spoken(&json!({"say":"hi","panel":null})).unwrap().inbox.is_none());
+        assert!(super::spoken(&json!({"say":"hi","panel":null}), None).unwrap().inbox.is_none());
     }
 
     /// Replay an actual agent answer through the same serializer that feeds the addon.
@@ -179,7 +189,7 @@ mod tests {
         let path = std::env::var_os("WC_PANEL_ANSWER").expect("set WC_PANEL_ANSWER to an answer.json");
         let raw = std::fs::read_to_string(path).unwrap();
         let command = serde_json::from_str(raw.trim_start_matches('\u{feff}')).unwrap();
-        let answer = super::spoken(&command).unwrap();
+        let answer = super::spoken(&command, None).unwrap();
         println!("SCHEMA {}", super::schema());
         println!("INBOX {}", answer.inbox.map_or_else(|| "nil".into(), |msg| msg.lua()));
     }
@@ -203,7 +213,7 @@ mod tests {
                 {"type":"map","map":1451}, {"kind":"map","map":1451}, {"kind":"chart","item":"bad"}
             ]}]}},
             {"kind":"panel","panel":{"sections":[{"kind":"unrecognized"}]}}
-        ]})).unwrap();
+        ]}), None).unwrap();
         assert_eq!(answer.say, "Still here");
         let lua = answer.inbox.unwrap().lua();
         for expected in ["First", "map = 1451", "steps[2].panel.views[1].sections[1].kind",
@@ -216,11 +226,11 @@ mod tests {
     /// answer without one sends nothing for its steps.
     #[test]
     fn a_look_asks_for_the_reload() {
-        let look = super::spoken(&serde_json::json!({ "say": "x", "steps": [], "look": true })).unwrap();
+        let look = super::spoken(&serde_json::json!({ "say": "x", "steps": [], "look": true }), None).unwrap();
         assert_eq!(look.inbox.unwrap().lua(), r#"{ kind = "reload" }"#);
-        let plain = super::spoken(&serde_json::json!({ "say": "x", "steps": [] })).unwrap();
+        let plain = super::spoken(&serde_json::json!({ "say": "x", "steps": [] }), None).unwrap();
         assert!(plain.inbox.is_none());
-        assert!(super::spoken(&serde_json::json!({ "say": "x", "steps": [{ "kind": "press", "label": "Go", "macro": "/go" }] })).is_err());
+        assert!(super::spoken(&serde_json::json!({ "say": "x", "steps": [{ "kind": "press", "label": "Go", "macro": "/go" }] }), None).is_err());
     }
 
     #[test]

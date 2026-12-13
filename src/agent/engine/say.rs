@@ -330,48 +330,52 @@ mod tests {
 
     #[test]
     fn every_panel_prefix_in_deltas_and_snapshots() {
-        let parts = [
-            r#"{"lead":"Start","to":"item:1""#,
-            r#","part":"Vendors""#,
-            r#","title":"A \"title\" 🚀""#,
-            r#","sections":[{"kind":"map","map":1}"#,
-            r#",{"kind":"bogus"},{"kind":"list","entries":[{"page":{"to":"item:2"}}]}"#,
-            r#"],"views":[{"label":"One","to":"item:3"}"#,
-            r#",{"label":"Bad"},{"label":"Two","sections":[{"kind":"map","map":2}]}"#,
-        ];
-        let mut expected = Vec::new();
-        let mut page = json!({"lead":"Start","to":"item:1"});
-        for (key, value) in [
-            ("to", json!("item:1")), ("part", json!("Vendors")), ("title", json!("A \"title\" 🚀")),
-            ("sections", json!([{"kind":"map","map":1}])),
-            ("sections", json!([{"kind":"map","map":1},{"kind":"list","entries":[{"page":{"to":"item:2"}}]}])),
-            ("views", json!([{"label":"One","to":"item:3"}])),
-            ("views", json!([{"label":"One","to":"item:3"},{"label":"Two","sections":[{"kind":"map","map":2}]}])),
+        for (parts, tail) in [
+            (vec![
+                (r#"{"lead":"Start","to":"item:1""#, json!({"to":"item:1"})),
+                (r#","part":"Vendors""#, json!({"part":"Vendors"})),
+                (r#","title":"A \"title\" 🚀""#, json!({"title":"A \"title\" 🚀"})),
+            ], "}"),
+            (vec![
+                (r#"{"lead":"Start","sections":[{"kind":"map","map":1}"#, json!({"sections":[{"kind":"map","map":1}]})),
+                (r#",{"kind":"bogus"},{"kind":"list","entries":[{"page":{"to":"item:2"}}]}"#,
+                    json!({"sections":[{"kind":"map","map":1},{"kind":"list","entries":[{"page":{"to":"item:2"}}]}]})),
+            ], "]}"),
+            (vec![
+                (r#"{"lead":"Start","views":[{"label":"One","to":"item:3"}"#, json!({"views":[{"label":"One","to":"item:3"}]})),
+                (r#",{"label":"Bad"},{"label":"Two","sections":[{"kind":"map","map":2}]}"#,
+                    json!({"views":[{"label":"One","to":"item:3"},{"label":"Two","sections":[{"kind":"map","map":2}]}]})),
+            ], "]}"),
         ] {
-            page[key] = value;
-            expected.push(panel::draft(&page).unwrap());
-        }
-        for (start, end) in [
-            (r#"{"panel":"#, r#"]},"say":"ready","steps":[]}"#),
-            (r#"{"say":"ready","steps":[{"kind":"panel","p\u0061nel":"#, r#"]}}]}"#),
-        ] {
-            let mut input = start.to_string();
-            for (part, want) in parts.iter().zip(&expected) {
-                input.push_str(part);
-                let mut snapshots = Vec::new();
-                Say::snapshot(&input, false, &mut |p| if let Progress::Panel(v) = p { snapshots.push(v) });
-                assert_eq!(snapshots, std::slice::from_ref(want));
+            let mut page = json!({"lead":"Start"});
+            let mut expected = Vec::new();
+            for (_, fields) in &parts {
+                page.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+                expected.push(panel::draft(&page).unwrap());
             }
-            input.push_str(end);
-            for size in [1, 7, input.len()] {
-                let mut say = Say::default();
-                let mut panels = Vec::new();
-                for chunk in input.as_bytes().chunks(size) {
-                    say.feed(chunk, &mut |p| if let Progress::Panel(v) = p { panels.push(v) }).unwrap();
+            for (start, end) in [
+                (r#"{"panel":"#, r#","say":"ready","steps":[]}"#),
+                (r#"{"say":"ready","steps":[{"kind":"panel","p\u0061nel":"#, r#"}]}"#),
+            ] {
+                let mut input = start.to_string();
+                for ((part, _), want) in parts.iter().zip(&expected) {
+                    input.push_str(part);
+                    let mut snapshots = Vec::new();
+                    Say::snapshot(&input, false, &mut |p| if let Progress::Panel(v) = p { snapshots.push(v) });
+                    assert_eq!(snapshots, std::slice::from_ref(want));
                 }
-                assert!(say.complete());
-                assert_eq!(say.output.text, "ready");
-                assert_eq!(panels, expected);
+                input.push_str(tail);
+                input.push_str(end);
+                for size in [1, 7, input.len()] {
+                    let mut say = Say::default();
+                    let mut panels = Vec::new();
+                    for chunk in input.as_bytes().chunks(size) {
+                        say.feed(chunk, &mut |p| if let Progress::Panel(v) = p { panels.push(v) }).unwrap();
+                    }
+                    assert!(say.complete());
+                    assert_eq!(say.output.text, "ready");
+                    assert_eq!(panels, expected);
+                }
             }
         }
     }

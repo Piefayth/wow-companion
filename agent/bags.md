@@ -3,6 +3,8 @@
 Read before counting what the player has, or anything in or about the bags: selling,
 sorting, swapping a bag, locking, destroying, mailing items to an alt.
 
+When checking several current-character items or quest states, batch
+`WC.LiveValue.Holdings(id)` and `{WC.QuestState(id)}` in one `game_read` Lua array.
 Use `game_read` with `mode:"bags"` for live contents, free space, copper, bank and mailbox
 coverage and recorded characters. The bag lines include stack totals, slots and item flags.
 Pass `item` as an ID for counts by location and character, including recorded mail and bank
