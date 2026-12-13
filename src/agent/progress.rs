@@ -303,7 +303,7 @@ mod tests {
         file.replace_panel(Some(page.clone())).unwrap();
         let expected = crate::agent::panel::draft(&page).unwrap();
         assert_eq!(r.read_panel(false).as_ref(), Some(&expected));
-        r.reduce(Start { id: "tool", tool: Tool::Command, label: "Checking" });
+        r.reduce(Start { id: "tool", tool: Tool::Command, label: "Checking", row: None });
         r.reduce(Draft("", false));
         r.reduce(End { id: "tool", failed: false });
         r.reduce(Draft("Writing", false));
