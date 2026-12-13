@@ -1043,7 +1043,7 @@ def regions(lua, G, T, rnd, check):
             if 8 + off <= d <= 25 + off:
                 rng[5185] = 1
             rec = dict(CALM, kind="edge", edge=rnd.choice(["in", "near", "range"]), npc=9, life=1, near=near, dead=False,
-                       loading=False, map=7, x=px / m.w * 1000, y=py / m.h * 1000, ms=i, range=lua.table_from(rng))
+                       loading=False, map=7, x=px / m.w * 1000, y=py / m.h * 1000, ms=i, speed=4 if moves and i in (19, 20) else 0, range=lua.table_from(rng))
             T.Add(f, lua.table_from(rec), 2 + i, "s", 45)
         p = T.Places(f, 7, m, 9)
         spots = list(p.spots.values())
@@ -1319,7 +1319,7 @@ def occupancy(lua, G, T, rnd, check):
             d = math.hypot(cx - px, cy - py)
             b = sum(1 << i for i, (lo, hi) in enumerate(near) if d <= (lo + hi) / 2)
             ms += 1000
-            rec = dict(CALM, npc=9, life=1, dead=False, loading=False, map=7, x=px, y=py, ms=ms, kind="edge", near=b)
+            rec = dict(CALM, npc=9, life=1, dead=False, loading=False, map=7, x=px, y=py, ms=ms, kind="edge", near=b, speed=2)
             if d <= 40 and not shown:
                 T.Add(f, lua.table_from(dict(rec, edge="in")), t, "s", reach, week)
                 shown, bits = True, b

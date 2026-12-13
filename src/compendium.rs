@@ -494,8 +494,11 @@ impl Book {
                 eg(i).split(';').filter_map(|s| {
                     let mut nums = s.split(',').map(str::parse::<Id>);
                     let map = nums.next()?.ok()?;
-                    maps.insert(map);
-                    Some(json!([map, nums.next()?.ok()?, nums.next()?.ok()?]))
+                    let (x, y) = (nums.next()?.ok()?, nums.next()?.ok()?);
+                    if key == "spawns" {
+                        maps.insert(map);
+                    }
+                    Some(json!([map, x, y]))
                 }),
             );
         }
@@ -528,15 +531,12 @@ impl Book {
                     let mut nums = s.split(',').map(str::parse::<Id>);
                     let map = nums.next()?.ok()?;
                     let cell = nums.next()?.ok()?;
-                    maps.insert(map);
                     Some(json!([map, cell / 50 * 20, cell % 50 * 20, nums.next()?.ok()?]))
                 }),
             );
         }
         self.locations(base(pos), &maps, b);
-        if !maps.is_empty() {
-            b.remove("instances");
-        } else if !b.contains_key("instances") && !b.contains_key("spawns") && npc {
+        if maps.is_empty() && !b.contains_key("instances") && !b.contains_key("spawns") && npc {
             self.zone(base(4), b);
         }
         for (key, offset) in [("starts", 1), ("ends", 2)] {
@@ -600,8 +600,15 @@ impl Book {
                     result[CLIENT] = client.into();
                 }
             }
-            _ => self.entity(r, kind == "npc", &mut c, &mut b),
+            _ => {
+                self.entity(r, kind == "npc", &mut c, &mut b);
+                result["location_kinds"] = json!({
+                    CROWD: {"spawns":"spot", "near":"area", "deaths":"area", "kill_cells":"area"},
+                    BASE: {"spawns":"reference", "instances":"instance"}
+                });
+            }
         }
+        result["coverage"] = "Bundled records only. No personal journal, local Places, live motion or contact floors.".into();
         if !c.is_empty() || result["name_tier"] == CROWD {
             c.insert("source".into(), "EG Link / Forever Drop Tables".into());
             result[CROWD] = c.into();

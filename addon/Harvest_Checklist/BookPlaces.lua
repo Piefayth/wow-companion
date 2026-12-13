@@ -36,79 +36,47 @@ function P.referenceSource(rows, ref)
 	rows[#rows+1] = { key="reference", name=C.Claims.REFERENCE, right=ref.source.build }
 end
 
--- Unverified points stay in the display model, outside the placement solver.
 function P.referencePoints(e)
-	local b = (e.npc and C.Claims.BaselineNpc or C.Claims.BaselineObject)(e.npc or e.object)
-	local points, c = {}, e.claims or {}
-	for map, pts in pairs(b and b.points or {}) do
-		if not (T.HasLiveEvidence(C.Facts(), map, e.npc) or e.points and e.points[map] or c.points and c.points[map]
-			or c.near and c.near[map] or c.died and c.died[map] or c.drops and c.drops.cells[map]
-			or e.npc and C.Fused and C.Fused.Lookup(e.npc, map)) then
-			points[map] = pts
-		end
+	local points = {}
+	local b = Store.baseline(e)
+	for map,pts in pairs(b and b.points or {}) do
+		local p = placeOf(e,map)
+		if p and p.reference then points[map] = pts end
 	end
 	return points
-end
-local function referencePlacement(map, points)
-	local m = C.Map(map)
-	if not m then return end
-	local spots = {}
-	for i, p in ipairs(points) do spots[i] = { x=p.x*m.w/1000, y=p.y*m.h/1000 } end
-	return { spots=spots, areas={}, reference=true }
 end
 function P.referencePlace(map, pts, prefix)
 	local name = Fmt.zoneName(map)
 	return { key="ref:map:" .. map, name=prefix .. name .. (" (%.1f, %.1f)"):format(pts[1].x/10, pts[1].y/10),
-		right=C.Claims.REFERENCE, map=map, placed=referencePlacement(map, pts), dest=WC.Row.Place(P.list("zone",map,name)) }
-end
-function P.subjectMap(e)
-	local here = player()
-	local map = here and e.maps[here] and here or Fmt.lastMap(e)
-	if map then return map end
-	local points = P.referencePoints(e)
-	return here and points[here] and here or next(points)
+		right=C.Claims.REFERENCE, map=map, placed=Store.reference(map, pts), dest=WC.Row.Place(P.list("zone",map,name)) }
 end
 function P.subject(e, map, placed, service)
 	if not e then return end
-	map = map or P.subjectMap(e)
+	map = map or Fmt.lastMap(e)
 	if not map then return end
 	local pending
-	if not placed then
-		local pts = P.referencePoints(e)[map]
-		if pts then placed = referencePlacement(map, pts) else placed, pending = placeOf(e, map) end
-	end
-	return { key = keyOf(e), name = nameOf(e), e = e, service = service, map = map, placed = placed, pending = pending }
+	if not placed then placed,pending = placeOf(e,map) end
+	return { key = keyOf(e), name = nameOf(e), e = e, service = service, map = map, placed = Store.forService(e,map,placed,service), pending = pending }
 end
 
-function P.hasMap(e, map)
-	if not map then return false end
-	if e.maps[map] then return true end
-	return next(e.maps) == nil and P.referencePoints(e)[map] ~= nil
-end
 P.WHERE = "Where"
 -- a thing seen on map as a row (here: on the player's map, its place asked and the distance said);
 -- base: its Fmt.thingBase when made ahead
-function P.thingRow(e, map, here, px, py, keySuffix, base)
+function P.thingRow(e, map, here, px, py, keySuffix, base, service)
 	base = base or Fmt.thingBase(e)
 	local item = { key = keyOf(e) .. (keySuffix or ""), e = e, name = base.name, dest = WC.Row.Place(P.thing(keyOf(e))), map = map,
 		mark = base.mark, unseen = base.unseen, offered = base.offered, ready = base.ready, atlas = base.atlas, icon = base.icon }
-	if map and P.hasMap(e, map) then
-		local placed, pending
-		if e.maps[map] then
-			placed, pending = placeOf(e, map)
-		else
-			placed = referencePlacement(map, P.referencePoints(e)[map])
-		end
+	if map and e.maps[map] then
+		local placed,pending = placeOf(e,map)
+		placed = Store.forService(e,map,placed,service)
 		item.placed, item.pending = placed, pending
 		if here then
 			item.distance = true
 			item.dist = not pending and B.Distance(placed, px, py) or nil
 			item.right = pending and "finding" or whereWords(placed, px, py)
 		else
-			item.right = pending and "finding" or (placed and "" or "spot ?")
+			item.right = pending and "finding" or (placed and (placed.reference and C.Claims.REFERENCE or "") or "spot ?")
 		end
-	elseif base.atWords then
-		item.map, item.right = base.at, base.atWords
 	else
 		item.map, item.right = Fmt.lastSeen(e)
 	end

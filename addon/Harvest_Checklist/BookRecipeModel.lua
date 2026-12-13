@@ -98,7 +98,7 @@ function Recipe.srcPlace(src, row)
 	local e = row and row.e or Store.entryOf(src)
 	if e then
 		local at, words = Fmt.lastSeen(e)
-		return at and words or nil
+		return words ~= "no place" and words or nil
 	end
 	local side, id = src:match("^(%a+):(%d+)$")
 	id = tonumber(id)

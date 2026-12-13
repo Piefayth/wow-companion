@@ -147,7 +147,7 @@ def model(recs):
 
     def ent(key):
         if key not in out:
-            out[key] = {"maps": {}, "windows": {}, "offers": {}, "handins": {}, "kills": 0, "opened": 0, "points": {},
+            out[key] = {"maps": {}, "windows": {}, "offers": {}, "handins": {}, "kills": 0, "opened": 0, "points": {}, "approached": {},
                         "gave": {}, "first": None, "last": None, "fish": False, "corpses": 0, "empty": 0}
         return out[key]
 
@@ -157,9 +157,9 @@ def model(recs):
         if r.get("map"):
             e["maps"][r["map"]] = max(e["maps"].get(r["map"], t), t)
 
-    def point(e, r):
+    def point(e, r, field="points"):
         if r.get("map") and r.get("x") is not None:
-            pts = e["points"].setdefault(r["map"], {})
+            pts = e[field].setdefault(r["map"], {})
             pts.setdefault((math.floor(r["x"]), math.floor(r["y"])), (r["x"], r["y"]))
 
     def listed(e, kind, r, t, whole):
@@ -215,6 +215,8 @@ def model(recs):
         elif k == "offer" and r["src"] in ("npc", "object"):
             e = ent((r["src"], r["id"]))
             seen(e, r, t)
+            if r["src"] == "object":
+                point(e, r)
             if r.get("rows") is not None:
                 rd = e.setdefault("read", {})
                 rd[CHAR] = max(rd.get(CHAR, t), t)
@@ -230,6 +232,8 @@ def model(recs):
         elif k == "handin" and r["src"] in ("npc", "object"):
             e = ent((r["src"], r["id"]))
             seen(e, r, t)
+            if r["src"] == "object":
+                point(e, r)
             # a reward window is a read of the giver's quests, as an offer line of it is
             rd = e.setdefault("read", {})
             rd[CHAR] = max(rd.get(CHAR, t), t)
@@ -238,6 +242,8 @@ def model(recs):
         elif k == "gossip" and r.get("rows") is not None:
             e = ent((r["src"], r["id"]))
             seen(e, r, t)
+            if r["src"] == "object":
+                point(e, r)
             e["gossip"] = {GOSSIP[row.get("override") or row["icon"]] for row in r["rows"]
                            if (row.get("override") or row["icon"]) in GOSSIP}
         elif k == "kill":
@@ -253,7 +259,7 @@ def model(recs):
         elif k in ("loot", "object") and r.get("src") == "object":
             e = ent(("object", r["id"]))
             seen(e, r, t)
-            point(e, r)
+            point(e, r, "points" if k == "loot" else "approached")
             if k == "loot" and r.get("window") == "fish":
                 e["fish"] = True
             elif k == "loot":
@@ -439,9 +445,10 @@ def main():
                 check(nested(g.get("handins")) == w["handins"], "run %d: %s's hand-ins" % (run, key))
                 check(asdict(g.get("gave")) == w["gave"], "run %d: %s gave %s, want %s" % (run, key, g.get("gave"), w["gave"]))
                 check(asdict(g.get("windows")) == w["windows"], "run %d: %s's windows %s, want %s" % (run, key, g.get("windows"), w["windows"]))
-                pts = {int(m): sorted((p["x"], p["y"]) for p in (l if isinstance(l, list) else [v for k2, v in l.items() if k2 != "has"]))
-                       for m, l in asdict(g.get("points")).items()}
-                check(pts == {m: sorted(v.values()) for m, v in w["points"].items()}, "run %d: %s's points %s, want %s" % (run, key, pts, w["points"]))
+                for field in ("points", "approached"):
+                    pts = {int(m): sorted((p["x"], p["y"]) for p in (l if isinstance(l, list) else [v for k2, v in l.items() if k2 != "has"]))
+                           for m, l in asdict(g.get(field)).items()}
+                    check(pts == {m: sorted(v.values()) for m, v in w[field].items()}, f"run {run}: {key}'s {field} {pts}, want {w[field]}")
         # 2
         order = [k["key"] for k in plain(B.KINDS)]
         for k in order + ["all"]:
@@ -515,7 +522,7 @@ def main():
                 check(n <= ring + 1e-9 and n >= ring - p["shape"]["step"] * 1.5 - 1e-9,
                       "run %d: a shape's near %s against its bound's %s" % (run, n, ring))
             return n, f
-        ds = [near_far(k, p)[0] for k, p in every]
+        ds = [near_far(k, p)[0] for k, p in every if not placed["spots"] or k == "spot"]
         got_d = B.Distance(tc.to_lua(lua, placed), px, py)
         check((got_d is None and not ds) or (ds and abs(got_d - min(ds)) < 1e-6), "run %d: distance %s, want %s" % (run, got_d, ds))
         check(B.Distance(None, px, py) is None, "run %d: a distance with no place" % run)
@@ -563,7 +570,7 @@ def main():
             check(todo == should_t, "run %d: %s's to do %s, want %s" % (run, key, todo, should_t))
         # 7
         RANK = {"spot": 1, "roams": 2, "area": 3}
-        best = min(every, key=lambda kp: (near_far(*kp)[0], RANK[kp[0]])) if every else None
+        best = min(every, key=lambda kp: (kp[0] != "spot", near_far(*kp)[0], RANK[kp[0]])) if every else None
         kind_want = best[0] if best else None
         got_k = B.Place(tc.to_lua(lua, placed), px, py)
         got_k = tuple(got_k) if isinstance(got_k, tuple) else (got_k,)
@@ -862,14 +869,15 @@ def main():
                 if "merchant" in keyset(c.windows):
                     check(kind == "vendor", "claims run %d: npc %d with a claimed shop is %s" % (run, i, kind))
                 check(joined.Claimed(e, "repair") == c.repairs, "claims run %d: npc %d repair %s, claim %s" % (run, i, joined.Claimed(e, "repair"), c.repairs))
-            # a record of ours: seen, its maps ours alone; a claim after never adds maps
+            # A personal record adds a zone without erasing earlier evidence.
             i = sample[0]
+            union = keyset(store.catalogue.npcs[i].maps) | {99999}
             unseen.remove(i)
             store.onRecord(tc.to_lua(world, {"kind": "unit", "npc": i, "map": 99999, "x": 500, "y": 500, "level": 3}), 10, CHAR)
             e = store.catalogue.npcs[i]
-            check(not e.unseen and keyset(e.maps) == {99999}, "claims run %d: npc %d after a record: unseen %s maps %s" % (run, i, e.unseen, plain(e.maps)))
+            check(not e.unseen and keyset(e.maps) == union, "claims run %d: npc %d after a record: unseen %s maps %s" % (run, i, e.unseen, plain(e.maps)))
             store.applyClaim("npc", i, checklist.Claims.Npc(i))
-            check(keyset(e.maps) == {99999}, "claims run %d: a claim added maps to a seen npc: %s" % (run, plain(e.maps)))
+            check(keyset(e.maps) == union, "claims run %d: rejoining changed map membership: %s" % (run, plain(e.maps)))
         # G.Discs (an unseen creature's ground: within r of where other players' kills stood): every
         # point within r of a point is in it, and none of its squares lies wholly beyond r of all
         for run in range(max(1, runs // 10)):

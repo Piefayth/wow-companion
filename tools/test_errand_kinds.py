@@ -30,9 +30,11 @@ GAME = r"""
 EVENTS, SCRIPTS, HEARS, MODULES = {}, {}, {}, {}
 date = date or os.date
 function CreateFrame()
+	local scripts = next(SCRIPTS) and {} or SCRIPTS
 	return {
+		Hide = function() end, Show = function() end,
 		RegisterEvent = function(_, ev) EVENTS[ev] = true end,
-		SetScript = function(_, k, f) SCRIPTS[k] = f end,
+		SetScript = function(_, k, f) scripts[k] = f end,
 	}
 end
 WowCompanionErrandsDB = {}
@@ -120,8 +122,9 @@ def load_errands(lua):
     for name in ("LiveValue", "Aim"):
         with open(os.path.join(ROOT, "addon", "WowCompanion", name + ".lua"), encoding="utf-8") as source:
             lua.execute(source.read())
-    with open(FILE, encoding="utf-8") as source:
-        lua.execute(source.read())
+    for file in (FILE, os.path.join(os.path.dirname(FILE), "Route.lua")):
+        with open(file, encoding="utf-8") as source:
+            lua.execute(source.read())
 
 
 def main():

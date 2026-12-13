@@ -324,13 +324,6 @@ function Map.heatView(hk, a, d, placed)
 	local last = UI.heatShown
 	return last and last.key == key and last.v or nil
 end
--- A pack owns both stationary pins and habitat maps.
-local function fusedPack(e, map)
-	if e and e.npc and map and C.Fused then return C.Fused.Lookup(e.npc, map) end
-end
-function Map.isFusedEntry(e, map)
-	return fusedPack(e, map) ~= nil
-end
 -- the open edge of hk's creature's Weakly ground d (Store.openEdge) from its occupancy a, made in the heat map's
 -- slice after it; while a new occupancy's is made, the last made for the same shape stays shown (one
 -- made only after each new occupancy blinked off and on as the player walked, d32a8fb); nil until made.
@@ -603,7 +596,7 @@ function Map.mapParts()
 	local parts, onMap = {}, nav:Top().place.kind == "map"
 	if E.reference then return parts end
 	local placed = E.sub and E.sub.e and E.sub.placed
-	if not (UI.mini:IsShown() and (placed or E.fused or (E.sub and Map.isFusedEntry(E.sub.e, E.sub.map)))) then return parts end
+	if not (UI.mini:IsShown() and (placed or E.fused)) then return parts end
 	local drawn = {}
 	for _, l in ipairs(laid.pool) do
 		if l.on then drawn[l.kind] = true end
@@ -672,7 +665,7 @@ end
 Map.views = Map.views or {}
 local views = Map.views
 local function cached(e, map)
-	local pack, key, source = fusedPack(e, map)
+	local pack, key, source = C.Fused.Lookup(e.npc, map)
 	if not pack then return end
 	local facts = C.Facts and C.Facts()
 	for _, rec in pairs(views) do
@@ -729,27 +722,6 @@ function Map.resolveFused(e, map, asker)
 	return rec and rec.view, dim, true
 end
 
--- A missing stationary classification is not evidence of movement. Harvest
--- resolves NPC windows into spots. EG Link's near and death records are not windows.
-function Map.presentation(e, map, placed, view)
-	if not view then return placed end
-	if e.moving or view.moving or placed and placed.moved then return placed, view end
-	local function pins(points, claimed)
-		if points and points[1] then
-			return { spots=C.Fused.PinsInYards(points, C.Map(map)), areas={}, claimed=claimed }
-		end
-	end
-	local own = pins(e.points and e.points[map])
-	if own then return own end
-	local exact = e.claims and e.claims.points and e.claims.points[map]
-	if placed and placed.spots[1] and (not placed.claimed or exact) then
-		return { spots=placed.spots, areas={}, claimed=placed.claimed }
-	end
-	local known = pins(exact, true) or view.stationary and pins(view.pins)
-	if known then return known end
-	return placed, view
-end
-
 local function boxOf(sub)
 	local map, placed, e = sub.map, sub.placed, sub.e
 	local pmap, px, py = player()
@@ -764,13 +736,7 @@ local function boxOf(sub)
 		take(b[1], b[2], 0)
 		take(b[3], b[4], 0)
 	end
-	local view = Map.peekFused(e, map)
-	if view then placed, view = Map.presentation(e, map, placed, view)
-	elseif Map.isFusedEntry(e, map) then placed = nil end
-	if view then
-		if view.shape then shaped({ shape = view.shape }) end
-		if view.outline then shaped({ shape = view.outline }) end
-	elseif placed then
+	if placed then
 		for _, p in ipairs(placed.spots) do take(p.x, p.y, 10) end
 		for _, p in ipairs(B.Apart(placed)) do shaped(p) end
 		if placed.weak then shaped({ shape = placed.weak }) end
@@ -815,21 +781,24 @@ function Map.placeLayers(sub, layers, asker, heat)
 	end
 	layers.thing = sub.e and keyOf(sub.e) .. ":" .. sub.map
 	if asker then Store.asking(asker, layers.thing) end
-	local view, unseenShipped, merging = Map.resolveFused(sub.e, sub.map, asker)
-	if merging and not view then layers.waiting = true; return end
-	if view then
+	if placed and placed.observations then
+		layers.drawn = placed.drawn
+		layers.shapes[1] = {shape=placed.drawn, fill=LOOK.area, edge=LOOK.areaEdge}
+		return
+	end
+	if placed and placed.packed then
+		for _,p in ipairs(placed.spots) do pin(layers,p,sub.e,entryAtlas(sub.e),true,placed.claimed) end
+		local view, dim, merging = Map.resolveFused(sub.e, sub.map, asker)
 		layers.waiting = merging or nil
-		placed, view = Map.presentation(sub.e, sub.map, placed, view)
 		if view then
-			layers.fused = view
-			layers.fusedDim = unseenShipped or false
-			layers.fusedEdge = C.MapArt.FusedEdgeColor(unseenShipped)
+			layers.fused, layers.fusedDim = view, dim
+			layers.fusedEdge = C.MapArt.FusedEdgeColor(dim)
 			layers.drawn = view.outline or view.shape
-		else
-			for _, p in ipairs(placed.spots) do
-				pin(layers, p, sub.e, entryAtlas(sub.e), true, placed.claimed or unseenShipped or nil)
-			end
 		end
+		return
+	end
+	if placed and sub.e and #placed.spots > 0 and not placed.moved and #placed.areas == 0 then
+		for _, p in ipairs(placed.spots) do pin(layers, p, sub.e, entryAtlas(sub.e), true, placed.claimed) end
 		return
 	end
 	if placed then
@@ -853,9 +822,8 @@ function Map.placeLayers(sub, layers, asker, heat)
 	if placed and not sub.e then
 		for _, p in ipairs(placed.spots) do pin(layers, p, nil, sub.atlas or ART.quest, true) end
 	end
-	-- its pins lit (B.Pins: a thing that moves none, in every look: its ground and heat say where it is)
 	if placed and sub.e then
-		for _, p in ipairs(B.Pins(placed)) do pin(layers, p, sub.e, entryAtlas(sub.e), true, placed.claimed) end
+		for _, p in ipairs(placed.spots) do pin(layers, p, sub.e, entryAtlas(sub.e), true, placed.claimed) end
 	end
 	if placed and sub.e and sub.e.npc then layers.heatKey = { npc = sub.e.npc, map = sub.map } end
 	for i, layer in ipairs(layers.shapes) do
@@ -879,12 +847,11 @@ local function drawMap(sub)
 	if not frame(sub.map, box) then return noMap() end
 	E.sub = sub
 	E.atX, E.atY = select(2, player())
-	-- A packed subject supplies its own marks, including exact window spots.
-	local selectedKey = Map.isFusedEntry(sub.e, sub.map) and keyOf(sub.e) or nil
+	local selectedKey = sub.e and keyOf(sub.e)
 	E.pinCount = 0
 	for _, it in ipairs(sub.set or {}) do
 		if it.e and it.map == sub.map and it.placed and not it.placed.reference and (not selectedKey or keyOf(it.e) ~= selectedKey) then
-			for _, p in ipairs(B.Pins(it.placed)) do pin(E, p, it.e, entryAtlas(it.e), nil, it.placed.claimed) end
+			for _, p in ipairs(it.placed.spots) do pin(E, p, it.e, entryAtlas(it.e), nil, it.placed.claimed) end
 		end
 	end
 	Map.placeLayers(sub, E, "map", UI.heat)
@@ -914,7 +881,7 @@ local fogs = Map.fogs or {}
 -- a thing of the set's place on map: { x, y } yards (its first spot, else area, else patch)
 local function centreOf(it, map)
 	local p = it.map == map and it.placed
-	return p and B.Middle(p) or nil
+	return p and Store.anchor(p,map) or nil
 end
 function Map.mapStops(ent)
 	local out = {}
@@ -1287,7 +1254,7 @@ function Map.mapOf(ent)
 	if p.set == "zone" and type(p.arg) == "number" then return p.arg end
 	if p.kind == "thing" then
 		local e = P.thingOf(p.key)
-		if e then return P.subjectMap(e) end
+		if e then return Fmt.lastMap(e) end
 	end
 	return player()
 end

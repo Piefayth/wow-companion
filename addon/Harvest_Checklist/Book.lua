@@ -53,7 +53,7 @@
 --             options offer binder and merchant is an innkeeper and a vendor before either opened
 --             (the research pass, 2026-12-04: 71 gossip lines named services no window had)
 --   points    an object's: uiMapID -> { { x, y }, ... }, where the player stood as it was opened
---             or stood at (thousandths of the map, one per whole thousandth): within reach of it
+--   approached, failed   observations and failed attempts kept apart from openings
 local B = {}
 HarvestChecklist = HarvestChecklist or {}
 HarvestChecklist.Book = B
@@ -187,7 +187,7 @@ local WHOLE = { gossip = true, greeting = true }
 
 function B.blank(npc, object)
 	return npc and { npc = npc, maps = {}, windows = {}, offers = {}, handins = {}, kills = 0, corpses = 0, empty = 0 }
-		or { object = object, maps = {}, opened = 0, points = {}, gave = {}, windows = {}, offers = {}, handins = {} }
+		or { object = object, maps = {}, opened = 0, points = {}, approached = {}, failed = {}, gave = {}, windows = {}, offers = {}, handins = {} }
 end
 local function entry(b, npc, object)
 	local t, id = npc and b.npcs or b.objects, npc or object
@@ -245,10 +245,12 @@ local function keepPoint(l, x, y, time)
 	end
 	table.insert(l, at, p)
 end
-local function point(e, rec, time)
+local function point(e, rec, time, field)
 	if not (rec.map and rec.map > 0 and rec.x and rec.y) then return end
-	local l = e.points[rec.map] or { has = {} }
-	e.points[rec.map] = l
+	local maps = e[field or "points"]
+	local l = maps[rec.map] or { has = {} }
+	maps[rec.map] = l
+	e.positionRev = (e.positionRev or 0) + 1
 	keepPoint(l, rec.x, rec.y, time)
 end
 
@@ -300,10 +302,14 @@ local function read(e, time, character)
 end
 
 -- the giver of a quest record (an offer or a hand-in): an NPC's entry or an object's, and its side
-local function giverOf(b, rec)
+local function giverOf(b, rec, time)
 	if not rec.id then return nil end
 	if rec.src == "npc" then return entry(b, rec.id), "npc" end
-	if rec.src == "object" then return entry(b, nil, rec.id), "object" end
+	if rec.src == "object" then
+		local e = entry(b,nil,rec.id)
+		point(e,rec,time)
+		return e,"object"
+	end
 end
 
 -- its reaction to character, as read at time (the newest kept)
@@ -449,7 +455,7 @@ end
 byKind.dialog = function(b, rec, time, character, kind)
 	-- when each character last opened its bank (the bank's contents as the game last read them); a
 	-- record of no known time says nothing of when
-	if B.BANKS[rec.what] and time then
+	if B.BANKS[rec.what] and time and character then
 		b.banked = b.banked or {}
 		b.banked[character] = math.max(b.banked[character] or time, time)
 	end
@@ -468,13 +474,7 @@ byKind.dialog = function(b, rec, time, character, kind)
 	if rec.what then firstUse(e, rec.what, time) end
 	return "npc", rec.id
 end
-byKind.interaction = function(b, rec, time)
-	if rec.src ~= "npc" or not (rec.id and rec.what) then return end
-	local e = entry(b, rec.id)
-	seen(e, rec, time)
-	firstUse(e, rec.what, time)
-	return "npc", rec.id
-end
+byKind.interaction = byKind.dialog
 byKind.recipes = function(b, rec, time, character, kind)
 	-- the recipes each character knows (a profession window's list): b.recipes[character][spell]
 	b.recipes = b.recipes or {}
@@ -509,7 +509,7 @@ byKind.trainer = function(b, rec, time, character, kind)
 	return byKind.vendor(b, rec, time, character, kind)
 end
 byKind.offer = function(b, rec, time, character, kind)
-	local e, side = giverOf(b, rec)
+	local e, side = giverOf(b, rec, time)
 	if not e then return nil end
 	seen(e, rec, time)
 	if rec.rows ~= nil then read(e, time, character) end
@@ -548,7 +548,7 @@ byKind.offer = function(b, rec, time, character, kind)
 end
 byKind.handin = function(b, rec, time, character, kind)
 	if not rec.quest then return nil end
-	local e, side = giverOf(b, rec)
+	local e, side = giverOf(b, rec, time)
 	if not e then return nil end
 	seen(e, rec, time)
 	read(e, time, character)
@@ -619,7 +619,7 @@ byKind.balk = function(b, rec, time)
 	if rec.src ~= "object" or not rec.id then return nil end
 	local e = entry(b, nil, rec.id)
 	seen(e, rec, time)
-	point(e, rec, time)
+	point(e, rec, time, "failed")
 	e.balks = e.balks or {}
 	local k = rec.messageID or ((rec.error or "?") .. ":" .. (rec.need or ""))
 	local was = e.balks[k] or { n = 0, error = rec.error, number = rec.need }
@@ -759,7 +759,7 @@ byKind.graveyard = byKind.poi
 -- through, the last the node itself) } }, t }; b.nodes[node] = { npc, t } the master newest read at
 -- each node
 byKind.flight = function(b, rec, time, character)
-	local e, side = giverOf(b, rec)
+	local e, side = giverOf(b, rec, time)
 	if not e then return nil end
 	seen(e, rec, time)
 	e.flights = e.flights or {}
@@ -773,7 +773,7 @@ end
 byKind.gossip = function(b, rec, time, character, kind)
 	-- the services its options offer, as its last list showed them (a list of unknown rows: none)
 	if rec.rows == nil then return nil end
-	local e, side = giverOf(b, rec)
+	local e, side = giverOf(b, rec, time)
 	if not e then return nil end
 	seen(e, rec, time)
 	local now = {}
@@ -829,7 +829,7 @@ byKind.object = function(b, rec, time)
 	if rec.src ~= "object" or not rec.id then return nil end
 	local e = entry(b, nil, rec.id)
 	seen(e, rec, time)
-	point(e, rec, time)
+	point(e, rec, time, "approached")
 	return "object", rec.id
 end
 -- the record kinds B.Add reads: its handlers' (and its facts', B.FACTS, which are its vendor's and
@@ -907,12 +907,7 @@ function B.Drawn(placed, pace)
 	return placed.drawn or nil
 end
 
--- What a thing's place on a map is, for its words: the nearest of its places speaks, in the words
--- of its kind: "spot" (where it stands; near: yards to the spot's edge), "roams" (it moves; near: to
--- where it is Sure to be, else Weakly: Places' T.Tiers) or "area" (somewhere in a shape apart from its spots, B.Apart; near and
--- far: that shape's nearest and farthest points, 0 near inside it); nil with no place there. The yards are from x, y; without the
--- player's place (x nil) a spot speaks before a patch, a patch before an area. The list is ordered
--- by this near (B.Distance), the number its rows say: one distance for both.
+-- Match the guide. A standing spot wins, then the nearest supported ground.
 local RANK = { spot = 1, roams = 2, area = 3 }
 function B.Place(placed, x, y)
 	if not placed then return nil end
@@ -943,6 +938,10 @@ function B.Place(placed, x, y)
 		end
 	end
 	take(placed.spots, "spot")
+	if kind then
+		placed.placeAt = { x=x, y=y, kind=kind, near=near }
+		return kind, near
+	end
 	local moves = placed.sure or placed.weak
 	take(moves and { { shape = moves } }, "roams") -- where it moves: Sure, else Weakly, once made
 	if not kind and placed.moved then kind = "roams" end -- it moves, its tiers not made: no distance
@@ -967,7 +966,7 @@ end
 -- chain no one spot holds is several objects, each spot taken in turn: from the point with the most
 -- others still unplaced within two reaches (ties to the west, then the north: never the points' order),
 -- joined by its unplaced neighbours nearest first while their circle stays within reach. Every point is
--- within reach of its spot. Returns { { x, y, r = 0 }, ... }. pace, when given, called after each
+-- within reach of its spot. Keep the window radius and contributing points for contact ownership. pace, when given, called after each
 -- group and each circle asked.
 function B.ObjectSpots(points, reach, pace)
 	local G = HarvestChecklist.Grid
@@ -1000,7 +999,7 @@ function B.ObjectSpots(points, reach, pace)
 			end
 			local x, y, r = circle(group)
 			if r <= reach then
-				spots[#spots + 1] = { x = x, y = y, r = 0 }
+				spots[#spots + 1] = { x=x, y=y, r=reach, windows=group }
 			else
 				local near = {}
 				for _, g in ipairs(group) do
@@ -1045,7 +1044,7 @@ function B.ObjectSpots(points, reach, pace)
 					for _, g in ipairs(cluster) do left[g] = nil end
 					count = count - #cluster
 					x, y = circle(cluster)
-					spots[#spots + 1] = { x = x, y = y, r = 0 }
+					spots[#spots + 1] = { x=x, y=y, r=reach, windows=cluster }
 				end
 			end
 		end
@@ -1138,27 +1137,14 @@ function B.Recording(e, title, placed)
 	return out
 end
 
--- The spots a place is pinned at on every map that draws it (the Compendium's, the panel's): its spots, none
--- for a thing that moves, which is drawn as its ground and its heat (the player, 2026-12-10: "we agreed the
--- heat map and area were the better representation for things that move"; a mover's still lives' spots lie
--- in its shape, X.Extent holding them)
-function B.Pins(placed)
-	if not placed or placed.moved then return {} end
-	return placed.spots
-end
-
--- a place's middle, { x, y } yards: its first spot, else area, else the middle of the middle row of
--- where it moves (Sure, else Weakly); nil with none
-function B.Middle(placed)
-	if not placed then return nil end
-	local c = placed.spots[1] or placed.areas[1]
-	if c then return { x = c.x, y = c.y } end
-	local s = placed.sure or placed.weak
-	if not s then return nil end
-	local j = math.floor((s.j0 + s.j1) / 2)
-	while not s.rows[j] do j = j + 1 end
-	local row = s.rows[j]
-	return { x = (row[1] + row[2] + 1) / 2 * s.step, y = (j + 0.5) * s.step }
+-- A search starts on supported ground, including for disjoint shapes.
+function B.Ground(shape, x, y)
+	if x then
+		local distance, a, b = HarvestChecklist.Grid.ShapeNear(shape, x, y)
+		return a, b, distance
+	end
+	local j = shape.j0
+	return (shape.rows[j][1]+0.5)*shape.step, (j+0.5)*shape.step
 end
 
 return B

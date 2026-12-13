@@ -27,30 +27,42 @@ local function destination(e, p, kind, id, name)
 	for i, surface in ipairs(p.surfaces or {}) do contacts[i] = contact(surface) end
 	table.sort(contacts)
 	node.stop = table.concat({keyPart(p.key), keyPart(p.entity), keyPart(node.npc), keyPart(node.object),
-		keyPart(node.service), keyPart(place.line), keyPart(p.map),
+		keyPart(node.service), keyPart(p.locationKind), keyPart(p.source), keyPart(place.line), keyPart(p.map),
 		contact(p), p.world and contact(p.world) or "", table.concat(contacts, ",")}, ":")
 	return node
 end
 
 -- Keep the provider's spawn intact. In particular, a vendor's contact
 -- belongs to that vendor, even at the same pin as another vendor.
-local function spots(e)
-	local p, out = e.place, {}
+function E.Spots(e)
+	local p, out, pending, reason = e.place, {}, false, nil
 	if not p then return out end
-	if p.map then return { destination(e, p) } end
+	local function take(point,kind,id,name)
+		if not (point.map and point.x and point.y) then reason = "unresolved destination"
+		elseif point.surfaces and not next(point.surfaces) then reason = "Destination floor unknown"
+		elseif point.locationKind ~= "reference" then
+			out[#out+1] = destination(e,point,kind,id,name)
+		end
+	end
+	if p.map then
+		take(p)
+		return out,false,reason
+	end
 	if p.nearest then
 		local nav = WC.Use("nav")
-		local point = nav and nav.nearest and nav.nearest(p.nearest, p.line)
-		if point then out[1] = destination(e, point) end
-		return out
+		if nav and nav.nearest then
+			local point, choices, waiting = nav.nearest(p.nearest,p.line)
+			for _,s in ipairs(choices or {point}) do take(s) end
+			pending = waiting
+		end
+		return out,pending,reason
 	end
 	local src = WC.Use("itemSource")
 	local function add(kind, id, side)
-		local rec = src and src[kind] and src[kind](id)
-		if not rec or side and rec.faction and not rec.faction:find(side, 1, true) then return end
-		for _, spawn in ipairs(rec.spawns or {}) do
-			out[#out + 1] = destination(e, spawn, kind, id, rec.name)
-		end
+		local rec = src and src[kind] and src[kind](id,p.service or (p.sells and "vendor"))
+		if not rec or side and rec.faction and not rec.faction:find(side,1,true) then return end
+		pending = pending or rec.pending
+		for _,spawn in ipairs(rec.spawns or {}) do take(spawn,kind,id,rec.name) end
 	end
 	if p.sells then
 		local faction = UnitFactionGroup("player")
@@ -65,7 +77,7 @@ local function spots(e)
 		end
 	elseif p.npc then add("npc", p.npc)
 	elseif p.object then add("object", p.object) end
-	return out
+	return out,pending,reason
 end
 
 -- A prerequisite without a location still blocks the next destination.
@@ -84,7 +96,7 @@ function E.CurrentStep(plan, withWhere)
 	end
 end
 
-local function aim(e, quiet)
+function E.Aim(e, quiet)
 	if not applicable(e) then
 		local why = "This step is not ready."
 		if not quiet then WC.Problem(why) end
@@ -103,7 +115,7 @@ local function aim(e, quiet)
 		if not point or point.stop and last == point.stop then return end
 		local copy = {}
 		for k, v in pairs(point) do copy[k] = v end
-		copy.label = step.text
+		copy.label = point.locationKind=="area" and ("Search area · " .. step.text) or step.text
 		pins[#pins + 1], last = copy, point.stop
 	end
 	pin(e, p)
@@ -222,7 +234,10 @@ local function finish(j)
 		WC.Aim.Release("route")
 		local why = ("%s: No route through its stops%s."):format(j.plan,
 			#j.noway > 0 and (" (none to " .. table.concat(j.noway, ", ") .. ")") or "")
-		WC.Say(why)
+		if j.floor then
+			why = j.plan .. ": " .. j.floor
+			WC.Problem(why)
+		else WC.Say(why) end
 		return why
 	end
 	local function live(e) return E.Get(e.id) == e and not e.doneAt end
@@ -298,6 +313,16 @@ asker:SetScript("OnUpdate", function()
 	if not j or not j.owns() then return stop("Route cancelled") end
 	local refusal = j.request and j.request.refusal()
 	if refusal then return stop(refusal) end
+	if j.pending then
+		state.job = nil
+		asker:Hide()
+		local ok,why = E.Route(j.plan,j.quiet,j.request)
+		if not ok then
+			if j.owns() then WC.Aim.Release("route") end
+			if j.request then j.request.finish(why) else WC.Problem(why) end
+		end
+		return
+	end
 	local nav = WC.Use("nav")
 	if j.ask <= #j.asks then
 		local q = j.asks[j.ask]
@@ -309,7 +334,8 @@ asker:SetScript("OnUpdate", function()
 		end
 		if state.job ~= j or not j.owns() then return end
 		if why == "busy" or why == "loading" then return end
-		if not s and why ~= "unreachable" then
+		if not s and why == "Destination floor unknown" then j.floor = why
+		elseif not s and why ~= "unreachable" then
 			local problem = ("%s: %s"):format(j.plan, why or "Travel estimate unavailable")
 			stop(problem)
 			WC.Problem(problem)
@@ -346,13 +372,16 @@ function E.Route(plan, quiet, request)
 				loose[#loose + 1] = e
 			else
 				local list, seen = {}, {}
-				for _, p in ipairs(E.Spots(e)) do
-					if not (p.map and p.x and p.y) then return nil, e.text .. ": unresolved destination" end
-					if p.surfaces and not next(p.surfaces) then return nil, e.text .. ": Destination floor unknown" end
-					local node = p.stop and p or destination(e, p)
-					if not seen[node.stop] then list[#list + 1], seen[node.stop] = node, true end
+				local choices,pending,reason = E.Spots(e)
+				if pending then
+					state.job = {owns=WC.Aim.Hold("route",plan), plan=plan, request=request, pending=true, quiet=quiet}
+					asker:Show()
+					return true
 				end
-				if #list == 0 then return nil, e.text .. ": no place found for it yet" end
+				for _,node in ipairs(choices) do
+					if not seen[node.stop] then list[#list+1],seen[node.stop] = node,true end
+				end
+				if #list==0 then return nil,e.text .. ": " .. (reason or "no place found for it yet") end
 				placed[#placed + 1] = e
 				spotsOf[e.id] = list
 			end
@@ -500,7 +529,6 @@ WC.Aim.RestoreWith("route", E.ResumeRoute)
 -- invalidates every leg, including those already polled during this solve.
 local routing = WC.Module("ErrandsRouting")
 function routing:Enable()
-	E.Aim, E.Spots = aim, spots
 	self:Event("TAXIMAP_OPENED", function()
 		local plan = E.Following()
 		if plan and E.Routed(plan) then E.ResumeRoute(plan) end

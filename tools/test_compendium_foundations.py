@@ -107,6 +107,8 @@ def main():
         HARVEST_ON({kind="session",time=NOW,start="chunk",schema=30,character="c1",install="A"})
         HARVEST_ON({kind="interaction",src="npc",id=8,what="merchant",repair=true,
             map=MAP,art=2169,x=300,y=600,inst=inst,north=60,west=30,z=17,ze=0.1})
+        HARVEST_ON({kind="interaction",src="npc",id=8,what="merchant",repair=false,
+            map=MAP,art=2169,x=780,y=200,inst=inst,north=20,west=78,z=51,ze=0.1})
         local e = S.entry("npc",8)
         local surfaces = assert(S.surfaces(e,MAP,"repair"))
         assert(#surfaces==1 and surfaces[1].z==17 and surfaces[1].ze>0.1)
@@ -114,9 +116,17 @@ def main():
         local pin, arrived
         WC.Aim.Set = function(_,_,pins) pin=pins[1] end
         WC.Aim.Arrived = function() return arrived end
+        for i=1,100 do
+            if S.placeOf(e,MAP) then break end
+            TICK(.05,true)
+        end
         local sub = {e=e,name="Vendor",map=MAP,service="repair",placed=assert(S.placeOf(e,MAP))}
+        local repair=S.anchors(sub.placed,MAP,e,"repair")
+        assert(#sub.placed.spots>=2 and #repair==1 and repair[1].surfaces[1].z==17)
+        local merchant=S.anchors(sub.placed,MAP,e,"vendor")
+        assert(#merchant==2 and merchant[1].surfaces[1].z~=merchant[2].surfaces[1].z)
         C.BookGuide.start(sub)
-        assert(pin and pin.npc==8 and pin.surfaces[1].z==17)
+        assert(pin and pin.npc==8 and pin.surfaces[1].z==17 and math.abs(pin.x-30)<1e-5)
         arrived=true
         C.BookGuide.step()
         assert(not C.BookGuide.cur)

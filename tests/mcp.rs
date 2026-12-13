@@ -269,6 +269,14 @@ fn bundled_records_need_no_launch() {
     assert_eq!(npc["name"],"Vaelan");
     assert_eq!(npc["baseline_unverified"]["instances"][0]["area"],1583);
     assert!(npc["baseline_unverified"]["spawns"].is_null());
+    let mixed = read("compendium_lookup",json!({"kind":"npc","id":12792}));
+    assert!(mixed["forever_crowd"]["spawns"].is_array());
+    assert_eq!(mixed["baseline_unverified"]["instances"][0]["area"],2917);
+    assert_eq!(mixed["location_kinds"]["baseline_unverified"]["instances"],"instance");
+    assert_eq!(mixed["location_kinds"]["forever_crowd"]["deaths"],"area");
+    assert!(mixed["coverage"].as_str().unwrap().contains("Bundled"));
+    let runner = read("compendium_lookup",json!({"kind":"npc","id":205}));
+    assert!(runner["baseline_unverified"]["spawns"].is_array(),"{runner}");
     let item = read("compendium_lookup",json!({"kind":"item","id":11815}));
     assert_eq!(item["name"],"Hand of Justice");
     let boss = &item["baseline_unverified"]["npcDrops"][0];

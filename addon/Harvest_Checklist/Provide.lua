@@ -1,29 +1,8 @@
--- The Compendium as the companion's capabilities (Core's Engine.lua, Capabilities), the companion's
--- source of places, which Errands, Loot's names and the agents read: where a thing
--- stands, who sells or drops an item, the nearest service and a search of things by name, title,
--- role or zone, all from what the Compendium holds: Harvest's records and other players' claims
--- (Claims.lua), never a database's (the player, 2026-12-05: no database whose private-server data
--- cannot be told apart, CLAUDE.md). A thing's place is the Compendium's
--- own (BookStore.placeOf: T.Places for a creature Harvest saw, where an object was opened from,
--- where other players stood at it or saw it die): its spots, else the middle of its area or of
--- where it roams. A creature whose place is not solved yet is asked of the solver, which works in
--- the background (Store.wake), and answers once solved: callers ask again (Errands does, as the
--- player moves).
---   itemSource.npc(id), .object(id) -> { name, faction ("A", "H", nil for both or not known),
---       spawns = { { map, x, y }, ... } } (x, y 0-100) | nil
---   itemSource.sources(itemID) -> acquisition records by method, source and conditions. Counts name their denominator.
---   itemSource.npcName(id) -> the creature's name (the game's, else EG Link's players') | nil
---   compendium.questName(id) -> a quest's title: the game's (asked for, when it has not sent it),
---       else the one other players' games were sent (EG Link's) | nil
---   nav.nearest(kind, line) -> { name, npc | object, map, x, y } | nil: the nearest thing that
---       answers the need (the Compendium's needs: auction, bank, mailbox, flight, innkeeper, stable,
---       repair, class; trainer, with line a profession's skill line as other players' lessons
---       record it; vendor), on the player's continent first
---   nav.find{ kind = "npc"|"object"|"quest", name =, title =, role =, zone =, any =, max = } ->
---       places nearest first, each { kind, id, name, title, map, zone, x, y, yards }: every field
---       given is a plain case-insensitive part of the thing's name, its title, one of its roles
---       (a service's name, "vendor", "trainer", "repair", "trainer:<skill line>") or a zone it is
---       known in; a quest's places are its givers'. The other faction's are left out unless `any`.
+-- Export BookStore's ordered destinations. XY is a map percentage. Area
+-- coordinates are search targets, never standing or interaction evidence.
+-- itemSource returns all spawns and separate instance context. nav.nearest
+-- returns the first eligible service spot, its alternatives and pending status.
+-- nav.find matches quest starters by default. role="ends" selects turn-ins.
 local C = HarvestChecklist
 local B = C.Book
 local R = C.Game
@@ -33,28 +12,6 @@ local P, List, Map = C.BookPlaces, C.BookListModel, C.BookMap
 local Item, Recipe, Zone = C.BookItemModel, C.BookRecipeModel, C.BookZoneModel
 local entity = Store.entry
 local keyOf = Fmt.keyOf
-
--- where e stands on map: its spots (0-100), else the middle of its place; asks the solver for a
--- creature's place not solved yet
-local function spotsOn(e, map, out, service)
-	local m = C.Map(map)
-	if not m then return end
-	local placed, pending = Store.placeOf(e, map)
-	if pending then Store.wake() end
-	if not placed then return end
-	local surfaces = Store.surfaces(e, map, service)
-	local visits = Store.visits(e,map)
-	local list = placed.spots
-	if #list == 0 then list = { B.Middle(placed) } end
-	for _, s in ipairs(list) do
-		out[#out + 1] = { map = map, surfaces = surfaces, visits = visits, service = service, npc = e.npc, object = e.object, x = s.x / m.w * 100, y = s.y / m.h * 100 }
-	end
-end
-local function spotsOf(e, service)
-	local out = {}
-	for map in pairs(e.maps) do spotsOn(e, map, out, service) end
-	return out
-end
 
 -- the sides a creature serves, as other players' records read its reaction to each (4 neutral and
 -- above: it deals with them); nil when none says, or both
@@ -75,17 +32,75 @@ local function nameOf(e)
 	return Store.nameIn(key) or (e.unseen and e.claims and e.claims.name) or P.thingName(key)
 end
 
+-- yards from the player to a spot on their continent, nil off it (the builtin nav's world frame)
+local function yardsTo(nav, here, s)
+	if not here then return nil end
+	local c, a, b = nav.world(s.map, s.x, s.y)
+	if not (c and c == here[1]) then return nil end
+	return math.sqrt((a - here[2]) ^ 2 + (b - here[3]) ^ 2)
+end
+local function hereOf(nav)
+	local c, a, b = nav.here()
+	return c and { c, a, b } or nil
+end
+-- the nav capability's world frame (the builtin's), nil without it
+local function worldNav() return WC.Has("nav", "world") and WC.Use("nav") or nil end
+
+local function candidates(e, service, requested, zone)
+	local out = {spots={}, instances={}}
+	local nav = worldNav()
+	local here = nav and hereOf(nav)
+	for _,row in ipairs(Store.locations(e,requested)) do
+		local map,p = row.map,row.placed
+		local name = Fmt.zoneName(map)
+		if (not requested or map==requested) and (not zone or name:lower():find(zone:lower(),1,true)) then
+			if row.pending then out.pending = true end
+			if p then
+				local m = C.Map(map)
+				if p.moved and not Store.tiersFor(e,map,p,"provider") then out.pending = true end
+				for _,a in ipairs(Store.anchors(p,map,e,service)) do
+					local spot = a.spot
+					local kind = p.reference and "reference" or spot and "spot" or "area"
+					local point = {map=map, zone=name, npc=e.npc, object=e.object, service=service,
+						locationKind=kind, source=not spot and p.moved and "measured_motion" or spot and spot.source or p.source, rank=spot and p.rank or 4,
+						precision=p.reference and "unverified" or not spot and "search" or p.rank==3 and "estimated" or "window",
+						radiusYards=spot and spot.r, support=spot and (spot.support or spot.windows and #spot.windows),
+						conflict=p.conflict, measured_motion=p.measured_motion,
+						surfaces=a.surfaces, visits=a.visits, x=a.x/m.w*100, y=a.y/m.h*100}
+					point.yards = a.yards or nav and yardsTo(nav,here,point)
+					out.spots[#out.spots+1] = point
+				end
+			end
+		end
+	end
+	local b = Store.baseline(e)
+	for _,area in ipairs(b and b.instances or {}) do
+		out.instances[#out.instances+1] = {locationKind="instance", area=area,
+			name=Fmt.instanceName(area), source="baseline_unverified"}
+	end
+	if out.pending then Store.wake() end
+	out.locationKind = out.spots[1] and out.spots[1].locationKind or out.pending and "pending"
+		or out.instances[1] and "instance" or "absent"
+	return out
+end
+local function source(kind,id,service)
+	local e = entity(kind,id)
+	if not e then
+		if not FX.claimsDone then
+			Store.wake()
+			return {pending=true,locationKind="pending",spawns={}}
+		end
+		return {locationKind="absent",spawns={}}
+	end
+	local result = candidates(e,service)
+	result.name, result.faction = nameOf(e), faction(e)
+	result.spawns, result.spots = result.spots,nil
+	return result
+end
+
 local itemSource = {
-	npc = function(id)
-		local e = entity("npc", id)
-		if not e then return nil end
-		return { name = C.NpcLabel(id), faction = faction(e), spawns = spotsOf(e) }
-	end,
-	object = function(id)
-		local e = entity("object", id)
-		if not e then return nil end
-		return { name = nameOf(e), spawns = spotsOf(e) }
-	end,
+	npc = function(id,service) return source("npc",id,service) end,
+	object = function(id,service) return source("object",id,service) end,
 	sources = function(item)
 		local ci = C.Claims.Item(item) or {}
 		local out = C.BookEntityModel.lootSamples(item, nil, ci)
@@ -122,33 +137,6 @@ local itemSource = {
 	npcName = C.NpcLabel,
 }
 WC.Provide("itemSource", "Compendium", itemSource, { rank = 10 })
-
--- yards from the player to a spot on their continent, nil off it (the builtin nav's world frame)
-local function yardsTo(nav, here, s)
-	if not here then return nil end
-	local c, a, b = nav.world(s.map, s.x, s.y)
-	if not (c and c == here[1]) then return nil end
-	return math.sqrt((a - here[2]) ^ 2 + (b - here[3]) ^ 2)
-end
-local function hereOf(nav)
-	local c, a, b = nav.here()
-	return c and { c, a, b } or nil
-end
--- the nav capability's world frame (the builtin's), nil without it
-local function worldNav() return WC.Has("nav", "world") and WC.Use("nav") or nil end
--- the nearest of places (each with its spots), on the player's continent first
-local function nearestOf(list)
-	local nav = worldNav()
-	local here = nav and hereOf(nav)
-	local best, bestYards
-	for _, it in ipairs(list) do
-		for _, s in ipairs(it.spots) do
-			local y = nav and yardsTo(nav, here, s)
-			if not best or (y and (not bestYards or y < bestYards)) then best, bestYards = { it = it, s = s }, y end
-		end
-	end
-	return best, bestYards
-end
 
 -- the needs nav.nearest's kinds name (the Compendium's FX.PICKS by key), and the kinds asked of
 -- the book's lists
@@ -212,9 +200,17 @@ WC.Provide("nav", "Compendium", {
 		return charts
 	end,
 	nearest = function(kind, line)
-		local list = {}
+		local list, pending = {}, false
 		local function consider(e)
-			if answers(e, kind, line) then list[#list + 1] = { e = e, spots = spotsOf(e, NEED[kind] or (kind == "vendor" and "merchant" or kind)) } end
+			if not answers(e,kind,line) then return end
+			local result = candidates(e,NEED[kind] or kind)
+			pending = pending or result.pending
+			for _,s in ipairs(result.spots) do
+				if s.locationKind=="spot" and (not s.surfaces or next(s.surfaces)) then
+					s.name = nameOf(e)
+					list[#list+1] = s
+				end
+			end
 		end
 		if NEED[kind] and FX.claimsDone then
 			for _, e in ipairs(Store.services(NEED[kind])) do consider(e) end
@@ -223,33 +219,51 @@ WC.Provide("nav", "Compendium", {
 				for _, e in pairs(t) do consider(e) end
 			end
 		end
-		local best = nearestOf(list)
-		if not best then return nil end
-		local e = best.it.e
-		return { name = nameOf(e), npc = e.npc, object = e.object, map = best.s.map, x = best.s.x, y = best.s.y, surfaces = best.s.surfaces, visits = best.s.visits, service = best.s.service }
+		table.sort(list,function(a,b)
+			if a.yards ~= b.yards then return (a.yards or math.huge) < (b.yards or math.huge) end
+			if a.map ~= b.map then return a.map < b.map end
+			if a.x ~= b.x then return a.x < b.x end
+			return a.y < b.y
+		end)
+		return list[1],list,pending
 	end,
 	find = function(q)
 		local kind = q.kind or "npc"
 		local mine = R.PlayerFaction() == "Horde" and "H" or "A"
-		local found = {}
+		local found, seen = {}, {}
 		local function take(e, title)
+			if not e or seen[keyOf(e)] then return end
+			seen[keyOf(e)] = true
 			local side = faction(e)
 			if side and side ~= mine and not q.any then return end
-			local spots = {}
-			for map in pairs(e.maps) do
-				if has(zoneName(map), q.zone) then spotsOn(e, map, spots) end
+			local result = candidates(e,kind~="quest" and q.role or nil,nil,q.zone)
+			local best = result.spots[1]
+			if not best then
+				for _,inst in ipairs(result.instances) do
+					if has(inst.name,q.zone) then best = {locationKind="instance",source=inst.source,zone=inst.name}; break end
+				end
+				if not best and result.pending then best = {locationKind="pending"} end
 			end
-			if #spots > 0 then found[#found + 1] = { e = e, spots = spots, title = title } end
+			if best then
+				best.kind, best.id, best.name = e.npc and "npc" or "object", e.npc or e.object, nameOf(e)
+				best.title, best.instances = title,result.instances
+				if kind=="quest" then best.role = q.role=="ends" and "ends" or "starts" end
+				found[#found+1] = best
+			end
 		end
 		if kind == "quest" then
 			for _, t in ipairs({ Store.catalogue.npcs, Store.catalogue.objects }) do
 				for _, e in pairs(t) do
 					local qs = {}
-					for qid in pairs(e.offers) do qs[qid] = true end
-					for qid in pairs(e.claims and e.claims.offers or {}) do qs[qid] = true end
+					local ends = q.role=="ends"
+					for qid in pairs(e.offers) do
+						if (ends and B.Takes or B.Gives)(e,qid) then qs[qid] = true end
+					end
+					if ends then for qid in pairs(e.handins) do qs[qid]=true end end
+					for qid in pairs(e.claims and e.claims[ends and "takes" or "offers"] or {}) do qs[qid] = true end
 					for qid in pairs(qs) do
 						local title = P.thingName("quest:" .. qid)
-						if has(title, q.name) then take(e, "starts " .. title) break end
+						if has(title, q.name) then take(e, (ends and "ends " or "starts ") .. title) break end
 					end
 				end
 			end
@@ -262,25 +276,30 @@ WC.Provide("nav", "Compendium", {
 				end
 			end
 		end
-		local nav = worldNav()
-		local here = nav and hereOf(nav)
-		local out = {}
-		for _, f in ipairs(found) do
-			local best, bestYards
-			for _, s in ipairs(f.spots) do
-				local y = nav and yardsTo(nav, here, s)
-				if not best or (y and (not bestYards or y < bestYards)) then best, bestYards = s, y end
+		if q.name and q.name~="" then
+			for id in C.Claims.BaselineIds(kind) do
+				local name = C.Claims.BaselineName(kind,id)
+				if has(name,q.name) then
+					if kind=="quest" then
+						local ends = q.role=="ends"
+						local ref = Zone.reference(id)
+						for _,t in ipairs(ref and ref[ends and "enders" or "givers"] or {}) do
+							if t.npc or t.object then
+								take(entity(t.npc and "npc" or "object",t.npc or t.object),(ends and "ends " or "starts ") .. name)
+							end
+						end
+					elseif not q.title and not q.role then
+						take(entity(kind,id))
+					end
+				end
 			end
-			local e = f.e
-			out[#out + 1] = { kind = e.npc and "npc" or "object", id = e.npc or e.object, name = nameOf(e),
-				title = f.title, map = best.map, zone = zoneName(best.map), x = best.x, y = best.y, yards = bestYards }
 		end
-		table.sort(out, function(a, b)
+		table.sort(found, function(a, b)
 			if (a.yards ~= nil) ~= (b.yards ~= nil) then return a.yards ~= nil end
 			return (a.yards or 0) < (b.yards or 0) or (a.yards == b.yards and a.id < b.id)
 		end)
-		for i = #out, (q.max or 8) + 1, -1 do out[i] = nil end
-		return out
+		for i = #found, (q.max or 8) + 1, -1 do found[i] = nil end
+		return found
 	end,
 }, { rank = 10 })
 
@@ -296,17 +315,8 @@ WC.Provide("mapArt", "Compendium", {
 local function creatureSummary(id)
 	local e = entity("npc", id)
 	if not e then return nil end
-	local nav = worldNav()
-	local here = nav and hereOf(nav)
-	local spots = spotsOf(e)
-	for _, s in ipairs(spots) do
-		s.zone = zoneName(s.map)
-		s.yards = nav and yardsTo(nav, here, s) or nil
-	end
-	table.sort(spots, function(a, b2)
-		if (a.yards ~= nil) ~= (b2.yards ~= nil) then return a.yards ~= nil end
-		return (a.yards or 0) < (b2.yards or 0)
-	end)
+	local result = candidates(e)
+	local spots = result.spots
 	local function offers(kind, claim, dataset)
 		local out = {}
 		for _, list in ipairs({ e[kind] or false, claim or false }) do
@@ -363,13 +373,8 @@ local function creatureSummary(id)
 			if l and not l.spell and (l.windows or 0) > 0 then egWindows = egWindows + l.windows end
 		end
 	end
-	local mapPlace = spots[1] and spots[1].zone
-	if not mapPlace then
-		for map in pairs(e.maps or {}) do
-			mapPlace = zoneName(map)
-			if mapPlace then break end
-		end
-	end
+	local map = Fmt.lastMap(e)
+	local mapPlace = spots[1] and spots[1].zone or map and zoneName(map)
 	local claimedLevel = (c and c.lo and { lo = c.lo, hi = c.hi or c.lo })
 		or (dt and dt.lo and { lo = dt.lo, hi = dt.hi or dt.lo }) or nil
 	local claimedKills = (dt and (dt.kills or 0) > 0 and dt.kills) or (encKills > 0 and encKills) or nil
@@ -384,7 +389,8 @@ local function creatureSummary(id)
 	local placeSpots = spots[1] and spots or claimedSpots
 	return {
 		kind = "npc", id = id, key = "npc:" .. id,
-		where = Fmt.placeWords(placeSpots) or (not e.unseen and mapPlace) or claimedPlace,
+		where = Fmt.placeWords(placeSpots) or Fmt.context(e) or mapPlace or claimedPlace,
+		locationKind=result.locationKind, instances=result.instances, pending=result.pending,
 		away = placeSpots and placeSpots[1] and placeSpots[1].yards or nil,
 		name = nameOf(e) or C.NpcLabel(id) or ("NPC " .. id),
 		title = C.NpcTitle and (C.NpcTitle(id) or (e.claims and e.claims.title)) or nil,
@@ -411,18 +417,15 @@ end
 local function objectSummary(id)
 	local e = entity("object", id)
 	if not e then return nil end
-	local nav = worldNav()
-	local here = nav and hereOf(nav)
-	local spots = spotsOf(e)
-	for _, s in ipairs(spots) do
-		s.zone = zoneName(s.map)
-		s.yards = nav and yardsTo(nav, here, s) or nil
-	end
+	local result = candidates(e)
+	local spots = result.spots
 	local gave = {}
 	for iid, n in pairs(e.gave or {}) do gave[#gave + 1] = { item = iid, count = n } end
 	table.sort(gave, function(a, b2) return a.count > b2.count end)
 	return {
 		kind = "object", id = id, key = "object:" .. id,
+		locationKind=result.locationKind, instances=result.instances, pending=result.pending,
+		where=Fmt.placeWords(spots) or Fmt.context(e),
 		baseline_unverified = C.BookEntityModel.reference(e),
 		name = nameOf(e) or ("Object " .. id),
 		word = B.Word(e),
@@ -436,7 +439,9 @@ end
 
 local function questSummary(id)
 	local instructions, description = Zone.questText(id)
-	local givers, turnins, spots, seen = {}, {}, {}, {}
+	local givers, turnins, seen = {}, {}, {}
+	local starts, ends = {spots={}, instances={}}, {spots={}, instances={}}
+	local ref = Zone.reference(id)
 	local who, offers = C.Sources.CharacterID(), {}
 	local q = C.Claims.Quest(id)
 	local function location(list, role, kind, eid, e, claimed)
@@ -444,32 +449,43 @@ local function questSummary(id)
 		if seen[key] then return end
 		seen[key] = true
 		local name = e and nameOf(e) or (kind .. " " .. eid)
-		local points = e and spotsOf(e) or {}
+		local target = role=="starts" and starts or ends
+		local answer = e and candidates(e)
+		local points = answer and answer.spots or {}
+		if answer then
+			target.pending = target.pending or answer.pending
+			for _,i in ipairs(answer.instances) do target.instances[#target.instances+1] = i end
+		end
 		list[#list + 1] = { kind = kind, id = eid, name = name, spot = #points == 1 and points[1] or nil,
 			claimed = claimed, unseen = not e or e.unseen == true }
 		for _, spot in ipairs(points) do
 			spot.name, spot.kind, spot.id, spot.role = name, kind, eid, role
-			spots[#spots + 1] = spot
+			target.spots[#target.spots + 1] = spot
 		end
 	end
 	for _, e in ipairs(FX.byQuest[id] or {}) do
 		local eid, kind = e.npc or e.object, e.npc and "npc" or "object"
 		local states = e.offers[id] or {}
 		if states[who] then offers[#offers + 1] = { kind = kind, id = eid, state = states[who], at = e.offerAt[id][who] } end
-		if B.Gives(e, id) then location(givers, "Starts", kind, eid, e, false) end
-		if B.Takes(e, id) then location(turnins, "Ends", kind, eid, e, false) end
+		if B.Gives(e, id) then location(givers, "starts", kind, eid, e, false) end
+		if B.Takes(e, id) then location(turnins, "ends", kind, eid, e, false) end
 	end
-	for _, side in ipairs({ { givers, "Starts", q and q.givers }, { turnins, "Ends", q and q.enders } }) do
-		for _, ref in ipairs(side[3] or {}) do
-			local kind, eid = ref.npc and "npc" or "object", ref.npc or ref.object
-			location(side[1], side[2], kind, eid, entity(kind, eid), true)
+	for _, side in ipairs({ { givers, "starts", q and q.givers }, { turnins, "ends", q and q.enders } }) do
+		for _,list in ipairs({side[3] or {}, ref and ref[side[1]==givers and "givers" or "enders"] or {}}) do
+			for _,t in ipairs(list) do
+				local kind,eid = t.npc and "npc" or "object", t.npc or t.object
+				if eid then location(side[1],side[2],kind,eid,entity(kind,eid),true) end
+			end
 		end
+		local target = side[1]==givers and starts or ends
+		target.locationKind = target.spots[1] and target.spots[1].locationKind or target.pending and "pending"
+			or target.instances[1] and "instance" or "absent"
 	end
 	return {
-		kind = "quest", id = id, key = "quest:" .. id, baseline_unverified = Zone.reference(id),
+		kind = "quest", id = id, key = "quest:" .. id, baseline_unverified = ref,
 		instructions = instructions, description = description,
 		name = R.QuestTitle(id) or (P.thingName("quest:" .. id)) or ("Quest " .. id),
-		givers = givers, turnins = turnins, spots = spots, offers = offers,
+		givers = givers, turnins = turnins, starts=starts, ends=ends, offers = offers,
 		prev = q and q.prev, next = q and q.next, source = q and C.Claims.Source(q.build, "quests.enUS"),
 		alsoDone = C.Claims.AlsoDone(id), inLog = R.OnQuest(id), completed = R.QuestDone(id), currentOffer = R.CurrentOffer(id),
 	}
@@ -504,16 +520,14 @@ local function thingMap(kind, id, requested, service)
 		C.Read()
 	end
 	if not e then return result end
-	local here = Fmt.player()
-	local map = requested or (here and e.maps[here] and here) or Fmt.lastMap(e)
-	local isFused = Map.isFusedEntry(e, map)
-	local m = map and (isFused or e.maps[map]) and C.Map(map)
+	local map = requested or Fmt.lastMap(e)
+	local m = map and C.Map(map)
 	if not m then return result end
 	result.map = map
-	local placed, pending
-	if e.maps[map] then placed, pending = Store.placeOf(e, map) end
+	local placed,pending = Store.placeOf(e,map)
+	placed = Store.forService(e,map,placed,service)
 	if pending then loading("Finding where it stands")
-	elseif placed or isFused then
+	elseif placed then
 		local layers = { marks = {} }
 		Map.placeLayers({ e = e, map = map, placed = placed }, layers, "panel")
 		for i, pin in ipairs(layers.marks) do
@@ -534,15 +548,8 @@ local function thingMap(kind, id, requested, service)
 			result.areas[#result.areas + 1] = { mw = m.w, mh = m.h, fill = layer.shape.fill, outline = layer.shape.outline,
 				fillColor = layer.fill, edgeColor = layer.edge, noEdge = not layer.edge }
 		end
-		local spot = layers.marks[1]
-		if not spot and layers.fused then
-			local b = C.Grid.ShapeBox(layers.fused.outline or layers.fused.shape)
-			if b then spot = { x = (b[1] + b[3]) / 2, y = (b[2] + b[4]) / 2 } end
-		elseif not spot and placed then
-			spot = B.Middle(placed)
-		end
-		if spot then result.place = { map = map, surfaces = Store.surfaces(e, map, service), visits = Store.visits(e,map), service = service,
-			npc = e.npc, object = e.object, x = spot.x / m.w * 100, y = spot.y / m.h * 100, name = result.name } end
+		result.place = candidates(e,service,map).spots[1]
+		if result.place then result.place.name = result.name end
 		if layers.waiting then loading((placed and placed.moved) and "Finding where it walks" or "Finding its ground") end
 	end
 	return result
@@ -735,16 +742,13 @@ if WC.Pages and WC.Pages.Register then
 	end
 
 	local function spotFromBookRow(r)
-		if r.placed and not r.placed.reference and r.map then
-			local m = C.Map(r.map)
-			if m then
-				local s = (r.placed.spots and r.placed.spots[1]) or B.Middle(r.placed)
-				if s then return { map = r.map, surfaces = Store.surfaces(r.e, r.map, r.service), visits = Store.visits(r.e,r.map), x = s.x / m.w * 100, y = s.y / m.h * 100, name = r.name } end
-			end
-		end
 		if r.e then
-			local sp = spotsOf(r.e)
-			if sp[1] then sp[1].name = r.name or nameOf(r.e) return sp[1] end
+			local sp = candidates(r.e,r.service,r.map).spots[1]
+			if sp then sp.name = r.name or nameOf(r.e); return sp end
+		elseif r.placed and r.map then
+			local s,m = Store.anchor(r.placed,r.map),C.Map(r.map)
+			if s and m then return {map=r.map, x=s.x/m.w*100, y=s.y/m.h*100, name=r.name,
+				locationKind=r.placed.reference and "reference" or s.shape and "area" or "spot"} end
 		end
 		return nil
 	end
@@ -769,23 +773,32 @@ if WC.Pages and WC.Pages.Register then
 				if not view.map then page.lines[#page.lines + 1] = { loading = view.loading } end
 			elseif #view.marks == 0 and #view.areas == 0 then
 				-- where others' records put it when Harvest has no spot to draw (a boss's encounters' pulls)
-				local where = sub == "npc" and Fmt.placeWords(Fmt.bossSpots(num))
+				local e = entity(sub,num)
+				local where = e and Fmt.context(e)
 				page.lines[#page.lines + 1] = where and { text = "Location", value = where }
 					or { text = "Location", value = "No location recorded", kind = "dim" }
 			end
 		elseif kind == "thing" and sub == "quest" and num then
 			local q = questSummary(num)
-			local first = q and q.spots and q.spots[1]
-			if first then
+			local choices = q.inLog and q.ends or q.starts
+			local first = choices.spots[1]
+			if choices.pending then page.waiting,page.hasLive=true,true end
+			if first and first.locationKind~="spot" then
+				page.map = thingMap(first.kind,first.id,first.map)
+				page.placeSpot = first
+				page.lines[#page.lines+1] = {text="Location",value=Fmt.placeWords(choices.spots)}
+			elseif first then
 				page.placeSpot = first
 				local marks = {}
-				for i, sp in ipairs(q.spots) do
-					if sp.map == first.map then
-						marks[#marks + 1] = { x = sp.x, y = sp.y, atlas = sp.role == "Ends" and WC.Style.QUEST.ready or WC.Style.QUEST.offered,
+				for i, sp in ipairs(choices.spots) do
+					if sp.map == first.map and sp.locationKind=="spot" then
+						marks[#marks + 1] = { x = sp.x, y = sp.y, atlas = sp.role == "ends" and WC.Style.QUEST.ready or WC.Style.QUEST.offered,
 							lit = i == 1, label = sp.name, key = "qspot:" .. i }
 					end
 				end
 				page.map = { map = first.map, marks = marks }
+			elseif choices.instances[1] then
+				page.lines[#page.lines+1] = {text="Location",value="Inside " .. choices.instances[1].name .. " · " .. C.Claims.REFERENCE}
 			end
 		elseif kind == "zone" and num then
 			local z = zoneSummary(num)

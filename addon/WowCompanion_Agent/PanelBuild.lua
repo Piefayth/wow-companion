@@ -41,7 +41,10 @@ end
 local function resolvePlace(p)
 	if type(p) ~= "table" then return nil end
 	if p.map and p.x and p.y then
-		return { map = p.map, x = p.x, y = p.y, name = p.name or spotLabel(p) }
+		local point = {}
+		for k,v in pairs(p) do point[k]=v end
+		point.name = p.name or spotLabel(p)
+		return point
 	end
 	local targetKind, targetId = nil, nil
 	if p.to and WC.Pages and WC.Pages.Parse then
@@ -55,20 +58,12 @@ local function resolvePlace(p)
 		targetKind, targetId = "object", tonumber(p.object)
 	end
 	if targetKind and targetId then
-		local src = cap("itemSource")
-		if targetKind == "npc" and src and src.npc then
-			local info = src.npc(targetId)
-			local sp = info and info.spawns and info.spawns[1]
-			if sp then return { map = sp.map, x = sp.x, y = sp.y, name = p.name or info.name or ("NPC " .. targetId) } end
-		elseif targetKind == "object" and src and src.object then
-			local info = src.object(targetId)
-			local sp = info and info.spawns and info.spawns[1]
-			if sp then return { map = sp.map, x = sp.x, y = sp.y, name = p.name or info.name or ("Object " .. targetId) } end
-		end
 		local comp = cap("compendium")
-		local info = comp and comp.thing and comp.thing(targetKind, targetId)
-		local sp = info and info.spots and info.spots[1]
-		if sp then return { map = sp.map, x = sp.x, y = sp.y, name = p.name or info.name or (targetKind .. " " .. targetId) } end
+		local info = comp and comp.thing and comp.thing(targetKind,targetId)
+		local choices = info
+		if info and targetKind=="quest" then choices = info.inLog and info.ends or info.starts end
+		local sp = choices and choices.spots and choices.spots[1]
+		if sp then sp.name=p.name or sp.name or info.name; return sp end
 	end
 	return nil
 end
@@ -76,7 +71,7 @@ end
 function PB.Pin(spot, label)
 	local pins = WC.Use("pins")
 	local set = pins and pins.set
-	if not (spot and spot.map and spot.x and spot.y and set) then return end
+	if not (spot and spot.map and spot.x and spot.y and set) or spot.locationKind and spot.locationKind~="spot" then return end
 	return { words = label or "Pin on map", fn = function()
 		set("panel", { { map = spot.map, x = spot.x, y = spot.y, label = label or spot.name } })
 	end }
@@ -128,10 +123,10 @@ local function addressDoor(addr, label, detail, keyPrefix)
 				name = name or (info and info.name) or (parsed.sub .. " " .. num)
 				atlas, icon = true, (info and info.atlas) or (parsed.sub == "object" and "vignetteloot" or "vignettekill")
 				spot = info and info.spots and info.spots[1]
-				local yd = spot and WC.YardsTo(spot.map, spot.x, spot.y)
+				local yd = spot and (spot.yards or WC.YardsTo(spot.map, spot.x, spot.y))
 				right = yd and S.Yards(yd) or ""
 				rightSample = S.YARD_SAMPLE
-				detail = detail or (spot and spotLabel(spot)) or (info and (info.place or (info.claimed and info.claimed.place))) or nil
+				detail = detail or (info and info.where) or (spot and spotLabel(spot))
 			elseif parsed.sub == "encounter" and num then
 				local info = comp and comp.thing and comp.thing("encounter", num)
 				name = name or (info and info.name) or ("Encounter " .. num)
@@ -150,7 +145,8 @@ local function addressDoor(addr, label, detail, keyPrefix)
 				local lv = WC.LiveValue.Read({ kind = "quest", id = num, label = name })
 				name, right, atlas, icon = lv.label, lv.value, true, lv.mark or S.QUEST.offered
 				local info = comp and comp.thing and comp.thing("quest", num)
-				spot = info and info.spots and info.spots[1]
+				local choices = info and (info.inLog and info.ends or info.starts)
+				spot = choices and choices.spots[1]
 			elseif parsed.sub == "recipe" and num then
 				name = name or (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(num)) or ("Recipe " .. num)
 				icon = C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(num)
@@ -644,13 +640,8 @@ local function addPlan(out, sec)
 			name, done, statusWords, tone, mark = lv.label, lv.done == true, lv.value, lv.tone or "normal", lv.mark
 			if not spot and comp and comp.thing then
 				local quest = comp.thing("quest", qid)
-				local role = lv.state == "complete" and "Ends" or lv.status == "completed-empty" and "Starts"
-				for _, point in ipairs(quest and quest.spots or {}) do
-					if role and point.role == role then
-						if spot then spot = nil break end
-						spot = point
-					end
-				end
+				local choices = quest and (quest.inLog and quest.ends or quest.starts)
+				spot = choices and choices.spots[1]
 			end
 		elseif p and p.domain == "compendium" and p.kind == "thing" and p.sub == "item" and tonumber(p.arg) then
 			local lv = WC.LiveValue.Read({ kind = "bag_count", id = tonumber(p.arg), need = st.need or 1, label = name })

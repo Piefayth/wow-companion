@@ -533,6 +533,18 @@ def destinations():
         end
         error("still polling")
     end
+    local use=WC.Use
+    WC.Use=function(cap)
+        if cap~="itemSource" then return use(cap) end
+        return {npc=function(id,service)
+            assert(id==3407 and service=="repair")
+            return {spawns={{map=1,x=2,y=2,surfaces={}}, {map=1,x=3,y=2,locationKind="reference"},
+                {map=1,x=4,y=2,locationKind="spot",surfaces={{z=18}}}}}
+        end}
+    end
+    local choices=E.Spots({place={npc=3407,service="repair"}})
+    assert(#choices==1 and choices[1].x==4 and choices[1].surfaces[1].z==18)
+    WC.Use=use
     local replies, refusal = {}, nil
     local request = {refusal=function() return refusal end,finish=function(why) replies[#replies+1]=why or RESULT end}
     assert(E.Route("Town run",true,request))

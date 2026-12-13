@@ -99,7 +99,7 @@ local function onMap(ent, map, filter, isZone)
 	end
 	-- another map: a part of it the game names at the thing's place, else the zone's own
 	local o = orderRows(ent, items, byName, function(it)
-		local p = B.Middle(it.placed)
+		local p = Store.anchor(it.placed,map)
 		local m = C.Map(map)
 		if not (p and m) then return "none" end
 		local at = R.MapAt(map, p.x / m.w, p.y / m.h)
@@ -290,15 +290,15 @@ end
 function List.pickRow(e, p, pmap, px, py)
 	local a = FX.answers(e, p)
 	if a == "no" then return nil end
-	local here = pmap and P.hasMap(e, pmap)
-	local it = P.thingRow(e, here and pmap or nil, here and true or false, px, py)
+	local here = pmap and e.maps[pmap]
+	local it = P.thingRow(e, here and pmap or nil, here and true or false, px, py, nil, nil, p.key)
 	it.service = p.key
 	it.elsewhere = not here
 	if a == "unchecked" then
-		local f = B.FACTS[p.fact]
-		it.unchecked, it.lead = true, f.check:lower()
+		local check = FX.check(p)
+		it.unchecked, it.lead = true, check:lower()
 		it.right = List.led(it, it.right)
-		it.why = ("? %s"):format(f.check)
+		it.why = ("? %s"):format(check)
 	end
 	return it
 end
@@ -413,7 +413,7 @@ function List.nearestAll()
 	-- order, and the places asked here are solved in the order asked)
 	local function tally(e, membership)
 		local here = pmap and e.maps[pmap]
-		local placed, d, solved, finding
+		local placed, solved, finding
 		for key, a in pairs(membership) do
 			local r = by[key]
 			if a == "yes" then r.all = r.all + 1 else r.unchecked = r.unchecked + 1 end
@@ -422,14 +422,15 @@ function List.nearestAll()
 				if not solved then
 					solved = true
 					placed, finding = placeOf(e, pmap)
-					d = B.Distance(placed, px, py)
 				end
+				local available = Store.forService(e,pmap,placed,key)
+				local d = B.Distance(available,px,py)
 				-- an answer here whose place is still being found: the nearest not known yet
 				if finding then r.finding = true end
 				local slot = a == "yes" and "best" or "near"
 				local was = r[slot]
 				if d and (not was or d < was.dist or d == was.dist and Fmt.keyOf(e) < Fmt.keyOf(was.e)) then
-					r[slot] = { e = e, dist = d, placed = placed, map = pmap }
+					r[slot] = { e = e, dist = d, placed = available, map = pmap }
 				end
 			end
 		end
@@ -759,7 +760,7 @@ local function model(ent)
 			items = {}
 			for _, t in ipairs({ Store.catalogue.npcs, Store.catalogue.objects }) do
 				for _, e in pairs(t) do
-					if next(e.maps) == nil and B.Holds(e, ent.filter or "all") then items[#items + 1] = P.thingRow(e, nil, false) end
+					if next(e.maps) == nil and not Fmt.context(e) and B.Holds(e, ent.filter or "all") then items[#items + 1] = P.thingRow(e, nil, false) end
 				end
 			end
 			table.sort(items, byName)

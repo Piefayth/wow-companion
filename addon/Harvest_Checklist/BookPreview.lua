@@ -21,16 +21,12 @@ local CONTROL = S.HEAD_H + S.CLEAR -- one button and the gap to the picture
 local MAP_FOOT = 2 * S.SIZE.row + WELL_PAD -- map captions
 
 local function presentation(e, map, placed)
-	local opts = { heat = UI.heat, fused = Map.isFusedEntry(e, map),
+	local opts = { heat = UI.heat and placed and not placed.observations and #placed.spots==0, fused = placed and placed.packed,
 		drawn = E.sub and E.sub.e == e and E.sub.map == map and E.drawn }
 	if opts.fused then
-		local view
-		placed, view = Map.presentation(e, map, placed, Map.peekFused(e, map))
+		local view = Map.peekFused(e, map)
 		local here,x,y = player()
-		if view then
-			placed = { spots={}, areas={{shape=view.outline or view.shape}} }
-			if here == map and x then opts.coverage, opts.detail = C.Fused.Coverage(view,x,y) end
-		end
+		if view and here == map and x then opts.coverage, opts.detail = C.Fused.Coverage(view,x,y) end
 	end
 	return placed, opts
 end
@@ -40,16 +36,15 @@ local function factLines(it, subject)
 	local map, placed = subject and subject.map, subject and subject.placed
 	local pmap, px, py = player()
 	if it and it.tile then
-		local f = it.pick.fact and B.FACTS[it.pick.fact]
 		if e and it.unchecked then
 			local d = B.Distance(it.placed, px, py)
 			out[#out + 1] = ("Nearest unchecked: %s%s"):format(nameOf(e), d and (", " .. yards(d)) or "")
-			out[#out + 1] = ("? %s"):format(f.check)
+			out[#out + 1] = ("? %s"):format(C.BookIndex.check(it.pick))
 		elseif e then
 			out[#out + 1] = ("Nearest: %s, %s"):format(nameOf(e), it.right)
 		elseif it.right == "unchecked" then
 			out[#out + 1] = "None checked here yet"
-			out[#out + 1] = ("? %s"):format(f.check)
+			out[#out + 1] = ("? %s"):format(C.BookIndex.check(it.pick))
 		else
 			out[#out + 1] = it.right == "--" and "None seen yet" or it.right == "elsewhere" and "None seen here" or it.right
 		end
@@ -87,7 +82,7 @@ local function factLines(it, subject)
 	elseif map then
 		out[#out + 1] = ("In %s"):format(zoneName(map))
 	else
-		out[#out + 1] = "Place not recorded"
+		out[#out + 1] = Fmt.context(e) or "Place not recorded"
 	end
 	if e.npc then
 		local reaction = REACTION[e.reaction or 0]
@@ -488,7 +483,8 @@ local function previewContents()
 		if not sub then
 			Map.noMap()
 			Preview.clear()
-			captions({ Store.known() and "Location unknown" or "Finding location" }, -WELL_PAD)
+			local linkedEntry = it.e or Store.entryOf(target)
+			captions({ linkedEntry and Fmt.context(linkedEntry) or Store.known() and "Location unknown" or "Finding location" }, -WELL_PAD)
 			return
 		end
 		sub.set = UI.items

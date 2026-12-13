@@ -202,11 +202,16 @@ local function questParties(q, c, ref, hidden, section, pmap, px, py)
 		return rows
 	end
 	local gives = people("giver", B.Gives, c and c.givers)
-	if ref and ref.givers then gives = referenceTargets(ref.givers, "From") end
+	local speaker = #gives > 0
+	for i,row in ipairs(referenceTargets(ref and ref.givers, "From")) do
+		gives[#gives+1] = row
+		local t = ref.givers[i]
+		if t.npc or t.object then speaker = true end
+	end
 	section("given-by", "Given by", gives, "")
-	section("offered-inside", "Offered inside", inside("giver", hidden and hidden.offers, "Giver unknown"), "")
+	section("offered-inside", "Offered inside", inside("giver", hidden and hidden.offers, speaker and "" or "Giver not recorded"), "")
 	local takes = people("recipient", B.Takes, c and c.enders)
-	if ref and ref.enders then takes = referenceTargets(ref.enders, "To") end
+	for _,row in ipairs(referenceTargets(ref and ref.enders,"To")) do takes[#takes+1] = row end
 	local places = inside("recipient", hidden and hidden.takes, #takes == 0 and "Recipient unknown" or "")
 	section("handed-in-at", "Turn in to", takes, "")
 	section(#takes > 0 and "turned-in-inside" or "handed-in-at", "Turn in inside", places, "")

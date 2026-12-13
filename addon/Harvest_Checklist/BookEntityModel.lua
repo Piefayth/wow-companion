@@ -71,6 +71,7 @@ function Entity.thingFactRows(it, placed, opts)
 			local k, near, far = B.Place(placed, px, py)
 			if k == "spot" then
 				away = near and yards(near) or "Known"
+				awaySub = placed.reference and C.Claims.REFERENCE or placed.rank==3 and "Estimated spot" or nil
 			elseif k == "roams" then
 				if near then away, awaySub = yards(near), "Roams" else away = "Roams" end
 			elseif k == "area" then
@@ -125,7 +126,7 @@ function Entity.thingFactRows(it, placed, opts)
 		if away and not (isUtility or isRare) then addAway(#rows == 0 and "lead" or "secondary") end
 		if holiday then fact("Holiday", holiday, { tone = holidayTone }) end
 		if e.kills > 0 then add("Killed", S.Count(e.kills), #rows == 0 and "lead" or away and "detail" or "secondary") end
-		if not it.map then fact("Place", "not recorded") end
+		if not it.map then fact("Place", Fmt.context(e) or "not recorded") end
 		if reaction then
 			local hostile = isUtility and e.reaction <= 3
 			add("Reaction", reaction, #rows == 0 and "lead" or hostile and "secondary" or "detail", { tone = hostile and "bad" or nil })
@@ -142,9 +143,9 @@ function Entity.thingFactRows(it, placed, opts)
 			if holiday then add("Holiday", holiday, "secondary", { tone = holidayTone }) end
 		elseif holiday then
 			add("Holiday", holiday, "lead", { tone = holidayTone })
-			if not it.map then add("Place", "not recorded", "secondary") end
+			if not it.map then add("Place", Fmt.context(e) or "not recorded", "secondary") end
 		elseif not it.map then
-			add("Place", "not recorded", "lead")
+			add("Place", Fmt.context(e) or "not recorded", "lead")
 		elseif (e.opened or 0) > 0 then
 			add("Opened", S.Count(e.opened), "secondary")
 			openedShown = true
@@ -209,9 +210,7 @@ function Entity.reference(e, loot)
 	local points = P.referencePoints(e)
 	if next(points) then ref.points = points end
 	if not next(e.maps) and not next(points) and #b.instances == 0 and b.zone ~= "" then ref.zone = b.zone end
-	if #b.instances > 0 and not next(e.maps) and not (e.npc and Fmt.bossSpots(e.npc)[1]) then
-		ref.instances = b.instances
-	end
+	if #b.instances > 0 then ref.instances = b.instances end
 	local offers, takes = next(c.offers or {}), next(c.takes or {}) or next(e.handins)
 	for q in pairs(e.offers) do
 		offers, takes = offers or B.Gives(e,q), takes or B.Takes(e,q)
@@ -239,9 +238,8 @@ local function referenceRows(ref)
 	fact("rank", CLASS[ref.rank])
 	fact("zone", Fmt.referenceZone(ref.zone))
 	for _, area in ipairs(ref.instances or {}) do
-		fact("instance:" .. area, "Inside " .. (C.Claims.InstanceName(area) or R.AreaName(area) or "instance " .. area))
+		fact("instance:" .. area, "Inside " .. Fmt.instanceName(area))
 	end
-	for map, pts in pairs(ref.points or {}) do rows[#rows+1] = P.referencePlace(map, pts, "") end
 	for _, q in ipairs(ref.starts or {}) do rows[#rows+1] = P.referenceRow("quest", q, "Starts") end
 	for _, q in ipairs(ref.ends or {}) do rows[#rows+1] = P.referenceRow("quest", q, "Ends") end
 	for _, id in ipairs(ref.drops or {}) do rows[#rows+1] = P.referenceRow("item", id, "Drops") end
@@ -334,14 +332,14 @@ function Entity.sections(e)
 	return out
 end
 
--- Where: the zones it stands in (the player's records; other players' for one only they saw), the
--- newest first, each a door to that zone's list. No dates: when it was last seen there is How we know's
 function Entity.whereRows(e)
-	local rows, zs = {}, {}
-	for m, t in pairs(e.maps) do if not isWide(m) then zs[#zs + 1] = { m = m, t = t } end end
-	table.sort(zs, function(a, b) return a.t > b.t or (a.t == b.t and a.m < b.m) end)
-	for _, z in ipairs(zs) do
-		rows[#rows + 1] = { key = "zone:" .. z.m, name = zoneName(z.m), right = "", dest = WC.Row.Place(P.list("zone", z.m, zoneName(z.m))), atlas = "poi-town", map = z.m, e = e }
+	local rows = {}
+	for _,z in ipairs(Store.locations(e)) do
+		if not z.wide then
+			local name = zoneName(z.map)
+			rows[#rows+1] = {key="zone:" .. z.map, name=name, right=z.placed and z.placed.reference and C.Claims.REFERENCE or "",
+				dest=WC.Row.Place(P.list("zone",z.map,name)), atlas="poi-town", map=z.map, e=e}
+		end
 	end
 	return rows
 end

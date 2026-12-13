@@ -150,6 +150,44 @@ def main():
         end
         error("missing transport stops on the zone map")
     """)
+    # Run the MCP helper against the provider's actual candidates, retaining the chosen floor.
+    helper = Path(__file__).resolve().parents[1] / "src/mcp/live/place.lua"
+    lua.execute("local a = {}\n" + helper.read_text(encoding="utf-8") + """
+        local c=HarvestChecklist
+        local fx,s=c.BookIndex,c.BookStore
+        local giver,taker=c.Book.blank(99001),c.Book.blank(99002)
+        giver.maps[MAP],taker.maps[MAP]=1,1
+        giver.offers[99003]={other="offer"}
+        taker.offers[99003]={other="ready"}
+        s.book.npcs[99001],s.book.npcs[99002]=giver,taker
+        fx.byQuest[99003]={s.entry("npc",99002),s.entry("npc",99001)}
+        local f=c.Facts()
+        for _,id in ipairs({99001,99002}) do
+            c.Places.Add(f,{kind="vendor",npc=id,map=MAP,x=id-98900,y=250},50,1)
+            s.placeOf(s.catalogue.npcs[id],MAP)
+        end
+        s.sliceEnd=math.huge
+        s.solve()
+        local q=PROVIDED.compendium.thing("quest",99003)
+        assert(#q.givers==1 and q.givers[1].id==99001)
+        assert(#q.turnins==1 and q.turnins[1].id==99002)
+        local api=PROVIDED.compendium
+        local use=WC.Use
+        WC.Use=function(k) if k=="compendium" then return api end return use(k) end
+        local thing=api.thing
+        api.thing=function() return q end
+        q.starts.spots[1].surfaces={{z=17}}
+        for _,role in ipairs({"starts","ends"}) do
+            a.role=role
+            local p,v=resolve("quest:99003")
+            assert(p==q[role].spots[1] and v.role==role and v.locationKind=="spot",role)
+            if role=="starts" then assert(p.surfaces[1].z==17) end
+        end
+        q.inLog=true
+        a.role=nil
+        assert(resolve("quest:99003")==q.ends.spots[1])
+        api.thing,WC.Use=thing,use
+    """)
     import contextlib
     import io
     import harvest

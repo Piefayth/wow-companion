@@ -41,18 +41,9 @@ local keyOf, placeOf, nameOf, player = Fmt.keyOf, Store.placeOf, Fmt.nameOf, Fmt
 -- When the thing's nameplate appears (NAME_PLATE_UNIT_ADDED with its creature ID, read through
 -- Game.lua) a line says it is in view. Only reaching a place advances the guide.
 local GD = C.BookGuide or { frame = CreateFrame("Frame") }
--- a thing's places on its map for the guide
-local function guidePlaces(placed)
-	local out = {}
-	if not placed then return out end
-	for _, p in ipairs(placed.spots) do out[#out + 1] = { kind = "spot", x = p.x, y = p.y, r = T.WINDOW, rank = 1 } end
-	for _, p in ipairs(B.Apart(placed)) do out[#out + 1] = { kind = "area", x = p.x, y = p.y, shape = p.shape, rank = 2 } end
-	-- where it may be while it moves: Sure first, then Weakly (each walked out of once, searched)
-	if placed.sure then out[#out + 1] = { kind = "area", shape = placed.sure, rank = 2 } end
-	if placed.weak then out[#out + 1] = { kind = "area", shape = placed.weak, rank = 3 } end
-	return out
+function GD.places(placed,map,e,service)
+	return placed and Store.anchors(placed,map,e,service) or {}
 end
-GD.places = guidePlaces
 local function say(text) if WC.Say then WC.Say(text) end end
 -- g's creature's open edge, as ground places beside its own (above); false while its map has not
 -- made it (its occupancy's, kept for where it roams)
@@ -80,7 +71,11 @@ local function apart(p, px, py)
 end
 local function aim(g, x, y, label, radius)
 	local m = C.Map(g.map)
-	WC.Aim.Set("compendium", g.key, { { map = g.map, surfaces = g.surfaces, visits = g.visits, npc = g.npc,
+	local target = g.places[g.target]
+	local kind = target and target.kind
+	if g.placed and g.placed.reference then kind = "reference"; label = label .. " · " .. C.Claims.REFERENCE end
+	g.surfaces,g.visits = target and target.surfaces,target and target.visits
+	WC.Aim.Set("compendium", g.key, { { map = g.map, locationKind=kind, surfaces = g.surfaces, visits = g.visits, npc = g.npc,
 		service = g.service, radius = radius, x = x / m.w * 100, y = y / m.h * 100, label = label } }, g.name)
 end
 local function point(g, i, px, py)
@@ -89,15 +84,8 @@ local function point(g, i, px, py)
 	if not (p and m) then return end
 	local x, y = p.x, p.y
 	if p.kind == "area" then
-		if not g.surfaces and px and G.InShape(p.shape, px, py) then return WC.Aim.Hold("compendium", g.key) end
-		if px then
-			local _, nx, ny = apart(p, px, py)
-			x, y = nx, ny
-		else
-			-- the player off its map: a square of it (its top row's first), never a middle
-			local row = p.shape.rows[p.shape.j0]
-			x, y = (row[1] + 0.5) * p.shape.step, (p.shape.j0 + 0.5) * p.shape.step
-		end
+		if px and G.InShape(p.shape, px, py) then return WC.Aim.Hold("compendium", g.key) end
+		x,y = B.Ground(p.shape,px,py)
 	end
 	local label = p.kind == "area" and ("%s: the edge of where it may stand"):format(g.name)
 		or p.unknown and ("%s: never looked"):format(g.name) or g.name
@@ -203,6 +191,14 @@ function GD.step(inView)
 		GD.frame:UnregisterAllEvents()
 		return
 	end
+	if g.e then
+		local placed,pending = placeOf(g.e,g.map)
+		if pending then g.target=nil; Store.wake(); return WC.Aim.Hold("compendium",g.key) end
+		if not placed then return GD.stop() end
+		if g.rev ~= T.EvidenceRev(C.Facts(),g.npc,g.map) or g.claims ~= g.e.claims or g.points ~= g.e.positionRev then
+			return GD.start({key=g.key,e=g.e,map=g.map,placed=placed,service=g.service,name=g.name})
+		end
+	end
 	local target = g.places[g.target]
 	if target and (g.surfaces or target.kind == "spot") and WC.Aim.Arrived("compendium", g.key) then
 		if g.surfaces then return GD.found() end
@@ -212,7 +208,7 @@ function GD.step(inView)
 	Store.asking("guide", g.key)
 	if g.placed and g.placed.moved and not g.tiersIn and Store.tiersFor(g.e, g.map, g.placed, "guide") then
 		g.tiersIn = true
-		for _, p in ipairs(guidePlaces({ spots = {}, areas = {}, sure = g.placed.sure, weak = g.placed.weak })) do g.places[#g.places + 1] = p end
+		for _, p in ipairs(GD.places({ spots = {}, areas = {}, sure = g.placed.sure, weak = g.placed.weak },g.map)) do g.places[#g.places + 1] = p end
 	end
 	-- its tiers still being made (in the page's slice): nothing to go to yet, never "all searched"
 	if g.placed and g.placed.moved and not g.tiersIn and #g.places == 0 then return end
@@ -264,7 +260,7 @@ function GD.step(inView)
 	if hot then
 		local yd = math.floor(math.sqrt(hot.d2) + 0.5)
 		if not (g.heat and g.heat.k == hot.k) then
-			g.heat = hot
+			g.heat,g.target = hot,i
 			local u = c.under
 			local here = u and u.looks >= Fmt.OCC_EMPTY and ("%d of %d looks"):format(u.there, u.looks) or "never looked at"
 			local label
@@ -328,15 +324,15 @@ function GD.start(sub)
 	if sub.cell then
 		places = { { kind = "ground", x = sub.x, y = sub.y, r = 0, cell = sub.cell } }
 	else
-		places = guidePlaces(placed)
+		places = GD.places(placed,sub.map,sub.e,sub.service)
 	end
 	local moving = placed and placed.moved
 	if (#places == 0 and not moving) or not C.Map(sub.map) then return end
 	GD.cur = { key = sub.key or keyOf(sub.e), npc = sub.e and sub.e.npc, e = sub.e, map = sub.map, name = sub.name, places = places, reached = {}, insides = {}, said = {}, hot = {}, seenAt = {}, fresh = {},
-		service = sub.service, surfaces = Store.surfaces(sub.e, sub.map, sub.service),
-		visits = Store.visits(sub.e,sub.map),
+		service=sub.service, rev=T.EvidenceRev(C.Facts(),sub.e and sub.e.npc,sub.map),
+		claims=sub.e and sub.e.claims, points=sub.e and sub.e.positionRev,
 		since = GetServerTime(), -- a record from before this is not the player reaching it now
-		placed = placed }
+		placed = placed, tiersIn=placed and placed.tiers ~= nil }
 	-- held first, so the step that points the arrow finds the guide its own
 	WC.Aim.Hold("compendium", GD.cur.key)
 	GD.frame:SetScript("OnUpdate", tick)

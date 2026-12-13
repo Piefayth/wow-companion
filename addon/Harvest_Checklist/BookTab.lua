@@ -120,7 +120,7 @@ Store.OnDirty(function(kind, key, e, record, at)
 		if place.set == "zone" and place.arg == key then UI.listDirty = true end
 	elseif kind == "evidence" then
 		local sub = E.sub
-		if sub and sub.e and (not key or sub.e.npc == key) and sub.map == e and Map.isFusedEntry(sub.e, e) then UI.heated = true end
+		if sub and sub.e and (not key or sub.e.npc == key) and sub.map == e and sub.placed and sub.placed.packed then UI.heated = true end
 	elseif kind == "rerank" then
 		if place.kind == "home" then nav:Top().order = nil end
 	elseif kind == "record" then
@@ -169,7 +169,7 @@ local function header(ent)
 			verbs[#verbs + 1] = { label = "Map", token = map, disabled = not (map and C.Map(map)),
 				run = function() UI.openSubjectMap(map) end }
 		end
-		if side == "npc" and not Map.isFusedEntry(e, map) then
+		if side == "npc" and E.heatKey and E.heatKey.npc == e.npc then
 			verbs[#verbs + 1] = { label = UI.heat and "Hide heat" or "Show heat", also = UI.heat and "Show heat" or "Hide heat",
 				disabled = not (E.heatKey and e and E.heatKey.npc == e.npc), run = Map.toggleHeat }
 		end

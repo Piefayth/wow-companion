@@ -20,6 +20,17 @@ local function packs()
 	return mine, validPack(src.shipped)
 end
 
+-- Catalogue membership needs only entry keys. Decode geometry on demand.
+function F.Each(visit)
+	local mine, shipped = packs()
+	for _, pack in ipairs({mine or false, shipped or false}) do
+		for key in pairs(pack and pack.entries or {}) do
+			local id, map = key:match("^(%d+):(%d+)$")
+			if id then visit(tonumber(id), tonumber(map)) end
+		end
+	end
+end
+
 function F.HasAny()
 	local mine, shipped = packs()
 	return (mine and next(mine.entries) or shipped and next(shipped.entries)) ~= nil
@@ -110,30 +121,38 @@ function F.Exposure(map, pace)
 	return rows
 end
 
-function F.Get(npc, ui, pace)
+-- Original schema 4 entries end at peak. Extra fields qualify the
+-- standing estimate without touching the compressed pass grids.
+function F.Header(npc, ui)
 	local pack, key, source = F.Lookup(npc, ui)
 	if not pack then return end
-	pace = pace or noop
 	local map, data = pack.maps[ui], pack.entries[key]
 	if not map or type(data) ~= "string" then return end
-	local parts, start = {}, 1
-	for k=1,5 do
-		local stop = data:find("\t",start,true)
-		if not stop then return end
-		parts[k],start = data:sub(start,stop-1),stop+1
-	end
-	local meta,pins,y,winner,outline = unpack(parts)
-	local fill = data:sub(start)
-	local lives, logs, harvest, kind, stationary, peak = meta:match("^(%d+),(%d+),(%d+),(%a+),([01]),(.+)$")
+	local meta, pins, start = data:match("^([^\t]+)\t([^\t]*)\t()")
+	if not start then return end
+	local lives, logs, harvest, kind, stationary, peak, extra = meta:match("^(%d+),(%d+),(%d+),(%a+),([01]),([^,]+)(.*)$")
 	if not tonumber(peak) then return end
+	local origin, support, radius, motion, conflict = extra:match("^,(%a+),(%d+),([%d.]+),(%a+),([01])$")
 	local e = {
 		npc=npc, map=map, source=source, journal=pack.journal, protocol=map.protocol,
-		meta={lives=tonumber(lives), log=tonumber(logs), harvest=tonumber(harvest), kind=kind},
+		meta={lives=tonumber(lives), log=tonumber(logs), harvest=tonumber(harvest), kind=kind,
+			origin=origin or "packed", support=tonumber(support), radius=tonumber(radius) or F.STEP,
+			motion=motion, conflict=conflict=="1"},
 		step=F.STEP, maxQ=F.MAX_Q, peak=tonumber(peak), stationary=stationary=="1", pins={}, rows={},
 	}
 	for x,y in pins:gmatch("([%d.]+),([%d.]+)") do
 		e.pins[#e.pins+1] = {x=tonumber(x),y=tonumber(y)}
 	end
+	return e, data, start
+end
+
+function F.Get(npc, ui, pace)
+	local e, data, start = F.Header(npc, ui)
+	if not e then return end
+	pace = pace or noop
+	local map = e.map
+	local y, winner, outline, fill = data:match("([^\t]*)\t([^\t]*)\t([^\t]*)\t(.*)", start)
+	if not fill then return end
 	e.outline, e.shape = parse(outline,nil,pace), parse(fill,e.rows,pace)
 	if not (e.outline or e.shape) then return end
 	e.E, e.Y = F.Exposure(map,pace), counts(y,map,pace)
@@ -406,7 +425,7 @@ local function apply(e, base, s, m, through, pace, dirty, cells)
 end
 
 local function locations(e, base, lives, m, pace)
-	local shapes = {base.outline}
+	local shapes = {base.outline or false}
 	local pins = F.PinsInYards(base.pins,m)
 	local eps = math.sqrt(m.w*m.w+m.h*m.h)/20000
 	local function covered(cons)
@@ -419,23 +438,38 @@ local function locations(e, base, lives, m, pace)
 			if fits then return true end
 		end
 	end
-	e.pins, e.stationary = copy(base.pins),base.stationary
 	for _,life in ipairs(lives) do
-		if life.moving then e.moving,e.stationary,e.pins = true,false,{} end
+		if life.moving then e.moving = true end
+		if life.conflict then e.conflict = true end
 		for _,v in ipairs(life.visits) do
-			if life.moving then
+			if life.moving or not v.p then
 				for _,c in ipairs(v.cons) do
 					if c.hi < math.huge then shapes[#shapes+1] = C.Grid.Shape({c},c.x,c.y,c.hi,pace) end
 				end
 			elseif not covered(v.cons) then
 				local p = v.p
 				shapes[#shapes+1] = C.Grid.Shape(v.cons,p.x,p.y,p.r,pace)
-				if e.stationary and v.spot then e.pins[#e.pins+1] = {x=p.x/m.w*1000,y=p.y/m.h*1000} end
 			end
 			pace()
 		end
 	end
 	e.outline = #shapes>1 and C.Grid.Union(shapes,pace) or shapes[1]
+end
+
+-- Distance and routing need occupied squares only. Leave pass counts,
+-- heat and paint geometry compressed until a map is actually shown.
+function F.Ground(npc, ui, facts, m, pace)
+	local base, data, start = F.Header(npc, ui)
+	if not base then return end
+	local outline, fill = data:match("[^\t]*\t[^\t]*\t([^\t]*)\t(.*)", start)
+	if not outline then return end
+	base.outline = parse(outline,nil,pace) or parse(fill,{},pace)
+	local through = F.PackedThrough(base, facts)
+	if C.Places.HasLiveEvidence(facts,ui,npc,through) then
+		local live = C.Places.LiveEvidence(facts,ui,m,npc,through,pace)
+		locations(base,base,live.lives,m,pace)
+	end
+	return base.outline
 end
 
 function F.MergeLive(base, facts, ui, m, pace, previous)

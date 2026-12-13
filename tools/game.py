@@ -153,7 +153,8 @@ PACKAGES = packages()
 
 def addons():
     try:
-        text = open(SETTINGS, encoding="utf-8").read()
+        with open(SETTINGS, encoding="utf-8") as settings:
+            text = settings.read()
     except OSError:
         return None
     m = re.search(r'^addons\s*=\s*"(.*)"', text, re.M)

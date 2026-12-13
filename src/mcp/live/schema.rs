@@ -43,7 +43,7 @@ fn spec(tool: Tool) -> Spec {
                 "Read live character, bags (item ID or name), loot (npc or item), travel (optional map and target), market_evidence (house and item) or look (item links, tips and auction listings). For several quests and items use one lua array of {WC.QuestState(id)} and WC.LiveValue.Holdings(id) calls. Only listed getters are accepted.",
                 vec![
                     ("look", fields(json!({"items":{"type":"array","minItems":1,"maxItems":12,"items":id}}))),
-                    ("travel", object(&[], json!({"map":id,"target":address}))),
+                    ("travel", object(&[], json!({"map":id,"target":address,"role":choices(&["starts","ends"])}))),
                     ("market_evidence", fields(json!({"house":choices(&["horde","alliance","neutral"]),"item":id}))),
                     ("bags", object(&[], json!({"item":which}))),
                     ("character", fields(json!({}))),
@@ -53,7 +53,7 @@ fn spec(tool: Tool) -> Spec {
             )
         }
         Tool::Nav => (
-            "Find nearby places by name, title, role or zone. On request aim by npc/object/quest/errand ID, pin by to address, or use map/x/y/name (0-100). Clear releases the arrow and optionally the panel pin.",
+            "Find nearby places by name, title, role or zone. On request aim by npc/object/quest/errand ID, pin a supported spot by to address (quest role starts or ends), or use map/x/y/name (0-100). Clear releases the arrow and optionally the panel pin.",
             vec![
                 (
                     "find",
@@ -66,9 +66,9 @@ fn spec(tool: Tool) -> Spec {
                 (
                     "aim",
                     json!({"anyOf":[fields(json!({"npc":id})),fields(json!({"object":id})),
-                fields(json!({"quest":id})),fields(json!({"errand":id})),point]}),
+                object(&["quest"],json!({"quest":id,"role":choices(&["starts","ends"])})),fields(json!({"errand":id})),point]}),
                 ),
-                ("pin", json!({"anyOf":[fields(json!({"to":address})),point]})),
+                ("pin", json!({"anyOf":[object(&["to"],json!({"to":address,"role":choices(&["starts","ends"])})),point]})),
                 ("clear", object(&[], json!({"pins":flag}))),
             ],
         ),

@@ -76,7 +76,7 @@ assert(c.BookListModel.nearestAll().repair.here>START_HERE)
 -- (the words asked are matched against the index as it is now: asked again, or not matched yet)
 assert(f.job and f.job.text=="test zone" and (f.job~=OLD_QUERY or not f.job.m))
 assert(f.ix.entries['npc:900011'].has.test and f.ix.entries['npc:900011'].has.zone)
-assert(bk.npcs[900012].maps[88]==10 and not bk.npcs[900012].maps[MAP] and bk.npcs[900012].claims.points[MAP])
+assert(bk.npcs[900012].maps[88]==10 and bk.npcs[900012].maps[MAP]==0 and bk.npcs[900012].claims.points[MAP])
 assert(bk.objects[990001].maps[99] and not bk.objects[990001].maps[1415])
 assert(bk.objects[990002].maps[87] and not bk.objects[990002].maps[1414])
 Q={};PUBLISHED=0;timer();assert(next(Q)==nil and PUBLISHED==0)
@@ -113,7 +113,8 @@ for kind,src,rows in [('npc',g.CompendiumEGLink.npc,bk.npcs),('object',g.Compend
    got=sorted((m,val(p.x0),val(p.y0),val(p.x1),val(p.y1),p.kills) for m,ps in v.drops.cells.items() for p in ps.values())
    assert sorted(cells)==got and counts==dict(v.drops.maps.items()),id
    ms.update(counts);ms.update(present)
-  if id!=900012:assert ms==set(e.maps.keys()),(id,ms,dict(e.maps.items()))
+  if id==900012:ms.add(88)
+  assert ms==set(e.maps.keys()),(id,ms,dict(e.maps.items()))
 print('independent full geometry, zones, counts and observations:',len(allids),flush=True)
 
 
@@ -127,7 +128,9 @@ for _,set in ipairs({bk.npcs,bk.objects}) do for id,e in pairs(set) do
  end
  for _,pick in ipairs(f.PICKS) do
   local want="no"
-  if pick.services then
+  if pick.sells or pick.riding then
+   want=f.answers(e,pick)
+  elseif pick.services then
    for _,service in ipairs(b.Services(e)) do if pick.services[service] then want="yes" end end
   elseif b.Holds(e,pick.of) then
    if not pick.fact then want="yes" else

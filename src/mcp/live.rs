@@ -203,13 +203,14 @@ send({ok=true,pins=a.pins})"#,
         (Tool::Nav, "aim" | "pin") => {
             helpers = PLACE;
             if let Some((kind, id)) = ["npc", "object", "quest"].iter().find_map(|k| a.get(*k).map(|v| (*k, v))) {
-                a = json!({"to":format!("{kind}:{id}")});
+                a["to"] = json!(format!("{kind}:{id}"));
             }
             if action == "pin" {
                 (
                     true,
                     r#"
 local p, result = resolve(a.to)
+if not p or result.locationKind ~= "spot" then return fail("Pin requires a supported spot") end
 local pins = WC.Use("pins")
 if not (pins and pins.set and pins.set("panel",{{map=p.map,x=p.x,y=p.y,label=result.name}})) then
     return fail("Pins unavailable")
@@ -221,6 +222,7 @@ send(result)"#,
                     true,
                     r#"
 local p, result = resolve(a.to)
+if not p then return send(result) end
 if not WC.Has("nav","aim") then return fail("Navigation unavailable") end
 if p.surfaces and not next(p.surfaces) then return fail("Destination floor unknown") end
 WC.Aim.Set("panel",a.to or result.name,{p},result.name)

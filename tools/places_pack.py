@@ -9,7 +9,8 @@ Run with:
         [--namespace mine|shipped] [--addon-name NAME] [--step 4]
 
 Schema 4 stores independent location outlines, stationary pins and effort-normalized
-heat. Only synchronous samples and explicitly identified historical paths enter heat.
+heat. The optional metadata suffix records origin, support, grid precision, motion
+and incompatible revisits. Only synchronous samples and explicitly identified historical paths enter heat.
 """
 import argparse
 import base64
@@ -631,39 +632,68 @@ def _joint_home(visits, step):
         return (x + 0.5) * step, (y + 0.5) * step
 
 
-def _pair_stationary(npc, ui, stations, pair_vis, pair_pins, pair_tracks, step):
-    """Return the supported standing spots, or none when movement rules them out."""
-    if sum(bool(r["moving"]) for r in pair_vis) > 0.05 * len(pair_vis):
-        return []
-    if (npc, ui) in stations:
-        return [stations[npc, ui]]
-    calm = [r for r in pair_vis if not r["moving"]]
+def _pair_stationary(pair, stations, visits, pins, logs, lives, pairs, step):
+    """Resolve supported homes and measured motion on the same set of lives."""
+    speeds = defaultdict(set)
+    for key in {v["life"] for v in visits} | {p["harvest_guid"] for p in pins}:
+        for e in lives[key]:
+            if (e.npc, e.ui) == pair and e.calm() and (e.speed or 0) > 0:
+                speeds[key].add(e.t)
+    movers = [(min(ts), max(ts)) for ts in speeds.values() if len(ts) > 1]
+    motion = "speed" if movers else "tick" if speeds else "none"
+    homes = {}
+    displaced = set()
+    log_conflict = False
+    for guid, tr in logs.items():
+        calm = tr[:next((i for i, p in enumerate(tr) if p[4]), len(tr))]
+        if not calm:
+            continue
+        center = median(p[2] for p in calm), median(p[3] for p in calm)
+        # No single bad sample can witness both displacements. Each interval
+        # must exclude a common home even allowing one grid step at each end.
+        start = None
+        moved = 0
+        for sample in calm:
+            if start is None:
+                start = sample
+            elif sample[0] > start[0] and math.dist(start[2:4], sample[2:4]) > 2 * step:
+                moved += 1
+                start = None
+        if moved >= 2:
+            displaced.add(guid)
+            movers.append((calm[0][0], calm[-1][0]))
+            if motion != "speed":
+                motion = "displacement"
+        elif pf.quantiles([math.dist(center, p[2:4]) for p in calm], (0.9,))[0] > step:
+            log_conflict = True
+        else:
+            homes[guid] = center, calm
+    if not movers and pair in stations:
+        return [stations[pair]], "station", len(logs), motion, False
+
+    def eligible(key, start, end):
+        return key not in speeds and pairs.get(key, key) not in displaced and (not movers or any(start <= b and a <= end for a, b in movers))
+
+    calm = [v for v in visits if eligible(v["life"], v["t0"], v["t1"])]
+    support = len(calm)
+    conflict = any(d > step for _, d, _ in pf.revisits(calm, step))
     tight = [r for r in calm if r["r90"] <= step]
     home = _joint_home(calm, step)
     # Individual visit peaks can jump between modes. A shared 90% region
     # at the joint home resolves that ambiguity, disjoint revisits do not.
-    if any(d > step for _, d, _ in pf.revisits(calm, step)):
-        if not home or not all(pt.cell(*home, step) in hpd_cells(r["cells"], .9) for r in tight):
-            return []
+    if conflict and (not home or not all(pt.cell(*home, step) in hpd_cells(r["cells"], .9) for r in tight)):
+        return [], "habitat", support, motion, True
     points = [home] if home else [(r["map_east"], r["map_south"]) for r in tight]
-    points.extend((p["map_east"], p["map_south"]) for p in pair_pins if p["r90"] <= step)
-    pinned = bool(points)
-    calm_log_pts = 0
-    log_steps = []
-    stretch_spreads = []
-    for tr in pair_tracks:
-        calm = tr[:next((i for i, p in enumerate(tr) if p[4]), len(tr))]
-        if not calm:
-            continue
-        calm_log_pts += len(calm)
-        center = median(p[2] for p in calm), median(p[3] for p in calm)
-        points.append(center)
-        if len(calm) >= 2:
-            stretch_spreads.append(pf.quantiles([math.dist(center, p[2:4]) for p in calm], (0.9,))[0])
-            log_steps.extend(math.dist(a[2:4], b[2:4]) for a, b in zip(calm, calm[1:]))
-    if log_steps and (sum(d >= 0.5 for d in log_steps) > 0.05 * len(log_steps) or median(stretch_spreads) > step):
-        return []
-    return points if pinned or calm_log_pts >= 2 else []
+    points.extend((p["map_east"], p["map_south"]) for p in pins
+                  if p["r90"] <= step and eligible(p["harvest_guid"], p["t_calm"], p["t_calm"]))
+    excluded = {pairs.get(k, k) for k in speeds}
+    for guid, (center, tr) in homes.items():
+        if len(tr) >= 2 and guid not in excluded and eligible(guid, tr[0][0], tr[-1][0]):
+            support += 1
+            points.append(center)
+    if points:
+        return points, "solve", support, motion, conflict or log_conflict
+    return [], "habitat", support, motion, conflict or log_conflict
 
 
 def build_entries(lives, rungs, kills, walk_path, soft_by_life, tracks, deaths, maps, step=STEP, verbose=False, census=None):
@@ -779,7 +809,8 @@ def build_entries(lives, rungs, kills, walk_path, soft_by_life, tracks, deaths, 
             p_pins = pins_by_pair.get(pair, ())
             logs = tracks_by_pair[pair]
             p_tracks = logs.values()
-            pin_pts = _pair_stationary(npc, ui, stations, p_vis, p_pins, p_tracks, step)
+            pin_pts, origin, support, motion, conflict = _pair_stationary(
+                pair, stations, p_vis, p_pins, logs, lives, pairs, step)
             pins_th = sorted(cluster_pins(pin_pts, frame, step))
             still = bool(pins_th)
 
@@ -805,10 +836,12 @@ def build_entries(lives, rungs, kills, walk_path, soft_by_life, tracks, deaths, 
             starts = sum(logs[g][0][4] for g in log_only)
             lives_n = len(identities) + len(log_only)
             kind = "start" if starts and starts == lives_n else "both" if starts else "calm"
-            meta = dict(lives=lives_n, log=len(logs), harvest=len(identities), kind=kind)
+            meta = dict(lives=lives_n, log=len(logs), harvest=len(identities), kind=kind,
+                        origin=origin, support=support, radius=step, motion=motion, conflict=conflict)
             fill = encode_quantized_rle(levels)
             entries[f"{npc}:{ui}"] = "\t".join((
-                f"{meta['lives']},{meta['log']},{meta['harvest']},{meta['kind']},{int(still)},{peak!r}",
+                f"{meta['lives']},{meta['log']},{meta['harvest']},{meta['kind']},{int(still)},{peak!r},"
+                f"{origin},{support},{step},{motion},{int(conflict)}",
                 encode_pins(pins_th), counts(Y, nx), counts(frontier[npc], nx), spans(outline), packed(fill.encode("ascii"))))
             pair_details[pair] = dict(meta=meta, still=still, peak=peak, cells=len(levels),
                                       outline=len(outline), runs=fill.count("="), numerator=len(Y), pins=pins_th)

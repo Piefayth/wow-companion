@@ -192,7 +192,7 @@ end
 local function count(e)
 	local was = zc.of[e]
 	uncount(e)
-	if e.unseen and not e.claims or not B.Holds(e, "all") then return was ~= nil end
+	if e.unseen and not e.claims and not next(e.maps) or not B.Holds(e, "all") then return was ~= nil end
 	local narrow, any, unsure = false, false, false
 	for map in pairs(e.maps) do
 		any = true
@@ -206,7 +206,7 @@ local function count(e)
 	if mark ~= (#B.Gaps(e, nil) > 0) then
 		mark, rev = #gapsOf(e) > 0, C.NpcRevision()
 	end
-	local c = { maps = {}, mark = mark, none = not any, wide = unsure, rev = rev }
+	local c = { maps = {}, mark = mark, none = not any and not Fmt.context(e), wide = unsure, rev = rev }
 	for map in pairs(e.maps) do
 		if not narrow or not isWide(map) then
 			c.maps[#c.maps + 1] = map
@@ -781,7 +781,7 @@ end
 -- what would check need p's fact on a thing ("Open its shop"); nil for a need on services
 function FX.check(p)
 	local f = p.fact and B.FACTS[p.fact]
-	return f and f.check
+	return p.sells and "Open its shop" or f and f.check
 end
 
 -- why a match matched, in a row's words: what it is for its name; its title or service as the

@@ -83,6 +83,16 @@ C.BookFormat.entryAtlas = function() return "atlas" end
 local prepare = Store.prepare
 PREPARE_CALLS = 0
 Store.prepare = function(p) PREPARE_CALLS = PREPARE_CALLS+1; return prepare(p) end
+function RESOLVE(e,map)
+    Store.sliceEnd = math.huge
+    for i=1,8 do
+        local p,pending = Store.placeOf(e,map)
+        if not pending then return p end
+        Store.solve()
+        Store.resolve()
+    end
+    error("position failed to settle")
+end
 function Store.runAllJobs()
     local ran = 0
     Store.sliceEnd = math.huge
@@ -90,7 +100,7 @@ function Store.runAllJobs()
     return ran
 end
 WC.Use = function(name) return PROVIDED[name] end
-WC.Has = function(name) return PROVIDED[name] ~= nil end
+WC.Has = function(name,method) return PROVIDED[name] and (not method or PROVIDED[name][method]) end
 """)
     lua.execute((ADDON / "BookMap.lua").read_text(encoding="utf-8"))
     return lua
@@ -419,11 +429,11 @@ CompendiumPlaces = {
             }
         end)()""")
         self.assertTrue(res.m7_merged)
-        self.assertEqual(res.m7_pins, 2)
+        self.assertEqual(res.m7_pins, 1)  # merging a tail never rewrites packed standing evidence
         self.assertTrue(res.m35_guarded)
         self.assertTrue(res.mRing_merged)
         self.assertTrue(res.guarded)
-        self.assertFalse(res.mMixed_stationary)
+        self.assertTrue(res.mMixed_stationary)
         self.assertTrue(res.collected)
 
     def test_pack_build_stationary_emits_tight_cells_and_optional_soft_boost(self):
@@ -481,6 +491,8 @@ CompendiumPlaces = {
             F = lua.globals().HarvestChecklist.Fused
             e_thrall = F.Get(4949, 1451)
             self.assertTrue(e_thrall.stationary)
+            self.assertEqual((e_thrall.meta.origin, e_thrall.meta.support, e_thrall.meta.radius), ("station", 2, 4))
+            self.assertEqual(F.Header(11737, 1451)[0].meta.motion, "speed")
             self.assertEqual(e_thrall.outline.n, 1)
             self.assertFalse(e_thrall.shape)
 
@@ -489,33 +501,177 @@ CompendiumPlaces = {
         lua.execute("""
 local C = HarvestChecklist
 local Map = C.BookMap
-local view = {stationary=false, pins={}, shape=C.Grid.BoxShape(0,0,100,100),
-    outline=C.Grid.BoxShape(0,0,200,200)}
-Map.resolveFused = function() return view end
-local points = {[1454]={{x=300,y=400},{x=450,y=550}}}
-local function layers(e,placed)
+local f,T = C.Facts(),C.Places
+local entries = {}
+CompendiumPlaces = {mine={schema=4, step=4, journal={}, maps={[1454]=PACK_MAP}, entries=entries}}
+local function layers(id,claims,pins)
+    entries[id..":1454"] = ENTRY(pins or "",125,125)
+    local e = {npc=id,claims=claims,maps={[1454]=1}}
+    local sub = {e=e,map=1454,placed=RESOLVE(e,1454)}
     local l = {marks={}}
-    Map.placeLayers({e=e,map=1454,placed=placed},l,"map",true)
+    Map.placeLayers(sub,l,"map",true)
+    if l.waiting then C.BookStore.runAllJobs(); Map.placeLayers(sub,l,"map",true) end
     return l
 end
 local function check(l,n,x)
     assert(not l.fused and not l.drawn and not l.heatKey and #l.shapes==0)
     assert(#l.marks==n and l.marks[1].x==x and l.marks[1].lit)
 end
-check(layers({npc=3313,points=points}),2,300)
-local claimed = layers({npc=6929,claims={points=points}})
+local claims = {points={[1454]={{x=300,y=400},{x=450,y=550}}}}
+for _,p in ipairs(claims.points[1454]) do T.Add(f,{kind="vendor",npc=6929,map=1454,x=p.x,y=p.y},1,1) end
+check(layers(6929,nil,"500,500"),2,300)
+local claimed = layers(3313,claims,"500,500")
 check(claimed,2,300)
 assert(claimed.marks[1].other)
-view.stationary = true
-assert(layers({npc=3310}).fused==view)
-view.pins = {{x=500,y=500}}
-check(layers({npc=3310}),1,500)
-check(layers({npc=3313,points=points}),2,300)
-local moving = layers({npc=11735,claims={points=points}}, {moved=true,spots={}})
-assert(moving.fused==view and moving.drawn==view.outline and #moving.marks==0)
-view.stationary, view.pins = false, {}
-moving = layers({npc=11735,moving=true,points=points})
-assert(moving.fused==view and moving.drawn==view.outline and #moving.marks==0)
+check(layers(3310,nil,"500,500"),1,500)
+local area = layers(11735)
+assert(area.fused and area.drawn==area.fused.outline and #area.marks==0)
+""")
+
+    def test_orgrimmar_old_and_rebuilt_pack(self):
+        # Replay the audit's position inputs with the bundled windows. Rebuild from
+        # deliberately competing calm log solves so source precedence is observable.
+        old = {6929: "501.2,669.5;527.6,685.6;540,681.3;540.6,690.7;541.1,684.4",
+               3310: "451,638.6", 3313: "", 2857: "", 5606: ""}
+        tracks = {f"Creature-0-1-1-1-{npc}-0001":
+                  [(t, 1454, 110., 210., False, 1, "SPELL_CAST_SUCCESS", "src") for t in (1., 2.)]
+                  for npc in old}
+        rebuilt, _ = pp.build_entries({}, {}, [], {}, {}, tracks, {}, {1454: pt.Frame(1, 1000., 1000., 1000., 1000.)})
+        lua = _load_bookmap_lua()
+        eg = ADDON.parent / "Compendium_EGLink"
+        for file in (eg / "Compendium_EGLink.toc").read_text().splitlines():
+            if file.startswith(("Data_Init_", "Data_npc_")):
+                lua.execute((eg / file).read_bytes())
+        lua.globals().OLD = lua.table_from({f"{npc}:1454": lua.globals().ENTRY(pins, 50, 50) for npc,pins in old.items()})
+        lua.globals().NEW = lua.table_from(rebuilt)
+        lua.execute("""
+local C,map=HarvestChecklist,1454
+local S,T=C.BookStore,C.Places
+local f=T.Facts()
+C.Facts=function() return f end
+C.Game.PlayerMap=function() return map end
+C.Game.PlayerPlace=function() return 0.1,0.1 end
+T.Add(f,{kind="session",schema=22,start="login",nameplateShowFriendlyNpcs="1",nameplateShowEnemies="1",
+    nameplateShowEnemyMinus="1",nameplateShowAll="1",nameplateShowOffscreen="1",nameplateMaxDistance="45"},1,1)
+local cases={{6929,540,683.7,"direct_window"},{3310,452.9,643.2,"direct_window"},
+             {3313,481,802.5,"eg_window"},{2857,758,246,"eg_window"},{5606,545.3,683.5,"range"}}
+local aim
+WC.Aim.Set=function(_,_,list) aim=list[1] end
+WC.Aim.Hold=function() end
+WC.Aim.Holds=function() return true end
+WC.Aim.Arrived=function() return false end
+C.Fused.MergeLive=function() error("standing spot scheduled a heat merge") end
+for _,case in ipairs(cases) do
+    local id,x,y,source=unpack(case)
+    local personal=C.Book.blank(id)
+    personal.maps[map]=1
+    S.book.npcs[id]=personal
+    if source=="direct_window" then
+        T.Add(f,{kind="dialog",src="npc",what=id==3310 and "taxiNode" or "gossip",id=id,map=map,x=x,y=y},2,1)
+    elseif id~=3313 then
+        T.Add(f,{kind="edge",edge="in",loading=false,dead=false,npc=id,life=id,map=map,x=x,y=id==2857 and 241 or y,
+            near=15,combat=false,threat=-1,tap=false,mine=false,speed=0},2,1,45)
+    end
+    local e=S.entry("npc",id)
+    for _,entries in ipairs({OLD,NEW}) do
+        CompendiumPlaces={mine={schema=4,step=4,journal={},maps={[map]=PACK_MAP},entries=entries}}
+        local header=assert(C.Fused.Header(id,map))
+        if entries==NEW then assert(header.meta.origin=="solve" and header.meta.support>0) end
+        local p=RESOLVE(e,map)
+        assert(p.source==source and #p.spots==1,id)
+        local sub=C.BookPlaces.subject(e,map,p)
+        local layers={marks={}}
+        C.BookMap.placeLayers(sub,layers,"map",true)
+        assert(#layers.marks==1 and not layers.heatKey and not layers.drawn,id)
+        local panel=PROVIDED.compendium.map("npc",id,map)
+        assert(panel.place and #panel.marks==1 and #panel.areas==0,id)
+        local spawn=PROVIDED.itemSource.npc(id).spawns[1]
+        local info=PROVIDED.compendium.thing("npc",id)
+        local row=C.BookPlaces.thingRow(e,map,true,100,100)
+        assert(math.abs(spawn.yards-row.dist)<1e-6 and info.away==spawn.yards,id)
+        aim=nil
+        C.BookGuide.start(sub)
+        for _,pt in ipairs({spawn,panel.place,panel.marks[1],info.spots[1],assert(aim)}) do
+            assert(math.abs(pt.x*10-x)<1e-6 and math.abs(pt.y*10-y)<1e-6,id)
+        end
+    end
+end
+""")
+
+    def test_resolver_walk_by_siblings_and_provider(self):
+        lua = _load_bookmap_lua()
+        lua.execute("""
+local C, map = HarvestChecklist,1454
+local T,S = C.Places,C.BookStore
+local f = T.Facts()
+C.Facts = function() return f end
+local entries = {}
+CompendiumPlaces = {mine={schema=4,step=4,journal={},maps={[map]=PACK_MAP},entries=entries}}
+T.Add(f,{kind="session",schema=22,start="login",install="A",nameplateShowFriendlyNpcs="1",
+    nameplateShowEnemies="1",nameplateShowAll="1",nameplateShowEnemyMinus="1",
+    nameplateShowOffscreen="1",nameplateMaxDistance="45"},1000,1,45)
+local function edge(id,life,x,t,speed)
+    T.Add(f,{kind="edge",edge="in",loading=false,dead=false,npc=id,life=life,map=map,x=x,y=300,
+        near=15,combat=false,threat=-1,tap=false,mine=false,speed=speed},t,1,45)
+end
+local function talk(id,life,x,t)
+    T.Add(f,{kind="dialog",what="merchant",src="npc",id=id,map=map,x=x,y=300,life=life},t,1,45)
+end
+local function npc(id)
+    S.packedMaps[id]={[map]=true}
+    return S.entry("npc",id)
+end
+local kaja=npc(3322)
+entries["3322:1454"]=ENTRY("200,300",50,75)
+talk(3322,1,200,1001)
+edge(3322,1,500,1002,0)
+local p=RESOLVE(kaja,map)
+assert(p.conflict and not p.measured_motion and p.rank==1 and p.spots[1].x==200)
+edge(3322,1,510,1003,2)
+edge(3322,1,510,1003,2)
+assert(select(2,S.placeOf(kaja,map)))
+p=RESOLVE(kaja,map)
+assert(p.measured_motion and not p.moved and p.source=="direct_window")
+local layers={marks={}}
+C.Fused.MergeLive=function() error("walk-by started heat") end
+C.BookMap.placeLayers({e=kaja,map=map,placed=p},layers,"map",true)
+S.runAllJobs()
+assert(#layers.marks==1 and not layers.heatKey and not layers.fused)
+local thund=npc(2857)
+edge(2857,2,550,1004,0)
+assert(RESOLVE(thund,map).rank==3)
+thund.claims={points={[map]={{x=100,y=300}}}}
+assert(RESOLVE(thund,map).source=="eg_window")
+thund.claims={points={[map]={{x=105,y=300}}}}
+assert(RESOLVE(thund,map).spots[1].x==105)
+edge(2857,2,850,1005,0)
+assert(RESOLVE(thund,map).rank==2)
+local guard=npc(3296)
+edge(3296,3,500,1010,3)
+talk(3296,4,110,1011)
+edge(3296,3,550,1012,3)
+local mixed=RESOLVE(guard,map)
+assert(mixed.moved and #mixed.spots==1 and mixed.spots[1].x==110)
+for _,id in ipairs({6466,2215,2230,3347,10377}) do
+    local e=npc(id)
+    talk(id,id,510,1010)
+    edge(id,id,520,1011,2)
+    edge(id,id,530,1012,2)
+    local ground=RESOLVE(e,map)
+    assert(ground.moved and not ground.spots[1],id)
+    assert(PROVIDED.itemSource.npc(id).pending)
+    S.runAllJobs()
+    local a=PROVIDED.itemSource.npc(id).spawns[1]
+    assert(a and a.locationKind=="area" and a.precision=="search",id)
+    assert(C.Grid.InShape(ground.sure or ground.weak,a.x*10,a.y*10))
+end
+for _,id in ipairs({16093,10717,3407,5606}) do
+    entries[id..":1454"]=ENTRY("222,333",55,83)
+    local e=npc(id)
+    local spot=PROVIDED.itemSource.npc(id).spawns[1]
+    assert(spot.locationKind=="spot" and spot.source=="packed" and math.abs(spot.x-22.2)<1e-8,id)
+    assert(S.anchor(RESOLVE(e,map),map).x==222)
+end
 """)
 
     def test_empty_pass_refreshes_a_published_map(self):
@@ -531,6 +687,7 @@ local layers = {marks={}}
 CompendiumPlaces = {mine={schema=4,step=4,maps={[1451]=PACK_MAP},journal={A=1},
     entries={["44:1451"]=ENTRY("",25,25)}}}
 local function ready()
+    sub.placed = RESOLVE(e,1451)
     Map.placeLayers(sub,layers,"map",true)
     Store.runAllJobs()
     Map.placeLayers(sub,layers,"map",true)
@@ -635,39 +792,29 @@ CompendiumPlaces = {
             }
             T.Add(f, header, 1000, 1, 45)
 
-            -- 1. Unseen shipped entry before any local sighting
-            local lUnseen = { marks = {} }
-            C.BookMap.placeLayers({ e = { npc = 4949, unseen = true, maps = {} }, map = 1454, placed = { spots = {}, areas = {}, claimed = true } }, lUnseen, "map", false)
-            Store.runAllJobs()
-            C.BookMap.placeLayers({e={npc=4949,unseen=true,maps={}},map=1454}, lUnseen, "map")
-
-            -- 2. Claim-backed first local visit on shipped entry 4949 (area only, so BookStore hands back placed.claimed=true!)
-            --    Record is at t=1200 at the first local visit, far from home (700, 500) so not guarded.
-            T.Add(f, { kind = "edge", edge = "in", loading = false, dead = false, npc = 4949, life = 1, map = 1454, x = 700, y = 500, near = 0, combat = false, threat = -1, tap = false, mine = false, speed = 2.5 }, 1200, 1, 45)
-            local lBeforeJob = { marks = {} }
-            C.BookMap.placeLayers({ e = { npc = 4949, unseen = false, maps = { [1454] = 1200 } }, map = 1454, placed = { spots = {}, areas = {}, claimed = true } }, lBeforeJob, "map", false)
+            local function subject(npc,ui,unseen)
+                local e = {npc=npc,maps={[ui]=1},unseen=unseen}
+                return {e=e,map=ui,placed=RESOLVE(e,ui)}
+            end
+            local lUnseen = {marks={}}
+            C.BookMap.placeLayers(subject(4949,1454,true),lUnseen,"map")
+            for t=1200,1201 do
+                T.Add(f,{kind="edge",edge="in",loading=false,dead=false,npc=4949,life=1,map=1454,x=700,y=500,
+                    near=0,combat=false,threat=-1,tap=false,mine=false,speed=2.5},t,1,45)
+            end
+            local moved = subject(4949,1454)
+            local lBeforeJob,lAfterJob = {marks={}},{marks={}}
+            C.BookMap.placeLayers(moved,lBeforeJob,"map")
             local waitedBeforeJob = lBeforeJob.waiting == true
             local ranJobs = Store.runAllJobs()
-            local lAfterJob = { marks = {} }
-            C.BookMap.placeLayers({ e = { npc = 4949, unseen = false, maps = { [1454] = 1200 } }, map = 1454, placed = { spots = {}, areas = {}, claimed = true } }, lAfterJob, "map", false)
-
-            -- 3. Framing + selected creature set-pin suppression:
-            --    Stationary NPC 6466 at (300,400) also has a broad area and a claim without window points.
-            --    drawMap must frame ONLY the resolved fused view (around 300,400) and emit ONLY the fused pin (1 mark, not 2!).
-            local wideLegacy = G.BoxShape(780, 780, 820, 820)
-            local e6466 = { npc = 6466, maps = { [1454] = 1000 } }
-            local p6466 = { claimed = true, spots = { { x = 100, y = 100 } }, areas = { { shape = wideLegacy } } }
-            C.BookMap.drawMap({ e = e6466, map = 1454, placed = p6466, set = { { e = e6466, map = 1454, placed = p6466 } } })
-            Store.runAllJobs()
-            C.BookMap.drawMap(E.sub)
+            C.BookMap.placeLayers(moved,lAfterJob,"map")
+            local pinned = subject(6466,1454)
+            pinned.set = {{e=pinned.e,map=1454,placed={spots={{x=100,y=100}},areas={{shape=G.BoxShape(780,780,820,820)}}}}}
+            C.BookMap.drawMap(pinned)
             local marksCount6466 = #E.marks
             local markX6466 = E.marks[1] and E.marks[1].x
             local framedCx6466 = E.target and E.target.cx
-
-            -- 4. Framing includes distant live mover once merged (npc 4949 moved to x=700)
-            C.BookMap.drawMap({ e = { npc = 4949, maps = { [1454] = 1200 } }, map = 1454, placed = { spots = {}, areas = {}, claimed = true } })
-            Store.runAllJobs()
-            C.BookMap.drawMap(E.sub)
+            C.BookMap.drawMap(moved)
             local framedCx4949 = E.target and E.target.cx
             local fusedPrepareCalls = PREPARE_CALLS
 
@@ -680,12 +827,12 @@ CompendiumPlaces = {
             Store.want("map", "occupancy:11737:1451", Store.RANK.occupancy, function() end, "11737:1451")
             local hadOccBeforeSwitch = Store.jobs["occupancy:11737:1451"] ~= nil
 
-            C.BookMap.placeLayers({ e = { npc = 11737, maps = { [1451] = 1900 } }, map = 1451, placed = { spots = {}, areas = {} } }, { marks = {} }, "map", true)
+            C.BookMap.placeLayers(subject(11737,1451), { marks = {} }, "map", true)
             local hadOccAfterSwitch = Store.jobs["occupancy:11737:1451"] ~= nil
 
             -- 7. noMap() clears stale E.heatKey / E.drawn / E.weak when frame() fails after a legacy draw
 
-            C.BookMap.drawMap({ e = { npc = 99999, maps = { [1451] = 1900 } }, map = 1451, placed = { spots = { { x = 100, y = 100 } }, areas = {} } })
+            C.BookMap.drawMap({ e = { npc = 99999, maps = { [1451] = 1900 } }, map = 1451, placed = { spots = {}, areas = {{shape=G.BoxShape(80,80,120,120)}} } })
             local heatBeforeFail = E.heatKey ~= nil
             FAIL_FRAME = true
             C.BookMap.drawMap({ e = { npc = 99999, maps = { [1454] = 1900 } }, map = 1454, placed = { spots = { { x = 100, y = 100 } }, areas = {} } })
@@ -726,13 +873,13 @@ CompendiumPlaces = {
                 aD_half = math.abs(aD - aH * 0.5) < 1e-6,
                 rH = rH, gH = gH, bH = bH,
                 preservedFalse = preservedD == false,
-                -- 10. Nil-placed rendering (Provide.lua pattern): valid settled fused entry renders even when placed == nil
+                -- 10. A packed-only entry is discoverable from the panel
                 nilPlacedFused = (function()
 
                     local lNil = { marks = {} }
-                    C.BookMap.placeLayers({ e = { npc = 11737, maps = { [1451] = 1900 } }, map = 1451, placed = nil }, lNil, "panel")
+                    C.BookMap.placeLayers(subject(11737,1451), lNil, "panel")
                     Store.runAllJobs()
-                    C.BookMap.placeLayers({e={npc=11737,maps={}},map=1451},lNil,"panel")
+                    C.BookMap.placeLayers(subject(11737,1451),lNil,"panel")
                     return lNil.fused ~= nil and lNil.heatKey == nil
                 end)(),
             }
@@ -851,15 +998,24 @@ local C = HarvestChecklist
 local Store, T = C.BookStore, C.Places
 C.Read()
 while not C.LoadLog.read.ended do TICK(1/60,true) end
-local npc = 4
-local e = assert(Store.catalogue.npcs[npc])
-e.maps[MAP] = nil
-C.BookStore.placeOf = function() error("unexpected legacy placement lookup") end
+local npc = 44444
+local e = C.Book.blank(npc)
+e.maps[MAP] = 1
+Store.book.npcs[npc] = e
+e = Store.entry("npc",npc)
 CompendiumPlaces = {mine={schema=4, step=4, journal={A=HarvestDB.seq}, maps={[MAP]=PACK_MAP}, entries={[npc..":"..MAP]=RAW}}}
-HARVEST_ON({kind="session", time=NOW, schema=29, start="login", install="A"})
-
+T.Add(C.Facts(),{kind="session",time=NOW,schema=22,start="login",install="A",
+    nameplateShowFriendlyNpcs="1",nameplateShowEnemies="1",nameplateShowEnemyMinus="1",
+    nameplateShowAll="1",nameplateShowOffscreen="1",nameplateMaxDistance="45"},NOW,15)
 local function see(time)
-    T.Add(C.Facts(), {kind="vendor",npc=npc,map=MAP,x=500,y=500},time,1)
+    T.Add(C.Facts(),{kind="edge",edge="in",loading=false,dead=false,npc=npc,life=1,map=MAP,x=500,y=500,
+        near=0,combat=false,threat=-1,tap=false,mine=false,speed=0},time,15,45)
+    Store.sliceEnd = math.huge
+    for i=1,4 do
+        Store.placeOf(e,MAP)
+        Store.solve()
+        Store.resolve()
+    end
 end
 see(NOW+1)
 local first = PROVIDED.compendium.map("npc",npc,MAP)
@@ -992,10 +1148,19 @@ assert(C.Grid.InShape(e.outline,4,4) and not e.shape)
     def test_pair_stationary_tolerates_rare_ceremony_step_but_detects_patrol(self):
         still_track = [(float(i), 1454, 445.1, 353.8, False, 1, "SPELL_CAST_SUCCESS", "src") for i in range(100)]
         still_track[50] = (50.0, 1454, 449.2, 353.8, False, 1, "SPELL_CAST_SUCCESS", "src")
-        self.assertTrue(pp._pair_stationary(4949, 1454, {}, [], [], [still_track], 4))
+        def resolve(npc, track):
+            return pp._pair_stationary((npc, 1454), {}, [], [], {"guid": track}, {}, {}, 4)
+
+        self.assertTrue(resolve(4949, still_track)[0])
 
         patrol_track = [(float(i), 1454, 700.0 + i * 8.0, 670.0, False, 1, "SPELL_CAST_SUCCESS", "src") for i in range(10)]
-        self.assertFalse(pp._pair_stationary(3296, 1454, {}, [], [], [patrol_track], 4))
+        points, _, _, motion, conflict = resolve(3322, [patrol_track[0],patrol_track[-1]])
+        self.assertFalse(points)
+        self.assertTrue(conflict)
+        self.assertEqual(motion, "none")
+        points, _, _, motion, _ = resolve(3296, patrol_track)
+        self.assertFalse(points)
+        self.assertEqual(motion, "displacement")
 
 
 if __name__ == "__main__":

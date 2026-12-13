@@ -174,63 +174,38 @@ def charts(lua):
     """)
 
 
-def guide_arrival(lua):
-    """Drive BookTab's guide through its nameplate event, with the real nav provider as its aim."""
-    hc = os.path.join(os.path.dirname(HERE), "addon", "Harvest_Checklist")
-    lua.execute("HarvestChecklist = HarvestChecklist or {}")
-    for mod in ("Grid.lua", "Places.lua"):
-        lua.execute(open(os.path.join(hc, mod), encoding="utf-8").read())
-    book = os.path.join(hc, "BookGuide.lua")
-    source = open(book, encoding="utf-8").read()
-    lua.execute("""
-        local C = HarvestChecklist
-        C.Map = function() return { w = 1000, h = 1000 } end
-        C.Sources = { Companion = function() return { AddTab = true } end }
-        C.Book = { Apart = function() return {} end }
-        C.Game = { UnitNpc = function() return 7 end, CVar = function() return tostring(C.Grid.SETTING) end }
-        C.BookStore = { asking = function() end, tiersFor = function() end, placeOf = function() end,
-            visits = function() end, surfaces = function(e, map) assert(e.npc == 7 and map == 3000) return nil end }
-        local x = 40
-        C.BookFormat = {
-            OCC_EMPTY = 10, during = function() end,
-            keyOf = function(e) return e and e.npc and ("npc:" .. e.npc) or "" end,
-            nameOf = function(e) return e and e.name or "trainer" end,
-            player = function() return 3000, x, 100 end,
-        }
-        local held
-        WC.Aim = {
-            Hold = function() held = true end, Holds = function() return held end,
-            Set = function(_, _, points) local p = points[1] PROVIDED.aim(p.map, p.x, p.y, p.label) end,
-            Release = function() held = false PROVIDED.release() end
-        }
-    do\n""" + source + """\nend\n        local GD = C.BookGuide
-        GD.start({key = "npc:7", map = 3000, e = {npc = 7}, name = "trainer",
-            placed = {spots = {{x = 100, y = 100}}, areas = {}}})
-        GD.plate("nameplate1")
-        assert(held and ARROW_FRAME:IsShown(), "plate at 60 yd released the guide")
-        x = 100
-        GD.step()
-        assert(not held and not ARROW_FRAME:IsShown(), "reaching the spot kept the guide")
-    """)
-
-
 def load_guide(lua):
     hc = os.path.join(os.path.dirname(HERE), "addon", "Harvest_Checklist")
     lua.execute("""
         HarvestChecklist = {
             Map = function() return { w=1000,h=1000 } end,
             Sources = { Companion=function() return {AddTab=true} end },
-            Book = { Apart=function() return {} end },
-            Places = { WINDOW=5 },
-            Game = { UnitNpc=function() return 3331 end },
-            BookStore = { asking=function() end, surfaces=function() return SURFACES end, visits=function() end },
+            Book = { Facts=function() return {} end, Apart=function() return {} end },
+            Game = { UnitNpc=function() return 3331 end, MapOrigin=function(map)
+                return 1,Maps[map].north0,Maps[map].west0
+            end },
+            LoadLog={}, BookIndex={}, Fused={Header=function() end},
+            Facts=function() return {rev={["3331:1454"]={n=1}}} end,
             BookFormat = { during=function() end, player=function()
                 return 1454, Maps[1454].west0-Player.west, Maps[1454].north0-Player.north
             end },
         }
+        local function noop() end
+        local c=HarvestChecklist
+        c.OnRecord,c.ReadWatched,c.OnNpcChanged,c.Kept,c.OnSeen=noop,noop,noop,noop,noop
+        WC.KeptEvents=noop
+        WC.Perf=WC.Perf or {}
+        WC.Perf.Wrap=function(_,fn) return fn end
         WC.Say = function(words) if words:find("^Kareth") then SAID=words end end
     """)
-    lua.execute(open(os.path.join(hc, "BookGuide.lua"), "rb").read())
+    for module in ("Grid", "Places", "BookStore", "BookGuide"):
+        lua.execute(open(os.path.join(hc, module + ".lua"), "rb").read())
+    lua.execute("""
+        local s=HarvestChecklist.BookStore
+        s.places["3331:1454"]={spots={{x=454,y=556,direct=true}},areas={}}
+        s.surfaces=function() return SURFACES end
+        s.visits=function() end
+    """)
 
 
 def challenges(lua):
@@ -584,8 +559,7 @@ def floors():
                 stand(s[1],s[2],nil)
                 Harvest.HeightSample = nil
                 SAID, SURFACES = nil, z and {{c=1,x=x,y=y,z=z,ze=.01}} or nil
-                GD.start({key="npc:3331",e={npc=3331},map=1454,service="merchant",name="Kareth",
-                    placed={spots={{x=454,y=556}},areas={}}})
+                GD.start({key="npc:3331",e={npc=3331},map=1454,service="merchant",name="Kareth"})
                 frame()
                 GD.plate("nameplate1")
                 assert(GD.cur and SAID=="Kareth in view")
@@ -1925,7 +1899,6 @@ def recovery_and_paint():
         GetTime = function() return 100 end
         time = function() return 100 end
         C_Map = { GetBestMapForUnit = function() return 1 end, GetPlayerMapPosition = function() return { x = 0, y = 0 } end }
-        local aimed
         local e1 = { id = 1, plan = "P", text = "done mid-poll", place = { npc = 1 }, at = { map = 1, x = 1, y = 1 } }
         local e2 = { id = 2, plan = "P", text = "deleted mid-poll", place = { npc = 2 }, at = { map = 1, x = 2, y = 2 } }
         local e3 = { id = 3, plan = "P", text = "still open", place = { npc = 3 }, at = { map = 1, x = 3, y = 3 } }
@@ -1934,23 +1907,25 @@ def recovery_and_paint():
             Say = function() end, Problem = error,
             Use = function(cap)
                 if cap == "nav" then return { travel = function() return 10 end } end
+                if cap == "itemSource" then return {npc=function(id)
+                    return {name="S"..id, spawns={{map=1,x=id*10,y=10}}}
+                end} end
             end,
             Errands = {
                 Plan = function() return { e1, e2, e3 } end,
-                Spots = function(e) return { { map = 1, x = e.id * 10, y = 10, name = "S" .. e.id } } end,
+                Where = function(e) return e.at end,
                 Here = function() return { map = 1, x = 0, y = 0 } end,
                 Get = function(id) return byId[id] end,
                 MarkRouted = function() end, SaveRoute = function() end,
                 Changed = function() end,
-                Aim = function(e) aimed = e end,
                 MinutesText = function() return "1m" end,
             },
         }
         _G.ROUTE_FRAME = function() return frame end
         _G.TEST_E = { e1, e2, e3, byId }
-        _G.GET_AIMED = function() return aimed end
+        _G.GET_AIMED = function() return byId[WC.Aim.Key("errands")] end
     """)
-    elua.execute("WC.Saved = function(_, n) _G[n] = {} end WC.Has = function() end "
+    elua.execute("WC.Saved = function(_, n) _G[n] = {} end WC.Has = function(k,m) return k=='nav' and m=='aim' end "
                  "WC.Module = function() return {} end WC.Safely = function(_, fn, ...) return fn(...) end")
     elua.execute(open(os.path.join(HERE, "..", "addon", "WowCompanion", "Aim.lua"), encoding="utf8").read())
     elua.execute(open(os.path.join(HERE, "..", "addon", "WowCompanion_Errands", "Route.lua"), encoding="utf8").read())

@@ -2,9 +2,8 @@
 -- python -I tools/guard.py tools/test_checklist.py). Each record bounds the creature's distance from where the
 -- player stood (T.Add: a nameplate within the plates' reach, the interaction distances and the
 -- spell ranges as read, a window within its reach), and its place is where every bound of one
--- life holds (Grid.lua's G.Region; a life is one GUID, Harvest's Edges.lua): a spot or an area; a life
--- whose bounds share no point or whose own edges read it moving moved (proven), and where it may be is
--- T.Tiers'.
+-- life holds. A conflict preserves the window and records incompatible range
+-- evidence separately. Only measured speed can classify a life as moving.
 -- A plate missing where the player stood rules nothing out: measured, a creature standing within
 -- 25.6 yd of the player had no plate 13% of the time in Orgrimmar and 53% in Booty Bay (the plate
 -- probe's runs, 2026-12-03; heights, culling), and nothing in the records tells those apart from a
@@ -121,11 +120,11 @@ end
 -- The current observation collects all range bounds on this record before position deduplication.
 local now = {}
 local heldEvents -- index of this record's holidays in f.holidays
-local function bound(l, has, rec, lo, hi, rd, ev)
+local function bound(l, has, rec, lo, hi, rd, ev, direct)
 	local e = now.event
 	if not e then
 		e = { seq = now.seq, t = now.t, visit = now.visit, ms = rec.ms, sk = now.sk, x = rec.x, y = rec.y,
-			lo = lo, hi = hi, rd = rd or nil }
+			lo = lo, hi = hi, rd = rd or nil, direct = direct }
 		ev[#ev + 1], now.event = e, e
 	else
 		e.lo, e.hi = math.max(e.lo, lo), math.min(e.hi, hi)
@@ -134,6 +133,7 @@ local function bound(l, has, rec, lo, hi, rd, ev)
 	-- bound's text made at every bound was most of the creatures' share of the journal's read,
 	-- 2026-12-05)
 	local q = math.floor(rec.x * 1000 + 0.5) * 4194304 + math.floor(rec.y * 1000 + 0.5)
+	if direct then q = -q - 1 end
 	local at = has[q]
 	if not at then
 		at = {}
@@ -143,7 +143,7 @@ local function bound(l, has, rec, lo, hi, rd, ev)
 		if at[i] == lo and at[i + 1] == hi then return false end
 	end
 	at[#at + 1], at[#at + 2] = lo, hi
-	l[#l + 1] = { x = rec.x, y = rec.y, lo = lo, hi = hi, rd = rd or nil, t = now.t }
+	l[#l + 1] = { x = rec.x, y = rec.y, lo = lo, hi = hi, rd = rd or nil, direct = direct, t = now.t }
 	return true
 end
 -- whether scope's records give their places in whole thousandths (before schema 14)
@@ -179,7 +179,7 @@ local function sight(f, npc, rec, lo, hi, scope)
 	local s = maps[rec.map] or { has = {}, events = {} }
 	maps[rec.map] = s
 	if now.t and (not s.last or now.t > s.last) then s.last = now.t end
-	bound(s, s.has, rec, lo, hi, roundedIn(f, scope), s.events)
+	bound(s, s.has, rec, lo, hi, roundedIn(f, scope), s.events, rec.kind ~= "unit" and rec.kind ~= "soft" or nil)
 	observed(f, npc, rec.map, hi < math.huge)
 	return true
 end
@@ -569,24 +569,29 @@ end
 -- kind it handles is declared by having a handler, so the journal's read never skips one it reads.
 local byKind = {}
 local function remember(f, rec, fields)
-	local list = f.interactions[rec.id] or {}
-	f.interactions[rec.id] = list
+	local id = rec.src == "object" and -rec.id or rec.id
+	local list = f.interactions[id] or {}
+	f.interactions[id] = list
 	fields.map, fields.service = rec.map, rec.what
+	fields.source = fields.fixes and "approach" or "direct_window"
 	list[#list+1] = fields
 	return #list
 end
 -- The flight map names both the NPC and the current node. Keep that identity,
 -- not a nearby node inferred from coordinates or from a flight path.
-byKind.flight = function(f, rec)
+byKind.flight = function(f, rec, time, scope)
 	if rec.src ~= "npc" or not (rec.id and rec.node and rec.map and rec.x and rec.y) then return false end
+	sight(f, rec.id, rec, 0, T.WINDOW, scope)
 	for _, v in ipairs(f.interactions[rec.id] or {}) do
 		if v.node == rec.node and v.map == rec.map and v.x == rec.x and v.y == rec.y then return false end
 	end
 	remember(f, rec, {node=rec.node, x=rec.x, y=rec.y})
 	return true
 end
-byKind.interaction = function(f, rec)
-	if rec.src ~= "npc" or not (rec.map and rec.id and rec.what) then return false end
+byKind.interaction = function(f, rec, time, scope)
+	if not (rec.map and rec.id and rec.what) then return false end
+	if rec.src == "npc" then sight(f, rec.id, rec, 0, T.WINDOW, scope)
+	elseif rec.src ~= "object" then return false end
 	local surface = HarvestChecklist.Sources.InteractionSurface(rec)
 	if not surface then return false end
 	-- Keep the map observation and its client timestamp with the measured world surface.
@@ -760,10 +765,14 @@ local function observation(f, rec, time, scope, reach, row)
 		end
 		return wider or ran
 	end
-	-- a life its own edge read moving (Harvest's speed, schema 21: GetUnitSpeed's current speed) stood in
-	-- no one place while watched: its bounds are moments apart, never one place (T.Tiers: where it may be)
+	-- A second distinct positive reading establishes sustained motion. Replaying
+	-- the same sample or losing a range intersection cannot corroborate it.
 	local moved = (row.speed or 0) > 0
-	if moved then l.moving, l.movedSeq = true, now.seq end
+	if moved then
+		local stamp = tostring(time) .. ":" .. tostring(rec.ms)
+		if l.speedAt and l.speedAt ~= stamp then l.moving = true end
+		l.speedAt, l.movedSeq = stamp, now.seq
+	end
 	edgeLife, edgeRec, edgeChanged, edgeRd, edgeLo, edgeHi, edgeSaw = l, rec, wider or ran or moved, sc.rounded, 0, math.huge, false
 	if rec.edge ~= "out" and reach and reach > 0 and row.mine ~= true then
 		addEdge(0, reach + (row.mine == false and T.PLATE or T.PLATE_ANY))
@@ -834,12 +843,13 @@ byKind.dialog = function(f, rec, time, scope, reach)
 				a.fixes, a.opened = nil, time
 			end
 		end
-		bound(l.bounds, l.has, rec, 0, T.WINDOW, roundedIn(f, scope), l.events)
+		bound(l.bounds, l.has, rec, 0, T.WINDOW, roundedIn(f, scope), l.events, true)
 		observed(f, l.npc, rec.map, true)
 		return true
 	end
 	return sight(f, rec.id, rec, 0, T.WINDOW, scope)
 end
+byKind.gossip, byKind.offer, byKind.handin = byKind.dialog, byKind.dialog, byKind.dialog
 local function breakPass(f)
 	f.passEpoch = f.passEpoch + 1
 	f.passBreak = f.seq or false
@@ -1058,7 +1068,7 @@ local function placeOf(bounds, m, pace, l)
 	local rounded = math.sqrt(m.w * m.w + m.h * m.h) / 2000
 	return solved(bounds, m, function(b)
 		local e = b.rd and rounded or 0
-		return { x = b.x / 1000 * m.w, y = b.y / 1000 * m.h, lo = math.max(0, b.lo - e), hi = b.hi + e, e = e }
+		return { x = b.x / 1000 * m.w, y = b.y / 1000 * m.h, lo = math.max(0, b.lo - e), hi = b.hi + e, e = e, direct = b.direct }
 	end, pace, l and l.moving)
 end
 
@@ -1089,14 +1099,13 @@ end
 --            that overlap are one spot (the tightest of them), as many as the distinct spots it
 --            stands on
 --   areas    the wider places: where it may stand, each with its true shape (T.Shape)
---   movers   the lives that moved while watched (bounds that share no point, or edges read
---            moving: proven), nil when none did, for T.Tiers (where they may be); moved is whether one
---            did, and atOnce then how many of it were seen at once at most: lives of it seen over times
---            that overlap, which only lives on one layer can (each layer's copy has its own GUID)
--- smallest first: by radius, then place, then a ring before the disc round the same middle (its
+--   movers   lives with sustained measured speed, for T.Tiers
+--   conflict incompatible stationary bounds, without a motion inference
+-- Direct first, then radius, place and a ring before the disc round the same middle (its
 -- tightest bound's least distance), so two places alike but for that are in one order whatever order
 -- their records came in
 local function before(a, b)
+	if a.direct ~= b.direct then return a.direct == true end
 	if a.r ~= b.r then return a.r < b.r end
 	if a.x ~= b.x then return a.x < b.x end
 	if a.y ~= b.y then return a.y < b.y end
@@ -1127,12 +1136,34 @@ local function atOnce(lives)
 end
 function T.Places(f, map, m, id, pace)
 	local rounded = math.sqrt(m.w * m.w + m.h * m.h) / 2000
-	local places, movers = {}, {}
+	local places, movers, conflict, measured = {}, {}, false, false
+	local uncertain = {}
 	local function placed(bounds, l)
+		if l and l.speedAt then measured = true end
+		if l and l.moving then movers[#movers + 1] = l; return end
 		local s = placeOf(bounds, m, pace, l)
-		if not s.tight or s.tight.hi == math.huge then return end -- no bound on how far: no place
-		if not s.p then return true end -- it moved: where it may be is T.Tiers'
-		places[#places + 1] = s.p
+		if not s.tight or s.tight.hi == math.huge then return end
+		local windows = {}
+		for _, b in ipairs(bounds) do
+			if b.direct then windows[#windows+1] = b end
+		end
+		if not s.p then
+			conflict = true
+			if #windows > 0 then s = placeOf(windows, m, pace) end
+		end
+		if not s.p or l and l.speedAt and #windows == 0 then
+			for _, b in ipairs(s.cons) do
+				if b.hi < math.huge then
+					local shape = Grid.Shape({b}, b.x, b.y, b.hi, pace)
+					if shape then uncertain[#uncertain+1] = shape end
+				end
+			end
+			return
+		end
+		local p = s.p
+		p.direct, p.life, p.support = #windows > 0 or nil, l and l.id, #s.cons
+		p.source = p.direct and "direct_window" or "range"
+		places[#places+1] = p
 	end
 	local mine, last = {}, nil
 	for _, key in ipairs(f.livesOf[id] or {}) do
@@ -1140,15 +1171,33 @@ function T.Places(f, map, m, id, pace)
 		if l.map == map then
 			mine[#mine + 1] = l
 			if l.last and (not last or l.last > last) then last = l.last end
-			if placed(l.bounds, l) then movers[#movers + 1] = l end
+			placed(l.bounds, l)
 			if pace then pace() end
 		end
 	end
 	local moved = #movers > 0
+	-- Evidence without a life cannot distinguish a patrol from a sibling.
+	-- A separate standing life must overlap a mover in time.
+	if moved then
+		local siblings = {}
+		for _, l in ipairs(mine) do
+			if not l.speedAt and l.first then
+				if pace then pace() end
+				for _, v in ipairs(movers) do
+					if v.first and l.first <= v.last and v.first <= l.last then siblings[l.id] = l; break end
+				end
+			end
+		end
+		for i = #places, 1, -1 do
+			local p = places[i]
+			local sibling = siblings[p.life]
+			if not sibling or not (p.direct or sibling.last > sibling.first) then table.remove(places, i) end
+		end
+	end
 	local maps = f.sights[id]
 	local sm = maps and maps[map]
 	if sm and sm.last and (not last or sm.last > last) then last = sm.last end
-	for _, b in ipairs(sm or NONE) do
+	for _, b in ipairs(not moved and sm or NONE) do
 		local one = singles[b] or { b }
 		singles[b] = one
 		placed(one)
@@ -1182,7 +1231,7 @@ function T.Places(f, map, m, id, pace)
 			table.insert(near[k], a)
 		end
 	end
-	-- the spots that overlap one another: one spot, the tightest of them (kept is smallest first)
+	-- Cluster overlapping spots within a provenance class.
 	local function spot(a) return a.r <= T.SPOT + (a.e or 0) end
 	local spots, areas, joined = {}, {}, {}
 	near = {}
@@ -1203,7 +1252,7 @@ function T.Places(f, map, m, id, pace)
 			while n <= #group do
 				local g = group[n]
 				around(g, 2 * (T.SPOT + rounded), function(b)
-					if not joined[index[b]] and apart(g, b) <= g.r + b.r then
+					if g.direct == b.direct and not joined[index[b]] and apart(g, b) <= g.r + b.r then
 						joined[index[b]] = true
 						group[#group + 1] = b
 					end
@@ -1221,9 +1270,9 @@ function T.Places(f, map, m, id, pace)
 		if pace then pace() end
 		T.Shape(a, pace)
 	end
-	-- where the lives that moved may be is T.Tiers', asked of the one creature shown (its cost, 0.2 to
-	-- 0.8 s of slices a mover, made in every solve starved the page's reader in a city, 2026-12-05)
-	return { spots = spots, areas = areas, moved = moved, movers = moved and movers or nil,
+	local ground = Grid.Union(uncertain, pace)
+	if ground then areas[#areas+1] = {shape=ground, source=conflict and "conflict" or "measured_motion"} end
+	return { spots = spots, areas = areas, moved = moved, measured_motion = measured, conflict = conflict, movers = moved and movers or nil,
 		atOnce = moved and atOnce(mine) or nil, last = last }
 end
 
@@ -1276,13 +1325,9 @@ function T.LiveEvidence(f, map, m, id, through, pace)
 					located[#located + 1] = v
 				end
 			end
-			if #located == 1 and not moving then
-				moving = not located[1].p
-			elseif #located > 1 and not moving then
-				moving = not Grid.Region(all, pace)
-			end
+			local conflict = not moving and #located > 0 and not Grid.Region(all, pace)
 			if #located > 0 or moving then
-				lives[#lives + 1] = { id = l.id, moving = moving, visits = located }
+				lives[#lives + 1] = { id = l.id, moving = moving, conflict = conflict, visits = located }
 			end
 			if pace then pace() end
 		end
@@ -1714,8 +1759,17 @@ function T.Tiers(f, map, m, id, movers, pace, told)
 	tell(1)
 	local w = G.Cells(weak, nx, pace)
 	tell(1)
-	if not w then return nil end
-	return { sure = s, weak = w }
+	if not w then
+		-- With no walkable corridor, the finite sightings still delimit search ground.
+		local shapes = {}
+		for _,l in ipairs(movers) do
+			for _,b in ipairs(placeOf(l.bounds,m,pace,l).cons) do
+				if b.hi < math.huge then shapes[#shapes+1] = G.Shape({b},b.x,b.y,b.hi,pace) end
+			end
+		end
+		w = G.Union(shapes,pace)
+	end
+	if w then return { sure = s, weak = w } end
 end
 
 

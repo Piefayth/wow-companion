@@ -440,43 +440,6 @@ end
 -- (`e.at`, Route.lua); until it has, an errand is at the nearest, looked up as the
 -- player moves (at login, on entering a zone, while not found yet)
 local found = WC.Kept("Errands/Found")
-local function spawnsOf(kind, id, out)
-	local src = WC.Use("itemSource")
-	local rec = src and src[kind] and src[kind](id)
-	for _, s in ipairs(rec and rec.spawns or {}) do out[#out + 1] = { map = s.map, x = s.x, y = s.y, name = rec.name } end
-	return rec
-end
--- every npc that sells the item that the player's faction may buy from
-local function sellers(item)
-	local src, ids, out = WC.Use("itemSource"), {}, {}
-	for _, s in ipairs(src and src.sources and src.sources(item) or {}) do
-		if s.type == "vendor" and s.npc then ids[s.npc] = true end
-	end
-	local mine = UnitFactionGroup("player") == "Horde" and "H" or "A"
-	for npc in pairs(ids) do
-		local rec = src and src.npc and src.npc(npc)
-		if rec and (rec.faction == nil or rec.faction:find(mine)) then out[#out + 1] = npc end
-	end
-	table.sort(out)
-	return out
-end
--- -> every spot the errand can be done at: { { map, x, y, name }, ... }
-function E.Spots(e)
-	local p, out = e.place, {}
-	if not p then return out end
-	if p.npc or p.object then
-		spawnsOf(p.npc and "npc" or "object", p.npc or p.object, out)
-	elseif p.sells then
-		for _, npc in ipairs(sellers(p.sells)) do spawnsOf("npc", npc, out) end
-	elseif p.nearest then
-		local nav = WC.Use("nav")
-		local n = nav and nav.nearest and nav.nearest(p.nearest, p.line)
-		if n then out[1] = n end
-	else
-		out[1] = p
-	end
-	return out
-end
 local function nearestOf(list)
 	local best, bestYards
 	for _, s in ipairs(list) do
@@ -485,7 +448,15 @@ local function nearestOf(list)
 	end
 	return best
 end
-local function resolve(e) found[e.id] = nearestOf(E.Spots(e)) or found[e.id] end
+local function resolve(e)
+	local spots = E.Spots(e)
+	local current = e.at
+	e.at = nil
+	for _,s in ipairs(spots) do
+		if current and current.stop == s.stop then e.at = s end
+	end
+	found[e.id] = e.place and e.place.sells and nearestOf(spots) or spots[1]
+end
 function E.Where(e)
 	local p = e.place
 	if not p then return nil end
@@ -502,11 +473,19 @@ local function measure(full)
 	if not (nav and nav.here and nav.world) then return end
 	local hc, ha, hb = nav.here()
 	for _, e in ipairs(E.List()) do
-		if full and e.place and not e.at and not found[e.id] then resolve(e) end
+		if full and e.place then
+			local old = E.Where(e)
+			resolve(e)
+			local new = E.Where(e)
+			if WC.Aim.Holds("errands",e.id) and (not new or not old or new.stop ~= old.stop) then
+				if new then E.Aim(e,true) else WC.Aim.Hold("errands",e.id) end
+			end
+		end
 		local p = E.Where(e)
 		if p then
 			local m = measured[e.id] or {}
-			if m.p ~= p then m = { p = p } end -- another place: its time is asked anew
+			if not m.p or m.p.stop ~= p.stop then m = {} end
+			m.p = p
 			measured[e.id] = m
 			local c, a, b = nav.world(p.map, p.x, p.y)
 			m.yards = c and WC.YardsBetween(hc, ha, hb, c, a, b) or nil
@@ -515,10 +494,10 @@ local function measure(full)
 				-- it has: ask again in 3 s while there is no answer, every 20 s after
 				local wait = m.eta and 20 or 3
 				if nav.travel and not InCombatLockdown() and (not m.etaAt or GetTime() - m.etaAt > wait) then
-					m.eta, m.etaAt = nav.travel(nil, nil, nil, p.map, p.x, p.y) or m.eta, GetTime()
+					m.eta, m.etaAt = nav.travel(nil, nil, nil, p.map, p.x, p.y, nil, p), GetTime()
 				end
 			end
-		end
+		else measured[e.id] = nil end
 	end
 end
 function E.Measured(id) return measured[id] end
@@ -634,13 +613,15 @@ local function checkPlace(place)
 	end
 	if type(place) == "table" and place.sells ~= nil then
 		if not num(place.sells) then return "place: sells is an item id" end
-		if #E.Spots({ place = place }) == 0 then return ("place: no seller of item %d known to your faction"):format(place.sells) end
+		local choices, pending = E.Spots({place=place})
+		if #choices == 0 and not pending then return ("place: no seller of item %d known to your faction"):format(place.sells) end
 		return nil
 	end
 	for _, kind in ipairs({ "npc", "object" }) do
 		if type(place) == "table" and place[kind] ~= nil then
 			if not num(place[kind]) then return ("place: %s is its id"):format(kind) end
-			if #E.Spots({ place = place }) == 0 then return ("place: no spawn known for %s %d"):format(kind, place[kind]) end
+			local choices, pending = E.Spots({place=place})
+			if #choices == 0 and not pending then return ("place: no spawn known for %s %d"):format(kind, place[kind]) end
 			return nil
 		end
 	end
@@ -707,18 +688,6 @@ function E.Edit(what, fields)
 end
 
 -- the arrow ------------------------------------------------------------------------------
--- quiet: no chat line (the aim set again after a reload, which forgets the arrow's)
-function E.Aim(e, quiet)
-	if not (e and E.Get(e.id) == e and not e.doneAt and WC.Aim.Can()) then return end
-	local p = E.Where(e)
-	if not p then
-		if WC.Aim.Holds("errands", e.id) then WC.Aim.Hold("errands", e.id) end
-		return
-	end
-	WC.Aim.Set("errands", e.id, { { map = p.map, x = p.x, y = p.y, label = e.text } }, e.text)
-	if not quiet then WC.Say("Arrow: " .. e.text) end
-	return true
-end
 WC.Aim.RestoreWith("errands", function(id)
 	local e = E.Get(id)
 	if not e or e.doneAt then return WC.Aim.Release("errands") end
@@ -749,20 +718,6 @@ local function followOn(plan, after)
 	local e = next or first
 	if e then E.Aim(e) else WC.Aim.Release("errands") end
 end
--- a plan's active open step: the aimed step if it is still open in this plan, else its first open step
--- withWhere: when true, require E.Where(e) (for arrow / navigation destinations)
-function E.CurrentStep(plan, withWhere)
-	local aimed = WC.Aim.Key("errands")
-	local first
-	for _, e in ipairs(E.Plan(plan)) do
-		if not e.doneAt and (not withWhere or E.Where(e)) then
-			if aimed and e.id == aimed then return e end
-			first = first or e
-		end
-	end
-	return first
-end
-
 -- completing ---------------------------------------------------------------------------
 local function finish(e)
 	e.doneAt, e.failed = time(), nil

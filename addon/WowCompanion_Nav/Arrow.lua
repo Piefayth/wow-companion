@@ -1878,6 +1878,8 @@ WC.Provide("nav", "WowCompanion_Nav", {
 		return aim and true
 	end,
 	arrived = function()
+		local kind = aim and aim.goal and aim.goal.point and aim.goal.point.locationKind
+		if kind and kind ~= "spot" then return false end
 		if not (aim and aim.way and not aim.falling and not carried and not corpse.active) then return false end
 		-- Another frame can ask before the next steering update processes a landing or a new fix.
 		local falling = IsFalling()

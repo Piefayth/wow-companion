@@ -122,14 +122,9 @@ function Fmt.zoneName(map)
 end
 -- whether map is a continent, the world or the cosmos (no zone a thing is seen in: onZone)
 function Fmt.isWide(map) return Fmt.wide(map) == true end
--- the map the entry was last recorded on: a zone before a continent (onZone's leftovers)
 function Fmt.lastMap(e)
-	local at, when, atWide
-	for map, t in pairs(e.maps) do
-		local w = Fmt.isWide(map)
-		if not at or (atWide and not w) or (w == atWide and t > when) then at, when, atWide = map, t, w end
-	end
-	return at
+	local row = C.BookStore.locations(e)[1]
+	return row and row.map
 end
 
 -- the player's map and place on it in yards (nil while the game hides it)
@@ -170,6 +165,8 @@ end
 function Fmt.whereWords(placed, x, y, whole, mapped)
 	local k, near, far = B.Place(placed, x, y)
 	if k == "spot" then
+		if placed.reference then return Fmt.join(" · ",C.Claims.REFERENCE,near and Fmt.yards(near)) end
+		if placed.rank==3 then return Fmt.join(" · ","Estimated spot",near and Fmt.yards(near)) end
 		if not near then return whole and "Its spot is known" or "spot known" end
 		return whole and ("%s away"):format(Fmt.yards(near)) or Fmt.yards(near)
 	elseif k == "area" then
@@ -456,27 +453,32 @@ end
 function Fmt.placeWords(spots)
 	local s = spots and spots[1]
 	if not (s and s.zone) then return nil end
+	if s.locationKind=="reference" then return s.zone .. " · " .. C.Claims.REFERENCE end
+	if s.locationKind=="area" then return "Search area · " .. s.zone end
+	if s.precision=="estimated" then return "Estimated spot · " .. s.zone end
 	if not s.pulled then return s.zone end
 	local n = 0
 	for _, o in ipairs(spots) do if o.pulled and o.zone == s.zone then n = n + 1 end end
 	return ("%s in %s"):format(Fmt.plural(n, "spot", "spots"), s.zone)
 end
--- the zone a thing was last seen in, and its words: else where others' records put it (a boss's
--- encounters' pull spots), else the reference baseline zone, else "no place"
-function Fmt.lastSeen(e)
-	local at = Fmt.lastMap(e)
-	if at then return at, Fmt.zoneName(at) end
+function Fmt.instanceName(area)
+	return C.Claims.InstanceName(area) or R.AreaName(area) or "instance " .. area
+end
+function Fmt.context(e)
 	local boss = Fmt.placeWords(e.npc and Fmt.bossSpots(e.npc))
-	if boss then return nil, boss end
-	local id = e.npc or e.object
-	local b = id and (e.npc and C.Claims.BaselineNpc or C.Claims.BaselineObject)(id)
-	if b then
-		local z = Fmt.referenceZone(b.zone)
-		if z then return tonumber(b.zone), z end
-		local m = b.points and next(b.points)
-		if m then return m, Fmt.zoneName(m) end
+	if boss then return boss end
+	local b = C.BookStore.baseline(e)
+	if not b then return end
+	local area = b.instances[1]
+	local place = area and "Inside " .. Fmt.instanceName(area) or Fmt.referenceZone(b.zone)
+	if place then return place .. " · " .. C.Claims.REFERENCE end
+end
+function Fmt.lastSeen(e)
+	local row = C.BookStore.locations(e)[1]
+	if row then
+		return row.map, Fmt.join(" · ",Fmt.zoneName(row.map),row.placed and row.placed.reference and C.Claims.REFERENCE)
 	end
-	return nil, "no place"
+	return nil, Fmt.context(e) or "no place"
 end
 function Fmt.referenceZone(zone)
 	if not zone or zone == "" then return end

@@ -547,15 +547,15 @@ do
 		if chosen then
 			local w = want(chosen)
 			if w and lit() ~= w then problem("the Map: %s chosen, %d lit pins, it stands at %d", chosen.key, lit(), w) end
-			local c0 = chosen.placed and C.Book.Middle(chosen.placed)
+			local c0 = chosen.placed and C.BookStore.anchor(chosen.placed,chosen.map)
 			for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
 				local was = UI.mapChosen
-				local a = C.Book.Middle(was.placed)
+				local a = C.BookStore.anchor(was.placed,was.map)
 				page.pad.move(d[1], d[2])
 				local now = UI.mapChosen
 				if now ~= was then
 					MAPSTEPS = (MAPSTEPS or 0) + 1
-					local b = C.Book.Middle(now.placed)
+					local b = C.BookStore.anchor(now.placed,now.map)
 					local vx, vy = b.x - a.x, b.y - a.y
 					local len = math.sqrt(vx * vx + vy * vy)
 					if len > 0 and (vx * d[1] + vy * d[2]) / len < 0.5 - 1e-9 then problem("the Map: a step %d,%d went to a thing off that way", d[1], d[2]) end
@@ -1359,6 +1359,9 @@ do
 	C.BookMode(findMode)
 	frames(1)
 	for _, p in ipairs(FX.PICKS) do
+		FX.SetHomePick(1,p.key)
+		C.BookMode(findMode)
+		frames(1)
 		local at
 		for s, idx in ipairs(UI.stops) do if UI.items[idx].pick == p then at = s end end
 		-- each thing answers a need yes, no, or is unchecked (a fact of it no record has said, Book's
@@ -1394,7 +1397,7 @@ do
 					if not a then problem("find: %s under the %s need", r.key, p.key)
 					elseif (a == "unchecked") ~= ((head or ""):find("^Not checked yet") ~= nil) then
 						problem("find: %s (%s) under %s in the %s need", r.key, a, tostring(head), p.key)
-					elseif a == "unchecked" and not (r.right or ""):find("^" .. (p.key == "profession" and "open its lessons" or B.FACTS[p.fact].check:lower())) then
+					elseif a == "unchecked" and not (r.right or ""):find("^" .. (p.key == "profession" and "open its lessons" or p.sells and "open its shop" or B.FACTS[p.fact].check:lower())) then
 						problem("find: unchecked %s in the %s need says %q, not what would check it", r.key, p.key, tostring(r.right))
 					end
 				end

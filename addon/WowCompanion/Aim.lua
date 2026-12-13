@@ -3,7 +3,7 @@
 -- kept their own "I hold the arrow" over the one arrow, so aiming in one left another's button
 -- saying "Stop aiming" and its let-go dropped the other's aim; three pairs of words for one act).
 --   WC.Aim.Set(owner, key, points, label)   points { { map, x, y, label?, color? }, ... } (x, y
---       0-100): the arrow at the first (the caller puts the nearest first), every point pinned
+--       0-100): the arrow at the first (the caller puts the nearest first), only standing spots and explicit coordinates pinned
 --       A point may carry world={c,x,y}, z, ze (yards), a dataset-bound polygon
 --       (dataset,a,p), or surfaces (alternative world observations), and radius
 --       (verified arrival distance on that surface, yards). Only pins use map percentages.
@@ -29,7 +29,13 @@ local function draw(points)
 	local first = points and points[1]
 	if first then
 		if nav and nav.aim then nav.aim(first.map, first.x, first.y, first.label, first) end
-		if pins and pins.set then pins.set(LAYER, points) end
+		if pins and pins.set then
+			local marks = {}
+			for _,p in ipairs(points) do
+				if not p.locationKind or p.locationKind=="spot" then marks[#marks+1]=p end
+			end
+			if #marks>0 then pins.set(LAYER,marks) elseif pins.clear then pins.clear(LAYER) end
+		end
 	else
 		if nav and nav.release then nav.release() end
 		if pins and pins.clear then pins.clear(LAYER) end
@@ -91,9 +97,11 @@ function WC.Aim.Set(owner, key, points, label)
 	if not (points and points[1]) then return end
 	local pins = {}
 	for i, p in ipairs(points) do
-		pins[i] = { map = p.map, x = p.x, y = p.y, color = p.color, label = p.label or label,
-			world=p.world, z=p.z, ze=p.ze, dataset=p.dataset, a=p.a, p=p.p, surfaces=p.surfaces, visits=p.visits,
-			radius=p.radius, entity=p.entity, npc=p.npc, object=p.object, stop=p.stop, service=p.service, observation=p.observation }
+		local point = {}
+		for k,v in pairs(p) do point[k] = v end
+		point.label = point.label or (point.locationKind=="area" and "Search area · " .. (label or "")
+			or point.locationKind=="reference" and "Reference baseline (unverified) · " .. (label or "") or label)
+		pins[i] = point
 	end
 	selectTarget(owner, key, pins)
 end
