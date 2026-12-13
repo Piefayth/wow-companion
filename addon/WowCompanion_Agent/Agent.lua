@@ -379,7 +379,7 @@ local function beginLog(inbox, slot)
 				t.deferred = nil
 				t:Batch(true)
 				local ok, err = pcall(function()
-					if t.live and t.live.ending then t:EndLive(t.live, nil, true) end
+					if t.live and t.live.ending then t:EndLive(t.live, t.live.ending, true) end
 					for _, line in ipairs(lines) do t:Add(line) end
 				end)
 				t:Batch(false)
@@ -391,7 +391,7 @@ local function beginLog(inbox, slot)
 	end
 	local live = t.live
 	if lead and live and live.slot == slot and (live.lead == lead or not live.lead and tContains(live.ids, lead)) then
-		if t.deferred then live.ending = true else t:EndLive(live, nil, true) end
+		if t.deferred then live.ending = inbox.text or "" else t:EndLive(live, inbox.text, true) end
 		if WC.Panel then WC.Panel.SetRunCaption(slot, nil) end
 	end
 	return t

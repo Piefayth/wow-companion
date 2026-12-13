@@ -72,11 +72,24 @@ function Motion:StopResize(settle)
 	size.cleanup()
 end
 
-function Motion:Resize(paint, follow, cleanup)
+-- A completed reply has a fixed destination. Ease into the movement as
+-- well as out, unlike a stream that must catch up with ongoing writes.
+function Motion.Settle(elapsed)
+	local p = math.min(1, elapsed / 0.32)
+	return p * p * (3 - 2 * p)
+end
+
+function Motion:Repaint()
+	local size = self.resize
+	resize(self.scroll, size, size.curve(size.time))
+end
+
+function Motion:Resize(paint, follow, cleanup, curve)
 	local s = self.scroll
 	self.slide = nil
 	local y = s:GetVerticalScroll()
-	self.resize = { paint = paint, cleanup = cleanup, time = 0, last = follow and y or nil, distance = math.max(0, s:GetVerticalScrollRange() - y) }
+	self.resize = { paint = paint, cleanup = cleanup, time = 0, curve = curve or ease,
+		last = follow and y or nil, distance = math.max(0, s:GetVerticalScrollRange() - y) }
 	paint(0)
 	self.content:SetScript("OnUpdate", self.tick)
 end
@@ -85,7 +98,7 @@ function Motion:Tick(dt)
 	local size = self.resize
 	if size then
 		size.time = size.time + dt
-		local p = ease(size.time)
+		local p = size.curve(size.time)
 		if p == 1 then self:StopResize(true) else resize(self.scroll, size, p) end
 	end
 	local m = self:Sliding()
