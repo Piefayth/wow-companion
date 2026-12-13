@@ -80,6 +80,11 @@ function P.subject(e, map, placed, service)
 	return { key = keyOf(e), name = nameOf(e), e = e, service = service, map = map, placed = placed, pending = pending }
 end
 
+function P.hasMap(e, map)
+	if not map then return false end
+	if e.maps[map] then return true end
+	return next(e.maps) == nil and P.referencePoints(e)[map] ~= nil
+end
 P.WHERE = "Where"
 -- a thing seen on map as a row (here: on the player's map, its place asked and the distance said);
 -- base: its Fmt.thingBase when made ahead
@@ -87,8 +92,13 @@ function P.thingRow(e, map, here, px, py, keySuffix, base)
 	base = base or Fmt.thingBase(e)
 	local item = { key = keyOf(e) .. (keySuffix or ""), e = e, name = base.name, dest = WC.Row.Place(P.thing(keyOf(e))), map = map,
 		mark = base.mark, unseen = base.unseen, offered = base.offered, ready = base.ready, atlas = base.atlas, icon = base.icon }
-	if map and e.maps[map] then
-		local placed, pending = placeOf(e, map)
+	if map and P.hasMap(e, map) then
+		local placed, pending
+		if e.maps[map] then
+			placed, pending = placeOf(e, map)
+		else
+			placed = referencePlacement(map, P.referencePoints(e)[map])
+		end
 		item.placed, item.pending = placed, pending
 		if here then
 			item.distance = true

@@ -290,7 +290,7 @@ end
 function List.pickRow(e, p, pmap, px, py)
 	local a = FX.answers(e, p)
 	if a == "no" then return nil end
-	local here = pmap and e.maps[pmap]
+	local here = pmap and P.hasMap(e, pmap)
 	local it = P.thingRow(e, here and pmap or nil, here and true or false, px, py)
 	it.service = p.key
 	it.elsewhere = not here
