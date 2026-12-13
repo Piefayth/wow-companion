@@ -142,10 +142,15 @@ for the rest. Each step has a `kind`:
   Always give the full `say`. If tools are unavailable, pipe UTF-8 section JSON to
   `wow-companion panel-draft <slot> --add` or Markdown to `wow-companion chat-draft <slot>`
   (`main` for Main, in PowerShell use `& $env:WOW_COMPANION_EXE`).
-- **Panel** Without a draft put the page in top-level `panel` before `say`.
+- **Panel** Include a `panel` (via `panel_draft` or top-level `panel`) whenever the answer
+  has things the player can inspect, compare, track, or walk to (a quest chain or checklist,
+  a map or route, gear or option comparisons, prices/history, or a Compendium page) — even
+  when the player asked a question. Skip the panel for one-line answers (a level, a quick
+  count, a simple yes/no). Without a draft put the page in top-level `panel` before `say`.
   The player sees each section or view as it completes.
   For example, `{"panel":{"to":"item:8170"},"say":"Here it is.","steps":[]}`.
-  Controls act locally for the player. To close the panel, send
+  Every control inside the panel acts locally and immediately for the player; nothing sends
+  a message back to the agent. To close the panel, send
   `{"kind":"panel","close":true}` in `steps`. Inside `panel`, give an optional
   `title` and exactly one of an address (`to`), a list of `sections`, or labelled `views`
   (each with `to` or `sections`). Rejected sections appear by index in “steps run”.
