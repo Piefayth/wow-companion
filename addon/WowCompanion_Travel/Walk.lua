@@ -49,8 +49,9 @@
 --                          component-dependent cells from the same samples. A cell holds a polygon where the polygon holds one of the cell's
 --                          4 x 4 sample points (every 2 cells of the mesh, at their middles); the polygon's
 --                          surface there is its height at those points, their mean
---   T.WalkFrom(from, speeds) -> a reusable single-source search handle: S.To(to) returns a walk job (T.Walk's shape)
---                          that reuses the exact closed shortest-path tree and re-keys the open frontier across
+--   T.WalkFrom(from, speeds, closures) -> S.To(to) returns a walk job (T.Walk's shape).
+--                          Optional closures share complete reachability inside one search. A handle
+--                          reuses the exact closed shortest-path tree and re-keys the open frontier across
 --                          sequential targets from the same start (exact by consistency of the ALT bound); S.Close()
 --                          releases the search state.
 --   T.Walk(from, to, speeds) -> a job: job.Step(more) works while more() and is true when done; then job.seconds
@@ -822,13 +823,13 @@ end
 -- hollows inside it. For bare land use the ADT triangle at the contact.
 -- px runs west, pz north. Each 8-by-8 cell quad has a centre and four
 -- corners. The larger offset from the centre selects the opposite edge.
-local function contactHeight(A, p, px, pz, h)
+local function contactHeight(A, p, px, pz)
 	local o = A.terrain
-	if not o or A.pw[p] or px < 0 or px >= CELLS or pz < 0 or pz >= CELLS then return h end
+	if not o or A.pw[p] or px < 0 or px >= CELLS or pz < 0 or pz >= CELLS then return end
 	local i,j = floor(pz/8), floor(px/8)
 	local b = A.b
 	local center = plane2(b, o, 33025, 16642 + i*128 + j)
-	if center == 65535 then return h end
+	if center == 65535 then return end
 	local u,v = pz/8-i-.5, px/8-j-.5
 	local k = 1+i*129+j
 	local d, t, step
@@ -867,8 +868,9 @@ local function contactsAt(A, px, pz, out, z, ze, only, measured, elevation)
 		end
 	end
 	if single and (not only or only == single) then
-		local h = single == measured and elevation or contactHeight(A,single,px,pz,height)
-		if not compatible(h,z,ze) then return 0 end
+		local ground = single ~= measured and contactHeight(A,single,px,pz)
+		local h = ground or height
+		if not compatible(h,z,ze) then return 0, nil, ground end
 		out[1] = single
 		return 1,h
 	end
@@ -943,13 +945,14 @@ local function standing(get, point, out, allowEdge)
 	if A == false and not allowEdge then return nil, "no destination walking tile" end
 	if not A or A == "fail" then return nil, failed(A) end
 	local cand = {}
-	local m, level = holding(A, x, y, cand, z, ze)
+	local m, level, rejectedGround = holding(A, x, y, cand, z, ze)
 	if level == false then return nil, "floors", A, cand end
 	if m > 0 then
 		for i = 0, m - 1 do out[4 * i + 1], out[4 * i + 2], out[4 * i + 3], out[4 * i + 4] = cand[i + 1], key, x, y end
 		return m
 	end
-	if not allowEdge then return nil, "nowhere" end
+	-- An edge cannot outrank the bare terrain that rejected this exact contact.
+	if rejectedGround or not allowEdge then return nil, "nowhere" end
 	local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
 	-- off the mesh: the nearest point within OFF yards, of the polygons of the ADTs it reaches
 	local r, best, bd = OFF / CS, nil, nil
@@ -2443,6 +2446,33 @@ local function relaxClosedGoal(W, via, gp, pace)
 	pace()
 end
 
+-- A failed directed search has exhausted all drops from this exact set. Only then
+-- can another target use the result. Packed and measured sources may differ.
+local function connected(W, from, want, J)
+	local keys = {}
+	for k in pairs(from) do
+		if want[k] then return true end
+		keys[#keys + 1] = k
+	end
+	table.sort(keys)
+	local key = table.concat(keys, ",")
+	local d = W.d
+	local cache = W.closures[d]
+	if not cache or cache.dataset ~= d.dataset then
+		cache = { dataset = d.dataset }
+		W.closures[d] = cache
+	end
+	local got = cache[key]
+	if got then
+		for k in pairs(want) do if got[k] then return true end end
+		return false
+	end
+	local r = reaching(from, want)
+	while not reachSome(d, r, want, J.more) do coroutine.yield() end
+	if not r.any then cache[key] = r.got end
+	return r.any
+end
+
 local function stepWalk(W, to, walk, J)
 	if to.c ~= W.inst then walk.reason = "different maps" return end
 	local d = W.d
@@ -2456,9 +2486,7 @@ local function stepWalk(W, to, walk, J)
 	local pf, pt = W.fromComps or packedComps(d, W.from), packedComps(d, to)
 	if pf and pt then
 		if not next(pf) or not next(pt) then walk.reason = T.NO_FOOTING return end
-		local r = reaching(pf, pt)
-		while not reachSome(d, r, pt, J.more) do coroutine.yield() end
-		if not r.any then walk.reason = "no way" return end
+		if not connected(W, pf, pt, J) then walk.reason = "no way" return end
 	end
 	local inst, hold = W.inst, W.hold
 	local function get(key) return need(J, inst, d, key, hold) end
@@ -2490,9 +2518,7 @@ local function stepWalk(W, to, walk, J)
 		want[hold[inst * 4096 + key].pc[p]] = true
 	end
 	-- the start's components lead to the goal's (the map's drops), or there is no way
-	local r = reaching(W.fromComps, want)
-	while not reachSome(d, r, want, J.more) do coroutine.yield() end
-	if not r.any then walk.reason = "no way" return end
+	if not connected(W, W.fromComps, want, J) then walk.reason = "no way" return end
 	W.job, W.to, W.gx, W.gy, W.goals = walk, to, to.x, to.y, goals
 	-- the bound: the goal's regions with their goal points, and the goal's distance to each landmark: the least over
 	-- its region's exits of the way to the exit and the exit's (Goldenberg et al.'s bounds table), and of several
@@ -2543,6 +2569,12 @@ local function stepWalk(W, to, walk, J)
 	end
 	-- incoming cross-ADT landing polygons and intra-ADT inter-region drops on a goal ADT, indexed by landing region
 	local inCrossByA, inDropByA = {}, {}
+	-- Share a budget counter across regions and recursive calls, even short lists.
+	local remaining = 32
+	local function landmarkStep()
+		remaining = remaining - 1
+		if remaining == 0 then remaining = 32 J.pace() end
+	end
 	local function ensureIn(A)
 		local ic = inCrossByA[A.id]
 		if ic then return ic, inDropByA[A.id] end
@@ -2553,9 +2585,8 @@ local function stepWalk(W, to, walk, J)
 			local list = ic[rq]
 			if not list then list = {} ic[rq] = list end
 			list[#list + 1] = idx
-			if idx % 64 == 0 then J.pace() end
+			landmarkStep()
 		end
-		local made = 0
 		for rsrc, list in pairs(A.exits) do
 			for m = 1, #list, 6 do
 				if list[m + 4] == 3 then
@@ -2563,18 +2594,16 @@ local function stepWalk(W, to, walk, J)
 					local rq = reg(A, q)
 					local dl = idr[rq]
 					if not dl then dl = {} idr[rq] = dl end
-					dl[#dl + 1] = { list[m], list[m + 1], list[m + 2], list[m + 3], rsrc, q }
-					made = made + 1
-					if made % 8 == 0 then J.pace() end
-				elseif m % 384 == 1 then
-					J.pace()
+					-- Keep a reference to the existing exit instead of copying its box.
+					local n = #dl
+					dl[n+1], dl[n+2], dl[n+3], dl[n+4] = list, m, rsrc, false
 				end
+				landmarkStep()
 			end
 		end
 		inCrossByA[A.id], inDropByA[A.id] = ic, idr
 		return ic, idr
 	end
-	local fmemo = {}
 	-- lower bound on distance from each landmark to a box in region r of A, over all entries of r: its seam points,
 	-- incoming cross-ADT landing polygons, and incoming intra-ADT inter-region drops (acyclic region DAG, memoized)
 	local function fromMarks(A, r, x0, y0, x1, y1)
@@ -2590,7 +2619,7 @@ local function stepWalk(W, to, walk, J)
 					if L ~= UNREACHED and d + L < out[i] then out[i] = d + L end
 				end
 			end
-			if m % 384 == 1 then J.pace() end
+			landmarkStep()
 		end
 		local ic, idr = ensureIn(A)
 		local cList = ic[r]
@@ -2603,25 +2632,24 @@ local function stepWalk(W, to, walk, J)
 					local L = A.ilab[i][idx]
 					if L ~= UNREACHED and d + L < out[i] then out[i] = d + L end
 				end
-				if k % 64 == 0 then J.pace() end
+				landmarkStep()
 			end
 		end
 		local dList = idr[r]
 		if dList then
-			for k = 1, #dList do
-				local dr = dList[k]
-				local sub = fmemo[dr]
+			for k = 1, #dList, 4 do
+				landmarkStep()
+				local dr, m, sub = dList[k], dList[k+1], dList[k+3]
 				if not sub then
-					sub = fromMarks(A, dr[5], dr[1], dr[2], dr[3], dr[4])
-					fmemo[dr] = sub
+					sub = fromMarks(A, dList[k+2], dr[m], dr[m+1], dr[m+2], dr[m+3])
+					dList[k+3] = sub
 				end
-				local q0, q1, q2, q3 = landBox(A, dr[6])
-				local add = boxbox(dr[1], dr[2], dr[3], dr[4], q0, q1, q2, q3) + boxbox(q0, q1, q2, q3, x0, y0, x1, y1)
+				local q0, q1, q2, q3 = landBox(A, dr[m+5])
+				local add = boxbox(dr[m], dr[m+1], dr[m+2], dr[m+3], q0, q1, q2, q3) + boxbox(q0, q1, q2, q3, x0, y0, x1, y1)
 				for i = 1, W.K do
 					local L = sub[i]
 					if L < huge and add + L < out[i] then out[i] = add + L end
 				end
-				if k % 64 == 0 then J.pace() end
 			end
 		end
 		return out
@@ -2804,12 +2832,12 @@ end
 
 -- Reusable single-source multi-target search: S = T.WalkFrom(from, speeds); S.To(to) returns a walk job that reuses
 -- the exact closed shortest-path tree and re-keys the open frontier across sequential targets from `from`.
-function T.WalkFrom(from, speeds)
+function T.WalkFrom(from, speeds, closures)
 	local HPOS = {}
 	local W = { inst = from.c, inst4096 = from.c * 4096, from = from,
 		run = speeds.run, swim = speeds.swim, sr = 1 / speeds.run, ss = 1 / speeds.swim,
 		fast = 1 / max(speeds.run, speeds.swim),
-		heap = makeHeap(HPOS), idx = {}, n = 0, hold = {},
+		heap = makeHeap(HPOS), idx = {}, n = 0, hold = {}, closures = closures or {},
 		PX = {}, PY = {}, PZ = {}, PKND = {}, PA1 = {}, PP1 = {}, PA2 = {}, PP2 = {},
 		PG = {}, PPAR = {}, PVIA = {}, PSHUT = {}, PAUX = {}, PH = {}, HPOS = HPOS,
 		ebase = {}, em = {}, starts = {}, closedLandings = {}, goalSeq = 0 }

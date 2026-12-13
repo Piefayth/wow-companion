@@ -345,6 +345,20 @@ def _blob_len(v):
     return len(v) if isinstance(v, str) else sum(len(s) + 3 for s in v)
 
 
+def terrain_for(map_id, keys):
+    """Only a complete client read may supply terrain, including on a terrain-only refresh."""
+    if map_id is None:
+        return {k: b"\0\0" for k in keys}  # synthetic meshes
+    pending = set(keys)
+    result = {}
+    for k, outer, inner, valid in mesh.bake.bare_terrain(map_id, keys):
+        pending.remove(k)
+        result[k] = terrain_bytes(outer, inner, valid)
+    if pending:
+        raise ValueError(f"map {map_id}: missing ADTs {sorted(pending)}")
+    return result
+
+
 def pack(M, K=None, log=None, B=None, travel=None):
     """The mesh as strings: ({(tx, ty): an ADT's}, the map's part), with K landmarks (MARKS), or B's
     (bound.labels(M, K)) when given. Each fixed travel place's standing components (places.travel(M.map_id))
@@ -355,10 +369,7 @@ def pack(M, K=None, log=None, B=None, travel=None):
     used[M.comp] = True
     number = np.cumsum(used) - 1
     ordered = {k: order(M.adts[k]) for k in M.keys if M.adts[k].m}
-    terrain = {}
-    if M.map_id is not None:
-        for k, outer, inner, valid in mesh.bake.bare_terrain(M.map_id, ordered):
-            terrain[k] = terrain_bytes(outer, inner, valid)
+    terrain = terrain_for(M.map_id, ordered)
     renumber = {}
     for k, (_, _, po, _) in ordered.items():
         renumber[k] = np.empty(len(po), np.int64)
@@ -448,7 +459,7 @@ def pack(M, K=None, log=None, B=None, travel=None):
             ilab = fl_l[lnodes[o]]
         body = tile_bytes(v, P, A.area[po] == mesh.A_WATER, A.base, rows, number[M.comp[M.offset[ki] + po]],
                           across(A, po, turn), B.reg[ki][po], (srows, slab), (grows, glab), (ipolys, ilab), K,
-                          terrain.get(k, b"\0\0"))
+                          terrain[k])
         out[k] = chunked(body)
     if travel is None and getattr(M, "map_id", None) is not None:
         travel = places.travel(M.map_id)
@@ -486,18 +497,24 @@ def _places_lua(map_id, place_comps):
     return "WC.Travel.Maps[%d].places={%s}\n" % (map_id, ",".join(entries))
 
 
+def dataset(raw_tiles):
+    """Polygon numbers are local to a bake. Hash the ordered tile identities and contents."""
+    digest = hashlib.sha256()
+    for key, raw in raw_tiles:
+        digest.update(bytes(key))
+        digest.update(hashlib.sha256(raw).digest())
+    return digest.hexdigest()
+
+
 def sources(map_id, tiles, head, file_limit=None):
     """The addons: {addon name: [(file name, text)]}: the map's (its reach, drops and which part holds each ADT)
     and its parts (the ADTs, about FILE bytes each), each loaded on demand by Travel's Walk.lua: the map's when the
     map is first asked about, a part (into the map's table) when an ADT in it is."""
     limit = FILE if file_limit is None else file_limit
     parts, part, size = [], [], 0
-    # Polygon numbers are local to a bake. Hash the ordered tile identities and contents.
-    digest = hashlib.sha256()
+    fingerprint = dataset((key, read_blob(tiles[key])) for key in sorted(tiles))
     which = np.zeros(4096, np.uint8)
     for (tx, ty), s in sorted(tiles.items()):
-        digest.update(bytes((tx, ty)))
-        digest.update(hashlib.sha256(read_blob(s)).digest())
         blen = _blob_len(s)
         if part and size + blen > limit:
             parts.append(part)
@@ -517,7 +534,7 @@ def sources(map_id, tiles, head, file_limit=None):
                                       "Where one can walk, from the game client's own terrain, buildings and models (tools/nav), for finding the way and the Compendium. Loaded when this map is first asked about.",
                                       "WowCompanion, WowCompanion_Travel", ["Map.lua"])),
                   ("Map.lua", '%s=%s or {reach=%s,drops=%s,parts="%s",marks=%d,dataset="%s",tiles={}}\n%s' % (
-                      registry, registry, _lua_blob(head["reach"]), _lua_blob(head["drops"]), text(which.tobytes()), head["marks"], digest.hexdigest(), places_lua))]}
+                      registry, registry, _lua_blob(head["reach"]), _lua_blob(head["drops"]), text(which.tobytes()), head["marks"], fingerprint, places_lua))]}
     for i, part in enumerate(parts, 1):
         out[addon(map_id, i)] = [(addon(map_id, i) + ".toc", toc("WoW Companion: walking maps, %s, part %d" % (name, i),
                                                                 "A stretch of the walking maps of %s, loaded when a tile in it is first asked about." % name,

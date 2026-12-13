@@ -79,19 +79,22 @@ JOBS = 4
 _state = {}
 
 
-def settings():
-    """The bake's settings and rcbake's sources, as a short key: a cache never mixes two bakes."""
+def settings(storage):
+    """Bind cached meshes to the installed content, reader, geometry and compiler inputs."""
     h = hashlib.sha256(repr((SLOPE, HEIGHT, STEP, SWIM, DROP, RADIUS, CS, CH, MAX_ERR, MAX_EDGE, NVP, MERGE, TILES,
                              SPACING, BORDER, PAD)).encode())
-    for f in SOURCES:
+    h.update(storage.input_key)
+    for f in [__file__, geometry.__file__, casc.__file__, *SOURCES]:
         with open(f, "rb") as fh:
             h.update(fh.read())
-    return h.hexdigest()[:10]
+    return h.hexdigest()
 
 
 def folder(map_id):
     storage, _ = setup(map_id)
-    return os.path.join(TARGET, storage.version, "%d-%s" % (map_id, settings()))
+    if "settings" not in _state:
+        _state["settings"] = settings(storage)
+    return os.path.join(TARGET, storage.version, "%d-%s" % (map_id, _state["settings"]))
 
 
 def compiler():

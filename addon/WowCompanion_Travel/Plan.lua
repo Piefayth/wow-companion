@@ -4,7 +4,10 @@
 -- That score is not an arrival time. A measured ride uses its timetable; an untimed
 -- one has no at, nor does anything after it. Only docks supported by observed service
 -- for this faction participate; the vehicle path origin is never a boarding surface.
--- Searches run in background slices and reuse fixed walks across both graphs and replans.
+-- Unknown walks cost straight distance at the fastest speed, a lower bound. Validate the last
+-- unknown on the best complete itinerary, then settle again (a different ride may now win).
+-- Each round fixes one directed edge. With FIFO departures, a fully priced winner attains
+-- the optimistic bound. Reuse fixed walks across passes, not provisional arrival labels.
 -- A plan answers legs, with their score (legs.seconds) and the place they end at (legs.goal, its key); legs that begin
 -- with a jump are given, once known, legs.rival: the score of the fastest way to the same place that does not (nil:
 -- none), and legs.rivalTimed when that way holds a timed ride.
@@ -125,11 +128,13 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 	local N = #places
 	local function placeOf(s) return s > N and s - N or s end
 	local cost, leg, done = { [1] = 0 }, {}, {}
-	local open = {} -- the walks not yet walked: { from, to (places; from a state of its own), t (from's), bound }
-	local fromSrc = {} -- per-start reusable single-source search (T.WalkFrom), closed when this search finishes
+	-- Only the small graph is speculative. A probe prices one directed walk on
+	-- the best complete candidate. No unpriced walk can escape in the result.
+	local priced, probe = {}, nil
+	local fromSrc, closures = {}, {}
 	local function closeSources()
 		for _, src in pairs(fromSrc) do src.Close() end
-		fromSrc = {}
+		fromSrc, closures = nil, nil
 	end
 	local fastest = math.max(speeds.run, speeds.swim)
 
@@ -183,14 +188,18 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 			cost[s], leg[s] = t, l
 		end
 	end
-	-- a walk is to the place's state on foot, wanted while neither of its states is settled (one settled
-	-- before is as soon and may do more)
-	local function wanted(j) return not done[j] and not done[j + N] end
 	local function walks(i, t)
 		local a = places[i]
-		for j, p in ipairs(places) do
-			if h[j] and j ~= i and wanted(j) and p.c == a.c then
-				open[#open + 1] = { from = i, to = j, t = t, bound = t + straight(a,p) + h[j] }
+		local row = priced[i]
+		if not row then row = {} priced[i] = row end
+		for j, b in ipairs(places) do
+			if h[j] and j ~= i and not done[j] and not done[j + N] and b.c == a.c then
+				local edge = row[j]
+				if not edge then
+					edge = {kind="walk", from=i, dest=j, seconds=straight(a,b)}
+					row[j] = edge
+				end
+				if edge.seconds then reach(j + N, t + edge.seconds, edge) end
 			end
 		end
 	end
@@ -282,46 +291,28 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 		end
 		if clock then trace.doing, settleFrom = "settle", clock() end
 		while more() do
-			local s, t, score
-			for j, v in pairs(cost) do
-				local remain = h[placeOf(j)]
-				if remain and not done[j] then
-					local bound = v + remain
-					if not score or bound < score or (bound == score and j < s) then s, t, score = j, v, bound end
-				end
-			end
-			-- Price the least open walk when its bound beats every reached state.
-			local w, wk
-			for k = #open, 1, -1 do
-				local o = open[k]
-				if not wanted(o.to) then
-					table.remove(open, k)
-					if wk and wk > k then wk = wk - 1 end
-				elseif not w or o.bound < w.bound or (o.bound == w.bound and (o.from < w.from or (o.from == w.from and o.to < w.to))) then
-					w, wk = o, k
-				end
-			end
-			if w and (not score or w.bound < score) then
-				if not w.job then
-					local a, b = places[w.from], places[w.to]
+			if probe then
+				local w = probe
+				if not w.walk then
+					local a, b = places[w.from], places[w.dest]
 					local was
 					local function walkOf()
 						if not T.WalkFrom then return T.Walk(a, b, speeds) end
 						local src = fromSrc[w.from]
-						if not src then src = T.WalkFrom(a, speeds) fromSrc[w.from] = src end
+						if not src then src = T.WalkFrom(a, speeds, closures) fromSrc[w.from] = src end
 						return src.To(b)
 					end
 					if w.from == 1 then
-						w.job = walkOf()
+						w.walk = walkOf()
 					else
 						local key = a.key .. ">" .. b.key
 						was = kept[key]
 						if was and T.Dataset and (not was.endpoint or was.endpoint.dataset ~= T.Dataset(b.c)) then was = nil end
 						kept[key] = was or walkOf()
-						w.job = kept[key]
+						w.walk = kept[key]
 					end
 					if trace then
-						w.rec = { from = name(w.from), to = name(w.to), yards = math.floor(math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) + 0.5),
+						w.rec = { from = name(w.from), to = name(w.dest), yards = math.floor(math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) + 0.5),
 							cpu = 0, slices = 0, kept = was and was.done or nil }
 						trace.walks[#trace.walks + 1] = w.rec
 					end
@@ -331,7 +322,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 					settled()
 					trace.doing, w0 = "walks", clock()
 				end
-				local finished = w.job.Step(more)
+				local finished = w.walk.Step(more)
 				if clock then
 					local dt = clock() - w0
 					w.rec.cpu, w.rec.slices = w.rec.cpu + dt, w.rec.slices + 1
@@ -341,44 +332,56 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 				if not finished then
 					return false
 				end
-				if w.rec then w.rec.expanded, w.rec.seconds, w.rec.reason = w.job.expanded, w.job.seconds, w.job.reason end
-				table.remove(open, wk)
-				if w.job.reason == "unreadable" then job.reason = "walking map unreadable" end
-				if w.job.seconds then
-					reach(w.to + N, w.t + w.job.seconds, { kind = "walk", from = w.from, seconds = w.job.seconds, path = w.job.path, walk = w.job })
-				end
+				if w.rec then w.rec.expanded, w.rec.seconds, w.rec.reason = w.walk.expanded, w.walk.seconds, w.walk.reason end
+				if w.walk.reason == "unreadable" then job.reason = "walking map unreadable" end
+				w.seconds, w.path = w.walk.seconds, w.walk.path
+				-- A raised price or missing edge may change even the first leg, or
+				-- the departure caught on a later ride. Reuse prices, not labels.
+				for i in pairs(cost) do cost[i], leg[i], done[i] = nil, nil, nil end
+				cost[1], probe = 0, nil
 			else
+				local s, t, score
+				for j, v in pairs(cost) do
+					local remain = h[placeOf(j)]
+					if remain and not done[j] then
+						local bound = v + remain
+						if not score or bound < score or (bound == score and j < s) then s, t, score = j, v, bound end
+					end
+				end
 				if not s then closeSources() settled() return true end
 				done[s] = true
 				local i = placeOf(s)
 				if i == GOAL then
+					-- Check the suffix first: the arrival on foot still needs its
+					-- actual onward connections, not another straight-line walk.
 					local legs, j = {}, s
 					while j ~= 1 do
 						local l = leg[j]
+						if l.kind == "walk" and not l.walk then probe = l break end
 						table.insert(legs, 1, { kind = l.kind, to = places[placeOf(j)], node = l.node, name = l.name,
 							hops = l.hops, seconds = l.seconds, transport = l.transport, lift = l.lift, path = l.path, walk = l.walk, wait = l.wait, icon = l.icon })
 						j = l.from
 					end
-					if places[GOAL].boundary then legs[#legs+1] = {kind="bearing", to=pin}
-					elseif inn then legs[#legs + 1] = { kind = "enter", to = to } end
-					local elapsed = 0
-					for k,l in ipairs(legs) do
-						if l.kind == "ride" then
-							if elapsed and D.transports[l.transport].times then
-								elapsed = T.RideArrival(legs[k-1].to,l.to,now+elapsed)-now
-							else elapsed = nil end
-						elseif l.kind == "bearing" then elapsed = nil
-						elseif elapsed then elapsed = elapsed + (l.seconds or 0) end
-						l.at = elapsed
+					if not probe then
+						if places[GOAL].boundary then legs[#legs+1] = {kind="bearing", to=pin}
+						elseif inn then legs[#legs + 1] = { kind = "enter", to = to } end
+						local elapsed = 0
+						for k,l in ipairs(legs) do
+							if l.kind == "ride" then
+								if elapsed and D.transports[l.transport].times then
+									elapsed = T.RideArrival(legs[k-1].to,l.to,now+elapsed)-now
+								else elapsed = nil end
+							elseif l.kind == "bearing" then elapsed = nil
+							elseif elapsed then elapsed = elapsed + (l.seconds or 0) end
+							l.at = elapsed
+						end
+						legs.seconds, legs.goal, legs.destination = t, places[GOAL].key, to
+						job.legs, job.reason = legs, nil
+						closeSources()
+						settled()
+						return true
 					end
-					legs.seconds, legs.goal, legs.destination = t, places[GOAL].key, to
-					job.legs, job.reason = legs, nil
-					closeSources()
-					settled()
-					return true
-				end
-				-- The settled arrival can do everything the foot state can, at no greater cost.
-				if s == i or not done[i] then
+				elseif s == i or not done[i] then
 					if s == i then walks(i, t) end
 					if s == 1 then
 						for j, p in ipairs(places) do
