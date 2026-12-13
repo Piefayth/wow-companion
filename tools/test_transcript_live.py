@@ -775,7 +775,7 @@ COMBAT=false
 AFTER()
 assert(not t.live and held.head.released and #WowCompanionAgentDB.log==8)
 assert(t.motion.resize and t.ink.clips and not held.head.cancel)
-frame(0.2)
+frame(0.4)
 assert(not t.motion.resize and not t.draftClip:IsShown())
 assert(offset==t.scroll:GetVerticalScrollRange())
 
@@ -879,15 +879,19 @@ local prev,before,drawer,toggle=offset,t.height,running.drawer,running.toggle
 assert(t.motion.resize)
 deliver(final(19,14))
 local last=t.rows[#t.rows]
-assert(not t.live and last.fs:GetText():find("Final") and not toggle:IsVisible())
+assert(not t.live and last.fs:GetText():find("Final") and not toggle:IsEnabled())
 assert(t.height==before and offset==prev, "commit snapped instead of inheriting the displayed height")
 assert(drawer:IsVisible() and t.motion.resize and before>last.bottom)
+assert(toggle:IsVisible() and t.ink:GetAlpha()==1, "Hide vanished before its drawer")
 frame(0.04)
+assert(t.ink:GetAlpha()>0.9 and t.ink:GetAlpha()<1, "Details jumped on its first frames")
 assert(last.bottom<t.height and t.height<before and offset<prev)
 assert(t.content:GetHeight()==t.height and offset==t.scroll:GetVerticalScrollRange())
 assert(t.turnBand:GetHeight()+t.turnTop==t.height+7)
 frame(0.15)
-assert(not drawer:IsVisible() and not t.motion.resize and not t.draftClip:IsShown())
+assert(drawer:IsVisible() and t.ink:GetAlpha()<0.5 and t.ink:GetAlpha()>0)
+frame(0.2)
+assert(not toggle:IsVisible() and not drawer:IsVisible() and not t.motion.resize and not t.draftClip:IsShown())
 assert(t.content:GetHeight()==last.bottom and offset==t.scroll:GetVerticalScrollRange())
 
 start(20)
@@ -901,8 +905,52 @@ local finish=t.rows[#t.rows].bottom
 assert(t.height==initial and finish>initial and not t.draftClip:IsShown())
 frame(0.04)
 assert(initial<t.height and t.height<finish and t.paper.clips)
-frame(0.2)
+frame(0.4)
 assert(t.height==finish and not t.paper.clips and not t.motion.resize)
+
+-- The answer may fill or exceed all of the drawer's space, including
+-- when committing the panel changes the room available for Chat.
+start(21)
+draft(21,1,"Short")
+local live=t.live
+live.toggle:OnClick("LeftButton")
+frame(0.3)
+local drawer,button=live.drawer,live.toggle
+local before,edge=t.height,live.body.bottom
+local bigger=final(21,16)
+bigger.text=("The final reply is longer. "):rep(100)
+deliver(bigger)
+assert(t.height==before and drawer:IsVisible() and not button:IsEnabled())
+assert(t.paper:GetHeight()==edge and t.ink:GetAlpha()==1, "new text covered the drawer on commit")
+frame(0.08)
+local alpha=t.ink:GetAlpha()
+assert(alpha>0 and alpha<1 and t.paper:GetHeight()>edge and t.paper:GetHeight()<t.height)
+t:Layout()
+assert(t.ink:GetAlpha()==alpha and drawer:IsVisible(), "panel layout cut the fade short")
+t.scroll:SetWidth(t.scroll:GetWidth()-80)
+t.scroll:OnSizeChanged()
+assert(t.ink:GetAlpha()==alpha and drawer:IsVisible() and t.motion.resize)
+t:Add({who="game",text="Step completed"})
+assert(t.ink:GetAlpha()==alpha and drawer:IsVisible(), "a step note cut the fade short")
+frame(0.08)
+assert(t.ink:GetAlpha()<alpha and t.ink:GetAlpha()>0 and t.paper:GetHeight()<t.height)
+frame(0.3)
+assert(not drawer:IsVisible() and not button:IsVisible() and t.ink:GetAlpha()==1)
+assert(not t.motion.resize and t.height==t.rows[#t.rows].bottom and offset==t.scroll:GetVerticalScrollRange())
+
+-- Mail splits Markdown into lines, but the stream supplies the whole draft.
+start(22)
+local same="First paragraph.\n\nSecond paragraph."
+draft(22,1,same)
+assert(t.live.toggle:IsEnabled())
+t.live.toggle:OnClick("LeftButton")
+frame(0.3)
+local done=final(22,17)
+done.text=same
+deliver(done)
+assert(t.rows[#t.rows].fs:GetAlpha()==1 and not t.motion.ink[t.rows[#t.rows].fs], "the same reply blinked")
+frame(0.4)
+assert(not t.motion.resize and not t.paper.clips and not t.ink.clips)
 """
 
 

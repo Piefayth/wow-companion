@@ -79,9 +79,9 @@ local function fontString(t, font, parent)
 	return fs
 end
 local function turnParts(t, owner)
-	local band = take(t.pool.turn, function() return WC.FadeStacked(t.paper:CreateTexture(nil, "BACKGROUND", nil, -1)) end)
+	local band = take(t.pool.turn, function() return WC.FadeStacked(t.content:CreateTexture(nil, "BACKGROUND", nil, -1)) end)
 	ownBand(band, owner)
-	return band, take(t.pool.divider, function() return WC.ScrollBar.Divider(t.paper) end)
+	return band, take(t.pool.divider, function() return WC.ScrollBar.Divider(t.content) end)
 end
 local function codeBand(t)
 	return take(t.pool.band, function()
@@ -431,7 +431,7 @@ local HALF_GAP = math.floor(TURN_GAP / 2)
 function Transcript:FitContent()
 	local extra = self.extra or 0
 	local bottom = self.height + extra
-	self.paper:SetHeight(self.height + HALF_GAP)
+	self.paper:SetHeight(self.revealed or self.height + HALF_GAP)
 	self.content:SetHeight(math.max(1, bottom))
 	self.scroll:UpdateScrollChildRect()
 
@@ -464,14 +464,12 @@ local function newTranscript(parent)
 	local t = setmetatable({ scroll = scroll, content = content, rows = {}, height = PAD_TOP,
 		pool = { text = {}, band = {}, turn = {}, divider = {}, link = {}, quote = {}, rule = {}, pic = {},
 			toggle = {}, drawer = {}, cancel = {} } }, Transcript)
-	-- The visible document ends at its moving edge. The outer seam and
-	-- the artwork below the document aren't part of that clip.
+	-- Both text layers share the backing on content. While a reply
+	-- commits, the new text ends exactly where the outgoing ink begins.
 	t.paper = WC.ChildFrame("Frame", content, true)
 	t.paper:SetPoint("TOPLEFT")
 	t.paper:SetPoint("TOPRIGHT")
-	-- The outgoing ink can be clipped and faded without retaining any
-	-- controls. The inner clip reveals draft text above the activity.
-	t.ink = WC.ChildFrame("Frame", t.paper, true)
+	t.ink = WC.ChildFrame("Frame", content, true)
 	t.ink:SetAllPoints(content)
 	t.draftClip = WC.ChildFrame("Frame", t.ink, true)
 	t.ink.strings, t.draftClip.strings = {}, {}
@@ -694,11 +692,11 @@ local function anchor(t)
 	return { y = y }
 end
 
--- No controls survive a commit. Fade only the old ink below the new text.
 local function retire(t, old)
+	t.outgoing, t.revealed = nil, nil
+	t.paper:SetHeight(t.height + HALF_GAP)
 	release(t, old.body)
 	release(t, old.line)
-	t.ink:SetClipsChildren(false)
 	t.ink:ClearAllPoints()
 	t.ink:SetAllPoints(t.content)
 	t.ink:SetAlpha(1)
@@ -716,8 +714,8 @@ local function shiftBelow(t, tail, dy)
 	t.turnTop = t.turnTop + dy
 end
 
--- One measured destination per content edit. The backing, clipping edge,
--- scroll range and inlay all read the same displayed height.
+-- One clock moves the backing, text boundary, scroll range and inlay.
+-- The final text and the retiring activity share that space without overlap.
 local function commitLayout(t, at, goal, instant, before, tail, band, top)
 	local scroll, from = t.scroll, t.height
 	local last = t.rows[tail]
@@ -728,36 +726,52 @@ local function commitLayout(t, at, goal, instant, before, tail, band, top)
 	-- wholly above the reading anchor must not drag the reader.
 	local move = not instant and band and scroll:IsVisible() and edge + from - goal >= top
 		and not (at.index and at.index > tail)
-		and (from ~= goal or target and before and before ~= target)
-	if old and move and from > goal then
+		and (old or from ~= goal or target and before and before ~= target)
+	if old and move then
+		t.outgoing, at.outgoing = old, nil
 		t.ink:ClearAllPoints()
-		t.ink:SetPoint("TOPLEFT", t.content, "TOPLEFT", 0, -goal)
 		t.ink:SetPoint("BOTTOMRIGHT", t.content, "BOTTOMRIGHT")
-		t.ink:SetClipsChildren(true)
-		at.outgoing = nil
+		t.draftClip:SetShown(old.body.bottom > goal)
+		t.draftClip:SetClipsChildren(true)
 	else
 		old = nil
 	end
 	if move then
 		t.paper:SetClipsChildren(true)
-		local previous = 0
+		t.ink:SetClipsChildren(true)
+		local previous, depth = 0, from - top
 		t.motion:Resize(function(p)
+			if old then
+				-- Rewraps and trailing notes change the destination, not
+				-- the clock. Measure depth relative to this turn.
+				top, goal = t.turnTop, t.rows[#t.rows].bottom
+				from, edge = top + depth, goal
+				local body = top + depth - (old.line.bottom - old.body.bottom)
+				local reveal = math.min(body, goal)
+				t.revealed = reveal + (goal - reveal) * p
+				t.ink:SetPoint("TOPLEFT", t.content, "TOPLEFT", 0, -t.revealed)
+				local y = math.max(body, t.revealed) + old.line.gap
+				old.line.fs:SetPoint("TOPLEFT", t.content, "TOPLEFT", PAD_X, -y)
+				t.ink:SetAlpha(1 - p)
+			end
 			local delta = (from - goal) * (1 - p)
-			shiftBelow(t, tail, delta - previous)
-			previous = delta
+			if not old then
+				shiftBelow(t, tail, delta - previous)
+				previous = delta
+			end
 			t.height = goal + delta
 			if target then
 				last.bottom = edge + delta
 				last.bounds(t, last, before or target, target, p)
 			end
-			if old then t.ink:SetAlpha(1 - p) end
 			band:SetHeight(edge + delta + HALF_GAP - top)
 			t:FitContent()
 		end, at.bottom, function()
 			t.paper:SetClipsChildren(false)
+			t.ink:SetClipsChildren(false)
 			t.draftClip:SetClipsChildren(false)
 			if old then retire(t, old) end
-		end)
+		end, old and t.motion.Settle)
 	else
 		t.height = goal
 		if target then last.bounds(t, last, target, target, 1) end
@@ -781,7 +795,9 @@ local function placeFrom(t, first, width, at, instant)
 	end
 	local last = t.rows[tail]
 	local before = last and last.y
-	t.motion:StopResize(instant)
+	-- A new turn settles the preceding one in Row. Any measurement
+	-- while its ink is still visible therefore edits that same turn.
+	if not t.outgoing then t.motion:StopResize(instant) end
 	local prior = t.rows[first - 1]
 	local y = prior and (prior.extent or prior.bottom) or PAD_TOP
 	t.turnBand = nil
@@ -795,6 +811,14 @@ local function placeFrom(t, first, width, at, instant)
 		y = t:Place(row, y, width)
 		if i == tail then band, top = t.turnBand, t.turnTop end
 		if row ~= last and row.bounds then row.bounds(t, row, row.y, row.y, 1) end
+	end
+	if t.outgoing then
+		if instant then fitText(t.outgoing.line, width) end
+		t.motion:Repaint()
+		if not at.bottom and at.row then
+			t.scroll:SetVerticalScroll(math.max(0, math.min(t.scroll:GetVerticalScrollRange(), at.row.y + at.offset)))
+		end
+		return
 	end
 	commitLayout(t, at, y, instant, before, tail, band, top)
 end
@@ -997,7 +1021,7 @@ function Transcript:Add(entry)
 	for i = first, #self.rows do
 		local row = self.rows[i]
 		row.entry, row.part = entry, i - first
-		if not self.holding and who == "claude" and not (self.batching and self.batching.preview == text) then
+		if not self.holding and who == "claude" and not (self.batching and self.batching.unchanged) then
 			if self.batching then row.enter = true else revealRow(self, row) end
 		end
 	end
@@ -1110,7 +1134,7 @@ end
 
 local function detailsButton(t)
 	return take(t.pool.toggle, function()
-		local b = WC.ChildFrame("Button", t.paper, true)
+		local b = WC.ChildFrame("Button", t.ink, true)
 		WC.MarkIgnored(b)
 		b.label = note(b, "RIGHT")
 		b.label:SetPoint("RIGHT", -DISCLOSURE, 0)
@@ -1197,6 +1221,7 @@ local function paintDetails(t, live)
 	end
 	if not live.toggle then
 		live.toggle = detailsButton(t)
+		live.toggle:EnableMouse(true)
 		live.toggle:SetPoint("TOPLEFT", line.fs, "TOPLEFT", 0, HIT_PAD)
 		setDetailsCombat(live.toggle, InCombatLockdown())
 	end
@@ -1335,7 +1360,15 @@ function Transcript:EndLive(live, text, answered)
 		and live.line.bottom and self.scroll:IsVisible()
 	if outgoing then
 		self.batching.outgoing = live
-		releaseToggle(self, live)
+		-- Its appearance belongs to the outgoing row, but it stops
+		-- accepting input before the answer can be used.
+		if live.toggle then
+			WC.Style.Inert(live.toggle, true)
+			live.toggle:SetEnabled(false)
+			live.toggle:EnableMouse(false)
+		end
+		-- The live backing goes straight back into the pool.
+		live.body.fs:SetPoint("TOPLEFT", self.draftClip, "TOPLEFT", PAD_X, 0)
 		live.body.released, live.line.released = true, true
 	end
 	self.live = nil
@@ -1346,7 +1379,7 @@ function Transcript:EndLive(live, text, answered)
 			local body = table.remove(self.rows, i + 1)
 			if not outgoing then release(self, body) end
 			if answered then
-				at.preview, at.removed = live.text, true
+				at.unchanged, at.removed = live.text == text, true
 				local line = table.remove(self.rows, i + 1)
 				if not outgoing then release(self, line) end
 				release(self, table.remove(self.rows, i))
