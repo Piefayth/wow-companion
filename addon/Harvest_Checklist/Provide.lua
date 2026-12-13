@@ -510,8 +510,9 @@ local function thingMap(kind, id, requested, service)
 	if not m then return result end
 	result.map = map
 	local placed, pending
-	if not isFused then placed, pending = Store.placeOf(e, map) end
-	if placed or isFused then
+	if e.maps[map] then placed, pending = Store.placeOf(e, map) end
+	if pending then loading("Finding where it stands")
+	elseif placed or isFused then
 		local layers = { marks = {} }
 		Map.placeLayers({ e = e, map = map, placed = placed }, layers, "panel")
 		for i, pin in ipairs(layers.marks) do
@@ -532,21 +533,17 @@ local function thingMap(kind, id, requested, service)
 			result.areas[#result.areas + 1] = { mw = m.w, mh = m.h, fill = layer.shape.fill, outline = layer.shape.outline,
 				fillColor = layer.fill, edgeColor = layer.edge, noEdge = not layer.edge }
 		end
-		local spot
-		if layers.fused then
-			if layers.marks[1] then
-				spot = { x = layers.marks[1].x, y = layers.marks[1].y }
-			else
-				local b = C.Grid.ShapeBox(layers.fused.outline or layers.fused.shape)
-				if b then spot = { x = (b[1] + b[3]) / 2, y = (b[2] + b[4]) / 2 } end
-			end
-		elseif placed then
+		local spot = layers.marks[1]
+		if not spot and layers.fused then
+			local b = C.Grid.ShapeBox(layers.fused.outline or layers.fused.shape)
+			if b then spot = { x = (b[1] + b[3]) / 2, y = (b[2] + b[4]) / 2 } end
+		elseif not spot and placed then
 			spot = B.Middle(placed)
 		end
 		if spot then result.place = { map = map, surfaces = Store.surfaces(e, map, service), service = service,
 			npc = e.npc, object = e.object, x = spot.x / m.w * 100, y = spot.y / m.h * 100, name = result.name } end
 		if layers.waiting then loading((placed and placed.moved) and "Finding where it walks" or "Finding its ground") end
-	elseif pending then loading("Finding where it stands") end
+	end
 	return result
 end
 

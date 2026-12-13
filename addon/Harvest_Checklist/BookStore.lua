@@ -654,10 +654,9 @@ local function made(kind, e, map, waited)
 	enqueue(e, map, key, priority(e), kind)
 	return nil, true
 end
--- a seen thing's place p on map, else where others opened its window there when p
--- holds no spot (p meanwhile: never waited on, its row's words come when it is made)
+-- A claimed window may fill a missing spot, never replace observed movement.
 function Store.orClaimed(e, map, p)
-	if p and #p.spots > 0 then return p end
+	if p and (p.moved or #p.spots > 0) then return p end
 	if not e.claims then return p, false end
 	local claim, pending = made("claim", e, map, not p)
 	return claim or p, not p and pending

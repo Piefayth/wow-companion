@@ -20,15 +20,19 @@ local REACTION = { "hated", "hostile", "unfriendly", "neutral", "friendly", "hon
 local CONTROL = S.HEAD_H + S.CLEAR -- one button and the gap to the picture
 local MAP_FOOT = 2 * S.SIZE.row + WELL_PAD -- map captions
 
-local function heatOptions(e, map)
+local function presentation(e, map, placed)
 	local opts = { heat = UI.heat, fused = Map.isFusedEntry(e, map),
 		drawn = E.sub and E.sub.e == e and E.sub.map == map and E.drawn }
 	if opts.fused then
-		local view = Map.peekFused(e,map)
+		local view
+		placed, view = Map.presentation(e, map, placed, Map.peekFused(e, map))
 		local here,x,y = player()
-		if view and here == map and x then opts.coverage, opts.detail = C.Fused.Coverage(view,x,y) end
+		if view then
+			placed = { spots={}, areas={{shape=view.outline or view.shape}} }
+			if here == map and x then opts.coverage, opts.detail = C.Fused.Coverage(view,x,y) end
+		end
 	end
-	return opts
+	return placed, opts
 end
 local function factLines(it, subject)
 	local out = {}
@@ -61,6 +65,8 @@ local function factLines(it, subject)
 		for _, w in ipairs(it and it.whyLines or {}) do out[#out + 1] = w end
 		return out
 	end
+	local opts
+	placed, opts = presentation(e, map, placed)
 	if e.referenceOnly then out[#out+1] = C.Claims.REFERENCE
 	elseif e.unseen then out[#out + 1] = S.GREY .. "Others only|r"
 	elseif placed and placed.claimed then out[#out + 1] = S.GREY .. "Place: others'|r"
@@ -96,7 +102,7 @@ local function factLines(it, subject)
 		end
 		if coin and coin > 0 then out[#out+1] = "Mean coin " .. money(coin) end
 	end
-	local heat = Entity.heatRow(e, map, placed, heatOptions(e, map))
+	local heat = Entity.heatRow(e, map, placed, opts)
 	if heat then out[#out + 1] = heat[1] .. ": " .. heat[2] end
 	for _, td in ipairs(it.todoWords or {}) do out[#out + 1] = ("? %s"):format(td.words) end
 	if not it.todoWords then
@@ -521,7 +527,7 @@ local function previewContents()
 	elseif pageThing and (not rowHasOwn or it.e == pageThing or habitat) then
 		-- Keep the headline facts when selecting a habitat.
 		local subject = sub or { e = pageThing }
-		thingRows, UI.previewWhere = Entity.thingFactRows(subject, subject.placed, heatOptions(pageThing, subject.map))
+		thingRows, UI.previewWhere = Entity.thingFactRows(subject, presentation(pageThing, subject.map, subject.placed))
 		lines = {}
 	else
 		lines = factLines(it, rowSubject)

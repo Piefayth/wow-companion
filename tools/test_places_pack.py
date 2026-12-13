@@ -484,6 +484,40 @@ CompendiumPlaces = {
             self.assertEqual(e_thrall.outline.n, 1)
             self.assertFalse(e_thrall.shape)
 
+    def test_pins_replace_density_but_movement_preserves_the_entire_view(self):
+        lua = _load_bookmap_lua()
+        lua.execute("""
+local C = HarvestChecklist
+local Map = C.BookMap
+local view = {stationary=false, pins={}, shape=C.Grid.BoxShape(0,0,100,100),
+    outline=C.Grid.BoxShape(0,0,200,200)}
+Map.resolveFused = function() return view end
+local points = {[1454]={{x=300,y=400},{x=450,y=550}}}
+local function layers(e,placed)
+    local l = {marks={}}
+    Map.placeLayers({e=e,map=1454,placed=placed},l,"map",true)
+    return l
+end
+local function check(l,n,x)
+    assert(not l.fused and not l.drawn and not l.heatKey and #l.shapes==0)
+    assert(#l.marks==n and l.marks[1].x==x and l.marks[1].lit)
+end
+check(layers({npc=3313,points=points}),2,300)
+local claimed = layers({npc=6929,claims={points=points}})
+check(claimed,2,300)
+assert(claimed.marks[1].other)
+view.stationary = true
+assert(layers({npc=3310}).fused==view)
+view.pins = {{x=500,y=500}}
+check(layers({npc=3310}),1,500)
+check(layers({npc=3313,points=points}),2,300)
+local moving = layers({npc=11735,claims={points=points}}, {moved=true,spots={}})
+assert(moving.fused==view and moving.drawn==view.outline and #moving.marks==0)
+view.stationary, view.pins = false, {}
+moving = layers({npc=11735,moving=true,points=points})
+assert(moving.fused==view and moving.drawn==view.outline and #moving.marks==0)
+""")
+
     def test_empty_pass_refreshes_a_published_map(self):
         lua = _load_bookmap_lua()
         lua.execute("""
@@ -618,11 +652,11 @@ CompendiumPlaces = {
             C.BookMap.placeLayers({ e = { npc = 4949, unseen = false, maps = { [1454] = 1200 } }, map = 1454, placed = { spots = {}, areas = {}, claimed = true } }, lAfterJob, "map", false)
 
             -- 3. Framing + selected creature set-pin suppression:
-            --    Stationary NPC 6466 at (300,400) has a wide legacy placed area at (800,800) AND a legacy spot in sub.set.
+            --    Stationary NPC 6466 at (300,400) also has a broad area and a claim without window points.
             --    drawMap must frame ONLY the resolved fused view (around 300,400) and emit ONLY the fused pin (1 mark, not 2!).
             local wideLegacy = G.BoxShape(780, 780, 820, 820)
             local e6466 = { npc = 6466, maps = { [1454] = 1000 } }
-            local p6466 = { spots = { { x = 100, y = 100 } }, areas = { { shape = wideLegacy } } }
+            local p6466 = { claimed = true, spots = { { x = 100, y = 100 } }, areas = { { shape = wideLegacy } } }
             C.BookMap.drawMap({ e = e6466, map = 1454, placed = p6466, set = { { e = e6466, map = 1454, placed = p6466 } } })
             Store.runAllJobs()
             C.BookMap.drawMap(E.sub)
@@ -670,7 +704,7 @@ CompendiumPlaces = {
             if preservedD == nil then preservedD = true end
 
             return {
-                unseen_dim = lUnseen.fusedDim == true,
+                unseen_dim = not lUnseen.fused and #lUnseen.marks == 1 and lUnseen.marks[1].other == true,
                 waitedBeforeJob = waitedBeforeJob,
                 ranJobs = ranJobs,
                 after_merged = lAfterJob.fused and lAfterJob.fused.merged == true,
@@ -936,6 +970,24 @@ assert(C.Grid.InShape(e.outline,4,4) and not e.shape)
                 if name.endswith(".lua"):
                     lua.execute((args.out / name).read_bytes())
             self.assertEqual(dict(lua.globals().CompendiumPlaces.mine.journal), {})
+
+    def test_joint_home_requires_concentration_and_calm_visits(self):
+        frame = pt.Frame(1, 1000, 1000, 1000, 1000)
+        visits = [_make_edge(i, 1, "in", npc=5606, ui=1454,
+                             xy=(302 + 29*math.cos(a), 402 + 29*math.sin(a)))
+                  for i, a in enumerate(k * math.tau / 16 for k in range(16))]
+
+        def pins(edges):
+            _, stats = pp.build_entries({"life": edges}, {}, [], {}, {}, {}, {}, {1454: frame})
+            return stats["pair_details"][5606, 1454]["pins"]
+
+        self.assertFalse(pins(visits[:1]))
+        self.assertEqual(pins(visits), [(302, 402)])
+        visits[0].speed = 2.5
+        self.assertFalse(pins(visits))
+        # Tiny but distant modes are not one home.
+        split = {"cells": {(1, 1): .5, (30, 30): .5}}
+        self.assertIsNone(pp._joint_home([split, split], 4))
 
     def test_pair_stationary_tolerates_rare_ceremony_step_but_detects_patrol(self):
         still_track = [(float(i), 1454, 445.1, 353.8, False, 1, "SPELL_CAST_SUCCESS", "src") for i in range(100)]

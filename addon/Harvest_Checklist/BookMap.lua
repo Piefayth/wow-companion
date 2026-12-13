@@ -324,7 +324,7 @@ function Map.heatView(hk, a, d, placed)
 	local last = UI.heatShown
 	return last and last.key == key and last.v or nil
 end
--- Use fused density wherever the pack covers the subject. Else draw its own evidence.
+-- A pack owns both stationary pins and habitat maps.
 local function fusedPack(e, map)
 	if e and e.npc and map and C.Fused then return C.Fused.Lookup(e.npc, map) end
 end
@@ -729,9 +729,29 @@ function Map.resolveFused(e, map, asker)
 	return rec and rec.view, dim, true
 end
 
--- the yards box round the player (when on map) and the resolved rate fill, location outline and pins, or for
--- legacy looks a place's spots, areas apart from its spots and where it may be while it moves (Weakly)
-local function boxOf(map, placed, e, resolvedFused)
+-- A missing stationary classification is not evidence of movement. Harvest
+-- resolves NPC windows into spots. EG Link's near and death records are not windows.
+function Map.presentation(e, map, placed, view)
+	if not view then return placed end
+	if e.moving or view.moving or placed and placed.moved then return placed, view end
+	local function pins(points, claimed)
+		if points and points[1] then
+			return { spots=C.Fused.PinsInYards(points, C.Map(map)), areas={}, claimed=claimed }
+		end
+	end
+	local own = pins(e.points and e.points[map])
+	if own then return own end
+	local exact = e.claims and e.claims.points and e.claims.points[map]
+	if placed and placed.spots[1] and (not placed.claimed or exact) then
+		return { spots=placed.spots, areas={}, claimed=placed.claimed }
+	end
+	local known = pins(exact, true) or view.stationary and pins(view.pins)
+	if known then return known end
+	return placed, view
+end
+
+local function boxOf(sub)
+	local map, placed, e = sub.map, sub.placed, sub.e
 	local pmap, px, py = player()
 	local x0, y0, x1, y1
 	local function take(x, y, r)
@@ -744,16 +764,13 @@ local function boxOf(map, placed, e, resolvedFused)
 		take(b[1], b[2], 0)
 		take(b[3], b[4], 0)
 	end
-	local view = resolvedFused or Map.peekFused(e, map)
+	local view = Map.peekFused(e, map)
+	if view then placed, view = Map.presentation(e, map, placed, view)
+	elseif Map.isFusedEntry(e, map) then placed = nil end
 	if view then
 		if view.shape then shaped({ shape = view.shape }) end
 		if view.outline then shaped({ shape = view.outline }) end
-		local m = C.Map(map)
-		for _, p in ipairs(C.Fused.PinsInYards(view, m)) do take(p.x, p.y, 10) end
-		if not x0 then return nil end
-		return { x0, y0, x1, y1 }
-	end
-	if placed and not Map.isFusedEntry(e, map) then
+	elseif placed then
 		for _, p in ipairs(placed.spots) do take(p.x, p.y, 10) end
 		for _, p in ipairs(B.Apart(placed)) do shaped(p) end
 		if placed.weak then shaped({ shape = placed.weak }) end
@@ -771,7 +788,7 @@ function E.follow()
 	local pmap, px, py = player()
 	if pmap ~= sub.map or not px or (px == E.atX and py == E.atY) then return end
 	E.atX, E.atY = px, py
-	frame(sub.map, not sub.whole and boxOf(sub.map, sub.placed, sub.e) or nil)
+	frame(sub.map, boxOf(sub))
 end
 -- Compare the actual pin stream. Rows and their enclosing lists may be new on every draw.
 local function pin(layers, p, e, atlas, lit, other)
@@ -785,7 +802,7 @@ local function pin(layers, p, e, atlas, lit, other)
 		layers.marks[#layers.marks + 1] = { x=p.x, y=p.y, e=e, atlas=atlas, lit=lit, other=other }
 	end
 end
--- Both map surfaces share the fused density view or the subject's solved extent.
+-- The panel and Book share the same marks and layers.
 function Map.placeLayers(sub, layers, asker, heat)
 	local placed = sub.placed
 	layers.shapes, layers.heatKey, layers.drawn, layers.weak, layers.one, layers.waiting = {}, nil, nil, nil, nil, nil
@@ -801,14 +818,17 @@ function Map.placeLayers(sub, layers, asker, heat)
 	local view, unseenShipped, merging = Map.resolveFused(sub.e, sub.map, asker)
 	if merging and not view then layers.waiting = true; return end
 	if view then
-		local m = C.Map(sub.map)
-		layers.fused = view
-		layers.fusedDim = unseenShipped or false
-		layers.fusedEdge = C.MapArt.FusedEdgeColor(unseenShipped)
-		layers.drawn = view.outline or view.shape
 		layers.waiting = merging or nil
-		for _, p in ipairs(C.Fused.PinsInYards(view, m)) do
-			pin(layers, p, sub.e, entryAtlas(sub.e), true, unseenShipped or nil)
+		placed, view = Map.presentation(sub.e, sub.map, placed, view)
+		if view then
+			layers.fused = view
+			layers.fusedDim = unseenShipped or false
+			layers.fusedEdge = C.MapArt.FusedEdgeColor(unseenShipped)
+			layers.drawn = view.outline or view.shape
+		else
+			for _, p in ipairs(placed.spots) do
+				pin(layers, p, sub.e, entryAtlas(sub.e), true, placed.claimed or unseenShipped or nil)
+			end
 		end
 		return
 	end
@@ -855,13 +875,11 @@ local function drawMap(sub)
 	end
 	E.page = nav:Top()
 	UI.mini:Show()
-	local fusedView = (sub.e and sub.e.npc) and Map.peekFused(sub.e, sub.map) or nil
-	local box = not sub.whole and boxOf(sub.map, sub.placed, sub.e, fusedView) or nil
+	local box = not sub.whole and boxOf(sub) or nil
 	if not frame(sub.map, box) then return noMap() end
 	E.sub = sub
 	E.atX, E.atY = select(2, player())
-	-- the set's pins (each thing's B.Pins: none for one that moves), skipping the selected creature when
-	-- rendered via a fused view so the resolved fused view is the sole source of the selected creature's marks
+	-- A packed subject supplies its own marks, including exact window spots.
 	local selectedKey = Map.isFusedEntry(sub.e, sub.map) and keyOf(sub.e) or nil
 	E.pinCount = 0
 	for _, it in ipairs(sub.set or {}) do
@@ -1065,7 +1083,7 @@ function Map.drawMapPlace(ent)
 	elseif chosen and chosen.travel then
 		lines = { chosen.name, table.concat(chosen.cols or {}, "  ") }
 	elseif chosen then
-		local all = UI.factLines(chosen, sub.placed)
+		local all = UI.factLines(chosen, sub)
 		lines = { join("  ", all[1], all[2]), join("  ", all[3], all[#all] ~= all[3] and all[#all] or nil) }
 	else
 		lines = { ent.place.fromPointer and (zoneName(map) or "Map") or "None here" }

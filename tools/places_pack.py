@@ -607,44 +607,63 @@ def extract_logs(logs_dir, maps, offsets=None):
     return tracks, deaths, len(files)
 
 
+def _joint_home(visits, step):
+    """Posterior for one home, allowing each calm visit to fall within one grid step."""
+    if len(visits) < 2:
+        return
+
+    def neighbors(i, j):
+        return (i, j), (i-1, j), (i+1, j), (i, j-1), (i, j+1)
+
+    first = min(visits, key=lambda v: len(v["cells"]))
+    joint = {q: 1.0 for p in first["cells"] for q in neighbors(*p)}
+    for visit in visits:
+        cells = visit["cells"]
+        joint = {p: w * sum(cells.get(q, 0) for q in neighbors(*p)) for p, w in joint.items()}
+        # Normalize every product. Hundreds of visits can share one home.
+        total = sum(joint.values())
+        if not total:
+            return
+        joint = {p: w / total for p, w in joint.items() if w}
+    # Measure actual spread about the mean. Two distant peaks can have tiny HPD area.
+    x, y = (sum(p[k] * w for p, w in joint.items()) for k in (0, 1))
+    if sum(w for p, w in joint.items() if math.dist(p, (x, y)) <= 1) >= 0.9:
+        return (x + 0.5) * step, (y + 0.5) * step
+
+
 def _pair_stationary(npc, ui, stations, pair_vis, pair_pins, pair_tracks, step):
-    """Determine directly from observed evidence whether (npc, ui) is stationary on this map."""
+    """Return the supported standing spots, or none when movement rules them out."""
+    if sum(bool(r["moving"]) for r in pair_vis) > 0.05 * len(pair_vis):
+        return []
     if (npc, ui) in stations:
-        return True
-    # Check Harvest calm movement fraction and same-life revisits
-    if pair_vis:
-        moving_frac = sum(1 for r in pair_vis if r["moving"] > 0) / len(pair_vis)
-        if moving_frac > 0.05:
-            return False
-    revs = pf.revisits(pair_vis, step)
-    if revs:
-        p90_rev = pf.quantiles([d for _, d, _ in revs], (0.9,))[0]
-        if p90_rev is not None and p90_rev > step:
-            return False
-    # Check calm combat-log steps: tolerate rare ceremony/jitter steps (<=5% moving) while
-    # requiring 95% of calm steps to stay within 0.5 yd and median stretch spread <= step.
+        return [stations[npc, ui]]
+    calm = [r for r in pair_vis if not r["moving"]]
+    tight = [r for r in calm if r["r90"] <= step]
+    home = _joint_home(calm, step)
+    # Individual visit peaks can jump between modes. A shared 90% region
+    # at the joint home resolves that ambiguity, disjoint revisits do not.
+    if any(d > step for _, d, _ in pf.revisits(calm, step)):
+        if not home or not all(pt.cell(*home, step) in hpd_cells(r["cells"], .9) for r in tight):
+            return []
+    points = [home] if home else [(r["map_east"], r["map_south"]) for r in tight]
+    points.extend((p["map_east"], p["map_south"]) for p in pair_pins if p["r90"] <= step)
+    pinned = bool(points)
     calm_log_pts = 0
     log_steps = []
     stretch_spreads = []
     for tr in pair_tracks:
-        fi = next((i for i, p in enumerate(tr) if p[4]), len(tr))
-        calm = tr[:fi]
+        calm = tr[:next((i for i, p in enumerate(tr) if p[4]), len(tr))]
+        if not calm:
+            continue
         calm_log_pts += len(calm)
+        center = median(p[2] for p in calm), median(p[3] for p in calm)
+        points.append(center)
         if len(calm) >= 2:
-            mx = median(p[2] for p in calm)
-            my = median(p[3] for p in calm)
-            stretch_spreads.append(pf.quantiles([math.dist((mx, my), p[2:4]) for p in calm], (0.9,))[0])
-            for a, b in zip(calm, calm[1:]):
-                log_steps.append(math.dist(a[2:4], b[2:4]))
-    if log_steps:
-        moving_steps = sum(1 for d in log_steps if d >= 0.5)
-        if moving_steps / len(log_steps) > 0.05:
-            return False
-        if stretch_spreads and median(stretch_spreads) > step:
-            return False
-    # Stationary if we have tight settled home evidence or repeated calm log lines
-    has_tight = any(r["r90"] <= step for r in pair_vis) or any(p["r90"] <= step for p in pair_pins)
-    return has_tight or calm_log_pts >= 2
+            stretch_spreads.append(pf.quantiles([math.dist(center, p[2:4]) for p in calm], (0.9,))[0])
+            log_steps.extend(math.dist(a[2:4], b[2:4]) for a, b in zip(calm, calm[1:]))
+    if log_steps and (sum(d >= 0.5 for d in log_steps) > 0.05 * len(log_steps) or median(stretch_spreads) > step):
+        return []
+    return points if pinned or calm_log_pts >= 2 else []
 
 
 def build_entries(lives, rungs, kills, walk_path, soft_by_life, tracks, deaths, maps, step=STEP, verbose=False, census=None):
@@ -760,26 +779,9 @@ def build_entries(lives, rungs, kills, walk_path, soft_by_life, tracks, deaths, 
             p_pins = pins_by_pair.get(pair, ())
             logs = tracks_by_pair[pair]
             p_tracks = logs.values()
-            still = _pair_stationary(npc, ui, stations, p_vis, p_pins, p_tracks, step)
-            # Tight settled home points (r90 <= step) for stationary NPCs
-            pin_pts = []
-            if still:
-                if pair in stations:
-                    pin_pts.append(stations[pair])
-                for p in p_pins:
-                    if p["r90"] <= step:
-                        pin_pts.append((p["map_east"], p["map_south"]))
-                for r in p_vis:
-                    if r["r90"] <= step:
-                        pin_pts.append((r["map_east"], r["map_south"]))
-                for pts in p_tracks:
-                    fi = next((i for i, q in enumerate(pts) if q[4]), len(pts))
-                    if fi > 0:
-                        xs = [q[2] for q in pts[:fi]]
-                        ys = [q[3] for q in pts[:fi]]
-                        pin_pts.append((median(xs), median(ys)))
-            pin_counts = cluster_pins(pin_pts, frame, step)
-            pins_th = sorted(pin_counts)
+            pin_pts = _pair_stationary(npc, ui, stations, p_vis, p_pins, p_tracks, step)
+            pins_th = sorted(cluster_pins(pin_pts, frame, step))
+            still = bool(pins_th)
 
             # Each visit gets its own location region. A rare observation must
             # survive even when other lives dominate the species-wide rate.

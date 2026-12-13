@@ -154,9 +154,9 @@ function F.PackedThrough(entry, facts)
 	return entry and entry.journal and facts and entry.journal[facts.install]
 end
 
-function F.PinsInYards(entry, m)
+function F.PinsInYards(points, m)
 	local out = {}
-	for i, p in ipairs(entry.pins) do out[i] = {x=p.x*m.w/1000, y=p.y*m.h/1000} end
+	for i, p in ipairs(points) do out[i] = {x=p.x*m.w/1000, y=p.y*m.h/1000} end
 	return out
 end
 
@@ -407,7 +407,7 @@ end
 
 local function locations(e, base, lives, m, pace)
 	local shapes = {base.outline}
-	local pins = F.PinsInYards(base,m)
+	local pins = F.PinsInYards(base.pins,m)
 	local eps = math.sqrt(m.w*m.w+m.h*m.h)/20000
 	local function covered(cons)
 		for _,pin in ipairs(pins) do
@@ -421,7 +421,7 @@ local function locations(e, base, lives, m, pace)
 	end
 	e.pins, e.stationary = copy(base.pins),base.stationary
 	for _,life in ipairs(lives) do
-		if life.moving then e.stationary,e.pins = false,{} end
+		if life.moving then e.moving,e.stationary,e.pins = true,false,{} end
 		for _,v in ipairs(life.visits) do
 			if life.moving then
 				for _,c in ipairs(v.cons) do
