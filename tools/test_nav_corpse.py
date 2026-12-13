@@ -569,7 +569,63 @@ def test_nil_secret_and_errors():
     """)
 
 
+def test_saved_npc_approach():
+    """Silithus to Tal: a plain saved map point must reacquire the journal contact on login."""
+    lua = make_lua(with_aim=True)
+    lua.execute("""
+        local ready, pending, lookups, drawn = false, nil, 0, 0
+        local contact = {c=1, x=-1198.7000732422, y=29.60000038147, z=176.6, ze=.275}
+        local visits = {{c=1, x=-1197.21, y=29.71}}
+        local function pin()
+            return {npc=2995, map=1456, x=46.526051702845, y=49.427652095047, label="Tal"}
+        end
+        WC.Background = function(job) pending=job end
+        PROVIDED.spotApproach = function(p,named)
+            assert(p.npc==2995 and p.map==1456)
+            lookups=lookups+1
+            if not ready then return false end
+            if p.service=="bank" then return nil,visits end
+            if named then return {contact},visits,{x=46.7,y=50.1,radius=11.6} end
+            return {contact},visits
+        end
+        local last
+        PROVIDED.aim = function(map,x,y,label,p)
+            drawn=drawn+1
+            last=p
+        end
+        WowCompanionAimDB.target={owner="compendium",key="npc:2995",points={pin()}}
+        AIM_EVENTS.PLAYER_LOGIN()
+        assert(pending and not pending() and drawn==0)
+        ready=true
+        assert(pending() and drawn==1 and last.surfaces[1]==contact and last.visits==visits)
+        assert(last==WowCompanionAimDB.target.points[1] and not last.z)
+        assert(last.x==46.7 and last.y==50.1 and last.radius==11.6)
+        local explicit=pin()
+        explicit.z=176.6
+        local before=lookups
+        WC.Aim.Set("Panel","explicit",{explicit})
+        assert(last.z==176.6 and not last.surfaces and lookups==before)
+        local other=pin()
+        other.service="bank"
+        WC.Aim.Set("Panel","service",{other})
+        assert(last.visits==visits and not last.surfaces)
+        ready=false
+        WC.Aim.Set("Panel","old",{pin()})
+        WC.Aim.Set("Panel","new",{{map=1456,x=1,y=2,label="New"}})
+        ready=true
+        assert(pending() and last.label=="New" and drawn==4)
+        local count=lookups
+        for _,kind in ipairs({"area","reference"}) do
+            local p=pin()
+            p.locationKind=kind
+            WC.Aim.Set("Panel",kind,{p})
+            assert(lookups==count and not last.surfaces and not last.visits)
+        end
+    """)
+
+
 def main():
+    test_saved_npc_approach()
     test_ghost_no_prior_aim_walk_only()
     test_preserve_and_restore_aim_and_crown()
     test_cross_zone_and_zone_crossing()

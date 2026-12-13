@@ -87,7 +87,7 @@ function flights()
     end
     return rows
 end
-local function endpoint(start,p)
+function endpoint(start,p)
     local reason
     for _,s in ipairs(p.surfaces or {p}) do
         local pin={c=s.c,x=s.x,y=s.y,z=s.z,ze=s.ze,window=s.window,
