@@ -13,7 +13,7 @@
 --       jump hints; both panes stay at full opacity while either holds focus, fading together
 --       only when neither is focused).
 --     Chat focused: no row lamp lit in panel; Cross is free on Chat, Circle closes window,
---       Square cancels live job, Triangle opens More, D-pad scrolls / changes conversation.
+--       Hold Square and release to cancel, Triangle opens More, D-pad scrolls / changes conversation.
 --     Panel focused (WC.Nav): panel glows, Style.Lamp lights the one cursor row;
 --       drilled-in sub-places show Style.Trail inside the panel well; Up/Down walks Style.List
 --       (or scrolls); Left/Right steps views (Style.Chips) at any stack depth; Cross is WC.RowCross;

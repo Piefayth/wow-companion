@@ -889,13 +889,18 @@ local function click(atlas, id)
     end
     error("missing button for job "..id)
 end
-assert(WC.Jobs.Sendable() and WC.Jobs.CancelLabel()=="Cancel")
+assert(WC.Jobs.Sendable() and WC.Jobs.CancelPrompt()[3])
 if MOUSE then
     click("common-icon-forwardarrow",18)
     click("common-icon-redx",18)
 else
     WC.Jobs.SendNow()
-    WC.Jobs.CancelNewest()
+    local clock=GetTime
+    WC.Jobs.CancelPress(true)
+    assert(#commands==1)
+    GetTime=function() return clock()+WC.HOLD+.01 end
+    WC.Jobs.CancelPress(false)
+    GetTime=clock
 end
 assert(not WC.Jobs.Sendable())
 click("common-icon-redx",13)
@@ -1041,7 +1046,7 @@ def window(extra=()):
         sys.exit("WC.ChildFrame not found in Engine.lua")
     lua.execute(child.group(0))
     for path in (os.path.join(CORE, "ItemNames.lua"), os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"),
-                 os.path.join(AGENT, "Motion.lua"),
+                 os.path.join(CORE, "Row.lua"), os.path.join(AGENT, "Motion.lua"),
                  os.path.join(AGENT, "Transcript.lua")):
         lua.execute(open(path, encoding="utf-8").read())
     for chunk in extra:
