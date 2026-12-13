@@ -1905,7 +1905,7 @@ NOW, CPU_TIME = 1000, 100
 LOCKDOWN = true
 function InCombatLockdown() return LOCKDOWN end
 function GetTime() return NOW end
-function debugprofilestop() CPU_TIME = CPU_TIME + 0.5 return CPU_TIME end
+function debugprofilestop() CPU_TIME = CPU_TIME + 0.05 return CPU_TIME end
 function issecretvalue() return false end
 function geterrorhandler() return function(e) error(tostring(e), 0) end end
 function debugstack() return "ChecklistTest:1" end
@@ -1967,18 +1967,18 @@ HarvestChecklist = {
 CHECKLIST_COLD_ASSERT = r"""
 local C = HarvestChecklist
 local bgK = WC.Kept("Background")
-local visible = false
-C.ReadWatched(function() return visible end)
+local interactive = 0
+WC.Schedule({ key = "combat_p0", combat = true, step = function() interactive = interactive + 1 return true end }, 0)
 C.Read()
 for _ = 1, 5 do bgK.runner.scripts.OnUpdate(bgK.runner, 0.016) end
-assert(not C.Ready(), "cold journal read must pause in combat while Compendium is hidden")
-visible = true
-C.Read()
+assert(interactive == 1, "combat-opted P0 work must run during combat lockdown")
+assert(not C.Ready(), "cold P3 journal read must pause in combat")
+LOCKDOWN = false
 for _ = 1, 20 do
 	if C.Ready() then break end
 	bgK.runner.scripts.OnUpdate(bgK.runner, 0.016)
 end
-assert(C.Ready(), "cold journal read stalled in combat after Compendium became visible")
+assert(C.Ready(), "cold P3 journal read must resume and finish after combat ends")
 return "ok"
 """
 
